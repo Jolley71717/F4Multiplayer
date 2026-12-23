@@ -312,15 +312,18 @@ namespace Rides
 			return how;
 		}
 
-		void Out(RE::Actor* a_rider)
+		// a_forArmor: for its switch into power armor (RideRules::SeatBook::LeaveForArmor). True: it was in a seat of ours.
+		bool Out(RE::Actor* a_rider, bool a_forArmor = false)
 		{
 			const auto who = WhoIs(a_rider);
 			const auto found = book.Find(who);
 			Body       body{ a_rider, nullptr, found ? found->seat : Seat::kNone };
-			if (const auto entry = book.Out(who, body)) {
-				REX::INFO("Rides: {:08X} is out of {} of {:08X}: {} frames, {:.2f} off its seat on average, {:.1f} at worst, {} frames off", who.id, RideRules::InfoOf(entry->seat)->node, entry->bird.id, entry->gap.frames, entry->gap.Mean(),
-					entry->gap.worst, entry->gap.off);
+			const auto entry = a_forArmor ? book.LeaveForArmor(who, body) : book.Out(who, body);
+			if (entry) {
+				REX::INFO("Rides: {:08X} is out of {} of {:08X}: {} frames, {:.2f} off its seat on average, {:.1f} at worst, {} frames off{}", who.id, RideRules::InfoOf(entry->seat)->node, entry->bird.id, entry->gap.frames, entry->gap.Mean(),
+					entry->gap.worst, entry->gap.off, a_forArmor ? ", for its switch into power armor" : "");
 			}
+			return entry.has_value();
 		}
 
 		// Whether that very actor is still in the game.
@@ -330,36 +333,40 @@ namespace Rides
 			return actor && !actor->IsDeleted() && WhoIs(actor) == a_who;
 		}
 
-		void Measure(RE::Actor* a_rider, Rider& a_entry)
+		// How far it is from its seat now, none while that can't be said. a_strays: RideRules::Strays.
+		std::optional<float> Measure(RE::Actor* a_rider, Rider& a_entry, bool& a_strays)
 		{
 			const auto bird = SaveGuard::LookUp<RE::Actor>(a_entry.bird.id);
 			const auto node = SeatNode(bird, a_entry.seat);
 			const auto root = a_rider->Get3D();
 			const bool  known = node && root && WhoIs(bird) == a_entry.bird;
-			const float gap = known ? root->world.translate.GetDistance(node->world.translate) : 0.0f;
-			if (RideRules::Settle(a_entry, known ? std::optional{ gap } : std::nullopt)) {
+			const auto  gap = known ? std::optional{ root->world.translate.GetDistance(node->world.translate) } : std::nullopt;
+			if (RideRules::Settle(a_entry, gap)) {
 				REX::INFO("Rides: {:08X} is drawn in {} of {:08X}: {} frames after it was seated, {:.1f} off at first{}", a_entry.who.id, RideRules::InfoOf(a_entry.seat)->node, a_entry.bird.id, a_entry.waited, a_entry.first,
 					a_entry.waited >= RideRules::SETTLE_FRAMES ? ", and not on its seat yet" : "");
 			}
+			a_strays = RideRules::Strays(a_entry, gap);
 			if (!known || !a_entry.settled) {
-				return;
+				return gap;
 			}
 			const auto& at = node->world.translate;
-			a_entry.gap.Add(gap);
+			a_entry.gap.Add(*gap);
 			if (a_entry.gap.frames > 1) {
 				a_entry.longest = std::max(a_entry.longest, at.GetDistance({ a_entry.at[0], a_entry.at[1], a_entry.at[2] }));
 			}
 			a_entry.at = { at.x, at.y, at.z };
+			return gap;
 		}
 
 		// ---- the friends' rides --------------------------------------------------------------------------------------
 
 		struct Friend
 		{
-			Protocol::Ride    ride;
-			RideRules::Tries  tries;
-			RE::NiPoint3      at;  // where their own game has them
-			std::string       said;  // the last line said of it
+			Protocol::Ride       ride;
+			RideRules::Tries     tries;
+			RideRules::ArmorWait armorWait;
+			RE::NiPoint3         at;    // where their own game has them
+			std::string          said;  // the last line said of it
 		};
 		std::map<std::uint32_t, Friend> friends;  // by player id, those who ride
 
@@ -553,7 +560,7 @@ namespace Rides
 		}
 		auto& entry = friends[a_ride.playerId];
 		entry.ride = a_ride;
-		entry.tries.count = 0;
+		entry.tries.Afresh();
 		lastRides[a_ride.playerId] = a_ride;
 		REX::INFO("Rides: player {} rides vehicle {:08X}, quest {:08X} alias {}, at {}", a_ride.playerId, a_ride.vehicle, a_ride.quest, a_ride.alias, RideRules::InfoOf(a_ride.seat)->node);
 	}
@@ -564,7 +571,7 @@ namespace Rides
 		lastRides.erase(a_player);
 	}
 
-	bool UpdateStandIn(std::uint32_t a_player, RE::Actor* a_standIn, bool a_ready, bool a_armor)
+	bool UpdateStandIn(std::uint32_t a_player, RE::Actor* a_standIn, bool a_ready, bool a_inArmor, RideRules::Armor a_armor)
 	{
 		const auto who = WhoIs(a_standIn);
 		const auto it = friends.find(a_player);
@@ -574,10 +581,11 @@ namespace Rides
 			return false;
 		}
 		const auto now = Clock::now();
+		RideRules::Facts     facts;
+		std::optional<float> gap;
 		if (held) {
-			Measure(a_standIn, *held);
+			gap = Measure(a_standIn, *held, facts.strays);
 		}
-		RideRules::Facts facts;
 		facts.in = held != nullptr;
 		facts.ready = a_ready && a_standIn->Get3D();
 		Picked picked;
@@ -592,6 +600,9 @@ namespace Rides
 			facts.bird = bird != nullptr;
 			facts.tries = entry.tries.count;
 			facts.sinceTry = now - entry.tries.at;
+			facts.lost = entry.tries.lost;
+			facts.armor = a_armor;
+			facts.waited = entry.armorWait.Waited(who, facts.ready && a_armor == RideRules::Armor::kDue, now);
 			if (facts.in) {
 				seat = held->seat;
 				// Still in it: the engine's own word for its passengers, ours for one fixed to the node.
@@ -603,12 +614,20 @@ namespace Rides
 					const bool ours = book.Taken(WhoIs(bird), info.seat);
 					free |= !ours && SeatFree(a_standIn, bird, info.seat) ? RideRules::Bit(info.seat) : 0;
 				}
-				seat = RideRules::PickSeat(entry.ride.seat, RideRules::Offered(free, picked.bird), a_armor);
+				seat = RideRules::PickSeat(entry.ride.seat, RideRules::Offered(free, picked.bird), a_inArmor);
 				facts.seat = seat != Seat::kNone;
 			}
 		}
 		switch (RideRules::Choose(facts)) {
 		case RideRules::Act::kLeave:
+			if (facts.strays && facts.rides && facts.bird && held->bird == WhoIs(bird)) {
+				auto& tries = it->second.tries;
+				tries.Lost();
+				const auto in = OccupiedBy(a_standIn);
+				REX::WARN("Rides: {:08X} strayed {:.0f} units off {} of {:08X} for {} frames (sit state {}, interacting {}, in {:08X}): taken off it, {} (time {} of {})", who.id, gap.value_or(0.0f), RideRules::InfoOf(held->seat)->node,
+					held->bird.id, held->astray, static_cast<int>(a_standIn->DoGetSitSleepState()), static_cast<int>(a_standIn->interactingState), in ? in->GetFormID() : 0,
+					tries.lost < RideRules::MAX_LOST ? "to be seated again" : "and not seated in that bird again", tries.lost, RideRules::MAX_LOST);
+			}
 			Out(a_standIn);
 			if (facts.rides) {
 				Show(a_standIn, false);  // between two seats it is nowhere
@@ -627,13 +646,13 @@ namespace Rides
 				auto& entry = it->second;
 				entry.tries.Tried(now);
 				Show(a_standIn, false);
-				const auto how = Sit(a_standIn, bird, seat, RideRules::AskEngine(seat, entry.ride.seat, a_armor), true, true);  // drawn once it is on the seat (RideRules::Settle)
+				const auto how = Sit(a_standIn, bird, seat, RideRules::AskEngine(seat, entry.ride.seat, a_inArmor), true, true);  // drawn once it is on the seat (RideRules::Settle)
 				Say(a_player, entry, std::format("rides in {:08X} ({}): stand-in {:08X} is {}", bird->GetFormID(), RideRules::NameOf(picked.bird), who.id, HowText(how)));
 				return true;
 			}
 		case RideRules::Act::kHide:
 			Show(a_standIn, false);
-			Say(a_player, it->second, !facts.bird ? "rides a bird we have none of: not drawn" : !facts.ready ? "rides: its stand-in is not ready" : !facts.seat ? "rides a bird with no seat free: not drawn" : "rides, and no seat took its stand-in: not drawn");
+			Say(a_player, it->second, !facts.bird ? "rides a bird we have none of: not drawn" : !facts.ready ? "rides: its stand-in is not ready" : RideRules::WaitsForArmor(facts) ? "rides: its stand-in gets into its power armor first" : facts.lost > 0 ? "rides: its stand-in came off its seat, not drawn" : !facts.seat ? "rides a bird with no seat free: not drawn" : "rides, and no seat took its stand-in: not drawn");
 			return true;
 		case RideRules::Act::kFollow:
 			Show(a_standIn, true);
@@ -661,6 +680,19 @@ namespace Rides
 			Out(a_standIn);
 			book.Show(WhoIs(a_standIn));
 		}
+	}
+
+	bool LeaveForArmor(RE::Actor* a_standIn)
+	{
+		if (!Out(a_standIn, true)) {
+			return false;
+		}
+		for (auto& entry : friends | std::views::values) {
+			if (entry.armorWait.standIn == WhoIs(a_standIn)) {
+				entry.armorWait.Restart();
+			}
+		}
+		return true;
 	}
 
 	bool Holds(const RE::Actor* a_bird)

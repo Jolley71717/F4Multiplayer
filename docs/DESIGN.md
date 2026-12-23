@@ -5200,6 +5200,15 @@ The chosen one keeps each quest's scene on its own bird, which the scenes need, 
   so it isn't among the bird's riders (+984710 goes by their interactions) and a passenger the quest puts there later finds the
   seat free. The friend then makes room. The pilot's seat is never a friend's, and the gunner's only in the copy of their own bird.
 - **Tries.** Five seatings that do not take in one bird. Another bird gets its own five.
+- **Armor first.** The engine's switch into power armor ends whatever the actor sits in (+989D90, ID 2219442, calls +CDBFA0, ID 2231227) and
+  has its 3D built again (+D02600, ID 2231882), and the controller that carries a rider is on the old one. Switched in 256 ms after it was seated,
+  a stand-in stayed in the bird's books (sit state 2, attached) and was 34534 units off its seat on average. So a stand-in whose
+  switch-in is due is not seated until it has its power armor skeleton, for at most 10 s from when it is ready (`RideRules::WaitsForArmor`). A
+  switch-in that comes later finds it seated. It gets out of the seat first, is switched in a frame later and seated again after
+  (`SeatBook::LeaveForArmor`). A friend who gets out of their armor gets a new stand-in, which is seated afresh.
+- **Off its seat.** Whatever the cause, a rider that was on its seat and is then more than 128 units off it for 10 frames in a row is
+  hidden, taken off and seated again, five times in one bird (forgotten after a minute in the seat). Frames in which the bird, the rider or the
+  seat's node has no 3D don't count (`RideRules::Strays`). The log says "strayed" each time.
 - **Held.** Seated, nothing of ours places the stand-in. When the engine's way in refuses, the controller alone holds it on the
   node in its standing pose. With no bird or no seat it is not drawn, never left walking in the air.
 - **In step with the bird.** One held by the controller alone has no interaction, so it was up to a frame's flight (29 units) behind in a

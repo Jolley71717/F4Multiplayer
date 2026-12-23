@@ -10,6 +10,8 @@
 # station's roof beside a bird each. A run changes the quest for good, in throwaway saves only: the host never saves, the
 # friend saves once on the roof (a throwaway save on the VM) and loads it in mid-flight.
 # The friend stays in the power armor of step 1 for steps 2 and 3 too (the bot has shown one without).
+# After it the friend leaves the session and joins again in mid-flight, in armor, so their new stand-in has to get into its armor and
+# into the seat at once (step rejoin). $S2 is their stand-in from there on.
 # Step 4 goes on from step 3, whose load leaves the friend's flight behind the host's: the host docks at the Prydwen and gets off
 # with a real press of E (its game has to be in front) while the friend still flies. The friend then leaves the host's docked
 # bird, as their own is far away, and the host leaves the friend's in mid-flight. Later the friend docks and gets off too.
@@ -148,6 +150,24 @@ wait 10
 dc host rideseat $S2
 expect reply 'sit=3 .*in=$HB .*attached=1.* worst=[01]\.[0-9]' -- well seated
 
+# ---- the friend, in power armor and in flight, joins again: their stand-in is new, rides from its first frame and has its armor still to get --------
+step rejoin
+dc vm net leave -- the friend leaves the session and flies on
+waitfor host 'Rides: $S2 is out of p-Attach' 30 -- their stand-in goes
+wait 3
+need vm 'net status' 'status=joined' rejoin
+waitfor host 'RemotePlayers: player [0-9]+ stand-in [0-9A-F]{8} has its power armor skeleton' 60 -- the switch-in first
+waitfor host 'Rides: player [0-9]+ rides in $HB \([^)]+\): stand-in [0-9A-F]+ is seated by the engine' 30 -- and the seat after it
+log S2 host 'Rides: player [0-9]+ rides in $HB \([^)]+\): stand-in ([0-9A-F]{8}) is'
+log SK host 'RemotePlayers: player [0-9]+ stand-in ([0-9A-F]{8}) has its power armor skeleton'
+expect same S2 SK -- both of the one stand-in
+expect host none 'for its switch into power armor' -- it was not seated first and taken off again
+dc host npcpa $S2 -- the stand-in's armor, for the record
+dc host rideseat $S2 reset
+wait 10
+dc host rideseat $S2
+expect reply 'sit=3 .*in=$HB .*attached=1.* worst=[01]\.[0-9]' -- it still sits, 10 s after the switch-in
+
 # ---- 4. the host docks and gets off while the friend is still on the way --------------------------------------------------------------
 step behind
 dc vm refinfo $VB2 -- the friend's bird of step 3, which this step goes on from: without it nothing here is tested
@@ -191,5 +211,6 @@ report host 'has no copy here|gets no copy here'
 # ---- the whole run --------------------------------------------------------------------------------------------------------------------
 final
 expect host none 'Rides: [0-9A-F]{8} not seated' -- no seating was refused in the host's game
+expect both none 'Rides: [0-9A-F]{8} strayed' -- and no rider came off its seat (each is seated again, but none should have to be)
 report host 'Rides: [0-9A-F]{8} is out of'
 report host 'Rides: player [0-9]+ rides, and no seat took'

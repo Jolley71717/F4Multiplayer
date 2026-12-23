@@ -1638,6 +1638,7 @@ namespace RemotePlayers
 				return false;
 			}
 			a_player.armorSkeleton = root;
+			a_player.seatReadySince.reset();  // new 3D, which their pieces go on now: no seat for it till that has had its time
 			// The rebuilt 3D carries a fresh animation graph, in its base state whatever the old one was told.
 			Puppets::GraphRebuilt(a_actor);
 			REX::INFO("RemotePlayers: player {} stand-in {:08X} has its power armor skeleton, {} ms after the switch-in; their pieces go on ({})", a_player.id, a_actor->GetFormID(),
@@ -1764,7 +1765,9 @@ namespace RemotePlayers
 			switchFacts.held = copy == ArmorFrames::Copy::kHold;
 			switch (ArmorFrames::ChooseSwitch(switchFacts)) {
 			case ArmorFrames::Switch::kIn:
-				if (PickReady(a_player, a_actor, a_played)) {
+				// Never in a vertibird's seat: the switch-in takes a rider off it (RideRules::Armor). It gets up now and is switched in
+				// the next frame.
+				if (PickReady(a_player, a_actor, a_played) && !Rides::LeaveForArmor(a_actor)) {
 					SwitchIn(a_player, a_actor, frame.get(), a_played);
 				}
 				break;
@@ -5163,18 +5166,20 @@ namespace RemotePlayers
 			if (!climbing) {
 				UpdatePowerArmor(remote, actor, localCell, spot, state->heading, now, playedNow);
 			}
+			// Its switch into its frame still under way: its 3D is being swapped.
+			const bool switching = remote.inPowerArmor && !(Equipment::InPowerArmor(actor) && OnArmorSkeleton(remote, actor, playedNow)) &&
+			                       remote.switchTries < ArmorFrames::MAX_SWITCH_TRIES;
 			// Held for their furniture, or climbing, it is not where its target is: no hold to check.
 			// On a vertibird: in a seat of our bird, carried by the engine (Rides), or not drawn while we have none.
-			const bool riding = !climbing && Rides::UpdateStandIn(remote.id, actor, SeatReady(remote, actor, playedNow), Equipment::InPowerArmor(actor));
+			const bool inArmor = Equipment::InPowerArmor(actor);
+			const bool riding = !climbing && Rides::UpdateStandIn(remote.id, actor, SeatReady(remote, actor, playedNow), inArmor,
+			                                                   !switching ? RideRules::Armor::kNone : inArmor ? RideRules::Armor::kUnderWay : RideRules::Armor::kDue);
 			if (climbing || riding || UpdateSeat(remote, actor, spot, now, playedNow)) {
 				remote.lastTarget.reset();
 			} else {
 				CheckHold(remote, actor, spot, sampled->OwnSpeed(), now);
 			}
 
-			// Its switch into its frame still under way: its 3D is being swapped.
-			const bool switching = remote.inPowerArmor && !(Equipment::InPowerArmor(actor) && OnArmorSkeleton(remote, actor, playedNow)) &&
-			                       remote.switchTries < ArmorFrames::MAX_SWITCH_TRIES;
 			// Down in their game: lying where they lie here too, in or out of its frame, and up again when they are
 			// (DownRules::StandInDown). Not while its frame switch is still under way (it would lie down beside the empty
 			// frame, then be switched in lying), nor in furniture.
@@ -5222,7 +5227,6 @@ namespace RemotePlayers
 			// wrong skeleton. A change they reported while it is dressed is put on over what it wears (WearOnStandIn takes off what
 			// they no longer have on and leaves the rest), at most once a StandInGear::CHANGE_GAP; its gun is put away and
 			// drawn again only when it was taken off it or swapped: over a hat or their last grenade, their shots went silent.
-			const bool inArmor = Equipment::InPowerArmor(actor);
 			// Just climbed in, with their gear not yet telling what they wear in theirs: the pieces of the frame stay on.
 			const bool gearWaits = inArmor && StandInClimb::DressWaits(remote.climb.climbedIn, std::ranges::any_of(remote.gear.items, [](std::uint32_t a_item) { return KindOf(a_item) == ArmorFrames::Item::kFrame; }),
 				playedNow - remote.switchedAt);

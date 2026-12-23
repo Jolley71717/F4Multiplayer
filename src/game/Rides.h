@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/RideRules.h"
 
 #include <cstdint>
 #include <optional>
@@ -26,8 +27,12 @@ namespace Rides
 	void Left(std::uint32_t a_player);
 
 	// Seats a friend's stand-in, keeps it seated and lets it out (RideRules::Choose). True while it is not to follow its
-	// states: seated, on its way in, or hidden. a_ready: its 3D and AI process are settled. After SpotInAnother in the same frame.
-	bool UpdateStandIn(std::uint32_t a_player, RE::Actor* a_standIn, bool a_ready, bool a_armor);
+	// states: seated, on its way in, or hidden. a_ready: its 3D and AI process are settled. a_inArmor: it is in power armor. a_armor: its
+	// way into one. After SpotInAnother in the same frame.
+	bool UpdateStandIn(std::uint32_t a_player, RE::Actor* a_standIn, bool a_ready, bool a_inArmor, RideRules::Armor a_armor);
+
+	// The stand-in is about to be switched into power armor. True: it was in a seat and has left it, so switch it in the next frame.
+	bool LeaveForArmor(RE::Actor* a_standIn);
 
 	// Where the friend's stand-in belongs when that is not where their own game has them (a_spot): in the bird our player rides,
 	// or in another friend's of the same flight. The games fly one path apart in time, and they are together all the same.

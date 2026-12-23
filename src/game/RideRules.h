@@ -225,6 +225,16 @@ namespace RideRules
 		kHide,    // they ride a bird we have none of, or no seat takes it: not drawn, never walking in the air
 	};
 
+	// The stand-in's way into its power armor. The engine's switch-in ends whatever the actor sits in and throws away the 3D that the
+	// seat's controller is on (+989D90, ID 2219442, by +CDBFA0, ID 2231227, and +D02600, ID 2231882). Done to a rider it left it in the bird's
+	// books and off its seat, 34534 units on average (the rig, 2026-12-23). So the armor comes first and the seat after it.
+	enum class Armor : std::uint8_t
+	{
+		kNone,      // it needs none, or is in it on the power armor skeleton, or there is no try left
+		kDue,       // its friend wears one, and it is still to be switched in
+		kUnderWay,  // switched in, its new 3D not there yet. Ends by itself (ArmorFrames::SKELETON_LIMIT)
+	};
+
 	struct Facts
 	{
 		bool rides = false;  // they ride
@@ -235,15 +245,29 @@ namespace RideRules
 		bool right = false;  // ... of the very bird and seat wanted
 		int  tries = 0;      // seatings that did not take, or did not last
 		std::chrono::steady_clock::duration sinceTry{};
+		Armor armor = Armor::kNone;
+		std::chrono::steady_clock::duration waited{};  // for a switch-in that is due (ArmorWait)
+		bool strays = false;  // it was on its seat and is far off it now (Strays)
+		int  lost = 0;        // how often it strayed off a seat of this bird
 	};
 
 	inline constexpr int  MAX_TRIES = 5;
 	inline constexpr auto TRY_EVERY = std::chrono::seconds(1);
 	inline constexpr auto SETTLED = std::chrono::seconds(5);  // seated this long, a seating took
+	// How long a seat waits for a switch-in that is due, once the stand-in is ready: longer than all the switch-in's own waits and
+	// tries take. After it the friend is seated as they are, and leaves the seat for the switch-in if it comes yet (SeatBook::LeaveForArmor).
+	inline constexpr auto ARMOR_WAIT = std::chrono::seconds(10);
+	inline constexpr int  MAX_LOST = 5;  // strayed this often, it is not seated in that bird again
+	inline constexpr auto LOST_FORGOTTEN = std::chrono::minutes(1);  // seated this long, the times before are forgotten
+
+	constexpr bool WaitsForArmor(const Facts& a_facts)
+	{
+		return a_facts.armor == Armor::kUnderWay || (a_facts.armor == Armor::kDue && a_facts.waited < ARMOR_WAIT);
+	}
 
 	constexpr Act Choose(const Facts& a_facts)
 	{
-		if (a_facts.in && !(a_facts.rides && a_facts.bird && a_facts.right)) {
+		if (a_facts.in && (!(a_facts.rides && a_facts.bird && a_facts.right) || a_facts.strays)) {
 			return Act::kLeave;
 		}
 		if (!a_facts.rides) {
@@ -252,7 +276,7 @@ namespace RideRules
 		if (a_facts.in) {
 			return Act::kKeep;
 		}
-		if (a_facts.bird && a_facts.ready && a_facts.seat && a_facts.tries < MAX_TRIES && (a_facts.tries == 0 || a_facts.sinceTry >= TRY_EVERY)) {
+		if (a_facts.bird && a_facts.ready && a_facts.seat && !WaitsForArmor(a_facts) && a_facts.lost < MAX_LOST && a_facts.tries < MAX_TRIES && (a_facts.tries == 0 || a_facts.sinceTry >= TRY_EVERY)) {
 			return Act::kSeat;
 		}
 		return Act::kHide;
@@ -314,6 +338,7 @@ namespace RideRules
 		int           waited = 0;       // the frames before that
 		float         first = 0.0f;     // how far off it was in the first of them that had a node
 		std::array<float, 3> at{};  // where the seat was drawn last
+		int           astray = 0;       // the frames in a row it was far off its seat (Strays)
 	};
 
 	// Seated, a rider still has the place it had before for a frame or more: the node of a seat nobody sat in yet is hung from the
@@ -334,6 +359,23 @@ namespace RideRules
 		a_rider.first = a_gap && a_rider.first == 0.0f ? *a_gap : a_rider.first;
 		a_rider.settled = ++a_rider.waited >= SETTLE_FRAMES;
 		return a_rider.settled;
+	}
+
+	// The engine can take a rider off its seat and still name the bird as what it sits in, so the seat itself is looked at. A frame
+	// behind its bird, as at a cell's border, a rider is some 25 units off, twice that at half the frame rate, and on its seat the frame
+	// after.
+	inline constexpr float FAR_OFF = 128.0f;
+	inline constexpr int   ASTRAY_FRAMES = 10;
+
+	// Once a frame, after Settle, with how far it is from its seat (none: the bird or the rider has no 3D, or the seat no node yet, as while
+	// one is rebuilt). True once it was on its seat and has been far off it for ASTRAY_FRAMES in a row.
+	constexpr bool Strays(Rider& a_rider, std::optional<float> a_gap)
+	{
+		if (!a_rider.settled || !a_gap || *a_gap <= FAR_OFF) {
+			a_rider.astray = 0;
+			return false;
+		}
+		return ++a_rider.astray >= ASTRAY_FRAMES;
 	}
 
 	// Someone of the game's own has come to the seat it only stands in: it makes room. a_free: the engine's word for the seat, which
@@ -365,18 +407,23 @@ namespace RideRules
 		Who               standIn;
 		Who               bird;
 		int               count = 0;
+		int               lost = 0;  // seatings that took, and it strayed off the seat later (Strays)
 		Clock::time_point at{};
 
 		// a_bird: the one offered now, none (id 0) while there is none.
 		void For(const Who& a_standIn, const Who& a_bird)
 		{
 			if (standIn != a_standIn || (a_bird.id != 0 && bird != a_bird)) {
-				count = 0;
+				Afresh();
 				at = {};
 			}
 			standIn = a_standIn;
 			bird = a_bird.id != 0 ? a_bird : bird;
 		}
+
+		void Afresh() { count = lost = 0; }
+
+		void Lost() { ++lost; }
 
 		void Tried(Clock::time_point a_now)
 		{
@@ -384,13 +431,42 @@ namespace RideRules
 			at = a_now;
 		}
 
-		// It is in its seat: after SETTLED that took, and the tries before it are forgotten.
+		// It is in its seat: after SETTLED that took, and the tries before it are forgotten. The seats it lost only after LOST_FORGOTTEN, or
+		// one lost every few seconds would be given again for good.
 		void Sits(Clock::time_point a_now)
 		{
 			if (a_now - at > SETTLED) {
 				count = 0;
 			}
+			if (a_now - at > LOST_FORGOTTEN) {
+				lost = 0;
+			}
 		}
+	};
+
+	// How long one stand-in has been ready with its switch-in still due.
+	struct ArmorWait
+	{
+		using Clock = std::chrono::steady_clock;
+
+		Who                              standIn;
+		std::optional<Clock::time_point> since;
+
+		// Once a frame. a_waiting: it is ready, and the switch-in is due.
+		Clock::duration Waited(const Who& a_standIn, bool a_waiting, Clock::time_point a_now)
+		{
+			if (!a_waiting || standIn != a_standIn) {
+				since.reset();
+			}
+			standIn = a_standIn;
+			if (a_waiting && !since) {
+				since = a_now;
+			}
+			return since ? a_now - *since : Clock::duration{};
+		}
+
+		// It has left its seat for the switch-in: the wait begins again.
+		void Restart() { since.reset(); }
 	};
 
 	// Who we put in a seat, and who we keep from being drawn. Everything a seating takes hold of on a body is taken here and
@@ -463,6 +539,19 @@ namespace RideRules
 				a_body.Rest(false);
 			}
 			GiveBack(entry, a_body);
+			return entry;
+		}
+
+		// Its switch into power armor comes now: out of its seat first, and not drawn till it has one again. None: it is in no seat, and
+		// may be switched in. Seated, it is switched in the frame after.
+		template <class Body>
+		std::optional<Rider> LeaveForArmor(const Who& a_who, Body& a_body)
+		{
+			const auto entry = Out(a_who, a_body);
+			if (entry) {
+				Hide(a_who);
+				a_body.Cull();
+			}
 			return entry;
 		}
 

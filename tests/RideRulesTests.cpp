@@ -1,4 +1,5 @@
 #include "Test.h"
+#include "game/ArmorFrames.h"
 #include "game/RideRules.h"
 #include "game/SpawnBook.h"
 
@@ -671,4 +672,165 @@ TEST("ride rules: a rider that never gets to its seat is drawn all the same half
 		Settle(nodeless, std::nullopt);
 	}
 	CHECK(nodeless.settled);
+}
+
+namespace
+{
+	// One stand-in whose friend rides, and its switch into power armor, a frame every 10 ms.
+	struct ArmorRun
+	{
+		using Clock = std::chrono::steady_clock;
+
+		// When the switch-in is due, when it could run (none: it never does), and how long the new 3D takes.
+		std::chrono::milliseconds                due{};
+		std::optional<std::chrono::milliseconds> able;
+		std::chrono::milliseconds                skeleton = 30ms;
+
+		std::vector<std::chrono::milliseconds> seated;
+		std::vector<std::chrono::milliseconds> left;
+		std::optional<std::chrono::milliseconds> switched;
+		bool                                   sat = false;   // in a seat as it was switched in
+		bool                                   shown = false;  // drawn while in no seat
+		FakeBody                               body;
+		SeatBook                               book;
+
+		void Run(std::chrono::milliseconds a_for)
+		{
+			ArmorWait wait;
+			for (auto now = 0ms; now < a_for; now += 10ms) {
+				auto armor = now < due ? Armor::kNone : !switched ? Armor::kDue : now - *switched < skeleton ? Armor::kUnderWay : Armor::kNone;
+				if (armor == Armor::kDue && able && now >= *able) {
+					if (book.LeaveForArmor(STAND_IN, body)) {
+						left.push_back(now);
+						wait.Restart();
+						shown |= body.drawn || !book.Hidden(STAND_IN);
+					} else {
+						sat |= book.Find(STAND_IN) != nullptr || body.interacting;
+						switched = now;
+						armor = Armor::kUnderWay;
+					}
+				}
+				auto facts = Riding();
+				facts.in = facts.right = book.Find(STAND_IN) != nullptr;
+				facts.armor = armor;
+				facts.waited = wait.Waited(STAND_IN, armor == Armor::kDue, Clock::time_point{} + 1h + now);
+				if (Choose(facts) == Act::kSeat) {
+					book.Sit(AtPassenger(), body, true, true, true);
+					seated.push_back(now);
+				}
+			}
+		}
+	};
+}
+
+TEST("ride rules: a friend in power armor is seated after the switch-in, not before it")
+{
+	// The rig, 2026-12-23: ready for a seat 256 ms before the switch-in could run.
+	ArmorRun run{ .able = 260ms };
+	run.Run(20s);
+	CHECK(run.switched == 260ms && !run.sat);
+	CHECK(run.left.empty());
+	CHECK(run.seated == std::vector{ 290ms });  // the new 3D is there
+
+	// Switched in, it waits for that 3D however long it takes: one that never comes has the stand-in placed again.
+	ArmorRun slow{ .able = 260ms, .skeleton = 30s };
+	slow.Run(20s);
+	CHECK(slow.seated.empty());
+}
+
+TEST("ride rules: a switch-in that never comes keeps nobody from a seat for good")
+{
+	ArmorRun run;
+	run.Run(20s);
+	CHECK(run.seated == std::vector{ std::chrono::milliseconds{ ARMOR_WAIT } });
+	CHECK(run.left.empty());
+	// The switch-in has had all its tries by then.
+	CHECK(ARMOR_WAIT > ArmorFrames::DRESS_SETTLE + ArmorFrames::PICK_WAIT + ArmorFrames::MAX_SWITCH_TRIES * ArmorFrames::SWITCH_RETRY);
+}
+
+TEST("ride rules: a switch-in that comes in flight finds the stand-in out of its seat, and it is seated again after")
+{
+	// The friend's armor heard of 5 s into the ride, and one that comes after the wait is over.
+	for (auto run : { ArmorRun{ .due = 5s, .able = 6s }, ArmorRun{ .able = 15s } }) {
+		run.Run(30s);
+		CHECK(!run.sat && !run.shown);
+		CHECK(run.left == std::vector{ *run.able });
+		CHECK(run.switched == *run.able + 10ms);  // a frame later
+		CHECK(run.seated == (std::vector{ run.due == 0ms ? std::chrono::milliseconds{ ARMOR_WAIT } : 0ms, *run.able + 40ms }));
+		CHECK(run.book.Find(STAND_IN) && run.body.interacting);
+	}
+}
+
+TEST("ride rules: the wait for a switch-in is one stand-in's, and begins again once it has left its seat")
+{
+	const Who  next{ STAND_IN.id, STAND_IN.handle + 1 };
+	const auto now = ArmorWait::Clock::time_point{} + 1h;
+	ArmorWait  wait;
+	CHECK(wait.Waited(STAND_IN, true, now) == 0s);
+	CHECK(wait.Waited(STAND_IN, true, now + 4s) == 4s);
+	CHECK(wait.Waited(next, true, now + 5s) == 0s);
+	CHECK(wait.Waited(next, true, now + 7s) == 2s);
+	CHECK(wait.Waited(next, false, now + 8s) == 0s);
+	CHECK(wait.Waited(next, true, now + 9s) == 0s);
+	wait.Restart();
+	CHECK(wait.Waited(next, true, now + 12s) == 0s);
+}
+
+TEST("ride rules: a rider far off its seat for ten frames strays, one a frame behind or with a bird being rebuilt does not")
+{
+	auto rider = AtPassenger();
+	for (int frame = 0; frame < 2 * ASTRAY_FRAMES; ++frame) {
+		CHECK(!Strays(rider, 5000.0f));  // not on its seat yet: Settle's
+	}
+	rider.settled = true;
+	for (int frame = 0; frame < 1000; ++frame) {
+		CHECK(!Strays(rider, 2.0f * Flight::SPEED));  // a frame behind at every border, at half the frame rate
+	}
+	for (int frame = 0; frame < 1000; ++frame) {
+		CHECK(!Strays(rider, std::nullopt));  // the bird has no 3D
+	}
+	// One frame of a wild place, as where a new node was made, then on it again.
+	for (int frame = 0; frame < 100; ++frame) {
+		CHECK(!Strays(rider, frame % 2 == 0 ? 50000.0f : 0.0f));
+		CHECK(!Strays(rider, frame % 2 == 0 ? std::optional{ 50000.0f } : std::nullopt));
+		Strays(rider, 0.0f);
+	}
+	for (int frame = 1; frame < ASTRAY_FRAMES; ++frame) {
+		CHECK(!Strays(rider, 34534.0f));
+	}
+	CHECK(Strays(rider, 34534.0f));
+
+	auto facts = Riding();
+	facts.in = facts.right = true;
+	CHECK(Choose(facts) == Act::kKeep);
+	facts.strays = true;  // the engine still names the bird as what it sits in
+	CHECK(Choose(facts) == Act::kLeave);
+}
+
+TEST("ride rules: a seat strayed off is given again five times, unless one has held for a minute")
+{
+	const auto start = Tries::Clock::time_point{} + 1h;
+	for (const auto held : { std::chrono::seconds{ 7 }, std::chrono::seconds{ 70 } }) {
+		Tries tries;
+		int   seatings = 0;
+		auto  now = start;
+		tries.For(STAND_IN, BIRD);
+		for (int i = 0; i < 20; ++i, now += 2s) {
+			auto facts = Riding();
+			facts.tries = tries.count;
+			facts.lost = tries.lost;
+			facts.sinceTry = now - tries.at;
+			if (Choose(facts) != Act::kSeat) {
+				continue;
+			}
+			++seatings;
+			tries.Tried(now);
+			now += held;
+			tries.Sits(now);
+			tries.Lost();
+		}
+		CHECK(seatings == (held > LOST_FORGOTTEN ? 20 : MAX_LOST));
+		tries.For(STAND_IN, OTHER_BIRD);
+		CHECK(tries.lost == 0);
+	}
 }
