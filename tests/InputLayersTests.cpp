@@ -1,11 +1,13 @@
 // Where the game keeps what is on and off for the player's input (src/game/InputLayersLayout.h).
 
+#include "SourceTree.h"
 #include "Test.h"
 
 #include "game/InputLayersLayout.h"
 
 #include <array>
 #include <cstring>
+#include <filesystem>
 
 namespace
 {
@@ -94,4 +96,23 @@ TEST("input layers: the game's check saying otherwise is a difference too")
 	CHECK(!watch.Saw(look));
 	CHECK(!watch.Saw(look));
 	CHECK(watch.Saw(look));
+}
+
+TEST("input layers: only InputLayers takes the manager's locks")
+{
+	// Through the library's class a lock is taken 4 bytes too low: it guards nothing, and writes over the forced masks. New
+	// code that is written beside this one (the story natives were) must read through InputLayers too.
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	for (const auto& entry : std::filesystem::recursive_directory_iterator{ *root / "src" }) {
+		const auto name = entry.path().filename().string();
+		if (!entry.is_regular_file() || (entry.path().extension() != ".cpp" && entry.path().extension() != ".h") || name.starts_with("InputLayers")) {
+			continue;
+		}
+		const auto text = SourceTree::Read(entry.path());
+		if (text.contains("BSInputEnableManager")) {
+			CHECK(!text.contains("->layerLock"));
+			CHECK(!text.contains("->cacheLock"));
+		}
+	}
 }

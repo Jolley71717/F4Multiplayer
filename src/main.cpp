@@ -36,6 +36,7 @@
 #include "game/WeaponFire.h"
 #include "game/WorldSync.h"
 #include "game/FrameStats.h"
+#include "game/PlacePick.h"
 #include "game/Perf.h"
 #include "game/UiPages.h"
 #include "game/MenuWatch.h"
@@ -66,6 +67,9 @@
 #include "game/CellEffects.h"
 #include "game/SaveLoadHold.h"
 #include "game/Storage.h"
+#include "game/StoryHandOver.h"
+#include "game/StoryNatives.h"
+#include "game/StoryRuns.h"
 #include "game/CombatReactions.h"
 #include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
@@ -324,6 +328,13 @@ namespace
 	constexpr std::uint32_t VENDOR_RECORD = 'VNDR';
 	constexpr std::uint32_t VENDOR_VERSION = 1;
 	constexpr std::uint32_t VENDOR_MAX_LENGTH = 2 + 256 * (4 + 1 + 4 * 32);
+	constexpr std::uint32_t STORY_RECORD = 'STRY';
+	constexpr std::uint32_t STORY_VERSION = StoryRuns::RECORD_VERSION;
+	constexpr std::uint32_t STORY_MAX_LENGTH = static_cast<std::uint32_t>(StoryRuns::RECORD_SIZE * StoryRuns::MAX_RECORDS);
+	// The quests a plan held here as a script asked for them, and the stages (HandOver::Wanted).
+	constexpr std::uint32_t STARTS_RECORD = 'STRW';
+	constexpr std::uint32_t STARTS_VERSION = 1;
+	constexpr std::uint32_t STARTS_MAX_LENGTH = static_cast<std::uint32_t>(HandOver::Wanted::MAX * (5 + 2 * HandOver::Wanted::MAX_STAGES));
 	constexpr std::uint32_t REWARD_RECORD = 'QRWD';
 	constexpr std::uint32_t REWARD_VERSION = 1;
 	constexpr std::uint32_t REWARD_MAX_LENGTH = static_cast<std::uint32_t>(RewardBook::Receiver::MAX_RECORD);
@@ -379,6 +390,13 @@ namespace
 		// The friends' rewards our game judged (QuestRewards): a game restarted with this save knows them when they are sent again.
 		if (const auto rewards = QuestRewards::SaveRecord(); !rewards.empty() && a_intfc->OpenRecord(REWARD_RECORD, REWARD_VERSION)) {
 			a_intfc->WriteRecordData(rewards.data(), static_cast<std::uint32_t>(rewards.size()));
+		}
+		// The scripts of friends' stages this save keeps running with their calls on our player left out (StoryNatives): so they stay.
+		if (const auto story = StoryNatives::SaveRecord(); !story.empty() && a_intfc->OpenRecord(STORY_RECORD, STORY_VERSION)) {
+			a_intfc->WriteRecordData(story.data(), static_cast<std::uint32_t>(story.size()));
+		}
+		if (const auto starts = StoryHandOver::SaveRecord(); !starts.empty() && a_intfc->OpenRecord(STARTS_RECORD, STARTS_VERSION)) {
+			a_intfc->WriteRecordData(starts.data(), static_cast<std::uint32_t>(starts.size()));
 		}
 		// A companion's new body under way in this game (QuestSync's NewBody: a few seconds, in a game that mirrors her quest):
 		// the game that loads this save carries it on from the step it is in.
@@ -459,6 +477,16 @@ namespace
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
 					QuestRewards::LoadRecord(bytes);
 				}
+			} else if (type == STORY_RECORD && version == STORY_VERSION && length <= STORY_MAX_LENGTH) {
+				std::vector<std::uint8_t> bytes(length);
+				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
+					StoryNatives::LoadRecord(version, bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
+				}
+			} else if (type == STARTS_RECORD && version == STARTS_VERSION && length <= STARTS_MAX_LENGTH) {
+				std::vector<std::uint8_t> bytes(length);
+				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
+					StoryHandOver::LoadRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
+				}
 			} else if (type == BODY_RECORD && version == BODY_VERSION && length <= BODY_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
@@ -489,6 +517,8 @@ namespace
 		Rolls::RevertVendorRecord();
 		QuestSync::RevertBodyRecord();
 		WorldClock::RevertRecord();
+		StoryNatives::RevertRecord();
+		StoryHandOver::RevertRecord();
 	}
 
 	// bRunInBackground: while a session runs or is under way, or with the developer channel on, the game runs on while its
@@ -1330,11 +1360,11 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	}
 	// Before F4SE::Init opens (and empties) the log: the last launches' logs are kept.
 	const auto notKept = Log::RotateBeforeInit(a_f4se->GetSaveFolderName());
-	// 1242 of 2048 bytes used: seventy-nine 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
+	// 1256 of 2048 bytes used: eighty 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
 	// calls to the same hook) (WorkshopSync::InstallNumbers' thirteen, one for each figure the
 	// workshop bar asks for; WorkshopSync::InstallSettlers' four (the give-command and InstallTransfers' three);
 	// WorkshopSync::InstallBenchUse's two (the activate event and the workshop key's search);
-	// TextureWait::Install's one call, LoadStart::Install's two door teleport calls share one, ConsoleQueue::Install's one, Face::Install's six share one,
+	// TextureWait::Install's one call, LoadStart::Install's two door teleport calls share one, ConsoleQueue::Install's one, PlacePick::Install's one, Face::Install's six share one,
 	// Equipment::InstallFrameUse's two, Equipment::InstallFrameGate's three share one (the container menu's item move), RollHook::Install's one, ItemRollHook::Install's forty-three calls share ten (the
 	// random float, an inventory's start, a container's leveled entries, an outfit, death items, a leveled list, the two
 	// levels and the player's level in a list's pick and its use-all branch), WorkshopSync::InstallCrafting's and InstallLights' one each,
@@ -1387,6 +1417,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	F4SE::GetTaskInterface()->AddTaskPermanent(OnFrame);
 	TextureWait::Install();  // before every move, the texture requests the walk owes are handed over (TextureFlush.h)
 	LoadStart::Install();    // a door's Activate notes the move it queues, told as a door's (LoadingNotice.h)
+	PlacePick::Install();  // a friend's job whose marker isn't loaded here gets that very marker from its place (PlacePickRules.h)
 	ConsoleQueue::Install();  // our console commands asked for while the engine runs its console queue (a console save or load) wait for its end (ConsoleHold.h)
 	HavokGuard::Install();   // Havok's angle loop ends on a NaN instead of spinning for ever (HavokNan.h)
 	InertShots::Install();   // a friend's or a copy's missile flies here with no blast of its own (InertShot.h)

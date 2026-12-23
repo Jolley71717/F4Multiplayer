@@ -1634,6 +1634,21 @@ TEST("server session: heartbeats are answered at most ten times a second")
 	CHECK(Protocol::DecodeHeartbeat(acks[0])->token == 0);
 }
 
+TEST("server session: a test's Sync past ten in a second returns, with all that was delivered before it handled")
+{
+	Fixture f;
+	f.HoldClock();  // all in one second, however slow the machine
+	REQUIRE(f.Join(1, Fixture::MakeHello("Alice")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	Clear(f, { 1, 2 });
+	for (std::uint16_t i = 0; i < 30; ++i) {
+		f.fake->Deliver(1, Protocol::Encode(Status(i), MT::kReportStatus));
+		const auto toBob = Received(f, 2);
+		CHECK(Count(toBob, MT::kPlayerStatus) == 1);
+		CHECK(Count(toBob, MT::kHeartbeatAck) == 0);
+	}
+}
+
 TEST("server session: heartbeats don't use up the event budget")
 {
 	Fixture f;

@@ -5,6 +5,7 @@
 #include "game/EnableChain.h"
 #include "game/FoundDead.h"
 #include "game/Official.h"
+#include "game/StoryShare.h"
 #include "game/WorldSync.h"
 
 #include <algorithm>
@@ -333,6 +334,9 @@ namespace EnableParents
 	inline std::string Describe(const EnableChain::Plan& a_plan)
 	{
 		auto text = std::format("{} {:08X}", EnableChain::VerdictName(a_plan.verdict), a_plan.target);
+		if (a_plan.verdict == EnableChain::Verdict::kUnofficial && StoryShare::SharesPluginOf(a_plan.target)) {
+			text += " (that plugin's stories are shared: it stays off here while it is on for the friend)";
+		}
 		if (a_plan.overridden) {
 			text += " (a plugin outside the game's own files changes a link of its chain)";
 		}

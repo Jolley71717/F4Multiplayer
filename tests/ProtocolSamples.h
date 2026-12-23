@@ -5,6 +5,7 @@
 // player would, broken in the same ways, and read back what the server relays.
 
 #include "Protocol.h"
+#include "StoryWire.h"
 
 #include <cstdint>
 #include <functional>
@@ -173,6 +174,7 @@ namespace ProtocolSamples
 		s.push_back({ "SessionRules", Encode(SessionRulesChanged{ SessionRules{ .revive = false, .sharedStorage = true, .perPlayerLoot = true } }), D(DecodeSessionRules) });
 		// Two aliases of quests whose creature died in the session (DN119Fight's first molerat, then Salem's mirelurk), and none.
 		s.push_back({ "QuestAliasDeaths", Encode(QuestAliasDeaths{ { { 0x000BACBC, 3 }, { 0x001243D6, 26 } } }), D(DecodeQuestAliasDeaths) });
+		s.push_back({ "QuestAliasDeath", Encode(QuestAliasDeath{ { 0x000BACBC, 3 }, RUNTIME_REF, 1000.0f, 2000.0f, 100.0f }), D(DecodeQuestAliasDeath) });
 		s.push_back({ "QuestAliasDeathsNone", Encode(QuestAliasDeaths{}), D(DecodeQuestAliasDeaths) });
 		s.push_back({ "SessionWorld", Encode(SessionWorld{ 23 }), D(DecodeSessionWorld) });
 		s.push_back({ "SessionWorldNone", Encode(SessionWorld{ 0 }), D(DecodeSessionWorld) });
@@ -180,6 +182,25 @@ namespace ProtocolSamples
 		s.push_back({ "PlayerJoined", Encode(PlayerJoined{ 4, "Bob", 0x0001ABCD }), D(DecodePlayerJoined), false });
 		s.push_back({ "PlayerLeft", Encode(PlayerLeft{ 4 }), D(DecodePlayerLeft), false });
 		s.push_back({ "PlayerReloaded", Encode(PlayerReloaded{ 4 }), D(DecodePlayerReloaded), false });
+		for (const auto type : { MT::kReportStoryPlan, MT::kStoryPlan }) {
+			s.push_back({ "StoryQuest", Encode(StoryQuest{ 7, 1, 3, 0x05000800, 0x1122334455667788ull, StoryQuest::kAnyOrder,
+														{ { 10, StoryStage::kMoves, 10, 35, {} }, { 20, StoryStage::kHostile | StoryStage::kTakes, 0, 0, { 0x0001CBED, 0x05000A00 } } },
+														{ { 0x05000B00, false, 10 }, { 0x05000C01, true, 0 } }, { { 2, true }, { 300 } }, { 0x05000900 } },
+											  type), D(DecodeStoryQuest) });
+			s.push_back({ "StoryQuest none", Encode(StoryQuest{ 8 }, type), D(DecodeStoryQuest) });
+		}
+		for (const auto type : { MT::kStoryOffer, MT::kStoryAsk }) {
+			s.push_back({ "StoryOffer", Encode(StoryOffer{ 3 }, type), D(DecodeStoryOffer) });
+		}
+		for (const auto type : { MT::kReportStoryPicks, MT::kStoryPicks }) {
+			s.push_back({ "StoryPicks", Encode(StoryPicks{ 2, 0x05000800, { { 2, 1, 0x05000200 }, { 3, 0, 0x0001ABCD }, { 9, 0, RADIANT_UNSHARED_REF }, { 11, 0, 0 } } }, type), D(DecodeStoryPicks) });
+			s.push_back({ "StoryPicks asked", Encode(StoryPicks{ 2, 0x05000800 }, type), D(DecodeStoryPicks) });
+		}
+		for (const auto type : { MT::kReportStoryMove, MT::kStoryMove }) {
+			s.push_back({ "StoryMove", Encode(StoryMove{ 2, 5, StoryStep::kLanded, 0x05000800, 0x05000B00, 0, 0x0000003C, 100.0f, -200.0f, 30.0f }, type), D(DecodeStoryMove) });
+			s.push_back({ "StoryMove begun", Encode(StoryMove{ 2, 5, StoryStep::kBegun, 0x05000800, 0x05000B00 }, type), D(DecodeStoryMove) });
+			s.push_back({ "StoryMove stage", Encode(StoryMove{ 2, 6, StoryStep::kRuns, 0x05000800, 0x05000800, 0, 0, 0.0f, 0.0f, 0.0f, 50 }, type), D(DecodeStoryMove) });
+		}
 		s.push_back({ "ReportLoading", Encode(Loading{ 0, LoadingKind::kDoor, 1234 }, MT::kReportLoading), D(DecodeLoading), false });
 		s.push_back({ "PlayerLoading", Encode(Loading{ 4, LoadingKind::kFastTravel, 1234 }, MT::kPlayerLoading), D(DecodeLoading), false });
 		s.push_back({ "PlayerStates", Encode(PlayerStates{ 99, { { 1, MakeState(1) }, { 2, MakeState(2) } } }), D(DecodePlayerStates) });
@@ -593,6 +614,7 @@ namespace ProtocolSamples
 		case MT::kSessionWorld:
 		case MT::kSessionRules:
 		case MT::kQuestAliasDeaths:
+		case MT::kReportQuestAliasDeath:
 		case MT::kRollLives:
 		case MT::kNpcIdentities:
 		case MT::kReject:
@@ -600,6 +622,14 @@ namespace ProtocolSamples
 		case MT::kPlayerLeft:
 		case MT::kPlayerReloaded:
 		case MT::kReportLoading:
+		case MT::kReportStoryPlan:
+		case MT::kStoryPlan:
+		case MT::kReportStoryMove:
+		case MT::kStoryMove:
+		case MT::kStoryOffer:
+		case MT::kStoryAsk:
+		case MT::kReportStoryPicks:
+		case MT::kStoryPicks:
 		case MT::kPlayerLoading:
 		case MT::kPlayerStates:
 		case MT::kActorDied:

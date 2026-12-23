@@ -12,6 +12,7 @@
 #include <span>
 #include <tuple>
 #include <unordered_set>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -254,6 +255,30 @@ namespace StageLog
 		static constexpr auto        ANSWER = std::chrono::seconds(5);
 		static constexpr std::size_t MAX_TOLD = 16384;  // stages in all, as Queue::MAX_WAITING
 
+		enum class Drop : std::uint8_t
+		{
+			kTheirs,  // a friend has it too
+			kScene,   // a scene of the quest played here in between
+			kPast,    // the friends have the quest further on
+			kStart,   // no friend's stage was set, but the quest was started here for one
+		};
+		// One that isn't reported after all, for the log.
+		struct Dropped
+		{
+			std::uint16_t stage = 0;
+			std::uint16_t after = 0;  // the friend's stage set here before it
+			Drop          why = Drop::kTheirs;
+
+			bool operator==(const Dropped&) const = default;
+		};
+		static constexpr std::string_view Why(Drop a_why)
+		{
+			return a_why == Drop::kTheirs ? "a friend has it too" :
+			       a_why == Drop::kStart  ? "the quest was started here for a friend: taken for its start's doing" :
+			       a_why == Drop::kScene  ? "a scene of the quest played here in between, which the friends' games play too: taken for its doing" :
+			                                "the friends have a later stage of the quest: taken for its script's doing";
+		}
+
 		// The friends have this stage, live or in the session's list.
 		void Told(std::uint32_t a_quest, std::uint16_t a_stage)
 		{
@@ -278,11 +303,23 @@ namespace StageLog
 		}
 
 		// a_fresh: the quest's stages done here since the last look. a_reaction: moments after a friend's. The ones to report now.
-		[[nodiscard]] Stages Step(std::uint32_t a_quest, Stages a_fresh, bool a_reaction, Clock::time_point a_now)
+		// a_dropped: those that never will be, and why.
+		[[nodiscard]] Stages Step(std::uint32_t a_quest, Stages a_fresh, bool a_reaction, Clock::time_point a_now, std::vector<Dropped>* a_dropped = nullptr)
 		{
+			const auto drop = [&](const Dropped& a_which) {
+				if (a_dropped) {
+					a_dropped->push_back(a_which);
+				}
+			};
 			const auto it = quests.find(a_quest);
 			if (it == quests.end()) {
-				return a_reaction ? Stages{} : a_fresh;
+				if (!a_reaction) {
+					return a_fresh;
+				}
+				for (const auto stage : a_fresh) {
+					drop({ stage, 0, Drop::kStart });
+				}
+				return {};
 			}
 			auto& quest = it->second;
 			if (!a_reaction && quest.held.empty()) {
@@ -295,7 +332,13 @@ namespace StageLog
 				quest.due = a_now + ANSWER;
 			}
 			// One a friend has too is answered: it is the script's. With nothing else in doubt, the rest needn't wait.
-			std::erase_if(quest.held, [&](const Held& a_held) { return !a_held.own && quest.told.contains(a_held.stage); });
+			std::erase_if(quest.held, [&](const Held& a_held) {
+				if (a_held.own || !quest.told.contains(a_held.stage)) {
+					return false;
+				}
+				drop({ a_held.stage, a_held.after, Drop::kTheirs });
+				return true;
+			});
 			const bool doubt = std::ranges::any_of(quest.held, [](const Held& a_held) { return !a_held.own; });
 			if (a_reaction || (doubt && a_now < quest.due)) {
 				return {};
@@ -304,6 +347,8 @@ namespace StageLog
 			for (const auto& held : quest.held) {
 				if (held.own || (!held.scene && quest.told.upper_bound(held.after) == quest.told.end())) {
 					Insert(out, held.stage);
+				} else {
+					drop({ held.stage, held.after, held.scene ? Drop::kScene : Drop::kPast });
 				}
 			}
 			quest.held.clear();
@@ -662,6 +707,9 @@ namespace StageLog
 		static constexpr std::size_t MAX_WAITING = 16384;  // stages in all; more are refused
 		// MQ206's teleport between its 500 and 1200 takes about 10 s, its loading screen not counted.
 		static constexpr auto LOCK_TIMEOUT = std::chrono::seconds(90);
+		// A script known to run still (Runs): its quest's next stage waits for its end this long at most. It may itself
+		// wait for that next stage.
+		static constexpr auto MAX_SCRIPT = std::chrono::seconds(60);
 		static constexpr auto START_GRACE = std::chrono::seconds(2);
 
 		struct Stage
@@ -711,7 +759,9 @@ namespace StageLog
 		// more here (done, or the quest is already past it); Set(quest, stage) -> Set; Hold(quest,
 		// stage) -> Clock::duration: how long its script may run on once it reads done; SetsAnother(quest, stage): its
 		// script sets a stage of another quest (StageRules::SetsAnother); ForTargets(quest, stage, fn): fn(quest, stage) for
-		// each stage of another quest it is known to set (StageTargets::Of). A ready quest's
+		// each stage of another quest it is known to set (StageTargets::Of). Runs(quest, stage), if it has it: the game
+		// says that the stage's script runs now (a quest mod's: how long it waits isn't known by hand); its quest's next
+		// stage waits for its end, at most MAX_SCRIPT. A ready quest's
 		// settled stages are dropped (AlreadyDone), and all of a quest that is gone. Returns the stages given up on:
 		// set, but not done TIMEOUT later. While the game is paused nothing is set, and the time since
 		// the last poll doesn't count against any hold or timeout, nor the lock's.
@@ -727,6 +777,7 @@ namespace StageLog
 				for (auto& [id, entry] : quests) {
 					entry.since += sinceLast;
 					entry.holdUntil += sinceLast;
+					entry.scriptUntil += sinceLast;
 				}
 				lastSettled += sinceLast;
 				return {};
@@ -752,6 +803,8 @@ namespace StageLog
 						count -= entry.stages.erase(entry.setting->stage);
 						entry.holdUntil = a_now + entry.setting->hold;
 						entry.holdFrom = entry.setting->from;
+						entry.script = entry.setting->stage;
+						entry.scriptUntil = a_now + MAX_SCRIPT;
 						entry.setting.reset();
 					} else if (a_now - entry.since >= TIMEOUT) {
 						gaveUp.push_back({ id, entry.setting->stage });
@@ -766,10 +819,14 @@ namespace StageLog
 						entry.setting.reset();
 					}
 				}
-				const bool holding = a_now < entry.holdUntil;
+				if (entry.script && !(a_now < entry.scriptUntil && Runs(a_game, id, *entry.script))) {
+					entry.script.reset();
+				}
+				const bool timed = a_now < entry.holdUntil;
+				const bool holding = timed || entry.script;
 				if (entry.setting && entry.setting->hold > Clock::duration::zero()) {
 					blockedFrom = (std::min)(blockedFrom, entry.setting->from);
-				} else if (holding) {
+				} else if (timed) {  // a script that runs on holds its own quest alone
 					blockedFrom = (std::min)(blockedFrom, entry.holdFrom);
 				}
 				const bool goesOn = state == Quest::kReady || state == Quest::kStart;
@@ -882,12 +939,12 @@ namespace StageLog
 					break;
 				}
 			}
-			std::erase_if(quests, [&](const auto& a_entry) { return a_entry.second.stages.empty() && a_now >= a_entry.second.holdUntil; });
+			std::erase_if(quests, [&](const auto& a_entry) { return a_entry.second.stages.empty() && a_now >= a_entry.second.holdUntil && !a_entry.second.script; });
 
 			// The lock's time runs only while nothing of its quests is being set or running on.
 			if (lock) {
 				const bool trying = std::ranges::any_of(quests, [&](const auto& a_entry) {
-					return Locks(a_entry.first) && (a_entry.second.setting || a_now < a_entry.second.holdUntil);
+					return Locks(a_entry.first) && (a_entry.second.setting || a_now < a_entry.second.holdUntil || a_entry.second.script);
 				});
 				lock->idle = trying ? Clock::duration::zero() : lock->idle + sinceLast;
 			}
@@ -986,6 +1043,8 @@ namespace StageLog
 			Clock::time_point                      since{};
 			Clock::time_point                      holdUntil{};  // the last stage's script may still be running
 			std::uint64_t                          holdFrom = 0;
+			std::optional<std::uint16_t>           script;  // the last stage, while the game says its script runs (Runs)
+			Clock::time_point                      scriptUntil{};
 			bool                                   questWaits = false;   // its next stage waited at its last turn (Set::kQuestWaits, kStartsWait)
 			bool                                   holdsStarts = false;  // ... and holds the starts and the setters behind it (Set::kStartsWait)
 			bool                                   goesOn = false;       // its stages are being set, or can be (at the last poll)
@@ -997,6 +1056,16 @@ namespace StageLog
 			std::uint32_t   release = 0;
 			Clock::duration idle{};  // play since a stage of its quests was last being set or running on
 		};
+
+		template <class Game>
+		static bool Runs(Game& a_game, std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			if constexpr (requires { a_game.Runs(a_quest, a_stage); }) {
+				return a_game.Runs(a_quest, a_stage);
+			} else {
+				return false;
+			}
+		}
 
 		[[nodiscard]] bool Locks(std::uint32_t a_quest) const { return lock && (a_quest == lock->quest || a_quest == lock->release); }
 

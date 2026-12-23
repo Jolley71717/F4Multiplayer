@@ -43,6 +43,8 @@
 #include "game/MachineShare.h"
 #include "game/Destructibles.h"
 #include "game/MovedObjects.h"
+#include "game/PlannedQuests.h"
+#include "game/StoryShare.h"
 #include "game/SessionDeaths.h"
 #include "game/StartHold.h"
 #include "game/StartHolds.h"
@@ -575,10 +577,10 @@ namespace WorldSync
 			return 0;
 		}
 
-		// The reference aliases of the game's own quests that name an actor: its unique actor (the NPC_ it was placed as, for
-		// one built from a leveled list: Automatron's caravan robots), its forced reference, or the references of a type in a
-		// location the quest names (LocTypeAliases.h: Swan). Indexed once, by the NPC_ a unique actor names and the reference
-		// the others do (the quests' definitions don't change in play), so a marker's
+		// The reference aliases of the game's own quests, and of those in the host's plan, that name an actor: its unique actor
+		// (the NPC_ it was placed as, for one built from a leveled list: Automatron's caravan robots), its forced reference, or the references of a type in a
+		// location the quest names (LocTypeAliases.h: Swan). Indexed once a plan, by the NPC_ a unique actor names
+		// and the reference the others do (the quests' definitions don't change in play), so a marker's
 		// children are looked up without a pass over every quest each (EnableParents::WaitingForStartUnder).
 		struct NamingAlias
 		{
@@ -587,7 +589,7 @@ namespace WorldSync
 		};
 		struct NamingIndex
 		{
-			bool                                                        built = false;
+			PlannedQuests::ReadFor                                      built;          // for the plan as it is now
 			std::unordered_map<std::uint32_t, std::vector<NamingAlias>> byUniqueActor;  // by the NPC_
 			std::unordered_map<std::uint32_t, std::vector<NamingAlias>> byForced;       // by the reference
 			LocTypeAliases::Index                                       byLocType;      // by the reference
@@ -642,16 +644,18 @@ namespace WorldSync
 
 		const NamingIndex& Naming()
 		{
-			if (namingIndex.built) {
+			const auto revision = StoryShare::Revision();
+			if (!namingIndex.built.Stale(revision)) {
 				return namingIndex;
 			}
 			const auto handler = RE::TESDataHandler::GetSingleton();
 			if (!handler) {
 				return namingIndex;
 			}
-			namingIndex.built = true;
+			namingIndex = {};  // the plan's quests may be others than the last time
+			namingIndex.built.Read(revision);
 			for (const auto quest : handler->GetFormArray<RE::TESQuest>()) {
-				if (!quest || !Official::IsOfficialForm(quest)) {
+				if (!quest || !PlannedQuests::Counts(Official::IsOfficialForm(quest), StoryShare::Shares(quest->GetFormID()))) {
 					continue;
 				}
 				for (const auto alias : quest->aliases) {
@@ -683,12 +687,12 @@ namespace WorldSync
 			for (const auto& [id, aliases] : namingIndex.byForced) {
 				forced += aliases.size();
 			}
-			REX::INFO("WorldSync: the game's own quests name {} actor(s) by unique actor ({} aliases) {} reference(s) by forced alias ({} aliases) and {} by type in a location ({} aliases)",
+			REX::INFO("WorldSync: the game's own quests and the plan's name {} actor(s) by unique actor ({} aliases), {} reference(s) by forced alias ({} aliases) and {} by type in a location ({} aliases)",
 				namingIndex.byUniqueActor.size(), unique, namingIndex.byForced.size(), forced, namingIndex.byLocType.Refs(), namingIndex.byLocType.Aliases());
 			return namingIndex;
 		}
 
-		// A quest of the game's own that has never run here and needs the actor alive to start (RemoteEdits::KillWaitsForStart),
+		// A quest of the game's own, or of the host's plan, that has never run here and needs the actor alive to start (RemoteEdits::KillWaitsForStart),
 		// or null.
 		// a_wanted(quest): only such a quest counts.
 		template <class Wanted>
@@ -2684,9 +2688,10 @@ namespace WorldSync
 					ownersLastWord.erase(word);
 				}
 				const bool copy = Spawns::OwnIdOf(local) == 0;
-				const auto id = Spawns::OnLocalDeath(local);  // first: a kill made here for a friend's report is forgotten
 				// Reported as it began to fall (ReportRuntimeFalling): not again at the end of the fall.
-				if (spawnFalls.TakeReported(local, now) || id == 0) {
+				const bool fallReported = spawnFalls.TakeReported(local, now);
+				const auto id = Spawns::OnLocalDeath(local, fallReported);  // first: a kill made here for a friend's report is forgotten
+				if (fallReported || id == 0) {
 					continue;
 				}
 				if (copy && !NpcHold::ReportCopyDeath(byOwnersWord, killerNamed)) {

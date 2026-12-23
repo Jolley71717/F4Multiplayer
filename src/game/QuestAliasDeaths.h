@@ -62,6 +62,10 @@
 // alone and loads finds its enemies alive). A death a friend may have seen stays a shared event: the host's game hears it,
 // and its new creature of that alias is held as in any other game, as a friend's copy of it lies dead.
 //
+// A creature that died without being shared (one blow before it turned hostile, past our share of spawns, or before the
+// server answered) is no spawn's death, so its game says so itself (kReportQuestAliasDeath, Reports): the server lists its
+// alias as it does a spawn's, unless another game still has a live one of it.
+//
 // A collection's member (Match::kNear) or a script's placing (Match::kPlaced) is left as it was: neither names one creature
 // by its alias alone.
 namespace QuestAliasDeaths
@@ -113,6 +117,14 @@ namespace QuestAliasDeaths
 			}
 		}
 
+		// Those of the quests a_of says are let go (their mod is another version now, where an alias's number may stand for
+		// someone else): how many went.
+		template <class Of>
+		std::size_t Forget(Of&& a_of)
+		{
+			return std::erase_if(entries, [&](const Entry& a_entry) { return a_of(a_entry.key.quest); });
+		}
+
 		void Clear() { entries.clear(); }
 
 		[[nodiscard]] std::vector<Key> Keys() const { return For(false); }
@@ -158,6 +170,38 @@ namespace QuestAliasDeaths
 		Key  key;
 		bool judged = false;
 	};
+
+	// The alias a creature of ours is reported dead under when nothing shared it: the one it would have been shared under
+	// (QuestActors::Canonical, the lowest of its keys), as the grant of a new one takes that alias off the list. None when
+	// that one isn't judged.
+	[[nodiscard]] constexpr std::optional<Key> ToReport(std::span<const Held> a_keys)
+	{
+		const Held* lowest = nullptr;
+		for (const auto& held : a_keys) {
+			if (held.key.quest != 0 && (!lowest || held.key < lowest->key)) {
+				lowest = &held;
+			}
+		}
+		return lowest && lowest->judged ? std::optional{ lowest->key } : std::nullopt;
+	}
+
+	// A creature of ours that died here, as its death event finds it.
+	struct Fallen
+	{
+		bool inSession = false;        // we are in a session
+		bool held = false;             // we killed it because its alias is on the list
+		bool killedForReport = false;  // we killed it for another game's report of its death
+		bool shared = false;           // a spawn of ours the server granted: its death is reported as that spawn's
+		bool friends = false;          // it stands for a friend's spawn: that one's death is the session's
+		bool reported = false;         // its death went out as it began to fall (NpcHold::SpawnFalls); its spawn may be over since, so shared no longer says it
+	};
+
+	// Whether its death goes to the server under its alias (ToReport): only when nothing else tells it, and never one the
+	// session's own word killed here.
+	[[nodiscard]] constexpr bool Reports(const Fallen& a_fallen)
+	{
+		return a_fallen.inSession && !a_fallen.held && !a_fallen.killedForReport && !a_fallen.shared && !a_fallen.friends && !a_fallen.reported;
+	}
 
 	enum class Verdict
 	{

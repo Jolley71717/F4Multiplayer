@@ -1872,7 +1872,17 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   one waits unshared, and is killed once they are set (`Book::KilledFor`). After a welcome or a load a single alias's creature waits, not shared, until the list has come
   (`aliasWaited=`). This also carries the death of one that was not paired (unloaded or far off in our game while the
   owner killed theirs). Ours, loaded later, is killed rather than shared back. `net status` spawns gains `aliasDeaths:
-  aliasDead= aliasListed= aliasDiedHere= aliasHeld= aliasWaited=`.
+  aliasDead= aliasListed= aliasDiedHere= aliasHeld= aliasWaited= aliasTold=`.
+
+  A creature can die without being a spawn: killed in one blow while calm, past its player's share of spawns, or before the
+  server answered its report. No spawn's death lists its alias then, so its game says it (`kReportQuestAliasDeath` 231, the
+  quest, the alias and where the corpse lies), under the alias it would have been shared by, noted at each scan while it lived.
+  Never one held for the list or killed for another game's report, nor one a spawn stands for (`QuestAliasDeaths::Reports`).
+  The server takes it as it takes a death report. The quest is one of a plugin the session has, the place is near a joiner,
+  and a joiner has the budget of deaths and a quarter of the list (`MAX_ALIAS_DEATHS_PER_PLAYER`). `friendNear` decides
+  whether it is the host's own, as for a spawn. A live spawn of that alias stands over the report, unless it is the very one
+  the sender asked for and had no answer to, which ends as a spawn that died does. A death while a player is out of the
+  session is not told.
 
   Only a quest the engine runs once is judged (`QuestAliasDeaths::Judged`: the run-once flag, `TESQuest::data.flags`
   0x100). Its start (+66E340, ID 2207784) sets `TESQuest::alreadyRun` (+0x2B6), EnsureQuestStarted (+66B440, ID 2207742)
@@ -1893,8 +1903,8 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   new creature of that alias is held as in any other game. An alias stays the host's own only while every death of it on
   the list was.
 
-  Not covered are a collection's members and a script's placings (neither names one creature by its alias), a spawn let
-  go of before it died (its death is no spawn's), a joiner's own fight seen by nobody before it loads an older save (only
+  Not covered are a collection's members and a script's placings (neither names one creature by its alias), a death
+  while its player is out of the session, a joiner's own fight seen by nobody before it loads an older save (only
   the host's world is the truth about its own fights, as for NPCs), and Quest.Reset on a run-once quest that starts
   enabled, which starts it again (+1185E50 calls BeginStartUpQuest +7FF280, ID 2214209, with no run-once check). The
   game's scripts that reset their own quest reset ones that run again (MS04MemoryDenSceneHandler, the Institute's InstR
@@ -5739,14 +5749,73 @@ loaded, since `OnGameLoaded` reads the switch at each load until it has run once
 game loaded with it on: the engine binds quests' scripts from a queue it empties as a new or loaded game completes, so at data
 load few or none are bound, and facts read before any was make every verdict unknown. On the main thread it reads the
 game's quests, and from the VM the scripts bound to each and their properties (copied as the VM copies a variable,
-under its lock of the bound scripts); on a worker thread, each script's .pex through the game's own resource loader (the
+under its lock of the bound scripts), and each quest's stage fragments from the VM's own table of them, the one the
+game runs a fragment from (FragmentSystem: the script and function of each stage, with the fragment script's properties
+as its VMAD gave them). The fragment script is run unbound, never one of the quest's bound scripts: the first shadow
+runs looked for fragments among those and found none, so every verdict was "no effect". A mod
+may name a property anything, so a script's variable is told by the form it holds where every quest, scene or line with
+that script holds the same (common/QuestReading.cpp): a quest, a scene, the player, the player's faction. A SetStage whose
+quest or stage can't be told makes the verdict unknown. On a worker thread, each
+script's .pex through the game's own resource loader (the
 order of loose files and archives is the game's); then it logs one `QuestClassifier:` line for each stage of each
 shared quest of the plugins other than the four masters, 5,000 at most. Nothing is set, skipped or held by what it says.
 A stage that reaches a quest one of whose bound scripts could not be read is unknown (its fragments may be there).
 It stops at 8,000 scripts, 256 MB of facts or 2 minutes, reading included, and at quit, where it is waited for. With
 the developer channel on it also judges the masters' shared quests, sums up in one line how the verdicts stand against
-the hand rows, and keeps each quest's lines for `questverdicts <questHex>`. A hand row will always win, and a derived verdict will never apply to
+the hand rows, and keeps each quest's lines for `questverdicts <questHex>`. `questverdicts run` judges at once, for a
+game the console's `coc` started from the main menu, which loads no game. A plain account with the measured numbers and the
+steps to using it is in [QUEST-CLASSIFIER.md](QUEST-CLASSIFIER.md). A hand row will always win, and a derived verdict will never apply to
 a master's quest; the next steps switch derived verdicts on one kind at a time for modded quests.
+
+#### Conversations (common/SceneClassifier.h)
+
+A quest that goes on by talking is the one players notice: each had to talk to every NPC of a mod's opening, because
+the stages that talking sets were each player's own. The classifier reads the conversations too, from the game's
+memory as it holds them, on the main thread with the quests (src/game/QuestClassifierGame.cpp, GatherDialogue). Only the
+stages they set come from the plugins' files (common/PluginStages.h): the game keeps those in four tables for all quests
+together, by address (+6363F0, +642A00, +641660, +69F260, IDs 2206834, 2207053, 2207018, 2208460), with no lock, and its
+loader adds to them on its own thread whenever any quest's scenes and lines load. A scene or line whose record can't be
+read leaves its quest unsure.
+
+- each scene: its quest, the stages it sets as it begins and ends, as each phase begins and ends and as a timer action
+  ends (SCQS, from the record the game took), whether it begins as its quest starts (FNAM's first bit), and each action:
+  who says it (the alias), the topics it says (dialogue: one; NPC response and player dialogue: the four the player's
+  choice answers to and the four the NPC says back; BGSSceneAction::Load +63D150 ID 2206940, the conversation actions'
+  +412460 ID 2196780 and +414450 ID 2196809), the scenes it starts;
+- who speaks: the alias's fill as the quest's alias data holds it (+62C850 ID 2206688): one forced to the player,
+  a unique actor or a forced unique NPC, a forced placed NPC, or anyone matching (by conditions, an event, created,
+  near another alias): generic;
+- each topic's lines: the stages a line sets as it begins and ends (TIQS, from its record; the runtime
+  posts the line's begin and end, +69F5A0 ID 2208465), the scene it starts (+69EBC0 ID 2208453), the line whose
+  responses and script it shares (its data line);
+- the fragments of scenes and lines from the VM's own tables (FragmentSystem's scene and topic info fragments, filled
+  from each form's VMAD: +10BB670 ID 2250504 and +10BB430 ID 2250503), read as the stage fragments are.
+
+A stage that starts a scene was unknown until now; the scene is now walked: its own fragments, the stages it sets and,
+in a game, every line its actions say with their fragments (a fragment's `GetOwningQuest()` is the line's or the
+scene's quest). A scene that says a topic or line the facts lack, or a line whose script could not be read, is unknown.
+On the installed base game, 1,014 of the 4,566 shared quest stages were unknown for a scene they start; none is now (the
+local parity test, with questscan's facts, which hold no lines).
+
+Each scene, and each stage some dialogue sets, gets a kind; the advice is what sharing would do, and nothing applies it yet:
+
+- **talk-advance**: the player picks a line (player dialogue or NPC response) or an alias forced to the player speaks,
+  and the scene or one of its lines sets a stage; or the stage is set by a player's line outside any scene (a player
+  dialogue topic, a greeting). Share the stage; don't replay the scene: a friend who wasn't there gets the stage and
+  skips the talk. This is the mod quest's opening above.
+- **player-talk**: the player talks, nothing is set: either player's own, mirrored to the friend as a watcher at most.
+- **watched-advance**: NPCs only, and a stage is set (or a stage set by an NPC's own line, a bark): share the stage; the
+  scene plays where its NPCs run and the friend watches it.
+- **ambient**: NPCs only, nothing set: local only.
+- **unknown**: never applied.
+
+With the shadow mode on, each shared quest's block gets one line per scene (`QuestClassifier: <quest> scene <form>
+<editor id>: <kind>: <advice>; <who talks>; speakers: ...; sets ...; started by ...`), a stage some dialogue sets says so
+after its verdict (`; dialogue: talk-advance (a player's line <form> in the scene <form>): share the stage, don't
+replay the scene`), and one line sums up the kinds, the lines read, the stages reached by dialogue and how many stages
+the scenes made known. With the developer channel on the masters get the same, and the stages their dialogue reaches
+are set against the hand rows (how many have one, by its flags). A scene of NPCs
+alone with a speaker filled from another alias or from outside is unknown: it may be the player.
 
 ### Fades (src/game/FadeWatch.cpp, FadeGuard.h)
 

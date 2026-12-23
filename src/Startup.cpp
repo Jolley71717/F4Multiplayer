@@ -94,17 +94,10 @@ namespace Startup
 
 		void GatherSteam(StartupCheck::Facts& a_facts)
 		{
-			// The game's own steam_api64.dll (Fallout4.exe imports it); asking whether the Steam client runs needs no
-			// SteamAPI_Init (it reads Steam's registry entry for its process).
-			const auto steam = GetModuleHandleW(L"steam_api64.dll");
-			a_facts.steamLibrary = steam != nullptr;
-			if (!steam) {
-				return;
-			}
-			using Running = bool (*)();
-			if (const auto running = reinterpret_cast<Running>(GetProcAddress(steam, "SteamAPI_IsSteamRunning"))) {
-				a_facts.steamRunning = running();
-			}
+			// The game's own steam_api64.dll (Fallout4.exe imports it). Its SteamAPI_IsSteamRunning isn't asked here: at F4SE's
+			// load it was seen to say no while Steam ran. The session looks once the game's data is ready, when the game has
+			// called SteamAPI_Init (+11C4580, ID 2255123).
+			a_facts.steamLibrary = GetModuleHandleW(L"steam_api64.dll") != nullptr;
 		}
 
 		StartupCheck::Facts Gather(const F4SE::QueryInterface* a_f4se)

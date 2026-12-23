@@ -77,6 +77,7 @@
 #include "game/Spawns.h"
 #include "game/EnableParents.h"
 #include "game/Story.h"
+#include "game/StoryShare.h"
 #include "game/SharedGates.h"
 #include "game/SneakKey.h"
 #include "game/StandInSeat.h"
@@ -2943,6 +2944,16 @@ namespace DevCommands
 			return id ? Spawns::DescribeShare(*id) : "error: usage: sharewhy <refHex>";
 		}
 
+		// sharehold on|off: our game offers no new spawn while on (Spawns::HoldNewShares).
+		std::string ShareHold(std::string_view a_args)
+		{
+			if (a_args != "on" && a_args != "off") {
+				return "error: usage: sharehold on|off";
+			}
+			Spawns::HoldNewShares(a_args == "on");
+			return std::format("sharehold={}", a_args);
+		}
+
 		// gap <ref|spawn> <ref|spawn> | gap <ref|spawn> <x> <y>: how far apart two references stand (in 3D), or a reference
 		// from a point (in x and y), and whether the two are in one cell or worldspace (always, for a point). A spawn id names
 		// our copy of it. "gap=<units> sameSpace=<bool> a=<id> at=(<x>,<y>,<z>) b=<id|point>", at= where a stands. The rig reads whether a copy walks beside the NPC
@@ -3082,10 +3093,29 @@ namespace DevCommands
 
 		// questverdicts <questHex>: the quest classifier's verdicts on a quest's stages, as its shadow mode logged them at data load
 		// (QuestClassifierGame.h), or why it has none.
+		// questverdicts run: judges now (the lane tools/fastlane/questclassifier.lane).
 		std::string QuestVerdicts(std::string_view a_args)
 		{
+			if (a_args == "run") {
+				return QuestClassifierGame::Run();
+			}
 			const auto id = ParseHex(a_args);
-			return id ? QuestClassifierGame::Describe(*id) : "error: usage: questverdicts <questHex>";
+			return id ? QuestClassifierGame::Describe(*id) : "error: usage: questverdicts <questHex> | run";
+		}
+
+		// stories [on | off | ini]: the stories of quest mods shared (StoryShare). on and off stand for the host's bShareModQuests in
+		// this run of the game alone, from the next start of hosting (net stophost, net host): nothing is written, so a test has
+		// nothing to put back. ini: the file's value again.
+		std::string Stories(std::string_view a_args)
+		{
+			if (!a_args.empty()) {
+				if (a_args != "on" && a_args != "off" && a_args != "ini") {
+					return "error: usage: stories [on | off | ini]";
+				}
+				StoryShare::SetForThisRun(a_args == "ini" ? std::nullopt : std::optional{ a_args == "on" });
+				return std::format("set={}, from the next start of hosting", a_args);
+			}
+			return StoryShare::Describe();
 		}
 
 		// scripts <refHex>: the script objects bound to a reference, as the VM's ForEachBoundObject visits them. Walked
@@ -5231,7 +5261,7 @@ namespace DevCommands
 			return "error: log [level info|debug | flush | path]";
 		}
 
-		// net [connect <address> | leave | stophost | host]: leave and stophost are the in-game menu's Leave and Stop
+		// net [connect <address> | leave | stophost | host | direct [on|off]]: leave and stophost are the in-game menu's Leave and Stop
 		// hosting (the session ends here, as a player's would); host starts hosting again.
 		std::string Net(std::string_view a_args)
 		{
@@ -5251,6 +5281,9 @@ namespace DevCommands
 			if (args.size() == 1 && args[0] == "stophost") {
 				Session::StopHosting();
 				return "stopped hosting";
+			}
+			if (args.size() == 1 && args[0] == "direct") {
+				return Config::Get().directJoin ? "direct=on" : "direct=off";  // the setting, not whether the port is open
 			}
 			if (args.size() == 2 && args[0] == "direct" && (args[1] == "on" || args[1] == "off")) {
 				// Joins by address on or off at run time (the menu's switch): the rig checks that nobody else is dropped.
@@ -6450,6 +6483,7 @@ namespace DevCommands
 			Entry{ "radiantstart", RadiantStart },
 			Entry{ "queststart", QuestStartCommand },
 			Entry{ "questverdicts", QuestVerdicts },
+			Entry{ "stories", Stories },
 			Entry{ "global", Global },
 			Entry{ "combat", Combat },
 			Entry{ "enemies", Enemies },
@@ -6474,6 +6508,7 @@ namespace DevCommands
 			Entry{ "describe", Describe },
 			Entry{ "gap", Gap },
 			Entry{ "sharewhy", ShareWhy },
+			Entry{ "sharehold", ShareHold },
 			Entry{ "openstate", OpenState },
 			Entry{ "enablechain", EnableChainCommand },
 			Entry{ "gate", Gate },

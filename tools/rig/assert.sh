@@ -369,7 +369,10 @@ mouse_why() { local m; m=$(dc "$1" mousedev 2>/dev/null); case "$m" in raw=*) pr
 # input.ps1 gave no answer twice). Returns 0 only for ok and moved: on anything else the caller sends NO click (the host is the
 # maintainer's PC, and a click there lands on whatever covers the game: an error box's button, another app). The cursor stays
 # where it is put, so one call places the clicks after it too. The VM's desktop has nothing over its game: a no-op there.
-_spot_probe() { powershell -NoProfile -ExecutionPolicy Bypass -File "$INPUT_PS1" -Spot 2>/dev/null | tr -d '\r' | grep '^spot=' | tail -1; }
+# host_is_locked: the PC's lock screen covers the host's game (dcfast.sh's focus says so): no real mouse or key can reach it, and the
+# dev channel's click and key go to the virtual pad there, so input.ps1's do too.
+host_is_locked() { [[ "$(dc host focus)" == *"front=yes(locked)"* ]]; }
+_spot_probe() { host_is_locked && { echo "spot=ok (the PC is locked: the pad's trigger, no cursor)"; return; }; powershell -NoProfile -ExecutionPolicy Bypass -File "$INPUT_PS1" -Spot 2>/dev/null | tr -d '\r' | grep '^spot=' | tail -1; }
 click_spot() {
 	CLICK_SPOT=""; [ "$1" = host ] || return 0
 	CLICK_SPOT=$(_spot_probe); [ -n "$CLICK_SPOT" ] || { sleep 1; CLICK_SPOT=$(_spot_probe); }
@@ -395,7 +398,15 @@ spot_or_broken() { click_spot "$1" && return 0; rig_broken input "$2" "$(spot_wh
 # mod's: a rig-broken input failure quoting the line, and 1, so the caller stops its clicks or throws instead of reading a step
 # with no shot, no throw or health that agrees trivially as the mod's failure. 0 when the input went. input.ps1 ending with no
 # line and a non-zero exit is said as such. The VM's input goes through the dev channel, never this.
-_input_run() { local o; o=$(powershell -NoProfile -ExecutionPolicy Bypass -File "$INPUT_PS1" "$@" 2>/dev/null); local r=$?; printf '%s\n' "$o" | tr -d '\r'; return $r; }
+_input_run() {
+	local o ms
+	if host_is_locked; then
+		ms=$(grep -oE -- '-HoldMs [0-9]+' <<<"$*" | grep -oE '[0-9]+$')
+		case "$1" in -Click) o="click ${ms:-60}";; -Key) o="key $2 ${ms:-60}";; *) o="";; esac
+		if [ -n "$o" ]; then o=$(dc host "$o"); echo "$o"; [[ "$o" == *"on the pad instead: "* ]]; return; fi
+	fi
+	o=$(powershell -NoProfile -ExecutionPolicy Bypass -File "$INPUT_PS1" "$@" 2>/dev/null); local r=$?; printf '%s\n' "$o" | tr -d '\r'; return $r;
+}
 host_input() {
 	local label=$1 out rc refused; shift
 	out=$(_input_run "$@"); rc=$?

@@ -936,6 +936,37 @@ TEST("radiants: a settler of the friend's settlement that isn't loaded here at t
 	CHECK(!SameTargets(Compare(bosr05, fills, resolve, ours, plan.unforced)));
 }
 
+TEST("radiants: a marker the game made a stand-in for, which no look-up by its id finds, is the friend's when the alias holds that very id")
+{
+	constexpr std::uint32_t MARKER = 0x0001A2B3, OTHER = 0x0001A2B4;
+	const std::vector<Alias> job{ { 1, LOC, Fill::kSource, false, "Dungeon" }, { 8, REF, Fill::kSource, false, "marker" } };
+	const std::vector<RadiantFill> fills{ { 1, 1, CORVEGA }, { 8, 0, MARKER } };
+	const auto unfound = [](Kind a_kind, std::uint32_t a_form) { return a_kind == REF ? std::nullopt : Resolve(a_kind, a_form); };
+	std::uint32_t held = MARKER;
+	const auto    here = [&](Kind a_kind, std::uint32_t) { return a_kind == LOC ? CORVEGA : held; };
+	CHECK(Compare(job, fills, unfound, here).empty());
+	held = OTHER;
+	CHECK(!SameTargets(Compare(job, fills, unfound, here)));
+	held = 0;
+	CHECK(!SameTargets(Compare(job, fills, unfound, here)));
+
+	// An id each game gives by itself says nothing when it is the same here.
+	const std::vector<RadiantFill> runtime{ { 1, 1, CORVEGA }, { 8, 0, RUNTIME_NPC } };
+	held = RUNTIME_NPC;
+	CHECK(!SameTargets(Compare(job, runtime, unfound, here)));
+
+	// An optional pick that only pushes its target into another alias (OnlyAnotherWayIn), the target a stand-in here.
+	const std::vector<Alias> pushed{ { 10, REF, Fill::kSource, true, "FoundPlace" }, { 6, REF, Fill::kByOthers, false, "Place" } };
+	std::uint32_t found = 0, place = MARKER;
+	const auto    both = [&](Kind, std::uint32_t a_alias) { return a_alias == 10 ? found : place; };
+	const std::vector<RadiantFill> theyFound{ { 10, 0, MARKER }, { 6, 0, MARKER } }, weFound{ { 10, 0, 0 }, { 6, 0, MARKER } };
+	CHECK(SameTargets(Compare(pushed, theyFound, unfound, both)));
+	place = OTHER;
+	CHECK(!SameTargets(Compare(pushed, theyFound, unfound, both)));
+	found = place = MARKER;
+	CHECK(SameTargets(Compare(pushed, weFound, unfound, both)));
+}
+
 TEST("radiants: a friend's run whose start failed on a needed alias this game can't force (the host's spokesman, no settler here) is asked again with that alias alone loosened")
 {
 	// MinRadiantOwned01's aliases (some of them), as Fallout4.esm 1.11.240 files them: SettlementSpokesman (6, flags 0xC08)
@@ -2148,6 +2179,10 @@ TEST("radiants: how the job was given is the last byte of a run's start, and a s
 		CHECK(packet.back() == Protocol::RADIANT_INTRO_PRESTON);
 		packet.back() = Protocol::RADIANT_INTRO_MASK;
 		CHECK(Protocol::DecodeRadiantStart(packet).has_value());
+		packet.back() |= Protocol::RADIANT_FRESH;
+		const auto fresh = Protocol::DecodeRadiantStart(packet);
+		CHECK(fresh && fresh->fresh && !back->fresh && fresh->intro == Protocol::RADIANT_INTRO_MASK);
+		CHECK((Protocol::Encode(*fresh, type) == packet));
 		packet.back() = 4;  // no such way
 		CHECK(!Protocol::DecodeRadiantStart(packet).has_value());
 		packet.pop_back();  // protocol 77's start
