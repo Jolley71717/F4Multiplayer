@@ -159,7 +159,8 @@ enter_both() { bash "$RIG/dcfast.sh" both "console coc $1" >/dev/null 2>&1; slee
 # Each is also sent by its bare name (no ":Section"): the plugin found that the game's Prefs collection keys bSaveOnTravel with no
 # section at all (src/game/AutoSaveRules.h), and a console setini of "bSaveOnTravel:MAIN" did not stop the fast-travel autosave on
 # the VM. Whichever name the console finds is set; the other is a no-op ("not found" in the console).
-AUTOSAVE_OFF="fAutosaveEveryXMins:SaveGame=99999 bSaveOnTravel:MAIN=0 bSaveOnWait:MAIN=0 bSaveOnRest:MAIN=0 bSaveOnPause:MAIN=0"
+# bDisableAutoSave is the game's own switch over them all: both places that make an autosave (+BFB1F0, +BFED40 in 1.11.240) ask it first.
+AUTOSAVE_OFF="fAutosaveEveryXMins:SaveGame=99999 bSaveOnTravel:MAIN=0 bSaveOnWait:MAIN=0 bSaveOnRest:MAIN=0 bSaveOnPause:MAIN=0 bDisableAutoSave:SaveGame=1"
 # rig_autosave_off <host|vm|both|up>: AUTOSAVE_OFF by console setini (dev `console`) in that game, or both (up: each game that
 # answers `status`; one that doesn't is said and left). In the game's memory only: setini writes no ini file, and a setting lasts
 # as long as the game's process, so a game started again needs it again (the start helpers call it: guard.sh rig_start, steps.sh
