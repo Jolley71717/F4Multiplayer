@@ -553,7 +553,7 @@ namespace
 	// order (+DB9C00, +DB9CA0): here the rider's always comes first, the worst there is. A rider with an interaction, or that
 	// follows somebody, is in the second lot (+DBCE90). The seat's node is hung by a queued task, after the main thread's turn, and has the
 	// bird's place from the bird's next update on.
-	struct Flight
+	struct FlownRide
 	{
 		static constexpr float SPEED = 25.0f;
 
@@ -595,7 +595,7 @@ TEST("ride book: in flight a rider is updated after its bird, seated or fixed, s
 	for (const bool engine : { true, false }) {
 		FakeBody body{ .engine = engine };
 		SeatBook book;
-		Flight   flight;
+		FlownRide   flight;
 		book.Sit(AtPassenger(), body, engine, true);
 		flight.Frame(body);
 		for (int frame = 0; frame < 100; ++frame) {
@@ -605,7 +605,7 @@ TEST("ride book: in flight a rider is updated after its bird, seated or fixed, s
 		if (!engine) {
 			body.carried = false;  // in its bird's lot it is one step of the bird off: what the lane measured
 			flight.Frame(body);
-			CHECK(flight.Off() == Flight::SPEED);
+			CHECK(flight.Off() == FlownRide::SPEED);
 		}
 	}
 }
@@ -637,7 +637,7 @@ TEST("ride rules: a rider goes into the sky cell and out of it with its bird, so
 		constexpr int BORDERS = 6;
 		FakeBody      body{ .engine = false };
 		SeatBook      book;
-		Flight        flight;
+		FlownRide        flight;
 		book.Sit(AtPassenger(), body, false, true);
 		flight.Frame(body);
 		bool sky = false;
@@ -650,7 +650,7 @@ TEST("ride rules: a rider goes into the sky cell and out of it with its bird, so
 			if (!sky && static_cast<int>(flight.rider) / 4096 != cell) {
 				flight.rider = before;
 				++behind;
-				CHECK(flight.Off() == Flight::SPEED);
+				CHECK(flight.Off() == FlownRide::SPEED);
 				flight.Frame(body);  // and in the next frame it is on its seat again
 			}
 			CHECK(flight.Off() == 0.0f);
@@ -667,7 +667,7 @@ TEST("ride rules: a rider is drawn, and measured, from the frame it is on its se
 		const bool beside = queued && hungIn == 0;  // for one frame on the node's place from before the bird moved on
 		FakeBody   body;
 		SeatBook   book;
-		Flight     flight{ .hungIn = hungIn, .queued = queued };
+		FlownRide     flight{ .hungIn = hungIn, .queued = queued };
 		book.Sit(AtPassenger(), body, true, true);
 		auto& rider = *book.Find(STAND_IN);
 		int   settled = 0;
@@ -811,7 +811,7 @@ TEST("ride rules: a rider far off its seat for ten frames strays, one a frame be
 	}
 	rider.settled = true;
 	for (int frame = 0; frame < 1000; ++frame) {
-		CHECK(!Strays(rider, 2.0f * Flight::SPEED));  // a frame behind at every border, at half the frame rate
+		CHECK(!Strays(rider, 2.0f * FlownRide::SPEED));  // a frame behind at every border, at half the frame rate
 	}
 	for (int frame = 0; frame < 1000; ++frame) {
 		CHECK(!Strays(rider, std::nullopt));  // the bird has no 3D
