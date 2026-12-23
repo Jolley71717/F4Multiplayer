@@ -536,8 +536,7 @@ namespace Rides
 					const bool ours = book.Taken(WhoIs(bird), info.seat);
 					free |= !ours && SeatFree(a_standIn, bird, info.seat) ? RideRules::Bit(info.seat) : 0;
 				}
-				const bool theirs = Puppets::IsRegistered(bird) && !picked.bird.flight;
-				seat = RideRules::PickSeat(entry.ride.seat, RideRules::Offered(free, theirs), a_armor);
+				seat = RideRules::PickSeat(entry.ride.seat, RideRules::Offered(free, picked.bird), a_armor);
 				facts.seat = seat != Seat::kNone;
 			}
 		}
@@ -554,7 +553,7 @@ namespace Rides
 				entry.tries.Tried(now);
 				Show(a_standIn, true);
 				const auto how = Sit(a_standIn, bird, seat, RideRules::AskEngine(seat, entry.ride.seat, a_armor), true);
-				Say(a_player, entry, std::format("rides in {:08X} ({}): stand-in {:08X} is {}", bird->GetFormID(), picked.bird.flight ? "another friend's of the same flight" : Puppets::IsRegistered(bird) ? "our copy of theirs" : ownVehicle == bird->GetFormID() ? "the bird our player rides" : "our own quest's", who.id, HowText(how)));
+				Say(a_player, entry, std::format("rides in {:08X} ({}): stand-in {:08X} is {}", bird->GetFormID(), RideRules::NameOf(picked.bird), who.id, HowText(how)));
 				return true;
 			}
 		case RideRules::Act::kHide:

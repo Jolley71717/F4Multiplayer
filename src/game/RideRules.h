@@ -63,13 +63,6 @@ namespace RideRules
 
 	constexpr std::uint32_t Bit(Seat a_seat) { return 1u << static_cast<std::uint32_t>(a_seat); }
 
-	// The seats a friend's stand-in may be given of the free ones: the gunner's only in our copy of their very bird. In any
-	// other it is somebody's own: our player's in the bird our quest has for them, another friend's in the copy of theirs.
-	constexpr std::uint32_t Offered(std::uint32_t a_free, bool a_theirBird)
-	{
-		return a_theirBird ? a_free : a_free & ~Bit(Seat::kGunner);
-	}
-
 	// Whether a body has a pose in that seat.
 	constexpr bool Posed(Seat a_seat, bool a_armor)
 	{
@@ -204,6 +197,21 @@ namespace RideRules
 			return worth > than;
 		}
 		return a_bird.in != a_than.in ? a_bird.in : a_bird.apart < a_than.apart;
+	}
+
+	// The seats of it a friend's stand-in may be given of the free ones: the gunner's only in our copy of their very bird. In any
+	// other it is somebody's own: our player's in the bird our quest has for them, another friend's in the copy of theirs.
+	// By what the bird is to them, not by whether it is mirrored yet: a friend already aboard is seated in the copy in its first
+	// frames, before their game's first state of it has come and made it a puppet (the rig, 2026-12-22).
+	constexpr std::uint32_t Offered(std::uint32_t a_free, const Bird& a_bird)
+	{
+		return a_bird.copy ? a_free : a_free & ~Bit(Seat::kGunner);
+	}
+
+	// What it is to them, for the log. The lanes and the rig's plan wait for these words.
+	constexpr std::string_view NameOf(const Bird& a_bird)
+	{
+		return a_bird.flight ? "another friend's of the same flight" : a_bird.copy ? "our copy of theirs" : a_bird.ourRide ? "the bird our player rides" : "our own quest's";
 	}
 
 	// ---- their stand-in ---------------------------------------------------------------------------------------------

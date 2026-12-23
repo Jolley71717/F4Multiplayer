@@ -13,6 +13,8 @@
 # Step 4 goes on from step 3, whose load leaves the friend's flight behind the host's: the host docks at the Prydwen and gets off
 # with a real press of E (its game has to be in front) while the friend still flies. The friend then leaves the host's docked
 # bird, as their own is far away, and the host leaves the friend's in mid-flight. Later the friend docks and gets off too.
+# Each game flies its own bird of the quest, and shows the other player in it: "the friend sits in the host's bird" is the
+# friend's stand-in there. Whoever boards second finds the other's stand-in seated already, so its line names the waiting bird.
 # Not asserted:
 # - what the host sees between its getting off and the friend's docking: the "rides in" lines of the summary's notes say which
 #   bird the friend was shown in, if any, and each game's distances are logged as it happens.
@@ -64,6 +66,11 @@ expect host none 'Rides: $R not seated' -- no try was refused
 # ---- 2. a bird that dies in the air with the friend aboard --------------------------------------------------------------------------
 step killed
 need vm 'net status' 'status=joined' rejoin
+set IN vm 'net status' 'rides: ours=([0-9A-F]{8}) ' -- the bird the friend is still in, 00000000 none
+dc vm activate $IN -- off it, when an earlier step stopped with them aboard
+until vm 'net status' 'rides: ours=00000000 ' 10 -- on foot
+wait 2
+enduntil
 walkrel vm vm 600 0 soft
 set D vm 'spawn 00109488 900' '(FF[0-9A-F]{6})'
 wait 6
@@ -93,6 +100,11 @@ expect reply 'sit=0 .*in=00000000' -- in no seat
 # ---- 3. both on Shadow of Steel's bird, and the friend's game loads in mid-flight ---------------------------------------------------
 step load
 need vm 'net status' 'status=joined' rejoin
+set IN vm 'net status' 'rides: ours=([0-9A-F]{8}) ' -- the bird the friend is still in, 00000000 none
+dc vm activate $IN -- off it, when an earlier step stopped with them aboard
+until vm 'net status' 'rides: ours=00000000 ' 10 -- on foot
+wait 2
+enduntil
 need host 'stages 0002BF21' 'stage=0 ' -- Shadow of Steel not begun in the rig's save
 dc vm console 'setstage 0002BF21 1' -- the quickstart, in the friend's game (set-up)
 dc host console 'setstage 0002BF21 1' -- and in the host's
@@ -105,10 +117,11 @@ waitfor vm 'Save: .* written \(' 45
 wait 5
 dc vm activate $VB -- the friend boards its own bird
 waitfor vm 'Rides: we ride $VB at p-Attach' 25
-dc host activate $HB -- and the host its own
+waitfor host 'Rides: player [0-9]+ rides in $HB \(our own quest.s\): stand-in [0-9A-F]+ is seated by the engine' 25 -- the friend sits in the host's bird, which waits for the host
+log S host 'Rides: player [0-9]+ rides in $HB \(our own quest.s\): stand-in ([0-9A-F]{8}) is'
+dc host activate $HB -- and the host boards its own, the friend in it
 waitfor host 'Rides: we ride $HB at p-Attach' 25
-waitfor host 'Rides: player [0-9]+ rides in $HB \(the bird our player rides\): stand-in [0-9A-F]+ is seated by the engine' 60 -- the friend sits in the host's bird, with the host
-log S host 'Rides: player [0-9]+ rides in $HB \(the bird our player rides\): stand-in ([0-9A-F]{8}) is'
+waitfor vm 'Rides: player [0-9]+ rides in $VB \(the bird our player rides\): stand-in [0-9A-F]+ is seated by the engine' 25 -- in the friend's game the host sits in the friend's
 expect host has 'Rides: $S seated by the engine p-AttachSlot[12] of $HB' -- in armor still, so at one of the seats with a pose for it
 dc host rideseat $S reset
 wait 40
@@ -129,7 +142,7 @@ set VB2 vm 'aliases 0002BF21' 'BoS201Vertibird .*here=(FF[0-9A-F]{6}) \| Ref 8'
 dc vm activate $VB2 -- the friend boards again
 waitfor vm 'Rides: we ride $VB2 at p-Attach' 30
 waitfor host 'Rides: player [0-9]+ rides in $HB \((the bird our player rides|our own quest.s)\): stand-in [0-9A-F]+ is seated by the engine' 60 -- and sits in the host's bird again
-log S2 host 'Rides: player [0-9]+ rides in $HB \([a-z .]+\): stand-in ([0-9A-F]{8}) is'
+log S2 host 'Rides: player [0-9]+ rides in $HB \([^)]+\): stand-in ([0-9A-F]{8}) is'
 dc host rideseat $S2 reset
 wait 10
 dc host rideseat $S2
@@ -137,12 +150,12 @@ expect reply 'sit=3 .*in=$HB .*attached=1.* worst=[01]\.[0-9]' -- well seated
 
 # ---- 4. the host docks and gets off while the friend is still on the way --------------------------------------------------------------
 step behind
+dc vm refinfo $VB2 -- the friend's bird of step 3, which this step goes on from: without it nothing here is tested
 until host 'aliases 0002BF21' 'stage=90 ' 60 -- the host's bird has docked at the Prydwen
 wait 5
 enduntil
 wait 8
-dc vm aliases 0002BF21
-expect reply 'stage=(45|50|80) ' -- the friend's is still on its way (else this step shows nothing)
+need vm 'aliases 0002BF21' 'stage=(45|50|80) ' -- the friend's is still on its way (else this step shows nothing)
 dc vm refinfo $VB2 -- where it is, for the log
 dc host refinfo $HB
 dc host focus

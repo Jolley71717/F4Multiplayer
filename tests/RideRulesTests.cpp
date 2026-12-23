@@ -49,6 +49,7 @@ TEST("ride rules: a friend sits where they sit in their game, else where a body 
 TEST("ride rules: with four players in one bird everybody has a place, and nobody is on the pilot's or the player's")
 {
 	// Our player at the gun, the quest's pilot, and some of the other seats taken by the quest's own passengers.
+	const Bird waiting{ .here = true, .ownQuest = true, .shared = true };
 	const auto others = { Seat::kCopilot, Seat::kPassenger, Seat::kSlot1, Seat::kSlot2 };
 	for (const bool armor : { false, true }) {
 		for (int quests = 0; quests < 16; ++quests) {
@@ -61,7 +62,7 @@ TEST("ride rules: with four players in one bird everybody has a place, and nobod
 				room += !taken;
 			}
 			for (int friends = 0; friends < 3; ++friends) {
-				const auto seat = PickSeat(Seat::kGunner, Offered(free, false), armor);
+				const auto seat = PickSeat(Seat::kGunner, Offered(free, waiting), armor);
 				CHECK((seat != Seat::kNone) == (friends < room));
 				CHECK(seat != Seat::kGunner && seat != Seat::kPilot);
 				if (seat == Seat::kNone) {
@@ -80,10 +81,24 @@ TEST("ride rules: with four players in one bird everybody has a place, and nobod
 	CHECK(PickSeat(Seat::kGunner, Bit(Seat::kPassenger) | Bit(Seat::kCopilot), true) == Seat::kPassenger);  // the cockpit last
 }
 
-TEST("ride rules: the gunner's seat is a friend's only in their very bird")
+TEST("ride rules: the gunner's seat is a friend's only in their very bird, however new its copy is")
 {
-	CHECK(PickSeat(Seat::kGunner, Offered(ALL, true), false) == Seat::kGunner);
-	CHECK(PickSeat(Seat::kGunner, Offered(ALL, false), false) == Seat::kPassenger);
+	// The rig, 2026-12-22: a friend was aboard before our copy of the bird was placed, and was seated in it 0.3 s after, before the
+	// copy was a puppet. Taken for our own quest's bird, it gave them another seat than theirs, and the log the wrong name.
+	const Bird copy{ .here = true, .copy = true };
+	const Bird waiting{ .here = true, .ownQuest = true };
+	const Bird ours{ .here = true, .ourRide = true, .ownQuest = true, .shared = true };
+	const Bird flight{ .here = true, .flight = true };
+	for (const bool armor : { false, true }) {
+		CHECK(PickSeat(Seat::kGunner, Offered(ALL, copy), armor) == Seat::kGunner);
+		for (const auto& bird : { waiting, ours, flight }) {
+			CHECK(PickSeat(Seat::kGunner, Offered(ALL, bird), armor) == (armor ? Seat::kSlot1 : Seat::kPassenger));
+		}
+	}
+	CHECK(NameOf(copy) == "our copy of theirs");
+	CHECK(NameOf(waiting) == "our own quest's");
+	CHECK(NameOf(ours) == "the bird our player rides");
+	CHECK(NameOf(flight) == "another friend's of the same flight");
 	CHECK(AskEngine(Seat::kGunner, Seat::kGunner, false));
 }
 

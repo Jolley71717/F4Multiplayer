@@ -16,7 +16,7 @@ wait until game 'Rides: player [0-9]+ rides in [0-9A-F]+ \(our own quest.s\): st
 log STANDS game 'Rides: player [0-9]+ rides in [0-9A-F]+ \(our own quest.s\): stand-in ([0-9A-F]+) is fixed'
 log SITS game 'Rides: player [0-9]+ rides in [0-9A-F]+ \(our own quest.s\): stand-in ([0-9A-F]+) is seated by the engine'
 log BIRD game 'Rides: player [0-9]+ rides in ([0-9A-F]+) \(our own quest.s\)'
-expect game count 'Rides: [0-9A-F]+ seated by the engine p-Attach(Passenger|Copilot) of $BIRD' == 2 -- the other two sit
+expect game count 'Rides: [0-9A-F]+ seated by the engine p-Attach(Passenger|Copilot) of $BIRD' >= 1 -- and who found a seat with a pose sits (two, unless the quest has one of its own there)
 dev setpos 14 -29750 9489 2391 -- beside its open door (set-up, for a picture)
 wait 1
 dev aimat $STANDS -- the player looks at who stands (for a picture)
