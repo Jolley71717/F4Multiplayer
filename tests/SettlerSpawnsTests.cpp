@@ -159,25 +159,26 @@ TEST("settler spawns: our book holds a settlement's settlers beside a fight's sp
 	const auto              T0 = SpawnBook::Clock::time_point{} + 1h;
 	const auto              none = [](std::uint32_t) { return false; };
 	constexpr std::uint32_t US = 1;
+	constexpr std::uint32_t HANDLE = 0x00100007;  // each spawn's own, never another reference under its ID here
 	SpawnBook::Ours         ours;
 	CHECK(SpawnBook::Ours::MAX_SETTLERS == Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER);
 	CHECK(ours.HasRoom(true) && ours.HasRoom(false));
 
 	// A full settlement: every settler has a place, the next has none, and a fight still has its whole share.
-	const auto first = ours.Offer(0xFF010000, T0, none, true);
+	const auto first = ours.Offer(0xFF010000, HANDLE, T0, none, true);
 	REQUIRE(first);
 	for (std::uint32_t i = 1; i < SpawnBook::Ours::MAX_SETTLERS; ++i) {
-		CHECK(ours.Offer(0xFF010000 + i, T0, none, true));
+		CHECK(ours.Offer(0xFF010000 + i, HANDLE, T0, none, true));
 	}
 	CHECK(ours.Settlers() == SpawnBook::Ours::MAX_SETTLERS);
 	CHECK(!ours.HasRoom(true));
-	CHECK(!ours.Offer(0xFF01FFFF, T0, none, true));
+	CHECK(!ours.Offer(0xFF01FFFF, HANDLE, T0, none, true));
 	CHECK(ours.HasRoom(false));
 	for (std::uint32_t i = 0; i < SpawnBook::Ours::MAX; ++i) {
-		CHECK(ours.Offer(0xFF020000 + i, T0, none));
+		CHECK(ours.Offer(0xFF020000 + i, HANDLE, T0, none));
 	}
 	CHECK(!ours.HasRoom(false));
-	CHECK(!ours.Offer(0xFF02FFFF, T0, none));
+	CHECK(!ours.Offer(0xFF02FFFF, HANDLE, T0, none));
 	CHECK(ours.Size() == SpawnBook::Ours::MAX_SETTLERS + SpawnBook::Ours::MAX);
 	CHECK(ours.Settlers() == SpawnBook::Ours::MAX_SETTLERS);
 
@@ -186,7 +187,7 @@ TEST("settler spawns: our book holds a settlement's settlers beside a fight's sp
 	CHECK(ours.IdOf(0xFF010000) == *first);
 	CHECK(ours.Settlers() == SpawnBook::Ours::MAX_SETTLERS);
 	// One the server refuses (nobody's) gives its place back: a settler's place, not a fight's.
-	const auto second = ours.Offer(0xFF010001, T0 + 6s, none, true);  // unanswered: asked again under its id
+	const auto second = ours.Offer(0xFF010001, HANDLE, T0 + 6s, none, true);  // unanswered: asked again under its id
 	REQUIRE(second);
 	CHECK(ours.Answered(*second, 0, US, T0 + 7s));
 	CHECK(ours.Settlers() == SpawnBook::Ours::MAX_SETTLERS - 1);
@@ -195,11 +196,11 @@ TEST("settler spawns: our book holds a settlement's settlers beside a fight's sp
 	// The other way round: a full fight first, and the settlers still have theirs.
 	SpawnBook::Ours fight;
 	for (std::uint32_t i = 0; i < SpawnBook::Ours::MAX; ++i) {
-		CHECK(fight.Offer(0xFF020000 + i, T0, none));
+		CHECK(fight.Offer(0xFF020000 + i, HANDLE, T0, none));
 	}
 	CHECK(fight.Settlers() == 0);
 	CHECK(!fight.HasRoom(false) && fight.HasRoom(true));
-	CHECK(fight.Offer(0xFF010000, T0, none, true));
+	CHECK(fight.Offer(0xFF010000, HANDLE, T0, none, true));
 	CHECK(fight.Settlers() == 1);
 
 	// A friend's game's book has room for the server's spawns and the host's settlers beside them.
