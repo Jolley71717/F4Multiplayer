@@ -1,0 +1,35 @@
+# 1119.plan: the rig recipe of the pull request that keeps a helped-up player in place until the get-up has played (GitHub issue
+# 681: a friend helped up slides along the ground, still lying). Run on the PC that hosts the rig:
+#     bash tools/rig/runplan.sh 1119
+# Each player in turn goes down beside the other with the stick held forward from before the help-up, and the other's game is
+# asked where it draws the figure (repro/getup-slide.sh). In the first 1.5 s it must not move more than 40 units, and by the end
+# it must be gone, or the stick never reached the game and the run says so instead of passing.
+# To see it fail, run it on a release without the change: runplan.sh 1119 --release <version>.
+# The pictures are for a person: the figure should rise where it lay and only then run.
+# Set-up by console, said so: the damage that downs each player, their health put back.
+
+title  A friend helped up with the stick held rises where they lay, then runs, on both screens
+pr     1119
+cell   SanctuaryExt
+restore latest
+timeline both 'RemotePlayers: player [0-9]+ is (down|up); stand-in'
+
+step host-down
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/vm-burst.sh start 40 -- pictures of the friend's screen as the host's figure gets up
+run repro/getup-slide.sh host
+expect exit 0 -- the host's figure stays put on the friend's screen, then runs
+run repro/vm-burst.sh fetch host-gets-up
+expect vm has 'RemotePlayers: player [0-9]+ is up; stand-in [0-9A-F]{8} gets up' -- the friend's game got it up
+expect host has 'Downed: the get-up has played out'
+
+step friend-down
+need vm 'net status' 'status=joined' rejoin
+wait 10
+run repro/getup-slide.sh vm
+expect exit 0 -- the friend's figure stays put on the host's screen, then runs
+expect host has 'RemotePlayers: player [0-9]+ is up; stand-in [0-9A-F]{8} gets up' -- the host's game got it up
+expect vm has 'Downed: the get-up has played out'
+
+final
+expect both none 'EXCEPTION|assert' -- no fault in either log

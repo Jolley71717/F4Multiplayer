@@ -1,0 +1,67 @@
+# 1107.plan: three rules for a quest's steps between two games, each with its own step here. Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1107 --partner <dir> --commit <sha> --sha256 <the DLL's sha256>
+# It needs a build that has all three pull requests (the batch), not 1107's own:
+#   lower-after-higher  PR 1109: a player does a lower-numbered step after a higher one, and the friend gets it.
+#   right-after         PR 1107: a player's own next step within 3 seconds of a friend's reaches the friend.
+#   joiner-ahead        PR 1108: a friend who did steps alone joins and does the next one, and the host gets those between.
+# The quest is Last Voyage of the U.S.S. Constitution (MS11, 00022A02), a side quest whose steps used here (55, 310, 410, 510,
+# 530, 600, 700, 750) only show and close objectives, or do nothing without an earlier step. No script of theirs sets another
+# step, so a step seen in a game came from the other one. It isn't in the table of goals done in any order.
+# Set-up by console, said so: every step is set by console, standing for the talk or the repair that sets it in play.
+# Not asserted: anything at the ship itself. Neither player goes there.
+title  Quest steps: a lower one after a higher, one right after the other player, and a joiner who is ahead
+pr     1107
+cell   SanctuaryExt
+restore latest
+newsession -- the plan counts on quests no earlier run has touched
+timeline both 'QuestSync: .*00022A02'
+
+step lower-after-higher
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+need host 'stages 00022A02' 'done\([0-9]+\)=(none|[0-9](,[0-9])*)( |$)' -- set-up: the host's game has not begun it
+need vm 'stages 00022A02' 'done\([0-9]+\)=(none|[0-9](,[0-9])*)( |$)' -- nor the friend's
+dc host console setstage 00022A02 55 -- set-up: the quest handed out, its first objective shown
+until vm 'stages 00022A02' 'done\([0-9]+\)=([0-9]+,)*55(,| )' 30 -- the friend's game has it too
+wait 1
+enduntil
+dc host console setstage 00022A02 410 -- the higher step first
+until vm 'stages 00022A02' 'done\([0-9]+\)=([0-9]+,)*410(,| )' 30 -- the friend's game has the higher one
+wait 1
+enduntil
+wait 5
+dc host console setstage 00022A02 310 -- then the lower one
+until vm 'stages 00022A02' 'done\([0-9]+\)=([0-9]+,)*310(,| )' 30 -- and the friend's game took the lower one (PR 1109)
+wait 1
+enduntil
+
+step right-after
+wait 5
+dc host console setstage 00022A02 510 -- the host's step
+until vm 'stages 00022A02' 'done\([0-9]+\)=([0-9]+,)*510(,| )' 60 -- it has just reached the friend's game
+wait 0.3
+enduntil
+dc vm console setstage 00022A02 530 -- the friend's own next step, at once
+until host 'stages 00022A02' 'done\([0-9]+\)=([0-9]+,)*530(,| )' 30 -- the host's game got it (PR 1107)
+wait 1
+enduntil
+expect vm has 'QuestSync: 00022A02 stage 530 done here moments after a friend.s: no friend has it' -- it was within the 3 seconds (if only this fails, the rig was too slow and nothing was proved)
+
+step joiner-ahead
+dc vm net leave
+wait 6
+dc vm console setstage 00022A02 600 -- set-up: the friend goes on alone
+wait 1
+dc vm console setstage 00022A02 700 -- set-up: and one more
+wait 2
+need vm 'net status' 'status=joined' rejoin -- the friend joins again, two steps ahead
+wait 20
+dc host stages 00022A02
+expect reply 'stage=530 ' -- joining alone moves nothing in the host's game
+dc vm console setstage 00022A02 750 -- the friend's next step
+until host 'stages 00022A02' 'done\([0-9]+\)=([0-9]+,)*750(,| )' 30 -- the host's game got it
+wait 1
+enduntil
+dc host stages 00022A02
+expect reply 'done\([0-9]+\)=([0-9]+,)*600,([0-9]+,)*700,([0-9]+,)*750(,| )' -- and the two between (PR 1108)
+expect vm has 'QuestSync: 00022A02: this player.s first step in it in this session, reported with the 2 stage'
+expect host order 'QuestSync: set 00022A02 .* stage 600 ' 'QuestSync: set 00022A02 .* stage 700 ' 'QuestSync: set 00022A02 .* stage 750 ' -- set there in their order

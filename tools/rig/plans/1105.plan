@@ -1,0 +1,56 @@
+# PR 1105: a job shared by its run waits like any other quest when its stage turns people on the player.
+#
+# Out of the Fire (DN121, 00026340). Both players arrive at the Saugus Ironworks by console, the story manager hands both the same
+# job and the run is shared. The VM's player then stands in the Blast Furnace among its people while the host stays outside. The
+# host's console sets 450, which turns the boss room on the player. The VM's game must hold it, and set it once its player has left.
+# The VM's player is put at 001EC01D, on the floor below Slag. The furnace's door and its coc marker are both inside the box that
+# sets stage 290, which starts Slag's talk with the player (scene 00133D1E), and a talk holds every stage by an older rule. The
+# marker is about 220 units outside that box, so no talk starts. Everyone in the furnace counts as near there (8192 units).
+# DN121 runs once in a game: this needs a fresh start of both games (runplan.sh makes one). Set-up by console: the placements, the
+# objective shown, the stage.
+# Not asserted: the fight itself, or a stage taken by a friend who stands beside the one who did it (it is set at once there).
+
+title  Shared jobs: a stage that turns people on the player waits while they are near the friend
+pr     1105
+cell   SanctuaryExt
+restore latest
+newsession -- the plan counts on quests no earlier run has touched
+
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on
+dc vm god on
+dc host console 'player.moveto 0002C07B' -- the host at the ironworks (set-up)
+dc vm console 'player.moveto 0002C07B' -- the VM too (set-up)
+wait 25
+dc host console 'setobjectivedisplayed DN121 1 1' -- the job taken in the host's game (set-up)
+dc vm console 'setobjectivedisplayed DN121 1 1' -- and in the VM's (set-up)
+until vm 'stages 00026340' 'this run shared' 10
+wait 3
+enduntil
+need vm 'stages 00026340' 'this run shared' -- set-up: the run is shared in the VM's game
+need host 'stages 00026340' 'this run shared' -- set-up: and in the host's
+
+step hold
+dc vm console 'player.moveto 001EC01D' -- the VM into the furnace, outside the box that starts Slag's talk (set-up)
+wait 20
+need vm 'refinfo 0002AAB2' ' 3d=true ' -- set-up: Slag is loaded in the VM's game
+need vm 'dialogue' 'dialogueMenu=false .*inDialogue=false .*playerScene=00000000' -- set-up: the VM's player is in no talk and no scene
+need vm 'stages 00026340' '^stage=1?[0-9]?[0-9] ' -- set-up: Slag's talk (stage 290) has not begun
+dc host console 'setstage DN121 450' -- the host's stage that turns the boss room on the player (set-up)
+waitfor vm 'QuestSync: 00026340 .* stage 450 turns .* on the player, and .*near.*; waiting until' 30
+wait 20
+dc vm stages 00026340
+expect reply 'waiting=([0-9]+,)*450(,|$| )' -- twenty seconds later the stage still waits
+dc vm dialogue
+expect reply 'playerScene=00000000' -- and no scene is what holds it
+expect vm none 'QuestSync: set 00026340 .* stage 450 '
+
+step land
+coc vm SanctuaryExt
+waitfor vm 'QuestSync: set 00026340 .* stage 450 .*after [0-9]+ s of play waiting for ' 60
+dc vm stages 00026340
+expect reply 'done\([0-9]+\)=([0-9]+,)*450[, ]' -- set once the player has left
+
+final
+report vm 'QuestSync: .*00026340.* stage 450'

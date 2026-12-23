@@ -76,6 +76,10 @@ namespace RadiantSync
 	// Whether this radiant's run here is shared with friends now (its friends' stages are set here).
 	[[nodiscard]] bool Shares(std::uint32_t a_quest);
 
+	// Whether a friend's run of this radiant, just started here, still waits to have what its stages read written into its
+	// script (RadiantRules::ScriptsOwed): its stages wait with it (QuestSync).
+	[[nodiscard]] bool ScriptOwed(std::uint32_t a_quest);
+
 	// Whether this game holds back its own run of a Preston's attack (Entry::attack, the host's run shared here) at the
 	// settlement whose workbench is a_workshop: the host's attack is there, so a roll of this game's own there gives way
 	// (SettlementAttacks), even before (or without) the host's game's word on the settlement.

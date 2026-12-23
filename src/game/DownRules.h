@@ -726,6 +726,8 @@ namespace DownRules
 		[[nodiscard]] bool MayCrawl() const { return rules.crawl && phase == Phase::kDown && !giveUp && !standingSince; }
 		// Up again after a down, and the get-up not yet played out (settled): what the down left on is still looked for.
 		[[nodiscard]] bool Settling() const { return phase == Phase::kUp && upSince.has_value(); }
+		// ... and until then movement and the jump are off (Downed.cpp HoldStill), but never for a body.
+		[[nodiscard]] bool HoldsStill(bool a_dead) const { return Settling() && !a_dead; }
 
 		std::uint32_t downs = 0;
 		std::uint32_t revives = 0;

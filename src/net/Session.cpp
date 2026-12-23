@@ -46,6 +46,7 @@
 #include "game/MirrorFrames.h"
 #include "game/Companions.h"
 #include "game/SettlementAttacks.h"
+#include "game/SettlementGoals.h"
 #include "game/RealTime.h"
 #include "game/Conversations.h"
 #include "game/CopyWatch.h"
@@ -837,6 +838,7 @@ namespace Session
 					MovedObjects::OnPlayerLeft(msg->playerId);
 					EncounterRuns::OnPlayerLeft(msg->playerId);  // their encounters' runs we follow end here
 					RadiantSync::OnPlayerLeft(msg->playerId);    // their radiants' runs we follow with their actors are followed no more
+					QuestSync::OnPlayerLeft(msg->playerId);      // their stages still waiting here are nobody's now
 					RackDisplays::OnPlayerLeft(msg->playerId);  // their racks' weapons go
 					REX::INFO("Session: player {} left", msg->playerId);
 					Hud::Notify(name.empty() ? Text::Get("session.someone_left") : Text::Format("session.player_left", { { "player", name } }));
@@ -1457,6 +1459,7 @@ namespace Session
 			TerminalSync::Reset();
 			// Nothing of the session reaches a solo game: no stage still waiting is set, and the story is our own.
 			QuestSync::OnSessionEnded();
+			SettlementGoals::OnSessionEnded();  // each settlement goal's percent is our own game's again
 			QuestRewards::OnSessionEnded();
 			Story::SetShared(false);
 			HostRules::Clear();  // out of a session, nothing of the host's rules applies
@@ -2205,6 +2208,7 @@ namespace Session
 		}
 		PERF_NEXT(perf, "QuestSync");
 		QuestSync::Frame(welcomed, hostedServer && hostedServer->Running());
+		SettlementGoals::Frame(welcomed);
 		if (welcomed) {
 			TerminalSync::Frame();
 		}
@@ -2443,6 +2447,7 @@ namespace Session
 		step("the destructibles", [] { Destructibles::BeforeSaveOrLoad(); });
 		step("the kill moves", [] { KillMoveSync::BeforeSaveOrLoad(); });  // replays let go: no copy is saved held for one
 		step("the waived prices", [] { QuestSync::BeforeSaveOrLoad(); });  // no save holds a friend's purchase's price at 0
+		step("the settlement goals", [] { SettlementGoals::BeforeSaveOrLoad(); });  // no save holds the session's percent of one
 		// The session file is never older than our save. (A load asks too; it costs a write.)
 		step("the session file", [] {
 			if (hostedServer) {
@@ -2477,6 +2482,7 @@ namespace Session
 		WorldSync::Reset();
 		worldOut.Clear();  // what our world did while the link was down (sent before the load if we were in): of the world before it
 		QuestSync::Rebaseline();
+		SettlementGoals::OnGameLoaded();
 		QuestRewards::OnGameLoaded(a_newGame, CurrentCharacter());
 		Storage::OnGameLoaded();
 		Achievements::OnGameLoaded();
