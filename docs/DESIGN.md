@@ -7969,12 +7969,24 @@ names, scripted or not, and whether our engine's scrap test or only its store te
 workbench's scripts (the destroyed event, while the piece is still linked: a crop's or a bed's settler is freed and the
 workshop's counts drop), takes it off the grids, the budget and the workbench (`Unbuild`; the budget and the recount only where
 this game's workbench has its workshop data), and switches it off, never deletes it (a plugin's reference). A piece our player
-holds in workshop mode waits until it is put down (`scrapsDeferred`). So the host's own store of a pre-placed crop takes it
+holds in workshop mode waits until it is put down (`scrapsHeld`, looked at every frame; before, only a cell attaching tried it
+again). So the host's own store of a pre-placed crop takes it
 from a friend's game too, where it used to stand on with "a script is on it" in the log; anyone else's report of a scripted
 piece is still left standing, since only the host's game speaks for a settlement. The piece stays gone in the friend's world
 and save, as scrapped junk does. Status: `worldAsked` (asked of the host), `hostsPiecesTaken` (taken out here). Not covered: a
 pre-placed scripted piece the host stored or scrapped before the session (the host's walk over what was scrapped before leaves
 scripted references alone, and the piece is unlinked by then), and a Move of such a piece (the engine's, as before).
+
+**Pieces no plugin links (src/game/UnlinkedPiece.h).** Much of what a settlement comes with is linked to no workbench:
+Sanctuary's patio chairs, its dog house, a dog bowl. The engine's drop links one the first time a player moves it, in that
+player's game alone. The other games asked for the link, dropped the move without a word, and the host's game later refused the
+mover's scrap as no piece of its own. Now a loose one is taken in, linked as that drop does it (`SetIsWorkshopItem`), if it
+passes what a scrap of junk passes: the same object, no actor, no quest's alias, no enable parent, the workbench's space and
+build area, and the engine's scrap test. That holds for a friend's or the host's move (`OwnPiece`, `LinkOwn`), and for a scrap
+or store a friend asks of the host (`LooseTarget`), so a save where it went wrong before comes right. One linked to another
+workbench is refused, and one whose build area isn't loaded waits. The host's scrap of a loose piece with a script on it (the
+dog house) takes it out in the friend's game too; a friend's scrap of a scripted one that nobody has moved is still left
+standing in the host's. Refused moves are logged with the reason (the first 16); status: `ownLinked`. Not tried in a game yet.
 
 **A move.** A friend's move of the host's piece is a fifth request (`WorkshopRequestOp::kMove`, protocol 72): its `target` the
 host's piece as a scrap's, its position and rotation where the friend put its copy down. The host's engine moves the real piece
