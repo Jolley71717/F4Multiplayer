@@ -1,8 +1,8 @@
 # 1091-moves.plan: "Share the stories of quest mods", the moves of a mission, with the repository's own test plugin
 # (tools/rig/testmod) in both games. Run on the Intel PC:
 #     bash tools/rig/runplan.sh 1091-moves
-# The host does each thing by console, said so: it sets a stage of F4MPTestStory, or has its scene or line played (cqf). The friend is
-# near, far, and busy in each way a player can be. Whoever the mission moves, the friend must end in the same place.
+# The host does each thing by console, said so: it sets a stage of F4MPTestStory, or has its scene played (cqf) or its line said.
+# The friend is near, far, and busy in each way a player can be. Whoever the mission moves, the friend must end in the same place.
 # 00001E47 is DmndValentines01, 00001E5D the Dugout Inn, 0002A728 Vault 81, 0002263E the Third Rail.
 # The setting is turned on for this run of the host's game alone (`stories on`).
 # Set-up by the dev channel and not a player's press: the chair, Ellie and the frame are used with `activate`, the friend is put down
@@ -143,16 +143,19 @@ expect reply 'cell=0002A728' -- a move no stage says
 expect vm none 'StoryShare: our move ' -- and none sent back
 
 step line
+# Said by Sanctuary's workbench, not by the player (the test quest's RunLine). A line of the player waits for its talk animation, and only
+# NPCs have the engine's timer that goes on without one (+D12010, ID 2232097), so ours, with no recording and no animation, can stay
+# unsaid. For an object the game starts the line's script in the same call (+4F48A0, ID 2200742). That needs the object's 3D, the quest
+# running and in no stage wait (+698E30, ID 2208363), and the line held by the game. The line has no conditions.
 coc host SanctuaryExt
 coc vm DmndValentines01
 wait 5
-dc host console cqf F4MPTestStory RunLine
-wait 1
-dc host npcvoice 14 -- for the reader: whether the host speaks the line (subtitle, lastGreeting)
-wait 3
-dc host npcvoice 14
-wait 16
-need host status 'cell=0002263E' -- the line was spoken, and its script took the host to the Third Rail
+set PLUGIN host 'quests edid:F4MPTestStory' '([0-9A-F]{5})[0-9A-F]{3} F4MPTestStory '
+need host 'stages $STORYID' 'flags=[0-9A-F]{2}[0-7][13579BDF] ' -- the line's quest runs, and no stage of it waits
+need host 'describe 000250FE' ' 3d=true ' -- the workbench that says the line is loaded
+need host 'say 000250FE ${PLUGIN}803' 'dispatched' -- the game holds the line's topic, and the workbench is told to say it
+wait 20
+need host status 'cell=0002263E' -- the line's script took the host to the Third Rail
 waitfor host 'StoryShare: our move [0-9]+ of ' 5 -- and the mod saw it
 wait 30
 dc vm status
