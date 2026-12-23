@@ -102,7 +102,6 @@ namespace StoryShare
 		// the moves of stages
 		StageMoves::Friends friendsStages;
 		std::vector<Kept>   behind;  // a friend's lower stage that moves, done after a higher one that waits here for them
-		Clock::time_point   movesAt{};
 		std::uint32_t       stageSerial = 0;
 
 		std::set<std::pair<std::uint64_t, StoryRules::Hold>> waitsSaid;
@@ -175,7 +174,7 @@ namespace StoryShare
 		void Tell(const std::vector<StageMoves::Doer::Told>& a_told)
 		{
 			for (const auto& [stage, step] : a_told) {
-				outgoing.push_back(Word(stage, step));
+				QuestSync::SendStageWord(stage.quest, Word(stage, step));  // never over our own outgoing: it isn't kept while the link is down
 				REX::INFO("StoryShare: our stage {} of {:08X} {}", stage.stage, stage.quest, step == StoryStep::kBegun ? "moves us now: the others go on with it" : "ended without moving us: the others stay where they are");
 			}
 		}
@@ -432,12 +431,18 @@ namespace StoryShare
 			}
 		}
 
-		// The stages that move: what our own scripts came to, and the friends' that wait here.
-		void StageMovesFrame(const RE::PlayerCharacter* a_player, bool a_steady, Clock::time_point a_now)
+		// What our own stages that move came to. In a session or not: while the link is down the word is kept for its return.
+		void OwnStages(Clock::duration a_played, bool a_steady)
 		{
-			const auto played = a_steady && !GameStop::Now() ? (std::min)(Clock::duration{ a_now - movesAt }, Clock::duration{ 2 * POLL_EVERY }) : Clock::duration{};
-			movesAt = a_now;
-			Tell(StoryNatives::PollMoves(played, a_player->IsDead(false) || Downed::IsDown(), a_steady ? std::optional{ StoryNatives::PlaceOf(a_player) } : std::nullopt));
+			if (const auto player = RE::PlayerCharacter::GetSingleton()) {
+				const bool steady = a_steady && player->Get3D();
+				Tell(StoryNatives::PollMoves(steady ? a_played : Clock::duration{}, player->IsDead(false) || Downed::IsDown(), steady ? std::optional{ StoryNatives::PlaceOf(player) } : std::nullopt));
+			}
+		}
+
+		// The friends' stages that move and wait here.
+		void FriendsStages(Clock::time_point a_now)
+		{
 			friendsStages.Tidy(a_now, [](const StoryRuns::Stage& s) {
 				const auto waiting = QuestSync::Waiting(s.quest);
 				return std::ranges::find(waiting, s.stage) != waiting.end();
@@ -548,7 +553,9 @@ namespace StoryShare
 		// In a session or not: what a friend's stage left behind here is seen to until its scripts have ended.
 		if (now >= nextWatch) {
 			const bool plays = WorldSync::InWorld() && !Hud::LoadingScreenUp() && !GameStop::Now();
-			if (plays && StoryNatives::Poll((std::min)(Clock::duration{ now - watchedAt }, Clock::duration{ 2 * POLL_EVERY }), [](std::uint32_t q) { return !QuestSync::Waiting(q).empty(); })) {
+			const auto played = plays ? (std::min)(Clock::duration{ now - watchedAt }, Clock::duration{ 2 * POLL_EVERY }) : Clock::duration{};
+			OwnStages(played, WorldSync::InWorld() && !Hud::LoadingScreenUp());
+			if (plays && StoryNatives::Poll(played, [](std::uint32_t q) { return !QuestSync::Waiting(q).empty(); })) {
 				Hud::Notify(Text::Get("quest.controls_back"));
 			}
 			watchedAt = now;
@@ -597,7 +604,7 @@ namespace StoryShare
 		}
 		OwnMoves(player, world && !Hud::LoadingScreenUp() && player->Get3D() && !Party::Arriving(), now);
 		GoOn(now);
-		StageMovesFrame(player, world && !Hud::LoadingScreenUp() && player->Get3D(), now);
+		FriendsStages(now);
 	}
 
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing()
@@ -842,7 +849,7 @@ namespace StoryShare
 			++revision;
 			Watch();
 		}
-		Tell(StoryNatives::LoadedMoves());
+		Tell(StoryNatives::LoadedMoves());  // after QuestSync::Rebaseline, which empties its outbox
 		friendsStages.Loaded();
 		behind.clear();
 	}

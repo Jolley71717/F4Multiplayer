@@ -4293,6 +4293,14 @@ namespace QuestSync
 		return waiting.Waiting(a_quest);
 	}
 
+	void SendStageWord(std::uint32_t a_quest, std::vector<std::uint8_t> a_word)
+	{
+		const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
+		if (quest) {
+			outgoing.Add(std::move(a_word), IsStory(quest), SafeOnly(quest), true, true);
+		}
+	}
+
 	std::uint32_t LiveDoer(std::uint32_t a_quest, std::uint16_t a_stage)
 	{
 		const auto live = liveAt.Find(Key(a_quest, a_stage));

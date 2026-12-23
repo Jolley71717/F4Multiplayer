@@ -1,5 +1,9 @@
 #include "Test.h"
 
+#include "SourceTree.h"
+#include "StoryBook.h"
+#include "StoryWire.h"
+#include "game/LinkOutbox.h"
 #include "game/StageMoves.h"
 
 #include <map>
@@ -380,4 +384,217 @@ TEST("stage moves: without the watch on the script's calls a stage that moved no
 	CHECK(f.said.Of(both, DOER).what == DoersMove::kStayed);
 	f.said.Heard(Word(0, StoryStep::kBegun), T0);
 	CHECK(f.said.Of(both, DOER).what == DoersMove::kUnknown);
+}
+
+// ---- the words on their way: the doer's outbox, the server's book and a friend's game --------------------------------------
+
+namespace
+{
+	using Packet = std::vector<std::uint8_t>;
+	using Box = LinkOutbox::Outbox<Packet>;
+
+	struct Way
+	{
+		Box              box;
+		StoryBook        book;
+		Friend           there;
+		bool             up = true;      // the doer's game has a link
+		bool             dead = false;   // ... that the server has dropped, unnoticed
+		std::vector<StoryStep> passed;   // what the server told the others
+		std::size_t      stages = 0;     // ... and the stage itself
+
+		Way()
+		{
+			Protocol::StoryQuest quest{ 1, 0, 1, QUEST, 7 };
+			quest.stages = { { 50, StoryStage::kMoves, 10 } };
+			REQUIRE(book.Take(quest, "Big.esm", true) == StoryBook::Took::kYes);
+			REQUIRE(book.Take({ 1, 1, 1 }, "", true) == StoryBook::Took::kYes);
+		}
+
+		void Says(StoryStep a_step) { box.Add(Protocol::Encode(Word(50, a_step, 0), Protocol::MessageType::kReportStoryMove), false, false, true, a_step != StoryStep::kRuns); }
+		void Reports()
+		{
+			Says(StoryStep::kRuns);
+			box.Add(Packet{ 0 }, false, false, true);  // the stage
+		}
+
+		void Frame(Clock::time_point a_now)
+		{
+			for (const auto& packet : box.Take(a_now, { up, true, true, true })) {
+				if (dead) {
+					continue;
+				}
+				if (packet.size() == 1) {
+					++stages;
+					if (!there.set.contains({ QUEST, 50 })) {
+						there.waiting.try_emplace({ QUEST, 50 });
+					}
+					continue;
+				}
+				auto word = Protocol::DecodeStoryMove(packet);
+				REQUIRE(word && book.TakesMove(*word));
+				if (book.TakeStage(DOER, *word)) {
+					word->playerId = DOER;
+					passed.push_back(word->step);
+					there.said.Heard(*word, a_now);
+				}
+			}
+		}
+		void ServerDrops(Clock::time_point a_now)
+		{
+			book.Left(DOER);
+			there.said.Left(DOER, a_now);
+		}
+	};
+}
+
+TEST("stage moves: the link drops during the wait and the end comes before it is back: it goes out then, behind what it ends")
+{
+	for (const auto end : { StoryStep::kBegun, StoryStep::kEnded }) {
+		Way way;
+		way.Reports();
+		way.Frame(T0);
+		CHECK(way.book.Open().size() == 1);
+		way.up = false;
+		way.Frame(T0 + 5s);
+		way.ServerDrops(T0 + 6s);
+		CHECK(way.book.Open().empty());
+		way.Says(end);
+		way.Frame(T0 + 20s);
+		way.up = true;
+		way.Frame(T0 + 30s);
+		CHECK((way.passed == std::vector{ StoryStep::kRuns, StoryStep::kRuns, end }));
+		CHECK(way.book.Open().empty());  // nobody who joins waits for it
+	}
+	// The scripts go on being watched meanwhile: the doer's book outlives the link and the plan.
+	Playing game;
+	REQUIRE(game.Does(50, T0));
+	game.doer.Moves(ByStage(50));
+	CHECK(Only(game.Poll(), 50) == StoryStep::kBegun);
+	if (const auto root = SourceTree::Root()) {
+		const auto text = [&](const char* a_file) {
+			std::ifstream     in{ *root / "src" / "game" / a_file, std::ios::binary };
+			std::stringstream all;
+			all << in.rdbuf();
+			return all.str();
+		};
+		CHECK(text("StoryNatives.cpp").find("doer.Clear") == std::string::npos);
+		const auto share = text("StoryShare.cpp");
+		const auto forget = share.find("void ForgetPlan()");
+		REQUIRE(forget != std::string::npos);
+		CHECK(share.find("friendsStages.Clear();", forget) < share.find("StoryNatives::Clear();", forget));
+		const auto ended = share.find("void OnSessionEnded()");
+		REQUIRE(ended != std::string::npos);
+		CHECK(share.find("ForgetPlan();", ended) < share.find("}", ended));  // a lost link ends every wait here (Session's OnDisconnected)
+	}
+}
+
+TEST("stage moves: an end sent into a link the server had dropped goes again with the word it ends")
+{
+	Way way;
+	way.Reports();
+	way.Frame(T0);
+	way.dead = true;
+	way.ServerDrops(T0 + 1s);
+	way.Says(StoryStep::kEnded);
+	way.Frame(T0 + 10s);  // lost
+	CHECK(way.passed.size() == 1);
+	way.up = false;
+	way.Frame(T0 + 20s);  // noticed
+	way.up = true;
+	way.dead = false;
+	way.Frame(T0 + 25s);
+	CHECK((way.passed == std::vector{ StoryStep::kRuns, StoryStep::kRuns, StoryStep::kEnded }));
+	CHECK(way.book.Open().empty());
+	way.there.Look(T0 + 25s);
+	CHECK(way.there.set[(Stage{ QUEST, 50 })] == Verdict::kSetStaying);
+
+	// Noticed so late that only the end is young enough to go again: the leave ended it, and an end alone opens nothing.
+	Way late;
+	late.Reports();
+	late.Frame(T0);
+	late.Says(StoryStep::kEnded);
+	late.dead = true;
+	late.ServerDrops(T0 + 50s);
+	late.Frame(T0 + 55s);
+	late.up = false;
+	late.Frame(T0 + 65s);
+	late.up = true;
+	late.dead = false;
+	late.Frame(T0 + 70s);
+	CHECK((late.passed == std::vector{ StoryStep::kRuns }));
+	CHECK(late.book.Open().empty());
+}
+
+TEST("stage moves: a word held back by the pace isn't overtaken by its end, and neither a full outbox nor a load loses the end")
+{
+	Way way;
+	for (std::size_t k = 0; k < Box::MAX_PER_SECOND; ++k) {
+		way.box.Add(Packet{ 0 });
+	}
+	way.Reports();
+	way.Says(StoryStep::kBegun);
+	way.Frame(T0);
+	CHECK(way.passed.empty());
+	way.Frame(T0 + 1s);
+	CHECK((way.passed == std::vector{ StoryStep::kRuns, StoryStep::kBegun }));
+
+	// A load before the end went out: what the world before it did is dropped, the end isn't.
+	Way loaded;
+	loaded.Reports();
+	loaded.Frame(T0);
+	for (std::size_t k = 0; k < Box::MAX_UNSENT + 10; ++k) {
+		loaded.box.Add(Packet{ 0 });
+	}
+	loaded.Says(StoryStep::kBegun);
+	CHECK(loaded.box.Size() == Box::MAX_UNSENT + 1);
+	loaded.box.Clear();
+	CHECK(loaded.box.Size() == 1);
+	loaded.Frame(T0 + 1s);
+	CHECK(loaded.book.Open().empty());
+
+	// ... and nor does the room a resend takes.
+	Way full;
+	full.Reports();
+	full.Frame(T0);
+	for (std::size_t k = 0; k < Box::MAX_UNSENT; ++k) {
+		full.box.Add(Packet{ 0 });
+	}
+	full.Says(StoryStep::kEnded);
+	full.up = false;
+	full.Frame(T0 + 1s);
+	full.ServerDrops(T0 + 2s);
+	full.up = true;
+	for (int k = 3; k < 12; ++k) {
+		full.Frame(T0 + 1s * k);
+	}
+	CHECK(full.passed.back() == StoryStep::kEnded);
+	CHECK(full.book.Open().empty());
+}
+
+TEST("stage moves: a friend who loses the link during the wait hears on their return only of what is still open")
+{
+	for (const bool over : { true, false }) {
+		Way way;
+		way.Reports();
+		way.Frame(T0);
+		way.there.Look(T0);
+		// Their link fails: every wait here is forgotten (StoryShare::OnSessionEnded), and the end passes them by.
+		way.there.said.Clear();
+		way.there.waiting.clear();
+		if (over) {
+			CHECK(way.book.TakeStage(DOER, Word(50, StoryStep::kEnded)));
+		}
+		// Back again: the server's list of open waits, then the stages done.
+		for (const auto& open : way.book.Open()) {
+			CHECK(open.playerId == DOER);
+			way.there.said.Heard(open, T0 + 60s);
+		}
+		way.there.Came({ QUEST, 50 }, false);
+		way.there.Look(T0 + 60s);
+		CHECK(way.there.set.contains({ QUEST, 50 }) == over);
+		if (over) {
+			CHECK(way.there.set[(Stage{ QUEST, 50 })] == Verdict::kSetStaying);
+		}
+	}
 }

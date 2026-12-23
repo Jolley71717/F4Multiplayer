@@ -238,6 +238,10 @@ dies and comes back elsewhere. The stage is then set with the move, the fades an
 goes on and nobody is carried off alone. A friend who joins or loads a save during the wait waits like the others. Of two
 such stages by one doer the second waits until the first is set, in one quest or two.
 
+The word that ends a wait goes out behind the one that opened it, through the same queue (`src/game/LinkOutbox.h`), and is kept
+and sent again with it when the link fails. A game that loses the link forgets what it waited for, and the server tells it anew
+what is still open.
+
 If the doer's game can't watch its scripts' calls, it says nothing, and the stage is warned of and set as it comes.
 
 ## Choices

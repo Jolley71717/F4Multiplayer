@@ -41,6 +41,10 @@ namespace QuestSync
 	// The stages from other players still waiting for this quest, ascending.
 	[[nodiscard]] std::vector<std::uint16_t> Waiting(std::uint32_t a_quest);
 
+	// The last word on a stage of ours that the others wait with (StageMoves.h): behind the stage and the word ahead of it, over
+	// the same outbox and with the same marks, so that whatever becomes of the link they arrive in that order or not at all.
+	void SendStageWord(std::uint32_t a_quest, std::vector<std::uint8_t> a_word);
+
 	// Who did a friend's stage that came live and still counts so here (0: nobody, or it isn't known).
 	[[nodiscard]] std::uint32_t LiveDoer(std::uint32_t a_quest, std::uint16_t a_stage);
 
