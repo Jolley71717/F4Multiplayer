@@ -69,7 +69,7 @@ _place() {
 	dc "$who" "setpos 14 $p" >/dev/null; sleep 4
 }
 _aim() {
-	local who=$1 ref=$2 t r f dz ds nn nd ni nr cz oz h aims="0:0 "
+	local who=$1 ref=$2 t r f dz ds nn nd ni nr cz oz h p m best="" bm=99999 aims="0:0 "
 	dc "$who" "wsmode pick $ref" >/dev/null
 	t=$(dc "$who" "turnto $ref 500 aim 0")
 	r=$(grep -oE 'radius=[0-9]+' <<<"$t" | head -1 | cut -d= -f2); { is_int "$r" && [ "$r" -gt 0 ]; } || r=30
@@ -88,11 +88,14 @@ _aim() {
 		[ "$f" = 0:0 ] && [ -z "$nn" ] || t=$(dc "$who" "turnto $ref 500 aim ${nn:+$nn }$dz $ds")
 		case "$t" in error*|"") dc "$who" "wsmode pick off" >/dev/null; AIMED="turnto said '$t'"; return 1;; esac
 		sleep 1.2
-		_selected "$who" "$ref" || continue
+		if ! _selected "$who" "$ref"; then   # the try whose ray passed nearest is the one told: the last ones look over the piece on purpose
+			p=$(dc "$who" "wsmode pick $ref"); m=$(grep -oE "$ref: center .* miss=[0-9]+" <<<"$p" | grep -oE '[0-9]+$'); is_int "$m" && [ "$m" -lt "$bm" ] && { bm=$m; best="aim ${nn:+$nn }$dz:$ds: $p"; }
+			continue
+		fi
 		sleep 0.4
 		if _selected "$who" "$ref"; then dc "$who" "wsmode pick off" >/dev/null; AIMED="aimed ${nn:+at $nn }$dz:$ds"; return 0; fi
 	done
-	AIMED="never highlighted (radius $r): $(dc "$who" "wsmode pick off" | cut -c1-900)"
+	dc "$who" "wsmode pick off" >/dev/null; AIMED="never highlighted (radius $r), the nearest try: $(cut -c1-900 <<<"${best:-none told a miss}")"
 	return 1
 }
 # _confirm <who> <menu> answers the engine's own confirmation yes with the real key (Accept, else E)
