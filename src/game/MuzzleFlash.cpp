@@ -325,6 +325,19 @@ namespace MuzzleFlash
 		return ProjectileOf(EquippedGun(a_actor));
 	}
 
+	float GunRate(RE::Actor* a_actor)
+	{
+		const auto gun = EquippedGun(a_actor, true);
+		if (!gun.weapon) {
+			return 0.0f;
+		}
+		// The rate the Pip-Boy shows ten times over (CombatFormulas::GetWeaponDisplayRateOfFire, +6CD960, ID 2209048): it only
+		// reads the gun's data and works it out, so any actor's gun can be asked (+4796D0, ID 2198956).
+		using Rate = float (*)(const RE::TESObjectWEAP*, const RE::TESObjectWEAP::InstanceData*);
+		static const REL::Relocation<Rate> rate{ REL::ID(2198956) };
+		return rate(gun.weapon, gun.instance);
+	}
+
 	Fires GunFires(RE::Actor* a_actor)
 	{
 		Fires fires;

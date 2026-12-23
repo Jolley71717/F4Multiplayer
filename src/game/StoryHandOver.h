@@ -26,6 +26,7 @@ namespace StoryHandOver
 
 	void OnPicks(const Protocol::StoryPicks& a_picks);
 	void OnPlayerLeft(std::uint32_t a_player);
+	void OnPlayerJoined();  // a start this game refused is asked again soon
 
 	// A friend's stage of a quest that doesn't run here yet and starts with everybody's picks: kept until it does.
 	[[nodiscard]] bool Keeps(const Protocol::QuestStage& a_stage, bool a_live);

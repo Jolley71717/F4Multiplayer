@@ -44,6 +44,7 @@ namespace StoryShare
 	void SetLocalPlayer(std::uint32_t a_player);
 	void BeforeSave();
 	void OnPlayerLeft(std::uint32_t a_player);
+	void OnPlayerJoined();
 
 	// A friend's stage of a quest of the plan that isn't known to be the same here yet, or isn't: taken, and given to
 	// QuestSync once it is. False: QuestSync's to judge.

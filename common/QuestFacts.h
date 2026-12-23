@@ -84,6 +84,7 @@ namespace QuestFacts
 		std::string                  name;
 		std::string                  parent;  // "" none
 		ByName<std::string>          types;   // its variables' and properties'
+		ByName<std::string>          numbers;  // its whole-number variables' values in the file: read from a .pex only
 		std::vector<const Function*> functions;  // in every state, in the .pex's order
 		ByName<const Function*>      first;      // by name, the first of each: what a call finds
 	};

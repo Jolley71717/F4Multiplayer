@@ -55,6 +55,7 @@ Regexes are extended (gawk). `who` is `host` or `vm`. Log checks and `report` al
 | `restore <version>` | the release put back afterwards: `latest` (the default) is the newest release in `releases.lock` |
 | `testmod` | both games run with the repository's own test plugin ([tools/rig/testmod](../testmod/README.md)), put in and taken out by the run |
 | `hostini <key> <value>` | a setting in the host's F4Multiplayer.ini for this run, for one only a new session reads. Set before the games start, put back byte for byte however the run ends (see "A bot in the session") |
+| `newsession` | the host starts a new session. Without it the host goes on with its saved one, which holds the quests, deaths and containers of earlier runs: the players catch up on those as they join. For a plan whose quests must be untouched. The saved session comes back after the run |
 | `timeline <who> <regex>` | at the end, the run's lines matching it, grouped by every `FFxxxxxx` id they name |
 
 ### Steps
@@ -129,6 +130,10 @@ bash tools/rig/runplan.sh batch1.plan --partner <dir> --commit <sha> --sha256 <t
 go back to the cell. A plan's header says which quests it uses up. A crash loses the plans after it: run those by themselves.
 
 ### A bot in the session
+
+A bot sends the session's form numbers and doesn't translate a game's. They are the same for the base game's forms only. For an
+add-on's or a mod's quest, start a bot that listens, set a stage in a game, and take the number it heard:
+`log SQ bot:Ear 'quest stage: ([0-9a-f]+) 510'`, then `bot start Rig --quest $SQ:110` (three-flag.plan).
 
 `bot start Rig --quest 00022A02:410 --quest 00022A02:310 --quest-gap 8` adds a third player. The runner starts `F4MPBot.exe`,
 answers the host's "Waiting to join" question in the game's own menu, and goes on once the bot is in. A bot that never gets in,

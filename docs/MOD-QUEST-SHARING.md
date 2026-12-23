@@ -83,9 +83,10 @@ if it can differ between games, and one of these is true:
 - a script of the quest names it
 - a condition of a line of dialogue asks for it
 - another pick that counts is found from it
+- the quest makes someone or something there as it starts, a captive at a marker or a part in a chest, and an objective points at that. Only a marker or chest found by a tag in a place, as the game can take that one from the place wherever the player is
 
 It can differ if it is found by conditions, from the event that started the quest, from such a pick, or by a tag that more
-than one reference in its place has. A guard's position or a patrol marker fits none of the six, and stays each game's own.
+than one reference in its place has. A guard's position or a patrol marker fits none of the seven, and stays each game's own.
 
 **Who picks.** The game that starts the quest. It sends its picks, the server keeps the first set for each quest, and
 everyone gets that set, those who join later too. The session's file keeps it, so one who joins after the server was restarted
@@ -111,8 +112,20 @@ that it goes on, and what it asked for, the quest and the stage, is remembered h
 once its picks can be had, and the stage set. If the session ends first, or the quest turns out not to be shared here, it starts
 with this game's own picks, as it would have alone.
 
-**A pick that is only found near the player** (Vault 88's control boards, `DLC06MQ04`) can't be taken from afar. The start waits
-until the player is there, and the player is told. Stages reached meanwhile are kept, and set in order after the start.
+**A pick that isn't loaded here** is taken from its place. Most references are only in memory near the player, but a place's own list
+names all of its references of a kind, loaded or not. So where the quest finds the pick by a place, the game fills that alias from
+that list, cut to the friend's one (`src/game/PlacePick.h`). It then reads the real reference by itself, wherever the player is, and
+the quest's stages are set after that. Of several picks from one place, each goes to its own alias. The quest's aliases that stay each
+game's own take none of them while the place has another. What the friend's game took is not judged again here: it may be dead or
+disabled in this game. Only another quest's reservation counts.
+
+**A pick that no place lists** (Vault 88's control boards, `DLC06MQ04`, which are found near the player) can't be taken from afar.
+The start waits until the player is there, the player is told, and the log names the pick. Stages reached meanwhile are kept, and set
+in order after the start.
+
+**A start this game refuses** is asked again as a job's is: after 20 s, 1, 3, 10 and 30 minutes, 5 s after somebody joins, and at
+once when a script here starts the quest. Unlike a job's it goes on every 30 minutes, since a story comes once. The player is told after
+the second refusal, and the log names what couldn't be filled.
 
 **Quests that can run again.** Every run is its own, with its own picks and stages. It is told apart from others by the player and a
 number, as the base game's repeatable jobs are (`RadiantSync`). A second run never gets the first one's stages. A run is shared

@@ -2,6 +2,7 @@ title Settlement goals: a friend reads the percent of the host at the host-owned
 pr 1106
 cell SanctuaryExt
 restore latest
+newsession -- the plan counts on quests no earlier run has touched
 # Min01's beds goal (0005DEE4, objective 1000, done stage 1010, target 5) at the host's Sanctuary (workbench 000250FE).
 # Set-up by console or the dev channel, said so: Sanctuary made the host's, and Min01 brought to the beds goal by its stage 250
 # in both games. The first steps put four beds on the host's workbench's base value (wsres mod), as the game's own recount sets
@@ -53,6 +54,13 @@ expect reply '0005DEE4 objective=1000 [^;]*done=false [^;]*percent=0 ownPercent=
 step real-beds
 run repro/sanctuary-beds.sh host plan
 expect exit 0 -- both games read the same percent after each real bed, 100% once met, and after the friend's own bed (1 is a fault, 2 a step it could not do)
+# each bed the script clears away makes the game count again and open the goal; the mod closes it again within 10 s
+until host 'goals' '0005DEE4 objective=1000 [^;]*done=true open=false percent=100 ' 15
+wait 2
+enduntil
+until vm 'goals' '0005DEE4 objective=1000 [^;]*done=true open=false percent=100 ' 15
+wait 2
+enduntil
 dc vm goals
 expect reply '0005DEE4 objective=1000 [^;]*done=true open=false percent=100 ' -- met in the friend's game, 100% (Sturges' next line)
 dc host goals

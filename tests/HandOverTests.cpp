@@ -9,6 +9,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // The picks of a quest handed over (HandOver::Desk, src/game/HandOver.h, which StoryHandOver runs as it is; common/StoryBook.h):
@@ -57,6 +58,14 @@ namespace
 		bool                                  optional = true;   // the tower's alias
 		int                                   tried = 0, warned = 0;
 		bool                                  refuses = false;   // the game starts nothing
+		std::set<std::uint32_t>               listed;            // what the tower's place has in its own list, loaded or not
+		bool                                  byPlace = true;    // the tower's alias is filled from its place
+		bool                                  reads = false;     // the game reads what it took from the place first, as it does: busy until Read
+		bool                                  reserved = false;  // another quest here holds the tower: no start with it
+		std::vector<HandOver::Clock::time_point> asked;          // starts with everybody's picks
+		std::vector<std::uint32_t>            took;              // forms the game took from the place itself
+		std::vector<std::string>              lines;
+		HandOver::Clock::time_point           clock{};
 		std::map<std::uint32_t, bool>         gate;
 		std::vector<Held>                     held;     // by the hook, not yet taken
 		std::map<std::uint32_t, bool>         answers;  // by stack: true, the call was made
@@ -76,18 +85,37 @@ namespace
 			return a_fill.kind == 1 ? (a_fill.form == PLACE ? std::optional{ a_fill.form } : std::nullopt) : loaded.contains(a_fill.form) ? std::optional{ a_fill.form } : std::nullopt;
 		}
 		bool        Needs(std::uint32_t, std::uint32_t a_alias) const { return a_alias != 4 || !optional; }
-		std::string StartWithPicks(std::uint32_t a_quest, const std::vector<RadiantFill>& a_fills)
+		RadiantRules::InPlace PickInPlace(std::uint32_t, const std::vector<RadiantFill>&, const RadiantFill& a_fill) const
 		{
+			using RadiantRules::InPlace;
+			return !byPlace ? InPlace::kNoPlace : listed.contains(a_fill.form) ? InPlace::kListed : InPlace::kNotListed;
+		}
+		std::string StartWithPicks(std::uint32_t a_quest, const std::vector<RadiantFill>& a_fills, const std::vector<RadiantFill>& a_fromPlace)
+		{
+			asked.push_back(clock);
+			if (reserved) {
+				return "another quest holds it";
+			}
 			std::vector<RadiantFill> fills{ { 1, 1, PLACE }, { 4, 0, roll } };
 			for (const auto& force : a_fills) {
+				CHECK(force.form == 0 || force.kind == 1 || loaded.contains(force.form));  // only what is here can be forced
 				if (force.form == 0 && Needs(a_quest, force.alias)) {
 					return "an alias that must fill is empty";  // as the game's own fill does
 				}
 				std::ranges::find(fills, force.alias, &RadiantFill::alias)->form = force.form;
 			}
+			for (const auto& take : a_fromPlace) {
+				CHECK(listed.contains(take.form));
+				std::ranges::find(fills, take.alias, &RadiantFill::alias)->form = take.form;
+				took.push_back(take.form);
+			}
 			Began(a_quest, fills);
+			if (reads && !a_fromPlace.empty()) {
+				Of(a_quest).state = State::kBusy;
+			}
 			return {};
 		}
+		void Read() { Of().state = State::kRunning; }
 		std::string StartOwn(std::uint32_t a_quest)
 		{
 			++tried;
@@ -123,7 +151,15 @@ namespace
 			}
 		}
 		void Say(Word a_word, std::uint32_t) { said.push_back(a_word); }
-		void Log(const std::string&, bool a_warn) { warned += a_warn; }
+		void Log(const std::string& a_line, bool a_warn)
+		{
+			lines.push_back(a_line);
+			warned += a_warn;
+		}
+		std::ptrdiff_t Said(std::string_view a_part) const
+		{
+			return std::ranges::count_if(lines, [&](const std::string& l) { return l.contains(a_part); });
+		}
 		void Send(const StoryPicks& a_picks) { out.push_back(a_picks); }
 		void Differs(std::uint32_t a_quest) { differs.insert(a_quest); }
 
@@ -227,6 +263,7 @@ namespace
 		{
 			for (const auto until = now + a_for; now < until; now += 100ms) {
 				for (auto& game : games) {
+					game.clock = now;
 					const bool here = !away.contains(game.id);
 					game.desk.Alone(now, here ? PlanIs::kWhole : PlanIs::kNone, [](std::uint32_t) { return false; });
 					if (here) {
@@ -381,6 +418,146 @@ TEST("hand over: a pick that isn't loaded here is waited for, said once, and the
 	CHECK(friends.Of().starts == 1);
 	s.Run(20s);
 	CHECK(friends.ownStages.size() == 1);
+}
+
+TEST("hand over: a pick that isn't loaded here is taken from its place, so the quest starts wherever each of three players is, the late one too")
+{
+	Session s{ 2 };
+	s[0].Script();
+	s.Run(1s);
+	const auto tower = s[0].roll;
+	const auto far = [&](Game& a_game) {
+		a_game.loaded.clear();
+		a_game.listed = { 0x05000201, 0x05000202, 0x05000203 };
+		a_game.reads = true;
+	};
+	const auto follows = [&](Game& a_game) {
+		a_game.FriendStage(10, s.now);
+		a_game.FriendStage(20, s.now);
+		s.Run(1s);
+		CHECK((a_game.took == std::vector<std::uint32_t>{ tower }));
+		CHECK(a_game.friendStages.empty());  // the game still reads the tower: no stage before it runs
+		a_game.FriendStage(30, s.now);
+		a_game.Read();
+		s.Run(1s);
+		CHECK(a_game.Of().fills == s[0].Of().fills);
+		CHECK((a_game.friendStages == std::vector<std::uint16_t>{ 10, 20, 30 }));  // in their order
+		CHECK(a_game.said.empty() && a_game.differs.empty() && a_game.Of().starts == 1);
+	};
+	far(s[1]);
+	follows(s[1]);
+	s.Run(5min);
+	auto& late = s.Join();
+	far(late);
+	follows(late);
+	CHECK(s[1].Of().starts == 1);
+}
+
+TEST("hand over: a save made and loaded while the game still reads what it took from the place loses nothing")
+{
+	Session s{ 2 };
+	s[0].Script();
+	s.Run(1s);
+	auto& friends = s[1];
+	friends.loaded.clear();
+	friends.listed = { s[0].roll };
+	friends.reads = true;
+	friends.FriendStage(10, s.now);
+	s.Run(1s);
+	CHECK(friends.Of().state == State::kBusy);
+	friends.SaveAndLoad(s.now);  // the save has the quest with its pick, and the server sends the stages again
+	friends.FriendStage(10, s.now);
+	s.Run(1s);
+	friends.Read();
+	s.Run(1s);
+	CHECK((friends.friendStages == std::vector<std::uint16_t>{ 10 }));
+	CHECK(friends.differs.empty() && friends.Of().starts == 1);
+}
+
+TEST("hand over: each of several picks of one place is handed on for its own alias, those loaded here and those not, and what can't be had is named")
+{
+	using RadiantRules::InPlace;
+	const std::vector<RadiantFill> theirs{ { 25, 0, 0x12 }, { 26, 0, 0x10 }, { 27, 0, 0x11 }, { 38, 0, 0x20 }, { 40, 0, 0 } };
+	const auto                     needs = [](std::uint32_t) { return false; };
+	for (unsigned here = 0; here < 16; ++here) {
+		const auto is = [&](const RadiantFill& f) { return ((here >> (f.form == 0x20 ? 3 : f.form - 0x10)) & 1) != 0; };
+		const auto out = HandOver::ForcesFor(theirs, [&](const RadiantFill& f) { return is(f) ? std::optional{ f.form } : std::nullopt; }, needs, [](const RadiantFill&) { return InPlace::kListed; });
+		CHECK(out.waits.empty() && out.refused.empty());
+		CHECK(out.forces.size() + out.fromPlace.size() == theirs.size());
+		for (const auto& fill : theirs) {
+			const auto& in = fill.form == 0 || is(fill) ? out.forces : out.fromPlace;
+			CHECK(std::ranges::count(in, fill) == 1);
+		}
+	}
+	const auto none = [](const RadiantFill&) { return std::optional<std::uint32_t>{}; };
+	const auto out = HandOver::ForcesFor(theirs, none, needs, [](const RadiantFill& f) { return f.alias == 26 ? InPlace::kNoPlace : f.alias == 27 ? InPlace::kNotListed : InPlace::kListed; });
+	CHECK(out.waits.contains("alias 26 is 00000010") && out.waits.contains("alias 27 is 00000011"));  // both, not the first alone
+	CHECK(!out.waits.contains("alias 25") && !out.waits.contains("alias 38"));
+	// An actor another game made has no place's list to be in.
+	const std::vector<RadiantFill> made{ { 4, 0, 0xFF000123 } };
+	CHECK(!HandOver::ForcesFor(made, none, needs, [](const RadiantFill&) { return InPlace::kListed; }).waits.empty());
+}
+
+TEST("hand over: a pick its place doesn't list, or that no place gives, waits until the player is near, and the log names it once")
+{
+	for (const bool byPlace : { false, true }) {
+		Session s{ 2 };
+		s[0].Script();
+		s.Run(1s);
+		auto& friends = s[1];
+		friends.loaded.clear();
+		friends.byPlace = byPlace;
+		friends.listed = { 0x05000203 };  // another's
+		friends.FriendStage(10, s.now);
+		s.Run(60s);
+		CHECK(friends.Of().state == State::kStopped && friends.asked.empty());
+		CHECK((friends.said == std::vector<Word>{ Word::kWaits }));
+		CHECK(friends.Said("alias 4 is 05000201") == 1);
+		friends.loaded = { 0x05000201 };
+		s.Run(11s);
+		CHECK(friends.Of().fills == s[0].Of().fills && friends.took.empty());
+		CHECK((friends.friendStages == std::vector<std::uint16_t>{ 10 }));
+	}
+}
+
+TEST("hand over: a start with everybody's picks that this game refuses is asked again as a job is, when somebody joins, and when the game's play asks for it")
+{
+	Session s{ 2 };
+	s[0].Script();
+	s.Run(1s);
+	auto& friends = s[1];
+	friends.loaded.clear();
+	friends.listed = { s[0].roll };
+	friends.reserved = true;
+	friends.FriendStage(10, s.now);
+	const auto tries = [&](std::chrono::seconds a_for) {
+		const auto before = friends.asked.size();
+		s.Run(a_for);
+		return friends.asked.size() - before;
+	};
+	CHECK(tries(19s) == 1);
+	CHECK(friends.said.empty());
+	CHECK(tries(2s) == 1);  // after 20 s
+	CHECK((friends.said == std::vector<Word>{ Word::kRefused }));  // told once it failed twice
+	CHECK(tries(58s) == 0);
+	CHECK(tries(4s) == 1);  // a minute
+	CHECK(tries(170s) == 0);
+	CHECK(tries(12s) == 1);  // three
+	CHECK(tries(10min) == 1);
+	CHECK(tries(30min) == 1);
+	CHECK(tries(30min) == 1);  // a job would stop here: a story comes once
+	friends.desk.OnPlayerJoined(s.now);
+	CHECK(tries(4s) == 0);
+	CHECK(tries(2s) == 1);
+	friends.Script(20);
+	CHECK(tries(1s) == 1);
+	CHECK(friends.said.size() == 1);
+	friends.reserved = false;
+	friends.desk.OnPlayerJoined(s.now);
+	CHECK(tries(6s) == 1);
+	CHECK(friends.Of().state == State::kRunning && friends.Of().fills == s[0].Of().fills);
+	CHECK((friends.friendStages == std::vector<std::uint16_t>{ 10 }));  // what came meanwhile isn't lost
+	CHECK(friends.Of().starts == 1);
 }
 
 TEST("hand over: a stage a script sets is set by its own call when the wait was short, and not once more")

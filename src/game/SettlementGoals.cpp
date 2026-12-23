@@ -401,11 +401,12 @@ namespace SettlementGoals
 			const auto kind = GoalCounts::KindOf(goal.rating);
 			const auto own = kind ? OwnRating(goal, *kind) : std::nullopt;
 			const auto plugin = pluginValues.find(goal.target->GetFormID());
-			out += std::format("; {:08X} objective={} bench={:08X} rating={} started={} done={} open={} percent={} ownPercent={} count={} target={} fixed={} own={} session={}",
+			out += std::format("; {:08X} objective={} bench={:08X} rating={} started={} done={} open={} percent={} ownPercent={} count={} target={} fixed={} own={} session={} friends={}",
 				goal.quest->GetFormID(), goal.index, goal.bench, goal.rating, QuestStageLayout::IsStageDone(goal.quest, static_cast<std::uint16_t>(goal.startStage)),
 				QuestStageLayout::IsStageDone(goal.quest, static_cast<std::uint16_t>(goal.doneStage)), Open(goal), goal.percent->value,
 				book.Own(goal.percent->GetFormID()).value_or(goal.percent->value), goal.count->value, goal.target->value,
-				plugin != pluginValues.end() && plugin->second == goal.target->value, own ? std::format("{}", *own) : "none", count ? std::format("{}", *count) : "none");
+				plugin != pluginValues.end() && plugin->second == goal.target->value, own ? std::format("{}", *own) : "none", count ? std::format("{}", *count) : "none",
+				kind && goal.bench != 0 ? std::format("{}", WorkshopSync::FriendsWorth(goal.bench)[*kind]) : "none");
 		}
 		return out;
 	}

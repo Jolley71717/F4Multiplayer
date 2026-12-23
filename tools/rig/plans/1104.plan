@@ -8,13 +8,14 @@
 #    taken from alias 14 (SettlementBoss) or 13 (SettlementLeader), found by each game at its settlement. The step prints both
 #    games' aliases. If alias 6 is another settler in the friend's game, the friend can't get the talk from the host's one.
 # Set-up by console, said so: both games are fresh characters at Sanctuary, and the host's stages are set by console, standing
-# for Preston's talks. The First Step is started with dev radiantstart at Abernathy Farm's workbench (0006F5C5).
-# Not asserted: the scene 50 starts in play (this plan leaves 50 out), and what the settlers say.
+# for Preston's talks. The First Step is started with dev radiantstart at Tenpines Bluff's workbench (0009B1AC), then set to 40.
+# Not asserted: the scene 50 starts in play, and what the settlers say.
 
 title  Sanctuary's early stages reach a friend, and who gives The First Step's talk in each game
 pr     1104
 cell   SanctuaryExt
 restore latest
+newsession -- the plan counts on quests no earlier run has touched
 timeline vm '0005DEE4|0011B36E'
 
 step early
@@ -45,12 +46,13 @@ dc vm stages 0005DEE4
 expect reply 'done\([0-9]+\)=([0-9]+,)*100,([0-9]+,)*230,([0-9]+,)*1000(,| )' -- and still has them
 
 step spokesman
-coc host AbernathyFarmExt
-coc vm AbernathyFarmExt
+dc host console player.moveto 0009B1AC -- Tenpines Bluff: the quest's own start picks its settlement, whatever is forced into alias 9
+dc vm console player.moveto 0009B1AC -- Tenpines Bluff: the quest's own start picks its settlement, whatever is forced into alias 9
 wait 10
-dc host radiantstart 0011B36E 0006F5C5 - 9=0006F5C5 -- dev: The First Step at Abernathy Farm
+dc host radiantstart 0011B36E 0009B1AC - 9=0009B1AC -- dev: The First Step at Tenpines Bluff
 wait 15
 need host 'stages 0011B36E' '^stage=[0-9]+ flags=[0-9A-F]*[13579BDF] ' -- it runs in the host's game
+dc host console setstage 0011B36E 40 -- as when Preston gives it: 50 shows its first objective, and a job is shared from there on
 until vm 'stages 0011B36E' '^stage=[0-9]+ flags=[0-9A-F]*[13579BDF] ' 60 -- and in the friend's
 wait 2
 enduntil

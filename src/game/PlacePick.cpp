@@ -39,7 +39,8 @@ namespace PlacePick
 		using FindFn = std::uint64_t (*)(RE::BGSLocation*, Finder*);
 		FindFn            original = nullptr;
 		bool              installed = false;
-		std::vector<Want> wants;  // the main thread's alone
+		std::vector<Want> wants;  // the main thread's alone, and so are
+		Others            others;
 
 		template <class T, class Array>
 		std::span<const T> Read(const Array& a_array)
@@ -52,10 +53,12 @@ namespace PlacePick
 		{
 			const auto result = original(a_place, a_finder);
 			// Other quests are filled on other threads too: only a start of ours looks at wants.
-			if (MainThread::IsMain() && !wants.empty() && a_finder && a_finder->found) {
+			if (MainThread::IsMain() && (!wants.empty() || !others.aliases.empty()) && a_finder && a_finder->found && a_finder->found->data) {
+				auto& found = *a_finder->found;
 				if (const auto want = std::ranges::find(wants, a_finder->alias, &Want::alias); want != wants.end()) {
-					auto& found = *a_finder->found;
-					found.size = found.data ? PlacePickRules::CutTo({ found.data, found.size }, want->ref, want->only) : 0;
+					found.size = PlacePickRules::CutTo({ found.data, found.size }, want->ref, want->only);
+				} else if (std::ranges::find(others.aliases, a_finder->alias) != others.aliases.end()) {
+					found.size = PlacePickRules::LeaveOut({ found.data, found.size }, others.theirs);
 				}
 			}
 			return result;
@@ -69,12 +72,12 @@ namespace PlacePick
 		}
 		auto& trampoline = REL::GetTrampoline();
 		if (trampoline.free_size() < CALL_STUB) {
-			REX::WARN("PlacePick: no room for the hook ({} bytes free); a friend's job whose marker isn't loaded here can't start", trampoline.free_size());
+			REX::WARN("PlacePick: no room for the hook ({} bytes free); a friend's job or story quest whose marker isn't loaded here can't start until it is", trampoline.free_size());
 			return false;
 		}
 		const auto site = FILL_REF.address() + PlacePickRules::FIND_CALL;
 		if (!HookChain::Note(HookChain::AtCall(site, FIND.address()), "PlacePick: an alias's fill from its place")) {
-			REX::WARN("PlacePick: an alias's fill doesn't ask its place where 1.11.240 does (another plugin's patch?); left as it is, and a friend's job whose marker isn't loaded here can't start");
+			REX::WARN("PlacePick: an alias's fill doesn't ask its place where 1.11.240 does (another plugin's patch?); left as it is, and a friend's job or story quest whose marker isn't loaded here can't start until it is");
 			return false;
 		}
 		original = reinterpret_cast<FindFn>(trampoline.write_call<5>(site, &FindHook));
@@ -93,11 +96,16 @@ namespace PlacePick
 		return PlacePickRules::Listed(Read<PlaceRef>(a_place->specialRefs), Read<NewPlaceRef>(a_place->newSpecialRefs), kind, a_ref);
 	}
 
-	Scope::Scope(std::vector<Want> a_wants)
+	Scope::Scope(std::vector<Want> a_wants, Others a_others)
 	{
 		MainThread::Assert("PlacePick::Scope");
 		wants = std::move(a_wants);
+		others = std::move(a_others);
 	}
 
-	Scope::~Scope() { wants.clear(); }
+	Scope::~Scope()
+	{
+		wants.clear();
+		others = {};
+	}
 }

@@ -24,10 +24,18 @@ set HS host 'wsreport place 00020593 000250FE quiet' '([0-9A-F]{8})'
 dc host console 'cqf WorkshopParent "WorkshopParentScript.AddActorToWorkshopPUBLIC" $HS 000250FE' -- a settler of the host's (set-up)
 set VS vm 'wsreport place 00020593 000250FE quiet' '([0-9A-F]{8})'
 dc vm console 'cqf WorkshopParent "WorkshopParentScript.AddActorToWorkshopPUBLIC" $VS 000250FE' -- a settler of the VM's (set-up)
-wait 5
+# the workshop script waits for its own lock before it adds the settler, and makes it the settlement's Boss (the job's spokesman) a little after that
+until host 'scriptvars $HS WorkshopNPCScript workshopID' 'workshopID=[0-9]' 20
+wait 3
+enduntil
+need host 'scriptvars $HS WorkshopNPCScript workshopID' 'workshopID=[0-9]' -- set-up: the settler belongs to Sanctuary in the host's game
+until vm 'scriptvars $VS WorkshopNPCScript workshopID' 'workshopID=[0-9]' 20
+wait 3
+enduntil
+wait 10
 
 step start
-dc host radiantstart 000A1412 000250FE - 23=000250FE
+dc host radiantstart 000A1412 000250FE - 23=000250FE 21=$HS 3=0004BE7A 14=000A3772 -- both stay in Sanctuary, where the settler is loaded (one made by console is gone once its cell unloads); the settler named as the Boss, who is the spokesman the job needs
 expect reply '^ok' -- the host's game starts the job for Sanctuary
 wait 3
 dc host console 'setstage 000A1412 100' -- the job taken (set-up)
@@ -49,5 +57,6 @@ expect vm counter scriptsOwed == 0 -- nothing is still owed
 expect vm counter scriptsLate == 0
 
 final
+report vm 'RadiantSync: .*000A1412.*loosened'
 report vm 'QuestSync: .*000A1412.*still setting up its script'
 report vm 'RadiantSync: .*000A1412'

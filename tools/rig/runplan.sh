@@ -127,6 +127,7 @@ check_words() {
 	pr) [ $n = 2 ] && [[ ${TOK[1]} =~ ^[0-9]+$ ]] || { echo "pr wants a pull request number"; return; } ;;
 	cell | restore) [ $n = 2 ] || { echo "$d wants one word"; return; } ;;
 	testmod) [ $n = 1 ] || { echo "testmod takes nothing"; return; } ;;
+	newsession) [ $n = 1 ] || { echo "newsession takes nothing"; return; } ;;
 	hostini) [ $n = 3 ] && [[ ${TOK[1]} =~ ^[a-z][A-Za-z0-9]+$ ]] && [ "${TOK[1]}" != bDevChannel ] && [[ ${TOK[2]} =~ ^[A-Za-z0-9.]+$ ]] || { echo "hostini wants <key> <value> (one word; the dev channel is runplan's own)"; return; } ;;
 	timeline) [ $n = 3 ] && _who_ok "${TOK[1]}" || { echo "timeline wants <host|vm|both> <regex>"; return; }; re_ok "${TOK[2]}" || { echo "bad regex"; return; } ;;
 	step) [ $n = 2 ] && [[ ${TOK[1]} =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "step wants one name (letters, digits, . _ -)"; return; } ;;
@@ -145,7 +146,7 @@ check_words() {
 	report) [ $n = 3 ] && _who_ok "${TOK[1]}" && re_ok "${TOK[2]}" || { echo "report wants <host|vm|both> <regex>"; return; } ;;
 	set) [ $n = 5 ] && [[ ${TOK[1]} =~ ^[A-Z][A-Z0-9_]*$ ]] && [[ ${TOK[2]} =~ $WHO_RE ]] || { echo "set wants <NAME> <host|vm> <command> <regex with a (group)>"; return; }
 		re_ok "${TOK[4]}" && [[ ${TOK[4]} == *"("* ]] || { echo "set's regex must compile and hold a (group): its value"; return; } ;;
-	log) [ $n = 4 ] && [[ ${TOK[1]} =~ ^[A-Z][A-Z0-9_]*$ ]] && [[ ${TOK[2]} =~ $WHO_RE ]] || { echo "log wants <NAME> <host|vm> <regex with a (group)>"; return; }
+	log) [ $n = 4 ] && [[ ${TOK[1]} =~ ^[A-Z][A-Z0-9_]*$ ]] && { [[ ${TOK[2]} =~ $WHO_RE ]] || { [[ ${TOK[2]} == bot:* ]] && [[ ${TOK[2]#bot:} =~ $BOT_RE ]]; }; } || { echo "log wants <NAME> <host|vm|bot:<name>> <regex with a (group)>"; return; }
 		re_ok "${TOK[3]}" && [[ ${TOK[3]} == *"("* ]] || { echo "log's regex must compile and hold a (group): its value"; return; } ;;
 	walkto) _soft; n=${#TOK[@]}; [ $n -ge 3 ] && [ $n -le 6 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ ^([0-9A-Fa-f]{1,8}|0)$ ]] || { echo "walkto wants <host|vm> <refHex|\$NAME> [speed] [radius] [timeout] [soft]"; return; }; walk_opts 3 ;;
 	aim) [ $n -ge 3 ] && [ $n -le 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $AIM_RE ]] && { [ $n = 3 ] || [[ ${TOK[3]} =~ ^[1-9][0-9]*$ ]]; } || { echo "aim wants <host|vm> <refHex|\$NAME|name:text> [tries]"; return; } ;;
@@ -199,7 +200,7 @@ check_expect() {
 # laid out; the header in PLAN_* . Errors to stdout, one a line; returns 1 if any.
 plan_load() {
 	local f=$1 ln=0 line err bad=0 i j k t inrep=0 rep_n rep_from steps=0 final=0 label inuntil=0 declared=" "
-	PL_WORDS=(); PL_LABEL=(); PL_AT=(); PLAN_TITLE=""; PLAN_PR=""; PLAN_CELL=SanctuaryExt; PLAN_RESTORE=latest; PLAN_TESTMOD=0; PLAN_TIMELINES=(); PLAN_INI=(); PLAN_BOTS=" "
+	PL_WORDS=(); PL_LABEL=(); PL_AT=(); PLAN_TITLE=""; PLAN_PR=""; PLAN_CELL=SanctuaryExt; PLAN_RESTORE=latest; PLAN_TESTMOD=0; PLAN_TIMELINES=(); PLAN_INI=(); PLAN_NEWSESSION=""; PLAN_BOTS=" "
 	PLAN_NAME=$(basename "$f" .plan)
 	[ -f "$f" ] || { echo "$f: no such plan"; return 1; }
 	while IFS= read -r line || [ -n "$line" ]; do
@@ -216,12 +217,13 @@ plan_load() {
 		case "${TOK[0]} ${TOK[1]}" in
 		"bot start") [[ $PLAN_BOTS == *" ${TOK[2]} "* ]] || PLAN_BOTS+="${TOK[2]} " ;;
 		"bot stop") [[ $PLAN_BOTS == *" ${TOK[2]} "* ]] || { echo "$f:$ln: no 'bot start ${TOK[2]}' before this"; bad=1; } ;;
+		"log "*) [[ ${TOK[2]} != bot:* ]] || [[ $PLAN_BOTS == *" ${TOK[2]#bot:} "* ]] || { echo "$f:$ln: no 'bot start ${TOK[2]#bot:}' before this"; bad=1; } ;;
 		"expect bot:"*) [[ $PLAN_BOTS == *" ${TOK[1]#bot:} "* ]] || { echo "$f:$ln: no 'bot start ${TOK[1]#bot:}' before this"; bad=1; } ;;
 		esac
 		case "${TOK[0]}" in
-		title | pr | cell | restore | timeline | hostini | testmod)
+		title | pr | cell | restore | timeline | testmod | hostini | newsession)
 			[ $steps = 0 ] || { echo "$f:$ln: ${TOK[0]} belongs before the first step"; bad=1; continue; }
-			case "${TOK[0]}" in title) PLAN_TITLE="${TOK[*]:1}";; pr) PLAN_PR=${TOK[1]};; cell) PLAN_CELL=${TOK[1]};; restore) PLAN_RESTORE=${TOK[1]};; hostini) PLAN_INI+=("${TOK[1]} ${TOK[2]}");; testmod) PLAN_TESTMOD=1;;
+			case "${TOK[0]}" in title) PLAN_TITLE="${TOK[*]:1}";; pr) PLAN_PR=${TOK[1]};; cell) PLAN_CELL=${TOK[1]};; restore) PLAN_RESTORE=${TOK[1]};; testmod) PLAN_TESTMOD=1;; hostini) PLAN_INI+=("${TOK[1]} ${TOK[2]}");; newsession) PLAN_NEWSESSION=1;;
 			timeline) PLAN_TIMELINES+=("${TOK[1]}"$'\x1e'"${TOK[2]}");; esac
 			continue ;;
 		step | final)
@@ -257,6 +259,7 @@ plan_print() {  # what --check says
 	local b="none named (give --pr, --run or --release)"; [ -n "$PLAN_PR" ] && b="the CI build of PR #$PLAN_PR"
 	echo "  build: $b; cell $PLAN_CELL; restores $PLAN_RESTORE after"
 	[ ${#PLAN_INI[@]} = 0 ] || echo "  the host's F4Multiplayer.ini for this run: ${PLAN_INI[*]}"
+	[ -z "$PLAN_NEWSESSION" ] || echo "  the host starts a new session, its saved one comes back after"
 	[ "$PLAN_BOTS" = " " ] || echo "  bots:$PLAN_BOTS(needs --partner with an F4MPBot.exe that its BUILD.txt names)"
 	for i in "${!PL_WORDS[@]}"; do
 		words "${PL_WORDS[i]}"
@@ -429,11 +432,16 @@ PLAN
 	nobad "a bot's name with a space" "bot start 'Rig two'" 'bot wants'
 	nobad "a bot stopped before it was started" 'bot stop Rig' "no 'bot start Rig'"
 	nobad "a bot looked at before it was started" "expect bot:Rig has x" "no 'bot start Rig'"
+	nobad "a value from a bot that was not started" "log S bot:Rig 'quest stage: ([0-9a-f]+) 510'" "no 'bot start Rig'"
+	nobad "a set from a bot" "$(printf 'bot start Rig\nset S bot:Rig stages (x)')" 'set wants'
 	nobad "walking a bot" "$(printf 'bot start Rig\nwalkto bot:Rig 0001CA7D')" 'walkto wants'
 	nobad "hostini on the dev channel" 'hostini bDevChannel false' 'hostini wants'
 	nobad "hostini after a step" 'hostini bSharedWorkshop false' 'belongs before the first step'
+	nobad "newsession after a step" newsession "belongs before the first step"
+	nobad "newsession with a word" "newsession now" "newsession takes nothing"
 	printf 'hostini bSharedWorkshop false\nstep a\nset Q host quests '"'([0-9A-F]{8})'"'\nbot start Rig --quest $Q:110 --quest-gap 8\nexpect bot:Rig has quest\nbot stop Rig\n' > "$d/bot.plan"
 	plan_load "$d/bot.plan" > "$d/plan.err"; tt "a plan with a bot and an ini line reads" "$? $PLAN_BOTS ${PLAN_INI[*]}" "0  Rig  bSharedWorkshop false"
+	printf 'newsession\nstep a\nwait 1\n' > "$d/new.plan"; plan_load "$d/new.plan" > "$d/plan.err"; tt "a plan with a new session reads" "$? $PLAN_NEWSESSION" "0 1"
 	for f in "$RIG_DIR"/plans/*.plan; do [ -e "$f" ] || continue; if plan_load "$f" >"$d/plan.err"; then ok=$((ok + 1)); else bad=$((bad + 1)); echo "selftest BAD: $(basename "$f") does not read:"; cat "$d/plan.err"; fi; done
 	rm -rf "$d"
 	bash "$RIG_DIR/held-selftest.sh" || bad=$((bad + 1))   # the runner itself, ended and killed with a bot and a changed ini
@@ -740,7 +748,8 @@ do_line() {  # one plan line, the words in TOK, its label in $1, where it is in 
 	set | log)
 		local name=${TOK[1]} on=${TOK[2]} re
 		if [ "$d" = set ]; then got=$(dc "$on" "${TOK[3]}"); LAST_REPLY=$got; re=${TOK[4]}
-		else f=$(win "$on"); re=${TOK[3]}; got=$(RE="$re" awk '$0 ~ ENVIRON["RE"] { l = $0 } END { print l }' "$f"); fi
+		else re=${TOK[3]}; if [[ $on == bot:* ]]; then f=${BOT_LOG[${on#bot:}]-/dev/null}; else f=$(win "$on"); fi   # a bot's output is the whole of it
+			 got=$(RE="$re" awk '$0 ~ ENVIRON["RE"] { l = $0 } END { print l }' "$f"); fi
 		if [[ $got =~ $re ]] && [ -n "${BASH_REMATCH[1]}" ]; then
 			VARS[$name]=${BASH_REMATCH[1]}; echo "  $name = ${VARS[$name]} ($on)"; echo "$STEP: $name = ${VARS[$name]} ($on)" >> "$NOTES"
 		elif [ "$d" = set ]; then setup_fault "$on: $(_label "set $name" "$lab")" "'${TOK[3]}' said '${got:0:160}', not /$re/"; stop_step "a value could not be read"
@@ -932,6 +941,15 @@ for x in "${PLAN_INI[@]}"; do
 	k=${x%% *}; v=${x#* }
 	ini_set "$HOST_INI" "$k" "$v" || { rig_fault setup "hostini $k" "the host's F4Multiplayer.ini has not exactly one $k line"; exit 3; }
 done
+# the plan's `newsession`: the host's saved sessions are put aside, so its game starts one with no quest, death or container in it.
+# Only the dev channel's, the one a run hosts. backup.sh save has them already, and its restore puts them back
+if [ -n "$PLAN_NEWSESSION" ]; then
+	mkdir -p "$A_OUT/session-aside"
+	for x in "$HOST_F4SE"/F4Multiplayer.dev.*.session "$HOST_F4SE"/F4Multiplayer.dev.*.session.bak; do
+		[ -e "$x" ] || continue
+		cmp -s "$x" "$STAGE/backup/$BACKED/host/$(basename "$x")" && mv -f "$x" "$A_OUT/session-aside/" || { rig_fault setup "newsession" "$(basename "$x") is not in the backup, or could not be put aside"; exit 3; }
+	done
+fi
 CR_H0=$(crash_list_host); CR_V0=$(crash_list_vm)
 
 section "install"

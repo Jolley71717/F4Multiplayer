@@ -11,6 +11,7 @@ title  Quest catch-up: a friend at Out of Time 25 joins a host past Concord
 pr     1103
 cell   SanctuaryExt
 restore latest
+newsession -- the plan counts on quests no earlier run has touched
 timeline vm '0001CC2A|000179F3|0001E64E'
 
 step setup

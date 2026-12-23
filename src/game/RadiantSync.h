@@ -71,8 +71,11 @@ namespace RadiantSync
 	// Whether the quest can't start with this alias empty: it isn't optional.
 	bool MustFill(RE::TESQuest* a_quest, std::uint32_t a_alias);
 	// Starts a quest with these fills (PickHere's) forced on its definitions, their conditions lifted for the start since the game
-	// that picked has judged them, and put back after. Empty: it runs. Else why not, and nothing of it is left.
-	std::string StartWithPicks(RE::TESQuest* a_quest, std::span<const Protocol::RadiantFill> a_fills);
+	// that picked has judged them, and put back after. a_fromPlace: those not loaded here, which the game takes from the friend's
+	// place itself (PickInPlace, PlacePick). Empty: it runs. Else why not, and nothing of it is left.
+	std::string StartWithPicks(RE::TESQuest* a_quest, std::span<const Protocol::RadiantFill> a_fills, std::span<const Protocol::RadiantFill> a_fromPlace);
+	// Whether a friend's pick that isn't loaded here can be taken from its place. a_fills: all of the friend's, the place among them.
+	RadiantRules::InPlace PickInPlace(RE::TESQuest* a_quest, std::span<const Protocol::RadiantFill> a_fills, const Protocol::RadiantFill& a_fill);
 
 	// This player's id in the session (the welcome's).
 	void SetLocalPlayer(std::uint32_t a_id);

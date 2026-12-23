@@ -3,7 +3,8 @@
 # Finch Farm's Out of the Fire (DN121, 00026340) fills its farm's workbench (0009B19D) by one of two aliases: 20 FoundWorkshop
 # (its conditions) or 22 EventWorkshop (the visit's story event). While the friend is out of the session, the host gets the job
 # by the event and the friend by the conditions. Then the friend joins, and its game must share the host's run (issue 858).
-# Set-up by console, said so: the quest reset and started in each game with the dev channel's starts. A friend's game that
+# Set-up by console, said so: the quest reset and started in each game with the dev channel's starts, then the job handed out
+# in each by its 15, which sets its 20 (the goal) and 10. A bare start leaves it at 0. A friend's game that
 # owns Finch Farm already, or runs too many recruitment jobs, can't start it by its conditions: RIG, not a fault of the mod.
 
 title  RadiantSync: the job at Finch Farm is shared however each player got it
@@ -26,7 +27,10 @@ dc host aliases 00026340
 expect reply 'EventWorkshop' -- watched: which aliases hold the workbench in the host's game
 dc vm aliases 00026340
 expect reply 'FoundWorkshop' -- watched: and in the friend's
-need host 'stages 00026340' 'stage=[1-9]' -- it runs in the host's game
+dc host console setstage 00026340 15 -- as when Preston gives it: 20 shows its first objective, and a job is shared from there on
+dc vm console setstage 00026340 15
+wait 2
+need host 'stages 00026340' 'done\([0-9]+\)=([0-9]+,)*20(,| )' -- the host's player has the job
 need vm 'stages 00026340' 'flags=[0-9A-F]*[13579BDF] ' -- and in the friend's, each its own so far
 
 step joined

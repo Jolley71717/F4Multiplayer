@@ -13,6 +13,7 @@ title  Quest steps: a lower one after a higher, one right after the other player
 pr     1107
 cell   SanctuaryExt
 restore latest
+newsession -- the plan counts on quests no earlier run has touched
 timeline both 'QuestSync: .*00022A02'
 
 step lower-after-higher

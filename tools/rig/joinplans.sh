@@ -7,12 +7,13 @@
 # <plan> is a name in tools/rig/plans (1104) or a path. With steps named, only those, in the plan's own order. A step's name
 # gets its plan's in front (1104-early). Between two plans both players go back to the cell by console and must be joined. The
 # plans' `final` steps become one at the end. All the plans must want the same cell, and put the same release back.
+# One plan that wants a `newsession` gives it to them all, and the joined plan says whose it is.
 # It doesn't know which plans may share a game: two that use up the same quest may not (their own headers say what they use).
 PLANS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/plans"
 die() { echo "joinplans: $*" >&2; exit 2; }
 [ $# -ge 2 ] || die "usage: joinplans.sh \"<title>\" <plan>[:<step>,...] ..."
 title=$1; shift
-cell=""; restore=""; heads=""; body=""; finals=""; first=1
+cell=""; restore=""; fresh=""; heads=""; body=""; finals=""; first=1
 for spec in "$@"; do
 	name=${spec%%:*}; want=""; [[ $spec == *:* ]] && want=${spec#*:}
 	f=$name; [ -f "$f" ] || f="$PLANS/$name.plan"
@@ -23,6 +24,7 @@ for spec in "$@"; do
 	[ -z "$cell" ] || [ "$cell" = "$c" ] || die "$name wants the cell $c, the ones before it $cell"
 	[ -z "$restore" ] || [ "$restore" = "$r" ] || die "$name puts $r back, the ones before it $restore"
 	cell=$c; restore=$r
+	grep -qE '^[[:blank:]]*newsession([[:space:]]|$)' "$f" && fresh+="${fresh:+, }$name"
 	! grep -qE '^[[:blank:]]*hostini[[:blank:]]' "$f" || die "$name sets the host's ini before the games start: run it by itself"
 	for s in ${want//,/ }; do
 		awk -v s="$s" '{ sub(/\r$/, "") } $1 == "step" && $2 == s { ok = 1 } END { exit !ok }' "$f" || die "$name has no step $s"
@@ -35,5 +37,5 @@ for spec in "$@"; do
 		$1 == "final" { on = 0 } on' "$f")$'\n\n'
 	finals+=$(awk '{ sub(/\r$/, "") } $1 == "step" { on = 0 } on; $1 == "final" { on = 1 }' "$f")$'\n'
 done
-printf 'title  %s\ncell   %s\nrestore %s\n%s\n%s' "$title" "$cell" "$restore" "$(grep . <<<"$heads")" "$body"
+printf 'title  %s\ncell   %s\nrestore %s\n%s%s\n%s' "$title" "$cell" "$restore" "${fresh:+newsession -- for $fresh$'\n'}" "$(grep . <<<"$heads")" "$body"
 if grep -q '[^[:space:]]' <<<"$finals"; then printf 'final\n%s' "$(grep . <<<"$finals")"; echo; fi

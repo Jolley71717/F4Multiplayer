@@ -2,6 +2,8 @@
 
 #include "Protocol.h"
 #include "StoryWire.h"
+#include "game/RadiantRules.h"
+#include "game/RadiantWaits.h"
 
 #include <algorithm>
 #include <chrono>
@@ -42,16 +44,18 @@ namespace HandOver
 	struct Forced
 	{
 		std::vector<RadiantFill> forces;       // as this game's forms, 0 for one that stays empty
-		std::string              waits;        // not taken yet: what isn't here (the player isn't near it)
+		std::vector<RadiantFill> fromPlace;    // not loaded here: the game takes each from the friend's place itself (PlacePick)
+		std::string              waits;        // not taken yet: all that can only be had near it, and why
 		std::string              refused;      // never can be
 	};
 
 	// a_resolve(fill): this game's form for it, none if it isn't here now. a_needs(alias): the quest can't start without it. The game
 	// refuses a start whose alias that must fill stays empty (FillAliases, +66EE80, ID 2207786), so one theirs has let go of
-	// since is left to this game's own pick.
-	template <class Resolve, class Needs>
-	Forced ForcesFor(const std::vector<RadiantFill>& a_fills, Resolve&& a_resolve, Needs&& a_needs)
+	// since is left to this game's own pick. a_inPlace(fill): whether one that isn't here can be taken from its place.
+	template <class Resolve, class Needs, class InPlaceOf>
+	Forced ForcesFor(const std::vector<RadiantFill>& a_fills, Resolve&& a_resolve, Needs&& a_needs, InPlaceOf&& a_inPlace)
 	{
+		using RadiantRules::InPlace;
 		Forced out;
 		for (const auto& fill : a_fills) {
 			if (fill.form == 0) {
@@ -71,8 +75,12 @@ namespace HandOver
 			} else if (fill.kind != 0) {
 				out.refused = std::format("alias {} is the place {:08X}, which this game doesn't have", fill.alias, fill.form);
 				return out;
-			} else if (out.waits.empty()) {
-				out.waits = std::format("alias {} is {:08X}, which isn't loaded here", fill.alias, fill.form);  // the game reads most references with their cell
+			} else if (const auto in = Protocol::IsSpawnRef(fill.form) ? InPlace::kNoPlace : a_inPlace(fill); in == InPlace::kListed) {
+				out.fromPlace.push_back(fill);
+			} else {
+				// the game reads most references with their cell
+				out.waits += std::format("{}alias {} is {:08X}, which isn't loaded here, and {}", out.waits.empty() ? "" : "; ", fill.alias, fill.form,
+					in == InPlace::kNotListed ? "the friend's place doesn't list it" : "the quest doesn't find it by a place");
 			}
 		}
 		return out;
@@ -451,12 +459,21 @@ namespace HandOver
 	// ---- what is done about it all ----
 
 	inline constexpr std::chrono::milliseconds POLL_EVERY{ 100 };
-	inline constexpr std::chrono::seconds      TRY_AGAIN{ 10 };     // a start the game refused, or whose picks weren't loaded
+	inline constexpr std::chrono::seconds      TRY_AGAIN{ 10 };     // a start of our own the game refused, or one whose picks weren't loaded
 	inline constexpr std::chrono::seconds      SCRIPT_WAITS{ 15 };  // a script held longer goes on, and the quest is started for it later
 	inline constexpr std::chrono::seconds      JOB_WAITS{ 8 };      // a friend's run of a job whose start their stage made here too
 	inline constexpr std::chrono::seconds      ALONE_WAITS{ 60 };   // no session: what was held starts with this game's picks
 	inline constexpr std::chrono::minutes      PLAN_WAITS{ 5 };     // ... a session that says nothing of a plan
 	inline constexpr int                       MOST_TRIES = 6;
+
+	// When a start with everybody's picks that this game refused (a_failures times now) is asked again: as a friend's job is
+	// (RadiantWaits::GAPS), and when somebody joins. A story comes once, so it goes on at the last gap where a job stops.
+	constexpr std::chrono::seconds RefusedGap(std::size_t a_failures)
+	{
+		using RadiantWaits::GAPS;
+		return GAPS[std::clamp<std::size_t>(a_failures, 1, GAPS.size()) - 1];
+	}
+
 	inline constexpr std::size_t               MAX_KEPT = 1024;
 
 	enum class Word : std::uint8_t
@@ -475,7 +492,8 @@ namespace HandOver
 
 	// The whole of it but the game, which Game stands for (StoryHandOver.cpp's, and the tests'):
 	//   State StateOf(quest); std::string Name(quest); std::optional<uint32> Resolve(fill); bool Needs(quest, alias): the alias must be filled;
-	//   std::string StartWithPicks(quest, fills), StartOwn(quest): empty when it runs; std::vector<RadiantFill> PicksHere(quest, picks);
+	//   InPlace PickInPlace(quest, all fills, fill): whether one that isn't here can be taken from its place;
+	//   std::string StartWithPicks(quest, fills, from their place), StartOwn(quest): empty when it runs; std::vector<RadiantFill> PicksHere(quest, picks);
 	//   std::vector<Held> TakeHeld(); LetGo(held, call); SetGate(map); std::vector<uint16> Done(quest);
 	//   SetStage(quest, stage): as this game's own; Apply(stage, live): as a friend's; Say(word, quest); Log(text, warn); Send(picks); Differs(quest).
 	template <class Game>
@@ -522,12 +540,24 @@ namespace HandOver
 			book.OnPicks(a_picks);
 			nextTry.erase(a_picks.quest);
 			tries.erase(a_picks.quest);
+			refusals.erase(a_picks.quest);
+			waitsFor.erase(a_picks.quest);
 			if (book.Has(a_picks.quest) && (wanted.Has(a_picks.quest) || kept.contains(a_picks.quest))) {
 				book.Hold(a_picks.quest, a_now, true);
 			}
 		}
 
 		void OnPlayerLeft(std::uint32_t a_player) { book.OnPlayerLeft(a_player); }
+
+		// Somebody joined: a start this game refused is asked again soon, as a job's is.
+		void OnPlayerJoined(Clock::time_point a_now)
+		{
+			for (const auto& [quest, failures] : refusals) {
+				if (auto& next = nextTry[quest]; next > a_now + RadiantWaits::JOIN_WAIT) {
+					next = a_now + RadiantWaits::JOIN_WAIT;
+				}
+			}
+		}
 
 		// A friend's stage of a quest that doesn't run here yet and starts with everybody's picks: kept until it does.
 		bool Keeps(const Protocol::QuestStage& a_stage, bool a_live, Clock::time_point a_now)
@@ -568,6 +598,9 @@ namespace HandOver
 					continue;
 				}
 				book.AskedAnew(held.quest);
+				if (refusals.contains(held.quest)) {
+					nextTry.erase(held.quest);  // the game's own play starts it here now: asked again at once
+				}
 				if (book.Refused(held.quest)) {
 					LetGo(held.quest, false);
 				} else {
@@ -638,6 +671,8 @@ namespace HandOver
 			kept.clear();
 			nextTry.clear();
 			tries.clear();
+			refusals.clear();
+			waitsFor.clear();
 			planSince.reset();
 			book.Loaded();
 			HoldWanted(a_now);
@@ -686,6 +721,8 @@ namespace HandOver
 			}
 			kept.clear();
 			nextTry.clear();
+			refusals.clear();
+			waitsFor.clear();
 			picksOf.clear();
 			jobs.clear();
 			book.Clear();
@@ -818,7 +855,9 @@ namespace HandOver
 				return;
 			}
 			nextTry[a_quest] = a_now + TRY_AGAIN;
-			const auto forced = ForcesFor(*book.Fills(a_quest), [&](const RadiantFill& f) { return game.Resolve(f); }, [&](std::uint32_t a) { return game.Needs(a_quest, a); });
+			const auto& fills = *book.Fills(a_quest);
+			const auto  forced = ForcesFor(fills, [&](const RadiantFill& f) { return game.Resolve(f); }, [&](std::uint32_t a) { return game.Needs(a_quest, a); },
+				[&](const RadiantFill& f) { return game.PickInPlace(a_quest, fills, f); });
 			if (!forced.refused.empty()) {
 				++refused;
 				game.Log(std::format("{} isn't started here: {}", game.Name(a_quest), forced.refused), true);
@@ -829,18 +868,29 @@ namespace HandOver
 				return;
 			}
 			if (!forced.waits.empty()) {
+				if (auto& said = waitsFor[a_quest]; said != forced.waits) {
+					said = forced.waits;
+					game.Log(std::format("{} waits for a pick that can't be had from here: {}", game.Name(a_quest), said), false);
+				}
 				book.CannotYet(a_quest);
 				return;
 			}
-			const auto why = game.StartWithPicks(a_quest, forced.forces);
+			waitsFor.erase(a_quest);
+			const auto why = game.StartWithPicks(a_quest, forced.forces, forced.fromPlace);
 			if (!why.empty()) {
-				game.Log(std::format("{} didn't start here with everybody's picks, asked again in {} s: {}", game.Name(a_quest), TRY_AGAIN.count(), why), false);
-				book.CannotYet(a_quest);
+				const auto failures = ++refusals[a_quest];
+				const auto gap = RefusedGap(failures);
+				nextTry[a_quest] = a_now + gap;
+				game.Log(std::format("{} didn't start here with everybody's picks. It is asked again in {} s, and when somebody joins: {}", game.Name(a_quest), gap.count(), why), false);
+				if (failures == 2) {
+					game.Say(Word::kRefused, a_quest);  // once, as of a job
+				}
 				return;
 			}
 			++took;
 			nextTry.erase(a_quest);
-			game.Log(std::format("{} started here with everybody's picks ({})", game.Name(a_quest), forced.forces.size()), false);
+			refusals.erase(a_quest);
+			game.Log(std::format("{} started here with everybody's picks ({}, and {} from their place)", game.Name(a_quest), forced.forces.size(), forced.fromPlace.size()), false);
 		}
 
 		void Report(std::uint32_t a_quest)
@@ -935,6 +985,8 @@ namespace HandOver
 		std::map<std::uint32_t, Clock::time_point>                nextTry;
 		std::set<std::uint32_t>                                   jobs;     // those that run again: their picks come with each run (RadiantSync)
 		std::map<std::uint32_t, int>                              tries;
+		std::map<std::uint32_t, std::size_t>                      refusals;  // starts with everybody's picks this game refused, by quest
+		std::map<std::uint32_t, std::string>                      waitsFor;  // what the log said last of one that waits
 		std::vector<std::pair<Held, Clock::time_point>>           scripts;
 		PlanIs                                                    planWas = PlanIs::kNone;
 		std::optional<Clock::time_point>                          planSince;

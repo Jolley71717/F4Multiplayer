@@ -278,6 +278,9 @@ namespace QuestFacts
 			for (const auto& [name, type] : o.types) {
 				size += held(name) + held(type) + node;
 			}
+			for (const auto& [name, value] : o.numbers) {
+				size += held(name) + held(value) + node;
+			}
 			if (size > limit) {
 				return tooBig(o.name);
 			}
@@ -317,6 +320,9 @@ namespace QuestFacts
 			s.parent = o.parent;
 			for (const auto& [name, type] : o.types) {
 				s.types.try_emplace(std::string{ name }, type);
+			}
+			for (const auto& [name, value] : o.numbers) {
+				s.numbers.try_emplace(std::string{ name }, value);
 			}
 			for (const auto* f : of[k]) {
 				auto& g = a_world.functions.emplace_back(Function{ s.name, std::string{ f->state }, std::string{ f->name } });

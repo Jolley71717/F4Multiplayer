@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -66,6 +67,24 @@ namespace PlacePickRules
 			}
 		}
 		return false;
+	}
+
+	// The list a fill collected for an alias the friend's picks say nothing of, without the references that are theirs for others of
+	// the same quest: an alias filled earlier would else take one, and two would hold the same. Left whole when nothing else is
+	// in it. How many are left.
+	constexpr std::uint32_t LeaveOut(std::span<PlaceRef> a_found, std::span<const std::uint32_t> a_theirs)
+	{
+		const auto taken = [&](const PlaceRef& a_entry) { return std::ranges::find(a_theirs, a_entry.ref) != a_theirs.end(); };
+		if (std::ranges::all_of(a_found, taken)) {
+			return static_cast<std::uint32_t>(a_found.size());
+		}
+		std::uint32_t kept = 0;
+		for (std::size_t k = 0; k < a_found.size(); ++k) {
+			if (!taken(a_found[k])) {
+				a_found[kept++] = PlaceRef{ a_found[k] };
+			}
+		}
+		return kept;
 	}
 
 	// The list a fill collected, cut to one reference: it goes first, and how many are left is returned. None when the

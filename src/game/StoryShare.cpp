@@ -614,6 +614,8 @@ namespace StoryShare
 		followed.Left(a_player);
 	}
 
+	void OnPlayerJoined() { StoryHandOver::OnPlayerJoined(); }
+
 	bool Keeps(const Protocol::QuestStage& a_stage, bool a_live)
 	{
 		const auto it = entries.find(a_stage.quest);

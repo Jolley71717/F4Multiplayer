@@ -99,6 +99,15 @@ namespace Sim
 		std::map<std::uint16_t, std::chrono::steady_clock::duration> takes;
 		int                                 count = 0;
 		int                                 countTo = 0;
+		// Stages with a Complete Quest entry after which it runs on (MQ102's 65), and what its record says. `active`: marked on
+		// the map and the compass. `xp`: how often its own XP was given.
+		std::set<std::uint16_t> completes;
+		std::uint16_t           shutDown = 0;  // the stage the game sets as it stops, 0 for none
+		bool                    runOnce = false;
+		std::int8_t             type = 0;
+		bool                    active = false;
+		bool                    startingUp = false;  // bit 7 of its flags
+		int                     xp = 0;
 	};
 
 	// What a save keeps of the quests: the quests, the achievements and whether the player can move.
@@ -176,6 +185,9 @@ namespace Sim
 				quest.completed = true;
 				quest.running = false;
 			}
+			if (quest.completes.contains(a_stage)) {
+				SetCompleted(quest);
+			}
 			if (quest.stops.contains(a_stage)) {
 				quest.running = false;
 			}
@@ -222,6 +234,27 @@ namespace Sim
 			return std::ranges::any_of(scripts, [&](const auto& s) { return s.known && s.quest == a_id && s.stage == a_stage; });
 		}
 
+		// TESQuest::SetCompleted (+66ACE0, ID 2207732), which `completequest` calls: running or not, and only once.
+		static void SetCompleted(Quest& a_quest)
+		{
+			if (!a_quest.completed) {
+				a_quest.completed = true;
+				a_quest.active = false;
+				++a_quest.xp;
+			}
+		}
+		// The console's `setobjectivecompleted <quest> <objective> 1` (+5D4BC0, ID 2204886), which refuses a completed quest, and
+		// the setter it calls (+629BC0, ID 2206662), which does nothing unless the quest is running or bit 7 is set.
+		void ConsoleCompleteObjective(std::uint32_t a_id, std::uint16_t a_objective)
+		{
+			auto& quest = quests.at(a_id);
+			if (quest.completed || !(quest.running || quest.startingUp)) {
+				return;
+			}
+			quest.open.erase(a_objective);
+			quest.closed.insert(a_objective);
+		}
+
 		// The player walks into a scene of their own (a forcegreet), or out of the one they are in.
 		void EnterScene(std::uint32_t a_scene, std::uint32_t a_quest)
 		{
@@ -265,6 +298,10 @@ namespace Sim
 			const bool stillToCome = !it->second.done.contains(a_stage.stage) && it->second.plan &&
 			                         std::ranges::any_of(StoryRules::ComesAfter(*it->second.plan, a_stage.stage), [&](std::uint16_t s) { return waiting.Contains(a_stage.quest, s) || Scripted(a_stage.quest, s); });
 			if (Settled(a_stage.quest, a_stage.stage) && !stillToCome) {
+				const auto& quest = it->second;
+				if (!quest.dialogue && !Opening(a_stage.quest, a_stage.stage) && !Debug(a_stage.quest, a_stage.stage) && quest.stages.contains(a_stage.stage)) {
+					stoppedShort.Told(a_stage.quest, a_stage.stage, quest.running, quest.current > 0 || !quest.done.empty(), quest.done.contains(a_stage.stage));
+				}
 				return;
 			}
 			// The opening is every player's own (Vault 111): dropped, as QuestSync drops one an older version reported.
@@ -342,6 +379,24 @@ namespace Sim
 			}
 			const bool report = now >= *reportFrom;
 			unstarted.Expire(now);
+			// QuestSync::CompleteStopped
+			if (const auto news = a_inSession && report ? stoppedShort.TakeNews() : nullptr) {
+				for (const auto& [id, missed] : *news) {
+					auto& quest = quests.at(id);
+					if (quest.running || quest.completed || !Shared(quest)) {
+						continue;
+					}
+					std::vector<StageLog::StoppedStage> stages;
+					for (const auto stage : quest.stages) {
+						const bool completes = quest.completes.contains(stage) || quest.finishes.contains(stage);
+						stages.push_back({ .index = stage, .done = quest.done.contains(stage), .shutsDown = stage == quest.shutDown && stage != 0, .completes = completes, .completesHere = completes });
+					}
+					if (StageLog::StoppedAs(stages, missed, quest.runOnce, quest.type) == StageLog::Stopped::kComplete) {
+						remoteStageAt[id] = now;
+						SetCompleted(quest);
+					}
+				}
+			}
 			// QuestSync::QueueBaseline: the host's progress so far, once its own server has welcomed it.
 			if (a_hosting && a_inSession && report && !opening && !baselineQueued) {
 				baselineQueued = true;
@@ -471,6 +526,7 @@ namespace Sim
 			quickSteps.Clear();
 			firstReports.Clear();
 			playedBack.Clear();
+			stoppedShort.Clear();
 			startedHere.clear();
 			catchingUp.clear();
 			startHolds.clear();
@@ -501,6 +557,7 @@ namespace Sim
 			quickSteps.Clear();
 			firstReports.Clear();
 			playedBack.Clear();
+			stoppedShort.Clear();
 			reportFrom.reset();
 			waiting.Clear();
 			waited.clear();
@@ -1044,6 +1101,7 @@ namespace Sim
 		StageLog::QuickSteps                                quickSteps;
 		StageLog::FirstReports                              firstReports;
 		StageLog::PlayedBack                                playedBack;
+		StageLog::StoppedShort                              stoppedShort;
 		StageLog::Outbox<Packet>                            outbox;
 		SceneHold::Watch                                    sceneHold;
 		std::uint32_t                                       playerScene = 0;       // the scene the player is in (0: none)
