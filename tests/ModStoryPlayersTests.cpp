@@ -571,6 +571,63 @@ TEST("mod story: a mod updated between two sessions has its old stages and picks
 	}
 }
 
+// An alias's number may stand for someone else in the new version: a game would kill whoever its quest makes there.
+TEST("mod story: a mod's update drops the dead creatures of that plugin's quests and nobody else's, for good, and one who joins later isn't told of them")
+{
+	using Key = Protocol::QuestAliasKey;
+	constexpr Key         PLANNED{ MAIN, 9 }, UNPLANNED{ SIDE, 4 }, OTHER_MODS{ 0x02000800, 9 }, THE_GAMES{ 0x000BACBC, 3 };
+	const std::vector     all{ PLANNED, UNPLANNED, OTHER_MODS, THE_GAMES };
+	const std::vector     others{ OTHER_MODS, THE_GAMES };
+	constexpr const char* LINE_SAID = "server: 2 dead creature(s) of quests are off the session's list";
+	const auto            join = [](Fixture& a_f, PeerId a_peer, std::string a_name) {
+		auto hello = Fixture::MakeHello(std::move(a_name));
+		hello.plugins = { "Fallout4.esm", "Big.esm", "Other.esm" };
+		if (a_peer == HOST) {
+			hello.identity = HOST_IDENTITY;
+		}
+		REQUIRE(a_f.Join(a_peer, hello));
+	};
+	const auto lists = [](const Packets& a_packets) { return Decoded(a_packets, MT::kQuestAliasDeaths, [](auto d) { return Protocol::DecodeQuestAliasDeaths(d); }); };
+	TempSessionFile file;
+	auto            options = WithHost();
+	options.sessionFile = file.path.string();
+	{
+		Fixture f{ options };
+		f.fake->SetLocal(HOST);
+		join(f, HOST, "Host");
+		join(f, BOB, "Bob");
+		PlanWithPicks(f);
+		for (const auto& key : all) {
+			f.fake->Deliver(BOB, Protocol::Encode(Protocol::QuestAliasDeath{ key }));
+		}
+		Sync(f, HOST);
+	}
+	// The same version, an update, a restart after it, and the old version back. No stage or pick is ever in the session.
+	for (const std::uint64_t print : { 7, 8, 8, 7 }) {
+		const auto saved = SessionFile::Load(file.path);
+		REQUIRE(saved);
+		const bool before = saved->questAliasDeaths == all;
+		CHECK(before || saved->questAliasDeaths == others);
+		Fixture f{ options };
+		f.fake->SetLocal(HOST);
+		join(f, HOST, "Host");
+		PlanWithPicks(f, 0, print);
+		Sync(f, HOST);
+		const bool drops = before && print == 8;
+		CHECK(f.Logged(LINE_SAID) == drops);
+		const auto here = lists(Received(f, HOST));
+		REQUIRE(here.size() == (drops ? 2u : 1u));  // with the welcome, and again as it changed
+		CHECK(here.back().aliases == (before && !drops ? all : others));
+		join(f, CAROL, "Carol");
+		const auto late = lists(Received(f, CAROL));
+		REQUIRE(late.size() == 1);
+		CHECK(late[0].aliases == (before && !drops ? all : others));
+	}
+	const auto last = SessionFile::Load(file.path);
+	REQUIRE(last);
+	CHECK(last->questAliasDeaths == others);
+}
+
 TEST("mod story: stages of a file that says no version are dropped with the plan, as an update since can't be told, but an official add-on's stay")
 {
 	for (const bool official : { false, true }) {

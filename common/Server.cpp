@@ -1191,8 +1191,12 @@ void Server::Run()
 		for (const auto& picks : snapshot.storyPicks) {
 			held.insert(picks.quest);
 		}
+		// (A dead quest creature is of its plugin's version, and its quest may be in no plan: all of that plugin's are kept.)
+		const auto ofTheDead = [&](std::uint32_t a_quest) {
+			return std::ranges::any_of(snapshot.questAliasDeaths, [&](const Protocol::QuestAliasKey& a_key) { return FormIds::SamePlugin(a_key.quest, a_quest); });
+		};
 		for (const auto& [quest, print] : stories.Prints()) {
-			if (held.contains(quest) && snapshot.storyPrints.size() < SessionFile::MAX_STORY_PRINTS) {
+			if ((held.contains(quest) || ofTheDead(quest)) && snapshot.storyPrints.size() < SessionFile::MAX_STORY_PRINTS) {
 				snapshot.storyPrints.emplace_back(quest, print);
 			}
 		}
@@ -6277,6 +6281,7 @@ void Server::Run()
 	// told how many began afresh.
 	const auto turnStories = [&] {
 		std::uint16_t afresh = 0;
+		std::vector<std::uint32_t> changed;  // a quest of each plugin that is another version now
 		for (const auto& quest : stories.Quests()) {
 			const auto is = stories.VersionIs(quest);
 			if (is == StoryBook::Is::kSame) {
@@ -6298,6 +6303,9 @@ void Server::Run()
 			};
 			take(storyStagesKept, false);
 			if (is == StoryBook::Is::kChanged) {
+				if (std::ranges::none_of(changed, [&](std::uint32_t a_other) { return FormIds::SamePlugin(a_other, quest.quest); })) {
+					changed.push_back(quest.quest);
+				}
 				take(questStages, true);
 				storyPicksTold.erase(quest.quest);
 			}
@@ -6327,6 +6335,17 @@ void Server::Run()
 			} else if (turned.aside) {
 				++afresh;
 			}
+		}
+		// The dead creatures of such a plugin's quests, in the plan or not: the alias one is listed under may be someone else's
+		// in this version, and a game would kill whoever its quest makes there (QuestAliasDeaths.h). Let go for good, not set
+		// aside: at worst one stands alive again.
+		if (const auto dead = questAliasDeaths.Forget([&](std::uint32_t a_quest) {
+				return std::ranges::any_of(changed, [&](std::uint32_t a_other) { return FormIds::SamePlugin(a_other, a_quest); });
+			});
+			dead != 0) {
+			++revision;
+			log(std::format("server: {} dead creature(s) of quests are off the session's list, as their mod is another version's than when they died", dead));
+			tellAliasDeaths();
 		}
 		if (afresh != 0) {
 			broadcast(Protocol::Encode(Protocol::StoryOffer{ afresh }, Protocol::MessageType::kStoryAsk), true, 0);

@@ -297,4 +297,11 @@ others nothing. Four versions of a quest are kept besides the one played now, an
 2048 are kept in all, with 16384 stages between them. What goes is named in the log. The stages of a mod's quest in a file that says no version are dropped. The players are told in one line how many
 quests begin afresh. Their own games keep their progress, and the host's game tells its own anew.
 
+The dead creatures of quests are the exception (the list in `src/game/QuestAliasDeaths.h`). Each is listed under its quest and
+alias, and the alias may be someone else's in the new version. So once a quest of the plan has changed, the dead of all of that
+plugin's quests are dropped from the list, not set aside, and the log says how many. They stay forgotten if the old version
+comes back. At worst a creature stands alive again for someone who joins later, which is better than killing the wrong one.
+The change is only known once the plan is whole, so a game that is here before that still hears the old list first. A plugin with
+no quest in the plan has no known version, and its dead stay on the list. So do those of a file that says no version.
+
 The numbers 217 to 220 belong to the built machines, so these are 221 to 228.
