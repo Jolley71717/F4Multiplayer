@@ -603,6 +603,8 @@ namespace StoryNatives
 		watching = true;
 	}
 
+	bool Active() { return active.load(); }
+
 	bool Watching() { return watching.load() && listening; }
 
 	void SetHere(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_stays, bool a_moves, Clock::duration a_for)
@@ -749,6 +751,7 @@ namespace StoryNatives
 
 	std::vector<StageMoves::Doer::Told> LoadedMoves()
 	{
+		nextLook = {};  // the scripts are linked anew: what the save left running is watched at once
 		const std::lock_guard l{ lock };
 		doing = false;
 		return doer.Loaded();
