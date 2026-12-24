@@ -204,8 +204,13 @@ public:
 		return Lay(it);
 	}
 
-	// What a_player's world holds (their game's DropRecord) against the book, in session a_session (see the class).
-	Reconciled Reconcile(std::uint32_t a_player, const Protocol::DropRecord& a_record, std::uint64_t a_session)
+	// The ID the next drop gets: every one from it on is reported after now.
+	[[nodiscard]] std::uint32_t NextId() const { return nextId; }
+
+	// What a_player's world holds (their game's DropRecord) against the book, in session a_session (see the class). A record
+	// that waited its turn was said before the drops from a_saidBefore on (NextId as it came): it says nothing of their
+	// offers, which wait on for their game's answer.
+	Reconciled Reconcile(std::uint32_t a_player, const Protocol::DropRecord& a_record, std::uint64_t a_session, std::uint32_t a_saidBefore = UINT32_MAX)
 	{
 		Reconciled out;
 		// A record of another session (or none) is of a save from before this one: it holds none of its transfers.
@@ -224,7 +229,7 @@ public:
 		// Their offers: one their world swapped out (a confirm lost with a load) lies there now; one it still has goes. One
 		// another character's world made waits for that world's record.
 		for (auto it = offers.begin(); it != offers.end();) {
-			if (!ownWorld(it->second)) {
+			if (!ownWorld(it->second) || it->first >= a_saidBefore) {
 				++it;
 				continue;
 			}
