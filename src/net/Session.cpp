@@ -2273,8 +2273,8 @@ namespace Session
 		const auto npcShots = WeaponFire::TakeNpcShots();
 		if (rulesSayAt && Clock::now() >= *rulesSayAt) {
 			rulesSayAt.reset();
-			if (const auto summary = HostRules::Summary(HostRules::Get()); HostRules::InSession() && !summary.empty() && summary != rulesBefore) {
-				Hud::Notify(summary);
+			if (const auto notice = HostRules::ChangeNotice(rulesBefore, HostRules::Get()); HostRules::InSession() && !notice.empty()) {
+				Hud::Notify(notice);
 			}
 		}
 		const auto killMoves = KillMoveSync::TakeReports();  // taken out of a session too, so none waits for one

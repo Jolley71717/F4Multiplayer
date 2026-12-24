@@ -1174,7 +1174,7 @@ namespace Downed
 
 		// Only while up: helping is reset meanwhile, so being down for a moment does not count toward it (the game's own
 		// down of a player a script keeps essential too).
-		HelpFriends(player, enabled && self.Now() == DownRules::Self::Phase::kUp && !facts.dead && !facts.down, fighting, now);
+		HelpFriends(player, DownRules::MayHelp(a_withFriends, self.Now(), facts.dead, facts.down), fighting, now);
 	}
 
 	void SetRules(const Protocol::SessionRules& a_rules, std::uint64_t a_session)

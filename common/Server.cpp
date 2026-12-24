@@ -7836,7 +7836,7 @@ void Server::Run()
         } else {
             for (const auto& ip : request->ips) {
                 std::string error;
-                auto        transport = EnetServerTransport::Create(options.port, options.maxPlayers + 8, false, error, ip);
+                auto        transport = EnetServerTransport::Create(options.port, options.Seats() + 8, false, error, ip);
                 if (!transport) {
                     request->error = std::move(error);
                     break;

@@ -163,6 +163,7 @@ down.death_loads_save = Jeśli zginiesz, gra wczyta twój ostatni zapis
 down.no_save = Nie możesz zapisać gry, gdy jesteś powalony
 
 rules.host = Zasady hosta: {rules}
+rules.host_usual = Zasady hosta: domyślne
 rules.revive_off = bez podnoszenia, śmiertelny cios zabija
 rules.revives_fight = limit podniesień: {n} na walkę
 rules.revives_window = limit podniesień: {n} na {minutes} min

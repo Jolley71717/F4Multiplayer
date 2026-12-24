@@ -161,6 +161,7 @@ down.death_loads_save = Si mueres, el juego carga tu última partida guardada
 down.no_save = No puedes guardar mientras estás caído
 
 rules.host = Reglas del anfitrión: {rules}
+rules.host_usual = Reglas del anfitrión: las habituales
 rules.revive_off = sin levantamientos, un golpe mortal mata
 rules.revives_fight = como máximo {n} levantamientos por combate
 rules.revives_window = como máximo {n} levantamientos cada {minutes} min

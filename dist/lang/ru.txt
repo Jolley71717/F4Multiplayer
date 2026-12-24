@@ -180,6 +180,7 @@ down.death_loads_save = Если вы умрёте, игра загрузит в
 down.no_save = Нельзя сохраниться, пока вы повержены
 
 rules.host = Правила хоста: {rules}
+rules.host_usual = Правила хоста: обычные
 rules.revive_off = без подъёмов, смертельный удар убивает
 rules.revives_fight = не больше {n} подъёмов за бой
 rules.revives_window = не больше {n} подъёмов за {minutes} мин.

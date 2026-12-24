@@ -161,6 +161,7 @@ down.death_loads_save = 如果你死亡，遊戲會讀取你最近的存檔
 down.no_save = 倒下時無法存檔
 
 rules.host = 主機的規則：{rules}
+rules.host_usual = 主機的規則：預設規則
 rules.revive_off = 不能被扶起，致命攻擊會殺死你
 rules.revives_fight = 每場戰鬥最多被扶起 {n} 次
 rules.revives_window = 每 {minutes} 分鐘最多被扶起 {n} 次

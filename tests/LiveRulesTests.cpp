@@ -3,6 +3,7 @@
 
 #include "ServerFixture.h"
 
+#include "game/DownRules.h"
 #include "game/HostRules.h"
 #include "game/UiSettingsRows.h"
 
@@ -276,4 +277,37 @@ TEST("live rules: each host's setting the menu says counts at once goes to the r
 			Test::Fail(__FILE__, __LINE__, std::format("the setting '{}' {} the running session, but the menu says otherwise", key, moves ? "changes" : "doesn't change"));
 		}
 	}
+}
+
+TEST("live rules: revive turned off while a friend is down, they can still be helped up")
+{
+	using DownRules::MayHelp;
+	using Phase = DownRules::Self::Phase;
+	const auto        start = std::chrono::steady_clock::time_point{} + std::chrono::hours{ 1 };
+	DownRules::Helper helper;
+	helper.SetFriendDown(7, true);
+	helper.SetRules({ .revive = false });  // the helper is up: the new rules count for them at once
+	const std::vector<DownRules::Helper::Near> close{ { 7, 50.0f } };
+	bool                                       helped = false;
+	for (auto now = start; now < start + std::chrono::seconds{ 30 } && !helped; now += std::chrono::milliseconds{ 100 }) {
+		helped = helper.Frame(MayHelp(true, Phase::kUp, false, false), close, now, false).helped == 7;
+	}
+	CHECK(helped);
+	CHECK(!MayHelp(false, Phase::kUp, false, false));
+	CHECK(!MayHelp(true, Phase::kDown, false, false));
+	CHECK(!MayHelp(true, Phase::kUp, true, false));
+	CHECK(!MayHelp(true, Phase::kUp, false, true));
+}
+
+TEST("live rules: a friend is told of changed rules, of the usual ones too, and of nothing when what they read is the same")
+{
+	const Protocol::SessionRules usual;
+	Protocol::SessionRules       off;
+	off.revive = false;
+	const auto offText = HostRules::Summary(off);
+	REQUIRE(!offText.empty());
+	CHECK(HostRules::ChangeNotice("", off) == offText);
+	CHECK(HostRules::ChangeNotice(offText, usual) == "Host's rules: the usual ones");
+	CHECK(HostRules::ChangeNotice("", usual).empty());
+	CHECK(HostRules::ChangeNotice(offText, off).empty());
 }

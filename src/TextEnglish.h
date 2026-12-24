@@ -210,6 +210,7 @@ namespace Text
 
 		// --- The host's rules for being down and per-player loot, as a joiner is told them (HostRules::Summary) ---
 		{ "rules.host", "Host's rules: {rules}" },
+		{ "rules.host_usual", "Host's rules: the usual ones" },
 		{ "rules.revive_off", "no revives, a lethal hit kills" },
 		{ "rules.revives_fight", "revive limit {n} per fight" },
 		{ "rules.revives_window", "revive limit {n} per {minutes} min" },

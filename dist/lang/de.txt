@@ -161,6 +161,7 @@ down.death_loads_save = Stirbst du, lädt das Spiel deinen letzten Spielstand
 down.no_save = Du kannst nicht speichern, solange du am Boden bist
 
 rules.host = Regeln des Hosts: {rules}
+rules.host_usual = Regeln des Hosts: die üblichen
 rules.revive_off = kein Aufhelfen, ein tödlicher Treffer tötet
 rules.revives_fight = höchstens {n}-mal Aufhelfen pro Kampf
 rules.revives_window = höchstens {n}-mal Aufhelfen pro {minutes} Min.

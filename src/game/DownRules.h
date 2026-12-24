@@ -998,6 +998,14 @@ namespace DownRules
 		std::optional<Clock::time_point> transitionEndedAt;     // that was last ended
 	};
 
+	// Whether we may help friends up now: in a session with them, and up ourselves. Not whether the rules have revive on: turned
+	// off as the session runs, a friend who is down stays down under the rules they went down with (Self::SetRules), and nobody
+	// goes down anew, so whoever is known to be down can still be helped.
+	[[nodiscard]] constexpr bool MayHelp(bool a_withFriends, Self::Phase a_phase, bool a_dead, bool a_down)
+	{
+		return a_withFriends && a_phase == Self::Phase::kUp && !a_dead && !a_down;
+	}
+
 	// Helping downed friends up: stay within HELP_RANGE of one's stand-in for the rules' help time (HELP_TIME), and,
 	// when the rules say so, not while in a fight.
 	class Helper

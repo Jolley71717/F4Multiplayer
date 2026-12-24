@@ -476,6 +476,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "down.death_loads_save", {}, "If you die, the game loads your last save" },
 		{ "down.no_save", {}, "You can't save while you're down" },
 		{ "rules.host", { { "rules", "revive limit 3 per fight" } }, "Host's rules: revive limit 3 per fight" },
+		{ "rules.host_usual", {}, "Host's rules: the usual ones" },
 		{ "rules.revive_off", {}, "no revives, a lethal hit kills" },
 		{ "rules.revives_fight", { { "n", 3 } }, "revive limit 3 per fight" },
 		{ "rules.revives_window", { { "n", 1 }, { "minutes", 10 } }, "revive limit 1 per 10 min" },

@@ -180,6 +180,7 @@ down.no_save = Не можна зберегтися, поки вас тяжко 
 
 # --- The host's rules for being down, as a joiner is told them ---
 rules.host = Правила хоста: {rules}
+rules.host_usual = Правила хоста: звичайні
 rules.revive_off = підняття вимкнено, смертельний удар вбиває одразу
 rules.revives_fight = ліміт підняттів: {n} за бій
 rules.revives_window = ліміт підняттів: {n} за {minutes} хв

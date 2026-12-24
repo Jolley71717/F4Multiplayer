@@ -165,6 +165,7 @@ down.death_loads_save = Si vous mourez, le jeu charge votre dernière sauvegarde
 down.no_save = Vous ne pouvez pas sauvegarder tant que vous êtes à terre
 
 rules.host = Règles de l'hôte : {rules}
+rules.host_usual = Règles de l'hôte : les règles habituelles
 rules.revive_off = pas de relevé, un coup mortel tue
 rules.revives_fight = {n} relevés au plus par combat
 rules.revives_window = {n} relevés au plus toutes les {minutes} min

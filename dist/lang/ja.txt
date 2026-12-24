@@ -176,6 +176,7 @@ down.death_loads_save = 死亡すると最後のセーブデータがロード�
 down.no_save = ダウン中はセーブできません
 
 rules.host = ホストのルール：{rules}
+rules.host_usual = ホストのルール：標準のルール
 rules.revive_off = 助け起こしなし、致命傷で死亡
 rules.revives_fight = 助け起こしは戦闘ごとに{n}回まで
 rules.revives_window = 助け起こしは{minutes}分ごとに{n}回まで

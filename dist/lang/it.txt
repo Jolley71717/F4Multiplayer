@@ -162,6 +162,7 @@ down.death_loads_save = Se muori, il gioco carica il tuo ultimo salvataggio
 down.no_save = Non puoi salvare mentre sei a terra
 
 rules.host = Regole dell'host: {rules}
+rules.host_usual = Regole dell'host: quelle abituali
 rules.revive_off = nessun rialzo, un colpo letale uccide
 rules.revives_fight = al massimo {n} rialzi per combattimento
 rules.revives_window = al massimo {n} rialzi ogni {minutes} min

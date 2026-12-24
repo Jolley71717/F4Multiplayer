@@ -92,6 +92,17 @@ namespace HostRules
 		return list.empty() ? list : Text::Format("rules.host", { { "rules", list } });
 	}
 
+	// What a friend is told once the host changed the rules as the session runs. a_before: the summary of those they knew.
+	// Empty: nothing they read of the rules changed.
+	inline std::string ChangeNotice(const std::string& a_before, const Protocol::SessionRules& a_now)
+	{
+		const auto now = Summary(a_now);
+		if (now == a_before) {
+			return {};
+		}
+		return now.empty() ? std::string{ Text::Get("rules.host_usual") } : now;  // back to the defaults: said, or the last line would stand
+	}
+
 	// The game's side (HostRules.cpp), main thread.
 
 	// Welcomed into a_session (the server's session ID) with these rules.
