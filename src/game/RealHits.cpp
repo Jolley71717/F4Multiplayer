@@ -47,10 +47,10 @@ namespace RealHits
 		std::once_flag checked;
 		bool           ready = false;
 
-		std::uint32_t   made = 0, failed = 0, cast = 0;
+		std::uint32_t   made = 0, failed = 0, cast = 0, bounded = 0;
 		std::mutex      lastLock;  // `net status` reads it from the dev channel's thread
 		std::string     last;
-		LogPace::Pace   madeLog, failedLog, castLog;
+		LogPace::Pace   madeLog, failedLog, castLog, boundedLog;
 		constexpr std::uint32_t LOGGED = 30;  // the first ones in full, then one per LogPace::INTERVAL
 
 		// The weapon the hit came from, as our copy holds it (its mods: a modded gun's damage), else the bare form, else
@@ -128,6 +128,19 @@ namespace RealHits
 			RE::ActorValueInfo*  info = nullptr;
 			float                lifted = 0.0f;
 		};
+
+		// Every part of the hit's damage, times a share.
+		void Scale(RE::HitData& a_hit, float a_share)
+		{
+			if (a_share < 1.0f) {
+				a_hit.healthDamage *= a_share;
+				a_hit.totalDamage *= a_share;
+				a_hit.physicalDamage *= a_share;
+				a_hit.targetedLimbDamage *= a_share;
+				a_hit.resistedPhysicalDamage *= a_share;
+				a_hit.resistedTypedDamage *= a_share;
+			}
+		}
 
 		const char* KindName(std::uint8_t a_kind)
 		{
@@ -216,18 +229,19 @@ namespace RealHits
 				// A shotgun's pellets: each hit is the share of one, as the engine shares a projectile's.
 				if (a_hit.kind == Protocol::HitKind::kRanged) {
 					share = PlayerHits::PelletShare(ProjectilesOf(hit->weapon));
-					if (share < 1.0f) {
-						hit->healthDamage *= share;
-						hit->totalDamage *= share;
-						hit->physicalDamage *= share;
-						hit->targetedLimbDamage *= share;
-						hit->resistedPhysicalDamage *= share;
-						hit->resistedTypedDamage *= share;
-					}
+					Scale(*hit, share);
 				}
 			}
 		}
-		hit->healthDamage = (std::min)(hit->healthDamage, PlayerHits::MAX_REAL_HIT);
+		// Never far over what the friend's game said its stand-in took: the named weapon may be the wrong one.
+		if (const float within = PlayerHits::RealHitShare(hit->healthDamage, a_hit.damage); within < 1.0f) {
+			++bounded;
+			if (bounded <= LOGGED || boundedLog.Due(LogPace::Clock::now())) {
+				REX::WARN("RealHits: a {} hit by {:08X} (weapon {:08X}) would take {:.1f} health where the stand-in took {:.1f}: held to {:.1f} ({} so far)", KindName(a_hit.kind),
+					a_hit.attacker, a_hit.weapon, hit->healthDamage, a_hit.damage, hit->healthDamage * within, bounded);
+			}
+			Scale(*hit, within);
+		}
 		const float health = hit->healthDamage, limbDamage = hit->targetedLimbDamage, resisted = hit->resistedPhysicalDamage;
 		const auto  limb = hit->damageLimb.underlying();
 		const auto  used = hit->weapon.object ? hit->weapon.object->GetFormID() : 0;
@@ -268,6 +282,6 @@ namespace RealHits
 	std::string Describe()
 	{
 		std::scoped_lock l{ lastLock };
-		return std::format(" realHits={} realHitsFailed={} realBlastCasts={} realLast='{}'", made, failed, cast, last);
+		return std::format(" realHits={} realHitsFailed={} realBlastCasts={} realHitsBounded={} realLast='{}'", made, failed, cast, bounded, last);
 	}
 }

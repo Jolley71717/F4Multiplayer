@@ -1473,7 +1473,9 @@ so first, and its next state says it is back:
   only when it doesn't go off in the victim's game, so no copy brings its own enchantment (poison, radiation): the
   sender names it (`PlayerHit::blast`) when its own record of that very explosion says it was kept there alone, and
   the victim's game casts it once, a second later, if no explosion of that kind is about it by then
-  (`src/net/BlastCasts.h`). `net status`: `realHits=`, `realHitsFailed=`, `realBlastCasts=`, `realLast=`. Taken the
+  (`src/net/BlastCasts.h`). A real hit takes at most ten times the health
+  the friend's game reported, and never under a bound of 20 (`PlayerHits::RealHitBound`): the named weapon may be a wrong
+  one. `net status`: `realHits=`, `realHitsFailed=`, `realHitsBounded=`, `realBlastCasts=`, `realLast=`. Taken the
   old way, the stand-in's number scaled by the victim's difficulty (`fDiffMultHPToPC*`, NPC hits only) and VATS
   (`fVATSPlayerMenuDamageMult` while targeting, `fVATSPlayerDamageMult` = 0.1 during playback): friendly fire, a hit
   whose NPC isn't here to strike with (taken unseen, `PlayerHits`), a hit the sender couldn't read, and every hit when

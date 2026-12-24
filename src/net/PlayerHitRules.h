@@ -276,4 +276,22 @@ namespace PlayerHits
 
 	// The most a real hit takes in one go: as the old path's bound.
 	inline constexpr float MAX_REAL_HIT = 1000.0f;
+	// ... and as many times what the friend's game said its stand-in took (what the server's budget counts), but never
+	// less than the floor. The health comes from the weapon the hit names, and a wrong or mixed-up one must not make a
+	// scratch there a death here. Our own armor and perks don't differ from our stand-in's by that much.
+	inline constexpr float REAL_HIT_TIMES = 10.0f;
+	inline constexpr float REAL_HIT_FLOOR = 20.0f;
+
+	inline float RealHitBound(float a_reported)
+	{
+		const float bound = std::isfinite(a_reported) ? a_reported * REAL_HIT_TIMES : 0.0f;
+		return (std::min)((std::max)(bound, REAL_HIT_FLOOR), MAX_REAL_HIT);
+	}
+
+	// The share of a real hit's health damage that stays within its bound: 1 for a sound hit.
+	inline float RealHitShare(float a_health, float a_reported)
+	{
+		const float bound = RealHitBound(a_reported);
+		return a_health > bound ? bound / a_health : 1.0f;
+	}
 }
