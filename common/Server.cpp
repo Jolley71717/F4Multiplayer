@@ -485,6 +485,7 @@ namespace
 		bool                       worldStale = false;
 		Clock::time_point          dropRecordAt{};  // when their last kDropRecord was answered
 		std::optional<Protocol::DropRecord> heldDropRecord;  // one that came sooner than DROP_RECORD_INTERVAL after
+		std::uint32_t                       heldRecordBefore = 0;  // the ID of the first drop reported after it came (DropStore::NextId)
 		std::optional<Clock::time_point>    dropListAt;      // when they were last sent what lies there (kDropList), if since their welcome
 		// Whose world their game plays is known (their record since their welcome or their last load said: DropStore::CharacterOf).
 		// Until then what they build is tagged with no character, and noted (untagged) to be tagged once their record comes.
@@ -4874,12 +4875,12 @@ void Server::Run()
 		send(a_player.key, Protocol::Encode(Protocol::DropGone{ claim->dropId, taker }), true);
 	};
 
-	const auto answerDropRecord = [&](Player& a_player, const Protocol::DropRecord& a_record, Clock::time_point a_now) {
+	const auto answerDropRecord = [&](Player& a_player, const Protocol::DropRecord& a_record, std::uint32_t a_saidBefore, Clock::time_point a_now) {
 		a_player.dropRecordAt = a_now;
 		if (std::exchange(a_player.ownListOwed, false)) {
 			sendOwnWorkshop(a_player);  // whose world it plays is known now (handleDropRecord)
 		}
-		const auto out = drops.Reconcile(a_player.id, a_record, sessionId);
+		const auto out = drops.Reconcile(a_player.id, a_record, sessionId, a_saidBefore);
 		const bool listNow = !a_player.dropListAt || a_now - *a_player.dropListAt >= DROP_LIST_INTERVAL;
 		log(std::format("[tla] s record player={} session={} made={} took={} list={}", a_player.id, a_record.sessionId == sessionId ? 1 : 0, tlaIds(a_record.made, tlaNonce),
 			tlaIds(a_record.taken, tlaDrop), listNow ? 1 : 0));
@@ -4952,9 +4953,10 @@ void Server::Run()
 		a_player.characterKnown = true;
 		if (const auto now = Clock::now(); now - a_player.dropRecordAt >= DROP_RECORD_INTERVAL) {
 			a_player.heldDropRecord.reset();
-			answerDropRecord(a_player, *record, now);
+			answerDropRecord(a_player, *record, drops.NextId(), now);
 		} else {
 			a_player.heldDropRecord = std::move(*record);
+			a_player.heldRecordBefore = drops.NextId();
 		}
 	};
 
@@ -8079,7 +8081,7 @@ void Server::Run()
 			}
 			if (player.welcomed && player.heldDropRecord && now - player.dropRecordAt >= DROP_RECORD_INTERVAL) {
 				const auto record = std::exchange(player.heldDropRecord, std::nullopt);
-				answerDropRecord(player, *record, now);
+				answerDropRecord(player, *record, player.heldRecordBefore, now);
 			}
 		}
 

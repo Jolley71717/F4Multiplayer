@@ -4128,6 +4128,10 @@ So players give each other items by dropping them, and the server decides who ha
   player's and lies nowhere; what the book had them hold but the world lacks (a save from before the take,
   or after a drop it had withdrawn) is laid down again for everyone. Each load is judged on its own, so
   loading the wrong save first and the right one after leaves the book as the right one says.
+  A record that comes sooner than a quarter of a second after the last waits its turn, and speaks for the moment it was
+  said: what the player's game gives, takes or gives back meanwhile is added to it, and an item reported after it came
+  stays offered (`Reconcile`'s `a_saidBefore`). Else its late answer could lay a taken item down again or drop an offer
+  whose item had just left its world.
   A loaded save without an entry for the session it is played in gets a fresh one, so the transfers
   made after the load are recorded. The answer is the list of what lies about (`kDropList`). A record of another session counts as
   empty. What lies about and who took what is kept in the session file (layout 33; 30 in the drops' own test builds), so it survives the
@@ -4229,9 +4233,8 @@ record, the characters, and the one case where both have it (its giver loads a s
   session, the giver sees there what still waits, and nothing goes back by itself. A take the receiver's game couldn't
   finish is told to the giver alone until the receiver's next record, so a game that can't make the item doesn't ask
   without end. Session file layout 57, written only when it holds a trade; a trade's offer is kept as a gift's.
-- A record that waits its turn (a second one within `DROP_RECORD_INTERVAL`, a load right after a join) learns each take, give
-  and give-back the server grants meanwhile, for drops and gifts too: read as it was said, it laid down again what its
-  player had just taken.
+- A giver who takes an item back and then loads a save from after the giving gives it again: that world lacks it, so it
+  waits once more, and the friend's game takes it at once. Nothing is lost or doubled.
 - `tests/TradeTests.cpp`: two friends give each other an item at once, with a lost link or an old save loaded before any two
   steps on either side.
 

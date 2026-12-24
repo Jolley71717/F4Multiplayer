@@ -522,6 +522,31 @@ TEST("trade: a record that waits its turn knows what was given and taken since: 
 	CHECK(Told(Received(f, 2)) == 0);
 }
 
+TEST("trade: a record settled between the offer and the giver's answer leaves the item waiting for its receiver")
+{
+	Fixture f;
+	f.HoldClock();
+	Game alice{ .peer = 1, .name = "Alice", .identity = 0xA };
+	alice.Join(f);
+	Game bob{ .peer = 2, .name = "Bob", .identity = 0xB };
+	bob.Join(f);
+	Clear(f, { 1, 2 });
+	alice.world.has = { 1 };
+	f.Advance(1s);
+	for (int i = 0; i < 2; ++i) {  // the second waits
+		f.fake->Deliver(alice.peer, Protocol::Encode(Protocol::DropRecord{ alice.session, {}, {} }));
+	}
+	alice.Give(f, bob.id, 1);
+	f.fake->Settle();  // the offer is on its way to her
+	f.Advance(1s);
+	std::this_thread::sleep_for(100ms);  // its tick: the record is settled
+	alice.Pump(f);
+	bob.Pump(f);
+	bob.Pump(f);
+	CHECK(alice.world.has.empty());
+	CHECK((bob.world.has == std::set<std::uint64_t>{ 1 }));
+}
+
 // Two friends each give the other an item at once. Before each step a link goes, or a save from before it all is loaded, on
 // either side, and once more at any later step: whatever happened, each item is in one inventory. The one exception is
 // the drops' own: a giver who loads a save from before giving has the item again, and so has the friend who took it.
