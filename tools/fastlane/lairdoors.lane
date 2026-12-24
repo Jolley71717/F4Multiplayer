@@ -50,22 +50,33 @@ dev scriptvars 01004D51 DLC01:DLC01_MechanistDoorControlScript pendingState
 expect reply 'RedOn' -- still sealed
 expect game none 'lair door control 01004D51 asked to open'
 
+# The fight is ended by tdetect: a control goes on blinking while the player or their companion fights.
 step released
 need game
 dev console 'setstage DLC01MQ05 1000'
-wait 30
+wait 3
+dev console tdetect
+dev console player.stopcombat
+wait 25
+dev enemies 6000
+dev combat 14
+expect reply 'inCombat=false' -- the fight is over
+dev scriptvars 01004D51 DLC01:DLC01_MechanistDoorControlScript forceBlinking
 dev scriptvars 01004D51 DLC01:DLC01_MechanistDoorControlScript pendingState
-dev pos
 dev console player.setpos x -2296
 dev console player.setpos y 84
 dev console player.setpos z 740
-wait 1
-dev turnto 01004D51 -- beside it, nothing pressed: a control asked from far away finishes its animation once somebody is near
 wait until game 'lair door control 01004D51 is open here too' 20
-dev pos
+dev combat 14
 dev scriptvars 01004D51 DLC01:DLC01_MechanistDoorControlScript pendingState
 expect reply 'GreenOn'
-dev scriptvars 01004D4C DLC01:DLC01_MechanistDoorControlScript pendingState
-expect reply 'GreenOn'
-dev scriptvars 01004D3E DLC01:DLC01_MechanistDoorControlScript pendingState
+dev scriptvars 01004D60 DLC01:DLC01_MechanistDoorControlScript forceBlinking
+dev scriptvars 01004D60 DLC01:DLC01_MechanistDoorControlScript pendingState
+dev console player.setpos x -1777
+dev console player.setpos y 1194
+dev console player.setpos z -28
+wait until game 'lair door control 01004D60 is open here too' 20
 dev pos
+dev scriptvars 01004D60 DLC01:DLC01_MechanistDoorControlScript pendingState
+expect reply 'GreenOn'
+dev scriptvars 01004D60 DLC01:DLC01_MechanistDoorControlScript forceBlinking
