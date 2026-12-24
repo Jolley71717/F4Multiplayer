@@ -98,6 +98,28 @@ local function runmap()
     end
 end
 
+-- A read of an address that may be bad stands in __try, and its __except gives a plain answer. MSVC keeps that for any
+-- instruction in there; clang only for calls, and drops the guard round a plain read altogether, unless the file is compiled
+-- with /EHa. So with clang-cl every file with a __try in it is (not the others: /EHa lets their catch (...) catch crashes
+-- too). tests/GuardedReadTests.cpp makes such a read.
+rule("guarded_reads")
+    on_config(function (target)
+        for _, batch in pairs(target:sourcebatches()) do
+            for _, file in ipairs(batch.sourcefiles) do
+                if file:endswith(".cpp") and io.readfile(file):find("__try", 1, true) then
+                    target:fileconfig_add(file, { cxxflags = { "/EHa", "/Y-" } })  -- /Y-: the precompiled header is made without /EHa
+                end
+            end
+        end
+    end)
+rule_end()
+
+local function guarded_reads()
+    if clang_cl then
+        add_rules("guarded_reads")
+    end
+end
+
 -- profiling, developer builds only: xmake f --tracy=<a Tracy source folder> builds the plugin with Tracy's client
 -- (the folder's version must be the profiler's). It listens on this machine only and sends only while a capture is
 -- connected; tools/package.ps1 always configures without it, and refuses a DLL holding it.
@@ -138,6 +160,7 @@ target("F4MPCommon")
     add_includedirs("common", { public = true })
     add_includedirs("src")  -- for headers with no game dependency, e.g. game/SharedRoll.h
     runmap()
+    guarded_reads()
     analyze()
     werror()
     add_packages("enet", { public = true })
@@ -160,6 +183,7 @@ target("F4MPTrace")
     set_kind("static")
     add_deps("commonlibf4")
     runmap()
+    guarded_reads()
     analyze()
     add_files("src/trace/**.cpp")
     add_headerfiles("src/trace/**.h")
@@ -179,6 +203,7 @@ target("F4Multiplayer")
 
     add_deps("F4MPCommon", "F4MPTrace")
     runmap()
+    guarded_reads()
     analyze()
     werror()
 
@@ -219,6 +244,7 @@ target("F4MPServer")
     set_kind("binary")
     add_deps("F4MPCommon")
     runmap()
+    guarded_reads()
     analyze()
     werror()
     add_files("server/**.cpp")
@@ -235,6 +261,7 @@ target("F4MPBot")
     set_kind("binary")
     add_deps("F4MPCommon")
     runmap()
+    guarded_reads()
     analyze()
     werror()
     add_files("bot/**.cpp")
@@ -245,6 +272,7 @@ target("F4MPTests")
     set_kind("binary")
     add_deps("F4MPCommon")
     runmap()
+    guarded_reads()
     analyze()
     werror()
     add_files("tests/**.cpp")
