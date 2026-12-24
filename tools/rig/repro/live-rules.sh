@@ -79,5 +79,6 @@ is_up || verdict YES "$BAD the friend was not up for the second down"
 p=$(pos_of vm); rwalk host $(awk -v p="$p" 'BEGIN { split(p, a, " "); printf "%.0f %.0f", a[1] + 700, a[2] }') 60; sleep 5
 rmark vm again; go_down; sleep 50; is_down && say "the next down: still down after 50 s, so the 90 s count" || bad "the next down ended before 50 s"
 help_up || bad "the host could not help the friend up from the second down"
+set_row 'Down and revive' 'Bleed-out time' '45 s'; said vm 'the usual ones' 15 && say "back to the usual rules: the friend's screen says so" || bad "the friend was not told the rules are the usual ones again (read: $SAID)"
 [ -z "$BAD" ] || verdict YES "$BAD"
 verdict NO "friendly fire counts from the next shot, a down keeps its own rules and can be helped, the next one takes the new rules"
