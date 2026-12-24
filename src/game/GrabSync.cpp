@@ -4,6 +4,7 @@
 #include "game/Downed.h"
 #include "game/Equipment.h"
 #include "game/GameStop.h"
+#include "game/HookChain.h"
 #include "game/NpcSync.h"
 #include "game/OpenMenus.h"
 #include "game/PlayerGrabs.h"
@@ -17,6 +18,7 @@
 
 #include <algorithm>
 #include <format>
+#include <mutex>
 #include <utility>
 
 namespace GrabSync
@@ -30,7 +32,7 @@ namespace GrabSync
 		// engine does for one that dies, whose 3D goes, or whose clip says "PairedStop".
 		constexpr REL::ID LEAVE_PAIR{ 2214441 };
 
-		// A pair of our own on a friend's stand-in.
+		// A pair of our own, on a friend's stand-in or our own player.
 		struct Own
 		{
 			Protocol::PlayerGrab message;  // as it was reported
@@ -38,6 +40,8 @@ namespace GrabSync
 			std::uint32_t        attacker = 0;  // form ids here
 			std::uint32_t        victim = 0;
 			bool                 heldVictim = false;
+			bool                 ourPlayer = false;  // the engine's own pair, which it ends as it does without us
+			bool                 stopped = false;    // a clip of the two said "PairedStop"
 		};
 		// A friend's, played here.
 		struct Theirs
@@ -67,7 +71,29 @@ namespace GrabSync
 		std::optional<Clock::time_point>  ourLastEnd;    // when our own player was last let go
 		std::optional<Clock::time_point>  checkPlayer;   // our player is watched for a mark left over since then (PlayerGrabs::After)
 
-		std::uint32_t reported = 0, played = 0, onUs = 0, notPlayed = 0, noStart = 0, broken = 0, freed = 0, attacksLeft = 0;
+		std::uint32_t reported = 0, played = 0, onUs = 0, notPlayed = 0, noStart = 0, broken = 0, freed = 0, attacksLeft = 0, unstopped = 0;
+
+		// 1.11.240: what runs when a clip says "PairedStop" (PairedStopHandler's call, +DFE950, ID 2235324): it takes the actor
+		// out of its pair. The clip may be worked on off the main thread, so who said it waits here for Frame.
+		constexpr REL::ID     PAIRED_STOP{ 2235324 };
+		constexpr std::size_t HANDLER_CALL = 1;  // the handler's slot, after its destructor
+		constexpr std::size_t STOPS_MAX = 64;
+		using StopFn = bool (*)(void*, RE::Actor*, const RE::BSFixedString&);
+		StopFn                     originalStop = nullptr;
+		std::mutex                 stopsLock;
+		std::vector<std::uint32_t> stops;
+
+		bool PairedStopHook(void* a_handler, RE::Actor* a_actor, const RE::BSFixedString& a_text)
+		{
+			// Before the engine's own, which takes the mark off: once Frame sees it gone, the word is here.
+			if (a_actor) {
+				const std::scoped_lock l{ stopsLock };
+				if (stops.size() < STOPS_MAX) {
+					stops.push_back(a_actor->GetFormID());
+				}
+			}
+			return originalStop(a_handler, a_actor, a_text);
+		}
 
 		RE::Actor* ActorOf(std::uint32_t a_formId)
 		{
@@ -241,10 +267,34 @@ namespace GrabSync
 			return { .marked = SyncAnimProbe::InPair(attacker) || SyncAnimProbe::InPair(victim), .attackerThere = There(attacker), .victimThere = There(victim) };
 		}
 
+		// The third-person partner of a first-person idle (PlayerGrabs::ThirdPersonEvent): itself when it needs none, null when
+		// it has none.
+		const RE::TESIdleForm* ForFriends(const RE::TESIdleForm* a_idle)
+		{
+			const auto event = a_idle ? a_idle->animEventName.c_str() : nullptr;
+			if (!event) {
+				return nullptr;
+			}
+			const auto third = PlayerGrabs::ThirdPersonEvent(event);
+			if (third.empty()) {
+				return a_idle;
+			}
+			const auto data = RE::TESDataHandler::GetSingleton();
+			if (!data || !a_idle->parentIdle) {
+				return nullptr;
+			}
+			for (const auto other : data->GetFormArray<RE::TESIdleForm>()) {
+				if (other && other->parentIdle == a_idle->parentIdle && other->animEventName == std::string_view{ third }) {
+					return other;
+				}
+			}
+			return nullptr;
+		}
+
 		// Our own pair is over: the others are told, the stand-in follows its player again.
 		void EndOwn(Own& a_own, Over a_over)
 		{
-			if (a_over == Over::kCut) {
+			if (a_over == Over::kCut && !a_own.ourPlayer) {
 				Break(a_own.attacker, a_own.victim);
 			}
 			if (a_own.heldVictim) {
@@ -257,29 +307,59 @@ namespace GrabSync
 
 	void OnStart(RE::Actor* a_attacker, RE::Actor* a_victim, std::uint32_t a_idle)
 	{
-		const auto victim = a_victim ? RemotePlayers::PlayerIdFor(a_victim->GetFormID()) : 0;
+		const bool ourPlayer = a_victim && a_victim->IsPlayerRef();
+		const auto victim = a_victim && !ourPlayer ? RemotePlayers::PlayerIdFor(a_victim->GetFormID()) : 0;
 		const auto attacker = a_attacker && !a_attacker->IsPlayerRef() ? NpcSync::SessionId(a_attacker->GetFormID()) : 0;
-		if (victim == 0 || attacker == 0 || !NpcSync::RunsLocally(attacker) || !Protocol::IsDataFileForm(a_idle) || own.size() >= MOST ||
+		if ((victim == 0 && !ourPlayer) || attacker == 0 || !NpcSync::RunsLocally(attacker) || !Protocol::IsDataFileForm(a_idle) || own.size() >= MOST ||
 			IsKillMove(RE::TESForm::GetFormByID<RE::TESIdleForm>(a_idle)) || Equipment::InPowerArmor(a_victim)) {
 			return;
 		}
-		Own entry{ .message = { .attacker = attacker, .victim = victim, .idle = a_idle, .number = ++lastNumber }, .replay = { Clock::now() }, .attacker = a_attacker->GetFormID(),
-			.victim = a_victim->GetFormID() };
+		auto idle = a_idle;
+		if (ourPlayer) {
+			const auto shown = ForFriends(RE::TESForm::GetFormByID<RE::TESIdleForm>(a_idle));
+			if (!shown || !Protocol::IsDataFileForm(shown->GetFormID())) {
+				return;
+			}
+			idle = shown->GetFormID();
+		}
+		Own entry{ .message = { .attacker = attacker, .victim = victim, .idle = idle, .number = ++lastNumber }, .replay = { Clock::now() }, .attacker = a_attacker->GetFormID(),
+			.victim = a_victim->GetFormID(), .ourPlayer = ourPlayer };
 		// Its player's own reported place would pull the stand-in out of the animation.
-		if (!Puppets::IsHeld(a_victim)) {
+		if (!ourPlayer && !Puppets::IsHeld(a_victim)) {
 			Puppets::Hold(a_victim, true);
 			entry.heldVictim = true;
 		}
 		outgoing.push_back(entry.message);
 		own.push_back(entry);
 		if (++reported <= 20) {
-			REX::INFO("GrabSync: {:08X}, which we run, grabbed player {} (idle {:08X}, our number {}): shared", attacker, victim, a_idle, entry.message.number);
+			REX::INFO("GrabSync: {:08X}, which we run, grabbed {} (idle {:08X}, shown as {:08X}, our number {}): shared", attacker,
+				ourPlayer ? std::string{ "our player" } : std::format("player {}", victim), a_idle, idle, entry.message.number);
 		}
 	}
 
-	std::vector<Protocol::PlayerGrab> TakeReports()
+	std::vector<Protocol::PlayerGrab> TakeReports(std::uint32_t a_localId)
 	{
+		for (auto& grab : outgoing) {
+			if (grab.victim == 0) {
+				grab.victim = a_localId;
+			}
+		}
 		return std::exchange(outgoing, {});
+	}
+
+	void Install()
+	{
+		if (originalStop) {
+			return;
+		}
+		const auto slot = RE::VTABLE::PairedStopHandler[0].address() + sizeof(void*) * HANDLER_CALL;
+		if (!HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), PAIRED_STOP.address()), "GrabSync: a paired clip's stop")) {
+			REX::WARN("GrabSync: a paired clip's stop isn't handled where 1.11.240 does it (another plugin's patch?); left as it is, and a grab cut off early counts as played to its end");
+			return;
+		}
+		originalStop = *reinterpret_cast<StopFn*>(slot);  // set before the patch, so the hook never finds none
+		REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&PairedStopHook));
+		REX::INFO("GrabSync: hears a paired clip's stop");
 	}
 
 	void Apply(const Protocol::PlayerGrab& a_grab, std::uint32_t a_localId)
@@ -309,12 +389,26 @@ namespace GrabSync
 	void Frame()
 	{
 		const auto now = Clock::now();
+		{
+			const std::scoped_lock l{ stopsLock };
+			for (const auto id : stops) {
+				for (auto& entry : own) {
+					entry.stopped = entry.stopped || entry.attacker == id || entry.victim == id;
+				}
+			}
+			stops.clear();
+		}
 		std::erase_if(own, [&](Own& a_own) {
 			auto look = Look(a_own.attacker, a_own.victim);
+			look.stopped = a_own.stopped || !originalStop;
 			look.sameRunner = NpcSync::RunsLocally(a_own.message.attacker);
 			const auto over = PlayerGrabs::Watch(a_own.replay, look, now);
 			if (over == Over::kNot) {
 				return false;
+			}
+			if (over == Over::kCut && a_own.replay.seen && look.attackerThere && look.victimThere && look.sameRunner && !look.marked && ++unstopped <= 20) {
+				REX::INFO("GrabSync: our {:08X}'s grab (number {}) ended {} ms after its start with no stop from its clip: cut off", a_own.message.attacker, a_own.message.number,
+					std::chrono::duration_cast<std::chrono::milliseconds>(now - a_own.replay.since).count());
 			}
 			EndOwn(a_own, over);
 			return true;
@@ -361,14 +455,19 @@ namespace GrabSync
 
 	bool InGrab(const RE::Actor* a_actor)
 	{
+		const bool in = Has(a_actor);
+		attacksLeft += in ? 1 : 0;
+		return in;
+	}
+
+	bool Has(const RE::Actor* a_actor)
+	{
 		if (!a_actor || (theirs.empty() && own.empty())) {
 			return false;
 		}
 		const auto id = a_actor->GetFormID();
 		const auto has = [&](const auto& a_entry) { return a_entry.attacker == id || a_entry.victim == id; };
-		const bool in = std::ranges::any_of(theirs, has) || std::ranges::any_of(own, has);
-		attacksLeft += in ? 1 : 0;
-		return in;
+		return std::ranges::any_of(theirs, has) || std::ranges::any_of(own, has);
 	}
 
 	void BeforeSaveOrLoad()
@@ -388,7 +487,7 @@ namespace GrabSync
 
 	std::string Describe()
 	{
-		return std::format("grabs: reported={} played={} onUs={} notPlayed={} noStart={} broken={} freed={} attacksLeft={} own={} theirs={} waiting={}", reported, played, onUs, notPlayed, noStart,
-			broken, freed, attacksLeft, own.size(), theirs.size(), waiting.size());
+		return std::format("grabs: reported={} played={} onUs={} notPlayed={} noStart={} broken={} freed={} unstopped={} attacksLeft={} own={} theirs={} waiting={}", reported, played, onUs, notPlayed, noStart,
+			broken, freed, unstopped, attacksLeft, own.size(), theirs.size(), waiting.size());
 	}
 }

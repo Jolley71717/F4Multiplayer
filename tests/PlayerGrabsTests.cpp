@@ -110,17 +110,47 @@ TEST("grabs: the runner says whether its own ended by itself or was cut off")
 	};
 	auto itself = started();
 	CHECK(Watch(itself, Marked(true), T0 + 2s) == Over::kNot);
-	CHECK(Watch(itself, Marked(false), T0 + 3s) == Over::kItself);
+	CHECK(Watch(itself, { .marked = false, .stopped = true }, T0 + 3s) == Over::kItself);
 
 	for (const auto flag : { &Now::attackerThere, &Now::victimThere, &Now::sameRunner }) {
 		auto cut = started();
 		// The engine takes the mark off as the attacker dies: still cut off, not ended.
 		auto now = Marked(false);
+		now.stopped = true;
 		now.*flag = false;
 		CHECK(Watch(cut, now, T0 + 1s) == Over::kCut);
 	}
 	auto tooLong = started();
 	CHECK(Watch(tooLong, Marked(true), T0 + KillMoves::MAX_RUN + 1ms) == Over::kCut);
+}
+
+TEST("grabs: one whose mark goes with no word of its clip was cut off, and the friend's ends with it")
+{
+	// A Deathclaw let go in the runner's game: the engine took the pair apart after 150 ms, and no blow ever came.
+	KillMoves::Replay early{ T0 };
+	CHECK(Watch(early, Marked(true), T0 + 50ms) == Over::kNot);
+	const auto over = Watch(early, Marked(false), T0 + 150ms);
+	CHECK(over == Over::kCut);
+
+	auto friends = Running();
+	friends.over = over;
+	friends.overAt = T0 + 200ms;
+	CHECK(Next(friends, Marked(true), T0 + 200ms) == Step::kBreak);
+
+	// Late, too: the length says nothing, the clip does. While the mark is still on, its word alone ends nothing.
+	KillMoves::Replay late{ T0 };
+	CHECK(Watch(late, { .marked = true, .stopped = true }, T0 + 3s) == Over::kNot);
+	KillMoves::Replay silent = late;
+	CHECK(Watch(silent, Marked(false), T0 + 4s) == Over::kCut);
+	CHECK(Watch(late, { .marked = false, .stopped = true }, T0 + 4s) == Over::kItself);
+}
+
+TEST("grabs: a first-person move on the runner's own player is shown to the friends as its third-person partner")
+{
+	CHECK(PlayerGrabs::ThirdPersonEvent("pa_BloodbugHumanSyphon1stP_Bloodbug") == "pa_BloodbugHumanSyphon3rdP_Bloodbug");
+	CHECK(PlayerGrabs::ThirdPersonEvent("pa_DeathclawPAPushDownSwipe1stP") == "pa_DeathclawPAPushDownSwipe3rdP");
+	CHECK(PlayerGrabs::ThirdPersonEvent("pa_PairedDeathclawRaiderGrabHeadThrow").empty());  // shown as it is
+	CHECK(PlayerGrabs::ThirdPersonEvent("").empty());
 }
 
 TEST("grabs: a mark left on our player after one is found, another animation's later is not taken for it")
@@ -191,11 +221,19 @@ TEST("server grabs: passed on from the game that runs the attacker, near its vic
 	CHECK(Count(Received(f, 1), MT::kPlayerGrab) == 0);
 	Clear(f, { 1, 2, 3 });
 
-	// Not by an NPC someone else runs, not from across the map, not of nobody, not of the sender's own player.
+	// Her own player, grabbed by her own Deathclaw: Bob and Mallory see it, too.
+	say(1, CLAW, alice);
+	const auto own = Decoded(Received(f, 2), MT::kPlayerGrab, Protocol::DecodePlayerGrab);
+	REQUIRE(own.size() == 1);
+	CHECK((own[0] == Protocol::PlayerGrab{ alice, CLAW, alice, GRAB, 7, 0 }));
+	CHECK(Count(Received(f, 3), MT::kPlayerGrab) == 1);
+	CHECK(Count(Received(f, 1), MT::kPlayerGrab) == 0);
+	Clear(f, { 1, 2, 3 });
+
+	// Not by an NPC someone else runs, not from across the map, not of nobody.
 	say(2, CLAW, alice);
 	say(3, OTHER, bob);
 	say(1, CLAW, 77);
-	say(1, CLAW, alice);
 	CHECK(Count(Received(f, 1), MT::kPlayerGrab) == 0);
 	CHECK(Count(Received(f, 2), MT::kPlayerGrab) == 0);
 	CHECK(Count(Received(f, 3), MT::kPlayerGrab) == 0);

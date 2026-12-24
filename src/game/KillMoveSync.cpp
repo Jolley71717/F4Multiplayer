@@ -246,8 +246,8 @@ namespace KillMoveSync
 			if (!attacker || !victim) {
 				continue;
 			}
-			if (Puppets::IsPuppet(victim)) {
-				GrabSync::OnStart(attacker, victim, start.idle);  // on a friend's stand-in: a grab of theirs (PlayerGrabs.h)
+			if (victim->IsPlayerRef() || Puppets::IsPuppet(victim)) {
+				GrabSync::OnStart(attacker, victim, start.idle);  // on our player or a friend's stand-in: a grab of a player (PlayerGrabs.h)
 			}
 			const auto attackerSession = attacker->IsPlayerRef() ? 0 : NpcSync::SessionId(start.first);
 			const auto victimSession = victim->IsPlayerRef() || Puppets::IsPuppet(victim) ? 0 : NpcSync::SessionId(start.second);
