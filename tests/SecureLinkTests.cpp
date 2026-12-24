@@ -361,7 +361,7 @@ TEST("secure link over UDP: a joiner proves the password on its own connection, 
 	const auto proof = alice.WaitFor(Type(MT::kPasswordProof));
 	REQUIRE(proof);
 	CHECK(joiner.OnServerProof(Protocol::DecodePasswordProof(*proof)->proof));
-	CHECK(joiner.MayEnter());
+	CHECK(joiner.MayEnter(true));
 	CHECK(alice.WaitFor(Type(MT::kWelcome)));
 	alice.Leave();
 	for (const auto& line : f.LogLines()) {

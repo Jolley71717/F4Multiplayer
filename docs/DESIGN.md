@@ -44,8 +44,9 @@
     an old server is told the host should update. The password's answer to `kChallenge` is HMAC-SHA256 under
     Argon2id(password, salt) of "F4MP join v2", the nonce and the binding (empty over Steam), so an answer carried
     to another connection fails there; once it checks out the server sends `kPasswordProof` (the same under "F4MP
-    server v1") before the welcome or the wait, and a joiner that answered a challenge leaves a server that doesn't
-    prove the password back (`JoinProof::Joiner`).
+    server v1") before the welcome or the wait, and a joiner that answered a challenge, or whose player typed a
+    password for that address, leaves a server that doesn't prove the password back. It answers three challenges on
+    a connection at most (`JoinProof::Joiner`).
   - Steam (`src/steam/`): `ISteamNetworkingMessages` through Valve's relays, addressed by Steam ID
     ("steam:<id>"). Data and control (1-byte keepalive/goodbye) use separate channels per
     direction (0/2 to the server, 1/3 to players). The first keepalive opens a connection, silence

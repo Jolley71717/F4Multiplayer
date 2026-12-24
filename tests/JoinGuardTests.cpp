@@ -210,10 +210,10 @@ TEST("join proof: a joiner takes a welcome only after the server proved the pass
 	const auto nonce = Bytes("a nonce of the right size 32 byt");
 	const auto binding = std::vector<std::uint8_t>(32, 0x11);
 	JoinProof::Joiner joiner;
-	CHECK(joiner.MayEnter());  // nothing asked: a server without a password
+	CHECK(joiner.MayEnter(false));  // nothing asked: a server without a password
 	const auto answer = joiner.Answer("hunter2", salt, nonce, binding);
 	REQUIRE(answer);
-	CHECK(!joiner.MayEnter());  // answered: the server's proof is awaited
+	CHECK(!joiner.MayEnter(false));  // answered: the server's proof is awaited
 	const auto key = JoinProof::DeriveKey("hunter2", salt);
 	REQUIRE(key);
 	CHECK(JoinProof::Equal(*answer, *JoinProof::Answer(*key, nonce, binding)));
@@ -221,18 +221,52 @@ TEST("join proof: a joiner takes a welcome only after the server proved the pass
 	// A server with another password (an impostor) can't make the proof; nor can one that sends the answer back.
 	const auto wrongKey = JoinProof::DeriveKey("guess", salt);
 	CHECK(!joiner.OnServerProof(*JoinProof::ServerProof(*wrongKey, nonce, binding)));
-	CHECK(!joiner.MayEnter());
+	CHECK(!joiner.MayEnter(false));
 	CHECK(!joiner.OnServerProof(*answer));
 	CHECK(!joiner.OnServerProof(*JoinProof::ServerProof(*key, nonce, std::vector<std::uint8_t>(32, 0x12))));  // another connection's
-	CHECK(!joiner.MayEnter());
+	CHECK(!joiner.MayEnter(false));
 	// The right one.
 	CHECK(joiner.OnServerProof(*JoinProof::ServerProof(*key, nonce, binding)));
-	CHECK(joiner.MayEnter());
+	CHECK(joiner.MayEnter(false));
 	// A new connection asks nothing until its own challenge.
 	joiner.Reset();
-	CHECK(joiner.MayEnter());
+	CHECK(joiner.MayEnter(false));
 	JoinProof::Joiner idle;
 	CHECK(!idle.OnServerProof(*JoinProof::ServerProof(*key, nonce, binding)));  // no answer awaited it
+}
+
+TEST("join proof: a typed password has to be proved by the server, asked for or not")
+{
+	const auto salt = Bytes("0123456789abcdef");
+	const auto nonce = Bytes("a nonce of the right size 32 byt");
+	const auto binding = std::vector<std::uint8_t>(32, 0x11);
+	JoinProof::Joiner joiner;
+	CHECK(!joiner.MayEnter(true));
+	CHECK(!joiner.WasAsked());
+	REQUIRE(joiner.Answer("hunter2", salt, nonce, binding));
+	CHECK(joiner.WasAsked());
+	CHECK(!joiner.MayEnter(true));
+	CHECK(joiner.OnServerProof(*JoinProof::ServerProof(*JoinProof::DeriveKey("hunter2", salt), nonce, binding)));
+	CHECK(joiner.MayEnter(true));
+	// Another connection has to prove it anew.
+	joiner.Reset();
+	CHECK(!joiner.MayEnter(true));
+}
+
+TEST("join proof: a connection's challenges are answered three times at most, a new connection's again")
+{
+	const auto nonce = Bytes("a nonce of the right size 32 byt");
+	const auto binding = std::vector<std::uint8_t>(32, 0x11);
+	JoinProof::Joiner joiner;
+	for (const auto salt : { "0123456789abcde0", "0123456789abcde1", "0123456789abcde2" }) {
+		CHECK(joiner.Answer("hunter2", Bytes(salt), nonce, binding).has_value());
+		CHECK(!joiner.AskedTooOften());
+	}
+	CHECK(!joiner.Answer("hunter2", Bytes("0123456789abcde3"), nonce, binding));
+	CHECK(joiner.AskedTooOften());
+	CHECK(!joiner.MayEnter(false));
+	joiner.Reset();
+	CHECK(joiner.Answer("hunter2", Bytes("0123456789abcde3"), nonce, binding).has_value());
 }
 
 TEST("join proof: random bytes differ, and Equal looks at every byte")

@@ -606,6 +606,10 @@ namespace Session
 			return joinPassword.For(serverAddress);
 		}
 
+		// Whether the server's welcome or wait may be taken. A password typed for a join by address has to be proved by that
+		// server; our own server never asks us, and a Steam friend's session may have none.
+		bool MayEnter() { return joiner.MayEnter(!hostedServer && client == &udpClient && !joinPassword.For(serverAddress).empty()); }
+
 		void HandlePacket(std::span<const std::uint8_t> a_data);
 
 		// Every packet we get: in our numbering, or not at all when what it is about has none here.
@@ -655,8 +659,8 @@ namespace Session
 				if (welcomed) {
 					break;  // one welcome per connection: a second would reset the world counters mid-session
 				}
-				if (!joiner.MayEnter()) {
-					unprovenAfterPoll = true;  // we answered its challenge, and it never proved the password back
+				if (!MayEnter()) {
+					unprovenAfterPoll = true;  // it never proved the password we answered with, or typed
 					break;
 				}
 				if (const auto msg = Protocol::DecodeWelcome(a_data)) {
@@ -779,6 +783,7 @@ namespace Session
 						}
 					} else {
 						REX::WARN("Session: the password challenge could not be answered");
+						unprovenAfterPoll = unprovenAfterPoll || joiner.AskedTooOften();
 					}
 				}
 				break;
@@ -789,7 +794,7 @@ namespace Session
 				break;
 			case MessageType::kJoinWait:
 				if (Protocol::DecodeJoinWait(a_data) && !welcomed) {
-					if (!joiner.MayEnter()) {
+					if (!MayEnter()) {
 						unprovenAfterPoll = true;
 						break;
 					}
@@ -1978,8 +1983,8 @@ namespace Session
 		PERF_NEXT(perf, "Packets");
 		// Events first: reconnecting must not happen before a disconnect has been handled.
 		for (auto& event : client->Poll()) {
-			if (leaveAfterPoll) {
-				break;
+			if (leaveAfterPoll || unprovenAfterPoll) {
+				break;  // nothing more of this connection is taken
 			}
 			switch (event.type) {
 			case ClientConnection::Event::Type::kConnected:
@@ -2054,6 +2059,9 @@ namespace Session
 		if (std::exchange(unprovenAfterPoll, false)) {
 			// Someone who doesn't have the password answers at that address (or the host changed it): not joined, not retried.
 			REX::WARN("Session: the server did not prove it has the session's password; left, not reconnecting");
+			if (!joiner.WasAsked()) {
+				joinPassword.NotAsked(serverAddress);  // the host may have taken the password off: joining again is the player's choice
+			}
 			Leave();
 			Notify("session.server_unproven");
 		}

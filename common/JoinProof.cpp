@@ -82,7 +82,7 @@ namespace JoinProof
 	{
 		awaited.reset();
 		proved = false;
-		if (a_salt.size() != SALT_SIZE) {
+		if (AskedTooOften() || ++asked > MOST_ASKED || a_salt.size() != SALT_SIZE) {
 			return std::nullopt;
 		}
 		if (!key || keyPassword != a_password || !Equal(keySalt, a_salt)) {

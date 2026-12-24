@@ -60,22 +60,33 @@ namespace JoinProof
 		{
 			awaited.reset();
 			proved = false;
+			asked = 0;
 		}
 
 		// The answer to a challenge (the server's salt and nonce) for a_password on the connection a_binding names; none
-		// when it can't be made. From then on the server's proof is awaited.
+		// when it can't be made, or this connection asked more than MOST_ASKED times. From then on the server's proof is
+		// awaited.
 		[[nodiscard]] std::optional<Proof> Answer(std::string_view a_password, std::span<const std::uint8_t> a_salt, std::span<const std::uint8_t> a_nonce, std::span<const std::uint8_t> a_binding);
 
 		// The server's proof (Protocol::PasswordProof): false when it isn't the one awaited, or none is.
 		bool OnServerProof(std::span<const std::uint8_t> a_proof);
 
-		// Whether the server's welcome (or its wait for the host) may be taken: no challenge was answered on this
-		// connection, or the server proved the password.
-		[[nodiscard]] bool MayEnter() const { return !awaited || proved; }
+		// Whether the server's welcome (or its wait for the host) may be taken: the server proved the password on this
+		// connection, or never asked for one and a_typed says the player typed none for it.
+		[[nodiscard]] bool MayEnter(bool a_typed) const { return proved || (asked == 0 && !a_typed); }
+
+		// Whether the server asked for a password on this connection at all.
+		[[nodiscard]] bool WasAsked() const { return asked != 0; }
+
+		// Whether it asked more often than a server ever does (it asks once): nothing more is answered on this connection.
+		[[nodiscard]] bool AskedTooOften() const { return asked > MOST_ASKED; }
+
+		static constexpr std::uint32_t MOST_ASKED = 3;
 
 	private:
 		std::optional<Proof> awaited;
 		bool                 proved = false;
+		std::uint32_t        asked = 0;  // challenges on this connection
 		std::optional<Key>   key;
 		std::string          keyPassword;
 		Salt                 keySalt{};
