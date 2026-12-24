@@ -22,6 +22,8 @@ namespace RadioStations
 		constexpr std::uint32_t PLAYER_ALIAS = static_cast<std::uint32_t>(-2);
 		constexpr std::uint32_t SOUND_FLAGS = 0x10;     // as the playsound dev command makes one
 		constexpr std::size_t   AT_ONCE = 4;            // sounds made and not played, at a time
+		constexpr std::uint16_t QUEST_RUNNING = 1;      // TESQuest::data.flags
+		constexpr auto          LOOK_EVERY = std::chrono::seconds(1);  // for quests started since
 		constexpr auto          LONGEST_WAIT = std::chrono::seconds(2);  // for one sound's length; then it counts as short
 
 		struct Repertoire
@@ -47,6 +49,10 @@ namespace RadioStations
 		std::vector<Measuring>         measuring;
 		bool                           begun = false;
 
+		std::vector<std::uint32_t>           scenes;  // Scenes(), sorted
+		std::map<std::uint32_t, std::size_t> looked;  // by the quest: how many scenes it had when we looked through them
+		Clock::time_point                    lookedAt{};
+
 		RadioRules::Repertoire Counts(const RE::TESQuest* a_quest, const Repertoire& a_station)
 		{
 			const auto songs = std::ranges::count_if(a_station.sounds, [](std::uint32_t a_sound) {
@@ -67,24 +73,73 @@ namespace RadioStations
 		return a_action.topic || a_action.flags.all(RE::BGSSceneAction::Flag::kUseDialogueSubtype);
 	}
 
-	const std::vector<std::uint32_t>& Scenes()
+	namespace
 	{
-		// They come from plugins, so looked for once.
-		static const auto scenes = [] {
-			std::vector<std::uint32_t> found;
-			const auto& [map, lock] = RE::TESForm::GetAllForms();
-			RE::BSAutoReadLock l{ lock };
-			if (map) {
-				for (const auto& [id, form] : *map) {
-					const auto scene = form ? form->As<RE::BGSScene>() : nullptr;
-					if (scene && std::ranges::any_of(scene->actions, IsRadioAction)) {
-						found.push_back(id);
+		// Adds a scene to what its quest's stations have to play; songs not measured yet are.
+		void Count(const RE::BGSScene& a_scene)
+		{
+			if (!a_scene.parentQuest) {
+				return;
+			}
+			for (const auto action : a_scene.actions) {
+				if (!IsRadioAction(action)) {
+					continue;
+				}
+				const auto& radio = *static_cast<const RE::BGSSceneActionRadio*>(action);
+				auto&       station = stations[{ a_scene.parentQuest->GetFormID(), action->actorID }];
+				station.scenes.insert(a_scene.GetFormID());
+				if (const auto topic = radio.topic) {
+					for (std::uint32_t i = 0; topic->topicInfos && i < topic->numTopicInfos; ++i) {
+						if (const auto info = topic->topicInfos[i]) {
+							station.infos.insert(info->GetFormID());
+						}
+					}
+				} else if (IsLine(radio)) {
+					++station.bySubtype;
+				} else if (radio.sound) {
+					const auto sound = radio.sound->GetFormID();
+					station.sounds.insert(sound);
+					if (!lengths.contains(sound) && !std::ranges::contains(waiting, sound) && !std::ranges::contains(measuring, sound, &Measuring::sound)) {
+						waiting.push_back(sound);
 					}
 				}
 			}
-			std::ranges::sort(found);
-			return found;
-		}();
+		}
+	}
+
+	const std::vector<std::uint32_t>& Scenes()
+	{
+		// Asked of the running quests, again and again: a list of all scenes made once lacked the stations whose quest started
+		// later (seen in the game: Diamond City Radio, started after the first look).
+		const auto now = Clock::now();
+		const auto handler = RE::TESDataHandler::GetSingleton();
+		if (!handler || (lookedAt != Clock::time_point{} && now - lookedAt < LOOK_EVERY)) {
+			return scenes;
+		}
+		lookedAt = now;
+		for (const auto quest : handler->GetFormArray<RE::TESQuest>()) {
+			if (!quest || (quest->data.flags & QUEST_RUNNING) == 0 || quest->scenes.empty()) {
+				continue;
+			}
+			auto& count = looked[quest->GetFormID()];
+			if (count == quest->scenes.size()) {
+				continue;
+			}
+			count = quest->scenes.size();
+			for (const auto scene : quest->scenes) {
+				if (!scene || !std::ranges::any_of(scene->actions, IsRadioAction)) {
+					continue;
+				}
+				const auto id = scene->GetFormID();
+				const auto at = std::ranges::lower_bound(scenes, id);
+				if (at == scenes.end() || *at != id) {
+					scenes.insert(at, id);
+					if (begun) {
+						Count(*scene);
+					}
+				}
+			}
+		}
 		return scenes;
 	}
 
@@ -93,40 +148,21 @@ namespace RadioStations
 		if (begun) {
 			return;
 		}
-		begun = true;
-		std::set<std::uint32_t> sounds;
 		for (const auto id : Scenes()) {
-			const auto scene = RE::TESForm::GetFormByID<RE::BGSScene>(id);
-			if (!scene || !scene->parentQuest) {
-				continue;
-			}
-			for (const auto action : scene->actions) {
-				if (!IsRadioAction(action)) {
-					continue;
-				}
-				const auto radio = static_cast<const RE::BGSSceneActionRadio*>(action);
-				auto&      station = stations[{ scene->parentQuest->GetFormID(), action->actorID }];
-				station.scenes.insert(id);
-				if (const auto topic = radio->topic) {
-					for (std::uint32_t i = 0; topic->topicInfos && i < topic->numTopicInfos; ++i) {
-						if (const auto info = topic->topicInfos[i]) {
-							station.infos.insert(info->GetFormID());
-						}
-					}
-				} else if (IsLine(*radio)) {
-					++station.bySubtype;
-				} else if (radio->sound) {
-					station.sounds.insert(radio->sound->GetFormID());
-					sounds.insert(radio->sound->GetFormID());
-				}
+			if (const auto scene = RE::TESForm::GetFormByID<RE::BGSScene>(id)) {
+				Count(*scene);
 			}
 		}
-		waiting.assign(sounds.begin(), sounds.end());
+		begun = true;
 	}
 
 	void Frame()
 	{
-		if (!begun || (waiting.empty() && measuring.empty())) {
+		if (!begun) {
+			return;
+		}
+		(void)Scenes();  // stations whose quest started since
+		if (waiting.empty() && measuring.empty()) {
 			return;
 		}
 		const auto now = Clock::now();
@@ -159,11 +195,13 @@ namespace RadioStations
 
 	bool IsBroadcast(const RE::TESQuest* a_quest, std::uint32_t a_alias)
 	{
-		if (!a_quest || !Measured()) {
+		if (!a_quest) {
 			return false;
 		}
+		// Its own songs only: another station found meanwhile doesn't make this one unknown.
 		const auto station = stations.find({ a_quest->GetFormID(), a_alias });
-		return station != stations.end() && RadioRules::IsBroadcast(Counts(a_quest, station->second));
+		return station != stations.end() && std::ranges::all_of(station->second.sounds, [](std::uint32_t a_sound) { return lengths.contains(a_sound); }) &&
+		       RadioRules::IsBroadcast(Counts(a_quest, station->second));
 	}
 
 	std::string Describe()
