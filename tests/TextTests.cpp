@@ -655,7 +655,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "report.written", { { "file", "F4Multiplayer-report-2026-11-29_10-15-00.txt" } },
 			"Multiplayer: bug report written: F4Multiplayer-report-2026-11-29_10-15-00.txt, next to F4Multiplayer.log (Documents/My Games/Fallout4/F4SE). Attach that one file to your bug report." },
 		{ "report.after_problem", { { "file", "F4Multiplayer-report-2026-11-29_10-15-00.txt" } },
-			"Multiplayer: the game crashed or froze, so a bug report is ready to attach: F4Multiplayer-report-2026-11-29_10-15-00.txt, next to F4Multiplayer.log (Documents/My Games/Fallout4/F4SE)." },
+			"Multiplayer: the game crashed or froze, so a bug report is ready to attach: F4Multiplayer-report-2026-11-29_10-15-00.txt, next to F4Multiplayer.log." },
 		{ "report.failed", {}, "Multiplayer: the bug report couldn't be written (F4Multiplayer.log says why)" },
 		{ "menu.report_written", {}, "Bug report written" },
 		{ "menu.report_written_text", { { "file", "F4Multiplayer-report-2026-11-29_10-15-00.txt" } },
