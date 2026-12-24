@@ -7,7 +7,7 @@
 // has the rules). It measures and tries, for the dev channel; what a session shares is RadioTogether.h's.
 namespace Radio
 {
-	// Dev: radio [all] | radio on|off | radio stations | radio shared | radio friends <outputHex> | radio hold [stationHex] | radio release <stationHex> |
+	// Dev: radio [all] | radio on|off | radio stations | radio shared | radio friends <outputHex> | radio tape [<noteHex>|list|pause] | radio hold [stationHex] | radio release <stationHex> |
 	// radio play <soundHex> <secondsLeft> [stationHex] | radio line <infoHex> <response> <voiceTypeHex> <fromSeconds> [stationHex] |
 	// radio seek|seekall <seconds> [stationHex] |
 	// radio watch <seconds> | radio watch stop (docs/DEV-CHANNEL.md). Main thread.

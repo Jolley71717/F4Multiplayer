@@ -4,6 +4,7 @@
 #include "VoicePath.h"
 #include "game/Conversations.h"
 #include "game/FriendRadio.h"
+#include "game/FriendTape.h"
 #include "game/RadioHold.h"
 #include "game/RadioLayout.h"
 #include "game/RadioShare.h"
@@ -39,6 +40,10 @@ namespace RadioTogether
 		RadioShare::Share                      share;
 		FriendRadio::Radios                    friends;  // the radios on friends' Pip-Boys, played by their stand-ins
 		FriendRadio::Own                       ownDial;
+		FriendTape::Tapes                      tapes;  // the holotapes friends play, heard from their stand-ins
+		FriendTape::Own                        ownTape;
+		std::map<std::uint32_t, RE::BSSoundHandle> tapeSounds;  // by the player
+		int                                    tapesBegun = 0, tapesLacking = 0;
 		int                                    lost = 0;  // stand-ins gone before their radio was taken away: 0, or the rule is wrong
 		std::vector<std::vector<std::uint8_t>> outgoing;
 		Clock::time_point                      lookedAt{};
@@ -79,6 +84,26 @@ namespace RadioTogether
 			a_state.positionMs = a_state.durationMs != 0 ? (std::min)(RadioLayout::PositionMs(a_handle), a_state.durationMs) : 0;
 		}
 
+		// The line of a dialogue item that is heard now, named for the others; nothing where no friend could find its recording.
+		RadioState LineOf(const RE::DialogueItem* a_item)
+		{
+			const auto heard = a_item && a_item->info ? RadioLayout::HeardResponse(*a_item) : std::nullopt;
+			const auto response = heard ? a_item->responses[*heard] : nullptr;
+			if (!response) {
+				return {};
+			}
+			RadioState  line;
+			const char* path = response->voice.c_str();
+			line.voiceType = VoiceTypeNamed(VoicePath::VoiceTypeOf(path ? path : ""));
+			if (const auto speaker = line.voiceType == 0 ? a_item->info->GetSpeaker() : nullptr) {
+				const auto voice = speaker->GetObjectVoiceType();
+				line.voiceType = voice ? voice->GetFormID() : 0;
+			}
+			line.info = a_item->info->GetFormID();
+			line.response = Conversations::ResponseNumberOf(a_item->info, *heard);
+			return line.voiceType != 0 && line.response != 0 ? line : RadioState{};
+		}
+
 		// What a broadcast's running action plays on a transmitter; nothing where it can't be named for the others.
 		RadioState OwnOf(const RE::BGSScene& a_scene, const RE::BGSSceneActionRadio& a_action, RE::TESObjectREFR* a_transmitter)
 		{
@@ -95,22 +120,9 @@ namespace RadioTogether
 				}
 				return own;
 			}
-			const auto item = RadioLayout::LineOn(a_transmitter);
-			const auto heard = item && item->info ? RadioLayout::HeardResponse(*item) : std::nullopt;
-			const auto response = heard ? item->responses[*heard] : nullptr;
-			if (!response) {
-				return {};
-			}
-			const char* path = response->voice.c_str();
-			own.voiceType = VoiceTypeNamed(VoicePath::VoiceTypeOf(path ? path : ""));
-			if (const auto speaker = own.voiceType == 0 ? item->info->GetSpeaker() : nullptr) {
-				const auto voice = speaker->GetObjectVoiceType();
-				own.voiceType = voice ? voice->GetFormID() : 0;
-			}
-			own.info = item->info->GetFormID();
-			own.response = Conversations::ResponseNumberOf(item->info, *heard);
-			if (own.voiceType == 0 || own.response == 0) {
-				return {};  // no friend could find its recording
+			own = LineOf(RadioLayout::LineOn(a_transmitter));
+			if (own.info == 0) {
+				return {};  // none, or no friend could find its recording
 			}
 			if (copy && copy->handles.voice.IsValid()) {
 				Place(own, copy->handles.voice);
@@ -247,6 +259,129 @@ namespace RadioTogether
 			}
 		};
 
+		std::vector<FriendRadio::StandIn> StandIns(const RE::PlayerCharacter& a_player)
+		{
+			std::vector<FriendRadio::StandIn> standIns;
+			for (const auto& one : RemotePlayers::List()) {
+				if (one.actor && one.actor->Get3D()) {
+					standIns.push_back({ one.id, one.actor->GetHandle().get_handle(), a_player.GetPosition().GetDistance(one.actor->GetPosition()) });
+				}
+			}
+			return standIns;
+		}
+
+		struct TapeEngine
+		{
+			static constexpr std::uint16_t FADE_MS = 300;
+
+			static bool Start(std::uint32_t a_player, std::uint32_t a_handle, const RadioState& a_what, float a_volume)
+			{
+				const auto standIn = RadioLayout::ByHandle(a_handle);
+				const auto actor = standIn ? standIn->As<RE::Actor>() : nullptr;
+				const auto path = a_what.info != 0 ? Conversations::VoiceFile(a_what.info, a_what.response, a_what.voiceType) : std::string{};
+				const auto sound = a_what.sound != 0 ? RE::TESForm::GetFormByID<RE::BGSSoundDescriptorForm>(a_what.sound) : nullptr;
+				auto       handle = actor ? Conversations::SoundAt(actor, path, sound) : RE::BSSoundHandle{};
+				if (handle.IsValid()) {
+					RadioLayout::SetVolume(handle, a_volume);
+				}
+				const bool begun = handle.IsValid() && handle.Play();
+				if (begun) {
+					tapeSounds.insert_or_assign(a_player, handle);
+				} else if (handle.IsValid()) {
+					handle.Stop();  // made and never played: let go
+				}
+				(begun ? tapesBegun : tapesLacking) += 1;
+				REX::INFO("RadioTogether: player {}'s holotape {:08X}: {:08X}_{} from {:.1f} s{}", a_player, a_what.source, a_what.info != 0 ? a_what.info : a_what.sound, a_what.response,
+					static_cast<float>(a_what.positionMs) / 1000.0f, begun ? "" : ": this game can't play it, silent until the next");
+				return begun;
+			}
+
+			static bool IsPlaying(std::uint32_t a_player)
+			{
+				const auto at = tapeSounds.find(a_player);
+				return at != tapeSounds.end() && at->second.IsPlaying();
+			}
+
+			static void Seek(std::uint32_t a_player, std::uint32_t a_ms)
+			{
+				if (const auto at = tapeSounds.find(a_player); at != tapeSounds.end()) {
+					RadioLayout::SeekMs(at->second, a_ms);
+				}
+			}
+
+			static void SetVolume(std::uint32_t a_player, float a_volume)
+			{
+				if (const auto at = tapeSounds.find(a_player); at != tapeSounds.end()) {
+					RadioLayout::SetVolume(at->second, a_volume);
+				}
+			}
+
+			static void Stop(std::uint32_t a_player)
+			{
+				if (const auto at = tapeSounds.find(a_player); at != tapeSounds.end()) {
+					at->second.FadeOutAndRelease(FADE_MS);
+					tapeSounds.erase(at);
+				}
+			}
+		};
+
+		// The holotape our player plays and what of it sounds; nothing while none plays or it is paused.
+		std::optional<RadioState> TapeOf(RE::PlayerCharacter& a_player)
+		{
+			const auto scene = a_player.currHolotape ? a_player.currHolotape->GetNoteScene() : nullptr;
+			if (!scene || !RadioLayout::TapePlays(*scene) || !Protocol::IsShareableRef(scene->GetFormID())) {
+				return std::nullopt;
+			}
+			RadioState tape;
+			for (const auto one : scene->actions) {
+				if (!one || one->GetActionType() != RadioLayout::RADIO_ACTION || !RadioLayout::IsRunning(*one)) {
+					continue;
+				}
+				const auto& action = *static_cast<const RE::BGSSceneActionRadio*>(one);
+				if (!RadioStations::IsLine(action)) {
+					if (action.sound && a_player.soundHand.IsValid()) {
+						tape.sound = action.sound->GetFormID();
+						Place(tape, a_player.soundHand);
+						break;
+					}
+					continue;
+				}
+				// Our player may say something of their own meanwhile: only the tape's topic counts.
+				const auto spoken = RadioLayout::SpokenOn(&a_player);
+				if (const auto item = spoken ? spoken->item : nullptr; item && (!item->topic || !action.currentTopic || item->topic == action.currentTopic)) {
+					tape = LineOf(item);
+					if (tape.info != 0) {
+						if (spoken->sound.IsValid()) {
+							Place(tape, spoken->sound);
+						}
+						break;
+					}
+				}
+			}
+			if (!Protocol::IsShareableRef(tape.sound) && !Protocol::IsShareableRef(tape.info)) {
+				tape = {};
+			}
+			tape.source = scene->GetFormID();
+			return tape;
+		}
+
+		// Our player's holotape to the others, and theirs on their stand-ins.
+		void Holotapes(Clock::time_point a_now)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!player) {
+				return;
+			}
+			const auto tape = TapeOf(*player);
+			if (const auto said = ownTape.Say(tape, a_now)) {
+				outgoing.push_back(Protocol::Encode(*said, Protocol::MessageType::kReportRadio));
+			}
+			if (tapes.Known() != 0) {
+				TapeEngine engine;
+				tapes.Frame(engine, StandIns(*player), static_cast<float>(Config::Get().friendRadioVolume) / 100.0f, tape.has_value(), a_now);
+			}
+		}
+
 		// Our own Pip-Boy's radio to the others, and theirs on their stand-ins.
 		void PipBoys(Clock::time_point a_now)
 		{
@@ -259,14 +394,8 @@ namespace RadioTogether
 			if (!player || (friends.Tuned() == 0 && friends.Playing() == 0)) {
 				return;
 			}
-			const auto                        here = player->GetPosition();
-			std::vector<FriendRadio::StandIn> standIns;
-			for (const auto& one : RemotePlayers::List()) {
-				if (one.actor && one.actor->Get3D()) {
-					standIns.push_back({ one.id, one.actor->GetHandle().get_handle(), here.GetDistance(one.actor->GetPosition()) });
-				}
-			}
-			std::vector<float>                                   heard;
+			const auto                                   here = player->GetPosition();
+			std::vector<float>                           heard;
 			std::vector<std::pair<std::uint32_t, float>> radios;
 			if (on) {
 				heard.push_back(frequency);
@@ -283,7 +412,7 @@ namespace RadioTogether
 				}
 			}
 			FriendEngine engine;
-			friends.Frame(engine, standIns, heard, static_cast<float>(Config::Get().friendRadioVolume) / 100.0f);
+			friends.Frame(engine, StandIns(*player), heard, static_cast<float>(Config::Get().friendRadioVolume) / 100.0f);
 		}
 
 		bool Starts(std::uint32_t a_station, std::uint32_t a_scene, std::uint32_t a_phase)
@@ -321,6 +450,7 @@ namespace RadioTogether
 		lookedAt = now;
 		RadioHold::Frame();
 		PipBoys(now);
+		Holotapes(now);
 		Engine engine;
 		share.Frame(engine, a_paused, now);
 		Queue();
@@ -340,6 +470,8 @@ namespace RadioTogether
 			share.OnWord(a_word, Clock::now());
 		} else if (a_word.kind == RadioState::kPipBoy) {
 			friends.OnWord(a_word.playerId, (a_word.flags & RadioState::kOn) != 0, a_word.frequency);
+		} else {
+			tapes.OnWord(a_word, Clock::now());
 		}
 	}
 
@@ -348,6 +480,11 @@ namespace RadioTogether
 		if (ready) {
 			FriendEngine engine;
 			friends.Clear(engine);  // the stand-ins are on their way out and still there
+			TapeEngine sounds;
+			tapes.Clear(sounds);
+			if (const auto said = ownTape.Say(std::nullopt, Clock::now())) {  // a load ends our own tape
+				outgoing.push_back(Protocol::Encode(*said, Protocol::MessageType::kReportRadio));
+			}
 			share.BeforeLoad(Clock::now());
 			Queue();
 		}
@@ -359,6 +496,10 @@ namespace RadioTogether
 		friends.Clear(radios);
 		friends.Forget();
 		ownDial = {};
+		TapeEngine sounds;
+		tapes.Clear(sounds);
+		tapes.Forget();
+		ownTape = {};
 		Engine engine;
 		share.End(engine);
 		outgoing.clear();
@@ -371,6 +512,8 @@ namespace RadioTogether
 	{
 		FriendEngine engine;
 		friends.BeforeDelete(engine, a_handle);
+		TapeEngine sounds;
+		tapes.BeforeDelete(sounds, a_handle);
 	}
 
 	std::string SetFriendSound(std::uint32_t a_output)
@@ -383,6 +526,67 @@ namespace RadioTogether
 		FriendEngine engine;
 		friends.Clear(engine);  // made again with it at the next look
 		return std::format("friends' radios: output={:08X} volume={}%", friendOutput, Config::Get().friendRadioVolume);
+	}
+
+	std::string Tape(std::uint32_t a_note)
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (!player) {
+			return "error: not in game";
+		}
+		if (a_note != 0) {
+			const auto note = RE::TESForm::GetFormByID<RE::BGSNote>(a_note);
+			const auto scene = note ? note->GetNoteScene() : nullptr;
+			const auto last = player->currHolotape ? player->currHolotape->GetNoteScene() : nullptr;
+			if (!scene) {
+				return "error: that is no audio holotape";
+			}
+			if (last && (last->niFlags.flags & 1) != 0) {
+				return "error: a tape is still in, playing or paused";
+			}
+			player->currHolotape = note;
+			RadioLayout::PlayTape(player, note);
+		}
+		const auto place = [](std::uint32_t a_ms) { return static_cast<float>(a_ms) / 1000.0f; };
+		const auto own = TapeOf(*player);
+		const auto what = [](const RadioState& a_state) { return a_state.info != 0 ? std::format("{:08X}_{}", a_state.info, a_state.response) : std::format("{:08X}", a_state.sound); };
+		std::string out = own ? std::format("own={}@{:.2f}/{:.2f}", what(*own), place(own->positionMs), place(own->durationMs)) : "own=none";
+		out += std::format(" known={} sounding={} begun={} lacking={} heard=", tapes.Known(), tapes.Playing(), tapesBegun, tapesLacking);
+		for (auto& [from, handle] : tapeSounds) {
+			const auto word = tapes.WordOf(from);
+			out += std::format("{}:{}@{:.2f}/{:.2f};", from, word ? what(*word) : "?", place(RadioLayout::PositionMs(handle)), place(DurationOf(handle)));
+		}
+		return out;
+	}
+
+	std::string TapeList()
+	{
+		const auto data = RE::TESDataHandler::GetSingleton();
+		if (!data) {
+			return "error: not in game";
+		}
+		std::vector<std::pair<std::ptrdiff_t, std::uint32_t>> found;
+		for (const auto note : data->GetFormArray<RE::BGSNote>()) {
+			if (const auto scene = note ? note->GetNoteScene() : nullptr) {
+				found.emplace_back(std::ranges::count_if(scene->actions, [](const auto a_action) {
+					return a_action && a_action->GetActionType() == RadioLayout::RADIO_ACTION && RadioStations::IsLine(*static_cast<const RE::BGSSceneActionRadio*>(a_action));
+				}),
+					note->GetFormID());
+			}
+		}
+		std::ranges::sort(found, std::greater{});
+		std::string out = std::format("tapes={}", found.size());
+		for (const auto& [lines, id] : found | std::views::take(8)) {
+			out += std::format(" {:08X}:{}", id, lines);
+		}
+		return out;
+	}
+
+	void PauseTape()
+	{
+		if (const auto player = RE::PlayerCharacter::GetSingleton(); player && player->currHolotape) {
+			RadioLayout::PauseTape(player);
+		}
 	}
 
 	std::string Describe()
