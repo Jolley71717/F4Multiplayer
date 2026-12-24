@@ -231,4 +231,52 @@ namespace RadioBook
 
 		std::map<std::uint32_t, float> tuned;  // by the player, the frequency; none: off
 	};
+
+	// The holotape each player plays, for the friends who stand near them (RadioState::kTape): the recording of it that sounds, as told.
+	class Tapes
+	{
+	public:
+		// What the others are to hear of a report; nothing when none played and none does.
+		std::optional<RadioState> Report(std::uint32_t a_player, const RadioState& a_report, Clock::time_point a_now)
+		{
+			auto told = a_report;
+			told.playerId = a_player;
+			if ((a_report.flags & RadioState::kOn) == 0 || (a_report.sound == 0 && a_report.info == 0)) {
+				if (tapes.erase(a_player) == 0) {
+					return std::nullopt;
+				}
+				told = { .playerId = a_player, .kind = RadioState::kTape };
+				return told;
+			}
+			tapes.insert_or_assign(a_player, Tape{ told, a_now });
+			return told;
+		}
+
+		std::optional<RadioState> Left(std::uint32_t a_player) { return Report(a_player, {}, {}); }
+
+		// Every recording that sounds, where it is by now, for one who joins.
+		[[nodiscard]] std::vector<RadioState> All(Clock::time_point a_now) const
+		{
+			std::vector<RadioState> out;
+			for (const auto& [player, tape] : tapes) {
+				auto       now = tape.told;
+				const auto place = now.positionMs + std::chrono::duration_cast<std::chrono::milliseconds>(a_now - tape.at).count();
+				const auto end = static_cast<std::int64_t>(now.durationMs != 0 ? now.durationMs : Protocol::MAX_RADIO_MS);
+				if (place < end) {  // else the next is told as it begins
+					now.positionMs = static_cast<std::uint32_t>(place);
+					out.push_back(now);
+				}
+			}
+			return out;
+		}
+
+	private:
+		struct Tape
+		{
+			RadioState        told;
+			Clock::time_point at{};
+		};
+
+		std::map<std::uint32_t, Tape> tapes;  // by the player; none: no tape plays
+	};
 }

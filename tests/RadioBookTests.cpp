@@ -369,7 +369,7 @@ TEST("server radio: a leader paused past its song's end is followed by the next 
 	CHECK(Protocol::DecodeRadioState(*packet)->playerId == ben);
 }
 
-TEST("server radio: with the host's switch off, or of a kind not shared yet, nobody is told anything")
+TEST("server radio: with the host's switch off nobody is told anything")
 {
 	Server::Options off;
 	off.sharedRadio = false;
@@ -378,14 +378,9 @@ TEST("server radio: with the host's switch off, or of a kind not shared yet, nob
 	JoinAs(without, 2, "Ben", 0x22);
 	Say(without, 1, Song(0, 1));
 	Say(without, 1, { .kind = RadioState::kPipBoy, .flags = RadioState::kOn, .frequency = 98.0f });
+	Say(without, 1, { .kind = RadioState::kTape, .flags = RadioState::kOn, .source = CITY, .sound = SONG });
 	CHECK(Told(without, 2).empty());
 	CHECK(Told(without, 1).empty());
-
-	Fixture f;
-	JoinAs(f, 1, "Ann", 0x11);
-	JoinAs(f, 2, "Ben", 0x22);
-	Say(f, 1, { .kind = RadioState::kTape, .flags = RadioState::kOn, .source = CITY, .sound = SONG });
-	CHECK(Told(f, 2).empty());
 }
 
 TEST("server radio: a player's Pip-Boy radio reaches the others under their name, a joiner too, and is off once they leave")
@@ -410,4 +405,29 @@ TEST("server radio: a player's Pip-Boy radio reaches the others under their name
 	const RadioState off{ .playerId = ann, .kind = RadioState::kPipBoy };
 	CHECK((Told(f, 2) == std::vector{ off }));
 	CHECK((Told(f, 3) == std::vector{ off }));
+}
+
+TEST("server radio: a player's holotape reaches the others under their name, a joiner too, and is off once they leave")
+{
+	Fixture          f;
+	const auto       ann = JoinAs(f, 1, "Ann", 0x11);
+	const RadioState tape{ .playerId = 77, .kind = RadioState::kTape, .flags = RadioState::kOn, .item = 1, .source = CITY, .sound = SONG, .positionMs = 1000, .durationMs = 60000 };
+	JoinAs(f, 2, "Ben", 0x22);
+	Clear(f, { 1, 2 });
+	Say(f, 1, tape);
+	auto theirs = tape;
+	theirs.playerId = ann;
+	CHECK((Told(f, 2) == std::vector{ theirs }));
+	CHECK(Told(f, 1).empty());
+	f.Advance(4s);
+	JoinAs(f, 3, "Carol", 0x33);
+	const auto joiner = Told(f, 3);
+	REQUIRE(joiner.size() == 1u);
+	CHECK(joiner[0].playerId == ann);
+	CHECK(joiner[0].positionMs >= 5000u);
+	CHECK(joiner[0].positionMs < 8000u);
+	Clear(f, { 2, 3 });
+	f.fake->Drop(1);
+	const RadioState off{ .playerId = ann, .kind = RadioState::kTape };
+	CHECK((Told(f, 2) == std::vector{ off }));
 }

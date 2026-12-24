@@ -112,10 +112,15 @@ namespace RadioLayout
 	static_assert(offsetof(SayToTopicInfo, item) == 0x20);
 	static_assert(offsetof(SayToTopicInfo, sound) == 0x30);
 
+	inline SayToTopicInfo* SpokenOn(RE::TESObjectREFR* a_ref)
+	{
+		return a_ref->extraList ? static_cast<SayToTopicInfo*>(a_ref->extraList->GetByType(RE::EXTRA_DATA_TYPE::kSayToTopicInfo)) : nullptr;
+	}
+
 	inline RE::DialogueItem* LineOn(RE::TESObjectREFR* a_ref)
 	{
-		const auto extra = a_ref->extraList ? a_ref->extraList->GetByType(RE::EXTRA_DATA_TYPE::kSayToTopicInfo) : nullptr;
-		return extra ? static_cast<SayToTopicInfo*>(extra)->item : nullptr;
+		const auto spoken = SpokenOn(a_ref);
+		return spoken ? spoken->item : nullptr;
 	}
 
 	// Which response of that item is heard, from 0. As it starts one the engine moves the item on to the next at once (+4F48A0
@@ -186,6 +191,34 @@ namespace RadioLayout
 	{
 		static REL::Relocation<void(RE::BSSoundHandle*, std::uint32_t)> fn{ REL::ID(2267068) };  // +162E4C0
 		fn(&a_handle, a_to);
+	}
+
+	// How loud a sound is, 0 to 1, on top of what its output model makes of it: a radio's own volume goes this way.
+	inline void SetVolume(RE::BSSoundHandle& a_handle, float a_volume)
+	{
+		static REL::Relocation<bool(RE::BSSoundHandle*, float)> fn{ REL::ID(2267057) };  // +162E160
+		fn(&a_handle, a_volume);
+	}
+
+	// The player's holotape: an audio tape is a scene (BGSNote::GetNoteScene) whose radio actions play on the player. A line is spoken
+	// on them (SpokenOn), a sound of its own is PlayerCharacter::soundHand. A paused tape's line begins anew as it goes on.
+	inline bool TapePlays(const RE::BGSScene& a_scene)
+	{
+		constexpr std::uint32_t ACTIVE = 1u << 0, PAUSED = 1u << 2, DONE = 1u << 20;  // as IsHolotapePlaying reads them (+D770B0, 2233206)
+		return (a_scene.niFlags.flags & (ACTIVE | PAUSED | DONE)) == ACTIVE;
+	}
+
+	inline void PlayTape(RE::PlayerCharacter* a_player, RE::BGSNote* a_tape)
+	{
+		static REL::Relocation<void(RE::PlayerCharacter*, RE::BGSNote*)> fn{ REL::ID(2233207) };  // +D77110
+		fn(a_player, a_tape);
+	}
+
+	// Pauses it, or lets a paused one go on.
+	inline void PauseTape(RE::PlayerCharacter* a_player)
+	{
+		static REL::Relocation<bool(RE::PlayerCharacter*, RE::BGSNote*)> fn{ REL::ID(2233208) };  // +D77230
+		fn(a_player, nullptr);
 	}
 
 	// A radio: the player's, one placed in the world, or any reference made one with AddReceiver.

@@ -717,7 +717,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "menu.voice_volume", {}, "Voice volume" },
 		{ "menu.voice_volume_what", {}, "how loud friends are" },
 		{ "menu.friend_radio", {}, "Friends' radios" },
-		{ "menu.friend_radio_what", {}, "how loud the radios on friends' Pip-Boys are; off: you hear none" },
+		{ "menu.friend_radio_what", {}, "how loud friends' Pip-Boy radios and holotapes are; off: you hear none" },
 		{ "menu.voice_output", {}, "Output device" },
 		{ "menu.voice_output_what", {}, "where friends' voices play" },
 		{ "menu.voice_output_default", {}, "System default" },
