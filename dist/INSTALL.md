@@ -147,7 +147,7 @@ you pick another.
   `iBleedOutSeconds`, `fReviveSeconds`, `iReviveHealth`, `iMaxRevives`, `iReviveWindowMinutes`,
   `iReviveCooldownSeconds`, `bReviveOutOfCombat`, `bDownedCrawl`, `bSaveOnDown`) and *Loot and settlements*
   (`bPerPlayerLoot`, `bContainerGifts`, `bSharedStorage`, `bSharedWorkshop`, `bSharedWorkshopEdit`,
-  `bShareGuestBuilds`, and `bSharedAttacks`, which counts at once). Anyone can set them, for a session they host; in
+  `bShareGuestBuilds`, `bSharedRadio`, and `bSharedAttacks`, which counts at once). Anyone can set them, for a session they host; in
   a friend's session the page says the friend's are the ones in play.
 - *Host a session* sets `bHost` once hosting has started (your own game is in the session), and *Stop hosting*
   clears it; *Host controls* sets `bDirectJoin` and `sAllowedAddresses`.
@@ -249,6 +249,12 @@ host: choose *Stop hosting*, then *Host a session* again.
     so turning it back on carries on where it left off. A session that has used this setting can't be opened by an
     older version of the mod.
   A session on the dedicated server (`F4MPServer.exe`) has no host's game to keep the copy, so it never shares storage.
+- `bSharedRadio` (true; the menu's *Everyone hears the same radio*): a station plays the same song and the same DJ line, at the
+  same place, for every player who listens to it, on the Pip-Boy or on a radio near them. Someone who tunes in later hears
+  the song from where it is. One listener's game leads: the host's if the host listens, else whoever has listened longest.
+  Off, every game plays its own radio. The dedicated server has it on too, and takes `--no-shared-radio`.
+  - Distress signals, the broadcasts of a job and holotapes stay each player's own.
+  - A song or line that one player's game doesn't have (from a mod, say) is silent there until the next.
 - `bContainerGifts` (true; the menu's *Share weapons and armor in containers*): a weapon or a piece of armor a player
   puts in a container gives it to the others. Any container works except a workbench, a vendor's and a companion's,
   including the containers players build at a settlement (the builder's own and every friend's copy of it). The item
@@ -663,7 +669,8 @@ Each player's own, always:
 - Your character: level, SPECIAL, perks, caps, inventory, weapons and armor.
 - Companions and romance: each game keeps its own affinity.
 - Keys, notes, holotapes, bobbleheads and magazines: each of you collects your own.
-- A settlement's workbench storage (unless the host's `bSharedStorage` shares it), vendors, the radio, survival needs.
+- A settlement's workbench storage (unless the host's `bSharedStorage` shares it), vendors, survival needs. A radio station
+  plays the same for everyone who listens to it (the host's `bSharedRadio`), but who listens to what is each player's own.
 - Misc quests (unless the host sets `sQuests = safe`), and the radiant quests not listed above (the Castle's defense,
   for example).
 - Attacks on a settlement a friend owns: each game runs its own (attacks on the host's settlements are the host's,

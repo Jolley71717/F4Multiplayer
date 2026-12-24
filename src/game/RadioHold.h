@@ -5,7 +5,7 @@
 
 // A station's own scene held still while this game plays somebody else's broadcast on it: its radio action runs and does nothing, so
 // no line is chosen, no fragment runs and no phase goes by. The game's own StartAction and UpdateAction of a radio action are
-// wrapped for it, from the first hold on (so far only the dev channel asks for one). Never a scene stopped, started or paused, nor its
+// wrapped for it, from the first hold or a session's first frame on. Never a scene stopped, started or paused, nor its
 // phase written. All on the main thread.
 namespace RadioHold
 {
@@ -19,7 +19,16 @@ namespace RadioHold
 	[[nodiscard]] bool IsHeld(std::uint32_t a_station);                      // asked to hold it
 	[[nodiscard]] bool IsHeld(const RE::BGSSceneAction* a_action);           // that action is held now
 
-	// Forgets the actions the game ended by itself. Once a frame.
+	// Wraps the radio actions now, and from then on asks a_ask of each action a broadcast is about to start aloud where somebody
+	// listens (station, scene, phase): true holds the station from there on. "" or why they can't be wrapped. Unask: no longer asks.
+	using Ask = bool (*)(std::uint32_t a_station, std::uint32_t a_scene, std::uint32_t a_phase);
+	[[nodiscard]] std::string Wrap(Ask a_ask);
+	void                      Unask();
+
+	// A script may start a scene from a thread of its own. Such an action goes to the game untouched, and Frame holds it after.
+	[[nodiscard]] int OnOtherThreads();  // how many did
+
+	// Forgets the actions the game ended by itself, and holds those of a held station that started past us. Once a frame.
 	void Frame();
 
 	// Before a load: the saved scenes know nothing of a hold.

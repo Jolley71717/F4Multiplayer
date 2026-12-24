@@ -47,6 +47,7 @@
 #include "game/Companions.h"
 #include "game/SettlementAttacks.h"
 #include "game/SettlementGoals.h"
+#include "game/RadioTogether.h"
 #include "game/RealTime.h"
 #include "game/Conversations.h"
 #include "game/CopyWatch.h"
@@ -1139,6 +1140,11 @@ namespace Session
 					MapShare::Apply(*msg);
 				}
 				break;
+			case MessageType::kRadio:
+				if (const auto msg = Protocol::DecodeRadioState(a_data)) {
+					RadioTogether::OnWord(*msg);
+				}
+				break;
 			case MessageType::kLineSpoken:
 				if (const auto msg = Protocol::DecodeLine(a_data)) {
 					Conversations::Apply(*msg);
@@ -1491,6 +1497,7 @@ namespace Session
 			MapShare::Reset();
 			WorkshopSync::Reset();
 			Conversations::Reset();
+			RadioTogether::Reset();
 			Companions::Reset();
 			SettlementAttacks::Reset();  // our mirrors of the host's attacks end, defused, while the world is still ours to change
 			RealTime::OnSessionEnded();  // friends in VATS and the group's slow motion are forgotten
@@ -1711,6 +1718,7 @@ namespace Session
 		options.friendlyFire = settings.friendlyFire;
 		options.sharedStory = settings.sharedStory;
 		options.rules = HostRules::FromSettings(settings);
+		options.sharedRadio = settings.sharedRadio;
 		options.groupVatsSpeed = TimeScaleBook::GroupSpeed(settings.groupVatsSlowdown, settings.groupVatsSpeed);
 		options.ignoredPlugins = settings.ignoredPlugins;
 		const auto character = CurrentCharacter();
@@ -2373,6 +2381,15 @@ namespace Session
 		PERF_NEXT(perf, "Conversations");
 		Conversations::Frame(welcomed);
 		for (auto& packet : Conversations::TakeOutgoing()) {
+			if (welcomed) {
+				SendOut(std::move(packet), true);
+			}
+		}
+		PERF_NEXT(perf, "RadioTogether");
+		if (welcomed && InGame() && !Story::InOpening()) {
+			RadioTogether::Frame(GamePaused());
+		}
+		for (auto& packet : RadioTogether::TakeOutgoing()) {
 			if (welcomed) {
 				SendOut(std::move(packet), true);
 			}

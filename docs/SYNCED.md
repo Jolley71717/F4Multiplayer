@@ -180,7 +180,7 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 | Compass | Synced | A marker in each friend's color, in the same interior or the same land. |
 | Map mods | Not yet | A mod's own map page that doesn't line up with the game's map shows no friends. |
 | Inventory, stats, perks, quests list | Your own | Your Pip-Boy is yours. The quests in it move with the shared quests. |
-| Radio | Your own | |
+| Radio | Yes | A station plays the same song and the same DJ line at the same place for everyone who listens to it, with the host's `bSharedRadio` (on by default). Which station you listen to is your own, and so are distress signals, job broadcasts and holotapes. |
 
 ## Saves
 

@@ -7,8 +7,10 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <map>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -206,6 +208,23 @@ namespace RadioShare
 		{
 			const auto at = stations.find(a_station);
 			return at != stations.end() && at->second.held;
+		}
+
+		// Dev: a line for each station.
+		[[nodiscard]] std::string Describe(Clock::time_point a_now) const
+		{
+			std::string out = std::format("stations={}", stations.size());
+			for (const auto& [id, station] : stations) {
+				const auto leaders = RadioRules::Now(ItemOf(station.word), a_now - station.arrived);
+				const auto at = leaders ? leaders->positionMs : 0;
+				// What is heard here: the leader's item as we play it, else our own scene's.
+				const auto sounds = station.look.ours ? Ours(station) : station.held ? std::nullopt : std::optional{ ItemOf(station.look.own) };
+				out += std::format("; station={:08X} leader={} role={} asked={} held={} listens={} item={} form={:08X} at={:.2f} playing={} sounds={:08X}@{:.2f}", id, station.word.playerId,
+					station.Leads() ? "leads" : station.Follows() ? "follows" : "none", station.Asked(), station.held, station.look.listens, station.word.item,
+					leaders ? leaders->form : 0, static_cast<float>(at) / 1000.0f, !station.playing ? "none" : station.playing->over ? "over" : station.playing->seen ? "yes" : "asked", sounds ? sounds->form : 0,
+					sounds ? static_cast<float>(sounds->positionMs) / 1000.0f : 0.0f);
+			}
+			return out;
 		}
 
 	private:

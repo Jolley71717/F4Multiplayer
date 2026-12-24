@@ -5,6 +5,7 @@
 #include "game/RadioHold.h"
 #include "game/RadioLayout.h"
 #include "game/RadioStations.h"
+#include "game/RadioTogether.h"
 #include "game/SaveGuard.h"
 
 #include <algorithm>
@@ -436,6 +437,9 @@ namespace Radio
 			return std::format("ok on={} frequency={:.2f}", RE::RadioManager::QPlayerRadioEnabled(), RE::RadioManager::QCurrentPlayerFreq());
 		}
 		const auto named = args.size() == 2 ? Hex(args[1]) : std::nullopt;
+		if (verb == "shared" && args.size() == 1) {
+			return std::format("clock={:.2f} {}", ClockSeconds(), RadioTogether::Describe());
+		}
 		if (verb == "stations" && args.size() == 1) {
 			RadioStations::Measure();
 			return RadioStations::Describe();
@@ -490,6 +494,7 @@ namespace Radio
 	void BeforeLoad()
 	{
 		lineSeek.reset();
+		RadioTogether::BeforeLoad();  // first: it says that we stand still
 		RadioHold::BeforeLoad();
 	}
 

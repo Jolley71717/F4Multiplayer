@@ -23,6 +23,9 @@ namespace RadioStations
 	// Whether what a_quest's scenes put on that alias is a broadcast. False until its songs are measured.
 	[[nodiscard]] bool IsBroadcast(const RE::TESQuest* a_quest, std::uint32_t a_alias);
 
+	// The transmitters of the broadcasts there are now, each once.
+	[[nodiscard]] std::vector<RE::NiPointer<RE::TESObjectREFR>> Broadcasters();
+
 	// Dev: a line for each quest's station, or how far the measuring is.
 	[[nodiscard]] std::string Describe();
 }

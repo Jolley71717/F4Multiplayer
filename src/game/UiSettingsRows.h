@@ -153,7 +153,7 @@ namespace UiSettingsRows
 	}
 
 	// clang-format off
-	inline constexpr std::array<Row, 60> ROWS{ {
+	inline constexpr std::array<Row, 61> ROWS{ {
 		// --- Settings: the player's own ---
 		{ "menu.friend_faces", "menu.friend_faces_what", "bFriendFaces", Page::kSeeing, Applies::kNextSession, ON_OFF },
 		{ "menu.grenade_in_hand", "menu.grenade_in_hand_what", "bGrenadeInHand", Page::kSeeing, Applies::kNow, ON_OFF },
@@ -242,6 +242,7 @@ namespace UiSettingsRows
 		{ "menu.shared_workshop", "menu.shared_workshop_what", "bSharedWorkshop", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
 		{ "menu.shared_workshop_edit", "menu.shared_workshop_edit_what", "bSharedWorkshopEdit", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
 		{ "menu.share_guest_builds", "menu.share_guest_builds_what", "bShareGuestBuilds", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
+		{ "menu.shared_radio", "menu.shared_radio_what", "bSharedRadio", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
 		// The host's game reads it as it goes (SettlementAttacks), and a joiner's is never asked.
 		{ "menu.shared_attacks", "menu.shared_attacks_what", "bSharedAttacks", Page::kRulesLoot, Applies::kNow, ON_OFF },
 	} };

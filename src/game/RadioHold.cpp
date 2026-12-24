@@ -7,10 +7,12 @@
 #include "game/SaveGuard.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <format>
 #include <optional>
 #include <string>
+#include <thread>
 #include <unordered_map>
 
 namespace RadioHold
@@ -48,6 +50,10 @@ namespace RadioHold
 
 		ActionFn originalStart = nullptr;
 		ActionFn originalUpdate = nullptr;
+		Ask      ask = nullptr;
+
+		std::thread::id  mainThread;  // all below is its own
+		std::atomic<int> otherThreads{ 0 };
 
 		std::unordered_map<std::uint32_t, Clock::time_point> holding;  // stations, and when each was last heard here
 		std::unordered_map<const RE::BGSSceneAction*, Held> held;
@@ -115,7 +121,12 @@ namespace RadioHold
 
 		void OnStart(Action* a_action, RE::BGSScene* a_scene)
 		{
-			if (holding.empty() && skipping.empty()) {
+			if (std::this_thread::get_id() != mainThread) {
+				++otherThreads;
+				originalStart(a_action, a_scene);
+				return;
+			}
+			if (holding.empty() && skipping.empty() && !ask) {
 				originalStart(a_action, a_scene);
 				return;
 			}
@@ -140,11 +151,22 @@ namespace RadioHold
 				REX::INFO("RadioHold: aloud again after {:.2f} s and {} actions skipped: {}", std::chrono::duration<double>(took).count(), skip->second.ended, What(a_action, now));
 				skipping.erase(skip);
 			}
+			if (ask && station != 0 && Heard(station, transmitter.get()) && ask(station, now.scene, now.phase)) {
+				holding.insert_or_assign(station, Clock::now());
+				MarkHeld(a_action);
+				held.insert_or_assign(a_action, now);
+				REX::INFO("RadioHold: held for the next leader: {}", What(a_action, now));
+				return;
+			}
 			originalStart(a_action, a_scene);
 		}
 
 		void OnUpdate(Action* a_action, RE::BGSScene* a_scene)
 		{
+			if (std::this_thread::get_id() != mainThread) {
+				originalUpdate(a_action, a_scene);
+				return;
+			}
 			const auto at = held.empty() ? held.end() : held.find(a_action);
 			if (at == held.end()) {
 				originalUpdate(a_action, a_scene);
@@ -186,12 +208,46 @@ namespace RadioHold
 				!HookChain::Note(HookChain::AtSlot(updateNow, UPDATE.address()), "RadioHold: a radio action's UpdateAction")) {
 				return "the radio action's functions are not 1.11.240's";
 			}
+			mainThread = std::this_thread::get_id();
 			originalStart = reinterpret_cast<ActionFn>(startNow);
 			originalUpdate = reinterpret_cast<ActionFn>(updateNow);
 			REL::WriteSafeData(start, reinterpret_cast<std::uintptr_t>(&OnStart));
 			REL::WriteSafeData(update, reinterpret_cast<std::uintptr_t>(&OnUpdate));
 			REX::INFO("RadioHold: radio actions wrapped (vtable {:X})", table);
 			return {};
+		}
+	}
+
+	namespace
+	{
+		// What its broadcast plays now ends, and its action is held where it is.
+		void HoldRunning(RE::TESObjectREFR* a_transmitter)
+		{
+			const auto station = a_transmitter->GetFormID();
+			for (const auto id : RadioStations::Scenes()) {
+				const auto scene = RE::TESForm::GetFormByID<RE::BGSScene>(id);
+				if (!scene || (scene->niFlags.flags & 1) == 0) {
+					continue;
+				}
+				for (const auto action : scene->actions) {
+					if (!RadioStations::IsRadioAction(action) || held.contains(action) || !RadioLayout::IsRunning(*action)) {
+						continue;
+					}
+					const auto radio = static_cast<Action*>(action);
+					if (StationOf(radio, scene).get() != a_transmitter) {
+						continue;
+					}
+					if (RadioStations::IsLine(*radio)) {
+						RadioLayout::StopLine(a_transmitter);
+					} else {
+						RadioLayout::StopSounds(id);
+					}
+					MarkHeld(radio);
+					const Held now{ id, station, action->startPhase };
+					held.insert_or_assign(action, now);
+					REX::INFO("RadioHold: held as it plays: {}", What(radio, now));
+				}
+			}
 		}
 	}
 
@@ -206,31 +262,7 @@ namespace RadioHold
 		const auto station = a_transmitter->GetFormID();
 		holding.insert_or_assign(station, Clock::now());
 		skipping.erase(station);
-		// What its broadcast plays now ends, and its action is held where it is.
-		for (const auto id : RadioStations::Scenes()) {
-			const auto scene = RE::TESForm::GetFormByID<RE::BGSScene>(id);
-			if (!scene || (scene->niFlags.flags & 1) == 0) {
-				continue;
-			}
-			for (const auto action : scene->actions) {
-				if (!RadioStations::IsRadioAction(action) || held.contains(action) || !RadioLayout::IsRunning(*action)) {
-					continue;
-				}
-				const auto radio = static_cast<Action*>(action);
-				if (StationOf(radio, scene).get() != a_transmitter) {
-					continue;
-				}
-				if (RadioStations::IsLine(*radio)) {
-					RadioLayout::StopLine(a_transmitter);
-				} else {
-					RadioLayout::StopSounds(id);
-				}
-				MarkHeld(radio);
-				const Held now{ id, station, action->startPhase };
-				held.insert_or_assign(action, now);
-				REX::INFO("RadioHold: held as it plays: {}", What(radio, now));
-			}
-		}
+		HoldRunning(a_transmitter);
 		return {};
 	}
 
@@ -249,10 +281,32 @@ namespace RadioHold
 		return held.contains(a_action);
 	}
 
+	std::string Wrap(Ask a_ask)
+	{
+		auto why = Install();
+		ask = why.empty() ? a_ask : nullptr;
+		return why;
+	}
+
+	void Unask()
+	{
+		ask = nullptr;
+	}
+
+	int OnOtherThreads()
+	{
+		return otherThreads.load();
+	}
+
 	void Frame()
 	{
 		if (!held.empty()) {
 			std::erase_if(held, [](const auto& a_entry) { return !RadioLayout::IsRunning(*a_entry.first); });
+		}
+		for (const auto& [station, heardAt] : holding) {
+			if (const auto transmitter = SaveGuard::LookUp<RE::TESObjectREFR>(station); transmitter && RadioLayout::IsAnyoneListening(transmitter)) {
+				HoldRunning(transmitter);
+			}
 		}
 	}
 

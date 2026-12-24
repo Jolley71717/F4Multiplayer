@@ -116,7 +116,8 @@ game's own code can:
   holds a broadcast still (its radio action runs and does nothing) and `radio release <stationHex>` lets it go. On a
   held station `radio play <soundHex> <secondsLeft>` plays a song from partway, `radio line <infoHex> <response>
   <voiceTypeHex> <fromSeconds>` a DJ's line, and `ours=` says where that is. Name the station last when more are
-  heard. `radio watch <seconds>` writes a line to the plugin log at each change of any station, menus and loads
+  heard. `radio shared` says of each station in a session who leads it, what this game does (`role=`,
+  `held=`) and what is heard here (`sounds=<song or info>@<seconds>`); `tools/rig/repro/radio-share.sh` compares two games. `radio watch <seconds>` writes a line to the plugin log at each change of any station, menus and loads
   included, and the count of each scene's changes at the end. `tools/rig/repro/radio-measure.sh` takes the readings
   with them.
 

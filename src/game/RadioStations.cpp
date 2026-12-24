@@ -204,6 +204,21 @@ namespace RadioStations
 		       RadioRules::IsBroadcast(Counts(a_quest, station->second));
 	}
 
+	std::vector<RE::NiPointer<RE::TESObjectREFR>> Broadcasters()
+	{
+		std::vector<RE::NiPointer<RE::TESObjectREFR>> out;
+		for (const auto& [key, station] : stations) {
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(key.first);
+			if (!quest || (quest->data.flags & QUEST_RUNNING) == 0 || !IsBroadcast(quest, key.second)) {
+				continue;
+			}
+			if (auto transmitter = quest->GetAliasedRef(key.second).get(); transmitter && !std::ranges::contains(out, transmitter)) {
+				out.push_back(std::move(transmitter));
+			}
+		}
+		return out;
+	}
+
 	std::string Describe()
 	{
 		if (!Measured()) {

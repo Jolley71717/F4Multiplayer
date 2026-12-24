@@ -6700,8 +6700,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   frames once it is set off), as do the logs' rates, the damage send rate (SEND_EVERY) and the explosion scan's pace.
   `timescale` shows `gameClock: rate= behind= steps=`.
 - The radio everyone hears together: the message and the server's part (common/RadioRules.h, common/RadioBook.h; kReportRadio
-  234, kRadio 235, `RadioState`). **No game reports or applies it yet.** The songs and the DJ's lines of a station come from
-  one player's game, its leader's; the others are to hold their own scene there still and play the same from the same place.
+  234, kRadio 235, `RadioState`). The songs and the DJ's lines of a station come from
+  one player's game, its leader's; the others hold their own scene there still and play the same from the same place.
   - A game reports a station (its transmitter reference) when its player starts or stops listening, at a pause and as it
     ends, and again every few seconds. The leader also reports each item as it starts: a song by its sound, a DJ's line by
     its info, response and voice type, with the place in it and its length (0: not known yet, said again once it is).
@@ -6717,15 +6717,21 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
     is gone by then, the one who yielded is told that it still leads and goes on.
   - A song or line one game has no form for reaches it as silence, with who leads (common/FormTranslate.h). A game without the
     station hears nothing of it.
-  - `Server::Options::sharedRadio` off: nobody leads, so each game plays its own. No setting sets it yet.
+  - `Server::Options::sharedRadio` off: nobody leads, so each game plays its own (the host's `bSharedRadio`, the server's `--no-shared-radio`).
   - The kinds `kPipBoy` and `kTape` (a friend's own radio and holotape) are read but let be by the server so far.
-  - One game's part, free of the game and not wired to it yet (src/game/RadioShare.h): for each station heard here it follows or
+  - One game's part, free of the game (src/game/RadioShare.h): for each station heard here it follows or
     leads. A follower holds its own broadcast, plays the leader's items from where they are and moves a song once if it is 2 s
     off (a line once, as it is first heard). A recording this game lacks is silent and never replaced by another. The leader
     says each item as it starts and again once its length is known. Who takes the lead over lets the last leader's item end
     first, then its own station goes on from its next round, so no DJ speaks of a song nobody heard. A radio on a friend's
     stand-in is followed too, but never makes this game a listener. tests/RadioShareTests.cpp plays two and three games
     against the server's table, each with a DJ who announces a song, plays it and speaks of it after.
+  - In the game (src/game/RadioTogether.cpp): ten times a second it looks at the broadcasts heard here and does what RadioShare
+    says. A broadcast is known by its quest's data (RadioRules::IsBroadcast), asked of the running quests again and again. What a
+    friend's game plays goes under the transmitter's own form ID with the engine's own calls (PlaySound, PlayVoiceFile), so
+    every radio in hearing has it. The game's own StartAction and UpdateAction of a radio action are wrapped (RadioHold.cpp).
+    Scenes are updated on the main thread, but a script may start one from another: such an action goes to the game untouched and
+    is held a moment later. A friend's DJ line has no subtitle yet.
 - VATS never targets a friend's stand-in (src/game/VatsTargets.cpp, src/game/VatsTargetRules.h; `bVatsSkipsFriends`,
   each player's own, on by default; no protocol). VATS lists, highlights and locks onto the nearest target first, which
   in a group was the stand-in of the friend in front. Every actor VATS can list or keep as a target is first asked of one
