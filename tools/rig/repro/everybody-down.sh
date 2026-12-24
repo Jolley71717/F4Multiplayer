@@ -27,6 +27,8 @@ tod() { rsince "$1" "$2" | grep -E "$3" | head -1 | sed -E 's/^\[([0-9:.]+)\].*/
 count() { rsince "$1" "$2" | grep -cE "$3"; }
 ended() { rsince "$1" down | grep -q 'Downed: everybody in the session'; }
 loaded() { rsince "$1" down | grep -q '\] Save: loading'; }
+# which_save <who> <mark> <line>: the save a line names; the log tells some saves by the length of their name only
+which_save() { rsince "$1" "$2" | grep -E "$3" | head -1 | grep -oE "(Quicksave|Save|Autosave)[0-9]+ \([^)]*\)|[0-9]+ characters"; }
 hit() {   # hit <who>: the lethal hit, as downed-after-memory.sh does it
 	local hp; [ "$(dc "$1" 'god off' >/dev/null; sleep 0.5; dc "$1" 'god off')" = "god=false" ] || verdict VOID "$1's god mode would not go off"
 	hp=$(field "$(dc "$1" 'flags 00000014')" health); hp=${hp%.*}
@@ -59,7 +61,7 @@ for w in host vm; do e=$(tod $w down 'Downed: everybody in the session'); [ -n "
 grep -q 'Everybody is down' <<<"$HUD" && say "the host's screen said: Everybody is down." || say "note: the message was not read on the host's screen (read: $(tr '|' '\n' <<<"$HUD" | sort -u | paste -sd'/' - | cut -c1-200))"
 
 for w in host vm; do wait_for 30 loaded $w || bad "$w's game loaded no save after the death"; done; sleep 5
-for w in host vm; do wait_ingame $w 45 || bad "$w is not back in play"; say "$w: $(rsince $w down | grep '\] Save: loading' | head -1 | cut -c1-200)"; rsince $w down | grep '\] Save: loading' | head -1 | grep -qE "Quicksave|(${#HOSTSAVE} characters)" || bad "$w loaded another save than the one made here"; done
+for w in host vm; do wait_ingame $w 45 || bad "$w is not back in play"; say "$w: $(rsince $w down | grep '\] Save: loading' | head -1 | cut -c1-200)"; [ -n "$(which_save $w save 'Save: .* begins')" ] && [ "$(which_save $w save 'Save: .* begins')" = "$(which_save $w down '\] Save: loading')" ] || bad "$w loaded another save than the one made here"; done
 joined() { dc host 'net status' | grep -q 'status=joined' && dc vm 'net status' | grep -q 'status=joined'; }
 wait_for 60 joined || bad "they are not both back in the session (host $(dc host 'net status' | cut -c1-60), friend $(dc vm 'net status' | cut -c1-60))"
 body() { dc "$1" 'net status' | grep -qE 'puppet=FF[0-9A-F]+'; }; for w in host vm; do wait_for 45 body $w || bad "$w does not see the other player's body"; done
