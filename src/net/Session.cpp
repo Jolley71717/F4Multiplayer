@@ -175,6 +175,12 @@ namespace Session
 		// host), counted so the menu sees a new one; and the host removed us, or refused us for a ban (Leave after the poll).
 		std::optional<Protocol::HostInfo> hostInfo;
 		std::uint32_t                     hostInfoSerial = 0;
+		// A friend's game: the host changed the rules as the session runs, said once they have settled if they read otherwise.
+		constexpr auto                   RULES_SETTLE = std::chrono::seconds{ 3 };
+		std::optional<Clock::time_point> rulesSayAt;
+		std::string                      rulesBefore;
+		// Connections our server has room for whatever iMaxPlayers says: the menu's most (UiSettingsRows::MAX_PLAYERS).
+		constexpr std::size_t HOST_SEATS = 8;
 		// The host's game: whom the host chose to build, by player id, of those here (kBuildRight), and a count of the changes.
 		std::map<std::uint32_t, bool>     buildersHere;
 		std::uint32_t                     buildersSerial = 0;
@@ -747,6 +753,7 @@ namespace Session
 					if (tellMods) {
 						NotifyMods();  // the list that came before the welcome, after the line saying we are in
 					}
+					rulesSayAt.reset();
 					// A joiner is told the host's rules for being down and per-player loot, once a session (not again at each
 					// rejoin), and only when they are not the defaults. The host set them.
 					if (!hostedServer && msg->sessionId != rulesToldFor) {
@@ -762,14 +769,25 @@ namespace Session
 				}
 				break;
 			case MessageType::kSessionRules:
-				// The rules changed as the session runs (the dev channel's `rules set` on the host): played by from here, as a
+				// The rules changed as the session runs (the host's menu, or the dev channel's `rules set`): played by from here, as a
 				// welcome that carried them would have set them. Shared storage turned is its rejoin's storage part
 				// (Storage::OnRuleChanged): the owner table and the catch-up to settle against follow from the server.
 				if (const auto msg = Protocol::DecodeSessionRules(a_data); msg && welcomed) {
+					if (!hostedServer) {
+						// The host may press through several values: said once they have settled.
+						if (!rulesSayAt) {
+							rulesBefore = HostRules::Summary(HostRules::Get());
+						}
+						rulesSayAt = Clock::now() + RULES_SETTLE;
+					}
 					WorldSync::OnRules(msg->rules.perPlayerLoot);
 					HostRules::Set(msg->rules, welcomedTo);
+					RollHook::OnRule(msg->rules.npcLevel);
 					Storage::OnRuleChanged(msg->rules.sharedStorage);
-					REX::INFO("Session: the host changed the session's rules as it runs: {}", HostRules::Describe(msg->rules));
+					if (WorldSync::OnFriendlyFire(msg->friendlyFire)) {
+						Notify(msg->friendlyFire ? "session.friendly_fire_on" : "session.friendly_fire_off");  // everyone, the host included
+					}
+					REX::INFO("Session: the host changed the session's rules as it runs: friendlyFire={} {}", msg->friendlyFire, HostRules::Describe(msg->rules));
 				}
 				break;
 			case MessageType::kLoadOrder:
@@ -1801,6 +1819,7 @@ namespace Session
 		Server::Options options;
 		options.port = settings.port;
 		options.maxPlayers = settings.maxPlayers;
+		options.seats = HOST_SEATS;
 		options.password = settings.password;
 		options.allowedAddresses = settings.allowedAddresses;
 		options.approveJoins = true;  // a joiner by address waits for our word; Steam friends are not asked about
@@ -1836,7 +1855,7 @@ namespace Session
 		}
 		std::vector<std::unique_ptr<ServerTransport>> extra;
 		if (steamMode) {
-			extra.push_back(std::make_unique<SteamServerTransport>(settings.maxPlayers + 2));
+			extra.push_back(std::make_unique<SteamServerTransport>(options.Seats() + 2));
 		}
 		if (!hostedServer->Start(options, std::move(extra))) {
 			hostedServer.reset();
@@ -1845,7 +1864,7 @@ namespace Session
 			return Text::Format("host.err_port", { { "port", settings.port } });
 		}
 		if (steamMode) {
-			Steam::StartHosting(settings.maxPlayers, settings.forceSteamRelay);
+			Steam::StartHosting(options.Seats(), settings.forceSteamRelay);
 		}
 		// bDirectJoin: the port opens on this PC's addresses too (a failure leaves Steam hosting as it was, and says so).
 		if (steamMode && settings.directJoin) {
@@ -1957,6 +1976,11 @@ namespace Session
 		}
 		SendOut(Protocol::Encode(a_command), true);
 		return true;
+	}
+
+	bool SendRules()
+	{
+		return SendHostCommand({ .action = Protocol::HostAction::kSetRules, .rules = HostRules::LiveFrom(Config::Get()) });
 	}
 
 	bool SendBuilders(std::vector<Protocol::SetBuilders::Change> a_changes)
@@ -2247,6 +2271,12 @@ namespace Session
 			CopyWatch::OurShots();  // a drop on a copy it points at, with no hit event, is the shot's (CopyHealth::SHOT_REACH)
 		}
 		const auto npcShots = WeaponFire::TakeNpcShots();
+		if (rulesSayAt && Clock::now() >= *rulesSayAt) {
+			rulesSayAt.reset();
+			if (const auto summary = HostRules::Summary(HostRules::Get()); HostRules::InSession() && !summary.empty() && summary != rulesBefore) {
+				Hud::Notify(summary);
+			}
+		}
 		const auto killMoves = KillMoveSync::TakeReports();  // taken out of a session too, so none waits for one
 		const auto grabs = GrabSync::TakeReports(localId);
 		const auto vitals = CreatureKills::TakeVitals();

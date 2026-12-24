@@ -6677,7 +6677,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   lobby, who's here, and five settings written back to the ini (`common/IniFile.h`, one line
   replaced). The button press is kept under a lock and acted on in the next frame, where the next
   page is created. See docs/MENU.md.
-- Friendly fire (`bFriendlyFire`, the host's setting, sent in `Welcome`): our hits on a stand-in
+- Friendly fire (`bFriendlyFire`, the host's setting, sent in `Welcome`, and since 0.38.0 as the host changes it: "Rules
+  changed as the session runs" below): our hits on a stand-in
   become `PlayerHit{byPlayer}` like an NPC's; the server drops them when it's off. Our replayed
   shots launch nothing, so each hit is only counted in the shooter's game. A friend's explosion, which goes off in our
   game too, and the fire it leaves hurt our player and our companions only when it is on (`FriendBlasts`, below the
@@ -6885,7 +6886,15 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   with `kNotAllowed` before the host's game hears of it, and tells each player whether they may as they join and at each
   change, and the host's game of everyone (kBuildRight 244). A player with no identity is never a chosen one. The host's
   setting is `sWhoBuilds` (`everyone`, `chosen`, `host`), and what a friend's game does with its right is under "Who may
-  build" of the shared workshop (tests/BuildRightTests.cpp). The downed ones (bleed-out and help
+  build" of the shared workshop (tests/BuildRightTests.cpp). Rules changed as the session runs (0.38.0): each of the
+  host's settings that counts at once goes to its server as the menu changes it (`Session::SendRules`, `HostAction::kSetRules`
+  with `LiveRules`: the rules, friendly fire, the shared radio, group VATS' speed and the most players). The server takes the ones
+  `SessionRules::WithLive` lets through, plays by them from there and tells every game (`SessionRulesChanged`: the rules and
+  friendly fire). A player on the ground gets up or bleeds out under the rules they went down with (`DownRules::Self`), and the
+  count of revives goes on. An enemy rolled already keeps its level. The most players counts for those who join after, and the
+  connections are made for eight from the start (`Server::Options::seats`). The rest wait for the next session, as a game sets
+  them up when it joins: the story, the quests, the loot, the gifts, the storage, the shared workshop, friends' own builds and
+  the saved session (tests/LiveRulesTests.cpp). The downed ones (bleed-out and help
   times, health, revives per fight or per window, the cooldown after getting up, helping only out of combat)
   are kept by DownRules::Self on the downed player's side: out of revives, or in the cooldown, the player is
   not made essential, so a lethal hit kills as it would alone. A fight is over 30 s after the player's last

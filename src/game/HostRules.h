@@ -6,6 +6,7 @@
 #include "RulesSummary.h"
 #include "SessionLevel.h"
 #include "Text.h"
+#include "TimeScaleBook.h"
 
 #include <algorithm>
 #include <cmath>
@@ -15,8 +16,8 @@
 
 // The session's rules (Protocol::SessionRules): downed and revive, what runs in real time, whose earlier building is
 // shared, and whether each player loots on their own. The host's ini sets them,
-// its server sends them with every welcome (the host's own game is welcomed too), and every game plays by the ones it was
-// welcomed with until the session ends. Out of a session nothing here applies. The conversion is free of the game, so
+// its server sends them with every welcome (the host's own game is welcomed too) and as the host changes them, and every
+// game plays by the last it was told until the session ends. Out of a session nothing here applies. The conversion is free of the game, so
 // it is tested; the session's copy lives in HostRules.cpp (main thread).
 namespace HostRules
 {
@@ -52,6 +53,18 @@ namespace HostRules
 		rules.creatureKillMoves = a_settings.creatureKillMoves;
 		rules.whoBuilds = static_cast<Protocol::BuildRule>(a_settings.whoBuilds);
 		return rules.Clamped();
+	}
+
+	// What of a host's settings goes to its running session (Protocol::LiveRules).
+	inline Protocol::LiveRules LiveFrom(const Config::Settings& a_settings)
+	{
+		Protocol::LiveRules live;
+		live.rules = FromSettings(a_settings);
+		live.friendlyFire = a_settings.friendlyFire;
+		live.sharedRadio = a_settings.sharedRadio;
+		live.groupVatsSpeed = TimeScaleBook::GroupSpeed(a_settings.groupVatsSlowdown, a_settings.groupVatsSpeed);
+		live.maxPlayers = static_cast<std::uint8_t>(std::clamp<std::size_t>(a_settings.maxPlayers, 1, 255));
+		return live;
 	}
 
 	// One line for the log and the dev channel.
