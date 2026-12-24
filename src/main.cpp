@@ -78,6 +78,7 @@
 #include "game/EventTap.h"
 #include "game/ExitInventory.h"
 #include "game/VatsTargets.h"
+#include "game/FormTypeGuard.h"
 #include "game/HavokGuard.h"
 #include "game/InertShots.h"
 #include "game/FriendBlasts.h"
@@ -1419,6 +1420,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	LoadStart::Install();    // a door's Activate notes the move it queues, told as a door's (LoadingNotice.h)
 	PlacePick::Install();  // a friend's job whose marker isn't loaded here gets that very marker from its place (PlacePickRules.h)
 	ConsoleQueue::Install();  // our console commands asked for while the engine runs its console queue (a console save or load) wait for its end (ConsoleHold.h)
+	FormTypeGuard::Install();  // the game's record type lookup never answers with another thread's type (FormTypeLookup.h)
 	HavokGuard::Install();   // Havok's angle loop ends on a NaN instead of spinning for ever (HavokNan.h)
 	InertShots::Install();   // a friend's or a copy's missile flies here with no blast of its own (InertShot.h)
 	CombatReactions::Install();  // a queued hit reaction skips a victim disabled since (a replaced stand-in), which crashed in EnterCombat (CombatReaction.h)

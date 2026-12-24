@@ -18,6 +18,10 @@ namespace UiMainMenuEntry
 	// not chain to ours), StillThere knows nothing. Any thread.
 	[[nodiscard]] bool UpdatesSeen();
 
+	// Whether the main menu exists now, by its own update. OpenMenus::MainMenuOpen misses the one the game starts with, which opens
+	// before we watch the menus. Any thread.
+	[[nodiscard]] bool MainMenuThere();
+
 	// The mouse beside the open multiplayer menu, on the stage both movies share. Any thread. It reaches the main list in that
 	// menu's own update: a row under it is chosen, as a row of the game's own column is; a click on another row closes the
 	// multiplayer menu and presses that row.
