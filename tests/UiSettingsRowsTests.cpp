@@ -386,7 +386,7 @@ TEST("settings rows: the two [beta] switches are rows of the player's own, off b
 {
 	// The counts the tables hold: the two beta rows came off the ini-only list (bQuestClassifierShadow) or are new
 	// (bEngineMovement), and nothing else moved. The ini-only keys added since: the engine trace's sEngineTrace (#948) and bChainHooks (#1002).
-	CHECK(UiSettingsRows::ROWS.size() == 63u);  // and bForceSteamRelay (Game) and the radio's, new ones
+	CHECK(UiSettingsRows::ROWS.size() == 64u);  // and bForceSteamRelay (Game), the radio's and bCreatureKillMoves, new ones
 	CHECK(UiSettingsRows::INI_ONLY.size() == 20u);  // and sEngineTrace came on it with the engine trace, bChainHooks with hook chaining
 	CHECK(UiSettingsRows::Count(UiSettingsRows::Page::kSeeing) == 8u);
 	CHECK(UiSettingsRows::Count(UiSettingsRows::Page::kGame) == 6u);
