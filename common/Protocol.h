@@ -363,6 +363,10 @@ namespace Protocol
 	// as it refuses any spawn past a full share.
 	inline constexpr std::size_t MAX_SETTLER_SPAWNS_PER_PLAYER = 128;
 
+	// ...and the power armor frames it made during play (SpawnKind::kFrame, src/game/FrameShare.h), as the settlers. Until
+	// 0.36 they had 12 of a fight's places, and a player with more suits at home missed the rest in a friend's game.
+	inline constexpr std::size_t MAX_FRAME_SPAWNS_PER_PLAYER = 64;
+
 	// Largest item count a single container change may move.
 	inline constexpr std::int32_t MAX_ITEM_COUNT = 1'000'000;
 
@@ -2551,6 +2555,8 @@ namespace Protocol
 		                  // under the shared workshop's rule (src/game/SettlerSpawns.h): shared calm, named with its workbench (a
 		                  // reference) in quest and no alias, and counted against places of its own. Only the host's own game's
 		                  // word: the server takes anyone else's as plain
+		kFrame = 4,       // a power armor frame its game made during play (src/game/FrameShare.h): no quest and no alias, and
+		                  // counted against places of its own
 	};
 
 	// An NPC the sender's game made at runtime (see IsSpawnRef), as it was when shared: what to place a copy from, and
@@ -4730,9 +4736,9 @@ namespace Protocol
 			!std::isfinite(msg.heading) || (msg.cell == 0) == (msg.worldspace == 0) || (msg.quest == 0 ? msg.alias != 0 : !IsShareableRef(msg.quest))) {
 			return std::nullopt;
 		}
-		// A plain spawn names no quest; a quest actor's and an encounter's name theirs, and a settler's its workbench (in
+		// A plain spawn and a frame name no quest; a quest actor's and an encounter's name theirs, and a settler's its workbench (in
 		// quest's place) and no alias.
-		if (msg.kind > SpawnKind::kSettler || (msg.kind == SpawnKind::kPlain) != (msg.quest == 0) || (msg.kind == SpawnKind::kSettler && msg.alias != 0)) {
+		if (msg.kind > SpawnKind::kFrame || (msg.kind == SpawnKind::kPlain || msg.kind == SpawnKind::kFrame) != (msg.quest == 0) || (msg.kind == SpawnKind::kSettler && msg.alias != 0)) {
 			return std::nullopt;
 		}
 		return msg;

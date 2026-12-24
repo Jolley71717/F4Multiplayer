@@ -3,6 +3,7 @@
 #include "game/FrameShare.h"
 #include "game/HandOffClaim.h"
 #include "game/RemoteEdits.h"
+#include "game/SpawnPlaces.h"
 #include "game/StandInHold.h"
 
 #include "Protocol.h"
@@ -164,19 +165,17 @@ namespace SpawnBook
 	class Ours
 	{
 	public:
-		static constexpr std::size_t MAX = Protocol::MAX_SPAWNS_PER_PLAYER;
-		static constexpr std::size_t MAX_SETTLERS = Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER;  // ...and the host's game's settlers, beside them
 		static constexpr auto        ANSWER_WAIT = std::chrono::seconds(5);    // a report never answered (dropped in a flood) is made again
 		static constexpr auto        REFUSED_WAIT = std::chrono::seconds(10);  // a refused NPC is offered again after this
 
 		// One of our runtime NPCs that is ours to share (Spawns decides which): the spawn id to report it under now, if any.
-		// Not while one is reported and unanswered (for ANSWER_WAIT), nor for REFUSED_WAIT after a refusal, nor past MAX.
-		// a_taken(id): a friend's game shares a spawn under that id (Theirs::Knows). a_settler: one of the host's game's
-		// settlers (Protocol::SpawnKind::kSettler), which takes one of MAX_SETTLERS places of their own and none of MAX.
+		// Not while one is reported and unanswered (for ANSWER_WAIT), nor for REFUSED_WAIT after a refusal, nor past
+		// its group's places (SpawnPlaces.h).
+		// a_taken(id): a friend's game shares a spawn under that id (Theirs::Knows).
 		// a_handle: its reference's. Another NPC under an ID we shared one by before (UsedIds.h) is a new spawn: it waits out no
 		// refusal of the old one's, and asks for another id, so nothing said of the old spawn meanwhile is taken as its.
 		template <class Taken>
-		std::optional<std::uint32_t> Offer(std::uint32_t a_local, std::uint32_t a_handle, Clock::time_point a_now, Taken&& a_taken, bool a_settler = false)
+		std::optional<std::uint32_t> Offer(std::uint32_t a_local, std::uint32_t a_handle, Clock::time_point a_now, Taken&& a_taken, SpawnPlaces::Group a_group = SpawnPlaces::Group::kFight)
 		{
 			LetGoOfOther(a_local, a_handle);
 			if (const auto known = byLocal.find(a_local); known != byLocal.end()) {
@@ -196,7 +195,7 @@ namespace SpawnBook
 				attempt = it->second.attempt + (other ? 1u : 0u);
 				refused.erase(it);
 			}
-			if (!HasRoom(a_settler)) {
+			if (!HasRoom(a_group)) {
 				return std::nullopt;
 			}
 			std::uint32_t id = 0;
@@ -210,7 +209,7 @@ namespace SpawnBook
 			if (id == 0) {
 				return std::nullopt;
 			}
-			byId[id] = { a_local, a_handle, false, a_now, attempt, a_settler };
+			byId[id] = { a_local, a_handle, false, a_now, attempt, a_group };
 			byLocal[a_local] = id;
 			return id;
 		}
@@ -235,17 +234,13 @@ namespace SpawnBook
 			return true;
 		}
 
-		// Whether a new one of that kind has a place: the settlers' places and the others' are counted apart.
-		[[nodiscard]] bool HasRoom(bool a_settler) const
-		{
-			const auto settlers = Settlers();
-			return a_settler ? settlers < MAX_SETTLERS : byId.size() - settlers < MAX;
-		}
+		// Whether a new one of that group has a place: each group's are counted apart.
+		[[nodiscard]] bool HasRoom(SpawnPlaces::Group a_group) const { return Count(a_group) < SpawnPlaces::LimitOf(a_group).game; }
 
-		// How many of ours are reported (answered or not) as settlers.
-		[[nodiscard]] std::size_t Settlers() const
+		// How many of ours of that group are reported (answered or not).
+		[[nodiscard]] std::size_t Count(SpawnPlaces::Group a_group) const
 		{
-			return static_cast<std::size_t>(std::ranges::count_if(byId, [](const auto& a_entry) { return a_entry.second.settler; }));
+			return static_cast<std::size_t>(std::ranges::count_if(byId, [&](const auto& a_entry) { return a_entry.second.group == a_group; }));
 		}
 
 		// The server named who runs a spawn id (in answer to our report, or to everyone): ours confirms it. Anyone
@@ -330,7 +325,7 @@ namespace SpawnBook
 			bool              confirmed = false;
 			Clock::time_point reportedAt{};
 			std::uint32_t     attempt = 0;  // which CandidateId it is
-			bool              settler = false;  // shared as a settler: one of MAX_SETTLERS, not of MAX
+			SpawnPlaces::Group group = SpawnPlaces::Group::kFight;  // whose places it takes one of
 		};
 		struct Refusal
 		{
@@ -450,8 +445,8 @@ namespace SpawnBook
 	class Theirs
 	{
 	public:
-		// Friends' spawns known at once: the server holds 128, and the host's game's settlers beside them.
-		static constexpr std::size_t MAX = 128 + Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER;
+		// Friends' spawns known at once: as many as the server holds.
+		static constexpr std::size_t MAX = SpawnPlaces::InSession();
 		// Of those, friends' plugin NPCs our game lacks (Spawns::Absent, under the reference's own id) at most: the rest is
 		// friends' spawns', and a spawn that finds the book full takes the place of one of these with no copy placed.
 		static constexpr std::size_t MAX_ABSENT = 64;

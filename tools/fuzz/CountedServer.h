@@ -55,6 +55,7 @@
 #include "game/SettlerSpawns.h"
 #include "game/SettlerTransfers.h"
 #include "game/SharedRoll.h"
+#include "game/SpawnPlaces.h"
 #include "net/PlayerHitRules.h"
 
 #include <array>
