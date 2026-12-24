@@ -1,7 +1,7 @@
-// When a conversation holding our player with no way to answer or leave is ended (StalledDialogue.h): input off and
-// nothing moving for STALL (FOREIGN when its speaker or scene is another game's), again with its scene stopped if another
-// game's scene opens it anew (never one of our own game), and never while the player can answer or something moves. A
-// stopped game holds the wait where it is.
+// When a conversation that holds our player with no way to answer or leave is ended (StalledDialogue.h): input off and
+// nothing moving for STALL (FOREIGN of it with the speaker or scene another game's), again with its scene stopped if
+// another game's scene opens it anew. Input coming on for a moment does not start the wait over, and a player who is really
+// still talking (a long line, a choice left open, a barter, a friend walking up) is never thrown out.
 
 #include "Test.h"
 
@@ -22,7 +22,7 @@ namespace
 	// Codsworth's conversation, its scene at phase 2, waiting with input off.
 	StalledDialogue::Facts Held(bool a_foreign = false)
 	{
-		return { .open = true, .speaker = CODSWORTH, .scene = SCENE, .phase = 2, .foreign = a_foreign };
+		return { .open = true, .speaker = CODSWORTH, .scene = SCENE, .phase = 2, .foreign = a_foreign, .sceneForeign = a_foreign };
 	}
 
 	// Updates every 100 ms from a_from up to (not including) a_to; true if any said to end.
@@ -59,13 +59,11 @@ TEST("stalled dialogue: one whose speaker or scene is another game's is ended af
 	CHECK(watch.Update(Held(true), t0 + StalledDialogue::FOREIGN) == Step::kEnd);
 }
 
-TEST("stalled dialogue: the player able to answer, a line, the scene moving on or another speaker starts the wait over")
+TEST("stalled dialogue: a line, the scene moving on or another speaker starts the wait over")
 {
 	const auto t0 = Clock::now();
 	const auto half = StalledDialogue::STALL / 2 + 1s;
 
-	auto answer = Held();
-	answer.allowInput = true;
 	auto line = Held();
 	line.talking = true;
 	auto nextPhase = Held();
@@ -73,25 +71,16 @@ TEST("stalled dialogue: the player able to answer, a line, the scene moving on o
 	auto otherSpeaker = Held();
 	otherSpeaker.speaker = PRESTON;
 
-	for (const auto& interrupt : { answer, line, nextPhase, otherSpeaker }) {
+	for (const auto& interrupt : { line, nextPhase, otherSpeaker }) {
 		StalledDialogue::Watch watch;
 		CHECK(!AnyEnd(watch, Held(), t0, t0 + half));
 		// Each of those, at the half: no end then, nor STALL after the start.
 		CHECK(watch.Update(interrupt, t0 + half) == Step::kWait);
 		CHECK(!AnyEnd(watch, interrupt.phase != 2 || interrupt.speaker != CODSWORTH ? interrupt : Held(), t0 + half + 100ms, t0 + half + StalledDialogue::STALL));
 	}
-
-	// A player who can answer is never ended, however long they think.
-	StalledDialogue::Watch thinking;
-	CHECK(!AnyEnd(thinking, answer, t0, t0 + 10 * StalledDialogue::STALL));
-	// Nor one in a loading screen or a stopped game (a barter the conversation opened).
-	StalledDialogue::Watch trading;
-	auto stopped = Held();
-	stopped.paused = true;
-	CHECK(!AnyEnd(trading, stopped, t0, t0 + 10 * StalledDialogue::STALL));
 }
 
-TEST("stalled dialogue: another game's scene opening it again right after an end is ended again after RETRY, its scene stopped, MAX_ENDS times at most")
+TEST("stalled dialogue: another game's scene opening it again right after an end is ended again after RETRY, its scene stopped, and after MAX_ENDS every STALL")
 {
 	StalledDialogue::Watch watch;
 	auto                   t = Clock::now();
@@ -115,18 +104,25 @@ TEST("stalled dialogue: another game's scene opening it again right after an end
 	CHECK(watch.Ends() == StalledDialogue::MAX_ENDS);
 	CHECK(!watch.GaveUp());
 
-	// Out of ends: nothing more, said once by Dialogue.
-	CHECK(!AnyEnd(watch, Held(true), t + 100ms, t + 10 * StalledDialogue::STALL));
-	CHECK(watch.GaveUp());
-	CHECK(watch.Total() == StalledDialogue::MAX_ENDS);
+	// Out of quick ends (said once by Dialogue): it can't go on here, so it is ended again every STALL.
+	for (std::uint32_t i = 1; i <= 3; ++i) {
+		CHECK(!AnyEnd(watch, Held(true), t + 100ms, t + StalledDialogue::STALL));
+		t += StalledDialogue::STALL;
+		CHECK(watch.Update(Held(true), t) == Step::kEndAndStop);
+		CHECK(watch.GaveUp());
+		CHECK(watch.Total() == StalledDialogue::MAX_ENDS + i);
+	}
 
-	// The player able to answer again: a later stall is ended again.
+	// The player able to answer for ANSWERABLE: the ends so far are forgotten, and a later stall is a first one.
 	auto answer = Held(true);
 	answer.allowInput = true;
-	t += 10 * StalledDialogue::STALL;
+	CHECK(!AnyEnd(watch, answer, t + 100ms, t + StalledDialogue::ANSWERABLE));
+	CHECK(watch.GaveUp());
+	t += StalledDialogue::ANSWERABLE;
 	CHECK(watch.Update(answer, t) == Step::kWait);
 	CHECK(!watch.GaveUp());
-	CHECK(AnyEnd(watch, Held(true), t + 100ms, t + StalledDialogue::FOREIGN + 1s));
+	CHECK(!AnyEnd(watch, Held(true), t + 100ms, t + StalledDialogue::FOREIGN));
+	CHECK(watch.Update(Held(true), t + StalledDialogue::FOREIGN) == Step::kEnd);
 }
 
 TEST("stalled dialogue: a new conversation in another scene, or the same one long after, starts counting afresh")
@@ -200,4 +196,162 @@ TEST("stalled dialogue: a scene of our own game that opens it again is ended aga
 	CHECK(watch.Ends() == StalledDialogue::MAX_ENDS);
 	CHECK(!AnyEnd(watch, Held(), t + 100ms, t + 10 * StalledDialogue::STALL));
 	CHECK(watch.GaveUp());
+}
+
+TEST("stalled dialogue: input coming back on for a moment does not start the wait over")
+{
+	// Vault 81's greeting, its speaker a friend's: input on and off by itself, no key ending it. On for 0.2 s of every
+	// second: only the time it is off counts, so the end comes a quarter later than without.
+	for (const bool foreign : { true, false }) {
+		StalledDialogue::Watch watch;
+		const auto             t0 = Clock::now();
+		const auto             wait = foreign ? Clock::duration{ StalledDialogue::FOREIGN } : Clock::duration{ StalledDialogue::STALL };
+		auto                   ended = Clock::duration{};
+		for (auto at = Clock::duration{}; at < 3 * wait && ended == Clock::duration{}; at += 100ms) {
+			auto facts = Held(foreign);
+			facts.allowInput = at % 1s < 200ms;
+			if (watch.Update(facts, t0 + at) != Step::kWait) {
+				ended = at;
+			}
+		}
+		CHECK(ended >= wait);
+		CHECK(ended <= wait * 5 / 4 + 1s);
+		CHECK(watch.Ends() == 1);
+	}
+}
+
+TEST("stalled dialogue: moments of input do not add up to a player who can answer")
+{
+	// Ended MAX_ENDS times and still open, input on for 0.2 s of every second: over the minutes that is far more than
+	// ANSWERABLE, but never without a break, so the ends are not forgotten.
+	StalledDialogue::Watch watch;
+	const auto             t0 = Clock::now();
+	bool                   gaveUp = false;
+	for (auto at = Clock::duration{}; at < 10 * StalledDialogue::STALL; at += 100ms) {
+		auto facts = Held(true);
+		facts.allowInput = at % 1s < 200ms;
+		watch.Update(facts, t0 + at);
+		gaveUp = gaveUp || watch.GaveUp();
+		CHECK(watch.GaveUp() == gaveUp);
+	}
+	CHECK(gaveUp);
+	CHECK(watch.Ends() == watch.Total());
+	CHECK(watch.Ends() > StalledDialogue::MAX_ENDS);
+}
+
+TEST("stalled dialogue: input on for a moment does not forget the ends either")
+{
+	StalledDialogue::Watch watch;
+	auto                   t = Clock::now();
+	CHECK(AnyEnd(watch, Held(true), t, t + StalledDialogue::FOREIGN + 100ms));
+	t += StalledDialogue::FOREIGN + 1s;
+	watch.Update({}, t);
+	auto flicker = Held(true);
+	flicker.allowInput = true;
+	t += 1s;
+	CHECK(!AnyEnd(watch, flicker, t, t + 1s));  // the scene opens it anew, input on at first
+	t += 1s;
+	CHECK(!AnyEnd(watch, Held(true), t, t + StalledDialogue::RETRY - 200ms));
+	CHECK(AnyEnd(watch, Held(true), t + StalledDialogue::RETRY - 200ms, t + StalledDialogue::RETRY + 200ms));
+	CHECK(watch.Ends() == 2);
+}
+
+TEST("stalled dialogue: a long line is never cut off, whoever runs its speaker")
+{
+	for (const bool foreign : { false, true }) {
+		StalledDialogue::Watch watch;
+		const auto             t0 = Clock::now();
+		auto                   line = Held(foreign);
+		line.talking = true;
+		CHECK(!AnyEnd(watch, line, t0, t0 + 10min));
+		// The pause after it is a whole wait of its own.
+		const auto wait = foreign ? Clock::duration{ StalledDialogue::FOREIGN } : Clock::duration{ StalledDialogue::STALL };
+		CHECK(!AnyEnd(watch, Held(foreign), t0 + 10min, t0 + 10min + wait - 200ms));
+	}
+}
+
+TEST("stalled dialogue: a choice left open for minutes is never closed, whoever runs its speaker")
+{
+	for (const bool foreign : { false, true }) {
+		StalledDialogue::Watch watch;
+		const auto             t0 = Clock::now();
+		auto                   choice = Held(foreign);
+		choice.allowInput = true;
+		CHECK(!AnyEnd(watch, choice, t0, t0 + 30min));
+		// Answered: our player's own line, then the speaker's, each with input off.
+		auto line = Held(foreign);
+		line.talking = true;
+		CHECK(!AnyEnd(watch, line, t0 + 30min, t0 + 31min));
+	}
+}
+
+TEST("stalled dialogue: a barter window the conversation opened holds the wait, and what stops the game is told from the dialogue menu")
+{
+	for (const bool foreign : { false, true }) {
+		StalledDialogue::Watch watch;
+		const auto             t0 = Clock::now();
+		auto                   barter = Held(foreign);
+		barter.paused = true;
+		CHECK(!AnyEnd(watch, barter, t0, t0 + 30min));
+		CHECK(watch.Stalled() == Clock::duration{});
+	}
+	using StalledDialogue::Paused;
+	CHECK(Paused(true, false, 0u, true));    // a loading screen
+	CHECK(Paused(false, true, 0u, true));    // a barter over the conversation, counted or not
+	CHECK(Paused(false, true, 1u, true));
+	CHECK(Paused(false, false, 2u, true));   // some other menu that stops the game, over a dialogue menu that counts itself
+	CHECK(Paused(false, false, 1u, false));  // ... with no dialogue menu
+	CHECK(Paused(false, false, std::nullopt, true));
+	CHECK(!Paused(false, false, 0u, true));  // the dialogue menu alone, whether it counts itself or not
+	CHECK(!Paused(false, false, 1u, true));
+	CHECK(!Paused(false, false, 0u, false));
+}
+
+TEST("stalled dialogue: a friend walking up and taking the speaker over ends nothing by it")
+{
+	StalledDialogue::Watch watch;
+	const auto             t0 = Clock::now();
+	// A quiet stretch of 40 s, the speaker ours; then a friend's game has it for a moment, again and again.
+	CHECK(!AnyEnd(watch, Held(), t0, t0 + 40s));
+	CHECK(!AnyEnd(watch, Held(true), t0 + 40s, t0 + 43s));
+	auto line = Held();
+	line.talking = true;
+	CHECK(!AnyEnd(watch, line, t0 + 43s, t0 + 45s));
+	// Taken over for good in a quiet moment: the whole FOREIGN counts from then.
+	CHECK(!AnyEnd(watch, Held(), t0 + 45s, t0 + 55s));
+	CHECK(!AnyEnd(watch, Held(true), t0 + 55s, t0 + 55s + StalledDialogue::FOREIGN - 200ms));
+	CHECK(AnyEnd(watch, Held(true), t0 + 55s + StalledDialogue::FOREIGN - 200ms, t0 + 55s + StalledDialogue::FOREIGN + 200ms));
+	CHECK(watch.Waited() >= StalledDialogue::FOREIGN);
+}
+
+TEST("stalled dialogue: another game's NPC talking in a scene our game plays: ended again after RETRY, the scene never stopped")
+{
+	StalledDialogue::Watch watch;
+	auto                   t = Clock::now();
+	auto                   facts = Held(true);
+	facts.sceneForeign = false;
+	CHECK(!AnyEnd(watch, facts, t, t + StalledDialogue::FOREIGN));
+	t += StalledDialogue::FOREIGN;
+	CHECK(watch.Update(facts, t) == Step::kEnd);
+	for (int i = 0; i < 2; ++i) {
+		CHECK(!AnyEnd(watch, facts, t + 100ms, t + StalledDialogue::RETRY));
+		t += StalledDialogue::RETRY;
+		CHECK(watch.Update(facts, t) == Step::kEnd);
+	}
+}
+
+TEST("stalled dialogue: our player pressing E on the speaker again right after an end gets the whole wait")
+{
+	StalledDialogue::Watch watch;
+	auto                   t = Clock::now();
+	CHECK(AnyEnd(watch, Held(true), t, t + StalledDialogue::FOREIGN + 100ms));
+	t += StalledDialogue::FOREIGN + 1s;
+	watch.Update({}, t);
+	auto pressed = Held(true);
+	pressed.pressed = true;
+	t += 1s;
+	CHECK(!AnyEnd(watch, pressed, t, t + 5s));  // the activation is known for a while
+	CHECK(!AnyEnd(watch, Held(true), t + 5s, t + StalledDialogue::FOREIGN));
+	CHECK(watch.Update(Held(true), t + StalledDialogue::FOREIGN) == Step::kEnd);
+	CHECK(watch.Ends() == 1);
 }

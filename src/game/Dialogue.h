@@ -48,7 +48,8 @@ namespace Dialogue
 	// Ends a conversation left open without its speaker (gone, disabled or deleted) and without its
 	// dialogue menu, when the plugin itself took that speaker out of the world (Removed): a friend's
 	// stand-in. One the game left open, and a quest's scene, are left to the game. In a session, also ends a
-	// conversation that holds our player with input off and nothing moving, the game's way (StalledDialogue.h).
+	// conversation that holds our player with input off and nothing moving, sooner when another game runs its speaker
+	// or its scene, the game's way (StalledDialogue.h).
 	// Call every frame; out of dialogue it only checks that.
 	void Frame();
 

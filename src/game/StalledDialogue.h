@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <optional>
 
 // When a conversation that holds our player with no way to answer or leave is ended (Dialogue::Frame). Kept free of the
 // game so it can be tested (tests/StalledDialogueTests.cpp).
@@ -14,14 +15,21 @@
 // dialogue update (Actor::UpdateInDialogue, vtable 0x5E, +C7BF40, ID 2229971), ends it. A joiner sat in Codsworth's
 // conversation for six minutes, allowInput off, Tab and Esc dead.
 //
-// So a conversation open with input off is watched for progress: a line spoken by anyone in the player's scene, the speaker
-// or the scene changed, the scene's phase moved on. None for STALL, or for FOREIGN when its speaker or scene is another
-// game's, and it is ended the engine's way (Dialogue::EndStalled). A loading screen or a menu that stops the game (a barter
-// or container the conversation opened, the pause menu) holds the wait where it is: neither progress nor stall. If a scene of
-// another game's holds the player in a conversation again right after (one the player may not walk out of opens it anew),
-// the next end comes after RETRY and stops that scene here too. A scene of our own game is never stopped: one the player
-// may not walk out of (NoPlayerExitDialogue) just opens its menu again, and is ended again only after STALL. After MAX_ENDS
-// ends of one scene nothing more is tried (logged once).
+// So every conversation is watched for progress: a line spoken by anyone in the player's scene, the speaker or scene
+// changed, the scene's phase moved on. Only progress starts the wait over. Two things hold it where it is, and neither is
+// progress nor stall: input on (a player reading their choices, for minutes if they like, can still answer or leave), and
+// a loading screen or a menu that stops the game (a barter or container the conversation opened, the pause menu). Input
+// coming on for a moment must not start the wait over: held by a friend's NPC in Vault 81's greeting it went on and off
+// by itself, no key ended the conversation, and the game had to be restarted.
+//
+// No progress for STALL of input off, or for FOREIGN of it with the speaker or the scene another game's (our copy of that
+// NPC runs no AI and says nothing: the conversation can't go on here), and it is ended the engine's way (Dialogue::Close).
+// The two are counted apart, so a friend who walks up and takes the speaker over ends nothing by it: FOREIGN counts from
+// then. If a scene of another game's holds the player in a conversation again right after (one the player may not walk out
+// of opens it anew), the next end comes after RETRY and stops that scene here too, unless our player asked for the
+// conversation again with an E. A scene our game plays is never stopped: one the player may not walk out of
+// (NoPlayerExitDialogue) just opens its menu again, and is ended again only after STALL. After MAX_ENDS ends of one
+// scene ours is left alone; another game's, which can't go on here, is ended again every STALL. Both are logged once.
 namespace StalledDialogue
 {
 	using Clock = std::chrono::steady_clock;
@@ -38,8 +46,18 @@ namespace StalledDialogue
 	constexpr auto REOPEN = std::chrono::seconds(20);
 	constexpr auto RETRY = std::chrono::seconds(5);
 	constexpr std::uint32_t MAX_ENDS = 3;
+	// Input on without a break this long: the player can answer or leave after all, and the ends so far are forgotten.
+	constexpr auto ANSWERABLE = std::chrono::seconds(5);
 	// The most one frame adds to the wait.
 	constexpr auto MAX_STEP = std::chrono::seconds(1);
+
+	// Whether the game stands still under the conversation. a_stoppingMenu: a menu known to stop the game is open.
+	// a_menuMode: the UI's count of the open menus that stop it (none without the UI). Whether the dialogue menu counts
+	// itself is not known, so one on the count is no stop while it is open: taken for one, nothing would ever be ended.
+	[[nodiscard]] constexpr bool Paused(bool a_loading, bool a_stoppingMenu, std::optional<std::uint32_t> a_menuMode, bool a_dialogueMenu)
+	{
+		return a_loading || a_stoppingMenu || !a_menuMode || *a_menuMode > (a_dialogueMenu ? 1u : 0u);
+	}
 
 	// The player's conversation as the game shows it this frame.
 	struct Facts
@@ -51,7 +69,9 @@ namespace StalledDialogue
 		std::uint32_t scene = 0;           // the scene the player is in (0: none)
 		std::uint32_t phase = 0;           // that scene's current phase (BGSScene::currentActivePhase)
 		bool          foreign = false;     // its speaker or scene is another game's (see FOREIGN)
-		bool          paused = false;      // a loading screen, or a menu stopping the game: the wait holds still
+		bool          sceneForeign = false;  // the scene itself is: our game runs none of its NPCs, so it may be stopped here
+		bool          pressed = false;     // our player activated the speaker just before (an E on it)
+		bool          paused = false;      // Paused: the wait holds still
 	};
 
 	enum class Step
@@ -79,45 +99,64 @@ namespace StalledDialogue
 			last = a_now;
 			if (!watching) {
 				watching = true;
-				still = {};
+				inputOn = {};
 				// A conversation opened again by the scene just ended is a reopening: the count of its ends goes on.
-				if (ends == 0 || a_facts.scene == 0 || a_facts.scene != endedScene || a_now - endedAt >= REOPEN) {
-					ends = 0;
-					gaveUp = false;
+				if (scene == 0 || scene != endedScene || a_now - endedAt >= REOPEN) {
+					Fresh();
 				}
 			}
-			if (a_facts.allowInput) {
-				ends = 0;  // the player can answer, or leave: nothing is stalled
-				gaveUp = false;
+			if (a_facts.pressed) {
+				Fresh();  // our player's own talk, not the scene starting over: the whole wait, so a takeover that can land does
 			}
-			if (moved || a_facts.allowInput || a_facts.talking) {
+			if (moved || a_facts.talking) {
 				still = {};
-				return Step::kWait;
+				stillForeign = {};
 			}
 			if (a_facts.paused) {
 				return Step::kWait;  // the wait holds where it is
 			}
-			still += step;
-			// Only another game's scene is ended at once when it reopens: ours waits the full STALL each time.
-			const bool reopened = a_facts.foreign && ends > 0 && a_facts.scene != 0 && a_facts.scene == endedScene;
-			const auto wait = reopened ? Clock::duration{ RETRY } : a_facts.foreign ? Clock::duration{ FOREIGN } : Clock::duration{ STALL };
-			if (still < wait) {
+			if (a_facts.allowInput) {  // held too: the player can answer now, but input alone is no progress
+				inputOn += step;
+				if (inputOn >= ANSWERABLE) {
+					Fresh();
+				}
 				return Step::kWait;
 			}
-			if (ends >= MAX_ENDS) {
-				gaveUp = true;
+			inputOn = {};
+			if (moved || a_facts.talking) {
 				return Step::kWait;
+			}
+			still += step;
+			if (a_facts.foreign) {
+				stillForeign += step;
+			}
+			// Only another game's scene is ended at once when it reopens: ours waits the full STALL each time.
+			const bool spent = ends >= MAX_ENDS;
+			const bool reopened = ends > 0 && scene != 0 && scene == endedScene;
+			const auto foreignWait = spent ? Clock::duration{ STALL } : reopened ? Clock::duration{ RETRY } : Clock::duration{ FOREIGN };
+			if (still < STALL && !(a_facts.foreign && stillForeign >= foreignWait)) {
+				return Step::kWait;
+			}
+			if (spent) {
+				gaveUp = true;
+				if (!a_facts.foreign) {
+					return Step::kWait;
+				}
 			}
 			++ends;
 			++total;
-			endedScene = a_facts.scene;
+			endedScene = scene;
 			endedAt = a_now;
+			waited = a_facts.foreign && stillForeign >= foreignWait ? stillForeign : still;
 			still = {};
-			return reopened ? Step::kEndAndStop : Step::kEnd;
+			stillForeign = {};
+			return reopened && a_facts.sceneForeign ? Step::kEndAndStop : Step::kEnd;
 		}
 
-		// How long nothing has moved, as of the last Update, paused stretches left out (zero out of dialogue).
+		// How long nothing has moved, as of the last Update, held stretches left out (zero out of dialogue).
 		[[nodiscard]] Clock::duration Stalled() const { return watching ? still : Clock::duration{}; }
+		// How long nothing had moved at the last end.
+		[[nodiscard]] Clock::duration Waited() const { return waited; }
 		// The ends of this stretch of one scene: 1 the first time.
 		[[nodiscard]] std::uint32_t Ends() const { return ends; }
 		// Every end asked for.
@@ -126,12 +165,21 @@ namespace StalledDialogue
 		[[nodiscard]] bool GaveUp() const { return gaveUp; }
 
 	private:
+		void Fresh()
+		{
+			ends = 0;
+			gaveUp = false;
+		}
+
 		bool              watching = false;
 		std::uint32_t     speaker = 0;
 		std::uint32_t     scene = 0;
 		std::uint32_t     phase = 0;
 		Clock::time_point last{};
-		Clock::duration   still{};
+		Clock::duration   still{};         // no progress, input off
+		Clock::duration   stillForeign{};  // ... of it, while the speaker or scene was another game's
+		Clock::duration   inputOn{};       // input on, without a break
+		Clock::duration   waited{};
 		std::uint32_t     ends = 0;
 		std::uint32_t     endedScene = 0;
 		Clock::time_point endedAt{};

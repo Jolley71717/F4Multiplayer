@@ -5260,22 +5260,6 @@ a Say Once, a stage's side effects) could happen in both games. Now whoever star
   the session shares: that scene is the quest's progress, and with its NPC gone our copy would stall and our own escape (below)
   would stop it; the friend's conversation is the one let go there, by their escape.
 
-### A conversation our game can't play is ended (src/game/HeldTalk.h, Dialogue.cpp)
-
-The class of the Vault 81 lock: our player held in dialogue by a speaker our game does not run. Whatever keeps the NPC with
-its runner (its own player's scene, a fight, a town scene it plays for the session, a companion's owner, a takeover the server
-refuses), our copy of it says no line, and the conversation can't go on here. So while our player is in dialogue (the dialogue
-menu up, or the engine's dialogue state) and the conversation's speaker is an NPC another game runs (with no speaker, every NPC
-the session shares in our player's scene), for 20 s without a break (`HeldTalk::RELEASE_AFTER`: a takeover that can land has
-landed by then), the conversation is ended as a forced one is (`Dialogue::End(true)`: speaker let go, its scene with our player
-stopped, the reset, the menu hidden last), the scene stopped with it (not the session's own scene, which only a friend's stages
-end), and a stage the stopped scene sets is held back as a foreign scene's is (`ForeignScene::Guard`). The same speaker holding
-our player again within 90 s (a greeting that starts over) is ended after 3 s, unless our player pressed E on it again (the
-whole wait); an end that didn't take is tried every 5 s for as long as the hold lasts. A speaker our game runs, one nobody runs (its own AI here), and one that is no NPC the session shares
-(a terminal, an intercom, a friend's stand-in) are never a reason, nor is anything in the opening (`Story::InOpening`). The log
-says "Dialogue: ending our player's conversation" with the speaker, the scene, its quest and whose game runs it;
-`Dialogue::Describe`'s `heldEnded=` counts them.
-
 ### A conversation with no way out is ended (src/game/StalledDialogue.h, Dialogue.cpp)
 
 The dialogue menu takes the player's answer, and Tab, only while `MenuTopicManager::allowInput` is set. The manager's update
@@ -5285,15 +5269,33 @@ button timer run out, the player in a scene, `showHelpButton` set, the dialogue 
 it. With it off the buttons only skip a line (+1043720, ID 2248680), and only the scene going on or the speaker's own dialogue
 update (Actor::UpdateInDialogue, +C7BF40, ID 2229971) ends the conversation. A joiner sat in Codsworth's conversation for six
 minutes so, Tab and Esc dead; none of these reads the player's AI package or `GetUnderAIControl`, so the rig's follow bot, which
-drove that player until just before, is not what held it. So in a session (never in the game's opening) a conversation with input
-off is watched for progress (a line by anyone in the player's scene, the speaker or scene changing, the scene's phase moving on):
-none for 45 s, or 15 s when its speaker or scene is another game's, and it is ended the game's way,
-`MenuTopicManager::SpeakerShutMenu` (+BB0720, ID 2227155, as the engine's own ends call it: the speaker let go, the player walked
-out of a player-dialogue scene, the reset, the menu closed). A loading screen or a menu that stops the game (a barter the
-conversation opened) holds the wait where it is. A scene of another game's that opens it again within 20 s is ended again after
-5 s and stopped here (its quest's stages held back 10 s, as a foreign scene's); one of our own game is never stopped, only ended
-again after 45 s (a NoPlayerExitDialogue scene opens its menu anew). Three ends at most, then an error line. The warning names
-each of the gates above as they stood. `dialogue` shows `stalled=` ends/the game's way/scenes stopped and `stillFor=`.
+drove that player until just before, is not what held it. So in a session (never in the game's opening) every
+conversation is watched for progress: a line by anyone in the player's scene, the speaker or scene changing, the scene's phase
+moving on. Only progress starts the wait over. Two things hold the wait where it is: input on (a player reading their choices,
+for minutes if they like), and a loading screen or a menu that stops the game (a barter the conversation opened). Input that
+comes on for a moment is no progress: in Vault 81, held by a friend's NPC, it went on and off by itself and no key ended the
+conversation.
+
+One place decides that a conversation is stuck (`Dialogue::WatchStall`) and one ends it (`Dialogue::Close`, which
+`Dialogue::End` and `dialogue reset` use too): with no progress for 45 s of input off, or for 15 s of it with the speaker or
+the scene another game's, it is ended the game's way, `MenuTopicManager::SpeakerShutMenu` (+BB0720, ID 2227155, as the engine's
+own ends call it: the speaker let go, the player walked out of a player-dialogue scene, the reset, the menu closed). The 15 s
+run only while another game has it (whatever keeps the NPC there: its own player's scene, a fight, a town scene, a companion's
+owner, a takeover the server refused; our copy says no line), so a friend who takes the speaker over 40 s into a quiet moment
+ends nothing by it.
+
+A scene of another game's that opens it again within 20 s is ended again after 5 s and stopped here (its quest's stages held
+back 10 s, as a foreign scene's), unless our player pressed E on the speaker again (the whole wait). A scene with an NPC our
+game runs, and the session's own scene, are never stopped; one of ours is only ended again after 45 s (a NoPlayerExitDialogue
+scene opens its menu anew). After three ends of one scene ours is left alone, and another game's is ended again every 45 s;
+an error line says so once. Input on for 5 s without a break forgets the ends. The warning names each of the gates above as they
+stood. `dialogue` shows `stalled=` ends/scenes stopped, `stillFor=` and `endedEngineWay=` (every forced end the engine's own
+call closed). Whether the dialogue menu counts itself in the UI's `menuMode` is not known, so a count of one is no stop while it
+is open (`StalledDialogue::Paused`); the warning prints the count.
+
+A scene keeps a claim on its NPCs for 60 s past the later of our player entering it and the dialogue menu last being up
+(`src/game/SceneClaim.h`, `Dialogue::HoldsForClaim`); the speaker of an open menu always does. A player left standing in a
+vendor's scene kept that vendor from a friend for 18 minutes. `sceneClaimsCapped=` counts them.
 
 ### Companions' quests (QuestFilter::COMPANION_QUESTS, StageRules kEach and EACH, QuestSync::SetEachHere)
 
