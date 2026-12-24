@@ -3,7 +3,7 @@
 #
 # The rig rules (AGENTS.md): back up the ini and the session files on both machines before a test, restore them byte
 # for byte afterwards. save copies, for the host and the VM, F4Multiplayer.ini and every F4Multiplayer*.session* and
-# F4Multiplayer_player.id into $STAGE/backup/<name>/{host,vm}, with a hash list. restore puts them back (session files that
+# F4Multiplayer_player*.id into $STAGE/backup/<name>/{host,vm}, with a hash list. restore puts them back (session files that
 # did not exist at save time are moved into <name>/new-<time>, never deleted) and checks every hash. Stop both games
 # before restore: a running game writes its session file again.
 #
@@ -242,9 +242,9 @@ save)
 	[ -e "$B" ] && { echo "backup $name already exists: $B"; exit 1; }
 	mkdir -p "$B/host" "$B/vm"
 	bad=0; files=()
-	for f in "$HOST_F4SE"/F4Multiplayer*.session* "$HOST_F4SE/F4Multiplayer_player.id" "$HOST_INI"; do [ -e "$f" ] && files+=("$f"); done   # the ones that exist: a pattern with no match is not an error
+	for f in "$HOST_F4SE"/F4Multiplayer*.session* "$HOST_F4SE"/F4Multiplayer_player*.id "$HOST_INI"; do [ -e "$f" ] && files+=("$f"); done   # the ones that exist: a pattern with no match is not an error
 	cp -p "${files[@]}" "$B/host/" || { echo "backup $name: copying the host's files failed (above)"; bad=1; }
-	scp_vm "$VM_SSH:$VM_F4SE/F4Multiplayer*.session*" "$VM_SSH:$VM_F4SE/F4Multiplayer_player.id" "$VM_SSH:$VM_INI" "$B/vm/" || { echo "backup $name: copying the VM's files failed (above)"; bad=1; }
+	scp_vm "$VM_SSH:$VM_F4SE/F4Multiplayer*.session*" "$VM_SSH:$VM_F4SE/F4Multiplayer_player*.id" "$VM_SSH:$VM_INI" "$B/vm/" || { echo "backup $name: copying the VM's files failed (above)"; bad=1; }
 	hashes "$B/host" > "$B/host.sha256"; hashes "$B/vm" > "$B/vm.sha256"
 	nh=$(ls "$B/host" | wc -l); nv=$(ls "$B/vm" | wc -l)
 	[ "$nh" -gt 0 ] || { echo "backup $name: no host files were saved"; bad=1; }
@@ -256,7 +256,7 @@ restore|check)
 	[ -d "$B" ] || { echo "no backup $name"; exit 1; }
 	if [ "$cmd" = restore ]; then
 		tag=$(date +%m%d-%H%M); mkdir -p "$B/host/new-$tag" "$B/vm/new-$tag"
-		for f in "$HOST_F4SE"/F4Multiplayer*.session* "$HOST_F4SE/F4Multiplayer_player.id"; do [ -e "$f" ] && [ ! -e "$B/host/$(basename "$f")" ] && mv "$f" "$B/host/new-$tag/"; done
+		for f in "$HOST_F4SE"/F4Multiplayer*.session* "$HOST_F4SE"/F4Multiplayer_player*.id; do [ -e "$f" ] && [ ! -e "$B/host/$(basename "$f")" ] && mv "$f" "$B/host/new-$tag/"; done
 		for f in "$B"/host/*; do [ -f "$f" ] && case "$f" in *F4Multiplayer.ini) cp -p "$f" "$HOST_INI";; *) cp -p "$f" "$HOST_F4SE/$(basename "$f")";; esac; done
 		keep=$(cd "$B/vm" && ls | grep -v '^new-' | tr '\n' ' ')
 		ps='$d="$env:USERPROFILE\Documents\My Games\Fallout4\F4SE"; $keep=@(KEEPLIST); $new="C:\F4MP\rig-new-TAG"; New-Item -ItemType Directory -Force $new | Out-Null; Get-ChildItem $d -Filter "F4Multiplayer*.session*" | ForEach-Object { if ($keep -notcontains $_.Name) { Move-Item $_.FullName (Join-Path $new $_.Name) -Force } }'
