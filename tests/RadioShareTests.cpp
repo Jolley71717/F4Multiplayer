@@ -558,6 +558,55 @@ TEST("radio share: a leader told of its lead only as its next item plays says th
 	CHECK(ann.Hears(CITY).form == host.Hears(CITY).form);
 }
 
+TEST("radio share: a lead that comes back in the middle of a later song counts no new item, and nobody hears it start over")
+{
+	RadioShare::Share        share;
+	const auto               at = [](std::uint32_t a_form, std::uint32_t a_ms) { return RadioState{ .sound = a_form, .positionMs = a_ms, .durationMs = 200000 }; };
+	RadioState               own;
+	std::optional<RadioShare::Sound> ours;
+	struct Engine
+	{
+		RadioState&                       own;
+		std::optional<RadioShare::Sound>& ours;
+		std::vector<Look>                 Looks() { return { Look{ .station = CITY, .listens = true, .heard = true, .own = own, .ours = ours } }; }
+		void                              Hold(std::uint32_t) { own = {}; }
+		void                              Release(std::uint32_t) {}
+		bool                              Play(std::uint32_t, const RadioState& a_what)
+		{
+			ours = RadioShare::Sound{ a_what.positionMs, a_what.durationMs };
+			return true;
+		}
+		void Seek(std::uint32_t, std::uint32_t) {}
+		void Stop(std::uint32_t) { ours.reset(); }
+	} engine{ own, ours };
+	const auto word = [&](std::uint32_t a_leader, std::uint8_t a_flags, std::uint32_t a_sequence, std::uint8_t a_item, RadioState a_what) {
+		a_what.playerId = a_leader;
+		a_what.flags = static_cast<std::uint8_t>(RadioState::kOn | a_flags);
+		a_what.sequence = a_sequence;
+		a_what.item = a_item;
+		a_what.source = CITY;
+		return a_what;
+	};
+	Clock::time_point now{ 1h };
+	own = at(SongOf(1), 100000);
+	share.Frame(engine, false, now);
+	share.OnWord(word(ANN, RadioState::kYouLead, 1, 1, own), now);
+	share.Frame(engine, false, now += 100ms);  // it leads at 1:40 of a song
+	share.OnWord(word(HOST, 0, 2, 7, at(SongOf(2), 50000)), now += 1s);
+	share.Frame(engine, false, now += 100ms);
+	REQUIRE(ours);
+	(void)share.Take();
+	ours->positionMs = 60000;
+	share.OnWord(word(ANN, RadioState::kYouLead, 3, 7, at(SongOf(2), 60000)), now += 10s);  // and leads again at 1:00 of another
+	share.Frame(engine, false, now += 100ms);
+	const auto said = share.Take();
+	REQUIRE(said.size() == 1u);
+	CHECK(said[0].item == 7);
+	CHECK(said[0].sound == SongOf(2));
+	CHECK(said[0].positionMs == 60000u);
+	CHECK(said[0].sequence == 3u);
+}
+
 TEST("radio share: a line shorter than three seconds ends when it ends, and the song after it isn't kept waiting")
 {
 	Radio radio;

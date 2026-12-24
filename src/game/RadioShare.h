@@ -109,6 +109,7 @@ namespace RadioShare
 				if (!led || newLead) {
 					// What the server knows of is what we go on from, under its count: our own word come back, or the last leader's item.
 					station.told = a_word;
+					station.lastPosition = 0;  // of an item long gone: the one that plays now didn't begin anew
 					station.sayNow = true;
 				}
 			} else {
@@ -178,6 +179,7 @@ namespace RadioShare
 				station.held = station.yielded = false;
 				station.playing.reset();
 				station.round = {};
+				station.lastPosition = 0;
 			}
 		}
 
