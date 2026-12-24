@@ -23,9 +23,11 @@
 #include "game/AutoSave.h"
 #include "game/AutoSaveRules.h"
 #include "game/BodyFacing.h"
+#include "game/CellEffects.h"
 #include "game/CharacterBinding.h"
 #include "game/ClickWatch.h"
 #include "game/CombatReactions.h"
+#include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
 #include "game/EventTap.h"
 #include "CallGuard.h"
@@ -44,6 +46,7 @@
 #include "game/MirrorFrames.h"
 #include "game/Companions.h"
 #include "game/SettlementAttacks.h"
+#include "game/SettlementGoals.h"
 #include "game/RealTime.h"
 #include "game/Conversations.h"
 #include "game/CopyWatch.h"
@@ -52,6 +55,7 @@
 #include "game/EncounterRuns.h"
 #include "game/Gifts.h"
 #include "game/Equipment.h"
+#include "game/Drop3D.h"
 #include "game/Face.h"
 #include "game/FrameClock.h"
 #include "game/Gait.h"
@@ -62,6 +66,7 @@
 #include "game/FriendBlasts.h"
 #include "game/DeathDrops.h"
 #include "game/KillBlasts.h"
+#include "game/LoadingNotice.h"
 #include "game/LogPace.h"
 #include "game/LooksMenu.h"
 #include "game/MapShare.h"
@@ -87,6 +92,7 @@
 #include "game/Spawns.h"
 #include "game/Storage.h"
 #include "game/Story.h"
+#include "game/StoryShare.h"
 #include "game/TerminalSync.h"
 #include "game/Traps.h"
 #include "game/UiKeyNames.h"
@@ -138,6 +144,7 @@ namespace Session
 		LinkOutbox::Sessions keptFor;  // the session what worldOut and the quests' outbox keep is for
 		std::uint32_t     localId = 0;
 		std::uint32_t     sequence = 0;
+		std::uint32_t     loadsTold = 0;  // our loads the others were told of (OnLoadStarting)
 		Clock::time_point nextSend{};
 		// The name our hello went out with, or our last rename: the name is looked at once a second while in the
 		// session (with the character check) and sent again (kRename) when it differs, which it does when a joiner
@@ -147,6 +154,7 @@ namespace Session
 		// Equipment is checked once a second and sent when it changes (and after joining).
 		constexpr auto                            EQUIPMENT_INTERVAL = 1s;
 		Clock::time_point                         nextEquipmentCheck{};
+		bool                                      enteringFrame = false;  // our player was getting into a power armor frame last frame
 		std::optional<Protocol::Equipment>        sentEquipment;  // with its mods
 		std::optional<Protocol::Face>             sentFace;
 		Clock::time_point nextConnectAttempt{};
@@ -557,9 +565,12 @@ namespace Session
 					WorldSync::Unsent(a_packet);  // ...and one at a container a player built
 					return;
 				}
+				WorldSync::Sent(a_packet);
 				if (result.kind == FormTranslate::Result::Kind::kChanged) {
 					a_packet = std::move(result.packet);
 				}
+			} else {
+				WorldSync::Sent(a_packet);
 			}
 			client->Send(std::move(a_packet), a_reliable);
 		}
@@ -666,7 +677,9 @@ namespace Session
 					NpcSync::SetLocalPlayer(localId);
 					Party::SetLocalPlayer(localId);
 					RadiantSync::SetLocalPlayer(localId);
+					StoryShare::SetLocalPlayer(localId);
 					EncounterRuns::SetLocalPlayer(localId);
+					Spawns::OnWelcome();  // a quest alias's creature waits for the session's list of the dead (the world state brings it)
 					WorldSync::OnWelcome(msg->friendlyFire, msg->rules.perPlayerLoot, msg->hostId);  // the host's loot rule, not our ini's
 					Drops::OnWelcome(msg->sessionId, msg->playerId);
 					Gifts::OnWelcome(msg->playerId, msg->rules.containerGifts);
@@ -674,7 +687,7 @@ namespace Session
 					Story::SetShared(msg->sharedStory);
 					RadiantSync::OnWelcome(msg->sessionId);  // after the story's sharing: the runs this world shared in the session
 					HostRules::Set(msg->rules, msg->sessionId);
-					WorkshopSync::OnWelcome(msg->hostId);  // whose game the shared workshop asks (none on a dedicated server)
+					WorkshopSync::OnWelcome(msg->hostId, msg->playerId, !empty.world);  // whose game the shared workshop asks (none on a dedicated server)
 					RollHook::OnWelcome(msg->sessionId, msg->rules.npcLevel);  // its level follows (kSessionWorld)
 					Storage::OnWelcome(msg->rules.sharedStorage, hostedServer != nullptr, msg->sessionId);
 					SettlementAttacks::OnWelcome(hostedServer != nullptr);
@@ -800,6 +813,7 @@ namespace Session
 					WorkshopSync::OnPlayerJoined();  // our pieces' power, for their copies of them
 					REX::INFO("Session: player {} joined", msg->playerId);
 					RadiantSync::OnPlayerJoined();  // our radiants' runs, for them
+					StoryShare::OnPlayerJoined();  // a story quest this game refused to start is asked again
 					EncounterRuns::OnPlayerJoined();  // our encounters' runs, for them
 					RackDisplays::OnPlayerJoined();   // our racks' weapons, for them
 					Hud::Notify(Text::Format("session.player_joined", { { "player", name } }));
@@ -827,7 +841,9 @@ namespace Session
 					WorkshopSync::OnPlayerLeft(msg->playerId);  // their copies' power, shown no more
 					MovedObjects::OnPlayerLeft(msg->playerId);
 					EncounterRuns::OnPlayerLeft(msg->playerId);  // their encounters' runs we follow end here
+					StoryShare::OnPlayerLeft(msg->playerId);
 					RadiantSync::OnPlayerLeft(msg->playerId);    // their radiants' runs we follow with their actors are followed no more
+					QuestSync::OnPlayerLeft(msg->playerId);      // their stages still waiting here are nobody's now
 					RackDisplays::OnPlayerLeft(msg->playerId);  // their racks' weapons go
 					REX::INFO("Session: player {} left", msg->playerId);
 					Hud::Notify(name.empty() ? Text::Get("session.someone_left") : Text::Format("session.player_left", { { "player", name } }));
@@ -837,6 +853,11 @@ namespace Session
 				if (const auto msg = Protocol::DecodePlayerReloaded(a_data)) {
 					RadiantSync::OnPlayerReloaded(msg->playerId);  // our radiants' runs, which their game knows no more
 					EncounterRuns::OnPlayerReloaded(msg->playerId);  // their encounters' runs we follow end here; ours go again
+				}
+				break;
+			case MessageType::kPlayerLoading:
+				if (const auto msg = Protocol::DecodeLoading(a_data); msg && msg->playerId != localId) {
+					RemotePlayers::SetLoading(*msg);  // their stand-in goes, and the NPCs their game runs are held still (LoadingNotice.h)
 				}
 				break;
 			case MessageType::kExplosion:
@@ -890,7 +911,11 @@ namespace Session
 				break;
 			case MessageType::kActivation:
 				if (const auto msg = Protocol::DecodeActivation(a_data)) {
-					WorldSync::ApplyRemoteActivation(msg->refId, msg->playerId);
+					if (msg->builder != 0) {
+						WorkshopSync::ApplyBuiltPress(*msg);  // a friend pressed their copy of one of our built pieces
+					} else {
+						WorldSync::ApplyRemoteActivation(msg->refId, msg->playerId);
+					}
 				}
 				break;
 			case MessageType::kActorDied:
@@ -938,23 +963,52 @@ namespace Session
 					}
 				}
 				break;
+			case MessageType::kStoryPlan:
+				if (const auto msg = Protocol::DecodeStoryQuest(a_data)) {
+					StoryShare::OnPlan(*msg);
+				}
+				break;
+			case MessageType::kStoryAsk:
+				if (const auto msg = Protocol::DecodeStoryOffer(a_data)) {
+					if (msg->changed != 0) {
+						StoryShare::OnChanged(msg->changed);
+					} else {
+						StoryShare::OnAsk();
+					}
+				}
+				break;
+			case MessageType::kStoryMove:
+				if (const auto msg = Protocol::DecodeStoryMove(a_data)) {
+					StoryShare::OnMove(*msg);
+				}
+				break;
+			case MessageType::kStoryPicks:
+				if (const auto msg = Protocol::DecodeStoryPicks(a_data)) {
+					StoryShare::OnPicks(*msg);
+				}
+				break;
 			case MessageType::kRadiantStarted:
 				if (const auto msg = Protocol::DecodeRadiantStart(a_data)) {
 					if (!EncounterRuns::OnStart(*msg)) {  // an encounter's run, or a radiant's
-						RadiantSync::OnStart(*msg);
+						if (!StoryShare::Keeps(*msg)) {
+							RadiantSync::OnStart(*msg);
+						}
 					}
 				}
 				break;
 			case MessageType::kRadiantStage:
 				if (const auto msg = Protocol::DecodeRadiantStage(a_data)) {
 					if (!EncounterRuns::OnStage(*msg)) {
-						RadiantSync::OnStage(*msg);
+						if (!StoryShare::Keeps(*msg)) {
+							RadiantSync::OnStage(*msg);
+						}
 					}
 				}
 				break;
 			case MessageType::kActorOwners:
 				if (const auto msg = Protocol::DecodeOwners(a_data)) {
 					Spawns::OnOwners(*msg);  // first: NpcSync finds our spawns under the ids granted here
+					WorldSync::BeforeOwners(*msg);  // while NpcSync's table still names who ran each one
 					NpcSync::ApplyOwners(*msg);
 					WorldSync::OnActorOwners(*msg);
 				}
@@ -999,6 +1053,11 @@ namespace Session
 					Spawns::Add(*msg);
 				}
 				break;
+			case MessageType::kQuestAliasDeaths:
+				if (const auto msg = Protocol::DecodeQuestAliasDeaths(a_data)) {
+					Spawns::OnAliasDeaths(*msg);
+				}
+				break;
 			case MessageType::kLoanAsked:
 				if (const auto msg = Protocol::DecodeFrameBorrow(a_data)) {
 					FrameLoans::OnLoanAsked(*msg);
@@ -1012,6 +1071,11 @@ namespace Session
 			case MessageType::kFrameReturned:
 				if (const auto msg = Protocol::DecodeFrameReturn(a_data)) {
 					FrameLoans::OnFrameReturned(*msg);
+				}
+				break;
+			case MessageType::kFrameKit:
+				if (const auto msg = Protocol::DecodeFrameKit(a_data); msg && msg->playerId != localId) {
+					Spawns::OnFrameKit(*msg);
 				}
 				break;
 			case MessageType::kActorStatesRelay:
@@ -1065,6 +1129,9 @@ namespace Session
 					Gifts::OnList(*msg);  // each takes its own: the gifts, and the loose drops but one our take of a gift waits for
 					std::erase_if(msg->drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.holder == 0 && Gifts::Claiming(a_drop.dropId); });
 					Drops::OnList(*msg);
+					if (msg->last) {
+						WorkshopSync::OnCaughtUp();  // sent after the welcome's building, on the same ordered link
+					}
 				}
 				break;
 			case MessageType::kMarkersFound:
@@ -1134,6 +1201,21 @@ namespace Session
 			case MessageType::kWorkshopPower:
 				if (const auto msg = Protocol::DecodePowerStates(a_data)) {
 					WorkshopSync::ApplyPower(*msg);
+				}
+				break;
+			case MessageType::kBuiltContents:
+				if (const auto msg = Protocol::DecodeBuiltContents(a_data)) {
+					WorldSync::ApplyBuiltContents(*msg);
+				}
+				break;
+			case MessageType::kBuiltAnims:
+				if (const auto msg = Protocol::DecodeBuiltAnims(a_data)) {
+					WorkshopSync::ApplyBuiltAnims(*msg);
+				}
+				break;
+			case MessageType::kBuiltStates:
+				if (const auto msg = Protocol::DecodeBuiltStates(a_data)) {
+					WorkshopSync::ApplyBuiltStates(*msg);
 				}
 				break;
 			case MessageType::kWorkshopDamage:
@@ -1294,7 +1376,7 @@ namespace Session
 			// With the weapon out or an object held, our yaw exactly: MovedObjects sends a held object in our yaw's frame and the
 			// friend's game draws it in the stand-in's heading, and aims its arms and unaimed shots along it (FacesLook).
 			{
-				static const RE::BSFixedString directionVar{ "Direction" };
+				static const RE::BSFixedString& directionVar = *new RE::BSFixedString{ "Direction" };
 				const auto graph = static_cast<const RE::IAnimationGraphManagerHolder*>(player);
 				float      direction = 0.0f;
 				const bool read = graph->GetGraphVariableImplFloat(directionVar, direction);
@@ -1418,6 +1500,8 @@ namespace Session
 			TerminalSync::Reset();
 			// Nothing of the session reaches a solo game: no stage still waiting is set, and the story is our own.
 			QuestSync::OnSessionEnded();
+			StoryShare::OnSessionEnded();
+			SettlementGoals::OnSessionEnded();  // each settlement goal's percent is our own game's again
 			QuestRewards::OnSessionEnded();
 			Story::SetShared(false);
 			HostRules::Clear();  // out of a session, nothing of the host's rules applies
@@ -1548,6 +1632,9 @@ namespace Session
 			}
 			for (auto& packet : out) {
 				SendOut(std::move(packet), true);
+			}
+			if (welcomed && worldOut.Size() == 0) {
+				WorldSync::AllSent();
 			}
 		}
 	}
@@ -2081,6 +2168,13 @@ namespace Session
 		}
 
 		PERF_NEXT(perf, "OurLook");
+		// Getting into a power armor frame is told at once, not at the next check: friends' stand-ins climb in with them.
+		if (const bool entering = (welcomed || echo) && InGame() && Equipment::FrameEntered(RE::PlayerCharacter::GetSingleton()); entering != enteringFrame) {
+			enteringFrame = entering;
+			if (entering) {
+				nextEquipmentCheck = now;
+			}
+		}
 		if ((welcomed || echo) && now >= nextEquipmentCheck && InGame()) {
 			nextEquipmentCheck = now + EQUIPMENT_INTERVAL;
 			// Our look, once per session (and again after a plastic surgeon: it's compared each time).
@@ -2101,6 +2195,7 @@ namespace Session
 			// The mods too: a barrel swapped at a workbench is a change, and their stand-in's copy is built with them.
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			Protocol::Equipment equipment{ 0, Equipment::Read(player), Equipment::ReadMods(player) };
+			Equipment::AddEnteredPieces(player, equipment);
 			if (!sentEquipment || *sentEquipment != equipment) {
 				if (welcomed) {
 					SendOut(Protocol::Encode(equipment, Protocol::MessageType::kEquipment), true);
@@ -2154,7 +2249,14 @@ namespace Session
 			}
 		}
 		PERF_NEXT(perf, "QuestSync");
+		StoryShare::Frame(welcomed, hostedServer && hostedServer->Running());
+		for (auto& packet : StoryShare::TakeOutgoing()) {  // the plan ahead of its quests' stages
+			if (welcomed) {
+				SendOut(std::move(packet), true);
+			}
+		}
 		QuestSync::Frame(welcomed, hostedServer && hostedServer->Running());
+		SettlementGoals::Frame(welcomed);
 		if (welcomed) {
 			TerminalSync::Frame();
 		}
@@ -2311,13 +2413,27 @@ namespace Session
 			FadeWatch::Frame();
 			SyncAnimProbe::Frame();  // dev channel only: the probe's later reads
 			KillMoveSync::Frame();   // friends' kill moves played here, let go as they end
+			Equipment::ClimbFrame(); // a stand-in's climb into its power armor or out of it (RemotePlayers), or the dev channel's paclimb
 		}
 		PERF_NEXT(perf, "Puppets");
 		Puppets::Tick();
 	}
 
+	void OnLoadStarting(std::uint8_t a_kind)
+	{
+		if (!welcomed) {
+			return;
+		}
+		// Only queued: the network thread sends it while our main thread is stopped in the load (ClientConnection::Send).
+		SendOut(Protocol::Encode(Protocol::Loading{ 0, a_kind, sequence }, Protocol::MessageType::kReportLoading), true);
+		++loadsTold;
+		REX::INFO("Session: our game starts {} (our last state before it is {}): the others are told ({} loads told)", LoadingNotice::KindName(a_kind), sequence, loadsTold);
+	}
+
 	void OnBeforeLoad()
 	{
+		// The others first: what follows can take a while, and our states stop here (the load clears our world).
+		OnLoadStarting(Protocol::LoadingKind::kSaveLoad);
 		binding.OnLoadStarting();
 		// Only a world the player is in has a character to compare: at the main menu or at boot the engine's ID may be anything.
 		QuestRewards::BeforeLoad(InGame() ? std::optional<std::uint64_t>{ CurrentCharacter() } : std::nullopt);
@@ -2340,7 +2456,14 @@ namespace Session
 			}
 		};
 		step("the loot", [] { WorldSync::FlushLoot(); });
+		step("the lifted protections", [] { WorldSync::PutBackProtections(); });  // no save holds a protection lifted for a kill
+		step("the held NPCs", [] { WorldSync::PutBackHeldForStart(); });  // no save holds one still for a quest's start
 		step("the storage", [] { Storage::BeforeSaveOrLoad(); });  // no save holds the session's things in a friend's copy
+		if (a_load) {
+			step("the held quest starts", [] { StoryShare::BeforeLoad(); });  // none of the save's scripts is held before its world is there
+		} else {
+			step("the held quest starts", [] { StoryShare::BeforeSave(); });  // no save holds a script that waits for a friend's picks
+		}
 		step("the world events", [] { SendWorldEvents(); });
 		// Before a save, what of ours can stays in the world, drawn as it is, and is kept out of the save all the same
 		// (SaveGuard::KeepThroughSave): a friend no longer vanishes for a moment at every save. The rest goes, as before a load.
@@ -2378,6 +2501,7 @@ namespace Session
 		step("the destructibles", [] { Destructibles::BeforeSaveOrLoad(); });
 		step("the kill moves", [] { KillMoveSync::BeforeSaveOrLoad(); });  // replays let go: no copy is saved held for one
 		step("the waived prices", [] { QuestSync::BeforeSaveOrLoad(); });  // no save holds a friend's purchase's price at 0
+		step("the settlement goals", [] { SettlementGoals::BeforeSaveOrLoad(); });  // no save holds the session's percent of one
 		// The session file is never older than our save. (A load asks too; it costs a write.)
 		step("the session file", [] {
 			if (hostedServer) {
@@ -2412,6 +2536,8 @@ namespace Session
 		WorldSync::Reset();
 		worldOut.Clear();  // what our world did while the link was down (sent before the load if we were in): of the world before it
 		QuestSync::Rebaseline();
+		StoryShare::OnGameLoaded();
+		SettlementGoals::OnGameLoaded();
 		QuestRewards::OnGameLoaded(a_newGame, CurrentCharacter());
 		Storage::OnGameLoaded();
 		Achievements::OnGameLoaded();
@@ -2486,8 +2612,8 @@ namespace Session
 		}
 		return std::format("status={} id={} hosting={} direct={} server='{}' hash={:08X} reject='{}' world: {} players: {}",
 			       status, localId, hostedServer && hostedServer->Running(), hostedServer && hostedServer->DirectOpen(), serverAddress.empty() ? "" : hostedServer ? "own" : SteamTransport::ParseAddress(serverAddress) ? "steam" : "udp", contentHash,
-			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + QuestSync::Describe() + " " + QuestRewards::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + KillMoveSync::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + DeathDrops::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Equipment::DescribeOwnGear(), RemotePlayers::Describe()) +
-		       std::format(" hits: taken={} unseen={} ignored={} dealt={:.1f} mult={} forms={} skippedOut={} skippedIn={}", hitsTaken, hitsUnseen, hitsIgnored, hitsDealt, lastHitMult, forms.Identity() ? "same" : "translated", skippedOut.packets + skippedOut.entries + skippedOut.fields, skippedIn.packets + skippedIn.entries + skippedIn.fields) + " " + SaveGuard::Describe() + " " + AutoSave::Describe() + " frameHook=" + MainThread::HookState() + std::format(" postedMost={} ", MainThread::PostedMost()) + (steamMode ? Steam::Describe() : "steam=off");
+			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + QuestSync::Describe() + " " + StoryShare::Describe() + " " + QuestRewards::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + KillMoveSync::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + ConsoleQueue::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + CellEffects::Describe() + " " + DeathDrops::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Drop3D::Describe() + " " + Equipment::DescribeOwnGear(), RemotePlayers::Describe()) +
+		       std::format(" hits: taken={} unseen={} ignored={} dealt={:.1f} mult={} forms={} skippedOut={} skippedIn={}", hitsTaken, hitsUnseen, hitsIgnored, hitsDealt, lastHitMult, forms.Identity() ? "same" : "translated", skippedOut.packets + skippedOut.entries + skippedOut.fields, skippedIn.packets + skippedIn.entries + skippedIn.fields) + " " + SaveGuard::Describe() + " " + AutoSave::Describe() + " frameHook=" + MainThread::HookState() + std::format(" postedMost={} loadsTold={} ", MainThread::PostedMost(), loadsTold) + (steamMode ? Steam::Describe() : "steam=off");
 	}
 
 	std::optional<ModDiff::Difference> HostMods()

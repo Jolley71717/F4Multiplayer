@@ -2,6 +2,7 @@
 
 #include "game/ArmorFrames.h"
 
+#include "game/ConsoleQueue.h"
 #include "game/SaveGuard.h"
 #include "game/WeaponFire.h"
 
@@ -641,6 +642,9 @@ namespace Party
 			// The engine's PlayerInPowerArmor said false on a player visibly in a frame (1.11.240); the
 			// ExtraPowerArmor on the actor and the furniture it occupies are what the game itself keeps.
 			status.powerArmor = Equipment::InPowerArmor(player);
+			// The exit's states, 3 as it begins to 6 (its update, +98CF80, ID 2219457; 2 is in it, 7 out).
+			const auto armorState = status.powerArmor ? Equipment::PowerArmorState(player) : std::uint8_t{ 7 };
+			status.leavingArmor = armorState >= 3 && armorState <= 6;
 			// The frame is the furniture occupied when the armor went on, or the engine's worn frame when the game was loaded
 			// in it, remembered for as long as it stays on (see ArmorFrames::OwnWear and WornSeat).
 			const auto wear = ownWear.Update(
@@ -940,7 +944,7 @@ namespace Party
 							++catchUpWithheld;
 							decision = std::format("a menu that earns XP was open in the window: no top-up ({} withheld)", catchUpWithheld);
 						} else if (!player->IsDead(false) && !Story::InOpening() && WorldSync::InWorld()) {
-							RE::Console::ExecuteCommand(std::format("player.modav experience {}", bonus).c_str());
+							ConsoleQueue::Run(std::format("player.modav experience {}", bonus));
 							xpCredit += static_cast<float>(bonus);
 							catchUpGiven += static_cast<float>(bonus);
 							if (catchUpNotice < 1.0f) {
@@ -1084,6 +1088,10 @@ namespace Party
 			fallLogged = false;
 		}
 
+		// Our player to a place near a friend: straight there in the same place and a cell away at most, else their cell or
+		// worldspace is loaded first and FinishTeleport does the rest. False: the place has no name to load it by.
+		bool Bring(RE::PlayerCharacter* a_player, std::uint32_t a_id, const std::string& a_name, std::uint32_t a_cell, std::uint32_t a_worldspace, const RE::NiPoint3& a_position);
+
 		// Why the player can't teleport right now (the key of the text saying so; "" = they can). Teleporting out of a
 		// conversation, a scene or furniture (a workbench, a vertibird seat) can leave a quest
 		// stuck, and Survival has no fast travel.
@@ -1168,7 +1176,7 @@ namespace Party
 			}
 			WeaponFire::QueueAction(a_action);
 			if (const auto idle = WeaponFire::EmoteIdleName(a_action)) {
-				RE::Console::ExecuteCommand(std::format("player.playidle {}", idle).c_str());
+				ConsoleQueue::Run(std::format("player.playidle {}", idle));
 			}
 		}
 
@@ -1258,7 +1266,7 @@ namespace Party
 		entry.hasStatus = true;
 		RemotePlayers::SetLight(a_status.playerId, a_status.light);
 		RemotePlayers::SetMenu(a_status.playerId, a_status.menu);
-		RemotePlayers::SetPowerArmor(a_status.playerId, a_status.powerArmor, a_status.powerArmorFrame, a_status.powerArmorFrameRef, a_status.parked);
+		RemotePlayers::SetPowerArmor(a_status.playerId, a_status.powerArmor, a_status.leavingArmor, a_status.powerArmorFrame, a_status.powerArmorFrameRef, a_status.parked);
 		RemotePlayers::SetSeat(a_status.playerId, a_status.seat);
 		RemotePlayers::SetHealth(a_status.playerId, a_status.health, a_status.downed);
 		Downed::SetFriendDown(a_status.playerId, a_status.downed);
@@ -1294,7 +1302,7 @@ namespace Party
 			return;
 		}
 		const auto amount = std::lround(share);
-		RE::Console::ExecuteCommand(std::format("player.modav experience {}", amount).c_str());
+		ConsoleQueue::Run(std::format("player.modav experience {}", amount));
 		xpCredit += static_cast<float>(amount);
 		xpShared += static_cast<float>(amount);
 		if (++xpShares <= XP_LOGGED) {
@@ -1312,7 +1320,7 @@ namespace Party
 		if (!player || a_xp == 0) {
 			return;
 		}
-		RE::Console::ExecuteCommand(std::format("player.modav experience {}", a_xp).c_str());
+		ConsoleQueue::Run(std::format("player.modav experience {}", a_xp));
 		xpCredit += static_cast<float>(a_xp);  // ours to give, not a kill of ours
 	}
 
@@ -1511,61 +1519,81 @@ namespace Party
 			return;
 		}
 		const auto& state = *target->state;
-		const RE::NiPoint3 position{ state.x, state.y, state.z + 10.0f };
-		landing.Cancel();  // an earlier teleport's: this one lands on its own
-		pendingTeleport.reset();
+		Bring(player, target->id, target->name, state.cell, state.worldspace, { state.x, state.y, state.z + 10.0f });
+	}
 
-		// Same place, a cell away at most: go straight there. Elsewhere, or farther across the worldspace we are in (a
-		// SetPosition beyond the loaded cells put the player far from the friend, in the air: TeleportRules.h): load their
-		// cell or worldspace first, then SetPosition once there (FinishTeleport). The stand-ins are taken out first
-		// (RemotePlayers::DespawnAll, as before a save): disabled in this frame, before the engine clears the cells for the
-		// coc or cow later in it, and deleted a second later, their records kept out of every save meanwhile (a stand-in
-		// left with no cell crashed the next save). Not deleted at once: a physics job of the frames after still handles a
-		// collision with one just beside the player (the crash a save's flush had). They are placed again where we arrive.
-		const auto from = player->data.location;
-		const bool sameSpace = SpaceOf(player) == std::pair{ state.cell, state.worldspace };
-		if (sameSpace && (state.cell != 0 || !TeleportRules::NeedsLoad(from.x, from.y, position.x, position.y))) {
-			const bool travel = AutoSaveRules::TeleportIsTravel(true, state.cell != 0, from.GetDistance(position));
-			FadeWatch::Arm("moved the player to a friend");
-			player->SetPosition(position, true);
-			landing.Begin(Clock::now(), travel);
-			fallLogged = false;
-			arrival = Arrival{ target->id, Clock::now() };
-			REX::INFO("Party: teleported to player {}, from {} to {}", target->id, Where(from), Where(position));
-			Hud::Notify(Text::Format("party.teleported", { { "player", target->name } }));
-			return;
+	bool BringTo(std::uint32_t a_id, std::uint32_t a_cell, std::uint32_t a_worldspace, const RE::NiPoint3& a_position)
+	{
+		const auto player = Player();
+		const auto name = RemotePlayers::NameOf(a_id);
+		return player && Bring(player, a_id, name.empty() ? Text::Get("quest.a_friend") : name, a_cell, a_worldspace, { a_position.x, a_position.y, a_position.z + 10.0f });
+	}
+
+	bool Arriving()
+	{
+		return pendingTeleport.has_value();
+	}
+
+	namespace
+	{
+		bool Bring(RE::PlayerCharacter* player, std::uint32_t a_id, const std::string& a_name, std::uint32_t a_cell, std::uint32_t a_worldspace, const RE::NiPoint3& position)
+		{
+			landing.Cancel();  // an earlier teleport's: this one lands on its own
+			pendingTeleport.reset();
+
+			// Same place, a cell away at most: go straight there. Elsewhere, or farther across the worldspace we are in (a
+			// SetPosition beyond the loaded cells put the player far from the friend, in the air: TeleportRules.h): load their
+			// cell or worldspace first, then SetPosition once there (FinishTeleport). The stand-ins are taken out first
+			// (RemotePlayers::DespawnAll, as before a save): disabled in this frame, before the engine clears the cells for the
+			// coc or cow later in it, and deleted a second later, their records kept out of every save meanwhile (a stand-in
+			// left with no cell crashed the next save). Not deleted at once: a physics job of the frames after still handles a
+			// collision with one just beside the player (the crash a save's flush had). They are placed again where we arrive.
+			const auto from = player->data.location;
+			const bool sameSpace = SpaceOf(player) == std::pair{ a_cell, a_worldspace };
+			if (sameSpace && (a_cell != 0 || !TeleportRules::NeedsLoad(from.x, from.y, position.x, position.y))) {
+				const bool travel = AutoSaveRules::TeleportIsTravel(true, a_cell != 0, from.GetDistance(position));
+				FadeWatch::Arm("moved the player to a friend");
+				player->SetPosition(position, true);
+				landing.Begin(Clock::now(), travel);
+				fallLogged = false;
+				arrival = Arrival{ a_id, Clock::now() };
+				REX::INFO("Party: teleported to player {}, from {} to {}", a_id, Where(from), Where(position));
+				Hud::Notify(Text::Format("party.teleported", { { "player", a_name } }));
+				return true;
+			}
+			if (const auto cell = a_cell ? RE::TESForm::GetFormByID<RE::TESObjectCELL>(a_cell) : nullptr) {
+				const std::string editorId = cell->GetFormEditorID();
+				if (editorId.empty()) {
+					REX::INFO("Party: can't teleport to player {}: cell {:08X} has no editor ID", a_id, a_cell);
+					Hud::Notify(Text::Format("party.cant_teleport_into", { { "player", a_name } }));
+					return false;
+				}
+				FadeWatch::Arm("teleported the player to a friend");
+				RemotePlayers::DespawnAll();
+				ConsoleQueue::Run(std::format("coc {}", editorId));
+			} else if (const auto world = RE::TESForm::GetFormByID<RE::TESWorldSpace>(a_worldspace)) {
+				const std::string editorId = world->GetFormEditorID();
+				if (editorId.empty()) {
+					REX::INFO("Party: can't teleport to player {}: worldspace {:08X} has no editor ID", a_id, a_worldspace);
+					Hud::Notify(Text::Format("party.cant_teleport_into", { { "player", a_name } }));
+					return false;
+				}
+				if (sameSpace) {
+					REX::INFO("Party: player {} is beyond the cells loaded here (from {} to {}): their cell loads first", a_id, Where(from), Where(position));
+				}
+				FadeWatch::Arm("teleported the player to a friend");
+				RemotePlayers::DespawnAll();
+				ConsoleQueue::Run(std::format("cow {} {} {}", editorId, TeleportRules::GridOf(position.x), TeleportRules::GridOf(position.y)));
+			} else {
+				REX::INFO("Party: can't teleport to player {}: no cell {:08X} or worldspace {:08X} here", a_id, a_cell, a_worldspace);
+				Hud::Notify(Text::Format("party.cant_teleport_to", { { "player", a_name } }));
+				return false;
+			}
+			pendingTeleport = PendingTeleport{ a_cell, a_worldspace, position, Clock::now() + TELEPORT_TIMEOUT, a_id };
+			REX::INFO("Party: teleporting to player {}", a_id);
+			Hud::Notify(Text::Format("party.teleporting", { { "player", a_name } }));
+			return true;
 		}
-		if (const auto cell = state.cell ? RE::TESForm::GetFormByID<RE::TESObjectCELL>(state.cell) : nullptr) {
-			const std::string editorId = cell->GetFormEditorID();
-			if (editorId.empty()) {
-				REX::INFO("Party: can't teleport to player {}: cell {:08X} has no editor ID", target->id, state.cell);
-				Hud::Notify(Text::Format("party.cant_teleport_into", { { "player", target->name } }));
-				return;
-			}
-			FadeWatch::Arm("teleported the player to a friend");
-			RemotePlayers::DespawnAll();
-			RE::Console::ExecuteCommand(std::format("coc {}", editorId).c_str());
-		} else if (const auto world = RE::TESForm::GetFormByID<RE::TESWorldSpace>(state.worldspace)) {
-			const std::string editorId = world->GetFormEditorID();
-			if (editorId.empty()) {
-				REX::INFO("Party: can't teleport to player {}: worldspace {:08X} has no editor ID", target->id, state.worldspace);
-				Hud::Notify(Text::Format("party.cant_teleport_into", { { "player", target->name } }));
-				return;
-			}
-			if (sameSpace) {
-				REX::INFO("Party: player {} is beyond the cells loaded here (from {} to {}): their cell loads first", target->id, Where(from), Where(position));
-			}
-			FadeWatch::Arm("teleported the player to a friend");
-			RemotePlayers::DespawnAll();
-			RE::Console::ExecuteCommand(std::format("cow {} {} {}", editorId, TeleportRules::GridOf(state.x), TeleportRules::GridOf(state.y)).c_str());
-		} else {
-			REX::INFO("Party: can't teleport to player {}: no cell {:08X} or worldspace {:08X} here", target->id, state.cell, state.worldspace);
-			Hud::Notify(Text::Format("party.cant_teleport_to", { { "player", target->name } }));
-			return;
-		}
-		pendingTeleport = PendingTeleport{ state.cell, state.worldspace, position, Clock::now() + TELEPORT_TIMEOUT, target->id };
-		REX::INFO("Party: teleporting to player {}", target->id);
-		Hud::Notify(Text::Format("party.teleporting", { { "player", target->name } }));
 	}
 
 	std::string OfferFollow(std::uint32_t a_id)

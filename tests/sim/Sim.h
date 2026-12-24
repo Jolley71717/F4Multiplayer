@@ -1894,6 +1894,9 @@ namespace Sim
 		case MT::kBenchNumbers:  // the host's game left: its settlements' figures are forgotten
 			unless(Protocol::DecodeBenchNumbers(a_data).has_value());
 			break;
+		case MT::kQuestAliasDeaths:  // in each world state: the sim's players make no quest creatures of their own
+			unless(Protocol::DecodeQuestAliasDeaths(a_data).has_value());
+			break;
 		default:
 			unless(false);  // nothing a player's game knows
 			break;

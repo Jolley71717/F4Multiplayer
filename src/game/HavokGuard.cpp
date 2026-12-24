@@ -366,6 +366,8 @@ namespace HavokGuard
 			std::array<std::uint8_t, HavokNan::SITE_BYTES.size()> bytes{};
 			std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
 			const auto targets = HavokNan::SiteMatches(bytes, site);
+			// A patch inside the loop replaces the game's instructions rather than a call, so there is nothing of another
+			// plugin's to call in turn. A copy another plugin changed is left to it with the warning below (docs/HOOKS.md).
 			if (!targets) {
 				REX::WARN("Havok NaN: copy {} of the constraint setup's angle loop isn't as 1.11.240 has it (another plugin's patch?); left as it is", i + 1);
 				continue;

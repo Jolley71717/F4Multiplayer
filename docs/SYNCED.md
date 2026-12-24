@@ -30,7 +30,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Going down and being helped up | Synced | A lethal hit knocks you down; a friend has 45 seconds to help you up. The host sets the rules. |
 | Crawling while down | Synced | The host's `bDownedCrawl`, off by default and experimental. |
 | Dying | Your own | Dying loads your own last save. You can't save while you're down (no quicksave, pause-menu save or autosave), so bleeding out never stands you back up on the spot. The host can have everyone autosave as they go down (`bSaveOnDown`): that one save is made. |
-| Power armor | Synced | Friends see you get in and out and wear it. A frame you park stands where you left it in their game. |
+| Power armor | Synced | Friends see you get in and out and wear it. A frame you park stands where you left it in their game. A frame placed during play shows the pieces on it in friends' games, and a piece put on or taken off follows. |
 | Borrowing a friend's power armor | Partly | You can ask to borrow a friend's parked frame (their own `bLendPowerArmor`, on by default); it goes back to them where you get out. The loan ends if either of you leaves or you load a save. A piece with a mod made while playing isn't lent. |
 | VATS | Partly | VATS runs in real time in a session, so friends don't stand frozen. The host can keep the game's slow motion, or slow everyone together while anyone is in VATS. VATS never picks a friend (your own `bVatsSkipsFriends`), nor a friend's companion such as Dogmeat unless it turns on you (your own `bVatsSkipsFriendsCompanions`). |
 | Emotes (F2 to F4) | Synced | Point, cheer, clap. Not in power armor. |
@@ -72,7 +72,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Conversations | Partly | A conversation plays in one game. Friends nearby see its subtitles and hear its lines (their own `bSpokenLines`). Its choices reach the others when they move a quest on. |
 | Companions | Partly | One owner each: the first to recruit a companion keeps them, and a second player's recruit of the same one is dismissed with a notice. A companion walks with their owner in every game. Dogmeat too. |
 | Companion affinity, romance, inventory | Your own | Each game keeps its own. |
-| Robots built at a robot workbench | Partly | Their parts and paint look the same for everyone. Each is its builder's. |
+| Robots built at a robot workbench | Partly | Each is its builder's, and friends see it with its parts and paint, following or not. Friends can't talk to it or recruit it, and a name you give it isn't shown to them. Up to 8 that aren't following are shown at once. |
 | Vendors and trading | Your own | Each game's vendors have their own stock and caps. |
 | Pickpocketing, an NPC's inventory | Your own | |
 | Dead NPCs coming back | Partly | They stay dead for everyone until the host's game resets that area. On a dedicated server they stay dead for the whole session. |
@@ -84,6 +84,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Side quests | Synced | When one of you moves a quest on, everyone moves along (never backwards). A joiner is caught up on the host's. |
 | Main story and factions | Synced | By default one story for everyone. The host can let each player play the story on their own (`sStory = own`). Make big choices together: if two of you side with rival factions, both games get both results. |
 | Misc quests, and Far Harbor's and Nuka-World's own stories | Partly | Shared with the host's *More quests* switch (about 80% of the game's quests then). Without it, each player's own. *More quests* only works with the shared story (not with `sStory = own`). |
+| Quests from other mods | Partly | In beta. Shared with the shared story while the host's *Quest mods' stories* is on (the default). Everyone needs the same version of the mod, and a quest whose files differ stays that player's own, which the mod says on screen. Tried in the game with some of America Rising 2's missions. Vault-Tec Workshop's quests are shared the same way but not tried yet. |
 | Quests left out even with *More quests* | Your own | Quests whose targets each game picks, repeatable quests, quests that teleport you or deal with your own gear or rank, survival mode's and your dog's. |
 | Radiant jobs | Partly | Shared with the shared story (and everyone's own `bSharedRadiants` on): the Minutemen's settlement requests and Preston's defense jobs (the host's), the Brotherhood's, the Institute's and the Railroad's repeatable jobs (those with someone to escort, rescue or kill included), Diamond City's wanted posters, Far Harbor's settlement requests. Everyone gets the same job for the same place. |
 | Radiant jobs not shared yet | Not yet | The Castle's defense, the Minutemen's refugees, the Railroad's High Ground, and Nuka-World's cache and rival-boss jobs and settlement raids. |
@@ -131,12 +132,13 @@ At a settlement the host owns, with the host's `bSharedWorkshop` (on by default)
 | Building | Synced | What a friend builds becomes the host's piece: on the host's power grid, counted in the host's settlement and kept in the host's save. The host must be nearby. |
 | Turrets and robots a friend builds | Not yet | They stay the friend's own pieces. |
 | Scrapping, storing, repairing | Synced | Done by the host's game (`bSharedWorkshopEdit`, on by default). Scrap goes to the host's workbench, which also pays for repairs. Only fully destroyed pieces can be repaired. |
-| Moving pieces | Not yet | Nobody moves another player's pieces, and a friend's pieces there are the host's. |
+| Moving pieces | Partly | A friend can move the host's pieces, with what stands on them and their wires, while the host is at the settlement too. A piece snapped on to pass power can't be moved by a friend, nor can one be moved across the edge of a map square. |
 | Snapping to another player's pieces | Not yet | |
-| Wiring and power | Partly | A friend can wire the host's pieces. A wire from a friend's own piece to a host's piece is refused, and nobody scraps a host's wire on its own. |
+| Wiring and power | Partly | A friend can wire the host's pieces, and scrap a wire of the host's. A wire from a friend's own piece to a host's piece is refused. |
 | Settlers' jobs | Synced | Friends can give the host's settlers a bed, a crop or a guard post. |
+| Settlement goals (beds, food, water, defense) | Synced | Every player reads the same percent. Not yet for the Minutemen's jobs that ask for food, water or power. |
 | Supply lines and sending settlers | Synced | With the host's Local Leader. |
-| Settlers the host recruited | Partly | Friends see them while the host's game has them loaded (up to 32). |
+| Settlers the host recruited | Partly | Friends see them while the host's game has them loaded (up to 128). |
 | The settlement's figures | Partly | The workshop bar shows the host's food, water, power, defense, beds and happiness. The Pip-Boy's workshop list still shows your own. |
 | Workbench materials | Partly | Each player's own, unless the host turns on `bSharedStorage` (experimental, off by default). |
 | Attacks | Synced | The host's alone (`bSharedAttacks`): one attack, fought together. A friend there while the host is away sees no attackers, and it ends off-screen. |
@@ -148,10 +150,12 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 |---|---|---|
 | Building | Partly | What a friend builds shows in your game as a plain copy: you can't scrap, store, move or wire it, and your settlers can't work it. |
 | Power | Partly | Shown, not shared: a friend's lights and machines light up as their game powers them, but their generator never powers your lamp. |
-| Food, water, defense | Partly | A friend's crops, pumps, turrets and generators count in yours once you've seen them. Beds don't count in your settlement, but a quest goal for beds (Sanctuary's) is met for everyone once one of you meets it. Happiness, population and supply lines are each game's own. |
+| Food, water, defense | Partly | A friend's crops, pumps, turrets and generators count in yours once you've seen them. Beds don't count in your settlement, but a quest goal for beds (Sanctuary's) counts everyone's and is met for all of you at once. Happiness, population and supply lines are each game's own. |
 | Attacks | Your own | Each game runs its own. |
 | Crafting stations | Partly | A chemistry, cooking, armor or weapons station uses the junk of the settlement it stands in, in your game. |
 | Conveyor belts | Partly | They run or stop as their builder's game says. What rides on them isn't shared. |
+| Machines (builders, hoppers, storage) | Partly | The game of whoever built one runs it. Friends can put materials in, see what it used, take what it caught in storage, and see it work. Weapons and armor it makes, and what lies on belts, stay in the builder's game. |
+| Elevators you build | Partly | A friend's button press calls it, and it moves in every game. |
 | Building done before the session | Your own | A guest's earlier building stays out of the host's world unless the host turns on `bShareGuestBuilds`. |
 | Dedicated server | Not yet | No shared workshop: everyone builds their own pieces, and attacks are each player's own. |
 
@@ -199,7 +203,7 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 | Nuka-World raider jobs | Not yet | The cache jobs, the rival-boss jobs and settlement raids stay each player's own. |
 | The add-ons' settlement attacks | Synced | Far Harbor's, Automatron's and Nuka-World's attacks on the host's settlements and outposts are the host's, as other attacks. |
 | Automatron's Mechanist lair and track system doors | Not yet | They open and close in each game on their own. |
-| Workshop add-ons (Contraptions, Vault-Tec, Wasteland Workshop) | Partly | Their pieces are shared as any settlement piece. Conveyor belts run as their builder's game says, but what rides on them isn't shared, and Contraptions' baseball pitcher isn't either. |
+| Workshop add-ons (Contraptions, Vault-Tec, Wasteland Workshop) | Partly | Their pieces are shared as any settlement piece. Machines, elevators and conveyor belts run in their builder's game and show in the others, but what rides on belts isn't shared, and Contraptions' baseball pitcher isn't either. |
 | Mods only one player has | Not yet | What comes from a mod only one of you has (an NPC, an item, a quest, a piece) is left out in the other games. The F1 menu's *Compare mods* page names the mods that differ. |
 
 Something here wrong, or missing? [Report a bug](https://github.com/Jolley71717/F4Multiplayer/issues/new?template=bug_report.yml)

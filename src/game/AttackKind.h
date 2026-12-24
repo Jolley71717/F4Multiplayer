@@ -126,14 +126,16 @@ namespace AttackKind
 	// own hit our player, and nothing flew for friends to see but what the replay draws, MuzzleFlash); with the inert
 	// launch in place and the trails on (a_trails: ini bFriendShotTrails, dev `trails`) it is launched inert like a
 	// missile, from a copy of its record with no damage of its own and aimed where its friend aimed (InertShot::Swaps,
-	// InertShot::Aims), so friends see a tracer or a laser's beam fly. Without either it is held, as before; so is one
-	// from a gun with an enchantment that lands on a hit (should an inert trail ever register a hit, a legendary's bleed
-	// or poison would land on top of the friend's reported damage; one that acts only on the one holding the gun is no
-	// such risk) and a hitscan one (IsPlainTrail). A copy's plain one is the engine's, as before. What neither goes off nor flies straight is fired as before, so friends see
+	// InertShot::Aims), so friends see a tracer or a laser's beam fly. Without either it is held, as before; so is a
+	// hitscan one (IsPlainTrail). A gun with an enchantment that lands on a hit is no exception while trails pass through
+	// bodies (a_passes, InertShots::PassesThrough). The engine reads the effect off the projectile's gun as it handles an impact
+	// that has an actor (Projectile::ProcessImpacts, +E44930, ID 2236980, and the hit it queues there), never at the launch or at
+	// a wall, and a trail gets no such impact (InertImpact.h). Its friend's game applies it, once. Where the impact check is not
+	// in (another plugin's patch) such a gun's shot is held, or its bleed or poison could land on top of the reported damage. A copy's plain one is the engine's, as before. What neither goes off nor flies straight is fired as before, so friends see
 	// it: a flamer's or a cryolator's stream, a harpoon or a railway spike, which hurt nobody here (the puppet's damage
 	// multiplier is zero, Puppets) and go where the friend aimed, not at whoever the engine has the stand-in look at
 	// (InertShot::Aims). A gun whose projectile we can't read (a_known false) is taken for a plain one, and held.
-	constexpr Fire ShotReplay(bool a_standIn, bool a_known, std::uint32_t a_flags, bool a_explodes, bool a_enchanted, bool a_hasEnchantment, bool a_inert, bool a_trails)
+	constexpr Fire ShotReplay(bool a_standIn, bool a_known, std::uint32_t a_flags, bool a_explodes, bool a_enchanted, bool a_hasEnchantment, bool a_inert, bool a_trails, bool a_passes)
 	{
 		if (a_known && a_explodes) {
 			return a_inert ? Fire::kInert : Fire::kHeld;
@@ -145,7 +147,7 @@ namespace AttackKind
 			return Fire::kFired;
 		}
 		if (IsPlainMotion(a_flags)) {
-			return a_inert && a_trails && IsPlainTrail(a_flags) && !a_hasEnchantment ? Fire::kInert : Fire::kHeld;
+			return a_inert && a_trails && IsPlainTrail(a_flags) && (a_passes || !a_hasEnchantment) ? Fire::kInert : Fire::kHeld;
 		}
 		return Fire::kFired;
 	}

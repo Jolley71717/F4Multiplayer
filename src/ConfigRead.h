@@ -149,15 +149,16 @@ namespace Config
 				} else {
 					a_say(true, std::format("Config: sQuests = '{}' is neither story nor safe; it stays {}", value, StorySetting::QuestsName(a_settings.safeQuests)));
 				}
-			} else if (key == "sIgnoredPlugins") {
-				a_settings.ignoredPlugins.clear();
+			} else if (key == "sIgnoredPlugins" || key == "sQuestModsLeftOut") {
+				auto& list = key == "sIgnoredPlugins" ? a_settings.ignoredPlugins : a_settings.questModsLeftOut;
+				list.clear();
 				for (std::size_t start = 0; start <= value.size();) {
 					const auto comma = value.find(',', start);
 					auto name = value.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
 					const auto first = name.find_first_not_of(" 	");
 					const auto last = name.find_last_not_of(" 	");
 					if (first != std::string::npos) {
-						a_settings.ignoredPlugins.emplace_back(name.substr(first, last - first + 1));
+						list.emplace_back(name.substr(first, last - first + 1));
 					}
 					if (comma == std::string::npos) {
 						break;
@@ -212,6 +213,8 @@ namespace Config
 				if (ec == std::errc{} && std::isfinite(speed)) {
 					a_settings.groupVatsSpeed = std::clamp(speed, 0.05f, 1.0f);
 				}
+			} else if (key == "bShareModQuests") {
+				a_settings.shareModQuests = detail::ParseBool(value);
 			} else if (key == "bShareGuestBuilds") {
 				a_settings.shareGuestBuilds = detail::ParseBool(value);
 			} else if (key == "bSharedStorage") {
@@ -246,6 +249,8 @@ namespace Config
 				a_settings.putAwayWalkThrough = detail::ParseBool(value);
 			} else if (key == "bSharedRolls") {
 				a_settings.sharedRolls = detail::ParseBool(value);
+			} else if (key == "bChainHooks") {
+				a_settings.chainHooks = detail::ParseBool(value);
 			} else if (key == "bHideTutorials") {
 				a_settings.hideTutorials = detail::ParseBool(value);
 			} else if (key == "bShareMap") {
@@ -266,6 +271,8 @@ namespace Config
 				a_settings.runInBackground = detail::ParseBool(value);
 			} else if (key == "bCompassMarkers") {
 				a_settings.compassMarkers = detail::ParseBool(value);
+			} else if (key == "bTalkHud") {
+				a_settings.talkHud = detail::ParseBool(value);
 			} else if (key == "bMenuIcons") {
 				a_settings.menuIcons = detail::ParseBool(value);
 			} else if (key == "bMenuBadges") {
@@ -306,6 +313,11 @@ namespace Config
 				a_settings.voiceOpenMic = detail::ParseBool(value);
 			} else if (key == "iKeyVoice") {
 				detail::ParseInt(value, a_settings.keyVoice, 16);
+			} else if (key == "iVoiceVolume") {
+				detail::ParseInt(value, a_settings.voiceVolume);
+				a_settings.voiceVolume = std::clamp<std::uint32_t>(a_settings.voiceVolume, 0, 200);
+			} else if (key == "sVoiceOutput") {
+				a_settings.voiceOutput = std::string(value);
 			} else if (key == "fVoiceRange") {
 				float range = a_settings.voiceRange;
 				const auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), range);
@@ -336,12 +348,18 @@ namespace Config
 				a_settings.crashReport = detail::ParseBool(value);
 			} else if (key == "bCallGuard") {
 				a_settings.callGuard = detail::ParseBool(value);
+			} else if (key == "bEngineMovement") {
+				a_settings.engineMovement = detail::ParseBool(value);
+			} else if (key == "bQuestClassifierShadow") {
+				a_settings.questClassifierShadow = detail::ParseBool(value);
 			} else if (key == "sLogLevel") {
 				a_settings.logLevel = value;
 			} else if (key == "bDevChannel") {
 				a_settings.devChannel = detail::ParseBool(value);
 			} else if (key == "iDevChannelPort") {
 				detail::ParseInt(value, a_settings.devChannelPort);
+			} else if (key == "sEngineTrace") {
+				a_settings.engineTrace = value;
 			} else {
 				a_say(true, std::format("Config: unknown key '{}'", key));
 			}

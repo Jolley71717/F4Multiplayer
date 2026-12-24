@@ -65,11 +65,12 @@ namespace LinkOutbox
 
 		// a_story: a stage of the main story or of a faction's quest, for a session that shares the story only. a_safe: of a
 		// quest QuestFilter::SAFE holds, for a session that shares those (and the story) only. a_resend: the server takes it
-		// once whatever comes again, so it is sent again after a link failure our game noticed late.
-		void Add(Report a_report, bool a_story = false, bool a_safe = false, bool a_resend = false)
+		// once whatever comes again, so it is sent again after a link failure our game noticed late. a_must: another report
+		// opened something that the others wait on and only this one ends (StageMoves.h): never dropped for room or by a load.
+		void Add(Report a_report, bool a_story = false, bool a_safe = false, bool a_resend = false, bool a_must = false)
 		{
-			if (reports.size() < MAX_UNSENT) {
-				reports.push_back({ std::move(a_report), a_story, a_safe, a_resend });
+			if (a_must || reports.size() < MAX_UNSENT) {
+				reports.push_back({ std::move(a_report), a_story, a_safe, a_resend, a_must });
 			}
 		}
 
@@ -117,10 +118,10 @@ namespace LinkOutbox
 			return out;
 		}
 
-		// Progress of the game before a load.
+		// Progress of the game before a load. What must go does: the server still has what it ends.
 		void Clear()
 		{
-			reports.clear();
+			std::erase_if(reports, [](const Entry& a_entry) { return !a_entry.must; });
 			recent.clear();
 		}
 
@@ -145,6 +146,7 @@ namespace LinkOutbox
 			bool   story = false;
 			bool   safe = false;
 			bool   resend = false;
+			bool   must = false;
 		};
 
 		struct Sent
@@ -165,8 +167,10 @@ namespace LinkOutbox
 			recent.clear();
 			resentCount += again.size();
 			reports.insert(reports.begin(), std::make_move_iterator(again.begin()), std::make_move_iterator(again.end()));
-			if (reports.size() > MAX_UNSENT) {
-				reports.erase(reports.begin() + static_cast<std::ptrdiff_t>(MAX_UNSENT), reports.end());
+			for (auto i = reports.size(); i-- > 0 && reports.size() > MAX_UNSENT;) {  // the newest go, but for what must
+				if (!reports[i].must) {
+					reports.erase(reports.begin() + static_cast<std::ptrdiff_t>(i));
+				}
 			}
 		}
 

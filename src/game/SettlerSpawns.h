@@ -14,7 +14,7 @@
 // for any spawn. The host's game names it among its settlers under its spawn id (common/SettlerRoster.h), so a friend's
 // workshop mode offers Command on the copy, and a friend's job for it (SettlerRequests.h) names it by its spawn id.
 //
-// A settlement has twenty-odd settlers and a game shares at most Protocol::MAX_SPAWNS_PER_PLAYER spawns, a fight's worth.
+// A settlement has twenty settlers or more and a game shares at most Protocol::MAX_SPAWNS_PER_PLAYER spawns, a fight's worth.
 // So a settler takes none of those: the kind has Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER places of its own, counted apart
 // in the game's own book (SpawnBook::Ours) and by the server, and a fight at a full settlement still has its whole share.
 // Only the host's own game runs a settlement, so its share is the session's (MAX_IN_SESSION). What it costs: one Spawn

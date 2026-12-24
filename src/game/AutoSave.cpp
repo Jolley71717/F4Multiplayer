@@ -4,7 +4,7 @@
 #include "game/DownRules.h"
 #include "game/Downed.h"
 #include "game/Hud.h"
-#include "game/TextureFlush.h"
+#include "game/HookChain.h"
 #include "Text.h"
 
 #include <ShlObj.h>
@@ -334,6 +334,17 @@ namespace AutoSave
 				return false;
 			}
 			const auto kind = saving;
+			// Killed outright: no save of any kind is made of the dead player. The engine's own answer above already refuses
+			// one of a player dying or dead (IsSavingAllowed, +BFB3A0, ID 2228045, reads lifeState 1 and 2 off the player's
+			// ActorState at +0x130), and every save goes through it (SaveGame, +BF9330, ID 2228036, asks it first: quicksaves,
+			// the pause menu's, autosaves, the exit save). What this adds is the rest of Dead(): lifeState 5, which the
+			// game's IsDead counts too (+C73DF0, ID 2229903). Kept here, where every save asks, rather than relied on in
+			// Frame's take-back of a held autosave.
+			if (Dead()) {
+				REX::INFO("Save: {} refused: the player is dead ({})", AutoSaveRules::KindName(kind), LifeFacts());
+				ForgetReplaced(a_manager);
+				return false;
+			}
 			const bool down = Downed::HoldsSaves();
 			std::unique_lock l{ lock };
 			const auto answer = hold.Check(kind, down, Clock::now());
@@ -357,15 +368,6 @@ namespace AutoSave
 				return false;
 			}
 			return true;
-		}
-
-		// Where the five bytes at a_function + a_call call, as the game has them now.
-		std::optional<std::uintptr_t> CallAt(const REL::ID& a_function, std::size_t a_call)
-		{
-			const auto                  site = a_function.address() + a_call;
-			std::array<std::uint8_t, 5> bytes{};
-			std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
-			return TextureFlush::CallTarget(bytes, site);
 		}
 	}
 
@@ -395,12 +397,29 @@ namespace AutoSave
 			{ SAVE_TASKS, EXIT_NAME, FIXED_ASSIGN.address(), "save and quit's record of its name" },
 			{ SAVE_TASKS, EXIT_NAME_DESKTOP, FIXED_ASSIGN.address(), "save and quit to the desktop's record of its name" },
 			{ QUICKSAVE_NOW, QUICKSAVE_NOW_SAVES, saveGame, "the quicksave made at once" }, { AUTOSAVE_NOW, AUTOSAVE_NOW_SAVES, saveGame, "the autosave made at once" } } };
-		for (const auto& site : sites) {
-			if (CallAt(site.function, site.call) != site.target) {
-				REX::WARN("Save: {} is not where 1.11.240 has it (+{:X}+{:X}, another plugin's patch?); no save gate: a save made while down is not refused", site.what,
-					site.function.offset(), site.call);
+		// Each call may hold another plugin's hook instead of the game's function (docs/HOOKS.md). Ours goes in front of it and
+		// calls it. The calls that share one of ours share one original (the six saves' SaveGame, the two exit names' assign),
+		// so they go in only when each group's calls all reach one function, as HookChain::Common asks.
+		std::array<HookChain::Found, std::tuple_size_v<decltype(sites)>> found{};
+		for (std::size_t i = 0; i < sites.size(); ++i) {
+			found[i] = HookChain::AtCall(sites[i].function.address() + sites[i].call, sites[i].target);
+			if (!found[i].Chains()) {
+				REX::WARN("Save: {} is not where 1.11.240 has it (+{:X}+{:X}, another plugin's patch?); no save gate: a save made while down is not refused", sites[i].what,
+					sites[i].function.offset(), sites[i].call);
 				return false;
 			}
+		}
+		for (std::size_t i = 0; i < sites.size(); ++i) {
+			for (std::size_t j = i + 1; j < sites.size(); ++j) {
+				if (sites[i].target == sites[j].target && found[i].function != found[j].function) {
+					REX::WARN("Save: {} and {} reach different functions (another plugin hooked one and not the other?); no save gate: a save made while down is not refused",
+						sites[i].what, sites[j].what);
+					return false;
+				}
+			}
+		}
+		for (std::size_t i = 0; i < sites.size(); ++i) {
+			HookChain::Note(found[i], std::format("Save: {}", sites[i].what));
 		}
 		const auto tasks = SAVE_TASKS.address();
 		originalAllowed = reinterpret_cast<AllowedFn>(trampoline.write_call<5>(saveGame + SAVE_GAME_ASKS, &GateAsk));

@@ -26,7 +26,7 @@ INPUT_PS1=$REPO/tools/input.ps1                                      # real mous
 dc() { local w=$1; shift; bash "$RIG/dcfast.sh" "$w" "$@" 2>/dev/null | tail -1; }
 host() { dc host "$@"; }
 vm() { dc vm "$@"; }
-vmssh() { ssh -i "$VM_KEY" -o LogLevel=ERROR -o ConnectTimeout=20 "$VM_SSH" "$@" 2>/dev/null | tr -d '\r'; }
+vmssh() { ssh -n -i "$VM_KEY" -o LogLevel=ERROR -o ConnectTimeout=20 "$VM_SSH" "$@" 2>/dev/null | tr -d '\r'; }
 # the VM's dev channel is reached through an ssh tunnel on 7792 (this PC) to the game's 7790 (the VM). The tunnel lives as
 # long as its ssh, and nothing made it again: on 2026-11-09 (the 0.16.1-rc1 soak) the VM stalled for about 36 s in its graphics
 # driver, the tunnel's ssh ended with it, and every VM call after was "Connection refused" on 7792 though the VM's game
@@ -38,7 +38,7 @@ tunnel_pid() { netstat -ano 2>/dev/null | tr -d '\r' | awk '$2 == "127.0.0.1:779
 # ends instead of staying as a session that forwards nothing; BatchMode: never a prompt.
 tunnel() {
 	local i; [ -n "$(tunnel_pid)" ] && return 0
-	(ssh -i "$VM_KEY" -N -L 7792:127.0.0.1:7790 -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -o BatchMode=yes -o ConnectTimeout=20 "$VM_SSH" >/dev/null 2>&1 &)
+	(ssh -n -i "$VM_KEY" -N -L 7792:127.0.0.1:7790 -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -o BatchMode=yes -o ConnectTimeout=20 "$VM_SSH" >/dev/null 2>&1 &)
 	for i in $(seq 1 20); do sleep 0.5; [ -n "$(tunnel_pid)" ] && return 0; done; return 1
 }
 # tunnel_restart: the ssh that holds 7792 is ended (only an ssh.exe: anything else on the port is left alone, and fails) and
@@ -97,7 +97,11 @@ vm_reach_once() {
 	touch "$st"; vm_reach >&2; i=$?; rmdir "$lk"; return $i
 }
 # place <who> <x> <y> <z> <angle>: console placement (allowed by the rig rules when said; never used to stand in for movement)
-place() { local w=$1; dc "$w" "console player.setpos x $2" >/dev/null; dc "$w" "console player.setpos y $3" >/dev/null; dc "$w" "console player.setpos z $4" >/dev/null; dc "$w" "console player.setangle z $5" >/dev/null; dc "$w" "console player.setangle x 0" >/dev/null; }
+# A far jump goes one axis at a time, each given its load: a second jump sent while the first one's cells still loaded crashed the
+# game on its own grass thread (AddCellGrass, +33AC17, 2026-12-23), and a y let in just before that load set the old x again
+place() { local w=$1 p; p=$(dc "$w" pos); dc "$w" "console player.setpos x $2" >/dev/null; _place_load "$w" "$p" x "$2"; dc "$w" "console player.setpos y $3" >/dev/null; _place_load "$w" "$p" y "$3"; dc "$w" "console player.setpos z $4" >/dev/null; dc "$w" "console player.setangle z $5" >/dev/null; dc "$w" "console player.setangle x 0" >/dev/null; }
+# _place_load <who> <pos before> <axis> <to>: after a jump of two cells or more along that axis, the wait for its load
+_place_load() { [ "$(awk -v a="$(grep -oE "(^| )$3=[-0-9.]+" <<<"$2" | head -1 | sed 's/.*=//')" -v b="$4" 'BEGIN { d = a - b; if (d < 0) d = -d; print (a == "" || d >= 8192) }')" = 1 ] || return 0; sleep 10; wait_ingame "$1" 30; }
 # alive: both games answer `status`; a loading screen can outlast one call. Prints "host=ingame=true vm=ingame=true".
 alive() { local t h v; for t in 1 2 3 4; do h=$(host status | grep -o 'ingame=[a-z]*'); v=$(vm status | grep -o 'ingame=[a-z]*'); [ -n "$h" ] && [ -n "$v" ] && break; sleep 5; done; echo "host=${h:-DOWN} vm=${v:-DOWN}"; }
 # wait_ingame <who> [tries]: until that game says ingame=true (2 s apart)

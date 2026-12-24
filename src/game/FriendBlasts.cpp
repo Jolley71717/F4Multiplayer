@@ -3,7 +3,7 @@
 #include "game/FriendBlast.h"
 #include "game/GameClock.h"
 #include "game/NpcSync.h"
-#include "game/TextureFlush.h"
+#include "game/HookChain.h"
 #include "game/WorldSync.h"
 
 #include <algorithm>
@@ -363,11 +363,26 @@ namespace FriendBlasts
 			return a_function.address() + a_call;
 		}
 
-		bool Calls(std::uintptr_t a_site, const REL::ID& a_target)
+		// The calls of one function share a hook and so one original. They go in only if they reach the same function, the
+		// game's or one plugin's hook of it (ours then goes in front of it and calls it).
+		std::optional<std::uintptr_t> Calls(std::span<const std::uintptr_t> a_sites, const REL::ID& a_target, std::string_view a_what)
 		{
-			std::array<std::uint8_t, 5> bytes{};
-			std::memcpy(bytes.data(), reinterpret_cast<const void*>(a_site), bytes.size());
-			return TextureFlush::CallTarget(bytes, a_site) == a_target.address();
+			// Every site passed is written by the caller, so every one is judged. More sites than this holds are refused
+			// rather than half judged.
+			std::array<HookChain::Found, 2> found{};
+			if (a_sites.empty() || a_sites.size() > found.size()) {
+				return std::nullopt;
+			}
+			for (std::size_t i = 0; i < a_sites.size(); ++i) {
+				found[i] = HookChain::AtCall(a_sites[i], a_target.address());
+			}
+			const auto common = HookChain::Common(std::span{ found.data(), a_sites.size() });
+			if (common) {
+				for (std::size_t i = 0; i < a_sites.size(); ++i) {
+					HookChain::Note(found[i], a_what);
+				}
+			}
+			return common;
 		}
 
 		bool Reads(const Expected& a_expected)
@@ -385,10 +400,10 @@ namespace FriendBlasts
 		const auto targetsSite = Site(EXPLOSION_UPDATE, TARGETS_CALL);
 		const std::array npcSites{ Site(HAZARD_UPDATE, UPDATE_NPCS_CALL), Site(HAZARD_APPLY, APPLY_NPCS_CALL) };
 		const std::array playerSites{ Site(HAZARD_UPDATE, UPDATE_PLAYER_CALL), Site(HAZARD_APPLY, APPLY_PLAYER_CALL) };
-		const bool targetsOk = Calls(targetsSite, PROCESS_TARGETS) && Reads(EXPECTED[0]);
-		const bool hazardsOk = std::ranges::all_of(npcSites, [](auto a_site) { return Calls(a_site, HAZARD_NPCS); }) &&
-		                       std::ranges::all_of(playerSites, [](auto a_site) { return Calls(a_site, HAZARD_PLAYER); }) &&
-		                       std::all_of(EXPECTED.begin() + 1, EXPECTED.end(), Reads);
+		const bool targetsOk = targetsIn || (Calls(std::span{ &targetsSite, 1 }, PROCESS_TARGETS, "FriendBlasts: the explosion's ProcessTargets") && Reads(EXPECTED[0]));
+		const bool hazardsOk = hazardsIn || (Calls(npcSites, HAZARD_NPCS, "FriendBlasts: a hazard's spell on actors") &&
+		                                        Calls(playerSites, HAZARD_PLAYER, "FriendBlasts: a hazard's spell on the player") &&
+		                                        std::all_of(EXPECTED.begin() + 1, EXPECTED.end(), Reads));
 		if (!targetsOk) {
 			REX::WARN("FriendBlasts: the explosion's update doesn't call ProcessTargets as 1.11.240 does (another plugin's patch?); a friend's explosion hurts our player with friendly fire off too");
 		}

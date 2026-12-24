@@ -228,7 +228,7 @@ TEST("server quest authority: a friend's game adds new stages up to its budget a
 	CHECK((StagesTo(f, BOB_PEER) == std::vector<Protocol::QuestStage>{ { MQ104, 220, host } }));
 }
 
-TEST("server quest authority: a session file an older server kept a quickstart, the opening and a mod's quest in leaves them out on load; the story's stages, a timer's too, stay")
+TEST("server quest authority: a session file an older server kept a quickstart and the opening in leaves them out on load, a mod's quest waits for a plan; the story's stages, a timer's too, stay")
 {
 	const TempSessionFile file;
 	{
@@ -242,7 +242,8 @@ TEST("server quest authority: a session file an older server kept a quickstart, 
 	Server::Options options;
 	options.sessionFile = file.path.string();
 	Fixture f{ options };
-	CHECK(f.LoggedSoon("the saved session had 3 quest stage(s) no game in play reports"));
+	CHECK(f.LoggedSoon("the saved session had 2 quest stage(s) no game in play reports"));
+	CHECK(f.Logged("the saved session has 1 stage(s) of quest mods' quests; kept aside"));  // nobody gets it without a plan (below)
 	JoinFriend(f, BOB_PEER, "Bob", 0xB0B);
 	CHECK((CaughtUp(f, BOB_PEER) == std::vector<Protocol::QuestStage>{ { MQ104, 200 }, { GOODNEIGHBOR08, 1000 }, { MQ104, 210 } }));
 }

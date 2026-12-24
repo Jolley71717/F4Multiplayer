@@ -55,6 +55,12 @@ namespace Config
 		// finds the same in every game ("safe": misc quests, Far Harbor's and Nuka-World's quests under no type;
 		// src/game/QuestFilter.h SAFE). Sent to everyone in the welcome (Protocol::SessionRules::quests).
 		bool safeQuests = false;
+		// The stories of quest mods the session's players all have, and of the add-ons' quests filed under no type (Vault-Tec
+		// Workshop's), are shared too, by a plan the host's game makes (StoryShare). The host's, read as hosting starts.
+		bool shareModQuests = true;
+
+		// ... but those of these plugins (comma-separated file names), which each player keeps to themselves. The host's.
+		std::vector<std::string> questModsLeftOut;
 
 		// When hosting: plugins that may differ between players (comma-separated file names).
 		std::vector<std::string> ignoredPlugins;
@@ -109,6 +115,9 @@ namespace Config
 		// is behind loading-screen crashes.
 		bool compassMarkers = true;
 
+		// A microphone and its level near the bottom of the screen while transmitting (bTalkHud; UiTalkHud).
+		bool talkHud = true;
+
 		// An icon over a friend's stand-in while they are in the Pip-Boy or another menu (bMenuIcons; MenuIcons). Off, and
 		// not in the shipped ini: on the rig the HUD showed it only in part, or where it was first drawn (docs/DESIGN.md,
 		// Menus). Their stand-in raises its Pip-Boy and its name tag says so either way.
@@ -162,6 +171,8 @@ namespace Config
 		bool          voiceOpenMic = false;
 		std::uint32_t keyVoice = 0x05;  // mouse side button (back)
 		float         voiceRange = 60.0f;
+		std::uint32_t voiceVolume = 100;  // percent, friends' voices
+		std::string   voiceOutput;        // the device they play on, by name; "" = the system's default
 
 		// Share story/faction/side quest progress between players.
 		bool syncQuests = true;
@@ -210,7 +221,7 @@ namespace Config
 		// nothing more.
 		bool sharedWorkshopEdit = true;
 		// A weapon or armor put in a container (a plugin's, or one a player built) is given: any friend can take it from their
-		// copy of it, once (GiftBook.h). On by default since 0.30.0.
+		// copy of it, once (GiftBook.h). On by default since 0.32.0.
 		bool containerGifts = true;
 		// A player's game makes an autosave as they go down, so a bleed-out loads that moment, not an older save (AutoSaveRules.h).
 		bool saveOnDown = false;
@@ -231,6 +242,11 @@ namespace Config
 		// Not a host's rule: leveled NPCs are made with the session's roll (docs/SHARED-ROLLS.md). Off only to rule the
 		// hooks out when something goes wrong (bSharedRolls).
 		bool sharedRolls = true;
+
+		// Not a host's rule: a hook on a call another plugin hooked first goes in front of that plugin's hook and calls it
+		// (docs/HOOKS.md). Off: such a call is left to the other plugin, with a warning, and that feature of ours stays out,
+		// for a player whose other mod reads where its hook was called from (bChainHooks).
+		bool chainHooks = true;
 
 		// Not a host's rule: at a settlement the host owns, your own pieces built before the session are put away for the session
 		// (hidden, solid unless bPutAwayWalkThrough, never deleted, moved or disabled: PutAway.h), so the host's version of it is the one in the way
@@ -284,9 +300,25 @@ namespace Config
 		// Load.
 		std::string logLevel = "info";
 
+		// [beta] New movement for other players (bEngineMovement, the menu's Friends you see page): a friend's stand-in and
+		// the NPCs mirrored from their game are moved by the engine's own movement step with our step, not put on their path
+		// every frame (game/EngineDrive.h; Puppets::SetEngineDriven, what the dev command puppetdrive move on|off sets). Only
+		// how this game draws others: nothing is sent, so friends need not match. Applied at once; off by default.
+		bool engineMovement = false;
+
+		// The quest classifier in shadow mode (QuestClassifierGame.h, bQuestClassifierShadow): at the first game loaded it judges
+		// the other plugins' shared quests and logs each stage's verdict, applying none. Off by default; the menu's [beta] Quest
+		// classifier row (the Game page) turns it on, from the next game loaded (it runs once a start of the game).
+		bool questClassifierShadow = false;
+
 		// Developer control channel (see DevChannel.h). Off unless explicitly enabled.
 		bool          devChannel = false;
 		std::uint16_t devChannelPort = 7790;
+
+		// The engine trace's probes put in at the first frame and recorded from then (sEngineTrace: a comma list of
+		// trace/Probes.h's names, or all; docs/ENGINE-TRACE.md). A rig and developer key, not in the shipped ini, and
+		// honoured only with bDevChannel: otherwise nothing is patched until the dev channel's `enginetrace on`.
+		std::string engineTrace;
 
 		// Two sets of settings are the same when every one of them is (the tests: a key at its default reads as a missing key).
 		bool operator==(const Settings&) const = default;

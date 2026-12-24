@@ -736,3 +736,54 @@ TEST("drop book: a friend's drop is received only as an item a drop gives")
 	CHECK(!DropBook::Receivable(Item::kMisc, true));  // a bobblehead
 	CHECK(!DropBook::Receivable(Item::kBook, true));  // a magazine
 }
+
+// A drop whose event names no reference is looked for among the items lying near the player. The ID of an item picked up goes
+// to the next one dropped, so the drop's can be below that of one that lay there all along, or be one seen before.
+TEST("drop book: a drop is the item that came since the menu opened, whatever its ID")
+{
+	using DropBook::LooseSeen;
+	using Ref = LooseSeen::Ref;
+	constexpr std::uint32_t LOW = 0xFF000801, HIGH = 0xFF000900;
+
+	// An old gun with the higher ID lay there as the Pip-Boy opened: the one dropped has the lower, freed since.
+	LooseSeen seen;
+	const Ref old{ HIGH, 1, 50.0f };
+	seen.Opened(std::vector{ old });
+	const Ref drop{ LOW, 2, 80.0f };
+	auto      found = seen.Pick(std::vector{ old, drop });
+	REQUIRE(found);
+	CHECK(*found == 1);
+	CHECK(!seen.Pick(std::vector{ old, drop }));  // once
+
+	// It is swapped for the session's copy, and another dropped in the same menu gets its ID.
+	const Ref again{ LOW, 3, 80.0f };
+	found = seen.Pick(std::vector{ old, again });
+	REQUIRE(found);
+	CHECK(*found == 1);
+
+	// Two of a kind dropped before either is looked at: each is a drop, the nearest first.
+	const Ref close{ 0xFF000802, 4, 20.0f }, away{ 0xFF000803, 5, 40.0f };
+	found = seen.Pick(std::vector{ old, away, close });
+	REQUIRE(found);
+	CHECK(*found == 2);
+	found = seen.Pick(std::vector{ old, away, close });
+	REQUIRE(found);
+	CHECK(*found == 1);
+	CHECK(!seen.Pick(std::vector{ old, away, close }));
+
+	// The next menu notes afresh: what lies there now is no drop from it, and nothing of before is held against a new one.
+	seen.Closed();
+	seen.Opened(std::vector{ old, close });
+	CHECK(!seen.Pick(std::vector{ old, close }));
+	CHECK(seen.Pick(std::vector{ old, close, Ref{ LOW, 6, 60.0f } }) == std::optional<std::size_t>{ 2 });
+}
+
+TEST("drop book: with no menu noted, the nearest item not seen before is the drop, and the others lay there")
+{
+	using Ref = DropBook::LooseSeen::Ref;
+	DropBook::LooseSeen seen;
+	const std::vector<Ref> lying{ { 0xFF000900, 1, 300.0f }, { 0xFF000801, 2, 40.0f } };
+	CHECK(seen.Pick(lying) == std::optional<std::size_t>{ 1 });
+	CHECK(!seen.Pick(lying));
+	CHECK(!seen.Pick(std::vector<Ref>{}));
+}

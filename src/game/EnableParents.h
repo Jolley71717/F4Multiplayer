@@ -1,9 +1,11 @@
 #pragma once
 
+#include "game/ConsoleQueue.h"
 #include "game/DisabledParents.h"
 #include "game/EnableChain.h"
 #include "game/FoundDead.h"
 #include "game/Official.h"
+#include "game/StoryShare.h"
 #include "game/WorldSync.h"
 
 #include <algorithm>
@@ -332,6 +334,9 @@ namespace EnableParents
 	inline std::string Describe(const EnableChain::Plan& a_plan)
 	{
 		auto text = std::format("{} {:08X}", EnableChain::VerdictName(a_plan.verdict), a_plan.target);
+		if (a_plan.verdict == EnableChain::Verdict::kUnofficial && StoryShare::SharesPluginOf(a_plan.target)) {
+			text += " (that plugin's stories are shared: it stays off here while it is on for the friend)";
+		}
 		if (a_plan.overridden) {
 			text += " (a plugin outside the game's own files changes a link of its chain)";
 		}
@@ -350,7 +355,7 @@ namespace EnableParents
 	{
 		const auto plan = Plan(a_ref, a_sharedStory);
 		if (EnableChain::SwitchesOn(plan)) {
-			RE::Console::ExecuteCommand(std::format("{:08X}.enable", plan.target).c_str());
+			ConsoleQueue::Run(std::format("{:08X}.enable", plan.target));
 		}
 		return plan;
 	}

@@ -19,6 +19,8 @@ namespace
 	constexpr std::uint64_t ALICE = 0xA11CE0000000A11Cull;  // her game's identity
 	constexpr std::uint64_t ALICE_STEAM = 76561198000000001ull;
 	constexpr std::uint64_t MALLORY_STEAM = 76561198000000002ull;
+	constexpr std::uint64_t BOB = 0xB0B0000000000B0Bull;
+	constexpr std::uint64_t BOB_STEAM = 76561198000000003ull;
 
 	// Connects a_peer, says a_hello and returns the refusal (none: nullopt).
 	std::optional<Protocol::Reject> Refused(Fixture& a_f, PeerId a_peer, const Protocol::Hello& a_hello)
@@ -51,7 +53,7 @@ namespace
 	void LogNamesNobody(Fixture& a_f)
 	{
 		for (const auto& line : a_f.LogLines()) {
-			for (const auto value : { ALICE, ALICE_STEAM, MALLORY_STEAM }) {
+			for (const auto value : { ALICE, ALICE_STEAM, MALLORY_STEAM, BOB, BOB_STEAM }) {
 				CHECK(line.find(std::format("{:x}", value)) == std::string::npos);
 				CHECK(line.find(std::format("{:X}", value)) == std::string::npos);
 				CHECK(line.find(std::format("{}", value)) == std::string::npos);
@@ -113,6 +115,44 @@ TEST("identity binding: over Steam the same account gets its player ID back, ano
 	LogNamesNobody(f);
 }
 
+TEST("identity binding: a player in the session who says hello again as another account's player is refused, and that player stays")
+{
+	Fixture    f;
+	const auto alice = JoinOverSteam(f, 1, ALICE_STEAM, ALICE);
+	const auto bob = JoinOverSteam(f, 2, BOB_STEAM, BOB);
+	CHECK(bob != alice);
+	REQUIRE(f.fake->Settle());
+	f.fake->Take(1);
+	f.fake->Take(2);
+
+	// The same connection, already welcomed: in the session, so neither the lock nor the host's word would ask about it.
+	f.fake->Deliver(2, Protocol::Encode(Fixture::MakeHello("Bob", ALICE)));
+	const auto packet = f.fake->WaitFor(2, Type(MT::kReject));
+	REQUIRE(packet);
+	CHECK(Protocol::DecodeReject(*packet)->reason == Server::ACCOUNT_IDENTITY_REFUSAL);
+	CHECK(f.fake->WaitDisconnected(2));
+	CHECK(!f.fake->Disconnected(1));
+	CHECK(!f.Logged(std::format("dropping the old connection of player {}", alice)));
+
+	// Each still comes back as themselves.
+	CHECK(JoinOverSteam(f, 3, BOB_STEAM, BOB) == bob);
+	CHECK(!f.fake->Disconnected(1));
+	CHECK(JoinOverSteam(f, 4, ALICE_STEAM, ALICE) == alice);
+	LogNamesNobody(f);
+}
+
+TEST("identity binding: a player who says hello again as themselves keeps their player ID")
+{
+	Fixture    f;
+	const auto alice = JoinOverSteam(f, 1, ALICE_STEAM, ALICE);
+	f.fake->Take(1);
+	f.fake->Deliver(1, Protocol::Encode(Fixture::MakeHello("Alice", ALICE)));
+	const auto packet = f.fake->WaitFor(1, Type(MT::kWelcome));
+	REQUIRE(packet);
+	CHECK(Protocol::DecodeWelcome(*packet)->playerId == alice);
+	CHECK(!f.fake->Disconnected(1));
+}
+
 TEST("identity binding: a joiner without the password hears only about the password, never about the identity")
 {
 	Server::Options options;
@@ -137,11 +177,18 @@ TEST("identity binding: a joiner without the password hears only about the passw
 	f.fake->SetIdentity(3, MALLORY_STEAM);
 	f.fake->Connect(3);
 	f.fake->Deliver(3, Protocol::Encode(Fixture::MakeHello("Mallory", ALICE)));
+#ifdef _WIN32
 	CHECK(f.fake->WaitFor(3, Type(MT::kChallenge)));
 	REQUIRE(f.fake->Settle());
 	const auto rest = f.fake->Take(3);
 	CHECK(Count(rest, MT::kReject) == 0);
 	CHECK(Count(rest, MT::kWelcome) == 0);
+#else
+	// Off Windows the challenge can't be made (common/JoinProof.cpp): refused for that, and still not for the identity.
+	const auto unasked = f.fake->WaitFor(3, Type(MT::kReject));
+	REQUIRE(unasked);
+	CHECK(Protocol::DecodeReject(*unasked)->reason != Server::ACCOUNT_IDENTITY_REFUSAL);
+#endif
 	CHECK(!f.Logged("kept for another Steam account"));
 
 	// With the password: the identity's refusal, and hers stays.
@@ -213,7 +260,6 @@ TEST("identity binding: an identity with no player ID yet, or none at all, is as
 TEST("identity binding: the account an identity is kept for outlives the server, and an older session's identities bind on first use")
 {
 	const TempSessionFile file;
-	constexpr std::uint64_t BOB = 0xB0B0000000000B0Bull;
 	{
 		// A session saved before accounts were kept: Alice and Bob have player IDs, bound to no account.
 		SessionFile::Snapshot saved;
@@ -258,7 +304,7 @@ TEST("identity binding: the account an identity is kept for outlives the server,
 	}
 }
 
-TEST("identity binding: the session file keeps the accounts in layout 49, and one with none in the layout before")
+TEST("identity binding: the session file keeps the accounts in layout 55, and one with none in the layout before")
 {
 	SessionFile::Snapshot s;
 	s.contentHash = 0x1234;
@@ -293,14 +339,85 @@ TEST("identity binding: the session file keeps the accounts in layout 49, and on
 	CHECK(out->hostDeaths == s.hostDeaths);
 	CHECK(out->deadActors == s.deadActors);
 
-	// A layout a build before 49 can't read is one this build can; the one after is a later build's.
+	// A layout a build before 55 can't read is one this build can; the one after is a later build's.
 	CHECK(SessionFile::Readable(SessionFile::BOUND_ACCOUNTS));
 	CHECK(!SessionFile::Readable(SessionFile::FORMAT + 1));
 
 	// Cut short in the accounts: damaged, not half-read.
-	const std::size_t accountsAt = 4 + 2 + 4 + 8 + 4 + 2 + s.identities.size() * 12 + 4 + 4 + s.hostDeaths.size() * 4;
+	const std::size_t accountsAt = 4 + 2 + 4 + 8 + 4 + 2 + s.identities.size() * 12 + 4 + 4 + s.hostDeaths.size() * 4 + 4 /* the host's world's alias deaths, none */;
 	CHECK(!SessionFile::Decode(std::span<const std::uint8_t>{ bytes.data(), accountsAt + 8 + 4 + 8 }));
+	// Nor is a salt of 0: accounts hashed under none would be nobody's.
+	auto unsalted = bytes;
+	std::memset(unsalted.data() + accountsAt, 0, 8);
+	CHECK(!SessionFile::Decode(unsalted));
 	// An account of 0 is none that was written.
 	std::memset(bytes.data() + accountsAt + 8 + 4 + 8, 0, 8);
 	CHECK(!SessionFile::Decode(bytes));
+}
+
+// Layouts before 55 that a session is still written in, from what it holds.
+TEST("identity binding: with no identity bound a session takes the layout it always did and reads as unbound; with one it is 55 and loses nothing")
+{
+	static constexpr std::uint32_t QUEST = 0x05000800;
+	using Snapshot = SessionFile::Snapshot;
+	const auto base = [] {
+		Snapshot s;
+		s.contentHash = 0x1234;
+		s.sessionId = 0x5E55;
+		s.nextId = 3;
+		s.identities = { { ALICE, 1 }, { BOB, 2 } };
+		s.deadActors = { 0x0001D41F };
+		return s;
+	};
+	const auto hostDeaths = [](Snapshot& a_s) { a_s.hostDeaths = { 0x0001D41F }; };
+	const auto picks = [](Snapshot& a_s) {
+		a_s.storyPrints = { { QUEST, 3 } };
+		a_s.storyPicks = { { 1, QUEST, { { 4, 0, 0x05000201 } } } };
+	};
+	const auto aliasDeaths = [](Snapshot& a_s) {
+		a_s.questAliasDeaths = { { QUEST, 7 }, { 0x000BACBC, 3 } };
+		a_s.hostQuestAliasDeaths = { { 0x000BACBC, 3 } };
+	};
+	std::vector<std::pair<std::uint16_t, Snapshot>> cases;
+	const auto add = [&](std::uint16_t a_layout, auto... a_with) {
+		auto s = base();
+		(a_with(s), ...);
+		cases.emplace_back(a_layout, std::move(s));
+	};
+	add(SessionFile::OBJECT_PLACES);
+	add(SessionFile::HOST_DEATHS, hostDeaths);
+	add(SessionFile::STORY_PICKS, hostDeaths, picks);
+	add(SessionFile::QUEST_ALIAS_DEATHS, hostDeaths, aliasDeaths);
+	add(SessionFile::PICKS_AND_ALIAS_DEATHS, hostDeaths, picks, aliasDeaths);
+
+	const auto same = [](const Snapshot& a_out, const Snapshot& a_in) {
+		CHECK(a_out.identities == a_in.identities);
+		CHECK(a_out.deadActors == a_in.deadActors);
+		CHECK(a_out.hostDeaths == a_in.hostDeaths);
+		CHECK(a_out.storyPrints == a_in.storyPrints);
+		CHECK(a_out.storyPicks == a_in.storyPicks);
+		CHECK(a_out.questAliasDeaths == a_in.questAliasDeaths);
+		CHECK(a_out.hostQuestAliasDeaths == a_in.hostQuestAliasDeaths);
+	};
+	for (auto& [layout, s] : cases) {
+		const auto plain = SessionFile::Encode(s);
+		CHECK(plain[4] == layout);
+		s.accountSalt = 0x5A17;  // a server always has one: alone it changes nothing
+		CHECK(SessionFile::Encode(s) == plain);
+		const auto unbound = SessionFile::Decode(plain);
+		REQUIRE(unbound);
+		CHECK(unbound->accounts.empty());
+		CHECK(unbound->accountSalt == 0);
+		same(*unbound, s);
+
+		s.accounts = { { ALICE, IdentityBinding::Hash(0x5A17, ALICE_STEAM) } };
+		const auto bytes = SessionFile::Encode(s);
+		CHECK(bytes[4] == 55);
+		const auto bound = SessionFile::Decode(bytes);
+		REQUIRE(bound);
+		CHECK(bound->accounts == s.accounts);
+		CHECK(bound->accountSalt == s.accountSalt);
+		same(*bound, s);
+		CHECK(SessionFile::Encode(*bound) == bytes);
+	}
 }

@@ -42,11 +42,19 @@ namespace PauseHandOff
 		return a_menu == kPipboy || a_menu == kPaused || a_menu == kLooting || a_menu == kTerminal;
 	}
 
+	// The same, or their game is loading (their notice, LoadingNotice.h): its main thread is stopped in the load, so it
+	// claims nothing, and the NPCs it runs are held still in ours (NpcPlace::WhileSilent).
+	constexpr bool Stopped(std::uint8_t a_menu, bool a_loading)
+	{
+		return a_loading || Stopped(a_menu);
+	}
+
 	// A friend, as their latest state has them.
 	struct Friend
 	{
 		Spot          at;
 		std::uint8_t  menu = Protocol::MenuKind::kNone;  // the menu they are in (their status)
+		bool          loading = false;                   // their game is loading (their notice)
 	};
 
 	// An NPC our game runs, as Scan finds it (loaded and alive).
@@ -93,7 +101,7 @@ namespace PauseHandOff
 			return Why::kLately;
 		}
 		for (const auto& f : a_friends) {
-			if (!Stopped(f.menu) && RemoteEdits::Within(RemoteEdits::Distance(a_npc.at, f.at), FRIEND_RANGE)) {
+			if (!Stopped(f.menu, f.loading) && RemoteEdits::Within(RemoteEdits::Distance(a_npc.at, f.at), FRIEND_RANGE)) {
 				return Why::kRelease;
 			}
 		}

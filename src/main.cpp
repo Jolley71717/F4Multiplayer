@@ -4,18 +4,23 @@
 #include "game/GameClock.h"
 #include "game/UiMainMenuEntry.h"
 #include "game/UiPanel.h"
+#include "game/UiTalkHud.h"
 #include "game/AutoSave.h"
 #include "game/BodySave.h"
 #include "game/Equipment.h"
 #include "game/Downed.h"
 #include "game/Drops.h"
 #include "game/EnableParents.h"
+#include "game/LoadStart.h"
 #include "game/LooksMenu.h"
 #include "RewardBook.h"
+#include "game/QuestClassifierGame.h"
 #include "game/QuestRewards.h"
 #include "game/Rolls.h"
 #include "game/RadiantSync.h"
+#include "game/CreationsReply.h"
 #include "game/ExitMusic.h"
+#include "game/ExitTexture.h"
 #include "game/Face.h"
 #include "game/FastLoad.h"
 #include "game/FrameLoan.h"
@@ -31,11 +36,13 @@
 #include "game/WeaponFire.h"
 #include "game/WorldSync.h"
 #include "game/FrameStats.h"
+#include "game/PlacePick.h"
 #include "game/Perf.h"
 #include "game/UiPages.h"
 #include "game/MenuWatch.h"
 #include "game/OpenMenus.h"
 #include "game/RealTime.h"
+#include "game/Puppets.h"
 #include "game/RemotePlayers.h"
 #include "game/ItemRollHook.h"
 #include "game/RollHook.h"
@@ -51,13 +58,23 @@
 #include "Startup.h"
 #include "game/SaveGuard.h"
 #include "game/SettlementAttacks.h"
+#include "game/SettlementGoals.h"
 #include "game/SyncAnimMark.h"
 #include "game/SyncAnimProbe.h"
 #include "game/MemoryLounger.h"
+#include "game/ActivateWatch.h"
+#include "game/BenchWatch.h"
+#include "game/CellEffects.h"
 #include "game/SaveLoadHold.h"
 #include "game/Storage.h"
+#include "game/StoryHandOver.h"
+#include "game/StoryNatives.h"
+#include "game/StoryRuns.h"
 #include "game/CombatReactions.h"
+#include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
+#include "game/EngineTrace.h"
+#include "trace/Mark.h"
 #include "game/EventTap.h"
 #include "game/ExitInventory.h"
 #include "game/VatsTargets.h"
@@ -311,6 +328,13 @@ namespace
 	constexpr std::uint32_t VENDOR_RECORD = 'VNDR';
 	constexpr std::uint32_t VENDOR_VERSION = 1;
 	constexpr std::uint32_t VENDOR_MAX_LENGTH = 2 + 256 * (4 + 1 + 4 * 32);
+	constexpr std::uint32_t STORY_RECORD = 'STRY';
+	constexpr std::uint32_t STORY_VERSION = StoryRuns::RECORD_VERSION;
+	constexpr std::uint32_t STORY_MAX_LENGTH = static_cast<std::uint32_t>(StoryRuns::RECORD_SIZE * StoryRuns::MAX_RECORDS);
+	// The quests a plan held here as a script asked for them, and the stages (HandOver::Wanted).
+	constexpr std::uint32_t STARTS_RECORD = 'STRW';
+	constexpr std::uint32_t STARTS_VERSION = 1;
+	constexpr std::uint32_t STARTS_MAX_LENGTH = static_cast<std::uint32_t>(HandOver::Wanted::MAX * (5 + 2 * HandOver::Wanted::MAX_STAGES));
 	constexpr std::uint32_t REWARD_RECORD = 'QRWD';
 	constexpr std::uint32_t REWARD_VERSION = 1;
 	constexpr std::uint32_t REWARD_MAX_LENGTH = static_cast<std::uint32_t>(RewardBook::Receiver::MAX_RECORD);
@@ -366,6 +390,13 @@ namespace
 		// The friends' rewards our game judged (QuestRewards): a game restarted with this save knows them when they are sent again.
 		if (const auto rewards = QuestRewards::SaveRecord(); !rewards.empty() && a_intfc->OpenRecord(REWARD_RECORD, REWARD_VERSION)) {
 			a_intfc->WriteRecordData(rewards.data(), static_cast<std::uint32_t>(rewards.size()));
+		}
+		// The scripts of friends' stages this save keeps running with their calls on our player left out (StoryNatives): so they stay.
+		if (const auto story = StoryNatives::SaveRecord(); !story.empty() && a_intfc->OpenRecord(STORY_RECORD, STORY_VERSION)) {
+			a_intfc->WriteRecordData(story.data(), static_cast<std::uint32_t>(story.size()));
+		}
+		if (const auto starts = StoryHandOver::SaveRecord(); !starts.empty() && a_intfc->OpenRecord(STARTS_RECORD, STARTS_VERSION)) {
+			a_intfc->WriteRecordData(starts.data(), static_cast<std::uint32_t>(starts.size()));
 		}
 		// A companion's new body under way in this game (QuestSync's NewBody: a few seconds, in a game that mirrors her quest):
 		// the game that loads this save carries it on from the step it is in.
@@ -446,6 +477,16 @@ namespace
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
 					QuestRewards::LoadRecord(bytes);
 				}
+			} else if (type == STORY_RECORD && version == STORY_VERSION && length <= STORY_MAX_LENGTH) {
+				std::vector<std::uint8_t> bytes(length);
+				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
+					StoryNatives::LoadRecord(version, bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
+				}
+			} else if (type == STARTS_RECORD && version == STARTS_VERSION && length <= STARTS_MAX_LENGTH) {
+				std::vector<std::uint8_t> bytes(length);
+				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
+					StoryHandOver::LoadRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
+				}
 			} else if (type == BODY_RECORD && version == BODY_VERSION && length <= BODY_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
@@ -476,6 +517,8 @@ namespace
 		Rolls::RevertVendorRecord();
 		QuestSync::RevertBodyRecord();
 		WorldClock::RevertRecord();
+		StoryNatives::RevertRecord();
+		StoryHandOver::RevertRecord();
 	}
 
 	// bRunInBackground: while a session runs or is under way, or with the developer channel on, the game runs on while its
@@ -601,11 +644,15 @@ namespace
 				MenuWatch::Install();  // for the stress loop's menu checks (the menus dev command)
 			}
 			UiPanel::Register();  // the multiplayer menu of our own, before the main menu can open it
+			UiTalkHud::Register();
 			Hud::Install();  // the loading screen watcher, for the frame and the hang watch too
 			ExitMusic::Install();  // quitting crashed in the cells' music check after the region state was gone
+			ExitTexture::Install();  // and in the game's exit handlers, on a texture handle the texture database outlived
 			// Quitting ended the server thread without its last save (up to 15 s of kills and loot lost each time).
 			ExitMusic::AtShutdown([] {
 				shutdownStage = true;  // first: a frame message the engine dispatches from here on runs nothing
+				QuestClassifierGame::Stop();  // its worker reads scripts no more: waited for, before the game's loaders go
+				ExitTexture::AtShutdown();  // before the session's: the Pip-Boy light's texture let go while the texture database is surely there
 				try {
 					Session::Shutdown();
 				} catch (const std::exception& e) {
@@ -616,6 +663,9 @@ namespace
 			CallGuardSetup::LookForHooks("game data ready");  // and which of them hooks a function the call guard guards
 			RollHook::OnDataReady();  // before any session: the plugins' names key every roll
 			EnableParents::OnDataReady();  // before any save: which references are off as their plugins have them
+			SettlementGoals::OnDataReady();  // before any save: the targets as the plugins have them
+			Downed::OnDataReady();  // a Stimpak's test for a companion is not to take our player for one
+			QuestClassifierGame::OnDataReady();  // shadow mode (bQuestClassifierShadow): only counts the quests with scripts bound yet
 			Session::Initialize();
 			gameDataReady = true;
 			REX::INFO("Game data ready");
@@ -649,6 +699,7 @@ namespace
 						step("the session", [] { Session::OnBeforeSaveOrLoad(true); });
 						step("the lent frames", [] { FrameLoans::BeforeLoad(); });  // the extra data of the pieces we lent is let go while the old world is still there
 						step("Havok", [] { HavokGuard::BeforeSaveOrLoad(); });  // a reset under way is ended (enabled) before the load
+						step("the item work", [] { Equipment::BeforeLoad(); });  // each actor settles again after the load before item work
 						step("the faces", [] { Face::ForgetCopies(); });  // the load sets runtime form IDs back: a mark could name another NPC
 						step("the inert shots", [] { InertShots::BeforeLoad(); });  // after DespawnAll: every inert shot in flight is handed to the load, which frees it
 						step("the strays", [] { SaveGuard::BeforeLoad(); });  // after DespawnAll (OnBeforeSaveOrLoad): what of ours is on its way out as the load comes
@@ -757,6 +808,7 @@ namespace
 			break;
 		case F4SE::MessagingInterface::kPostLoadGame:
 		case F4SE::MessagingInterface::kNewGame:
+			ConsoleQueue::OnLoadEnded();  // first: what a console load's walk still holds for the world before is dropped (ConsoleHold.h)
 			RunAfterLoad([loaded = a_msg->type == F4SE::MessagingInterface::kPostLoadGame, hold = SaveLoadHold::Global().Newest()] {
 				// An exception must not keep the hold from ending.
 				try {
@@ -769,6 +821,7 @@ namespace
 						Session::OnGameLoaded(!loaded);
 						WorldClock::AfterLoad();  // after the session's: a lock of ours the save held goes, unless the session wants it
 						Hud::OnGameLoaded();
+						QuestClassifierGame::OnGameLoaded();
 						HavokGuard::OnGameLoaded();
 						SyncAnimMark::OnGameStart();  // a save made with the player stuck in no synced animation loads stuck
 						MemoryLounger::OnGameStart();  // ... or one left without controls by a memory's lounger (LoungerRescue.h)
@@ -884,7 +937,12 @@ namespace
 					GateInput();
 					SyncAnimMark::Frame();  // a game that starts with the player marked as in a synced animation gets no input
 					MemoryLounger::Frame();  // a press on a memory's lounger that took the controls and never seated the player
+					BenchWatch::Frame();  // an E at a crafting bench, until its menu opens or what ended the way in is said (GitHub #816)
 				}
+			}
+			if (a_onMain) {
+				PERF_SCOPE("UiTalkHud");
+				UiTalkHud::Frame();
 			}
 			{
 				PERF_SCOPE("RealTime");
@@ -898,6 +956,7 @@ namespace
 				PERF_SCOPE("QuestWatch");
 				QuestWatch::Frame();  // the actors of a few quests, logged as they go missing or come back (GitHub #865)
 			}
+			EngineTrace::Frame();  // the engine trace's line while it records, and its players filter's list (dev and rig only)
 			InertShots::Frame();  // inert shots that are stale or in a cell no longer attached are ended
 			PERF_SCOPE("Menu");
 			UiPages::Frame();  // after Session: a button's action sees this frame's connection state
@@ -984,7 +1043,16 @@ namespace
 		bool             Quitting() { return ::Quitting(); }
 		NestedPump::Seen Where() { return WhereDispatched(); }
 		void             Posted() { SaveLoadHold::Global().RunPosted(); }
-		void             Frame() { lastOutcome = RunFrame(true); }
+		void             Frame()
+		{
+			// The engine trace orders the engine's calls against our frame work (trace/Mark.h); one byte read when it isn't on.
+			Trace::Mark(Trace::MarkId::kFrame, 0, 0);
+			struct End
+			{
+				~End() { Trace::Mark(Trace::MarkId::kFrame, 0, 1); }
+			} end;
+			lastOutcome = RunFrame(true);
+		}
 		void             Deferred()
 		{
 			std::scoped_lock l{ frameThreadsLock };
@@ -1292,25 +1360,27 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	}
 	// Before F4SE::Init opens (and empties) the log: the last launches' logs are kept.
 	const auto notKept = Log::RotateBeforeInit(a_f4se->GetSaveFolderName());
-	// 1102 of 2048 bytes used: sixty-nine 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
+	// 1256 of 2048 bytes used: eighty 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
 	// calls to the same hook) (WorkshopSync::InstallNumbers' thirteen, one for each figure the
 	// workshop bar asks for; WorkshopSync::InstallSettlers' four (the give-command and InstallTransfers' three);
 	// WorkshopSync::InstallBenchUse's two (the activate event and the workshop key's search);
-	// TextureWait::Install's one call, Face::Install's six share one,
-	// Equipment::InstallFrameUse's two, RollHook::Install's one, ItemRollHook::Install's forty-one calls share eight (the
-	// random float, an inventory's start, a container's leveled entries, an outfit, death items, a leveled list and the two
-	// levels), WorkshopSync::InstallCrafting's and InstallLights' one each,
+	// TextureWait::Install's one call, LoadStart::Install's two door teleport calls share one, ConsoleQueue::Install's one, PlacePick::Install's one, Face::Install's six share one,
+	// Equipment::InstallFrameUse's two, Equipment::InstallFrameGate's three share one (the container menu's item move), RollHook::Install's one, ItemRollHook::Install's forty-three calls share ten (the
+	// random float, an inventory's start, a container's leveled entries, an outfit, death items, a leveled list, the two
+	// levels and the player's level in a list's pick and its use-all branch), WorkshopSync::InstallCrafting's and InstallLights' one each,
 	// WorkshopSync::InstallPicks' nineteen calls share fifteen (the pick test, the store test, the scrap button, the scrap key,
 	// the move button, the menu's Accept, the menu's Store key, the scrap confirmation's Yes, the store box's Yes, the general
 	// pick's run and filter, the wire pick's run and filter, and both picks' casts and hits), CombatReactions::Install's
-	// one, EffectTasks::Install's one, ExitInventory::Install's one, KillBlasts::Install's two share one,
+	// one, EffectTasks::Install's one, ExitInventory::Install's one, KillBlasts::Install's two share one, Puppets::InstallMoveStep's one,
 	// SyncAnimProbe::Install's two share one, KillMoveSync::InstallXpHook's one,
+	// CellEffects::Install's five calls share four (debris's two share one; an effect's attach, an explosion's strike and its reach one each),
 	// FriendBlasts::Install's five share three (the explosion's targets' one call, and a hazard's NPCs' and its player's two each),
 	// FriendBot::Install's two share one (dev channel only), AutoSave::Install's nine share five (the save gate, the three kinds of save it tells apart, and the exit save's name),
 	// Storage::InstallGather's two share one,
 	// VatsTargets::Install's four share one, Downed::Install's ten share one, EventTap::Install's two share one), HavokGuard::Install's
 	// two detours (2 x 56), and
 	// InertShots::Install's jump (a 14-byte branch stub and a 10-byte continuation) and its impact check's four calls (sharing one stub).
+	// The engine trace (src/trace) takes none of it: its stubs are in 64 KB of its own near the game's code.
 	F4SE::Init(a_f4se, { .trampoline = true, .trampolineSize = 2048 });
 	Log::InstallScrubber();
 	mainThread = std::this_thread::get_id();
@@ -1346,6 +1416,9 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 
 	F4SE::GetTaskInterface()->AddTaskPermanent(OnFrame);
 	TextureWait::Install();  // before every move, the texture requests the walk owes are handed over (TextureFlush.h)
+	LoadStart::Install();    // a door's Activate notes the move it queues, told as a door's (LoadingNotice.h)
+	PlacePick::Install();  // a friend's job whose marker isn't loaded here gets that very marker from its place (PlacePickRules.h)
+	ConsoleQueue::Install();  // our console commands asked for while the engine runs its console queue (a console save or load) wait for its end (ConsoleHold.h)
 	HavokGuard::Install();   // Havok's angle loop ends on a NaN instead of spinning for ever (HavokNan.h)
 	InertShots::Install();   // a friend's or a copy's missile flies here with no blast of its own (InertShot.h)
 	CombatReactions::Install();  // a queued hit reaction skips a victim disabled since (a replaced stand-in), which crashed in EnterCombat (CombatReaction.h)
@@ -1354,16 +1427,23 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	ExitInventory::Install();    // quitting from workshop mode crashed at the shutdown's end in an inventory list's destructor (ExitInventory.h)
 	AutoSave::Install();         // no save while down in a session but the host's bSaveOnDown autosave (AutoSaveRules::SaveGate)
 	FriendBot::Install();        // dev channel only: the friend bot lets go of the player before the engine's save check and Pip-Boy key ask whether it is AI-driven (FriendBotPlan.h)
+	EngineTrace::Install();      // dev and rig only: with bDevChannel, sEngineTrace's probes are put in at the first frame; none otherwise (docs/ENGINE-TRACE.md)
 	FriendBlasts::Install();     // a friend's explosion, and the fire it leaves, pass our player and our companions by with friendly fire off (FriendBlast.h)
+	ActivateWatch::Install();    // dev channel only: the player's activate presses can be logged (controls watch; ActivateWatch.h)
 	SyncAnimMark::InstallConstructorFix();  // no actor built from now on starts marked as in a synced animation
 	SyncAnimProbe::Install();    // paired animations (kill moves) seen as they start, for KillMoveSync (and logged with the dev channel)
 	KillMoveSync::InstallXpHook();  // a friend's kill move replayed here doesn't also give our player its kill XP (KillMoves.h)
 	KillBlasts::Install();       // the console's kill (which lands a friend's game's deaths here) and Papyrus's Actor.Kill crashed on a torso with no limb value: a flying ant swarm's (KillBlast.h)
+	CellEffects::Install();      // debris, effects and explosions thrown in a cell that isn't loaded here are left out: a quest stage that cripples a robot far away crashed the game (CellEffect.h)
 	WeaponFire::SetHandThrowables(Config::Get().grenadeInHand);  // a friend's grenade in their stand-in's hand (HandThrowable.h)
 	WeaponFire::SetShotTrails(Config::Get().friendShotTrails);  // a friend's plain bullet or beam flies inert (AttackKind::ShotReplay)
 	Face::Install();         // friends' stand-ins get their own head, built the way the player's is (FaceHeads.h)
 	VatsTargets::Install();  // VATS never targets a friend's stand-in (bVatsSkipsFriends; VatsTargetRules.h)
 	Downed::Install();       // the camera's way back from a down never loops on its own transition (DownRules::Camera::Pushed)
+	Puppets::InstallMoveStep();  // installed for everyone, bEngineMovement on or off: off, the hook only reads an atomic and does nothing, so the menu's switch applies at once. A live puppet can be moved by the engine's own movement step (dev puppetdrive move; EngineDrive.h)
+	if (Config::Get().engineMovement) {
+		Puppets::SetEngineDriven(true);  // [beta] bEngineMovement, the menu's New movement for other players (refused, logged, if not hooked)
+	}
 	Equipment::InstallFrameUse();  // what turns our player away from a power armor frame is mended first (FrameUse.h)
 	Equipment::SetFrameGate(&RemotePlayers::KeepOutOfFrame);  // a copy of a friend's frame is theirs (FriendFrame.h)
 	Equipment::InstallFrameGate();  // and its Transfer
@@ -1375,8 +1455,10 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	WorkshopSync::InstallPicks();     // the host's pieces at its settlement can be wired by a friend, never grabbed, stored or scrapped (SharedWorkshop.h)
 	WorkshopSync::InstallSettlers();  // a friend's job for one of the host's settlers is asked of the host's game (SettlerRequests.h)
 	WorkshopSync::InstallBenchUse();  // a friend's E at the host's workbench opens workshop mode there, their game claiming nothing
+	WorkshopSync::InstallScrapAll();  // the console's ScrapAll is refused on a friend's game in a session (it scraps the host's pieces there alone)
 	VirtualPad::Install();  // the dev channel's virtual gamepad: the game's XInput imports (dev channel only)
 	UiMainMenuEntry::Install();  // a Multiplayer entry in the main and pause menus, after Load (UiMainMenuPlace.h)
+	CreationsReply::Install();   // Bethesda.net's answer for the Creations menu reaches only a menu that still exists (a vanilla crash)
 
 	if (const auto serialization = F4SE::GetSerializationInterface()) {
 		serialization->SetUniqueID(SERIALIZATION_ID);

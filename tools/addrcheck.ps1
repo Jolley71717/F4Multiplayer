@@ -523,6 +523,45 @@ if ($null -ne $refresh -and $null -ne $unpack) {
 	}
 }
 
+# Debris and effects in a cell that isn't loaded, whose attach to the cell's node CellEffects::Install guards
+# (src/game/CellEffect.h): the two calls of the debris's constructor and the effect's call of QueueNodeAttach (the plugin
+# checks these calls itself at load); QueueNodeAttach's unchecked reference on the node at +0x5C, where the game crashed;
+# the constructor's way out with no cell at +0x17D; and the count and the array it reads the node from at +0x1EC.
+$debris = Resolve 2212059
+$attach = Resolve 2229188
+Report ($debris -eq 0x76C390) ('the debris effect''s constructor ID 2212059 is +{0:X}' -f $debris)
+Report ($attach -eq 0xC45970) ('QueueNodeAttach ID 2229188 is +{0:X}' -f $attach)
+if ($null -ne $debris -and $null -ne $attach) {
+	foreach ($site in @(@(2197355, 0x1C7, $debris, 'the debris''s spawn calls its constructor'), @(2198917, 0x447, $debris, 'a weapon''s shell casing calls the debris''s constructor'),
+			@(2212112, 0x1C9, $attach, 'an effect''s attach calls QueueNodeAttach'))) {
+		$fn = Resolve $site[0]
+		if ($null -eq $fn) {
+			Report $false ('cell effect caller {0}: not in the Address Library' -f $site[0])
+			continue
+		}
+		$at = $fn + $site[1]
+		$call = BytesAt $at 5
+		Report ($call[0] -eq 0xE8 -and ($at + 5 + [BitConverter]::ToInt32($call, 1)) -eq $site[2]) ('{0}+0x{1:X} (+{2:X}): {3}' -f $site[0], $site[1], $at, $site[3])
+	}
+	Report (HexMatches (BytesAt ($attach + 0x58) 8) 'F0 FF 47 08 F0 FF 46 08') 'QueueNodeAttach takes its references on the model and the node with no test'
+	Report (HexMatches (BytesAt ($debris + 0x17D) 9) '48 85 C0 0F 84 A6 02 00 00') 'the debris effect''s constructor has its way out with no cell'
+	Report (HexMatches (BytesAt ($debris + 0x1EC) 20) '66 3B 88 32 01 00 00 73 0D 48 8B 80 28 01 00 00 4C 8B 40 20') 'the debris effect reads its node as child 4 of the cell''s 3D'
+}
+# An explosion's two passes over the cell's physics world, skipped where it has none (the same header): the one call of
+# each, and the unchecked read of the world (+0x60) in each, at the first of which the game crashed.
+foreach ($pass in @(@(2236648, 0x20B, 2236666, 0xD6, '48 8B 43 60', 'strike'), @(2236681, 0x57, 2236677, 0x666, '49 8B 7D 60', 'reach'))) {
+	$fn = Resolve $pass[0]
+	$to = Resolve $pass[2]
+	if ($null -eq $fn -or $null -eq $to) {
+		Report $false ('an explosion''s {0}: {1} or {2} is not in the Address Library' -f $pass[5], $pass[0], $pass[2])
+		continue
+	}
+	$at = $fn + $pass[1]
+	$call = BytesAt $at 5
+	Report ($call[0] -eq 0xE8 -and ($at + 5 + [BitConverter]::ToInt32($call, 1)) -eq $to) ('{0}+0x{1:X} (+{2:X}) calls an explosion''s {3}' -f $pass[0], $pass[1], $at, $pass[5])
+	Report (HexMatches (BytesAt ($to + $pass[3]) 4) $pass[4]) ('an explosion''s {0} reads the cell''s world with no test' -f $pass[5])
+}
+
 # The inventory list's destructor, whose one call of RemoveAllAgents ExitInventory::Install guards (src/game/ExitInventory.h):
 # at +0x7C it loads the inventory interface's singleton (mov rcx,[rip+disp32]) and at +0x87 calls RemoveAllAgents with
 # it; RemoveAllAgents takes its lock and then reads the agent array's size through this (+0xC8) at +0x27, where the

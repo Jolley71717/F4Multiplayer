@@ -3,7 +3,9 @@
 
 #include "ServerFixture.h"
 
+#include "DropStore.h"
 #include "SessionFile.h"
+#include "game/DropBook.h"
 
 using namespace TestServer;
 using namespace std::chrono_literals;
@@ -285,15 +287,15 @@ TEST("server drops: a drop past the session's share is refused to its dropper on
 	JoinAs(f, 2, "Bob", 0xB);
 	Clear(f, { 1, 2 });
 	StandBy(f, 1, Gun(1));
-	for (std::uint64_t n = 1; n <= 256; ++n) {
+	for (std::uint64_t n = 1; n <= DropStore::Limits{}.perOwner; ++n) {
 		f.fake->Deliver(1, Protocol::Encode(Gun(n), MT::kReportDrop));
 	}
 	Clear(f, { 1, 2 });
-	f.fake->Deliver(1, Protocol::Encode(Gun(999), MT::kReportDrop));
+	f.fake->Deliver(1, Protocol::Encode(Gun(50000), MT::kReportDrop));
 	const auto refused = Placed(Received(f, 1));
 	REQUIRE(refused.size() == 1);
 	CHECK(refused[0].dropId == 0);
-	CHECK(refused[0].nonce == 999);
+	CHECK(refused[0].nonce == 50000);
 	CHECK(Placed(Received(f, 2)).empty());
 }
 
@@ -524,4 +526,36 @@ TEST("server drops: a drop or gift far from its dropper is refused; one made jus
 	refused = Placed(Received(f, 1));
 	REQUIRE(refused.size() == 1);
 	CHECK(refused[0].dropId == 0);
+}
+
+// Four games: every gun dropped from the Pip-Boy by a player whose old gun lies there too is told to each of them, the late
+// one with the list, though each drop has the ID the one before it had (the engine gives a freed ID out again).
+TEST("server drops: drops that have the last one's ID each reach three games and a late joiner")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice", 0xA);
+	JoinAs(f, 2, "Bob", 0xB);
+	JoinAs(f, 3, "Carol", 0xC);
+	Clear(f, { 1, 2, 3 });
+
+	using Ref = DropBook::LooseSeen::Ref;
+	const Ref           old{ 0xFF000900, 1, 50.0f };
+	DropBook::LooseSeen seen;
+	seen.Opened(std::vector{ old });
+	std::size_t told = 0;
+	for (std::uint32_t i = 0; i < 3; ++i) {
+		const std::vector<Ref> lying{ old, { 0xFF000801, 2 + i, 80.0f } };
+		const auto             found = seen.Pick(lying);
+		if (found && lying[*found].id == 0xFF000801) {
+			Drop(f, 1, Gun(100 + i));  // reported, offered and swapped: its ID is free again
+			++told;
+		}
+	}
+	CHECK(told == 3);
+	CHECK(Placed(Received(f, 2)).size() == 3);
+	CHECK(Placed(Received(f, 3)).size() == 3);
+	const auto dave = f.Join(4, Fixture::MakeHello("Dave", 0xD));
+	REQUIRE(dave);
+	SendRecord(f, 4, { dave->sessionId, {}, {} });
+	CHECK(Listed(Received(f, 4)).first.size() == 3);
 }

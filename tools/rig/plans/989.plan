@@ -1,0 +1,94 @@
+# 989.plan: the rig recipe of the pull request "Workshop copies: run the bookkeeping script's HandleDeletion before a copy is
+# deleted, so its markers go too". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 989
+# The host builds an Automatron resource scanner (DLCRobot's TERM 01003ECA, at load index 01 on the rig) at Sanctuary. Its base
+# carries a script beside the settlement's bookkeeping one, so the friend's copy starts its scripts, and WorkshopObjectScript's
+# OnInit places the scanner's furniture marker there (bPlaceMarkerOnCreation, FurnitureBase: the eyebot pod, FURN 01009AFC). A bed
+# or a chair would not do: a copy whose base carries the bookkeeping script alone starts no script and places nothing, so it has
+# nothing to clean up. The host then scraps its scanner (the engine's own scrap, dev wsscrap ... engine), and the friend's game
+# deletes its copy. The engine trace in the friend's game shows the order: VM_DispatchMethodCall (+211D030, the queued
+# HandleDeletion) before TESObjectREFR_SetDelete (+4FAAE0) of the copy, both inside the plugin's frame work, and the marker deleted
+# after by the HandleDeletion that ran in the VM.
+# Set-up by console or the dev channel, said so: Sanctuary SetOwnedByPlayer in the host's game, the scanner placed by console and
+# finished with the engine's own steps (wsreport place ... quiet, wsfinish), the host's scrap by dev wsscrap. Both players walk to
+# the workbench and the friend to the copy (real movement); no movement is injected. No saves.
+# Not asserted with the trace:
+# - which deletion is the marker's: TESObjectREFR_SetDelete counts every reference deleted while recording (a projectile too), so
+#   the marker's own deletion is read from its reference (refinfo: deleted=true) and the count only has to cover the copy and it.
+# - the frame grouping of `order` counts every method call queued and every deletion: in a quiet scene the frame that deleted the
+#   copy holds the queued call first; another call queued in a later frame that also deleted the marker would read as a break.
+#   firstBroke= and the CSV say which.
+
+title  Workshop copies: a copy and the markers its scripts placed go together
+pr     989
+cell   SanctuaryExt
+restore latest
+timeline both 'WorkshopSync: copy [0-9A-F]{8} .*goes'
+
+# ---- set-up: Sanctuary the host's, both at its workbench, its workshop opened once ------------------------------------------------------
+step setup
+dc host console 000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1 -- Sanctuary the host's (console)
+run walkto.sh host 000250FE 1 400 90
+run walkto.sh vm 000250FE 1 600 90
+need host workshop 'inArea=true' -- the host stands in Sanctuary's build area
+dc host workshop enter
+until host workshop 'menu=true' 10
+wait 2
+enduntil
+dc host menu MessageBoxMenu hide
+dc host workshop exit
+until host workshop 'menu=false' 10
+wait 2
+enduntil
+
+# ---- 1. the host builds a scanner: the friend's copy starts its scripts and places its marker ------------------------------------------
+step copy-built
+set PIECE host 'wsreport place 01003ECA 000250FE quiet' '([0-9A-F]{8})'
+until host 'refinfo $PIECE' '3d=true' 10
+wait 1
+enduntil
+dc host wsfinish $PIECE 000250FE
+expect reply '^finished' -- the host's scanner placed with the engine's own steps (its scripts, its placed event)
+until vm 'wspower copies' '[0-9A-F]{8}( \(not loaded\))?=[0-9]+:$PIECE' 15
+wait 2
+enduntil
+set COPY vm 'wspower copies' '([0-9A-F]{8})( \(not loaded\))?=[0-9]+:$PIECE'
+run walkto.sh vm $COPY 1 250 60
+until vm 'scriptvars $COPY WorkshopObjectScript myFurnitureMarkerRefs' 'myFurnitureMarkerRefs=\[[1-9]' 15
+wait 2
+enduntil
+set POD vm 'refs 42 800' '([0-9A-F]{8}) base=01009AFC'
+need vm 'refinfo $POD' 'deleted=false' -- the copy's marker stands in the friend's game
+
+# ---- 2. the host scraps it: HandleDeletion queued first, then the copy deleted, then the marker gone --------------------------------
+step copy-scrapped
+dc vm enginetrace on VM_DispatchMethodCall,TESObjectREFR_SetDelete,f4mp_frame
+dc vm enginetrace ring VM_DispatchMethodCall,TESObjectREFR_SetDelete,f4mp_frame
+dc vm enginetrace only all
+dc vm enginetrace clear
+dc host wsscrap $PIECE engine
+waitfor vm 'WorkshopSync: copy $COPY \(base 01003ECA\) goes: its WorkshopObjectScript\.HandleDeletion queued first' 30
+until vm 'refinfo $POD' 'deleted=true|no such reference' 10
+wait 2
+enduntil
+wait 3
+dc vm enginetrace off
+dc vm enginetrace dump
+expect vm none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
+expect vm count 'WorkshopSync: copy $COPY \(base 01003ECA\) goes: its WorkshopObjectScript\.HandleDeletion queued first' == 1 -- once for the copy deleted
+expect vm none 'WorkshopSync: copy [0-9A-F]{8}: the VM would not queue' -- the VM queued it
+expect vm has 'EngineTrace: VM_DispatchMethodCall on calls=[1-9][0-9]* main=[1-9]' -- a method call queued on the main thread
+expect vm has 'EngineTrace: TESObjectREFR_SetDelete on calls=([2-9]|[1-9][0-9]+) ' -- the copy and its marker deleted, at least
+dc vm enginetrace between f4mp_frame VM_DispatchMethodCall,TESObjectREFR_SetDelete
+expect reply 'spans=[1-9][0-9]* inside=([2-9]|[1-9][0-9]+) .*stale=0 offMain=0 .*dropped=0 lost=0' -- the call queued and the copy deleted inside our frame work
+dc vm enginetrace order VM_DispatchMethodCall TESObjectREFR_SetDelete
+expect reply 'groups=[1-9][0-9]* held=[0-9]+ broke=0 .*dropped=0 lost=0 verdict=pass' -- HandleDeletion queued before the copy's delete, in the frame that deleted it
+dc vm refinfo $POD
+expect reply 'deleted=true|no such reference' -- the copy's marker is gone from the friend's game
+dc vm net status
+expect reply 'copyCleanup\(called=[1-9][0-9]* unbound=[0-9]+ failed=0\)' -- the friend's game queued it, none failed
+report vm 'EngineTrace: TESObjectREFR_SetDelete on calls'
+
+# ---- the whole run ---------------------------------------------------------------------------------------------------------------------
+final
+expect vm none 'WorkshopSync: copy [0-9A-F]{8}: the VM would not queue' -- no copy's HandleDeletion was refused by the VM

@@ -57,6 +57,7 @@ namespace AttackBook
 	inline constexpr std::string_view FAR_HARBOR = "DLCCoast.esm";
 	inline constexpr std::string_view AUTOMATRON = "DLCRobot.esm";
 	inline constexpr std::string_view NUKA_WORLD = "DLCNukaWorld.esm";
+	inline constexpr std::string_view WASTELAND_WORKSHOP = "DLCworkshop01.esm";
 
 	// The random attacks the story manager starts from WorkshopEventAttack: Fallout4.esm's, and the add-ons' (read off
 	// their files: every one is WorkshopAttackScript and REScript with the same aliases and stages, none overriding the
@@ -67,11 +68,14 @@ namespace AttackBook
 	// and 02) are WorkshopSynthAttackScript, which extends WorkshopAttackScript with the same stages and aliases: their 10
 	// moves the settlement's infiltrator settlers (an alias filled by conditions, not created: the settlement's own NPCs)
 	// into their Synths collection and their 20 turns them hostile, so a mirror, defused before 20, leaves them settlers;
-	// the host's turn on our player as the host's NPCs do. Not here: Preston's "Defend X" jobs (MinRadiantOwned*), shared
+	// the host's turn on our player as the host's NPCs do. Wasteland Workshop's come from the same event under a branch of
+	// its own, rolled where a settlement's cages lure their kind (the DLC02WorkshopRatingAttack* values on the workbench);
+	// the same script, aliases and stages, their 10 merging a second collection into the attackers as Automatron's do.
+	// Not here: Preston's "Defend X" jobs (MinRadiantOwned*), shared
 	// as radiants, the host's run alone (src/game/RadiantRules.h, Entry::attack); the Castle's siege, the host's too but
 	// of another shape (SIEGES); VRWorkshopShared_AttackQuest (Fallout4.esm 0024A38D) is no settlement attack (a Creation
 	// Club VR workshop's wave: no WorkshopAttackScript, no event, no Workshop alias).
-	inline constexpr std::array<Attack, 26> ATTACKS{ {
+	inline constexpr std::array<Attack, 37> ATTACKS{ {
 		{ FALLOUT4, 0x00097CC6, "WorkshopSuperMutantAttack01" },
 		{ FALLOUT4, 0x00097CC7, "WorkshopFeralGhoulAttack01" },
 		{ FALLOUT4, 0x000C97A8, "WorkshopGunnerAttack01" },
@@ -98,6 +102,17 @@ namespace AttackBook
 		{ NUKA_WORLD, 0x00035F1C, "DLC04WorkshopBOSAttack01" },
 		{ NUKA_WORLD, 0x00035F1D, "DLC04WorkshopBOSAttack02" },
 		{ NUKA_WORLD, 0x0003638B, "DLC04WorkshopBOSAttack03" },
+		{ WASTELAND_WORKSHOP, 0x00000829, "DLC02WorkshopMirelurkAttack01" },
+		{ WASTELAND_WORKSHOP, 0x00000831, "DLC02WorkshopDogAttack01" },
+		{ WASTELAND_WORKSHOP, 0x00000838, "DLC02WorkshopMoleratAttack01" },
+		{ WASTELAND_WORKSHOP, 0x00000895, "DLC02WorkshopDeathclawAttack01" },
+		{ WASTELAND_WORKSHOP, 0x00000896, "DLC02WorkshopGunnerAttack01" },
+		{ WASTELAND_WORKSHOP, 0x00000897, "DLC02WorkshopRadscorpionAttack01" },
+		{ WASTELAND_WORKSHOP, 0x00000898, "DLC02WorkshopSuperMutantAttack01" },
+		{ WASTELAND_WORKSHOP, 0x0000090B, "DLC02WorkshopYaoGuaiAttack01" },
+		{ WASTELAND_WORKSHOP, 0x00000CEC, "DLC02WorkshopInsectAttack01" },
+		{ WASTELAND_WORKSHOP, 0x00000CEE, "DLC02WorkshopRaiderAttack01" },
+		{ WASTELAND_WORKSHOP, 0x00000CFB, "DLC02WorkshopFeralGhoulAttack01" },
 	} };
 
 	// Two file names are the same file (the game compares them so).
@@ -178,8 +193,26 @@ namespace AttackBook
 		bool  hostOwns = false;         // the host owns the settlement (their word)
 		bool  objectiveShown = false;   // we show the siege's objective now
 		bool  loadedHere = false;       // the settlement is 3D-loaded here: our player is there
-		bool  hostAttackersHere = false;  // the host's attackers' copies stand at the settlement here lately
+		bool  hostAttackersHere = false;  // the host's attackers stand at the settlement here lately (IsAttacker)
 	};
+
+	// An NPC near a settlement under the host's attack, as this game sees it.
+	struct NpcAt
+	{
+		bool alive = false;
+		bool shown = false;    // enabled, its 3D loaded
+		bool hostile = false;  // to our player
+		bool inReach = false;  // in the workbench's cell or worldspace, near enough
+	};
+
+	// Whether it is one of the attackers (hostAttackersHere). By what it is to our player, not by how it came here: the
+	// Castle's waves are placed actors out of a holding cell (TheCastleAttackersHoldingCell), mirrored and never copied, an
+	// attack's raiders are copies of the host's, one our player hit may be run by our game now, and one of our own may stand
+	// for the host's (a twin). A defender the host shared before the settlement took it in is none.
+	constexpr bool IsAttacker(const NpcAt& a_npc)
+	{
+		return a_npc.alive && a_npc.shown && a_npc.hostile && a_npc.inReach;
+	}
 
 	enum class SiegeStep : std::uint8_t
 	{
@@ -587,7 +620,7 @@ namespace AttackBook
 		bool    hasObjective = false;           // the quest has OBJECTIVE (the creature attacks have none)
 		bool    objectiveShown = false;         // we show OBJECTIVE now
 		bool    loadedHere = false;             // the workbench is 3D-loaded here: our player is at the settlement
-		bool    hostAttackersHere = false;      // copies of friends' NPCs, alive, stand at the settlement here lately
+		bool    hostAttackersHere = false;      // the host's attackers stand at the settlement here lately (IsAttacker)
 		bool    startTried = false;             // a start was asked and hasn't run (or gave up)
 	};
 

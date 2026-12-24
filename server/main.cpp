@@ -152,8 +152,8 @@ int main(int argc, char* argv[])
 		} else if (unsigned percent = 0; arg == "--catch-up-xp" && hasValue && ParseNumber(argv[i + 1], percent) && percent <= Protocol::SessionRules::MAX_CATCH_UP_XP) {
 			options.rules.catchUpXp = static_cast<std::uint8_t>(percent);
 			++i;
-		} else if (unsigned percent = 0; arg == "--group-difficulty" && hasValue && ParseNumber(argv[i + 1], percent) && percent <= Protocol::SessionRules::MAX_GROUP_DIFFICULTY) {
-			options.rules.groupDifficulty = static_cast<std::uint8_t>(percent);
+		} else if (unsigned groupPercent = 0; arg == "--group-difficulty" && hasValue && ParseNumber(argv[i + 1], groupPercent) && groupPercent <= Protocol::SessionRules::MAX_GROUP_DIFFICULTY) {
+			options.rules.groupDifficulty = static_cast<std::uint8_t>(groupPercent);
 			++i;
 		} else if (arg == "--ban-file" && hasValue) {
 			options.banFile = argv[++i];

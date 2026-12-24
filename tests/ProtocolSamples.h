@@ -5,6 +5,7 @@
 // player would, broken in the same ways, and read back what the server relays.
 
 #include "Protocol.h"
+#include "StoryWire.h"
 
 #include <cstdint>
 #include <functional>
@@ -171,12 +172,37 @@ namespace ProtocolSamples
 		s.push_back({ "WelcomeNpcLevelOwn", Encode(Welcome{ 9, 0x1122334455667788ull, false, true, SessionRules{ .npcLevel = NpcLevelRule::kOwn } }), D(DecodeWelcome), false });
 		s.push_back({ "WelcomePerPlayerLoot", Encode(Welcome{ 9, 0x1122334455667788ull, false, true, SessionRules{ .perPlayerLoot = true }, 2 }), D(DecodeWelcome), false });
 		s.push_back({ "SessionRules", Encode(SessionRulesChanged{ SessionRules{ .revive = false, .sharedStorage = true, .perPlayerLoot = true } }), D(DecodeSessionRules) });
+		// Two aliases of quests whose creature died in the session (DN119Fight's first molerat, then Salem's mirelurk), and none.
+		s.push_back({ "QuestAliasDeaths", Encode(QuestAliasDeaths{ { { 0x000BACBC, 3 }, { 0x001243D6, 26 } } }), D(DecodeQuestAliasDeaths) });
+		s.push_back({ "QuestAliasDeath", Encode(QuestAliasDeath{ { 0x000BACBC, 3 }, RUNTIME_REF, 1000.0f, 2000.0f, 100.0f }), D(DecodeQuestAliasDeath) });
+		s.push_back({ "QuestAliasDeathsNone", Encode(QuestAliasDeaths{}), D(DecodeQuestAliasDeaths) });
 		s.push_back({ "SessionWorld", Encode(SessionWorld{ 23 }), D(DecodeSessionWorld) });
 		s.push_back({ "SessionWorldNone", Encode(SessionWorld{ 0 }), D(DecodeSessionWorld) });
 		s.push_back({ "Reject", Encode(Reject{ "Server is full" }), D(DecodeReject), false });
 		s.push_back({ "PlayerJoined", Encode(PlayerJoined{ 4, "Bob", 0x0001ABCD }), D(DecodePlayerJoined), false });
 		s.push_back({ "PlayerLeft", Encode(PlayerLeft{ 4 }), D(DecodePlayerLeft), false });
 		s.push_back({ "PlayerReloaded", Encode(PlayerReloaded{ 4 }), D(DecodePlayerReloaded), false });
+		for (const auto type : { MT::kReportStoryPlan, MT::kStoryPlan }) {
+			s.push_back({ "StoryQuest", Encode(StoryQuest{ 7, 1, 3, 0x05000800, 0x1122334455667788ull, StoryQuest::kAnyOrder,
+														{ { 10, StoryStage::kMoves, 10, 35, {} }, { 20, StoryStage::kHostile | StoryStage::kTakes, 0, 0, { 0x0001CBED, 0x05000A00 } } },
+														{ { 0x05000B00, false, 10 }, { 0x05000C01, true, 0 } }, { { 2, true }, { 300 } }, { 0x05000900 }, { { 10, 3, 0xFFFF, true }, { 15, 4, 40, false, { 20, 30 } }, { 20, 0xFFFF, 50, true } } },
+											  type), D(DecodeStoryQuest) });
+			s.push_back({ "StoryQuest none", Encode(StoryQuest{ 8 }, type), D(DecodeStoryQuest) });
+		}
+		for (const auto type : { MT::kStoryOffer, MT::kStoryAsk }) {
+			s.push_back({ "StoryOffer", Encode(StoryOffer{ 3 }, type), D(DecodeStoryOffer) });
+		}
+		for (const auto type : { MT::kReportStoryPicks, MT::kStoryPicks }) {
+			s.push_back({ "StoryPicks", Encode(StoryPicks{ 2, 0x05000800, { { 2, 1, 0x05000200 }, { 3, 0, 0x0001ABCD }, { 9, 0, RADIANT_UNSHARED_REF }, { 11, 0, 0 } } }, type), D(DecodeStoryPicks) });
+			s.push_back({ "StoryPicks asked", Encode(StoryPicks{ 2, 0x05000800 }, type), D(DecodeStoryPicks) });
+		}
+		for (const auto type : { MT::kReportStoryMove, MT::kStoryMove }) {
+			s.push_back({ "StoryMove", Encode(StoryMove{ 2, 5, StoryStep::kLanded, 0x05000800, 0x05000B00, 0, 0x0000003C, 100.0f, -200.0f, 30.0f }, type), D(DecodeStoryMove) });
+			s.push_back({ "StoryMove begun", Encode(StoryMove{ 2, 5, StoryStep::kBegun, 0x05000800, 0x05000B00 }, type), D(DecodeStoryMove) });
+			s.push_back({ "StoryMove stage", Encode(StoryMove{ 2, 6, StoryStep::kRuns, 0x05000800, 0x05000800, 0, 0, 0.0f, 0.0f, 0.0f, 50 }, type), D(DecodeStoryMove) });
+		}
+		s.push_back({ "ReportLoading", Encode(Loading{ 0, LoadingKind::kDoor, 1234 }, MT::kReportLoading), D(DecodeLoading), false });
+		s.push_back({ "PlayerLoading", Encode(Loading{ 4, LoadingKind::kFastTravel, 1234 }, MT::kPlayerLoading), D(DecodeLoading), false });
 		s.push_back({ "PlayerStates", Encode(PlayerStates{ 99, { { 1, MakeState(1) }, { 2, MakeState(2) } } }), D(DecodePlayerStates) });
 		for (const auto type : { MT::kReportDeath, MT::kActorDied }) {
 			s.push_back({ "ActorDeath", Encode(ActorDeath{ REF_A, 3, true }, type), D(DecodeActorDeath) });
@@ -329,6 +355,14 @@ namespace ProtocolSamples
 		for (const auto type : { MT::kReportWorkshopPower, MT::kWorkshopPower }) {
 			s.push_back({ "PowerStates", Encode(PowerStates{ 2, { { 0xFF000042, true }, { RUNTIME_REF, false } } }, type), D(DecodePowerStates) });
 		}
+		for (const auto type : { MT::kReportBuiltStates, MT::kBuiltStates }) {
+			s.push_back({ "BuiltStates", Encode(BuiltStates{ 2, { { 0xFF000042, true }, { RUNTIME_REF, false } } }, type), D(DecodeBuiltStates) });
+		}
+		for (const auto type : { MT::kReportBuiltAnims, MT::kBuiltAnims }) {
+			s.push_back({ "BuiltAnims", Encode(BuiltAnims{ 2, { { 0xFF000042, true, "Manufacture" }, { RUNTIME_REF, false, "Level02" } } }, type), D(DecodeBuiltAnims) });
+		}
+		s.push_back({ "MachineMoves", Encode(MachineMoves{ { { RUNTIME_REF, 0x0001F276, 12 }, { 0xFF000042, 0x000731A4, -4 } } }), D(DecodeMachineMoves) });
+		s.push_back({ "BuiltContents", Encode(BuiltContents{ 3, RUNTIME_REF, 17, true, 6, { { 0x0001F276, 12 }, { 0x000731A4, 0 } } }), D(DecodeBuiltContents) });
 		for (const auto type : { MT::kReportWorkshopDamage, MT::kWorkshopDamage }) {
 			s.push_back({ "PieceDamages", Encode(PieceDamages{ 2, { { 0xFF000042, 120.0f, true }, { RUNTIME_REF, NO_PIECE_HEALTH, false } } }, type), D(DecodePieceDamages) });
 		}
@@ -347,6 +381,8 @@ namespace ProtocolSamples
 		}
 		for (const auto type : { MT::kReportActivation, MT::kActivation }) {
 			s.push_back({ "Activation", Encode(Activation{ 2, 0x000A1B2C }, type), D(DecodeActivation) });
+			s.push_back({ "Activation (a built piece)", Encode(Activation{ 2, RUNTIME_REF, 3, BuiltWant::kOpen }, type), D(DecodeActivation) });
+			s.push_back({ "Activation (a part of a built piece)", Encode(Activation{ 2, RUNTIME_REF, 3, BuiltWant::kPart, 0x000A1B2C }, type), D(DecodeActivation) });
 		}
 		s.push_back({ "TrapState", Encode(TrapState{ 2, 0x00181819, TrapState::kFired, 0, 0x0000003C, -59420.5f, 72560.25f, 6174.0f }), D(DecodeTrapState) });
 		s.push_back({ "TrapStates(live)", Encode(TrapStates{ true, { TrapState{ 2, 0x00181819, TrapState::kDisarmed, 0x0001A2B3, 0, 120.0f, -40.5f, 6.0f } } }), D(DecodeTrapStates) });
@@ -486,6 +522,13 @@ namespace ProtocolSamples
 			lent.kit.push_back(LentItem{ .slot = 7, .base = 0x00075FE4, .health = 0.25f, .core = true });
 			s.push_back({ "FrameLending", Encode(lent, type), D(DecodeFrameLending) });
 		}
+		for (const auto type : { MT::kReportFrameKit, MT::kFrameKit }) {
+			FrameKit kit{ 3, RUNTIME_REF, {} };
+			kit.kit.push_back(LentItem{ .slot = 0, .base = 0x00154ABC, .templateIndex = 1, .mods = { { 0x0018ADA6, 0, 1 }, { REF_B, 1, 0 } }, .health = 0.5f });
+			kit.kit.push_back(LentItem{ .slot = 1, .base = 0x00154AC5, .health = 1.0f, .name = "Old Faithful" });
+			kit.kit.push_back(LentItem{ .slot = 2, .base = 0x00075FE4, .health = 0.25f, .core = true });
+			s.push_back({ "FrameKit", Encode(kit, type), D(DecodeFrameKit), false });
+		}
 		for (const auto type : { MT::kReturnFrame, MT::kFrameReturned }) {
 			s.push_back({ "FrameReturn", Encode(FrameReturn{ 2, 3, RUNTIME_REF, false, 0, 0x0000003C, -59420.5f, 72560.25f, 6174.0f, 1.5f, { { 0, true, 0.25f }, { 3, false, -1.0f }, { 7, true, 0.0f } } }, type), D(DecodeFrameReturn) });
 		}
@@ -564,17 +607,30 @@ namespace ProtocolSamples
 		case MT::kBorrowFrame:
 		case MT::kLendFrame:
 		case MT::kReturnFrame:
+		case MT::kReportFrameKit:
 		case MT::kWelcome:
 		case MT::kChallenge:
 		case MT::kJoinWait:
 		case MT::kSessionWorld:
 		case MT::kSessionRules:
+		case MT::kQuestAliasDeaths:
+		case MT::kReportQuestAliasDeath:
 		case MT::kRollLives:
 		case MT::kNpcIdentities:
 		case MT::kReject:
 		case MT::kPlayerJoined:
 		case MT::kPlayerLeft:
 		case MT::kPlayerReloaded:
+		case MT::kReportLoading:
+		case MT::kReportStoryPlan:
+		case MT::kStoryPlan:
+		case MT::kReportStoryMove:
+		case MT::kStoryMove:
+		case MT::kStoryOffer:
+		case MT::kStoryAsk:
+		case MT::kReportStoryPicks:
+		case MT::kStoryPicks:
+		case MT::kPlayerLoading:
 		case MT::kPlayerStates:
 		case MT::kActorDied:
 		case MT::kWorldState:
@@ -656,6 +712,12 @@ namespace ProtocolSamples
 		case MT::kHostSettlements:
 		case MT::kReportRackWeapons:
 		case MT::kRackWeapons:
+		case MT::kReportBuiltStates:
+		case MT::kReportBuiltAnims:
+		case MT::kBuiltAnims:
+		case MT::kReportMachineMoves:
+		case MT::kBuiltContents:
+		case MT::kBuiltStates:
 		case MT::kReportTimeScale:
 		case MT::kTimeScales:
 		case MT::kReportQuestReward:
@@ -663,6 +725,7 @@ namespace ProtocolSamples
 		case MT::kLoanAsked:
 		case MT::kFrameLent:
 		case MT::kFrameReturned:
+		case MT::kFrameKit:
 			return true;
 		}
 		return false;

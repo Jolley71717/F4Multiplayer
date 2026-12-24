@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/UnlinkedPiece.h"
 #include "game/WorkshopMove.h"
 #include "game/WorkshopPower.h"
 
@@ -56,6 +57,16 @@ namespace SharedWorkshop
 	[[nodiscard]] constexpr bool Serves(bool a_ruleOn, bool a_inSession, bool a_host)
 	{
 		return a_ruleOn && a_inSession && a_host;
+	}
+
+	// Whether the console's ScrapAll is refused: in a session, on any game but the host's. Its execute (+5FA9A0, ID 2205648)
+	// scraps (Workshop::ScrapReference, +393F30) or stores (Workshop::DestroyItem, +393220) every scrappable reference in the
+	// loaded cells around the nearest workbench (+37D070, ID 2194876), with none of the scrap or store hooks hearing it: on a
+	// friend's game every copy of the host's pieces there would go, here only. The host's game, or a game out of a session,
+	// runs it as the game does (the host's scraps are its own, reported by their destroyed events). Whatever the rule.
+	[[nodiscard]] constexpr bool RefusesScrapAll(bool a_inSession, bool a_host)
+	{
+		return a_inSession && !a_host;
 	}
 
 	// ---- A friend's E at the host's workbench --------------------------------------------------------------
@@ -136,9 +147,19 @@ namespace SharedWorkshop
 		bool              reported = false;  // a build kept as ours once (no answer in time) and so reported as ours: that report is
 		                                     // withdrawn when the host's answer makes the piece its copy after all
 		bool              resend = false;    // kept open through a link failure: asked again after the next welcome
-		std::optional<Protocol::WorkshopRequest> asked;  // a build or a wire: the request as it was sent (asked again as it was)
+		std::optional<Protocol::WorkshopRequest> asked;  // the request as it was sent (asked again as it was); none for a settler's job
+		std::optional<Protocol::WorkshopItem> known;  // a scrap, a store, a move or a repair: what the session had last said of its piece
 		std::uint32_t     withdrawFor = 0;  // a scrap of the host's piece, asked so that our kept piece (this one) stands alone (OpenWithdraw)
+		std::uint32_t     handle = 0;       // the piece's reference's: another may have its ID once it is gone (UsedIds.h); 0: not known
 	};
+
+	// Whether what has the ID of a request's piece now is that piece still. a_handle: its handle (0: nothing has the ID). A piece
+	// whose cell unloaded and loaded again has a new handle: a_same, it is of the same object and on the same workbench (the next
+	// thing's preview in the build menu is on none; one placed there since has had the request marked: Requests::Replaced).
+	[[nodiscard]] constexpr bool StillThat(const Pending& a_pending, std::uint32_t a_handle, bool a_same)
+	{
+		return a_handle != 0 && (a_pending.handle == 0 || a_pending.handle == a_handle || a_same);
+	}
 
 	// A piece kept as ours (no answer in time), as it stood then: what the host's late answer may still take over.
 	struct KeptAs
@@ -147,7 +168,15 @@ namespace SharedWorkshop
 		bool                    tied = false;   // on a power grid already (snapped to a powered piece as it was placed)
 		bool                    links = false;  // with wires already
 		bool                    stacked = false;  // with pieces snapped onto it already
+		std::uint32_t           handle = 0;       // its reference's: another may have its ID once it is gone (RefSet.h)
 	};
+
+	// Whether the reference with the ID of a piece kept as ours is that piece still (a_handle: the one that has it now's, 0 for
+	// none): scrapped, its ID goes to a piece built later, which the host's late answer isn't about.
+	[[nodiscard]] constexpr bool StillThat(const KeptAs& a_kept, std::uint32_t a_handle)
+	{
+		return a_handle != 0 && a_kept.handle == a_handle;
+	}
 
 	// Whether a piece kept as ours has been made more of ours since: moved or turned, wired (a wire, or a grid that names it,
 	// that it didn't have when it was kept), or built on (pieces snapped onto it). Such a piece is not taken over by the host's
@@ -195,13 +224,21 @@ namespace SharedWorkshop
 		return a_why == Protocol::WorkshopAnswer::Why::kApplied || a_why == Protocol::WorkshopAnswer::Why::kNoSuchPiece;
 	}
 
+	// Whether a request kept through a link failure is checked before it is asked again: one that changes a piece of the host's
+	// (a withdraw is not: it is asked again at once, like the build it is of).
+	[[nodiscard]] inline bool IsChecked(const Pending& a_pending)
+	{
+		using namespace Protocol::WorkshopRequestOp;
+		return a_pending.asked && a_pending.withdrawFor == 0 && (a_pending.op == kScrap || a_pending.op == kStore || a_pending.op == kMove || a_pending.op == kRepair);
+	}
+
 	// A link failure (Requests::LinkLost): what of the open requests is kept, to be asked again after the welcome, and what goes.
 	struct LinkLoss
 	{
 		std::vector<Pending> dropBuilds;  // builds never sent (kept back for their components): their pieces go, as before
-		std::size_t          kept = 0;    // builds and wires kept open
+		std::size_t          kept = 0;    // builds, wires, scraps, stores, moves and repairs kept open
 		std::size_t          reasked = 0; // builds taken as refused, their pieces still ours: asked again
-		std::size_t          forgotten = 0;  // scraps, stores, moves, repairs and settlers' jobs: nothing of ours is lost with them
+		std::size_t          forgotten = 0;  // settlers' jobs: nothing of ours is lost with them
 	};
 
 	class Requests
@@ -220,14 +257,31 @@ namespace SharedWorkshop
 		}
 
 		// A request sent: its number, or none when too many wait.
-		std::optional<std::uint32_t> Open(std::uint8_t a_op, std::uint32_t a_piece, std::uint32_t a_bench, Clock::time_point a_now)
+		std::optional<std::uint32_t> Open(std::uint8_t a_op, std::uint32_t a_piece, std::uint32_t a_bench, Clock::time_point a_now, std::uint32_t a_handle = 0)
 		{
 			if (pending.size() >= MAX_PENDING) {
 				return std::nullopt;
 			}
 			const auto seq = ++last;
-			pending.emplace(seq, Pending{ a_op, a_piece, a_bench, a_now });
+			Pending request{ a_op, a_piece, a_bench, a_now };
+			request.handle = a_handle;
+			pending.emplace(seq, std::move(request));
 			return seq;
+		}
+
+		// Our player placed a piece, a_handle its reference's, whose ID an open request's piece had: that one is gone (scrapped
+		// before its answer came). Its requests are marked dropped, as at a save: kept open, so the answer is matched, and nothing
+		// waits on the new piece. How many there were.
+		std::size_t Replaced(std::uint32_t a_piece, std::uint32_t a_handle)
+		{
+			std::size_t replaced = 0;
+			for (auto& [seq, request] : pending) {
+				if (a_piece != 0 && request.piece == a_piece && !request.dropped && request.handle != 0 && request.handle != a_handle) {
+					request.dropped = true;
+					++replaced;
+				}
+			}
+			return replaced;
 		}
 
 		// A request opened earlier goes out only now (a build held back until its components were paid: Storage's
@@ -257,11 +311,13 @@ namespace SharedWorkshop
 			return seq;
 		}
 
-		// The request as it went to the host (a build or a wire): what a link failure asks again, unchanged, under its number.
-		void Asked(std::uint32_t a_seq, const Protocol::WorkshopRequest& a_request)
+		// The request as it went to the host: what a link failure asks again, unchanged, under its number. a_known: what the
+		// session had last said of the piece, for one checked before it is asked again (IsChecked).
+		void Asked(std::uint32_t a_seq, const Protocol::WorkshopRequest& a_request, std::optional<Protocol::WorkshopItem> a_known = {})
 		{
 			if (const auto it = pending.find(a_seq); it != pending.end()) {
 				it->second.asked = a_request;
+				it->second.known = std::move(a_known);
 			}
 		}
 
@@ -290,7 +346,7 @@ namespace SharedWorkshop
 		{
 			std::vector<std::pair<std::uint32_t, Pending>> expired;
 			for (auto it = pending.begin(); it != pending.end();) {
-				if (a_now - it->second.sentAt >= ANSWER_WAIT) {
+				if (a_now - it->second.sentAt >= ANSWER_WAIT && !(it->second.resend && IsChecked(it->second))) {
 					expired.emplace_back(it->first, it->second);
 					if (IsBuild(it->second) && it->second.asked) {
 						late.insert_or_assign(it->first, it->second);
@@ -321,9 +377,11 @@ namespace SharedWorkshop
 
 		// The link failed (we stay in the session: the game joins again). What was asked may have been lost on the way, or its
 		// answer: a build or a wire that was sent stays open and is asked again after the welcome (Resend), and the host's game
-		// answers a request it made already without making it twice. A build taken as refused whose piece a_stillOurs says
+		// answers a request it made already without making it twice. So does a scrap, a store, a move or a repair, but only once
+		// the session's building has said that its piece stands as it did (ResendChecked): it may have run already, or the piece
+		// be another's work by now. A build taken as refused whose piece a_stillOurs says
 		// still stands as ours (as kept or changed since) is asked again too, as reported: the host may have built it after all, its answer lost, or our
-		// report of it may have been. What else waits (a scrap, a store, a move, a repair, a settler's job) loses nothing of
+		// report of it may have been. A settler's job loses nothing of
 		// ours and goes, as before; a build never sent (kept back for its components) goes with its piece.
 		template <class StillOurs>
 		LinkLoss LinkLost(StillOurs&& a_stillOurs)
@@ -332,9 +390,12 @@ namespace SharedWorkshop
 			for (auto it = pending.begin(); it != pending.end();) {
 				auto& request = it->second;
 				const bool keeps = request.asked && (request.op == Protocol::WorkshopRequestOp::kBuild || request.op == Protocol::WorkshopRequestOp::kWire ||
-				                                     request.withdrawFor != 0);
+				                                     request.withdrawFor != 0 || IsChecked(request));
 				if (keeps) {
 					request.resend = true;
+					if (IsChecked(request) && !Protocol::IsShareableRef(request.piece)) {
+						request.piece = 0;  // our copy goes with the link, and its ID may be another's after
+					}
 					++loss.kept;
 					++it;
 					continue;
@@ -363,13 +424,43 @@ namespace SharedWorkshop
 		{
 			std::vector<std::pair<std::uint32_t, Protocol::WorkshopRequest>> again;
 			for (auto& [seq, request] : pending) {
-				if (request.resend && request.asked) {
+				if (request.resend && request.asked && !IsChecked(request)) {
 					request.resend = false;
 					request.sentAt = a_now;
 					again.emplace_back(seq, *request.asked);
 				}
 			}
 			return again;
+		}
+
+		// Once the session's building has come after the welcome: the scraps, stores, moves and repairs kept through the link
+		// failure, those a_stands says of may still be asked, their wait started anew. The others are over (a_dropped).
+		template <class Stands>
+		std::vector<std::pair<std::uint32_t, Protocol::WorkshopRequest>> ResendChecked(Clock::time_point a_now, Stands&& a_stands, std::size_t& a_dropped)
+		{
+			std::vector<std::pair<std::uint32_t, Protocol::WorkshopRequest>> again;
+			a_dropped = 0;
+			for (auto it = pending.begin(); it != pending.end();) {
+				auto& request = it->second;
+				if (!request.resend || !IsChecked(request)) {
+					++it;
+				} else if (a_stands(std::as_const(request))) {
+					request.resend = false;
+					request.sentAt = a_now;
+					again.emplace_back(it->first, *request.asked);
+					++it;
+				} else {
+					++a_dropped;
+					it = pending.erase(it);
+				}
+			}
+			return again;
+		}
+
+		// Those are asked no more: the link was down for too long, or the session is another. How many there were.
+		std::size_t ForgetChecked()
+		{
+			return std::erase_if(pending, [](const auto& a_entry) { return a_entry.second.resend && IsChecked(a_entry.second); });
 		}
 
 		// Whether this piece waits for an answer (a build of ours: its moves and scraps are not reported meanwhile; a copy
@@ -745,6 +836,7 @@ namespace SharedWorkshop
 	{
 		bool plugin = false;       // a reference a plugin places (Protocol::IsShareableRef), and no actor
 		bool linked = false;       // linked to a settlement's workbench as one of its workshop items
+		bool loose = false;        // ...or linked to none, with a script on it, and one the host's game takes in (UnlinkedPiece.h)
 		bool handsOver = false;    // the rule hands requests to a host's game (HandsOver, a host in the session)
 		bool hostRuns = false;     // that settlement is known to be run by the host's game (SettlerRequests::HostRuns)
 		bool editAllowed = false;  // the host's bSharedWorkshopEdit
@@ -761,10 +853,12 @@ namespace SharedWorkshop
 		kRefusePending,  // asked already: refused with a notice until the answer comes
 	};
 
-	// What the confirmation's Yes does with a reference OnScrapAccept left to the engine (neither gone nor a copy).
+	// What the confirmation's Yes does with a reference OnScrapAccept left to the engine (neither gone nor a copy). A loose piece
+	// with a script (the dog house) is asked too: scrapped here, the host's game would leave it standing (OnWorldScrapped), as
+	// only its own engine's scrap tells the scripts. Loose junk without one is the engine's, and goes everywhere by its report.
 	[[nodiscard]] constexpr WorldAccept OnWorldAccept(const WorldPiece& a_piece)
 	{
-		if (!a_piece.plugin || !a_piece.linked || !a_piece.handsOver || !a_piece.hostRuns) {
+		if (!a_piece.plugin || !(a_piece.linked || a_piece.loose) || !a_piece.handsOver || !a_piece.hostRuns) {
 			return WorldAccept::kEngine;
 		}
 		if (!a_piece.editAllowed) {
@@ -795,14 +889,19 @@ namespace SharedWorkshop
 		kScripted,        // a script is on it and the report is not the host's of its settlement's piece: left standing
 	};
 
-	// a_hostsPiece: the report is the host's game's, the rule hands pieces over, and our reference is linked to the
-	// workbench the report names. a_canStore is asked only for such a piece.
-	[[nodiscard]] constexpr WorldScrapped OnWorldScrapped(bool a_hostsPiece, bool a_canScrap, bool a_canStore, bool a_scripted)
+	// a_hostsReport: the report is the host's game's, and the rule hands pieces over. Its settlement's own piece is one
+	// linked here to the workbench the report names; a_canStore is asked only for such a piece. One loose here (the dog
+	// house: UnlinkedPiece.h) is junk, switched off, unless a script is on it: then the host's word takes it out in full too.
+	[[nodiscard]] constexpr WorldScrapped OnWorldScrapped(bool a_hostsReport, UnlinkedPiece::Link a_link, bool a_canScrap, bool a_canStore, bool a_scripted)
 	{
-		if (!a_canScrap && !(a_hostsPiece && a_canStore)) {
+		const bool hostsPiece = a_hostsReport && a_link == UnlinkedPiece::Link::kThisBench;
+		if (!a_canScrap && !(hostsPiece && a_canStore)) {
 			return WorldScrapped::kNotScrappable;
 		}
-		if (a_hostsPiece) {
+		if (hostsPiece) {
+			return WorldScrapped::kTakeOut;
+		}
+		if (a_scripted && a_hostsReport && a_link == UnlinkedPiece::Link::kNone) {
 			return WorldScrapped::kTakeOut;
 		}
 		return a_scripted ? WorldScrapped::kScripted : WorldScrapped::kSwitchOff;
@@ -842,17 +941,8 @@ namespace SharedWorkshop
 
 		void Made(const Protocol::WorkshopRequest& a_request, std::uint32_t a_made)
 		{
-			if (a_made == 0) {
-				return;
-			}
-			const auto key = std::make_pair(a_request.playerId, a_request.seq);
-			if (!made.contains(key)) {
-				order.push_back(key);
-			}
-			made.insert_or_assign(key, Entry{ a_request, a_made });
-			while (order.size() > MAX_SERVED) {
-				made.erase(order.front());
-				order.erase(order.begin());
+			if (a_made != 0) {
+				Keep(a_request, Protocol::WorkshopAnswer::Why::kApplied, a_made);
 			}
 		}
 
@@ -866,6 +956,25 @@ namespace SharedWorkshop
 			return it->second.piece;
 		}
 
+		// A scrap, a store, a move or a repair that ran, and how it went: asked again, it is answered so (one refused did not run,
+		// and is judged again).
+		struct Answer
+		{
+			Protocol::WorkshopAnswer::Why why = Protocol::WorkshopAnswer::Why::kApplied;
+			std::uint32_t                 piece = 0;
+		};
+
+		void Ran(const Protocol::WorkshopRequest& a_request, Protocol::WorkshopAnswer::Why a_why, std::uint32_t a_piece) { Keep(a_request, a_why, a_piece); }
+
+		[[nodiscard]] std::optional<Answer> AnswerFor(const Protocol::WorkshopRequest& a_request) const
+		{
+			const auto it = made.find(std::make_pair(a_request.playerId, a_request.seq));
+			if (it == made.end() || !(it->second.request == a_request)) {
+				return std::nullopt;
+			}
+			return Answer{ it->second.why, it->second.piece };
+		}
+
 		[[nodiscard]] std::size_t Size() const { return made.size(); }
 
 		void Clear()
@@ -877,9 +986,23 @@ namespace SharedWorkshop
 	private:
 		struct Entry
 		{
-			Protocol::WorkshopRequest request;
-			std::uint32_t             piece = 0;
+			Protocol::WorkshopRequest     request;
+			Protocol::WorkshopAnswer::Why why = Protocol::WorkshopAnswer::Why::kApplied;
+			std::uint32_t                 piece = 0;
 		};
+
+		void Keep(const Protocol::WorkshopRequest& a_request, Protocol::WorkshopAnswer::Why a_why, std::uint32_t a_piece)
+		{
+			const auto key = std::make_pair(a_request.playerId, a_request.seq);
+			if (!made.contains(key)) {
+				order.push_back(key);
+			}
+			made.insert_or_assign(key, Entry{ a_request, a_why, a_piece });
+			while (order.size() > MAX_SERVED) {
+				made.erase(order.front());
+				order.erase(order.begin());
+			}
+		}
 
 		std::map<std::pair<std::uint32_t, std::uint32_t>, Entry> made;
 		std::vector<std::pair<std::uint32_t, std::uint32_t>>    order;
@@ -1269,6 +1392,7 @@ namespace SharedWorkshop
 	{
 		kLink,              // Workshop::SetIsWorkshopItem(wire, true, bench): the bench link, a special ref of its location
 		kSpline,            // SplineUtils::ConnectSpline(from, to, wire): the wire's ends
+		kShape,             // the workshop's wire shaping (+38DB50): placed between its ends, its spline set from them
 		kConnect,           // Workshop::ExtraData::AddConnection(from, to, wire): the grids merged and their power evaluated
 		kRadiatorWireless,  // PowerUtils::UpdateMovingWirelessItem on each end that radiates and takes no power (GathersReceivers)
 		kCount,             // its budget counted once its spline is drawn (WorkshopSync's CountWiresLater: no 3D yet)
@@ -1279,7 +1403,7 @@ namespace SharedWorkshop
 		kEndWireless,       // PowerUtils::UpdateMovingWirelessItem on a receiver end: here it unpowers the light (never in WIRE_STEPS)
 	};
 
-	inline constexpr std::array<WireStep, 9> WIRE_STEPS{ WireStep::kLink, WireStep::kSpline, WireStep::kConnect, WireStep::kRadiatorWireless,
+	inline constexpr std::array<WireStep, 10> WIRE_STEPS{ WireStep::kLink, WireStep::kSpline, WireStep::kShape, WireStep::kConnect, WireStep::kRadiatorWireless,
 		WireStep::kCount, WireStep::kRebuild, WireStep::kStatic, WireStep::kResources, WireStep::kEvent };
 
 	[[nodiscard]] constexpr const char* Name(WireStep a_step)
@@ -1289,6 +1413,8 @@ namespace SharedWorkshop
 			return "link";
 		case WireStep::kSpline:
 			return "spline";
+		case WireStep::kShape:
+			return "shape";
 		case WireStep::kConnect:
 			return "connect";
 		case WireStep::kRadiatorWireless:
@@ -1307,6 +1433,36 @@ namespace SharedWorkshop
 			return "endWireless";
 		}
 		return "?";
+	}
+
+	// A host's wire for a friend taken off the budget (scrapped, stored, or off its ends for a while) before CountWiresLater
+	// counted it: Workshop::Budget::RemoveObject (+3905A0, ID 2195108) takes off what the wire's drawn 3D holds whether or not
+	// Budget::AddObject (+3903E0, ID 2195107) ever added it, so a wire still waiting to be counted would drift the settlement's
+	// budget down by one wire each time. What the budget gets, by whether the wire still waits (a_waiting) and whether the
+	// removal is the engine's own (a_engine: Workshop::DestroyItem, +393220, ID 2195122, as the engine's scrap and store take a
+	// piece's wires with it (+393660, ID 2195123), notifies the destroyed event and then removes the wire from the budget, which
+	// we can't skip):
+	enum class WireUncount : std::uint8_t
+	{
+		kRemove,      // counted already: taken out
+		kSkip,        // never counted, and the removal is ours (Unbuild): nothing taken out, and the wait for it dropped
+		kCountFirst,  // never counted, and the engine removes it: counted at its destroyed event, so the removal after nets to nothing
+	};
+
+	[[nodiscard]] constexpr WireUncount Uncount(bool a_waiting, bool a_engine)
+	{
+		if (!a_waiting) {
+			return WireUncount::kRemove;
+		}
+		return a_engine ? WireUncount::kCountFirst : WireUncount::kSkip;
+	}
+
+	// Whether a wire's destroyed event counts it in the budget (kCountFirst). Not while our own removal of that very wire runs
+	// (a_ours: WorkshopSync's RemoveWire raises the event itself, then takes the wire out with Unbuild): the wire stays waiting
+	// for Unbuild's kSkip, so nothing is added to one set of totals and taken from another.
+	[[nodiscard]] constexpr bool CountsAtDestroyed(bool a_waiting, bool a_ours)
+	{
+		return !a_ours && Uncount(a_waiting, true) == WireUncount::kCountFirst;
 	}
 
 	// Whether a wire's end gets the engine's wireless update after the connection (kRadiatorWireless): one that radiates power
@@ -1369,6 +1525,30 @@ namespace SharedWorkshop
 		return gathered;
 	}
 
+	// Whether an order gives the wire its shape as the engine's own wiring does: once, after its ends are known (the spline)
+	// and before its 3D is rebuilt and it is made static (MakeReferenceStatic moves it into the cell where the shaping put
+	// it). ConnectSpline (+38DFE0) only links the ends; with no spline extra the wire's half-extent is zero and
+	// RebuildBendableSpline (+512700) builds nothing: a wire strung outside workshop mode whose 3D loaded before its links
+	// got no shape ever (the engine's Load3D fallback, +50B284, shapes only one whose links already resolve).
+	[[nodiscard]] constexpr bool ShapesBetweenEnds(std::span<const WireStep> a_steps)
+	{
+		bool spline = false;
+		bool shaped = false;
+		for (const auto step : a_steps) {
+			if (step == WireStep::kSpline) {
+				spline = true;
+			} else if (step == WireStep::kShape) {
+				if (!spline || shaped) {
+					return false;
+				}
+				shaped = true;
+			} else if ((step == WireStep::kRebuild || step == WireStep::kStatic) && !shaped) {
+				return false;
+			}
+		}
+		return shaped;
+	}
+
 	// Strings the wire: WIRE_STEPS in order, with the workbench set as workshop mode's current one for all of them and put
 	// back after (the Engine as for Finish, its Do taking a WireStep). How many steps ran.
 	template <class Engine>
@@ -1376,6 +1556,7 @@ namespace SharedWorkshop
 	{
 		static_assert(KeepsEndPower(WIRE_STEPS));
 		static_assert(GathersAfterConnect(WIRE_STEPS));
+		static_assert(ShapesBetweenEnds(WIRE_STEPS));
 		std::size_t done = 0;
 		[[maybe_unused]] const auto scope = a_engine.Bench();
 		for (const auto step : WIRE_STEPS) {

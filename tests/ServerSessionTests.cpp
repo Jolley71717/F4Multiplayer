@@ -221,7 +221,7 @@ TEST("server session: a copy at 0.23 or older (the old protocol number) is refus
 {
 	const auto ours = VersionCheck::Format(*VersionCheck::Parse(VersionCheck::OWN));
 	// As 0.23's hello: magic, its number, then its own layout (the server reads no further).
-	for (const std::uint16_t number : { std::uint16_t{ 86 }, std::uint16_t{ 62 }, std::uint16_t{ 30 } }) {
+	for (const std::uint16_t number : std::initializer_list<std::uint16_t>{ std::uint16_t{ 86 }, std::uint16_t{ 62 }, std::uint16_t{ 30 } }) {
 		Fixture f;
 		Protocol::Writer old{ Protocol::MessageType::kHello };
 		old.U32(Protocol::MAGIC);
@@ -1632,6 +1632,21 @@ TEST("server session: heartbeats are answered at most ten times a second")
 	CHECK(acks.size() < 15);
 	REQUIRE(!acks.empty());
 	CHECK(Protocol::DecodeHeartbeat(acks[0])->token == 0);
+}
+
+TEST("server session: a test's Sync past ten in a second returns, with all that was delivered before it handled")
+{
+	Fixture f;
+	f.HoldClock();  // all in one second, however slow the machine
+	REQUIRE(f.Join(1, Fixture::MakeHello("Alice")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	Clear(f, { 1, 2 });
+	for (std::uint16_t i = 0; i < 30; ++i) {
+		f.fake->Deliver(1, Protocol::Encode(Status(i), MT::kReportStatus));
+		const auto toBob = Received(f, 2);
+		CHECK(Count(toBob, MT::kPlayerStatus) == 1);
+		CHECK(Count(toBob, MT::kHeartbeatAck) == 0);
+	}
 }
 
 TEST("server session: heartbeats don't use up the event budget")

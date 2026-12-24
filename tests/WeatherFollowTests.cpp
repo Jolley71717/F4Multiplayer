@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <vector>
 
 using namespace std::chrono_literals;
@@ -281,17 +282,30 @@ TEST("weather follow: the session's end forgets our weather for the caller to le
 	CHECK(f.Decide(Place::kWith, Settled(OVERCAST), Ours(Settled(CLEAR)), T0 + 1h) == (Action{ Step::kSnap, OVERCAST }));
 }
 
-TEST("weather region: an override region first, then the highest priority, then the lowest id")
+TEST("weather region: an override region first, then a strictly higher priority; a tie keeps the first listed")
 {
 	using WeatherFollow::RegionCandidate;
 	using WeatherFollow::WeatherRegion;
-	CHECK(WeatherRegion(std::vector<RegionCandidate>{}) == 0);
-	CHECK(WeatherRegion(std::vector<RegionCandidate>{ { 0, 90, true } }) == 0);
-	CHECK(WeatherRegion(std::vector<RegionCandidate>{ { 0x100, 50, false } }) == 0x100);
-	CHECK(WeatherRegion(std::vector<RegionCandidate>{ { 0x100, 50, false }, { 0x200, 60, false } }) == 0x200);
-	CHECK(WeatherRegion(std::vector<RegionCandidate>{ { 0x100, 90, false }, { 0x200, 10, true } }) == 0x200);
-	CHECK(WeatherRegion(std::vector<RegionCandidate>{ { 0x300, 50, false }, { 0x100, 50, false } }) == 0x100);
-	CHECK(WeatherRegion(std::vector<RegionCandidate>{ { 0x100, 50, false }, { 0x300, 50, false } }) == 0x100);
+	using List = std::vector<RegionCandidate>;
+	CHECK(WeatherRegion(List{}) == 0);
+	CHECK(WeatherRegion(List{ { 0, 90, true } }) == 0);
+	CHECK(WeatherRegion(List{ { 0x100, 50, false } }) == 0x100);
+	// Priority: the higher, wherever it is listed.
+	CHECK(WeatherRegion(List{ { 0x100, 50, false }, { 0x200, 60, false } }) == 0x200);
+	CHECK(WeatherRegion(List{ { 0x200, 60, false }, { 0x100, 50, false } }) == 0x200);
+	// An override region over any that isn't, whatever their priorities, either way round.
+	CHECK(WeatherRegion(List{ { 0x100, 90, false }, { 0x200, 10, true } }) == 0x200);
+	CHECK(WeatherRegion(List{ { 0x200, 10, true }, { 0x100, 90, false } }) == 0x200);
+	// Between override regions, the priority again.
+	CHECK(WeatherRegion(List{ { 0x100, 10, true }, { 0x200, 20, true }, { 0x300, 90, false } }) == 0x200);
+	// A tie keeps the one listed first, not the lowest form id.
+	CHECK(WeatherRegion(List{ { 0x300, 50, false }, { 0x100, 50, false } }) == 0x300);
+	CHECK(WeatherRegion(List{ { 0x100, 50, false }, { 0x300, 50, false } }) == 0x100);
+	CHECK(WeatherRegion(List{ { 0x300, 50, true }, { 0x100, 50, true }, { 0x200, 40, true } }) == 0x300);
+	// A later tie doesn't displace a better one taken in between.
+	CHECK(WeatherRegion(List{ { 0x100, 50, false }, { 0x200, 70, false }, { 0x300, 70, false }, { 0x400, 50, false } }) == 0x200);
+	// Priority 0 still counts (the first region with weather data is taken before any comparison).
+	CHECK(WeatherRegion(List{ { 0x500, 0, false } }) == 0x500);
 }
 
 TEST("weather range: same region in, another out; a move holds EDGE_HOLD first")
@@ -333,4 +347,149 @@ TEST("weather range: with no region on a side, by distance, entered within 3 cel
 	WeatherFollow::Range n;
 	CHECK(n.Update(0, 0, std::nanf(""), T0) == false);
 	CHECK(n.Update(0, 0, std::numeric_limits<float>::infinity(), T0) == false);
+}
+
+TEST("weather region walk: a list is walked in order until a node or its item is null")
+{
+	using Node = WeatherFollow::ListNode<const int*>;
+	const int one = 1, two = 2, three = 3;
+	const Node tail{ &three, nullptr };
+	const Node gap{ nullptr, &tail };
+	const Node second{ &two, &gap };
+	const Node head{ &one, &second };
+	std::vector<int> seen;
+	CHECK(WeatherFollow::AnyListed(&head, [&](const int* a_item) { seen.push_back(*a_item); return false; }) == false);
+	CHECK((seen == std::vector<int>{ 1, 2 }));  // stops at the null item, as the game does
+	seen.clear();
+	CHECK(WeatherFollow::AnyListed(&head, [&](const int* a_item) { seen.push_back(*a_item); return *a_item == 1; }) == true);
+	CHECK((seen == std::vector<int>{ 1 }));  // stops at the first that holds
+	const Node empty{ nullptr, nullptr };
+	CHECK(WeatherFollow::AnyListed(&empty, [](const int*) { return true; }) == false);
+	CHECK(WeatherFollow::AnyListed<const int*>(nullptr, [](const int*) { return true; }) == false);
+}
+
+namespace
+{
+	struct TestRegion : WeatherFollow::RegionEntry
+	{
+		bool          holds = true;
+		bool          weather = true;
+		std::uint8_t  priority = 50;
+		bool          override = false;
+	};
+
+	TestRegion Region(std::uint32_t a_id, std::uint8_t a_priority = 50, bool a_override = false)
+	{
+		TestRegion r;
+		r.id = a_id;
+		r.worldspace = 0x3C;
+		r.hasArea = true;
+		r.priority = a_priority;
+		r.override = a_override;
+		return r;
+	}
+
+	std::uint32_t Pick(const std::vector<TestRegion>& a_regions, std::vector<std::uint32_t>* a_asked = nullptr)
+	{
+		return WeatherFollow::PickRegion(
+			a_regions, 0x3C,
+			[&](const TestRegion& a_r) {
+				if (a_asked) {
+					a_asked->push_back(a_r.id);
+				}
+				return a_r.holds;
+			},
+			[](const TestRegion& a_r) -> std::optional<WeatherFollow::RegionCandidate> {
+				if (!a_r.weather) {
+					return std::nullopt;
+				}
+				return WeatherFollow::RegionCandidate{ 0, a_r.priority, a_r.override };
+			});
+	}
+}
+
+TEST("weather region walk: deleted, another worldspace's, no area, not holding us, no weather data: not counted")
+{
+	CHECK(Pick({}) == 0);
+	CHECK(Pick({ Region(0x100) }) == 0x100);
+
+	auto deleted = Region(0x200, 90);
+	deleted.deleted = true;
+	auto elsewhere = Region(0x300, 90);
+	elsewhere.worldspace = 0x99;
+	auto noArea = Region(0x400, 90);
+	noArea.hasArea = false;
+	auto notHere = Region(0x500, 90);
+	notHere.holds = false;
+	auto noWeather = Region(0x600, 90);
+	noWeather.weather = false;
+	std::vector<std::uint32_t> asked;
+	CHECK(Pick({ Region(0x100, 10), deleted, elsewhere, noArea, notHere, noWeather }, &asked) == 0x100);
+	// The area is tested only for regions past the skips, as the game's pick does.
+	CHECK((asked == std::vector<std::uint32_t>{ 0x100, 0x500, 0x600 }));
+
+	// A region of no worldspace counts in any.
+	auto anywhere = Region(0x700, 90);
+	anywhere.worldspace = 0;
+	CHECK(Pick({ Region(0x100, 10), anywhere }) == 0x700);
+	// None counted: none.
+	CHECK(Pick({ deleted, elsewhere, noArea, notHere, noWeather }) == 0);
+}
+
+TEST("weather region walk: ranked in the list's order, a tie keeping the first counted")
+{
+	auto notHere = Region(0x100, 90);
+	notHere.holds = false;
+	CHECK(Pick({ notHere, Region(0x300), Region(0x200) }) == 0x300);
+	CHECK(Pick({ Region(0x200), Region(0x300) }) == 0x200);
+	CHECK(Pick({ Region(0x200), Region(0x300, 60) }) == 0x300);
+	CHECK(Pick({ Region(0x200, 90), Region(0x300, 10, true) }) == 0x300);
+}
+
+TEST("weather region memory: the game's stored pick is kept for its cell when a forced weather clears it")
+{
+	WeatherFollow::RegionMemory m;
+	int picks = 0;
+	const auto pickHere = [&](std::uint32_t a_region) {
+		return [&picks, a_region] {
+			++picks;
+			return a_region;
+		};
+	};
+	// The plugin's start: no way in seen, so a none read is unknown and the pick is made where we stand.
+	CHECK(m.Region(0xC0, 0, pickHere(0xB)) == 0xB);
+	CHECK(picks == 1);
+	// The game's pick, read while it holds it.
+	CHECK(m.Region(0xC1, 0xA, pickHere(0xB)) == 0xA);
+	CHECK(picks == 1);
+	// Our snap forced a weather, clearing it: the same cell keeps the game's pick, not the one at our position.
+	CHECK(m.Region(0xC1, 0, pickHere(0xB)) == 0xA);
+	CHECK(picks == 1);
+	// Another cell: what was kept was the last cell's. The game's new pick...
+	CHECK(m.Region(0xC2, 0xD, pickHere(0xB)) == 0xD);
+	// ...or none: the cell was entered outside every weather region's area. That is the game's pick for the whole cell,
+	// even where we stand in an area later (the pick where we stand would find one): not asked.
+	CHECK(m.Region(0xC3, 0, pickHere(0xB)) == 0);
+	CHECK(m.Region(0xC3, 0, pickHere(0xB)) == 0);
+	CHECK(picks == 1);
+	// A new stored pick in the same cell replaces the kept one, and is kept when cleared.
+	CHECK(m.Region(0xC3, 0xE, pickHere(0xB)) == 0xE);
+	CHECK(m.Region(0xC3, 0, pickHere(0xB)) == 0xE);
+	// Inside, or a load: nothing kept, even back in the same cell, and the game picks again on the way back out, none or not.
+	m.Forget(true);
+	CHECK(m.Region(0xC3, 0, pickHere(0xB)) == 0);
+	m.Forget(true);
+	CHECK(m.Region(0xC3, 0xA, pickHere(0xB)) == 0xA);
+	CHECK(picks == 1);
+	// The session's end: the next first read may follow a weather forced earlier in this cell, so a none is unknown again
+	// until the game's pick is read or we change cells.
+	m.Forget(false);
+	CHECK(m.Region(0xC3, 0, pickHere(0xB)) == 0xB);
+	CHECK(picks == 2);
+	CHECK(m.Region(0xC3, 0xF, pickHere(0xB)) == 0xF);
+	CHECK(m.Region(0xC3, 0, pickHere(0xB)) == 0xF);
+	m.Forget(false);
+	CHECK(m.Region(0xC3, 0, pickHere(0xB)) == 0xB);
+	CHECK(m.Region(0xC4, 0, pickHere(0xB)) == 0);
+	CHECK(picks == 3);
 }

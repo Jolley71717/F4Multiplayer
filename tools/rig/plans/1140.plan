@@ -1,0 +1,70 @@
+# 1140.plan: "Goals of quest mods done in any order", with the repository's own test plugin (tools/rig/testmod) in both
+# games. Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1140
+# F4MPTestGoals shows three goals at once and counts them, and goes on to 50 at the third. Each of the two games does one, in a
+# different order, then the friend misses one and gets it when it joins again. 50 is done only where all three counted, once each.
+# The goals are done by console, said so: a stage set in one game, as a script of that game would.
+# Not covered: a goal that a stage set by a script shows (Vault 88's DLC06MQ03: 150 sets 145). The rig has no Vault-Tec Workshop.
+# The setting is turned on for this run of the host's game alone (`stories on`).
+# Not covered: a third player (tests/SimQuestTests.cpp does five goals with three players).
+
+title   three goals of a quest mod, done in another order in each game, count in both
+pr      1140
+cell    DmndValentines01
+restore latest
+testmod
+timeline both 'StoryShare|QuestSync: .*F4MP test'
+
+step plan
+need vm 'net status' 'status=joined' rejoin
+dc host stories on
+dc host net stophost
+wait 3
+dc host net host
+expect reply 'hosting'
+wait 5
+need vm 'net status' 'status=joined' rejoin -- the friend joins the session hosted anew
+waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 60
+waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
+# The two games may load a plugin at different places, so each is asked by its own quest numbers (V.. are the friend's).
+set Q host 'quests edid:F4MPTestGoals' '([0-9A-F]{8}) F4MPTestGoals '
+set VQ vm 'quests edid:F4MPTestGoals' '([0-9A-F]{8}) F4MPTestGoals '
+dc host stages $Q
+expect reply 'shared=[^n]' -- it is shared (the lines that say so, and which goals count, are written once in a run of the game)
+
+step orders
+dc host console setstage F4MPTestGoals 10 -- console set-up
+until vm 'stages $VQ' 'done\([0-9]+\)=10( |$)' 30
+wait 1
+enduntil
+need vm 'stages $VQ' 'done\([0-9]+\)=10( |$)' -- both games show the three goals
+wait 5
+dc host console setstage F4MPTestGoals 40 -- the host does the last-numbered goal
+dc vm console setstage F4MPTestGoals 20 -- and the friend the first, in the same moment
+until host 'stages $Q' 'done\([0-9]+\)=10,20,40( |$)' 30 -- the host was past it by number
+wait 1
+enduntil
+until vm 'stages $VQ' 'done\([0-9]+\)=10,20,40( |$)' 30
+wait 1
+enduntil
+need host 'stages $Q' 'done\([0-9]+\)=10,20,40( |$)'
+need vm 'stages $VQ' 'done\([0-9]+\)=10,20,40( |$)'
+
+step dropped
+dc vm console setstage F4MPTestGoals 12 -- it takes a cap, so the host's game, past it, isn't given it
+waitfor host 'QuestSync: not setting $Q .* stage 12: the quest is at 40 here' 30
+wait 5
+need host 'stages $Q' 'done\([0-9]+\)=10,20,40( |$)'
+
+step late
+dc vm net leave
+wait 6
+dc host console setstage F4MPTestGoals 30 -- the last goal, while the friend is away
+wait 5
+need host 'stages $Q' 'done\([0-9]+\)=10,20,30,40,50( |$)' -- the host's game counted three
+need vm 'stages $VQ' 'done\([0-9]+\)=10,12,20,40( |$)'
+need vm 'net status' 'status=joined' rejoin -- the friend comes back
+until vm 'stages $VQ' 'done\([0-9]+\)=10,12,20,30,40,50( |$)' 90 -- it catches up on the goal it missed, and the quest goes on
+wait 1
+enduntil
+need vm 'stages $VQ' 'done\([0-9]+\)=10,12,20,30,40,50( |$)'

@@ -67,7 +67,9 @@ namespace CatchUpMenus
 	// player did, not the time, is what keeps their own menus theirs.
 	inline constexpr auto AFTER_STAGE = std::chrono::seconds(30);
 	// ... unless our player activated something or had a menu of their own up this soon before it opened, or since.
-	// The inspection is the engine's and opens on the spot (a pickup, a workbench). The settlement list is a script's
+	// The inspection is the engine's and opens on the spot for a pickup. A workbench's opens only after the walk to its
+	// marker and the enter idle's start, which can take longer than this: the game side counts our player as acting the
+	// whole time they are on their way into a bench or in one (BenchEnter::AtBench). The settlement list is a script's
 	// even when the player opens it (their own dismissal in a conversation, a supply line in workshop mode), and those
 	// scripts lag as a stage's do, so it gets the stage's window: a list after the player's own conversation or workshop
 	// is left to them on a slow game too. Leaving one of the stage's costs the player a Tab; closing one of theirs sends

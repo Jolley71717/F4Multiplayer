@@ -41,6 +41,9 @@ namespace StageRules
 	// spells, the objective that tracks them): never set from a friend's, as a payment isn't. The same bit as kPays (the
 	// byte has no free one across the open changes); its own name so the rows say what they are, and OWN_STAGES (below)
 	// names each one, so a row with the bit can be told for what it is (IsOwn; WhySkipped's log line).
+	// And what harms the player who chose it: the submarine's warhead set off on the player (MS02 7) and Tinker Tom's
+	// injection (DialogueRailroad 250). tools/questscan.ps1 -Harms lists every stage that places something on the player,
+	// kills or hurts them or casts on them, for a look at each new game version.
 	inline constexpr std::uint8_t kOwn = kPays;
 
 	// The game files the rules are for (where a quest's form comes from). The values are tools/questscan.cs's indexes
@@ -295,7 +298,8 @@ namespace StageRules
 		{ 0, 0x0229EE, 855, kMoves | kBridge, 1 },  // the ending's slides
 		{ 0, 0x0229F6, 0, kMoves, 20 },  // MS01
 		{ 0, 0x0229F6, 1050, 0, 50 },
-		{ 0, 0x0229F7, 17, kMoves, 0 },  // MS02: MS02Script.Freeze takes the controls
+		{ 0, 0x0229F7, 7, kOwn, 0 },  // MS02, each player's own: its script places the submarine's nuclear blast on the player (EXPL 0019C0D7: damage 100000, radius 19000, through walls)
+		{ 0, 0x0229F7, 17, kOwn, 0 },  // MS02Script.Freeze takes the controls with that blast, and nothing in the game ever calls its UnFreeze
 		{ 0, 0x0229FC, 0, kDebug, 0 },  // MS07: a developer's quickstart (MoveTo TestMQ201PlayerMarker)
 		{ 0, 0x0229FC, 50, 0, 10 },
 		{ 0, 0x0229FC, 99, 0, 30 },
@@ -421,12 +425,13 @@ namespace StageRules
 		{ 0, 0x0537FF, 0, kMoves | kBridge, 60 },  // BoS202
 		{ 0, 0x0537FF, 1, kMoves | kDebug, 40 },  // BoS202: MoveTo BoS202IntStart [a quickstart]
 		{ 0, 0x0537FF, 2, kMoves | kDebug, 40 },  // MoveTo BoS202PilotStartMarker [a quickstart]
-		{ 0, 0x0537FF, 30, kMoves, 0 },
+		{ 0, 0x0537FF, 30, kOwn, 0 },  // each player's own: the vertibird's passenger made a ghost, without fast travel, until their own flight ends
 		{ 0, 0x0537FF, 50, kMoves, 0 },
 		{ 0, 0x055BE4, 0, kDebug, 0 },  // MinVsInst [a quickstart]
 		{ 0, 0x055BE4, 1, kDebug, 0 },  // [a quickstart]
 		{ 0, 0x055BE4, 1500, 0, 10 },  // MinVsInst
 		{ 0, 0x05BC93, 1, kDebug, 0 },  // [a quickstart]
+		{ 0, 0x05BC93, 250, kOwn, 0 },  // DialogueRailroad, each player's own: Tinker Tom's injection takes nine tenths of the player's health
 		{ 0, 0x05DDAB, 0, kMoves | kDebug, 20 },  // BoS100: MoveTo BoS00Start [a quickstart]
 		{ 0, 0x05DEE4, 0, kStory, 0 },  // Min01
 		{ 0, 0x05DEE4, 1, kStory, 0 },
@@ -784,7 +789,9 @@ namespace StageRules
 		// dead) gives the five rescued settlers of the first two the "come live at my settlement" line and watches for
 		// one of them joining a settlement (REDialogueRescued, RegisterForWorkshopAddActor): the owner's settlers, copies
 		// in a friend's game, which must never become the friend's (kEach, no acts; its 200, which counts the job, comes
-		// from the owner's). The 200 of each is plain: CompleteRadiantQuest counts the job once in every game.
+		// from the owner's). The Brotherhood's assault's 40 sets its 200 and sends the owner's vertibird home
+		// (REVertibirdLandAirport): the owner's too. The 200 of each is plain: CompleteRadiantQuest counts the job once in
+		// every game.
 		{ 2, 0x003E8A, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault01
 		{ 2, 0x003E8F, 20, kEach, 0 },  // DLC01MQPostQuestRadiantScene01
 		{ 2, 0x003E90, 20, kEach, 0 },  // DLC01MQPostQuestRadiantTravel01
@@ -792,6 +799,7 @@ namespace StageRules
 		{ 2, 0x00AF4C, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault04_Inst
 		{ 2, 0x00AF4D, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault02
 		{ 2, 0x00AF50, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault03_Min
+		{ 2, 0x00AF51, 40, kEach, 0 },  // DLC01MQPostQuestRadiantAssault05_BOS
 		{ 2, 0x00D5FC, 20, kEach, 0 },  // DLC01MQPostQuestRadiantScene02
 		{ 3, 0x000801, 0, kMoves | kDebug, 20 },  // DLC04MQ01: MoveTo DLC04MQ01StartRef [a quickstart]
 		{ 3, 0x000801, 1, kMoves | kDebug, 0 },  // MoveTo DLC04MQ01Gauntlet_QuickstartColaCarsEntrance (by DLC04MQ01Gauntlet 5) [a quickstart]
@@ -1065,6 +1073,51 @@ namespace StageRules
 		{ 0, 0x0B26BD, 1400, 0x0B1752, 1200 },  // MQ206BoS
 		{ 0, 0x0B26BE, 1400, 0x0B1752, 1200 },  // MQ206Min
 	};
+
+	// Stages outside LOCKS whose script takes the player's controls (their movement) or makes them a ghost, each with the
+	// later stage of its quest whose script gives the same back. The giving stage is never skipped nor offered where the
+	// taking one is done, live or caught up (Situation::gives). None of the five moves the player, though four are kMoves rows: two move
+	// other people (MS07c 230, DLC03MQ03 220) and two only give back (MS17 175, BoS202 50).
+	// The controls are given back by the game itself when no friend's stage will (HeldControls.h). `scene`: the scene that
+	// sets the giving stage as it ends, left to while it plays here (0: none). Written by tools/questscan.ps1 -HoldRows,
+	// which also names every such stage that nothing gives back; what else takes the controls is named there with what
+	// gives them back (LOCKS, the memories of SOLO, the player's own rides and arrivals). Sorted by file, quest and stage.
+	struct HoldRow
+	{
+		std::uint8_t  file;
+		std::uint32_t quest;
+		std::uint16_t takes;
+		std::uint16_t gives;
+		bool          controls;  // the movement; false: a ghost, which a player doesn't notice and no clock ends
+		std::uint32_t scene;
+	};
+	inline constexpr HoldRow HOLDS[] = {
+		{ 0, 0x0229FE, 220, 230, true, 0x000000 },  // MS07c: the controls
+		{ 0, 0x022A08, 150, 175, true, 0x03705C },  // MS17: the controls
+		{ 0, 0x022A0A, 60, 70, true, 0x02AB29 },  // MS19: the controls
+		{ 0, 0x0537FF, 30, 50, false, 0x000000 },  // BoS202: a ghost
+		{ 1, 0x001B41, 210, 220, true, 0x028F14 },  // DLC03MQ03: the controls
+	};
+
+	// The row whose taking stage this is (its index in HOLDS), or whose giving stage.
+	[[nodiscard]] constexpr std::optional<std::size_t> HoldTaking(File a_file, std::uint32_t a_quest, std::uint16_t a_stage)
+	{
+		for (std::size_t i = 0; i < std::size(HOLDS); ++i) {
+			if (HOLDS[i].file == static_cast<std::uint8_t>(a_file) && HOLDS[i].quest == a_quest && HOLDS[i].takes == a_stage) {
+				return i;
+			}
+		}
+		return std::nullopt;
+	}
+	[[nodiscard]] constexpr const HoldRow* HoldGiving(File a_file, std::uint32_t a_quest, std::uint16_t a_stage)
+	{
+		for (const auto& row : HOLDS) {
+			if (row.file == static_cast<std::uint8_t>(a_file) && row.quest == a_quest && row.gives == a_stage) {
+				return &row;
+			}
+		}
+		return nullptr;
+	}
 
 	// A memory is the lounger's player's alone. Dangerous Minds' way into Kellogg's memory: MQ202 160 sits the player in
 	// the memory lounger and takes their controls (MQ202EnableLayer), 170 sets 200, whose scene (MQ202_010_MemoryLounger)
@@ -1438,6 +1491,10 @@ namespace StageRules
 		std::uint16_t stage;
 	};
 	inline constexpr OwnStage OWN_STAGES[] = {
+		{ 0, 0x0229F7, 7 },  // MS02: a nuclear blast placed on the player, the submarine's warhead set off by their own choice
+		{ 0, 0x0229F7, 17 },  // the controls taken with that blast, which nothing in the game gives back
+		{ 0, 0x0537FF, 30 },  // BoS202: the vertibird's passenger made a ghost, without fast travel, until their own flight ends
+		{ 0, 0x05BC93, 250 },  // DialogueRailroad: nine tenths of the player's health taken, their own injection
 		{ 3, 0x00CBD0, 20 }, { 3, 0x00CBD0, 21 }, { 3, 0x00CBD0, 22 }, { 3, 0x00CBD0, 23 }, { 3, 0x00CBD0, 24 }, { 3, 0x00CBD0, 25 }, { 3, 0x00CBD0, 26 }, { 3, 0x00CBD0, 27 },  // DLC04DialogueHubologists: the rads cast on the player in the extraction chair
 		{ 3, 0x00CBD0, 40 }, { 3, 0x00CBD0, 41 },  // the donation's objective shown
 		{ 3, 0x00CBD0, 50 }, { 3, 0x00CBD0, 51 }, { 3, 0x00CBD0, 52 }, { 3, 0x00CBD0, 53 }, { 3, 0x00CBD0, 54 }, { 3, 0x00CBD0, 55 }, { 3, 0x00CBD0, 56 }, { 3, 0x00CBD0, 57 },  // the rank's global and its bonus spell (50 the robes too), the objective completed
@@ -1452,6 +1509,13 @@ namespace StageRules
 			}
 		}
 		return false;
+	}
+
+	// Whether a row is a payment, something handed in that QuestRewards may share with the friends (their games mark such a
+	// stage done). An own stage has the same bit and is none: marked done in a friend's game, their own choice would be gone.
+	[[nodiscard]] constexpr bool IsPayment(const Rule& a_rule)
+	{
+		return (a_rule.flags & kPays) != 0 && !IsOwn(static_cast<File>(a_rule.file), a_rule.quest, a_rule.stage);
 	}
 
 	// Why a stage Judge skipped is not set, for the log ("QuestSync: not setting <quest> stage <n>: <this>"). A payment
@@ -7904,7 +7968,7 @@ namespace StageRules
 	// finished quest (a catch-up still can, as MQ202's 320 comes before MQ204's 15 there: LEFT_SHOWN). Not a GOES_BACK row: those are tools/questscan.ps1 -GoesBack's, each a higher stage whose script sets
 	// the lower one, with the stage that follows between the two; here 10 sets nothing of the kind and the stage taken is
 	// the lower one itself.
-	// Automatron's Rogue Robot assaults (RadiantRules::TRIGGERED, the four with a 30): their 20 (the job handed out: objective
+	// Automatron's Rogue Robot assaults (RadiantRules::TRIGGERED, the five with a 30): their 20 (the job handed out: objective
 	// 100 shown, DLC01PlayerOnRadiant 1) comes from the giver, their 30 (the assault begun) from REScript's range check as the
 	// player comes near the box. A friend's game that starts the owner's run with its player near the box sets its own 30 at
 	// once, before the owner's 20 is set there, and the 20 would be passed as behind 30: no objective, the global left at 0 in
@@ -7933,6 +7997,7 @@ namespace StageRules
 		{ 2, 0x00AF4C, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault04_Inst
 		{ 2, 0x00AF4D, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault02
 		{ 2, 0x00AF50, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault03_Min
+		{ 2, 0x00AF51, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault05_BOS
 	};
 
 	// Whether a_stage is one that play sets after a higher stage done in this game (SETS_AFTER), and the row's last stage
@@ -7947,6 +8012,105 @@ namespace StageRules
 		return a_running && std::ranges::any_of(SETS_AFTER, [&](const SetAfter& a_row) {
 			return a_row.file == static_cast<std::uint8_t>(a_file) && a_row.quest == a_quest && a_row.stage == a_stage && a_done(a_row.after) && !a_done(a_row.until);
 		});
+	}
+
+	// Goals that can be done in any order. One stage shows several objectives at once, each is closed by a stage of its
+	// own, and every one of those stages asks the same thing next, which goes on only when all are done. Nuka-World's Grand
+	// Tour (DLC04MQ03) shows a flag to raise in each of five parks, its 110, 210, 310, 410 and 510 each close one and count
+	// the flags, and 600 follows the fifth. A game that raised the last park's flag first stands at 510, and a friend's 110
+	// was dropped there as passed: that objective stayed open and the count never came out. So a friend's stage of a row is
+	// passed only where its objective isn't open any more (QuestSync's IsSettled). An objective closed here, done or failed,
+	// says this game settled that goal its own way, and the friend's stage stays passed as before.
+	// Generated by tools/questscan.ps1 -Safe -Goals (GoalScan in tools/questscan.cs says which goals count: endings that
+	// exclude each other and steps in order get no row). Sorted by file, quest, stage and objective.
+	struct OpenGoal
+	{
+		std::uint8_t  file;   // File
+		std::uint32_t quest;
+		std::uint16_t stage;      // the goal's stage, which another goal's higher one can come before,
+		std::uint16_t objective;  // and the objective its script closes
+	};
+	inline constexpr OpenGoal OPEN_GOALS[] = {
+		{ 0, 0x027556, 800, 800 },  // MS04: shown with others by 700; 900 may come first, both ask stage 950
+		{ 0, 0x035D03, 20, 10 },  // FFDiamondCity06: shown with others by 10; 30 may come first, both ask stage 50
+		{ 0, 0x035D03, 30, 20 },  // FFDiamondCity06: shown with others by 10; 40 may come first, both ask stage 50
+		{ 0, 0x04402C, 59, 50 },  // BoSM02: shown with others by 50; 69 may come first, both ask stage 70
+		{ 0, 0x0537FC, 20, 10 },  // BoS201B: shown with others by 10; 30 may come first, both ask stage 255
+		{ 0, 0x0537FC, 30, 20 },  // BoS201B: shown with others by 10; 40 may come first, both ask stage 255
+		{ 0, 0x0537FC, 40, 30 },  // BoS201B: shown with others by 10; 50 may come first, both ask stage 255
+		{ 0, 0x0537FF, 60, 30 },  // BoS202: shown with others by 40; 70 may come first, both ask stage 100
+		{ 0, 0x0537FF, 70, 40 },  // BoS202: shown with others by 40; 80 may come first, both ask stage 100
+		{ 0, 0x0AA778, 550, 60 },  // Min03: shown with others by 540; 560 may come first, both ask stage 570
+		{ 0, 0x1069A9, 300, 30 },  // DialogueDrumlinDiner: shown with others by 100; 310 may come first, both ask stage 100
+		{ 0, 0x1069A9, 400, 20 },  // DialogueDrumlinDiner: shown with others by 200; 410 may come first, both ask stage 1000
+		{ 0, 0x107A1C, 70, 50 },  // BoS302B: shown with others by 60; 80 may come first, both ask stage 140
+		{ 0, 0x107A1C, 80, 60 },  // BoS302B: shown with others by 60; 90 may come first, both ask stage 140
+		{ 0, 0x107A1C, 90, 70 },  // BoS302B: shown with others by 60; 100 may come first, both ask stage 140
+		{ 0, 0x107A1C, 100, 80 },  // BoS302B: shown with others by 60; 120 may come first, both ask stage 140
+		{ 1, 0x02127F, 100, 70 },  // DLC03MQ06a: shown with others by 70; 105 may come first, both ask stage 150
+		{ 1, 0x0456D3, 20, 10 },  // DLC03AcadiaQuestPointers: shown with others by 10; 30 may come first, both ask stage 100
+		{ 3, 0x000802, 200, 100 },  // DLC04MQ02: shown with others by 100; 300 may come first, both ask stage 500
+		{ 3, 0x000802, 300, 110 },  // DLC04MQ02: shown with others by 100; 400 may come first, both ask stage 500
+		{ 3, 0x000803, 110, 10 },  // DLC04MQ03: shown with others by 10; 210 may come first, both ask FlagCount
+		{ 3, 0x000803, 110, 20 },  // DLC04MQ03: shown with others by 10; 210 may come first, both ask FlagCount
+		{ 3, 0x000803, 210, 30 },  // DLC04MQ03: shown with others by 10; 310 may come first, both ask FlagCount
+		{ 3, 0x000803, 210, 40 },  // DLC04MQ03: shown with others by 10; 310 may come first, both ask FlagCount
+		{ 3, 0x000803, 310, 50 },  // DLC04MQ03: shown with others by 10; 410 may come first, both ask FlagCount
+		{ 3, 0x000803, 310, 60 },  // DLC04MQ03: shown with others by 10; 410 may come first, both ask FlagCount
+		{ 3, 0x000803, 410, 70 },  // DLC04MQ03: shown with others by 10; 510 may come first, both ask FlagCount
+		{ 3, 0x000803, 410, 80 },  // DLC04MQ03: shown with others by 10; 510 may come first, both ask FlagCount
+		{ 3, 0x000805, 70, 60 },  // DLC04MQ05: shown with others by 40; 75 may come first, both ask stage 80
+		{ 3, 0x000806, 110, 10 },  // DLC04MS01: shown with others by 20; 115 may come first, both ask UpdateClues
+		{ 3, 0x000806, 115, 60 },  // DLC04MS01: shown with others by 20; 120 may come first, both ask UpdateClues
+		{ 3, 0x000806, 120, 20 },  // DLC04MS01: shown with others by 20; 130 may come first, both ask UpdateClues
+		{ 3, 0x000806, 125, 20 },  // DLC04MS01: shown with others by 20; 130 may come first, both ask UpdateClues
+		{ 3, 0x000806, 130, 30 },  // DLC04MS01: shown with others by 20; 140 may come first, both ask UpdateClues
+		{ 3, 0x000806, 135, 30 },  // DLC04MS01: shown with others by 20; 140 may come first, both ask UpdateClues
+		{ 3, 0x000806, 140, 40 },  // DLC04MS01: shown with others by 20; 150 may come first, both ask UpdateClues
+		{ 3, 0x000806, 145, 40 },  // DLC04MS01: shown with others by 20; 150 may come first, both ask UpdateClues
+		{ 3, 0x027704, 30, 10 },  // DLC04RaiderKickout: shown with others by 15; 40 may come first, both ask DLC04CountBoss
+		{ 3, 0x027704, 40, 20 },  // DLC04RaiderKickout: shown with others by 15; 50 may come first, both ask DLC04CountBoss
+		{ 3, 0x027704, 50, 30 },  // DLC04RaiderKickout: shown with others by 15; 60 may come first, both ask DLC04CountBoss
+		{ 3, 0x03684E, 120, 10 },  // DLC04_BottlingPlantMAIN: shown with others by 5; 210 may come first, both ask CheckForZoneCleared
+		{ 3, 0x03684E, 170, 10 },  // DLC04_BottlingPlantMAIN: shown with others by 5; 210 may come first, both ask CheckForZoneCleared
+		{ 3, 0x03684F, 130, 30 },  // DLC04_KiddieKingdomMain: shown with others by 20; 400 may come first, both ask CheckForOswaldEvent
+		{ 3, 0x03684F, 400, 25 },  // DLC04_KiddieKingdomMain: shown with others by 20; 600 may come first, both ask CheckForOswaldEvent
+		{ 3, 0x03AC61, 110, 10 },  // DLC04SettlementFF02: shown with others by 100; 120 may come first, both ask UpdateMedallions
+		{ 3, 0x03AC61, 120, 20 },  // DLC04SettlementFF02: shown with others by 100; 130 may come first, both ask UpdateMedallions
+		{ 3, 0x03AC61, 130, 30 },  // DLC04SettlementFF02: shown with others by 100; 140 may come first, both ask UpdateMedallions
+		{ 3, 0x03AC61, 140, 50 },  // DLC04SettlementFF02: shown with others by 100; 150 may come first, both ask UpdateMedallions
+		{ 3, 0x03AC61, 150, 40 },  // DLC04SettlementFF02: shown with others by 100; 160 may come first, both ask UpdateMedallions
+		{ 3, 0x03AC61, 160, 60 },  // DLC04SettlementFF02: shown with others by 100; 170 may come first, both ask UpdateMedallions
+
+	};
+
+	// Whether a friend's stage is a goal that is still open in this game (OPEN_GOALS): the quest runs here and an objective
+	// the stage closes is shown and not closed. Not passed then, whatever the quest's current stage. Never for a quest that
+	// doesn't run here, which the stage would start again. a_open(objective) says whether that objective of the quest is open.
+	template <class Open>
+	[[nodiscard]] inline bool IsOpenGoal(File a_file, std::uint32_t a_quest, std::uint16_t a_stage, bool a_running, Open&& a_open)
+	{
+		return a_running && std::ranges::any_of(OPEN_GOALS, [&](const OpenGoal& a_row) {
+			return a_row.file == static_cast<std::uint8_t>(a_file) && a_row.quest == a_quest && a_row.stage == a_stage && a_open(a_row.objective);
+		});
+	}
+
+	// Whether a friend's stage is a goal this game has settled its own way: every objective the stage closes (OPEN_GOALS) is
+	// done or failed here. It is passed then, though the friend did it after a higher stage (StageLog::PlayedBack), which says
+	// only that it comes later, not that it is still wanted here. One not shown here yet isn't closed. a_closed(objective).
+	template <class Closed>
+	[[nodiscard]] inline bool IsClosedGoal(File a_file, std::uint32_t a_quest, std::uint16_t a_stage, Closed&& a_closed)
+	{
+		bool any = false;
+		for (const auto& row : OPEN_GOALS) {
+			if (row.file == static_cast<std::uint8_t>(a_file) && row.quest == a_quest && row.stage == a_stage) {
+				if (!a_closed(row.objective)) {
+					return false;
+				}
+				any = true;
+			}
+		}
+		return any;
 	}
 
 	// An objective that a SETS_AFTER stage's script shows on another quest, which can be finished here by then. A catch-up
@@ -9084,7 +9248,7 @@ namespace StageRules
 	// are a quest's fight being set up, harmless far from it, and the hold costs them nothing there). Generated with
 	// tools/questscan.ps1 -Hostile (HostileScan in tools/questscan.cs) from the quest fragment scripts of Fallout4.esm, DLCCoast.esm,
 	// DLCRobot.esm and DLCNukaWorld.esm: every stage of every quest a friend's stage is set on (shared by its type, a finale, a
-	// dialogue quest, SAFE's and SILENT's; not radiants or PER_GAME) whose fragment, a script function it calls or a stage it sets or
+	// dialogue quest, SAFE's and SILENT's, and the jobs shared by their run, RadiantRules::Share::kShared; not PER_GAME) whose fragment, a script function it calls or a stage it sets or
 	// starts calls SetPlayerEnemy, SetEnemy on the player's faction with neither side made neutral, or AddToFaction into a PlayerEnemy
 	// faction (then the faction is that one: a member of it near is an enemy already); the faction the script names, resolved in
 	// the VMAD of the quest whose script makes the call, and for MQ00's kick-out helper (a number into its Factions array) and the
@@ -9102,7 +9266,7 @@ namespace StageRules
 	// read by hand), for a row is a hold and, for a stage that moves the player, a call QuestSync makes itself. A first row whose way passes a script function that goes on only on a condition of the game it runs
 	// in (the scan's CONDITIONAL: MinutemenCentralScript.CheckForMQAdvance, which the Minutemen's and the endings' stages
 	// reach the Institute's kick-out through, and which goes on only for a player the Institute has thrown out already),
-	// with no call of the stage that turns that faction for sure, is marked conditional ("[only if ... goes on]", 26 rows,
+	// with no call of the stage that turns that faction for sure, is marked conditional ("[only if ... goes on]", 122 rows, most of them the settlement jobs',
 	// the stages of DISMISSES' conditional rows): it is kept so the table says what the stage can reach, and it is no hold,
 	// no line and no call (HostileRows leaves it out), for where its script does turn the faction, the faction was the
 	// player's enemy before. An AddToFaction is only ever a stage's first row. StartCombat on the player is a passing fight, not a
@@ -9176,6 +9340,16 @@ namespace StageRules
 		{ 0, 0x022A08, 760, 0, 0x02DFEF, kAddToFaction },  // AddToFaction pREPlayerEnemy
 		{ 0, 0x02633E, 0, 0, 0x19EC30, kSetEnemy },  // DN079: SetEnemy DN079_CanneryTurretFaction PlayerFaction
 		{ 0, 0x02633E, 520, 0, 0x03EFAE, kSetEnemy },  // SetEnemy DN079_CanneryFaction PlayerFaction
+		{ 0, 0x026340, 5, 0, 0x05E558, kSetEnemy, true },  // DN121: SetEnemy InstituteFaction PlayerFaction (by 8) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x026340, 6, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 8) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x026340, 8, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minrecruitquestscript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x026340, 430, 0, 0x02AAB5, kSetEnemy },  // SetEnemy DN121_SaugusBossRoomFaction PlayerFaction (by 450)
+		{ 0, 0x026340, 450, 0, 0x02AAB5, kSetEnemy },  // SetEnemy DN121_SaugusBossRoomFaction PlayerFaction
+		{ 0, 0x026340, 457, 0, 0x02AAB6, kSetEnemy },  // SetEnemy DN121_JakeFaction PlayerFaction
+		{ 0, 0x026340, 498, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 900) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x026340, 700, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 750) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x026340, 750, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 900) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x026340, 900, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minrecruitquestscript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x027556, 435, 0, 0x128CF7, kSetEnemy },  // MS04: SetEnemy pMS04KendraFaction pPlayerFaction
 		{ 0, 0x027556, 470, 0, 0x128CEF, kSetEnemy },  // SetEnemy pMS04AJFaction pPlayerFaction
 		{ 0, 0x027556, 510, 0, 0x128CEA, kSetEnemy },  // SetEnemy pMS04WayneDelancyFaction pPlayerFaction
@@ -9208,6 +9382,13 @@ namespace StageRules
 		{ 0, 0x03A457, 520, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 570) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x03A457, 570, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by min02script.CheckRadioTransmitterStatus) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x03A457, 600, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minutemencentralscript.SetProgress) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x03DF95, 100, 0, 0x05E558, kSetEnemy, true },  // MinRadiantOwned02: SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x03DF95, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x03DF95, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x03E0C1, 100, 0, 0x05E558, kSetEnemy, true },  // MinRadiantOwned03ChangeLocOnly: SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x03E0C1, 250, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 300) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x03E0C1, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x03E0C1, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x043275, 1, 0, 0x05DE41, kSetEnemy },  // RR303: SetEnemy pBrotherhoodofSteelFaction pPlayerFaction
 		{ 0, 0x043275, 100, 0, 0x19E9A6, kSetEnemy },  // SetEnemy pBoSAttackingRailroadFaction pPlayerFaction
 		{ 0, 0x043275, 1000, 0, 0x05DE41, kSetEnemy },  // SetEnemy pBrotherhoodofSteelFaction pPlayerFaction
@@ -9244,6 +9425,8 @@ namespace StageRules
 		{ 0, 0x0457C6, 250, 0, 0x08AF6C, kSetEnemy },  // MS13FindPhoto: SetEnemy GoodneighborMarowskiFaction PlayerFaction
 		{ 0, 0x0459D2, 609, 0, 0x0994F6, kSetEnemy },  // RR101: SetEnemy pPlayerFaction pRailroadFaction
 		{ 0, 0x0459D2, 1013, 0, 0x0994F6, kSetEnemy },  // SetEnemy pRailroadFaction pPlayerFaction
+		{ 0, 0x0482CD, 300, 0, 0x05E558, kSetEnemy, true },  // DN151: SetEnemy InstituteFaction PlayerFaction (by minrecruitquestscript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x0482CD, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minrecruitquestscript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x04AD05, 55, 0, 0x0F17C1, kSetEnemy },  // DN101: SetEnemy DN101_RaiderFaction PlayerFaction
 		{ 0, 0x04AD05, 60, 0, 0x0F17C1, kSetEnemy },  // SetEnemy DN101_RaiderFaction PlayerFaction
 		{ 0, 0x0537FF, 1, 0, 0x091895, kSetEnemy },  // BoS202: SetEnemy BoS100FeralGhoulFaction PlayerFaction (by BoS100Fight 1)
@@ -9252,6 +9435,10 @@ namespace StageRules
 		{ 0, 0x05DEE4, 1500, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 2010) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x05DEE4, 2000, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minutemencentralscript.SetProgress) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x05DEE4, 2010, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruit00 10) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x05E51F, 290, 0, 0x05E558, kSetEnemy, true },  // MinRadiantOwned09ChangeLocOnly: SetEnemy InstituteFaction PlayerFaction (by 300) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x05E51F, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x05E51F, 310, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x05E51F, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x068D7B, 1, 0, 0x091895, kSetEnemy },  // BoS100Fight: SetEnemy BoS100FeralGhoulFaction PlayerFaction (by 99)
 		{ 0, 0x068D7B, 2, 0, 0x091895, kSetEnemy },  // SetEnemy BoS100FeralGhoulFaction PlayerFaction (by 1)
 		{ 0, 0x068D7B, 20, 0, 0x091895, kSetEnemy },  // SetEnemy BoS100FeralGhoulFaction PlayerFaction
@@ -9276,7 +9463,19 @@ namespace StageRules
 		{ 0, 0x07E1BB, 510, 0, 0x19A782, kSetEnemy },  // DN028: SetEnemy DN028_RaiderBossRoomFaction PlayerFaction
 		{ 0, 0x0890B4, 300, 0, 0x074794, kSetEnemy },  // DialogueCovenant: SetEnemy pCovenantHQSecurityFaction pPlayerFaction
 		{ 0, 0x0890B4, 300, 0, 0x062030, kSetEnemy },  // SetEnemy pCovenantFaction pPlayerFaction (in Fragments:Quests:QF_DialogueCovenant_000890B4.Fragment_Stage_0300_Item_00) [as well]
+		{ 0, 0x08C106, 210, 0, 0x08CA6C, kSetEnemy },  // MS13CookeDies: SetEnemy MS13ColetteFaction PlayerFaction
 		{ 0, 0x08FCED, 500, 0, 0x026DCF, kSetEnemy },  // DN036: SetEnemy DN036PhyllisFaction PlayerFaction
+		{ 0, 0x098136, 100, 0, 0x05E558, kSetEnemy, true },  // MinRecruit01: SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x098136, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minrecruitquestscript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x098136, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minrecruitquestscript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x099848, 90, 0, 0x05E558, kSetEnemy, true },  // MinRecruit02: SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x099848, 100, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x099848, 250, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x099848, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x0A1412, 290, 0, 0x05E558, kSetEnemy, true },  // MinRadiantOwned01: SetEnemy InstituteFaction PlayerFaction (by 300) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x0A1412, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x0A1412, 310, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x0A1412, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x0A8257, 750, 0, 0x106C2F, kAddToFaction },  // InstM02: AddToFaction PlayerEnemyFaction
 		{ 0, 0x0A8258, 70, 0, 0x0EF224, kSetEnemy },  // Inst302: SetEnemy BunkerHillInstituteFaction PlayerFaction
 		{ 0, 0x0A8258, 91, 0, 0x0EF224, kSetEnemy },  // SetEnemy BunkerHillInstituteFaction PlayerFaction
@@ -9307,6 +9506,10 @@ namespace StageRules
 		{ 0, 0x0DDFDB, 1, 0, 0x05E558, kSetEnemy, true },  // Min301: SetEnemy InstituteFaction PlayerFaction (by 0) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x0E2058, 40, 0, 0x0E73CA, kAddToFaction },  // Inst301: AddToFaction Inst301PlayerEnemyFaction
 		{ 0, 0x0E2058, 50, 0, 0x0E73CA, kAddToFaction },  // AddToFaction Inst301PlayerEnemyFaction
+		{ 0, 0x0E477F, 290, 0, 0x05E558, kSetEnemy, true },  // MinRadiantOwned04_BOS: SetEnemy InstituteFaction PlayerFaction (by 300) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x0E477F, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x0E477F, 310, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x0E477F, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x0EF21C, 30, 0, 0x0EF225, kSetEnemy },  // Inst302Combat: SetEnemy BunkerHillBoSFaction PlayerFaction
 		{ 0, 0x0FDC8C, 1, 0, 0x091895, kSetEnemy },  // BoS303: SetEnemy BoS100FeralGhoulFaction PlayerFaction (by BoS100Fight 1)
 		{ 0, 0x0FDC8C, 2, 0, 0x091895, kSetEnemy },  // SetEnemy BoS100FeralGhoulFaction PlayerFaction (by BoS100Fight 1)
@@ -9321,11 +9524,19 @@ namespace StageRules
 		{ 0, 0x1069A9, 310, 0, 0x106C2F, kAddToFaction },  // AddToFaction PlayerEnemyFaction (by 100)
 		{ 0, 0x1069A9, 400, 0, 0x106C2F, kAddToFaction },  // AddToFaction PlayerEnemyFaction (by 200)
 		{ 0, 0x1069A9, 410, 0, 0x106C2F, kAddToFaction },  // AddToFaction PlayerEnemyFaction (by 200)
+		{ 0, 0x106F05, 100, 0, 0x05E558, kSetEnemy, true },  // MinRecruit03: SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x106F05, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minrecruitquestscript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x106F05, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minrecruitquestscript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x107A1C, 30, 0, 0x0994F6, kSetPlayerEnemy },  // BoS302B: SetPlayerEnemy pRailroadFaction (by RRKickOut 100)
 		{ 0, 0x10C64A, 1910, 0, 0x05E558, kSetEnemy, true },  // MQ302Min: SetEnemy InstituteFaction PlayerFaction (by MQ302 1000) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x10C64A, 2000, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MQ302 1000) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x10C64B, 1000, 0, 0x05E558, kSetEnemy, true },  // MQ302BoS: SetEnemy InstituteFaction PlayerFaction (by MQ302 1000) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x10C64C, 1000, 0, 0x05E558, kSetEnemy, true },  // MQ302RR: SetEnemy InstituteFaction PlayerFaction (by MQ302 1000) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x11B36E, 10, 0, 0x05E558, kSetEnemy, true },  // MinRecruit00: SetEnemy InstituteFaction PlayerFaction (by 350) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x11B36E, 100, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x11B36E, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minrecruitquestscript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x11B36E, 350, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x11B36E, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minrecruitquestscript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x1323AB, 30, 0, 0x1324C9, kSetEnemy },  // FFGoodneighbor07: SetEnemy BobbiFaction PlayerFaction
 		{ 0, 0x136329, 200, 0, 0x05E558, kSetEnemy, true },  // Min207: SetEnemy InstituteFaction PlayerFaction (by minutemencentralscript.CheckForMQAdvance) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x142FD3, 1, 0, 0x05DE41, kSetEnemy },  // RR304: SetEnemy pBrotherhoodofSteelFaction pPlayerFaction (by RR303 1)
@@ -9336,7 +9547,38 @@ namespace StageRules
 		{ 0, 0x142FD3, 30, 0, 0x05DE41, kSetEnemy },  // SetEnemy pBrotherhoodofSteelFaction pPlayerFaction (by 1)
 		{ 0, 0x142FD3, 200, 0, 0x19E9A6, kSetEnemy },  // SetEnemy pBoSAttackingRailroadFaction pPlayerFaction (by RR303 10200)
 		{ 0, 0x144FCA, 20, 0, 0x14BF23, kSetEnemy },  // MS07cEddiePostQuestLines: SetEnemy EddieFaction PlayerFaction
+		{ 0, 0x1533A9, 290, 0, 0x05E558, kSetEnemy, true },  // MinRadiantOwned11: SetEnemy InstituteFaction PlayerFaction (by 300) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x1533A9, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x1533A9, 310, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x1533A9, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x157577, 50, 0, 0x05E558, kSetEnemy, true },  // MinRecruit08: SetEnemy InstituteFaction PlayerFaction (by 100) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x157577, 100, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x157577, 200, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x157577, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minrecruitquestscript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x157CA5, 100, 0, 0x05E558, kSetEnemy, true },  // MinRecruit04: SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x157CA5, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minrecruitquestscript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x157CA5, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minrecruitquestscript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x15BD39, 30, 0, 0x05DE41, kSetPlayerEnemy },  // InstMassFusion: SetPlayerEnemy BrotherhoodofSteelFaction (by BoSKickOut 20)
+		{ 0, 0x15F03F, 100, 0, 0x05E558, kSetEnemy, true },  // MinRecruit05: SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x15F03F, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minrecruitquestscript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x15F03F, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minrecruitquestscript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x15F040, 100, 0, 0x05E558, kSetEnemy, true },  // MinRecruit06: SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x15F040, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minrecruitquestscript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x15F040, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minrecruitquestscript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x160409, 290, 0, 0x05E558, kSetEnemy, true },  // MinRadiantOwned05: SetEnemy InstituteFaction PlayerFaction (by 300) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x160409, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x160409, 310, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x160409, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x161D1D, 100, 0, 0x05E558, kSetEnemy, true },  // MinRadiantOwned06ChangeLocOnly: SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x161D1D, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x161D1D, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x162F44, 100, 0, 0x05E558, kSetEnemy, true },  // MinRadiantOwned07ChangeLocOnly: SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x162F44, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x162F44, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x164167, 90, 0, 0x05E558, kSetEnemy, true },  // MinRecruit09: SetEnemy InstituteFaction PlayerFaction (by 300) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x164167, 100, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x164167, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minrecruitquestscript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x164167, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minrecruitquestscript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x16C207, 100, 0, 0x0994F6, kSetPlayerEnemy },  // RRKickOut: SetPlayerEnemy pRailroadFaction
 		{ 0, 0x16D036, 0, 0, 0x05E558, kSetEnemy },  // InstKickOut: SetEnemy InstituteFaction PlayerFaction (by instkickoutquestscript.KickOut)
 		{ 0, 0x16D036, 100, 0, 0x05E558, kSetEnemy },  // SetEnemy PlayerFaction temp4 (by mq00script.MQFactionKickoutPlayer) [by hand]
@@ -9355,6 +9597,13 @@ namespace StageRules
 		{ 0, 0x174029, 8, 0, 0x05DE41, kSetPlayerEnemy },  // SetPlayerEnemy BrotherhoodofSteelFaction (by 1)
 		{ 0, 0x1764DF, 150, 0, 0x106C2F, kAddToFaction },  // FFDiamondCity10: AddToFaction PlayerEnemyFaction
 		{ 0, 0x1764DF, 170, 0, 0x106C2F, kAddToFaction },  // AddToFaction PlayerEnemyFaction (by 150)
+		{ 0, 0x186642, 100, 0, 0x05E558, kSetEnemy, true },  // MinRecruit07: SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x186642, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minrecruitquestscript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x186642, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by minrecruitquestscript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x186A08, 290, 0, 0x05E558, kSetEnemy, true },  // MinRadiantOwned08: SetEnemy InstituteFaction PlayerFaction (by 300) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x186A08, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x186A08, 310, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x186A08, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x215CC7, 10, 0, 0x05E558, kSetEnemy, true },  // MQ302Post: SetEnemy InstituteFaction PlayerFaction (by MQ302Min 2000) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 1, 0x001B3E, 100, 1, 0x005C7E, kSetEnemy },  // DLC03MQ00: SetEnemy pPlayerFaction pDLC03SettlementFarHarborFaction (by dlc03:dcl03mq00script.DLC03KickOutOfFarHarbor)
 		{ 1, 0x001B40, 570, 1, 0x01A213, kSetPlayerEnemy },  // DLC03MQ02: SetPlayerEnemy pDLC03MQ02LoneChildAtomFaction
@@ -9375,6 +9624,13 @@ namespace StageRules
 		{ 1, 0x00AEC3, 210, 0, 0x106C2F, kAddToFaction },  // DLC03FarHarborS02: AddToFaction pPlayerEnemyFaction
 		{ 1, 0x00AFB1, 700, 1, 0x004462, kSetEnemy },  // DLC03AtomM01: SetEnemy DLC03ChildrenofAtomFaction PlayerFaction (by DLC03CoA_Kickout 700)
 		{ 1, 0x00AFB1, 700, 1, 0x05D37C, kSetEnemy },  // SetEnemy DLC03ChildrenofAtomInteriorFaction PlayerFaction (in DLC03:Fragments:Quests:QF_DLC03CoA_Kickout_010323DE.Fragment_Stage_0700_Item_00) [as well]
+		{ 1, 0x00EB4C, 290, 0, 0x05E558, kSetEnemy, true },  // DLC03WorkshopRadiantOwned01: SetEnemy InstituteFaction PlayerFaction (by 300) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x00EB4C, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x00EB4C, 310, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by DLC03:WorkshopRadiantOwnedScript.DLC03FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x00EB4C, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by DLC03:WorkshopRadiantOwnedScript.DLC03FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x00EB51, 100, 0, 0x05E558, kSetEnemy, true },  // DLC03WorkshopRadiantOwned02: SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x00EB51, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by DLC03:WorkshopRadiantOwnedScript.DLC03FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x00EB51, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by DLC03:WorkshopRadiantOwnedScript.DLC03FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 1, 0x013F39, 200, 1, 0x00463D, kSetEnemy },  // DLC03Acadia_BoS: SetEnemy pDLC03AcadiaFaction pPlayerFaction (by DLC03AcadiaDefense 100)
 		{ 1, 0x013F3A, 200, 1, 0x00463D, kSetEnemy },  // DLC03Acadia_Institute: SetEnemy pDLC03AcadiaFaction pPlayerFaction (by DLC03AcadiaDefense 100)
 		{ 1, 0x015366, 100, 1, 0x004462, kSetEnemy },  // DLC03MQ06_NukeHandling: SetEnemy DLC03ChildrenofAtomFaction PlayerFaction (by DLC03CoA_Kickout 700)
@@ -9413,6 +9669,14 @@ namespace StageRules
 		{ 1, 0x036763, 565, 1, 0x048012, kSetEnemy },  // SetEnemy DLC03Vault118_CombatFaction PlayerFaction (by dlc03:dlc03_v118_questscript.StartConfrontationFight)
 		{ 1, 0x036763, 665, 1, 0x048012, kSetEnemy },  // SetEnemy DLC03Vault118_CombatFaction PlayerFaction (by dlc03:dlc03_v118_questscript.StartConfrontationFight)
 		{ 1, 0x036763, 765, 1, 0x048012, kSetEnemy },  // SetEnemy DLC03Vault118_CombatFaction PlayerFaction (by dlc03:dlc03_v118_questscript.StartConfrontationFight)
+		{ 1, 0x039953, 290, 0, 0x05E558, kSetEnemy, true },  // DLC03WorkshopRadiantOwned03: SetEnemy InstituteFaction PlayerFaction (by 300) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x039953, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x039953, 310, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by MinRecruitQuestScript.FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x039953, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by DLC03:WorkshopRadiantOwnedScript.DLC03FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x040A86, 90, 0, 0x05E558, kSetEnemy, true },  // DLC03WorkshopRadiantOwned04: SetEnemy InstituteFaction PlayerFaction (by 300) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x040A86, 100, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x040A86, 300, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by DLC03:WorkshopRadiantOwnedScript.DLC03FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x040A86, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by DLC03:WorkshopRadiantOwnedScript.DLC03FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 1, 0x040A87, 100, 0, 0x05E558, kSetEnemy, true },  // DLC03WorkshopRadiantOwned05: SetEnemy InstituteFaction PlayerFaction (by 400) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 1, 0x040A87, 400, 0, 0x05E558, kSetEnemy, true },  // SetEnemy InstituteFaction PlayerFaction (by DLC03:WorkshopRadiantOwnedScript.DLC03FinishQuest) [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 2, 0x0008BB, 8, 2, 0x0008B5, kSetEnemy },  // DLC01Lair: SetEnemy DLC01MechanistFaction PlayerFaction (by 1350)
@@ -9492,7 +9756,7 @@ namespace StageRules
 	// unique actor's NPC_ (kUnique), followed through another quest's alias it is; while the alias is empty, that actor is
 	// looked for instead. A unique actor built from a leveled list (Paladin Brandis, Initiate Clarke, the Mechanist: 36
 	// rows) is found by the NPC_ it was placed as, its own being its game's copy of the roll (HostileHold::IsWanted).
-	// 167 of the 177 rows have one (a location's ref type counts its placed actors alone: MS16 210's first triggerman is
+	// 172 of the 182 rows have one (a location's ref type counts its placed actors alone: MS16 210's first triggerman is
 	// the one ghoul, beside a marker of the same ref type); the other 10 hold only while their alias is filled here: DN092
 	// 76's wave raiders and DN001BADTFL 10's raiders (created as the quest runs, so not in the game before) and
 	// DLC01Lair's eyebots (filled by its script).
@@ -9593,6 +9857,10 @@ namespace StageRules
 		{ 0, 0x022A07, 210, 0, 0x022A07, 73, ActorFill::kReference, 0, 0x1C8725 },  // AddToFaction pPlayerEnemyFaction on its FahrenheitTriggerman02 (in Fragments:Quests:QF_MS16_00022A07.Fragment_Stage_0210_Item_00)
 		{ 0, 0x022A07, 220, 0, 0x022A07, 0, ActorFill::kUnique, 0, 0x027684 },  // AddToFaction pPlayerEnemyFaction on its Bobbi (in Fragments:Quests:QF_MS16_00022A07.Fragment_Stage_0220_Item_00)
 		{ 0, 0x022A08, 760, 0, 0x022A08, 6, ActorFill::kUnique, 0, 0x039FC5 },  // MS17: AddToFaction pREPlayerEnemy on its HonestDan (in Fragments:Quests:QF_MS17_00022A08.Fragment_Stage_0760_Item_00) [on a branch]
+		{ 0, 0x026340, 430, 0, 0x026340, 1, ActorFill::kUnique, 0, 0x03F22D },  // DN121: StartCombat on its Jake (in Fragments:Quests:QF_DN121_00026340.Fragment_Stage_0450_Item_00) [on a branch]
+		{ 0, 0x026340, 430, 0, 0x026340, 6, ActorFill::kUnique, 0, 0x131019 },  // SetValue Aggression 2 on its Slag (in Fragments:Quests:QF_DN121_00026340.Fragment_Stage_0450_Item_00) [on a branch]
+		{ 0, 0x026340, 450, 0, 0x026340, 1, ActorFill::kUnique, 0, 0x03F22D },  // StartCombat on its Jake (in Fragments:Quests:QF_DN121_00026340.Fragment_Stage_0450_Item_00) [on a branch]
+		{ 0, 0x026340, 450, 0, 0x026340, 6, ActorFill::kUnique, 0, 0x131019 },  // SetValue Aggression 2 on its Slag (in Fragments:Quests:QF_DN121_00026340.Fragment_Stage_0450_Item_00)
 		{ 0, 0x026AA0, 40, 0, 0x026AA0, 2, ActorFill::kReference, 0, 0x026DB8 },  // DN120: SetValue Aggression 2 on its SynthBoss01 (in Fragments:Quests:QF_DN120_00026AA0.Fragment_Stage_0040_Item_00)
 		{ 0, 0x0284BC, 110, 0, 0x0284BC, 1, ActorFill::kReference, 0, 0x028FAD },  // DN015: SetValue Aggression 2 on its robot (in Fragments:Quests:QF_DN015_000284BC.Fragment_Stage_0110_Item_00)
 		{ 0, 0x0284BC, 250, 0, 0x0284BC, 0, ActorFill::kReference, 0, 0x028FAF },  // SetValue Aggression 2 on its Director (in Fragments:Quests:QF_DN015_000284BC.Fragment_Stage_0250_Item_00)
@@ -9610,6 +9878,7 @@ namespace StageRules
 		{ 0, 0x04AD05, 8, 0, 0x04AD05, 18, ActorFill::kReference, 0, 0x177F1B },  // DN101: SetValue Aggression 2 on its IntroRaider01 (in Fragments:Quests:QF_DN101_0004AD05.Fragment_Stage_0008_Item_00)
 		{ 0, 0x04AD05, 8, 0, 0x04AD05, 19, ActorFill::kReference, 0, 0x177F1C },  // SetValue Aggression 2 on its IntroRaider02 (in Fragments:Quests:QF_DN101_0004AD05.Fragment_Stage_0008_Item_00)
 		{ 0, 0x064C66, 200, 0, 0x064C66, 1, ActorFill::kUnique, 0, 0x04EFEC },  // DN009_MQ205: SetValue Aggression 2 on its courser (in Fragments:Quests:QF_DN009_MQ205_00064C66.Fragment_Stage_0200_Item_00) [on a branch]
+		{ 0, 0x08C106, 210, 0, 0x08C106, 13, ActorFill::kUnique, 0, 0x002F00 },  // MS13CookeDies: StartCombat on its Colette (in Fragments:Quests:QF_MS13CookeDies_0008C106.Fragment_Stage_0210_Item_00)
 		{ 0, 0x08FCED, 500, 0, 0x08FCED, 0, ActorFill::kUnique, 0, 0x0219B0 },  // DN036: SetValue Aggression 2 on its Phyllis (in Fragments:Quests:QF_DN036_New_0008FCED.Fragment_Stage_0500_Item_00)
 		{ 0, 0x0986C7, 60, 0, 0x0986C7, 3, ActorFill::kUnique, 0, 0x03F238 },  // InstM01: SetValue Aggression 2 on its Bill (in Fragments:Quests:QF_InstM01_000986C7.Fragment_Stage_0060_Item_00)
 		{ 0, 0x0A8257, 750, 0, 0x0A8257, 24, ActorFill::kUnique, 0, 0x1128A4 },  // InstM02: AddToFaction PlayerEnemyFaction on its Eve (in Fragments:Quests:QF_InstM02_000A8257.Fragment_Stage_0750_Item_00)
@@ -9826,6 +10095,13 @@ namespace StageRules
 	inline constexpr Dismissal DISMISSES[] = {
 		{ 0, 0x0229EE, 2, 0, 0x0BBD95, 0, true },  // MQ302: companion DismissCompanion (by Min301 0): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x0229EE, 1000, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minutemencentralscript.CheckForMQAdvance): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x026340, 5, 0, 0x0BBD95, 0, true },  // DN121: companion DismissCompanion (by 8): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x026340, 6, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 8): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x026340, 8, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minrecruitquestscript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x026340, 498, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 900): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x026340, 700, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 750): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x026340, 750, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 900): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x026340, 900, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minrecruitquestscript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x03A457, 70, 0, 0x0BBD95, 0, true },  // Min02: companion DismissCompanion (by 500): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x03A457, 200, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x03A457, 250, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 200): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
@@ -9834,11 +10110,24 @@ namespace StageRules
 		{ 0, 0x03A457, 520, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 570): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x03A457, 570, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by min02script.CheckRadioTransmitterStatus): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x03A457, 600, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minutemencentralscript.SetProgress): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x03DF95, 100, 0, 0x0BBD95, 0, true },  // MinRadiantOwned02: companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x03DF95, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x03DF95, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x03E0C1, 100, 0, 0x0BBD95, 0, true },  // MinRadiantOwned03ChangeLocOnly: companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x03E0C1, 250, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 300): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x03E0C1, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x03E0C1, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x043275, 1, 0, 0x0BBD97, 0, false },  // RR303: companion DismissCompanion (by BoSKickOut 20): COMDanse's Danse
+		{ 0, 0x0482CD, 300, 0, 0x0BBD95, 0, true },  // DN151: companion DismissCompanion (by minrecruitquestscript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x0482CD, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minrecruitquestscript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x05DEE4, 220, 0, 0x0BBD95, 0, true },  // Min01: companion DismissCompanion (by MinRecruit00 10): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x05DEE4, 1500, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 2010): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x05DEE4, 2000, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minutemencentralscript.SetProgress): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x05DEE4, 2010, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruit00 10): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x05E51F, 290, 0, 0x0BBD95, 0, true },  // MinRadiantOwned09ChangeLocOnly: companion DismissCompanion (by 300): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x05E51F, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x05E51F, 310, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x05E51F, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x06D646, 1, 0, 0x0BBD95, 0, false },  // DN084: companion DismissCompanion (by BoS303 30): ComX688's X688
 		{ 0, 0x06D646, 2, 0, 0x0BBD97, 0, false },  // companion DismissCompanion (by InstMassFusion 30): COMDanse's Danse
 		{ 0, 0x06D646, 3, 0, 0x0BBD95, 0, false },  // companion DismissCompanion (by BoS303 30): ComX688's X688
@@ -9848,25 +10137,79 @@ namespace StageRules
 		{ 0, 0x06D646, 7, 0, 0x0BBD95, 0, false },  // companion DismissCompanion (by BoS303 30): ComX688's X688
 		{ 0, 0x06D646, 8, 0, 0x0BBD97, 0, false },  // companion DismissCompanion (by BoSKickOut 30): COMDanse's Danse
 		{ 0, 0x06D646, 9, 0, 0x0BBD95, 0, false },  // companion DismissCompanion (by 3): ComX688's X688
+		{ 0, 0x098136, 100, 0, 0x0BBD95, 0, true },  // MinRecruit01: companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x098136, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minrecruitquestscript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x098136, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minrecruitquestscript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x099848, 90, 0, 0x0BBD95, 0, true },  // MinRecruit02: companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x099848, 100, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x099848, 250, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x099848, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x0A1412, 290, 0, 0x0BBD95, 0, true },  // MinRadiantOwned01: companion DismissCompanion (by 300): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x0A1412, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x0A1412, 310, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x0A1412, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x0AA778, 980, 0, 0x0BBD95, 0, true },  // Min03: companion DismissCompanion (by minutemencentralscript.SetProgress): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x0AA778, 1000, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 980): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x0B2D48, 790, 0, 0x0BBD95, 0, false },  // RR201: companion DismissCompanion (by InstKickOut 0): ComX688's X688
 		{ 0, 0x0DDFDB, 1, 0, 0x0BBD95, 0, true },  // Min301: companion DismissCompanion (by 0): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x0E477F, 290, 0, 0x0BBD95, 0, true },  // MinRadiantOwned04_BOS: companion DismissCompanion (by 300): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x0E477F, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x0E477F, 310, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x0E477F, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x0FDC8C, 1, 0, 0x0BBD95, 0, false },  // BoS303: companion DismissCompanion (by 30): ComX688's X688
 		{ 0, 0x0FDC8C, 2, 0, 0x0BBD95, 0, false },  // companion DismissCompanion (by DN084 3): ComX688's X688
 		{ 0, 0x0FDC8C, 30, 0, 0x0BBD95, 0, false },  // companion DismissCompanion (by InstKickOut 0): ComX688's X688
 		{ 0, 0x0FDC8C, 250, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minutemencentralscript.CheckForMQAdvance): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x106F05, 100, 0, 0x0BBD95, 0, true },  // MinRecruit03: companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x106F05, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minrecruitquestscript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x106F05, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minrecruitquestscript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x107A1C, 30, 0, 0x0BBD9B, 0, false },  // BoS302B: companion DismissCompanion (by RRKickOut 100): COMDeacon's Deacon
 		{ 0, 0x10C64A, 1910, 0, 0x0BBD95, 0, true },  // MQ302Min: companion DismissCompanion (by MQ302 1000): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x10C64A, 2000, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MQ302 1000): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x10C64B, 1000, 0, 0x0BBD95, 0, true },  // MQ302BoS: companion DismissCompanion (by MQ302 1000): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x10C64C, 1000, 0, 0x0BBD95, 0, true },  // MQ302RR: companion DismissCompanion (by MQ302 1000): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x11B36E, 10, 0, 0x0BBD95, 0, true },  // MinRecruit00: companion DismissCompanion (by 350): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x11B36E, 100, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x11B36E, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minrecruitquestscript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x11B36E, 350, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x11B36E, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minrecruitquestscript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x136329, 200, 0, 0x0BBD95, 0, true },  // Min207: companion DismissCompanion (by minutemencentralscript.CheckForMQAdvance): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x142FD3, 1, 0, 0x0BBD97, 0, false },  // RR304: companion DismissCompanion (by RR303 1): COMDanse's Danse
 		{ 0, 0x142FD3, 20, 0, 0x0BBD97, 0, false },  // companion DismissCompanion (by 1): COMDanse's Danse
 		{ 0, 0x142FD3, 25, 0, 0x0BBD97, 0, false },  // companion DismissCompanion (by 1): COMDanse's Danse
 		{ 0, 0x142FD3, 30, 0, 0x0BBD97, 0, false },  // companion DismissCompanion (by 1): COMDanse's Danse
+		{ 0, 0x1533A9, 290, 0, 0x0BBD95, 0, true },  // MinRadiantOwned11: companion DismissCompanion (by 300): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x1533A9, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x1533A9, 310, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x1533A9, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x157577, 50, 0, 0x0BBD95, 0, true },  // MinRecruit08: companion DismissCompanion (by 100): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x157577, 100, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x157577, 200, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x157577, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minrecruitquestscript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x157CA5, 100, 0, 0x0BBD95, 0, true },  // MinRecruit04: companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x157CA5, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minrecruitquestscript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x157CA5, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minrecruitquestscript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x15BD39, 30, 0, 0x0BBD97, 0, false },  // InstMassFusion: companion DismissCompanion (by BoSKickOut 20): COMDanse's Danse
+		{ 0, 0x15F03F, 100, 0, 0x0BBD95, 0, true },  // MinRecruit05: companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x15F03F, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minrecruitquestscript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x15F03F, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minrecruitquestscript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x15F040, 100, 0, 0x0BBD95, 0, true },  // MinRecruit06: companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x15F040, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minrecruitquestscript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x15F040, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minrecruitquestscript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x160409, 290, 0, 0x0BBD95, 0, true },  // MinRadiantOwned05: companion DismissCompanion (by 300): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x160409, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x160409, 310, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x160409, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x161D1D, 100, 0, 0x0BBD95, 0, true },  // MinRadiantOwned06ChangeLocOnly: companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x161D1D, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x161D1D, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x162F44, 100, 0, 0x0BBD95, 0, true },  // MinRadiantOwned07ChangeLocOnly: companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x162F44, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x162F44, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x164167, 90, 0, 0x0BBD95, 0, true },  // MinRecruit09: companion DismissCompanion (by 300): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x164167, 100, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x164167, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minrecruitquestscript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x164167, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minrecruitquestscript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x16C207, 100, 0, 0x0BBD9B, 0, false },  // RRKickOut: companion DismissCompanion (by COMDeacon 91): COMDeacon's Deacon
 		{ 0, 0x16D036, 0, 0, 0x0BBD95, 0, false },  // InstKickOut: companion DismissCompanion (by instkickoutquestscript.KickOut): ComX688's X688
 		{ 0, 0x16FF04, 20, 0, 0x0BBD97, 0, false },  // BoSKickOut: companion DismissCompanion (by boskickoutscript.KickOut): COMDanse's Danse
@@ -9880,8 +10223,30 @@ namespace StageRules
 		{ 0, 0x174029, 6, 0, 0x0BBD97, 0, false },  // companion DismissCompanion (by 1): COMDanse's Danse
 		{ 0, 0x174029, 7, 0, 0x0BBD97, 0, false },  // companion DismissCompanion (by 1): COMDanse's Danse
 		{ 0, 0x174029, 8, 0, 0x0BBD97, 0, false },  // companion DismissCompanion (by 1): COMDanse's Danse
+		{ 0, 0x186642, 100, 0, 0x0BBD95, 0, true },  // MinRecruit07: companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x186642, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minrecruitquestscript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x186642, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by minrecruitquestscript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x186A08, 290, 0, 0x0BBD95, 0, true },  // MinRadiantOwned08: companion DismissCompanion (by 300): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x186A08, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x186A08, 310, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 0, 0x186A08, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 0, 0x215CC7, 10, 0, 0x0BBD95, 0, true },  // MQ302Post: companion DismissCompanion (by MQ302Min 2000): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 1, 0x005BD7, 9000, 1, 0x006E55, 0, false },  // DLC03DialogueFarHarbor: companion DismissCompanion (by DLC03_COMOldLongfellow 91): DLC03_COMOldLongfellow's OldLongfellow
+		{ 1, 0x00EB4C, 290, 0, 0x0BBD95, 0, true },  // DLC03WorkshopRadiantOwned01: companion DismissCompanion (by 300): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x00EB4C, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x00EB4C, 310, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by DLC03:WorkshopRadiantOwnedScript.DLC03FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x00EB4C, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by DLC03:WorkshopRadiantOwnedScript.DLC03FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x00EB51, 100, 0, 0x0BBD95, 0, true },  // DLC03WorkshopRadiantOwned02: companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x00EB51, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by DLC03:WorkshopRadiantOwnedScript.DLC03FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x00EB51, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by DLC03:WorkshopRadiantOwnedScript.DLC03FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x039953, 290, 0, 0x0BBD95, 0, true },  // DLC03WorkshopRadiantOwned03: companion DismissCompanion (by 300): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x039953, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x039953, 310, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by MinRecruitQuestScript.FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x039953, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by DLC03:WorkshopRadiantOwnedScript.DLC03FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x040A86, 90, 0, 0x0BBD95, 0, true },  // DLC03WorkshopRadiantOwned04: companion DismissCompanion (by 300): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x040A86, 100, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x040A86, 300, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by DLC03:WorkshopRadiantOwnedScript.DLC03FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
+		{ 1, 0x040A86, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by DLC03:WorkshopRadiantOwnedScript.DLC03FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 1, 0x040A87, 100, 0, 0x0BBD95, 0, true },  // DLC03WorkshopRadiantOwned05: companion DismissCompanion (by 400): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 1, 0x040A87, 400, 0, 0x0BBD95, 0, true },  // companion DismissCompanion (by DLC03:WorkshopRadiantOwnedScript.DLC03FinishQuest): ComX688's X688 [only if MinutemenCentralScript.CheckForMQAdvance goes on]
 		{ 3, 0x000802, 1500, 3, 0x027715, 0, false },  // DLC04MQ02: companion DismissCompanion (by DLC04RaiderKickout 20): DLC04COMGage's Gage
@@ -10014,9 +10379,11 @@ namespace StageRules
 		bool                           sharedStory = false;   // the host shares the main story and the factions'
 		bool                           live = false;          // it just happened in a friend's game (not caught up from the session)
 		bool                           nearFriend = false;    // the friend who did it is close by
+		bool                           besideDoer = false;    // a kHostile stage that came live, however long ago: the friend who did it is close by now, and up (TalkFight::Doers)
 		bool                           factionNear = false;   // a kHostile stage: one of the faction it turns on the player is near (HostileHold)
 		bool                           held = false;          // caught-up stages wait now (the player is fighting; capped, QuestSync's MAX_COMBAT_HOLD)
 		bool                           releaseComing = true;  // a stage that takes the controls away: the one that gives them back is coming too
+		bool                           gives = false;         // it gives back what a stage done here took from the player (HOLDS)
 		bool                           opening = false;       // this game is still in the opening (Story::InOpening)
 		bool                           friendInOpening = false;  // a friend's is (their status): it holds nothing here
 		std::optional<Clock::duration> warned;                // since the player was told a stage would move them
@@ -10082,7 +10449,11 @@ namespace StageRules
 		if (a_now.trapped) {
 			return Verdict::kTrapWaits;
 		}
-		const bool withFriend = a_now.live && a_now.nearFriend;
+		// A stage that turns people on the player and waited here (a talk, its people near) goes by where the friend who did
+		// it is now, not by how long ago it came: beside them it is set, in the same fight, as a live one is. Not one that
+		// moves the player: that goes by LIVE_FOR and its offer.
+		const bool besideDoer = (flags & kHostile) && !(flags & kMoves) && a_now.besideDoer;
+		const bool withFriend = (a_now.live && a_now.nearFriend) || besideDoer;
 		if ((flags & kHostile) && a_now.factionNear && !withFriend) {
 			return Verdict::kHostileWaits;
 		}
@@ -10091,6 +10462,13 @@ namespace StageRules
 		}
 		if (!a_now.releaseComing) {
 			return Verdict::kQuestWaits;
+		}
+		// What gives the player back what a stage took here: never skipped, offered or held for a fight they can't join.
+		if (a_now.gives) {
+			return Verdict::kSet;
+		}
+		if (besideDoer) {
+			return Verdict::kSet;
 		}
 		const bool offerOpen = a_now.offered && *a_now.offered < OFFER_FOR;
 		if ((a_now.live || offerOpen) && (!(flags & kMoves) || a_now.nearFriend)) {

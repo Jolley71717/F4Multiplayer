@@ -1,5 +1,6 @@
 #include "game/Traps.h"
 
+#include "game/BaseScripts.h"
 #include "game/Papyrus.h"
 #include "game/Puppets.h"
 #include "game/SaveGuard.h"
@@ -123,11 +124,14 @@ namespace Traps
 			if (!base->Is(RE::ENUM_FORM_ID::kACTI)) {
 				return Kind::kNone;
 			}
-			// Each trap script looked up by name (FindBoundObject finds one that extends it too), not by walking the bound
-			// scripts (ForEachBoundObject): the walk showed only one script of a grenade bouquet a settlement can build,
-			// which has workshopobjectscript beside its trap script, and which one changed from one run to the next.
+			// Each trap script looked up by name, first in the base's data (BaseScripts: what the game binds to every reference
+			// of it, a type that extends the script included), then bound to the reference (FindBoundObject finds one that
+			// extends it too: a script on the reference itself, or a type the VM hadn't loaded when the data was read). Not by
+			// walking the bound scripts (ForEachBoundObject): the walk showed only one script of a grenade bouquet a settlement
+			// can build, which has workshopobjectscript beside its trap script, and which one changed from one run to the next.
+			// Fallout4.esm has no keyword that marks a trap (only TrapGunKeyword* on the gun traps): the scripts are the mark.
 			for (const auto& script : TrapRules::SCRIPTS) {
-				if (ScriptObject(a_ref, script.name)) {
+				if (BaseScripts::Has(base, script.name) || ScriptObject(a_ref, script.name)) {
 					return script.kind;
 				}
 			}
@@ -194,6 +198,24 @@ namespace Traps
 			return Call(a_ref, a_kind, "GoToState", RE::BSFixedString{ a_state });
 		}
 
+		// A mine a friend's report spends here goes: turned off first, the way its own disarm leaves it (TrapRules::Spend),
+		// its countdown and its beeping stopped. Disabled alone, one whose countdown had started stayed on the HUD's mine
+		// warning, which never looks at whether the reference is disabled (TrapRules::HudWarns).
+		void Spend(RE::TESObjectREFR* a_ref)
+		{
+			if (a_ref->Is(RE::ENUM_FORM_ID::kPGRE)) {
+				const auto projectile = static_cast<RE::Projectile*>(a_ref);
+				const auto spent = TrapRules::Spend(projectile->flags);
+				if (TrapRules::HudWarns(projectile->explosionTimer, projectile->flags)) {
+					Log(std::format("{:08X} (mine) spent here while counting ({:.2f} s left): off the HUD's mine warning", a_ref->GetFormID(), projectile->explosionTimer));
+				}
+				projectile->sndCountdown.Stop();  // as its TurnOff does (+E471F0, ID 2237010)
+				projectile->explosionTimer = spent.timer;
+				projectile->flags = spent.flags;
+			}
+			a_ref->Disable();
+		}
+
 		// Sets a mine's blast off where it lies, as a friend's explosion is placed (WeaponFire), and the mine goes.
 		void Blow(RE::TESObjectREFR* a_ref, std::uint32_t a_from)
 		{
@@ -202,7 +224,7 @@ namespace Traps
 			if (projectile && projectile->data.explosionType) {
 				WeaponFire::SetOffTrapExplosion(projectile->data.explosionType, a_ref->data.location, a_from);
 			}
-			a_ref->Disable();
+			Spend(a_ref);
 		}
 
 		// Does to our trap what was done to the friend's. True once it is done (or there is nothing to do).
@@ -220,7 +242,11 @@ namespace Traps
 			case Action::kNothing:
 				return true;
 			case Action::kTake:
-				ref->Disable();
+				if (kind == Kind::kMine) {
+					Spend(ref);
+				} else {
+					ref->Disable();
+				}
 				++taken;
 				break;
 			case Action::kFireLive:
@@ -253,7 +279,7 @@ namespace Traps
 				fired.push_back({ SpotOf(ref->data.location), Clock::now() });
 				switch (kind) {
 				case Kind::kMine:
-					ref->Disable();
+					Spend(ref);
 					break;
 				case Kind::kTripwire:
 					done = GoTo(ref, kind, "Inactive");  // tripped: shown destroyed (its own onBeginState)
@@ -276,7 +302,7 @@ namespace Traps
 				++disarmed;
 				switch (kind) {
 				case Kind::kMine:
-					ref->Disable();
+					Spend(ref);
 					break;
 				case Kind::kTripwire:
 				case Kind::kTension:

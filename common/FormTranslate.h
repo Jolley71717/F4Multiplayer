@@ -2,6 +2,7 @@
 
 #include "FormIds.h"
 #include "Protocol.h"
+#include "StoryWire.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -250,6 +251,16 @@ namespace FormTranslate
 			return true;
 		}
 
+		// The pieces on a frame a game made (0.33.0). An item whose base or any mod the other side lacks is left out, as in
+		// a loan's kit, and the copy there shows one piece fewer.
+		inline bool MapFrameKit(Context& a_ctx, Protocol::FrameKit& a_msg)
+		{
+			a_ctx.Entries(a_msg.kit, [&](Protocol::LentItem& a_item) {
+				return a_ctx.Key(a_item.base) && std::ranges::all_of(a_item.mods, [&](Protocol::ItemMod& a_mod) { return a_ctx.Key(a_mod.mod); });
+			});
+			return true;
+		}
+
 		// A return's place, or none (both 0): the owner's game then puts its frame back where it was lent from.
 		inline bool MapReturn(Context& a_ctx, Protocol::FrameReturn& a_msg)
 		{
@@ -318,6 +329,22 @@ namespace FormTranslate
 					continue;
 				}
 				if (!a_ctx.Key(fill.form)) {
+					fill.form = Protocol::RADIANT_UNSHARED_REF;
+					++a_ctx.out.fields;
+					a_ctx.changed = true;
+				}
+			}
+			return true;
+		}
+
+		// A planned quest's picks: what the other side can't name is said to be so, never left out.
+		inline bool MapStoryPicks(Context& a_ctx, Protocol::StoryPicks& a_msg)
+		{
+			if (!a_ctx.Key(a_msg.quest)) {
+				return false;
+			}
+			for (auto& fill : a_msg.fills) {
+				if (fill.form != 0 && fill.form != Protocol::RADIANT_UNSHARED_REF && !a_ctx.Key(fill.form)) {
 					fill.form = Protocol::RADIANT_UNSHARED_REF;
 					++a_ctx.out.fields;
 					a_ctx.changed = true;
@@ -415,6 +442,8 @@ namespace FormTranslate
 		case MessageType::kJoinWait:
 		case MessageType::kReject:
 		case MessageType::kPlayerLeft:
+		case MessageType::kStoryOffer:
+		case MessageType::kStoryAsk:
 		case MessageType::kPlayerReloaded:
 		case MessageType::kPartyXp:
 		case MessageType::kHeartbeatAck:
@@ -439,6 +468,9 @@ namespace FormTranslate
 		// Player ids, VATS and time multipliers.
 		case MessageType::kReportTimeScale:
 		case MessageType::kTimeScales:
+		// A player id, a kind of load and a state's number.
+		case MessageType::kReportLoading:
+		case MessageType::kPlayerLoading:
 			break;
 
 		case MessageType::kPlayerState:
@@ -597,6 +629,31 @@ namespace FormTranslate
 		case MessageType::kQuestStage:
 			Apply<QuestStage>(a_packet, ctx, DecodeQuestStage, [&](QuestStage& m) { return detail::MapQuestStage(ctx, m); }, typed);
 			break;
+		// A quest of the host's plan of quest mods' stories: not at all without the quest. A faction, a scene or a line the
+		// other side lacks is left out: its files differ, and the fingerprint says so there.
+		case MessageType::kReportStoryPlan:
+		case MessageType::kStoryPlan:
+			Apply<StoryQuest>(a_packet, ctx, DecodeStoryQuest, [&](StoryQuest& m) {
+				if (!ctx.Key(m.quest)) {
+					return false;
+				}
+				for (auto& stage : m.stages) {
+					ctx.Ids(stage.factions);
+				}
+				ctx.Entries(m.talks, [&](StoryTalk& a_talk) { return ctx.Key(a_talk.form); });
+				ctx.Ids(m.starts);
+				return true;
+			}, typed);
+			break;
+		case MessageType::kReportStoryPicks:
+		case MessageType::kStoryPicks:
+			Apply<StoryPicks>(a_packet, ctx, DecodeStoryPicks, [&](StoryPicks& m) { return detail::MapStoryPicks(ctx, m); }, typed);
+			break;
+		// Where it took them must be nameable, or nobody follows (the begun's warning, with no place, goes all the same).
+		case MessageType::kReportStoryMove:
+		case MessageType::kStoryMove:
+			Apply<StoryMove>(a_packet, ctx, DecodeStoryMove, [&](StoryMove& m) { return ctx.Key(m.quest) && ctx.Key(m.source) && ctx.Place(m.cell, m.worldspace); }, typed);
+			break;
 		case MessageType::kReportShot:
 		case MessageType::kShotFired:
 			Apply<Shot>(a_packet, ctx, DecodeShot, [&](Shot& m) {
@@ -735,7 +792,7 @@ namespace FormTranslate
 			break;
 		case MessageType::kReportActivation:
 		case MessageType::kActivation:
-			Apply<Activation>(a_packet, ctx, DecodeActivation, [&](Activation& m) { return ctx.Key(m.refId); }, typed);
+			Apply<Activation>(a_packet, ctx, DecodeActivation, [&](Activation& m) { return ctx.Key(m.refId) && (m.want != BuiltWant::kPart || ctx.Key(m.part)); }, typed);
 			break;
 		case MessageType::kReportTrap:
 			Apply<TrapState>(a_packet, ctx, DecodeTrapState, [&](TrapState& m) { return ctx.Key(m.refId) && ctx.Place(m.cell, m.worldspace); }, plain);
@@ -745,6 +802,17 @@ namespace FormTranslate
 				ctx.Entries(m.traps, [&](TrapState& a_trap) { return ctx.Key(a_trap.refId) && ctx.Place(a_trap.cell, a_trap.worldspace); });
 				return !m.traps.empty();  // a live one whose trap has no ID here is about nothing
 			}, plain);
+			break;
+		case MessageType::kQuestAliasDeaths:
+			// The whole list, even with none left: an alias of a quest the other side lacks is no alias there.
+			Apply<QuestAliasDeaths>(a_packet, ctx, DecodeQuestAliasDeaths, [&](QuestAliasDeaths& m) {
+				ctx.Entries(m.aliases, [&](QuestAliasKey& a_key) { return ctx.Key(a_key.quest); });
+				return true;
+			}, plain);
+			break;
+		case MessageType::kReportQuestAliasDeath:
+			// The spawn id is the session's own (runtime range).
+			Apply<QuestAliasDeath>(a_packet, ctx, DecodeQuestAliasDeath, [&](QuestAliasDeath& m) { return ctx.Key(m.key.quest); }, plain);
 			break;
 		case MessageType::kReportSpawn:
 		case MessageType::kSpawned:
@@ -790,6 +858,32 @@ namespace FormTranslate
 				ctx.Entries(m.entries, [&](PowerState& a_entry) { return ctx.Key(a_entry.refId); });
 				return true;
 			}, typed);
+			break;
+		case MessageType::kReportBuiltStates:
+		case MessageType::kBuiltStates:
+			Apply<BuiltStates>(a_packet, ctx, DecodeBuiltStates, [&](BuiltStates& m) {
+				ctx.Entries(m.entries, [&](BuiltState& a_entry) { return ctx.Key(a_entry.refId); });
+				return true;
+			}, typed);
+			break;
+		case MessageType::kReportBuiltAnims:
+		case MessageType::kBuiltAnims:
+			Apply<BuiltAnims>(a_packet, ctx, DecodeBuiltAnims, [&](BuiltAnims& m) {
+				ctx.Entries(m.entries, [&](BuiltAnim& a_entry) { return ctx.Key(a_entry.refId); });
+				return true;
+			}, typed);
+			break;
+		case MessageType::kReportMachineMoves:
+			Apply<MachineMoves>(a_packet, ctx, DecodeMachineMoves, [&](MachineMoves& m) {
+				ctx.Entries(m.moves, [&](MachineMove& a_move) { return ctx.Key(a_move.refId) && ctx.Key(a_move.item); });
+				return !m.moves.empty();
+			}, plain);
+			break;
+		case MessageType::kBuiltContents:
+			Apply<BuiltContents>(a_packet, ctx, DecodeBuiltContents, [&](BuiltContents& m) {
+				ctx.Entries(m.items, [&](StorageStack& a_stack) { return ctx.Key(a_stack.item); });
+				return ctx.Key(m.refId);
+			}, plain);
 			break;
 		case MessageType::kReportWorkshopDamage:
 		case MessageType::kWorkshopDamage:
@@ -889,6 +983,10 @@ namespace FormTranslate
 		case MessageType::kReturnFrame:
 		case MessageType::kFrameReturned:
 			Apply<FrameReturn>(a_packet, ctx, DecodeFrameReturn, [&](FrameReturn& m) { return detail::MapReturn(ctx, m); }, typed);
+			break;
+		case MessageType::kReportFrameKit:
+		case MessageType::kFrameKit:
+			Apply<FrameKit>(a_packet, ctx, DecodeFrameKit, [&](FrameKit& m) { return detail::MapFrameKit(ctx, m); }, typed);
 			break;
 		}
 		return out;

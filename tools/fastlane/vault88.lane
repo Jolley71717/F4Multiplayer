@@ -1,0 +1,73 @@
+# Vault 88's quests shared with friends (docs/MOD-QUEST-SHARING.md): a friend gets into the game's own session, one shared quest
+# reaches them, then a friend's stage is done here and a second friend who comes later gets the whole plan. Last, a resumed session catches up. About three minutes.
+#   tools\fastlane.ps1 vault88
+# The setting goes on by `stories on`, for this run of the game alone. Before the game starts, set sStory = shared, bDevChannel = true and bHost = false in
+# F4Multiplayer.ini. A save out of the opening where DLC06MQ01 isn't at stage 110 yet, with Vault-Tec Workshop installed, and a session
+# that hasn't got it either: a game with no character uses F4Multiplayer.dev.0000000000000000.session in its log folder, which keeps
+# what the last lane did. A stage the session has is news to nobody, so move that file away first.
+# The gate: with no friend in the session nothing else means anything, so the lane stops there, and those after it too.
+title Vault 88's quests reach the friends, and a friend's stage of the first one is set here
+host game
+
+step first-friend
+need game
+dev stories on
+expect reply 'set=on'
+dev net stophost
+wait 3
+dev net host
+expect reply 'hosting'
+wait 3
+bot kay
+gate
+# The same step still, whose window holds all since the lane began: the plan may come while the friend is being let in.
+set QUEST 'quests edid:DLC06MQ01' '([0-9A-F]{8}) DLC06MQ01 '
+set SHORT 'quests edid:DLC06MQ01' '0*([1-9A-F][0-9A-F]+) DLC06MQ01 '
+wait until game 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 60 -- the plan is made on a worker and goes to the server
+wait until bot:kay 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- the friend, here before it, gets the whole plan
+expect bot:kay has 'story plan [0-9]+: $SHORT with' -- the vault's first quest is in it
+dev console setstage DLC06MQ01 110 -- set-up: the vault marked on the map
+wait until bot:kay 'quest stage: $SHORT 110' 20 -- one shared quest's stage reaches the friend
+expect game has 'StoryShare: the plan: [0-9]+ quests, '
+expect game none 'StoryShare: shares [0-9A-F]{8} (Fallout4|DLCCoast|DLCRobot|DLCNukaWorld).esm' -- no quest with hand rows is ever in it
+dev net status
+expect reply 'watching=true' -- the scripts' moves are watched
+
+step second-friend
+need game
+bot lee --quest $QUEST:130
+wait until bot:lee 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a friend who comes later gets the plan too, though the host sent it long before
+wait until bot:kay 'quest stage: $SHORT 130' 15 -- the later friend's stage reaches the first friend
+wait 10
+dev stages $QUEST
+expect reply 'done\([0-9]+\)=([0-9]+,)*130(,| )' -- and is done here
+expect game none 'QuestSync: .*stage.* given up'
+expect game none 'StoryShare: .* couldn.t'
+
+step resumed
+# A friend's stage reaches the session while the setting is off, so nobody's game does it. Hosted again with it on, the session has it
+# from its file, before there is a plan.
+need game
+stop bot:kay
+stop bot:lee
+dev stories off
+expect reply 'set=off'
+dev net stophost
+wait 3
+dev net host
+expect reply 'hosting'
+wait 3
+set NEXT 'quests edid:DLC06MQ02' '([0-9A-F]{8}) DLC06MQ02 '
+bot max --quest $NEXT:50
+wait 12
+expect game none 'QuestSync: .*$NEXT .*stage 50' -- with the setting off it stays each player's own
+stop bot:max
+dev stories on
+expect reply 'set=on'
+dev net stophost
+wait 3
+dev net host
+expect reply 'hosting'
+wait until game 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 60
+wait until game 'server: [1-9][0-9]* stage.s. the session had before the plan are told again' 20 -- the resumed session's stages come with the plan
+wait until game 'QuestSync: set $NEXT .* stage 50 ' 30 -- and are done in the host's game

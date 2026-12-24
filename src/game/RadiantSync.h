@@ -1,9 +1,11 @@
 #pragma once
 
 #include "Protocol.h"
+#include "StoryWire.h"
 #include "game/RadiantRules.h"
 
 #include <chrono>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -55,6 +57,26 @@ namespace RadiantSync
 	// out): what a run is shared with (EncounterRuns.h shares encounters' runs so).
 	std::vector<Protocol::RadiantFill> FillsHere(RE::TESQuest* a_quest);
 
+	// ---- for a quest mod's story, by the host's plan (StoryHandOver) ----
+
+	// The planned quests shared here now that run again and again: shared by their runs from now on, as the base game's
+	// jobs are (StoryQuest::kRepeats). A run of one left out now is each game's own from here.
+	void SetPlanned(const std::vector<Protocol::StoryQuest>& a_jobs);
+
+	// What fills those aliases of a running quest here, named as the friends' games name it (FillsHere); our player is each
+	// game's own. Empty: this game's aliases can't be read.
+	std::vector<Protocol::RadiantFill> PicksHere(RE::TESQuest* a_quest, std::span<const Protocol::StoryPick> a_picks);
+	// A friend's fill as this game's form, none if it isn't here (now).
+	std::optional<std::uint32_t> PickHere(const Protocol::RadiantFill& a_fill);
+	// Whether the quest can't start with this alias empty: it isn't optional.
+	bool MustFill(RE::TESQuest* a_quest, std::uint32_t a_alias);
+	// Starts a quest with these fills (PickHere's) forced on its definitions, their conditions lifted for the start since the game
+	// that picked has judged them, and put back after. a_fromPlace: those not loaded here, which the game takes from the friend's
+	// place itself (PickInPlace, PlacePick). Empty: it runs. Else why not, and nothing of it is left.
+	std::string StartWithPicks(RE::TESQuest* a_quest, std::span<const Protocol::RadiantFill> a_fills, std::span<const Protocol::RadiantFill> a_fromPlace);
+	// Whether a friend's pick that isn't loaded here can be taken from its place. a_fills: all of the friend's, the place among them.
+	RadiantRules::InPlace PickInPlace(RE::TESQuest* a_quest, std::span<const Protocol::RadiantFill> a_fills, const Protocol::RadiantFill& a_fill);
+
 	// This player's id in the session (the welcome's).
 	void SetLocalPlayer(std::uint32_t a_id);
 	// Welcomed into a_session (after SetLocalPlayer and the story's sharing are set): the runs this world shared in it
@@ -75,6 +97,10 @@ namespace RadiantSync
 
 	// Whether this radiant's run here is shared with friends now (its friends' stages are set here).
 	[[nodiscard]] bool Shares(std::uint32_t a_quest);
+
+	// Whether a friend's run of this radiant, just started here, still waits to have what its stages read written into its
+	// script (RadiantRules::ScriptsOwed): its stages wait with it (QuestSync).
+	[[nodiscard]] bool ScriptOwed(std::uint32_t a_quest);
 
 	// Whether this game holds back its own run of a Preston's attack (Entry::attack, the host's run shared here) at the
 	// settlement whose workbench is a_workshop: the host's attack is there, so a roll of this game's own there gives way
