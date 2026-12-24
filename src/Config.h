@@ -267,6 +267,10 @@ namespace Config
 		// Not a host's rule: in a session, the game's tutorial hints (its help messages) stay hidden (bShowTutorials).
 		bool hideTutorials = true;
 
+		// The game's kill camera (the slow motion view of our kill, or of our own death) may start in a session, as the
+		// game does it alone. Off, it doesn't (game/KillCamera.h); VATS keeps its own camera.
+		bool killCamera = true;
+
 		// Locations a friend discovers show up on your map, ready for fast travel.
 		bool shareMap = true;
 

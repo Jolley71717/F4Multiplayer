@@ -556,6 +556,8 @@ namespace Text
 		{ "menu.put_away_walk_what", "put-away pieces lose their collision too, so loose items on them may fall (from your next session)" },
 		{ "menu.hide_tutorials", "Hide tutorial hints" },
 		{ "menu.hide_tutorials_what", "the game's help messages stay hidden in a session" },
+		{ "menu.kill_camera", "Kill camera" },
+		{ "menu.kill_camera_what", "the game's slow motion view of a kill of yours, or of your own death; off: it doesn't start in a session. VATS keeps its own camera" },
 		{ "menu.sync_quests", "Share quests" },
 		{ "menu.sync_quests_what", "quest progress is shared with friends; everyone in the session needs this on" },
 		{ "menu.shared_radiants", "Share radiant quests" },

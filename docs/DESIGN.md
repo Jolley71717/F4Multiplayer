@@ -6910,6 +6910,10 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
 - Tutorial hints: the game's
   `bShowTutorials:Interface`, which its help messages read each time, is held off in a session
   (Background::Switch) and put back after; its tutorial message boxes are not gated by it.
+- The kill camera (`bKillCamera`, each player's own, on by default; GitHub #674): off, two of the game's settings are
+  held in a session and put back after (src/game/KillCamera.h). `bVATSDisable:VATS` on: the gate every kill camera
+  outside VATS passes first (+E5E820, ID 2237224), after our player's attack or shot, says no. `bVATSPlayerDeath:VATS`
+  off: none at our own death. VATS's own camera stays: the playback its menu starts also fires the queued shots.
 - Menus still pause: clearing `kPausesGame` as a menu is made (wrapping its `UIMenuEntry::create`) was tried
   and taken out. The UI counts `menuMode` from the flag after the menu has handled its show message
   (0x141a811bc) and again at close (0x141a80a49). Made without it, the Pip-Boy came up with a blank screen
