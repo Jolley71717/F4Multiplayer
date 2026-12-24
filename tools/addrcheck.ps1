@@ -257,6 +257,14 @@ if ($null -ne $onIdle -and $null -ne $pump) {
 		(HexMatches (BytesAt ($onIdle + 0x379) 2) '0F 84') -and $call[0] -eq 0xE8 -and ($onIdle + 0x384 + [BitConverter]::ToInt32($call, 1)) -eq $pump) 'Main::OnIdle tests the position flag and calls PositionPlayerJob::Run at +0x37F'
 }
 
+# The record signature to form type lookup FormTypeGuard::Install patches a byte of (src/game/FormTypeLookup.h): cmp
+# ecx,[last signature]; mov edx,ecx; jne +7; mov eax,[last type]; ret; xor eax,eax: the search.
+$formType = Resolve 2193107
+if ($null -ne $formType) {
+	Report ($formType -eq 0x312530) ('the form type lookup ID 2193107 is +{0:X}' -f $formType)
+	Report (HexMatches (BytesAt $formType 19) '3B 0D ?? ?? ?? ?? 8B D1 75 07 8B 05 ?? ?? ?? ?? C3 33 C0') 'the form type lookup begins as read'
+}
+
 # Havok's angle loop HavokGuard::Install puts a detour on (HavokNan.h, docs/HANG-20261011.md): the constraint setup at
 # +156F5C0, and its two copies of the exit test (cmpneqss xmm0,xmm5; movd eax,xmm0; bt eax,0; jb back 0x8B to the top).
 $constraints = Resolve 2263389
