@@ -22,6 +22,7 @@ session.file_rename_failed = マルチプレイ：保存されたCo-opセッシ�
 session.banned = マルチプレイ：ホストによりセッションから追放されました
 session.disconnected = マルチプレイ：切断されました
 session.hosting_cant_join = マルチプレイ：ホスト中のため、フレンドに参加できません。先に{key}メニューで「ホストを停止」を選んでください
+session.no_relay = マルチプレイ：参加しませんでした。Steamをリレー経由に設定できず、このままではホストにIPアドレスが見える可能性があります
 session.host_waits_for_world = マルチプレイ：このゲームはホストする設定です（F4Multiplayer.iniのbHost = true）。フレンドに参加するには{key}メニューで「ホストを停止」を選ぶか、bHost = falseにしてください
 session.host_off_unfinished = マルチプレイ：前回はホストの開始が終わる前にゲームが終了したため、今回は自動でホストしません。ホストするには{key}メニューで「セッションをホスト」を選んでください
 session.call_guard = マルチプレイ：ゲームに読み込まれた何かが Windows または Steam への呼び出しを壊しました（{call}）。Mod が修復しました。ホストや参加の際にゲームがクラッシュする場合は、Mod のログにその呼び出しをフックしているものが記録されています。
@@ -517,6 +518,8 @@ menu.xp_share = フレンドのXP分配
 menu.xp_share_what = フレンドの撃破XPのうち、自分も受け取る割合です
 menu.run_in_background = バックグラウンドで実行
 menu.run_in_background_what = セッション中は、Alt+Tabで切り替えてもゲームが動き続けます
+menu.force_relay = Steamリレーを強制
+menu.force_relay_what = 参加時もホスト時も、Steam接続はすべてSteamのリレーを経由し、他のプレイヤーにIPアドレスは見えません。遅くなることがあります（次のセッションから）
 menu.player_name = 自分の名前
 menu.player_name_what = フレンドに表示される名前です。独自の名前はiniに書き込まれます
 menu.language = 言語

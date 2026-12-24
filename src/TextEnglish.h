@@ -36,6 +36,7 @@ namespace Text
 		{ "session.banned", "Multiplayer: the host banned you from the session" },
 		{ "session.disconnected", "Multiplayer: disconnected" },
 		{ "session.hosting_cant_join", "Multiplayer: you're hosting, so you can't join friends. Pick Stop hosting in the {key} menu first." },
+		{ "session.no_relay", "Multiplayer: not joined. Steam couldn't be set to use its relays, and without them the host could see your IP address." },
 		{ "session.host_waits_for_world", "Multiplayer: this game is set to host (bHost = true in F4Multiplayer.ini), so it can't join friends. Pick Stop hosting in the {key} menu, or set bHost = false." },
 		// At launch, when bHost went off because the last launch closed while hosting started (net/HostStart.h): the start is
 		// remembered once it works, so a crash in it no longer hosts again at every launch.
@@ -561,6 +562,8 @@ namespace Text
 		{ "menu.xp_share_what", "how much of a friend's kill XP you also get" },
 		{ "menu.run_in_background", "Run in background" },
 		{ "menu.run_in_background_what", "in a session, your game keeps running when you alt-tab" },
+		{ "menu.force_relay", "Force Steam relay" },
+		{ "menu.force_relay_what", "all your Steam connections, joining or hosting, go through Steam's relays, so other players can't see your IP address; it can be slower (from your next session)" },
 		{ "menu.player_name", "Your name" },
 		{ "menu.player_name_what", "the name friends see; a name of your own is written in the ini" },
 		{ "menu.language", "Language" },

@@ -153,7 +153,7 @@ namespace UiSettingsRows
 	}
 
 	// clang-format off
-	inline constexpr std::array<Row, 60> ROWS{ {
+	inline constexpr std::array<Row, 61> ROWS{ {
 		// --- Settings: the player's own ---
 		{ "menu.friend_faces", "menu.friend_faces_what", "bFriendFaces", Page::kSeeing, Applies::kNextSession, ON_OFF },
 		{ "menu.grenade_in_hand", "menu.grenade_in_hand_what", "bGrenadeInHand", Page::kSeeing, Applies::kNow, ON_OFF },
@@ -191,6 +191,7 @@ namespace UiSettingsRows
 
 		{ "menu.fast_loading", "menu.fast_loading_what", "bFastLoading", Page::kGame, Applies::kNow, ON_OFF },
 		{ "menu.run_in_background", "menu.run_in_background_what", "bRunInBackground", Page::kGame, Applies::kNow, ON_OFF },
+		{ "menu.force_relay", "menu.force_relay_what", "bForceSteamRelay", Page::kGame, Applies::kNextSession, ON_OFF },
 		{ "menu.player_name", "menu.player_name_what", "sPlayerName", Page::kGame, Applies::kNow, PLAYER_NAME, nullptr, 1,
 			[](const Config::Settings& a_s) { return a_s.playerName; } },
 		{ "menu.language", "menu.language_what", "sLanguage", Page::kGame, Applies::kNextStart, LANGUAGES, nullptr, 1,

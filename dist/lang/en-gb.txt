@@ -24,6 +24,7 @@ session.file_rename_failed = Multiplayer: the saved co-op session's file could n
 session.banned = Multiplayer: the host banned you from the session
 session.disconnected = Multiplayer: disconnected
 session.hosting_cant_join = Multiplayer: you're hosting, so you can't join friends. Pick Stop hosting in the {key} menu first.
+session.no_relay = Multiplayer: not joined. Steam couldn't be set to use its relays, and without them the host could see your IP address.
 session.host_waits_for_world = Multiplayer: this game is set to host (bHost = true in F4Multiplayer.ini), so it can't join friends. Pick Stop hosting in the {key} menu, or set bHost = false.
 session.host_off_unfinished = Multiplayer: hosting didn't finish starting last time (the game closed first), so this game won't host on its own. Pick Host a session in the {key} menu to host.
 session.call_guard = Multiplayer: something loaded in the game broke a call into Windows or Steam ({call}); the mod repaired it. If the game crashes when hosting or joining, the mod's log names what hooks that call.
@@ -519,6 +520,8 @@ menu.xp_share = Share of friends' XP
 menu.xp_share_what = how much of a friend's kill XP you also get
 menu.run_in_background = Run in background
 menu.run_in_background_what = in a session, your game keeps running when you alt-tab
+menu.force_relay = Force Steam relay
+menu.force_relay_what = all your Steam connections, joining or hosting, go through Steam's relays, so other players can't see your IP address; it can be slower (from your next session)
 menu.player_name = Your name
 menu.player_name_what = the name friends see; a name of your own is written in the ini
 menu.language = Language
