@@ -5271,7 +5271,8 @@ update (Actor::UpdateInDialogue, +C7BF40, ID 2229971) ends the conversation. A j
 minutes so, Tab and Esc dead; none of these reads the player's AI package or `GetUnderAIControl`, so the rig's follow bot, which
 drove that player until just before, is not what held it. So in a session (never in the game's opening) every
 conversation is watched for progress: a line by anyone in the player's scene, the speaker or scene changing, the scene's phase
-moving on. Only progress starts the wait over. Two things hold the wait where it is: input on (a player reading their choices,
+moving on, each phase only the first time it is seen (a silent scene that goes round by itself would never end otherwise).
+Only progress starts the wait over. Two things hold the wait where it is: input on (a player reading their choices,
 for minutes if they like), and a loading screen or a menu that stops the game (a barter the conversation opened). Input that
 comes on for a moment is no progress: in Vault 81, held by a friend's NPC, it went on and off by itself and no key ended the
 conversation.

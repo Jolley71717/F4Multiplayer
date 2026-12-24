@@ -1,8 +1,10 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 // When a conversation that holds our player with no way to answer or leave is ended (Dialogue::Frame). Kept free of the
 // game so it can be tested (tests/StalledDialogueTests.cpp).
@@ -16,7 +18,9 @@
 // conversation for six minutes, allowInput off, Tab and Esc dead.
 //
 // So every conversation is watched for progress: a line spoken by anyone in the player's scene, the speaker or scene
-// changed, the scene's phase moved on. Only progress starts the wait over. Two things hold it where it is, and neither is
+// changed, the scene's phase moved on. A speaker, scene and phase counts only the first time it is seen in this stretch: a
+// silent scene that goes round between the same phases by itself would start the wait over for ever, and a scene has a set
+// number of them, so the wait always runs out. Only progress starts the wait over. Two things hold it where it is, and neither is
 // progress nor stall: input on (a player reading their choices, for minutes if they like, can still answer or leave), and
 // a loading screen or a menu that stops the game (a barter or container the conversation opened, the pause menu). Input
 // coming on for a moment must not start the wait over: held by a friend's NPC in Vault 81's greeting it went on and off
@@ -90,10 +94,7 @@ namespace StalledDialogue
 				watching = false;
 				return Step::kWait;
 			}
-			const bool moved = !watching || a_facts.speaker != speaker || a_facts.scene != scene || a_facts.phase != phase;
-			speaker = a_facts.speaker;
 			scene = a_facts.scene;
-			phase = a_facts.phase;
 			// One frame's step, MAX_STEP at most: a hitch, or a stretch with no frames (a load), is no stall.
 			const auto step = !watching ? Clock::duration{} : a_now - last < MAX_STEP ? a_now - last : Clock::duration{ MAX_STEP };
 			last = a_now;
@@ -103,11 +104,15 @@ namespace StalledDialogue
 				// A conversation opened again by the scene just ended is a reopening: the count of its ends goes on.
 				if (scene == 0 || scene != endedScene || a_now - endedAt >= REOPEN) {
 					Fresh();
+					seen.clear();
 				}
+				still = {};
+				stillForeign = {};
 			}
 			if (a_facts.pressed) {
 				Fresh();  // our player's own talk, not the scene starting over: the whole wait, so a takeover that can land does
 			}
+			const bool moved = FirstSeen({ a_facts.speaker, a_facts.scene, a_facts.phase });
 			if (moved || a_facts.talking) {
 				still = {};
 				stillForeign = {};
@@ -119,6 +124,7 @@ namespace StalledDialogue
 				inputOn += step;
 				if (inputOn >= ANSWERABLE) {
 					Fresh();
+					seen.assign(1, { a_facts.speaker, a_facts.scene, a_facts.phase });  // a new stretch: where it stands is no news as input goes
 				}
 				return Step::kWait;
 			}
@@ -165,16 +171,36 @@ namespace StalledDialogue
 		[[nodiscard]] bool GaveUp() const { return gaveUp; }
 
 	private:
+		// Where the conversation stands.
+		struct Place
+		{
+			std::uint32_t speaker = 0;
+			std::uint32_t scene = 0;
+			std::uint32_t phase = 0;
+
+			bool operator==(const Place&) const = default;
+		};
+		// The most places kept of a stretch: far more than a scene has. One past them is no progress.
+		static constexpr std::size_t MAX_SEEN = 256;
+
 		void Fresh()
 		{
 			ends = 0;
 			gaveUp = false;
 		}
 
+		bool FirstSeen(const Place& a_place)
+		{
+			if (seen.size() >= MAX_SEEN || std::ranges::contains(seen, a_place)) {
+				return false;
+			}
+			seen.push_back(a_place);
+			return true;
+		}
+
 		bool              watching = false;
-		std::uint32_t     speaker = 0;
+		std::vector<Place> seen;  // the places of this stretch
 		std::uint32_t     scene = 0;
-		std::uint32_t     phase = 0;
 		Clock::time_point last{};
 		Clock::duration   still{};         // no progress, input off
 		Clock::duration   stillForeign{};  // ... of it, while the speaker or scene was another game's

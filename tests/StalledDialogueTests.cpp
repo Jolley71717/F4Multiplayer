@@ -198,6 +198,48 @@ TEST("stalled dialogue: a scene of our own game that opens it again is ended aga
 	CHECK(watch.GaveUp());
 }
 
+TEST("stalled dialogue: a silent scene that goes round between the same phases by itself is no progress")
+{
+	// Its phase changes every second, back and forth, with input off and nobody saying anything.
+	for (const bool foreign : { true, false }) {
+		StalledDialogue::Watch watch;
+		const auto             t0 = Clock::now();
+		const auto             wait = foreign ? Clock::duration{ StalledDialogue::FOREIGN } : Clock::duration{ StalledDialogue::STALL };
+		auto                   ended = Clock::duration{};
+		for (auto at = Clock::duration{}; at < 3 * wait && ended == Clock::duration{}; at += 100ms) {
+			auto facts = Held(foreign);
+			facts.phase = at % 2s < 1s ? 2u : 3u;
+			if (watch.Update(facts, t0 + at) != Step::kWait) {
+				ended = at;
+			}
+		}
+		// Each phase counts the first time, the second one a second in.
+		CHECK(ended >= wait);
+		CHECK(ended <= wait + 2s);
+	}
+}
+
+TEST("stalled dialogue: a talk that comes back to its choices time and again goes on as long as lines are said")
+{
+	// A vendor's or a companion's hub: a line (phase 3) of 40 s, then a silent moment (phase 2) with input not on yet.
+	StalledDialogue::Watch watch;
+	auto                   t = Clock::now();
+	for (int round = 0; round < 10; ++round) {
+		auto line = Held();
+		line.phase = 3;
+		line.talking = true;
+		CHECK(!AnyEnd(watch, line, t, t + 40s));
+		t += 40s;
+		CHECK(!AnyEnd(watch, Held(), t, t + 10s));
+		t += 10s;
+		auto choice = Held();
+		choice.allowInput = true;
+		CHECK(!AnyEnd(watch, choice, t, t + 20s));
+		t += 20s;
+	}
+	CHECK(watch.Total() == 0);
+}
+
 TEST("stalled dialogue: input coming back on for a moment does not start the wait over")
 {
 	// Vault 81's greeting, its speaker a friend's: input on and off by itself, no key ending it. On for 0.2 s of every
