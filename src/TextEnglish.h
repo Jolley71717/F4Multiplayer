@@ -613,6 +613,8 @@ namespace Text
 		{ "menu.save_on_down_what", "everyone's game autosaves as they go down, so a death loads that moment (host's setting, from the next session hosted)" },
 		{ "menu.container_gifts", "Share weapons and armor in containers" },
 		{ "menu.container_gifts_what", "a weapon or armor put in a container, one a player built too, can be taken once by any friend (host's setting, from the next session hosted)" },
+		{ "menu.shared_radio", "Everyone hears the same radio" },
+		{ "menu.shared_radio_what", "a radio station plays the same song and the same DJ line, at the same place, for every player who listens to it (host's setting, from the next session hosted)" },
 		{ "menu.shared_storage", "Shared storage" },
 		{ "menu.shared_storage_what", "experimental: containers in homes and settlements have one copy for everyone, the host's (host's setting, from the next session hosted)" },
 		{ "menu.shared_workshop", "Shared workshop" },

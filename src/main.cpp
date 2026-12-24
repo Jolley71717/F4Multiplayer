@@ -41,6 +41,7 @@
 #include "game/UiPages.h"
 #include "game/MenuWatch.h"
 #include "game/OpenMenus.h"
+#include "game/Radio.h"
 #include "game/RealTime.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
@@ -706,6 +707,7 @@ namespace
 						step("the strays", [] { SaveGuard::BeforeLoad(); });  // after DespawnAll (OnBeforeSaveOrLoad): what of ours is on its way out as the load comes
 						step("the frame copies", [] { RemotePlayers::BeforeLoad(); });  // after DespawnAll too: who was being sent out of a friend's frame copy is forgotten
 						step("the lit copies", [] { WorkshopSync::BeforeLoad(); });  // before the load's threads make its lights (LightPoweredHook)
+						step("the radio", [] { Radio::BeforeLoad(); });  // what is held of a station is the old world's
 					},
 					"load");
 			} catch (const std::exception& e) {

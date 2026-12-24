@@ -684,6 +684,24 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		// A song or a line one side has no form for: nothing plays, as far as it can tell. Who leads the station it must hear all the same.
+		case MessageType::kReportRadio:
+		case MessageType::kRadio:
+			Apply<RadioState>(a_packet, ctx, DecodeRadioState, [&](RadioState& m) {
+				if (!ctx.Key(m.source)) {
+					return false;
+				}
+				const bool song = m.sound != 0;
+				const bool line = m.info != 0;
+				ctx.Detail(m.sound);
+				ctx.Detail(m.info);
+				ctx.Detail(m.voiceType);
+				if ((song && m.sound == 0) || (line && (m.info == 0 || m.voiceType == 0))) {
+					m.Silent();
+				}
+				return true;
+			}, typed);
+			break;
 		case MessageType::kPing:
 		case MessageType::kPinged:
 			Apply<Ping>(a_packet, ctx, DecodePing, [&](Ping& m) { return detail::MapPing(ctx, m); }, typed);

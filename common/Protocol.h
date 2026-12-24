@@ -379,7 +379,9 @@ namespace Protocol
 	//   227, 228  who makes the plan where no game hosts (kStoryOffer, kStoryAsk)
 	//   229, 230  the vertibird ride
 	//   231       a quest creature that died unshared (kReportQuestAliasDeath)
-	//   232       the next free value. The type is one byte, so 255 is the last.
+	//   232, 233  a robot's name on another open pull request
+	//   234, 235  the radio everyone hears together (kReportRadio, kRadio)
+	//   236       the next free value. The type is one byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	enum class MessageType : std::uint8_t
 	{
@@ -467,6 +469,7 @@ namespace Protocol
 		kReportStoryMove = 223,   // a planned story's scene or line takes the sender's player somewhere (StoryMove; 0.35.0)
 		kStoryOffer = 227,        // the sender's game would share its quest mods' stories (bShareModQuests); only a dedicated server answers (StoryOffer; 0.35.0)
 		kReportStoryPicks = 225,  // what the sender's game picked for a planned quest as it started, or a question whether it may pick (StoryPicks; 0.35.0)
+		kReportRadio = 234,       // how a radio station is in the sender's game, and what it plays there when it leads (RadioState)
 		kReportQuestAliasDeath = 231,  // a run-once quest's creature died in the sender's game that no spawn of theirs stood for (QuestAliasDeath)
 
 		// server -> client
@@ -564,6 +567,7 @@ namespace Protocol
 		kStoryMove = 224,         // a planned story's scene or line takes another player somewhere (StoryMove, with the server's id): ours goes with them (0.35.0)
 		kStoryAsk = 228,          // a dedicated server, to one who offered: make the plan and send it, as a host's game does; with a number, to everyone: so many of its quests changed since the session was last played (StoryOffer; 0.35.0)
 		kStoryPicks = 226,        // the picks of a planned quest every game starts it with, or who is to make them (StoryPicks, with the server's id; 0.35.0)
+		kRadio = 235,             // who leads a radio station and what plays on it (RadioState, with the leader's id): each change, and to a joiner
 	};
 
 	enum StateFlags : std::uint8_t
@@ -2860,6 +2864,56 @@ namespace Protocol
 		bool operator==(const Loading&) const = default;
 	};
 
+	// The radio everyone hears together (kReportRadio, kRadio with the server's id; common/RadioRules.h, RadioBook.h): how a station is
+	// in the sender's game, and from its leader what plays on it. A game reports when it starts or stops listening, at a pause, and
+	// again every few seconds; the leader each item as well, and again when it is given the lead. The server tells everyone who leads
+	// (playerId, 0: nobody) and what plays. Only stations are shared so far: the server
+	// lets the other kinds be.
+	struct RadioState
+	{
+		enum Kind : std::uint8_t
+		{
+			kStation = 0,
+			kPipBoy = 1,  // a player's own radio: on, and its frequency
+			kTape = 2,    // a holotape a player plays: source is its scene
+		};
+
+		enum Flags : std::uint8_t
+		{
+			kOn = 1,  // listening; a station of the server's: somebody leads. The Pip-Boy's radio is on, the holotape plays
+			kPaused = 2,
+			kYielded = 4,       // the leader's: it held its next item back, for the one who wishes to lead
+			kYouLead = 8,       // the server's, to the leader
+			kPleaseYield = 16,  // the server's, to the leader: when the station goes round (RadioRules::MayYield)
+		};
+
+		std::uint32_t playerId = 0;
+		std::uint8_t  kind = kStation;
+		std::uint8_t  flags = 0;
+		std::uint16_t sequence = 0;  // the server's number of this lead; the leader's reports carry it back
+		std::uint8_t  item = 0;      // the leader counts what it plays, so the same again is another
+		std::uint32_t source = 0;    // the station: its transmitter reference
+		std::uint32_t sound = 0;     // a song's sound descriptor, or
+		std::uint32_t info = 0;      // a DJ's line: its info, response and voice type. Neither: nothing plays
+		std::uint8_t  response = 0;
+		std::uint32_t voiceType = 0;
+		std::uint32_t positionMs = 0;
+		std::uint32_t durationMs = 0;  // 0: not known yet
+		float         frequency = 0.0f;
+
+		void Silent()  // nothing plays
+		{
+			sound = info = voiceType = positionMs = durationMs = 0;
+			response = 0;
+		}
+
+		bool operator==(const RadioState&) const = default;
+	};
+
+	inline constexpr std::uint32_t MAX_RADIO_MS = 30 * 60 * 1000;      // the longest song or line
+	inline constexpr float         MAX_RADIO_FREQUENCY = 1000.0f;
+	inline constexpr std::size_t   MAX_RADIO_STATIONS_PER_PLAYER = 16;  // heard at once in one game: the Pip-Boy's and every radio's around
+
 	// ---- power armor lent between players (protocol 55) ----------------------------------------------
 
 	// A frame one game made at runtime is shared as a spawn (FrameShare::SharesMade): its owner's game runs it, and every
@@ -4077,6 +4131,79 @@ namespace Protocol
 		msg.kind = r.U8();
 		msg.lastSequence = r.U32();
 		if (!r.Ok()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kReportRadio or kRadio.
+	inline std::vector<std::uint8_t> Encode(const RadioState& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U8(a_msg.kind);
+		w.U8(a_msg.flags);
+		w.U16(a_msg.sequence);
+		w.U8(a_msg.item);
+		w.U32(a_msg.source);
+		w.U32(a_msg.sound);
+		w.U32(a_msg.info);
+		w.U8(a_msg.response);
+		w.U32(a_msg.voiceType);
+		w.U32(a_msg.positionMs);
+		w.U32(a_msg.durationMs);
+		w.F32(a_msg.frequency);
+		return w.Data();
+	}
+
+	// Whether it says something a game can say: a song or a whole line, not both, a place within it, and what its kind has.
+	[[nodiscard]] inline bool RadioStateOk(const RadioState& a_msg)
+	{
+		constexpr auto known = RadioState::kOn | RadioState::kPaused | RadioState::kYielded | RadioState::kYouLead | RadioState::kPleaseYield;
+		const auto     shared = [](std::uint32_t a_id) { return a_id == 0 || IsShareableRef(a_id); };
+		const bool     song = a_msg.sound != 0;
+		const bool     line = a_msg.info != 0;
+		if (a_msg.kind > RadioState::kTape || (a_msg.flags & ~known) != 0 || !shared(a_msg.source) || !shared(a_msg.sound) || !shared(a_msg.info) || !shared(a_msg.voiceType)) {
+			return false;
+		}
+		if ((song && line) || line != (a_msg.response != 0) || line != (a_msg.voiceType != 0)) {
+			return false;
+		}
+		if (a_msg.durationMs > MAX_RADIO_MS || a_msg.positionMs > (a_msg.durationMs != 0 ? a_msg.durationMs : MAX_RADIO_MS) || (!song && !line && (a_msg.positionMs != 0 || a_msg.durationMs != 0))) {
+			return false;
+		}
+		if (!std::isfinite(a_msg.frequency) || a_msg.frequency < 0.0f || a_msg.frequency > MAX_RADIO_FREQUENCY) {
+			return false;
+		}
+		switch (a_msg.kind) {
+		case RadioState::kStation:
+			return a_msg.source != 0 && a_msg.frequency == 0.0f;
+		case RadioState::kPipBoy:
+			return a_msg.source == 0 && !song && !line;
+		default:
+			return a_msg.frequency == 0.0f && (a_msg.source != 0 || (a_msg.flags & RadioState::kOn) == 0);
+		}
+	}
+
+	inline std::optional<RadioState> DecodeRadioState(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		RadioState msg;
+		msg.playerId = r.U32();
+		msg.kind = r.U8();
+		msg.flags = r.U8();
+		msg.sequence = r.U16();
+		msg.item = r.U8();
+		msg.source = r.U32();
+		msg.sound = r.U32();
+		msg.info = r.U32();
+		msg.response = r.U8();
+		msg.voiceType = r.U32();
+		msg.positionMs = r.U32();
+		msg.durationMs = r.U32();
+		msg.frequency = r.F32();
+		if (!r.Ok() || !r.AtEnd() || !RadioStateOk(msg)) {
 			return std::nullopt;
 		}
 		return msg;

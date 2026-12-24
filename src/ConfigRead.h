@@ -225,6 +225,8 @@ namespace Config
 				a_settings.sharedWorkshopEdit = detail::ParseBool(value);
 			} else if (key == "bContainerGifts") {
 				a_settings.containerGifts = detail::ParseBool(value);
+			} else if (key == "bSharedRadio") {
+				a_settings.sharedRadio = detail::ParseBool(value);
 			} else if (key == "bSaveOnDown") {
 				a_settings.saveOnDown = detail::ParseBool(value);
 			} else if (key == "sNpcLevel") {
