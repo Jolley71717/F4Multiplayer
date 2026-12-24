@@ -432,6 +432,8 @@ namespace FormTranslate
 		case MessageType::kHello:
 		case MessageType::kRequestWorldState:
 		case MessageType::kReportXp:
+		case MessageType::kPingWord:
+		case MessageType::kPingWordOf:
 		case MessageType::kHeartbeat:
 		case MessageType::kRevive:
 		case MessageType::kVoice:

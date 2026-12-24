@@ -34,7 +34,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Borrowing a friend's power armor | Partly | You can ask to borrow a friend's parked frame (their own `bLendPowerArmor`, on by default); it goes back to them where you get out. The loan ends if either of you leaves or you load a save. A piece with a mod made while playing isn't lent. |
 | VATS | Partly | VATS runs in real time in a session, so friends don't stand frozen. The host can keep the game's slow motion, or slow everyone together while anyone is in VATS. VATS never picks a friend (your own `bVatsSkipsFriends`), nor a friend's companion such as Dogmeat unless it turns on you (your own `bVatsSkipsFriendsCompanions`). |
 | Emotes (F2 to F4) | Synced | Point, cheer, clap. Not in power armor. |
-| Ping (F8) | Synced | An enemy, an item, a friend or a spot, on everyone's compass for 15 seconds. |
+| Ping (F8) | Synced | An enemy, an item, a friend or a spot, in the world and on everyone's compass for 15 seconds: look here, enemy here or going here. |
 | Voice chat | Synced | Steam voice, full volume up close and fading with distance. |
 | Sitting and lying down | Partly | Chairs, couches, benches, stools, beds and sleeping bags show. At a workbench, a terminal, a cooking or chemistry station or a work spot, a friend just stands. A vertibird seat isn't shown. |
 | Lockpicking, hacking, looting, talking, crafting | Not yet | No animation: a friend just stands there, and their tag says "[in a menu]". In the Pip-Boy their tag says "[Pip-Boy]" and they glance at their wrist now and then. |
@@ -104,7 +104,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 |---|---|---|
 | Doors | Synced | Opened, closed, locked and unlocked. A door a script or a quest opens nearby too. |
 | Gates and vault doors | Partly | Security gates opened from a terminal, a card reader or a button, and Vault 114's gear door, open for everyone. Some other doors a quest script opens may still open only for the player who opened them. |
-| Elevators | Not yet | Each game runs its own elevator. Doors that open by themselves, the Mechanist's lair doors and Pulowski shelters aren't shared either. |
+| Elevators | Not yet | Each game runs its own elevator. Doors that open by themselves and Pulowski shelters aren't shared either. |
 | Locks | Synced | A lock one of you picks, or opens with a key or a terminal, is open for everyone. |
 | Terminals | Partly | What you read on a terminal is your own. What it opens or unlocks is shared. |
 | Loot in containers and on bodies | Synced | Ammo, aid, food, junk and caps: what one of you takes is gone for the others. A chest and a body start with the same loot in every game (from 0.27.0; not an NPC spawned at run time, nor a chest already rolled in your save before the session). |
@@ -204,7 +204,8 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 | DiMA's memories | Your own | |
 | Nuka-World raider jobs | Partly | The jobs to kill or collar a rival boss or a troublemaker are shared as radiant jobs are, between players the raiders follow. The cache jobs and settlement raids stay each player's own. |
 | The add-ons' settlement attacks | Synced | Far Harbor's, Automatron's and Nuka-World's attacks on the host's settlements and outposts are the host's, as other attacks. |
-| Automatron's Mechanist lair and track system doors | Not yet | They open and close in each game on their own. |
+| Automatron's Mechanist lair doors | Synced | A door one player's robot opens is open for everyone, also for a player who comes or joins later. One robot is enough. While you are sealed in for the boss fight, your doors stay shut. |
+| The lair's track system doors and elevator | Not yet | They work in each game on their own. |
 | Workshop add-ons (Contraptions, Vault-Tec, Wasteland Workshop) | Partly | Their pieces are shared as any settlement piece. Machines, elevators and conveyor belts run in their builder's game and show in the others, but what rides on belts isn't shared, and Contraptions' baseball pitcher isn't either. |
 | Mods only one player has | Not yet | What comes from a mod only one of you has (an NPC, an item, a quest, a piece) is left out in the other games. The F1 menu's *Compare mods* page names the mods that differ. |
 
