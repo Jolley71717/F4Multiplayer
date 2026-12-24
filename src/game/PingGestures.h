@@ -1,4 +1,4 @@
-// Shared with SkyrimCoop, taken from its commit e7c4f06dd5cd7d8982472e3d7623b14705718163 as it is: a change to a rule here goes to both.
+// Shared with SkyrimCoop, taken from its commit df7404fecb741ff752b7fe3290083ba57cec5ced as it is: a change to a rule here goes to both.
 #pragma once
 
 #include <chrono>
@@ -84,10 +84,14 @@ namespace PingGestures
 			return taps == 2 ? std::optional{ Touch{ Meaning::kEnemy, true } } : std::nullopt;
 		}
 
-		[[nodiscard]] std::optional<Touch> Up(Clock::time_point a_at)
+		// a_held: how long it was down, where the game's own event says so. It decides then, not our clock: a frame that hangs
+		// puts a tap's press and release far apart.
+		[[nodiscard]] std::optional<Touch> Up(Clock::time_point a_at, std::optional<Clock::duration> a_held = {})
 		{
-			if (const auto held = Held(a_at)) {
-				return held;  // before a frame could say so
+			if (!a_held || *a_held >= HOLD) {
+				if (const auto held = Held(a_at)) {
+					return held;  // before a frame could say so
+				}
 			}
 			if (taps == 0) {
 				return std::nullopt;  // the end of a hold, or of a touch that was called off
@@ -100,7 +104,8 @@ namespace PingGestures
 			return Touch{ Meaning::kLook, false };
 		}
 
-		// Each frame: a hold is one while the key is still down.
+		// Each time the game says that the key is still down: after a frame that hung, a clock alone would take a tap whose
+		// release is not read yet for a hold.
 		[[nodiscard]] std::optional<Touch> Held(Clock::time_point a_now)
 		{
 			if (!down || a_now - *down < HOLD) {
@@ -110,7 +115,7 @@ namespace PingGestures
 			return Touch{ Meaning::kGoing, false };
 		}
 
-		// The key is not ours any more (a menu, a loading screen): what it began comes to nothing.
+		// The key is not ours any more (a menu, a loading screen, another window): what it began comes to nothing.
 		void Cancel()
 		{
 			down.reset();

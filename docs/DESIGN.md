@@ -6556,7 +6556,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
 - Pings (`PingGestures.h`, shared with SkyrimCoop; `PingRules.h`, `Party.cpp`, `UiPingHud.cpp`; tested): a tap is "look
   here", a second tap within 350 ms "enemy here", 400 ms of holding "going here", and a tap with the crosshair on our own
   mark takes it away. A tap goes out on release without waiting for a second one, which then only changes what the same
-  ping means; its target stays. So the ping itself (`kPing`, `kPinged`) is as it was, and the meaning is a small message of
+  ping means; its target stays. The key is read once a frame, so a tap that ends in a frame that hangs, or within one, is
+  still a tap (`PingKey.h`). So the ping itself (`kPing`, `kPinged`) is as it was, and the meaning is a small message of
   its own after it (`kPingWord` 241, `kPingWordOf` 242): the player and one number, 1 enemy, 2 going, 255 gone. One a game
   doesn't know reads as "look here"; there is room for more. The server passes on two pings at once and then one per
   800 ms, and four words at once and then two per 800 ms, a word only while a ping of its sender's is up (one about a ping it refused is dropped, unless it says gone) and always as the

@@ -5,7 +5,7 @@
 #include "game/GameStop.h"
 #include "game/KeyWatch.h"
 #include "game/OpenMenus.h"
-#include "game/PingGestures.h"
+#include "game/PingKey.h"
 #include "net/ModDiff.h"
 
 // user32/kernel32 (windows.h clashes with CommonLibF4's names).
@@ -41,7 +41,7 @@ namespace Hotkeys
 		Key list;
 		Key teleport;
 		Key ping;
-		PingGestures::Key pingTouch;  // what its taps and holds come to
+		PingGestures::PolledKey pingTouch;  // what its taps and holds come to
 		Key where;
 		Key emotePoint;
 		Key emoteCheer;
@@ -109,6 +109,13 @@ namespace Hotkeys
 		bool IsDown(std::uint32_t a_vk)
 		{
 			return a_vk != 0 && a_vk < 256 && (GetAsyncKeyState(static_cast<int>(a_vk)) & 0x8000) != 0;
+		}
+
+		// Whether it went down since this was last asked for it: a tap within one frame is never seen down. IsDown asks the
+		// same, so this comes first.
+		bool PressedSince(std::uint32_t a_vk)
+		{
+			return a_vk != 0 && a_vk < 256 && (GetAsyncKeyState(static_cast<int>(a_vk)) & 0x0001) != 0;
 		}
 
 		// Why a hotkey that went down was not taken, for the log.
@@ -209,19 +216,9 @@ namespace Hotkeys
 		press(list, settings.keyPlayerList, Action::kPlayerList, "player list");
 		// Ping: a tap, a second tap and a hold mean different things.
 		{
-			const bool wasDown = ping.physical;
-			const bool fresh = pressed(ping, settings.keyPing, "ping");
-			std::optional<PingGestures::Touch> touch;
-			if (!active || chord) {
-				pingTouch.Cancel();
-			} else if (fresh) {
-				touch = pingTouch.Down(now);
-			} else if (wasDown && !ping.physical) {
-				touch = pingTouch.Up(now);
-			} else {
-				touch = pingTouch.Held(now);
-			}
-			if (touch) {
+			const bool since = PressedSince(settings.keyPing) && polls > 1;  // the first look has no last one
+			(void)pressed(ping, settings.keyPing, "ping");
+			if (const auto touch = pingTouch.Look(ping.physical, since, active && !chord, now)) {
 				actions.push_back(touch->again ? Action::kPingEnemy : touch->meaning == PingGestures::Meaning::kGoing ? Action::kPingGoing : Action::kPing);
 			}
 		}

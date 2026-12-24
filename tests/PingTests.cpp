@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 #include "Text.h"
+#include "game/PingKey.h"
 #include "game/PingRules.h"
 
 #include <chrono>
@@ -466,4 +467,40 @@ TEST("ping rules: a friend's line reads \"Name: 240 m NE\"")
 	const auto  dir = std::vector<const char*>{ "N", "NE", "E", "SE", "S", "SW", "W", "NW" }[PingRules::BearingIndex(100.0f, 100.0f)];
 	CHECK(meters == 240);
 	CHECK(Text::Format("party.where", { { "player", "Sam" }, { "where", Text::Format("player.distance", { { "m", std::to_string(meters) }, { "dir", dir } }) } }) == "Sam: 240 m NE");
+}
+
+TEST("ping key: a tap is a tap within one frame and through a frame that hangs, and a hold needs the key seen down that long")
+{
+	using PingGestures::Meaning;
+	using PingGestures::Touch;
+	const PingGestures::Clock::time_point start{ 100s };
+	const auto is = [](const std::optional<Touch>& a_touch, Meaning a_meaning, bool a_again) { return a_touch == Touch{ a_meaning, a_again }; };
+
+	// Down in one look, up in the next a second later: the frame between them hung.
+	PingGestures::PolledKey hung;
+	CHECK(!hung.Look(true, true, true, start));
+	CHECK(is(hung.Look(false, false, true, start + 1s), Meaning::kLook, false));
+
+	// Down and up between two looks, and so once more.
+	PingGestures::PolledKey quick;
+	CHECK(!quick.Look(false, false, true, start));
+	CHECK(is(quick.Look(false, true, true, start + 16ms), Meaning::kLook, false));
+	CHECK(is(quick.Look(false, true, true, start + 200ms), Meaning::kEnemy, true));
+	CHECK(!quick.Look(false, false, true, start + 216ms));
+
+	// A hold, said once, and its release nothing. Pressed while a hang goes on, it is down still when next seen.
+	PingGestures::PolledKey hold;
+	CHECK(!hold.Look(true, true, true, start));
+	CHECK(!hold.Look(true, false, true, start + 399ms));
+	CHECK(is(hold.Look(true, false, true, start + 400ms), Meaning::kGoing, false));
+	CHECK(!hold.Look(true, false, true, start + 2s));
+	CHECK(!hold.Look(false, false, true, start + 3s));
+
+	// Pressed in a menu: nothing, not as it closes with the key held either.
+	PingGestures::PolledKey menu;
+	CHECK(!menu.Look(true, true, false, start));
+	CHECK(!menu.Look(true, false, true, start + 1s));
+	CHECK(!menu.Look(false, false, true, start + 2s));
+	CHECK(!menu.Look(false, true, false, start + 3s));
+	CHECK(!menu.Look(false, false, true, start + 4s));
 }
