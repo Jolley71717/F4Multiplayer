@@ -18,10 +18,11 @@
 // conversation for six minutes, allowInput off, Tab and Esc dead.
 //
 // So every conversation is watched for progress: a line spoken by anyone in the player's scene, the speaker or scene
-// changed, the scene's phase moved on. A speaker, scene and phase counts only the first time it is seen in this stretch: a
-// silent scene that goes round between the same phases by itself would start the wait over for ever, and a scene has a set
-// number of them, so the wait always runs out. Only progress starts the wait over. Two things hold it where it is, and neither is
-// progress nor stall: input on (a player reading their choices, for minutes if they like, can still answer or leave), and
+// changed, the scene's phase moved on. A speaker, scene and phase counts only the first time it is seen in this stretch, and
+// so does a line: a silent scene that goes round between the same phases by itself, or an NPC who says the same few lines
+// to a player who can't answer (Austin of Vault 81, one every 43 s), would start the wait over for ever. There is a set
+// number of either, so the wait always runs out. Only progress starts the wait over. Three things hold it where it is, and none is
+// progress nor stall: a line being said, new or not (nobody is cut off in the middle of one), input on (a player reading their choices, for minutes if they like, can still answer or leave), and
 // a loading screen or a menu that stops the game (a barter or container the conversation opened, the pause menu). Input
 // coming on for a moment must not start the wait over: held by a friend's NPC in Vault 81's greeting it went on and off
 // by itself, no key ended the conversation, and the game had to be restarted.
@@ -63,12 +64,23 @@ namespace StalledDialogue
 		return a_loading || a_stoppingMenu || !a_menuMode || *a_menuMode > (a_dialogueMenu ? 1u : 0u);
 	}
 
+	// Which line is being said. All 0: one that can't be named, which counts once like any other.
+	struct Line
+	{
+		std::uint32_t info = 0;      // its info's form ID
+		std::uint32_t response = 0;  // which of the info's responses
+		std::uint64_t text = 0;      // its subtitle, hashed: an NPC's dialogue item can be another line's, or none
+
+		bool operator==(const Line&) const = default;
+	};
+
 	// The player's conversation as the game shows it this frame.
 	struct Facts
 	{
 		bool          open = false;        // the player is in dialogue: the manager's menuOpen, the dialogue camera or the menu
 		bool          allowInput = false;  // MenuTopicManager::allowInput: the menu takes the player's answer
 		bool          talking = false;     // a line is being said: the speaker's, or anyone's in the player's scene
+		Line          line;                // which one
 		std::uint32_t speaker = 0;         // the speaker's form ID (0: none resolves)
 		std::uint32_t scene = 0;           // the scene the player is in (0: none)
 		std::uint32_t phase = 0;           // that scene's current phase (BGSScene::currentActivePhase)
@@ -105,6 +117,7 @@ namespace StalledDialogue
 				if (scene == 0 || scene != endedScene || a_now - endedAt >= REOPEN) {
 					Fresh();
 					seen.clear();
+					said.clear();
 				}
 				still = {};
 				stillForeign = {};
@@ -112,8 +125,10 @@ namespace StalledDialogue
 			if (a_facts.pressed) {
 				Fresh();  // our player's own talk, not the scene starting over: the whole wait, so a takeover that can land does
 			}
-			const bool moved = FirstSeen({ a_facts.speaker, a_facts.scene, a_facts.phase });
-			if (moved || a_facts.talking) {
+			const bool newPlace = FirstSeen(seen, { a_facts.speaker, a_facts.scene, a_facts.phase });
+			const bool newLine = a_facts.talking && FirstSeen(said, a_facts.line);
+			const bool moved = newPlace || newLine;
+			if (moved) {
 				still = {};
 				stillForeign = {};
 			}
@@ -125,6 +140,10 @@ namespace StalledDialogue
 				if (inputOn >= ANSWERABLE) {
 					Fresh();
 					seen.assign(1, { a_facts.speaker, a_facts.scene, a_facts.phase });  // a new stretch: where it stands is no news as input goes
+					said.clear();
+					if (a_facts.talking) {
+						said.push_back(a_facts.line);
+					}
 				}
 				return Step::kWait;
 			}
@@ -180,8 +199,8 @@ namespace StalledDialogue
 
 			bool operator==(const Place&) const = default;
 		};
-		// The most places kept of a stretch: far more than a scene has. One past them is no progress.
-		static constexpr std::size_t MAX_SEEN = 256;
+		// The most places, and lines, kept of a stretch: far more than a scene has. One past them is no progress.
+		static constexpr std::size_t MAX_SEEN = 1024;
 
 		void Fresh()
 		{
@@ -189,17 +208,19 @@ namespace StalledDialogue
 			gaveUp = false;
 		}
 
-		bool FirstSeen(const Place& a_place)
+		template <class T>
+		static bool FirstSeen(std::vector<T>& a_seen, const T& a_one)
 		{
-			if (seen.size() >= MAX_SEEN || std::ranges::contains(seen, a_place)) {
+			if (a_seen.size() >= MAX_SEEN || std::ranges::contains(a_seen, a_one)) {
 				return false;
 			}
-			seen.push_back(a_place);
+			a_seen.push_back(a_one);
 			return true;
 		}
 
 		bool              watching = false;
 		std::vector<Place> seen;  // the places of this stretch
+		std::vector<Line>  said;  // ... and the lines
 		std::uint32_t     scene = 0;
 		Clock::time_point last{};
 		Clock::duration   still{};         // no progress, input off

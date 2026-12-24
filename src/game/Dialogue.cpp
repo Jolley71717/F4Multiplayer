@@ -237,14 +237,37 @@ namespace Dialogue
 		{
 			bool talking = false;         // its speaker, our player, or anyone in the player's scene (NPCs talk among themselves
 			                              // while the player waits, the manager's speaker silent)
+			StalledDialogue::Line line;   // which: the first one's found
 			bool sceneElsewhere = false;  // the scene has people, and another game runs every one of them
 		};
+
+		// The line a_actor is saying. Its item's response may be the next one already (the game moves it on as a line
+		// starts), but it stands still while the line is said, which is all a name needs.
+		StalledDialogue::Line LineOf(const RE::Actor* a_actor)
+		{
+			const auto process = a_actor ? a_actor->currentProcess : nullptr;
+			const auto high = process ? process->high : nullptr;
+			if (!high) {
+				return {};
+			}
+			const auto  item = high->greetTopic;
+			const char* text = high->strVoiceSubtitle.c_str();
+			return { item && item->info ? item->info->GetFormID() : 0, item ? item->currentResponse : 0, text && *text ? std::hash<std::string_view>{}(text) : 0 };
+		}
 
 		People LookAtPeople(const RE::TESObjectREFR* a_speaker, const RE::BGSScene* a_scene)
 		{
 			People     people;
 			const auto player = RE::PlayerCharacter::GetSingleton();
-			people.talking = (a_speaker && a_speaker->IsTalking()) || (player && player->IsTalking());
+			const auto says = [&people](const RE::Actor* a_actor) {
+				if (!people.talking && a_actor && a_actor->IsTalking()) {
+					people.talking = true;
+					people.line = LineOf(a_actor);
+				}
+			};
+			says(a_speaker ? a_speaker->As<RE::Actor>() : nullptr);
+			people.talking = people.talking || (a_speaker && a_speaker->IsTalking());  // a speaker that is no actor (an intercom)
+			says(player);
 			const auto lists = RE::ProcessLists::GetSingleton();
 			if (!a_scene || !lists) {
 				return people;
@@ -257,7 +280,7 @@ namespace Dialogue
 				if (!actor || actor->IsPlayerRef() || actor->GetCurrentScene() != a_scene) {
 					continue;
 				}
-				people.talking = people.talking || actor->IsTalking();
+				says(actor);
 				(RunnerElsewhere(actor) ? elsewhere : here) = true;
 			}
 			people.sceneElsewhere = elsewhere && !here;
@@ -383,6 +406,7 @@ namespace Dialogue
 											   .open = true,
 											   .allowInput = a_topics->allowInput,
 											   .talking = people.talking,
+											   .line = people.line,
 											   .speaker = speakerId,
 											   .scene = scene ? scene->GetFormID() : 0,
 											   .phase = scene ? scene->currentActivePhase : 0,
@@ -614,6 +638,7 @@ namespace Dialogue
 		// stalled: conversations ended for holding our player with input off and nothing moving (StalledDialogue.h)/their scenes
 		// stopped too, and how long the open one has stood still (s). endedEngineWay: forced ends made through the game's own SpeakerShutMenu; sceneClaimsCapped: scenes whose claim on their NPCs ran out (SceneClaim.h).
 		return std::format("dialogue: open={} ended={} foreignScenes={} stalled={}/{} stillFor={:.0f} endedEngineWay={} sceneClaimsCapped={}", topics && topics->menuOpen, ended,
-			foreignStopped, stall.Total(), stallScenesStopped, std::chrono::duration<float>(stall.Stalled()).count(), endedEngineWay, sceneClaimsCapped);
+			foreignStopped, stall.Total(), stallScenesStopped, std::chrono::duration<float>(stall.Stalled()).count(), endedEngineWay, sceneClaimsCapped) +
+		       (topics && topics->menuOpen ? " gates: " + Gates(topics, PlayerScene()) : "");
 	}
 }

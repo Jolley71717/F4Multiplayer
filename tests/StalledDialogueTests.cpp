@@ -7,6 +7,8 @@
 
 #include "game/StalledDialogue.h"
 
+#include <optional>
+
 using namespace std::chrono_literals;
 
 namespace
@@ -396,4 +398,48 @@ TEST("stalled dialogue: our player pressing E on the speaker again right after a
 	CHECK(!AnyEnd(watch, Held(true), t + 5s, t + StalledDialogue::FOREIGN));
 	CHECK(watch.Update(Held(true), t + StalledDialogue::FOREIGN) == Step::kEnd);
 	CHECK(watch.Ends() == 1);
+}
+
+namespace
+{
+	// Input off, a line of 3 s every a_every, the a_which-th line saying a_name(a_which): when the first end comes, none within a_for.
+	std::optional<Clock::duration> EndWith(auto a_name, Clock::duration a_every, Clock::duration a_for)
+	{
+		StalledDialogue::Watch watch;
+		const auto             t0 = Clock::now();
+		for (auto at = Clock::duration{}; at < a_for; at += 100ms) {
+			auto facts = Held();
+			facts.talking = at % a_every < 3s;
+			if (facts.talking) {
+				facts.line = a_name(static_cast<std::uint32_t>(at / a_every));
+			}
+			if (watch.Update(facts, t0 + at) != Step::kWait) {
+				CHECK(!facts.talking);  // never in the middle of a line
+				return at;
+			}
+		}
+		return std::nullopt;
+	}
+}
+
+TEST("stalled dialogue: the same line again and again is progress once, so a player who can't answer gets out")
+{
+	// A line every 43 s, which is less than STALL.
+	const auto named = EndWith([](std::uint32_t) { return StalledDialogue::Line{ .info = 0x00012345, .response = 1 }; }, 43s, 10min);
+	REQUIRE(named.has_value());
+	CHECK(*named >= 3s + StalledDialogue::STALL);
+	CHECK(*named <= 3s + StalledDialogue::STALL + 4s);  // the second line holds the wait for as long as it is said
+	// One that can't be named: just so.
+	CHECK(EndWith([](std::uint32_t) { return StalledDialogue::Line{}; }, 43s, 10min) == named);
+	// Three lines in turn: the wait counts from the third.
+	const auto three = EndWith([](std::uint32_t a_which) { return StalledDialogue::Line{ .info = 0x00012345 + a_which % 3, .response = 1 }; }, 43s, 10min);
+	REQUIRE(three.has_value());
+	CHECK(*three == 2 * 43s + *named);
+}
+
+TEST("stalled dialogue: a long scene of different lines never ends, told apart by info, response or text")
+{
+	CHECK(!EndWith([](std::uint32_t a_which) { return StalledDialogue::Line{ .info = 1 + a_which }; }, 40s, 400s));
+	CHECK(!EndWith([](std::uint32_t a_which) { return StalledDialogue::Line{ .info = 1, .response = a_which }; }, 40s, 400s));
+	CHECK(!EndWith([](std::uint32_t a_which) { return StalledDialogue::Line{ .info = 1, .text = 1 + a_which }; }, 40s, 400s));
 }

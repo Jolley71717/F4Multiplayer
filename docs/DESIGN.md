@@ -5271,8 +5271,10 @@ update (Actor::UpdateInDialogue, +C7BF40, ID 2229971) ends the conversation. A j
 minutes so, Tab and Esc dead; none of these reads the player's AI package or `GetUnderAIControl`, so the rig's follow bot, which
 drove that player until just before, is not what held it. So in a session (never in the game's opening) every
 conversation is watched for progress: a line by anyone in the player's scene, the speaker or scene changing, the scene's phase
-moving on, each phase only the first time it is seen (a silent scene that goes round by itself would never end otherwise).
-Only progress starts the wait over. Two things hold the wait where it is: input on (a player reading their choices,
+moving on, each line and each phase only the first time (a silent scene that goes round by itself, or an NPC who says the
+same lines to a player who can't answer, would never end otherwise: Austin of Vault 81 says one every 43 s). A line is
+named by its info, its response and its subtitle; one that can't be named counts once.
+Only progress starts the wait over. Three things hold the wait where it is: a line being said, new or not, input on (a player reading their choices,
 for minutes if they like), and a loading screen or a menu that stops the game (a barter the conversation opened). Input that
 comes on for a moment is no progress: in Vault 81, held by a friend's NPC, it went on and off by itself and no key ended the
 conversation.
@@ -5290,7 +5292,8 @@ back 10 s, as a foreign scene's), unless our player pressed E on the speaker aga
 game runs, and the session's own scene, are never stopped; one of ours is only ended again after 45 s (a NoPlayerExitDialogue
 scene opens its menu anew). After three ends of one scene ours is left alone, and another game's is ended again every 45 s;
 an error line says so once. Input on for 5 s without a break forgets the ends. The warning names each of the gates above as they
-stood. `dialogue` shows `stalled=` ends/scenes stopped, `stillFor=` and `endedEngineWay=` (every forced end the engine's own
+stood, and so does `dialogue` while a conversation is open (`playerDialogueActions=1/1` with `dialogueCamera=false` and
+`allowInput=false` leaves the speaker being out of the player's sight). `dialogue` shows `stalled=` ends/scenes stopped, `stillFor=` and `endedEngineWay=` (every forced end the engine's own
 call closed). Whether the dialogue menu counts itself in the UI's `menuMode` is not known, so a count of one is no stop while it
 is open (`StalledDialogue::Paused`); the warning prints the count.
 
