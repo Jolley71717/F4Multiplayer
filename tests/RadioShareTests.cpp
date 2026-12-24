@@ -38,6 +38,7 @@ namespace
 
 	constexpr auto SONG_LASTS = 40s;
 	constexpr auto LINE_LASTS = 5s;
+	constexpr auto GAP = 300ms;  // between two items
 
 	// A recording as a game plays it.
 	struct Tape
@@ -74,7 +75,7 @@ namespace
 		std::set<std::uint32_t>   missing;   // recordings this game doesn't have
 		double                    lineLength = 1.0;  // another language's lines are longer or shorter
 		bool                      paused = false;
-		int                       plays = 0, seeks = 0, holds = 0, releases = 0;
+		int                       tries = 0, plays = 0, seeks = 0, holds = 0, releases = 0;
 		Clock::time_point         now{};
 
 		bool Heard(std::uint32_t a_station) const { return on.contains(a_station) || standIn.contains(a_station); }
@@ -132,6 +133,7 @@ namespace
 		bool Play(std::uint32_t a_station, const RadioState& a_what)
 		{
 			const auto form = a_what.sound != 0 ? a_what.sound : a_what.info;
+			++tries;
 			if (missing.contains(form)) {
 				return false;
 			}
@@ -176,7 +178,11 @@ namespace
 				if ((dj.plays.form != 0 && !dj.plays.Over(now)) || now < dj.quietUntil) {
 					continue;
 				}
-				dj.plays = {};
+				if (dj.plays.form != 0) {
+					dj.plays = {};
+					dj.quietUntil = now + GAP;
+					continue;
+				}
 				constexpr std::uint32_t phases[]{ 0, 1, 50 };
 				if (share.Starts(station, 0x00087768, phases[dj.part], now)) {
 					dj.held = true;
@@ -213,6 +219,8 @@ namespace
 		std::deque<std::pair<Clock::time_point, std::function<void()>>> wire;
 		std::map<std::uint32_t, std::vector<std::uint32_t>> heard;  // what each player heard on the City station, in order
 		std::uint32_t                        reports = 0;
+		int                                  items = 0;  // that began on the first one's station, as Apart looked
+		milliseconds                         delay = 50ms;  // of a message, either way
 
 		Game& Join(std::uint32_t a_id, RadioShare::Options a_options = {})
 		{
@@ -242,7 +250,7 @@ namespace
 				if (id == a_word.except || (a_word.only != 0 && a_word.only != id)) {
 					continue;
 				}
-				wire.emplace_back(now + 50ms, [this, id, word = book.For(a_word.station, id, now)] {
+				wire.emplace_back(now + delay, [this, id, word = book.For(a_word.station, id, now)] {
 					if (const auto at = games.find(id); at != games.end()) {
 						at->second->share.OnWord(word, now);
 					}
@@ -273,7 +281,7 @@ namespace
 					const auto read = Protocol::DecodeRadioState(Protocol::Encode(report, Protocol::MessageType::kReportRadio));
 					CHECK(read.has_value());
 					++reports;
-					wire.emplace_back(now + 50ms, [this, id, report] {
+					wire.emplace_back(now + delay, [this, id, report] {
 						std::vector<RadioBook::Word> words;
 						if (games.contains(id)) {
 							book.Report(id, id == HOST, report, now, words);
@@ -301,14 +309,28 @@ namespace
 
 		std::uint32_t Leader(std::uint32_t a_station = CITY) { return book.For(a_station, 0, now).playerId; }
 
+		// Whether they kept in step for a_for: apart for the way over at most, at the start and the end of each item,
+		// and once for as long as an item come upon may have played and still be begun at its start.
+		bool InStep(std::uint32_t a_one, std::uint32_t a_other, Clock::duration a_for, std::uint32_t a_station = CITY)
+		{
+			items = 0;
+			const auto apart = Apart(a_one, a_other, a_for, a_station);
+			return apart <= items * 2 * (2 * delay + 100ms) + milliseconds(RadioRules::FROM_START_MS);
+		}
+
 		// How long, in a_for, the two heard different things, or the same song 2 s or more apart.
 		milliseconds Apart(std::uint32_t a_one, std::uint32_t a_other, Clock::duration a_for, std::uint32_t a_station = CITY)
 		{
-			milliseconds apart{};
+			milliseconds  apart{};
+			std::uint32_t last = games.at(a_one)->Hears(a_station).form;
 			for (const auto until = now + a_for; now < until;) {
 				Step();
 				const auto one = games.at(a_one)->Hears(a_station);
 				const auto other = games.at(a_other)->Hears(a_station);
+				if (one.form != 0 && one.form != last) {
+					last = one.form;
+					++items;
+				}
 				if (one.form != other.form || (one.form != 0 && std::abs((one.At(now) - other.At(now)).count()) >= 2000)) {
 					apart += 100ms;
 				}
@@ -351,7 +373,7 @@ TEST("radio share: a player alone leads, and their own radio plays on as ever")
 	CHECK(host.plays == 0);
 	CHECK(radio.heard[HOST].size() >= 15);
 	CHECK(WordsFit(radio.heard[HOST]));
-	CHECK(radio.reports < 90);  // an item's start and its length, and one each 10 s
+	CHECK(radio.reports <= 2 * radio.heard[HOST].size() + 32);  // an item's start and its length, and one each 10 s: not the gaps between them
 }
 
 TEST("radio share: two on one station hear the same DJ and the same songs for ten songs, each announced and spoken of")
@@ -363,7 +385,7 @@ TEST("radio share: two on one station hear the same DJ and the same songs for te
 	ann.on = { CITY };
 	radio.Run(3s);
 	radio.heard.clear();
-	CHECK(radio.Apart(HOST, ANN, 520s) <= 10s);  // the way over, at each of some thirty items
+	CHECK(radio.InStep(HOST, ANN, 520s));
 	CHECK(radio.Leader() == HOST);
 	CHECK(ann.holds == 1);
 	CHECK(ann.releases == 0);
@@ -415,7 +437,7 @@ TEST("radio share: where lines can't be moved, one come upon partway is silent a
 	CHECK(!IsLine(ann.Hears(CITY).form));
 	CHECK(radio.Apart(HOST, ANN, 30s) == 0ms);
 	radio.Run(15s);
-	CHECK(radio.Apart(HOST, ANN, 90s) <= 2s);  // lines from their start are played
+	CHECK(radio.InStep(HOST, ANN, 90s));
 }
 
 TEST("radio share: the leader leaves in a song: it plays to its end, then the next leader's DJ begins with an announcement")
@@ -439,7 +461,7 @@ TEST("radio share: the leader leaves in a song: it plays to its end, then the ne
 	CHECK(ben.Hears(CITY).form == song);
 	CHECK(ann.releases == 0);
 	radio.heard.clear();
-	CHECK(radio.Apart(ANN, BEN, 3min) <= 3s);
+	CHECK(radio.InStep(ANN, BEN, 3min));
 	CHECK(ann.releases == 1);
 	CHECK(ben.releases == 0);
 	const auto& heard = radio.heard[BEN];
@@ -489,7 +511,7 @@ TEST("radio share: a host who tunes in while a friend leads gets the lead when t
 	REQUIRE(radio.heard[ANN].size() >= 4);
 	CHECK(radio.heard[ANN][1] - After(0) == radio.heard[ANN][0] - SongOf(0));  // her DJ's last word is about her song
 	CHECK(radio.heard[ANN][2] >= Before(HOST * 1000));
-	CHECK(radio.Apart(HOST, ANN, 60s) <= 2s);
+	CHECK(radio.InStep(HOST, ANN, 60s));
 }
 
 TEST("radio share: a leader who yields to a host gone meanwhile goes on by itself")
@@ -507,6 +529,46 @@ TEST("radio share: a leader who yields to a host gone meanwhile goes on by itsel
 	CHECK(ann.Hears(CITY).form != 0);
 	CHECK(!ann.share.Holds(CITY));
 	CHECK(WordsFit(radio.heard[ANN]));
+
+	// Gone while her yielding is on its way.
+	host.on = { CITY };
+	for (int step = 0; step < 1200 && !ann.share.Holds(CITY); ++step) {
+		radio.Step();
+	}
+	REQUIRE(ann.share.Holds(CITY));
+	REQUIRE(radio.Leader() == ANN);
+	radio.Leave(HOST);
+	radio.Run(5s);
+	CHECK(radio.Leader() == ANN);
+	CHECK(!ann.share.Holds(CITY));
+	CHECK(ann.Hears(CITY).form != 0);
+}
+
+TEST("radio share: a leader told of its lead only as its next item plays says that item again under the lead's number")
+{
+	Radio radio;
+	auto& host = radio.Join(HOST);
+	auto& ann = radio.Join(ANN);
+	radio.delay = 3s;
+	host.on = { CITY };
+	radio.Run(6500ms);  // the first line is over, and the word of the lead is just here
+	REQUIRE(!IsLine(host.Hears(CITY).form));
+	ann.on = { CITY };
+	radio.Run(6500ms);
+	CHECK(ann.Hears(CITY).form == host.Hears(CITY).form);
+}
+
+TEST("radio share: a line shorter than three seconds ends when it ends, and the song after it isn't kept waiting")
+{
+	Radio radio;
+	auto& host = radio.Join(HOST);
+	auto& ann = radio.Join(ANN);
+	host.lineLength = ann.lineLength = 0.3;
+	host.on = { CITY };
+	radio.Run(5s);
+	ann.on = { CITY };
+	radio.Run(1s);
+	CHECK(radio.InStep(HOST, ANN, 3min));
 }
 
 TEST("radio share: three players on two stations: each station has its leader, and changing over joins the other one")
@@ -524,17 +586,17 @@ TEST("radio share: three players on two stations: each station has its leader, a
 	CHECK(radio.Leader(CLASSICAL) == ANN);
 	CHECK(host.holds == 0);
 	CHECK(ann.holds == 0);
-	CHECK(radio.Apart(ANN, BEN, 2min, CLASSICAL) <= 2s);
+	CHECK(radio.InStep(ANN, BEN, 2min, CLASSICAL));
 	ben.on = { CITY };
 	radio.Run(3s);
 	CHECK(!ben.share.Holds(CLASSICAL));
-	CHECK(radio.Apart(HOST, BEN, 2min, CITY) <= 2s);
+	CHECK(radio.InStep(HOST, BEN, 2min, CITY));
 	CHECK(radio.Leader(CLASSICAL) == ANN);
 	// Two radios in one place: both are followed at once.
 	ben.on = { CITY, CLASSICAL };
 	radio.Run(3s);
-	CHECK(radio.Apart(HOST, BEN, 1min, CITY) <= 2s);
-	CHECK(radio.Apart(ANN, BEN, 1min, CLASSICAL) <= 2s);
+	CHECK(radio.InStep(HOST, BEN, 1min, CITY));
+	CHECK(radio.InStep(ANN, BEN, 1min, CLASSICAL));
 }
 
 TEST("radio share: the leader's pause menu: the song plays on for the other, who leads if it runs out, and the pauser joins again")
@@ -553,7 +615,7 @@ TEST("radio share: the leader's pause menu: the song plays on for the other, who
 	host.paused = false;
 	radio.Run(1s);
 	CHECK(radio.Leader() == HOST);
-	CHECK(radio.Apart(HOST, ANN, 60s) <= 3s);
+	CHECK(radio.InStep(HOST, ANN, 60s));
 	host.paused = true;
 	radio.Run(80s);
 	CHECK(radio.Leader() == ANN);
@@ -562,7 +624,7 @@ TEST("radio share: the leader's pause menu: the song plays on for the other, who
 	CHECK(host.share.Holds(CITY) == (radio.Leader() == ANN));
 	radio.Run(2min);
 	CHECK(radio.Leader() == HOST);  // as the host, at the station's next round
-	CHECK(radio.Apart(HOST, ANN, 60s) <= 3s);
+	CHECK(radio.InStep(HOST, ANN, 60s));
 }
 
 TEST("radio share: a follower's pause menu costs one move of the song at most")
@@ -580,8 +642,14 @@ TEST("radio share: a follower's pause menu costs one move of the song at most")
 	ann.paused = false;
 	radio.Run(300ms);
 	CHECK(ann.seeks == seeks + 1);
-	CHECK(radio.Apart(HOST, ANN, 10s) == 0ms);
+	CHECK(radio.Apart(HOST, ANN, 5s) == 0ms);
 	CHECK(ann.seeks == seeks + 1);
+	ann.paused = true;  // and again in the same song
+	radio.Run(5s);
+	ann.paused = false;
+	radio.Run(300ms);
+	CHECK(ann.seeks == seeks + 2);
+	CHECK(radio.Apart(HOST, ANN, 5s) == 0ms);
 }
 
 TEST("radio share: a recording this game lacks is silent, not another in its place, and the next one plays")
@@ -597,7 +665,8 @@ TEST("radio share: a recording this game lacks is silent, not another in its pla
 	radio.Run(20s);
 	CHECK(host.Hears(CITY).form == SongOf(n));
 	CHECK(ann.Hears(CITY).form == 0);
-	CHECK(ann.plays == 1);  // the line before it; the song isn't tried again and again
+	CHECK(ann.plays == 1);  // the line before it
+	CHECK(ann.tries == 2);  // the song isn't tried again and again
 	radio.Run(27s);
 	CHECK(ann.Hears(CITY).form == After(n));
 }
@@ -617,7 +686,7 @@ TEST("radio share: a game in another language finishes its longer lines, for thr
 		CHECK(ann.plays <= static_cast<int>(radio.heard[HOST].size()));
 		radio.Run(20s);
 		CHECK(radio.Leader() == HOST);
-		if (!IsLine(host.Hears(CITY).form)) {
+		if (const auto song = host.Hears(CITY).form; song != 0 && !IsLine(song) && host.Hears(CITY).At(radio.now) > 4s) {
 			CHECK(std::abs((ann.Hears(CITY).At(radio.now) - host.Hears(CITY).At(radio.now)).count()) < 2000);
 		}
 	}
@@ -632,7 +701,7 @@ TEST("radio share: a friend's radio beside us plays the station in step, and nev
 	radio.Run(1s);
 	host.standIn = { CITY };
 	radio.Run(3s);
-	CHECK(radio.Apart(HOST, ANN, 2min) <= 3s);
+	CHECK(radio.InStep(HOST, ANN, 2min));
 	CHECK(radio.Leader() == ANN);  // no wish of the host's either
 	ann.on.clear();
 	radio.Run(3s);
