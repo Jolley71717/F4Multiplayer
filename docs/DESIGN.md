@@ -9421,9 +9421,9 @@ sends exactly it. If it can't be saved, nothing is sent. The answers go through 
 of at most 8 KB (kReportPiece 248), which the server passes to the asker alone.
 
 The server takes pieces only from the player whose turn it is, in order and no more than the size they said. One player
-sends at a time (kBegin says whose turn it is), a turn ends after 15 seconds without a piece or 10 minutes in all, and an
-ask with no answer lapses after 2 minutes. The sender sends 32 KB a second at most, and waits while more than 16 KB of its
-reliable data is still on its way (ENet's own counts; Steam's session status, and by pace alone where it isn't to be had),
+sends at a time (kBegin says whose turn it is), a turn ends after 60 seconds without a piece (a game says nothing through a
+long loading screen) or 10 minutes in all, and an ask with no answer lapses after 2 minutes. The sender sends 32 KB a second
+at most, and waits while more than 16 KB of its reliable data is still on its way (ENet's own counts; Steam's session status, and by pace alone where it isn't to be had),
 so play goes first. The asker's game holds the same limits itself, scrubs what came again, and names the file from the
 player's number, never from anything sent: `...-player<n>.txt` beside its own.
 

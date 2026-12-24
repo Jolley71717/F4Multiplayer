@@ -26,7 +26,7 @@ namespace ReportBook
 	inline constexpr auto   ASK_EVERY = std::chrono::minutes{ 1 };      // one player's asks (the server keeps when)
 	inline constexpr auto   NO_HOLDS = std::chrono::minutes{ 10 };      // who said no isn't asked again, whoever asks (the same)
 	inline constexpr auto   ANSWER_WITHIN = std::chrono::minutes{ 2 };  // the question lapses
-	inline constexpr auto   SILENCE = std::chrono::seconds{ 15 };       // of the one whose turn it is
+	inline constexpr auto   SILENCE = std::chrono::seconds{ 60 };       // of the one whose turn it is: a game says nothing through a long load
 	inline constexpr auto   TURN = std::chrono::minutes{ 10 };          // one turn at the longest: the others wait for it
 	inline constexpr double PIECES_PER_SECOND = 8.0;                    // twice what a game sends (ReportShare::PIECE_EVERY)
 	inline constexpr double PIECE_BURST = 32.0;                         // a connection that stood still delivers them at once

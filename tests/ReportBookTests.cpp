@@ -206,13 +206,32 @@ TEST("friends' logs: the turn passes on when the sender goes silent, stops or le
 	const auto silent = T0 + 10s + ReportBook::SILENCE;
 	t.Tick(silent);
 	CHECK(t.Said(ANN, BEN, ReportWord::kStopped) && t.Said(BEN, BEN, ReportWord::kStopped));
-	CHECK(t.Said(CAT, CAT, ReportWord::kBegin));  // 25 s without a word of theirs, and still their turn now
+	CHECK(t.Said(CAT, CAT, ReportWord::kBegin));  // over a minute without a word of theirs, and still their turn now
 	CHECK(t.Says(CAT, ReportWord::kStopped, 0, silent));
 	CHECK(t.Said(ANN, CAT, ReportWord::kStopped) && t.Said(DAN, DAN, ReportWord::kBegin));
 	t.words.clear();
 	t.book.Left(DAN, silent, t.words);
 	CHECK(t.Said(ANN, DAN, ReportWord::kStopped));
 	CHECK(!t.book.Open());
+}
+
+TEST("friends' logs: a sender's long loading screen doesn't cost them their turn")
+{
+	// Their game sends nothing while it loads, 45 s on a slow PC, and goes on from the next piece.
+	Table t{ { { BEN }, { CAT } } };
+	t.Says(BEN, ReportWord::kYes, 3 * FULL);
+	t.Says(CAT, ReportWord::kYes, FULL);
+	CHECK(t.Sends(BEN, 0, FULL, T0) == ANN);
+	t.words.clear();
+	for (auto now = T0; now <= T0 + 45s; now += 1s) {
+		t.Tick(now);
+		CHECK(t.words.empty());
+	}
+	CHECK(t.book.Sends(BEN));
+	CHECK(t.Sends(BEN, FULL, FULL, T0 + 45s) == ANN);
+	t.Tick(T0 + 90s);  // the wait counts from the last piece, not the first
+	CHECK(t.Sends(BEN, 2 * FULL, FULL, T0 + 90s) == ANN);
+	CHECK(t.Said(CAT, CAT, ReportWord::kBegin));
 }
 
 TEST("friends' logs: a turn has an end however steadily its pieces trickle")
