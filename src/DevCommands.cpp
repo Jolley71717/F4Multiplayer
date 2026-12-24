@@ -6694,7 +6694,7 @@ namespace DevCommands
 
 	std::string Help()
 	{
-		std::string out = "commands: ping, help, texwait, havoknan";
+		std::string out = "commands: ping, help, texwait, havoknan, formtype";
 		for (const auto& entry : COMMANDS) {
 			out += ", ";
 			out += entry.name;

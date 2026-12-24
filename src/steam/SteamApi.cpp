@@ -87,6 +87,10 @@ namespace SteamApi
 		ok &= Resolve(module, "SteamAPI_RegisterCallback", api.RegisterCallback);
 		ok &= Resolve(module, "SteamAPI_UnregisterCallback", api.UnregisterCallback);
 
+		if (!Resolve(module, "SteamAPI_ISteamNetworkingUtils_SetConfigValue", api.SetConfigValue)) {
+			api.SetConfigValue = nullptr;  // Steam.cpp's SetRelayOnly checks this one
+		}
+
 		const bool voice = Resolve(module, "SteamAPI_ISteamUser_StartVoiceRecording", api.StartVoiceRecording) &&
 		                   Resolve(module, "SteamAPI_ISteamUser_StopVoiceRecording", api.StopVoiceRecording) &&
 		                   Resolve(module, "SteamAPI_ISteamUser_GetAvailableVoice", api.GetAvailableVoice) &&

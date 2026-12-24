@@ -119,6 +119,7 @@ INFO line when the slot already held another plugin's hook.
 | --- | --- | --- |
 | InertShots.cpp:822 | Projectile::Launch entry +E421E0 (ID 2236958), `write_jmp<5>` with a relocated continuation | An entry detour replaces the function's first bytes. When another plugin's detour is there first the bytes don't match and ours logs a WARN and stays out. A plugin that hooks the entry after ours finds a plain jmp, which detour libraries carry over, so both run. |
 | HavokGuard.cpp:391 | a patch inside the constraint setup's angle loop in +156F5C0 (ID 2263389) | It replaces instructions, not a call, so there is nothing of another plugin's to call. A copy of the loop that isn't the game's is left alone with a WARN. |
+| FormTypeGuard.cpp:29 | one byte in the game's record signature to form type lookup +312530 (ID 2193107), its `jne` at +8 made a `jmp` | It replaces an instruction, not a call. A function that doesn't start as the game's is left alone with a WARN. |
 | EventTap.cpp StarveSink (dev) | a hit event sink that returns kStop | Only the dev channel's SetStarve puts it in, to test what a plugin that stops events does to ours. Never on in play. |
 | src/trace (dev) | the engine trace's probes | A developer tool, off in play. Its probes check the bytes they replace. |
 

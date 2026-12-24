@@ -17,6 +17,8 @@ session.file_rename_failed = Multiplayer: Die Datei der gespeicherten Koop-Sitzu
 session.banned = Multiplayer: Der Host hat dich aus der Sitzung verbannt
 session.disconnected = Multiplayer: Verbindung getrennt
 session.hosting_cant_join = Multiplayer: Du hostest, daher kannst du Freunden nicht beitreten. Wähle zuerst „Hosten beenden“ im {key}-Menü.
+session.cant_enter = Multiplayer: Diesem Spiel kannst du nicht beitreten. Vielleicht ist es beendet oder voll.
+session.no_relay = Multiplayer: nicht beigetreten. Steam ließ sich nicht auf seine Relay-Server einstellen, und ohne sie könnte der Host deine IP-Adresse sehen.
 session.host_waits_for_world = Multiplayer: Dieses Spiel ist zum Hosten eingestellt (bHost = true in F4Multiplayer.ini), daher kann es Freunden nicht beitreten. Wähle „Hosten beenden“ im {key}-Menü oder setze bHost = false.
 session.host_off_unfinished = Multiplayer: Das Hosten wurde letztes Mal nicht fertig gestartet (das Spiel wurde vorher beendet), daher hostet dieses Spiel nicht von selbst. Wähle „Sitzung hosten“ im {key}-Menü, um zu hosten.
 session.call_guard = Multiplayer: Etwas, das im Spiel geladen ist, hat einen Aufruf an Windows oder Steam gestört ({call}); die Mod hat ihn repariert. Stürzt das Spiel beim Hosten oder Beitreten ab, nennt das Log der Mod, was diesen Aufruf abfängt.
@@ -498,6 +500,8 @@ menu.xp_share = Anteil an EP der Freunde
 menu.xp_share_what = Wie viel der EP für die Kills eines Freundes du auch bekommst
 menu.run_in_background = Im Hintergrund laufen
 menu.run_in_background_what = In einer Sitzung läuft dein Spiel weiter, wenn du mit Alt-Tab wechselst
+menu.force_relay = Steam-Relay erzwingen
+menu.force_relay_what = alle deine Steam-Verbindungen, beim Beitreten und Hosten, laufen über die Relay-Server von Steam, damit andere Spieler deine IP-Adresse nicht sehen; das kann langsamer sein (ab deiner nächsten Sitzung)
 menu.player_name = Dein Name
 menu.player_name_what = Der Name, den Freunde sehen; ein eigener Name wird in die ini geschrieben
 menu.language = Sprache

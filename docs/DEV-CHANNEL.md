@@ -355,6 +355,18 @@ reference whose 3D is not finite and, when nothing else has a stake in it, disab
   second the reference is reset (an actor, a persistent or quest reference, or anything of the session's is only
   logged). The reply says how many bodies read back NaN.
 
+## The game's form type lookup
+
+The game's own function that turns a record's signature into a form type (+312530, ID 2193107) kept its last answer where
+two loading threads could mix it up, a rare crash of the game's own while an area loads (src/game/FormTypeLookup.h). The
+plugin makes it search its table every time (logged as `Form types: ...` at load). `formtype` proves it:
+
+- `formtype` (or `formtype status`): whether the fix went in.
+- `formtype race off [millions]` / `formtype race on [millions]`: two threads on the game's function, one asking for INFO
+  and one for CELL, 4 million times each unless said (at most 20), and how many answers were wrong, with the fix taken
+  out for the run or left in. The fix is back in when the command returns. Only at the main menu, before any save is
+  loaded and with nothing loading: with the fix off a form read meanwhile could be spoiled.
+
 ## Limits
 
 - `input.ps1` can click and press single keys but can't steer, so anything that needs real play still needs a person:

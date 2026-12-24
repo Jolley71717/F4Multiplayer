@@ -19,6 +19,8 @@ session.file_rename_failed = Multiplayer: nie udało się zmienić nazwy pliku z
 session.banned = Multiplayer: host zbanował cię w sesji
 session.disconnected = Multiplayer: rozłączono
 session.hosting_cant_join = Multiplayer: hostujesz grę, więc nie możesz dołączyć do znajomych. Najpierw wybierz Zakończ hostowanie w menu {key}.
+session.cant_enter = Multiplayer: do tej gry nie można dołączyć. Mogła się zakończyć albo jest pełna.
+session.no_relay = Multiplayer: nie dołączono. Nie udało się ustawić Steam na korzystanie z przekaźników, a bez nich host mógłby zobaczyć twój adres IP.
 session.host_waits_for_world = Multiplayer: ta gra jest ustawiona na hostowanie (bHost = true w F4Multiplayer.ini), więc nie może dołączyć do znajomych. Wybierz Zakończ hostowanie w menu {key} albo ustaw bHost = false.
 session.host_off_unfinished = Multiplayer: ostatnio hostowanie nie zdążyło się uruchomić (gra zamknęła się wcześniej), więc ta gra nie zacznie hostować sama. Wybierz Hostuj sesję w menu {key}, aby hostować.
 session.call_guard = Multiplayer: coś wczytanego w grze zepsuło wywołanie Windows lub Steam ({call}); mod je naprawił. Jeśli gra ulega awarii przy hostowaniu lub dołączaniu, log moda podaje, co przechwytuje to wywołanie.
@@ -500,6 +502,8 @@ menu.xp_share = Udział w PD znajomych
 menu.xp_share_what = jaką część PD za zabójstwa znajomego też dostajesz
 menu.run_in_background = Praca w tle
 menu.run_in_background_what = w sesji gra działa dalej, gdy przełączasz się przez alt-tab
+menu.force_relay = Wymuś przekaźniki Steam
+menu.force_relay_what = wszystkie twoje połączenia Steam, przy dołączaniu i hostowaniu, idą przez przekaźniki Steam, więc inni gracze nie widzą twojego adresu IP; może być wolniej (od twojej następnej sesji)
 menu.player_name = Twoje imię
 menu.player_name_what = imię, które widzą znajomi; własne imię zapisuje się w ini
 menu.language = Język

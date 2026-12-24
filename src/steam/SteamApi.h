@@ -133,6 +133,13 @@ namespace SteamApi
 	constexpr int FRIEND_RELATIONSHIP_FRIEND = 3;
 	constexpr int FRIEND_FLAG_IMMEDIATE = 4;  // "regular" friends, for GetFriendCount/GetFriendByIndex
 	constexpr int RELAY_AVAILABLE = 100;
+	// Which of our addresses a peer may be told (k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable): none, so that all goes
+	// through Valve's relays, or as the player's own Steam settings say.
+	constexpr int          CONFIG_ICE_ENABLE = 104;
+	constexpr int          CONFIG_SCOPE_GLOBAL = 1;
+	constexpr int          CONFIG_TYPE_INT32 = 1;
+	constexpr std::int32_t ICE_DISABLE = 0;
+	constexpr std::int32_t ICE_DEFAULT = -1;
 
 	struct Api
 	{
@@ -167,6 +174,8 @@ namespace SteamApi
 
 		void (*InitRelayNetworkAccess)(void*) = nullptr;
 		int (*GetRelayNetworkStatus)(void*, void*) = nullptr;
+		// Optional: nullptr if this Steam library lacks it. Then no connection that must hide our address is made.
+		bool (*SetConfigValue)(void*, int, int, std::intptr_t, int, const void*) = nullptr;
 
 		void (*RegisterCallback)(CallbackBase*, int) = nullptr;
 		void (*UnregisterCallback)(CallbackBase*) = nullptr;
