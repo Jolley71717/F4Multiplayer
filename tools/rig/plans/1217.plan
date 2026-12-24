@@ -1,5 +1,5 @@
 # 1217.plan: PR #1217, the menu's "Kill camera" row (GitHub #674). Run on the Intel PC:
-#     bash tools/rig/runplan.sh tools/rig/plans/1217.plan --build <the PR's build>
+#     bash tools/rig/runplan.sh tools/rig/plans/1217.plan --build --pr 1217
 # About 8 minutes. Four kills with the row on, four with it off, by real clicks: kill cameras in the first four, none in the others.
 # Not covered: the camera at our own player's death (only that its setting is held), and VATS, which keeps its camera.
 
