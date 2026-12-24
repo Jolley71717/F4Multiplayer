@@ -30,7 +30,7 @@ namespace SteamTransport
 		}
 
 		// Bytes sent reliably to a_to that it hasn't acknowledged; none when Steam can't say.
-		std::optional<std::size_t> QueuedReliable(const SteamApi::Api* a_api, SteamApi::SteamId a_to)
+		std::optional<std::size_t> UnackedBytes(const SteamApi::Api* a_api, SteamApi::SteamId a_to)
 		{
 			if (!a_api->GetSessionConnectionInfo) {
 				return std::nullopt;
@@ -292,7 +292,7 @@ void SteamClient::Run(std::string a_address, std::uint16_t)
 			}
 		}
 		if (connected && now >= nextQueued && QueueWatched()) {
-			SetQueued(QueuedReliable(api, host));
+			SetQueued(UnackedBytes(api, host));
 			nextQueued = now + 50ms;
 		}
 		if (now >= nextKeepAlive) {

@@ -1151,20 +1151,20 @@ namespace UiPages
 				Show(Text::Get("menu.report_over"), { { Text::Get("menu.back"), ShowMain } });
 				return;
 			}
-			const auto serial = question->serial;
+			const auto asked = question->serial;
 			const auto name = question->name;
 			Show(Text::Format("menu.report_ask", { { "player", name } }),
 				{ { Text::Get("menu.back"), ShowMain },
-					{ Text::Get("menu.report_dont_send"), [serial] {
-						 if (FriendReports::No(serial)) {
+					{ Text::Get("menu.report_dont_send"), [asked] {
+						 if (FriendReports::No(asked)) {
 							 ShowMain();
 						 } else {
 							 ShowReportAsk();  // another question by now, or none
 						 }
 					 } },
-					{ Text::Get("menu.report_send"), [serial, name] {
+					{ Text::Get("menu.report_send"), [asked, name] {
 						 std::string file;
-						 switch (FriendReports::Yes(serial, file)) {
+						 switch (FriendReports::Yes(asked, file)) {
 						 case FriendReports::Sent::kSending:
 							 Show(Text::Format("menu.report_sending_text", { { "player", name }, { "file", file } }), { { Text::Get("menu.back"), ShowMain } });
 							 break;
@@ -1176,7 +1176,7 @@ namespace UiPages
 							 break;
 						 }
 					 } } });
-			reportAskShowing = serial;
+			reportAskShowing = asked;
 		}
 
 		void ShowAbout()
