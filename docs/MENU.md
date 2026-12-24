@@ -192,7 +192,7 @@ The *Voice* page, the first of Settings, also has *Voice volume* (`iVoiceVolume`
 (`iFriendRadioVolume`: the radios on friends' Pip-Boys, off to 100 percent), *Talk icon* (`bTalkHud`),
 *Output device* (`sVoiceOutput`, the system's default and then each device by name, a press moving to the next) and, in
 the panel, *Mic test*. The mic test plays you back and shows your level above the rows, sending nothing to friends, and
-stops when the page closes. With voice chat off, the page's other rows but *Friends' radios* are greyed out and do nothing. The microphone
+stops when the page closes. With voice chat off, the page's other rows but *Friends' radios* and *Spoken lines* are greyed out and do nothing. The microphone
 itself is the one chosen in Steam's voice settings, since Steam's voice calls take no device.
 
 **Session options**, a row of Settings: the rules of a session you host, which everyone in it plays
