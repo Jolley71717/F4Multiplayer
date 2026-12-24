@@ -8,7 +8,7 @@ This is a test build. If something breaks, please report it on GitHub.
 
 Creatures
 - **Kill moves on players.** When a creature's blow would put you down anyway, its kill move can now play on you, a Deathclaw's for example. You go down as it ends, and friends can help you up as ever. If your armor would have held, the move isn't played and the fight goes on. The host can turn this off with *Creatures' kill moves on players*. Flying creatures don't do it.
-- **Grabs.** When a creature grabs and throws a player, that player's own game now plays it, and so do the friends' games. Before, you only took the hit.
+- **Grabs.** When a creature grabs and throws a player, that player's own game now plays it, and friends see it too, for most creatures. Before, you only took the hit.
 
 Settlements
 - **The host chooses who can build** at their settlements: everyone (as before), only the friends they pick, or nobody else. It's under *Who can build* on the F1 menu's *Host controls* page, and a change counts at once.
@@ -24,7 +24,7 @@ Finding each other
 
 ## Fixes
 
-- Fixed a crash the game can have when two characters are put together at the same moment. It could happen while an area loads.
+- Prevents a crash the game itself could have when it put two characters together at the same moment.
 - In the Mechanist's lair, doors that one player's robot opens now open for everyone, also for a friend who comes later.
 - A friend's kill move now plays as they did it. Sometimes you only saw the victim fall.
 - After a crash, the message that a report was saved now waits until you're in the world, and stays long enough to read.
