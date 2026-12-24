@@ -443,3 +443,21 @@ TEST("stalled dialogue: a long scene of different lines never ends, told apart b
 	CHECK(!EndWith([](std::uint32_t a_which) { return StalledDialogue::Line{ .info = 1, .response = a_which }; }, 40s, 400s));
 	CHECK(!EndWith([](std::uint32_t a_which) { return StalledDialogue::Line{ .info = 1, .text = 1 + a_which }; }, 40s, 400s));
 }
+
+TEST("stalled dialogue: input for a while makes the lines new again, in the same phase too")
+{
+	// The same line of 20 s, 20 s of silence, then 6 s of choices: over and over, the scene's phase never changing.
+	StalledDialogue::Watch watch;
+	auto                   t = Clock::now();
+	auto                   line = Held();
+	line.talking = true;
+	line.line = { .info = 0x00012345, .response = 1 };
+	auto choice = Held();
+	choice.allowInput = true;
+	for (int round = 0; round < 10; ++round) {
+		CHECK(!AnyEnd(watch, line, t, t + 20s));
+		CHECK(!AnyEnd(watch, Held(), t + 20s, t + 40s));
+		CHECK(!AnyEnd(watch, choice, t + 40s, t + 46s));
+		t += 46s;
+	}
+}
