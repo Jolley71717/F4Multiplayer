@@ -391,7 +391,8 @@ namespace Protocol
 	//   232, 233  a robot's name on another open pull request
 	//   234, 235  the radio everyone hears together (kReportRadio, kRadio)
 	//   236       the server's proof of the password (kPasswordProof)
-	//   237       the next free value. The type is one byte, so 255 is the last.
+	//   237, 238  a creature's grab of a player (kReportPlayerGrab, kPlayerGrab)
+	//   239       the next free value. The type is one byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	enum class MessageType : std::uint8_t
 	{
@@ -468,6 +469,7 @@ namespace Protocol
 		kReportHostSettlements = 196,  // the host's game: every settlement its player owns, and its Local Leader rank, when they change (HostSettlements; none: forget them)
 		kReleaseStorage = 198,         // the host's game: a storage container it kept is no longer storage it keeps (StorageRelease)
 		kReportRackWeapons = 200,      // the weapons the sender's own weapon racks show now, all of them (RackWeapons; none: they show nothing)
+		kReportPlayerGrab = 237,       // an NPC the sender's game runs began a paired animation on a friend's stand-in, or it is over (PlayerGrab)
 		kReportKillMove = 203,         // the sender's player or an NPC its game runs began a paired kill move on an NPC (KillMove)
 		kReportBuiltStates = 209,      // the open state of the sender's own switches and built doors, those that changed or all of them (BuiltStates)
 		kReportBuiltAnims = 217,       // the animation events the sender's own built machines were last given by their scripts (BuiltAnims; 0.34.0)
@@ -566,6 +568,7 @@ namespace Protocol
 		kHostSettlements = 197,   // the host's settlements and Local Leader rank, as the host's game said (HostSettlements; a joiner gets them); none: forget them
 		kRackWeapons = 201,       // the weapons another player's weapon racks show in their game, all of them (RackWeapons): shown here as copies nobody takes
 		kSessionRules = 202,      // the session's rules changed mid-session (SessionRulesChanged; the dev channel's `rules set` on the host): played by from now
+		kPlayerGrab = 238,        // an NPC another game runs grabbed a player there, or let go (PlayerGrab, with that game's player): played here on our copies, or on our player
 		kKillMove = 204,          // another game's player or NPC began a paired kill move (KillMove, with the server's id): played here on our copies
 		kQuestAliasDeaths = 205,  // the quest aliases whose creature died in the session, all of them (QuestAliasDeaths): a new one of ours from such an alias is killed quietly, never shared
 		kBuiltStates = 210,       // the open state of another player's switches and built doors in their game (BuiltStates): their copies here are set so
@@ -2760,6 +2763,23 @@ namespace Protocol
 		std::uint32_t attacker = 0;
 		std::uint32_t victim = 0;
 		std::uint32_t idle = 0;
+	};
+
+	// A creature's grab or throw of a player: the game that runs the NPC saw the engine start a paired animation of it on a
+	// friend's stand-in (src/game/PlayerGrabs.h). attacker an NPC the sender runs, victim the player, idle the paired idle (a
+	// plugin file's record). number counts the sender's grabs, so an end is for its own grab only. over: 0 it begins, 1 it
+	// played to its end, 2 it was broken off. playerId is ignored client -> server.
+	struct PlayerGrab
+	{
+		std::uint32_t playerId = 0;
+		std::uint32_t attacker = 0;
+		std::uint32_t victim = 0;
+		std::uint32_t idle = 0;
+		std::uint32_t number = 0;
+		std::uint8_t  over = 0;
+		static constexpr std::uint8_t MAX_OVER = 2;
+
+		friend bool operator==(const PlayerGrab&, const PlayerGrab&) = default;
 	};
 
 	// A form from a plugin file, the same record in every game with the same load order (or translated: FormTranslate);
@@ -7590,6 +7610,35 @@ namespace Protocol
 		// plugin file's record (a game's runtime forms name something else in every other game).
 		if (!r.Ok() || !r.AtEnd() || (msg.attacker != 0 && !IsActorRef(msg.attacker)) || !IsActorRef(msg.victim) || msg.victim == msg.attacker ||
 			!IsDataFileForm(msg.idle)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const PlayerGrab& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.attacker);
+		w.U32(a_msg.victim);
+		w.U32(a_msg.idle);
+		w.U32(a_msg.number);
+		w.U8(a_msg.over);
+		return w.Data();
+	}
+
+	inline std::optional<PlayerGrab> DecodePlayerGrab(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		PlayerGrab msg;
+		msg.playerId = r.U32();
+		msg.attacker = r.U32();
+		msg.victim = r.U32();
+		msg.idle = r.U32();
+		msg.number = r.U32();
+		msg.over = r.U8();
+		if (!r.Ok() || !r.AtEnd() || !IsActorRef(msg.attacker) || msg.victim == 0 || !IsDataFileForm(msg.idle) || msg.number == 0 || msg.over > PlayerGrab::MAX_OVER) {
 			return std::nullopt;
 		}
 		return msg;

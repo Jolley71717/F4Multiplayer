@@ -3076,9 +3076,38 @@ the hook's dev logging).
   midway: the victim got up and no kill landed for 10 to 25 s (the rig, 2026-12-09).
 - `net status`: `killMoves: reported= played= adopted= waited= notPlayed= noStart= tooLong= deathsHeld= xpKept= playing= waiting=`; the log names each one
   not played and why, with both copies' marks, holds and distance.
-- Not yet: a kill move on a player (an NPC's on our player, another player's), which needs real hits on players;
+- Not yet: a kill move on a player (an NPC's on our player, another player's; grabs that don't kill: next section);
   VATS sync kills and paired furniture enters go through the same start but aren't shared (their idles are a kill move's
   kind only when the pair kills).
+
+## Creatures' grabs and throws on players (src/game/PlayerGrabs.h, GrabSync.cpp; not seen in a game yet)
+
+A Deathclaw that grabs and throws somebody plays a paired animation, as a kill move does, but one that needs no kill: its
+idle asks for a human who isn't the player. A friend's stand-in is one, so the game that runs the Deathclaw saw the friend
+grabbed and thrown, while the friend in their own game only took a hit, and nobody else saw anything.
+
+- The runner reports it (`kReportPlayerGrab` 237, `PlayerGrab`: the NPC, the player, the idle, a number) when the engine
+  starts a pair of an NPC it runs on a friend's stand-in. It holds the stand-in while the pair plays (`Puppets::Hold`), or
+  the player's own reported place would pull it out. When its pair is over it says so with the same number, and whether
+  it played to its end or was cut off (the NPC dead, gone, run by someone else).
+- The server passes it on (`kPlayerGrab` 238) to everyone else, from the NPC's runner only, near the victim as for a hit.
+  An end always goes on: it only lets go of the same player's grab with that number, never of a newer one.
+- The victim's game plays the idle on its copy of the NPC with the real player as the target, the others on their two
+  copies. The idle's own conditions are off, as the runner's game has chosen it. Our player is left out while down, dead,
+  in the opening, paused, in VATS, in a conversation, in furniture or in power armor, and for 3 s after a grab
+  (`PlayerGrabs::WhyNot`). Then nothing plays and the hit counts, as before.
+- The hit: the engine has no separate damage for a pair. The attacker's clip sends "HitFrame" (+DFCD90, ID 2235282), an
+  ordinary swing at its partner (+CD5110, ID 2231149). The runner's lands on the stand-in and is reported as any hit; the
+  copy's in the victim's game takes nothing, as a copy's damage is multiplied by zero. So no hit is dropped or added.
+- A shot, swing or reload replayed on an actor in a grab is left out (`GrabSync::InGrab`): it would break the pair. States
+  already wait while a copy is held.
+- The end (`PlayerGrabs::Next`): the mark gone from both; or the pair broken off with the engine's own way out (+812AA0, ID
+  2214441) on both when the runner's was cut off, the NPC died, went or changed runner, the runner left or loads, we save,
+  load, leave or go down, no mark came within 1.5 s, or 10 s are up. After a runner's grab that ended by itself ours may
+  play on for 1.5 s, since it began later. The mark takes all input from our player, so half a second after every end it
+  is looked at once more: still on without a break, the player is taken out again, with a warning in the log.
+- Kill moves stay out both ways (an idle whose conditions, or its parents', ask ShouldAttackKill), and so do grabs of
+  someone in power armor. Not shared: a grab of the runner's own player, which the friends don't see.
 
 ## Form IDs across load orders (common/FormIds.h, common/FormTranslate.h)
 
@@ -9409,6 +9438,7 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kPlayerDamaged` | the game whose NPC (or player, with friendly fire) hit the victim's stand-in | a known victim, not the sender; no hit by a dead NPC, a spawn only from its owner; within 32768 units of the victim, in the same space, either of them as they are or were before they last changed place in the 30 s before (`HIT_REACH`, `nearPlayerLately`; refusals logged once a connection); at most 500 a hit and 1500 a second per reporter | taken when our copy of the NPC is here to see, or the reporter is within 20000 units; never from a reporter we can see is farther than 32768 units in our cell or worldspace, whatever the hit names (`PlayerHits::Judge`, `kFarOff`) | no |
 | `kRevived` | a friend helping a downed player up | a known player, not the sender, whose last status says they are down (`PlayerStatus::downed`), and the helper within 2048 units of them in the same space (`HELP_UP_REACH`, as for hits); refusals logged once a connection | taken only from a friend whose stand-in is within 2048 units of our player in our cell or worldspace (`DownRules::HelpFromBeside`), and only while we are down: each help-up uses one of our revives | no |
 | `kKillMove` | the game that runs the attacker (its player, or an NPC it runs) | the event budget; an NPC attacker only from its owner; a victim not dead, within 4096 units of the reporter where another game that ran it last had it (`KILL_MOVE_REACH`); an actor id, never the attacker, and a plugin file's idle | played only on our copies of both, loaded, alive, within 1024 units of each other and in no pair already; the victim's death waits at most 8 s for it | no |
+| `kPlayerGrab` | the game that runs the NPC that grabs | the event budget; a beginning only from the NPC's owner, the NPC not dead, the victim another player here within 32768 units of the reporter, in the same space (`HIT_REACH`, as for hits); an NPC's id and a plugin file's idle; an end is passed on as it comes, and ends only the same player's grab with its number | played only on a copy the sender runs, loaded, alive, within 1024 units and in no pair already; on our own player only while free to be grabbed and 3 s after the last; never a kill move; ended after 10 s whatever comes | no |
 | `kRackWeapons` | the player whose racks show the weapons | the event budget; at most 64 entries, each a dropped item's checks | a copy only of a weapon (`RackShare::Receivable`), never anything else a list names, within 6144 units of us | no |
 | `kActivation` of a built piece | anyone, of their copy of someone else's piece | the event budget; to the builder alone, and only for a piece the session keeps under that builder, not the sender's own, the builder there and of that world | a piece of ours built at a workbench, a use that may be shared (`BuiltUse::Decide`: a state piece only set, never toggled blind), the presser within 1500 units of it | no |
 | `kBuiltStates` | the player whose switches and built doors they are | the event budget; at most 255 entries, runtime references only | set only on our copy of that player's piece, never on anything else | no |

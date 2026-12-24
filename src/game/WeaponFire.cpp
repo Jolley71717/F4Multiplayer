@@ -11,6 +11,7 @@
 #include "game/EngineRefs.h"
 #include "game/FriendBlasts.h"
 #include "game/Equipment.h"
+#include "game/GrabSync.h"
 #include "game/HandThrowable.h"
 #include "game/HookChain.h"
 #include "game/InertShots.h"
@@ -765,8 +766,8 @@ namespace WeaponFire
 	{
 		static const RE::BSFixedString& attackStart = *new RE::BSFixedString{ "attackStart" };
 		++replayed;
-		if (!a_actor || a_actor->IsDead(false) || !a_actor->Get3D()) {
-			return;
+		if (!a_actor || a_actor->IsDead(false) || !a_actor->Get3D() || GrabSync::InGrab(a_actor)) {
+			return;  // not into a grab it is in: a swing of its own would break it off
 		}
 		if (!Equipment::ReadyForGraph(a_actor, "replayed shot or action")) {
 			return;
@@ -879,8 +880,8 @@ namespace WeaponFire
 	void PlayAction(RE::Actor* a_actor, std::uint8_t a_action)
 	{
 		static const RE::BSFixedString& reloadStart = *new RE::BSFixedString{ "reloadStart" };
-		if (!a_actor || a_actor->IsDead(false) || !a_actor->Get3D()) {
-			return;
+		if (!a_actor || a_actor->IsDead(false) || !a_actor->Get3D() || GrabSync::InGrab(a_actor)) {
+			return;  // not into a grab it is in: a swing of its own would break it off
 		}
 		if (!Equipment::ReadyForGraph(a_actor, "replayed shot or action")) {
 			return;
