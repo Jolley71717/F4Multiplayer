@@ -4,6 +4,7 @@
 #include "game/GameClock.h"
 #include "game/UiMainMenuEntry.h"
 #include "game/UiPanel.h"
+#include "game/UiPingHud.h"
 #include "game/UiTalkHud.h"
 #include "game/AutoSave.h"
 #include "game/BodySave.h"
@@ -650,6 +651,7 @@ namespace
 			}
 			UiPanel::Register();  // the multiplayer menu of our own, before the main menu can open it
 			UiTalkHud::Register();
+			UiPingHud::Register();
 			Hud::Install();  // the loading screen watcher, for the frame and the hang watch too
 			ExitMusic::Install();  // quitting crashed in the cells' music check after the region state was gone
 			ExitTexture::Install();  // and in the game's exit handlers, on a texture handle the texture database outlived
@@ -953,6 +955,10 @@ namespace
 			if (a_onMain) {
 				PERF_SCOPE("UiTalkHud");
 				UiTalkHud::Frame();
+			}
+			if (a_onMain) {
+				PERF_SCOPE("UiPingHud");
+				UiPingHud::Frame();
 			}
 			{
 				PERF_SCOPE("RealTime");

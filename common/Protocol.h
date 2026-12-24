@@ -397,7 +397,7 @@ namespace Protocol
 	//   236       the server's proof of the password (kPasswordProof)
 	//   237, 238  a creature's grab of a player (kReportPlayerGrab, kPlayerGrab)
 	//   239, 240  what a blow must take to put a player down (kReportVitals, kPlayerVitals)
-	//   241, 242  kept for the pings (another branch)
+	//   241, 242  what a player's ping means, or that it is gone (kPingWord, kPingWordOf)
 	//   243, 244  who may build at the host's settlements (kSetBuilders, kBuildRight)
 	//   245       the next free value. The type is one byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
@@ -447,6 +447,7 @@ namespace Protocol
 		kRequestHostInfo = 55,     // the host's own game wants the host controls' state (answered with kHostInfo)
 		// 18 and 120 were the ping before version 43, which named only where the sender stood.
 		kPing = 56,                // the sender pinged what is under their crosshair: a spot, an NPC, an item or a friend
+		kPingWord = 241,           // what the sender's last ping means, when it is more than "look here", or that they took it away (PingWord)
 		kReportRadiantStart = 58,  // a radiant quest started in the sender's game: who and where it sends them to (RadiantRules)
 		kReportRadiantStage = 59,  // a shared radiant quest reached a new stage in the sender's game
 		kReportLine = 25,         // the sender (or an NPC it runs) said something
@@ -593,6 +594,7 @@ namespace Protocol
 		kStoryAsk = 228,          // a dedicated server, to one who offered: make the plan and send it, as a host's game does; with a number, to everyone: so many of its quests changed since the session was last played (StoryOffer; 0.35.0)
 		kStoryPicks = 226,        // the picks of a planned quest every game starts it with, or who is to make them (StoryPicks, with the server's id; 0.35.0)
 		kRadio = 235,             // who leads a radio station and what plays on it (RadioState, with the leader's id): each change, and to a joiner
+		kPingWordOf = 242,        // what another player's ping means, or that it is gone (PingWord, with their id)
 	};
 
 	enum StateFlags : std::uint8_t
@@ -3199,9 +3201,9 @@ namespace Protocol
 	// A ping's name on the wire: what the sender's game calls the target ("Raider"), for a game with no copy of it.
 	inline constexpr std::size_t MAX_PING_NAME_LENGTH = 64;
 
-	// The least time between two of a player's pings the server passes on, by when they arrive. Less than a game's own
-	// spacing (PingRules::MIN_GAP, 1 s by key press): pings pressed a second apart reach the server a little sooner or later
-	// than that with the network's jitter, and one dropped here would show on the pinger's compass and on no friend's.
+	// How often the server passes on a player's pings, by when they arrive, after PING_SERVER_BURST at once. More often than
+	// a game sends them (PingRules::MIN_GAP, 1 s): pings a second apart reach the server a little sooner or later than that
+	// with the network's jitter, and one dropped here would show on the pinger's own screen and on no friend's.
 	inline constexpr auto PING_SERVER_GAP = std::chrono::milliseconds{ 800 };
 
 	// A ping: "look at this". playerId: who pinged (ignored client -> server). The spot is where the target was in the
@@ -3220,6 +3222,24 @@ namespace Protocol
 		std::uint32_t target = 0;
 		std::uint32_t base = 0;
 		std::string   name;
+	};
+
+	// How many pings the server passes on at once, and how many of their words (PingWord), each then one per
+	// PING_SERVER_GAP and two per PING_SERVER_GAP: a ping has two at most, its meaning and its end.
+	inline constexpr int PING_SERVER_BURST = 2;
+	inline constexpr int PING_WORD_BURST = 4;
+
+	// A word about a player's last ping: what it means (PingGestures::Meaning by its number; one this version doesn't know
+	// reads as "look here"), or that it is gone. playerId: whose ping it is (ignored client -> server: a word is always
+	// about the sender's own).
+	struct PingWord
+	{
+		static constexpr std::uint8_t GONE = 255;
+
+		std::uint32_t playerId = 0;
+		std::uint8_t  word = 0;
+
+		friend bool operator==(const PingWord&, const PingWord&) = default;
 	};
 
 	// A line of dialogue. speaker: the NPC who said it (a plugin's reference, or the spawn id of an NPC the sender's game
@@ -8023,6 +8043,24 @@ namespace Protocol
 		w.U32(a_msg.base);
 		w.Str(a_msg.name, MAX_PING_NAME_LENGTH);
 		return w.Data();
+	}
+
+	inline std::vector<std::uint8_t> Encode(const PingWord& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U8(a_msg.word);
+		return w.Data();
+	}
+
+	inline std::optional<PingWord> DecodePingWord(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		PingWord msg;
+		msg.playerId = r.U32();
+		msg.word = r.U8();
+		return r.Ok() && r.AtEnd() ? std::optional{ msg } : std::nullopt;
 	}
 
 	// Whether a ping's target fits its kind: a spot names nothing; an NPC or an item names, if anything, a base form and

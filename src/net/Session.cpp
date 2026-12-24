@@ -1174,6 +1174,11 @@ namespace Session
 					Party::ApplyPing(*msg);
 				}
 				break;
+			case MessageType::kPingWordOf:
+				if (const auto msg = Protocol::DecodePingWord(a_data)) {
+					Party::ApplyPingWord(*msg);
+				}
+				break;
 			case MessageType::kPartyXp:
 				if (const auto msg = Protocol::DecodeXpGain(a_data)) {
 					Party::ApplyXp(*msg);
