@@ -125,7 +125,18 @@ _confirm() {
 _near() { rwalk "$1" "$2" "${3:-180}" 0.6 >/dev/null; }   # a real walk to about that far from the reference
 _done() { _repro_finish; say "settle-trace: $ACTION: $*"; say "REPRO: NO - done"; exit 0; }
 
+# _refresh <name>: a piece the friend built is its copy of the host's, and a rejoin takes the copies away and makes new ones under new
+# IDs (2026-12-23: FF00120B buried at the link's loss, FF001268 after it). So the name goes to the copy that stands for the same piece
+# of the host's now; with none listed (scrapped, or not back yet) the old one stays, and the check that follows says so.
+_refresh() {
+	local h c; [ "$(_who_of "$1")" = vm ] || return 0
+	h=$(_ref_of "$1@host"); [ -n "$h" ] || return 0
+	c=$(ws_copy_of vm "$h"); [ -n "$c" ] && [ "$c" != "$(_ref_of "$1")" ] || return 0
+	say "settle-trace: $1 is $c in the friend's game now, no longer $(_ref_of "$1") (its copy of the host's $h was made again)"; _put "$1" vm "$c"
+}
+
 need_session
+[ "$ACTION" = build ] || for a in "$@"; do _refresh "$a"; done
 case "$ACTION" in
 setup)
 	r=$(dc host rules)
