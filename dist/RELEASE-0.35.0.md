@@ -13,6 +13,9 @@ Quests from other mods (beta)
 
 ## Fixes
 
+Crashes
+- Fixed a rare crash in the game itself while an area loads.
+
 Quests
 - A fight you've already won stays won when a friend joins later or restarts their game. The enemies came back for them before.
 - Killing someone a friend still needs for a quest, like Swan or the Gunners' leaders in Quincy, no longer stops that quest from starting for them.

@@ -132,13 +132,13 @@ At a settlement the host owns, with the host's `bSharedWorkshop` (on by default)
 | Building | Synced | What a friend builds becomes the host's piece: on the host's power grid, counted in the host's settlement and kept in the host's save. The host must be nearby. |
 | Turrets and robots a friend builds | Not yet | They stay the friend's own pieces. |
 | Scrapping, storing, repairing | Synced | Done by the host's game (`bSharedWorkshopEdit`, on by default). Scrap goes to the host's workbench, which also pays for repairs. Only fully destroyed pieces can be repaired. |
-| Moving pieces | Not yet | Nobody moves another player's pieces, and a friend's pieces there are the host's. |
+| Moving pieces | Partly | A friend can move the host's pieces, with what stands on them and their wires, while the host is at the settlement too. A piece snapped on to pass power can't be moved by a friend, nor can one be moved across the edge of a map square. |
 | Snapping to another player's pieces | Not yet | |
-| Wiring and power | Partly | A friend can wire the host's pieces. A wire from a friend's own piece to a host's piece is refused, and nobody scraps a host's wire on its own. |
+| Wiring and power | Partly | A friend can wire the host's pieces, and scrap a wire of the host's. A wire from a friend's own piece to a host's piece is refused. |
 | Settlers' jobs | Synced | Friends can give the host's settlers a bed, a crop or a guard post. |
 | Settlement goals (beds, food, water, defense) | Synced | Every player reads the same percent. Not yet for the Minutemen's jobs that ask for food, water or power. |
 | Supply lines and sending settlers | Synced | With the host's Local Leader. |
-| Settlers the host recruited | Partly | Friends see them while the host's game has them loaded (up to 32). |
+| Settlers the host recruited | Partly | Friends see them while the host's game has them loaded (up to 128). |
 | The settlement's figures | Partly | The workshop bar shows the host's food, water, power, defense, beds and happiness. The Pip-Boy's workshop list still shows your own. |
 | Workbench materials | Partly | Each player's own, unless the host turns on `bSharedStorage` (experimental, off by default). |
 | Attacks | Synced | The host's alone (`bSharedAttacks`): one attack, fought together. A friend there while the host is away sees no attackers, and it ends off-screen. |
