@@ -47,8 +47,7 @@
     server v1") before the welcome or the wait, and a joiner that answered a challenge, or whose player typed a
     password for that address, leaves a server that doesn't prove the password back. It answers three challenges on
     a connection at most (`JoinProof::Joiner`).
-  - Steam (`src/steam/`): `ISteamNetworkingMessages` through Valve's relays, addressed by Steam ID
-    ("steam:<id>"). Data and control (1-byte keepalive/goodbye) use separate channels per
+  - Steam (`src/steam/`): `ISteamNetworkingMessages`, addressed by Steam ID ("steam:<id>"). Data and control (1-byte keepalive/goodbye) use separate channels per
     direction (0/2 to the server, 1/3 to players). The first keepalive opens a connection, silence
     for 20 s closes it.
 - **Steam:** the flat API is resolved at runtime from the game's own `steam_api64.dll` (no SDK files
@@ -58,6 +57,14 @@
   to its owner. The host accepts Steam sessions only from lobby members and Steam friends. Callbacks
   are registered with `SteamAPI_RegisterCallback` and dispatched by the game's own
   `SteamAPI_RunCallbacks`.
+- **Steam's relays** (`src/net/RelayRule.h`): a connection with a player who isn't our Steam friend goes through Valve's
+  relays only, from both sides, so neither is told the other's IP address; with `bForceSteamRelay` (off by default) every
+  Steam connection does. Between friends without it Steam chooses, as each player's Steam settings say. Steam's setting for
+  it (`P2P_Transport_ICE_Enable`) is read once per connection, as the joiner first sends or the host accepts, and held from
+  then on, so it is set right before each of the two (`Steam::Reach`, `Accept`). Steam makes a broken connection again by
+  itself with what is set then, so a host who let in a non-friend stays on the relays for later joiners until they host
+  again. A direct connection still open from before is closed first. If Steam can't be set to it, a connection that needs it
+  isn't made, and the joiner is told. `net status`: `relayOnly=`.
 - **Server:** `common/Server.cpp`, one thread. Joining is checked for the mod's version (the same major.minor, any patch: common/VersionCheck.h), max players
   (default 4), an optional password and, for a hello without a plugin list, a load-order hash that must match the
   session's (with lists, any load order gets in: see Form IDs across load orders).
@@ -2896,6 +2903,7 @@ shared at all. That game deals every blow itself, a copy's too, reported as its 
 | Kind | Goes off in | Reported as `kExplosion` | Its blow on a copy |
 |---|---|---|---|
 | Thrown grenade or Molotov (our player's, or an NPC our game runs, our companion among them, one made here at runtime too) | the thrower's game; once in each other game, from the report. A replayed throw launches nothing (`HoldsReplayedRelease`) | yes, when `ReportGate` passes it; else ours alone | the NPC's own game's when reported, else the thrower's. A Molotov's fire is the NPC's game's for 20 s after its thrower's watch, if every blast of that thrower's watch was reported (`ThrowWatches`: each thrower's own) |
+| A mine one of ours laid (our player's, or an NPC's our game runs; any explosive of ours that lies on after its throw's watch) | the layer's game, where alone it lies (a replayed throw launches nothing); once in each other game, from the report | yes, however long it lay: the traps' walk names each runtime mine of ours every second (`NoteLaidExplosive`, `RemoteEdits::LaidExplosives`), and when one lies no more the scan looks where it lay for 3 s, as after a throw (`laid=` lying/gone). Before, only one that went off within the throw's 8 s was seen: a later one went off in the layer's game alone | as a thrown grenade's |
 | Missile, mini nuke, grenade launcher's shell, cannonball, explosive bullet, a beam with a blast, a legendary Explosive round (`ShotGoesOff`: the projectile names an explosion or has the explosion flag, or one of the gun's enchantments has an effect that does, which none of the game's legendaries has; the test the shooter's game watches by) | the shooter's game; once in each other game, from the report. A stand-in's or a mirrored NPC's shot flies but goes off nowhere: it is launched from an inert copy of its projectile record (`InertShots`, `AttackKind::ShotReplay`, `firesInert=`, `inert=` launches swapped). The engine makes every projectile in `Projectile::Launch` (Address Library 2236958, +E421E0), whose entry is hooked: a stand-in's or a copy's launch of a record that goes off gets a runtime copy of the record (a runtime form ID, in no save; never freed, one per record, at most 128 of them, the last 32 kept for records that go off so friends' calibers and laser variants never crowd out a missile's: the same motion, speed, model, light and sounds; no explosion, no proximity or timer for one, no force, nothing to pin, pick up or switch off, `InertShot::InertFlags`) before the projectile class's constructor reads it, so nothing of the projectile exists that could go off, a point-blank missile and a beam included; the projectile's own explosion and damage are cleared as well once it is made. Its blast comes as the shooter's report, at the reported spot; the inert shot ends where it hits, with its impact effect and no blast. Its base is a form of this run alone, and the game saves projectile references, so every inert shot is kept a handle to and ended (disabled, deleted, its record dropped) before every save, when it is older than any flight (12 s: a lobbed shell at rest with no timer never ends on its own) and when its cell is no longer attached (`inertLive=`, `inertEnded=`; `InertShot::Stale`); before a load each is handed to the load instead (`SaveGuard::HandOver`, as a stand-in is: its record given back so the load frees it, or let go of now when it takes none; ended, it would stay in memory through the load, which frees only what has a record; `inertHanded=`). A 65th in flight at once is not launched (as the hold), so none goes untracked. A relayed explosion placed from a record that spawns projectiles (a MIRV pack's eight children, a Sentry Bot's shoulder cluster) spawns them here with no shooter: for 2 s after it is placed an unowned launch of that spawn record is swapped too (`inertSpawned=`; `InertShot::SwapsSpawned`), as the shooter's game reports the children's blasts; it is told before the explosion is placed, as the engine launches them inside the placing (on the rig a MIRV pack's five children went off twice before). The engine aims an NPC's launch at whoever it looks at (a stand-in's missile went straight at our player, whichever way its friend aimed), so a swapped launch is given its angles from the puppet's own heading and its owner's pitch (`Puppets::AimOf`, `InertShot::LaunchAngles`): it flies where the friend fired. Every other launch of a stand-in's (a flamer's or a cryolator's stream, a harpoon, a railway spike: the engine's own record, fired as before) is given the same aim, with no homing target or auto-aim left, so none goes at our player (`InertShot::Aims`, `standInsAimed=`). Where the entry isn't as 1.11.240 has it (another plugin's hook), nothing is hooked and such shots are held, as before (`firesHeld=`). One that would go off by an enchantment alone is held (there is no record to take a blast from). A stand-in's plain bullet or beam is launched the same way (`bFriendShotTrails`, `trails=`; damage zeroed, owner-aimed, so friends see the tracer or the laser; held when the key is off), where it used to be held (it hit our player); a copy's is the engine's, as before | yes, by its owner (`Explosion::GetActorOwner`: our player or an NPC of ours, seen by the 8 s watch a shot that may go off arms, `shotsWatched=`), when `ReportGate` passes it | as a throw's |
 | Trap (a mine, a grenade bouquet, a tripwire's grenades) | every game whose copy of the trap is armed sets its own off (`kReportTrap`). Only one with no owner near the trap is the trap's: our grenade beside a mine is ours | never | the NPC's own game's (`Fate::kEachOwn`) |
 | Car or barrel (a destructible object's own stage, by its explosion's base) | every game passes the stage once, with its blast (`kDestructions` with `explode`) | never | the NPC's own game's (`Fate::kEachOwn`) |
@@ -2942,6 +2950,10 @@ shared at all. That game deals every blow itself, a copy's too, reported as its 
   reached it (`blastsNearest=`). Two that reached it and fared differently, with neither named, can't be told apart:
   the blow is taken as ours (`blastsAmbiguous=`), dealt here and reported.
 - Known limits:
+  - A mine a player lays is in that player's game alone until it goes off: the others see no mine, get no
+    warning on the HUD before the blast, and can neither disarm it nor set it off (what a friend's stand-in
+    walking onto it does is the layer's game's to say). The same holds for a friend's grenade in the air.
+    A mine whose layer (an NPC) has since passed to another game is reported by neither game.
   - An NPC whose game is in a loading screen when the report comes takes no blow from it. A copy more than 1024 units
     from where its NPC stands in its own game can be hit by a blast the NPC's game sets off out of its reach.
     An NPC our game made at runtime and doesn't share (a companion aside) hits copies for nobody (as before). One it
@@ -4837,18 +4849,19 @@ friend's game would pass it as behind 10 (as any ordered quest's lower stage), a
 Amari talking to a lounger nobody is on there, so that game's Virgil would never be enabled, in the session or in the
 friend's save after it. StageRules::SETS_AFTER (by hand: a lower stage that play, not a stage's script, sets after a
 higher one, which GOES_BACK's scan can't see) has it taken where 10 is done and 5 isn't, until MQ204 15 is done there
-(15 sets MQ202 320, which completes and stops MQ202, and 5 would show its 120 again). A catch-up from a host past 15
-can still do that: MQ202's 320 comes as MQ202's own stage, ahead of MQ204's (quest by quest), and 5 is taken before
-MQ204's 15, which is queued behind it. So where MQ202 is completed and its 120 reads shown, it is completed again
-(StageRules::LEFT_SHOWN, QuestSync's CompleteLeftShown: "is completed here, and its objective 120 is shown again"), as
-320 left the rest; 5 is still taken, for Virgil. Live it comes after 10. At a
+(15 sets MQ202 320, which completes and stops MQ202; from there a missing 5 is RepairVirgil's, below). In a catch-up
+from a host past 15 the 320 comes first, as MQ202's own stage, ahead of MQ204's (quest by quest), and 5 is taken before
+MQ204's 15, which is queued behind it. 5 then shows nothing on MQ202: the game's own objective setter (+629BC0) refuses
+a stopped quest, so its 120 stays as 320 left it, and 5 is still taken, for Virgil. (Versions up to 0.35 had a step
+here that completed the 120 again. It never did anything: the console's setobjectivecompleted, +5D4BC0, refuses a
+completed quest.) Live 5 comes after 10. At a
 catch-up 5 comes before 10 and starts MQ204; a stuck joiner's waits behind their 1000 (SETS_ANOTHER), whose script sets
 10, and is then taken by this rule. A friend's save from an older version that is past the memory has 10 without 5 (or,
 from one that set only a friend's highest stage, neither), and its Virgil stays disabled; once 15 is done there no 5 is
 taken. QuestSync's RepairVirgil (StageRules::FixesVirgil, in a session sharing the story, not mid-fight, nor in a
 conversation or a menu, three tries at most a session) mends it: while MQ204 runs, past the talk with Amari (a stage
 from 15 on), it sets 5 as the scene would have ("setting it, which enables Virgil"; MQ203 isn't started again by 5's
-SetStage, and MQ202's 120 on a finished MQ202 is completed by LEFT_SHOWN as above); never before 15, when this game's
+SetStage, and shows nothing on an MQ202 that 320 has stopped, as above); never before 15, when this game's
 own scene may still be playing. After MQ204's end (200, which stops it: the console's setstage would start it again),
 no stage is set: Virgil's reference (0006B505) is enabled while he is disabled, not dead and not cured there (DN053 60,
 Virgil's serum, disables him and enables his cured self: "enabling him"). Read by hand from the quests whose aliases

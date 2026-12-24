@@ -307,6 +307,8 @@ namespace Config
 				if (ec == std::errc{} && std::isfinite(share)) {
 					a_settings.xpShare = std::clamp(share, 0.0f, 1.0f);
 				}
+			} else if (key == "bForceSteamRelay") {
+				a_settings.forceSteamRelay = detail::ParseBool(value);
 			} else if (key == "bVoiceChat") {
 				a_settings.voiceChat = detail::ParseBool(value);
 			} else if (key == "bVoiceOpenMic") {

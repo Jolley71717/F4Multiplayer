@@ -112,9 +112,14 @@ Russian and Ukrainian show on a game in any
 language: the game's fonts have Cyrillic letters, Ukrainian's і, ї, є and ґ included. Japanese and Chinese need the game itself in that language: an
 English game has no font for them and shows boxes instead (a friend's name written in them shows as boxes too). Arabic is not shipped: the game has no Arabic font and does not shape right-to-left text, so it waits for a font mod to be proven (a reviewed file is ready in the repository).
 
-Friends join through Steam: no ports, IP addresses or VPNs (joining by an address you type is described below). Traffic goes through Steam's relays,
-so nobody sees anyone's IP address. Only Steam friends of the host (or players the host invites)
+Friends join through Steam: no ports, IP addresses or VPNs (joining by an address you type is described below). Only Steam friends of the host (or players the host invites)
 can join. Optionally set the same `sPassword` for everyone.
+
+Between two players who aren't Steam friends (a friend of a friend can join too), the traffic always goes through Steam's
+relays, so neither sees the other's IP address. Between Steam friends, Steam may connect the two PCs directly, as each
+player's own Steam settings allow, and then they can see each other's address. To hide yours from everyone, turn on
+*Force Steam relay* (F1, *Settings*, *Game*, or `bForceSteamRelay`): all your Steam connections go through the relays,
+whether you join or host. It can be slower. Joining or hosting by address, without Steam, always shows the address.
 
 Without Steam, the host's game hosts on a UDP port instead and friends join by its address: see [Playing without Steam](#playing-without-steam).
 
@@ -138,7 +143,7 @@ you pick another.
 - *Playing together*: `bVatsSkipsFriends`, `bVatsSkipsFriendsCompanions`, `bLendPowerArmor`,
   `bPutAwayOwnSettlements`, `bPutAwayWalkThrough` (from your next session), `bHideTutorials`.
 - *Sharing*: `bSyncQuests`, `bSharedRadiants`, `bShareMap`, `bSyncTime`, `fXpShare`.
-- *Game*: `bFastLoading`, `bRunInBackground`, `sPlayerName` (your character's name or your Steam name, from your
+- *Game*: `bFastLoading`, `bRunInBackground`, `bForceSteamRelay` (from your next session), `sPlayerName` (your character's name or your Steam name, from your
   next session; a name of your own is written in the ini), `sLanguage` (from the next start of the game).
 - *Password*: `sPassword`. The hotkeys are on the main page's *Keybinds*.
 - *Session options*, from the next session you host: *Session and story* (`iMaxPlayers`, `bSaveSession`, `sStory`,
@@ -356,6 +361,9 @@ These change only your own game. Set them as you like; friends don't need the sa
 - `bHideTutorials` (true): the game's tutorial hints stay hidden in a session.
 - `bRunInBackground` (true): your game keeps running when you alt-tab, while you are in a session or from the moment
   you start hosting or accept a join (so the main menu and the load before it go on too).
+- `bForceSteamRelay` (false): on, all your Steam connections go through Steam's relays, joining and hosting, so no other
+  player can see your IP address. It can be slower. Off, that holds only with players who aren't your Steam friends. It
+  counts from your next session, and not for joins by address.
 - `bFastLoading` (true) and `iFastLoadingSeconds` (20): faster loading screens.
 - `sTransport` (auto), `sServerAddress` (empty), `bDirectJoin` (false) and `bHost`: how you join or host. See
   [Joining by address](#joining-by-address-without-steam-friends-on-a-lan-or-over-a-vpn).

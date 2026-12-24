@@ -1575,6 +1575,9 @@ namespace Session
 			if (Steam::TakeRefusedJoin()) {
 				Notify("session.hosting_cant_join", { { "key", UiKeyNames::Display(Config::Get().keyMenu) } });
 			}
+			if (Steam::TakeFailedJoin()) {
+				Notify("session.cant_enter");
+			}
 			const auto target = Steam::TakeJoinTarget();
 			if (!target) {
 				return;
@@ -1767,7 +1770,7 @@ namespace Session
 			return Text::Format("host.err_port", { { "port", settings.port } });
 		}
 		if (steamMode) {
-			Steam::StartHosting(settings.maxPlayers);
+			Steam::StartHosting(settings.maxPlayers, settings.forceSteamRelay);
 		}
 		// bDirectJoin: the port opens on this PC's addresses too (a failure leaves Steam hosting as it was, and says so).
 		if (steamMode && settings.directJoin) {
@@ -2111,7 +2114,12 @@ namespace Session
 		if (!serverAddress.empty() && client->GetStatus() == ClientConnection::Status::kDisconnected && now >= nextConnectAttempt && InGame()) {
 			nextConnectAttempt = now + RECONNECT_DELAY;
 			CallGuardSetup::LookForHooks("connecting");  // a hook put on the network functions since the last look
-			client->Connect(serverAddress, Config::Get().port);
+			if (const auto host = SteamTransport::ParseAddress(serverAddress); host != 0 && !Steam::Reach(host, Config::Get().forceSteamRelay)) {
+				Leave();
+				Notify("session.no_relay");
+			} else {
+				client->Connect(serverAddress, Config::Get().port);
+			}
 		}
 
 		PERF_NEXT(perf, "OurState");
