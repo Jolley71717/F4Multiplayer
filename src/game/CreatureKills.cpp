@@ -35,17 +35,21 @@ namespace CreatureKills
 		constexpr std::size_t TRY_BLOW_CALL = 0x1F0;
 		constexpr std::size_t CALL_STUB = 14;  // what a write_call<5> takes of the trampoline
 
-		// The clip's word "KillActor" (KillActorHandler's call, ID 2235293, +DFDA90): it finds the partner (PARTNER) and kills
-		// the actor with it as the killer (KILL).
+		// The clip's word "KillActor" (KillActorHandler's call, ID 2235293, +DFDA90): it clears a kill the actor's process has
+		// waiting (KILL_WAITS, CLEAR_WAITING), finds the partner (PARTNER) and kills the actor with it as the killer (KILL).
 		constexpr REL::ID     KILL_ACTOR{ 2235293 };
 		constexpr REL::ID     PARTNER{ 2227199 };  // +BB3100
 		constexpr REL::ID     KILL{ 2229715 };     // +C61800
+		constexpr REL::ID     KILL_WAITS{ 2231157 };     // +CD5A30
+		constexpr REL::ID     CLEAR_WAITING{ 2232523 };  // +D3C4D0
 		constexpr std::size_t HANDLER_CALL = 1;    // the handler's slot, after its destructor
 
 		using CanBeKilledFn = bool (*)(RE::Actor*, RE::Actor*);
 		using TryBlowFn = void (*)(RE::HitData*, RE::Actor*, RE::Actor*, RE::BGSObjectInstanceT<RE::TESObjectWEAP>*, std::uint32_t, bool);
 		using HandlerFn = bool (*)(void*, RE::Actor*, const RE::BSFixedString&);
 		using PartnerFn = RE::Actor* (*)(RE::Actor*);
+		using KillWaitsFn = bool (*)(RE::Actor*);
+		using ClearWaitingFn = void (*)(RE::AIProcess*);
 		// (victim, killer, damage, sends its events, a killer is named). Variadic, so that the damage goes in both registers.
 		using KillFn = void (*)(RE::Actor*, RE::Actor*, ...);
 
@@ -154,24 +158,46 @@ namespace CreatureKills
 			}
 		}
 
+		// As the engine's handler does before its kill: one left waiting would kill the actor again later (+D3C440).
+		void ClearWaitingKill(RE::Actor* a_actor)
+		{
+			static REL::Relocation<KillWaitsFn>    waits{ KILL_WAITS };
+			static REL::Relocation<ClearWaitingFn> clear{ CLEAR_WAITING };
+			if (waits(a_actor)) {
+				clear(a_actor->currentProcess);
+			}
+		}
+
 		bool KillActorHook(void* a_handler, RE::Actor* a_actor, const RE::BSFixedString& a_text)
 		{
-			if (a_actor) {
-				const std::scoped_lock l{ lock };
-				if (holds && a_actor->IsPlayerRef()) {
-					// Who is at it is known only while the pair is on.
-					static REL::Relocation<PartnerFn> partner{ PARTNER };
-					const auto                        by = partner(a_actor);
-					notedKiller = by ? static_cast<RE::TESObjectREFR*>(by)->GetHandle() : RE::ObjectRefHandle{};
-					noted = true;
-					return true;
-				}
-				if (std::ranges::find(standIns, a_actor->GetFormID()) != standIns.end()) {
-					standInKills.fetch_add(1, std::memory_order_relaxed);
-					return true;
-				}
+			if (!a_actor) {
+				return originalKillActor(a_handler, a_actor, a_text);
 			}
-			return originalKillActor(a_handler, a_actor, a_text);
+			bool ours = false, standIn = false;
+			{
+				const std::scoped_lock l{ lock };
+				ours = holds && a_actor->IsPlayerRef();
+				standIn = std::ranges::find(standIns, a_actor->GetFormID()) != standIns.end();
+			}
+			if (!ours && !standIn) {
+				return originalKillActor(a_handler, a_actor, a_text);
+			}
+			// The game's functions without our lock: PARTNER takes the scene manager's.
+			ClearWaitingKill(a_actor);
+			if (standIn) {
+				standInKills.fetch_add(1, std::memory_order_relaxed);
+				return true;
+			}
+			// Who is at it is known only while the pair is on.
+			static REL::Relocation<PartnerFn> partner{ PARTNER };
+			const auto                        by = partner(a_actor);
+			const auto                        handle = by ? static_cast<RE::TESObjectREFR*>(by)->GetHandle() : RE::ObjectRefHandle{};
+			const std::scoped_lock            l{ lock };
+			if (holds) {  // not once a load has let go of it all meanwhile
+				notedKiller = handle;
+				noted = true;
+			}
+			return true;
 		}
 
 		bool Allowed()

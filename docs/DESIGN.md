@@ -3152,6 +3152,7 @@ tested and built only so far; nothing of it has been seen in a game.
   before it takes nothing; a player put down by somebody else meanwhile isn't killed again. Until the down
   begins no other pair takes them. A save ends the pair first and the kill comes after the save; a load, or leaving the session, forgets
   it. A stand-in is never killed by a clip: its player's own game does that.
+  Either way a kill waiting in the actor's process is cleared, as the engine's handler does (+D3C4D0, ID 2232523).
 - The host's rule `bCreatureKillMoves` (`SessionRules::creatureKillMoves`, on by default; the dedicated server's
   `--no-creature-kill-moves`). With it off no game says its vitals, so none is begun, and the server passes none on.
 - Known gap: between the end of the move and the down, a frame or two, a creature our own game runs can still begin a grab
