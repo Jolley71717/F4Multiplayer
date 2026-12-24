@@ -376,3 +376,27 @@ TEST("radio rules: with everybody paused nobody leads, and the first to go on do
 	lead.Paused(BEN, false, start + 4s);
 	CHECK(lead.Leader() == BEN);
 }
+
+TEST("radio rules: the leader has jumped when their place is two seconds or more from where it would be, or they go on after a pause")
+{
+	const RadioRules::Item before{ .kind = RadioRules::Kind::kSong, .form = 1, .count = 3, .positionMs = 60000, .durationMs = 200000 };
+	const auto             told = [&](std::uint32_t a_position) {
+		auto now = before;
+		now.positionMs = a_position;
+		return now;
+	};
+	const auto since = std::chrono::seconds(10);
+	CHECK(!RadioRules::Jumped(before, told(70000), since));
+	CHECK(!RadioRules::Jumped(before, told(68100), since));
+	CHECK(!RadioRules::Jumped(before, told(71900), since));
+	CHECK(RadioRules::Jumped(before, told(68000), since));
+	CHECK(RadioRules::Jumped(before, told(72000), since));
+	CHECK(RadioRules::Jumped(before, told(30000), since));
+	auto next = told(0);
+	next.count = 4;
+	CHECK(!RadioRules::Jumped(before, next, since));  // another item is begun, not moved to
+	auto paused = before;
+	paused.paused = true;
+	CHECK(!RadioRules::Jumped(paused, paused, since));
+	CHECK(RadioRules::Jumped(paused, before, since));
+}
