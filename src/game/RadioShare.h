@@ -36,6 +36,7 @@ namespace RadioShare
 	constexpr auto SILENCE = 1s;        // a leader's station with nothing playing for this long is told as silent: items follow each other
 	constexpr auto STARTS_WITHIN = 3s;  // an item we play is seen playing by then, or it is left out
 	constexpr auto ENDS_WITHIN = 500ms;  // a sound gone this near its own end has ended; one gone earlier went with the radio that carried it
+	constexpr auto SETTLES = 1s;        // a song started partway in still reads as at its beginning for a moment: not judged so soon
 	constexpr auto TRY_AGAIN = 1s;      // ... and is started again where the leader is, this long after its last start at the soonest
 	constexpr auto LASTED = 3s;         // a start that was heard this long was no failure: the listeners changed
 	constexpr int  MOST_STARTS = 3;     // this many others in one item: a game that keeps throwing it away is let be until the next
@@ -102,6 +103,12 @@ namespace RadioShare
 			const bool led = station.Leads();
 			const bool newLead = station.word.sequence != a_word.sequence;
 			const bool asked = station.Asked();
+			if (RadioRules::Jumped(ItemOf(station.word), ItemOf(a_word), a_now - station.arrived)) {
+				station.seeks.LeaderJumped();
+				if (station.playing && station.playing->over) {
+					station.playing.reset();  // it ended here, and there is more of it again
+				}
+			}
 			station.word = a_word;
 			station.arrived = a_now;
 			if (station.Asked() && (!asked || newLead)) {
@@ -372,7 +379,7 @@ namespace RadioShare
 						a_engine.Seek(a_id, RadioRules::StartMs(*leaders, a_station.look.ours->durationMs));
 						playing->what.positionMs = 0;
 					}
-				} else if (RadioRules::Judge(leaders, ours, a_station.seeks.May(), {}) == RadioRules::Do::kSeek) {
+				} else if (a_now - playing->since >= SETTLES && RadioRules::Judge(leaders, ours, a_station.seeks.May(), {}) == RadioRules::Do::kSeek) {
 					a_engine.Seek(a_id, RadioRules::StartMs(*leaders, a_station.look.ours->durationMs));
 					a_station.seeks.Used();
 				}

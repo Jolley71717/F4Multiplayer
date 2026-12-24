@@ -189,12 +189,28 @@ namespace RadioRules
 		return static_cast<std::uint32_t>(static_cast<std::uint64_t>(std::min(a_leaders.positionMs, a_leaders.durationMs)) * a_oursMs / a_leaders.durationMs);
 	}
 
-	// How often a song may be moved: once, and once more after our game was paused or loading.
+	// Whether the leader's place in an item, told anew a_since after the last time, isn't where it would be by then: the leader
+	// loaded a save and is back in the song, or stood still and goes on.
+	constexpr bool Jumped(const Item& a_before, const Item& a_now, Clock::duration a_since)
+	{
+		if (a_now.kind == Kind::kNothing || !Same(a_before, a_now)) {
+			return false;
+		}
+		if (a_before.paused) {
+			return !a_now.paused;
+		}
+		const auto by = static_cast<std::int64_t>(a_before.positionMs) + std::max<std::int64_t>(0, std::chrono::duration_cast<std::chrono::milliseconds>(a_since).count());
+		const auto apart = by - static_cast<std::int64_t>(a_now.positionMs);
+		return apart >= static_cast<std::int64_t>(TOLERANCE_MS) || -apart >= static_cast<std::int64_t>(TOLERANCE_MS);
+	}
+
+	// How often a song may be moved: once, and once more after our game was paused or loading, or after the leader jumped.
 	class Seeks
 	{
 	public:
 		void NewItem() { left = true; }
 		void GameHeld() { left = true; }
+		void LeaderJumped() { left = true; }
 		void Used() { left = false; }
 
 		[[nodiscard]] bool May() const { return left; }
