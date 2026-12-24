@@ -132,6 +132,7 @@ namespace GrabSync
 			if (!a_actor || !manager || !SyncAnimProbe::InPair(a_actor)) {
 				return;
 			}
+			CreatureKills::Cut(a_actor);  // before the clip's end can say anything
 			static REL::Relocation<void (*)(RE::BGSSynchronizedAnimationManager*, const RE::ObjectRefHandle&)> leave{ LEAVE_PAIR };
 			const auto handle = a_actor->GetHandle();
 			leave(manager, handle);

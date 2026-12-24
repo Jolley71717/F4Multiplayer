@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cmath>
 #include <optional>
+#include <utility>
 #include <vector>
 
 // A creature's kill move on a player: a paired animation whose idle asks ShouldAttackKill, which wants a blow that kills
@@ -19,9 +20,9 @@
 //     out what the blow would really take from its player, and refuses the move when they would still be up. A refusal ends
 //     it everywhere, the creature's hits count at once, and that pair of the two is left alone for a while (Refusals).
 //  3. While the pair really plays on our player, the creature's reported hits are left out: the move is the blow.
-//  4. The clip's word for the kill ("KillActor") is kept, not carried out: the kill puts our player down, whose own
-//     animation would cut the move in the middle. It is done as the pair ends (HeldKill). A pair cut before that word takes
-//     nothing.
+//  4. The clip's two words that kill ("KillActor", and "KillMoveEnd" at its end) are kept, not carried out (Words): the kill
+//     puts our player down, whose own animation would cut the move in the middle. It is done as the pair ends (HeldKill). A
+//     pair cut before either word takes nothing.
 //
 // The rules only, free of the game, so they are tested; CreatureKills.cpp asks the engine, GrabSync.cpp plays the pairs.
 namespace KillPairs
@@ -112,10 +113,77 @@ namespace KillPairs
 	// A save that never says it is written holds a kill no longer than this.
 	inline constexpr auto SAVE_WITHIN = std::chrono::seconds(10);
 
+	// The clip's two words that kill its victim. Each kills by itself, so a clip with only one of them does too.
+	enum class Word : std::uint8_t
+	{
+		kKillActor,
+		kMoveEnd,  // told to the one who does the killing as well, whose game names no killer of theirs
+	};
+
+	// What the clip said for our player since the last look, and who is at it. Killer: anything that is false for nobody.
+	template <class Killer>
+	class Words
+	{
+	public:
+		// Whether that is a kill.
+		bool Say(Word a_word, const Killer& a_by)
+		{
+			const bool named = static_cast<bool>(a_by);
+			if (a_word == Word::kMoveEnd && !named) {
+				return false;
+			}
+			if (!static_cast<bool>(killer)) {
+				killer = a_by;  // the first one named stays
+			}
+			fresh = true;
+			return true;
+		}
+
+		[[nodiscard]] bool   TakeFresh() { return std::exchange(fresh, false); }
+		[[nodiscard]] Killer TakeKiller() { return std::exchange(killer, {}); }
+
+		// Every frame: with no kill waiting, a killer named for one that came to nothing is no later kill's.
+		void Settle(bool a_busy)
+		{
+			if (!a_busy && !fresh) {
+				killer = {};
+			}
+		}
+
+		void Forget() { *this = {}; }
+
+	private:
+		bool   fresh = false;
+		Killer killer{};
+	};
+
+	// The engine's own mark of who kills somebody in a pair outlives a pair that ends without its last word, and a kill may
+	// wait in their process: both are cleared this long after the pair (that word may come a moment late).
+	inline constexpr auto AFTER_PAIR = std::chrono::milliseconds(500);
+
+	class PairEnd
+	{
+	public:
+		// Every frame: true once, AFTER_PAIR after the pair was last seen.
+		[[nodiscard]] bool Look(bool a_inPair, Clock::time_point a_now)
+		{
+			if (a_inPair) {
+				seen = a_now;
+			} else if (seen && a_now - *seen >= AFTER_PAIR) {
+				seen.reset();
+				return true;
+			}
+			return false;
+		}
+
+	private:
+		std::optional<Clock::time_point> seen;
+	};
+
 	class HeldKill
 	{
 	public:
-		// The clip said "KillActor" for our player. One told twice, or right after the kill was done, is the same kill.
+		// The clip said a kill of our player (Words). One told twice, or right after the kill was done, is the same kill.
 		void Note(Clock::time_point a_now)
 		{
 			if (!doneAt || a_now - *doneAt >= DOWN_WITHIN) {

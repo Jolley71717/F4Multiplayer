@@ -110,6 +110,65 @@ TEST("kill moves: a pair cut before its word for the kill takes nothing, and nei
 	CHECK(!other.Due(false, false, T0 + 60s));  // helped up: it isn't done then
 }
 
+TEST("kill moves: either of the clip's two words kills by itself, and both are one kill, by the first one named")
+{
+	using KillPairs::Word;
+	KillPairs::Words<std::uint32_t> words;  // the killer's id, 0 for nobody
+	HeldKill                        kill;
+	const auto look = [&](bool a_inPair, bool a_down, KillPairs::Clock::time_point a_now) {
+		if (words.TakeFresh()) {
+			kill.Note(a_now);
+		}
+		words.Settle(kill.Busy(a_now));
+		return kill.Due(a_inPair, a_down, a_now);
+	};
+
+	// The end alone.
+	CHECK(words.Say(Word::kMoveEnd, CLAW));
+	CHECK(!look(true, false, T0));
+	CHECK(look(false, false, T0 + 1s));
+	CHECK(words.TakeKiller() == CLAW);
+
+	// The end after that kill, and after the down it brought: no second one, and its killer is nobody's later.
+	words.Say(Word::kMoveEnd, CLAW);
+	CHECK(!look(false, false, T0 + 1s + 100ms));
+	words.Say(Word::kMoveEnd, CLAW);
+	CHECK(!look(false, true, T0 + 2s));
+	CHECK(!look(false, false, T0 + 60s));
+	CHECK(words.TakeKiller() == 0u);
+
+	// Both, in frames of their own.
+	words.Say(Word::kKillActor, CLAW);
+	CHECK(!look(true, false, T0 + 70s));
+	words.Say(Word::kMoveEnd, OTHER);
+	CHECK(!look(true, false, T0 + 71s));
+	CHECK(look(false, false, T0 + 72s));
+	CHECK(words.TakeKiller() == CLAW);
+	CHECK(!look(false, false, T0 + 73s));
+
+	// The first named nobody, the second does.
+	CHECK(words.Say(Word::kKillActor, 0));
+	CHECK(!look(true, false, T0 + 80s));
+	words.Say(Word::kMoveEnd, CLAW);
+	CHECK(look(false, false, T0 + 81s));
+	CHECK(words.TakeKiller() == CLAW);
+}
+
+TEST("kill moves: the end of a move our player does themself, or of one cut before its words, kills nobody")
+{
+	KillPairs::Words<std::uint32_t> words;
+	CHECK(!words.Say(KillPairs::Word::kMoveEnd, 0));  // the engine names no killer of the one who kills
+	CHECK(!words.TakeFresh());
+
+	KillPairs::PairEnd pair;
+	CHECK(!pair.Look(false, T0));  // never in one
+	CHECK(!pair.Look(true, T0));
+	CHECK(!pair.Look(true, T0 + 5s));
+	CHECK(!pair.Look(false, T0 + 5s + KillPairs::AFTER_PAIR - 1ms));  // its last word may still come
+	CHECK(pair.Look(false, T0 + 5s + KillPairs::AFTER_PAIR));
+	CHECK(!pair.Look(false, T0 + 60s));  // once
+}
+
 TEST("kill moves: a save has our player standing and the kill comes after it; a load forgets it")
 {
 	HeldKill saved;
