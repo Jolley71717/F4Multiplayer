@@ -283,7 +283,7 @@ same)
 landed)
 	# landed <name>: the other game has a copy of that piece, of the same base and within 8 units, looked at for up to 30 s
 	NAME=$1; w=$(_who_of "$1"); g=$(_ref_of "$1"); [ -n "$g" ] || verdict VOID "no piece named '$1'"; o=vm; [ "$w" = vm ] && o=host
-	_ok() { C=$(_target "$o" "$NAME"); [ -n "$C" ] || return 1; P=$(dc "$w" "describe $g"); Q=$(dc "$o" "describe $C"); [ -n "$(field "$P" base)" ] && [ "$(field "$P" base)" = "$(field "$Q" base)" ] && _apart "$(_at "$w" "$g")" "$(_at "$o" "$C")" 0 8; }
+	_ok() { _refresh "$NAME"; g=$(_ref_of "$NAME"); C=$(_target "$o" "$NAME"); [ -n "$C" ] || return 1; P=$(dc "$w" "describe $g"); Q=$(dc "$o" "describe $C"); [ -n "$(field "$P" base)" ] && [ "$(field "$P" base)" = "$(field "$Q" base)" ] && _apart "$(_at "$w" "$g")" "$(_at "$o" "$C")" 0 8; }
 	if wait_for 30 _ok; then _done "$w's $1 ($g, base $(field "$P" base)) stands in $o's game as $C"; fi
 	say "settle-trace: $w's $1 ($g, base $(field "$P" base)) is not in $o's game as it should be: copy '$C', base $(field "$Q" base)"; _repro_finish; exit 1 ;;
 marker)
