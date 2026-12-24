@@ -128,8 +128,8 @@ void NetClient::Run(std::string a_address, std::uint16_t a_defaultPort)
 					enet_packet_destroy(event.packet);
 					if (step.opened) {
 						connected = true;
-						const auto& binding = link.Binding();
-						SetChannelBinding({ binding.begin(), binding.end() });
+						const auto& bound = link.Binding();
+						SetChannelBinding({ bound.begin(), bound.end() });
 						status = Status::kConnected;
 						Push({ Event::Type::kConnected, {} });
 					}
