@@ -116,8 +116,10 @@ namespace GrabSync
 		void Break(std::uint32_t a_attacker, std::uint32_t a_victim)
 		{
 			++broken;
-			LeavePair(ActorOf(a_attacker));
+			// The victim first: only the actor it is called for loses its mark at once (+80FED0), its partner when the manager next
+			// works off its list. So our player moves again in this call.
 			LeavePair(ActorOf(a_victim));
+			LeavePair(ActorOf(a_attacker));
 		}
 
 		void Let(const Theirs& a_grab, Clock::time_point a_now)
