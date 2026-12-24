@@ -340,6 +340,19 @@ TEST("trade: the giver is offered it, the receiver hears once it left the giver'
 	CHECK(Gone(Received(f, 3)).at(0).takerId == 0);  // not even who has it
 }
 
+TEST("trade: an item given to oneself is no trade: nothing is kept, and nobody is told anything")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice", 0xA);
+	JoinAs(f, 2, "Bob", 0xB);
+	StandAt(f, 1, 0, WORLD, 1000.0f, 0.0f, 0.0f);
+	StandAt(f, 2, 0, WORLD, 1000.0f, 0.0f, 0.0f);
+	Clear(f, { 1, 2 });
+	Report(f, 1, alice, Gun(1));
+	CHECK(Received(f, 1).empty());  // an answer naming its owner as its receiver is one no game reads
+	CHECK(Told(Received(f, 2)) == 0);
+}
+
 TEST("trade: refused to someone far away, in another space or not in the session, and past the giver's share: the item stays theirs")
 {
 	Fixture    f;

@@ -4683,8 +4683,8 @@ void Server::Run()
 			item = trade->item;
 			item->receiverId = trade->receiverId;
 		}
-		if (!item) {
-			return;
+		if (!item || item->receiverId == a_player.id) {
+			return;  // given to oneself: no game reports that, and none could read an answer (DecodeTrade)
 		}
 		const auto tlaReport = [&](std::uint32_t a_dropId, std::string_view a_result) {
 			log(std::format("[tla] s report player={} nonce={} drop={} gift={} result={}", a_player.id, tlaNonce(item->nonce), a_dropId, DropStore::Loose(*item) ? 0 : 1, a_result));
@@ -4705,7 +4705,7 @@ void Server::Run()
 		if (item->receiverId != 0) {
 			// Given to a friend: one who is in the session and beside them.
 			const auto friendOf = playerById(item->receiverId);
-			if (!friendOf || !friendOf->welcomed || friendOf->id == a_player.id) {
+			if (!friendOf || !friendOf->welcomed) {
 				tlaReport(0, "refused");
 				refuse();  // left meanwhile
 				return;
