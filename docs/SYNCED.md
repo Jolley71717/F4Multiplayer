@@ -87,7 +87,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Quests from other mods | Partly | In beta. Shared with the shared story while the host's *Quest mods' stories* is on (the default). Everyone needs the same version of the mod, and a quest whose files differ stays that player's own, which the mod says on screen. Tried in the game with some of America Rising 2's missions. Vault-Tec Workshop's quests are shared the same way but not tried yet. |
 | Quests left out even with *More quests* | Your own | Quests whose targets each game picks, repeatable quests, quests that teleport you or deal with your own gear or rank, survival mode's and your dog's. |
 | Radiant jobs | Partly | Shared with the shared story (and everyone's own `bSharedRadiants` on): the Minutemen's settlement requests and Preston's defense jobs (the host's), the Brotherhood's, the Institute's and the Railroad's repeatable jobs (those with someone to escort, rescue or kill included), Diamond City's wanted posters, Far Harbor's settlement requests. Everyone gets the same job for the same place. |
-| Radiant jobs not shared yet | Not yet | The Castle's defense, the Minutemen's refugees, the Railroad's High Ground, and Nuka-World's cache and rival-boss jobs and settlement raids. |
+| Radiant jobs not shared yet | Not yet | The Castle's defense, the Minutemen's refugees, the Railroad's High Ground, and Nuka-World's cache jobs and settlement raids. |
 | Quest rewards | Synced | When one of you turns a shared quest in, everyone gets the reward once. Not yet: rewards that a scene or a terminal hands out. |
 | Companion quests | Partly | Curie's Emergent Behavior, MacCready's Long Road Ahead, Cait's, Nick's Long Time Coming and Danse's Blind Betrayal are shared. Each companion's recruiting and affinity are their owner's, and Dogmeat's and X6-88's quests are each player's own. |
 | Memories (Kellogg's, DiMA's) | Your own | The player in the memory lounger plays it; friends are never pulled in. |
@@ -200,7 +200,7 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 | Far Harbor, Nuka-World, Automatron | Synced | Their NPCs, loot, doors and traps are shared as in the Commonwealth. The map and compass show friends in the land you're in. Everyone needs the add-on. |
 | Their quests | Partly | Their side quests are shared like the base game's. Far Harbor's and Nuka-World's own stories need the host's *More quests*. |
 | DiMA's memories | Your own | |
-| Nuka-World raider jobs | Not yet | The cache jobs, the rival-boss jobs and settlement raids stay each player's own. |
+| Nuka-World raider jobs | Partly | The jobs to kill or collar a rival boss or a troublemaker are shared as radiant jobs are, between players the raiders follow. The cache jobs and settlement raids stay each player's own. |
 | The add-ons' settlement attacks | Synced | Far Harbor's, Automatron's and Nuka-World's attacks on the host's settlements and outposts are the host's, as other attacks. |
 | Automatron's Mechanist lair and track system doors | Not yet | They open and close in each game on their own. |
 | Workshop add-ons (Contraptions, Vault-Tec, Wasteland Workshop) | Partly | Their pieces are shared as any settlement piece. Machines, elevators and conveyor belts run in their builder's game and show in the others, but what rides on belts isn't shared, and Contraptions' baseball pitcher isn't either. |
