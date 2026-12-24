@@ -1398,6 +1398,23 @@ namespace WeaponFire
 		return seen;
 	}
 
+	std::optional<bool> ExplosionHere(std::uint32_t a_base)
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto tes = RE::TES::GetSingleton();
+		const auto base = RE::TESForm::GetFormByID<RE::BGSExplosion>(a_base);
+		if (!player || !player->GetParentCell() || !tes || !base) {
+			return std::nullopt;
+		}
+		const float reach = (std::max)(base->data.outerRadius, RemoteEdits::MAX_EXPLOSION_RADIUS) + RemoteEdits::BlastLog::REACH;
+		bool        here = false;
+		tes->ForEachReferenceInRange(player->data.location, reach, [&](RE::TESObjectREFR* a_ref) {
+			here = a_ref && a_ref->GetObjectReference() == base;
+			return here ? RE::BSContainer::ForEachResult::kStop : RE::BSContainer::ForEachResult::kContinue;
+		});
+		return here;
+	}
+
 	void ScanExplosions()
 	{
 		const auto now = GameClock::Now();  // the watches and the blast log run on the world's time (GameClock)
