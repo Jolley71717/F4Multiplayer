@@ -5753,10 +5753,10 @@ void Server::Run()
 		}
 		if (grab->over == 0) {
 			const auto victim = playerById(grab->victim);
-			if (!victim || !victim->welcomed || deadActors.contains(grab->attacker)) {
+			if (!victim || !victim->welcomed) {
 				return;
 			}
-			const auto owner = actorOwners.find(grab->attacker);
+			const auto owner = actorOwners.find(grab->attacker);  // a dead NPC has none
 			if (owner == actorOwners.end() || owner->second.playerId != a_player.id) {
 				refusedOnce(a_player, "grab by an NPC they don't run", std::format("{:08X}", grab->attacker));
 				return;
