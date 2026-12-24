@@ -21,6 +21,13 @@ dc vm radio stations
 expect reply 'quest=00067FF9 [^;]*others=true' -- Radio Freedom is known to offer other quests' jobs
 expect reply 'quest=0001FA58 [^;]*others=false' -- Diamond City Radio is not
 
+step tune
+need vm 'net status' 'status=joined' rejoin
+run repro/radio-tune.sh host
+expect exit 0 -- the host is on Diamond City Radio
+run repro/radio-tune.sh vm
+expect exit 0 -- the VM is on Diamond City Radio
+
 step together
 need vm 'net status' 'status=joined' rejoin
 need vm 'radio shared' 'shared=' -- the build has the feature
@@ -28,6 +35,10 @@ dc host god on
 dc vm god on
 run repro/radio-share.sh together
 expect exit 0 -- three songs and the lines between them, the same for both
+
+step pause
+run repro/radio-share.sh pause
+expect exit 0 -- a player who paused is back at the same place in the song
 
 step late
 run repro/radio-share.sh late

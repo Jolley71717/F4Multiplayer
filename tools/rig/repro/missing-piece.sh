@@ -14,7 +14,7 @@ cd "$(dirname "$0")" || exit 2
 REPRO_YES_EXIT=1
 BENCH=000250FE; BOTH=${BOTH:-00118F57}   # Sanctuary's workbench; the workshop's sleeping bag
 FILE=F4MPLack.esp; MAX_WAIT=${MAX_WAIT:-2}
-run_cap 840
+run_cap 960
 need_session
 BAD=""; bad() { say "FAIL $*"; BAD="$BAD $1;"; }
 
@@ -69,6 +69,9 @@ say "the piece is $PIECE on the VM; $(dc host "mods" | cut -c1-120)"
 dc host "console $BENCH.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null
 _owned() { dc host "scriptvars $BENCH WorkshopScript OwnedByPlayer" | grep -q 'OwnedByPlayer=true'; }
 wait_for 20 _owned || verdict VOID "Sanctuary did not become the host's"
+# The host opens the workshop once, with a real E, as a host does: before that there is no workshop data to add a friend's piece to.
+if ! _ws_in host; then ws_enter_real host $BENCH || verdict VOID "the host's real E opened no workshop mode ($ENTER_SAID)"; fi
+ws_leave host
 sleep 3
 
 # build <base>: made and reported on the VM, asked of the host: REF and SEQ, and T0, the second its request went
@@ -83,18 +86,42 @@ build() {
 }
 _ms() { sed -nE 's/.*([0-9]{2}):([0-9]{2}):([0-9]{2})\.([0-9]{3}).*/\1 \2 \3 \4/p' <<<"$1" | awk '{ print ($1 * 3600 + $2 * 60 + $3) * 1000 + $4 }'; }   # a log line's time of day
 
+# Our notice alone: the ones a join brings are waited out first.
+_quiet() { [ -z "$(rhud vm)" ]; }
+sleep 12   # what the join had to say is over (a notice stands some 4 s)
+_queue() { dc vm 'net status' | grep -oE 'hud: .{0,120}' | head -1; }
+# an entry of the HUD's list that shows no text in the dump: read by its own path
+MSGS=root.HUDNotificationsGroup_mc.Messages_mc
+blanks() {
+	local i all
+	rmark vm blank; dc vm "gfx HUDMenu $MSGS 4" >/dev/null; sleep 0.3; all=$(rsince vm blank | grep -F "gfx: $MSGS.")
+	for i in $(grep -oE 'Messages_mc\.instance[0-9]+ ' <<<"$all" | sort -u | sed 's/.*\.//; s/ //'); do
+		grep -qE "$i\..*MessageText_tf .*text='" <<<"$all" && continue
+		say "lacks: an entry without a text: $(grep -oE "$i x=.*" <<<"$all" | head -1)"; ENTRY=$i
+		rmark vm blank2; for p in "$MSGS.$i" "$MSGS.$i.HUDMessageItemInternal_mc"; do say "lacks: $p: $(dc vm "gfx HUDMenu $p 3")"; done
+		sleep 0.3; rsince vm blank2 | grep -oE "gfx: .*text='[^']*'" | sed 's/.*text=/lacks: its own text: /' | while read -r l; do say "$l"; done
+	done
+}
+ENTRY=""
+# The HUD's list is dumped over and over from before the build: a notice with nothing behind it is gone after some 4 s, and a first
+# look after the answer had been read came 4.6 s late (2026-12-24, twice "no notice"). rhud repeats old text once the list is empty,
+# so the dumps in the log since the build are what counts.
+LOOK="$REPRO_OUT/look"; : > "$LOOK"; N0=$(_queue | grep -oE 'shown=[0-9]+')
+( end=$((SECONDS + 60)); while [ -e "$LOOK" ] && [ $SECONDS -lt $end ]; do dc vm "gfx HUDMenu $MSGS 4" >/dev/null; done ) & LOOKS=$!
+sleep 2
 # ---- 1. the piece the host lacks
 if build $PIECE; then
 	if wait_for 20 _answered; then
-		HUD=$(rhud vm); a=$(answer); q=$(rsince vm build | grep -E "asked of the host as request $SEQ" | head -1)
+		a=$(answer); q=$(rsince vm build | grep -E "asked of the host as request $SEQ" | head -1)
 		grep -qF "the host's game lacks its plugin" <<<"$a" || bad "lacks: the answer was another one: ${a#*WorkshopSync: }"
 		ta=$(_ms "$a"); tq=$(_ms "$q"); gap=$((${ta:-0} - ${tq:-0}))
 		say "lacks: answered after $gap ms: ${a#*WorkshopSync: }"
 		if [ -z "$ta" ] || [ -z "$tq" ]; then bad "lacks: the log lines' times could not be read"
 		elif [ $gap -gt $((MAX_WAIT * 1000)) ]; then bad "lacks: the answer took $gap ms"; fi
-		_told() { grep -qF "$FILE" <<<"$HUD" || { HUD=$(rhud vm); grep -qF "$FILE" <<<"$HUD"; }; }
-		wait_for 8 _told || bad "lacks: no notice named $FILE"
-		say "lacks: the HUD says '$HUD'"
+		seen() { rsince vm build | grep -F "gfx: $MSGS." | grep -F 'MessageText_tf' | grep -F "$FILE" | head -1; }
+		wait_for 25 eval '[ -n "$(seen)" ]'; SEEN=$(seen); rm -f "$LOOK"; wait $LOOKS
+		say "lacks: notices given to the HUD: $N0 before, $(_queue | grep -oE 'shown=[0-9]+') after; $(rsince vm build | grep -cF "gfx: $MSGS type=") looks at its list"
+		if [ -n "$SEEN" ]; then say "lacks: on the HUD: $(sed -E "s/.*text=//; s/ color=.*//" <<<"$SEEN")"; else bad "lacks: no notice named $FILE"; fi
 		sleep 3; r=$(dc vm "refinfo $REF")
 		grep -q 'no such reference' <<<"$r" && bad "lacks: the friend's piece is gone"
 		[ -n "$BAD" ] || say "PASS lacks: answered at once, told which file, the piece is still the friend's"
