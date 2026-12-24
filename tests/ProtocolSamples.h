@@ -311,6 +311,10 @@ namespace ProtocolSamples
 			s.push_back({ "Ping(item)", Encode(Ping{ 1, 0x0001A2B3, 0, 1.0f, 2.0f, 3.0f, PingKind::kItem, REF_B, 0x00023736, "Stimpak" }, type), D(DecodePing) });
 			s.push_back({ "Ping(player)", Encode(Ping{ 1, 0, 0x3C, 5.0f, 6.0f, 7.0f, PingKind::kPlayer, 2, 0, "" }, type), D(DecodePing) });
 		}
+		for (const auto type : { MT::kPingWord, MT::kPingWordOf }) {
+			s.push_back({ "PingWord", Encode(PingWord{ 1, 1 }, type), D(DecodePingWord) });
+			s.push_back({ "PingWord(gone)", Encode(PingWord{ 1, PingWord::GONE }, type), D(DecodePingWord) });
+		}
 		for (const auto type : { MT::kReportLine, MT::kLineSpoken }) {
 			s.push_back({ "Line", Encode(Line{ 1, REF_A, "Welcome to Diamond City!" }, type), D(DecodeLine) });
 			s.push_back({ "Line", Encode(Line{ 1, REF_A, "Welcome to Diamond City!", 0x0002A2B3, 1, 0x0002F7A1 }, type), D(DecodeLine) });
@@ -437,6 +441,8 @@ namespace ProtocolSamples
 		}
 		s.push_back({ "LoadOrderRequest", Encode(LoadOrderRequest{}), D(DecodeLoadOrderRequest) });
 		s.push_back({ "HostCommand", Encode(HostCommand{ HostAction::kSetPassword, 2, 0x0123456789ABCDEFull, "hunter2" }), D(DecodeHostCommand) });
+		s.push_back({ "SetBuilders", Encode(SetBuilders{ BuildRule::kChosen, { { 2, true }, { 3, false } } }), D(DecodeSetBuilders) });
+		s.push_back({ "BuildRight", Encode(BuildRight{ 2, true, true }), D(DecodeBuildRight) });
 		s.push_back({ "HostInfoRequest", Encode(HostInfoRequest{}), D(DecodeHostInfoRequest) });
 		s.push_back({ "Removed", Encode(Removed{ RemovedReason::kBanned }), D(DecodeRemoved) });
 		s.push_back({ "HostInfo", Encode(HostInfo{ true, true, HostResult::kDone, HostAction::kBan, 2,
@@ -599,6 +605,7 @@ namespace ProtocolSamples
 		case MT::kReportRadio:
 		case MT::kRadio:
 		case MT::kPing:
+		case MT::kPingWord:
 		case MT::kReportXp:
 		case MT::kHeartbeat:
 		case MT::kReportQuestDone:
@@ -625,6 +632,7 @@ namespace ProtocolSamples
 		case MT::kReportWorkshopResources:
 		case MT::kReportTerminalChoice:
 		case MT::kHostCommand:
+		case MT::kSetBuilders:
 		case MT::kRequestHostInfo:
 		case MT::kReportObjectHold:
 		case MT::kReportObjectRest:
@@ -682,6 +690,7 @@ namespace ProtocolSamples
 		case MT::kPlayerStatus:
 		case MT::kWorldTime:
 		case MT::kPinged:
+		case MT::kPingWordOf:
 		case MT::kPartyXp:
 		case MT::kHeartbeatAck:
 		case MT::kQuestDone:
@@ -711,6 +720,7 @@ namespace ProtocolSamples
 		case MT::kWorkshopResources:
 		case MT::kTerminalChoice:
 		case MT::kRemoved:
+		case MT::kBuildRight:
 		case MT::kHostInfo:
 		case MT::kObjectHeld:
 		case MT::kObjectRested:

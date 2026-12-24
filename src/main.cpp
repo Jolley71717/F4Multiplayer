@@ -4,6 +4,7 @@
 #include "game/GameClock.h"
 #include "game/UiMainMenuEntry.h"
 #include "game/UiPanel.h"
+#include "game/UiPingHud.h"
 #include "game/UiTalkHud.h"
 #include "game/AutoSave.h"
 #include "game/BodySave.h"
@@ -650,6 +651,7 @@ namespace
 			}
 			UiPanel::Register();  // the multiplayer menu of our own, before the main menu can open it
 			UiTalkHud::Register();
+			UiPingHud::Register();
 			Hud::Install();  // the loading screen watcher, for the frame and the hang watch too
 			ExitMusic::Install();  // quitting crashed in the cells' music check after the region state was gone
 			ExitTexture::Install();  // and in the game's exit handlers, on a texture handle the texture database outlived
@@ -953,6 +955,10 @@ namespace
 			if (a_onMain) {
 				PERF_SCOPE("UiTalkHud");
 				UiTalkHud::Frame();
+			}
+			if (a_onMain) {
+				PERF_SCOPE("UiPingHud");
+				UiPingHud::Frame();
 			}
 			{
 				PERF_SCOPE("RealTime");
@@ -1370,10 +1376,11 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	}
 	// Before F4SE::Init opens (and empties) the log: the last launches' logs are kept.
 	const auto notKept = Log::RotateBeforeInit(a_f4se->GetSaveFolderName());
-	// 1326 of 2048 bytes used: eighty-five 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
+	// 1340 of 2048 bytes used: eighty-six 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
 	// calls to the same hook) (WorkshopSync::InstallNumbers' thirteen, one for each figure the
 	// workshop bar asks for; WorkshopSync::InstallSettlers' four (the give-command and InstallTransfers' three);
 	// WorkshopSync::InstallBenchUse's two (the activate event and the workshop key's search);
+	// WorkshopSync::InstallBenchDoor's call and jump share one (workshop mode's start);
 	// TextureWait::Install's one call, LoadStart::Install's two door teleport calls share one, ConsoleQueue::Install's one, PlacePick::Install's one, Face::Install's six share one,
 	// Equipment::InstallFrameUse's two, Equipment::InstallFrameGate's three share one (the container menu's item move), RollHook::Install's one, ItemRollHook::Install's forty-three calls share ten (the
 	// random float, an inventory's start, a container's leveled entries, an outfit, death items, a leveled list, the two
@@ -1469,6 +1476,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	WorkshopSync::InstallPicks();     // the host's pieces at its settlement can be wired by a friend, never grabbed, stored or scrapped (SharedWorkshop.h)
 	WorkshopSync::InstallSettlers();  // a friend's job for one of the host's settlers is asked of the host's game (SettlerRequests.h)
 	WorkshopSync::InstallBenchUse();  // a friend's E at the host's workbench opens workshop mode there, their game claiming nothing
+	WorkshopSync::InstallBenchDoor();  // workshop mode stays shut at the host's settlements for a friend the host doesn't let build
 	WorkshopSync::InstallScrapAll();  // the console's ScrapAll is refused on a friend's game in a session (it scraps the host's pieces there alone)
 	VirtualPad::Install();  // the dev channel's virtual gamepad: the game's XInput imports (dev channel only)
 	UiMainMenuEntry::Install();  // a Multiplayer entry in the main and pause menus, after Load (UiMainMenuPlace.h)

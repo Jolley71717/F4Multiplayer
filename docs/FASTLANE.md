@@ -135,6 +135,7 @@ anywhere plays where the game stands.
 | `ar2goals` | a friend's bomb in AR_SQ02 counts while our player is in the headquarters, and a 70 of AR_MQ203 that comes too late opens nothing | the mod installed, its quests not begun |
 | `lategoals` | Vault 88's DLC06MQ03 100 to 150 done while our game was away: they are done in the quest's order, not by number, and no goal that is over opens again | anywhere in a save, DLC06MQ03 not begun |
 | `ar2picks` | its `AR_MQ102` and `AR_MQ104` started by a friend while our player is far from both: each turret, chest and door is the friend's own, and the objective shows at once | the mod installed, its quests not begun, our player outside those places |
+| `lairdoors` | Automatron's lair doors (`src/game/LairDoors.h`) for one who joins late, for one sealed in for the boss fight, and when it is over: bots say a control is open | DLCRobot.esm at load index 01; uses up DLC01Lair and DLC01MQ05 in the game it runs in |
 | `latecomer` | the same with the test plugin, a wait of unknown length, and the stage that gives the controls back. The lane's server asks our game for the plan | the test plugin (tools/rig/testmod) |
 | `modjobs` | its repeatable job AR_RQ01 twice: the friends get the picks, one ends it for all, and the second run starts clean | the mod installed |
 | `friendjob` | the same job started by a friend begins here with the friend's picks | the mod installed |

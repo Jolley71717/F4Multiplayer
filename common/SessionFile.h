@@ -107,7 +107,10 @@ namespace SessionFile
 	// Snapshot::accountSalt: common/IdentityBinding.h), after the host's world's quest alias deaths. A session with none is
 	// written as before (54 or older); a file before 55 reads as one with every identity unbound: each is bound to the first
 	// account that uses it.
-	inline constexpr std::uint16_t FORMAT = 55;
+	// 56 adds to 55 the friends the host chose to build at its settlements (Snapshot::builders, a count and each identity after
+	// the accounts). A session with none is written as before (55 or older); a file before 56 reads as one with none chosen.
+	inline constexpr std::uint16_t FORMAT = 56;
+	inline constexpr std::uint16_t BUILDERS = 56;
 	inline constexpr std::uint16_t BOUND_ACCOUNTS = 55;
 	inline constexpr std::uint16_t PICKS_AND_ALIAS_DEATHS = 54;
 	inline constexpr std::uint16_t BUILT_CONTENTS = 50;
@@ -115,7 +118,7 @@ namespace SessionFile
 	inline constexpr std::uint16_t BUILT_GIFTS = 48;
 	// Layouts taken on other branches and open pull requests (see Protocol.h's note on message ids): 48 next-1.0's built gifts,
 	// 49 the quest alias deaths' test builds'. 50 is built contents, 51 another branch's, 52 story picks, 53 quest alias deaths, 54 both of those,
-	// 55 the bound accounts. The next free one is 56.
+	// 55 the bound accounts, 56 the chosen builders. The next free one is 57.
 	inline constexpr std::uint16_t BUILT_HOLDERS = 47;
 	inline constexpr std::uint16_t STORAGE_RELEASED = 46;
 	inline constexpr std::uint16_t STAGE_GLOBALS = 45;
@@ -139,7 +142,7 @@ namespace SessionFile
 
 	// The header values of the layout before 29: the protocol versions it was written under before it
 	// had its own, 23 to 28 (test builds of protocol 27 wrote 27, and the shared-quest test builds of
-	// protocol 28 wrote 28), and 26 once it had. The next layout takes 55 (35 was the destructibles' test builds', 37 shared storage's).
+	// protocol 28 wrote 28), and 26 once it had. The next layout takes 57 (35 was the destructibles' test builds', 37 shared storage's).
 	[[nodiscard]] constexpr bool Legacy(std::uint16_t a_format)
 	{
 		return a_format >= 23 && a_format <= 28;
@@ -166,6 +169,7 @@ namespace SessionFile
 	[[nodiscard]] constexpr bool HasStoryPicks(std::uint16_t a_format) { return a_format == STORY_PICKS || a_format >= PICKS_AND_ALIAS_DEATHS; }  // (not 53)
 	[[nodiscard]] constexpr bool HasQuestAliasDeaths(std::uint16_t a_format) { return a_format >= QUEST_ALIAS_DEATHS; }
 	[[nodiscard]] constexpr bool HasBoundAccounts(std::uint16_t a_format) { return a_format >= BOUND_ACCOUNTS; }
+	[[nodiscard]] constexpr bool HasBuilders(std::uint16_t a_format) { return a_format >= BUILDERS; }
 
 	// The layout a snapshot is written in: the oldest that holds it, so a session without a quest alias's creature dead
 	// (a_questAliasDeaths), a storage container given back
@@ -173,12 +177,13 @@ namespace SessionFile
 	// known pickers (a_pickers), workshop characters or lost pieces (a_workshop), NPC rolls (a_rolls), gifts in built
 	// containers (a_builtGifts), what machines left in built containers (a_builtContents), gifts or drops with
 	// known characters (a_characters) or shared storage is still one an older build reads; nor is one with no identity bound to
-	// a Steam account (a_boundAccounts).
+	// a Steam account (a_boundAccounts), nor one with no friend chosen to build (a_builders).
 	[[nodiscard]] inline std::uint16_t LayoutFor(bool a_characters, bool a_storage, bool a_rolls = false, bool a_workshop = false, bool a_pickers = false, bool a_hostDeaths = false,
 		bool a_stageGlobals = false, bool a_storageReleased = false, bool a_builtHolders = false, bool a_builtGifts = false, bool a_builtContents = false,
-		bool a_questAliasDeaths = false, bool a_storyPicks = false, bool a_boundAccounts = false)
+		bool a_questAliasDeaths = false, bool a_storyPicks = false, bool a_boundAccounts = false, bool a_builders = false)
 	{
-		return a_boundAccounts    ? BOUND_ACCOUNTS :
+		return a_builders         ? BUILDERS :
+		       a_boundAccounts    ? BOUND_ACCOUNTS :
 		       a_storyPicks && a_questAliasDeaths ? PICKS_AND_ALIAS_DEATHS :
 		       a_questAliasDeaths ? QUEST_ALIAS_DEATHS :
 		       a_storyPicks       ? STORY_PICKS :
@@ -213,6 +218,8 @@ namespace SessionFile
 		// under accountSalt, never a Steam ID. An identity not here is unbound. Empty in a file before layout 55.
 		std::uint64_t                                       accountSalt = 0;
 		std::vector<std::pair<std::uint64_t, std::uint64_t>> accounts;
+		// The friends the host chose to build at its settlements (Protocol::BuildRule::kChosen), by hello identity. Layout 56.
+		std::vector<std::uint64_t>                          builders;
 		std::vector<std::uint32_t>                          deadActors;
 		// The deaths a build before layout 29 saved, which may be mistakes: those builds took an essential NPC
 		// going down (Dogmeat) for dead. The host's game can undo one of these (Server's handleClaims), never a
@@ -311,7 +318,7 @@ namespace SessionFile
 			!a_snapshot.builtContents.empty(),
 			!a_snapshot.questAliasDeaths.empty() || !a_snapshot.hostQuestAliasDeaths.empty(),
 			!a_snapshot.storyPicks.empty() || !a_snapshot.storyPrints.empty() || !a_snapshot.storyAside.empty(),
-			!a_snapshot.accounts.empty() && a_snapshot.accountSalt != 0);
+			!a_snapshot.accounts.empty() && a_snapshot.accountSalt != 0, !a_snapshot.builders.empty());
 		put(layout);
 		put(a_snapshot.contentHash);
 		put(a_snapshot.sessionId);
@@ -345,6 +352,12 @@ namespace SessionFile
 			for (const auto& [identity, account] : a_snapshot.accounts) {
 				put(identity);
 				put(account);
+			}
+		}
+		if (HasBuilders(layout)) {
+			put(static_cast<std::uint32_t>(a_snapshot.builders.size()));
+			for (const auto identity : a_snapshot.builders) {
+				put(identity);
 			}
 		}
 
@@ -506,7 +519,8 @@ namespace SessionFile
 		}
 		if (HasBoundAccounts(version)) {
 			std::uint32_t accountCount = 0;
-			if (!take(snapshot.accountSalt) || snapshot.accountSalt == 0 || !take(accountCount) || accountCount > (a_data.size() - offset) / (2 * sizeof(std::uint64_t))) {
+			// (No salt only where there is no account either: a session with chosen builders alone, from layout 56.)
+			if (!take(snapshot.accountSalt) || !take(accountCount) || (snapshot.accountSalt == 0 && (accountCount != 0 || !HasBuilders(version))) || accountCount > (a_data.size() - offset) / (2 * sizeof(std::uint64_t))) {
 				return std::nullopt;
 			}
 			snapshot.accounts.resize(accountCount);
@@ -514,6 +528,19 @@ namespace SessionFile
 				take(identity);
 				take(account);
 				if (identity == 0 || account == 0) {
+					return std::nullopt;  // none is written: a damaged file's
+				}
+			}
+		}
+		if (HasBuilders(version)) {
+			std::uint32_t builderCount = 0;
+			if (!take(builderCount) || builderCount > (a_data.size() - offset) / sizeof(std::uint64_t)) {
+				return std::nullopt;
+			}
+			snapshot.builders.resize(builderCount);
+			for (auto& identity : snapshot.builders) {
+				take(identity);
+				if (identity == 0) {
 					return std::nullopt;  // none is written: a damaged file's
 				}
 			}

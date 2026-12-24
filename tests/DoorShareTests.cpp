@@ -469,7 +469,7 @@ TEST("door share: a door whose scripts are all quiet shares its open state; any 
 	for (const auto loud : { "DefaultRefOnOpen", "POI_OnOpenActivateAmbush", "DLC04:DLC04_GauntletMonkeyTrapScript", "PulowskShelterScript", "Vault111LeverScript",
 			 "loadelevatordoorscript", "LoadElevatorDoorScript", "ElevatorDoorForwardActivationScript", "InvisibleDoorBlockActivationScript", "DefaultBlockActivationOnLoad",
 			 "DisableEnableLinkOnActivateOnce", "StimObjectScript", "SentinelSiteDoorBlockAfterActivate", "MS17CovenantDoor", "MS17DoorLockOnLoadScript",
-			 "DN130_CambridgePDDoorStateToggle", "DLC01:DLC01Lair_SecurityDoorScript", "DLC03:DLC03POI04LockedBunkerDoorScript", "REObject02FakeDoorScript",
+			 "DN130_CambridgePDDoorStateToggle", "DLC03:DLC03POI04LockedBunkerDoorScript", "REObject02FakeDoorScript",
 			 "CharGenFridgeDoorScript", "ChainedDoorX", "" }) {
 		CHECK(!DoorShare::IsQuiet(loud));
 	}
