@@ -45,10 +45,12 @@ ours() { grep -oE ' ours=[^ ]*' <<<"$R" | cut -d= -f2; }
 ours_at() { ours | cut -d, -f1 | sed -E 's/^[^@]*@([0-9.]*).*/\1/'; }
 ours_len() { ours | cut -d, -f1 | sed -E 's/^[^@]*@[0-9.]*\/([0-9.]*).*/\1/'; }
 stations_ready() { TABLE=$(dc "$WHO" 'radio stations' | tr -d '\r'); grep -q '^stations=' <<<"$TABLE"; }
+# hold_try: R1 the answer to the hold; again while it is that nothing is heard there, as between two items
+hold_try() { R1=$(dc "$WHO" "radio hold $STATION" | tr -d '\r'); ! grep -q '^error: no such station is heard here' <<<"$R1"; }
 hold_it() {
 	local r
 	wait_for 180 stations_ready || void "the stations were not measured in 3 min"
-	r=$(dc "$WHO" "radio hold $STATION" | tr -d '\r'); read_out "hold: $r"
+	wait_for 30 hold_try; r=$R1; read_out "hold: $r"
 	grep -q '^ok ' <<<"$r" || void "the station was not held"
 	HELD=$STATION
 	sleep 1; look
@@ -138,7 +140,7 @@ line)
 		has_line() { heard && [ "$(field "$R" line)" = true ] && [ -n "$(field "$R" voiceType)" ] && [ "$(field "$R" voiceType)" != 00000000 ] && [ "$(awk -v l="$LEN" 'BEGIN{print (l >= 5) ? 1 : 0}')" = 1 ]; }
 		wait_for 600 has_line || void "no line of 5 s or more was heard in 10 min"
 		INFO=$(field "$R" info); VOICE=$(field "$R" voiceType)
-		RESPONSE=$(sed -nE "s/.* voice='[^']*_([0-9]+)\.[A-Za-z]+'.*/\1/p" <<<"$R")
+		RESPONSE=$(field "$R" response)
 	else
 		wait_for 420 heard || void "nothing was heard in 7 min"
 	fi
