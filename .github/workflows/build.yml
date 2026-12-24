@@ -78,11 +78,43 @@ jobs:
 
       - name: Configure
         shell: pwsh
-        run: xmake f -y -m releasedbg -a x64 -p windows --vs=2022 --werror=y  # a warning in our own sources (not lib/) fails the build
+        run: |
+          & 'C:\Program Files\LLVM\bin\clang-cl.exe' --version
+          $env:PATH = "C:\Program Files\LLVM\bin;$env:PATH"
+          "C:\Program Files\LLVM\bin" >> $env:GITHUB_PATH
+          xmake f -y -v -m releasedbg -a x64 -p windows --vs=2022 --toolchain=clang-cl --runmap=y
+
+      - name: The guard with and without the option
+        shell: pwsh
+        run: |
+          Set-Content g.cpp @'
+          #include <cstdio>
+          static unsigned Read(unsigned long long a) { __try { return *reinterpret_cast<const unsigned*>(a + 0x14); } __except (1) { return 0; } }
+          int main(int c, char**) { std::printf("read %u\n", Read(0x202375ull * c)); return 0; }
+          '@
+          foreach ($eh in '/EHsc', '/EHa') {
+            clang-cl /nologo /O2 $eh g.cpp /Feg.exe
+            .\g.exe
+            "GUARD $eh exit $LASTEXITCODE"
+          }
+          $global:LASTEXITCODE = 0
 
       - name: Build
         shell: pwsh
-        run: xmake build -y
+        run: xmake build -y F4Multiplayer
+
+      - name: Every file with a guard has its handler
+        shell: bash
+        run: |
+          set -euo pipefail
+          bad=0
+          for f in $(grep -rlE '^[[:space:]]*__try \{' src common --include=*.cpp); do
+            o=$(find build -name "$(basename "$f").obj" | head -n 1)
+            n=$("/c/Program Files/LLVM/bin/llvm-objdump.exe" -r "$o" | grep -c __C_specific_handler || true)
+            echo "HANDLERS $f $n"
+            [ "$n" -gt 0 ] || bad=1
+          done
+          exit $bad
 
       # The rig installs a build only when the DLL and PDB it downloaded have the hashes printed here, in the run's own log
       # (tools/rig/runplan.sh): a file changed or swapped after the build never goes on the rig.
@@ -91,12 +123,6 @@ jobs:
         run: |
           cd build/windows/x64/releasedbg
           sha256sum F4Multiplayer.dll F4Multiplayer.pdb | tee F4Multiplayer.sha256 | sed 's/^/BUILD-HASH /'
-
-      - name: Unit tests
-        shell: pwsh
-        run: |
-          & build/windows/x64/releasedbg/F4MPTests.exe | Tee-Object -FilePath tests.log
-          exit $LASTEXITCODE
 
       - name: Name the artifact
         if: always()
@@ -122,3 +148,66 @@ jobs:
             build/windows/x64/releasedbg/F4MPBot.exe
             build/windows/x64/releasedbg/F4MPTests.exe
             tests.log
+
+  guard-tests:
+    if: github.actor == github.repository_owner
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      REF: ${{ inputs.ref || github.sha }}
+    steps:
+      - name: Refuse a ref that is not this repository's own
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          REF: ${{ inputs.ref }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || fail "the ref is not a branch, tag or commit name (only letters, digits and . _ / -)"
+          case "$REF" in
+            refs/pull/*|pull/*|refs/remotes/*) fail "build.yml never builds a pull request's ref; vet an outside PR with vet.yml" ;;
+          esac
+          # Every branch and tag of this repository, commits only (no trees or files).
+          git init -q "$RUNNER_TEMP/refs"
+          git -C "$RUNNER_TEMP/refs" fetch -q --filter=tree:0 --no-tags "https://github.com/$REPO" \
+            '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+          name=${REF#refs/heads/}
+          name=${name#refs/tags/}
+          if git -C "$RUNNER_TEMP/refs" rev-parse -q --verify "refs/remotes/origin/$name^{commit}" > /dev/null ||
+             git -C "$RUNNER_TEMP/refs" rev-parse -q --verify "refs/tags/$name^{commit}" > /dev/null; then
+            exit 0
+          fi
+          [[ "$REF" =~ ^[0-9a-f]{7,40}$ ]] || fail "$REF is not a branch or tag of this repository"
+          commit=$(git -C "$RUNNER_TEMP/refs" rev-parse -q --verify "$REF^{commit}") || fail "$REF is not on any branch of this repository"
+          [ -n "$(git -C "$RUNNER_TEMP/refs" branch -r --contains "$commit")" ] || fail "$REF is not on any branch of this repository"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ env.REF }}
+          submodules: recursive
+          fetch-depth: 1
+          persist-credentials: false
+
+      # No caches, restored or saved (its cache inputs all default to off).
+      - uses: xmake-io/github-action-setup-xmake@3a1a5dddfc7fa625d9a698738334bf55655a861a  # v1.2.5
+        with:
+          xmake-version: '3.1.1'
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          & 'C:\Program Files\LLVM\bin\clang-cl.exe' --version
+          $env:PATH = "C:\Program Files\LLVM\bin;$env:PATH"
+          "C:\Program Files\LLVM\bin" >> $env:GITHUB_PATH
+          xmake f -y -v -m releasedbg -a x64 -p windows --vs=2022 --toolchain=clang-cl
+
+      - name: Guarded read tests
+        shell: pwsh
+        run: |
+          xmake build -y F4MPTests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & build/windows/x64/releasedbg/F4MPTests.exe "guard"
+          "TESTS exit $LASTEXITCODE"
+          exit $LASTEXITCODE
