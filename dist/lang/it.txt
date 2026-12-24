@@ -19,6 +19,7 @@ session.banned = Multiplayer: l'host ti ha bandito dalla sessione
 session.disconnected = Multiplayer: disconnesso
 session.hosting_cant_join = Multiplayer: stai ospitando, quindi non puoi unirti agli amici. Scegli prima Smetti di ospitare nel menu {key}.
 session.cant_enter = Multiplayer: non puoi unirti a quella partita. Forse è finita o è al completo.
+session.no_relay = Multiplayer: non ti sei unito. Non è stato possibile impostare Steam sui suoi relay, e senza di essi l'host potrebbe vedere il tuo indirizzo IP.
 session.host_waits_for_world = Multiplayer: questa partita è impostata per ospitare (bHost = true in F4Multiplayer.ini), quindi non può unirsi agli amici. Scegli Smetti di ospitare nel menu {key}, oppure imposta bHost = false.
 session.host_off_unfinished = Multiplayer: l'ultima volta l'hosting non ha finito di avviarsi (il gioco si è chiuso prima), quindi questa partita non ospiterà da sola. Scegli Ospita una sessione nel menu {key} per ospitare.
 session.call_guard = Multiplayer: qualcosa caricato nel gioco ha guastato una chiamata a Windows o Steam ({call}); la mod l'ha riparata. Se il gioco va in crash quando ospiti o ti unisci, il log della mod indica cosa intercetta quella chiamata.
@@ -500,6 +501,8 @@ menu.xp_share = Quota dei PE degli amici
 menu.xp_share_what = quanta parte dei PE di un'uccisione di un amico ricevi anche tu
 menu.run_in_background = Esegui in background
 menu.run_in_background_what = in sessione, il tuo gioco continua a girare quando premi alt-tab
+menu.force_relay = Forza relay di Steam
+menu.force_relay_what = tutte le tue connessioni Steam, quando ti unisci o ospiti, passano dai relay di Steam, quindi gli altri giocatori non vedono il tuo indirizzo IP; può essere più lento (dalla tua prossima sessione)
 menu.player_name = Il tuo nome
 menu.player_name_what = il nome che vedono gli amici; un nome tuo si scrive nel file ini
 menu.language = Lingua

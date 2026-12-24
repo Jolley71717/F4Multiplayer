@@ -386,10 +386,10 @@ TEST("settings rows: the two [beta] switches are rows of the player's own, off b
 {
 	// The counts the tables hold: the two beta rows came off the ini-only list (bQuestClassifierShadow) or are new
 	// (bEngineMovement), and nothing else moved. The ini-only keys added since: the engine trace's sEngineTrace (#948) and bChainHooks (#1002).
-	CHECK(UiSettingsRows::ROWS.size() == 60u);
+	CHECK(UiSettingsRows::ROWS.size() == 61u);  // and bForceSteamRelay, a new one, on the Game page
 	CHECK(UiSettingsRows::INI_ONLY.size() == 20u);  // and sEngineTrace came on it with the engine trace, bChainHooks with hook chaining
 	CHECK(UiSettingsRows::Count(UiSettingsRows::Page::kSeeing) == 8u);
-	CHECK(UiSettingsRows::Count(UiSettingsRows::Page::kGame) == 5u);
+	CHECK(UiSettingsRows::Count(UiSettingsRows::Page::kGame) == 6u);
 	for (const auto key : { std::string_view{ "bEngineMovement" }, std::string_view{ "bQuestClassifierShadow" } }) {
 		CHECK(std::ranges::find(UiSettingsRows::INI_ONLY, key) == UiSettingsRows::INI_ONLY.end());
 	}

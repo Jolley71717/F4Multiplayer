@@ -26,8 +26,7 @@
     from any other address (loopback is always allowed) is dropped with `enet_peer_disconnect_now`, its data
     `AddressAllowList::REFUSED` (a game that knows it says why and tries again in a minute), before it gets a
     peer id, so none of its packets reaches a decoder. Empty = every address. ENet here is IPv4 only.
-  - Steam (`src/steam/`): `ISteamNetworkingMessages` through Valve's relays, addressed by Steam ID
-    ("steam:<id>"). Data and control (1-byte keepalive/goodbye) use separate channels per
+  - Steam (`src/steam/`): `ISteamNetworkingMessages`, addressed by Steam ID ("steam:<id>"). Data and control (1-byte keepalive/goodbye) use separate channels per
     direction (0/2 to the server, 1/3 to players). The first keepalive opens a connection, silence
     for 20 s closes it.
 - **Steam:** the flat API is resolved at runtime from the game's own `steam_api64.dll` (no SDK files
@@ -37,6 +36,14 @@
   to its owner. The host accepts Steam sessions only from lobby members and Steam friends. Callbacks
   are registered with `SteamAPI_RegisterCallback` and dispatched by the game's own
   `SteamAPI_RunCallbacks`.
+- **Steam's relays** (`src/net/RelayRule.h`): a connection with a player who isn't our Steam friend goes through Valve's
+  relays only, from both sides, so neither is told the other's IP address; with `bForceSteamRelay` (off by default) every
+  Steam connection does. Between friends without it Steam chooses, as each player's Steam settings say. Steam's setting for
+  it (`P2P_Transport_ICE_Enable`) is read once per connection, as the joiner first sends or the host accepts, and held from
+  then on, so it is set right before each of the two (`Steam::Reach`, `Accept`). Steam makes a broken connection again by
+  itself with what is set then, so a host who let in a non-friend stays on the relays for later joiners until they host
+  again. A direct connection still open from before is closed first. If Steam can't be set to it, a connection that needs it
+  isn't made, and the joiner is told. `net status`: `relayOnly=`.
 - **Server:** `common/Server.cpp`, one thread. Joining is checked for the mod's version (the same major.minor, any patch: common/VersionCheck.h), max players
   (default 4), an optional password and, for a hello without a plugin list, a load-order hash that must match the
   session's (with lists, any load order gets in: see Form IDs across load orders).
