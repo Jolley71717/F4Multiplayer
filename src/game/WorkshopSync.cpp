@@ -3160,8 +3160,44 @@ namespace WorkshopSync
 				look.position[1] = ref->data.location.y;
 				look.position[2] = ref->data.location.z;
 				look.loose = ref->As<RE::Actor>() || (base && base->Is(RE::ENUM_FORM_ID::kMISC));
-				look.seen = BuiltWalk::Built(PieceOf(*ref)) && !Drops::IsCopyRef(a_id) ? Seen::kStands : Seen::kGone;
+				if (look.base == 0) {
+					look.seen = Seen::kBusy;  // (a templated turret whose templates can't be followed now)
+				} else if (ref->IsDeleted() || IsCopy(ref.get()) || Drops::IsCopyRef(a_id)) {
+					look.seen = Seen::kDeleted;
+				} else {
+					look.seen = BuiltWalk::Built(PieceOf(*ref)) ? Seen::kStands : Seen::kOff;
+				}
 				return look;
+			}
+
+			bool Container(const Protocol::WorkshopItem& a_item)
+			{
+				const auto base = RE::TESForm::GetFormByID(a_item.base);
+				return base && base->Is(RE::ENUM_FORM_ID::kCONT);
+			}
+
+			void Stays(const Protocol::WorkshopItem& a_item)
+			{
+				REX::INFO("WorkshopSync: container {:08X} (base {:08X}) is switched off, unlinked or not in memory, but not seen deleted: it stays for the others, with what is in it",
+					a_item.refId, a_item.base);
+			}
+
+			void Braked(std::uint32_t a_bench, std::size_t a_off, std::size_t a_of)
+			{
+				REX::WARN("WorkshopSync: {} of the {} pieces reported at workbench {:08X} are switched off or unlinked at once, and none of them deleted: not reported gone, looked at again",
+					a_off, a_of, a_bench);
+			}
+
+			bool Moved(std::uint32_t a_id)
+			{
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) };
+				const auto                             bench = ref ? BenchOf(*ref) : nullptr;
+				if (!bench || !ReportRef(ref.get(), bench, Protocol::WorkshopOp::kPlaced)) {
+					return false;
+				}
+				SettleLater(ref.get(), bench);
+				CheckWiresLater(ref.get(), bench);
+				return true;
 			}
 
 			void New(std::uint32_t a_id)
@@ -14351,7 +14387,8 @@ namespace WorkshopSync
 				   walk.SeenCounts().deleted, walk.Benches().size(), walk.Waiting(), walk.ToSend()) +
 		       std::format(" hostsPiecesTaken={} worldAsked={} anchorRefused={} scrapRefused={} scrapDeferred={} unplaceable={} scripts(atCreate={} atFinish={} copiesWithout={}) copiesWaiting={}", hostsPiecesTaken, worldAsked.load(), anchorRefused, scrapRefused, scrapsDeferred.size(), unplaceable, scriptsAtCreate, scriptsAtFinish, copiesWithoutScripts, graveyard.size()) +
 		       std::format(" builtBefore={} (queued={}) wiresDrawn={} movedOwn={} movedOwnAcross={} ownRefused={} ownLinked={} olderForgotten={} settledAgain={} putBack={}", builtWalk.Reported(), builtWalk.Queued(), wiresDrawn, counts.movedOwn, counts.movedOwnAcross, counts.ownRefused, counts.ownLinked, counts.olderForgotten, settledAgain, putBack) +
-		       std::format(" scriptBuilt(found={} gone={} known={} rounds={} unread={})", compare.Found(), compare.Gone(), compare.KnownPieces(), compare.Rounds(), compare.Unread()) +
+		       std::format(" scriptBuilt(found={} gone={} moved={} known={} rounds={} unread={} braked={})", compare.Found(), compare.Gone(), compare.MovedPieces(), compare.KnownPieces(),
+				   compare.Rounds(), compare.Unread(), compare.BrakedBenches()) +
 		       std::format(" framesCleared={} craftingAtCopies={} craftingUnbenched={}", counts.framesCleared, craftingAtCopies.load(), craftingUnbenched.load()) +
 		       std::format(" copyCleanup({})", CopyCleanup::Status()) + [] {
 			       std::scoped_lock a{ auditLock };

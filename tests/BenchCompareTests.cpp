@@ -16,7 +16,7 @@ namespace
 	using BenchCompare::Seen;
 
 	constexpr std::uint32_t BENCH = 0x0001A2B3;
-	constexpr std::uint32_t WALL = 0x00020001, FLOOR = 0x00020002;
+	constexpr std::uint32_t WALL = 0x00020001, FLOOR = 0x00020002, CRATE = 0x00020003;
 
 	// The host's world, and what its game tells the others of it, by hand or through the comparison.
 	struct World
@@ -27,6 +27,7 @@ namespace
 			std::uint32_t handle = 0;
 			float         x = 0.0f;
 			bool          off = false;
+			bool          deleted = false;
 			bool          held = false;
 			bool          loose = false;
 			bool          listed = true;
@@ -43,6 +44,8 @@ namespace
 		std::vector<std::pair<std::uint8_t, std::uint32_t>> told;     // op, id: in order
 		std::map<std::uint32_t, std::uint32_t>              friends;  // a friend's game: id, base
 		std::vector<std::uint32_t>                          audit;
+		std::vector<std::uint32_t>                          stay;  // containers said to stay
+		std::size_t                                         brakes = 0;
 		Clock::time_point                                   now{ 1000s };
 
 		Piece& Build(std::uint32_t a_id, std::uint32_t a_base = WALL, float a_x = 0.0f)
@@ -101,7 +104,7 @@ namespace
 			const auto&        piece = it->second;
 			BenchCompare::Look look{ .handle = piece.handle, .base = piece.base, .loose = piece.loose };
 			look.position[0] = piece.x;
-			look.seen = piece.held ? Seen::kBusy : piece.off || !piece.listed ? Seen::kGone : Seen::kStands;
+			look.seen = piece.held ? Seen::kBusy : piece.deleted ? Seen::kDeleted : piece.off || !piece.listed ? Seen::kOff : Seen::kStands;
 			return look;
 		}
 
@@ -117,11 +120,19 @@ namespace
 			return true;
 		}
 
+		bool Moved(std::uint32_t a_id)
+		{
+			Placed(a_id);
+			return true;
+		}
+		bool Container(const Protocol::WorkshopItem& a_item) { return a_item.base == CRATE; }
+		void Stays(const Protocol::WorkshopItem& a_item) { stay.push_back(a_item.refId); }
+		void Braked(std::uint32_t, std::size_t, std::size_t) { ++brakes; }
 		void Missing(const Protocol::WorkshopItem& a_item) { audit.push_back(a_item.refId); }
 
 		bool Report(const BuiltWalk::Piece& a_piece)
 		{
-			if (!(a_piece.late && compare.Knows(a_piece.ref)) && pieces.contains(a_piece.ref) && !pieces[a_piece.ref].off) {
+			if (!(a_piece.late && compare.Knows(a_piece.ref)) && pieces.contains(a_piece.ref) && !pieces[a_piece.ref].off && !pieces[a_piece.ref].deleted) {
 				Placed(a_piece.ref);
 			}
 			return true;
@@ -184,37 +195,138 @@ TEST("bench compare: a piece built by hand is told by its own event alone, also 
 TEST("bench compare: an old part a script deletes, switches off or unlinks goes for the friends too, and one switched on again is back")
 {
 	World world;
-	for (std::uint32_t id = 0xFF001000; id < 0xFF001004; ++id) {
+	for (std::uint32_t id = 0xFF001000; id < 0xFF001005; ++id) {
 		world.Build(id);
 		world.Placed(id);
 	}
 	world.Run(1s);
 	world.pieces[0xFF001000].off = true;
 	world.pieces[0xFF001001].listed = false;
+	world.pieces[0xFF001002].deleted = true;
 	world.Run(40s);
 	CHECK(world.Told(SCRAPPED, 0xFF001000) == 1);
 	CHECK(world.Told(SCRAPPED, 0xFF001001) == 1);
+	CHECK(world.Told(SCRAPPED, 0xFF001002) == 1);
 	CHECK(world.friends.size() == 2);
-	CHECK(world.compare.Gone() == 2);
+	CHECK(world.compare.Gone() == 3);
 	world.pieces[0xFF001000].off = false;
 	world.Run(40s);
 	CHECK(world.friends.size() == 3);
-	CHECK(world.told.size() == 7);
+	CHECK(world.told.size() == 9);
 }
 
-TEST("bench compare: a part off for a moment only, as a script swaps it, is left alone")
+TEST("bench compare: a part off or unlinked for seconds in the middle of a rebuild is left alone")
 {
 	World world;
 	world.Build(0xFF001000);
+	world.Build(0xFF001001);
 	world.Placed(0xFF001000);
+	world.Placed(0xFF001001);
 	world.pieces[0xFF001000].off = true;
-	world.Run(500ms);
+	world.pieces[0xFF001001].listed = false;
+	world.Run(BenchCompare::OFF_FOR - 1s);
 	world.pieces[0xFF001000].off = false;
-	world.Run(40s);
-	CHECK(world.told.size() == 1);
+	world.pieces[0xFF001001].listed = true;
+	world.Run(60s);
+	CHECK(world.told.size() == 2);
 }
 
-TEST("bench compare: another piece under a used ID takes the old one's place for the friends, the old one gone first")
+TEST("bench compare: a container switched off, unlinked or out of memory keeps what is in it, however long; only its deletion takes it away")
+{
+	World world;
+	for (std::uint32_t id = 0xFF001000; id < 0xFF001003; ++id) {
+		world.Build(id, CRATE);
+		world.Placed(id);
+	}
+	const auto kept = world.pieces;
+	world.pieces[0xFF001000].off = true;
+	world.pieces[0xFF001001].listed = false;
+	world.pieces.erase(0xFF001002);
+	world.Run(60s);
+	CHECK(world.told.size() == 3);
+	CHECK(world.audit.empty());
+	CHECK(world.stay.size() == 3);  // said once each
+	world.pieces = kept;
+	world.Run(60s);
+	CHECK(world.told.size() == 3);
+	world.pieces[0xFF001000].deleted = true;
+	world.Run(40s);
+	CHECK(world.told.size() == 4);
+	CHECK(world.Told(SCRAPPED, 0xFF001000) == 1);
+}
+
+TEST("bench compare: a container moved while its area was away is moved for the friends, not emptied")
+{
+	World world;
+	world.Build(0xFF001000, CRATE, 100.0f);
+	world.Placed(0xFF001000);
+	world.Run(1s);
+	const auto crate = world.pieces[0xFF001000];
+	world.compare.Drop();
+	world.settled = false;
+	world.pieces.clear();
+	world.Run(60s);
+	world.pieces[0xFF001000] = crate;
+	world.pieces[0xFF001000].handle = 77;
+	world.pieces[0xFF001000].x = 900.0f;
+	world.settled = true;
+	world.Run(40s);
+	CHECK(world.Told(PLACED, 0xFF001000) == 2);
+	CHECK(world.Told(SCRAPPED, 0xFF001000) == 0);
+	CHECK(world.compare.MovedPieces() == 1);
+}
+
+TEST("bench compare: every link of a workbench gone for a round takes nothing from the friends, and is said once")
+{
+	World world;
+	for (std::uint32_t i = 0; i < 100; ++i) {
+		world.Build(0xFF001000 + i);
+		world.Placed(0xFF001000 + i);
+	}
+	world.Run(1s);
+	for (auto& [id, piece] : world.pieces) {
+		piece.listed = false;
+	}
+	world.Run(50s);
+	CHECK(world.compare.Rounds() >= 3);
+	CHECK(world.brakes == 1);
+	for (auto& [id, piece] : world.pieces) {
+		piece.listed = true;
+	}
+	world.Run(50s);
+	CHECK(world.told.size() == 100);
+	CHECK(world.compare.BrakedBenches() == 0);
+	for (std::uint32_t i = 0; i < 40; ++i) {
+		world.pieces[0xFF001000 + i].listed = false;  // less than half is no brake's business
+	}
+	world.Run(50s);
+	CHECK(world.friends.size() == 60);
+}
+
+TEST("bench compare: a city plan's clear-out of 300 deleted pieces goes through at once, a few looks a frame")
+{
+	World world;
+	for (std::uint32_t i = 0; i < 300; ++i) {
+		world.Build(0xFF001000 + i);
+		world.Placed(0xFF001000 + i);
+	}
+	world.Run(1s);
+	for (auto& [id, piece] : world.pieces) {
+		piece.deleted = true;
+	}
+	std::size_t most = 0;
+	for (int i = 0; i < 1200; ++i) {
+		world.looks = 0;
+		world.Frame();
+		most = (std::max)(most, world.looks);
+	}
+	CHECK(world.friends.empty());
+	CHECK(world.told.size() == 600);
+	CHECK(world.brakes == 0);
+	CHECK(most <= BenchCompare::LOOKS_PER_FRAME);
+}
+
+TEST("bench compare: another object under a used ID takes the old one's place for the friends, the old one gone first")
 {
 	World world;
 	world.Build(0xFF001000, WALL, 100.0f);
@@ -222,8 +334,12 @@ TEST("bench compare: another piece under a used ID takes the old one's place for
 	world.Placed(0xFF001000);
 	world.Placed(0xFF001001);
 	world.Run(1s);
-	world.Build(0xFF001000, FLOOR, 100.0f);  // another object
-	world.Build(0xFF001001, WALL, 900.0f);   // the same object, somewhere else
+	world.Build(0xFF001000, FLOOR, 100.0f);
+	world.pieces[0xFF001001].deleted = true;
+	for (const auto end = world.now + 20s; world.now < end && world.looks < 5;) {
+		world.Frame();  // seen deleted once
+	}
+	world.Build(0xFF001001, WALL, 900.0f);  // the same object again, after the old one's deletion was seen
 	world.Run(40s);
 	CHECK(world.friends[0xFF001000] == FLOOR);
 	CHECK(world.told.size() == 6);
@@ -317,7 +433,7 @@ TEST("bench compare: a scrap that finds the line full is told by a later round")
 	World world;
 	world.Build(0xFF001000);
 	world.Placed(0xFF001000);
-	world.pieces[0xFF001000].off = true;
+	world.pieces[0xFF001000].deleted = true;
 	world.lineFull = true;
 	world.Run(40s);
 	CHECK(world.friends.size() == 1);
