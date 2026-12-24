@@ -23,12 +23,13 @@ add_defines('F4MP_VERSION="0.35.1"')  -- the same number: the join hello carries
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")
-if not is_plat("windows") or get_config("toolchain") == "xwin" then
+local clang_cl = get_config("toolchain") == "xwin" or get_config("toolchain") == "clang-cl"  -- on a Mac, or on Windows
+if not is_plat("windows") or clang_cl then
     -- gcc's and clang's -Wextra warn on every aggregate init that leaves fields to their defaults, which the
     -- code does on purpose everywhere (MSVC, the plugin's compiler, says nothing)
     add_cxxflags("-Wno-missing-field-initializers")
 end
-if get_config("toolchain") == "xwin" then
+if clang_cl then
     -- clang-cl: the same for designated initializers; and CommonLibF4's F4SE/RegistrationMap*.cpp have a bare
     -- "return;" in templates that are never instantiated, which MSVC never looks inside and clang refuses at parse.
     -- Set here rather than in the toolchain so they come after set_warnings' -W4, which would turn them back on.

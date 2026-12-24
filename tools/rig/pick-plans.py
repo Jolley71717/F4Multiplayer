@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Which rig plans and fast lanes a change needs, from what each one ran of our code.
 
-  pick-plans.py <old commit> <new commit> [--also <plan>]...   the plans to run, why, and the minutes
+  pick-plans.py <old commit> <new commit> [--pr <number>]... [--also <plan>]...
+                                                               the plans to run, why, and the minutes
   pick-plans.py record <plan> --dll <F4Multiplayer.dll> --commit <its commit> --minutes <n> <run map>...
                                                                a plan's record, from the files `runmap write` made in its run
   pick-plans.py selftest
@@ -11,9 +12,11 @@ A record says which lines of our code a plan ran (tools/rig/plan-runs/<plan>.txt
 DLL's PDB lies beside it; llvm-symbolizer is found on PATH, in Homebrew's llvm or by $LLVM_SYMBOLIZER.
 
 The choice: each changed line is looked up in the records, and the cheapest plans are picked in which every changed line runs
-once. A plan that ran a line has not checked what it does, so a plan the change itself adds or alters is always picked, and so
-are those named by --also. Comments, texts, docs and tests pick nothing. The code every plan stands on (CORE), the scripts every
-plan runs (RIG) and a source file no record knows mean the whole set, once.
+once. A plan that ran a line has not checked what it does, so these are always picked: a plan the change itself adds or alters,
+the plans with the change's own number (--pr, and each "(#number)" its commits' first lines end in or name a merge by), and those
+named by --also. Comments, texts, docs and tests pick nothing. The code every plan stands on (CORE) and the scripts every plan runs
+(RIG) mean the whole set, once. A source file no record knows is listed as not known: nothing is picked for it. This is advice;
+whoever plans the run decides.
 """
 import json
 import os
@@ -27,7 +30,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 RECORDS = HERE / "plan-runs"
-CORE = ("common/Protocol.h", "common/Server.cpp", "common/Server.h", "common/SessionFile.h", "src/main.cpp")
+CORE = ("common/SessionFile.h", "src/main.cpp")
 RIG = ("tools/rig/runplan.sh", "tools/rig/rigops.sh", "tools/rig/env.sh", "tools/rig/assert.sh", "tools/rig/held.sh", "tools/rig/repro/lib.sh")
 CODE = re.compile(r"^(src|common)/.*\.(cpp|h|inl)$")
 
@@ -158,16 +161,27 @@ def uses(repo, new, script):
     return [Path(x.split(":", 1)[1]).stem for x in found.splitlines()]
 
 
-def pick(repo, old, new, records, also=()):
-    """{"plans": {plan: [reasons]}, "whole": [reasons], "unrun": [(path, line)], "minutes": n}"""
+def numbered(repo, old, new, numbers=()):
+    """{plan: number}: the plans at `new` named after the change's pull requests (1091.plan, 1091-moves.plan)."""
+    numbers = {str(n) for n in numbers}
+    for subject in git(repo, "log", "--format=%s", f"{old}..{new}").splitlines():
+        numbers.update(m[1] for m in re.finditer(r"\(#(\d+)\)(?=:|$)", subject))
+    names = [Path(p).stem for p in git(repo, "ls-tree", "--name-only", new, "tools/rig/plans/").splitlines() if p.endswith(".plan")]
+    return {n: m[0] for n in names if (m := re.match(r"\d+", n)) and m[0] in numbers}
+
+
+def pick(repo, old, new, records, also=(), numbers=()):
+    """{"plans": {plan: [reasons]}, "whole": [reasons], "unrun" and "not known": [(path, line)], "minutes": n}"""
     changes = hunks(repo, old, new)
     by_plan = {r.plan: r for r in records}
     since = {r.commit: None for r in records}
     for commit in since:
         since[commit] = hunks(repo, old, commit)  # from the change's old side to the record's lines
-    plans, whole, wanted = {}, [], set()
+    plans, whole, wanted, not_known = {}, [], set(), set()
     for plan in also:
         plans.setdefault(plan, []).append("asked for")
+    for plan, number in numbered(repo, old, new, numbers).items():
+        plans.setdefault(plan, []).append(f"it is #{number}'s own")
     for path, file_hunks in changes.items():
         gone = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{new}:{path}"], capture_output=True).returncode != 0
         if path in RIG:
@@ -188,7 +202,7 @@ def pick(repo, old, new, records, also=()):
             if path in CORE:
                 whole.append(f"{path}: every plan stands on it")
             elif not any(path in r.files for r in records):
-                whole.append(f"{path}: no record knows it")
+                not_known.update((path, line) for line in lines)
             else:
                 wanted.update((path, line) for line in lines)
     runs = {r.plan: {(p, n) for p, n in wanted if r.ran(p, moved(n, since[r.commit].get(p, [])))} for r in records}
@@ -200,7 +214,7 @@ def pick(repo, old, new, records, also=()):
     if whole:
         for plan in by_plan:
             plans.setdefault(plan, []).append("the whole set")
-    return {"plans": plans, "whole": whole, "unrun": sorted(unrun), "minutes": sum(minutes.get(p, 0) for p in plans),
+    return {"plans": plans, "whole": whole, "unrun": sorted(unrun), "not known": sorted(not_known), "minutes": sum(minutes.get(p, 0) for p in plans),
             "unknown": sorted(p for p in plans if p not in minutes)}
 
 
@@ -211,19 +225,19 @@ def say(repo, new, result, records, out=print):
             out(f"  {why}")
         if not records:
             out("  (no records yet: every plan of tools/rig/plans that a release runs)")
-    if not result["plans"]:
-        if not result["whole"]:
-            out("No plan: nothing a plan runs has changed." if not result["unrun"] else "No plan runs what changed.")
+    if not result["plans"] and not result["whole"]:
+        out("No plan picked." if result["unrun"] or result["not known"] else "No plan: nothing a plan runs has changed.")
     minutes = {r.plan: r.minutes for r in records}
     for plan, why in sorted(result["plans"].items()):
         out(f"  {plan:<20} {str(minutes.get(plan, '?')) + ' min':>8}  {'; '.join(why)}")
     if result["plans"]:
         out(f"{len(result['plans'])} to run, {result['minutes']} minutes" + (f", and {', '.join(result['unknown'])} (no time known)" if result["unknown"] else ""))
-    if result["unrun"]:
-        out("Changed code that no plan runs:")
+    for key, title in (("unrun", "Changed code that no plan with a record runs:"), ("not known", "Not known, no record covers it (whoever plans the run decides):")):
         by_file = {}
-        for path, line in result["unrun"]:
+        for path, line in result[key]:
             by_file.setdefault(path, []).append(line)
+        if by_file:
+            out(title)
         for path, lines in by_file.items():
             out(f"  {path}, the old line{'s' if len(lines) > 1 else ''} {', '.join(map(str, lines[:12]))}{' ...' if len(lines) > 12 else ''}")
     for commit in sorted({r.commit for r in records}):
@@ -341,10 +355,24 @@ def selftest():
         j = commit(src__A_DOT_cpp=text(edit(25)), src__B_DOT_cpp=text(edit(25)))
         k = commit(src__A_DOT_cpp=text(body), src__B_DOT_cpp=text(body))
         check("one dear plan that runs it all, not two", chosen(k, j), ["three"])
-        m = commit(common__Protocol_DOT_h="y;\n")
+        m = commit(common__SessionFile_DOT_h="y;\n")
         check("the core means the whole set", (chosen(k, m), pick(repo, k, m, records)["minutes"]), (["one", "three", "two"], 45))
         n = commit(src__New_DOT_cpp="x;\n")
-        check("a file no record knows means the whole set", chosen(m, n), ["one", "three", "two"])
+        r = pick(repo, m, n, records)
+        check("a file no record knows is named, and picks nothing", (sorted(r["plans"]), r["whole"], r["not known"]), ([], [], [("src/New.cpp", 1)]))
+        check("without any record the code is not known", (lambda x: (x["plans"], x["whole"], len(x["not known"])))(pick(repo, a, b, [])), ({}, [], 1))
+        said = []
+        say(repo, n, r, records, said.append)
+        check("and it says so", [x for x in said if "ot known" in x or "whole" in x], ["Not known, no record covers it (whoever plans the run decides):"])
+        four = Record("four", a, 1, {"common/Protocol.h": {1: True}})
+        proto = commit(common__Protocol_DOT_h="y;\n")
+        check("the protocol goes by its records", sorted(pick(repo, n, proto, [*records, four])["plans"]), ["four"])
+        commit(tools__rig__plans__77_DOT_plan="x\n", tools__rig__plans__77_DASH_far_DOT_plan="x\n", tools__rig__plans__771_DOT_plan="x\n")
+        n = commit()
+        check("the plans with the change's number", chosen(n, commit(docs__Y_DOT_md="x\n"), numbers=["77"]), ["77", "77-far"])
+        git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "Merge x (#77): y", "--allow-empty")
+        check("the number out of a merge's first line", chosen(n, "HEAD"), ["77", "77-far"])
+        n = git(repo, "rev-parse", "HEAD").strip()
         o = commit(docs__X_DOT_md="x\n", tests__T_DOT_cpp="x;\n")
         check("docs and tests pick nothing", chosen(n, o), [])
         p = commit(tools__rig__repro__x_DOT_sh="b\n")
@@ -392,14 +420,16 @@ def main(args):
         ran = sum(sum(b.values()) for b in record.files.values())
         print(f"{args[1]}: {ran} of {sum(map(len, record.files.values()))} lines a block starts at ran, in {len(record.files)} files")
         return 0
-    also = []
+    also, numbers = [], []
     while (plan := option("--also")) is not None:
         also.append(plan)
+    while (number := option("--pr")) is not None:
+        numbers.append(number.lstrip("#"))
     if len(args) != 2 or args[0].startswith("-"):
         raise SystemExit(__doc__)
     old, new = (git(repo, "rev-parse", "--verify", a + "^{commit}").strip() for a in args)
     records = load_records(folder)
-    say(repo, new, pick(repo, old, new, records, also), records)
+    say(repo, new, pick(repo, old, new, records, also, numbers), records)
     return 0
 
 

@@ -265,10 +265,11 @@ there goes back without one (said in the summary).
 
 `python3 tools/rig/pick-plans.py <old commit> <new commit>` says which plans to run for a change, why, and how long they take. It
 goes by a record of what each plan ran of our code (`tools/rig/plan-runs/<plan>.txt`), not by a list kept by hand. It picks the
-cheapest plans in which each changed line runs once, adds any plan the change itself adds or alters, and names changed code no plan
-runs. A line that ran is not a line that was checked: name a plan that checks the change with `--also <plan>`.
+cheapest plans in which each changed line runs once, adds any plan the change itself adds or alters or that has its number
+(`--pr <number>`), and names changed code no plan runs or no record knows. A line that ran is not a line that was checked: name a plan
+that checks the change with `--also <plan>`. It is advice: whoever plans the run decides.
 
-A record comes from a test build that notes which of our code runs. It is never a release, and `package.ps1` refuses it:
+A record comes from a test build that notes which of our code runs, used for a plan that is run anyway. It is never a release, never the gate's build, and `package.ps1` refuses it:
 
 1. Build it with clang-cl: `xmake f -p windows -a x64 -m releasedbg --toolchain=clang-cl --runmap=y -o build/runmap`, then `xmake build F4Multiplayer` (on a Mac `--toolchain=xwin`).
 2. In both games, dev `runmap clear` as the plan begins and `runmap write <name>` as it ends. The file is `F4Multiplayer_runmap_<name>.txt` in the F4SE folder; `runmap` alone counts.
