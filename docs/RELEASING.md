@@ -193,14 +193,13 @@ The release is the rc that held, not a new build. How long the rc is tested depe
 - A **minor or major release** (new features, a new protocol or session layout) gets the gate on the rc's zip and, once, every
   rig plan for what the release changes. A plan may have run on an earlier build when nothing it touches has changed since.
 - **After a change to an rc**, the next rc gets the gate again and the plans for what the change touches, not the rest. A change
-  to what everything shares (the protocol, the server, the session file, the plugin's start) counts as touching all of it.
+  to what everything shares (the protocol, the server, the session file) counts as touching all of it.
 - **What depends on timing** (threads, loading, joining as something happens) is not proven by one good run. It gets a test
   that forces the order, or a plan that repeats just that.
 
 The maintainer decided this on 2026-12-23: what a change didn't touch is confirmed once. Before that a minor release got a
-second full round, and until 2026-12-21 a 90-minute soak. A long run is not the proof that a release works.
-The long soaks caught real bugs only in 0.8.8,
-0.10.0 and 0.14.0; since they became rounds of the gate they found nothing that the gate had not already found.
+second full round, and until 2026-12-21 a 90-minute soak. A long run is not the proof that a release works. The
+long soaks caught real bugs only in 0.8.8, 0.10.0 and 0.14.0; since they became rounds of the gate they found nothing that the gate had not already found.
 
 The certainty comes from the unit tests and the TLA+ models (`specs/tla`). A bug that a rig run or a player finds means
 one of them was missing: its fix comes with the unit test or the model that would have caught it, and the pull request
