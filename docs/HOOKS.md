@@ -51,6 +51,7 @@ All of these already checked the call and stepped aside. Now each chains to what
 | File | Hook on | Called from | Sites | Shared original |
 | --- | --- | --- | --- | --- |
 | AutoSave.cpp:422 | SaveGame +BF9330 (ID 2228036), IsSavingAllowed +BFB3A0 (ID 2228045), BSFixedString assign +167C470 (ID 2268674) | the save tasks +BFED40 (ID 2228083), quicksave now +BFAFD0 (ID 2228041), autosave now +BFB1F0 (ID 2228043), SaveGame | 9 | Common per original (6 saves, 2 exit names, 1 ask), all or none |
+| BoneStrengths.cpp:76 | the face strength table's insert +6637B0 (ID 2207568), removal +667430 (ID 2207675), reader +654E20 (ID 2207416) | TESNPC's copy +650FE0, clear +64EF50 and strength setter +654DC0, and two readers' +651E20 +654BB0 | 8 | all or none, and each function's calls reach one function |
 | CellEffects.cpp:157 | BSTempEffectDebris's constructor +76C390 (ID 2212059) | debris spawn +42D500, shell casing +476060 | 2 | Common |
 | CellEffects.cpp:171 | QueueNodeAttach +C45970 (ID 2229188) | an effect's attach +771440 (ID 2212112) | 1 | |
 | CellEffects.cpp:133 | an explosion's strike +E287D0 (ID 2236666), its reach +E2A960 (ID 2236677) | Explosion's update +E265D0 (ID 2236648), its first step +E2B7A0 (ID 2236681) | 2 | no, one hook each |
@@ -119,6 +120,7 @@ INFO line when the slot already held another plugin's hook.
 | --- | --- | --- |
 | InertShots.cpp:822 | Projectile::Launch entry +E421E0 (ID 2236958), `write_jmp<5>` with a relocated continuation | An entry detour replaces the function's first bytes. When another plugin's detour is there first the bytes don't match and ours logs a WARN and stays out. A plugin that hooks the entry after ours finds a plain jmp, which detour libraries carry over, so both run. |
 | HavokGuard.cpp:391 | a patch inside the constraint setup's angle loop in +156F5C0 (ID 2263389) | It replaces instructions, not a call, so there is nothing of another plugin's to call. A copy of the loop that isn't the game's is left alone with a WARN. |
+| FormTypeGuard.cpp:29 | one byte in the game's record signature to form type lookup +312530 (ID 2193107), its `jne` at +8 made a `jmp` | It replaces an instruction, not a call. A function that doesn't start as the game's is left alone with a WARN. |
 | EventTap.cpp StarveSink (dev) | a hit event sink that returns kStop | Only the dev channel's SetStarve puts it in, to test what a plugin that stops events does to ours. Never on in play. |
 | src/trace (dev) | the engine trace's probes | A developer tool, off in play. Its probes check the bytes they replace. |
 

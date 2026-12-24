@@ -225,6 +225,8 @@ namespace Config
 				a_settings.sharedWorkshopEdit = detail::ParseBool(value);
 			} else if (key == "bContainerGifts") {
 				a_settings.containerGifts = detail::ParseBool(value);
+			} else if (key == "bSharedRadio") {
+				a_settings.sharedRadio = detail::ParseBool(value);
 			} else if (key == "bSaveOnDown") {
 				a_settings.saveOnDown = detail::ParseBool(value);
 			} else if (key == "sNpcLevel") {
@@ -307,6 +309,8 @@ namespace Config
 				if (ec == std::errc{} && std::isfinite(share)) {
 					a_settings.xpShare = std::clamp(share, 0.0f, 1.0f);
 				}
+			} else if (key == "bForceSteamRelay") {
+				a_settings.forceSteamRelay = detail::ParseBool(value);
 			} else if (key == "bVoiceChat") {
 				a_settings.voiceChat = detail::ParseBool(value);
 			} else if (key == "bVoiceOpenMic") {
@@ -316,6 +320,9 @@ namespace Config
 			} else if (key == "iVoiceVolume") {
 				detail::ParseInt(value, a_settings.voiceVolume);
 				a_settings.voiceVolume = std::clamp<std::uint32_t>(a_settings.voiceVolume, 0, 200);
+			} else if (key == "iFriendRadioVolume") {
+				detail::ParseInt(value, a_settings.friendRadioVolume);
+				a_settings.friendRadioVolume = std::min<std::uint32_t>(a_settings.friendRadioVolume, 100);
 			} else if (key == "sVoiceOutput") {
 				a_settings.voiceOutput = std::string(value);
 			} else if (key == "fVoiceRange") {

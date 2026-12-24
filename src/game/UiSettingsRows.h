@@ -121,6 +121,7 @@ namespace UiSettingsRows
 	inline constexpr std::array<Option, 5> XP_SHARE{ { { "0", "menu.off" }, { "0.25" }, { "0.5" }, { "0.75" }, { "1" } } };
 	inline constexpr std::array<Option, 6> VOICE_RANGE{ { { "0", "menu.everywhere" }, { "20" }, { "40" }, { "60" }, { "100" }, { "200" } } };
 	inline constexpr std::array<Option, 6> VOICE_VOLUME{ { { "25" }, { "50" }, { "75" }, { "100" }, { "125" }, { "150" } } };
+	inline constexpr std::array<Option, 5> RADIO_VOLUME{ { { "0", "menu.off" }, { "25" }, { "50" }, { "75" }, { "100" } } };
 	inline constexpr std::array<Option, 7> MAP_SCALE{ { { "0.5" }, { "0.75" }, { "1" }, { "1.25" }, { "1.5" }, { "2" }, { "3" } } };
 	inline constexpr std::array<Option, 2> PLAYER_NAME{ { { "character", "menu.name_character" }, { "", "menu.name_steam" } } };
 	// The languages the mod ships, by the codes the ini's own comment names, each in its own words (and in English where
@@ -153,7 +154,7 @@ namespace UiSettingsRows
 	}
 
 	// clang-format off
-	inline constexpr std::array<Row, 60> ROWS{ {
+	inline constexpr std::array<Row, 63> ROWS{ {
 		// --- Settings: the player's own ---
 		{ "menu.friend_faces", "menu.friend_faces_what", "bFriendFaces", Page::kSeeing, Applies::kNextSession, ON_OFF },
 		{ "menu.grenade_in_hand", "menu.grenade_in_hand_what", "bGrenadeInHand", Page::kSeeing, Applies::kNow, ON_OFF },
@@ -172,6 +173,8 @@ namespace UiSettingsRows
 			[](const Config::Settings& a_s) { return detail::Number(a_s.voiceRange); } },
 		{ "menu.voice_volume", "menu.voice_volume_what", "iVoiceVolume", Page::kVoice, Applies::kNow, VOICE_VOLUME, "menu.unit_percent", 1,
 			[](const Config::Settings& a_s) { return detail::Number(a_s.voiceVolume); } },
+		{ "menu.friend_radio", "menu.friend_radio_what", "iFriendRadioVolume", Page::kVoice, Applies::kNow, RADIO_VOLUME, "menu.unit_percent", 1,
+			[](const Config::Settings& a_s) { return detail::Number(a_s.friendRadioVolume); } },
 		{ "menu.talk_hud", "menu.talk_hud_what", "bTalkHud", Page::kVoice, Applies::kNow, ON_OFF },
 		{ "menu.spoken_lines", "menu.spoken_lines_what", "bSpokenLines", Page::kVoice, Applies::kNow, ON_OFF },
 
@@ -191,6 +194,7 @@ namespace UiSettingsRows
 
 		{ "menu.fast_loading", "menu.fast_loading_what", "bFastLoading", Page::kGame, Applies::kNow, ON_OFF },
 		{ "menu.run_in_background", "menu.run_in_background_what", "bRunInBackground", Page::kGame, Applies::kNow, ON_OFF },
+		{ "menu.force_relay", "menu.force_relay_what", "bForceSteamRelay", Page::kGame, Applies::kNextSession, ON_OFF },
 		{ "menu.player_name", "menu.player_name_what", "sPlayerName", Page::kGame, Applies::kNow, PLAYER_NAME, nullptr, 1,
 			[](const Config::Settings& a_s) { return a_s.playerName; } },
 		{ "menu.language", "menu.language_what", "sLanguage", Page::kGame, Applies::kNextStart, LANGUAGES, nullptr, 1,
@@ -242,6 +246,7 @@ namespace UiSettingsRows
 		{ "menu.shared_workshop", "menu.shared_workshop_what", "bSharedWorkshop", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
 		{ "menu.shared_workshop_edit", "menu.shared_workshop_edit_what", "bSharedWorkshopEdit", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
 		{ "menu.share_guest_builds", "menu.share_guest_builds_what", "bShareGuestBuilds", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
+		{ "menu.shared_radio", "menu.shared_radio_what", "bSharedRadio", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
 		// The host's game reads it as it goes (SettlementAttacks), and a joiner's is never asked.
 		{ "menu.shared_attacks", "menu.shared_attacks_what", "bSharedAttacks", Page::kRulesLoot, Applies::kNow, ON_OFF },
 	} };

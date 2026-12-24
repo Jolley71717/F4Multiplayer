@@ -7,6 +7,7 @@
 #include "game/UiTalkHud.h"
 #include "game/AutoSave.h"
 #include "game/BodySave.h"
+#include "game/BoneStrengths.h"
 #include "game/Equipment.h"
 #include "game/Downed.h"
 #include "game/Drops.h"
@@ -41,6 +42,7 @@
 #include "game/UiPages.h"
 #include "game/MenuWatch.h"
 #include "game/OpenMenus.h"
+#include "game/Radio.h"
 #include "game/RealTime.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
@@ -78,6 +80,7 @@
 #include "game/EventTap.h"
 #include "game/ExitInventory.h"
 #include "game/VatsTargets.h"
+#include "game/FormTypeGuard.h"
 #include "game/HavokGuard.h"
 #include "game/InertShots.h"
 #include "game/FriendBlasts.h"
@@ -705,6 +708,7 @@ namespace
 						step("the strays", [] { SaveGuard::BeforeLoad(); });  // after DespawnAll (OnBeforeSaveOrLoad): what of ours is on its way out as the load comes
 						step("the frame copies", [] { RemotePlayers::BeforeLoad(); });  // after DespawnAll too: who was being sent out of a friend's frame copy is forgotten
 						step("the lit copies", [] { WorkshopSync::BeforeLoad(); });  // before the load's threads make its lights (LightPoweredHook)
+						step("the radio", [] { Radio::BeforeLoad(); });  // what is held of a station is the old world's
 					},
 					"load");
 			} catch (const std::exception& e) {
@@ -1360,7 +1364,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	}
 	// Before F4SE::Init opens (and empties) the log: the last launches' logs are kept.
 	const auto notKept = Log::RotateBeforeInit(a_f4se->GetSaveFolderName());
-	// 1256 of 2048 bytes used: eighty 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
+	// 1298 of 2048 bytes used: eighty-three 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
 	// calls to the same hook) (WorkshopSync::InstallNumbers' thirteen, one for each figure the
 	// workshop bar asks for; WorkshopSync::InstallSettlers' four (the give-command and InstallTransfers' three);
 	// WorkshopSync::InstallBenchUse's two (the activate event and the workshop key's search);
@@ -1377,7 +1381,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	// FriendBlasts::Install's five share three (the explosion's targets' one call, and a hazard's NPCs' and its player's two each),
 	// FriendBot::Install's two share one (dev channel only), AutoSave::Install's nine share five (the save gate, the three kinds of save it tells apart, and the exit save's name),
 	// Storage::InstallGather's two share one,
-	// VatsTargets::Install's four share one, Downed::Install's ten share one, EventTap::Install's two share one), HavokGuard::Install's
+	// VatsTargets::Install's four share one, BoneStrengths::Install's eight share three, Downed::Install's ten share one, EventTap::Install's two share one), HavokGuard::Install's
 	// two detours (2 x 56), and
 	// InertShots::Install's jump (a 14-byte branch stub and a 10-byte continuation) and its impact check's four calls (sharing one stub).
 	// The engine trace (src/trace) takes none of it: its stubs are in 64 KB of its own near the game's code.
@@ -1419,6 +1423,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	LoadStart::Install();    // a door's Activate notes the move it queues, told as a door's (LoadingNotice.h)
 	PlacePick::Install();  // a friend's job whose marker isn't loaded here gets that very marker from its place (PlacePickRules.h)
 	ConsoleQueue::Install();  // our console commands asked for while the engine runs its console queue (a console save or load) wait for its end (ConsoleHold.h)
+	FormTypeGuard::Install();  // the game's record type lookup never answers with another thread's type (FormTypeLookup.h)
 	HavokGuard::Install();   // Havok's angle loop ends on a NaN instead of spinning for ever (HavokNan.h)
 	InertShots::Install();   // a friend's or a copy's missile flies here with no blast of its own (InertShot.h)
 	CombatReactions::Install();  // a queued hit reaction skips a victim disabled since (a replaced stand-in), which crashed in EnterCombat (CombatReaction.h)
@@ -1437,6 +1442,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	CellEffects::Install();      // debris, effects and explosions thrown in a cell that isn't loaded here are left out: a quest stage that cripples a robot far away crashed the game (CellEffect.h)
 	WeaponFire::SetHandThrowables(Config::Get().grenadeInHand);  // a friend's grenade in their stand-in's hand (HandThrowable.h)
 	WeaponFire::SetShotTrails(Config::Get().friendShotTrails);  // a friend's plain bullet or beam flies inert (AttackKind::ShotReplay)
+	BoneStrengths::Install();  // the game's table of face strengths is changed by one thread at a time (BoneStrengths.h)
 	Face::Install();         // friends' stand-ins get their own head, built the way the player's is (FaceHeads.h)
 	VatsTargets::Install();  // VATS never targets a friend's stand-in (bVatsSkipsFriends; VatsTargetRules.h)
 	Downed::Install();       // the camera's way back from a down never loops on its own transition (DownRules::Camera::Pushed)

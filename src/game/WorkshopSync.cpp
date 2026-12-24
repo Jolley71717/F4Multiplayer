@@ -240,7 +240,7 @@ namespace WorkshopSync
 		void AskRepair(RE::TESObjectREFR& a_copy);  // a wrecked copy's repair asked of the host (the damage mirror's section has the rest)
 		// The shared workshop's settlers (SettlerRequests.h; defined with them, below): the answer to our player's job for one of
 		// the host's settlers, and the host's game's serving of a friend's.
-		void SettlerAnswered(std::uint32_t a_seq, std::uint8_t a_op, Protocol::WorkshopAnswer::Why a_why, const SharedWorkshop::Pending& a_pending);
+		void SettlerAnswered(std::uint32_t a_seq, std::uint8_t a_op, Protocol::WorkshopAnswer::Why a_why, const SharedWorkshop::Pending& a_pending, std::uint32_t a_lacked);
 		void ServeSettler(const Protocol::WorkshopRequest& a_request);
 		void AnswerSettler(const Protocol::WorkshopRequest& a_request, Protocol::WorkshopAnswer::Why a_why);  // a friend's job turned down or served
 		// ...and the host's settlers named to friends (SettlerRoster.h): each frame of the shared workshop (the host's game
@@ -6260,6 +6260,19 @@ namespace WorkshopSync
 				a_pending.piece, a_hosts.second, a_when, *seq);
 		}
 
+		// An answer's notice. One about what the host's game lacks (kNoSuchForm) says its plugin's file: a_lacked, in our
+		// numbering, 0 when the answer didn't say (or our game doesn't have it either).
+		void NotifyAnswer(const char* a_notice, Protocol::WorkshopAnswer::Why a_why, std::uint32_t a_lacked)
+		{
+			if (a_why != Protocol::WorkshopAnswer::Why::kNoSuchForm) {
+				Hud::Notify(Text::Get(a_notice));
+				return;
+			}
+			const auto form = a_lacked != 0 ? RE::TESForm::GetFormByID(a_lacked) : nullptr;
+			const auto file = form ? form->GetFile(0) : nullptr;
+			Hud::Notify(Text::Format(a_notice, { { "file", file ? std::string{ file->GetFilename() } : std::string{ Text::Get("workshop.shared.a_mod") } } }));
+		}
+
 		// The answer to WithdrawHosts's scrap.
 		void WithdrawAnswered(std::uint32_t a_seq, Protocol::WorkshopAnswer::Why a_why, const SharedWorkshop::Pending& a_pending)
 		{
@@ -6295,7 +6308,7 @@ namespace WorkshopSync
 		// The host's answer to a move, or none in time (SharedMove::JudgeMove). Applied: nothing; the host's own report of its
 		// piece is what every copy follows. Refused: our copy goes back to where it stood before the grab, while it still
 		// stands where our player put it (moved since, the host's report moved it: it is where the host's piece is).
-		void AnsweredMove(std::uint32_t a_seq, Protocol::WorkshopAnswer::Why a_why, const SharedWorkshop::Pending& a_pending)
+		void AnsweredMove(std::uint32_t a_seq, Protocol::WorkshopAnswer::Why a_why, const SharedWorkshop::Pending& a_pending, std::uint32_t a_lacked)
 		{
 			const auto verdict = SharedMove::JudgeMove(a_why);
 			if (verdict.benchNotOwned) {
@@ -6307,7 +6320,7 @@ namespace WorkshopSync
 			const auto asked = movesWaiting.extract(a_seq);
 			REX::INFO("WorkshopSync: request {} (move) of our copy {:08X} at workbench {:08X}: {}", a_seq, a_pending.piece, a_pending.bench, Protocol::Name(a_why));
 			if (verdict.notice) {
-				Hud::Notify(Text::Get(verdict.notice));
+				NotifyAnswer(verdict.notice, a_why, a_lacked);
 			}
 			if (!verdict.putBack || asked.empty()) {
 				return;
@@ -6327,7 +6340,7 @@ namespace WorkshopSync
 
 		// The host's answer to a repair we asked (or none in time): said on the HUD. Nothing is done to the copy either way:
 		// it is mended when the host's game says its piece is whole (the damage mirror).
-		void RepairAnswered(std::uint32_t a_seq, Protocol::WorkshopAnswer::Why a_why, const SharedWorkshop::Pending& a_pending)
+		void RepairAnswered(std::uint32_t a_seq, Protocol::WorkshopAnswer::Why a_why, const SharedWorkshop::Pending& a_pending, std::uint32_t a_lacked)
 		{
 			const auto verdict = WorkshopDamage::Judge(a_why);
 			const bool applied = a_why == Protocol::WorkshopAnswer::Why::kApplied;
@@ -6339,7 +6352,7 @@ namespace WorkshopSync
 			++(applied ? answersApplied : answersRefused);
 			REX::INFO("WorkshopSync: request {} (repair) at workbench {:08X}: {}", a_seq, a_pending.bench, Protocol::Name(a_why));
 			if (verdict.notice) {
-				Hud::Notify(Text::Get(verdict.notice));
+				NotifyAnswer(verdict.notice, a_why, a_lacked);
 			}
 		}
 
@@ -6401,16 +6414,20 @@ namespace WorkshopSync
 				WithdrawAnswered(a_seq, a_why, a_pending);  // no copy of ours waits on it, and no notice: the player asked nothing
 				return;
 			}
+			// (A refusal names a piece only for what the host's game lacks: SharedWorkshop::LacksBench.)
+			if (SharedWorkshop::LacksBench(a_why, a_made.second, a_pending.bench)) {
+				NoteNotOwned(a_pending.bench);
+			}
 			if (a_op == Protocol::WorkshopRequestOp::kRepair) {
-				RepairAnswered(a_seq, a_why, a_pending);
+				RepairAnswered(a_seq, a_why, a_pending, a_made.second);
 				return;
 			}
 			if (a_op == Protocol::WorkshopRequestOp::kMove) {
-				AnsweredMove(a_seq, a_why, a_pending);  // (SharedMove) nothing of ours to adopt or keep: the copy stays a copy
+				AnsweredMove(a_seq, a_why, a_pending, a_made.second);  // (SharedMove) nothing of ours to adopt or keep: the copy stays a copy
 				return;
 			}
 			if (Protocol::WorkshopRequestOp::IsSettler(a_op)) {
-				SettlerAnswered(a_seq, a_op, a_why, a_pending);  // no piece of ours waits on it: its own verdicts (SettlerRequests::Judge)
+				SettlerAnswered(a_seq, a_op, a_why, a_pending, a_made.second);  // no piece of ours waits on it: its own verdicts (SettlerRequests::Judge)
 				return;
 			}
 			const auto verdict = SharedWorkshop::Judge(a_op, a_why);
@@ -6421,12 +6438,12 @@ namespace WorkshopSync
 			}
 			++(a_why == Protocol::WorkshopAnswer::Why::kApplied ? answersApplied : answersRefused);
 			REX::INFO("WorkshopSync: request {} ({}) at workbench {:08X}: {}{}", a_seq, Protocol::OpName(a_op), a_pending.bench, Protocol::Name(a_why),
-				a_made.second != 0 ? std::format(", the host's {:08X}", a_made.second) : std::string{});
+				a_made.second == 0 ? std::string{} : a_why == Protocol::WorkshopAnswer::Why::kNoSuchForm ? std::format(" ({:08X})", a_made.second) : std::format(", the host's {:08X}", a_made.second));
 			if (a_op == Protocol::WorkshopRequestOp::kWire) {
 				SayWireAnswer(a_seq, a_why, a_pending);
 			}
 			if (verdict.notice) {
-				Hud::Notify(Text::Get(verdict.notice));
+				NotifyAnswer(verdict.notice, a_why, a_made.second);
 			}
 			if (verdict.sound && OpenMenus::Open(OpenMenus::Menu::kWorkshop)) {
 				// The store's sound, which the engine's own store plays at the box's Yes and ours skipped (AskStore): now that the
@@ -9463,6 +9480,16 @@ namespace WorkshopSync
 		making.push_back({ a_request, made->ref, Clock::now() });
 	}
 
+	void Unsent(std::span<const std::uint8_t> a_packet, std::uint32_t a_lacked)
+	{
+		if (a_packet.empty() || a_packet[0] != static_cast<std::uint8_t>(Protocol::MessageType::kReportWorkshopRequest)) {
+			return;
+		}
+		if (const auto request = Protocol::DecodeWorkshopRequest(a_packet)) {
+			OnAnswer(SharedWorkshop::UnsentAnswer(*request, a_lacked));
+		}
+	}
+
 	void OnAnswer(const Protocol::WorkshopAnswer& a_answer)
 	{
 		const auto pending = requests.Take(a_answer.seq);
@@ -11332,7 +11359,7 @@ namespace WorkshopSync
 			REX::INFO("WorkshopSync: the caravan menu hooked: at a settlement the host's game runs, it lists the host's settlements, Local Leader is the host's, and a supply line or move is asked of the host's game");
 		}
 
-		void TransferAnswered(std::uint32_t a_seq, std::uint8_t a_op, Protocol::WorkshopAnswer::Why a_why, const SharedWorkshop::Pending& a_pending)
+		void TransferAnswered(std::uint32_t a_seq, std::uint8_t a_op, Protocol::WorkshopAnswer::Why a_why, const SharedWorkshop::Pending& a_pending, std::uint32_t a_lacked)
 		{
 			const auto verdict = SettlerTransfers::Judge(a_why, SettlerTransfers::ActionOf(a_op));
 			if (verdict.benchNotOwned) {
@@ -11342,13 +11369,13 @@ namespace WorkshopSync
 			}
 			++(a_why == Protocol::WorkshopAnswer::Why::kApplied ? transfersApplied : transfersRefused);
 			REX::INFO("WorkshopSync: request {} ({}) for the settler {:08X} at workbench {:08X}: {}", a_seq, Protocol::OpName(a_op), a_pending.piece, a_pending.bench, Protocol::Name(a_why));
-			Hud::Notify(Text::Get(verdict.notice));
+			NotifyAnswer(verdict.notice, a_why, a_lacked);
 		}
 
-		void SettlerAnswered(std::uint32_t a_seq, std::uint8_t a_op, Protocol::WorkshopAnswer::Why a_why, const SharedWorkshop::Pending& a_pending)
+		void SettlerAnswered(std::uint32_t a_seq, std::uint8_t a_op, Protocol::WorkshopAnswer::Why a_why, const SharedWorkshop::Pending& a_pending, std::uint32_t a_lacked)
 		{
 			if (Protocol::WorkshopRequestOp::IsTransfer(a_op)) {
-				TransferAnswered(a_seq, a_op, a_why, a_pending);
+				TransferAnswered(a_seq, a_op, a_why, a_pending, a_lacked);
 				return;
 			}
 			const auto verdict = SettlerRequests::Judge(a_why);
@@ -11359,7 +11386,7 @@ namespace WorkshopSync
 			}
 			++(a_why == Protocol::WorkshopAnswer::Why::kApplied ? assignsApplied : assignsRefused);
 			REX::INFO("WorkshopSync: request {} (assign) for the settler {:08X} at workbench {:08X}: {}", a_seq, a_pending.piece, a_pending.bench, Protocol::Name(a_why));
-			Hud::Notify(Text::Get(verdict.notice));
+			NotifyAnswer(verdict.notice, a_why, a_lacked);
 		}
 
 		// ---- The host's side ----

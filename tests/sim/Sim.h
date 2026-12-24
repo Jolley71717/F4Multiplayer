@@ -1791,6 +1791,9 @@ namespace Sim
 		case MT::kKillMove:
 			unless(Protocol::DecodeKillMove(a_data).has_value());
 			break;
+		case MT::kPlayerGrab:
+			unless(Protocol::DecodePlayerGrab(a_data).has_value());
+			break;
 		case MT::kShotFired:
 			unless(Protocol::DecodeShot(a_data).has_value());
 			break;

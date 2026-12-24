@@ -87,7 +87,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Quests from other mods | Partly | In beta. Shared with the shared story while the host's *Quest mods' stories* is on (the default). Everyone needs the same version of the mod, and a quest whose files differ stays that player's own, which the mod says on screen. Tried in the game with some of America Rising 2's missions. Vault-Tec Workshop's quests are shared the same way but not tried yet. |
 | Quests left out even with *More quests* | Your own | Quests whose targets each game picks, repeatable quests, quests that teleport you or deal with your own gear or rank, survival mode's and your dog's. |
 | Radiant jobs | Partly | Shared with the shared story (and everyone's own `bSharedRadiants` on): the Minutemen's settlement requests and Preston's defense jobs (the host's), the Brotherhood's, the Institute's and the Railroad's repeatable jobs (those with someone to escort, rescue or kill included), Diamond City's wanted posters, Far Harbor's settlement requests. Everyone gets the same job for the same place. |
-| Radiant jobs not shared yet | Not yet | The Castle's defense, the Minutemen's refugees, the Railroad's High Ground, and Nuka-World's cache and rival-boss jobs and settlement raids. |
+| Radiant jobs not shared yet | Not yet | The Castle's defense, the Minutemen's refugees, the Railroad's High Ground, and Nuka-World's cache jobs and settlement raids. |
 | Quest rewards | Synced | When one of you turns a shared quest in, everyone gets the reward once. Not yet: rewards that a scene or a terminal hands out. |
 | Companion quests | Partly | Curie's Emergent Behavior, MacCready's Long Road Ahead, Cait's, Nick's Long Time Coming and Danse's Blind Betrayal are shared. Each companion's recruiting and affinity are their owner's, and Dogmeat's and X6-88's quests are each player's own. |
 | Memories (Kellogg's, DiMA's) | Your own | The player in the memory lounger plays it; friends are never pulled in. |
@@ -132,13 +132,13 @@ At a settlement the host owns, with the host's `bSharedWorkshop` (on by default)
 | Building | Synced | What a friend builds becomes the host's piece: on the host's power grid, counted in the host's settlement and kept in the host's save. The host must be nearby. |
 | Turrets and robots a friend builds | Not yet | They stay the friend's own pieces. |
 | Scrapping, storing, repairing | Synced | Done by the host's game (`bSharedWorkshopEdit`, on by default). Scrap goes to the host's workbench, which also pays for repairs. Only fully destroyed pieces can be repaired. |
-| Moving pieces | Not yet | Nobody moves another player's pieces, and a friend's pieces there are the host's. |
+| Moving pieces | Partly | A friend can move the host's pieces, with what stands on them and their wires, while the host is at the settlement too. A piece snapped on to pass power can't be moved by a friend, nor can one be moved across the edge of a map square. |
 | Snapping to another player's pieces | Not yet | |
-| Wiring and power | Partly | A friend can wire the host's pieces. A wire from a friend's own piece to a host's piece is refused, and nobody scraps a host's wire on its own. |
+| Wiring and power | Partly | A friend can wire the host's pieces, and scrap a wire of the host's. A wire from a friend's own piece to a host's piece is refused. |
 | Settlers' jobs | Synced | Friends can give the host's settlers a bed, a crop or a guard post. |
 | Settlement goals (beds, food, water, defense) | Synced | Every player reads the same percent. Not yet for the Minutemen's jobs that ask for food, water or power. |
 | Supply lines and sending settlers | Synced | With the host's Local Leader. |
-| Settlers the host recruited | Partly | Friends see them while the host's game has them loaded (up to 32). |
+| Settlers the host recruited | Partly | Friends see them while the host's game has them loaded (up to 128). |
 | The settlement's figures | Partly | The workshop bar shows the host's food, water, power, defense, beds and happiness. The Pip-Boy's workshop list still shows your own. |
 | Workbench materials | Partly | Each player's own, unless the host turns on `bSharedStorage` (experimental, off by default). |
 | Attacks | Synced | The host's alone (`bSharedAttacks`): one attack, fought together. A friend there while the host is away sees no attackers, and it ends off-screen. |
@@ -180,7 +180,7 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 | Compass | Synced | A marker in each friend's color, in the same interior or the same land. |
 | Map mods | Not yet | A mod's own map page that doesn't line up with the game's map shows no friends. |
 | Inventory, stats, perks, quests list | Your own | Your Pip-Boy is yours. The quests in it move with the shared quests. |
-| Radio | Your own | |
+| Radio | Yes | A station plays the same song and the same DJ line at the same place for everyone who listens to it, with the host's `bSharedRadio` (on by default). Which station you listen to is your own, and so are distress signals and job broadcasts. A station that offers jobs (Radio Freedom) is shared only by players whose jobs are: with `bSyncQuests` or `bSharedRadiants` off, or with the story not shared, it stays your own. The radio on a friend's Pip-Boy is heard from where they stand, unless you already hear that station, and so is an audio holotape they play (heard only: what a tape does to quests happens in its owner's game). Not yet: a subtitle for a DJ line that a friend's game leads. |
 
 ## Saves
 
@@ -200,7 +200,7 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 | Far Harbor, Nuka-World, Automatron | Synced | Their NPCs, loot, doors and traps are shared as in the Commonwealth. The map and compass show friends in the land you're in. Everyone needs the add-on. |
 | Their quests | Partly | Their side quests are shared like the base game's. Far Harbor's and Nuka-World's own stories need the host's *More quests*. |
 | DiMA's memories | Your own | |
-| Nuka-World raider jobs | Not yet | The cache jobs, the rival-boss jobs and settlement raids stay each player's own. |
+| Nuka-World raider jobs | Partly | The jobs to kill or collar a rival boss or a troublemaker are shared as radiant jobs are, between players the raiders follow. The cache jobs and settlement raids stay each player's own. |
 | The add-ons' settlement attacks | Synced | Far Harbor's, Automatron's and Nuka-World's attacks on the host's settlements and outposts are the host's, as other attacks. |
 | Automatron's Mechanist lair doors | Synced | A door one player's robot opens is open for everyone, also for a player who comes or joins later. One robot is enough. While you are sealed in for the boss fight, your doors stay shut. |
 | The lair's track system doors and elevator | Not yet | They work in each game on their own. |

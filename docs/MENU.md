@@ -133,7 +133,8 @@ been asked for, so pressing *Join a friend* (or *Look again*) first asks for eve
 (`RequestFriendRichPresence`) and shows the page when the answers have arrived
 (`FriendRichPresenceUpdate_t`), or after 1.5 seconds; the screen is empty for that moment.
 Pressing a name joins their lobby, and the join carries on as an accepted invite would (you see
-"joining your friend's game", then "connected"). If `sServerAddress` is set, `Join <address>`
+"joining your friend's game", then "connected"; a lobby that is gone, full or closed, or that Steam gives no
+answer for in 20 seconds, is said as a game that can't be joined). If `sServerAddress` is set, `Join <address>`
 connects to it directly (the UDP/LAN case). With nobody to list, the page says how many friends
 are online and how many are in Fallout 4, so you can tell where the list
 stops.
@@ -188,10 +189,11 @@ changes nothing yet.
 
 Then, in the panel, *Password* (for hosting or joining), and *Session options*.
 
-The *Voice* page, the first of Settings, also has *Voice volume* (`iVoiceVolume`, in steps of percent), *Talk icon* (`bTalkHud`),
+The *Voice* page, the first of Settings, also has *Voice volume* (`iVoiceVolume`, in steps of percent), *Friends' radios*
+(`iFriendRadioVolume`: the radios and holotapes on friends' Pip-Boys, off to 100 percent), *Talk icon* (`bTalkHud`),
 *Output device* (`sVoiceOutput`, the system's default and then each device by name, a press moving to the next) and, in
 the panel, *Mic test*. The mic test plays you back and shows your level above the rows, sending nothing to friends, and
-stops when the page closes. With voice chat off, the page's other rows are greyed out and do nothing. The microphone
+stops when the page closes. With voice chat off, the page's other rows but *Friends' radios* and *Spoken lines* are greyed out and do nothing. The microphone
 itself is the one chosen in Steam's voice settings, since Steam's voice calls take no device.
 
 **Session options**, a row of Settings: the rules of a session you host, which everyone in it plays

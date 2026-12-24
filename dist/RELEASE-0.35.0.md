@@ -6,12 +6,15 @@ Everyone in a session needs 0.35.x, so update together. A 0.34 game and a 0.35 g
 
 Quests from other mods (beta)
 - Quest mods can now be played together. When one of you moves a mod's quest on, everyone moves with it, and a mission that takes one of you somewhere takes everyone along after a warning.
-- It works by itself for any quest mod, with no list of supported ones. Everyone needs the same version of the mod. If a quest's files differ, the mod says on screen which quests aren't shared with you.
+- It's made to work by itself with any quest mod, with no list of supported ones. Everyone needs the same version of the mod. If a quest's files differ, the mod says on screen which quests aren't shared with you.
 - We tested it in the game with America Rising 2, on a handful of its missions and not the whole story. Vault-Tec Workshop's quests are shared the same way, but we haven't played those together yet.
-- Keep a separate save for a quest mod you play together. You can turn this off in the F1 menu with *Quest mods' stories*, or leave out single mods with `sQuestModsLeftOut` in the ini.
+- Keep a separate save for a quest mod you play together. The host can turn this off in the F1 menu with *Quest mods' stories*, or leave out single mods with `sQuestModsLeftOut` in the ini. Either counts from the next session you host.
 - Mod authors can add a small text file for what can't be read from their scripts. The page for authors is [docs/QUEST-MOD-AUTHORS.md](https://github.com/Jolley71717/F4Multiplayer/blob/main/docs/QUEST-MOD-AUTHORS.md).
 
 ## Fixes
+
+Crashes
+- Fixed a rare crash in the game itself while an area loads.
 
 Quests
 - A fight you've already won stays won when a friend joins later or restarts their game. The enemies came back for them before.

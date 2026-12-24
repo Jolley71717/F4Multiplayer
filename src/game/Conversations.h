@@ -19,6 +19,16 @@ namespace Conversations
 
 	void Reset();
 
+	// The number the voice file of an info's response (from 0) is named with; 0: it has no such response.
+	[[nodiscard]] std::uint8_t ResponseNumberOf(RE::TESTopicInfo* a_info, std::uint32_t a_index);
+
+	// The voice file of a recorded line, by the rules a friend's line goes by; "" if the game has none. It is there as it is named.
+	[[nodiscard]] std::string VoiceFile(std::uint32_t a_info, std::uint8_t a_response, std::uint32_t a_voiceType);
+
+	// A sound at an actor the way a friend's line is one, made and not yet begun: a voice file (VoiceFile's), or a_sound without one.
+	// Not valid where the game makes none. Whoever asks ends it.
+	[[nodiscard]] RE::BSSoundHandle SoundAt(RE::Actor* a_actor, const std::string& a_path, const RE::BGSSoundDescriptorForm* a_sound);
+
 	[[nodiscard]] std::string Describe();
 
 	// For the dev channel: the recorded line an actor is saying as we would report it (info, response,

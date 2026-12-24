@@ -106,6 +106,26 @@ game's own code can:
 - **Make things happen:** `say <npc> <topic>` makes an NPC speak, and `playsound <sound>` plays a
   sound. `sounds` lists the sounds playing and what each follows (PLAYER: heard wherever you go). `weapsound <actor>` shows which gunshot an actor's weapon uses, and `gs <name>` reads game
   settings such as the difficulty damage multipliers.
+- **Measure the radio:** `radio` says what each station heard here plays and where in it the sound is: the station's
+  transmitter, its scene and phase, the sound of a song (`now=`) or the DJ's line (`info=`, `response=`, `voiceType=`,
+  `voice=`), `position=` and `length=` from the sound itself in seconds, `remaining=` by the game's own timer, and
+  every radio's own place in it (`copies=<receiver's handle>@<seconds>`). `clock=` is the PC's clock to hold them
+  against. `radio all` adds the stations nobody hears. `radio on|off` is the Pip-Boy's. `radio seek <seconds>` moves
+  the running song (`seekall`: every radio's copy, not only the one the game goes by). `radio stations` measures every
+  song and then lists what each quest puts on a station and whether that is a broadcast. `radio hold [stationHex]`
+  holds a broadcast still (its radio action runs and does nothing) and `radio release <stationHex>` lets it go. On a
+  held station `radio play <soundHex> <secondsLeft>` plays a song from partway, `radio line <infoHex> <response>
+  <voiceTypeHex> <fromSeconds>` a DJ's line, and `ours=` says where that is. Name the station last when more are
+  heard. `radio shared` says of each station in a session who leads it, what this game does (`role=`,
+  `held=`) and what is heard here (`sounds=<song or info>@<seconds>`); `tools/rig/repro/radio-share.sh` compares two games.
+  Its `pipboys=` counts the friends whose Pip-Boy radio is on, `playing=` the stand-ins that play it here, and `lost=` stays 0.
+  `radio tape` says what of our player's holotape sounds (`own=<line>@<seconds>/<length>`) and what of friends' here (`heard=<player>:…`),
+  `radio tape <noteHex>` plays an audio holotape first, as the Pip-Boy does, `radio tape list` names those with the most
+  lines, and `radio tape pause` pauses it or lets it go on.
+  `radio friends <outputHex>` changes how far those are heard (a sound output model), to try by ear; how loud is
+  the player's `iFriendRadioVolume`. `radio watch <seconds>` writes a line to the plugin log at each change of any station, menus and loads
+  included, and the count of each scene's changes at the end. `tools/rig/repro/radio-measure.sh` takes the readings
+  with them.
 
 The full list is the `COMMANDS` table at the bottom of `src/DevCommands.cpp`. DESIGN.md also
 describes each one.
@@ -212,8 +232,9 @@ The commands it uses:
 - `syncanims`: paired animations (kill moves, VATS sync kills, paired enters) seen starting in this game since
   launch, with the last few: both actors, the idle each one's process says it plays, and the engine's kill-move
   mark. The log has a line for each of the first 40. The dev channel's probe only; it changes nothing.
-- `pairidle <actorHex> <idleHex> <targetHex>`: plays an idle on the actor with the target through its AI process,
-  as a friend's kill move would be replayed. Find kill moves with `idles KillMove`.
+- `pairidle <actorHex> <idleHex> <targetHex> [untested]`: plays an idle on the actor with the target through its AI
+  process, if the idle's own conditions hold; with `untested` whether or not they do, as a friend's kill move is
+  replayed. Find kill moves with `idles KillMove`.
 - `dialogue menu`: the dialogue menu's own state: on the menu stack and uppermost, handling input,
   its option buttons shown, the input context it put up.
 - `key`, `mouse` and `click` send through Windows, which hands input to whatever window is in front. They
@@ -354,6 +375,18 @@ reference whose 3D is not finite and, when nothing else has a stake in it, disab
   reaches the loop with a NaN: the game as it was hangs there; with the detour the cut is counted, and within a
   second the reference is reset (an actor, a persistent or quest reference, or anything of the session's is only
   logged). The reply says how many bodies read back NaN.
+
+## The game's form type lookup
+
+The game's own function that turns a record's signature into a form type (+312530, ID 2193107) kept its last answer where
+two loading threads could mix it up, a rare crash of the game's own while an area loads (src/game/FormTypeLookup.h). The
+plugin makes it search its table every time (logged as `Form types: ...` at load). `formtype` proves it:
+
+- `formtype` (or `formtype status`): whether the fix went in.
+- `formtype race off [millions]` / `formtype race on [millions]`: two threads on the game's function, one asking for INFO
+  and one for CELL, 4 million times each unless said (at most 20), and how many answers were wrong, with the fix taken
+  out for the run or left in. The fix is back in when the command returns. Only at the main menu, before any save is
+  loaded and with nothing loading: with the fix off a form read meanwhile could be spoiled.
 
 ## Limits
 

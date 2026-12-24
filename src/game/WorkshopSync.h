@@ -97,6 +97,10 @@ namespace WorkshopSync
 	// A friend's game: the host's game (or the server) answered one of our requests (kWorkshopAnswer).
 	void OnAnswer(const Protocol::WorkshopAnswer& a_answer);
 
+	// A friend's game: a packet of ours can't go, as it names a form of a plugin the session's table lacks (a_lacked, in our
+	// numbering). A request of ours is answered so here, at once: nobody else will.
+	void Unsent(std::span<const std::uint8_t> a_packet, std::uint32_t a_lacked);
+
 	// Patches command mode's give-command for the shared workshop's settlers (SettlerRequests.h): at a settlement the host
 	// owns, a friend's job for a settler (workshop mode's command) is kept from the friend's game's workshop scripts and asked
 	// of the host's game, which assigns it. At plugin load (it takes a trampoline call stub); no-op after. The site's bytes are

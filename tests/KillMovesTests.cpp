@@ -1,4 +1,5 @@
 #include "Test.h"
+#include "SourceTree.h"
 #include "game/KillMoves.h"
 
 using namespace std::chrono_literals;
@@ -104,4 +105,23 @@ TEST("kill moves: a victim's death waits only while its replay plays, and not fo
 	CHECK(KillMoves::HoldsDeath(true, KillMoves::DEATH_HOLD - 1ms));
 	CHECK(!KillMoves::HoldsDeath(true, KillMoves::DEATH_HOLD));
 	CHECK(!KillMoves::HoldsDeath(false, 0s));
+}
+
+TEST("kill moves: a friend's move is played without asking the idle's own conditions again, so no game rolls its chance a second time")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	std::size_t replays = 0;
+	for (const auto& [name, code] : SourceTree::PluginCode(*root)) {
+		if (name != "src/game/KillMoveSync.cpp") {
+			continue;
+		}
+		CHECK(code.find("PlayIdle(") == std::string::npos);  // it asks them
+		for (auto at = code.find("SetupSpecialIdle("); at != std::string::npos; at = code.find("SetupSpecialIdle(", at + 1)) {
+			const auto call = code.substr(at, code.find(';', at) - at);
+			CHECK(call.find(", idle, false, victim)") != std::string::npos);
+			++replays;
+		}
+	}
+	CHECK(replays == 1u);
 }

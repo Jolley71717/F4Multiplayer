@@ -330,6 +330,8 @@ namespace SettlerRequests
 			return { false, false, "workshop.shared.assign_no_piece" };
 		case Why::kNotAssignable:
 			return { false, false, "workshop.shared.assign_not_assignable" };
+		case Why::kNoSuchForm:
+			return { false, false, "workshop.shared.no_form_here" };
 		default:
 			return { false, false, "workshop.shared.assign_refused" };
 		}

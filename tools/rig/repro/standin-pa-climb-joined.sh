@@ -22,7 +22,7 @@ cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 . "$RIG/crashlib.sh"
 ROUNDS=${1:-1}; DRIVERS=${2:-${DRIVERS:-vm host}}; NEAR=${NEAR:-120}; WALK_MS=${WALK_MS:-1500}
-run_cap 2400
+run_cap 2400; REPRO_YES_EXIT=1   # a plan's `expect exit 0` fails on a YES
 need_session
 . "$RIG/assert.sh" >/dev/null 2>&1   # keys_seen, rig_input_ready, healed
 . "$RIG/state.sh"                    # pa_in, pa_climb_out

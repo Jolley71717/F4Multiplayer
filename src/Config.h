@@ -164,6 +164,10 @@ namespace Config
 		std::uint32_t keyEmoteCheer = 0x72;  // F3: cheer
 		std::uint32_t keyEmoteClap = 0x73;   // F4: clap
 
+		// Every Steam connection, joining or hosting, goes through Valve's relays, so nobody is told our IP address
+		// (net/RelayRule.h). Off, that holds only with players who are no Steam friends of ours.
+		bool forceSteamRelay = false;
+
 		// Proximity voice chat through Steam: hold keyVoice to talk (or always, with an open mic).
 		// You hear a friend at full volume within 8 m, fading out at voiceRange meters (0 = you hear
 		// everyone, wherever they are). Only incoming voices use it.
@@ -172,6 +176,7 @@ namespace Config
 		std::uint32_t keyVoice = 0x05;  // mouse side button (back)
 		float         voiceRange = 60.0f;
 		std::uint32_t voiceVolume = 100;  // percent, friends' voices
+		std::uint32_t friendRadioVolume = 50;  // percent, the radios and holotapes on friends' Pip-Boys (0: none is heard)
 		std::string   voiceOutput;        // the device they play on, by name; "" = the system's default
 
 		// Share story/faction/side quest progress between players.
@@ -223,6 +228,8 @@ namespace Config
 		// A weapon or armor put in a container (a plugin's, or one a player built) is given: any friend can take it from their
 		// copy of it, once (GiftBook.h). On by default since 0.32.0.
 		bool containerGifts = true;
+		// A radio station plays the same song and the same DJ's line for everyone who listens to it (RadioTogether.h).
+		bool sharedRadio = true;
 		// A player's game makes an autosave as they go down, so a bleed-out loads that moment, not an older save (AutoSaveRules.h).
 		bool saveOnDown = false;
 		// Which level every game rolls a leveled NPC at (sNpcLevel, Protocol::NpcLevelRule): 3 average (of the players
