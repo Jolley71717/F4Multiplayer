@@ -682,7 +682,7 @@ namespace
 		{
 			Server::Options options;
 			options.hostIdentity = HOST_ID;
-			options.sessionFile = file.path;
+			options.sessionFile = file.path.string();
 			f.emplace(options);
 			f->fake->SetLocal(HOST_PEER);
 		}
