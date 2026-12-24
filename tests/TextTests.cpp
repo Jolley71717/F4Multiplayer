@@ -326,6 +326,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "menu.allow_off_confirm", {}, "Turn the list off? Then every address can join by address again. Players already in stay." },
 		{ "menu.allow_off_button", {}, "Turn the list off" },
 		{ "session.hosting_cant_join", { { "key", "F1" } }, "Multiplayer: you're hosting, so you can't join friends. Pick Stop hosting in the F1 menu first." },
+		{ "session.cant_enter", {}, "Multiplayer: that game can't be joined. It may have ended, or it is full." },
 		{ "session.host_waits_for_world", { { "key", "F1" } }, "Multiplayer: this game is set to host (bHost = true in F4Multiplayer.ini), so it can't join friends. Pick Stop hosting in the F1 menu, or set bHost = false." },
 		{ "session.host_off_unfinished", { { "key", "F1" } }, "Multiplayer: hosting didn't finish starting last time (the game closed first), so this game won't host on its own. Pick Host a session in the F1 menu to host." },
 		{ "session.call_guard", { { "call", "ws2_32.dll!select (r13)" } }, "Multiplayer: something loaded in the game broke a call into Windows or Steam (ws2_32.dll!select (r13)); the mod repaired it. If the game crashes when hosting or joining, the mod's log names what hooks that call." },

@@ -133,7 +133,8 @@ been asked for, so pressing *Join a friend* (or *Look again*) first asks for eve
 (`RequestFriendRichPresence`) and shows the page when the answers have arrived
 (`FriendRichPresenceUpdate_t`), or after 1.5 seconds; the screen is empty for that moment.
 Pressing a name joins their lobby, and the join carries on as an accepted invite would (you see
-"joining your friend's game", then "connected"). If `sServerAddress` is set, `Join <address>`
+"joining your friend's game", then "connected"; a lobby that is gone, full or closed, or that Steam gives no
+answer for in 20 seconds, is said as a game that can't be joined). If `sServerAddress` is set, `Join <address>`
 connects to it directly (the UDP/LAN case). With nobody to list, the page says how many friends
 are online and how many are in Fallout 4, so you can tell where the list
 stops.

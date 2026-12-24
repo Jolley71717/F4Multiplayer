@@ -36,6 +36,7 @@ namespace Text
 		{ "session.banned", "Multiplayer: the host banned you from the session" },
 		{ "session.disconnected", "Multiplayer: disconnected" },
 		{ "session.hosting_cant_join", "Multiplayer: you're hosting, so you can't join friends. Pick Stop hosting in the {key} menu first." },
+		{ "session.cant_enter", "Multiplayer: that game can't be joined. It may have ended, or it is full." },
 		{ "session.host_waits_for_world", "Multiplayer: this game is set to host (bHost = true in F4Multiplayer.ini), so it can't join friends. Pick Stop hosting in the {key} menu, or set bHost = false." },
 		// At launch, when bHost went off because the last launch closed while hosting started (net/HostStart.h): the start is
 		// remembered once it works, so a crash in it no longer hosts again at every launch.

@@ -17,6 +17,7 @@ session.file_rename_failed = Multiplayer: Die Datei der gespeicherten Koop-Sitzu
 session.banned = Multiplayer: Der Host hat dich aus der Sitzung verbannt
 session.disconnected = Multiplayer: Verbindung getrennt
 session.hosting_cant_join = Multiplayer: Du hostest, daher kannst du Freunden nicht beitreten. Wähle zuerst „Hosten beenden“ im {key}-Menü.
+session.cant_enter = Multiplayer: Diesem Spiel kannst du nicht beitreten. Vielleicht ist es beendet oder voll.
 session.host_waits_for_world = Multiplayer: Dieses Spiel ist zum Hosten eingestellt (bHost = true in F4Multiplayer.ini), daher kann es Freunden nicht beitreten. Wähle „Hosten beenden“ im {key}-Menü oder setze bHost = false.
 session.host_off_unfinished = Multiplayer: Das Hosten wurde letztes Mal nicht fertig gestartet (das Spiel wurde vorher beendet), daher hostet dieses Spiel nicht von selbst. Wähle „Sitzung hosten“ im {key}-Menü, um zu hosten.
 session.call_guard = Multiplayer: Etwas, das im Spiel geladen ist, hat einen Aufruf an Windows oder Steam gestört ({call}); die Mod hat ihn repariert. Stürzt das Spiel beim Hosten oder Beitreten ab, nennt das Log der Mod, was diesen Aufruf abfängt.
