@@ -1336,7 +1336,7 @@ namespace UiPages
 									nextPage.keepRow = true;
 									ShowKeybinds(i, {});
 								},
-					{}, i == a_listening ? Text::Get("menu.key_waiting") : KeyText(settings.*bind.value) });
+					bind.what ? Text::Get(bind.what) : std::string{}, i == a_listening ? Text::Get("menu.key_waiting") : KeyText(settings.*bind.value) });
 			}
 			Show(a_listening >= 0 ? Text::Get("menu.key_how") : !a_said.empty() ? std::move(a_said) : Text::Get("menu.settings_saved"), std::move(rows));
 			listeningFor = a_listening;
