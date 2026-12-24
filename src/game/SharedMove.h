@@ -275,6 +275,9 @@ namespace SharedMove
 		case Why::kOutOfReach:
 			verdict.notice = "workshop.shared.move_out_of_reach";
 			break;
+		case Why::kNoSuchForm:
+			verdict.notice = SharedWorkshop::NO_FORM_HERE;
+			break;
 		case Why::kNoSuchPiece:
 			verdict.notice = "workshop.shared.move_no_piece";
 			break;
