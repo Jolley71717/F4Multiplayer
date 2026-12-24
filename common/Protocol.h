@@ -217,7 +217,7 @@ namespace Protocol
 	// 0.35.0: the stories of quest mods (common/StoryWire.h): the host's plan of them (221, 222) and a move one of their
 	// scenes or lines makes (223, 224). New message ids only, no welcome bytes, no session layout change.
 	// 0.36.0: an NPC's hit on a stand-in says what it was before the stand-in's armor took its share (PlayerHit::kind, weapon,
-	// explosion, rawDamage, attack, flags, new fields at the end), so the victim's game makes it a real hit on its own
+	// explosion, rawDamage, attack, flags, blast, new fields at the end), so the victim's game makes it a real hit on its own
 	// player from its own copy of the NPC: its own perks, armor, limbs and stagger apply (src/game/RealHits.h).
 	// No new message ids, no welcome bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
@@ -2685,6 +2685,10 @@ namespace Protocol
 		float         rawDamage = 0.0f;  // kExplosion: its physical damage where it struck, before any armor
 		std::string   attack;            // the attack's event in the attacker's race ("attackPowerStart"), or empty
 		std::uint32_t flags = 0;         // the hit's power attack and bash flags (HitData's)
+		// kExplosion: the explosion's reference in the sender's game, when it is known to have gone off there alone, so the
+		// victim's game casts its enchantment too, once (net/BlastCasts.h). 0: not known, nothing is cast. A name only: it
+		// means nothing in another game, so it is never translated.
+		std::uint32_t blast = 0;
 	};
 
 	// What a weapon-holding actor just did (a shot, by default), for the animation on their stand-in.
@@ -7324,6 +7328,7 @@ namespace Protocol
 		w.F32(a_msg.rawDamage);
 		w.Str(a_msg.attack, MAX_ATTACK_EVENT_LENGTH);
 		w.U32(a_msg.flags);
+		w.U32(a_msg.blast);
 		return w.Data();
 	}
 
@@ -7342,6 +7347,7 @@ namespace Protocol
 		msg.rawDamage = r.F32();
 		msg.attack = r.Str(MAX_ATTACK_EVENT_LENGTH);
 		msg.flags = r.U32();
+		msg.blast = r.U32();
 		if (!r.Ok() || !r.AtEnd() || !std::isfinite(msg.damage) || msg.damage < 0.0f ||
 			(msg.byPlayer ? msg.attacker != 0 : msg.attacker != 0 && !IsActorRef(msg.attacker))) {
 			return std::nullopt;
@@ -7349,7 +7355,7 @@ namespace Protocol
 		// What the hit was is only ever an NPC's (friendly fire is taken as it came), and an explosion's base and raw
 		// damage only an explosion's.
 		if (msg.kind > HitKind::kMax || (msg.byPlayer && msg.kind != HitKind::kNone) || !std::isfinite(msg.rawDamage) || msg.rawDamage < 0.0f ||
-			(msg.kind != HitKind::kExplosion && (msg.explosion != 0 || msg.rawDamage != 0.0f)) ||
+			(msg.kind != HitKind::kExplosion && (msg.explosion != 0 || msg.rawDamage != 0.0f || msg.blast != 0)) ||
 			(msg.kind == HitKind::kNone && (msg.weapon != 0 || !msg.attack.empty() || msg.flags != 0))) {
 			return std::nullopt;
 		}

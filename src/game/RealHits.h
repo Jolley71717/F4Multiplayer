@@ -34,7 +34,8 @@ namespace RE
 //     data's), the image space. Asked for on the main thread, the hit runs within the call.
 // Only the hit is made. The weapon's effects (a burn, radiation, poison) are not cast again: the copy's own replayed shot
 // puts them on our player, whatever its damage multiplier (Projectile::ProcessImpacts, +E44930, ID 2236980;
-// StandInEffects.h lets them land), and cast here too they came twice.
+// StandInEffects.h lets them land), and cast here too they came twice. The one exception is an explosion that went off in
+// the friend's game alone: no copy here brings its own enchantment, so CastBlast does, once (net/BlastCasts.h).
 // The copy's own outgoing damage is zeroed (Puppets::SetAttackDamage: its swings and shots are replays), and the engine
 // multiplies a hit's damage by the aggressor's AttackDamageMult (+E3A258, in ID 2236864): the zero is lifted for the
 // call that makes the hit and put back after.
@@ -52,6 +53,12 @@ namespace RealHits
 	// The hit made real on our player from a_attacker (our copy of the NPC that struck our stand-in), when it can be:
 	// the health it takes before the engine's difficulty share, or nothing when it can't be (then it is taken as it came).
 	std::optional<float> Strike(RE::PlayerCharacter* a_player, RE::Actor* a_attacker, const Protocol::PlayerHit& a_hit);
+
+	// Whether this explosion has an enchantment to cast.
+	bool BlastHasEffect(std::uint32_t a_explosion);
+	// The explosion's own enchantment cast on our player from a_attacker, as the engine's explosion step casts it
+	// (+E28043; ID 2201036, +509D40, runs at once on the main thread). Never the weapon's. a_weapon: the one it came from.
+	bool CastBlast(RE::PlayerCharacter* a_player, RE::Actor* a_attacker, std::uint32_t a_explosion, std::uint32_t a_weapon);
 
 	// For `net status`: " realHits=<made> realHitsFailed=<not made though asked> realLast='<the last one>'".
 	std::string Describe();

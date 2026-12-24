@@ -1468,15 +1468,19 @@ so first, and its next state says it is back:
   the task queue). So the victim's own armor, perks (Toughness, Refractor, Adamantium Skeleton, Moving Target...),
   legendary armor effects, limb damage and crippling, stagger and knock-downs apply, and the engine scales it by
   their difficulty and VATS itself; the stand-in's resisted number is not used. The copy's zeroed outgoing damage
-  (Puppets) is lifted for that call. The weapon's effects (a burn, radiation, poison) are not made again: the copy's own
-  replayed shot brings them (`StandInEffects.h`), and made here too they came twice. `net status`: `realHits=`, `realHitsFailed=`, `realLast=`. Taken the old way, the
-  stand-in's number scaled by the victim's difficulty (`fDiffMultHPToPC*`, NPC hits only) and VATS
+  (Puppets) is lifted for that call. The weapon's effects (a burn, radiation, poison) are not made again: the copy's
+  own replayed shot brings them (`StandInEffects.h`), and made here too they came twice. An explosion is passed on
+  only when it doesn't go off in the victim's game, so no copy brings its own enchantment (poison, radiation): the
+  sender names it (`PlayerHit::blast`) when its own record of that very explosion says it was kept there alone, and
+  the victim's game casts it once, a second later, if no explosion of that kind is about it by then
+  (`src/net/BlastCasts.h`). `net status`: `realHits=`, `realHitsFailed=`, `realBlastCasts=`, `realLast=`. Taken the
+  old way, the stand-in's number scaled by the victim's difficulty (`fDiffMultHPToPC*`, NPC hits only) and VATS
   (`fVATSPlayerMenuDamageMult` while targeting, `fVATSPlayerDamageMult` = 0.1 during playback): friendly fire, a hit
   whose NPC isn't here to strike with (taken unseen, `PlayerHits`), a hit the sender couldn't read, and every hit when
   the engine's functions don't begin as 1.11.240 has them. Not covered: reflected damage (Ricochet) hurts the victim's
-  copy of the NPC, not the NPC in the friend's game, and a melee hit's limb is the engine's own pick, not the stand-in's; and the weapon's
-  effects of a shot that hit the stand-in while the copy's missed the player here, or of an explosion that went off in
-  the friend's game alone, don't come over.
+  copy of the NPC, not the NPC in the friend's game, and a melee hit's limb is the engine's own pick, not the
+  stand-in's; and the weapon's effects of a shot that hit the stand-in while the copy's missed the player here don't
+  come over.
 - Shots are shared too (see Weapon fire).
 - Power armor frames standing in the world are shared the same way (`FrameShare.h`, game-free and tested), so a
   friend's suit stands on their rack in your game too, parked before the session or not. A frame is furniture

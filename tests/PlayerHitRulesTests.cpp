@@ -166,6 +166,7 @@ TEST("player hits: a copy let go of for a save acts again when it is let go for 
 	book.Released(4, 2, t0, saved);
 	book.Released(5, 2, t0, saved + PlayerHits::SavedPuppets::SAVE_HOLD);
 	CHECK(book.Size() == 1);
+}
 
 TEST("player hits: an NPC's hit with its copy here is made a real hit, anything else is taken as it came")
 {
@@ -173,7 +174,7 @@ TEST("player hits: an NPC's hit with its copy here is made a real hit, anything 
 	using Protocol::HitKind::kMelee;
 	using Protocol::HitKind::kNone;
 	using Protocol::HitKind::kRanged;
-	// Our perks, armor, limbs and radiation apply only when our game makes the hit itself, from our copy of the NPC.
+	// Our perks, armor and limbs apply only when our game makes the hit itself, from our copy of the NPC.
 	CHECK(PlayerHits::MakeReal(Verdict::kTake, false, kMelee));
 	CHECK(PlayerHits::MakeReal(Verdict::kTake, false, kRanged));
 	CHECK(PlayerHits::MakeReal(Verdict::kTake, false, kExplosion));

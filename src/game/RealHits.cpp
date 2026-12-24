@@ -21,6 +21,7 @@ namespace RealHits
 		constexpr REL::ID INIT_WEAPON_HIT{ 2236845 };  // +E36AD0
 		constexpr REL::ID INIT_BLAST_HIT{ 2236849 };   // +E376A0
 		constexpr REL::ID QUEUE_DO_HIT_ME{ 2231111 };  // +CD1B90
+		constexpr REL::ID QUEUE_CAST{ 2201036 };       // +509D40
 
 		using CtorFn = RE::HitData* (*)(RE::HitData*);
 		using DtorFn = void (*)(RE::HitData*);
@@ -29,6 +30,7 @@ namespace RealHits
 		using InitWeaponFn = void (*)(RE::HitData*, RE::Actor*, RE::Actor*, RE::BGSObjectInstanceT<RE::TESObjectWEAP>*, std::uint32_t, bool);
 		using InitBlastFn = void (*)(RE::HitData*, RE::Actor*, RE::Actor*, RE::BGSObjectInstance*, RE::BGSExplosion*, float, float);
 		using QueueHitFn = void (*)(RE::Actor*, RE::HitData*);
+		using QueueCastFn = void (*)(RE::TESObjectREFR*, RE::MagicItem*, RE::TESObjectREFR*, RE::TESForm*);
 
 		// How each begins in 1.11.240: another version or another plugin's hook there, and no hit is made real.
 		struct Entry
@@ -36,21 +38,22 @@ namespace RealHits
 			REL::ID                     id;
 			std::array<std::uint8_t, 10> bytes;
 		};
-		constexpr std::array<Entry, 5> ENTRIES{ {
+		constexpr std::array<Entry, 6> ENTRIES{ {
 			{ HIT_DATA_CTOR, { 0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10 } },
 			{ HIT_DATA_DTOR, { 0x48, 0x89, 0x5C, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20 } },
 			{ INIT_WEAPON_HIT, { 0x4C, 0x8B, 0xDC, 0x4D, 0x89, 0x4B, 0x20, 0x53, 0x41, 0x56 } },
 			{ INIT_BLAST_HIT, { 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10, 0x48, 0x89, 0x68 } },
 			{ QUEUE_DO_HIT_ME, { 0x4C, 0x8B, 0xC2, 0x48, 0x8B, 0xD1, 0x48, 0x8B, 0x0D, 0x6B } },
+			{ QUEUE_CAST, { 0x48, 0x83, 0xEC, 0x58, 0x33, 0xC0, 0x48, 0x89, 0x54, 0x24 } },
 		} };
 
 		std::once_flag checked;
 		bool           ready = false;
 
-		std::uint32_t   made = 0, failed = 0;
+		std::uint32_t   made = 0, failed = 0, cast = 0;
 		std::mutex      lastLock;  // `net status` reads it from the dev channel's thread
 		std::string     last;
-		LogPace::Pace   madeLog, failedLog;
+		LogPace::Pace   madeLog, failedLog, castLog;
 		constexpr std::uint32_t LOGGED = 30;  // the first ones in full, then one per LogPace::INTERVAL
 
 		// The weapon the hit came from, as our copy holds it (its mods: a modded gun's damage), else the bare form, else
@@ -232,7 +235,6 @@ namespace RealHits
 		const auto  limb = hit->damageLimb.underlying();
 		const auto  used = hit->weapon.object ? hit->weapon.object->GetFormID() : 0;
 		queueHit(a_player, hit);
-
 		dtor(hit);
 
 		++made;
@@ -245,9 +247,30 @@ namespace RealHits
 		return health;
 	}
 
+	bool BlastHasEffect(std::uint32_t a_explosion)
+	{
+		const auto explosion = RE::TESForm::GetFormByID<RE::BGSExplosion>(a_explosion);
+		return explosion && explosion->formEnchanting;
+	}
+
+	bool CastBlast(RE::PlayerCharacter* a_player, RE::Actor* a_attacker, std::uint32_t a_explosion, std::uint32_t a_weapon)
+	{
+		if (!a_player || !a_attacker || !BlastHasEffect(a_explosion) || !Ready()) {
+			return false;
+		}
+		static REL::Relocation<QueueCastFn> queueCast{ QUEUE_CAST };
+		const auto                          enchantment = RE::TESForm::GetFormByID<RE::BGSExplosion>(a_explosion)->formEnchanting;
+		queueCast(a_attacker, enchantment, a_player, a_weapon ? RE::TESForm::GetFormByID<RE::TESObjectWEAP>(a_weapon) : nullptr);
+		if (++cast <= LOGGED || castLog.Due(LogPace::Clock::now())) {
+			REX::INFO("RealHits: explosion {:08X} went off in the friend's game alone: its enchantment {:08X} cast on our player from {:08X} ({} so far)", a_explosion,
+				enchantment->GetFormID(), a_attacker->GetFormID(), cast);
+		}
+		return true;
+	}
+
 	std::string Describe()
 	{
 		std::scoped_lock l{ lastLock };
-		return std::format(" realHits={} realHitsFailed={} realLast='{}'", made, failed, last);
+		return std::format(" realHits={} realHitsFailed={} realBlastCasts={} realLast='{}'", made, failed, cast, last);
 	}
 }

@@ -1930,7 +1930,7 @@ TEST("protocol: non-finite positions, health and damage are rejected")
 
 TEST("protocol: PlayerHit carries what an NPC's hit was, for the victim's game to make it real")
 {
-	// Up to 0.35 only the number the stand-in took went: the victim's perks, armor, limbs and radiation never ran on it.
+	// Up to 0.35 only the number the stand-in took went: the victim's perks, armor and limbs never ran on it.
 	for (const auto type : { MT::kPlayerHit, MT::kPlayerDamaged }) {
 		PlayerHit swing{ 2, 20.5f, false, REF_A };
 		swing.kind = HitKind::kMelee;
@@ -1951,11 +1951,13 @@ TEST("protocol: PlayerHit carries what an NPC's hit was, for the victim's game t
 		blast.weapon = 0x0000FFFF;
 		blast.explosion = 0x000E574F;
 		blast.rawDamage = 110.0f;
+		blast.blast = 0xFF001234;  // went off in the sender's game alone
 		const auto boom = DecodePlayerHit(Encode(blast, type));
 		REQUIRE(boom);
 		CHECK(boom->kind == HitKind::kExplosion);
 		CHECK(boom->explosion == 0x000E574Fu);
 		CHECK(boom->rawDamage == 110.0f);
+		CHECK(boom->blast == 0xFF001234u);
 	}
 }
 
@@ -1979,6 +1981,10 @@ TEST("protocol: PlayerHit refuses a hit description that makes no sense")
 	bad = plain;
 	bad.kind = HitKind::kMelee;
 	bad.rawDamage = 5.0f;
+	CHECK(!ok(bad));
+	bad = plain;
+	bad.kind = HitKind::kRanged;
+	bad.blast = 0xFF001234;
 	CHECK(!ok(bad));
 	// A hit of no kind says nothing more.
 	bad = plain;

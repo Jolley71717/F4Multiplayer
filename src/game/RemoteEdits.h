@@ -464,6 +464,14 @@ namespace RemoteEdits
 		return a_seen.fate != Fate::kOurs;
 	}
 
+	// Whether the explosion a hit names (a_source, its HitData's source reference) is known to have gone off in our game
+	// alone: this is the record of that very one, not of the nearest, and says our game set it off and kept it. Then the
+	// victim's game has no explosion of its own to bring its enchantment (net/BlastCasts.h).
+	constexpr bool KeptAlone(const std::optional<Seen>& a_seen, std::uint32_t a_source)
+	{
+		return a_seen && a_source != 0 && a_seen->source == a_source && a_seen->ours && a_seen->fate == Fate::kOurs;
+	}
+
 	// Whose a drop on a friend's NPC is, by the explosion that reached it, in a game whose hit events don't reach the mod
 	// (CopyHealth::HitEvents: no hit names the blast, so it is found by where it went off). kOwners: it goes off in the
 	// NPC's own game too (DealtThere), which deals its blow there. kOurs: set off by our player or an NPC our game runs and

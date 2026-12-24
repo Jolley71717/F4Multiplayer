@@ -4979,11 +4979,13 @@ namespace WorldSync
 			}
 			// An explosion that goes off in their game too, and the fire a throw leaves there, hurt them there
 			// (CopyHealth::PassedToStandIn).
-			auto blow = hit.blow;
+			auto          blow = hit.blow;
+			std::uint32_t keptBlast = 0;  // the explosion, known to have gone off here alone (Protocol::PlayerHit::blast)
 			if (blow.explosion) {
 				const auto standIn = SaveGuard::LookUp<RE::TESObjectREFR>(hit.actor);
 				const auto seen = standIn ? WeaponFire::BlastAt(standIn, hit.sourceRef) : std::nullopt;
 				blow.blastThere = seen && RemoteEdits::DealtThere(*seen);
+				keptBlast = RemoteEdits::KeptAlone(seen, hit.sourceRef) ? hit.sourceRef : 0;
 			}
 			if (!CopyHealth::PassedToStandIn(blow)) {
 				++standInBlowsThere;
@@ -5007,6 +5009,7 @@ namespace WorldSync
 				out.rawDamage = hit.rawDamage;
 				out.attack = hit.attack;
 				out.flags = hit.flags;
+				out.blast = hit.kind == Protocol::HitKind::kExplosion ? keptBlast : 0;
 				Queue(Protocol::Encode(out, Protocol::MessageType::kPlayerHit));
 			}
 		}

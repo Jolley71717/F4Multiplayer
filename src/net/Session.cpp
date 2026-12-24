@@ -39,6 +39,7 @@
 #include "game/ExitInventory.h"
 #include "game/FadeWatch.h"
 #include "game/FrameLoans.h"
+#include "game/GameClock.h"
 #include "game/LinkOutbox.h"
 #include "game/MenuBadges.h"
 #include "game/FriendMap.h"
@@ -101,6 +102,7 @@
 #include "game/WeaponFire.h"
 #include "game/WorldSync.h"
 #include "Log.h"
+#include "net/BlastCasts.h"
 #include "net/HostStart.h"
 #include "net/Identity.h"
 #include "net/JoinPassword.h"
@@ -344,6 +346,7 @@ namespace Session
 		std::uint32_t hitsIgnored = 0;
 		std::uint32_t hitsUnseen = 0;      // taken though our copy of the NPC wasn't there to see (PlayerHits): the reporter was near
 		LogPace::Pace ignoredHitLog, unseenHitLog, heldHitLog;
+		BlastCasts    blastCasts;  // explosions' enchantments waiting to be cast on our player (CastBlasts)
 		std::unordered_set<std::uint32_t> farHitLogged;  // players a hit from past PlayerHits::HIT_REACH was ignored from (logged once each)
 		float         lastHitMult = 1.0f;  // how much the last hit was scaled (difficulty, VATS)
 		float         hitsDealt = 0.0f;    // the health the hits taken cost our player, all told (one made real: before our difficulty)
@@ -484,6 +487,10 @@ namespace Session
 				if (const auto health = RealHits::Strike(player, LocalAttacker(a_hit.attacker), a_hit)) {
 					lastHitMult = 1.0f;
 					hitsDealt += *health;  // before our difficulty, which the engine applies as the hit lands
+					// An explosion that went off there alone: its own enchantment is cast in a moment (CastBlasts).
+					if (a_hit.kind == Protocol::HitKind::kExplosion && RealHits::BlastHasEffect(a_hit.explosion)) {
+						blastCasts.Hear({ a_hit.playerId, a_hit.blast, a_hit.explosion, a_hit.attacker, a_hit.weapon }, GameClock::Now());
+					}
 					return;
 				}
 			}
@@ -493,6 +500,25 @@ namespace Session
 			hitsDealt += damage;
 			REX::DEBUG("Session: a hit by {:08X} from player {} taken ({}; damage {:.1f} x {:.2f} = {:.1f})", a_hit.attacker, a_hit.playerId, PlayerHits::Name(facts.attacker), a_hit.damage,
 				lastHitMult, damage);
+		}
+
+		// The enchantments of explosions that went off in a friend's game alone and struck our stand-in there, cast on our
+		// player once each, when none like it is about here (BlastCasts). Every frame.
+		void CastBlasts()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!WorldSync::InWorld() || !player || player->IsDead(false) || Story::InOpening()) {
+				blastCasts.Clear();
+				return;
+			}
+			for (const auto& cast : blastCasts.Late(GameClock::Now(), WeaponFire::ExplosionHere)) {
+				REX::WARN("Session: an explosion {:08X} is here after we cast the one player {}'s game kept: if it is our copy of it, its effect came twice", cast.base, cast.reporter);
+			}
+			for (const auto& cast : blastCasts.Due(GameClock::Now(), WeaponFire::ExplosionHere)) {
+				if (AttackerState(player, cast.attacker) == PlayerHits::Attacker::kHere) {
+					RealHits::CastBlast(player, LocalAttacker(cast.attacker), cast.base, cast.weapon);
+				}
+			}
 		}
 
 		// What the HUD says of our mods compared with the host's (ModDiff::Tracker decides when): the plugins only one of us
@@ -1551,6 +1577,7 @@ namespace Session
 			client->Disconnect();
 			client->Poll();
 			OnDisconnected();
+			blastCasts.Clear();
 			WorldSync::OnSessionLeft();    // the last session's loot rule (bPerPlayerLoot) holds no more
 			WorkshopSync::OnSessionLeft();  // nothing asked of the last session's host is asked again (a link failure alone keeps it)
 			QuestSync::OnServerChanged();  // what was kept for the last session isn't the next one's
@@ -2164,6 +2191,7 @@ namespace Session
 		// The explosions our player and our NPCs set off: the others set them off at the same spot. Reliable, unlike shots:
 		// the game that runs an NPC one reaches deals its blow there, and a lost report was a blow dealt nowhere.
 		WeaponFire::Frame();
+		CastBlasts();
 		for (const auto& explosion : WeaponFire::TakeExplosions()) {
 			if (welcomed) {
 				SendOut(Protocol::Encode(explosion, Protocol::MessageType::kReportExplosion), true);
@@ -2586,6 +2614,7 @@ namespace Session
 		RackDisplays::OnGameLoaded();
 		NpcSync::OnGameLoaded();  // its mod calls of the world before
 		QuestWatch::OnGameLoaded();  // the loaded world's quest actors are logged afresh
+		blastCasts.Clear();
 		WeaponFire::OnGameLoaded();  // a ghost of ours a save brought comes off, once in a session
 		MenuBadges::Release();       // a new game comes with no pre-load message: nothing of the badge's is from the world before
 		if (a_newGame) {

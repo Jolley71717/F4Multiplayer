@@ -134,6 +134,7 @@ TEST("form translate: a hit's weapon and explosion of a plugin the other side la
 		hit.weapon = THEIRS;
 		hit.explosion = SESSION_SHARED;
 		hit.rawDamage = 30.0f;
+		hit.blast = THEIRS;  // a reference of the sender's game, whatever plugin its number looks like: never translated
 		const auto local = After(Encode(hit, type), MISSING, Way::kToLocal);
 		REQUIRE(local);
 		const auto read = DecodePlayerHit(*local);
@@ -143,6 +144,7 @@ TEST("form translate: a hit's weapon and explosion of a plugin the other side la
 		CHECK(read->explosion == SHARED);
 		CHECK(read->kind == HitKind::kExplosion);
 		CHECK(read->rawDamage == 30.0f);
+		CHECK(read->blast == THEIRS);
 	}
 }
 

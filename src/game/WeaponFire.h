@@ -83,6 +83,10 @@ namespace WeaponFire
 	// Main thread.
 	[[nodiscard]] std::optional<RemoteEdits::Seen> BlastAt(RE::TESObjectREFR* a_target, std::uint32_t a_source = 0);
 
+	// Whether an explosion of this base is about our player, whoever set it off and however old (its reference stays for
+	// seconds after it went off). Nothing when that can't be told. Main thread (net/BlastCasts.h).
+	[[nodiscard]] std::optional<bool> ExplosionHere(std::uint32_t a_base);
+
 	// Whether our game reports the explosions around our player now (a throw's watch is on, and each of its explosions so
 	// far was reported), so each goes off in the friends' games too; and whether it did within THREW_LATELY, while the
 	// fire a Molotov left may still burn there (CopyHealth::OwnersToDeal). The watch and THREW_LATELY are the world's seconds
