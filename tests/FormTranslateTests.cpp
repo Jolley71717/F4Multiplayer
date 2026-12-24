@@ -396,6 +396,34 @@ TEST("form translate: a lent frame's piece whose base or mod the other side lack
 	CHECK(heard->kit[0].base == SHARED);
 }
 
+TEST("form translate: a station whose song or line the other side lacks still says who leads it, a station it lacks says nothing")
+{
+	const auto sent = [](RadioState a_state) {
+		const auto there = After(Encode(a_state, MT::kReportRadio), MISSING, Way::kToSession);
+		return there ? DecodeRadioState(*there) : std::nullopt;
+	};
+	const auto song = sent({ .flags = RadioState::kOn, .sequence = 4, .item = 2, .source = SHARED, .sound = SHARED, .positionMs = 9, .durationMs = 100 });
+	REQUIRE(song);
+	CHECK((*song == RadioState{ .flags = RadioState::kOn, .sequence = 4, .item = 2, .source = SESSION_SHARED, .sound = SESSION_SHARED, .positionMs = 9, .durationMs = 100 }));
+	const auto line = sent({ .flags = RadioState::kOn, .source = SHARED, .info = SHARED, .response = 2, .voiceType = SHARED, .positionMs = 9 });
+	REQUIRE(line);
+	CHECK((*line == RadioState{ .flags = RadioState::kOn, .source = SESSION_SHARED, .info = SESSION_SHARED, .response = 2, .voiceType = SESSION_SHARED, .positionMs = 9 }));
+
+	const RadioState silent{ .flags = RadioState::kOn, .sequence = 4, .item = 2, .source = SESSION_SHARED };
+	for (const auto& lacks : { RadioState{ .flags = RadioState::kOn, .sequence = 4, .item = 2, .source = SHARED, .sound = MINE, .positionMs = 9, .durationMs = 100 },
+			 RadioState{ .flags = RadioState::kOn, .sequence = 4, .item = 2, .source = SHARED, .info = MINE, .response = 2, .voiceType = SHARED, .positionMs = 9 },
+			 RadioState{ .flags = RadioState::kOn, .sequence = 4, .item = 2, .source = SHARED, .info = SHARED, .response = 2, .voiceType = MINE, .positionMs = 9 } }) {
+		const auto got = sent(lacks);
+		REQUIRE(got);
+		CHECK(*got == silent);
+	}
+	CHECK(!sent({ .flags = RadioState::kOn, .source = MINE, .sound = SHARED }));
+
+	const auto here = After(Encode(RadioState{ .playerId = 3, .flags = RadioState::kOn, .source = SESSION_SHARED, .sound = THEIRS, .positionMs = 9 }, MT::kRadio), MISSING, Way::kToLocal);
+	REQUIRE(here);
+	CHECK((DecodeRadioState(*here) == RadioState{ .playerId = 3, .flags = RadioState::kOn, .source = SHARED }));
+}
+
 TEST("form translate: a piece on a shared frame whose base or mod the other side lacks is left out, the rest go")
 {
 	FrameKit kit{ 0, RUNTIME_REF, {} };

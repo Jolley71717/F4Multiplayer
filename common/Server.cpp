@@ -18,6 +18,7 @@
 #include "ClockPace.h"
 #include "CompanionBook.h"
 #include "TimeScaleBook.h"
+#include "RadioBook.h"
 #include "RewardBook.h"
 #include "WorkshopPace.h"
 #include "ObjectMovers.h"
@@ -772,6 +773,7 @@ void Server::Run()
 	BenchNumbersBook::Book                                benchNumbers;   // what the host's settlements' workshop bars show, as its game said (protocol 74; not saved: its game says again)
 	SettlerRoster::Book                                   settlerRoster;  // the settlers of the host's settlements, as its game said (protocol 76; not saved: its game says again)
 	SettlerTransfers::Heard                               hostSettlements;  // the host's settlements and Local Leader rank, as its game said (the same)
+	RadioBook::Book                                       radio;          // who leads each radio station and what plays on it (not saved: each game says again)
 	TimeScaleBook::Book                                   timeScales;     // who is in VATS and how fast each game runs (not saved: each game says again after its welcome)
 	const float                                           groupVatsSpeed = TimeScaleBook::GroupSpeed(options.groupVatsSpeed > 0.0f, options.groupVatsSpeed);
 	RewardBook::Ledger                                    rewardLedger;  // shared quest rewards of the server's run (a random run id: ids restart with it), and whose games have each (not saved)
@@ -1368,6 +1370,18 @@ void Server::Run()
 		for (const auto& [key, other] : players) {
 			if (key != a_except && other.welcomed) {
 				send(key, a_packet, a_reliable);
+			}
+		}
+	};
+
+	// The radio stations that changed, to those who have to hear it (RadioBook::Word).
+	const auto tellRadio = [&](const std::vector<RadioBook::Word>& a_words) {
+		const auto now = Clock::now();
+		for (const auto& word : a_words) {
+			for (const auto& [key, other] : players) {
+				if (other.welcomed && other.id != word.except && (word.only == 0 || other.id == word.only)) {
+					send(key, Protocol::Encode(radio.For(word.station, other.id, now), Protocol::MessageType::kRadio), true);
+				}
 			}
 		}
 	};
@@ -2135,6 +2149,12 @@ void Server::Run()
 			// The others' games drop their row (a friend gone in VATS ends the group's slow motion).
 			broadcast(Protocol::Encode(timeScales.Table(groupVatsSpeed)), true, a_player.key);
 		}
+		{
+			// A radio station they led goes to the next who listens.
+			std::vector<RadioBook::Word> words;
+			radio.Left(a_player.id, words);
+			tellRadio(words);
+		}
 		answerRoutedTo(a_player.id);
 		// The host's game: what it said of settlements, and its attacks, go with it. The others forget them all (their
 		// mirrors of its attacks end, defused); its game says again when it is back.
@@ -2623,6 +2643,10 @@ void Server::Run()
 		// ... who is in VATS and how fast each game runs, with the host's group VATS speed (always: a joiner learns the
 		// speed before anyone is in VATS, so its own VATS is slowed at once).
 		send(a_player.key, Protocol::Encode(timeScales.Table(groupVatsSpeed)), true);
+		// ... which radio stations somebody leads and what plays there, so a radio switched on follows from its first moment.
+		for (const auto station : radio.All()) {
+			send(a_player.key, Protocol::Encode(radio.For(station, a_player.id, Clock::now()), Protocol::MessageType::kRadio), true);
+		}
 		// ... and the shared quest rewards others turned in this run that this player's game hasn't had (away or not yet
 		// here then): once each, by the identity they said hello with (RewardBook::Ledger).
 		for (const auto* entry : rewardLedger.Owed(RewardBook::Who(a_player.helloId, a_player.id), Clock::now())) {
@@ -5673,6 +5697,24 @@ void Server::Run()
 		broadcast(Protocol::Encode(*time, Protocol::MessageType::kWorldTime), false, a_player.key);
 	};
 
+	// How a radio station is in the player's game, and what it plays there if it leads (common/RadioBook.h). Their game says it again
+	// every few seconds, so one the event cap dropped is not lost.
+	const auto handleRadio = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!options.sharedRadio || !allowEvent(a_player)) {
+			return;
+		}
+		const auto report = Protocol::DecodeRadioState(a_data);
+		if (!report || report->kind != Protocol::RadioState::kStation) {
+			return;
+		}
+		std::vector<RadioBook::Word> words;
+		if (!radio.Report(a_player.id, a_player.local, *report, Clock::now(), words)) {
+			refusedOnce(a_player, "radio station", std::format("{:08X}: they listen to {} already", report->source, Protocol::MAX_RADIO_STATIONS_PER_PLAYER));
+			return;
+		}
+		tellRadio(words);
+	};
+
 	const auto handlePing = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		const auto now = Clock::now();
 		if (!allowEvent(a_player) || now - a_player.lastPing < Protocol::PING_SERVER_GAP) {
@@ -7270,6 +7312,9 @@ void Server::Run()
 		case MessageType::kReportTime:
 			handleTime(a_player, a_data);
 			break;
+		case MessageType::kReportRadio:
+			handleRadio(a_player, a_data);
+			break;
 		case MessageType::kPing:
 			handlePing(a_player, a_data);
 			break;
@@ -7533,6 +7578,12 @@ void Server::Run()
 			std::vector<CompanionBook::Change> freed;
 			companionBook.Expire(now, freed);
 			tellCompanions(freed, 0);
+		}
+		{
+			// A leader paused past the end of its song leads that station no more.
+			std::vector<RadioBook::Word> words;
+			radio.Tick(now, words);
+			tellRadio(words);
 		}
 		if (const auto dropped = attackBook.Expire(now); dropped != 0) {
 			log(std::format("server: {} of the host's attacks never told over in {} h are forgotten", dropped, std::chrono::duration_cast<std::chrono::hours>(AttackBook::Book::LIVE_FOR).count()));

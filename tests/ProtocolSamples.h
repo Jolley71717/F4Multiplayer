@@ -201,6 +201,11 @@ namespace ProtocolSamples
 			s.push_back({ "StoryMove begun", Encode(StoryMove{ 2, 5, StoryStep::kBegun, 0x05000800, 0x05000B00 }, type), D(DecodeStoryMove) });
 			s.push_back({ "StoryMove stage", Encode(StoryMove{ 2, 6, StoryStep::kRuns, 0x05000800, 0x05000800, 0, 0, 0.0f, 0.0f, 0.0f, 50 }, type), D(DecodeStoryMove) });
 		}
+		for (const auto type : { MT::kReportRadio, MT::kRadio }) {
+			s.push_back({ "RadioState song", Encode(RadioState{ .playerId = 2, .flags = RadioState::kOn, .sequence = 7, .item = 3, .source = REF_A, .sound = REF_B, .positionMs = 12000, .durationMs = 180000 }, type), D(DecodeRadioState) });
+			s.push_back({ "RadioState line", Encode(RadioState{ .playerId = 2, .flags = RadioState::kOn, .sequence = 7, .item = 4, .source = REF_A, .info = 0x0001ABCD, .response = 2, .voiceType = 0x0001CC01, .positionMs = 500 }, type), D(DecodeRadioState) });
+			s.push_back({ "RadioState pip-boy", Encode(RadioState{ .playerId = 2, .kind = RadioState::kPipBoy, .flags = RadioState::kOn, .frequency = 98.5f }, type), D(DecodeRadioState) });
+		}
 		s.push_back({ "ReportLoading", Encode(Loading{ 0, LoadingKind::kDoor, 1234 }, MT::kReportLoading), D(DecodeLoading), false });
 		s.push_back({ "PlayerLoading", Encode(Loading{ 4, LoadingKind::kFastTravel, 1234 }, MT::kPlayerLoading), D(DecodeLoading), false });
 		s.push_back({ "PlayerStates", Encode(PlayerStates{ 99, { { 1, MakeState(1) }, { 2, MakeState(2) } } }), D(DecodePlayerStates) });
@@ -571,6 +576,8 @@ namespace ProtocolSamples
 		case MT::kReportKillMove:
 		case MT::kReportStatus:
 		case MT::kReportTime:
+		case MT::kReportRadio:
+		case MT::kRadio:
 		case MT::kPing:
 		case MT::kReportXp:
 		case MT::kHeartbeat:

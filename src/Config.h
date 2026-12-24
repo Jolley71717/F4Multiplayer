@@ -227,6 +227,8 @@ namespace Config
 		// A weapon or armor put in a container (a plugin's, or one a player built) is given: any friend can take it from their
 		// copy of it, once (GiftBook.h). On by default since 0.32.0.
 		bool containerGifts = true;
+		// A radio station plays the same song and the same DJ's line for everyone who listens to it (RadioTogether.h).
+		bool sharedRadio = true;
 		// A player's game makes an autosave as they go down, so a bleed-out loads that moment, not an older save (AutoSaveRules.h).
 		bool saveOnDown = false;
 		// Which level every game rolls a leveled NPC at (sNpcLevel, Protocol::NpcLevelRule): 3 average (of the players
