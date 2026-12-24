@@ -1,0 +1,23 @@
+# 1242.plan: PR #1242, a friend builds at the host's settlement while the host is away. Run on the Intel PC:
+#     bash tools/rig/runplan.sh tools/rig/plans/1242.plan --build --pr 1242
+# About 15 minutes, one pass.
+#
+# CLAIM    Pieces a friend builds while the host is away wait, and are made once when the host is back, also after a new start of the friend's game.
+# HAPPENED Each piece's own line says it waits, and the host's game has none of them before the host is back.
+# OTHER WAY The host building while the friend is away is as before (workshop-host-builds.sh).
+# BACK     The friend's quick save is the VM's own; backup.sh moves it aside.
+# Not covered: another friend scrapping a waiting piece, a right taken away meanwhile, the host's game crashing after making one.
+title  building while the host is away
+cell   SanctuaryExt
+restore latest
+step away
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/builds-while-away.sh away
+expect exit 0 -- three pieces wait and are made once, the host is told, a wire to a waiting piece is taken off
+step restart
+need vm 'net status' 'status=joined' rejoin
+run repro/builds-while-away.sh restart
+expect exit 0 -- a table with a lantern on it, the friend's game started anew, both made once the host is back
+report host 'while we were away'
+report vm 'waited for the host'
+need vm 'net status' 'status=joined'

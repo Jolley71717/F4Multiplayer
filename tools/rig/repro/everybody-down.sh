@@ -58,7 +58,8 @@ both() { ended host && ended vm; }; HUD=""; for i in $(seq 1 12); do HUD="$HUD|$
 wait_for 8 both || bad "no early end: host $(ended host && echo yes || echo no), friend $(ended vm && echo yes || echo no)"
 h=$(tod host down 'Downed: down;')
 for w in host vm; do e=$(tod $w down 'Downed: everybody in the session'); [ -n "$e" ] && { t=$((e - h)); say "$w: ended $t ms after the host went down"; [ $t -ge 1500 ] && [ $t -le 4000 ] || bad "$w's down ended $t ms after the host's down, wanted 2000 to 4000 (the two clocks may differ a little)"; }; done
-grep -q 'Everybody is down' <<<"$HUD" && say "the host's screen said: Everybody is down." || say "note: the message was not read on the host's screen (read: $(tr '|' '\n' <<<"$HUD" | sort -u | paste -sd'/' - | cut -c1-200))"
+grep -q 'Everybody is down' <<<"$HUD" && say "the host's screen said: Everybody is down." || bad "\"Everybody is down.\" was not on the host's screen (read: $(tr '|' '\n' <<<"$HUD" | sort -u | paste -sd'/' - | cut -c1-200))"
+if grep -q "you die and the game loads your last save" <<<"$HUD"; then bad "the host's screen still promised a wait for help"; fi
 
 for w in host vm; do wait_for 30 loaded $w || bad "$w's game loaded no save after the death"; done; sleep 5
 for w in host vm; do wait_ingame $w 45 || bad "$w is not back in play"; say "$w: $(rsince $w down | grep '\] Save: loading' | head -1 | cut -c1-200)"; [ -n "$(which_save $w save 'Save: .* begins')" ] && [ "$(which_save $w save 'Save: .* begins')" = "$(which_save $w down '\] Save: loading')" ] || bad "$w loaded another save than the one made here"; done
