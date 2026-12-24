@@ -3804,7 +3804,7 @@ stand-in, not our player, so a script that acts on whoever pressed it (rads from
 acts on the stand-in. Without the stand-in here the press is refused (`acts=` sent/applied/refused);
 the door or lock it drives arrives as its state.
 
-Which open states are shared (src/game/DoorShare.h, SharedGates.h, ScriptDoors.h; docs/script-doors-survey.md):
+Which open states are shared (src/game/DoorShare.h, SharedGates.h, LairDoors.h, ScriptDoors.h; docs/script-doors-survey.md):
 - a plain door a player opens, and a door whose scripts are all on `DoorShare::QUIET_SCRIPTS` (ChainedDoor's
   53 chained doors, DefaultRefOnActivate, DefaultRefEnableLinkedRefOnActivate...: scripts that act only on
   activation or on the lock, which the engine's `SetOpenState` in a friend's game doesn't raise, and never
@@ -3888,6 +3888,24 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, ScriptDoors.h
   nothing it shares and ignores it. `ambush=` counts opens and closes said, opens and resets played, graphs that refused. The
   graph keeps its state in the game's own save (a reference's graph is saved under change flag 0x10000000, TESObjectREFR's
   save +4F5AC0 ID 2200754), so a reload keeps the hole open.
+- the door controls of the Mechanist's lair (src/game/LairDoors.h), activators that a robot with the M-SAT part scans.
+  A scene calls `DLC01_MechanistDoorControlScript` on the control, which goes green and opens the doors linked behind
+  it, 84 in all. That ran in the robot owner's game alone, as `DLC01Lair` is each game's own with sQuests = story and
+  the script answers no stand-in. The control is shared rather than its doors, so that the two agree. Its open state
+  (`open = yes`, the script's state GreenOn) rides the reference state, so there is no new message, and the server's
+  table and a joiner's world state carry it. The friend's game calls its own control (`ForceBlinking(false)`,
+  `ChangeState("GreenOn")`), and its lights, doors, collision and stages follow from the game's script. Only the
+  opening is said. The boss room's sealing (DLC01Lair 1050, 1300) never goes to a friend, and a friend's word waits
+  while our own lair has us sealed in (`LairDoors::Sealed`). If our lair never gets to its 2000, the shared DLC01MQ05
+  1000 opens every control here (`LairDoors::EndedElsewhere`). The entrance's control sets DLC01Lair 100 and 101 as it
+  goes green, and 101 moves DLC01MQ05 on, so it waits until both quests are under way here. A control in a fight blinks
+  and opens by its own timer once nobody fights. The state is held (`pendingRefStates`) until ours reads green, asked
+  again after 15 s. A control found open is said once a session, so a save from before this opens the doors for the
+  others when its player is in the lair. The second control of each pair never leaves its first state and is told apart
+  by the link the script holds. `lairDoors=` counts controls loaded / said / asked / opened. The three security doors
+  behind the entrance are DOORs that DLC01Lair 200 opens, set by a trigger only a robot with the part sets off. They
+  are plain doors to `DoorShare`, whose `QuietScript::saysOpen` has them said when found open too.
+
 Opened by a script or by its user and still each game's own, with no shared state yet, are a script's `PlayAnimation` or
 `PlayGamebryoAnimation` on an object when that script runs in one game only (MasterAmbushActorScript, on some ambush
 creatures, activates the lids linked to its creature as it comes out, in the game that runs the creature, or a trigger
@@ -3897,8 +3915,7 @@ and an enable or disable a script does outside a shared stage (a stage that is s
 enables, and EnableChain switches on what a runner's NPC needs). A destructible object's stages are shared
 (Destructibles), and so are the doors, gates and walls above.
 Not shared: elevators and their cars, load elevators, a load door's open state (its lock is), automatic doors, doors whose script answers OnOpen (an ambush,
-a stage), blocks activation or opens the door itself, the Mechanist's lair doors (their controls' state is each
-game's), the track system's doors, Pulowski shelters, and the story's (Vault 111, Mass Fusion).
+a stage), blocks activation or opens the door itself, the track system's doors in the Mechanist's lair, Pulowski shelters, and the story's (Vault 111, Mass Fusion).
 
 World traps (src/game/Traps.cpp, rules in src/game/TrapRules.h; protocol 50) are spent in every game: a
 mine (a placed grenade projectile, PGRE, whose projectile explodes), a tripwire (script TrapTripwire), a
@@ -5707,6 +5724,28 @@ unloads first it is put back and held again as it next loads. A save or a load p
 held after a save are made still again. Fast travel is no different: +D56330 (ID 2232905) loads the cells and puts the player in
 one of them in the same call, and the story manager works the event off in later frames. Shared corpse loot doesn't make up for
 the quest: weapons and armor are each player's own, and a friend's corpse without the quest never held the items.
+
+Ada has also been thrown about at the campsite, then gone, until a disable and an enable by console brought her back. The cause
+isn't known. What reading the code and the engine leaves open:
+
+- Her physics. `HavokGuard` never resets an actor whose 3D isn't finite, and a disable and an enable is just what makes the 3D
+  anew. A copy knocked over by a blast (the robots there blow themselves up) is also still put on its runner's path every frame
+  (`UpdateHook` asks for no knock state), while the engine runs the ragdoll and its get-up (+D359D0, ID 2232385, called by the
+  actor's animation update +C67750, ID 2229769, which puppets keep).
+- Her runner changing, or mirroring that stops and starts. A copy in a scene with our player, or one with no state for 3 s, runs
+  its own AI, and jumps back when it is mirrored again.
+- `BringIn` moving a copy whose 3D is still loading. `NpcPlace::Decide` takes any copy with no 3D for one in an unloaded cell.
+- Her parts being given to a copy one by one, each making her 3D anew.
+
+So `QuestWatch` also looks at its named references every frame while their quest runs (`ActorShake.h`, tested). A window of 3 s
+with three jumps, a body 400 units off its place, a place or body that isn't finite, or three changes of runner, mirroring, 3D or
+fall is logged with every count, the runner, the scene and our own last act on her. The body goes by a bone (COM, else Pelvis; with
+neither it isn't judged). The middle of all that is drawn on her is only said beside it, with the frames her weapon fired: a beam
+or flame of her own may move that middle while she stands still. A fall while she is beaten down in a fight, or in the 5 s after,
+isn't counted. The first steady window is logged too, so a log
+without shaking says she was watched. The two games' lines are read together, since a copy also shows its runner's shaking.
+`tools/rig/plans/automatron-ada-together.plan`, `-after` and `-there` play the campsite with both players at once, one after the
+other, and one there before.
 
 With it, the base game's objective-less kick-outs and faction outcomes are shared with the host's sQuests = safe
 (QuestFilter::SILENT, by tools/questscan.cs ALLOW_OUTCOMES; the maintainer's choice, 2026-11-11: a faction's kick-out is

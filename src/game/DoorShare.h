@@ -31,12 +31,16 @@ namespace DoorShare
 	// A script on a door that doesn't make its open state a script's (docs/script-doors-survey.md, "Doors with a script
 	// on them"). A friend's door is opened through the engine's open state, as a plain door's is: that raises no
 	// OnActivate (nor a lock change), so what these scripts do when someone activates the door happens in the game of
-	// whoever did, and only there. None of them opens or closes the door itself, blocks its activation, or answers
-	// OnOpen or OnClose.
+	// whoever did, and only there. None of them opens or closes the door itself, or answers OnOpen or OnClose. Only the
+	// lair's blocks its activation, and the engine's open state (BGSOpenCloseForm::SetOpenState, +305A90 ID 2192798) is
+	// no activation.
 	struct QuietScript
 	{
 		std::string_view script;
 		std::string_view why;
+		// One already open as a game first reads it is said too, not only one that opens while it is read. A door only a
+		// robot opens stayed shut for the others when it was open in one player's save from before it was shared.
+		bool saysOpen = false;
 	};
 	inline constexpr std::array QUIET_SCRIPTS{
 		QuietScript{ "ChainedDoor", "a door chained shut from one side (53 doors): activating it only says it is chained; the chain, an activator, unlocks it, and the lock is shared" },
@@ -47,6 +51,7 @@ namespace DoorShare
 		QuietScript{ "DefaultMusicActivateScript", "plays music when activated" },
 		QuietScript{ "PlaySoundOnActivate", "plays a sound when activated" },
 		QuietScript{ "DefaultBlockFollowerActivation", "keeps companions from being sent to it (on load)" },
+		QuietScript{ "DLC01:DLC01Lair_SecurityDoorScript", "the three security doors behind the entrance of the Mechanist's lair: blocks its activation and has the player comment on it; the lair's stage 200 opens them, set by a trigger only a robot with the quest's part sets off, and nothing shuts them", true },
 	};
 
 	// Doors with only such scripts that are still not shared: the story's (docs/script-doors-survey.md, NEVER).
@@ -76,6 +81,17 @@ namespace DoorShare
 	constexpr bool IsQuiet(std::string_view a_script)
 	{
 		return ScriptNames::Find(QUIET_SCRIPTS, a_script).has_value();
+	}
+
+	// Whether a door with this script is said when it is found open (QuietScript::saysOpen).
+	constexpr bool SaysOpen(std::string_view a_script)
+	{
+		for (const auto& quiet : QUIET_SCRIPTS) {
+			if (quiet.saysOpen && ScriptNames::Same(quiet.script, a_script)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	// Whether a reference is a plain door: a door, not an automatic one, with no script on it but the quiet ones, and not
