@@ -579,7 +579,7 @@ TEST("radio share: a lead that comes back in the middle of a later song counts n
 		void Seek(std::uint32_t, std::uint32_t) {}
 		void Stop(std::uint32_t) { ours.reset(); }
 	} engine{ own, ours };
-	const auto word = [&](std::uint32_t a_leader, std::uint8_t a_flags, std::uint32_t a_sequence, std::uint8_t a_item, RadioState a_what) {
+	const auto word = [&](std::uint32_t a_leader, std::uint8_t a_flags, std::uint16_t a_sequence, std::uint8_t a_item, RadioState a_what) {
 		a_what.playerId = a_leader;
 		a_what.flags = static_cast<std::uint8_t>(RadioState::kOn | a_flags);
 		a_what.sequence = static_cast<std::uint16_t>(a_sequence);
