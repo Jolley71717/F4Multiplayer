@@ -21,7 +21,7 @@ Combat
 - **Joining by address is now encrypted.** That covers the dedicated server as well. Before this, somebody on the network between two players could read or change what their games sent. Steam sessions were already encrypted by Steam. Set a password as well. Without one the connection is still encrypted, but nothing tells a player that it is really the host who answers.
 - When you join by address with a password, the server now has to prove that it knows the password too. If it can't, your game leaves and tells you.
 - A returning player's character and items now belong to the Steam account that first used them in that session. Another account can't take them over with a copied file. Two Steam accounts on one PC each get their own.
-- **New setting: Force Steam relay** (F1, *Settings*, *Game*). With it on, your game connects only through Steam's relay servers, so the other players' games never learn your IP address. It can be slower, it's off by default, and it counts from the next session.
+- **New setting: Force Steam relay** (F1, *Settings*, *Game*). With it on, your game connects only through Steam's relay servers in Steam sessions, so the other players' games never learn your IP address there. Joining by address doesn't use it. It can be slower, it's off by default, and it counts from the next session.
 - If the host and a joining player aren't Steam friends, both games now always use the relays.
 - Between Steam friends with the setting off, Steam still chooses the way, and friends may be able to see each other's address. Our install guide used to say that nobody ever could. That was wrong, and it's corrected.
 
