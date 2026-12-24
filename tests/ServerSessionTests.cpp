@@ -1545,7 +1545,7 @@ TEST("server session: a word about a ping goes to the others as the sender's, an
 	REQUIRE(bob);
 	f.fake->Take(1);
 
-	const auto say = [&](std::uint64_t a_from, std::uint32_t a_whose, std::uint8_t a_word) {
+	const auto say = [&](PeerId a_from, std::uint32_t a_whose, std::uint8_t a_word) {
 		f.fake->Deliver(a_from, Protocol::Encode(Protocol::PingWord{ a_whose, a_word }, MT::kPingWord));
 	};
 	Protocol::Ping ping;
