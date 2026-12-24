@@ -62,6 +62,7 @@ namespace
 			std::uint32_t     n = 0;
 			int               part = 0;  // 0 to 2: what comes next
 			Tape              plays;
+			std::uint32_t     named = 0;  // what the scene still names in the gap after it, without a place
 			bool              held = false;  // as told by the share, or by the hook
 			Clock::time_point quietUntil{};
 		};
@@ -78,6 +79,7 @@ namespace
 		std::set<std::uint32_t>   missing;   // recordings this game doesn't have
 		double                    lineLength = 1.0;  // another language's lines are longer or shorter
 		double                    songLength = 1.0;  // another recording of the song
+		milliseconds              gap = GAP;
 		bool                      throwsAway = false;  // no sound of ours lasts
 		bool                      paused = false;
 		int                       tries = 0, plays = 0, seeks = 0, holds = 0, releases = 0;
@@ -116,6 +118,11 @@ namespace
 					look.own.voiceType = IsLine(dj.plays.form) ? VOICE : 0;
 					look.own.positionMs = static_cast<std::uint32_t>(dj.plays.At(now).count());
 					look.own.durationMs = look.own.positionMs < 100 ? 0 : static_cast<std::uint32_t>(dj.plays.lasts.count());  // known a moment later
+				}
+				if (dj.plays.form == 0 && dj.named != 0 && !dj.held && now < dj.quietUntil) {
+					(IsLine(dj.named) ? look.own.info : look.own.sound) = dj.named;
+					look.own.response = IsLine(dj.named) ? 1 : 0;
+					look.own.voiceType = IsLine(dj.named) ? VOICE : 0;
 				}
 				if (const auto at = ours.find(station); at != ours.end()) {
 					look.ours = RadioShare::Sound{ now - begun[station] < 300ms ? 0 : static_cast<std::uint32_t>(at->second.At(now).count()), static_cast<std::uint32_t>(at->second.lasts.count()) };
@@ -206,8 +213,9 @@ namespace
 					continue;
 				}
 				if (dj.plays.form != 0) {
+					dj.named = dj.plays.form;
 					dj.plays = {};
-					dj.quietUntil = now + GAP;
+					dj.quietUntil = now + gap;
 					continue;
 				}
 				constexpr std::uint32_t phases[]{ 0, 1, 50 };
@@ -1001,6 +1009,24 @@ TEST("radio share: a sound the game keeps throwing away is started three times i
 	run(20s);
 	CHECK(starts.size() >= 4u);
 	CHECK(ann.Hears(CITY).form == host.Hears(CITY).form);
+}
+
+TEST("radio share: an item the leader's scene still names after its end isn't begun anew for the others")
+{
+	for (const auto gap : { 300ms, 2500ms }) {
+		Radio radio;
+		auto& host = radio.Join(HOST);
+		auto& ann = radio.Join(ANN);
+		host.gap = ann.gap = gap;
+		host.on = { CITY };
+		radio.Run(1s);
+		ann.on = { CITY };
+		radio.Run(4min);
+		const auto items = radio.heard[HOST].size();
+		CHECK(items >= 12);
+		CHECK(ann.plays <= static_cast<int>(items));
+		CHECK(ann.plays + 1 >= static_cast<int>(items));
+	}
 }
 
 TEST("radio share: a job's signal on the station is let speak, and the leader's item is joined again after it")
