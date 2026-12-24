@@ -440,6 +440,7 @@ namespace FormTranslate
 		case MessageType::kWelcome:
 		case MessageType::kChallenge:
 		case MessageType::kJoinWait:
+		case MessageType::kPasswordProof:
 		case MessageType::kReject:
 		case MessageType::kPlayerLeft:
 		case MessageType::kStoryOffer:

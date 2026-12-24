@@ -220,6 +220,11 @@ namespace Protocol
 	// explosion, rawDamage, attack, flags, blast, new fields at the end), so the victim's game makes it a real hit on its own
 	// player from its own copy of the NPC: its own perks, armor, limbs and stagger apply (src/game/RealHits.h).
 	// No new message ids, no welcome bytes, no session layout change.
+	//
+	// From 0.36.0 on a connection over UDP (a join by address, a dedicated server) is encrypted before any message: a
+	// handshake opens it and every packet after is sealed (common/SecureLink.h). A copy before 0.36 is refused at the
+	// handshake with a version refusal, and a new copy tells an old server its version the same way. The password's answer
+	// is tied to the connection, and the server proves the password back (kPasswordProof).
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -236,7 +241,7 @@ namespace Protocol
 	// The plugins a host lets differ (sIgnoredPlugins) that kLoadOrder carries: far more than a host lists.
 	inline constexpr std::size_t   MAX_IGNORED_PLUGINS = 64;
 	inline constexpr std::size_t   MAX_PASSWORD_LENGTH = 64;
-	// The password challenge (common/JoinProof.h): the server's salt and nonce, and the joiner's answer.
+	// The password challenge (common/JoinProof.h): the server's salt and nonce, the joiner's answer and the server's proof.
 	inline constexpr std::size_t   CHALLENGE_SALT_SIZE = 16;
 	inline constexpr std::size_t   CHALLENGE_NONCE_SIZE = 32;
 	inline constexpr std::size_t   PROOF_SIZE = 32;
@@ -385,7 +390,8 @@ namespace Protocol
 	//   231       a quest creature that died unshared (kReportQuestAliasDeath)
 	//   232, 233  a robot's name on another open pull request
 	//   234, 235  the radio everyone hears together (kReportRadio, kRadio)
-	//   236       the next free value. The type is one byte, so 255 is the last.
+	//   236       the server's proof of the password (kPasswordProof)
+	//   237       the next free value. The type is one byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	enum class MessageType : std::uint8_t
 	{
@@ -480,6 +486,7 @@ namespace Protocol
 		kWelcome = 101,
 		kChallenge = 157,  // the password's challenge: a salt and a nonce to answer in a hello again (Challenge)
 		kJoinWait = 161,   // the host is deciding whether to let you in (the type alone); a reject or the welcome follows
+		kPasswordProof = 236,  // the server knows the password too: its proof for the challenge just answered (PasswordProof), before the welcome or the wait
 		kReject = 102,
 		kPlayerJoined = 103,
 		kPlayerLeft = 104,
@@ -677,9 +684,9 @@ namespace Protocol
 		std::vector<std::uint8_t> proof;
 	};
 
-	// kChallenge: what a server holding a password asks of a hello that doesn't prove it: HMAC-SHA256 of the nonce under
-	// PBKDF2-HMAC-SHA256(password, salt) (common/JoinProof.h). The salt is the server's for its run; the nonce is new for
-	// each connection and good for one answer.
+	// kChallenge: what a server holding a password asks of a hello that doesn't prove it: HMAC-SHA256 of the nonce and the
+	// connection's channel binding under Argon2id(password, salt) (common/JoinProof.h). The salt is the server's for its
+	// run; the nonce is new for each connection and good for one answer.
 	struct Challenge
 	{
 		std::vector<std::uint8_t> salt;   // CHALLENGE_SALT_SIZE bytes
@@ -3548,6 +3555,35 @@ namespace Protocol
 		msg.salt = r.Bytes(CHALLENGE_SALT_SIZE);
 		msg.nonce = r.Bytes(CHALLENGE_NONCE_SIZE);
 		if (!r.Ok() || !r.AtEnd() || msg.salt.size() != CHALLENGE_SALT_SIZE || msg.nonce.size() != CHALLENGE_NONCE_SIZE) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kPasswordProof: once a joiner's answer to kChallenge checked out, the server's own answer for the same nonce and
+	// connection under another label (JoinProof::ServerProof). A joiner who answered a challenge takes no welcome (nor a
+	// wait for the host) before it: someone without the password can't play the host to them.
+	struct PasswordProof
+	{
+		std::vector<std::uint8_t> proof;  // PROOF_SIZE bytes
+
+		bool operator==(const PasswordProof&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const PasswordProof& a_msg)
+	{
+		Writer w{ MessageType::kPasswordProof };
+		w.Bytes(a_msg.proof);
+		return w.Data();
+	}
+
+	inline std::optional<PasswordProof> DecodePasswordProof(std::span<const std::uint8_t> a_data)
+	{
+		Reader        r{ a_data };
+		PasswordProof msg;
+		r.U8();
+		msg.proof = r.Bytes(PROOF_SIZE);
+		if (!r.Ok() || !r.AtEnd() || msg.proof.size() != PROOF_SIZE) {
 			return std::nullopt;
 		}
 		return msg;

@@ -176,6 +176,10 @@ namespace Session
 		std::set<std::uint32_t>           joinersToldOf;  // the waiting joiners (HostInfo::Waiting::id) the HUD already said so for
 		// The hello we sent the connection that is up, kept to say again with the answer to a password challenge (kChallenge).
 		Protocol::Hello                   sentHello;
+		// Our answers to the password's challenges, and whether the server proved the password back on this connection: a
+		// server that asked and didn't is not the host whose password we have, and none of its session is taken.
+		JoinProof::Joiner                 joiner;
+		bool                              unprovenAfterPoll = false;
 		// The password typed for this join by address (the menu's "Type the host's password"): kept in memory only, for the
 		// address it was typed for, never written to the ini or the log, and never our own host password. Forgotten once that
 		// server says it is wrong (net/JoinPassword.h).
@@ -660,6 +664,10 @@ namespace Session
 			return joinPassword.For(serverAddress);
 		}
 
+		// Whether the server's welcome or wait may be taken. A password typed for a join by address has to be proved by that
+		// server; our own server never asks us, and a Steam friend's session may have none.
+		bool MayEnter() { return joiner.MayEnter(!hostedServer && client == &udpClient && !joinPassword.For(serverAddress).empty()); }
+
 		void HandlePacket(std::span<const std::uint8_t> a_data);
 
 		// Every packet we get: in our numbering, or not at all when what it is about has none here.
@@ -708,6 +716,10 @@ namespace Session
 			case MessageType::kWelcome:
 				if (welcomed) {
 					break;  // one welcome per connection: a second would reset the world counters mid-session
+				}
+				if (!MayEnter()) {
+					unprovenAfterPoll = true;  // it never proved the password we answered with, or typed
+					break;
 				}
 				if (const auto msg = Protocol::DecodeWelcome(a_data)) {
 					if (SessionSteps::OnWelcome(binding, WorldSync::Loot(), hostedServer != nullptr, *msg) == CharacterBinding::Step::kLeave) {
@@ -815,9 +827,9 @@ namespace Session
 				break;
 			case MessageType::kChallenge:
 				// The server wants the password proved: our hello again, with the answer in it (the password never leaves).
+				// The answer is tied to this connection, and the server must prove the password back (kPasswordProof).
 				if (const auto msg = Protocol::DecodeChallenge(a_data); msg && !welcomed) {
-					const auto key = JoinProof::DeriveKey(AnswerPassword(), msg->salt);
-					const auto answer = key ? JoinProof::Answer(*key, msg->nonce) : std::nullopt;
+					const auto answer = joiner.Answer(AnswerPassword(), msg->salt, msg->nonce, client->ChannelBinding());
 					if (answer) {
 						auto hello = sentHello;
 						hello.password.clear();
@@ -829,11 +841,21 @@ namespace Session
 						}
 					} else {
 						REX::WARN("Session: the password challenge could not be answered");
+						unprovenAfterPoll = unprovenAfterPoll || joiner.AskedTooOften();
 					}
+				}
+				break;
+			case MessageType::kPasswordProof:
+				if (const auto msg = Protocol::DecodePasswordProof(a_data); msg && !welcomed && !joiner.OnServerProof(msg->proof)) {
+					unprovenAfterPoll = true;  // not the proof of the password we answered with
 				}
 				break;
 			case MessageType::kJoinWait:
 				if (Protocol::DecodeJoinWait(a_data) && !welcomed) {
+					if (!MayEnter()) {
+						unprovenAfterPoll = true;
+						break;
+					}
 					Notify("session.join_waiting");
 				}
 				break;
@@ -2030,13 +2052,14 @@ namespace Session
 		PERF_NEXT(perf, "Packets");
 		// Events first: reconnecting must not happen before a disconnect has been handled.
 		for (auto& event : client->Poll()) {
-			if (leaveAfterPoll) {
-				break;
+			if (leaveAfterPoll || unprovenAfterPoll) {
+				break;  // nothing more of this connection is taken
 			}
 			switch (event.type) {
 			case ClientConnection::Event::Type::kConnected:
 				{
 					lastFailure = ClientConnection::Failure::kNone;
+					joiner.Reset();
 					const auto& settings = Config::Get();
 					Protocol::Hello hello;
 					hello.contentHash = contentHash;
@@ -2101,6 +2124,15 @@ namespace Session
 		if (std::exchange(removedAfterPoll, false)) {
 			REX::INFO("Session: the host removed us or refused us for a ban; not reconnecting");
 			Leave();
+		}
+		if (std::exchange(unprovenAfterPoll, false)) {
+			// Someone who doesn't have the password answers at that address (or the host changed it): not joined, not retried.
+			REX::WARN("Session: the server did not prove it has the session's password; left, not reconnecting");
+			if (!joiner.WasAsked()) {
+				joinPassword.NotAsked(serverAddress);  // the host may have taken the password off: joining again is the player's choice
+			}
+			Leave();
+			Notify("session.server_unproven");
 		}
 
 		PERF_NEXT(perf, "Hosting");

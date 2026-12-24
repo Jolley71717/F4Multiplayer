@@ -26,6 +26,27 @@
     from any other address (loopback is always allowed) is dropped with `enet_peer_disconnect_now`, its data
     `AddressAllowList::REFUSED` (a game that knows it says why and tries again in a minute), before it gets a
     peer id, so none of its packets reaches a decoder. Empty = every address. ENet here is IPv4 only.
+  - Every ENet connection is encrypted from 0.36.0 on (`common/SecureLink.h`, `common/LinkCrypto.h`, libsodium),
+    loopback included; Steam's are Steam's own. When ENet's connection is up the client sends, reliably on
+    channel 0, a handshake (type byte 0, which no message has, so an older server passes it by; "F4LK"; the link
+    version, 1; its mod version; a new X25519 public key) and then a version hello (a hello cut after its mod
+    version, which every server since 0.24.0 reads before anything else). The server answers with its own handshake
+    and both make one key per direction (`crypto_kx`) and a channel binding, BLAKE2b-256 of "F4MP link v1" and both
+    public keys. After that each packet is `counter (8 bytes, little-endian) | XChaCha20-Poly1305 ciphertext | tag
+    (16)`: the counter counts the sender's packets on both channels and makes the nonce, and the ENet channel is the
+    associated data. Each channel has its own replay window of 2048 counters (a reliable packet ENet resends can
+    come far behind the state channel's newest); anything replayed, older than the window, changed or in plaintext
+    is dropped and counted, and the server logs the count at most once a minute. The server's transport reports a
+    connection at once (so the per-address limits count it) but hands the server nothing until the link is open,
+    and drops one that hasn't opened it in 5 s. A first packet that is a whole hello (a copy before 0.36) or a
+    handshake of another version or minor is answered with a plaintext version refusal naming both versions, and
+    the connection ends; before its link is open a client takes no plaintext but such a refusal, so a new joiner of
+    an old server is told the host should update. The password's answer to `kChallenge` is HMAC-SHA256 under
+    Argon2id(password, salt) of "F4MP join v2", the nonce and the binding (empty over Steam), so an answer carried
+    to another connection fails there; once it checks out the server sends `kPasswordProof` (the same under "F4MP
+    server v1") before the welcome or the wait, and a joiner that answered a challenge, or whose player typed a
+    password for that address, leaves a server that doesn't prove the password back. It answers three challenges on
+    a connection at most (`JoinProof::Joiner`).
   - Steam (`src/steam/`): `ISteamNetworkingMessages`, addressed by Steam ID ("steam:<id>"). Data and control (1-byte keepalive/goodbye) use separate channels per
     direction (0/2 to the server, 1/3 to players). The first keepalive opens a connection, silence
     for 20 s closes it.
