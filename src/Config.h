@@ -164,6 +164,10 @@ namespace Config
 		std::uint32_t keyEmoteCheer = 0x72;  // F3: cheer
 		std::uint32_t keyEmoteClap = 0x73;   // F4: clap
 
+		// Every Steam connection, joining or hosting, goes through Valve's relays, so nobody is told our IP address
+		// (net/RelayRule.h). Off, that holds only with players who are no Steam friends of ours.
+		bool forceSteamRelay = false;
+
 		// Proximity voice chat through Steam: hold keyVoice to talk (or always, with an open mic).
 		// You hear a friend at full volume within 8 m, fading out at voiceRange meters (0 = you hear
 		// everyone, wherever they are). Only incoming voices use it.

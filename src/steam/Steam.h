@@ -28,11 +28,16 @@ namespace Steam
 
 	// Hosting keeps a friends-only lobby open, so friends can join from the Steam overlay or friends
 	// list, and accepts connections from its members and from Steam friends.
-	void StartHosting(std::size_t a_maxPlayers);
+	// a_forceRelay: bForceSteamRelay (net/RelayRule.h).
+	void StartHosting(std::size_t a_maxPlayers, bool a_forceRelay);
 	void StopHosting();
 
 	// The host the player chose to join (accepted an invite or clicked "Join Game"). Returned once.
 	[[nodiscard]] std::optional<SteamApi::SteamId> TakeJoinTarget();
+
+	// Right before each connection to a host: sets whether it goes through Steam's relays only (net/RelayRule.h). False: it
+	// must, and Steam couldn't be set to it, so it isn't to be made.
+	[[nodiscard]] bool Reach(SteamApi::SteamId a_host, bool a_forceRelay);
 
 	// Opens the Steam overlay's invite dialog for the current lobby.
 	bool OpenInviteDialog();

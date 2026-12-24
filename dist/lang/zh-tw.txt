@@ -18,6 +18,7 @@ session.banned = 多人連線：主機已將你封鎖，移出了房間
 session.disconnected = 多人連線：已斷線
 session.hosting_cant_join = 多人連線：你正在擔任主機，所以無法加入好友。請先在 {key} 選單中選擇「停止擔任主機」。
 session.cant_enter = 多人連線：無法加入該遊戲。它可能已經結束或已額滿
+session.no_relay = 多人連線：未加入。無法讓 Steam 使用中繼伺服器，否則主機可能會看到你的 IP 位址。
 session.host_waits_for_world = 多人連線：本遊戲設為擔任主機（F4Multiplayer.ini 中的 bHost = true），所以無法加入好友。請在 {key} 選單中選擇「停止擔任主機」，或將 bHost 設為 false。
 session.host_off_unfinished = 多人連線：上次主機還沒啟動完遊戲就關閉了，所以這次不會自動擔任主機。要擔任主機，請在 {key} 選單中選擇「建立房間」。
 session.call_guard = 多人連線：遊戲中載入的某個東西破壞了對 Windows 或 Steam 的呼叫（{call}）；本模組已修復。如果在擔任主機或加入時遊戲當機，本模組的日誌會寫明是什麼攔截了這個呼叫。
@@ -499,6 +500,8 @@ menu.xp_share = 好友經驗值分成
 menu.xp_share_what = 好友擊殺獲得的經驗值中，你也能得到的比例
 menu.run_in_background = 背景執行
 menu.run_in_background_what = 工作階段中，按 Alt+Tab 切換視窗後遊戲繼續執行
+menu.force_relay = 強制使用 Steam 中繼
+menu.force_relay_what = 加入或擔任主機時，你的所有 Steam 連線都經過 Steam 的中繼伺服器，其他玩家看不到你的 IP 位址；可能會變慢（下次工作階段生效）
 menu.player_name = 你的名稱
 menu.player_name_what = 好友看到的名稱；自訂名稱會寫入 ini 檔
 menu.language = 語言

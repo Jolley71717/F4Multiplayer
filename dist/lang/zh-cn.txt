@@ -18,6 +18,7 @@ session.banned = 多人联机：主机已将你封禁，移出了房间
 session.disconnected = 多人联机：已断开连接
 session.hosting_cant_join = 多人联机：你正在当主机，所以无法加入好友。请先在 {key} 菜单里选择“停止当主机”。
 session.cant_enter = 多人联机：无法加入该游戏。它可能已经结束或已满员
+session.no_relay = 多人联机：未加入。无法让 Steam 使用中继服务器，否则主机可能会看到你的 IP 地址。
 session.host_waits_for_world = 多人联机：本游戏设为当主机（F4Multiplayer.ini 里的 bHost = true），所以无法加入好友。请在 {key} 菜单里选择“停止当主机”，或把 bHost 设为 false。
 session.host_off_unfinished = 多人联机：上次主机还没启动完游戏就关闭了，所以这次不会自动当主机。要当主机，请在 {key} 菜单里选择“创建房间”。
 session.call_guard = 多人联机：游戏中加载的某个东西破坏了对 Windows 或 Steam 的调用（{call}）；本模组已修复。如果在当主机或加入时游戏崩溃，本模组的日志会写明是什么拦截了这个调用。
@@ -499,6 +500,8 @@ menu.xp_share = 好友经验分成
 menu.xp_share_what = 好友击杀获得的经验中，你也能得到的比例
 menu.run_in_background = 后台运行
 menu.run_in_background_what = 会话中，按 Alt+Tab 切换窗口后游戏继续运行
+menu.force_relay = 强制使用 Steam 中继
+menu.force_relay_what = 加入或当主机时，你的所有 Steam 连接都经过 Steam 的中继服务器，其他玩家看不到你的 IP 地址；可能会变慢（下次会话生效）
 menu.player_name = 你的名字
 menu.player_name_what = 好友看到的名字；自定义名字会写入 ini 文件
 menu.language = 语言

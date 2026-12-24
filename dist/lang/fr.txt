@@ -22,6 +22,7 @@ session.banned = Multijoueur : l'hôte vous a banni de la session
 session.disconnected = Multijoueur : déconnecté
 session.hosting_cant_join = Multijoueur : vous hébergez, vous ne pouvez donc pas rejoindre des amis. Choisissez d'abord Ne plus héberger dans le menu {key}.
 session.cant_enter = Multijoueur : impossible de rejoindre cette partie. Elle est peut-être terminée ou complète.
+session.no_relay = Multijoueur : partie non rejointe. Impossible de régler Steam sur ses relais, et sans eux l'hôte pourrait voir votre adresse IP.
 session.host_waits_for_world = Multijoueur : cette partie est réglée pour héberger (bHost = true dans F4Multiplayer.ini), elle ne peut donc pas rejoindre des amis. Choisissez Ne plus héberger dans le menu {key}, ou réglez bHost sur false.
 session.host_off_unfinished = Multijoueur : la dernière fois, l'hébergement n'a pas fini de démarrer (le jeu s'est fermé avant), cette partie n'hébergera donc pas d'elle-même. Choisissez Héberger une session dans le menu {key} pour héberger.
 session.call_guard = Multijoueur : quelque chose de chargé dans le jeu a perturbé un appel à Windows ou Steam ({call}) ; le mod l'a réparé. Si le jeu plante en hébergeant ou en rejoignant, le journal du mod indique ce qui intercepte cet appel.
@@ -503,6 +504,8 @@ menu.xp_share = Part de l'XP des amis
 menu.xp_share_what = quelle part de l'XP d'une élimination d'un ami vous recevez aussi
 menu.run_in_background = Tourner en arrière-plan
 menu.run_in_background_what = en session, votre jeu continue de tourner quand vous faites alt-tab
+menu.force_relay = Forcer les relais Steam
+menu.force_relay_what = toutes vos connexions Steam, pour rejoindre ou héberger, passent par les relais de Steam, donc les autres joueurs ne voient pas votre adresse IP ; cela peut être plus lent (dès votre prochaine session)
 menu.player_name = Votre nom
 menu.player_name_what = le nom que voient les amis ; un nom personnel s'écrit dans le fichier ini
 menu.language = Langue
