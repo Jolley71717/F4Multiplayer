@@ -3,6 +3,7 @@
 // up through the real server, their status and Revive messages encoded and decoded as the plugin sends them.
 
 #include "Test.h"
+#include "SourceTree.h"
 #include "sim/Sim.h"
 
 #include "game/DownRules.h"
@@ -223,11 +224,13 @@ namespace
 		DownRules::Helper helper;
 		Body              body;
 		bool              withFriends = true;
+		bool              nobodyLeft = false;  // every friend is down or dead (RemotePlayers::NobodyLeftToHelp)
 		bool              paused = false;  // the pause menu is open
 		bool              fighting = false;  // in combat
 		bool              console = false;   // the console is open (or just was)
 		Clock::duration   gameDownTime = DownRules::GAME_DOWN_TIME;  // the game's settings for its own essential down
 		int               downNotices = 0;
+		int               everybodyNotices = 0;
 		int               kills = 0;
 		int               lastRevives = 0;
 		int               revivesBack = 0;
@@ -290,7 +293,7 @@ namespace
 			const DownRules::Facts facts{ .enabled = withFriends && self.GetRules().revive, .essential = body.essential, .down = body.down, .dead = DownRules::Dead(lifeState, body.dead || body.down), .paused = paused, .inCombat = fighting, .console = console,
 				.knockedOver = body.knockedOver, .sneaking = body.sneaking && !(body.sneakHiddenDown && body.down), .bleedOutCamera = body.bleedOutCamera || body.CameraHasBleedOut(),
 				.bleedOutLayer = body.bleedOutLayer, .cameraLoop = body.camera.Loops(), .inTransition = body.camera.current == DownRules::Camera::TRANSITION,
-				.keptEssential = body.keptEssential, .gameDownTime = gameDownTime };
+				.keptEssential = body.keptEssential, .nobodyLeft = withFriends && nobodyLeft, .gameDownTime = gameDownTime };
 			const auto             step = self.Frame(facts, a_now);
 			if (step.essential) {
 				body.essential = *step.essential;
@@ -359,6 +362,7 @@ namespace
 				++body.trims;
 			}
 			downNotices += step.wentDown;
+			everybodyNotices += step.everybodyDown;
 			revivesBack += step.revivesBack;
 			if (step.secondsLeft >= 0) {
 				reminders.push_back(step.secondsLeft);
@@ -789,6 +793,240 @@ TEST("downed: the last friend leaving does not kill: the player bleeds out on th
 	}
 }
 
+// ---- everybody down ----------------------------------------------------------------------------------
+TEST("downed: with every friend down too, the down ends after 2 s as a bleed-out does, once")
+{
+	// Nobody could come, and everybody lay there for the rest of the 45 s.
+	Game game;
+	auto now = Start();
+	game.Run(now, 1s);
+	game.nobodyLeft = true;  // the friend is down already
+	game.Run(now, 10s);
+	CHECK(game.kills == 0);  // up: nothing to end
+	game.body.LethalHit();
+	game.Run(now, DownRules::EVERYBODY_DOWN);
+	CHECK(game.self.Now() == Phase::kDown);
+	CHECK(game.kills == 0);
+	game.Run(now, 1s);
+	CHECK(game.kills == 1);
+	CHECK(game.body.dead);
+	CHECK(game.everybodyNotices == 1);
+	CHECK(game.self.bleedOuts == 1);
+	CHECK(game.self.everybodyDowns == 1);
+	CHECK(game.reminders.empty());
+	game.Run(now, 10s);  // the death screen: nothing more
+	CHECK(game.kills == 1);
+	CHECK(game.everybodyNotices == 1);
+	CHECK(game.downNotices == 1);
+
+	// The save that loads after the death is a fresh start, and the next down's wait is its own.
+	game.body = {};
+	CHECK(!game.self.Loaded(false, now));
+	game.nobodyLeft = false;
+	game.Run(now, 1s);
+	CHECK(game.self.Now() == Phase::kUp);
+	game.nobodyLeft = true;
+	game.body.LethalHit();
+	game.Run(now, DownRules::EVERYBODY_DOWN);
+	CHECK(game.kills == 1);
+}
+
+TEST("downed: a friend who can help again within the 2 s starts the wait over, and their help still counts")
+{
+	Game game;
+	auto now = Start();
+	game.Run(now, 1s);
+	game.body.LethalHit();
+	game.Run(now, 5s);
+	game.nobodyLeft = true;
+	game.Run(now, 1900ms);
+	game.nobodyLeft = false;  // up at 1.9 s
+	game.Run(now, FRAME);
+	game.nobodyLeft = true;  // and down again
+	game.Run(now, 1900ms);
+	CHECK(game.kills == 0);
+	CHECK(game.self.Now() == Phase::kDown);
+	game.nobodyLeft = false;
+	CHECK(game.Revived(now));
+	game.nobodyLeft = true;  // the helper goes down as we get up: the help-up is ours all the same
+	game.Run(now, 10s);
+	CHECK(game.kills == 0);
+	CHECK(game.self.Now() == Phase::kUp);
+	CHECK(!game.body.down);
+
+	// Down again with the friend still down: 2 s of its own.
+	game.body.LethalHit();
+	game.Run(now, 1500ms);
+	CHECK(game.kills == 0);
+	game.Run(now, 1s);
+	CHECK(game.kills == 1);
+}
+
+TEST("downed: help that arrives while the helper goes down is not cut off")
+{
+	// The helper was hit as their 2 s were done: they are down before their help-up is here.
+	Game game;
+	auto now = Start();
+	game.Run(now, 1s);
+	game.body.LethalHit();
+	game.Run(now, 3s);
+	game.nobodyLeft = true;
+	game.Run(now, 1500ms);
+	CHECK(game.Revived(now));
+	game.Run(now, 10s);
+	CHECK(game.self.Now() == Phase::kUp);
+	CHECK(game.kills == 0);
+	CHECK(game.everybodyNotices == 0);
+}
+
+TEST("downed: the wait for everybody down stands still in a menu, and a game that hung doesn't end it")
+{
+	Game game;
+	auto now = Start();
+	game.Run(now, 1s);
+	game.body.LethalHit();
+	game.Run(now, 1s);
+	game.nobodyLeft = true;
+	game.Run(now, 1s);
+	game.paused = true;
+	game.Run(now, 10s);
+	CHECK(game.kills == 0);
+	game.paused = false;
+	game.Run(now, 500ms);
+	CHECK(game.kills == 0);
+	game.Run(now, 1s);  // the second goes on where it stood
+	CHECK(game.kills == 1);
+
+	// One frame that took 5 s: what the friends did meanwhile isn't read yet.
+	Game hung;
+	now = Start();
+	hung.Run(now, 1s);
+	hung.nobodyLeft = true;
+	hung.body.LethalHit();
+	hung.Run(now, 500ms);
+	now += 5s;
+	hung.Run(now, FRAME);
+	CHECK(hung.kills == 0);
+	hung.Run(now, 2s);
+	CHECK(hung.kills == 1);
+
+	// In the menu, the bleed-out's own time runs on as ever.
+	Game menu;
+	now = Start();
+	menu.Run(now, 1s);
+	menu.nobodyLeft = true;
+	menu.body.LethalHit();
+	menu.Run(now, 1s);
+	menu.paused = true;
+	menu.Run(now, DownRules::BLEEDOUT_TIME + 1s);
+	CHECK(menu.self.bleedOuts == 1);
+	CHECK(menu.everybodyNotices == 0);
+}
+
+TEST("downed: a kill for everybody down that does not take is tried again, and never puts the player down again")
+{
+	Game game;
+	game.body.killIgnored = true;
+	game.body.standUpFrames = 1000;  // the game leaves them on the ground
+	auto now = Start();
+	game.Run(now, 1s);
+	game.nobodyLeft = true;
+	game.body.LethalHit();
+	game.Run(now, DownRules::EVERYBODY_DOWN + 500ms);
+	CHECK(game.kills == 1);
+	CHECK(game.self.Now() == Phase::kBledOut);
+	game.Run(now, DownRules::KILL_RETRY + FRAME);
+	CHECK(game.kills == 2);
+	game.nobodyLeft = false;  // a friend is back: too late for this one
+	game.body.killIgnored = false;
+	game.Run(now, DownRules::KILL_RETRY + 1s);
+	CHECK(game.body.dead);
+	CHECK(game.downNotices == 1);
+	CHECK(game.everybodyNotices == 1);
+	CHECK(game.self.bleedOuts == 1);
+}
+
+TEST("downed: everybody down ends no down a script's essential keeps, and none while the game has the player up")
+{
+	Game memory;
+	memory.body.keptEssential = true;
+	auto now = Start();
+	memory.Run(now, 1s);
+	memory.nobodyLeft = true;
+	memory.body.LethalHit();
+	memory.Run(now, 30s);
+	CHECK(memory.kills == 0);
+	CHECK(memory.everybodyNotices == 0);
+
+	// The game keeps them up while they wait: no time on the ground, so none toward the end.
+	Game up;
+	up.body.putDownIgnored = true;
+	now = Start();
+	up.Run(now, 1s);
+	up.body.LethalHit();
+	up.Run(now, 1s);
+	up.nobodyLeft = true;
+	up.body.Up(true);
+	up.Run(now, 10s);
+	CHECK(up.kills == 0);
+	CHECK(up.self.Now() == Phase::kUp);
+
+	// ... and put down again after 3 s of that, they have their 2 s on the ground.
+	Game again;
+	again.body.putDownIgnored = true;
+	now = Start();
+	again.Run(now, 1s);
+	again.body.LethalHit();
+	again.Run(now, 1s);
+	again.nobodyLeft = true;
+	again.body.Up(true);
+	again.Run(now, 3s);
+	again.body.putDownIgnored = false;
+	again.Run(now, 1s);
+	CHECK(again.body.down);
+	CHECK(again.kills == 0);
+	again.Run(now, 2s);
+	CHECK(again.kills == 1);
+}
+
+TEST("downed: who can still help: up anywhere, loading, or not heard since a load; nobody left takes a friend, and all of them down or dead")
+{
+	using Seen = DownRules::FriendSeen;
+	const Seen up{ .health = 1 };
+	const Seen down{ .downed = true, .health = 40 };
+	const Seen dead{ .health = 0 };
+	const Seen loading{ .health = 0, .loading = true, .told = false };
+	const Seen loaded{ .health = 0, .told = false };  // back from the load a death made, that death their last word
+	const auto left = [](std::vector<Seen> a_friends) { return DownRules::NobodyLeft(a_friends); };
+	CHECK(!left({}));  // alone: the bleed-out's own time, for a friend who comes back
+	CHECK(!left({ up }));
+	CHECK(!left({ Seen{} }));
+	CHECK(left({ down }));
+	CHECK(left({ dead }));
+	CHECK(left({ down, dead }));
+	CHECK(left({ dead, down, down }));
+	CHECK(!left({ loading }));
+	CHECK(!left({ loaded }));
+	CHECK(!left({ Seen{ .downed = true, .loading = true } }));
+	for (const auto& able : { up, loading, loaded }) {
+		CHECK(!left({ able, down }));
+		CHECK(!left({ down, able }));
+		CHECK(!left({ dead, able, down }));
+	}
+}
+
+TEST("downed: a player the game has down for a script is told to friends as hurt, not as dead")
+{
+	// Told dead, a friend in DiMA's memory would have ended the others' downs, and "died" was said of them.
+	const auto told = DownRules::StatusHealth(true, true, 0.0f, 100.0f);
+	CHECK(told > 0);
+	CHECK(DownRules::CanStillHelp({ .downed = false, .health = told }));
+	CHECK(!DownRules::CanStillHelp({ .downed = false, .health = DownRules::StatusHealth(true, false, 0.0f, 100.0f) }));
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	CHECK(SourceTree::Read(*root / "src" / "game" / "Party.cpp").find("Downed::IsDown() || Downed::DownForScript()") != std::string::npos);
+}
+
 TEST("downed: giving up while being helped up is ignored")
 {
 	Game game;
@@ -1189,6 +1427,11 @@ namespace
 	void Tick(Sim::Session& a_session, std::span<Player*> a_players, Clock::time_point a_now)
 	{
 		for (const auto player : a_players) {
+			std::vector<DownRules::FriendSeen> friends;
+			for (const auto& [id, seen] : player->client.Friends()) {
+				friends.push_back(seen.status ? DownRules::FriendSeen{ .downed = seen.status->downed, .health = seen.status->health } : DownRules::FriendSeen{ .told = false });
+			}
+			player->game.nobodyLeft = DownRules::NobodyLeft(friends);
 			player->game.Frame(a_now);
 			const auto status = player->Status();
 			if (player->told != status) {
@@ -1337,6 +1580,71 @@ TEST("downed: through the server, two friends next to the downed host: only one 
 	CHECK(host.game.self.revives == 1);
 	CHECK(host.game.self.Now() == Phase::kUp);
 	CHECK(host.game.body.trims == 1);
+}
+
+TEST("downed: through the server, both down end within seconds of each other, and one of them up again helps the other")
+{
+	Sim::Session s;
+	Player       host{ s.Host() };
+	Player       vm{ s.Player("VM") };
+	REQUIRE(host.client.Join());
+	REQUIRE(vm.client.Join());
+	std::array<Player*, 2> players{ &host, &vm };
+	auto                   now = Start();
+	vm.x = 5000.0f;
+	Play(s, players, now, 1s);
+	host.game.body.LethalHit();
+	Play(s, players, now, 10s);
+	CHECK(host.game.kills == 0);  // the friend is far off, but on their feet
+	vm.game.body.LethalHit();
+	Play(s, players, now, 5s);
+	CHECK(host.game.body.dead);
+	CHECK(vm.game.body.dead);
+	CHECK(host.game.everybodyNotices == 1);
+	CHECK(vm.game.everybodyNotices == 1);
+	CHECK(host.game.kills == 1);
+	CHECK(vm.game.kills == 1);
+
+	// Each loads its own save: both up, and a down alone waits for help again.
+	for (const auto player : players) {
+		player->game.body = {};
+		player->game.self.Loaded(false, now);
+	}
+	vm.x = 0.0f;
+	Play(s, players, now, 1s);
+	host.game.body.LethalHit();
+	Play(s, players, now, 10s);
+	CHECK(host.game.self.Now() == Phase::kUp);
+	CHECK(vm.helpedUp == 1);
+	CHECK(host.game.kills == 1);
+}
+
+TEST("downed: through the server, three players: one on their feet keeps the others' downs going; dead or down, nobody does")
+{
+	Sim::Session s;
+	Player       host{ s.Host() };
+	Player       ben{ s.Player("Ben") };
+	Player       cat{ s.Player("Cat") };
+	REQUIRE(host.client.Join());
+	REQUIRE(ben.client.Join());
+	REQUIRE(cat.client.Join());
+	std::array<Player*, 3> players{ &host, &ben, &cat };
+	auto                   now = Start();
+	ben.x = 5000.0f;
+	cat.x = 10000.0f;
+	Play(s, players, now, 1s);
+	host.game.body.LethalHit();
+	ben.game.body.LethalHit();
+	Play(s, players, now, 10s);
+	CHECK(host.game.kills == 0);
+	CHECK(ben.game.kills == 0);
+	cat.game.body.dead = true;  // out of revives: a real death
+	Play(s, players, now, 5s);
+	CHECK(host.game.everybodyNotices == 1);
+	CHECK(ben.game.everybodyNotices == 1);
+	CHECK(cat.game.everybodyNotices == 0);
+	CHECK(host.game.body.dead);
+	CHECK(ben.game.body.dead);
 }
 
 TEST("downed: a character down is not dead, though the game's IsDead says so; dying and dead are")

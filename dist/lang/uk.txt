@@ -169,6 +169,7 @@ down.cant_help_fighting = Неможливо підняти {player} під ча
 down.bleed_out_loads_save = Якщо ніхто не допоможе вам протягом {n} с, ви помрете, і гра завантажить останнє збереження
 down.death_loads_save = Якщо ви помрете, гра завантажить ваше останнє збереження
 down.no_save = Не можна зберегтися, поки вас тяжко поранено
+down.everybody = Усіх повалено.
 
 # --- The host's rules for being down, as a joiner is told them ---
 rules.host = Правила хоста: {rules}

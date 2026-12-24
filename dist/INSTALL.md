@@ -485,6 +485,9 @@ next to you for 2 seconds helps you up (with 30% health). When a friend goes dow
 you to them. If nobody comes within 45 seconds, or you hold F7, you die as usual. The host can turn this off
 with `bRevive = false`.
 
+When everybody is down or dead at once, nobody can help any more: it ends after 2 seconds instead of the whole time, and
+each game loads its last save.
+
 The host can make it harder (their ini sets it for everyone; a joiner's own settings aren't used):
 the time to bleed out (`iBleedOutSeconds`), to help up (`fReviveSeconds`), the health you get up with
 (`iReviveHealth`), how many times each player can be helped up per fight or per so many minutes
