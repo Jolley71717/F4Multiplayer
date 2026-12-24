@@ -5934,13 +5934,15 @@ namespace DevCommands
 			return SyncAnimProbe::Describe();
 		}
 
-		// pairidle <actorHex> <idleHex> <targetHex>: plays an idle on the actor with the target through its AI process, as a
-		// friend's kill move would be replayed (find kill moves with `idles KillMove`).
+		// pairidle <actorHex> <idleHex> <targetHex> [untested]: plays an idle on the actor with the target through its AI process, if
+		// the idle's own conditions hold; untested: whether or not they do, as a friend's kill move is replayed (find kill moves with
+		// `idles KillMove`).
 		std::string PairIdle(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);
-			const auto usage = "error: usage: pairidle <actorHex> <idleHex> <targetHex>";
-			if (args.size() != 3) {
+			const auto usage = "error: usage: pairidle <actorHex> <idleHex> <targetHex> [untested]";
+			const bool untested = args.size() == 4 && args[3] == "untested";
+			if (args.size() != 3 && !untested) {
 				return usage;
 			}
 			const auto actorRef = LookupRef(args[0]);
@@ -5951,7 +5953,7 @@ namespace DevCommands
 			if (!actor || !idle || !target) {
 				return usage;
 			}
-			return SyncAnimProbe::PlayPaired(actor, idle, target);
+			return SyncAnimProbe::PlayPaired(actor, idle, target, !untested);
 		}
 
 		std::string SyncMark(std::string_view a_args)
