@@ -163,7 +163,7 @@ TEST("server grabs: passed on from the game that runs the attacker, near its vic
 	const auto alice = JoinAs(f, 1, "Alice");
 	const auto bob = JoinAs(f, 2, "Bob");
 	const auto mallory = JoinAs(f, 3, "Mallory");
-	const auto at = [&](std::uint64_t a_peer, float a_x) {
+	const auto at = [&](PeerId a_peer, float a_x) {
 		Protocol::PlayerState state;
 		state.worldspace = 0x3C;
 		state.x = a_x;
@@ -172,13 +172,13 @@ TEST("server grabs: passed on from the game that runs the attacker, near its vic
 	at(1, 0.0f);
 	at(2, 300.0f);
 	at(3, -90000.0f);  // across the map
-	const auto claim = [&](std::uint64_t a_peer, std::uint32_t a_ref) {
+	const auto claim = [&](PeerId a_peer, std::uint32_t a_ref) {
 		f.fake->Deliver(a_peer, Protocol::Encode(std::vector<Protocol::ActorClaim>{ { a_ref, Protocol::ClaimReason::kUnowned } }));
 	};
 	claim(1, CLAW);
 	claim(3, OTHER);
 	Clear(f, { 1, 2, 3 });
-	const auto say = [&](std::uint64_t a_peer, std::uint32_t a_attacker, std::uint32_t a_victim, std::uint8_t a_over = 0) {
+	const auto say = [&](PeerId a_peer, std::uint32_t a_attacker, std::uint32_t a_victim, std::uint8_t a_over = 0) {
 		f.fake->Deliver(a_peer, Protocol::Encode(Protocol::PlayerGrab{ 999, a_attacker, a_victim, GRAB, 7, a_over }, MT::kReportPlayerGrab));
 	};
 
