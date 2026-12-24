@@ -378,7 +378,7 @@ namespace Dialogue
 			const auto people = paused ? People{} : LookAtPeople(speaker.get(), scene);  // nothing of the world looked at under a loading screen
 			// Not the session's scene: only a friend's stages end that one here (SceneHold).
 			const bool sceneForeign = scene && scene->GetFormID() != QuestSync::SessionScene() && (people.sceneElsewhere || ForeignScene::IsForeign(SceneNow(a_now)));
-			const bool foreign = runner != 0 || (actor && Puppets::IsPuppet(actor)) || sceneForeign;
+			const bool anothers = runner != 0 || (actor && Puppets::IsPuppet(actor)) || sceneForeign;
 			const auto step = stall.Update({
 											   .open = true,
 											   .allowInput = a_topics->allowInput,
@@ -386,7 +386,7 @@ namespace Dialogue
 											   .speaker = speakerId,
 											   .scene = scene ? scene->GetFormID() : 0,
 											   .phase = scene ? scene->currentActivePhase : 0,
-											   .foreign = foreign,
+											   .foreign = anothers,
 											   .sceneForeign = sceneForeign,
 											   .pressed = speakerId != 0 && speakerId == activatedRef && a_now - activatedAt < ForeignScene::ACTIVATION,
 											   .paused = paused,
@@ -398,7 +398,7 @@ namespace Dialogue
 				stallGaveUpReported = true;
 				REX::ERROR("Dialogue: our player is still held in a conversation with no way to answer after {} ends (speaker {:08X}, runner {}, scene {:08X}): {}. As it stands: {}",
 					StalledDialogue::MAX_ENDS, speakerId, runner, scene ? scene->GetFormID() : 0,
-					foreign ? "another game's, so it is ended again now and then" : "our own game's, so nothing more is tried (`dialogue reset` ends it by hand)", Gates(a_topics, scene));
+					anothers ? "another game's, so it is ended again now and then" : "our own game's, so nothing more is tried (`dialogue reset` ends it by hand)", Gates(a_topics, scene));
 			}
 			if (step == StalledDialogue::Step::kWait) {
 				return false;
@@ -413,7 +413,7 @@ namespace Dialogue
 			const auto closed = Close(a_topics, stop ? StopScene::kPlayers : StopScene::kNone);
 			stallScenesStopped += closed.sceneStopped ? 1 : 0;
 			REX::WARN("Dialogue: ended a conversation that held our player with input off and nothing moving for {:.0f} s: speaker {:08X} (runner {}{}), scene {:08X} phase {} of quest {:08X}; {}{} (end {} of this scene, {} in all). As it stood: {}",
-				std::chrono::duration<float>(stall.Waited()).count(), speakerId, runner, foreign ? ", another game's" : "", scene ? scene->GetFormID() : 0, phase, quest,
+				std::chrono::duration<float>(stall.Waited()).count(), speakerId, runner, anothers ? ", another game's" : "", scene ? scene->GetFormID() : 0, phase, quest,
 				closed.engineWay ? "ended the game's way" : "the game's end did not take: reset", closed.sceneStopped ? ", and its scene stopped" : "", stall.Ends(), stall.Total(), gates);
 			return true;
 		}
