@@ -591,10 +591,11 @@ TEST("protocol: ActorDeath, ActorHealth, RefPickedUp round trip with both messag
 		move.rotation[2] = 1.0f;
 		CHECK(DecodeWorkshopRequest(Encode(move, MT::kWorkshopRequest)));
 		// The reasons a move alone is refused for are named, and so are a repair's; an assignment's two come right after them,
-		// then a supply line's or a settler's move's three, the last ones the wire carries.
+		// then a supply line's or a settler's move's three, then what the host's game lacks, the last one the wire carries.
 		CHECK(std::to_underlying(WorkshopAnswer::Why::kNoSuchSettler) == std::to_underlying(WorkshopAnswer::Why::kNotDamaged) + 1);
 		CHECK(std::to_underlying(WorkshopAnswer::Why::kBadDestination) == std::to_underlying(WorkshopAnswer::Why::kNotAssignable) + 1);
-		CHECK(WorkshopAnswer::LAST_WHY == WorkshopAnswer::Why::kAlreadyLinked);
+		CHECK(std::to_underlying(WorkshopAnswer::Why::kNoSuchForm) == std::to_underlying(WorkshopAnswer::Why::kAlreadyLinked) + 1);
+		CHECK(WorkshopAnswer::LAST_WHY == WorkshopAnswer::Why::kNoSuchForm);
 		CHECK(std::string{ Name(WorkshopAnswer::Why::kPieceWired) } == "the piece is wired or powered");
 		CHECK(std::string{ Name(WorkshopAnswer::Why::kPieceStacked) } == "something stands on the piece");
 		// A repair is laid out and checked as a scrap is: its target and nothing else.
@@ -767,7 +768,14 @@ TEST("protocol: ActorDeath, ActorHealth, RefPickedUp round trip with both messag
 		}
 	}
 	{
-		// An unknown reason, no number, an applied answer naming no piece, or a refusal naming one, is refused.
+		// What the host's game lacks is named, or not known.
+		for (const auto lacked : { REF_A, 0u }) {
+			const WorkshopAnswer lacks{ 41, 0, WorkshopRequestOp::kBuild, WorkshopAnswer::Why::kNoSuchForm, REF_A, lacked };
+			const auto           out = DecodeWorkshopAnswer(Encode(lacks, MT::kWorkshopAnswer));
+			REQUIRE(out);
+			CHECK(*out == lacks);
+		}
+		// An unknown reason, no number, an applied answer naming no piece, or any other refusal naming one, is refused.
 		const WorkshopAnswer good{ 41, 2, WorkshopRequestOp::kBuild, WorkshopAnswer::Why::kApplied, REF_A, RUNTIME_REF };
 		auto                 packet = Encode(good, MT::kWorkshopAnswer);
 		CHECK(DecodeWorkshopAnswer(packet));
@@ -1926,6 +1934,88 @@ TEST("protocol: non-finite positions, health and damage are rejected")
 		CHECK(health->maximum == 0.0f);
 		CHECK(!DecodePlayerHit(Encode(PlayerHit{ 1, bad, false, REF_A }, MT::kPlayerHit)));
 	}
+}
+
+TEST("protocol: PlayerHit carries what an NPC's hit was, for the victim's game to make it real")
+{
+	// Up to 0.35 only the number the stand-in took went: the victim's perks, armor and limbs never ran on it.
+	for (const auto type : { MT::kPlayerHit, MT::kPlayerDamaged }) {
+		PlayerHit swing{ 2, 20.5f, false, REF_A };
+		swing.kind = HitKind::kMelee;
+		swing.weapon = 0x000C2C2A;  // a deathclaw's claws
+		swing.attack = "attackPowerStart";
+		swing.flags = 1u << 17;  // a power attack
+		const auto melee = DecodePlayerHit(Encode(swing, type));
+		REQUIRE(melee);
+		CHECK(melee->kind == HitKind::kMelee);
+		CHECK(melee->weapon == 0x000C2C2Au);
+		CHECK(melee->attack == "attackPowerStart");
+		CHECK(melee->flags == (1u << 17));
+		CHECK(melee->explosion == 0u);
+		CHECK(melee->damage == 20.5f);
+
+		PlayerHit blast{ 2, 40.0f, false, REF_A };
+		blast.kind = HitKind::kExplosion;
+		blast.weapon = 0x0000FFFF;
+		blast.explosion = 0x000E574F;
+		blast.rawDamage = 110.0f;
+		blast.blast = 0xFF001234;  // went off in the sender's game alone
+		const auto boom = DecodePlayerHit(Encode(blast, type));
+		REQUIRE(boom);
+		CHECK(boom->kind == HitKind::kExplosion);
+		CHECK(boom->explosion == 0x000E574Fu);
+		CHECK(boom->rawDamage == 110.0f);
+		CHECK(boom->blast == 0xFF001234u);
+	}
+}
+
+TEST("protocol: PlayerHit refuses a hit description that makes no sense")
+{
+	const auto ok = [](PlayerHit a_hit) { return DecodePlayerHit(Encode(a_hit, MT::kPlayerHit)).has_value(); };
+	PlayerHit plain{ 1, 10.0f, false, REF_A };
+	CHECK(ok(plain));
+	auto bad = plain;
+	bad.kind = HitKind::kMax + 1;  // no such kind
+	CHECK(!ok(bad));
+	// Friendly fire is taken as the shooter's game made it: it says no kind.
+	bad = PlayerHit{ 1, 10.0f, true, 0 };
+	bad.kind = HitKind::kRanged;
+	CHECK(!ok(bad));
+	// Only an explosion has an explosion and raw damage.
+	bad = plain;
+	bad.kind = HitKind::kRanged;
+	bad.explosion = 0x000E574F;
+	CHECK(!ok(bad));
+	bad = plain;
+	bad.kind = HitKind::kMelee;
+	bad.rawDamage = 5.0f;
+	CHECK(!ok(bad));
+	bad = plain;
+	bad.kind = HitKind::kRanged;
+	bad.blast = 0xFF001234;
+	CHECK(!ok(bad));
+	// A hit of no kind says nothing more.
+	bad = plain;
+	bad.weapon = 0x00004822;
+	CHECK(!ok(bad));
+	bad = plain;
+	bad.attack = "attackStart";
+	CHECK(!ok(bad));
+	// Raw damage is a number, not below 0.
+	for (const float raw : { -1.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+		bad = plain;
+		bad.kind = HitKind::kExplosion;
+		bad.explosion = 0x000E574F;
+		bad.rawDamage = raw;
+		CHECK(!ok(bad));
+	}
+	// An attack event longer than any is cut to the bound on the way out, and still read.
+	auto longer = plain;
+	longer.kind = HitKind::kMelee;
+	longer.attack = std::string(MAX_ATTACK_EVENT_LENGTH + 20, 'a');
+	const auto cut = DecodePlayerHit(Encode(longer, MT::kPlayerHit));
+	REQUIRE(cut);
+	CHECK(cut->attack.size() == MAX_ATTACK_EVENT_LENGTH);
 }
 
 TEST("protocol: PlayerHit checks the attacker against byPlayer")

@@ -216,6 +216,15 @@ namespace Protocol
 	// BuiltContents). The session file has those pieces' contents (layout 50).
 	// 0.35.0: the stories of quest mods (common/StoryWire.h): the host's plan of them (221, 222) and a move one of their
 	// scenes or lines makes (223, 224). New message ids only, no welcome bytes, no session layout change.
+	// 0.36.0: an NPC's hit on a stand-in says what it was before the stand-in's armor took its share (PlayerHit::kind, weapon,
+	// explosion, rawDamage, attack, flags, blast, new fields at the end), so the victim's game makes it a real hit on its own
+	// player from its own copy of the NPC: its own perks, armor, limbs and stagger apply (src/game/RealHits.h).
+	// No new message ids, no welcome bytes, no session layout change.
+	//
+	// From 0.36.0 on a connection over UDP (a join by address, a dedicated server) is encrypted before any message: a
+	// handshake opens it and every packet after is sealed (common/SecureLink.h). A copy before 0.36 is refused at the
+	// handshake with a version refusal, and a new copy tells an old server its version the same way. The password's answer
+	// is tied to the connection, and the server proves the password back (kPasswordProof).
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -232,7 +241,7 @@ namespace Protocol
 	// The plugins a host lets differ (sIgnoredPlugins) that kLoadOrder carries: far more than a host lists.
 	inline constexpr std::size_t   MAX_IGNORED_PLUGINS = 64;
 	inline constexpr std::size_t   MAX_PASSWORD_LENGTH = 64;
-	// The password challenge (common/JoinProof.h): the server's salt and nonce, and the joiner's answer.
+	// The password challenge (common/JoinProof.h): the server's salt and nonce, the joiner's answer and the server's proof.
 	inline constexpr std::size_t   CHALLENGE_SALT_SIZE = 16;
 	inline constexpr std::size_t   CHALLENGE_NONCE_SIZE = 32;
 	inline constexpr std::size_t   PROOF_SIZE = 32;
@@ -379,7 +388,10 @@ namespace Protocol
 	//   227, 228  who makes the plan where no game hosts (kStoryOffer, kStoryAsk)
 	//   229, 230  the vertibird ride
 	//   231       a quest creature that died unshared (kReportQuestAliasDeath)
-	//   232       the next free value. The type is one byte, so 255 is the last.
+	//   232, 233  a robot's name on another open pull request
+	//   234, 235  the radio everyone hears together (kReportRadio, kRadio)
+	//   236       the server's proof of the password (kPasswordProof)
+	//   237       the next free value. The type is one byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	enum class MessageType : std::uint8_t
 	{
@@ -467,12 +479,14 @@ namespace Protocol
 		kReportStoryMove = 223,   // a planned story's scene or line takes the sender's player somewhere (StoryMove; 0.35.0)
 		kStoryOffer = 227,        // the sender's game would share its quest mods' stories (bShareModQuests); only a dedicated server answers (StoryOffer; 0.35.0)
 		kReportStoryPicks = 225,  // what the sender's game picked for a planned quest as it started, or a question whether it may pick (StoryPicks; 0.35.0)
+		kReportRadio = 234,       // how a radio station is in the sender's game, and what it plays there when it leads (RadioState)
 		kReportQuestAliasDeath = 231,  // a run-once quest's creature died in the sender's game that no spawn of theirs stood for (QuestAliasDeath)
 
 		// server -> client
 		kWelcome = 101,
 		kChallenge = 157,  // the password's challenge: a salt and a nonce to answer in a hello again (Challenge)
 		kJoinWait = 161,   // the host is deciding whether to let you in (the type alone); a reject or the welcome follows
+		kPasswordProof = 236,  // the server knows the password too: its proof for the challenge just answered (PasswordProof), before the welcome or the wait
 		kReject = 102,
 		kPlayerJoined = 103,
 		kPlayerLeft = 104,
@@ -564,6 +578,7 @@ namespace Protocol
 		kStoryMove = 224,         // a planned story's scene or line takes another player somewhere (StoryMove, with the server's id): ours goes with them (0.35.0)
 		kStoryAsk = 228,          // a dedicated server, to one who offered: make the plan and send it, as a host's game does; with a number, to everyone: so many of its quests changed since the session was last played (StoryOffer; 0.35.0)
 		kStoryPicks = 226,        // the picks of a planned quest every game starts it with, or who is to make them (StoryPicks, with the server's id; 0.35.0)
+		kRadio = 235,             // who leads a radio station and what plays on it (RadioState, with the leader's id): each change, and to a joiner
 	};
 
 	enum StateFlags : std::uint8_t
@@ -669,9 +684,9 @@ namespace Protocol
 		std::vector<std::uint8_t> proof;
 	};
 
-	// kChallenge: what a server holding a password asks of a hello that doesn't prove it: HMAC-SHA256 of the nonce under
-	// PBKDF2-HMAC-SHA256(password, salt) (common/JoinProof.h). The salt is the server's for its run; the nonce is new for
-	// each connection and good for one answer.
+	// kChallenge: what a server holding a password asks of a hello that doesn't prove it: HMAC-SHA256 of the nonce and the
+	// connection's channel binding under Argon2id(password, salt) (common/JoinProof.h). The salt is the server's for its
+	// run; the nonce is new for each connection and good for one answer.
 	struct Challenge
 	{
 		std::vector<std::uint8_t> salt;   // CHALLENGE_SALT_SIZE bytes
@@ -2192,15 +2207,16 @@ namespace Protocol
 			kBadDestination,  // the host's game: the settlement to go to isn't another one its player owns
 			kNoLocalLeader,   // the host's game: its player lacks Local Leader (a supply line needs it)
 			kAlreadyLinked,   // the host's game: a supply line already links the two settlements (it would be a second one)
+			kNoSuchForm,      // the server: the host's game lacks the plugin of something the request names, so its game would never see it (0.36.0)
 		};
-		static constexpr Why LAST_WHY = Why::kAlreadyLinked;
+		static constexpr Why LAST_WHY = Why::kNoSuchForm;
 
 		std::uint32_t seq = 0;
 		std::uint32_t playerId = 0;
 		std::uint8_t  op = WorkshopRequestOp::kBuild;
 		Why           why = Why::kApplied;
 		std::uint32_t workshop = 0;  // the workbench asked about
-		std::uint32_t refId = 0;     // kApplied: the piece the host's game made (a build: the piece; a wire: the wire; a scrap or a store: the piece taken away; a repair: the piece mended; an assignment: the piece the settler was given; a supply line or a settler's move: the location)
+		std::uint32_t refId = 0;     // kApplied: the piece the host's game made (a build: the piece; a wire: the wire; a scrap or a store: the piece taken away; a repair: the piece mended; an assignment: the piece the settler was given; a supply line or a settler's move: the location). kNoSuchForm: what the host's game lacks (0: not known)
 
 		bool operator==(const WorkshopAnswer&) const = default;
 	};
@@ -2260,6 +2276,8 @@ namespace Protocol
 			return "the host lacks Local Leader";
 		case WorkshopAnswer::Why::kAlreadyLinked:
 			return "a supply line links them already";
+		case WorkshopAnswer::Why::kNoSuchForm:
+			return "the host's game lacks its plugin";
 		}
 		return "unknown";
 	}
@@ -2654,12 +2672,37 @@ namespace Protocol
 	// by one that isn't when the sender is near (PlayerHits). Since protocol 55 an NPC hit may name no attacker (0): one
 	// the sender's game can't name on the wire, of a plugin the other side lacks (FormTranslate), and the victim takes
 	// it by the sender's distance alone.
+	//
+	// Since 0.36.0 an NPC's hit also says what it was before the stand-in's armor took its share (kind, weapon,
+	// explosion, rawDamage, attack, flags), so the victim's game can make it a real hit on its own player from its own copy
+	// of the NPC, and its own perks, armor, limbs and stagger apply (src/game/RealHits.h). damage stays the
+	// hit as the stand-in took it: the server's budget counts it, and the victim takes it when it can't make the real hit.
+	namespace HitKind
+	{
+		inline constexpr std::uint8_t kNone = 0;       // only the damage (friendly fire, or a hit the sender couldn't read)
+		inline constexpr std::uint8_t kMelee = 1;      // a swing, a punch, a bite or a claw
+		inline constexpr std::uint8_t kRanged = 2;     // a shot (a bullet, a laser, a flamer's, a spit)
+		inline constexpr std::uint8_t kExplosion = 3;  // an explosion's blow
+		inline constexpr std::uint8_t kMax = kExplosion;
+	}
+	inline constexpr std::size_t MAX_ATTACK_EVENT_LENGTH = 64;  // an attack's animation event ("attackPowerStart")
+
 	struct PlayerHit
 	{
 		std::uint32_t playerId = 0;
 		float         damage = 0.0f;
 		bool          byPlayer = false;
 		std::uint32_t attacker = 0;
+		std::uint8_t  kind = HitKind::kNone;
+		std::uint32_t weapon = 0;     // the weapon the hit came from (an NPC's unarmed one for a bite), 0 for none
+		std::uint32_t explosion = 0;  // kExplosion: the explosion's base form
+		float         rawDamage = 0.0f;  // kExplosion: its physical damage where it struck, before any armor
+		std::string   attack;            // the attack's event in the attacker's race ("attackPowerStart"), or empty
+		std::uint32_t flags = 0;         // the hit's power attack and bash flags (HitData's)
+		// kExplosion: the explosion's reference in the sender's game, when it is known to have gone off there alone, so the
+		// victim's game casts its enchantment too, once (net/BlastCasts.h). 0: not known, nothing is cast. A name only: it
+		// means nothing in another game, so it is never translated.
+		std::uint32_t blast = 0;
 	};
 
 	// What a weapon-holding actor just did (a shot, by default), for the animation on their stand-in.
@@ -2859,6 +2902,56 @@ namespace Protocol
 
 		bool operator==(const Loading&) const = default;
 	};
+
+	// The radio everyone hears together (kReportRadio, kRadio with the server's id; common/RadioRules.h, RadioBook.h): how a station is
+	// in the sender's game, and from its leader what plays on it. A game reports when it starts or stops listening, at a pause, and
+	// again every few seconds; the leader each item as well, and again when it is given the lead. The server tells everyone who leads
+	// (playerId, 0: nobody) and what plays. That is a station's. A Pip-Boy's radio (kPipBoy) and a
+	// holotape (kTape) are each player's own: nobody leads them, and the server passes each on under its player's name.
+	struct RadioState
+	{
+		enum Kind : std::uint8_t
+		{
+			kStation = 0,
+			kPipBoy = 1,  // a player's own radio: on, and its frequency
+			kTape = 2,    // a holotape a player plays: source is its scene
+		};
+
+		enum Flags : std::uint8_t
+		{
+			kOn = 1,  // listening; a station of the server's: somebody leads. The Pip-Boy's radio is on, the holotape plays
+			kPaused = 2,
+			kYielded = 4,       // the leader's: it held its next item back, for the one who wishes to lead
+			kYouLead = 8,       // the server's, to the leader
+			kPleaseYield = 16,  // the server's, to the leader: when the station goes round (RadioRules::MayYield)
+		};
+
+		std::uint32_t playerId = 0;
+		std::uint8_t  kind = kStation;
+		std::uint8_t  flags = 0;
+		std::uint16_t sequence = 0;  // the server's number of this lead; the leader's reports carry it back
+		std::uint8_t  item = 0;      // the leader counts what it plays, so the same again is another
+		std::uint32_t source = 0;    // the station: its transmitter reference
+		std::uint32_t sound = 0;     // a song's sound descriptor, or
+		std::uint32_t info = 0;      // a DJ's line: its info, response and voice type. Neither: nothing plays
+		std::uint8_t  response = 0;
+		std::uint32_t voiceType = 0;
+		std::uint32_t positionMs = 0;
+		std::uint32_t durationMs = 0;  // 0: not known yet
+		float         frequency = 0.0f;
+
+		void Silent()  // nothing plays
+		{
+			sound = info = voiceType = positionMs = durationMs = 0;
+			response = 0;
+		}
+
+		bool operator==(const RadioState&) const = default;
+	};
+
+	inline constexpr std::uint32_t MAX_RADIO_MS = 30 * 60 * 1000;      // the longest song or line
+	inline constexpr float         MAX_RADIO_FREQUENCY = 1000.0f;
+	inline constexpr std::size_t   MAX_RADIO_STATIONS_PER_PLAYER = 16;  // heard at once in one game: the Pip-Boy's and every radio's around
 
 	// ---- power armor lent between players (protocol 55) ----------------------------------------------
 
@@ -3462,6 +3555,35 @@ namespace Protocol
 		msg.salt = r.Bytes(CHALLENGE_SALT_SIZE);
 		msg.nonce = r.Bytes(CHALLENGE_NONCE_SIZE);
 		if (!r.Ok() || !r.AtEnd() || msg.salt.size() != CHALLENGE_SALT_SIZE || msg.nonce.size() != CHALLENGE_NONCE_SIZE) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kPasswordProof: once a joiner's answer to kChallenge checked out, the server's own answer for the same nonce and
+	// connection under another label (JoinProof::ServerProof). A joiner who answered a challenge takes no welcome (nor a
+	// wait for the host) before it: someone without the password can't play the host to them.
+	struct PasswordProof
+	{
+		std::vector<std::uint8_t> proof;  // PROOF_SIZE bytes
+
+		bool operator==(const PasswordProof&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const PasswordProof& a_msg)
+	{
+		Writer w{ MessageType::kPasswordProof };
+		w.Bytes(a_msg.proof);
+		return w.Data();
+	}
+
+	inline std::optional<PasswordProof> DecodePasswordProof(std::span<const std::uint8_t> a_data)
+	{
+		Reader        r{ a_data };
+		PasswordProof msg;
+		r.U8();
+		msg.proof = r.Bytes(PROOF_SIZE);
+		if (!r.Ok() || !r.AtEnd() || msg.proof.size() != PROOF_SIZE) {
 			return std::nullopt;
 		}
 		return msg;
@@ -4077,6 +4199,79 @@ namespace Protocol
 		msg.kind = r.U8();
 		msg.lastSequence = r.U32();
 		if (!r.Ok()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kReportRadio or kRadio.
+	inline std::vector<std::uint8_t> Encode(const RadioState& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U8(a_msg.kind);
+		w.U8(a_msg.flags);
+		w.U16(a_msg.sequence);
+		w.U8(a_msg.item);
+		w.U32(a_msg.source);
+		w.U32(a_msg.sound);
+		w.U32(a_msg.info);
+		w.U8(a_msg.response);
+		w.U32(a_msg.voiceType);
+		w.U32(a_msg.positionMs);
+		w.U32(a_msg.durationMs);
+		w.F32(a_msg.frequency);
+		return w.Data();
+	}
+
+	// Whether it says something a game can say: a song or a whole line, not both, a place within it, and what its kind has.
+	[[nodiscard]] inline bool RadioStateOk(const RadioState& a_msg)
+	{
+		constexpr auto known = RadioState::kOn | RadioState::kPaused | RadioState::kYielded | RadioState::kYouLead | RadioState::kPleaseYield;
+		const auto     shared = [](std::uint32_t a_id) { return a_id == 0 || IsShareableRef(a_id); };
+		const bool     song = a_msg.sound != 0;
+		const bool     line = a_msg.info != 0;
+		if (a_msg.kind > RadioState::kTape || (a_msg.flags & ~known) != 0 || !shared(a_msg.source) || !shared(a_msg.sound) || !shared(a_msg.info) || !shared(a_msg.voiceType)) {
+			return false;
+		}
+		if ((song && line) || line != (a_msg.response != 0) || line != (a_msg.voiceType != 0)) {
+			return false;
+		}
+		if (a_msg.durationMs > MAX_RADIO_MS || a_msg.positionMs > (a_msg.durationMs != 0 ? a_msg.durationMs : MAX_RADIO_MS) || (!song && !line && (a_msg.positionMs != 0 || a_msg.durationMs != 0))) {
+			return false;
+		}
+		if (!std::isfinite(a_msg.frequency) || a_msg.frequency < 0.0f || a_msg.frequency > MAX_RADIO_FREQUENCY) {
+			return false;
+		}
+		switch (a_msg.kind) {
+		case RadioState::kStation:
+			return a_msg.source != 0 && a_msg.frequency == 0.0f;
+		case RadioState::kPipBoy:
+			return a_msg.source == 0 && !song && !line;
+		default:
+			return a_msg.frequency == 0.0f && (a_msg.source != 0 || (a_msg.flags & RadioState::kOn) == 0);
+		}
+	}
+
+	inline std::optional<RadioState> DecodeRadioState(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		RadioState msg;
+		msg.playerId = r.U32();
+		msg.kind = r.U8();
+		msg.flags = r.U8();
+		msg.sequence = r.U16();
+		msg.item = r.U8();
+		msg.source = r.U32();
+		msg.sound = r.U32();
+		msg.info = r.U32();
+		msg.response = r.U8();
+		msg.voiceType = r.U32();
+		msg.positionMs = r.U32();
+		msg.durationMs = r.U32();
+		msg.frequency = r.F32();
+		if (!r.Ok() || !r.AtEnd() || !RadioStateOk(msg)) {
 			return std::nullopt;
 		}
 		return msg;
@@ -5827,8 +6022,8 @@ namespace Protocol
 		msg.workshop = r.U32();
 		msg.refId = r.U32();
 		if (!r.Ok() || !r.AtEnd() || msg.seq == 0 || !WorkshopRequestOp::IsKnown(msg.op) || why > std::to_underlying(WorkshopAnswer::LAST_WHY) ||
-			(msg.why == WorkshopAnswer::Why::kApplied) != (msg.refId != 0)) {
-			return std::nullopt;  // an applied answer names what was made, and a refusal names nothing
+			(msg.why != WorkshopAnswer::Why::kNoSuchForm && (msg.why == WorkshopAnswer::Why::kApplied) != (msg.refId != 0))) {
+			return std::nullopt;  // an applied answer names what was made, and a refusal names nothing (but what the host's game lacks, if known)
 		}
 		return msg;
 	}
@@ -7293,6 +7488,13 @@ namespace Protocol
 		w.F32(a_msg.damage);
 		w.U8(a_msg.byPlayer ? 1 : 0);
 		w.U32(a_msg.attacker);
+		w.U8(a_msg.kind);
+		w.U32(a_msg.weapon);
+		w.U32(a_msg.explosion);
+		w.F32(a_msg.rawDamage);
+		w.Str(a_msg.attack, MAX_ATTACK_EVENT_LENGTH);
+		w.U32(a_msg.flags);
+		w.U32(a_msg.blast);
 		return w.Data();
 	}
 
@@ -7305,8 +7507,22 @@ namespace Protocol
 		msg.damage = r.F32();
 		msg.byPlayer = r.U8() != 0;
 		msg.attacker = r.U32();
+		msg.kind = r.U8();
+		msg.weapon = r.U32();
+		msg.explosion = r.U32();
+		msg.rawDamage = r.F32();
+		msg.attack = r.Str(MAX_ATTACK_EVENT_LENGTH);
+		msg.flags = r.U32();
+		msg.blast = r.U32();
 		if (!r.Ok() || !r.AtEnd() || !std::isfinite(msg.damage) || msg.damage < 0.0f ||
 			(msg.byPlayer ? msg.attacker != 0 : msg.attacker != 0 && !IsActorRef(msg.attacker))) {
+			return std::nullopt;
+		}
+		// What the hit was is only ever an NPC's (friendly fire is taken as it came), and an explosion's base and raw
+		// damage only an explosion's.
+		if (msg.kind > HitKind::kMax || (msg.byPlayer && msg.kind != HitKind::kNone) || !std::isfinite(msg.rawDamage) || msg.rawDamage < 0.0f ||
+			(msg.kind != HitKind::kExplosion && (msg.explosion != 0 || msg.rawDamage != 0.0f || msg.blast != 0)) ||
+			(msg.kind == HitKind::kNone && (msg.weapon != 0 || !msg.attack.empty() || msg.flags != 0))) {
 			return std::nullopt;
 		}
 		return msg;

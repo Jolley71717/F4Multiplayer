@@ -462,6 +462,8 @@ namespace WorkshopDamage
 			return { "workshop.shared.repair_bench_unopened" };
 		case Why::kNotHostOwned:
 			return { REFUSED_NOTICE, true };
+		case Why::kNoSuchForm:
+			return { "workshop.shared.no_form_here" };
 		default:
 			return { REFUSED_NOTICE };
 		}

@@ -1,0 +1,28 @@
+# 1213.plan: is the audio holotape a friend plays heard from where they stand? Run once, after 1211.plan.
+#
+# The tape is the one with the most lines (`radio tape list`). It is started as the Pip-Boy does, in the host's game, whose save is
+# put back afterwards: a tape may move a quest on. By ear, and nobody but a person can say it: does the voice come from the host's
+# stand-in, does it fade as the VM walks away, is it as loud as it should be next to a friend's radio?
+# Read in the VM's log as well: no line "(reported)" for a line of the tape, which would play it a second time.
+# The readings are the "TAPE:" lines.
+title  A friend's holotape is heard from their stand-in
+pr     1213
+cell   SanctuaryExt
+restore latest
+
+step heard
+need vm 'net status' 'status=joined' rejoin
+need vm 'radio tape' 'own=' -- the build has the feature
+dc host god on
+dc vm god on
+walkrel vm host 300 90 150 soft
+run repro/friend-tape.sh heard
+expect exit 0 -- the stand-in says the line the host hears, at the same place in it, and the next one
+
+step pause
+run repro/friend-tape.sh pause
+expect exit 0 -- paused it is silent, going on it is heard again
+
+step load
+run repro/friend-tape.sh load
+expect exit 0 -- after a load it is heard again
