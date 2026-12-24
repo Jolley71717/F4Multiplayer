@@ -1,10 +1,12 @@
 #include "game/GrabSync.h"
 
+#include "game/CreatureKills.h"
 #include "game/Dialogue.h"
 #include "game/Downed.h"
 #include "game/Equipment.h"
 #include "game/GameStop.h"
 #include "game/HookChain.h"
+#include "game/KillPairs.h"
 #include "game/NpcSync.h"
 #include "game/OpenMenus.h"
 #include "game/PlayerGrabs.h"
@@ -71,7 +73,7 @@ namespace GrabSync
 		std::optional<Clock::time_point>  ourLastEnd;    // when our own player was last let go
 		std::optional<Clock::time_point>  checkPlayer;   // our player is watched for a mark left over since then (PlayerGrabs::After)
 
-		std::uint32_t reported = 0, played = 0, onUs = 0, notPlayed = 0, noStart = 0, broken = 0, freed = 0, attacksLeft = 0, unstopped = 0;
+		std::uint32_t reported = 0, played = 0, onUs = 0, notPlayed = 0, noStart = 0, broken = 0, freed = 0, attacksLeft = 0, unstopped = 0, hitsLeft = 0;
 
 		// 1.11.240: what runs when a clip says "PairedStop" (PairedStopHandler's call, +DFE950, ID 2235324): it takes the actor
 		// out of its pair. The clip may be worked on off the main thread, so who said it waits here for Frame.
@@ -110,8 +112,8 @@ namespace GrabSync
 			return { a_grab.playerId, a_grab.number };
 		}
 
-		// A kill move: its idle, or one above it, asks ShouldAttackKill. The engine refuses those on an essential actor, which a
-		// player in a session and a stand-in are, so none is shared as a grab, and none that another game names is played.
+		// A kill move: its idle, or one above it, asks ShouldAttackKill. It is shared and played only with the blow it stands for
+		// (KillPairs.h), and a grab that isn't one only without.
 		bool IsKillMove(const RE::TESIdleForm* a_idle)
 		{
 			for (int depth = 0; a_idle && depth < 32; ++depth, a_idle = a_idle->parentIdle) {
@@ -185,16 +187,32 @@ namespace GrabSync
 				.talking = topics && topics->menuOpen,
 				.furniture = a_player->DoGetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal || static_cast<int>(state.interactingState) != 0,
 				.powerArmor = Equipment::InPowerArmor(a_player),
+				.killed = CreatureKills::Busy(),
 				.sinceLast = ourLastEnd ? std::optional<Clock::duration>{ a_now - *ourLastEnd } : std::nullopt,
 			};
+		}
+
+		// Our player's own game won't play the kill move: its runner is told, and ends it. The creature's hits count all along.
+		void SayNo(const Protocol::PlayerGrab& a_grab)
+		{
+			auto no = a_grab;
+			no.over = Protocol::PlayerGrab::REFUSED;
+			no.blow.reset();
+			outgoing.push_back(std::move(no));
 		}
 
 		// One try at a friend's grab; false while it waits.
 		bool Try(const Protocol::PlayerGrab& a_grab, std::uint32_t a_localId, Clock::time_point a_since, Clock::time_point a_now)
 		{
 			const bool ourPlayer = a_grab.victim == a_localId;
+			const auto refuse = [&](std::string_view a_why) {
+				Refuse(a_why, a_grab);
+				if (ourPlayer && a_grab.blow) {
+					SayNo(a_grab);
+				}
+			};
 			if (NpcSync::RunsLocally(a_grab.attacker) || NpcSync::Owner(a_grab.attacker) != a_grab.playerId) {
-				Refuse("they don't run it, as we know it", a_grab);
+				refuse("they don't run it, as we know it");
 				return true;
 			}
 			const auto player = RE::PlayerCharacter::GetSingleton();
@@ -202,28 +220,28 @@ namespace GrabSync
 			const auto victim = ourPlayer ? static_cast<RE::Actor*>(player) : ActorOf(RemotePlayers::ActorIdOf(a_grab.victim));
 			const auto idle = RE::TESForm::GetFormByID<RE::TESIdleForm>(a_grab.idle);
 			if (!idle || !There(attacker) || !There(victim)) {
-				Refuse(!idle ? "no such idle" : "a copy isn't here, loaded and alive", a_grab);
+				refuse(!idle ? "no such idle" : "a copy isn't here, loaded and alive");
 				return true;
 			}
-			if (IsKillMove(idle)) {
-				Refuse("it is a kill move", a_grab);
+			if (IsKillMove(idle) != a_grab.blow.has_value()) {
+				refuse(a_grab.blow ? "it is no kill move" : "it is a kill move");
 				return true;
 			}
 			if (ourPlayer) {
 				if (const auto why = PlayerGrabs::WhyNot(OurPlayer(player, a_now))) {
-					Refuse(why, a_grab);
+					refuse(why);
 					return true;
 				}
 			} else if (Equipment::InPowerArmor(victim)) {
-				Refuse("they are in power armor", a_grab);
+				refuse("they are in power armor");
 				return true;
 			}
 			if (!(attacker->GetPosition().GetDistance(victim->GetPosition()) <= KillMoves::MAX_APART)) {
-				Refuse("the two are too far apart", a_grab);
+				refuse("the two are too far apart");
 				return true;
 			}
 			if (!Puppets::IsRegistered(attacker) || Puppets::IsHeld(attacker) || (!ourPlayer && Puppets::IsHeld(victim)) || theirs.size() >= MOST) {
-				Refuse("a copy is busy", a_grab);
+				refuse("a copy is busy");
 				return true;
 			}
 			// A pair still running on one of them, as KillMoves::Arrive; one on both isn't taken for this one: nothing says it is.
@@ -231,12 +249,16 @@ namespace GrabSync
 				if (a_now - a_since < KillMoves::START_WAIT) {
 					return false;
 				}
-				Refuse("one of them stayed in another paired animation", a_grab);
+				refuse("one of them stayed in another paired animation");
 				return true;
 			}
 			const auto process = attacker->currentProcess;
 			if (!process) {
-				Refuse("the attacker has no process", a_grab);
+				refuse("the attacker has no process");
+				return true;
+			}
+			if (ourPlayer && a_grab.blow && !CreatureKills::WouldPutDown(attacker, a_grab.attacker, *a_grab.blow)) {
+				refuse("its blow wouldn't put us down");
 				return true;
 			}
 			Theirs entry{ .message = a_grab, .playing = { .replay = { a_now } }, .attacker = attacker->GetFormID(), .victim = victim->GetFormID(), .ourPlayer = ourPlayer };
@@ -301,6 +323,7 @@ namespace GrabSync
 				Puppets::Hold(ActorOf(a_own.victim), false);
 			}
 			a_own.message.over = static_cast<std::uint8_t>(a_over);
+			a_own.message.blow.reset();  // only a beginning has one
 			outgoing.push_back(a_own.message);
 		}
 	}
@@ -311,8 +334,19 @@ namespace GrabSync
 		const auto victim = a_victim && !ourPlayer ? RemotePlayers::PlayerIdFor(a_victim->GetFormID()) : 0;
 		const auto attacker = a_attacker && !a_attacker->IsPlayerRef() ? NpcSync::SessionId(a_attacker->GetFormID()) : 0;
 		if ((victim == 0 && !ourPlayer) || attacker == 0 || !NpcSync::RunsLocally(attacker) || !Protocol::IsDataFileForm(a_idle) || own.size() >= MOST ||
-			IsKillMove(RE::TESForm::GetFormByID<RE::TESIdleForm>(a_idle)) || Equipment::InPowerArmor(a_victim)) {
+			Equipment::InPowerArmor(a_victim)) {
 			return;
+		}
+		std::optional<Protocol::KillBlow> blow;
+		if (IsKillMove(RE::TESForm::GetFormByID<RE::TESIdleForm>(a_idle))) {
+			blow = CreatureKills::TakeBlow(a_attacker, a_victim);
+			if (!blow) {
+				// Not one our answer let begin: nobody else can judge it.
+				if (!ourPlayer) {
+					Break(a_attacker->GetFormID(), a_victim->GetFormID());
+				}
+				return;
+			}
 		}
 		auto idle = a_idle;
 		if (ourPlayer) {
@@ -322,7 +356,7 @@ namespace GrabSync
 			}
 			idle = shown->GetFormID();
 		}
-		Own entry{ .message = { .attacker = attacker, .victim = victim, .idle = idle, .number = ++lastNumber }, .replay = { Clock::now() }, .attacker = a_attacker->GetFormID(),
+		Own entry{ .message = { .attacker = attacker, .victim = victim, .idle = idle, .number = ++lastNumber, .blow = blow }, .replay = { Clock::now() }, .attacker = a_attacker->GetFormID(),
 			.victim = a_victim->GetFormID(), .ourPlayer = ourPlayer };
 		// Its player's own reported place would pull the stand-in out of the animation.
 		if (!ourPlayer && !Puppets::IsHeld(a_victim)) {
@@ -332,7 +366,7 @@ namespace GrabSync
 		outgoing.push_back(entry.message);
 		own.push_back(entry);
 		if (++reported <= 20) {
-			REX::INFO("GrabSync: {:08X}, which we run, grabbed {} (idle {:08X}, shown as {:08X}, our number {}): shared", attacker,
+			REX::INFO("GrabSync: {:08X}, which we run, {} {} (idle {:08X}, shown as {:08X}, our number {}): shared", attacker, blow ? "began a kill move on" : "grabbed",
 				ourPlayer ? std::string{ "our player" } : std::format("player {}", victim), a_idle, idle, entry.message.number);
 		}
 	}
@@ -365,6 +399,19 @@ namespace GrabSync
 	void Apply(const Protocol::PlayerGrab& a_grab, std::uint32_t a_localId)
 	{
 		const auto now = Clock::now();
+		// Our creature's kill move, refused by its victim's own game: over in every game, and not tried again at once.
+		if (a_grab.over == Protocol::PlayerGrab::REFUSED) {
+			const auto it = std::ranges::find_if(own, [&](const Own& a_own) {
+				return a_own.message.number == a_grab.number && a_own.message.attacker == a_grab.attacker && a_own.message.victim == a_grab.playerId && a_own.message.blow;
+			});
+			if (it != own.end()) {
+				REX::INFO("GrabSync: player {} refused our {:08X}'s kill move (number {}): let go", a_grab.playerId, a_grab.attacker, a_grab.number);
+				CreatureKills::Refused(it->attacker, it->victim);
+				EndOwn(*it, Over::kCut);
+				own.erase(it);
+			}
+			return;
+		}
 		const auto same = [&](const auto& a_entry) { return NameOf(a_entry.message) == NameOf(a_grab); };
 		if (a_grab.over != 0) {
 			std::erase_if(waiting, same);
@@ -382,6 +429,9 @@ namespace GrabSync
 				waiting.push_back({ a_grab, a_localId, now });
 			} else {
 				Refuse("too many wait already", a_grab);
+				if (a_grab.victim == a_localId && a_grab.blow) {
+					SayNo(a_grab);
+				}
 			}
 		}
 	}
@@ -429,6 +479,9 @@ namespace GrabSync
 				if (!a_grab.playing.replay.seen && ++noStart <= 20) {
 					REX::INFO("GrabSync: {:08X}'s grab (number {} of player {}) never began here; its hits count as ever", a_grab.message.attacker, a_grab.message.number, a_grab.message.playerId);
 				}
+				if (!a_grab.playing.replay.seen && a_grab.ourPlayer && a_grab.message.blow && a_grab.playing.over == Over::kNot) {
+					SayNo(a_grab.message);
+				}
 				if (step == PlayerGrabs::Step::kBreak) {
 					Break(a_grab.attacker, a_grab.victim);
 				}
@@ -451,6 +504,9 @@ namespace GrabSync
 				SyncAnimMark::OnGameStart();
 			}
 		}
+		// Last: a pair broken off above has let go of our player, and the kill it had come to is done now.
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		CreatureKills::Frame(RemotePlayers::Any(), player && !SyncAnimProbe::InPair(player) && !PlayerGrabs::WhyNot(OurPlayer(player, now)));
 	}
 
 	bool InGrab(const RE::Actor* a_actor)
@@ -470,8 +526,17 @@ namespace GrabSync
 		return std::ranges::any_of(theirs, has) || std::ranges::any_of(own, has);
 	}
 
-	void BeforeSaveOrLoad()
+	bool LeavesOut(std::uint32_t a_attacker)
 	{
+		const auto it = std::ranges::find_if(theirs, [&](const Theirs& a_grab) { return a_grab.ourPlayer && a_grab.message.blow && a_grab.message.attacker == a_attacker; });
+		const bool out = KillPairs::LeavesOut(it != theirs.end(), it != theirs.end() && SyncAnimProbe::InPair(RE::PlayerCharacter::GetSingleton()));
+		hitsLeft += out ? 1 : 0;
+		return out;
+	}
+
+	void BeforeSaveOrLoad(bool a_save)
+	{
+		CreatureKills::BeforeSaveOrLoad(a_save);
 		const auto now = Clock::now();
 		for (auto& entry : own) {
 			EndOwn(entry, Over::kCut);
@@ -487,7 +552,7 @@ namespace GrabSync
 
 	std::string Describe()
 	{
-		return std::format("grabs: reported={} played={} onUs={} notPlayed={} noStart={} broken={} freed={} unstopped={} attacksLeft={} own={} theirs={} waiting={}", reported, played, onUs, notPlayed, noStart,
-			broken, freed, unstopped, attacksLeft, own.size(), theirs.size(), waiting.size());
+		return std::format("grabs: reported={} played={} onUs={} notPlayed={} noStart={} broken={} freed={} unstopped={} attacksLeft={} hitsLeft={} own={} theirs={} waiting={}", reported, played, onUs, notPlayed, noStart,
+			broken, freed, unstopped, attacksLeft, hitsLeft, own.size(), theirs.size(), waiting.size());
 	}
 }

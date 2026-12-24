@@ -52,6 +52,7 @@ namespace PlayerGrabs
 		bool talking = false;
 		bool furniture = false;   // sitting, lying, working, or on the way in or out
 		bool powerArmor = false;  // its own grabs, not seen in a game yet
+		bool killed = false;      // a kill move's kill is waiting, or the down it brings (KillPairs::HeldKill)
 		std::optional<Clock::duration> sinceLast;  // since the last grab ended
 	};
 
@@ -59,6 +60,7 @@ namespace PlayerGrabs
 	{
 		return !a_player.inWorld                                        ? "we are not in the world" :
 		       a_player.dead || a_player.down                           ? "we are down" :
+		       a_player.killed                                          ? "a kill move has just been played on us" :
 		       a_player.opening                                         ? "we are in the game's opening" :
 		       a_player.paused                                          ? "our game is paused" :
 		       a_player.vats                                            ? "we are in VATS" :

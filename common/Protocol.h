@@ -392,7 +392,8 @@ namespace Protocol
 	//   234, 235  the radio everyone hears together (kReportRadio, kRadio)
 	//   236       the server's proof of the password (kPasswordProof)
 	//   237, 238  a creature's grab of a player (kReportPlayerGrab, kPlayerGrab)
-	//   239       the next free value. The type is one byte, so 255 is the last.
+	//   239, 240  what a blow must take to put a player down (kReportVitals, kPlayerVitals)
+	//   241       the next free value. The type is one byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	enum class MessageType : std::uint8_t
 	{
@@ -470,6 +471,7 @@ namespace Protocol
 		kReleaseStorage = 198,         // the host's game: a storage container it kept is no longer storage it keeps (StorageRelease)
 		kReportRackWeapons = 200,      // the weapons the sender's own weapon racks show now, all of them (RackWeapons; none: they show nothing)
 		kReportPlayerGrab = 237,       // an NPC the sender's game runs began a paired animation on a friend's stand-in, or it is over (PlayerGrab)
+		kReportVitals = 239,           // what a blow must take to put the sender's player down, and whether a kill move may play on them (PlayerVitals)
 		kReportKillMove = 203,         // the sender's player or an NPC its game runs began a paired kill move on an NPC (KillMove)
 		kReportBuiltStates = 209,      // the open state of the sender's own switches and built doors, those that changed or all of them (BuiltStates)
 		kReportBuiltAnims = 217,       // the animation events the sender's own built machines were last given by their scripts (BuiltAnims; 0.34.0)
@@ -569,6 +571,7 @@ namespace Protocol
 		kRackWeapons = 201,       // the weapons another player's weapon racks show in their game, all of them (RackWeapons): shown here as copies nobody takes
 		kSessionRules = 202,      // the session's rules changed mid-session (SessionRulesChanged; the dev channel's `rules set` on the host): played by from now
 		kPlayerGrab = 238,        // an NPC another game runs grabbed a player there, or let go (PlayerGrab, with that game's player): played here on our copies, or on our player
+		kPlayerVitals = 240,      // another player's (PlayerVitals)
 		kKillMove = 204,          // another game's player or NPC began a paired kill move (KillMove, with the server's id): played here on our copies
 		kQuestAliasDeaths = 205,  // the quest aliases whose creature died in the session, all of them (QuestAliasDeaths): a new one of ours from such an alias is killed quietly, never shared
 		kBuiltStates = 210,       // the open state of another player's switches and built doors in their game (BuiltStates): their copies here are set so
@@ -824,6 +827,9 @@ namespace Protocol
 		// never a player's own: with one game keeping its loot and another sharing it, what one player took would stay in a
 		// friend's copy, and the session's loot would split. Shared storage, built containers, gifts and the rest sync as ever.
 		bool perPlayerLoot = false;
+		// A creature's kill move plays on a player whom its blow would put down (src/game/KillPairs.h; bCreatureKillMoves; on by
+		// default; 0.37.0, the byte after perPlayerLoot). Off: such a blow lands as any other, and no move plays on a player.
+		bool creatureKillMoves = true;
 
 		// Limits: what an ini or the wire may ask for is brought within them (Clamped).
 		static constexpr std::uint16_t MIN_BLEED_OUT = 5, MAX_BLEED_OUT = 600;
@@ -2768,7 +2774,20 @@ namespace Protocol
 	// A creature's grab or throw of a player: the game that runs the NPC saw the engine start a paired animation of it on a
 	// friend's stand-in (src/game/PlayerGrabs.h). attacker an NPC the sender runs, victim the player, idle the paired idle (a
 	// plugin file's record). number counts the sender's grabs, so an end is for its own grab only. over: 0 it begins, 1 it
-	// played to its end, 2 it was broken off. playerId is ignored client -> server.
+	// played to its end, 2 it was broken off, 3 the victim's own game refuses the kill move (blow): said by the victim, with
+	// the runner it is for as playerId, and passed on to that player alone. playerId is ignored client -> server otherwise.
+	// blow: only a kill move's beginning has one, the blow it stands for, as the runner's game tried it on the stand-in. The
+	// victim's game works out what it would really take, and refuses the move when they would still be up.
+	struct KillBlow
+	{
+		float         damage = 0.0f;  // what the stand-in would take, before any difficulty
+		std::uint8_t  kind = HitKind::kMelee;  // or kRanged
+		std::uint32_t weapon = 0;
+		std::string   attack;     // as PlayerHit's
+		std::uint32_t flags = 0;
+
+		friend bool operator==(const KillBlow&, const KillBlow&) = default;
+	};
 	struct PlayerGrab
 	{
 		std::uint32_t playerId = 0;
@@ -2777,9 +2796,23 @@ namespace Protocol
 		std::uint32_t idle = 0;
 		std::uint32_t number = 0;
 		std::uint8_t  over = 0;
-		static constexpr std::uint8_t MAX_OVER = 2;
+		std::optional<KillBlow> blow;
+		static constexpr std::uint8_t REFUSED = 3;
+		static constexpr std::uint8_t MAX_OVER = REFUSED;
 
 		friend bool operator==(const PlayerGrab&, const PlayerGrab&) = default;
+	};
+
+	// What a blow must take to put the sender's player down, before their difficulty's share, and whether a kill move may
+	// play on them now (src/game/KillPairs.h). Said as it changes, and every few seconds: a game that stops saying it gets
+	// none. kReportVitals: playerId is ignored. kPlayerVitals: whose it is.
+	struct PlayerVitals
+	{
+		std::uint32_t playerId = 0;
+		float         health = 0.0f;
+		bool          free = false;
+
+		friend bool operator==(const PlayerVitals&, const PlayerVitals&) = default;
 	};
 
 	// A form from a plugin file, the same record in every game with the same load order (or translated: FormTranslate);
@@ -3911,6 +3944,7 @@ namespace Protocol
 		a_w.U8(rules.sharedWorkshop ? 1 : 0);  // protocol 67
 		a_w.U8(rules.sharedWorkshopEdit ? 1 : 0);  // protocol 68
 		a_w.U8(rules.perPlayerLoot ? 1 : 0);  // 0.25.0
+		a_w.U8(rules.creatureKillMoves ? 1 : 0);  // 0.37.0
 	}
 
 	// WriteRules' bytes, clamped (a rule the wire names past the known ones becomes its default, as any other out-of-range
@@ -3941,6 +3975,7 @@ namespace Protocol
 		rules.sharedWorkshop = a_r.U8() != 0;  // protocol 67
 		rules.sharedWorkshopEdit = a_r.U8() != 0;  // protocol 68
 		rules.perPlayerLoot = a_r.U8() != 0;  // 0.25.0
+		rules.creatureKillMoves = a_r.U8() != 0;  // 0.37.0
 		return rules.Clamped();
 	}
 
@@ -7624,7 +7659,38 @@ namespace Protocol
 		w.U32(a_msg.idle);
 		w.U32(a_msg.number);
 		w.U8(a_msg.over);
+		w.U8(a_msg.blow ? 1 : 0);
+		if (a_msg.blow) {
+			w.F32(a_msg.blow->damage);
+			w.U8(a_msg.blow->kind);
+			w.U32(a_msg.blow->weapon);
+			w.Str(a_msg.blow->attack, MAX_ATTACK_EVENT_LENGTH);
+			w.U32(a_msg.blow->flags);
+		}
 		return w.Data();
+	}
+
+	inline std::vector<std::uint8_t> Encode(const PlayerVitals& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.F32(a_msg.health);
+		w.U8(a_msg.free ? 1 : 0);
+		return w.Data();
+	}
+
+	inline std::optional<PlayerVitals> DecodePlayerVitals(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		PlayerVitals msg;
+		msg.playerId = r.U32();
+		msg.health = r.F32();
+		msg.free = r.U8() != 0;
+		if (!r.Ok() || !r.AtEnd() || !std::isfinite(msg.health) || msg.health < 0.0f) {
+			return std::nullopt;
+		}
+		return msg;
 	}
 
 	inline std::optional<PlayerGrab> DecodePlayerGrab(std::span<const std::uint8_t> a_data)
@@ -7638,6 +7704,17 @@ namespace Protocol
 		msg.idle = r.U32();
 		msg.number = r.U32();
 		msg.over = r.U8();
+		if (r.U8() != 0) {
+			auto& blow = msg.blow.emplace();
+			blow.damage = r.F32();
+			blow.kind = r.U8();
+			blow.weapon = r.U32();
+			blow.attack = r.Str(MAX_ATTACK_EVENT_LENGTH);
+			blow.flags = r.U32();
+			if (msg.over != 0 || !std::isfinite(blow.damage) || blow.damage <= 0.0f || (blow.kind != HitKind::kMelee && blow.kind != HitKind::kRanged)) {
+				return std::nullopt;
+			}
+		}
 		if (!r.Ok() || !r.AtEnd() || !IsActorRef(msg.attacker) || msg.victim == 0 || !IsDataFileForm(msg.idle) || msg.number == 0 || msg.over > PlayerGrab::MAX_OVER) {
 			return std::nullopt;
 		}

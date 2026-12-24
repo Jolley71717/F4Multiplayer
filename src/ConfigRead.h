@@ -265,6 +265,8 @@ namespace Config
 				a_settings.lendPowerArmor = detail::ParseBool(value);
 			} else if (key == "bPerPlayerLoot") {
 				a_settings.perPlayerLoot = detail::ParseBool(value);
+			} else if (key == "bCreatureKillMoves") {
+				a_settings.creatureKillMoves = detail::ParseBool(value);
 			} else if (key == "bFastLoading") {
 				a_settings.fastLoading = detail::ParseBool(value);
 			} else if (key == "iFastLoadingSeconds") {

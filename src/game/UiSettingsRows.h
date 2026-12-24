@@ -154,7 +154,7 @@ namespace UiSettingsRows
 	}
 
 	// clang-format off
-	inline constexpr std::array<Row, 63> ROWS{ {
+	inline constexpr std::array<Row, 64> ROWS{ {
 		// --- Settings: the player's own ---
 		{ "menu.friend_faces", "menu.friend_faces_what", "bFriendFaces", Page::kSeeing, Applies::kNextSession, ON_OFF },
 		{ "menu.grenade_in_hand", "menu.grenade_in_hand_what", "bGrenadeInHand", Page::kSeeing, Applies::kNow, ON_OFF },
@@ -222,6 +222,7 @@ namespace UiSettingsRows
 			[](const Config::Settings& a_s) { return detail::Number(a_s.groupDifficulty); } },
 		{ "menu.catch_up_xp", "menu.catch_up_xp_what", "iCatchUpXp", Page::kRulesCombat, Applies::kNextHosted, CATCH_UP_XP, "menu.unit_percent", 1,
 			[](const Config::Settings& a_s) { return detail::Number(a_s.catchUpXp); } },
+		{ "menu.creature_kill_moves", "menu.creature_kill_moves_what", "bCreatureKillMoves", Page::kRulesCombat, Applies::kNextHosted, ON_OFF },
 
 		{ "menu.revive", "menu.revive_what", "bRevive", Page::kRulesDown, Applies::kNextHosted, ON_OFF },
 		{ "menu.bleed_out", "menu.bleed_out_what", "iBleedOutSeconds", Page::kRulesDown, Applies::kNextHosted, BLEED_OUT, "menu.unit_seconds", 1,

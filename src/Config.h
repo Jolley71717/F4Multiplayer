@@ -285,6 +285,10 @@ namespace Config
 		// one loot model; one player's switch would otherwise split everyone's loot.
 		bool perPlayerLoot = false;
 
+		// The host's rule (bCreatureKillMoves; Protocol::SessionRules::creatureKillMoves): a creature's kill move plays on a
+		// player whom its blow would put down anyway (KillPairs.h). They go down as the move ends, for friends to help up.
+		bool creatureKillMoves = true;
+
 		// A freeze this long (seconds without the game reading its window messages; a save, a load or a
 		// loading screen gets four times as long) is logged with a short report of where the game was
 		// stuck (HangWatch.h). 0 = off.

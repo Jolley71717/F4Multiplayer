@@ -318,6 +318,18 @@ TEST("session rules: bPerPlayerLoot is the host's rule: the host's ini sets it, 
 	}
 }
 
+TEST("session rules: bCreatureKillMoves is the host's rule, on unless the ini says otherwise")
+{
+	Config::Settings host;
+	CHECK(HostRules::FromSettings(host).creatureKillMoves);
+	host.creatureKillMoves = false;
+	auto rules = HostRules::FromSettings(host);
+	CHECK(HostRules::Describe(rules).find("creatureKillMoves=false") != std::string::npos);
+	CHECK(!rules.creatureKillMoves);
+	rules.creatureKillMoves = true;
+	CHECK(rules == Protocol::SessionRules{});
+}
+
 TEST("session rules: per-player loot is told to a joiner after the rules for being down, revive off or not")
 {
 	Text::Use("en", {});

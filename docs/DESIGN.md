@@ -3080,7 +3080,7 @@ the hook's dev logging).
   midway: the victim got up and no kill landed for 10 to 25 s (the rig, 2026-12-09).
 - `net status`: `killMoves: reported= played= adopted= waited= notPlayed= noStart= tooLong= deathsHeld= xpKept= playing= waiting=`; the log names each one
   not played and why, with both copies' marks, holds and distance.
-- Not yet: a kill move on a player (an NPC's on our player, another player's; grabs that don't kill: next section);
+- Not yet: a kill move on a player (another player's; a creature's: see "Creatures' kill moves on players");
   VATS sync kills and paired furniture enters go through the same start but aren't shared (their idles are a kill move's
   kind only when the pair kills).
 
@@ -3119,9 +3119,44 @@ grabbed and thrown, while the friend in their own game only took a hit, and nobo
   load, leave or go down, no mark came within 1.5 s, or 10 s are up. After a runner's grab that ended by itself ours may
   play on for 1.5 s, since it began later. The mark takes all input from our player, so half a second after every end it
   is looked at once more: still on without a break, the player is taken out again, with a warning in the log.
-- Kill moves stay out both ways (an idle whose conditions, or its parents', ask ShouldAttackKill), and so do grabs of
-  someone in power armor.
+- A kill move (an idle whose conditions, or its parents', ask ShouldAttackKill) goes the same way with the blow it stands for
+  (next section), and never without. Grabs and kill moves of someone in power armor stay out.
 - The check that a stand-in stays where it was put (`StandInHold::Check`) leaves out one in a grab, and starts afresh after it.
+
+## Creatures' kill moves on players (src/game/KillPairs.h, CreatureKills.cpp, GrabSync.cpp)
+
+A Deathclaw that kills a player alone in the game may do it with a kill move. In a session none ever played: the engine asks
+whether the victim may be killed, and a player who can be helped up is essential, as is a stand-in. Now one plays when the
+creature's blow would have put the player down anyway, and only then. They go down as it ends, and can be helped up. Unit
+tested and built only so far; nothing of it has been seen in a game.
+
+- Vitals (`kReportVitals` 239, `kPlayerVitals` 240, `PlayerVitals`): each game says what a blow must take to put its player
+  down (health over the share its difficulty takes) and whether a move may play on them (`PlayerGrabs::WhyNot`). Sent as it
+  changes, at most four times a second, and every 5 s; one not renewed for 12 s counts for nothing.
+- The question: the condition function ShouldAttackKill (+5AA0B0, ID 2204092) is hooked at its slot in the script function
+  table. For a creature we run and a player who is free, two calls in the function it asks (+CCFA20, ID 2231076) are
+  answered by us: whether the victim may be killed (+CCFA60 to +C5B410, ID 2229623), and the trial blow (+CCFC10 to +E36AD0,
+  ID 2236845), whose "fatal" flag we set by the player's own health, not the stand-in's. Every other question gets
+  the engine's answer, VATS and the flying attack among them. The engine asks on job threads: the hook reads a small list the
+  main thread fills ten times a second (`KillPairs::Board`) and looks nothing else up.
+- The start is shared as a grab with the trial blow (`PlayerGrab::blow`). The victim's own game makes the hit a real one of
+  theirs would be (`RealHits::WouldTake`: own armor, perks and difficulty) without applying it, and plays the move only when
+  it would put the player down. If not, or if it can't play (busy, too far, never began), it says so (`over` 3), which the
+  server passes to the runner alone. The runner breaks the pair off, tells the others, and the creature doesn't
+  ask for that player again for 5 s, so it fights on instead of beginning the move over and over.
+- The creature's hits on our player are left out only while its move really plays on them (`GrabSync::LeavesOut`). Refused,
+  not begun or over, they count. Nothing is made up for afterwards when a move is cut before its kill.
+- The kill: the clip says "KillActor" (+DFDA90, ID 2235293, hooked at its vtable slot) in the middle of the move, and the
+  down it brings would cut the rest. For our player it is kept, with who was at it, and done with the engine's own kill
+  (+C61800, ID 2229715) once the pair is over (`KillPairs::HeldKill`): at its end, or at a cut after that word. A cut
+  before it takes nothing; a player put down by somebody else meanwhile isn't killed again. Until the down
+  begins no other pair takes them. A save ends the pair first and the kill comes after the save; a load, or leaving the session, forgets
+  it. A stand-in is never killed by a clip: its player's own game does that.
+- The host's rule `bCreatureKillMoves` (`SessionRules::creatureKillMoves`, on by default; the dedicated server's
+  `--no-creature-kill-moves`). With it off no game says its vitals, so none is begun, and the server passes none on.
+- Known gap: between the end of the move and the down, a frame or two, a creature our own game runs can still begin a grab
+  of our player.
+- `net status`: `creatureKills: asked= yes= refused= tooWeak= done= standInKills=`, and `hitsLeft=` among the grabs.
 
 ## Form IDs across load orders (common/FormIds.h, common/FormTranslate.h)
 
@@ -9452,7 +9487,8 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kPlayerDamaged` | the game whose NPC (or player, with friendly fire) hit the victim's stand-in | a known victim, not the sender; no hit by a dead NPC, a spawn only from its owner; within 32768 units of the victim, in the same space, either of them as they are or were before they last changed place in the 30 s before (`HIT_REACH`, `nearPlayerLately`; refusals logged once a connection); at most 500 a hit and 1500 a second per reporter | taken when our copy of the NPC is here to see, or the reporter is within 20000 units; never from a reporter we can see is farther than 32768 units in our cell or worldspace, whatever the hit names (`PlayerHits::Judge`, `kFarOff`) | no |
 | `kRevived` | a friend helping a downed player up | a known player, not the sender, whose last status says they are down (`PlayerStatus::downed`), and the helper within 2048 units of them in the same space (`HELP_UP_REACH`, as for hits); refusals logged once a connection | taken only from a friend whose stand-in is within 2048 units of our player in our cell or worldspace (`DownRules::HelpFromBeside`), and only while we are down: each help-up uses one of our revives | no |
 | `kKillMove` | the game that runs the attacker (its player, or an NPC it runs) | the event budget; an NPC attacker only from its owner; a victim not dead, within 4096 units of the reporter where another game that ran it last had it (`KILL_MOVE_REACH`); an actor id, never the attacker, and a plugin file's idle | played only on our copies of both, loaded, alive, within 1024 units of each other and in no pair already; the victim's death waits at most 8 s for it | no |
-| `kPlayerGrab` | the game that runs the NPC that grabs | the event budget; a beginning only from the NPC's owner, the NPC not dead, the victim another player here within 32768 units of the reporter, in the same space (`HIT_REACH`, as for hits); an NPC's id and a plugin file's idle; an end is passed on as it comes, and ends only the same player's grab with its number | played only on a copy the sender runs, loaded, alive, within 1024 units and in no pair already; on our own player only while free to be grabbed and 3 s after the last; never a kill move; ended after 10 s whatever comes | no |
+| `kPlayerGrab` | the game that runs the NPC that grabs | the event budget; a beginning only from the NPC's owner, the NPC not dead, the victim another player here within 32768 units of the reporter, in the same space (`HIT_REACH`, as for hits); an NPC's id and a plugin file's idle; an end is passed on as it comes, and ends only the same player's grab with its number; a refusal only from the victim, to the runner alone; a kill move only while the host's rule is on | played only on a copy the sender runs, loaded, alive, within 1024 units and in no pair already; on our own player only while free to be grabbed and 3 s after the last; a kill move only with a blow that our own game finds would put our player down; ended after 10 s whatever comes | no |
+| `kPlayerVitals` | each player's own game | the event budget; health finite and not negative; the sender's own id; only while the host's kill moves are on | only whether a creature we run asks for a kill move on that player; their own game judges the blow again | no |
 | `kRackWeapons` | the player whose racks show the weapons | the event budget; at most 64 entries, each a dropped item's checks | a copy only of a weapon (`RackShare::Receivable`), never anything else a list names, within 6144 units of us | no |
 | `kActivation` of a built piece | anyone, of their copy of someone else's piece | the event budget; to the builder alone, and only for a piece the session keeps under that builder, not the sender's own, the builder there and of that world | a piece of ours built at a workbench, a use that may be shared (`BuiltUse::Decide`: a state piece only set, never toggled blind), the presser within 1500 units of it | no |
 | `kBuiltStates` | the player whose switches and built doors they are | the event budget; at most 255 entries, runtime references only | set only on our copy of that player's piece, never on anything else | no |
