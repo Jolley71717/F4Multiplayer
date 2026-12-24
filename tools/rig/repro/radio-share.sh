@@ -1,6 +1,7 @@
 #!/bin/bash
 # radio-share.sh <step>: do both players hear the same on one station? Both Pip-Boys were tuned to the same music station last.
 #   together  both radios on: the same item within APART s (2) at each look, for SONGS (3) songs and the DJ's lines between them
+#   pause     the pause menu for 10 s, in the VM and then in the host's game, in the middle of a song: together again after it
 #   late      the VM's radio off for 20 s and on again in the middle of a song: it hears that song from where it is
 #   leave     the leader's radio off in the middle of a song: the other one leads, the song goes on and the next items follow
 #   load      the VM saves, loads and hears the same as the host again
@@ -62,6 +63,21 @@ together)
 	judge "$([ $((apart * 4)) -le $items ] && echo 1 || echo 0)" "they heard different things in $apart of $looks looks"
 	judge "$([ $((unknown * 4)) -le $looks ] && echo 1 || echo 0)" "one of them heard nothing in $unknown of $looks looks"
 	;;
+pause)
+	# the pause menu stops the radio in that game only: ten seconds of it, then both at one place again
+	on host; on vm; n=0
+	for w in vm host; do
+		wait_for 600 in_song host || void "no song was in its middle in 10 min"
+		wait_for 15 is_same || void "they were not on the same item: $LINE"
+		read_out "$w before: $LINE"; song=$H_FORM
+		dc $w focus >/dev/null; rkey $w 0x1B 80; wait_for 5 menu_open $w PauseMenu || void "the pause menu did not open ($w)"; sleep 9; both; read_out "$w paused: $LINE"
+		dc $w focus >/dev/null; rkey $w 0x1B 80; sleep 1; menu_open $w PauseMenu && rkey $w 0x1B 80; menu_open $w PauseMenu && void "the pause menu did not close ($w)"
+		sleep 3; both; ok=$SAME; read_out "$w after 3 s: $LINE"
+		[ "$H_FORM" = "$song" ] || read_out "$w the song had changed: a line is not moved, so this look counts for nothing"
+		[ "$H_FORM" != "$song" ] || judge "$([ "$ok" = 1 ] && echo 1 || echo 0)" "after the pause ($w) they are apart"
+		sleep 8
+	done
+	;;
 late)
 	on host; on vm
 	dc vm 'radio off' >/dev/null
@@ -97,8 +113,23 @@ load)
 	wait_for 120 is_same; ok=$?; read_out "after=$((SECONDS - c)) $LINE"
 	judge "$([ $ok = 0 ] && echo 1 || echo 0)" "after the load they do not hear the same"
 	;;
+leaderload)
+	# the one who leads loads a save made 8 s before: their song goes back to that place, and the other goes there too
+	on host; on vm
+	wait_for 240 is_same || void "they were not on the same item: $LINE"
+	one vm V; if [ "$V_ROLE" != leads ]; then dc host 'radio off' >/dev/null; sleep 5; on host; fi
+	wait_for 600 in_song host || void "no song was in its middle in 10 min"
+	wait_for 15 is_same || void "they were not on the same item: $LINE"
+	one vm V; [ "$V_ROLE" = leads ] || void "the VM does not lead: $LINE"
+	rquicksave vm || void "no save was written"
+	sleep 8
+	rquickload vm || void "the load did not begin or end"
+	on vm; c=$SECONDS; sleep 1; one host H; one vm V; read_out "leaderload at first host=$H_ROLE:$H_FORM@$H_AT vm=$V_ROLE:$V_FORM@$V_AT"
+	wait_for 30 is_same; ok=$?; read_out "leaderload after=$((SECONDS - c)) $LINE"
+	judge "$([ $ok = 0 ] && echo 1 || echo 0)" "30 s after the leader's load they do not hear the same"
+	;;
 *)
-	echo "usage: radio-share.sh together|late|leave|load"; exit 2 ;;
+	echo "usage: radio-share.sh together|pause|late|leave|load|leaderload"; exit 2 ;;
 esac
 [ $BAD = 0 ] && say "RADIO: $STEP as it should be"
 exit $BAD

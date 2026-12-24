@@ -18,3 +18,9 @@ run repro/real-hits.sh host
 expect exit 0 -- hits made real, armor and limbs count, none over its bound
 expect host none 'RealHits: .*(couldn.t|could not|failed|is no )' -- none that could not be made
 need vm 'net status' 'status=joined' rejoin
+
+step kill
+need vm 'net status' 'status=joined' rejoin
+run repro/real-hit-kill.sh host
+expect exit 0 -- a raider's own hit puts the host down, the friend gets it up, it walks and has its gear; one blast if a raider throws a grenade
+expect host none 'RealHits: .*(couldn.t|could not|failed|is no )' -- none that could not be made

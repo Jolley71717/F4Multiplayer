@@ -260,3 +260,19 @@ release the file names, so until that PR is merged the rig keeps putting back th
 between. `runplan.sh` fetches a release zip the stage lacks from the GitHub release itself and checks it against the lock
 and GitHub's digest; the PDB is never published, so `promote.ps1` copies it into the stage, and a release with no PDB
 there goes back without one (said in the summary).
+
+## Which plans a change needs
+
+`python3 tools/rig/pick-plans.py <old commit> <new commit>` says which plans to run for a change, why, and how long they take. It
+goes by a record of what each plan ran of our code (`tools/rig/plan-runs/<plan>.txt`), not by a list kept by hand. It picks the
+cheapest plans in which each changed line runs once, adds any plan the change itself adds or alters or that has its number
+(`--pr <number>`), and names changed code no plan runs or no record knows. A line that ran is not a line that was checked: name a plan
+that checks the change with `--also <plan>`. It is advice: whoever plans the run decides.
+
+A record comes from a test build that notes which of our code runs, used for a plan that is run anyway. It is never a release, never the gate's build, and `package.ps1` refuses it:
+
+1. Build it with clang-cl: `xmake f -p windows -a x64 -m releasedbg --toolchain=clang-cl --runmap=y -o build/runmap`, then `xmake build F4Multiplayer` (on a Mac `--toolchain=xwin`).
+2. In both games, dev `runmap clear` as the plan begins and `runmap write <name>` as it ends. The file is `F4Multiplayer_runmap_<name>.txt` in the F4SE folder; `runmap` alone counts.
+3. `python3 tools/rig/pick-plans.py record <plan> --dll <the DLL, its PDB beside it> --commit <its commit> --minutes <n> <both files>`.
+
+`python3 tools/rig/pick-plans.py selftest` checks the choosing without a game.

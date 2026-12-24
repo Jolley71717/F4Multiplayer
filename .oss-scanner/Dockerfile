@@ -8,9 +8,10 @@ FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 # gcc 14 (C++23: <format>, <print>); build-essential's own gcc is 13, so g++/gcc are pointed at 14.
 # git, make and a C compiler are what xmake's installer builds xmake with; unzip is for xmake's
-# package fetches. autoconf, automake, libtool and pkg-config are what libsodium is configured with.
+# package fetches. autoconf, automake, libtool and pkg-config are what libsodium is configured with; the
+# program libtool is in libtool-bin, and without it xmake downloads one from GNU's servers.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential gcc-14 g++-14 git curl ca-certificates unzip autoconf automake libtool pkg-config \
+        build-essential gcc-14 g++-14 git curl ca-certificates unzip autoconf automake libtool libtool-bin pkg-config \
     && rm -rf /var/lib/apt/lists/* \
     && update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-14 100 \
     && update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100

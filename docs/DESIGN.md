@@ -240,6 +240,9 @@
   and a player reported friends' faces narrower than in their own game. The "made base" log line
   says what the copy came with and what it is drawn at; `tools/addrcheck.ps1` checks the two
   functions. Not yet seen in a game.
+  Nothing in the game guards that table, and a leveled NPC is put together on whichever job thread
+  needs it, so two at once can crash in its insert (+663824, the rig, 2026-12-24, no session). All
+  eight of the game's calls to it take one lock of ours (`src/game/BoneStrengths.h`), as our own reads do.
   `src/game/FaceWatch.h` (game-free, tested) watches each stand-in placed with its own head: once
   its 3D is loaded with no face node on it for 3 s, the engine is asked to build its 3D again
   (`Actor::Reset3D`, what LooksMenu does after editing an NPC's face), once; with still no head 3 s
@@ -3042,7 +3045,8 @@ the hook's dev logging).
 - The server passes it on (`kKillMove` 204) from the attacker's runner only (an NPC attacker's owner), for a victim not
   dead, with the reporter within 4096 units of where another game that ran the victim last had it (`KILL_MOVE_REACH`, as
   a death is judged), so a modified game can't play kill moves on, or hold the deaths of, NPCs across the map.
-- The others play it on their copies: the idle on the attacker (`AIProcess::PlayIdle`, the victim its target), only
+- The others play it on their copies: the idle on the attacker (`AIProcess::SetupSpecialIdle`, the victim its target, the
+  idle's own conditions not asked again: some hold a chance, which each game would roll for itself), only
   with both loaded, alive and within 1024 units of each other (`KillMoves::MAX_APART`). The engine sets the mark
   only in that start (and when a save's load restores its synchronized scenes), and refuses a start on an actor already
   marked; yet copies carried it with no start of ours seen (rounds 3, 4 and 9: the joiner's stand-in all session, a
@@ -3055,7 +3059,7 @@ the hook's dev logging).
   for it to end, holding the victim's death meanwhile, then is dropped (round 4: a victim copy placed 2.5 s before kept
   a mark no start set; round 5: played past it, the engine refused it) (`KillMoves::Arrive`). Copies
   are held still meanwhile (`Puppets::Hold`), so their runners' states don't pull them out of the engine's alignment.
-  PlayIdle's answer isn't trusted (it said refused once for one that played): the replay has started once the mark is
+  The call's answer isn't trusted (it said refused once for one that played): the replay has started once the mark is
   seen on either copy, has ended once it is off both, and is let go if it never comes within 1.5 s or still runs after
   10 s (`KillMoves::Next`).
 - The victim's death (its runner's report) waits while the replay plays, never more than 8 s after it came

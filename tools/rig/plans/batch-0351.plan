@@ -1,0 +1,75 @@
+# batch-0351.plan: 0.35.1's six fixes that need a game, each once: #1189, #1199, #1201, #1202, #1203, #1205.
+# Run on the Intel PC, on the build of the branch that holds all six:
+#     bash tools/rig/runplan.sh batch-0351 --run <the build's run>
+# The checks are in repro/fixes-0351.sh, a part a step; its header says what each one is.
+# Set-up by console, said here: the Barter window (Actor.ShowBarterMenu, what the trader's line calls), cells by coc, god mode in the raider's and the intercom's step off again where it matters (never
+# on the raider), the trader moved to the host's player and held, the raider's health, a pistol and rounds for the VM's player.
+# Two players who aren't Steam friends can't be tried here (#1205).
+title  0.35.1: a game that can't be joined, relays only, the first E, a raider taken over, Vault 81's entrance, a mine that lay
+cell   SanctuaryExt
+restore latest
+
+step gone
+run repro/fixes-0351.sh gone
+expect exit 0 -- joining a lobby whose host stopped says so (#1189)
+
+step relay
+run repro/fixes-0351.sh relay
+expect exit 0 -- both games go through Steam's relays only (#1205)
+
+step relay-walk
+need vm 'net status' 'status=joined' rejoin
+walkrel vm vm 500 90 60 soft
+need vm 'net status' 'status=joined'
+run repro/voice-hud.sh talk
+expect exit 0 -- the host hears the VM through the relays (#1205)
+
+step talk
+need vm 'net status' 'status=joined' rejoin
+run repro/fixes-0351.sh talk
+expect exit 0 -- the first E on a trader the host's game runs opens the talk, once (#1203)
+
+step mine
+need vm 'net status' 'status=joined' rejoin
+run repro/fixes-0351.sh mine
+expect exit 0 -- a mine that lay for well over 8 s goes off in the friend's game (#1201)
+
+step raider
+need vm 'net status' 'status=joined' rejoin
+dc host god on
+dc vm god on
+dc host console player.addtofaction 0001CBED 1 -- set-up: the host in the raiders' faction, so they leave the host alone
+coc host CorvegaAssemblyPlant01
+wait 20
+coc vm CorvegaAssemblyPlant01
+wait 10
+need host 'flags 0007BCF4' 'lifeState=0 .*dead=false' -- the raider stands
+dc host console 0007BCF4.removeitem 0010C3C6 100 -- set-up: his molotovs taken, in both games
+dc vm console 0007BCF4.removeitem 0010C3C6 100
+dc host console 0007BCF4.modav health 900 -- set-up: he lives through the shots
+dc vm console 0007BCF4.modav health 900
+dc host console 0007BCF4.restoreav health 10000
+dc vm console player.additem 00004822 1 -- set-up: a 10mm pistol
+dc vm console player.additem 0001F276 300
+dc vm console player.equipitem 00004822
+wait 3
+dc vm draw on
+wait 2
+need vm 'equipped 00000014' '00004822' -- the friend holds the pistol
+run repro/takeover-blows.sh place
+dc host console 0007BCF4.setrestrained 0
+dc vm console 0007BCF4.setrestrained 0
+run repro/fixes-0351.sh raider
+expect exit 0 -- a hurt raider taken over mid-fight does not heal (#1202)
+
+step intercom
+need vm 'net status' 'status=joined' rejoin
+dc host console coc Vault81Entry -- both at once: the host goes first by a moment
+coc vm Vault81Entry
+run repro/fixes-0351.sh intercom
+expect exit 0 -- the conversation at the entrance plays or lets the friend go (#1199)
+
+step hostends
+need vm 'net status' 'status=joined' rejoin
+run repro/fixes-0351.sh hostends
+expect exit 0 -- the friend's game leaves the lobby whose host is gone (#1189)

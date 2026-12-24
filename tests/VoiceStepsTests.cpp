@@ -4,6 +4,7 @@
 
 #include <array>
 #include <string>
+#include <vector>
 
 using namespace VoiceSteps;
 
@@ -39,4 +40,15 @@ TEST("voice steps: a device's name comes over to UTF-8")
 	CHECK(Utf8(u"Haut-parleurs \u00E9") == "Haut-parleurs \xC3\xA9");
 	CHECK(Utf8(u"\u30DE\u30A4\u30AF") == "\xE3\x83\x9E\xE3\x82\xA4\xE3\x82\xAF");
 	CHECK(Utf8(u"\U0001F3A4") == "\xF0\x9F\x8E\xA4");
+}
+
+TEST("voice steps: decoded samples are as many as were written, whole ones, and end with the buffer whatever is said")
+{
+	std::vector<std::int16_t> buffer(100);
+	CHECK(VoiceSteps::Decoded(buffer, 0).empty());
+	CHECK(VoiceSteps::Decoded(buffer, 41).size() == 20u);
+	CHECK(VoiceSteps::Decoded(buffer, 200).size() == 100u);
+	CHECK(VoiceSteps::Decoded(buffer, 202).size() == 100u);
+	CHECK(VoiceSteps::Decoded(buffer, 0xFFFFFFFF).size() == 100u);
+	CHECK(VoiceSteps::Decoded(buffer, 200).data() == buffer.data());
 }
