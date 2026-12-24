@@ -2867,8 +2867,8 @@ namespace Protocol
 	// The radio everyone hears together (kReportRadio, kRadio with the server's id; common/RadioRules.h, RadioBook.h): how a station is
 	// in the sender's game, and from its leader what plays on it. A game reports when it starts or stops listening, at a pause, and
 	// again every few seconds; the leader each item as well, and again when it is given the lead. The server tells everyone who leads
-	// (playerId, 0: nobody) and what plays. Only stations are shared so far: the server
-	// lets the other kinds be.
+	// (playerId, 0: nobody) and what plays. That is a station's. A Pip-Boy's radio (kPipBoy) and a
+	// holotape (kTape) are each player's own: nobody leads them, and the server passes each on under its player's name.
 	struct RadioState
 	{
 		enum Kind : std::uint8_t

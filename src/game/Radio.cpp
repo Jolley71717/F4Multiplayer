@@ -440,6 +440,16 @@ namespace Radio
 		if (verb == "shared" && args.size() == 1) {
 			return std::format("clock={:.2f} {}", ClockSeconds(), RadioTogether::Describe());
 		}
+		if (verb == "tape" && (args.size() == 1 || args.size() == 2)) {
+			if (args.size() == 2 && args[1] == "pause") {
+				RadioTogether::PauseTape();
+				return RadioTogether::Tape(0);
+			}
+			if (args.size() == 2 && args[1] == "list") {
+				return RadioTogether::TapeList();
+			}
+			return args.size() == 2 && !named ? "error: radio tape [<holotape's hex>|list|pause]" : RadioTogether::Tape(named.value_or(0));
+		}
 		if (verb == "friends" && args.size() == 2) {
 			const auto output = Hex(args[1]);
 			return output ? RadioTogether::SetFriendSound(*output) : "error: radio friends <sound output's hex>";

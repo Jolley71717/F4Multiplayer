@@ -6739,7 +6739,13 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
     made to be one, so each is taken away here (RemoveReceiver, +BDA580, which finds it by the reference, so RemotePlayers'
     DeleteActor has it done before the stand-in goes): switched off, `iFriendRadioVolume` at 0, before a load, at
     the session's end. Nothing of it is saved. Such a radio makes us follow a station but never counts as our player listening.
-  - The kind `kTape` (a friend's holotape) is read but let be by the server so far.
+  - `kTape`: a holotape a player plays, told as each of its lines (or a sound of its own) begins, again once its length is known and every
+    ten seconds, and off as it stops or is paused. The server passes it on, and tells a joiner where the line is by then (RadioBook::Tapes).
+  - An audio tape is a scene whose radio actions play on the player: no transmitter, no receiver (src/game/RadioLayout.h, TapePlays). So a
+    friend's game plays the recording itself at the stand-in (src/game/FriendTape.h), as a friend's line, moved to its place once it is seen
+    playing. It never starts the tape's scene: some of those move quests on, which is the owner's game's to do. A paused line begins anew as
+    the tape goes on, in the owner's game and so here. Three at once; at half its volume while our player's own tape plays; ended a second after
+    the recording should be over, as it stops, before its stand-in goes, before a load. A recording this game lacks is silence.
   - One game's part, free of the game (src/game/RadioShare.h): for each station heard here it follows or
     leads. A follower holds its own broadcast, plays the leader's items from where they are and moves a song once if it is 2 s
     off (a line once, as it is first heard). A recording this game lacks is silent and never replaced by another. The leader
