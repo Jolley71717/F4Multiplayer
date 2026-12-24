@@ -1,7 +1,7 @@
 {
- "release": "0.34.2",
+ "release": "0.36.0",
  "known_issues": [],
- "updated": "2026-12-23T20:10:25+00:00",
+ "updated": "2026-12-24T13:33:38+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -306,6 +306,14 @@
    "note": "queued, 1.1"
   },
   {
+   "id": "0woja",
+   "title": "Engine trace on by default in rig plans and fast lanes, with checked call counts",
+   "kind": "feature",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "0wtb",
    "title": "Leaving a friend's game puts everything in the player's containers into their inventory",
    "kind": "bug",
@@ -442,6 +450,14 @@
    "desc": "At night your own light is a beam, but a friend's light beside you shows as a round glow around them. We plan to make it a beam that starts at their head and points where they face and look. In power armor it should match the helmet light's cone."
   },
   {
+   "id": "1cjp2",
+   "title": "Use f4decomp.com's names in our engine reading",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "1dmg",
    "title": "Kellogg's memory: friends' older saves past the memory have neither MQ204 10 nor 5 done, so Virgil stays disabled there",
    "kind": "bug",
@@ -555,14 +571,6 @@
    "note": "Shipped in 0.29.12"
   },
   {
-   "id": "1vf3",
-   "title": "MuzzleFlash: takenDown is counted but missing from the status line",
-   "kind": "bug",
-   "priority": 4,
-   "stage": 7,
-   "note": "Fixed and shipped."
-  },
-  {
    "id": "1xdvc",
    "title": "Play-along: a bot that lost sight of its leader finds the door to the leader's cell by itself",
    "kind": "feature",
@@ -607,9 +615,9 @@
    "id": "21q0t",
    "title": "Friends nearby hear the audio holotape a player plays, from their stand-in",
    "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
+   "priority": 1,
+   "stage": 7,
+   "note": "Shipped in 0.36.0"
   },
   {
    "id": "21wcs",
@@ -652,14 +660,6 @@
    "stage": 7,
    "note": "Last stuck-sound path fixed; ships in the next release",
    "pr": 301
-  },
-  {
-   "id": "23dd8",
-   "title": "docs/SYNCED.md: two settlement rows are out of date (moving pieces says Not yet, recruited settlers says up to 32)",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "2416",
@@ -1012,14 +1012,6 @@
    "note": ""
   },
   {
-   "id": "3rkk8",
-   "title": "Find a game: a host can let other people discover their session",
-   "kind": "feature",
-   "priority": 1,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "3sqbe",
    "title": "Encounters: a run past its window when its game's link fails, and a friend's roll at the same spot while it is out, both stay",
    "kind": "bug",
@@ -1241,6 +1233,14 @@
    "stage": 7,
    "note": "Merged; ships in the next release",
    "pr": 485
+  },
+  {
+   "id": "4guwn",
+   "title": "Faster testing: direct tests, picked plans, trace always on, more games side by side",
+   "kind": "feature",
+   "priority": 0,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "4gyo",
@@ -1540,6 +1540,14 @@
    "pr": 1025
   },
   {
+   "id": "5q2wp",
+   "title": "Linux tests: libsodium's build downloads libtool from the GNU server, and hangs for 40 minutes when that fails",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "5q4bm",
    "title": "The start-up 'bug report written' notice is up too briefly to read",
    "kind": "bug",
@@ -1787,14 +1795,6 @@
    "note": "Fix shipped in 0.19.0; a rig proof or a later step is still open",
    "pr": 490,
    "partial": "0.19.0"
-  },
-  {
-   "id": "6l6j",
-   "title": "Vet: a submodule pointer replaced by a file crashes the inspection (git exit 129), so such a PR can't be vetted",
-   "kind": "bug",
-   "priority": 4,
-   "stage": 7,
-   "note": "Fixed and shipped."
   },
   {
    "id": "6m5zo",
@@ -2467,6 +2467,14 @@
    "desc": "Players asked for items in shared storage to stay in step across games. Until now each game held its own copy of a container, so copies could drift: a friend's take removed that item type from your stash, or a load quietly rolled one copy back. With the host setting bSharedStorage on, the host's game keeps the one true copy of each home and settlement container, and everyone's takes and puts go through it. Only ammo, aid and junk are shared this way; weapons, armor, keys and notes stay per player."
   },
   {
+   "id": "9fj7d",
+   "title": "Intel PC: a second pair of games side by side, measured",
+   "kind": "feature",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "9ftz",
    "title": "Friend's light-bulb copy glows but never gets ExtraLight (wsinfo lit=no) while the builder's powered bulb has one",
    "kind": "bug",
@@ -2509,14 +2517,6 @@
    "stage": 7,
    "note": "Shipped in 0.32.0",
    "pr": 827
-  },
-  {
-   "id": "9op0",
-   "title": "Pip-Boy badge (PR 173): MenuBadges::Frame runs during loading screens and its static nodes are released only at DLL unload",
-   "kind": "bug",
-   "priority": 4,
-   "stage": 7,
-   "note": "Being fixed in the stand-in Pip-Boy PR 173"
   },
   {
    "id": "9qoe0",
@@ -2588,6 +2588,14 @@
    "stage": 7,
    "note": "Shipped in 0.32.0",
    "pr": 900
+  },
+  {
+   "id": "9y5c6",
+   "title": "The host is put back after a far console setpos (0.34.2 and 0.35.0-rc1)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "9zpdb",
@@ -2878,6 +2886,14 @@
    "priority": 3,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "b8hfv",
+   "title": "Friend of a friend always joins through Steam's relays, and a 'force Steam relay' setting",
+   "kind": "feature",
+   "priority": 1,
+   "stage": 7,
+   "note": "Shipped in 0.36.0"
   },
   {
    "id": "b8uoy",
@@ -3239,8 +3255,8 @@
    "title": "Joiner soft-lock: stuck in a dialogue with Codsworth (no input) after his ownership flips back and forth",
    "kind": "bug",
    "priority": 1,
-   "stage": 3,
-   "note": "",
+   "stage": 7,
+   "note": "Shipped in 0.36.0",
    "pr": 969
   },
   {
@@ -3250,15 +3266,6 @@
    "priority": 3,
    "stage": 0,
    "note": "Found by the TLA+ model; needs a rig repro"
-  },
-  {
-   "id": "clgv",
-   "title": "A copy's death caused by its owner's own kill is reported anyway and dropped by the server",
-   "kind": "bug",
-   "priority": 4,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 476
   },
   {
    "id": "cmm4",
@@ -3307,6 +3314,14 @@
    "desc": "After being revived, a player can end up partly inside the ground on their own screen, while friends see them moving normally."
   },
   {
+   "id": "cph72",
+   "title": "Unit tests: three quest classifier tests fail against the installed game of the Intel PC",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "cqba4",
    "title": "Items in a replaced settlement container could go into the copy, not back to their owner",
    "kind": "bug",
@@ -3336,7 +3351,7 @@
    "title": "After a revive, the helped player can move before their get-up animation ends: their stand-in slides along crouched",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1119
   },
@@ -3398,8 +3413,8 @@
    "title": "An NPC can regain health mid-fight when another player's game takes over running it",
    "kind": "bug",
    "priority": 3,
-   "stage": 1,
-   "note": "Cause found: the game's own healing out of combat, in the game that takes over"
+   "stage": 7,
+   "note": "Shipped in 0.36.0"
   },
   {
    "id": "d5ix",
@@ -3941,6 +3956,14 @@
    "note": ""
   },
   {
+   "id": "eqzxs",
+   "title": "Two Steam accounts on one Windows user share one player.id: the second is refused once PR 912 is in",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 7,
+   "note": "Shipped in 0.36.0"
+  },
+  {
    "id": "er6q",
    "title": "Test America Rising 2 (Legacy of the Enclave) in co-op on the rig",
    "kind": "feature",
@@ -4048,6 +4071,14 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 446
+  },
+  {
+   "id": "fdowj",
+   "title": "Stuck-dialogue log line: leave out the time a Barter or Container window is open",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "fewf",
@@ -4336,6 +4367,14 @@
    "title": "Engine tracer as its own F4SE plugin (F4MPTrace.dll)",
    "kind": "feature",
    "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "gm6eg",
+   "title": "Pick the rig plans a change needs from the files it touches",
+   "kind": "feature",
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -4688,7 +4727,7 @@
    "id": "hxu6m",
    "title": "Kill moves (melee and VATS paired animations) are not shared (GitHub 674)",
    "kind": "feature",
-   "priority": 3,
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -4740,6 +4779,14 @@
    "title": "Build: follow-ups to the unoptimised test build (an optimised test run somewhere, slow tests)",
    "kind": "feature",
    "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "i6eir",
+   "title": "Unit tests that call the game's own functions without starting the game",
+   "kind": "feature",
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -5030,8 +5077,9 @@
    "title": "Crash: a friend's game, coc into Valentine's office with America Rising 2 on (Fallout4.exe+693B0E, a topic info while a quest's child data loads)",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "",
+   "pr": 1194
   },
   {
    "id": "j44r3",
@@ -5066,6 +5114,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.4",
    "pr": 841
+  },
+  {
+   "id": "j91or",
+   "title": "Linux tests: libtool is downloaded from GNU's servers on every run; a failed download hung the job for 40 minutes",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "j99m",
@@ -5135,8 +5191,8 @@
    "title": "A request naming a form the other game lacks gets 15 s of silence, not a refusal with a reason",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Filed from live play on 0.30.0"
+   "stage": 7,
+   "note": "Shipped in 0.36.0"
   },
   {
    "id": "jhorh",
@@ -5503,7 +5559,7 @@
    "title": "A game that restarts and rejoins (or joins late) re-creates a finished fight's quest creatures alive; they are shared and fight again",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "Reviewed; waits for 0.31.0 and a rig run",
    "pr": 1013
   },
@@ -6445,7 +6501,7 @@
    "title": "Quests: stages before a quest's first objective never reach a joiner unless done in the last 60 s",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1123
   },
@@ -6614,9 +6670,9 @@
    "id": "phspd",
    "title": "Friends nearby hear the radio on a player's Pip-Boy, from their stand-in",
    "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": "Requested in live play on 0.30.0: radio and holotapes"
+   "priority": 1,
+   "stage": 7,
+   "note": "Shipped in 0.36.0"
   },
   {
    "id": "piacn",
@@ -6955,6 +7011,14 @@
    "note": ""
   },
   {
+   "id": "qznwf",
+   "title": "Tribes: player groups with shared settlement permissions (idea, GitHub 1207)",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "r0gpu",
    "title": "VATS in a session: real time or group slowdown only, never one game slowing alone",
    "kind": "feature",
@@ -7234,7 +7298,7 @@
    "title": "Quests: a loaded NPC is killed before the quest that starts at its place (Quincy's custom items lost)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1133
   },
@@ -7273,6 +7337,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.13",
    "pr": 676
+  },
+  {
+   "id": "sbl8r",
+   "title": "Log: 'is near us and not shown' warns for a player who is known to be loading",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 7,
+   "note": "Shipped in 0.36.0"
   },
   {
    "id": "sc8ek",
@@ -7475,8 +7547,8 @@
    "title": "Finished quest's goal shown again is never completed: the console refuses a completed quest",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "Shipped in 0.36.0"
   },
   {
    "id": "t0xu",
@@ -8282,7 +8354,7 @@
    "title": "Castle siege: the friend's own defenders stand beside the copies of the host's",
    "kind": "feature",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "Shipped in 0.32.0",
    "pr": 1116
   },
@@ -8341,7 +8413,7 @@
    "id": "wfx7",
    "title": "Test the shared workshop with Sim Settlements 2 on the rig (city planner's desk and mayor for a friend, SS2 scripts on copies)",
    "kind": "feature",
-   "priority": 1,
+   "priority": 2,
    "stage": 0,
    "note": "Queued: after the current bug fixes"
   },
@@ -8372,12 +8444,28 @@
    "note": ""
   },
   {
+   "id": "ws2v5",
+   "title": "Older open pull requests, sorted against main (25)",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "wtbkj",
    "title": "Protectron pods don't open in a friend's game (their graph has no Open event)",
    "kind": "bug",
    "priority": 2,
    "stage": 0,
    "note": "Found in review"
+  },
+  {
+   "id": "wvb03",
+   "title": "Crash in the game's own code while the rig enters the world with coc from the main menu: NPC template of Isabel Cruz (TESNPC::FreeTintingData)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "wvcs",
@@ -8526,9 +8614,9 @@
    "id": "xl3ab",
    "title": "Radio stations play the same song at the same time for everyone in the session (GH #964)",
    "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": "Asked for on GitHub"
+   "priority": 1,
+   "stage": 7,
+   "note": "Shipped in 0.36.0"
   },
   {
    "id": "xl7e",
@@ -8576,8 +8664,8 @@
    "title": "A friend can get stuck in Vault 81's intercom conversation",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
-   "note": "Fix reviewed; its test in the game is next",
+   "stage": 7,
+   "note": "Shipped in 0.36.0",
    "pr": 671
   },
   {
@@ -8758,14 +8846,6 @@
    "note": ""
   },
   {
-   "id": "yeie",
-   "title": "Unused variables: count in MenuIcons.cpp, BENCH in WorkshopPowerTests.cpp",
-   "kind": "feature",
-   "priority": 4,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "yeyc",
    "title": "Pre-save flush re-logs refs marked for deletion at every later save",
    "kind": "bug",
@@ -8797,7 +8877,7 @@
    "title": "Quests: the kill that waits for a quest's start misses aliases filled by location ref type (Swan's Pond)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1131
   },
@@ -9112,8 +9192,8 @@
    "title": "Talking to Codsworth as the joining player sometimes opens no dialogue",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "Shipped in 0.36.0"
   },
   {
    "id": "zeyl",
