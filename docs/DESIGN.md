@@ -6719,6 +6719,13 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
     station hears nothing of it.
   - `Server::Options::sharedRadio` off: nobody leads, so each game plays its own. No setting sets it yet.
   - The kinds `kPipBoy` and `kTape` (a friend's own radio and holotape) are read but let be by the server so far.
+  - One game's part, free of the game and not wired to it yet (src/game/RadioShare.h): for each station heard here it follows or
+    leads. A follower holds its own broadcast, plays the leader's items from where they are and moves a song once if it is 2 s
+    off (a line once, as it is first heard). A recording this game lacks is silent and never replaced by another. The leader
+    says each item as it starts and again once its length is known. Who takes the lead over lets the last leader's item end
+    first, then its own station goes on from its next round, so no DJ speaks of a song nobody heard. A radio on a friend's
+    stand-in is followed too, but never makes this game a listener. tests/RadioShareTests.cpp plays two and three games
+    against the server's table, each with a DJ who announces a song, plays it and speaks of it after.
 - VATS never targets a friend's stand-in (src/game/VatsTargets.cpp, src/game/VatsTargetRules.h; `bVatsSkipsFriends`,
   each player's own, on by default; no protocol). VATS lists, highlights and locks onto the nearest target first, which
   in a group was the stand-in of the friend in front. Every actor VATS can list or keep as a target is first asked of one
