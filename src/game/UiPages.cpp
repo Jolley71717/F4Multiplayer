@@ -1546,7 +1546,7 @@ namespace UiPages
 				ShowMain();
 				return;
 			}
-			constexpr auto      ANSWER_WAIT = 250ms;
+			static constexpr auto ANSWER_WAIT = 250ms;
 			const auto&         row = WhoBuildsRow();
 			const auto          current = UiSettingsRows::Current(row, Config::Get());
 			auto                body = Text::Get("menu.who_builds_what");
