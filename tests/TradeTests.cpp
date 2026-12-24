@@ -7,6 +7,8 @@
 #include "SessionFile.h"
 
 #include <cstring>
+#include <fstream>
+#include <iterator>
 
 using namespace TestServer;
 using namespace std::chrono_literals;
@@ -67,6 +69,12 @@ namespace
 		REQUIRE(added.drop);
 		REQUIRE(a_store.Confirm(a_owner, added.drop->dropId));
 		return added.drop->dropId;
+	}
+
+	std::vector<std::uint8_t> ReadBytes(const std::filesystem::path& a_path)
+	{
+		std::ifstream in(a_path, std::ios::binary);
+		return { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
 	}
 
 	// A game as far as trades go: what its player has (by the item's nonce), what its save records, and what it does with
@@ -428,6 +436,55 @@ TEST("trade: what waits for a friend who left is theirs when they come back, aft
 	}
 	CHECK(alice.world.has.empty());
 	CHECK((bob.world.has == std::set<std::uint64_t>{ 1 }));
+}
+
+TEST("trade: a giver who loads a save from before giving has it back, and the friend it waited for hears it is gone")
+{
+	Fixture f;
+	f.HoldClock();
+	Game alice{ .peer = 1, .name = "Alice", .identity = 0xA };
+	alice.Join(f);
+	const auto bob = JoinAs(f, 2, "Bob", 0xB);
+	const auto carol = JoinAs(f, 3, "Carol", 0xC);
+	REQUIRE(carol != 0);
+	StandAt(f, 2, 0, WORLD, 1000.0f, 0.0f, 0.0f);
+	Clear(f, { 1, 2, 3 });
+	alice.world.has = { 1 };
+	alice.save = alice.world;
+	alice.Give(f, bob, 1);
+	alice.Pump(f);
+	const auto told = Trades(Received(f, 2));
+	REQUIRE(told.size() == 1);
+	alice.Load(f);
+	const auto gone = Gone(Received(f, 2));
+	REQUIRE(gone.size() == 1);
+	CHECK((gone[0] == Protocol::DropGone{ told[0].item.dropId, 0 }));
+	CHECK(Told(Received(f, 3)) == 0);
+	CHECK((alice.world.has == std::set<std::uint64_t>{ 1 }));
+}
+
+TEST("trade: an offer is in the session file at once, so a server that dies before the giver's word loses nothing")
+{
+	const TempSessionFile file;
+	Server::Options       options;
+	options.sessionFile = file.path.string();
+	Fixture f{ options };
+	JoinAs(f, 1, "Alice", 0xA);
+	const auto bob = JoinAs(f, 2, "Bob", 0xB);
+	StandAt(f, 1, 0, WORLD, 1000.0f, 0.0f, 0.0f);
+	StandAt(f, 2, 0, WORLD, 1000.0f, 0.0f, 0.0f);
+	Report(f, 1, bob, Gun(1));
+	Sync(f, 1);
+	const auto until = std::chrono::steady_clock::now() + 5s;  // well before the file is written anyway
+	bool       kept = false;
+	while (!kept && std::chrono::steady_clock::now() < until) {
+		if (const auto bytes = ReadBytes(file.path); !bytes.empty()) {
+			const auto read = SessionFile::Decode(bytes);
+			kept = read && read->drops.size() == 1 && read->drops[0].receiverId == bob && read->drops[0].takerId == Protocol::DROP_OFFERED;
+		}
+		std::this_thread::sleep_for(20ms);
+	}
+	CHECK(kept);
 }
 
 TEST("trade: a record that waits its turn knows what was given and taken since: nothing lies there twice or goes missing")
