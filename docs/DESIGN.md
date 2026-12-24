@@ -6801,7 +6801,14 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   it from there, and a joiner's welcome carries it. Shared storage turned on is a welcome's storage part for everyone (the
   owner table and bench links, then the catch-up their game settles against; `Storage::OnRuleChanged` takes our side out of
   the old rule and into the new as a rejoin does); turned off, it closes friends' views (the book is kept, as a run with the
-  rule off keeps it). The ini is left as it is (tests/DevRulesTests.cpp). The downed ones (bleed-out and help
+  rule off keeps it). The ini is left as it is (tests/DevRulesTests.cpp). Who may build at the host's settlements
+  (`SessionRules::whoBuilds`, 0.37.0: a byte after `creatureKillMoves`, everyone unless the host says otherwise, an unknown
+  value read as everyone) changes as the session runs too, by the host's own game alone (kSetBuilders 243: the rule, and the
+  friends chosen or no longer chosen, by player id; one it doesn't name stays as they were). The server keeps the chosen
+  friends by identity in the session file (layout 56), answers every shared-workshop request of a player who may not build
+  with `kNotAllowed` before the host's game hears of it, and tells each player whether they may as they join and at each
+  change, and the host's game of everyone (kBuildRight 244). A player with no identity is never a chosen one. The game's side
+  isn't there yet: until it is, a refused build stays the friend's own piece (tests/BuildRightTests.cpp). The downed ones (bleed-out and help
   times, health, revives per fight or per window, the cooldown after getting up, helping only out of combat)
   are kept by DownRules::Self on the downed player's side: out of revives, or in the cooldown, the player is
   not made essential, so a lethal hit kills as it would alone. A fight is over 30 s after the player's last

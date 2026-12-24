@@ -121,6 +121,7 @@ namespace CountedProtocol
 	COUNTED(DecodeHeartbeat)
 	COUNTED(DecodeHello)
 	COUNTED(DecodeHostCommand)
+	COUNTED(DecodeSetBuilders)
 	COUNTED(DecodeHostInfoRequest)
 	COUNTED(DecodeHostSettlements)
 	COUNTED(DecodeKillMove)

@@ -1848,6 +1848,9 @@ namespace Sim
 		case MT::kHeartbeatAck:
 			unless(Protocol::DecodeHeartbeat(a_data).has_value());
 			break;
+		case MT::kBuildRight:  // who may build at the host's settlements, after the welcome and on each change
+			unless(Protocol::DecodeBuildRight(a_data).has_value());
+			break;
 		case MT::kHostInfo:  // the host controls' state, to the host's game
 			unless(Protocol::DecodeHostInfo(a_data).has_value());
 			break;
