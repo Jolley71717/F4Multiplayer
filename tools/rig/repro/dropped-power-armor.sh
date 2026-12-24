@@ -19,7 +19,7 @@ cd "$(dirname "$0")" || exit 2
 HELM=${HELM:-00154ABF}; HELM_NAME=${HELM_NAME:-'.*(T-45|Helm).*'}; GIVERS=${GIVERS:-host vm}; KINDS=${KINDS:-plain modded damaged}
 MODS=${MODS:-00182D1D 001A5D1E 001CFEAF 0023AB90}   # PA_T45: Helmet_Lining_F, Helmet_Headlamp_Blue, Helmet_Misc_Sensor, Material_Minuteman
 PIP=${PIP:-root.Menu_mc.CurrentPage.List_mc}
-run_cap 1500
+run_cap 1500; REPRO_YES_EXIT=1   # a plan's `expect exit 0` fails on a YES
 need_session
 FAILED=""
 bad() { FAILED="$FAILED $1($FROM,$KIND)"; say "look $1: FAIL: $2"; }
@@ -71,12 +71,13 @@ for FROM in $GIVERS; do TO=$(other_game "$FROM"); for KIND in $KINDS; do
 	say "the row: '$(row_now "$FROM")'"; pad "$FROM" "button x 120"
 	if wait_for 5 eval "[ \"\$(have $FROM)\" = 0 ]"; then say "look gone: dropped by the pad's X"; else close_pip "$FROM"; verdict VOID "X did not drop it ($(have "$FROM") held)"; fi
 	close_pip "$FROM" || verdict VOID "$FROM's Pip-Boy did not close"; dc "$FROM" "pad unplug" >/dev/null
-	ID=""; COPY=""; for n in $(seq 1 15); do
+	ID=""; COPY=""; DRAWN=""; for n in $(seq 1 15); do
 		for i in $(drop_ids "$TO"); do [[ $OLD == *" $i "* ]] || ID=$i; done
-		[ -n "$ID" ] && COPY=$(copy_of "$TO" "$ID"); [ -n "$COPY" ] && [ "$(field "$(dc "$TO" "refinfo $COPY")" 3d)" = true ] && break; sleep 1
+		[ -n "$ID" ] && COPY=$(copy_of "$TO" "$ID"); [ -n "$COPY" ] && [ "$(field "$(dc "$TO" "refinfo $COPY")" 3d)" = true ] && { DRAWN=1; break; }; sleep 1
 	done
 	if [ -z "$COPY" ]; then bad shown "15 s after the drop $TO's game has no copy (drop '${ID:-none}'): $(dc "$TO" drops | cut -c1-300)"
 		for w in host vm; do say "  $w: $(rsince $w "$FROM-$KIND" | grep -E 'Drops' | tail -4 | cut -c1-260 | paste -sd'~' -)"; done; continue; fi
+	[ -n "$DRAWN" ] || { bad shown "15 s after the drop $TO has the copy $COPY but it is not drawn: $(dc "$TO" "refinfo $COPY" | cut -c1-300)"; continue; }
 	say "look shown: drop $ID, copy $COPY"
 	rwalk "$TO" "$COPY" 90 || say "$TO's walk: $WALKED"
 	for n in 1 2 3; do rpress_e "$TO" "$COPY"; wait_for 4 eval "[ \"\$(have $TO)\" = 1 ]" && break; done
