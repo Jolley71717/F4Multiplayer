@@ -46,7 +46,7 @@ until vm companions '0100FF12 .*ours=true' 10
 wait 2
 enduntil
 dc host scripts 01007991
-expect reply 'DLC01_MechanistDoorControlScript'
+expect reply '[Dd][Ll][Cc]01_[Mm]echanist[Dd]oor[Cc]ontrol[Ss]cript'
 
 step friend-opens
 aim vm 01007991 10
@@ -61,11 +61,13 @@ expect vm none 'lair door control 01007991 asked to open' -- and not sent back
 expect host none 'said to the others'
 
 step security-doors
-dc vm pathto 0100FF12 01000AD1 1 -- Ada runs through the trigger only a robot with the part sets off
-wait 40
-dc vm console 'player.moveto 01000ACB 300 0 0' -- set-up: the friend beside the first door, as a player following Ada is
+dc vm console 'player.moveto 01008773 0 -350 0' -- set-up: the friend past the trigger, before the first door. Ada follows on her own AI, through the trigger only a robot with the part sets off
+dc vm pathto 0100FF12 01008773 1
+until vm 'stages 010008BB' 'done\([0-9]+\)=([0-9]+,)*200(,| |$)' 60 -- she set it off
+wait 2
+enduntil
 dc host console 'player.moveto 01000ACB 400 0 0'
-wait 25
+wait 20
 dc vm openstate 01000ACB
 expect reply 'open=open'
 dc host openstate 01000ACB
@@ -76,7 +78,7 @@ expect reply 'open=open'
 step late
 dc host net status
 report both 'lair door control'
-dc vm console 'player.moveto 01004D3E 0 -120 0' -- set-up: at the overlook's control
+dc vm console 'player.moveto 01004D3E 0 120 0' -- set-up: at the overlook's control
 dc vm console '0100FF12.moveto player'
 coc host SanctuaryExt
 aim vm 01004D3E 10
@@ -93,6 +95,8 @@ wait 15
 expect vm none 'lair door control [0-9A-F]+ asked to open' -- its own are open already
 
 step joins-late
+coc host DLC01Lair01 -- also when the step before stopped early
+need host status 'cell=010008A3'
 dc vm net leave
 wait 5
 dc host console '01004D4C.cf "DLC01:DLC01_MechanistDoorControlScript.ChangeState" GreenOn 1 0' -- set-up: a third control opened in the host game while the friend is away, in place of a robot there
@@ -103,6 +107,7 @@ waitfor vm 'lair door control 01004D4C is open here too' 90
 need vm 'scriptvars 01004D4C DLC01:DLC01_MechanistDoorControlScript pendingState' 'GreenOn'
 
 step sealed
+need host status 'cell=010008A3'
 dc host console 'setstage DLC01Lair 1050' -- set-up: what the trigger in the boss room does, in the host game alone
 wait 15
 need host 'scriptvars 01004D3E DLC01:DLC01_MechanistDoorControlScript pendingState' 'RedOn' -- the host is sealed in, though the friend has it open
