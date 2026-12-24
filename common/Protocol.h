@@ -397,7 +397,9 @@ namespace Protocol
 	//   236       the server's proof of the password (kPasswordProof)
 	//   237, 238  a creature's grab of a player (kReportPlayerGrab, kPlayerGrab)
 	//   239, 240  what a blow must take to put a player down (kReportVitals, kPlayerVitals)
-	//   241-248   other open pull requests
+	//   241, 242  kept for the pings (another branch)
+	//   243, 244  who may build at the host's settlements (kSetBuilders, kBuildRight)
+	//   245-248   other open pull requests
 	//   249, 250  an item given to a friend directly (kReportTrade, kTrade)
 	//   251       the next free value. The type is one byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
@@ -478,6 +480,7 @@ namespace Protocol
 		kReportRackWeapons = 200,      // the weapons the sender's own weapon racks show now, all of them (RackWeapons; none: they show nothing)
 		kReportPlayerGrab = 237,       // an NPC the sender's game runs began a paired animation on a friend's stand-in, or it is over (PlayerGrab)
 		kReportVitals = 239,           // what a blow must take to put the sender's player down, and whether a kill move may play on them (PlayerVitals)
+		kSetBuilders = 243,            // the host's own game: who may build at its settlements, and the friends it chose for it (SetBuilders)
 		kReportKillMove = 203,         // the sender's player or an NPC its game runs began a paired kill move on an NPC (KillMove)
 		kReportBuiltStates = 209,      // the open state of the sender's own switches and built doors, those that changed or all of them (BuiltStates)
 		kReportBuiltAnims = 217,       // the animation events the sender's own built machines were last given by their scripts (BuiltAnims; 0.34.0)
@@ -580,6 +583,7 @@ namespace Protocol
 		kSessionRules = 202,      // the session's rules changed mid-session (SessionRulesChanged; the dev channel's `rules set` on the host): played by from now
 		kPlayerGrab = 238,        // an NPC another game runs grabbed a player there, or let go (PlayerGrab, with that game's player): played here on our copies, or on our player
 		kPlayerVitals = 240,      // another player's (PlayerVitals)
+		kBuildRight = 244,        // whether a player may build at the host's settlements (BuildRight): to that player, and to the host's game
 		kKillMove = 204,          // another game's player or NPC began a paired kill move (KillMove, with the server's id): played here on our copies
 		kQuestAliasDeaths = 205,  // the quest aliases whose creature died in the session, all of them (QuestAliasDeaths): a new one of ours from such an alias is killed quietly, never shared
 		kBuiltStates = 210,       // the open state of another player's switches and built doors in their game (BuiltStates): their copies here are set so
@@ -760,6 +764,16 @@ namespace Protocol
 	};
 	inline constexpr std::uint8_t QUEST_RULES = 2;
 
+	// Who may build at the host's settlements: build, wire, scrap, store, move, repair, and give its settlers jobs. The host
+	// always may. The chosen friends are the server's to keep, by their game's identity (SetBuilders).
+	enum class BuildRule : std::uint8_t
+	{
+		kEveryone = 0,  // every player (the default, as before 0.37.0)
+		kChosen = 1,    // the friends the host chose
+		kHostOnly = 2,  // nobody but the host
+	};
+	inline constexpr std::uint8_t BUILD_RULES = 3;
+
 	struct SessionRules
 	{
 		// Downed and revive (src/game/DownRules.h).
@@ -839,6 +853,9 @@ namespace Protocol
 		// A creature's kill move plays on a player whom its blow would put down (src/game/KillPairs.h; bCreatureKillMoves; on by
 		// default; 0.37.0, the byte after perPlayerLoot). Off: such a blow lands as any other, and no move plays on a player.
 		bool creatureKillMoves = true;
+		// Who may build at the host's settlements (0.37.0, the byte after creatureKillMoves). For one who may, sharedWorkshopEdit
+		// goes on saying whether they may also scrap, store, move and repair; the server refuses every request of one who may not.
+		BuildRule whoBuilds = BuildRule::kEveryone;
 
 		// Limits: what an ini or the wire may ask for is brought within them (Clamped).
 		static constexpr std::uint16_t MIN_BLEED_OUT = 5, MAX_BLEED_OUT = 600;
@@ -865,6 +882,9 @@ namespace Protocol
 			}
 			if (static_cast<std::uint8_t>(quests) >= QUEST_RULES) {
 				out.quests = QuestRule::kStory;
+			}
+			if (static_cast<std::uint8_t>(whoBuilds) >= BUILD_RULES) {
+				out.whoBuilds = BuildRule::kEveryone;
 			}
 			out.catchUpXp = (std::min)(catchUpXp, MAX_CATCH_UP_XP);
 			out.groupDifficulty = (std::min)(groupDifficulty, MAX_GROUP_DIFFICULTY);
@@ -900,6 +920,37 @@ namespace Protocol
 		std::string   password;  // at most MAX_PASSWORD_LENGTH
 
 		bool operator==(const HostCommand&) const = default;
+	};
+
+	// kSetBuilders: the host's own game says who may build at its settlements (the server refuses and logs anyone else's). The
+	// rule, and the friends chosen or no longer chosen, by player id. One it doesn't name stays as they were, so a friend who
+	// is away keeps their right; the server keeps the list by identity, with the session.
+	struct SetBuilders
+	{
+		struct Change
+		{
+			std::uint32_t playerId = 0;
+			bool          chosen = false;
+
+			bool operator==(const Change&) const = default;
+		};
+		static constexpr std::size_t MAX_CHANGES = 64;
+
+		BuildRule           rule = BuildRule::kEveryone;
+		std::vector<Change> changes;
+
+		bool operator==(const SetBuilders&) const = default;
+	};
+
+	// kBuildRight: whether the player may build at the host's settlements now, and whether the host chose them (which counts
+	// with BuildRule::kChosen alone). Told to that player as they join and at each change, and to the host's own game for its menu.
+	struct BuildRight
+	{
+		std::uint32_t playerId = 0;
+		bool          mayBuild = true;
+		bool          chosen = false;
+
+		bool operator==(const BuildRight&) const = default;
 	};
 
 	// kRequestHostInfo: the type alone.
@@ -2231,7 +2282,7 @@ namespace Protocol
 			kNotWireEnd,       // the host's game: a wire's end takes no wire (neither the workshopPowerConnection value nor the keyword)
 			kAlreadyWired,     // the host's game: its grids already join the wire's two ends (it would be a second wire between them)
 			kNoAnswer,        // never on the wire: the friend's game heard no answer in time (the request dropped, the host's game stuck)
-			kNotAllowed,      // the host's game: its bSharedWorkshopEdit is off (friends build and wire there, nothing more)
+			kNotAllowed,      // the host's game: its bSharedWorkshopEdit is off (friends build and wire there, nothing more). The server: the asker may not build there (BuildRule)
 			kPieceBusy,       // the host's game: the host holds that very piece in workshop mode
 			kPieceWired,      // the host's game: a move of a piece on a power grid (wired, or powered through a snap): not moved for a friend
 			kPieceStacked,    // the host's game: a move of a piece something stands on (the engine would carry those along)
@@ -3811,6 +3862,71 @@ namespace Protocol
 		return msg;
 	}
 
+	inline std::vector<std::uint8_t> Encode(const SetBuilders& a_msg)
+	{
+		Writer     w{ MessageType::kSetBuilders };
+		const auto count = (std::min)(a_msg.changes.size(), SetBuilders::MAX_CHANGES);
+		w.U8(static_cast<std::uint8_t>(a_msg.rule));
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.changes[i].playerId);
+			w.U8(a_msg.changes[i].chosen ? 1 : 0);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<SetBuilders> DecodeSetBuilders(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		SetBuilders msg;
+		const auto  rule = r.U8();
+		const auto  count = r.U8();
+		if (!r.Ok() || rule >= BUILD_RULES || count > SetBuilders::MAX_CHANGES) {
+			return std::nullopt;
+		}
+		msg.rule = static_cast<BuildRule>(rule);
+		for (std::uint8_t i = 0; i < count; ++i) {
+			SetBuilders::Change change;
+			change.playerId = r.U32();
+			const auto chosen = r.U8();
+			if (!r.Ok() || change.playerId == 0 || chosen > 1) {
+				return std::nullopt;
+			}
+			change.chosen = chosen != 0;
+			msg.changes.push_back(change);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const BuildRight& a_msg)
+	{
+		Writer w{ MessageType::kBuildRight };
+		w.U32(a_msg.playerId);
+		w.U8(a_msg.mayBuild ? 1 : 0);
+		w.U8(a_msg.chosen ? 1 : 0);
+		return w.Data();
+	}
+
+	inline std::optional<BuildRight> DecodeBuildRight(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		BuildRight msg;
+		msg.playerId = r.U32();
+		const auto mayBuild = r.U8();
+		const auto chosen = r.U8();
+		if (!r.Ok() || !r.AtEnd() || msg.playerId == 0 || mayBuild > 1 || chosen > 1) {
+			return std::nullopt;
+		}
+		msg.mayBuild = mayBuild != 0;
+		msg.chosen = chosen != 0;
+		return msg;
+	}
+
 	inline std::vector<std::uint8_t> Encode(HostInfoRequest)
 	{
 		return Writer{ MessageType::kRequestHostInfo }.Data();
@@ -3973,6 +4089,7 @@ namespace Protocol
 		a_w.U8(rules.sharedWorkshopEdit ? 1 : 0);  // protocol 68
 		a_w.U8(rules.perPlayerLoot ? 1 : 0);  // 0.25.0
 		a_w.U8(rules.creatureKillMoves ? 1 : 0);  // 0.37.0
+		a_w.U8(static_cast<std::uint8_t>(rules.whoBuilds));  // 0.37.0
 	}
 
 	// WriteRules' bytes, clamped (a rule the wire names past the known ones becomes its default, as any other out-of-range
@@ -4004,6 +4121,7 @@ namespace Protocol
 		rules.sharedWorkshopEdit = a_r.U8() != 0;  // protocol 68
 		rules.perPlayerLoot = a_r.U8() != 0;  // 0.25.0
 		rules.creatureKillMoves = a_r.U8() != 0;  // 0.37.0
+		rules.whoBuilds = static_cast<BuildRule>(a_r.U8());  // 0.37.0
 		return rules.Clamped();
 	}
 

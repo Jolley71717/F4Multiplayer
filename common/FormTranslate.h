@@ -463,6 +463,8 @@ namespace FormTranslate
 		case MessageType::kDropGone:
 		case MessageType::kHostCommand:
 		case MessageType::kRequestHostInfo:
+		case MessageType::kSetBuilders:
+		case MessageType::kBuildRight:
 		case MessageType::kRemoved:
 		case MessageType::kHostInfo:
 		// A row of TerminalRules' table and its value.

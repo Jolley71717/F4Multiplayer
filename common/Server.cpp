@@ -654,6 +654,9 @@ void Server::Run()
 	// identity not here is unbound (first used by address, or in a session saved before these were kept). Saved with them.
 	std::unordered_map<std::uint64_t, std::uint64_t> boundAccounts;
 	std::uint64_t                                    accountSalt = IdentityBinding::NewSalt();
+	// The friends the host chose to build at its settlements (Protocol::BuildRule::kChosen), by those identities. Saved with
+	// them, so a friend who comes back, or a server that restarts, has them as they were.
+	std::unordered_set<std::uint64_t>                builders;
 	std::map<BudgetKey, Budget>               budgets;                // for this server run (see Budget)
 	// The budget each player's kept workshop moves counted against when they reported them, by player ID (kept after they
 	// leave): a newer move by someone else that takes the place of theirs gives the count back there, connected or not.
@@ -1007,6 +1010,11 @@ void Server::Run()
 					}
 				}
 			}
+			for (const auto identity : saved->builders) {
+				if (identities.contains(identity)) {
+					builders.insert(identity);
+				}
+			}
 			deadActors.insert(saved->deadActors.begin(), saved->deadActors.end());
 			for (const auto id : saved->healable) {
 				if (deadActors.contains(id)) {
@@ -1157,6 +1165,8 @@ void Server::Run()
 		snapshot.accountSalt = accountSalt;
 		snapshot.accounts.assign(boundAccounts.begin(), boundAccounts.end());
 		std::ranges::sort(snapshot.accounts);  // the same session, the same file
+		snapshot.builders.assign(builders.begin(), builders.end());
+		std::ranges::sort(snapshot.builders);
 		snapshot.deadActors.assign(deadActors.begin(), deadActors.end());
 		snapshot.healable.assign(healable.begin(), healable.end());
 		snapshot.hostDeaths.assign(hostDeaths.begin(), hostDeaths.end());
@@ -1425,6 +1435,33 @@ void Server::Run()
 		for (const auto& [key, other] : players) {
 			if (other.welcomed) {
 				send(key, aliasDeathsFor(other), true);
+			}
+		}
+	};
+
+	// Who may build at the host's settlements (SessionRules::whoBuilds). The host's own game always may. A friend whose game
+	// gave no identity can't be told from another, so they are never a chosen one.
+	const auto chosenBuilder = [&](const Player& a_player) { return a_player.helloId != 0 && builders.contains(a_player.helloId); };
+	const auto mayBuild = [&](const Player& a_player) {
+		if (a_player.local) {
+			return true;
+		}
+		switch (options.rules.Clamped().whoBuilds) {
+		case Protocol::BuildRule::kEveryone:
+			return true;
+		case Protocol::BuildRule::kChosen:
+			return chosenBuilder(a_player);
+		case Protocol::BuildRule::kHostOnly:
+			break;
+		}
+		return false;
+	};
+	// Told to the player it is about, and to the host's own game.
+	const auto tellBuildRight = [&](const Player& a_player) {
+		const auto packet = Protocol::Encode(Protocol::BuildRight{ a_player.id, mayBuild(a_player), chosenBuilder(a_player) });
+		for (auto& [key, other] : players) {
+			if (other.welcomed && !other.kicked && (key == a_player.key || other.local)) {
+				send(key, packet, true);
 			}
 		}
 	};
@@ -2650,6 +2687,16 @@ void Server::Run()
 			}
 			// Let the newcomer see players who are standing still right away.
 			other.stateDirty = other.hasState;
+		}
+
+		// Whether they may build at the host's settlements; the host's game, as it joins, hears it of everyone here.
+		tellBuildRight(a_player);
+		if (a_player.local) {
+			for (const auto& [key, other] : players) {
+				if (other.welcomed && !other.kicked && key != a_player.key) {
+					send(a_player.key, Protocol::Encode(Protocol::BuildRight{ other.id, mayBuild(other), chosenBuilder(other) }), true);
+				}
+			}
 		}
 
 		// The choices made at quest terminals lately, each as its maker's (TerminalRow): none set once, none stale, none of
@@ -5010,6 +5057,11 @@ void Server::Run()
 			refuse(Protocol::WorkshopAnswer::Why::kOverBudget);
 			return;
 		}
+		// One who may not build there is refused whatever they ask, before the host's game hears of it.
+		if (!mayBuild(a_player)) {
+			refuse(Protocol::WorkshopAnswer::Why::kNotAllowed);
+			return;
+		}
 		const auto host = localHost();
 		if (!host || host->id == a_player.id) {
 			refuse(Protocol::WorkshopAnswer::Why::kHostAway);
@@ -7157,6 +7209,48 @@ void Server::Run()
 		}
 	};
 
+	// The host's own game says who may build at its settlements. A friend is named by player id and kept by their identity,
+	// here or away; one it doesn't name stays as they were. Everyone here then hears whether they may.
+	const auto handleSetBuilders = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!a_player.welcomed) {
+			return;
+		}
+		if (!a_player.local) {
+			refuseNotHost(a_player);
+			return;
+		}
+		const auto set = Protocol::DecodeSetBuilders(a_data);
+		if (!set) {
+			return;
+		}
+		bool changed = false;
+		for (const auto& change : set->changes) {
+			const auto known = std::ranges::find_if(identities, [&](const auto& a_entry) { return a_entry.second == change.playerId; });
+			if (known == identities.end() || known->first == options.hostIdentity) {
+				log(std::format("server: player {} can't be chosen to build: {}", change.playerId, known == identities.end() ? "the session keeps no identity of theirs" : "the host always may"));
+				continue;
+			}
+			changed |= change.chosen ? builders.insert(known->first).second : builders.erase(known->first) != 0;
+		}
+		if (changed) {
+			touched();
+		}
+		const bool ruled = std::exchange(options.rules.whoBuilds, set->rule) != set->rule;
+		if (!ruled && !changed) {
+			return;
+		}
+		if (ruled) {
+			broadcast(Protocol::Encode(Protocol::SessionRulesChanged{ options.rules.Clamped() }), true, 0);
+		}
+		for (const auto& [key, other] : players) {
+			if (other.welcomed && !other.kicked) {
+				tellBuildRight(other);
+			}
+		}
+		log(std::format("server: who may build at the host's settlements: {}, {} chosen",
+			set->rule == Protocol::BuildRule::kEveryone ? "everyone" : set->rule == Protocol::BuildRule::kChosen ? "the chosen friends" : "the host alone", builders.size()));
+	};
+
 	// The dedicated server's console (Server::Console). The answers go to the log, so they name nobody.
 	// The dev channel's rule change (Server::DevRule): the rule set for the session as it runs, and every game told. Shared
 	// storage turned on is a welcome's storage part for everyone here: the owner table and the bench links, then the catch-up
@@ -7656,6 +7750,9 @@ void Server::Run()
 			break;
 		case MessageType::kHostCommand:
 			handleHostCommand(a_player, a_data);
+			break;
+		case MessageType::kSetBuilders:
+			handleSetBuilders(a_player, a_data);
 			break;
 		case MessageType::kRequestHostInfo:
 			if (!a_player.welcomed || !Protocol::DecodeHostInfoRequest(a_data)) {

@@ -8,8 +8,11 @@ place. Addresses are Fallout4.exe 1.11.240's, as `+RVA (ID n)` with the Address 
 
 1. Read what the game does at the place first (tools/engine-audit/README.md), and cite `+RVA` and the id.
 2. Ask `HookChain::AtCall(site, expected)` for a call, or `HookChain::AtSlot(value, expected)` for a vtable slot or a
-   function pointer, what holds the place now. Go in only if `Chains()` says so, and pass the result to
-   `HookChain::Note` so a place another plugin hooked first is named in the log.
+   function pointer, what holds the place now. A function that ends by jumping to another (`E9`, a tail call) is asked
+   about with `HookChain::AtJump(site, expected)` and patched with `write_jmp<5>`, never `write_call`: a call would come
+   back to bytes the jump skips. Decompiled text and call indexes show such a jump as a call: read the byte. Go in only
+   if `Chains()` says so, and pass the result to `HookChain::Note` so a place another plugin hooked first is named in the
+   log.
 3. Call what was there, never the game's function by name. For a call that is what `write_call<5>` returns, and for a
    slot it is the value read before the write.
 4. Calls that share one hook function share one trampoline stub and so one original. They go in only where they reach
@@ -89,6 +92,7 @@ All of these already checked the call and stepped aside. Now each chains to what
 | WorkshopSync.cpp:10803 | IsPowered +382530 (ID 2194916) | light generation +454880 (ID 2198256) | 1 | |
 | WorkshopSync.cpp:10941 | send activate +52B880 (ID 2201555) | activate ref +5144B0 (ID 2201147) | 1 | |
 | WorkshopSync.cpp:10956 | IsActivationBlocked +514430 (ID 2201146) | find nearby workshop +37D5C0 (ID 2194879) | 1 | |
+| WorkshopSync.cpp (InstallBenchDoor) | Workshop::StartWorkshop +3960A0 (ID 2195134) | start nearby workshop +37D640 (ID 2194880), +37E390 (ID 2194903; a tail jump, hooked as one) | 2 | Pick and Joins |
 | WorkshopSync.cpp:11034 | GetWorkshop +385A80 (ID 2194973) | workbench gather +B28540 (ID 2224943) | 1 | |
 
 ## Slot and pointer hooks (`WriteSafeData`)

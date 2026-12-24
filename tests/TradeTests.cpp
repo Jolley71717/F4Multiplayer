@@ -255,10 +255,9 @@ TEST("trade: the session file keeps who each is for, waiting, offered or taken, 
 	const auto read = SessionFile::Decode(bytes);
 	REQUIRE(read);
 	CHECK(read->drops == snapshot.drops);
-	const auto older = SessionFile::BOUND_ACCOUNTS;
+	const auto older = SessionFile::BUILDERS;
 	std::memcpy(bytes.data() + 4, &older, sizeof(older));
 	CHECK(!SessionFile::Decode(bytes));  // an older layout never holds one
-	CHECK(!SessionFile::Readable(SessionFile::OTHERS_56));
 
 	DropStore again;
 	for (const auto& drop : read->drops) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BuildRules.h"
 #include "Config.h"
 #include "SessionLevel.h"
 #include "StorySetting.h"
@@ -223,6 +224,12 @@ namespace Config
 				a_settings.sharedWorkshop = detail::ParseBool(value);
 			} else if (key == "bSharedWorkshopEdit") {
 				a_settings.sharedWorkshopEdit = detail::ParseBool(value);
+			} else if (key == "sWhoBuilds") {
+				if (const auto rule = BuildRules::Parse(value)) {
+					a_settings.whoBuilds = static_cast<std::uint8_t>(*rule);
+				} else {
+					a_say(true, std::format("Config: sWhoBuilds = '{}' is none of everyone, chosen or host; it stays {}", value, BuildRules::Name(static_cast<Protocol::BuildRule>(a_settings.whoBuilds))));
+				}
 			} else if (key == "bContainerGifts") {
 				a_settings.containerGifts = detail::ParseBool(value);
 			} else if (key == "bSharedRadio") {

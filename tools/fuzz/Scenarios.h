@@ -91,6 +91,10 @@ namespace Scenarios
 										 { 1, Encode(WorkshopAnswer{ 5, 2, WorkshopRequestOp::kBuild, WorkshopAnswer::Why::kApplied, BENCH, MADE }, MT::kReportWorkshopAnswer) },
 										 { 2, Encode(WorkshopRequest{ 0, 6, WorkshopRequestOp::kMove, BENCH, 0, { 64.0f, -32.0f, 8.0f }, { 0.0f, 0.0f, 1.0f }, 1.0f, 0, 0, MADE }, MT::kReportWorkshopRequest) },
 										 { 1, Encode(WorkshopAnswer{ 6, 2, WorkshopRequestOp::kMove, WorkshopAnswer::Why::kPieceBusy, BENCH, 0 }, MT::kReportWorkshopAnswer) } } },
+				// The host chooses who builds: a friend is refused, chosen, asks again, says the list themselves, and loses the right.
+				{ "builders", 0, { { 1, Encode(SetBuilders{ BuildRule::kChosen, {} }) }, { 2, Encode(WorkshopRequest{ 0, 5, WorkshopRequestOp::kBuild, BENCH, LAMP }, MT::kReportWorkshopRequest) },
+										 { 1, Encode(SetBuilders{ BuildRule::kChosen, { { 2, true } } }) }, { 2, Encode(WorkshopRequest{ 0, 6, WorkshopRequestOp::kBuild, BENCH, LAMP }, MT::kReportWorkshopRequest) },
+										 { 3, Encode(SetBuilders{ BuildRule::kChosen, { { 3, true } } }) }, { 1, Encode(SetBuilders{ BuildRule::kHostOnly, { { 2, false } } }) } } },
 				// Damage on an NPC another game runs: answered by its runner, the runner changes, and it dies.
 				{ "damage", 0, { { 2, stand(1000.0f) }, { 3, stand(1100.0f) }, { 2, claim(ClaimReason::kUnowned) }, { 3, hit(7) }, { 2, Encode(DamageAnswer{ NPC, 7, 3, DamageAnswer::Why::kApplied, 0.25f }, MT::kReportDamageAnswer) },
 									   { 0, Bytes{ 20 } }, { 3, claim(ClaimReason::kInteract) }, { 2, hit(1) }, { 3, Encode(ActorDeath{ .refId = NPC, .x = 1050.0f }, MT::kReportDeath) }, { 2, hit(2) } } },
