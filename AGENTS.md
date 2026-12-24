@@ -28,7 +28,7 @@ and ask.
 ### Releases (docs/RELEASING.md)
 
 - A GitHub pre-release `vX.Y.Z-rcN` first, then the test docs/RELEASING.md sets for that rc's zip (the zip's DLL, not
-  a rebuild): the gate for a patch release, the gate and one more full round for a minor or major one. Then
+  a rebuild): the gate, and for a minor or major release each rig plan for what it changes, once. Then
   `tools/promote.ps1 -Rc vX.Y.Z-rcN`. Never publish a release whose rc hasn't passed that test.
 - Release notes go to the maintainer before anything is published. Notes are for players: no issue-tracker ids or
   internal tooling.
