@@ -24,6 +24,7 @@ session.file_rename_failed = Multiplayer: the saved co-op session's file could n
 session.banned = Multiplayer: the host banned you from the session
 session.disconnected = Multiplayer: disconnected
 session.hosting_cant_join = Multiplayer: you're hosting, so you can't join friends. Pick Stop hosting in the {key} menu first.
+session.cant_enter = Multiplayer: that game can't be joined. It may have ended, or it is full.
 session.host_waits_for_world = Multiplayer: this game is set to host (bHost = true in F4Multiplayer.ini), so it can't join friends. Pick Stop hosting in the {key} menu, or set bHost = false.
 session.host_off_unfinished = Multiplayer: hosting didn't finish starting last time (the game closed first), so this game won't host on its own. Pick Host a session in the {key} menu to host.
 session.call_guard = Multiplayer: something loaded in the game broke a call into Windows or Steam ({call}); the mod repaired it. If the game crashes when hosting or joining, the mod's log names what hooks that call.

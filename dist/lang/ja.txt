@@ -22,6 +22,7 @@ session.file_rename_failed = マルチプレイ：保存されたCo-opセッシ�
 session.banned = マルチプレイ：ホストによりセッションから追放されました
 session.disconnected = マルチプレイ：切断されました
 session.hosting_cant_join = マルチプレイ：ホスト中のため、フレンドに参加できません。先に{key}メニューで「ホストを停止」を選んでください
+session.cant_enter = マルチプレイ：そのゲームには参加できません。終了したか、満員の可能性があります
 session.host_waits_for_world = マルチプレイ：このゲームはホストする設定です（F4Multiplayer.iniのbHost = true）。フレンドに参加するには{key}メニューで「ホストを停止」を選ぶか、bHost = falseにしてください
 session.host_off_unfinished = マルチプレイ：前回はホストの開始が終わる前にゲームが終了したため、今回は自動でホストしません。ホストするには{key}メニューで「セッションをホスト」を選んでください
 session.call_guard = マルチプレイ：ゲームに読み込まれた何かが Windows または Steam への呼び出しを壊しました（{call}）。Mod が修復しました。ホストや参加の際にゲームがクラッシュする場合は、Mod のログにその呼び出しをフックしているものが記録されています。

@@ -3,6 +3,7 @@
 #include "BugReport.h"
 #include "Redact.h"
 #include "Text.h"
+#include "steam/LobbyRules.h"
 
 namespace Steam
 {
@@ -158,7 +159,11 @@ namespace Steam
 		Clock::time_point lobbyAskedAt{};  // when creatingLobby was set
 		Clock::time_point nextLobbyAttempt{};
 		SteamId           lobby = 0;  // the lobby we're in (ours when hosting)
-		SteamId           joiningLobby = 0;
+
+		LobbyRules::Joining joining;  // the lobby our player asked to join
+
+		constexpr auto    OWNER_AGAIN = 1s;  // how often a joined lobby is looked at for its host
+		Clock::time_point nextOwnerLook{};
 
 		std::optional<SteamId> joinTarget;
 		std::string            lastEvent;
@@ -215,7 +220,7 @@ namespace Steam
 				refusedWhileHosting = true;  // the player is told (Session), not only the log
 				return;
 			}
-			joiningLobby = a_lobby;
+			joining.Asked(a_lobby, Clock::now());
 			api->JoinLobby(api->matchmaking, a_lobby);
 			Note(std::format("joining lobby {}", a_lobby));
 		}
@@ -228,11 +233,26 @@ namespace Steam
 					creatingLobby = false;
 					nextLobbyAttempt = Clock::now() + LOBBY_RETRY;
 				}
-				joiningLobby = 0;
+				joining.Answered(a_event.lobby, false);
 				return;
 			}
 
-			if (creatingLobby) {
+			// Asked for before our player began to host: never taken for the lobby we make, and nobody is left waiting in it.
+			if (hosting && a_event.lobby == joining.Lobby()) {
+				joining.Answered(a_event.lobby, true);
+				api->LeaveLobby(api->matchmaking, a_event.lobby);
+				Note(std::format("left lobby {}: we host now", a_event.lobby));
+				return;
+			}
+
+			// Nor is one that somebody else owns, asked for and given up on before that. The lobby we make is still to come.
+			if (creatingLobby && a_event.lobby != joining.Lobby() && LobbyRules::SomebodyElses(api->GetLobbyOwner(api->matchmaking, a_event.lobby), LocalId())) {
+				api->LeaveLobby(api->matchmaking, a_event.lobby);
+				Note(std::format("left lobby {}: it is somebody else's, and its answer came after we had stopped waiting for it", a_event.lobby));
+				return;
+			}
+
+			if (creatingLobby && a_event.lobby != joining.Lobby()) {
 				creatingLobby = false;
 				if (!hosting) {
 					api->LeaveLobby(api->matchmaking, a_event.lobby);
@@ -246,7 +266,7 @@ namespace Steam
 				return;
 			}
 
-			if (a_event.lobby != joiningLobby) {
+			if (!joining.Answered(a_event.lobby, true)) {
 				// One we made whose answer came after we had given up on it (LOBBY_ANSWER_WAIT, or our Steam's link coming
 				// back): let go of, not kept as a second lobby nobody is told of. But while we host with no lobby and none
 				// asked for, it is the one we want: a request asked again after LOBBY_ANSWER_WAIT, whose wait a late failure
@@ -266,12 +286,12 @@ namespace Steam
 				}
 				return;
 			}
-			joiningLobby = 0;
 
 			const auto owner = api->GetLobbyOwner(api->matchmaking, a_event.lobby);
 			const auto tag = api->GetLobbyData(api->matchmaking, a_event.lobby, LOBBY_KEY);
 			if (!tag || !*tag || owner == 0 || owner == LocalId()) {
 				Note(std::format("lobby {} is not a Fallout 4 co-op game", a_event.lobby));
+				joining.NobodyHosts();
 				api->LeaveLobby(api->matchmaking, a_event.lobby);
 				return;
 			}
@@ -459,6 +479,17 @@ namespace Steam
 		}
 		RecheckUndecided();
 
+		const auto now = Clock::now();
+		if (lobby && !hosting && now >= nextOwnerLook) {
+			nextOwnerLook = now + OWNER_AGAIN;
+			if (LobbyRules::Inherited(hosting, lobby, api->GetLobbyOwner(api->matchmaking, lobby), LocalId())) {
+				Note(std::format("lobby {} has lost its host: left (the game we joined goes on)", lobby));
+				LeaveLobby();
+			}
+		}
+		if (const auto asked = joining.Lobby(); joining.GiveUp(now)) {
+			Note(std::format("no answer from Steam for lobby {} in {} s", asked, LobbyRules::Joining::ANSWER_WAIT.count()));
+		}
 		if (creatingLobby && Clock::now() - lobbyAskedAt >= LOBBY_ANSWER_WAIT) {
 			creatingLobby = false;
 			nextLobbyAttempt = {};
@@ -484,6 +515,11 @@ namespace Steam
 	bool TakeRefusedJoin()
 	{
 		return std::exchange(refusedWhileHosting, false);
+	}
+
+	bool TakeFailedJoin()
+	{
+		return joining.TakeFailed();
 	}
 
 	SteamApi::SteamId LocalId()
