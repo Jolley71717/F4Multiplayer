@@ -152,7 +152,7 @@ you pick another.
   `iBleedOutSeconds`, `fReviveSeconds`, `iReviveHealth`, `iMaxRevives`, `iReviveWindowMinutes`,
   `iReviveCooldownSeconds`, `bReviveOutOfCombat`, `bDownedCrawl`, `bSaveOnDown`) and *Loot and settlements*
   (`bPerPlayerLoot`, `bContainerGifts`, `bSharedStorage`, `bSharedWorkshop`, `bSharedWorkshopEdit`,
-  `bShareGuestBuilds`, `bSharedRadio`, and `bSharedAttacks`, which counts at once). Anyone can set them, for a session they host; in
+  `bShareGuestBuilds`, `bSharedRadio`, and `sWhoBuilds` and `bSharedAttacks`, which count at once). Anyone can set them, for a session they host; in
   a friend's session the page says the friend's are the ones in play.
 - *Host a session* sets `bHost` once hosting has started (your own game is in the session), and *Stop hosting*
   clears it; *Host controls* sets `bDirectJoin` and `sAllowedAddresses`.
@@ -220,6 +220,10 @@ host: choose *Stop hosting*, then *Host a session* again.
   the host's settlements (the scrap goes into the host's workbench, which also pays for a repair), give the host's
   settlers jobs, and set up supply lines (with the host's Local Leader) or send settlers to another of the host's
   settlements. The host's game does each of these. Off: guests build and wire there, nothing more.
+- `sWhoBuilds` (everyone): with `bSharedWorkshop`, who may build at the host's settlements: `everyone`, `chosen` (only
+  the guests the host chooses on *Host controls* > *Who can build*) or `host` (nobody else). A guest who may not is told so
+  at the workbench, and workshop mode doesn't open there for them; one already building is taken out of it. The guests
+  chosen are kept with the session. Changed in the menu while hosting, it counts at once.
 - `bSharedAttacks` (true): an attack on one of the host's settlements is the host's alone. Guests see it on their HUD
   as it begins and ends and fight the host's attackers when they are there, and their own game never starts an attack
   of its own there or rolls its damage. Off: each game keeps its own settlement attacks.

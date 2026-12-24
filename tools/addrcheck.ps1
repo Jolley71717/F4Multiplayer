@@ -356,7 +356,9 @@ foreach ($site in @(@(2198054, 0x384, 2232956, 'TESFurniture::Activate calls the
 		@(2225013, 0x6BC, 2194892, 'the workshop bar asks Workshop::GetPowerRating'),
 		@(2233152, 0x153, 2201591, 'the player''s give-command sends the command-mode event'),
 		@(2201147, 0x42B, 2201555, 'TESObjectREFR::ActivateRef sends the scripts'' activate event (a friend''s E at the host''s workbench, WorkshopSync::InstallBenchUse)'),
-		@(2194879, 0x3E, 2201146, 'Workshop::FindNearbyWorkshop (the workshop key) asks TESObjectREFR::IsActivationBlocked (WorkshopSync::InstallBenchUse)'))) {
+		@(2194879, 0x3E, 2201146, 'Workshop::FindNearbyWorkshop (the workshop key) asks TESObjectREFR::IsActivationBlocked (WorkshopSync::InstallBenchUse)'),
+		@(2194880, 0x3C, 2195134, 'Workshop::StartNearbyWorkshop (the workshop key) calls Workshop::StartWorkshop (WorkshopSync::InstallBenchDoor)'),
+		@(2194903, 0xC, 2195134, '+37E390 calls Workshop::StartWorkshop (WorkshopSync::InstallBenchDoor)'))) {
 	$fn = Resolve $site[0]
 	$target = Resolve $site[2]
 	if ($null -eq $fn -or $null -eq $target) {

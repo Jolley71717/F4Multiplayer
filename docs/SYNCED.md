@@ -131,6 +131,7 @@ At a settlement the host owns, with the host's `bSharedWorkshop` (on by default)
 | What | Status | Details |
 |---|---|---|
 | Building | Synced | What a friend builds becomes the host's piece: on the host's power grid, counted in the host's settlement and kept in the host's save. The host must be nearby. |
+| Who may build | Synced | The host's `sWhoBuilds`: everyone (the default), only friends the host chooses in the menu, or nobody else. A friend who may not build can't open the workbench there. The friends chosen are kept with the session. |
 | Turrets and robots a friend builds | Not yet | They stay the friend's own pieces. |
 | Scrapping, storing, repairing | Synced | Done by the host's game (`bSharedWorkshopEdit`, on by default). Scrap goes to the host's workbench, which also pays for repairs. Only fully destroyed pieces can be repaired. |
 | Moving pieces | Partly | A friend can move the host's pieces, with what stands on them and their wires, while the host is at the settlement too. A piece snapped on to pass power can't be moved by a friend, nor can one be moved across the edge of a map square. |

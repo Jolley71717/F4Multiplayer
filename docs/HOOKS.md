@@ -89,6 +89,7 @@ All of these already checked the call and stepped aside. Now each chains to what
 | WorkshopSync.cpp:10803 | IsPowered +382530 (ID 2194916) | light generation +454880 (ID 2198256) | 1 | |
 | WorkshopSync.cpp:10941 | send activate +52B880 (ID 2201555) | activate ref +5144B0 (ID 2201147) | 1 | |
 | WorkshopSync.cpp:10956 | IsActivationBlocked +514430 (ID 2201146) | find nearby workshop +37D5C0 (ID 2194879) | 1 | |
+| WorkshopSync.cpp (InstallBenchDoor) | Workshop::StartWorkshop +3960A0 (ID 2195134) | start nearby workshop +37D640 (ID 2194880), +37E390 (ID 2194903) | 2 | Pick and Joins |
 | WorkshopSync.cpp:11034 | GetWorkshop +385A80 (ID 2194973) | workbench gather +B28540 (ID 2224943) | 1 | |
 
 ## Slot and pointer hooks (`WriteSafeData`)

@@ -6814,8 +6814,9 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   friends chosen or no longer chosen, by player id; one it doesn't name stays as they were). The server keeps the chosen
   friends by identity in the session file (layout 56), answers every shared-workshop request of a player who may not build
   with `kNotAllowed` before the host's game hears of it, and tells each player whether they may as they join and at each
-  change, and the host's game of everyone (kBuildRight 244). A player with no identity is never a chosen one. The game's side
-  isn't there yet: until it is, a refused build stays the friend's own piece (tests/BuildRightTests.cpp). The downed ones (bleed-out and help
+  change, and the host's game of everyone (kBuildRight 244). A player with no identity is never a chosen one. The host's
+  setting is `sWhoBuilds` (`everyone`, `chosen`, `host`), and what a friend's game does with its right is under "Who may
+  build" of the shared workshop (tests/BuildRightTests.cpp). The downed ones (bleed-out and help
   times, health, revives per fight or per window, the cooldown after getting up, helping only out of combat)
   are kept by DownRules::Self on the downed player's side: out of revives, or in the cooldown, the player is
   not made essential, so a lethal hit kills as it would alone. A fight is over 30 s after the player's last
@@ -7879,6 +7880,20 @@ off are vanilla's. `wsmode` counts it (`benchUse: hook= keyHook= taken= opened= 
 nothing opened). The workshop key goes the same way: its search (`Workshop::FindNearbyWorkshop` 2194879, the hold
 and `StartNearbyWorkshop` after it) asks `IsActivationBlocked` at +0x3E and answers "activation blocked"; that call is hooked
 too and answers "not blocked" for the same workbench (`keyOpened=`), so the key starts workshop mode there as E does.
+
+**Who may build (0.37.0).** The host's `sWhoBuilds`, with the friends it chose. The server refuses the requests of one who
+may not (`kNotAllowed`), but a refused build would stay the friend's own piece at the host's settlement, so their game doesn't
+open workshop mode there at all (`SharedWorkshop::RefusesBench`): in a session, not the host's game, the workbench one the
+host's game names among its settlements (kHostSettlements, told with the shared workshop on), and the server's word that our
+player may not build (kBuildRight; from the welcome until it comes, only the rule at everyone lets them). The engine starts
+workshop mode through two calls of `Workshop::StartWorkshop`, at +37D67C (the workshop key, `StartNearbyWorkshop` 2194880)
+and +37E39C (2194903); both are hooked (`WorkshopSync::InstallBenchDoor`), so a friend whose own save owns the settlement is
+refused too, and our own opening (`OpenHostBench`) asks the same. The player is told "The host hasn't let you build here".
+The start may come from a script's thread, so the hook reads atomics and the settlements' own lock, and says it on the main
+thread. A right taken away with workshop mode open there leaves it (`RequestExitWorkshop` 2195135, `DoorFrame`). The scrap,
+store, repair, move and job hints follow the right as well (`EditAllowed`). The host sets it on Session options or on Host
+controls, where the friends here are chosen: each press goes to its server (kSetBuilders) and the ticks are the server's
+answer. `wsmode` counts it (`door: hooks= mayBuild= refused= left=`). Not run in a game yet.
 
 **A build (phase 1).** The friend's workshop mode places the piece as ever (they paid for it, from the shared bench when
 storage is shared). Its placed event, under the rule, becomes a numbered request instead of a report

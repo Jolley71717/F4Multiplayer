@@ -1,4 +1,5 @@
 #include "game/WorkshopSync.h"
+#include "BuildRules.h"
 #include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
 
@@ -4469,6 +4470,10 @@ namespace WorkshopSync
 		std::optional<bool>        sharedDev;             // wsmode: the rule forced on or off
 		bool                       hosting = false;       // Frame's a_host
 		std::atomic<bool>          admitsCopies{ false };  // the hooks' gate: the rule on, in a session, not the host (set each frame)
+		// Who may build at the host's settlements (SharedWorkshop::RefusesBench), as the hooks read it on any thread: whether this
+		// is a friend's game in a session (set each frame), and whether our player may (the server's word, kBuildRight).
+		std::atomic<bool>          friendsGame{ false };
+		std::atomic<bool>          mayBuild{ true };
 		std::atomic<std::uint32_t> picksAdmitted{ 0 };  // the pick test let a copy through (every frame the crosshair is on one)
 		std::atomic<std::uint32_t> grabsRefused{ 0 };   // key presses only: Accept on a copy or a pending piece of ours,
 		std::atomic<std::uint32_t> storesRefused{ 0 };  // Cancel (the Store key) with a copy highlighted,
@@ -4652,10 +4657,11 @@ namespace WorkshopSync
 		}
 
 		// Whether friends may scrap the host's pieces at its settlements: the host's bSharedWorkshopEdit (in the welcome's rules
-		// for a friend; the host's own game reads its own). Any thread.
+		// for a friend; the host's own game reads its own), and our player's right to build there at all (always the host's).
+		// Any thread.
 		bool EditAllowed()
 		{
-			return HostRules::Get().sharedWorkshopEdit;
+			return HostRules::Get().sharedWorkshopEdit && mayBuild.load();
 		}
 
 		bool OwnBench(RE::TESObjectREFR* a_bench);
@@ -8662,6 +8668,7 @@ namespace WorkshopSync
 		{
 			hosting = a_host;
 			admitsCopies.store(HandsOver());
+			friendsGame.store(HostRules::InSession() && !a_host);
 			if (Serves()) {
 				MakeRequests(a_now);
 				CountWiresLater(a_now);
@@ -8822,6 +8829,8 @@ namespace WorkshopSync
 			hostGone = false;
 			hostId.store(0);
 			admitsCopies.store(false);
+			friendsGame.store(false);
+			mayBuild.store(true);
 			// (SharedMove) Nothing is followed or kept any more: the copies go with the session.
 			ClearGrab();
 			heldBack.clear();
@@ -9912,6 +9921,46 @@ namespace WorkshopSync
 				REX::INFO("WorkshopSync: our settlements told to friends: {} (Local Leader {})", told->benches.size(), told->localLeader);
 				PushShared(Protocol::Encode(*told, Protocol::MessageType::kReportHostSettlements));
 			}
+		}
+
+		// Whether workshop mode is kept shut at the workbench for our player (SharedWorkshop::RefusesBench). Any thread.
+		bool RefusesOpening(std::uint32_t a_bench)
+		{
+			SharedWorkshop::BenchDoor door;
+			door.friendsGame = friendsGame.load();
+			door.mayBuild = mayBuild.load();
+			if (a_bench == 0 || !door.friendsGame || door.mayBuild) {
+				return false;  // (the lock only where it can matter)
+			}
+			std::scoped_lock l{ hostOwnedLock };
+			door.hostSaysOwned = std::ranges::binary_search(hostOwned, a_bench);
+			return SharedWorkshop::RefusesBench(door);
+		}
+
+		// Workshop mode open at a settlement of the host's where our player may not build (the right taken away meanwhile, or
+		// workshop mode opened before we were in the session): left, as the player leaves it, and said once. The main thread.
+		constexpr auto    DOOR_EXIT_EVERY = std::chrono::seconds(2);  // asked again if the engine didn't leave it by then
+		Clock::time_point nextDoorExit{};
+		std::uint32_t     doorExitOf = 0;     // the workbench it was asked for (0: none)
+		std::uint32_t     doorExits = 0;      // workshop mode left for the player
+
+		void DoorFrame(Clock::time_point a_now)
+		{
+			const auto bench = OpenBench();
+			if (bench == 0 || !OpenMenus::Open(OpenMenus::Menu::kWorkshop) || !RefusesOpening(bench)) {
+				doorExitOf = 0;
+				return;
+			}
+			if (doorExitOf == bench && a_now < nextDoorExit) {
+				return;
+			}
+			nextDoorExit = a_now + DOOR_EXIT_EVERY;
+			if (std::exchange(doorExitOf, bench) != bench) {
+				++doorExits;
+				REX::INFO("WorkshopSync: workshop mode at the host's workbench {:08X} is left: the host hasn't let our player build there", bench);
+				Hud::Notify(Text::Get("workshop.shared.no_right"));
+			}
+			RE::Workshop::RequestExitWorkshop(false);
 		}
 
 		// What the hooks read: the host's settlements as heard.
@@ -11649,6 +11698,14 @@ namespace WorkshopSync
 		}
 	}
 
+	void OnBuildRight(bool a_mayBuild)
+	{
+		MainThread::Assert("WorkshopSync::OnBuildRight");
+		if (mayBuild.exchange(a_mayBuild) != a_mayBuild) {
+			REX::INFO("WorkshopSync: our player {} build at the host's settlements", a_mayBuild ? "may" : "may not");
+		}
+	}
+
 	void OnHostSettlements(const Protocol::HostSettlements& a_told)
 	{
 		MainThread::Assert("WorkshopSync::OnHostSettlements");
@@ -11756,6 +11813,7 @@ namespace WorkshopSync
 		}
 		claimInputAt.store(Clock::now().time_since_epoch().count());  // the session's building comes now (SavedCopies::SessionMayClaim)
 		hostId.store(a_hostId);
+		mayBuild.store(BuildRules::AtWelcome(HostRules::Get().whoBuilds, a_hostId, a_ourId));  // the server's own word follows (OnBuildRight)
 		hostGone = false;
 		resendDue = true;  // what a link failure kept open is asked again at the next frame (ResendAfterFailure)
 		// The server's table of the host's settlement figures may be another session's: the host's game tells them all again,
@@ -12253,6 +12311,41 @@ namespace WorkshopSync
 			return use;
 		}
 
+		// Every start of workshop mode the engine makes goes through one of two calls of Workshop::StartWorkshop: the workshop
+		// key's (Workshop::StartNearbyWorkshop, +37D640, at +0x3C: +37D67C) and +37E390's (at +0xC: +37E39C). Both are hooked, so a
+		// friend whose own save owns the settlement is asked too (OpenHostBench, ours, asks for itself). Read from the call
+		// index of 1.11.240, not run.
+		constexpr REL::ID START_WORKSHOP{ 2195134 };
+		struct StartSite
+		{
+			REL::ID     function;
+			std::size_t offset;
+		};
+		constexpr std::array<StartSite, 2> START_SITES{ { { REL::ID{ 2194880 }, 0x3C }, { REL::ID{ 2194903 }, 0xC } } };
+		using StartWorkshopFn = void (*)(RE::TESObjectREFR*);
+		StartWorkshopFn            originalStartWorkshop = nullptr;
+		std::uint32_t              startSitesHooked = 0;
+		std::atomic<std::uint32_t> startsRefused{ 0 };  // workshop mode not started: the host hasn't let our player build there
+
+		// The start not made, said on the main thread (the engine may start workshop mode from a script's thread).
+		void SayStartRefused(std::uint32_t a_bench)
+		{
+			startsRefused.fetch_add(1);
+			MainThread::Post([a_bench] {
+				REX::INFO("WorkshopSync: workshop mode not opened at the host's workbench {:08X}: the host hasn't let our player build there", a_bench);
+				Hud::Notify(Text::Get("workshop.shared.no_right"));
+			});
+		}
+
+		void StartWorkshopHook(RE::TESObjectREFR* a_bench)
+		{
+			if (a_bench && RefusesOpening(a_bench->GetFormID())) {
+				SayStartRefused(a_bench->GetFormID());
+				return;
+			}
+			originalStartWorkshop(a_bench);
+		}
+
 		// Defined with the built pieces' use below: our player's press on a part a script placed at a copy, taken from the
 		// copy's own scripts and asked of the builder's game (BuiltWant::kPart).
 		bool TakesPartPress(RE::TESObjectREFR& a_part);
@@ -12267,6 +12360,10 @@ namespace WorkshopSync
 				++benchOpensLate;
 				REX::INFO("WorkshopSync: our E at the host's workbench {:08X} is no longer one to open (the session, the host's settlement or workshop mode changed); nothing opened",
 					a_bench);
+				return;
+			}
+			if (RefusesOpening(a_bench)) {
+				SayStartRefused(a_bench);
 				return;
 			}
 			++benchOpens;
@@ -12345,6 +12442,40 @@ namespace WorkshopSync
 			FIND_NEARBY_BLOCKED_CALL);
 	}
 
+	void InstallBenchDoor()
+	{
+		if (originalStartWorkshop) {
+			return;
+		}
+		auto& trampoline = REL::GetTrampoline();
+		if (trampoline.free_size() < CALL_STUB) {
+			REX::WARN("WorkshopSync: no room for the workshop start's hook ({} bytes free); a friend the host doesn't let build can still open workshop mode where their own game allows it", trampoline.free_size());
+			return;
+		}
+		// The two calls share the hook and so one original (HookChain::Pick); each is whole on its own.
+		const auto                                       start = START_WORKSHOP.address();
+		std::array<HookChain::Found, START_SITES.size()> found{};
+		for (std::size_t i = 0; i < START_SITES.size(); ++i) {
+			found[i] = HookChain::AtCall(START_SITES[i].function.address() + START_SITES[i].offset, start);
+		}
+		const auto pick = HookChain::Pick(found, start);
+		if (pick) {
+			originalStartWorkshop = reinterpret_cast<StartWorkshopFn>(*pick);  // set before the first patch, so the hook never finds none
+		}
+		for (std::size_t i = 0; i < START_SITES.size(); ++i) {
+			const auto& site = START_SITES[i];
+			if (!HookChain::Joins(found[i], pick)) {
+				REX::WARN("WorkshopSync: the workshop start at +{:X} is not the call 1.11.240 has there (another plugin's patch?); left alone, so a friend the host doesn't let build can open workshop mode that way",
+					site.function.offset() + site.offset);
+				continue;
+			}
+			HookChain::Note(found[i], std::format("WorkshopSync: the workshop start at +{:X}", site.function.offset() + site.offset));
+			trampoline.write_call<5>(site.function.address() + site.offset, &StartWorkshopHook);
+			++startSitesHooked;
+		}
+		REX::INFO("WorkshopSync: the workshop's start hooked at {} of its {} calls: shut at the host's settlements for a friend the host doesn't let build", startSitesHooked, START_SITES.size());
+	}
+
 	namespace
 	{
 		// The console's ScrapAll: its command table entry (+2F03FA0) names its execute, +5FA9A0 (ID 2205648), which runs
@@ -12398,8 +12529,8 @@ namespace WorkshopSync
 
 	std::string DescribeBenchUse()
 	{
-		return std::format("benchUse: hook={} keyHook={} taken={} opened={} late={} keyOpened={}", originalSendActivate != nullptr, originalNearbyBlocked != nullptr,
-			benchUsesTaken.load(), benchOpens, benchOpensLate, benchKeyOpens.load());
+		return std::format("benchUse: hook={} keyHook={} taken={} opened={} late={} keyOpened={} | door: hooks={} mayBuild={} refused={} left={}", originalSendActivate != nullptr, originalNearbyBlocked != nullptr,
+			benchUsesTaken.load(), benchOpens, benchOpensLate, benchKeyOpens.load(), startSitesHooked, mayBuild.load(), startsRefused.load(), doorExits);
 	}
 
 	void InstallCrafting()
@@ -13269,6 +13400,7 @@ namespace WorkshopSync
 		ReportMovedWires(now);
 		DrawShapedWires(now);
 		SharedFrame(now, a_host);
+		DoorFrame(now);
 		PutAwayFrame(now);
 		SettlersAwayFrame(now);
 		PowerFrame(now);
