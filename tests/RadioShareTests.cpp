@@ -15,6 +15,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace std::chrono_literals;
@@ -72,8 +73,12 @@ namespace
 		std::set<std::uint32_t>   signal;
 		std::map<std::uint32_t, Dj>   djs;
 		std::map<std::uint32_t, Tape> ours;  // what Play started
+		std::map<std::uint32_t, std::pair<bool, bool>> carriers;  // whether our player's radio and a friend's heard the station a moment ago
+		std::map<std::uint32_t, Clock::time_point> begun;  // when: a song started partway in reads as at 0 for a moment
 		std::set<std::uint32_t>   missing;   // recordings this game doesn't have
 		double                    lineLength = 1.0;  // another language's lines are longer or shorter
+		double                    songLength = 1.0;  // another recording of the song
+		bool                      throwsAway = false;  // no sound of ours lasts
 		bool                      paused = false;
 		int                       tries = 0, plays = 0, seeks = 0, holds = 0, releases = 0;
 		Clock::time_point         now{};
@@ -82,7 +87,16 @@ namespace
 
 		milliseconds Lasts(std::uint32_t a_form) const
 		{
-			return IsLine(a_form) ? milliseconds(static_cast<int>(milliseconds(LINE_LASTS).count() * lineLength)) : milliseconds(SONG_LASTS);
+			return IsLine(a_form) ? milliseconds(static_cast<int>(milliseconds(LINE_LASTS).count() * lineLength)) : milliseconds(static_cast<int>(milliseconds(SONG_LASTS).count() * songLength));
+		}
+
+		// Whether a radio that heard the station a moment ago still does: a sound goes with the last one that carried it, and one that
+		// comes on while another carries it gets a copy.
+		bool Carried(std::uint32_t a_station)
+		{
+			const std::pair now{ on.contains(a_station), standIn.contains(a_station) };
+			const auto      before = std::exchange(carriers[a_station], now);
+			return (before.first && now.first) || (before.second && now.second);
 		}
 
 		// ---- the engine ----
@@ -104,7 +118,7 @@ namespace
 					look.own.durationMs = look.own.positionMs < 100 ? 0 : static_cast<std::uint32_t>(dj.plays.lasts.count());  // known a moment later
 				}
 				if (const auto at = ours.find(station); at != ours.end()) {
-					look.ours = RadioShare::Sound{ static_cast<std::uint32_t>(at->second.At(now).count()), static_cast<std::uint32_t>(at->second.lasts.count()) };
+					look.ours = RadioShare::Sound{ now - begun[station] < 300ms ? 0 : static_cast<std::uint32_t>(at->second.At(now).count()), static_cast<std::uint32_t>(at->second.lasts.count()) };
 				}
 				looks.push_back(look);
 			}
@@ -139,6 +153,7 @@ namespace
 			}
 			++plays;
 			// A line starts at its beginning, whatever is asked for.
+			begun[a_station] = now;
 			ours[a_station] = { form, now - (IsLine(form) ? 0ms : milliseconds(a_what.positionMs)), Lasts(form) };
 			return true;
 		}
@@ -150,6 +165,13 @@ namespace
 		}
 
 		void Stop(std::uint32_t a_station) { ours.erase(a_station); }
+
+		// The player loads a save made a_ago: the song goes on from where it was then.
+		void Load(std::uint32_t a_station, Clock::duration a_ago)
+		{
+			share.BeforeLoad(now);
+			djs[a_station].plays.since += a_ago;
+		}
 
 		// ---- time ----
 
@@ -164,7 +186,12 @@ namespace
 				}
 			}
 			now = a_now;
-			std::erase_if(ours, [&](const auto& a_entry) { return a_entry.second.Over(now) || !Heard(a_entry.first); });
+			for (const auto station : { CITY, CLASSICAL }) {
+				if (!Carried(station) || throwsAway) {
+					ours.erase(station);
+				}
+			}
+			std::erase_if(ours, [&](const auto& a_entry) { return a_entry.second.Over(now); });
 			for (auto& [station, dj] : djs) {
 				if (paused || dj.held) {
 					continue;
@@ -756,6 +783,224 @@ TEST("radio share: a friend's radio beside us plays the station in step, and nev
 	radio.Run(3s);
 	CHECK(radio.Leader() == 0);
 	CHECK(!host.share.Holds(CITY) || !host.ours.empty());
+}
+
+TEST("radio share: our radio off and on again in one song, a friend's playing it meanwhile: each of the two hears the song from where it is")
+{
+	Radio radio;
+	auto& host = radio.Join(HOST);
+	auto& ann = radio.Join(ANN);
+	host.on = { CITY };
+	radio.Run(1s);
+	ann.on = { CITY };
+	radio.Run(9s);
+	REQUIRE(!IsLine(ann.Hears(CITY).form));
+	ann.on.clear();
+	ann.standIn = { CITY };  // the host's Pip-Boy beside her takes over at once: the station is heard throughout
+	radio.Run(500ms);
+	CHECK(radio.Apart(HOST, ANN, 5s) == 0ms);
+	ann.standIn.clear();
+	ann.on = { CITY };  // and hers again
+	radio.Run(500ms);
+	CHECK(radio.Apart(HOST, ANN, 5s) == 0ms);
+	// With a moment in between, shorter than the two seconds that let the station go.
+	ann.on.clear();
+	radio.Run(1s);
+	ann.on = { CITY };
+	radio.Run(500ms);
+	CHECK(radio.Apart(HOST, ANN, 5s) == 0ms);
+	CHECK(ann.releases == 0);
+	CHECK(ann.plays == 5);  // the line, the song, and the song once for each change
+}
+
+TEST("radio share: a leader who loads a save is back in the song, and the other moves there each time, once")
+{
+	Radio radio;
+	auto& host = radio.Join(HOST);
+	auto& ann = radio.Join(ANN);
+	host.on = { CITY };
+	radio.Run(8s);
+	ann.on = { CITY };
+	radio.Run(5s);
+	const auto song = ann.Hears(CITY).form;
+	REQUIRE(!IsLine(song));
+	CHECK(ann.seeks == 0);  // it was begun where the leader is
+	for (int load = 1; load <= 2; ++load) {
+		radio.Run(10s);
+		host.Load(CITY, 8s);
+		radio.Run(1s);
+		CHECK(ann.Hears(CITY).form == song);
+		CHECK(radio.Apart(HOST, ANN, 3s) == 0ms);
+		CHECK(ann.seeks == load);
+	}
+	CHECK(ann.plays == 1);
+}
+
+TEST("radio share: a song that ended here is heard again when the leader is back in it")
+{
+	Radio radio;
+	auto& host = radio.Join(HOST);
+	auto& ann = radio.Join(ANN);
+	ann.songLength = 0.6;
+	host.on = { CITY };
+	radio.Run(8s);
+	ann.on = { CITY };
+	radio.Run(25s);
+	REQUIRE(!IsLine(host.Hears(CITY).form));
+	REQUIRE(ann.Hears(CITY).form == 0);
+	host.Load(CITY, 20s);
+	radio.Run(1s);
+	CHECK(ann.Hears(CITY).form == host.Hears(CITY).form);
+}
+
+TEST("radio share: the leader's word every few seconds, a little off each time, moves nothing")
+{
+	RadioShare::Share share;
+	Clock::time_point now{ 1h };
+	const auto        start = now;
+	struct Engine
+	{
+		Clock::time_point& now;
+		Clock::time_point  since{};
+		bool               plays = false;
+		int                seeks = 0;
+		std::vector<Look>  Looks()
+		{
+			Look look{ .station = CITY, .listens = true, .heard = true };
+			if (plays) {
+				look.ours = RadioShare::Sound{ static_cast<std::uint32_t>(std::chrono::duration_cast<milliseconds>(now - since).count()), 200000 };
+			}
+			return { look };
+		}
+		void Hold(std::uint32_t) {}
+		void Release(std::uint32_t) {}
+		bool Play(std::uint32_t, const RadioState& a_what)
+		{
+			since = now - milliseconds(a_what.positionMs);
+			return plays = true;
+		}
+		void Seek(std::uint32_t, std::uint32_t) { ++seeks; }  // and nothing comes of it: another would show at once
+		void Stop(std::uint32_t) { plays = false; }
+	} engine{ now };
+	for (int step = 0; step < 600; ++step, now += 100ms) {
+		if (step % 30 == 0) {
+			const auto off = step % 60 == 0 ? 200ms : -200ms;
+			const auto at = std::chrono::duration_cast<milliseconds>(now - start) + 20s + off;
+			share.OnWord({ .playerId = HOST, .flags = RadioState::kOn, .sequence = 1, .item = 1, .source = CITY, .sound = SongOf(1), .positionMs = static_cast<std::uint32_t>(at.count()), .durationMs = 200000 }, now);
+		}
+		if (step == 100) {
+			engine.since += 5s;  // it falls behind once: the one move it has
+		}
+		share.Frame(engine, false, now);
+	}
+	CHECK(engine.plays);
+	CHECK(engine.seeks == 1);
+}
+
+TEST("radio share: however often the listeners change in one song it is heard, and an item that begins while nobody listens waits for them")
+{
+	Radio radio;
+	auto& host = radio.Join(HOST);
+	auto& ann = radio.Join(ANN);
+	host.on = { CITY };
+	radio.Run(8s);
+	ann.on = { CITY };
+	radio.Run(2s);
+	for (int change = 0; change < 6; ++change) {
+		std::swap(ann.on, ann.standIn);
+		radio.Run(4s);
+		CHECK(ann.Hears(CITY).form == host.Hears(CITY).form);
+	}
+	const auto song = host.Hears(CITY).form;
+	REQUIRE(!IsLine(song));
+	for (int step = 0; step < 400 && host.Hears(CITY).At(radio.now) < SONG_LASTS - 700ms; ++step) {
+		radio.Step();
+	}
+	const auto tries = ann.tries;
+	const auto on = std::exchange(ann.on, {});
+	const auto standIn = std::exchange(ann.standIn, {});
+	radio.Run(1500ms);
+	REQUIRE(host.Hears(CITY).form != song);
+	CHECK(ann.tries == tries);
+	ann.on = on;
+	ann.standIn = standIn;
+	radio.Run(300ms);
+	CHECK(ann.tries == tries + 1);
+	CHECK(ann.Hears(CITY).form == host.Hears(CITY).form);
+}
+
+TEST("radio share: a friend's radio going away while ours is on cuts nothing off and starts nothing again")
+{
+	Radio radio;
+	auto& host = radio.Join(HOST);
+	auto& ann = radio.Join(ANN);
+	host.on = { CITY };
+	radio.Run(8s);
+	ann.standIn = { CITY };
+	radio.Run(1s);
+	ann.on = { CITY };
+	radio.Run(1s);
+	const auto plays = ann.plays;
+	ann.standIn.clear();
+	CHECK(radio.Apart(HOST, ANN, 10s) == 0ms);
+	CHECK(ann.plays == plays);
+}
+
+TEST("radio share: a recording shorter here than the leader's ends once and is silent until the next item")
+{
+	Radio radio;
+	auto& host = radio.Join(HOST);
+	auto& ann = radio.Join(ANN);
+	ann.songLength = 0.6;
+	host.on = { CITY };
+	radio.Run(1s);
+	ann.on = { CITY };
+	radio.Run(9s);
+	const auto song = ann.Hears(CITY).form;
+	REQUIRE(!IsLine(song));
+	const auto tries = ann.tries;
+	radio.Run(25s);
+	CHECK(host.Hears(CITY).form == song);
+	CHECK(ann.Hears(CITY).form == 0);
+	CHECK(ann.tries == tries);
+	radio.Run(13s);
+	CHECK(ann.tries == tries + 1);
+	CHECK(ann.Hears(CITY).form == host.Hears(CITY).form);
+}
+
+TEST("radio share: a sound the game keeps throwing away is started three times in an item, a second apart, and not again until the next")
+{
+	Radio radio;
+	auto& host = radio.Join(HOST);
+	auto& ann = radio.Join(ANN);
+	host.on = { CITY };
+	radio.Run(8s);
+	REQUIRE(!IsLine(host.Hears(CITY).form));
+	ann.on = { CITY };
+	std::vector<Clock::time_point> starts;
+	const auto                     run = [&](Clock::duration a_for) {
+		for (const auto until = radio.now + a_for; radio.now < until;) {
+			const auto tries = ann.tries;
+			radio.Step();
+			if (ann.tries != tries) {
+				starts.push_back(radio.now);
+			}
+		}
+	};
+	// Each is seen for a moment, then gone.
+	for (int step = 0; step < 200; ++step) {
+		ann.throwsAway = !starts.empty() && radio.now - starts.back() >= 200ms;
+		run(100ms);
+	}
+	REQUIRE(starts.size() == 3u);
+	CHECK(starts[1] - starts[0] >= 1s);
+	CHECK(starts[2] - starts[1] >= 1s);
+	ann.throwsAway = false;
+	run(5s);
+	CHECK(starts.size() == 3u);
+	run(20s);
+	CHECK(starts.size() >= 4u);
+	CHECK(ann.Hears(CITY).form == host.Hears(CITY).form);
 }
 
 TEST("radio share: a job's signal on the station is let speak, and the leader's item is joined again after it")
