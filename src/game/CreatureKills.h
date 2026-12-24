@@ -31,6 +31,9 @@ namespace CreatureKills
 	// The victim's game refused the move, or it could not be played: not again so soon.
 	void Refused(std::uint32_t a_attacker, std::uint32_t a_victim);
 
+	// We cut a pair off: the engine keeps nothing to kill our player or a stand-in with. Any other actor is left alone.
+	void Cut(RE::Actor* a_actor);
+
 	// A kill is waiting for our player's pair to end, or was just done and the down hasn't begun.
 	[[nodiscard]] bool Busy();
 

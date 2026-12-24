@@ -3127,8 +3127,9 @@ grabbed and thrown, while the friend in their own game only took a hit, and nobo
 
 A Deathclaw that kills a player alone in the game may do it with a kill move. In a session none ever played: the engine asks
 whether the victim may be killed, and a player who can be helped up is essential, as is a stand-in. Now one plays when the
-creature's blow would have put the player down anyway, and only then. They go down as it ends, and can be helped up. Unit
-tested and built only so far; nothing of it has been seen in a game.
+creature's blow would have put the player down anyway, and only then. They go down as it ends, and can be helped up. In
+the first game run the move played on a friend by itself, but "KillMoveEnd", not held then, put them down before its end; the
+hold as it is now has not been seen in a game.
 
 - Vitals (`kReportVitals` 239, `kPlayerVitals` 240, `PlayerVitals`): each game says what a blow must take to put its player
   down (health over the share its difficulty takes) and whether a move may play on them (`PlayerGrabs::WhyNot`). Sent as it
@@ -3146,18 +3147,24 @@ tested and built only so far; nothing of it has been seen in a game.
   ask for that player again for 5 s, so it fights on instead of beginning the move over and over.
 - The creature's hits on our player are left out only while its move really plays on them (`GrabSync::LeavesOut`). Refused,
   not begun or over, they count. Nothing is made up for afterwards when a move is cut before its kill.
-- The kill: the clip says "KillActor" (+DFDA90, ID 2235293, hooked at its vtable slot) in the middle of the move, and the
-  down it brings would cut the rest. For our player it is kept, with who was at it, and done with the engine's own kill
-  (+C61800, ID 2229715) once the pair is over (`KillPairs::HeldKill`): at its end, or at a cut after that word. A cut
-  before it takes nothing; a player put down by somebody else meanwhile isn't killed again. Until the down
+- The kill: two words of the clip kill, each by itself, and both are hooked at their vtable slots. "KillActor" (+DFDA90, ID
+  2235293) comes in the middle of the move, and the down it brings would cut the rest. "KillMoveEnd" (+DFEB20, ID 2235327)
+  comes at its end and kills by `Actor::myKiller`, which the engine sets on the victim as a clip whose event begins with
+  "pa_Kill" starts (+CD57F0, ID 2231151), and then by a kill that waits (+CD5890, ID 2231152). We take both away first, so
+  the engine's own call after it only ends its kill move. The attacker's clip says "KillMoveEnd" too, with no killer named,
+  which is no kill (`KillPairs::Words`). For our player the kill is kept, with who was at it, and done with the engine's own kill
+  (+C61800, ID 2229715) once the pair is over (`KillPairs::HeldKill`): at its end, or at a cut after either word. A cut
+  before both takes nothing; a player put down by somebody else meanwhile isn't killed again. Until the down
   begins no other pair takes them. A save ends the pair first and the kill comes after the save; a load, or leaving the session, forgets
   it. A stand-in is never killed by a clip: its player's own game does that.
-  Either way a kill waiting in the actor's process is cleared, as the engine's handler does (+D3C4D0, ID 2232523).
+  Either way a kill waiting in the actor's process is cleared, as the engine's handler does (+D3C4D0, ID 2232523), or its
+  timer would run it (+D3CE50). A pair we cut clears that and `myKiller` at once, and one that ended any other way half a
+  second later (`KillPairs::PairEnd`). Each word has a line in the log: for whom, by whom, held or passed on.
 - The host's rule `bCreatureKillMoves` (`SessionRules::creatureKillMoves`, on by default; the dedicated server's
   `--no-creature-kill-moves`). With it off no game says its vitals, so none is begun, and the server passes none on.
 - Known gap: between the end of the move and the down, a frame or two, a creature our own game runs can still begin a grab
   of our player.
-- `net status`: `creatureKills: asked= yes= refused= tooWeak= done= standInKills=`, and `hitsLeft=` among the grabs.
+- `net status`: `creatureKills: asked= yes= refused= tooWeak= done= standInKills= endsHeld=`, and `hitsLeft=` among the grabs.
 
 ## Form IDs across load orders (common/FormIds.h, common/FormTranslate.h)
 
