@@ -39,7 +39,7 @@ namespace RadioTogether
 
 		RadioShare::Share                      share;
 		FriendRadio::Radios                    friends;  // the radios on friends' Pip-Boys, played by their stand-ins
-		FriendRadio::Own                       own;
+		FriendRadio::Own                       ownDial;
 		int                                    lost = 0;  // stand-ins gone before their radio was taken away: 0, or the rule is wrong
 		std::vector<std::vector<std::uint8_t>> outgoing;
 		Clock::time_point                      lookedAt{};
@@ -253,7 +253,7 @@ namespace RadioTogether
 		{
 			const bool  on = RadioLayout::IsPlayersOn();
 			const float frequency = RadioLayout::PlayersFrequency();
-			if (const auto said = own.Say(on, frequency, a_now)) {
+			if (const auto said = ownDial.Say(on, frequency, a_now)) {
 				outgoing.push_back(Protocol::Encode(*said, Protocol::MessageType::kReportRadio));
 			}
 			const auto player = RE::PlayerCharacter::GetSingleton();
@@ -359,7 +359,7 @@ namespace RadioTogether
 		FriendEngine radios;
 		friends.Clear(radios);
 		friends.Forget();
-		own = {};
+		ownDial = {};
 		Engine engine;
 		share.End(engine);
 		outgoing.clear();

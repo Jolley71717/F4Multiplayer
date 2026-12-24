@@ -1,10 +1,10 @@
-# 1171.plan: is the radio on a friend's Pip-Boy heard from where they stand? Run once, after 1181.plan (the same station for everyone).
+# 1211.plan: is the radio on a friend's Pip-Boy heard from where they stand? Run once, after 1181.plan (the same station for everyone).
 #
 # Before it: as for 1181.plan, both games run the station's quest and both Pip-Boys are tuned to Diamond City Radio. By ear, and nobody
 # but a person can say it: does the sound come from the host's stand-in, does it fade as the VM walks away, is it as loud as a
 # Pip-Boy should be? `radio friends 00082790 0.5` in the VM's game tries the other output model. The readings are the "FRIEND:" lines.
 title  A friend's Pip-Boy radio is heard from their stand-in
-pr     1171
+pr     1211
 cell   SanctuaryExt
 restore latest
 
