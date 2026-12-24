@@ -71,7 +71,7 @@ namespace GrabSync
 		std::optional<Clock::time_point>  ourLastEnd;    // when our own player was last let go
 		std::optional<Clock::time_point>  checkPlayer;   // our player is watched for a mark left over since then (PlayerGrabs::After)
 
-		std::uint32_t reported = 0, played = 0, onUs = 0, notPlayed = 0, noStart = 0, broken = 0, freed = 0, attacksLeft = 0, unstopped = 0;
+		std::uint32_t reported = 0, played = 0, onUs = 0, notPlayed = 0, noStart = 0, broken = 0, freed = 0, noPartner = 0, attacksLeft = 0, unstopped = 0;
 
 		// 1.11.240: what runs when a clip says "PairedStop" (PairedStopHandler's call, +DFE950, ID 2235324): it takes the actor
 		// out of its pair. The clip may be worked on off the main thread, so who said it waits here for Frame.
@@ -267,6 +267,21 @@ namespace GrabSync
 			return { .marked = SyncAnimProbe::InPair(attacker) || SyncAnimProbe::InPair(victim), .attackerThere = There(attacker), .victimThere = There(victim) };
 		}
 
+		// TESIdleForm::childIdles (NiFormArray, which CommonLibF4 only declares): +64AC20 (ID 2207250) makes it, +649630
+		// (ID 2207226) walks it.
+		struct ChildIdles
+		{
+			void*             vtable;   // 00
+			RE::TESIdleForm** idles;    // 08
+			std::uint32_t     room;     // 10
+			std::uint32_t     size;     // 14: one past the last used; one in between may be null
+			std::uint32_t     used;     // 18
+			std::uint32_t     growBy;   // 1C
+		};
+		static_assert(offsetof(ChildIdles, idles) == 0x08);
+		static_assert(offsetof(ChildIdles, size) == 0x14);
+		static_assert(sizeof(ChildIdles) == 0x20);
+
 		// The third-person partner of a first-person idle (PlayerGrabs::ThirdPersonEvent): itself when it needs none, null when
 		// it has none.
 		const RE::TESIdleForm* ForFriends(const RE::TESIdleForm* a_idle)
@@ -279,12 +294,11 @@ namespace GrabSync
 			if (third.empty()) {
 				return a_idle;
 			}
-			const auto data = RE::TESDataHandler::GetSingleton();
-			if (!data || !a_idle->parentIdle) {
-				return nullptr;
-			}
-			for (const auto other : data->GetFormArray<RE::TESIdleForm>()) {
-				if (other && other->parentIdle == a_idle->parentIdle && other->animEventName == std::string_view{ third }) {
+			// Its parent's children: the data handler's own list of idles stays empty (a plugin's loading, +2EA560 ID 2192328, adds none to it).
+			const auto children = a_idle->parentIdle ? reinterpret_cast<const ChildIdles*>(a_idle->parentIdle->childIdles) : nullptr;
+			for (std::uint32_t i = 0; children && children->idles && i < children->size; ++i) {
+				const auto other = children->idles[i];
+				if (other && other->animEventName == std::string_view{ third }) {
 					return other;
 				}
 			}
@@ -318,6 +332,9 @@ namespace GrabSync
 		if (ourPlayer) {
 			const auto shown = ForFriends(RE::TESForm::GetFormByID<RE::TESIdleForm>(a_idle));
 			if (!shown || !Protocol::IsDataFileForm(shown->GetFormID())) {
+				if (++noPartner <= 20) {
+					REX::INFO("GrabSync: {:08X}, which we run, grabbed our player with a first-person idle ({:08X}) that has no third-person partner: not shared", attacker, a_idle);
+				}
 				return;
 			}
 			idle = shown->GetFormID();
