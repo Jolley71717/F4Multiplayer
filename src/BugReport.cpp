@@ -6,6 +6,7 @@
 #include "ReportScrub.h"
 #include "Text.h"
 #include "game/Hud.h"
+#include "game/WorldSync.h"
 #include "steam/Steam.h"
 
 #include <Windows.h>
@@ -15,6 +16,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 #include <vector>
 
 // wingdi.h defines ERROR, which collides with REX::ERROR.
@@ -33,6 +35,11 @@ namespace BugReport
 
 		std::optional<std::chrono::steady_clock::time_point> dataReadyAt;
 		bool                                                 startupChecked = false;
+
+		// The notice about the launch before, until our player is in the world: written while the game starts, it was gone
+		// before anyone looked (GitHub #817).
+		std::mutex  noticeLock;
+		std::string notice;
 
 		constexpr auto STEAM_WAIT = std::chrono::seconds{ 20 };
 
@@ -240,7 +247,12 @@ namespace BugReport
 		result.stamp = stamp;
 		REX::INFO("Bug report: wrote {} ({})", result.shown, WhyText(a_why));
 		const bool afterProblem = a_why == Why::kAfterCrash || a_why == Why::kHang;
-		Hud::Notify(Text::Format(afterProblem ? "report.after_problem" : "report.written", { { "file", result.file } }));
+		if (afterProblem) {
+			std::scoped_lock l{ noticeLock };
+			notice = Text::Format("report.after_problem", { { "file", result.file } });  // shown by Frame
+		} else {
+			Hud::Notify(Text::Format("report.written", { { "file", result.file } }));
+		}
 		return result;
 	}
 
@@ -305,6 +317,9 @@ namespace BugReport
 
 	void Frame()
 	{
+		if (std::scoped_lock l{ noticeLock }; !notice.empty() && WorldSync::InWorld() && Hud::IsSettled()) {
+			Hud::NotifyToRead(std::exchange(notice, {}));
+		}
 		if (startupChecked || !dataReadyAt) {
 			return;
 		}

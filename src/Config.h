@@ -158,7 +158,8 @@ namespace Config
 		std::uint32_t keyMenu = 0x70;        // F1: the multiplayer menu (host, join, who's here, settings)
 		std::uint32_t keyPlayerList = 0x75;  // F6: where everyone is
 		std::uint32_t keyTeleport = 0x76;    // F7: tap to choose a friend, hold to teleport to them
-		std::uint32_t keyPing = 0x77;        // F8: ping what the crosshair is on
+		std::uint32_t keyPing = 0x77;        // F8: ping what the crosshair is on (tap, tap twice or hold: PingGestures)
+		bool          pingHintShown = false;  // the hint about it was shown, once ever (bPingHintShown, written by the mod)
 		std::uint32_t keyWhere = 0x79;       // F10: how far and which way each friend is (F5 and F9 are the game's quicksave and quickload)
 		std::uint32_t keyEmotePoint = 0x71;  // F2: point (F9 is the game's quickload)
 		std::uint32_t keyEmoteCheer = 0x72;  // F3: cheer
@@ -284,6 +285,13 @@ namespace Config
 		// value counts: a friend's own is never read in a session (WorldSync takes the welcome's), so the whole session runs
 		// one loot model; one player's switch would otherwise split everyone's loot.
 		bool perPlayerLoot = false;
+
+		// The host's rule (bCreatureKillMoves; Protocol::SessionRules::creatureKillMoves): a creature's kill move plays on a
+		// player whom its blow would put down anyway (KillPairs.h). They go down as the move ends, for friends to help up.
+		bool creatureKillMoves = true;
+		// Who may build at the host's settlements (sWhoBuilds, Protocol::BuildRule): 0 everyone, 1 the friends the host chose
+		// (Host controls; the session keeps them), 2 the host alone. The host's rule, and it counts at once as it changes.
+		std::uint8_t whoBuilds = 0;
 
 		// A freeze this long (seconds without the game reading its window messages; a save, a load or a
 		// loading screen gets four times as long) is logged with a short report of where the game was

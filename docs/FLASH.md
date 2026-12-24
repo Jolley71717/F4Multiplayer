@@ -20,8 +20,10 @@ function, `Show(body, buttons)`. That function gets a second output, the Flash p
 - **About**, the main page's last row: the mod's name and version, and `dist/about.txt` (English).
 - **Controls**, on the main page: the plugin's keys, changed by pressing the row and then the key. They take effect at once and
   go to the ini. Each key is in a column on its row, `W)`, as the game's own Controls page has it. A key another bind has, or
-  that the game or menus need, is refused and the status line says why. A key the game has a control on while playing (E, W:
-  read from its control map) is taken, and the status line says it will do both.
+  that the game or menus need, is refused and the status line says why. A key the game has a control on (E, W, or R
+  in workshop mode: read from its control map with the player's own remappings, `GameKeys.h`) is taken, and the status line
+  says it will do both. A control used only in menus counts for the voice key alone, the one of ours read there, and the
+  game's debug views count for none. The log says once at start which of our keys the game uses too, or that none is.
 - The panel stays open between pages. The main thread queues a page and the panel applies it in `AdvanceMovie` (Flash
   objects are written only in a menu's own update). A press carries the page's serial, so a stale one is dropped.
 - Esc, Tab and the gamepad's B go back a page. The main page redraws when its status changes.
@@ -35,6 +37,10 @@ function, `Show(body, buttons)`. That function gets a second output, the Flash p
 `bTalkHud`, on by default. `ui/TalkHud` and `src/game/UiTalkHud.cpp`: while the player transmits, a microphone at about (907, 658) on the 1280x720 stage, between the crit meter and the fatigue head; in power armor at (871, 658), its HUD's meters being elsewhere, and in that HUD's color (as the panel opened there); under the pause menu, the usual place and color. Its inner bracket lights with speech and its outer one when loud; the microphone itself stays solid. Hosting with nobody there yet, the talk key still records and meters, sending nothing, so the icon can be tried alone. The level comes from decoding our own voice pieces (`VoiceLevel.h`). Its thresholds are guesses until set from real values: the log has each press's level. Friends who are talking could follow.
 
 **Voice**, a page of Settings. With voice chat off, its other rows are greyed out. Beside voice chat, open mic, range and spoken lines it has voice volume, the talk icon, the output device, and in the panel a mic test that plays you back and shows your level, sending nothing to anyone. The microphone itself is chosen in Steam's settings, since its voice calls take no device.
+
+## Ping marks
+
+`ui/PingHud` and `src/game/UiPingHud.cpp`, a menu like the push-to-talk HUD's: an icon where each ping is (an arrow, white or gold for loot; a red cross for an enemy; two green chevrons for going there, as in SkyrimCoop), with its distance under it in the pinger's color. Out of view it waits at the edge of the screen with a pointer the way to turn. Opened with the first ping, and kept for the session. See DESIGN.md, Pings.
 
 ## Main menu → Multiplayer
 

@@ -120,6 +120,9 @@ namespace
 		case MT::kPlayerGrab:
 			add(DecodePlayerGrab(a_packet));
 			break;
+		case MT::kPlayerVitals:
+			add(DecodePlayerVitals(a_packet));
+			break;
 		case MT::kShotFired:
 			add(DecodeShot(a_packet));
 			break;
@@ -134,6 +137,9 @@ namespace
 			break;
 		case MT::kPinged:
 			add(DecodePing(a_packet));
+			break;
+		case MT::kPingWordOf:
+			add(DecodePingWord(a_packet));
 			break;
 		case MT::kPartyXp:
 			add(DecodeXpGain(a_packet));
@@ -350,7 +356,7 @@ TEST("server: a joiner sending broken, cut-short or server-only packets of every
 		CheckAllNamed(aliceDuring, mallory->playerId, "Alice, during Mallory's packets");
 		// Not by passing nothing on: some of each kind that names a player got through.
 		const auto relayed = TypesNaming(bobDuring, mallory->playerId);
-		for (const auto type : { MT::kVoiceRelay, MT::kWorkshopItem, MT::kWorkshopPower, MT::kWorkshopDamage, MT::kWorkshopResources, MT::kTerminalChoice, MT::kActivation, MT::kLineSpoken, MT::kPinged, MT::kPlayerFace,
+		for (const auto type : { MT::kVoiceRelay, MT::kWorkshopItem, MT::kWorkshopPower, MT::kWorkshopDamage, MT::kWorkshopResources, MT::kTerminalChoice, MT::kActivation, MT::kLineSpoken, MT::kPinged, MT::kPingWordOf, MT::kPlayerFace,
 				 MT::kPlayerEquipment, MT::kPlayerStatus, MT::kShotFired, MT::kQuestDone, MT::kDropPlaced, MT::kDestructions, MT::kPlayerLoading, MT::kRadio }) {
 			if (!relayed.contains(Type(type))) {
 				Test::Fail(__FILE__, __LINE__, std::format("Bob was sent no type {} packet from Mallory", Type(type)));

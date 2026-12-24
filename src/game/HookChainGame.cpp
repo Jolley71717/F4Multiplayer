@@ -50,27 +50,39 @@ namespace HookChain
 			}
 			return { a_at, region.module };
 		}
+
+		// The call or jump at a_site, as a_target (CallTarget or JumpTarget) reads it.
+		template <class Target>
+		Found AtBranch(std::uintptr_t a_site, std::uintptr_t a_expected, Target a_target)
+		{
+			if (RegionOf(a_site).module != Module::kGame) {
+				return {};
+			}
+			std::array<std::uint8_t, 5> bytes{};
+			std::memcpy(bytes.data(), reinterpret_cast<const void*>(a_site), bytes.size());
+			const std::optional<std::uintptr_t> target = a_target(bytes, a_site);
+			if (!target) {
+				return {};
+			}
+			const auto [function, module] = Follow(*target);
+			auto holder = Judge(function, a_expected, module, false);
+			// bChainHooks off: a call or jump another plugin hooked first is left to it, as before chaining. Not slots: a
+			// plugin's hook on a call may read where it was called from, which ours in front of it would change.
+			if (holder == Holder::kPlugin && !Config::Get().chainHooks) {
+				holder = Holder::kPluginKept;
+			}
+			return { holder, *target, function };
+		}
 	}
 
 	Found AtCall(std::uintptr_t a_site, std::uintptr_t a_expected)
 	{
-		if (RegionOf(a_site).module != Module::kGame) {
-			return {};
-		}
-		std::array<std::uint8_t, 5> bytes{};
-		std::memcpy(bytes.data(), reinterpret_cast<const void*>(a_site), bytes.size());
-		const auto target = CallTarget(bytes, a_site);
-		if (!target) {
-			return {};
-		}
-		const auto [function, module] = Follow(*target);
-		auto holder = Judge(function, a_expected, module, false);
-		// bChainHooks off: a call another plugin hooked first is left to it, as before chaining. Only calls: a plugin's
-		// hook on a call may read where it was called from, which ours in front of it would change. Slots chain either way.
-		if (holder == Holder::kPlugin && !Config::Get().chainHooks) {
-			holder = Holder::kPluginKept;
-		}
-		return { holder, *target, function };
+		return AtBranch(a_site, a_expected, [](std::span<const std::uint8_t, 5> a_bytes, std::uintptr_t a_at) { return CallTarget(a_bytes, a_at); });
+	}
+
+	Found AtJump(std::uintptr_t a_site, std::uintptr_t a_expected)
+	{
+		return AtBranch(a_site, a_expected, [](std::span<const std::uint8_t, 5> a_bytes, std::uintptr_t a_at) { return JumpTarget(a_bytes, a_at); });
 	}
 
 	Found AtSlot(std::uintptr_t a_value, std::uintptr_t a_expected)

@@ -8,8 +8,11 @@ place. Addresses are Fallout4.exe 1.11.240's, as `+RVA (ID n)` with the Address 
 
 1. Read what the game does at the place first (tools/engine-audit/README.md), and cite `+RVA` and the id.
 2. Ask `HookChain::AtCall(site, expected)` for a call, or `HookChain::AtSlot(value, expected)` for a vtable slot or a
-   function pointer, what holds the place now. Go in only if `Chains()` says so, and pass the result to
-   `HookChain::Note` so a place another plugin hooked first is named in the log.
+   function pointer, what holds the place now. A function that ends by jumping to another (`E9`, a tail call) is asked
+   about with `HookChain::AtJump(site, expected)` and patched with `write_jmp<5>`, never `write_call`: a call would come
+   back to bytes the jump skips. Decompiled text and call indexes show such a jump as a call: read the byte. Go in only
+   if `Chains()` says so, and pass the result to `HookChain::Note` so a place another plugin hooked first is named in the
+   log.
 3. Call what was there, never the game's function by name. For a call that is what `write_call<5>` returns, and for a
    slot it is the value read before the write.
 4. Calls that share one hook function share one trampoline stub and so one original. They go in only where they reach
@@ -57,6 +60,8 @@ All of these already checked the call and stepped aside. Now each chains to what
 | CellEffects.cpp:133 | an explosion's strike +E287D0 (ID 2236666), its reach +E2A960 (ID 2236677) | Explosion's update +E265D0 (ID 2236648), its first step +E2B7A0 (ID 2236681) | 2 | no, one hook each |
 | CombatReactions.cpp:66 | hit reaction +CD6F70 (ID 2231180) | task queue unpack +C4D320 (ID 2229323) | 1 | |
 | ConsoleQueue.cpp:155 | +1036880 (ID 2248538) | Main::OnIdle +C339D0 (ID 2228917) | 1 | |
+| CreatureKills.cpp:36 | whether an actor may be killed +C5B410 (ID 2229623) | the kill move's question +CCFA20 (ID 2231076) | 1 | |
+| CreatureKills.cpp:259 | InitializeHitData +E36AD0 (ID 2236845) | the kill move's question +CCFA20 (ID 2231076) | 1 | |
 | Downed.cpp:992 | camera push +102BCC0 (ID 2248443) | ten camera states | 10 | Pick and Joins, each call whole |
 | EffectTasks.cpp:79 | effect refresh +B74950 (ID 2226006) | task queue unpack +C4D320 (ID 2229323) | 1 | |
 | Equipment.cpp:2990 | container menu item move +103D910 (ID 2248607) | transfer, take all, store all junk | 3 | Pick and Joins |
@@ -87,6 +92,7 @@ All of these already checked the call and stepped aside. Now each chains to what
 | WorkshopSync.cpp:10803 | IsPowered +382530 (ID 2194916) | light generation +454880 (ID 2198256) | 1 | |
 | WorkshopSync.cpp:10941 | send activate +52B880 (ID 2201555) | activate ref +5144B0 (ID 2201147) | 1 | |
 | WorkshopSync.cpp:10956 | IsActivationBlocked +514430 (ID 2201146) | find nearby workshop +37D5C0 (ID 2194879) | 1 | |
+| WorkshopSync.cpp (InstallBenchDoor) | Workshop::StartWorkshop +3960A0 (ID 2195134) | start nearby workshop +37D640 (ID 2194880), +37E390 (ID 2194903; a tail jump, hooked as one) | 2 | Pick and Joins |
 | WorkshopSync.cpp:11034 | GetWorkshop +385A80 (ID 2194973) | workbench gather +B28540 (ID 2224943) | 1 | |
 
 ## Slot and pointer hooks (`WriteSafeData`)
@@ -103,14 +109,15 @@ INFO line when the slot already held another plugin's hook.
 | WorkshopSync.cpp:10048 | a reference's GetActorValue +507ED0 (ID 2201003) | checked |
 | WorkshopSync.cpp:10287 | Actor's HasKeyword thunk (vtable ID 48089 slot 1) | checked. The thunk's own bytes are still checked too. |
 | WorkshopSync.cpp:11008 | the console's ScrapAll execute +5FA9A0 (ID 2205648) | checked |
-| Compass.cpp:348, 369 | PowerArmorHUDMenu and HUDMenu AdvanceMovie | chained |
+| Compass.cpp:371, 392 | PowerArmorHUDMenu and HUDMenu AdvanceMovie | chained |
 | Equipment.cpp:3054, 3058 | ContainerMenu ProcessMessage and AdvanceMovie | chained |
-| FriendMap.cpp:782 | PipboyMenu AdvanceMovie | chained |
+| FriendMap.cpp:784 | PipboyMenu AdvanceMovie | chained |
 | Puppets.cpp:1977 to 2216 | post-channel functor, MagicTarget AddTarget (an NPC's and our player's), Actor update 0xCF, animation 0x9F, combat 0xFF, ApplyMovementDelta 0xAD, base form Activate 0x40 and its text 0x60 | chained |
 | SaveGuard.cpp:157 | an actor's AllowPromoteToPersistent 0x59 | chained |
 | UiMainMenuEntry.cpp:328, 332 | MainMenu and PauseMenu AdvanceMovie and destructor | chained |
 | WeaponFire.cpp:486, 870 | the player's and NPCs' animation event sink ProcessEvent | chained |
 | Downed.cpp | the IsEssential condition +5A3090 (ID 2203930), its entry in the script function table | chained |
+| CreatureKills.cpp | the ShouldAttackKill condition +5AA0B0 (ID 2204092), its entry in the script function table; KillActorHandler's call +DFDA90 (ID 2235293) and KillMoveEndHandler's +DFEB20 (ID 2235327), slot 1 of each | chained |
 | Achievements.cpp | Game.AddAchievement's native, through a copy of its vtable (MarshallAndDispatch, slot 0x16) | chained to the slot as read. Now it calls the shared vtable's slot as it is at each call, so a plugin that hooks that slot later still runs for this native too. |
 | GraphProbe.cpp, VirtualPad.cpp (dev) | probe slots, XInput imports, keyboard and mouse Poll | chained, left as they are |
 

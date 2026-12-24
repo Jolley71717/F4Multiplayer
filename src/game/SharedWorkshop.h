@@ -97,6 +97,24 @@ namespace SharedWorkshop
 		       !a_use.inWorkshopMode;
 	}
 
+	// ---- Who may build at the host's settlements (Protocol::BuildRule) --------------------------------------
+
+	// What a friend's game knows as workshop mode is about to start at a workbench, however it was asked for.
+	struct BenchDoor
+	{
+		bool friendsGame = false;    // in a session, and not the host's own game
+		bool mayBuild = true;        // our player may build at the host's settlements (kBuildRight, the server's word)
+		bool hostSaysOwned = false;  // the host's game named the workbench's settlement among those its player owns now
+	};
+
+	// Whether workshop mode is kept shut there: the settlement is the host's by its own game's word, and the host hasn't let our
+	// player build. Whoever owns it in our own game, since what is built there is seen by everyone at the host's. Everywhere
+	// else, out of a session and in the host's game it opens as ever.
+	[[nodiscard]] constexpr bool RefusesBench(const BenchDoor& a_door)
+	{
+		return a_door.friendsGame && !a_door.mayBuild && a_door.hostSaysOwned;
+	}
+
 	// ---- What the answers taught about each workbench ---------------------------------------------------
 
 	// A workbench the host's game refused as not the host's settlement: further builds there stay ours without asking (and
@@ -732,6 +750,9 @@ namespace SharedWorkshop
 			case Why::kNotWireEnd:
 				verdict.notice = "workshop.shared.wire_no_end";
 				break;
+			case Why::kNotAllowed:
+				verdict.notice = "workshop.shared.no_right";
+				break;
 			default:
 				verdict.notice = "workshop.shared.wire_refused";
 				break;
@@ -754,6 +775,9 @@ namespace SharedWorkshop
 		case Why::kHostAway:
 		case Why::kOff:
 			verdict.notice = "workshop.shared.no_host";
+			break;
+		case Why::kNotAllowed:
+			verdict.notice = "workshop.shared.no_right_kept";  // the right was taken as the piece was placed
 			break;
 		case Why::kNoAnswer:
 			verdict.notice = "workshop.shared.no_answer";

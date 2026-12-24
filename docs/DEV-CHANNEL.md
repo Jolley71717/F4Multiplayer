@@ -77,6 +77,8 @@ game's own code can:
   every other command (`gfxset` writes to it), outside the plugin's own HUD timing: not for use during
   a crash soak. `menu` opens and closes menus by message, but not the dialogue or the workshop menu: a
   conversation ends on its own, and workshop mode is `workshop enter` and `workshop exit`.
+- **The ping key and its marks**: `party ping|enemy|going` does what a tap, the second tap and a hold do; `pinghud` says how
+  many marks the movie shows and how many of them wait at the screen's edge.
 - **The icons over friends in a menu** (off unless the ini has `bMenuIcons = true`; DESIGN.md, Menus):
   `menuicons` projects each friend's spot over the head as the icon would (where on the screen, how far,
   shown or not) and says what was drawn (`shown`, `made`, `writes`, `hides`). `menuicons layer <path>
@@ -238,6 +240,8 @@ The commands it uses:
 - `pairidle <actorHex> <idleHex> <targetHex> [untested]`: plays an idle on the actor with the target through its AI
   process, if the idle's own conditions hold; with `untested` whether or not they do, as a friend's kill move is
   replayed. Find kill moves with `idles KillMove`.
+- `pairstop <actorHex> [<otherHex>]`: takes the actors out of their paired animation at once, as the engine does for one that
+  dies: a grab cut off early.
 - `dialogue menu`: the dialogue menu's own state: on the menu stack and uppermost, handling input,
   its option buttons shown, the input context it put up.
 - `key`, `mouse` and `click` send through Windows, which hands input to whatever window is in front. They

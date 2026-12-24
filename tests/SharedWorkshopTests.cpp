@@ -1292,6 +1292,26 @@ TEST("shared workshop: a friend's E at a workbench of the host's settlement that
 	CHECK(!with([](BenchUse& a) { a.inWorkshopMode = true; }));       // already open
 }
 
+TEST("shared workshop: workshop mode stays shut at the host's settlement for a friend the host hasn't let build, and only there")
+{
+	for (const bool friendsGame : { false, true }) {
+		for (const bool mayBuild : { false, true }) {
+			for (const bool hostSaysOwned : { false, true }) {
+				CHECK(RefusesBench(BenchDoor{ friendsGame, mayBuild, hostSaysOwned }) == (friendsGame && !mayBuild && hostSaysOwned));
+			}
+		}
+	}
+	CHECK(!RefusesBench({}));
+	// The right taken as a piece or a wire was on its way: said as that, the piece the friend's own, the bench still the host's.
+	const auto build = Judge(Op::kBuild, Why::kNotAllowed);
+	CHECK(build.outcome == Outcome::kKeepOwn);
+	CHECK(!build.benchNotOwned);
+	CHECK(std::string{ build.notice } == "workshop.shared.no_right_kept");
+	const auto wire = Judge(Op::kWire, Why::kNotAllowed);
+	CHECK(wire.outcome == Outcome::kNothing);
+	CHECK(std::string{ wire.notice } == "workshop.shared.no_right");
+}
+
 // ---- A failing link, a late answer and a request asked again (specs/tla/README.md, Workshop findings 1 to 3) -------------
 
 namespace

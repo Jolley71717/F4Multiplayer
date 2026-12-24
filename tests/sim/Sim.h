@@ -1794,11 +1794,17 @@ namespace Sim
 		case MT::kPlayerGrab:
 			unless(Protocol::DecodePlayerGrab(a_data).has_value());
 			break;
+		case MT::kPlayerVitals:
+			unless(Protocol::DecodePlayerVitals(a_data).has_value());
+			break;
 		case MT::kShotFired:
 			unless(Protocol::DecodeShot(a_data).has_value());
 			break;
 		case MT::kPinged:
 			unless(Protocol::DecodePing(a_data).has_value());
+			break;
+		case MT::kPingWordOf:
+			unless(Protocol::DecodePingWord(a_data).has_value());
 			break;
 		case MT::kPartyXp:
 			unless(Protocol::DecodeXpGain(a_data).has_value());
@@ -1853,6 +1859,9 @@ namespace Sim
 			break;
 		case MT::kHeartbeatAck:
 			unless(Protocol::DecodeHeartbeat(a_data).has_value());
+			break;
+		case MT::kBuildRight:  // who may build at the host's settlements, after the welcome and on each change
+			unless(Protocol::DecodeBuildRight(a_data).has_value());
 			break;
 		case MT::kHostInfo:  // the host controls' state, to the host's game
 			unless(Protocol::DecodeHostInfo(a_data).has_value());
