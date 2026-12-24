@@ -8,7 +8,9 @@
 # the script's only condition). Building and fitting the part at a robot workbench is not this plan's.
 # Controls: 01007991 the entrance's (outer side, y 8220), 01004D3E the overlook's. Doors: 01000ACB and 01000AD1, the first two security doors.
 # On a build without the change the host's control stays RedOn in friend-opens, and the late step fails the same way.
-# Not asserted: how the doors look, the boss fight, the lift. Doors are read from the script's state and the openstate command.
+# By console too: 01004D4C opened in the host game while the friend is away, 01004D51 in the friend game during the fight, the lair stage that
+# seals the boss room (1050, host game alone) and the story stage that ends the lockdown (DLC01MQ05 1000, friend game).
+# Not asserted: how the doors look, the boss fight itself, the lift. Doors are read from the script's state and the openstate command.
 title  The Mechanist's lair: a door one player's robot opens is open for both
 cell   SanctuaryExt
 restore latest
@@ -89,6 +91,34 @@ wait 10
 need vm 'net status' 'status=joined' rejoin
 wait 15
 expect vm none 'lair door control [0-9A-F]+ asked to open' -- its own are open already
+
+step joins-late
+dc vm net leave
+wait 5
+dc host console '01004D4C.cf "DLC01:DLC01_MechanistDoorControlScript.ChangeState" GreenOn 1 0' -- set-up: a third control opened in the host game while the friend is away, in place of a robot there
+waitfor host 'WorldSync: lair door control 01004D4C is open here; said to the others' 40
+need vm 'scriptvars 01004D4C DLC01:DLC01_MechanistDoorControlScript pendingState' 'RedOn' -- still shut for the friend, who is away
+need vm 'net status' 'status=joined' rejoin -- the friend joins
+waitfor vm 'lair door control 01004D4C is open here too' 90
+need vm 'scriptvars 01004D4C DLC01:DLC01_MechanistDoorControlScript pendingState' 'GreenOn'
+
+step sealed
+dc host console 'setstage DLC01Lair 1050' -- set-up: what the trigger in the boss room does, in the host game alone
+wait 15
+need host 'scriptvars 01004D3E DLC01:DLC01_MechanistDoorControlScript pendingState' 'RedOn' -- the host is sealed in, though the friend has it open
+dc vm scriptvars 01004D3E DLC01:DLC01_MechanistDoorControlScript pendingState
+expect reply 'GreenOn' -- and the friend is not shut in with them
+dc vm console '01004D51.cf "DLC01:DLC01_MechanistDoorControlScript.ChangeState" GreenOn 1 0' -- set-up: the friend opens a fourth control during the fight
+waitfor host 'lair door control 01004D51 is open in another player.s world and waits here .our own boss fight has the doors shut.' 60
+wait 20
+dc host scriptvars 01004D51 DLC01:DLC01_MechanistDoorControlScript pendingState
+expect reply 'RedOn' -- the fight stays sealed
+expect host none 'lair door control [0-9A-F]+ asked to open'
+
+step released
+dc vm console 'setstage DLC01MQ05 1000' -- set-up: the lockdown ends in the friend game
+waitfor host 'lair door control 01004D51 is open here too' 90
+waitfor host 'lair door control 01004D3E is open here too' 60
 
 final
 dc host net status
