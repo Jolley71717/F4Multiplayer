@@ -38,6 +38,7 @@ namespace
 		bool                           lineFull = false;
 		std::uint32_t                  nextHandle = 1;
 		std::size_t                    looks = 0;
+		std::size_t                    seenDeleted = 0;
 
 		BenchCompare::Compare   compare;
 		BuiltWalk::Walk         walk;
@@ -104,6 +105,7 @@ namespace
 			const auto&        piece = it->second;
 			BenchCompare::Look look{ .handle = piece.handle, .base = piece.base, .loose = piece.loose };
 			look.position[0] = piece.x;
+			seenDeleted += piece.deleted ? 1 : 0;
 			look.seen = piece.held ? Seen::kBusy : piece.deleted ? Seen::kDeleted : piece.off || !piece.listed ? Seen::kOff : Seen::kStands;
 			return look;
 		}
@@ -336,9 +338,10 @@ TEST("bench compare: another object under a used ID takes the old one's place fo
 	world.Run(1s);
 	world.Build(0xFF001000, FLOOR, 100.0f);
 	world.pieces[0xFF001001].deleted = true;
-	for (const auto end = world.now + 20s; world.now < end && world.looks < 5;) {
-		world.Frame();  // seen deleted once
+	while (world.seenDeleted == 0 && world.looks < 1000) {
+		world.Frame();
 	}
+	REQUIRE(world.seenDeleted == 1);
 	world.Build(0xFF001001, WALL, 900.0f);  // the same object again, after the old one's deletion was seen
 	world.Run(40s);
 	CHECK(world.friends[0xFF001000] == FLOOR);
