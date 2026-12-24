@@ -1470,11 +1470,29 @@ so first, and its next state says it is back:
   a death blast), nor the fire a shared throw left (`CopyHealth::PassedToStandIn`, `standInBlowsThere=`): it hurts them there, and forwarded as well it
   hurt them twice. Hits by NPCs made at runtime are sent only for one the attacker's game shares (see Spawns), under its spawn id; the victim ignores hits
   from an NPC that isn't loaded, alive and within 140 m in their world, and any while a menu pauses
-  their game (`UI::menuMode`; `Main::freezeTime` stays false). The damage was resisted by the
-  stand-in's copy of the victim's armor; the victim scales it by their own difficulty
-  (`fDiffMultHPToPC*`, NPC hits only) and VATS (`fVATSPlayerMenuDamageMult` while targeting,
-  `fVATSPlayerDamageMult` = 0.1 during playback). Not yet: the victim's perks, legendary armor
-  effects, limb damage, radiation and stagger.
+  their game (`UI::menuMode`; `Main::freezeTime` stays false). Since 0.36.0 the hit also says what it was
+  before the stand-in's copy of the victim's armor took its share (`PlayerHit::kind`: melee, a shot or an
+  explosion's blow; the weapon, an NPC's unarmed one for a bite or a claw; the explosion's base form and its raw
+  damage; the attack's event; its power attack and bash flags), and the victim's game makes it a real hit on its own
+  player from its own copy of that NPC (`src/game/RealHits.h`: the engine's HitData set-up, then Actor::DoHitMe through
+  the task queue). So the victim's own armor, perks (Toughness, Refractor, Adamantium Skeleton, Moving Target...),
+  legendary armor effects, limb damage and crippling, stagger and knock-downs apply, and the engine scales it by
+  their difficulty and VATS itself; the stand-in's resisted number is not used. The copy's zeroed outgoing damage
+  (Puppets) is lifted for that call. The weapon's effects (a burn, radiation, poison) are not made again: the copy's
+  own replayed shot brings them (`StandInEffects.h`), and made here too they came twice. An explosion is passed on
+  only when it doesn't go off in the victim's game, so no copy brings its own enchantment (poison, radiation): the
+  sender names it (`PlayerHit::blast`) when its own record of that very explosion says it was kept there alone, and
+  the victim's game casts it once, a second later, if no explosion of that kind is about it by then
+  (`src/net/BlastCasts.h`). A real hit takes at most ten times the health
+  the friend's game reported, and never under a bound of 20 (`PlayerHits::RealHitBound`): the named weapon may be a wrong
+  one. `net status`: `realHits=`, `realHitsFailed=`, `realHitsBounded=`, `realBlastCasts=`, `realLast=`. Taken the
+  old way, the stand-in's number scaled by the victim's difficulty (`fDiffMultHPToPC*`, NPC hits only) and VATS
+  (`fVATSPlayerMenuDamageMult` while targeting, `fVATSPlayerDamageMult` = 0.1 during playback): friendly fire, a hit
+  whose NPC isn't here to strike with (taken unseen, `PlayerHits`), a hit the sender couldn't read, and every hit when
+  the engine's functions don't begin as 1.11.240 has them. Not covered: reflected damage (Ricochet) hurts the victim's
+  copy of the NPC, not the NPC in the friend's game, and a melee hit's limb is the engine's own pick, not the
+  stand-in's; and the weapon's effects of a shot that hit the stand-in while the copy's missed the player here don't
+  come over.
 - Shots are shared too (see Weapon fire).
 - Power armor frames standing in the world are shared the same way (`FrameShare.h`, game-free and tested), so a
   friend's suit stands on their rack in your game too, parked before the session or not. A frame is furniture
