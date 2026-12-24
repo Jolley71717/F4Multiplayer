@@ -64,6 +64,7 @@ namespace CreatureKills
 			RE::Actor* attacker = nullptr;
 			RE::Actor* victim = nullptr;
 			float      health = 0.0f;
+			std::optional<float> blow;  // what the one tried would take; none: the engine said no before it tried one
 		};
 		thread_local Asking asking;
 
@@ -77,6 +78,7 @@ namespace CreatureKills
 		};
 		constexpr auto        TRIED_FOR = std::chrono::seconds(3);
 		constexpr std::size_t TRIED_MAX = 32;
+		constexpr std::uint32_t ASKED_LOGGED = 40;  // questions with a line in the log
 
 		// Shared with the hooks' threads.
 		std::mutex                 lock;
@@ -118,10 +120,14 @@ namespace CreatureKills
 			if (!health) {
 				return originalCondition(a_params, a_first, a_second, a_result);
 			}
-			asked.fetch_add(1, std::memory_order_relaxed);
-			asking = { attacker, victim, *health };
+			const auto number = asked.fetch_add(1, std::memory_order_relaxed) + 1;
+			asking = { attacker, victim, *health, std::nullopt };
 			const bool handled = originalCondition(a_params, a_first, a_second, a_result);
-			asking = {};
+			const auto blow = std::exchange(asking, {}).blow;
+			if (number <= ASKED_LOGGED) {
+				REX::INFO("CreatureKills: {:08X} asks for a kill move on {:08X} ({}): {}, {} health to take: {}", attacker->GetFormID(), victim->GetFormID(), number,
+					blow ? std::format("a blow of {:.1f}", *blow) : "no blow tried", *health, a_result != 0.0f ? "yes" : "no");
+			}
 			answeredYes.fetch_add(a_result != 0.0f ? 1 : 0, std::memory_order_relaxed);
 			return handled;
 		}
@@ -137,6 +143,7 @@ namespace CreatureKills
 			if (!asking.victim || asking.victim != a_victim || asking.attacker != a_attacker) {
 				return;
 			}
+			asking.blow = a_hit->healthDamage;
 			// The engine's own flag is by the stand-in's health, which is not its player's.
 			if (!KillPairs::PutsDown(a_hit->healthDamage, asking.health)) {
 				a_hit->flags.reset(RE::HitData::Flag::kFatal);

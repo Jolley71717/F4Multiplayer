@@ -28,6 +28,7 @@
 #include "game/EnemySpawn.h"
 #include "game/Downed.h"
 #include "game/Equipment.h"
+#include "game/GrabSync.h"
 #include "game/HostileHold.h"
 #include "game/HostRules.h"
 #include "game/RealTime.h"
@@ -5934,6 +5935,22 @@ namespace DevCommands
 			return SyncAnimProbe::PlayPaired(actor, idle, target, !untested);
 		}
 
+		// pairstop <actorHex> [<otherHex>]: takes the actors out of their paired animation at once, so a grab is cut off early.
+		std::string PairStop(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			if (args.empty() || args.size() > 2) {
+				return "error: usage: pairstop <actorHex> [<otherHex>]";
+			}
+			std::string said;
+			for (const auto& arg : args) {
+				const auto ref = LookupRef(arg);
+				const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+				said += std::format("{}{}={}", said.empty() ? "" : " ", arg, !actor ? "no actor" : GrabSync::TakeOut(actor) ? "taken out" : "in no pair");
+			}
+			return said;
+		}
+
 		std::string SyncMark(std::string_view a_args)
 		{
 			if (a_args == "set") {
@@ -6614,6 +6631,7 @@ namespace DevCommands
 			Entry{ "syncmark", SyncMark },
 			Entry{ "syncanims", SyncAnims },
 			Entry{ "pairidle", PairIdle },
+			Entry{ "pairstop", PairStop },
 			Entry{ "workshop", Workshop },
 			Entry{ "objects", ObjectsCommand },
 			Entry{ "destruct", DestructCommand },

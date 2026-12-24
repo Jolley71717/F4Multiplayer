@@ -436,6 +436,15 @@ namespace GrabSync
 		}
 	}
 
+	bool TakeOut(RE::Actor* a_actor)
+	{
+		if (!SyncAnimProbe::InPair(a_actor)) {
+			return false;
+		}
+		LeavePair(a_actor);
+		return true;
+	}
+
 	void Frame()
 	{
 		const auto now = Clock::now();

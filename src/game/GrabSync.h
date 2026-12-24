@@ -22,6 +22,9 @@ namespace GrabSync
 	// Another game's (kPlayerGrab): a friend's word that they refuse our creature's kill move, or a grab to be played on our copy of the attacker and our own player, or the victim's stand-in.
 	void Apply(const Protocol::PlayerGrab& a_grab, std::uint32_t a_localId);
 
+	// Takes an actor out of its paired animation as the engine does for one that dies, for the pairstop dev command. False: it was in none.
+	bool TakeOut(RE::Actor* a_actor);
+
 	// Every frame: grabs followed to their end.
 	void Frame();
 
