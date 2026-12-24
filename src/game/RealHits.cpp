@@ -177,21 +177,21 @@ namespace RealHits
 		return ready;
 	}
 
-	bool Strike(RE::PlayerCharacter* a_player, RE::Actor* a_attacker, const Protocol::PlayerHit& a_hit)
+	std::optional<float> Strike(RE::PlayerCharacter* a_player, RE::Actor* a_attacker, const Protocol::PlayerHit& a_hit)
 	{
 		if (!a_player || !a_attacker) {
 			Failed(a_hit, "no player or attacker");
-			return false;
+			return std::nullopt;
 		}
 		if (!Ready()) {
 			Failed(a_hit, "the engine's hit functions are not as read");
-			return false;
+			return std::nullopt;
 		}
 		const bool blast = a_hit.kind == Protocol::HitKind::kExplosion;
 		const auto explosion = blast && a_hit.explosion ? RE::TESForm::GetFormByID<RE::BGSExplosion>(a_hit.explosion) : nullptr;
 		if (blast && !explosion) {
 			Failed(a_hit, std::format("explosion {:08X} is no explosion here", a_hit.explosion));
-			return false;
+			return std::nullopt;
 		}
 
 		static REL::Relocation<CtorFn>      ctor{ HIT_DATA_CTOR };
@@ -264,7 +264,7 @@ namespace RealHits
 		if (made <= LOGGED || madeLog.Due(LogPace::Clock::now())) {
 			REX::INFO("RealHits: a hit on our stand-in made real on our player: {} ({} so far)", last, made);
 		}
-		return true;
+		return health;
 	}
 
 	std::string Describe()

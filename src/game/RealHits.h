@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 #include "Protocol.h"
@@ -49,8 +50,8 @@ namespace RealHits
 	bool Ready();
 
 	// The hit made real on our player from a_attacker (our copy of the NPC that struck our stand-in), when it can be:
-	// false when it can't (then it is taken as it came).
-	bool Strike(RE::PlayerCharacter* a_player, RE::Actor* a_attacker, const Protocol::PlayerHit& a_hit);
+	// the health it takes before the engine's difficulty share, or nothing when it can't be (then it is taken as it came).
+	std::optional<float> Strike(RE::PlayerCharacter* a_player, RE::Actor* a_attacker, const Protocol::PlayerHit& a_hit);
 
 	// For `net status`: " realHits=<made> realHitsFailed=<not made though asked> realLast='<the last one>'".
 	std::string Describe();

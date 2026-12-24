@@ -346,10 +346,8 @@ namespace Session
 		LogPace::Pace ignoredHitLog, unseenHitLog, heldHitLog;
 		std::unordered_set<std::uint32_t> farHitLogged;  // players a hit from past PlayerHits::HIT_REACH was ignored from (logged once each)
 		float         lastHitMult = 1.0f;  // how much the last hit was scaled (difficulty, VATS)
-		float         hitsDealt = 0.0f;    // the health the hits taken cost our player, all told
+		float         hitsDealt = 0.0f;    // the health the hits taken cost our player, all told (one made real: before our difficulty)
 
-		// Our copy of the NPC that hit our stand-in, as our world has it (PlayerHits::Attacker): there to see (loaded,
-		// alive, in our cell or worldspace, within weapon range), or why not.
 		// Our copy of the NPC a hit names, if we have one.
 		RE::Actor* LocalAttacker(std::uint32_t a_attacker)
 		{
@@ -359,6 +357,8 @@ namespace Session
 			return local ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
 		}
 
+		// Our copy of the NPC that hit our stand-in, as our world has it (PlayerHits::Attacker): there to see (loaded,
+		// alive, in our cell or worldspace, within weapon range), or why not.
 		PlayerHits::Attacker AttackerState(const RE::PlayerCharacter* a_player, std::uint32_t a_attacker)
 		{
 			if (a_attacker == 0) {
@@ -480,9 +480,12 @@ namespace Session
 			++hitsTaken;
 			// An NPC's hit with its copy here to strike with is made a real hit on our player (RealHits): our perks,
 			// armor, limbs, radiation and stagger apply, and the engine scales it by our difficulty and VATS itself.
-			if (PlayerHits::MakeReal(verdict, a_hit.byPlayer, a_hit.kind) && RealHits::Strike(player, LocalAttacker(a_hit.attacker), a_hit)) {
-				lastHitMult = 1.0f;
-				return;
+			if (PlayerHits::MakeReal(verdict, a_hit.byPlayer, a_hit.kind)) {
+				if (const auto health = RealHits::Strike(player, LocalAttacker(a_hit.attacker), a_hit)) {
+					lastHitMult = 1.0f;
+					hitsDealt += *health;  // before our difficulty, which the engine applies as the hit lands
+					return;
+				}
 			}
 			lastHitMult = DamageTakenMult(player, a_hit.byPlayer);
 			const float damage = (std::min)(a_hit.damage * lastHitMult, 1000.0f);
