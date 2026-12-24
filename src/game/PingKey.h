@@ -24,15 +24,10 @@ namespace PingGestures
 				return std::nullopt;
 			}
 			if (a_down) {
-				seen = a_now;
-				if (!wasDown) {
-					since = a_now;
-					return key.Down(a_now);
-				}
-				return key.Held(a_now);
+				return wasDown ? key.Held(a_now) : key.Down(a_now);
 			}
 			if (wasDown) {
-				return key.Up(a_now, seen - since);
+				return key.Up(a_now, Clock::duration::zero());  // seen down for HOLD, it was a hold already
 			}
 			if (!a_pressed) {
 				return std::nullopt;
@@ -44,9 +39,7 @@ namespace PingGestures
 		}
 
 	private:
-		Key               key;
-		bool              down = false;
-		Clock::time_point since{};  // it was first seen down
-		Clock::time_point seen{};   // it was last seen down
+		Key  key;
+		bool down = false;
 	};
 }

@@ -503,4 +503,11 @@ TEST("ping key: a tap is a tap within one frame and through a frame that hangs, 
 	CHECK(!menu.Look(false, false, true, start + 2s));
 	CHECK(!menu.Look(false, true, false, start + 3s));
 	CHECK(!menu.Look(false, false, true, start + 4s));
+
+	// A menu that opens while it is held calls it off, for good.
+	PingGestures::PolledKey opened;
+	CHECK(!opened.Look(true, true, true, start));
+	CHECK(!opened.Look(true, false, false, start + 100ms));
+	CHECK(!opened.Look(true, false, true, start + 1s));
+	CHECK(!opened.Look(false, false, true, start + 2s));
 }
