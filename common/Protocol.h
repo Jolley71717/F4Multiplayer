@@ -399,7 +399,9 @@ namespace Protocol
 	//   239, 240  what a blow must take to put a player down (kReportVitals, kPlayerVitals)
 	//   241, 242  what a player's ping means, or that it is gone (kPingWord, kPingWordOf)
 	//   243, 244  who may build at the host's settlements (kSetBuilders, kBuildRight)
-	//   245       the next free value. The type is one byte, so 255 is the last.
+	//   252       the piece a player is placing in workshop mode (kPlacing)
+	//   245 to 251 belong to open branches (friends' logs, trading, building while the host is away). The type is one
+	//   byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	enum class MessageType : std::uint8_t
 	{
@@ -595,6 +597,7 @@ namespace Protocol
 		kStoryPicks = 226,        // the picks of a planned quest every game starts it with, or who is to make them (StoryPicks, with the server's id; 0.35.0)
 		kRadio = 235,             // who leads a radio station and what plays on it (RadioState, with the leader's id): each change, and to a joiner
 		kPingWordOf = 242,        // what another player's ping means, or that it is gone (PingWord, with their id)
+		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
 	};
 
 	enum StateFlags : std::uint8_t
@@ -3241,6 +3244,46 @@ namespace Protocol
 
 		friend bool operator==(const PingWord&, const PingWord&) = default;
 	};
+
+	// The piece a player holds in workshop mode, not built yet: what the others show a see-through copy of (the rules:
+	// src/game/PlacingRules.h). base 0: they hold none any more, and the rest is nothing. The server keeps no piece, only
+	// whether a player shows one, so that it can say the end of it when they leave. Moves go unreliable, so each word has a
+	// number, and one that isn't newer is dropped.
+	struct Placing
+	{
+		std::uint32_t        playerId = 0;  // whose (set by the server)
+		std::uint32_t        sequence = 0;
+		std::uint32_t        base = 0;
+		std::uint32_t        cell = 0;  // interior cell, or 0 outside
+		std::uint32_t        worldspace = 0;
+		std::array<float, 3> position{};
+		std::array<float, 3> rotation{};
+		float                scale = 1.0f;
+		bool                 canPlace = false;  // it could be put down where it is
+
+		friend bool operator==(const Placing&, const Placing&) = default;
+	};
+
+	// How many words of a held piece the server passes on at once, and a second after that (a game sends ten at most).
+	inline constexpr int PLACING_BURST = 15;
+	inline constexpr int PLACING_PER_SECOND = 12;
+
+	// Whether a number that counts up, and may wrap, is past another.
+	[[nodiscard]] constexpr bool IsNewerSequence(std::uint32_t a_sequence, std::uint32_t a_than)
+	{
+		return static_cast<std::int32_t>(a_sequence - a_than) > 0;
+	}
+
+	// A held piece as a word may name it: a plugin's object, in one space (an interior or a worldspace), with a place, angles
+	// and a scale that SaneTransform takes.
+	[[nodiscard]] inline bool IsSanePlacing(const Placing& a_msg)
+	{
+		WorkshopItem item;
+		std::ranges::copy(a_msg.position, item.position);
+		std::ranges::copy(a_msg.rotation, item.rotation);
+		item.scale = a_msg.scale;
+		return IsShareableRef(a_msg.base) && (a_msg.cell == 0) != (a_msg.worldspace == 0) && SaneTransform(item);
+	}
 
 	// A line of dialogue. speaker: the NPC who said it (a plugin's reference, or the spawn id of an NPC the sender's game
 	// made and shares: IsActorRef), or 0 for the player (playerId) themselves.
@@ -8061,6 +8104,51 @@ namespace Protocol
 		msg.playerId = r.U32();
 		msg.word = r.U8();
 		return r.Ok() && r.AtEnd() ? std::optional{ msg } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Placing& a_msg)
+	{
+		Writer w{ MessageType::kPlacing };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.sequence);
+		w.U32(a_msg.base);
+		if (a_msg.base == 0) {
+			return w.Data();
+		}
+		w.U32(a_msg.cell);
+		w.U32(a_msg.worldspace);
+		for (const auto* values : { &a_msg.position, &a_msg.rotation }) {
+			for (const auto v : *values) {
+				w.F32(v);
+			}
+		}
+		w.F32(a_msg.scale);
+		w.U8(a_msg.canPlace ? 1 : 0);
+		return w.Data();
+	}
+
+	inline std::optional<Placing> DecodePlacing(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Placing msg;
+		msg.playerId = r.U32();
+		msg.sequence = r.U32();
+		msg.base = r.U32();
+		if (msg.base == 0) {
+			return r.Ok() && r.AtEnd() ? std::optional{ msg } : std::nullopt;
+		}
+		msg.cell = r.U32();
+		msg.worldspace = r.U32();
+		for (auto* values : { &msg.position, &msg.rotation }) {
+			for (auto& v : *values) {
+				v = r.F32();
+			}
+		}
+		msg.scale = r.F32();
+		const auto canPlace = r.U8();
+		msg.canPlace = canPlace == 1;
+		return r.Ok() && r.AtEnd() && canPlace <= 1 && IsSanePlacing(msg) ? std::optional{ msg } : std::nullopt;
 	}
 
 	// Whether a ping's target fits its kind: a spot names nothing; an NPC or an item names, if anything, a base form and

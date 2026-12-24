@@ -426,6 +426,10 @@ namespace
 		TokenBucket                pingWords{ Protocol::PING_WORD_BURST, 2.0 / std::chrono::duration<double>(Protocol::PING_SERVER_GAP).count() };
 		bool                       pingRefused = false;  // their last one was not passed on
 		bool                       pinged = false;
+		// The piece they hold in workshop mode (Protocol::Placing): whether the others are shown one, and its last word's number.
+		TokenBucket                placings{ Protocol::PLACING_BURST, Protocol::PLACING_PER_SECOND };
+		bool                       placing = false;
+		std::optional<std::uint32_t> placingSequence;
 		Clock::time_point          lastRename{};  // a name changes twice a second at most (a game sends one on a change only, once a second)
 		Clock::time_point          loadOrderSent{};  // when the session's load order last went to them (LOAD_ORDER_INTERVAL)
 		std::optional<std::string> pendingName;   // cleaned; waits for RENAME_INTERVAL to pass (flushRename)
@@ -2197,6 +2201,9 @@ void Server::Run()
 			stories.Left(a_player.id);
 			if (options.hostIdentity == 0 && std::ranges::none_of(players, [&](const auto& p) { return p.second.welcomed && p.first != a_player.key; })) {
 				stories.Emptied();
+			}
+			if (a_player.placing) {
+				broadcast(Protocol::Encode(Protocol::Placing{ .playerId = a_player.id, .sequence = a_player.placingSequence.value_or(0) + 1 }), true, a_player.key);
 			}
 			broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_player.id }), true, a_player.key);
 			// The rewards sent to them just before may have gone down a dead link: their next welcome sends them again.
@@ -6011,6 +6018,24 @@ void Server::Run()
 		broadcast(Protocol::Encode(*word, Protocol::MessageType::kPingWordOf), true, a_player.key);
 	};
 
+	// The piece a player holds in workshop mode, passed on to the others as theirs and not kept. It has a budget of its own, as
+	// it comes ten times a second while they move it. The end of one that is shown always goes on: it costs nothing to say
+	// again, as the next one shown is paid for.
+	const auto handlePlacing = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		auto word = a_player.welcomed ? Protocol::DecodePlacing(a_data) : std::nullopt;
+		if (!word || (a_player.placingSequence && !Protocol::IsNewerSequence(word->sequence, *a_player.placingSequence))) {
+			return;
+		}
+		const bool ends = word->base == 0;
+		if (ends ? !a_player.placing : !a_player.placings.Take(Clock::now())) {
+			return;
+		}
+		a_player.placingSequence = word->sequence;
+		const bool turns = std::exchange(a_player.placing, !ends) == ends;  // the first word of a piece, or its end
+		word->playerId = a_player.id;
+		broadcast(Protocol::Encode(*word), turns, a_player.key);
+	};
+
 	// The name a player asked for last (pendingName) becomes theirs and is told to the others, two a second at most:
 	// one that comes sooner waits for the tick that may send it, so the last name sent is always the one that stays,
 	// even when the network brings two of a game's once-a-second changes together. A flood costs the others two
@@ -7650,6 +7675,9 @@ void Server::Run()
 			break;
 		case MessageType::kPingWord:
 			handlePingWord(a_player, a_data);
+			break;
+		case MessageType::kPlacing:
+			handlePlacing(a_player, a_data);
 			break;
 		case MessageType::kReportLine:
 			handleLine(a_player, a_data);

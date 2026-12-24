@@ -315,6 +315,9 @@ namespace ProtocolSamples
 			s.push_back({ "PingWord", Encode(PingWord{ 1, 1 }, type), D(DecodePingWord) });
 			s.push_back({ "PingWord(gone)", Encode(PingWord{ 1, PingWord::GONE }, type), D(DecodePingWord) });
 		}
+		s.push_back({ "Placing", Encode(Placing{ 1, 7, 0x0001D971, 0, 0x3C, { 100.0f, -200.0f, 300.5f }, { 0.0f, 0.0f, 1.5f }, 1.0f, true }), D(DecodePlacing) });
+		s.push_back({ "Placing(indoors)", Encode(Placing{ 1, 8, 0x0001D971, 0x0001A2B3, 0, { 1.0f, 2.0f, 3.0f }, {}, 0.5f, false }), D(DecodePlacing) });
+		s.push_back({ "Placing(ended)", Encode(Placing{ 1, 9 }), D(DecodePlacing) });
 		for (const auto type : { MT::kReportLine, MT::kLineSpoken }) {
 			s.push_back({ "Line", Encode(Line{ 1, REF_A, "Welcome to Diamond City!" }, type), D(DecodeLine) });
 			s.push_back({ "Line", Encode(Line{ 1, REF_A, "Welcome to Diamond City!", 0x0002A2B3, 1, 0x0002F7A1 }, type), D(DecodeLine) });
@@ -691,6 +694,7 @@ namespace ProtocolSamples
 		case MT::kWorldTime:
 		case MT::kPinged:
 		case MT::kPingWordOf:
+		case MT::kPlacing:
 		case MT::kPartyXp:
 		case MT::kHeartbeatAck:
 		case MT::kQuestDone:
