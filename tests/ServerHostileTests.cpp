@@ -117,6 +117,9 @@ namespace
 		case MT::kKillMove:
 			add(DecodeKillMove(a_packet));
 			break;
+		case MT::kPlayerGrab:
+			add(DecodePlayerGrab(a_packet));
+			break;
 		case MT::kShotFired:
 			add(DecodeShot(a_packet));
 			break;

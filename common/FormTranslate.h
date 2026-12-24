@@ -678,6 +678,11 @@ namespace FormTranslate
 			// Each a key: an NPC or an idle the other side can't name leaves nothing to play (the attacker 0 is the player).
 			Apply<KillMove>(a_packet, ctx, DecodeKillMove, [&](KillMove& m) { return ctx.Key(m.attacker) && ctx.Key(m.victim) && ctx.Key(m.idle); }, typed);
 			break;
+		case MessageType::kReportPlayerGrab:
+		case MessageType::kPlayerGrab:
+			// As a kill move: nothing to play without the NPC or the idle. The victim is a player's number.
+			Apply<PlayerGrab>(a_packet, ctx, DecodePlayerGrab, [&](PlayerGrab& m) { return ctx.Key(m.attacker) && ctx.Key(m.idle); }, typed);
+			break;
 		case MessageType::kReportStatus:
 		case MessageType::kPlayerStatus:
 			Apply<PlayerStatus>(a_packet, ctx, DecodePlayerStatus, [&](PlayerStatus& m) { return detail::MapStatus(ctx, m); }, typed);
