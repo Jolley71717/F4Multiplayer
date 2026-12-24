@@ -35,7 +35,6 @@ public:
 		std::uint32_t blast = 0;     // the explosion there (PlayerHit::blast), 0: not known to be kept there
 		std::uint32_t base = 0;      // the explosion's base form
 		std::uint32_t attacker = 0;  // the NPC that set it off, the session's id
-		std::uint32_t weapon = 0;
 	};
 
 	// A hit by an explosion was made real on our player: its cast is held, or not wanted (false).

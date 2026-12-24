@@ -56,9 +56,10 @@ namespace RealHits
 
 	// Whether this explosion has an enchantment to cast.
 	bool BlastHasEffect(std::uint32_t a_explosion);
-	// The explosion's own enchantment cast on our player from a_attacker, as the engine's explosion step casts it
-	// (+E28043; ID 2201036, +509D40, runs at once on the main thread). Never the weapon's. a_weapon: the one it came from.
-	bool CastBlast(RE::PlayerCharacter* a_player, RE::Actor* a_attacker, std::uint32_t a_explosion, std::uint32_t a_weapon);
+	// The explosion's own enchantment cast on our player by a_attacker, as Explosion::ProcessTargets (+E27B70, ID 2236664)
+	// casts it on each target it hit: at once by the owner's instant caster, at full strength, naming nobody else. Never
+	// the weapon's.
+	bool CastBlast(RE::PlayerCharacter* a_player, RE::Actor* a_attacker, std::uint32_t a_explosion);
 
 	// For `net status`: " realHits=<made> realHitsFailed=<not made though asked> realLast='<the last one>'".
 	std::string Describe();

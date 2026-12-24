@@ -14,7 +14,7 @@ namespace
 
 	constexpr std::uint32_t FRIEND = 2, BLAST = 0xFF001234, BASE = 0x000E574F;
 
-	BlastCasts::Cast Reported(std::uint32_t a_blast = BLAST) { return { FRIEND, a_blast, BASE, 0x0001A4D7, 0 }; }
+	BlastCasts::Cast Reported(std::uint32_t a_blast = BLAST) { return { FRIEND, a_blast, BASE, 0x0001A4D7 }; }
 
 	constexpr auto NONE_HERE = [](std::uint32_t) { return std::optional{ false }; };
 	constexpr auto ONE_HERE = [](std::uint32_t) { return std::optional{ true }; };

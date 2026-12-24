@@ -489,7 +489,7 @@ namespace Session
 					hitsDealt += *health;  // before our difficulty, which the engine applies as the hit lands
 					// An explosion that went off there alone: its own enchantment is cast in a moment (CastBlasts).
 					if (a_hit.kind == Protocol::HitKind::kExplosion && RealHits::BlastHasEffect(a_hit.explosion)) {
-						blastCasts.Hear({ a_hit.playerId, a_hit.blast, a_hit.explosion, a_hit.attacker, a_hit.weapon }, GameClock::Now());
+						blastCasts.Hear({ a_hit.playerId, a_hit.blast, a_hit.explosion, a_hit.attacker }, GameClock::Now());
 					}
 					return;
 				}
@@ -516,7 +516,7 @@ namespace Session
 			}
 			for (const auto& cast : blastCasts.Due(GameClock::Now(), WeaponFire::ExplosionHere)) {
 				if (AttackerState(player, cast.attacker) == PlayerHits::Attacker::kHere) {
-					RealHits::CastBlast(player, LocalAttacker(cast.attacker), cast.base, cast.weapon);
+					RealHits::CastBlast(player, LocalAttacker(cast.attacker), cast.base);
 				}
 			}
 		}
