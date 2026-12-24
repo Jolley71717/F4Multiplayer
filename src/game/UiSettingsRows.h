@@ -273,6 +273,8 @@ namespace UiSettingsRows
 		{ "menu.kb_clap", &Config::Settings::keyEmoteClap, "iKeyEmoteClap" },
 		{ "menu.kb_voice", &Config::Settings::keyVoice, "iKeyVoice" },
 	} };
+	// Whether a hotkey is read while a menu is open too: the voice key alone, so friends can talk there (Voice.cpp).
+	[[nodiscard]] constexpr bool ReadInMenus(const Keybind& a_bind) { return a_bind.value == &Config::Settings::keyVoice; }
 	inline constexpr std::array<std::string_view, 5> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin", "sAllowedAddresses", "sVoiceOutput" };
 
 	// Settings left to the ini, each for its reason:

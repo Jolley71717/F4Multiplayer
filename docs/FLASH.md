@@ -20,8 +20,10 @@ function, `Show(body, buttons)`. That function gets a second output, the Flash p
 - **About**, the main page's last row: the mod's name and version, and `dist/about.txt` (English).
 - **Controls**, on the main page: the plugin's keys, changed by pressing the row and then the key. They take effect at once and
   go to the ini. Each key is in a column on its row, `W)`, as the game's own Controls page has it. A key another bind has, or
-  that the game or menus need, is refused and the status line says why. A key the game has a control on while playing (E, W:
-  read from its control map) is taken, and the status line says it will do both.
+  that the game or menus need, is refused and the status line says why. A key the game has a control on (E, W, or R
+  in workshop mode: read from its control map with the player's own remappings, `GameKeys.h`) is taken, and the status line
+  says it will do both. A control used only in menus counts for the voice key alone, the one of ours read there, and the
+  game's debug views count for none. The log says once at start which of our keys the game uses too, or that none is.
 - The panel stays open between pages. The main thread queues a page and the panel applies it in `AdvanceMovie` (Flash
   objects are written only in a menu's own update). A press carries the page's serial, so a stale one is dropped.
 - Esc, Tab and the gamepad's B go back a page. The main page redraws when its status changes.
