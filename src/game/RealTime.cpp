@@ -6,6 +6,7 @@
 #include "game/GameClock.h"
 #include "game/GameStop.h"
 #include "game/HostRules.h"
+#include "game/KillMoveSync.h"
 #include "game/OpenMenus.h"
 #include "game/MoveSync.h"
 #include "game/RealTimeVats.h"
@@ -57,6 +58,9 @@ namespace RealTime
 		std::uint64_t       groupSets = 0;
 		std::uint64_t       multiplierWrites = 0;
 		bool                vatsWasUp = false;
+		bool                playbackWasOn = false;
+		std::uint32_t       playbacks = 0;         // VATS playbacks and kill cams the game started in a session
+		std::uint32_t       playbacksUnasked = 0;  // of those, with no VATS menu of our player's before
 
 		// The one writer of the game's time multiplier in the plugin: real time VATS and the group's slow motion both go
 		// through it, and it counts its writes for the log's time line (GitHub #723). `true`: at once, not eased toward.
@@ -163,6 +167,44 @@ namespace RealTime
 
 		// bRealTimeVats: the slow motion of VATS set back to normal while it is up; bGroupVatsSlowdown: every game at the
 		// host's speed while anyone is in VATS. Then our own state goes out when it changed.
+		constexpr auto PLAYBACK_AFTER_MENU = std::chrono::seconds(2);  // the menu closes as the playback it asked for starts
+
+		// A kill cam starting in a session, logged: a player saw one on their screen for a friend's VATS kill. The game
+		// starts one through VATS's playback alone (VATS::SetMode, +E58350, ID 2237182), from three places: the VATS menu's
+		// accept (+B1986C), a hit, a shot or a death (+E59850, ID 2237189; every sink of it wants our own player as the
+		// attacker) and our own player's death (+E59940, ID 2237190, bVATSPlayerDeath, a command with action kPlayerVATSDeath). What it
+		// left in VATS tells which: the menu's times, the first command's action and target. Main thread, each frame.
+		void WatchPlayback(RE::VATS* a_vats)
+		{
+			const bool on = a_vats->mode.any(RE::VATS::VATS_MODE_ENUM::kPlayback);
+			if (on == playbackWasOn) {
+				return;
+			}
+			playbackWasOn = on;
+			if (!on || !HostRules::InSession()) {
+				return;
+			}
+			const auto menu = OpenMenus::TimesOf(OpenMenus::Menu::kVats);
+			const bool asked = menu.open || OpenMenus::Clock::now() - menu.closedAt < PLAYBACK_AFTER_MENU;
+			++playbacks;
+			playbacksUnasked += asked ? 0u : 1u;
+			if (!MoveSync::Loggable(asked ? playbacks : playbacksUnasked)) {
+				return;
+			}
+			const auto idOf = [](const auto& a_ref) { return a_ref ? a_ref->GetFormID() : 0u; };
+			const auto flag = [](const char* a_name) {
+				const auto setting = RE::GetINISetting(a_name);
+				return setting ? static_cast<int>(setting->GetBinary()) : -1;
+			};
+			const auto first = a_vats->commands.empty() ? nullptr : a_vats->commands.front().get();
+			const bool death = first && first->action == RE::ActionPoints::Action::kPlayerVATSDeath;
+			const auto started = asked ? "our player's VATS" : (death ? "our player's death" : "a hit, a shot or a death");
+			REX::INFO("RealTime: the game started a kill cam, by {} (our VATS menu {}): attacker {:08X}, target {:08X}, {} command(s), the first with action {} on {:08X}; friends in VATS {}; {}; "
+					  "bVATSCriticalDeathPlayback={} bVATSPlayerDeath={}",
+				started, menu.open ? "open" : (asked ? "just closed" : "not up"), idOf(a_vats->VATSAttacker), idOf(a_vats->VATSTarget), a_vats->commands.size(), first ? static_cast<int>(first->action) : -1,
+				idOf(first ? first->target.get() : nullptr), friends.InVats(), KillMoveSync::DescribePlaying(), flag("bVATSCriticalDeathPlayback:VATS"), flag("bVATSPlayerDeath:VATS"));
+		}
+
 		void Vats()
 		{
 			const auto vats = RE::VATS::GetSingleton();
@@ -170,6 +212,7 @@ namespace RealTime
 			if (!vats || !timer) {
 				return;
 			}
+			WatchPlayback(vats);
 			const bool  session = HostRules::InSession();
 			const bool  realVats = OpenMenus::Open(OpenMenus::Menu::kVats) || vats->mode.any(RE::VATS::VATS_MODE_ENUM::kPlayback);
 			const bool  vatsUp = realVats || (pretendVats && session);
@@ -334,7 +377,8 @@ namespace RealTime
 			text += std::format(" | vats: mode={} magic={:.3f} playerMagic={:.3f} playback={:.3f} command={:.3f}", vats->mode.underlying(), vats->magicTimeSlowdown,
 				vats->playerMagicTimeSlowdown, vats->VATSPlaybackTimer, vats->VATSCommandTimer);
 		}
-		text += std::format(" vatsMenu={} slowdownBefore={:.3f} resets={}", OpenMenus::Open(OpenMenus::Menu::kVats), vatsClock.SlowdownBeforeVats(), vatsResets);
+		text += std::format(" vatsMenu={} slowdownBefore={:.3f} resets={} playbacks={} unasked={}", OpenMenus::Open(OpenMenus::Menu::kVats), vatsClock.SlowdownBeforeVats(), vatsResets, playbacks,
+			playbacksUnasked);
 		if (ui) {
 			text += std::format(" | menuMode={} freezeFramePause={} freezeFrameBG={} uiTimer: delta={:.5f} disabled={}", GameStop::MenuMode().value_or(0), ui->freezeFramePause,
 				ui->freezeFrameMenuBG, ui->uiTimer.delta, ui->uiTimer.disableCounter);
