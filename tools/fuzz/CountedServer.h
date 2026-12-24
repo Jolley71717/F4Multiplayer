@@ -136,6 +136,7 @@ namespace CountedProtocol
 	COUNTED(DecodePieceDamages)
 	COUNTED(DecodePing)
 	COUNTED(DecodePlayerGrab)
+	COUNTED(DecodePlayerVitals)
 	COUNTED(DecodePlayerHit)
 	COUNTED(DecodePlayerState)
 	COUNTED(DecodePlayerStatus)

@@ -148,7 +148,7 @@ you pick another.
 - *Password*: `sPassword`. The hotkeys are on the main page's *Keybinds*.
 - *Session options*, from the next session you host: *Session and story* (`iMaxPlayers`, `bSaveSession`, `sStory`,
   `sQuests`, `bShareModQuests`), *Combat and enemies* (`bFriendlyFire`, `bRealTimeVats`, `bGroupVatsSlowdown`, `fGroupVatsSpeed`,
-  `sNpcLevel`, `sLegendaryDifficulty`, `iGroupDifficulty`, `iCatchUpXp`), *Down and revive* (`bRevive`,
+  `sNpcLevel`, `sLegendaryDifficulty`, `iGroupDifficulty`, `iCatchUpXp`, `bCreatureKillMoves`), *Down and revive* (`bRevive`,
   `iBleedOutSeconds`, `fReviveSeconds`, `iReviveHealth`, `iMaxRevives`, `iReviveWindowMinutes`,
   `iReviveCooldownSeconds`, `bReviveOutOfCombat`, `bDownedCrawl`, `bSaveOnDown`) and *Loot and settlements*
   (`bPerPlayerLoot`, `bContainerGifts`, `bSharedStorage`, `bSharedWorkshop`, `bSharedWorkshopEdit`,
@@ -323,6 +323,9 @@ host: choose *Stop hosting*, then *Host a session* again.
   tough again, four players enemies two and a half times as tough. Every player in the session counts, however far
   away they are; companions' and turrets' damage is not scaled, nor is friendly fire. The dedicated server takes it
   as `--group-difficulty`.
+- `bCreatureKillMoves` (true): when a creature's blow would put a player down anyway, its kill move can play on them,
+  and everyone sees it. The player goes down as the move ends, and friends can help them up as ever. The dedicated
+  server has it on too, and takes `--no-creature-kill-moves` to turn it off.
 - `sLegendaryDifficulty` (average): whose difficulty sets the chance of a legendary enemy. `average` uses the average
   of the players in the session now, `host` the host's, and `own` each game's own (one of you may then see a
   legendary where another sees a plain one). Your own difficulty still sets the damage you deal and take. The

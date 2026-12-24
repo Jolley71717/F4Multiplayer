@@ -280,8 +280,12 @@ namespace ProtocolSamples
 			s.push_back({ "KillMove(player)", Encode(KillMove{ 3, 0, REF_A, 0x001EF20D }, type), D(DecodeKillMove) });
 			s.push_back({ "KillMove(npc)", Encode(KillMove{ 3, REF_A, REF_B, 0x00047FBE }, type), D(DecodeKillMove) });
 		}
+		for (const auto type : { MT::kReportVitals, MT::kPlayerVitals }) {
+			s.push_back({ "PlayerVitals", Encode(PlayerVitals{ 3, 42.5f, true }, type), D(DecodePlayerVitals) });
+		}
 		for (const auto type : { MT::kReportPlayerGrab, MT::kPlayerGrab }) {
 			s.push_back({ "PlayerGrab", Encode(PlayerGrab{ 3, REF_A, 2, 0x001A6D8F, 7 }, type), D(DecodePlayerGrab) });
+			s.push_back({ "PlayerGrab(kill)", Encode(PlayerGrab{ 3, REF_A, 2, 0x00024F16, 7, 0, KillBlow{ 80.0f, HitKind::kMelee, 0x0000F1A2, "attackStart", 1u << 17 } }, type), D(DecodePlayerGrab) });
 			s.push_back({ "PlayerGrab(over)", Encode(PlayerGrab{ 3, REF_A, 2, 0x001A6D8F, 7, 2 }, type), D(DecodePlayerGrab) });
 		}
 		for (const auto type : { MT::kReportStatus, MT::kPlayerStatus }) {
@@ -588,6 +592,7 @@ namespace ProtocolSamples
 		case MT::kReportShot:
 		case MT::kReportKillMove:
 		case MT::kReportPlayerGrab:
+		case MT::kReportVitals:
 		case MT::kReportStatus:
 		case MT::kReportTime:
 		case MT::kReportRadio:
@@ -672,6 +677,7 @@ namespace ProtocolSamples
 		case MT::kShotFired:
 		case MT::kKillMove:
 		case MT::kPlayerGrab:
+		case MT::kPlayerVitals:
 		case MT::kPlayerStatus:
 		case MT::kWorldTime:
 		case MT::kPinged:

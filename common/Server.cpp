@@ -5751,6 +5751,21 @@ void Server::Run()
 		if (!grab) {
 			return;
 		}
+		// The victim's own game won't play a kill move: the runner alone is told, and lets go of it in every game.
+		if (grab->over == Protocol::PlayerGrab::REFUSED) {
+			const auto runner = playerById(grab->playerId);
+			if (grab->victim != a_player.id) {
+				refusedOnce(a_player, "word on another player's kill move", std::format("player {}'s", grab->victim));
+			} else if (runner && runner->welcomed && runner != &a_player) {
+				grab->playerId = a_player.id;
+				send(runner->key, Protocol::Encode(*grab, Protocol::MessageType::kPlayerGrab), true);
+			}
+			return;
+		}
+		if (grab->blow && !options.rules.creatureKillMoves) {
+			refusedOnce(a_player, "kill move on a player", "the host has them off");
+			return;
+		}
 		if (grab->over == 0) {
 			const auto victim = playerById(grab->victim);
 			if (!victim || !victim->welcomed) {
@@ -5768,6 +5783,18 @@ void Server::Run()
 		}
 		grab->playerId = a_player.id;
 		broadcast(Protocol::Encode(*grab, Protocol::MessageType::kPlayerGrab), true, a_player.key);
+	};
+
+	const auto handleVitals = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto vitals = Protocol::DecodePlayerVitals(a_data);
+		if (!vitals || !options.rules.creatureKillMoves) {
+			return;
+		}
+		vitals->playerId = a_player.id;
+		broadcast(Protocol::Encode(*vitals, Protocol::MessageType::kPlayerVitals), true, a_player.key);
 	};
 
 	const auto handleStatus = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
@@ -7461,6 +7488,9 @@ void Server::Run()
 			break;
 		case MessageType::kReportPlayerGrab:
 			handlePlayerGrab(a_player, a_data);
+			break;
+		case MessageType::kReportVitals:
+			handleVitals(a_player, a_data);
 			break;
 		case MessageType::kReportKillMove:
 			handleKillMove(a_player, a_data);

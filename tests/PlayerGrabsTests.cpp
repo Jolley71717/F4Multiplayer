@@ -184,7 +184,7 @@ TEST("grabs: the message takes only a whole one")
 	CHECK(!with([](auto& a_grab) { a_grab.victim = 0; }));
 	CHECK(!with([](auto& a_grab) { a_grab.idle = 0xFF000001; }));
 	CHECK(!with([](auto& a_grab) { a_grab.number = 0; }));
-	CHECK(!with([](auto& a_grab) { a_grab.over = 3; }));
+	CHECK(!with([](auto& a_grab) { a_grab.over = 4; }));
 }
 
 TEST("server grabs: passed on from the game that runs the attacker, near its victim, and its end always")

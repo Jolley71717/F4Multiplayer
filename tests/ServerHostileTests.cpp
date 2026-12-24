@@ -120,6 +120,9 @@ namespace
 		case MT::kPlayerGrab:
 			add(DecodePlayerGrab(a_packet));
 			break;
+		case MT::kPlayerVitals:
+			add(DecodePlayerVitals(a_packet));
+			break;
 		case MT::kShotFired:
 			add(DecodeShot(a_packet));
 			break;
