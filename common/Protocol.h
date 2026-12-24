@@ -218,7 +218,7 @@ namespace Protocol
 	// scenes or lines makes (223, 224). New message ids only, no welcome bytes, no session layout change.
 	// 0.36.0: an NPC's hit on a stand-in says what it was before the stand-in's armor took its share (PlayerHit::kind, weapon,
 	// explosion, rawDamage, attack, flags, new fields at the end), so the victim's game makes it a real hit on its own
-	// player from its own copy of the NPC: its own perks, armor, limbs, radiation and stagger apply (src/game/RealHits.h).
+	// player from its own copy of the NPC: its own perks, armor, limbs and stagger apply (src/game/RealHits.h).
 	// No new message ids, no welcome bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
@@ -2661,7 +2661,7 @@ namespace Protocol
 	//
 	// Since 0.36.0 an NPC's hit also says what it was before the stand-in's armor took its share (kind, weapon,
 	// explosion, rawDamage, attack, flags), so the victim's game can make it a real hit on its own player from its own copy
-	// of the NPC, and its own perks, armor, limbs, radiation and stagger apply (src/game/RealHits.h). damage stays the
+	// of the NPC, and its own perks, armor, limbs and stagger apply (src/game/RealHits.h). damage stays the
 	// hit as the stand-in took it: the server's budget counts it, and the victim takes it when it can't make the real hit.
 	namespace HitKind
 	{

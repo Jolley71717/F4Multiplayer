@@ -21,7 +21,6 @@ namespace RealHits
 		constexpr REL::ID INIT_WEAPON_HIT{ 2236845 };  // +E36AD0
 		constexpr REL::ID INIT_BLAST_HIT{ 2236849 };   // +E376A0
 		constexpr REL::ID QUEUE_DO_HIT_ME{ 2231111 };  // +CD1B90
-		constexpr REL::ID QUEUE_CAST{ 2201036 };       // +509D40
 
 		using CtorFn = RE::HitData* (*)(RE::HitData*);
 		using DtorFn = void (*)(RE::HitData*);
@@ -30,7 +29,6 @@ namespace RealHits
 		using InitWeaponFn = void (*)(RE::HitData*, RE::Actor*, RE::Actor*, RE::BGSObjectInstanceT<RE::TESObjectWEAP>*, std::uint32_t, bool);
 		using InitBlastFn = void (*)(RE::HitData*, RE::Actor*, RE::Actor*, RE::BGSObjectInstance*, RE::BGSExplosion*, float, float);
 		using QueueHitFn = void (*)(RE::Actor*, RE::HitData*);
-		using QueueCastFn = void (*)(RE::TESObjectREFR*, RE::MagicItem*, RE::TESObjectREFR*, RE::TESForm*);
 
 		// How each begins in 1.11.240: another version or another plugin's hook there, and no hit is made real.
 		struct Entry
@@ -38,13 +36,12 @@ namespace RealHits
 			REL::ID                     id;
 			std::array<std::uint8_t, 10> bytes;
 		};
-		constexpr std::array<Entry, 6> ENTRIES{ {
+		constexpr std::array<Entry, 5> ENTRIES{ {
 			{ HIT_DATA_CTOR, { 0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x6C, 0x24, 0x10 } },
 			{ HIT_DATA_DTOR, { 0x48, 0x89, 0x5C, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x20 } },
 			{ INIT_WEAPON_HIT, { 0x4C, 0x8B, 0xDC, 0x4D, 0x89, 0x4B, 0x20, 0x53, 0x41, 0x56 } },
 			{ INIT_BLAST_HIT, { 0x48, 0x8B, 0xC4, 0x48, 0x89, 0x58, 0x10, 0x48, 0x89, 0x68 } },
 			{ QUEUE_DO_HIT_ME, { 0x4C, 0x8B, 0xC2, 0x48, 0x8B, 0xD1, 0x48, 0x8B, 0x0D, 0x6B } },
-			{ QUEUE_CAST, { 0x48, 0x83, 0xEC, 0x58, 0x33, 0xC0, 0x48, 0x89, 0x54, 0x24 } },
 		} };
 
 		std::once_flag checked;
@@ -199,7 +196,6 @@ namespace RealHits
 		static REL::Relocation<InitWeaponFn> initWeapon{ INIT_WEAPON_HIT };
 		static REL::Relocation<InitBlastFn>  initBlast{ INIT_BLAST_HIT };
 		static REL::Relocation<QueueHitFn>   queueHit{ QUEUE_DO_HIT_ME };
-		static REL::Relocation<QueueCastFn>  queueCast{ QUEUE_CAST };
 
 		alignas(16) std::array<std::byte, sizeof(RE::HitData)> storage{};
 		const auto hit = reinterpret_cast<RE::HitData*>(storage.data());
@@ -237,30 +233,12 @@ namespace RealHits
 		const auto  used = hit->weapon.object ? hit->weapon.object->GetFormID() : 0;
 		queueHit(a_player, hit);
 
-		// What the engine's own step casts after the hit: the copy's perks' combat hit spell, or the explosion's
-		// enchantment.
-		RE::MagicItem* spell = nullptr;
-		if (blast) {
-			spell = explosion->formEnchanting;
-		} else {
-			RE::SpellItem*      hitSpell = nullptr;
-			RE::BGSObjectInstance target{ a_player, nullptr };
-			if (a_hit.flags & PlayerHits::HitFlag::kBash) {
-				RE::BGSEntryPoint::HandleEntryPoint(RE::BGSEntryPoint::ENTRY_POINT::kApplyBashSpell, a_attacker, &target, &hitSpell);
-			} else {
-				RE::BGSEntryPoint::HandleEntryPoint(RE::BGSEntryPoint::ENTRY_POINT::kApplyCombatHitSpell, a_attacker, static_cast<RE::BGSObjectInstance*>(&hit->weapon), &target, &hitSpell);
-			}
-			spell = hitSpell;
-		}
-		if (spell) {
-			queueCast(a_attacker, spell, a_player, hit->weapon.object);
-		}
 		dtor(hit);
 
 		++made;
 		std::scoped_lock l{ lastLock };
-		last = std::format("{} by {:08X} weapon {:08X} health {:.1f} (stand-in took {:.1f}) resisted {:.1f} limb {} {:.1f}{}{}", KindName(a_hit.kind), a_hit.attacker, used, health,
-			a_hit.damage, resisted, limb, limbDamage, share < 1.0f ? std::format(" pellet 1/{:.0f}", 1.0f / share) : "", spell ? std::format(" spell {:08X}", spell->GetFormID()) : "");
+		last = std::format("{} by {:08X} weapon {:08X} health {:.1f} (stand-in took {:.1f}) resisted {:.1f} limb {} {:.1f}{}", KindName(a_hit.kind), a_hit.attacker, used, health,
+			a_hit.damage, resisted, limb, limbDamage, share < 1.0f ? std::format(" pellet 1/{:.0f}", 1.0f / share) : "");
 		if (made <= LOGGED || madeLog.Due(LogPace::Clock::now())) {
 			REX::INFO("RealHits: a hit on our stand-in made real on our player: {} ({} so far)", last, made);
 		}

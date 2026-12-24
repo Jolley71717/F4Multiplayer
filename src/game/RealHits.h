@@ -15,7 +15,7 @@ namespace RE
 // A hit an NPC a friend's game runs lands on our stand-in there, made a real hit on our own player here (since
 // 0.36.0). Up to 0.35 the friend's game sent only the number its stand-in took, after the stand-in's copy of our armor took
 // its share, and we took that off our health: none of our own side of a hit ran (our perks, legendary armor effects,
-// the limb, radiation, poison, stagger). Now it says what the hit was (PlayerHit::kind, weapon, explosion, rawDamage,
+// the limb, the stagger). Now it says what the hit was (PlayerHit::kind, weapon, explosion, rawDamage,
 // attack, flags), and our game makes it as the engine makes any NPC's hit on the player, from our own copy of that NPC
 // (read from Fallout4.exe 1.11.240):
 //   - HitData's constructor (ID 2236839, +E36380), then, for a swing or a shot, HitData::InitializeHitData(aggressor,
@@ -30,11 +30,11 @@ namespace RE
 //     it (ID 2236848) with the explosion reference's base, damage and fall-off;
 //   - then QueueDoHitMe(target, HitData*) (ID 2231111, +CD1B90: the task queue's QueueActorHitMe, ID 2229193), which
 //     copies the HitData and runs Actor::DoHitMe (ID 2231148) on our player on the main thread: the health damage with
-//     our difficulty (fDiffMultHPToPC*), the critical's and the weapon's hit effects cast from the copy, the limb's
-//     condition and crippling, the stagger and the knock-down (the attack data's), the image space.
-//   - and after it what the engine's melee and shot step does next (+CD7AA9 in ID 2231181): the copy's perks' "apply
-//     combat hit spell" (or "apply bash spell") entry point, whose spell is cast on our player (ID 2201036, the task
-//     queue's cast); for an explosion, the explosion's enchantment, as the engine's explosion step casts it (+E28043).
+//     our difficulty (fDiffMultHPToPC*), the limb's condition and crippling, the stagger and the knock-down (the attack
+//     data's), the image space. Asked for on the main thread, the hit runs within the call.
+// Only the hit is made. The weapon's effects (a burn, radiation, poison) are not cast again: the copy's own replayed shot
+// puts them on our player, whatever its damage multiplier (Projectile::ProcessImpacts, +E44930, ID 2236980;
+// StandInEffects.h lets them land), and cast here too they came twice.
 // The copy's own outgoing damage is zeroed (Puppets::SetAttackDamage: its swings and shots are replays), and the engine
 // multiplies a hit's damage by the aggressor's AttackDamageMult (+E3A258, in ID 2236864): the zero is lifted for the
 // call that makes the hit and put back after.

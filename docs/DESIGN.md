@@ -1465,16 +1465,18 @@ so first, and its next state says it is back:
   explosion's blow; the weapon, an NPC's unarmed one for a bite or a claw; the explosion's base form and its raw
   damage; the attack's event; its power attack and bash flags), and the victim's game makes it a real hit on its own
   player from its own copy of that NPC (`src/game/RealHits.h`: the engine's HitData set-up, then Actor::DoHitMe through
-  the task queue, then the copy's perks' combat hit spell or the explosion's enchantment). So the victim's own armor,
-  perks (Toughness, Refractor, Adamantium Skeleton, Moving Target...), legendary armor effects, limb damage and
-  crippling, radiation, poison and other weapon effects, stagger and knock-downs apply, and the engine scales it by
+  the task queue). So the victim's own armor, perks (Toughness, Refractor, Adamantium Skeleton, Moving Target...),
+  legendary armor effects, limb damage and crippling, stagger and knock-downs apply, and the engine scales it by
   their difficulty and VATS itself; the stand-in's resisted number is not used. The copy's zeroed outgoing damage
-  (Puppets) is lifted for that call. `net status`: `realHits=`, `realHitsFailed=`, `realLast=`. Taken the old way, the
+  (Puppets) is lifted for that call. The weapon's effects (a burn, radiation, poison) are not made again: the copy's own
+  replayed shot brings them (`StandInEffects.h`), and made here too they came twice. `net status`: `realHits=`, `realHitsFailed=`, `realLast=`. Taken the old way, the
   stand-in's number scaled by the victim's difficulty (`fDiffMultHPToPC*`, NPC hits only) and VATS
   (`fVATSPlayerMenuDamageMult` while targeting, `fVATSPlayerDamageMult` = 0.1 during playback): friendly fire, a hit
   whose NPC isn't here to strike with (taken unseen, `PlayerHits`), a hit the sender couldn't read, and every hit when
   the engine's functions don't begin as 1.11.240 has them. Not covered: reflected damage (Ricochet) hurts the victim's
-  copy of the NPC, not the NPC in the friend's game, and a melee hit's limb is the engine's own pick, not the stand-in's.
+  copy of the NPC, not the NPC in the friend's game, and a melee hit's limb is the engine's own pick, not the stand-in's; and the weapon's
+  effects of a shot that hit the stand-in while the copy's missed the player here, or of an explosion that went off in
+  the friend's game alone, don't come over.
 - Shots are shared too (see Weapon fire).
 - Power armor frames standing in the world are shared the same way (`FrameShare.h`, game-free and tested), so a
   friend's suit stands on their rack in your game too, parked before the session or not. A frame is furniture

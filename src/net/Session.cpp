@@ -479,7 +479,7 @@ namespace Session
 			}
 			++hitsTaken;
 			// An NPC's hit with its copy here to strike with is made a real hit on our player (RealHits): our perks,
-			// armor, limbs, radiation and stagger apply, and the engine scales it by our difficulty and VATS itself.
+			// armor, limbs and stagger apply, and the engine scales it by our difficulty and VATS itself.
 			if (PlayerHits::MakeReal(verdict, a_hit.byPlayer, a_hit.kind)) {
 				if (const auto health = RealHits::Strike(player, LocalAttacker(a_hit.attacker), a_hit)) {
 					lastHitMult = 1.0f;

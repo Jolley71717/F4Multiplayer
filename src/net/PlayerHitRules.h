@@ -205,8 +205,8 @@ namespace PlayerHits
 	// ---- a real hit (since 0.36.0, src/game/RealHits.h) ----------------------------------------------------------------
 	// Up to 0.35 the hit came as the number the stand-in took (its copy of our armor already took its share) and was
 	// taken off our health, scaled by our difficulty and VATS: none of our own side of a hit ran. Our perks (Toughness,
-	// Refractor, Adamantium Skeleton, ...), our legendary armor effects, the limb it struck, radiation, poison and other
-	// weapon effects, the stagger. Now the sender says what the hit was, and our game makes it a real one on our player from
+	// Refractor, Adamantium Skeleton, ...), our legendary armor effects, the limb it struck, the
+	// stagger. Now the sender says what the hit was, and our game makes it a real one on our player from
 	// our own copy of the NPC (HitData::InitializeHitData, then Actor::DoHitMe through the task queue, as the engine's own
 	// hits go): the engine runs all of it, difficulty and VATS included.
 
