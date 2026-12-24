@@ -7910,6 +7910,27 @@ store, repair, move and job hints follow the right as well (`EditAllowed`). The 
 controls, where the friends here are chosen: each press goes to its server (kSetBuilders) and the ticks are the server's
 answer. `wsmode` counts it (`door: hooks= mayBuild= refused= left=`). Not run in a game yet.
 
+**While the host is away from the settlement** (`common/WaitingBuilds.h`; the server's half, the games' halves aren't written
+yet). The host's game answers a request at a settlement it hasn't loaded with `kBenchNotLoaded`. The server then keeps a build,
+a wire, a scrap, a store, a move or a repair, tells the friend it waits (`kWaits`), and asks the host's game again every few
+seconds until it is done: one thing at a time at each settlement, in the order asked. No message says a settlement is loaded,
+as the same answer comes for a piece without its 3D; so one that isn't loaded lets those that don't depend on it go on, and is
+refused for good after ten rounds with the host there. Settlers' jobs, supply lines and moves don't wait. What may be asked is
+judged as it is asked (the right to build, the edit rule, the pace, the budget), not again when it is done: a right taken away
+later undoes nothing. The host's game gets it under a number of the server's own (`WAITING_SEQ` and up, never used twice, saved),
+so a repeat after a lost answer is known, with where the friend stood as they asked (`askedCell`, `askedWorldspace`, `askedAt`:
+the server's note, whatever the friend's game said).
+A waiting build stands as the friend's own piece, and is named by it: the request says its reference (`target`), and an edit or
+a wire names a waiting piece by its reference and its builder (`builder`, `toBuilder`). Their own later move or scrap of it is
+read from their piece reports. Another friend's scrap of it takes it away for everybody at once, and the host's game makes and
+scraps it later, so what it is worth lands in the host's workbench. An edit of a piece the host built is shown to everyone but
+the host's game at once, to joiners too, and undone if the host's game refuses it; a piece the settlement came with changes
+once it is done. New requests with the host there go straight to its game unless they touch something that waits.
+When a build is made its friend is answered `kApplied` as ever. The server also keeps "made, as this piece of the host's" until
+their game reports its own piece gone, and says so (`kWaitingPieces` 251, with what waits still, so that a game started anew
+leaves those standing) as they say whose world they play. At most 1000 wait at a settlement and 4000 in a session. All of it is
+in the session file (layout 58, written only once something waited). tests/WaitingBuildsTests.cpp plays it with three games.
+
 **A build (phase 1).** The friend's workshop mode places the piece as ever (they paid for it, from the shared bench when
 storage is shared). Its placed event, under the rule, becomes a numbered request instead of a report
 (`kReportWorkshopRequest`, `WorkshopRequest`: the workbench, the object, where and how big), which the server sends to the

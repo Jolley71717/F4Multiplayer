@@ -488,12 +488,17 @@ namespace
 		std::uint32_t                            nextRef = RUN + 0x1000;
 		int                                      scrapped = 0;
 		int                                      asked = 0;
+		std::map<std::uint32_t, WorkshopRequest> numbers;         // of the server's own numbers, what each was for
+		bool                                     reused = false;  // one came for something else
 		bool                                     loaded = false;
 		bool                                     mute = false;  // does it, and its answer is lost
 
 		WorkshopAnswer Do(const WorkshopRequest& a_request)
 		{
 			WorkshopAnswer answer{ a_request.seq, a_request.playerId, a_request.op, Why::kNoSuchPiece, a_request.workshop, 0 };
+			if (a_request.seq >= Protocol::WAITING_SEQ) {
+				reused |= !(numbers.try_emplace(a_request.seq, a_request).first->second == a_request);
+			}
 			if (!loaded) {
 				answer.why = Why::kBenchNotLoaded;
 				return answer;
@@ -841,6 +846,7 @@ TEST("waiting builds: three games: the server starts again with the list, and th
 	g.Passes(15s);
 	CHECK(g.host.pieces.size() == 3);
 	CHECK(g.host.done.size() == 4);
+	CHECK(!g.host.reused);
 }
 
 TEST("waiting builds: three games: the host drops in the middle, and a friend beside a host who is back doesn't feel the list")
@@ -856,11 +862,22 @@ TEST("waiting builds: three games: the host drops in the middle, and a friend be
 	for (int i = 0; i < 100 && g.host.done.size() < 2; ++i) {
 		g.Passes(1s);
 	}
+	// It drops with a request it never got to: asked again as it is back, not once the wait for an answer is over.
+	const auto unread = g.host.done.size();
+	bool       inFlight = false;
+	for (int i = 0; i < 100 && !inFlight; ++i) {
+		g.f->Advance(1s);
+		std::this_thread::sleep_for(60ms);
+		inFlight = Count(Received(*g.f, HOST_PEER), MT::kWorkshopRequest) != 0;
+	}
+	REQUIRE(inFlight);
 	g.f->fake->Drop(HOST_PEER);
 	g.hostIn = false;
 	Sync(*g.f, BEN_PEER);
-	g.Passes(3s);
+	g.Passes(1s);
 	g.HostJoins();
+	g.Passes(3s);
+	CHECK(g.host.done.size() > unread);
 	// A build of a friend's passes what waits.
 	const auto before = g.host.done.size();
 	g.Asks(g.cat, Build(1, RUN + 0x30, 700.0f, POST));
