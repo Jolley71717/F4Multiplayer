@@ -159,6 +159,11 @@ public:
 	// The refusal of a hello with Options::hostIdentity that isn't the host's own game (no host token, or not from this
 	// machine): another game sharing that player.id file, which makes a new one once the file is gone.
 	static constexpr std::string_view HOST_IDENTITY_REFUSAL = "This game has the host's identity: on this PC, delete F4Multiplayer_player.id and join again";
+	// The refusal of a hello over Steam whose identity the session keeps for another Steam account (common/IdentityBinding.h):
+	// a player.id file copied from another player's PC, or one that two accounts on one PC shared up to 0.35 (each has its own
+	// since: src/net/IdentityFile.h). Their game makes a new one once it is gone.
+	static constexpr std::string_view ACCOUNT_IDENTITY_REFUSAL =
+		"This game's player identity belongs to another Steam account in this session: on this PC, delete F4Multiplayer_player.id and join again";
 
 	using LogFn = std::function<void(std::string_view)>;
 

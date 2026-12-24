@@ -6,6 +6,7 @@
 #include "ModVersions.h"
 #include "EnetTransport.h"
 #include "FormIds.h"
+#include "IdentityBinding.h"
 #include "JoinGuard.h"
 #include "JoinProof.h"
 #include "WelcomeGate.h"
@@ -646,6 +647,10 @@ void Server::Run()
 	std::unordered_map<ConnectionKey, Player> players;
 	std::uint32_t                             nextId = 1;
 	std::unordered_map<std::uint64_t, std::uint32_t> identities;  // Hello::identity -> player ID, for this server run
+	// The Steam account each of those identities is kept for (common/IdentityBinding.h), as a hash under accountSalt: an
+	// identity not here is unbound (first used by address, or in a session saved before these were kept). Saved with them.
+	std::unordered_map<std::uint64_t, std::uint64_t> boundAccounts;
+	std::uint64_t                                    accountSalt = IdentityBinding::NewSalt();
 	std::map<BudgetKey, Budget>               budgets;                // for this server run (see Budget)
 	// The budget each player's kept workshop moves counted against when they reported them, by player ID (kept after they
 	// leave): a newer move by someone else that takes the place of theirs gives the count back there, connected or not.
@@ -987,6 +992,15 @@ void Server::Run()
 			for (const auto& [identity, id] : saved->identities) {
 				identities[identity] = id;
 			}
+			// A file before layout 55 has none: every identity in it is bound to the first Steam account that uses it.
+			if (saved->accountSalt != 0 && !saved->accounts.empty()) {
+				accountSalt = saved->accountSalt;
+				for (const auto& [identity, account] : saved->accounts) {
+					if (identities.contains(identity)) {
+						boundAccounts[identity] = account;
+					}
+				}
+			}
 			deadActors.insert(saved->deadActors.begin(), saved->deadActors.end());
 			for (const auto id : saved->healable) {
 				if (deadActors.contains(id)) {
@@ -1134,6 +1148,9 @@ void Server::Run()
 		for (const auto& [identity, id] : identities) {
 			snapshot.identities.emplace_back(identity, id);
 		}
+		snapshot.accountSalt = accountSalt;
+		snapshot.accounts.assign(boundAccounts.begin(), boundAccounts.end());
+		std::ranges::sort(snapshot.accounts);  // the same session, the same file
 		snapshot.deadActors.assign(deadActors.begin(), deadActors.end());
 		snapshot.healable.assign(healable.begin(), healable.end());
 		snapshot.hostDeaths.assign(hostDeaths.begin(), hostDeaths.end());
@@ -2347,6 +2364,20 @@ void Server::Run()
 			joinGuard.OnPasswordOk(a_player.source);
 			a_player.passwordOk = true;
 		}
+		// A returning player's identity is kept for the Steam account that first used it in this session: the same identity
+		// from another account is refused here, before anything is looked up or changed for it (the player who has it keeps
+		// their connection, nothing is booked). After the password, so a joiner without it only ever hears about the
+		// password, never whether the session knows an identity. A join by address has no account to go by
+		// (IdentityBinding::Decide).
+		if (!local && hello->identity != 0 && a_player.transportId != 0) {
+			const auto bound = boundAccounts.find(hello->identity);
+			if (IdentityBinding::Decide(identities.contains(hello->identity), bound != boundAccounts.end() ? bound->second : 0,
+					IdentityBinding::Hash(accountSalt, a_player.transportId)) == IdentityBinding::Verdict::kRefused) {
+				log(std::format("server: refused {}: its game's identity is kept for another Steam account in this session", describe(a_player.key)));
+				reject(a_player, ACCOUNT_IDENTITY_REFUSAL);
+				return;
+			}
+		}
 		// A joiner by address waits for the host to let them in: the host's own game has to be there to ask. Anyone who was in
 		// this run (and wasn't kicked) is let back in without asking again.
 		if (options.approveJoins && !local && a_player.source != 0 && !inSession && !a_player.approved) {
@@ -2445,6 +2476,13 @@ void Server::Run()
 		if (newIdentity) {
 			identities[hello->identity] = a_player.id;
 			touched();
+		}
+		// Over Steam, a new identity (or one the session has kept unbound: first used by address, or saved before accounts
+		// were kept) is bound to this account from now on. The host's own game, and a join by address, has none.
+		if ((newIdentity || returning) && a_player.transportId != 0 && !local) {
+			if (boundAccounts.try_emplace(hello->identity, IdentityBinding::Hash(accountSalt, a_player.transportId)).second) {
+				touched();
+			}
 		}
 		removed.erase(hello->identity);
 		removedAccounts.erase(a_player.transportId);

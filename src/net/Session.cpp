@@ -183,6 +183,13 @@ namespace Session
 		// bHost is written only once hosting works, and a start leaves a marker until then (HostStart.h).
 		HostStart::Tracker hostStart;
 
+		// Who we are to a server: a number for each Steam account that plays on this PC. Without Steam there is no account to
+		// go by.
+		std::uint64_t OurIdentity()
+		{
+			return Identity::Get(steamMode ? Steam::LocalId() : 0);
+		}
+
 		std::optional<std::filesystem::path> HostMarker()
 		{
 			const auto folder = Identity::DataFolder();
@@ -1717,7 +1724,7 @@ namespace Session
 		options.approveJoins = true;  // a joiner by address waits for our word; Steam friends are not asked about
 		// With Steam, friends never connect over UDP, so only our own game may (no firewall prompt).
 		options.udpLoopbackOnly = steamMode;
-		options.hostIdentity = Identity::Get();  // our Hello says this: the server knows our connection as the host's
+		options.hostIdentity = OurIdentity();  // our Hello says this: the server knows our connection as the host's
 		options.friendlyFire = settings.friendlyFire;
 		options.sharedStory = settings.sharedStory;
 		options.rules = HostRules::FromSettings(settings);
@@ -1995,7 +2002,7 @@ namespace Session
 					}
 					hello.appearance = settings.myAppearance ? settings.myAppearance : DefaultAppearance();
 					hello.world = SessionSteps::OnHello(binding, WorldSync::Loot(), CurrentCharacter());
-					hello.identity = Identity::Get();
+					hello.identity = OurIdentity();
 					hello.plugins = plugins;
 					sentHello = hello;
 					SendOut(Protocol::Encode(hello), true);

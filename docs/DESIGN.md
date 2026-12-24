@@ -4259,7 +4259,23 @@ too. `dupRisk=` counts it (our skipped deposit, then a friend's take of the same
 container) until own changes are replayed as moves. A player who reconnects gets their old player ID back: Hello carries `identity`, a random
 number kept in `Documents\My Games\Fallout4\F4SE\F4Multiplayer_player.id`, and the server remembers
 which ID each identity had during its run (not while the old connection is still open; the client
-also remembers every ID it had in the session).
+also remembers every ID it had in the session). Over Steam an identity is kept for the Steam account that first used it
+in the session (`common/IdentityBinding.h`, saved with the identities as a salted hash, session file layout 55): the same
+identity from another account is refused (`Server::ACCOUNT_IDENTITY_REFUSAL`; after the bans, the lock and the password, so
+a joiner without the password hears only about that) before anything is changed for it, rather
+than given a new ID, since a held companion, the reward ledger and a locked session's members go by the identity too. An
+identity first used by address, or saved before layout 55, is bound by the first Steam account that uses it. A join by
+address has no account to go by and is decided as before: the identity is 64 random bits (`std::random_device`), not
+to be guessed, and is kept off the wire by the address connection's encryption; a host's game hosting over Steam takes
+address joins only from its own machine.
+
+Each Steam account on a PC has an identity of its own (`src/net/IdentityFile.h`), though the accounts of one Windows user
+share the folder. A file's second line says whose it is: a salt and the account's hash under it, never the Steam ID. An
+account goes by the file that names it; else it takes the first one that names nobody (a file from 0.35 or before, so the
+first account to play after the update keeps its character); else it gets a new one, in `F4Multiplayer_player2.id` and so
+on. While one of the files can't be read and none names the account, nothing is written and that run has an identity of
+its own. Without Steam (`sTransport = enet`, or no Steam) the game goes by `F4Multiplayer_player.id`, whoever it names.
+Versions up to 0.35 read the first line only, so going back to one works, with one identity for all again.
 
 Our player's pickups and container moves made while the link is down in a session (the 20 s before our game notices a
 failure, and the reconnect) are seen only once, so they are kept and sent after the next welcome into the same session
