@@ -96,11 +96,13 @@ namespace Hud
 			case NoticeHold::Step::kStop:
 				{
 					const GValue label{ "FadeOut" };  // its first frame, however far a slow frame took it
-					item.Invoke("gotoAndStop", nullptr, &label, 1);
+					const bool   done = item.Invoke("gotoAndStop", nullptr, &label, 1);
+					REX::INFO("Hud: a notice to be read is held on the HUD{}", done ? "" : ", but its clip did not stop");
 				}
 				break;
 			case NoticeHold::Step::kPlay:
 				item.Invoke("play", nullptr, nullptr, 0);
+				REX::INFO("Hud: the notice to be read was held its time and plays on");
 				break;
 			default:
 				break;
