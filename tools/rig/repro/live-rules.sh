@@ -32,7 +32,7 @@ rule_is() { [ "$(rule "$1" "$2")" = "$3" ]; }
 is_down() { rule_is vm down true; }
 is_up() { rule_is vm down false; }
 health() { local h; h=$(field "$(dc host 'flags 00000014')" health); echo "${h%.*}"; }
-rounds() { dc vm "inventory" | grep -i "$AMMO" | grep -oE 'x[0-9]+|count=[0-9]+' | head -1 | tr -dc 0-9; }
+rounds() { dc vm "contents 00000014" | grep -oE "$AMMO ?x[0-9]+" | head -1 | sed "s/.*x//"; }   # the ammo left in the friend's pack
 body() { dc vm 'net status' | grep -oE 'puppet=FF[0-9A-F]+' | head -1 | cut -d= -f2; }
 said() { local i t=""; for i in $(seq 1 "$3"); do t="$t|$(rhud "$1")"; grep -q "$2" <<<"$t" && return 0; sleep 0.4; done; SAID=$(tr '|' '\n' <<<"$t" | sort -u | paste -sd/ - | cut -c1-200); return 1; }
 # shots <label>: six shots at the host's body; LOST is what the host's health fell by
