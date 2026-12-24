@@ -201,3 +201,10 @@ TEST("lobby rules: a lobby that can't be entered is told once, by Steam's answer
 	CHECK(!joining.TakeFailed());
 	CHECK(joining.Answered(8, true));
 }
+
+TEST("lobby rules: a lobby is somebody else's only when Steam names an owner who isn't us")
+{
+	CHECK(LobbyRules::SomebodyElses(2, 1));
+	CHECK(!LobbyRules::SomebodyElses(1, 1));
+	CHECK(!LobbyRules::SomebodyElses(0, 1));
+}

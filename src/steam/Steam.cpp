@@ -330,7 +330,14 @@ namespace Steam
 				return;
 			}
 
-			if (creatingLobby) {
+			// Nor is one that somebody else owns, asked for and given up on before that. The lobby we make is still to come.
+			if (creatingLobby && a_event.lobby != joining.Lobby() && LobbyRules::SomebodyElses(api->GetLobbyOwner(api->matchmaking, a_event.lobby), LocalId())) {
+				api->LeaveLobby(api->matchmaking, a_event.lobby);
+				Note(std::format("left lobby {}: it is somebody else's, and its answer came after we had stopped waiting for it", a_event.lobby));
+				return;
+			}
+
+			if (creatingLobby && a_event.lobby != joining.Lobby()) {
 				creatingLobby = false;
 				if (!hosting) {
 					api->LeaveLobby(api->matchmaking, a_event.lobby);

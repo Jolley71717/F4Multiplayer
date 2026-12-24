@@ -86,6 +86,12 @@ namespace LobbyRules
 		return !a_hosting && a_lobby != 0 && a_owner != 0 && a_owner == a_self;
 	}
 
+	// Whether Steam names an owner of a lobby who isn't us. a_owner 0: not known, which is said of a lobby just made too.
+	[[nodiscard]] constexpr bool SomebodyElses(std::uint64_t a_owner, std::uint64_t a_self)
+	{
+		return a_owner != 0 && a_owner != a_self;
+	}
+
 	// The lobby our player asked to join, until Steam answers. Steam turns down one that is gone, full or closed, and may not
 	// answer at all: the player is told either way, once (Failed).
 	class Joining
