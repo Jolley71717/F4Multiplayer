@@ -497,6 +497,25 @@ TEST("form translate: a job for a settler names the settler in the other numberi
 	CHECK(!After(Encode(WorkshopRequest{ 3, 7, Op::kAssign, 0x000250FE, 0, {}, {}, 1.0f, 0, 0, THEIRS, SESSION_SHARED }, MT::kWorkshopRequest), MISSING, Way::kToLocal));
 }
 
+TEST("form translate: an answer to a workshop request always reaches the asker, and one that says what the host's game lacks names it in the asker's numbering")
+{
+	using Protocol::WorkshopAnswer;
+	using Why = WorkshopAnswer::Why;
+	namespace Op = Protocol::WorkshopRequestOp;
+	const auto got = [](const WorkshopAnswer& a_answer) {
+		const auto packet = After(Encode(a_answer, MT::kWorkshopAnswer), MISSING, Way::kToLocal);
+		REQUIRE(packet);
+		const auto answer = Protocol::DecodeWorkshopAnswer(*packet);
+		REQUIRE(answer);
+		return *answer;
+	};
+	CHECK((got({ 7, 0, Op::kBuild, Why::kNoSuchForm, 0x000250FE, SESSION_SHARED }) == WorkshopAnswer{ 7, 0, Op::kBuild, Why::kNoSuchForm, 0x000250FE, SHARED }));
+	CHECK((got({ 7, 0, Op::kBuild, Why::kNoSuchForm, 0x000250FE, THEIRS }) == WorkshopAnswer{ 7, 0, Op::kBuild, Why::kNoSuchForm, 0x000250FE, 0 }));
+	CHECK((got({ 7, 1, Op::kBuild, Why::kApplied, 0x000250FE, RUNTIME_REF }) == WorkshopAnswer{ 7, 1, Op::kBuild, Why::kApplied, 0x000250FE, RUNTIME_REF }));
+	CHECK((got({ 7, 1, Op::kBuild, Why::kApplied, 0x000250FE, THEIRS }) == WorkshopAnswer{ 7, 1, Op::kBuild, Why::kFailed, 0x000250FE, 0 }));
+	CHECK((got({ 7, 1, Op::kScrap, Why::kPieceBusy, THEIRS, 0 }) == WorkshopAnswer{ 7, 1, Op::kScrap, Why::kPieceBusy, 0, 0 }));
+}
+
 TEST("form translate: a workbench's supply lines leave out a workbench the other side lacks; a workbench it lacks drops them")
 {
 	using Protocol::BenchLinks;

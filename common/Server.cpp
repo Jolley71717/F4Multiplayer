@@ -6,6 +6,7 @@
 #include "ModVersions.h"
 #include "EnetTransport.h"
 #include "FormIds.h"
+#include "FormTranslate.h"
 #include "JoinGuard.h"
 #include "JoinProof.h"
 #include "WelcomeGate.h"
@@ -421,9 +422,9 @@ namespace
 		std::optional<std::string> pendingName;   // cleaned; waits for RENAME_INTERVAL to pass (flushRename)
 		bool                       local = false;  // the host's own game (Options::hostIdentity)
 		std::vector<std::string>   plugins;        // their game's plugins, from their hello: whether it can hold an item put in storage it keeps
-		// Their plugins against the session's table (sessionTableVersion), made once for storage they keep (handleContainer).
-		std::optional<FormIds::Mapper> storageMapper;
-		std::uint64_t              storageMapperFor = 0;
+		// Their plugins against the session's table (sessionTableVersion), made once for what their game can name (numberingOf).
+		std::optional<FormIds::Mapper> numbering;
+		std::uint64_t              numberingFor = 0;
 		// Who they are, for a ban (BanList): the transport's name for them (a Steam ID; 0 over UDP), and the identity
 		// their game said hello with.
 		std::uint64_t              transportId = 0;
@@ -2463,7 +2464,7 @@ void Server::Run()
 		settle(a_player);
 		a_player.local = local;
 		a_player.plugins = hello->plugins;
-		a_player.storageMapper.reset();  // made again for these plugins
+		a_player.numbering.reset();  // made again for these plugins
 		a_player.dropListAt.reset();
 		a_player.helloId = hello->identity;
 		a_player.worldAskedAt = Clock::now();
@@ -3231,6 +3232,20 @@ void Server::Run()
 		}
 	};
 
+	// A player's game's numbering of forms against the session's: what of the session's their game can name (the same as its own
+	// edge says, FormTranslate.h). None while their list or the session's isn't known: nothing is held against them then. Made
+	// once (it changes only as the session's table grows).
+	const auto numberingOf = [&](Player& a_player) -> const FormIds::Mapper* {
+		if (a_player.plugins.empty() || sessionTable.empty()) {
+			return nullptr;
+		}
+		if (!a_player.numbering || a_player.numberingFor != sessionTableVersion) {
+			a_player.numbering.emplace(a_player.plugins, sessionTable);
+			a_player.numberingFor = sessionTableVersion;
+		}
+		return &*a_player.numbering;
+	};
+
 	const auto playerById = [&](std::uint32_t a_id) -> Player* {
 		const auto key = keyOfPlayer(a_id);
 		const auto it = key != 0 ? players.find(key) : players.end();
@@ -3569,16 +3584,8 @@ void Server::Run()
 				return false;  // made in their game alone: no other has it
 			}
 			const auto holder = std::ranges::find_if(players, [&](const auto& a_entry) { return a_entry.second.welcomed && a_entry.second.id == a_keeper; });
-			if (holder == players.end() || holder->second.plugins.empty() || sessionTable.empty()) {
-				return true;
-			}
-			// Their game's numbering against the session's, made once (it changes only as the session's table grows).
-			auto& player = holder->second;
-			if (!player.storageMapper || player.storageMapperFor != sessionTableVersion) {
-				player.storageMapper.emplace(player.plugins, sessionTable);
-				player.storageMapperFor = sessionTableVersion;
-			}
-			return player.storageMapper->ToLocal(a_item).has_value();
+			const auto numbering = holder != players.end() ? numberingOf(holder->second) : nullptr;
+			return !numbering || numbering->ToLocal(a_item).has_value();
 		}, a_late);
 		const bool checked = verdict == StorageBook::Verdict::kAccept;  // (and a built holder's: answered too, below)
 		switch (verdict) {
@@ -4772,8 +4779,8 @@ void Server::Run()
 	// runs in) can own a settlement, so with none here (a dedicated server, the host's game not yet in) the friend is told so
 	// at once, and their piece stays their own. Against the event budget, as any report; the answer is not (a reply to a
 	// request the server itself sent on, bounded by the asker's budget).
-	const auto localHost = [&]() -> const Player* {
-		for (const auto& [key, other] : players) {
+	const auto localHost = [&]() -> Player* {
+		for (auto& [key, other] : players) {
 			if (other.welcomed && other.local) {
 				return &other;
 			}
@@ -4789,8 +4796,8 @@ void Server::Run()
 		if (!request) {
 			return;
 		}
-		const auto refuse = [&](Protocol::WorkshopAnswer::Why a_why) {
-			send(a_player.key, Protocol::Encode(Protocol::WorkshopAnswer{ request->seq, 0, request->op, a_why, request->workshop, 0 }, Protocol::MessageType::kWorkshopAnswer), true);
+		const auto refuse = [&](Protocol::WorkshopAnswer::Why a_why, std::uint32_t a_lacked = 0) {
+			send(a_player.key, Protocol::Encode(Protocol::WorkshopAnswer{ request->seq, 0, request->op, a_why, request->workshop, a_lacked }, Protocol::MessageType::kWorkshopAnswer), true);
 		};
 		if (!options.rules.sharedWorkshop) {
 			refuse(Protocol::WorkshopAnswer::Why::kOff);
@@ -4805,6 +4812,18 @@ void Server::Run()
 			refuse(Protocol::WorkshopAnswer::Why::kHostAway);
 			return;
 		}
+		auto out = *request;
+		out.playerId = a_player.id;
+		const auto packet = Protocol::Encode(out, Protocol::MessageType::kWorkshopRequest);
+		// The host's game drops a request that names a form of a plugin it lacks (a DLC, a mod) before anything there reads it,
+		// and the friend would wait for nothing: read here as it would be there, and answered at once, with the form.
+		if (const auto numbering = numberingOf(*host)) {
+			const auto there = FormTranslate::Translate(packet, *numbering, FormTranslate::Way::kToLocal);
+			if (there.kind == FormTranslate::Result::Kind::kDropped) {
+				refuse(Protocol::WorkshopAnswer::Why::kNoSuchForm, there.unmapped.empty() ? 0 : there.unmapped.front());
+				return;
+			}
+		}
 		// At a hand's pace, and within a friend's totals at a settlement and in all (WorkshopPace, each back in full over 8 hours): the host's game is
 		// never asked for free pieces by the hundred, nor to clear a settlement at once. Past either, refused as over budget:
 		// the friend's piece stays their own, the host's as it is.
@@ -4813,9 +4832,7 @@ void Server::Run()
 			refusedOnce(a_player, WorkshopPace::Name(over), std::format("{} at workbench {:08X}", Protocol::OpName(request->op), request->workshop));
 			return;
 		}
-		auto out = *request;
-		out.playerId = a_player.id;
-		send(host->key, Protocol::Encode(out, Protocol::MessageType::kWorkshopRequest), true);
+		send(host->key, packet, true);
 	};
 
 	// The host's game answers a friend's request (playerId: whose). Only the host's own game answers; anyone else's answer
@@ -5043,6 +5060,7 @@ void Server::Run()
 	// as a question, whose settlement it is: answered at once only when the host's game said "the host's" within
 	// AttackBook::OWNER_FOR; otherwise asked of the host's game (at most once per AttackBook::Book::ASK_EVERY a settlement),
 	// whose answer reaches the friend: a "not the host's" said before may be stale (the host can take a settlement later);
+	// at a workbench of a plugin the host's game lacks the answer is "not the host's", at once;
 	// with no host's game (a dedicated server) every settlement is the friend's own. The host's game away from a hosted
 	// server: no answer, and the friend's game keeps its attack.
 	const auto handleSettlementAttack = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
@@ -5078,6 +5096,11 @@ void Server::Run()
 		}
 		const auto host = hostPlayer();
 		if (!host) {
+			return;
+		}
+		// A workbench of a plugin the host's game lacks is not the host's, and its game would never see the question.
+		if (const auto numbering = numberingOf(players.at(host->key)); numbering && !numbering->ToLocal(attack->workshop)) {
+			send(a_player.key, Protocol::Encode(Protocol::SettlementOwner{ attack->workshop, false }, Protocol::MessageType::kSettlementOwner), true);
 			return;
 		}
 		attackBook.Awaits(attack->workshop, a_player.id);  // the answer reaches them, asked now or by an earlier question

@@ -591,10 +591,11 @@ TEST("protocol: ActorDeath, ActorHealth, RefPickedUp round trip with both messag
 		move.rotation[2] = 1.0f;
 		CHECK(DecodeWorkshopRequest(Encode(move, MT::kWorkshopRequest)));
 		// The reasons a move alone is refused for are named, and so are a repair's; an assignment's two come right after them,
-		// then a supply line's or a settler's move's three, the last ones the wire carries.
+		// then a supply line's or a settler's move's three, then what the host's game lacks, the last one the wire carries.
 		CHECK(std::to_underlying(WorkshopAnswer::Why::kNoSuchSettler) == std::to_underlying(WorkshopAnswer::Why::kNotDamaged) + 1);
 		CHECK(std::to_underlying(WorkshopAnswer::Why::kBadDestination) == std::to_underlying(WorkshopAnswer::Why::kNotAssignable) + 1);
-		CHECK(WorkshopAnswer::LAST_WHY == WorkshopAnswer::Why::kAlreadyLinked);
+		CHECK(std::to_underlying(WorkshopAnswer::Why::kNoSuchForm) == std::to_underlying(WorkshopAnswer::Why::kAlreadyLinked) + 1);
+		CHECK(WorkshopAnswer::LAST_WHY == WorkshopAnswer::Why::kNoSuchForm);
 		CHECK(std::string{ Name(WorkshopAnswer::Why::kPieceWired) } == "the piece is wired or powered");
 		CHECK(std::string{ Name(WorkshopAnswer::Why::kPieceStacked) } == "something stands on the piece");
 		// A repair is laid out and checked as a scrap is: its target and nothing else.
@@ -767,7 +768,14 @@ TEST("protocol: ActorDeath, ActorHealth, RefPickedUp round trip with both messag
 		}
 	}
 	{
-		// An unknown reason, no number, an applied answer naming no piece, or a refusal naming one, is refused.
+		// What the host's game lacks is named, or not known.
+		for (const auto lacked : { REF_A, 0u }) {
+			const WorkshopAnswer lacks{ 41, 0, WorkshopRequestOp::kBuild, WorkshopAnswer::Why::kNoSuchForm, REF_A, lacked };
+			const auto           out = DecodeWorkshopAnswer(Encode(lacks, MT::kWorkshopAnswer));
+			REQUIRE(out);
+			CHECK(*out == lacks);
+		}
+		// An unknown reason, no number, an applied answer naming no piece, or any other refusal naming one, is refused.
 		const WorkshopAnswer good{ 41, 2, WorkshopRequestOp::kBuild, WorkshopAnswer::Why::kApplied, REF_A, RUNTIME_REF };
 		auto                 packet = Encode(good, MT::kWorkshopAnswer);
 		CHECK(DecodeWorkshopAnswer(packet));
