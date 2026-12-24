@@ -7161,6 +7161,22 @@ pieces only. Known gaps: a piece moved more than a cell from where it was built,
 grid, can still be taken for gone while its own cell isn't loaded; it comes back once that cell loads and the game sees
 it standing.
 
+**What a script builds shows without a reload** (`BenchCompare.h`, the host's game only). A mod that builds settlements by
+itself places and removes pieces from its scripts, linked to the workbench as any other, and the workshop's events never
+tell of them. The host's game keeps a book of what it has reported (its events, the walk of `BuiltWalk`, the settle watch
+and this) and compares it with each loaded workbench's list every 15 s, 64 looks a frame. A piece that isn't in the book
+goes in line behind the walk's own reports and is watched by `WorkshopSettle`, as its script may still move it. A piece in
+the book is looked at itself, and is never called gone because the list lacks it: deleted, switched off or no longer the
+workbench's, it is reported scrapped; not in memory, it is handed to `WorkshopAudit` (above), which tells "gone" from "not
+loaded". Everything is seen twice, a second apart, before it is reported: a script may be halfway, and a piece built by
+hand has its own event on the way. The engine uses a deleted reference's ID again (`UsedIds.h`): another object under a
+known ID, or the same object with another handle in another place, is a scrap and then a new piece. A new handle alone is
+not (a piece made again as its area loads has one), and a turret or a loose item isn't judged by its place. A round waits
+until the world is settled and the workbench's cell has been attached for 10 s, starts afresh when an area comes or goes,
+and leaves alone a piece the player holds. No list of mods: what puts a piece on a workbench's list is seen. `wsstatus`
+counts `scriptBuilt(found gone known rounds unread)`. Not covered: parts linked to a piece and not to the workbench, and
+which scripts run on a friend's copy.
+
 *Two characters of one PC (0.19.0).* They share a player id and number their pieces alike (each world gives what it
 builds the next free runtime ID), so a piece the second built under an ID a piece of the first's had took its place in
 the store: the first's was gone for every joiner, and every game moved its copy of the first's to where the second's

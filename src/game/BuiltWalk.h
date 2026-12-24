@@ -37,6 +37,7 @@ namespace BuiltWalk
 		bool          buildable = false;  // its object is one workshop mode builds
 		bool          copy = false;       // one of our copies of a friend's piece
 		bool          off = false;        // switched off or deleted: stored, scrapped, or on its way out
+		bool          late = false;       // found by comparing the workbench's list (BenchCompare): it came after the walk
 	};
 
 	// Whether this game reports what its player built before the session: the host's always; a guest's only when the
@@ -101,9 +102,26 @@ namespace BuiltWalk
 			if (!Built(a_piece) || queued.size() >= MAX_QUEUED || !seen.insert(a_piece.ref).second) {
 				return false;
 			}
+			waiting.insert(a_piece.ref);
 			queued.push_back(a_piece);
 			return true;
 		}
+
+		// A piece that came after its cell was walked (a script built it: BenchCompare), under an ID that may have been
+		// another's before (the engine uses them again). False if it isn't one its player built, or it is in line already.
+		bool OfferLate(Piece a_piece)
+		{
+			a_piece.late = true;
+			if (!Built(a_piece) || queued.size() >= MAX_QUEUED || !waiting.insert(a_piece.ref).second) {
+				return false;
+			}
+			seen.insert(a_piece.ref);
+			queued.push_back(a_piece);
+			return true;
+		}
+
+		// The piece is gone: its ID may be another's next.
+		void Forget(std::uint32_t a_ref) { seen.erase(a_ref); }
 
 		// Reports up to a_max of what is queued, in the order found. One that can't be reported now stays
 		// first in line, for the next frame.
@@ -115,6 +133,7 @@ namespace BuiltWalk
 				if (!a_engine.Report(queued.front())) {
 					break;
 				}
+				waiting.erase(queued.front().ref);
 				queued.pop_front();
 				++done;
 				++reported;
@@ -126,6 +145,7 @@ namespace BuiltWalk
 		void Clear()
 		{
 			seen.clear();
+			waiting.clear();
 			queued.clear();
 		}
 
@@ -134,6 +154,7 @@ namespace BuiltWalk
 
 	private:
 		std::unordered_set<std::uint32_t> seen;  // offered this session
+		std::unordered_set<std::uint32_t> waiting;  // in line
 		std::deque<Piece>                 queued;
 		std::uint32_t                     reported = 0;  // ever, for the status line
 	};

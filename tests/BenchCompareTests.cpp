@@ -1,0 +1,352 @@
+#include "Test.h"
+
+#include "game/BenchCompare.h"
+#include "game/BuiltWalk.h"
+
+#include <algorithm>
+#include <map>
+#include <set>
+#include <vector>
+
+// What a mod's scripts build at a settlement, seen by comparing the workbench's list with what was reported.
+namespace
+{
+	using namespace std::chrono_literals;
+	using BenchCompare::Clock;
+	using BenchCompare::Seen;
+
+	constexpr std::uint32_t BENCH = 0x0001A2B3;
+	constexpr std::uint32_t WALL = 0x00020001, FLOOR = 0x00020002;
+
+	// The host's world, and what its game tells the others of it, by hand or through the comparison.
+	struct World
+	{
+		struct Piece
+		{
+			std::uint32_t base = WALL;
+			std::uint32_t handle = 0;
+			float         x = 0.0f;
+			bool          off = false;
+			bool          held = false;
+			bool          loose = false;
+			bool          listed = true;
+		};
+		std::map<std::uint32_t, Piece> pieces;
+		bool                           settled = true;
+		bool                           readable = true;
+		bool                           lineFull = false;
+		std::uint32_t                  nextHandle = 1;
+		std::size_t                    looks = 0;
+
+		BenchCompare::Compare   compare;
+		BuiltWalk::Walk         walk;
+		std::vector<std::pair<std::uint8_t, std::uint32_t>> told;     // op, id: in order
+		std::map<std::uint32_t, std::uint32_t>              friends;  // a friend's game: id, base
+		std::vector<std::uint32_t>                          audit;
+		Clock::time_point                                   now{ 1000s };
+
+		Piece& Build(std::uint32_t a_id, std::uint32_t a_base = WALL, float a_x = 0.0f)
+		{
+			return pieces[a_id] = { .base = a_base, .handle = nextHandle++, .x = a_x };
+		}
+
+		Protocol::WorkshopItem ItemOf(std::uint32_t a_id, std::uint8_t a_op)
+		{
+			Protocol::WorkshopItem item;
+			item.refId = a_id;
+			item.op = a_op;
+			item.base = pieces[a_id].base;
+			item.workshop = BENCH;
+			item.position[0] = pieces[a_id].x;
+			return item;
+		}
+
+		void Tell(const Protocol::WorkshopItem& a_item, std::uint32_t a_handle)
+		{
+			told.emplace_back(a_item.op, a_item.refId);
+			if (a_item.op == Protocol::WorkshopOp::kPlaced) {
+				friends[a_item.refId] = a_item.base;
+			} else {
+				friends.erase(a_item.refId);
+			}
+			compare.Reported(a_item, a_handle);
+		}
+
+		// The workshop's own event, as for a piece placed by hand.
+		void Placed(std::uint32_t a_id) { Tell(ItemOf(a_id, Protocol::WorkshopOp::kPlaced), pieces[a_id].handle); }
+
+		bool Settled(std::uint32_t) { return settled; }
+
+		std::optional<std::vector<std::uint32_t>> List(std::uint32_t)
+		{
+			if (!readable) {
+				return std::nullopt;
+			}
+			std::vector<std::uint32_t> ids;
+			for (const auto& [id, piece] : pieces) {
+				if (piece.listed) {
+					ids.push_back(id);
+				}
+			}
+			return ids;
+		}
+
+		BenchCompare::Look Look(std::uint32_t a_id)
+		{
+			++looks;
+			const auto it = pieces.find(a_id);
+			if (it == pieces.end()) {
+				return {};
+			}
+			const auto&        piece = it->second;
+			BenchCompare::Look look{ .handle = piece.handle, .base = piece.base, .loose = piece.loose };
+			look.position[0] = piece.x;
+			look.seen = piece.held ? Seen::kBusy : piece.off || !piece.listed ? Seen::kGone : Seen::kStands;
+			return look;
+		}
+
+		void New(std::uint32_t a_id) { walk.OfferLate({ .ref = a_id, .bench = BENCH, .buildable = true }); }
+
+		bool Scrapped(const Protocol::WorkshopItem& a_item, std::uint32_t a_handle)
+		{
+			if (lineFull) {
+				return false;
+			}
+			walk.Forget(a_item.refId);
+			Tell(a_item, a_handle);
+			return true;
+		}
+
+		void Missing(const Protocol::WorkshopItem& a_item) { audit.push_back(a_item.refId); }
+
+		bool Report(const BuiltWalk::Piece& a_piece)
+		{
+			if (!(a_piece.late && compare.Knows(a_piece.ref)) && pieces.contains(a_piece.ref) && !pieces[a_piece.ref].off) {
+				Placed(a_piece.ref);
+			}
+			return true;
+		}
+
+		void Frame()
+		{
+			compare.Frame(*this, std::vector{ BENCH }, now);
+			walk.ReportSome(*this);
+			now += 16ms;
+		}
+		void Run(Clock::duration a_time)
+		{
+			for (const auto end = now + a_time; now < end;) {
+				Frame();
+			}
+		}
+		[[nodiscard]] std::size_t Told(std::uint8_t a_op, std::uint32_t a_id) const
+		{
+			return static_cast<std::size_t>(std::ranges::count(told, std::pair{ a_op, a_id }));
+		}
+	};
+	constexpr auto PLACED = Protocol::WorkshopOp::kPlaced;
+	constexpr auto SCRAPPED = Protocol::WorkshopOp::kScrapped;
+}
+
+TEST("bench compare: 300 pieces a script places at once all reach the friends, once each, a few a frame")
+{
+	World world;
+	world.Run(1s);
+	for (std::uint32_t i = 0; i < 300; ++i) {
+		world.Build(0xFF001000 + i);
+	}
+	std::size_t most = 0;
+	for (int i = 0; i < 3000; ++i) {
+		world.looks = 0;
+		world.Frame();
+		most = (std::max)(most, world.looks);
+	}
+	CHECK(world.friends.size() == 300);
+	CHECK(world.told.size() == 300);
+	CHECK(most <= BenchCompare::LOOKS_PER_FRAME);
+	CHECK(world.compare.Found() == 300);
+}
+
+TEST("bench compare: a piece built by hand is told by its own event alone, also one whose event comes between the two looks")
+{
+	World world;
+	world.Build(0xFF001000);
+	world.Placed(0xFF001000);
+	world.Run(100ms);
+	world.Build(0xFF001001);
+	world.Run(BenchCompare::ROUND_EVERY + 100ms);  // the first look has been
+	CHECK(world.Told(PLACED, 0xFF001001) == 0);
+	world.Placed(0xFF001001);
+	world.Run(40s);
+	CHECK(world.told.size() == 2);
+}
+
+TEST("bench compare: an old part a script deletes, switches off or unlinks goes for the friends too, and one switched on again is back")
+{
+	World world;
+	for (std::uint32_t id = 0xFF001000; id < 0xFF001004; ++id) {
+		world.Build(id);
+		world.Placed(id);
+	}
+	world.Run(1s);
+	world.pieces[0xFF001000].off = true;
+	world.pieces[0xFF001001].listed = false;
+	world.Run(40s);
+	CHECK(world.Told(SCRAPPED, 0xFF001000) == 1);
+	CHECK(world.Told(SCRAPPED, 0xFF001001) == 1);
+	CHECK(world.friends.size() == 2);
+	CHECK(world.compare.Gone() == 2);
+	world.pieces[0xFF001000].off = false;
+	world.Run(40s);
+	CHECK(world.friends.size() == 3);
+	CHECK(world.told.size() == 7);
+}
+
+TEST("bench compare: a part off for a moment only, as a script swaps it, is left alone")
+{
+	World world;
+	world.Build(0xFF001000);
+	world.Placed(0xFF001000);
+	world.pieces[0xFF001000].off = true;
+	world.Run(500ms);
+	world.pieces[0xFF001000].off = false;
+	world.Run(40s);
+	CHECK(world.told.size() == 1);
+}
+
+TEST("bench compare: another piece under a used ID takes the old one's place for the friends, the old one gone first")
+{
+	World world;
+	world.Build(0xFF001000, WALL, 100.0f);
+	world.Build(0xFF001001, WALL, 100.0f);
+	world.Placed(0xFF001000);
+	world.Placed(0xFF001001);
+	world.Run(1s);
+	world.Build(0xFF001000, FLOOR, 100.0f);  // another object
+	world.Build(0xFF001001, WALL, 900.0f);   // the same object, somewhere else
+	world.Run(40s);
+	CHECK(world.friends[0xFF001000] == FLOOR);
+	CHECK(world.told.size() == 6);
+	for (const std::uint32_t id : { 0xFF001000, 0xFF001001 }) {
+		const auto gone = std::ranges::find(world.told, std::pair{ SCRAPPED, id });
+		REQUIRE(gone != world.told.end());
+		CHECK(std::count(gone, world.told.end(), std::pair{ PLACED, id }) == 1);
+	}
+}
+
+TEST("bench compare: pieces made again as their area loads (a new handle each) are the same, a loose one that rolled too")
+{
+	World world;
+	world.Build(0xFF001000, WALL, 100.0f);
+	world.Build(0xFF001001, WALL, 100.0f).loose = true;
+	world.Placed(0xFF001000);
+	world.Placed(0xFF001001);
+	world.Run(1s);
+	world.pieces[0xFF001000].handle = 77;
+	world.pieces[0xFF001001].handle = 78;
+	world.pieces[0xFF001001].x = 300.0f;
+	world.Run(40s);
+	CHECK(world.told.size() == 2);
+}
+
+TEST("bench compare: an area that unloads halfway takes nothing from the friends: what left memory is the audit's to judge, once")
+{
+	World world;
+	for (std::uint32_t i = 0; i < 200; ++i) {
+		world.Build(0xFF001000 + i);
+		world.Placed(0xFF001000 + i);
+	}
+	world.told.clear();
+	world.Frame();  // the round starts
+	world.Frame();  // and has looked at some
+	const auto kept = world.pieces;
+	for (std::uint32_t i = 100; i < 200; ++i) {
+		world.pieces.erase(0xFF001000 + i);
+	}
+	world.Frame();
+	world.settled = false;
+	world.compare.Drop();
+	world.pieces.clear();
+	world.Run(40s);
+	CHECK(world.audit.size() <= BenchCompare::LOOKS_PER_FRAME);  // nothing asked once it wasn't settled
+	world.settled = true;
+	world.Run(60s);
+	CHECK(world.audit.size() == 200);  // each once, however many rounds
+	CHECK(world.told.empty());
+	world.pieces = kept;
+	world.Run(40s);
+	CHECK(world.told.empty());
+	CHECK(world.friends.size() == 200);
+}
+
+TEST("bench compare: a list that can't be read takes nothing away, and its next round finds what is new")
+{
+	World world;
+	world.Build(0xFF001000);
+	world.Placed(0xFF001000);
+	world.Build(0xFF001001);
+	world.readable = false;
+	world.Run(40s);
+	CHECK(world.told.size() == 1);
+	CHECK(world.compare.Unread() > 0);
+	world.readable = true;
+	world.Run(40s);
+	CHECK(world.friends.size() == 2);
+	CHECK(world.Told(SCRAPPED, 0xFF001000) == 0);
+}
+
+TEST("bench compare: a piece the player holds is never told of until it is put down")
+{
+	World world;
+	world.Build(0xFF001000).held = true;
+	world.Build(0xFF001001);
+	world.Placed(0xFF001001);
+	world.pieces[0xFF001001].held = true;
+	world.pieces[0xFF001001].off = true;
+	world.Run(60s);
+	CHECK(world.told.size() == 1);
+	world.pieces[0xFF001000].held = false;
+	world.pieces[0xFF001001] = { .handle = world.pieces[0xFF001001].handle };
+	world.Run(40s);
+	CHECK(world.told.size() == 2);
+	CHECK(world.friends.size() == 2);
+}
+
+TEST("bench compare: a scrap that finds the line full is told by a later round")
+{
+	World world;
+	world.Build(0xFF001000);
+	world.Placed(0xFF001000);
+	world.pieces[0xFF001000].off = true;
+	world.lineFull = true;
+	world.Run(40s);
+	CHECK(world.friends.size() == 1);
+	world.lineFull = false;
+	world.Run(40s);
+	CHECK(world.friends.empty());
+}
+
+TEST("built walk: a piece that comes late under a used ID is offered again, but never twice while it waits in line")
+{
+	BuiltWalk::Walk        walk;
+	const BuiltWalk::Piece piece{ .ref = 0xFF001000, .bench = BENCH, .buildable = true };
+	CHECK(walk.Offer(piece));
+	CHECK(!walk.OfferLate(piece));  // still in line
+	struct
+	{
+		int  reported = 0;
+		bool Report(const BuiltWalk::Piece&) { return ++reported > 0; }
+	} game;
+	walk.ReportSome(game);
+	CHECK(!walk.Offer(piece));
+	CHECK(walk.OfferLate(piece));
+	CHECK(!walk.OfferLate(piece));
+	walk.ReportSome(game);
+	CHECK(game.reported == 2);
+	walk.Forget(piece.ref);
+	CHECK(walk.Offer(piece));
+	auto off = piece;
+	off.ref = 0xFF001001;
+	off.off = true;
+	CHECK(!walk.OfferLate(off));
+}
