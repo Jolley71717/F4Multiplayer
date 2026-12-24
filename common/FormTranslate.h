@@ -868,6 +868,10 @@ namespace FormTranslate
 		case MessageType::kDropPlaced:
 			Apply<DroppedItem>(a_packet, ctx, DecodeDroppedItem, [&](DroppedItem& m) { return detail::MapDrop(ctx, m); }, typed);
 			break;
+		case MessageType::kReportTrade:
+		case MessageType::kTrade:
+			Apply<Trade>(a_packet, ctx, DecodeTrade, [&](Trade& m) { return detail::MapDrop(ctx, m.item); }, typed);
+			break;
 		case MessageType::kDropList:
 			// Its `last` stays: the list still ends where the server's does.
 			Apply<DropList>(a_packet, ctx, DecodeDropList, [&](DropList& m) {

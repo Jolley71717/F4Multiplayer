@@ -107,7 +107,12 @@ namespace SessionFile
 	// Snapshot::accountSalt: common/IdentityBinding.h), after the host's world's quest alias deaths. A session with none is
 	// written as before (54 or older); a file before 55 reads as one with every identity unbound: each is bound to the first
 	// account that uses it.
-	inline constexpr std::uint16_t FORMAT = 55;
+	// 57 adds to 55 who each drop was given to directly (Protocol::DroppedItem::receiverId, after its characters: a trade,
+	// common/DropStore.h), and keeps a trade's offer as a gift's. A session with none is written as before (55 or older); a
+	// file before 57 never holds one.
+	inline constexpr std::uint16_t FORMAT = 57;
+	inline constexpr std::uint16_t TRADES = 57;
+	inline constexpr std::uint16_t OTHERS_56 = 56;               // another branch's (who may build), which this build doesn't read
 	inline constexpr std::uint16_t BOUND_ACCOUNTS = 55;
 	inline constexpr std::uint16_t PICKS_AND_ALIAS_DEATHS = 54;
 	inline constexpr std::uint16_t BUILT_CONTENTS = 50;
@@ -115,7 +120,7 @@ namespace SessionFile
 	inline constexpr std::uint16_t BUILT_GIFTS = 48;
 	// Layouts taken on other branches and open pull requests (see Protocol.h's note on message ids): 48 next-1.0's built gifts,
 	// 49 the quest alias deaths' test builds'. 50 is built contents, 51 another branch's, 52 story picks, 53 quest alias deaths, 54 both of those,
-	// 55 the bound accounts. The next free one is 56.
+	// 55 the bound accounts, 56 who may build (another branch's), 57 trades. The next free one is 58.
 	inline constexpr std::uint16_t BUILT_HOLDERS = 47;
 	inline constexpr std::uint16_t STORAGE_RELEASED = 46;
 	inline constexpr std::uint16_t STAGE_GLOBALS = 45;
@@ -166,6 +171,7 @@ namespace SessionFile
 	[[nodiscard]] constexpr bool HasStoryPicks(std::uint16_t a_format) { return a_format == STORY_PICKS || a_format >= PICKS_AND_ALIAS_DEATHS; }  // (not 53)
 	[[nodiscard]] constexpr bool HasQuestAliasDeaths(std::uint16_t a_format) { return a_format >= QUEST_ALIAS_DEATHS; }
 	[[nodiscard]] constexpr bool HasBoundAccounts(std::uint16_t a_format) { return a_format >= BOUND_ACCOUNTS; }
+	[[nodiscard]] constexpr bool HasTrades(std::uint16_t a_format) { return a_format >= TRADES; }
 
 	// The layout a snapshot is written in: the oldest that holds it, so a session without a quest alias's creature dead
 	// (a_questAliasDeaths), a storage container given back
@@ -173,12 +179,13 @@ namespace SessionFile
 	// known pickers (a_pickers), workshop characters or lost pieces (a_workshop), NPC rolls (a_rolls), gifts in built
 	// containers (a_builtGifts), what machines left in built containers (a_builtContents), gifts or drops with
 	// known characters (a_characters) or shared storage is still one an older build reads; nor is one with no identity bound to
-	// a Steam account (a_boundAccounts).
+	// a Steam account (a_boundAccounts), or one with nothing given from player to player (a_trades).
 	[[nodiscard]] inline std::uint16_t LayoutFor(bool a_characters, bool a_storage, bool a_rolls = false, bool a_workshop = false, bool a_pickers = false, bool a_hostDeaths = false,
 		bool a_stageGlobals = false, bool a_storageReleased = false, bool a_builtHolders = false, bool a_builtGifts = false, bool a_builtContents = false,
-		bool a_questAliasDeaths = false, bool a_storyPicks = false, bool a_boundAccounts = false)
+		bool a_questAliasDeaths = false, bool a_storyPicks = false, bool a_boundAccounts = false, bool a_trades = false)
 	{
-		return a_boundAccounts    ? BOUND_ACCOUNTS :
+		return a_trades           ? TRADES :
+		       a_boundAccounts    ? BOUND_ACCOUNTS :
 		       a_storyPicks && a_questAliasDeaths ? PICKS_AND_ALIAS_DEATHS :
 		       a_questAliasDeaths ? QUEST_ALIAS_DEATHS :
 		       a_storyPicks       ? STORY_PICKS :
@@ -198,7 +205,7 @@ namespace SessionFile
 
 	[[nodiscard]] constexpr bool Readable(std::uint16_t a_format)
 	{
-		return Legacy(a_format) || (a_format >= 29 && a_format <= FORMAT && a_format != DESTRUCTIBLES_TEST && a_format != STORAGE_TEST && a_format != QUEST_ALIAS_DEATHS_TEST && a_format != OTHERS_51);
+		return Legacy(a_format) || (a_format >= 29 && a_format <= FORMAT && a_format != DESTRUCTIBLES_TEST && a_format != STORAGE_TEST && a_format != QUEST_ALIAS_DEATHS_TEST && a_format != OTHERS_51 && a_format != OTHERS_56);
 	}
 
 	struct Snapshot
@@ -311,7 +318,8 @@ namespace SessionFile
 			!a_snapshot.builtContents.empty(),
 			!a_snapshot.questAliasDeaths.empty() || !a_snapshot.hostQuestAliasDeaths.empty(),
 			!a_snapshot.storyPicks.empty() || !a_snapshot.storyPrints.empty() || !a_snapshot.storyAside.empty(),
-			!a_snapshot.accounts.empty() && a_snapshot.accountSalt != 0);
+			!a_snapshot.accounts.empty() && a_snapshot.accountSalt != 0,
+			std::ranges::any_of(a_snapshot.drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.receiverId != 0; }));
 		put(layout);
 		put(a_snapshot.contentHash);
 		put(a_snapshot.sessionId);
@@ -389,7 +397,7 @@ namespace SessionFile
 		});
 		Protocol::ForEachChunk(a_snapshot.drops, Protocol::MAX_DROPS_PER_PACKET, [&](auto a_first, auto a_last, bool a_isLast) {
 			const Protocol::DropList list{ a_isLast, { a_first, a_last } };
-			packet(HasCharacters(layout) ? Protocol::EncodeWithCharacters(list) : HasHolders(layout) ? Protocol::Encode(list) : Protocol::EncodeBeforeHolders(list));
+			packet(HasTrades(layout) ? Protocol::EncodeWithReceivers(list) : HasCharacters(layout) ? Protocol::EncodeWithCharacters(list) : HasHolders(layout) ? Protocol::Encode(list) : Protocol::EncodeBeforeHolders(list));
 		});
 		Protocol::ForEachChunk(a_snapshot.traps, Protocol::MAX_TRAPS_PER_PACKET, [&](auto a_first, auto a_last, bool) {
 			packet(Protocol::Encode(Protocol::TrapStates{ false, { a_first, a_last } }));
@@ -506,7 +514,8 @@ namespace SessionFile
 		}
 		if (HasBoundAccounts(version)) {
 			std::uint32_t accountCount = 0;
-			if (!take(snapshot.accountSalt) || snapshot.accountSalt == 0 || !take(accountCount) || accountCount > (a_data.size() - offset) / (2 * sizeof(std::uint64_t))) {
+			if (!take(snapshot.accountSalt) || !take(accountCount) || (snapshot.accountSalt == 0 && (version == BOUND_ACCOUNTS || accountCount != 0)) ||  // (a later layout may hold none)
+				accountCount > (a_data.size() - offset) / (2 * sizeof(std::uint64_t))) {
 				return std::nullopt;
 			}
 			snapshot.accounts.resize(accountCount);
@@ -593,6 +602,7 @@ namespace SessionFile
 			}
 			case Protocol::MessageType::kDropList: {
 				const auto list = !HasDrops(version)    ? std::nullopt :
+				                  HasTrades(version)     ? Protocol::DecodeDropListWithReceivers(packet) :
 				                  HasCharacters(version) ? Protocol::DecodeDropListWithCharacters(packet) :
 				                  HasHolders(version)    ? Protocol::DecodeDropList(packet) :
 				                                           Protocol::DecodeDropListBeforeHolders(packet);

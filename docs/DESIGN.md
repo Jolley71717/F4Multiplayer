@@ -4194,6 +4194,30 @@ counted and logged as a duplicate (`takenBack=`, `dup=`). A weapon or mod missin
 (`missing=` in `racks=` of the status). A friend's list said again looks afresh only at the weapons that changed, so a
 missing or no-rack line is logged once for each weapon.
 
+### Giving an item directly (Trade; the server's half, common/DropStore.h; not seen in a game yet)
+
+An item one player gives a friend beside them goes from one inventory into the other and lies nowhere in between. It is
+a drop with a receiver (`DroppedItem::receiverId`), so all of the above holds for it: the offer, the takes, each game's
+record, the characters, and the one case where both have it (its giver loads a save from before giving it).
+
+- **Messages.** `kReportTrade` (249) names the friend and the item; `kTrade` (250) is the server's: to the giver first (the
+  offer; drop ID 0 is a refusal, and the item stays theirs), then, once the giver's game says the item left their inventory
+  (`kClaimDrop` kPlaced), to the giver and the receiver. The receiver's game takes it at once (kTake). The giver may take
+  back what still waits with the same claim. `kDropGone` goes to those two. Nobody else is told of a trade or may take it,
+  nor who has it.
+- **Refused:** a friend who isn't in the session or isn't within `TRADE_REACH` (2048, as for helping up) of the giver, and
+  a trade past a drop's limits. At a limit it is refused rather than an older drop thrown away for it, and no newer drop
+  makes a waiting trade go. The drops' own checks hold too (an item every game has, a count a drop can hold).
+- **Waiting.** A receiver who leaves, dies or loads before taking it finds it with the next list of what lies in the
+  session, the giver sees there what still waits, and nothing goes back by itself. A take the receiver's game couldn't
+  finish is told to the giver alone until the receiver's next record, so a game that can't make the item doesn't ask
+  without end. Session file layout 57, written only when it holds a trade; a trade's offer is kept as a gift's.
+- A record that waits its turn (a second one within `DROP_RECORD_INTERVAL`, a load right after a join) learns each take, give
+  and give-back the server grants meanwhile, for drops and gifts too: read as it was said, it laid down again what its
+  player had just taken.
+- `tests/TradeTests.cpp`: two friends give each other an item at once, with a lost link or an old save loaded before any two
+  steps on either side.
+
 ### Giving through a container (0.10.0, the host's `bContainerGifts`, on by default since 0.32.0; welcome flag bit 64)
 
 (src/game/GiftBook.h, src/game/Gifts.cpp; the server's side is the drops' own, common/DropStore.h.) With the host's
