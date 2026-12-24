@@ -2,7 +2,7 @@
 
 #include "game/FormTypeLookup.h"
 #include "game/Hud.h"
-#include "game/OpenMenus.h"
+#include "game/UiMainMenuEntry.h"
 
 #include <array>
 #include <atomic>
@@ -112,7 +112,7 @@ namespace FormTypeGuard
 			return "error: the fix is not in, so there is nothing to turn off and on";
 		}
 		const auto player = RE::PlayerCharacter::GetSingleton();
-		if (!FormTypeLookup::MayRace({ OpenMenus::MainMenuOpen(), Hud::LoadingScreenUp(), player && player->GetParentCell() })) {
+		if (!FormTypeLookup::MayRace({ UiMainMenuEntry::MainMenuThere(), Hud::LoadingScreenUp(), player && player->GetParentCell() })) {
 			return "error: only at the main menu, before any save is loaded and with nothing loading: with the fix off, a form read meanwhile could be spoiled";
 		}
 		return Race(!off, millions);
