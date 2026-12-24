@@ -16,7 +16,9 @@ namespace
 
 	Protocol::WorkshopRequest Asked(std::uint32_t a_number, std::uint8_t a_op = Op::kBuild, std::uint32_t a_player = 2)
 	{
-		return { .seq = Protocol::WAITING_SEQ + a_number, .op = a_op, .workshop = 0x250FE, .playerId = a_player };
+		Protocol::WorkshopRequest request{ .seq = Protocol::WAITING_SEQ + a_number, .op = a_op, .workshop = 0x250FE };
+		request.playerId = a_player;
+		return request;
 	}
 }
 

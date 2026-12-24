@@ -2046,7 +2046,8 @@ TEST("shared workshop: a piece that waited is changed only by something of ours 
 TEST("shared workshop: a piece made for one build is not the piece of another like it")
 {
 	Served                    served;
-	Protocol::WorkshopRequest first{ .seq = 5, .op = Protocol::WorkshopRequestOp::kBuild, .workshop = 1, .base = 2, .playerId = 3 };
+	Protocol::WorkshopRequest first{ .seq = 5, .op = Protocol::WorkshopRequestOp::kBuild, .workshop = 1, .base = 2 };
+	first.playerId = 3;
 	auto                      second = first;
 	second.seq = 6;
 	served.Made(first, 0xFF000100);
