@@ -48,8 +48,8 @@ FUZZ_COUNT=1 ./ServerFuzz -runs=0 -max_len=40000 corpus seeds
 
 It lists how many messages of each type were taken, and ends with an error when one never was. In ServerFuzz a message counts
 once its handler in `common/Server.cpp` has read it, past the join and the checks before that (`CountedServer.h`); in
-DecodeFuzz once a decoder has. The seeds alone reach every type, so a type that is missed is a new one without a sample or a
-scenario, or one whose handler has begun to ask for more. A type no input can bring there goes in `NEVER` (`ServerFuzz.cpp`),
+DecodeFuzz once a decoder has. The seeds alone reach every type, so a type that is missed is a new one whose decoder is not
+in the list in `CountedServer.h`, one without a sample or a scenario, or one whose handler has begun to ask for more. A type no input can bring there goes in `NEVER` (`ServerFuzz.cpp`),
 with the reason.
 
 A finding is a security fault until shown otherwise: it does not go into a public issue or pull request.
