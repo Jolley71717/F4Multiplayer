@@ -1,4 +1,6 @@
 #include "game/RadiantSync.h"
+#include "game/ConsoleQueue.h"
+#include "game/OurActs.h"
 
 #include "Config.h"
 #include "Text.h"
@@ -7,12 +9,14 @@
 #include "game/Hud.h"
 #include "game/Official.h"
 #include "game/Papyrus.h"
+#include "game/PlacePick.h"
 #include "game/Puppets.h"
 #include "game/QuestActors.h"
 #include "game/QuestStageLayout.h"
 #include "game/QuestStart.h"
 #include "game/QuestSync.h"
 #include "game/RadiantRules.h"
+#include "game/RadiantWaits.h"
 #include "game/SaveGuard.h"
 #include "game/Spawns.h"
 #include "game/StageLog.h"
@@ -40,6 +44,45 @@ namespace RadiantSync
 
 		std::optional<std::pair<std::uint8_t, std::uint32_t>> LocalOf(const RE::TESQuest* a_quest);  // below
 
+		// The host's plan's jobs (SetPlanned), by the quest.
+		struct PlannedJob
+		{
+			RadiantRules::Entry              entry;
+			std::vector<Protocol::StoryPick> picks;
+		};
+		std::map<std::uint32_t, PlannedJob> plannedJobs;
+
+		const PlannedJob* PlannedOf(const RE::TESQuest* a_quest)
+		{
+			const auto it = a_quest && !plannedJobs.empty() ? plannedJobs.find(a_quest->GetFormID()) : plannedJobs.end();
+			return it != plannedJobs.end() ? &it->second : nullptr;
+		}
+
+		// The game's own quest, or one the host's plan shares.
+		bool MayShare(const RE::TESQuest* a_quest) { return Official::IsOfficialForm(a_quest) || PlannedOf(a_quest); }
+
+		// A quest running here that is neither: a mod's job of a run a save or the last session kept, while no plan is here.
+		bool AwaitsPlan(std::uint32_t a_quest)
+		{
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
+			return quest && (quest->data.flags & 1) != 0 && !MayShare(quest);
+		}
+
+		void NotShared(const RE::TESQuest* a_quest, std::string_view a_text)
+		{
+			if (const char* name = PlannedOf(a_quest) ? a_quest->GetFullName() : nullptr; name && *name) {
+				Hud::Notify(Text::Format(a_text, { { "quest", RadiantWaits::PlainName(name) } }));
+			}
+		}
+
+		// A friend's job this game couldn't start, the game's own or a mod's: that it waits, or that it never will (RadiantWaits::Tell).
+		void TellFailed(const RE::TESQuest* a_quest, RadiantWaits::Tell a_tell, bool a_ownRuns)
+		{
+			const char* name = a_quest ? a_quest->GetFullName() : nullptr;
+			const auto  plain = RadiantWaits::PlainName(name ? name : "");
+			Hud::Notify(Text::Format(RadiantWaits::TextOf(a_tell, a_ownRuns), { { "quest", plain.empty() ? Text::Get("quest.a_quest") : plain } }));
+		}
+
 		// RadiantRules::Takes and Reports for a quest by its runtime form ID: their rows name a quest by its file and its form
 		// ID there (Far Harbor's too). A quest the rules can't name (a mod's) has no rows.
 		bool TakesOf(std::uint32_t a_quest, std::uint16_t a_stage)
@@ -60,6 +103,8 @@ namespace RadiantSync
 		// TESQuest::data.flags: a quest that can't be started again once it stops.
 		constexpr std::uint16_t QUEST_RUN_ONCE = 0x0100;
 		constexpr std::size_t MAX_PENDING = 16;
+		// A run's stage that is none: its owner's run ended, as an encounter's owner says it (the server relays it as a stage).
+		constexpr std::uint16_t RUN_OVER = Encounters::RUN_OVER;
 		constexpr std::uint16_t REF_FORCED = static_cast<std::uint16_t>(RE::BGSRefAlias::FILL_TYPE::kForced);
 		// BGSBaseAlias::aliasID of an alias that has none.
 		constexpr std::uint32_t NO_ALIAS = 0xFFFFFFFF;
@@ -70,6 +115,7 @@ namespace RadiantSync
 		bool                                   inSession = false;
 		std::vector<std::vector<std::uint8_t>> outgoing;
 		std::deque<Protocol::RadiantStart>     pending;  // friends' runs to start or compare here, in the order they came
+		RadiantWaits::List                     waits;    // friends' runs the game refused to start, asked again later
 		std::set<std::uint32_t>                stopped;  // shared runs' quests seen stopped at the last poll: ended at this one
 		std::uint64_t                          session = 0;  // the session welcomed into last (0: none since another server)
 		// The runs shared in the world a save loaded (its record), or when the session ended: shared again as they were on the
@@ -166,7 +212,7 @@ namespace RadiantSync
 		{
 			std::optional<std::size_t> index;
 			for (std::size_t i = 0; i < a_quest->aliases.size(); ++i) {
-				if (const auto alias = a_quest->aliases[i]; alias && alias->aliasID == a_alias) {
+				if (const auto alias = a_quest->aliases[static_cast<std::uint32_t>(i)]; alias && alias->aliasID == a_alias) {
 					index = i;
 					break;
 				}
@@ -180,15 +226,15 @@ namespace RadiantSync
 					}
 				}
 			}
-			std::string held;
+			std::string listed;
 			for (const auto& handle : handles) {
 				const auto ref = handle.get();
-				held += std::format("{}{:08X}{}", held.empty() ? "" : " ", ref ? ref->GetFormID() : 0u, ref && ref->IsDeleted() ? " deleted" : "");
+				listed += std::format("{}{:08X}{}", listed.empty() ? "" : " ", ref ? ref->GetFormID() : 0u, ref && ref->IsDeleted() ? " deleted" : "");
 			}
 			const auto copy = SaveGuard::LookUp<RE::TESObjectREFR>(a_copy);
 			const auto cell = copy ? copy->GetParentCell() : nullptr;
 			return std::format("alias at {} holds {} handle(s) [{}]; quest flags {:04X}, promotion {}; copy {}", index ? std::to_string(*index) : std::string{ "none" }, handles.size(),
-				held, a_quest->data.flags, a_quest->promoteTask.get() ? "pending" : "none",
+				listed, a_quest->data.flags, a_quest->promoteTask.get() ? "pending" : "none",
 				copy ? std::format("{}{}{} in {:08X}", copy->IsDeleted() ? "deleted " : "", copy->IsDisabled() ? "disabled " : "", copy->Get3D() ? "3D" : "no 3D", cell ? cell->GetFormID() : 0u) :
 					   std::string{ "gone" });
 		}
@@ -235,6 +281,10 @@ namespace RadiantSync
 		// (SweepIntros). Kept in the save's record (SaveRecord, Rebaseline).
 		RadiantRules::IntroSet intros;
 		std::uint32_t          introsCleared = 0, introsReleased = 0;
+		// What the friends' runs just started here still have to have written into their scripts (ScriptFrame), and those
+		// written though the script never read ready.
+		RadiantRules::ScriptsOwed scriptsOwed;
+		std::uint32_t             scriptsLate = 0;
 
 		// The run's owner's stages of a run this game follows, held here at once (RadiantRules::Holds): defined below.
 		void HoldOwnersStages(std::uint32_t a_quest);
@@ -434,6 +484,7 @@ namespace RadiantSync
 		std::vector<GameAlias> AliasesOf(RE::TESQuest* a_quest)
 		{
 			std::vector<GameAlias> out;
+			const auto             planned = PlannedOf(a_quest);
 			for (const auto alias : a_quest->aliases) {
 				if (!alias || alias->aliasID == NO_ALIAS) {
 					continue;
@@ -452,6 +503,9 @@ namespace RadiantSync
 					entry.rules.fill = LocFillOf(loc);
 				} else {
 					continue;  // a collection: its members come from the others
+				}
+				if (planned) {
+					entry.rules.fill = RadiantRules::PlannedFill(entry.rules.fill, std::ranges::contains(planned->picks, entry.rules.id, [](const auto& p) { return std::uint32_t{ p.alias }; }));
 				}
 				out.push_back(std::move(entry));
 			}
@@ -529,6 +583,9 @@ namespace RadiantSync
 			std::vector<Protocol::RadiantFill> out;
 			const auto rules = RadiantSync::EntryOf(a_quest);
 			const bool players = rules && RadiantRules::SendsPlayers(*rules);
+			if (const auto planned = PlannedOf(a_quest)) {
+				return RadiantSync::PicksHere(a_quest, planned->picks);
+			}
 			for (const auto& entry : AliasesOf(a_quest)) {
 				const auto wire = Wire(entry.rules.kind, Here(a_quest, entry.rules.kind, entry.rules.id), players);
 				if (wire && out.size() < Protocol::MAX_RADIANT_FILLS) {
@@ -536,6 +593,76 @@ namespace RadiantSync
 				}
 			}
 			return out;
+		}
+
+		// Whether the friend's place, by a_fills or by the quest's own files, has a reference in its own list for this alias.
+		RadiantRules::InPlace InPlaceHere(const std::vector<GameAlias>& a_aliases, std::span<const Protocol::RadiantFill> a_fills, std::uint32_t a_alias, std::uint32_t a_form)
+		{
+			using RadiantRules::InPlace;
+			const auto it = std::ranges::find_if(a_aliases, [&](const GameAlias& a_entry) { return a_entry.rules.id == a_alias; });
+			const auto ref = it != a_aliases.end() ? AsRef(it->alias) : nullptr;
+			if (!ref || !PlacePick::Usable() || ref->fillType != static_cast<std::uint16_t>(RE::BGSRefAlias::FILL_TYPE::kFromAlias)) {
+				return InPlace::kNoPlace;
+			}
+			const auto place = std::ranges::find_if(a_aliases, [&](const GameAlias& a_entry) {
+				return a_entry.rules.kind == Kind::kLoc && a_entry.rules.id == static_cast<std::uint32_t>(ref->fillData.data[0]);
+			});
+			if (place == a_aliases.end()) {
+				return InPlace::kNoPlace;
+			}
+			const auto theirs = RadiantRules::FillFor(a_fills, place->rules);
+			const auto own = AsLoc(place->alias);
+			const auto location = theirs && theirs->form ? RE::TESForm::GetFormByID<RE::BGSLocation>(theirs->form) : own ? own->forcedLoc : nullptr;
+			if (!location) {
+				return InPlace::kNoPlace;
+			}
+			return PlacePick::Listed(location, ref, a_form) ? InPlace::kListed : InPlace::kNotListed;
+		}
+
+		// RadiantRules::MakePlan in this game: a marker that isn't loaded here is taken from the friend's place's own list, where
+		// the alias is filled from that place.
+		RadiantRules::Plan PlanHere(RE::TESQuest* a_quest, const std::vector<GameAlias>& a_aliases, const std::vector<Alias>& a_rules, const std::vector<Protocol::RadiantFill>& a_fills)
+		{
+			return RadiantRules::MakePlan(a_rules, a_fills, Resolve, [&](std::uint32_t a_alias, std::uint32_t a_form) {
+				const auto in = InPlaceHere(a_aliases, a_fills, a_alias, a_form);
+				if (in == RadiantRules::InPlace::kNoPlace) {
+					return false;
+				}
+				const auto             it = std::ranges::find_if(a_aliases, [&](const GameAlias& a_entry) { return a_entry.rules.id == a_alias; });
+				const bool             listed = in == RadiantRules::InPlace::kListed;
+				const std::string_view aliasInFiles = it != a_aliases.end() ? std::string_view{ it->name } : std::string_view{};  // the quest's own, as the game's files have it ("Dungeon")
+				REX::INFO("RadiantSync: {:08X} '{}': {:08X} isn't loaded here, and {}", a_quest->GetFormID(), aliasInFiles, a_form,
+					listed ? "the friend's place has it, so the game takes it from there" : "the friend's place doesn't have it");
+				return listed;
+			});
+		}
+
+		// What the game is told for the start of a_plan alone, once its definitions are forced: the friend's references it takes
+		// from their place, and that no other alias of the quest takes one of theirs.
+		PlacePick::Scope FromPlace(const std::vector<GameAlias>& a_aliases, const RadiantRules::Plan& a_plan)
+		{
+			std::vector<PlacePick::Want> wants;
+			PlacePick::Others            others;
+			for (const auto& force : a_plan.forces) {
+				if (force.kind == Kind::kRef && force.form != 0) {
+					others.theirs.push_back(force.form);
+				}
+			}
+			for (const auto& take : a_plan.fromPlace) {
+				others.theirs.push_back(take.form);
+			}
+			for (const auto& alias : a_aliases) {
+				const auto ref = AsRef(alias.alias);
+				if (!ref || ref->fillType != static_cast<std::uint16_t>(RE::BGSRefAlias::FILL_TYPE::kFromAlias)) {
+					continue;  // a forced one too, by now
+				}
+				if (const auto take = std::ranges::find(a_plan.fromPlace, alias.rules.id, &RadiantRules::Take::alias); take != a_plan.fromPlace.end()) {
+					wants.push_back({ ref, take->form, take->only });
+				} else {
+					others.aliases.push_back(ref);
+				}
+			}
+			return PlacePick::Scope{ std::move(wants), std::move(others) };
 		}
 
 		std::vector<RadiantRules::Mismatch> CompareHere(RE::TESQuest* a_quest, const std::vector<GameAlias>& a_aliases, const std::vector<Protocol::RadiantFill>& a_fills,
@@ -587,6 +714,7 @@ namespace RadiantSync
 			// Other radiants of ours, never given to the player, stopped because they held a target of it (RadiantRules::HolderYields):
 			// it waits for them to be over, and they aren't started again (the game rolls its own jobs anew).
 			std::vector<std::uint32_t> holders;
+			bool                       over = false;  // the run ended in its owner's game meanwhile: it isn't started
 		};
 		std::optional<Starting> starting;
 
@@ -647,37 +775,13 @@ namespace RadiantSync
 			return found;
 		}
 
-		// A script variable of the object by name (PlayerIsWaiting is one, not a property): the object's variables hold its
-		// types' in turn, the oldest parent's first.
-		RE::BSScript::Variable* VariableOf(RE::BSScript::Object& a_object, std::string_view a_name)
-		{
-			std::vector<const RE::BSScript::ObjectTypeInfo*> chain;
-			for (const RE::BSScript::ObjectTypeInfo* type = a_object.type.get(); type; type = type->GetParent()) {
-				chain.insert(chain.begin(), type);
-			}
-			const std::string plain{ a_name };
-			const std::string mangled = std::format("::{}_var", a_name);
-			std::uint32_t     offset = 0;
-			for (const auto type : chain) {
-				const auto infos = type->GetVariableIter();
-				for (std::uint32_t i = 0; infos && i < type->GetNumVariables(); ++i) {
-					const char* name = infos[i].name.c_str();
-					if (name && (_stricmp(name, plain.c_str()) == 0 || _stricmp(name, mangled.c_str()) == 0)) {
-						return std::addressof(a_object.variables[offset + i]);
-					}
-				}
-				offset += type->GetNumVariables();
-			}
-			return nullptr;
-		}
-
 		// The reference in the alias of the quest that a script's ReferenceAlias property names (a_property), or null: the
 		// property's script object is matched to the quest's own aliases by its VM handle. Nothing is made in the VM.
 		RE::NiPointer<RE::TESObjectREFR> AliasRefOf(RE::TESQuest* a_quest, RE::BSScript::Object& a_script, std::string_view a_property)
 		{
 			const auto game = RE::GameVM::GetSingleton();
 			const auto vm = game ? game->GetVM() : nullptr;
-			const auto property = VariableOf(a_script, a_property);
+			const auto property = Papyrus::Variable(a_script, a_property);
 			if (!vm || !a_quest || !property || !property->is<RE::BSScript::Object>()) {
 				return {};
 			}
@@ -698,8 +802,8 @@ namespace RadiantSync
 		// A friend's run just started here had no story event, so its script's OnStoryScript never ran
 		// (RadiantRules::OWNED_*): startsOwned is set as the handler would have set it, from this game's own workbench.
 		// Its readers are the fragments of later stages (the timeout's 20, 80 and 100, the refusal's 90, the success's
-		// 400), which run here as the owner's stages are set after this; the start-up stage, run by now, reads nothing
-		// of it.
+		// 400), which run here as the owner's stages are set, after this; the start-up stage, run by now, reads nothing
+		// of it. Only once the script is ready (WriteScript): the start resets it a moment after it returns.
 		void SetStartsOwned(RE::TESQuest* a_quest)
 		{
 			for (const auto name : RadiantRules::OWNED_SCRIPTS) {
@@ -707,7 +811,7 @@ namespace RadiantSync
 				if (!script) {
 					continue;
 				}
-				const auto owned = VariableOf(*script, RadiantRules::OWNED_VARIABLE);
+				const auto owned = Papyrus::Variable(*script, RadiantRules::OWNED_VARIABLE);
 				const auto workshop = AliasRefOf(a_quest, *script, RadiantRules::OWNED_WORKSHOP);
 				if (!owned || !owned->is<bool>() || !workshop) {
 					if (ownedUnread.insert(a_quest->GetFormID()).second) {
@@ -744,15 +848,15 @@ namespace RadiantSync
 			if (!script) {
 				return std::nullopt;
 			}
-			const auto preston = VariableOf(*script, RadiantRules::INTRO_PRESTON);
-			const auto radio = VariableOf(*script, RadiantRules::INTRO_RADIO);
+			const auto preston = Papyrus::Variable(*script, RadiantRules::INTRO_PRESTON);
+			const auto radio = Papyrus::Variable(*script, RadiantRules::INTRO_RADIO);
 			if (!preston || !preston->is<bool>() || !radio || !radio->is<bool>()) {
 				return std::nullopt;
 			}
 			IntroVars                 out{ std::move(script), preston, radio, std::nullopt };
 			RadiantRules::IntroStages marks{};
 			for (std::size_t i = 0; i < RadiantRules::INTRO_STAGES.size(); ++i) {
-				const auto mark = VariableOf(*out.script, RadiantRules::INTRO_STAGES[i]);
+				const auto mark = Papyrus::Variable(*out.script, RadiantRules::INTRO_STAGES[i]);
 				if (!mark || !mark->is<std::int32_t>()) {
 					return out;
 				}
@@ -828,10 +932,10 @@ namespace RadiantSync
 					a_run.origin, a_run.serial, id, QuestName(a_quest), RadiantRules::INTRO_SCRIPT, RadiantRules::INTRO_STAGES[0], RadiantRules::INTRO_STAGES[1],
 					RadiantRules::INTRO_STAGES[2]);
 			}
-			const bool taken = !vars->marks || RadiantRules::IntroTaken(*vars->marks, QuestStageLayout::Done(a_quest)) ||
+			const bool introTaken = !vars->marks || RadiantRules::IntroTaken(*vars->marks, QuestStageLayout::Done(a_quest)) ||
 			                   RadiantRules::IntroTaken(*vars->marks, TakenHere(id, a_stages));
 			const auto ours = RadiantRules::Intro(RE::BSScript::get<bool>(*vars->preston), RE::BSScript::get<bool>(*vars->radio));
-			const auto set = RadiantRules::IntroToSet(a_intro, ours, taken);
+			const auto set = RadiantRules::IntroToSet(a_intro, ours, introTaken);
 			if (set == 0) {
 				return;
 			}
@@ -845,7 +949,7 @@ namespace RadiantSync
 			if (introsSet++ < LOGGED) {
 				REX::INFO("RadiantSync: player {}'s run {} of {:08X} '{}' was given by {} in their game: {} set in this game's {} too (it held {} here{})", a_run.origin,
 					a_run.serial, id, QuestName(a_quest), RadiantRules::IntroText(a_intro), RadiantRules::IntroText(set), RadiantRules::INTRO_SCRIPT, RadiantRules::IntroText(ours),
-					taken ? "; the job is taken or over, so Preston's offer is not set" : "; Preston's is cleared again as the job is taken or ends");
+					introTaken ? "; the job is taken or over, so Preston's offer is not set" : "; Preston's is cleared again as the job is taken or ends");
 			}
 		}
 
@@ -899,6 +1003,72 @@ namespace RadiantSync
 			}
 		}
 
+		// Whether the quest's script is this run's own by now, so what is written into it stays: QuestStartRules::ScriptsReady.
+		QuestStartRules::ScriptFacts FactsOf(RE::TESQuest* a_quest, const RE::BSScript::Object& a_script)
+		{
+			QuestStartRules::ScriptFacts facts;
+			facts.running = (a_quest->data.flags & QUEST_RUNNING) != 0;
+			facts.startPending = QuestStart::InitPending(a_quest);  // before the mark: the event sets it
+			static_assert(offsetof(RE::BSScript::Object, lockStructure) == QuestStartRules::SCRIPT_LOCK_WORD);
+			facts.resetPending = QuestStartRules::ResetPending(&a_script);
+			return facts;
+		}
+
+		// What a friend's run has written into this game's script of its quest: how the job was given (SetIntro) and, for a
+		// run started here (a_owned), whose settlement it is (SetStartsOwned). At once where the script is ready, else as soon
+		// as it is (ScriptFrame), the run's stages waiting with it. a_stages: those about to be set here with the run.
+		void WriteScript(RE::TESQuest* a_quest, const Run& a_run, bool a_owned, std::uint8_t a_intro, std::span<const std::uint16_t> a_stages)
+		{
+			if (!a_quest || (!a_owned && (a_intro & Protocol::RADIANT_INTRO_MASK) == 0)) {
+				return;
+			}
+			if (const auto script = ScriptOf(a_quest, RadiantRules::INTRO_SCRIPT); script && !QuestStartRules::ScriptsReady(FactsOf(a_quest, *script))) {
+				scriptsOwed.Owe(a_quest->GetFormID(), a_run, a_owned, a_intro, a_stages);
+				return;
+			}
+			if (a_owned) {
+				SetStartsOwned(a_quest);
+			}
+			SetIntro(a_quest, a_run, a_intro, a_stages);
+		}
+
+		void HoldSettlers(RE::TESQuest* a_quest, bool a_first);  // defined below
+
+		// The scripts still owed something, looked at with every poll. A run no longer shared here (a_sharing false, or the
+		// book knows it no more) or a quest that stopped is owed nothing.
+		void ScriptFrame(bool a_sharing)
+		{
+			for (const auto id : scriptsOwed.Quests()) {
+				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
+				if (!a_sharing || !quest || !(quest->data.flags & QUEST_RUNNING) || !book.Shares(id)) {
+					scriptsOwed.Forget(id);
+					continue;
+				}
+				const auto script = ScriptOf(quest, RadiantRules::INTRO_SCRIPT);
+				const auto facts = script ? FactsOf(quest, *script) : QuestStartRules::ScriptFacts{};
+				const bool ready = script && QuestStartRules::ScriptsReady(facts);
+				const auto due = scriptsOwed.Due(id, ready, GameStop::Now());
+				if (!due) {
+					continue;
+				}
+				if (!ready) {
+					++scriptsLate;
+					REX::WARN("RadiantSync: {:08X} '{}': its script never read ready after the start (script {}, flags {:04X}, promotion {}, init event {}, reset {}); what player {}'s run {} sets in it is written now all the same", id,
+						QuestName(quest), script ? "bound" : "missing", quest->data.flags, quest->promoteTask.get() ? "pending" : "done", facts.startPending ? "not sent" : "sent",
+						facts.resetPending ? "pending" : "done", due->run.origin, due->run.serial);
+				}
+				if (due->owned) {
+					SetStartsOwned(quest);
+				}
+				SetIntro(quest, due->run, due->intro, due->stages);
+				// The reset took the held settlers' size too (HoldAttack raised it as the start returned): raised again now, not at
+				// the next push up to ATTACK_TIMER_EVERY later.
+				if (attacksHeld.contains(id)) {
+					HoldSettlers(quest, false);
+				}
+			}
+		}
+
 		// The attack's timer (ID 0) started again a_hours of game time from now.
 		void StartAttackTimer(const RE::BSTSmartPointer<RE::BSScript::Object>& a_script, float a_hours)
 		{
@@ -919,7 +1089,7 @@ namespace RadiantSync
 
 		std::optional<SettlersGroup> SettlersGroupOf(RE::BSScript::Object& a_script)
 		{
-			const auto groups = VariableOf(a_script, RadiantRules::RE_DEAD_GROUPS);
+			const auto groups = Papyrus::Variable(a_script, RadiantRules::RE_DEAD_GROUPS);
 			if (!groups || !groups->is<RE::BSScript::Array>()) {
 				return std::nullopt;
 			}
@@ -1080,7 +1250,7 @@ namespace RadiantSync
 		{
 			const bool first = !attacksHeld.contains(a_quest->GetFormID());
 			const auto script = ScriptOf(a_quest, RadiantRules::ATTACK_SCRIPT);
-			const auto waiting = script ? VariableOf(*script, RadiantRules::ATTACK_WAITING) : nullptr;
+			const auto waiting = script ? Papyrus::Variable(*script, RadiantRules::ATTACK_WAITING) : nullptr;
 			if (!waiting || !waiting->is<bool>()) {
 				if (attacksHeld.insert(a_quest->GetFormID()).second) {
 					REX::WARN("RadiantSync: {:08X} '{}': no {}.{} to hold its own attack back with", a_quest->GetFormID(), QuestName(a_quest), RadiantRules::ATTACK_SCRIPT,
@@ -1124,7 +1294,7 @@ namespace RadiantSync
 		{
 			LetSettlersGo(a_quest);
 			const auto script = ScriptOf(a_quest, RadiantRules::ATTACK_SCRIPT);
-			const auto waiting = script ? VariableOf(*script, RadiantRules::ATTACK_WAITING) : nullptr;
+			const auto waiting = script ? Papyrus::Variable(*script, RadiantRules::ATTACK_WAITING) : nullptr;
 			if (!waiting || !waiting->is<bool>()) {
 				return;
 			}
@@ -1193,7 +1363,7 @@ namespace RadiantSync
 		bool Force(RE::TESQuest* a_quest, const RadiantRules::Plan& a_plan, std::vector<Saved>& a_saved)
 		{
 			const auto entry = RadiantSync::EntryOf(a_quest->GetFormID());
-			const bool triggered = entry && RadiantRules::IsTriggered(entry->file, entry->quest);
+			const bool triggered = entry && (RadiantRules::IsTriggered(entry->file, entry->quest) || entry->planned);  // the owner's game has judged a planned job's picks too
 			for (const auto& force : a_plan.forces) {
 				const auto it = std::ranges::find_if(a_quest->aliases, [&](const RE::BGSBaseAlias* a_alias) { return a_alias && a_alias->aliasID == force.alias; });
 				if (it == a_quest->aliases.end()) {
@@ -1246,6 +1416,23 @@ namespace RadiantSync
 				// A lifted pick is taken even when another quest of this game reserves it (the settlement this game owns): see
 				// RadiantRules::ForcedFlags.
 				alias->flags = static_cast<RE::BGSBaseAlias::FLAGS>(RadiantRules::ForcedFlags(Flags(alias), lift));
+			}
+			// Taken from its place by the game (PlacePick): its conditions, which the owner's game has judged, as above, and what the
+			// place's list would leave out here (RadiantRules::TakenFlags).
+			for (const auto& take : a_plan.fromPlace) {
+				const auto it = std::ranges::find_if(a_quest->aliases, [&](const RE::BGSBaseAlias* a_alias) { return a_alias && a_alias->aliasID == take.alias; });
+				const auto ref = it != a_quest->aliases.end() ? AsRef(*it) : nullptr;
+				if (ref && take.only) {
+					const bool lift = (Flags(ref) & RadiantRules::ALIAS_OPTIONAL) != 0;
+					Saved      saved{ ref, Flags(ref), ref->fillType };
+					std::ranges::copy(ref->fillData.data, saved.data.begin());
+					saved.conditions = ref->conditions;
+					a_saved.push_back(saved);
+					ref->flags = static_cast<RE::BGSBaseAlias::FLAGS>(RadiantRules::TakenFlags(Flags(ref), lift));
+					if (RadiantRules::LiftsConditions(lift, triggered)) {
+						ref->conditions = nullptr;
+					}
+				}
 			}
 			return true;
 		}
@@ -1374,8 +1561,7 @@ namespace RadiantSync
 		// in a session (every actor their aliases made removed first), again while it still runs, by the console out of one
 		// or when the booked stop never comes. Kept until the quest has actually stopped (or the stop is given up): never
 		// handed out (Begin), never judged at its trigger, and a friend's run at the same trigger or of the same quest waits
-		// (StartWaitsHere). Only then is DLC01PlayerOnRadiant set back to 0, unless another run of the family (or the
-		// Brotherhood's) holds it.
+		// (StartWaitsHere). Only then is DLC01PlayerOnRadiant set back to 0, unless another run of the family holds it.
 		struct TriggerStop
 		{
 			std::uint32_t                    quest = 0;
@@ -1429,7 +1615,7 @@ namespace RadiantSync
 			triggerStops.push_back(std::move(stop));
 		}
 
-		// Whether a run of the family (or the Brotherhood's) other than a_except holds DLC01PlayerOnRadiant here
+		// Whether a run of the family other than a_except holds DLC01PlayerOnRadiant here
 		// (RadiantRules::HoldsOnRadiant, SetsOnRadiant).
 		bool OtherHoldsOnRadiant(std::uint32_t a_except);
 
@@ -1478,7 +1664,7 @@ namespace RadiantSync
 					++it;
 					continue;
 				case RadiantRules::StopStep::kRearm:
-					RE::Console::ExecuteCommand(std::format("setstage {:08X} {}", it->quest, RadiantRules::STOP_REARM).c_str());
+					ConsoleQueue::Run(std::format("setstage {:08X} {}", it->quest, RadiantRules::STOP_REARM));
 					it->rearmed = true;
 					it->stopAt = a_now + RadiantRules::STOP_REARM_WAIT;
 					++triggerRearms;
@@ -1509,7 +1695,7 @@ namespace RadiantSync
 					if (a_booksHere && !it->actors.empty()) {
 						Spawns::RemoveRunActors(it->quest, it->actors);
 					}
-					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", it->quest).c_str());
+					ConsoleQueue::Run(std::format("stopquest {:08X}", it->quest));
 					it->directAt = a_now;
 					++triggerStoppedDirect;
 					REX::INFO("RadiantSync: {:08X} stopped by the console ({})", it->quest,
@@ -1645,6 +1831,7 @@ namespace RadiantSync
 				}
 				if (!QuestStageLayout::IsStageDone(quest, stage)) {
 					if (QuestStageLayout::MarkDone(quest, stage)) {
+						OurActs::Note(quest->GetFormID(), OurActs::By::kRadiantSync, OurActs::Act::kStageMarked, stage);
 						holds.insert({ a_quest, stage });
 						++stagesHeld;
 						REX::INFO("RadiantSync: {:08X} '{}' stage {} is held here, the run's owner's (its script never runs here: marked done until the owner's comes, never reported)",
@@ -1836,6 +2023,7 @@ namespace RadiantSync
 					continue;
 				}
 				if (book.Accept(a_quest, a_run, stage)) {
+					scriptsOwed.Taken(a_quest, stage);
 					// The job is taken or over with this stage: Preston's offer, where this game set it, is cleared before
 					// the stage's fragment runs here (the end's asks for his next job only in the owner's game).
 					const std::uint16_t one[]{ stage };
@@ -1861,13 +2049,106 @@ namespace RadiantSync
 		void Decline(std::uint32_t a_quest, const Run& a_run, std::string_view a_why)
 		{
 			book.Refuse(a_quest, a_run);
+			waits.Drop(a_quest, a_run);
 			++declined;
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
 			REX::INFO("RadiantSync: player {}'s run {} of {:08X} '{}' isn't shared here, each player's own: {}", a_run.origin, a_run.serial, a_quest, QuestName(quest), a_why);
 		}
 
+		// A friend's run this game couldn't start: asked again later (RadiantWaits), from the stages the session has by then, or
+		// declined when it can never be started here. a_start: the run with every stage that came. A settlement attack is
+		// never asked again: one started minutes after the host's would come when theirs is fought. Nor is a run ours was stopped for
+		// (a_final): ours runs again, and would be stopped at each try.
+		void Failed(const Protocol::RadiantStart& a_start, RadiantWaits::Cause a_cause, std::string_view a_why, bool a_final = false)
+		{
+			const Run  run{ a_start.playerId, a_start.serial };
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_start.quest);
+			const auto entry = RadiantSync::EntryOf(quest);
+			if (entry && entry->attack) {
+				Decline(a_start.quest, run, a_why);
+				return;
+			}
+			const auto cause = a_final ? RadiantWaits::Cause::kNever : a_cause;
+			const auto answer = waits.Failed(a_start, cause, Clock::now());
+			if (cause == RadiantWaits::Cause::kNever) {
+				Decline(a_start.quest, run, a_why);
+			} else {
+				book.Postpone(a_start.quest, run);
+				REX::INFO("RadiantSync: player {}'s run {} of {:08X} '{}' isn't started here now: {}. It is asked again {}", run.origin, run.serial, a_start.quest, QuestName(quest), a_why,
+					answer.next ? std::format("in {} s, and when somebody joins", answer.next->count()) : std::string{ "when somebody joins" });
+			}
+			if (answer.tell != RadiantWaits::Tell::kNothing) {
+				// What RestartOwn does next.
+				const bool ownRuns = a_final && a_cause == RadiantWaits::Cause::kLater && (!entry || RadiantRules::Restarts(entry->file, entry->quest));
+				TellFailed(quest, answer.tell, ownRuns);
+			}
+		}
+
+		// The run with the stages that came while it was being started, and its newest fills.
+		Protocol::RadiantStart WholeStart(const Starting& a_starting)
+		{
+			auto out = a_starting.start;
+			if (a_starting.newerFills) {
+				out.fills = *a_starting.newerFills;
+			}
+			for (const auto stage : a_starting.stages) {
+				if (std::ranges::find(out.stages, stage) == out.stages.end()) {
+					out.stages.push_back(stage);
+				}
+			}
+			return out;
+		}
+
+		// Whether a quest of this game reserves the form (an alias that reserves what it holds): the engine's own question before it
+		// fills an alias (+6709F0, ID 2207803, one form ID, called by +675D60 and +670E90). Main thread, as the fills.
+		bool ReservedHere(std::uint32_t a_form)
+		{
+			static REL::Relocation<bool (*)(std::uint32_t)> reserved{ REL::ID(2207803) };
+			return reserved(a_form);
+		}
+
+		// Which of the aliases that must fill couldn't, for the log (RadiantWaits::Blame), after a start of a_plan was refused and
+		// the definitions put back. The engine clears its fills and doesn't say which it was.
+		std::string BlameHere(RE::TESQuest* a_quest, std::span<const RadiantRules::Force> a_forces, std::span<const RadiantRules::Take> a_fromPlace)
+		{
+			const auto                        entry = RadiantSync::EntryOf(a_quest);
+			const bool                        triggered = entry && (RadiantRules::IsTriggered(entry->file, entry->quest) || entry->planned);
+			const auto                        aliases = AliasesOf(a_quest);
+			std::vector<RadiantWaits::Needed> needed;
+			for (const auto& alias : aliases) {
+				if (alias.rules.optional) {
+					continue;
+				}
+				RadiantWaits::Needed need{ .name = alias.name };
+				const auto           force = std::ranges::find_if(a_forces, [&](const RadiantRules::Force& a_force) { return a_force.alias == alias.rules.id && a_force.kind == alias.rules.kind; });
+				const auto           loc = AsLoc(alias.alias);
+				const auto           ref = AsRef(alias.alias);
+				if (force != a_forces.end()) {
+					need.form = force->form;
+				} else if (loc && loc->forcedLoc) {
+					need.form = loc->forcedLoc->GetFormID();
+				}
+				if (need.form != 0) {
+					const auto form = ref ? static_cast<RE::TESForm*>(SaveGuard::LookUp<RE::TESObjectREFR>(need.form)) : RE::TESForm::GetFormByID(need.form);
+					need.fault = !form ? RadiantWaits::Fault::kMissing :
+					             form->IsDeleted() ? RadiantWaits::Fault::kDeleted :
+					             !(Flags(alias.alias) & RadiantRules::ALIAS_ALLOW_RESERVED) && ReservedHere(need.form) ? RadiantWaits::Fault::kReserved :
+					                                                                                                    RadiantWaits::Fault::kNone;
+					need.conditions = !RadiantRules::LiftsConditions(false, triggered) && ((ref && ref->conditions) || (loc && loc->conditions));
+				}
+				if (const auto take = std::ranges::find(a_fromPlace, alias.rules.id, &RadiantRules::Take::alias); take != a_fromPlace.end() && take->only) {
+					// Not loaded here, and the place has it: the game's own checks left it out.
+					need.form = take->form;
+					need.fault = ReservedHere(take->form) ? RadiantWaits::Fault::kReserved : RadiantWaits::Fault::kLeftOut;
+				}
+				needed.push_back(need);
+			}
+			return RadiantWaits::Blame(needed);
+		}
+
 		void Share(std::uint32_t a_quest, const Run& a_run, std::vector<std::uint16_t> a_stages, std::string_view a_how, std::span<const Protocol::RadiantFill> a_fills)
 		{
+			waits.Drop(a_quest, a_run);
 			const bool again = book.Join(a_quest, a_run, a_fills);
 			++joined;
 			if (a_run.origin != self && Spawned(a_quest)) {
@@ -1896,17 +2177,22 @@ namespace RadiantSync
 		}
 
 		// The start ran (or failed, a_why: how): definitions back, and the run shared if the quest runs with its fills.
-		void FinishStart(bool a_failed, std::string_view a_why = {})
+		// a_later: the start may end differently another time (RadiantWaits). a_plan: what was asked of the game, for the log.
+		void FinishStart(bool a_failed, std::string_view a_why = {}, bool a_later = false, const RadiantRules::Plan& a_plan = {})
 		{
 			auto       start = std::move(*starting);
 			starting.reset();
 			Restore(start.saved);
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(start.quest);
 			if (!quest) {
+				waits.Drop(start.quest, start.run);
 				return;
 			}
 			if (a_failed) {
-				Decline(start.quest, start.run, std::format("the game didn't start it with their fills: {}", a_why));
+				Failed(WholeStart(start), a_later ? RadiantWaits::Cause::kLater : RadiantWaits::Cause::kNever,
+					std::format("the game didn't start it with their fills: {}{}", a_why,
+						a_later ? "; it couldn't fill " + BlameHere(quest, a_plan.forces, a_plan.fromPlace) : std::string{}),
+					start.replaced);
 				if (start.replaced) {
 					RestartOwn(start.quest);
 				}
@@ -1925,7 +2211,7 @@ namespace RadiantSync
 					// again after a plain stop. Stopped as the family's are (settled, its 1000, its made actors removed).
 					StopTriggered(quest, std::format("player {}'s run {} of it started here with other markers ({})", start.run.origin, start.run.serial, FirstDecisive(mismatches)));
 				} else {
-					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", start.quest).c_str());
+					ConsoleQueue::Run(std::format("stopquest {:08X}", start.quest));
 				}
 				Decline(start.quest, start.run, std::format("started here, it picked other targets ({}), so it was stopped again", FirstDecisive(mismatches)));
 				if (start.replaced) {
@@ -1933,13 +2219,12 @@ namespace RadiantSync
 				}
 				return;
 			}
-			// Before their stages are set here: the fragments of those stages read it, each as it is set (the start-up
-			// stage's, queued by the start, does not).
-			SetStartsOwned(quest);
 			auto stages = start.start.stages;
 			stages.insert(stages.end(), start.stages.begin(), start.stages.end());
 			intros.Forget(start.quest);  // a run started now: what was set for the last one went with its script's state
-			SetIntro(quest, start.run, start.start.intro, stages);
+			// Before their stages are set here: the fragments of those stages read it, each as it is set (the start-up
+			// stage's, queued by the start, does not). The game resets the script first, so both wait for that.
+			WriteScript(quest, start.run, true, start.start.intro, stages);
 			Share(start.quest, start.run, std::move(stages), "started here with their fills", start.newerFills ? *start.newerFills : start.start.fills);
 			if (followed.Follows(start.quest)) {
 				placeBook.Started(start.quest);  // made by this game's start, now: our player has met none of its actors (AlignPlaces)
@@ -2006,7 +2291,7 @@ namespace RadiantSync
 			}
 			const auto aliases = AliasesOf(quest);
 			const auto rules = Rules(aliases);
-			const auto plan = RadiantRules::MakePlan(rules, a_start.fills, Resolve);
+			const auto plan = PlanHere(quest, aliases, rules, a_start.fills);
 			if (!plan.Ok() || VictimLives(quest, rules, plan).empty()) {
 				victimWaits.erase(key);
 				return false;
@@ -2036,7 +2321,7 @@ namespace RadiantSync
 			}
 			const auto aliases = AliasesOf(a_quest);
 			const auto rules = Rules(aliases);
-			const auto plan = RadiantRules::MakePlan(rules, a_start.fills, Resolve);
+			const auto plan = PlanHere(a_quest, aliases, rules, a_start.fills);
 			if (!plan.Ok()) {
 				return plan.fallback;
 			}
@@ -2103,6 +2388,12 @@ namespace RadiantSync
 					RestartOwn(a_start.quest);
 				}
 			};
+			const auto failed = [&](RadiantWaits::Cause a_cause, std::string_view a_why) {
+				Failed(WholeStart(Starting{ .quest = a_start.quest, .run = a_run, .start = a_start, .stages = a_stages, .newerFills = a_newerFills }), a_cause, a_why, a_replaced);
+				if (a_replaced) {
+					RestartOwn(a_start.quest);
+				}
+			};
 			if (!QuestStart::Usable()) {
 				decline(NOT_USABLE);  // before anything is forced
 				return;
@@ -2113,9 +2404,9 @@ namespace RadiantSync
 			}
 			const auto aliases = AliasesOf(a_quest);
 			const auto rules = Rules(aliases);
-			const auto plan = RadiantRules::MakePlan(rules, a_start.fills, Resolve);
+			const auto plan = PlanHere(a_quest, aliases, rules, a_start.fills);
 			if (!plan.Ok()) {
-				decline(plan.fallback);
+				failed(plan.never ? RadiantWaits::Cause::kNever : RadiantWaits::Cause::kLater, plan.fallback);
 				return;
 			}
 			if (const auto lives = VictimLives(a_quest, rules, plan); !lives.empty()) {
@@ -2148,7 +2439,7 @@ namespace RadiantSync
 				const auto kept = std::ranges::find_if(holders, [](const Holder& a_holder) { return !a_holder.yields; });
 				const auto first = RE::TESForm::GetFormByID<RE::TESQuest>(kept != holders.end() ? kept->quest : holders.front().quest);
 				if (kept != holders.end() || a_holdersGone) {
-					decline(std::format("{:08X} '{}' holds its target here ({})", first ? first->GetFormID() : 0u, QuestName(first),
+					failed(RadiantWaits::Cause::kLater, std::format("{:08X} '{}' holds its target here ({})", first ? first->GetFormID() : 0u, QuestName(first),
 						kept != holders.end() ? "a job this player was given, or a friend's run" : "again, after ours gave way"));
 					return;
 				}
@@ -2156,7 +2447,7 @@ namespace RadiantSync
 					next.holders.push_back(holder.quest);
 					REX::INFO("RadiantSync: {:08X} '{}', a job of ours never given to this player, holds a target of player {}'s run {} of {:08X} '{}': stopped for theirs",
 						holder.quest, QuestName(RE::TESForm::GetFormByID<RE::TESQuest>(holder.quest)), a_run.origin, a_run.serial, a_start.quest, QuestName(a_quest));
-					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", holder.quest).c_str());
+					ConsoleQueue::Run(std::format("stopquest {:08X}", holder.quest));
 				}
 				++holdersStopped;
 				next.stopping = true;
@@ -2165,21 +2456,21 @@ namespace RadiantSync
 				return;
 			}
 			if (!Force(a_quest, plan, next.saved)) {
-				decline("an alias of theirs couldn't be forced here");
+				failed(RadiantWaits::Cause::kLater, "an alias of theirs couldn't be forced here");
 				return;
 			}
 			book.Starting(a_start.quest, a_run, a_start.fills);
 			REX::INFO("RadiantSync: starting player {}'s run {} of {:08X} '{}' here with their fills ({} forced)", a_run.origin, a_run.serial, a_start.quest, QuestName(a_quest),
 				plan.forces.size());
 			starting = std::move(next);
-			auto result = QuestStart::Start(a_quest);
-			if (!result.started) {
+			const auto result = [&] {
+				const auto scope = FromPlace(aliases, plan);  // for the game's start alone, however it ends
+				auto       first = QuestStart::Start(a_quest);
 				// A settler of theirs this game has no copy of here (the host's spokesman at a settlement where this game has
 				// no settler): the alias that follows it is loosened, and the run runs here without it.
-				result = StartLoosened(a_quest, starting->unforced, starting->saved, std::move(result),
-					std::format("player {}'s run {}", a_run.origin, a_run.serial));
-			}
-			FinishStart(!result.started, result.why);
+				return first.started ? first : StartLoosened(a_quest, plan.unforced, starting->saved, std::move(first), std::format("player {}'s run {}", a_run.origin, a_run.serial));
+			}();
+			FinishStart(!result.started, result.why, result.noFill || result.wait, plan);
 		}
 
 		float GlobalValue(std::uint32_t a_global)
@@ -2210,8 +2501,12 @@ namespace RadiantSync
 				CountOff(start.quest);
 			}
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(start.quest);
-			if (!quest) {
+			if (!quest || start.over) {
 				book.Refuse(start.quest, start.run);
+				waits.Drop(start.quest, start.run);
+				if (quest && start.replaced) {
+					RestartOwn(start.quest);
+				}
 				return;
 			}
 			StartHere(quest, start.start, start.run, std::move(start.stages), start.replaced, std::move(start.newerFills), !start.holders.empty());
@@ -2297,7 +2592,7 @@ namespace RadiantSync
 				StopTriggered(a_quest, std::format("player {}'s run {} of it runs at its trigger with other markers ({}), and ours gives way", a_run.origin, a_run.serial, a_why), a_ours);
 				return;
 			}
-			RE::Console::ExecuteCommand(std::format("stopquest {:08X}", a_start.quest).c_str());
+			ConsoleQueue::Run(std::format("stopquest {:08X}", a_start.quest));
 		}
 
 		// A friend's run, its turn come: started here with its fills, compared with this game's run of it (that run
@@ -2306,7 +2601,8 @@ namespace RadiantSync
 		{
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_start.quest);
 			const Run  run{ a_start.playerId, a_start.serial };
-			if (!quest || !Official::IsOfficialForm(quest)) {
+			if (!quest || !MayShare(quest)) {
+				waits.Drop(a_start.quest, run);
 				return;
 			}
 			const auto entry = RadiantSync::EntryOf(quest);
@@ -2315,7 +2611,7 @@ namespace RadiantSync
 				return;
 			}
 			const bool running = (quest->data.flags & QUEST_RUNNING) != 0;
-			const auto answer = book.OnStart(a_start.quest, run, running, a_start.fills, Clock::now());
+			const auto answer = book.OnStart(a_start.quest, run, running, a_start.fills, Clock::now(), a_start.fresh);
 			// A raider's gang job where this game's player isn't one: declined before anything here is joined or stopped (a
 			// job of ours with the same targets isn't shared, one with others isn't replaced by a run that can't start).
 			if (answer == Answer::kStart || answer == Answer::kCompare) {
@@ -2357,6 +2653,7 @@ namespace RadiantSync
 			}
 			switch (answer) {
 			case Answer::kIgnore:
+				waits.Drop(a_start.quest, run);
 				return;
 			case Answer::kTake:
 				// Shared here already (taken back from our save, or kept through a reconnect) and sent again by its game: its stages,
@@ -2364,7 +2661,8 @@ namespace RadiantSync
 				// their game has now: an actor made at runtime shared since (its spawn id in place of none), to force our copy in.
 				// And how the job was given, which their script's handler may have set since the first send.
 				// Followed first: its owner's stages are held here before any of its stages is taken (Follow).
-				SetIntro(quest, run, a_start.intro, a_start.stages);
+				waits.Drop(a_start.quest, run);
+				WriteScript(quest, run, false, a_start.intro, a_start.stages);
 				if (Spawned(a_start.quest)) {
 					Follow(a_start.quest, run, a_start.fills);
 				}
@@ -2386,7 +2684,7 @@ namespace RadiantSync
 						if (yielded && OursRun(a_start.quest)) {
 							gaveWay.insert(a_start.quest);  // ours gave way and follows theirs: the owner's stages are held here too (FollowsRun)
 						}
-						SetIntro(quest, run, a_start.intro, a_start.stages);
+						WriteScript(quest, run, false, a_start.intro, a_start.stages);
 						Share(a_start.quest, run, a_start.stages, "it runs here with the same targets", a_start.fills);
 					} else if (yielded) {
 						// The same job at the same trigger with other markers: ours gives way, and theirs starts once it has stopped.
@@ -2395,6 +2693,7 @@ namespace RadiantSync
 						Replace(quest, a_start, run, FirstDecisive(mismatches));
 					} else {
 						Decline(a_start.quest, run, std::format("it runs here already with other targets ({})", FirstDecisive(mismatches)));
+						NotShared(quest, "story.picks_differ");
 					}
 					return;
 				}
@@ -2403,6 +2702,9 @@ namespace RadiantSync
 			}
 			StartHere(quest, a_start, run, {});
 		}
+
+		// The radiants and jobs seen not to run since this world was loaded: one that runs after is a new run (RadiantStart::fresh).
+		std::set<std::uint32_t> seenStopped;
 
 		// A run of ours: the quest handed out here, in a session, the player told of it.
 		void Begin(RE::TESQuest* a_quest)
@@ -2413,11 +2715,12 @@ namespace RadiantSync
 				done.erase(done.begin(), done.end() - Protocol::MAX_RADIANT_STAGES);
 			}
 			auto       fills = FillsOf(a_quest);
-			const auto run = book.Begin(id, self, done, fills);
+			const bool fresh = seenStopped.erase(id) != 0;
+			const auto run = book.Begin(id, self, done, fills, fresh);
 			if (Spawned(id)) {
 				sentFills[id] = fills;  // sent again as they change (ResendChangedFills)
 			}
-			Protocol::RadiantStart start{ 0, id, run.serial, std::move(fills), done, IntroToSend(a_quest) };
+			Protocol::RadiantStart start{ 0, id, run.serial, std::move(fills), done, IntroToSend(a_quest), fresh };
 			outgoing.push_back(Protocol::Encode(start, Protocol::MessageType::kReportRadiantStart));
 			++begun;
 			REX::INFO("RadiantSync: sharing our run {} of {:08X} '{}' ({} fills, {} stage(s) done)", run.serial, id, QuestName(a_quest), start.fills.size(), done.size());
@@ -2438,7 +2741,7 @@ namespace RadiantSync
 				sentFills[a_quest] = fills;
 			}
 			outgoing.push_back(
-				Protocol::Encode(Protocol::RadiantStart{ 0, a_quest, a_run.serial, std::move(fills), done, IntroToSend(quest) }, Protocol::MessageType::kReportRadiantStart));
+				Protocol::Encode(Protocol::RadiantStart{ 0, a_quest, a_run.serial, std::move(fills), done, IntroToSend(quest), book.Fresh(a_quest) }, Protocol::MessageType::kReportRadiantStart));
 		}
 
 		// Our Minutemen settlement jobs: how each was given is kept by its script's story event handler, which runs after
@@ -2475,9 +2778,9 @@ namespace RadiantSync
 		void ResendChangedFills()
 		{
 			for (const auto& [id, run] : book.Ours(self)) {
-				const auto sent = sentFills.find(id);
+				const auto sentBefore = sentFills.find(id);
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
-				if (sent == sentFills.end() || !quest || !(quest->data.flags & QUEST_RUNNING) || FillsOf(quest) == sent->second) {
+				if (sentBefore == sentFills.end() || !quest || !(quest->data.flags & QUEST_RUNNING) || FillsOf(quest) == sentBefore->second) {
 					continue;
 				}
 				SendAgain(id, run);
@@ -2527,7 +2830,7 @@ namespace RadiantSync
 				if (!placeBook.Moves(id, alias, local)) {
 					continue;
 				}
-				RE::Console::ExecuteCommand(std::format("{:08X}.moveto {:08X}", local, a_place.theirs).c_str());
+				ConsoleQueue::Run(std::format("{:08X}.moveto {:08X}", local, a_place.theirs));
 				if (placeActorsMoved++ < LOGGED) {
 					REX::INFO("{}: this game's own {:08X} (alias {}) moved to their reference {:08X} (alias {}): this game's marker leads to where their actor stands", a_who, local,
 						alias, a_place.theirs, a_place.at);
@@ -2744,7 +3047,7 @@ namespace RadiantSync
 		std::optional<RadiantRules::QuestHere> QuestHereOf(std::uint32_t a_id)
 		{
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_id);
-			if (!quest || !Official::IsOfficialForm(quest) || !(quest->data.flags & QUEST_RUNNING) || RadiantSync::ShareOf(quest) != RadiantRules::Share::kShared) {
+			if (!quest || !MayShare(quest) || !(quest->data.flags & QUEST_RUNNING) || RadiantSync::ShareOf(quest) != RadiantRules::Share::kShared) {
 				return std::nullopt;
 			}
 			return RadiantRules::QuestHere{ QuestStageLayout::Done(quest), FillsOf(quest) };
@@ -2760,10 +3063,19 @@ namespace RadiantSync
 			if (!held) {
 				return;
 			}
-			const auto record = std::move(*held);
+			auto record = std::move(*held);
 			held.reset();
+			std::vector<RadiantRules::Saved::Quest> planless;  // a mod's job running here: its run is taken in once the host's plan is here
+			std::erase_if(record.shared, [&](const RadiantRules::Saved::Quest& a_quest) {
+				if (AwaitsPlan(a_quest.quest)) {
+					planless.push_back(a_quest);
+					return true;
+				}
+				return false;
+			});
 			std::vector<RadiantRules::Saved::Quest> kept;  // running still, of another session (or radiants not shared here)
 			const auto shared = book.Restore(record, QuestHereOf, Enabled(), Clock::now(), &kept);
+			kept.insert(kept.end(), planless.begin(), planless.end());
 			if (!kept.empty()) {
 				held = RadiantRules::Saved{ record.session, std::move(kept), {} };  // finished in their session once over (Frame)
 			}
@@ -2822,6 +3134,24 @@ namespace RadiantSync
 		// skipped, quietly). Resolved once the game's data is loaded (the first poll in a session): a load order is
 		// fixed for the life of the process.
 		std::array<std::uint32_t, RadiantRules::RADIANTS.size()> radiantQuests{};
+
+		void SeeStopped()
+		{
+			const auto see = [](std::uint32_t a_id) {
+				const auto quest = a_id ? RE::TESForm::GetFormByID<RE::TESQuest>(a_id) : nullptr;
+				if (quest && !(quest->data.flags & QUEST_RUNNING)) {
+					seenStopped.insert(a_id);
+				} else if (quest && book.Knows(a_id)) {
+					seenStopped.erase(a_id);  // a friend's run of it: ours to begin only after the next stop
+				}
+			};
+			for (std::size_t i = 0; i < RadiantRules::RADIANTS.size(); ++i) {
+				see(radiantQuests[i]);
+			}
+			for (const auto& [id, job] : plannedJobs) {
+				see(id);
+			}
+		}
 		bool                                                      radiantsResolved = false;
 
 		void ResolveRadiants()
@@ -2893,8 +3223,8 @@ namespace RadiantSync
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_id);
 				return a_id != a_except && quest && (quest->data.flags & QUEST_RUNNING) && !StoppingTriggered(a_id) && RadiantRules::HoldsOnRadiant(QuestStageLayout::Done(quest));
 			};
-			// The Brotherhood's assault, each game's own (not in RADIANTS): in DLCRobot.esm, as a_except is.
-			return std::ranges::any_of(TriggeredHere(), holding) || holding((a_except & 0xFF000000u) | RadiantRules::ON_RADIANT_BOS);
+			// The Brotherhood's assault is one of the family (TRIGGERED) since it is shared by its run.
+			return std::ranges::any_of(TriggeredHere(), holding);
 		}
 
 		// Preston's attacks of the host's runs shared here, held back every poll (RadiantRules::HoldsAttack: the script may
@@ -2999,7 +3329,7 @@ namespace RadiantSync
 					// set back as it stops, or no job would roll at that trigger, or at all, here again.
 					StopTriggered(quest, "it was left hollow");
 				} else {
-					RE::Console::ExecuteCommand(std::format("stopquest {:08X}", id).c_str());
+					ConsoleQueue::Run(std::format("stopquest {:08X}", id));
 				}
 				RestartOwn(id, "it was left hollow (nothing stands for its objective)");
 				const char* name = QuestName(quest);
@@ -3008,8 +3338,22 @@ namespace RadiantSync
 		}
 	}
 
+	void SetPlanned(const std::vector<Protocol::StoryQuest>& a_jobs)
+	{
+		std::map<std::uint32_t, PlannedJob> now;
+		for (const auto& job : a_jobs) {
+			RadiantRules::Entry entry{ RadiantRules::NO_FILE, job.quest & 0x00FFFFFFu, {}, RadiantRules::Share::kShared };
+			entry.planned = true;
+			now.emplace(job.quest, PlannedJob{ entry, job.picks });
+		}
+		plannedJobs = std::move(now);
+	}
+
 	const RadiantRules::Entry* EntryOf(const RE::TESQuest* a_quest)
 	{
+		if (const auto planned = PlannedOf(a_quest)) {
+			return &planned->entry;
+		}
 		// Polled for every quest: the form ID alone (cheap) rules out nearly all of them before the file name is compared.
 		if (!a_quest || !RadiantRules::MayBeRadiant(a_quest->GetFormID() & 0x00FFFFFFu)) {
 			return nullptr;
@@ -3110,6 +3454,86 @@ namespace RadiantSync
 			plan.forces.size(), result.why);
 	}
 
+	std::vector<Protocol::RadiantFill> PicksHere(RE::TESQuest* a_quest, std::span<const Protocol::StoryPick> a_picks)
+	{
+		std::vector<Protocol::RadiantFill> out;
+		if (!a_quest || !Calibrated()) {
+			return out;
+		}
+		for (const auto& pick : a_picks) {
+			const auto kind = pick.place ? Kind::kLoc : Kind::kRef;
+			const auto wire = Wire(kind, Here(a_quest, kind, pick.alias), true);
+			out.push_back({ pick.alias, static_cast<std::uint8_t>(kind), wire.value_or(Protocol::RADIANT_UNSHARED_REF) });
+		}
+		return out;
+	}
+
+	std::optional<std::uint32_t> PickHere(const Protocol::RadiantFill& a_fill)
+	{
+		return Resolve(static_cast<Kind>(a_fill.kind), a_fill.form);
+	}
+
+	bool MustFill(RE::TESQuest* a_quest, std::uint32_t a_alias)
+	{
+		if (a_quest) {
+			for (const auto alias : a_quest->aliases) {
+				if (alias && alias->aliasID == a_alias) {
+					return (Flags(alias) & RadiantRules::ALIAS_OPTIONAL) == 0;
+				}
+			}
+		}
+		return false;
+	}
+
+	RadiantRules::InPlace PickInPlace(RE::TESQuest* a_quest, std::span<const Protocol::RadiantFill> a_fills, const Protocol::RadiantFill& a_fill)
+	{
+		if (!a_quest || a_fill.kind != static_cast<std::uint8_t>(Kind::kRef)) {
+			return RadiantRules::InPlace::kNoPlace;
+		}
+		return InPlaceHere(AliasesOf(a_quest), a_fills, a_fill.alias, a_fill.form);
+	}
+
+	std::string StartWithPicks(RE::TESQuest* a_quest, std::span<const Protocol::RadiantFill> a_fills, std::span<const Protocol::RadiantFill> a_fromPlace)
+	{
+		if (!a_quest || !Calibrated()) {
+			return "this game's aliases can't be read";
+		}
+		if (!QuestStart::Usable()) {
+			return std::string{ NOT_USABLE };
+		}
+		RadiantRules::Plan plan;
+		for (const auto& fill : a_fills) {
+			plan.forces.push_back({ fill.alias, static_cast<Kind>(fill.kind), fill.form });
+		}
+		const auto aliases = AliasesOf(a_quest);
+		for (const auto& fill : a_fromPlace) {
+			plan.fromPlace.push_back({ fill.alias, fill.form, true });
+			const auto             it = std::ranges::find_if(aliases, [&](const GameAlias& a_entry) { return a_entry.rules.id == fill.alias; });
+			const std::string_view aliasInFiles = it != aliases.end() ? std::string_view{ it->name } : std::string_view{};  // the quest's own, as the game's files have it
+			REX::INFO("RadiantSync: {:08X} '{}': {:08X} isn't loaded here, and the friend's place has it, so the game takes it from there", a_quest->GetFormID(), aliasInFiles, fill.form);
+		}
+		std::vector<Saved> saved;
+		if (!Force(a_quest, plan, saved)) {
+			return "one of them couldn't be forced";
+		}
+		for (const auto& entry : saved) {
+			if (const auto ref = AsRef(entry.alias)) {
+				ref->conditions = nullptr;
+			} else if (const auto loc = AsLoc(entry.alias)) {
+				loc->conditions = nullptr;
+			}
+		}
+		const auto result = [&] {
+			const auto scope = FromPlace(aliases, plan);  // for the game's start alone
+			return QuestStart::Start(a_quest);
+		}();
+		Restore(saved);
+		if (result.started) {
+			return {};
+		}
+		return (result.why.empty() ? std::string{ "the game refused" } : result.why) + (result.noFill ? "; it couldn't fill " + BlameHere(a_quest, plan.forces, plan.fromPlace) : std::string{});
+	}
+
 	void SetLocalPlayer(std::uint32_t a_id)
 	{
 		self = a_id;
@@ -3130,6 +3554,9 @@ namespace RadiantSync
 			return;
 		}
 		const Run run{ a_start.playerId, a_start.serial };
+		if (waits.Heard(a_start, Clock::now())) {
+			return;  // refused here before, and asked again in its time with what this send brings
+		}
 		// The run sent again while its first send is being started here, or waits its turn: the newer fills are kept (an
 		// actor of theirs shared since, to force our copy in once it runs) and its stages join those that came meanwhile.
 		if (starting && starting->run == run && starting->quest == a_start.quest) {
@@ -3146,7 +3573,9 @@ namespace RadiantSync
 			}
 		}
 		if (pending.size() >= MAX_PENDING) {
+			const auto first = std::move(pending.front());
 			pending.pop_front();
+			Failed(first, RadiantWaits::Cause::kLater, "too many friends' jobs wait their turn");
 		}
 		pending.push_back(a_start);
 	}
@@ -3157,6 +3586,24 @@ namespace RadiantSync
 			return;
 		}
 		const Run run{ a_stage.origin, a_stage.serial };
+		if (a_stage.stage == RUN_OVER) {
+			// Its owner's run ended: not started here any more. A run shared here ends by its own stages, as before.
+			if (a_stage.playerId != run.origin) {
+				return;
+			}
+			const bool waited = waits.Drop(a_stage.quest, run);
+			const bool queued = std::erase_if(pending, [&](const Protocol::RadiantStart& a_start) { return a_start.quest == a_stage.quest && Run{ a_start.playerId, a_start.serial } == run; }) != 0;
+			if (starting && starting->run == run && starting->quest == a_stage.quest) {
+				starting->over = true;
+			}
+			if (waited || queued) {
+				REX::INFO("RadiantSync: player {}'s run {} of {:08X} is over before it could be started here", run.origin, run.serial, a_stage.quest);
+			}
+			return;
+		}
+		if (waits.Stage(a_stage.quest, run, a_stage.stage)) {
+			return;
+		}
 		if (starting && starting->run == run && starting->quest == a_stage.quest) {
 			starting->stages.push_back(a_stage.stage);
 			return;
@@ -3172,6 +3619,7 @@ namespace RadiantSync
 
 	void OnPlayerJoined()
 	{
+		waits.Joined(Clock::now());
 		if (!Enabled() || self == 0) {
 			return;
 		}
@@ -3187,6 +3635,7 @@ namespace RadiantSync
 		// the server holds the word of a second load within two seconds of the first): such a run is one they still have.
 		void OwnerGone(std::uint32_t a_playerId, std::string_view a_what, std::chrono::steady_clock::duration a_grace = {})
 		{
+			waits.OwnerAway(a_playerId, Clock::now(), a_grace);
 			for (const auto id : followed.OwnerGone(a_playerId, Clock::now(), a_grace)) {
 				forced.erase(id);
 				placeBook.Forget(id);
@@ -3406,7 +3855,8 @@ namespace RadiantSync
 		RestartFrame();
 		TriggerStopFrame(now, a_inSession && Spawns::StopsBooked());
 		HeldFrame(now);
-		if (held && a_inSession && self != 0 && Enabled() && std::ranges::contains(held->shared, session, &RadiantRules::Saved::Quest::session)) {
+		if (held && a_inSession && self != 0 && Enabled() &&
+			std::ranges::any_of(held->shared, [](const RadiantRules::Saved::Quest& q) { return q.session == session && !AwaitsPlan(q.quest); })) {
 			Adopt();  // welcomed before the world was loaded
 		}
 		// A run held for its session (out of it, or in another) whose quest stops here (or runs for another run) is over
@@ -3416,7 +3866,7 @@ namespace RadiantSync
 			RadiantRules::Saved over{ held->session, {}, {} };
 			std::erase_if(held->shared, [&](const RadiantRules::Saved::Quest& a_quest) {
 				const auto here = QuestHereOf(a_quest.quest);
-				if (here && RadiantRules::TargetsOf(here->fills) == a_quest.targets) {
+				if ((here && RadiantRules::TargetsOf(here->fills) == a_quest.targets) || AwaitsPlan(a_quest.quest)) {
 					return false;
 				}
 				over.shared.push_back(a_quest);
@@ -3446,10 +3896,11 @@ namespace RadiantSync
 				} else if (now - starting->since >= limit) {
 					const auto stuck = std::move(*starting);
 					starting.reset();
-					Decline(stuck.quest, stuck.run,
+					Failed(WholeStart(stuck), RadiantWaits::Cause::kLater,
 						StopUnderWay(quest)            ? std::format("the last run of it here didn't come to an end ({})", QuestStartRules::Why(QuestStart::Judge(quest))) :
 						HoldersStopping(stuck.holders) ? std::string{ "a job of ours holding its target here didn't come to an end" } :
-						                                 std::string{ "a Rogue Robot job of ours at its trigger didn't come to an end" });
+						                                 std::string{ "a Rogue Robot job of ours at its trigger didn't come to an end" },
+						stuck.replaced);
 					if (stuck.replaced && !running) {
 						if (stuck.uncount) {
 							CountOff(stuck.quest);
@@ -3477,6 +3928,14 @@ namespace RadiantSync
 				continue;
 			}
 			stopped.erase(id);
+			if (a_inSession) {
+				// A friend's game that couldn't start our run yet starts it no more. After the stages that ended it, which are sent by now.
+				for (const auto& run : book.RunsOf(id)) {
+					if (run.origin == self) {
+						outgoing.push_back(Protocol::Encode(Protocol::RadiantStage{ 0, id, run.origin, run.serial, RUN_OVER }, Protocol::MessageType::kReportRadiantStage));
+					}
+				}
+			}
 			book.Ended(id, now);
 			Unfollow(id);
 			sentFills.erase(id);
@@ -3489,11 +3948,13 @@ namespace RadiantSync
 			SweepHollow(now);  // a hollow job of ours is nobody's, in or out of a session
 		}
 		HoldAttacks(now);  // the host's attack the only one: ours held back while theirs is shared here, let go after
+		ScriptFrame(a_inSession && Enabled());  // what a run started here still has to have in its script, before its stages
 		SweepIntros(a_inSession && Enabled());  // Preston's offer set here for a friend's job: cleared as it is taken, or shared no more
 
 		if (!a_inSession || !Enabled() || self == 0 || Story::InOpening()) {
 			if (!Enabled()) {
 				pending.clear();
+				waits.EndSession();
 				victimWaits.clear();
 			}
 			return;
@@ -3505,7 +3966,13 @@ namespace RadiantSync
 		ResendChangedIntro(now);
 		Refill(now);
 
-		// Friends' runs, one at a time, with the game running (a start runs scripts).
+		// Friends' runs, one at a time, with the game running (a start runs scripts). One refused before, its time come, after the
+		// new ones.
+		if (!starting && pending.empty() && !Paused()) {
+			if (auto again = waits.Due(now)) {
+				pending.push_back(std::move(*again));
+			}
+		}
 		if (!starting && !pending.empty() && !Paused()) {
 			auto next = std::move(pending.front());
 			pending.pop_front();
@@ -3519,6 +3986,7 @@ namespace RadiantSync
 		// Runs of ours: a shared radiant handed out here (an objective shown, or a death's as soon as it runs:
 		// RadiantRules::Handed), not one of a friend's. An attack only if this game hosts (RadiantRules::Begins).
 		ResolveRadiants();
+		SeeStopped();
 		for (std::size_t i = 0; i < RadiantRules::RADIANTS.size(); ++i) {
 			const auto  id = radiantQuests[i];  // 0: the add-on is not in this load order
 			const auto& entry = RadiantRules::RADIANTS[i];
@@ -3550,15 +4018,30 @@ namespace RadiantSync
 			}
 			Begin(quest);
 		}
+		for (const auto& [id, job] : plannedJobs) {
+			if (book.Shares(id) || book.IsStarting(id) || std::ranges::any_of(pending, [&](const Protocol::RadiantStart& a_start) { return a_start.quest == id; })) {
+				continue;
+			}
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
+			if (quest && (quest->data.flags & QUEST_RUNNING) && !quest->promoteTask) {
+				Begin(quest);
+			}
+		}
 	}
 
 	void FrameUnsynced()
 	{
+		scriptsOwed.Clear();  // no run is shared with quest sync off
 		if (!WorldSync::InWorld() || (attacksHeld.empty() && !attacksLoaded && settlersOwed.empty() && intros.Empty())) {
 			return;
 		}
 		HoldAttacks(Clock::now());  // nothing is shared with quest sync off (Enabled), so every one held is let go
 		SweepIntros(false);         // and what was set here of how a friend's job was given is cleared
+	}
+
+	bool ScriptOwed(std::uint32_t a_quest)
+	{
+		return scriptsOwed.Waits(a_quest);
 	}
 
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing()
@@ -3570,6 +4053,7 @@ namespace RadiantSync
 	{
 		AbortStart();
 		pending.clear();
+		waits.EndSession();
 		victimWaits.clear();
 		if (session != 0) {
 			// Shared again as they were if the player comes back to this session (Adopt), with any kept from another.
@@ -3590,6 +4074,7 @@ namespace RadiantSync
 		stopped.clear();
 		introSent.Clear();
 		gaveWay.clear();  // followed no more: the holds are let go (HeldFrame)
+		scriptsOwed.Clear();
 		// What this game set of how friends' jobs were given (intros) is cleared in their scripts by the next poll
 		// (SweepIntros: no run is shared any more), for the jobs not taken; back in the session it is set again.
 		inSession = false;
@@ -3599,6 +4084,7 @@ namespace RadiantSync
 	{
 		AbortStart();
 		pending.clear();
+		waits.Clear();
 		victimWaits.clear();
 		book.Clear();
 		followed.Clear();
@@ -3607,6 +4093,7 @@ namespace RadiantSync
 		sentFills.clear();
 		stopped.clear();
 		introSent.Clear();  // intros: cleared in the scripts by the next poll, the book knowing no run now (SweepIntros)
+		scriptsOwed.Clear();
 		gaveWay.clear();
 		outgoing.clear();
 		session = 0;
@@ -3624,14 +4111,17 @@ namespace RadiantSync
 		repairDue = true;  // the save's held marks of runs no longer followed are let go a moment after the load (RepairHeld)
 		repairAt.reset();
 		pending.clear();
+		waits.EndSession();
 		victimWaits.clear();
 		book.Reloaded();
+		seenStopped.clear();
 		followed.Reset();  // a friend's run the save shares again is followed again when their game sends it (kTake)
 		forced.clear();
 		placeBook.Clear();
 		sentFills.clear();
 		hollow.Clear();  // counted from the load
 		introSent.Clear();
+		scriptsOwed.Clear();  // the loaded world's scripts are past their starts, and theirs send their runs again
 		attacksHeld.clear();
 		settlersHeld.clear();
 		settlersOwed.clear();  // the loaded world's held sizes are given back by its let-go (attacksLoaded)
@@ -3702,12 +4192,12 @@ namespace RadiantSync
 
 	std::string Describe()
 	{
-		return std::format("radiants: runs={} begun={} joined={} declined={} sent={} taken={} pending={} restarted={} restored={} finished={} followedActors={} unfollowed={} refilled={} refillsFailed={} refillsRetried={} refillsHeld={} refillsGivenUp={} forceCalls={}/{} forceDirect={} forceWaits={} resentFills={} hollowRestarted={} attacksHeld={} attackHolds={} attacksLet={} attacksResumed={} attackTimersCancelled={} settlersHeld={} settlersRaised={} settlersLet={} settlersOwed={} startsOwnedSet={} placesAsked={} placesAligned={} placesWaiting={} placesGivenUp={} placeActorsMoved={}{}",
-			book.Size(), begun, joined, declined, sent, taken, pending.size(), restarted, restored, book.Finished(), followed.Size(), unfollowed, refilled, refillsFailed, refillsRetried,
+		return std::format("radiants: runs={} begun={} joined={} declined={} sent={} taken={} pending={} waiting={} restarted={} restored={} finished={} followedActors={} unfollowed={} refilled={} refillsFailed={} refillsRetried={} refillsHeld={} refillsGivenUp={} forceCalls={}/{} forceDirect={} forceWaits={} resentFills={} hollowRestarted={} attacksHeld={} attackHolds={} attacksLet={} attacksResumed={} attackTimersCancelled={} settlersHeld={} settlersRaised={} settlersLet={} settlersOwed={} startsOwnedSet={} placesAsked={} placesAligned={} placesWaiting={} placesGivenUp={} placeActorsMoved={}{}",
+			book.Size(), begun, joined, declined, sent, taken, pending.size(), waits.Size(), restarted, restored, book.Finished(), followed.Size(), unfollowed, refilled, refillsFailed, refillsRetried,
 			refillsHeld, refillsGivenUp, forceCallsRan.load(), forceCallsCancelled.load(), forceDirect, forceWaits, resentFills,
 			hollowRestarted, attacksHeld.size(), attackHolds, attacksLet, attacksResumed, attackTimersCancelled, settlersHeld.size(), settlersRaised, settlersLet, settlersOwed.size(), ownedSet, placesAsked, placesAligned, placesWaiting, placesGivenUp, placeActorsMoved, starting ? " starting" : "") +
-		       std::format(" introsWatched={} introsResent={} introsSet={} introsKept={} introsCleared={} introsReleased={}; ", introSent.Size(), introsResent, introsSet,
-				   intros.Size(), introsCleared, introsReleased) +
+		       std::format(" introsWatched={} introsResent={} introsSet={} introsKept={} introsCleared={} introsReleased={} scriptsOwed={} scriptsLate={}; ", introSent.Size(), introsResent, introsSet,
+				   intros.Size(), introsCleared, introsReleased, scriptsOwed.Quests().size(), scriptsLate) +
 		       std::format("triggerYields={} triggerKept={} triggerStops={} triggerStopped={} triggerRearms={} triggerSwept={} onRadiantCleared={} ownersHeld={} ownersHeldNow={} "
 						   "ownersSet={} ownersOwed={} ownersReleased={} ownersLate={} ownersAdopted={} ownersRepaired={} triggerRebooked={} triggerStoppedDirect={} triggerGivenUp={} triggerRearmedDirect={} holdersStopped={}; ",
 				   triggerYields, triggerKept, triggerStops.size(), triggerStopped, triggerRearms, triggerSwept, onRadiantCleared, stagesHeld, holds.size(), heldSet, owed.size(),

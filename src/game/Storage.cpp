@@ -4,12 +4,13 @@
 #include "Text.h"
 #include "game/Equipment.h"
 #include "game/Hud.h"
+#include "game/ItemCopies.h"
 #include "game/LootScope.h"
 #include "game/LootSync.h"
 #include "game/OpenMenus.h"
 #include "game/SaveGuard.h"
 #include "game/SupplyLines.h"
-#include "game/TextureFlush.h"
+#include "game/HookChain.h"
 #include "game/WorkshopSync.h"
 #include "game/WorldSync.h"
 
@@ -191,10 +192,10 @@ namespace Storage
 			benches.clear();
 		}
 
+		// An item an inventory holds (ItemCopies::InventoryObject): a friend's move names nothing else.
 		RE::TESBoundObject* Object(std::uint32_t a_item)
 		{
-			const auto form = RE::TESForm::GetFormByID(a_item);
-			return form ? form->As<RE::TESBoundObject>() : nullptr;
+			return ItemCopies::InventoryObject(a_item);
 		}
 
 		std::int64_t CountIn(RE::TESObjectREFR* a_ref, RE::TESBoundObject* a_object)
@@ -494,16 +495,25 @@ namespace Storage
 			}
 			const std::array<std::pair<std::uintptr_t, const char*>, 2> sites{ { { COLLECT_LINKED.address() + COLLECT_LINKED_CALL, "workshop mode" },
 				{ CRAFTING_GATHER.address() + CRAFTING_GATHER_CALL, "the crafting menus" } } };
-			originalAddOthers = reinterpret_cast<AddOthersFn>(ADD_OTHER_CONTAINERS.address());
-			for (const auto& [site, what] : sites) {
-				std::array<std::uint8_t, 5> bytes{};
-				std::memcpy(bytes.data(), reinterpret_cast<const void*>(site), bytes.size());
-				if (TextureFlush::CallTarget(bytes, site) != ADD_OTHER_CONTAINERS.address()) {
+			// The two calls share the hook and so one original (HookChain::Pick). It is the game's AddOtherContainers while either
+			// still calls it, or another plugin's hook of it when that plugin has both (ours then goes in front of it and calls it).
+			std::array<HookChain::Found, 2> found{};
+			for (std::size_t i = 0; i < sites.size(); ++i) {
+				found[i] = HookChain::AtCall(sites[i].first, ADD_OTHER_CONTAINERS.address());
+			}
+			const auto pick = HookChain::Pick(found, ADD_OTHER_CONTAINERS.address());
+			if (pick) {
+				originalAddOthers = reinterpret_cast<AddOthersFn>(*pick);  // set before the first patch, so the hook never finds none
+			}
+			for (std::size_t i = 0; i < sites.size(); ++i) {
+				const auto& [site, what] = sites[i];
+				if (!HookChain::Joins(found[i], pick)) {
 					REX::WARN("Storage: {}' gather doesn't call Workshop::AddOtherContainers where 1.11.240 does (another plugin's patch?); a friend's builds there use our own "
 							  "world's supply lines",
 						what);
 					continue;
 				}
+				HookChain::Note(found[i], std::format("Storage: {}' gather", what));
 				trampoline.write_call<5>(site, &GatherHook);
 				REX::INFO("Storage: {}' gather hooked ({:X}): at the host's workbench it finds the workbenches the host's supply lines link", what, site);
 			}
@@ -1264,7 +1274,8 @@ namespace Storage
 		{
 			const auto slot = a_vtable + sizeof(void*);
 			const auto current = *reinterpret_cast<const std::uintptr_t*>(slot);
-			if (current != a_run.address()) {
+			// The game's Run, or another plugin's hook of the slot (ours then calls it).
+			if (!HookChain::Note(HookChain::AtSlot(current, a_run.address()), std::format("Storage: the scripts' {}", a_name))) {
 				REX::WARN("Storage: the scripts' {} isn't where 1.11.240 has it (another plugin's patch?): a script's {} at the host's workbench counts as a move of ours", a_name,
 					a_name);
 				return false;

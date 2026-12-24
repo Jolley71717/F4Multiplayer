@@ -54,6 +54,9 @@ namespace
 		facts.pieceKnown = true;
 		facts.pieceOfBench = true;
 		facts.assignable = true;
+		facts.scripted = true;
+		facts.registered = true;
+		facts.playerAssignable = true;
 		return facts;
 	}
 
@@ -178,6 +181,20 @@ TEST("settler requests: the hooks' view knows the workbench it was made at and t
 	CHECK(npc->copy);
 	CHECK(!view.Settler(UNNAMED, true).has_value());
 	CHECK(!view.Settler(OURS, false).has_value());  // (a runtime reference that isn't an actor: the main thread decides)
+	CHECK(!view.Settler(PLUGIN, true)->theirs);  // named by no one
+
+	// a plugin's NPC another player's game holds (the host's named settler, a friend's companion), whatever the order given
+	constexpr std::uint32_t STURGES = 0x0001E7D7;
+	view.Set(true, BENCH, true, { Npc{ OURS, true, false } }, { STURGES, PLUGIN });
+	npc = view.Settler(PLUGIN, true);
+	REQUIRE(npc.has_value());
+	CHECK(npc->shared);
+	CHECK(!npc->copy);
+	CHECK(npc->theirs);
+	CHECK(view.Settler(STURGES, true)->theirs);
+	CHECK(!view.Settler(STURGES, false)->theirs);  // not an actor: nobody's
+	CHECK(!view.Settler(0x0001A4D7, true)->theirs);
+	CHECK(!view.Settler(OURS, true)->theirs);
 
 	// made at no workbench (workshop mode closed), and cleared (a load, leaving): nothing runs, nothing named
 	view.Set(true, 0, true, { Npc{ OURS, true, false } });
@@ -186,6 +203,7 @@ TEST("settler requests: the hooks' view knows the workbench it was made at and t
 	view.Clear();
 	CHECK(!view.HandsOver());
 	CHECK(!view.Settler(OURS, true).has_value());
+	CHECK(!view.Settler(PLUGIN, true)->theirs);
 	CHECK(!view.HostRuns(BENCH).has_value());
 }
 
@@ -411,6 +429,27 @@ TEST("settler requests: the host's game refuses in order: the settlement, its be
 	facts = Fine();
 	facts.assignable = false;  // a chair, a wall
 	CHECK(SettlerRequests::Refusal(facts) == Why::kNotAssignable);
+}
+
+TEST("settler requests: the host's game assigns only what the game's own command would: a scripted, registered piece open to the player")
+{
+	auto facts = Fine();
+	facts.scripted = false;  // no workshop object script: the script's assignment would take nothing
+	CHECK(SettlerRequests::Refusal(facts) == Why::kNotAssignable);
+	facts = Fine();
+	facts.registered = false;  // the script's workshopID still -1: AssignActorToObject would do nothing, silently
+	CHECK(SettlerRequests::Refusal(facts) == Why::kNotAssignable);
+	facts = Fine();
+	facts.playerAssignable = false;  // the data's NoAssignment pieces: the game's own command shows its refusal message
+	CHECK(SettlerRequests::Refusal(facts) == Why::kNotAssignable);
+	// A piece that isn't the bench's own is still "no such piece", whatever its script says.
+	facts.pieceOfBench = false;
+	CHECK(SettlerRequests::Refusal(facts) == Why::kNoSuchPiece);
+	// The settler's reasons come first.
+	facts = Fine();
+	facts.playerAssignable = false;
+	facts.companion = true;
+	CHECK(SettlerRequests::Refusal(facts) == Why::kNoSuchSettler);
 }
 
 TEST("settler requests: the console line names the workshop's own script, the settler and the piece")

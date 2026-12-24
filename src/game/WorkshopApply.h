@@ -28,7 +28,9 @@
 //   void MoveAcross(const Copy&, item)                   moves a piece of the world itself into the cell its new spot is in, as the
 //                                                        mover's own drop did (Loaded(item) has said that cell is attached here)
 //   void Keep(const Copy&, item)                         ours from now on, as the copy of that report (its workbench)
-//   void Discard(const Copy&)                            deleted, in time
+//   void Discard(const Copy&)                            deleted, in time (what our player kept in it to their pockets)
+//   void DiscardInto(const Copy&, const Copy& heir)      deleted, in time: what our player kept in it into heir, the copy kept
+//                                                        of the same piece, never their pockets
 //   Placeable CanPlace(item)
 //   std::optional<Copy> FindExisting(item)               a thing of the same object at the spot no copy of this run is (never a piece of ours); only one that CarriesKeyword is taken over
 //   bool MadeByUs(const Copy&)                           a copy of this kind made it (it carries the keyword that keeps
@@ -42,7 +44,9 @@
 //   void Empty(const Copy&)                              takes out what a container's base came with (Placeable::kStocked)
 //   bool ScrapWorldRef(item)                             false until the reference is loaded here
 //   bool OwnLoaded(item)                                 a piece of the world itself (item.refId): ours is in memory
+//   bool OwnWaits(item)                                  ... but whether a friend may move it can't be told yet
 //   std::optional<Copy> OwnPiece(item)                   ours, if a friend may move it (none: refused)
+//   bool LinkOwn(const Copy&, item)                      linked to its workbench if it wasn't (UnlinkedPiece.h); true if so
 namespace WorkshopApply
 {
 	struct Counts
@@ -58,6 +62,7 @@ namespace WorkshopApply
 		std::uint32_t movedOwn = 0;      // pieces of the world itself another player moved: ours moved
 		std::uint32_t movedOwnAcross = 0;  // ... of those, ours taken into the next cell with it (MoveAcross)
 		std::uint32_t ownRefused = 0;    // ... but not one a friend may move (see OwnPiece)
+		std::uint32_t ownLinked = 0;     // ... linked to the workbench here first, as the mover's own drop did (LinkOwn)
 		std::uint32_t refound = 0;       // copies the cheap look missed (their cell just attached) that Place's own look found (Refind)
 		std::uint32_t olderForgotten = 0;  // waiting moves or scraps of a piece of the world made old by a newer one (ForgetOlderOf)
 		std::uint32_t oursThere = 0;     // no copy made: a piece of ours, the same object, stands at the spot
@@ -69,13 +74,22 @@ namespace WorkshopApply
 
 	inline constexpr int MAX_LEFTOVERS = 8;  // removed at one spot in one go: a guard, should one not go at once
 
+	// A friend scrapped the piece: what their game said of it (its power, damage, animation, whether it is open) goes. The next
+	// one they build may have its ID, and so its key.
+	template <class Key, class... Mirrors>
+	void ForgetStates(const Key& a_key, Mirrors&... a_mirrors)
+	{
+		(a_mirrors.Forget(a_key), ...);
+	}
+
 	// A copy is a reference made at runtime in its cell, not a persistent one: when the cell unloads, the game writes it to
 	// the cell's record of changes and frees it, and makes it again from that record when the cell loads again, under the same
 	// form ID but as a new reference. The handle kept for it then names nothing, for good (the rig, after a trip to another
 	// settlement and back: every copy's handle 00000000, the references standing under their IDs). So a copy is kept with its
 	// form ID and base too, and the reference under that ID is taken for it again when: an ID made at runtime (FF), the same
-	// object, and not deleted. A created ID is given out again only after its reference is deleted and let go, and a copy
-	// is deleted only by us, as it leaves our list.
+	// object, and not deleted. A created ID is given out again only after its reference is deleted and let go. We delete
+	// a copy as it leaves our list, but a destruction stage of our own game's may delete one too: once seen deleted it is
+	// never looked for under its ID again (Copy::gone, CopyIds.h).
 	constexpr bool SameCopy(std::uint32_t a_id, std::uint32_t a_baseNow, std::uint32_t a_base, bool a_deleted)
 	{
 		return (a_id >> 24) == 0xFF && a_base != 0 && a_baseNow == a_base && !a_deleted;
@@ -150,15 +164,21 @@ namespace WorkshopApply
 	// A save may hold copies that doubled what stood at the spot: an older version placed a piece once its workbench was
 	// in our worldspace, its own cell loaded or not, and so over what stood there unseen (the save's copy,
 	// after a load away from the settlement, or a piece of ours). Two at one spot flicker. All but the one kept go.
+	// What our player kept in a leftover goes into the copy kept of the same piece (the rig: two crates at one spot after a
+	// load, the empty one kept and the stash one emptied into the pockets); with none kept (a piece of ours there), to them.
 	template <class World>
-	void DiscardLeftovers(World& a_world, const Protocol::WorkshopItem& a_item, Counts& a_counts)
+	void DiscardLeftovers(World& a_world, const Protocol::WorkshopItem& a_item, Counts& a_counts, const typename World::Copy* a_kept)
 	{
 		for (int i = 0; i < MAX_LEFTOVERS; ++i) {
 			const auto leftover = a_world.LeftoverAt(a_item);
 			if (!leftover) {
 				return;
 			}
-			a_world.Discard(*leftover);
+			if (a_kept) {
+				a_world.DiscardInto(*leftover, *a_kept);
+			} else {
+				a_world.Discard(*leftover);
+			}
 			++a_counts.leftovers;
 		}
 	}
@@ -280,12 +300,18 @@ namespace WorkshopApply
 			if (!a_world.OwnLoaded(a_item)) {
 				return false;  // waits for its cell
 			}
+			if (a_world.OwnWaits(a_item)) {
+				return false;  // ... or for its workbench's build area
+			}
 			const auto own = a_world.OwnPiece(a_item);
 			const auto now = own ? a_world.StandingOf(*own) : std::nullopt;
 			if (!now || now->base != a_item.base) {
 				++a_counts.ownRefused;
 				return true;
 			}
+			// Before the move, and also when it stands there already (a loose thing the physics share moved): the link is what
+			// lets a later scrap or store of it through.
+			a_counts.ownLinked += a_world.LinkOwn(*own, a_item) ? 1 : 0;
 			switch (WorkshopMove::HowToMove(now->at, WorkshopMove::Of(a_item), now->cell)) {
 			case WorkshopMove::How::kStay:
 				break;
@@ -305,6 +331,22 @@ namespace WorkshopApply
 			}
 			return true;
 		}
+		// A copy of this very piece that goes because it is made again below (moved to another cell, or a cell apart at its
+		// spot): it goes once the new one stands, and what our player kept in it goes into the new one (DiscardInto), never
+		// into their pockets. If none is made after all (the piece can't be placed here, a piece of ours is there), it goes
+		// as any copy does. Each such copy is handed the one copy that stands, never another that goes too: one handed to a
+		// copy going waited in the graveyard past that one's delete, and what it held went to the pockets after all.
+		std::vector<typename World::Copy> remade;
+		const auto                        settle = [&](const typename World::Copy* a_heir) {
+            for (const auto& old : remade) {
+                if (a_heir) {
+                    a_world.DiscardInto(old, *a_heir);
+                } else {
+                    a_world.Discard(old);
+                }
+            }
+            remade.clear();
+		};
 		if (const auto it = a_copies.find(a_key); it != a_copies.end()) {
 			auto now = a_world.StandingOf(it->second);
 			if (!now) {
@@ -323,11 +365,16 @@ namespace WorkshopApply
 				// made again (or the new thing made), below.
 				++(now->base == a_item.base ? a_counts.recreated : a_counts.baseMismatch);
 			}
-			a_world.Discard(it->second);
+			if (now && now->base == a_item.base) {
+				remade.push_back(it->second);  // the same piece, made again below
+			} else {
+				a_world.Discard(it->second);  // gone, or another thing under its ID now: what our player kept in it comes to them
+			}
 			a_copies.erase(it);  // (or the game dropped it)
 		}
 		const auto placeable = a_world.CanPlace(a_item);
 		if (placeable == Placeable::kNo) {
+			settle(nullptr);
 			return true;
 		}
 		if (placeable == Placeable::kFrame) {
@@ -337,6 +384,7 @@ namespace WorkshopApply
 				a_world.Discard(*left);
 				++a_counts.framesCleared;
 			}
+			settle(nullptr);
 			return true;
 		}
 		if (a_world.OursAt(a_item)) {
@@ -344,7 +392,8 @@ namespace WorkshopApply
 			// too, linked to our workbench, with its settler's job. A copy over it would double it, and taking it over would
 			// make it a copy: out of workshop mode's reach, off our workbench, and deleted when the session ends.
 			++a_counts.oursThere;
-			DiscardLeftovers(a_world, a_item, a_counts);
+			settle(nullptr);
+			DiscardLeftovers(a_world, a_item, a_counts, nullptr);
 			return true;
 		}
 		if (const auto twin = TwinOf(a_world, a_copies, a_key, a_item)) {
@@ -352,38 +401,41 @@ namespace WorkshopApply
 			// the second's would double it. Kept, for when the first's copy goes or moves (Untwin).
 			a_twins.insert_or_assign(a_key, Twin<Key>{ *twin, a_item });
 			++a_counts.twinned;
+			settle(nullptr);
 			return true;
 		}
-		if (placeable == Placeable::kStocked) {
-			// A copy a save kept (an older version made them full) may hold what its base came with: it goes
-			// (what the player kept in it comes to them first), and an empty one is made below.
-			if (const auto existing = a_world.FindExisting(a_item); existing && a_world.CarriesKeyword(*existing)) {
-				a_world.Discard(*existing);
-			}
-		} else if (const auto existing = a_world.FindExisting(a_item); existing && a_world.CarriesKeyword(*existing)) {
+		if (const auto existing = a_world.FindExisting(a_item); existing && a_world.CarriesKeyword(*existing)) {
 			// Only one of ours left by an earlier session (its keyword): a container of the player's own at the spot that
 			// nothing links to a workbench is theirs, never taken over as a copy (it would go, its contents with it, as the
 			// session ends). The copy is made beside it below.
+			// A copy of a container whose base comes stocked is taken over too, as it is: its copy was emptied as it was
+			// made (since 0.8.7), so what it holds is what our player kept in it. Replaced, that went into their pockets
+			// every time its cell attached after a load (a friend's stash in the host's locker, at every walk back).
 			const auto now = a_world.StandingOf(*existing);
 			if (now && Follow(a_world, *existing, *now, a_item, a_counts)) {
 				a_copies.emplace(a_key, *existing);
 				a_world.Keep(*existing, a_item);
 				++a_counts.adopted;
-				DiscardLeftovers(a_world, a_item, a_counts);
+				settle(&*existing);
+				DiscardLeftovers(a_world, a_item, a_counts, &*existing);
 				return true;
 			}
-			a_world.Discard(*existing);  // at the spot, but a cell apart (on its edge): made again, below
+			// At the spot, but a cell apart (on its edge): made again, below, and what our player kept in it goes into the new one.
+			remade.push_back(*existing);
 			++a_counts.recreated;
 		}
 		if (const auto made = a_world.Create(a_item)) {
 			if (placeable == Placeable::kStocked) {
-				a_world.Empty(*made);  // as the workshop builds it: empty
+				a_world.Empty(*made);  // as the workshop builds it: empty (before what our player kept in the old one goes in)
 				++a_counts.emptied;
 			}
 			a_copies.emplace(a_key, *made);
 			a_world.Keep(*made, a_item);
 			++a_counts.placed;
-			DiscardLeftovers(a_world, a_item, a_counts);
+			settle(&*made);  // before the leftovers are looked for: gone, it is none of them
+			DiscardLeftovers(a_world, a_item, a_counts, &*made);
+		} else {
+			settle(nullptr);
 		}
 		return true;
 	}

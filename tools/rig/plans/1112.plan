@@ -1,0 +1,49 @@
+# 1112.plan: goals that can be done in any order. Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1112
+# The Grand Tour (DLC04MQ03, Nuka-World's 000803) shows a flag to raise in each of five parks: 110, 210, 310, 410 and 510. A game
+# that raised a later-numbered flag first dropped a friend's lower one as passed (issue 585). Here the host does the last
+# park's, then the friend the first park's, then the host the second's, and both games must hold all three with their
+# objectives closed.
+# Set-up by console, said so: the quest is started and its flags' stages are set by console, standing for the flagpoles
+# (their script sets the stage). The quest is shared only with the host's sQuests = safe ("More quests" in F1). With the default
+# each player raises their own flags. So this plan sets it before the games start, and runs by itself (joinplans.sh refuses it).
+
+title  QuestSync: a friend's goal done after a later-numbered one here is taken (the Grand Tour's flags)
+pr     1112
+cell   SanctuaryExt
+restore latest
+newsession -- the plan counts on quests no earlier run has touched
+hostini sQuests safe -- the Grand Tour is one of the quests only this setting shares (QuestFilter.h)
+timeline both 'QuestSync: .*DLC04MQ03'
+
+step set-up
+need vm 'net status' 'status=joined' rejoin
+set Q host 'quests edid:DLC04MQ03' '([0-9A-F]{8}) DLC04MQ03 '
+need host 'stages $Q' 'shared=safe \(shared ' -- the session shares it
+dc host console setstage $Q 10 -- set-up: the quest handed out, all five goals shown
+until vm 'stages $Q' 'done\([0-9]+\)=([0-9]+,)*10(,| )' 30 -- the friend's game has it too
+wait 2
+enduntil
+
+step last-flag-first
+dc host console setstage $Q 510 -- standing for the last park's flag, raised in the host's game
+until vm 'stages $Q' 'done\([0-9]+\)=([0-9]+,)*510(,| )' 30
+wait 2
+enduntil
+wait 5
+
+step friends-lower-flag
+dc vm console setstage $Q 110 -- standing for the Galactic Zone's flag, raised in the friend's game
+wait 15
+dc host stages $Q
+expect reply 'done\([0-9]+\)=([0-9]+,)*110(,| )' -- the host's game took the friend's lower-numbered flag
+dc host objectives $Q
+expect reply '; 10 state=[2-5] ' -- and its objective is closed there
+
+step hosts-lower-flag
+dc host console setstage $Q 210 -- standing for Dry Rock Gulch's flag, raised in the host's game
+wait 15
+dc vm stages $Q
+expect reply 'done\([0-9]+\)=([0-9]+,)*210(,| )' -- and the friend's game took the host's
+dc vm objectives $Q
+expect reply '; 30 state=[2-5] '

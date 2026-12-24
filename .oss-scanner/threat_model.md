@@ -27,7 +27,7 @@ outcome there instead.
    lengths, counts, form ids, strings (names, dialogue lines, reject reasons) and floats.
 2. **The dedicated server's port** (`server/main.cpp`, `common/Server.cpp`): a UDP service that
    accepts connections from the Internet when a host chooses to run it; a password is optional.
-   From 0.30.0 every UDP connection is encrypted and authenticated (`common/SecureLink.h`,
+   From 0.36.0 every UDP connection is encrypted and authenticated (`common/SecureLink.h`,
    `common/LinkCrypto.h`): the handshake and the plaintext refusals before it are what a stranger
    reaches without a key; the password's answer is tied to the connection (`common/JoinProof.h`).
 3. **The host's built-in relay**: the same server code, run inside the host's game, reachable by

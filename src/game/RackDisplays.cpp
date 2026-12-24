@@ -1,5 +1,6 @@
 #include "game/RackDisplays.h"
 
+#include "game/BaseScripts.h"
 #include "game/Collisions.h"
 #include "game/EngineRefs.h"
 #include "game/Equipment.h"
@@ -90,6 +91,7 @@ namespace RackDisplays
 		std::map<std::uint32_t, std::vector<RackWeapon>> lists;  // by player
 		std::unordered_map<std::uint64_t, Copy>          copies;  // by RackShare::CopyKey
 		std::unordered_set<std::uint64_t>                unplaceable;
+		std::unordered_set<std::uint32_t>                refusedPlayers;  // players whose list named something no rack shows (said once each)
 		std::unordered_map<std::uint64_t, Clock::time_point> noRackUntil;  // no rack of ours there, or placing failed: not shown until then
 		std::unordered_set<std::uint64_t>                lateSaid;     // copies placed again for a late block, said once each
 		Clock::time_point                                nextPlace{};
@@ -125,8 +127,12 @@ namespace RackDisplays
 			return a_ref && !a_ref->IsDeleted() && a_ref->GetParentCell() != nullptr;
 		}
 
-		// Whether a_ref is a weapon rack (it has the rack script): a yes kept for the load, a no asked again a little later
-		// (its script may not be bound yet: RackShare::RackBook). Never made (a_create false), only found.
+		// Whether a_ref is a weapon rack: its base carries the rack script in its data (BaseScripts: what the game binds to
+		// every reference of it, whether this one has its scripts started or not), or, for a rack whose script is on the
+		// reference itself, the script is bound to it. DLC05 marks its racks only so: no keyword (its armor racks have one,
+		// DLC05ArmorRackKeyword; the weapon racks, DLC05WorkshopWeaponRack* and DLC05WorkshopPistolRack*, none), and another
+		// mod's rack that extends the script is one too. A yes kept for the load, a no asked again a little later (a
+		// reference's own script may not be bound yet: RackShare::RackBook). Never made (a_create false), only found.
 		bool IsRack(RE::TESObjectREFR* a_ref)
 		{
 			const auto base = a_ref ? a_ref->GetObjectReference() : nullptr;
@@ -138,7 +144,7 @@ namespace RackDisplays
 			if (const auto known = racks.Find(key, now)) {
 				return *known;
 			}
-			const bool isRack = Papyrus::BoundObject(a_ref, RACK_SCRIPT, false) != nullptr;
+			const bool isRack = BaseScripts::Has(base, RACK_SCRIPT) || Papyrus::BoundObject(a_ref, RACK_SCRIPT, false) != nullptr;
 			if (racks.Set(key, isRack, now) && Log()) {
 				REX::INFO("RackDisplays: rack {} found", RefTag::Of(a_ref));
 			}
@@ -284,8 +290,7 @@ namespace RackDisplays
 
 		RE::ObjectRefHandle PlaceCopy(const RackWeapon& a_entry, RE::TESObjectCELL* a_cell, std::uint32_t a_serial)
 		{
-			const auto form = RE::TESForm::GetFormByID(a_entry.item.base);
-			const auto object = form ? form->As<RE::TESBoundObject>() : nullptr;
+			const auto object = ItemCopies::InventoryObject(a_entry.item.base);
 			if (!object) {
 				return {};
 			}
@@ -621,6 +626,14 @@ namespace RackDisplays
 					}
 					if (RackShare::OursThere(entry, ours)) {
 						++hidden;
+						continue;
+					}
+					if (const auto form = RE::TESForm::GetFormByID(entry.item.base); form && !RackShare::Receivable(ItemCopies::KindOf(form))) {
+						unplaceable.insert(key);
+						if (refusedPlayers.insert(playerId).second) {
+							REX::WARN("RackDisplays: player {}'s rack list names {:08X}, form type {}, which is no weapon; not shown (said once per player)", playerId, entry.item.base,
+								static_cast<int>(form->GetFormType()));
+						}
 						continue;
 					}
 					if (!ItemCopies::Placeable(entry.item)) {

@@ -27,6 +27,11 @@ namespace DownRules
 	inline constexpr auto  HELP_TIME = 2s;      // standing next to a downed friend this long helps them up
 	inline constexpr auto  HELP_RETRY = 3s;     // before helping the same friend again
 	inline constexpr float HELP_RANGE = 300.0f; // game units (about 4 m): "right here" in the down notice is 5 m
+	// A friend's help-up is taken from beside us: within this of our player, in our cell or worldspace, as their stand-in
+	// stands here (its position comes a moment late). One from farther, or from a friend in another space, is a modified
+	// game using up our revives; the server refuses those too (Server.cpp handleRevive).
+	inline constexpr float HELP_UP_REACH = 2048.0f;
+	constexpr bool HelpFromBeside(std::optional<float> a_apart) { return a_apart && *a_apart <= HELP_UP_REACH; }
 	inline constexpr auto  FIGHT_OVER = 30s;    // out of a fight this long, it is over (revives "per fight")
 	inline constexpr auto  PUT_DOWN_RETRY = 500ms;  // stood up by the game while waiting for help: put down again this often
 	inline constexpr auto  PUT_DOWN_GIVE_UP = 5s;   // still up after this long of that: up it is
@@ -105,6 +110,44 @@ namespace DownRules
 	constexpr bool StandInBroken(std::int32_t a_lifeState, bool a_dead, bool a_disabled)
 	{
 		return a_dead || a_disabled || IsDownState(a_lifeState);
+	}
+
+	// The game's IsEssential condition about our player, whom downed mode marks essential for the session. The game's data
+	// asks it two ways. Nearly all of it asks "not essential" before an effect that kills or takes apart (a cryo, laser or
+	// plasma critical, a robot's self-destruct), or "essential and bleeding out" for the bleed-out's own idles. "Yes" is
+	// right for those: our player goes down, not dead. One magic effect asks "essential" to tell a companion from the player:
+	// a Stimpak's hidden "Remove Radiation" (RestoreRadsCompanion, 200 rads a second for 5 s), so in a session every Stimpak
+	// took all our player's radiation (GitHub #1073). So only a magic effect's test for "essential" (a_asksFor) is told "no",
+	// as without the mod, up or down. a_byUs: downed mode set the flag; a character another mod made essential keeps the
+	// game's answer.
+	constexpr bool EssentialAnswer(bool a_engine, bool a_asksFor, bool a_byUs)
+	{
+		return a_engine && !(a_asksFor && a_byUs);
+	}
+
+	// Whether a condition's comparison (CONDITION_ITEM_DATA::condition, a_op, and its value) holds for an essential actor
+	// (the function's 1) and for no other (its 0): it asks for "essential".
+	constexpr bool AsksForEssential(std::uint8_t a_op, float a_value)
+	{
+		const auto holds = [&](float a_is) {
+			switch (a_op) {
+			case 0:
+				return a_is == a_value;
+			case 1:
+				return a_is != a_value;
+			case 2:
+				return a_is > a_value;
+			case 3:
+				return a_is >= a_value;
+			case 4:
+				return a_is < a_value;
+			case 5:
+				return a_is <= a_value;
+			default:
+				return false;
+			}
+		};
+		return holds(1.0f) && !holds(0.0f);
 	}
 
 	// The health friends are told (Party's status), in percent of the maximum; 0 is dead. a_isDead is the game's
@@ -664,6 +707,10 @@ namespace DownRules
 		[[nodiscard]] Phase Now() const { return phase; }
 		// On the ground: down, or helped and getting up (friends are told the real health, DownRules::StatusHealth).
 		[[nodiscard]] bool IsDown() const { return phase == Phase::kDown || phase == Phase::kGettingUp; }
+		// No save may be made (AutoSaveRules::SaveGate): on the ground, or bled out and not yet loaded or stood up. A save
+		// of any of these would load with the player down, and stand them up as if helped. Up (the cooldown too), saves
+		// as ever.
+		[[nodiscard]] bool HoldsSaves() const { return phase != Phase::kUp; }
 		// What friends are told: down and still waiting for help. Once helped, friends stop helping; they kept
 		// helping while the game stood the player up, and the helper read "You helped Host up" three times for one down.
 		[[nodiscard]] bool WaitsForHelp() const { return phase == Phase::kDown; }
@@ -679,6 +726,8 @@ namespace DownRules
 		[[nodiscard]] bool MayCrawl() const { return rules.crawl && phase == Phase::kDown && !giveUp && !standingSince; }
 		// Up again after a down, and the get-up not yet played out (settled): what the down left on is still looked for.
 		[[nodiscard]] bool Settling() const { return phase == Phase::kUp && upSince.has_value(); }
+		// ... and until then movement and the jump are off (Downed.cpp HoldStill), but never for a body.
+		[[nodiscard]] bool HoldsStill(bool a_dead) const { return Settling() && !a_dead; }
 
 		std::uint32_t downs = 0;
 		std::uint32_t revives = 0;

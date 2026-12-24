@@ -10,8 +10,9 @@
 
 // NPCs a game makes at runtime (a random encounter's raiders, an ambush), shared between games (SpawnBook.h): ours go
 // to the server under spawn ids and our game runs them; friends' are placed here as copies, which NpcSync mirrors.
-// Power armor frames a game made at runtime are shared the same way (FrameShare::SharesMade): a friend's is an empty
-// copy of its frame here, standing where their game has it while that is in our sight, and moved by their states.
+// Power armor frames a game made at runtime are shared the same way (FrameShare::SharesMade): a friend's is a copy
+// of its frame here with copies of the pieces their game says it holds (FrameKit.h), standing where their game has it
+// while that is in our sight, and moved by their states.
 // Every id NpcSync and the wire use for one is its spawn id; LocalOf and IdOf turn it into our game's own NPC and back.
 // Main thread only.
 namespace Spawns
@@ -33,6 +34,8 @@ namespace Spawns
 	// Whether our copy of a frame a_owner's game made stands where their status says they left their frame parked
 	// (a_parked, within a_radius): it stands for that frame, and RemotePlayers places no parked copy of its own there.
 	[[nodiscard]] bool FrameCopyAt(std::uint32_t a_owner, const Protocol::ParkedFrame& a_parked, float a_radius);
+	// That copy, or none.
+	[[nodiscard]] RE::NiPointer<RE::TESObjectREFR> FrameCopyOf(std::uint32_t a_owner, const Protocol::ParkedFrame& a_parked, float a_radius);
 
 	// The friend whose frame (one their game made and shares) our reference a_local is a copy of, 0 if it is no copy of a
 	// friend's frame (see FriendFrame).
@@ -81,6 +84,10 @@ namespace Spawns
 	// False when it says no place, or we know no such spawn.
 	bool GivenBack(const Protocol::FrameReturn& a_return);
 
+	// The pieces on a frame a friend's game made and shares (kFrameKit, FrameKit.h): our copy of it shows them, from now
+	// or as soon as nobody is in it. A kit of a spawn we know nothing of is dropped (the server sends the spawn first).
+	void OnFrameKit(const Protocol::FrameKit& a_kit);
+
 	// A spawn died in another game (kActorDied): our copy, or our own NPC (a friend's believed kill), is killed here.
 	void ApplyDeath(const Protocol::ActorDeath& a_death);
 
@@ -88,7 +95,8 @@ namespace Spawns
 	[[nodiscard]] bool KilledHere(std::uint32_t a_local);
 
 	// One of our runtime NPCs died here: the spawn id to report its death under (0: none, or one we were told of).
-	std::uint32_t OnLocalDeath(std::uint32_t a_local);
+	// a_reported: its death was reported as it began to fall, seconds before (the server may have ended its spawn since).
+	std::uint32_t OnLocalDeath(std::uint32_t a_local, bool a_reported);
 
 	// A quest run of ours another part of the plugin gives way (SettlementAttacks: a roll of our own at the host's
 	// settlement): stopped from Frame as an encounter that gave way is (stopquest), every actor its aliases made removed
@@ -132,6 +140,9 @@ namespace Spawns
 	// hold a copy of or wait for. Its gear is what a player gave it, never a roll to put right (NpcSync, RolledGear).
 	[[nodiscard]] bool IsSettlerCopy(std::uint32_t a_id);
 
+	// Our copies of friends' companions made at run time (MadeCompanions.h: a built robot), by their ids here. Main thread.
+	[[nodiscard]] std::vector<std::uint32_t> CompanionCopies();
+
 	// An NPC hit our player (WorldSync's hit watch; any thread): if it is an actor of an encounter run of ours, the run
 	// stands from now on (Encounters::Book::OursHurt), seen to on the next Frame.
 	void OnPlayerHitBy(std::uint32_t a_local);
@@ -165,6 +176,14 @@ namespace Spawns
 	// encounter runs met as the next session's world comes up are settled, as at a session's start.
 	void OnServerChanged();
 
+	// We were welcomed into a session: a creature of a quest's single alias is not shared until the session's list of the
+	// aliases whose creature died has come (QuestAliasDeaths.h; the world state brings it).
+	void OnWelcome();
+
+	// The session's list of the quest aliases whose creature died (kQuestAliasDeaths): a creature of ours from one, not
+	// shared yet and not from a fight going on in our world, is killed here quietly and never shared (Share).
+	void OnAliasDeaths(const Protocol::QuestAliasDeaths& a_list);
+
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing();
 
 	// Before a save or a load (a_load): our copies are deleted (no living copy is saved), and placed again afterwards while
@@ -181,17 +200,21 @@ namespace Spawns
 	// Our copies of friends' frames now (RemotePlayers tells the container menu's hook which our player is kept out of).
 	[[nodiscard]] std::vector<RE::ObjectRefHandle> FrameCopies();
 
-	// How many of our copies of friends' NPCs stand alive and 3D-loaded within a_radius of a_anchor (in its cell or
-	// worldspace), the host's settlers (SpawnKind::kSettler) not counted: SettlementAttacks asks whether the host's
-	// attackers are at a settlement here.
-	[[nodiscard]] std::size_t CopiesNear(const RE::TESObjectREFR* a_anchor, float a_radius);
-
 	// A save was loaded: our NPCs' ids name the loaded game's now, and our copies went before it.
 	void OnGameLoaded();
 
 	// The session ended (its link failed, or we left it), having last heard the server at a_lastHeard: copies deleted,
 	// both books cleared; our encounter runs are kept (Encounters::Book::LeftSession).
 	void Reset(std::chrono::steady_clock::time_point a_lastHeard);
+
+	// For the dev channel (sharewhy <ref>): which of Share's returns our runtime NPC takes now (gate=, "offered" when none), whether
+	// it is in high process (the scan offers only those), and every fact the rules read (led: LedCreatures.h, ledFails= the
+	// first fact that keeps it from being led, "none" when it is). Changes nothing.
+	std::string DescribeShare(std::uint32_t a_ref);
+
+	// The dev channel's sharehold: while on, our game offers no new spawn, so a rig can have a creature nobody shared. Off
+	// again when the session ends.
+	void HoldNewShares(bool a_on);
 
 	std::string Describe();
 }

@@ -2,7 +2,7 @@
 
 // A game's connection to the server's real UDP transport (ENet), the way the game, the host's own game and the bot
 // connect: its encrypted link (common/SecureLink.h) comes up first, and every packet after goes sealed. kPlain is a
-// copy from before the link (0.29 or older): nothing but what the test sends, as it is.
+// copy from before the link (0.35 or older): nothing but what the test sends, as it is.
 
 #include "Net.h"
 #include "Protocol.h"

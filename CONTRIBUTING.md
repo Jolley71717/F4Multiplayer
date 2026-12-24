@@ -109,6 +109,10 @@ There is no formatter configuration; match the code around you. The things that 
 - **The game is single-threaded.** `RE::` objects are only touched from the game's main thread.
   The network thread and the server thread hand work over through the existing task queues; see
   [docs/DESIGN.md](docs/DESIGN.md) before adding a thread or a lock.
+- **A static game object is never destroyed.** A static `RE::BSFixedString` (or a container of
+  them) is made once and kept: `static const RE::BSFixedString& name = *new RE::BSFixedString{ "Speed" };`.
+  A plain static's destructor runs when the plugin unloads, after the game's own exit handlers, and
+  would hand the string back to a string pool the game is done with.
 
 ## The protocol
 
@@ -131,7 +135,7 @@ no number but a version is ever shown to anyone. Protocol tests live in `tests/P
 Work for a version lands on a `release-X.Y.Z` branch and is first published as a GitHub
 pre-release tagged `vX.Y.Z-rcN` once the unit tests and a two-game test pass. The same commit and
 the rc's own zip (`tools/promote.ps1`) become `vX.Y.Z`, fast-forwarded to `main`, after the rig gate
-(and, for a release with new features or a new protocol, a 90-minute soak) with no crash and no regression report; Nexus gets settled versions in batches, rarely. Details
+(and, for a release with new features or a new protocol, one more full round of it) with no crash and no regression report; Nexus gets settled versions in batches, rarely. Details
 in [docs/RELEASING.md](docs/RELEASING.md).
 
 Until 1.0, bug fixes go to `main` and 1.0 work that changes the protocol or the session file goes to `next-1.0`,

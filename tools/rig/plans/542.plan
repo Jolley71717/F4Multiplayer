@@ -1,0 +1,114 @@
+# 542.plan: the rig recipe of the pull request "Stand-ins swim as their friend does". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 542
+# What it shows: the friend (the VM) really swims in the creek east of Sanctuary, and the host's game has the friend's stand-in
+# perform the swim's start and stop by the engine's own actions, and the stop end in the engine's reevaluation of its graph.
+# The engine's own swim (read in 1.11.240's code): the water step of an actor's update (+C648A0, ID 2229751) calls the swim
+# setter (Actor_Swim, +CA5F90, ID 2230399), which performs ActionSwimStart/Stop only when the move mode's swim bit changes. In
+# the VM's game the probe Actor_Swim counts the friend's own swim set and cleared. In the host's game Actor_PerformAction
+# (+CD6C60, ID 2231177) counts the actions performed on the stand-in (enginetrace only: the stand-in alone), and the plugin's
+# lines say which action it was and how the graph answered.
+# How the swim is left, read in the game's behaviors and code. No transition takes SwimStop. The swim states' modifiers catch
+# it and send ReevaluateGraphState, whose engine handler (+E00390, ID 2235379, the probe Anim_ReevaluateGraphState) performs
+# ActionInitializeGraphToBaseState. Its idles enter the base state, or the swim again while the actor's own move mode swims
+# (the condition IsSwimming, +5A0A80). A graph answers only whether a transition took an event, so the stop is answered no for
+# every actor, the engine's own too. The first run read that as six refusals. So the stop is performed once, its answer is only
+# logged, and the plan looks for the reevaluation on the stand-in and for its own swim bit clear as the stop is asked.
+# The scene: the Sanctuary creek east of Sanctuary (cell -17,21, ExtCreekSanctuaryWater at z 7250), picked from the game's
+# data. The swim needs the water over the actor's feet to reach fShouldersUnderwaterThreshold (0.7, the setting at +2F1D460)
+# of its height: the water step's submersion test in +C648A0, with the height from +C70510 (ID 2229853), the bound box's
+# height times its scale. That is by estimate 120 to 130 for a person, so about 85 to 90 deep. Fallout4.esm's terrain (LAND)
+# puts the ground at (-66176, 88320) at 7024, 226 under the water, and still 98 to 242 under it 256 units all round. The VM
+# starts on the south-east bank at (-65855, 87544), ground 7342, and walks (the pad) about 840 units north-west into it. The
+# depth along the way goes -92, -40, 13, 56, 95, 154, 226, so the swim should start a little past half way. Placed objects
+# within 350 units of that line are three shrubs and a leaning tree 130 units off it. Its game's move mode must show the swim
+# there (a need: if it does not, the scene is wrong, not the mod). In the first run the friend swam, but its swim ended about 7 s in,
+# still in the water, before the step that walks it out, so that step's trace missed its own clear. Now the walk in arrives
+# within 200 units of the deep point (all of it deep enough), and the step out first walks it back there until it swims again. The first try, under the bridge at (-76744, 83336), was 63
+# deep where the friend stood (ground 7187). That was too shallow and it never swam.
+# Set-up by console, said so: both players put on the south-east bank by player.setpos (x, y, then z 7700 to drop onto the ground),
+# both in god mode (dev god: the river's rads and what lives in it). Every move after that is a real walk on the VM's pad. The
+# host never saves.
+# Not asserted: the stand-in's pose as drawn (no screenshots). The stand-in's graph is asked the engine's swim start first, and its
+# bare event only if the action is not taken (the line says which). The stop is the action alone, once.
+
+title  Stand-ins swim as their friend does, by the engine own swim actions
+pr     542
+cell   SanctuaryExt
+restore latest
+timeline both 'Puppets: [0-9A-F]{8} asked to (start|stop) swimming'
+
+# ---- 1. both on the south-east bank of the creek ---------------------------------------------------------------------------------
+step place
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on -- the river's rads and what lives in it
+dc vm god on
+dc host console player.setpos x -65450
+dc host console player.setpos y 87250
+dc host console player.setpos z 7700
+dc vm console player.setpos x -65855
+dc vm console player.setpos y 87544
+dc vm console player.setpos z 7700
+wait 8
+set P host 'net status' 'puppet=(FF[0-9A-F]{6})'
+need vm 'refinfo 00000014' 'moveMode=[0-9A-F][0-38-B]' -- on the bank the friend does not swim
+dc host anim $P
+expect reply 'swim=false ' -- nor does its stand-in
+
+# ---- 2. the friend walks into deep water and swims: the stand-in is asked into the swim -------------------------------------------
+step swim-in
+dc host enginetrace on Actor_PerformAction,Actor_Swim
+dc host enginetrace only $P
+dc host enginetrace clear
+dc vm enginetrace on Actor_Swim
+dc vm enginetrace only 00000014
+dc vm enginetrace clear
+until vm 'refinfo 00000014' 'moveMode=[0-9A-F][4-7C-F][0-9A-F]{2} ' 2 -- the friend swims (the scene: deep enough water), read right after the walk, as its swim can end 5 to 6 s after the pad stops
+walk vm -66176 88320 1 200 240 soft
+wait 1
+enduntil
+dc host anim $P
+expect reply 'swim=true [1-9][0-9]*/[1-9][0-9]*/0 ' -- taken to be in the swim, asked and taken, none given up (read at once: the friend's swim can end 5 to 6 s after the pad stops)
+wait 1
+dc vm enginetrace dump
+expect vm none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
+expect vm has 'EngineTrace: Actor_Swim on calls=[1-9]' -- the friend's own game set its swim (the engine's water step)
+dc host enginetrace dump
+expect host none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
+expect host has 'Puppets: $P asked to start swimming, as its owner swims: the action was taken' -- the stand-in's graph took ActionSwimStart
+expect host has 'EngineTrace: Actor_PerformAction on calls=[1-9]' -- an engine action performed on the stand-in
+report host 'EngineTrace: Actor_Swim on calls=' -- whether the host's own water step also ran the stand-in's swim setter (its move mode is written by the plugin first, so it should find no change)
+
+# ---- 3. back to the bank: the swim ends, the stand-in is asked out of it -----------------------------------------------------------
+step swim-out
+# The probes go in before the friend is walked back to the deep point. In the second run its swim ended 5 to 6 s after the
+# pad stopped, as it floated up, so the swim's end (and the stand-in's stop) came before a later clear and the ring held none.
+dc host enginetrace on Actor_PerformAction,Anim_ReevaluateGraphState
+dc host enginetrace only $P
+dc host enginetrace clear
+dc vm enginetrace on Actor_Swim
+dc vm enginetrace only 00000014
+dc vm enginetrace clear
+until vm 'refinfo 00000014' 'moveMode=[0-9A-F][4-7C-F][0-9A-F]{2} ' 3 -- the friend still swims as the step starts (else walked back to the deep point)
+walk vm -66176 88320 1 200 240 soft
+wait 2
+enduntil
+walk vm -65855 87544 1 120 240 soft
+wait 3
+need vm 'refinfo 00000014' 'moveMode=[0-9A-F][0-38-B]' -- the friend is out of the water
+dc vm enginetrace dump
+expect vm has 'EngineTrace: Actor_Swim on calls=[1-9]' -- its own game cleared its swim
+dc host enginetrace dump
+expect host has 'Puppets: $P asked to stop swimming, as its owner no longer does: ActionSwimStop performed, once' -- the stop performed (its answer is the graph's no, logged)
+expect host has 'Puppets: $P asked to stop swimming.*its swim bit 0' -- the stand-in's own move mode is out of the water as the stop is asked, so the reevaluation goes to the base state
+expect host has 'EngineTrace: Actor_PerformAction on calls=[1-9]'
+expect host has 'EngineTrace: Anim_ReevaluateGraphState on calls=[1-9]' -- the swim's modifiers took SwimStop and the engine reevaluated the stand-in's graph
+report host 'Puppets: $P asked to stop swimming'
+dc host anim $P
+expect reply 'swim=false ([2-9]|[1-9][0-9]+)/[1-9][0-9]*/0 ' -- out of the swim: the start and the stop asked, the start taken, none given up
+dc host god off
+dc vm god off
+
+# ---- the whole run ---------------------------------------------------------------------------------------------------------------------
+final
+expect host none 'Puppets: [0-9A-F]{8} asked to start swimming.*neither the action nor its event was taken' -- every swim start taken one way or the other (a stop is answered no by every graph)
+report host 'Puppets: [0-9A-F]{8} asked to (start|stop) swimming'

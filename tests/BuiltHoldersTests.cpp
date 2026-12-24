@@ -3,6 +3,7 @@
 // others built and its copies showing it, and a copy's removal handing over nothing twice. A plugin's container stays as
 // it was.
 
+#include "BuiltStock.h"
 #include "LootGame.h"
 
 #include "SessionFile.h"
@@ -387,6 +388,107 @@ TEST("built holders: a copy made again shows what the piece holds, and one that 
 	CHECK(p.host.In(PIECE, STIM) == 4);
 }
 
+TEST("built holders: a copy that goes takes the host's share out there and then, before what is left moves on")
+{
+	// The game's console lands a moment later; what is left in the copy moves at once (InventoryStacks::MoveAll) and the
+	// copy is deleted. The share taken out by the console would have gone along with it, and been had twice.
+	Pair p;
+	p.host.Put(p.f, PIECE, STIM, 5);
+	p.Settle();
+	REQUIRE(p.friendGame.In(COPY, STIM) == 5);
+	p.friendGame.holders[COPY][AMMO] = 9;  // the friend's own
+
+	p.friendGame.queueApply = true;
+	p.friendGame.RemoveCopy(COPY);
+	p.friendGame.Land();
+	CHECK(p.friendGame.Carried(STIM) == 10);  // none of the host's five
+	CHECK(p.friendGame.Carried(AMMO) == 9);
+	CHECK(p.host.In(PIECE, STIM) == 5);
+}
+
+TEST("built holders: the host's scrap empties our copy of the share there and then, before the copy goes to our pockets")
+{
+	// The piece's emptying comes first; our copy is brought to show none of it, and is deleted a moment later with what is
+	// left in it going to our player. Taken out by the console, the share was still in the copy then, and came to us.
+	Pair p;
+	p.host.Put(p.f, PIECE, STIM, 5);
+	p.Settle();
+	REQUIRE(p.friendGame.In(COPY, STIM) == 5);
+	p.friendGame.holders[COPY][AMMO] = 9;  // the friend's own
+
+	p.friendGame.queueApply = true;
+	p.host.built.erase(PIECE);
+	Scrap(p.f, 1, PIECE);
+	Sync(p.f, 1);
+	p.Settle();
+	p.friendGame.RemoveCopy(COPY);
+	p.friendGame.Land();
+	CHECK(p.friendGame.Carried(STIM) == 10);  // none of the host's five
+	CHECK(p.friendGame.Carried(AMMO) == 9);
+}
+
+// A friend's change goes into our game there and then (WorldSync's EngineWorld, InventoryNow), as the model's Apply does by
+// default. queueApply: as the console's queued additem and removeitem put it in before, a moment later (Land): each test
+// shows what that cost.
+
+TEST("built holders: the host's put and take of the same item in one batch go into our copy in their order")
+{
+	// Our copy is brought to show the book after each: the put adds three, the take gives them up. Through the console the
+	// add waited in its queue while the take came out there and then (TakeOutNow) and found none to take; the add landed
+	// after it, and the copy showed three the piece no longer had.
+	for (const bool now : { true, false }) {
+		Pair p;
+		p.friendGame.queueApply = !now;
+		p.host.Put(p.f, PIECE, STIM, 3);
+		p.host.Take(p.f, PIECE, STIM, 3);
+		p.friendGame.Receive(p.f);  // both in one batch
+		p.friendGame.Land();
+		CHECK(p.host.In(PIECE, STIM) == 0);
+		CHECK(p.friendGame.In(COPY, STIM) == (now ? 0 : 3));
+	}
+}
+
+TEST("built holders: a copy deleted right after a put and a take in one batch hands our player only their own")
+{
+	// The same batch, and then our copy goes (a cell edge, a scrap): what is left in it is our player's. Through the
+	// console the three it showed came to our pockets, had twice.
+	for (const bool now : { true, false }) {
+		Pair p;
+		p.friendGame.holders[COPY][AMMO] = 9;  // the friend's own
+		p.friendGame.queueApply = !now;
+		p.host.Put(p.f, PIECE, STIM, 3);
+		p.host.Take(p.f, PIECE, STIM, 3);
+		p.friendGame.Receive(p.f);
+		p.friendGame.Land();
+		p.friendGame.RemoveCopy(COPY);
+		CHECK(p.friendGame.Carried(AMMO) == 9);
+		CHECK(p.friendGame.Carried(STIM) == (now ? 10 : 13));
+		CHECK(p.host.Carried(STIM) == 10);
+	}
+}
+
+TEST("built holders: a friend's take from our own piece is out of it before a scrap in the same frame moves what is left")
+{
+	// The host scraps the piece in the frame the friend's take comes in: the engine moves what is in it to the workbench
+	// (InventoryStacks::MoveAll) at once. Through the console the take landed after, on a piece already gone, and the
+	// workbench got the three the friend had taken as well.
+	for (const bool now : { true, false }) {
+		Pair p;
+		p.host.Put(p.f, PIECE, STIM, 5);
+		p.Settle();
+		REQUIRE(p.friendGame.In(COPY, STIM) == 5);
+		p.host.queueApply = !now;
+		p.friendGame.Take(p.f, COPY, STIM, 3);
+		p.host.Receive(p.f);
+		const auto moved = p.host.In(PIECE, STIM);  // the scrap's move, in the same frame
+		p.host.holders.erase(PIECE);
+		p.host.built.erase(PIECE);
+		p.host.Land();
+		CHECK(p.friendGame.Carried(STIM) == 13);
+		CHECK(moved == (now ? 2 : 5));  // five in the session, three of them the friend's now: two
+	}
+}
+
 TEST("built holders: a copy not here when the change comes is given it as its menu opens")
 {
 	Pair p;
@@ -645,7 +747,7 @@ TEST("built holders: a friend's put past their share is refused and comes back t
 	CHECK(p.friendGame.Carried(STIM) == 11);  // the copy shows only the host's five: nothing of theirs is left in it
 }
 
-TEST("built holders: the builder's own move the session can't keep (its table full) is refused and undone in the crate")
+TEST("built holders: the builder's own moves past a full table stand, and the friend's copy still follows them")
 {
 	Server::Options options;
 	options.maxWorldEntries = 1;
@@ -654,17 +756,16 @@ TEST("built holders: the builder's own move the session can't keep (its table fu
 	p.Settle();
 	p.host.Put(p.f, PIECE, STIM, 2);
 	p.Settle();
-	CHECK(p.host.builtRefusals == 1);
-	CHECK(p.host.In(PIECE, STIM) == 6);
-	CHECK(p.host.Carried(STIM) == 4);
-	CHECK(p.friendGame.In(COPY, STIM) == 6);
+	CHECK(p.host.builtRefusals == 0);
+	CHECK(p.host.In(PIECE, STIM) == 8);
+	CHECK(p.host.Carried(STIM) == 2);
+	CHECK(p.friendGame.In(COPY, STIM) == 8);
 
-	// A take refused the same way: the items go back into the crate.
 	p.host.Take(p.f, PIECE, STIM, 3);
 	p.Settle();
-	CHECK(p.host.builtRefusals == 2);
-	CHECK(p.host.In(PIECE, STIM) == 6);
-	CHECK(p.host.Carried(STIM) == 4);
+	CHECK(p.host.In(PIECE, STIM) == 5);
+	CHECK(p.host.Carried(STIM) == 5);
+	CHECK(p.friendGame.In(COPY, STIM) == 5);
 }
 
 TEST("built holders: a move at a copy the session can't name (an item of a plugin it lacks) is undone as it never went")
@@ -959,4 +1060,59 @@ TEST("built holders: the book says which copies are behind it, a copy found anew
 	CHECK((book.Show(key, COPY, { { STIM, 4 } }) == BuiltHolders::Book::Deltas{ { STIM, -4 } }));
 	CHECK(!book.Behind(key, COPY));
 	CHECK(book.Keys().empty());
+}
+
+// ---- what another player's take at a piece can be ---------------------------------------------------------------------------
+
+TEST("built holders: the server's stock of a piece follows its numbered changes as a copy's book does")
+{
+	BuiltStock stock;
+	const auto change = [](std::uint32_t a_item, std::int32_t a_count, std::uint32_t a_builder = 1) { return Protocol::ContainerChange{ PIECE, a_item, a_count, a_builder }; };
+	CHECK(!stock.TakeFits(change(STIM, -1)));  // nothing put in yet
+	stock.Numbered(change(STIM, 5));
+	CHECK(stock.TakeFits(change(STIM, -5)));
+	CHECK(!stock.TakeFits(change(STIM, -6)));
+	CHECK(!stock.TakeFits(change(AMMO, -1)));
+	CHECK(stock.TakeFits(change(STIM, 3)));                  // a put always fits
+	CHECK(stock.TakeFits({ CHEST, STIM, -9 }));              // and so does any change at a plugin's container
+	CHECK(!stock.TakeFits(change(STIM, -1, 2)));             // another builder's piece under the same ID holds none
+	stock.Numbered(change(STIM, -8));                        // the builder took their own as well: none is left, never fewer
+	CHECK(stock.Of({ 1, PIECE }, STIM) == 0);
+	stock.Numbered(change(STIM, 2));
+	CHECK(stock.Of({ 1, PIECE }, STIM) == 2);
+	stock.Numbered(change(Protocol::CONTAINER_EMPTIED, -1));  // it left the session's building
+	CHECK(stock.Pieces() == 0);
+
+	// Made again from the session's changes as they are read back.
+	stock.Rebuild({ { 0, 1, change(STIM, 4) }, { 1, 2, change(STIM, -1) }, { 2, 1, change(AMMO, 3) } });
+	CHECK(stock.Of({ 1, PIECE }, STIM) == 3);
+	CHECK(stock.Of({ 1, PIECE }, AMMO) == 3);
+}
+
+TEST("built holders: a take at a copy past what the session put in the piece is refused, and the builder's own things stay")
+{
+	Pair p;
+	p.host.holders[PIECE][AMMO] = 40;  // the host's own, in the crate before the session: no copy holds them
+	p.host.Put(p.f, PIECE, STIM, 5);
+	p.Settle();
+	REQUIRE(p.friendGame.In(COPY, STIM) == 5);
+
+	// A take no copy could make (the copy holds none of the ammo), or more than the session put: refused, nothing taken.
+	p.f.fake->Deliver(2, Protocol::Encode(Protocol::ContainerChange{ PIECE, AMMO, -40, p.hostId }, MT::kReportContainer));
+	p.f.fake->Deliver(2, Protocol::Encode(Protocol::ContainerChange{ PIECE, STIM, -6, p.hostId }, MT::kReportContainer));
+	p.f.fake->Deliver(2, Protocol::Encode(Protocol::ContainerChange{ PIECE, Protocol::CONTAINER_EMPTIED, -1, p.hostId }, MT::kReportContainer));
+	p.Settle();
+	CHECK(p.host.In(PIECE, AMMO) == 40);
+	CHECK(p.host.In(PIECE, STIM) == 5);
+	CHECK(p.friendGame.builtRefusals == 2);
+	CHECK(p.f.Logged("take at a built container past what the session put there"));
+
+	// The friend's honest take of what the session put there goes through, and the builder's own take of their own things too.
+	p.friendGame.Take(p.f, COPY, STIM, 5);
+	p.host.Take(p.f, PIECE, AMMO, 40);
+	p.Settle();
+	CHECK(p.host.In(PIECE, STIM) == 0);
+	CHECK(p.friendGame.Carried(STIM) == 15);
+	CHECK(p.host.Carried(AMMO) == 40);
+	CHECK(p.friendGame.builtRefusals == 2);
 }

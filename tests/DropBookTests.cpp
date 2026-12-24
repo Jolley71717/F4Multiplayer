@@ -64,6 +64,85 @@ TEST("drop book: a dropped item is reported once it has rested, never sooner tha
 	CHECK(DropBook::Settled(DropBook::SETTLE_MAX, 0ms));  // still rolling: reported where it is
 }
 
+TEST("drop book: our player leaves a drop on a move, a loading screen, or its cell going")
+{
+	CHECK(!DropBook::Leaving(false, false, true, false));  // staying where it lies (its first look)
+	CHECK(!DropBook::Leaving(false, false, true, true));   // staying where it lies
+	CHECK(DropBook::Leaving(true, false, true, true));     // a fast travel or a load door about to start: the cells are still there
+	CHECK(DropBook::Leaving(true, false, false, false));   // ... even for a drop made a moment before it
+	CHECK(DropBook::Leaving(false, true, true, true));     // a loading screen this frame sees
+	CHECK(DropBook::Leaving(false, true, false, false));
+	CHECK(DropBook::Leaving(false, false, false, true));   // its cell no longer attached, after it was seen attached
+}
+
+TEST("drop book: the hook in front of the position job is a move only when a target or a flight is queued")
+{
+	// The rig's second control: the hook runs every frame, and with nothing queued no drop is left.
+	CHECK(!DropBook::MoveStarting(false, false));
+	CHECK(DropBook::MoveStarting(true, false));   // a door, a fast travel, a coc
+	CHECK(DropBook::MoveStarting(false, true));   // a flight
+	CHECK(DropBook::MoveStarting(true, true));
+	// A plain drop, a frame of the hook with nothing queued: it waits to rest.
+	const bool moving = DropBook::MoveStarting(false, false);
+	CHECK(DropBook::SettleOf(false, false, DropBook::Leaving(moving, false, true, true), false, 16ms, 0ms) == DropBook::Settle::kWait);
+	// A drop and a fast travel queued in that frame: reported and made way now.
+	const bool travel = DropBook::MoveStarting(true, false);
+	CHECK(DropBook::SettleOf(false, false, DropBook::Leaving(travel, false, true, true), true, 166ms, 0ms) == DropBook::Settle::kReportLeft);
+}
+
+TEST("drop book: each way of leaving a drop is told apart, for the log")
+{
+	using DropBook::LeaveWhy;
+	CHECK(DropBook::LeaveTrigger(false, false, true, true) == LeaveWhy::kNone);
+	CHECK(DropBook::LeaveTrigger(true, true, false, true) == LeaveWhy::kMove);  // the move comes first
+	CHECK(DropBook::LeaveTrigger(false, true, false, true) == LeaveWhy::kLoadingScreen);
+	CHECK(DropBook::LeaveTrigger(false, false, false, true) == LeaveWhy::kCellGone);
+	CHECK(DropBook::LeaveTrigger(false, false, false, false) == LeaveWhy::kNone);  // a fresh drop's cell, never seen attached
+	CHECK(std::string_view{ DropBook::LeaveName(LeaveWhy::kMove) } == "a move starts");
+	CHECK(std::string_view{ DropBook::LeaveName(LeaveWhy::kLoadingScreen) } == "a loading screen");
+	CHECK(std::string_view{ DropBook::LeaveName(LeaveWhy::kCellGone) } == "its cell went");
+}
+
+TEST("drop book: a fresh drop whose cell doesn't read as attached yet is not left")
+{
+	// The rig's control: a drop and no move. Its cell isn't attached in its first frames, and it was never seen attached:
+	// it waits to rest as before.
+	CHECK(!DropBook::Leaving(false, false, false, false));
+	CHECK(DropBook::SettleOf(false, false, DropBook::Leaving(false, false, false, false), true, 16ms, 0ms) == DropBook::Settle::kWait);
+	CHECK(DropBook::SettleOf(false, false, DropBook::Leaving(false, false, false, false), false, 2s, 600ms) == DropBook::Settle::kReport);
+}
+
+TEST("drop book: a drop still waiting as our player leaves it is reported at once and makes way; otherwise it rests first")
+{
+	using DropBook::Settle;
+	// The rig's case: a fast travel 166 ms after the drop, the item still falling. Reported where it is, out of our world now.
+	CHECK(DropBook::SettleOf(false, false, true, true, 166ms, 0ms) == Settle::kReportLeft);
+	// Staying: the rest path as before.
+	CHECK(DropBook::SettleOf(false, false, false, false, 166ms, 0ms) == Settle::kWait);
+	CHECK(DropBook::SettleOf(false, false, false, false, 2s, 600ms) == Settle::kReport);
+	CHECK(DropBook::SettleOf(true, false, false, false, 3s, 2s) == Settle::kAnswer);
+	// Reported at rest, and our player leaves before the answer: it makes way now, while its cell is there.
+	CHECK(DropBook::SettleOf(true, false, true, true, 2s, 600ms) == Settle::kMakeWay);
+	// Made way already: only the answer is left, whatever happens.
+	CHECK(DropBook::SettleOf(true, true, true, true, 2s, 600ms) == Settle::kAnswer);
+	CHECK(DropBook::SettleOf(true, true, false, false, 2s, 600ms) == Settle::kAnswer);
+	// One the swap may not take out of our world is never reported without making way: as before, it waits.
+	CHECK(DropBook::SettleOf(false, false, true, false, 166ms, 0ms) == Settle::kWait);
+	CHECK(DropBook::SettleOf(false, false, true, false, 2s, 600ms) == Settle::kReport);
+	CHECK(DropBook::SettleOf(true, false, true, false, 2s, 600ms) == Settle::kAnswer);
+}
+
+TEST("drop book: the server's answer swaps a drop lying here, finds one that made way as we left, and gives a refused one back")
+{
+	using DropBook::Answer;
+	CHECK(DropBook::AnswerOf(true, false, true) == Answer::kSwap);
+	CHECK(DropBook::AnswerOf(true, false, false) == Answer::kKept);    // picked up again before the answer
+	CHECK(DropBook::AnswerOf(true, true, false) == Answer::kPlaced);   // made way as our player left it: nothing left to take out
+	CHECK(DropBook::AnswerOf(false, false, true) == Answer::kRefused); // stays on our ground
+	CHECK(DropBook::AnswerOf(false, false, false) == Answer::kRefused);
+	CHECK(DropBook::AnswerOf(false, true, false) == Answer::kGiveBack);  // out of our world already: it comes back, never lost
+}
+
 TEST("drop book: one claim per item until answered, again after the retry time, and only so many at once")
 {
 	DropBook::Claims claims;
@@ -640,4 +719,71 @@ TEST("drop book: a take whose copy left the world in our player's own pickup is 
 	// Still lying, or nothing to take: never taken.
 	CHECK(DropBook::JudgeTake(true, true, 10, 60, 50) == TakeState::kWaiting);
 	CHECK(DropBook::JudgeTake(false, true, 10, 10, 0) == TakeState::kWaiting);
+}
+
+// A friend's drop is placed here only if it is what a drop gives: never an NPC, a projectile or an explosion (no inventory
+// item at all), nor what each player collects for themselves, whatever a modified game reports.
+TEST("drop book: a friend's drop is received only as an item a drop gives")
+{
+	for (const auto kind : { Item::kWeapon, Item::kArmor, Item::kMisc, Item::kAmmo, Item::kAid, Item::kIngredient, Item::kComponent }) {
+		CHECK(DropBook::Receivable(kind, false));
+		CHECK(DropBook::Judge(Facts(kind)) == Givable::kGive);  // what our own drops give, the same rule
+	}
+	CHECK(!DropBook::Receivable(Item::kOther, false));  // an NPC, a projectile, an explosion, an activator
+	CHECK(!DropBook::Receivable(Item::kKey, false));
+	CHECK(!DropBook::Receivable(Item::kNote, false));
+	CHECK(!DropBook::Receivable(Item::kBook, false));
+	CHECK(!DropBook::Receivable(Item::kMisc, true));  // a bobblehead
+	CHECK(!DropBook::Receivable(Item::kBook, true));  // a magazine
+}
+
+// A drop whose event names no reference is looked for among the items lying near the player. The ID of an item picked up goes
+// to the next one dropped, so the drop's can be below that of one that lay there all along, or be one seen before.
+TEST("drop book: a drop is the item that came since the menu opened, whatever its ID")
+{
+	using DropBook::LooseSeen;
+	using Ref = LooseSeen::Ref;
+	constexpr std::uint32_t LOW = 0xFF000801, HIGH = 0xFF000900;
+
+	// An old gun with the higher ID lay there as the Pip-Boy opened: the one dropped has the lower, freed since.
+	LooseSeen seen;
+	const Ref old{ HIGH, 1, 50.0f };
+	seen.Opened(std::vector{ old });
+	const Ref drop{ LOW, 2, 80.0f };
+	auto      found = seen.Pick(std::vector{ old, drop });
+	REQUIRE(found);
+	CHECK(*found == 1);
+	CHECK(!seen.Pick(std::vector{ old, drop }));  // once
+
+	// It is swapped for the session's copy, and another dropped in the same menu gets its ID.
+	const Ref again{ LOW, 3, 80.0f };
+	found = seen.Pick(std::vector{ old, again });
+	REQUIRE(found);
+	CHECK(*found == 1);
+
+	// Two of a kind dropped before either is looked at: each is a drop, the nearest first.
+	const Ref close{ 0xFF000802, 4, 20.0f }, away{ 0xFF000803, 5, 40.0f };
+	found = seen.Pick(std::vector{ old, away, close });
+	REQUIRE(found);
+	CHECK(*found == 2);
+	found = seen.Pick(std::vector{ old, away, close });
+	REQUIRE(found);
+	CHECK(*found == 1);
+	CHECK(!seen.Pick(std::vector{ old, away, close }));
+
+	// The next menu notes afresh: what lies there now is no drop from it, and nothing of before is held against a new one.
+	seen.Closed();
+	seen.Opened(std::vector{ old, close });
+	CHECK(!seen.Pick(std::vector{ old, close }));
+	CHECK(seen.Pick(std::vector{ old, close, Ref{ LOW, 6, 60.0f } }) == std::optional<std::size_t>{ 2 });
+}
+
+TEST("drop book: with no menu noted, the nearest item not seen before is the drop, and the others lay there")
+{
+	using Ref = DropBook::LooseSeen::Ref;
+	DropBook::LooseSeen seen;
+	const std::vector<Ref> lying{ { 0xFF000900, 1, 300.0f }, { 0xFF000801, 2, 40.0f } };
+	CHECK(seen.Pick(lying) == std::optional<std::size_t>{ 1 });
+	CHECK(!seen.Pick(lying));
+	CHECK(!seen.Pick(std::vector<Ref>{}));
 }

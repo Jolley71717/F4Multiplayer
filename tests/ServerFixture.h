@@ -45,9 +45,11 @@ namespace TestServer
 	{
 		Server         server{ [this](std::string_view a_line) { std::lock_guard lock{ logMutex }; logLines.emplace_back(a_line); } };
 		FakeTransport* fake = nullptr;
-		std::uint16_t  udpPort = 0;  // the server's real UDP transport (ENet), on 127.0.0.1
+		std::uint16_t  udpPort = 0;       // the server's real UDP transport (ENet), on 127.0.0.1
+		std::uint64_t  hostIdentity = 0;  // the options' (Server::Options::hostIdentity)
 
-		explicit Fixture(Server::Options a_options = {})
+		explicit Fixture(Server::Options a_options = {}) :
+			hostIdentity(a_options.hostIdentity)
 		{
 			// The server also listens on UDP (this machine only). Test runs can overlap, so start
 			// somewhere random and move on while a port is taken. A port that can't be had is often in
@@ -83,11 +85,30 @@ namespace TestServer
 			return hello;
 		}
 
-		// Connects a_peer, says hello and returns the Welcome.
+		// The host's own game's hello, as Session says it to the server in its game: the host's identity and this run's
+		// host token (Server::HostToken).
+		Protocol::Hello HostHello(std::string a_name) const
+		{
+			auto       hello = MakeHello(std::move(a_name), hostIdentity);
+			const auto token = server.HostToken();
+			hello.proof.assign(token.begin(), token.end());
+			return hello;
+		}
+
+		// Connects a_peer, says hello and returns the Welcome. A hello with the host's identity on a peer of this machine
+		// (SetLocal) that proves nothing is the host's own game's: it shows the host token, as Session's does. (A test of
+		// a hello that doesn't delivers it itself.)
 		std::optional<Protocol::Welcome> Join(PeerId a_peer, const Protocol::Hello& a_hello)
 		{
 			fake->Connect(a_peer);
-			fake->Deliver(a_peer, Protocol::Encode(a_hello));
+			if (hostIdentity != 0 && a_hello.identity == hostIdentity && a_hello.proof.empty() && fake->IsLocal(a_peer)) {
+				auto       hello = a_hello;
+				const auto token = server.HostToken();
+				hello.proof.assign(token.begin(), token.end());
+				fake->Deliver(a_peer, Protocol::Encode(hello));
+			} else {
+				fake->Deliver(a_peer, Protocol::Encode(a_hello));
+			}
 			const auto packet = fake->WaitFor(a_peer, Type(MT::kWelcome));
 			return packet ? Protocol::DecodeWelcome(*packet) : std::nullopt;
 		}
@@ -97,7 +118,7 @@ namespace TestServer
 		void Advance(std::chrono::milliseconds a_by) { server.AdvanceClock(a_by); }
 
 		// Stops the server's clock (Server::HoldClock) for a test of what happens inside a window and after it: it moves
-		// only by Advance. Few heartbeats then (Sync, Received): the server answers ten in each second of its clock.
+		// only by Advance. (Sync and Received go on working: they don't wait for a heartbeat's answer.)
 		void HoldClock() { server.HoldClock(); }
 
 		// Waits (up to a_timeout) for the server to log a line holding a_text. Its thread logs on its own time.
@@ -157,21 +178,15 @@ namespace TestServer
 		return welcome->playerId;
 	}
 
-	// Returns once the server has handled everything delivered so far: it handles packets in the
-	// order they arrive, and answers a heartbeat right away. (At most 10 a second per player.) The
-	// answer is known by its token, because what a_peer already sent can hold heartbeats of its own,
-	// answered the same way. Those earlier answers are dropped here.
+	// Returns once the server has handled everything delivered so far (FakeTransport::Settle). a_peer sends a heartbeat too,
+	// so they count as here, but its answer is not waited for: the server answers at most ten a second per player and is
+	// silent past that, so a test with more Syncs in a second than that would wait for one that never comes. The answers
+	// there are, and those to heartbeats a_peer sent before, are dropped here.
 	inline void Sync(Fixture& a_f, PeerId a_peer)
 	{
-		static std::atomic<std::uint32_t> token = 0x5C000000;  // no protocol sample's token, nor one byte off it
-		const auto                        mine = ++token;
-		a_f.fake->Deliver(a_peer, Protocol::Encode(Protocol::Heartbeat{ mine }, MT::kHeartbeat));
-		for (;;) {
-			const auto ack = a_f.fake->WaitFor(a_peer, Type(MT::kHeartbeatAck));
-			REQUIRE(ack);
-			if (const auto beat = Protocol::DecodeHeartbeat(*ack); beat && beat->token == mine) {
-				return;
-			}
+		a_f.fake->Deliver(a_peer, Protocol::Encode(Protocol::Heartbeat{ 0x5C000000 }, MT::kHeartbeat));  // no protocol sample's token, nor one byte off it
+		REQUIRE(a_f.fake->Settle());
+		while (a_f.fake->WaitFor(a_peer, Type(MT::kHeartbeatAck), std::chrono::milliseconds(0))) {
 		}
 	}
 
@@ -240,6 +255,21 @@ namespace TestServer
 			std::this_thread::sleep_for(std::chrono::milliseconds(20));
 		}
 		return false;
+	}
+
+	// a_peer's player says where they stand (a state, as their game sends 30 a second): the server judges where their
+	// reports are made (a drop, a death) by it. Each call a newer sample.
+	inline void StandAt(Fixture& a_f, PeerId a_peer, std::uint32_t a_cell, std::uint32_t a_worldspace, float a_x, float a_y, float a_z)
+	{
+		static std::atomic<std::uint32_t> sequence{ 0 };
+		Protocol::PlayerState             state;
+		state.sequence = ++sequence;
+		state.cell = a_cell;
+		state.worldspace = a_worldspace;
+		state.x = a_x;
+		state.y = a_y;
+		state.z = a_z;
+		a_f.fake->Deliver(a_peer, Protocol::Encode(state));
 	}
 
 	// Everything a_peer is sent for a_wait.

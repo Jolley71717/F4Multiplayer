@@ -533,3 +533,20 @@ TEST("traps: a mine a friend's stand-in starts counts down as long as in the fri
 	CHECK(!TrapRules::MineCountdown(3.4e38f, RECORD, MIN, standIn));
 	CHECK(!TrapRules::MineCountdown(MIN, 0.0f, MIN, standIn));
 }
+
+TEST("traps: a mine a friend's report spends leaves the HUD's mine warning, whatever its countdown was")
+{
+	// Counting down (a friend's stand-in walked onto our copy): the HUD warns of it.
+	CHECK(TrapRules::HudWarns(1.2f, 0));
+	CHECK(TrapRules::HudWarns(0.05f, 0x4000));
+	// Not counting yet, gone off (killed), or disarmed (turned off): no warning.
+	CHECK(!TrapRules::HudWarns(TrapRules::MINE_NOT_COUNTING, 0));
+	CHECK(!TrapRules::HudWarns(0.0f, 0));
+	CHECK(!TrapRules::HudWarns(1.2f, TrapRules::MINE_KILLED));
+	CHECK(!TrapRules::HudWarns(1.2f, TrapRules::MINE_TURNED_OFF));
+	// Spent mid-countdown: no warning, its other flags kept.
+	const auto spent = TrapRules::Spend(0x4000);
+	CHECK(!TrapRules::HudWarns(spent.timer, spent.flags));
+	CHECK((spent.flags & 0x4000) != 0);
+	CHECK(!(spent.timer < TrapRules::MINE_IDLE));  // and not taken for a countdown by the stand-in rule
+}

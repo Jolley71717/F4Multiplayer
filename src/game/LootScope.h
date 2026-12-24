@@ -59,6 +59,7 @@ namespace LootScope
 		bool   alive = false;        // an actor the engine says is alive
 		bool   knownDead = false;    // an actor the session says is dead (its kill may still be on its way here)
 		bool   storage = false;      // a container that keeps what the player puts in it (IsStorage): a stash, not a roll of loot
+		bool   ownPuts = false;      // its own script acts on what is put in it (a weapon rack, a display stand): asked for gifts only (Gifts)
 	};
 
 	enum class Direction : std::uint8_t
@@ -164,6 +165,14 @@ namespace LootScope
 			return Scope::kUnsupported;
 		}
 		return IsPersonal(a_item, Direction::kTake) ? Scope::kPersonal : Scope::kShared;
+	}
+
+	// Whether a shared pickup a catch-up names (a world state after a join or a load) is taken out of our world too. A
+	// catch-up names pickups from anywhere; a weapon or armor goes only with a live report. At worst one stays where a
+	// friend took theirs in a place we didn't have loaded (two copies of a gun).
+	constexpr bool CatchUpTakes(Item a_kind)
+	{
+		return a_kind != Item::kWeapon && a_kind != Item::kArmor;
 	}
 
 	constexpr std::string_view Name(Scope a_scope)

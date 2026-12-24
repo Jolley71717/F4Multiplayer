@@ -85,6 +85,7 @@ powershell -NoProfile -Command "Start-Process -FilePath '$(cygpath -w "$HOST_GAM
 ok=""; for i in $(seq 1 90); do sleep 2; [ "$(stat -c %Y "$HOST_F4SE/F4Multiplayer.log" 2>/dev/null || echo 0)" -ge "$t0" ] && grep -q 'Game data ready' "$HOST_F4SE/F4Multiplayer.log" && { ok=1; break; }; done
 [ -n "$ok" ] || verdict VOID "the host's game reached no main menu in 180 s"
 for i in $(seq 1 30); do dc host status | grep -q '^ingame=' && break; sleep 2; done
+repro_autosave_off host   # the restarted game's own autosaves off again (lib.sh), before its coc
 dc host focus >/dev/null; sleep 1; dc host "console coc $STALE_CELL" >/dev/null
 for i in $(seq 1 60); do dc host focus >/dev/null; dc host status | grep -q 'ingame=true' && break; sleep 2; done
 dc host "god on" >/dev/null; sleep 5

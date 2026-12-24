@@ -1,0 +1,114 @@
+# 1111.plan: the rig recipe of the pull request "Quest mods' random picks handed over". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1111
+# Needs no add-on of the game. It needs the test plugin (tools/rig/testmod) with the quest F4MPTestPicks. An older build of it lacks
+# that quest, and the first step then stops as RIG at once.
+# F4MPTestPicks finds a washer, a dryer and a chair near the player as it starts, as quests of mods and of Vault 88 find things. The
+# Dugout Inn has several of each, so each game would find its own. The host's are handed over, and a friend who isn't in the inn gets
+# the quest when they come there. 00001E5D is the Dugout Inn, DmndDugoutInn01.
+# The setting goes on by the dev command `stories on`, for that run of the host's game alone. Nothing is written.
+# Set-up by console, said so: both players are placed by console, and the host's console starts the quest and sets its stages. The
+# friend's own start comes from a script, as a mod's would (cqf F4MPTestStory StartPicksQuest).
+# Not covered: a third player (the rig has two games; tools/fastlane/vault88.lane and ar2.lane do that with bots), and a job that
+# runs again (tests/ModJobTests.cpp).
+
+title  a quest that finds its places near the player runs with the picks of the host in both games, once the friend is there
+pr     1111
+cell   SanctuaryExt
+restore latest
+testmod
+timeline both 'StoryShare|StoryHandOver|F4MP test: the picks'
+
+# ---- 1. the plan, as in 1091.plan ------------------------------------------------------------------------------------------
+step plan
+need host 'quests edid:F4MPTestPicks' 'F4MPTestPicks .*running=false' -- the host's game has the test plugin with this quest, not begun
+need vm 'quests edid:F4MPTestPicks' 'F4MPTestPicks .*running=false' -- and the friend's
+need vm 'net status' 'status=joined' rejoin -- the friend is in the host's session
+dc host stories on
+expect reply 'set=on'
+dc host net stophost
+wait 3
+dc host net host
+expect reply 'hosting'
+wait 5
+need vm 'net status' 'status=joined' rejoin -- the friend joins the session hosted anew
+waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 60
+waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
+expect vm none 'StoryShare: [0-9A-F]{8} .* of F4MPTest.esp isn.t shared' -- the same files, the same fingerprints
+set QUEST host 'quests edid:F4MPTestPicks' '([0-9A-F]{8}) F4MPTestPicks '
+set VQUEST vm 'quests edid:F4MPTestPicks' '([0-9A-F]{8}) F4MPTestPicks ' -- the friend's own number for it: the plugin can sit at another place in the load order there
+dc host stages $QUEST
+expect reply 'shared=[^n]' -- it is shared (the line that says so is written once in a run of the game)
+
+# ---- 2. the host starts it in the Dugout Inn while the friend is in Diamond City ------------------------------------------------
+step away
+need vm 'quests edid:F4MPTestPicks' 'running=false' -- the friend hasn't got it
+coc vm DmndValentines01
+coc host DmndDugoutInn01
+wait 10
+dc host console startquest F4MPTestPicks -- console set-up
+wait 5
+dc host console setstage F4MPTestPicks 10 -- console set-up: it shows the quest's objective, and only then are its stages told to friends
+wait 3
+dc host console setstage F4MPTestPicks 50 -- console set-up
+waitfor host 'StoryHandOver: $QUEST .* runs here: its [1-9][0-9]* picks told' 30
+waitfor vm 'StoryHandOver: $VQUEST .* starts once its places and people are loaded here' 60
+dc vm quests edid:F4MPTestPicks
+expect reply 'running=false' -- it hasn't begun with picks of the friend's own
+set WASHER host 'aliases $QUEST' ' 0 Washer [^|]*here=([0-9A-F]{8})' -- one of three in the inn
+set DRYER host 'aliases $QUEST' ' 1 Dryer [^|]*here=([0-9A-F]{8})' -- one of three
+set SEAT host 'aliases $QUEST' ' 2 Seat [^|]*here=([0-9A-F]{8})' -- one of five
+
+# ---- 3. a script of the friend's asks for it too, and the friend saves and loads with that start held -----------------------
+step saved
+dc host console setstage F4MPTestStory 10 -- console set-up: its script is there in both games
+wait 5
+dc vm console 'cqf F4MPTestStory StartPicksQuest' -- the script calls Quest.Start
+waitfor vm 'StoryHandOver: a script.s start of $VQUEST .* waits for everybody.s picks' 15
+dc vm console save F4MPRigHeldStart -- a throwaway save, while the script still waits
+wait 8
+dc vm net leave
+wait 6
+load vm F4MPRigHeldStart
+need vm 'net status' 'status=joined' rejoin -- the friend joins again, its start asked for before the save
+waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
+wait 10
+dc vm net status
+expect reply 'wanted=1 ' -- the save remembers what the script asked for
+dc vm quests edid:F4MPTestPicks
+expect reply 'running=false' -- and nothing started it with picks of the friend's own
+
+# ---- 4. the friend comes to the inn: the quest begins with the host's picks, and the stage kept is set -------------------
+step there
+coc vm DmndDugoutInn01
+waitfor vm 'StoryHandOver: $VQUEST .* started here with everybody.s picks' 90
+wait 15
+dc vm stages $VQUEST
+expect reply 'done\([0-9]+\)=([0-9]+,)*50(,| )' -- the stage reached while the friend was away
+dc vm net status
+expect reply 'wanted=0 ' -- and what the script asked for is done with
+expect vm none 'StoryHandOver: $VQUEST .* runs here with another pick'
+dc vm aliases $VQUEST
+expect reply ' 0 Washer [^|]*here=$WASHER' -- the friend's are the very ones of the host
+expect reply ' 1 Dryer [^|]*here=$DRYER'
+expect reply ' 2 Seat [^|]*here=$SEAT'
+
+# ---- 5. joined again, the friend keeps the same run ------------------------------------------------------------------------
+step rejoin
+dc vm net drop
+wait 10
+need vm 'net status' 'status=joined' rejoin -- joined again
+waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 60
+wait 15
+expect vm none 'StoryHandOver: $VQUEST .* runs here with another pick'
+dc vm stages $VQUEST
+expect reply 'done\([0-9]+\)=([0-9]+,)*50(,| )'
+dc vm net status
+expect reply 'stories: plan=[1-9][0-9]* .*shared=[1-9][0-9]* pending=0 differs=0' -- in the middle of a running quest, the same fingerprints
+dc host console setstage F4MPTestPicks 100 -- console set-up
+wait 15
+dc vm stages $VQUEST
+expect reply 'done\([0-9]+\)=([0-9]+,)*100(,| )' -- and it goes on for both
+
+# ---- the whole run ---------------------------------------------------------------------------------------------------------
+final
+expect vm none 'StoryHandOver: $VQUEST .* isn.t started here'

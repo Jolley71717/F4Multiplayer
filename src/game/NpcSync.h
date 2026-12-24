@@ -40,6 +40,11 @@ namespace NpcSync
 	};
 	[[nodiscard]] std::vector<Heard> HeardDead();
 
+	// An NPC of ours lying dead as ash here, in a loaded cell: an energy weapon's kill leaves the actor with no 3D (disabled or
+	// not: the rig, 2026-12-09, found one not), a glowing pile in its place (ExtraAshPileRef). Its copy has no body to mirror,
+	// so it is heard dead (HeardDead) by this rather than by being loaded, and raised (WorldSync's RaiseCopies).
+	[[nodiscard]] bool IsAshed(RE::Actor* a_actor);
+
 	// The NPC the player is talking to (0 = none).
 	[[nodiscard]] std::uint32_t TalkingTo();
 
@@ -66,6 +71,9 @@ namespace NpcSync
 	// Its owner's last gear report may come before the death reaches our copy, so the report alone can't tell.
 	void OnRemoteDeath(std::uint32_t a_refId);
 
+	// A friend's game shares a new spawn under a_spawnId: what we knew of an older one's gear under that ID is not its.
+	void ForgetSpawn(std::uint32_t a_spawnId);
+
 	// What an NPC was rolled as in its owner's world (a leveled one's templates and level, a spawn's factions): our copy
 	// is made that roll while we mirror it (NpcRoll.h).
 	void ApplyIdentity(const Protocol::NpcIdentity& a_identity);
@@ -84,6 +92,10 @@ namespace NpcSync
 	// Whether our game ran the NPC and let it go in the last moments (a hand-off, an unload): a friend's damage the server
 	// sent us for it crossed our release (WorldSync's DamageHold facts).
 	[[nodiscard]] bool LetGoLately(std::uint32_t a_refId);
+
+	// How many NPCs that attack a settlement stand within a_radius of a_anchor, its workbench (AttackBook::IsAttacker), of all
+	// those the session runs here: mirrored, a friend's spawns' copies and twins among them, or run by our game. Main thread.
+	[[nodiscard]] std::size_t AttackersNear(const RE::TESObjectREFR* a_anchor, float a_radius);
 
 	// The local player activated this reference (talking to an NPC starts this way).
 	void OnActivated(std::uint32_t a_refId);
@@ -115,6 +127,9 @@ namespace NpcSync
 	// Which player runs the NPC (0: nobody yet).
 	std::uint32_t Owner(std::uint32_t a_refId);
 
+	// Whether our game mirrors the NPC (by its session id) from its owner's now: its AI off, put where their game has it.
+	[[nodiscard]] bool Mirrored(std::uint32_t a_refId);
+
 	// The id the session (and every call above) knows one of our game's NPCs by: a plugin's reference is the same in
 	// every game; one made at runtime goes by its spawn id (Spawns: our own shared one, or our copy of a friend's).
 	// 0: never shared (the player, a stand-in, a runtime NPC of our game's own).
@@ -134,6 +149,11 @@ namespace NpcSync
 	// Whether a spot is in the area our engine draws around our player: our interior, or outside within the cells it
 	// attaches around ours. Not during a loading screen. Where a friend's frame is shown (Spawns' copies).
 	[[nodiscard]] bool InSight(const RemoteEdits::Spot& a_spot);
+
+	// Our player put something into a container our game made at runtime (the container-changed event, any thread). One
+	// that is a power armor frame our game made counts as our player's own from the next scan, and is shared as a spawn
+	// with its pieces (FrameKit.h), as one they got into is. A frame our player dresses without ever getting in is shown too.
+	void OnPlayerPutInMade(std::uint32_t a_container);
 
 	// Whether an actor of ours (not our player) is in this power armor frame.
 	[[nodiscard]] bool InFrame(const RE::TESObjectREFR* a_frame);

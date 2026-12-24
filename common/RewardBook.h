@@ -12,6 +12,7 @@
 #include <random>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -446,6 +447,162 @@ namespace RewardBook
 		std::uint32_t     lastId = 0;
 	};
 
+	// ---------------- what a report can hold ----------------
+
+	// What an honest turn-in gives, with room to spare: one item's count (the largest of RewardLines' is 500 caps, and a
+	// turn-in stage's script hands over a few hundred caps or rounds), and a reward's XP (a quest's own is a few thousand at
+	// most, with every XP perk). A report past them comes only from a modified game: the server refuses it (Gate), and a
+	// friend's game gives no more (Fit).
+	inline constexpr std::int32_t  MAX_COUNT = 10'000;
+	inline constexpr std::uint32_t MAX_XP = 20'000;
+	// A line's item that RewardLines leaves open (a count of 0: a leveled list of caps): at most this many in a friend's game.
+	inline constexpr std::int32_t  ANY_COUNT = 2'000;
+
+	// ---------------- the server's checks ----------------
+
+	// A player's rewards go at a turn-in's pace: PACE_BURST at once, then one more each PACE_EVERY. A turn-in is a conversation
+	// or a delivery, a few dozen in an evening; past that the rest are refused until the pace is back.
+	inline constexpr std::uint32_t PACE_BURST = 8;
+	inline constexpr auto          PACE_EVERY = std::chrono::minutes{ 1 };
+	// The same player's same line or stage again this soon (past SAME_TURN_IN, which the Ledger calls a repeat): refused. Their
+	// friends had it; a repeatable quest's line comes round far later.
+	inline constexpr auto REPEAT_GAP = std::chrono::minutes{ 10 };
+	// The stages each player's game reported, the newest kept; and the players, those quiet longest forgotten first.
+	inline constexpr std::size_t MAX_STAGES_KEPT = 4096;
+	inline constexpr std::size_t MAX_GIVERS = 64;
+
+	enum class Doubt : std::uint8_t
+	{
+		kNone,
+		kLineXp,          // a line's reward with XP: a line's script hands over items only
+		kTooMany,         // an item's count past MAX_COUNT
+		kTooMuchXp,       // XP past MAX_XP
+		kStageNotTheirs,  // a stage's reward for a stage its player's game never reported done (an honest game reports it first)
+		kTooFast,         // past the player's pace
+		kAgain,           // the same line or stage from the same player within REPEAT_GAP
+	};
+
+	[[nodiscard]] inline const char* Why(Doubt a_doubt)
+	{
+		switch (a_doubt) {
+		case Doubt::kLineXp:
+			return "a line's reward with XP";
+		case Doubt::kTooMany:
+			return "an item count past any turn-in's";
+		case Doubt::kTooMuchXp:
+			return "XP past any turn-in's";
+		case Doubt::kStageNotTheirs:
+			return "a stage's reward for a stage their game never reported";
+		case Doubt::kTooFast:
+			return "rewards faster than turn-ins come";
+		case Doubt::kAgain:
+			return "the same line or stage again";
+		default:
+			return "none";
+		}
+	}
+
+	// The server's look at a reward a player's game reports, before the Ledger keeps it: what it holds (MAX_COUNT, MAX_XP, a
+	// line's no XP), a stage's only after that player's game said the stage is done, and the player's pace. Players by Who, so a
+	// reconnect keeps what their game reported before.
+	class Gate
+	{
+	public:
+		// a_who's game reported a_quest's a_stage done (whether the session kept it from them or from someone before).
+		void Stage(std::uint64_t a_who, std::uint32_t a_quest, std::uint32_t a_stage, Clock::time_point a_now)
+		{
+			auto& giver = Of(a_who, a_now);
+			const auto key = Key(a_quest, a_stage);
+			if (giver.stages.insert(key).second) {
+				giver.order.push_back(key);
+				while (giver.order.size() > MAX_STAGES_KEPT) {
+					giver.stages.erase(giver.order.front());
+					giver.order.pop_front();
+				}
+			}
+		}
+
+		// Whether a_who's reward can be an honest game's. Nothing is counted: Took does, once the Ledger kept it.
+		[[nodiscard]] Doubt Check(std::uint64_t a_who, const Claimed& a_reward, Clock::time_point a_now) const
+		{
+			if (a_reward.kind == Kind::kLine && a_reward.xp != 0) {
+				return Doubt::kLineXp;
+			}
+			if (a_reward.xp > MAX_XP) {
+				return Doubt::kTooMuchXp;
+			}
+			if (std::ranges::any_of(a_reward.items, [](const Item& a_item) { return a_item.count > MAX_COUNT; })) {
+				return Doubt::kTooMany;
+			}
+			const auto found = givers.find(a_who);
+			const Giver* giver = found != givers.end() ? &found->second : nullptr;
+			if (a_reward.kind == Kind::kStage && (!giver || !giver->stages.contains(Key(a_reward.quest, a_reward.source)))) {
+				return Doubt::kStageNotTheirs;
+			}
+			if (!giver) {
+				return Doubt::kNone;
+			}
+			// Within SAME_TURN_IN it is the Ledger's repeat (a game sending the same twice across a reconnect), not doubted here.
+			const bool again = std::ranges::any_of(giver->recent, [&](const Recent& a_recent) {
+				const auto age = a_now - a_recent.at;
+				return a_recent.kind == a_reward.kind && a_recent.quest == a_reward.quest && a_recent.source == a_reward.source && age >= SAME_TURN_IN && age < REPEAT_GAP;
+			});
+			if (again) {
+				return Doubt::kAgain;
+			}
+			if (giver->paceAt > a_now && giver->paceAt - a_now > PACE_EVERY * (PACE_BURST - 1)) {
+				return Doubt::kTooFast;
+			}
+			return Doubt::kNone;
+		}
+
+		// a_who's reward was kept: it counts against their pace, and its line or stage is theirs for REPEAT_GAP.
+		void Took(std::uint64_t a_who, const Claimed& a_reward, Clock::time_point a_now)
+		{
+			auto& giver = Of(a_who, a_now);
+			giver.paceAt = (std::max)(giver.paceAt, a_now) + PACE_EVERY;
+			std::erase_if(giver.recent, [&](const Recent& a_recent) { return a_now - a_recent.at >= REPEAT_GAP; });
+			giver.recent.push_back({ a_reward.kind, a_reward.quest, a_reward.source, a_now });
+		}
+
+		void Clear() { givers.clear(); }
+
+		[[nodiscard]] std::size_t Givers() const { return givers.size(); }
+
+	private:
+		struct Recent
+		{
+			Kind              kind = Kind::kLine;
+			std::uint32_t     quest = 0;
+			std::uint32_t     source = 0;
+			Clock::time_point at{};
+		};
+
+		struct Giver
+		{
+			std::unordered_set<std::uint64_t> stages;
+			std::deque<std::uint64_t>         order;   // stages, oldest first
+			std::vector<Recent>               recent;  // rewards kept within REPEAT_GAP
+			Clock::time_point                 paceAt{};  // when the pace is back to a full burst (GCRA's arrival time)
+			Clock::time_point                 seen{};
+		};
+
+		static std::uint64_t Key(std::uint32_t a_quest, std::uint32_t a_stage) { return (std::uint64_t{ a_quest } << 32) | a_stage; }
+
+		Giver& Of(std::uint64_t a_who, Clock::time_point a_now)
+		{
+			if (!givers.contains(a_who) && givers.size() >= MAX_GIVERS) {
+				const auto quietest = std::ranges::min_element(givers, {}, [](const auto& a_entry) { return a_entry.second.seen; });
+				givers.erase(quietest);
+			}
+			auto& giver = givers[a_who];
+			giver.seen = a_now;
+			return giver;
+		}
+
+		std::unordered_map<std::uint64_t, Giver> givers;
+	};
+
 	// ---------------- a friend's game ----------------
 
 	enum class Verdict : std::uint8_t
@@ -579,6 +736,115 @@ namespace RewardBook
 		std::unordered_set<std::uint32_t> given;  // ids of the run below judged here
 		std::uint32_t                     run = 0;
 	};
+
+	// What our game knows of a friend's reward's line or stage, from RewardLines (src/game/QuestRewards.cpp builds it).
+	struct Known
+	{
+		bool                  line = false;    // kLine: the line is one of RewardLines' rows here, of the reward's quest
+		std::span<const Want> wants;           // ...and the items it gives
+		bool                  turnIn = false;  // kStage: the stage is one of RewardLines::TURN_INS here
+		bool                  completes = false;  // ...that completes its quest (its quest XP is the reward's)
+		bool                  repeats = false;    // ...of a quest that allows repeated stages (no honest game claims one)
+	};
+
+	enum class Unfit : std::uint8_t
+	{
+		kNone,
+		kNoSuchLine,  // a line's reward for a line no row of RewardLines names for that quest here
+		kNotTurnIn,   // a stage's reward for a stage that is no turn-in here
+		kRepeats,     // a turn-in of a quest that allows repeated stages: never claimed, and closing it would not hold
+		kNothing,     // nothing left once cut to what the line or stage gives
+	};
+
+	[[nodiscard]] inline const char* Why(Unfit a_unfit)
+	{
+		switch (a_unfit) {
+		case Unfit::kNoSuchLine:
+			return "no reward line of that quest here";
+		case Unfit::kNotTurnIn:
+			return "that stage is no turn-in here";
+		case Unfit::kRepeats:
+			return "a turn-in of a quest that allows repeated stages, which no game shares";
+		case Unfit::kNothing:
+			return "nothing a turn-in gives was left in it";
+		default:
+			return "fits";
+		}
+	}
+
+	struct Fitted
+	{
+		Unfit       unfit = Unfit::kNone;
+		std::size_t cut = 0;  // items or XP cut down or left out (from a modified game: an honest one claims no more)
+	};
+
+	// A friend's reward, cut to what its line or stage can give before our game gives anything or closes the stage: a line's
+	// only its own items (RewardLines' rows), each up to its count (ANY_COUNT for an open one) and no XP; a turn-in stage's
+	// items up to MAX_COUNT each, and XP (up to MAX_XP) only from a stage that completes its quest, as Capture claims it. One
+	// that is no line or turn-in here is refused whole, so a reward never marks done a stage that isn't a turn-in.
+	[[nodiscard]] inline Fitted Fit(Protocol::QuestReward& a_reward, const Known& a_known)
+	{
+		Fitted out;
+		std::vector<Item> kept;
+		const auto keep = [&](std::uint32_t a_form, std::int32_t a_count, std::int32_t a_allowed) {
+			auto it = std::ranges::find(kept, a_form, &Item::form);
+			const std::int32_t had = it != kept.end() ? it->count : 0;
+			const std::int32_t room = (std::max)(0, a_allowed - had);
+			const std::int32_t take = (std::min)(a_count, room);
+			if (take < a_count) {
+				++out.cut;
+			}
+			if (take <= 0) {
+				return;
+			}
+			if (it != kept.end()) {
+				it->count += take;
+			} else {
+				kept.push_back({ a_form, take });
+			}
+		};
+		if (a_reward.kind == Kind::kLine) {
+			if (!a_known.line) {
+				out.unfit = Unfit::kNoSuchLine;
+				return out;
+			}
+			if (a_reward.xp != 0) {
+				a_reward.xp = 0;
+				++out.cut;
+			}
+			for (const auto& item : a_reward.items) {
+				std::int32_t allowed = 0;
+				for (const auto& want : a_known.wants) {
+					if (want.item == item.form) {
+						allowed += want.count != 0 ? want.count : ANY_COUNT;
+					}
+				}
+				keep(item.form, item.count, allowed);
+			}
+		} else {
+			if (!a_known.turnIn) {
+				out.unfit = Unfit::kNotTurnIn;
+				return out;
+			}
+			if (a_known.repeats) {
+				out.unfit = Unfit::kRepeats;
+				return out;
+			}
+			const auto xp = a_known.completes ? (std::min)(a_reward.xp, MAX_XP) : 0u;
+			if (xp != a_reward.xp) {
+				a_reward.xp = xp;
+				++out.cut;
+			}
+			for (const auto& item : a_reward.items) {
+				keep(item.form, item.count, MAX_COUNT);
+			}
+		}
+		a_reward.items = std::move(kept);
+		if (a_reward.items.empty() && a_reward.xp == 0) {
+			out.unfit = Unfit::kNothing;
+		}
+		return out;
+	}
 
 	// A friend's reward held for the stages before it (Hold::kEarlierStage) is given anyway after this long: a stage that waits
 	// for good here (its quest stopped here before) would otherwise keep it for the rest of the session.

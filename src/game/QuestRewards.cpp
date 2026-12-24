@@ -2,6 +2,7 @@
 
 #include "RewardBook.h"
 #include "Text.h"
+#include "game/Dialogue.h"
 #include "game/Gifts.h"
 #include "game/Hud.h"
 #include "game/OpenMenus.h"
@@ -23,6 +24,7 @@
 #include <format>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -97,6 +99,8 @@ namespace QuestRewards
 		std::deque<std::vector<std::uint8_t>>  outbox;
 		std::deque<Pending>                    pending;  // friends' rewards to give once our player is in the world
 		std::optional<std::uint64_t>           characterBefore;  // the character of the world a load left (BeforeLoad)
+
+		std::unordered_set<std::string> unfitFrom;  // "player:why" of friends' rewards cut or refused here (RewardBook::Fit), said once each
 
 		std::uint32_t claimedLines = 0;
 		std::uint32_t claimedStages = 0;
@@ -255,7 +259,9 @@ namespace QuestRewards
 				return;
 			}
 			const auto player = RE::PlayerCharacter::GetSingleton();
-			const auto topics = RE::MenuTopicManager::GetSingleton();
+			// Not RE::MenuTopicManager::GetSingleton(): its ID is MenuControls', through which the speaker is always none
+			// and only our player's own lines were seen (game/Dialogue.cpp).
+			const auto topics = Dialogue::TopicManager();
 			RE::NiPointer<RE::TESObjectREFR> speakerRef;
 			if (topics && topics->menuOpen) {
 				speakerRef = topics->speaker.get();
@@ -510,12 +516,40 @@ namespace QuestRewards
 				a_reward.quest, a_reward.kind == RewardBook::Kind::kLine ? "line" : "stage", a_reward.source);
 			return;
 		}
+		// Cut to what its line or stage gives here (RewardBook::Fit): a line's own items, a turn-in stage's within an honest
+		// turn-in's; nothing of one that is no reward line or turn-in here, whose stage is then never marked done either.
+		auto            reward = a_reward;
+		RewardBook::Known known;
+		if (reward.kind == RewardBook::Kind::kLine) {
+			if (const auto line = lines.find(reward.source); line != lines.end() && line->second.quest == reward.quest) {
+				known.line = true;
+				known.wants = line->second.wants;
+			}
+		} else if (reward.source <= 0xFFFF) {
+			if (const auto turnIn = turnIns.find(TurnInKey(reward.quest, static_cast<std::uint16_t>(reward.source))); turnIn != turnIns.end()) {
+				known.turnIn = true;
+				known.completes = (turnIn->second & RewardLines::kCompletes) != 0;
+				known.repeats = (turnIn->second & RewardLines::kRepeats) != 0;
+			}
+		}
+		const auto fitted = RewardBook::Fit(reward, known);
+		if (fitted.unfit != RewardBook::Unfit::kNone || fitted.cut != 0) {
+			const char* why = fitted.unfit != RewardBook::Unfit::kNone ? RewardBook::Why(fitted.unfit) : "more than its line or stage gives (cut to that)";
+			if (unfitFrom.size() < 64 && unfitFrom.insert(std::format("{}:{}", a_reward.playerId, why)).second) {
+				REX::WARN("QuestRewards: player {}'s reward {} ({:08X} {} {}): {}{} (said once per player)", a_reward.playerId, a_reward.id, a_reward.quest,
+					a_reward.kind == RewardBook::Kind::kLine ? "line" : "stage", a_reward.source, why, fitted.unfit != RewardBook::Unfit::kNone ? "; not given" : "");
+			}
+		}
+		if (fitted.unfit != RewardBook::Unfit::kNone) {
+			++passed;
+			return;
+		}
 		if (pending.size() >= MAX_PENDING) {
 			++dropped;
 			REX::WARN("QuestRewards: {} friends' rewards waiting already; reward {} dropped", pending.size(), a_reward.id);
 			return;
 		}
-		pending.push_back({ a_reward, std::nullopt });
+		pending.push_back({ std::move(reward), std::nullopt });
 	}
 
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing(bool a_sending)
@@ -544,6 +578,7 @@ namespace QuestRewards
 		capture.Clear();
 		receiver.NewServer();
 		pending.clear();
+		unfitFrom.clear();
 		outbox.clear();
 	}
 

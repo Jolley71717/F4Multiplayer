@@ -33,8 +33,13 @@ namespace Face
 	[[nodiscard]] std::uint32_t Parts();
 	// Dev: which pieces MakeBase applies (bits as above).
 	void SetParts(std::uint32_t a_mask);
+	// Dev (tints pad): puts this many blank layers (strength 0, on our race's templates the face does not use) ahead of
+	// our face's own tint layers as Read gives them, as a makeup mod's face holds them, to test how far a face travels.
+	// Our game's own character is not changed. 0 turns it off. Returns how many our race's templates allow.
+	std::uint32_t SetDevTintPad(std::uint32_t a_count);
 
-	// A fresh base NPC for a stand-in: a copy of a_base (a settler of the right sex) wearing these pieces of a_face.
+	// A fresh base NPC for a stand-in: a copy of a_base (a settler of the right sex) wearing these pieces of a_face, with
+	// no default or sleep outfit (the engine would put the settler's clothes back on a friend who wears none).
 	// Null if the race differs from a_base's or the game can't make the copy. a_parts comes back as the pieces it got:
 	// the body shape only when the copy can't be marked for a runtime head (FaceHeads::Copies full).
 	[[nodiscard]] RE::TESNPC* MakeBase(RE::TESNPC* a_base, const Protocol::Face& a_face, std::uint32_t& a_parts);

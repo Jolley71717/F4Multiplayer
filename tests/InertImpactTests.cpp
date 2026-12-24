@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include "game/InertImpact.h"
+#include "game/InertShot.h"
 
 #include <algorithm>
 #include <array>
@@ -11,7 +12,7 @@
 #include <vector>
 
 // A friend's stand-in's plain bullet or beam passes through bodies (game/InertImpact.h): which impacts are refused, the
-// four call sites checked before any is patched, and the copies' list read with no lock.
+// seven call sites checked before any is patched, the copies' list read with no lock, and a friend's spike or stream.
 namespace
 {
 	// The five bytes of a near call at a_at to a_target.
@@ -23,22 +24,24 @@ namespace
 
 	constexpr std::uintptr_t BASE = 0x7FF700000000;
 	constexpr std::uintptr_t TARGET = BASE + 0xE4DE70;  // Projectile::IsValidImpact
-	// The four functions as 1.11.240 has them: the cast-hit loop, HandleHits, BeamProjectile's and MissileProjectile's AddImpact.
-	constexpr std::array<std::uintptr_t, 4> FUNCTIONS{ BASE + 0xE48C50, BASE + 0xE4E5D0, BASE + 0xE1FB50, BASE + 0xE3CBB0 };
+	// The seven functions as 1.11.240 has them: the cast-hit loop, HandleHits, and the AddImpact of a beam, a missile, a flame,
+	// a cone and a grenade.
+	constexpr std::array<std::uintptr_t, 7> FUNCTIONS{ BASE + 0xE48C50, BASE + 0xE4E5D0, BASE + 0xE1FB50, BASE + 0xE3CBB0, BASE + 0xE30DE0, BASE + 0xE21E80,
+		BASE + 0xE32A00 };
 
-	std::array<std::uintptr_t, 4> Sites()
+	std::array<std::uintptr_t, 7> Sites()
 	{
-		std::array<std::uintptr_t, 4> at{};
+		std::array<std::uintptr_t, 7> at{};
 		for (std::size_t i = 0; i < at.size(); ++i) {
 			at[i] = FUNCTIONS[i] + InertImpact::SITES[i].offset;
 		}
 		return at;
 	}
 
-	std::array<std::array<std::uint8_t, 5>, 4> GameBytes()
+	std::array<std::array<std::uint8_t, 5>, 7> GameBytes()
 	{
 		const auto                                  at = Sites();
-		std::array<std::array<std::uint8_t, 5>, 4> bytes{};
+		std::array<std::array<std::uint8_t, 5>, 7> bytes{};
 		for (std::size_t i = 0; i < at.size(); ++i) {
 			bytes[i] = CallTo(at[i], TARGET);
 		}
@@ -60,36 +63,39 @@ TEST("inert impact: only a trail's impact on an actor is refused, and only one t
 	CHECK(!Refused(false, false, true));
 }
 
-TEST("inert impact: the four calls of IsValidImpact are where 1.11.240 has them")
+TEST("inert impact: the seven calls of IsValidImpact are where 1.11.240 has them")
 {
 	// The call sites read from the game: the cast-hit loop +E49908, HandleHits +E4ED3C, BeamProjectile::AddImpact +E1FB6E
-	// and MissileProjectile::AddImpact +E3CCC5.
+	// and MissileProjectile::AddImpact +E3CCC5, then the flame's +E30E4C, the cone's +E21E9E and the grenade's +E32A28.
 	const auto at = Sites();
 	CHECK(at[0] == BASE + 0xE49908);
 	CHECK(at[1] == BASE + 0xE4ED3C);
 	CHECK(at[2] == BASE + 0xE1FB6E);
 	CHECK(at[3] == BASE + 0xE3CCC5);
+	CHECK(at[4] == BASE + 0xE30E4C);
+	CHECK(at[5] == BASE + 0xE21E9E);
+	CHECK(at[6] == BASE + 0xE32A28);
 	static_assert(InertImpact::IS_VALID_IMPACT == 2237061);
-	std::array<std::uint64_t, 4> ids{};
+	std::array<std::uint64_t, 7> ids{};
 	for (std::size_t i = 0; i < ids.size(); ++i) {
 		ids[i] = InertImpact::SITES[i].id;
 	}
 	std::ranges::sort(ids);
 	CHECK(std::ranges::adjacent_find(ids) == ids.end());
-	CHECK(ids == (std::array<std::uint64_t, 4>{ 2236559, 2236887, 2237022, 2237063 }));
+	CHECK(ids == (std::array<std::uint64_t, 7>{ 2236559, 2236607, 2236731, 2236775, 2236887, 2237022, 2237063 }));
 }
 
-TEST("inert impact: all four sites call IsValidImpact, or none is patched")
+TEST("inert impact: all seven sites call IsValidImpact, or none is patched")
 {
 	const auto at = Sites();
 	auto       bytes = GameBytes();
 	CHECK(InertImpact::Check(bytes, at, TARGET).All());
-	CHECK(InertImpact::Check(bytes, at, TARGET).calling == 4);
+	CHECK(InertImpact::Check(bytes, at, TARGET).calling == 7);
 
 	// Another plugin's patch at one site (a call elsewhere): not all.
 	bytes[2] = CallTo(at[2], BASE + 0x1000);
 	CHECK(!InertImpact::Check(bytes, at, TARGET).All());
-	CHECK(InertImpact::Check(bytes, at, TARGET).calling == 3);
+	CHECK(InertImpact::Check(bytes, at, TARGET).calling == 6);
 
 	// A jump written over a call (a detour's branch): not a call.
 	bytes = GameBytes();
@@ -358,4 +364,46 @@ TEST("inert impact: a listed projectile is read whole by readers on other thread
 	}
 	CHECK(torn.load() == 0);
 	CHECK(flying.Size(Ms(0)) <= N);
+}
+
+TEST("inert impact: a friend's spike, harpoon, syringe, stream or cone passes through our player with friendly fire off, and still hits an NPC")
+{
+	using Ms = InertImpact::Flying<InertImpact::MAX_GUNS>::Ms;
+	int base = 0;
+	int otherBase = 0;
+	// An arrow, a flame, a cone, a barrier and a lobbed round that goes off nowhere: whatever the engine still launches itself.
+	for (const std::uint32_t motion : { 0x400000u, 0x80000u, 0x100000u, 0x200000u, 0x20000u }) {
+		const bool swapped = InertShot::Swaps(true, true, motion, false);
+		CHECK(!swapped);
+		CHECK(InertImpact::ListsGun(true, swapped));
+	}
+	// Two friends' stand-ins (handles 0x100001 and 0x100002) in our game. The first fires.
+	InertImpact::Flying<InertImpact::MAX_GUNS> guns{ InertImpact::GUN_LIFE };
+	guns.Add(InertImpact::GunOf(0x100001, &base), Ms(0));
+	const auto refused = [&](std::uint32_t a_shooter, const void* a_base, bool a_ourPlayer, bool a_friendlyFire) {
+		return InertImpact::Refused(true, InertImpact::GunPasses(guns.Contains(InertImpact::GunOf(a_shooter, a_base), Ms(2000)), a_ourPlayer, a_friendlyFire), true);
+	};
+	CHECK(refused(0x100001, &base, true, false));
+	CHECK(!refused(0x100001, &base, true, true));    // friendly fire on: it hits our player, whose burn no other game reports
+	CHECK(!refused(0x100001, &base, false, false));  // an NPC, or the other friend's stand-in: StandInEffects says what lands
+	// The same record fired by the other friend, who hasn't yet, or by an NPC, and another record of the first friend's.
+	CHECK(!refused(0x100002, &base, true, false));
+	CHECK(!refused(0x900001, &base, true, false));
+	CHECK(!refused(0x100001, &otherBase, true, false));
+	guns.Add(InertImpact::GunOf(0x100002, &base), Ms(1000));
+	CHECK(refused(0x100002, &base, true, false));
+
+	// A copy's shot (an NPC a friend's game runs) and an inert one are not listed, nor is a shooter with no handle.
+	CHECK(!InertImpact::ListsGun(false, false));
+	CHECK(!InertImpact::ListsGun(true, true));
+	guns.Clear();
+	guns.Add(InertImpact::GunOf(0, &base), Ms(0));
+	CHECK(guns.Size(Ms(0)) == 0);
+	CHECK(!guns.Contains(InertImpact::GunOf(0, &base), Ms(0)));
+	// A gun held on the trigger is one entry, fresh from its last shot.
+	for (int shot = 0; shot < 500; ++shot) {
+		CHECK(!guns.Add(InertImpact::GunOf(7, &base), Ms(shot * 200)).evicted);
+	}
+	CHECK(guns.Size(Ms(99800)) == 1);
+	CHECK(guns.Contains(InertImpact::GunOf(7, &base), Ms(99800 + 30000)));
 }

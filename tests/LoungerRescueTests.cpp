@@ -200,3 +200,21 @@ TEST("memory lounger: the door is shut by the way out done here, the quest stopp
 	CHECK(LoungerRescue::DOORS[0].wayOutQuest == 0x000229EAu);
 	CHECK(LoungerRescue::DOORS[0].wayOutStage == 1000);
 }
+
+TEST("memory lounger: Kellogg's memory's paused look comes off after a load only where our player is in no memory")
+{
+	// A friend's save blurred by the shared 100 and 120 (up to 0.29.8): never in the memory, its way in not done here.
+	CHECK(LoungerRescue::TakesOffPausedLook(false, false, false));
+	// A friend whose memory was closed here (1000 marked done) or a player back out of their own memory.
+	CHECK(LoungerRescue::TakesOffPausedLook(false, false, true));
+	CHECK(LoungerRescue::TakesOffPausedLook(false, true, true));
+	// Inside the memory, or on the way in (10 done, not yet moved): the look is the memory's own.
+	CHECK(!LoungerRescue::TakesOffPausedLook(false, true, false));
+	CHECK(!LoungerRescue::TakesOffPausedLook(true, true, false));
+	// In any memory's place (the Memory Den's, DiMA's): left as it is.
+	CHECK(!LoungerRescue::TakesOffPausedLook(true, false, false));
+	CHECK(!LoungerRescue::TakesOffPausedLook(true, true, true));
+	CHECK(LoungerRescue::PAUSED_LOOK.imod == 0x000D51B8u);
+	CHECK(LoungerRescue::PAUSED_LOOK.quest == LoungerRescue::DOORS[0].wayOutQuest);
+	CHECK(LoungerRescue::PAUSED_LOOK.wayOut == LoungerRescue::DOORS[0].wayOutStage);
+}

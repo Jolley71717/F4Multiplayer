@@ -25,6 +25,9 @@ namespace Rolls
 	[[nodiscard]] bool VendorSync();
 	// The vendor factions our game's own scripts put a plugin NPC in: what it is in less what a friend's report put it in (sorted).
 	[[nodiscard]] std::vector<NpcRoll::FactionRank> OwnVendorFactions(RE::Actor* a_actor);
+	// A store's faction (a merchant container) that sets nobody fighting (no enemy in its reactions, no player-is-enemy flag): all a
+	// friend's vendor list may name (NpcRoll::KeepVendorFactions, NpcRoll::KeptFromFriend).
+	[[nodiscard]] bool IsVendorFaction(std::uint32_t a_faction);
 	void ForgetVendorCache(RE::Actor* a_actor);
 	void UndoVendorFactions();
 

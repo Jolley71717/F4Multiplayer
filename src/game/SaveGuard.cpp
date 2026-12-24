@@ -1,9 +1,11 @@
 #include "game/SaveGuard.h"
+#include "game/OurActs.h"
 #include "game/EffectTasks.h"
 #include "game/DeferredDelete.h"
 #include "game/Equipment.h"
 #include "game/FrameLeftovers.h"
 #include "game/FrameLoans.h"
+#include "game/HookChain.h"
 #include "game/Hud.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
@@ -150,6 +152,7 @@ namespace SaveGuard
 				return false;
 			}
 			const auto slot = vtable + sizeof(void*) * ALLOW_PROMOTE_INDEX;
+			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), 0), "SaveGuard: an actor's AllowPromoteToPersistent");
 			originalAllowPromote = *reinterpret_cast<AllowPromoteFn*>(slot);
 			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&AllowPromoteHook));
 			promoteVtable = vtable;
@@ -515,6 +518,7 @@ namespace SaveGuard
 				if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id)) {
 					EffectTasks::Retire(ref);
 					ref->Disable();
+					OurActs::Note(a_id, OurActs::By::kSaveGuard, OurActs::Act::kDisabled);
 				}
 				noted[a_id].on = false;
 				++turnedOff;

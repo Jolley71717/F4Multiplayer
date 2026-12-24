@@ -3,7 +3,9 @@
 
 #include "ServerFixture.h"
 
+#include "DropStore.h"
 #include "SessionFile.h"
+#include "game/DropBook.h"
 
 using namespace TestServer;
 using namespace std::chrono_literals;
@@ -50,9 +52,16 @@ namespace
 		return { out, last };
 	}
 
+	// a_peer's player stands where a_item lies: a drop is kept only near its dropper.
+	void StandBy(Fixture& a_f, PeerId a_peer, const Protocol::DroppedItem& a_item)
+	{
+		StandAt(a_f, a_peer, a_item.cell, a_item.worldspace, a_item.x, a_item.y + 64.0f, a_item.z);
+	}
+
 	// a_peer's player drops a_item: the offer they get (to them alone).
 	Protocol::DroppedItem Offer(Fixture& a_f, PeerId a_peer, const Protocol::DroppedItem& a_item)
 	{
+		StandBy(a_f, a_peer, a_item);
 		a_f.fake->Deliver(a_peer, Protocol::Encode(a_item, MT::kReportDrop));
 		const auto placed = Placed(Received(a_f, a_peer));
 		REQUIRE(placed.size() == 1);
@@ -277,15 +286,16 @@ TEST("server drops: a drop past the session's share is refused to its dropper on
 	JoinAs(f, 1, "Alice", 0xA);
 	JoinAs(f, 2, "Bob", 0xB);
 	Clear(f, { 1, 2 });
-	for (std::uint64_t n = 1; n <= 256; ++n) {
+	StandBy(f, 1, Gun(1));
+	for (std::uint64_t n = 1; n <= DropStore::Limits{}.perOwner; ++n) {
 		f.fake->Deliver(1, Protocol::Encode(Gun(n), MT::kReportDrop));
 	}
 	Clear(f, { 1, 2 });
-	f.fake->Deliver(1, Protocol::Encode(Gun(999), MT::kReportDrop));
+	f.fake->Deliver(1, Protocol::Encode(Gun(50000), MT::kReportDrop));
 	const auto refused = Placed(Received(f, 1));
 	REQUIRE(refused.size() == 1);
 	CHECK(refused[0].dropId == 0);
-	CHECK(refused[0].nonce == 999);
+	CHECK(refused[0].nonce == 50000);
 	CHECK(Placed(Received(f, 2)).empty());
 }
 
@@ -466,4 +476,86 @@ TEST("server drops: a joiner's drops wait for their welcome, and a broken one is
 	broken.count = 0;
 	f.fake->Deliver(1, Protocol::Encode(broken, MT::kReportDrop));
 	CHECK(Placed(Received(f, 1)).empty());
+}
+
+// A drop is made where its dropper stands: one reported far from them (at another player's feet across the map, by a
+// modified game) is refused to them alone, and kept by their game as the ordinary item it was. One made just before they
+// went through a door, or fast travelled, is still theirs to give for a while.
+TEST("server drops: a drop or gift far from its dropper is refused; one made just before they changed place is kept")
+{
+	Fixture f;
+	const auto alice = JoinAs(f, 1, "Alice", 0xA);
+	JoinAs(f, 2, "Bob", 0xB);
+	Clear(f, { 1, 2 });
+	// Never said where she is: near nothing.
+	f.fake->Deliver(1, Protocol::Encode(Gun(1), MT::kReportDrop));
+	auto refused = Placed(Received(f, 1));
+	REQUIRE(refused.size() == 1);
+	CHECK(refused[0].dropId == 0);
+	// Across the map from her.
+	StandAt(f, 1, 0, 0x0000003C, 10000.0f, 10000.0f, 0.0f);
+	f.fake->Deliver(1, Protocol::Encode(Gun(2), MT::kReportDrop));
+	refused = Placed(Received(f, 1));
+	REQUIRE(refused.size() == 1);
+	CHECK(refused[0].dropId == 0);
+	CHECK(refused[0].nonce == 2);
+	// In an interior, at the same coordinates: another space.
+	auto inside = Gun(3);
+	inside.worldspace = 0;
+	inside.cell = 0x0001F2A5;
+	StandBy(f, 1, Gun(3));
+	f.fake->Deliver(1, Protocol::Encode(inside, MT::kReportDrop));
+	refused = Placed(Received(f, 1));
+	REQUIRE(refused.size() == 1);
+	CHECK(refused[0].dropId == 0);
+	CHECK(f.Logged(std::format("refused player {}'s drop far from them", alice)));
+	CHECK(f.LoggedCount("drop far from them") == 1);  // once a connection
+	CHECK(Placed(Received(f, 2)).empty());
+
+	// Honest: she drops it where she stands, then goes through a door before it settles.
+	StandBy(f, 1, Gun(4));
+	StandAt(f, 1, 0x0001F2A5, 0, 0.0f, 0.0f, 0.0f);
+	f.fake->Deliver(1, Protocol::Encode(Gun(4), MT::kReportDrop));
+	const auto kept = Placed(Received(f, 1));
+	REQUIRE(kept.size() == 1);
+	CHECK(kept[0].dropId != 0);
+	// ...but not once that grace is over.
+	f.HoldClock();
+	f.Advance(std::chrono::seconds(31));
+	f.fake->Deliver(1, Protocol::Encode(Gun(5), MT::kReportDrop));
+	refused = Placed(Received(f, 1));
+	REQUIRE(refused.size() == 1);
+	CHECK(refused[0].dropId == 0);
+}
+
+// Four games: every gun dropped from the Pip-Boy by a player whose old gun lies there too is told to each of them, the late
+// one with the list, though each drop has the ID the one before it had (the engine gives a freed ID out again).
+TEST("server drops: drops that have the last one's ID each reach three games and a late joiner")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice", 0xA);
+	JoinAs(f, 2, "Bob", 0xB);
+	JoinAs(f, 3, "Carol", 0xC);
+	Clear(f, { 1, 2, 3 });
+
+	using Ref = DropBook::LooseSeen::Ref;
+	const Ref           old{ 0xFF000900, 1, 50.0f };
+	DropBook::LooseSeen seen;
+	seen.Opened(std::vector{ old });
+	std::size_t told = 0;
+	for (std::uint32_t i = 0; i < 3; ++i) {
+		const std::vector<Ref> lying{ old, { 0xFF000801, 2 + i, 80.0f } };
+		const auto             found = seen.Pick(lying);
+		if (found && lying[*found].id == 0xFF000801) {
+			Drop(f, 1, Gun(100 + i));  // reported, offered and swapped: its ID is free again
+			++told;
+		}
+	}
+	CHECK(told == 3);
+	CHECK(Placed(Received(f, 2)).size() == 3);
+	CHECK(Placed(Received(f, 3)).size() == 3);
+	const auto dave = f.Join(4, Fixture::MakeHello("Dave", 0xD));
+	REQUIRE(dave);
+	SendRecord(f, 4, { dave->sessionId, {}, {} });
+	CHECK(Listed(Received(f, 4)).first.size() == 3);
 }

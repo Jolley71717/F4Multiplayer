@@ -396,6 +396,35 @@ TEST("form translate: a lent frame's piece whose base or mod the other side lack
 	CHECK(heard->kit[0].base == SHARED);
 }
 
+TEST("form translate: a piece on a shared frame whose base or mod the other side lacks is left out, the rest go")
+{
+	FrameKit kit{ 0, RUNTIME_REF, {} };
+	kit.kit.push_back(LentItem{ .slot = 0, .base = SHARED, .health = 0.5f });
+	kit.kit.push_back(LentItem{ .slot = 1, .base = MINE, .health = 0.5f });                                // a piece of a plugin they lack
+	kit.kit.push_back(LentItem{ .slot = 2, .base = SHARED, .mods = { { MINE, 0, 0 } }, .health = 0.5f });  // with a mod they lack
+	kit.kit.push_back(LentItem{ .slot = 3, .base = SHARED, .mods = { { SHARED, 1, 0 } } });
+	Result     out;
+	const auto there = After(Encode(kit, MT::kReportFrameKit), MISSING, Way::kToSession, &out);
+	REQUIRE(there);
+	const auto sent = DecodeFrameKit(*there);
+	REQUIRE(sent);
+	CHECK(sent->spawnId == RUNTIME_REF);
+	REQUIRE(sent->kit.size() == 2);
+	CHECK(sent->kit[0].base == SESSION_SHARED);
+	CHECK(sent->kit[1].slot == 3);
+	CHECK(sent->kit[1].mods[0].mod == SESSION_SHARED);
+	CHECK(out.entries == 2);
+
+	// Coming in, the same.
+	const FrameKit theirs{ 3, RUNTIME_REF, { LentItem{ .slot = 0, .base = THEIRS }, LentItem{ .slot = 1, .base = SESSION_SHARED } } };
+	const auto     here = After(Encode(theirs, MT::kFrameKit), MISSING, Way::kToLocal);
+	REQUIRE(here);
+	const auto heard = DecodeFrameKit(*here);
+	REQUIRE(heard);
+	REQUIRE(heard->kit.size() == 1);
+	CHECK(heard->kit[0].base == SHARED);
+}
+
 TEST("form translate: a return to a place the other side lacks comes with no place, and is kept")
 {
 	const FrameReturn back{ 2, 3, RUNTIME_REF, false, THEIRS, 0, 10.0f, 20.0f, 30.0f, 0.5f, { { 0, true, 0.5f } } };
@@ -757,4 +786,24 @@ TEST("form translate: a rack's weapon whose base, mod, place or rack the other s
 	const auto none = After(Encode(RackWeapons{ 2, { on(0xFF000102, gun(THEIRS, {}, 0x0001A2B3), 0x0004F46B) } }, MT::kRackWeapons), MISSING, Way::kToLocal);
 	REQUIRE(none);
 	CHECK(DecodeRackWeapons(*none)->entries.empty());
+}
+
+TEST("form translate: a kill move goes only with both actors and its idle named on the other side")
+{
+	// Our player's kill move on a shared NPC, with a shared idle: renumbered and sent.
+	const auto packet = After(Encode(KillMove{ 2, 0, SHARED, SHARED }, MT::kReportKillMove), MISSING, Way::kToSession);
+	REQUIRE(packet);
+	const auto move = DecodeKillMove(*packet);
+	REQUIRE(move);
+	CHECK(move->attacker == 0u);
+	CHECK(move->victim == SESSION_SHARED);
+	CHECK(move->idle == SESSION_SHARED);
+	// A victim, an attacker or an idle from a plugin the other side lacks: nothing to play there.
+	CHECK(!After(Encode(KillMove{ 2, 0, MINE, SHARED }, MT::kReportKillMove), MISSING, Way::kToSession));
+	CHECK(!After(Encode(KillMove{ 2, MINE, SHARED, SHARED }, MT::kReportKillMove), MISSING, Way::kToSession));
+	CHECK(!After(Encode(KillMove{ 2, 0, SHARED, MINE }, MT::kReportKillMove), MISSING, Way::kToSession));
+	// A spawn's victim id passes as it is.
+	const auto spawn = After(Encode(KillMove{ 2, 0, RUNTIME_REF, SHARED }, MT::kReportKillMove), MISSING, Way::kToSession);
+	REQUIRE(spawn);
+	CHECK(DecodeKillMove(*spawn)->victim == RUNTIME_REF);
 }

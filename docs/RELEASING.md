@@ -10,7 +10,11 @@ A version is first published as a GitHub pre-release tagged `vX.Y.Z-rcN`. Player
 early can run it and say whether it holds. In this order:
 
 1. Write `dist/RELEASE-X.Y.Z-rcN.md` and commit it: the rc's commit carries its notes. For a new
-   version's first rc, `set_version` in `xmake.lua` is bumped to X.Y.Z in the same commit.
+   version's first rc, `set_version` in `xmake.lua` is bumped to X.Y.Z in the same commit. The notes
+   become the release page, so they end with the line
+   `[Code signing policy](https://github.com/Jolley71717/F4Multiplayer#code-signing-policy)` (SignPath
+   Foundation's terms). `tools/package.ps1` refuses an rc whose notes lack it, and `tools/promote.ps1`
+   refuses a release's `dist/RELEASE-X.Y.Z.md` without it.
 2. Package that commit on GitHub, with the Package workflow (`.github/workflows/package.yml`, owner only):
    `gh workflow run package.yml -f ref=<commit> -f label=rcN` (or Actions > Package > Run workflow; it runs
    only from main, the default). The ref must be on `main`; a tag `vX.Y.Z-rcN` works too, and must then match
@@ -50,6 +54,11 @@ early can run it and say whether it holds. In this order:
 3. Tag the commit the manifest names: `git tag vX.Y.Z-rcN <commit>`. The tag follows the artifact.
 4. `gh release create vX.Y.Z-rcN dist/out/F4Multiplayer-X.Y.Z-rcN.zip --prerelease --title X.Y.Z-rcN
    --notes-file dist/RELEASE-X.Y.Z-rcN.md`.
+
+A published release can't be changed (GitHub's release immutability, on since 2026-12-21, rcs included): its files and its tag
+are fixed, and a tag name can't be used again. So check the zips before `gh release create`, give it every file in that one
+command, and never `gh release upload` afterwards. An rc that turns out bad is followed by the next rcN, never replaced. The
+notes can still be edited.
 
 Gate for an rc, every time, on the packaged zip installed on both machines (not a plain build DLL):
 
@@ -128,6 +137,30 @@ same NPCs, and the two games' health must agree, never rise, and survive a pause
 `tools/rig/backup.sh` saves and restores the ini and session files on both machines. Nothing about a person or a
 machine is in the repository: the rig's own folder holds `rig.conf` (see `tools/rig/env.sh`).
 
+A rig run lost a VM save twice in a week: a fast-travel autosave, then the game's timed autosave (made when the Pip-Boy
+opens once `fAutosaveEveryXMins` has passed), took the Autosave slot of an older save, and no copy existed. So
+`backup.sh save` also copies the slots the game writes on its own, every `Autosave*` and `Quicksave*` (.fos and .f4se)
+in each machine's Saves folder (`HOST_SAVES`, `VM_SAVES` in `env.sh`), with a hash list, and lists every save there by
+name, size and time (all of them, since a slot's rotation deletes the oldest). `backup.sh check` names each save that is
+new, changed or missing against that list; a changed or missing save is a failure the run reports. `backup.sh restore`
+puts back the VM's missing or changed slot files and moves any new VM autosave into `C:\F4MP\rig-<name>-saves` on the
+VM; it never deletes a save. The host's Saves folder is the user's own: the rig only copies from it and reports what
+differs there, and never writes, moves or deletes anything in it. `bash tools/rig/backup.sh selftest` checks the
+comparison with no game.
+
+Every run also turns the game's own autosaves off in both games' memory, right after each game is up and before any
+menu opens: `fAutosaveEveryXMins:SaveGame` to 99999 and `bSaveOnTravel`, `bSaveOnWait`, `bSaveOnRest` and
+`bSaveOnPause` (`[MAIN]`) to 0, by console `setini` (`rig_autosave_off` in `env.sh`; each is sent by its bare name
+too, since the game's Prefs collection keys `bSaveOnTravel` with no section). Nothing is written to an ini file. The
+start helpers do it, so no script has to remember: `rig_start` (`guard.sh`) at the start of `smoke.sh`, `hits.sh`,
+`trace.sh run` and `cleanup.sh run`; `repro/lib.sh` as a repro script sources it (`repro_autosave_off`); and
+`steps.sh` after each restart or `rig.sh join` (`_autosave_off_after`). A setting the dev channel refuses stops the
+run (a set-up fault inside a step, VOID for a repro). The dev channel reads no ini setting back; the plugin logs the
+`bSaveOnTravel` it reads at each teleport ("Save: the game's travel autosave setting is ..."), and `backup.sh check`
+is the proof. That line matters: the plugin itself asks for an autosave after a teleport, a console `coc` included,
+while it reads that setting as on (`src/game/AutoSave.cpp`). Fast travel and load-door steps stay off the rig until a run proves that no save changes: a console
+`setini` of `bSaveOnTravel:MAIN` did not stop the fast-travel autosave on the VM.
+
 The bug repros in `tools/rig/repro` (one script a bug, ending in `REPRO: YES`, `NO` or `VOID`) share
 `tools/rig/repro/lib.sh`, which ends a run that is testing nothing as VOID (never a pass, exit 2) instead of letting it
 hold the rig for minutes. `scene_live <label> <seconds> <check...>` is the scene gate: the run names what must happen
@@ -157,29 +190,44 @@ The release is the rc that held, not a new build. How long the rc is tested depe
 - A **patch release** (`X.Y.Z` with Z above 0: fixes only, the same protocol and session layout as the release before
   it) is promoted on its gate alone. The gate already runs the end steps (the VM's restart and rejoin, fuzz, the
   cleanup and the end checks), so a passing gate on the rc's zip is its verdict, written as below with `run=gate`.
-  The 90-minute soak has caught real bugs only in releases with new features or a new protocol (0.8.8, 0.10.0,
-  0.14.0); since it became rounds of the gate it found nothing in a release that the gate had not already found.
-- A **minor or major release** (new features, a new protocol or session layout) gets the soak as well.
+- A **minor or major release** (new features, a new protocol or session layout) gets the gate on the rc's zip and, once, every
+  rig plan for what the release changes. A plan may have run on an earlier build when nothing it touches has changed since.
+- **After a change to an rc**, the next rc gets the gate again and the plans for what the change touches, not the rest. A change
+  to what everything shares (the protocol, the server, the session file) counts as touching all of it.
+- **What depends on timing** (threads, loading, joining as something happens) is not proven by one good run. It gets a test
+  that forces the order, or a plan that repeats just that.
+
+The maintainer decided this on 2026-12-23: what a change didn't touch is confirmed once. Before that a minor release got a
+second full round, and until 2026-12-21 a 90-minute soak. A long run is not the proof that a release works. The
+long soaks caught real bugs only in 0.8.8, 0.10.0 and 0.14.0; since they became rounds of the gate they found nothing that the gate had not already found.
+
+The certainty comes from the unit tests and the TLA+ models (`specs/tla`). A bug that a rig run or a player finds means
+one of them was missing: its fix comes with the unit test or the model that would have caught it, and the pull request
+names it. Example: 0.33.0-rc1's gate found a stand-in stuck climbing into power armor, and #1087 came with a test of the
+state it hung in.
+
 - Which number to raise: a change to the wire protocol or to the session file's layout is always a **minor** (or
   major) version. Players join each other when their major.minor is the same, whatever the patch, so a patch release
   must never change either: if `main` holds such a change, the next release is X.Y.0 (a fix that can't wait
   goes out from a short-lived branch off the last tag). The release bumps `set_version` and `F4MP_VERSION` in `xmake.lua` together (a test checks they
   match); there is no protocol number to raise.
 
-The soak of the rc's zip is a 90-minute run after the gate passes:
-`SMOKE_ZIP=dist/out/F4Multiplayer-X.Y.Z-rcN.zip tools/rig/smoke.sh --soak 90`. It runs the whole standing set's loop
-(movement through the cell churn, every step with its checks, both directions where a step has two) round after round,
-25 to 30 minutes a round (three in 90 minutes), until the 90 minutes are up, then the end steps once: the VM's
-game is restarted and rejoins, fuzz, the cleanup of test pieces, and the end checks of the crash logs, the plugin logs'
-new errors and the privacy scan. A failure names its round. The memory's growth from the first combat to each
+A second round of the gate's loop is still there for a look at timing or memory. It runs on the rc's zip:
+`SMOKE_ZIP=dist/out/F4Multiplayer-X.Y.Z-rcN.zip tools/rig/smoke.sh --soak 20`. `--soak` takes minutes and starts rounds
+until they are up, and a round takes 25 to 40 minutes, so 20 gives one whole round. A round is the whole standing set's
+loop (movement through the cell churn, every step with its checks, both directions where a step has two). Then come the
+end steps once: the VM's game is restarted and rejoins, fuzz, the cleanup of test pieces, and the end checks of the
+crash logs, the plugin logs' new errors and the privacy scan. A failure names its round. The memory's growth from the first combat to each
 churn's end (the host's working set, the VM game's private bytes: Windows trims the VM's working set) is printed and warned on, not failed. The soak used to be cell churn alone (and before 0.11.0 a 3-hour loop
-that asserted only that both games were alive); looping the set exercises what players do over the same time. When it
-exits 0 with no crash on either machine and no report against the rc points at a regression, the soak's verdict goes
-in `dist/out/soak-verdict.txt`:
+that asserted only that both games were alive), then 90 minutes of rounds until 0.33.0. When it
+exits 0 with no crash on either machine, it held.
+
+When the gate and the plans above have passed and no report against the rc points at a regression, the verdict goes in
+`dist/out/soak-verdict.txt` (the name is from the days of the soak):
 
 ```
 commit=<the rc's commit, as in its manifest>
-dll_sha256=<the SHA-256 of the DLL that was soaked>
+dll_sha256=<the SHA-256 of the DLL the gate ran on>
 verdict=PASS
 ```
 
@@ -192,7 +240,7 @@ verdict=PASS
    (`release-notes.md`, the rc's own in the rc), which become `dist/RELEASE-X.Y.Z.md`: write those notes
    first, it refuses without them. Then their manifest and the
    `.pdb` under the release's name. Only `promote.ps1` makes a release zip; skipping the test that the
-   release's kind needs (the gate for a patch, the gate and the soak otherwise) means publishing by hand, as a
+   release's kind needs (the gate for a patch, the gate and its plans otherwise) means publishing by hand, as a
    deliberate and visible choice.
 2. Run the commands it prints: tag the rc's commit `vX.Y.Z`, push the tag, and create the GitHub
    release with `dist/RELEASE-X.Y.Z.md` as the notes (say there that the build is identical to rcN:
@@ -208,21 +256,37 @@ verdict=PASS
    repository secret `NEXUSMODS_API_KEY`, the maintainer's personal API key from
    https://www.nexusmods.com/settings/api-keys. Nexus still scans the upload before it can be downloaded.
 
-## The 1.0 branch
+## Closing shipped issues
 
-Until 1.0 ships, two lines of work run side by side.
+A GitHub issue closes when its fix has shipped in a final release (`vX.Y.Z`, never an rc), not when the fix
+merges. `tools/close-shipped-issues.ps1 -Tag vX.Y.Z` does it (a dry run; `-Apply` comments and closes):
 
-- `main` holds what can go out in the next 0.29.x patch: bug fixes that change neither the protocol
-  (`common/Protocol.h`) nor the session file (`common/SessionFile.h`). Patches are released from `main` as above.
-- `next-1.0` holds the 1.0 work that changes either of them, such as gifts in built containers. Pull requests for it
-  target `next-1.0` and get the same review and rig test as those for `main`.
+- A fix PR is a merged PR whose title or body says "Fix for", "Fixes", "Fixed", "Closes" or "Resolves" and then
+  `#N`. A bare mention is not a fix.
+- An open issue is closed when a fix PR's merge commit is an ancestor of the tag and no fix PR for it is still
+  open. A PR merged into another branch counts once main, and so the tag, holds it. An issue whose fix shipped in an
+  earlier final tag but is still open is closed too, naming the first final tag that holds it.
+- The comment names the version ("Fixed in X.Y.Z (GitHub and Nexus). Please update, and reopen this or file a new
+  report if it still happens.") and the issue closes as completed. The text is `$CommentTemplate` at the top of the
+  script. The run ends with a summary of what it closed and what it skipped, and why.
 
-`next-1.0` is kept in step with `main`. After every merge to `main`, and at the latest after each patch release,
-`main` is merged into `next-1.0` (`git merge --no-ff origin/main`, then push) and any conflict is fixed there.
-Nothing goes from `next-1.0` back to `main` before 1.0. 1.0 is released from `next-1.0` like any minor release
-(rc, gate, soak) and then becomes `main`.
+`tools/promote.ps1` runs it with `-Apply` at its end, but only once the GitHub release exists; it prints the commands
+that publish the release, so run `tools\close-shipped-issues.ps1 -Tag vX.Y.Z -Apply` after them if promote warned that
+the release was not published yet. `-NoIssueClose` skips the step; a failure in it only warns.
+
+So PRs should link their issue with "Fix for #N". GitHub does not auto-close on that wording, so the issue stays open
+until the release ships. "Fixes #N" (and "Closes", "Resolves") closes the issue at the merge into main, which is too
+early.
+
+## One branch
+
+Everything goes to `main`, changes to the protocol (`common/Protocol.h`) and the session file (`common/SessionFile.h`)
+included. A release that holds one is a minor version (above). The `next-1.0` branch that held them is retired since
+2026-12-21: nothing is merged into it, and it holds nothing `main` lacks.
 
 ## Notes for testers (put in every rc's notes)
+
+(After these, every rc's and release's notes end with the code signing policy line, step 1 above.)
 
 - Install a crash logger (Buffout 4 or Addictol) before testing, or a crash leaves nothing to read.
 - Report with the plugin log (`Documents\My Games\Fallout4\F4SE\F4Multiplayer.log`, or

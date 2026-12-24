@@ -329,7 +329,13 @@ namespace TestGame
 			connected = true;
 			auto hello = Hello(identity == HOST ? "Host" : "Friend", identity);
 			hello.world = SessionSteps::OnHello(binding, loot, character);
-			hello.password = password;
+			if (hosting) {
+				// Our own server: its host token, not the password (Session's kConnected).
+				const auto token = f.server.HostToken();
+				hello.proof.assign(token.begin(), token.end());
+			} else {
+				hello.password = password;
+			}
 			f.fake->Deliver(peer, Protocol::Encode(hello));
 
 			Packets    got;

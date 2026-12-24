@@ -265,6 +265,63 @@ TEST("retry budget: three tries an interval apart, then nothing, until forgotten
 	CHECK(RetryBudget::Go(Verdict::kLast));
 }
 
+TEST("retry budget: with a round gap, three more tries each time that long has gone by, said only as a later round")
+{
+	RetryBudget::Budget budget{ 5s, 60s };
+	const auto          t0 = Clock::now();
+	CHECK(budget.Ask(1, t0) == Verdict::kFirst);
+	CHECK(budget.Ask(1, t0 + 5s) == Verdict::kAgain);
+	CHECK(budget.Ask(1, t0 + 10s) == Verdict::kLast);
+	CHECK(budget.GaveUp() == 1);
+	CHECK(budget.Ask(1, t0 + 30s) == Verdict::kWait);  // within the gap from its last try
+	CHECK(budget.Ask(1, t0 + 69s) == Verdict::kWait);
+	CHECK(budget.Ask(1, t0 + 70s) == Verdict::kRound);
+	CHECK(budget.Ask(1, t0 + 72s) == Verdict::kWait);  // the interval holds within a round
+	CHECK(budget.Ask(1, t0 + 75s) == Verdict::kAgain);
+	CHECK(budget.Ask(1, t0 + 80s) == Verdict::kAgain);  // a later round's last try is quiet: said once, in the first
+	CHECK(budget.Ask(1, t0 + 81s) == Verdict::kWait);
+	CHECK(budget.Ask(1, t0 + 140s) == Verdict::kRound);
+	CHECK(budget.Rounds() == 2);
+	CHECK(budget.GaveUp() == 1);  // counted once, for the first round
+	CHECK(RetryBudget::Go(Verdict::kRound));
+	// It took (the copy is on): forgotten, and a later need starts with the first round again.
+	budget.Forget(1);
+	CHECK(budget.Ask(1, t0 + 141s) == Verdict::kFirst);
+	// Without a gap nothing comes after the third try (the bring-ins, the frames), as before.
+	RetryBudget::Budget once{ 5s };
+	CHECK(once.Ask(2, t0) == Verdict::kFirst);
+	CHECK(once.Ask(2, t0 + 5s) == Verdict::kAgain);
+	CHECK(once.Ask(2, t0 + 10s) == Verdict::kLast);
+	CHECK(once.Ask(2, t0 + 24h) == Verdict::kWait);
+	CHECK(once.Rounds() == 0);
+}
+
+TEST("npc retries: a friend's ghoul pack still off here after three tries is tried again a minute later, and comes on")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Alice")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	Claim(f, 1, MOLE_RAT);
+
+	// Alice's game woke the ghoul; for its first half minute Bob's copy can't be switched on (its marker's children
+	// weren't loaded yet in Bob's game, say). Up to 0.29.6 it then stayed off for the rest of the session.
+	Game bob{ .switchOns = RetryBudget::Budget{ 5s, RetryBudget::ROUND_GAP } };
+	bob.npcs[MOLE_RAT] = Off(true);
+	SendStates(f, 1, { MOLE_RAT }, 30);
+	auto now = bob.ApplyAll(Relayed(f, 2), Clock::now(), 1s);
+	CHECK(bob.commands == RetryBudget::TRIES);
+	CHECK(bob.logLines == 2);
+
+	// Bob comes near: it can be switched on now, and the next round does it.
+	bob.npcs[MOLE_RAT].stuck = false;
+	SendStates(f, 1, { MOLE_RAT }, 60);
+	bob.ApplyAll(Relayed(f, 2), now, 1s);
+	CHECK(bob.commands == RetryBudget::TRIES + 1);
+	CHECK(!bob.npcs[MOLE_RAT].copy.off);
+	CHECK(bob.switchOns.Rounds() == 1);
+	CHECK(bob.logLines == 2);  // the later round said nothing more here (NpcSync says it only when it switches something on)
+}
+
 TEST("retry budget: past the NPCs it remembers, it starts over rather than growing")
 {
 	RetryBudget::Budget budget{ 5s };

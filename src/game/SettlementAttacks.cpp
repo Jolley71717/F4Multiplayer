@@ -1,4 +1,6 @@
 #include "game/SettlementAttacks.h"
+#include "game/ConsoleQueue.h"
+#include "game/OurActs.h"
 
 #include "AttackBook.h"
 #include "Config.h"
@@ -305,7 +307,7 @@ namespace SettlementAttacks
 
 		void Console(const std::string& a_command)
 		{
-			RE::Console::ExecuteCommand(a_command.c_str());
+			ConsoleQueue::Run(a_command);
 			NpcSync::CountCommands(1);
 		}
 
@@ -492,10 +494,10 @@ namespace SettlementAttacks
 			}
 		}
 
-		// Whether the host's attackers (our copies of friends' NPCs) stand at the settlement here, lately.
+		// Whether the host's attackers stand at the settlement here, lately (AttackBook::IsAttacker).
 		bool AttackersNear(std::uint32_t a_workshop, Clock::time_point& a_seen, Clock::time_point a_now)
 		{
-			if (Spawns::CopiesNear(Workbench(a_workshop), ATTACKERS_RADIUS) > 0) {
+			if (NpcSync::AttackersNear(Workbench(a_workshop), ATTACKERS_RADIUS) > 0) {
 				a_seen = a_now;
 			}
 			return a_seen != Clock::time_point{} && a_now - a_seen < ATTACKERS_LINGER;
@@ -764,6 +766,7 @@ namespace SettlementAttacks
 				break;
 			case AttackBook::SiegeStep::kHold:
 				if (QuestStageLayout::MarkDone(quest, siege.startStage)) {
+					OurActs::Note(quest->GetFormID(), OurActs::By::kSettlementAttacks, OurActs::Act::kStageMarked, siege.startStage);
 					run.held = true;
 					++siegesHeld;
 					REX::INFO("SettlementAttacks: our siege {:08X} '{}' at {:08X} ({}) is held: the host's game decides it (stage {} marked done, its fight never begins here)", id, EditorId(quest),

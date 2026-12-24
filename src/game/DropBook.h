@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 #include "game/LootScope.h"
+#include "game/RefSet.h"
 
 #include <algorithm>
 #include <chrono>
@@ -68,6 +69,14 @@ namespace DropBook
 		return Givable::kGive;
 	}
 
+	// A friend's drop, as our game reads its base: placed here only if it is what a drop gives (Judge: an inventory item
+	// everyone shares, not one each player collects). A report of anything else (an NPC, a projectile, an explosion, a
+	// key, a bobblehead) comes only from a modified game, and is never made here.
+	constexpr bool Receivable(LootScope::Item a_kind, bool a_featured)
+	{
+		return Judge(ItemFacts{ .kind = a_kind, .featured = a_featured, .count = 1 }) == Givable::kGive;
+	}
+
 	// ---- when it has come to rest ----------------------------------------------------------------------------
 
 	// A dropped item falls and rolls: it is reported where it comes to rest, so every copy lies where the dropper sees it.
@@ -79,6 +88,115 @@ namespace DropBook
 	constexpr bool Settled(Clock::duration a_sinceDrop, Clock::duration a_sinceMoved)
 	{
 		return a_sinceDrop >= SETTLE_MAX || (a_sinceDrop >= SETTLE_MIN && a_sinceMoved >= SETTLE_STILL);
+	}
+
+	// ---- as our player leaves it ------------------------------------------------------------------------------
+
+	// A move of our player (a fast travel, a load door, a coc) clears the cells around them, and an item lying there goes
+	// with its cell: the engine keeps its record under the cell and brings it back when the cell loads again, but nothing
+	// of ours resolves to it until then. A drop the move caught still settling was found gone and never shared (the rig: a
+	// fast travel 166 ms after the drop), and one reported but not answered yet was kept by the answer, its item gone from
+	// under us. So as our player leaves (a_leaving: a move about to start, a loading screen up, or the item's cell no longer
+	// attached), a drop still waiting is reported at once where it lies, and its item makes way at once, while its cell is
+	// still there to take it out of. The server's answer then finds it gone already (Answer).
+	//
+	// A fresh drop's cell doesn't read as attached in its first frames (the rig: every drop with no move took this path in
+	// the frame of the drop, before its 3D was in). So a cell counts as gone only once the drop was seen in it attached
+	// (a_cellSeenAttached, at an earlier look); the move itself (a_moving, right before it starts) is the main path.
+	enum class LeaveWhy : std::uint8_t
+	{
+		kNone,           // staying
+		kMove,           // a move of our player is about to start (MoveStarting)
+		kLoadingScreen,  // a frame sees a loading screen
+		kCellGone,       // the drop's cell no longer attached, after it was seen attached
+	};
+
+	constexpr LeaveWhy LeaveTrigger(bool a_moving, bool a_loadingScreen, bool a_cellAttached, bool a_cellSeenAttached)
+	{
+		if (a_moving) {
+			return LeaveWhy::kMove;
+		}
+		if (a_loadingScreen) {
+			return LeaveWhy::kLoadingScreen;
+		}
+		return a_cellSeenAttached && !a_cellAttached ? LeaveWhy::kCellGone : LeaveWhy::kNone;
+	}
+
+	constexpr bool Leaving(bool a_moving, bool a_loadingScreen, bool a_cellAttached, bool a_cellSeenAttached)
+	{
+		return LeaveTrigger(a_moving, a_loadingScreen, a_cellAttached, a_cellSeenAttached) != LeaveWhy::kNone;
+	}
+
+	constexpr const char* LeaveName(LeaveWhy a_why)
+	{
+		switch (a_why) {
+		case LeaveWhy::kMove:
+			return "a move starts";
+		case LeaveWhy::kLoadingScreen:
+			return "a loading screen";
+		case LeaveWhy::kCellGone:
+			return "its cell went";
+		case LeaveWhy::kNone:
+			break;
+		}
+		return "staying";
+	}
+
+	// Whether a move of our player starts in the engine's call that TextureWait's hook runs in front of. Main::OnIdle calls
+	// PositionPlayerJob::Run every frame (the rig: our hook ran every 10 to 25 ms with nobody moving), and its job calls
+	// PlayerCharacter::HandlePositionPlayerRequest, which moves the player only when one of the two queued targets is set:
+	// queuedTargetLoc (a door, a fast travel, a coc or MoveTo) or queuedFlightLoc (a flight), each read by its isValid
+	// (player +940 and +9A0 in 1.11.240: HandlePositionPlayerRequest reads +940 at +E1, and at +124 to +12F goes on to the
+	// move's work at +135 only if +940 or +9A0 is set, else jumps past it to +419). Read so before the job starts, a move
+	// is about to start only when one is set.
+	constexpr bool MoveStarting(bool a_targetQueued, bool a_flightQueued)
+	{
+		return a_targetQueued || a_flightQueued;
+	}
+
+	enum class Settle : std::uint8_t
+	{
+		kWait,        // still falling or rolling
+		kReport,      // at rest: reported, and it makes way on the server's answer
+		kReportLeft,  // our player leaves it: reported where it lies, and it makes way now
+		kMakeWay,     // reported already, and our player leaves it before the answer: it makes way now
+		kAnswer,      // reported (and made way, if our player left it): waiting for the answer
+	};
+
+	// A drop of ours that still lies where it was dropped (one found gone before it made way is forgotten: picked up
+	// again, scrapped, or unloaded with a cell this missed). a_mayMakeWay: the swap may take its item out of our world
+	// (OwnGear's kOwnDrop); if not, a leaving one waits as before, never reported without making way.
+	constexpr Settle SettleOf(bool a_reported, bool a_madeWay, bool a_leaving, bool a_mayMakeWay, Clock::duration a_sinceDrop, Clock::duration a_sinceMoved)
+	{
+		if (a_madeWay || (a_reported && !(a_leaving && a_mayMakeWay))) {
+			return Settle::kAnswer;
+		}
+		if (a_leaving && a_mayMakeWay) {
+			return a_reported ? Settle::kMakeWay : Settle::kReportLeft;
+		}
+		return Settled(a_sinceDrop, a_sinceMoved) ? Settle::kReport : Settle::kWait;
+	}
+
+	// The server's answer to our drop's report (kDropPlaced, to us alone at first).
+	enum class Answer : std::uint8_t
+	{
+		kSwap,      // kept: the item lying here makes way for a copy (kPlaced)
+		kPlaced,    // kept, and the item made way already as our player left it (kPlaced)
+		kKept,      // kept, but the item is gone (picked up again, scrapped): it never lay there for anyone (kKept)
+		kRefused,   // not kept (too many lying about): the item stays on our ground, ours alone
+		kGiveBack,  // not kept, and the item made way already: it comes back to our world (as an unconfirmed one does)
+	};
+
+	// a_lies: the item still lies here and the swap may take it out of our world.
+	constexpr Answer AnswerOf(bool a_kept, bool a_madeWay, bool a_lies)
+	{
+		if (!a_kept) {
+			return a_madeWay ? Answer::kGiveBack : Answer::kRefused;
+		}
+		if (a_madeWay) {
+			return Answer::kPlaced;
+		}
+		return a_lies ? Answer::kSwap : Answer::kKept;
 	}
 
 	// ---- which reference our player's item became ----------------------------------------------------------------
@@ -103,6 +221,68 @@ namespace DropBook
 	{
 		return a_created || a_pickedUp;
 	}
+
+	// The items lying near our player before a drop whose event names no reference, so the one that has come since is
+	// the drop. Noted as the menu items are dropped from opens (the world stands still behind it). A form ID says nothing of which
+	// is newer: the ID of an item picked up goes to the next one dropped (RefSet.h), below that of others lying there.
+	class LooseSeen
+	{
+	public:
+		static constexpr std::size_t MAX = 256;
+
+		struct Ref
+		{
+			std::uint32_t id = 0;
+			std::uint32_t handle = 0;
+			float         distance = 0;  // from our player
+		};
+
+		// The menu opened: what lies there is no drop from it. What was noted before is forgotten.
+		void Opened(std::span<const Ref> a_lying)
+		{
+			seen.Clear();
+			for (const auto& ref : a_lying) {
+				seen.Add(ref.id, ref.handle);
+			}
+			noted = true;
+		}
+
+		void Closed() { noted = false; }
+
+		[[nodiscard]] bool Noted() const { return noted; }
+
+		// Which of the items lying there (all of the dropped one's base) our player's drop is, as an index: one not seen before,
+		// the nearest of several. It is no later drop. Nor are the others when nothing was noted as a menu opened, as they may
+		// have lain there all along; else each is another drop, whose own event is still to be looked at.
+		[[nodiscard]] std::optional<std::size_t> Pick(std::span<const Ref> a_lying)
+		{
+			std::optional<std::size_t> found;
+			for (std::size_t i = 0; i < a_lying.size(); ++i) {
+				if (!seen.Has(a_lying[i].id, a_lying[i].handle) && (!found || a_lying[i].distance < a_lying[*found].distance)) {
+					found = i;
+				}
+			}
+			if (seen.Size() + a_lying.size() > MAX) {
+				seen.Clear();
+			}
+			for (std::size_t i = 0; i < a_lying.size(); ++i) {
+				if (!noted || i == found) {
+					seen.Add(a_lying[i].id, a_lying[i].handle);
+				}
+			}
+			return found;
+		}
+
+		void Clear()
+		{
+			seen.Clear();
+			noted = false;
+		}
+
+	private:
+		RefSet seen;
+		bool   noted = false;
+	};
 
 	// How the item our player dropped makes way for the session's copy (on the server's offer). A reference made at
 	// runtime is deleted and kept out of saves, as every copy is. A plugin's is only disabled, as a friend's pickup does

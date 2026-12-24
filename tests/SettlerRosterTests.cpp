@@ -68,6 +68,8 @@ TEST("settler roster: a settlement's settlers go on the wire and back, and nothi
 	const auto cut = Protocol::DecodeBenchSettlers(Protocol::Encode(many, MT::kSettlers));
 	REQUIRE(cut);
 	CHECK(cut->settlers.size() == Protocol::MAX_BENCH_SETTLERS);
+	CHECK(Protocol::MAX_BENCH_SETTLERS > 255);  // past a one-byte count: every entry still decodes
+	CHECK(cut->settlers.back() == 0x00100000 + Protocol::MAX_BENCH_SETTLERS - 1);
 }
 
 TEST("settler roster: the host's game tells a settlement's settlers when they change, and an empty list once none are loaded")
@@ -195,6 +197,30 @@ TEST("settler roster: the book keeps the latest list per settlement, says when i
 	CHECK((!book.Take(BenchSettlers{ BENCH, { CODSWORTH } })));
 	CHECK((book.Take(BenchSettlers{ 0x00200000, { STURGES } })));
 	CHECK(book.Benches() == SettlerRoster::MAX_BENCHES);
+}
+
+TEST("settler roster: the book says whether the host's game named a settler at any settlement, and lists each once")
+{
+	SettlerRoster::Book book;
+	CHECK(!book.Names(CODSWORTH));
+	CHECK(book.Named().empty());
+	CHECK((book.Take(BenchSettlers{ BENCH, { STURGES, CODSWORTH } })));
+	CHECK((book.Take(BenchSettlers{ OTHER, { RECRUIT, CODSWORTH } })));
+	CHECK(book.Names(CODSWORTH));
+	CHECK(book.Names(STURGES));
+	CHECK(book.Names(RECRUIT));
+	CHECK(!book.Names(0x0001A4D7));
+	CHECK(!book.Names(0));
+	CHECK((book.Named() == std::vector<std::uint32_t>{ CODSWORTH, STURGES, RECRUIT }));
+	// One gone from every list is no longer the host's word.
+	CHECK((book.Take(BenchSettlers{ BENCH, { STURGES } })));
+	CHECK(book.Names(CODSWORTH));
+	CHECK((book.Take(BenchSettlers{ OTHER, {} })));
+	CHECK(!book.Names(CODSWORTH));
+	CHECK((book.Named() == std::vector<std::uint32_t>{ STURGES }));
+	CHECK(book.Clear());
+	CHECK(!book.Names(STURGES));
+	CHECK(book.Named().empty());
 }
 
 TEST("settler roster: a friend's workshop mode offers Command on the host's settlers only at a settlement the host's game runs, and only for the command keyword")

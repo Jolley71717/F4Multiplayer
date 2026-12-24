@@ -902,6 +902,27 @@ namespace CopyHealth
 			return it == entries.end() ? 0.0f : InFlight(a_id) + it->second.ours;
 		}
 
+		// The runner's last word on the copy (Heard), when our last blow left to the NPC's own game (OwnersBlow: a throw's)
+		// came after a hit of ours still on its way: sent (each flight's time is when it was sent, at or after its hit's
+		// claim) or booked and not sent, our last hit no later than the blow. That hit's claim went out before the throw's
+		// report, so a takeover by it reaches the runner's game before the blow's report, and that game never deals the
+		// blow: the drop our copy keeps for it is not in the runner's last word (specs/tla NpcBlow, "lastword"'s late).
+		// nullopt: no such blow, or no word yet. A claim sent between a flight's hit and its sending is not seen (at most
+		// SEND_EVERY): the blow is then taken for one the runner dealt, which loses it from the base as before rather than
+		// deal it twice.
+		[[nodiscard]] std::optional<float> WordBeforeLateBlow(std::uint32_t a_id) const
+		{
+			const auto it = entries.find(a_id);
+			if (it == entries.end() || !it->second.ownersBlow || !it->second.lastReport) {
+				return std::nullopt;
+			}
+			const auto& entry = it->second;
+			const auto  blow = *entry.ownersBlow;
+			const bool  sentBefore = std::ranges::any_of(entry.inFlight, [&](const Flight& a_flight) { return a_flight.since <= blow; });
+			const bool  bookedBefore = entry.ours > 0.0f && entry.ourHit && *entry.ourHit <= blow;
+			return sentBefore || bookedBefore ? entry.lastReport : std::nullopt;
+		}
+
 		// Health the copy is owed from a refusal it couldn't take when the answer came (no 3D that frame): given back with
 		// TakeParked once it is seen again.
 		void Park(std::uint32_t a_id, float a_amount)

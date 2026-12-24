@@ -25,8 +25,8 @@ namespace UiSettingsRows
 	// The pages. The first five are the player's own (Settings), the rest the rules of a session hosted (Session options).
 	enum class Page : std::uint8_t
 	{
+		kVoice,     // first, as the one players change most while they play
 		kSeeing,    // what the player sees of friends
-		kVoice,
 		kTogether,  // how the player's game treats friends
 		kSharing,   // what the player's game shares (each game's own switch)
 		kGame,
@@ -35,7 +35,7 @@ namespace UiSettingsRows
 		kRulesDown,
 		kRulesLoot,
 	};
-	inline constexpr std::array<Page, 5> OWN_PAGES{ Page::kSeeing, Page::kVoice, Page::kTogether, Page::kSharing, Page::kGame };
+	inline constexpr std::array<Page, 5> OWN_PAGES{ Page::kVoice, Page::kSeeing, Page::kTogether, Page::kSharing, Page::kGame };
 	inline constexpr std::array<Page, 4> HOST_PAGES{ Page::kRulesSession, Page::kRulesCombat, Page::kRulesDown, Page::kRulesLoot };
 
 	[[nodiscard]] constexpr bool IsHost(Page a_page)
@@ -76,6 +76,7 @@ namespace UiSettingsRows
 		kNextHosted,   // the host's server takes it as it starts: "from the next session hosted"
 		kNextSession,  // read as the player joins or hosts, or as a friend's character loads: "from your next session"
 		kNextStart,    // read once as the game starts: "from the next start of the game"
+		kNextLoad,     // read as a game is loaded or started: "takes effect at the next load"
 	};
 
 	// One value a row offers: what the ini's line says, and what the menu shows for it (a text key's text, a name that is
@@ -119,6 +120,7 @@ namespace UiSettingsRows
 	inline constexpr std::array<Option, 7> CATCH_UP_XP{ { { "0", "menu.off" }, { "5" }, { "10" }, { "20" }, { "30" }, { "50" }, { "100" } } };
 	inline constexpr std::array<Option, 5> XP_SHARE{ { { "0", "menu.off" }, { "0.25" }, { "0.5" }, { "0.75" }, { "1" } } };
 	inline constexpr std::array<Option, 6> VOICE_RANGE{ { { "0", "menu.everywhere" }, { "20" }, { "40" }, { "60" }, { "100" }, { "200" } } };
+	inline constexpr std::array<Option, 6> VOICE_VOLUME{ { { "25" }, { "50" }, { "75" }, { "100" }, { "125" }, { "150" } } };
 	inline constexpr std::array<Option, 7> MAP_SCALE{ { { "0.5" }, { "0.75" }, { "1" }, { "1.25" }, { "1.5" }, { "2" }, { "3" } } };
 	inline constexpr std::array<Option, 2> PLAYER_NAME{ { { "character", "menu.name_character" }, { "", "menu.name_steam" } } };
 	// The languages the mod ships, by the codes the ini's own comment names, each in its own words (and in English where
@@ -151,7 +153,7 @@ namespace UiSettingsRows
 	}
 
 	// clang-format off
-	inline constexpr std::array<Row, 55> ROWS{ {
+	inline constexpr std::array<Row, 60> ROWS{ {
 		// --- Settings: the player's own ---
 		{ "menu.friend_faces", "menu.friend_faces_what", "bFriendFaces", Page::kSeeing, Applies::kNextSession, ON_OFF },
 		{ "menu.grenade_in_hand", "menu.grenade_in_hand_what", "bGrenadeInHand", Page::kSeeing, Applies::kNow, ON_OFF },
@@ -161,11 +163,16 @@ namespace UiSettingsRows
 		{ "menu.friends_on_map_names", "menu.friends_on_map_names_what", "bFriendsOnMapNames", Page::kSeeing, Applies::kNow, ON_OFF },
 		{ "menu.map_scale", "menu.map_scale_what", "fFriendsOnMapScale", Page::kSeeing, Applies::kNow, MAP_SCALE, "menu.unit_times", 1,
 			[](const Config::Settings& a_s) { return detail::Number(a_s.friendsOnMapScale); } },
+		// [beta]: Puppets::SetEngineDriven at once (UiPages' ChooseValue). Only how this game draws others: friends need not match.
+		{ "menu.beta_new_movement", "menu.beta_new_movement_what", "bEngineMovement", Page::kSeeing, Applies::kNow, ON_OFF },
 
 		{ "menu.voice_chat", "menu.voice_chat_what", "bVoiceChat", Page::kVoice, Applies::kNow, ON_OFF },
 		{ "menu.open_mic", "menu.open_mic_what", "bVoiceOpenMic", Page::kVoice, Applies::kNow, ON_OFF },
 		{ "menu.voice_range", "menu.voice_range_what", "fVoiceRange", Page::kVoice, Applies::kNow, VOICE_RANGE, "menu.unit_meters", 1,
 			[](const Config::Settings& a_s) { return detail::Number(a_s.voiceRange); } },
+		{ "menu.voice_volume", "menu.voice_volume_what", "iVoiceVolume", Page::kVoice, Applies::kNow, VOICE_VOLUME, "menu.unit_percent", 1,
+			[](const Config::Settings& a_s) { return detail::Number(a_s.voiceVolume); } },
+		{ "menu.talk_hud", "menu.talk_hud_what", "bTalkHud", Page::kVoice, Applies::kNow, ON_OFF },
 		{ "menu.spoken_lines", "menu.spoken_lines_what", "bSpokenLines", Page::kVoice, Applies::kNow, ON_OFF },
 
 		{ "menu.vats_skips_friends", "menu.vats_skips_friends_what", "bVatsSkipsFriends", Page::kTogether, Applies::kNow, ON_OFF },
@@ -188,6 +195,9 @@ namespace UiSettingsRows
 			[](const Config::Settings& a_s) { return a_s.playerName; } },
 		{ "menu.language", "menu.language_what", "sLanguage", Page::kGame, Applies::kNextStart, LANGUAGES, nullptr, 1,
 			[](const Config::Settings& a_s) { return a_s.language; } },
+		// [beta]: shadow mode only, so it logs and applies nothing. QuestClassifierGame::OnGameLoaded reads it at each game
+		// loaded and runs once a start of the game: turned on, it judges at the next load.
+		{ "menu.beta_quest_classifier", "menu.beta_quest_classifier_what", "bQuestClassifierShadow", Page::kGame, Applies::kNextLoad, ON_OFF },
 
 		// --- Session options: the rules of a session the player hosts ---
 		{ "menu.max_players", "menu.max_players_what", "iMaxPlayers", Page::kRulesSession, Applies::kNextHosted, MAX_PLAYERS, nullptr, 1,
@@ -195,6 +205,7 @@ namespace UiSettingsRows
 		{ "menu.save_session", "menu.save_session_what", "bSaveSession", Page::kRulesSession, Applies::kNextHosted, ON_OFF },
 		{ "menu.shared_story", "menu.shared_story_what", "sStory", Page::kRulesSession, Applies::kNextHosted, STORY },
 		{ "menu.safe_quests", "menu.safe_quests_what", "sQuests", Page::kRulesSession, Applies::kNextHosted, QUESTS },
+		{ "menu.share_mod_quests", "menu.share_mod_quests_what", "bShareModQuests", Page::kRulesSession, Applies::kNextHosted, ON_OFF },
 
 		{ "menu.friendly_fire", "menu.friendly_fire_what", "bFriendlyFire", Page::kRulesCombat, Applies::kNextHosted, ON_OFF },
 		{ "menu.real_time_vats", "menu.real_time_vats_what", "bRealTimeVats", Page::kRulesCombat, Applies::kNextHosted, ON_OFF },
@@ -237,7 +248,8 @@ namespace UiSettingsRows
 	// clang-format on
 
 	// Settings the menu sets on pages of their own rather than as rows: the hotkeys (Keybinds), the password (Settings ›
-	// Password), hosting (Host a session / Stop hosting) and joins by address while hosting (Host controls).
+	// Password), hosting (Host a session / Stop hosting), and joins by address and the allowed addresses while hosting (Host
+	// controls), and the device friends' voices play on (a row the Voice page adds, from the devices there are).
 	struct Keybind
 	{
 		const char*                        name;  // the key of its name
@@ -255,20 +267,22 @@ namespace UiSettingsRows
 		{ "menu.kb_clap", &Config::Settings::keyEmoteClap, "iKeyEmoteClap" },
 		{ "menu.kb_voice", &Config::Settings::keyVoice, "iKeyVoice" },
 	} };
-	inline constexpr std::array<std::string_view, 3> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin" };
+	inline constexpr std::array<std::string_view, 5> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin", "sAllowedAddresses", "sVoiceOutput" };
 
 	// Settings left to the ini, each for its reason:
-	inline constexpr std::array<std::string_view, 17> INI_ONLY{
+	inline constexpr std::array<std::string_view, 20> INI_ONLY{
 		// how the connection is made, for players who know their network (the menu's Join by address joins without them)
 		"sTransport", "iPort", "sServerAddress",
 		// a list of plugin file names and form ids in hex: typed, not chosen
-		"sIgnoredPlugins", "iPuppetBaseForm", "iMyAppearance",
+		"sIgnoredPlugins", "sQuestModsLeftOut", "iPuppetBaseForm", "iMyAppearance",
 		// a safety cap, and switches for testing on the rig (off, or on only to rule a hook out)
-		"iFastLoadingSeconds", "bMenuIcons", "bMenuBadges", "bSharedRolls",
+		"iFastLoadingSeconds", "bMenuIcons", "bMenuBadges", "bSharedRolls", "bChainHooks",
 		// reports and the log, set when a developer asks for them
 		"iHangSeconds", "bHangDump", "bCrashReport", "bCallGuard", "sLogLevel",
 		// the developer channel (tools/devctl.ps1)
 		"bDevChannel", "iDevChannelPort",
+		// the engine trace's probes, put in at load for a rig run (docs/ENGINE-TRACE.md)
+		"sEngineTrace",
 	};
 	// Keys Config::Read still knows only to say they are no longer read.
 	inline constexpr std::array<std::string_view, 2> RETIRED{ "bVoiceLines", "bExperimentalVoiceLines" };

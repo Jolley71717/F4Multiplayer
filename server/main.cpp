@@ -1,8 +1,12 @@
 // Standalone dedicated server: F4MPServer.exe [--port N] [--max-players N] [--password X] [--friendly-fire] [--own-story] [--session-file PATH] [--ban-file PATH]
-//                                              [--max-world-entries N] [--max-share N] [--loopback-only]
+//                                              [--max-world-entries N] [--max-share N] [--loopback-only] [--allowed-addresses LIST]
+// --allowed-addresses: the only addresses that may join, IPv4 addresses and ranges split by commas ("203.0.113.7,198.51.100.0/24";
+// quoted if it has spaces; given twice, the lists add up; common/AddressAllowList.h). Without it every address may. This machine
+// always may. The console changes it while the server runs (allow, disallow, allowed); the change lasts until it stops.
 // --max-world-entries: how much each of the session's tables may hold (at most the default, 60000).
 // --max-share: how much one player other than the host may add to each table this run (kills, pickups,
-// doors, quest stages, loot and building alike; moved objects' places at most 512 whatever is given). Both are for trying
+// doors, quest stages, loot and building alike; moved objects' places at most 512 whatever is given; of the building, 2 in 5
+// at one settlement, 4000 by default). Both are for trying
 // the limits (tools\soak.ps1 -Abuse).
 // The session's rules, as the game's ini sets them when it hosts (dist/F4Multiplayer.ini): --no-revive (bRevive = false),
 // --bleed-out (iBleedOutSeconds), --revive-seconds (fReviveSeconds), --revive-health (iReviveHealth), --max-revives
@@ -10,8 +14,9 @@
 // (bReviveOutOfCombat), --downed-crawl (bDownedCrawl), --slow-vats (bRealTimeVats = false), --group-vats SPEED
 // (bGroupVatsSlowdown with fGroupVatsSpeed: while anyone is in VATS, every game runs at SPEED, 0.05 to under 1; off
 // unless given), --share-guest-builds
-// (bShareGuestBuilds; with no host game, every player is a guest), --container-gifts
-// (bContainerGifts: a weapon or armor put in a container is given to whoever takes it first), --save-on-down (bSaveOnDown),
+// (bShareGuestBuilds; with no host game, every player is a guest), --no-container-gifts (bContainerGifts = false: a weapon
+// or armor put in a container stays in its player's own copy of it; on unless given, and --container-gifts still says
+// so), --save-on-down (bSaveOnDown),
 // --npc-level average|highest|host|own (sNpcLevel: the level every game rolls leveled NPCs at, docs/SHARED-ROLLS.md),
 // --legendary-difficulty average|host|own (sLegendaryDifficulty: whose difficulty's legendary chance they roll with;
 // with no host game, host is the average), --safe-quests (sQuests = safe: with the story shared, more quests are shared,
@@ -21,8 +26,8 @@
 // --per-player-loot (bPerPlayerLoot: every player loots chests, corpses and loose items on their own).
 // --ban-file: where the bans are kept, so they outlive the server; without it they last until it stops.
 // While it runs, the console takes the host controls (Server::Console): help, players, kick <n>, ban <n>, bans,
-// unban <n | ~alias | all>, password <text> (password - removes it), lock and unlock. The answers go to the output,
-// which names no player.
+// unban <n | ~alias | all>, password <text> (password - removes it), lock, unlock, allowed, allow <address | range | all> and
+// disallow <n | address | range>. The answers go to the output, which names no player and masks addresses.
 
 #include "Protocol.h"
 #include "Server.h"
@@ -91,6 +96,9 @@ int main(int argc, char* argv[])
 			++i;
 		} else if (arg == "--password" && hasValue) {
 			options.password = argv[++i];
+		} else if (arg == "--allowed-addresses" && hasValue) {
+			// Given more than once, the lists add up.
+			options.allowedAddresses += (options.allowedAddresses.empty() ? "" : ",") + std::string{ argv[++i] };
 		} else if (arg == "--friendly-fire") {
 			options.friendlyFire = true;
 		} else if (arg == "--own-story") {
@@ -126,7 +134,9 @@ int main(int argc, char* argv[])
 		} else if (arg == "--share-guest-builds") {
 			options.rules.shareGuestBuilds = true;
 		} else if (arg == "--container-gifts") {
-			options.rules.containerGifts = true;
+			options.rules.containerGifts = true;  // the default since 0.30.0
+		} else if (arg == "--no-container-gifts") {
+			options.rules.containerGifts = false;
 		} else if (arg == "--save-on-down") {
 			options.rules.saveOnDown = true;
 		} else if (arg == "--per-player-loot") {
@@ -142,8 +152,8 @@ int main(int argc, char* argv[])
 		} else if (unsigned percent = 0; arg == "--catch-up-xp" && hasValue && ParseNumber(argv[i + 1], percent) && percent <= Protocol::SessionRules::MAX_CATCH_UP_XP) {
 			options.rules.catchUpXp = static_cast<std::uint8_t>(percent);
 			++i;
-		} else if (unsigned percent = 0; arg == "--group-difficulty" && hasValue && ParseNumber(argv[i + 1], percent) && percent <= Protocol::SessionRules::MAX_GROUP_DIFFICULTY) {
-			options.rules.groupDifficulty = static_cast<std::uint8_t>(percent);
+		} else if (unsigned groupPercent = 0; arg == "--group-difficulty" && hasValue && ParseNumber(argv[i + 1], groupPercent) && groupPercent <= Protocol::SessionRules::MAX_GROUP_DIFFICULTY) {
+			options.rules.groupDifficulty = static_cast<std::uint8_t>(groupPercent);
 			++i;
 		} else if (arg == "--ban-file" && hasValue) {
 			options.banFile = argv[++i];
@@ -156,13 +166,14 @@ int main(int argc, char* argv[])
 			++i;
 		} else if (std::size_t share = 0; arg == "--max-share" && hasValue && ParseNumber(argv[i + 1], share)) {
 			options.maxWorldEntriesPerPlayer = options.maxContainerChangesPerPlayer = options.maxWorkshopItemsPerPlayer = options.maxObjectPlacesPerPlayer = share;
+			options.maxWorkshopItemsPerSettlement = Server::Options::SettlementShareOf(share);
 			++i;
 		} else {
 			std::cerr << "usage: F4MPServer [--port N] [--max-players N] [--password X] [--friendly-fire] [--own-story] [--session-file PATH] [--ban-file PATH] [--loopback-only] [--max-world-entries N] [--max-share N]\n"
 						 "                  [--no-revive] [--bleed-out SECONDS] [--revive-seconds SECONDS] [--revive-health PERCENT] [--max-revives N]\n"
 						 "                  [--revive-window MINUTES] [--revive-cooldown SECONDS] [--revive-out-of-combat] [--downed-crawl] [--slow-vats] [--group-vats SPEED]\n"
 						 "                  [--share-guest-builds] [--container-gifts] [--save-on-down] [--npc-level RULE] [--legendary-difficulty RULE] [--safe-quests]\n"
-						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT] [--per-player-loot]\n";
+						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT] [--per-player-loot] [--allowed-addresses LIST]\n";
 			return 2;
 		}
 	}

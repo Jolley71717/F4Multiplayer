@@ -426,6 +426,25 @@ TEST("downed: a lethal hit with friends knocks the player down once, and a frien
 	CHECK(game.self.revives == 1);
 }
 
+TEST("downed: a helped player stays where they are until the get-up has played, then moves again")
+{
+	Game game;
+	auto now = Start();
+	game.Run(now, 1s);
+	CHECK(!game.self.HoldsStill(false));  // up all along: nothing is held
+	game.body.LethalHit();
+	game.Run(now, 1s);
+	game.Revived(now);
+	while (game.self.Now() != Phase::kUp) {
+		game.Run(now, 100ms);
+	}
+	game.Run(now, 1s);
+	CHECK(game.self.HoldsStill(false));
+	CHECK(!game.self.HoldsStill(true));  // dead meanwhile: a body is not held
+	game.Run(now, DownRules::GET_UP_SETTLE);
+	CHECK(!game.self.HoldsStill(false));
+}
+
 TEST("downed: a second help-up, from the same friend or another, does nothing")
 {
 	Game game;
@@ -1527,6 +1546,51 @@ TEST("downed rules: going down asks for the autosave only while the player has r
 	auto start = Start();
 	off.self.SetRules(DownRules::Rules::From(session));
 	CHECK(!off.self.AsksForDownSave(start));
+}
+
+TEST("downed rules: no save is made from going down until the player stands or the death's load; in the cooldown, saves as ever")
+{
+	// A save made on the ground loads with the player down, and they are stood up as if helped: a bleed-out with such a
+	// save is a free revive (AutoSaveRules::SaveGate refuses every save while this holds).
+	Protocol::SessionRules session;
+	session.downCooldownSeconds = 30;
+	Game game;
+	auto now = Start();
+	game.self.SetRules(DownRules::Rules::From(session));
+	game.Run(now, 1s);
+	CHECK(!game.self.HoldsSaves());
+	game.body.LethalHit();
+	game.Run(now, 1s);
+	REQUIRE(game.self.Now() == Phase::kDown);
+	CHECK(game.self.HoldsSaves());
+	REQUIRE(game.Revived(now));
+	CHECK(game.self.Now() == Phase::kGettingUp);
+	CHECK(game.self.HoldsSaves());  // helped, but not standing yet
+	game.Run(now, 5s);
+	REQUIRE(game.self.Now() == Phase::kUp);
+	CHECK(game.self.InCooldown(now));
+	CHECK(!game.self.HoldsSaves());  // up: the cooldown is no down
+
+	// Bled out: no save until the death's load, which starts over up.
+	Game dying;
+	now = Start();
+	dying.Run(now, 1s);
+	dying.body.LethalHit();
+	dying.Run(now, DownRules::BLEEDOUT_TIME + 1s);
+	REQUIRE(dying.self.Now() == Phase::kBledOut);
+	CHECK(dying.self.HoldsSaves());
+	CHECK(!dying.self.Loaded(false, now));
+	CHECK(!dying.self.HoldsSaves());
+
+	// Alone (no friends: no down), a lethal hit is the game's own death, and nothing of ours holds saves.
+	Game alone;
+	alone.withFriends = false;
+	now = Start();
+	alone.Run(now, 1s);
+	alone.body.LethalHit();
+	alone.Run(now, 1s);
+	CHECK(alone.body.dead);
+	CHECK(!alone.self.HoldsSaves());
 }
 
 TEST("downed rules: just helped up, a lethal hit kills until the cooldown is over")
@@ -3328,4 +3392,36 @@ TEST("downed: a 'not essential' is left alone while downed mode doesn't want the
 	CHECK(!left.Frame(true, EssentialOverride::kNotEssential, now + 7s));
 	CHECK(left.Frame(true, EssentialOverride::kNotEssential, now + 7200ms));
 	CHECK(left.cleared == 1);
+}
+
+TEST("downed: a help-up is taken only from a friend beside us, never from across the map or another space")
+{
+	CHECK(DownRules::HelpFromBeside(250.0f));                        // beside us, as their game helped
+	CHECK(DownRules::HelpFromBeside(DownRules::HELP_UP_REACH));      // their stand-in a moment behind them here
+	CHECK(!DownRules::HelpFromBeside(DownRules::HELP_UP_REACH + 1.0f));
+	CHECK(!DownRules::HelpFromBeside(40000.0f));                     // a modified game using up our revives
+	CHECK(!DownRules::HelpFromBeside(std::nullopt));                 // in another cell or worldspace
+	CHECK(!DownRules::HelpFromBeside(std::numeric_limits<float>::quiet_NaN()));
+}
+
+TEST("downed: only a magic effect that asks for an essential actor is told no about our player, so a Stimpak leaves their radiation (#1073)")
+{
+	CHECK(!DownRules::EssentialAnswer(true, true, true));   // a Stimpak's companion effect
+	CHECK(DownRules::EssentialAnswer(true, false, true));   // a cryo critical's "not essential", the bleed-out's idles: the engine's yes stands
+	CHECK(DownRules::EssentialAnswer(true, true, false));   // another mod made them essential: the game's own answer
+	CHECK(!DownRules::EssentialAnswer(false, true, true));  // never essential where the engine says not
+	CHECK(!DownRules::EssentialAnswer(false, false, false));
+
+	// The comparisons the game's data has: "= 1" asks for essential, "= 0" and "<> 1" for not.
+	CHECK(DownRules::AsksForEssential(0, 1.0f));
+	CHECK(!DownRules::AsksForEssential(0, 0.0f));
+	CHECK(!DownRules::AsksForEssential(1, 1.0f));
+	// Other ways to say it.
+	CHECK(DownRules::AsksForEssential(1, 0.0f));
+	CHECK(DownRules::AsksForEssential(2, 0.0f));
+	CHECK(DownRules::AsksForEssential(3, 1.0f));
+	CHECK(!DownRules::AsksForEssential(3, 0.0f));  // always
+	CHECK(!DownRules::AsksForEssential(4, 1.0f));
+	CHECK(!DownRules::AsksForEssential(5, 0.0f));
+	CHECK(!DownRules::AsksForEssential(7, 1.0f));  // no comparison the game has
 }

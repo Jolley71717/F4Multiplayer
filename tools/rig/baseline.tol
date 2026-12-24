@@ -1,0 +1,20 @@
+# baseline.tol: the regression gate's tolerances (tools/rig/baseline.sh, baseline.awk). One metric a line:
+#     <metric> <worse: up|down> <abs> <rel %>
+# The candidate is worse beyond tolerance, a REGRESSION, when it is worse than the base release by more than the larger of <abs>
+# and <rel %> of the base's value. Exactly at the tolerance is still SAME; better by more than it is IMPROVED (said, not counted).
+# A metric with no line here is compared by nobody (UNCHECKED in the report). Per instance (each game, each leg, each step's row)
+# the same line applies. Loose on purpose: the rig's own noise must not block a build; tighten one once the gate's reports show
+# how much it moves between two runs of the same build.
+
+lag_ms           up   60    25   # movement trace's best lag, each way (smoke's movement; passing runs 100 to 150 ms, its limit 400)
+jitter_p95_pct   up   10    30   # the drawn stand-in's step speed off its 300 ms average, p95 %, a leg (standin-jitter.sh's bar: 40)
+snapBacks        up   2     50   # "the snaps": NPC copies that jumped a body's length or more as mirrored again (net status), a game
+graphResyncs     up   3     50   # "graph out of step": a stand-in's graph found out of step with its owner's and told again, a game
+warn_per_min     up   2     50   # the plugin logs' new [W] lines a minute of the plan's steps, both games together
+crash_count      up   0     0    # new crash logs in the run: any more than the base is a regression
+frame_p50_ms     up   0.15  50   # our frame cost, p50 ms, after each smoke step, a game (smoke's limit 1.0; docs/PERF.md)
+frame_p99_ms     up   0.5   50   # the same, p99 ms (smoke's limit 4.0; the 0.8.7 baseline at most 2.1)
+
+# More checks than this still INCONCLUSIVE after the rerun (RIG on a side, or not made by the candidate): GATE FAIL, since too
+# little of the run was compared to call it.
+inconclusive_max 3

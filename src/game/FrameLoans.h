@@ -49,9 +49,19 @@ namespace FrameLoans
 	// of ours to share or to lend (FrameShare::Ours::borrowed).
 	[[nodiscard]] bool BorrowedCopy(std::uint32_t a_local);
 
+	// Our player activated a_target (the activate event, before the game goes on with it). On a copy of a friend's frame it
+	// notes their own fusion cores: the game's own "put a core in" on a frame with none moves one of theirs into the copy, and
+	// what is gone from them and stands in the copy is given back to them a moment later, and before a lend empties the copy.
+	void OnPlayerActivated(const RE::TESObjectREFR* a_target);
+
 	// Our player pressed E on a_frame, our copy of a_owner's frame shared as a_spawnId (RemotePlayers' frame gate): false
 	// lets them in (lent to us, the kit in it); true keeps them out, and the HUD says why or that we asked.
 	bool KeepOut(RE::TESObjectREFR* a_frame, std::uint32_t a_spawnId, std::uint32_t a_owner);
+
+	// What a frame holds as a loan's kit would carry it (FrameLoan::PickKit, its pieces and one core), read off our frame
+	// a_frame. Spawns sends it to the other games for their copies of a frame we share (FrameKit.h). None while the frame
+	// has no inventory to read (its cell is not loaded). The main thread.
+	[[nodiscard]] std::optional<std::vector<Protocol::LentItem>> KitOf(RE::TESObjectREFR* a_frame);
 
 	// An item of a_base named a_name is one of the copies of a friend's lent pieces our player holds now (Drops never gives
 	// one away: it goes back at the return), or one forfeited as its loan ended with its owner keeping theirs

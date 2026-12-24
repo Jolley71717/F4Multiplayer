@@ -1,0 +1,54 @@
+# 1070.plan: the rig recipe of the pull request "Traps: a mine a friend set off leaves the HUD's mine warning in every game".
+# Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1070
+# What it shows (GitHub #814): the host walks onto a world mine, it goes off in the host's game, and in the friend's game the same
+# mine, which the host's stand-in set counting there, is spent by the host's report while its countdown runs. Before the fix it
+# was only disabled: the HUD's explosive indicator (HUDExplosivesDataModel, gathered at +9C51C0, ID 2220413) never looks at
+# whether a reference is disabled, only at the projectile's flags (0x200 turned off, 0x2000000 killed) and its countdown, so
+# the red mine icon stayed until the friend walked away. Now the spent mine is turned off and its countdown reset as its own
+# disarm leaves it (+E471F0, ID 2237010 and +E45860, ID 2236984), and the friend's game logs that it took one off the warning.
+# The mine: Taffington Boathouse's frag mine (PGRE 00181801, FragMineProjectile 000E56C3, in TaffingtonBoatHouseExt at
+# 4775, 46966, 548 in Fallout4.esm). A placed reference, so both games know it by the same id.
+# Set-up by console, said so: god mode on both (the blast, and the boathouse's ghouls). Every move is real (walkto.sh): the friend
+# stops about 350 units from the mine, outside its trigger reach but inside the indicator's (explosion radius plus
+# fExplosiveIndicatorRadiusBuffer), then the host walks onto it.
+# Not asserted: the icon itself (no screenshot). The plugin's line says the mine was counting when it was spent, and that the
+# fix took it off the warning; the probe's lines after it show its countdown reset (timer 3.4e38) and flags with 0x200.
+
+title  A mine the host sets off leaves no mine warning on the friend HUD
+pr     1070
+cell   TaffingtonBoatHouseExt
+restore latest
+timeline both 'Traps: .*00181801'
+
+# ---- 1. set-up: both in god mode, the mine watched in both games ---------------------------------------------------------------
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on
+dc vm god on
+walk vm 4775 46966 0.6 350 150 soft -- the friend walks up to about 350 units from the mine
+walk host 4775 46966 0.6 700 150 soft -- the host to about 700 units from it, out of its reach
+wait 3
+need host 'traps' '00181801' -- the host's game watches the mine
+need vm 'traps' '00181801' -- and the friend's
+dc host traps probe on
+dc vm traps probe on
+
+# ---- 2. the host walks onto the mine --------------------------------------------------------------------------------------------
+step blow
+dc vm turnto 00181801 300 aim -- the friend looks at the mine
+run repro/vm-burst.sh start 45 -- pictures of the friend's HUD, before and after it goes
+walk host 4775 46966 0.6 30 60 soft -- the host steps onto the mine
+waitfor host 'Traps: 00181801 .*went off here: reported' 30 -- it went off in the host's game, and was reported
+wait 6
+dc host traps probe off
+dc vm traps probe off
+expect vm has 'Traps: (00181801 \(mine\) spent here while counting .*off the HUD.s mine warning|probe 00181801 gone=true)' -- the friend's copy is gone: the report spent it while it counted (the fix's own path) or, counting with the host's timer, it went off by itself first (2026-12-21: 60 ms after the report). Either way no mine is left to warn of; which one is in the report below
+expect vm none 'Traps: 00181801 .*went off here: reported' -- the friend's game did not set it off on its own first
+run repro/vm-burst.sh fetch friend-hud
+report vm 'Traps: probe 00181801'
+report both 'Traps: 00181801'
+
+final
+dc host god off
+dc vm god off

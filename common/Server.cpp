@@ -1,5 +1,6 @@
 #include "Server.h"
 
+#include "AddressAllowList.h"
 #include "BanList.h"
 #include "DropStore.h"
 #include "ModVersions.h"
@@ -7,13 +8,18 @@
 #include "FormIds.h"
 #include "JoinGuard.h"
 #include "JoinProof.h"
+#include "WelcomeGate.h"
 #include "NpcHealths.h"
+#include "TakeoverWord.h"
 #include "Name.h"
 #include "AttackBook.h"
 #include "BenchNumbersBook.h"
+#include "BuiltStock.h"
+#include "ClockPace.h"
 #include "CompanionBook.h"
 #include "TimeScaleBook.h"
 #include "RewardBook.h"
+#include "WorkshopPace.h"
 #include "ObjectMovers.h"
 #include "Protocol.h"
 #include "Redact.h"
@@ -22,10 +28,14 @@
 #include "SessionBuilds.h"
 #include "SessionLevel.h"
 #include "SettlerRoster.h"
+#include "StageAuthority.h"
+#include "StoryBook.h"
 #include "StorageBook.h"
 #include "TokenBucket.h"
 #include "VersionCheck.h"
 #include "WorkshopStore.h"
+#include "XpBook.h"
+#include "game/QuestAliasDeaths.h"
 #include "game/SettlerSpawns.h"
 #include "game/SettlerTransfers.h"
 #include "game/SharedRoll.h"
@@ -122,6 +132,37 @@ namespace
 	// A destructible object is reported by a game that has it loaded, as a trap is: within the loaded cells around the
 	// reporter (a car can be shot from the far side of them), never across the map.
 	constexpr float DESTRUCTION_RANGE = 16000.0f;
+	// An item is dropped where its dropper stands (it settles for up to five seconds first, and may fall or roll), and a gift
+	// put in a container they have open: kept only within this of where they are, or were as they last changed place within
+	// LEFT_GRACE (through a door as it settled). Never across the map.
+	constexpr float DROP_REACH = 16384.0f;
+	// A move this far between two of a player's states is a change of place (a fast travel, a load), as a door to another
+	// space is: the place they left is kept, and a report made there is still near them for LEFT_GRACE.
+	constexpr float LEFT_JUMP = 4096.0f;
+	constexpr auto  LEFT_GRACE = std::chrono::seconds(30);
+	// A game sees, hits and kills only what it has loaded around its player: past the farthest that reaches (uGridsToLoad
+	// raised to 7 included, and a long shot), another player's game reports no hit on a stand-in (PlayerHits::HIT_REACH in
+	// the receiving game) and no death of an NPC (handleDeath). The host's own game is the session's world: its deaths
+	// are not judged so.
+	constexpr float HIT_REACH = 32768.0f;
+	constexpr float DEATH_REACH = 32768.0f;
+	// A kill move is played standing at the victim: believed with the reporter within this of where another game that ran
+	// the victim last had it (that game's states lag, and the reporter's own may have just gone through a door).
+	constexpr float KILL_MOVE_REACH = 4096.0f;
+	// A friend helps a downed player up from beside them (DownRules::HELP_RANGE, 300 units, in the helper's game): believed
+	// from within this of the downed player, with room for their positions reaching the server late (DownRules::HELP_UP_REACH).
+	constexpr float HELP_UP_REACH = 2048.0f;
+	// Where the game that runs an NPC last had it (its kActorStates), for a death reported with no place: kept for at most
+	// this many NPCs, those nobody runs any longer making room first.
+	constexpr std::size_t MAX_NPC_SPOTS = 8192;
+	// A game offers to run, fights and talks to only NPCs it has loaded around its player: a claim on one (handleClaims) is
+	// granted only with the claimer within this of where another game that runs it, or ran it lately, has it (the same
+	// reach as a death's: a loaded area of uGridsToLoad 7 with room for both games' lag).
+	constexpr float CLAIM_REACH = 32768.0f;
+	// How long the spot a game last sent of an NPC still judges claims once that game no longer runs it (it unloaded the
+	// NPC there, or left): a game near it takes it over in that time, and an NPC that walks on unloaded (a caravan) is
+	// claimed wherever it is after it.
+	constexpr auto CLAIM_SPOT_FRESH = std::chrono::seconds(60);
 	// A destructible stage's own explosion goes with it, a burst and then this many a second per player: far past what any
 	// fight sets off (a street of cars going up), a bound on a broken or modified game setting every car near the others
 	// off at once. Past it the stage is still relayed, with no explosion (docs/DESIGN.md, known limits).
@@ -134,10 +175,42 @@ namespace
 	// is shared and saved with the session; a client making them up could otherwise empty the map.
 	constexpr double DEATH_BURST = 60.0;
 	constexpr double DEATHS_PER_SECOND = 2.0;
+	// Quest aliases one player's game may add to the session's list of the dead by a death it never shared
+	// (kReportQuestAliasDeath), this run: a quarter of the list, so no one game pushes the others' off it.
+	constexpr std::size_t MAX_ALIAS_DEATHS_PER_PLAYER = Protocol::MAX_QUEST_ALIAS_DEATHS / 4;
+	// New quest stages one joiner's game may add to the session (one the session has already costs nothing): what a game
+	// holds back while it isn't welcomed and sends at once when it is (LinkOutbox::Outbox::MAX_UNSENT, 1024), then two a
+	// second, far past what play sets (a quest's script sets a few at a time). The host's own game has none: its story is
+	// the session's, all of it reported as its server welcomes it. A stage is kept for the session and set in every game
+	// that shares its quest, so the budget keeps a joiner's pace of new stages to play's own.
+	constexpr double QUEST_STAGE_BURST = 1024.0;
+	constexpr double QUEST_STAGES_PER_SECOND = 2.0;
+	// Map markers one joiner's game may add to the session (a place new to it, or a flag new to a place it has; one the
+	// session has costs nothing). A game reports only what changes in its own world while it plays (MapShare polls every
+	// 2 s, from what its save had as it came in), so play's pace is a place now and then: a quest that puts a few on the
+	// map at once, a flight that passes several. Past it a joiner's reports are not passed on: a broken or modified game
+	// can't put every place on everyone's map. The host's own game has none, as for quest stages.
+	constexpr double MARKER_BURST = 64.0;
+	constexpr double MARKERS_PER_SECOND = 0.25;
+	// Moves of a quest mod's scenes and lines (handleStoryMove), begun and landed each: no mission has more than a few in a minute.
+	constexpr double STORY_MOVE_BURST = 12;
+	constexpr double STORY_MOVES_PER_SECOND = 0.2;
+	constexpr float  STORY_LANDING = 2048.0f;  // how far the one who landed may be from it: they stood there two seconds, and may walk on
 	// All joiners together, on top of each one's own: a client that leaves and comes back as someone new
 	// starts a new budget of its own, but not of this one.
 	constexpr double JOINERS_SHARE = 2.0;
 	constexpr std::size_t MAX_COMPANIONS_PER_PLAYER = 4;
+	// A quest completed (kReportQuestDone, a HUD line in every other game): one player's game says a few at once (a quest
+	// line's end completes more than one), then one every 20 s; the same quest again from them within
+	// QUEST_DONE_AGAIN is a repeat. At most MAX_QUEST_DONES_KEPT quests remembered per player.
+	constexpr double      QUEST_DONE_BURST = 8.0;
+	constexpr double      QUEST_DONES_PER_SECOND = 1.0 / 20.0;
+	constexpr auto        QUEST_DONE_AGAIN = std::chrono::minutes(2);
+	constexpr std::size_t MAX_QUEST_DONES_KEPT = 256;
+	// A choice at a quest's terminal (kReportTerminalChoice): a player's clicks at a terminal, a few at once, then one every
+	// two seconds. A row set once (TerminalValues::once) is taken once while the last one is fresh (TERMINAL_CHOICE_LIFE).
+	constexpr double      TERMINAL_CHOICE_BURST = 6.0;
+	constexpr double      TERMINAL_CHOICES_PER_SECOND = 0.5;
 	// Hello identities remembered per server run; a client can make up new ones, so there's a cap.
 	constexpr std::size_t MAX_IDENTITIES = 1024;
 	// Budgets remembered per server run (see Budget). Past this, the one unused longest goes; never one
@@ -145,13 +218,17 @@ namespace
 	constexpr std::size_t MAX_BUDGET_KEYS = 1024;
 	constexpr std::size_t MAX_WORKSHOP_ITEMS = 20000;  // built objects remembered for joiners (a big settlement is a few thousand)
 	constexpr std::size_t MAX_WORLD_SCRAPS = 20000;    // pieces of the world scrapped, remembered apart from what's built
-	// Shared XP: at most MAX_XP_SHARE per XP_REFILL_TIME, in at most XP_REPORT_BURST reports
-	// (one more each XP_REPORT_INTERVAL).
-	constexpr auto XP_REFILL_TIME = std::chrono::seconds(10);
-	constexpr int  XP_REPORT_BURST = 10;
-	constexpr auto XP_REPORT_INTERVAL = std::chrono::milliseconds(500);
 	// Connections that haven't said Hello by then are dropped (they hold a slot).
 	constexpr auto HELLO_TIMEOUT = std::chrono::seconds(5);
+	// The source (ServerTransport::Source) every connection from this machine but the host's own game is given at its hello:
+	// one that a tunnel or port relay on this machine forwards from somewhere else (its real address unknown), or another
+	// game or bot here. A joiner by address like any other, so the password challenge, the wrong-password waits, the host's
+	// approval and a ban by address hold for all of them together. Never 0 (that is no source), and no salted address's
+	// value in practice.
+	constexpr std::uint64_t LOOPBACK_SOURCE = 0x4C4F4F504241434Bull;
+	// New plugins one joiner other than the host's own game may add to a session's plugin table that has some already
+	// (FormIds::Extend): a friend's own mods fit, made-up names can't use up the places later joiners need.
+	constexpr std::size_t MAX_PLUGINS_ADDED = 64;
 	// How long a joiner by address waits for the host to let them in.
 	constexpr auto APPROVAL_TIMEOUT = std::chrono::seconds(60);
 	// A player who hits or talks to an NPC another player runs takes it over, at most every Options::takeoverCooldown.
@@ -254,13 +331,18 @@ namespace
 		TokenBucket explosions;
 		TokenBucket deaths;
 		TokenBucket stageExplosions;  // destructible stages' own, relayed with the stage (handleDestruction)
+		TokenBucket questStages;      // new quest stages a joiner's game adds to the session (handleQuestStage)
+		TokenBucket markers;          // map markers (or their flags) new to the session from a joiner's game (handleMarkers)
+		TokenBucket storyMoves;       // moves that take the others along (handleStoryMove)
 
 		RateBudget() :
 			RateBudget(1.0)
 		{}
 		explicit RateBudget(double a_share) :
 			explosions(a_share * EXPLOSION_BURST, a_share * EXPLOSIONS_PER_SECOND), deaths(a_share * DEATH_BURST, a_share * DEATHS_PER_SECOND),
-			stageExplosions(a_share * STAGE_EXPLOSIONS_PER_SECOND, a_share * STAGE_EXPLOSIONS_PER_SECOND)
+			stageExplosions(a_share * STAGE_EXPLOSIONS_PER_SECOND, a_share * STAGE_EXPLOSIONS_PER_SECOND),
+			questStages(a_share * QUEST_STAGE_BURST, a_share * QUEST_STAGES_PER_SECOND), markers(a_share * MARKER_BURST, a_share * MARKERS_PER_SECOND),
+			storyMoves(a_share * STORY_MOVE_BURST, a_share * STORY_MOVES_PER_SECOND)
 		{}
 	};
 
@@ -270,9 +352,7 @@ namespace
 	{
 		double            worldStateTokens = WORLD_STATE_BUCKET;
 		Clock::time_point worldStateRefill{};
-		float             xpBudget = Protocol::MAX_XP_SHARE;
-		float             xpReports = XP_REPORT_BURST;
-		Clock::time_point xpRefilled{};
+		XpBook::Account   xp;  // shared kill XP: what their kills cover, and its pace (common/XpBook.h)
 		Clock::time_point lastFace{};
 		Clock::time_point lastLine{};
 		bool              floodLogged = false;
@@ -287,10 +367,15 @@ namespace
 		TokenBucket       storageMoves{ STORAGE_MOVE_BURST, STORAGE_MOVES_PER_SECOND };      // moves at storage another game keeps
 		TokenBucket       storageRefusals{ STORAGE_MOVE_BURST, STORAGE_MOVES_PER_SECOND };   // those answered refused
 		TokenBucket       storageViews{ STORAGE_VIEW_BURST, STORAGE_VIEWS_PER_SECOND };     // contents sent to a view
+		TokenBucket       questDones{ QUEST_DONE_BURST, QUEST_DONES_PER_SECOND };         // quests completed, told to the others
+		std::unordered_map<std::uint32_t, Clock::time_point> questDoneAt;                 // ...each one's last, for repeats
+		TokenBucket       terminalChoices{ TERMINAL_CHOICE_BURST, TERMINAL_CHOICES_PER_SECOND };  // choices at quest terminals
 		Clock::time_point spawnsLogged{};
 		std::size_t       spawnsRefused = 0;
 		std::array<std::size_t, kTables> added{};  // entries their games added to each table this run (built objects: those still kept)
 		std::array<bool, kTables>        shareLogged{};
+		std::size_t       aliasDeathsAdded = 0;  // quest aliases their game added to the list of the dead unshared (MAX_ALIAS_DEATHS_PER_PLAYER)
+		std::size_t       markersAdded = 0;  // map markers their game added to the session this run (Protocol::MAX_MARKERS_PER_PLAYER)
 		std::unordered_set<std::uint32_t> placedObjects;  // objects whose place their share paid for: the same one again, after the table forgot it, costs nothing (at most the share)
 		int               connections = 0;  // connections using it (it isn't forgotten while any do)
 		Clock::time_point lastSeen{};
@@ -323,6 +408,7 @@ namespace
 		// answered closed and their moves at storage another game keeps refused.
 		std::uint32_t              worldAsked = 0;
 		bool                       storageSettled = true;
+		std::uint32_t              containersHeard = 0;  // their kReportContainer messages read since their last hello (Protocol::BuiltContents::heard)
 		// A hello that came when their budget had no world state for it (a game rejoining over and over):
 		// handled when it refills, so each hello's welcome (who runs which NPC, what's built) is paid for too.
 		std::vector<std::uint8_t>  waitingHello;
@@ -392,6 +478,13 @@ namespace
 		bool                       characterKnown = false;
 		std::vector<std::uint32_t> untagged;      // pieces reported (placed) since their welcome or load, before their record
 		bool                       ownListOwed = false;  // their record, once it comes, is answered with kOwnWorkshopItems
+		// Where they were before their last change of place (a door to another space, a load, a fast travel), and when: a report
+		// their game made just before it (a drop still settling as they went through a door) is judged against that place too
+		// (nearLately).
+		Protocol::PlayerState      leftState;
+		Clock::time_point          leftAt{};
+		// What their game reported that no honest game does, refused: each kind logged once a connection (refusedOnce).
+		std::set<std::string, std::less<>> refusalsLogged;
 	};
 
 	struct Ownership
@@ -448,6 +541,29 @@ bool Server::Start(const Options& a_options, std::vector<std::unique_ptr<ServerT
 
 	options = a_options;
 
+	// The host's token for this run: a hosted server never runs without one (HostToken).
+	hostToken.fill(0);
+	hasHostToken = false;
+	if (options.hostIdentity != 0) {
+		if (!JoinProof::Random(hostToken)) {
+			log("server: the host's token could not be made; the server does not start");
+			return false;
+		}
+		hasHostToken = true;
+	}
+
+	// The allowed addresses: an entry that can't be read is left out and said, never read as everyone; a list with none
+	// that can be read is refused (it would let in nobody, and a host who wrote one meant to let somebody in).
+	const auto allow = AddressAllowList::Parse(options.allowedAddresses);
+	for (const auto& bad : allow.Errors()) {
+		log(std::format("server: allowed address {} of {} is left out: {}", bad.index, allow.Entries(), bad.reason));
+	}
+	if (!allow.Usable()) {
+		log(std::format("server: none of the {} allowed address(es) can be read, so the server does not start: correct them, or leave "
+						"the list empty to let every address join", allow.Entries()));
+		return false;
+	}
+
 	// Allow a couple of extra connections so full servers can still send a rejection.
 	std::string error;
 	// A port a network can reach gets a few more, so a couple of idle strangers can't hold every one (JoinGuard).
@@ -455,6 +571,10 @@ bool Server::Start(const Options& a_options, std::vector<std::unique_ptr<ServerT
 	if (!enet) {
 		log("server: " + error);
 		return false;
+	}
+	enet->SetAllowList(allow, log);
+	if (!allow.AllowsAll()) {
+		log(std::format("server: joins over UDP only from the {} allowed address(es) and this machine", allow.Ranges().size()));
 	}
 	transports.clear();
 	transports.push_back(std::move(enet));
@@ -477,6 +597,11 @@ bool Server::Start(const Options& a_options, std::vector<std::unique_ptr<ServerT
 		log(std::format("server: group VATS slow motion on: while anyone is in VATS, every game runs at x{:.2f}", group));
 	}
 	return true;
+}
+
+std::span<const std::uint8_t> Server::HostToken() const
+{
+	return hasHostToken ? std::span<const std::uint8_t>{ hostToken } : std::span<const std::uint8_t>{};
 }
 
 void Server::Stop()
@@ -527,6 +652,30 @@ void Server::Run()
 	// saved session's, or the first player's load order, with every later joiner's other plugins added after it.
 	std::vector<std::string>                  sessionTable;
 	std::uint64_t                             sessionTableVersion = 0;  // moves on with every change to it
+	// The table as a quest's plugin is named by it (questOf), made again when the table changes.
+	FormIds::Table                            questTable;
+	std::optional<std::uint64_t>              questTableVersion;
+	// A quest's form ID in the session's numbering, named by its plugin (StageAuthority: what the server takes of a quest).
+	const auto questOf = [&](std::uint32_t a_quest) {
+		if (questTableVersion != sessionTableVersion) {
+			questTable = FormIds::Table::Of(sessionTable);
+			questTableVersion = sessionTableVersion;
+		}
+		return StageAuthority::QuestOf(questTable, a_quest);
+	};
+	// Whether a form ID's plugin is in the session's table, so a game in play has it; any is while there is no table (a
+	// session started by a tool's hello: every ID is as the games number it).
+	const auto ofSessionPlugin = [&](std::uint32_t a_id) {
+		if (sessionTable.empty()) {
+			return true;
+		}
+		if (questTableVersion != sessionTableVersion) {
+			questTable = FormIds::Table::Of(sessionTable);
+			questTableVersion = sessionTableVersion;
+		}
+		const auto place = FormIds::PlaceOf(a_id);
+		return place && questTable.At(*place) != nullptr;
+	};
 	std::uint64_t                             sessionId = NewSessionId();
 	// The password as clients can send it (the wire format caps its length). The host can change it (HostCommand).
 	auto password = options.password.substr(0, Protocol::MAX_PASSWORD_LENGTH);
@@ -535,11 +684,16 @@ void Server::Run()
 	JoinGuard                                 joinGuard;
 	JoinProof::Salt                           joinSalt{};
 	std::optional<JoinProof::Key>             joinKey;
+	// An empty password's key under joinSalt: what a game joining by address answers with before its player typed one.
+	std::optional<JoinProof::Key>             blankKey;
 	std::uint32_t                             nextAskId = 1;
 	std::size_t                               turnedAway = 0;  // connects the guard refused since its last log line
 	Clock::time_point                         turnedAwayLogged{};
 	std::uint64_t                             forgedPackets = 0;  // packets the encrypted links dropped since the last log line
 	std::optional<Clock::time_point>          forgedLogged;
+	// Messages other than a hello from connections not in the session yet (WelcomeGate), dropped unread since the last log line.
+	std::size_t                               unwelcomed = 0;
+	Clock::time_point                         unwelcomedLogged{};
 	static_cast<void>(JoinProof::Random(joinSalt));
 	// Host controls: nobody new joins while locked (not saved: a restart opens it again) but those who joined during
 	// this server run and dropped out, and the host's bans.
@@ -562,6 +716,10 @@ void Server::Run()
 	std::unordered_set<std::uint64_t> removed;
 	std::unordered_set<std::uint64_t> removedAccounts;
 	BanList                     bans;
+	// The address (source) of each joiner by address banned in this run, by their ban's id: their game can say hello as
+	// someone new, their address stays. Kept in memory only (sources are salted for this run); a restart keeps the ban by
+	// identity alone.
+	std::unordered_map<std::uint64_t, std::uint64_t> bannedSources;
 	const std::filesystem::path banPath{ options.banFile };
 	if (!options.banFile.empty()) {
 		const auto error = bans.Load(banPath);
@@ -594,6 +752,10 @@ void Server::Run()
 	// game's book of it (BuiltHolders::Book) starts again should its builder's game give the same ID to a new piece. Made
 	// again from the table when a session is read.
 	std::set<WorkshopStore::Key>                          builtHolders;
+	// What the session has in each of those pieces (common/BuiltStock.h): the most another player's take at a copy of one
+	// can be, and what a piece machines moved things in holds. Made again from the table when a session is read, and from
+	// the file's own record of the latter.
+	BuiltStock                                            builtStock;
 	std::uint32_t                                         builtHoldersRefused = 0;     // moves at a built piece not numbered, refused (takeContainerChange)
 	std::uint32_t                                         builtHoldersUnanswered = 0;  // ...past the refusals' budget: not answered
 	bool                                                  builtRefusedLogged = false;
@@ -615,6 +777,8 @@ void Server::Run()
 	TimeScaleBook::Book                                   timeScales;     // who is in VATS and how fast each game runs (not saved: each game says again after its welcome)
 	const float                                           groupVatsSpeed = TimeScaleBook::GroupSpeed(options.groupVatsSpeed > 0.0f, options.groupVatsSpeed);
 	RewardBook::Ledger                                    rewardLedger;  // shared quest rewards of the server's run (a random run id: ids restart with it), and whose games have each (not saved)
+	RewardBook::Gate                                      rewardGate;    // what each player's game reported of the stages it turned in, and their rewards' pace (by Who)
+	WorkshopPace::Book                                    workshopPace;  // the pace and totals of each friend's shared workshop requests (by Who)
 	const auto                                            maxObjectPlaces = (std::min)(options.maxObjectPlaces, ObjectMovers::MAX_PLACES);
 	ObjectMovers::Places                                  objectPlaces{ maxObjectPlaces };  // where each came to rest last, for a game that loads it later. Saved.
 	// NPCs games made at runtime and share, by spawn id (Protocol::IsSpawnRef): each is run by its owner (in actorOwners
@@ -626,6 +790,10 @@ void Server::Run()
 	// welcomed.
 	std::unordered_map<std::uint32_t, std::uint64_t>      spawnOrder;
 	std::uint64_t                                         spawnsGranted = 0;
+	// The quest aliases whose creature died as a spawn (src/game/QuestAliasDeaths.h, kQuestAliasDeaths): a
+	// game's own new creature of one is killed quietly there and never shared, so a fight that was won stays won in a game
+	// that restarts or joins later (GitHub #771). Saved: the quest stages that would start the fight again are.
+	QuestAliasDeaths::List                                questAliasDeaths;
 	// The latest choice made at each quest terminal row (src/game/TerminalRules.h), whoever made it, and when: told to a
 	// joiner while it is fresh (TERMINAL_CHOICE_LIFE), its maker still here and the row not one set once (the reserves, the
 	// self-destruct: live only), and the joiner's game makes it only where its race is on near that player. Not saved:
@@ -647,6 +815,10 @@ void Server::Run()
 		bool                   granted = false;
 	};
 	std::unordered_map<std::uint32_t, Loan> loans;
+	// The pieces on each frame a game made and shares as a spawn (Protocol::FrameKit, 0.33.0), by spawn id: its owner's latest
+	// word, told to a joiner after the spawn. One whose spawn is gone is dropped as a joiner is welcomed and as a kit comes.
+	// Not saved, as spawns are not.
+	std::unordered_map<std::uint32_t, Protocol::FrameKit> frameKits;
 	std::unordered_map<std::uint32_t, Protocol::NpcEquipment> npcEquipment;  // each run NPC's gear (and its own mods and frame), from its owner
 	// The build each robot has in the session (its own mods: the first runner's, SessionBuilds.h), kept through releases and
 	// leaves, gone when it dies, never saved.
@@ -654,6 +826,8 @@ void Server::Run()
 	bool                buildsFullLogged = false;
 	std::unordered_set<std::uint64_t> buildsRefusedSaid;  // (NPC, player) whose different build was said once
 	NpcHealths::Book npcHealths;  // the health of each run NPC hurt here, from its runner: sent to a joiner and after a load
+	// The game each NPC was just taken over from: its report for a moment after goes to the new runner alone (TakeoverWord).
+	TakeoverWord::Book takeoverWords;
 	// What each NPC was rolled as (a leveled one's templates, a spawn's factions), from the first game to run it in its
 	// life here: the session's roll, which the others make theirs. playerId is that game's player. A later runner whose
 	// game still has its own roll (it could not make the session's) does not replace it, so nobody's NPC changes again
@@ -709,6 +883,10 @@ void Server::Run()
 	std::optional<std::size_t>                            changesReadBack;
 	std::unordered_set<std::uint64_t>                     countedThisRun;  // Hello::identity of the games sent a world state this run
 	std::vector<Protocol::QuestStage>                     questStages;  // in order, no repeats
+	StoryBook                                             stories;      // the host's plan of quest mods' stories (0.35.0)
+	std::set<std::uint32_t>                               storyPicksTold;    // quests whose picks everyone here was told since the plan is whole
+	std::set<std::uint64_t>                               storyStagesTold;  // a plan's stages told as it became whole: once, however often a plan comes
+	std::vector<Protocol::QuestStage>                     storyStagesKept;  // read from the session file, of quests only a plan shares: until one does
 	std::unordered_set<std::uint64_t>                     questStageKeys;
 	std::unordered_map<std::uint32_t, std::uint32_t>      containersAuthored;  // player id -> changes they made this session
 	// What all joiners together may report, on top of each one's own (Budget::rates).
@@ -721,6 +899,17 @@ void Server::Run()
 	// Where an NPC fell, by the report that killed it; a joiner gets these before the dead list so its copy
 	// lies where the killer saw it. Not saved: after a restart the list alone is what there is.
 	std::unordered_map<std::uint32_t, std::array<float, 3>> deathPositions;
+	// Where the game that runs each NPC last had it, and whose game that was (its kActorStates, up to MAX_NPC_SPOTS): a death
+	// another player reports of an NPC a game other than theirs ran is judged by it (handleDeath), as is a claim on it
+	// (handleClaims). Not saved.
+	struct NpcSpot
+	{
+		std::uint32_t     from = 0;
+		std::uint32_t     cell = 0, worldspace = 0;
+		float             x = 0.0f, y = 0.0f, z = 0.0f;
+		Clock::time_point at{};  // when that game said so
+	};
+	std::unordered_map<std::uint32_t, NpcSpot> npcSpots;
 	// Who reported each death this run, and when: that player alone may say once where its corpse came to rest
 	// (Protocol::CORPSE_REST_WINDOW). Not saved.
 	struct RestFrom
@@ -732,6 +921,11 @@ void Server::Run()
 	constexpr std::size_t MAX_DEATH_POSITIONS_SENT = 500;  // the same, for the repeat check (quest << 16 | stage)
 	const auto questKey = [](const Protocol::QuestStage& a_stage) { return (static_cast<std::uint64_t>(a_stage.quest) << 16) | a_stage.stage; };
 	std::optional<Protocol::WorldTime>                    worldTime;    // from the first player
+	// Whose clock is the session's (handleTime): the host's own game's; with none here, the player the console named (clock
+	// <n>) while they are here, else the lowest player ID. A clock other than the host's game's moves the session's on at
+	// most at a sleep's pace (common/ClockPace.h). Not saved.
+	std::optional<std::uint32_t>                          clockKeeper;
+	ClockPace::Pace                                       clockPace;
 	std::map<std::uint32_t, std::uint8_t>                 markers;      // discovered map markers (flags)
 	// NPCs the host's game has had alive in this session (it claimed them or reported their health) or seen
 	// die while another game ran them: its world can't be dead "from its save" about those (see handleDeath).
@@ -802,6 +996,7 @@ void Server::Run()
 			changesReadBack = containerChanges.size();
 			containersAuthored.clear();
 			builtHolders.clear();
+			builtStock.Rebuild(containerChanges);
 			for (const auto& change : containerChanges) {
 				++containersAuthored[change.playerId];
 				if (!Protocol::IsBuiltHolder(change.change)) {
@@ -814,6 +1009,13 @@ void Server::Run()
 					builtHolders.insert({ change.change.builder, change.change.container });
 				}
 			}
+			for (const auto& contents : saved->builtContents) {
+				builtStock.Restore(contents);  // (over what the numbered changes there add up to)
+				builtHolders.insert({ contents.builder, contents.refId });
+			}
+			stories.RestorePicks(std::move(saved->storyPicks));
+			stories.RestorePrints(saved->storyPrints);
+			stories.RestoreAside(std::move(saved->storyAside));
 			for (std::size_t i = 0; i < saved->pickedUp.size(); ++i) {
 				pickedUp.emplace(saved->pickedUp[i], i < saved->pickers.size() ? saved->pickers[i] : 0);
 			}
@@ -826,11 +1028,32 @@ void Server::Run()
 					kept = trap;
 				}
 			}
-			questStages = saved->questStages;
+			// What no game in play reports goes (StageAuthority::KeptOnLoad: an older server took any stage and kept it).
+			questStages.clear();
 			questStageKeys.clear();
-			for (const auto& stage : questStages) {
+			storyStagesKept.clear();
+			std::size_t questStagesLeftOut = 0;
+			for (const auto& stage : saved->questStages) {
+				if (StageAuthority::Judge(questOf(stage.quest), stage.stage, true) == StageAuthority::Refusal::kNotOfficial) {
+					storyStagesKept.push_back(stage);  // a quest mod's: again the session's once a plan has the quest
+					continue;
+				}
+				if (!StageAuthority::KeptOnLoad(questOf(stage.quest), stage.stage)) {
+					++questStagesLeftOut;
+					continue;
+				}
+				questStages.push_back(stage);
 				questStageKeys.insert(questKey(stage));
 			}
+			if (!storyStagesKept.empty()) {
+				log(std::format("server: the saved session has {} stage(s) of quest mods' quests; kept aside until a plan shares them", storyStagesKept.size()));
+			}
+			if (questStagesLeftOut != 0) {
+				log(std::format("server: the saved session had {} quest stage(s) no game in play reports (a developer's quickstart, the opening, a quest that "
+				                "isn't shared by its stages); left out",
+					questStagesLeftOut));  // the file keeps them until the session's next save; each load leaves them out again
+			}
+			questAliasDeaths.Restore(saved->questAliasDeaths, saved->hostQuestAliasDeaths);
 			worldTime = saved->worldTime;
 			for (const auto& [ref, flags] : saved->markers) {
 				markers[ref] = flags;
@@ -840,6 +1063,13 @@ void Server::Run()
 			}
 			for (const auto& drop : saved->drops) {
 				drops.Restore(drop);
+			}
+			// A gift whose container the session no longer has (a file an older build wrote after its piece was scrapped) lies
+			// loose where it stood, as it would have the moment the piece went (giftsHolderGone).
+			for (const auto& drop : drops.All()) {
+				if (drop.holder != 0 && !workshop.HolderStands(drop.holder, drop.holderBuilder)) {
+					drops.Loosen(drop.holder, drop.holderBuilder, std::nullopt);
+				}
 			}
 			// Kept whatever the rule: a run with it off leaves the book alone (every game keeps its own copy, and nothing asks
 			// the book) and saves it again, so turning it on later finds each container's keeper and the moves since its claim
@@ -917,6 +1147,9 @@ void Server::Run()
 			snapshot.traps.push_back(trap);
 		}
 		snapshot.questStages = questStages;
+		snapshot.questStages.insert(snapshot.questStages.end(), storyStagesKept.begin(), storyStagesKept.end());
+		snapshot.questAliasDeaths = questAliasDeaths.Keys();
+		snapshot.hostQuestAliasDeaths = questAliasDeaths.HostsOwn();
 		snapshot.worldTime = worldTime;
 		for (const auto& [ref, flags] : markers) {
 			snapshot.markers.emplace_back(ref, flags);
@@ -944,6 +1177,30 @@ void Server::Run()
 			snapshot.rollLives.push_back({ ref, lives });
 		}
 		std::ranges::sort(snapshot.rollLives, {}, &Protocol::RollLife::refId);
+		for (const auto& piece : builtStock.Summed()) {
+			for (auto& contents : builtStock.Packets(piece, piece.first, static_cast<std::uint32_t>(containerChanges.size()))) {
+				snapshot.builtContents.push_back(std::move(contents));
+			}
+		}
+		snapshot.storyPicks = stories.MadePicks();
+		snapshot.storyAside = stories.Aside();
+		// ... and the version of the quests that anything here is of.
+		std::unordered_set<std::uint32_t> held;
+		for (const auto& stage : snapshot.questStages) {
+			held.insert(stage.quest);
+		}
+		for (const auto& picks : snapshot.storyPicks) {
+			held.insert(picks.quest);
+		}
+		// (A dead quest creature is of its plugin's version, and its quest may be in no plan: all of that plugin's are kept.)
+		const auto ofTheDead = [&](std::uint32_t a_quest) {
+			return std::ranges::any_of(snapshot.questAliasDeaths, [&](const Protocol::QuestAliasKey& a_key) { return FormIds::SamePlugin(a_key.quest, a_quest); });
+		};
+		for (const auto& [quest, print] : stories.Prints()) {
+			if ((held.contains(quest) || ofTheDead(quest)) && snapshot.storyPrints.size() < Protocol::MAX_STORY_KEPT) {
+				snapshot.storyPrints.emplace_back(quest, print);
+			}
+		}
 		snapshot.npcLevel = sessionLevel;
 		snapshot.legendaryMult = sessionLegendary;
 		snapshot.plugins = sessionTable;
@@ -970,6 +1227,7 @@ void Server::Run()
 		changesReadBack.reset();
 		containersAuthored.clear();
 		builtHolders.clear();
+		builtStock.Clear();
 		deathPositions.clear();
 		restFrom.clear();
 		diedAt.clear();
@@ -982,16 +1240,22 @@ void Server::Run()
 		benchNumbers.Clear();
 		settlerRoster.Clear();
 		rewardLedger.Clear();
+		rewardGate.Clear();
+		workshopPace.Clear();
 		destructions.clear();
 		objectPlaces.Clear();
 		spawns.clear();
 		spawnOrder.clear();
+		questAliasDeaths.Clear();
 		loans.clear();
+		frameKits.clear();
 		npcEquipment.clear();
+		npcSpots.clear();
 		npcBuilds.Clear();
 		buildsFullLogged = false;
 		buildsRefusedSaid.clear();
 		npcHealths.Clear();
+		takeoverWords.Clear();
 		npcIdentities.clear();
 		vendorOwn.clear();
 		rollsFullLogged = false;
@@ -1005,8 +1269,15 @@ void Server::Run()
 		storageGivenBack.clear();
 		questStages.clear();
 		questStageKeys.clear();
+		storyStagesKept.clear();
+		storyStagesTold.clear();
+		stories.RestorePicks({});
+		stories.RestorePrints({});
+		stories.RestoreAside({});
+		storyPicksTold.clear();
 		terminalChoices = {};  // the new session's terminals are untouched; a rejoining maker keeps their player number
 		worldTime.reset();
+		clockPace.Forget();
 		markers.clear();
 		hostHadAlive.clear();
 		nearFullLogged = {};
@@ -1015,6 +1286,7 @@ void Server::Run()
 		for (auto& [key, budget] : budgets) {
 			budget.added = {};
 			budget.shareLogged = {};
+			budget.markersAdded = 0;
 			budget.placedObjects.clear();
 		}
 		sessionId = NewSessionId();
@@ -1098,6 +1370,20 @@ void Server::Run()
 		for (const auto& [key, other] : players) {
 			if (key != a_except && other.welcomed) {
 				send(key, a_packet, a_reliable);
+			}
+		}
+	};
+
+	// The session's quest aliases whose creature died (src/game/QuestAliasDeaths.h) as a_player's game hears them: the host's
+	// game without its world's own (a death it reported with no friend near), as it isn't sent its own dead NPCs (hostDeaths).
+	const auto aliasDeathsFor = [&](const Player& a_player) {
+		return Protocol::Encode(Protocol::QuestAliasDeaths{ questAliasDeaths.For(a_player.local) });
+	};
+	// The list changed: every welcomed game hears it, each as it should (aliasDeathsFor).
+	const auto tellAliasDeaths = [&]() {
+		for (const auto& [key, other] : players) {
+			if (other.welcomed) {
+				send(key, aliasDeathsFor(other), true);
 			}
 		}
 	};
@@ -1292,12 +1578,40 @@ void Server::Run()
 	};
 	// A numbered change as a_to's game is told it: a built holder's key as WorkshopStore::BuilderFor names it to them (their
 	// own piece in the world they play as their own player id). Anything else as it is.
+	const auto builderFor = [&](const WorkshopStore::Key& a_key, const Player& a_to) {
+		return workshop.BuilderFor(a_key, a_to.id, a_to.characterKnown ? drops.CharacterOf(a_to.id) : 0);
+	};
 	const auto containerChangeFor = [&](const Protocol::IndexedContainerChange& a_change, const Player& a_to) {
 		auto out = a_change;
 		if (Protocol::IsBuiltHolder(out.change)) {
-			out.change.builder = workshop.BuilderFor({ out.change.builder, out.change.container }, a_to.id, a_to.characterKnown ? drops.CharacterOf(a_to.id) : 0);
+			out.change.builder = builderFor({ out.change.builder, out.change.container }, a_to);
 		}
 		return out;
+	};
+
+	// A drop as a_to's game is told it: a gift in a container a player built (Protocol::DroppedItem::holderBuilder) names the
+	// piece by its key as it is to them, as a container change at it does (containerChangeFor). Anything else as it is.
+	const auto dropFor = [&](const Protocol::DroppedItem& a_drop, const Player& a_to) {
+		auto out = a_drop;
+		if (out.holderBuilder != 0) {
+			out.holderBuilder = workshop.BuilderFor({ out.holderBuilder, out.holder }, a_to.id, a_to.characterKnown ? drops.CharacterOf(a_to.id) : 0);
+		}
+		return out;
+	};
+	// kDropPlaced to a_to, and to every welcomed player but a_except: a gift in a built container told each as its key is to them.
+	const auto sendDrop = [&](const Player& a_to, const Protocol::DroppedItem& a_drop) {
+		send(a_to.key, Protocol::Encode(dropFor(a_drop, a_to), Protocol::MessageType::kDropPlaced), true);
+	};
+	const auto broadcastDrop = [&](const Protocol::DroppedItem& a_drop, ConnectionKey a_except) {
+		if (a_drop.holderBuilder == 0) {
+			broadcast(Protocol::Encode(a_drop, Protocol::MessageType::kDropPlaced), true, a_except);
+			return;
+		}
+		for (const auto& [key, other] : players) {
+			if (key != a_except && other.welcomed) {
+				sendDrop(other, a_drop);
+			}
+		}
 	};
 
 	const auto sendWorldState = [&](ConnectionKey a_to, std::uint32_t a_containerFrom) {
@@ -1314,11 +1628,15 @@ void Server::Run()
 		if (!spent.traps.empty()) {
 			send(a_to, Protocol::Encode(spent), true);
 		}
+		// The quest aliases whose creature died, even none, ahead of the quest stages a catch-up starts their quests
+		// again with: the game's new creature of one is killed, not shared (src/game/QuestAliasDeaths.h), and one of any
+		// alias waits for this list after a welcome or a load. The host's game's without its world's own (aliasDeathsFor).
+		const auto receiver = players.find(a_to);
+		const bool toHost = receiver != players.end() && receiver->second.local;
+		send(a_to, Protocol::Encode(Protocol::QuestAliasDeaths{ questAliasDeaths.For(toHost) }), true);
 		// Not the host's own game's deaths to that game (hostDeaths): its save has each one dead, or, from before the kill,
 		// alive, and then it is alive for the session again.
-		const auto receiver = players.find(a_to);
 		const auto receiverId = receiver != players.end() ? receiver->second.id : 0;
-		const bool toHost = receiver != players.end() && receiver->second.local;
 		const auto sent = [&](std::uint32_t a_ref) { return !toHost || !hostDeaths.contains(a_ref); };
 		// Deaths with a known place go first, one by one with the place; the list that follows then finds
 		// them already dead, so each copy lies where the killer saw it fall.
@@ -1402,6 +1720,17 @@ void Server::Run()
 			send(a_to, Protocol::Encode(world), true);
 			offset += Protocol::WORLD_STATE_CHUNK;
 		} while (offset < longest);
+		// What the pieces machines moved things in hold: the changes above don't add up to it (BuiltStock). To their builder's
+		// game too, which finds out whether its own piece holds less (LootSync's Overtold).
+		if (receiver != players.end()) {
+			for (const auto& piece : builtStock.Summed()) {
+				if (const auto builder = builderFor(piece, receiver->second); builder != Protocol::BUILT_ELSEWHERE) {
+					for (const auto& contents : builtStock.Packets(piece, builder, static_cast<std::uint32_t>(containerChanges.size()), receiver->second.containersHeard)) {
+						send(a_to, Protocol::Encode(contents), true);
+					}
+				}
+			}
+		}
 		// Wrecks as they are, with nobody named: the receiver sets none of them off.
 		Protocol::Destructions wrecks;
 		for (const auto& [id, destruction] : destructions) {
@@ -1579,6 +1908,7 @@ void Server::Run()
 			npcEquipment.erase(a_entry.first);
 			npcHealths.Forget(a_entry.first);  // its next runner reports its own reading
 			if (spawns.erase(a_entry.first) != 0) {  // nobody else's game has it to run: the others' copies go
+				npcBuilds.Forget(a_entry.first);  // another creature may have its id next
 				npcIdentities.erase(a_entry.first);
 			}
 			return true;
@@ -1784,6 +2114,10 @@ void Server::Run()
 				member->second.lastSeen = Clock::now();
 			}
 			log(std::format("server: player {} left", a_player.id));
+			stories.Left(a_player.id);
+			if (options.hostIdentity == 0 && std::ranges::none_of(players, [&](const auto& p) { return p.second.welcomed && p.first != a_player.key; })) {
+				stories.Emptied();
+			}
 			broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_player.id }), true, a_player.key);
 			// The rewards sent to them just before may have gone down a dead link: their next welcome sends them again.
 			if (const auto unsure = rewardLedger.Left(RewardBook::Who(a_player.helloId, a_player.id), Clock::now()); unsure != 0) {
@@ -1882,11 +2216,23 @@ void Server::Run()
 			reject(a_player, VersionCheck::Refusal(verdict == VersionCheck::Verdict::kHostOlder, ours, theirs));
 			return;
 		}
-		// The host's own game: the game this server runs in, by its identity, connecting from this machine.
-		// The identity alone isn't enough (it isn't a secret), and nor is the address: a bot or a tunnel to
-		// another PC connects from this machine too.
+		// The host's own game: the game this server runs in, by its identity, connecting from this machine, with this run's
+		// host token in its hello's proof (HostToken: only that game, in this process, holds it). The identity alone isn't
+		// enough (it isn't a secret), and nor is the address: a bot or a tunnel to another PC connects from this machine too.
 		const bool local = options.hostIdentity != 0 && hello->identity == options.hostIdentity &&
-		                   transports[static_cast<std::size_t>(a_player.key >> 32)]->IsLocal(static_cast<PeerId>(a_player.key));
+		                   transports[static_cast<std::size_t>(a_player.key >> 32)]->IsLocal(static_cast<PeerId>(a_player.key)) && hasHostToken &&
+		                   JoinProof::Equal(hello->proof, hostToken);
+		// Another connection from this machine is a joiner by address whose real address is unknown (LOOPBACK_SOURCE).
+		if (!local && a_player.source == 0 && a_player.transportId == 0 && transports[static_cast<std::size_t>(a_player.key >> 32)]->IsLocal(static_cast<PeerId>(a_player.key))) {
+			a_player.source = LOOPBACK_SOURCE;
+		}
+		// The host's identity is the host's game's alone: any other hello with it is refused here, before anything is
+		// looked up or changed for it (no player ID, no connection dropped, no question to the host).
+		if (!local && options.hostIdentity != 0 && hello->identity == options.hostIdentity) {
+			log(std::format("server: refused {}: it says it is the host's game, but isn't", describe(a_player.key)));
+			reject(a_player, HOST_IDENTITY_REFUSAL);
+			return;
+		}
 		const auto now = Clock::now();
 		// Too many wrong passwords from this address lately: nothing else is said to it.
 		if (!local && joinGuard.Blocked(a_player.source, now)) {
@@ -1901,6 +2247,13 @@ void Server::Run()
 				log(std::format("server: refused {}: banned ({})", describe(a_player.key), ban->Alias()));
 				reject(a_player, Protocol::REJECT_BANNED);
 				return;
+			}
+			if (a_player.source != 0) {
+				if (const auto it = std::ranges::find_if(bannedSources, [&](const auto& a_entry) { return a_entry.second == a_player.source; }); it != bannedSources.end()) {
+					log(std::format("server: refused {}: banned by address ({})", describe(a_player.key), BanList::AliasOf(it->first)));
+					reject(a_player, Protocol::REJECT_BANNED);
+					return;
+				}
 			}
 			// Locked: nobody new. Someone who joined during this server run is not new: their game restarted (a hello
 			// again, or a new connection while the old one is still here), or it crashed or their connection dropped and
@@ -1918,11 +2271,15 @@ void Server::Run()
 				return;
 			}
 		}
-		if (!password.empty() && !a_player.passwordOk) {
+		// The host's own game holds the password: it is never asked for it.
+		if (local) {
+			a_player.passwordOk = true;
+		}
+		if (!local && !password.empty() && !a_player.passwordOk) {
 			const auto bytes = [](const std::string& a_text) { return std::span<const std::uint8_t>{ reinterpret_cast<const std::uint8_t*>(a_text.data()), a_text.size() }; };
 			if (a_player.source == 0 && !hello->password.empty() && hello->proof.empty()) {
-				// Steam's own connection is private, and nothing readable leaves this machine on a loopback one: the password
-				// as typed does for those.
+				// Steam's own connection is private: the password as typed does for it (the host's own game, the other
+				// connection without a source, is never asked).
 				if (!JoinProof::Equal(bytes(hello->password), bytes(password))) {
 					log(std::format("server: wrong password from {}", describe(a_player.key)));
 					reject(a_player, "Wrong password");
@@ -1938,8 +2295,23 @@ void Server::Run()
 				const auto binding = transports[static_cast<std::size_t>(a_player.key >> 32)]->ChannelBinding(static_cast<PeerId>(a_player.key));
 				const auto expected = joinKey ? JoinProof::Answer(*joinKey, a_player.nonce, binding) : std::nullopt;
 				if (!expected || !JoinProof::Equal(*expected, hello->proof)) {
-					joinGuard.OnWrongPassword(a_player.source, now);
-					log(std::format("server: wrong password from {}", describe(a_player.key)));
+					// An answer made from no password at all is a game joining by address before its player typed the host's
+					// password (this refusal is what asks them to): refused, but not a guess, so it makes the address wait no
+					// longer. Nor does a game trying again on its own with nothing typed, or another joiner at that address.
+					if (!blankKey) {
+						blankKey = JoinProof::DeriveKey({}, joinSalt);
+					}
+					if (const auto blank = blankKey ? JoinProof::Answer(*blankKey, a_player.nonce, binding) : std::nullopt; blank && JoinProof::Equal(*blank, hello->proof)) {
+						reject(a_player, "Wrong password");
+						return;
+					}
+					// Logged once a row of them from one address starts, and once it reaches the long wait: not each guess.
+					if (const auto count = joinGuard.OnWrongPassword(a_player.source, now); count == 1) {
+						log(std::format("server: wrong password from {}; that address now waits longer after each wrong one", describe(a_player.key)));
+					} else if (count == JoinGuard::MAX_WRONG) {
+						log(std::format("server: {} wrong passwords in a row from {}; that address is refused for {} min after each more", count, describe(a_player.key),
+							std::chrono::duration_cast<std::chrono::minutes>(JoinGuard::BLOCK).count()));
+					}
 					reject(a_player, "Wrong password");
 					return;
 				}
@@ -1952,6 +2324,7 @@ void Server::Run()
 				}
 				send(a_player.key, Protocol::Encode(Protocol::PasswordProof{ { proof->begin(), proof->end() } }), true);
 			}
+			joinGuard.OnPasswordOk(a_player.source);
 			a_player.passwordOk = true;
 		}
 		// A joiner by address waits for the host to let them in: the host's own game has to be there to ask. Anyone who was in
@@ -2079,7 +2452,12 @@ void Server::Run()
 		// stays what it was), and the players already in hear the new table on the reliable channel, ahead of anything
 		// numbered by it. Then the newcomer's, before the welcome. Their hello's one form ID, sent before they knew
 		// the table, is translated here.
-		if (const auto added = FormIds::Extend(sessionTable, hello->plugins); added != 0) {
+		// A joiner other than the host's game adds at most MAX_PLUGINS_ADDED to a table that has plugins already.
+		const auto addable = local || sessionTable.empty() ? Protocol::MAX_PLUGINS : MAX_PLUGINS_ADDED;
+		if (const auto added = FormIds::Extend(sessionTable, hello->plugins, addable); added != 0) {
+			if (added == addable && addable == MAX_PLUGINS_ADDED) {
+				log(std::format("server: player {} brought {} new plugins, as many as a joiner may add: any more are left out of the session's table", a_player.id, MAX_PLUGINS_ADDED));
+			}
 			++sessionTableVersion;
 			touched();
 			log(std::format("server: the session's plugin table has {} plugins ({} new)", FormIds::Table::Of(sessionTable).Size(), added));
@@ -2131,6 +2509,24 @@ void Server::Run()
 			for (const auto& [bench, links] : benchLinks) {
 				send(a_player.key, Protocol::Encode(Protocol::BenchLinks{ bench, links }, Protocol::MessageType::kBenchLinks), true);
 			}
+		}
+		// The host's plan of quest mods' stories ahead of the world state, whose stages of them it says how to set.
+		if (!stories.Whole()) {
+			storyStagesTold.clear();  // they get the stages before the plan, and have to be told again once it is whole
+			storyPicksTold.clear();
+		}
+		for (const auto& quest : stories.ForJoiner()) {
+			send(a_player.key, Protocol::Encode(quest, Protocol::MessageType::kStoryPlan), true);
+		}
+		// Before the stages: a quest starts with them. Before the plan is whole nobody can say which version of the mod they are of.
+		for (const auto& picks : stories.AllPicks()) {
+			if (stories.Whole() && stories.Find(picks.quest)) {
+				send(a_player.key, Protocol::Encode(picks, Protocol::MessageType::kStoryPicks), true);
+			}
+		}
+		// ... and the stages the doers' scripts haven't moved them for yet: this player waits with those as the others do.
+		for (const auto& open : stories.Open()) {
+			send(a_player.key, Protocol::Encode(open, Protocol::MessageType::kStoryMove), true);
 		}
 		giveWorldState(a_player, hello->world.sessionId == sessionId ? hello->world.containerFrom : 0);
 
@@ -2186,6 +2582,13 @@ void Server::Run()
 		std::ranges::sort(held, [&](const Protocol::Spawn* a_l, const Protocol::Spawn* a_r) { return orderOf(a_l) < orderOf(a_r); });
 		for (const auto* spawn : held) {
 			send(a_player.key, Protocol::Encode(*spawn, Protocol::MessageType::kSpawned), true);
+		}
+		// ... and the pieces on the frames among them (0.33.0), after their spawns, so the newcomer's copies show the suits.
+		std::erase_if(frameKits, [&](const auto& a_entry) { return !spawns.contains(a_entry.first); });
+		for (const auto& [ref, kit] : frameKits) {
+			if (kit.playerId != a_player.id) {
+				send(a_player.key, Protocol::Encode(kit, Protocol::MessageType::kFrameKit), true);
+			}
 		}
 		// ... and the frames of those lent out now: the newcomer hides its copy of each while its borrower wears it.
 		for (const auto& [ref, loan] : loans) {
@@ -2315,6 +2718,13 @@ void Server::Run()
 		if (a_player.hasState && state->sequence <= a_player.state.sequence) {
 			return;  // out of order
 		}
+		if (a_player.hasState) {
+			const float dx = state->x - a_player.state.x, dy = state->y - a_player.state.y, dz = state->z - a_player.state.z;
+			if (state->cell != a_player.state.cell || state->worldspace != a_player.state.worldspace || !(dx * dx + dy * dy + dz * dz <= LEFT_JUMP * LEFT_JUMP)) {
+				a_player.leftState = a_player.state;
+				a_player.leftAt = Clock::now();
+			}
+		}
 		a_player.state = *state;
 		a_player.hasState = true;
 		a_player.stateDirty = true;
@@ -2369,6 +2779,8 @@ void Server::Run()
 	std::size_t       droppedDeaths = 0;  // since the last line about them
 	Clock::time_point staleHealthLogged{};
 	std::size_t       staleHealthDropped = 0;  // health reports from a game that no longer runs the NPC, since the last line
+	Clock::time_point  takeoverWordLogged{};
+	std::size_t        takeoverWordsSent = 0;  // old runners' reports sent to the new runner, since the last line
 	Clock::time_point deadHealthLogged{};
 	std::size_t       deadHealthDropped = 0;  // health and damage reports for an NPC the session has dead, since the last line
 	Clock::time_point deadHitLogged{};
@@ -2377,6 +2789,8 @@ void Server::Run()
 	std::size_t       notRunnersHitsDropped = 0;  // hits on stand-ins by an NPC the reporter doesn't run, since the last line
 	Clock::time_point downTakeoverLogged{};
 	std::size_t       downTakeoversRefused = 0;  // takeovers of an NPC down in its runner's game refused (handleClaims), since the last line
+	Clock::time_point farClaimLogged{};
+	std::size_t       farClaimsRefused = 0;  // claims from far from where another game has the NPC refused (handleClaims), since the last line
 	Clock::time_point hitBudgetLogged{};
 	std::size_t       hitBudgetDropped = 0;  // hits on stand-ins past the reporter's damage a second, since the last line
 	std::size_t       deadReminders = 0;     // deaths told again to a game that had the NPC alive (remindDead)
@@ -2479,36 +2893,20 @@ void Server::Run()
 		send(a_player.key, Protocol::Encode(death, Protocol::MessageType::kActorDied), true);
 	};
 
-	// A spawn died: in its owner's game, or in the game of a player fighting their copy of it (they hurt it or tried to
-	// take it over within Options::deathGrace, as for any NPC another game runs). Not kept with the session's dead: it is
-	// in no save but its owner's, and its id may name another spawn later. Its owner's game kills it (a friend's kill),
-	// the others their copies, and then it is nobody's: an owner of 0 ends it everywhere.
-	const auto handleSpawnDeath = [&](Player& a_player, Protocol::ActorDeath a_death) {
-		const auto it = spawns.find(a_death.refId);
-		if (it == spawns.end() || a_death.foundDead) {
+	// A death the session took (its killerId and playerId set): its killer's kill XP is covered for one kill more
+	// (common/XpBook.h), and any of theirs that waited for it goes to the others now.
+	const auto creditKill = [&](const Protocol::ActorDeath& a_death) {
+		const auto killerId = Protocol::KillerOf(a_death);
+		const auto key = killerId != 0 ? keyOfPlayer(killerId) : ConnectionKey{ 0 };
+		const auto it = key != 0 ? players.find(key) : players.end();
+		if (it == players.end() || !it->second.welcomed) {
 			return;
 		}
-		const auto now = Clock::now();
-		if (it->second.playerId != a_player.id && !wasFighting(a_player, a_death.refId, now)) {
-			++droppedDeaths;
-			if (now - droppedDeathLogged >= DROPPED_DEATH_LOG_INTERVAL) {
-				droppedDeathLogged = now;
-				log(std::format("server: death of spawn {:08X} from player {} dropped: player {} runs it and the reporter wasn't fighting it ({} dropped since the last such line)",
-					a_death.refId, a_player.id, it->second.playerId, std::exchange(droppedDeaths, 0)));
-			}
-			return;
+		auto&       killer = it->second;
+		const float xp = budgetOf(killer).xp.Kill(Clock::now());
+		if (xp >= 1.0f) {
+			broadcast(Protocol::Encode(Protocol::XpGain{ killer.id, xp }, Protocol::MessageType::kPartyXp), true, killer.key);
 		}
-		spawns.erase(it);
-		actorOwners.erase(a_death.refId);
-		npcEquipment.erase(a_death.refId);
-		npcBuilds.Forget(a_death.refId);
-		npcHealths.Forget(a_death.refId);
-		npcIdentities.erase(a_death.refId);
-		a_death.killerId = friendsKill(a_player, a_death, now);
-		a_death.playerId = a_player.id;
-		broadcast(Protocol::Encode(a_death, Protocol::MessageType::kActorDied), true, a_player.key);
-		sendOwners({ { a_death.refId, 0 } }, 0);
-		endLoansOfGoneSpawns();
 	};
 
 	// Whether a friend may have seen this death of the host's game's: a welcomed player other than the host's game in the
@@ -2538,6 +2936,150 @@ void Server::Run()
 			const float dx = other.state.x - x, dy = other.state.y - y, dz = other.state.z - z;
 			return other.state.cell != 0 || dx * dx + dy * dy + dz * dz <= REVIVE_REACH * REVIVE_REACH;
 		});
+	};
+
+	// A spawn died: in its owner's game, or in the game of a player fighting their copy of it (they hurt it or tried to
+	// take it over within Options::deathGrace, as for any NPC another game runs). Not kept with the session's dead: it is
+	// in no save but its owner's, and its id may name another spawn later. Its owner's game kills it (a friend's kill),
+	// the others their copies, and then it is nobody's: an owner of 0 ends it everywhere.
+	const auto handleSpawnDeath = [&](Player& a_player, Protocol::ActorDeath a_death) {
+		const auto it = spawns.find(a_death.refId);
+		if (it == spawns.end() || a_death.foundDead) {
+			return;
+		}
+		const auto now = Clock::now();
+		if (it->second.playerId != a_player.id && !wasFighting(a_player, a_death.refId, now)) {
+			++droppedDeaths;
+			if (now - droppedDeathLogged >= DROPPED_DEATH_LOG_INTERVAL) {
+				droppedDeathLogged = now;
+				log(std::format("server: death of spawn {:08X} from player {} dropped: player {} runs it and the reporter wasn't fighting it ({} dropped since the last such line)",
+					a_death.refId, a_player.id, it->second.playerId, std::exchange(droppedDeaths, 0)));
+			}
+			return;
+		}
+		// A quest alias's creature (SpawnKind::kQuestActor): its alias goes on the session's list of those whose creature
+		// died, so a game that starts the quest again later kills its own new one (src/game/QuestAliasDeaths.h). One the
+		// host's game reported with no friend near is its world's own, as an NPC's death is (hostDeaths): its game isn't
+		// told it, so a save of the host's from before the fight has its creature alive again, for everyone once shared.
+		const bool hostsOwn = a_player.local && !friendNear(a_player, a_death);
+		const bool aliasDied = it->second.kind == Protocol::SpawnKind::kQuestActor && it->second.quest != 0 &&
+		                       questAliasDeaths.Died({ it->second.quest, it->second.alias }, hostsOwn);
+		const Protocol::QuestAliasKey aliasKey{ it->second.quest, it->second.alias };
+		spawns.erase(it);
+		actorOwners.erase(a_death.refId);
+		npcEquipment.erase(a_death.refId);
+		npcBuilds.Forget(a_death.refId);
+		npcHealths.Forget(a_death.refId);
+		npcIdentities.erase(a_death.refId);
+		a_death.killerId = friendsKill(a_player, a_death, now);
+		a_death.playerId = a_player.id;
+		broadcast(Protocol::Encode(a_death, Protocol::MessageType::kActorDied), true, a_player.key);
+		creditKill(a_death);
+		sendOwners({ { a_death.refId, 0 } }, 0);
+		endLoansOfGoneSpawns();
+		if (aliasDied) {
+			touched();
+			log(std::format("server: spawn {:08X}, quest {:08X}'s creature from alias {}, died: the alias is on the session's list of the dead ({} on it){}", a_death.refId,
+				aliasKey.quest, aliasKey.alias, questAliasDeaths.Size(), hostsOwn ? "; the host's world's own, seen by no friend: not told to the host's game" : ""));
+			tellAliasDeaths();
+		}
+	};
+
+	// Whether a spot is within a_range of where the player is, in the same interior cell or worldspace, or of where they
+	// were before they last changed place, if that was within LEFT_GRACE (a report their game made as they went). A player
+	// who hasn't said where they are yet is near nothing.
+	const auto nearLately = [](const Player& a_player, std::uint32_t a_cell, std::uint32_t a_worldspace, float a_x, float a_y, float a_z, float a_range) {
+		const auto within = [&](const Protocol::PlayerState& a_state) {
+			if (a_state.cell != a_cell || a_state.worldspace != a_worldspace) {
+				return false;
+			}
+			const float dx = a_x - a_state.x, dy = a_y - a_state.y, dz = a_z - a_state.z;
+			return dx * dx + dy * dy + dz * dz <= a_range * a_range;  // NaN fails
+		};
+		if (!a_player.hasState) {
+			return false;
+		}
+		return within(a_player.state) || (a_player.leftAt != Clock::time_point{} && Clock::now() - a_player.leftAt <= LEFT_GRACE && within(a_player.leftState));
+	};
+	// The same for a spot their game names with no cell or worldspace (where an NPC fell there): its coordinates are those
+	// of the space they are in, or were in as they left it, so it is measured from each.
+	const auto nearPointLately = [&](const Player& a_player, float a_x, float a_y, float a_z, float a_range) {
+		const auto& now = a_player.state;
+		const auto& left = a_player.leftState;
+		return nearLately(a_player, now.cell, now.worldspace, a_x, a_y, a_z, a_range) || nearLately(a_player, left.cell, left.worldspace, a_x, a_y, a_z, a_range);
+	};
+	// Whether a_player is, or lately was, within a_range of where a_other is, or lately was (either may have gone through a
+	// door as the report was made). Nobody is near a player who hasn't said where they are.
+	const auto nearPlayerLately = [&](const Player& a_player, const Player& a_other, float a_range) {
+		if (!a_other.hasState) {
+			return false;
+		}
+		const auto near = [&](const Protocol::PlayerState& a_at) { return nearLately(a_player, a_at.cell, a_at.worldspace, a_at.x, a_at.y, a_at.z, a_range); };
+		return near(a_other.state) || (a_other.leftAt != Clock::time_point{} && Clock::now() - a_other.leftAt <= LEFT_GRACE && near(a_other.leftState));
+	};
+
+	// A report no honest game makes, refused: logged once a connection for each kind (a_kind), so a modified game's flood
+	// is one line, and a game that sends one by mistake is still seen.
+	const auto refusedOnce = [&](Player& a_player, std::string_view a_kind, std::string_view a_what) {
+		if (a_player.refusalsLogged.size() < 64 && a_player.refusalsLogged.emplace(a_kind).second) {
+			log(std::format("server: refused player {}'s {}: {} (said once a connection)", a_player.id, a_kind, a_what));
+		}
+	};
+
+	// A run-once quest's creature died in the player's game while nothing shared it (Protocol::QuestAliasDeath): its alias goes
+	// on the session's list of the dead as a spawn's does (handleSpawnDeath), under the same rule for a death only the host's
+	// world has (friendNear). Not while a live spawn of that alias stands: that one's death is the session's. Judged as any
+	// death report is: a quest of a plugin the session has, a place near a joiner, and within a joiner's budget of deaths and
+	// their share of the list. The host's own game is the session's world.
+	const auto handleQuestAliasDeath = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		const auto report = Protocol::DecodeQuestAliasDeath(a_data);
+		if (!report) {
+			return;
+		}
+		const auto                 key = report->key;
+		const Protocol::ActorDeath death{ .refId = report->spawnId, .x = report->x, .y = report->y, .z = report->z };
+		if (!ofSessionPlugin(key.quest)) {
+			refusedOnce(a_player, "death of a quest's creature (no plugin of the session's)", std::format("{:08X} alias {}", key.quest, key.alias));
+			return;
+		}
+		if (!a_player.local) {
+			if ((death.x != 0.0f || death.y != 0.0f || death.z != 0.0f) && !nearPointLately(a_player, death.x, death.y, death.z, DEATH_REACH)) {
+				refusedOnce(a_player, "death of a quest's creature far from them", std::format("{:08X} alias {} at {:.0f},{:.0f},{:.0f}", key.quest, key.alias, death.x, death.y, death.z));
+				return;
+			}
+			if (!spend(a_player, &RateBudget::deaths, Clock::now())) {
+				refusedOnce(a_player, "deaths of quest creatures past their budget", std::format("{:08X} alias {} (and any more until it refills)", key.quest, key.alias));
+				return;
+			}
+		}
+		const auto live = std::ranges::find_if(spawns, [&](const auto& a_entry) {
+			return a_entry.second.kind == Protocol::SpawnKind::kQuestActor && a_entry.second.quest == key.quest && a_entry.second.alias == key.alias;
+		});
+		if (live != spawns.end()) {
+			// The very one, granted as it died there (its game had not heard so): that spawn's death.
+			if (live->first == report->spawnId && live->second.playerId == a_player.id) {
+				handleSpawnDeath(a_player, death);
+			}
+			return;
+		}
+		auto& budget = budgetOf(a_player);
+		if (!a_player.local && !questAliasDeaths.Holds(key)) {
+			if (budget.aliasDeathsAdded >= MAX_ALIAS_DEATHS_PER_PLAYER) {
+				refusedOnce(a_player, "deaths of quest creatures past their share", std::format("{:08X} alias {} (and any more this run)", key.quest, key.alias));
+				return;
+			}
+			++budget.aliasDeathsAdded;
+		}
+		const bool hostsOwn = a_player.local && !friendNear(a_player, death);
+		if (questAliasDeaths.Died(key, hostsOwn)) {
+			touched();
+			log(std::format("server: quest {:08X}'s creature from alias {} died unshared in player {}'s game: the alias is on the session's list of the dead ({} on it){}", key.quest,
+				key.alias, a_player.id, questAliasDeaths.Size(), hostsOwn ? "; the host's world's own, seen by no friend: not told to the host's game" : ""));
+			tellAliasDeaths();
+		}
 	};
 
 	const auto handleDeath = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
@@ -2613,6 +3155,29 @@ void Server::Run()
 				return;
 			}
 		}
+		// Another player's game kills only what it has loaded around its player. Its death is believed only with the reporter
+		// within DEATH_REACH of where another game that ran the NPC last had it (a fighter stands near what they fight, and
+		// where it stood is that game's word, not the reporter's), and, where it says where the corpse lies, only with that
+		// within DEATH_REACH of where they are or lately were. Else a modified game could kill every vendor and quest giver in the session from anywhere
+		// (it takes one over, or says it fights it, then reports it dead). One said with no place, of an NPC no other game
+		// ran (a script killed one with no 3D there), has nothing to judge it by and is believed as before; every game still
+		// judges a story character's death by where the reporter is (RemoteEdits::KillsOurCopy). The host's own game is the
+		// session's world and is not judged so.
+		if (!a_player.local) {
+			const bool  placed = death->x != 0.0f || death->y != 0.0f || death->z != 0.0f;
+			const auto  spot = npcSpots.find(death->refId);
+			const char* refused = nullptr;
+			if (spot != npcSpots.end() && spot->second.from != a_player.id && (spot->second.cell != 0 || spot->second.worldspace != 0) &&
+				!nearLately(a_player, spot->second.cell, spot->second.worldspace, spot->second.x, spot->second.y, spot->second.z, DEATH_REACH)) {
+				refused = "death far from where it was";
+			} else if (placed && !nearPointLately(a_player, death->x, death->y, death->z, DEATH_REACH)) {
+				refused = "death far from them";
+			}
+			if (refused) {
+				refusedOnce(a_player, refused, std::format("{:08X} at {:.0f},{:.0f},{:.0f}", death->refId, death->x, death->y, death->z));
+				return;
+			}
+		}
 		if (deadActors.contains(death->refId) || !withinShare(a_player, kDeaths)) {
 			return;
 		}
@@ -2660,12 +3225,14 @@ void Server::Run()
 			sendOwners({ { death->refId, 0 } }, 0);
 		}
 		npcEquipment.erase(death->refId);
+		npcSpots.erase(death->refId);
 		npcBuilds.Forget(death->refId);
 		npcHealths.Forget(death->refId);
 		npcIdentities.erase(death->refId);
 		death->killerId = friendsKill(a_player, *death, diedNow);
 		death->playerId = a_player.id;
 		broadcast(Protocol::Encode(*death, Protocol::MessageType::kActorDied), true, a_player.key);
+		creditKill(*death);
 		// Its next life (a cell reset) is another roll, the same in every game: each is told the count, the reporter too.
 		if (const auto life = rollLives.find(death->refId); life != rollLives.end() || rollLives.size() < Protocol::MAX_SESSION_ROLLS) {
 			auto& lives = rollLives[death->refId];
@@ -2774,9 +3341,23 @@ void Server::Run()
 		// any other game is from before it learnt who runs the NPC now: a takeover by a friend's hit, granted while the
 		// game that had run it sent its last report. Passed on, it set the new runner's NPC back to that older health,
 		// undoing the very hit that took it over (and the runner then shared that as where it stood): the hit healed.
+		// Except the word of the game a takeover took it from, for a moment after (TakeoverWord): what it dealt since its
+		// last report reached nobody else, so it goes to the new runner alone, whose game only takes off what it says the
+		// NPC lost beyond its own reading (src/game/HandOverWord.h). Not kept for joiners, nor passed on to anyone else.
 		if (!spawn && owner != actorOwners.end() && owner->second.playerId != a_player.id) {
+			const auto now = Clock::now();
+			if (const auto key = takeoverWords.Forward(health->refId, a_player.id, owner->second.playerId, now) ? keyOfPlayer(owner->second.playerId) : 0; key != 0) {
+				++takeoverWordsSent;
+				if (now - takeoverWordLogged >= DROPPED_DEATH_LOG_INTERVAL) {
+					takeoverWordLogged = now;
+					log(std::format("server: health of {:08X} from player {}, who ran it until it was taken over, sent to player {} alone ({:.3f}; {} since the last such line)",
+						health->refId, a_player.id, owner->second.playerId, health->health, std::exchange(takeoverWordsSent, 0)));
+				}
+				send(key, Protocol::Encode(*health, a_out), true);
+				return;
+			}
 			++staleHealthDropped;
-			if (const auto now = Clock::now(); now - staleHealthLogged >= DROPPED_DEATH_LOG_INTERVAL) {
+			if (now - staleHealthLogged >= DROPPED_DEATH_LOG_INTERVAL) {
 				staleHealthLogged = now;
 				log(std::format("server: health of {:08X} from player {} not passed on: player {} runs it ({} since the last such line)", health->refId, a_player.id,
 					owner->second.playerId, std::exchange(staleHealthDropped, 0)));
@@ -2865,6 +3446,35 @@ void Server::Run()
 		answerDamage(answer->playerId, out);
 	};
 
+	// Changes at the sender's own built containers that are never numbered (BuiltStock::Sum), their builders the session's
+	// keys: what each piece then has goes to every game but the sender's, which made them.
+	const auto sumBuilt = [&](const Player& a_player, std::span<const Protocol::ContainerChange> a_changes) {
+		std::map<WorkshopStore::Key, std::map<std::uint32_t, std::int32_t>> now;  // (an item changed twice: the last count)
+		for (const auto& change : a_changes) {
+			if (const auto has = builtStock.Sum(change)) {
+				now[{ change.builder, change.container }][change.item] = *has;
+			}
+		}
+		for (const auto& [piece, items] : now) {
+			builtHolders.insert(piece);  // a scrap of the piece empties it (builtGone)
+			touched();
+			Protocol::BuiltContents contents{ 0, piece.second, static_cast<std::uint32_t>(containerChanges.size()), false, 0, {} };
+			for (const auto& [item, count] : items) {
+				contents.items.push_back({ item, count });
+			}
+			for (const auto& [key, other] : players) {
+				if (other.id == a_player.id || !other.welcomed || other.worldStateOwed || !other.waitingHello.empty()) {
+					continue;  // (one owed the world state gets all of it with that)
+				}
+				contents.builder = builderFor(piece, other);
+				contents.heard = other.containersHeard;
+				if (contents.builder != Protocol::BUILT_ELSEWHERE) {
+					send(key, Protocol::Encode(contents), true);
+				}
+			}
+		}
+	};
+
 	// Container changes are numbered and echoed to their sender too, so every player knows exactly
 	// which of them its world contains (see Protocol::WorldRequest).
 	// A player's container change, numbered (and sent to every game) if it may be. a_late: a move at storage another game
@@ -2927,6 +3537,21 @@ void Server::Run()
 			refuse(Protocol::StorageReason::kClosed);  // no such piece kept: nobody's to change
 			return;
 		}
+		// A built piece is emptied by the session alone, as it leaves the building (builtGone); no game reports one (a
+		// player's container is storage, never told bare). And a take at a piece someone else built is made at their copy,
+		// which holds what the session has in the piece (BuiltStock) and nothing of what its builder keeps there: one of more
+		// is refused, so their game undoes it and the builder's own things stay. The host's own game is not judged so.
+		if (built && change->item == Protocol::CONTAINER_EMPTIED) {
+			refusedOnce(a_player, "emptying of a built container", std::format("{:08X}", change->container));
+			return;
+		}
+		if (built && !a_player.local && sent->builder != a_player.id && !builtStock.TakeFits(*change)) {
+			refusedOnce(a_player, "take at a built container past what the session put there",
+				std::format("{} of {:08X} at {:08X}, the session has {}", -change->count, change->item, change->container,
+					builtStock.Of({ change->builder, change->container }, change->item)));
+			refuse(Protocol::StorageReason::kNotHeld);
+			return;
+		}
 		if (a_late && !atFriends) {
 			refuse(Protocol::StorageReason::kClosed);  // a late move is only ever one at storage another game keeps
 			return;
@@ -2984,10 +3609,17 @@ void Server::Run()
 		default:
 			break;
 		}
-		if (!allowed || containerChanges.size() >= maxWorldEntries) {
-			if (checked || built) {
+		// The builder's own move at their own piece past the session's table or their share of it: it is made in the piece, and
+		// their game never needs it told back, so it is summed as a machine's is. A friend can't take what they took.
+		const auto notNumbered = [&] {
+			if (built && sent->builder == a_player.id) {
+				sumBuilt(a_player, std::span{ &*change, 1 });
+			} else if (checked || built) {
 				refuse(Protocol::StorageReason::kCantHold);
 			}
+		};
+		if (containerChanges.size() >= maxWorldEntries) {
+			notNumbered();
 			return;
 		}
 		// Their share of the session's table, by player ID (saved with the session) and by budget (this run).
@@ -2996,15 +3628,11 @@ void Server::Run()
 			if (!std::exchange(budgetOf(a_player).shareLogged[kContainers], true)) {
 				log(std::format("server: player {} has made {} container changes this session, their share; no more of theirs are kept", a_player.id, containersAuthored[a_player.id]));
 			}
-			if (checked || built) {
-				refuse(Protocol::StorageReason::kCantHold);
-			}
+			notNumbered();
 			return;
 		}
 		if (!withinShare(a_player, kContainers)) {
-			if (checked || built) {
-				refuse(Protocol::StorageReason::kCantHold);
-			}
+			notNumbered();
 			return;
 		}
 		++containersAuthored[a_player.id];
@@ -3019,6 +3647,7 @@ void Server::Run()
 		touched();
 		if (built) {
 			builtHolders.insert({ change->builder, change->container });  // a scrap of the piece empties it (handleWorkshopItem)
+			builtStock.Numbered(containerChanges.back().change);
 		}
 		// Not to a player owed the world state: it carries this change, in order after the ones before it.
 		// Nor to one whose hello waits for their budget: their game restarted, and the hello's world state
@@ -3037,6 +3666,28 @@ void Server::Run()
 		takeContainerChange(a_player, a_player.welcomed ? Protocol::DecodeContainerChange(a_data) : std::nullopt, false);
 	};
 
+	// What the sender's machines moved in containers of their own (Protocol::MachineMoves). Never refused: past the event
+	// budget what came out is counted all the same (or a friend could take it again), and what went in is let go.
+	const auto handleMachineMoves = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!a_player.welcomed) {
+			return;
+		}
+		const bool allowed = allowEvent(a_player);
+		const auto moves = Protocol::DecodeMachineMoves(a_data);
+		if (!moves) {
+			return;
+		}
+		std::vector<Protocol::ContainerChange> changes;
+		for (const auto& move : moves->moves) {
+			Protocol::ContainerChange change{ move.refId, move.item, move.count, a_player.id };
+			change.builder = builtHolderKey(a_player, change);
+			if (change.builder != 0 && (allowed || change.count < 0)) {  // (0: the session keeps no such piece)
+				changes.push_back(change);
+			}
+		}
+		sumBuilt(a_player, changes);
+	};
+
 	// A built piece the session's loot named (builtHolders) leaves the session's building, whichever way: its builder's
 	// scrap (handleWorkshopItem), or their world lacking it (handleWorkshopGone: a crash, an older save loaded). Its emptying
 	// is numbered, by nobody, in order with the changes at it. Every game's book of what the piece holds
@@ -3049,6 +3700,7 @@ void Server::Run()
 		}
 		const auto numbered = static_cast<std::uint32_t>(containerChanges.size());
 		containerChanges.push_back({ numbered, 0, { a_key.second, Protocol::CONTAINER_EMPTIED, -1, a_key.first } });
+		builtStock.Numbered(containerChanges.back().change);
 		noteFill(kContainers, containerChanges.size());
 		touched();
 		for (const auto& [key, other] : players) {
@@ -3056,6 +3708,32 @@ void Server::Run()
 				send(key, Protocol::Encode(containerChangeFor(containerChanges.back(), other)), true);
 			}
 		}
+	};
+
+	// A container gifts may lie in is gone for everyone (a piece players built, scrapped or lost from its builder's world; a
+	// piece of the world scrapped): its gifts fall loose where it stood (DropStore::Loosen, a_at its last place if known), the
+	// same drops lying loose now, told to every game as such (each game's Gifts lets go of them, its Drops shows them on the
+	// ground). Nothing is lost with the container, whether or not the session's loot ever named it.
+	const auto giftsHolderGone = [&](std::uint32_t a_holder, std::uint32_t a_builder, const std::optional<std::array<float, 3>>& a_at) {
+		const auto loose = drops.Loosen(a_holder, a_builder, a_at);
+		if (loose.empty()) {
+			return;
+		}
+		touched();
+		saveRequested = true;
+		for (const auto& drop : loose) {
+			broadcast(Protocol::Encode(drop, Protocol::MessageType::kDropPlaced), true, 0);
+		}
+		log(std::format("server: a container {:08X} that held {} gifts is gone; they lie loose where it stood", a_holder, loose.size()));
+	};
+	// A gift laid in the session (confirmed, given back, a record's) whose container is gone lies loose instead: what to tell
+	// everyone of it (the drops loosened with it, or it as it is).
+	const auto laidDrops = [&](const Protocol::DroppedItem& a_drop) -> std::vector<Protocol::DroppedItem> {
+		if (a_drop.holder == 0 || workshop.HolderStands(a_drop.holder, a_drop.holderBuilder)) {
+			return { a_drop };
+		}
+		auto loose = drops.Loosen(a_drop.holder, a_drop.holderBuilder, std::nullopt);
+		return loose.empty() ? std::vector<Protocol::DroppedItem>{ a_drop } : loose;
 	};
 
 	// Shared storage (common/StorageBook.h). The host's game lists what one of its storage containers holds, and so claims
@@ -3368,15 +4046,22 @@ void Server::Run()
 		}
 	};
 
+	// Not counted against the event budget, as a drop's reports aren't: the picker's game has the item already, so a report
+	// dropped here leaves it lying in everyone else's world too. A flood is held by the share and the table's own limit.
 	const auto handlePickup = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
-		if (!allowEvent(a_player)) {
+		if (!a_player.welcomed) {
 			return;
 		}
-		const auto pickup = Protocol::DecodeRefPickedUp(a_data);
+		auto pickup = Protocol::DecodeRefPickedUp(a_data);
 		if (!pickup || !Protocol::IsShareableRef(pickup->refId) || pickedUp.size() >= maxWorldEntries || pickedUp.contains(pickup->refId) ||
 			!withinShare(a_player, kPickups)) {
 			return;
 		}
+		// The picker is the sender, whatever the report says: each receiving game judges a live pickup by where that player's
+		// stand-in is (WorldSync::ApplyRemotePickup). Not judged here: a pickup kept through a lost link comes after its picker
+		// has moved on (LinkOutbox), and one dropped here would be dropped from the session for good. The place goes on as
+		// the picker's game said it.
+		pickup->playerId = a_player.id;
 		pickedUp.emplace(pickup->refId, a_player.id);
 		objectPlaces.Forget(pickup->refId);  // in someone's pockets now, at no place
 		++budgetOf(a_player).added[kPickups];
@@ -3536,6 +4221,32 @@ void Server::Run()
 				touched();
 				log(std::format("server: {:08X} is alive again in the host's world (its cell reset); no longer dead in the session", claim.refId));
 			}
+			const auto holder = companionBook.HolderOf(claim.refId);
+			const bool owns = holder && holder->playerId == a_player.id && !holder->gone;
+			const auto it = actorOwners.find(claim.refId);
+			// A game has loaded, fights and talks to only what is around its player, so a claim is judged by where another game
+			// that runs the NPC (or ran it within CLAIM_SPOT_FRESH) last had it: refused with the claimer past CLAIM_REACH of
+			// that, and the claimer told who runs it, as for any refusal. Passed with nothing to judge it by: an NPC no other
+			// game has sent a place for (first sight), or one long let go (it may have walked on unloaded). Not judged: a
+			// runner's claim on its own NPC, an owner's on their companion (the book's word: it follows them through a door the
+			// other game's copy has not taken), and the host's own game's, whose world is the session's.
+			if (!a_player.local && !owns && (it == actorOwners.end() || it->second.playerId != a_player.id)) {
+				const auto spot = npcSpots.find(claim.refId);
+				if (spot != npcSpots.end() && spot->second.from != a_player.id && (spot->second.cell != 0 || spot->second.worldspace != 0) &&
+					((it != actorOwners.end() && it->second.playerId == spot->second.from) || now - spot->second.at <= CLAIM_SPOT_FRESH) &&
+					!nearLately(a_player, spot->second.cell, spot->second.worldspace, spot->second.x, spot->second.y, spot->second.z, CLAIM_REACH)) {
+					++farClaimsRefused;
+					if (now - farClaimLogged >= DROPPED_DEATH_LOG_INTERVAL) {
+						farClaimLogged = now;
+						log(std::format("server: player {}'s claim on {:08X} refused: far from where player {}'s game has it ({} refused since the last such line)",
+							a_player.id, claim.refId, spot->second.from, std::exchange(farClaimsRefused, 0)));
+					}
+					if (it != actorOwners.end()) {
+						current.push_back({ claim.refId, it->second.playerId });
+					}
+					continue;
+				}
+			}
 			if (claim.reason != Reason::kInteract) {
 				noteHostHadAlive(a_player, claim.refId);  // offered because it is loaded and alive (a hit or a press can be on a corpse)
 			} else {
@@ -3545,10 +4256,7 @@ void Server::Run()
 			// takes it over, as a companion claim takes over a plain runner), and another game's "it follows me" is a plain
 			// offer to run it (a save of theirs from before their copy was dismissed, or their copy's scripts still
 			// marking it): it runs their AI only while nobody else does, and never keeps the owner from it.
-			const auto holder = companionBook.HolderOf(claim.refId);
-			const bool owns = holder && holder->playerId == a_player.id && !holder->gone;
 			const auto reason = claim.reason == Reason::kCompanion && holder && !owns ? Reason::kUnowned : claim.reason;
-			const auto it = actorOwners.find(claim.refId);
 			bool       grant = false;
 			if (it == actorOwners.end()) {
 				grant = roomFor(reason);
@@ -3583,6 +4291,7 @@ void Server::Run()
 				if (it != actorOwners.end()) {
 					npcEquipment.erase(claim.refId);  // the old runner's gear report; the new one reports its own
 					noteRan(it->second.playerId, claim.refId, now);
+					takeoverWords.Granted(claim.refId, it->second.playerId, a_player.id, now);  // its last word goes to the new runner
 				}
 				actorOwners[claim.refId] = { a_player.id, reason, now };
 				changed.push_back({ claim.refId, a_player.id });
@@ -3642,6 +4351,13 @@ void Server::Run()
 		if (workshop.Adds(*item) && !withinShare(a_player, kWorkshop)) {
 			return;
 		}
+		// ...and past their share at one settlement (Options::maxWorkshopItemsPerSettlement), nothing new there either.
+		if (!a_player.local && workshop.AddsBuilt(*item) &&
+			workshop.BuiltAt(a_player.id, item->workshop) >= options.maxWorkshopItemsPerSettlement) {
+			refusedOnce(a_player, "building past a settlement's share",
+				std::format("{:08X} at workbench {:08X}: {} kept there already", item->refId, item->workshop, options.maxWorkshopItemsPerSettlement));
+			return;
+		}
 		const auto before = workshop.Size();
 		const auto outcome = workshop.Report(*item);
 		auto&      added = budgetOf(a_player).added[kWorkshop];
@@ -3698,6 +4414,10 @@ void Server::Run()
 		if (outcome.relay && item->op == Protocol::WorkshopOp::kScrapped && !Protocol::IsShareableRef(item->refId)) {
 			builtGone({ item->playerId, item->refId });
 		}
+		// The gifts in a container scrapped (one they built, or a piece of the world) fall loose where it stood.
+		if (outcome.relay && item->op == Protocol::WorkshopOp::kScrapped) {
+			giftsHolderGone(item->refId, Protocol::IsShareableRef(item->refId) ? 0 : item->playerId, std::array<float, 3>{ item->position[0], item->position[1], item->position[2] });
+		}
 	};
 
 	// Pieces kept as the player's own building that their world no longer has (the answer to kOwnWorkshopItems): gone
@@ -3732,6 +4452,7 @@ void Server::Run()
 		// their game may give its ID to a new piece (after a crash, an older save loaded).
 		for (const auto& scrap : scraps) {
 			builtGone({ scrap.playerId, scrap.refId });
+			giftsHolderGone(scrap.refId, scrap.playerId, std::array<float, 3>{ scrap.position[0], scrap.position[1], scrap.position[2] });  // its gifts fall loose
 		}
 	};
 
@@ -3791,7 +4512,32 @@ void Server::Run()
 			refuse();  // a gift, without the host's bContainerGifts: the weapon stays in its player's own copy of the container
 			return;
 		}
-		const auto added = drops.Add(a_player.id, *item);
+		auto kept = *item;
+		if (item->holderBuilder != 0) {
+			// A gift in a container a player built: kept under the key the session keeps the piece under (builtHolderKey: their
+			// own piece under its builder's key, a copy's under its piece's), and only at a piece that stands in the session,
+			// which every game has (theirs, or a copy of it). Anything else (another world's piece, one scrapped or lost, one
+			// the session never kept: a guest's piece from before the session) stays in their copy of it.
+			kept.holderBuilder = builtHolderKey(a_player, Protocol::ContainerChange{ item->holder, item->base, 1, item->holderBuilder });
+			if (kept.holderBuilder == 0 || !workshop.HolderStands(kept.holder, kept.holderBuilder)) {
+				tlaReport(0, "refused");
+				refuse();
+				return;
+			}
+		} else if (item->holder != 0 && !workshop.HolderStands(item->holder, 0)) {
+			tlaReport(0, "refused");
+			refuse();  // a piece of the world a player scrapped: no game has it
+			return;
+		}
+		// Kept only near where its dropper is (or just was): a drop or a gift is made where they stand, never at another
+		// player's feet across the map. Their game keeps the item as it is.
+		if (!nearLately(a_player, item->cell, item->worldspace, item->x, item->y, item->z, DROP_REACH)) {
+			tlaReport(0, "refused");
+			refuse();
+			refusedOnce(a_player, item->holder != 0 ? "gift far from them" : "drop far from them", std::format("{:08X} at {:.0f},{:.0f},{:.0f}", item->base, item->x, item->y, item->z));
+			return;
+		}
+		const auto added = drops.Add(a_player.id, kept);
 		if (!added.evicted.empty()) {
 			// The oldest drops lying there made way for this one (a cap reached): gone for everyone, their copies with them.
 			for (const auto& gone : added.evicted) {
@@ -3808,14 +4554,14 @@ void Server::Run()
 			added.outcome == DropStore::Outcome::kAdded ? "added" : added.outcome == DropStore::Outcome::kRepeat ? (added.drop ? "repeat" : "taken") : added.outcome == DropStore::Outcome::kInvalid ? "invalid" : "refused");
 		switch (added.outcome) {
 		case DropStore::Outcome::kAdded:
-			send(a_player.key, Protocol::Encode(*added.drop, Protocol::MessageType::kDropPlaced), true);  // the offer
+			sendDrop(a_player, *added.drop);  // the offer
 			if (added.drop->holder != 0) {
 				dropsChanged();  // a gift's offer is saved (DropStore::DropOffers)
 			}
 			break;
 		case DropStore::Outcome::kRepeat:
 			if (added.drop) {
-				send(a_player.key, Protocol::Encode(*added.drop, Protocol::MessageType::kDropPlaced), true);
+				sendDrop(a_player, *added.drop);
 			}
 			break;
 		case DropStore::Outcome::kFull:
@@ -3849,7 +4595,9 @@ void Server::Run()
 			if (const auto back = drops.GiveBack(a_player.id, claim->dropId)) {
 				tlaClaim("giveback", "laid");
 				dropsChanged();
-				broadcast(Protocol::Encode(*back, Protocol::MessageType::kDropPlaced), true, 0);
+				for (const auto& drop : laidDrops(*back)) {  // loose, if its container is gone
+					broadcastDrop(drop, 0);
+				}
 			} else {
 				tlaClaim("giveback", "none");
 			}
@@ -3860,7 +4608,9 @@ void Server::Run()
 			if (const auto laid = drops.Confirm(a_player.id, claim->dropId)) {
 				tlaClaim("placed", "laid");
 				dropsChanged();
-				broadcast(Protocol::Encode(*laid, Protocol::MessageType::kDropPlaced), true, 0);
+				for (const auto& drop : laidDrops(*laid)) {  // loose, if its container went while it was offered
+					broadcastDrop(drop, 0);
+				}
 			} else {
 				tlaClaim("placed", "none");
 			}
@@ -3895,11 +4645,16 @@ void Server::Run()
 			broadcast(Protocol::Encode(gone), true, 0);
 		}
 		for (const auto& drop : out.returned) {
-			broadcast(Protocol::Encode(drop, Protocol::MessageType::kDropPlaced), true, 0);
+			for (const auto& laid : laidDrops(drop)) {  // loose, if its container is gone
+				broadcastDrop(laid, 0);
+			}
 		}
-		// Their offers: one their world swapped out lies there for the others now; one it still has never lay anywhere.
+		// Their offers: one their world swapped out lies there for the others now; one it still has never lay anywhere. A gift
+		// whose container went meanwhile lies loose, which their game hears too.
 		for (const auto& drop : out.confirmed) {
-			broadcast(Protocol::Encode(drop, Protocol::MessageType::kDropPlaced), true, a_player.key);
+			for (const auto& laid : laidDrops(drop)) {
+				broadcastDrop(laid, laid.holder == drop.holder ? a_player.key : 0);
+			}
 		}
 		for (const auto& gone : out.unoffered) {
 			send(a_player.key, Protocol::Encode(gone), true);
@@ -3919,7 +4674,10 @@ void Server::Run()
 			return;
 		}
 		a_player.dropListAt = a_now;
-		const auto  lying = drops.Lying();
+		auto lying = drops.Lying();
+		for (auto& drop : lying) {
+			drop = dropFor(drop, a_player);  // a gift in a built container named as its key is to them
+		}
 		std::size_t i = 0;
 		do {
 			const auto end = (std::min)(lying.size(), i + Protocol::MAX_DROPS_PER_PACKET);
@@ -4059,6 +4817,14 @@ void Server::Run()
 			refuse(Protocol::WorkshopAnswer::Why::kHostAway);
 			return;
 		}
+		// At a hand's pace, and within a friend's totals at a settlement and in all (WorkshopPace, each back in full over 8 hours): the host's game is
+		// never asked for free pieces by the hundred, nor to clear a settlement at once. Past either, refused as over budget:
+		// the friend's piece stays their own, the host's as it is.
+		if (const auto over = workshopPace.Take(RewardBook::Who(a_player.helloId, a_player.id), request->op, request->workshop, Clock::now()); over != WorkshopPace::Over::kNone) {
+			refuse(Protocol::WorkshopAnswer::Why::kOverBudget);
+			refusedOnce(a_player, WorkshopPace::Name(over), std::format("{} at workbench {:08X}", Protocol::OpName(request->op), request->workshop));
+			return;
+		}
 		auto out = *request;
 		out.playerId = a_player.id;
 		send(host->key, Protocol::Encode(out, Protocol::MessageType::kWorkshopRequest), true);
@@ -4104,6 +4870,20 @@ void Server::Run()
 		}
 		auto choice = Protocol::DecodeTerminalChoice(a_data);
 		if (!choice) {
+			return;
+		}
+		// From a game in the world (a terminal is used there, and the others make a choice only near its maker), at a
+		// player's pace at a terminal; a row set once is taken once while the last is fresh (the others' games make it once).
+		if (!a_player.hasState) {
+			refusedOnce(a_player, "terminal choice before their game said where they are", std::format("row {} = {}", choice->row, choice->value));
+			return;
+		}
+		const auto now = Clock::now();
+		if (const auto& kept = terminalChoices[choice->row]; Protocol::TERMINAL_VALUES[choice->row].once && kept && now - kept->at < TERMINAL_CHOICE_LIFE) {
+			return;  // it happened already
+		}
+		if (!budgetOf(a_player).terminalChoices.Take(now)) {
+			refusedOnce(a_player, "terminal choices faster than a terminal is used", std::format("row {} = {}", choice->row, choice->value));
 			return;
 		}
 		choice->playerId = a_player.id;
@@ -4224,6 +5004,7 @@ void Server::Run()
 				npcHealths.Forget(ref);   // ... and its health (a first reading)
 				// A plugin's NPC keeps the session's roll while nobody runs it (protocol 57): the next game to meet it builds it so.
 				if (spawns.erase(ref) != 0) {  // a spawn its owner's game let go of (unloaded) is gone: the copies go
+					npcBuilds.Forget(ref);  // another creature may have its id next
 					npcIdentities.erase(ref);
 				}
 				noteFighting(a_player, ref, now);  // it ran in their game until now (see noteRan)
@@ -4257,6 +5038,14 @@ void Server::Run()
 			send(a_player.key, Protocol::Encode(answer), true);
 		} else if (companionBook.Dismiss(report->refId, a_player.id, changes)) {
 			log(std::format("server: player {} let {:08X} go", a_player.id, report->refId));
+			// Its game may run it still, but no longer as a companion. It is a plain runner now, so the next recruit's companion
+			// claim takes it over even when that claim comes before the recruit's report, and a friend's talk or hit may take it
+			// over as any NPC's. Kept as a companion's, it refused such an early claim, and NpcClaims::COMPANION_BACKOFF then held the
+			// new owner's game back from its companion for 15 s (the host's took Nick only after 5 s and more on the rig).
+			if (const auto ran = actorOwners.find(report->refId); ran != actorOwners.end() && ran->second.playerId == a_player.id &&
+				ran->second.reason == Protocol::ClaimReason::kCompanion) {
+				ran->second.reason = Protocol::ClaimReason::kUnowned;
+			}
 		}
 		tellCompanions(changes, report->recruited ? a_player.key : 0);  // a recruit's reporter had its answer; a dismissal's hears it free with everyone
 	};
@@ -4486,9 +5275,37 @@ void Server::Run()
 		}
 		spawns[spawn->refId] = *spawn;
 		spawnOrder[spawn->refId] = ++spawnsGranted;
+		frameKits.erase(spawn->refId);  // a kit an ended spawn under this id left is not this one's
 		actorOwners[spawn->refId] = { a_player.id, Protocol::ClaimReason::kUnowned, now };
 		broadcast(Protocol::Encode(*spawn, Protocol::MessageType::kSpawned), true, a_player.key);
 		sendOwners({ { spawn->refId, a_player.id } }, 0);
+		// A live creature of a quest alias on the list of the dead (a respawn of a fight still on, a new run, or the host's game's
+		// own made anew from a save before the fight): off it.
+		if (spawn->kind == Protocol::SpawnKind::kQuestActor && questAliasDeaths.Granted({ spawn->quest, spawn->alias })) {
+			touched();
+			tellAliasDeaths();
+		}
+	};
+
+	// The pieces on a frame the player's game made and shares as a spawn (Protocol::FrameKit, 0.33.0, src/game/FrameKit.h).
+	// Only the spawn's owner's word counts. It is kept with the spawn, for a joiner, and passed on to the others, reliably.
+	// A kit for a spawn that is not theirs (one that ended a moment ago, or anyone else's) is dropped.
+	const auto handleFrameKit = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto kit = Protocol::DecodeFrameKit(a_data);
+		if (!kit) {
+			return;
+		}
+		kit->playerId = a_player.id;
+		const auto spawn = spawns.find(kit->spawnId);
+		if (spawn == spawns.end() || spawn->second.playerId != a_player.id) {
+			return;
+		}
+		std::erase_if(frameKits, [&](const auto& a_entry) { return !spawns.contains(a_entry.first); });
+		frameKits[kit->spawnId] = *kit;
+		broadcast(Protocol::Encode(*kit, Protocol::MessageType::kFrameKit), true, a_player.key);
 	};
 
 	// A friend asks to borrow a frame another game shares as a spawn (src/game/FrameLoan.h). Passed on to the frame's owner
@@ -4626,7 +5443,8 @@ void Server::Run()
 		if (!a_player.welcomed) {
 			return;
 		}
-		a_player.rate.Roll(Clock::now());
+		const auto now = Clock::now();
+		a_player.rate.Roll(now);
 		// Owners send one batch per 64 NPCs up to 20 times a second.
 		if (++a_player.rate.actorStates > MAX_ACTOR_BATCHES_PER_SECOND) {
 			return;
@@ -4643,6 +5461,13 @@ void Server::Run()
 				return true;
 			}
 			it->second.down = a_state.life == Protocol::ActorLife::kDown;
+			// Where it is, for a death another player reports of it (handleDeath). NPCs nobody runs now make room first.
+			if (npcSpots.size() >= MAX_NPC_SPOTS && !npcSpots.contains(a_state.refId)) {
+				std::erase_if(npcSpots, [&](const auto& a_entry) { return !actorOwners.contains(a_entry.first); });
+			}
+			if (npcSpots.size() < MAX_NPC_SPOTS || npcSpots.contains(a_state.refId)) {
+				npcSpots[a_state.refId] = { a_player.id, a_state.cell, a_state.worldspace, a_state.x, a_state.y, a_state.z, now };
+			}
 			return false;
 		});
 		if (!states->empty()) {
@@ -4697,6 +5522,17 @@ void Server::Run()
 				return;
 			}
 		}
+		// A hit lands on the victim's stand-in in the reporter's game, which has it loaded around its player: believed only
+		// from within HIT_REACH of the victim (either may have gone through a door as it landed). Else a modified game could
+		// name any NPC and hurt any player wherever they are.
+		const auto victim = playerById(hit->playerId);
+		if (!victim || !victim->welcomed) {
+			return;
+		}
+		if (!nearPlayerLately(a_player, *victim, HIT_REACH)) {
+			refusedOnce(a_player, "hit far from its victim", std::format("on player {} by {:08X}", victim->id, hit->attacker));
+			return;
+		}
 		// No single hit beyond what the strongest weapon does, and no more per second from one
 		// reporter than a fight can produce; the rest is dropped.
 		const float damage = (std::min)(hit->damage, MAX_HIT_DAMAGE);
@@ -4739,6 +5575,43 @@ void Server::Run()
 		broadcast(Protocol::Encode(Protocol::Shot{ a_player.id, shot->refId, shot->action, shot->sound, shot->heading, shot->pitch, shot->projectile }, Protocol::MessageType::kShotFired), false, a_player.key);
 	};
 
+	// A kill move by the player, or by an NPC they run, on an NPC that isn't dead: relayed to everyone else, who play it on
+	// their copies and hold the victim's death until it ends. The victim stands beside the attacker: where another game
+	// that ran it last had it is within KILL_MOVE_REACH of the reporter (or lately was), as a death is judged, so a
+	// modified game can't play kill moves on, or hold the deaths of, NPCs across the map.
+	const auto handleKillMove = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		const auto move = Protocol::DecodeKillMove(a_data);
+		if (!move || deadActors.contains(move->victim)) {
+			return;
+		}
+		if (move->attacker != 0) {
+			const auto it = actorOwners.find(move->attacker);
+			if (it == actorOwners.end() || it->second.playerId != a_player.id) {
+				refusedOnce(a_player, "kill move by an NPC they don't run", std::format("{:08X}", move->attacker));
+				return;
+			}
+		}
+		const auto spot = npcSpots.find(move->victim);
+		if (!a_player.local && spot != npcSpots.end() && spot->second.from != a_player.id && (spot->second.cell != 0 || spot->second.worldspace != 0) &&
+			!nearLately(a_player, spot->second.cell, spot->second.worldspace, spot->second.x, spot->second.y, spot->second.z, KILL_MOVE_REACH)) {
+			refusedOnce(a_player, "kill move far from its victim", std::format("{:08X}", move->victim));
+			return;
+		}
+		// The player's own kill move is their fight with the victim: the engine's pair kills it in the game that runs it with
+		// no damage of theirs, and that game's death report names them (ActorDeath::killerId, friendsKill), which is believed
+		// only of a player fighting it. Their kill XP is then covered (creditKill).
+		if (move->attacker == 0) {
+			noteFighting(a_player, move->victim, Clock::now());
+		}
+		// With no other game's word on where the victim is (nobody else ran it), there is nothing to judge it by, as for a
+		// death said with no place: it is passed on. Each receiver still plays it only on its own copies, loaded, alive and
+		// side by side (KillMoves::MAX_APART), and holds a death for it 8 s at most.
+		broadcast(Protocol::Encode(Protocol::KillMove{ a_player.id, move->attacker, move->victim, move->idle }, Protocol::MessageType::kKillMove), true, a_player.key);
+	};
+
 	const auto handleStatus = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!allowEvent(a_player)) {
 			return;
@@ -4758,13 +5631,38 @@ void Server::Run()
 		}
 	};
 
+	// A player's game starts a load (Protocol::Loading): passed on to the others as theirs, reliably, and kept nowhere. The
+	// kind and the state's number are the sender's own business (a wrong one holds only that sender's NPCs still, for
+	// LoadingNotice::LIMIT at most): not checked against the states this server has had, since the last state before the
+	// load can still be on its way here when the notice comes (states are unreliable, the notice is not).
+	const auto handleLoading = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto loading = Protocol::DecodeLoading(a_data);
+		if (!loading) {
+			return;
+		}
+		loading->playerId = a_player.id;
+		broadcast(Protocol::Encode(*loading, Protocol::MessageType::kPlayerLoading), true, a_player.key);
+	};
+
 	// The session's clock is the host's: the host's own game, else the player here longest.
 	const auto handleTime = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!allowEvent(a_player)) {
 			return;
 		}
+		const bool named = !a_player.local && clockKeeper && std::ranges::any_of(players, [&](const auto& a_entry) {
+			return a_entry.second.welcomed && a_entry.second.id == *clockKeeper;
+		});
 		for (const auto& [key, other] : players) {
-			if (other.welcomed && key != a_player.key && (other.local > a_player.local || (other.local == a_player.local && other.id < a_player.id))) {
+			if (!other.welcomed || key == a_player.key) {
+				continue;
+			}
+			if (other.local > a_player.local) {
+				return;  // the host's own game is here: its clock is the session's
+			}
+			if (other.local == a_player.local && (named ? other.id == *clockKeeper : other.id < a_player.id)) {
 				return;
 			}
 		}
@@ -4773,6 +5671,16 @@ void Server::Run()
 			return;
 		}
 		time->playerId = a_player.id;
+		if (a_player.local) {
+			clockPace.Took(a_player.id, *time);
+		} else {
+			const auto clamped = clockPace.Clamped();
+			*time = clockPace.Take(a_player.id, *time, Clock::now());
+			if (clockPace.Clamped() != clamped) {
+				refusedOnce(a_player, "clock moving on faster than sleeping does", std::format("day {:.2f} hour {:.2f}: the others follow it at most a day in ten minutes",
+					time->daysPassed, time->gameHour));
+			}
+		}
 		worldTime = *time;
 		broadcast(Protocol::Encode(*time, Protocol::MessageType::kWorldTime), false, a_player.key);
 	};
@@ -4832,7 +5740,52 @@ void Server::Run()
 			return;
 		}
 		activation->playerId = a_player.id;
-		broadcast(Protocol::Encode(*activation, Protocol::MessageType::kActivation), true, a_player.key);
+		if (!Protocol::IsRuntimeRef(activation->refId)) {
+			broadcast(Protocol::Encode(*activation, Protocol::MessageType::kActivation), true, a_player.key);
+			return;
+		}
+		// A press on a copy of someone's built piece (src/game/BuiltUse.h), named by the key the session keeps the piece
+		// under: to the builder's game alone, which presses its own piece. Never one of the sender's own (their game uses
+		// it itself), one the session doesn't keep as built, or one of another world of the builder's (WorkshopStore::
+		// BuilderFor names it so to them: their game has nothing of it).
+		const auto key = activation->builder;
+		if (key == Protocol::BUILT_ELSEWHERE || WorkshopStore::PlayerOf(key) == a_player.id || !workshop.Built().contains({ key, activation->refId })) {
+			return;
+		}
+		Player* const builder = playerById(WorkshopStore::PlayerOf(key));
+		if (!builder || !builder->welcomed) {
+			return;
+		}
+		activation->builder = workshop.BuilderFor({ key, activation->refId }, builder->id, builder->characterKnown ? drops.CharacterOf(builder->id) : 0);
+		if (activation->builder != builder->id) {
+			return;
+		}
+		send(builder->key, Protocol::Encode(*activation, Protocol::MessageType::kActivation), true);
+	};
+
+	// The open state of a player's own switches and built doors: passed on as theirs, and not kept (their game sends all of
+	// them again when someone joins, and now and then). Their copies in each other game are set so (src/game/BuiltUse.h).
+	const auto handleBuiltStates = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto states = Protocol::DecodeBuiltStates(a_data);
+		if (!states) {
+			return;
+		}
+		relayOwnPieces(a_player, *states, Protocol::MessageType::kBuiltStates);
+	};
+
+	// The animation a player's own built machines were last given: passed on as theirs, and not kept, as their states are.
+	const auto handleBuiltAnims = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto anims = Protocol::DecodeBuiltAnims(a_data);
+		if (!anims) {
+			return;
+		}
+		relayOwnPieces(a_player, *anims, Protocol::MessageType::kBuiltAnims);
 	};
 
 	// A loose object in the player's hands (ObjectMovers: the first grab wins). Refused, they are told who holds it, so
@@ -5102,26 +6055,28 @@ void Server::Run()
 		if (!gain) {
 			return;
 		}
-		const auto now = Clock::now();
-		auto&      budget = budgetOf(a_player);  // kept across a reconnect: leaving and coming back doesn't refill it
-		if (budget.xpRefilled == Clock::time_point{}) {
-			budget.xpRefilled = now;
+		// Only as far as kills the session took from them cover it (common/XpBook.h); the account is kept across a reconnect:
+		// leaving and coming back doesn't refill it.
+		auto&       account = budgetOf(a_player).xp;
+		const float requested = gain->xp;
+		const float droppedBefore = account.Dropped();
+		gain->xp = account.Report(requested, Clock::now());
+		if (account.Dropped() > droppedBefore) {
+			refusedOnce(a_player, "kill XP past their kills or its pace", std::format("{:.0f} XP reported, {:.0f} passed on, {:.0f} kept for kills to come",
+				requested, gain->xp, account.Pending()));
 		}
-		const float elapsed = std::chrono::duration<float>(now - budget.xpRefilled).count();
-		budget.xpRefilled = now;
-		budget.xpBudget = (std::min)(Protocol::MAX_XP_SHARE, budget.xpBudget + elapsed * Protocol::MAX_XP_SHARE / std::chrono::duration<float>(XP_REFILL_TIME).count());
-		budget.xpReports = (std::min)(static_cast<float>(XP_REPORT_BURST), budget.xpReports + elapsed / std::chrono::duration<float>(XP_REPORT_INTERVAL).count());
-		gain->xp = (std::min)(gain->xp, budget.xpBudget);
-		if (budget.xpReports < 1.0f || gain->xp < 1.0f) {
+		if (gain->xp < 1.0f) {
 			return;
 		}
-		budget.xpReports -= 1.0f;
-		budget.xpBudget -= gain->xp;
 		gain->playerId = a_player.id;
 		broadcast(Protocol::Encode(*gain, Protocol::MessageType::kPartyXp), true, a_player.key);
 	};
 
-	// Map markers: only what's new to the session is passed on.
+	// Map markers: only what's new to the session is passed on, and only what a game in play could have found. The server
+	// has no game data, so it can't tell a map marker from another reference: each game applies only references that are
+	// map markers there (MapShare's ApplyNow). What it checks: the reporter's game is in the world (it said where it is; a
+	// game reports only while it plays), each reference is of a plugin the session has, and a joiner adds new places and
+	// flags at play's pace and up to their share (MARKER_BURST, Protocol::MAX_MARKERS_PER_PLAYER).
 	const auto handleMarkers = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!allowEvent(a_player)) {
 			return;
@@ -5130,18 +6085,41 @@ void Server::Run()
 		if (!found) {
 			return;
 		}
+		if (!a_player.hasState) {
+			refusedOnce(a_player, "map markers before their game said where they are", std::format("{} marker(s)", found->markers.size()));
+			return;
+		}
+		const auto             now = Clock::now();
+		auto&                  budget = budgetOf(a_player);
 		Protocol::MarkersFound news{ a_player.id, {} };
 		for (const auto& marker : found->markers) {
 			const auto it = markers.find(marker.refId);
-			if (it == markers.end() && markers.size() >= Protocol::MAX_SESSION_MARKERS) {
+			const bool known = it != markers.end();
+			if (known && (marker.flags & ~it->second) == 0) {
+				continue;  // nothing new: costs nothing
+			}
+			if (!known && markers.size() >= Protocol::MAX_SESSION_MARKERS) {
 				continue;
 			}
-			auto& flags = markers[marker.refId];
-			if ((marker.flags & ~flags) != 0) {
-				flags |= marker.flags;
-				touched();
-				news.markers.push_back({ marker.refId, flags });
+			if (!ofSessionPlugin(marker.refId)) {
+				refusedOnce(a_player, "map marker of a plugin the session doesn't have", std::format("{:08X}", marker.refId));
+				continue;
 			}
+			if (!a_player.local) {
+				if (!known && budget.markersAdded >= Protocol::MAX_MARKERS_PER_PLAYER) {
+					refusedOnce(a_player, "map markers past their share", std::format("{:08X} (they added {} this run)", marker.refId, budget.markersAdded));
+					continue;
+				}
+				if (!spend(a_player, &RateBudget::markers, now)) {
+					refusedOnce(a_player, "map markers past their budget", std::format("{:08X} (and any more until it refills)", marker.refId));
+					continue;
+				}
+				budget.markersAdded += known ? 0 : 1;
+			}
+			auto& flags = markers[marker.refId];
+			flags |= marker.flags;
+			touched();
+			news.markers.push_back({ marker.refId, flags });
 		}
 		if (!news.markers.empty()) {
 			broadcast(Protocol::Encode(news, Protocol::MessageType::kMarkersFound), true, a_player.key);
@@ -5174,11 +6152,22 @@ void Server::Run()
 		if (!revive || revive->playerId == a_player.id) {
 			return;
 		}
-		for (const auto& [key, other] : players) {
-			if (other.welcomed && other.id == revive->playerId) {
-				send(key, Protocol::Encode(Protocol::Revive{ a_player.id }, Protocol::MessageType::kRevived), true);
-			}
+		// A friend helps up a player whose game said they are down, from beside them (HELP_UP_REACH). Each help-up uses one of
+		// the downed player's revives (the host's rules), so one from anywhere else, or of a player who isn't down, is
+		// refused: else a modified game could use them all up from across the map.
+		const auto downed = playerById(revive->playerId);
+		if (!downed || !downed->welcomed) {
+			return;
 		}
+		if (!downed->status || !downed->status->downed) {
+			refusedOnce(a_player, "help-up of a player who isn't down", std::format("player {}", downed->id));
+			return;
+		}
+		if (!nearPlayerLately(a_player, *downed, HELP_UP_REACH)) {
+			refusedOnce(a_player, "help-up from far away", std::format("player {}", downed->id));
+			return;
+		}
+		send(downed->key, Protocol::Encode(Protocol::Revive{ a_player.id }, Protocol::MessageType::kRevived), true);
 	};
 
 	const auto handleQuestDone = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
@@ -5186,9 +6175,27 @@ void Server::Run()
 			return;
 		}
 		auto done = Protocol::DecodeQuestDone(a_data);
-		if (!done) {
+		if (!done || !Protocol::IsShareableRef(done->quest)) {
+			return;  // a game's own runtime quest is in no other game
+		}
+		// A completion is told once, at the pace quests are completed: the same quest again soon is a repeat.
+		auto&      budget = budgetOf(a_player);
+		const auto now = Clock::now();
+		if (const auto it = budget.questDoneAt.find(done->quest); it != budget.questDoneAt.end() && now - it->second < QUEST_DONE_AGAIN) {
+			refusedOnce(a_player, "quest completed again", std::format("{:08X}", done->quest));
 			return;
 		}
+		if (!budget.questDones.Take(now)) {
+			refusedOnce(a_player, "quests completed faster than play completes them", std::format("{:08X}", done->quest));
+			return;
+		}
+		if (budget.questDoneAt.size() >= MAX_QUEST_DONES_KEPT) {
+			std::erase_if(budget.questDoneAt, [&](const auto& a_entry) { return now - a_entry.second >= QUEST_DONE_AGAIN; });
+			if (budget.questDoneAt.size() >= MAX_QUEST_DONES_KEPT) {
+				budget.questDoneAt.clear();
+			}
+		}
+		budget.questDoneAt[done->quest] = now;
 		done->playerId = a_player.id;
 		broadcast(Protocol::Encode(*done, Protocol::MessageType::kQuestDone), true, a_player.key);
 	};
@@ -5204,8 +6211,20 @@ void Server::Run()
 		if (!report) {
 			return;
 		}
+		const auto          who = RewardBook::Who(a_player.helloId, a_player.id);
+		const auto          now = Clock::now();
 		RewardBook::Claimed reward{ report->kind, report->quest, report->source, report->xp, report->items };
-		const auto [entry, refusal] = rewardLedger.Add(a_player.id, RewardBook::Who(a_player.helloId, a_player.id), std::move(reward), Clock::now());
+		// What no honest turn-in gives, a stage's reward for a stage their game never said it did, or rewards at a pace no
+		// turn-ins come at (RewardBook::Gate): refused, and nobody is sent it.
+		if (const auto doubt = rewardGate.Check(who, reward, now); doubt != RewardBook::Doubt::kNone) {
+			refusedOnce(a_player, std::format("quest reward ({})", RewardBook::Why(doubt)),
+				std::format("{:08X} {} {}, {} item(s), {} XP", report->quest, report->kind == Protocol::RewardKind::kLine ? "line" : "stage", report->source, report->items.size(), report->xp));
+			return;
+		}
+		const auto [entry, refusal] = rewardLedger.Add(a_player.id, who, reward, now);
+		if (entry) {
+			rewardGate.Took(who, reward, now);
+		}
 		if (!entry) {
 			log(std::format("server: player {}'s reward ({:08X} {} {}) refused: {}", a_player.id, report->quest, report->kind == Protocol::RewardKind::kLine ? "line" : "stage",
 				report->source, refusal == RewardBook::Ledger::Refusal::kRepeat ? "they reported it already" : "another player turned the same in just before"));
@@ -5224,15 +6243,259 @@ void Server::Run()
 		}
 	};
 
+	// The plan is whole: the stages of its quests an earlier run of the session kept count again, and go to everyone here.
+	const auto takeUpStoryStages = [&] {
+		std::vector<Protocol::QuestStage> back;
+		std::erase_if(storyStagesKept, [&](const Protocol::QuestStage& a_stage) {
+			if (stories.Judge(a_stage.quest, questOf(a_stage.quest), a_stage.stage, true) != StageAuthority::Refusal::kNone) {
+				return false;
+			}
+			if (questStages.size() < maxWorldEntries && questStageKeys.insert(questKey(a_stage)).second) {
+				questStages.push_back(a_stage);
+				back.push_back(a_stage);
+			}
+			return true;
+		});
+		if (!back.empty()) {
+			log(std::format("server: {} stage(s) of quest mods' stories kept from an earlier run of the session count again", back.size()));
+		}
+		// An official add-on's (Vault-Tec Workshop's) went out with the welcome, before the plan. The games here then, the host's
+		// among them, knew the quest for each player's own and let its stages go, so they are told again. One done already is
+		// done no second time there.
+		const auto told = back.size();
+		for (const auto& stage : back) {
+			storyStagesTold.insert(questKey(stage));
+		}
+		for (const auto& stage : questStages) {
+			if (const auto* quest = stories.Find(stage.quest); quest && (quest->flags & Protocol::StoryQuest::kOverRows) == 0 && storyStagesTold.insert(questKey(stage)).second) {
+				back.push_back(stage);
+			}
+		}
+		if (back.empty()) {
+			return;
+		}
+		if (back.size() > told) {
+			log(std::format("server: {} stage(s) the session had before the plan are told again now it shares their quests", back.size() - told));
+		}
+		Protocol::ForEachChunk(back, Protocol::WORLD_STATE_CHUNK, [&](auto a_first, auto a_last, bool) {
+			Protocol::WorldState world;
+			world.containerFirstIndex = static_cast<std::uint32_t>(containerChanges.size());
+			world.questStages.assign(a_first, a_last);
+			broadcast(Protocol::Encode(world), true, 0);
+		});
+	};
+
+	// The plan is whole: what the session has of its quests may have been done in another version of their mod, where the numbers
+	// may stand for something else. That is set aside, and what was set aside of the version played now counts again
+	// (StoryBook::Turn). Where nobody can say in which version stages were done, they are dropped. Not a moment before the plan
+	// is whole: one half sent, by a player who leaves, changes nothing. Everyone is
+	// told how many began afresh.
+	const auto turnStories = [&] {
+		std::uint16_t afresh = 0;
+		std::vector<std::uint32_t> changed;  // a quest of each plugin that is another version now
+		for (const auto& quest : stories.Quests()) {
+			const auto is = stories.VersionIs(quest);
+			if (is == StoryBook::Is::kSame) {
+				continue;
+			}
+			std::vector<Protocol::QuestStage> old;
+			const auto take = [&](std::vector<Protocol::QuestStage>& a_from, bool a_told) {
+				std::erase_if(a_from, [&](const Protocol::QuestStage& s) {
+					if (s.quest != quest.quest) {
+						return false;
+					}
+					if (a_told) {
+						questStageKeys.erase(questKey(s));
+						storyStagesTold.erase(questKey(s));
+					}
+					old.push_back(s);
+					return true;
+				});
+			};
+			take(storyStagesKept, false);
+			if (is == StoryBook::Is::kChanged) {
+				if (std::ranges::none_of(changed, [&](std::uint32_t a_other) { return FormIds::SamePlugin(a_other, quest.quest); })) {
+					changed.push_back(quest.quest);
+				}
+				take(questStages, true);
+				storyPicksTold.erase(quest.quest);
+			}
+			const auto  stages = old.size();
+			const auto* picks = stories.Picks(quest.quest);
+			const bool  picked = picks && !picks->fills.empty();
+			const auto turned = stories.Turn(quest, std::move(old));
+			++revision;
+			for (const auto& gone : turned.forgotten) {
+				log(std::format("server: {:08X}: {} stage(s){} of an older version set aside are forgotten, as more versions' were set aside than are kept", gone.quest, gone.stages.size(),
+					gone.picks.fills.empty() ? "" : " and the picks"));
+			}
+			if (is == StoryBook::Is::kUnknown) {
+				if (stages != 0) {
+					log(std::format("server: {:08X} is of a session file that doesn't say which version its stages are of: {} stage(s) the session had of it are dropped", quest.quest, stages));
+					++afresh;
+				}
+				continue;
+			}
+			if (turned.aside) {
+				log(std::format("server: {:08X} is another version's than when the session was last played: {} stage(s){} the session had of it are set aside until that version is back", quest.quest, stages, picked ? " and the picks" : ""));
+			}
+			if (turned.back) {
+				log(std::format("server: {:08X} is of a version the session was played in before: {} stage(s){} set aside then count again", quest.quest, turned.back->stages.size(),
+					turned.back->picks.fills.empty() ? "" : " and the picks"));
+				storyStagesKept.insert(storyStagesKept.end(), turned.back->stages.begin(), turned.back->stages.end());
+			} else if (turned.aside) {
+				++afresh;
+			}
+		}
+		// The dead creatures of such a plugin's quests, in the plan or not: the alias one is listed under may be someone else's
+		// in this version, and a game would kill whoever its quest makes there (QuestAliasDeaths.h). Let go for good, not set
+		// aside: at worst one stands alive again.
+		if (const auto dead = questAliasDeaths.Forget([&](std::uint32_t a_quest) {
+				return std::ranges::any_of(changed, [&](std::uint32_t a_other) { return FormIds::SamePlugin(a_other, a_quest); });
+			});
+			dead != 0) {
+			++revision;
+			log(std::format("server: {} dead creature(s) of quests are off the session's list, as their mod is another version's than when they died", dead));
+			tellAliasDeaths();
+		}
+		if (afresh != 0) {
+			broadcast(Protocol::Encode(Protocol::StoryOffer{ afresh }, Protocol::MessageType::kStoryAsk), true, 0);
+		}
+		for (const auto& picks : stories.AllPicks()) {
+			if (stories.Find(picks.quest) && storyPicksTold.insert(picks.quest).second) {
+				broadcast(Protocol::Encode(picks, Protocol::MessageType::kStoryPicks), true, 0);
+			}
+		}
+	};
+
+	// One quest of the host's plan of quest mods' stories: kept, and told to everyone else as it comes.
+	const auto handleStoryPlan = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		// A plan goes out at once, up to more quests than a second's events: its maker's isn't cut short. It is one plan an ask
+		// (StoryBook::Take), and what is refused counts as an event of theirs like any.
+		if (!a_player.welcomed || (!a_player.local && !stories.Makes(a_player.id) && !allowEvent(a_player))) {
+			return;
+		}
+		auto quest = Protocol::DecodeStoryQuest(a_data);
+		if (!quest) {
+			return;
+		}
+		if (const auto took = stories.Take(*quest, questOf(quest->quest).plugin, a_player.local, a_player.id); took != StoryBook::Took::kYes) {
+			static_cast<void>(stories.Makes(a_player.id) && allowEvent(a_player));
+			refusedOnce(a_player, std::format("story plan ({})", StoryBook::Why(took)), std::format("{:08X}, {} of {}", quest->quest, quest->index + 1, quest->count));
+			return;
+		}
+		quest->plan = stories.Number();  // every game counts its own plans from 1
+		if (quest->IsEnd()) {
+			const auto who = a_player.local ? std::string{ "the host" } : std::format("player {}", a_player.id);
+			log(quest->count == 0 ? std::format("server: {} shares no quest mods' stories", who) : std::format("server: {} shares {} quest(s) of other plugins", who, quest->count));
+		}
+		// As the book took it, which leaves out what no rules file may change.
+		const auto* taken = quest->IsEnd() ? nullptr : stories.Find(quest->quest);
+		if (taken && taken->stages.size() != quest->stages.size()) {
+			log(std::format("server: {} stage(s) of {:08X} in the plan are none a rules file may change, and are left out of it", quest->stages.size() - taken->stages.size(), quest->quest));
+		}
+		broadcast(Protocol::Encode(taken ? *taken : *quest, Protocol::MessageType::kStoryPlan), true, a_player.key);
+		if (quest->IsEnd() && quest->count != 0) {
+			turnStories();
+			takeUpStoryStages();
+		}
+	};
+
+	// Their game would make the plan (kStoryOffer): only where no game hosts, and asked in turn (the tick).
+	const auto handleStoryOffer = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (allowEvent(a_player) && options.hostIdentity == 0 && options.sharedStory && Protocol::DecodeStoryOffer(a_data)) {
+			stories.Offer(a_player.id);
+		}
+	};
+
+	// The places and people a planned quest picked in the game that started it, or a game's question whether it may pick. The first
+	// set is everyone's; one who comes later with another, or with a question, is told that one.
+	const auto handleStoryPicks = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		const auto picks = Protocol::DecodeStoryPicks(a_data);
+		if (!picks) {
+			return;
+		}
+		const auto took = stories.TakePicks(*picks, a_player.id);
+		if (took == StoryBook::Picked::kRefused) {
+			refusedOnce(a_player, "story picks (not those of a quest of the host's plan that runs once)", std::format("{:08X}", picks->quest));
+			return;
+		}
+		const auto packet = Protocol::Encode(*stories.Picks(picks->quest), Protocol::MessageType::kStoryPicks);
+		if (took == StoryBook::Picked::kOther) {
+			send(a_player.key, packet, true);
+			return;
+		}
+		if (took == StoryBook::Picked::kKept) {
+			++revision;  // saved with the session
+		}
+		log(took == StoryBook::Picked::kKept ? std::format("server: player {}'s picks for quest {:08X} are everyone's", a_player.id, picks->quest) :
+											   std::format("server: player {} picks for quest {:08X}", a_player.id, picks->quest));
+		storyPicksTold.insert(picks->quest);
+		broadcast(packet, true, a_player.key);
+		send(a_player.key, packet, true);
+	};
+
+	// A planned story's scene or line takes a player somewhere: told to the others, who go with them (each game judges when).
+	const auto handleStoryMove = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto move = Protocol::DecodeStoryMove(a_data);
+		if (!move) {
+			return;
+		}
+		if (!stories.TakesMove(*move)) {
+			refusedOnce(a_player, "story move (not of a quest of the host's plan, or a rules file keeps the others)", std::format("{:08X} of {:08X}", move->source, move->quest));
+			return;
+		}
+		// Everyone is taken to where it landed: that is where the one who sends it stands, and nowhere else.
+		if (move->step == Protocol::StoryStep::kLanded && !nearLately(a_player, move->cell, move->worldspace, move->x, move->y, move->z, STORY_LANDING)) {
+			refusedOnce(a_player, "story move (its landing isn't where they are)", std::format("{:08X} of {:08X}: cell {:08X}, worldspace {:08X}", move->source, move->quest, move->cell, move->worldspace));
+			return;
+		}
+		// The end of a wait goes through whatever the budget says: the others would wait for good.
+		if (!a_player.local && !(move->IsStage() && !stories.Opens(*move)) && !spend(a_player, &RateBudget::storyMoves, Clock::now())) {
+			refusedOnce(a_player, "story moves past their budget", std::format("{:08X} of {:08X} (and any more until it refills)", move->source, move->quest));
+			return;
+		}
+		move->playerId = a_player.id;
+		if (move->IsStage() && !stories.TakeStage(a_player.id, *move)) {
+			return;
+		}
+		broadcast(Protocol::Encode(*move, Protocol::MessageType::kStoryMove), true, a_player.key);
+	};
+
 	const auto handleQuestStage = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!allowEvent(a_player)) {
 			return;
 		}
 		auto stage = Protocol::DecodeQuestStage(a_data);
-		if (!stage || !Protocol::IsShareableRef(stage->quest) || !withinShare(a_player, kQuestStages)) {
+		if (!stage || !Protocol::IsShareableRef(stage->quest)) {
 			return;
 		}
-		if (questStageKeys.contains(questKey(*stage))) {
+		// What no game in play reports, or none but the host's (StageAuthority): taken from nobody else, kept for nobody,
+		// and no turn-in of it either.
+		if (const auto refusal = stories.Judge(stage->quest, questOf(stage->quest), stage->stage, a_player.local); refusal != StageAuthority::Refusal::kNone) {
+			refusedOnce(a_player, std::format("quest stage ({})", StageAuthority::Why(refusal)), std::format("{:08X} stage {}", stage->quest, stage->stage));
+			return;
+		}
+		const auto now = Clock::now();
+		const bool known = questStageKeys.contains(questKey(*stage));
+		// A joiner's new stages within their budget and all joiners' (QUEST_STAGE_BURST); one the session has costs nothing.
+		if (!known && !a_player.local && !spend(a_player, &RateBudget::questStages, now)) {
+			refusedOnce(a_player, "quest stages past their budget", std::format("{:08X} stage {} (and any more until it refills)", stage->quest, stage->stage));
+			return;
+		}
+		// Theirs to turn in: a stage's reward is taken from a game that said it did the stage (RewardBook::Gate), whoever's
+		// report of it the session kept.
+		rewardGate.Stage(RewardBook::Who(a_player.helloId, a_player.id), stage->quest, stage->stage, now);
+		if (!withinShare(a_player, kQuestStages)) {
+			return;
+		}
+		if (known) {
 			// Kept already: the first report stays, but one kept bare (a session from before stages carried globals,
 			// Protocol 70, or a reporter whose game lacked one) takes the globals a later report of it carries, so a
 			// joiner's game sets it as the chooser's instead of skipping it. Not told to those in the session (they
@@ -5252,12 +6515,13 @@ void Server::Run()
 		}
 		// Kept without a reporter: a WorldState (and so the session file) carries none, and a stage caught
 		// up from the session moves nobody along with whoever did it.
+		const bool earlier = stage->playerId == Protocol::QUEST_STAGE_EARLIER;
 		stage->playerId = 0;
 		questStages.push_back(*stage);
 		questStageKeys.insert(questKey(*stage));
 		// Who did it, stamped whatever the sender said: a stage that moves the player is only followed by a
-		// friend standing with the one who did it.
-		stage->playerId = a_player.id;
+		// friend standing with the one who did it. Nobody did an earlier one just now.
+		stage->playerId = earlier ? 0 : a_player.id;
 		++budgetOf(a_player).added[kQuestStages];
 		noteFill(kQuestStages, questStages.size());
 		touched();
@@ -5275,6 +6539,11 @@ void Server::Run()
 		if (!start) {
 			return;
 		}
+		// A settlement attack's run is the host's game's alone to share (StageAuthority::TakesRadiantStart).
+		if (!StageAuthority::TakesRadiantStart(questOf(start->quest), a_player.local)) {
+			refusedOnce(a_player, "settlement attack's run (only the host's game shares one)", std::format("{:08X}", start->quest));
+			return;
+		}
 		start->playerId = a_player.id;  // the run's origin
 		broadcast(Protocol::Encode(*start, Protocol::MessageType::kRadiantStarted), true, a_player.key);
 	};
@@ -5285,6 +6554,13 @@ void Server::Run()
 		}
 		auto stage = Protocol::DecodeRadiantStage(a_data);
 		if (!stage) {
+			return;
+		}
+		// A stage of a settlement attack's run only of the host's game's run (StageAuthority::TakesRadiantStage): each game
+		// that follows it reports its stages too. The host's game's player ID is its identity's, here now or not.
+		if (const auto host = options.hostIdentity != 0 ? identities.find(options.hostIdentity) : identities.end();
+			!StageAuthority::TakesRadiantStage(questOf(stage->quest), stage->origin, host != identities.end() ? host->second : 0)) {
+			refusedOnce(a_player, "stage of a settlement attack's run that isn't the host's game's", std::format("{:08X} stage {} of player {}'s run", stage->quest, stage->stage, stage->origin));
 			return;
 		}
 		stage->playerId = a_player.id;
@@ -5447,6 +6723,9 @@ void Server::Run()
 			result = HostResult::kNoIdentity;
 		} else {
 			log(std::format("server: player {} was banned by {} ({}; {} banned)", target.id, a_by, entry->Alias(), bans.Size()));
+			if (target.source != 0 && target.transportId == 0) {
+				bannedSources[entry->Id()] = target.source;  // a joiner by address: their address too, for this run
+			}
 			if (!saveBans()) {
 				result = HostResult::kNotSaved;
 			}
@@ -5472,12 +6751,14 @@ void Server::Run()
 	const auto unban = [&](std::uint64_t a_id, std::string_view a_by) {
 		if (a_id == 0) {
 			const auto lifted = bans.Clear();
+			bannedSources.clear();
 			log(std::format("server: every ban lifted by {} ({})", a_by, lifted));
 		} else {
 			const auto alias = BanList::AliasOf(a_id);
 			if (!bans.Remove(a_id)) {
 				return Protocol::HostResult::kNoSuchBan;
 			}
+			bannedSources.erase(a_id);
 			log(std::format("server: {} unbanned by {} ({} banned)", alias, a_by, bans.Size()));
 		}
 		return saveBans() ? Protocol::HostResult::kDone : Protocol::HostResult::kNotSaved;
@@ -5613,6 +6894,28 @@ void Server::Run()
 		log(std::format("server: dev: {} {} for the session as it runs; every game told", a_rule, a_on ? "on" : "off"));
 	};
 
+	// The allowed addresses changed (the host's menu, the console): every UDP listener takes them for its next connection.
+	// Players already in stay. A list that would let in nobody but this machine is refused and the old one kept.
+	const auto setAllowed = [&](const std::string& a_text, std::string_view a_who) {
+		const auto allow = AddressAllowList::Parse(a_text);
+		if (!allow.Usable()) {
+			log(std::format("server: {} gave allowed addresses none of which can be read; the list stays as it was", a_who));
+			return false;
+		}
+		options.allowedAddresses = a_text;
+		for (auto& transport : transports) {
+			if (const auto enet = dynamic_cast<EnetServerTransport*>(transport.get())) {
+				enet->SetAllowList(allow, log);
+			}
+		}
+		if (allow.AllowsAll()) {
+			log(std::format("server: {} turned the allowed addresses off: every address can join", a_who));
+		} else {
+			log(std::format("server: {} set the allowed addresses: {} (and this machine)", a_who, allow.Ranges().size()));
+		}
+		return true;
+	};
+
 	const auto console = [&](std::string_view a_line) {
 		std::vector<std::string_view> words;
 		for (std::string_view rest = a_line; !rest.empty();) {
@@ -5649,7 +6952,14 @@ void Server::Run()
 		};
 		std::uint32_t id = 0;
 		if (command == "help") {
-			log("server: console: players | kick <n> | ban <n> | bans | unban <n | ~alias | all> | password <text> (- removes it) | lock | unlock");
+			log("server: console: players | kick <n> | ban <n> | bans | unban <n | ~alias | all> | password <text> (- removes it) | lock | unlock | "
+				"allowed | allow <address | range | all> | disallow <n | address | range> | clock <n | auto>");
+		} else if (command == "clock" && words.size() == 2 && words[1] == "auto") {
+			clockKeeper.reset();
+			log("server: console: the session's clock is the host's game's, else the lowest player number's");
+		} else if (command == "clock" && number(id)) {
+			clockKeeper = id;
+			log(std::format("server: console: player {}'s game keeps the session's clock while they are here (unless the host's game is)", id));
 		} else if (command == "players") {
 			log(std::format("server: console: {} in the session{}{}", welcomedCount(), locked ? ", locked" : "", password.empty() ? ", no password" : ", password set"));
 			const auto now = Clock::now();
@@ -5701,6 +7011,49 @@ void Server::Run()
 		} else if ((command == "lock" || command == "unlock") && words.size() == 1) {
 			setLocked(command == "lock", "the console");
 			tellHost(Protocol::HostResult::kNone, command == "lock" ? Protocol::HostAction::kLock : Protocol::HostAction::kUnlock);
+		} else if (command == "allowed" && words.size() == 1) {
+			// Masked, as every address in this output is: an entry is named by its number for disallow.
+			const auto allow = AddressAllowList::Parse(options.allowedAddresses);
+			if (allow.AllowsAll()) {
+				log("server: console: every address can join (allow <address or range> starts a list)");
+				return;
+			}
+			log(std::format("server: console: {} allowed, and this machine (disallow <n> takes one off)", allow.Ranges().size()));
+			for (std::size_t i = 0; i < allow.Ranges().size(); ++i) {
+				log(std::format("server: console: allowed {}: {}", i + 1, AddressAllowList::Masked(allow.Ranges()[i])));
+			}
+		} else if ((command == "allow" || command == "disallow") && words.size() == 2) {
+			auto allow = AddressAllowList::Parse(options.allowedAddresses);
+			if (command == "allow" && words[1] == "all") {
+				setAllowed({}, "the console");
+				return;
+			}
+			std::optional<AddressAllowList::Range> range;
+			std::uint32_t index = 0;
+			const auto [indexEnd, indexError] = std::from_chars(words[1].data(), words[1].data() + words[1].size(), index);
+			if (command == "disallow" && indexError == std::errc{} && indexEnd == words[1].data() + words[1].size()) {
+				if (index >= 1 && index <= allow.Ranges().size()) {
+					range = allow.Ranges()[index - 1];
+				} else {
+					log("server: console: no such entry (allowed lists them)");
+					return;
+				}
+			} else {
+				std::string reason;
+				range = AddressAllowList::ParseOne(words[1], reason);
+				if (!range) {
+					log("server: console: " + reason);
+					return;
+				}
+			}
+			if (command == "allow" ? !allow.Add(*range) : !allow.Remove(*range)) {
+				log(command == "allow" ? "server: console: that is on the list already" : "server: console: that is not on the list (allowed lists it)");
+				return;
+			}
+			if (command == "disallow" && allow.AllowsAll()) {
+				log("server: console: that was the last one, so the list is off: every address can join again");
+			}
+			setAllowed(allow.ToText(), "the console");
 		} else {
 			log("server: console: unknown command (help lists them)");
 		}
@@ -5712,8 +7065,22 @@ void Server::Run()
 		if (a_player.kicked) {
 			return;
 		}
-		switch (Protocol::PeekType(a_data).value_or(MessageType{})) {
+		const auto type = Protocol::PeekType(a_data).value_or(MessageType{});
+		// Not in the session yet: only a hello is read (common/WelcomeGate.h). The rest is dropped unread; a count of what a
+		// game wouldn't send then is logged once a minute at most.
+		if (!a_player.welcomed && !WelcomeGate::ServerReads(type)) {
+			if (!WelcomeGate::ServerExpects(type)) {
+				++unwelcomed;
+				if (const auto now = Clock::now(); now - unwelcomedLogged >= std::chrono::minutes(1)) {
+					log(std::format("server: messages dropped unread from connections not in the session yet: {}", std::exchange(unwelcomed, 0)));
+					unwelcomedLogged = now;
+				}
+			}
+			return;
+		}
+		switch (type) {
 		case MessageType::kHello:
+			a_player.containersHeard = 0;
 			// Waiting for the host's answer: their hello is kept, and says no more.
 			if (a_player.awaiting) {
 				break;
@@ -5759,6 +7126,7 @@ void Server::Run()
 			handleDamageAnswer(a_player, a_data);
 			break;
 		case MessageType::kReportContainer:
+			++a_player.containersHeard;
 			handleContainer(a_player, a_data);
 			break;
 		case MessageType::kReportStorage:
@@ -5842,6 +7210,15 @@ void Server::Run()
 		case MessageType::kReportWorkshopPower:
 			handleWorkshopPower(a_player, a_data);
 			break;
+		case MessageType::kReportBuiltStates:
+			handleBuiltStates(a_player, a_data);
+			break;
+		case MessageType::kReportMachineMoves:
+			handleMachineMoves(a_player, a_data);
+			break;
+		case MessageType::kReportBuiltAnims:
+			handleBuiltAnims(a_player, a_data);
+			break;
 		case MessageType::kReportWorkshopDamage:
 			handleWorkshopDamage(a_player, a_data);
 			break;
@@ -5866,6 +7243,18 @@ void Server::Run()
 		case MessageType::kPlayerHit:
 			handlePlayerHit(a_player, a_data);
 			break;
+		case MessageType::kReportStoryPlan:
+			handleStoryPlan(a_player, a_data);
+			break;
+		case MessageType::kStoryOffer:
+			handleStoryOffer(a_player, a_data);
+			break;
+		case MessageType::kReportStoryMove:
+			handleStoryMove(a_player, a_data);
+			break;
+		case MessageType::kReportStoryPicks:
+			handleStoryPicks(a_player, a_data);
+			break;
 		case MessageType::kReportQuestStage:
 			handleQuestStage(a_player, a_data);
 			break;
@@ -5881,8 +7270,14 @@ void Server::Run()
 		case MessageType::kReportShot:
 			handleShot(a_player, a_data);
 			break;
+		case MessageType::kReportKillMove:
+			handleKillMove(a_player, a_data);
+			break;
 		case MessageType::kReportStatus:
 			handleStatus(a_player, a_data);
+			break;
+		case MessageType::kReportLoading:
+			handleLoading(a_player, a_data);
 			break;
 		case MessageType::kReportTime:
 			handleTime(a_player, a_data);
@@ -5914,11 +7309,17 @@ void Server::Run()
 		case MessageType::kReportSpawn:
 			handleSpawn(a_player, a_data);
 			break;
+		case MessageType::kReportQuestAliasDeath:
+			handleQuestAliasDeath(a_player, a_data);
+			break;
 		case MessageType::kBorrowFrame:
 			handleBorrow(a_player, a_data);
 			break;
 		case MessageType::kLendFrame:
 			handleLend(a_player, a_data);
+			break;
+		case MessageType::kReportFrameKit:
+			handleFrameKit(a_player, a_data);
 			break;
 		case MessageType::kReturnFrame:
 			handleReturn(a_player, a_data);
@@ -6027,6 +7428,8 @@ void Server::Run()
                     request->error = std::move(error);
                     break;
                 }
+                // The allowed addresses hold here too (Start said what it left out, and refused a list it can't use).
+                transport->SetAllowList(AddressAllowList::Parse(options.allowedAddresses), log);
                 // A slot a closed listener left is used again.
                 std::size_t slot = 0;
                 while (slot < transports.size() && !dynamic_cast<ClosedTransport*>(transports[slot].get())) {
@@ -6115,6 +7518,7 @@ void Server::Run()
 						// The clock belonged to someone who's gone; the next player brings their own.
 						if (welcomedCount() == 0) {
 							worldTime.reset();
+							clockPace.Forget();
 						}
 					}
 					break;
@@ -6128,6 +7532,14 @@ void Server::Run()
 		}
 		nextTick = now + TICK_INTERVAL;
 		++tick;
+		if (const auto maker = stories.Ask(now)) {
+			for (const auto& [key, player] : players) {
+				if (player.id == *maker && player.welcomed) {
+					log(std::format("server: player {}'s game is asked for the plan of quest mods' stories", player.id));
+					send(key, Protocol::Encode(Protocol::StoryOffer{}, Protocol::MessageType::kStoryAsk), true);
+				}
+			}
+		}
 		{
 			// Companions held for players gone CompanionBook::HOLD are free (a second's lateness is nothing to a 5-minute hold).
 			std::vector<CompanionBook::Change> freed;
@@ -6154,6 +7566,9 @@ void Server::Run()
 		}
 		for (const auto& [rule, on] : TakeDevRules()) {
 			devRule(rule, on);
+		}
+		if (const auto allowed = TakeAllowChange()) {
+			setAllowed(*allowed, "the host");
 		}
 
 		for (auto& [key, player] : players) {

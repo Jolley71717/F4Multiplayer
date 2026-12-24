@@ -63,6 +63,7 @@ namespace StateBuffer
 	constexpr float EXTRAPOLATE_FROM = 10.0f;     // units/second: the newest state says they stand (MoveSync::STOP): not carried on
 	constexpr float CORRECTION = 0.1f;            // seconds: the time constant a correction is eased out with
 	constexpr float SNAP_DISTANCE = 256.0f;       // units: a correction further than this is a jump (setpos, a fast stride): taken at once
+	static_assert(SNAP_DISTANCE == MotionPath::JUMP, "a jump is one distance for the correction, the drawn state and the path");
 
 	struct Snapshot
 	{
@@ -137,6 +138,9 @@ namespace StateBuffer
 		Clock::time_point        handedTo{};  // the newest state's stamp when the last frame sampled: where the path it handed over ends
 		Clock::time_point        framed{};    // when Frame last ran
 		Correction               correction;  // a jump being eased out (Correct)
+		// How old the newest state may be and still be drawn (held there, standing): STALE_AFTER, or longer for a stand-in
+		// kept through a silence (StandInSilence::StaleAfter, which RemotePlayers sets before each Sample).
+		Clock::duration          staleAfter = STALE_AFTER;
 
 		// Takes a state that came at a_now; false (and nothing kept) when it is no newer than the newest held.
 		bool Push(const Protocol::PlayerState& a_state, Clock::time_point a_now)
@@ -178,7 +182,12 @@ namespace StateBuffer
 		{
 			const bool drawing = framed != Clock::time_point{} && a_now - framed <= std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(SLEW_FRAME_LIMIT));
 			const auto after = a_before && drawing ? Sample(a_now) : std::nullopt;
-			if (!after || a_before->state.cell != after->state.cell || a_before->state.worldspace != after->state.worldspace) {
+			// Nor when the state that came is a jump from the one before it (MotionPath::JUMP): the drawn state waits at the
+			// one before and goes there at its time, and nothing of the jump is eased.
+			const auto n = snapshots.size();
+			const bool jumped = n >= 2 && MotionPath::Jumps(snapshots[n - 2].state.x, snapshots[n - 2].state.y, snapshots[n - 2].state.z, snapshots[n - 1].state.x,
+											  snapshots[n - 1].state.y, snapshots[n - 1].state.z);
+			if (!after || jumped || a_before->state.cell != after->state.cell || a_before->state.worldspace != after->state.worldspace) {
 				correction = {};
 				return;
 			}
@@ -332,7 +341,7 @@ namespace StateBuffer
 		std::optional<Sampled> Raw(Clock::time_point a_now) const
 		{
 			const auto& snaps = snapshots;
-			if (snaps.empty() || a_now - snaps.back().stamp > STALE_AFTER) {
+			if (snaps.empty() || a_now - snaps.back().stamp > staleAfter) {
 				return std::nullopt;
 			}
 
@@ -345,8 +354,9 @@ namespace StateBuffer
 				const auto ahead = MotionPath::Ahead({ a_now, a_state.x, a_state.y, a_state.z, a_state.heading }, a_state.cell, a_state.worldspace, snaps, a_next, behind, &Snapshot::stamp);
 				// From the state before too, when there is one in this space: the engine places the stand-in at the time of
 				// its frame (FrameClock.h), which can be a little before this moment, and there it is on the way from that
-				// state, not standing where this moment has it.
-				if (a_next > 0 && a_next <= snaps.size() && snaps[a_next - 1].state.cell == a_state.cell && snaps[a_next - 1].state.worldspace == a_state.worldspace) {
+				// state, not standing where this moment has it. Not from across a jump (MotionPath::JUMP).
+				if (a_next > 0 && a_next <= snaps.size() && snaps[a_next - 1].state.cell == a_state.cell && snaps[a_next - 1].state.worldspace == a_state.worldspace &&
+					!MotionPath::Jumps(snaps[a_next - 1].state.x, snaps[a_next - 1].state.y, snaps[a_next - 1].state.z, a_state.x, a_state.y, a_state.z)) {
 					const auto& before = snaps[a_next - 1];
 					out.path.Add({ before.stamp + behind, before.state.x, before.state.y, before.state.z, before.state.heading });
 				}
@@ -371,6 +381,12 @@ namespace StateBuffer
 				// Don't blend across a cell or worldspace change (doors, fast travel).
 				if (a.state.cell != b.state.cell || a.state.worldspace != b.state.worldspace) {
 					return sampled(b.state, b.state.heading, i, static_cast<float>(b.state.pitch));
+				}
+				// Nor across a jump in one space (a travel, a teleport: MotionPath::JUMP): drawn where it was until the time of
+				// the state past it, then there (its path, from here, ends at the jump: MotionPath::Ahead). Blended, it was
+				// drawn through the ground at thousands of units a second over the gap between the two stamps.
+				if (MotionPath::Jumps(a.state.x, a.state.y, a.state.z, b.state.x, b.state.y, b.state.z)) {
+					return sampled(a.state, a.state.heading, i, static_cast<float>(a.state.pitch));
 				}
 
 				const float span = std::chrono::duration<float>(b.stamp - a.stamp).count();

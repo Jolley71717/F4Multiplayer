@@ -200,4 +200,27 @@ namespace LoungerRescue
 		}
 		return false;
 	}
+
+	// Kellogg's memory's paused look (PausedImod, a blur), on in a save it should not be on in. MQ203 120's IntroDone
+	// (PauseMemoryScenes) puts it on the screen, and only the memory's walk (StartMemory) or its way out (1000, FinishQuest)
+	// takes it off. Up to 0.29.8, 100 and 120 were set in a friend's game too, whose player never walks the memory and
+	// skips its way out: that friend's screen stayed blurred, and every save they made since loads it again (an image-space
+	// modifier lives through a save). So, after each game's start, in a session or not, once our player is in the world: in
+	// no memory's place and not inside Kellogg's (its way in, MQ203 10, done here and its way out not), the look is taken
+	// off. Where it isn't on, that does nothing.
+	struct PausedLook
+	{
+		std::uint32_t imod;    // Fallout4.esm's form ID
+		std::uint32_t quest;   // the memory's quest
+		std::uint16_t wayIn;   // done here: our player went into the memory
+		std::uint16_t wayOut;  // done here: they came out
+	};
+	constexpr PausedLook PAUSED_LOOK{ 0x000D51B8, 0x000229EA, 10, 1000 };
+
+	// Whether the paused look comes off: our player in no memory's place, and not inside the memory (its way in done here
+	// and its way out not: on the way in, the look may be on before the player is moved in).
+	constexpr bool TakesOffPausedLook(bool a_inMemoryPlace, bool a_wayInDone, bool a_wayOutDone)
+	{
+		return !a_inMemoryPlace && (!a_wayInDone || a_wayOutDone);
+	}
 }

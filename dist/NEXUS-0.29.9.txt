@@ -1,0 +1,3 @@
+Security: A friend running a modified copy of the mod can no longer skip or break quests for everyone else. Hosts should update first.
+Security: Another player can no longer take over as host in your game.
+Kellogg's memory no longer leaves a friend's screen blurred, and saves that are already blurred clear up when you load them.

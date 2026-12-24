@@ -13,7 +13,9 @@
 //
 // The ActorState constructor (140CEB250) clears only bits 0-7 and 9-19 of flags2 (`and [rcx+0Ch], 0FFF00100h`, then
 // sets bits 8 and 20): bits 21-31 keep whatever the memory held. The PlayerCharacter is built once, at startup, so on
-// some runs the player starts with the mark on and no animation behind it (2 of 11 rig starts). Starting a game with
+// some runs the player starts with the mark on and no animation behind it (2 of 11 rig starts). Every actor built at run time
+// had the same chance (a friend's stand-in, a spawned NPC): SyncAnimMark::InstallConstructorFix clears the bit in the
+// constructor itself now, and this guard stays for a save made while marked. Starting a game with
 // coc from the main menu or a new game doesn't touch it, and a save made while marked keeps the mark, so that save
 // loads stuck too.
 //

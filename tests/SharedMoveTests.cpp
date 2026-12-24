@@ -741,3 +741,12 @@ TEST("shared move: a piece on a grid or with wires is taken off before it moves 
 		CHECK(!engine.benchSet);
 	}
 }
+
+TEST("shared move: the host's game refuses a move asked from away from the settlement, after the settlement's own refusals")
+{
+	auto facts = Servable();
+	facts.askerAway = true;
+	CHECK(Refusal(facts, Movable()) == Why::kOutOfReach);
+	facts.benchOpened = false;
+	CHECK(Refusal(facts, Movable()) == Why::kBenchUnopened);
+}

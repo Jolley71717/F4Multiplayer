@@ -30,6 +30,15 @@ namespace
 	{
 		return Decoded(a_packets, MT::kTerminalChoice, [](auto a_data) { return Protocol::DecodeTerminalChoice(a_data); });
 	}
+
+	// A player's game in the world (it has said where its player is): the server takes terminal choices only from such.
+	void InTheWorld(Fixture& a_f, PeerId a_peer)
+	{
+		Protocol::PlayerState state;
+		state.sequence = 1;
+		state.worldspace = 0x3C;
+		a_f.fake->Deliver(a_peer, Protocol::Encode(state));
+	}
 }
 
 TEST("terminal rules: the rows are DN035QuestScript's, each with the values its terminals set")
@@ -223,6 +232,8 @@ TEST("terminal rules: the server passes a choice on as its player's, and tells a
 	const auto alice = JoinAs(f, 1, "Alice");
 	const auto bob = JoinAs(f, 2, "Bob");
 	Clear(f, { 1, 2 });
+	InTheWorld(f, 1);
+	InTheWorld(f, 2);
 
 	f.fake->Deliver(1, Protocol::Encode(TerminalChoice{ 99, TARGETING, 0, 500 }, MT::kReportTerminalChoice));  // claims to be someone else's, and old
 	f.fake->Deliver(2, Protocol::Encode(TerminalChoice{ 0, TARGETING, 2 }, MT::kReportTerminalChoice));
@@ -253,6 +264,8 @@ TEST("terminal rules: a joiner is not told a stale choice, nor one whose maker l
 	JoinAs(f, 1, "Alice");
 	JoinAs(f, 2, "Bob");
 	Clear(f, { 1, 2 });
+	InTheWorld(f, 1);
+	InTheWorld(f, 2);
 	f.fake->Deliver(1, Protocol::Encode(TerminalChoice{ 0, STATE, 1 }, MT::kReportTerminalChoice));
 	f.fake->Deliver(2, Protocol::Encode(TerminalChoice{ 0, TARGETING, 2 }, MT::kReportTerminalChoice));
 	REQUIRE(Choices(Received(f, 1)).size() == 1);
@@ -280,6 +293,8 @@ TEST("terminal rules: a new session (another load order after everyone left) for
 	const auto alice = JoinAs(f, 1, "Alice", 0xA11CE);
 	JoinAs(f, 2, "Bob");
 	Clear(f, { 1, 2 });
+	InTheWorld(f, 1);
+	InTheWorld(f, 2);
 	f.fake->Deliver(1, Protocol::Encode(TerminalChoice{ 0, STATE, 1 }, MT::kReportTerminalChoice));
 	REQUIRE(Choices(Received(f, 2)).size() == 1);
 	f.fake->Drop(2);

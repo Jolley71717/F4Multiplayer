@@ -1,11 +1,12 @@
 # questscan.ps1 [-Data <game Data folder>] [-SetsOther | -Moves | -Rules [-Files 2,3] | -PerGame | -Globals [-Quests <regex>] | -DisabledParents | -Companion | -Hostile | -HostileActors |
-# -Quickstarts | -NeverSet [-Show <regex>] | -StoryEvents [-Quests <regex>] | -Own | -GoesBack] [-Safe]: reads the game's own files (Fallout4.esm, DLCCoast.esm, DLCRobot.esm, DLCNukaWorld.esm and their script
+# -Quickstarts | -NeverSet [-Show <regex>] | -StoryEvents [-Quests <regex>] | -Own | -Harms | -Holds | -HoldRows | -GoesBack | -Goals | -WorkshopObjectives | -Imods] [-Safe]: reads the game's own files (Fallout4.esm, DLCCoast.esm, DLCRobot.esm, DLCNukaWorld.esm and their script
 # archives; nothing is written there) and lists every quest stage whose own fragment takes something from the player,
 # unequips them or empties their inventory by a direct call on Game.GetPlayer() or a PlayerRef property, with whether a
 # session shares the quest (what it does not see, such as calls through kmyQuest or a player alias, is listed in
 # src/game/StageRules.h). src/game/StageRules.h's kPays rules (stages a friend's game never sets here) were checked
 # against it; tests/StageRulesTests.cpp and QuestFilterTests.cpp hold what it found. With -SetsOther: the shared quests'
-# stages whose fragment sets a stage of another quest, what src/game/StageRules.h's SETS_ANOTHER was made from. With
+# stages whose fragment sets a stage of another quest, what src/game/StageRules.h's SETS_ANOTHER was made from. With -Targets too:
+# src/game/StageTargets.h's rows, what each of those sets (made with -Safe). With
 # -Moves: the shared quests' stages that move the player, by their own fragment, a script it calls or a stage of any
 # quest it sets or starts (MQ202 300 sets MQ203 10, Kellogg's memories) or a scene it starts (the scene's fragments and
 # the stages its phases set; MQ302Min 1600's charge-planted scene), what src/game/StageRules.h's kMoves is checked
@@ -13,7 +14,10 @@
 # 1 DLCCoast.esm, 2 DLCRobot.esm, 3 DLCNukaWorld.esm; the Automatron and Nuka-World rows were made so; a developer's
 # quickstart, DEBUG in tools/questscan.cs, gets kDebug: never shared, and neither is what it sets, -Quickstarts; a stage
 # that is each player's own, OWN there, gets kOwn, and -Own prints src/game/StageRules.h's OWN_STAGES rows, the same
-# stages, by which the plugin tells an own stage from a payment). With -PerGame:
+# stages, by which the plugin tells an own stage from a payment). With -Harms: every stage
+# that places something at the player (an explosion, creatures), kills or hurts them or casts on them, as -Moves walks
+# them, tab-separated, for the stages OWN names (HarmScan's header says what each column is). With -Holds: what every quest
+# stage takes from the player (controls, sight, a spell) and gives back, and with -HoldRows: src/game/StageRules.h's HOLDS. With -PerGame:
 # the quests shared by their type that the story manager starts with targets each game picks itself,
 # src/game/QuestFilter.h's PER_GAME. With -Safe: src/game/QuestFilter.h's SAFE (the quests the host's sQuests = safe
 # shares, by the rule there; the quests in ALLOW_OUTCOMES in tools/questscan.cs pass it with stages that turn a faction
@@ -84,14 +88,34 @@
 # open: MS07 99 sets its 5; OrderScan in tools/questscan.cs says how), one row for each stage between the two that the
 # quest goes on to afterwards (read by hand there, NEXT): a friend's such stage is then taken although it is below the
 # quest's current stage.
-param([switch]$Companion, [string[]]$Quests, [string]$Function, [string[]]$Actors, [string]$Data = 'F:\SteamLibrary\steamapps\common\Fallout 4\Data', [switch]$SetsOther, [switch]$Moves, [switch]$Rules,
-	[string[]]$Files = @(2, 3), [switch]$PerGame, [switch]$Safe, [switch]$Globals, [switch]$Achievements, [switch]$DisabledParents, [switch]$Hostile, [switch]$HostileActors, [switch]$Quickstarts, [switch]$NeverSet, [string]$Show = '', [switch]$StoryEvents, [switch]$Own, [switch]$GoesBack,
+# With -Goals (and -Safe): src/game/StageRules.h's OPEN_GOALS rows, the stages of goals that one stage shows together and
+# that can be done in any order, each asking the same count or next stage (GoalScan in tools/questscan.cs says which): a
+# friend's such stage is taken below the quest's current stage while its objective is still open.
+# With -WorkshopObjectives: every quest's settlement objectives (WorkshopParentScript's workshopObjectives), which each
+# game counts on its own workbench, with whether its count takes a completion back (rollbackObjective) and whether the
+# done stage completes the objective itself, and src/game/WorkshopObjectives.h's KEPT rows (WorkshopObjectiveScan in
+# tools/questscan.cs says which): in a session, where such a done stage is done, its objective is kept completed.
+# With -Imods: the shared quests' stages that put an image-space effect on the screen (an ImageSpaceModifier applied, or
+# the HUD put in memory mode), by their fragment, a script they call, a stage they set or a scene they start (ImodScan in
+# tools/questscan.cs says how): what src/game/StageRules.h's SOLO rows were checked against (Kellogg's memory's
+# PausedImod, MQ203 100 and 120, stays on in a friend's game that never runs the memory's way out).
+# With -Facts -Quests 'Edid:stage,stage;Edid' (or all): for those stages (every stage of a quest named alone; with all, of
+# every quest shared by its type, a finale or a dialogue quest), the facts the plugin's classifier (common/QuestClassifier.h)
+# walks and this scan's verdicts on them (-Moves' walk, -Rules' wait, -Hostile's rows with no hand input), what
+# tests/QuestClassifierTests.cpp checks the C++ walk against. They hold the game's script code as the walk reads it, so they
+# are written outside the repository: to %TEMP%\F4MP-QuestFacts.txt (or -Out, which may not be in the repository but for its
+# build folder); -PexOut <folder> copies the recorded scripts' .pex there too. With -Verdicts as well, only each stage's
+# decision inputs and verdicts (the calls it reaches with the forms they touch, unordered; the verdicts), written to
+# tests/data/QuestVerdicts.txt (or -Out). FactScan in tools/questscan.cs says what is recorded.
+param([switch]$Companion, [string[]]$Quests, [string]$Function, [string[]]$Actors, [string]$Data = 'F:\SteamLibrary\steamapps\common\Fallout 4\Data', [switch]$SetsOther, [switch]$Targets, [switch]$Moves, [switch]$Rules,
+	[string[]]$Files = @(2, 3), [switch]$PerGame, [switch]$Safe, [switch]$Holds, [switch]$HoldRows, [switch]$Harms, [switch]$Globals, [switch]$Achievements, [switch]$DisabledParents, [switch]$Hostile, [switch]$HostileActors, [switch]$Quickstarts, [switch]$NeverSet, [string]$Show = '', [switch]$StoryEvents, [switch]$Own, [switch]$GoesBack, [switch]$Goals, [switch]$WorkshopObjectives, [switch]$Imods,
+	[switch]$Facts, [switch]$Verdicts, [string]$PexOut = '',
 	[string]$Out = (Join-Path $PSScriptRoot '..\src\game\DisabledParents.h'))
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'questscan.cs')) -ReferencedAssemblies System.Core -Language CSharp
 if ($DisabledParents) {
 	$result = [ParentScan]::Run($Data)
-	[IO.File]::WriteAllText([IO.Path]::GetFullPath($Out), $result.Header)  # ASCII, CRLF
+	[IO.File]::WriteAllText([IO.Path]::GetFullPath($Out), $result.Header)  # ASCII, LF, as the repository keeps it
 	$result.Report
 	"# wrote $($result.Count) entries to $([IO.Path]::GetFullPath($Out))"
 	return
@@ -99,21 +123,43 @@ if ($DisabledParents) {
 $filter = Join-Path $PSScriptRoot '..\src\game\QuestFilter.h'
 $radiants = Join-Path $PSScriptRoot '..\src\game\RadiantRules.h'
 $stageRules = Join-Path $PSScriptRoot '..\src\game\StageRules.h'
+if ($Facts) {
+	$repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..')).TrimEnd('\') + '\'
+	if (-not $PSBoundParameters.ContainsKey('Out')) {
+		$Out = if ($Verdicts) { Join-Path $repo 'tests\data\QuestVerdicts.txt' } else { Join-Path ([IO.Path]::GetTempPath()) 'F4MP-QuestFacts.txt' }
+	}
+	$Out = [IO.Path]::GetFullPath($Out)
+	foreach ($path in @($Out, $(if ($PexOut) { [IO.Path]::GetFullPath($PexOut) + '\' }))) {
+		if (-not $Verdicts -and $path -and $path.StartsWith($repo, [StringComparison]::OrdinalIgnoreCase) -and -not $path.StartsWith($repo + 'build\', [StringComparison]::OrdinalIgnoreCase)) {
+			throw "-Facts writes the game's script code: $path is in the repository (write it outside it, or under build)"
+		}
+	}
+	$text = [FactScan]::Run($Data, [string[]]$Quests, $(if ($Verdicts) { '' } else { $PexOut }), -not $Verdicts)
+	[IO.File]::WriteAllText($Out, $text)  # ASCII, CRLF
+	"# wrote $Out ($($text.Length) bytes)"
+	return
+}
+if ($WorkshopObjectives) { [WorkshopObjectiveScan]::Run($Data); return }
+if ($Imods) { [ImodScan]::Run($Data); return }
 if ($Function) { [MoveScan]::Dump($Data, $Function); return }
 if ($Actors) { [ParentScan]::Actors($Data, [string[]]$Actors); return }
 if ($Companion) { [CompanionScan]::Run($Data, $filter, $stageRules, [string[]]$Quests); return }
 if ($Globals) { [void][SafeScan]::Load($Data, $filter, $radiants, $stageRules); [GlobalScan]::Run(($Quests -join '|')); return }  # one -Quests for both scans: a list here is alternatives
 if ($StoryEvents) { [void][SafeScan]::Load($Data, $filter, $radiants, $stageRules); [StoryEventScan]::Run($radiants, (Join-Path $PSScriptRoot '..\common\AttackBook.h'), ($Quests -join '|')); return }
-if ($Safe -and -not ($Rules -or $SetsOther -or $Moves -or $Achievements -or $Hostile -or $Quickstarts -or $NeverSet -or $Own -or $GoesBack -or $HostileActors)) { [SafeScan]::Run($Data, $filter, $radiants, $stageRules); return }
-if ($Safe -or $Hostile -or $Quickstarts -or $NeverSet -or $Own -or $GoesBack -or $HostileActors) { [void][SafeScan]::Load($Data, $filter, $radiants, $stageRules) }
+if ($Safe -and -not ($Rules -or $SetsOther -or $Moves -or $Achievements -or $Hostile -or $Quickstarts -or $NeverSet -or $Own -or $GoesBack -or $Goals -or $HostileActors)) { [SafeScan]::Run($Data, $filter, $radiants, $stageRules); return }
+if ($Safe -or $Hostile -or $Quickstarts -or $NeverSet -or $Own -or $GoesBack -or $Goals -or $HostileActors) { [void][SafeScan]::Load($Data, $filter, $radiants, $stageRules) }
+if ($Holds) { [HoldScan]::Run($Data); return }
+if ($HoldRows) { [HoldScan]::Rows($Data); return }
+if ($Harms) { [HarmScan]::Run($Data); return }
 if ($Own) { [RuleScan]::OwnStages($Data); return }
 if ($Hostile) { [HostileScan]::Run($Data); return }
 if ($HostileActors) { [ActorScan]::Run($Data); return }
 if ($Quickstarts) { [QuickstartScan]::Run($Data); return }
 if ($GoesBack) { [OrderScan]::Run($Data); return }
+if ($Goals) { [GoalScan]::Run($Data); return }
 if ($NeverSet) { [ParentScan]::NeverSet($Data, $Show); return }
 if ($Moves) { [MoveScan]::Run($Data) }
-elseif ($SetsOther) { [CrossScan]::Run($Data) }
+elseif ($SetsOther) { [CrossScan]::Run($Data, [bool]$Targets) }
 elseif ($Rules) { [RuleScan]::Run($Data, [int[]]($Files -split ','), [bool]$Safe) }  # split: under powershell -File, -Files 0,1,2,3 is one string (as int[] it reads 123)
 elseif ($PerGame) { [PerGameScan]::Run($Data, $radiants) }
 elseif ($Achievements) { [AchievementScan]::Run($Data) }

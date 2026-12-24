@@ -140,7 +140,7 @@ void NetClient::Run(std::string a_address, std::uint16_t a_defaultPort)
 				}
 				break;
 			case ENET_EVENT_TYPE_DISCONNECT:
-				failure = connected || heard ? Failure::kLost : Failure::kNoAnswer;
+				failure = EnetFailure(connected || heard, event.data);
 				enetUp = false;
 				connected = false;
 				stopRequested = true;

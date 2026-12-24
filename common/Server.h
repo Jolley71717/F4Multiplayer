@@ -3,6 +3,7 @@
 #include "Protocol.h"
 #include "Transport.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -10,6 +11,8 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -28,6 +31,11 @@ public:
 		std::size_t   maxPlayers = 4;
 		std::string   password;  // empty = no password
 
+		// The only source addresses that may connect over UDP, as the setting is written (common/AddressAllowList.h: IPv4
+		// addresses and CIDR ranges, split by commas or spaces). Empty = every address. This machine is always let in,
+		// and Steam connections don't come through it. Start refuses a list that names entries but none it can read.
+		std::string allowedAddresses;
+
 		// A joiner who comes by address (over a UDP connection from another machine: ServerTransport::Source) waits
 		// until the host's own game lets them in (HostAction::kAdmit), is turned away (kRefuse) or it takes too long.
 		// Steam friends, the host's own game and anyone returning to the session are never asked about. Off on a
@@ -38,10 +46,10 @@ public:
 		// connect through Steam instead.
 		bool udpLoopbackOnly = false;
 
-		// The Hello::identity of the game this server runs in (0: none, a dedicated server). That game,
-		// connecting from this machine, is the host: its clock is the session's, and an NPC it finds
-		// already dead in its save is dead for everyone. Any other connection from this machine (a bot, a
-		// tunnel to another PC) is an ordinary player.
+		// The Hello::identity of the game this server runs in (0: none, a dedicated server). That game, connecting from
+		// this machine and showing this run's host token (HostToken), is the host: its clock is the session's, and an NPC
+		// it finds already dead in its save is dead for everyone. Any other connection from this machine (a bot, a tunnel
+		// to another PC) is an ordinary player, and any other hello with this identity, from anywhere, is refused.
 		std::uint64_t hostIdentity = 0;
 
 		// Players can hurt each other (their hits on each other's stand-ins are passed on).
@@ -73,6 +81,17 @@ public:
 		// game has no limit. Generous: a player picks up and kills a few hundred things an hour.
 		std::size_t maxWorldEntriesPerPlayer = 15000;
 		std::size_t maxWorkshopItemsPerPlayer = 10000;
+		// Of those, what one player's game may keep at one settlement (its workbench): every other game places a copy of each
+		// piece there, in one place. Room for a very big settlement (a few thousand pieces); the host's own game has no limit.
+		// --max-share scales it with the share (SettlementShareOf).
+		std::size_t maxWorkshopItemsPerSettlement = 4000;
+		// What a player's share of built objects gives them at one settlement: the same part of it as the defaults (4000 of
+		// 10000), and room for one piece at least.
+		[[nodiscard]] static constexpr std::size_t SettlementShareOf(std::size_t a_share)
+		{
+			const std::size_t part = a_share / 5 * 2 + a_share % 5 * 2 / 5;
+			return part > 0 ? part : 1;
+		}
 		// Objects one player's game may give a kept place to (ObjectMovers::Places) in one server run. Well under its
 		// 2048 (MAX_PLACES): a full Places forgets the place kept longest, so a joiner's made-up objects can't push out
 		// the host's places. Held to at most a quarter of maxObjectPlaces (512) whatever is set (--max-share sets it with
@@ -133,6 +152,10 @@ public:
 		std::string banFile;
 	};
 
+	// The refusal of a hello with Options::hostIdentity that isn't the host's own game (no host token, or not from this
+	// machine): another game sharing that player.id file, which makes a new one once the file is gone.
+	static constexpr std::string_view HOST_IDENTITY_REFUSAL = "This game has the host's identity: on this PC, delete F4Multiplayer_player.id and join again";
+
 	using LogFn = std::function<void(std::string_view)>;
 
 	explicit Server(LogFn a_log);
@@ -147,19 +170,35 @@ public:
 	// Stops the server thread; the session file is written first.
 	void Stop();
 
+	// The host's token for this run (Options::hostIdentity set): Protocol::PROOF_SIZE random bytes made by Start, which the
+	// host's own game, in this process, puts in its hello's proof to its own server over this machine's loopback. Empty on
+	// a dedicated server or before Start. Set before the server thread starts, read-only while it runs. Never logged.
+	[[nodiscard]] std::span<const std::uint8_t> HostToken() const;
+
 	// Writes the session file on the server thread's next tick, changed or not (the host's game is saving:
 	// the file is then never older than the host's save). Any thread.
 	void RequestSave() { saveRequested = true; }
 
 	// A line typed at the dedicated server's console (help, players, kick <n>, ban <n>, bans, unban <n|alias|all>,
-	// password [<text> | -], lock, unlock): carried out on the server thread's next tick, the answer in the log. The
-	// console is the server's owner, as the host's own game is in a hosted one. Any thread.
+	// password [<text> | -], lock, unlock, allow <address | range | all>, disallow <n | address | range>, allowed): carried out
+	// on the server thread's next tick, the answer in the log. The console is the server's owner, as the host's own game is
+	// in a hosted one. Any thread.
 	void Console(std::string a_line)
 	{
 		std::lock_guard lock{ consoleMutex };
 		if (consoleLines.size() < 64) {
 			consoleLines.push_back(std::move(a_line));
 		}
+	}
+
+	// The host's own game changed the allowed addresses (its menu, Host controls): a_text, as Options::allowedAddresses is
+	// written, holds for every new UDP connection from the server thread's next tick on; players already in stay. A list
+	// that names entries but none that can be read is refused (logged) and the old one kept. In-process only, never from a
+	// packet. Any thread.
+	void SetAllowedAddresses(std::string a_text)
+	{
+		std::lock_guard lock{ consoleMutex };
+		allowChange = std::move(a_text);
 	}
 
 	// The dev channel's `rules set` on the host (the rig: a rule tried both ways in one session): a_rule ("perPlayerLoot" or
@@ -235,9 +274,16 @@ private:
 		std::lock_guard lock{ consoleMutex };
 		return std::exchange(devRules, {});
 	}
+	std::optional<std::string> TakeAllowChange()
+	{
+		std::lock_guard lock{ consoleMutex };
+		return std::exchange(allowChange, std::nullopt);
+	}
 
 	LogFn                                         log;
 	Options                                       options;
+	std::array<std::uint8_t, Protocol::PROOF_SIZE> hostToken{};  // HostToken, while hasHostToken
+	bool                                          hasHostToken = false;
 	std::vector<std::unique_ptr<ServerTransport>> transports;
 	std::thread                                   thread;
 	std::atomic<bool>                             running{ false };
@@ -247,4 +293,5 @@ private:
 	std::mutex                                    consoleMutex;
 	std::vector<std::string>                      consoleLines;
 	std::vector<std::pair<std::string, bool>>     devRules;
+	std::optional<std::string>                    allowChange;
 };

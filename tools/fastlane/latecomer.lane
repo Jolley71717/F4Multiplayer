@@ -1,0 +1,77 @@
+# Our game as the one who joins late (docs/MOD-QUEST-SHARING.md): bots do a mission of the test plugin while the game is away. Its
+# script waits a time nobody can tell beforehand, takes the controls, holds the screen black, moves the player and waits until they
+# are there, and the stage that gives all of it back is done before the game is back. About five minutes.
+#   tools\fastlane.ps1 latecomer
+# The lane's own server has no game to read the mods with, so it asks ours for the plan, and a bot stays all along to keep it.
+# Needs the repository's test plugin (tools\rig\testmod\README.md) in the game's load order, for the run only. Before the game
+# starts, set sStory = shared, bDevChannel = true and bHost = false in F4Multiplayer.ini. Any save out of the opening.
+# 00001E47 is DmndValentines01.
+title a mission done while our player was away moves nobody, holds no screen and no controls, and comes to its end
+server --shared-story --max-players 8
+
+step plan
+need game
+dev stories on
+expect reply 'set=on'
+dev net leave
+wait 3
+dev net connect 127.0.0.1:$PORT
+wait until server 's game is asked for the plan of quest mods' 60 -- a server with no game asks ours
+wait until server 'server: player [0-9]+ shares [1-9][0-9]* quest' 120 -- and gets the plan
+set STORY 'quests edid:F4MPTestStory' '([0-9A-F]{8})'
+set STORYLOW 'quests edid:F4MPTestStory' '[0-9A-F]{2}0*([1-9A-F][0-9A-F]*) F4MPTestStory '
+bot kay --seconds 900
+wait until bot:kay 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- the friend who stays has it from the server
+log SSTORY bot:kay 'story plan [0-9]+: ([0-9a-f]{1,2}0*$STORYLOW) with' -- a bot sends the session's numbers, which may differ from this game's
+
+step late
+need game
+dev console coc DmndValentines01
+wait 12
+dev net leave -- away until it joins again
+wait 5
+bot max --quest $SSTORY:90
+wait 10
+bot lee --quest $SSTORY:95
+wait 10
+dev net connect 127.0.0.1:$PORT
+wait until game 'the script of [0-9A-F]{8} stage 90 came to its end, kept off our player' 150 -- the loop ended too
+wait 10
+dev stages $STORY
+expect reply 'done\([0-9]+\)=([0-9]+,)*90,95(,| )' -- both stages are done, the second after the first one's script
+dev status
+expect reply 'cell=00001E47' -- our player wasn't moved
+dev net status
+expect reply 'leftOut=[1-9]' -- the controls, the screen and the move were left out
+expect game none 'StoryShare: a script of [0-9A-F]{8} took the player.s controls'
+dev fade
+expect reply 'faderMenu=false' -- and no fade holds the screen
+
+step entries
+need game
+dev console coc DmndValentines01
+wait 12
+dev net leave -- away again: a stage with three entries, of which the game refuses the first and the last
+wait 5
+bot ned --quest $SSTORY:96
+wait 10
+bot ola --quest $SSTORY:97
+wait 10
+dev net connect 127.0.0.1:$PORT
+wait until game 'entry 2 of [0-9A-F]{8} stage 96 is done, and another.s script still runs, kept off our player' 90 -- the last one's end says nothing of the second
+wait until game 'the script of [0-9A-F]{8} stage 96 came to its end, kept off our player' 150
+wait 10
+dev stages $STORY
+expect reply 'done\([0-9]+\)=([0-9]+,)*96,([0-9]+,)*97(,| )'
+dev status
+expect reply 'cell=00001E47' -- moved by none of the three
+expect game none 'StoryShare: a script of [0-9A-F]{8} took the player.s controls'
+dev fade
+expect reply 'faderMenu=false'
+
+step after
+need game
+bot ann --quest $SSTORY:98
+wait 45
+dev status
+expect reply 'cell=0002A728' -- and the next live move takes our player along

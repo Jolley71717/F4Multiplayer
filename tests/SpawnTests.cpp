@@ -33,6 +33,7 @@ namespace
 	constexpr std::uint32_t NPC = 0x0001F001;      // a plugin's reference
 	constexpr std::uint32_t FRAME = 0x0019DED9;    // a power armor frame's base (furniture)
 	constexpr std::uint32_t OTHER_FRAME = 0x0019DEDA;
+	constexpr std::uint32_t HANDLE = 0x00100007;  // the handle of whichever reference of ours a test shares
 
 	Protocol::Spawn Raider(std::uint32_t a_id, float a_x = 1000.0f)
 	{
@@ -463,6 +464,8 @@ TEST("spawns: what an owner's game says of its spawn reaches the others, and nob
 	Fixture    f;
 	const auto alice = JoinAs(f, 1, "Alice");
 	const auto bob = JoinAs(f, 2, "Bob");
+	StandAt(f, 1, 0, 0x3C, 0.0f, 0.0f, 0.0f);  // both in the world, together: a hit is judged by where they are
+	StandAt(f, 2, 0, 0x3C, 500.0f, 0.0f, 0.0f);
 	f.fake->Deliver(1, Report(Raider(SPAWN)));
 	Clear(f, { 1, 2 });
 
@@ -558,29 +561,29 @@ TEST("spawns: our book asks once, again when unanswered, and waits after a refus
 	constexpr std::uint32_t LOCAL = 0xFF000ABC;
 	constexpr std::uint32_t US = 1, FRIEND = 2;
 
-	const auto first = ours.Offer(LOCAL, T0, isTaken);
+	const auto first = ours.Offer(LOCAL, HANDLE, T0, isTaken);
 	REQUIRE(first);
 	CHECK(*first == LOCAL);
-	CHECK(!ours.Offer(LOCAL, T0 + 1s, isTaken));
+	CHECK(!ours.Offer(LOCAL, HANDLE, T0 + 1s, isTaken));
 	CHECK(ours.IdOf(LOCAL) == 0);  // not granted yet
-	CHECK(ours.Offer(LOCAL, T0 + SpawnBook::Ours::ANSWER_WAIT, isTaken) == first);  // never answered: asked again
+	CHECK(ours.Offer(LOCAL, HANDLE, T0 + SpawnBook::Ours::ANSWER_WAIT, isTaken) == first);  // never answered: asked again
 
 	// Refused for a friend's spawn under that id: another id, after a wait.
 	CHECK(ours.Answered(LOCAL, FRIEND, US, T0 + 6s));
 	CHECK(!ours.Holds(LOCAL));
-	CHECK(!ours.Offer(LOCAL, T0 + 7s, isTaken));
-	const auto second = ours.Offer(LOCAL, T0 + 6s + SpawnBook::Ours::REFUSED_WAIT, isTaken);
+	CHECK(!ours.Offer(LOCAL, HANDLE, T0 + 7s, isTaken));
+	const auto second = ours.Offer(LOCAL, HANDLE, T0 + 6s + SpawnBook::Ours::REFUSED_WAIT, isTaken);
 	REQUIRE(second);
 	CHECK(*second != LOCAL);
 	CHECK(ours.Answered(*second, US, US, T0 + 20s));
 	CHECK(ours.IdOf(LOCAL) == *second);
 	CHECK(ours.LocalOf(*second) == LOCAL);
-	CHECK(!ours.Offer(LOCAL, T0 + 60s, isTaken));  // granted: nothing more to ask
+	CHECK(!ours.Offer(LOCAL, HANDLE, T0 + 60s, isTaken));  // granted: nothing more to ask
 
 	// An id a friend's game shares is never asked for.
 	constexpr std::uint32_t OTHER = 0xFF000DEF;
 	taken.insert(OTHER);
-	const auto third = ours.Offer(OTHER, T0, isTaken);
+	const auto third = ours.Offer(OTHER, HANDLE, T0, isTaken);
 	REQUIRE(third);
 	CHECK(*third != OTHER);
 	CHECK(!ours.Answered(SPAWN2, US, US, T0));  // never ours
@@ -588,9 +591,9 @@ TEST("spawns: our book asks once, again when unanswered, and waits after a refus
 	// No more than our share at once.
 	SpawnBook::Ours full;
 	for (std::uint32_t i = 0; i < SpawnBook::Ours::MAX; ++i) {
-		CHECK(full.Offer(0xFF010000 + i, T0, isTaken));
+		CHECK(full.Offer(0xFF010000 + i, HANDLE, T0, isTaken));
 	}
-	CHECK(!full.Offer(0xFF020000, T0, isTaken));
+	CHECK(!full.Offer(0xFF020000, HANDLE, T0, isTaken));
 }
 
 TEST("spawns: a copy is placed near us beside its owner, and goes when we leave it or its owner lets it go")
@@ -1168,7 +1171,7 @@ TEST("spawns: two games share an ambush through the server, and the joiner's kil
 	};
 
 	// Alice's game made a raider: shared under its own id.
-	const auto id = aliceOurs.Offer(RAIDER_HERE, T0, [&](std::uint32_t a_id) { return aliceTheirs.Knows(a_id); });
+	const auto id = aliceOurs.Offer(RAIDER_HERE, HANDLE, T0, [&](std::uint32_t a_id) { return aliceTheirs.Knows(a_id); });
 	REQUIRE(id);
 	auto raider = Raider(*id);
 	f.fake->Deliver(1, Report(raider));
@@ -1183,7 +1186,7 @@ TEST("spawns: two games share an ambush through the server, and the joiner's kil
 	CHECK(bobTheirs.IdOf(COPY) == *id);
 
 	// Bob's game made one of its own, with the number Alice's spawn has: it asks for another id.
-	const auto bobId = bobOurs.Offer(BOB_RAIDER, T0, [&](std::uint32_t a_id) { return bobTheirs.Knows(a_id); });
+	const auto bobId = bobOurs.Offer(BOB_RAIDER, HANDLE, T0, [&](std::uint32_t a_id) { return bobTheirs.Knows(a_id); });
 	REQUIRE(bobId);
 	CHECK(*bobId != *id);
 	f.fake->Deliver(2, Report(Raider(*bobId)));
@@ -1535,7 +1538,7 @@ TEST("spawns: a frame one game made goes through the server as a spawn: a joiner
 	};
 
 	// Alice's game shares her suit, parked at her station, before Bob joins.
-	const auto id = aliceOurs.Offer(SUIT_HERE, T0, taken);
+	const auto id = aliceOurs.Offer(SUIT_HERE, HANDLE, T0, taken);
 	REQUIRE(id);
 	CHECK(aliceOurs.Shares(SUIT_HERE));
 	f.fake->Deliver(1, Report({ 0, *id, FRAME, 0, WORLD, 1000.0f, 2000.0f, 100.0f, 0.5f }));
@@ -1583,8 +1586,8 @@ TEST("spawns: a frame one game made goes through the server as a spawn: a joiner
 	// Out of it, somewhere else: once her book's wait is over it is shared again, under the same id, where it stands now.
 	answers(T0 + 1s);
 	CHECK(!aliceOurs.Holds(*id));
-	CHECK(!aliceOurs.Offer(SUIT_HERE, T0 + 2s, taken));
-	const auto again = aliceOurs.Offer(SUIT_HERE, T0 + 1s + SpawnBook::Ours::REFUSED_WAIT, taken);
+	CHECK(!aliceOurs.Offer(SUIT_HERE, HANDLE, T0 + 2s, taken));
+	const auto again = aliceOurs.Offer(SUIT_HERE, HANDLE, T0 + 1s + SpawnBook::Ours::REFUSED_WAIT, taken);
 	REQUIRE(again);
 	CHECK(*again == *id);
 	f.fake->Deliver(1, Report({ 0, *again, FRAME, 0, WORLD, 1300.0f, 2000.0f, 100.0f, 1.0f }));
@@ -1685,8 +1688,8 @@ TEST("spawns: two games that rolled one encounter each share their raiders throu
 	};
 
 	// Both games cross the trigger: each shares its raider, standing at the marker.
-	const auto aliceId = aliceOurs.Offer(ALICE_RAIDER, T0, [&](std::uint32_t a_id) { return aliceTheirs.Knows(a_id); });
-	const auto bobId = bobOurs.Offer(BOB_RAIDER, T0, [&](std::uint32_t a_id) { return bobTheirs.Knows(a_id); });
+	const auto aliceId = aliceOurs.Offer(ALICE_RAIDER, HANDLE, T0, [&](std::uint32_t a_id) { return aliceTheirs.Knows(a_id); });
+	const auto bobId = bobOurs.Offer(BOB_RAIDER, HANDLE, T0, [&](std::uint32_t a_id) { return bobTheirs.Knows(a_id); });
 	REQUIRE(aliceId && bobId);
 	f.fake->Deliver(1, Report(Raider(*aliceId)));
 	f.fake->Deliver(2, Report(Raider(*bobId)));
@@ -1712,4 +1715,30 @@ TEST("spawns: two games that rolled one encounter each share their raiders throu
 	deliver(2, bobOurs, bobTheirs, bob);
 	CHECK(bobTheirs.Decide(*aliceId, ours, T0) == Act::kForget);
 	CHECK(bobOurs.IdOf(BOB_RAIDER) == *bobId);
+}
+
+TEST("spawns: a spawn's death covers its killer's kill XP, its owner's own or a friend's its owner's game names")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	JoinAs(f, 3, "Carol");
+	f.fake->Deliver(1, Report(Raider(SPAWN)));
+	f.fake->Deliver(1, Report(Raider(SPAWN2)));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::ActorHealth{ SPAWN2, 0.5f }, MT::kReportDamage));  // Bob fights the second
+	Clear(f, { 1, 2, 3 });
+	const auto xp = [](float a_xp) { return Protocol::Encode(Protocol::XpGain{ 0, a_xp }, MT::kReportXp); };
+
+	// Alice's own kill of the first, then its XP.
+	f.fake->Deliver(1, Protocol::Encode(Protocol::ActorDeath{ .refId = SPAWN, .playerId = 999, .killed = true, .x = 1000.0f, .y = 2000.0f, .z = 100.0f }, MT::kReportDeath));
+	f.fake->Deliver(1, xp(60.0f));
+	// Bob's XP for the second comes before Alice's game reports his blow killed it: it waits for the death.
+	f.fake->Deliver(2, xp(90.0f));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::ActorDeath{ .refId = SPAWN2, .playerId = 999, .x = 1000.0f, .y = 2000.0f, .z = 100.0f, .killerId = bob }, MT::kReportDeath));
+	const auto toCarol = Decoded(Received(f, 3), MT::kPartyXp, [](auto a_data) { return Protocol::DecodeXpGain(a_data); });
+	REQUIRE(toCarol.size() == 2);
+	CHECK(toCarol[0].playerId == alice);
+	CHECK(toCarol[0].xp == 60.0f);
+	CHECK(toCarol[1].playerId == bob);
+	CHECK(toCarol[1].xp == 90.0f);
 }

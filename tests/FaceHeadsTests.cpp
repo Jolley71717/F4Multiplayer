@@ -69,6 +69,60 @@ TEST("face heads: a face over the sculpt limit keeps the same lowest ids whateve
 	CHECK(few.front().id == 3);
 }
 
+namespace
+{
+	struct Layer
+	{
+		std::uint16_t id;
+		std::uint8_t  value;
+	};
+	constexpr auto LAYER_DRAWS = [](const Layer& a_layer) { return a_layer.value > 0; };
+}
+
+TEST("face heads: a makeup mod's face over the tint limit keeps the layers that draw, late in the list")
+{
+	// A face edited with a makeup mod: 150 layers at strength 0 first, then its makeup.
+	std::vector<Layer> face;
+	for (std::uint16_t i = 0; i < 150; ++i) {
+		face.push_back({ i, 0 });
+	}
+	face.push_back({ 1001, 80 });
+	face.push_back({ 1002, 100 });
+	face.push_back({ 1003, 40 });
+	CHECK(FaceHeads::DrawnFirstAndCap(face, 96, LAYER_DRAWS) == 0);
+	CHECK(face.size() == 96);
+	// The makeup goes first, in its own order, then the blank layers in theirs.
+	CHECK(face[0].id == 1001);
+	CHECK(face[1].id == 1002);
+	CHECK(face[2].id == 1003);
+	CHECK(face[3].id == 0);
+	CHECK(face[95].id == 92);
+}
+
+TEST("face heads: a face within the tint limit is sent exactly as the game keeps it")
+{
+	std::vector<Layer> face{ { 5, 0 }, { 6, 30 }, { 7, 0 }, { 8, 100 } };
+	const auto         before = face;
+	CHECK(FaceHeads::DrawnFirstAndCap(face, 96, LAYER_DRAWS) == 0);
+	CHECK(face.size() == before.size());
+	for (std::size_t i = 0; i < face.size(); ++i) {
+		CHECK(face[i].id == before[i].id);
+	}
+}
+
+TEST("face heads: more layers that draw than the tint limit says how many are left out")
+{
+	std::vector<Layer> face;
+	for (std::uint16_t i = 0; i < 110; ++i) {
+		face.push_back({ i, 50 });
+	}
+	face.push_back({ 999, 0 });
+	CHECK(FaceHeads::DrawnFirstAndCap(face, 96, LAYER_DRAWS) == 14);
+	CHECK(face.size() == 96);
+	CHECK(face.front().id == 0);
+	CHECK(face.back().id == 95);
+}
+
 TEST("face heads: the dev's facemask wins whatever the ini and the patch, within the known pieces")
 {
 	CHECK(FaceHeads::Parts(false, 0x7F, false) == 0x7F);

@@ -152,7 +152,7 @@ namespace SecureLink
 		}
 		if (IsOpen()) {
 			if (a_channel == Protocol::CHANNEL_RELIABLE && std::exchange(versionHelloMayCome, false) && IsVersionHello(a_data)) {
-				return step;  // the client's version hello, for servers before 0.30
+				return step;  // the client's version hello, for servers before 0.36
 			}
 			step.packet = Unseal(a_channel, a_data);
 			return step;

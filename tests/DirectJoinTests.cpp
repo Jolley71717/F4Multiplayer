@@ -16,6 +16,7 @@ namespace
 	using UdpGame = UdpClient;
 }
 
+#ifndef __APPLE__  // 127.0.0.2 is this machine's on Windows and Linux; macOS has 127.0.0.1 alone until an alias is added
 TEST("direct join: the port opens beside a running session and closes again, and only those who came by address are dropped")
 {
 	Fixture f;
@@ -47,6 +48,7 @@ TEST("direct join: the port opens beside a running session and closes again, and
 	UdpGame again{ "127.0.0.2", f.udpPort };
 	CHECK(again.Wait(true));
 }
+#endif
 
 TEST("direct join: an address that is not this machine's opens nothing, and says so")
 {

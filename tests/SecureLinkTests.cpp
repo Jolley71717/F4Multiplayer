@@ -107,12 +107,12 @@ TEST("secure link: nothing in plaintext is taken after the handshake, either way
 	CHECK(links.server.TakeForged() == 1u);
 }
 
-TEST("secure link: a copy before 0.30 says its whole hello in plaintext and is refused by its version")
+TEST("secure link: a copy before 0.36 says its whole hello in plaintext and is refused by its version")
 {
 	{
 		SecureLink::ServerLink server;
 		auto                   hello = Fixture::MakeHello("Bob");
-		hello.modVersion = "0.28.0";
+		hello.modVersion = "0.34.0";
 		const auto step = server.Receive(0, Protocol::Encode(hello));
 		CHECK(step.close);
 		CHECK(!step.packet);
@@ -121,7 +121,7 @@ TEST("secure link: a copy before 0.30 says its whole hello in plaintext and is r
 		REQUIRE(refused);
 		CHECK(!refused->hostOlder);  // the joiner updates
 		CHECK(refused->host == Own());
-		CHECK(refused->you == "0.28.0");
+		CHECK(refused->you == "0.34.0");
 		CHECK(!server.Receive(0, Protocol::Encode(hello)).packet);  // nothing more of it is taken
 	}
 	{
@@ -195,7 +195,7 @@ TEST("secure link: a handshake of another link version or another minor is refus
 	}
 }
 
-TEST("secure link: a new client tells a server before 0.30 its version, and shows only a refusal from it")
+TEST("secure link: a new client tells a server before 0.36 its version, and shows only a refusal from it")
 {
 	SecureLink::ClientLink client;
 	const auto             start = client.Start();
@@ -212,7 +212,7 @@ TEST("secure link: a new client tells a server before 0.30 its version, and show
 	CHECK(!Protocol::DecodeHello(start[1]));  // and no more: a server of this version reads no hello from it
 
 	// Before the handshake, a refusal of the version is shown as it came; nothing else unsealed is.
-	const auto refusal = Protocol::Encode(Protocol::Reject{ VersionCheck::Refusal(true, "0.29.3", Own()) });
+	const auto refusal = Protocol::Encode(Protocol::Reject{ VersionCheck::Refusal(true, "0.35.3", Own()) });
 	const auto shown = client.Receive(0, refusal);
 	REQUIRE(shown.packet);
 	CHECK(*shown.packet == refusal);
@@ -227,7 +227,7 @@ TEST("secure link: a new client tells a server before 0.30 its version, and show
 
 namespace
 {
-	// A server of 0.29 or older, as far as a joiner's first packets go: it passes by what isn't a hello, reads a hello up to
+	// A server of 0.35 or older, as far as a joiner's first packets go: it passes by what isn't a hello, reads a hello up to
 	// its version, and refuses a version not its own by naming both, in plaintext.
 	class OldServer
 	{
@@ -318,15 +318,15 @@ TEST("secure link over UDP: a new joiner of an older server is told the host sho
 	CHECK(!joiner.Link().IsOpen());
 }
 
-TEST("secure link over UDP: a copy before 0.30 is told to update, by version, and dropped")
+TEST("secure link over UDP: a copy before 0.36 is told to update, by version, and dropped")
 {
 	Fixture f;
 	UdpClient old{ "127.0.0.1", f.udpPort, UdpClient::Kind::kPlain };
 	REQUIRE(old.Connect());
 	auto hello = Fixture::MakeHello("Old");
-	hello.modVersion = "0.29.1";
+	hello.modVersion = "0.35.1";
 	if (VersionCheck::Compare(VersionCheck::OWN, hello.modVersion) == VersionCheck::Verdict::kJoins) {
-		hello.modVersion = "0.28.0";  // before this branch's version is raised to 0.30.0 by its release
+		hello.modVersion = "0.34.0";  // before this branch's version is raised to 0.36.0 by its release
 	}
 	old.Send(Protocol::Encode(hello));
 	const auto packet = old.WaitFor(Type(MT::kReject));

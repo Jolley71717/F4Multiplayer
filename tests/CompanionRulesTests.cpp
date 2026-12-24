@@ -4,8 +4,12 @@
 #include "Test.h"
 
 #include "game/CompanionRules.h"
+#include "game/NpcPlace.h"
 
 #include <algorithm>
+#include <limits>
+#include <utility>
+#include <vector>
 
 using namespace std::chrono_literals;
 using CompanionRules::Book;
@@ -470,4 +474,344 @@ TEST("companion rules: the NPCs another player's are listed for VATS, ours and f
 	CHECK(book.OthersOf(US) == (std::vector<std::uint32_t>{ CURIE }));
 	book.Reset();
 	CHECK(book.OthersOf(US).empty());
+}
+
+TEST("companion rules: a refused copy waits for its owner's stand-in while they are here, and waiting costs no try")
+{
+	using CompanionRules::OwnerAt;
+	Book book;
+	(void)book.Look({ { DOGMEAT, Slot::kDogmeat }, { PIPER, Slot::kCompanion } }, T0);
+	CHECK(book.OnOwner(Owner(DOGMEAT, THEM), US, T0).verdict == Verdict::kRefused);
+	CHECK(book.OnOwner(Owner(PIPER, THEM), US, T0).verdict == Verdict::kRefused);
+	const auto due = T0 + CompanionRules::DISMISS_DELAY;
+	// The owner the server named is asked about; with both copies away from them, none goes.
+	std::vector<std::pair<std::uint32_t, std::uint32_t>> asked;
+	CHECK(!book.DueDismissal(due, [&](std::uint32_t a_id, std::uint32_t a_owner) { asked.emplace_back(a_id, a_owner); return OwnerAt::kAway; }));
+	CHECK(asked.size() == 2);
+	CHECK(std::ranges::all_of(asked, [](const auto& a_entry) { return a_entry.second == THEM; }));
+	// One waiting keeps no other from going first.
+	auto next = book.DueDismissal(due, [](std::uint32_t a_id, std::uint32_t) { return a_id == PIPER ? OwnerAt::kBeside : OwnerAt::kAway; });
+	REQUIRE(next);
+	CHECK(next->id == PIPER);
+	// Dogmeat waited a while and has every try left; beside them at last, it goes.
+	CHECK(!book.DueDismissal(due + 4min, [](std::uint32_t, std::uint32_t) { return OwnerAt::kAway; }));
+	CHECK(book.GivenUp(due + 4min).empty());
+	next = book.DueDismissal(due + 4min, [](std::uint32_t a_id, std::uint32_t) { return a_id == DOGMEAT ? OwnerAt::kBeside : OwnerAt::kAway; });
+	REQUIRE(next);
+	CHECK(next->id == DOGMEAT && next->attempt == 1);
+}
+
+TEST("companion rules: a refused copy goes as before once its owner has left, or after the wait")
+{
+	using CompanionRules::OwnerAt;
+	const auto away = [](std::uint32_t, std::uint32_t) { return OwnerAt::kAway; };
+	const auto due = T0 + CompanionRules::DISMISS_DELAY;
+	{
+		// Not in the session as our game knows it: no wait.
+		Book book;
+		(void)book.Look({ { DOGMEAT, Slot::kDogmeat } }, T0);
+		CHECK(book.OnOwner(Owner(DOGMEAT, THEM), US, T0).verdict == Verdict::kRefused);
+		const auto next = book.DueDismissal(due, [](std::uint32_t, std::uint32_t) { return OwnerAt::kGone; });
+		REQUIRE(next);
+		CHECK(next->attempt == 1);
+	}
+	{
+		// Held for them by the server (they left): no wait, whatever our game still has of their stand-in.
+		Book book;
+		(void)book.Look({ { DOGMEAT, Slot::kDogmeat } }, T0);
+		const auto word = book.OnOwner(Protocol::CompanionOwner{ DOGMEAT, THEM, State::kHeld }, US, T0);
+		CHECK(word.verdict == Verdict::kRefused);
+		CHECK(word.held);
+		CHECK(book.DueDismissal(due, away));
+	}
+	{
+		// The owner leaves while we wait: their word that it is held lets it go at once.
+		Book book;
+		(void)book.Look({ { DOGMEAT, Slot::kDogmeat } }, T0);
+		CHECK(book.OnOwner(Owner(DOGMEAT, THEM), US, T0).verdict == Verdict::kRefused);
+		CHECK(!book.DueDismissal(due + 1min, away));
+		CHECK(book.OnOwner(Protocol::CompanionOwner{ DOGMEAT, THEM, State::kHeld }, US, due + 1min).verdict == Verdict::kHeld);
+		CHECK(book.DueDismissal(due + 1min, away));
+	}
+	{
+		// Here but never beside it: it goes after OWNER_WAIT, and its later tries don't wait again.
+		Book book;
+		(void)book.Look({ { DOGMEAT, Slot::kDogmeat } }, T0);
+		CHECK(book.OnOwner(Owner(DOGMEAT, THEM), US, T0).verdict == Verdict::kRefused);
+		CHECK(!book.DueDismissal(due + CompanionRules::OWNER_WAIT - 1s, away));
+		auto next = book.DueDismissal(due + CompanionRules::OWNER_WAIT, away);
+		REQUIRE(next);
+		CHECK(next->attempt == 1);
+		book.Dismissing(DOGMEAT, due + CompanionRules::OWNER_WAIT);
+		next = book.DueDismissal(due + CompanionRules::OWNER_WAIT + CompanionRules::DISMISS_RETRY, away);
+		REQUIRE(next);
+		CHECK(next->attempt == 2);
+	}
+	CHECK(CompanionRules::DismissNow(OwnerAt::kBeside, false, {}));
+	CHECK(CompanionRules::DismissNow(OwnerAt::kGone, false, {}));
+	CHECK(CompanionRules::DismissNow(OwnerAt::kAway, true, {}));
+	CHECK(!CompanionRules::DismissNow(OwnerAt::kAway, false, CompanionRules::OWNER_WAIT - 1s));
+	CHECK(CompanionRules::DismissNow(OwnerAt::kAway, false, CompanionRules::OWNER_WAIT));
+}
+
+TEST("companion rules: an owner is beside our copy only in the same space and within reach")
+{
+	using CompanionRules::OwnerBesideCopy;
+	using CompanionRules::Place;
+	constexpr std::uint32_t COMMONWEALTH = 0x0000003C;
+	constexpr std::uint32_t VAULT = 0x0001F8A6;
+	const Place copy{ 0, COMMONWEALTH, 1000.0f, 2000.0f, 100.0f };
+	CHECK(OwnerBesideCopy(Place{ 0, COMMONWEALTH, 1500.0f, 2000.0f, 100.0f }, copy));
+	CHECK(OwnerBesideCopy(Place{ 0, COMMONWEALTH, 1000.0f + CompanionRules::OWNER_BESIDE_COPY, 2000.0f, 100.0f }, copy));
+	CHECK(!OwnerBesideCopy(Place{ 0, COMMONWEALTH, 1000.0f + CompanionRules::OWNER_BESIDE_COPY + 10.0f, 2000.0f, 100.0f }, copy));  // across the map
+	CHECK(!OwnerBesideCopy(Place{ VAULT, 0, 1000.0f, 2000.0f, 100.0f }, copy));  // the same numbers in an interior
+	CHECK(!OwnerBesideCopy(std::nullopt, copy));  // never heard from, or gone
+	CHECK(!OwnerBesideCopy(Place{ 0, COMMONWEALTH, 1000.0f, 2000.0f, 100.0f }, std::nullopt));  // our copy is in no cell
+	CHECK(!OwnerBesideCopy(Place{ 0, COMMONWEALTH, std::numeric_limits<float>::quiet_NaN(), 2000.0f, 100.0f }, copy));
+}
+
+TEST("companion rules: the follow check says where a companion stands to its player, and comes once after a new space")
+{
+	using CompanionRules::Along;
+	using CompanionRules::AlongWith;
+	using CompanionRules::FollowWatch;
+	using CompanionRules::Place;
+	constexpr std::uint32_t COMMONWEALTH = 0x0000003C;
+	constexpr std::uint32_t VAULT = 0x0001F8A6;
+	const Place outside{ 0, COMMONWEALTH, 1000.0f, 2000.0f, 100.0f };
+	CHECK(AlongWith(outside, Place{ 0, COMMONWEALTH, 1200.0f, 2000.0f, 100.0f }) == Along::kBeside);
+	CHECK(AlongWith(outside, Place{ 0, COMMONWEALTH, 1000.0f + CompanionRules::OWNER_BESIDE_COPY + 10.0f, 2000.0f, 100.0f }) == Along::kSameSpace);
+	CHECK(AlongWith(outside, Place{ VAULT, 0, 1000.0f, 2000.0f, 100.0f }) == Along::kElsewhere);  // left outside the door
+	CHECK(AlongWith(std::nullopt, outside) == Along::kUnknown);
+	CHECK(AlongWith(outside, std::nullopt) == Along::kUnknown);
+
+	FollowWatch watch;
+	const FollowWatch::Space street{ 0, COMMONWEALTH };
+	const FollowWatch::Space vault{ VAULT, 0 };
+	CHECK(!watch.Due(street, T0));  // the first space after a reset is only noted
+	CHECK(!watch.Due(street, T0 + 1min));
+	CHECK(!watch.Due(vault, T0 + 2min));  // through a door: due a while later
+	CHECK(!watch.Due(vault, T0 + 2min + CompanionRules::FOLLOW_CHECK_AFTER - 1s));
+	CHECK(watch.Due(vault, T0 + 2min + CompanionRules::FOLLOW_CHECK_AFTER));
+	CHECK(!watch.Due(vault, T0 + 3min));  // once
+	CHECK(!watch.Due(street, T0 + 4min));
+	CHECK(!watch.Due(vault, T0 + 4min + 1s));  // straight back in: the wait starts again
+	CHECK(watch.Due(vault, T0 + 4min + 1s + CompanionRules::FOLLOW_CHECK_AFTER));
+	watch.Reset();
+	CHECK(!watch.Due(street, T0 + 10min));  // a load: noted, not checked
+	CHECK(!watch.Due(street, T0 + 20min));
+}
+
+namespace
+{
+	using Clock = CompanionRules::Clock;
+
+	// Our player had a_previous (the server said ours), then recruited a_recruit: the game's recruit let a_previous go
+	// first (FollowersScript.SetCompanion's dismissal of the one before), in the look before or the same one.
+	void Switch(Book& a_book, std::uint32_t a_previous, Slot a_previousSlot, std::uint32_t a_recruit, Slot a_recruitSlot, bool a_oneLook)
+	{
+		(void)a_book.Look({ { a_previous, a_previousSlot } }, T0);
+		REQUIRE(a_book.OnOwner(Owner(a_previous, US), US, T0 + 100ms).verdict == Verdict::kOurs);
+		if (!a_oneLook) {
+			const auto reports = a_book.Look({}, T0 + 10s);
+			REQUIRE(reports.size() == 1);
+			CHECK(reports[0].refId == a_previous && !reports[0].recruited);
+		}
+		const auto reports = a_book.Look({ { a_recruit, a_recruitSlot } }, T0 + 10s + 500ms);
+		CHECK(std::ranges::count_if(reports, [&](const Protocol::CompanionReport& a_report) { return a_report.refId == a_recruit && a_report.recruited; }) == 1);
+		CHECK(std::ranges::count_if(reports, [&](const Protocol::CompanionReport& a_report) { return a_report.refId == a_previous && !a_report.recruited; }) == (a_oneLook ? 1 : 0));
+		(void)a_book.OnOwner({ a_previous, 0, State::kFree }, US, T0 + 11s);  // the server freed the one let go
+	}
+
+	// The refused recruit's dismissal, and its taking (the aliases empty at a_at).
+	void DismissRefused(Book& a_book, std::uint32_t a_recruit, Clock::time_point a_at)
+	{
+		const auto due = a_book.DueDismissal(a_at - 1s);
+		REQUIRE(due);
+		CHECK(due->id == a_recruit);
+		a_book.Dismissing(a_recruit, a_at - 1s);
+		const auto reports = a_book.Look({}, a_at);
+		REQUIRE(reports.size() == 1);
+		CHECK(reports[0].refId == a_recruit && !reports[0].recruited);
+	}
+}
+
+TEST("companion rules: a refused recruit that took a companion's place gives that companion back once its dismissal takes, the game's own way, once")
+{
+	for (const bool oneLook : { false, true }) {
+		Book book;
+		Switch(book, PIPER, Slot::kCompanion, CURIE, Slot::kCompanion, oneLook);
+		CHECK(book.Switches() == 1);
+		CHECK(book.OnOwner(Owner(CURIE, THEM), US, T0 + 12s).verdict == Verdict::kRefused);
+		CHECK(!book.DueRestore(T0 + 12s, false));  // nothing yet: the refused one is still held
+		DismissRefused(book, CURIE, T0 + 20s);
+		CHECK(!book.DueRestore(T0 + 20s, true));  // a moment after the dismissal took
+		const auto due = book.DueRestore(T0 + 20s + CompanionRules::RESTORE_DELAY, true);
+		REQUIRE(due);
+		CHECK(due->id == PIPER);
+		CHECK(due->slot == Slot::kCompanion);
+		CHECK(due->refused == CURIE);
+		book.Restoring();
+		CHECK(!book.DueRestore(T0 + 30s, true));  // once
+		CHECK(book.RestoresCalled() == 1);
+		// The game recruits her: reported as any recruit, and no switch of its own (the refused one was never ours).
+		const auto reports = book.Look({ { PIPER, Slot::kCompanion } }, T0 + 31s);
+		REQUIRE(reports.size() == 1);
+		CHECK(reports[0].refId == PIPER && reports[0].recruited);
+		CHECK(book.Switches() == 1);
+		CHECK(book.OnOwner(Owner(PIPER, US), US, T0 + 32s).verdict == Verdict::kOurs);
+		CHECK(book.Describe().find("restores=1/1/0") != std::string::npos);
+	}
+}
+
+TEST("companion rules: Dogmeat given up for a refused recruit comes back to his own slot, and a companion given up for Dogmeat to hers")
+{
+	{
+		Book book;
+		Switch(book, DOGMEAT, Slot::kDogmeat, PIPER, Slot::kCompanion, false);
+		(void)book.OnOwner(Owner(PIPER, THEM), US, T0 + 12s);
+		DismissRefused(book, PIPER, T0 + 20s);
+		const auto due = book.DueRestore(T0 + 25s, true);
+		REQUIRE(due);
+		CHECK(due->id == DOGMEAT && due->slot == Slot::kDogmeat);
+	}
+	{
+		Book book;
+		Switch(book, PIPER, Slot::kCompanion, DOGMEAT, Slot::kDogmeat, false);
+		(void)book.OnOwner(Owner(DOGMEAT, THEM), US, T0 + 12s);
+		DismissRefused(book, DOGMEAT, T0 + 20s);
+		const auto due = book.DueRestore(T0 + 25s, true);
+		REQUIRE(due);
+		CHECK(due->id == PIPER && due->slot == Slot::kCompanion);
+	}
+}
+
+TEST("companion rules: no companion is given back for a recruit granted, one long after a let-go, or a let-go of one never ours")
+{
+	{
+		Book book;  // granted: the switch stands
+		Switch(book, PIPER, Slot::kCompanion, CURIE, Slot::kCompanion, false);
+		CHECK(book.OnOwner(Owner(CURIE, US), US, T0 + 12s).verdict == Verdict::kOurs);
+		(void)book.Look({}, T0 + 1min);  // dismissed later by our player
+		CHECK(!book.DueRestore(T0 + 2min, true));
+	}
+	{
+		Book book;  // our player dismissed her, and recruited another a while later: no switch
+		(void)book.Look({ { PIPER, Slot::kCompanion } }, T0);
+		(void)book.OnOwner(Owner(PIPER, US), US, T0);
+		(void)book.Look({}, T0 + 10s);
+		(void)book.Look({ { CURIE, Slot::kCompanion } }, T0 + 10s + CompanionRules::SWITCH_WINDOW + 1s);
+		CHECK(book.Switches() == 0);
+		(void)book.OnOwner(Owner(CURIE, THEM), US, T0 + 20s);
+		DismissRefused(book, CURIE, T0 + 30s);
+		CHECK(!book.DueRestore(T0 + 40s, true));
+	}
+	{
+		Book book;  // the one let go was never said ours (refused itself): nothing to give back
+		(void)book.Look({ { PIPER, Slot::kCompanion } }, T0);
+		(void)book.OnOwner(Owner(PIPER, THEM), US, T0);
+		DismissRefused(book, PIPER, T0 + 10s);
+		(void)book.Look({ { CURIE, Slot::kCompanion } }, T0 + 11s);
+		CHECK(book.Switches() == 0);
+	}
+}
+
+TEST("companion rules: a companion due back is dropped once the aliases hold another, once she is another player's, or after the wait")
+{
+	{
+		Book book;  // our player recruited someone else meanwhile
+		Switch(book, PIPER, Slot::kCompanion, CURIE, Slot::kCompanion, false);
+		(void)book.OnOwner(Owner(CURIE, THEM), US, T0 + 12s);
+		DismissRefused(book, CURIE, T0 + 20s);
+		CHECK(!book.DueRestore(T0 + 25s, false));
+		CHECK(!book.DueRestore(T0 + 26s, true));
+		CHECK(book.RestoresDropped() == 1);
+	}
+	{
+		Book book;  // a friend recruited her in between
+		Switch(book, PIPER, Slot::kCompanion, CURIE, Slot::kCompanion, false);
+		(void)book.OnOwner(Owner(CURIE, THEM), US, T0 + 12s);
+		(void)book.OnOwner(Owner(PIPER, THEM), US, T0 + 15s);
+		DismissRefused(book, CURIE, T0 + 20s);
+		CHECK(!book.DueRestore(T0 + 25s, true));
+		CHECK(book.RestoresDropped() == 1);
+	}
+	{
+		Book book;  // never a moment the game could take it (paused, in a talk) for the whole wait
+		Switch(book, PIPER, Slot::kCompanion, CURIE, Slot::kCompanion, false);
+		(void)book.OnOwner(Owner(CURIE, THEM), US, T0 + 12s);
+		DismissRefused(book, CURIE, T0 + 20s);
+		CHECK(book.DueRestore(T0 + 25s, true));  // due, but the caller couldn't make it
+		CHECK(!book.DueRestore(T0 + 20s + CompanionRules::RESTORE_WAIT, true));
+		CHECK(book.RestoresDropped() == 1);
+	}
+	{
+		Book book;  // a load or the session's end forgets it
+		Switch(book, PIPER, Slot::kCompanion, CURIE, Slot::kCompanion, false);
+		(void)book.OnOwner(Owner(CURIE, THEM), US, T0 + 12s);
+		DismissRefused(book, CURIE, T0 + 20s);
+		book.Reload();
+		CHECK(!book.DueRestore(T0 + 25s, true));
+	}
+}
+
+TEST("companion rules: a companion given back and refused too (taken in between) is dismissed, and nothing is given back after it")
+{
+	Book book;
+	Switch(book, PIPER, Slot::kCompanion, CURIE, Slot::kCompanion, false);
+	(void)book.OnOwner(Owner(CURIE, THEM), US, T0 + 12s);
+	DismissRefused(book, CURIE, T0 + 20s);
+	REQUIRE(book.DueRestore(T0 + 25s, true));
+	book.Restoring();
+	(void)book.Look({ { PIPER, Slot::kCompanion } }, T0 + 26s);
+	CHECK(book.OnOwner(Owner(PIPER, THEM), US, T0 + 27s).verdict == Verdict::kRefused);
+	const auto due = book.DueDismissal(T0 + 27s + CompanionRules::DISMISS_DELAY);
+	REQUIRE(due);
+	CHECK(due->id == PIPER);
+	book.Dismissing(PIPER, T0 + 29s);
+	(void)book.Look({}, T0 + 30s);
+	CHECK(!book.DueRestore(T0 + 40s, true));
+	CHECK(book.RestoresCalled() == 1);
+}
+
+TEST("companion rules: our companion told to wait is kept while unloaded, said standing where it last stood")
+{
+	using CompanionRules::KeepsUnloaded;
+	constexpr float WAIT = 2.0f;  // iFollower_Com_Wait in Fallout4.esm
+	CHECK(KeepsUnloaded(true, 2.0f, WAIT, true, true));
+	CHECK(!KeepsUnloaded(true, 1.0f, WAIT, true, true));   // following: the engine brings it along, or it is let go as before
+	CHECK(!KeepsUnloaded(true, 0.0f, WAIT, true, true));
+	CHECK(!KeepsUnloaded(false, 2.0f, WAIT, true, true));  // not our companion (dismissed, or a settler at a post)
+	CHECK(!KeepsUnloaded(true, 2.0f, WAIT, false, true));  // dead, disabled or deleted
+	CHECK(!KeepsUnloaded(true, 2.0f, WAIT, true, false));  // never sent a state: nowhere to say it stands
+	CHECK(!KeepsUnloaded(true, -1.0f, WAIT, true, true));  // the value couldn't be read
+
+	Protocol::ActorState last;
+	last.refId = PIPER;
+	last.cell = 0;
+	last.worldspace = 0x0000003C;
+	last.x = 100.0f;
+	last.y = 200.0f;
+	last.z = 300.0f;
+	last.heading = 1.5f;
+	last.speed = 120.0f;
+	last.moveMode = 3;
+	last.flags = Protocol::kRunning | Protocol::kWeaponDrawn | Protocol::kOwnGait | Protocol::kOwnDirection | Protocol::kInAir;
+	last.direction = 7;
+	last.gait = 2;
+	last.gaitRate = 64;
+	last.aimPitch = 10;
+	last.sentMs = 1000;
+	last.life = Protocol::ActorLife::kUp;
+	const auto standing = CompanionRules::Standing(last, 5000);
+	CHECK(standing.refId == PIPER);
+	CHECK(standing.worldspace == 0x0000003C && standing.cell == 0);
+	CHECK(standing.x == 100.0f && standing.y == 200.0f && standing.z == 300.0f && standing.heading == 1.5f);
+	CHECK(standing.speed == 0.0f);
+	CHECK(standing.sentMs == 5000);
+	CHECK(standing.flags == Protocol::kWeaponDrawn);
+	CHECK(standing.direction == 0 && standing.gait == 0 && standing.gaitRate == 0);
+	CHECK(standing.aimPitch == Protocol::NO_AIM);
+	CHECK(standing.IsFinite());
+	CHECK(CompanionRules::STANDING_EVERY < NpcPlace::LOST_AFTER);  // a copy with no state that long runs its own AI
 }

@@ -130,6 +130,15 @@ _keys_move_ok() {
 }
 # _wants_step <step>: smoke.sh will run that step (its --only and --skip; outside smoke.sh, every step is wanted)
 _wants_step() { case " ${skip:-} " in *" $1 "*) return 1;; esac; [ -z "${steps:-}" ] && return 0; case " $steps " in *" $1 "*) return 0;; esac; return 1; }
+# _autosave_off_after <host|vm|both> <label>: the game's own autosaves off again in a game just started (env.sh rig_autosave_off:
+# a console setini lasts only as long as the game's process). Every helper here that starts a game or runs rig.sh join calls it,
+# so a step that restarts a game never has to. Says what it set; a setting the dev channel refused is a set-up fault (said).
+_autosave_off_after() {
+	local o rc; o=$(rig_autosave_off "$1"); rc=$?
+	[ -n "$o" ] && echo "$o"
+	[ $rc = 0 ] || setup_fault "$2: the game's own autosaves turned off after its start" "$(grep '^RIG' <<<"$o" | head -2 | tr '\n' ' ')"
+	return $rc
+}
 # _vm_restart_rejoin <log name>: the VM's game is stopped, started again by its own start script and rejoins the host's session
 # (the reconnect step's sequence; logs in $A_OUT/<name>-vm.log and <name>-join.log). 0 once the VM's game says joined. With no
 # name, each call's logs get their own (rejoin-1, rejoin-2...): unnamed calls once wrote one "-join.log" over the other.
@@ -141,6 +150,7 @@ _vm_restart_rejoin() {
 	vmssh 'Stop-Process -Name Fallout4 -Force -ErrorAction SilentlyContinue; Start-Sleep 4; powershell -NoProfile -ExecutionPolicy Bypass -File C:\F4MP\in-vm-3-game.ps1 -WaitSeconds 150' > "$A_OUT/$n-vm.log" 2>&1
 	vmssh 'Get-Content "$env:USERPROFILE\Documents\My Games\Fallout4\F4SE\F4Multiplayer_dev.token" -Raw' | tr -d '[:space:]' > "$STAGE/vm-dev.token"
 	bash "$STAGE/rig.sh" join > "$A_OUT/$n-join.log" 2>&1
+	_autosave_off_after both "the VM restart ($n)"
 	local i; for i in 1 2 3 4 5; do sleep 3; dc vm 'net status' | grep -q 'status=joined' && return 0; done   # rig.sh join waits 60 s for it; 15 s more
 	return 1
 }
@@ -166,6 +176,7 @@ _host_restart_rejoin() {
 	grep -q 'Main menu reached' "$A_OUT/$1-host.log" || menu=no
 	[ $rc = 0 ] && [ $menu = yes ] || echo "$1: the host's game restart failed (restart-game.ps1 exit $rc, main menu reached: $menu; $1-host.log): $(_log_tail "$A_OUT/$1-host.log")"
 	bash "$STAGE/rig.sh" join > "$A_OUT/$1-join.log" 2>&1; jrc=$?
+	_autosave_off_after both "the host restart ($1)"
 	[ $jrc = 0 ] || echo "$1: rig.sh join after the host's restart failed (exit $jrc; $1-join.log): $(_log_tail "$A_OUT/$1-join.log")"
 	sleep 3
 	[ $rc = 0 ] && [ $menu = yes ] && [ $jrc = 0 ]
@@ -1161,6 +1172,8 @@ clock_steps() {
 # rsuf: a suffix naming this round (and the second attempt after a rig fault) for a step's evidence files, so a soak keeps every
 # round's rather than only the last's: "-r2", "-r2-again", "" outside a soak
 rsuf() { echo "${A_ROUND:+-r$A_ROUND}${A_AGAIN:+-again}"; }
+# _pa_standin_suited <who>: that game shows its stand-in in the suit, on the suit's skeleton, with a piece on
+_pa_standin_suited() { dc "$1" 'net status' | grep -qE 'in=true skel=true tries=[0-9]* pieces=([1-9][0-9]*)/\1( |$|[^0-9])'; }
 step_pa() {
 	local d=$1 v tries f worst settled i hp vx vy hx hy dd s skel pieces ang
 	v=$([ "$d" = host ] && echo vm || echo host)
@@ -1172,6 +1185,9 @@ step_pa() {
 	if ! pa_get_in $d; then fail "power armor ($d): got into the frame" "extraPA is not true after 4 tries (frame ${PA_FRAME:-not found}):$PA_WHY"; _pa_frames_off $d; return; fi
 	f=$PA_FRAME; tries=$PA_TRIES
 	pass "power armor ($d): got into the frame" "at E $tries (frame $f)${PA_WHY:+; before it:$PA_WHY}"
+	# since 0.33.0 the stand-in climbs in with the game's animation, about 10 s, and the drive below would leave it behind: waited for
+	# here, 15 s at most (a stand-in that never gets in still fails below), and the wait is said
+	i=$SECONDS; wait_for 15 _pa_standin_suited $v; echo "  power armor ($d): the stand-in was in the suit $((SECONDS - i)) s after the driver was seen in"
 	ns $v
 	hp=$(grep -o "puppet=FF[0-9A-F]*" <<<"${NS[$v]}" | head -1 | cut -d= -f2)
 	s=$(grep -oE 'in=[a-z]* skel=[a-z]* tries=[0-9]* pieces=[0-9]*/[0-9]*' <<<"${NS[$v]}" | head -1)
@@ -4465,6 +4481,17 @@ _sws_unchanged() {  # _sws_unchanged <check> <before> <after> [int]: passes only
 _sws_scrap_asked() { grep -qE "WorkshopSync: the scrap of our copy $2 of player [0-9]+'s [0-9A-F]{8} at workbench [0-9A-F]{8} asked of the host as request [0-9]+" "$(win_read sws "$1")"; }
 _sws_scrap_answered() { grep -qE "WorkshopSync: request [0-9]+ \(scrap\) at workbench [0-9A-F]{8}: $2" "$(win_read sws "$1")"; }
 _sws_gone() { local ri; ri=$(dc "$1" "refinfo $2"); case "$ri" in error*) return 0;; esac; [ "$(field "$ri" deleted)" = true ] || [ "$(field "$ri" disabled)" = true ]; }
+# _sws_walk_up <who> <ref> <label>: that player walks (real movement, the pad) to within SWS_AIM_NEAR u of the reference before
+# workshop mode is entered to aim at it. Workshop mode's pick casts only so far and highlights the nearest body its ray meets, and
+# the walk to the workbench (300 u) leaves the player wherever the bench's side put it: 2026-12-06 the VM stood 941 u from the
+# host's generator it was to scrap (the cast met nothing that far: radius 68, inCast=false, every aim) and 430 u from the host's
+# settler with a static 147 u along the ray in between (the supply line's aim), both read as rig faults and the steps' checks
+# were never made. A player walks up to what they mean to scrap; so does the rig. A walk that never arrives is a rig fault (walk).
+SWS_AIM_NEAR=${SWS_AIM_NEAR:-180}
+_sws_walk_up() {
+	local rc; walk "$1" "$3: set-up: $1 walks up to $2 (within $SWS_AIM_NEAR u, for workshop mode's pick)" 0.6 "$SWS_AIM_NEAR" "$2"; rc=$?
+	pads_off; return $rc
+}
 step_sharedws_scrap() {
 	section "shared workshop: a friend scraps the host's piece (the real Scrap key and the engine's confirmation; console placement, SetOwnedByPlayer and throwaway saves on both)"
 	local r label="sharedws-scrap"
@@ -4489,6 +4516,7 @@ step_sharedws_scrap() {
 	w=$(host "wsinfo ${hl:-0}" | grep -oE 'power=[0-9A-F]{8}' | head -1 | cut -d= -f2)
 	vw=$(_sws_copy_of vm "${w:-0}")
 	if [ -z "$hg" ] || [ -z "$vg" ]; then fail "$label: precondition: the host's generator and the VM's copy of it" "generator '$hg' copy '$vg'"; return; fi
+	_sws_walk_up vm "$vg" "$label" || return
 	crash_snapshot
 	win_mark sws host; win_mark sws vm
 	c0=$(_sws_stacks host); vc0=$(_sws_stacks vm); inv0=$(field "$(vm inventory)" hash)
@@ -4597,6 +4625,7 @@ step_sharedws_store() {
 	w=$(host "wsinfo ${hl:-0}" | grep -oE 'power=[0-9A-F]{8}' | head -1 | cut -d= -f2)
 	vw=$(_sws_copy_of vm "${w:-0}")
 	if [ -z "$hg" ] || [ -z "$vg" ]; then fail "$label: precondition: the host's generator and the VM's copy of it" "generator '$hg' copy '$vg'"; return; fi
+	_sws_walk_up vm "$vg" "$label" || return
 	crash_snapshot
 	win_mark sws host; win_mark sws vm
 	c0=$(_sws_stacks host); vc0=$(_sws_stacks vm); inv0=$(field "$(vm inventory)" hash)
@@ -5274,6 +5303,10 @@ step_sharedws_repair() {
 # Console placement, SetOwnedByPlayer and AddActorToWorkshopPUBLIC (the host's game), said so; a throwaway save on the VM. The host's
 # game refuses its player's current companion: Codsworth must not be the host's (the set-up says so if he is). A VM save that holds
 # Codsworth as its own settler already (an older run's) is a WARN: the step then proves the request, not the host's word.
+# With SWS_ASSIGN_WANT=refused and SWS_BED a piece whose WorkshopObjectScript has bAllowPlayerAssignment off (a store's NoEdit
+# counter, 00020D61: the bookkeeping script alone, so the VM's copy starts no script), the same keys ask for a job the game's own
+# command refuses: asserted then that the host's game answers "the piece takes no settler" (one turned down, none served, the VM one
+# refused) and its piece keeps the owner it had (tools/rig/repro/settler-assign.sh runs either for a rig plan).
 SWS_ASSIGN_SAVE=${SWS_ASSIGN_SAVE:-f4mp_sharedws_assign}
 _sws_assign_asked() { grep -qE "WorkshopSync: our player's job for the settler $2 \(the session's [0-9A-F]{8}\) at the host's $3 \(ours $4\), workbench [0-9A-F]{8}, asked of the host as request [0-9]+ \(nothing assigned here\)" "$(win_read sws "$1")"; }
 _sws_assign_answered() { grep -qE "WorkshopSync: request [0-9]+ \(assign\) for the settler $2 at workbench [0-9A-F]{8}: $3" "$(win_read sws "$1")"; }
@@ -5285,10 +5318,37 @@ _sws_offered() { [[ ",$(dc "$1" wsmode | grep -oE 'offeredIds=[^ ]*' | cut -d= -
 _sws_none_offered() { [ "$(_sws_counter "$1" offered)" = 0 ]; }
 _sws_settler_of() { [ "$(field "$(dc "$1" "scriptvars $2 WorkshopNPCScript workshopID")" workshopID)" = "$(field "$(dc "$1" "scriptvars $SANCT_BENCH WorkshopScript workshopID")" workshopID)" ]; }
 # Codsworth is let go whichever way the body returns (he is held in its set-up: _sws_codsworth_hold)
+# _sws_settler_reach <label> <piece's copy>: the VM's player where its workshop mode has Codsworth selected by a look at him, a few heights
+# at each place. First from where it stands. Then on the side of him away from the piece and the two sides beside that, 170 units off:
+# put there by console, and said, because the refused case's store counter shuts the player in: placed between them, it was selected
+# from everywhere the player could walk to (2026-12-21, stuck at 276 units from the free sides). Only a look: the key is
+# _sws_aim_press's, and real. 1 when he was selected from no place.
+_sws_settler_reach() {
+	local cx cy cz px py q side at dz pts sel
+	q=$(vm "refinfo $CODSWORTH"); cx=$(field "$q" x); cy=$(field "$q" y); cz=$(field "$q" z); q=$(vm "refinfo $2"); px=$(field "$q" x); py=$(field "$q" y)
+	pts=$(awk -v a="$cx" -v b="$cy" -v p="$px" -v q="$py" 'BEGIN { if (a == "" || b == "") exit; dx = a - p; dy = b - q; l = sqrt(dx * dx + dy * dy)
+		if (p == "" || l < 1) { dx = 1; dy = 0; l = 1 } dx *= 170 / l; dy *= 170 / l
+		printf "away:%d:%d left:%d:%d right:%d:%d", a + dx, b + dy, a - dy, b + dx, a + dy, b - dx }')
+	for side in here $pts; do
+		at=${side#*:}
+		if [ "$side" != here ]; then place vm "${at%%:*}" "${at#*:}" "$(awk -v z="$cz" 'BEGIN { printf "%d", z + 20 }')" 0; sleep 2; fi
+		for dz in 0 40 -40 75; do
+			vm "turnto $CODSWORTH 400 aim $dz 0" >/dev/null; sleep 1.2
+			[ "$(field "$(vm workshop)" selected)" = $CODSWORTH ] || continue
+			if [ "$side" = here ]; then echo "  sharedws-assign: Codsworth is selected from where the VM's player walked to (height $dz)"
+			else warn "$1: set-up: the VM's player put by console on Codsworth's free side (${side%%:*}), the piece standing between them" "at ${at/:/ }; Codsworth is selected (height $dz)"; fi
+			return 0
+		done
+		sel=$(field "$(vm workshop)" selected); echo "  sharedws-assign: from ${side%%:*}: selected=$sel, not Codsworth; at $(vm pos | grep -oE ' [xyz]=-?[0-9.]+' | tr -d '\n')"
+	done
+	return 1
+}
 step_sharedws_assign() { _sws_assign_body; _sws_codsworth_free; }
 _sws_assign_body() {
-	section "shared workshop: a friend gives the host's settler a bed (the real Command and Assign keys; console placement, SetOwnedByPlayer, AddActorToWorkshopPUBLIC on the host and a throwaway save)"
+	local want=${SWS_ASSIGN_WANT:-applied}
+	section "shared workshop: a friend gives the host's settler a $([ "$want" = refused ] && echo "piece the game's own command refuses ($SWS_BED)" || echo bed) (the real Command and Assign keys; console placement, SetOwnedByPlayer, AddActorToWorkshopPUBLIC on the host and a throwaway save)"
 	local r m ri who out hb bc cbase a0 n0 p0 f0 s0 d0 t0 o0 vo0 o1 ot0v ot0h how vmown=false label="sharedws-assign"
+	[ "$want" = refused ] && label="sharedws-assign-refused"
 	r=$(dc host rules)
 	if [ "$(field "$r" sharedWorkshop)" != true ]; then setup_fault "$label: set-up: the host's bSharedWorkshop is on" "rules say sharedWorkshop='$(field "$r" sharedWorkshop)'"; return; fi
 	if [ "$(field "$r" sharedWorkshopEdit)" != true ]; then setup_fault "$label: set-up: the host's bSharedWorkshopEdit is on (a friend's job for a settler rides on it)" "rules say sharedWorkshopEdit='$(field "$r" sharedWorkshopEdit)'"; return; fi
@@ -5343,11 +5403,14 @@ _sws_assign_body() {
 	if wait_for 8 _sws_offered vm $CODSWORTH; then m=$(vm wsmode); pass "$label: the host's game named Codsworth as Sanctuary's settler and the VM's workshop mode offers him Command" "$(grep -oE 'rosterBenches=.*' <<<"$m" | cut -c1-200) | host: $(host wsmode | grep -oE 'rosterSent=[^ ]* rosterReports=[^ ]*')"
 	else m=$(vm wsmode); fail "$label: the host's game named Codsworth as Sanctuary's settler and the VM's workshop mode offers him Command" "VM: $(grep -oE 'rosterBenches=.*' <<<"$m" | cut -c1-200) | host: $(host wsmode | grep -oE 'rosterSent=[^ ]* rosterReports=[^ ]*')"; fi
 	# Command: the real key (Accept) with Codsworth highlighted; the VM's player then has him in command mode
-	how="the real key"
+	how="the real key"; SWS_LAST_PRESS=""; _sws_settler_reach "$label" "$bc"
 	if _sws_aim_press vm $CODSWORTH "$WS_KEY_SELECT" select "$label (command)" && wait_for 5 _sws_commanded vm $CODSWORTH; then
 		pass "$label: the VM commands Codsworth with the real key (Accept with him highlighted in workshop mode)" "pressed with $SWS_LAST_PRESS; assignCommanded=$(_sws_counter vm assignCommanded)"
 	else
-		fail "$label: the VM commands Codsworth with the real key (Accept with him highlighted in workshop mode)" "assignCommanded=$(_sws_counter vm assignCommanded) (want $CODSWORTH); last press: ${SWS_LAST_PRESS:-none}; $(vm menus | grep -oE 'open=[^ ]*' | cut -c1-120); $(_sws_fields "$(vm workshop)")"
+		# never aimed at him, the key was not pressed: a set-up fault, said by _sws_aim_press, and no failure of the mod's
+		if [ -z "$SWS_LAST_PRESS" ]; then echo "  sharedws-assign: the Command key was not pressed: he was never selected"; else
+			fail "$label: the VM commands Codsworth with the real key (Accept with him highlighted in workshop mode)" "assignCommanded=$(_sws_counter vm assignCommanded) (want $CODSWORTH); last press: ${SWS_LAST_PRESS:-none}; $(vm menus | grep -oE 'open=[^ ]*' | cut -c1-120); $(_sws_fields "$(vm workshop)")"
+		fi
 		wait_for 8 _no_msgbox vm
 		if ! _in_workshop vm true || ! _sws_put_away vm "$label (after the command key)"; then wait_for 8 _no_msgbox vm; _ws_exit vm; _sws_cleanup; return; fi
 		# the stand-in, said so: the scripts' own way into command mode (workshop), by console
@@ -5357,6 +5420,9 @@ _sws_assign_body() {
 		else fail "$label: precondition: Codsworth is in the VM's command mode (the console stand-in after the real key)" "assignCommanded=$(_sws_counter vm assignCommanded): nothing to give a job"; wait_for 8 _no_msgbox vm; _ws_exit vm; _sws_cleanup; return; fi
 	fi
 	expect_eq "$label: commanding Codsworth did not make the VM's game take him over (the host's game runs him)" "$(_sws_takeovers vm)" "${t0:-0}"
+	# a rig plan's engine trace on the host counts from here (SWS_ASSIGN_TRACE_CLEAR=1: tools/rig/repro/settler-assign.sh), not the
+	# set-up's own assignments (AddActorToWorkshopPUBLIC may give Codsworth a bed of Sanctuary's)
+	[ -n "$SWS_ASSIGN_TRACE_CLEAR" ] && host "enginetrace clear" >/dev/null
 	# Assign: the real key (Accept) with the VM's copy of the host's bed highlighted
 	if _sws_aim_press vm "$bc" "$WS_KEY_ASSIGN" select "$label (assign)"; then
 		if wait_for 10 _sws_assign_asked vm $CODSWORTH "$hb" "$bc"; then pass "$label: the VM's job for Codsworth at its copy of the host's bed is asked of the host (nothing assigned in the VM's game)" "commanded with $how; $(grep -oE "WorkshopSync: our player's job for the settler [^;]*" "$A_OUT/windelta-sws-vm.txt" | head -1 | cut -c1-240)"
@@ -5366,18 +5432,35 @@ _sws_assign_body() {
 	expect_eq "$label: the VM counts one job asked" "$(( $(_sws_counter vm assignsAsked) - ${a0:-0} ))" 1
 	expect_eq "$label: ... and none kept from its scripts without asking" "$(( $(_sws_counter vm assignsNotAsked) - ${n0:-0} ))" 0
 	if wait_for 5 _sws_commanded vm 00000000; then pass "$label: the VM's command mode ended with the request (as the scripts' own first step ends it)" "assignCommanded=00000000"; else fail "$label: the VM's command mode ended with the request (as the scripts' own first step ends it)" "assignCommanded=$(_sws_counter vm assignCommanded)"; fi
-	# served by the host's game with the workshop's own script; answered applied
-	if wait_for 20 _sws_assign_answered vm $CODSWORTH applied; then pass "$label: the host's game gave Codsworth the bed and answered applied" "$(grep -oE 'WorkshopSync: request [0-9]+ \(assign\)[^;]*' "$A_OUT/windelta-sws-vm.txt" | head -1)"
-	else fail "$label: the host's game gave Codsworth the bed and answered applied" "VM: $(grep -E 'WorkshopSync: request' "$A_OUT/windelta-sws-vm.txt" | tail -2 | tr '\n' '|' | cut -c1-300); host: $(grep -E "WorkshopSync: player [0-9]+'s request" "$(win_read sws host)" | tail -2 | tr '\n' '|' | cut -c1-400)"; fi
-	if grep -qE "WorkshopSync: player [0-9]+'s request [0-9]+ \(assign\) at workbench $SANCT_BENCH, the settler $CODSWORTH to $hb: applied" "$(win_read sws host)"; then pass "$label: the host served the request for its own Codsworth and its own bed" "$(grep -oE "WorkshopSync: player [0-9]+'s request [0-9]+ \(assign\)[^;]*" "$A_OUT/windelta-sws-host.txt" | head -1 | cut -c1-200)"
-	else fail "$label: the host served the request for its own Codsworth and its own bed" "$(grep -E "WorkshopSync: player [0-9]+'s request" "$A_OUT/windelta-sws-host.txt" | tail -2 | tr '\n' '|' | cut -c1-400)"; fi
-	expect_eq "$label: the VM counts one job applied, none refused" "$(( $(_sws_counter vm assignsApplied) - ${p0:-0} ))/$(( $(_sws_counter vm assignsRefused) - ${f0:-0} ))" 1/0
-	expect_eq "$label: the host counts one job served, none turned down" "$(( $(_sws_counter host assignsServed) - ${s0:-0} ))/$(( $(_sws_counter host assignsTurnedDown) - ${d0:-0} ))" 1/0
-	_sws_same_thread vm "$ot0v" "$label: the VM's command and job were decided on its main thread (no off-thread call counted across them: the give-command's hook hands workshop mode's Accept over)"
-	_sws_same_thread host "$ot0h" "$label: the host served the job on its main thread (no off-thread call counted across it)"
-	# the assignment is the host's: its bed owned by Codsworth (the scripts run a moment after the answer); the VM's copy as it was
-	if wait_for 20 _sws_owned_by host "$hb" $CODSWORTH "$cbase"; then pass "$label: the host's bed is Codsworth's (the workshop's own script assigned him)" "owner ${o0:-none} -> $(_sws_owner_of host "$hb") (Codsworth $CODSWORTH, base $cbase)"
-	else fail "$label: the host's bed is Codsworth's (the workshop's own script assigned him)" "owner ${o0:-none} -> '$(_sws_owner_of host "$hb")' (want Codsworth $CODSWORTH or his base $cbase): $(host "wsinfo $hb" | cut -c1-200)"; fi
+	if [ "$want" = refused ]; then
+		# the variant (SWS_ASSIGN_WANT=refused; SWS_BED a piece the game's own command refuses, its WorkshopObjectScript's
+		# bAllowPlayerAssignment off): the host's game answers that the piece takes no settler, and its piece stays nobody's
+		if wait_for 20 _sws_assign_answered vm $CODSWORTH 'the piece takes no settler'; then pass "$label: the host's game refused the job (the piece takes no settler)" "$(grep -oE 'WorkshopSync: request [0-9]+ \(assign\)[^;]*' "$A_OUT/windelta-sws-vm.txt" | head -1)"
+		else fail "$label: the host's game refused the job (the piece takes no settler)" "VM: $(grep -E 'WorkshopSync: request' "$A_OUT/windelta-sws-vm.txt" | tail -2 | tr '\n' '|' | cut -c1-300); host: $(grep -E "WorkshopSync: player [0-9]+'s request" "$(win_read sws host)" | tail -2 | tr '\n' '|' | cut -c1-400)"; fi
+		if grep -qE "WorkshopSync: player [0-9]+'s request [0-9]+ \(assign\) at workbench $SANCT_BENCH, the settler $CODSWORTH to $hb: the piece takes no settler" "$(win_read sws host)"; then pass "$label: the host turned the request down for its own Codsworth and its own piece" "$(grep -oE "WorkshopSync: player [0-9]+'s request [0-9]+ \(assign\)[^;]*" "$A_OUT/windelta-sws-host.txt" | head -1 | cut -c1-200)"
+		else fail "$label: the host turned the request down for its own Codsworth and its own piece" "$(grep -E "WorkshopSync: player [0-9]+'s request" "$A_OUT/windelta-sws-host.txt" | tail -2 | tr '\n' '|' | cut -c1-400)"; fi
+		expect_eq "$label: the VM counts no job applied, one refused" "$(( $(_sws_counter vm assignsApplied) - ${p0:-0} ))/$(( $(_sws_counter vm assignsRefused) - ${f0:-0} ))" 0/1
+		expect_eq "$label: the host counts no job served, one turned down" "$(( $(_sws_counter host assignsServed) - ${s0:-0} ))/$(( $(_sws_counter host assignsTurnedDown) - ${d0:-0} ))" 0/1
+		_sws_same_thread vm "$ot0v" "$label: the VM's command and job were decided on its main thread (no off-thread call counted across them: the give-command's hook hands workshop mode's Accept over)"
+		_sws_same_thread host "$ot0h" "$label: the host judged the job on its main thread (no off-thread call counted across it)"
+		sleep 5   # longer than an applied job takes to show its owner
+		o1=$(_sws_owner_of host "$hb")
+		if [ "$o1" = "$o0" ]; then pass "$label: the host's piece has the owner it had (nothing assigned)" "owner ${o0:-none} -> ${o1:-none}"
+		else fail "$label: the host's piece has the owner it had (nothing assigned)" "owner ${o0:-none} -> ${o1:-none}: $(host "wsinfo $hb" | cut -c1-200)"; fi
+	else
+		# served by the host's game with the workshop's own script; answered applied
+		if wait_for 20 _sws_assign_answered vm $CODSWORTH applied; then pass "$label: the host's game gave Codsworth the bed and answered applied" "$(grep -oE 'WorkshopSync: request [0-9]+ \(assign\)[^;]*' "$A_OUT/windelta-sws-vm.txt" | head -1)"
+		else fail "$label: the host's game gave Codsworth the bed and answered applied" "VM: $(grep -E 'WorkshopSync: request' "$A_OUT/windelta-sws-vm.txt" | tail -2 | tr '\n' '|' | cut -c1-300); host: $(grep -E "WorkshopSync: player [0-9]+'s request" "$(win_read sws host)" | tail -2 | tr '\n' '|' | cut -c1-400)"; fi
+		if grep -qE "WorkshopSync: player [0-9]+'s request [0-9]+ \(assign\) at workbench $SANCT_BENCH, the settler $CODSWORTH to $hb: applied" "$(win_read sws host)"; then pass "$label: the host served the request for its own Codsworth and its own bed" "$(grep -oE "WorkshopSync: player [0-9]+'s request [0-9]+ \(assign\)[^;]*" "$A_OUT/windelta-sws-host.txt" | head -1 | cut -c1-200)"
+		else fail "$label: the host served the request for its own Codsworth and its own bed" "$(grep -E "WorkshopSync: player [0-9]+'s request" "$A_OUT/windelta-sws-host.txt" | tail -2 | tr '\n' '|' | cut -c1-400)"; fi
+		expect_eq "$label: the VM counts one job applied, none refused" "$(( $(_sws_counter vm assignsApplied) - ${p0:-0} ))/$(( $(_sws_counter vm assignsRefused) - ${f0:-0} ))" 1/0
+		expect_eq "$label: the host counts one job served, none turned down" "$(( $(_sws_counter host assignsServed) - ${s0:-0} ))/$(( $(_sws_counter host assignsTurnedDown) - ${d0:-0} ))" 1/0
+		_sws_same_thread vm "$ot0v" "$label: the VM's command and job were decided on its main thread (no off-thread call counted across them: the give-command's hook hands workshop mode's Accept over)"
+		_sws_same_thread host "$ot0h" "$label: the host served the job on its main thread (no off-thread call counted across it)"
+		# the assignment is the host's: its bed owned by Codsworth (the scripts run a moment after the answer); the VM's copy as it was
+		if wait_for 20 _sws_owned_by host "$hb" $CODSWORTH "$cbase"; then pass "$label: the host's bed is Codsworth's (the workshop's own script assigned him)" "owner ${o0:-none} -> $(_sws_owner_of host "$hb") (Codsworth $CODSWORTH, base $cbase)"
+		else fail "$label: the host's bed is Codsworth's (the workshop's own script assigned him)" "owner ${o0:-none} -> '$(_sws_owner_of host "$hb")' (want Codsworth $CODSWORTH or his base $cbase): $(host "wsinfo $hb" | cut -c1-200)"; fi
+	fi
 	o1=$(_sws_owner_of vm "$bc")
 	if [ "$(field "$(vm "wsinfo $bc")" deleted)" = false ] && [ "$o1" = "$vo0" ]; then pass "$label: the VM's copy of the bed has the owner it had (nothing was assigned in the VM's game)" "owner ${vo0:-none} -> ${o1:-none}"
 	else fail "$label: the VM's copy of the bed has the owner it had (nothing was assigned in the VM's game)" "owner ${vo0:-none} -> ${o1:-none}: $(vm "wsinfo $bc" | cut -c1-200)"; fi
@@ -5495,6 +5578,7 @@ _sws_supply_body() {
 	if wait_for 30 _sws_recruit_placed vm "$spawn"; then c=$(_sws_recruit_copy vm "$spawn"); pass "$label: precondition: the VM's game placed its copy of the host's settler" "host $hs (spawn $spawn), copy $c"
 	else fail "$label: precondition: the VM's game placed its copy of the host's settler" "spawn $spawn: $(grep -E "Spawns: .*$spawn" "$(win_read sws vm)" | tail -2 | tr '\n' '|' | cut -c1-300)"; return; fi
 	ids="($c|$spawn|$hs)"   # the settler in the VM's log lines: its copy, or the session's id
+	_sws_walk_up vm "$c" "$label" || return
 	crash_snapshot
 	win_mark sws host; win_mark sws vm
 	a0=$(_sws_counter vm transfersAsked); n0=$(_sws_counter vm transfersNotAsked); p0=$(_sws_counter vm transfersApplied); f0=$(_sws_counter vm transfersRefused)
@@ -5757,6 +5841,16 @@ step_sharedws_recruit() {
 _rad_stage_once() { [[ ",$(_rad_done "$1" "$2")," == *",$3,"* ]]; }
 _rad_taken() { dc "$1" "net status" | grep -o "radiants: runs=[^ ]* begun=[^ ]* joined=[^ ]* declined=[^ ]* sent=[^ ]* taken=[0-9]*" | sed "s/.*taken=//"; }
 _rad_shared() { [[ $(dc "$1" "stages $2") == *"this run shared"* ]]; }
+# _rad_no_spawns <edid> <quest> <counts before> <counts now>: the counts are the same, or every creature shared in the case is another
+# quest's or encounter's by its own log line (a roadside encounter of a friend's came near, 2026-12-23); a count that no line explains fails
+_rad_no_spawns() {
+	local w new="" bad=""
+	[ "$3" = "$4" ] && { pass "radiants ($1): no spawns made or placed for it" "$4"; return; }
+	for w in host vm; do new+=$(grep -hE "Spawns: (sharing|player [0-9]+ shares) " "$(win_read radspawn "$w")" | sed "s/^/$w /")$'\n'; done
+	new=$(grep . <<<"$new"); bad=$(grep -vE ", (our|their|made by|walking) " <<<"$new"; grep -E "(encounter|radiant|quest) $2([^0-9A-F]|$)" <<<"$new")
+	if [ -n "$new" ] && [ -z "$bad" ]; then pass "radiants ($1): no spawns made or placed for it" "only other encounters' creatures: $(grep -oE "encounter [0-9A-F]{8} '[^']*'" <<<"$new" | sort -u | tr '\n' ' ')"
+	else fail "radiants ($1): no spawns made or placed for it" "before '$3', now '$4'; ${bad:-no line tells what came}"; fi
+}
 step_radiants() {
 	section "radiants (story-manager runs shared by their run, both ways)"
 	local entry edid id marker obj mid reward end who other h0 v0 d0 s0 st away
@@ -5767,6 +5861,7 @@ step_radiants() {
 		if [ "$(_rad_run host "$edid")" != "running=false" ] || [ "$(_rad_run vm "$edid")" != "running=false" ] || [ "$(_rad_done host "$id")" != none ]; then
 			warn "radiants ($edid): not run: a game has run it already (it runs once: restart both games)" "host $(_rad_run host "$edid") vm $(_rad_run vm "$edid")"; continue
 		fi
+		for who in host vm; do win_mark radspawn "$who"; done   # from here: a creature told before the counts can be placed after them
 		h0=$(_rad_inv host); v0=$(_rad_inv vm); s0="$(_rad_spawned host) / $(_rad_spawned vm)"
 		away=0; [[ " $RAD_AWAY " == *" $edid "* ]] && away=1
 		if [ "$away" = 1 ]; then
@@ -5797,6 +5892,9 @@ step_radiants() {
 		else fail "radiants ($edid): the host's stage $mid is set in the other game" "host $(_rad_done host "$id") vm $(_rad_done vm "$id")"; fi
 		dc host "console setstage $edid $reward" >/dev/null
 		wait_for 12 _rad_stage_once vm "$id" "$reward"
+		# The reward stage's own script sets a stage more (DN121: 900 sets 950) once its rewards are done, in each game by itself. Ended 1.4 s
+		# after it, the friend's quest stopped before its script got there (2026-12-23). A player walks back to Preston in between
+		sleep 5; wait_for 20 _rad_same_done "$id"
 		[ "$end" != "$reward" ] && { dc host "console setstage $edid $end" >/dev/null; wait_for 12 _rad_stage_once vm "$id" "$end"; }
 		# The quest's shutdown stage is done as it stops, which the other game's does a few seconds after the host's.
 		sleep 3; wait_for 20 _rad_same_done "$id"
@@ -5806,7 +5904,7 @@ step_radiants() {
 		expect_between "radiants ($edid): the other game took each stage of the host's once" "$(( $(_rad_taken vm) - st ))" 1 "$(( $(_rad_done host "$id" | tr ',' '\n' | wc -l) ))" stage
 		expect_ge "radiants ($edid): the reward is in the host's pack" "$(( $(_rad_inv host) - h0 ))" 1 item
 		expect_ge "radiants ($edid): the reward is in the other game's pack" "$(( $(_rad_inv vm) - v0 ))" 1 item
-		expect_eq "radiants ($edid): no spawns made or placed for it" "$(_rad_spawned host) / $(_rad_spawned vm)" "$s0"
+		_rad_no_spawns "$edid" "$id" "$s0" "$(_rad_spawned host) / $(_rad_spawned vm)"
 	done
 }
 
@@ -6377,7 +6475,9 @@ _e_log() { win_read encf "$1"; }   # the game's log since the step's mark
 _e_runs() { sed -nE "s/.*Spawns: sharing [0-9A-F]{8} .* as [0-9A-F]{8}, our encounter ([0-9A-F]{8}) .*/\1/p" "$(_e_log "$1")" | sort -u; }
 _e_stopped() { sed -nE "s/.*Encounters: our ([0-9A-F]{8}) '[^']*' is stopped.*/\1/p" "$(_e_log "$1")" | sort -u; }
 _e_hurt() { grep -cE "Encounters: our [0-9A-F]{8} '[^']*' hurt our player" "$(_e_log "$1")"; }
-_e_standing() { comm -23 <(_e_runs "$1") <(_e_stopped "$1"); }   # rolled and not stopped
+# _e_standing <who>: rolled and not stopped. One read after the other: both write the same windelta file, and read at once (comm on two
+# process substitutions) one of them could find it empty (2026-12-16: a standing run read as none).
+_e_standing() { local r s; r=$(_e_runs "$1"); s=$(_e_stopped "$1"); comm -23 <(echo "$r") <(echo "$s") | sed "/^$/d"; }
 _e_any_run() { [ -n "$(_e_runs host)$(_e_runs vm)" ]; }
 # _e_actors <owner> <quest>: "local spawn" of each actor of the owner's run it shared
 _e_actors() { sed -nE "s/.*Spawns: sharing ([0-9A-F]{8}) .* as ([0-9A-F]{8}), our encounter $2 .*/\1 \2/p" "$(_e_log "$1")" | sort -u; }
@@ -6472,7 +6572,7 @@ _e_down() {
 }
 _e_shoot() {  # _e_shoot <who> <ref>: that player turns to the actor and fires a burst
 	dc "$1" "turnto $2 300 12" >/dev/null; sleep 0.4
-	if [ "$1" = host ]; then powershell -NoProfile -ExecutionPolicy Bypass -File "$INPUT_PS1" -Click -HoldMs 700 >/dev/null 2>&1; else dc vm "click 120" >/dev/null; sleep 0.3; dc vm "click 120" >/dev/null; fi
+	if [ "$1" = host ]; then _input_run -Click -HoldMs 700 >/dev/null; else dc vm "click 120" >/dev/null; sleep 0.3; dc vm "click 120" >/dev/null; fi
 	sleep 1.5
 }
 _e_walk_both() {  # _e_walk_both <trigger>: both players walk to it together (real movement); RIG on a walk that never arrives
@@ -6941,6 +7041,7 @@ _vm_restart_rejoin_only() {
 	_ck "the VM restart"
 	vmssh 'Stop-Process -Name Fallout4 -Force -ErrorAction SilentlyContinue; Start-Sleep 4; powershell -NoProfile -ExecutionPolicy Bypass -File C:\F4MP\in-vm-3-game.ps1 -WaitSeconds 150' > "$A_OUT/$1-vm.log" 2>&1
 	vm_token_fetch >> "$A_OUT/$1-vm.log" 2>&1
+	_autosave_off_after vm "the VM restart ($1)"
 	for i in 1 2 3 4 5; do vm focus >/dev/null; sleep 1; grep -q '^front=yes' <<<"$(vm focus)" && break; done   # in front for its first load (rig.sh's front)
 	vm "console coc $COMPANION_CELL" >/dev/null
 	wait_ingame vm 90 || { echo "the VM's game is not in the game after its coc" >> "$A_OUT/$1-vm.log"; return 1; }
@@ -9980,6 +10081,7 @@ _direct_leave() {
 	_mp_fresh host; _mp_go host "^Settings$" "^Password$" "^Remove password$" "^Remove password$" >/dev/null; dc host "mpmenu close" >/dev/null   # the typed passwords go: the VM joins with its own
 	_mp_fresh host; _mp_go host "^Host a session$" >/dev/null; dc host "mpmenu close" >/dev/null; sleep 3
 	bash "$STAGE/rig.sh" join > "$A_OUT/direct-join.log" 2>&1
+	_autosave_off_after both "direct"
 	wait_for 40 _vm_status_joined
 	expect_eq "direct: the VM is in the host PC's Steam session again" "$(field "$(dc vm 'net status')" status)" joined
 }

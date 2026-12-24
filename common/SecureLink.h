@@ -11,21 +11,21 @@
 #include <utility>
 #include <vector>
 
-// The encrypted link of a connection over UDP (ENet), from 0.30.0 on: what the server's transport (EnetTransport) and
+// The encrypted link of a connection over UDP (ENet), from 0.36.0 on: what the server's transport (EnetTransport) and
 // each game, bot or test that connects to it do with the packets before the server or the game sees them. No ENet in
 // here: a packet in, what to do out, so the tests drive it as they like.
 //
 // When ENet's connection is up the client sends, reliably on channel 0 and as they are:
-//   1. its handshake: type byte 0 (no message type: a server or a game before 0.30 skips it), the magic "F4LK", the
+//   1. its handshake: type byte 0 (no message type: a server or a game before 0.36 skips it), the magic "F4LK", the
 //      link's version (VERSION), the mod's version, and the client's public key for this connection;
-//   2. a version hello: a hello cut after its mod version (Protocol::Hello's first fields). A server before 0.30 reads
+//   2. a version hello: a hello cut after its mod version (Protocol::Hello's first fields). A server before 0.36 reads
 //      that much of every hello and refuses a version not its own by naming both versions, so the player is told to
-//      update rather than left waiting. A server of 0.30 or newer skips it.
+//      update rather than left waiting. A server of 0.36 or newer skips it.
 // The server answers with a handshake of its own (its public key), and from then on every packet either way is sealed
 // (common/LinkCrypto.h): nothing in plaintext is taken on that connection again.
 //
 // A server refuses, with a plaintext refusal (a Reject) the player's game shows and then the end of the connection: a
-// handshake of another version, or of a mod version it can't play with (VersionCheck), and a client before 0.30, whose
+// handshake of another version, or of a mod version it can't play with (VersionCheck), and a client before 0.36, whose
 // first packet is its whole hello in plaintext (the refusal names its version as the server's own check would). Before
 // the server's handshake a client takes only such a refusal; nothing else in plaintext.
 namespace SecureLink
@@ -41,7 +41,7 @@ namespace SecureLink
 	struct Handshake
 	{
 		std::uint8_t          version = VERSION;
-		std::string           modVersion;  // the sender's mod version, "0.30.0"
+		std::string           modVersion;  // the sender's mod version, "0.36.0"
 		LinkCrypto::PublicKey key{};       // read only from a handshake of VERSION
 
 		bool operator==(const Handshake&) const = default;
@@ -54,7 +54,7 @@ namespace SecureLink
 	[[nodiscard]] std::optional<Handshake> DecodeHandshake(std::span<const std::uint8_t> a_data);
 
 	// The version hello: Protocol::Hello's magic, number and mod version (this build's), and nothing more. Not a hello
-	// any server of 0.30 or newer reads as one: a whole hello comes sealed.
+	// any server of 0.36 or newer reads as one: a whole hello comes sealed.
 	[[nodiscard]] std::vector<std::uint8_t> VersionHello();
 
 	// The refusal (an encoded Reject) for a first packet that can't start a link: names both versions where it can.

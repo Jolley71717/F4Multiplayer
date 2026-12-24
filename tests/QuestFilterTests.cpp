@@ -113,9 +113,9 @@ TEST("quest filter: the side quests the story manager starts with targets each g
 		const auto& before = *std::prev(it);
 		CHECK((std::pair{ before.file, before.quest } < std::pair{ it->file, it->quest }));
 	}
-	CHECK(std::size(QuestFilter::PER_GAME) == 7);
-	// Automatron's Brotherhood assault (its vertibird), Nuka-World's raids and its cache jobs. Far Harbor's two settlement
-	// attacks are RadiantRules's (the host's run, Entry::attack), and so are the gang jobs on one person (a raider's run).
+	CHECK(std::size(QuestFilter::PER_GAME) == 6);
+	// Nuka-World's raids and its cache jobs. Far Harbor's two settlement attacks are RadiantRules's (the host's run,
+	// Entry::attack), and so are the gang jobs on one person (a raider's run) and every Rogue Robot job.
 	CHECK(QuestFilter::IsPerGame(3, 0x00DB37));   // DLC04RaidWipeOut
 	CHECK(QuestFilter::IsPerGame(3, 0x01B170));   // DLC04_RQ_StealCache
 	for (const auto& job : RadiantRules::RAIDER_JOBS) {
@@ -123,8 +123,8 @@ TEST("quest filter: the side quests the story manager starts with targets each g
 	}
 	CHECK(!QuestFilter::IsPerGame(1, 0x00EB4C));  // DLC03WorkshopRadiantOwned01
 	CHECK(!QuestFilter::IsPerGame(1, 0x039953));  // DLC03WorkshopRadiantOwned03
-	CHECK(QuestFilter::IsPerGame(2, 0x00AF51));  // DLC01MQPostQuestRadiantAssault05_BOS
-	// Automatron's other Rogue Robot jobs are RadiantRules's (shared by their run), not listed here.
+	CHECK(!QuestFilter::IsPerGame(2, 0x00AF51));  // DLC01MQPostQuestRadiantAssault05_BOS: shared by its run, the owner's vertibird
+	// Automatron's Rogue Robot jobs are RadiantRules's (shared by their run), not listed here.
 	for (const auto quest : RadiantRules::TRIGGERED) {
 		CHECK(!QuestFilter::IsPerGame(2, quest));
 		CHECK(RadiantRules::ShareOf(2, quest) == RadiantRules::Share::kShared);
@@ -483,6 +483,8 @@ TEST("quest filter: the place fights shared whatever sQuests says are few, sorte
 	}
 	CHECK(QuestFilter::IsFight(3, 0x0295C8));   // DLC04GZBattlezone, the RobCo Battlezone's waves
 	CHECK(QuestFilter::IsFight(0, 0x0ABF55));   // DN029FirstWave, the Castle's first mirelurk wave
+	CHECK(QuestFilter::IsFight(2, 0x00FF87));   // DLC01MQ01Caravan, Automatron's caravan: its start-up stage enables Ada (GitHub #865)
+	CHECK(!QuestFilter::IsFight(2, 0x000805));  // DLC01MQ00, the distress signal's start: SILENT, shared with sQuests = safe alone
 	CHECK(!QuestFilter::IsFight(1, 0x032C24));  // DLC03AcadiaDefense: Acadia's defence, a settlement's outcome, stays sQuests = safe's
 	CHECK(!QuestFilter::IsFight(3, 0x035790));  // DLC04MS01SierraAttacks: the same
 	CHECK(!QuestFilter::IsFight(0, 0x0295C8));  // the Battlezone's id in another file
