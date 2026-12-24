@@ -36,6 +36,10 @@ function, `Show(body, buttons)`. That function gets a second output, the Flash p
 
 **Voice**, a page of Settings. With voice chat off, its other rows are greyed out. Beside voice chat, open mic, range and spoken lines it has voice volume, the talk icon, the output device, and in the panel a mic test that plays you back and shows your level, sending nothing to anyone. The microphone itself is chosen in Steam's settings, since its voice calls take no device.
 
+## Ping marks
+
+`ui/PingHud` and `src/game/UiPingHud.cpp`, a menu like the push-to-talk HUD's: an icon where each ping is (an arrow, white or gold for loot; a red cross for an enemy; two green chevrons for going there, as in SkyrimCoop), with its distance under it in the pinger's color. Out of view it waits at the edge of the screen with a pointer the way to turn. Opened with the first ping, and kept for the session. See DESIGN.md, Pings.
+
 ## Main menu → Multiplayer
 
 ```

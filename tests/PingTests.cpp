@@ -214,19 +214,131 @@ TEST("ping rules: a player who leaves takes their ping with them")
 
 TEST("ping rules: one ping a second, as the server passes them on")
 {
-	PingRules::Limiter limit;
-	const auto         start = PingRules::Clock::now();
-	CHECK(limit.Try(start));
-	CHECK(!limit.Try(start + 10ms));
-	CHECK(!limit.Try(start + PingRules::MIN_GAP - 1ms));
-	CHECK(limit.Refused() == 2);
-	CHECK(limit.Try(start + PingRules::MIN_GAP));
-	CHECK(!limit.Try(start + PingRules::MIN_GAP + 500ms));  // refused presses don't move the window
-	CHECK(limit.Try(start + 2 * PingRules::MIN_GAP));
-	limit.Reset();
-	CHECK(limit.Try(start + 2 * PingRules::MIN_GAP + 1ms));  // a new session starts afresh
+	PingGestures::Own own{ { PingRules::LIFETIME, PingRules::MIN_GAP } };
+	const auto        start = PingRules::Clock::now();
+	const auto        tap = [&](PingRules::Clock::duration a_after) {
+		const bool goes = own.Touched({}, start + a_after, false, true) == PingGestures::Do::kPlace;
+		if (goes) {
+			static_cast<void>(own.Placed(start + a_after));
+		}
+		return goes;
+	};
+	CHECK(tap(0ms));
+	CHECK(!tap(PingRules::MIN_GAP - 1ms));
+	CHECK(tap(PingRules::MIN_GAP));
 	CHECK(PingRules::MIN_GAP == 1s);
 	CHECK(PingRules::MIN_GAP - Protocol::PING_SERVER_GAP >= 200ms);  // Server.cpp's handlePing passes on any of them, a little early or not
+}
+
+TEST("ping rules: a word changes what a ping means, has it told again, or takes it away")
+{
+	using PingGestures::Meaning;
+	using PingGestures::Reading;
+	PingRules::Board board;
+	const auto       now = PingRules::Clock::now();
+	board.Word({ 4, 1 });  // about no ping: nothing
+	CHECK(board.Marks().empty());
+	board.Add(Outside(PingKind::kActor, RAIDER, RAIDER_BASE, "Raider"), now);
+	auto& mark = board.Marks().at(4);
+	CHECK(PingRules::ReadingOf(mark) == Reading::kLook);
+	mark.told = true;
+	board.Word({ 7, 1 });  // another player's
+	CHECK(mark.meaning == Meaning::kLook);
+	board.Word({ 4, 1 });
+	CHECK(PingRules::ReadingOf(mark) == Reading::kEnemy);
+	CHECK(!mark.told);
+	mark.told = true;
+	board.Word({ 4, 1 });  // no news
+	CHECK(mark.told);
+	board.Word({ 4, 2 });
+	CHECK(PingRules::ReadingOf(mark) == Reading::kGoing);
+	board.Word({ 4, 77 });  // a later version's: a plain ping
+	CHECK(PingRules::ReadingOf(mark) == Reading::kLook);
+	board.Word({ 4, Protocol::PingWord::GONE });
+	CHECK(board.Marks().empty());
+
+	board.Add(Outside(PingKind::kItem, 0x0001F3A2, RAIDER_BASE, "Stimpak"), now);
+	CHECK(PingRules::ReadingOf(board.Marks().at(4)) == Reading::kLoot);
+	board.Word({ 4, 2 });
+	board.Add(Outside(PingKind::kSpot, 0, 0, ""), now);  // the next ping starts as a plain one
+	CHECK(PingRules::ReadingOf(board.Marks().at(4)) == Reading::kLook);
+}
+
+TEST("ping rules: the crosshair is on a mark within its angle, at any distance")
+{
+	const auto ray = PingRules::LookRay({ 0.0f, 0.0f, 100.0f }, 0.0f, 0.0f);  // along +y
+	CHECK(PingRules::OnMark(ray, { 0.0f, 300.0f, 100.0f }));
+	CHECK(PingRules::OnMark(ray, { 300.0f, 9000.0f, 100.0f }));   // 1.9 degrees
+	CHECK(!PingRules::OnMark(ray, { 500.0f, 9000.0f, 100.0f }));  // 3.2 degrees
+	CHECK(!PingRules::OnMark(ray, { 0.0f, 9000.0f, 600.0f }));
+	CHECK(!PingRules::OnMark(ray, { 0.0f, -300.0f, 100.0f }));  // behind
+	CHECK(!PingRules::OnMark(ray, { 0.0f, 0.0f, 100.0f }));     // where the camera is
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	CHECK(!PingRules::OnMark(ray, { nan, 300.0f, 100.0f }));
+
+	auto person = Outside(PingKind::kActor, RAIDER, RAIDER_BASE, "Raider");
+	auto spot = Outside(PingKind::kSpot, 0, 0, "");
+	CHECK(PingRules::MarkSpot(person).z - person.z > 120.0f);  // over the head
+	CHECK(PingRules::MarkSpot(spot).z - spot.z < 50.0f);
+}
+
+TEST("ping rules: a mark in view is where its spot is, and one out of view waits at the edge on the way to it")
+{
+	using PingRules::Place;
+	const auto             look = PingRules::LookRay({ 0.0f, 0.0f, 100.0f }, 0.0f, 0.0f);  // along +y, +x to the right
+	const PingRules::Stage stage;
+	const PingRules::Vec   ahead{ 0.0f, 500.0f, 100.0f };
+
+	const auto seen = Place(look, ahead, { 0.25f, 0.75f, 0.9f }, stage);
+	REQUIRE(seen);
+	CHECK(!seen->edge);
+	CHECK(seen->x == 320.0f);
+	CHECK(seen->y == 180.0f);  // the engine counts from the bottom, a movie from the top
+
+	// In front, past the right of the screen: at the right edge, level with the middle.
+	const auto right = Place(look, ahead, { 1.6f, 0.5f, 0.9f }, stage);
+	REQUIRE(right);
+	CHECK(right->edge);
+	CHECK(right->x == stage.right - PingRules::EDGE);
+	CHECK(std::abs(right->y - 360.0f) < 0.01f);
+	CHECK(std::abs(right->angle) < 0.01f);
+	// On the screen, but down where the compass is: held above it.
+	const auto low = Place(look, ahead, { 0.5f, 0.02f, 0.9f }, stage);
+	REQUIRE(low);
+	CHECK(low->edge);
+	CHECK(std::abs(low->y - (stage.bottom - PingRules::EDGE_BOTTOM)) < 0.01f);
+	CHECK(std::abs(low->angle - 90.0f) < 0.01f);
+
+	// Behind the camera, and to the left of it: never in the middle of the screen, however near its line it is.
+	const auto rear = Place(look, { -50.0f, -500.0f, 100.0f }, { 0.45f, 0.5f, -1.01f }, stage);
+	REQUIRE(rear);
+	CHECK(rear->edge);
+	CHECK(rear->x == stage.left + PingRules::EDGE);
+
+	// Where the engine says nothing, the way there is the look's.
+	const PingRules::Screen behind;
+	const auto left = Place(look, { -800.0f, -100.0f, 100.0f }, behind, stage);
+	REQUIRE(left);
+	CHECK(left->edge);
+	CHECK(left->x == stage.left + PingRules::EDGE);
+	const auto above = Place(look, { 0.0f, -100.0f, 900.0f }, behind, stage);
+	REQUIRE(above);
+	CHECK(std::abs(above->y - (stage.top + PingRules::EDGE)) < 0.01f);
+	// Looking the other way round, what was to the left is to the right.
+	const auto turned = Place(PingRules::LookRay({ 0.0f, 0.0f, 100.0f }, 3.14159265f, 0.0f), { -800.0f, 100.0f, 100.0f }, behind, stage);
+	REQUIRE(turned);
+	CHECK(turned->x == stage.right - PingRules::EDGE);
+	// Straight behind, level: somewhere on the edge, and never no number.
+	const auto back = Place(look, { 0.0f, -500.0f, 100.0f }, behind, stage);
+	REQUIRE(back);
+	CHECK(back->edge);
+	CHECK(back->y == stage.bottom - PingRules::EDGE_BOTTOM);
+
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	CHECK(!Place(look, { nan, 0.0f, 0.0f }, behind, stage));
+	const auto odd = Place(look, ahead, { nan, 0.5f, 0.9f }, stage);  // a projection that is no number: the look's way
+	REQUIRE(odd);
+	CHECK(std::isfinite(odd->x) && std::isfinite(odd->y));
 }
 
 TEST("ping rules: the look ray follows the heading and the look angle")

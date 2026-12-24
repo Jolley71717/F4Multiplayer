@@ -18,7 +18,7 @@
 st_open() {
 	local m; m=$(dc "$1" menus | grep -oE 'open=[^ ]*')
 	[ -n "$m" ] || { echo "?"; return; }
-	tr ',' '\n' <<<"${m#open=}" | cut -d: -f1 | grep -vxE 'HUDMenu|F4MPTalkHud|CursorMenu|PowerArmorHUDMenu|none' | tr '\n' ' ' | sed 's/ $//'
+	tr ',' '\n' <<<"${m#open=}" | cut -d: -f1 | grep -vxE 'HUDMenu|F4MPTalkHud|F4MPPingHud|CursorMenu|PowerArmorHUDMenu|none' | tr '\n' ' ' | sed 's/ $//'
 }
 # st_close_menus <who>: closes what a player would close (real keys: Enter for a message box, Tab for the Pip-Boy, a terminal,
 # a container, a barter or a lockpick, Esc for the pause menu and anything else, ~ for the console; workshop mode is left by

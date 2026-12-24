@@ -1800,6 +1800,9 @@ namespace Sim
 		case MT::kPinged:
 			unless(Protocol::DecodePing(a_data).has_value());
 			break;
+		case MT::kPingWordOf:
+			unless(Protocol::DecodePingWord(a_data).has_value());
+			break;
 		case MT::kPartyXp:
 			unless(Protocol::DecodeXpGain(a_data).has_value());
 			break;

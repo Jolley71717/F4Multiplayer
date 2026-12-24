@@ -1,4 +1,4 @@
-// Shared with SkyrimCoop, taken from its commit e14e66f5f92bf198021834f5917ae7bfe7900696 as it is: a change to a rule here goes to both.
+// Shared with SkyrimCoop, taken from its commit e7c4f06dd5cd7d8982472e3d7623b14705718163 as it is: a change to a rule here goes to both.
 #include "Test.h"
 
 #include "game/PingGestures.h"
