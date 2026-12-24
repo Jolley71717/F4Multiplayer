@@ -3,7 +3,13 @@
 #include <algorithm>
 #include <chrono>
 #include <map>
+#include <array>
+#include <optional>
+#include <vector>
+#include <utility>
+#include <set>
 #include "WaitingBuilds.h"
+#include "game/SharedWorkshop.h"
 #include "game/WaitingOwn.h"
 
 // A friend's own pieces that wait for the host's game (src/game/WaitingOwn.h).
@@ -243,4 +249,62 @@ TEST("waiting own: an answer about a piece named after a load, and not loaded he
 	CHECK(word.state == State::kGone);
 	CHECK(word.made == 0);
 	CHECK(!Answer(word, Why::kOverBudget, 0));
+}
+
+TEST("waiting own: a table and the lamp on it, both built by the host's game while this game was closed, are both taken over, whichever comes first")
+{
+	const Protocol::WaitingPiece table{ .refId = REF, .state = State::kMade, .workshop = BENCH, .base = LAMP + 1, .made = 0xFF000701 };
+	const Protocol::WaitingPiece lamp{ .refId = REF + 1, .state = State::kMade, .workshop = BENCH, .base = LAMP, .position = { 0.0f, 0.0f, 40.0f }, .made = 0xFF000702 };
+	for (const bool tableFirst : { true, false }) {
+		const std::vector<Protocol::WaitingPiece> words{ tableFirst ? table : lamp, tableFirst ? lamp : table };
+		std::set<std::uint32_t>                   taken;
+		const auto                                look = [&](const Protocol::WaitingPiece& a_word) {
+			Found found{ .stands = true, .copy = taken.contains(a_word.refId), .base = a_word.base, .bench = BENCH };
+			std::ranges::copy(a_word.position, found.at.position);
+			return std::optional{ std::pair{ found, 7u } };
+		};
+		Book book;
+		Recognise(book, words, look);
+		CHECK(book.Size() == 2);
+		for (const auto& word : words) {
+			CHECK(OnWord(word, look(word)->first, book.Find(word.refId) != nullptr) == Do::kAdopt);
+			if (word.refId == table.refId) {
+				const std::array onIt{ SharedWorkshop::StackedChild{ .copy = taken.contains(lamp.refId), .waits = book.Find(lamp.refId) != nullptr } };
+				CHECK(!SharedWorkshop::ChangedWhileWaiting(onIt));
+			}
+			taken.insert(word.refId);
+			book.TakeRef(word.refId);
+		}
+		CHECK(taken.size() == 2);
+	}
+}
+
+TEST("waiting own: a piece the server named is still the one meant after the player moved it, and no other is taken for it")
+{
+	const Protocol::WaitingPiece              word{ .refId = REF, .state = State::kMade, .workshop = BENCH, .base = LAMP, .made = 0xFF000701 };
+	const std::vector<Protocol::WaitingPiece> words{ word };
+	Found                                     found{ .stands = true, .base = LAMP, .bench = BENCH };
+	const auto                                look = [&](const Protocol::WaitingPiece&) { return std::optional{ std::pair{ found, 7u } }; };
+	Book                                      book;
+	Recognise(book, words, [](const Protocol::WaitingPiece&) { return std::optional<std::pair<Found, std::uint32_t>>{}; });
+	CHECK(book.Size() == 0);  // not loaded here yet
+
+	found.at.position[0] = 100.0f;
+	Recognise(book, words, look);
+	CHECK(book.Size() == 0);  // never seen at its place: it may be another
+	found.at.position[0] = 0.0f;
+	Recognise(book, words, look);
+	REQUIRE(book.Find(REF) != nullptr);
+	CHECK(book.Find(REF)->handle == 7);
+	found.at.position[0] = 100.0f;
+	Recognise(book, words, look);
+	CHECK(book.Find(REF)->at[0] == 100.0f);
+	CHECK(OnWord(word, found, true) == Do::kAdopt);
+
+	for (const int other : { 0, 1, 2 }) {
+		Book stranger;
+		found = { .stands = true, .copy = other == 0, .base = other == 1 ? LAMP + 1 : LAMP, .bench = other == 2 ? BENCH + 1 : BENCH };
+		Recognise(stranger, words, look);
+		CHECK(stranger.Size() == 0);
+	}
 }

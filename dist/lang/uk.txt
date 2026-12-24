@@ -259,6 +259,7 @@ workshop.shared.no_form_here = У грі хоста немає {file}: тут ц
 workshop.shared.a_mod = цього DLC чи мода
 workshop.shared.pending = Гра хоста будує це: зачекайте трохи
 workshop.shared.bench_unopened = Хост ще не відкривав майстерню цього поселення: об'єкт залишається вашим
+workshop.shared.host_built = {player} будує тут за вашої відсутності. Об'єктів: {n}
 workshop.shared.host_open_bench = Друг намагався будувати у вашому поселенні: відкрийте його майстерню хоча б раз, щоб він зміг
 workshop.shared.figures = Поселення хоста: люди {people}, їжа {food}, вода {water}, енергія {power} (використано {used}), захист {safety}, ліжка {beds}, щастя {happiness}
 workshop.shared.edit_off = Хост не дозволяє друзям розбирати чи прибирати тут його об'єкти

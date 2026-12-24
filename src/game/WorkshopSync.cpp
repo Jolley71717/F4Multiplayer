@@ -38,6 +38,7 @@
 #include "game/SharedWorkshop.h"
 #include "game/UnlinkedPiece.h"
 #include "game/WaitingOwn.h"
+#include "game/WaitingServed.h"
 #include "game/WorkshopApply.h"
 #include "game/WorkshopAudit.h"
 #include "game/WorkshopCells.h"
@@ -4562,6 +4563,8 @@ namespace WorkshopSync
 		// The host's side.
 		SharedWorkshop::Served served;  // the builds and wires made for friends: a request asked again is answered again
 		std::uint32_t          answeredAgain = 0;
+		WaitingServed::Refusals waitedRefusals;  // what waited while we were away (WaitingServed.h), asked again and again
+		WaitingServed::Built    waitedBuilt;
 		struct Making
 		{
 			Protocol::WorkshopRequest request;
@@ -6757,7 +6760,14 @@ namespace WorkshopSync
 			}
 			REX::INFO("WorkshopSync: request {} (build) at workbench {:08X}, which waited for the host: {}", a_answer.seq, a_piece.bench, Protocol::Name(a_answer.why));
 			if (const auto state = WaitingOwn::WordOf(a_answer.why)) {
-				waitingWords.insert_or_assign(a_piece.ref, WaitingWord{ { a_piece.ref, *state, a_piece.bench, a_piece.base, a_piece.at, {}, a_answer.refId }, a_answer.playerId });
+				// Where it stands now is where it was built: our player's moves of it were told (one since is put back: ActOnWord).
+				Protocol::WaitingPiece word{ a_piece.ref, *state, a_piece.bench, a_piece.base, a_piece.at, a_piece.asked ? a_piece.asked->rotation : std::array<float, 3>{}, a_answer.refId };
+				if (const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_piece.ref); ref && !ref->IsDeleted() && !Held(*ref)) {
+					const auto at = TransformOf(*ref);
+					word.position = std::to_array(at.position);
+					word.rotation = std::to_array(at.rotation);
+				}
+				waitingWords.insert_or_assign(a_piece.ref, WaitingWord{ word, a_answer.playerId });
 				return;
 			}
 			const auto bench = a_piece.bench;
@@ -6840,17 +6850,38 @@ namespace WorkshopSync
 			case WaitingOwn::Do::kMove:  // (only our own player moves it, and their report is on its way: where it stands is right)
 				if (!known) {
 					waitingOwn.Keep(piece);
-					KeepOwn(PendingOf(piece));
+				}
+				if (!keptOwnPieces.contains(word.refId)) {
+					KeepOwn(PendingOf(piece));  // (recognised is not reported yet, nor kept from being put away)
 				}
 				return true;
 			case WaitingOwn::Do::kAdopt:
-				if (!Adopt(PendingOf(piece), Key{ a_word.host, word.made })) {
+			{
+				// Moved by our player after the host's game made it: the host's stands where it was made, or where its report has
+				// put the copy that ours takes the place of.
+				const Key hosts{ a_word.host, word.made };
+				auto      place = found.at;
+				std::ranges::copy(word.position, place.position);
+				std::ranges::copy(word.rotation, place.rotation);
+				if (const auto it = copies.find(hosts); it != copies.end()) {
+					if (const auto copy = Live(it->second, true)) {
+						place = TransformOf(*copy);
+					}
+				}
+				if (!Adopt(PendingOf(piece), hosts)) {
 					return false;
 				}
-				++waitedAdopted;
+				if (IsCopy(ref.get())) {
+					++waitedAdopted;
+					if (!WorkshopMove::Same(TransformOf(*ref), place)) {
+						PlaceCopy(*ref, place);
+						REX::INFO("WorkshopSync: our copy {:08X} put where the host's piece stands: {}", word.refId, PlaceText(place));
+					}
+				}
 				waitingOwn.TakeRef(word.refId);
 				WaitingSettled(word.workshop);
 				return true;
+			}
 			case WaitingOwn::Do::kRemove:
 				if (Held(*ref)) {
 					return false;
@@ -6876,6 +6907,24 @@ namespace WorkshopSync
 			return true;
 		}
 
+		// All of the server's words whose pieces are here, before any is acted on (WaitingOwn::Recognise). No report: a book entry each.
+		void RecogniseWaiting()
+		{
+			std::vector<Protocol::WaitingPiece> named;
+			named.reserve(waitingWords.size());
+			for (const auto& [id, word] : waitingWords) {
+				named.push_back(word.piece);
+			}
+			WaitingOwn::Recognise(waitingOwn, named, [](const Protocol::WaitingPiece& a_word) -> std::optional<std::pair<WaitingOwn::Found, std::uint32_t>> {
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_word.refId) };
+				if (!ref || ref->IsDeleted() || ref->IsDisabled() || Held(*ref)) {
+					return std::nullopt;
+				}
+				const auto linked = BenchOf(*ref);
+				return std::pair{ WaitingOwn::Found{ true, IsCopy(ref.get()), BaseIdOf(*ref), linked ? linked->GetFormID() : 0, TransformOf(*ref) }, ref->GetHandle().get_handle() };
+			});
+		}
+
 		// Some of the server's words and of the pieces that wait, looked at in turn while the world is settled.
 		void WaitingFrame(Clock::time_point a_now)
 		{
@@ -6891,6 +6940,7 @@ namespace WorkshopSync
 				}
 			}
 			waitingAgain.erase(waitingAgain.begin(), waitingAgain.begin() + static_cast<std::ptrdiff_t>(asks));
+			RecogniseWaiting();
 			std::vector<std::uint32_t> words;
 			for (auto it = waitingWords.lower_bound(waitingWordCursor); it != waitingWords.end() && words.size() < WAITING_PER_LOOK; ++it) {
 				words.push_back(it->first);
@@ -7481,8 +7531,21 @@ namespace WorkshopSync
 
 		// ---- The host's side ------------------------------------------------------------------------------
 
+		void SendAnswer(const Protocol::WorkshopRequest& a_request, Protocol::WorkshopAnswer::Why a_why, std::uint32_t a_made)
+		{
+			PushShared(Protocol::Encode(Protocol::WorkshopAnswer{ a_request.seq, a_request.playerId, a_request.op, a_why, a_request.workshop, a_made }, Protocol::MessageType::kReportWorkshopAnswer));
+		}
+
 		void Answer(const Protocol::WorkshopRequest& a_request, Protocol::WorkshopAnswer::Why a_why, std::uint32_t a_made)
 		{
+			if (waitedRefusals.Said(a_request, a_why)) {  // still away: answered as before, and not said again
+				SendAnswer(a_request, a_why, a_made);
+				return;
+			}
+			waitedRefusals.Note(a_request, a_why);
+			if (a_why == Protocol::WorkshopAnswer::Why::kApplied) {
+				waitedBuilt.Done(a_request, a_made, Clock::now());
+			}
 			++(a_why == Protocol::WorkshopAnswer::Why::kApplied ? requestsServed : requestsRefused);
 			if (a_why == Protocol::WorkshopAnswer::Why::kApplied && (a_request.op == Protocol::WorkshopRequestOp::kBuild || a_request.op == Protocol::WorkshopRequestOp::kWire)) {
 				served.Made(a_request, a_made);  // asked again (the friend's link failed), answered again with this piece
@@ -7497,7 +7560,7 @@ namespace WorkshopSync
 				REX::INFO("WorkshopSync: player {}'s request {} answered, the answer not sent (wsmode lose: a lost answer)", a_request.playerId, a_request.seq);
 				return;
 			}
-			PushShared(Protocol::Encode(Protocol::WorkshopAnswer{ a_request.seq, a_request.playerId, a_request.op, a_why, a_request.workshop, a_made }, Protocol::MessageType::kReportWorkshopAnswer));
+			SendAnswer(a_request, a_why, a_made);
 		}
 
 		// A piece of ours (not a copy, not one being made) of a build request's base at its workbench, standing at its spot with
@@ -7511,7 +7574,8 @@ namespace WorkshopSync
 			const auto found = AtSpot(item, [&](RE::TESObjectREFR* a_ref) {
 				const auto bench = BenchOf(*a_ref);
 				if (!bench || bench->GetFormID() != a_request.workshop ||
-					std::ranges::any_of(making, [&](const Making& a_making) { return a_making.ref.get().get() == a_ref; })) {
+					std::ranges::any_of(making, [&](const Making& a_making) { return a_making.ref.get().get() == a_ref; }) ||
+					served.GaveToAnother(a_ref->GetFormID(), a_request)) {
 					return false;
 				}
 				const auto now = TransformOf(*a_ref);
@@ -7870,7 +7934,19 @@ namespace WorkshopSync
 				return false;
 			}
 			std::string why;
-			const auto  at = RemotePlayers::PositionIn(a_request.playerId, a_bench->parentCell, &why);
+			auto        at = std::optional<RE::NiPoint3>{};
+			if (WaitingServed::Waited(a_request)) {
+				// Asked while we were away: where they stood then (they may be anywhere by now, or have left).
+				const auto cell = a_bench->parentCell;
+				const auto then = WaitingServed::AskedFrom(a_request, cell->IsInterior() ? cell->GetFormID() : 0, cell->worldSpace ? cell->worldSpace->GetFormID() : 0);
+				if (then) {
+					at = RE::NiPoint3{ (*then)[0], (*then)[1], (*then)[2] };
+				} else {
+					why = "somewhere else as they asked";
+				}
+			} else {
+				at = RemotePlayers::PositionIn(a_request.playerId, a_bench->parentCell, &why);
+			}
 			const auto& bench = a_bench->data.location;
 			const auto  asker = at ? std::optional{ std::array{ at->x, at->y, at->z } } : std::nullopt;
 			if (SharedWorkshop::AskerNear(asker, { bench.x, bench.y, bench.z })) {
@@ -7934,7 +8010,7 @@ namespace WorkshopSync
 				}
 			} else if (a_request.op == Protocol::WorkshopRequestOp::kScrap) {
 				const auto target = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.target);
-				facts.editAllowed = EditAllowed();
+				facts.editAllowed = WaitingServed::MayEdit(a_request, EditAllowed());
 				// Workshop mode open here at another workbench: the engine's scrap would fill its build list from this one (Refusal).
 				facts.otherBenchOpen = facts.inWorkshopMode && OpenBench() != 0 && OpenBench() != a_request.workshop;
 				facts.targetKnown = target && !target->IsDeleted() && !target->IsDisabled();
@@ -7958,7 +8034,7 @@ namespace WorkshopSync
 				}
 			} else if (a_request.op == Protocol::WorkshopRequestOp::kStore) {
 				const auto target = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.target);
-				facts.editAllowed = EditAllowed();
+				facts.editAllowed = WaitingServed::MayEdit(a_request, EditAllowed());
 				// As for a scrap: workshop mode open here at another workbench, the engine's store would fill its build list from this one.
 				facts.otherBenchOpen = facts.inWorkshopMode && OpenBench() != 0 && OpenBench() != a_request.workshop;
 				facts.targetKnown = target && !target->IsDeleted() && !target->IsDisabled();
@@ -7981,7 +8057,7 @@ namespace WorkshopSync
 				// (SharedMove) The target as a store's is: one of this workbench's own pieces, no copy, no wire, not the workbench.
 				// What a move asks besides is MoveFactsOf's.
 				const auto target = SaveGuard::LookUp<RE::TESObjectREFR>(a_request.target);
-				facts.editAllowed = EditAllowed();
+				facts.editAllowed = WaitingServed::MayEdit(a_request, EditAllowed());
 				facts.otherBenchOpen = facts.inWorkshopMode && OpenBench() != 0 && OpenBench() != a_request.workshop;
 				facts.targetKnown = target && !target->IsDeleted() && !target->IsDisabled();
 				facts.targetAtBench = facts.targetKnown && bench && target != bench && BenchOf(*target) == bench && !IsCopy(target) && !Blocked(*target) && !IsWorkbenchAnchor(target) &&
@@ -8535,6 +8611,11 @@ namespace WorkshopSync
 		void AnswerRepair(const Protocol::WorkshopRequest& a_request, Protocol::WorkshopAnswer::Why a_why)
 		{
 			const bool applied = a_why == Protocol::WorkshopAnswer::Why::kApplied;
+			if (waitedRefusals.Said(a_request, a_why)) {
+				SendAnswer(a_request, a_why, 0);
+				return;
+			}
+			waitedRefusals.Note(a_request, a_why);
 			++(applied ? requestsServed : requestsRefused);
 			if (applied || a_why == Protocol::WorkshopAnswer::Why::kFailed) {
 				served.Ran(a_request, a_why, applied ? a_request.target : 0);  // asked again, it is answered so: paid once
@@ -8545,8 +8626,7 @@ namespace WorkshopSync
 				REX::INFO("WorkshopSync: player {}'s request {} answered, the answer not sent (wsmode lose: a lost answer)", a_request.playerId, a_request.seq);
 				return;
 			}
-			PushShared(Protocol::Encode(Protocol::WorkshopAnswer{ a_request.seq, a_request.playerId, a_request.op, a_why, a_request.workshop, applied ? a_request.target : 0 },
-				Protocol::MessageType::kReportWorkshopAnswer));
+			SendAnswer(a_request, a_why, applied ? a_request.target : 0);
 		}
 
 		// What builds a piece (the engine's own lookup: read-only, null if nothing does).
@@ -8565,7 +8645,7 @@ namespace WorkshopSync
 			facts.benchKnown = IsWorkbenchAnchor(bench);
 			facts.hostOwned = facts.benchKnown && OwnBench(bench);
 			facts.benchOpened = facts.benchKnown && WorkshopDataOf(bench) != nullptr;
-			facts.editAllowed = EditAllowed() && repairsOn;
+			facts.editAllowed = WaitingServed::MayEdit(a_request, EditAllowed()) && repairsOn;
 			// As for a scrap, though the engine's repair reads the workbench off the piece: nothing of ours is tried on one
 			// settlement while the host's workshop mode is busy at another.
 			facts.otherBenchOpen = OpenMenus::Open(OpenMenus::Menu::kWorkshop) && OpenBench() != 0 && OpenBench() != a_request.workshop;
@@ -9028,6 +9108,11 @@ namespace WorkshopSync
 			if (Serves()) {
 				MakeRequests(a_now);
 				CountWiresLater(a_now);
+				for (const auto& line : waitedBuilt.Say(a_now)) {
+					const auto name = RemotePlayers::NameOf(line.player);
+					Hud::Notify(Text::Format("workshop.shared.host_built", { { "player", name.empty() ? std::string{ Text::Get("party.a_friend") } : name }, { "n", line.pieces } }));
+					REX::INFO("WorkshopSync: player {} built {} pieces here while we were away: made now", line.player, line.pieces);
+				}
 			} else if (!making.empty()) {
 				for (auto& item : making) {
 					if (const auto ref = item.ref.get()) {
@@ -9208,6 +9293,8 @@ namespace WorkshopSync
 			ForgetWaiting();  // (they stay in our world, as ours: the server names them again should we come back)
 			resendDue = false;
 			served.Clear();
+			waitedRefusals.Clear();
+			waitedBuilt.Clear();
 		}
 
 		// A save was loaded, or the world is gone: what waited was the old world's.
@@ -9222,6 +9309,8 @@ namespace WorkshopSync
 			requests.Clear();
 			resendDue = false;
 			served.Clear();  // (the host's side: the pieces it named are the old world's)
+			waitedRefusals.Clear();
+			waitedBuilt.Clear();
 			adoptLater.clear();
 			heldBuilds.clear();
 			wiresToCount.clear();  // the old world's wires: never counted in the loaded world's budget
@@ -9805,7 +9894,8 @@ namespace WorkshopSync
 		const bool moving = a_request.op == Protocol::WorkshopRequestOp::kMove;
 		const auto move = moving ? MoveFactsOf(a_request, facts.targetAtBench) : SharedMove::MoveFacts{};
 		if (const auto why = moving ? SharedMove::Refusal(facts, move) : SharedWorkshop::Refusal(a_request.op, facts)) {
-			if (moving) {
+			const bool said = waitedRefusals.Said(a_request, *why);  // (it waited, and is refused as the last time)
+			if (moving && !said) {
 				LogMoveRefused(a_request, move);
 			}
 			if (*why == Protocol::WorkshopAnswer::Why::kBenchUnopened && unopenedTold.insert(a_request.workshop).second) {
@@ -9815,7 +9905,9 @@ namespace WorkshopSync
 				Hud::Notify(Text::Get("workshop.shared.host_open_bench"));
 			}
 			Answer(a_request, *why, 0);
-			SayWireRefused(a_request, *why);
+			if (!said) {
+				SayWireRefused(a_request, *why);
+			}
 			return;
 		}
 		if (making.size() >= SharedWorkshop::MAX_PENDING) {

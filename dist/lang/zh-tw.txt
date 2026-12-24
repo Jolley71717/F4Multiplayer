@@ -237,6 +237,7 @@ workshop.shared.no_form_here = 主機的遊戲沒有 {file}：在這裡無法這
 workshop.shared.a_mod = 那個 DLC 或模組
 workshop.shared.pending = 主機的遊戲正在建造它：請稍等再移動
 workshop.shared.bench_unopened = 主機還沒有打開過這個聚居地的工房：這件建築是你自己的
+workshop.shared.host_built = 你不在時，{player}在這裡進行了建造。建築數：{n}
 workshop.shared.host_open_bench = 好友想在你的聚居地建造：打開一次它的工房，好友就能建造了
 workshop.shared.figures = 主機的聚居地：人口 {people}，食物 {food}，水 {water}，電力 {power}（已用 {used}），防禦 {safety}，床位 {beds}，幸福度 {happiness}
 workshop.shared.edit_off = 主機不允許好友在這裡拆解或存放其建築

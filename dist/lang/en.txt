@@ -257,6 +257,7 @@ workshop.shared.no_form_here = The host's game doesn't have {file}: that can't b
 workshop.shared.a_mod = that DLC or mod
 workshop.shared.pending = The host's game is building this: wait a moment
 workshop.shared.bench_unopened = The host hasn't opened this settlement's workshop yet: the piece is your own
+workshop.shared.host_built = {player} built here while you were away. Pieces: {n}
 workshop.shared.host_open_bench = A friend tried to build at your settlement: open its workshop once so they can
 workshop.shared.figures = The host's settlement: people {people}, food {food}, water {water}, power {power} (in use {used}), defense {safety}, beds {beds}, happiness {happiness}
 workshop.shared.edit_off = The host doesn't let friends scrap or store their pieces here

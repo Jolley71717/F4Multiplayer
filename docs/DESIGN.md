@@ -7965,7 +7965,7 @@ controls, where the friends here are chosen: each press goes to its server (kSet
 answer. `wsmode` counts it (`door: hooks= mayBuild= refused= left=`). Not run in a game yet.
 
 **While the host is away from the settlement** (`common/WaitingBuilds.h`, the server's half; `src/game/WaitingOwn.h`, the friend's
-game's; the host's game's isn't written yet). The host's game answers a request at a settlement it hasn't loaded with `kBenchNotLoaded`. The server then keeps a build,
+game's; `src/game/WaitingServed.h`, the host's game's). The host's game answers a request at a settlement it hasn't loaded with `kBenchNotLoaded`. The server then keeps a build,
 a wire, a scrap, a store, a move or a repair, tells the friend it waits (`kWaits`), and asks the host's game again every few
 seconds until it is done: one thing at a time at each settlement, in the order asked. No message says a settlement is loaded,
 as the same answer comes for a piece without its 3D; so one that isn't loaded lets those that don't depend on it go on, and is
@@ -7994,11 +7994,18 @@ the game, as a word that names the piece (`kWaitingPieces`). Either is done to t
 (`WaitingFrame`): made, it is taken over as a copy (`Adopt`), unless something of the player's own that doesn't wait stands on it
 (`ChangedWhileWaiting`: theirs stays, and the host's is asked to go); scrapped by another friend, it goes; refused, it stays the
 player's own. A piece the game didn't keep itself is taken for the one meant only if it is of that object and stands within 16
-units of the place (`OnWord`), as the player may have loaded a save from before it. A wire to a waiting piece is taken off and
+units of the place (`IsMeant`), as the player may have loaded a save from before it. All the named pieces that are here are put
+in the book before any is acted on (`Recognise`), or a lamp would count as the player's own on a table that is taken over first. A wire to a waiting piece is taken off and
 not asked, as it would be cut when the piece is taken over (`WireKind::kWaits`); it can be strung once the host has been there.
 The engine takes a piece away with what it stood on and tells nobody, so those that wait are looked at in turn, and one that is
 gone by the audit's rules is reported scrapped (`Absence`). `wsmode` counts it (`away: told= builds= edits= words= adopted=
 removed= gone= wiresOff=`). Not run in a game yet; tests/WaitingOwnTests.cpp has the rules.
+The host's game knows a request that waited by its number. It judges nearness by where the friend stood as they asked, and
+doesn't judge the edit rule again. A repeat of one it did is answered as it went (`Served`), and a build with no memory of it
+(the game crashed or started again after making it) is answered with the piece of its object that stands at its spot, within 4
+units and at the same angles, unless that one was made for another request (`GaveToAnother`). The same refusal, which comes every
+few seconds while the host is away, is logged once. Once nothing more was built for 8 s, the host is told how many pieces each
+friend built (`Built`). tests/WaitingServedTests.cpp has the rules.
 
 **A build (phase 1).** The friend's workshop mode places the piece as ever (they paid for it, from the shared bench when
 storage is shared). Its placed event, under the rule, becomes a numbered request instead of a report

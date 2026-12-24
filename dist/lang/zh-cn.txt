@@ -237,6 +237,7 @@ workshop.shared.no_form_here = 主机的游戏没有 {file}：在这里无法这
 workshop.shared.a_mod = 那个 DLC 或模组
 workshop.shared.pending = 主机的游戏正在建造它：请稍等再移动
 workshop.shared.bench_unopened = 主机还没有打开过这个聚居地的工房：这件建筑是你自己的
+workshop.shared.host_built = 你不在时，{player}在这里进行了建造。建筑数：{n}
 workshop.shared.host_open_bench = 好友想在你的聚居地建造：打开一次它的工房，好友就能建造了
 workshop.shared.figures = 主机的聚居地：人口 {people}，食物 {food}，水 {water}，电力 {power}（已用 {used}），防御 {safety}，床位 {beds}，幸福度 {happiness}
 workshop.shared.edit_off = 主机不允许好友在这里拆解或存放其建筑

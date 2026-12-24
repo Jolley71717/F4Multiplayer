@@ -241,6 +241,7 @@ workshop.shared.no_form_here = Le jeu de l'hôte n'a pas {file} : c'est impossib
 workshop.shared.a_mod = ce DLC ou ce mod
 workshop.shared.pending = Le jeu de l'hôte est en train de construire ceci : attendez un instant avant de le déplacer
 workshop.shared.bench_unopened = L'hôte n'a pas encore ouvert l'atelier de cette colonie : la pièce est à vous
+workshop.shared.host_built = {player} a construit ici en ton absence. Pièces : {n}
 workshop.shared.host_open_bench = Un ami a essayé de construire dans votre colonie : ouvrez son atelier une fois pour qu'il le puisse
 workshop.shared.figures = Colonie de l'hôte : habitants {people}, nourriture {food}, eau {water}, énergie {power} (utilisée {used}), défense {safety}, lits {beds}, bonheur {happiness}
 workshop.shared.edit_off = L'hôte ne laisse pas ses amis démonter ni ranger ses pièces ici

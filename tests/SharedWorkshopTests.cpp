@@ -2042,3 +2042,20 @@ TEST("shared workshop: a piece that waited is changed only by something of ours 
 	const std::array ours{ StackedChild{ .waits = true }, StackedChild{} };
 	CHECK(ChangedWhileWaiting(ours));
 }
+
+TEST("shared workshop: a piece made for one build is not the piece of another like it")
+{
+	Served                    served;
+	Protocol::WorkshopRequest first{ .seq = 5, .op = Protocol::WorkshopRequestOp::kBuild, .workshop = 1, .base = 2, .playerId = 3 };
+	auto                      second = first;
+	second.seq = 6;
+	served.Made(first, 0xFF000100);
+	CHECK(served.GaveToAnother(0xFF000100, second));
+	CHECK(!served.GaveToAnother(0xFF000100, first));
+	CHECK(!served.GaveToAnother(0xFF000101, second));
+	auto move = first;
+	move.op = Protocol::WorkshopRequestOp::kMove;
+	move.seq = 7;
+	served.Ran(move, Protocol::WorkshopAnswer::Why::kApplied, 0xFF000102);
+	CHECK(!served.GaveToAnother(0xFF000102, second));  // moved for somebody, not made for them
+}

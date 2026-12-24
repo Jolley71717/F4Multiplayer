@@ -254,6 +254,7 @@ workshop.shared.no_form_here = ホストのゲームには{file}がありませ�
 workshop.shared.a_mod = そのDLCまたはMOD
 workshop.shared.pending = ホストのゲームがこれを建設中です：移動する前に少し待ってください
 workshop.shared.bench_unopened = ホストはまだこの居住地のワークショップを開いていません：この設備はあなたのものです
+workshop.shared.host_built = あなたの留守中に{player}がここで建築しました。設備の数: {n}
 workshop.shared.host_open_bench = フレンドがあなたの居住地で建設しようとしました：一度ワークショップを開くと建設できるようになります
 workshop.shared.figures = ホストの居住地：住人{people}、食料{food}、水{water}、電力{power}（使用中{used}）、防衛{safety}、ベッド{beds}、幸福度{happiness}
 workshop.shared.edit_off = ホストはここでフレンドが設備を解体・収納することを許可していません

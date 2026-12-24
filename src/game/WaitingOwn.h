@@ -202,17 +202,49 @@ namespace WaitingOwn
 		return dx * dx + dy * dy + dz * dz <= SAME_SPOT * SAME_SPOT;
 	}
 
+	// Whether the reference in this world is a piece like the one the server names: its object, at its workbench, and nobody's copy.
+	[[nodiscard]] constexpr bool LikeIt(const Protocol::WaitingPiece& a_word, const Found& a_found)
+	{
+		return a_found.stands && !a_found.copy && a_found.base == a_word.base && a_found.bench == a_word.workshop;
+	}
+
+	// ...and is the one, for all this world can tell: it stands at the named place too.
+	[[nodiscard]] inline bool IsMeant(const Protocol::WaitingPiece& a_word, const Found& a_found)
+	{
+		return LikeIt(a_word, a_found) && AtSpot(a_found.at, a_word);
+	}
+
+	// Every piece the server named that is here goes into the book before anything is done to one of them. What stands on a
+	// piece, a wire to it and the player's putting it down elsewhere are all judged by whether it waits, and until the word of it
+	// is acted on, one from an earlier run would pass for the player's own for good. a_look: what this world has under the
+	// word's reference, with its handle (none: nothing loaded).
+	template <class Words, class Look>
+	void Recognise(Book& a_book, const Words& a_words, Look&& a_look)
+	{
+		for (const Protocol::WaitingPiece& word : a_words) {
+			const std::optional<std::pair<Found, std::uint32_t>> here = a_look(word);
+			if (!here) {
+				continue;
+			}
+			const auto& [found, handle] = *here;
+			const std::array<float, 3> at = std::to_array(found.at.position);
+			if (a_book.Find(word.refId)) {
+				if (LikeIt(word, found)) {
+					a_book.Seen(word.refId, at, handle);
+				}
+			} else if (IsMeant(word, found)) {
+				a_book.Keep({ word.refId, word.workshop, word.base, handle, 0, std::nullopt, at });
+			}
+		}
+	}
+
 	// a_known: this run of the game keeps the piece in its book, so it is the one meant wherever it stands.
 	[[nodiscard]] inline Do OnWord(const Protocol::WaitingPiece& a_word, const Found& a_found, bool a_known)
 	{
 		if (!a_found.stands) {
 			return Do::kSayGone;
 		}
-		if (a_found.copy || a_found.base != a_word.base || a_found.bench != a_word.workshop) {
-			return Do::kNothing;
-		}
-		const bool atSpot = AtSpot(a_found.at, a_word);
-		if (!a_known && !atSpot) {
+		if (a_known ? !LikeIt(a_word, a_found) : !IsMeant(a_word, a_found)) {
 			return Do::kNothing;
 		}
 		switch (a_word.state) {

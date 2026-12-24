@@ -509,6 +509,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "quest.a_companion", {}, "your companion" },
 		{ "workshop.rescued", {}, "What you kept in a friend's container is in your inventory" },
 		{ "workshop.putaway", {}, "Your own pieces that the host's settlement already shows are hidden for this session. They come back when it ends." },
+		{ "workshop.shared.host_built", { { "player", "Ben" }, { "n", 14 } }, "Ben built here while you were away. Pieces: 14" },
 		{ "workshop.shared.built", {}, "Built as the host's piece: on their grid, in their settlement" },
 		{ "workshop.shared.waits", {}, "The host isn't here: it becomes the host's piece once they come near. Until then it stays yours" },
 		{ "workshop.shared.edit_waits", {}, "The host isn't here: their game does it once they come near" },

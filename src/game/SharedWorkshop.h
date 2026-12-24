@@ -1051,6 +1051,14 @@ namespace SharedWorkshop
 			return Answer{ it->second.why, it->second.piece };
 		}
 
+		// Whether the piece was made for another request: a second build like it, close by, is not that one.
+		[[nodiscard]] bool GaveToAnother(std::uint32_t a_piece, const Protocol::WorkshopRequest& a_request) const
+		{
+			return std::ranges::any_of(made, [&](const auto& a_entry) {
+				return a_entry.second.piece == a_piece && a_entry.second.request.op == Protocol::WorkshopRequestOp::kBuild && a_entry.first != std::make_pair(a_request.playerId, a_request.seq);
+			});
+		}
+
 		[[nodiscard]] std::size_t Size() const { return made.size(); }
 
 		void Clear()

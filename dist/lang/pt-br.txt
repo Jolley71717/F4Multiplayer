@@ -237,6 +237,7 @@ workshop.shared.no_form_here = O jogo do anfitrião não tem {file}: isso não p
 workshop.shared.a_mod = esse DLC ou mod
 workshop.shared.pending = O jogo do anfitrião está construindo isto: espere um momento antes de movê-lo
 workshop.shared.bench_unopened = O anfitrião ainda não abriu a oficina deste assentamento: a peça é sua
+workshop.shared.host_built = {player} construiu aqui enquanto você estava fora. Peças: {n}
 workshop.shared.host_open_bench = Um amigo tentou construir no seu assentamento: abra a oficina dele uma vez para que ele possa
 workshop.shared.figures = Assentamento do anfitrião: pessoas {people}, comida {food}, água {water}, energia {power} (em uso {used}), defesa {safety}, camas {beds}, felicidade {happiness}
 workshop.shared.edit_off = O anfitrião não deixa os amigos desmontarem nem guardarem as peças dele aqui

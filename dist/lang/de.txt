@@ -237,6 +237,7 @@ workshop.shared.no_form_here = Das Spiel des Hosts hat {file} nicht: das geht hi
 workshop.shared.a_mod = diesen DLC oder diese Mod
 workshop.shared.pending = Das Spiel des Hosts baut das gerade: warte einen Moment, bevor du es bewegst
 workshop.shared.bench_unopened = Der Host hat die Werkstatt dieser Siedlung noch nicht geöffnet: das Stück ist dein eigenes
+workshop.shared.host_built = {player} hat hier gebaut, während du weg warst. Stücke: {n}
 workshop.shared.host_open_bench = Ein Freund wollte in deiner Siedlung bauen: öffne ihre Werkstatt einmal, damit er es kann
 workshop.shared.figures = Siedlung des Hosts: Personen {people}, Nahrung {food}, Wasser {water}, Energie {power} (genutzt {used}), Verteidigung {safety}, Betten {beds}, Zufriedenheit {happiness}
 workshop.shared.edit_off = Der Host lässt Freunde seine Stücke hier nicht verschrotten oder lagern
