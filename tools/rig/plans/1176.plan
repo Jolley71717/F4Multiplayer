@@ -1,0 +1,56 @@
+# 1176.plan: can a station of the game's radio be held still, can another song or a DJ's line be played on it from partway in, and does it
+# go on by itself when it is let go? The order is by what decides most. Then what menus, a slowed game and an unheard station do.
+# Nothing is sent between the games. repro/radio-measure.sh takes the readings, all on the VM (one step saves).
+#
+# Before it: the VM's Pip-Boy was tuned to Diamond City Radio last (the plan switches the radio on, it does not tune). Without a
+# sound in 7 minutes a step is VOID (exit 2). Whether other radios follow a seek needs one in hearing: RADIO=<the base form of a
+# radio> in the environment, else the step says "follow=unknown". To hold in a news break, a closing line or on another station, tune
+# and run the script's step by hand. HOLD, ITEMS, INFO, RESPONSE, VOICE and SONG are its settings.
+# The readings are the "RADIO:" lines of each step's output in the run folder.
+title  Holding a radio station, playing on it, and letting it go
+pr     1176
+cell   SanctuaryExt
+restore latest
+
+step setup
+need vm 'net status' 'status=joined' rejoin
+need vm 'radio' '^clock=' -- the build has the command
+dc vm god on
+run repro/radio-measure.sh setup
+expect exit 0 -- a song is heard
+
+step clock
+run repro/radio-measure.sh clock
+expect exit 0 -- the position of a song keeps to the clock over a minute
+
+step stations
+run repro/radio-measure.sh stations
+expect exit 0 -- the table of broadcasts, to be read
+
+step line
+run repro/radio-measure.sh line
+expect exit 0 -- a line plays on the held station, from its start and from two seconds in
+
+step hold
+run repro/radio-measure.sh hold
+expect exit 0 -- held for five minutes it keeps still, let go it is heard again and goes on
+
+step play
+run repro/radio-measure.sh play
+expect exit 0 -- a song begins partway in on the held station, alone, and nothing of it is left after
+
+step heldsave
+run repro/radio-measure.sh heldsave
+expect exit 0 -- saved while held and loaded, the station goes on by itself
+
+step seek
+run repro/radio-measure.sh seek
+expect exit 0 -- the running song is where it was moved to a second later
+
+step unheard
+run repro/radio-measure.sh unheard
+expect exit 0 -- with the radio off for five minutes, the changes of each station counted
+
+step menus
+run repro/radio-measure.sh menus
+expect exit 0 -- the readings across the pause menu, the Pip-Boy and a slowed game

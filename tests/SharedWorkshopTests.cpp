@@ -339,6 +339,17 @@ TEST("shared workshop: the answer's verdict: a build applied is adopted, refused
 	CHECK(std::string{ Judge(Op::kBuild, Why::kNoAnswer).notice } == "workshop.shared.no_answer");  // no answer in time: not "no host"
 	CHECK(std::string{ Judge(Op::kBuild, Why::kBenchUnopened).notice } == "workshop.shared.bench_unopened");
 
+	// What the host's game lacks: a build stays the friend's own, and a wire, a scrap or a store does nothing.
+	const auto lacked = Judge(Op::kBuild, Why::kNoSuchForm);
+	CHECK(lacked.outcome == Outcome::kKeepOwn);
+	CHECK(!lacked.benchNotOwned);
+	CHECK(std::string{ lacked.notice } == "workshop.shared.no_form");
+	for (const auto op : { Op::kWire, Op::kScrap, Op::kStore }) {
+		const auto other = Judge(op, Why::kNoSuchForm);
+		CHECK(other.outcome == Outcome::kNothing);
+		CHECK(std::string{ other.notice } == NO_FORM_HERE);
+	}
+
 	const auto wired = Judge(Op::kWire, Why::kApplied);
 	CHECK(wired.outcome == Outcome::kNothing);
 	CHECK(std::string{ wired.notice } == "workshop.shared.wired");
@@ -484,6 +495,18 @@ TEST("shared workshop: the workbenches the answers taught: refused as not the ho
 	benches.Clear();
 	CHECK(benches.Size() == 0);
 	CHECK(!benches.IsOwned(BENCH));
+}
+
+TEST("shared workshop: a request that can't be sent is answered here as the server answers one, and only a workbench the host's game lacks is not the host's")
+{
+	constexpr std::uint32_t BASE = 0x02004981;
+	Protocol::WorkshopRequest request{ 0, 9, Op::kBuild, BENCH, BASE, { 1.0f, 2.0f, 3.0f }, {}, 1.0f, 0, 0 };
+	const auto answer = UnsentAnswer(request, BASE);
+	CHECK((answer == Protocol::WorkshopAnswer{ 9, 0, Op::kBuild, Why::kNoSuchForm, BENCH, BASE }));
+	CHECK(!LacksBench(answer.why, answer.refId, BENCH));
+	CHECK(LacksBench(Why::kNoSuchForm, BENCH, BENCH));
+	CHECK(!LacksBench(Why::kNoSuchForm, 0, 0));       // what it lacks isn't known
+	CHECK(!LacksBench(Why::kApplied, BENCH, BENCH));  // a piece made, not one lacked
 }
 
 TEST("shared workshop: a wire is ours with both ends ours, a request with both ends one builder's copies, and mixed otherwise")

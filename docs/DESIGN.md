@@ -26,6 +26,27 @@
     from any other address (loopback is always allowed) is dropped with `enet_peer_disconnect_now`, its data
     `AddressAllowList::REFUSED` (a game that knows it says why and tries again in a minute), before it gets a
     peer id, so none of its packets reaches a decoder. Empty = every address. ENet here is IPv4 only.
+  - Every ENet connection is encrypted from 0.36.0 on (`common/SecureLink.h`, `common/LinkCrypto.h`, libsodium),
+    loopback included; Steam's are Steam's own. When ENet's connection is up the client sends, reliably on
+    channel 0, a handshake (type byte 0, which no message has, so an older server passes it by; "F4LK"; the link
+    version, 1; its mod version; a new X25519 public key) and then a version hello (a hello cut after its mod
+    version, which every server since 0.24.0 reads before anything else). The server answers with its own handshake
+    and both make one key per direction (`crypto_kx`) and a channel binding, BLAKE2b-256 of "F4MP link v1" and both
+    public keys. After that each packet is `counter (8 bytes, little-endian) | XChaCha20-Poly1305 ciphertext | tag
+    (16)`: the counter counts the sender's packets on both channels and makes the nonce, and the ENet channel is the
+    associated data. Each channel has its own replay window of 2048 counters (a reliable packet ENet resends can
+    come far behind the state channel's newest); anything replayed, older than the window, changed or in plaintext
+    is dropped and counted, and the server logs the count at most once a minute. The server's transport reports a
+    connection at once (so the per-address limits count it) but hands the server nothing until the link is open,
+    and drops one that hasn't opened it in 5 s. A first packet that is a whole hello (a copy before 0.36) or a
+    handshake of another version or minor is answered with a plaintext version refusal naming both versions, and
+    the connection ends; before its link is open a client takes no plaintext but such a refusal, so a new joiner of
+    an old server is told the host should update. The password's answer to `kChallenge` is HMAC-SHA256 under
+    Argon2id(password, salt) of "F4MP join v2", the nonce and the binding (empty over Steam), so an answer carried
+    to another connection fails there; once it checks out the server sends `kPasswordProof` (the same under "F4MP
+    server v1") before the welcome or the wait, and a joiner that answered a challenge, or whose player typed a
+    password for that address, leaves a server that doesn't prove the password back. It answers three challenges on
+    a connection at most (`JoinProof::Joiner`).
   - Steam (`src/steam/`): `ISteamNetworkingMessages`, addressed by Steam ID ("steam:<id>"). Data and control (1-byte keepalive/goodbye) use separate channels per
     direction (0/2 to the server, 1/3 to players). The first keepalive opens a connection, silence
     for 20 s closes it.
@@ -1078,7 +1099,10 @@ so first, and its next state says it is back:
   Every change of hands restarts the NPC's AI in the game that takes it (from where that game's copy stood, a delay
   behind) and makes a copy of the game that had it, which jumps to the new runner's: `hands=` counts the changes and
   those within 10 s of the last (`NpcHands.h`, game-free and tested; a hit takes an NPC over, 5 s apart at most, and
-  two players shooting one traded it every 5 s until the runner's own hits kept it), with the quick ones logged. `ownedBlocked=` is NPCs we run found with
+  two players shooting one traded it every 5 s until the runner's own hits kept it), with the quick ones logged. A hand-off
+  (a release and the claim after it) counts from the game that ran it, timed from when that game got it: timed from the
+  release, every hand-off was a quick change from "player 0". Our companion claim waits while a friend talks to it
+  (`companionWaits=` in `net status`). `ownedBlocked=` is NPCs we run found with
   their movement blocked (a script's doing, or a copy's flag left on one; logged once each), `fightStandIns=` how many
   of ours fight a friend's stand-in, which can't be hurt or pushed aside. `mirror <ref>` ends with the engine's AI
   facts for any NPC (`ai:` process level, current package and its type, combat target, movement blocked, sit state),
@@ -1467,11 +1491,29 @@ so first, and its next state says it is back:
   a death blast), nor the fire a shared throw left (`CopyHealth::PassedToStandIn`, `standInBlowsThere=`): it hurts them there, and forwarded as well it
   hurt them twice. Hits by NPCs made at runtime are sent only for one the attacker's game shares (see Spawns), under its spawn id; the victim ignores hits
   from an NPC that isn't loaded, alive and within 140 m in their world, and any while a menu pauses
-  their game (`UI::menuMode`; `Main::freezeTime` stays false). The damage was resisted by the
-  stand-in's copy of the victim's armor; the victim scales it by their own difficulty
-  (`fDiffMultHPToPC*`, NPC hits only) and VATS (`fVATSPlayerMenuDamageMult` while targeting,
-  `fVATSPlayerDamageMult` = 0.1 during playback). Not yet: the victim's perks, legendary armor
-  effects, limb damage, radiation and stagger.
+  their game (`UI::menuMode`; `Main::freezeTime` stays false). Since 0.36.0 the hit also says what it was
+  before the stand-in's copy of the victim's armor took its share (`PlayerHit::kind`: melee, a shot or an
+  explosion's blow; the weapon, an NPC's unarmed one for a bite or a claw; the explosion's base form and its raw
+  damage; the attack's event; its power attack and bash flags), and the victim's game makes it a real hit on its own
+  player from its own copy of that NPC (`src/game/RealHits.h`: the engine's HitData set-up, then Actor::DoHitMe through
+  the task queue). So the victim's own armor, perks (Toughness, Refractor, Adamantium Skeleton, Moving Target...),
+  legendary armor effects, limb damage and crippling, stagger and knock-downs apply, and the engine scales it by
+  their difficulty and VATS itself; the stand-in's resisted number is not used. The copy's zeroed outgoing damage
+  (Puppets) is lifted for that call. The weapon's effects (a burn, radiation, poison) are not made again: the copy's
+  own replayed shot brings them (`StandInEffects.h`), and made here too they came twice. An explosion is passed on
+  only when it doesn't go off in the victim's game, so no copy brings its own enchantment (poison, radiation): the
+  sender names it (`PlayerHit::blast`) when its own record of that very explosion says it was kept there alone, and
+  the victim's game casts it once, a second later, if no explosion of that kind is about it by then
+  (`src/net/BlastCasts.h`). A real hit takes at most ten times the health
+  the friend's game reported, and never under a bound of 20 (`PlayerHits::RealHitBound`): the named weapon may be a wrong
+  one. `net status`: `realHits=`, `realHitsFailed=`, `realHitsBounded=`, `realBlastCasts=`, `realLast=`. Taken the
+  old way, the stand-in's number scaled by the victim's difficulty (`fDiffMultHPToPC*`, NPC hits only) and VATS
+  (`fVATSPlayerMenuDamageMult` while targeting, `fVATSPlayerDamageMult` = 0.1 during playback): friendly fire, a hit
+  whose NPC isn't here to strike with (taken unseen, `PlayerHits`), a hit the sender couldn't read, and every hit when
+  the engine's functions don't begin as 1.11.240 has them. Not covered: reflected damage (Ricochet) hurts the victim's
+  copy of the NPC, not the NPC in the friend's game, and a melee hit's limb is the engine's own pick, not the
+  stand-in's; and the weapon's effects of a shot that hit the stand-in while the copy's missed the player here don't
+  come over.
 - Shots are shared too (see Weapon fire).
 - Power armor frames standing in the world are shared the same way (`FrameShare.h`, game-free and tested), so a
   friend's suit stands on their rack in your game too, parked before the session or not. A frame is furniture
@@ -2653,8 +2695,8 @@ What a friend's game does:
   attack whose fight is already on around the friend's player is left to finish and stopped once they leave. A roll at
   a settlement the host's game hasn't spoken of is a question (kReportSettlementAttack, rolled), asked again every
   minute while the run goes on and the answer is "not the host's" (the host may take the settlement later, as the
-  Minutemen's quests do). The server answers at once only with "the host's", said within 5 minutes; otherwise it asks the
-  host's game (one question at a time per settlement, at most once in 10 s), whose answer reaches the friends who asked
+  Minutemen's quests do). The server answers at once only with "the host's", said within 5 minutes, and with "not the
+  host's" for a workbench of a DLC or mod the host's game lacks; otherwise it asks the host's game (one question at a time per settlement, at most once in 10 s), whose answer reaches the friends who asked
   even when it is no news. Every word expires after 5 minutes, on the server and in a friend's game, and the host's game
   rereads every settlement it has spoken of every 2 s and tells a change of owner as it comes. On a dedicated server (no
   host's game) every settlement is the friend's own. With the host's game away from a hosted server there is no answer,
@@ -4256,7 +4298,23 @@ too. `dupRisk=` counts it (our skipped deposit, then a friend's take of the same
 container) until own changes are replayed as moves. A player who reconnects gets their old player ID back: Hello carries `identity`, a random
 number kept in `Documents\My Games\Fallout4\F4SE\F4Multiplayer_player.id`, and the server remembers
 which ID each identity had during its run (not while the old connection is still open; the client
-also remembers every ID it had in the session).
+also remembers every ID it had in the session). Over Steam an identity is kept for the Steam account that first used it
+in the session (`common/IdentityBinding.h`, saved with the identities as a salted hash, session file layout 55): the same
+identity from another account is refused (`Server::ACCOUNT_IDENTITY_REFUSAL`; after the bans, the lock and the password, so
+a joiner without the password hears only about that) before anything is changed for it, rather
+than given a new ID, since a held companion, the reward ledger and a locked session's members go by the identity too. An
+identity first used by address, or saved before layout 55, is bound by the first Steam account that uses it. A join by
+address has no account to go by and is decided as before: the identity is 64 random bits (`std::random_device`), not
+to be guessed, and is kept off the wire by the address connection's encryption; a host's game hosting over Steam takes
+address joins only from its own machine.
+
+Each Steam account on a PC has an identity of its own (`src/net/IdentityFile.h`), though the accounts of one Windows user
+share the folder. A file's second line says whose it is: a salt and the account's hash under it, never the Steam ID. An
+account goes by the file that names it; else it takes the first one that names nobody (a file from 0.35 or before, so the
+first account to play after the update keeps its character); else it gets a new one, in `F4Multiplayer_player2.id` and so
+on. While one of the files can't be read and none names the account, nothing is written and that run has an identity of
+its own. Without Steam (`sTransport = enet`, or no Steam) the game goes by `F4Multiplayer_player.id`, whoever it names.
+Versions up to 0.35 read the first line only, so going back to one works, with one identity for all again.
 
 Our player's pickups and container moves made while the link is down in a session (the 20 s before our game notices a
 failure, and the reconnect) are seen only once, so they are kept and sent after the next welcome into the same session
@@ -5253,8 +5311,63 @@ a Say Once, a stage's side effects) could happen in both games. Now whoever star
   and then hears the other's. A game whose own conversation is claimed too (`Decide` with `claimed`) keeps it only when its player
   id is the lower one, which both games compute the same way: one conversation stays, the other is ended as above, at the latest
   a status round trip later.
-- The server relays the status as it does any (`handleStatus`) and keeps nothing more: the claim lives and ends with the status.
+- The server relays the status as it does any (`handleStatus`), and keeps the latest of each player's: while the status of the
+  player whose game runs an NPC names it (heard within 8 s), nobody takes that NPC over, by a hit, a talk or a companion claim
+  (`handleClaims`; the log says "takeover of <id> refused: player N, whose game runs it, is talking to it"). Moved mid-conversation,
+  its AI would start over in the taker's game, out of the conversation's scene. A game sends the status the frame its conversation
+  begins or ends (`Party::SendStatus`, past its 250 ms gap), the same frame as its talk claim. The claim lives and ends with the status.
   Not covered: a quest scene one game plays that holds the other game's player without a dialogue menu (ForeignScene's case).
+- A conversation beats a scene that only holds the NPC (`TalkOwner::KeepsHold`). An NPC in a scene our player is in
+  (`Dialogue::Holds`, a town scene of `PlacedScenes`) is claimed again every 2 s while that lasts, so nobody takes it over
+  mid-scene; but not while a friend's status names it and it is no conversation of ours. A friend's conversation with an NPC
+  our game runs is a conversation with their copy, which runs no AI and says nothing; their game asks for the NPC every 5 s,
+  and the server grants it only 5 s after its runner's last claim, so our 2 s claims kept it ours forever (rig, 2026-11-28:
+  both games put in Vault 81 by the console, Austin's greeting scene Vault81AustinGreet began in both, the host's game ran
+  Austin for its own, and the friend's game sat in Austin's conversation, the dialogue menu up, no key ending it, until it was
+  restarted). The log says "holds our player in a scene, but player N is in a conversation with it". Not a scene of a quest
+  the session shares: that scene is the quest's progress, and with its NPC gone our copy would stall and our own escape (below)
+  would stop it; the friend's conversation is the one let go there, by their escape.
+
+### A conversation with no way out is ended (src/game/StalledDialogue.h, Dialogue.cpp)
+
+The dialogue menu takes the player's answer, and Tab, only while `MenuTopicManager::allowInput` is set. The manager's update
+(+BAF9C0, ID 2227151) sets it only with the menu to be shown, no enter-dialogue idle pending (`needEnterDialogueAction`), the
+button timer run out, the player in a scene, `showHelpButton` set, the dialogue camera up or the speaker in the player's sight
+(+C96FA0, ID 2230188), and a player-dialogue action running in the scene's current phase (+639680, ID 2206872); else it clears
+it. With it off the buttons only skip a line (+1043720, ID 2248680), and only the scene going on or the speaker's own dialogue
+update (Actor::UpdateInDialogue, +C7BF40, ID 2229971) ends the conversation. A joiner sat in Codsworth's conversation for six
+minutes so, Tab and Esc dead; none of these reads the player's AI package or `GetUnderAIControl`, so the rig's follow bot, which
+drove that player until just before, is not what held it. So in a session (never in the game's opening) every
+conversation is watched for progress: a line by anyone in the player's scene, the speaker or scene changing, the scene's phase
+moving on, each line and each phase only the first time (a silent scene that goes round by itself, or an NPC who says the
+same lines to a player who can't answer, would never end otherwise: Austin of Vault 81 says one every 43 s). A line is
+named by its info, its response and its subtitle; one that can't be named counts once.
+Only progress starts the wait over. Three things hold the wait where it is: a line being said, new or not, input on (a player reading their choices,
+for minutes if they like), and a loading screen or a menu that stops the game (a barter the conversation opened). Input that
+comes on for a moment is no progress: in Vault 81, held by a friend's NPC, it went on and off by itself and no key ended the
+conversation.
+
+One place decides that a conversation is stuck (`Dialogue::WatchStall`) and one ends it (`Dialogue::Close`, which
+`Dialogue::End` and `dialogue reset` use too): with no progress for 45 s of input off, or for 15 s of it with the speaker or
+the scene another game's, it is ended the game's way, `MenuTopicManager::SpeakerShutMenu` (+BB0720, ID 2227155, as the engine's
+own ends call it: the speaker let go, the player walked out of a player-dialogue scene, the reset, the menu closed). The 15 s
+run only while another game has it (whatever keeps the NPC there: its own player's scene, a fight, a town scene, a companion's
+owner, a takeover the server refused; our copy says no line), so a friend who takes the speaker over 40 s into a quiet moment
+ends nothing by it.
+
+A scene of another game's that opens it again within 20 s is ended again after 5 s and stopped here (its quest's stages held
+back 10 s, as a foreign scene's), unless our player pressed E on the speaker again (the whole wait). A scene with an NPC our
+game runs, and the session's own scene, are never stopped; one of ours is only ended again after 45 s (a NoPlayerExitDialogue
+scene opens its menu anew). After three ends of one scene ours is left alone, and another game's is ended again every 45 s;
+an error line says so once. Input on for 5 s without a break forgets the ends. The warning names each of the gates above as they
+stood, and so does `dialogue` while a conversation is open (`playerDialogueActions=1/1` with `dialogueCamera=false` and
+`allowInput=false` leaves the speaker being out of the player's sight). `dialogue` shows `stalled=` ends/scenes stopped, `stillFor=` and `endedEngineWay=` (every forced end the engine's own
+call closed). Whether the dialogue menu counts itself in the UI's `menuMode` is not known, so a count of one is no stop while it
+is open (`StalledDialogue::Paused`); the warning prints the count.
+
+A scene keeps a claim on its NPCs for 60 s past the later of our player entering it and the dialogue menu last being up
+(`src/game/SceneClaim.h`, `Dialogue::HoldsForClaim`); the speaker of an open menu always does. A player left standing in a
+vendor's scene kept that vendor from a friend for 18 minutes. `sceneClaimsCapped=` counts them.
 
 ### Companions' quests (QuestFilter::COMPANION_QUESTS, StageRules kEach and EACH, QuestSync::SetEachHere)
 
@@ -6712,6 +6825,56 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   throw's 8 s watch. BlastShield keeps the wall clock and its frame count (an explosion deals its blow in its first
   frames once it is set off), as do the logs' rates, the damage send rate (SEND_EVERY) and the explosion scan's pace.
   `timescale` shows `gameClock: rate= behind= steps=`.
+- The radio everyone hears together: the message and the server's part (common/RadioRules.h, common/RadioBook.h; kReportRadio
+  234, kRadio 235, `RadioState`). The songs and the DJ's lines of a station come from
+  one player's game, its leader's; the others hold their own scene there still and play the same from the same place.
+  - A game reports a station (its transmitter reference) when its player starts or stops listening, at a pause and as it
+    ends, and again every few seconds. The leader also reports each item as it starts: a song by its sound, a DJ's line by
+    its info, response and voice type, with the place in it and its length (0: not known yet, said again once it is).
+  - The server keeps a table of who listens (never in the session file) and tells everyone who leads each station and what plays there
+    (`playerId` 0: nobody leads). The first to listen leads, from their first report on. When the leader stops, leaves or is
+    paused until 3 s after the item ran out, the host does if they listen, else whoever has listened longest. What was playing
+    goes on to its end in the others' games. A joiner is told every station, each item as far as it has got.
+  - Each lead has a number (`sequence`), which the leader's reports carry back. A report under another number says nothing of
+    what plays, so what a former leader sent before it heard of the change is dropped. A game told that it leads has to report
+    what it plays again, under the new number.
+  - A host who tunes in while a friend leads doesn't cut in: the leader is asked to yield (`kPleaseYield`), and does so when the
+    station goes round (`RadioRules::MayYield`), with `kYielded` in place of its next item. The host then leads. If the host
+    is gone by then, the one who yielded is told that it still leads and goes on.
+  - A song or line one game has no form for reaches it as silence, with who leads (common/FormTranslate.h). A game without the
+    station hears nothing of it.
+  - `Server::Options::sharedRadio` off: nobody leads, so each game plays its own (the host's `bSharedRadio`, the server's `--no-shared-radio`).
+  - `kPipBoy`: a game says when its player's Pip-Boy radio goes on or off, and its frequency once the dial has rested half a second.
+    The server keeps each player's last (RadioBook::PipBoys), tells the others and who joins, and that it is off as they leave.
+  - A friend's stand-in then is a radio of our world (src/game/FriendRadio.h): AddReceiver (+BDA3D0, ID 2227664) makes any reference one,
+    and the engine plays the station from where it stands, what we play there as a follower included. The three nearest that are drawn,
+    and none on a frequency our own Pip-Boy or a radio near us plays. The engine takes a radio away by itself only from a reference
+    made to be one, so each is taken away here (RemoveReceiver, +BDA580, which finds it by the reference, so RemotePlayers'
+    DeleteActor has it done before the stand-in goes): switched off, `iFriendRadioVolume` at 0, before a load, at
+    the session's end. Nothing of it is saved. Such a radio makes us follow a station but never counts as our player listening.
+  - `kTape`: a holotape a player plays, told as each of its lines (or a sound of its own) begins, again once its length is known and every
+    ten seconds, and off as it stops or is paused. The server passes it on, and tells a joiner where the line is by then (RadioBook::Tapes).
+  - An audio tape is a scene whose radio actions play on the player: no transmitter, no receiver (src/game/RadioLayout.h, TapePlays). So a
+    friend's game plays the recording itself at the stand-in (src/game/FriendTape.h), as a friend's line, moved to its place once it is seen
+    playing. It never starts the tape's scene: some of those move quests on, which is the owner's game's to do. A paused line begins anew as
+    the tape goes on, in the owner's game and so here. Three at once; at half its volume while our player's own tape plays; ended a second after
+    the recording should be over, as it stops, before its stand-in goes, before a load. A recording this game lacks is silence.
+  - One game's part, free of the game (src/game/RadioShare.h): for each station heard here it follows or
+    leads. A follower holds its own broadcast, plays the leader's items from where they are and moves a song once if it is 2 s
+    off (a line once, as it is first heard). A recording this game lacks is silent and never replaced by another. The leader
+    says each item as it starts and again once its length is known. Who takes the lead over lets the last leader's item end
+    first, then its own station goes on from its next round, so no DJ speaks of a song nobody heard. A radio on a friend's
+    stand-in is followed too, but never makes this game a listener. tests/RadioShareTests.cpp plays two and three games
+    against the server's table, each with a DJ who announces a song, plays it and speaks of it after.
+  - In the game (src/game/RadioTogether.cpp): ten times a second it looks at the broadcasts heard here and does what RadioShare
+    says. A broadcast is known by its quest's data (RadioRules::IsBroadcast), asked of the running quests again and again. What a
+    friend's game plays goes under the transmitter's own form ID with the engine's own calls (PlaySound, PlayVoiceFile), so
+    every radio in hearing has it. The game's own StartAction and UpdateAction of a radio action are wrapped (RadioHold.cpp).
+    Scenes are updated on the main thread, but a script may start one from another: such an action goes to the game untouched and
+    is held a moment later. A friend's DJ line has no subtitle yet.
+  - A held station moves no quest of a follower. Radio Freedom's announcer says other quests' lines, which offer their jobs: the
+    leader's game takes the job and quest sync brings it. A game that shares no jobs (`bSyncQuests`, `bSharedRadiants`, the story)
+    keeps such a station its own (`RadioRules::GoesAlong`), told by its lines' data: a line by dialogue subtype, or a topic of another quest.
 - VATS never targets a friend's stand-in (src/game/VatsTargets.cpp, src/game/VatsTargetRules.h; `bVatsSkipsFriends`,
   each player's own, on by default; no protocol). VATS lists, highlights and locks onto the nearest target first, which
   in a group was the stand-in of the friend in front. Every actor VATS can list or keep as a target is first asked of one
@@ -7673,6 +7836,18 @@ does; `kOverBudget`), as its own workshop mode would refuse the host. Honest cha
 the host's in its own budget, so a friend could build past the host's full bar before; that piece now stays the friend's
 own. What is left: the checks go by the position the friend's game reports, and a modified game can still build at a
 player's pace within the budget, for free, and scrap the host's pieces while `bSharedWorkshopEdit` is on.
+
+**What the host's game lacks.** A request may name a form of a DLC or mod the host doesn't have (a friend's piece from it, or
+its workbench). The host's game would drop it as it arrives, before anything reads it (FormTranslate), and the friend would
+wait out `ANSWER_WAIT` for nothing. So the server reads each request in the host's numbering first (`numberingOf`, from the
+plugins in the host's hello) and answers one that would be dropped itself, at once: `WorkshopAnswer::Why::kNoSuchForm`
+(0.36.0), with the missing form in `refId`. It costs nothing of the friend's pace. The friend's game says which file the form
+is from, as its own load order has it ("The host's game doesn't have DLCworkshop03.esm: the piece is your own"). When the
+missing form is the workbench, the settlement is remembered as not the host's (`SharedWorkshop::LacksBench`), so nothing more
+is asked there. A request that names a plugin past the end of the session's table never leaves the friend's game, which gives
+itself the same answer (`WorkshopSync::Unsent`). An answer is never dropped on its way in: a piece made that has no ID in the
+friend's game counts as a refusal (`kFailed`). In the same way a friend's question about an attack at a workbench the host's
+game lacks is answered "not the host's" by the server.
 
 The answer (`kReportWorkshopAnswer`, `WorkshopAnswer`: the number, applied with the piece's id, or refused and why; relayed
 to the asker as `kWorkshopAnswer`, only from the host's own game) decides the friend's piece (`SharedWorkshop::Judge`).

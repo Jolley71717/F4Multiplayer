@@ -144,6 +144,8 @@ public:
 	void SetIdentity(PeerId a_peer, std::uint64_t a_identity) { std::lock_guard lock{ mutex }; identities[a_peer] = a_identity; }
 	// Which remote address a_peer comes from, as the transport's Source says (0 = this machine or Steam, the default).
 	void SetSource(PeerId a_peer, std::uint64_t a_source) { std::lock_guard lock{ mutex }; sources[a_peer] = a_source; }
+	// What names a_peer's connection, as an encrypted link's channel binding does (none: the default, as over Steam).
+	void SetBinding(PeerId a_peer, std::vector<std::uint8_t> a_binding) { std::lock_guard lock{ mutex }; bindings[a_peer] = std::move(a_binding); }
 
 	// --- the server's side ---
 
@@ -209,6 +211,13 @@ public:
 		return it != sources.end() ? it->second : 0;
 	}
 
+	[[nodiscard]] std::vector<std::uint8_t> ChannelBinding(PeerId a_peer) const override
+	{
+		std::lock_guard lock{ mutex };
+		const auto it = bindings.find(a_peer);
+		return it != bindings.end() ? it->second : std::vector<std::uint8_t>{};
+	}
+
 private:
 	void Push(TransportEvent a_event)
 	{
@@ -226,4 +235,5 @@ private:
 	std::map<PeerId, std::string> addresses;
 	std::map<PeerId, std::uint64_t> identities;
 	std::map<PeerId, std::uint64_t> sources;
+	std::map<PeerId, std::vector<std::uint8_t>> bindings;
 };

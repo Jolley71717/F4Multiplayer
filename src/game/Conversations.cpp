@@ -583,6 +583,19 @@ namespace Conversations
 			cutUnlogged = 0;
 		}
 
+		// A sound heard from the actor, following them.
+		void PlaceAt(RE::BSSoundHandle& a_handle, RE::Actor* a_actor)
+		{
+			const auto defaults = DefaultObjects();
+			if (const auto model = defaults ? defaults->GetDefaultObject<RE::BGSSoundOutput>(RE::DEFAULT_OBJECT::kDialogueOutputModel3D) : nullptr) {
+				a_handle.SetOutputModel(model);  // how far an NPC's own lines carry, and how they fade
+			}
+			a_handle.SetPosition(a_actor->data.location);
+			if (const auto root = a_actor->Get3D()) {
+				a_handle.SetObjectToFollow(root);
+			}
+		}
+
 		// Plays a voice file at the actor and follows them while it lasts: a sound like any other, so
 		// nothing of the dialogue system (no conversation, Say, scene or lip sync) is involved. It is ended
 		// a little after its recording's length at the latest (LineSounds::CapFor): a_seconds, a_path's length,
@@ -596,14 +609,7 @@ namespace Conversations
 				return false;
 			}
 			const auto seconds = sound.path == a_path ? a_seconds : VoiceSecondsOf(sound.path);
-			const auto defaults = DefaultObjects();
-			if (const auto model = defaults ? defaults->GetDefaultObject<RE::BGSSoundOutput>(RE::DEFAULT_OBJECT::kDialogueOutputModel3D) : nullptr) {
-				handle.SetOutputModel(model);  // how far an NPC's own lines carry, and how they fade
-			}
-			handle.SetPosition(a_actor->data.location);
-			if (const auto root = a_actor->Get3D()) {
-				handle.SetObjectToFollow(root);
-			}
+			PlaceAt(handle, a_actor);
 			if (!handle.Play()) {
 				handle.Stop();  // made and never played: let go
 				return false;
@@ -947,6 +953,30 @@ namespace Conversations
 		return std::format("conversations: heard={} reported={} placed={} received={} shown={} voiced={} unplaced={} missing={} unplayed={} subtitled={} timed={} noticed={} dropped={} up={} sounds={} cutLong={} cutCrowded={} held={}/{} {}",
 			heard, reported, placed, received, displayed, voiced, unplaced, missing, unplayed, subtitled, timed, noticed, dropped, subtitlesUp.size(), lineSounds.Kept(), cutLong,
 			cutCrowded, held, heldDropped, Dialogue::Describe());
+	}
+
+	std::uint8_t ResponseNumberOf(RE::TESTopicInfo* a_info, std::uint32_t a_index)
+	{
+		return ResponseNumber(a_info, a_index);
+	}
+
+	std::string VoiceFile(std::uint32_t a_info, std::uint8_t a_response, std::uint32_t a_voiceType)
+	{
+		return Resolve(Protocol::Line{ 0, 0, "-", a_info, a_response, a_voiceType }).path;
+	}
+
+	RE::BSSoundHandle SoundAt(RE::Actor* a_actor, const std::string& a_path, const RE::BGSSoundDescriptorForm* a_sound)
+	{
+		RE::BSSoundHandle handle;
+		if (!a_path.empty()) {
+			handle = SoundFor(a_path, VOICE_FLAGS, VOICE_PRIORITY).handle;
+		} else if (const auto audio = RE::BSAudioManager::GetSingleton(); audio && a_sound) {
+			audio->GetSoundHandle(handle, a_sound, 0.0f, VOICE_FLAGS);
+		}
+		if (handle.IsValid()) {
+			PlaceAt(handle, a_actor);
+		}
+		return handle;
 	}
 
 	std::string DescribeLine(RE::Actor* a_actor)

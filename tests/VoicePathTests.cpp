@@ -31,3 +31,13 @@ TEST("VoicePath: no path without a response, an INFO or names that stay one fold
 	CHECK(VoicePath::Build("Fallout4.esm", "NPCFEllie", 0x0002A2B3, 1, "fuz\\x").empty());
 	CHECK(VoicePath::Build("Fallout4.esm", std::string(129, 'a'), 0x0002A2B3, 1).empty());
 }
+
+TEST("voice path: a file's voice type is its folder, in our spelling and the engine's")
+{
+	CHECK(VoicePath::VoiceTypeOf("Sound\\Voice\\Fallout4.esm\\NPCMTravisMiles\\00225310_1.fuz") == "NPCMTravisMiles");
+	CHECK(VoicePath::VoiceTypeOf("Data/Sound/Voice/Fallout4.esm/NPCMTravisMiles/00225310_1.xwm") == "NPCMTravisMiles");
+	CHECK(VoicePath::VoiceTypeOf(VoicePath::Build("Fallout4.esm", "RobotCompanion", 0x1234, 2)) == "RobotCompanion");
+	CHECK(VoicePath::VoiceTypeOf("").empty());
+	CHECK(VoicePath::VoiceTypeOf("00225310_1.fuz").empty());
+	CHECK(VoicePath::VoiceTypeOf("a\\00225310_1.fuz").empty());
+}

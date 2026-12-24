@@ -103,14 +103,19 @@ namespace SessionFile
 	inline constexpr std::uint16_t OTHERS_51 = 51;               // another branch's, which this build doesn't read
 	// 54 holds both what 52 adds and what 53 adds. Those two came from two branches, so 53 is not 52 with more: a file of 52 has
 	// no quest alias deaths and one of 53 no picks, and a session with both is written as 54 (HasStoryPicks, HasQuestAliasDeaths).
-	inline constexpr std::uint16_t FORMAT = 54;
+	// 55 adds to 54 the Steam account each identity is kept for (Snapshot::accounts, salted hashes under
+	// Snapshot::accountSalt: common/IdentityBinding.h), after the host's world's quest alias deaths. A session with none is
+	// written as before (54 or older); a file before 55 reads as one with every identity unbound: each is bound to the first
+	// account that uses it.
+	inline constexpr std::uint16_t FORMAT = 55;
+	inline constexpr std::uint16_t BOUND_ACCOUNTS = 55;
 	inline constexpr std::uint16_t PICKS_AND_ALIAS_DEATHS = 54;
 	inline constexpr std::uint16_t BUILT_CONTENTS = 50;
 	inline constexpr std::uint16_t QUEST_ALIAS_DEATHS_TEST = 49;  // the quest alias deaths' test builds', without what 50 adds
 	inline constexpr std::uint16_t BUILT_GIFTS = 48;
 	// Layouts taken on other branches and open pull requests (see Protocol.h's note on message ids): 48 next-1.0's built gifts,
-	// 49 the quest alias deaths' test builds'. 50 is built contents, 51 another branch's, 52 story picks, 53 quest alias deaths, 54 both of those.
-	// The next free one is 55.
+	// 49 the quest alias deaths' test builds'. 50 is built contents, 51 another branch's, 52 story picks, 53 quest alias deaths, 54 both of those,
+	// 55 the bound accounts. The next free one is 56.
 	inline constexpr std::uint16_t BUILT_HOLDERS = 47;
 	inline constexpr std::uint16_t STORAGE_RELEASED = 46;
 	inline constexpr std::uint16_t STAGE_GLOBALS = 45;
@@ -160,18 +165,21 @@ namespace SessionFile
 	[[nodiscard]] constexpr bool HasBuiltContents(std::uint16_t a_format) { return a_format >= BUILT_CONTENTS; }
 	[[nodiscard]] constexpr bool HasStoryPicks(std::uint16_t a_format) { return a_format == STORY_PICKS || a_format >= PICKS_AND_ALIAS_DEATHS; }  // (not 53)
 	[[nodiscard]] constexpr bool HasQuestAliasDeaths(std::uint16_t a_format) { return a_format >= QUEST_ALIAS_DEATHS; }
+	[[nodiscard]] constexpr bool HasBoundAccounts(std::uint16_t a_format) { return a_format >= BOUND_ACCOUNTS; }
 
 	// The layout a snapshot is written in: the oldest that holds it, so a session without a quest alias's creature dead
 	// (a_questAliasDeaths), a storage container given back
 	// (a_storageReleased), a stage that carries globals (a_stageGlobals), deaths the host's game reported (a_hostDeaths),
 	// known pickers (a_pickers), workshop characters or lost pieces (a_workshop), NPC rolls (a_rolls), gifts in built
 	// containers (a_builtGifts), what machines left in built containers (a_builtContents), gifts or drops with
-	// known characters (a_characters) or shared storage is still one an older build reads.
+	// known characters (a_characters) or shared storage is still one an older build reads; nor is one with no identity bound to
+	// a Steam account (a_boundAccounts).
 	[[nodiscard]] inline std::uint16_t LayoutFor(bool a_characters, bool a_storage, bool a_rolls = false, bool a_workshop = false, bool a_pickers = false, bool a_hostDeaths = false,
 		bool a_stageGlobals = false, bool a_storageReleased = false, bool a_builtHolders = false, bool a_builtGifts = false, bool a_builtContents = false,
-		bool a_questAliasDeaths = false, bool a_storyPicks = false)
+		bool a_questAliasDeaths = false, bool a_storyPicks = false, bool a_boundAccounts = false)
 	{
-		return a_storyPicks && a_questAliasDeaths ? PICKS_AND_ALIAS_DEATHS :
+		return a_boundAccounts    ? BOUND_ACCOUNTS :
+		       a_storyPicks && a_questAliasDeaths ? PICKS_AND_ALIAS_DEATHS :
 		       a_questAliasDeaths ? QUEST_ALIAS_DEATHS :
 		       a_storyPicks       ? STORY_PICKS :
 		       a_builtContents    ? BUILT_CONTENTS :
@@ -201,6 +209,10 @@ namespace SessionFile
 		// never gets a saved builder's ID (their objects are keyed by it).
 		std::uint32_t                                       nextId = 1;
 		std::vector<std::pair<std::uint64_t, std::uint32_t>> identities;  // hello identity -> player ID
+		// The Steam account each identity is kept for (common/IdentityBinding.h): hello identity -> the account's hash
+		// under accountSalt, never a Steam ID. An identity not here is unbound. Empty in a file before layout 55.
+		std::uint64_t                                       accountSalt = 0;
+		std::vector<std::pair<std::uint64_t, std::uint64_t>> accounts;
 		std::vector<std::uint32_t>                          deadActors;
 		// The deaths a build before layout 29 saved, which may be mistakes: those builds took an essential NPC
 		// going down (Dogmeat) for dead. The host's game can undo one of these (Server's handleClaims), never a
@@ -298,7 +310,8 @@ namespace SessionFile
 			std::ranges::any_of(a_snapshot.drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.holderBuilder != 0; }),
 			!a_snapshot.builtContents.empty(),
 			!a_snapshot.questAliasDeaths.empty() || !a_snapshot.hostQuestAliasDeaths.empty(),
-			!a_snapshot.storyPicks.empty() || !a_snapshot.storyPrints.empty() || !a_snapshot.storyAside.empty());
+			!a_snapshot.storyPicks.empty() || !a_snapshot.storyPrints.empty() || !a_snapshot.storyAside.empty(),
+			!a_snapshot.accounts.empty() && a_snapshot.accountSalt != 0);
 		put(layout);
 		put(a_snapshot.contentHash);
 		put(a_snapshot.sessionId);
@@ -324,6 +337,14 @@ namespace SessionFile
 			for (std::size_t i = 0; i < count; ++i) {
 				put(a_snapshot.hostQuestAliasDeaths[i].quest);
 				put(a_snapshot.hostQuestAliasDeaths[i].alias);
+			}
+		}
+		if (HasBoundAccounts(layout)) {
+			put(a_snapshot.accountSalt);
+			put(static_cast<std::uint32_t>(a_snapshot.accounts.size()));
+			for (const auto& [identity, account] : a_snapshot.accounts) {
+				put(identity);
+				put(account);
 			}
 		}
 
@@ -480,6 +501,20 @@ namespace SessionFile
 			for (auto& key : snapshot.hostQuestAliasDeaths) {
 				if (!take(key.quest) || !take(key.alias)) {
 					return std::nullopt;
+				}
+			}
+		}
+		if (HasBoundAccounts(version)) {
+			std::uint32_t accountCount = 0;
+			if (!take(snapshot.accountSalt) || snapshot.accountSalt == 0 || !take(accountCount) || accountCount > (a_data.size() - offset) / (2 * sizeof(std::uint64_t))) {
+				return std::nullopt;
+			}
+			snapshot.accounts.resize(accountCount);
+			for (auto& [identity, account] : snapshot.accounts) {
+				take(identity);
+				take(account);
+				if (identity == 0 || account == 0) {
+					return std::nullopt;  // none is written: a damaged file's
 				}
 			}
 		}
