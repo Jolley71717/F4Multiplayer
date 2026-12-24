@@ -356,7 +356,9 @@ namespace DownRules
 		std::optional<bool> essential;  // set our essential flag on or off
 		std::optional<bool> stayDown;   // keep the game from standing them up by itself
 		bool                kill = false;
-		bool                wentDown = false;    // "You're down!"
+		bool                wentDown = false;    // knocked down, and waiting for help
+		bool                tellHelp = false;    // say "You're down!", and what comes if nobody helps
+		bool                tellEverybody = false;  // say "Everybody is down."
 		bool                everybodyDown = false;  // with kill: ended before its time, nobody being left to help
 		bool                trimHealth = false;  // up after being helped: the game gave full health, cut it back
 		int                 secondsLeft = -1;    // a reminder of the time left to be helped up
@@ -444,6 +446,10 @@ namespace DownRules
 	// break the down ends as if its time had run out, instead of everybody lying there for the rest of it. The wait keeps a
 	// help-up that is on its way from being cut off (the helper went down as it was done). It counts only while no menu stops
 	// the game, and starts over when any friend can help again (up, loading, or new).
+	//
+	// The last one down is told "Everybody is down." as they go down, and nothing of help: those two lines were wrong by then,
+	// and kept it waiting on the HUD until the save loaded. Should somebody be able to help after all while they still lie
+	// there, the two are said then (tellHelp). Whoever was told of help is told that everybody is down as the down ends for it.
 	//
 	// A script can keep the player essential on their own reference (Actor.SetEssential(true), the engine's
 	// ExtraEssentialProtected), which outweighs the base form's flag downed mode sets: DiMA's memories (Far Harbor,
@@ -563,6 +569,9 @@ namespace DownRules
 					// The game would stand the player up again by itself after a while.
 					step.stayDown = true;
 					step.wentDown = true;
+					toldEverybody = a_facts.nobodyLeft;
+					step.tellEverybody = toldEverybody;
+					step.tellHelp = !toldEverybody;
 				}
 				break;
 			case Phase::kDown:
@@ -594,12 +603,17 @@ namespace DownRules
 					BleedOut(step, a_now);
 				} else if (nobodyLeftFor && *nobodyLeftFor >= EVERYBODY_DOWN) {
 					step.everybodyDown = true;
+					step.tellEverybody = !toldEverybody;
 					++everybodyDowns;
 					BleedOut(step, a_now);
 				} else {
 					// A save clears both flags (Downed::OnBeforeSave); still down, so set them again.
 					step.essential = true;
 					step.stayDown = true;
+					if (toldEverybody && !a_facts.nobodyLeft) {
+						toldEverybody = false;  // somebody can help after all
+						step.tellHelp = true;
+					}
 					const auto left = std::chrono::duration_cast<std::chrono::seconds>(rules.bleedOut - (a_now - downSince)).count();
 					if ((reminders == 0 && left <= 30) || (reminders == 1 && left <= 10)) {
 						++reminders;
@@ -1017,6 +1031,7 @@ namespace DownRules
 		Phase             phase = Phase::kUp;
 		bool              giveUp = false;
 		std::optional<Clock::duration> nobodyLeftFor;  // down, and nobody left to help: for this long with the game running
+		bool toldEverybody = false;  // this down's player knows that everybody is down, and was told nothing of help
 		Clock::time_point downSince{};
 		Clock::time_point revivedAt{};
 		Clock::duration   pausedGettingUp{};  // of the time since revivedAt, how long the game was paused

@@ -231,6 +231,8 @@ namespace
 		Clock::duration   gameDownTime = DownRules::GAME_DOWN_TIME;  // the game's settings for its own essential down
 		int               downNotices = 0;
 		int               everybodyNotices = 0;
+		int               toldHelp = 0;       // "You're down!" and what comes if nobody helps
+		int               toldEverybody = 0;  // "Everybody is down."
 		int               kills = 0;
 		int               lastRevives = 0;
 		int               revivesBack = 0;
@@ -363,6 +365,8 @@ namespace
 			}
 			downNotices += step.wentDown;
 			everybodyNotices += step.everybodyDown;
+			toldHelp += step.tellHelp;
+			toldEverybody += step.tellEverybody;
 			revivesBack += step.revivesBack;
 			if (step.secondsLeft >= 0) {
 				reminders.push_back(step.secondsLeft);
@@ -829,6 +833,117 @@ TEST("downed: with every friend down too, the down ends after 2 s as a bleed-out
 	game.body.LethalHit();
 	game.Run(now, DownRules::EVERYBODY_DOWN);
 	CHECK(game.kills == 1);
+}
+
+TEST("downed: the last one down is told at once that everybody is, once, and nothing of help")
+{
+	// "Everybody is down." waited on the HUD behind the two lines about help until the save loaded.
+	Game game;
+	auto now = Start();
+	game.Run(now, 1s);
+	game.nobodyLeft = true;
+	game.Run(now, 1s);
+	CHECK(game.toldEverybody == 0);  // up
+	game.body.LethalHit();
+	const auto step = game.Frame(now);
+	CHECK(step.wentDown);  // the autosave and the log are a down's as ever
+	CHECK(step.tellEverybody);
+	CHECK(!step.tellHelp);
+	now += FRAME;
+	game.Run(now, 5s);
+	CHECK(game.kills == 1);
+	CHECK(game.toldEverybody == 1);
+	CHECK(game.toldHelp == 0);
+
+	// The next down is told its own.
+	game.body = {};
+	game.self.Loaded(false, now);
+	game.nobodyLeft = false;
+	game.Run(now, 1s);
+	game.body.LethalHit();
+	game.Run(now, 1s);
+	CHECK(game.toldHelp == 1);
+	CHECK(game.toldEverybody == 1);
+}
+
+TEST("downed: the first one down is told of help at once, and that everybody is down as it ends")
+{
+	Game game;
+	auto now = Start();
+	game.Run(now, 1s);
+	game.body.LethalHit();
+	const auto step = game.Frame(now);
+	CHECK(step.tellHelp);
+	CHECK(!step.tellEverybody);
+	now += FRAME;
+	game.Run(now, 5s);
+	game.nobodyLeft = true;
+	game.Run(now, DownRules::EVERYBODY_DOWN);
+	CHECK(game.toldEverybody == 0);  // the wait isn't over: somebody may be up again
+	game.Run(now, 1s);
+	CHECK(game.kills == 1);
+	CHECK(game.toldEverybody == 1);
+	CHECK(game.toldHelp == 1);
+}
+
+TEST("downed: the last one down is told of help once somebody can help after all, and of everybody again only as it ends")
+{
+	Game game;
+	auto now = Start();
+	game.Run(now, 1s);
+	game.nobodyLeft = true;
+	game.body.LethalHit();
+	game.Run(now, 1s);
+	CHECK(game.toldHelp == 0);
+	game.nobodyLeft = false;  // stale news, or somebody joined
+	const auto step = game.Frame(now);
+	CHECK(step.tellHelp);
+	CHECK(!step.wentDown);  // no second autosave
+	CHECK(game.self.BleedOutSecondsLeft(now) < 45);
+	now += FRAME;
+	game.Run(now, 10s);
+	CHECK(game.kills == 0);
+	CHECK(game.toldHelp == 1);
+	CHECK(game.toldEverybody == 1);
+	game.nobodyLeft = true;
+	game.Run(now, 3s);
+	CHECK(game.kills == 1);
+	CHECK(game.toldEverybody == 2);
+	CHECK(game.toldHelp == 1);
+
+	// The bleed-out's time ran out in a menu: too late for the lines about help.
+	Game late;
+	now = Start();
+	late.Run(now, 1s);
+	late.nobodyLeft = true;
+	late.body.LethalHit();
+	late.Run(now, 1s);
+	late.paused = true;
+	now += DownRules::BLEEDOUT_TIME;
+	late.nobodyLeft = false;
+	late.Frame(now);
+	CHECK(late.kills == 1);
+	CHECK(late.toldHelp == 0);
+}
+
+TEST("downed: alone in the session, or with revive off, a lethal hit is a death and neither line is said")
+{
+	CHECK(!DownRules::NobodyLeft({}));  // the last friend left: not everybody down
+	for (const bool alone : { true, false }) {
+		Game game;
+		auto now = Start();
+		game.withFriends = !alone;
+		game.nobodyLeft = true;
+		if (!alone) {
+			game.self.SetRules({ .revive = false });
+		}
+		game.Run(now, 1s);
+		game.body.LethalHit();
+		game.Run(now, 5s);
+		CHECK(game.body.dead);
+		CHECK(game.toldHelp == 0);
+		CHECK(game.toldEverybody == 0);
+	}
 }
 
 TEST("downed: a friend who can help again within the 2 s starts the wait over, and their help still counts")
@@ -1602,6 +1717,10 @@ TEST("downed: through the server, both down end within seconds of each other, an
 	CHECK(vm.game.body.dead);
 	CHECK(host.game.everybodyNotices == 1);
 	CHECK(vm.game.everybodyNotices == 1);
+	CHECK(host.game.toldHelp == 1);  // the first one down: help, then that everybody is down
+	CHECK(host.game.toldEverybody == 1);
+	CHECK(vm.game.toldHelp == 0);  // the last: only that
+	CHECK(vm.game.toldEverybody == 1);
 	CHECK(host.game.kills == 1);
 	CHECK(vm.game.kills == 1);
 

@@ -772,11 +772,19 @@ namespace Downed
 					++cameraTrails;
 					REX::INFO("Downed: the down's first camera read is {:.0f} u from us ({}); the next {} frames' reads follow", away, DrawnFrom(), CAMERA_TRAIL_FRAMES);
 				}
+				AutoSave::OnWentDown(self.AsksForDownSave(Clock::now()));
+			}
+			if (a_step.tellHelp) {
+				if (!a_step.wentDown) {
+					REX::INFO("Downed: somebody in the session can help after all");
+				}
 				Hud::Notify(Text::Format(self.MayCrawl() ? "down.went_down_crawl" : "down.went_down", { { "key", GiveUpKey() } }));
 				// A death loads the newest save, which in a session can be many minutes old: said before it happens.
-				const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(self.GetRules().bleedOut).count();
+				const auto seconds = a_step.wentDown ? std::chrono::duration_cast<std::chrono::seconds>(self.GetRules().bleedOut).count() : self.BleedOutSecondsLeft(Clock::now());
 				Hud::Notify(Text::Format(AutoSaveRules::DeathWarning({ .wentDown = true }), { { "n", seconds } }));
-				AutoSave::OnWentDown(self.AsksForDownSave(Clock::now()));
+			}
+			if (a_step.tellEverybody) {
+				Hud::Notify(Text::Get("down.everybody"));
 			}
 			if (a_step.secondsLeft >= 0) {
 				Hud::Notify(Text::Format("down.seconds_left", { { "n", a_step.secondsLeft } }));
@@ -828,7 +836,6 @@ namespace Downed
 			}
 			if (a_step.everybodyDown) {
 				REX::INFO("Downed: everybody in the session has been down or dead for {} s; ending it here", DownRules::EVERYBODY_DOWN.count());
-				Hud::Notify(Text::Get("down.everybody"));
 			}
 			if (a_step.kill) {
 				// The character can carry its own copy of the essential flag, which a kill may read instead of the base
