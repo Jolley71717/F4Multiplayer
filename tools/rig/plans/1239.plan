@@ -5,7 +5,7 @@
 # CLAIM    One player down waits for help as before; once all are down both die within 4 s, load their own save and play on together.
 # HAPPENED Both logs say their own player went down, before anything is judged.
 # OTHER WAY Both players are in it; the friend goes down first, the host second.
-# BACK     Each game makes one quick save and loads only that; take both out once the games are closed.
+# BACK     Each game makes one save (the VM an F5, the host Save9001_ by console) and loads only that; take both out once the games are closed.
 # Not covered: three players, DiMA's memories, a menu open while down, power armor.
 title  everybody down ends at once
 cell   SanctuaryExt

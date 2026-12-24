@@ -5,7 +5,8 @@
 #          loads its own save, and they play on together in the same session.
 # COVERS   DownRules::Self (nobodyLeft), RemotePlayers::NobodyLeftToHelp, and what a status says of a friend who loads.
 # ENGINE   The death's reload takes the newest save this game itself made or loaded. A game begun by console has none and goes to the main menu, and a
-#          modded game refuses one made by the console's save <name> there (read in its code 2026-11-09, seen 2026-12-24). So each makes a real F5.
+#          modded game refuses one there whose name lacks the M of a modded save (read in its code 2026-11-09, seen 2026-12-24). The VM
+#          makes a real F5. The host's PC is mostly locked, its game takes no key: a console save with a name as the game itself gives, number 9001.
 # SCENE    Sanctuary, both on open ground, the host 700 to 1500 units from the friend, out of reach for a help-up (300). Set-up by console:
 #          health brought down to 10. The lethal hit is a frag grenade's blast at their feet, as downed-after-memory.sh's.
 # HAPPENED Each log says "Downed: down;" for its own player before anything is judged.
@@ -18,7 +19,7 @@
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 REPRO_YES_EXIT=1; run_cap 420; need_session
-SAVE=Quicksave; FRAG_BLAST=000E574F; BAD=""
+HOSTSAVE=Save9001_00000000M_Commonwealth_000001_$(date +%Y%m%d%H%M%S)_2_2; FRAG_BLAST=000E574F; BAD=""
 bad() { BAD="$BAD $1;"; say "FAIL $1"; }
 is_down() { [ "$(field "$(dc "$1" rules)" down)" = true ]; }
 is_up() { [ "$(field "$(dc "$1" rules)" down)" = false ]; }
@@ -42,7 +43,7 @@ for step in "900 0" "0 900" "-900 0" "0 -900"; do
 done
 is_int "$d" && [ "$d" -ge 700 ] && [ "$d" -le 1500 ] || verdict VOID "the host stands ${d:-?} units from the friend, wanted 700 to 1500"
 
-for w in host vm; do rmark $w save; rquicksave $w || verdict VOID "$w: F5 made no save"; done
+rmark host save; rmark vm save; dc host "console save $HOSTSAVE" >/dev/null; rquicksave vm || verdict VOID "the VM: F5 made no save"; sleep 2
 for w in host vm; do l=$(rsince $w save | grep -E 'Save: .* begins' | tail -1 | cut -c1-200); say "$w: ${l:-no line of a save}"; [ -n "$l" ] || verdict VOID "$w made no save, a death there would end at the main menu"; done
 
 rmark host down; rmark vm down; hit vm; wait_for 10 is_down vm || verdict VOID "the friend did not go down"
@@ -58,7 +59,7 @@ for w in host vm; do e=$(tod $w down 'Downed: everybody in the session'); [ -n "
 grep -q 'Everybody is down' <<<"$HUD" && say "the host's screen said: Everybody is down." || say "note: the message was not read on the host's screen (read: $(tr '|' '\n' <<<"$HUD" | sort -u | paste -sd'/' - | cut -c1-200))"
 
 for w in host vm; do wait_for 30 loaded $w || bad "$w's game loaded no save after the death"; done; sleep 5
-for w in host vm; do wait_ingame $w 45 || bad "$w is not back in play"; say "$w: $(rsince $w down | grep '\] Save: loading' | head -1 | cut -c1-200)"; rsince $w down | grep '\] Save: loading' | head -1 | grep -q "$SAVE" || bad "$w loaded another save than the one made here"; done
+for w in host vm; do wait_ingame $w 45 || bad "$w is not back in play"; say "$w: $(rsince $w down | grep '\] Save: loading' | head -1 | cut -c1-200)"; rsince $w down | grep '\] Save: loading' | head -1 | grep -qE "Quicksave|(${#HOSTSAVE} characters)" || bad "$w loaded another save than the one made here"; done
 joined() { dc host 'net status' | grep -q 'status=joined' && dc vm 'net status' | grep -q 'status=joined'; }
 wait_for 60 joined || bad "they are not both back in the session (host $(dc host 'net status' | cut -c1-60), friend $(dc vm 'net status' | cut -c1-60))"
 body() { dc "$1" 'net status' | grep -qE 'puppet=FF[0-9A-F]+'; }; for w in host vm; do wait_for 45 body $w || bad "$w does not see the other player's body"; done
