@@ -26,7 +26,13 @@ wait until game 'lair door control 01004D4C asked to open' 60 -- the server's wo
 wait 25
 dev scriptvars 01004D4C DLC01:DLC01_MechanistDoorControlScript pendingState
 dev pos
-wait until game 'lair door control 01004D4C is open here too' 60
+dev console player.setpos x -4624
+dev console player.setpos y 372
+dev console player.setpos z 740
+wait 1
+dev turnto 01004D4C -- beside it, nothing pressed: a control asked from far away finishes its animation once somebody is near
+wait until game 'lair door control 01004D4C is open here too' 20
+dev pos
 dev scriptvars 01004D4C DLC01:DLC01_MechanistDoorControlScript pendingState
 expect reply 'GreenOn'
 dev pos
@@ -50,10 +56,16 @@ dev console 'setstage DLC01MQ05 1000'
 wait 30
 dev scriptvars 01004D51 DLC01:DLC01_MechanistDoorControlScript pendingState
 dev pos
-wait until game 'lair door control 01004D51 is open here too' 90
+dev console player.setpos x -2296
+dev console player.setpos y 84
+dev console player.setpos z 740
+wait 1
+dev turnto 01004D51 -- beside it, nothing pressed: a control asked from far away finishes its animation once somebody is near
+wait until game 'lair door control 01004D51 is open here too' 20
+dev pos
 dev scriptvars 01004D51 DLC01:DLC01_MechanistDoorControlScript pendingState
 expect reply 'GreenOn'
 dev scriptvars 01004D4C DLC01:DLC01_MechanistDoorControlScript pendingState
-expect reply 'GreenOn' -- and the one the seal had shut again
+expect reply 'GreenOn'
 dev scriptvars 01004D3E DLC01:DLC01_MechanistDoorControlScript pendingState
 dev pos
