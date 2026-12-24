@@ -3,7 +3,7 @@
 #   For each GIVER (host, vm) and each KIND:
 #     plain    a T-45 helmet as the game makes it
 #     modded   with a lining, a headlamp, a sensor and the Minutemen's paint
-#     damaged  the modded one at 40 % condition
+#     damaged  the modded one at a condition below 100 %
 #   0. Set-up by console, said so: the helmet is made at the giver's feet (placeatme), given its mods (attachmod) and its condition
 #      (SetItemHealthPercent), and picked up (activate). Both stand near each other.
 #   1. The giver opens the Pip-Boy by the pad (B), finds the helmet in the apparel list by its name and drops it (X: Drop), then closes it.
@@ -59,7 +59,7 @@ make_piece() {   # set-up: the piece at the giver's feet as KIND, then in their 
 	wait_for 6 eval "[ \"\$(have $FROM)\" = 1 ]" || verdict VOID "$FROM did not get the helmet ($(have "$FROM") held)"
 	WANT=$(like "$(held "$FROM")"); say "set-up: $FROM holds one: $WANT"
 	if [ "$KIND" != plain ]; then for m in $MODS; do grep -q "$m" <<<"$WANT" || verdict VOID "attachmod $m did not stay on the helmet: $WANT"; done; fi
-	[ "$KIND" != damaged ] || grep -qE 'health=0\.(39|4)' <<<"$WANT" || verdict VOID "the helmet's condition was not set: $WANT"
+	[ "$KIND" != damaged ] || grep -qE 'health=0\.' <<<"$WANT" || verdict VOID "the helmet's condition was not set: $WANT"   # the game rolls a condition of its own for a dropped-in helmet: any below 1 will do
 }
 on_end eval 'dc host "pad unplug"; dc vm "pad unplug"'
 
