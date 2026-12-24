@@ -17,7 +17,7 @@
 #
 # Exit code: F4MPTests's own, the number of failed tests (a known bug still failing is not one), with the reports
 # written either way; a failed build or report exits non-zero with an error first.
-# Needs: g++ 14 or newer (C++23) and its gcov, xmake 3.1, gcovr 7, python3, and and for libsodium autoconf, automake,
+# Needs: g++ 14 or newer (C++23) and its gcov, xmake 3.1, gcovr 7, python3, and for libsodium autoconf, automake,
 # libtool (the program: Ubuntu's libtool-bin) and pkg-config. $CXX, $CC and $GCOV pick others;
 # by default g++-14, gcc-14 and gcov-14 when they are installed, else g++, gcc and gcov.
 set -euo pipefail
