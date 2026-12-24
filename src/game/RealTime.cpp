@@ -6,6 +6,7 @@
 #include "game/GameClock.h"
 #include "game/GameStop.h"
 #include "game/HostRules.h"
+#include "game/KillCamera.h"
 #include "game/KillMoveSync.h"
 #include "game/OpenMenus.h"
 #include "game/MoveSync.h"
@@ -51,6 +52,38 @@ namespace RealTime
 				setting->SetBinary(*value);
 				REX::INFO("RealTime: {}", *value ? "out of the session, the game's tutorial hints are back" : "in a session, the game's tutorial hints are hidden (bHideTutorials)");
 			}
+		}
+
+		// bKillCamera: the two settings of the game's that keep its kill camera away (game/KillCamera.h), each read as it
+		// would start one.
+		RE::Setting* FindVatsSetting(const char* a_name)
+		{
+			const auto setting = RE::GetINISetting(a_name);
+			if (!setting || setting->GetType() != RE::Setting::SETTING_TYPE::kBinary) {
+				REX::WARN("RealTime: the game's {} setting was not found; bKillCamera = false can't keep that kill camera away", a_name);
+				return nullptr;
+			}
+			return setting;
+		}
+
+		KillCamera::Switches killCamera;
+
+		void SwitchKillCamera(bool a_session)
+		{
+			static RE::Setting* const vatsDisable = FindVatsSetting(KillCamera::DISABLE);
+			static RE::Setting* const playerDeath = FindVatsSetting(KillCamera::PLAYER_DEATH);
+			if (!vatsDisable || !playerDeath) {
+				return;
+			}
+			const bool on = Config::Get().killCamera;
+			const auto set = killCamera.Update(on, a_session, { vatsDisable->GetBinary(), playerDeath->GetBinary() });
+			if (!set) {
+				return;
+			}
+			vatsDisable->SetBinary(set->disable);
+			playerDeath->SetBinary(set->playerDeath);
+			REX::INFO("RealTime: {} ({}={} {}={})", !on && a_session ? "in a session, the game's kill camera is off (bKillCamera = false)" : "the game's kill camera is as the game has it again",
+				KillCamera::DISABLE, set->disable, KillCamera::PLAYER_DEATH, set->playerDeath);
 		}
 
 		RealTimeVats::Clock vatsClock;
@@ -281,6 +314,7 @@ namespace RealTime
 	void Frame(bool a_session)
 	{
 		HideTutorials(a_session);
+		SwitchKillCamera(a_session);
 		Vats();
 		TimeLine(a_session);
 	}

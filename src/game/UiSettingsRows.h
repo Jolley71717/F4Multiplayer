@@ -153,7 +153,7 @@ namespace UiSettingsRows
 	}
 
 	// clang-format off
-	inline constexpr std::array<Row, 61> ROWS{ {
+	inline constexpr std::array<Row, 62> ROWS{ {
 		// --- Settings: the player's own ---
 		{ "menu.friend_faces", "menu.friend_faces_what", "bFriendFaces", Page::kSeeing, Applies::kNextSession, ON_OFF },
 		{ "menu.grenade_in_hand", "menu.grenade_in_hand_what", "bGrenadeInHand", Page::kSeeing, Applies::kNow, ON_OFF },
@@ -181,6 +181,7 @@ namespace UiSettingsRows
 		{ "menu.put_away", "menu.put_away_what", "bPutAwayOwnSettlements", Page::kTogether, Applies::kNow, ON_OFF },
 		{ "menu.put_away_walk", "menu.put_away_walk_what", "bPutAwayWalkThrough", Page::kTogether, Applies::kNextSession, ON_OFF },
 		{ "menu.hide_tutorials", "menu.hide_tutorials_what", "bHideTutorials", Page::kTogether, Applies::kNow, ON_OFF },
+		{ "menu.kill_camera", "menu.kill_camera_what", "bKillCamera", Page::kTogether, Applies::kNow, ON_OFF },
 
 		{ "menu.sync_quests", "menu.sync_quests_what", "bSyncQuests", Page::kSharing, Applies::kNow, ON_OFF },
 		{ "menu.shared_radiants", "menu.shared_radiants_what", "bSharedRadiants", Page::kSharing, Applies::kNow, ON_OFF },

@@ -141,7 +141,7 @@ you pick another.
   `bCompassMarkers`, `bFriendsOnMap`, `bFriendsOnMapNames`, `fFriendsOnMapScale`.
 - *Voice*: `bVoiceChat`, `bVoiceOpenMic`, `fVoiceRange`, `bSpokenLines`.
 - *Playing together*: `bVatsSkipsFriends`, `bVatsSkipsFriendsCompanions`, `bLendPowerArmor`,
-  `bPutAwayOwnSettlements`, `bPutAwayWalkThrough` (from your next session), `bHideTutorials`.
+  `bPutAwayOwnSettlements`, `bPutAwayWalkThrough` (from your next session), `bHideTutorials`, `bKillCamera`.
 - *Sharing*: `bSyncQuests`, `bSharedRadiants`, `bShareMap`, `bSyncTime`, `fXpShare`.
 - *Game*: `bFastLoading`, `bRunInBackground`, `bForceSteamRelay` (from your next session), `sPlayerName` (your character's name or your Steam name, from your
   next session; a name of your own is written in the ini), `sLanguage` (from the next start of the game).
@@ -359,6 +359,8 @@ These change only your own game. Set them as you like; friends don't need the sa
 - `bSharedRadiants` (true): needs `bSyncQuests` and the shared story. Everyone in the session needs it on for the
   repeatable jobs to match.
 - `bHideTutorials` (true): the game's tutorial hints stay hidden in a session.
+- `bKillCamera` (true): the game's kill camera, its slow motion view of a kill of yours or of your own death. Off, it
+  doesn't start in a session. VATS keeps its own camera.
 - `bRunInBackground` (true): your game keeps running when you alt-tab, while you are in a session or from the moment
   you start hosting or accept a join (so the main menu and the load before it go on too).
 - `bForceSteamRelay` (false): on, all your Steam connections go through Steam's relays, joining and hosting, so no other
