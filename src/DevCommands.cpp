@@ -38,6 +38,7 @@
 #include "game/FrameClock.h"
 #include "game/GameStop.h"
 #include "game/MapMarkerLayout.h"
+#include "game/Trades.h"
 #include "game/UiMainMenuEntry.h"
 #include "game/UiPages.h"
 #include "game/UiPanel.h"
@@ -6313,6 +6314,18 @@ namespace DevCommands
 			return Gifts::Command(joined);
 		}
 
+		// trade: giving a friend an item directly (Trades.h): status; open <player id> (the press on them); close (as our player
+		// closes the window: what is in it is given); back <player id> (what they haven't taken yet, taken back).
+		std::string TradeCommand(std::string_view a_args)
+		{
+			const auto  args = SplitArgs(a_args);
+			std::string joined;
+			for (const auto& arg : args) {
+				joined += (joined.empty() ? "" : " ") + std::string(arg);
+			}
+			return Trades::Command(joined);
+		}
+
 		// report: writes the bug report now, as the menu's About page does (BugReport.h), and says where (the user's folder
 		// as %USERPROFILE%). For the rig: the report's file can then be read back and checked for what it must not hold.
 		std::string BugReportCommand(std::string_view)
@@ -6647,6 +6660,7 @@ namespace DevCommands
 			Entry{ "objects", ObjectsCommand },
 			Entry{ "destruct", DestructCommand },
 			Entry{ "gifts", GiftsCommand },
+			Entry{ "trade", TradeCommand },
 			Entry{ "storage", StorageCommand },
 			Entry{ "crashtest", CrashTest },
 			Entry{ "report", BugReportCommand },

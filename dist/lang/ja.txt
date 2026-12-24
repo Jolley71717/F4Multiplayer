@@ -321,6 +321,18 @@ storage.build_short = 他の誰かが先にその素材を使いました。建�
 gifts.given = フレンドは自分の側のこのコンテナからこれを取れるようになりました（最初に取った人のものになります）。それまではあなたが取り戻せます
 gifts.not_given = これはフレンドには渡りません。あなたの側のコンテナにだけ残ります（クエストアイテム、あなたのゲームにしかないMod、またはセッションが満杯です）
 gifts.taken_first = フレンドが先に取りました
+trade.prompt = 何かを渡す
+trade.gave = {player}が{item}を受け取りました
+trade.gave_many = {player}が{n}種類のアイテムを受け取りました
+trade.received = {player}から{item}をもらいました
+trade.received_many = {player}から{n}種類のアイテムをもらいました
+trade.not_given = {item}は{player}に渡りません。まだあなたが持っています
+trade.not_given_many = {n}種類のアイテムは{player}に渡りません。まだあなたが持っています
+trade.waits = {player}のゲームはまだ{item}を受け取っていません。マルチプレイメニューで取り戻せます
+trade.waits_many = {player}のゲームはまだ{n}種類のアイテムを受け取っていません。マルチプレイメニューで取り戻せます
+trade.back = {item}が戻りました
+trade.back_many = {n}種類のアイテムが戻りました
+trade.friend_gone = 退出したフレンド
 save.old_leftover = マルチプレイ：このセーブデータには旧バージョンのMODの残りが含まれています。今すぐセーブしてからゲームを再起動し、新しいセーブデータで遊んでください
 
 # --- The F1 menu ---
@@ -379,6 +391,7 @@ menu.kb_menu = マルチプレイメニュー
 menu.kb_list = プレイヤー一覧
 menu.kb_teleport = フレンドへテレポート
 menu.teleport_to = {player}へテレポート
+menu.take_back = {player}がまだ受け取っていない物を取り戻す ({n})
 menu.kb_ping = ピン
 menu.kb_ping_what = 1回：ここを見て、2回：敵がいる、長押し：ここへ行く。自分のマークに向けて押すと消える。マウスのサイドボタンにもできる
 menu.kb_where = フレンドの居場所

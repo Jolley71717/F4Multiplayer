@@ -3817,14 +3817,14 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, LairDoors.h, 
   game, and a friend's word on a load door's open state (from a game before this, live or in the world state) is not
   applied, as nothing here reads one. Its lock is still shared: one a friend picked, one a quest stage unlocks, read by
   the poll below when it has a lock (`DoorShare::Polled`). Players at a door together stand in each other's way: the
-  engine's activate pick stops at the first body under the crosshair, and a friend's stand-in takes no activation
-  (`Puppets`: no prompt, nothing done), so a first E often landed on the friend in front of the door, or overlapping
+  engine's activate pick stops at the first body under the crosshair, and a friend's stand-in takes no activation of the
+  game's (`Puppets`), so a first E often landed on the friend in front of the door, or overlapping
   our own body (a stand-in that close is walked through), and did nothing. Our E on a friend's stand-in now goes on,
   the next frame, to the door our look meant behind it: the first door whose world bound the look's ray (from the
   camera) passes through, within the engine's reach of our eye (`PressPast::DoorAlong`), activated by our player as
   their own E would (`ActivateRef`: its lock, its scripts and its teleport are the engine's). Every door, load or
   plain, whoever stands in front. The dev channel's `presspast [on|off]` switches it and counts presses on stand-ins
-  and those that went on to a door;
+  and those that went on to a door. With no door meant, the press is for the friend ("Giving an item directly");
 - a plain door an NPC our game runs opens near our player (TESActivateEvent names the NPC; `NpcSync::RunsLocally`,
   not a load door, within 1200 of our player, else the friend refuses the report): watched for 30 s, so the
   friend's door opens and closes as their copy of the NPC, whose AI is off, walks through. `npcDoors=` counts them;
@@ -4215,7 +4215,7 @@ counted and logged as a duplicate (`takenBack=`, `dup=`). A weapon or mod missin
 (`missing=` in `racks=` of the status). A friend's list said again looks afresh only at the weapons that changed, so a
 missing or no-rack line is logged once for each weapon.
 
-### Giving an item directly (Trade; the server's half, common/DropStore.h; not seen in a game yet)
+### Giving an item directly (Trade; not seen in a game yet)
 
 An item one player gives a friend beside them goes from one inventory into the other and lies nowhere in between. It is
 a drop with a receiver (`DroppedItem::receiverId`), so all of the above holds for it: the offer, the takes, each game's
@@ -4236,7 +4236,29 @@ record, the characters, and the one case where both have it (its giver loads a s
 - A giver who takes an item back and then loads a save from after the giving gives it again: that world lacks it, so it
   waits once more, and the friend's game takes it at once. Nothing is lost or doubled.
 - `tests/TradeTests.cpp`: two friends give each other an item at once, with a lost link or an old save loaded before any two
-  steps on either side.
+  steps on either side. `tests/TradeBookTests.cpp` runs the same with both games' own rules (below).
+
+Our game's half: the rules are game-free (`src/game/TradeBook.h`), the engine's part is `src/game/Trades.cpp`.
+
+- **The window.** Our player's E on a friend's stand-in, when no door is meant behind it (`PressPast::DoorAlong`), opens the
+  game's own container menu (+103E540, ID 2248608) on a container of ours. The prompt under the friend's name says so while
+  it would. The container is made for the window alone, 1500 units below our player in their cell, owned by our player and
+  named after the friend. Its base is the plain, empty, script-free, never refilling container with the lowest ID in the
+  game's own data (no list by hand; the log names it). `SaveGuard` keeps it out of saves, and nothing of ours takes it for
+  a container of the world (`Trades::IsBox`: shared loot, shared storage, gifts, frames).
+- **Nothing is given from the container.** As the window closes, everything in it goes back into our player's inventory
+  first (the engine moves the stacks themselves), and only then is each stack reported. The offer takes that item out of the
+  inventory again, of its class alone (`GiftBook::Class`), one not worn first, all of it or nothing. So whatever ends the
+  window, no item is in a container about to go: a save or a load of any kind (`Session`'s "the trade" step), a door or a
+  fast travel (`Trades::BeforeMove`, in front of the move), our player down, the friend gone, the link lost. Those give
+  nothing. A menu's move into the container is refused once it is being emptied (`Trades::Move`, one lock for both). An
+  item put in the window is no longer worn or a favorite when it comes back.
+- **What can be given** is what a drop gives (`DropBook::Judge`), caps too: the menu's list filter
+  (`nsContainerMenu::ValidFunc`, +1041000, ID 2248640) leaves our player's caps and keys out, and our hook shows the caps
+  alone, while the container is ours. The rest goes back to our player with a line that says so.
+- **What waits.** An item the friend's game can't make, or hasn't taken after 15 s, is said once. The multiplayer menu's
+  first page has a row for each friend with something waiting, which takes it back.
+- The dev channel's `trade` shows the counters and opens and closes the window. `tradeOwnRefused=` must stay 0.
 
 ### Giving through a container (0.10.0, the host's `bContainerGifts`, on by default since 0.32.0; welcome flag bit 64)
 

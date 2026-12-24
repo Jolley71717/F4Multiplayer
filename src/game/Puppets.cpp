@@ -1,4 +1,6 @@
-﻿#include "game/Puppets.h"
+﻿#include "Text.h"
+#include "game/Party.h"
+#include "game/Puppets.h"
 
 #include "game/ActionState.h"
 #include "game/AimPoint.h"
@@ -28,6 +30,7 @@
 #include "game/StandInEffects.h"
 #include "game/StandInSpells.h"
 #include "game/StandInVoice.h"
+#include "game/Trades.h"
 #include "game/WorldSync.h"
 
 #include "MainThread.h"
@@ -2758,14 +2761,7 @@ namespace Puppets
 			if (eye.x == 0.0f && eye.y == 0.0f && eye.z == 0.0f) {
 				eye = { player->data.location.x, player->data.location.y, player->data.location.z + 120.0f };
 			}
-			PingRules::Vec from{ eye.x, eye.y, eye.z };
-			if (const auto camera = RE::PlayerCamera::GetSingleton(); camera && camera->cameraRoot) {
-				const auto& at = camera->cameraRoot->world.translate;
-				if (std::isfinite(at.x) && std::isfinite(at.y) && std::isfinite(at.z) && (at.x != 0.0f || at.y != 0.0f || at.z != 0.0f)) {
-					from = { at.x, at.y, at.z };  // the crosshair's ray starts at the camera (behind the eye in third person)
-				}
-			}
-			const auto                    look = PingRules::LookRay(from, player->data.angle.z, player->data.angle.x);
+			const auto                    look = Party::LookNow(player);  // the crosshair's ray: from the camera (behind the eye in third person)
 			std::vector<PressPast::Door>  doors;
 			std::vector<RE::TESObjectREFR*> refs;
 			tes->ForEachReferenceInRange(eye, PressPast::SEARCH_RADIUS, [&](RE::TESObjectREFR* a_ref) {
@@ -2780,9 +2776,10 @@ namespace Puppets
 			});
 			const auto pick = PressPast::DoorAlong(look, { eye.x, eye.y, eye.z }, doors);
 			if (!pick) {
+				const bool trade = Trades::OpenWith(a_standIn);  // no door meant: the press was for the friend (giving them an item)
 				if (++noDoorBehind <= 5) {
-					REX::INFO("Puppets: our E on friend's stand-in {:08X}: no door along our look behind it ({} doors near); nothing done, as before", a_standIn,
-						doors.size());
+					REX::INFO("Puppets: our E on friend's stand-in {:08X}: no door along our look behind it ({} doors near); {}", a_standIn, doors.size(),
+						trade ? "the window to give them something opens" : "nothing done");
 				}
 				return;
 			}
@@ -2798,8 +2795,8 @@ namespace Puppets
 		bool ActivateHook(RE::TESForm* a_this, RE::TESObjectREFR* a_itemActivated, RE::TESObjectREFR* a_actionRef, RE::TESBoundObject* a_objectToGet, std::int32_t a_count)
 		{
 			if (IsPuppetRef(a_itemActivated)) {
-				// A friend has nothing to open. Our player's E at them was meant for what is behind them: a door is taken on
-				// the next frame (never here, inside ActivateRef with its lock held).
+				// Our player's E at a friend was meant for a door behind them, or for them (Trades): taken on the next frame
+				// (never here, inside ActivateRef with its lock held).
 				if (a_actionRef && a_actionRef->IsPlayerRef()) {
 					++pressesOnStandIns;
 					if (pressPast.load()) {
@@ -2818,11 +2815,15 @@ namespace Puppets
 
 		bool ActivateTextHook(RE::TESBoundObject* a_this, RE::TESObjectREFR* a_itemActivated, RE::BSString& a_result)
 		{
-			// A stand-in, and a hostile copy of a friend's NPC: its name, and no verb to press E for.
+			// A stand-in: its name, and that E gives them something while it does. A hostile copy of a friend's NPC: its name, and
+			// no verb to press E for.
 			if (IsPuppetRef(a_itemActivated) || IsHostileCopyRef(a_itemActivated)) {
 				const char* name = a_itemActivated->GetDisplayFullName();
-				name = name ? name : "";
-				a_result.Set(name, std::strlen(name));
+				auto        text = std::string{ name ? name : "" };
+				if (pressPast.load() && Trades::Offers(a_itemActivated->GetFormID())) {
+					text += "\n" + Text::Get("trade.prompt");
+				}
+				a_result.Set(text.c_str(), text.size());
 				return true;
 			}
 			return originalActivateText(a_this, a_itemActivated, a_result);
