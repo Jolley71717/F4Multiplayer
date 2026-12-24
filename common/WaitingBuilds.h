@@ -266,11 +266,19 @@ namespace WaitingBuilds
 				}
 			}
 			const auto it = std::ranges::find_if(finished, [&](const Finished& a_entry) { return a_entry.player == a_asker.player && Same(a_entry.request, a_request); });
-			if (it == finished.end()) {
+			if (it != finished.end()) {
+				a_out.tells.push_back({ a_asker, a_request.op, it->why, a_request.workshop, it->ref });
+				return true;
+			}
+			// A build made already whose answer isn't remembered (the server started again since): its piece is still owed to them.
+			const auto theirs = std::ranges::find_if(owed, [&](const Owed& a_owed) {
+				return a_request.op == Op::kBuild && a_request.target != 0 && a_owed.made != 0 && a_owed.piece.player == a_asker.player && a_owed.piece.ref == a_request.target &&
+				       a_owed.workshop == a_request.workshop && a_owed.base == a_request.base && Near(a_owed.position, a_request.position);
+			});
+			if (theirs == owed.end()) {
 				return false;
 			}
-			a_out.tells.push_back({ a_asker, a_request.op, it->why, a_request.workshop, it->ref });
-			std::erase_if(owed, [&](const Owed& a_owed) { return a_owed.piece.player == a_asker.player && a_owed.made == it->ref && a_request.op == Op::kBuild; });
+			a_out.tells.push_back({ a_asker, a_request.op, Why::kApplied, a_request.workshop, theirs->made });
 			return true;
 		}
 

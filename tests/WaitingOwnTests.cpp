@@ -1,4 +1,8 @@
 #include "Test.h"
+
+#include <algorithm>
+#include <chrono>
+#include <map>
 #include "WaitingBuilds.h"
 #include "game/WaitingOwn.h"
 
@@ -117,16 +121,44 @@ TEST("waiting own: a piece this run keeps follows another friend's move, and is 
 	CHECK(OnWord(Word(State::kGone, 500.0f), Standing(), true) == Do::kRemove);
 }
 
-TEST("waiting own: the late answer: taken over, gone, or ours for good")
+TEST("waiting own: a late answer that does something to the piece waits for it to be here; any other is only said")
 {
-	CHECK(OnAnswer(Why::kApplied, true) == Do::kAdopt);
-	CHECK(OnAnswer(Why::kNoSuchPiece, true) == Do::kRemove);
+	CHECK(WordOf(Why::kApplied) == State::kMade);
+	CHECK(WordOf(Why::kNoSuchPiece) == State::kGone);
 	for (const auto why : { Why::kOverBudget, Why::kNoSuchForm, Why::kBenchNotLoaded, Why::kNotHostOwned, Why::kFailed }) {
-		CHECK(OnAnswer(why, true) == Do::kKeep);
-		CHECK(OnAnswer(why, false) == Do::kNothing);
+		CHECK(!WordOf(why));
 	}
-	CHECK(OnAnswer(Why::kApplied, false) == Do::kNothing);
-	CHECK(OnAnswer(Why::kNoSuchPiece, false) == Do::kNothing);
+}
+
+TEST("waiting own: after a load the server names what this world has, and an answer finds it by the number it was asked with")
+{
+	Book book;
+	book.Keep(Asked(5, REF));
+	book.Keep(Asked(6, REF + 1));
+	book.Loaded();
+	CHECK(book.Size() == 0);
+	CHECK(book.FindNumber(5) == nullptr);
+	book.Keep({ REF, BENCH, LAMP, 9 });
+	CHECK(book.FindNumber(5) != nullptr);
+	CHECK(!book.Take(6));  // this world lacks that one
+	CHECK(book.Take(5));
+	book.Keep(Asked(7, REF));
+	book.Clear();
+	book.Keep({ REF, BENCH, LAMP, 9 });
+	CHECK(!book.Take(7));
+}
+
+TEST("waiting own: a piece is looked for where it was last seen")
+{
+	Book book;
+	book.Keep(Asked(5, REF, 7));
+	book.Seen(REF, { 1.0f, 2.0f, 3.0f }, 11);
+	book.Seen(REF + 1, {}, 11);
+	REQUIRE(book.Find(REF) != nullptr);
+	CHECK(book.Find(REF)->at[1] == 2.0f);
+	CHECK(!book.Replaced(REF, 11));  // its cell was loaded again: the same piece
+	CHECK(book.Replaced(REF, 7));
+	CHECK(book.FindNumber(5) == nullptr);
 }
 
 TEST("waiting own: that it waits is said once at a settlement until all of it is settled")
@@ -137,4 +169,78 @@ TEST("waiting own: that it waits is said once at a settlement until all of it is
 	CHECK(notices.SayWaits(BENCH + 1));
 	notices.Settled(BENCH);
 	CHECK(notices.SayWaits(BENCH));
+}
+
+TEST("waiting own: those that wait are looked at in turn, and none is left out")
+{
+	Book book;
+	for (std::uint32_t i = 0; i < 5; ++i) {
+		book.Keep(Asked(10 + i, REF + i));
+	}
+	std::uint32_t                cursor = 0;
+	std::map<std::uint32_t, int> seen;
+	for (int round = 0; round < 5; ++round) {
+		const auto some = book.Some(cursor, 2);
+		CHECK(some.size() == 2);
+		for (const auto& piece : some) {
+			++seen[piece.ref];
+		}
+	}
+	CHECK(seen.size() == 5);
+	CHECK(std::ranges::all_of(seen, [](const auto& a_entry) { return a_entry.second == 2; }));
+	CHECK(book.Some(cursor, 50).size() == 5);  // each once
+	CHECK(book.AnyAt(BENCH));
+	CHECK(!book.AnyAt(BENCH + 1));
+	CHECK(Book{}.Some(cursor, 2).empty());
+}
+
+TEST("waiting own: a piece that isn't loaded is never called gone, one missing for good is")
+{
+	using namespace std::chrono_literals;
+	using WorkshopAudit::Seen;
+	Absence absence;
+	for (int i = 0; i < 100; ++i) {
+		CHECK(!absence.Gone(REF, Seen::kUnseen, i * 1s));
+	}
+	CHECK(!absence.Gone(REF, Seen::kMissing, 100s));
+	CHECK(!absence.Gone(REF, Seen::kMissing, 101s));
+	CHECK(!absence.Gone(REF, Seen::kMissing, 102s));  // looks enough, but not long enough
+	CHECK(!absence.Gone(REF, Seen::kStands, 103s));   // there after all: from the start again
+	CHECK(!absence.Gone(REF, Seen::kMissing, 111s));
+	CHECK(!absence.Gone(REF, Seen::kMissing, 125s));  // long enough, but not looks enough
+	CHECK(absence.Gone(REF, Seen::kMissing, 126s));
+	CHECK(!absence.Gone(REF, Seen::kGone, 127s));
+	CHECK(!absence.Gone(REF + 1, Seen::kGone, 127s));  // each its own
+	CHECK(absence.Gone(REF, Seen::kGone, 128s));
+}
+
+TEST("waiting own: an answer that isn't about the build leaves it waiting")
+{
+	for (const auto why : { Why::kWaits, Why::kHostAway, Why::kOff, Why::kNotAllowed }) {
+		CHECK(StillWaits(why));
+	}
+	for (const auto why : { Why::kApplied, Why::kNoSuchPiece, Why::kBenchNotLoaded, Why::kOverBudget, Why::kNotHostOwned, Why::kFailed, Why::kNoSuchForm }) {
+		CHECK(!StillWaits(why));
+	}
+}
+
+TEST("waiting own: an answer about a piece named after a load, and not loaded here yet, isn't lost")
+{
+	Book book;
+	book.Keep(Asked(5, REF));
+	book.Loaded();
+	CHECK(book.FindNumber(5) == nullptr);
+	CHECK(book.RefOf(5) == REF);
+	CHECK(!book.RefOf(6));
+
+	Protocol::WaitingPiece word{ .refId = REF, .workshop = BENCH, .base = LAMP };
+	CHECK(Answer(word, Why::kHostAway, 0));
+	CHECK(word.state == State::kWaits);
+	CHECK(Answer(word, Why::kApplied, 0xFF000777));
+	CHECK(word.state == State::kMade);
+	CHECK(word.made == 0xFF000777);
+	CHECK(Answer(word, Why::kNoSuchPiece, 0));
+	CHECK(word.state == State::kGone);
+	CHECK(word.made == 0);
+	CHECK(!Answer(word, Why::kOverBudget, 0));
 }

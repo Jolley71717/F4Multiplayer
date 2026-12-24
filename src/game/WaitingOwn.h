@@ -1,8 +1,11 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/WorkshopAudit.h"
 #include "game/WorkshopMove.h"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -36,6 +39,7 @@ namespace WaitingOwn
 		std::uint32_t                            handle = 0;  // its reference's (0: not known): another may have its ID once it is gone
 		std::uint32_t                            seq = 0;     // our request's number (0: from an earlier run of the game)
 		std::optional<Protocol::WorkshopRequest> asked;       // as it was sent: asked again so after a link failure
+		std::array<float, 3>                     at{};        // where it stood when last seen
 	};
 
 	// The pieces that wait, by reference.
@@ -52,6 +56,9 @@ namespace WaitingOwn
 			if (it == pieces.end() || a_piece.seq != 0) {
 				pieces.insert_or_assign(a_piece.ref, a_piece);
 			}
+			if (a_piece.seq != 0) {
+				numbers.insert_or_assign(a_piece.seq, a_piece.ref);
+			}
 		}
 
 		[[nodiscard]] const Piece* Find(std::uint32_t a_ref) const
@@ -60,33 +67,48 @@ namespace WaitingOwn
 			return it != pieces.end() ? &it->second : nullptr;
 		}
 
-		// The piece the answer to this number is about, taken out (none: no build of ours waits under it).
+		// The piece the answer to this number is about, taken out (none: no build of ours waits under it). A piece the server
+		// named after a load is still found by the number it was asked with.
 		std::optional<Piece> Take(std::uint32_t a_seq)
 		{
-			for (auto it = pieces.begin(); a_seq != 0 && it != pieces.end(); ++it) {
-				if (it->second.seq == a_seq) {
-					return Out(it);
-				}
-			}
-			return std::nullopt;
+			const auto number = numbers.extract(a_seq);
+			return number.empty() ? std::nullopt : TakeRef(number.mapped());
+		}
+
+		[[nodiscard]] const Piece* FindNumber(std::uint32_t a_seq) const
+		{
+			const auto it = numbers.find(a_seq);
+			return it != numbers.end() ? Find(it->second) : nullptr;
+		}
+
+		// The reference of the piece a request of ours was about, whether this world is known to have it or not.
+		[[nodiscard]] std::optional<std::uint32_t> RefOf(std::uint32_t a_seq) const
+		{
+			const auto it = numbers.find(a_seq);
+			return it != numbers.end() ? std::optional{ it->second } : std::nullopt;
 		}
 
 		// ...or that has this reference: gone, taken over or refused.
 		std::optional<Piece> TakeRef(std::uint32_t a_ref)
 		{
 			const auto it = pieces.find(a_ref);
-			return it != pieces.end() ? Out(it) : std::nullopt;
+			if (it == pieces.end()) {
+				return std::nullopt;
+			}
+			auto piece = std::move(it->second);
+			pieces.erase(it);
+			std::erase_if(numbers, [&](const auto& a_entry) { return a_entry.second == a_ref; });
+			return piece;
 		}
 
-		// Our player placed a piece whose ID one that waits had: that one is gone. Whether there was one.
-		bool Replaced(std::uint32_t a_ref, std::uint32_t a_handle)
+		// Our player placed a piece whose ID one that waits had: that one is gone, and is taken out.
+		std::optional<Piece> Replaced(std::uint32_t a_ref, std::uint32_t a_handle)
 		{
 			const auto it = pieces.find(a_ref);
 			if (it == pieces.end() || it->second.handle == 0 || it->second.handle == a_handle) {
-				return false;
+				return std::nullopt;
 			}
-			pieces.erase(it);
-			return true;
+			return TakeRef(a_ref);
 		}
 
 		// After a link failure and the next welcome: what to ask again as it was, so that the server answers over the new link.
@@ -107,17 +129,49 @@ namespace WaitingOwn
 		}
 
 		[[nodiscard]] std::size_t Size() const { return pieces.size(); }
-		void                      Clear() { pieces.clear(); }  // left for good, or another world
 
-	private:
-		std::optional<Piece> Out(std::map<std::uint32_t, Piece>::iterator a_it)
+		// Where the piece stands now, and its handle: another once its cell was loaded again.
+		void Seen(std::uint32_t a_ref, const std::array<float, 3>& a_at, std::uint32_t a_handle)
 		{
-			auto piece = std::move(a_it->second);
-			pieces.erase(a_it);
-			return piece;
+			if (const auto it = pieces.find(a_ref); it != pieces.end()) {
+				it->second.at = a_at;
+				it->second.handle = a_handle;
+			}
 		}
 
-		std::map<std::uint32_t, Piece> pieces;
+		// The next of them to look at, at most a_count, taking turns (a_cursor: where the last look ended).
+		[[nodiscard]] std::vector<Piece> Some(std::uint32_t& a_cursor, std::size_t a_count) const
+		{
+			std::vector<Piece> out;
+			auto               it = pieces.lower_bound(a_cursor);
+			while (out.size() < (std::min)(a_count, pieces.size())) {
+				if (it == pieces.end()) {
+					it = pieces.begin();
+				}
+				out.push_back(it->second);
+				++it;
+			}
+			a_cursor = it != pieces.end() ? it->first : 0;
+			return out;
+		}
+
+		[[nodiscard]] bool AnyAt(std::uint32_t a_bench) const
+		{
+			return std::ranges::any_of(pieces, [&](const auto& a_entry) { return a_entry.second.bench == a_bench; });
+		}
+
+		// A save was loaded: which of them this world has, the server says (kWaitingPieces). Its answers still come by number.
+		void Loaded() { pieces.clear(); }
+
+		void Clear()  // left for good
+		{
+			pieces.clear();
+			numbers.clear();
+		}
+
+	private:
+		std::map<std::uint32_t, Piece>         pieces;
+		std::map<std::uint32_t, std::uint32_t> numbers;  // our requests' numbers, each with its piece's reference
 	};
 
 	// ---- The server's word of a piece (kWaitingPieces) -----------------------------------------------------
@@ -136,7 +190,7 @@ namespace WaitingOwn
 	{
 		kNothing,  // something else has the reference in this world, or it was taken over already
 		kKeep,     // stays standing as ours, not put away with the pieces from before the session
-		kMove,     // ...and goes to the named place: another friend moved it
+		kMove,     // ...and belongs at the named place: another friend moved it (no friend can today: they edit the host's pieces alone)
 		kAdopt,    // becomes our copy of the host's piece
 		kRemove,   // goes: another friend scrapped it
 		kSayGone,  // this world lacks it: reported scrapped, so the server stops naming it (one that waits: nothing is built for it)
@@ -181,18 +235,78 @@ namespace WaitingOwn
 
 	// ---- The late answer to a build that waited --------------------------------------------------------------
 
-	// a_stands: our piece stands still, and is that piece.
-	[[nodiscard]] constexpr Do OnAnswer(Why a_why, bool a_stands)
+	// Whether the late answer waits for our piece to be here: taken over or gone, it is something done to the reference, and the
+	// player may be towns away by the time the host's game builds (a reference is in memory only with its cell). Kept as a word
+	// (OnWord) until then. Any other answer leaves the piece ours for good, and is only said.
+	[[nodiscard]] constexpr std::optional<State> WordOf(Why a_why)
 	{
 		if (a_why == Why::kApplied) {
-			return a_stands ? Do::kAdopt : Do::kNothing;  // gone meanwhile: we reported it so, and the server sees to the host's
+			return State::kMade;
 		}
-		if (!a_stands) {
-			return Do::kNothing;
-		}
-		// No such piece: another friend scrapped it while it waited. Anything else refuses the build: ours for good.
-		return a_why == Why::kNoSuchPiece ? Do::kRemove : Do::kKeep;
+		return a_why == Why::kNoSuchPiece ? std::optional{ State::kGone } : std::nullopt;  // no such piece: another friend scrapped it
 	}
+
+	// An answer to a build asked again (after a link failure) that isn't about the build: it still waits at the server, which
+	// says how it ended when it does (kWaitingPieces, should it have lost the link it was asked on).
+	[[nodiscard]] constexpr bool StillWaits(Why a_why)
+	{
+		return a_why == Why::kWaits || a_why == Why::kHostAway || a_why == Why::kOff || a_why == Why::kNotAllowed;
+	}
+
+	// The answer to a build whose piece the server has named after a load, but that isn't loaded here yet: the word becomes the
+	// answer's. False: refused, so there is nothing left to do to it.
+	[[nodiscard]] inline bool Answer(Protocol::WaitingPiece& a_word, Why a_why, std::uint32_t a_made)
+	{
+		if (StillWaits(a_why)) {
+			return true;
+		}
+		const auto state = WordOf(a_why);
+		if (!state) {
+			return false;
+		}
+		a_word.state = *state;
+		a_word.made = *state == State::kMade ? a_made : 0;
+		return true;
+	}
+
+	// ---- A piece that went without a word ------------------------------------------------------------------
+
+	// A piece that stood on another goes with it, and the game tells of no scrap of it. So those that wait are looked at in turn;
+	// what the audit's rules call gone (WorkshopAudit.h: not merely not loaded) is reported, or the host's game would build it.
+	class Absence
+	{
+	public:
+		// a_now: the audit's time. True once it is gone, and then forgotten here.
+		[[nodiscard]] bool Gone(std::uint32_t a_ref, WorkshopAudit::Seen a_seen, WorkshopAudit::Duration a_now)
+		{
+			using WorkshopAudit::Seen;
+			if (a_seen == Seen::kStands || a_seen == Seen::kUnseen) {
+				looks.erase(a_ref);
+				return false;
+			}
+			auto& look = looks.try_emplace(a_ref, Look{ a_seen, a_now, 0 }).first->second;
+			if (look.seen != a_seen) {
+				look = { a_seen, a_now, 0 };
+			}
+			++look.count;
+			const bool gone = a_seen == Seen::kGone ? look.count >= WorkshopAudit::GONE_LOOKS : look.count >= WorkshopAudit::CONFIRM_LOOKS && a_now - look.since >= WorkshopAudit::CONFIRM;
+			if (gone) {
+				looks.erase(a_ref);
+			}
+			return gone;
+		}
+
+		void Clear() { looks.clear(); }
+
+	private:
+		struct Look
+		{
+			WorkshopAudit::Seen     seen;
+			WorkshopAudit::Duration since;
+			int                     count;
+		};
+		std::map<std::uint32_t, Look> looks;
+	};
 
 	// ---- What the player is told ------------------------------------------------------------------------------
 

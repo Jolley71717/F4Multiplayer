@@ -379,6 +379,18 @@ TEST("waiting builds: a piece made before the server started again is still know
 	CHECK(list.book.Entries().at(0).from.player == 0);
 	CHECK(list.book.Entries().at(0).from.ref == RUN + 0x101);
 	CHECK(list.book.LastNumber() == 6);
+
+	// Its builder's game, which never heard, asks for it again: answered with the piece there is, not built twice.
+	List again;
+	again.book.Restore(5, {}, { { { BEN, RUN + 1, WORLD }, BENCH, LAMP, { 10.0f, 0.0f, 0.0f }, {}, RUN + 0x101 } });
+	CHECK(again.Ask(BEN, Build(3, RUN + 1, 10.0f)) == Taken::kWaits);
+	CHECK(again.Told(BEN, 3) == Why::kApplied);
+	CHECK(again.out.tells.at(0).ref == RUN + 0x101);
+	CHECK(again.book.Entries().empty());
+	CHECK(again.book.AllOwed().size() == 1);  // until their game says it took it over
+	CHECK(again.Ask(BEN, Build(4, RUN + 1, 900.0f)) == Taken::kWaits);  // elsewhere: a new piece
+	CHECK(again.Told(BEN, 4) == Why::kWaits);
+	CHECK(again.book.Entries().size() == 1);
 }
 
 TEST("waiting builds: a request the host's game never answers lets the others by, and is given up once they were done ten times over")
