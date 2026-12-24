@@ -63,10 +63,10 @@ namespace
 			out = {};
 			const Piece from{ a_request.builder, a_request.op == Op::kWire ? a_request.wireFrom : a_request.op == Op::kBuild ? 0 : a_request.target, a_request.builder ? WORLD : 0 };
 			const Piece to{ a_request.toBuilder, a_request.wireTo, a_request.toBuilder ? WORLD : 0 };
-			return book.Take(a_request, { a_player, a_player, a_request.seq }, { a_player, a_request.op == Op::kBuild ? a_request.target : 0, WORLD }, from, to, now, out);
+			return book.Take(a_request, a_request, { a_player, a_player, a_request.seq }, { a_player, a_request.op == Op::kBuild ? a_request.target : 0, WORLD }, from, to, now, out);
 		}
 
-		std::vector<WorkshopRequest> Next() { return book.Next(now); }
+		std::vector<WorkshopRequest> Next() { return book.Next(now, out); }
 
 		void Answer(std::uint32_t a_number, Why a_why, std::uint32_t a_ref = 0, bool a_near = false)
 		{
@@ -329,6 +329,8 @@ TEST("waiting builds: a host who drops, loads or crashes is asked again under th
 	list.now += WaitingBuilds::ANSWER_WAIT - 1s;
 	CHECK(list.Next().empty());
 	list.now += 2s;
+	CHECK(list.Next().empty());  // behind the others first
+	list.now += WaitingBuilds::RETRY;
 	CHECK(list.Next().at(0) == scrap);
 	list.Answer(scrap.seq, Why::kNoSuchPiece);  // it ran the first time
 	CHECK(list.Told(BEN, 5) == Why::kApplied);
@@ -377,6 +379,114 @@ TEST("waiting builds: a piece made before the server started again is still know
 	CHECK(list.book.Entries().at(0).from.player == 0);
 	CHECK(list.book.Entries().at(0).from.ref == RUN + 0x101);
 	CHECK(list.book.LastNumber() == 6);
+}
+
+TEST("waiting builds: a request the host's game never answers lets the others by, and is given up once they were done ten times over")
+{
+	List list;
+	constexpr std::uint32_t SILENT = RUN + 0x50;
+	list.Ask(CAT, Edit(1, Op::kScrap, SILENT));
+	list.Ask(BEN, Build(1, RUN + 1));
+	int  silentAsked = 0, built = 0;
+	bool told = false;
+	std::uint32_t next = 1;
+	for (const auto end = list.now + 20min; list.now < end; list.now += 250ms) {
+		const auto requests = list.Next();
+		told = told || list.Told(CAT, 1) == Why::kBenchNotLoaded;
+		for (const auto& request : requests) {
+			if (request.op == Op::kScrap) {
+				++silentAsked;
+			} else {
+				++built;
+				list.Answer(request.seq, Why::kApplied, request.target + 0x1000);
+				++next;
+				list.Ask(BEN, Build(next, RUN + 0x100 + next));  // they go on building
+			}
+		}
+		if (built == 1) {
+			CHECK(list.now - Time{ 1h } < 45s);
+		}
+		if (told) {
+			break;
+		}
+	}
+	CHECK(built > 10);
+	CHECK(told);
+	CHECK(silentAsked == WaitingBuilds::MAX_MISSES + 1);  // nothing else had been done there at the first
+
+	// Alone there, it is asked for as long as it takes: the host's game may be loading.
+	List alone;
+	alone.Ask(CAT, Edit(1, Op::kScrap, SILENT));
+	int asked = 0;
+	for (const auto end = alone.now + 20min; alone.now < end; alone.now += 250ms) {
+		asked += static_cast<int>(alone.Next().size());
+	}
+	CHECK(asked > 20);
+	CHECK(asked < 40);
+	CHECK(alone.book.Entries().size() == 1);
+}
+
+TEST("waiting builds: a waiting move is checked like any other")
+{
+	constexpr float TURNS = 1000.0f;
+	List            list;
+	list.Ask(BEN, Build(1, RUN + 1, 10.0f));
+	CHECK(list.book.Moved({ BEN, RUN + 1, WORLD }, LAMP, { 20.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, TURNS }, 1.0f, list.now, list.out));
+	const auto build = list.Next().at(0);
+	CHECK(IsValid(build));
+	CHECK(std::abs(std::sin(build.rotation[2]) - std::sin(TURNS)) < 0.001f);  // the same angle
+	list.book.Moved({ BEN, RUN + 1, WORLD }, LAMP, { 30.0f, 0.0f, 0.0f }, { 0.0f, -TURNS, 0.0f }, 1.0f, list.now, list.out);
+	REQUIRE(list.book.Entries().size() == 2);
+	const auto& move = list.book.Entries()[1];
+	CHECK(IsValid(move.request));
+	CHECK(IsValid(move.original));
+	CHECK(list.out.moved.empty());
+}
+
+TEST("waiting builds: an entry of the saved list that can't be read is left out, with what depended on it, and the session stands")
+{
+	SessionFile::Snapshot snapshot;
+	snapshot.contentHash = 1;
+	snapshot.nextId = 4;
+	snapshot.waitingNumber = 9;
+	const auto keep = [&](std::uint32_t a_player, std::uint32_t a_number, WorkshopRequest a_request, std::uint32_t a_from = 0, std::uint32_t a_to = 0) {
+		a_request.playerId = a_player;
+		auto asked = a_request;
+		asked.seq = Protocol::WAITING_SEQ | a_number;
+		snapshot.waiting.push_back({ asked, a_request, WORLD, a_from != 0 ? WORLD : 0, a_to != 0 ? WORLD : 0, a_from, a_to, 0 });
+	};
+	auto bad = Build(1, RUN + 1);
+	bad.position[0] = 1.0e30f;
+	keep(BEN, 1, bad);
+	keep(BEN, 2, Build(2, RUN + 2));
+	keep(BEN, 3, Wire(3, RUN + 1, BEN, RUN + 2, BEN), BEN, BEN);
+	keep(BEN, 4, Edit(4, Op::kMove, RUN + 0x70, 0, 5.0f));
+	snapshot.waitingOwed = { { BEN, WORLD, { RUN + 5, WaitingPiece::State::kMade, BENCH, LAMP, {}, {}, 0 } }, { BEN, WORLD, { RUN + 6, WaitingPiece::State::kMade, BENCH, LAMP, {}, {}, RUN + 0x100 } } };
+	const auto back = SessionFile::Decode(SessionFile::Encode(snapshot));
+	REQUIRE(back);
+	CHECK(back->waitingUnread == 2);
+	CHECK(back->waiting.size() == 3);
+	CHECK(back->waitingOwed.size() == 1);
+
+	// The wire's one end is gone with it; and a scrapped build without its scrap would come back.
+	const auto entry = [](std::uint32_t a_number, WorkshopRequest a_request, Piece a_piece, Piece a_from, Piece a_to, bool a_gone = false) {
+		WaitingBuilds::Entry out;
+		out.original = a_request;
+		out.request = a_request;
+		out.request.seq = Protocol::WAITING_SEQ | a_number;
+		out.piece = a_piece;
+		out.from = a_from;
+		out.to = a_to;
+		out.gone = a_gone;
+		return out;
+	};
+	const Piece one{ BEN, RUN + 1, WORLD }, two{ BEN, RUN + 2, WORLD }, three{ BEN, RUN + 3, WORLD };
+	Book        book;
+	CHECK(book.Restore(9, { entry(2, Build(2, RUN + 2), two, {}, {}), entry(3, Wire(3, RUN + 1, BEN, RUN + 2, BEN), {}, one, two), entry(5, Build(5, RUN + 3), three, {}, {}, true) }, {}) == 2);
+	REQUIRE(book.Entries().size() == 1);
+	CHECK(book.Entries()[0].piece.ref == RUN + 2);
+	CHECK(book.Restore(9, { entry(5, Build(5, RUN + 3), three, {}, {}, true), entry(6, Edit(6, Op::kScrap, RUN + 3, BEN), {}, three, {}) }, {}) == 0);
+	CHECK(book.Entries().size() == 2);
 }
 
 TEST("waiting builds: a request asked again after the friend's link failed is the same one, told where it stands")
@@ -847,6 +957,61 @@ TEST("waiting builds: three games: the server starts again with the list, and th
 	CHECK(g.host.pieces.size() == 3);
 	CHECK(g.host.done.size() == 4);
 	CHECK(!g.host.reused);
+}
+
+TEST("waiting builds: three games: a friend back after the server started again is told what was made and what waits")
+{
+	Game g;
+	g.HostJoins();
+	g.Joins(g.ben);
+	g.Joins(g.cat);
+	g.Builds(g.ben, 1, RUN + 1, 10.0f);
+	g.Leaves(g.ben);
+	g.ben.id = 0;
+	g.host.loaded = true;
+	g.Passes(15s);
+	REQUIRE(g.host.pieces.size() == 1);
+	g.Joins(g.ben);
+	g.host.loaded = false;
+	g.Builds(g.ben, 2, RUN + 2, 20.0f);
+	g.f->server.Stop();
+	g.f.reset();
+	g.hostIn = false;
+	g.cat.id = 0;
+	g.Start();
+	CHECK(!g.f->Join(BEN_PEER, Fixture::MakeHello("Ben", BEN_ID)));  // not before the host: whose pieces those are is known by then
+	g.f->fake->Drop(BEN_PEER);
+	g.HostJoins();
+	g.Joins(g.ben);
+	REQUIRE(g.ben.word.size() == 2);
+	CHECK(g.ben.word.at(RUN + 1).state == WaitingPiece::State::kMade);
+	CHECK(g.ben.word.at(RUN + 1).made == g.host.pieces.begin()->first);
+	CHECK(g.ben.word.at(RUN + 2).state == WaitingPiece::State::kWaits);
+}
+
+TEST("waiting builds: three games: a scrap of a piece made meanwhile, asked twice, still waits")
+{
+	Game g;
+	g.HostJoins();
+	g.Joins(g.ben);
+	g.Joins(g.cat);
+	g.Builds(g.ben, 1, RUN + 1, 10.0f);
+	g.host.loaded = true;
+	g.Passes(15s);
+	REQUIRE(g.host.pieces.size() == 1);
+	g.host.loaded = false;
+	const auto scrap = Edit(1, Op::kScrap, RUN + 1, g.ben.id);  // by the name their game still has for it
+	for (int i = 0; i < 2; ++i) {
+		g.Asks(g.cat, scrap);
+		CHECK(g.cat.answers.at(1).why == Why::kWaits);
+	}
+	CHECK(std::ranges::count(g.cat.whys, Why::kNoSuchPiece) == 0);
+	g.host.loaded = true;
+	g.Passes(15s);
+	CHECK(g.host.pieces.empty());
+	CHECK(g.host.scrapped == 1);
+	g.Asks(g.cat, scrap);  // the answer lost: told again
+	CHECK(g.cat.answers.at(1).why == Why::kApplied);
 }
 
 TEST("waiting builds: three games: the host drops in the middle, and a friend beside a host who is back doesn't feel the list")

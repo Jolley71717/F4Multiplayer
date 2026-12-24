@@ -7929,7 +7929,10 @@ once it is done. New requests with the host there go straight to its game unless
 When a build is made its friend is answered `kApplied` as ever. The server also keeps "made, as this piece of the host's" until
 their game reports its own piece gone, and says so (`kWaitingPieces` 251, with what waits still, so that a game started anew
 leaves those standing) as they say whose world they play. At most 1000 wait at a settlement and 4000 in a session. All of it is
-in the session file (layout 58, written only once something waited). tests/WaitingBuildsTests.cpp plays it with three games.
+in the session file (layout 58, written only once something waited); an entry of it that can't be read is left out alone.
+One the host's game never answers goes behind the others, and is given up after ten rounds in which others were done there. A
+builder who takes a piece back just while the host's game has it gets its cost back, and the host's game, which scraps it once
+made, yields material for it too: accepted, as the two can't be told apart in time. tests/WaitingBuildsTests.cpp plays it with three games.
 
 **A build (phase 1).** The friend's workshop mode places the piece as ever (they paid for it, from the shared bench when
 storage is shared). Its placed event, under the rule, becomes a numbered request instead of a report

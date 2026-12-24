@@ -232,6 +232,7 @@ namespace SessionFile
 		std::vector<Protocol::KeptWaiting>                  waiting;
 		std::vector<Protocol::KeptOwed>                     waitingOwed;
 		std::uint32_t                                       waitingNumber = 0;
+		std::size_t                                         waitingUnread = 0;  // of those two, how many a file had that couldn't be read: left out, the rest of the session stands
 		std::vector<std::uint32_t>                          deadActors;
 		// The deaths a build before layout 29 saved, which may be mistakes: those builds took an essential NPC
 		// going down (Dogmeat) for dead. The host's game can undo one of these (Server's handleClaims), never a
@@ -726,19 +727,25 @@ namespace SessionFile
 				break;
 			}
 			case Protocol::MessageType::kWorkshopRequest: {
-				auto waiting = HasWaiting(version) ? Protocol::DecodeKeptWaiting(packet) : std::nullopt;
-				if (!waiting) {
+				if (!HasWaiting(version)) {
 					return std::nullopt;
 				}
-				snapshot.waiting.push_back(*waiting);
+				if (const auto waiting = Protocol::DecodeKeptWaiting(packet)) {
+					snapshot.waiting.push_back(*waiting);
+				} else {
+					++snapshot.waitingUnread;
+				}
 				break;
 			}
 			case Protocol::MessageType::kWaitingPieces: {
-				auto owed = HasWaiting(version) ? Protocol::DecodeKeptOwed(packet) : std::nullopt;
-				if (!owed) {
+				if (!HasWaiting(version)) {
 					return std::nullopt;
 				}
-				snapshot.waitingOwed.push_back(*owed);
+				if (const auto owed = Protocol::DecodeKeptOwed(packet)) {
+					snapshot.waitingOwed.push_back(*owed);
+				} else {
+					++snapshot.waitingUnread;
+				}
 				break;
 			}
 			case Protocol::MessageType::kBuiltContents: {

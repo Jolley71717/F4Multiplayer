@@ -5,11 +5,13 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <iterator>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -43,7 +45,7 @@ namespace WaitingBuilds
 	inline constexpr auto        PROBE = 5s;           // ...after one that said the settlement (or the piece) isn't loaded
 	inline constexpr auto        RETRY = 12s;          // the same request again: past PROBE, so others get their turn between
 	inline constexpr auto        ANSWER_WAIT = 30s;    // no answer in this long (the host's game loads, or lost it): asked again. Past SharedWorkshop::MODEL_WAIT
-	inline constexpr int         MAX_MISSES = 10;      // not loaded so often with the host near, or with others done there meanwhile: refused for good
+	inline constexpr int         MAX_MISSES = 10;      // not loaded, or no answer, so often with the host near, or with others done there meanwhile: refused for good
 	inline constexpr std::size_t MAX_WAITING = 4000;   // in the session
 	inline constexpr std::size_t MAX_AT_BENCH = 1000;  // at one settlement
 	inline constexpr std::size_t MAX_OWED = 4000;
@@ -57,6 +59,17 @@ namespace WaitingBuilds
 	{
 		const float dx = a_one[0] - a_other[0], dy = a_one[1] - a_other[1], dz = a_one[2] - a_other[2];
 		return dx * dx + dy * dy + dz * dz <= 16.0f * 16.0f;
+	}
+
+	// Angles as a request may have them. A piece's report may have any; whole turns more or less are the same angle.
+	[[nodiscard]] inline std::array<float, 3> RequestAngles(std::array<float, 3> a_angles)
+	{
+		for (auto& angle : a_angles) {
+			if (std::abs(angle) > Protocol::MAX_REQUEST_ANGLE) {
+				angle = std::remainder(angle, 2.0f * std::numbers::pi_v<float>);
+			}
+		}
+		return a_angles;
 	}
 
 	// A piece a friend built: whose, their reference, and the world it is in (WorkshopItem::character; 0 not known).
@@ -159,11 +172,12 @@ namespace WaitingBuilds
 	class Book
 	{
 	public:
-		// A request as the friend asked it, its ends found by the caller (a_from, a_to: player 0 for the host's own pieces),
+		// A request, and as it came from the friend (a_original: the caller may have named the host's piece for the friend's since;
+		// a repeat comes as the first did), its ends found by the caller (a_from, a_to: player 0 for the host's own pieces),
 		// allowed and within the pace. a_piece: a build's own piece in the friend's world.
-		Taken Take(const Request& a_request, const Asker& a_asker, const Piece& a_piece, Piece a_from, Piece a_to, Clock::time_point a_now, Out& a_out)
+		Taken Take(const Request& a_request, const Request& a_original, const Asker& a_asker, const Piece& a_piece, Piece a_from, Piece a_to, Clock::time_point a_now, Out& a_out)
 		{
-			if (Repeated(a_request, a_asker, a_out)) {
+			if (Repeated(a_original, a_asker, a_out)) {
 				return Taken::kWaits;
 			}
 			const auto refuse = [&] {
@@ -186,7 +200,7 @@ namespace WaitingBuilds
 					build_->request.position = a_request.position;
 					build_->request.rotation = a_request.rotation;
 					a_out.moved.push_back({ build_->piece, a_request.position, a_request.rotation });
-					Finish(a_request, a_asker, Why::kApplied, a_from.ref, a_out);
+					Finish(a_original, a_asker, Why::kApplied, a_from.ref, a_out);
 					return Taken::kWaits;
 				}
 				// The last move of a piece is the one that counts: it takes the earlier one's place in the order.
@@ -197,7 +211,7 @@ namespace WaitingBuilds
 					earlier->request.rotation = a_request.rotation;
 					earlier->request.playerId = a_asker.player;
 					CopyAsked(earlier->request, a_request);
-					earlier->original = a_request;
+					earlier->original = a_original;
 					earlier->asker = a_asker;
 					ShowEdit(*earlier, false, a_out);
 					TellWaits(*earlier, a_out);
@@ -223,7 +237,7 @@ namespace WaitingBuilds
 			entry.request = a_request;
 			entry.request.playerId = a_asker.player;
 			entry.request.seq = Number();
-			entry.original = a_request;
+			entry.original = a_original;
 			entry.asker = a_asker;
 			entry.piece = build ? a_piece : Piece{};
 			entry.from = a_from;
@@ -286,13 +300,28 @@ namespace WaitingBuilds
 
 		// The requests to send to the host's game now: one at a time at each settlement, in the order asked, but one that isn't
 		// loaded lets those that don't depend on it go on.
-		[[nodiscard]] std::vector<Request> Next(Clock::time_point a_now)
+		// One never answered goes behind the others like one that isn't loaded, and is given up (a_out) after as many rounds in
+		// which others were done there.
+		[[nodiscard]] std::vector<Request> Next(Clock::time_point a_now, Out& a_out)
 		{
-			std::vector<Request> out;
+			std::vector<Request>       out;
+			std::vector<std::uint32_t> never;
 			for (auto& entry : entries) {
 				if (entry.sent && a_now - entry.sentAt >= ANSWER_WAIT) {
 					entry.sent = false;
 					entry.mayHaveRun = true;
+					entry.nextAt = a_now + RETRY;
+					const auto done = benches[entry.request.workshop].done;
+					entry.misses += done != entry.doneThen ? 1 : 0;
+					entry.doneThen = done;
+					if (entry.misses >= MAX_MISSES) {
+						never.push_back(entry.request.seq);
+					}
+				}
+			}
+			for (const auto number : never) {
+				if (const auto it = std::ranges::find_if(entries, [&](const Entry& a_entry) { return a_entry.request.seq == number; }); it != entries.end()) {
+					Refused(it, Why::kBenchNotLoaded, 0, a_out);
 				}
 			}
 			std::map<std::uint32_t, bool> taken;
@@ -377,26 +406,35 @@ namespace WaitingBuilds
 		}
 
 		// Somebody's own game reported a piece of theirs moved, or as it stood all along. Whether a_out has something to do.
-		bool Moved(const Piece& a_piece, std::uint32_t a_base, const std::array<float, 3>& a_position, const std::array<float, 3>& a_rotation, float a_scale, Clock::time_point a_now, Out& a_out)
+		bool Moved(const Piece& a_piece, std::uint32_t a_base, const std::array<float, 3>& a_position, const std::array<float, 3>& a_angles, float a_scale, Clock::time_point a_now, Out& a_out)
 		{
+			const auto rotation = RequestAngles(a_angles);
 			const auto it = FindBuild(a_piece);
 			if (it == entries.end() || it->gone || it->request.base != a_base) {
 				return false;
 			}
 			if (it->sent || it->mayHaveRun) {
 				// The host's game has it, or may have made it: moved there once it is made.
-				if (it->request.position == a_position && it->request.rotation == a_rotation) {
+				if (it->request.position == a_position && it->request.rotation == rotation) {
 					return false;
 				}
 				auto move = OwnEdit(*it, Op::kMove);
 				move.position = a_position;
-				move.rotation = a_rotation;
-				Take(move, { a_piece.player, 0, move.seq }, {}, it->piece, {}, a_now, a_out);
+				move.rotation = rotation;
+				if (!IsValid(move)) {
+					return false;
+				}
+				Take(move, move, { a_piece.player, 0, move.seq }, {}, it->piece, {}, a_now, a_out);
 				return true;
 			}
-			it->request.position = a_position;
-			it->request.rotation = a_rotation;
-			it->request.scale = std::clamp(a_scale, Protocol::MIN_REQUEST_SCALE, Protocol::MAX_REQUEST_SCALE);
+			auto request = it->request;
+			request.position = a_position;
+			request.rotation = rotation;
+			request.scale = std::clamp(a_scale, Protocol::MIN_REQUEST_SCALE, Protocol::MAX_REQUEST_SCALE);
+			if (!IsValid(request)) {
+				return false;
+			}
+			it->request = request;
 			return true;
 		}
 
@@ -409,7 +447,7 @@ namespace WaitingBuilds
 			if (it != entries.end() && !it->gone && (it->sent || it->mayHaveRun)) {
 				// The host's game has it, or may have made it: scrapped there once it is made.
 				const auto scrap = OwnEdit(*it, Op::kScrap);
-				Take(scrap, { a_piece.player, 0, scrap.seq }, {}, it->piece, {}, a_now, a_out);
+				Take(scrap, scrap, { a_piece.player, 0, scrap.seq }, {}, it->piece, {}, a_now, a_out);
 				a_out.owed.clear();  // their own is gone already
 				return true;
 			}
@@ -494,15 +532,31 @@ namespace WaitingBuilds
 		[[nodiscard]] const std::vector<Owed>& AllOwed() const { return owed; }
 		[[nodiscard]] std::uint32_t            LastNumber() const { return lastNumber; }
 
-		// From the session's file. One asked and never answered then may have run.
-		void Restore(std::uint32_t a_lastNumber, std::vector<Entry> a_entries, std::vector<Owed> a_owed)
+		// From the session's file. One asked and never answered then may have run. What was asked of a waiting build that isn't
+		// there (its entry couldn't be read) goes, and so does a scrapped build whose scrap isn't. How many went.
+		std::size_t Restore(std::uint32_t a_lastNumber, std::vector<Entry> a_entries, std::vector<Owed> a_owed)
 		{
 			Clear();
 			lastNumber = a_lastNumber;
+			std::size_t left = 0;
 			for (auto& entry : a_entries) {
+				const auto missing = [&](const Piece& a_piece) { return a_piece.player != 0 && FindBuild(a_piece) == entries.end(); };
+				if (missing(entry.from) || missing(entry.to)) {
+					++left;
+					continue;
+				}
 				entry.mayHaveRun |= std::exchange(entry.sent, false);
 				entry.asker.link = 0;
 				entries.push_back(std::move(entry));
+			}
+			for (auto it = entries.begin(); it != entries.end();) {
+				const auto scrapped = [&](const Entry& a_entry) { return TakesAway(a_entry.request.op) && a_entry.from.Is(it->piece); };
+				if (it->gone && std::ranges::none_of(entries, scrapped)) {
+					it = entries.erase(it);
+					++left;
+				} else {
+					++it;
+				}
 			}
 			owed = std::move(a_owed);
 			for (const auto& entry : owed) {
@@ -510,6 +564,7 @@ namespace WaitingBuilds
 					made.emplace_back(entry.piece, entry.made);  // others may name it by its builder still
 				}
 			}
+			return left;
 		}
 
 		void Clear()

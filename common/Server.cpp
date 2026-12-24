@@ -390,7 +390,8 @@ namespace
 	// A friend's workshop request the host's game was sent and hasn't answered: kept, it can wait should the host be away.
 	struct AskedLive
 	{
-		Protocol::WorkshopRequest request;  // as the friend asked it, where they stood noted
+		Protocol::WorkshopRequest request;   // as the host's game was asked it, where the friend stood noted
+		Protocol::WorkshopRequest original;  // as it came from the friend
 		WaitingBuilds::Asker      asker;
 		WaitingBuilds::Piece      piece;    // a build's own piece in the friend's world
 	};
@@ -1131,7 +1132,14 @@ void Server::Run()
 					owed.push_back({ { kept.player, kept.piece.refId, kept.character }, kept.piece.workshop, kept.piece.base, kept.piece.position, kept.piece.rotation, kept.piece.made,
 						kept.piece.state == Protocol::WaitingPiece::State::kGone });
 				}
-				waitingBuilds.Restore(saved->waitingNumber, std::move(waiting), std::move(owed));
+				// The host's game's player ID is its identity's, known before it is back (no friend is let in before it: REJECT_HOST_NOT_READY).
+				if (const auto host = options.hostIdentity != 0 ? identities.find(options.hostIdentity) : identities.end(); host != identities.end()) {
+					hostsPlayerId = host->second;
+				}
+				const auto dropped = saved->waitingUnread + waitingBuilds.Restore(saved->waitingNumber, std::move(waiting), std::move(owed));
+				if (dropped != 0) {
+					log(std::format("server: {} waiting request(s) in the saved session can't be read or done; left out", dropped));
+				}
 			}
 			for (const auto& drop : saved->drops) {
 				drops.Restore(drop);
@@ -5249,7 +5257,7 @@ void Server::Run()
 				return;
 			}
 			WaitingBuilds::Out done;
-			if (waitingBuilds.Take(out, asker, piece, from, to, Clock::now(), done) == WaitingBuilds::Taken::kFull) {
+			if (waitingBuilds.Take(out, *request, asker, piece, from, to, Clock::now(), done) == WaitingBuilds::Taken::kFull) {
 				refuse(Protocol::WorkshopAnswer::Why::kOverBudget);
 				return;
 			}
@@ -5260,7 +5268,7 @@ void Server::Run()
 			waitingBuilds.Forget(piece);  // a new piece of theirs: what an earlier one with its reference was is over
 		}
 		if (WaitingBuilds::CanWait(out.op) && (askedLive.size() < MAX_ASKED_LIVE || askedLive.contains({ a_player.id, request->seq }))) {
-			askedLive.insert_or_assign({ a_player.id, request->seq }, AskedLive{ out, asker, piece });
+			askedLive.insert_or_assign({ a_player.id, request->seq }, AskedLive{ out, *request, asker, piece });
 		}
 		send(host->key, packet, true);
 	};
@@ -5302,7 +5310,7 @@ void Server::Run()
 			const bool  build = asked.request.op == Protocol::WorkshopRequestOp::kBuild;
 			if (!Protocol::WorkshopRequestOp::IsEdit(asked.request.op) || options.rules.sharedWorkshopEdit) {
 				WaitingBuilds::Out out;
-				if (waitingBuilds.Take(asked.request, asked.asker, asked.piece, { 0, build ? 0 : wire ? asked.request.wireFrom : asked.request.target, 0 },
+				if (waitingBuilds.Take(asked.request, asked.original, asked.asker, asked.piece, { 0, build ? 0 : wire ? asked.request.wireFrom : asked.request.target, 0 },
 						{ 0, wire ? asked.request.wireTo : 0, 0 }, Clock::now(), out) != WaitingBuilds::Taken::kFull) {
 					log(std::format("server: player {}'s {} at workbench {:08X} waits for the host ({} waiting)", asked.asker.player, Protocol::OpName(asked.request.op), asked.request.workshop,
 						waitingBuilds.Entries().size()));
@@ -8183,7 +8191,13 @@ void Server::Run()
 			// What waits for the host's game, asked of it again: one thing at a time at each settlement.
 			waitingNext = now + WaitingBuilds::PACE;
 			if (const auto host = !waitingBuilds.Entries().empty() && options.rules.sharedWorkshop ? localHost() : nullptr) {
-				for (const auto& request : waitingBuilds.Next(now)) {
+				WaitingBuilds::Out givenUp;
+				const auto         requests = waitingBuilds.Next(now, givenUp);
+				if (!givenUp.tells.empty() || !givenUp.shown.empty()) {
+					log(std::format("server: {} waiting request(s) the host's game never answered are given up", givenUp.tells.size()));
+					carryOut(givenUp);
+				}
+				for (const auto& request : requests) {
 					const auto packet = Protocol::Encode(request, Protocol::MessageType::kWorkshopRequest);
 					// What its game lacks the plugin of by now it would never see: refused for good, as when it was asked.
 					const auto numbering = numberingOf(*host);
