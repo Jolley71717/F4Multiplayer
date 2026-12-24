@@ -604,7 +604,7 @@ int main(int argc, char* argv[])
 						}
 						break;
 					case Protocol::MessageType::kWelcome:
-						if (!joiner.MayEnter()) {
+						if (!joiner.MayEnter(!password.empty())) {
 							std::cout << "the server did not prove the password; leaving\n";
 							return 6;
 						}
