@@ -63,6 +63,9 @@ namespace Steam
 	// The host the player chose to join (accepted an invite or clicked "Join Game"). Returned once.
 	[[nodiscard]] std::optional<SteamApi::SteamId> TakeJoinTarget();
 
+	// The lobby the player asked to join couldn't be entered: it is gone, full or closed, or Steam didn't answer. Returned once.
+	[[nodiscard]] bool TakeFailedJoin();
+
 	// Whether a host we join is a Steam friend of ours, rather than one we found or a friend's friend.
 	[[nodiscard]] bool IsFriendsGame(SteamApi::SteamId a_host);
 

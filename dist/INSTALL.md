@@ -411,7 +411,8 @@ when you stop hosting. Read the two pages the menu shows first:
 - `bListGame = true` in the ini lists every session you host from its start, without asking again.
 
 To join one: F1, *Join a friend*, *Find a game*. Choose a game and *Ask to join*. Everyone in its lobby can then see your Steam
-account, even if the host turns you away. Save your game before you join: what happens there changes your own save too.
+account, even if the host turns you away. Save your game before you join: what happens there changes your own save too. The mod tells you when a game can't be
+joined any more; look again then.
 
 ### Joining by address (without Steam friends, on a LAN or over a VPN)
 

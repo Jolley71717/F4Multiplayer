@@ -183,7 +183,8 @@ namespace Steam
 		Clock::time_point lobbyAskedAt{};  // when creatingLobby was set
 		Clock::time_point nextLobbyAttempt{};
 		SteamId           lobby = 0;  // the lobby we're in (ours when hosting)
-		SteamId           joiningLobby = 0;
+
+		LobbyRules::Joining joining;  // the lobby our player asked to join
 
 		std::optional<SteamId> joinTarget;
 		std::string            lastEvent;
@@ -304,7 +305,7 @@ namespace Steam
 				Note("can't join a listed game: this Steam library can't keep our address from its host");
 				return;
 			}
-			joiningLobby = a_lobby;
+			joining.Asked(a_lobby, Clock::now());
 			api->JoinLobby(api->matchmaking, a_lobby);
 			Note(std::format("joining lobby {}", a_lobby));
 		}
@@ -317,7 +318,15 @@ namespace Steam
 					creatingLobby = false;
 					nextLobbyAttempt = Clock::now() + LOBBY_RETRY;
 				}
-				joiningLobby = 0;
+				joining.Answered(a_event.lobby, false);
+				return;
+			}
+
+			// Asked for before our player began to host: never taken for the lobby we make, and nobody is left waiting in it.
+			if (hosting && a_event.lobby == joining.Lobby()) {
+				joining.Answered(a_event.lobby, true);
+				api->LeaveLobby(api->matchmaking, a_event.lobby);
+				Note(std::format("left lobby {}: we host now", a_event.lobby));
 				return;
 			}
 
@@ -335,7 +344,7 @@ namespace Steam
 				return;
 			}
 
-			if (a_event.lobby != joiningLobby) {
+			if (!joining.Answered(a_event.lobby, true)) {
 				// One we made whose answer came after we had given up on it (LOBBY_ANSWER_WAIT, or our Steam's link coming
 				// back): let go of, not kept as a second lobby nobody is told of. But while we host with no lobby and none
 				// asked for, it is the one we want: a request asked again after LOBBY_ANSWER_WAIT, whose wait a late failure
@@ -349,18 +358,19 @@ namespace Steam
 					LogOverlay("hosting");
 					return;
 				}
-				if (a_event.lobby != lobby && api->GetLobbyOwner(api->matchmaking, a_event.lobby) == LocalId()) {
+				// So is one our player asked to join, whose answer came after we had given up on it or asked for another.
+				if (a_event.lobby != 0 && a_event.lobby != lobby) {
 					api->LeaveLobby(api->matchmaking, a_event.lobby);
-					Note(std::format("left lobby {}: it was made after we had stopped waiting for it", a_event.lobby));
+					Note(std::format("left lobby {}: its answer came after we had stopped waiting for it", a_event.lobby));
 				}
 				return;
 			}
-			joiningLobby = 0;
 
 			const auto owner = api->GetLobbyOwner(api->matchmaking, a_event.lobby);
 			const auto tag = api->GetLobbyData(api->matchmaking, a_event.lobby, LOBBY_KEY);
 			if (!tag || !*tag || owner == 0 || owner == LocalId()) {
 				Note(std::format("lobby {} is not a Fallout 4 co-op game", a_event.lobby));
+				joining.NobodyHosts();
 				api->LeaveLobby(api->matchmaking, a_event.lobby);
 				return;
 			}
@@ -647,6 +657,9 @@ namespace Steam
 			Note("no answer to the search for games");
 		}
 
+		if (const auto asked = joining.Lobby(); joining.GiveUp(now)) {
+			Note(std::format("no answer from Steam for lobby {} in {} s", asked, LobbyRules::Joining::ANSWER_WAIT.count()));
+		}
 		if (creatingLobby && Clock::now() - lobbyAskedAt >= LOBBY_ANSWER_WAIT) {
 			creatingLobby = false;
 			nextLobbyAttempt = {};
@@ -765,12 +778,17 @@ namespace Steam
 			return false;
 		}
 		JoinLobby(a_lobby, true);
-		return joiningLobby == a_lobby || lobby == a_lobby;
+		return joining.Lobby() == a_lobby || lobby == a_lobby;
 	}
 
 	std::optional<SteamApi::SteamId> TakeJoinTarget()
 	{
 		return std::exchange(joinTarget, std::nullopt);
+	}
+
+	bool TakeFailedJoin()
+	{
+		return joining.TakeFailed();
 	}
 
 	bool IsFriendsGame(SteamApi::SteamId a_host)

@@ -146,7 +146,8 @@ stops.
 **Find a game.** Below the friends (with Steam): the games their hosts have listed, fifty at most, those that can be joined first.
 Beside each stand its story, version, other mods and password, and why it can't be joined if it can't. Choosing one says that
 its host is a stranger and that everyone in its Steam lobby will see your account, and *Ask to join* joins the lobby; the host
-then lets you in or not. *Look again* searches at most every 5 seconds, ten times in 5 minutes; sooner, the page shows the last
+then lets you in or not. A lobby that can't be entered, a friend's too, is said on the HUD: it is gone, full or closed, or Steam
+gave no answer in 20 seconds. *Look again* searches at most every 5 seconds, ten times in 5 minutes; sooner, the page shows the last
 result and says how long to wait.
 
 **Join by address.** Below the friends, the *Join by address* row opens a page with *Type an address*, up to five

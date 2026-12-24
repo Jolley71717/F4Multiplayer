@@ -590,9 +590,6 @@ namespace UiPages
 			return line;
 		}
 
-		// Joins by address on or off from the host controls, after a word on what it means. With no password, one is made up
-		// and the server has it before the port opens, so nobody gets in without one. Going off drops only those who came in
-		// by address.
 		// --- The list of games (docs/DESIGN.md, Listed games): what the host reads before the game is on it, in two pages, both
 		// of which they go through; its name there; and off again.
 		void ShowListName();
@@ -664,6 +661,9 @@ namespace UiPages
 			UiPanel::CaptureText(true);
 		}
 
+		// Joins by address on or off from the host controls, after a word on what it means. With no password, one is made up
+		// and the server has it before the port opens, so nobody gets in without one. Going off drops only those who came in
+		// by address.
 		void ShowDirectConfirm(bool a_on)
 		{
 			const Button back{ Text::Get("menu.back"), [] { ShowHostControls(0); } };
@@ -1356,7 +1356,9 @@ namespace UiPages
 			Show(body, { back, { Text::Get("menu.find_ask_button"), [id = a_game.id] {
 									if (!Steam::JoinListed(id)) {
 										Show(Text::Get("menu.find_gone"), { { Text::Get("menu.back"), [] { ShowJoin(0); } }, { Text::Get("menu.look_again"), RequestFind } });
+										return;
 									}
+									Hud::Notify(Text::Get("menu.find_asking"));
 								} } });
 		}
 

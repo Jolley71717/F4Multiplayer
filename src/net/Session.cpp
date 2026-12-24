@@ -1585,6 +1585,9 @@ namespace Session
 			if (Steam::TakeRefusedJoin()) {
 				Notify("session.hosting_cant_join", { { "key", UiKeyNames::Display(Config::Get().keyMenu) } });
 			}
+			if (Steam::TakeFailedJoin()) {
+				Notify("session.cant_enter");
+			}
 			const auto target = Steam::TakeJoinTarget();
 			if (!target) {
 				return;
@@ -1600,7 +1603,7 @@ namespace Session
 			}
 			const auto address = SteamTransport::FormatAddress(*target);
 			if (address != serverAddress) {
-				Notify(Steam::IsFriendsGame(*target) ? "session.joining_friend" : "session.joining_listed");
+				Notify(Steam::IsFriendsGame(*target) ? "session.joining_friend" : "session.joining_no_friend");
 				SwitchServer(address);
 			}
 		}

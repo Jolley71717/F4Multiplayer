@@ -86,6 +86,56 @@ namespace LobbyRules
 		return !a_hosting && a_lobby != 0 && a_owner != 0 && a_owner == a_self;
 	}
 
+	// The lobby our player asked to join, until Steam answers. Steam turns down one that is gone, full or closed, and may not
+	// answer at all: the player is told either way, once (Failed).
+	class Joining
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		static constexpr std::chrono::seconds ANSWER_WAIT{ 20 };
+
+		void Asked(std::uint64_t a_lobby, Clock::time_point a_now)  // instead of one asked for before
+		{
+			lobby = a_lobby;
+			asked = a_now;
+			failed = false;
+		}
+
+		[[nodiscard]] std::uint64_t Lobby() const { return lobby; }  // 0: none is waited for
+
+		// Steam's answer for a_lobby (0: it didn't say which). true: it is the one waited for, which it is no longer.
+		bool Answered(std::uint64_t a_lobby, bool a_entered)
+		{
+			if (lobby == 0 || (a_lobby != lobby && (a_entered || a_lobby != 0))) {
+				return false;
+			}
+			lobby = 0;
+			failed = !a_entered;
+			return true;
+		}
+
+		// Entered, and nobody hosts there.
+		void NobodyHosts() { failed = true; }
+
+		// true: no answer came in time, and none is waited for any more.
+		bool GiveUp(Clock::time_point a_now)
+		{
+			if (lobby == 0 || a_now - asked < ANSWER_WAIT) {
+				return false;
+			}
+			lobby = 0;
+			failed = true;
+			return true;
+		}
+
+		[[nodiscard]] bool TakeFailed() { return std::exchange(failed, false); }
+
+	private:
+		std::uint64_t     lobby = 0;
+		Clock::time_point asked{};
+		bool              failed = false;
+	};
+
 	// Keeps the host's lobby as it should be: friends only, or public with a listing. Say what is wanted each frame; Next says
 	// what to do now, if anything, and is told by Done whether Steam took it. The listing is there before the lobby is public,
 	// and the lobby is friends only again before the listing goes. Changes go out EVERY at most (Steam asks for no more); the
