@@ -35,6 +35,10 @@ namespace RadioShare
 	constexpr auto SAY_AGAIN = 10s;     // a station's report, though nothing changed: a lost one is made up for
 	constexpr auto SILENCE = 1s;        // a leader's station with nothing playing for this long is told as silent: items follow each other
 	constexpr auto STARTS_WITHIN = 3s;  // an item we play is seen playing by then, or it is left out
+	constexpr auto ENDS_WITHIN = 500ms;  // a sound gone this near its own end has ended; one gone earlier went with the radio that carried it
+	constexpr auto TRY_AGAIN = 1s;      // ... and is started again where the leader is, this long after its last start at the soonest
+	constexpr auto LASTED = 3s;         // a start that was heard this long was no failure: the listeners changed
+	constexpr int  MOST_STARTS = 3;     // this many others in one item: a game that keeps throwing it away is let be until the next
 
 	// What Play started, as it is now.
 	struct Sound
@@ -221,7 +225,7 @@ namespace RadioShare
 				const auto sounds = station.look.ours ? Ours(station) : station.held ? std::nullopt : std::optional{ ItemOf(station.look.own) };
 				out += std::format("; station={:08X} leader={} role={} asked={} held={} listens={} item={} form={:08X} at={:.2f} playing={} sounds={:08X}@{:.2f}", id, station.word.playerId,
 					station.Leads() ? "leads" : station.Follows() ? "follows" : "none", station.Asked(), station.held, station.look.listens, station.word.item,
-					leaders ? leaders->form : 0, static_cast<float>(at) / 1000.0f, !station.playing ? "none" : station.playing->over ? "over" : station.playing->seen ? "yes" : "asked", sounds ? sounds->form : 0,
+					leaders ? leaders->form : 0, static_cast<float>(at) / 1000.0f, !station.playing ? "none" : station.playing->over ? "over" : station.playing->lost ? "lost" : station.playing->seen ? "yes" : "asked", sounds ? sounds->form : 0,
 					sounds ? static_cast<float>(sounds->positionMs) / 1000.0f : 0.0f);
 			}
 			return out;
@@ -233,8 +237,21 @@ namespace RadioShare
 		{
 			RadioState        what;
 			Clock::time_point since{};
+			int               starts = 1;    // of this item, without those that lasted
 			bool              seen = false;  // it was heard
+			bool              lost = false;  // it went before its end, with the radio that carried it: started again
 			bool              over = false;  // it ended before the leader's, or this game can't play it: silent until the next
+			bool              unheard = false;  // no radio played the station for a moment since it started
+			Sound             last;          // as it was seen last ...
+			Clock::time_point seenAt{};      // ... and when
+
+			[[nodiscard]] bool Sounds() const { return !lost && !over; }
+
+			// Whether it has come to the end of our recording by now. Not to be told without its length.
+			[[nodiscard]] bool Ended(Clock::time_point a_now) const
+			{
+				return last.durationMs != 0 && std::chrono::milliseconds(last.positionMs) + (a_now - seenAt) + ENDS_WITHIN >= std::chrono::milliseconds(last.durationMs);
+			}
 		};
 
 		struct Station
@@ -280,17 +297,30 @@ namespace RadioShare
 			a_station.lineSince.reset();
 		}
 
-		// What we play for the leader, kept up to date with what is heard of it.
+		// What we play for the leader, kept up to date with what is heard of it. The engine gives each radio its own copy of a sound,
+		// one that comes on while it plays too, and the sound is gone with the last of them. So one that is gone has ended only if it
+		// was near its end: else our radio went off as a friend's came on, or the other way round, and it is lost.
 		static void Watch(Station& a_station, Clock::time_point a_now)
 		{
 			auto& playing = a_station.playing;
-			if (!playing || playing->over) {
+			if (!playing || !playing->Sounds()) {
 				return;
 			}
-			if (a_station.look.ours) {
+			if (!a_station.look.heard) {
+				playing->unheard = true;  // no radio to see it on: judged when there is one again
+			} else if (a_station.look.ours) {
 				playing->seen = true;
-			} else if (playing->seen || a_now - playing->since >= STARTS_WITHIN) {
+				playing->unheard = false;
+				playing->last = *a_station.look.ours;
+				playing->seenAt = a_now;
+			} else if (playing->seen ? playing->Ended(a_now) : !playing->unheard && a_now - playing->since >= STARTS_WITHIN) {
 				playing->over = true;
+			} else if (playing->unheard || playing->seen) {
+				playing->lost = true;
+				if (playing->unheard || playing->seenAt - playing->since >= LASTED) {
+					--playing->starts;  // the listeners' doing, not the game's
+				}
+				playing->over = playing->starts >= MOST_STARTS;
 			}
 		}
 
@@ -321,9 +351,17 @@ namespace RadioShare
 			}
 			const auto leaders = RadioRules::Now(ItemOf(a_station.word), a_now - a_station.arrived);
 			Watch(a_station, a_now);
-			auto& playing = a_station.playing;
+			if (!a_station.look.heard) {
+				return;  // nothing is started for nobody: it would never be seen
+			}
+			auto&      playing = a_station.playing;
 			const auto ours = Ours(a_station);
-			if (leaders && playing && RadioRules::Same(*leaders, ItemOf(playing->what))) {
+			const bool same = leaders && playing && RadioRules::Same(*leaders, ItemOf(playing->what));
+			const bool again = same && !playing->over && playing->lost;
+			if (again && a_now - playing->since < TRY_AGAIN) {
+				return;
+			}
+			if (same && !again) {
 				a_station.lineSince.reset();
 				if (playing->over || !a_station.look.ours) {
 					return;
@@ -343,7 +381,7 @@ namespace RadioShare
 			if (!leaders) {
 				return;  // between two items; what we play of the last one goes on to its end
 			}
-			const bool speaking = playing && !playing->over && playing->what.info != 0;
+			const bool speaking = playing && playing->Sounds() && playing->what.info != 0;
 			if (speaking && !a_station.lineSince) {
 				a_station.lineSince = a_now;
 			}
@@ -355,10 +393,11 @@ namespace RadioShare
 			if (from != 0 && leaders->kind == RadioRules::Kind::kLine && !options.seekLines) {
 				return;
 			}
+			const int starts = again ? playing->starts + 1 : 1;
 			StopOurs(a_engine, a_id, a_station);
 			auto what = a_station.word;
 			what.positionMs = from;
-			playing = Playing{ .what = what, .since = a_now };
+			playing = Playing{ .what = what, .since = a_now, .starts = starts };
 			playing->over = !a_engine.Play(a_id, what);
 			a_station.seeks.NewItem();
 		}
@@ -371,7 +410,7 @@ namespace RadioShare
 			if (!a_station.Heard(a_now)) {
 				a_station.heardAt.reset();
 				StopOurs(a_engine, a_id, a_station);
-			} else if (a_station.yielded || (a_station.playing && !a_station.playing->over)) {
+			} else if (a_station.yielded || (a_station.playing && a_station.playing->Sounds())) {
 				return;
 			}
 			a_station.playing.reset();
@@ -422,7 +461,7 @@ namespace RadioShare
 		{
 			auto  own = a_station.look.own;
 			auto& told = a_station.told;
-			if (a_station.playing && !a_station.playing->over) {
+			if (a_station.playing && a_station.playing->Sounds()) {
 				own = a_station.playing->what;
 				own.positionMs = a_station.look.ours ? a_station.look.ours->positionMs : own.positionMs;
 				own.durationMs = a_station.look.ours ? a_station.look.ours->durationMs : own.durationMs;
