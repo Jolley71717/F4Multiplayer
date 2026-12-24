@@ -113,7 +113,7 @@ folder. A dev command that got no answer is the rig's (RIG), as everywhere in `a
 
 Every plan records which engine functions ran, so a run shows what was called and not only what the log says
 (`enginetrace.sh`). In both games a light set of [probes](../../../docs/ENGINE-TRACE.md) goes in: 3D built and dropped, actors
-disabled and killed, quest stages and console lines. The counts are cleared before each step and kept after it, in the
+disabled and killed, quest stages and console lines, none that runs every frame. The counts are cleared before each step and kept after it, in the
 run folder:
 
 - `step-<step>-calls-<who>.txt`: each function's calls, threads and frames;

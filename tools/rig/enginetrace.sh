@@ -8,8 +8,8 @@
 #   bash tools/rig/enginetrace.sh selftest
 
 # What every plan records: engine calls that come a few times a minute or on something a plan tests (3D built and dropped,
-# actors disabled and killed, quest stages, console lines), none that runs every frame. Counted by the trace without a lock.
-TRACE_LIGHT="Actor_Reset3D Actor_Reset3DRun AIProcess_Update3dModel Actor_Disable REFR_DisableRun Actor_Drop3D Actor_KillImpl TESQuest_SetStage TESQuest_SetCompleted Script_CompileAndRun"
+# actors disabled and killed, quest stages, console lines), none that runs every frame (AIProcess_Update3dModel does, for every actor near: 100 000 rows in 90 s).
+TRACE_LIGHT="Actor_Reset3D Actor_Reset3DRun Actor_Disable REFR_DisableRun Actor_Drop3D Actor_KillImpl TESQuest_SetStage TESQuest_SetCompleted Script_CompileAndRun"
 TRACE_FILE=F4Multiplayer_enginetrace.csv
 # the probes there are, read from their table in this checkout
 TRACE_NAMES=" $(perl -0777 -ne 'while (/\b(?:Entry|Wrap|Call|Slot|Mark)\("(\w+)"/g) { print "$1 " }' "$(dirname "${BASH_SOURCE[0]}")/../../src/trace/Probes.h" 2>/dev/null)"

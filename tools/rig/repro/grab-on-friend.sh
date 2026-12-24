@@ -32,17 +32,12 @@ grabs() { dc "$1" 'net status' | perl -ne 'print "$1\n" if /(grabs: reported=.*?
 hits() { local s; s=$(dc "$T" 'net status'); echo "$(grep -oE 'hits: taken=[0-9]+' <<<"$s" | head -1 | grep -oE '[0-9]+$') $(grep -oE ' realHits=[0-9]+' <<<"$s" | head -1 | grep -oE '[0-9]+$')"; }
 marked() { field "$(dc "$T" controls)" inSyncAnim; }
 begun() { rsince "$F" "$N" | grep 'SyncAnimProbe: a paired animation started' | grep -q "$D .*$IDLE"; }
-# track <name> <ref in the runner's game>: every 0.2 s, where the player, their stand-in and the attacker are in both games (AMD, 2026-12-24:
-# a stand-in stood 350 units off as a grab began). One file a game, <name>-pos-<game>.txt; ends when <name>.stop is made.
+# track <name> <ref in the runner's game>: every 0.2 s, where each game has its player, the other's stand-in and the attacker.
+# One file a game, <name>-pos-<game>.txt; ends when <name>.stop is made.
 track() {
-	local n=$1 d=$2 c g; c=$(dc "$T" 'net status' | grep -oE 'puppet=FF[0-9A-F]+' | head -1 | cut -d= -f2)
-	for g in "$F" "$T"; do
-		( while [ ! -e "$REPRO_OUT/$n.stop" ]; do
-			if [ "$g" = "$F" ]; then echo "$(date +%T.%3N) player $(dc "$g" pos | cut -c1-120) | stand-in $(dc "$g" "refinfo $P" | cut -c1-160) | attacker $(dc "$g" "refinfo $d" | cut -c1-160)"
-			else echo "$(date +%T.%3N) player $(dc "$g" pos | cut -c1-120) | host's stand-in $(dc "$g" "refinfo $c" | cut -c1-160)"; fi
-			sleep 0.05
-		done > "$REPRO_OUT/$n-pos-$g.txt" ) &
-	done
+	local n=$1 d=$2 c; c=$(dc "$T" 'net status' | grep -oE 'puppet=FF[0-9A-F]+' | head -1 | cut -d= -f2)
+	bash "$RIG/dcfast.sh" "$F" watch "$REPRO_OUT/$n.stop" pos "refinfo $P" "refinfo $d" > "$REPRO_OUT/$n-pos-$F.txt" 2>/dev/null &
+	bash "$RIG/dcfast.sh" "$T" watch "$REPRO_OUT/$n.stop" pos "refinfo $c" > "$REPRO_OUT/$n-pos-$T.txt" 2>/dev/null &
 }
 D=""
 cleanup() {
