@@ -1,7 +1,7 @@
 {
  "release": "0.36.0",
  "known_issues": [],
- "updated": "2026-12-24T13:33:38+00:00",
+ "updated": "2026-12-24T15:05:47+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -391,14 +391,6 @@
    "desc": "On 0.9.1, power armor frames kept duplicating and turning up in random places around Sanctuary. 0.9.2 stopped a load from keeping the copies of friends' frames. The next release also stops a frame moved in workshop mode from being shared as a building, and removes the copies older versions made that way. Extra frames already in your world from 0.9.1 can be removed in the console: click one, then type disable and markfordelete."
   },
   {
-   "id": "17g1",
-   "title": "Direct trail launch: castingSource is 0 where the engine's own launch uses 4",
-   "kind": "bug",
-   "priority": 4,
-   "stage": 7,
-   "note": "Being fixed in PR 468 (shot trails over the wire)"
-  },
-  {
    "id": "17ls",
    "title": "Kellogg's memory way out never reaches a friend: MQ203 has no objectives, so its stages are never reported or baselined",
    "kind": "bug",
@@ -608,6 +600,14 @@
    "title": "nexus-upload.yml has no owner-only guard: a collaborator with write access could dispatch a Nexus upload",
    "kind": "feature",
    "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "21dmy",
+   "title": "Hits by an explosion, radiation and stagger from an enemy a friend's game runs: never seen in a game",
+   "kind": "feature",
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
@@ -1659,15 +1659,6 @@
    "pr": 235
   },
   {
-   "id": "65vp",
-   "title": "Rack copies: a friend's weapon on a rack this game lacks shows anyway when another rack stands within 160 u",
-   "kind": "bug",
-   "priority": 4,
-   "stage": 7,
-   "note": "Shipped in 0.20.0.",
-   "pr": 499
-  },
-  {
    "id": "65xx1",
    "title": "When another player's game takes over an NPC, the last hits on it can be undone",
    "kind": "bug",
@@ -2207,6 +2198,14 @@
    "kind": "bug",
    "priority": 3,
    "stage": 1,
+   "note": ""
+  },
+  {
+   "id": "8ba77",
+   "title": "KillMoveSync: a friend's game rolls a shared kill move's own chance again and can refuse one already begun",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
    "note": ""
   },
   {
@@ -4605,15 +4604,6 @@
    "note": "Fixed and shipped."
   },
   {
-   "id": "hmc7",
-   "title": "A hurt copy of a friend's NPC heals itself every second and CopyWatch takes it back each time: one log line a second per hurt copy",
-   "kind": "bug",
-   "priority": 4,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 477
-  },
-  {
    "id": "hmwu",
    "title": "Quest-made vertibird shared as a spawn: the friend's game shows a copy of it beside its own quest bird (two birds)",
    "kind": "bug",
@@ -5114,14 +5104,6 @@
    "stage": 7,
    "note": "Shipped in 0.29.4",
    "pr": 841
-  },
-  {
-   "id": "j91or",
-   "title": "Linux tests: libtool is downloaded from GNU's servers on every run; a failed download hung the job for 40 minutes",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "j99m",
@@ -5922,14 +5904,6 @@
    "stage": 7,
    "note": "Shipped in 0.29.8",
    "pr": 869
-  },
-  {
-   "id": "mcwou",
-   "title": "PR 912 (a returning player's id kept for their Steam account) must take session file layout 51",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "mh10",
