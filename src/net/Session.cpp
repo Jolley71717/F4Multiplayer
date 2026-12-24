@@ -1553,6 +1553,9 @@ namespace Session
 			if (Steam::TakeRefusedJoin()) {
 				Notify("session.hosting_cant_join", { { "key", UiKeyNames::Display(Config::Get().keyMenu) } });
 			}
+			if (Steam::TakeFailedJoin()) {
+				Notify("session.cant_enter");
+			}
 			const auto target = Steam::TakeJoinTarget();
 			if (!target) {
 				return;

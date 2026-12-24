@@ -18,6 +18,9 @@ namespace Steam
 	// A friend's invite or Join Game came while we host, and was turned down (we can't be in two sessions). Once.
 	[[nodiscard]] bool TakeRefusedJoin();
 
+	// The lobby the player asked to join couldn't be entered: it is gone, full or closed, or Steam didn't answer. Returned once.
+	[[nodiscard]] bool TakeFailedJoin();
+
 	[[nodiscard]] SteamApi::SteamId LocalId();
 	[[nodiscard]] std::string       PersonaName();
 	// A friend's Steam name ("" when Steam doesn't know them).
