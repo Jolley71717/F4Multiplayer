@@ -377,13 +377,37 @@ TEST("server radio: with the host's switch off, or of a kind not shared yet, nob
 	JoinAs(without, 1, "Ann", 0x11);
 	JoinAs(without, 2, "Ben", 0x22);
 	Say(without, 1, Song(0, 1));
+	Say(without, 1, { .kind = RadioState::kPipBoy, .flags = RadioState::kOn, .frequency = 98.0f });
 	CHECK(Told(without, 2).empty());
 	CHECK(Told(without, 1).empty());
 
 	Fixture f;
 	JoinAs(f, 1, "Ann", 0x11);
 	JoinAs(f, 2, "Ben", 0x22);
-	Say(f, 1, { .kind = RadioState::kPipBoy, .flags = RadioState::kOn, .frequency = 98.0f });
 	Say(f, 1, { .kind = RadioState::kTape, .flags = RadioState::kOn, .source = CITY, .sound = SONG });
 	CHECK(Told(f, 2).empty());
+}
+
+TEST("server radio: a player's Pip-Boy radio reaches the others under their name, a joiner too, and is off once they leave")
+{
+	Fixture          f;
+	const auto       ann = JoinAs(f, 1, "Ann", 0x11);
+	const RadioState on{ .kind = RadioState::kPipBoy, .flags = RadioState::kOn, .frequency = 98.0f };
+	JoinAs(f, 2, "Ben", 0x22);
+	Clear(f, { 1, 2 });
+	auto forged = on;
+	forged.playerId = 77;
+	Say(f, 1, forged);
+	Say(f, 1, on);  // the same again
+	auto theirs = on;
+	theirs.playerId = ann;
+	CHECK((Told(f, 2) == std::vector{ theirs }));
+	CHECK(Told(f, 1).empty());
+	JoinAs(f, 3, "Carol", 0x33);
+	CHECK((Told(f, 3) == std::vector{ theirs }));
+	Clear(f, { 2, 3 });
+	f.fake->Drop(1);
+	const RadioState off{ .playerId = ann, .kind = RadioState::kPipBoy };
+	CHECK((Told(f, 2) == std::vector{ off }));
+	CHECK((Told(f, 3) == std::vector{ off }));
 }

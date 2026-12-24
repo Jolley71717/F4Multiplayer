@@ -6731,7 +6731,15 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   - A song or line one game has no form for reaches it as silence, with who leads (common/FormTranslate.h). A game without the
     station hears nothing of it.
   - `Server::Options::sharedRadio` off: nobody leads, so each game plays its own (the host's `bSharedRadio`, the server's `--no-shared-radio`).
-  - The kinds `kPipBoy` and `kTape` (a friend's own radio and holotape) are read but let be by the server so far.
+  - `kPipBoy`: a game says when its player's Pip-Boy radio goes on or off, and its frequency once the dial has rested half a second.
+    The server keeps each player's last (RadioBook::PipBoys), tells the others and who joins, and that it is off as they leave.
+  - A friend's stand-in then is a radio of our world (src/game/FriendRadio.h): AddReceiver (+BDA3D0, ID 2227664) makes any reference one,
+    and the engine plays the station from where it stands, what we play there as a follower included. The three nearest that are drawn,
+    and none on a frequency our own Pip-Boy or a radio near us plays. The engine takes a radio away by itself only from a reference
+    made to be one, so each is taken away here (RemoveReceiver, +BDA580, which finds it by the reference, so RemotePlayers'
+    DeleteActor has it done before the stand-in goes): switched off, `iFriendRadioVolume` at 0, before a load, at
+    the session's end. Nothing of it is saved. Such a radio makes us follow a station but never counts as our player listening.
+  - The kind `kTape` (a friend's holotape) is read but let be by the server so far.
   - One game's part, free of the game (src/game/RadioShare.h): for each station heard here it follows or
     leads. A follower holds its own broadcast, plays the leader's items from where they are and moves a song once if it is 2 s
     off (a line once, as it is first heard). A recording this game lacks is silent and never replaced by another. The leader
