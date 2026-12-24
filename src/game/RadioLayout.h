@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 // The game's radio as it lies in memory (1.11.240), which CommonLibF4 doesn't have, and the calls into it. Read in the game's
@@ -115,6 +116,14 @@ namespace RadioLayout
 	{
 		const auto extra = a_ref->extraList ? a_ref->extraList->GetByType(RE::EXTRA_DATA_TYPE::kSayToTopicInfo) : nullptr;
 		return extra ? static_cast<SayToTopicInfo*>(extra)->item : nullptr;
+	}
+
+	// Which response of that item is heard, from 0. As it starts one the engine moves the item on to the next at once (+4F48A0
+	// (2200742) at its end), so currentResponse is one ahead, and past the end during the last.
+	inline std::optional<std::uint32_t> HeardResponse(const RE::DialogueItem& a_item)
+	{
+		const auto next = a_item.currentResponse;
+		return next >= 1 && next <= a_item.responses.size() ? std::optional{ next - 1 } : std::nullopt;
 	}
 
 	// Starts a sound for every receiver that listens, partway in when a_left (seconds) is less than its length; what the scene

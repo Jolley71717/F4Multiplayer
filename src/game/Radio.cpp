@@ -111,18 +111,19 @@ namespace Radio
 			return a_form ? a_form->GetFormID() : 0;
 		}
 
-		// The DJ's line being said: the info, which response of it (from 0), the voice type of the info's own speaker (0 without one)
-		// and the voice file, whose folder names the voice type as well.
+		// The DJ's line being said: the info, the number of the response heard (as its voice file has it), the voice type of the
+		// info's own speaker (0 without one) and the voice file, whose folder names the voice type as well.
 		std::string LineOf(const Station& a_station)
 		{
 			const auto item = RadioLayout::LineOn(a_station.transmitter);
 			if (!item || !item->info) {
 				return " info=?";
 			}
-			const auto  response = item->GetCurrentResponse();
+			const auto  heard = RadioLayout::HeardResponse(*item);
+			const auto  response = heard ? item->responses[*heard] : nullptr;
 			const char* voice = response ? response->voice.c_str() : nullptr;
 			const auto  speaker = item->info->GetSpeaker();
-			return std::format(" info={:08X} response={} voiceType={:08X} voice='{}'", item->info->GetFormID(), static_cast<std::int32_t>(item->currentResponse),
+			return std::format(" info={:08X} response={} voiceType={:08X} voice='{}'", item->info->GetFormID(), heard ? Conversations::ResponseNumberOf(item->info, *heard) : 0,
 				IdOf(speaker ? speaker->GetObjectVoiceType() : nullptr), voice ? voice : "");
 		}
 

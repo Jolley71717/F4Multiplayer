@@ -949,6 +949,11 @@ namespace Conversations
 			cutCrowded, held, heldDropped, Dialogue::Describe());
 	}
 
+	std::uint8_t ResponseNumberOf(RE::TESTopicInfo* a_info, std::uint32_t a_index)
+	{
+		return ResponseNumber(a_info, a_index);
+	}
+
 	std::string VoiceFile(std::uint32_t a_info, std::uint8_t a_response, std::uint32_t a_voiceType)
 	{
 		return Resolve(Protocol::Line{ 0, 0, "-", a_info, a_response, a_voiceType }).path;
