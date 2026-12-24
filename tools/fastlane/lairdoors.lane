@@ -18,11 +18,14 @@ dev scriptvars 01004D4C DLC01:DLC01_MechanistDoorControlScript pendingState
 expect reply 'RedOn' -- shut before
 dev net leave -- away until it joins again
 wait 5
-bot kay --cell 010008A3 --worldspace 0 --x -4624 --y 392 --z 736 --radius 0 --door 01004D4C:1:2 --seconds 400
+bot kay --cell 010008A3 --worldspace 0 --x -4624 --y 392 --z 736 --radius 20 --speed 20 --door 01004D4C:1:2 --seconds 400
 wait until bot:kay 'reporting door state' 20
 wait 10
 dev net connect 127.0.0.1:$PORT
 wait until game 'lair door control 01004D4C asked to open' 60 -- the server's world state had it
+wait 25
+dev scriptvars 01004D4C DLC01:DLC01_MechanistDoorControlScript pendingState
+dev pos
 wait until game 'lair door control 01004D4C is open here too' 60
 dev scriptvars 01004D4C DLC01:DLC01_MechanistDoorControlScript pendingState
 expect reply 'GreenOn'
@@ -34,7 +37,7 @@ dev console 'setstage DLC01Lair 1050'
 wait 15
 dev scriptvars 01004D51 DLC01:DLC01_MechanistDoorControlScript pendingState
 expect reply 'RedOn'
-bot lee --cell 010008A3 --worldspace 0 --x -2296 --y 104 --z 736 --radius 0 --door 01004D51:1:2 --seconds 300
+bot lee --cell 010008A3 --worldspace 0 --x -2296 --y 104 --z 736 --radius 20 --speed 20 --door 01004D51:1:2 --seconds 300
 wait until game 'lair door control 01004D51 is open in another player.s world and waits here .our own boss fight has the doors shut.' 40
 wait 20
 dev scriptvars 01004D51 DLC01:DLC01_MechanistDoorControlScript pendingState
@@ -44,6 +47,9 @@ expect game none 'lair door control 01004D51 asked to open'
 step released
 need game
 dev console 'setstage DLC01MQ05 1000'
+wait 30
+dev scriptvars 01004D51 DLC01:DLC01_MechanistDoorControlScript pendingState
+dev pos
 wait until game 'lair door control 01004D51 is open here too' 90
 dev scriptvars 01004D51 DLC01:DLC01_MechanistDoorControlScript pendingState
 expect reply 'GreenOn'
