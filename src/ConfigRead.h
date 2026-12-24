@@ -320,6 +320,9 @@ namespace Config
 			} else if (key == "iVoiceVolume") {
 				detail::ParseInt(value, a_settings.voiceVolume);
 				a_settings.voiceVolume = std::clamp<std::uint32_t>(a_settings.voiceVolume, 0, 200);
+			} else if (key == "iFriendRadioVolume") {
+				detail::ParseInt(value, a_settings.friendRadioVolume);
+				a_settings.friendRadioVolume = std::min<std::uint32_t>(a_settings.friendRadioVolume, 100);
 			} else if (key == "sVoiceOutput") {
 				a_settings.voiceOutput = std::string(value);
 			} else if (key == "fVoiceRange") {

@@ -260,6 +260,8 @@ host: choose *Stop hosting*, then *Host a session* again.
   Off, every game plays its own radio. The dedicated server has it on too, and takes `--no-shared-radio`.
   - Distress signals, the broadcasts of a job and holotapes stay each player's own. So does a station that offers jobs
     (Radio Freedom) for a player with `bSyncQuests` or `bSharedRadiants` off, or in a session that doesn't share the story.
+  - The radio on a friend's Pip-Boy is heard from where they stand, quieter with distance, for the three nearest friends. A
+    station you already hear yourself isn't doubled.
   - A DJ line that a friend's game leads shows no subtitle yet.
   - A song or line that one player's game doesn't have (from a mod, say) is silent there until the next.
 - `bContainerGifts` (true; the menu's *Share weapons and armor in containers*): a weapon or a piece of armor a player
@@ -344,6 +346,7 @@ These change only your own game. Set them as you like; friends don't need the sa
   only what you hear, not how far your voice carries to friends.
 - `iVoiceVolume` (100) and `sVoiceOutput` (empty, the system's default): how loud friends are, in percent, and the
   device they play on. `bTalkHud` (true): a microphone on the HUD while you talk. All three are on the menu's Voice page (Settings > Voice).
+- `iFriendRadioVolume` (50): how loud the radios on friends' Pip-Boys are for you, in percent (0: you hear none). On the menu's Voice page.
 - `bSpokenLines` (true): hear what's said near you in a friend's game.
 - `bCompassMarkers` (true): friends' markers on your compass.
 - `bFriendFaces` (true): friends' stand-ins wear their own face. Off, they all have the settler's face.

@@ -486,6 +486,8 @@ namespace Text
 		{ "menu.talk_hud_what", "a microphone on the HUD while you transmit" },
 		{ "menu.voice_volume", "Voice volume" },
 		{ "menu.voice_volume_what", "how loud friends are" },
+		{ "menu.friend_radio", "Friends' radios" },
+		{ "menu.friend_radio_what", "how loud the radios on friends' Pip-Boys are; off: you hear none" },
 		{ "menu.voice_output", "Output device" },
 		{ "menu.voice_output_what", "where friends' voices play" },
 		{ "menu.voice_output_default", "System default" },

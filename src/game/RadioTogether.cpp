@@ -3,10 +3,12 @@
 #include "Config.h"
 #include "VoicePath.h"
 #include "game/Conversations.h"
+#include "game/FriendRadio.h"
 #include "game/RadioHold.h"
 #include "game/RadioLayout.h"
 #include "game/RadioShare.h"
 #include "game/RadioStations.h"
+#include "game/RemotePlayers.h"
 #include "game/SaveGuard.h"
 #include "game/Story.h"
 
@@ -31,7 +33,13 @@ namespace RadioTogether
 
 		constexpr auto LOOK_EVERY = std::chrono::milliseconds(100);
 
+		std::uint32_t   friendOutput = 0x002158ED;  // SOMMonoWorldRadio_Eyebot_01500: a small radio's, heard as far as an eyebot's
+		constexpr float IN_HEARING = 1500.0f;  // a radio of the world this near plays its frequency for us already
+
 		RadioShare::Share                      share;
+		FriendRadio::Radios                    friends;  // the radios on friends' Pip-Boys, played by their stand-ins
+		FriendRadio::Own                       ownDial;
+		int                                    lost = 0;  // stand-ins gone before their radio was taken away: 0, or the rule is wrong
 		std::vector<std::vector<std::uint8_t>> outgoing;
 		Clock::time_point                      lookedAt{};
 		bool                                   ready = false;   // the radio actions are wrapped
@@ -132,8 +140,8 @@ namespace RadioTogether
 				std::map<std::uint32_t, RadioShare::Look> looks;
 				for (const auto& transmitter : RadioStations::Broadcasters({ .quests = Config::Get().syncQuests, .radiants = Config::Get().sharedRadiants, .story = Story::Shared() })) {
 					if (const auto id = transmitter->GetFormID(); RadioLayout::IsAnyoneListening(transmitter.get())) {
-						// No radio but the player's and the world's is a receiver yet (a friend's Pip-Boy is to be one: then not `listens`).
-						looks.try_emplace(id, RadioShare::Look{ .station = id, .listens = true, .heard = true, .ours = OursOn(transmitter.get()) });
+						// A friend's Pip-Boy that their stand-in plays makes us follow, and never one who listens.
+						looks.try_emplace(id, RadioShare::Look{ .station = id, .listens = RadioLayout::IsHeardBy(transmitter.get(), [](std::uint32_t a_radio) { return !friends.IsOurs(a_radio); }), .heard = true, .ours = OursOn(transmitter.get()) });
 					}
 				}
 				if (looks.empty()) {
@@ -217,6 +225,67 @@ namespace RadioTogether
 			void Stop(std::uint32_t a_station) { RadioLayout::StopSounds(a_station); }
 		};
 
+		struct FriendEngine
+		{
+			static void Add(std::uint32_t a_handle, float a_frequency, float a_volume)
+			{
+				if (const auto standIn = RadioLayout::ByHandle(a_handle)) {
+					RadioLayout::AddReceiver(standIn.get(), { .outputOverride = RE::TESForm::GetFormByID<RE::BGSSoundOutput>(friendOutput), .frequency = a_frequency, .volume = a_volume, .active = true, .noStatic = true });
+					REX::INFO("RadioTogether: stand-in {:08X} plays their Pip-Boy's radio, {:.1f}", standIn->GetFormID(), a_frequency);
+				}
+			}
+
+			static void Remove(std::uint32_t a_handle)
+			{
+				if (const auto standIn = RadioLayout::ByHandle(a_handle)) {
+					RadioLayout::RemoveReceiver(standIn.get());
+					REX::INFO("RadioTogether: stand-in {:08X} plays no radio any more", standIn->GetFormID());
+				} else {
+					++lost;
+					REX::WARN("RadioTogether: a stand-in was gone before its radio was taken away");
+				}
+			}
+		};
+
+		// Our own Pip-Boy's radio to the others, and theirs on their stand-ins.
+		void PipBoys(Clock::time_point a_now)
+		{
+			const bool  on = RadioLayout::IsPlayersOn();
+			const float frequency = RadioLayout::PlayersFrequency();
+			if (const auto said = ownDial.Say(on, frequency, a_now)) {
+				outgoing.push_back(Protocol::Encode(*said, Protocol::MessageType::kReportRadio));
+			}
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!player || (friends.Tuned() == 0 && friends.Playing() == 0)) {
+				return;
+			}
+			const auto                        here = player->GetPosition();
+			std::vector<FriendRadio::StandIn> standIns;
+			for (const auto& one : RemotePlayers::List()) {
+				if (one.actor && one.actor->Get3D()) {
+					standIns.push_back({ one.id, one.actor->GetHandle().get_handle(), here.GetDistance(one.actor->GetPosition()) });
+				}
+			}
+			std::vector<float>                                   heard;
+			std::vector<std::pair<std::uint32_t, float>> radios;
+			if (on) {
+				heard.push_back(frequency);
+			}
+			const auto ownHandle = player->GetHandle().get_handle();
+			RadioLayout::ForEachReceiver([&](std::uint32_t a_handle, const RadioLayout::Receiver& a_radio) {
+				if (a_radio.on && a_handle != ownHandle && !friends.IsOurs(a_handle)) {
+					radios.emplace_back(a_handle, a_radio.dial);
+				}
+			});
+			for (const auto& [handle, dial] : radios) {
+				if (const auto radio = RadioLayout::ByHandle(handle); radio && radio->Get3D() && here.GetDistance(radio->GetPosition()) <= IN_HEARING) {
+					heard.push_back(dial);
+				}
+			}
+			FriendEngine engine;
+			friends.Frame(engine, standIns, heard, static_cast<float>(Config::Get().friendRadioVolume) / 100.0f);
+		}
+
 		bool Starts(std::uint32_t a_station, std::uint32_t a_scene, std::uint32_t a_phase)
 		{
 			return share.Starts(a_station, a_scene, a_phase, Clock::now());
@@ -251,6 +320,7 @@ namespace RadioTogether
 		}
 		lookedAt = now;
 		RadioHold::Frame();
+		PipBoys(now);
 		Engine engine;
 		share.Frame(engine, a_paused, now);
 		Queue();
@@ -263,14 +333,21 @@ namespace RadioTogether
 
 	void OnWord(const Protocol::RadioState& a_word)
 	{
-		if (!failed && a_word.kind == RadioState::kStation) {
+		if (failed) {
+			return;
+		}
+		if (a_word.kind == RadioState::kStation) {
 			share.OnWord(a_word, Clock::now());
+		} else if (a_word.kind == RadioState::kPipBoy) {
+			friends.OnWord(a_word.playerId, (a_word.flags & RadioState::kOn) != 0, a_word.frequency);
 		}
 	}
 
 	void BeforeLoad()
 	{
 		if (ready) {
+			FriendEngine engine;
+			friends.Clear(engine);  // the stand-ins are on their way out and still there
 			share.BeforeLoad(Clock::now());
 			Queue();
 		}
@@ -278,6 +355,10 @@ namespace RadioTogether
 
 	void Reset()
 	{
+		FriendEngine radios;
+		friends.Clear(radios);
+		friends.Forget();
+		ownDial = {};
 		Engine engine;
 		share.End(engine);
 		outgoing.clear();
@@ -286,8 +367,26 @@ namespace RadioTogether
 		}
 	}
 
+	void BeforeStandInDeleted(std::uint32_t a_handle)
+	{
+		FriendEngine engine;
+		friends.BeforeDelete(engine, a_handle);
+	}
+
+	std::string SetFriendSound(std::uint32_t a_output)
+	{
+		const auto output = RE::TESForm::GetFormByID<RE::BGSSoundOutput>(a_output);
+		if (!output) {
+			return "error: that is no sound output";
+		}
+		friendOutput = a_output;
+		FriendEngine engine;
+		friends.Clear(engine);  // made again with it at the next look
+		return std::format("friends' radios: output={:08X} volume={}%", friendOutput, Config::Get().friendRadioVolume);
+	}
+
 	std::string Describe()
 	{
-		return std::format("shared={} plays={} lacking={} otherThread={} {}", failed ? "failed" : ready ? "on" : "off", plays, lacking, RadioHold::OnOtherThreads(), share.Describe(Clock::now()));
+		return std::format("shared={} plays={} lacking={} otherThread={} pipboys={} playing={} lost={} {}", failed ? "failed" : ready ? "on" : "off", plays, lacking, RadioHold::OnOtherThreads(), friends.Tuned(), friends.Playing(), lost, share.Describe(Clock::now()));
 	}
 }
