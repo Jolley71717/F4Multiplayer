@@ -280,9 +280,10 @@ namespace Steam
 					LogOverlay("hosting");
 					return;
 				}
-				if (a_event.lobby != lobby && api->GetLobbyOwner(api->matchmaking, a_event.lobby) == LocalId()) {
+				// So is one our player asked to join, whose answer came after we had given up on it or asked for another.
+				if (a_event.lobby != 0 && a_event.lobby != lobby) {
 					api->LeaveLobby(api->matchmaking, a_event.lobby);
-					Note(std::format("left lobby {}: it was made after we had stopped waiting for it", a_event.lobby));
+					Note(std::format("left lobby {}: its answer came after we had stopped waiting for it", a_event.lobby));
 				}
 				return;
 			}
