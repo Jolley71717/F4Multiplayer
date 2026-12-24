@@ -1,7 +1,7 @@
 {
  "release": "0.36.0",
  "known_issues": [],
- "updated": "2026-12-24T16:44:28+00:00",
+ "updated": "2026-12-24T18:01:02+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -304,14 +304,6 @@
    "priority": 2,
    "stage": 0,
    "note": "queued, 1.1"
-  },
-  {
-   "id": "0woja",
-   "title": "Engine trace on by default in rig plans and fast lanes, with checked call counts",
-   "kind": "feature",
-   "priority": 1,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "0wtb",
@@ -853,8 +845,9 @@
    "title": "Automatron: Ada glitches at the campsite or is missing until disabled and enabled by console (Nexus, after 0.29.8)",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 2,
+   "note": "",
+   "pr": 1179
   },
   {
    "id": "322q",
@@ -963,7 +956,7 @@
    "id": "3hef8",
    "title": "Crash: freed stand-in 3D walked by a worker thread after a faded stand-in is placed again (Fallout4.exe+0x4E5EBA)",
    "kind": "bug",
-   "priority": 0,
+   "priority": 2,
    "stage": 4,
    "note": "Live three-player run 2026-12-13: no crash; walk window and drop checks pass; plan fixes pending",
    "pr": 917
@@ -1132,8 +1125,9 @@
    "title": "Host crash in GatherDialogue: the quest reader keeps scene pointers over a yield (PR 1091 stack)",
    "kind": "bug",
    "priority": 0,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "",
+   "pr": 1091
   },
   {
    "id": "48x5q",
@@ -1203,18 +1197,6 @@
    "priority": 1,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "4fss",
-   "title": "See a friend raise their Pip-Boy and a marker when in a menu",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 173,
-   "blocked": true,
-   "partial": "0.9.0",
-   "desc": "Players asked to see a friend's Pip-Boy, the raise animation, and an icon over their head while they are in a menu. Since 0.9.0 a friend in the Pip-Boy raises their wrist, and their name tag says [Pip-Boy] or [in a menu]. The icon exists but is off by default (bMenuIcons) because it only drew partly. Showing the Pip-Boy itself is tracked separately."
   },
   {
    "id": "4gcu",
@@ -1551,8 +1533,9 @@
    "title": "Story quest with a friend's picks waits until each picked thing is loaded: America Rising 2's main story is held for a friend",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "",
+   "pr": 1111
   },
   {
    "id": "5v8ir",
@@ -1629,8 +1612,9 @@
    "title": "Mod quests: a running quest with handed-over picks 'differs from the host's' after a rejoin, so it is no longer shared",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "",
+   "pr": 1091
   },
   {
    "id": "64x3",
@@ -2388,6 +2372,14 @@
    "pr": 563
   },
   {
+   "id": "93w2p",
+   "title": "Unit test: the quest classifier's installed-game test fails on a PC without every add-on",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "957u",
    "title": "Looted Brotherhood of Steel clothing and armor disappears",
    "kind": "bug",
@@ -2441,14 +2433,6 @@
    "desc": "Players asked for items in shared storage to stay in step across games. Until now each game held its own copy of a container, so copies could drift: a friend's take removed that item type from your stash, or a load quietly rolled one copy back. With the host setting bSharedStorage on, the host's game keeps the one true copy of each home and settlement container, and everyone's takes and puts go through it. Only ammo, aid and junk are shared this way; weapons, armor, keys and notes stay per player."
   },
   {
-   "id": "9fj7d",
-   "title": "Intel PC: a second pair of games side by side, measured",
-   "kind": "feature",
-   "priority": 1,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "9ftz",
    "title": "Friend's light-bulb copy glows but never gets ExtraLight (wsinfo lit=no) while the builder's powered bulb has one",
    "kind": "bug",
@@ -2480,8 +2464,9 @@
    "title": "A mine's red HUD marker stays on the joiner's HUD after the host or Dogmeat sets it off (GH #814)",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "",
+   "pr": 1070
   },
   {
    "id": "9ogb3",
@@ -5455,8 +5440,9 @@
    "title": "After a revive, the helped player can move before the get-up animation ends, and slides crouched in the other game (GitHub 681)",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "Shipped in 0.35.0",
+   "pr": 1119
   },
   {
    "id": "ks1n3",
@@ -5591,17 +5577,6 @@
    "desc": "Each game rolls its own loot for world containers and corpses. Before, when one player took everything from one, the others lost their whole copy of it too, but if one item was left they kept it all. Now a friend emptying a container takes from your copy only what is left of the items they actually took. Your own roll's other items, items your mods add, and anything you put there yourself stay."
   },
   {
-   "id": "l8j",
-   "title": "Show a friend's LooksMenu look on their character",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.9.0 but not yet tried with LooksMenu installed; the next release adds a save fix.",
-   "pr": 174,
-   "partial": "0.9.0",
-   "desc": "Players asked for a friend's LooksMenu look to show on their character. Since 0.9.0 a friend's LooksMenu tattoos, face and body paint and skin override show when both games have LooksMenu and the overlay mods, but this has not been tried with LooksMenu installed yet, so reports are welcome. The next release also stops a save from carrying a friend's LooksMenu look onto an unrelated object."
-  },
-  {
    "id": "l9l6o",
    "title": "Protected Haylen dies in the host's game under its shots with no kick-out while fighting the joiner's ferals",
    "kind": "bug",
@@ -5664,8 +5639,9 @@
    "title": "Crash: a friend's game loading Diamond City with America Rising 2 on (+693B0E, a dialogue line's type byte wrong)",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "",
+   "pr": 1194
   },
   {
    "id": "lnjo",
@@ -5696,8 +5672,9 @@
    "title": "Automatron: the Mechanist's lair doors open only in the game of the player whose robot opens them; the friend is locked out",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 2,
+   "note": "",
+   "pr": 1179
   },
   {
    "id": "lstf",
@@ -5999,8 +5976,9 @@
    "title": "Mod quests: a resumed session's Vault 88 stages are dropped by the host and friends who were there before the plan",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "Shipped in 0.35.0",
+   "pr": 1111
   },
   {
    "id": "mr658",
@@ -6451,8 +6429,9 @@
    "title": "Mod quests: a friend's copy of a moving stage can carry them off before the doer's own script moves (item shown, message box)",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "",
+   "pr": 1091
   },
   {
    "id": "otu0",
@@ -6713,8 +6692,9 @@
    "title": "Settlement goals (beds, food, water, defense) are counted by each game, only the finished stage is shared",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "",
+   "pr": 1123
   },
   {
    "id": "q3cx",
@@ -7035,8 +7015,9 @@
    "title": "Hand over a shared quest's random picks (places, people) so every game has the same",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "",
+   "pr": 1111
   },
   {
    "id": "rg6a",
@@ -7204,8 +7185,9 @@
    "title": "Mod quests: a scene's move leaves the friends behind (the from-place is read after the load)",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "",
+   "pr": 1091
   },
   {
    "id": "s2tp",
@@ -7970,15 +7952,6 @@
    "note": "Crash is in the game's NVIDIA weapon debris, with no co-op session running"
   },
   {
-   "id": "vfq2",
-   "title": "Dev storage put/take prints 0 moved (RemoveItem writes the count back)",
-   "kind": "bug",
-   "priority": 4,
-   "stage": 3,
-   "note": "fix reviewed; rig next",
-   "pr": 666
-  },
-  {
    "id": "vfvud",
    "title": "LooksMenu Compendium makeup doesn't show on a friend's character (GitHub #751)",
    "kind": "bug",
@@ -8511,14 +8484,6 @@
    "note": ""
   },
   {
-   "id": "xgkoi",
-   "title": "Shared jobs have no hostile hold (DN121 450, MS13CookeDies 210)",
-   "kind": "bug",
-   "priority": 1,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "xijuy",
    "title": "A frame one player left and the other entered stays standing as a copy in the entrant's game",
    "kind": "bug",
@@ -8851,8 +8816,9 @@
    "title": "Quest mod AR2: talking to its NPCs advances only the talker's game; each player must do every conversation",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "From a Nexus report; needs logs or a rig test"
+   "stage": 7,
+   "note": "Shipped in 0.35.0",
+   "pr": 1111
   },
   {
    "id": "ymq3",
