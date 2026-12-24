@@ -6,11 +6,12 @@
 #include "game/ConsoleQueue.h"
 #include "game/OurActs.h"
 #include "game/AimPoint.h"
+#include "game/CombatReactions.h"
 #include "game/CommandMeter.h"
 #include "game/CopyDown.h"
-#include "game/DownRules.h"
 #include "game/CopyWatch.h"
 #include "game/CreatureGait.h"
+#include "game/DownRules.h"
 #include "game/EffectHold.h"
 #include "game/EffectWatch.h"
 #include "game/CompanionRules.h"
@@ -3144,9 +3145,8 @@ namespace NpcSync
 		}
 
 		// The takeover of a copy in a fight (TakeoverFight.h), once its own AI runs (after StopMirroring): its fight started the way
-		// Papyrus's Actor.StartCombat does (+10FBD30 -> +C46B90, ID 2229207, with its own tests: neither dead, both with an AI
-		// process; one in a dialogue package (+C959B0, type 0x1C) only against the player), against the foe picked; its regen held
-		// from now (HoldRegen).
+		// Papyrus's Actor.StartCombat does (CombatReactions::StartCombat, which leaves one in a dialogue alone), against the foe
+		// picked; its regen held from now (HoldRegen).
 		void StartTakeoverFight(std::uint32_t a_id, const TakeoverFight::Facts& a_fight, std::uint32_t a_oldRunner, Clock::time_point a_now)
 		{
 			if (!TakeoverFight::MidFight(a_fight)) {
@@ -3178,20 +3178,9 @@ namespace NpcSync
 			                         actor->data.location.GetDistance(standIn->data.location) <= TakeoverFight::OLD_RUNNER_NEAR;
 			const auto foe = TakeoverFight::PickFoe(a_fight.foughtByUs, actor->GetHostileToActor(player), standIn && actor->GetHostileToActor(standIn), standInNear);
 			RE::Actor* target = foe == TakeoverFight::Foe::kOurPlayer ? player : foe == TakeoverFight::Foe::kOldRunner ? standIn : nullptr;
-			bool started = false;
-			using InDialoguePackage = bool (*)(RE::Actor*);
-			static REL::Relocation<InDialoguePackage> inDialoguePackage{ REL::ID(2230165) };  // +C959B0: its current package is a dialogue one (type 0x1C)
 			// Not one a scene holds (a boss's intro, a scripted standoff): its scene plays out, and its AI fights when that says so.
-			if (target && !target->IsDead(false) && target->currentProcess && actor->currentProcess && !actor->IsInCombat() && !actor->GetCurrentScene() &&
-				(target == player || !inDialoguePackage(actor))) {
-				using StartCombat = void (*)(RE::TaskQueueInterface*, RE::TESObjectREFR*, RE::TESObjectREFR*, bool);
-				static REL::Relocation<StartCombat> startCombat{ REL::ID(2229207) };  // the task queue's start-combat +C46B90
-				if (const auto tasks = RE::TaskQueueInterface::GetSingleton()) {
-					startCombat(tasks, actor, target, false);  // not its preferred target only: as StartCombat's default
-					started = true;
-					++takeoverFights;
-				}
-			}
+			const bool started = target && !actor->IsInCombat() && !actor->GetCurrentScene() && CombatReactions::StartCombat(actor, target);
+			takeoverFights += started ? 1u : 0u;
 			REX::INFO("NpcSync: {:08X} came to us mid-fight from player {} (weapon out there {}, our hit {}): {}; its health regen held until its AI joins the fight", a_id, a_oldRunner,
 				a_fight.weaponDrawn, a_fight.foughtByUs,
 				started ? std::format("its fight started against {} {:08X}", foe == TakeoverFight::Foe::kOurPlayer ? "our player" : "player's stand-in", target->GetFormID()) :
