@@ -79,6 +79,24 @@ local function werror()
     end
 end
 
+-- which of our code runs, test builds only (common/RunMap.h): xmake f --runmap=y, with clang-cl. The rig plans a change needs
+-- are picked from what it writes. tools/package.ps1 always configures without it, and refuses a DLL holding it.
+option("runmap")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Note which of our own code runs (clang only; for picking rig plans, never a release)")
+option_end()
+
+local function runmap()
+    if has_config("runmap") then
+        add_defines("F4MP_RUN_MAP")
+        add_cxxflags("-fsanitize-coverage=inline-bool-flag,pc-table", { force = true })
+        if is_plat("windows") then
+            add_cxxflags("-fno-rtlib-defaultlib", { force = true })  -- else clang asks the linker for its sanitizer library, which none of this needs
+        end
+    end
+end
+
 -- profiling, developer builds only: xmake f --tracy=<a Tracy source folder> builds the plugin with Tracy's client
 -- (the folder's version must be the profiler's). It listens on this machine only and sends only while a capture is
 -- connected; tools/package.ps1 always configures without it, and refuses a DLL holding it.
@@ -113,10 +131,12 @@ end
 -- protocol, networking helpers and the relay server, shared by every target
 target("F4MPCommon")
     set_kind("static")
-    add_files("common/**.cpp")
+    add_files("common/**.cpp|RunMap.cpp")
+    add_files("common/RunMap.cpp", { cxxflags = has_config("runmap") and "-fno-sanitize-coverage=inline-bool-flag,pc-table" or nil })  -- it holds the ends of the flags itself
     add_headerfiles("common/**.h")
     add_includedirs("common", { public = true })
     add_includedirs("src")  -- for headers with no game dependency, e.g. game/SharedRoll.h
+    runmap()
     analyze()
     werror()
     add_packages("enet", { public = true })
@@ -138,6 +158,7 @@ if is_plat("windows") then
 target("F4MPTrace")
     set_kind("static")
     add_deps("commonlibf4")
+    runmap()
     analyze()
     add_files("src/trace/**.cpp")
     add_headerfiles("src/trace/**.h")
@@ -156,6 +177,7 @@ target("F4Multiplayer")
     })
 
     add_deps("F4MPCommon", "F4MPTrace")
+    runmap()
     analyze()
     werror()
 
@@ -195,6 +217,7 @@ end
 target("F4MPServer")
     set_kind("binary")
     add_deps("F4MPCommon")
+    runmap()
     analyze()
     werror()
     add_files("server/**.cpp")
@@ -210,6 +233,7 @@ target("F4MPServer")
 target("F4MPBot")
     set_kind("binary")
     add_deps("F4MPCommon")
+    runmap()
     analyze()
     werror()
     add_files("bot/**.cpp")
@@ -219,6 +243,7 @@ target("F4MPBot")
 target("F4MPTests")
     set_kind("binary")
     add_deps("F4MPCommon")
+    runmap()
     analyze()
     werror()
     add_files("tests/**.cpp")

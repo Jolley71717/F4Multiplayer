@@ -5,8 +5,10 @@
 #include "CrashWatch.h"
 #include "DevChannel.h"
 #include "Log.h"
+#include "net/Identity.h"
 #include "net/Session.h"
 #include "Protocol.h"
+#include "RunMap.h"
 
 #include <random>
 
@@ -5261,6 +5263,32 @@ namespace DevCommands
 			return "error: log [level info|debug | flush | path]";
 		}
 
+#ifdef F4MP_RUN_MAP
+		// runmap [clear | write <name>]: which of our own code ran (common/RunMap.h; test builds only). write: every block, to
+		// F4Multiplayer_runmap_<name>.txt beside the log. The server in this game is counted with it.
+		std::string RunMapCommand(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto counts = RunMap::Count();
+			if (args.empty()) {
+				return counts ? std::format("blocks={} ran={}", counts->blocks, counts->ran) : "error: the flags and their table don't belong together";
+			}
+			if (args.size() == 1 && args[0] == "clear") {
+				RunMap::Clear();
+				return "cleared";
+			}
+			if (args.size() == 2 && args[0] == "write" && std::ranges::all_of(args[1], [](unsigned char a_c) { return std::isalnum(a_c) || a_c == '-' || a_c == '_'; })) {
+				const auto folder = Identity::DataFolder();
+				if (!folder) {
+					return "error: no folder to write in";
+				}
+				const auto error = RunMap::Write(*folder / std::format("F4Multiplayer_runmap_{}.txt", args[1]));
+				return error.empty() && counts ? std::format("written blocks={} ran={}", counts->blocks, counts->ran) : "error: " + error;
+			}
+			return "error: usage: runmap [clear | write <name>] (letters, digits, - and _)";
+		}
+#endif
+
 		// net [connect <address> | leave | stophost | host | direct [on|off]]: leave and stophost are the in-game menu's Leave and Stop
 		// hosting (the session ends here, as a player's would); host starts hosting again.
 		std::string Net(std::string_view a_args)
@@ -6539,6 +6567,9 @@ namespace DevCommands
 			Entry{ "flags", Flags },
 			Entry{ "net", Net },
 			Entry{ "log", LogCommand },
+#ifdef F4MP_RUN_MAP
+			Entry{ "runmap", RunMapCommand },
+#endif
 			Entry{ "echo", Echo },
 			Entry{ "voice", VoiceCommand },
 			Entry{ "markers", Markers },
