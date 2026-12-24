@@ -253,7 +253,9 @@ host: choose *Stop hosting*, then *Host a session* again.
   same place, for every player who listens to it, on the Pip-Boy or on a radio near them. Someone who tunes in later hears
   the song from where it is. One listener's game leads: the host's if the host listens, else whoever has listened longest.
   Off, every game plays its own radio. The dedicated server has it on too, and takes `--no-shared-radio`.
-  - Distress signals, the broadcasts of a job and holotapes stay each player's own.
+  - Distress signals, the broadcasts of a job and holotapes stay each player's own. So does a station that offers jobs
+    (Radio Freedom) for a player with `bSyncQuests` or `bSharedRadiants` off, or in a session that doesn't share the story.
+  - A DJ line that a friend's game leads shows no subtitle yet.
   - A song or line that one player's game doesn't have (from a mod, say) is silent there until the next.
 - `bContainerGifts` (true; the menu's *Share weapons and armor in containers*): a weapon or a piece of armor a player
   puts in a container gives it to the others. Any container works except a workbench, a vendor's and a companion's,

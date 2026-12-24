@@ -1,5 +1,7 @@
 #pragma once
 
+#include "RadioRules.h"
+
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -23,8 +25,8 @@ namespace RadioStations
 	// Whether what a_quest's scenes put on that alias is a broadcast. False until its songs are measured.
 	[[nodiscard]] bool IsBroadcast(const RE::TESQuest* a_quest, std::uint32_t a_alias);
 
-	// The transmitters of the broadcasts there are now, each once.
-	[[nodiscard]] std::vector<RE::NiPointer<RE::TESObjectREFR>> Broadcasters();
+	// The transmitters of the broadcasts there are now that this game shares (RadioRules::GoesAlong), each once.
+	[[nodiscard]] std::vector<RE::NiPointer<RE::TESObjectREFR>> Broadcasters(const RadioRules::Sharing& a_sharing);
 
 	// Dev: a line for each quest's station, or how far the measuring is.
 	[[nodiscard]] std::string Describe();

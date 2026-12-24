@@ -1,6 +1,5 @@
 #include "game/RadioStations.h"
 
-#include "RadioRules.h"
 #include "game/RadioLayout.h"
 
 #include <algorithm>
@@ -32,6 +31,7 @@ namespace RadioStations
 			std::set<std::uint32_t> sounds;
 			std::set<std::uint32_t> infos;
 			std::uint32_t           bySubtype = 0;  // lines the station takes from other quests' topics: not counted
+			bool                    others = false;  // it says lines of other quests, by subtype or by a topic of theirs
 		};
 
 		struct Measuring
@@ -59,7 +59,8 @@ namespace RadioStations
 				const auto length = lengths.find(a_sound);
 				return length != lengths.end() && length->second >= RadioRules::SHORTEST_SONG;
 			});
-			return { .objectives = !a_quest || !a_quest->objectives.empty(), .songs = static_cast<std::uint32_t>(songs), .lines = static_cast<std::uint32_t>(a_station.infos.size()) };
+			return { .objectives = !a_quest || !a_quest->objectives.empty(), .songs = static_cast<std::uint32_t>(songs), .lines = static_cast<std::uint32_t>(a_station.infos.size()),
+				.others = a_station.others };
 		}
 	}
 
@@ -89,6 +90,7 @@ namespace RadioStations
 				auto&       station = stations[{ a_scene.parentQuest->GetFormID(), action->actorID }];
 				station.scenes.insert(a_scene.GetFormID());
 				if (const auto topic = radio.topic) {
+					station.others = station.others || (topic->ownerQuest && topic->ownerQuest != a_scene.parentQuest);
 					for (std::uint32_t i = 0; topic->topicInfos && i < topic->numTopicInfos; ++i) {
 						if (const auto info = topic->topicInfos[i]) {
 							station.infos.insert(info->GetFormID());
@@ -96,6 +98,7 @@ namespace RadioStations
 					}
 				} else if (IsLine(radio)) {
 					++station.bySubtype;
+					station.others = true;
 				} else if (radio.sound) {
 					const auto sound = radio.sound->GetFormID();
 					station.sounds.insert(sound);
@@ -204,12 +207,12 @@ namespace RadioStations
 		       RadioRules::IsBroadcast(Counts(a_quest, station->second));
 	}
 
-	std::vector<RE::NiPointer<RE::TESObjectREFR>> Broadcasters()
+	std::vector<RE::NiPointer<RE::TESObjectREFR>> Broadcasters(const RadioRules::Sharing& a_sharing)
 	{
 		std::vector<RE::NiPointer<RE::TESObjectREFR>> out;
 		for (const auto& [key, station] : stations) {
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(key.first);
-			if (!quest || (quest->data.flags & QUEST_RUNNING) == 0 || !IsBroadcast(quest, key.second)) {
+			if (!quest || (quest->data.flags & QUEST_RUNNING) == 0 || !IsBroadcast(quest, key.second) || !RadioRules::GoesAlong(Counts(quest, station), a_sharing)) {
 				continue;
 			}
 			if (auto transmitter = quest->GetAliasedRef(key.second).get(); transmitter && !std::ranges::contains(out, transmitter)) {
@@ -239,9 +242,9 @@ namespace RadioStations
 				longest = std::max(longest, length);
 			}
 			const char* name = quest ? quest->formEditorID.c_str() : nullptr;
-			out += std::format("; quest={:08X} '{}' alias={} station={:08X} broadcast={} objectives={} scenes={} sounds={} songs={} shortest={:.1f} longest={:.1f} unknown={} infos={} subtype={}", key.first,
+			out += std::format("; quest={:08X} '{}' alias={} station={:08X} broadcast={} objectives={} scenes={} sounds={} songs={} shortest={:.1f} longest={:.1f} unknown={} infos={} subtype={} others={}", key.first,
 				name ? name : "", key.second, transmitter ? transmitter->GetFormID() : 0, RadioRules::IsBroadcast(counts), counts.objectives, station.scenes.size(), station.sounds.size(),
-				counts.songs, shortest, longest, unknown, counts.lines, station.bySubtype);
+				counts.songs, shortest, longest, unknown, counts.lines, station.bySubtype, counts.others);
 		}
 		return out;
 	}

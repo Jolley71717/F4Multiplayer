@@ -6732,6 +6732,9 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
     every radio in hearing has it. The game's own StartAction and UpdateAction of a radio action are wrapped (RadioHold.cpp).
     Scenes are updated on the main thread, but a script may start one from another: such an action goes to the game untouched and
     is held a moment later. A friend's DJ line has no subtitle yet.
+  - A held station moves no quest of a follower. Radio Freedom's announcer says other quests' lines, which offer their jobs: the
+    leader's game takes the job and quest sync brings it. A game that shares no jobs (`bSyncQuests`, `bSharedRadiants`, the story)
+    keeps such a station its own (`RadioRules::GoesAlong`), told by its lines' data: a line by dialogue subtype, or a topic of another quest.
 - VATS never targets a friend's stand-in (src/game/VatsTargets.cpp, src/game/VatsTargetRules.h; `bVatsSkipsFriends`,
   each player's own, on by default; no protocol). VATS lists, highlights and locks onto the nearest target first, which
   in a group was the stand-in of the friend in front. Every actor VATS can list or keep as a target is first asked of one

@@ -57,6 +57,7 @@ namespace RadioRules
 		bool          objectives = false;  // the quest has some: its station is part of a job
 		std::uint32_t songs = 0;           // different ones, of SHORTEST_SONG or more
 		std::uint32_t lines = 0;           // different infos
+		bool          others = false;      // it says lines of other quests: those offer their jobs (Radio Freedom's announcer)
 	};
 
 	// Whether its scenes are a broadcast, which a follower's game may hold: a station to listen to, not a signal that leads to a
@@ -72,6 +73,21 @@ namespace RadioRules
 		kSong,
 		kLine,
 	};
+
+	// What of our quests reaches the others and theirs us: our own settings, and whether the session shares the story.
+	struct Sharing
+	{
+		bool quests = true;    // bSyncQuests
+		bool radiants = true;  // bSharedRadiants
+		bool story = true;
+	};
+
+	// Whether this game goes along on a broadcast. While it follows, its own lines are not said and move no quest of its own: the
+	// leader's do, and the job comes by quest sync. Where that brings none, a station that says other quests' lines stays our own.
+	constexpr bool GoesAlong(const Repertoire& a_repertoire, const Sharing& a_sharing)
+	{
+		return IsBroadcast(a_repertoire) && (!a_repertoire.others || (a_sharing.quests && a_sharing.radiants && a_sharing.story));
+	}
 
 	// What a station plays, and the place in it: a song by its sound's form, or one response of a DJ's line by its info's.
 	struct Item

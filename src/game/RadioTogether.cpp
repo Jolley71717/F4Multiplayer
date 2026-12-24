@@ -1,5 +1,6 @@
 #include "game/RadioTogether.h"
 
+#include "Config.h"
 #include "VoicePath.h"
 #include "game/Conversations.h"
 #include "game/RadioHold.h"
@@ -7,6 +8,7 @@
 #include "game/RadioShare.h"
 #include "game/RadioStations.h"
 #include "game/SaveGuard.h"
+#include "game/Story.h"
 
 #include <algorithm>
 #include <cctype>
@@ -128,7 +130,7 @@ namespace RadioTogether
 			std::vector<RadioShare::Look> Looks()
 			{
 				std::map<std::uint32_t, RadioShare::Look> looks;
-				for (const auto& transmitter : RadioStations::Broadcasters()) {
+				for (const auto& transmitter : RadioStations::Broadcasters({ .quests = Config::Get().syncQuests, .radiants = Config::Get().sharedRadiants, .story = Story::Shared() })) {
 					if (const auto id = transmitter->GetFormID(); RadioLayout::IsAnyoneListening(transmitter.get())) {
 						// No radio but the player's and the world's is a receiver yet (a friend's Pip-Boy is to be one: then not `listens`).
 						looks.try_emplace(id, RadioShare::Look{ .station = id, .listens = true, .heard = true, .ours = OursOn(transmitter.get()) });

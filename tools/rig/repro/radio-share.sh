@@ -41,6 +41,11 @@ together)
 	on host; on vm
 	wait_for 240 is_same || void "the two never heard the same item in 4 min: $LINE"
 	[ "$H_STATION" = "$V_STATION" ] || void "the two are on different stations"
+	# cost <when>: what the radio costs a frame, p50/p99/max in ms; before: with the first measuring of the songs in it
+	cost() { local w; for w in host vm; do read_out "cost $1 $w: $(dc $w perf | tr -d '\r' | tr '|' '\n' | grep -E 'frames=|Radio' | tr '\n' ' ')"; done; }
+	quests() { dc vm "stages $QUEST" | tr -d '\r'; }
+	QUEST=$(field "$(dc vm 'radio' | tr -d '\r')" quest); [ -n "$QUEST" ] || QUEST=0001FA58
+	stages=$(quests); cost before; for w in host vm; do dc $w 'perf reset' >/dev/null; done
 	looks=0; apart=0; unknown=0; items=0; last=""; long=0; lastlong=""
 	end=$((SECONDS + 1200))
 	while [ $SECONDS -lt $end ] && [ $long -lt "$SONGS" ]; do
@@ -49,6 +54,8 @@ together)
 		[ "$V_FORM" != 00000000 ] && [ "$V_FORM" != "$last" ] && { last=$V_FORM; items=$((items + 1)); read_out "item $items: $LINE"; }
 		awk -v p="${V_AT:-0}" 'BEGIN{exit !(p >= 45)}' && [ "$V_FORM" != "$lastlong" ] && { lastlong=$V_FORM; long=$((long + 1)); }
 	done
+	cost playing
+	[ "$V_ROLE" != follows ] || judge "$([ "$(quests)" = "$stages" ] && echo 1 || echo 0)" "the follower's stages of the station's quest $QUEST changed"
 	read_out "looks=$looks apart=$apart silent=$unknown items=$items songs=$long"
 	[ $long -ge "$SONGS" ] || void "only $long songs in 20 min"
 	# a look may fall on the change of an item, so one apart for every four items is let be

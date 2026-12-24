@@ -78,6 +78,20 @@ TEST("radio rules: a station with songs or with much to say is a broadcast, a si
 	CHECK(!RadioRules::IsBroadcast({ .objectives = true, .songs = 45, .lines = 1089 }));
 }
 
+TEST("radio rules: a station that says other quests' lines is shared only by a game whose jobs are, any other broadcast always")
+{
+	const RadioRules::Repertoire songs{ .songs = 45, .lines = 1089 };
+	const RadioRules::Repertoire jobs{ .songs = 11, .lines = 47, .others = true };
+	const RadioRules::Repertoire signal{ .lines = 3 };
+	CHECK(RadioRules::GoesAlong(songs, {}));
+	CHECK(RadioRules::GoesAlong(jobs, {}));
+	for (const RadioRules::Sharing without : { RadioRules::Sharing{ .quests = false }, RadioRules::Sharing{ .radiants = false }, RadioRules::Sharing{ .story = false } }) {
+		CHECK(RadioRules::GoesAlong(songs, without));
+		CHECK(!RadioRules::GoesAlong(jobs, without));
+	}
+	CHECK(!RadioRules::GoesAlong(signal, {}));
+}
+
 TEST("radio rules: an item told a while ago is further on by that while")
 {
 	const auto now = RadioRules::Now(Song(7, 60000), 2500ms);
