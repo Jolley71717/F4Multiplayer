@@ -387,6 +387,7 @@ TEST("shared move: an applied move leaves the copy to the host's report; a refus
 	expect(Why::kNotWorkshopItem, "workshop.shared.move_refused");
 	expect(Why::kFailed, "workshop.shared.move_refused");
 	expect(Why::kNoAnswer, "workshop.shared.move_refused");
+	expect(Why::kNoSuchForm, "workshop.shared.no_form_here");
 
 	// Every reason the protocol has puts the copy back, but applied.
 	for (std::uint8_t why = 0; why <= static_cast<std::uint8_t>(Protocol::WorkshopAnswer::LAST_WHY); ++why) {

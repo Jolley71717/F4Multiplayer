@@ -913,12 +913,23 @@ namespace FormTranslate
 		case MessageType::kReportWorkshopRequest:
 		case MessageType::kWorkshopRequest:
 			// A build's object, its workbench, a wire's ends, a scrap's or a store's target and an assignment's settler: what the other side lacks drops the request
-			// (the host's game could make nothing of it, and the friend's piece stays their own, as before the rule).
+			// (the host's game could make nothing of it, and the friend's piece stays their own, as before the rule). The asker is told
+			// so at once: by the server (handleWorkshopRequest) for what the host's game lacks, by their own game
+			// (WorkshopSync::Unsent) for what the session's table lacks.
 			Apply<WorkshopRequest>(a_packet, ctx, DecodeWorkshopRequest, [&](WorkshopRequest& m) { return ctx.Key(m.workshop) && ctx.Key(m.base) && ctx.Key(m.wireFrom) && ctx.Key(m.wireTo) && ctx.Key(m.target) && ctx.Key(m.settler); }, typed);
 			break;
 		case MessageType::kReportWorkshopAnswer:
 		case MessageType::kWorkshopAnswer:
-			Apply<WorkshopAnswer>(a_packet, ctx, DecodeWorkshopAnswer, [&](WorkshopAnswer& m) { return ctx.Key(m.workshop) && ctx.Key(m.refId); }, typed);
+			Apply<WorkshopAnswer>(a_packet, ctx, DecodeWorkshopAnswer, [&](WorkshopAnswer& m) {
+				// Never dropped: the asker waits for it. Its number says which request it is of, so the workbench is a detail; a
+				// piece made that has no ID here can't be adopted, and is a refusal (the asker named all but a piece made at run
+				// time, so neither comes of a sound game).
+				ctx.Detail(m.workshop);
+				if (!ctx.Detail(m.refId) && m.why == WorkshopAnswer::Why::kApplied) {
+					m.why = WorkshopAnswer::Why::kFailed;
+				}
+				return true;
+			}, typed);
 			break;
 		case MessageType::kReportWorkshopResources:
 		case MessageType::kWorkshopResources:

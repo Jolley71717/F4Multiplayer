@@ -571,6 +571,7 @@ namespace Session
 				if (result.kind == FormTranslate::Result::Kind::kDropped) {
 					Storage::Unsent(a_packet);  // a move of ours at a friend's storage that can't go is undone
 					WorldSync::Unsent(a_packet);  // ...and one at a container a player built
+					WorkshopSync::Unsent(a_packet, result.unmapped.empty() ? 0 : result.unmapped.front());  // ...and a request of the host is answered here
 					return;
 				}
 				WorldSync::Sent(a_packet);
