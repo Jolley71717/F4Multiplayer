@@ -36,21 +36,31 @@ namespace ActorShake
 		return std::isfinite(a_at.x) && std::isfinite(a_at.y) && std::isfinite(a_at.z);
 	}
 
+	inline float Between(const Vec& a_one, const Vec& a_other)
+	{
+		return std::hypot(a_one.x - a_other.x, a_one.y - a_other.y, a_one.z - a_other.z);
+	}
+
 	// One frame of an actor with its 3D in.
 	struct Sample
 	{
 		Vec            place;            // where the game has it (data.location)
-		Vec            body;             // the middle of what is drawn (its root's bound)
+		Vec            body;             // the bone its body hangs on (none: not judged)
+		Vec            drawn;            // the middle of all that is drawn on it: a beam or flame of its own weapon moves that too
+		bool           bone = true;      // it has that bone
 		std::uintptr_t root = 0;         // its 3D, only compared
 		std::uint32_t  runner = 0;       // who runs it in the session (0: nobody)
 		bool           mirrored = false; // put where its runner's game has it, by us
 		bool           down = false;     // any life state but alive
 		bool           knocked = false;  // any knock state (a ragdoll, or getting up from one)
+		bool           beaten = false;   // beaten down in a fight and to get up again (DownRules::LIFE_ESSENTIAL_DOWN)
+		bool           firing = false;   // its weapon fires
 	};
 
 	inline constexpr auto  WINDOW = std::chrono::seconds{ 3 };
 	inline constexpr auto  GAP = std::chrono::milliseconds{ 500 };  // no frame for this long (a menu, a load): counted from anew
 	inline constexpr auto  AWAY = std::chrono::seconds{ 5 };        // ... for this long, it was gone: steady is said again
+	inline constexpr auto  BEATEN_FOR = std::chrono::seconds{ 5 };  // a fall while beaten down, or this soon after, is the fight's
 	inline constexpr float JUMP_BASE = 60.0f;                       // a frame's step past this and JUMP_SPEED is a jump,
 	inline constexpr float JUMP_SPEED = 1200.0f;                    // units a second (a robot runs at under half of it)
 	inline constexpr float BODY_OFF = 400.0f;                       // drawn this far from its place: the body left it
@@ -69,10 +79,12 @@ namespace ActorShake
 		std::uint32_t runners = 0;    // changes of runner
 		std::uint32_t mirrors = 0;    // mirroring started or stopped
 		std::uint32_t rebuilt = 0;    // another root
-		std::uint32_t falls = 0;      // changes of down or knocked
+		std::uint32_t falls = 0;      // changes of down or knocked, but for a fight's (BEATEN_FOR)
 		std::uint32_t knocked = 0;    // frames down or knocked
 		std::uint32_t bodyOff = 0;    // frames the body was off its place
-		float         farthest = 0.0f;
+		float         farthest = 0.0f;       // the bone's
+		float         farthestDrawn = 0.0f;  // the middle of all that is drawn: said, never judged
+		std::uint32_t firing = 0;     // frames its weapon fired
 		std::uint32_t notFinite = 0;  // frames its place or body was no number
 	};
 
@@ -151,6 +163,9 @@ namespace ActorShake
 		std::optional<Report> Frame(std::uint32_t a_id, const Sample& a_now, Clock::time_point a_at)
 		{
 			auto& actor = actors[a_id];
+			if (a_now.beaten) {
+				actor.beatenAt = a_at;
+			}
 			if (!actor.last || a_at - actor.lastAt > GAP) {
 				if (actor.last && a_at - actor.lastAt > AWAY) {
 					actor.saidSteady = false;
@@ -159,7 +174,7 @@ namespace ActorShake
 				actor.stepped = false;
 				actor.start = a_at;
 			} else {
-				Count(actor, a_now, std::chrono::duration<float>(a_at - actor.lastAt).count());
+				Count(actor, a_now, std::chrono::duration<float>(a_at - actor.lastAt).count(), actor.beatenAt && a_at - *actor.beatenAt < BEATEN_FOR);
 			}
 			actor.last = a_now;
 			actor.lastAt = a_at;
@@ -184,17 +199,18 @@ namespace ActorShake
 	private:
 		struct Actor
 		{
-			std::optional<Sample> last;
-			Clock::time_point     lastAt{};
-			Clock::time_point     start{};
-			Counts                counts;
-			Vec                   step;             // the last jump
-			bool                  stepped = false;  // there was one
-			bool                  saidSteady = false;
-			int                   lines = 0;
+			std::optional<Sample>            last;
+			std::optional<Clock::time_point> beatenAt;  // the last frame it was beaten down
+			Clock::time_point                lastAt{};
+			Clock::time_point                start{};
+			Counts                           counts;
+			Vec                              step;             // the last jump
+			bool                             stepped = false;  // there was one
+			bool                             saidSteady = false;
+			int                              lines = 0;
 		};
 
-		static void Count(Actor& a_actor, const Sample& a_now, float a_seconds)
+		static void Count(Actor& a_actor, const Sample& a_now, float a_seconds, bool a_beaten)
 		{
 			auto&       counts = a_actor.counts;
 			const auto& before = *a_actor.last;
@@ -202,15 +218,22 @@ namespace ActorShake
 			counts.runners += a_now.runner != before.runner;
 			counts.mirrors += a_now.mirrored != before.mirrored;
 			counts.rebuilt += a_now.root != before.root;
-			counts.falls += a_now.down != before.down || a_now.knocked != before.knocked;
+			counts.falls += !a_beaten && (a_now.down != before.down || a_now.knocked != before.knocked);
 			counts.knocked += a_now.down || a_now.knocked;
-			if (!Finite(a_now.place) || !Finite(a_now.body)) {
+			counts.firing += a_now.firing;
+			if (!Finite(a_now.place) || (a_now.bone && !Finite(a_now.body))) {
 				++counts.notFinite;
 				return;
 			}
-			const float off = std::hypot(a_now.body.x - a_now.place.x, a_now.body.y - a_now.place.y, a_now.body.z - a_now.place.z);
-			counts.bodyOff += off > BODY_OFF;
-			counts.farthest = off > counts.farthest ? off : counts.farthest;
+			if (a_now.bone) {
+				const float off = Between(a_now.body, a_now.place);
+				counts.bodyOff += off > BODY_OFF;
+				counts.farthest = off > counts.farthest ? off : counts.farthest;
+			}
+			if (Finite(a_now.drawn)) {
+				const float off = Between(a_now.drawn, a_now.place);
+				counts.farthestDrawn = off > counts.farthestDrawn ? off : counts.farthestDrawn;
+			}
 			if (!Finite(before.place)) {
 				return;
 			}

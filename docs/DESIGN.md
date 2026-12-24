@@ -5680,7 +5680,10 @@ isn't known. What reading the code and the engine leaves open:
 
 So `QuestWatch` also looks at its named references every frame while their quest runs (`ActorShake.h`, tested). A window of 3 s
 with three jumps, a body 400 units off its place, a place or body that isn't finite, or three changes of runner, mirroring, 3D or
-fall is logged with every count, the runner, the scene and our own last act on her. The first steady window is logged too, so a log
+fall is logged with every count, the runner, the scene and our own last act on her. The body goes by a bone (COM, else Pelvis; with
+neither it isn't judged). The middle of all that is drawn on her is only said beside it, with the frames her weapon fired: a beam
+or flame of her own may move that middle while she stands still. A fall while she is beaten down in a fight, or in the 5 s after,
+isn't counted. The first steady window is logged too, so a log
 without shaking says she was watched. The two games' lines are read together, since a copy also shows its runner's shaking.
 `tools/rig/plans/automatron-ada-together.plan`, `-after` and `-there` play the campsite with both players at once, one after the
 other, and one there before.

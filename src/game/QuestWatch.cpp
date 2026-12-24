@@ -11,6 +11,7 @@
 
 #include <format>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace QuestWatch
@@ -30,6 +31,7 @@ namespace QuestWatch
 		bool              resolved = false;
 		Book              book;
 		ActorShake::Book  shakes;
+		std::unordered_set<std::uint32_t> boneless;  // said to have no bone to go by, until the next load
 		Clock::time_point nextLook{};
 
 		void Resolve()
@@ -127,6 +129,22 @@ namespace QuestWatch
 			Write(say, state, line);
 		}
 
+		// (a signed field of 4 bits: kFireSighted, 8, would read -8)
+		bool Fires(const RE::ActorState& a_state)
+		{
+			const auto gun = static_cast<std::uint32_t>(a_state.gunState) & 0xF;
+			return gun == static_cast<std::uint32_t>(RE::GUN_STATE::kFire) || gun == static_cast<std::uint32_t>(RE::GUN_STATE::kFireSighted);
+		}
+
+		// The bone a body hangs on; null for a skeleton with neither.
+		RE::NiAVObject* BodyBone(RE::NiAVObject* a_root)
+		{
+			static const RE::BSFixedString COM{ "COM" };
+			static const RE::BSFixedString PELVIS{ "Pelvis" };
+			const auto                     com = a_root->GetObjectByName(COM);
+			return com ? com : a_root->GetObjectByName(PELVIS);
+		}
+
 		// One frame of the row's references that are up, or down and getting up again, with their 3D in: what throws one about
 		// (ActorShake.h). A corpse lies where its physics leaves it, and is nobody's to run.
 		void WatchShakes(const Row& a_row, Clock::time_point a_now)
@@ -147,14 +165,23 @@ namespace QuestWatch
 				const auto  session = NpcSync::SessionId(id);
 				const auto& at = actor->data.location;
 				const auto& middle = root->worldBound.center;
-				const auto  report = shakes.Frame(id,
+				const auto  bone = BodyBone(root);
+				if (!bone && boneless.insert(id).second) {
+					REX::INFO("QuestWatch: {} '{}' {:08X} has neither a COM nor a Pelvis bone: whether its body is off its place isn't judged", a_row.watched->edid, a_row.watched->extras[i].label, id);
+				}
+				const auto body = bone ? bone->world.translate : RE::NiPoint3{};
+				const auto report = shakes.Frame(id,
 					{ .place = { at.x, at.y, at.z },
-						 .body = { middle.x, middle.y, middle.z },
+						 .body = { body.x, body.y, body.z },
+						 .drawn = { middle.x, middle.y, middle.z },
+						 .bone = bone != nullptr,
 						 .root = reinterpret_cast<std::uintptr_t>(root),
 						 .runner = session != 0 ? NpcSync::Owner(session) : 0,
 						 .mirrored = session != 0 && NpcSync::Mirrored(session),
 						 .down = life != 0,
-						 .knocked = static_cast<std::uint32_t>(state.knockState) != 0 },
+						 .knocked = static_cast<std::uint32_t>(state.knockState) != 0,
+						 .beaten = life == DownRules::LIFE_ESSENTIAL_DOWN,
+						 .firing = Fires(state) },
 					a_now);
 				if (!report) {
 					continue;
@@ -163,9 +190,9 @@ namespace QuestWatch
 				const auto  scene = actor->GetCurrentScene();
 				const auto  line = std::format(
 					"QuestWatch: {} '{}' {:08X} moves: {}. {} frames, jumps={} (back={}, longest {:.0f}), runner changes={}, mirror changes={}, 3D made again={}, falls={}, down or knocked frames={}, "
-					"body off frames={} (farthest {:.0f}), not finite={}, scene={:08X}; {}{}",
+					"body off frames={} (its bone's farthest {:.0f}, the middle of all drawn {:.0f}), firing frames={}, not finite={}, scene={:08X}; {}{}",
 					a_row.watched->edid, a_row.watched->extras[i].label, id, ActorShake::Name(report->kind), counts.frames, counts.jumps, counts.back, counts.longest, counts.runners, counts.mirrors,
-					counts.rebuilt, counts.falls, counts.knocked, counts.bodyOff, counts.farthest, counts.notFinite, scene ? scene->GetFormID() : 0, Details(actor, a_now),
+					counts.rebuilt, counts.falls, counts.knocked, counts.bodyOff, counts.farthest, counts.farthestDrawn, counts.firing, counts.notFinite, scene ? scene->GetFormID() : 0, Details(actor, a_now),
 					report->last ? " (its last such line until the next load)" : "");
 				if (report->kind == ActorShake::Kind::kSteady) {
 					REX::INFO("{}", line);
@@ -237,6 +264,7 @@ namespace QuestWatch
 	{
 		book.Forget();
 		shakes.Forget();
+		boneless.clear();
 		for (auto& row : rows) {
 			row.running = false;
 		}

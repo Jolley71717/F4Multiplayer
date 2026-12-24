@@ -84,6 +84,37 @@ TEST("actor shake: each source is named as itself")
 	CHECK(First([](int a_i) { auto at = Standing(); if (a_i > 100) { at.body.y = std::numeric_limits<float>::quiet_NaN(); } return at; }) == Kind::kNotFinite);
 }
 
+TEST("actor shake: a beam of its own moves the middle of what is drawn, not its bone: only the bone is judged")
+{
+	// The rig, 2026-12-24: Ada's drawn middle 412 to 451 units off in up to 93 of 180 frames, she neither knocked nor jumping.
+	const auto beam = [](int a_i) { auto at = Standing(); at.firing = a_i / 45 % 2 != 0; at.drawn = at.body; at.drawn.x += at.firing ? 450.0f : 0.0f; return at; };
+	Book                          book;
+	ActorShake::Clock::time_point now{};
+	const auto                    quiet = Play(book, 200, now, beam);
+	REQUIRE(quiet.size() == 1);
+	CHECK(quiet[0].kind == Kind::kSteady);
+	CHECK(quiet[0].counts.bodyOff == 0);
+	CHECK(quiet[0].counts.farthestDrawn >= 450.0f);
+	CHECK(quiet[0].counts.firing > 0);
+	const auto thrown = [&](int a_i) { auto at = beam(a_i); at.body.x += at.firing ? 450.0f : 0.0f; return at; };
+	CHECK(First(thrown) == Kind::kBodyOff);
+	CHECK(First([&](int a_i) { auto at = thrown(a_i); at.bone = false; return at; }) == Kind::kSteady);  // no bone to go by
+	CHECK(First([&](int a_i) { auto at = beam(a_i); at.bone = false; at.body.x = std::numeric_limits<float>::quiet_NaN(); return at; }) == Kind::kSteady);
+}
+
+TEST("actor shake: falls while beaten down in a fight, or within 5 s of it, are the fight's; later ones count again")
+{
+	const auto falling = [](int a_i) { auto at = Standing(); at.knocked = a_i / 20 % 2 != 0; return at; };
+	CHECK(First(falling) == Kind::kFalls);
+	CHECK(First([&](int a_i) { auto at = falling(a_i); at.down = at.beaten = a_i < 30; return at; }) == Kind::kSteady);
+	Book                          book;
+	ActorShake::Clock::time_point now{};
+	const auto                    reports = Play(book, 800, now, [&](int a_i) { auto at = falling(a_i); at.down = at.beaten = a_i < 30; return at; });
+	REQUIRE(reports.size() >= 2);
+	CHECK(reports[0].kind == Kind::kSteady);
+	CHECK(reports[1].kind == Kind::kFalls);  // still at it past the 5 s
+}
+
 TEST("actor shake: jumps to and fro are counted with their way and length")
 {
 	Book                          book;
