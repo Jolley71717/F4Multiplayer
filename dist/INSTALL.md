@@ -159,7 +159,7 @@ you pick another.
 
 Only in the ini: `sTransport`, `iPort` and `sServerAddress` (the menu's *Join by address* needs none of them),
 `sIgnoredPlugins`, `sQuestModsLeftOut`, `iPuppetBaseForm` and `iMyAppearance` (plugin names and form ids, typed rather than chosen),
-`iFastLoadingSeconds`, and the ones for the mod's developers and bug reports (`bMenuIcons`, `bMenuBadges`,
+`iFastLoadingSeconds`, `bPingHintShown` (kept by the mod itself), and the ones for the mod's developers and bug reports (`bMenuIcons`, `bMenuBadges`,
 `bSharedRolls`, `bChainHooks`, `iHangSeconds`, `bHangDump`, `bCrashReport`, `sLogLevel`, `bDevChannel`, `iDevChannelPort`).
 
 ### Host settings
@@ -388,6 +388,8 @@ These change only your own game. Set them as you like; friends don't need the sa
 - `sTransport` (auto), `sServerAddress` (empty), `bDirectJoin` (false) and `bHost`: how you join or host. See
   [Joining by address](#joining-by-address-without-steam-friends-on-a-lan-or-over-a-vpn).
 
+`bPingHintShown` is the mod's own note that the hint about the ping key was shown; `false` shows it once more.
+
 The rest (`bMenuIcons`, `iHangSeconds`, `bHangDump`, `sLogLevel`, `bDevChannel`, `iDevChannelPort`) is for the
 mod's developers and bug reports: leave them alone unless you are asked to change one.
 
@@ -465,7 +467,7 @@ At start-up the mod checks the game's version (it needs exactly 1.11.240) and th
 | F1 | Multiplayer menu (also the MULTIPLAYER entry in the game's main and pause menus): host a session, join a friend who's hosting, see who's in the session, and switch friendly fire, shared story, voice chat, spoken lines, compass markers and fast loading (saved to the ini). See `docs/MENU.md` |
 | F6 | Player list: where everyone is, how far and which way, their health and level |
 | F7 | Teleport to a friend: tap to choose who, then hold for a second to go there. While you're down: hold to give up |
-| F8 | Ping what you are looking at: an enemy, an item lying there, a friend, or the spot under your crosshair ("over here!" when you aim at the sky). You and your friends see it on the compass as a ring in your marker's color for 15 seconds, with a line naming it and how far away it is ("Raider (23 m NE)"). An enemy you ping is the same one in every game. A new ping replaces your last; one a second at most |
+| F8 | Ping what you are looking at: an enemy, an item lying there, a friend, or the spot under your crosshair. **Tap** for "Look here" ("Loot" on an item lying there), **tap twice** for "Enemy here", **hold** for "Going here". For 15 seconds you and your friends see an icon there (a white arrow, gold for loot; a red cross for an enemy; two green chevrons for where you're going) with how far it is in your marker's color, held at the edge of the screen while it is out of view, a ring on the compass, and a line naming it ("Enemy here: Raider (23 m NE)"). An enemy you ping is the same one in every game. A new ping replaces your last, one a second at most; a tap with your crosshair on your own mark takes it away. A mouse button works too: pick it in the F1 menu under Controls |
 | F2, F3, F4 | Emotes: point, cheer, clap. Your friends see your stand-in do it. Not in power armor: they slid the view sideways there, so the key says so and does nothing |
 | F10 | Where are my friends: a line each with their distance and direction ("Sam: 240 m NE"), or the place they are in when it is elsewhere |
 

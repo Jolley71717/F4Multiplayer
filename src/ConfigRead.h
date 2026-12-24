@@ -284,6 +284,8 @@ namespace Config
 				a_settings.compassMarkers = detail::ParseBool(value);
 			} else if (key == "bTalkHud") {
 				a_settings.talkHud = detail::ParseBool(value);
+			} else if (key == "bPingHintShown") {
+				a_settings.pingHintShown = detail::ParseBool(value);
 			} else if (key == "bMenuIcons") {
 				a_settings.menuIcons = detail::ParseBool(value);
 			} else if (key == "bMenuBadges") {

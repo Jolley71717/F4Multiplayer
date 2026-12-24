@@ -424,7 +424,11 @@ namespace
 		RateWindow                 rate;
 		std::optional<Protocol::PlayerStatus> status;
 		Clock::time_point          statusAt{};  // when it came
-		Clock::time_point          lastPing{};
+		// Their pings and the words about them (Protocol::PingWord), and whether a ping of theirs is up for a word to be about.
+		TokenBucket                pings{ Protocol::PING_SERVER_BURST, 1.0 / std::chrono::duration<double>(Protocol::PING_SERVER_GAP).count() };
+		TokenBucket                pingWords{ Protocol::PING_WORD_BURST, 2.0 / std::chrono::duration<double>(Protocol::PING_SERVER_GAP).count() };
+		bool                       pingRefused = false;  // their last one was not passed on
+		bool                       pinged = false;
 		Clock::time_point          lastRename{};  // a name changes twice a second at most (a game sends one on a change only, once a second)
 		Clock::time_point          loadOrderSent{};  // when the session's load order last went to them (LOAD_ORDER_INTERVAL)
 		std::optional<std::string> pendingName;   // cleaned; waits for RENAME_INTERVAL to pass (flushRename)
@@ -6048,17 +6052,34 @@ void Server::Run()
 	};
 
 	const auto handlePing = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
-		const auto now = Clock::now();
-		if (!allowEvent(a_player) || now - a_player.lastPing < Protocol::PING_SERVER_GAP) {
+		a_player.pingRefused = true;  // until it goes on
+		if (!allowEvent(a_player)) {
 			return;
 		}
 		auto ping = Protocol::DecodePing(a_data);
-		if (!ping) {
+		if (!ping || !a_player.pings.Take(Clock::now())) {
 			return;
 		}
-		a_player.lastPing = now;
+		a_player.pinged = true;
+		a_player.pingRefused = false;
 		ping->playerId = a_player.id;
 		broadcast(Protocol::Encode(*ping, Protocol::MessageType::kPinged), true, a_player.key);
+	};
+
+	// About the sender's own ping, whoever the message names. What a refused ping means says nothing of the one the others
+	// still show; that it is gone does, as the sender shows neither.
+	const auto handlePingWord = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto word = Protocol::DecodePingWord(a_data);
+		const bool gone = word && word->word == Protocol::PingWord::GONE;
+		if (!word || !a_player.pinged || (a_player.pingRefused && !gone) || !a_player.pingWords.Take(Clock::now())) {
+			return;
+		}
+		a_player.pinged = !gone;
+		word->playerId = a_player.id;
+		broadcast(Protocol::Encode(*word, Protocol::MessageType::kPingWordOf), true, a_player.key);
 	};
 
 	// The name a player asked for last (pendingName) becomes theirs and is told to the others, two a second at most:
@@ -7698,6 +7719,9 @@ void Server::Run()
 			break;
 		case MessageType::kPing:
 			handlePing(a_player, a_data);
+			break;
+		case MessageType::kPingWord:
+			handlePingWord(a_player, a_data);
 			break;
 		case MessageType::kReportLine:
 			handleLine(a_player, a_data);

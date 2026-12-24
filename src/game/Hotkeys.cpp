@@ -6,6 +6,7 @@
 #include "game/GameStop.h"
 #include "game/KeyWatch.h"
 #include "game/OpenMenus.h"
+#include "game/PingKey.h"
 #include "net/ModDiff.h"
 
 // user32/kernel32 (windows.h clashes with CommonLibF4's names).
@@ -41,6 +42,7 @@ namespace Hotkeys
 		Key list;
 		Key teleport;
 		Key ping;
+		PingGestures::PolledKey pingTouch;  // what its taps and holds come to
 		Key where;
 		Key emotePoint;
 		Key emoteCheer;
@@ -108,6 +110,13 @@ namespace Hotkeys
 		bool IsDown(std::uint32_t a_vk)
 		{
 			return a_vk != 0 && a_vk < 256 && (GetAsyncKeyState(static_cast<int>(a_vk)) & 0x8000) != 0;
+		}
+
+		// Whether it went down since this was last asked for it: a tap within one frame is never seen down. IsDown asks the
+		// same, so this comes first.
+		bool PressedSince(std::uint32_t a_vk)
+		{
+			return a_vk != 0 && a_vk < 256 && (GetAsyncKeyState(static_cast<int>(a_vk)) & 0x0001) != 0;
 		}
 
 		// Why a hotkey that went down was not taken, for the log.
@@ -178,8 +187,8 @@ namespace Hotkeys
 		GameKeys::LogOurs();
 		bool anyHotkey = false;
 
-		// Pressed: fires when the key goes down.
-		const auto press = [&](Key& a_key, std::uint32_t a_vk, Action a_action, std::string_view a_name) {
+		// Whether the key went down now, and is ours to take.
+		const auto pressed = [&](Key& a_key, std::uint32_t a_vk, std::string_view a_name) {
 			const bool physical = IsDown(a_vk);
 			const bool down = active && !chord && physical;
 			anyHotkey |= physical;
@@ -192,16 +201,29 @@ namespace Hotkeys
 				}
 			}
 			// As it goes down, not when what blocked it ends with the key still held: the menu key that closes our menu would open it again.
-			if (down && !a_key.physical) {
-				actions.push_back(a_action);
-			} else if (physical && !a_key.physical && !down) {
+			const bool fresh = down && !a_key.physical;
+			if (physical && !a_key.physical && !down) {
 				++blockedPresses;  // Describe says why
 			}
 			a_key.physical = physical;
+			return fresh;
+		};
+		// Fires when the key goes down.
+		const auto press = [&](Key& a_key, std::uint32_t a_vk, Action a_action, std::string_view a_name) {
+			if (pressed(a_key, a_vk, a_name)) {
+				actions.push_back(a_action);
+			}
 		};
 		press(menu, settings.keyMenu, Action::kMenu, "menu");
 		press(list, settings.keyPlayerList, Action::kPlayerList, "player list");
-		press(ping, settings.keyPing, Action::kPing, "ping");
+		// Ping: a tap, a second tap and a hold mean different things.
+		{
+			const bool since = PressedSince(settings.keyPing) && polls > 1;  // the first look has no last one
+			(void)pressed(ping, settings.keyPing, "ping");
+			if (const auto touch = pingTouch.Look(ping.physical, since, active && !chord, now)) {
+				actions.push_back(touch->again ? Action::kPingEnemy : touch->meaning == PingGestures::Meaning::kGoing ? Action::kPingGoing : Action::kPing);
+			}
+		}
 		press(where, settings.keyWhere, Action::kWhere, "where");
 		press(emotePoint, settings.keyEmotePoint, Action::kEmotePoint, "emote point");
 		press(emoteCheer, settings.keyEmoteCheer, Action::kEmoteCheer, "emote cheer");
