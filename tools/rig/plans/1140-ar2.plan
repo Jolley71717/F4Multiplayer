@@ -165,8 +165,12 @@ step job
 need host 'stages $JOB' 'done'
 dc vm net leave
 wait 6
-dc host queststart $JOB -- set-up by the dev channel
-need host 'quests edid:AR_RQ02' 'running=true'
+# The job takes its place by chance of 48, and 18 of them have no marker it can use, so the game refuses about 3 starts in 8 and clears
+# all of it. Each try is a new pick.
+until host 'quests edid:AR_RQ02' 'running=true' 15
+dc host queststart $JOB -- set-up by the dev channel, the friend away
+wait 3
+enduntil
 wait 5
 dc host console setstage AR_RQ02 100
 wait 8
