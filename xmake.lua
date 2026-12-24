@@ -44,7 +44,8 @@ add_requires("enet v1.3.18")  -- pinned: a new enet release must not slip into a
 -- one release, whose source tarball xmake-repo's package checks by SHA-256 (1.0.22's is
 -- adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349, as on the release's GitHub page). Always built here
 -- from that source: build = true takes no prebuilt binary from xmake's mirror, system = false no copy installed on the
--- machine. On Linux its configure script runs (autoconf, automake, libtool and pkg-config, from the system).
+-- machine. On Linux its configure script runs (autoconf, automake, libtool and pkg-config: from the
+-- system where the program is found, on Ubuntu with libtool-bin too; else xmake downloads them from GNU's servers).
 add_requires("libsodium 1.0.22", { build = true, system = false })
 
 -- keep the build machine's paths (and so the user name) out of the binaries: __FILE__ loses the
