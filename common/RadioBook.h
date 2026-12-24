@@ -189,4 +189,46 @@ namespace RadioBook
 		Stations      stations;
 		std::uint16_t sequence = 0;
 	};
+
+	// The radio on each player's Pip-Boy, for the friends who stand near them (RadioState::kPipBoy): on, and its frequency.
+	class PipBoys
+	{
+	public:
+		// What the others are to hear of a report; nothing when they know it.
+		std::optional<RadioState> Report(std::uint32_t a_player, const RadioState& a_report)
+		{
+			const bool on = (a_report.flags & RadioState::kOn) != 0 && a_report.frequency > 0.0f;
+			const auto at = tuned.find(a_player);
+			if (on ? at != tuned.end() && at->second == a_report.frequency : at == tuned.end()) {
+				return std::nullopt;
+			}
+			if (on) {
+				tuned.insert_or_assign(a_player, a_report.frequency);
+			} else {
+				tuned.erase(at);
+			}
+			return Of(a_player);
+		}
+
+		std::optional<RadioState> Left(std::uint32_t a_player) { return Report(a_player, {}); }
+
+		// Every radio that is on, for one who joins.
+		[[nodiscard]] std::vector<RadioState> All() const
+		{
+			std::vector<RadioState> out;
+			for (const auto& [player, frequency] : tuned) {
+				out.push_back(Of(player));
+			}
+			return out;
+		}
+
+	private:
+		[[nodiscard]] RadioState Of(std::uint32_t a_player) const
+		{
+			const auto at = tuned.find(a_player);
+			return { .playerId = a_player, .kind = RadioState::kPipBoy, .flags = static_cast<std::uint8_t>(at != tuned.end() ? RadioState::kOn : 0), .frequency = at != tuned.end() ? at->second : 0.0f };
+		}
+
+		std::map<std::uint32_t, float> tuned;  // by the player, the frequency; none: off
+	};
 }

@@ -773,6 +773,7 @@ void Server::Run()
 	BenchNumbersBook::Book                                benchNumbers;   // what the host's settlements' workshop bars show, as its game said (protocol 74; not saved: its game says again)
 	SettlerRoster::Book                                   settlerRoster;  // the settlers of the host's settlements, as its game said (protocol 76; not saved: its game says again)
 	SettlerTransfers::Heard                               hostSettlements;  // the host's settlements and Local Leader rank, as its game said (the same)
+	RadioBook::PipBoys                                    pipBoys;        // whose Pip-Boy radio is on, and where (not saved)
 	RadioBook::Book                                       radio;          // who leads each radio station and what plays on it (not saved: each game says again)
 	TimeScaleBook::Book                                   timeScales;     // who is in VATS and how fast each game runs (not saved: each game says again after its welcome)
 	const float                                           groupVatsSpeed = TimeScaleBook::GroupSpeed(options.groupVatsSpeed > 0.0f, options.groupVatsSpeed);
@@ -2154,6 +2155,9 @@ void Server::Run()
 			std::vector<RadioBook::Word> words;
 			radio.Left(a_player.id, words);
 			tellRadio(words);
+			if (const auto off = pipBoys.Left(a_player.id)) {
+				broadcast(Protocol::Encode(*off, Protocol::MessageType::kRadio), true, a_player.key);
+			}
 		}
 		answerRoutedTo(a_player.id);
 		// The host's game: what it said of settlements, and its attacks, go with it. The others forget them all (their
@@ -2644,6 +2648,9 @@ void Server::Run()
 		// speed before anyone is in VATS, so its own VATS is slowed at once).
 		send(a_player.key, Protocol::Encode(timeScales.Table(groupVatsSpeed)), true);
 		// ... which radio stations somebody leads and what plays there, so a radio switched on follows from its first moment.
+		for (const auto& tuned : pipBoys.All()) {
+			send(a_player.key, Protocol::Encode(tuned, Protocol::MessageType::kRadio), true);
+		}
 		for (const auto station : radio.All()) {
 			send(a_player.key, Protocol::Encode(radio.For(station, a_player.id, Clock::now()), Protocol::MessageType::kRadio), true);
 		}
@@ -5704,6 +5711,12 @@ void Server::Run()
 			return;
 		}
 		const auto report = Protocol::DecodeRadioState(a_data);
+		if (report && report->kind == Protocol::RadioState::kPipBoy) {
+			if (const auto told = pipBoys.Report(a_player.id, *report)) {
+				broadcast(Protocol::Encode(*told, Protocol::MessageType::kRadio), true, a_player.key);
+			}
+			return;
+		}
 		if (!report || report->kind != Protocol::RadioState::kStation) {
 			return;
 		}

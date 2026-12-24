@@ -187,4 +187,86 @@ namespace RadioLayout
 		static REL::Relocation<void(RE::BSSoundHandle*, std::uint32_t)> fn{ REL::ID(2267068) };  // +162E4C0
 		fn(&a_handle, a_to);
 	}
+
+	// A radio: the player's, one placed in the world, or any reference made one with AddReceiver.
+	struct Receiver
+	{
+		RE::BSTHashMap<std::uint32_t, void*> signals;    // 00 by the transmitter's handle
+		std::uint64_t                        sound;      // 30 its static's
+		std::uint32_t                        ref;        // 38
+		std::uint32_t                        pad3C;      // 3C
+		RE::BGSSoundOutput*                  output;     // 40
+		float                                station;    // 48 the frequency it has locked on, 0 for none
+		float                                dial;       // 4C
+		float                                volume;     // 50
+		std::uint32_t                        unk54[2];   // 54
+		bool                                 on;         // 5C
+		bool                                 noStatic;   // 5D
+	};
+	static_assert(offsetof(Receiver, ref) == 0x38);
+	static_assert(offsetof(Receiver, output) == 0x40);
+	static_assert(offsetof(Receiver, station) == 0x48);
+	static_assert(offsetof(Receiver, on) == 0x5C);
+
+	// Each radio there is, under Lock. Their map lies behind the transmitters' (+2F31488) and has no ID of its own.
+	template <class F>
+	void ForEachReceiver(F&& a_each)
+	{
+		using Receivers = RE::BSTHashMap<std::uint32_t, Receiver*>;
+		RE::BSAutoReadLock l{ Lock() };
+		for (const auto& [handle, receiver] : *reinterpret_cast<const Receivers*>(AllTransmitters() + 1)) {
+			if (receiver) {
+				a_each(handle, *receiver);
+			}
+		}
+	}
+
+	// Whether some radio that a_counts(its handle) hears this transmitter: on, locked on its frequency, its signal audible there.
+	template <class F>
+	[[nodiscard]] bool IsHeardBy(RE::TESObjectREFR* a_transmitter, F&& a_counts)
+	{
+		static REL::Relocation<bool(const Receiver*, const Transmitter*)> hears{ REL::ID(2227744) };  // +BE2320
+		const auto                                                       handle = a_transmitter->GetHandle().get_handle();
+		RE::BSAutoReadLock                                               l{ Lock() };
+		const auto                                                       at = AllTransmitters()->find(handle);
+		bool                                                             heard = false;
+		if (at != AllTransmitters()->end() && at->second) {
+			ForEachReceiver([&](std::uint32_t a_receiver, const Receiver& a_radio) { heard = heard || (a_counts(a_receiver) && hears(&a_radio, at->second)); });
+		}
+		return heard;
+	}
+
+	// These two take the lock for writing: never inside a read. AddReceiver also changes a radio there is. It writes no extra
+	// data, so nothing of it is saved, and the game doesn't take such a radio away by itself.
+	inline void AddReceiver(RE::TESObjectREFR* a_ref, const RE::TESObjectACTIDefs::RadioReceiverData& a_settings)
+	{
+		static REL::Relocation<void(RE::TESObjectREFR*, const RE::TESObjectACTIDefs::RadioReceiverData*)> fn{ REL::ID(2227664) };  // +BDA3D0
+		fn(a_ref, &a_settings);
+	}
+
+	inline void RemoveReceiver(RE::TESObjectREFR* a_ref)
+	{
+		static REL::Relocation<void(RE::TESObjectREFR*)> fn{ REL::ID(2227665) };  // +BDA580
+		fn(a_ref);
+	}
+
+	// The reference a radio's handle stands for, none once it is gone.
+	inline RE::NiPointer<RE::TESObjectREFR> ByHandle(const std::uint32_t& a_handle)
+	{
+		static_assert(sizeof(RE::ObjectRefHandle) == sizeof(a_handle));
+		return reinterpret_cast<const RE::ObjectRefHandle&>(a_handle).get();
+	}
+
+	// The player's Pip-Boy.
+	inline bool IsPlayersOn()
+	{
+		static REL::Relocation<bool()> fn{ REL::ID(2227674) };  // +BDB080
+		return fn();
+	}
+
+	inline float PlayersFrequency()
+	{
+		static REL::Relocation<float()> fn{ REL::ID(2227670) };  // +BDAB70
+		return fn();
+	}
 }
