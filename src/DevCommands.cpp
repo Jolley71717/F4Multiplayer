@@ -54,6 +54,7 @@
 #include "game/MovedObjects.h"
 #include "game/FrameStats.h"
 #include "game/GpuWatch.h"
+#include "game/UiPingHud.h"
 #include "game/UiTalkHud.h"
 #include "game/Perf.h"
 #include "game/GraphInfo.h"
@@ -4687,7 +4688,7 @@ namespace DevCommands
 			return WeaponFire::LogAnimationEvents(!args.empty() && args[0] == "on");
 		}
 
-		// party list|pick|go|ping: what the multiplayer hotkeys do.
+		// party list|pick|go|ping|enemy|going: what the multiplayer hotkeys do (enemy: the second tap of the ping key; going: its hold).
 		std::string PartyCommand(std::string_view a_args)
 		{
 			if (a_args == "list") {
@@ -4697,9 +4698,13 @@ namespace DevCommands
 			} else if (a_args == "go") {
 				Party::TeleportToTarget();
 			} else if (a_args == "ping") {
-				Party::SendPing();
+				Party::TouchPing({});
+			} else if (a_args == "enemy") {
+				Party::TouchPing({ PingGestures::Meaning::kEnemy, true });
+			} else if (a_args == "going") {
+				Party::TouchPing({ PingGestures::Meaning::kGoing, false });
 			} else if (!a_args.empty()) {
-				return "error: usage: party [list|pick|go|ping]";
+				return "error: usage: party [list|pick|go|ping|enemy|going]";
 			}
 			return Party::Describe();
 		}
@@ -6421,6 +6426,11 @@ namespace DevCommands
 			return UiTalkHud::Describe();
 		}
 
+		std::string PingHudState(std::string_view)
+		{
+			return UiPingHud::Describe();
+		}
+
 		struct Entry
 		{
 			std::string_view name;
@@ -6430,6 +6440,7 @@ namespace DevCommands
 		constexpr std::array COMMANDS{
 			Entry{ "status", Status },
 			Entry{ "talkhud", TalkHudState },
+			Entry{ "pinghud", PingHudState },
 			Entry{ "frames", Frames },
 			Entry{ "perf", PerfStats },
 			Entry{ "stall", Stall },
