@@ -426,7 +426,7 @@ namespace Text
 		{ "menu.bug_report", "Write a bug report" },
 		{ "menu.bug_report_hint", "Your logs and crash reports in one file for GitHub, with names, IDs and addresses taken out." },
 		{ "report.written", "Multiplayer: bug report written: {file}, next to F4Multiplayer.log (Documents/My Games/Fallout4/F4SE). Attach that one file to your bug report." },
-		{ "report.after_problem", "Multiplayer: the game crashed or froze, so a bug report is ready to attach: {file}, next to F4Multiplayer.log (Documents/My Games/Fallout4/F4SE)." },
+		{ "report.after_problem", "Multiplayer: the game crashed or froze, so a bug report is ready to attach: {file}, next to F4Multiplayer.log." },
 		{ "report.failed", "Multiplayer: the bug report couldn't be written (F4Multiplayer.log says why)" },
 		{ "menu.report_written", "Bug report written" },
 		{ "menu.report_written_text", "{file} is next to F4Multiplayer.log, in Documents/My Games/Fallout4/F4SE. Attach that one file to your bug report." },

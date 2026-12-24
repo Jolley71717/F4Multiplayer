@@ -350,7 +350,7 @@ These change only your own game. Set them as you like; friends don't need the sa
   device they play on. `bTalkHud` (true): a microphone on the HUD while you talk. All three are on the menu's Voice page (Settings > Voice).
 - `iFriendRadioVolume` (50): how loud the radios and holotapes on friends' Pip-Boys are for you, in percent (0: you hear none). On the menu's Voice page.
 - `bSpokenLines` (true): hear what's said near you in a friend's game.
-- `bCompassMarkers` (true): friends' markers on your compass.
+- `bCompassMarkers` (true): friends' markers on your compass, with an arrow for a friend above or below you.
 - `bFriendFaces` (true): friends' stand-ins wear their own face. Off, they all have the settler's face.
 - `bGrenadeInHand` (true): a friend's grenade is seen in their stand-in's hand as they throw.
 - `bFriendShotTrails` (true): a friend's bullets (with their tracers) and laser beams are seen in flight from their

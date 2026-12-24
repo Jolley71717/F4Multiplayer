@@ -29,11 +29,16 @@ namespace Hud
 	[[nodiscard]] UiHold::Hold Holding();
 
 	// Shows the next waiting message. Called only from inside the HUD's own update (Compass hooks it),
-	// the one place the HUD is written without racing the engine.
-	void OnHudAdvance();
+	// the one place the HUD is written without racing the engine. a_free: no other menu is up that has the HUD
+	// rearranged (the notice to be read is left alone then).
+	void OnHudAdvance(RE::IMenu* a_hud, bool a_free);
 
 	// Queues a notification for the HUD. Any thread. Not logged: many of these name players.
 	void Notify(const std::string& a_message);
+
+	// The same, kept up for at least five seconds (NoticeHold.h). Other notices wait behind it: only for one that is rare
+	// and must be read. Any thread.
+	void NotifyToRead(const std::string& a_message);
 
 	[[nodiscard]] std::string Describe();
 }
