@@ -5,7 +5,7 @@
 # Pip-Boy should be? `radio friends 00082790` in the VM's game tries the other output model, and
 # *Friends' radios* on its Voice page the volume. A stand-in replaced while it plays (the host gets into power armor) must leave no
 # sound behind where it stood. The readings are the "FRIEND:" lines.
-title  A friend's Pip-Boy radio is heard from their stand-in
+title  The radio on a friend Pip-Boy is heard from their stand-in
 pr     1211
 cell   SanctuaryExt
 restore latest

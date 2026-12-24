@@ -5,7 +5,7 @@
 # stand-in, does it fade as the VM walks away, is it as loud as it should be next to a friend's radio?
 # Read in the VM's log as well: no line "(reported)" for a line of the tape, which would play it a second time.
 # The readings are the "TAPE:" lines.
-title  A friend's holotape is heard from their stand-in
+title  The holotape a friend plays is heard from their stand-in
 pr     1213
 cell   SanctuaryExt
 restore latest
