@@ -1,7 +1,8 @@
 #pragma once
 
 // Messages that only count one after another, for ServerFuzz to start from: who sends each (1 the host's game or, with
-// nobody hosting, a player; 2 and 3 players; 0: time passes, by the first byte in half seconds). The players' IDs are 1 to
+// nobody hosting, a player; 2 and 3 players; 4 a stranger; 0: time passes, by the first byte in half seconds; with a password set,
+// -4 and so on: that peer answers the challenge, the bytes say how, see ServerFuzz.cpp). The players' IDs are 1 to
 // 3 too, as they join in that order.
 
 #include "ProtocolSamples.h"
@@ -19,7 +20,7 @@ namespace Scenarios
 	struct Scenario
 	{
 		std::string                        name;
-		std::uint8_t                       setup = 0;  // 1: nobody hosts
+		std::uint8_t                       setup = 0;  // 1: nobody hosts; 2: a password is set
 		std::vector<std::pair<int, Bytes>> steps;
 	};
 
@@ -53,6 +54,21 @@ namespace Scenarios
 			drop.nonce = 8;
 			const auto droppedToo = Encode(drop, MT::kReportDrop);
 
+			constexpr std::uint32_t STATION = 0x0001E8B2, TAPE = 0x0001E8B3, SONG = 0x0001E8B4, INFO = 0x0001E8B5, VOICE = 0x0002C001;
+			const auto              radio = [](const RadioState& a_state) { return Encode(a_state, MT::kReportRadio); };
+			RadioState              song{ .flags = RadioState::kOn, .item = 1, .source = STATION, .sound = SONG, .positionMs = 5000, .durationMs = 180000 };
+			const auto              plays = radio(song);
+			song.sequence = 1;
+			const auto playsOn = radio(song);
+			const auto yields = radio({ .flags = RadioState::kOn | RadioState::kYielded, .sequence = 1, .item = 1, .source = STATION });
+			const auto line = radio({ .flags = RadioState::kOn, .sequence = 2, .item = 2, .source = STATION, .info = INFO, .response = 1, .voiceType = VOICE, .positionMs = 100, .durationMs = 4000 });
+			const auto listens = radio({ .flags = RadioState::kOn, .source = STATION });
+			const auto switchedOff = radio({ .source = STATION });
+			const auto pipBoy = radio({ .kind = RadioState::kPipBoy, .flags = RadioState::kOn, .frequency = 98.0f });
+			const auto pipBoyOff = radio({ .kind = RadioState::kPipBoy });
+			const auto tape = radio({ .kind = RadioState::kTape, .flags = RadioState::kOn, .item = 1, .source = TAPE, .info = INFO, .response = 1, .voiceType = VOICE, .durationMs = 9000 });
+			const auto tapeOff = radio({ .kind = RadioState::kTape });
+
 			const Bytes second{ 2 };
 			return std::vector<Scenario>{
 				// A frame shared, asked for, lent and brought back; then asked for again and refused.
@@ -72,9 +88,16 @@ namespace Scenarios
 				// Damage on an NPC another game runs: answered by its runner, the runner changes, and it dies.
 				{ "damage", 0, { { 2, stand(1000.0f) }, { 3, stand(1100.0f) }, { 2, claim(ClaimReason::kUnowned) }, { 3, hit(7) }, { 2, Encode(DamageAnswer{ NPC, 7, 3, DamageAnswer::Why::kApplied, 0.25f }, MT::kReportDamageAnswer) },
 									   { 0, Bytes{ 20 } }, { 3, claim(ClaimReason::kInteract) }, { 2, hit(1) }, { 3, Encode(ActorDeath{ .refId = NPC, .x = 1050.0f }, MT::kReportDeath) }, { 2, hit(2) } } },
+				// Two on one station, the host wishes for the lead and gets it; their Pip-Boys, and a holotape each plays.
+				{ "radio", 0, { { 2, plays }, { 3, listens }, { 2, playsOn }, { 2, pipBoy }, { 3, pipBoy }, { 1, listens }, { 0, second }, { 2, yields }, { 1, line }, { 2, tape }, { 3, tape }, { 0, Bytes{ 30 } },
+									  { 1, switchedOff }, { 3, pipBoyOff }, { 2, tapeOff }, { 2, switchedOff }, { 3, switchedOff } } },
+				// The password: a stranger answers wrongly, with an old answer, and rightly, and speaks; a player whose answer is changed.
+				{ "password", 2, { { 4, stand(1000.0f) }, { -4, Bytes{ 0, 1 } }, { -4, Bytes{ 1 } }, { 0, Bytes{ 200 } }, { -4, {} }, { 4, stand(1000.0f) }, { -2, Bytes{ 0, 0, 0xFF } }, { 0, second }, { -3, {} } } },
+				{ "dedicated-password", 3, { { -1, Bytes{ 0, 1 } }, { 0, second }, { -2, {} }, { 3, stand(1000.0f) } } },
 				// Nobody hosts: what only a host's game may say or answer, and what goes on without one.
 				{ "dedicated", 1, { { 1, Encode(StorageListing{ CHEST, 0, { { STIMPAK, 5 } } }, MT::kReportStorage) }, { 2, put(-2) }, { 2, Encode(WorkshopRequest{ 0, 5, WorkshopRequestOp::kBuild, BENCH, LAMP }, MT::kReportWorkshopRequest) },
-										  { 1, stand(1000.0f) }, { 1, dropped }, { 1, took(1, DropClaim::kPlaced) }, { 2, stand(1100.0f) }, { 2, took(1, DropClaim::kTake) }, { 3, Encode(WorldRequest{}) }, { 0, second } } },
+										  { 1, stand(1000.0f) }, { 1, dropped }, { 1, took(1, DropClaim::kPlaced) }, { 2, stand(1100.0f) }, { 2, took(1, DropClaim::kTake) }, { 3, Encode(WorldRequest{}) }, { 0, second },
+										  { 1, Encode(StoryOffer{ 3 }, MT::kStoryOffer) }, { 0, second } } },
 			};
 		}();
 		return all;

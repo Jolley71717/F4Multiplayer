@@ -205,6 +205,7 @@ namespace ProtocolSamples
 			s.push_back({ "RadioState song", Encode(RadioState{ .playerId = 2, .flags = RadioState::kOn, .sequence = 7, .item = 3, .source = REF_A, .sound = REF_B, .positionMs = 12000, .durationMs = 180000 }, type), D(DecodeRadioState) });
 			s.push_back({ "RadioState line", Encode(RadioState{ .playerId = 2, .flags = RadioState::kOn, .sequence = 7, .item = 4, .source = REF_A, .info = 0x0001ABCD, .response = 2, .voiceType = 0x0001CC01, .positionMs = 500 }, type), D(DecodeRadioState) });
 			s.push_back({ "RadioState pip-boy", Encode(RadioState{ .playerId = 2, .kind = RadioState::kPipBoy, .flags = RadioState::kOn, .frequency = 98.5f }, type), D(DecodeRadioState) });
+			s.push_back({ "RadioState tape", Encode(RadioState{ .playerId = 2, .kind = RadioState::kTape, .flags = RadioState::kOn, .item = 1, .source = REF_A, .info = 0x0001ABCD, .response = 1, .voiceType = 0x0001CC01, .positionMs = 700, .durationMs = 9000 }, type), D(DecodeRadioState) });
 		}
 		s.push_back({ "ReportLoading", Encode(Loading{ 0, LoadingKind::kDoor, 1234 }, MT::kReportLoading), D(DecodeLoading), false });
 		s.push_back({ "PlayerLoading", Encode(Loading{ 4, LoadingKind::kFastTravel, 1234 }, MT::kPlayerLoading), D(DecodeLoading), false });
@@ -236,6 +237,7 @@ namespace ProtocolSamples
 		for (const auto type : { MT::kReportWorkshopAnswer, MT::kWorkshopAnswer }) {
 			s.push_back({ "WorkshopAnswer applied", Encode(WorkshopAnswer{ 9, 3, WorkshopRequestOp::kBuild, WorkshopAnswer::Why::kApplied, REF_A, RUNTIME_REF }, type), D(DecodeWorkshopAnswer) });
 			s.push_back({ "WorkshopAnswer refused", Encode(WorkshopAnswer{ 9, 3, WorkshopRequestOp::kWire, WorkshopAnswer::Why::kNoSuchPiece, REF_A, 0 }, type), D(DecodeWorkshopAnswer) });
+			s.push_back({ "WorkshopAnswer no such form", Encode(WorkshopAnswer{ 10, 3, WorkshopRequestOp::kBuild, WorkshopAnswer::Why::kNoSuchForm, REF_A, REF_B }, type), D(DecodeWorkshopAnswer) });
 			s.push_back({ "WorkshopAnswer no settler", Encode(WorkshopAnswer{ 11, 3, WorkshopRequestOp::kAssign, WorkshopAnswer::Why::kNoSuchSettler, REF_A, 0 }, type), D(DecodeWorkshopAnswer) });
 			s.push_back({ "WorkshopAnswer no Local Leader", Encode(WorkshopAnswer{ 12, 3, WorkshopRequestOp::kSupplyLine, WorkshopAnswer::Why::kNoLocalLeader, REF_A, 0 }, type), D(DecodeWorkshopAnswer) });
 			s.push_back({ "WorkshopAnswer already linked", Encode(WorkshopAnswer{ 13, 3, WorkshopRequestOp::kSupplyLine, WorkshopAnswer::Why::kAlreadyLinked, REF_A, 0 }, type), D(DecodeWorkshopAnswer) });
@@ -261,6 +263,12 @@ namespace ProtocolSamples
 		for (const auto type : { MT::kPlayerHit, MT::kPlayerDamaged }) {
 			s.push_back({ "PlayerHit(npc)", Encode(PlayerHit{ 2, 12.5f, false, REF_A }, type), D(DecodePlayerHit) });
 			s.push_back({ "PlayerHit(player)", Encode(PlayerHit{ 2, 7.0f, true, 0 }, type), D(DecodePlayerHit) });
+			PlayerHit swing{ 2, 12.5f, false, REF_A };
+			swing.kind = HitKind::kMelee, swing.weapon = REF_B, swing.attack = "attackPowerStart", swing.flags = 0x40;
+			s.push_back({ "PlayerHit(melee)", Encode(swing, type), D(DecodePlayerHit) });
+			PlayerHit blast{ 2, 30.0f, false, REF_A };
+			blast.kind = HitKind::kExplosion, blast.weapon = REF_B, blast.explosion = 0x0001234A, blast.rawDamage = 90.0f, blast.blast = 5;
+			s.push_back({ "PlayerHit(explosion)", Encode(blast, type), D(DecodePlayerHit) });
 		}
 		for (const auto type : { MT::kReportShot, MT::kShotFired }) {
 			s.push_back({ "Shot", Encode(Shot{ 3, REF_A }, type), D(DecodeShot) });

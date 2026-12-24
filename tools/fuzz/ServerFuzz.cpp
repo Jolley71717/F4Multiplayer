@@ -1,68 +1,39 @@
 // A real server (common/Server.cpp) and four connections that say anything: the host's own game, two players let in, and
-// one that never said hello. The input is a list of steps, each a byte for what happens, two for a length, and as many
-// bytes; every input gets a server of its own, so a finding repeats from its file alone.
+// one that never said hello. The input is a list of steps (Steps.h); every input gets a server of its own, so a finding repeats from its file alone.
 
 #include "Scenarios.h"
 #include "Seeds.h"
-#include "ServerFixture.h"
+#include "Steps.h"
 
-#include <cstring>
+#include "CountedServer.h"  // last: it brings names of the plugin's that are the samples' too
 
-extern "C" std::size_t LLVMFuzzerMutate(std::uint8_t* a_data, std::size_t a_size, std::size_t a_max);
+#include <map>
 
 namespace
 {
 	constexpr std::uint64_t HOST = 0x1122334455667788ull;
 	constexpr PeerId        PEERS = 4;  // 1 the host's game, 2 and 3 players, 4 a stranger
-	constexpr std::size_t   MAX_STEPS = 64;
 
 	enum Kind : std::uint8_t
 	{
 		kPacket,   // the bytes, as a packet from the peer
-		kPacket2,  // (the same: most steps are packets)
+		kPacket2,  // the same; with a password set, the peer answers the server's challenge instead (Answer)
 		kTime,     // the server's clock moves on, by the first byte in half seconds
 		kRejoin,   // the peer's connection drops and comes back; all but the stranger say hello again
 		kKinds
 	};
 
-	struct Step
-	{
-		std::uint8_t  what = 0;
-		Seeds::Bytes  bytes;
-		Kind   kind() const { return static_cast<Kind>(what % kKinds); }
-		PeerId peer() const { return 1 + (what / kKinds) % PEERS; }
-	};
+	using Steps::Step;
 
-	// The input's first byte. Bit 0: nobody hosts (a dedicated server).
+	Kind   KindOf(const Step& a_step) { return static_cast<Kind>(a_step.what % kKinds); }
+	PeerId PeerOf(const Step& a_step) { return 1 + (a_step.what / kKinds) % PEERS; }
+
+	// The input's first byte. Bit 0: nobody hosts (a dedicated server). Bit 1: the session has a password.
+	constexpr std::uint8_t NO_HOST = 1, WITH_PASSWORD = 2;
 	std::uint8_t Setup(std::span<const std::uint8_t> a_data) { return a_data.empty() ? std::uint8_t{ 0 } : a_data[0]; }
 
-	std::vector<Step> Read(std::span<const std::uint8_t> a_data)
-	{
-		std::vector<Step> steps;
-		a_data = a_data.empty() ? a_data : a_data.subspan(1);
-		while (a_data.size() >= 3 && steps.size() < MAX_STEPS) {
-			const auto length = std::min<std::size_t>(a_data[1] | a_data[2] << 8, a_data.size() - 3);
-			steps.push_back({ a_data[0], { a_data.begin() + 3, a_data.begin() + 3 + static_cast<std::ptrdiff_t>(length) } });
-			a_data = a_data.subspan(3 + length);
-		}
-		return steps;
-	}
-
-	// The steps as an input again; those that don't fit in a_max are left out.
-	Seeds::Bytes Write(std::uint8_t a_setup, const std::vector<Step>& a_steps, std::size_t a_max)
-	{
-		Seeds::Bytes out{ a_setup };
-		for (const auto& step : a_steps) {
-			if (step.bytes.size() > 0xFFFF || out.size() + 3 + step.bytes.size() > a_max) {
-				continue;
-			}
-			out.push_back(step.what);
-			out.push_back(static_cast<std::uint8_t>(step.bytes.size()));
-			out.push_back(static_cast<std::uint8_t>(step.bytes.size() >> 8));
-			out.insert(out.end(), step.bytes.begin(), step.bytes.end());
-		}
-		return out;
-	}
+	// The types no input can bring to their handler, and why.
+	const std::map<std::string, std::string> NEVER{};
 
 	[[noreturn]] void Fault(const std::string& a_what)
 	{
@@ -70,13 +41,89 @@ namespace
 		std::abort();
 	}
 
-	void Join(TestServer::Fixture& a_f, PeerId a_peer)
+	constexpr std::string_view PASSWORD = "sweetroll";
+
+	// The server's answer to a password proved: counted with the messages it takes, which this type is none of.
+	constexpr std::uint8_t PROVED = TestServer::Type(Protocol::MessageType::kPasswordProof);
+
+	// What the server has sent a peer: a game must be able to read all of it.
+	std::vector<Seeds::Bytes> Heard(TestServer::Fixture& a_f, PeerId a_peer)
+	{
+		static const bool say = std::getenv("FUZZ_SAY") != nullptr;
+		auto              packets = a_f.fake->Take(a_peer);
+		for (const auto& packet : packets) {
+			if (say) {
+				std::fprintf(stderr, "to %u: type %d, %zu bytes\n", static_cast<unsigned>(a_peer), packet.empty() ? 0 : packet[0], packet.size());
+			}
+			if (!packet.empty() && packet[0] == PROVED) {
+				++handled[PROVED];
+			}
+			if (!Seeds::Decodes(packet)) {
+				Fault(std::format("the server sent peer {} a message of type {} ({} bytes) that no game can read", a_peer, packet.empty() ? 0 : packet[0], packet.size()));
+			}
+		}
+		return packets;
+	}
+
+	void Settle(TestServer::Fixture& a_f)
+	{
+		if (!a_f.fake->Settle()) {
+			Fault("the server stopped answering");
+		}
+	}
+
+	Protocol::Hello HelloOf(const TestServer::Fixture& a_f, PeerId a_peer)
+	{
+		auto hello = a_peer == 1 && a_f.hostIdentity != 0 ? a_f.HostHello("Host") : TestServer::Fixture::MakeHello(std::format("Player {}", a_peer), a_peer);
+		// The samples' plugin 05 is a mod's, which the session has to know before it takes anything of it.
+		hello.plugins = { "Fallout4.esm", "DLCRobot.esm", "DLCworkshop01.esm", "DLCCoast.esm", "DLCNukaWorld.esm", "MyMod.esp" };
+		return hello;
+	}
+
+	using Challenges = std::map<PeerId, Protocol::Challenge>;
+
+	// A hello from someone who comes by address, and the answer to the challenge it brings. a_how: nothing, and the answer is
+	// right. Else its first byte: 1 answers the last challenge again; the others change the proof, byte for byte.
+	void Answer(TestServer::Fixture& a_f, PeerId a_peer, const Seeds::Bytes& a_how, Challenges& a_challenges)
+	{
+		auto hello = HelloOf(a_f, a_peer);
+		if (a_how.empty() || (a_how[0] & 1) == 0 || !a_challenges.contains(a_peer)) {
+			a_f.fake->Deliver(a_peer, Protocol::Encode(hello));
+			Settle(a_f);
+			for (const auto& packet : Heard(a_f, a_peer)) {
+				if (const auto challenge = packet[0] == TestServer::Type(Protocol::MessageType::kChallenge) ? Protocol::DecodeChallenge(packet) : std::nullopt) {
+					a_challenges[a_peer] = *challenge;
+				}
+			}
+		}
+		const auto challenge = a_challenges.find(a_peer);
+		if (challenge == a_challenges.end()) {
+			return;  // banned, let in already, or told to wait
+		}
+		const auto key = CountedJoinProof::DeriveKey(PASSWORD, challenge->second.salt);
+		const auto proof = key ? JoinProof::Answer(*key, challenge->second.nonce, {}) : std::nullopt;
+		if (!proof) {
+			Fault("no answer could be made");
+		}
+		hello.proof.assign(proof->begin(), proof->end());
+		for (std::size_t i = 1; i < a_how.size() && i <= hello.proof.size(); ++i) {
+			hello.proof[i - 1] ^= a_how[i];
+		}
+		a_f.fake->Deliver(a_peer, Protocol::Encode(hello));
+	}
+
+	// With a password, player 2 comes by address and answers the challenge, as does one on the server's own machine where
+	// nobody hosts; the others' connections are Steam's or the host's.
+	void Join(TestServer::Fixture& a_f, PeerId a_peer, bool a_password, Challenges& a_challenges)
 	{
 		a_f.fake->Connect(a_peer);
 		if (a_peer < PEERS) {
-			auto hello = a_peer == 1 && a_f.hostIdentity != 0 ? a_f.HostHello("Host") : TestServer::Fixture::MakeHello(std::format("Player {}", a_peer), a_peer);
-			// The samples' plugin 05 is a mod's, which the session has to know before it takes anything of it.
-			hello.plugins = { "Fallout4.esm", "DLCRobot.esm", "DLCworkshop01.esm", "DLCCoast.esm", "DLCNukaWorld.esm", "MyMod.esp" };
+			if (a_password && (a_peer == 2 || (a_peer == 1 && a_f.hostIdentity == 0))) {
+				Answer(a_f, a_peer, {}, a_challenges);
+				return;
+			}
+			auto hello = HelloOf(a_f, a_peer);
+			hello.password = a_password ? PASSWORD : "";
 			a_f.fake->Deliver(a_peer, Protocol::Encode(hello));
 		}
 	}
@@ -85,7 +132,7 @@ namespace
 	{
 		std::vector<Step> steps;
 		for (const auto& [peer, packet] : a_scenario.steps) {
-			steps.push_back({ static_cast<std::uint8_t>(peer == 0 ? +kTime : (peer - 1) * kKinds + kPacket), packet });
+			steps.push_back({ static_cast<std::uint8_t>(peer == 0 ? +kTime : peer < 0 ? (-peer - 1) * kKinds + kPacket2 : (peer - 1) * kKinds + kPacket), packet });
 		}
 		return steps;
 	}
@@ -101,7 +148,7 @@ namespace
 			for (int copies = 0; copies < 8; ++copies) {  // as many again, about: there are few of them
 				for (const auto& scenario : Scenarios::All()) {
 					for (const auto& step : scenario.steps) {
-						if (step.first != 0) {
+						if (step.first > 0) {
 							out.push_back(step.second);
 						}
 					}
@@ -115,74 +162,63 @@ namespace
 
 extern "C" int LLVMFuzzerInitialize(int* a_argc, char*** a_argv)
 {
+	if (Seeds::Counting()) {
+		auto types = Handlers();
+		types.emplace("(a password proved)", PROVED);
+		Seeds::CountAtEnd(handled, std::move(types), NEVER);
+		// The real keys (the server's here are quicker, CountedServer.h), once: of a password, and of none.
+		for (const auto password : { PASSWORD, std::string_view{} }) {
+			if (!JoinProof::DeriveKey(password, std::array<std::uint8_t, JoinProof::SALT_SIZE>{})) {
+				Fault("no key could be made");
+			}
+		}
+	}
 	if (*a_argc == 3 && std::string_view{ (*a_argv)[1] } == "--seeds") {
 		std::filesystem::create_directories((*a_argv)[2]);
 		for (const auto& scenario : Scenarios::All()) {
-			const auto    input = Write(scenario.setup, StepsOf(scenario), 1 << 20);
+			const auto    input = Steps::Write(scenario.setup, StepsOf(scenario), 1 << 20);
 			std::ofstream file{ std::filesystem::path{ (*a_argv)[2] } / ("scenario-" + scenario.name), std::ios::binary };
 			file.write(reinterpret_cast<const char*>(input.data()), static_cast<std::streamsize>(input.size()));
 		}
 	}
 	// Each sample from the host's game and then from a player.
 	return Seeds::WriteIfAsked(a_argc, a_argv, [](const Seeds::Bytes& a_packet) {
-		return Write(0, { { 0 * kKinds + kPacket, a_packet }, { 1 * kKinds + kPacket, a_packet } }, 1 << 20);
+		return Steps::Write(0, { { 0 * kKinds + kPacket, a_packet }, { 1 * kKinds + kPacket, a_packet } }, 1 << 20);
 	});
 }
 
-// Changes one step and leaves the others whole: bytes put in at random would shift every length after them.
 extern "C" std::size_t LLVMFuzzerCustomMutator(std::uint8_t* a_data, std::size_t a_size, std::size_t a_max, unsigned int a_seed)
 {
-	std::minstd_rand random{ a_seed };
-	const auto       below = [&](std::size_t a_n) { return static_cast<std::size_t>(random()) % a_n; };
-	auto             steps = Read({ a_data, a_size });
-	auto             setup = Setup({ a_data, a_size });
-	const auto       choice = below(10);
-	if (below(40) == 0) {
-		setup ^= 1;
-	}
-	if (steps.empty() || (choice < 3 && steps.size() < MAX_STEPS)) {
-		// Another message from someone, often a valid one.
-		const auto& packet = Pool()[below(Pool().size())];
-		steps.insert(steps.begin() + static_cast<std::ptrdiff_t>(below(steps.size() + 1)), { static_cast<std::uint8_t>(random() >> 8), packet });
-	} else if (choice == 3) {
-		steps.erase(steps.begin() + static_cast<std::ptrdiff_t>(below(steps.size())));
-	} else if (choice == 4) {
-		steps[below(steps.size())].what = static_cast<std::uint8_t>(random() >> 8);
-	} else if (choice == 5 && steps.size() < MAX_STEPS) {
-		steps.push_back(steps[below(steps.size())]);
-	} else {
-		auto&        step = steps[below(steps.size())];
-		const auto   used = Write(setup, steps, a_max).size();
-		const auto   room = std::min<std::size_t>(0xFFFF, step.bytes.size() + (a_max > used ? a_max - used : 0));
-		Seeds::Bytes bytes(std::max<std::size_t>(room, 1));
-		std::ranges::copy(step.bytes, bytes.begin());
-		bytes.resize(LLVMFuzzerMutate(bytes.data(), step.bytes.size(), bytes.size()));
-		step.bytes = std::move(bytes);
-	}
-	const auto out = Write(setup, steps, a_max);
-	std::memcpy(a_data, out.data(), out.size());
-	return out.size();
+	return Steps::Mutate(a_data, a_size, a_max, a_seed, Pool(), NO_HOST | WITH_PASSWORD);
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* a_bytes, std::size_t a_size)
 {
-	const auto steps = Read({ a_bytes, a_size });
+	const auto steps = Steps::Read({ a_bytes, a_size });
 	if (steps.empty()) {
 		return 0;
 	}
 	Server::Options options;
-	options.hostIdentity = (Setup({ a_bytes, a_size }) & 1) != 0 ? 0 : HOST;
+	const auto setup = Setup({ a_bytes, a_size });
+	const bool password = (setup & WITH_PASSWORD) != 0;
+	options.hostIdentity = (setup & NO_HOST) != 0 ? 0 : HOST;
+	options.password = password ? PASSWORD : "";
 	options.friendlyFire = true;
 	options.sharedStory = true;
 	options.rules.sharedStorage = true;
 	TestServer::Fixture f{ options };
 	f.HoldClock();  // time is the input's alone
 	f.fake->SetLocal(1);
-	f.fake->SetIdentity(2, 2);
+	if (password) {
+		f.fake->SetSource(2, 0x0A000002);
+	} else {
+		f.fake->SetIdentity(2, 2);
+	}
+	Challenges challenges;
 	f.fake->SetIdentity(3, 3);
 	f.fake->SetSource(4, 0x0A000004);
 	for (PeerId peer = 1; peer <= PEERS; ++peer) {
-		Join(f, peer);
+		Join(f, peer, password, challenges);
 	}
 	for (PeerId peer = 1; peer < PEERS; ++peer) {
 		if (!f.fake->WaitFor(peer, TestServer::Type(Protocol::MessageType::kWelcome))) {
@@ -190,40 +226,33 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* a_bytes, std::size_t a
 		}
 	}
 	for (const auto& step : steps) {
-		switch (step.kind()) {
+		switch (KindOf(step)) {
 		case kTime:
-			if (!f.fake->Settle()) {
-				Fault("the server stopped answering");
-			}
+			Settle(f);
 			f.Advance(std::chrono::milliseconds(500) * (step.bytes.empty() ? 1 : step.bytes[0]));
 			break;
 		case kRejoin:
-			f.fake->Drop(step.peer());
-			Join(f, step.peer());
+			f.fake->Drop(PeerOf(step));
+			challenges.erase(PeerOf(step));  // a new connection gets a new one
+			Join(f, PeerOf(step), password, challenges);
 			break;
+		case kPacket2:
+			if (password) {
+				Answer(f, PeerOf(step), step.bytes, challenges);
+				break;
+			}
+			[[fallthrough]];
 		default:
-			f.fake->Deliver(step.peer(), step.bytes);
+			f.fake->Deliver(PeerOf(step), step.bytes);
 			break;
 		}
 	}
 	// A tick with everything in it, and what it sends: each game must be able to read what the server passes on.
-	if (!f.fake->Settle()) {
-		Fault("the server stopped answering");
-	}
+	Settle(f);
 	f.Advance(std::chrono::seconds(1));
-	if (!f.fake->Settle()) {
-		Fault("the server stopped answering");
-	}
-	const bool said = std::getenv("FUZZ_SAY") != nullptr;
+	Settle(f);
 	for (PeerId peer = 1; peer <= PEERS; ++peer) {
-		for (const auto& packet : f.fake->Take(peer)) {
-			if (said) {
-				std::fprintf(stderr, "to %u: type %d, %zu bytes\n", static_cast<unsigned>(peer), packet.empty() ? 0 : packet[0], packet.size());
-			}
-			if (!Seeds::Decodes(packet)) {
-				Fault(std::format("the server sent peer {} a message of type {} ({} bytes) that no game can read", peer, packet.empty() ? 0 : packet[0], packet.size()));
-			}
-		}
+		static_cast<void>(Heard(f, peer));
 	}
 	return 0;
 }
