@@ -40,6 +40,7 @@
 #include "XpBook.h"
 #include "game/QuestAliasDeaths.h"
 #include "game/SettlerSpawns.h"
+#include "game/SpawnPlaces.h"
 #include "game/SettlerTransfers.h"
 #include "game/SharedRoll.h"
 #include "net/PlayerHitRules.h"
@@ -247,12 +248,11 @@ namespace
 	constexpr auto BUDGET_LOG_INTERVAL = std::chrono::seconds(10);
 	// NPCs games made at runtime and share (Protocol::IsSpawnRef): each game's share at once is
 	// Protocol::MAX_SPAWNS_PER_PLAYER, the session's this. A game may share a fight's worth at once, then two a second
-	// (each one is a copy placed in every other game). The host's game's settlers (Protocol::SpawnKind::kSettler) are
-	// counted apart, against places of their own (SettlerSpawns::Room), and take tokens of their own
-	// (SettlerSpawns::SPAWN_BURST): recruits loading as a fight starts never spend the fight's.
-	constexpr std::size_t MAX_SPAWNS = 128;
-	constexpr double      SPAWN_BURST = 32.0;
-	constexpr double      SPAWNS_PER_SECOND = 2.0;
+	// (each one is a copy placed in every other game). The host's game's settlers and power armor frames made during play
+	// are counted apart, against places of their own (src/game/SpawnPlaces.h), and take tokens of their own: recruits
+	// loading as a fight starts never spend the fight's.
+	using SpawnPlaces::Group;
+	TokenBucket SpawnBudget(Group a_group) { return { static_cast<double>(SpawnPlaces::LimitOf(a_group).game), SpawnPlaces::PER_SECOND }; }
 	// Shared storage (StorageBook.h). A friend's moves at storage another game keeps have their own budget, ahead of
 	// anything the book is asked or answers: a burst of a Take All and a Store All of the fullest container (each move
 	// dropped would be refused, and undone in their game), then the event budget's rate. Its refusals have one of the same
@@ -367,8 +367,7 @@ namespace
 		std::size_t       explosionsDropped = 0;  // dropped since then
 		Clock::time_point deathsLogged{};
 		std::size_t       deathsDropped = 0;
-		TokenBucket       spawns{ SPAWN_BURST, SPAWNS_PER_SECOND };  // runtime NPCs shared (the host's own game too)
-		TokenBucket       settlerSpawns{ SettlerSpawns::SPAWN_BURST, SettlerSpawns::SPAWNS_PER_SECOND };  // ...of them, the host's game's settlers
+		std::array<TokenBucket, SpawnPlaces::GROUPS> spawns{ SpawnBudget(Group::kFight), SpawnBudget(Group::kSettler), SpawnBudget(Group::kFrame) };  // shared (the host's own game too)
 		TokenBucket       objectRests{ ObjectMovers::REST_BURST, ObjectMovers::RESTS_PER_SECOND };  // objects let go of or come to rest
 		TokenBucket       storageMoves{ STORAGE_MOVE_BURST, STORAGE_MOVES_PER_SECOND };      // moves at storage another game keeps
 		TokenBucket       storageRefusals{ STORAGE_MOVE_BURST, STORAGE_MOVES_PER_SECOND };   // those answered refused
@@ -804,6 +803,7 @@ void Server::Run()
 	// welcomed.
 	std::unordered_map<std::uint32_t, std::uint64_t>      spawnOrder;
 	std::uint64_t                                         spawnsGranted = 0;
+	bool                                                  framesFullSaid = false;  // the session has no place for one more frame
 	// The quest aliases whose creature died as a spawn (src/game/QuestAliasDeaths.h, kQuestAliasDeaths): a
 	// game's own new creature of one is killed quietly there and never shared, so a fight that was won stays won in a game
 	// that restarts or joins later (GitHub #771). Saved: the quest stages that would start the fight again are.
@@ -5371,22 +5371,22 @@ void Server::Run()
 		}
 		const auto now = Clock::now();
 		auto&      budget = budgetOf(a_player);
-		// A settler takes one of the settlers' places, any other spawn one of the others': the player's, and the session's.
-		const bool        settler = SettlerSpawns::IsSettler(spawn->kind);
-		SettlerSpawns::Held theirs, all;
+		// Each takes one of its group's places, the player's and the session's.
+		const auto        group = SpawnPlaces::GroupOf(spawn->kind);
+		SpawnPlaces::Held places;
 		for (const auto& [id, held] : spawns) {
-			const bool heldSettler = SettlerSpawns::IsSettler(held.kind);
-			++(heldSettler ? all.settlers : all.others);
-			if (held.playerId == a_player.id) {
-				++(heldSettler ? theirs.settlers : theirs.others);
-			}
+			places.Add(SpawnPlaces::GroupOf(held.kind), held.playerId == a_player.id);
 		}
-		const bool room = SettlerSpawns::Room(settler, theirs, Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER, Protocol::MAX_SPAWNS_PER_PLAYER) &&
-		                  SettlerSpawns::Room(settler, all, SettlerSpawns::MAX_IN_SESSION, MAX_SPAWNS) && actorOwners.size() < Protocol::MAX_WORLD_STATE_ACTORS &&
-		                  !actorOwners.contains(spawn->refId);
-		if (!room || !(settler ? budget.settlerSpawns : budget.spawns).Take(now)) {
+		const bool room = SpawnPlaces::Room(group, places) && actorOwners.size() < Protocol::MAX_WORLD_STATE_ACTORS && !actorOwners.contains(spawn->refId);
+		if (!room || !budget.spawns[SpawnPlaces::IndexOf(group)].Take(now)) {
 			++budget.spawnsRefused;
-			if (now - budget.spawnsLogged >= BUDGET_LOG_INTERVAL) {
+			// Frames stand there for good and are asked for again and again: said once, until one has a place again.
+			const bool framesFull = group == Group::kFrame && SpawnPlaces::SessionFull(group, places);
+			if (framesFull && !std::exchange(framesFullSaid, true)) {
+				log(std::format("server: the session shares {} power armor frames made during play, as many as it may: player {}'s {:08X} and any more wait", places.session[SpawnPlaces::IndexOf(group)],
+					a_player.id, spawn->refId));
+			}
+			if (!framesFull && now - budget.spawnsLogged >= BUDGET_LOG_INTERVAL) {
 				budget.spawnsLogged = now;
 				log(std::format("server: spawn {:08X} from player {} refused: {} ({} refused since the last such line)", spawn->refId, a_player.id,
 					room ? "they share them faster than any fight makes them" : "they or the session share as many as they may", std::exchange(budget.spawnsRefused, 0)));
@@ -5394,6 +5394,7 @@ void Server::Run()
 			sendOwners({ { spawn->refId, 0 } }, a_player.key);
 			return;
 		}
+		framesFullSaid = framesFullSaid && group != Group::kFrame;
 		spawns[spawn->refId] = *spawn;
 		spawnOrder[spawn->refId] = ++spawnsGranted;
 		frameKits.erase(spawn->refId);  // a kit an ended spawn under this id left is not this one's
