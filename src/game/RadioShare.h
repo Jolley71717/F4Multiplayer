@@ -281,6 +281,7 @@ namespace RadioShare
 			bool                             offAgain = false;
 			bool                             sayNow = false;
 			std::uint32_t                    lastPosition = 0;  // of our own item, a look ago
+			RadioState                       placed;            // the last of our own that had a place
 			Clock::time_point                saidAt{};
 			std::optional<Clock::time_point> silentSince;
 
@@ -473,6 +474,12 @@ namespace RadioShare
 				own.positionMs = a_station.look.ours ? a_station.look.ours->positionMs : own.positionMs;
 				own.durationMs = a_station.look.ours ? a_station.look.ours->durationMs : own.durationMs;
 			} else if (a_station.held) {
+				own.Silent();
+			}
+			// A scene names its item a moment longer than the sound lasts, without a place: that is its end, not the same one begun anew.
+			if (own.positionMs != 0 || own.durationMs != 0) {
+				a_station.placed = own;
+			} else if (Plays(own) && SameRecording(own, a_station.placed)) {
 				own.Silent();
 			}
 			if (!Plays(own)) {
