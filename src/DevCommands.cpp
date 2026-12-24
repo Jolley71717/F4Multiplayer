@@ -5,8 +5,10 @@
 #include "CrashWatch.h"
 #include "DevChannel.h"
 #include "Log.h"
+#include "net/Identity.h"
 #include "net/Session.h"
 #include "Protocol.h"
+#include "RunMap.h"
 
 #include <random>
 
@@ -80,6 +82,7 @@
 #include "game/StoryShare.h"
 #include "game/SharedGates.h"
 #include "game/SneakKey.h"
+#include "game/SoundSnapshot.h"
 #include "game/StandInSeat.h"
 #include "game/SyncAnimMark.h"
 #include "game/SyncAnimProbe.h"
@@ -5070,61 +5073,10 @@ namespace DevCommands
 			return std::format("handle={:X} played={}", handle.soundID, played);
 		}
 
-		// One sound as SnapshotSounds copied it: plain data, read under SEH.
-		struct SoundRow
-		{
-			std::uint32_t                id = 0;
-			bool                         follows = false;
-			char                         node[64]{};
-			std::uint32_t                chain = 0;          // how many of the followed node's parents were read
-			std::array<std::uintptr_t, 8> userData{};        // each one's user data, the followed node first
-			std::array<std::uint32_t, 8>  formId{};          // the form ID that user data's head holds (TESForm::formID)
-		};
-
-		// Copies up to a_max sounds of the audio manager, while its thread runs: a list it changes meanwhile, or a node it
-		// frees, faults here and ends the copy (what was copied stays), instead of the game. Plain data only (SEH): forms
-		// are looked up by the caller, outside it.
-		std::size_t SnapshotSounds(RE::BSAudioManager* a_audio, SoundRow* a_rows, std::size_t a_max, bool* a_more)
-		{
-			std::size_t count = 0;
-			__try {
-				for (const auto& [id, sound] : a_audio->soundMap) {
-					if (count == a_max) {
-						*a_more = true;
-						break;
-					}
-					auto& row = a_rows[count++];
-					row.id = id;
-					const auto follow = a_audio->movingRefrMap.find(id);
-					if (follow == a_audio->movingRefrMap.end() || !follow->second) {
-						continue;
-					}
-					const RE::NiAVObject* node = follow->second.get();
-					row.follows = true;
-					if (const auto name = node->name.c_str()) {
-						strncpy_s(row.node, name, _TRUNCATE);
-					}
-					for (auto at = node; at && row.chain < row.userData.size(); at = at->parent) {
-						const auto data = at->userData;
-						row.userData[row.chain] = data;
-						if (data) {
-							std::uintptr_t head[3];
-							std::memcpy(head, reinterpret_cast<const void*>(data), sizeof(head));
-							row.formId[row.chain] = static_cast<std::uint32_t>(head[2] >> 32);
-						}
-						++row.chain;
-					}
-				}
-			} __except (1) {  // EXCEPTION_EXECUTE_HANDLER
-				*a_more = true;
-			}
-			return count;
-		}
-
 		// sounds: every sound the audio manager holds (its handle ID), the reference whose 3D it follows, if any, and that
 		// reference's distance from the player. One that follows the player is marked PLAYER: it is heard wherever the player
 		// goes. Which sound each one is isn't read (the engine's BSGameSound is not mapped; its first 0x180 bytes hold no
-		// pointer to its descriptor). Copied while the audio thread runs (SnapshotSounds), so a dev probe only: a node
+		// pointer to its descriptor). Copied while the audio thread runs (SoundSnapshot), so a dev probe only: a node
 		// freed meanwhile can print a wrong name.
 		std::string Sounds(std::string_view)
 		{
@@ -5133,9 +5085,9 @@ namespace DevCommands
 			if (!audio || !player) {
 				return "error: no audio manager";
 			}
-			std::array<SoundRow, 64> rows{};
+			std::array<SoundSnapshot::Row, 64> rows{};
 			bool                     more = false;
-			const auto               count = SnapshotSounds(audio, rows.data(), rows.size(), &more);
+			const auto               count = SoundSnapshot::Take(audio, rows.data(), rows.size(), &more);
 			std::string out = std::format("sounds={} following={}", audio->soundMap.size(), audio->movingRefrMap.size());
 			for (std::size_t i = 0; i < count; ++i) {
 				const auto& row = rows[i];
@@ -5261,6 +5213,32 @@ namespace DevCommands
 			}
 			return "error: log [level info|debug | flush | path]";
 		}
+
+#ifdef F4MP_RUN_MAP
+		// runmap [clear | write <name>]: which of our own code ran (common/RunMap.h; test builds only). write: every block, to
+		// F4Multiplayer_runmap_<name>.txt beside the log. The server in this game is counted with it.
+		std::string RunMapCommand(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto counts = RunMap::Count();
+			if (args.empty()) {
+				return counts ? std::format("blocks={} ran={}", counts->blocks, counts->ran) : "error: the flags and their table don't belong together";
+			}
+			if (args.size() == 1 && args[0] == "clear") {
+				RunMap::Clear();
+				return "cleared";
+			}
+			if (args.size() == 2 && args[0] == "write" && std::ranges::all_of(args[1], [](unsigned char a_c) { return std::isalnum(a_c) || a_c == '-' || a_c == '_'; })) {
+				const auto folder = Identity::DataFolder();
+				if (!folder) {
+					return "error: no folder to write in";
+				}
+				const auto error = RunMap::Write(*folder / std::format("F4Multiplayer_runmap_{}.txt", args[1]));
+				return error.empty() && counts ? std::format("written blocks={} ran={}", counts->blocks, counts->ran) : "error: " + error;
+			}
+			return "error: usage: runmap [clear | write <name>] (letters, digits, - and _)";
+		}
+#endif
 
 		// net [connect <address> | leave | stophost | host | direct [on|off]]: leave and stophost are the in-game menu's Leave and Stop
 		// hosting (the session ends here, as a player's would); host starts hosting again.
@@ -6542,6 +6520,9 @@ namespace DevCommands
 			Entry{ "flags", Flags },
 			Entry{ "net", Net },
 			Entry{ "log", LogCommand },
+#ifdef F4MP_RUN_MAP
+			Entry{ "runmap", RunMapCommand },
+#endif
 			Entry{ "echo", Echo },
 			Entry{ "voice", VoiceCommand },
 			Entry{ "markers", Markers },
