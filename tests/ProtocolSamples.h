@@ -323,6 +323,10 @@ namespace ProtocolSamples
 		for (const auto type : { MT::kVoice, MT::kVoiceRelay }) {
 			s.push_back({ "Voice", Encode(VoiceData{ 2, { 1, 2, 3, 4, 5, 0, 255 } }, type), D(DecodeVoice) });
 		}
+		s.push_back({ "ReportAsk", Encode(ReportAsk{}), D(DecodeReportAsk) });
+		s.push_back({ "ReportAsked", Encode(ReportAsked{ 4, 2, true }), D(DecodeReportAsked) });
+		s.push_back({ "ReportAnswer", Encode(ReportAnswer{ 4, 2, ReportWord::kYes, 70000 }), D(DecodeReportAnswer) });
+		s.push_back({ "ReportPiece", Encode(ReportPiece{ 4, 2, 8192, { 'l', 'o', 'g', '\n' } }), D(DecodeReportPiece) });
 		for (const auto type : { MT::kRevive, MT::kRevived }) {
 			s.push_back({ "Revive", Encode(Revive{ 5 }, type), D(DecodeRevive) });
 		}
@@ -588,6 +592,9 @@ namespace ProtocolSamples
 		case MT::kReportShot:
 		case MT::kReportKillMove:
 		case MT::kReportPlayerGrab:
+		case MT::kAskReports:
+		case MT::kReportAnswer:
+		case MT::kReportPiece:
 		case MT::kReportStatus:
 		case MT::kReportTime:
 		case MT::kReportRadio:
@@ -672,6 +679,7 @@ namespace ProtocolSamples
 		case MT::kShotFired:
 		case MT::kKillMove:
 		case MT::kPlayerGrab:
+		case MT::kReportAsked:
 		case MT::kPlayerStatus:
 		case MT::kWorldTime:
 		case MT::kPinged:

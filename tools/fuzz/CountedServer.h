@@ -34,6 +34,7 @@
 #include "CompanionBook.h"
 #include "TimeScaleBook.h"
 #include "RadioBook.h"
+#include "ReportBook.h"
 #include "RewardBook.h"
 #include "WorkshopPace.h"
 #include "ObjectMovers.h"
@@ -152,6 +153,9 @@ namespace CountedProtocol
 	COUNTED(DecodeRefState)
 	COUNTED(DecodeRelease)
 	COUNTED(DecodeRename)
+	COUNTED(DecodeReportAnswer)
+	COUNTED(DecodeReportAsk)
+	COUNTED(DecodeReportPiece)
 	COUNTED(DecodeResourceStates)
 	COUNTED(DecodeRevive)
 	COUNTED(DecodeSettlementAttack)

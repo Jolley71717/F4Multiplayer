@@ -57,7 +57,10 @@ game's own code can:
 - **Bug report:** `report` writes the bug report the About page's button writes (`F4Multiplayer-report-<date>_<time>.txt`
   next to the log: both plugin logs, the newest crash and hang reports and a crash logger's newest crash log, scrubbed;
   src/ReportBundle.h) and answers `report=<path>`, the user's folder as `%USERPROFILE%`. A crash or hang gets one by
-  itself: a hang right after its report, a crash at the next launch.
+  itself: a hang right after its report, a crash at the next launch. `report friends` asks the others in the session for
+  theirs too, as *Write one with friends' logs* does (src/net/FriendReports.h), and `report status` says how that goes:
+  `ask=` ours (`idle`, `asking`, `open`, `refused`, `over`) with `player<n>=<stage>:<bytes in>/<bytes>` for each friend,
+  `asked=` who asks for ours (0: nobody) and `sendingTo=` whom ours goes to. Saying yes has no command: it is the menu's.
 - **Crash on purpose:** `crashtest <read|write|cpp|stack|abort|terminate> [thread]` crashes the game, to test the crash report
   (`bCrashReport`, docs/DESIGN.md): an access violation reading or writing a null pointer's field, a C++ exception
   nothing catches, a stack overflow, `abort()`, or `std::terminate` while an exception is handled (its message in the
