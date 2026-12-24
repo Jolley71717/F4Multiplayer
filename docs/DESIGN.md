@@ -4128,6 +4128,10 @@ So players give each other items by dropping them, and the server decides who ha
   player's and lies nowhere; what the book had them hold but the world lacks (a save from before the take,
   or after a drop it had withdrawn) is laid down again for everyone. Each load is judged on its own, so
   loading the wrong save first and the right one after leaves the book as the right one says.
+  A record that comes sooner than a quarter of a second after the last waits its turn, and speaks for the moment it was
+  said: what the player's game gives, takes or gives back meanwhile is added to it, and an item reported after it came
+  stays offered (`Reconcile`'s `a_saidBefore`). Else its late answer could lay a taken item down again or drop an offer
+  whose item had just left its world.
   A loaded save without an entry for the session it is played in gets a fresh one, so the transfers
   made after the load are recorded. The answer is the list of what lies about (`kDropList`). A record of another session counts as
   empty. What lies about and who took what is kept in the session file (layout 33; 30 in the drops' own test builds), so it survives the
