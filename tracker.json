@@ -1,7 +1,7 @@
 {
  "release": "0.36.0",
  "known_issues": [],
- "updated": "2026-12-24T16:12:35+00:00",
+ "updated": "2026-12-24T16:44:28+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -814,15 +814,6 @@
    "pr": 446
   },
   {
-   "id": "2r3",
-   "title": "A friend's hand looks empty while they wind up a grenade throw",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shown in the friend's hand since 0.9.0; we are still checking it looks right in real play.",
-   "desc": "A cosmetic problem: when a friend wound up a throw, their hand looked empty, though the throw and the explosion were right. 0.9.0 shows the grenade in their hand during the throw, controlled by the setting bGrenadeInHand. It was only tried with a frag grenade, so other throwables still need checking."
-  },
-  {
    "id": "2tj12",
    "title": "A friend's strafing and walking backwards look wrong",
    "kind": "bug",
@@ -1540,14 +1531,6 @@
    "pr": 1025
   },
   {
-   "id": "5q2wp",
-   "title": "Linux tests: libsodium's build downloads libtool from the GNU server, and hangs for 40 minutes when that fails",
-   "kind": "bug",
-   "priority": 1,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "5q4bm",
    "title": "The start-up 'bug report written' notice is up too briefly to read",
    "kind": "bug",
@@ -2198,14 +2181,6 @@
    "kind": "bug",
    "priority": 3,
    "stage": 1,
-   "note": ""
-  },
-  {
-   "id": "8ba77",
-   "title": "KillMoveSync: a friend's game rolls a shared kill move's own chance again and can refuse one already begun",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 0,
    "note": ""
   },
   {
@@ -4370,14 +4345,6 @@
    "note": ""
   },
   {
-   "id": "gm6eg",
-   "title": "Pick the rig plans a change needs from the files it touches",
-   "kind": "feature",
-   "priority": 1,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "gncz",
    "title": "Settlements: a container the host built and its copy in the friend's game don't hold the same loot (needs a protocol change)",
    "kind": "bug",
@@ -4830,15 +4797,6 @@
    "stage": 7,
    "note": "Merged; ships in the next release",
    "pr": 482
-  },
-  {
-   "id": "ign0",
-   "title": "Dev: 'dialogue reset' leaves a stuck dialogue menu",
-   "kind": "feature",
-   "priority": 4,
-   "stage": 7,
-   "note": "shipped in 0.23.0 (GitHub + Nexus, 2026-11-26)",
-   "pr": 634
   },
   {
    "id": "ihhm",
@@ -5835,14 +5793,6 @@
    "note": "Fixed for the next release; blasts thrown by enemies aren't tested yet.",
    "pr": 167,
    "desc": "If the host has a DLC you don't own, its enemies are not shown in your game, but their explosions could still hit you. The next release names the enemy that set off a blast, so a game without a copy of that enemy doesn't set the blast off. Players' grenades were tested both ways on two real games."
-  },
-  {
-   "id": "m02j",
-   "title": "Question: an engine-backed authoritative server (a headless Fallout 4 running the shared world)",
-   "kind": "feature",
-   "priority": 4,
-   "stage": 0,
-   "note": "Question: a game-backed dedicated server"
   },
   {
    "id": "m0jqk",
@@ -8432,14 +8382,6 @@
    "priority": 2,
    "stage": 0,
    "note": "Found in review"
-  },
-  {
-   "id": "wvb03",
-   "title": "Crash in the game's own code while the rig enters the world with coc from the main menu: NPC template of Isabel Cruz (TESNPC::FreeTintingData)",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "wvcs",
