@@ -34,7 +34,6 @@ namespace RadioTogether
 		constexpr auto LOOK_EVERY = std::chrono::milliseconds(100);
 
 		std::uint32_t   friendOutput = 0x002158ED;  // SOMMonoWorldRadio_Eyebot_01500: a small radio's, heard as far as an eyebot's
-		float           friendVolume = 0.5f;         // both are the dev channel's to change (SetFriendSound)
 		constexpr float IN_HEARING = 1500.0f;  // a radio of the world this near plays its frequency for us already
 
 		RadioShare::Share                      share;
@@ -228,10 +227,10 @@ namespace RadioTogether
 
 		struct FriendEngine
 		{
-			static void Add(std::uint32_t a_handle, float a_frequency)
+			static void Add(std::uint32_t a_handle, float a_frequency, float a_volume)
 			{
 				if (const auto standIn = RadioLayout::ByHandle(a_handle)) {
-					RadioLayout::AddReceiver(standIn.get(), { .outputOverride = RE::TESForm::GetFormByID<RE::BGSSoundOutput>(friendOutput), .frequency = a_frequency, .volume = friendVolume, .active = true, .noStatic = true });
+					RadioLayout::AddReceiver(standIn.get(), { .outputOverride = RE::TESForm::GetFormByID<RE::BGSSoundOutput>(friendOutput), .frequency = a_frequency, .volume = a_volume, .active = true, .noStatic = true });
 					REX::INFO("RadioTogether: stand-in {:08X} plays their Pip-Boy's radio, {:.1f}", standIn->GetFormID(), a_frequency);
 				}
 			}
@@ -284,7 +283,7 @@ namespace RadioTogether
 				}
 			}
 			FriendEngine engine;
-			friends.Frame(engine, standIns, heard);
+			friends.Frame(engine, standIns, heard, static_cast<float>(Config::Get().friendRadioVolume) / 100.0f);
 		}
 
 		bool Starts(std::uint32_t a_station, std::uint32_t a_scene, std::uint32_t a_phase)
@@ -368,17 +367,22 @@ namespace RadioTogether
 		}
 	}
 
-	std::string SetFriendSound(std::uint32_t a_output, float a_volume)
+	void BeforeStandInDeleted(std::uint32_t a_handle)
+	{
+		FriendEngine engine;
+		friends.BeforeDelete(engine, a_handle);
+	}
+
+	std::string SetFriendSound(std::uint32_t a_output)
 	{
 		const auto output = RE::TESForm::GetFormByID<RE::BGSSoundOutput>(a_output);
-		if (!output || !(a_volume >= 0.0f && a_volume <= 1.0f)) {
-			return "that is no sound output, or no volume from 0 to 1";
+		if (!output) {
+			return "error: that is no sound output";
 		}
 		friendOutput = a_output;
-		friendVolume = a_volume;
 		FriendEngine engine;
 		friends.Clear(engine);  // made again with it at the next look
-		return std::format("friends' radios: output={:08X} volume={:.2f}", friendOutput, friendVolume);
+		return std::format("friends' radios: output={:08X} volume={}%", friendOutput, Config::Get().friendRadioVolume);
 	}
 
 	std::string Describe()

@@ -172,6 +172,7 @@ namespace Config
 		std::uint32_t keyVoice = 0x05;  // mouse side button (back)
 		float         voiceRange = 60.0f;
 		std::uint32_t voiceVolume = 100;  // percent, friends' voices
+		std::uint32_t friendRadioVolume = 50;  // percent, the radios on friends' Pip-Boys (0: none is heard)
 		std::string   voiceOutput;        // the device they play on, by name; "" = the system's default
 
 		// Share story/faction/side quest progress between players.

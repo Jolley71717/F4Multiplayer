@@ -2,7 +2,9 @@
 #
 # Before it: as for 1181.plan, both games run the station's quest and both Pip-Boys are tuned to Diamond City Radio. By ear, and nobody
 # but a person can say it: does the sound come from the host's stand-in, does it fade as the VM walks away, is it as loud as a
-# Pip-Boy should be? `radio friends 00082790 0.5` in the VM's game tries the other output model. The readings are the "FRIEND:" lines.
+# Pip-Boy should be? `radio friends 00082790` in the VM's game tries the other output model, and
+# *Friends' radios* on its Voice page the volume. A stand-in replaced while it plays (the host gets into power armor) must leave no
+# sound behind where it stood. The readings are the "FRIEND:" lines.
 title  A friend's Pip-Boy radio is heard from their stand-in
 pr     1211
 cell   SanctuaryExt

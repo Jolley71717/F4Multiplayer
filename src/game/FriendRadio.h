@@ -19,8 +19,8 @@
 // every one of ours is taken away here.
 //
 // The game under it is an Engine:
-//   void Add(handle, frequency)   the stand-in is a radio on that frequency, or is moved to it
-//   void Remove(handle)           ... and no longer
+//   void Add(handle, frequency, volume)   the stand-in is a radio on that frequency, or is moved to it
+//   void Remove(handle)                   ... and no longer
 namespace FriendRadio
 {
 	using RadioRules::Clock;
@@ -51,13 +51,18 @@ namespace FriendRadio
 		}
 
 		// a_heard: the frequencies our own Pip-Boy and the radios near us play. A friend's on one of those would only double it.
+		// a_volume: how loud friends' radios are for our player, 0 to 1 (0: none is made).
 		template <class Engine>
-		void Frame(Engine& a_engine, const std::vector<StandIn>& a_standIns, const std::vector<float>& a_heard)
+		void Frame(Engine& a_engine, const std::vector<StandIn>& a_standIns, const std::vector<float>& a_heard, float a_volume)
 		{
+			if (a_volume != volume) {
+				Clear(a_engine);  // each is made again with it
+				volume = a_volume;
+			}
 			std::vector<StandIn> wanted;
 			for (auto one : a_standIns) {
 				const auto at = tuned.find(one.player);
-				if (one.handle == 0 || at == tuned.end() || std::ranges::contains(a_heard, at->second)) {
+				if (!(volume > 0.0f) || one.handle == 0 || at == tuned.end() || std::ranges::contains(a_heard, at->second)) {
 					continue;
 				}
 				if (const auto has = receivers.find(one.player); has != receivers.end() && has->second.handle == one.handle) {
@@ -81,7 +86,7 @@ namespace FriendRadio
 				const Receiver now{ one.handle, tuned.at(one.player) };
 				if (const auto [at, made] = receivers.try_emplace(one.player, now); made || at->second.frequency != now.frequency) {
 					at->second = now;
-					a_engine.Add(now.handle, now.frequency);
+					a_engine.Add(now.handle, now.frequency, volume);
 				}
 			}
 		}
@@ -94,6 +99,20 @@ namespace FriendRadio
 				a_engine.Remove(receiver.handle);
 			}
 			receivers.clear();
+		}
+
+		// A stand-in is about to be deleted: its radio goes while it is still there. The game finds a radio by its reference, and
+		// one whose reference is gone would sound on from nowhere until a load.
+		template <class Engine>
+		void BeforeDelete(Engine& a_engine, std::uint32_t a_handle)
+		{
+			std::erase_if(receivers, [&](const auto& a_entry) {
+				if (a_handle == 0 || a_entry.second.handle != a_handle) {
+					return false;
+				}
+				a_engine.Remove(a_handle);
+				return true;
+			});
 		}
 
 		void Forget() { tuned.clear(); }
@@ -116,6 +135,7 @@ namespace FriendRadio
 
 		std::map<std::uint32_t, float>    tuned;      // by the player: on, and there
 		std::map<std::uint32_t, Receiver> receivers;  // by the player: their stand-in is a radio now
+		float                             volume = 0.0f;
 	};
 
 	// What we tell of our own Pip-Boy's radio: off at once, a frequency once the dial rests.

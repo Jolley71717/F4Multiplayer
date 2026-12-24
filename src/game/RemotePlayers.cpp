@@ -1,4 +1,5 @@
-﻿#include "game/RemotePlayers.h"
+﻿#include "game/RadioTogether.h"
+#include "game/RemotePlayers.h"
 #include "game/ArmorFrames.h"
 #include "trace/Mark.h"
 #include "game/ClickWatch.h"
@@ -2257,6 +2258,7 @@ namespace RemotePlayers
 		void DeleteActor(RemotePlayer& a_player)
 		{
 			DeleteLight(a_player);
+			RadioTogether::BeforeStandInDeleted(a_player.actor.get_handle());
 			const auto actor = GetActor(a_player);
 			EndClimb(a_player, actor);
 			// Whoever fights it as it goes is turned on the next one for this friend (StandInSilence::Book, TurnFoes): left

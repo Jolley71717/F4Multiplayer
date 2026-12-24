@@ -6723,7 +6723,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   - A friend's stand-in then is a radio of our world (src/game/FriendRadio.h): AddReceiver (+BDA3D0, ID 2227664) makes any reference one,
     and the engine plays the station from where it stands, what we play there as a follower included. The three nearest that are drawn,
     and none on a frequency our own Pip-Boy or a radio near us plays. The engine takes a radio away by itself only from a reference
-    made to be one, so each is taken away here (RemoveReceiver, +BDA580): switched off, its stand-in gone or replaced, before a load, at
+    made to be one, so each is taken away here (RemoveReceiver, +BDA580, which finds it by the reference, so RemotePlayers'
+    DeleteActor has it done before the stand-in goes): switched off, `iFriendRadioVolume` at 0, before a load, at
     the session's end. Nothing of it is saved. Such a radio makes us follow a station but never counts as our player listening.
   - The kind `kTape` (a friend's holotape) is read but let be by the server so far.
   - One game's part, free of the game (src/game/RadioShare.h): for each station heard here it follows or

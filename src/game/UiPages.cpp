@@ -1431,7 +1431,7 @@ namespace UiPages
 			shownGroup = a_group;
 			const bool          host = UiSettingsRows::IsHost(a_group);
 			const auto&         settings = Config::Get();
-			// The Voice page: with voice off, its other rows are greyed out and do nothing, and there is nothing to test.
+			// The Voice page: with voice off, its other rows (but the friends' radios) are greyed out and do nothing, and there is nothing to test.
 			const bool voice = a_group == UiSettingsRows::Page::kVoice;
 			const bool voiceOff = voice && !settings.voiceChat;
 			if (voiceOff) {
@@ -1468,7 +1468,7 @@ namespace UiPages
 									   }
 								   },
 					inPanel ? Text::Get(row.what) : std::string{} });
-				if (voiceOff && std::string_view{ row.key } != "bVoiceChat") {
+				if (const std::string_view key = row.key; voiceOff && key != "bVoiceChat" && key != "iFriendRadioVolume") {  // the radios have nothing to do with it
 					entries.back().action = again;
 					entries.back().dimmed = true;
 				}

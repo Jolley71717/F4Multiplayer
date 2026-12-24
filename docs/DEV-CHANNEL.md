@@ -119,7 +119,8 @@ game's own code can:
   heard. `radio shared` says of each station in a session who leads it, what this game does (`role=`,
   `held=`) and what is heard here (`sounds=<song or info>@<seconds>`); `tools/rig/repro/radio-share.sh` compares two games.
   Its `pipboys=` counts the friends whose Pip-Boy radio is on, `playing=` the stand-ins that play it here, and `lost=` stays 0.
-  `radio friends <outputHex> <volume>` changes how far (a sound output model) and how loud those are, to try by ear. `radio watch <seconds>` writes a line to the plugin log at each change of any station, menus and loads
+  `radio friends <outputHex>` changes how far those are heard (a sound output model), to try by ear; how loud is
+  the player's `iFriendRadioVolume`. `radio watch <seconds>` writes a line to the plugin log at each change of any station, menus and loads
   included, and the count of each scene's changes at the end. `tools/rig/repro/radio-measure.sh` takes the readings
   with them.
 

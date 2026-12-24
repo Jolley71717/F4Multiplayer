@@ -440,10 +440,9 @@ namespace Radio
 		if (verb == "shared" && args.size() == 1) {
 			return std::format("clock={:.2f} {}", ClockSeconds(), RadioTogether::Describe());
 		}
-		if (verb == "friends" && args.size() == 3) {
+		if (verb == "friends" && args.size() == 2) {
 			const auto output = Hex(args[1]);
-			const auto volume = Number(args[2]);
-			return output && volume ? RadioTogether::SetFriendSound(*output, *volume) : "error: radio friends <sound output's hex> <volume 0 to 1>";
+			return output ? RadioTogether::SetFriendSound(*output) : "error: radio friends <sound output's hex>";
 		}
 		if (verb == "stations" && args.size() == 1) {
 			RadioStations::Measure();
