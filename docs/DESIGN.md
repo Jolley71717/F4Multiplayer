@@ -3084,7 +3084,7 @@ the hook's dev logging).
   VATS sync kills and paired furniture enters go through the same start but aren't shared (their idles are a kill move's
   kind only when the pair kills).
 
-## Creatures' grabs and throws on players (src/game/PlayerGrabs.h, GrabSync.cpp; not seen in a game yet)
+## Creatures' grabs and throws on players (src/game/PlayerGrabs.h, GrabSync.cpp)
 
 A Deathclaw that grabs and throws somebody plays a paired animation, as a kill move does, but one that needs no kill: its
 idle asks for a human who isn't the player. A friend's stand-in is one, so the game that runs the Deathclaw saw the friend
@@ -3094,6 +3094,15 @@ grabbed and thrown, while the friend in their own game only took a hit, and nobo
   starts a pair of an NPC it runs on a friend's stand-in. It holds the stand-in while the pair plays (`Puppets::Hold`), or
   the player's own reported place would pull it out. When its pair is over it says so with the same number, and whether
   it played to its end or was cut off (the NPC dead, gone, run by someone else).
+- An end is one played out only when a clip of the two said "PairedStop" (its handler, +DFE950, ID 2235324, is hooked at its
+  vtable slot). The engine also takes the mark off when it finds no paired clip on an actor any more: a Deathclaw let go
+  from a restraint lost its pair after 150 ms with no blow, while the friend, told it had ended by itself, was thrown in
+  full. Such an end is a cut now (`PlayerGrabs::Watch`, `unstopped=` in `net status`). Read in the code, not yet seen for
+  every grab: one whose clip never says it would end a moment early for the friends.
+- The runner's own player grabbed: reported as well, for the friends' two copies. A first-person move is named by its
+  third-person partner, the idle under the same parent whose event differs only in "1stP" and "3rdP" (the Bloodbug's 00063F34
+  and 00064134). One without a partner (the Deathclaw's push-down 0002967C) isn't shared. The runner's own pair stays the
+  engine's: it is never held or broken off by us.
 - The server passes it on (`kPlayerGrab` 238) to everyone else, from the NPC's runner only, near the victim as for a hit.
   An end always goes on: it only lets go of the same player's grab with that number, never of a newer one.
 - The victim's game plays the idle on its copy of the NPC with the real player as the target, the others on their two
@@ -3111,7 +3120,8 @@ grabbed and thrown, while the friend in their own game only took a hit, and nobo
   play on for 1.5 s, since it began later. The mark takes all input from our player, so half a second after every end it
   is looked at once more: still on without a break, the player is taken out again, with a warning in the log.
 - Kill moves stay out both ways (an idle whose conditions, or its parents', ask ShouldAttackKill), and so do grabs of
-  someone in power armor. Not shared: a grab of the runner's own player, which the friends don't see.
+  someone in power armor.
+- The check that a stand-in stays where it was put (`StandInHold::Check`) leaves out one in a grab, and starts afresh after it.
 
 ## Form IDs across load orders (common/FormIds.h, common/FormTranslate.h)
 

@@ -5740,15 +5740,15 @@ void Server::Run()
 	};
 
 	// A grab or throw of a player by an NPC the reporter's game runs: relayed to everyone else. The victim's own game plays it
-	// on their player, so it is believed only as a hit is: from the NPC's runner, near the victim, a friend's and never the
-	// reporter's own player. Its end is always passed on (the NPC may be dead or someone else's by then): it can only let go of
+	// on their player, so it is believed only as a hit is: from the NPC's runner, near the victim. The
+	// victim can be the reporter's own player: the others see it on their two copies. Its end is always passed on (the NPC may be dead or someone else's by then): it can only let go of
 	// a grab the same player reported.
 	const auto handlePlayerGrab = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!allowEvent(a_player)) {
 			return;
 		}
 		auto grab = Protocol::DecodePlayerGrab(a_data);
-		if (!grab || grab->victim == a_player.id) {
+		if (!grab) {
 			return;
 		}
 		if (grab->over == 0) {

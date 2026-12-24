@@ -2226,7 +2226,7 @@ namespace Session
 		}
 		const auto npcShots = WeaponFire::TakeNpcShots();
 		const auto killMoves = KillMoveSync::TakeReports();  // taken out of a session too, so none waits for one
-		const auto grabs = GrabSync::TakeReports();
+		const auto grabs = GrabSync::TakeReports(localId);
 		const auto sound = shots.aims.empty() ? 0 : WeaponFire::ShotSound(RE::PlayerCharacter::GetSingleton());
 		const auto projectile = shots.fires == 0 ? 0 : WeaponFire::ShotProjectile(RE::PlayerCharacter::GetSingleton());
 		if (welcomed) {
