@@ -164,6 +164,9 @@ namespace
 	// NPC there, or left): a game near it takes it over in that time, and an NPC that walks on unloaded (a caravan) is
 	// claimed wherever it is after it.
 	constexpr auto CLAIM_SPOT_FRESH = std::chrono::seconds(60);
+	// A runner's status naming the NPC its player talks to keeps others' takeovers of it off (handleClaims) only while it is
+	// this fresh: a game sends one at least every 2 s while it runs (the clients' TalkOwner::STALE is the same).
+	constexpr auto TALK_STATUS_STALE = std::chrono::seconds(8);
 	// A destructible stage's own explosion goes with it, a burst and then this many a second per player: far past what any
 	// fight sets off (a street of cars going up), a bound on a broken or modified game setting every car near the others
 	// off at once. Past it the stage is still relayed, with no explosion (docs/DESIGN.md, known limits).
@@ -416,6 +419,7 @@ namespace
 		Protocol::PlayerState      state;
 		RateWindow                 rate;
 		std::optional<Protocol::PlayerStatus> status;
+		Clock::time_point          statusAt{};  // when it came
 		Clock::time_point          lastPing{};
 		Clock::time_point          lastRename{};  // a name changes twice a second at most (a game sends one on a change only, once a second)
 		Clock::time_point          loadOrderSent{};  // when the session's load order last went to them (LOAD_ORDER_INTERVAL)
@@ -2815,6 +2819,8 @@ void Server::Run()
 	std::size_t       notRunnersHitsDropped = 0;  // hits on stand-ins by an NPC the reporter doesn't run, since the last line
 	Clock::time_point downTakeoverLogged{};
 	std::size_t       downTakeoversRefused = 0;  // takeovers of an NPC down in its runner's game refused (handleClaims), since the last line
+	Clock::time_point talkTakeoverLogged{};
+	std::size_t       talkTakeoversRefused = 0;  // takeovers of an NPC its runner's player talks to refused (handleClaims), since the last line
 	Clock::time_point farClaimLogged{};
 	std::size_t       farClaimsRefused = 0;  // claims from far from where another game has the NPC refused (handleClaims), since the last line
 	Clock::time_point hitBudgetLogged{};
@@ -4144,7 +4150,9 @@ void Server::Run()
 	//   stood that one up again. Scribe Haylen, knocked down in the host's game, was taken over by the joiner's ghoul's blow
 	//   that took its copy down there too (a claim for a kill: CopyHealth::After), and lay down in the host's game for
 	//   minutes while she stood and fought in the joiner's (rig, 2026-12-04). Its runner keeps it till it is up (NpcSync
-	//   hands it to nobody either); the hitter's claim still notes them fighting it, and their hits reach it as damage.
+	//   hands it to nobody either); the hitter's claim still notes them fighting it, and their hits reach it as damage;
+	// - nobody takes over one its runner's player talks to (their status names it), with a companion claim neither, until
+	//   that conversation is over.
 	const auto ownedBy = [&](std::uint32_t a_playerId) {
 		return static_cast<std::size_t>(std::ranges::count_if(actorOwners, [&](const auto& a_entry) { return a_entry.second.playerId == a_playerId; }));
 	};
@@ -4307,6 +4315,19 @@ void Server::Run()
 						log(std::format("server: player {}'s takeover of {:08X} refused: it is down in player {}'s game, which keeps it till it is up ({} refused since the last such line)",
 							a_player.id, claim.refId, it->second.playerId, std::exchange(downTakeoversRefused, 0)));
 					}
+				}
+			} else if (const auto runner = reason != Reason::kUnowned ? playerById(it->second.playerId) : nullptr;
+					   runner && runner->status && runner->status->talkingTo == claim.refId && now - runner->statusAt <= TALK_STATUS_STALE) {
+				// Its runner's player talks to it (their status names it, as TalkOwner reads it): nobody takes it over, by a hit,
+				// a talk or a companion claim, until that conversation is over. Moved mid-conversation, its AI started over in the
+				// taker's game, out of the conversation's scene, and the talker was left with a speaker that is a copy with no
+				// AI: no line came and no answer could be given (a joiner held in Codsworth's conversation for six minutes).
+				// A status not heard for TALK_STATUS_STALE (a game that hung) holds nothing.
+				++talkTakeoversRefused;
+				if (now - talkTakeoverLogged >= DROPPED_DEATH_LOG_INTERVAL) {
+					talkTakeoverLogged = now;
+					log(std::format("server: player {}'s takeover of {:08X} refused: player {}, whose game runs it, is talking to it ({} refused since the last such line)",
+						a_player.id, claim.refId, it->second.playerId, std::exchange(talkTakeoversRefused, 0)));
 				}
 			} else if (reason == Reason::kCompanion) {
 				grant = it->second.reason != Reason::kCompanion || owns;
@@ -5651,6 +5672,7 @@ void Server::Run()
 		// when this status brings a new one (a status comes several times a second from each player).
 		const bool levelled = !a_player.status || a_player.status->level != status->level || a_player.status->legendaryMult != status->legendaryMult;
 		a_player.status = *status;
+		a_player.statusAt = Clock::now();
 		broadcast(Protocol::Encode(*status, Protocol::MessageType::kPlayerStatus), true, a_player.key);
 		if (levelled) {
 			updateSessionLevel(0);

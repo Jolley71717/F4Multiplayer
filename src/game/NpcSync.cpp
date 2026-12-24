@@ -45,6 +45,7 @@
 #include "game/PlacedScenes.h"
 #include "game/Prediction.h"
 #include "game/Puppets.h"
+#include "game/QuestSync.h"
 #include "game/RealTime.h"
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
@@ -182,6 +183,7 @@ namespace NpcSync
 		std::uint32_t                                        talksRefused = 0;
 		std::uint32_t                                        talksForced = 0;  // refused ones that needed the forced ending, not the menu's own cancel
 		std::vector<std::uint32_t>                           holding;        // loaded NPCs holding our player (Dialogue::Holds), as of the last scan
+		std::unordered_set<std::uint32_t>                    yieldedHolds;   // ...left unclaimed while a friend talks to them (TalkOwner::KeepsHold), logged once each
 		Clock::time_point                                    nextTalkClaim{};
 		// Workshop mode (SettlerCommand): the workbench our player is at, and its shared settlers as of the last scan.
 		std::uint32_t                                        commandBench = 0;
@@ -720,6 +722,26 @@ namespace NpcSync
 			}
 		}
 
+		// Our companion's claims held back while a friend talks to it (Scan), a stretch of scans counted once, and when last.
+		std::uint32_t                                        companionWaits = 0;
+		std::unordered_map<std::uint32_t, Clock::time_point> companionWaitedAt;
+
+		// Our companion a_owner's game runs is not claimed while a friend talks to it (Scan): counted, and logged now and then.
+		void NoteCompanionWait(std::uint32_t a_id, std::uint32_t a_owner, std::uint32_t a_talker, Clock::time_point a_now)
+		{
+			if (companionWaitedAt.size() >= 512) {
+				companionWaitedAt.clear();
+			}
+			const auto last = std::exchange(companionWaitedAt[a_id], a_now);
+			if (last != Clock::time_point{} && a_now - last < 2s) {
+				return;
+			}
+			if (MoveSync::Loggable(++companionWaits)) {
+				REX::INFO("NpcSync: our companion {:08X} is not claimed from player {} while player {} talks to it ({} such waits so far)", a_id, a_owner, a_talker,
+					companionWaits);
+			}
+		}
+
 		// See HANDOFF_FROM: the player it is let go for, or 0. Not our companion, the NPC we're talking to or one holding
 		// us (NpcPlace::StaysWithUs), one fighting us, nor one our player hit lately (NpcHold): a long shot's target stays
 		// ours, so our killing blow lands where it runs. Not for a friend whose game a menu stops (it claims nothing), nor
@@ -1010,6 +1032,12 @@ namespace NpcSync
 			// A settlement the host's game runs for us (the shared workshop): its settlers stay the host's, a job is a request.
 			const bool commandHostRuns = commandBench != 0 && WorkshopSync::HostRunsSettlement(commandBench);
 
+			// The scene our player is in, if it is of a quest the session shares: its NPCs stay claimed for it whoever talks to
+			// them (TalkOwner::KeepsHold).
+			const auto ourPlayer = RE::PlayerCharacter::GetSingleton();
+			const auto ourScene = ourPlayer ? ourPlayer->GetCurrentScene() : nullptr;
+			const auto sharedScene = ourScene && ourScene->parentQuest && QuestSync::SharesHere(ourScene->parentQuest) ? ourScene : nullptr;
+
 			const auto lists = RE::ProcessLists::GetSingleton();
 			// Our companions no other game runs (one made here at runtime too, in no list of the session's): what they throw
 			// and fire is ours to report (WeaponFire: their throws and shots arm its watches).
@@ -1063,9 +1091,18 @@ namespace NpcSync
 					}
 					downNow.erase(id);
 					// ... and the NPCs of a town's scene our game runs for the session (PlacedScenes): claimed as a
-					// conversation's speaker is, taken over if a friend's game ran them till now.
-					if ((Dialogue::Holds(actor) && id != refusedTalk) || PlacedScenes::Holds(id)) {
-						holding.push_back(id);
+					// conversation's speaker is, taken over if a friend's game ran them till now. A scene's NPC only while it keeps its claim (SceneClaim.h).
+					// Not one a friend is in a conversation with while it only holds us in a scene: their conversation needs it
+					// run in their game (TalkOwner::KeepsHold).
+					if ((Dialogue::HoldsForClaim(actor) && id != refusedTalk) || PlacedScenes::Holds(id)) {
+						const bool sharedQuest = sharedScene && actor->GetCurrentScene() == sharedScene;
+						if (TalkOwner::KeepsHold(peerTalks, localId, id, id == talkingTo && talkFirm, sharedQuest, a_now)) {
+							holding.push_back(id);
+							yieldedHolds.erase(id);
+						} else if (yieldedHolds.size() < 256 && yieldedHolds.insert(id).second) {
+							REX::INFO("NpcSync: {:08X} holds our player in a scene, but player {} is in a conversation with it: no longer claimed for our scene, so their game can take it over and it can talk there",
+								id, peerTalks.Holder(id, localId, a_now).value_or(0));
+						}
 					}
 
 					const auto owner = OwnerOf(id);
@@ -1112,7 +1149,17 @@ namespace NpcSync
 					// keeps essential is offered marked so, even with the session having it dead: its death waits here, and from
 					// the host's game the claim undoes one an older build saved by mistake (Dogmeat, taken for dead as he went down).
 					const bool essential = WorldSync::IsEssential(actor);
-					if (const auto reason = claimBook.Offer(id, owner, localId, IsOurCompanion(actor), WorldSync::MayClaim(id, essential), a_now)) {
+					const bool companion = IsOurCompanion(actor);
+					// Our companion another game runs is not taken from it while a friend talks to it (their status names it,
+					// TalkOwner): the conversation is theirs, and the server refuses that takeover too (Server.cpp's handleClaims).
+					// Our claim goes once it is over.
+					if (companion && owner != 0) {
+						if (const auto talker = peerTalks.Holder(id, localId, a_now)) {
+							NoteCompanionWait(id, owner, *talker, a_now);
+							continue;
+						}
+					}
+					if (const auto reason = claimBook.Offer(id, owner, localId, companion, WorldSync::MayClaim(id, essential), a_now)) {
 						claims.push_back({ id, *reason, essential });
 					}
 				}
@@ -1240,6 +1287,7 @@ namespace NpcSync
 			talkFirm = false;
 			refusedTalk = 0;
 			holding.clear();
+			yieldedHolds.clear();
 			commanding.clear();
 			commandBench = 0;
 			sentFrames.clear();
@@ -4053,6 +4101,7 @@ namespace NpcSync
 		claimBook.Clear();
 		hold.Clear();
 		hands.Clear();
+		companionWaitedAt.clear();
 		ownedBlocked.clear();
 		fightingStandIns = 0;
 		handOffBook.Clear();
@@ -4065,6 +4114,7 @@ namespace NpcSync
 		peerTalks.Clear();
 		refusedTalk = 0;
 		holding.clear();
+		yieldedHolds.clear();
 		commanding.clear();
 		commandBench = 0;
 		owned.clear();
@@ -4349,6 +4399,7 @@ namespace NpcSync
 				   std::ranges::fold_left(loans, std::size_t{ 0 }, [](std::size_t a_sum, const auto& a_loan) { return a_sum + a_loan.second.taken.size(); }),
 				   loansRedressed, takeoverFights, regenHeld, regenJoined, regenRanOut) +
 		       // talkReplays: our Es on copies played again once ours/granted ones not played (TalkReplay.h).
-		       std::format(" talkReplays={}/{}", talkReplays, talkReplaysDropped);
+		       // companionWaits: our companion's claims held back while a friend talks to it, each stretch once.
+		       std::format(" companionWaits={} talkReplays={}/{}", companionWaits, talkReplays, talkReplaysDropped);
 	}
 }
