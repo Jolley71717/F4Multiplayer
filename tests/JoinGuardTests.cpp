@@ -19,6 +19,8 @@ namespace
 
 	// Argon2id of "hunter2" under the salt "0123456789abcdef" at JoinProof's cost (32 bytes), as libsodium makes it.
 	constexpr std::string_view ARGON2_VECTOR = "08604975361fa62cd17815b1d518ab89aebc2b1ec8234299c5133dc709a65918";
+	// The same of no password.
+	constexpr std::string_view ARGON2_EMPTY_VECTOR = "f86580ba5808b9bac61e840d1daca75c825763406013fd0234748c74d30119e9";
 
 	std::string Hex(std::span<const std::uint8_t> a_bytes)
 	{
@@ -175,6 +177,14 @@ TEST("join proof: the key is Argon2id's (at JoinProof's cost), the same every ti
 		Test::Fail(__FILE__, __LINE__, std::format("Argon2id made {} for the fixed password and salt", Hex(*key)));
 	}
 	CHECK(!JoinProof::DeriveKey("hunter2", Bytes("short salt")));  // not a salt's size
+
+	// No password has a key of its own, the same for a text that is empty and for none at all.
+	const auto none = JoinProof::DeriveKey({}, salt);
+	REQUIRE(none);
+	CHECK(*none == *JoinProof::DeriveKey("", salt));
+	if (Hex(*none) != ARGON2_EMPTY_VECTOR) {
+		Test::Fail(__FILE__, __LINE__, std::format("Argon2id made {} for no password and the fixed salt", Hex(*none)));
+	}
 }
 
 TEST("join proof: the answer follows the password, the salt, the nonce and the connection")

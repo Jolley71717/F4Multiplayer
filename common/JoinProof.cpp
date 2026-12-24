@@ -62,7 +62,9 @@ namespace JoinProof
 			return std::nullopt;
 		}
 		Key key{};
-		if (crypto_pwhash(key.data(), key.size(), a_password.data(), a_password.size(), a_salt.data(), OPS_LIMIT, MEM_LIMIT, crypto_pwhash_ALG_ARGON2ID13) != 0) {
+		// No password has no text to point at, and libsodium asks for one also when its length is 0.
+		const auto* text = a_password.empty() ? "" : a_password.data();
+		if (crypto_pwhash(key.data(), key.size(), text, a_password.size(), a_salt.data(), OPS_LIMIT, MEM_LIMIT, crypto_pwhash_ALG_ARGON2ID13) != 0) {
 			return std::nullopt;  // out of memory
 		}
 		return key;

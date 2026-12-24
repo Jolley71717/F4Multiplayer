@@ -4,11 +4,15 @@
 
 #include "ProtocolSamples.h"
 
+#include <array>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <map>
+#include <string>
 #include <string_view>
 
 namespace Seeds
@@ -31,6 +35,37 @@ namespace Seeds
 			}
 		}
 		return taken;
+	}
+
+	// With FUZZ_COUNT=1, for a run over what there is (-runs=0): at its end, how many messages of each type were taken. A type
+	// of which none was, and that a_never (type and reason) doesn't name, ends the program with an error.
+	using Counts = std::array<std::atomic<std::uint32_t>, 256>;
+	inline bool Counting() { return std::getenv("FUZZ_COUNT") != nullptr; }
+	inline void CountAtEnd(const Counts& a_counts, std::map<std::string, std::uint8_t> a_types, std::map<std::string, std::string> a_never)
+	{
+		static const Counts& counts = a_counts;
+		static const auto    types = std::move(a_types);
+		static const auto    never = std::move(a_never);
+		std::atexit([] {
+			std::size_t reached = 0;
+			std::string missed;
+			for (const auto& [name, type] : types) {
+				const auto count = counts[type].load();
+				reached += count != 0 ? 1 : 0;
+				if (count != 0) {
+					std::fprintf(stderr, "COUNT %-28s %u%s\n", name.c_str(), count, never.contains(name) ? "  (on the list of those never reached: take it off)" : "");
+				} else if (const auto why = never.find(name); why != never.end()) {
+					std::fprintf(stderr, "COUNT %-28s none: %s\n", name.c_str(), why->second.c_str());
+				} else {
+					missed += " " + name;
+				}
+			}
+			std::fprintf(stderr, "REACHED %zu of %zu types. NEVER, and for no known reason:%s\n", reached, types.size(), missed.empty() ? " none" : missed.c_str());
+			if (!missed.empty() || types.empty()) {
+				std::fflush(stderr);
+				std::_Exit(1);
+			}
+		});
 	}
 
 	// "--seeds <folder>" as the only arguments: writes each sample, as a_input makes it, to a file there and ends.
