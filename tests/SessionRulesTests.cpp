@@ -4,6 +4,7 @@
 #include "Test.h"
 
 #include "Background.h"
+#include "ConfigRead.h"
 #include "RulesSummary.h"
 #include "Text.h"
 #include "game/DownRules.h"
@@ -52,6 +53,32 @@ TEST("session rules: the host's bSharedWorkshopEdit is on by default and off by 
 		const auto back = Protocol::DecodeWelcome(Protocol::Encode(welcome));
 		REQUIRE(back);
 		CHECK(back->rules.sharedWorkshopEdit == on);
+	}
+}
+
+TEST("session rules: the host's sWhoBuilds is everyone by default, each value goes by its key, a wrong one changes nothing, and a joiner's right waits for the server's word")
+{
+	Config::Settings settings;
+	CHECK(HostRules::FromSettings(settings).whoBuilds == Protocol::BuildRule::kEveryone);
+	int        warned = 0;
+	const auto read = [&](const std::string& a_line) { Config::Read(a_line, settings, [&](bool a_warn, const std::string&) { warned += a_warn; }); };
+	for (const auto rule : { Protocol::BuildRule::kChosen, Protocol::BuildRule::kHostOnly, Protocol::BuildRule::kEveryone, Protocol::BuildRule::kChosen }) {
+		read(std::format("sWhoBuilds = {}\n", BuildRules::Name(rule)));
+		const auto rules = HostRules::FromSettings(settings);
+		CHECK(rules.whoBuilds == rule);
+		CHECK(HostRules::Describe(rules).find(std::format("whoBuilds={}", BuildRules::Name(rule))) != std::string::npos);
+	}
+	CHECK(warned == 0);
+	read("sWhoBuilds = friends\n");
+	CHECK(warned == 1);
+	CHECK(HostRules::FromSettings(settings).whoBuilds == Protocol::BuildRule::kChosen);
+	read("sWhoBuilds = HOST\n");
+	CHECK(HostRules::FromSettings(settings).whoBuilds == Protocol::BuildRule::kHostOnly);
+
+	for (const auto rule : { Protocol::BuildRule::kEveryone, Protocol::BuildRule::kChosen, Protocol::BuildRule::kHostOnly }) {
+		CHECK(BuildRules::AtWelcome(rule, 1, 1));  // the host's own game
+		CHECK(BuildRules::AtWelcome(rule, 1, 2) == (rule == Protocol::BuildRule::kEveryone));
+		CHECK(BuildRules::AtWelcome(rule, 0, 2) == (rule == Protocol::BuildRule::kEveryone));  // a dedicated server
 	}
 }
 

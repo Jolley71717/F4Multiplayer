@@ -175,6 +175,9 @@ namespace Session
 		// host), counted so the menu sees a new one; and the host removed us, or refused us for a ban (Leave after the poll).
 		std::optional<Protocol::HostInfo> hostInfo;
 		std::uint32_t                     hostInfoSerial = 0;
+		// The host's game: whom the host chose to build, by player id, of those here (kBuildRight), and a count of the changes.
+		std::map<std::uint32_t, bool>     buildersHere;
+		std::uint32_t                     buildersSerial = 0;
 		std::set<std::uint32_t>           joinersToldOf;  // the waiting joiners (HostInfo::Waiting::id) the HUD already said so for
 		// The hello we sent the connection that is up, kept to say again with the answer to a password challenge (kChallenge).
 		Protocol::Hello                   sentHello;
@@ -842,6 +845,17 @@ namespace Session
 					removedAfterPoll = true;
 				}
 				break;
+			case MessageType::kBuildRight:
+				// Our own right to build at the host's settlements; the host's game hears everyone's, for its menu.
+				if (const auto msg = Protocol::DecodeBuildRight(a_data); msg && welcomed) {
+					if (msg->playerId == localId) {
+						WorkshopSync::OnBuildRight(msg->mayBuild);
+					} else if (hostedServer) {
+						buildersHere[msg->playerId] = msg->chosen;
+						++buildersSerial;
+					}
+				}
+				break;
 			case MessageType::kHostInfo:
 				// Only our own server sends it, to the host's game.
 				if (const auto msg = Protocol::DecodeHostInfo(a_data); msg && hostedServer) {
@@ -891,6 +905,7 @@ namespace Session
 				if (const auto msg = Protocol::DecodePlayerLeft(a_data)) {
 					const auto name = RemotePlayers::NameOf(msg->playerId);
 					RemotePlayers::Remove(msg->playerId);
+					buildersSerial += static_cast<std::uint32_t>(buildersHere.erase(msg->playerId));
 					Party::OnPlayerLeft(msg->playerId);
 					FrameLoans::OnPlayerLeft(msg->playerId);
 					Voice::OnPlayerLeft(msg->playerId);
@@ -1531,6 +1546,8 @@ namespace Session
 			welcomed = false;
 			hostMods.OnDisconnected();  // an ask out on this connection gets no answer
 			hostInfo.reset();
+			buildersHere.clear();
+			++buildersSerial;
 			forms = {};                 // our own IDs again, until the next session's table
 			tableThisConnection = false;
 			unwelcomedLogged = false;
@@ -1935,6 +1952,26 @@ namespace Session
 		}
 		SendOut(Protocol::Encode(a_command), true);
 		return true;
+	}
+
+	bool SendBuilders(std::vector<Protocol::SetBuilders::Change> a_changes)
+	{
+		if (!hostedServer || !welcomed) {
+			return false;
+		}
+		SendOut(Protocol::Encode(Protocol::SetBuilders{ static_cast<Protocol::BuildRule>(Config::Get().whoBuilds), std::move(a_changes) }), true);
+		return true;
+	}
+
+	bool IsChosenBuilder(std::uint32_t a_player)
+	{
+		const auto it = buildersHere.find(a_player);
+		return it != buildersHere.end() && it->second;
+	}
+
+	std::uint32_t BuildersSerial()
+	{
+		return buildersSerial;
 	}
 
 	void AskHostControls()
