@@ -5739,6 +5739,37 @@ void Server::Run()
 		broadcast(Protocol::Encode(Protocol::KillMove{ a_player.id, move->attacker, move->victim, move->idle }, Protocol::MessageType::kKillMove), true, a_player.key);
 	};
 
+	// A grab or throw of a player by an NPC the reporter's game runs: relayed to everyone else. The victim's own game plays it
+	// on their player, so it is believed only as a hit is: from the NPC's runner, near the victim, a friend's and never the
+	// reporter's own player. Its end is always passed on (the NPC may be dead or someone else's by then): it can only let go of
+	// a grab the same player reported.
+	const auto handlePlayerGrab = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto grab = Protocol::DecodePlayerGrab(a_data);
+		if (!grab || grab->victim == a_player.id) {
+			return;
+		}
+		if (grab->over == 0) {
+			const auto victim = playerById(grab->victim);
+			if (!victim || !victim->welcomed) {
+				return;
+			}
+			const auto owner = actorOwners.find(grab->attacker);  // a dead NPC has none
+			if (owner == actorOwners.end() || owner->second.playerId != a_player.id) {
+				refusedOnce(a_player, "grab by an NPC they don't run", std::format("{:08X}", grab->attacker));
+				return;
+			}
+			if (!nearPlayerLately(a_player, *victim, HIT_REACH)) {
+				refusedOnce(a_player, "grab far from its victim", std::format("of player {} by {:08X}", victim->id, grab->attacker));
+				return;
+			}
+		}
+		grab->playerId = a_player.id;
+		broadcast(Protocol::Encode(*grab, Protocol::MessageType::kPlayerGrab), true, a_player.key);
+	};
+
 	const auto handleStatus = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!allowEvent(a_player)) {
 			return;
@@ -7427,6 +7458,9 @@ void Server::Run()
 			break;
 		case MessageType::kReportShot:
 			handleShot(a_player, a_data);
+			break;
+		case MessageType::kReportPlayerGrab:
+			handlePlayerGrab(a_player, a_data);
 			break;
 		case MessageType::kReportKillMove:
 			handleKillMove(a_player, a_data);
