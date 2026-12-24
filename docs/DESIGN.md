@@ -2656,8 +2656,8 @@ What a friend's game does:
   attack whose fight is already on around the friend's player is left to finish and stopped once they leave. A roll at
   a settlement the host's game hasn't spoken of is a question (kReportSettlementAttack, rolled), asked again every
   minute while the run goes on and the answer is "not the host's" (the host may take the settlement later, as the
-  Minutemen's quests do). The server answers at once only with "the host's", said within 5 minutes; otherwise it asks the
-  host's game (one question at a time per settlement, at most once in 10 s), whose answer reaches the friends who asked
+  Minutemen's quests do). The server answers at once only with "the host's", said within 5 minutes, and with "not the
+  host's" for a workbench of a DLC or mod the host's game lacks; otherwise it asks the host's game (one question at a time per settlement, at most once in 10 s), whose answer reaches the friends who asked
   even when it is no news. Every word expires after 5 minutes, on the server and in a friend's game, and the host's game
   rereads every settlement it has spoken of every 2 s and tells a change of owner as it comes. On a dedicated server (no
   host's game) every settlement is the friend's own. With the host's game away from a hosted server there is no answer,
@@ -7797,6 +7797,18 @@ does; `kOverBudget`), as its own workshop mode would refuse the host. Honest cha
 the host's in its own budget, so a friend could build past the host's full bar before; that piece now stays the friend's
 own. What is left: the checks go by the position the friend's game reports, and a modified game can still build at a
 player's pace within the budget, for free, and scrap the host's pieces while `bSharedWorkshopEdit` is on.
+
+**What the host's game lacks.** A request may name a form of a DLC or mod the host doesn't have (a friend's piece from it, or
+its workbench). The host's game would drop it as it arrives, before anything reads it (FormTranslate), and the friend would
+wait out `ANSWER_WAIT` for nothing. So the server reads each request in the host's numbering first (`numberingOf`, from the
+plugins in the host's hello) and answers one that would be dropped itself, at once: `WorkshopAnswer::Why::kNoSuchForm`
+(0.36.0), with the missing form in `refId`. It costs nothing of the friend's pace. The friend's game says which file the form
+is from, as its own load order has it ("The host's game doesn't have DLCworkshop03.esm: the piece is your own"). When the
+missing form is the workbench, the settlement is remembered as not the host's (`SharedWorkshop::LacksBench`), so nothing more
+is asked there. A request that names a plugin past the end of the session's table never leaves the friend's game, which gives
+itself the same answer (`WorkshopSync::Unsent`). An answer is never dropped on its way in: a piece made that has no ID in the
+friend's game counts as a refusal (`kFailed`). In the same way a friend's question about an attack at a workbench the host's
+game lacks is answered "not the host's" by the server.
 
 The answer (`kReportWorkshopAnswer`, `WorkshopAnswer`: the number, applied with the piece's id, or refused and why; relayed
 to the asker as `kWorkshopAnswer`, only from the host's own game) decides the friend's piece (`SharedWorkshop::Judge`).

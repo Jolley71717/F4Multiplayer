@@ -5257,6 +5257,79 @@ TEST("shared workshop: a friend's requests past a hand's pace are refused by the
 	CHECK(answers(Received(f, 2)).empty());
 }
 
+TEST("shared workshop: a request that names a form of a DLC or mod the host's game lacks is answered by the server at once, naming it, and never reaches the host's game")
+{
+	using Why = Protocol::WorkshopAnswer::Why;
+	namespace Op = Protocol::WorkshopRequestOp;
+	// The session's plugins: the host's Fallout4.esm and Shared.esp, then the friends' DLCworkshop03.esm and a light mod.
+	constexpr std::uint32_t BENCH = 0x000250FE;
+	constexpr std::uint32_t LAMP = 0x000560DF;
+	constexpr std::uint32_t SHARED_PIECE = 0x01000801;
+	constexpr std::uint32_t DLC_PIECE = 0x02004981;
+	constexpr std::uint32_t DLC_BENCH = 0x02000802;
+	constexpr std::uint32_t LIGHT_PIECE = 0xFE000803;
+	constexpr std::uint32_t PIECE = 0xFF000123;
+	const auto requests = [](const Packets& a_packets) { return Decoded(a_packets, MT::kWorkshopRequest, Protocol::DecodeWorkshopRequest); };
+	const auto answers = [](const Packets& a_packets) { return Decoded(a_packets, MT::kWorkshopAnswer, Protocol::DecodeWorkshopAnswer); };
+	const auto build = [](std::uint32_t a_seq, std::uint32_t a_base, std::uint32_t a_bench) {
+		return Protocol::Encode(Protocol::WorkshopRequest{ 0, a_seq, Op::kBuild, a_bench, a_base, { 1.0f, 2.0f, 3.0f }, {}, 1.0f, 0, 0 }, MT::kReportWorkshopRequest);
+	};
+	Server::Options options;
+	options.hostIdentity = 0x4242;
+	Fixture f{ options };
+	f.HoldClock();
+	f.fake->SetLocal(1);
+	const auto join = [&](PeerId a_peer, const char* a_name, std::uint64_t a_identity, std::vector<std::string> a_full, std::vector<std::string> a_light) {
+		auto hello = Fixture::MakeHello(a_name, a_identity);
+		hello.plugins = Protocol::ComparedLoadOrder(a_full, a_light);
+		REQUIRE(f.Join(a_peer, hello));
+	};
+	join(1, "Host", 0x4242, { "Fallout4.esm", "Shared.esp" }, {});
+	join(2, "Alice", 0x51, { "Fallout4.esm", "DLCworkshop03.esm", "Shared.esp" }, { "Lamps.esl" });
+	join(3, "Carol", 0x52, { "Fallout4.esm", "DLCworkshop03.esm", "Shared.esp" }, {});
+	Clear(f, { 1, 2, 3 });
+	const auto refused = [&](std::uint32_t a_seq, std::uint8_t a_op, std::uint32_t a_bench, std::uint32_t a_lacked) {
+		CHECK(requests(Received(f, 1)).empty());
+		CHECK(answers(Received(f, 3)).empty());
+		const auto got = answers(Received(f, 2));
+		REQUIRE(got.size() == 1);
+		CHECK((got[0] == Protocol::WorkshopAnswer{ a_seq, 0, a_op, Why::kNoSuchForm, a_bench, a_lacked }));
+		Clear(f, { 1, 2, 3 });
+	};
+
+	// A DLC's piece, which Carol's game has too and the host's lacks; a light mod's; and anything at a DLC's workbench.
+	f.fake->Deliver(2, build(1, DLC_PIECE, BENCH));
+	refused(1, Op::kBuild, BENCH, DLC_PIECE);
+	f.fake->Deliver(2, build(2, LIGHT_PIECE, BENCH));
+	refused(2, Op::kBuild, BENCH, LIGHT_PIECE);
+	f.fake->Deliver(2, build(3, LAMP, DLC_BENCH));
+	refused(3, Op::kBuild, DLC_BENCH, DLC_BENCH);
+
+	// Every other kind of request, whatever of it the host's game lacks.
+	const auto other = [&](const Protocol::WorkshopRequest& a_request, std::uint32_t a_lacked) {
+		f.fake->Deliver(2, Protocol::Encode(a_request, MT::kReportWorkshopRequest));
+		refused(a_request.seq, a_request.op, a_request.workshop, a_lacked);
+	};
+	other({ 0, 4, Op::kWire, BENCH, 0, {}, {}, 1.0f, PIECE, DLC_PIECE }, DLC_PIECE);
+	for (const auto op : { Op::kScrap, Op::kStore, Op::kMove, Op::kRepair }) {
+		other({ 0, 10u + op, op, BENCH, 0, {}, {}, 1.0f, 0, 0, DLC_PIECE }, DLC_PIECE);
+	}
+	for (const auto op : { Op::kAssign, Op::kSupplyLine, Op::kTransfer }) {
+		other({ 0, 20u + op, op, BENCH, 0, {}, {}, 1.0f, 0, 0, SHARED_PIECE, DLC_PIECE }, DLC_PIECE);
+	}
+
+	// None of them counts against the pace of what she can ask: a whole burst of the host's own game's pieces still goes.
+	const auto burst = WorkshopPace::PaceOf(WorkshopPace::Kind::kBuild).burst;
+	for (std::uint32_t i = 0; i < burst; ++i) {
+		f.fake->Deliver(2, build(100 + i, i % 2 == 0 ? LAMP : SHARED_PIECE, BENCH));
+	}
+	const auto heard = requests(Received(f, 1));
+	REQUIRE(heard.size() == burst);
+	CHECK(heard[0].base == LAMP);
+	CHECK(heard[1].base == SHARED_PIECE);
+	CHECK(answers(Received(f, 2)).empty());
+}
+
 TEST("server trust: a friend's kill its runner's game names covers that friend's kill XP, not the runner's")
 {
 	Fixture    f;

@@ -2196,15 +2196,16 @@ namespace Protocol
 			kBadDestination,  // the host's game: the settlement to go to isn't another one its player owns
 			kNoLocalLeader,   // the host's game: its player lacks Local Leader (a supply line needs it)
 			kAlreadyLinked,   // the host's game: a supply line already links the two settlements (it would be a second one)
+			kNoSuchForm,      // the server: the host's game lacks the plugin of something the request names, so its game would never see it (0.36.0)
 		};
-		static constexpr Why LAST_WHY = Why::kAlreadyLinked;
+		static constexpr Why LAST_WHY = Why::kNoSuchForm;
 
 		std::uint32_t seq = 0;
 		std::uint32_t playerId = 0;
 		std::uint8_t  op = WorkshopRequestOp::kBuild;
 		Why           why = Why::kApplied;
 		std::uint32_t workshop = 0;  // the workbench asked about
-		std::uint32_t refId = 0;     // kApplied: the piece the host's game made (a build: the piece; a wire: the wire; a scrap or a store: the piece taken away; a repair: the piece mended; an assignment: the piece the settler was given; a supply line or a settler's move: the location)
+		std::uint32_t refId = 0;     // kApplied: the piece the host's game made (a build: the piece; a wire: the wire; a scrap or a store: the piece taken away; a repair: the piece mended; an assignment: the piece the settler was given; a supply line or a settler's move: the location). kNoSuchForm: what the host's game lacks (0: not known)
 
 		bool operator==(const WorkshopAnswer&) const = default;
 	};
@@ -2264,6 +2265,8 @@ namespace Protocol
 			return "the host lacks Local Leader";
 		case WorkshopAnswer::Why::kAlreadyLinked:
 			return "a supply line links them already";
+		case WorkshopAnswer::Why::kNoSuchForm:
+			return "the host's game lacks its plugin";
 		}
 		return "unknown";
 	}
@@ -5954,8 +5957,8 @@ namespace Protocol
 		msg.workshop = r.U32();
 		msg.refId = r.U32();
 		if (!r.Ok() || !r.AtEnd() || msg.seq == 0 || !WorkshopRequestOp::IsKnown(msg.op) || why > std::to_underlying(WorkshopAnswer::LAST_WHY) ||
-			(msg.why == WorkshopAnswer::Why::kApplied) != (msg.refId != 0)) {
-			return std::nullopt;  // an applied answer names what was made, and a refusal names nothing
+			(msg.why != WorkshopAnswer::Why::kNoSuchForm && (msg.why == WorkshopAnswer::Why::kApplied) != (msg.refId != 0))) {
+			return std::nullopt;  // an applied answer names what was made, and a refusal names nothing (but what the host's game lacks, if known)
 		}
 		return msg;
 	}

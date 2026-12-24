@@ -659,6 +659,24 @@ namespace SharedWorkshop
 	// game plays it when the host's answer says the piece was stored. One answer, one sound: a request is answered once.
 	inline constexpr const char* STORE_SOUND = "UIWorkshopModeItemStore";
 
+	// The notice for anything but a build that names what the host's game lacks (kNoSuchForm): a job, a repair, a wire. As
+	// "workshop.shared.no_form" (a build's), it says the plugin file ({file}).
+	inline constexpr const char* NO_FORM_HERE = "workshop.shared.no_form_here";
+
+	// Whether what the host's game lacks is the workbench itself: the settlement is of a DLC or mod the host doesn't have, so it
+	// is not the host's, and nothing more need be asked there. Both in our numbering.
+	[[nodiscard]] constexpr bool LacksBench(Why a_why, std::uint32_t a_lacked, std::uint32_t a_bench)
+	{
+		return a_why == Why::kNoSuchForm && a_lacked != 0 && a_lacked == a_bench;
+	}
+
+	// The answer our own game gives a request that can't be sent, as it names a form of a plugin the session's table has no room
+	// for (WorkshopSync::Unsent): what the server says of one the host's game lacks. a_lacked: that form.
+	[[nodiscard]] inline Protocol::WorkshopAnswer UnsentAnswer(const Protocol::WorkshopRequest& a_request, std::uint32_t a_lacked)
+	{
+		return { a_request.seq, 0, a_request.op, Why::kNoSuchForm, a_request.workshop, a_lacked };
+	}
+
 	[[nodiscard]] constexpr Verdict Judge(std::uint8_t a_op, Why a_why)
 	{
 		const bool wire = a_op == Protocol::WorkshopRequestOp::kWire;
@@ -678,6 +696,10 @@ namespace SharedWorkshop
 			return { Outcome::kDrop, false, nullptr };
 		}
 		Verdict verdict{ wire || scrap || store ? Outcome::kNothing : Outcome::kKeepOwn, a_why == Why::kNotHostOwned, nullptr };
+		if (a_why == Why::kNoSuchForm) {
+			verdict.notice = verdict.outcome == Outcome::kKeepOwn ? "workshop.shared.no_form" : NO_FORM_HERE;
+			return verdict;
+		}
 		if (scrap || store) {
 			switch (a_why) {
 			case Why::kNotAllowed:
