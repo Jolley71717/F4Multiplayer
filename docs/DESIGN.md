@@ -6549,6 +6549,15 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   as that menu is made anew each time the player gets in, and never looked up). The bar is 304 px for about 100 degrees (3.02 px/degree);
   friends beyond it are pinned to the edge at half alpha. Text made in code doesn't render (the
   HUD's embedded fonts don't reach new TextFields), hence shapes; the player list names them.
+  A friend above or below us has a small arrow over or under their shape (`PingGestures::LevelOf`, tested): on at 2.5 m,
+  off again under 1.75 m, so stairs and slopes don't make it flicker. The game's building pieces are 198 to 256 units a floor (2.8
+  to 3.7 m), so one floor always shows it. It is drawn with the shape and redrawn only when it changes. The Pip-Boy's
+  maps draw the same mark, from the same memory (`Compass::FriendArrow`); pings have none.
+- A notice's time on the HUD: `HUDMenu.swf` decides it, not the engine. Its `HUDMessageItem` clip plays 7 frames of
+  fading in, 58 at full strength and 7 of fading out at 30 frames a second, whatever the text's length: about two seconds
+  to read it. The notice after a crash (`report.after_problem`) waits until the player is in the world and the UI has
+  settled, and is held five seconds longer (`Hud::NotifyToRead`, src/game/NoticeHold.h, tested): its clip is stopped at
+  the start of its fade-out part and played on, from inside the HUD's own update. Other notices wait behind it meanwhile.
 - Hotkeys: `GetAsyncKeyState`, only while the game window has focus and no menu or console is open.
 - Menu (src/game/UiPages.cpp, F1): the engine's message box (`MessageMenuManager::Create`, four
   buttons, our `IMessageBoxCallback`) as a paged menu: host, join a Steam friend who advertises a

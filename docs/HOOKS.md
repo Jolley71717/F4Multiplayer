@@ -103,9 +103,9 @@ INFO line when the slot already held another plugin's hook.
 | WorkshopSync.cpp:10048 | a reference's GetActorValue +507ED0 (ID 2201003) | checked |
 | WorkshopSync.cpp:10287 | Actor's HasKeyword thunk (vtable ID 48089 slot 1) | checked. The thunk's own bytes are still checked too. |
 | WorkshopSync.cpp:11008 | the console's ScrapAll execute +5FA9A0 (ID 2205648) | checked |
-| Compass.cpp:348, 369 | PowerArmorHUDMenu and HUDMenu AdvanceMovie | chained |
+| Compass.cpp:371, 392 | PowerArmorHUDMenu and HUDMenu AdvanceMovie | chained |
 | Equipment.cpp:3054, 3058 | ContainerMenu ProcessMessage and AdvanceMovie | chained |
-| FriendMap.cpp:782 | PipboyMenu AdvanceMovie | chained |
+| FriendMap.cpp:784 | PipboyMenu AdvanceMovie | chained |
 | Puppets.cpp:1977 to 2216 | post-channel functor, MagicTarget AddTarget (an NPC's and our player's), Actor update 0xCF, animation 0x9F, combat 0xFF, ApplyMovementDelta 0xAD, base form Activate 0x40 and its text 0x60 | chained |
 | SaveGuard.cpp:157 | an actor's AllowPromoteToPersistent 0x59 | chained |
 | UiMainMenuEntry.cpp:328, 332 | MainMenu and PauseMenu AdvanceMovie and destructor | chained |

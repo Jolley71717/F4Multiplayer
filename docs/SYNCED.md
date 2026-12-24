@@ -177,7 +177,7 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 |---|---|---|
 | Discovered locations | Synced | A place one of you discovers is on everyone's map, ready for fast travel (your own `bShareMap`). |
 | Friends on the map | Synced | The world map and the local map show friends with their name. You can't fast travel to a friend there (use F7). |
-| Compass | Synced | A marker in each friend's color, in the same interior or the same land. |
+| Compass | Synced | A marker in each friend's color, in the same interior or the same land. An arrow by it says they are above or below you, on the Pip-Boy's maps too. |
 | Map mods | Not yet | A mod's own map page that doesn't line up with the game's map shows no friends. |
 | Inventory, stats, perks, quests list | Your own | Your Pip-Boy is yours. The quests in it move with the shared quests. |
 | Radio | Yes | A station plays the same song and the same DJ line at the same place for everyone who listens to it, with the host's `bSharedRadio` (on by default). Which station you listen to is your own, and so are distress signals and job broadcasts. A station that offers jobs (Radio Freedom) is shared only by players whose jobs are: with `bSyncQuests` or `bSharedRadiants` off, or with the story not shared, it stays your own. The radio on a friend's Pip-Boy is heard from where they stand, unless you already hear that station, and so is an audio holotape they play (heard only: what a tape does to quests happens in its owner's game). Not yet: a subtitle for a DJ line that a friend's game leads. |
