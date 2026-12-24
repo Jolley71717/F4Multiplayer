@@ -40,6 +40,7 @@
 #include "XpBook.h"
 #include "game/QuestAliasDeaths.h"
 #include "game/SettlerSpawns.h"
+#include "game/SpawnPlaces.h"
 #include "game/SettlerTransfers.h"
 #include "game/SharedRoll.h"
 #include "net/PlayerHitRules.h"
@@ -247,12 +248,11 @@ namespace
 	constexpr auto BUDGET_LOG_INTERVAL = std::chrono::seconds(10);
 	// NPCs games made at runtime and share (Protocol::IsSpawnRef): each game's share at once is
 	// Protocol::MAX_SPAWNS_PER_PLAYER, the session's this. A game may share a fight's worth at once, then two a second
-	// (each one is a copy placed in every other game). The host's game's settlers (Protocol::SpawnKind::kSettler) are
-	// counted apart, against places of their own (SettlerSpawns::Room), and take tokens of their own
-	// (SettlerSpawns::SPAWN_BURST): recruits loading as a fight starts never spend the fight's.
-	constexpr std::size_t MAX_SPAWNS = 128;
-	constexpr double      SPAWN_BURST = 32.0;
-	constexpr double      SPAWNS_PER_SECOND = 2.0;
+	// (each one is a copy placed in every other game). The host's game's settlers and power armor frames made during play
+	// are counted apart, against places of their own (src/game/SpawnPlaces.h), and take tokens of their own: recruits
+	// loading as a fight starts never spend the fight's.
+	using SpawnPlaces::Group;
+	TokenBucket SpawnBudget(Group a_group) { return { static_cast<double>(SpawnPlaces::LimitOf(a_group).game), SpawnPlaces::PER_SECOND }; }
 	// Shared storage (StorageBook.h). A friend's moves at storage another game keeps have their own budget, ahead of
 	// anything the book is asked or answers: a burst of a Take All and a Store All of the fullest container (each move
 	// dropped would be refused, and undone in their game), then the event budget's rate. Its refusals have one of the same
@@ -367,8 +367,7 @@ namespace
 		std::size_t       explosionsDropped = 0;  // dropped since then
 		Clock::time_point deathsLogged{};
 		std::size_t       deathsDropped = 0;
-		TokenBucket       spawns{ SPAWN_BURST, SPAWNS_PER_SECOND };  // runtime NPCs shared (the host's own game too)
-		TokenBucket       settlerSpawns{ SettlerSpawns::SPAWN_BURST, SettlerSpawns::SPAWNS_PER_SECOND };  // ...of them, the host's game's settlers
+		std::array<TokenBucket, SpawnPlaces::GROUPS> spawns{ SpawnBudget(Group::kFight), SpawnBudget(Group::kSettler), SpawnBudget(Group::kFrame) };  // shared (the host's own game too)
 		TokenBucket       objectRests{ ObjectMovers::REST_BURST, ObjectMovers::RESTS_PER_SECOND };  // objects let go of or come to rest
 		TokenBucket       storageMoves{ STORAGE_MOVE_BURST, STORAGE_MOVES_PER_SECOND };      // moves at storage another game keeps
 		TokenBucket       storageRefusals{ STORAGE_MOVE_BURST, STORAGE_MOVES_PER_SECOND };   // those answered refused
@@ -656,6 +655,9 @@ void Server::Run()
 	// identity not here is unbound (first used by address, or in a session saved before these were kept). Saved with them.
 	std::unordered_map<std::uint64_t, std::uint64_t> boundAccounts;
 	std::uint64_t                                    accountSalt = IdentityBinding::NewSalt();
+	// The friends the host chose to build at its settlements (Protocol::BuildRule::kChosen), by those identities. Saved with
+	// them, so a friend who comes back, or a server that restarts, has them as they were.
+	std::unordered_set<std::uint64_t>                builders;
 	std::map<BudgetKey, Budget>               budgets;                // for this server run (see Budget)
 	// The budget each player's kept workshop moves counted against when they reported them, by player ID (kept after they
 	// leave): a newer move by someone else that takes the place of theirs gives the count back there, connected or not.
@@ -808,6 +810,7 @@ void Server::Run()
 	// welcomed.
 	std::unordered_map<std::uint32_t, std::uint64_t>      spawnOrder;
 	std::uint64_t                                         spawnsGranted = 0;
+	bool                                                  framesFullSaid = false;  // the session has no place for one more frame
 	// The quest aliases whose creature died as a spawn (src/game/QuestAliasDeaths.h, kQuestAliasDeaths): a
 	// game's own new creature of one is killed quietly there and never shared, so a fight that was won stays won in a game
 	// that restarts or joins later (GitHub #771). Saved: the quest stages that would start the fight again are.
@@ -1008,6 +1011,11 @@ void Server::Run()
 					}
 				}
 			}
+			for (const auto identity : saved->builders) {
+				if (identities.contains(identity)) {
+					builders.insert(identity);
+				}
+			}
 			deadActors.insert(saved->deadActors.begin(), saved->deadActors.end());
 			for (const auto id : saved->healable) {
 				if (deadActors.contains(id)) {
@@ -1158,6 +1166,8 @@ void Server::Run()
 		snapshot.accountSalt = accountSalt;
 		snapshot.accounts.assign(boundAccounts.begin(), boundAccounts.end());
 		std::ranges::sort(snapshot.accounts);  // the same session, the same file
+		snapshot.builders.assign(builders.begin(), builders.end());
+		std::ranges::sort(snapshot.builders);
 		snapshot.deadActors.assign(deadActors.begin(), deadActors.end());
 		snapshot.healable.assign(healable.begin(), healable.end());
 		snapshot.hostDeaths.assign(hostDeaths.begin(), hostDeaths.end());
@@ -1426,6 +1436,33 @@ void Server::Run()
 		for (const auto& [key, other] : players) {
 			if (other.welcomed) {
 				send(key, aliasDeathsFor(other), true);
+			}
+		}
+	};
+
+	// Who may build at the host's settlements (SessionRules::whoBuilds). The host's own game always may. A friend whose game
+	// gave no identity can't be told from another, so they are never a chosen one.
+	const auto chosenBuilder = [&](const Player& a_player) { return a_player.helloId != 0 && builders.contains(a_player.helloId); };
+	const auto mayBuild = [&](const Player& a_player) {
+		if (a_player.local) {
+			return true;
+		}
+		switch (options.rules.Clamped().whoBuilds) {
+		case Protocol::BuildRule::kEveryone:
+			return true;
+		case Protocol::BuildRule::kChosen:
+			return chosenBuilder(a_player);
+		case Protocol::BuildRule::kHostOnly:
+			break;
+		}
+		return false;
+	};
+	// Told to the player it is about, and to the host's own game.
+	const auto tellBuildRight = [&](const Player& a_player) {
+		const auto packet = Protocol::Encode(Protocol::BuildRight{ a_player.id, mayBuild(a_player), chosenBuilder(a_player) });
+		for (auto& [key, other] : players) {
+			if (other.welcomed && !other.kicked && (key == a_player.key || other.local)) {
+				send(key, packet, true);
 			}
 		}
 	};
@@ -2625,6 +2662,16 @@ void Server::Run()
 			}
 			// Let the newcomer see players who are standing still right away.
 			other.stateDirty = other.hasState;
+		}
+
+		// Whether they may build at the host's settlements; the host's game, as it joins, hears it of everyone here.
+		tellBuildRight(a_player);
+		if (a_player.local) {
+			for (const auto& [key, other] : players) {
+				if (other.welcomed && !other.kicked && key != a_player.key) {
+					send(a_player.key, Protocol::Encode(Protocol::BuildRight{ other.id, mayBuild(other), chosenBuilder(other) }), true);
+				}
+			}
 		}
 
 		// The choices made at quest terminals lately, each as its maker's (TerminalRow): none set once, none stale, none of
@@ -4921,6 +4968,11 @@ void Server::Run()
 			refuse(Protocol::WorkshopAnswer::Why::kOverBudget);
 			return;
 		}
+		// One who may not build there is refused whatever they ask, before the host's game hears of it.
+		if (!mayBuild(a_player)) {
+			refuse(Protocol::WorkshopAnswer::Why::kNotAllowed);
+			return;
+		}
 		const auto host = localHost();
 		if (!host || host->id == a_player.id) {
 			refuse(Protocol::WorkshopAnswer::Why::kHostAway);
@@ -5375,22 +5427,22 @@ void Server::Run()
 		}
 		const auto now = Clock::now();
 		auto&      budget = budgetOf(a_player);
-		// A settler takes one of the settlers' places, any other spawn one of the others': the player's, and the session's.
-		const bool        settler = SettlerSpawns::IsSettler(spawn->kind);
-		SettlerSpawns::Held theirs, all;
+		// Each takes one of its group's places, the player's and the session's.
+		const auto        group = SpawnPlaces::GroupOf(spawn->kind);
+		SpawnPlaces::Held places;
 		for (const auto& [id, held] : spawns) {
-			const bool heldSettler = SettlerSpawns::IsSettler(held.kind);
-			++(heldSettler ? all.settlers : all.others);
-			if (held.playerId == a_player.id) {
-				++(heldSettler ? theirs.settlers : theirs.others);
-			}
+			places.Add(SpawnPlaces::GroupOf(held.kind), held.playerId == a_player.id);
 		}
-		const bool room = SettlerSpawns::Room(settler, theirs, Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER, Protocol::MAX_SPAWNS_PER_PLAYER) &&
-		                  SettlerSpawns::Room(settler, all, SettlerSpawns::MAX_IN_SESSION, MAX_SPAWNS) && actorOwners.size() < Protocol::MAX_WORLD_STATE_ACTORS &&
-		                  !actorOwners.contains(spawn->refId);
-		if (!room || !(settler ? budget.settlerSpawns : budget.spawns).Take(now)) {
+		const bool room = SpawnPlaces::Room(group, places) && actorOwners.size() < Protocol::MAX_WORLD_STATE_ACTORS && !actorOwners.contains(spawn->refId);
+		if (!room || !budget.spawns[SpawnPlaces::IndexOf(group)].Take(now)) {
 			++budget.spawnsRefused;
-			if (now - budget.spawnsLogged >= BUDGET_LOG_INTERVAL) {
+			// Frames stand there for good and are asked for again and again: said once, until one has a place again.
+			const bool framesFull = group == Group::kFrame && SpawnPlaces::SessionFull(group, places);
+			if (framesFull && !std::exchange(framesFullSaid, true)) {
+				log(std::format("server: the session shares {} power armor frames made during play, as many as it may: player {}'s {:08X} and any more wait", places.session[SpawnPlaces::IndexOf(group)],
+					a_player.id, spawn->refId));
+			}
+			if (!framesFull && now - budget.spawnsLogged >= BUDGET_LOG_INTERVAL) {
 				budget.spawnsLogged = now;
 				log(std::format("server: spawn {:08X} from player {} refused: {} ({} refused since the last such line)", spawn->refId, a_player.id,
 					room ? "they share them faster than any fight makes them" : "they or the session share as many as they may", std::exchange(budget.spawnsRefused, 0)));
@@ -5398,6 +5450,7 @@ void Server::Run()
 			sendOwners({ { spawn->refId, 0 } }, a_player.key);
 			return;
 		}
+		framesFullSaid = framesFullSaid && group != Group::kFrame;
 		spawns[spawn->refId] = *spawn;
 		spawnOrder[spawn->refId] = ++spawnsGranted;
 		frameKits.erase(spawn->refId);  // a kit an ended spawn under this id left is not this one's
@@ -5744,15 +5797,30 @@ void Server::Run()
 	};
 
 	// A grab or throw of a player by an NPC the reporter's game runs: relayed to everyone else. The victim's own game plays it
-	// on their player, so it is believed only as a hit is: from the NPC's runner, near the victim, a friend's and never the
-	// reporter's own player. Its end is always passed on (the NPC may be dead or someone else's by then): it can only let go of
+	// on their player, so it is believed only as a hit is: from the NPC's runner, near the victim. The
+	// victim can be the reporter's own player: the others see it on their two copies. Its end is always passed on (the NPC may be dead or someone else's by then): it can only let go of
 	// a grab the same player reported.
 	const auto handlePlayerGrab = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!allowEvent(a_player)) {
 			return;
 		}
 		auto grab = Protocol::DecodePlayerGrab(a_data);
-		if (!grab || grab->victim == a_player.id) {
+		if (!grab) {
+			return;
+		}
+		// The victim's own game won't play a kill move: the runner alone is told, and lets go of it in every game.
+		if (grab->over == Protocol::PlayerGrab::REFUSED) {
+			const auto runner = playerById(grab->playerId);
+			if (grab->victim != a_player.id) {
+				refusedOnce(a_player, "word on another player's kill move", std::format("player {}'s", grab->victim));
+			} else if (runner && runner->welcomed && runner != &a_player) {
+				grab->playerId = a_player.id;
+				send(runner->key, Protocol::Encode(*grab, Protocol::MessageType::kPlayerGrab), true);
+			}
+			return;
+		}
+		if (grab->blow && !options.rules.creatureKillMoves) {
+			refusedOnce(a_player, "kill move on a player", "the host has them off");
 			return;
 		}
 		if (grab->over == 0) {
@@ -5772,6 +5840,18 @@ void Server::Run()
 		}
 		grab->playerId = a_player.id;
 		broadcast(Protocol::Encode(*grab, Protocol::MessageType::kPlayerGrab), true, a_player.key);
+	};
+
+	const auto handleVitals = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto vitals = Protocol::DecodePlayerVitals(a_data);
+		if (!vitals || !options.rules.creatureKillMoves) {
+			return;
+		}
+		vitals->playerId = a_player.id;
+		broadcast(Protocol::Encode(*vitals, Protocol::MessageType::kPlayerVitals), true, a_player.key);
 	};
 
 	const auto handleStatus = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
@@ -7057,6 +7137,48 @@ void Server::Run()
 		}
 	};
 
+	// The host's own game says who may build at its settlements. A friend is named by player id and kept by their identity,
+	// here or away; one it doesn't name stays as they were. Everyone here then hears whether they may.
+	const auto handleSetBuilders = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!a_player.welcomed) {
+			return;
+		}
+		if (!a_player.local) {
+			refuseNotHost(a_player);
+			return;
+		}
+		const auto set = Protocol::DecodeSetBuilders(a_data);
+		if (!set) {
+			return;
+		}
+		bool changed = false;
+		for (const auto& change : set->changes) {
+			const auto known = std::ranges::find_if(identities, [&](const auto& a_entry) { return a_entry.second == change.playerId; });
+			if (known == identities.end() || known->first == options.hostIdentity) {
+				log(std::format("server: player {} can't be chosen to build: {}", change.playerId, known == identities.end() ? "the session keeps no identity of theirs" : "the host always may"));
+				continue;
+			}
+			changed |= change.chosen ? builders.insert(known->first).second : builders.erase(known->first) != 0;
+		}
+		if (changed) {
+			touched();
+		}
+		const bool ruled = std::exchange(options.rules.whoBuilds, set->rule) != set->rule;
+		if (!ruled && !changed) {
+			return;
+		}
+		if (ruled) {
+			broadcast(Protocol::Encode(Protocol::SessionRulesChanged{ options.rules.Clamped() }), true, 0);
+		}
+		for (const auto& [key, other] : players) {
+			if (other.welcomed && !other.kicked) {
+				tellBuildRight(other);
+			}
+		}
+		log(std::format("server: who may build at the host's settlements: {}, {} chosen",
+			set->rule == Protocol::BuildRule::kEveryone ? "everyone" : set->rule == Protocol::BuildRule::kChosen ? "the chosen friends" : "the host alone", builders.size()));
+	};
+
 	// The dedicated server's console (Server::Console). The answers go to the log, so they name nobody.
 	// The dev channel's rule change (Server::DevRule): the rule set for the session as it runs, and every game told. Shared
 	// storage turned on is a welcome's storage part for everyone here: the owner table and the bench links, then the catch-up
@@ -7483,6 +7605,9 @@ void Server::Run()
 		case MessageType::kReportPlayerGrab:
 			handlePlayerGrab(a_player, a_data);
 			break;
+		case MessageType::kReportVitals:
+			handleVitals(a_player, a_data);
+			break;
 		case MessageType::kReportKillMove:
 			handleKillMove(a_player, a_data);
 			break;
@@ -7555,6 +7680,9 @@ void Server::Run()
 			break;
 		case MessageType::kHostCommand:
 			handleHostCommand(a_player, a_data);
+			break;
+		case MessageType::kSetBuilders:
+			handleSetBuilders(a_player, a_data);
 			break;
 		case MessageType::kRequestHostInfo:
 			if (!a_player.welcomed || !Protocol::DecodeHostInfoRequest(a_data)) {

@@ -17,6 +17,7 @@
 #include "game/FriendLight.h"
 #include "game/FriendPlace.h"
 #include "game/GameStop.h"
+#include "game/GrabSync.h"
 #include "game/GraphInfo.h"
 #include "game/HeldCopy.h"
 #include "game/Hud.h"
@@ -1884,6 +1885,10 @@ namespace RemotePlayers
 		constexpr auto HOLD_LOG_INTERVAL = 10s;
 		void CheckHold(RemotePlayer& a_player, RE::Actor* a_actor, const RE::NiPoint3& a_target, float a_speed, Clock::time_point a_now)
 		{
+			if (GrabSync::Has(a_actor)) {
+				a_player.lastTarget.reset();  // the pair places it; afresh once it is over
+				return;
+			}
 			const auto last = a_player.lastTarget;
 			a_player.lastTarget = a_target;
 			if (!last || !a_actor->Get3D()) {

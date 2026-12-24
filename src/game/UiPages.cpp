@@ -6,6 +6,7 @@
 #include "game/HostRules.h"
 #include "game/Hotkeys.h"
 #include "game/Hud.h"
+#include "game/GameKeys.h"
 #include "game/UiKeyNames.h"
 #include "AddressAllowList.h"
 #include "game/UiAddressEntry.h"
@@ -167,6 +168,8 @@ namespace UiPages
 		}
 
 		bool mainShowing = false;  // the main page is the one showing
+		bool buildersShowing = false;  // the page of who may build is the one showing, in the panel (Host controls)
+		std::uint32_t buildersDrawn = 0;  // Session::BuildersSerial as it was drawn
 		int listeningFor = -1;     // the Keybinds row waiting for its key
 		bool voiceShowing = false;  // the Voice page of Settings is the one showing, in the panel (its mic test lasts as long)
 		Clock::time_point nextVoiceDraw{};
@@ -178,6 +181,7 @@ namespace UiPages
 		{
 			auto page = std::exchange(nextPage, {});
 			mainShowing = false;  // ShowMainPage says so after this
+			buildersShowing = false;  // ShowBuilders says so after this
 			listeningFor = -1;    // ShowKeybinds says so after this
 			voiceShowing = false; // ShowGroup says so after this
 			modsShowing = false;  // ShowMods says so after this
@@ -495,6 +499,8 @@ namespace UiPages
 		void ShowHostPlayers(std::size_t a_page);
 		void ShowBans(std::size_t a_page);
 		void ShowJoinWaiting(std::size_t a_page);
+		void ShowBuilders(std::size_t a_page);
+		const UiSettingsRows::Row& WhoBuildsRow();
 
 		// Sends a_command, then shows a_show once the server has answered (a_done hears the answer first), or after a
 		// moment without one. Not hosting any more: the main page.
@@ -1010,6 +1016,7 @@ namespace UiPages
 				entries.push_back({ Text::Format("menu.join_asks", { { "n", info->waiting.size() } }), [] { ShowJoinWaiting(0); }, Text::Get("menu.join_pick") });
 			}
 			entries.push_back({ Text::Format("menu.hc_players", { { "n", others } }), [] { ShowHostPlayers(0); }, Text::Get("menu.hc_pick_player") });
+			entries.push_back({ Text::Format("menu.hc_builders", { { "state", UiSettingsRows::Shown(WhoBuildsRow(), Config::Get()) } }), [] { ShowBuilders(0); }, Text::Get("menu.who_builds_what") });
 			entries.push_back({ Text::Get(info->locked ? "menu.hc_unlock" : "menu.hc_lock"), [locked = info->locked, a_page] {
 								   HostDo({ locked ? Protocol::HostAction::kUnlock : Protocol::HostAction::kLock }, [a_page] {
 									   nextPage.keepRow = true;
@@ -1315,22 +1322,6 @@ namespace UiPages
 			return a_vk == 0 ? Text::Get("menu.key_off") : UiKeyNames::Display(a_vk) + ")";  // W), as the game's Controls page has it
 		}
 
-		// The game's own control on this key or mouse button while playing, by its name in the game's control map ("Activate"),
-		// or nothing. A bind on such a key does both, so the page says so. a_code is the code of the game's input event.
-		std::string GameControlOn(bool a_keyboard, std::uint32_t a_code)
-		{
-			const auto map = RE::ControlMap::GetSingleton();
-			const auto context = map ? map->controlMaps[std::to_underlying(RE::UserEvents::INPUT_CONTEXT_ID::kMainGameplay)] : nullptr;
-			if (!context) {
-				return {};
-			}
-			std::vector<UiKeyNames::GameControl> controls;
-			for (const auto& mapping : context->deviceMappings[std::to_underlying(a_keyboard ? RE::INPUT_DEVICE::kKeyboard : RE::INPUT_DEVICE::kMouse)]) {
-				controls.push_back({ mapping.eventID.c_str(), static_cast<std::uint32_t>(mapping.inputKey) });
-			}
-			return std::string{ UiKeyNames::GameControlOn(a_code, controls) };
-		}
-
 		// a_listening: the row waiting for a key, or -1. a_said: what happened to the last key, in the status line.
 		void ShowKeybinds(int a_listening, std::string a_said)
 		{
@@ -1400,6 +1391,8 @@ namespace UiPages
 					settings.engineMovement = false;
 					Config::Write(a_row.key, "false");
 				}
+			} else if (key == "sWhoBuilds") {
+				(void)Session::SendBuilders({});  // while hosting, at once; otherwise the next session hosted starts with it
 			}
 			// bQuestClassifierShadow needs nothing here: QuestClassifierGame::OnGameLoaded reads it at the next game loaded, and
 			// it judges once per game start (a run already made in this one is not made again).
@@ -1538,6 +1531,66 @@ namespace UiPages
 			ShowPaged(body, std::move(entries), a_page, ShowChoicePage, { Text::Get("menu.back"), [] { ShowGroupPage(0); } });
 		}
 
+		const UiSettingsRows::Row& WhoBuildsRow()
+		{
+			static const auto& row = *std::ranges::find(UiSettingsRows::ROWS, std::string_view{ "sWhoBuilds" }, [](const auto& a_row) { return std::string_view{ a_row.key }; });
+			return row;
+		}
+
+		// Host controls: who may build at our settlements. The three choices, the one in force marked, and with "friends I choose"
+		// each player here, whom a press lets build or stops. All of it counts at once; the ticks are our server's word (it keeps
+		// them with the session), so the page waits a moment for it after a press.
+		void ShowBuilders(std::size_t a_page)
+		{
+			if (!Session::GetStatus().hosting) {
+				ShowMain();
+				return;
+			}
+			constexpr auto      ANSWER_WAIT = 250ms;
+			const auto&         row = WhoBuildsRow();
+			const auto          current = UiSettingsRows::Current(row, Config::Get());
+			auto                body = Text::Get("menu.who_builds_what");
+			std::vector<Button> entries;
+			for (std::size_t i = 0; i < row.options.size(); ++i) {
+				auto label = UiSettingsRows::Label(row, row.options[i]);
+				if (current == i) {
+					label = Text::Format("menu.option_now", { { "option", label } });
+				}
+				entries.push_back({ std::move(label), [i, a_page] {
+									   Choose(WhoBuildsRow(), i);
+									   nextPage.keepRow = true;
+									   ShowBuilders(a_page);
+								   } });
+			}
+			if (static_cast<Protocol::BuildRule>(Config::Get().whoBuilds) == Protocol::BuildRule::kChosen) {
+				bool any = false;
+				for (const auto& player : RemotePlayers::List()) {
+					if (std::ranges::contains(justRemoved, player.id)) {
+						continue;
+					}
+					any = true;
+					const bool chosen = Session::IsChosenBuilder(player.id);
+					entries.push_back({ Text::Format(chosen ? "menu.hc_builder_on" : "menu.hc_builder_off", { { "player", player.name } }), [id = player.id, chosen, a_page] {
+										   if (!Session::SendBuilders({ { id, !chosen } })) {
+											   ShowMain();
+											   return;
+										   }
+										   pendingHost = PendingHost{ [a_page] {
+																		 nextPage.keepRow = true;
+																		 ShowBuilders(a_page);
+																	 },
+											   {}, Clock::now() + ANSWER_WAIT, Session::HostControlsSerial() };
+									   } });
+				}
+				if (!any) {
+					body += "\n" + Text::Get("menu.hc_nobody");
+				}
+			}
+			ShowPaged(body, std::move(entries), a_page, ShowBuilders, { Text::Get("menu.back"), [] { ShowHostControls(0); } });
+			buildersShowing = inPanel;
+			buildersDrawn = Session::BuildersSerial();
+		}
+
 		// Settings: the pages of the player's own settings, the password, and the way to Session options.
 		void ShowSettings(std::size_t a_page)
 		{
@@ -1628,8 +1681,8 @@ namespace UiPages
 				settings.*bind.value = next;
 				Config::Write(bind.key, std::format("{:02X}", next));
 				// The key is the player's to choose, but one the game acts on too does both: say so.
-				if (const auto control = next == 0 ? std::string{} : GameControlOn(a_keyboard, a_code); !control.empty()) {
-					REX::INFO("Menu: {} is now on the game's {} key too", bind.key, control);
+				if (const auto control = GameKeys::Named(next, UiSettingsRows::ReadInMenus(bind)); !control.empty()) {
+					REX::INFO("Menu: {} is now the game's key too: {}", bind.key, control);
 					said = Text::Format("menu.key_game_too", { { "key", UiKeyNames::Display(next) } });
 				}
 			}
@@ -1842,6 +1895,10 @@ namespace UiPages
 					nextPage.keepRow = true;
 					ShowMods(0);
 				}
+			}
+			if (inPanel && buildersShowing && !pendingHost && Session::BuildersSerial() != buildersDrawn) {
+				nextPage.keepRow = true;
+				ShowBuilders(0);  // someone joined or left, or our server's word came late
 			}
 			if (inPanel && mainShowing && !pendingJoin && !pendingHost && Clock::now() >= nextMainCheck) {
 				nextMainCheck = Clock::now() + 1s;

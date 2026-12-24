@@ -55,6 +55,7 @@
 #include "game/SettlerSpawns.h"
 #include "game/SettlerTransfers.h"
 #include "game/SharedRoll.h"
+#include "game/SpawnPlaces.h"
 #include "net/PlayerHitRules.h"
 
 #include <array>
@@ -121,6 +122,7 @@ namespace CountedProtocol
 	COUNTED(DecodeHeartbeat)
 	COUNTED(DecodeHello)
 	COUNTED(DecodeHostCommand)
+	COUNTED(DecodeSetBuilders)
 	COUNTED(DecodeHostInfoRequest)
 	COUNTED(DecodeHostSettlements)
 	COUNTED(DecodeKillMove)
@@ -137,6 +139,7 @@ namespace CountedProtocol
 	COUNTED(DecodePing)
 	COUNTED(DecodePingWord)
 	COUNTED(DecodePlayerGrab)
+	COUNTED(DecodePlayerVitals)
 	COUNTED(DecodePlayerHit)
 	COUNTED(DecodePlayerState)
 	COUNTED(DecodePlayerStatus)

@@ -23,7 +23,8 @@
 // src/game/QuestFilter.h SAFE), --catch-up-xp PERCENT (iCatchUpXp: a player below the players' average level earns
 // that much more kill XP per level behind, common/CatchUpXp.h; 10 unless given), --group-difficulty PERCENT
 // (iGroupDifficulty: enemies that much tougher per player beyond the first, common/GroupDifficulty.h; 0 unless given),
-// --per-player-loot (bPerPlayerLoot: every player loots chests, corpses and loose items on their own).
+// --per-player-loot (bPerPlayerLoot: every player loots chests, corpses and loose items on their own),
+// --no-creature-kill-moves (bCreatureKillMoves off: no creature's kill move plays on a player).
 // --ban-file: where the bans are kept, so they outlive the server; without it they last until it stops.
 // While it runs, the console takes the host controls (Server::Console): help, players, kick <n>, ban <n>, bans,
 // unban <n | ~alias | all>, password <text> (password - removes it), lock, unlock, allowed, allow <address | range | all> and
@@ -143,6 +144,8 @@ int main(int argc, char* argv[])
 			options.rules.saveOnDown = true;
 		} else if (arg == "--per-player-loot") {
 			options.rules.perPlayerLoot = true;
+		} else if (arg == "--no-creature-kill-moves") {
+			options.rules.creatureKillMoves = false;
 		} else if (const auto rule = hasValue ? SessionLevel::Parse(argv[i + 1]) : std::nullopt; arg == "--npc-level" && rule) {
 			options.rules.npcLevel = *rule;
 			++i;
@@ -175,7 +178,7 @@ int main(int argc, char* argv[])
 						 "                  [--no-revive] [--bleed-out SECONDS] [--revive-seconds SECONDS] [--revive-health PERCENT] [--max-revives N]\n"
 						 "                  [--revive-window MINUTES] [--revive-cooldown SECONDS] [--revive-out-of-combat] [--downed-crawl] [--slow-vats] [--group-vats SPEED]\n"
 						 "                  [--share-guest-builds] [--container-gifts] [--no-shared-radio] [--save-on-down] [--npc-level RULE] [--legendary-difficulty RULE] [--safe-quests]\n"
-						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT] [--per-player-loot] [--allowed-addresses LIST]\n";
+						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT] [--per-player-loot] [--no-creature-kill-moves] [--allowed-addresses LIST]\n";
 			return 2;
 		}
 	}

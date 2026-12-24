@@ -280,8 +280,12 @@ namespace ProtocolSamples
 			s.push_back({ "KillMove(player)", Encode(KillMove{ 3, 0, REF_A, 0x001EF20D }, type), D(DecodeKillMove) });
 			s.push_back({ "KillMove(npc)", Encode(KillMove{ 3, REF_A, REF_B, 0x00047FBE }, type), D(DecodeKillMove) });
 		}
+		for (const auto type : { MT::kReportVitals, MT::kPlayerVitals }) {
+			s.push_back({ "PlayerVitals", Encode(PlayerVitals{ 3, 42.5f, true }, type), D(DecodePlayerVitals) });
+		}
 		for (const auto type : { MT::kReportPlayerGrab, MT::kPlayerGrab }) {
 			s.push_back({ "PlayerGrab", Encode(PlayerGrab{ 3, REF_A, 2, 0x001A6D8F, 7 }, type), D(DecodePlayerGrab) });
+			s.push_back({ "PlayerGrab(kill)", Encode(PlayerGrab{ 3, REF_A, 2, 0x00024F16, 7, 0, KillBlow{ 80.0f, HitKind::kMelee, 0x0000F1A2, "attackStart", 1u << 17 } }, type), D(DecodePlayerGrab) });
 			s.push_back({ "PlayerGrab(over)", Encode(PlayerGrab{ 3, REF_A, 2, 0x001A6D8F, 7, 2 }, type), D(DecodePlayerGrab) });
 		}
 		for (const auto type : { MT::kReportStatus, MT::kPlayerStatus }) {
@@ -424,6 +428,7 @@ namespace ProtocolSamples
 			s.push_back({ "Spawn", Encode(Spawn{ 2, RUNTIME_REF, 0x0017E78C, 0, 0x0000003C, -59420.5f, 72560.25f, 6174.0f, 1.5f, 0x0017E729, 3, SpawnKind::kEncounter }, type), D(DecodeSpawn) });
 			// A settler the host's game made at run time, named with its settlement's workbench (Sanctuary's).
 			s.push_back({ "Spawn", Encode(Spawn{ 2, RUNTIME_REF, 0x00020593, 0, 0x0000003C, -59420.5f, 72560.25f, 6174.0f, 1.5f, 0x000250FE, 0, SpawnKind::kSettler }, type), D(DecodeSpawn) });
+			s.push_back({ "Spawn", Encode(Spawn{ 2, RUNTIME_REF, 0x000A9AAF, 0, 0x0000003C, -59420.5f, 72560.25f, 6174.0f, 1.5f, 0, 0, SpawnKind::kFrame }, type), D(DecodeSpawn) });
 		}
 		for (const auto type : { MT::kRename, MT::kRenamed }) {
 			s.push_back({ "Rename", Encode(Rename{ 2, "\xD0\x9D\xD0\xB5\xD0\xB9\xD1\x82" }, type), D(DecodeRename) });  // "Нейт"
@@ -436,6 +441,8 @@ namespace ProtocolSamples
 		}
 		s.push_back({ "LoadOrderRequest", Encode(LoadOrderRequest{}), D(DecodeLoadOrderRequest) });
 		s.push_back({ "HostCommand", Encode(HostCommand{ HostAction::kSetPassword, 2, 0x0123456789ABCDEFull, "hunter2" }), D(DecodeHostCommand) });
+		s.push_back({ "SetBuilders", Encode(SetBuilders{ BuildRule::kChosen, { { 2, true }, { 3, false } } }), D(DecodeSetBuilders) });
+		s.push_back({ "BuildRight", Encode(BuildRight{ 2, true, true }), D(DecodeBuildRight) });
 		s.push_back({ "HostInfoRequest", Encode(HostInfoRequest{}), D(DecodeHostInfoRequest) });
 		s.push_back({ "Removed", Encode(Removed{ RemovedReason::kBanned }), D(DecodeRemoved) });
 		s.push_back({ "HostInfo", Encode(HostInfo{ true, true, HostResult::kDone, HostAction::kBan, 2,
@@ -592,6 +599,7 @@ namespace ProtocolSamples
 		case MT::kReportShot:
 		case MT::kReportKillMove:
 		case MT::kReportPlayerGrab:
+		case MT::kReportVitals:
 		case MT::kReportStatus:
 		case MT::kReportTime:
 		case MT::kReportRadio:
@@ -624,6 +632,7 @@ namespace ProtocolSamples
 		case MT::kReportWorkshopResources:
 		case MT::kReportTerminalChoice:
 		case MT::kHostCommand:
+		case MT::kSetBuilders:
 		case MT::kRequestHostInfo:
 		case MT::kReportObjectHold:
 		case MT::kReportObjectRest:
@@ -677,6 +686,7 @@ namespace ProtocolSamples
 		case MT::kShotFired:
 		case MT::kKillMove:
 		case MT::kPlayerGrab:
+		case MT::kPlayerVitals:
 		case MT::kPlayerStatus:
 		case MT::kWorldTime:
 		case MT::kPinged:
@@ -710,6 +720,7 @@ namespace ProtocolSamples
 		case MT::kWorkshopResources:
 		case MT::kTerminalChoice:
 		case MT::kRemoved:
+		case MT::kBuildRight:
 		case MT::kHostInfo:
 		case MT::kObjectHeld:
 		case MT::kObjectRested:

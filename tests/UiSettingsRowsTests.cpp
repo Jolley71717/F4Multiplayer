@@ -187,7 +187,7 @@ TEST("settings rows: every setting in the settings file is in the menu or on the
 	// The ones the issue asked for are in it: every session rule the host's ini sends is a row of Session options.
 	for (const auto key : { "bRevive", "iBleedOutSeconds", "fReviveSeconds", "iReviveHealth", "iMaxRevives", "iReviveWindowMinutes", "iReviveCooldownSeconds",
 			 "bReviveOutOfCombat", "bDownedCrawl", "bRealTimeVats", "bShareGuestBuilds", "bSharedStorage", "bSharedWorkshop", "bSharedWorkshopEdit",
-			 "bContainerGifts", "bSaveOnDown", "sNpcLevel", "sLegendaryDifficulty", "sQuests", "iCatchUpXp", "iGroupDifficulty", "bPerPlayerLoot" }) {
+			 "bContainerGifts", "bSaveOnDown", "sNpcLevel", "sLegendaryDifficulty", "sQuests", "iCatchUpXp", "iGroupDifficulty", "bPerPlayerLoot", "sWhoBuilds" }) {
 		const auto row = RowOf(key);
 		CHECK(row && UiSettingsRows::IsHost(row->page));
 	}
@@ -386,7 +386,7 @@ TEST("settings rows: the two [beta] switches are rows of the player's own, off b
 {
 	// The counts the tables hold: the two beta rows came off the ini-only list (bQuestClassifierShadow) or are new
 	// (bEngineMovement), and nothing else moved. The ini-only keys added since: the engine trace's sEngineTrace (#948) and bChainHooks (#1002).
-	CHECK(UiSettingsRows::ROWS.size() == 63u);  // and bForceSteamRelay (Game) and the radio's, new ones
+	CHECK(UiSettingsRows::ROWS.size() == 65u);  // and bForceSteamRelay (Game), the radio's, bCreatureKillMoves and sWhoBuilds, new ones
 	CHECK(UiSettingsRows::INI_ONLY.size() == 21u);  // and sEngineTrace came on it with the engine trace, bChainHooks with hook chaining, bPingHintShown with the ping hint
 	CHECK(UiSettingsRows::Count(UiSettingsRows::Page::kSeeing) == 8u);
 	CHECK(UiSettingsRows::Count(UiSettingsRows::Page::kGame) == 6u);

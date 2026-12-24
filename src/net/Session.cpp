@@ -34,6 +34,7 @@
 #include "CallGuardSetup.h"
 #include "CrashWatch.h"
 #include "game/Compass.h"
+#include "game/CreatureKills.h"
 #include "game/GrabSync.h"
 #include "game/KillMoveSync.h"
 #include "game/SyncAnimProbe.h"
@@ -174,6 +175,9 @@ namespace Session
 		// host), counted so the menu sees a new one; and the host removed us, or refused us for a ban (Leave after the poll).
 		std::optional<Protocol::HostInfo> hostInfo;
 		std::uint32_t                     hostInfoSerial = 0;
+		// The host's game: whom the host chose to build, by player id, of those here (kBuildRight), and a count of the changes.
+		std::map<std::uint32_t, bool>     buildersHere;
+		std::uint32_t                     buildersSerial = 0;
 		std::set<std::uint32_t>           joinersToldOf;  // the waiting joiners (HostInfo::Waiting::id) the HUD already said so for
 		// The hello we sent the connection that is up, kept to say again with the answer to a password challenge (kChallenge).
 		Protocol::Hello                   sentHello;
@@ -407,36 +411,6 @@ namespace Session
 		}
 
 		// Something hit our stand-in in another player's world.
-		float GameSettingFloat(const char* a_name, float a_default)
-		{
-			const auto settings = RE::GameSettingCollection::GetSingleton();
-			const auto setting = settings ? settings->GetSetting(a_name) : nullptr;
-			return setting && setting->GetType() == RE::Setting::SETTING_TYPE::kFloat ? setting->GetFloat() : a_default;
-		}
-
-		// The hit landed on our stand-in in a friend's game, where nothing knew our difficulty or
-		// that we're in VATS. Scale it the way our own game scales damage to the player.
-		float DamageTakenMult(RE::PlayerCharacter* a_player, bool a_byPlayer)
-		{
-			static constexpr std::array<const char*, 7> DIFFICULTY{ "fDiffMultHPToPCVE", "fDiffMultHPToPCE", "fDiffMultHPToPCN", "fDiffMultHPToPCH",
-				"fDiffMultHPToPCVH", "fDiffMultHPToPCSV", "fDiffMultHPToPCTSV" };
-			float mult = 1.0f;
-			// Friendly fire is applied as the shooter's hit event gave it: that number comes before the shooter's
-			// difficulty multipliers of damage to NPCs (fDiffMultHPByPC*: on the rig, 2026-11-10, dividing them by 3
-			// for group difficulty changed a hit on a stand-in not at all), and the taker's are for NPCs' hits.
-			if (!a_byPlayer) {
-				const auto level = std::clamp(static_cast<int>(a_player->GetDifficultyLevel()), 0, static_cast<int>(DIFFICULTY.size()) - 1);
-				mult *= GameSettingFloat(DIFFICULTY[level], 1.0f);
-			}
-			const auto vats = RE::VATS::GetSingleton();
-			if (OpenMenus::Open(OpenMenus::Menu::kVats)) {
-				mult *= GameSettingFloat("fVATSPlayerMenuDamageMult", 1.0f);
-			} else if (vats && vats->mode.any(RE::VATS::VATS_MODE_ENUM::kPlayback)) {
-				mult *= GameSettingFloat("fVATSPlayerDamageMult", 0.1f);
-			}
-			return mult;
-		}
-
 		void ApplyDamageToPlayer(const Protocol::PlayerHit& a_hit)
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
@@ -452,6 +426,10 @@ namespace Session
 					REX::INFO("Session: a hit by {:08X} on our stand-in in player {}'s game ignored: {} ({} such since the last line)", a_hit.attacker, a_hit.playerId,
 						paused ? "our game is paused (a menu)" : "we are in the game's opening (Vault 111 before Out of Time)", heldHitLog.Since());
 				}
+				return;
+			}
+			// The creature's kill move plays on our player: that is the blow (KillPairs.h).
+			if (!a_hit.byPlayer && GrabSync::LeavesOut(a_hit.attacker)) {
 				return;
 			}
 			// The NPC that hit our stand-in there may not be here to see: dead here (the session had it dead, the host's
@@ -507,7 +485,7 @@ namespace Session
 					return;
 				}
 			}
-			lastHitMult = DamageTakenMult(player, a_hit.byPlayer);
+			lastHitMult = RealHits::TakenMult(player, a_hit.byPlayer);
 			const float damage = (std::min)(a_hit.damage * lastHitMult, 1000.0f);
 			static_cast<RE::ActorValueOwner&>(*player).ModActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage, *values->health, -damage);
 			hitsDealt += damage;
@@ -867,6 +845,17 @@ namespace Session
 					removedAfterPoll = true;
 				}
 				break;
+			case MessageType::kBuildRight:
+				// Our own right to build at the host's settlements; the host's game hears everyone's, for its menu.
+				if (const auto msg = Protocol::DecodeBuildRight(a_data); msg && welcomed) {
+					if (msg->playerId == localId) {
+						WorkshopSync::OnBuildRight(msg->mayBuild);
+					} else if (hostedServer) {
+						buildersHere[msg->playerId] = msg->chosen;
+						++buildersSerial;
+					}
+				}
+				break;
 			case MessageType::kHostInfo:
 				// Only our own server sends it, to the host's game.
 				if (const auto msg = Protocol::DecodeHostInfo(a_data); msg && hostedServer) {
@@ -916,6 +905,7 @@ namespace Session
 				if (const auto msg = Protocol::DecodePlayerLeft(a_data)) {
 					const auto name = RemotePlayers::NameOf(msg->playerId);
 					RemotePlayers::Remove(msg->playerId);
+					buildersSerial += static_cast<std::uint32_t>(buildersHere.erase(msg->playerId));
 					Party::OnPlayerLeft(msg->playerId);
 					FrameLoans::OnPlayerLeft(msg->playerId);
 					Voice::OnPlayerLeft(msg->playerId);
@@ -1369,6 +1359,11 @@ namespace Session
 					GrabSync::Apply(*msg, localId);
 				}
 				break;
+			case MessageType::kPlayerVitals:
+				if (const auto msg = Protocol::DecodePlayerVitals(a_data)) {
+					CreatureKills::OnVitals(*msg);
+				}
+				break;
 			case MessageType::kShotFired:
 				if (const auto msg = Protocol::DecodeShot(a_data)) {
 					if (msg->refId == 0) {
@@ -1556,6 +1551,8 @@ namespace Session
 			welcomed = false;
 			hostMods.OnDisconnected();  // an ask out on this connection gets no answer
 			hostInfo.reset();
+			buildersHere.clear();
+			++buildersSerial;
 			forms = {};                 // our own IDs again, until the next session's table
 			tableThisConnection = false;
 			unwelcomedLogged = false;
@@ -1594,7 +1591,7 @@ namespace Session
 			MovedObjects::Reset();
 			Destructibles::Reset();
 			KillMoveSync::BeforeSaveOrLoad();  // replays let go: no copy stays held in a solo game
-			GrabSync::BeforeSaveOrLoad();      // nor our player, nor a stand-in, in a grab
+			GrabSync::BeforeSaveOrLoad(false);  // nor our player, nor a stand-in, in a grab
 			TerminalSync::Reset();
 			// Nothing of the session reaches a solo game: no stage still waiting is set, and the story is our own.
 			QuestSync::OnSessionEnded();
@@ -1962,6 +1959,26 @@ namespace Session
 		return true;
 	}
 
+	bool SendBuilders(std::vector<Protocol::SetBuilders::Change> a_changes)
+	{
+		if (!hostedServer || !welcomed) {
+			return false;
+		}
+		SendOut(Protocol::Encode(Protocol::SetBuilders{ static_cast<Protocol::BuildRule>(Config::Get().whoBuilds), std::move(a_changes) }), true);
+		return true;
+	}
+
+	bool IsChosenBuilder(std::uint32_t a_player)
+	{
+		const auto it = buildersHere.find(a_player);
+		return it != buildersHere.end() && it->second;
+	}
+
+	std::uint32_t BuildersSerial()
+	{
+		return buildersSerial;
+	}
+
 	void AskHostControls()
 	{
 		if (hostedServer && welcomed) {
@@ -2231,7 +2248,8 @@ namespace Session
 		}
 		const auto npcShots = WeaponFire::TakeNpcShots();
 		const auto killMoves = KillMoveSync::TakeReports();  // taken out of a session too, so none waits for one
-		const auto grabs = GrabSync::TakeReports();
+		const auto grabs = GrabSync::TakeReports(localId);
+		const auto vitals = CreatureKills::TakeVitals();
 		const auto sound = shots.aims.empty() ? 0 : WeaponFire::ShotSound(RE::PlayerCharacter::GetSingleton());
 		const auto projectile = shots.fires == 0 ? 0 : WeaponFire::ShotProjectile(RE::PlayerCharacter::GetSingleton());
 		if (welcomed) {
@@ -2240,6 +2258,9 @@ namespace Session
 			}
 			for (const auto& grab : grabs) {
 				SendOut(Protocol::Encode(grab, Protocol::MessageType::kReportPlayerGrab), true);
+			}
+			if (vitals) {
+				SendOut(Protocol::Encode(*vitals, Protocol::MessageType::kReportVitals), true);
 			}
 			for (std::size_t i = 0; i < shots.aims.size(); ++i) {
 				const auto& aim = shots.aims[i];
@@ -2633,7 +2654,7 @@ namespace Session
 		step("the moved objects", [] { MovedObjects::BeforeSaveOrLoad(); });
 		step("the destructibles", [] { Destructibles::BeforeSaveOrLoad(); });
 		step("the kill moves", [] { KillMoveSync::BeforeSaveOrLoad(); });  // replays let go: no copy is saved held for one
-		step("the grabs", [] { GrabSync::BeforeSaveOrLoad(); });  // our player is out of any grab before a save
+		step("the grabs", [save] { GrabSync::BeforeSaveOrLoad(save); });  // our player is out of any grab before a save
 		step("the waived prices", [] { QuestSync::BeforeSaveOrLoad(); });  // no save holds a friend's purchase's price at 0
 		step("the settlement goals", [] { SettlementGoals::BeforeSaveOrLoad(); });  // no save holds the session's percent of one
 		// The session file is never older than our save. (A load asks too; it costs a write.)
@@ -2747,7 +2768,7 @@ namespace Session
 		}
 		return std::format("status={} id={} hosting={} direct={} server='{}' hash={:08X} reject='{}' world: {} players: {}",
 			       status, localId, hostedServer && hostedServer->Running(), hostedServer && hostedServer->DirectOpen(), serverAddress.empty() ? "" : hostedServer ? "own" : SteamTransport::ParseAddress(serverAddress) ? "steam" : "udp", contentHash,
-			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + QuestSync::Describe() + " " + StoryShare::Describe() + " " + QuestRewards::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + KillMoveSync::Describe() + " " + GrabSync::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + ConsoleQueue::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + CellEffects::Describe() + " " + DeathDrops::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Drop3D::Describe() + " " + Equipment::DescribeOwnGear(), RemotePlayers::Describe()) +
+			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + QuestSync::Describe() + " " + StoryShare::Describe() + " " + QuestRewards::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + KillMoveSync::Describe() + " " + GrabSync::Describe() + " " + CreatureKills::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + ConsoleQueue::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + CellEffects::Describe() + " " + DeathDrops::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Drop3D::Describe() + " " + Equipment::DescribeOwnGear(), RemotePlayers::Describe()) +
 		       std::format(" hits: taken={} unseen={} ignored={} dealt={:.1f} mult={} forms={} skippedOut={} skippedIn={}", hitsTaken, hitsUnseen, hitsIgnored, hitsDealt, lastHitMult, forms.Identity() ? "same" : "translated", skippedOut.packets + skippedOut.entries + skippedOut.fields, skippedIn.packets + skippedIn.entries + skippedIn.fields) + RealHits::Describe() + " " + SaveGuard::Describe() + " " + AutoSave::Describe() + " frameHook=" + MainThread::HookState() + std::format(" postedMost={} loadsTold={} ", MainThread::PostedMost(), loadsTold) + (steamMode ? Steam::Describe() : "steam=off");
 	}
 

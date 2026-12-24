@@ -2,6 +2,7 @@
 
 #include "Config.h"
 #include "Platform.h"
+#include "game/GameKeys.h"
 #include "game/GameStop.h"
 #include "game/KeyWatch.h"
 #include "game/OpenMenus.h"
@@ -183,6 +184,7 @@ namespace Hotkeys
 		if (polls++ == 0) {
 			LogMethod();
 		}
+		GameKeys::LogOurs();
 		bool anyHotkey = false;
 
 		// Whether the key went down now, and is ours to take.

@@ -442,6 +442,8 @@ namespace FormTranslate
 		case MessageType::kWelcome:
 		case MessageType::kChallenge:
 		case MessageType::kJoinWait:
+		case MessageType::kReportVitals:
+		case MessageType::kPlayerVitals:
 		case MessageType::kPasswordProof:
 		case MessageType::kReject:
 		case MessageType::kPlayerLeft:
@@ -463,6 +465,8 @@ namespace FormTranslate
 		case MessageType::kDropGone:
 		case MessageType::kHostCommand:
 		case MessageType::kRequestHostInfo:
+		case MessageType::kSetBuilders:
+		case MessageType::kBuildRight:
 		case MessageType::kRemoved:
 		case MessageType::kHostInfo:
 		// A row of TerminalRules' table and its value.
@@ -683,7 +687,12 @@ namespace FormTranslate
 		case MessageType::kReportPlayerGrab:
 		case MessageType::kPlayerGrab:
 			// As a kill move: nothing to play without the NPC or the idle. The victim is a player's number.
-			Apply<PlayerGrab>(a_packet, ctx, DecodePlayerGrab, [&](PlayerGrab& m) { return ctx.Key(m.attacker) && ctx.Key(m.idle); }, typed);
+			Apply<PlayerGrab>(a_packet, ctx, DecodePlayerGrab, [&](PlayerGrab& m) {
+				if (m.blow) {
+					ctx.Detail(m.blow->weapon);
+				}
+				return ctx.Key(m.attacker) && ctx.Key(m.idle);
+			}, typed);
 			break;
 		case MessageType::kReportStatus:
 		case MessageType::kPlayerStatus:

@@ -1649,8 +1649,14 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   goes as a pre-placed frame's does (once a second, at once when it moved). Never one somebody is in (the engine disables
   a worn frame; the wearer's stand-in shows it), nor a copy the session placed (a friend's stand-in's, parked or shared
   frame). One that stops being shared (worn, gone, a stranger's left in a cell since unloaded) is let go, which ends
-  it everywhere; it is reported again, under the same id once the book's 10 s wait is over, where it stands next. At
-  most 12 frames of a game's 32 spawns, its player's own first. The others place a copy of the frame, with copies of
+  it everywhere; it is reported again, under the same id once the book's 10 s wait is over, where it stands next.
+  Such a spawn is of a kind of its own (`Protocol::SpawnKind::kFrame` = 4, no quest and no alias) with places of its own
+  (`SpawnPlaces.h`): 64 a player and 128 in the session, beside a fight's 32 and the host's settlers. Up to 0.36 it was
+  12 of the fight's 32, and a player with more suits at home missed the rest in a friend's game. The ones shared already
+  keep their places, then the player's own come first (`FrameShare::Places`). When all 64 are taken the game's log says
+  so once, and `net status` counts the ones that wait (`framesWaiting=`); when the session's 128 are, the server's log
+  says so once, and no frame shared already goes. One whose base is no frame in a friend's game is not placed there at
+  all (`framesVetoed=`). The others place a copy of the frame, with copies of
   the pieces the owner's frame holds from 0.33.0 (below; up to 0.32 it stood empty), wherever its owner is, while the spot is in the area their
   engine draws, as a friend's parked frame is: moved in place when the owner's game has it a unit or a hundredth of a
   turn off, placed again when it is 256 units off or in another place, gone out of sight, before saves and loads, and
@@ -3080,11 +3086,11 @@ the hook's dev logging).
   midway: the victim got up and no kill landed for 10 to 25 s (the rig, 2026-12-09).
 - `net status`: `killMoves: reported= played= adopted= waited= notPlayed= noStart= tooLong= deathsHeld= xpKept= playing= waiting=`; the log names each one
   not played and why, with both copies' marks, holds and distance.
-- Not yet: a kill move on a player (an NPC's on our player, another player's; grabs that don't kill: next section);
+- Not yet: a kill move on a player (another player's; a creature's: see "Creatures' kill moves on players");
   VATS sync kills and paired furniture enters go through the same start but aren't shared (their idles are a kill move's
   kind only when the pair kills).
 
-## Creatures' grabs and throws on players (src/game/PlayerGrabs.h, GrabSync.cpp; not seen in a game yet)
+## Creatures' grabs and throws on players (src/game/PlayerGrabs.h, GrabSync.cpp)
 
 A Deathclaw that grabs and throws somebody plays a paired animation, as a kill move does, but one that needs no kill: its
 idle asks for a human who isn't the player. A friend's stand-in is one, so the game that runs the Deathclaw saw the friend
@@ -3094,6 +3100,15 @@ grabbed and thrown, while the friend in their own game only took a hit, and nobo
   starts a pair of an NPC it runs on a friend's stand-in. It holds the stand-in while the pair plays (`Puppets::Hold`), or
   the player's own reported place would pull it out. When its pair is over it says so with the same number, and whether
   it played to its end or was cut off (the NPC dead, gone, run by someone else).
+- An end is one played out only when a clip of the two said "PairedStop" (its handler, +DFE950, ID 2235324, is hooked at its
+  vtable slot). The engine also takes the mark off when it finds no paired clip on an actor any more: a Deathclaw let go
+  from a restraint lost its pair after 150 ms with no blow, while the friend, told it had ended by itself, was thrown in
+  full. Such an end is a cut now (`PlayerGrabs::Watch`, `unstopped=` in `net status`). Read in the code, not yet seen for
+  every grab: one whose clip never says it would end a moment early for the friends.
+- The runner's own player grabbed: reported as well, for the friends' two copies. A first-person move is named by its
+  third-person partner, the idle under the same parent whose event differs only in "1stP" and "3rdP" (the Bloodbug's 00063F34
+  and 00064134). One without a partner (the Deathclaw's push-down 0002967C) isn't shared. The runner's own pair stays the
+  engine's: it is never held or broken off by us.
 - The server passes it on (`kPlayerGrab` 238) to everyone else, from the NPC's runner only, near the victim as for a hit.
   An end always goes on: it only lets go of the same player's grab with that number, never of a newer one.
 - The victim's game plays the idle on its copy of the NPC with the real player as the target, the others on their two
@@ -3110,8 +3125,52 @@ grabbed and thrown, while the friend in their own game only took a hit, and nobo
   load, leave or go down, no mark came within 1.5 s, or 10 s are up. After a runner's grab that ended by itself ours may
   play on for 1.5 s, since it began later. The mark takes all input from our player, so half a second after every end it
   is looked at once more: still on without a break, the player is taken out again, with a warning in the log.
-- Kill moves stay out both ways (an idle whose conditions, or its parents', ask ShouldAttackKill), and so do grabs of
-  someone in power armor. Not shared: a grab of the runner's own player, which the friends don't see.
+- A kill move (an idle whose conditions, or its parents', ask ShouldAttackKill) goes the same way with the blow it stands for
+  (next section), and never without. Grabs and kill moves of someone in power armor stay out.
+- The check that a stand-in stays where it was put (`StandInHold::Check`) leaves out one in a grab, and starts afresh after it.
+
+## Creatures' kill moves on players (src/game/KillPairs.h, CreatureKills.cpp, GrabSync.cpp)
+
+A Deathclaw that kills a player alone in the game may do it with a kill move. In a session none ever played: the engine asks
+whether the victim may be killed, and a player who can be helped up is essential, as is a stand-in. Now one plays when the
+creature's blow would have put the player down anyway, and only then. They go down as it ends, and can be helped up. In
+the first game run the move played on a friend by itself, but "KillMoveEnd", not held then, put them down before its end; the
+hold as it is now has not been seen in a game.
+
+- Vitals (`kReportVitals` 239, `kPlayerVitals` 240, `PlayerVitals`): each game says what a blow must take to put its player
+  down (health over the share its difficulty takes) and whether a move may play on them (`PlayerGrabs::WhyNot`). Sent as it
+  changes, at most four times a second, and every 5 s; one not renewed for 12 s counts for nothing.
+- The question: the condition function ShouldAttackKill (+5AA0B0, ID 2204092) is hooked at its slot in the script function
+  table. For a creature we run and a player who is free, two calls in the function it asks (+CCFA20, ID 2231076) are
+  answered by us: whether the victim may be killed (+CCFA60 to +C5B410, ID 2229623), and the trial blow (+CCFC10 to +E36AD0,
+  ID 2236845), whose "fatal" flag we set by the player's own health, not the stand-in's. Every other question gets
+  the engine's answer, VATS and the flying attack among them. The engine asks on job threads: the hook reads a small list the
+  main thread fills ten times a second (`KillPairs::Board`) and looks nothing else up.
+- The start is shared as a grab with the trial blow (`PlayerGrab::blow`). The victim's own game makes the hit a real one of
+  theirs would be (`RealHits::WouldTake`: own armor, perks and difficulty) without applying it, and plays the move only when
+  it would put the player down. If not, or if it can't play (busy, too far, never began), it says so (`over` 3), which the
+  server passes to the runner alone. The runner breaks the pair off, tells the others, and the creature doesn't
+  ask for that player again for 5 s, so it fights on instead of beginning the move over and over.
+- The creature's hits on our player are left out only while its move really plays on them (`GrabSync::LeavesOut`). Refused,
+  not begun or over, they count. Nothing is made up for afterwards when a move is cut before its kill.
+- The kill: two words of the clip kill, each by itself, and both are hooked at their vtable slots. "KillActor" (+DFDA90, ID
+  2235293) comes in the middle of the move, and the down it brings would cut the rest. "KillMoveEnd" (+DFEB20, ID 2235327)
+  comes at its end and kills by `Actor::myKiller`, which the engine sets on the victim as a clip whose event begins with
+  "pa_Kill" starts (+CD57F0, ID 2231151), and then by a kill that waits (+CD5890, ID 2231152). We take both away first, so
+  the engine's own call after it only ends its kill move. The attacker's clip says "KillMoveEnd" too, with no killer named,
+  which is no kill (`KillPairs::Words`). For our player the kill is kept, with who was at it, and done with the engine's own kill
+  (+C61800, ID 2229715) once the pair is over (`KillPairs::HeldKill`): at its end, or at a cut after either word. A cut
+  before both takes nothing; a player put down by somebody else meanwhile isn't killed again. Until the down
+  begins no other pair takes them. A save ends the pair first and the kill comes after the save; a load, or leaving the session, forgets
+  it. A stand-in is never killed by a clip: its player's own game does that.
+  Either way a kill waiting in the actor's process is cleared, as the engine's handler does (+D3C4D0, ID 2232523), or its
+  timer would run it (+D3CE50). A pair we cut clears that and `myKiller` at once, and one that ended any other way half a
+  second later (`KillPairs::PairEnd`). Each word has a line in the log: for whom, by whom, held or passed on.
+- The host's rule `bCreatureKillMoves` (`SessionRules::creatureKillMoves`, on by default; the dedicated server's
+  `--no-creature-kill-moves`). With it off no game says its vitals, so none is begun, and the server passes none on.
+- Known gap: between the end of the move and the down, a frame or two, a creature our own game runs can still begin a grab
+  of our player.
+- `net status`: `creatureKills: asked= yes= refused= tooWeak= done= standInKills= endsHeld=`, and `hitsLeft=` among the grabs.
 
 ## Form IDs across load orders (common/FormIds.h, common/FormTranslate.h)
 
@@ -6779,7 +6838,15 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   it from there, and a joiner's welcome carries it. Shared storage turned on is a welcome's storage part for everyone (the
   owner table and bench links, then the catch-up their game settles against; `Storage::OnRuleChanged` takes our side out of
   the old rule and into the new as a rejoin does); turned off, it closes friends' views (the book is kept, as a run with the
-  rule off keeps it). The ini is left as it is (tests/DevRulesTests.cpp). The downed ones (bleed-out and help
+  rule off keeps it). The ini is left as it is (tests/DevRulesTests.cpp). Who may build at the host's settlements
+  (`SessionRules::whoBuilds`, 0.37.0: a byte after `creatureKillMoves`, everyone unless the host says otherwise, an unknown
+  value read as everyone) changes as the session runs too, by the host's own game alone (kSetBuilders 243: the rule, and the
+  friends chosen or no longer chosen, by player id; one it doesn't name stays as they were). The server keeps the chosen
+  friends by identity in the session file (layout 56), answers every shared-workshop request of a player who may not build
+  with `kNotAllowed` before the host's game hears of it, and tells each player whether they may as they join and at each
+  change, and the host's game of everyone (kBuildRight 244). A player with no identity is never a chosen one. The host's
+  setting is `sWhoBuilds` (`everyone`, `chosen`, `host`), and what a friend's game does with its right is under "Who may
+  build" of the shared workshop (tests/BuildRightTests.cpp). The downed ones (bleed-out and help
   times, health, revives per fight or per window, the cooldown after getting up, helping only out of combat)
   are kept by DownRules::Self on the downed player's side: out of revives, or in the cooldown, the player is
   not made essential, so a lethal hit kills as it would alone. A fight is over 30 s after the player's last
@@ -7844,6 +7911,20 @@ nothing opened). The workshop key goes the same way: its search (`Workshop::Find
 and `StartNearbyWorkshop` after it) asks `IsActivationBlocked` at +0x3E and answers "activation blocked"; that call is hooked
 too and answers "not blocked" for the same workbench (`keyOpened=`), so the key starts workshop mode there as E does.
 
+**Who may build (0.37.0).** The host's `sWhoBuilds`, with the friends it chose. The server refuses the requests of one who
+may not (`kNotAllowed`), but a refused build would stay the friend's own piece at the host's settlement, so their game doesn't
+open workshop mode there at all (`SharedWorkshop::RefusesBench`): in a session, not the host's game, the workbench one the
+host's game names among its settlements (kHostSettlements, told with the shared workshop on), and the server's word that our
+player may not build (kBuildRight; from the welcome until it comes, only the rule at everyone lets them). The engine starts
+workshop mode at two places that go to `Workshop::StartWorkshop`, the call at +37D67C (the workshop key,
+`StartNearbyWorkshop` 2194880) and the tail jump at +37E39C (2194903); both are hooked (`WorkshopSync::InstallBenchDoor`), so
+a friend whose own save owns the settlement is refused too, and our own opening (`OpenHostBench`) asks the same. The player is told "The host hasn't let you build here".
+The start may come from a script's thread, so the hook reads atomics and the settlements' own lock, and says it on the main
+thread. A right taken away with workshop mode open there leaves it (`RequestExitWorkshop` 2195135, `DoorFrame`). The scrap,
+store, repair, move and job hints follow the right as well (`EditAllowed`). The host sets it on Session options or on Host
+controls, where the friends here are chosen: each press goes to its server (kSetBuilders) and the ticks are the server's
+answer. `wsmode` counts it (`door: hooks= mayBuild= refused= left=`). Not run in a game yet.
+
 **A build (phase 1).** The friend's workshop mode places the piece as ever (they paid for it, from the shared bench when
 storage is shared). Its placed event, under the rule, becomes a numbered request instead of a report
 (`kReportWorkshopRequest`, `WorkshopRequest`: the workbench, the object, where and how big), which the server sends to the
@@ -8712,8 +8793,9 @@ settlement's places and the other way round, and every fight-size rule (the calm
 server's session count) is written against 32. A second book makes every reader of the book (`IdOf`, `LocalOf`, `Holds`,
 `Answered`, NpcSync's session ids) look in two. So the kind has places of its own in the one book:
 `MAX_SETTLER_SPAWNS_PER_PLAYER` (128) beside the 32, each entry of `SpawnBook::Ours` flagged and each kind counted against its
-own maximum (`HasRoom`, `Settlers`). The server counts the same way per player and holds 128 settlers in the session beside its
-128 others (`SettlerSpawns::Room`, `MAX_IN_SESSION`: one game runs the settlements), and a friend's book holds 256
+own maximum (`HasRoom`, `Count`). The server counts the same way per player and holds 128 settlers in the session beside its
+128 others (`SpawnPlaces::Room`: one game runs the settlements; power armor frames made during play have places of their
+own too, since 0.37), and a friend's book holds all three groups', 384
 (`SpawnBook::Theirs::MAX`). The settlers' places were 32 at first, which a settlement grown by its beacon and recruits soon
 filled, and the rest of its settlers stayed unshared while calm. They are 128 since. A friend on an older patch holds 160, and
 an older dedicated server takes 32. Each refuses the rest as it refuses any spawn past a full share. A full settlement takes
@@ -8724,7 +8806,7 @@ and is shared as a plain fight's spawn while it fights, as before the rule (`Set
 **The cost.** One `Spawn` (about 45 bytes) per settler when it is first shared and in each welcome: at most about 6 KB more
 in a welcome. The settler's states at the NPC stream's rate while the host's game has it loaded, as for a plugin's settler. Up
 to 128 more actors in a friend's game near the host's loaded settlements, placed two a frame (`Spawns::PLACE_PER_FRAME`). The
-server's spawn budget for a fight (a burst of 32, then two a second) is unchanged, and settlers have one of their own beside it (`SettlerSpawns::SPAWN_BURST`, 128, then two a second): a settlement's
+server's spawn budget for a fight (a burst of 32, then two a second) is unchanged, and settlers have one of their own beside it (`SpawnPlaces.h`, 128, then two a second): a settlement's
 recruits loading as raiders attack it never spend the attackers' tokens. A settlement of twenty is shared within its burst, and
 a refusal for want of a place takes no token.
 
@@ -9458,7 +9540,7 @@ game trusts that connection, and `Welcome::hostId` names it.
 | Message | Who may send it | Server check | Receiver check | In the session file |
 |---|---|---|---|---|
 | `kActorDied` | the player running the actor (anyone for an actor nobody runs) | owner only; a known death is dropped; a joiner's budget of 60, 2 a second, and all joiners' of 120, 4 a second (the host's own game has none; refused or repeated deaths cost nothing; a joiner who leaves keeps theirs for when they come back as themselves, and one who comes back as someone new still shares the joiners'); from a joiner's game, only within 32768 units of where another game that ran the NPC last had it (`kActorStates`), and a corpse's place only within 32768 units of where the reporter is or was before they last changed place in the 30 s before (`DEATH_REACH`, `nearLately`); a death with no place of an NPC no other game ran has nothing to judge it by and is believed; each kind of refusal logged once a connection | a unique or essential character dies only if the reporter was, or now is, within 8192 units in the same cell or worldspace (`DeathReports`, `KillsOurCopy`), with a shared story too unless the report is the host's game's (`DeathReports::Book::Live`). A report from someone who seems nowhere near waits 2 s for their position, which can come after the death, then is refused for good. A death the session replays (on joining, after loading a save) names nobody, so in our own story its characters stay as our save has them; with a shared story it kills them (the host's world is the session's). The body is moved only within 4096 | yes, so a death the server dropped is never replayed |
-| `kReportSpawn` | any game, of an NPC it made at runtime | a free spawn id only (one taken is answered with its owner); 32 a player at once, 128 in the session, a budget of 32 and 2 a second; the base must be a plugin's form and the place in the world. Nobody but its owner may claim, release, move or fire it, or hit a stand-in with it; its death is believed from the owner and a player fighting it | a copy only near our player, its owner's stand-in beside it, of a non-unique NPC that is no stand-in's base; 2 a frame, 128 at once | no: it is in no save but its owner's |
+| `kReportSpawn` | any game, of an NPC or a power armor frame it made at runtime | a free spawn id only (one taken is answered with its owner); 32 a player at once, 128 in the session, a budget of 32 and 2 a second, the host's settlers and frames counted apart (`SpawnPlaces.h`: 128 and 128; 64 and 128); the base must be a plugin's form and the place in the world. Nobody but its owner may claim, release, move or fire it, or hit a stand-in with it; its death is believed from the owner and a player fighting it | a copy only near our player, its owner's stand-in beside it, of a non-unique NPC that is no stand-in's base; 2 a frame, 128 at once | no: it is in no save but its owner's |
 | `kExplosion` | any game, of what its player or an NPC it runs set off, only what the server is sure to pass on (`RemoteEdits::ReportGate`) | the reporter's position must be known and the explosion within 8000 units of it in 3D, or of another player in that cell or worldspace (an NPC's blast beside a friend, far from its own game's player); a joiner's own budget of 16, 4 a second (kept across rejoining, as for deaths; no window after a shot or a throw), and all joiners' together have room for every seat's at once; relayed reliably | within 6000 units of us, or beside an NPC our game runs, in our cell or worldspace, and the explosion's radius in (0, 1024] (`RemoteEdits::SetOff`). It goes off beside us and our companions too: it is what kills the enemies there in our game; with friendly fire off it hurts neither, nor does what it leaves (`FriendBlasts`, see below) | no |
 | `kDestructions` | any game, of a plugin's destructible object (a car, a barrel) | the reporter's position must be known and the object within 16000 units of it, in the same space (where the session first had it, once it has: a report names where its object stands, a relay doesn't); the event budget; a plugin's reference, a health in [0, 1000000]; only news (lower health, or destroyed) is kept and relayed, and kept for good; each player's share of the table; `explode` with any news, from whoever reports it (no window, and not the explosion budget: a stage comes once), within a budget of its own of 64 at once, then 64 a second per joiner; past it the stage is relayed with nothing going off | a destructible object of ours, not an actor; only a lower health than ours is taken (a wreck is never mended); an explosion only for a stage our copy passes now, through `ApplyExplosion`'s checks; a catch-up sets nothing off | yes (layout 34) |
 | `kReportTrap` | a game that has the trap loaded | its position must be known and the trap (where the session has it, once it has it) within 16000 units of it, in the same space, for a spring, 1024 for a disarm or a take; the event budget; a plugin's reference, a state of 1 to 3 and a place in the world; first kept, then only a take (after a spring or a disarm); past the session's table size or the player's share, dropped | done only to a trap of ours that is armed and settled; set off as it went only within 3 s and 512 units of where theirs was, else spent quietly | yes |
@@ -9467,7 +9549,8 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kPlayerDamaged` | the game whose NPC (or player, with friendly fire) hit the victim's stand-in | a known victim, not the sender; no hit by a dead NPC, a spawn only from its owner; within 32768 units of the victim, in the same space, either of them as they are or were before they last changed place in the 30 s before (`HIT_REACH`, `nearPlayerLately`; refusals logged once a connection); at most 500 a hit and 1500 a second per reporter | taken when our copy of the NPC is here to see, or the reporter is within 20000 units; never from a reporter we can see is farther than 32768 units in our cell or worldspace, whatever the hit names (`PlayerHits::Judge`, `kFarOff`) | no |
 | `kRevived` | a friend helping a downed player up | a known player, not the sender, whose last status says they are down (`PlayerStatus::downed`), and the helper within 2048 units of them in the same space (`HELP_UP_REACH`, as for hits); refusals logged once a connection | taken only from a friend whose stand-in is within 2048 units of our player in our cell or worldspace (`DownRules::HelpFromBeside`), and only while we are down: each help-up uses one of our revives | no |
 | `kKillMove` | the game that runs the attacker (its player, or an NPC it runs) | the event budget; an NPC attacker only from its owner; a victim not dead, within 4096 units of the reporter where another game that ran it last had it (`KILL_MOVE_REACH`); an actor id, never the attacker, and a plugin file's idle | played only on our copies of both, loaded, alive, within 1024 units of each other and in no pair already; the victim's death waits at most 8 s for it | no |
-| `kPlayerGrab` | the game that runs the NPC that grabs | the event budget; a beginning only from the NPC's owner, the NPC not dead, the victim another player here within 32768 units of the reporter, in the same space (`HIT_REACH`, as for hits); an NPC's id and a plugin file's idle; an end is passed on as it comes, and ends only the same player's grab with its number | played only on a copy the sender runs, loaded, alive, within 1024 units and in no pair already; on our own player only while free to be grabbed and 3 s after the last; never a kill move; ended after 10 s whatever comes | no |
+| `kPlayerGrab` | the game that runs the NPC that grabs | the event budget; a beginning only from the NPC's owner, the NPC not dead, the victim another player here within 32768 units of the reporter, in the same space (`HIT_REACH`, as for hits); an NPC's id and a plugin file's idle; an end is passed on as it comes, and ends only the same player's grab with its number; a refusal only from the victim, to the runner alone; a kill move only while the host's rule is on | played only on a copy the sender runs, loaded, alive, within 1024 units and in no pair already; on our own player only while free to be grabbed and 3 s after the last; a kill move only with a blow that our own game finds would put our player down; ended after 10 s whatever comes | no |
+| `kPlayerVitals` | each player's own game | the event budget; health finite and not negative; the sender's own id; only while the host's kill moves are on | only whether a creature we run asks for a kill move on that player; their own game judges the blow again | no |
 | `kRackWeapons` | the player whose racks show the weapons | the event budget; at most 64 entries, each a dropped item's checks | a copy only of a weapon (`RackShare::Receivable`), never anything else a list names, within 6144 units of us | no |
 | `kActivation` of a built piece | anyone, of their copy of someone else's piece | the event budget; to the builder alone, and only for a piece the session keeps under that builder, not the sender's own, the builder there and of that world | a piece of ours built at a workbench, a use that may be shared (`BuiltUse::Decide`: a state piece only set, never toggled blind), the presser within 1500 units of it | no |
 | `kBuiltStates` | the player whose switches and built doors they are | the event budget; at most 255 entries, runtime references only | set only on our copy of that player's piece, never on anything else | no |

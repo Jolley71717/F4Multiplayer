@@ -54,6 +54,14 @@ namespace RealHits
 	// the health it takes before the engine's difficulty share, or nothing when it can't be (then it is taken as it came).
 	std::optional<float> Strike(RE::PlayerCharacter* a_player, RE::Actor* a_attacker, const Protocol::PlayerHit& a_hit);
 
+	// The same hit worked out and not made: the health it would take, before the engine's difficulty share. The engine's own
+	// flag for a hit it only tries (kPredictDamage) is on it, as when it asks whether a blow would kill.
+	std::optional<float> WouldTake(RE::PlayerCharacter* a_player, RE::Actor* a_attacker, const Protocol::PlayerHit& a_hit);
+
+	// The hit landed on our stand-in in a friend's game, where nothing knew our difficulty or that we're in VATS: how our own
+	// game scales damage to the player.
+	float TakenMult(RE::PlayerCharacter* a_player, bool a_byPlayer);
+
 	// Whether this explosion has an enchantment to cast.
 	bool BlastHasEffect(std::uint32_t a_explosion);
 	// The explosion's own enchantment cast on our player by a_attacker, as Explosion::ProcessTargets (+E27B70, ID 2236664)

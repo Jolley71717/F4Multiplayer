@@ -286,6 +286,13 @@ namespace Config
 		// one loot model; one player's switch would otherwise split everyone's loot.
 		bool perPlayerLoot = false;
 
+		// The host's rule (bCreatureKillMoves; Protocol::SessionRules::creatureKillMoves): a creature's kill move plays on a
+		// player whom its blow would put down anyway (KillPairs.h). They go down as the move ends, for friends to help up.
+		bool creatureKillMoves = true;
+		// Who may build at the host's settlements (sWhoBuilds, Protocol::BuildRule): 0 everyone, 1 the friends the host chose
+		// (Host controls; the session keeps them), 2 the host alone. The host's rule, and it counts at once as it changes.
+		std::uint8_t whoBuilds = 0;
+
 		// A freeze this long (seconds without the game reading its window messages; a save, a load or a
 		// loading screen gets four times as long) is logged with a short report of where the game was
 		// stuck (HangWatch.h). 0 = off.

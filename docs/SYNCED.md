@@ -30,7 +30,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Going down and being helped up | Synced | A lethal hit knocks you down; a friend has 45 seconds to help you up. The host sets the rules. |
 | Crawling while down | Synced | The host's `bDownedCrawl`, off by default and experimental. |
 | Dying | Your own | Dying loads your own last save. You can't save while you're down (no quicksave, pause-menu save or autosave), so bleeding out never stands you back up on the spot. The host can have everyone autosave as they go down (`bSaveOnDown`): that one save is made. |
-| Power armor | Synced | Friends see you get in and out and wear it. A frame you park stands where you left it in their game. A frame placed during play shows the pieces on it in friends' games, and a piece put on or taken off follows. |
+| Power armor | Synced | Friends see you get in and out and wear it. A frame you park stands where you left it in their game. Up to 64 frames per player that were placed during play are shared (12 until 0.36). Each shows the pieces on it in friends' games, and a piece put on or taken off follows. |
 | Borrowing a friend's power armor | Partly | You can ask to borrow a friend's parked frame (their own `bLendPowerArmor`, on by default); it goes back to them where you get out. The loan ends if either of you leaves or you load a save. A piece with a mod made while playing isn't lent. |
 | VATS | Partly | VATS runs in real time in a session, so friends don't stand frozen. The host can keep the game's slow motion, or slow everyone together while anyone is in VATS. VATS never picks a friend (your own `bVatsSkipsFriends`), nor a friend's companion such as Dogmeat unless it turns on you (your own `bVatsSkipsFriendsCompanions`). |
 | Emotes (F2 to F4) | Synced | Point, cheer, clap. Not in power armor. |
@@ -57,6 +57,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Random encounters and ambushes | Partly | Shared, fights and calm meetings alike (traders, travellers). Only the player whose game runs it can talk in it; the others see and hear it. Up to 32 such NPCs per player, 128 per session, are shared at once. |
 | Enemy idle and work animations | Not yet | An NPC run by a friend's game walks and fights, but doesn't play its idle, work or sitting animations (hands up, cowering, sitting) in your game, or greet you. Talking to it works. |
 | An enemy whose player opens a menu | Partly | Its copies stand still for a few seconds, then a friend's game nearby takes it over. |
+| Creatures' kill moves on players | Synced | When a creature's blow would put a player down anyway, its kill move can play on them, and everyone sees it. They go down as it ends, and friends can help them up. The host can turn it off (`bCreatureKillMoves`). |
 | Two hits at the same moment | Not yet | If you and a friend hit the same enemy in the same instant, one of the hits can be lost. |
 | Explosions | Synced | Each goes off once in every game: grenades, mines, traps, cars, barrels, robots' and turrets' death blasts. |
 | Limbs blown off | Not yet | Shown only in the game where it happened, for any creature. |
@@ -130,6 +131,7 @@ At a settlement the host owns, with the host's `bSharedWorkshop` (on by default)
 | What | Status | Details |
 |---|---|---|
 | Building | Synced | What a friend builds becomes the host's piece: on the host's power grid, counted in the host's settlement and kept in the host's save. The host must be nearby. |
+| Who may build | Synced | The host's `sWhoBuilds`: everyone (the default), only friends the host chooses in the menu, or nobody else. A friend who may not build can't open the workbench there. The friends chosen are kept with the session. |
 | Turrets and robots a friend builds | Not yet | They stay the friend's own pieces. |
 | Scrapping, storing, repairing | Synced | Done by the host's game (`bSharedWorkshopEdit`, on by default). Scrap goes to the host's workbench, which also pays for repairs. Only fully destroyed pieces can be repaired. |
 | Moving pieces | Partly | A friend can move the host's pieces, with what stands on them and their wires, while the host is at the settlement too. A piece snapped on to pass power can't be moved by a friend, nor can one be moved across the edge of a map square. |

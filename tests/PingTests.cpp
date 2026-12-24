@@ -357,6 +357,27 @@ TEST("ping rules: the look ray follows the heading and the look angle")
 	CHECK(PingRules::IsFinite(nonsense.direction));
 }
 
+TEST("ping rules: the crosshair's ray is the drawn camera's, wherever the player faces")
+{
+	// Third person, the camera turned a quarter turn east of the player's own heading (north): the raider under the
+	// crosshair is meant, not the one the player faces.
+	const auto ray = PingRules::CameraRay({ -200.0f, 0.0f, 120.0f }, { 1.0f, 0.0f, 0.0f });
+	REQUIRE(ray);
+	const std::vector raiders{ Actor(1, 0.0f, 600.0f), Actor(2, 600.0f, 0.0f) };
+	CHECK(PingRules::ChooseTarget(*ray, std::nullopt, raiders) == std::optional<std::size_t>{ 1 });
+	const auto body = PingRules::LookRay({ -200.0f, 0.0f, 120.0f }, 0.0f, 0.0f);
+	CHECK(PingRules::ChooseTarget(body, std::nullopt, raiders) != std::optional<std::size_t>{ 1 });
+	// A scaled row still gives a length of one.
+	const auto scaled = PingRules::CameraRay({ 1.0f, 2.0f, 3.0f }, { 0.0f, 0.0f, -2.0f });
+	REQUIRE(scaled);
+	CHECK(std::abs(scaled->direction.z + 1.0f) < 1e-5f);
+	// No camera yet, or one that is no number: the player's own heading is used instead.
+	CHECK(!PingRules::CameraRay({ 0.0f, 0.0f, 0.0f }, { 1.0f, 0.0f, 0.0f }));
+	CHECK(!PingRules::CameraRay({ 1.0f, 2.0f, 3.0f }, { 0.0f, 0.0f, 0.0f }));
+	CHECK(!PingRules::CameraRay({ NaN, 2.0f, 3.0f }, { 1.0f, 0.0f, 0.0f }));
+	CHECK(!PingRules::CameraRay({ 1.0f, 2.0f, 3.0f }, { NaN, 0.0f, 0.0f }));
+}
+
 TEST("ping rules: the crosshair is on the NPC it passes through, not one beside it")
 {
 	const auto                   ray = Ahead();

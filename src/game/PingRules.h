@@ -72,6 +72,19 @@ namespace PingRules
 		return { a_from, { std::sin(heading) * flat, std::cos(heading) * flat, std::sin(pitch) } };
 	}
 
+	// The ray through the middle of the screen, where the crosshair is, from the camera the game draws the world with: its
+	// place and the way it looks (the first row of its rotation). In third person that camera turns about the player, so
+	// their own heading may point somewhere else. Nothing if either is no number, or the way is no direction.
+	[[nodiscard]] inline std::optional<Ray> CameraRay(const Vec& a_at, const Vec& a_forward)
+	{
+		const float length = std::hypot(a_forward.x, a_forward.y, a_forward.z);
+		if (!std::isfinite(a_at.x) || !std::isfinite(a_at.y) || !std::isfinite(a_at.z) || (a_at.x == 0.0f && a_at.y == 0.0f && a_at.z == 0.0f) ||
+			!std::isfinite(length) || length < 0.5f) {
+			return std::nullopt;
+		}
+		return Ray{ a_at, { a_forward.x / length, a_forward.y / length, a_forward.z / length } };
+	}
+
 	[[nodiscard]] inline Vec Along(const Ray& a_ray, float a_distance)
 	{
 		return { a_ray.from.x + a_ray.direction.x * a_distance, a_ray.from.y + a_ray.direction.y * a_distance, a_ray.from.z + a_ray.direction.z * a_distance };

@@ -590,7 +590,7 @@ TEST("spawns: our book asks once, again when unanswered, and waits after a refus
 
 	// No more than our share at once.
 	SpawnBook::Ours full;
-	for (std::uint32_t i = 0; i < SpawnBook::Ours::MAX; ++i) {
+	for (std::uint32_t i = 0; i < Protocol::MAX_SPAWNS_PER_PLAYER; ++i) {
 		CHECK(full.Offer(0xFF010000 + i, HANDLE, T0, isTaken));
 	}
 	CHECK(!full.Offer(0xFF020000, HANDLE, T0, isTaken));

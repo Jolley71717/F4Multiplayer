@@ -5,6 +5,8 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <string_view>
 
 // A creature's grab or throw on a player: a paired animation whose attacker is an NPC and whose victim is, in the game that
 // runs the NPC, a friend's stand-in. The engine picks these by itself (a Deathclaw's grab and throw wants any human that
@@ -50,6 +52,7 @@ namespace PlayerGrabs
 		bool talking = false;
 		bool furniture = false;   // sitting, lying, working, or on the way in or out
 		bool powerArmor = false;  // its own grabs, not seen in a game yet
+		bool killed = false;      // a kill move's kill is waiting, or the down it brings (KillPairs::HeldKill)
 		std::optional<Clock::duration> sinceLast;  // since the last grab ended
 	};
 
@@ -57,6 +60,7 @@ namespace PlayerGrabs
 	{
 		return !a_player.inWorld                                        ? "we are not in the world" :
 		       a_player.dead || a_player.down                           ? "we are down" :
+		       a_player.killed                                          ? "a kill move has just been played on us" :
 		       a_player.opening                                         ? "we are in the game's opening" :
 		       a_player.paused                                          ? "our game is paused" :
 		       a_player.vats                                            ? "we are in VATS" :
@@ -83,6 +87,7 @@ namespace PlayerGrabs
 		bool victimThere = true;
 		bool sameRunner = true;       // the game that said so still runs the attacker
 		bool runnerThere = true;      // and is in the session, not loading
+		bool stopped = false;         // the runner's own pair (Watch): a clip of one of the two has said that it is over
 	};
 
 	enum class Step : std::uint8_t
@@ -110,14 +115,33 @@ namespace PlayerGrabs
 	}
 
 	// The runner's own pair on a stand-in: still on, or over and how. Cut when one of the two is no longer there, dead, or no
-	// longer ours to run, when it never showed its mark, or ran past any pair's length.
+	// longer ours to run, when it never showed its mark, or ran past any pair's length. The engine also takes the mark off
+	// when it finds no paired clip playing on an actor any more, as when something else moved it out of the animation (a
+	// Deathclaw let go from its restraint: 150 ms after the start, no blow). Only a pair whose clip said "PairedStop" played
+	// to its end; any other is cut, so the friend isn't thrown by a grab that never happened.
 	[[nodiscard]] inline Over Watch(KillMoves::Replay& a_replay, const Now& a_now, Clock::time_point a_at)
 	{
 		const auto step = KillMoves::Next(a_replay, a_now.marked, a_at);
 		if (!a_now.attackerThere || !a_now.victimThere || !a_now.sameRunner) {
 			return Over::kCut;
 		}
-		return step == KillMoves::Step::kWait ? Over::kNot : step == KillMoves::Step::kEnded ? Over::kItself : Over::kCut;
+		return step == KillMoves::Step::kWait ? Over::kNot : step == KillMoves::Step::kEnded && a_now.stopped ? Over::kItself : Over::kCut;
+	}
+
+	// The runner's own player grabbed: the friends' copies play the third-person move. A first-person one has its partner
+	// beside it, under the same parent and with the same event but for this one part. Empty for a move that isn't
+	// first-person, which the friends play as it is. One without a partner isn't shared: the engine refuses it on a stand-in.
+	[[nodiscard]] inline std::string ThirdPersonEvent(std::string_view a_event)
+	{
+		constexpr std::string_view FIRST = "1stP";
+		constexpr std::string_view THIRD = "3rdP";
+		const auto                 at = a_event.find(FIRST);
+		if (at == std::string_view::npos) {
+			return {};
+		}
+		std::string out{ a_event };
+		out.replace(at, FIRST.size(), THIRD);
+		return out;
 	}
 
 	// After a grab of our own player: the pair's mark, which takes all input from them, must be gone. It may go a frame or two

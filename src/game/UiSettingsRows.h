@@ -107,6 +107,7 @@ namespace UiSettingsRows
 	inline constexpr std::array<Option, 2> STORY{ { { "shared", "menu.on" }, { "own", "menu.off" } } };
 	inline constexpr std::array<Option, 2> QUESTS{ { { "safe", "menu.on" }, { "story", "menu.off" } } };
 	inline constexpr std::array<Option, 4> NPC_LEVEL{ { { "average", "menu.level_average" }, { "highest", "menu.level_highest" }, { "host", "menu.level_host" }, { "own", "menu.level_own" } } };
+	inline constexpr std::array<Option, 3> WHO_BUILDS{ { { "everyone", "menu.build_everyone" }, { "chosen", "menu.build_chosen" }, { "host", "menu.build_host" } } };
 	inline constexpr std::array<Option, 3> LEGENDARY{ { { "average", "menu.level_average" }, { "host", "menu.level_host" }, { "own", "menu.level_own" } } };
 	inline constexpr std::array<Option, 6> MAX_PLAYERS{ { { "2" }, { "3" }, { "4" }, { "5" }, { "6" }, { "8" } } };
 	inline constexpr std::array<Option, 9> BLEED_OUT{ { { "15" }, { "30" }, { "45" }, { "60" }, { "90" }, { "120" }, { "180" }, { "300" }, { "600" } } };
@@ -154,7 +155,7 @@ namespace UiSettingsRows
 	}
 
 	// clang-format off
-	inline constexpr std::array<Row, 63> ROWS{ {
+	inline constexpr std::array<Row, 65> ROWS{ {
 		// --- Settings: the player's own ---
 		{ "menu.friend_faces", "menu.friend_faces_what", "bFriendFaces", Page::kSeeing, Applies::kNextSession, ON_OFF },
 		{ "menu.grenade_in_hand", "menu.grenade_in_hand_what", "bGrenadeInHand", Page::kSeeing, Applies::kNow, ON_OFF },
@@ -222,6 +223,7 @@ namespace UiSettingsRows
 			[](const Config::Settings& a_s) { return detail::Number(a_s.groupDifficulty); } },
 		{ "menu.catch_up_xp", "menu.catch_up_xp_what", "iCatchUpXp", Page::kRulesCombat, Applies::kNextHosted, CATCH_UP_XP, "menu.unit_percent", 1,
 			[](const Config::Settings& a_s) { return detail::Number(a_s.catchUpXp); } },
+		{ "menu.creature_kill_moves", "menu.creature_kill_moves_what", "bCreatureKillMoves", Page::kRulesCombat, Applies::kNextHosted, ON_OFF },
 
 		{ "menu.revive", "menu.revive_what", "bRevive", Page::kRulesDown, Applies::kNextHosted, ON_OFF },
 		{ "menu.bleed_out", "menu.bleed_out_what", "iBleedOutSeconds", Page::kRulesDown, Applies::kNextHosted, BLEED_OUT, "menu.unit_seconds", 1,
@@ -245,6 +247,8 @@ namespace UiSettingsRows
 		{ "menu.shared_storage", "menu.shared_storage_what", "bSharedStorage", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
 		{ "menu.shared_workshop", "menu.shared_workshop_what", "bSharedWorkshop", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
 		{ "menu.shared_workshop_edit", "menu.shared_workshop_edit_what", "bSharedWorkshopEdit", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
+		// The host's server takes it as it changes (Session::SendBuilders); Host controls has it too, with the friends to choose.
+		{ "menu.who_builds", "menu.who_builds_what", "sWhoBuilds", Page::kRulesLoot, Applies::kNow, WHO_BUILDS },
 		{ "menu.share_guest_builds", "menu.share_guest_builds_what", "bShareGuestBuilds", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
 		{ "menu.shared_radio", "menu.shared_radio_what", "bSharedRadio", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
 		// The host's game reads it as it goes (SettlementAttacks), and a joiner's is never asked.
@@ -273,6 +277,8 @@ namespace UiSettingsRows
 		{ "menu.kb_clap", &Config::Settings::keyEmoteClap, "iKeyEmoteClap" },
 		{ "menu.kb_voice", &Config::Settings::keyVoice, "iKeyVoice" },
 	} };
+	// Whether a hotkey is read while a menu is open too: the voice key alone, so friends can talk there (Voice.cpp).
+	[[nodiscard]] constexpr bool ReadInMenus(const Keybind& a_bind) { return a_bind.value == &Config::Settings::keyVoice; }
 	inline constexpr std::array<std::string_view, 5> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin", "sAllowedAddresses", "sVoiceOutput" };
 
 	// Settings left to the ini, each for its reason:

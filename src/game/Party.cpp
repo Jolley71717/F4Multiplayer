@@ -1695,8 +1695,19 @@ namespace Party
 		return pendingTeleport && pendingTeleport->playerId == a_id;
 	}
 
+	// As the game's own crosshair: NiCamera::ViewPointToRay at the middle of the view (+16D1460 ID 2270338, asked for by
+	// +DA6640 ID 2233959) is the world camera's place and the first row of its rotation. The marks are drawn with that
+	// camera too, so a ping lies under the crosshair in first and third person.
 	PingRules::Ray LookNow(RE::PlayerCharacter* a_player)
 	{
+		if (const auto drawn = RE::Main::WorldRootCamera()) {
+			const auto& at = drawn->world.translate;
+			const auto& forward = drawn->world.rotate.entry[0];
+			if (const auto ray = PingRules::CameraRay({ at.x, at.y, at.z }, { forward.x, forward.y, forward.z })) {
+				return *ray;
+			}
+		}
+		// No camera to ask: the player's own heading.
 		const auto&    feet = a_player->data.location;
 		PingRules::Vec eye{ feet.x, feet.y, feet.z + 120.0f };
 		if (const auto camera = RE::PlayerCamera::GetSingleton(); camera && camera->cameraRoot) {

@@ -237,6 +237,8 @@ The commands it uses:
 - `pairidle <actorHex> <idleHex> <targetHex> [untested]`: plays an idle on the actor with the target through its AI
   process, if the idle's own conditions hold; with `untested` whether or not they do, as a friend's kill move is
   replayed. Find kill moves with `idles KillMove`.
+- `pairstop <actorHex> [<otherHex>]`: takes the actors out of their paired animation at once, as the engine does for one that
+  dies: a grab cut off early.
 - `dialogue menu`: the dialogue menu's own state: on the menu stack and uppermost, handling input,
   its option buttons shown, the input context it put up.
 - `key`, `mouse` and `click` send through Windows, which hands input to whatever window is in front. They
