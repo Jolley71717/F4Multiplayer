@@ -437,7 +437,7 @@ TEST("story wire: what no plan or move can hold is refused")
 	bad([](StoryQuest& q) { q.goals = { { 10, 4, Protocol::StoryGoal::kNone, true, { 40 } } }; });
 	bad([](StoryQuest& q) {  // more in all than a plan holds
 		std::vector<std::uint16_t> many(200);
-		std::ranges::iota(many, std::uint16_t{ 100 });
+		std::iota(many.begin(), many.end(), std::uint16_t{ 100 });  // not std::ranges::iota: Apple's libc++ lacks it
 		for (std::uint16_t objective = 0; objective < 6; ++objective) {
 			q.goals.push_back({ 10, objective, 500, false, many });
 		}
