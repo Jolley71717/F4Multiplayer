@@ -96,9 +96,9 @@ namespace
 		// comes on while another carries it gets a copy.
 		bool Carried(std::uint32_t a_station)
 		{
-			const std::pair now{ on.contains(a_station), standIn.contains(a_station) };
-			const auto      before = std::exchange(carriers[a_station], now);
-			return (before.first && now.first) || (before.second && now.second);
+			const std::pair carried{ on.contains(a_station), standIn.contains(a_station) };
+			const auto      before = std::exchange(carriers[a_station], carried);
+			return (before.first && carried.first) || (before.second && carried.second);
 		}
 
 		// ---- the engine ----
