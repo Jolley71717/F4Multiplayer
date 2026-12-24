@@ -432,6 +432,8 @@ Steam is still the easy way. Joining by address is for friends who can't use Ste
 
 **Only your friends' addresses.** A forwarded port can be reached by anyone on the internet. To let only your friends try, add their public addresses under *Host controls*, *Allowed addresses* (or in `sAllowedAddresses`): everyone else is dropped as they connect, and their game says the host lets in only the addresses on its list. Home addresses can change, so if a friend suddenly can't join, ask for their address again.
 
+**The connection is encrypted.** From 0.36.0 on, everything a game and the host (or a dedicated server) send each other by address is encrypted, so someone who only listens on the way can't read it, the host's own game included. **Set a password for the session:** it is what tells your game that it really is the host who answers. The host's side has to prove it knows the password you typed, and nobody in between can then read or change anything. If it can't, or doesn't ask for the password at all, your game doesn't join and says so; if the host has taken the password off, join again without typing one. Without a password, nothing tells your game who answered: someone who can get in between could pose as the host. Both sides need 0.36.0 or newer; an older copy is told which version to update to. It doesn't hide who you are talking to: joining by address still shows your address to the host and the host's to you, as any direct connection does. Steam connections are encrypted by Steam, as before.
+
 Everyone in the session needs the same version of the mod.
 
 **By hand in the ini.** A friend can put the host's address in `sServerAddress` in their `F4Multiplayer.ini` instead of typing it: their game joins it once a save is loaded, and *Join a friend* offers it too. The plain message-box menu (without `MPMenu.swf`) can't type, so there this or a recent address is the way. A host who has Steam but wants to host on the UDP port alone, with no Steam lobby, sets `sTransport = enet`. A dedicated server is joined the same way, by address.
@@ -444,7 +446,7 @@ The mod runs without Steam. When the game can't reach Steam (the Steam client is
 
 - **Hosting:** F1, *Host a session*, as with Steam. The game listens on UDP port 7779 (`iPort`) on all of the PC's network addresses, so Windows may ask to let Fallout 4 through its firewall: allow it. See *A host without Steam* above for the password and the address.
 - **Joining:** F1, *Join a friend*, *Join by address*, then the host's address. The page says Steam isn't available, so it lists no friends.
-- **The same as with Steam:** the password (never sent as typed), letting each friend in by hand from *Host controls*, refusing too many wrong passwords, kicks, bans (kept by the game's own player id when there is no Steam account), locking the session, and everything that is shared in the game.
+- **The same as with Steam:** an encrypted connection (0.36.0 or newer on both sides, see *The connection is encrypted* above), the password (never sent as typed), letting each friend in by hand from *Host controls*, refusing too many wrong passwords, kicks, bans (kept by the game's own player id when there is no Steam account), locking the session, and everything that is shared in the game.
 - **Off without Steam:** invites and *Join Game*, the friends list on *Join a friend*, Steam's relays (friends reach the host's address directly, so the network rules under *Firewall and router* above apply), voice chat (it is Steam's), and the Steam name: players are named after their character or `sPlayerName`, and "Vault Dweller" stands in where the Steam name would.
 
 At start-up the mod checks the game's version (it needs exactly 1.11.240) and the Address Library file for it, not the store the game came from; a game without Steam only gets a line in the log saying Steam's features are off. The mod is built and tested on the Steam version; a copy from another store at 1.11.240 is not refused by the mod, but we have not tested one.
@@ -744,6 +746,7 @@ welcome.
 `F4Multiplayer\F4MPServer.exe [--port 7779] [--max-players 4] [--password X] [--friendly-fire] [--own-story] [--safe-quests]` runs a server
 without playing (over UDP only). Everyone, including you, then joins by address, from the F1 menu or with
 `sServerAddress` in the ini (see [Joining by address](#joining-by-address-without-steam-friends-on-a-lan-or-over-a-vpn)).
+Its connections are encrypted as a host's are, so players and the server all need 0.36.0 or newer.
 
 Its console takes commands while it runs: `players` lists who is in (by number), `kick <n>` and
 `ban <n>` remove one, `bans` lists the bans and `unban <n>`, `unban ~alias` or `unban all` lifts

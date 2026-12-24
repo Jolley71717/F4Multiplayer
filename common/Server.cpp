@@ -700,6 +700,8 @@ void Server::Run()
 	std::uint32_t                             nextAskId = 1;
 	std::size_t                               turnedAway = 0;  // connects the guard refused since its last log line
 	Clock::time_point                         turnedAwayLogged{};
+	std::uint64_t                             forgedPackets = 0;  // packets the encrypted links dropped since the last log line
+	std::optional<Clock::time_point>          forgedLogged;
 	// Messages other than a hello from connections not in the session yet (WelcomeGate), dropped unread since the last log line.
 	std::size_t                               unwelcomed = 0;
 	Clock::time_point                         unwelcomedLogged{};
@@ -2339,7 +2341,9 @@ void Server::Run()
 				return;
 			} else {
 				a_player.challenged = false;  // one answer for each nonce
-				const auto expected = joinKey ? JoinProof::Answer(*joinKey, a_player.nonce) : std::nullopt;
+				// The answer is tied to this connection (its channel binding): one heard or passed on from another fails here.
+				const auto binding = transports[static_cast<std::size_t>(a_player.key >> 32)]->ChannelBinding(static_cast<PeerId>(a_player.key));
+				const auto expected = joinKey ? JoinProof::Answer(*joinKey, a_player.nonce, binding) : std::nullopt;
 				if (!expected || !JoinProof::Equal(*expected, hello->proof)) {
 					// An answer made from no password at all is a game joining by address before its player typed the host's
 					// password (this refusal is what asks them to): refused, but not a guess, so it makes the address wait no
@@ -2347,12 +2351,13 @@ void Server::Run()
 					if (!blankKey) {
 						blankKey = JoinProof::DeriveKey({}, joinSalt);
 					}
-					if (const auto blank = blankKey ? JoinProof::Answer(*blankKey, a_player.nonce) : std::nullopt; blank && JoinProof::Equal(*blank, hello->proof)) {
+					if (const auto blank = blankKey ? JoinProof::Answer(*blankKey, a_player.nonce, binding) : std::nullopt; blank && JoinProof::Equal(*blank, hello->proof)) {
 						reject(a_player, "Wrong password");
 						return;
 					}
 					// Logged once a row of them from one address starts, and once it reaches the long wait: not each guess.
-					if (const auto count = joinGuard.OnWrongPassword(a_player.source, now); count == 1) {
+					// The wait counts from here: making a key takes a while (JoinProof's cost), which `now` is from before.
+					if (const auto count = joinGuard.OnWrongPassword(a_player.source, Clock::now()); count == 1) {
 						log(std::format("server: wrong password from {}; that address now waits longer after each wrong one", describe(a_player.key)));
 					} else if (count == JoinGuard::MAX_WRONG) {
 						log(std::format("server: {} wrong passwords in a row from {}; that address is refused for {} min after each more", count, describe(a_player.key),
@@ -2361,6 +2366,14 @@ void Server::Run()
 					reject(a_player, "Wrong password");
 					return;
 				}
+				// The server proves it knows the password too, before anything else is said to them: the joiner takes no
+				// welcome (nor a wait) without it. Only now: a stranger who connects gets nothing to try guesses against.
+				const auto proof = JoinProof::ServerProof(*joinKey, a_player.nonce, binding);
+				if (!proof) {
+					reject(a_player, "The server could not check the password");
+					return;
+				}
+				send(a_player.key, Protocol::Encode(Protocol::PasswordProof{ { proof->begin(), proof->end() } }), true);
 			}
 			joinGuard.OnPasswordOk(a_player.source);
 			a_player.passwordOk = true;
@@ -7705,6 +7718,14 @@ void Server::Run()
 		}
 		if (tick % 64 == 0) {
 			objectMovers.Prune(now);  // moves over (about once a second)
+			// Packets the encrypted links dropped (changed, replayed or forged on the way): counted, said at most once a minute.
+			for (const auto& transport : transports) {
+				forgedPackets += transport->TakeForged();
+			}
+			if (forgedPackets != 0 && (!forgedLogged || now - *forgedLogged >= std::chrono::minutes(1))) {
+				log(std::format("server: dropped {} packets over UDP that failed the connection's check", std::exchange(forgedPackets, 0)));
+				forgedLogged = now;
+			}
 		}
 
 		for (const auto& line : TakeConsole()) {
