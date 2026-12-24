@@ -74,6 +74,13 @@ namespace RadioRules
 		kLine,
 	};
 
+	// Whether a radio action says lines of other quests. With the subtype flag the game looks the topic up among all quests, whatever
+	// topic the action has too (StartAction +416F80, ID 2196835): the flag decides alone. Quests by form ID, 0: no topic, or no owner.
+	constexpr bool SaysOthers(bool a_bySubtype, std::uint32_t a_topicOwner, std::uint32_t a_quest)
+	{
+		return a_bySubtype || (a_topicOwner != 0 && a_topicOwner != a_quest);
+	}
+
 	// What of our quests reaches the others and theirs us: our own settings, and whether the session shares the story.
 	struct Sharing
 	{

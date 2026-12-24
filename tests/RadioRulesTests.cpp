@@ -78,6 +78,16 @@ TEST("radio rules: a station with songs or with much to say is a broadcast, a si
 	CHECK(!RadioRules::IsBroadcast({ .objectives = true, .songs = 45, .lines = 1089 }));
 }
 
+TEST("radio rules: a line by dialogue subtype is other quests', a topic of the station's own quest on the action or not")
+{
+	constexpr std::uint32_t OWN = 0x67FF9;
+	CHECK(RadioRules::SaysOthers(true, OWN, OWN));  // both, as Radio Freedom's announcer
+	CHECK(RadioRules::SaysOthers(true, 0, OWN));
+	CHECK(RadioRules::SaysOthers(false, 0x1234, OWN));
+	CHECK(!RadioRules::SaysOthers(false, OWN, OWN));
+	CHECK(!RadioRules::SaysOthers(false, 0, OWN));  // a song
+}
+
 TEST("radio rules: a station that says other quests' lines is shared only by a game whose jobs are, any other broadcast always")
 {
 	const RadioRules::Repertoire songs{ .songs = 45, .lines = 1089 };

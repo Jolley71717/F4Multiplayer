@@ -16,6 +16,10 @@ dc vm console startquest RadioDiamondCity
 dc host console set timescale to 10000
 wait 25
 dc host console set timescale to 20
+wait 10
+dc vm radio stations
+expect reply 'quest=00067FF9 [^;]*others=true' -- Radio Freedom is known to offer other quests' jobs
+expect reply 'quest=0001FA58 [^;]*others=false' -- Diamond City Radio is not
 
 step together
 need vm 'net status' 'status=joined' rejoin

@@ -89,17 +89,17 @@ namespace RadioStations
 				const auto& radio = *static_cast<const RE::BGSSceneActionRadio*>(action);
 				auto&       station = stations[{ a_scene.parentQuest->GetFormID(), action->actorID }];
 				station.scenes.insert(a_scene.GetFormID());
+				const bool bySubtype = radio.flags.all(RE::BGSSceneAction::Flag::kUseDialogueSubtype);
+				const auto owner = radio.topic ? radio.topic->ownerQuest : nullptr;
+				station.bySubtype += bySubtype;
+				station.others = station.others || RadioRules::SaysOthers(bySubtype, owner ? owner->GetFormID() : 0, a_scene.parentQuest->GetFormID());
 				if (const auto topic = radio.topic) {
-					station.others = station.others || (topic->ownerQuest && topic->ownerQuest != a_scene.parentQuest);
 					for (std::uint32_t i = 0; topic->topicInfos && i < topic->numTopicInfos; ++i) {
 						if (const auto info = topic->topicInfos[i]) {
 							station.infos.insert(info->GetFormID());
 						}
 					}
-				} else if (IsLine(radio)) {
-					++station.bySubtype;
-					station.others = true;
-				} else if (radio.sound) {
+				} else if (radio.sound && !bySubtype) {
 					const auto sound = radio.sound->GetFormID();
 					station.sounds.insert(sound);
 					if (!lengths.contains(sound) && !std::ranges::contains(waiting, sound) && !std::ranges::contains(measuring, sound, &Measuring::sound)) {
