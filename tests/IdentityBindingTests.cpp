@@ -177,18 +177,11 @@ TEST("identity binding: a joiner without the password hears only about the passw
 	f.fake->SetIdentity(3, MALLORY_STEAM);
 	f.fake->Connect(3);
 	f.fake->Deliver(3, Protocol::Encode(Fixture::MakeHello("Mallory", ALICE)));
-#ifdef _WIN32
 	CHECK(f.fake->WaitFor(3, Type(MT::kChallenge)));
 	REQUIRE(f.fake->Settle());
 	const auto rest = f.fake->Take(3);
 	CHECK(Count(rest, MT::kReject) == 0);
 	CHECK(Count(rest, MT::kWelcome) == 0);
-#else
-	// Off Windows the challenge can't be made (common/JoinProof.cpp): refused for that, and still not for the identity.
-	const auto unasked = f.fake->WaitFor(3, Type(MT::kReject));
-	REQUIRE(unasked);
-	CHECK(Protocol::DecodeReject(*unasked)->reason != Server::ACCOUNT_IDENTITY_REFUSAL);
-#endif
 	CHECK(!f.Logged("kept for another Steam account"));
 
 	// With the password: the identity's refusal, and hers stays.
