@@ -240,6 +240,9 @@
   and a player reported friends' faces narrower than in their own game. The "made base" log line
   says what the copy came with and what it is drawn at; `tools/addrcheck.ps1` checks the two
   functions. Not yet seen in a game.
+  Nothing in the game guards that table, and a leveled NPC is put together on whichever job thread
+  needs it, so two at once can crash in its insert (+663824, the rig, 2026-12-24, no session). All
+  eight of the game's calls to it take one lock of ours (`src/game/BoneStrengths.h`), as our own reads do.
   `src/game/FaceWatch.h` (game-free, tested) watches each stand-in placed with its own head: once
   its 3D is loaded with no face node on it for 3 s, the engine is asked to build its 3D again
   (`Actor::Reset3D`, what LooksMenu does after editing an NPC's face), once; with still no head 3 s
