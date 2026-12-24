@@ -358,7 +358,7 @@ foreach ($site in @(@(2198054, 0x384, 2232956, 'TESFurniture::Activate calls the
 		@(2201147, 0x42B, 2201555, 'TESObjectREFR::ActivateRef sends the scripts'' activate event (a friend''s E at the host''s workbench, WorkshopSync::InstallBenchUse)'),
 		@(2194879, 0x3E, 2201146, 'Workshop::FindNearbyWorkshop (the workshop key) asks TESObjectREFR::IsActivationBlocked (WorkshopSync::InstallBenchUse)'),
 		@(2194880, 0x3C, 2195134, 'Workshop::StartNearbyWorkshop (the workshop key) calls Workshop::StartWorkshop (WorkshopSync::InstallBenchDoor)'),
-		@(2194903, 0xC, 2195134, '+37E390 calls Workshop::StartWorkshop (WorkshopSync::InstallBenchDoor)'))) {
+		@(2194903, 0xC, 2195134, '+37E390 ends with a jump to Workshop::StartWorkshop (WorkshopSync::InstallBenchDoor)', 0xE9))) {
 	$fn = Resolve $site[0]
 	$target = Resolve $site[2]
 	if ($null -eq $fn -or $null -eq $target) {
@@ -367,7 +367,9 @@ foreach ($site in @(@(2198054, 0x384, 2232956, 'TESFurniture::Activate calls the
 	}
 	$at = $fn + $site[1]
 	$call = BytesAt $at 5
-	Report ($call[0] -eq 0xE8 -and ($at + 5 + [BitConverter]::ToInt32($call, 1)) -eq $target) ('{0}+0x{1:X} (+{2:X}): {3}' -f $site[0], $site[1], $at, $site[3])
+	# A call (E8), or the fifth entry's opcode: a tail jump is hooked as one (HookChain::AtJump).
+	$opcode = if ($site.Count -gt 4) { $site[4] } else { 0xE8 }
+	Report ($call[0] -eq $opcode -and ($at + 5 + [BitConverter]::ToInt32($call, 1)) -eq $target) ('{0}+0x{1:X} (+{2:X}): {3}' -f $site[0], $site[1], $at, $site[3])
 }
 
 # The shared workshop's settlers offered Command (WorkshopSync::InstallSettlers, common/SettlerRoster.h): Actor's

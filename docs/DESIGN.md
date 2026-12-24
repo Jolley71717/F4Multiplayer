@@ -7886,9 +7886,9 @@ may not (`kNotAllowed`), but a refused build would stay the friend's own piece a
 open workshop mode there at all (`SharedWorkshop::RefusesBench`): in a session, not the host's game, the workbench one the
 host's game names among its settlements (kHostSettlements, told with the shared workshop on), and the server's word that our
 player may not build (kBuildRight; from the welcome until it comes, only the rule at everyone lets them). The engine starts
-workshop mode through two calls of `Workshop::StartWorkshop`, at +37D67C (the workshop key, `StartNearbyWorkshop` 2194880)
-and +37E39C (2194903); both are hooked (`WorkshopSync::InstallBenchDoor`), so a friend whose own save owns the settlement is
-refused too, and our own opening (`OpenHostBench`) asks the same. The player is told "The host hasn't let you build here".
+workshop mode at two places that go to `Workshop::StartWorkshop`, the call at +37D67C (the workshop key,
+`StartNearbyWorkshop` 2194880) and the tail jump at +37E39C (2194903); both are hooked (`WorkshopSync::InstallBenchDoor`), so
+a friend whose own save owns the settlement is refused too, and our own opening (`OpenHostBench`) asks the same. The player is told "The host hasn't let you build here".
 The start may come from a script's thread, so the hook reads atomics and the settlements' own lock, and says it on the main
 thread. A right taken away with workshop mode open there leaves it (`RequestExitWorkshop` 2195135, `DoorFrame`). The scrap,
 store, repair, move and job hints follow the right as well (`EditAllowed`). The host sets it on Session options or on Host

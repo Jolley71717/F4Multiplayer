@@ -12311,17 +12311,19 @@ namespace WorkshopSync
 			return use;
 		}
 
-		// Every start of workshop mode the engine makes goes through one of two calls of Workshop::StartWorkshop: the workshop
-		// key's (Workshop::StartNearbyWorkshop, +37D640, at +0x3C: +37D67C) and +37E390's (at +0xC: +37E39C). Both are hooked, so a
-		// friend whose own save owns the settlement is asked too (OpenHostBench, ours, asks for itself). Read from the call
-		// index of 1.11.240, not run.
+		// Every start of workshop mode the engine makes goes to Workshop::StartWorkshop from one of two places: the workshop
+		// key's call (Workshop::StartNearbyWorkshop, +37D640, at +0x3C: +37D67C, E8) and the jump +37E390 ends with (at +0xC:
+		// +37E39C, E9; the exit's bytes from +37E3A1 on are another path's). Both are hooked, each as what it is, so a friend
+		// whose own save owns the settlement is asked too (OpenHostBench, ours, asks for itself). The bytes are 1.11.240's
+		// (tools/addrcheck.ps1 checks them).
 		constexpr REL::ID START_WORKSHOP{ 2195134 };
 		struct StartSite
 		{
 			REL::ID     function;
 			std::size_t offset;
+			bool        jump;  // a tail jump, not a call
 		};
-		constexpr std::array<StartSite, 2> START_SITES{ { { REL::ID{ 2194880 }, 0x3C }, { REL::ID{ 2194903 }, 0xC } } };
+		constexpr std::array<StartSite, 2> START_SITES{ { { REL::ID{ 2194880 }, 0x3C, false }, { REL::ID{ 2194903 }, 0xC, true } } };
 		using StartWorkshopFn = void (*)(RE::TESObjectREFR*);
 		StartWorkshopFn            originalStartWorkshop = nullptr;
 		std::uint32_t              startSitesHooked = 0;
@@ -12452,11 +12454,12 @@ namespace WorkshopSync
 			REX::WARN("WorkshopSync: no room for the workshop start's hook ({} bytes free); a friend the host doesn't let build can still open workshop mode where their own game allows it", trampoline.free_size());
 			return;
 		}
-		// The two calls share the hook and so one original (HookChain::Pick); each is whole on its own.
+		// The call and the jump share the hook and its stub, and so one original (HookChain::Pick); each is whole on its own.
 		const auto                                       start = START_WORKSHOP.address();
 		std::array<HookChain::Found, START_SITES.size()> found{};
 		for (std::size_t i = 0; i < START_SITES.size(); ++i) {
-			found[i] = HookChain::AtCall(START_SITES[i].function.address() + START_SITES[i].offset, start);
+			const auto at = START_SITES[i].function.address() + START_SITES[i].offset;
+			found[i] = START_SITES[i].jump ? HookChain::AtJump(at, start) : HookChain::AtCall(at, start);
 		}
 		const auto pick = HookChain::Pick(found, start);
 		if (pick) {
@@ -12465,15 +12468,20 @@ namespace WorkshopSync
 		for (std::size_t i = 0; i < START_SITES.size(); ++i) {
 			const auto& site = START_SITES[i];
 			if (!HookChain::Joins(found[i], pick)) {
-				REX::WARN("WorkshopSync: the workshop start at +{:X} is not the call 1.11.240 has there (another plugin's patch?); left alone, so a friend the host doesn't let build can open workshop mode that way",
-					site.function.offset() + site.offset);
+				REX::WARN("WorkshopSync: the workshop start at +{:X} is not the {} 1.11.240 has there (another plugin's patch?); left alone, so a friend the host doesn't let build can open workshop mode that way",
+					site.function.offset() + site.offset, site.jump ? "jump" : "call");
 				continue;
 			}
 			HookChain::Note(found[i], std::format("WorkshopSync: the workshop start at +{:X}", site.function.offset() + site.offset));
-			trampoline.write_call<5>(site.function.address() + site.offset, &StartWorkshopHook);
+			const auto at = site.function.address() + site.offset;
+			if (site.jump) {
+				trampoline.write_jmp<5>(at, &StartWorkshopHook);
+			} else {
+				trampoline.write_call<5>(at, &StartWorkshopHook);
+			}
 			++startSitesHooked;
 		}
-		REX::INFO("WorkshopSync: the workshop's start hooked at {} of its {} calls: shut at the host's settlements for a friend the host doesn't let build", startSitesHooked, START_SITES.size());
+		REX::INFO("WorkshopSync: the workshop's start hooked at {} of its {} places: shut at the host's settlements for a friend the host doesn't let build", startSitesHooked, START_SITES.size());
 	}
 
 	namespace
