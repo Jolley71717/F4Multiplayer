@@ -332,6 +332,18 @@ namespace WaitingBuilds
 					Refused(it, Why::kBenchNotLoaded, 0, a_out);
 				}
 			}
+			// Nor is one ever asked that isn't a request: the host's game couldn't read it, and would never answer.
+			std::vector<std::uint32_t> unsound;
+			for (const auto& entry : entries) {
+				if (!Protocol::IsValid(entry.request)) {
+					unsound.push_back(entry.request.seq);
+				}
+			}
+			for (const auto number : unsound) {
+				if (const auto it = std::ranges::find_if(entries, [&](const Entry& a_entry) { return a_entry.request.seq == number; }); it != entries.end()) {
+					Refused(it, Why::kNoSuchPiece, 0, a_out);
+				}
+			}
 			std::map<std::uint32_t, bool> taken;
 			for (const auto& entry : entries) {
 				taken[entry.request.workshop] |= entry.sent;
@@ -728,6 +740,8 @@ namespace WaitingBuilds
 						later.request.toBuilder = 0;
 					}
 				}
+				// A wire whose ends became the same piece, say: nothing can do it any more.
+				DropAll([](const Entry& a_entry) { return !Protocol::IsValid(a_entry.request); }, a_out);
 			}
 			if (entry.gone) {
 				return;  // its builder was told as it was scrapped

@@ -216,6 +216,48 @@ TEST("waiting builds: what depends on a piece that isn't loaded waits behind it,
 	CHECK((order == std::vector<std::uint32_t>{ 2, 4, 1, 3 }));
 }
 
+TEST("waiting builds: a wire whose ends became the same piece is refused, and what else waits stays as it was")
+{
+	constexpr std::uint32_t HOSTS = RUN + 0x70;
+	for (const bool fromEnd : { true, false }) {
+		List list;
+		list.Ask(BEN, Build(1, RUN + 1));
+		list.Ask(BEN, Build(2, RUN + 2));
+		list.Ask(CAT, fromEnd ? Wire(1, RUN + 1, BEN, HOSTS, 0) : Wire(1, HOSTS, 0, RUN + 1, BEN));
+		list.Ask(CAT, Wire(2, RUN + 1, BEN, RUN + 2, BEN));
+		list.Ask(CAT, Edit(3, Op::kMove, HOSTS + 1, 0, 10.0f));
+		const auto second = list.book.Entries()[1].request;
+		const auto move = list.book.Entries()[4].request;
+		list.Answer(list.Next().at(0).seq, Why::kApplied, HOSTS);
+		CHECK(list.Told(BEN, 1) == Why::kApplied);
+		CHECK(list.Told(CAT, 1) == Why::kNoSuchPiece);
+		CHECK(!list.Told(CAT, 2));
+		CHECK(!list.Told(CAT, 3));
+		CHECK(list.out.shown.empty());
+		REQUIRE(list.book.Entries().size() == 3);
+		CHECK(list.book.Entries()[0].request == second);
+		CHECK(list.book.Entries()[1].request.wireFrom == HOSTS);
+		CHECK(list.book.Entries()[1].request.wireTo == RUN + 2);
+		CHECK(list.book.Entries()[2].request == move);
+	}
+}
+
+TEST("waiting builds: what is no request is never asked of the host's game, and what comes after it is")
+{
+	List list;
+	list.Ask(BEN, Wire(1, RUN + 0x70, 0, RUN + 0x71, 0));
+	list.Ask(BEN, Build(2, RUN + 2));
+	std::vector<WaitingBuilds::Entry> kept(list.book.Entries().begin(), list.book.Entries().end());
+	kept[0].request.wireTo = kept[0].request.wireFrom;
+	List again;
+	again.book.Restore(list.book.LastNumber(), kept, {});
+	const auto next = again.Next();
+	REQUIRE(next.size() == 1);
+	CHECK(next[0].op == Op::kBuild);
+	CHECK(again.Told(BEN, 1) == Why::kNoSuchPiece);
+	CHECK(again.book.Entries().size() == 1);
+}
+
 TEST("waiting builds: a builder's own scrap takes the build and its wires out; their own move is where it is built")
 {
 	List list;
