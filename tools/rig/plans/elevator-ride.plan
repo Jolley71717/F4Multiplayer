@@ -124,6 +124,9 @@ expect reply ' z=-1[01][0-9]\.' -- it came down with the friend in it
 step quarry-setup
 coc host ThicketExcavationsExt04 -- set-up by console: the quarry's lift
 coc vm ThicketExcavationsExt04
+dc host console 'setstage 001073CE 1500' -- set-up: the quarry is pumped dry, as its quest leaves it
+dc vm console 'setstage 001073CE 1500'
+wait 5
 dc host setpos 00000014 -43790 82530 960 270 -- set-up: both on the car at the foot
 dc vm setpos 00000014 -43790 82605 960 270
 wait 8
