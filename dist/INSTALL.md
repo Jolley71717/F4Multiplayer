@@ -112,9 +112,14 @@ Russian and Ukrainian show on a game in any
 language: the game's fonts have Cyrillic letters, Ukrainian's і, ї, є and ґ included. Japanese and Chinese need the game itself in that language: an
 English game has no font for them and shows boxes instead (a friend's name written in them shows as boxes too). Arabic is not shipped: the game has no Arabic font and does not shape right-to-left text, so it waits for a font mod to be proven (a reviewed file is ready in the repository).
 
-Friends join through Steam: no ports, IP addresses or VPNs (joining by an address you type is described below). Traffic goes through Steam's relays,
-so nobody sees anyone's IP address. Only Steam friends of the host (or players the host invites)
+Friends join through Steam: no ports, IP addresses or VPNs (joining by an address you type is described below). Only Steam friends of the host (or players the host invites)
 can join. Optionally set the same `sPassword` for everyone.
+
+Between two players who aren't Steam friends (a friend of a friend can join too), the traffic always goes through Steam's
+relays, so neither sees the other's IP address. Between Steam friends, Steam may connect the two PCs directly, as each
+player's own Steam settings allow, and then they can see each other's address. To hide yours from everyone, turn on
+*Force Steam relay* (F1, *Settings*, *Game*, or `bForceSteamRelay`): all your Steam connections go through the relays,
+whether you join or host. It can be slower. Joining or hosting by address, without Steam, always shows the address.
 
 Without Steam, the host's game hosts on a UDP port instead and friends join by its address: see [Playing without Steam](#playing-without-steam).
 
@@ -138,23 +143,23 @@ you pick another.
 - *Playing together*: `bVatsSkipsFriends`, `bVatsSkipsFriendsCompanions`, `bLendPowerArmor`,
   `bPutAwayOwnSettlements`, `bPutAwayWalkThrough` (from your next session), `bHideTutorials`.
 - *Sharing*: `bSyncQuests`, `bSharedRadiants`, `bShareMap`, `bSyncTime`, `fXpShare`.
-- *Game*: `bFastLoading`, `bRunInBackground`, `sPlayerName` (your character's name or your Steam name, from your
+- *Game*: `bFastLoading`, `bRunInBackground`, `bForceSteamRelay` (from your next session), `sPlayerName` (your character's name or your Steam name, from your
   next session; a name of your own is written in the ini), `sLanguage` (from the next start of the game).
 - *Password*: `sPassword`. The hotkeys are on the main page's *Keybinds*.
-- *Session options*, from the next session you host: *Session and story* (`iMaxPlayers`, `bSaveSession`, `sStory`,
-  `sQuests`, `bShareModQuests`), *Combat and enemies* (`bFriendlyFire`, `bRealTimeVats`, `bGroupVatsSlowdown`, `fGroupVatsSpeed`,
-  `sNpcLevel`, `sLegendaryDifficulty`, `iGroupDifficulty`, `iCatchUpXp`), *Down and revive* (`bRevive`,
+- *Session options*, which count at once in the session you host, but for the ones marked *: *Session and story* (`iMaxPlayers`, `bSaveSession`*, `sStory`*,
+  `sQuests`*, `bShareModQuests`*), *Combat and enemies* (`bFriendlyFire`, `bRealTimeVats`, `bGroupVatsSlowdown`, `fGroupVatsSpeed`,
+  `sNpcLevel`, `sLegendaryDifficulty`, `iGroupDifficulty`, `iCatchUpXp`, `bCreatureKillMoves`), *Down and revive* (`bRevive`,
   `iBleedOutSeconds`, `fReviveSeconds`, `iReviveHealth`, `iMaxRevives`, `iReviveWindowMinutes`,
   `iReviveCooldownSeconds`, `bReviveOutOfCombat`, `bDownedCrawl`, `bSaveOnDown`) and *Loot and settlements*
-  (`bPerPlayerLoot`, `bContainerGifts`, `bSharedStorage`, `bSharedWorkshop`, `bSharedWorkshopEdit`,
-  `bShareGuestBuilds`, and `bSharedAttacks`, which counts at once). Anyone can set them, for a session they host; in
+  (`bPerPlayerLoot`*, `bContainerGifts`*, `bSharedStorage`*, `bSharedWorkshop`*, `bSharedWorkshopEdit`,
+  `bShareGuestBuilds`*, `bSharedRadio`, `sWhoBuilds`, `bSharedAttacks`). Those marked count from the next session you host. Anyone can set them, for a session they host; in
   a friend's session the page says the friend's are the ones in play.
 - *Host a session* sets `bHost` once hosting has started (your own game is in the session), and *Stop hosting*
   clears it; *Host controls* sets `bDirectJoin` and `sAllowedAddresses`.
 
 Only in the ini: `sTransport`, `iPort` and `sServerAddress` (the menu's *Join by address* needs none of them),
 `sIgnoredPlugins`, `sQuestModsLeftOut`, `iPuppetBaseForm` and `iMyAppearance` (plugin names and form ids, typed rather than chosen),
-`iFastLoadingSeconds`, and the ones for the mod's developers and bug reports (`bMenuIcons`, `bMenuBadges`,
+`iFastLoadingSeconds`, `bPingHintShown` (kept by the mod itself), and the ones for the mod's developers and bug reports (`bMenuIcons`, `bMenuBadges`,
 `bSharedRolls`, `bChainHooks`, `iHangSeconds`, `bHangDump`, `bCrashReport`, `sLogLevel`, `bDevChannel`, `iDevChannelPort`).
 
 ### Host settings
@@ -178,7 +183,7 @@ host: choose *Stop hosting*, then *Host a session* again.
   Steam friends and the host's own PC are never kept out. Home internet addresses can change, so a friend who suddenly
   can't join may need their new one added. The F1 menu's *Host controls*, *Allowed addresses* edits it while you host,
   for the next connection at once (players already in stay).
-- `bFriendlyFire` (false): on, players can hurt each other with weapons. Off, only enemies hurt a player.
+- `bFriendlyFire` (false): on, players can hurt each other with weapons. Off, only enemies hurt a player. The host can change it while playing, and everyone is told.
 - `sStory` (shared): `shared`, the main story and the faction quests move along for everyone. `own`, each guest plays
   them in their own game. Side quests are shared either way. See [What is shared](#what-is-shared).
 - `bShareModQuests` (true): in beta. With `sStory = shared`, Vault 88's quests (Vault-Tec Workshop) and the
@@ -215,6 +220,10 @@ host: choose *Stop hosting*, then *Host a session* again.
   the host's settlements (the scrap goes into the host's workbench, which also pays for a repair), give the host's
   settlers jobs, and set up supply lines (with the host's Local Leader) or send settlers to another of the host's
   settlements. The host's game does each of these. Off: guests build and wire there, nothing more.
+- `sWhoBuilds` (everyone): with `bSharedWorkshop`, who may build at the host's settlements: `everyone`, `chosen` (only
+  the guests the host chooses on *Host controls* > *Who can build*) or `host` (nobody else). A guest who may not is told so
+  at the workbench, and workshop mode doesn't open there for them; one already building is taken out of it. The guests
+  chosen are kept with the session. Changed in the menu while hosting, it counts at once.
 - `bSharedAttacks` (true): an attack on one of the host's settlements is the host's alone. Guests see it on their HUD
   as it begins and ends and fight the host's attackers when they are there, and their own game never starts an attack
   of its own there or rolls its damage. Off: each game keeps its own settlement attacks.
@@ -249,6 +258,18 @@ host: choose *Stop hosting*, then *Host a session* again.
     so turning it back on carries on where it left off. A session that has used this setting can't be opened by an
     older version of the mod.
   A session on the dedicated server (`F4MPServer.exe`) has no host's game to keep the copy, so it never shares storage.
+- `bSharedRadio` (true; the menu's *Everyone hears the same radio*): a station plays the same song and the same DJ line, at the
+  same place, for every player who listens to it, on the Pip-Boy or on a radio near them. Someone who tunes in later hears
+  the song from where it is. One listener's game leads: the host's if the host listens, else whoever has listened longest.
+  Off, every game plays its own radio. The dedicated server has it on too, and takes `--no-shared-radio`.
+  - Distress signals and the broadcasts of a job stay each player's own. So does a station that offers jobs
+    (Radio Freedom) for a player with `bSyncQuests` or `bSharedRadiants` off, or in a session that doesn't share the story.
+  - The radio on a friend's Pip-Boy is heard from where they stand, quieter with distance, for the three nearest friends. A
+    station you already hear yourself isn't doubled.
+  - An audio holotape a friend plays is heard from where they stand too, at half its volume while you play one yourself. It shows no
+    subtitle, and you don't get the tape or anything it starts.
+  - A DJ line that a friend's game leads shows no subtitle yet.
+  - A song or line that one player's game doesn't have (from a mod, say) is silent there until the next.
 - `bContainerGifts` (true; the menu's *Share weapons and armor in containers*): a weapon or a piece of armor a player
   puts in a container gives it to the others. Any container works except a workbench, a vendor's and a companion's,
   including the containers players build at a settlement (the builder's own and every friend's copy of it). The item
@@ -306,6 +327,9 @@ host: choose *Stop hosting*, then *Host a session* again.
   tough again, four players enemies two and a half times as tough. Every player in the session counts, however far
   away they are; companions' and turrets' damage is not scaled, nor is friendly fire. The dedicated server takes it
   as `--group-difficulty`.
+- `bCreatureKillMoves` (true): when a creature's blow would put a player down anyway, its kill move can play on them,
+  and everyone sees it. The player goes down as the move ends, and friends can help them up as ever. The dedicated
+  server has it on too, and takes `--no-creature-kill-moves` to turn it off.
 - `sLegendaryDifficulty` (average): whose difficulty sets the chance of a legendary enemy. `average` uses the average
   of the players in the session now, `host` the host's, and `own` each game's own (one of you may then see a
   legendary where another sees a plain one). Your own difficulty still sets the damage you deal and take. The
@@ -331,8 +355,9 @@ These change only your own game. Set them as you like; friends don't need the sa
   only what you hear, not how far your voice carries to friends.
 - `iVoiceVolume` (100) and `sVoiceOutput` (empty, the system's default): how loud friends are, in percent, and the
   device they play on. `bTalkHud` (true): a microphone on the HUD while you talk. All three are on the menu's Voice page (Settings > Voice).
+- `iFriendRadioVolume` (50): how loud the radios and holotapes on friends' Pip-Boys are for you, in percent (0: you hear none). On the menu's Voice page.
 - `bSpokenLines` (true): hear what's said near you in a friend's game.
-- `bCompassMarkers` (true): friends' markers on your compass.
+- `bCompassMarkers` (true): friends' markers on your compass, with an arrow for a friend above or below you.
 - `bFriendFaces` (true): friends' stand-ins wear their own face. Off, they all have the settler's face.
 - `bGrenadeInHand` (true): a friend's grenade is seen in their stand-in's hand as they throw.
 - `bFriendShotTrails` (true): a friend's bullets (with their tracers) and laser beams are seen in flight from their
@@ -356,9 +381,14 @@ These change only your own game. Set them as you like; friends don't need the sa
 - `bHideTutorials` (true): the game's tutorial hints stay hidden in a session.
 - `bRunInBackground` (true): your game keeps running when you alt-tab, while you are in a session or from the moment
   you start hosting or accept a join (so the main menu and the load before it go on too).
+- `bForceSteamRelay` (false): on, all your Steam connections go through Steam's relays, joining and hosting, so no other
+  player can see your IP address. It can be slower. Off, that holds only with players who aren't your Steam friends. It
+  counts from your next session, and not for joins by address.
 - `bFastLoading` (true) and `iFastLoadingSeconds` (20): faster loading screens.
 - `sTransport` (auto), `sServerAddress` (empty), `bDirectJoin` (false) and `bHost`: how you join or host. See
   [Joining by address](#joining-by-address-without-steam-friends-on-a-lan-or-over-a-vpn).
+
+`bPingHintShown` is the mod's own note that the hint about the ping key was shown; `false` shows it once more.
 
 The rest (`bMenuIcons`, `iHangSeconds`, `bHangDump`, `sLogLevel`, `bDevChannel`, `iDevChannelPort`) is for the
 mod's developers and bug reports: leave them alone unless you are asked to change one.
@@ -411,6 +441,8 @@ Steam is still the easy way. Joining by address is for friends who can't use Ste
 
 **Only your friends' addresses.** A forwarded port can be reached by anyone on the internet. To let only your friends try, add their public addresses under *Host controls*, *Allowed addresses* (or in `sAllowedAddresses`): everyone else is dropped as they connect, and their game says the host lets in only the addresses on its list. Home addresses can change, so if a friend suddenly can't join, ask for their address again.
 
+**The connection is encrypted.** From 0.36.0 on, everything a game and the host (or a dedicated server) send each other by address is encrypted, so someone who only listens on the way can't read it, the host's own game included. **Set a password for the session:** it is what tells your game that it really is the host who answers. The host's side has to prove it knows the password you typed, and nobody in between can then read or change anything. If it can't, or doesn't ask for the password at all, your game doesn't join and says so; if the host has taken the password off, join again without typing one. Without a password, nothing tells your game who answered: someone who can get in between could pose as the host. Both sides need 0.36.0 or newer; an older copy is told which version to update to. It doesn't hide who you are talking to: joining by address still shows your address to the host and the host's to you, as any direct connection does. Steam connections are encrypted by Steam, as before.
+
 Everyone in the session needs the same version of the mod.
 
 **By hand in the ini.** A friend can put the host's address in `sServerAddress` in their `F4Multiplayer.ini` instead of typing it: their game joins it once a save is loaded, and *Join a friend* offers it too. The plain message-box menu (without `MPMenu.swf`) can't type, so there this or a recent address is the way. A host who has Steam but wants to host on the UDP port alone, with no Steam lobby, sets `sTransport = enet`. A dedicated server is joined the same way, by address.
@@ -423,7 +455,7 @@ The mod runs without Steam. When the game can't reach Steam (the Steam client is
 
 - **Hosting:** F1, *Host a session*, as with Steam. The game listens on UDP port 7779 (`iPort`) on all of the PC's network addresses, so Windows may ask to let Fallout 4 through its firewall: allow it. See *A host without Steam* above for the password and the address.
 - **Joining:** F1, *Join a friend*, *Join by address*, then the host's address. The page says Steam isn't available, so it lists no friends.
-- **The same as with Steam:** the password (never sent as typed), letting each friend in by hand from *Host controls*, refusing too many wrong passwords, kicks, bans (kept by the game's own player id when there is no Steam account), locking the session, and everything that is shared in the game.
+- **The same as with Steam:** an encrypted connection (0.36.0 or newer on both sides, see *The connection is encrypted* above), the password (never sent as typed), letting each friend in by hand from *Host controls*, refusing too many wrong passwords, kicks, bans (kept by the game's own player id when there is no Steam account), locking the session, and everything that is shared in the game.
 - **Off without Steam:** invites and *Join Game*, the friends list on *Join a friend*, Steam's relays (friends reach the host's address directly, so the network rules under *Firewall and router* above apply), voice chat (it is Steam's), and the Steam name: players are named after their character or `sPlayerName`, and "Vault Dweller" stands in where the Steam name would.
 
 At start-up the mod checks the game's version (it needs exactly 1.11.240) and the Address Library file for it, not the store the game came from; a game without Steam only gets a line in the log saying Steam's features are off. The mod is built and tested on the Steam version; a copy from another store at 1.11.240 is not refused by the mod, but we have not tested one.
@@ -435,7 +467,7 @@ At start-up the mod checks the game's version (it needs exactly 1.11.240) and th
 | F1 | Multiplayer menu (also the MULTIPLAYER entry in the game's main and pause menus): host a session, join a friend who's hosting, see who's in the session, and switch friendly fire, shared story, voice chat, spoken lines, compass markers and fast loading (saved to the ini). See `docs/MENU.md` |
 | F6 | Player list: where everyone is, how far and which way, their health and level |
 | F7 | Teleport to a friend: tap to choose who, then hold for a second to go there. While you're down: hold to give up |
-| F8 | Ping what you are looking at: an enemy, an item lying there, a friend, or the spot under your crosshair ("over here!" when you aim at the sky). You and your friends see it on the compass as a ring in your marker's color for 15 seconds, with a line naming it and how far away it is ("Raider (23 m NE)"). An enemy you ping is the same one in every game. A new ping replaces your last; one a second at most |
+| F8 | Ping what you are looking at: an enemy, an item lying there, a friend, or the spot under your crosshair. **Tap** for "Look here" ("Loot" on an item lying there), **tap twice** for "Enemy here", **hold** for "Going here". For 15 seconds you and your friends see an icon there (a white arrow, gold for loot; a red cross for an enemy; two green chevrons for where you're going) with how far it is in your marker's color, held at the edge of the screen while it is out of view, a ring on the compass, and a line naming it ("Enemy here: Raider (23 m NE)"). An enemy you ping is the same one in every game. A new ping replaces your last, one a second at most; a tap with your crosshair on your own mark takes it away. A mouse button works too: pick it in the F1 menu under Controls |
 | F2, F3, F4 | Emotes: point, cheer, clap. Your friends see your stand-in do it. Not in power armor: they slid the view sideways there, so the key says so and does nothing |
 | F10 | Where are my friends: a line each with their distance and direction ("Sam: 240 m NE"), or the place they are in when it is elsewhere |
 
@@ -458,6 +490,9 @@ With friends in the session, a hit that would kill you knocks you down instead. 
 next to you for 2 seconds helps you up (with 30% health). When a friend goes down, holding F7 takes
 you to them. If nobody comes within 45 seconds, or you hold F7, you die as usual. The host can turn this off
 with `bRevive = false`.
+
+When everybody is down or dead at once, nobody can help any more: it ends after 2 seconds instead of the whole time, and
+each game loads its last save.
 
 The host can make it harder (their ini sets it for everyone; a joiner's own settings aren't used):
 the time to bleed out (`iBleedOutSeconds`), to help up (`fReviveSeconds`), the health you get up with
@@ -663,7 +698,8 @@ Each player's own, always:
 - Your character: level, SPECIAL, perks, caps, inventory, weapons and armor.
 - Companions and romance: each game keeps its own affinity.
 - Keys, notes, holotapes, bobbleheads and magazines: each of you collects your own.
-- A settlement's workbench storage (unless the host's `bSharedStorage` shares it), vendors, the radio, survival needs.
+- A settlement's workbench storage (unless the host's `bSharedStorage` shares it), vendors, survival needs. A radio station
+  plays the same for everyone who listens to it (the host's `bSharedRadio`), but who listens to what is each player's own.
 - Misc quests (unless the host sets `sQuests = safe`), and the radiant quests not listed above (the Castle's defense,
   for example).
 - Attacks on a settlement a friend owns: each game runs its own (attacks on the host's settlements are the host's,
@@ -722,6 +758,7 @@ welcome.
 `F4Multiplayer\F4MPServer.exe [--port 7779] [--max-players 4] [--password X] [--friendly-fire] [--own-story] [--safe-quests]` runs a server
 without playing (over UDP only). Everyone, including you, then joins by address, from the F1 menu or with
 `sServerAddress` in the ini (see [Joining by address](#joining-by-address-without-steam-friends-on-a-lan-or-over-a-vpn)).
+Its connections are encrypted as a host's are, so players and the server all need 0.36.0 or newer.
 
 Its console takes commands while it runs: `players` lists who is in (by number), `kick <n>` and
 `ban <n>` remove one, `bans` lists the bans and `unban <n>`, `unban ~alias` or `unban all` lifts
@@ -786,6 +823,13 @@ The mod changes no Windows settings and installs nothing outside these folders.
   *Unblock* > *OK*, and run it again. The script can't know the Steam names of the players and friends
   your game saw: look for them in the file before you post it. It is plain text: read it in Notepad
   first. When F4SE couldn't load the mod, the script also says so and why.
+- A bug that shows in one game often has its cause in another's. While you play together, *About* also has *Write one
+  with friends' logs*: yours is written at once, and each friend is asked in their own game (a note on screen, and a row
+  at the top of their F1 menu). Only a friend who picks *Send* there sends theirs, each time anew: the same kind of file,
+  with the same things taken out before it leaves their game and their list of mods in it. A copy of exactly what was
+  sent is saved beside their own `F4Multiplayer.log` (`...-sent.txt`), and *Stop sending* on their menu ends it. It comes
+  a little at a time while you all play, and lands beside your report as `...-player<number>.txt`: attach them all. Read
+  them before you post them, as your own.
 - F4SE says "F4Multiplayer.dll couldn't load plugin" when the game starts (or `f4se.log` in
   `Documents\My Games\Fallout4\F4SE` has that line): Windows refused to load the mod's file, so the mod
   never ran and wrote no log of its own. The usual causes, most likely first:

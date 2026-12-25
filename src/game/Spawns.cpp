@@ -269,8 +269,7 @@ namespace Spawns
 
 		std::vector<std::vector<std::uint8_t>> outgoing;
 
-		// Power armor frames our game made that it reports or shares (answered or not), by their ids here: no more than
-		// FrameShare::MAX_MADE at once.
+		// Power armor frames our game made that it reports or shares (answered or not), by their ids here.
 		std::unordered_set<std::uint32_t> ownFrames;
 
 		// The pieces on frames (FrameKit.h, 0.33.0). For ours, the last kit sent under each spawn id of ours, and when our
@@ -297,7 +296,7 @@ namespace Spawns
 		std::uint32_t copiesPlaced = 0, placeFailed = 0, copiesDiscarded = 0, copiesLost = 0, copiesKilled = 0, oursKilled = 0;
 		std::uint32_t keptThroughSaves = 0;        // living copies kept in the world through a save (DiscardCopies), all saves together
 		std::uint32_t framesKeptThroughSaves = 0;  // frame copies kept so
-		std::uint32_t framesReported = 0, frameCopiesPlaced = 0, frameCopiesMoved = 0, frameCopiesTaken = 0;
+		std::uint32_t framesReported = 0, framesVetoed = 0, frameCopiesPlaced = 0, frameCopiesMoved = 0, frameCopiesTaken = 0;
 		std::uint32_t copiesUnloaded = 0, copiesBack = 0;      // copies the engine unloaded with their cell: forgotten, or held again (Refresh)
 		std::uint32_t corpsesLeft = 0;                         // dead copies handed to our game as corpses, never deleted (LeaveCorpse)
 		std::uint32_t corpsesHeld = 0;                         // ... and not handed over: a quest's alias that makes its actor held them
@@ -2649,7 +2648,7 @@ namespace Spawns
 		// rule: shared while it fights, as any NPC our game made, and not while it is calm (said once).
 		auto settlerBench = player && mayFollow && encounter.quest == 0 && ownedRadiant == 0 ? WorkshopSync::SettlerBenchToShare(*a_actor) : 0u;
 		if (settlerBench != 0) {
-			switch (SettlerSpawns::OfferAs(ours.HasRoom(true), OursToShare(a_actor, player))) {
+			switch (SettlerSpawns::OfferAs(ours.HasRoom(SpawnPlaces::Group::kSettler), OursToShare(a_actor, player))) {
 			case SettlerSpawns::As::kSettler:
 				break;
 			case SettlerSpawns::As::kFight:
@@ -2662,7 +2661,7 @@ namespace Spawns
 				if (settlersHeldNoted.insert(local).second) {
 					++settlersHeld;
 					REX::INFO("Spawns: {:08X}, a settler of our workbench {:08X}, waits: {} settlers are shared already, as many as a game shares at once; friends' games do not see it", local,
-						settlerBench, ours.Settlers());
+						settlerBench, ours.Count(SpawnPlaces::Group::kSettler));
 				}
 				return 0;
 			}
@@ -2828,7 +2827,7 @@ namespace Spawns
 				return 0;
 			}
 		}
-		const auto id = ours.Offer(local, handle, now, [](std::uint32_t a_id) { return theirs.Knows(a_id); }, settler);
+		const auto id = ours.Offer(local, handle, now, [](std::uint32_t a_id) { return theirs.Knows(a_id); }, SpawnPlaces::GroupOf(kind));
 		if (!id) {
 			return 0;
 		}
@@ -2892,20 +2891,17 @@ namespace Spawns
 			return id;
 		}
 		std::erase_if(ownFrames, [](std::uint32_t a_local) { return !ours.Shares(a_local); });
-		if (!ownFrames.contains(local) && !FrameShare::RoomForMade(ownFrames.size())) {
-			return 0;
-		}
 		const auto base = a_frame->GetObjectReference();
 		const auto at = SpotOf(a_frame);
 		if (!base || !Protocol::IsShareableRef(base->GetFormID()) || !Placeable(at)) {
 			return 0;
 		}
-		const auto id = ours.Offer(local, handle, Clock::now(), [](std::uint32_t a_id) { return theirs.Knows(a_id); });
+		const auto id = ours.Offer(local, handle, Clock::now(), [](std::uint32_t a_id) { return theirs.Knows(a_id); }, SpawnPlaces::Group::kFrame);
 		if (!id) {
 			return 0;
 		}
 		ownFrames.insert(local);
-		outgoing.push_back(Protocol::Encode(Protocol::Spawn{ 0, *id, base->GetFormID(), at.cell, at.worldspace, at.x, at.y, at.z, Protocol::FiniteOr(a_frame->data.angle.z, 0.0f) }, Protocol::MessageType::kReportSpawn));
+		outgoing.push_back(Protocol::Encode(Protocol::Spawn{ 0, *id, base->GetFormID(), at.cell, at.worldspace, at.x, at.y, at.z, Protocol::FiniteOr(a_frame->data.angle.z, 0.0f), 0, 0, Protocol::SpawnKind::kFrame }, Protocol::MessageType::kReportSpawn));
 		++framesReported;
 		REX::INFO("Spawns: sharing our frame {:08X} (base {:08X}) at ({:.0f},{:.0f},{:.0f}) in {:08X} as {:08X}", local, base->GetFormID(), at.x, at.y, at.z, at.cell ? at.cell : at.worldspace, *id);
 		return 0;  // not until the server grants it
@@ -3036,6 +3032,15 @@ namespace Spawns
 				}
 			}
 			a_spawn = SettlerSpawns::Taken(a_spawn, workbench);
+		}
+		// A power armor frame has places of its own beside a fight's (SpawnPlaces.h), so one that is none in our game's files
+		// is not placed as an NPC in their stead: we know nothing of it.
+		if (a_spawn.kind == Protocol::SpawnKind::kFrame && !Equipment::IsPowerArmorFrame(RE::TESForm::GetFormByID(a_spawn.base))) {
+			++framesVetoed;
+			if (framesVetoed <= LOGGED) {
+				REX::WARN("Spawns: player {}'s {:08X} is shared as a power armor frame, but {:08X} is none here; not placed", a_spawn.playerId, a_spawn.refId, a_spawn.base);
+			}
+			return;
 		}
 		// An encounter's actor its owner shares on plain, under its id, as its encounter ends (Encounters.h): the record
 		// takes the kind, our copy stays as it is, and no encounter runs at its spot any more for our book.
@@ -3903,8 +3908,8 @@ namespace Spawns
 			   encountersReceived, encountersStopped, stopsWaited, actorsRemoved, encountersOver, sharedOn, theirsOver, kindsVetoed, runsHurt, followRemoved, followKept, followWaited, followDisabledCount, radiantActorsShared, shareSettle.Size(),
 			   shareSettle.Begun(), shareSettle.Expired(), rejoinStops) +
 		       // The host's game's settlers (SettlerSpawns.h). Every field's name is this segment's own: the rig reads a field by its name.
-		       std::format(" settlers: settlersAwaiting={} settlersOurs={} settlersShared={} settlersHeld={} settlersTheirs={} settlersReceived={} settlersVetoed={} piecesKept={}", awaitingKept, ours.Settlers(), settlersShared, settlersHeld,
-			   TheirSettlers(), settlersReceived, settlersVetoed, piecesKept) +
+		       std::format(" settlers: settlersAwaiting={} settlersOurs={} settlersShared={} settlersHeld={} settlersTheirs={} settlersReceived={} settlersVetoed={} piecesKept={} framesVetoed={}", awaitingKept, ours.Count(SpawnPlaces::Group::kSettler), settlersShared, settlersHeld,
+			   TheirSettlers(), settlersReceived, settlersVetoed, piecesKept, framesVetoed) +
 		       std::format(" corpsesLeft={} corpsesHeld={}", corpsesLeft, corpsesHeld) +  // dead copies handed to our game as corpses (LeaveCorpse)
 		       // Our creatures that walk with an NPC our game runs (LedCreatures.h): shared now, shared so far, held for want of a place.
 		       std::format(" led: ledOurs={} ledShared={} ledHeld={}", std::ranges::count_if(ledOffered, [](std::uint32_t a_local) { return ours.Shares(a_local); }), ledShared, ledHeld) +

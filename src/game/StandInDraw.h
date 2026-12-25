@@ -18,8 +18,8 @@
 //   - its 3D is a bare skeleton: no body, clothes or head on it;
 //   - it is drawn somewhere else: far from where they are.
 // One in a power armor frame is not looked at (its 3D is the frame's: ArmorFrames has its own watch), nor anything while a load is
-// on, nor a friend whose states have stopped coming (their own loading screen, their game stopped): that one is only where they
-// were. A friend not seen for DRAW_WAIT (LOAD_WAIT while the stand-in's 3D or cell is still on the way: after it is placed, after
+// on, nor a friend whose game said it is loading, nor one whose states have stopped coming (their game stopped): that one is only
+// where they were. A friend not seen for DRAW_WAIT (LOAD_WAIT while the stand-in's 3D or cell is still on the way: after it is placed, after
 // a travel or a door, as its cell comes drawn, after a rebuild; and each time its 3D or cell comes or goes, the wait starts again)
 // is said once, with the way; then, when a stand-in stands, it is asked to build its 3D again
 // (Actor::Reset3D, what LooksMenu does after editing a face), once; still not seen that wait later it is placed again; then placed
@@ -115,6 +115,7 @@ namespace StandInDraw
 	struct Facts
 	{
 		bool  wanted = false;       // they should be seen: near us in our space by their newest state, their states still coming, no load on
+		bool  theirLoad = false;    // their game said it is loading (LoadingNotice.h, for its LIMIT at most): rightly not shown
 		bool  placed = false;       // a stand-in stands for them
 		bool  spawnFailed = false;  // ... none, and placing one has failed since the last one stood
 		bool  busy = false;         // its 3D is a power armor frame's (or it is on its way into one): not looked at
@@ -405,7 +406,7 @@ namespace StandInDraw
 			a_track.spot = a_facts.at;
 			return tried ? Then::kMovedOn : Then::kNothing;
 		}
-		if (!a_facts.wanted || (a_facts.placed && a_facts.busy)) {
+		if (!a_facts.wanted || a_facts.theirLoad || (a_facts.placed && a_facts.busy)) {
 			a_track.unseen = false;  // not looked at: looked at afresh when they should be seen again
 			a_track.seeing = false;
 			return Then::kNothing;

@@ -1,0 +1,91 @@
+// One HUD notice kept up long enough to read (src/game/NoticeHold.h).
+
+#include "Test.h"
+
+#include "game/NoticeHold.h"
+
+namespace
+{
+	using namespace std::chrono_literals;
+	using NoticeHold::Step;
+
+	struct Hud
+	{
+		NoticeHold::Hold              hold;
+		NoticeHold::Clock::time_point now{ 1000s };
+
+		Step Frame(bool a_there, bool a_fading, NoticeHold::Clock::duration a_step = 16ms)
+		{
+			now += a_step;
+			return hold.Update(now, a_there, a_fading);
+		}
+	};
+}
+
+TEST("notice hold: stopped as it would fade, played on once after the time to read it")
+{
+	Hud hud;
+	hud.hold.Expect("the game crashed");
+	CHECK(hud.hold.Text() == "the game crashed");
+	for (int i = 0; i < 100; ++i) {
+		CHECK(hud.Frame(false, false) == Step::kNone);  // waiting its turn
+	}
+	CHECK(hud.Frame(true, false) == Step::kNone);  // fading in
+	CHECK(hud.Frame(true, true) == Step::kStop);
+	const auto stopped = hud.now;
+	auto       step = Step::kNone;
+	while (step == Step::kNone && hud.now - stopped < 1min) {
+		step = hud.Frame(true, true);
+	}
+	CHECK(step == Step::kPlay);
+	CHECK(hud.now - stopped >= 5s);
+	CHECK(hud.now - stopped < 5100ms);
+	CHECK(hud.hold.Text().empty());
+	CHECK(hud.Frame(true, true) == Step::kNone);  // fading out: left alone
+}
+
+TEST("notice hold: a menu or a loading screen between two updates is no reading time, and it is played on after")
+{
+	Hud hud;
+	hud.hold.Expect("a");
+	CHECK(hud.Frame(true, true) == Step::kStop);
+	CHECK(hud.Frame(true, true, 10min) == Step::kNone);
+	auto step = Step::kNone;
+	for (int i = 0; i < 1000 && step == Step::kNone; ++i) {
+		step = hud.Frame(true, true);
+	}
+	CHECK(step == Step::kPlay);
+}
+
+TEST("notice hold: a clip that is gone (a load cleared the HUD) ends it")
+{
+	Hud hud;
+	hud.hold.Expect("a");
+	CHECK(hud.Frame(true, true) == Step::kStop);
+	CHECK(hud.Frame(false, false) == Step::kNone);
+	CHECK(hud.hold.Text().empty());
+}
+
+TEST("notice hold: a stopped clip is seen through, whatever is asked for meanwhile")
+{
+	Hud hud;
+	hud.hold.Expect("a");
+	CHECK(hud.Frame(true, true) == Step::kStop);
+	hud.hold.Expect("b");
+	CHECK(hud.hold.Text() == "a");
+	auto step = Step::kNone;
+	for (int i = 0; i < 1000 && step == Step::kNone; ++i) {
+		step = hud.Frame(true, true);
+	}
+	CHECK(step == Step::kPlay);
+}
+
+TEST("notice hold: a notice never seen on the HUD isn't looked for for ever")
+{
+	Hud hud;
+	hud.hold.Expect("a");
+	for (int i = 0; i < 61 * 10; ++i) {
+		CHECK(hud.Frame(false, false, 100ms) == Step::kNone);
+	}
+	CHECK(hud.hold.Text().empty());
+}

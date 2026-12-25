@@ -339,6 +339,17 @@ TEST("shared workshop: the answer's verdict: a build applied is adopted, refused
 	CHECK(std::string{ Judge(Op::kBuild, Why::kNoAnswer).notice } == "workshop.shared.no_answer");  // no answer in time: not "no host"
 	CHECK(std::string{ Judge(Op::kBuild, Why::kBenchUnopened).notice } == "workshop.shared.bench_unopened");
 
+	// What the host's game lacks: a build stays the friend's own, and a wire, a scrap or a store does nothing.
+	const auto lacked = Judge(Op::kBuild, Why::kNoSuchForm);
+	CHECK(lacked.outcome == Outcome::kKeepOwn);
+	CHECK(!lacked.benchNotOwned);
+	CHECK(std::string{ lacked.notice } == "workshop.shared.no_form");
+	for (const auto op : { Op::kWire, Op::kScrap, Op::kStore }) {
+		const auto other = Judge(op, Why::kNoSuchForm);
+		CHECK(other.outcome == Outcome::kNothing);
+		CHECK(std::string{ other.notice } == NO_FORM_HERE);
+	}
+
 	const auto wired = Judge(Op::kWire, Why::kApplied);
 	CHECK(wired.outcome == Outcome::kNothing);
 	CHECK(std::string{ wired.notice } == "workshop.shared.wired");
@@ -486,13 +497,33 @@ TEST("shared workshop: the workbenches the answers taught: refused as not the ho
 	CHECK(!benches.IsOwned(BENCH));
 }
 
+TEST("shared workshop: a request that can't be sent is answered here as the server answers one, and only a workbench the host's game lacks is not the host's")
+{
+	constexpr std::uint32_t BASE = 0x02004981;
+	Protocol::WorkshopRequest request{ 0, 9, Op::kBuild, BENCH, BASE, { 1.0f, 2.0f, 3.0f }, {}, 1.0f, 0, 0 };
+	const auto answer = UnsentAnswer(request, BASE);
+	CHECK((answer == Protocol::WorkshopAnswer{ 9, 0, Op::kBuild, Why::kNoSuchForm, BENCH, BASE }));
+	CHECK(!LacksBench(answer.why, answer.refId, BENCH));
+	CHECK(LacksBench(Why::kNoSuchForm, BENCH, BENCH));
+	CHECK(!LacksBench(Why::kNoSuchForm, 0, 0));       // what it lacks isn't known
+	CHECK(!LacksBench(Why::kApplied, BENCH, BENCH));  // a piece made, not one lacked
+}
+
 TEST("shared workshop: a wire is ours with both ends ours, a request with both ends one builder's copies, and mixed otherwise")
 {
-	CHECK(KindOfWire(false, false, false) == WireKind::kOwn);
-	CHECK(KindOfWire(true, true, true) == WireKind::kRequest);
-	CHECK(KindOfWire(true, true, false) == WireKind::kMixed);  // two friends' copies: no one game holds both
-	CHECK(KindOfWire(true, false, false) == WireKind::kMixed);
-	CHECK(KindOfWire(false, true, false) == WireKind::kMixed);
+	CHECK(KindOfWire(WireEnd::kOurs, WireEnd::kOurs, false) == WireKind::kOwn);
+	CHECK(KindOfWire(WireEnd::kCopy, WireEnd::kCopy, true) == WireKind::kRequest);
+	CHECK(KindOfWire(WireEnd::kCopy, WireEnd::kCopy, false) == WireKind::kMixed);  // two friends' copies: no one game holds both
+	CHECK(KindOfWire(WireEnd::kCopy, WireEnd::kOurs, false) == WireKind::kMixed);
+	CHECK(KindOfWire(WireEnd::kOurs, WireEnd::kCopy, false) == WireKind::kMixed);
+	// A waiting end: taken off, never left as ours, whoever has the other end; to one that is ours for good it is mixed.
+	for (const bool same : { false, true }) {
+		CHECK(KindOfWire(WireEnd::kWaits, WireEnd::kWaits, same) == WireKind::kWaits);
+		CHECK(KindOfWire(WireEnd::kWaits, WireEnd::kCopy, same) == WireKind::kWaits);
+		CHECK(KindOfWire(WireEnd::kCopy, WireEnd::kWaits, same) == WireKind::kWaits);
+		CHECK(KindOfWire(WireEnd::kWaits, WireEnd::kOurs, same) == WireKind::kMixed);
+		CHECK(KindOfWire(WireEnd::kOurs, WireEnd::kWaits, same) == WireKind::kMixed);
+	}
 }
 
 TEST("shared workshop: the host's game refuses in the order it looks: the settlement, the host being there, then the object or the wire's ends")
@@ -1269,6 +1300,26 @@ TEST("shared workshop: a friend's E at a workbench of the host's settlement that
 	CHECK(!with([](BenchUse& a) { a.inWorkshopMode = true; }));       // already open
 }
 
+TEST("shared workshop: workshop mode stays shut at the host's settlement for a friend the host hasn't let build, and only there")
+{
+	for (const bool friendsGame : { false, true }) {
+		for (const bool mayBuild : { false, true }) {
+			for (const bool hostSaysOwned : { false, true }) {
+				CHECK(RefusesBench(BenchDoor{ friendsGame, mayBuild, hostSaysOwned }) == (friendsGame && !mayBuild && hostSaysOwned));
+			}
+		}
+	}
+	CHECK(!RefusesBench({}));
+	// The right taken as a piece or a wire was on its way: said as that, the piece the friend's own, the bench still the host's.
+	const auto build = Judge(Op::kBuild, Why::kNotAllowed);
+	CHECK(build.outcome == Outcome::kKeepOwn);
+	CHECK(!build.benchNotOwned);
+	CHECK(std::string{ build.notice } == "workshop.shared.no_right_kept");
+	const auto wire = Judge(Op::kWire, Why::kNotAllowed);
+	CHECK(wire.outcome == Outcome::kNothing);
+	CHECK(std::string{ wire.notice } == "workshop.shared.no_right");
+}
+
 // ---- A failing link, a late answer and a request asked again (specs/tla/README.md, Workshop findings 1 to 3) -------------
 
 namespace
@@ -1981,4 +2032,31 @@ TEST("shared workshop: two friends who scrap the same scripted loose piece get o
 			CHECK(Judge(op, why).notice != nullptr);
 		}
 	}
+}
+
+TEST("shared workshop: a piece that waited is changed only by something of ours for good standing on it")
+{
+	CHECK(!ChangedWhileWaiting({}));
+	const std::array theirs{ StackedChild{ .copy = true }, StackedChild{ .waits = true } };
+	CHECK(!ChangedWhileWaiting(theirs));
+	const std::array ours{ StackedChild{ .waits = true }, StackedChild{} };
+	CHECK(ChangedWhileWaiting(ours));
+}
+
+TEST("shared workshop: a piece made for one build is not the piece of another like it")
+{
+	Served                    served;
+	Protocol::WorkshopRequest first{ .seq = 5, .op = Protocol::WorkshopRequestOp::kBuild, .workshop = 1, .base = 2 };
+	first.playerId = 3;
+	auto                      second = first;
+	second.seq = 6;
+	served.Made(first, 0xFF000100);
+	CHECK(served.GaveToAnother(0xFF000100, second));
+	CHECK(!served.GaveToAnother(0xFF000100, first));
+	CHECK(!served.GaveToAnother(0xFF000101, second));
+	auto move = first;
+	move.op = Protocol::WorkshopRequestOp::kMove;
+	move.seq = 7;
+	served.Ran(move, Protocol::WorkshopAnswer::Why::kApplied, 0xFF000102);
+	CHECK(!served.GaveToAnother(0xFF000102, second));  // moved for somebody, not made for them
 }

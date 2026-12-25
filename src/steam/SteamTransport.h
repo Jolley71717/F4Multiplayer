@@ -4,8 +4,8 @@
 #include "net/ClientConnection.h"
 #include "steam/SteamApi.h"
 
-// Steam networking (ISteamNetworkingMessages): players address each other by Steam ID and traffic
-// goes through Valve's relays, so nobody opens ports and nobody sees anyone's IP address.
+// Steam networking (ISteamNetworkingMessages): players address each other by Steam ID, so nobody opens ports. Traffic goes
+// through Valve's relays, or directly between Steam friends where Steam chooses so (net/RelayRule.h says when it may not).
 //
 // Each direction has a data channel and a control channel. Control messages are one byte:
 // a keepalive (also the "hello" that opens the connection) or a goodbye.

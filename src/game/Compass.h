@@ -1,11 +1,14 @@
 #pragma once
 
+#include "game/PingGestures.h"
+
 #include <cstdint>
 #include <string>
 #include <string_view>
 
 // Friends on the compass: a colored shape per player in the same cell or worldspace, drawn into
-// the HUD's compass widget (Scaleform), clamped to the edge when they're behind you; and each player's ping
+// the HUD's compass widget (Scaleform), clamped to the edge when they're behind you, with an arrow
+// when they are above or below you (PingGestures::LevelOf); and each player's ping
 // (Party, PingRules), a ring in their color.
 namespace Compass
 {
@@ -19,6 +22,11 @@ namespace Compass
 	// The same marker's color (0xRRGGBB) and shape (0 circle, 1 square, 2 diamond, 3 triangle), for the multiplayer menu to draw it.
 	[[nodiscard]] std::uint32_t MarkerColor(std::uint32_t a_playerId);
 	[[nodiscard]] int           MarkerShape(std::uint32_t a_playerId);
+
+	// The arrow for a friend at that place (their state's cell or worldspace, and height): above or below our player, none
+	// for one who is not in our interior or our land. One memory for the compass and the Pip-Boy's maps (FriendMap), so they
+	// agree. Main thread.
+	[[nodiscard]] PingGestures::Level FriendArrow(std::uint32_t a_playerId, std::uint32_t a_cell, std::uint32_t a_worldspace, float a_z);
 
 	[[nodiscard]] std::string Describe();
 

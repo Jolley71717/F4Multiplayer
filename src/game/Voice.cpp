@@ -258,7 +258,7 @@ namespace Voice
 				++decodeErrors;
 				return;
 			}
-			const std::span samples{ pcmBuffer.data(), written / sizeof(std::int16_t) };
+			const auto  samples = VoiceSteps::Decoded(pcmBuffer, written);
 			const float gain = volume * static_cast<float>(Config::Get().voiceVolume) / 100.0f;
 			if (gain != 1.0f) {
 				for (auto& sample : samples) {
@@ -362,7 +362,7 @@ namespace Voice
 				// Our own piece decoded only to measure it, for the push-to-talk HUD.
 				std::uint32_t decoded = 0;
 				if (a_api.DecompressVoice(a_api.user, piece.data(), static_cast<std::uint32_t>(piece.size()), pcmBuffer.data(), static_cast<std::uint32_t>(pcmBuffer.size() * sizeof(std::int16_t)), &decoded, SAMPLE_RATE) == SteamApi::VOICE_OK) {
-					meter.Piece(VoiceLevel::Dbfs(std::span<const std::int16_t>{ pcmBuffer.data(), decoded / sizeof(std::int16_t) }), now);
+					meter.Piece(VoiceLevel::Dbfs(VoiceSteps::Decoded(pcmBuffer, decoded)), now);
 				} else {
 					++decodeErrors;
 				}

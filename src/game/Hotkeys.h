@@ -10,7 +10,9 @@ namespace Hotkeys
 		kPlayerList,    // pressed
 		kTeleportPick,  // tapped (released within HOLD_TIME)
 		kTeleportGo,    // held for HOLD_TIME
-		kPing,          // pressed
+		kPing,          // tapped (PingGestures::Key)
+		kPingEnemy,     // tapped twice: the second tap
+		kPingGoing,     // held
 		kWhere,         // pressed: each friend's distance and direction
 		kEmotePoint,    // pressed: emotes, played on your stand-in for others
 		kEmoteCheer,

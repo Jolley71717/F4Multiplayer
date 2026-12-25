@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BuildRules.h"
 #include "Config.h"
 #include "SessionLevel.h"
 #include "StorySetting.h"
@@ -223,8 +224,16 @@ namespace Config
 				a_settings.sharedWorkshop = detail::ParseBool(value);
 			} else if (key == "bSharedWorkshopEdit") {
 				a_settings.sharedWorkshopEdit = detail::ParseBool(value);
+			} else if (key == "sWhoBuilds") {
+				if (const auto rule = BuildRules::Parse(value)) {
+					a_settings.whoBuilds = static_cast<std::uint8_t>(*rule);
+				} else {
+					a_say(true, std::format("Config: sWhoBuilds = '{}' is none of everyone, chosen or host; it stays {}", value, BuildRules::Name(static_cast<Protocol::BuildRule>(a_settings.whoBuilds))));
+				}
 			} else if (key == "bContainerGifts") {
 				a_settings.containerGifts = detail::ParseBool(value);
+			} else if (key == "bSharedRadio") {
+				a_settings.sharedRadio = detail::ParseBool(value);
 			} else if (key == "bSaveOnDown") {
 				a_settings.saveOnDown = detail::ParseBool(value);
 			} else if (key == "sNpcLevel") {
@@ -263,6 +272,8 @@ namespace Config
 				a_settings.lendPowerArmor = detail::ParseBool(value);
 			} else if (key == "bPerPlayerLoot") {
 				a_settings.perPlayerLoot = detail::ParseBool(value);
+			} else if (key == "bCreatureKillMoves") {
+				a_settings.creatureKillMoves = detail::ParseBool(value);
 			} else if (key == "bFastLoading") {
 				a_settings.fastLoading = detail::ParseBool(value);
 			} else if (key == "iFastLoadingSeconds") {
@@ -273,6 +284,8 @@ namespace Config
 				a_settings.compassMarkers = detail::ParseBool(value);
 			} else if (key == "bTalkHud") {
 				a_settings.talkHud = detail::ParseBool(value);
+			} else if (key == "bPingHintShown") {
+				a_settings.pingHintShown = detail::ParseBool(value);
 			} else if (key == "bMenuIcons") {
 				a_settings.menuIcons = detail::ParseBool(value);
 			} else if (key == "bMenuBadges") {
@@ -307,6 +320,8 @@ namespace Config
 				if (ec == std::errc{} && std::isfinite(share)) {
 					a_settings.xpShare = std::clamp(share, 0.0f, 1.0f);
 				}
+			} else if (key == "bForceSteamRelay") {
+				a_settings.forceSteamRelay = detail::ParseBool(value);
 			} else if (key == "bVoiceChat") {
 				a_settings.voiceChat = detail::ParseBool(value);
 			} else if (key == "bVoiceOpenMic") {
@@ -316,6 +331,9 @@ namespace Config
 			} else if (key == "iVoiceVolume") {
 				detail::ParseInt(value, a_settings.voiceVolume);
 				a_settings.voiceVolume = std::clamp<std::uint32_t>(a_settings.voiceVolume, 0, 200);
+			} else if (key == "iFriendRadioVolume") {
+				detail::ParseInt(value, a_settings.friendRadioVolume);
+				a_settings.friendRadioVolume = std::min<std::uint32_t>(a_settings.friendRadioVolume, 100);
 			} else if (key == "sVoiceOutput") {
 				a_settings.voiceOutput = std::string(value);
 			} else if (key == "fVoiceRange") {

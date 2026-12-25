@@ -29,6 +29,20 @@ namespace SteamTransport
 			return a_api->SendMessageToUser(a_api->messages, &identity, a_data.data(), static_cast<std::uint32_t>(a_data.size()), flags, a_channel) == 1;  // k_EResultOK
 		}
 
+		// Bytes sent reliably to a_to that it hasn't acknowledged; none when Steam can't say.
+		std::optional<std::size_t> UnackedBytes(const SteamApi::Api* a_api, SteamApi::SteamId a_to)
+		{
+			if (!a_api->GetSessionConnectionInfo) {
+				return std::nullopt;
+			}
+			const auto                 identity = SteamApi::IdentityOf(a_to);
+			SteamApi::ConnectionStatus now;
+			if (a_api->GetSessionConnectionInfo(a_api->messages, &identity, nullptr, &now) != SteamApi::CONNECTION_CONNECTED || now.pendingReliable < 0 || now.sentUnackedReliable < 0) {
+				return std::nullopt;
+			}
+			return static_cast<std::size_t>(now.pendingReliable) + static_cast<std::size_t>(now.sentUnackedReliable);
+		}
+
 		void SendControl(const SteamApi::Api* a_api, SteamApi::SteamId a_to, int a_channel, std::uint8_t a_control)
 		{
 			SendTo(a_api, a_to, a_channel, { &a_control, 1 }, true);
@@ -251,6 +265,7 @@ void SteamClient::Run(std::string a_address, std::uint16_t)
 	const auto started = Clock::now();
 	auto       lastHeard = started;
 	auto       nextKeepAlive = started;
+	auto       nextQueued = started;
 	bool       connected = false;
 	bool       hostClosed = false;
 
@@ -275,6 +290,10 @@ void SteamClient::Run(std::string a_address, std::uint16_t)
 			for (const auto& packet : pending) {
 				SendTo(api, host, CHANNEL_TO_SERVER, packet.data, packet.reliable);
 			}
+		}
+		if (connected && now >= nextQueued && QueueWatched()) {
+			SetQueued(UnackedBytes(api, host));
+			nextQueued = now + 50ms;
 		}
 		if (now >= nextKeepAlive) {
 			SendControl(api, host, CHANNEL_CONTROL_TO_SERVER, CONTROL_KEEPALIVE);

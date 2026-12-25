@@ -57,7 +57,10 @@ game's own code can:
 - **Bug report:** `report` writes the bug report the About page's button writes (`F4Multiplayer-report-<date>_<time>.txt`
   next to the log: both plugin logs, the newest crash and hang reports and a crash logger's newest crash log, scrubbed;
   src/ReportBundle.h) and answers `report=<path>`, the user's folder as `%USERPROFILE%`. A crash or hang gets one by
-  itself: a hang right after its report, a crash at the next launch.
+  itself: a hang right after its report, a crash at the next launch. `report friends` asks the others in the session for
+  theirs too, as *Write one with friends' logs* does (src/net/FriendReports.h), and `report status` says how that goes:
+  `ask=` ours (`idle`, `asking`, `open`, `refused`, `over`) with `player<n>=<stage>:<bytes in>/<bytes>` for each friend,
+  `asked=` who asks for ours (0: nobody) and `sendingTo=` whom ours goes to. Saying yes has no command: it is the menu's.
 - **Crash on purpose:** `crashtest <read|write|cpp|stack|abort|terminate> [thread]` crashes the game, to test the crash report
   (`bCrashReport`, docs/DESIGN.md): an access violation reading or writing a null pointer's field, a C++ exception
   nothing catches, a stack overflow, `abort()`, or `std::terminate` while an exception is handled (its message in the
@@ -74,6 +77,8 @@ game's own code can:
   every other command (`gfxset` writes to it), outside the plugin's own HUD timing: not for use during
   a crash soak. `menu` opens and closes menus by message, but not the dialogue or the workshop menu: a
   conversation ends on its own, and workshop mode is `workshop enter` and `workshop exit`.
+- **The ping key and its marks**: `party ping|enemy|going` does what a tap, the second tap and a hold do; `pinghud` says how
+  many marks the movie shows and how many of them wait at the screen's edge.
 - **The icons over friends in a menu** (off unless the ini has `bMenuIcons = true`; DESIGN.md, Menus):
   `menuicons` projects each friend's spot over the head as the icon would (where on the screen, how far,
   shown or not) and says what was drawn (`shown`, `made`, `writes`, `hides`). `menuicons layer <path>
@@ -106,6 +111,26 @@ game's own code can:
 - **Make things happen:** `say <npc> <topic>` makes an NPC speak, and `playsound <sound>` plays a
   sound. `sounds` lists the sounds playing and what each follows (PLAYER: heard wherever you go). `weapsound <actor>` shows which gunshot an actor's weapon uses, and `gs <name>` reads game
   settings such as the difficulty damage multipliers.
+- **Measure the radio:** `radio` says what each station heard here plays and where in it the sound is: the station's
+  transmitter, its scene and phase, the sound of a song (`now=`) or the DJ's line (`info=`, `response=`, `voiceType=`,
+  `voice=`), `position=` and `length=` from the sound itself in seconds, `remaining=` by the game's own timer, and
+  every radio's own place in it (`copies=<receiver's handle>@<seconds>`). `clock=` is the PC's clock to hold them
+  against. `radio all` adds the stations nobody hears. `radio on|off` is the Pip-Boy's. `radio seek <seconds>` moves
+  the running song (`seekall`: every radio's copy, not only the one the game goes by). `radio stations` measures every
+  song and then lists what each quest puts on a station and whether that is a broadcast. `radio hold [stationHex]`
+  holds a broadcast still (its radio action runs and does nothing) and `radio release <stationHex>` lets it go. On a
+  held station `radio play <soundHex> <secondsLeft>` plays a song from partway, `radio line <infoHex> <response>
+  <voiceTypeHex> <fromSeconds>` a DJ's line, and `ours=` says where that is. Name the station last when more are
+  heard. `radio shared` says of each station in a session who leads it, what this game does (`role=`,
+  `held=`) and what is heard here (`sounds=<song or info>@<seconds>`); `tools/rig/repro/radio-share.sh` compares two games.
+  Its `pipboys=` counts the friends whose Pip-Boy radio is on, `playing=` the stand-ins that play it here, and `lost=` stays 0.
+  `radio tape` says what of our player's holotape sounds (`own=<line>@<seconds>/<length>`) and what of friends' here (`heard=<player>:…`),
+  `radio tape <noteHex>` plays an audio holotape first, as the Pip-Boy does, `radio tape list` names those with the most
+  lines, and `radio tape pause` pauses it or lets it go on.
+  `radio friends <outputHex>` changes how far those are heard (a sound output model), to try by ear; how loud is
+  the player's `iFriendRadioVolume`. `radio watch <seconds>` writes a line to the plugin log at each change of any station, menus and loads
+  included, and the count of each scene's changes at the end. `tools/rig/repro/radio-measure.sh` takes the readings
+  with them.
 
 The full list is the `COMMANDS` table at the bottom of `src/DevCommands.cpp`. DESIGN.md also
 describes each one.
@@ -212,8 +237,11 @@ The commands it uses:
 - `syncanims`: paired animations (kill moves, VATS sync kills, paired enters) seen starting in this game since
   launch, with the last few: both actors, the idle each one's process says it plays, and the engine's kill-move
   mark. The log has a line for each of the first 40. The dev channel's probe only; it changes nothing.
-- `pairidle <actorHex> <idleHex> <targetHex>`: plays an idle on the actor with the target through its AI process,
-  as a friend's kill move would be replayed. Find kill moves with `idles KillMove`.
+- `pairidle <actorHex> <idleHex> <targetHex> [untested]`: plays an idle on the actor with the target through its AI
+  process, if the idle's own conditions hold; with `untested` whether or not they do, as a friend's kill move is
+  replayed. Find kill moves with `idles KillMove`.
+- `pairstop <actorHex> [<otherHex>]`: takes the actors out of their paired animation at once, as the engine does for one that
+  dies: a grab cut off early.
 - `dialogue menu`: the dialogue menu's own state: on the menu stack and uppermost, handling input,
   its option buttons shown, the input context it put up.
 - `key`, `mouse` and `click` send through Windows, which hands input to whatever window is in front. They

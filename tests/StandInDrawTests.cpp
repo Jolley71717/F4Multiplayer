@@ -5,6 +5,7 @@
 
 #include "Test.h"
 
+#include "game/LoadingNotice.h"
 #include "game/StandInDraw.h"
 
 #include <cmath>
@@ -835,4 +836,44 @@ TEST("StandInDraw: a move on is said to a tenth rounded up, so it never reads as
 			CHECK(Shown(d2) > MOVED_ON);
 		}
 	}
+}
+
+// Rig, 2026-12-23: a friend moved on by coc, their stand-in went at once as it should, and 5 s later they were said to be near us
+// and not shown, then to be shown again.
+TEST("StandInDraw: a friend known to be loading is not missed, however long it takes; once they are back they get the whole wait")
+{
+	LoadingNotice::Track notice;
+	Track                track;
+	REQUIRE(notice.Start(Protocol::LoadingKind::kOther, 100, 100, t0));
+	auto       facts = NoneStanding();
+	const auto end = t0 + 40s;
+	for (auto now = t0; now < end; now += 100ms) {
+		facts.theirLoad = notice.Now(now).has_value();
+		CHECK(Frame(track, facts, now) == Then::kNothing);
+	}
+	REQUIRE(notice.OnState(101));
+	facts.theirLoad = notice.Now(end).has_value();
+	CHECK(!facts.theirLoad);
+	CHECK(Frame(track, facts, end) == Then::kNothing);
+	CHECK(Frame(track, facts, end + DRAW_WAIT - 1ms) == Then::kNothing);
+	CHECK(Frame(track, Seen(), end + DRAW_WAIT) == Then::kNothing);
+	CHECK(Frame(track, Seen(), end + DRAW_WAIT + SEEN_HOLD) == Then::kNothing);  // nothing was said, so nothing is "shown again"
+}
+
+TEST("StandInDraw: a friend whose loading notice nothing ends is missed once the notice has run out")
+{
+	LoadingNotice::Track notice;
+	Track                track;
+	REQUIRE(notice.Start(Protocol::LoadingKind::kFastTravel, 100, 100, t0));
+	auto facts = NoneStanding();
+	auto said = Clock::time_point{};
+	for (auto now = t0; now < t0 + LoadingNotice::LIMIT + 2 * DRAW_WAIT; now += 100ms) {
+		facts.theirLoad = notice.Now(now).has_value();
+		if (Frame(track, facts, now) == Then::kSay) {
+			CHECK(said == Clock::time_point{});
+			said = now;
+		}
+	}
+	CHECK(said > t0 + LoadingNotice::LIMIT + DRAW_WAIT);
+	CHECK(said <= t0 + LoadingNotice::LIMIT + DRAW_WAIT + 200ms);
 }

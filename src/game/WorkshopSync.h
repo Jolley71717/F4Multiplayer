@@ -38,6 +38,11 @@ namespace WorkshopSync
 	// after. The site's bytes are checked first: not patched unless they are as 1.11.240 has them (vanilla's refusal then).
 	void InstallBenchUse();
 
+	// Patches the engine's two calls that start workshop mode, so it stays shut at the host's settlements for a friend the host
+	// hasn't let build (SharedWorkshop::RefusesBench), with a notice. At plugin load (the two share one trampoline call stub);
+	// no-op after. A call that isn't as 1.11.240 has it is left alone.
+	void InstallBenchDoor();
+
 	// Watches the console's ScrapAll (its execute in the console commands' table swapped for ours): in a session on a friend's
 	// game it is refused (it would scrap or store the copies of the host's pieces there, past every scrap and store hook;
 	// SharedWorkshop::RefusesScrapAll), said in the console and the log. At plugin load; no-op after. Not watched unless the
@@ -97,6 +102,14 @@ namespace WorkshopSync
 	// A friend's game: the host's game (or the server) answered one of our requests (kWorkshopAnswer).
 	void OnAnswer(const Protocol::WorkshopAnswer& a_answer);
 
+	// A friend's game: the server names pieces of ours that waited while the host was away from the settlement, and how each
+	// stands (kWaitingPieces, WaitingOwn.h). Acted on as each is loaded here.
+	void OnWaitingPieces(const Protocol::WaitingPieces& a_word);
+
+	// A friend's game: a packet of ours can't go, as it names a form of a plugin the session's table lacks (a_lacked, in our
+	// numbering). A request of ours is answered so here, at once: nobody else will.
+	void Unsent(std::span<const std::uint8_t> a_packet, std::uint32_t a_lacked);
+
 	// Patches command mode's give-command for the shared workshop's settlers (SettlerRequests.h): at a settlement the host
 	// owns, a friend's job for a settler (workshop mode's command) is kept from the friend's game's workshop scripts and asked
 	// of the host's game, which assigns it. At plugin load (it takes a trampoline call stub); no-op after. The site's bytes are
@@ -109,6 +122,9 @@ namespace WorkshopSync
 	// A friend's game: the host's game named the settlers it has loaded at one of its settlements (kSettlers; workbench 0:
 	// forget them all). In workshop mode there, Command is offered on them (SettlerRoster.h). The main thread.
 	void OnSettlers(const Protocol::BenchSettlers& a_list);
+	// Whether our player may build at the host's settlements, as the server says (kBuildRight). Taken away while workshop mode
+	// is open at one, workshop mode is left at the next frame. The main thread.
+	void OnBuildRight(bool a_mayBuild);
 	// A friend's game: the host's game named every settlement its player owns and its Local Leader rank (kHostSettlements; none:
 	// forget them). At a settlement the host's game runs, the caravan menu (Supply Line, Move) lists those, and workshop mode
 	// is told the host's rank (SettlerTransfers.h). The main thread.
