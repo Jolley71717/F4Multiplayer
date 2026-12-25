@@ -41,9 +41,9 @@ done; done; say "set-up: switched off for the run:${CLEARED:- nobody}"
 # raider <distance> [back]: one that stands still and only looks, set down that far to the east of the host (spawned anywhere it may land a street away). R
 to_start() { local w; for w in host vm; do dc $w "sneak off" >/dev/null; dc $w "pad unplug" >/dev/null; done; rwalk host $P0 40; rwalk vm $P1 40; for w in host vm; do dc $w "console player.setangle z 90" >/dev/null; done; crouch; }
 raider() {
-	local r i; rmark host made; rmark vm made; r=$(dc host "spawnenemies $RAIDER 1 600"); R=$(grep -oE 'ids=[0-9A-F]+' <<<"$r" | cut -d= -f2); [ -n "$R" ] || verdict VOID "no raider was made: $r"
+	local r i k; rmark host made; rmark vm made; r=$(dc host "spawnenemies $RAIDER 1 600"); R=$(grep -oE 'ids=[0-9A-F]+' <<<"$r" | cut -d= -f2); [ -n "$R" ] || verdict VOID "no raider was made: $r"
 	dc host "console $R.setav aggression 0" >/dev/null; dc host "console $R.setav health 5000" >/dev/null
-	dc host "console $R.setpos x $(awk -v x="${P0% *}" -v d="$1" 'BEGIN { printf "%.0f", x + d }')" >/dev/null; dc host "console $R.setpos y ${P0#* }" >/dev/null; dc host "console $R.setpos z $(awk -v z="$(field "$(dc host pos)" z)" 'BEGIN { printf "%.0f", z + 40 }')" >/dev/null; sleep 1.5
+	for k in 1 2 3 4; do dc host "console $R.setpos x $(awk -v x="${P0% *}" -v d="$1" 'BEGIN { printf "%.0f", x + d }')" >/dev/null; dc host "console $R.setpos y ${P0#* }" >/dev/null; dc host "console $R.setpos z $(awk -v z="$(field "$(dc host pos)" z)" 'BEGIN { printf "%.0f", z + 40 }')" >/dev/null; sleep 1.5; i=$(dc host "refinfo $R"); [ "$(dist_xy "$P0" "$(field "$i" x) $(field "$i" y)")" -lt $(($1 + 120)) ] && break; done
 	dc host "console $R.setangle z $([ "$2" = back ] && echo 90 || echo 270)" >/dev/null; dc host "console $R.setrestrained 1" >/dev/null; sleep 5
 	SID=$(rsince host made | grep -oE "sharing $R .* as FF[0-9A-F]{6}" | tail -1 | grep -oE "[0-9A-F]{8}$"); [ -n "$SID" ] || verdict VOID "$BAD the session has no number for the raider $R"
 	i=$(dc host "refinfo $R"); AT="$(field "$i" x) $(field "$i" y)"; say "raider $R (session $SID)${2:+ (its back to them)}: $(dist_xy "$(pos_of host)" "$AT") u from the host, $(dist_xy "$(pos_of vm)" "$AT") from the friend; $(grep -oE '(rz|z)=[^ ]*' <<<"$i" | paste -sd' ' -)"
@@ -59,10 +59,10 @@ perks() { local p; for p in $PERKS; do dc $1 "console player.$2 $p" >/dev/null; 
 most() { local i s; for i in $(seq 1 ${1:-6}); do s=$(sn host "$SID"); echo "$(field "$s" us) $(field "$s" player2)"; sleep 0.15; done | awk '{ if (NR == 1 || $1 > a) a = $1; if (NR == 1 || $2 > b) b = $2 } END { print a, b }'; }
 moving() { local w; { for w in host vm; do dc $w "pad stick l 1 0 1100" >/dev/null; done; most 5; sleep 0.4; for w in host vm; do dc $w "pad stick l -1 0 1100" >/dev/null; done; most 5; } | awk "{ if (NR == 1 || \$1 > a) a = \$1; if (NR == 1 || \$2 > b) b = \$2 } END { print a, b }"; }
 SHOWN=""; ONLY=""; n0=$(field "$(sn host)" reckoned)
-for hour in 12 23; do dc host "console set gamehour to $hour" >/dev/null; sleep 4; for D in ${DISTANCES:-450 800}; do
+for hour in ${HOURS:-12 23}; do dc host "console set gamehour to $hour" >/dev/null; sleep 4; for D in ${DISTANCES:-450 800}; do
 	to_start; raider $D
-	perks host removeperk 1; perks vm addperk 10; sleep 3; read -r HU FS <<<"$(most)"; read -r MHU MFS <<<"$(moving)"; sleep 1
-	perks host addperk 10; perks vm removeperk 1; sleep 3; read -r HS FU <<<"$(most)"; read -r MHS MFU <<<"$(moving)"; off
+	perks host addperk 10; perks vm removeperk 1; sleep 3; read -r HS FU <<<"$(most)"; read -r MHS MFU <<<"$(moving)"; sleep 1
+	perks host removeperk 1; perks vm addperk 10; sleep 3; read -r HU FS <<<"$(most)"; read -r MHU MFS <<<"$(moving)"; off
 	say "hour $hour, $D u in front of it: still: the host $HU without perks, $HS with; the friend $FU and $FS | walking: the host $MHU and $MHS; the friend $MFU and $MFS"
 	for v in "$HU $HS $FU $FS still" "$MHU $MHS $MFU $MFS walking"; do read -r a b c d how <<<"$v"; is_int "$a" && is_int "$b" && is_int "$c" && is_int "$d" || verdict VOID "$BAD a level is missing ($v)"
 		{ [ "$a" -gt 0 ] && [ "$d" -le 0 ]; } || { [ "$c" -gt 0 ] && [ "$b" -le 0 ]; } && ONLY="$ONLY hour $hour $D u $how;"
