@@ -1,7 +1,8 @@
 # gauntlet-fight.plan: Overboss Colter's fight in Nuka-World's Gauntlet for both players (issue 1257). Run on the Intel PC:
 #     bash tools/rig/runplan.sh gauntlet-fight --partner <dir> --commit <sha> --sha256 <the DLL's sha256>
 #   guns      the host takes the Thirst Zapper. The friend must be handed the one in their own game, once, with its water.
-#   arena     the host walks in through the gate, the friend after. His fight is on in both games, and the friend is shut out of nothing.
+#   arena     the friend walks in through the gate the moment it opens, the host after. His fight is on in both games, and the host is shut
+#             out of nothing. The friend's 710 may not be reported that soon after 700, so the fight must start in the host's game without it.
 #   shield    the friend's water shots alone bring the shield down in both games, it comes up again, and the host's do the same.
 #   targets   he goes for the host and for the friend.
 #   hurt      with the shield down each player's bullets hurt him.
@@ -51,22 +52,22 @@ expect vm count 'Overboss: a friend took the Thirst Zapper; our player is handed
 expect host none 'Overboss: a friend took the Thirst Zapper'
 
 step arena
+dc host setpos 00000014 -720 -60 0 270 -- set-up: both before the gate, still shut
+dc vm setpos 00000014 -720 0 0 270
+wait 3
 dc host console setstage ${P}000801 700 -- standing for the end of his speech: the gate opens
 until vm 'stages ${P}00A549' 'done\([0-9]+\)=([0-9]+,)*1500(,| )' 60
 wait 1
 enduntil
-dc host setpos 00000014 -720 -60 0 270 -- set-up: both before the open gate
-dc vm setpos 00000014 -720 0 0 270
-wait 3
-walk host -1300 -60 0.8 120 60 -- the host walks in, and the gate shuts behind them in their own game
-until vm 'stages ${P}00A549' 'done\([0-9]+\)=([0-9]+,)*1520(,| )' 40 -- the fight is on in the friend's game, who still stands outside
+walk vm -1300 60 0.8 120 60 -- the friend walks in at once, and the gate shuts behind them in their own game
+until host 'stages ${P}00A549' 'done\([0-9]+\)=([0-9]+,)*1520(,| )' 40 -- the fight is on in the host's game, who still stands outside
 wait 1
 enduntil
-dc vm stages ${P}00A549
+dc host stages ${P}00A549
 expect reply 'done\([0-9]+\)=([0-9]+,)*1500,1520(,| )' -- without 1510, which shuts the gate
-dc vm gap 00000014 ${P}009192
-expect reply 'gap=[0-4]?[0-9]{1,2}([^0-9]|$)' -- the friend was not moved
-walk vm -1300 60 0.8 120 60 -- the friend walks in through their own gate
+dc host gap 00000014 ${P}009192
+expect reply 'gap=[0-4]?[0-9]{1,2}([^0-9]|$)' -- the host was not moved
+walk host -1300 -60 0.8 120 60 -- the host walks in through their own gate
 
 step shield
 dc host console player.equipitem ${P}007BC8

@@ -23,7 +23,7 @@ namespace OverbossRules
 	inline constexpr std::uint32_t GUN = 0x007BC8;              // its weapon, the script's hit filter
 	inline constexpr std::uint32_t WATER = 0x02BDC5;            // the explosion of its shot, what a friend's game reports
 	inline constexpr std::uint32_t SHIELD = 0x00A469;           // actor value: 0 shield up, 1 down
-	inline constexpr std::uint32_t DISCHARGES[] = { 0x00A54E, 0x00A551, 0x00A550 };  // the short circuit's scenes (three hits, two hits, one while the shield is half down)
+	inline constexpr std::uint32_t DISCHARGES[] = { 0x00A54E, 0x00A551, 0x00A550 };  // the short circuit's scenes (three hits, two hits, one while the shield is half down: that is a timer alone and ends by itself)
 
 	// Stages of the story's quest, set by the Gauntlet's own.
 	inline constexpr std::uint16_t STORY_GUN = 550;     // someone took the gun (Gauntlet 1250)
@@ -40,6 +40,7 @@ namespace OverbossRules
 	struct Stages
 	{
 		bool running = false;  // the Gauntlet's quest runs in this game
+		bool friendIn = false;  // a friend is on their feet in the arena
 		bool storyGun = false;
 		bool storyFight = false;
 		bool storyKilled = false;
@@ -51,7 +52,9 @@ namespace OverbossRules
 		bool doors = false;
 	};
 
-	// The Gauntlet's stage to set here next, from what the shared quest says a friend's game has done. The fight only with our
+	// The Gauntlet's stage to set here next, from what the shared quest says a friend's game has done. A friend seen in the arena
+	// starts the fight as the story's 710 does: theirs is not reported when they step in within moments of a friend's 700, while the
+	// speech or Red Eye's announcement still plays (StageLog::QuickSteps, Drop::kScene). The fight only with our
 	// player in the building: its arena music plays wherever they are, and he is not loaded elsewhere. The death and the doors
 	// wherever they are, so nobody who comes later is shut in by the gate.
 	[[nodiscard]] constexpr std::optional<std::uint16_t> Next(const Stages& a_stages, bool a_inCell)
@@ -65,7 +68,7 @@ namespace OverbossRules
 			}
 			return a_stages.storyOpen && !a_stages.doors ? std::optional{ DOORS } : std::nullopt;
 		}
-		if (a_stages.storyFight && a_stages.ready && !a_stages.fight && !a_stages.killed && a_inCell) {
+		if ((a_stages.storyFight || a_stages.friendIn) && a_stages.ready && !a_stages.fight && !a_stages.killed && a_inCell) {
 			return FIGHT;
 		}
 		return std::nullopt;

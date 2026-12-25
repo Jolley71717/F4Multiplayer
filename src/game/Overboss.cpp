@@ -16,6 +16,7 @@
 #include "game/SaveGuard.h"
 #include "game/StageRules.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <format>
@@ -117,6 +118,20 @@ namespace Overboss
 			return Puppets::IsPuppet(a_boss) || (session && NpcSync::Mirrored(session));
 		}
 
+		bool Fights(const RemotePlayers::Info& a_friend)
+		{
+			return RemotePlayers::Up(a_friend.id) && !RemotePlayers::Silent(a_friend.id);
+		}
+
+		// Whether a friend's stand-in is in the arena, in our player's cell.
+		bool FriendIn(const RE::TESObjectCELL* a_cell)
+		{
+			return std::ranges::any_of(RemotePlayers::List(), [&](const RemotePlayers::Info& a_friend) {
+				const auto actor = a_friend.actor;
+				return actor && !actor->IsDisabled() && actor->Get3D() && Targeted(actor->GetParentCell() == a_cell, Fights(a_friend), SpotOf(actor->data.location));
+			});
+		}
+
 		void SetStage(const Ids& a_ids, std::uint16_t a_stage, Clock::time_point a_now)
 		{
 			if (a_now < nextStage) {
@@ -176,7 +191,7 @@ namespace Overboss
 			};
 			send(a_player, !Downed::IsDown());
 			for (const auto& friendOf : RemotePlayers::List()) {
-				send(friendOf.actor, RemotePlayers::Up(friendOf.id) && !RemotePlayers::Silent(friendOf.id));
+				send(friendOf.actor, Fights(friendOf));
 			}
 		}
 
@@ -230,11 +245,12 @@ namespace Overboss
 		if (!forms || !cell || Hud::LoadingScreenUp()) {
 			return;
 		}
-		const auto stages = Read(*forms);
+		auto stages = Read(*forms);
 		if (!stages.running) {
 			return;
 		}
 		const bool inCell = cell->GetFormID() == forms->cell;
+		stages.friendIn = inCell && stages.ready && !stages.fight && FriendIn(cell);
 		if (const auto stage = Next(stages, inCell)) {
 			SetStage(*forms, *stage, now);
 		}

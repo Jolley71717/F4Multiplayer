@@ -41,6 +41,19 @@ TEST("overboss: a friend's fight starts here too, only once this game is ready f
 	CHECK(!Next(stages, true));
 }
 
+TEST("overboss: a friend seen in the arena starts the fight here, though their story stage never came")
+{
+	auto stages = Ready();
+	stages.friendIn = true;  // they stepped in moments after our 700: their 710 was taken for a scene's doing
+	CHECK(Next(stages, true) == FIGHT);
+	CHECK(!Next(stages, false));
+	stages.ready = false;
+	CHECK(!Next(stages, true));
+	stages = Ready();
+	stages.friendIn = stages.killed = true;  // he is dead here
+	CHECK(!Next(stages, true));
+}
+
 TEST("overboss: his death and the open gates come in every game, so nobody is shut in, wherever they are")
 {
 	auto stages = Ready();

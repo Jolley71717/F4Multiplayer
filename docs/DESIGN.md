@@ -2498,8 +2498,10 @@ shared story quest DLC04MQ01, with no message (GitHub #1257).
 - **The gun.** One Thirst Zapper is placed per game. A friend's taking sets the story's 550, which ends the step for everybody. Our
   player, once in the building, is then handed the one that lies in their own game, unless they took it before (stage 1250, saved).
   The gun's own script fills in the water, up to 999.
-- **The fight.** The story's 710 sets the Gauntlet's 1520 here, only with our player in the building. 1510, which shuts the
+- **The fight.** The story's 710, or a friend's stand-in seen in the arena, sets the Gauntlet's 1520 here, only with our player in the building. 1510, which shuts the
   challengers' gate and warps the companion, is never set: a friend outside walks in through their own open gate and sets it.
+  710 alone is not enough: done within 3 s of a friend's 700 while a scene of the quest plays, it is taken for the scene's doing
+  and never reported (`StageLog::QuickSteps`).
   His death (800) sets 2000 and the opened way out (820) sets 2020, which opens every gate, so nobody is shut in.
 - **The shield.** The quest's script asks for hits on him by the gun's form. A friend's shot goes off here as an explosion with no
   weapon, so it never counted in any other game. Each game now tells its own script of each friend's water shot that burst on him
