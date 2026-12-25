@@ -84,6 +84,7 @@
 #include "game/WorldClock.h"
 #include "game/NpcSync.h"
 #include "game/Perf.h"
+#include "game/Official.h"
 #include "game/OpenMenus.h"
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
@@ -536,6 +537,7 @@ namespace Session
 		// the session's first sent no list.
 		void OnHostLoadOrder(const Protocol::LoadOrder& a_hosts)
 		{
+			Official::SetLetDiffer(a_hosts.ignored);  // a Creation the host lets differ isn't shared as the game's own
 			auto       diff = ModDiff::Compare(plugins, a_hosts.plugins, a_hosts.ignored);
 			const bool same = diff == hostMods.Known();
 			if (same) {
@@ -1589,6 +1591,9 @@ namespace Session
 			}
 			welcomed = false;
 			hostMods.OnDisconnected();  // an ask out on this connection gets no answer
+			if (!hostedServer) {
+				Official::SetLetDiffer({});  // the host's sIgnoredPlugins were that session's (OnHostLoadOrder)
+			}
 			hostInfo.reset();
 			buildersHere.clear();
 			++buildersSerial;
@@ -1854,6 +1859,7 @@ namespace Session
 		options.sharedRadio = settings.sharedRadio;
 		options.groupVatsSpeed = TimeScaleBook::GroupSpeed(settings.groupVatsSlowdown, settings.groupVatsSpeed);
 		options.ignoredPlugins = settings.ignoredPlugins;
+		Official::SetLetDiffer(settings.ignoredPlugins);  // a Creation we let differ isn't shared as the game's own
 		const auto character = CurrentCharacter();
 		binding.OnHostingStarted(character);
 		if (settings.saveSession) {
@@ -1881,6 +1887,7 @@ namespace Session
 		}
 		if (!hostedServer->Start(options, std::move(extra))) {
 			hostedServer.reset();
+			Official::SetLetDiffer({});
 			DoHostSteps(hostStart.Ended(a_remember));  // no crash: the next launch needn't hear of it
 			REX::INFO("Session: can't host: {}", Text::FormatEnglish("host.err_port", { { "port", settings.port } }));
 			return Text::Format("host.err_port", { { "port", settings.port } });
@@ -1916,6 +1923,7 @@ namespace Session
 		SwitchServer({});  // our own connection first, so the server's stop doesn't count as a drop
 		hostedServer->Stop();
 		hostedServer.reset();
+		Official::SetLetDiffer({});
 		if (steamMode) {
 			Steam::StopHosting();
 		}

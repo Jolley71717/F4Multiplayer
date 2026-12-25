@@ -14,21 +14,22 @@
 // stage 10 on, its stage 200 and Inst307Fight's stage 10 off) is off in a game whose story is past it, and stays off
 // there whatever a friend's game runs (EnableChain::Verdict::kStoryTurnsOff). Gun Run's marker (000C3D6F,
 // MirelurkQuestEnabler) is only ever turned on, so it is not here.
-// Scanned (COVERED): Fallout4.esm, DLCRobot.esm, DLCCoast.esm, DLCNukaWorld.esm. A parent from an official file it
-// didn't read (an add-on not installed where it ran) is never switched on (EnableChain::Verdict::kNotCovered).
-// Of their 1624 enable parents, 677 are here, 323 of them off in their plugin.
+// Scanned (COVERED): Fallout4.esm, DLCRobot.esm, DLCworkshop01.esm, DLCCoast.esm, DLCworkshop02.esm, DLCworkshop03.esm, DLCNukaWorld.esm, ccBGSFO4044-HellfirePowerArmor.esl, ccBGSFO4115-X02.esl, ccBGSFO4116-HeavyFlamer.esl, ccBGSFO4110-WS_Enclave.esl, ccBGSFO4096-AS_Enclave.esl, ccFSVFO4007-Halloween.esl, ccBGSFO4046-TesCan.esl, ccSBJFO4003-Grenade.esl, ccOTMFO4001-Remnants.esl. A parent from an official file it
+// didn't read (an add-on or a Creation not installed where it ran) is never switched on (EnableChain::Verdict::kNotCovered).
+// Of their 1721 enable parents, 688 are here, 329 of them off in their plugin.
 namespace DisabledParents
 {
-	// The game's own plugins, as Official.h names them, in their usual load order; an entry's file is its index here.
-	inline constexpr std::array<std::string_view, 7> FILES{ "Fallout4.esm", "DLCRobot.esm", "DLCworkshop01.esm", "DLCCoast.esm", "DLCworkshop02.esm", "DLCworkshop03.esm", "DLCNukaWorld.esm" };
+	// The game's own plugins, as Official.h names them: the masters in their usual load order, then the Creations installed where
+	// the scan ran (Fallout4.ccc's order). An entry's file is its index here.
+	inline constexpr std::array<std::string_view, 16> FILES{ "Fallout4.esm", "DLCRobot.esm", "DLCworkshop01.esm", "DLCCoast.esm", "DLCworkshop02.esm", "DLCworkshop03.esm", "DLCNukaWorld.esm", "ccBGSFO4044-HellfirePowerArmor.esl", "ccBGSFO4115-X02.esl", "ccBGSFO4116-HeavyFlamer.esl", "ccBGSFO4110-WS_Enclave.esl", "ccBGSFO4096-AS_Enclave.esl", "ccFSVFO4007-Halloween.esl", "ccBGSFO4046-TesCan.esl", "ccSBJFO4003-Grenade.esl", "ccOTMFO4001-Remnants.esl" };
 
 	// The plugins the scan read, with their scripts: the table says nothing of any other's references.
-	inline constexpr std::array<std::string_view, 4> COVERED{ "Fallout4.esm", "DLCRobot.esm", "DLCCoast.esm", "DLCNukaWorld.esm" };
+	inline constexpr std::array<std::string_view, 16> COVERED{ "Fallout4.esm", "DLCRobot.esm", "DLCworkshop01.esm", "DLCCoast.esm", "DLCworkshop02.esm", "DLCworkshop03.esm", "DLCNukaWorld.esm", "ccBGSFO4044-HellfirePowerArmor.esl", "ccBGSFO4115-X02.esl", "ccBGSFO4116-HeavyFlamer.esl", "ccBGSFO4110-WS_Enclave.esl", "ccBGSFO4096-AS_Enclave.esl", "ccFSVFO4007-Halloween.esl", "ccBGSFO4046-TesCan.esl", "ccSBJFO4003-Grenade.esl", "ccOTMFO4001-Remnants.esl" };
 
 	struct Entry
 	{
 		std::uint8_t  file;  // FILES
-		std::uint32_t id;    // the form id in its file, without a load order's index
+		std::uint32_t id;    // the form id in its file, without a load order's index (a light plugin's: its last 12 bits)
 	};
 
 	// Sorted by file and id. Each: its editor id, whether its plugin has it off, how many references name it as their
@@ -490,6 +491,7 @@ namespace DisabledParents
 		{ 0, 0x20A24C },  // DN024_RaiderBossResetMarker: on, 2 children (2 actors); ACHR DN024_RaiderBossReset: RaiderBossResetScript.EnableMarker
 		{ 0, 0x20A9EF },  // Inst305ReactorTerminalRef: on, 1 children (0 actors); QUST MQ302: mq302script.Inst305ReactorTerminalRef
 		{ 0, 0x20CE2D },  // (no editor id): on, 2 children (0 actors); REFR 0020CE29: FusionGeneratorSCRIPT.linkedLight
+		{ 0, 0x20DCE2 },  // (no editor id): on, 3 children (0 actors); ACTI ccBGSFO4116_MachineButton (its base): ccBGSFO4116:SmelterSoundScript.MoltenLava
 		{ 0, 0x20E148 },  // (no editor id): on, 15 children (0 actors); REFR 0020E154: DefaultRefEnableLinkedRefOnActivate on its linked ref
 		{ 0, 0x20E150 },  // (no editor id): on, 14 children (0 actors); REFR 0020E151: DefaultRefEnableLinkedRefOnActivate on its linked ref
 		{ 0, 0x20E179 },  // (no editor id): off, 7 children (7 actors); ACTI DefaultEnableDisableChainTrigger (its base): DefaultEnableDisableChainTrigScript on its linked ref
@@ -604,6 +606,8 @@ namespace DisabledParents
 		{ 3, 0x056C25 },  // POIStashEnableParent: on, 2 children (0 actors); REFR DLCPOIBuriedStashActivatorRef: DLC03:DLC03POIBuriedStashScript on its linked ref
 		{ 3, 0x057061 },  // ZephyrRidgeCampEnableMarkerRef: on, 4 children (4 actors); QUST DLC03AtomM01 (stage fragments): DLC03:Fragments:Quests:QF_DLC03AtomM01_0100AFB1.ZephyrRidgeCampEnableMarkerRef
 		{ 3, 0x05773C },  // DLC03DisableWhileBOSorINSTRef: on, 5 children (5 actors); REFR DLC03DisableWhileBOSorINSTRef: DLC03:DLC03DisableWhileBOSorINST on itself
+		{ 5, 0x00131A },  // DLC06VaultLightsOff: on, 123 children (0 actors); QUST DLC06MQ02 (stage fragments): DLC06:Fragments:Quests:QF_DLC06MQ02_0100480B.DLC06VaultLightsOff
+		{ 5, 0x002072 },  // DLC06VaultWorkshopEdgeMarkerGearDoor: on, 1 children (0 actors); REFR DLC06VaultWorkshopVaultDoorTriggerRef: DLC06:VaultDoorTriggerScript.VaultDoorEdgeMarker
 		{ 6, 0x00A186 },  // (no editor id): on, 2 children (0 actors); REFR 0600A188: FusionGeneratorSCRIPT.linkedLight (+1 more)
 		{ 6, 0x015565 },  // DLC04MS01CappyEnableMarker: off, 30 children (0 actors); QUST DLC04MS01 (stage fragments): DLC04:Fragments:Quests:QF_DLC04MS01_01000806.DLC04MS01CappyEnableMarker
 		{ 6, 0x0194BC },  // DLC04PowerPlantEnableMarker_PreState: on, 40 children (26 actors); QUST DLC04MQ05: DLC04:DLC04MQ05QuestScript.DLC04PowerPlantEnableMarker_PreState
@@ -711,10 +715,18 @@ namespace DisabledParents
 		{ 6, 0x056DB0 },  // DLC04OperatorsParlorDisablePostRef: on, 4 children (4 actors); QUST DLC04PostQuestGangDisables alias 4: DLC04:DLC04DisableGangsPostQuestScript.DLC04OperatorsParlorDisablePostRef
 		{ 6, 0x056E8D },  // DLC04DisciplesFizztopDisablePrisonersRef: on, 2 children (2 actors); QUST DLC04MQ05: DLC04:DLC04MQ05QuestScript.DLC04DisciplesFizztopDisablePrisonersRef (+2 more)
 		{ 6, 0x056E8E },  // DLC04PackAmphitheaterDisableCaptivesRef: on, 7 children (7 actors); QUST DLC04MQ05: DLC04:DLC04MQ05QuestScript.DLC04PackAmphitheaterDisableCaptivesRef (+2 more)
+		{ 8, 0x00083C },  // ccBGSFO4115_DM_EnableMarkerREF: off, 11 children (3 actors); QUST ccBGSFO4115_DM_Quest (stage fragments): ccBGSFO4115_:Fragments:Quests:QF_ccBGSFO4115_DM_Quest_01000845.ccBGSFO4115_DM_EnableMarkerREF
+		{ 8, 0x00097D },  // (no editor id): off, 1 children (0 actors); QUST ccBGSFO4115_DM_Quest alias 16: DefaultAliasOnActivate on itself
+		{ 9, 0x000FC6 },  // (no editor id): on, 1 children (0 actors); QUST ccBGSFO4116_Quest alias 4: DefaultAliasOnActivate on itself
+		{ 9, 0x000FD7 },  // ccBGSFO4116_SoundMarkerEnableREF: off, 6 children (0 actors); TERM ccBGSFO4116_SmelterConsole01: ccBGSFO4116:TerminalScript.FireEffects
+		{ 12, 0x000478 },  // ccFSVFO4007_GasONREF: off, 43 children (0 actors); QUST ccFSVFO4007_Quest (stage fragments): ccFSVFO4007:Fragments:Quests:QF_ccFSVFO4007_Quest_01000271.Alias_GasStuff
+		{ 15, 0x00003E },  // ccOTMFO4001_GhoulsDisableMarker: on, 44 children (11 actors); QUST ccOTMFO4001_Quest (stage fragments): ccOTMFO4001:Fragments:quests:QF_ccOTMFO4001_Quest_010000E7.Alias_EnableMarker_GhoulDisableAtlantic (+1 more)
+		{ 15, 0x000507 },  // ccOTMFO4001_EnableMarker_CaravanDead: off, 156 children (7 actors); QUST ccOTMFO4001_Quest (stage fragments): ccOTMFO4001:Fragments:quests:QF_ccOTMFO4001_Quest_010000E7.Alias_EnableMarker_CaravanCamp
+		{ 15, 0x000508 },  // ccOTMFO4001_EnableMarker_Enclave_GS: off, 279 children (6 actors); QUST ccOTMFO4001_Quest (stage fragments): ccOTMFO4001:Fragments:quests:QF_ccOTMFO4001_Quest_010000E7.Alias_EnableMarker_AtlanticCamp
 	};
 
 	// How many entries the scan wrote (tests/EnableChainTests.cpp checks PARENTS against it: an entry added or lost by hand shows).
-	inline constexpr std::size_t SCANNED = 677;
+	inline constexpr std::size_t SCANNED = 688;
 
 	// The parents of PARENTS that only their own reset script turns off (DefaultDisableRefOnLoadOrReset,
 	// defaultDisableOnResetIfLocWasCleared, attached to the parent itself), no quest, scene or other script: a trigger's
@@ -814,8 +826,8 @@ namespace DisabledParents
 		return file < FILES.size() && std::ranges::find(COVERED, FILES[file]) != COVERED.end();
 	}
 
-	// Whether a script of the game's own turns off the reference a_id (its form id; its load order's index is ignored)
-	// that the plugin a_file made.
+	// Whether a script of the game's own turns off the reference a_id that the plugin a_file made: its form id in that file
+	// (Official::LocalId: a light plugin's last 12 bits; a full plugin's load order index is ignored).
 	constexpr bool Contains(std::string_view a_file, std::uint32_t a_id)
 	{
 		const auto file = FileIndex(a_file);

@@ -118,14 +118,14 @@ namespace EnableParents
 	inline bool StoryTurnsOff(const RE::TESObjectREFR* a_ref)
 	{
 		const auto file = a_ref ? a_ref->GetFile(0) : nullptr;
-		return file && DisabledParents::Contains(file->GetFilename(), a_ref->GetFormID());
+		return file && DisabledParents::Contains(file->GetFilename(), Official::LocalId(file, a_ref->GetFormID()));
 	}
 
 	// Whether the only scripts of the game's own that turn a_ref off are its own reset script (DisabledParents::RESETS).
 	inline bool OnlyReset(const RE::TESObjectREFR* a_ref)
 	{
 		const auto file = a_ref ? a_ref->GetFile(0) : nullptr;
-		return file && DisabledParents::OnlyReset(file->GetFilename(), a_ref->GetFormID());
+		return file && DisabledParents::OnlyReset(file->GetFilename(), Official::LocalId(file, a_ref->GetFormID()));
 	}
 
 	// Whether an official plugin that makes or changes a_ref (made by one, as Official::IsOfficialForm has checked) is one

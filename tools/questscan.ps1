@@ -42,7 +42,10 @@
 # '^DLC04MQ0[45]$'.
 # The index of each master is src/game/StageRules.h's File. With -DisabledParents: writes src/game/DisabledParents.h (or
 # -Out), the enable parents that a script of the game's own turns off somewhere, read from Fallout4.esm and every
-# official add-on installed and their script archives (named in it: COVERED; ParentScan in tools/questscan.cs says how),
+# official add-on installed and every Bethesda Creation installed (the plugins Fallout4.ccc in the game's folder names, as
+# the game tells them; a light one's form IDs by their last 12 bits), and their script archives (named in it: COVERED;
+# ParentScan in tools/questscan.cs says how). The other scans read only the four masters of StageRules.h's File: a
+# Creation's quest has no row there and the general rules apply to it. -DisabledParents
 # and prints what it read; tests/EnableChainTests.cpp checks the table against what this scan found. With -Safe
 # -Achievements: src/game/AchievementStages.h's rows, the shared quests' stages that award a Steam achievement
 # (Game.AddAchievement) in their own fragment or reach one by stage sets alone (AchievementScan in tools/questscan.cs says
