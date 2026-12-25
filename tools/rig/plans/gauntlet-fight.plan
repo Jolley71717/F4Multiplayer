@@ -1,0 +1,132 @@
+# gauntlet-fight.plan: Overboss Colter's fight in Nuka-World's Gauntlet for both players (issue 1257). Run on the Intel PC:
+#     bash tools/rig/runplan.sh gauntlet-fight --partner <dir> --commit <sha> --sha256 <the DLL's sha256>
+#   guns      the host takes the Thirst Zapper. The friend must be handed the one in their own game, once, with its water.
+#   arena     the friend walks in through the gate the moment it opens, the host after. His fight is on in both games, and the host is shut
+#             out of nothing. The friend's 710 may not be reported that soon after 700, so the fight must start in the host's game without it.
+#   shield    the friend's water shots alone bring the shield down in both games, it comes up again, and the host's do the same.
+#   targets   he goes for the host and for the friend.
+#   hurt      with the shield down each player's bullets hurt him.
+#   over      he dies in both games, and once Gage has opened the way out every gate is open in both.
+# The quest is used up, so the plan needs its own start.
+# The references: ..00A52F Colter, ..00A558 the gun, ..007BC8 its weapon, ..009192 the challengers' gate with its collision ..00A54A,
+# ..00A469 the actor value of the shield (0 up, 1 down).
+# Set-up by console, said so: the stages up to the locker room, the speech's end, the last blow and Gage's opening of the door.
+# Not asserted: the health bar itself. The pictures of the friend's screen in the step targets show it, to be looked at.
+
+title  Overboss Colter, both players armed, both fought, the shield the same in both games
+cell   DLC04ColaCars01
+restore latest
+newsession -- the quest must be untouched
+timeline both 'Overboss: |QuestSync: .*00000801'
+
+step guns
+need vm 'net status' 'status=joined' rejoin
+set P host 'quests edid:DLC04MQ01' '([0-9A-F]{2})000801 DLC04MQ01 '
+need vm 'quests edid:DLC04MQ01' '${P}000801 DLC04MQ01 ' -- the friend's load order gives the same numbers
+need host 'count 00000014 ${P}007BC8' '^0$' -- set-up: nobody has the gun
+need vm 'count 00000014 ${P}007BC8' '^0$'
+dc host god on
+dc vm god on
+dc host setpos 00000014 -720 -60 0 270 -- set-up: out of the arena, where the cell begins
+dc vm setpos 00000014 -720 0 0 270
+wait 3
+dc host console startquest ${P}00A549 -- set-up: the Gauntlet runs in both games, as the story starts it
+dc vm console startquest ${P}00A549
+dc host console setstage ${P}000801 500 -- set-up: Gage says to take the gun
+until vm 'stages ${P}000801' 'done\([0-9]+\)=([0-9]+,)*500(,| )' 40
+wait 1
+enduntil
+need host 'refinfo ${P}00A558' 'disabled=false' -- the gun lies in the host's game
+need vm 'refinfo ${P}00A558' 'disabled=false' -- and in the friend's
+dc host activate ${P}00A558 -- the host takes it
+wait 3
+run repro/menus-shut.sh host -- the window the gun opens holds the game of the one who took it
+expect exit 0 -- it is shut
+until vm 'count 00000014 ${P}007BC8' '^1$' 40 -- the friend is handed theirs
+wait 1
+enduntil
+wait 12
+dc host count 00000014 ${P}007BC8
+expect reply '^1$' -- the host has one
+dc vm count 00000014 ${P}007BC8
+expect reply '^1$' -- the friend still has one, not two
+dc host count 00000014 ${P}04C0E4
+expect reply '^999$' -- the host's water
+dc vm count 00000014 ${P}04C0E4
+expect reply '^999$' -- the friend's water
+expect vm count 'Overboss: a friend took the Thirst Zapper; our player is handed' == 1
+expect host none 'Overboss: a friend took the Thirst Zapper'
+
+step arena
+dc host setpos 00000014 -720 -60 0 270 -- set-up: both before the gate, still shut
+dc vm setpos 00000014 -720 0 0 270
+wait 3
+dc host console setstage ${P}000801 700 -- standing for the end of his speech: the gate opens
+until vm 'stages ${P}00A549' 'done\([0-9]+\)=([0-9]+,)*1500(,| )' 60
+wait 1
+enduntil
+walk vm -1300 60 0.8 120 60 -- the friend walks in at once, and the gate shuts behind them in their own game
+until host 'stages ${P}00A549' 'done\([0-9]+\)=([0-9]+,)*1520(,| )' 40 -- the fight is on in the host's game, who still stands outside
+wait 1
+enduntil
+dc host stages ${P}00A549
+expect reply 'done\([0-9]+\)=([0-9]+,)*1500,1520(,| )' -- without 1510, which shuts the gate
+dc host gap 00000014 ${P}009192
+expect reply 'gap=[0-4]?[0-9]{1,2}([^0-9]|$)' -- the host was not moved
+walk host -1300 -60 0.8 120 60 -- the host walks in through their own gate
+
+step shield
+run repro/menus-shut.sh host
+expect exit 0
+run repro/menus-shut.sh vm
+expect exit 0
+dc host console player.equipitem ${P}007BC8
+dc vm console player.equipitem ${P}007BC8
+dc host draw on
+dc vm draw on
+wait 4
+until host 'av ${P}00A52F ${P}00A469' '^0(\.0+)?$' 60 -- the shield is up
+wait 1
+enduntil
+until host 'av ${P}00A52F ${P}00A469' '^(1|0\.[0-9]*[1-9])' 60 -- the friend's shots alone bring it down in the host's game
+dc vm turnto ${P}00A52F 200 aim
+dc vm pad trigger r 1 150
+wait 1
+enduntil
+until vm 'av ${P}00A52F ${P}00A469' '^(1|0\.[0-9]*[1-9])' 10 -- and in the friend's
+wait 1
+enduntil
+expect host has 'Overboss: player [0-9]+.s water shot hit him'
+until host 'av ${P}00A52F ${P}00A469' '^0(\.0+)?$' 120 -- it comes up again in the host's game
+wait 1
+enduntil
+until vm 'av ${P}00A52F ${P}00A469' '^0(\.0+)?$' 60 -- and in the friend's
+wait 1
+enduntil
+until vm 'av ${P}00A52F ${P}00A469' '^(1|0\.[0-9]*[1-9])' 60 -- the host's shots alone bring it down in the friend's game: its script listens still
+dc host turnto ${P}00A52F 200 aim
+dc host pad trigger r 1 150
+wait 1
+enduntil
+until host 'av ${P}00A52F ${P}00A469' '^(1|0\.[0-9]*[1-9])' 10
+wait 1
+enduntil
+
+step targets
+run repro/vm-burst.sh start 60 -- pictures of the friend's screen: is his health bar there
+dc vm turnto ${P}00A52F 200 aim
+run repro/overboss-fight.sh targets -- he goes for each of the two players
+expect exit 0
+run repro/vm-burst.sh fetch gauntlet
+
+step hurt
+run repro/overboss-fight.sh hurt -- the shield down by console, then the bullets of each player
+expect exit 0
+
+step over
+run repro/overboss-fight.sh over -- the last blow and the way out by console
+expect exit 0
+walk vm -1000 20 0.8 60 60 -- before the middle of the gate, clear of its frame
+walk vm -720 0 0.8 120 60 -- the friend walks out
+walk host -1000 -20 0.8 60 60
+walk host -720 -60 0.8 120 60 -- and the host

@@ -186,8 +186,8 @@ TEST("settings rows: every setting in the settings file is in the menu or on the
 	}
 	// The ones the issue asked for are in it: every session rule the host's ini sends is a row of Session options.
 	for (const auto key : { "bRevive", "iBleedOutSeconds", "fReviveSeconds", "iReviveHealth", "iMaxRevives", "iReviveWindowMinutes", "iReviveCooldownSeconds",
-			 "bReviveOutOfCombat", "bDownedCrawl", "bRealTimeVats", "bShareGuestBuilds", "bSharedStorage", "bSharedWorkshop", "bSharedWorkshopEdit",
-			 "bContainerGifts", "bSaveOnDown", "sNpcLevel", "sLegendaryDifficulty", "sQuests", "iCatchUpXp", "iGroupDifficulty", "bPerPlayerLoot" }) {
+			 "bReviveOutOfCombat", "bDownedCrawl", "bGroupRestart", "bRealTimeVats", "bShareGuestBuilds", "bSharedStorage", "bSharedWorkshop", "bSharedWorkshopEdit",
+			 "bContainerGifts", "bSaveOnDown", "sNpcLevel", "sLegendaryDifficulty", "sQuests", "iCatchUpXp", "iGroupDifficulty", "bPerPlayerLoot", "sWhoBuilds" }) {
 		const auto row = RowOf(key);
 		CHECK(row && UiSettingsRows::IsHost(row->page));
 	}
@@ -307,7 +307,7 @@ TEST("settings rows: the values a row shows, a player's own value from the ini i
 TEST("settings rows: every value of a session rule reaches the session as a rule of its own, none clamped onto another")
 {
 	// The rules the welcome carries (HostRules::FromSettings); the rest the host's server takes itself as it starts (Session::Host).
-	const std::set<std::string_view> notInWelcome = { "iMaxPlayers", "bSaveSession", "sStory", "bFriendlyFire", "bGroupVatsSlowdown", "fGroupVatsSpeed", "bSharedAttacks", "bShareModQuests" };
+	const std::set<std::string_view> notInWelcome = { "iMaxPlayers", "bSaveSession", "sStory", "bFriendlyFire", "bGroupVatsSlowdown", "fGroupVatsSpeed", "bSharedAttacks", "bShareModQuests", "bSharedRadio" };
 	for (const auto& row : UiSettingsRows::ROWS) {
 		if (!UiSettingsRows::IsHost(row.page)) {
 			continue;
@@ -386,10 +386,10 @@ TEST("settings rows: the two [beta] switches are rows of the player's own, off b
 {
 	// The counts the tables hold: the two beta rows came off the ini-only list (bQuestClassifierShadow) or are new
 	// (bEngineMovement), and nothing else moved. The ini-only keys added since: the engine trace's sEngineTrace (#948) and bChainHooks (#1002).
-	CHECK(UiSettingsRows::ROWS.size() == 60u);
-	CHECK(UiSettingsRows::INI_ONLY.size() == 20u);  // and sEngineTrace came on it with the engine trace, bChainHooks with hook chaining
+	CHECK(UiSettingsRows::ROWS.size() == 67u);  // and bTextChat (Voice), bForceSteamRelay (Game), the radio's, bCreatureKillMoves, sWhoBuilds and bGroupRestart, new ones
+	CHECK(UiSettingsRows::INI_ONLY.size() == 21u);  // and sEngineTrace came on it with the engine trace, bChainHooks with hook chaining, bPingHintShown with the ping hint
 	CHECK(UiSettingsRows::Count(UiSettingsRows::Page::kSeeing) == 8u);
-	CHECK(UiSettingsRows::Count(UiSettingsRows::Page::kGame) == 5u);
+	CHECK(UiSettingsRows::Count(UiSettingsRows::Page::kGame) == 6u);
 	for (const auto key : { std::string_view{ "bEngineMovement" }, std::string_view{ "bQuestClassifierShadow" } }) {
 		CHECK(std::ranges::find(UiSettingsRows::INI_ONLY, key) == UiSettingsRows::INI_ONLY.end());
 	}

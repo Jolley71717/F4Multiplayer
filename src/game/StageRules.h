@@ -7964,8 +7964,9 @@ namespace StageRules
 	// scene is Amari talking to a lounger nobody is on there, so 5 would be passed as behind 10 and that game's Virgil
 	// never enabled, in the session and in the friend's save after it. A friend's such stage is taken where the higher one
 	// is done here and the stage isn't (as WentBack's), until the row's last stage is done here: MQ204 15 (the talk with
-	// Amari) sets MQ202 320, which completes all of MQ202's objectives and stops it, and 5 would show its 120 again on a
-	// finished quest (a catch-up still can, as MQ202's 320 comes before MQ204's 15 there: LEFT_SHOWN). Not a GOES_BACK row: those are tools/questscan.ps1 -GoesBack's, each a higher stage whose script sets
+	// Amari) sets MQ202 320, which completes all of MQ202's objectives and stops it, and from there a missing 5 is
+	// RepairVirgil's (FixesVirgil). In a catch-up MQ202's 320 comes before MQ204's 5: the game shows no objective on a stopped
+	// quest, so 5's 120 stays as 320 left it. Not a GOES_BACK row: those are tools/questscan.ps1 -GoesBack's, each a higher stage whose script sets
 	// the lower one, with the stage that follows between the two; here 10 sets nothing of the kind and the stage taken is
 	// the lower one itself.
 	// Automatron's Rogue Robot assaults (RadiantRules::TRIGGERED, the five with a 30): their 20 (the job handed out: objective
@@ -8012,6 +8013,52 @@ namespace StageRules
 		return a_running && std::ranges::any_of(SETS_AFTER, [&](const SetAfter& a_row) {
 			return a_row.file == static_cast<std::uint8_t>(a_file) && a_row.quest == a_quest && a_row.stage == a_stage && a_done(a_row.after) && !a_done(a_row.until);
 		});
+	}
+
+	// A stage that is no step of its quest though it is numbered above them: somebody's death sets it, whenever it comes, and
+	// the quest goes on from where it was. The game keeps a quest's highest stage as its current one (TESQuest::SetStage,
+	// +66B550, ID 2207743), so a game with such a stage done says it is past everything still to come, and a friend's next
+	// steps were all dropped there as passed. The U.S.S. Constitution (MS11): the scavengers' leaders, Mandy and Davies, are
+	// enemies of a player who sides with the ship (its 390, 728 or 800), and either's death sets 1275 (their aliases'
+	// DefaultAliasOnDeath), whose script makes the scavengers hostile and ends nothing. In every game that had it, 900 (the
+	// ship made ready), 930 (the breaker), 950 (the launch) and 960 (the quest done) from another player were dropped. The
+	// ship flies in the game of the player who goes on and nowhere else, and the others only read that this player completed
+	// the quest (GitHub #1101 says just that). StageLog::PlayedBack takes them where the same player told both the death and
+	// the steps. Where one player killed her and another went on, or a joiner's own save had the death, nothing did.
+	// Read by hand: that a death sets it, that it is above the stage that completes the quest, and that its script neither
+	// ends the quest nor takes another way through it. Most such stages do end theirs (a quest giver's death fails the job),
+	// and a game with one of those done is past the rest. Sorted by file, quest and stage.
+	struct SideStage
+	{
+		std::uint8_t  file;  // File
+		std::uint32_t quest;
+		std::uint16_t stage;
+	};
+	inline constexpr SideStage SIDE_STAGES[] = {
+		{ 0, 0x022A02, 1275 },  // MS11: Mandy's or Davies' death
+	};
+
+	[[nodiscard]] inline bool IsSideStage(File a_file, std::uint32_t a_quest, std::uint16_t a_stage)
+	{
+		return std::ranges::any_of(SIDE_STAGES, [&](const SideStage& a_row) { return a_row.file == static_cast<std::uint8_t>(a_file) && a_row.quest == a_quest && a_row.stage == a_stage; });
+	}
+
+	// How far a quest is in this game, for judging whether a friend's stage is passed: its current stage, or the highest stage
+	// done that is a step where the current one is a side stage (0 if none is). A quest that doesn't run here is judged by its
+	// current stage as before: it ended. a_done: the stages done here.
+	template <class Stages>
+	[[nodiscard]] inline std::uint16_t PlaceOf(File a_file, std::uint32_t a_quest, bool a_running, std::uint16_t a_current, const Stages& a_done)
+	{
+		if (!a_running || !IsSideStage(a_file, a_quest, a_current)) {
+			return a_current;
+		}
+		std::uint16_t place = 0;
+		for (const std::uint16_t stage : a_done) {
+			if (stage < a_current && !IsSideStage(a_file, a_quest, stage)) {
+				place = (std::max)(place, stage);
+			}
+		}
+		return place;
 	}
 
 	// Goals that can be done in any order. One stage shows several objectives at once, each is closed by a stage of its
@@ -8113,29 +8160,6 @@ namespace StageRules
 		return any;
 	}
 
-	// An objective that a SETS_AFTER stage's script shows on another quest, which can be finished here by then. A catch-up
-	// from a host past MQ204 15 sets MQ202 320 (CompleteAllObjectives, then Stop; the quest completes at 320) as MQ202's own
-	// stage, ahead of MQ204's (quest by quest, in the data handler's order), and then takes MQ204 5 after this game's 10 by
-	// SETS_AFTER (its 15, queued behind 5, isn't done here yet). 5's script then shows MQ202's 120 on the finished quest,
-	// where it would stay in the Pip-Boy for good. Taking 5 is still right: it is what enables Virgil. So where the quest is
-	// completed and the objective is shown and not completed, it is completed (QuestSync's CompleteLeftShown), as 320 left
-	// the rest. Read by hand.
-	struct LeftShown
-	{
-		std::uint8_t  file;  // File
-		std::uint32_t quest;
-		std::uint16_t objective;
-	};
-	inline constexpr LeftShown LEFT_SHOWN[] = {
-		{ 0, 0x0229E9, 120 },  // MQ202: MQ204 5's script shows its 120 (the next step after the memory)
-	};
-
-	// Whether a LEFT_SHOWN objective is to be completed here: its quest is completed, and it is shown and not completed.
-	[[nodiscard]] constexpr bool CompletesLeftShown(bool a_questCompleted, std::int8_t a_state)
-	{
-		return a_questCompleted && a_state == OBJECTIVE_SHOWN;
-	}
-
 	// Whether QuestSync's RepairStory starts MQ105 "Getting a Clue" here: MQ104 "Unlikely Valentine" (Fallout4.esm) is past
 	// its 210, the only stage that starts MQ105, without 210 done, and MQ105 never started (running, completed or with a
 	// stage done). That is what an older version left, which set only the highest stage of a friend's quest. Not when a
@@ -8158,10 +8182,9 @@ namespace StageRules
 	// neither 10 nor 5. What QuestSync's RepairVirgil does about it, in a session sharing the story:
 	// - kStage5: MQ204 is running, past the talk with Amari (a stage from 15 on done, or its current stage), and 5 not done:
 	//   5 is set, as the scene would have. That is the game's own state: 5's script enables Virgil, sets MQ203 1100 (a
-	//   script's SetStage doesn't start a stopped MQ203), completes MQ202's objective 110 and shows its 120, which
-	//   CompleteLeftShown completes again on a finished MQ202 (LEFT_SHOWN), as after a catch-up. Never before 15: until
-	//   then this game's own scene may still be playing (its player the one in the memory), and a friend's 5 is taken after
-	//   10 by SETS_AFTER.
+	//   script's SetStage doesn't start a stopped MQ203), completes MQ202's objective 110 and shows its 120 (neither on an
+	//   MQ202 its 320 has stopped). Never before 15: until then this game's own scene may still be playing (its player the
+	//   one in the memory), and a friend's 5 is taken after 10 by SETS_AFTER.
 	// - kEnable: MQ204 has ended (completed, or its 200 done, and no longer running: the console's setstage would start it
 	//   again) without 5: Virgil's reference is enabled, no stage set, while he is disabled and not dead and his cure
 	//   hasn't run here (DN053 60, Virgil's serum: it disables him and enables his cured self, another reference). Those

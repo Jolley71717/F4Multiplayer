@@ -1405,26 +1405,6 @@ TEST("stage rules: a lower stage play sets after a higher one is taken from a fr
 	CHECK(!SetAfterWith(cult, 700, { 10, 100, 720 }));  // the payment is the payer's (kPays)
 }
 
-TEST("stage rules: an objective a SETS_AFTER stage shows on a quest already finished here is completed again (LEFT_SHOWN: MQ204 5 shows MQ202's 120 after a catch-up's MQ202 320)")
-{
-	using namespace StageRules;
-	const auto key = [](const LeftShown& a_row) { return std::tuple{ a_row.file, a_row.quest, a_row.objective }; };
-	CHECK(std::ranges::is_sorted(LEFT_SHOWN, {}, key));
-	CHECK(std::ranges::adjacent_find(LEFT_SHOWN, {}, key) == std::end(LEFT_SHOWN));
-	REQUIRE(std::size(LEFT_SHOWN) == 1);
-	CHECK(LEFT_SHOWN[0].file == static_cast<std::uint8_t>(File::kFallout4));
-	CHECK(LEFT_SHOWN[0].quest == 0x0229E9);  // MQ202, which its 320 completes (CompleteAllObjectives, Stop)
-	CHECK(LEFT_SHOWN[0].objective == 120);
-
-	// Completed only where the quest is completed and the objective shown and not done (1): not dormant (0), not completed
-	// (2, 3), not on a running quest (the lounger player's own 5, before their 320, shows it for real).
-	CHECK(CompletesLeftShown(true, OBJECTIVE_SHOWN));
-	CHECK(!CompletesLeftShown(false, OBJECTIVE_SHOWN));
-	CHECK(!CompletesLeftShown(true, 0));
-	CHECK(!CompletesLeftShown(true, 2));
-	CHECK(!CompletesLeftShown(true, 3));
-}
-
 TEST("stage rules: a developer's warp, teleport or stage 0 quickstart that only moves the player is never shared either (MS07c 219 and 263, MS16 149, BoSM01 2-9, the Nucleus's 1, six stage 0s and the set-up stage of two)")
 {
 	using namespace StageRules;
@@ -3839,4 +3819,24 @@ TEST("stage rules: a goal is closed here only when every objective its stage clo
 	CHECK(!closed(TOUR, 110, {}));
 	CHECK(!closed(TOUR, 600, { 10, 20 }));  // no goal's stage
 	CHECK(!closed(0x000001, 110, { 10, 20 }));
+}
+
+TEST("stage rules: a quest whose highest stage is no step of it (SIDE_STAGES: the Constitution's 1275, a scavenger leader's death) is as far as its highest step")
+{
+	using namespace StageRules;
+	const auto key = [](const SideStage& a_row) { return std::tuple{ a_row.file, a_row.quest, a_row.stage }; };
+	CHECK(std::ranges::is_sorted(SIDE_STAGES, {}, key));
+	CHECK(std::ranges::adjacent_find(SIDE_STAGES, {}, key) == std::end(SIDE_STAGES));
+
+	const std::uint32_t ms11 = 0x022A02;
+	const auto place = [&](std::uint16_t a_current, std::vector<std::uint16_t> a_done, bool a_running = true, File a_file = File::kFallout4) {
+		return PlaceOf(a_file, ms11, a_running, a_current, a_done);
+	};
+	CHECK(place(1275, { 55, 393, 850, 1275 }) == 850);  // 900, 930, 950 and 960 are still to come
+	CHECK(place(1275, { 1275 }) == 0);
+	CHECK(place(960, { 850, 960 }) == 960);
+	CHECK(place(1300, { 850, 1275, 1300 }) == 1300);  // the scavengers' way through, over
+	CHECK(place(9000, { 850, 1275, 9000 }) == 9000);  // failed
+	CHECK(place(1275, { 850, 1275 }, false) == 1275);  // not running: it ended here
+	CHECK(place(1275, { 850, 1275 }, true, File::kCoast) == 1275);
 }

@@ -129,8 +129,8 @@ The start waits until the player is there, the player is told, and the log names
 in order after the start.
 
 **A start this game refuses** is asked again as a job's is: after 20 s, 1, 3, 10 and 30 minutes, 5 s after somebody joins, and at
-once when a script here starts the quest. Unlike a job's it goes on every 30 minutes, since a story comes once. The player is told after
-the second refusal, and the log names what couldn't be filled.
+once when a script here starts the quest. Unlike a job's it goes on every 30 minutes, since a story comes once. After the second refusal
+the player is told that it couldn't start in their game yet and will be tried again. The log names what couldn't be filled.
 
 **Quests that can run again.** Every run is its own, with its own picks and stages. It is told apart from others by the player and a
 number, as the base game's repeatable jobs are (`RadiantSync`). A second run never gets the first one's stages. A run is shared
@@ -141,7 +141,9 @@ last one shared again for 15 minutes, so it isn't paid twice.
 **A job a friend's game can't start.** The game can refuse a job, for example while another quest holds its place. The base game's
 jobs and the mods' are treated alike (`RadiantWaits`), and the base game's with `bShareModQuests` off too. It is asked again after 20 seconds, 1, 3, 10 and 30 minutes, and whenever
 somebody joins. It then starts with the stages the session has by that time. A job that has ended is never started. One that can
-never work here, as its place isn't in this game, isn't asked again. The player is told once, after the second refusal. The log
+never work here, as its place isn't in this game, isn't asked again. While a job waits, the player is told once, after the second refusal, that it couldn't start in their game yet and
+will be tried again. That it isn't shared with them is said only of one that never can be, and once more after the other. If their own run of the job was stopped for
+the friend's and goes on because that one didn't start, they are told that their game runs it with other places or people. The log
 names the places and people that couldn't be filled. A place's marker that this game hasn't loaded is no reason to refuse. The game
 takes that very marker from the place's own list, as the friend's game did (`PlacePick`). In the base game's jobs a place's boss or map
 marker is taken the same way, and if the friend's is held by another quest there, the game picks one itself as before.

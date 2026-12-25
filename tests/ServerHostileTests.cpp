@@ -31,17 +31,17 @@ namespace
 	// What a client would make of each packet: the decoder its game uses for that type.
 	void CheckEveryPacketReads(const Packets& a_packets, std::string_view a_who)
 	{
-		std::map<std::uint8_t, ProtocolSamples::Decoder> decoders;
+		std::map<std::uint16_t, ProtocolSamples::Decoder> decoders;
 		for (const auto& sample : ProtocolSamples::Samples()) {
-			decoders.try_emplace(sample.packet[0], sample.decode);
+			decoders.try_emplace(ProtocolSamples::TypeNumber(sample.packet), sample.decode);
 		}
 		for (const auto& packet : a_packets) {
 			REQUIRE(!packet.empty());
-			const auto decoder = decoders.find(packet[0]);
-			if (packet[0] < Type(MT::kWelcome) || decoder == decoders.end()) {
-				Test::Fail(__FILE__, __LINE__, std::format("{} was sent a packet of type {}, which the server never sends", a_who, packet[0]));
+			const auto decoder = decoders.find(ProtocolSamples::TypeNumber(packet));
+			if (Protocol::PeekType(packet) < MT::kWelcome || decoder == decoders.end()) {
+				Test::Fail(__FILE__, __LINE__, std::format("{} was sent a packet of type {}, which the server never sends", a_who, ProtocolSamples::TypeNumber(packet)));
 			} else if (!decoder->second(packet)) {
-				Test::Fail(__FILE__, __LINE__, std::format("{} was sent a type {} packet that does not decode", a_who, packet[0]));
+				Test::Fail(__FILE__, __LINE__, std::format("{} was sent a type {} packet that does not decode", a_who, ProtocolSamples::TypeNumber(packet)));
 			}
 		}
 	}
@@ -57,7 +57,7 @@ namespace
 				ids.push_back(a_msg->playerId);
 			}
 		};
-		switch (static_cast<MT>(a_packet[0])) {
+		switch (Protocol::PeekType(a_packet).value_or(MT{})) {
 		case MT::kPlayerJoined:
 			add(DecodePlayerJoined(a_packet));
 			break;
@@ -123,6 +123,12 @@ namespace
 		case MT::kKillMove:
 			add(DecodeKillMove(a_packet));
 			break;
+		case MT::kPlayerGrab:
+			add(DecodePlayerGrab(a_packet));
+			break;
+		case MT::kPlayerVitals:
+			add(DecodePlayerVitals(a_packet));
+			break;
 		case MT::kShotFired:
 			add(DecodeShot(a_packet));
 			break;
@@ -132,8 +138,23 @@ namespace
 		case MT::kWorldTime:
 			add(DecodeWorldTime(a_packet));
 			break;
+		case MT::kRadio:
+			add(DecodeRadioState(a_packet));
+			break;
 		case MT::kPinged:
 			add(DecodePing(a_packet));
+			break;
+		case MT::kSneak:
+			add(DecodeSneak(a_packet));
+			break;
+		case MT::kPingWordOf:
+			add(DecodePingWord(a_packet));
+			break;
+		case MT::kPlacing:
+			add(DecodePlacing(a_packet));
+			break;
+		case MT::kChat:
+			add(DecodeChat(a_packet));
 			break;
 		case MT::kPartyXp:
 			add(DecodeXpGain(a_packet));
@@ -143,6 +164,9 @@ namespace
 			break;
 		case MT::kRevived:
 			add(DecodeRevive(a_packet));
+			break;
+		case MT::kReportAsked:
+			add(DecodeReportAsked(a_packet));
 			break;
 		case MT::kVoiceRelay:
 			add(DecodeVoice(a_packet));
@@ -155,6 +179,9 @@ namespace
 			break;
 		case MT::kNpcEquipment:
 			add(DecodeNpcEquipment(a_packet));
+			break;
+		case MT::kNpcName:
+			add(DecodeNpcName(a_packet));
 			break;
 		case MT::kNpcIdentity:
 			add(DecodeNpcIdentity(a_packet));
@@ -214,6 +241,11 @@ namespace
 				ids.push_back(drop->ownerId);
 			}
 			break;
+		case MT::kTrade:
+			if (const auto trade = DecodeTrade(a_packet)) {
+				ids.push_back(trade->item.ownerId);  // (the receiver is another player by design)
+			}
+			break;
 		case MT::kDropGone:
 			if (const auto gone = DecodeDropGone(a_packet)) {
 				ids.push_back(gone->takerId);
@@ -240,18 +272,18 @@ namespace
 		for (const auto& packet : a_packets) {
 			for (const auto id : Doers(packet)) {
 				if (id != a_doer) {
-					Test::Fail(__FILE__, __LINE__, std::format("{} was sent a type {} packet naming player {}, not {}", a_who, packet[0], id, a_doer));
+					Test::Fail(__FILE__, __LINE__, std::format("{} was sent a type {} packet naming player {}, not {}", a_who, ProtocolSamples::TypeNumber(packet), id, a_doer));
 				}
 			}
 		}
 	}
 
-	std::set<std::uint8_t> TypesNaming(const Packets& a_packets, std::uint32_t a_doer)
+	std::set<std::uint16_t> TypesNaming(const Packets& a_packets, std::uint32_t a_doer)
 	{
-		std::set<std::uint8_t> types;
+		std::set<std::uint16_t> types;
 		for (const auto& packet : a_packets) {
 			if (std::ranges::contains(Doers(packet), a_doer)) {
-				types.insert(packet[0]);
+				types.insert(ProtocolSamples::TypeNumber(packet));
 			}
 		}
 		return types;
@@ -260,7 +292,7 @@ namespace
 	Packets OfType(const Packets& a_packets, MT a_type)
 	{
 		Packets out;
-		std::ranges::copy_if(a_packets, std::back_inserter(out), [&](const auto& a_packet) { return a_packet[0] == Type(a_type); });
+		std::ranges::copy_if(a_packets, std::back_inserter(out), [&](const auto& a_packet) { return Protocol::PeekType(a_packet) == a_type; });
 		return out;
 	}
 
@@ -269,14 +301,15 @@ namespace
 	Packets Hostile()
 	{
 		std::mt19937 random{ 27 };
-		Packets      out;
+		// Types no version has, cut short, or written the long way though they have a byte of their own.
+		Packets out{ { 254 }, { 255 }, { 255, 1 }, { 255, 1, 0 }, { 255, 255, 0 }, { 255, 0, 1 }, { 255, 255, 255, 1, 2, 3 }, Protocol::Encode(Protocol::Heartbeat{ 7 }, static_cast<MT>(300)) };
 		for (const auto& sample : ProtocolSamples::Samples()) {
 			const auto& packet = sample.packet;
-			if (packet[0] == Type(MT::kHello)) {
+			if (Protocol::PeekType(packet) == MT::kHello) {
 				continue;
 			}
 			out.push_back(packet);  // as is: a server-only type, or a report that may well be believed
-			if (packet[0] >= Type(MT::kWelcome)) {
+			if (Protocol::PeekType(packet) >= MT::kWelcome) {
 				continue;
 			}
 			out.emplace_back(packet.begin(), packet.begin() + 1);
@@ -347,8 +380,8 @@ TEST("server: a joiner sending broken, cut-short or server-only packets of every
 		CheckAllNamed(aliceDuring, mallory->playerId, "Alice, during Mallory's packets");
 		// Not by passing nothing on: some of each kind that names a player got through.
 		const auto relayed = TypesNaming(bobDuring, mallory->playerId);
-		for (const auto type : { MT::kVoiceRelay, MT::kWorkshopItem, MT::kWorkshopPower, MT::kWorkshopDamage, MT::kWorkshopResources, MT::kTerminalChoice, MT::kActivation, MT::kLineSpoken, MT::kPinged, MT::kPlayerFace,
-				 MT::kPlayerEquipment, MT::kPlayerStatus, MT::kShotFired, MT::kQuestDone, MT::kDropPlaced, MT::kDestructions, MT::kPlayerLoading, MT::kPlayerRide }) {
+		for (const auto type : { MT::kVoiceRelay, MT::kWorkshopItem, MT::kWorkshopPower, MT::kWorkshopDamage, MT::kWorkshopResources, MT::kTerminalChoice, MT::kActivation, MT::kLineSpoken, MT::kPinged, MT::kPingWordOf, MT::kPlacing, MT::kSneak, MT::kPlayerFace,
+				 MT::kPlayerEquipment, MT::kPlayerStatus, MT::kShotFired, MT::kQuestDone, MT::kDropPlaced, MT::kDestructions, MT::kPlayerLoading, MT::kRadio, MT::kPlayerRide }) {
 			if (!relayed.contains(Type(type))) {
 				Test::Fail(__FILE__, __LINE__, std::format("Bob was sent no type {} packet from Mallory", Type(type)));
 			}
@@ -358,7 +391,7 @@ TEST("server: a joiner sending broken, cut-short or server-only packets of every
 		f.fake->Deliver(2, Protocol::Encode(Protocol::ActorDeath{ NPC, 0, true }, MT::kReportDeath));
 		const auto bobGot = Received(f, 1);
 		const auto died = std::ranges::find_if(bobGot, [](const auto& a_packet) {
-			const auto death = a_packet[0] == Type(MT::kActorDied) ? Protocol::DecodeActorDeath(a_packet) : std::nullopt;
+			const auto death = Protocol::PeekType(a_packet) == MT::kActorDied ? Protocol::DecodeActorDeath(a_packet) : std::nullopt;
 			return death && death->refId == NPC;
 		});
 		REQUIRE(died != bobGot.end());
@@ -380,7 +413,7 @@ TEST("server: a joiner sending broken, cut-short or server-only packets of every
 		daveGot.push_back(*catchUp);
 		CheckEveryPacketReads(daveGot, "Dave");
 		Packets daveWorld;
-		std::ranges::copy_if(daveGot, std::back_inserter(daveWorld), [](const auto& a_packet) { return a_packet[0] != Type(MT::kPlayerJoined); });
+		std::ranges::copy_if(daveGot, std::back_inserter(daveWorld), [](const auto& a_packet) { return Protocol::PeekType(a_packet) != MT::kPlayerJoined; });
 		CheckAllNamed(daveWorld, mallory->playerId, "Dave, catching up");
 		CHECK(TypesNaming(daveWorld, mallory->playerId).contains(Type(MT::kPlayerFace)));
 	}  // stopping saves
@@ -436,9 +469,9 @@ TEST("server: a joiner's build, face or explosion with a broken number (NaN, inf
 	const auto workshopIn = [&](const Packets& a_packets) {
 		std::vector<Protocol::WorkshopItem> items;
 		for (const auto& packet : a_packets) {
-			if (packet[0] == Type(MT::kWorkshopItem)) {
+			if (Protocol::PeekType(packet) == MT::kWorkshopItem) {
 				items.push_back(*Protocol::DecodeWorkshopItem(packet));
-			} else if (packet[0] == Type(MT::kWorkshopItems)) {
+			} else if (Protocol::PeekType(packet) == MT::kWorkshopItems) {
 				const auto batch = Protocol::DecodeWorkshopItems(packet);
 				items.insert(items.end(), batch->begin(), batch->end());
 			}
@@ -526,11 +559,11 @@ TEST("server: a connection not in the session yet is read for its hello only, ev
 	f.fake->Connect(STRANGER);
 	std::size_t unexpected = 0;
 	for (const auto& sample : ProtocolSamples::Samples()) {
-		if (sample.packet[0] == Type(MT::kHello)) {
+		if (Protocol::PeekType(sample.packet) == MT::kHello) {
 			continue;
 		}
 		f.fake->Deliver(STRANGER, sample.packet);
-		if (sample.packet[0] != Type(MT::kHeartbeat)) {
+		if (Protocol::PeekType(sample.packet) != MT::kHeartbeat) {
 			++unexpected;
 		}
 	}
@@ -543,7 +576,7 @@ TEST("server: a connection not in the session yet is read for its hello only, ev
 	// Bob hears of none of it.
 	for (const auto& packet : Received(f, 1)) {
 		if (!Doers(packet).empty()) {
-			Test::Fail(__FILE__, __LINE__, std::format("Bob was sent a type {} packet naming a player", packet[0]));
+			Test::Fail(__FILE__, __LINE__, std::format("Bob was sent a type {} packet naming a player", ProtocolSamples::TypeNumber(packet)));
 		}
 	}
 	// Counted, not logged one by one.

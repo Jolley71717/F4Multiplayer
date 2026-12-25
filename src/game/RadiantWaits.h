@@ -8,8 +8,8 @@
 #include <chrono>
 #include <cstdint>
 #include <format>
+#include <map>
 #include <optional>
-#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -52,9 +52,24 @@ namespace RadiantWaits
 	// Runs kept at most, the oldest dropped first (each quest has one run at a time from each friend).
 	inline constexpr std::size_t MAX_WAITING = 64;
 
+	// What the player is told of a failed start, each at most once for the run.
+	enum class Tell : std::uint8_t
+	{
+		kNothing,
+		kWaits,    // it couldn't start here yet, and is tried again
+		kRefused,  // it never will
+	};
+
+	// The line for it. a_ownRuns: this game's own run of the job was stopped for the friend's, which then failed for a reason that
+	// passes, and is started again: nothing it uses is lacking here.
+	constexpr std::string_view TextOf(Tell a_tell, bool a_ownRuns)
+	{
+		return a_tell == Tell::kWaits ? "story.job_waits" : a_ownRuns ? "story.picks_differ" : "story.picks_refused";
+	}
+
 	struct Answer
 	{
-		bool                               tell = false;  // the player is told now, once for the run
+		Tell                               tell = Tell::kNothing;
 		std::optional<std::chrono::seconds> next;          // asked again after this; nothing: only when somebody joins, or never (kNever)
 	};
 
@@ -62,7 +77,8 @@ namespace RadiantWaits
 	{
 	public:
 		// A start of the run failed. a_start: the run as the session has it now, the stages that came meanwhile among them.
-		// The player is told at once of one that never works, else once the first try after the first failure failed too.
+		// The player is told at once of one that never works, also when they were told before that it waits; of one that waits
+		// once the first try after the first failure failed too.
 		Answer Failed(const Protocol::RadiantStart& a_start, Cause a_cause, Clock::time_point a_now)
 		{
 			const auto  it = Find(a_start);
@@ -75,13 +91,13 @@ namespace RadiantWaits
 				if (it != waiting.end()) {
 					waiting.erase(it);
 				}
-				answer.tell = Told(a_start);
+				answer.tell = Told(a_start, Tell::kRefused);
 				return answer;
 			}
 			if (failures <= GAPS.size()) {
 				answer.next = GAPS[failures - 1];
 			}
-			answer.tell = failures > 1 && Told(a_start);
+			answer.tell = failures > 1 ? Told(a_start, Tell::kWaits) : Tell::kNothing;
 			const auto due = answer.next ? std::optional{ a_now + *answer.next } : std::nullopt;
 			if (it != waiting.end()) {
 				it->start = a_start;
@@ -222,10 +238,18 @@ namespace RadiantWaits
 
 		std::vector<Entry>::iterator Find(const Protocol::RadiantStart& a_start) { return Find(a_start.quest, { a_start.playerId, a_start.serial }); }
 
-		bool Told(const Protocol::RadiantStart& a_start) { return told.emplace(a_start.quest, Run{ a_start.playerId, a_start.serial }).second; }
+		// a_tell, or nothing when the player knows it already, or the last word on the run.
+		Tell Told(const Protocol::RadiantStart& a_start, Tell a_tell)
+		{
+			auto& known = told[{ a_start.quest, Run{ a_start.playerId, a_start.serial } }];
+			if (known >= a_tell) {
+				return Tell::kNothing;
+			}
+			return known = a_tell;
+		}
 
 		std::vector<Entry>                        waiting;
-		std::set<std::pair<std::uint32_t, Run>>   told;
+		std::map<std::pair<std::uint32_t, Run>, Tell> told;  // the last each run's player was told
 	};
 
 	// ---- What the log says of a start the game refused -----------------------------------------------------------------

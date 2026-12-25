@@ -7,6 +7,7 @@
 namespace RE
 {
 	class TESHitEvent;
+	class TESObjectREFR;
 	template <class>
 	class BSTEventSource;
 	template <class>
@@ -46,6 +47,11 @@ namespace EventTap
 
 	// What CopyWatch's missing-hit-events warning adds: the cause named when hits were sent that our sink never got, or "".
 	[[nodiscard]] std::string CauseNote();
+
+	// Tells the scripts registered for a hit (Papyrus' RegisterForHitEvent) of one the engine's own event could not name: a
+	// friend's shot, which our game sets off as an explosion with no weapon. Only the script handler gets it, no other sink, so
+	// nothing counts it as a hit of ours. False without the handler. Main thread.
+	bool TellScripts(RE::TESObjectREFR* a_target, RE::TESObjectREFR* a_cause, std::uint32_t a_source);
 
 	// Dev (`eventtap`): the counters and the sinks on the hit source as the log lists them. Main thread.
 	[[nodiscard]] std::string Status();

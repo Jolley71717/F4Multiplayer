@@ -709,3 +709,16 @@ TEST("machines: a piece scrapped, or its builder gone, leaves nothing to give a 
 	CHECK(mirror.Size() == 1);
 	CHECK(mirror.WantOf({ 2, MACHINE }) == "Level02");
 }
+
+TEST("machines: a machine built under a scrapped one's ID is told with no animation of that one's")
+{
+	AnimReporter reporter;
+	const auto   ours = [](std::uint32_t) { return true; };
+	CHECK(reporter.Played(MACHINE, "Manufacture"));
+	CHECK(reporter.Poll(T0 + 1s, ours).size() == 1);
+	reporter.Forget(MACHINE);  // scrapped; another machine of ours has the ID now
+	reporter.SendAll();
+	CHECK(reporter.Poll(T0 + 2s, ours).empty());
+	CHECK(reporter.Played(MACHINE, "Halt"));
+	CHECK((reporter.Poll(T0 + 3s, ours) == std::vector<Entry>{ { MACHINE, true, "Halt" } }));
+}

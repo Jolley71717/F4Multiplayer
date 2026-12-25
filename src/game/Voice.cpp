@@ -4,6 +4,7 @@
 #include "game/ClickWatch.h"
 #include "game/Hotkeys.h"
 #include "game/RemotePlayers.h"
+#include "game/UiPages.h"
 #include "game/VoiceGate.h"
 #include "game/VoiceLevel.h"
 #include "game/VoiceRamp.h"
@@ -258,7 +259,7 @@ namespace Voice
 				++decodeErrors;
 				return;
 			}
-			const std::span samples{ pcmBuffer.data(), written / sizeof(std::int16_t) };
+			const auto  samples = VoiceSteps::Decoded(pcmBuffer, written);
 			const float gain = volume * static_cast<float>(Config::Get().voiceVolume) / 100.0f;
 			if (gain != 1.0f) {
 				for (auto& sample : samples) {
@@ -305,16 +306,18 @@ namespace Voice
 			Queue(speaker, samples);
 		}
 
+		// Not while a box takes text: the talk key may be a letter of what is typed.
+		bool TalkKeyDown() { return Hotkeys::Held(Config::Get().keyVoice) && !UiPages::TakesText(); }
+
 		bool TalkKeyHeld()
 		{
-			const auto& settings = Config::Get();
-			return forceTalk || micTest || settings.voiceOpenMic || Hotkeys::Held(settings.keyVoice);
+			return forceTalk || micTest || Config::Get().voiceOpenMic || TalkKeyDown();
 		}
 
 		void Capture(const SteamApi::Api& a_api, bool a_mayTalk, bool a_inSession)
 		{
 			const bool alone = meterAlone && !RemotePlayers::Any() && !loopback && !micTest && !forceTalk;
-			const bool talk = a_mayTalk && (alone ? Hotkeys::Held(Config::Get().keyVoice) : TalkKeyHeld());
+			const bool talk = a_mayTalk && (alone ? TalkKeyDown() : TalkKeyHeld());
 			const auto now = Clock::now();
 			switch (VoiceGate::Next(mic, talk)) {
 			case VoiceGate::Change::kStart:
@@ -362,7 +365,7 @@ namespace Voice
 				// Our own piece decoded only to measure it, for the push-to-talk HUD.
 				std::uint32_t decoded = 0;
 				if (a_api.DecompressVoice(a_api.user, piece.data(), static_cast<std::uint32_t>(piece.size()), pcmBuffer.data(), static_cast<std::uint32_t>(pcmBuffer.size() * sizeof(std::int16_t)), &decoded, SAMPLE_RATE) == SteamApi::VOICE_OK) {
-					meter.Piece(VoiceLevel::Dbfs(std::span<const std::int16_t>{ pcmBuffer.data(), decoded / sizeof(std::int16_t) }), now);
+					meter.Piece(VoiceLevel::Dbfs(VoiceSteps::Decoded(pcmBuffer, decoded)), now);
 				} else {
 					++decodeErrors;
 				}

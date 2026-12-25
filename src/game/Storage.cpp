@@ -1200,7 +1200,7 @@ namespace Storage
 
 	void Unsent(std::span<const std::uint8_t> a_packet)
 	{
-		if (a_packet.empty() || a_packet[0] != static_cast<std::uint8_t>(Protocol::MessageType::kReportContainer)) {
+		if (Protocol::PeekType(a_packet) != Protocol::MessageType::kReportContainer) {
 			return;
 		}
 		if (const auto change = Protocol::DecodeContainerChange(a_packet); change && !Protocol::IsBuiltHolder(*change)) {  // (a built one's: WorldSync::Unsent)

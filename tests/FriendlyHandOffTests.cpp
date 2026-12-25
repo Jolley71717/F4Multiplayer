@@ -213,7 +213,9 @@ TEST("friendly hand-off: the host across the market and the client at the stall:
 	CHECK(m.runner == Market::CLIENT);
 	CHECK(m.handOffs == 1);
 	CHECK(m.hands.Changes() == 1);
-	CHECK(m.hands.Quick() == 1);  // its claim, within the second of the host's release
+	// Not a quick one: the host's game ran it for SETTLED and more before letting go (a hand-off is timed from when the
+	// game that let go got it, not from the release a moment before the claim).
+	CHECK(m.hands.Quick() == 0);
 	// The host strolls between 1000 and 2500 units off, the client between 100 and 900: nobody in reach of taking it back.
 	for (int i = 0; i < 20; ++i) {
 		m.For(7s, Outside(1000.0f + 75.0f * static_cast<float>(i)), Outside(0.0f, 100.0f + 40.0f * static_cast<float>(i)));

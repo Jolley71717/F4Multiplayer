@@ -124,7 +124,7 @@ one: it is the one called, and its overrides run.
 | dn143RemoveFromCaptiveFaction | 2 (1A58A0, 1A58A9, Vault 75's cells) | beside | on activation: the captives turn on the player | shared (SIBLINGS): SetOpenNoWait raises no OnActivate, so the captives are let out only in the presser's game |
 | DefaultRefEnableLinkedRefOnActivate | 1 (0D676F, Boston Airport ruins) | beside | on activation: enables its link, which is unset | shared (SIBLINGS) |
 | DLC01:DLC01_GarageDoorKlaxonScript | 1 (01001C54, the Mechanist's lair) | beside | klaxon lights and sound while the door moves | shared (SIBLINGS) |
-| DLC01:DLC01_MechanistDoorScript | 84 (the Mechanist's lair) | extends | opened in sequence by a door control (DLC01_MechanistDoorControlScript), whose red and green state is each game's, set by DLC01Lair's quest script | not shared: a door set from outside would disagree with its control |
+| DLC01:DLC01_MechanistDoorScript | 84 (the Mechanist's lair) | extends | opened in sequence by a door control (DLC01_MechanistDoorControlScript), whose red and green state is each game's, set by DLC01Lair's quest script | shared through the control (`LairDoors`): a door set from outside would disagree with it |
 | DLC01:DLC01_TrackSystemDoor | 24 (the lair's track system) | extends | opened and closed as the track's carts pass, held open while its trigger holds something | not shared: each game's track runs its own |
 | DN017_PrototypeLabDoorScript | 1 (11C90A, Arcjet) | extends | sets DN017 40 and 41, then activates the lab's stinger | not shared: Arcjet's stages are BoS101's (NEVER) |
 | DN103_SetStageOnOpen | 1 (122410, Poseidon Energy) | extends | sets DN103 10, which sets 20: the protectrons wake | not shared: it would move NPCs in the friend's game |
@@ -157,7 +157,7 @@ together (Fallout4.esm, DLCCoast.esm, DLCNukaWorld.esm, DLCRobot.esm; the Creati
 | loadelevatordoorscript, LoadElevatorDoorScript, ElevatorDoorForwardActivationScript, InvisibleDoorBlockActivationScript, DefaultBlockActivationOnLoad | 101 | elevators and load elevators | not shared (gap 4) |
 | Vault111LeverScript, CharGenFridgeDoorScript | 26 | the opening | not shared: NEVER |
 | MS17DoorLockOnLoadScript (+ defaultStartSceneOnActivate), MS17CovenantDoor | 6 | Covenant locks them on load and starts its scene | not shared |
-| DLC01:DLC01Lair_SecurityDoorScript | 3 | blocks activation; the lair's quest opens it, with scenes | not shared |
+| DLC01:DLC01Lair_SecurityDoorScript | 3 | blocks activation; the lair's quest opens it, with scenes | shared (QUIET), and said when found open |
 | DLC03:DLC03POI04LockedBunkerDoorScript | 1 | blocks activation; opens itself, lets feral ghouls in | not shared |
 | StimObjectScript, SentinelSiteDoorBlockAfterActivate, REObject02FakeDoorScript, DN130_CambridgePDDoorStateToggle, DBPOI01PipeScript | 6 | block activation and open or unlock by script, a random encounter, the Brotherhood's stage, a power box lid | not shared |
 

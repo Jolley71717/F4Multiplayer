@@ -2,9 +2,12 @@
 
 #include "Config.h"
 #include "Platform.h"
+#include "game/GameKeys.h"
 #include "game/GameStop.h"
 #include "game/KeyWatch.h"
 #include "game/OpenMenus.h"
+#include "game/PingKey.h"
+#include "game/UiPages.h"
 #include "net/ModDiff.h"
 
 // user32/kernel32 (windows.h clashes with CommonLibF4's names).
@@ -40,7 +43,11 @@ namespace Hotkeys
 		Key list;
 		Key teleport;
 		Key ping;
+		PingGestures::PolledKey pingTouch;  // what its taps and holds come to
 		Key where;
+		Key chat;
+		Key together;
+		PingGestures::PolledKey togetherTouch;
 		Key emotePoint;
 		Key emoteCheer;
 		Key emoteClap;
@@ -51,6 +58,9 @@ namespace Hotkeys
 		std::uint64_t blockedPresses = 0;  // a hotkey went down while focus, a menu or a chord blocked it
 
 		KeyWatch::Watch keyWatch;
+
+		std::mutex          askedLock;
+		std::vector<Action> asked;  // by the dev channel (Press)
 
 		enum class Focus
 		{
@@ -107,6 +117,13 @@ namespace Hotkeys
 		bool IsDown(std::uint32_t a_vk)
 		{
 			return a_vk != 0 && a_vk < 256 && (GetAsyncKeyState(static_cast<int>(a_vk)) & 0x8000) != 0;
+		}
+
+		// Whether it went down since this was last asked for it: a tap within one frame is never seen down. IsDown asks the
+		// same, so this comes first.
+		bool PressedSince(std::uint32_t a_vk)
+		{
+			return a_vk != 0 && a_vk < 256 && (GetAsyncKeyState(static_cast<int>(a_vk)) & 0x0001) != 0;
 		}
 
 		// Why a hotkey that went down was not taken, for the log.
@@ -174,14 +191,16 @@ namespace Hotkeys
 		if (polls++ == 0) {
 			LogMethod();
 		}
+		GameKeys::LogOurs();
 		bool anyHotkey = false;
 
-		// Pressed: fires when the key goes down.
-		const auto press = [&](Key& a_key, std::uint32_t a_vk, Action a_action, std::string_view a_name) {
+		// Whether the key went down now, and is ours to take.
+		const auto pressed = [&](Key& a_key, std::uint32_t a_vk, std::string_view a_name) {
 			const bool physical = IsDown(a_vk);
 			const bool down = active && !chord && physical;
 			anyHotkey |= physical;
-			if (physical && !a_key.physical && a_key.logged < LOGGED_PRESSES) {
+			// Not while a box takes text: the key is then a letter of a line or a password.
+			if (physical && !a_key.physical && a_key.logged < LOGGED_PRESSES && !UiPages::TakesText()) {
 				++a_key.logged;
 				if (down) {
 					REX::INFO("Hotkeys: {} ({}) pressed: taken", a_name, ModDiff::KeyName(a_vk));
@@ -190,17 +209,38 @@ namespace Hotkeys
 				}
 			}
 			// As it goes down, not when what blocked it ends with the key still held: the menu key that closes our menu would open it again.
-			if (down && !a_key.physical) {
-				actions.push_back(a_action);
-			} else if (physical && !a_key.physical && !down) {
+			const bool fresh = down && !a_key.physical;
+			if (physical && !a_key.physical && !down) {
 				++blockedPresses;  // Describe says why
 			}
 			a_key.physical = physical;
+			return fresh;
+		};
+		// Fires when the key goes down.
+		const auto press = [&](Key& a_key, std::uint32_t a_vk, Action a_action, std::string_view a_name) {
+			if (pressed(a_key, a_vk, a_name)) {
+				actions.push_back(a_action);
+			}
 		};
 		press(menu, settings.keyMenu, Action::kMenu, "menu");
 		press(list, settings.keyPlayerList, Action::kPlayerList, "player list");
-		press(ping, settings.keyPing, Action::kPing, "ping");
+		// Ping: a tap, a second tap and a hold mean different things.
+		{
+			const bool since = PressedSince(settings.keyPing) && polls > 1;  // the first look has no last one
+			(void)pressed(ping, settings.keyPing, "ping");
+			if (const auto touch = pingTouch.Look(ping.physical, since, active && !chord, now)) {
+				actions.push_back(touch->again ? Action::kPingEnemy : touch->meaning == PingGestures::Meaning::kGoing ? Action::kPingGoing : Action::kPing);
+			}
+		}
 		press(where, settings.keyWhere, Action::kWhere, "where");
+		press(chat, settings.keyChat, Action::kChat, "chat");
+		{
+			const bool since = PressedSince(settings.keyTogether) && polls > 1;
+			(void)pressed(together, settings.keyTogether, "together");
+			if (const auto touch = togetherTouch.Look(together.physical, since, active && !chord, now); touch && !touch->again) {
+				actions.push_back(touch->meaning == PingGestures::Meaning::kGoing ? Action::kTogetherList : Action::kTogether);
+			}
+		}
 		press(emotePoint, settings.keyEmotePoint, Action::kEmotePoint, "emote point");
 		press(emoteCheer, settings.keyEmoteCheer, Action::kEmoteCheer, "emote cheer");
 		press(emoteClap, settings.keyEmoteClap, Action::kEmoteClap, "emote clap");
@@ -223,9 +263,25 @@ namespace Hotkeys
 			actions.push_back(Action::kTeleportGo);
 		}
 		teleport.physical = teleportPhysical;
+		if (std::scoped_lock l{ askedLock }; !asked.empty() && !MenuOpen()) {
+			actions.insert(actions.end(), asked.begin(), asked.end());
+			asked.clear();
+		}
 		actionsFired += actions.size();
 		WatchKeys(active, anyHotkey);
 		return actions;
+	}
+
+	bool Press(std::string_view a_name)
+	{
+		constexpr std::pair<std::string_view, Action> NAMES[] = { { "chat", Action::kChat }, { "together", Action::kTogether }, { "togetherlist", Action::kTogetherList } };
+		const auto                                     it = std::ranges::find(NAMES, a_name, [](const auto& a_entry) { return a_entry.first; });
+		if (it == std::end(NAMES)) {
+			return false;
+		}
+		std::scoped_lock l{ askedLock };
+		asked.push_back(it->second);
+		return true;
 	}
 
 	bool Held(std::uint32_t a_vk)
@@ -248,6 +304,6 @@ namespace Hotkeys
 		return std::format("hotkeys: focus={} ({}) menuMode={} console={} chord: alt={} ctrl={} win={} polls={} fired={} blocked={} keysSeen={} keys:",
 				   GameHasFocus(), FocusName(GameFocus()), mode ? static_cast<int>(*mode) : -1, OpenMenus::Open(OpenMenus::Menu::kConsole), IsDown(0x12),
 				   IsDown(0x11), IsDown(0x5B) || IsDown(0x5C), polls, actionsFired, blockedPresses, keyWatch.Seen()) +
-		       key("menu", settings.keyMenu) + key("list", settings.keyPlayerList) + key("teleport", settings.keyTeleport) + key("ping", settings.keyPing) + key("where", settings.keyWhere) + key("voice", settings.keyVoice);
+		       key("menu", settings.keyMenu) + key("list", settings.keyPlayerList) + key("teleport", settings.keyTeleport) + key("ping", settings.keyPing) + key("where", settings.keyWhere) + key("chat", settings.keyChat) + key("together", settings.keyTogether) + key("voice", settings.keyVoice);
 	}
 }

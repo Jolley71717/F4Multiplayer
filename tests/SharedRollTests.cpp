@@ -590,8 +590,8 @@ TEST("shared rolls: the welcome carries the host's NPC level rule, and the sessi
 	}
 	// Rules this build doesn't know are the defaults.
 	auto odd = Protocol::Encode(Protocol::Welcome{ 3, SESSION, false, true, Protocol::SessionRules{ .npcLevel = Protocol::NpcLevelRule::kOwn, .legendary = Protocol::LegendaryRule::kOwn } });
-	odd[odd.size() - 12] = 9;  // npcLevel, legendary, then quests (protocol 58), catch-up XP and group difficulty (protocol 64),
-	odd[odd.size() - 11] = 9;  // the shared workshop's two bytes (protocols 67 and 68), per-player loot's (0.25.0) and the host's four-byte id
+	odd[odd.size() - 15] = 9;  // npcLevel, legendary, then quests (protocol 58), catch-up XP and group difficulty (protocol 64),
+	odd[odd.size() - 14] = 9;  // the shared workshop's two bytes (protocols 67 and 68), per-player loot's (0.25.0), the kill moves' and who may build (both 0.37.0), the group's new start and the host's four-byte id
 	const auto read = Protocol::DecodeWelcome(odd);
 	REQUIRE(read);
 	CHECK(read->rules.npcLevel == Protocol::NpcLevelRule::kAverage);
@@ -892,8 +892,8 @@ TEST("shared rolls: each death of a plugin's NPC is a new life, told to every ga
 		REQUIRE(f.Join(3, Fixture::MakeHello("Carol")));
 		auto       got = Received(f, 3);
 		CHECK(lifeOf(got, REF) == 1);
-		const auto livesAt = std::ranges::find_if(got, [](const auto& a_p) { return !a_p.empty() && a_p[0] == Type(MT::kRollLives); });
-		const auto rollsAt = std::ranges::find_if(got, [](const auto& a_p) { return !a_p.empty() && a_p[0] == Type(MT::kNpcIdentities); });
+		const auto livesAt = std::ranges::find_if(got, [](const auto& a_p) { return Protocol::PeekType(a_p) == MT::kRollLives; });
+		const auto rollsAt = std::ranges::find_if(got, [](const auto& a_p) { return Protocol::PeekType(a_p) == MT::kNpcIdentities; });
 		CHECK(livesAt < rollsAt);  // a roll told is seeded with its life: the life comes first
 	}
 }

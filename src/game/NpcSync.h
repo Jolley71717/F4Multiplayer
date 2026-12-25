@@ -66,6 +66,9 @@ namespace NpcSync
 	// What an NPC wears and holds in its owner's world: dress our copy the same.
 	void ApplyEquipment(const Protocol::NpcEquipment& a_equipment);
 
+	// The name the session has for an NPC (common/NpcNames.h): our copy shows it while we mirror it.
+	void ApplyName(const Protocol::NpcName& a_name);
+
 	// A friend's NPC died (WorldSync's death from its game): what the dressings gave our copy of it is forgotten
 	// (RolledGear::Given), so the copy a cell's reset brings back with a fresh roll on the same reference is dressed afresh.
 	// Its owner's last gear report may come before the death reaches our copy, so the report alone can't tell.
@@ -123,6 +126,9 @@ namespace NpcSync
 
 	// A save was loaded: the mod calls of the world before it are no longer waited on (ActorMods::Calls).
 	void OnGameLoaded();
+
+	// The NPCs our game runs that are loaded here, by their session ids. Main thread; the actors are for this frame.
+	[[nodiscard]] std::vector<std::pair<std::uint32_t, RE::Actor*>> RunHere();
 
 	// Which player runs the NPC (0: nobody yet).
 	std::uint32_t Owner(std::uint32_t a_refId);

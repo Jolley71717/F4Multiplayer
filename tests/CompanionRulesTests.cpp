@@ -801,6 +801,7 @@ TEST("companion rules: our companion told to wait is kept while unloaded, said s
 	last.gait = 2;
 	last.gaitRate = 64;
 	last.aimPitch = 10;
+	last.aimTurn = 30;
 	last.sentMs = 1000;
 	last.life = Protocol::ActorLife::kUp;
 	const auto standing = CompanionRules::Standing(last, 5000);
@@ -812,6 +813,7 @@ TEST("companion rules: our companion told to wait is kept while unloaded, said s
 	CHECK(standing.flags == Protocol::kWeaponDrawn);
 	CHECK(standing.direction == 0 && standing.gait == 0 && standing.gaitRate == 0);
 	CHECK(standing.aimPitch == Protocol::NO_AIM);
+	CHECK(standing.aimTurn == 0);
 	CHECK(standing.IsFinite());
 	CHECK(CompanionRules::STANDING_EVERY < NpcPlace::LOST_AFTER);  // a copy with no state that long runs its own AI
 }

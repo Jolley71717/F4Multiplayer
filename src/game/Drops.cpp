@@ -322,14 +322,6 @@ namespace Drops
 
 		using ItemCopies::KindOf;
 
-		constexpr std::uint32_t FEATURED_ITEM_KEYWORD = 0x001B3FAC;  // bobbleheads and magazines
-
-		bool Featured(const RE::TESForm* a_form)
-		{
-			const auto keywords = a_form ? a_form->As<RE::BGSKeywordForm>() : nullptr;
-			return keywords && keywords->HasKeywordID(FEATURED_ITEM_KEYWORD);
-		}
-
 		const RE::BGSObjectInstanceExtra* InstanceOf(RE::TESObjectREFR* a_ref)
 		{
 			return a_ref->extraList ? a_ref->extraList->GetByType<RE::BGSObjectInstanceExtra>() : nullptr;
@@ -342,7 +334,7 @@ namespace Drops
 			facts.kind = KindOf(base);
 			facts.count = a_count;
 			if (base) {
-				facts.featured = Featured(base);
+				facts.featured = ItemCopies::Featured(base);
 				facts.runtimeBase = base->IsCreated();
 			}
 			facts.questItem = a_ref->extraList && a_ref->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray);
@@ -649,7 +641,7 @@ namespace Drops
 					continue;
 				}
 				const auto form = RE::TESForm::GetFormByID(drop.base);
-				if (const auto kind = KindOf(form); form && !DropBook::Receivable(kind, Featured(form))) {
+				if (const auto kind = KindOf(form); form && !DropBook::Receivable(kind, ItemCopies::Featured(form))) {
 					// What a drop never gives (DropBook::Judge): an NPC, a projectile, an explosion, a key, a bobblehead. Only a
 					// modified game reports one; never made here.
 					unplaceable.insert(id);

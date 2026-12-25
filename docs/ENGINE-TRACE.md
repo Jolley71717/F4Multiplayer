@@ -206,6 +206,9 @@ only with `bDevChannel=1`) does `enginetrace on` at the first frame, so a rig ru
 
 ## In a rig plan
 
+`runplan.sh` records a light set of probes in every plan by itself, and a plan names more with `trace` and `expect trace`
+([the format](../tools/rig/plans/README.md#the-engine-trace)). What follows is for a plan that drives the trace itself.
+
 A plan turns the trace on, clears it right before its scene, runs the scene, stops recording, dumps, and checks the
 dump's lines and the order replies (`tools/rig/plans/README.md` has the format):
 

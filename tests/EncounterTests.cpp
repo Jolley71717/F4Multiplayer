@@ -103,13 +103,13 @@ namespace
 				if (packet.empty()) {
 					continue;
 				}
-				if (packet[0] == Type(MT::kSpawned)) {
+				if (Protocol::PeekType(packet) == MT::kSpawned) {
 					const auto spawn = Protocol::DecodeSpawn(packet);
 					REQUIRE(spawn);
 					if (spawn->kind == SpawnKind::kEncounter) {
 						theirs.push_back({ spawn->refId, spawn->quest, spawn->playerId, { spawn->cell, spawn->worldspace, spawn->x, spawn->y, spawn->z }, book.Next(), false });
 					}
-				} else if (packet[0] == Type(MT::kActorOwners)) {
+				} else if (Protocol::PeekType(packet) == MT::kActorOwners) {
 					const auto owners = Protocol::DecodeOwners(packet);
 					REQUIRE(owners);
 					for (const auto& owner : *owners) {

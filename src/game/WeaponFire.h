@@ -77,11 +77,20 @@ namespace WeaponFire
 	// stage's own: one within a_radius of it is reported for the next few seconds, as after a throw (no other one).
 	void ArmBlastWatch(RE::TESObjectREFR* a_object, float a_radius);
 
+	// An explosive that lies in our game alone, found by the traps' walk (a mine one of ours laid: a runtime reference,
+	// no other game has it): once it lies no more, its blast is looked for and reported as after a throw, however long
+	// it lay (RemoteEdits::LaidExplosives). Anything else is left be. Main thread.
+	void NoteLaidExplosive(RE::TESObjectREFR* a_ref);
+
 	// The explosion that dealt a blow on a_target just now (the one the hit names, a_source: its HitData's source
 	// reference; else the nearest that reaches it), and what became of it: reported, each game's own, or ours alone
 	// (RemoteEdits::Fate, RemoteEdits::BlastLog::At). One not looked at yet is decided now, as the scan would have.
 	// Main thread.
 	[[nodiscard]] std::optional<RemoteEdits::Seen> BlastAt(RE::TESObjectREFR* a_target, std::uint32_t a_source = 0);
+
+	// Whether an explosion of this base is about our player, whoever set it off and however old (its reference stays for
+	// seconds after it went off). Nothing when that can't be told. Main thread (net/BlastCasts.h).
+	[[nodiscard]] std::optional<bool> ExplosionHere(std::uint32_t a_base);
 
 	// Whether our game reports the explosions around our player now (a throw's watch is on, and each of its explosions so
 	// far was reported), so each goes off in the friends' games too; and whether it did within THREW_LATELY, while the

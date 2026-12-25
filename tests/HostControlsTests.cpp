@@ -682,7 +682,7 @@ TEST("protocol: host controls' messages read back as written")
 	const Protocol::HostCommand command{ Protocol::HostAction::kUnban, 7, 0xABCDEF0123456789ull, "" };
 	CHECK(Protocol::DecodeHostCommand(Protocol::Encode(command)) == command);
 	auto bad = Protocol::Encode(command);
-	bad[1] = 9;  // no such action
+	bad[1] = 10;  // no such action
 	CHECK(!Protocol::DecodeHostCommand(bad));
 	CHECK(Protocol::DecodeRemoved(Protocol::Encode(Protocol::Removed{ Protocol::RemovedReason::kKicked }))->reason == Protocol::RemovedReason::kKicked);
 

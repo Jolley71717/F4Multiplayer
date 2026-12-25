@@ -575,4 +575,22 @@ namespace RE
 	static_assert(offsetof(BSInputEnableManager_F4MP, layerLockOwner) == 0x128);
 	static_assert(offsetof(BSInputEnableManager_F4MP, layerLockCount) == 0x12C);
 	static_assert(sizeof(BSInputEnableManager_F4MP) == 0x180);
+
+	// NiFormArray (CommonLibF4 only declares it): a TESIdleForm's children (+30), and a camera path's. Read by
+	// src/game/GrabSync.cpp (ForFriends).
+	struct NiFormArray_F4MP
+	{
+		void*         vtable;  // 00: +64AC20 (ID 2207250) makes one
+		void**        forms;   // 08: +649630 (ID 2207226) walks an idle's
+		std::uint32_t room;    // 10: +649630
+		std::uint32_t size;    // 14: one past the last used, those between may be null: +649630, +64A810 (ID 2207241)
+		std::uint32_t used;    // 18: how many aren't null: +649630, +64A810
+		std::uint32_t growBy;  // 1C: 1 as made (+64AC20)
+	};
+	static_assert(offsetof(NiFormArray_F4MP, forms) == 0x08);
+	static_assert(offsetof(NiFormArray_F4MP, room) == 0x10);
+	static_assert(offsetof(NiFormArray_F4MP, size) == 0x14);
+	static_assert(offsetof(NiFormArray_F4MP, used) == 0x18);
+	static_assert(offsetof(NiFormArray_F4MP, growBy) == 0x1C);
+	static_assert(sizeof(NiFormArray_F4MP) == 0x20);
 }

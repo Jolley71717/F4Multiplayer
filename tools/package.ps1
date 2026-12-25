@@ -83,7 +83,7 @@ if ($problems) { $sha += '-dirty' }
 $env:F4MP_LABEL = "$Label $sha".Trim()
 
 # -P .: in a worktree nested inside another checkout, xmake would otherwise build the outer one.
-# --tracy=: never with Tracy's client, whatever the worktree was configured with for profiling.
+# --tracy= and --runmap=n: never with Tracy's client or the run map, whatever the worktree was configured with.
 # -p windows -a x64: the folder the build is read from below, whatever xmake would pick by itself (a
 # shell from Git for Windows makes it guess another platform) or the worktree was configured with.
 # --vs=2022: the Visual Studio CONTRIBUTING.md names, not whichever newer one is also installed. xmake
@@ -96,7 +96,7 @@ if (-not (Find-VisualStudio '[17.0,18.0)')) {
 $preference = $ErrorActionPreference
 $ErrorActionPreference = 'Continue'
 try {
-	$configOutput = @(xmake config -P . -p windows -a x64 --vs=2022 -m $Mode --tracy= -y 2>&1 | ForEach-Object { "$_" })
+	$configOutput = @(xmake config -P . -p windows -a x64 --vs=2022 -m $Mode --tracy= --runmap=n -y 2>&1 | ForEach-Object { "$_" })
 	$configFailed = $LASTEXITCODE
 } finally {
 	$ErrorActionPreference = $preference
@@ -147,6 +147,9 @@ New-Item -ItemType Directory -Force (Join-Path $stage 'F4Multiplayer') | Out-Nul
 Copy-Item (Join-Path $build 'F4Multiplayer.dll') (Join-Path $stage 'F4SE\Plugins')
 if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $build 'F4Multiplayer.dll'))).Contains('TRACY_')) {
 	throw 'F4Multiplayer.dll was built with Tracy (xmake f --tracy=...): a profiling build is never packaged'
+}
+if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $build 'F4Multiplayer.dll'))).Contains('runmap 1 blocks')) {
+	throw 'F4Multiplayer.dll was built with the run map (xmake f --runmap=y): a test build is never packaged'
 }
 # The C++ runtime is linked in (xmake.lua): a binary that imports the Visual C++ runtime DLLs doesn't load on a PC
 # without a recent Visual C++ Redistributable (F4SE's "couldn't load plugin").
@@ -229,6 +232,7 @@ $pdb = "$name-$sha.pdb"
 Copy-Item (Join-Path $build 'F4Multiplayer.pdb') (Join-Path $symbols $pdb)
 
 $enet = (Select-String -Path xmake.lua -Pattern 'add_requires\("enet ([^"]+)"\)').Matches[0].Groups[1].Value
+$libsodium = (Select-String -Path xmake.lua -Pattern 'add_requires\("libsodium ([^"]+)"').Matches[0].Groups[1].Value
 $manifest = Join-Path $OutDir "$name.manifest.txt"
 @(
 	"version=$version"
@@ -240,6 +244,7 @@ $manifest = Join-Path $OutDir "$name.manifest.txt"
 	"dll_sha256=$dllHash"
 	"pdb=symbols/$pdb"
 	"enet=$enet"
+	"libsodium=$libsodium"
 	# The menu movies are built with their build dates cleared, so these match a vet.yml run on the same sources.
 	if ($menuMovies) { "movies_sha256=$(@($menuMovies | ForEach-Object { "$(Split-Path $_ -Leaf):$(Get-Sha256 $_)" }) -join ' ')" }
 ) | Set-Content -LiteralPath $manifest -Encoding ASCII
