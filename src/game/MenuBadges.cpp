@@ -4,6 +4,7 @@
 #include "MainThread.h"
 #include "game/Equipment.h"
 #include "game/Hud.h"
+#include "game/ModelCopy.h"
 #include "game/RemotePlayers.h"
 #include "game/StandInBadge.h"
 
@@ -70,84 +71,6 @@ namespace MenuBadges
 			}
 		}
 
-		// Every node of a model, StandInBadge::MAX_NODES at most, a_each called on those with a collision object (it may
-		// take it off: the node is counted first). Past the cap the scan says so, rather than that it has collision.
-		template <class Each>
-		StandInBadge::Scan Walk(RE::NiAVObject* a_object, Each&& a_each)
-		{
-			StandInBadge::Scan           scan;
-			std::vector<RE::NiAVObject*> open{ a_object };
-			while (!open.empty()) {
-				if (scan.nodes >= StandInBadge::MAX_NODES) {
-					scan.capped = true;
-					break;
-				}
-				const auto object = open.back();
-				open.pop_back();
-				if (!object) {
-					continue;
-				}
-				++scan.nodes;
-				if (object->collisionObject) {
-					++scan.collisions;
-					a_each(object);
-				}
-				if (const auto node = object->IsNode()) {
-					for (const auto& child : node->children) {
-						open.push_back(child.get());
-					}
-				}
-			}
-			return scan;
-		}
-
-		StandInBadge::Scan Walk(RE::NiAVObject* a_object)
-		{
-			return Walk(a_object, [](RE::NiAVObject*) {});
-		}
-
-		// Our own copy of the database's node, as the engine clones a node (Gamebryo's NiObject::Clone): CreateClone on the
-		// source, then ProcessClone on the SOURCE, which finds each copy in the clone map and fixes up its links. (Round 3
-		// of the grenade in the hand called ProcessClone on the clone, with a zero-filled cloning process, and crashed in
-		// BSGeometry::ProcessClone: docs/GRENADE-IN-HAND.md.) The cloning process is set up as the engine's constructor
-		// sets one: empty maps, an exact copy, '$' to append to names (unused by an exact copy), a scale of 1. Both calls
-		// are virtuals on the engine's own node. Nothing of the source is written: a clone only reads it.
-		RE::NiPointer<RE::NiNode> CopyOf(RE::NiNode* a_source)
-		{
-			RE::NiCloningProcess cloning{};
-			cloning.copyType = RE::NiCloningProcess::CopyType::kCopyExact;
-			cloning.appendChar = '$';
-			cloning.scale = { 1.0f, 1.0f, 1.0f };
-			const auto made = a_source->CreateClone(cloning);
-			if (!made) {
-				return {};
-			}
-			const RE::NiPointer<RE::NiObject> held{ made };  // ours from here: let go on any way out
-			a_source->ProcessClone(cloning);
-			const auto node = made->IsNode();
-			return node ? RE::NiPointer<RE::NiNode>{ node } : RE::NiPointer<RE::NiNode>{};
-		}
-
-		// The collision taken off our copy (never the database's node: called on the copy alone), each object only when
-		// the copy alone holds it and it is that node's own (StandInBadge::MayTakeOff). How many were left on it.
-		std::size_t TakeOffCollision(RE::NiNode* a_copy)
-		{
-			std::size_t kept = 0;
-			collisionsTaken = 0;
-			Walk(a_copy, [&](RE::NiAVObject* a_object) {
-				const auto collision = a_object->collisionObject.get();
-				if (!StandInBadge::MayTakeOff(collision->refCount, collision->GetSceneGraphObject() == a_object)) {
-					++kept;
-					return;
-				}
-				// Off the node first, then let go: the node never names an object being destroyed.
-				auto taken = std::exchange(a_object->collisionObject, RE::NiPointer<RE::NiCollisionObject>{});
-				taken.reset();
-				++collisionsTaken;
-			});
-			return kept;
-		}
-
 		// The model, loaded as WeaponFire::HandModel loads a throwable's (from the archives if it is not in memory yet: a
 		// small file, on this thread), once; then hung as it is, copied without its collision, or refused
 		// (StandInBadge::ModelStateFor and CopyStateFor).
@@ -173,21 +96,13 @@ namespace MenuBadges
 				Log(StandInBadge::Name(modelState));
 				return nullptr;
 			}
-			RE::BSModelDB::DBTraits::ArgsType args{};
-			args.lodFadeMult = RE::ENUM_LOD_MULT::kNone;
-			args.loadLevel = 0;
-			args.prepareAfterLoad = 1;
-			args.performProcess = 1;
-			args.loadTextures = 1;
-			RE::NiPointer<RE::NiNode> loaded;
-			const auto error = RE::BSModelDB::Demand(modelPath.c_str(), &loaded, args);
-			if (error != RE::BSResource::ErrorCode::kNone || !loaded) {
+			const auto loaded = ModelCopy::Load(modelPath.c_str(), loadError);
+			if (!loaded) {
 				modelState = ModelState::kLoadFailed;
-				loadError = static_cast<int>(std::to_underlying(error));
 				Log(std::format("the Pip-Boy's model '{}' did not load (error {})", modelPath, loadError));
 				return nullptr;
 			}
-			sourceScan = Walk(loaded.get());
+			sourceScan = ModelCopy::Walk(loaded.get());
 			modelState = StandInBadge::ModelStateFor(sourceScan, copyOn);
 			switch (modelState) {
 			case ModelState::kShared:
@@ -204,23 +119,18 @@ namespace MenuBadges
 				break;
 			case ModelState::kCopy:
 				{
-					const auto  copy = CopyOf(loaded.get());
-					std::size_t kept = 0;
-					StandInBadge::Scan after;
-					if (copy) {
-						++copies;
-						kept = TakeOffCollision(copy.get());
-						after = Walk(copy.get());
-					}
-					modelState = StandInBadge::CopyStateFor(copy != nullptr, kept, after);
+					const auto  made = ModelCopy::Make(loaded.get());
+					const auto& after = made.after;
+					copies += made.made ? 1 : 0;
+					collisionsTaken = made.taken;
+					modelState = made.state;
 					if (modelState == ModelState::kCopy) {
-						model = copy;
+						model = made.copy;
 						Log(std::format("made our own copy of the Pip-Boy's model '{}' (copy {}): collision taken off {} of its {} nodes, the database's node untouched",
 							modelPath, copies, collisionsTaken, after.nodes));
 					} else {
-						// Let go here (it hangs nowhere), with whatever collision was left on it.
 						Log(std::format("the Pip-Boy's model '{}' is not hung: {} ({}; {} collision object(s) taken off, {} left that the copy does not hold alone, {} found after on {} nodes{})",
-							modelPath, StandInBadge::Name(modelState), copy ? "copy made" : "no copy made", collisionsTaken, kept, after.collisions, after.nodes,
+							modelPath, StandInBadge::Name(modelState), made.made ? "copy made" : "no copy made", collisionsTaken, made.kept, after.collisions, after.nodes,
 							after.capped ? ", node cap reached" : ""));
 					}
 				}

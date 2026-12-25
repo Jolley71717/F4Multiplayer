@@ -1,4 +1,4 @@
-// Shared with SkyrimCoop, taken from its commit df7404fecb741ff752b7fe3290083ba57cec5ced as it is: a change to a rule here goes to both.
+// Shared with SkyrimCoop, taken from its commit df7404fecb741ff752b7fe3290083ba57cec5ced and changed here since: a tap on a friend's mark (Do::kAnswer), not there yet. A change to a rule goes to both.
 #pragma once
 
 #include <chrono>
@@ -145,6 +145,7 @@ namespace PingGestures
 		kPlace,     // look what the crosshair is on, then say how that went: Placed or Missed
 		kChange,    // say the new meaning of the ping that is up; its target and its place stay the first tap's
 		kTakeAway,  // say it is gone
+		kAnswer,    // say we are on our way to the friend's ping the crosshair is on
 	};
 
 	// Our own ping as the others have it. Our screen shows this and nothing else, so it never shows what they did not get.
@@ -154,8 +155,10 @@ namespace PingGestures
 		explicit constexpr Own(Rules a_rules) : rules(a_rules) {}
 
 		// a_on: the crosshair is on our own ping's mark. a_wordsGo: the server passes on what a ping means and that it is
-		// gone. One of an older version doesn't: then every ping is a plain one, on our screen too.
-		[[nodiscard]] Do Touched(const Touch& a_touch, Clock::time_point a_now, bool a_on, bool a_wordsGo)
+		// gone. One of an older version doesn't: then every ping is a plain one, on our screen too. a_onFriends: it is on the
+		// mark of a friend's ping. A tap there answers it and places nothing, but our own mark comes first; a second tap or a
+		// hold pings there as anywhere.
+		[[nodiscard]] Do Touched(const Touch& a_touch, Clock::time_point a_now, bool a_on, bool a_wordsGo, bool a_onFriends = false)
 		{
 			const auto meaning = a_wordsGo ? a_touch.meaning : Meaning::kLook;
 			if (a_touch.again) {
@@ -176,6 +179,9 @@ namespace PingGestures
 				up.reset();
 				fresh = false;
 				return Do::kTakeAway;
+			} else if (a_touch.meaning == Meaning::kLook && a_onFriends && a_wordsGo) {
+				fresh = false;  // a second tap makes a ping of its own, and changes none from before
+				return Do::kAnswer;
 			}
 			if (!a_touch.again) {
 				fresh = false;  // whatever becomes of this touch, the ping before it is not its own

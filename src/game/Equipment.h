@@ -469,6 +469,9 @@ namespace Equipment
 	// RedrawContainerMenu. Once, at load.
 	void InstallFrameGate();
 
+	// Main thread: the open container menu is closed, as soon as the UI may be told (nothing when none is open).
+	void CloseContainerMenu();
+
 	// Any thread: the open container menu draws both its lists again (on the UI's thread, in its own code: its next frame or
 	// an update message posted to it, whichever is first), after an item was put in or taken out from outside the menu,
 	// which it doesn't draw by itself until the player's next move in it. Waits while its quantity box is up. A request
