@@ -1,7 +1,7 @@
 {
- "release": "0.36.0",
+ "release": "0.38.0",
  "known_issues": [],
- "updated": "2026-12-24T18:01:02+00:00",
+ "updated": "2026-12-25T11:51:53+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -13,15 +13,6 @@
   "Shipped"
  ],
  "items": [
-  {
-   "id": "007j",
-   "title": "Friend glides if they holster mid sneak-walk",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 480
-  },
   {
    "id": "00ek",
    "title": "Quests: 'go with your friend' prompt for stages that move the player (step L)",
@@ -65,30 +56,12 @@
    "note": ""
   },
   {
-   "id": "04l0",
-   "title": "A host's console quickstart still reaches the friend through the stages it sets (BoSM04Postquest stage 1 moves two BoS quests on; MS07 stage 0 sets a Diamond City dialogue stage that moves a main quest on)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 464
-  },
-  {
    "id": "05u56",
    "title": "Stand-in shows naked when its player wears armor from New Equipment Overhaul (NEO); starting a session sometimes turns NEO's armor layering off",
    "kind": "bug",
    "priority": 2,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "06fy",
-   "title": "Some friendly NPCs stand still in the client's game: they don't roam or talk to the client",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "",
-   "pr": 278
   },
   {
    "id": "075e",
@@ -166,6 +139,14 @@
    "stage": 7,
    "note": "Shipped in 0.30.1",
    "pr": 1006
+  },
+  {
+   "id": "0izis",
+   "title": "Going back to an earlier save takes the shared session back with it",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "0jc5k",
@@ -271,15 +252,6 @@
    "note": ""
   },
   {
-   "id": "0tgg",
-   "title": "Shared bench: robot workbench materials not shared",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 7,
-   "note": "",
-   "pr": 302
-  },
-  {
    "id": "0tnz",
    "title": "Nexus: Steam invite reaches the friend but clicking it doesn't join; the friend's game shows no co-op keys",
    "kind": "bug",
@@ -287,15 +259,6 @@
    "stage": 7,
    "note": "",
    "pr": 277
-  },
-  {
-   "id": "0vhl",
-   "title": "Furniture a host no longer has can keep showing for friends",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Review fixes pushed and rig-tested both ways; awaiting re-review",
-   "pr": 245
   },
   {
    "id": "0vo1",
@@ -335,9 +298,10 @@
    "id": "10v4o",
    "title": "Show a friend the piece a player is placing in workshop mode",
    "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": "Requested in live play on 0.30.0"
+   "priority": 1,
+   "stage": 5,
+   "note": "Requested in live play on 0.30.0",
+   "pr": 1247
   },
   {
    "id": "12xr4",
@@ -381,6 +345,14 @@
    "pr": 188,
    "partial": "0.9.2",
    "desc": "On 0.9.1, power armor frames kept duplicating and turning up in random places around Sanctuary. 0.9.2 stopped a load from keeping the copies of friends' frames. The next release also stops a frame moved in workshop mode from being shared as a building, and removes the copies older versions made that way. Extra frames already in your world from 0.9.1 can be removed in the console: click one, then type disable and markfordelete."
+  },
+  {
+   "id": "16mt9",
+   "title": "Protocol: the message types run out (254 is the last free, one byte): room for more",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "17ls",
@@ -503,14 +475,6 @@
    "note": ""
   },
   {
-   "id": "1nbs",
-   "title": "Join catch-up: DialogueDiamondCityEntrance (000190BC) stage 0 'still not done 5 s after setting it' on both games",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed and shipped."
-  },
-  {
    "id": "1nhb",
    "title": "Quests: MQ105 0 console quickstart still shared; its row is MQ105's false start rule",
    "kind": "bug",
@@ -518,6 +482,14 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 464
+  },
+  {
+   "id": "1ofj2",
+   "title": "More emotes: gestures, held poses, kiss a friend",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "1qa0v",
@@ -566,6 +538,14 @@
   {
    "id": "1xu91",
    "title": "A quest creature that dies without being shared comes back for a friend who joins later",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "1yfs9",
+   "title": "A new robot's greeting at the host also holds the friend: input off for about 20 s",
    "kind": "bug",
    "priority": 2,
    "stage": 0,
@@ -797,15 +777,6 @@
    "note": ""
   },
   {
-   "id": "2pfd",
-   "title": "Multiplayer menu: Gamepad can scroll a long text only on a page with no rows",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 446
-  },
-  {
    "id": "2tj12",
    "title": "A friend's strafing and walking backwards look wrong",
    "kind": "bug",
@@ -813,16 +784,6 @@
    "stage": 7,
    "note": "Shipped in 0.32.0: a friend walking backwards in first person turns round and walks",
    "pr": 1043
-  },
-  {
-   "id": "2u71",
-   "title": "Kill feed: a copy's long-fall kill sent as damage reaches the owner's game with no killer",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fix shipped in 0.19.0; a rig proof or a later step is still open",
-   "pr": 488,
-   "partial": "0.19.0"
   },
   {
    "id": "2x4fw",
@@ -845,8 +806,8 @@
    "title": "Automatron: Ada glitches at the campsite or is missing until disabled and enabled by console (Nexus, after 0.29.8)",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
-   "note": "",
+   "stage": 1,
+   "note": "The cause isn't known yet. The log can now say what is wrong with her.",
    "pr": 1179
   },
   {
@@ -935,15 +896,6 @@
    "note": ""
   },
   {
-   "id": "3csp",
-   "title": "Stand-in gun swap: PutOn's replace path removes the old gun with console removeitem just before giving the new one (same race as Apply)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 452
-  },
-  {
    "id": "3gtep",
    "title": "Encounters: the give-way window runs in real time through a stall or loading screen, so both runs stay",
    "kind": "bug",
@@ -991,9 +943,10 @@
    "id": "3qdvi",
    "title": "Keep the message shown after a crash and reload on screen for ~5 s; it's gone in ~1.5 s (GH #817)",
    "kind": "feature",
-   "priority": 3,
+   "priority": 1,
    "stage": 0,
-   "note": ""
+   "note": "",
+   "pr": 1231
   },
   {
    "id": "3sqbe",
@@ -1037,15 +990,6 @@
    "note": ""
   },
   {
-   "id": "3w7m",
-   "title": "Downed in power armor: a fourth back-to-back down was never helped up (helper beside the stand-in), bled out",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 452
-  },
-  {
    "id": "3ylo",
    "title": "Couch co-op: two copies on one PC with Nucleus Co-op split screen",
    "kind": "feature",
@@ -1069,14 +1013,6 @@
    "stage": 7,
    "note": "Shipped in 0.16.0",
    "pr": 347
-  },
-  {
-   "id": "3zre",
-   "title": "A friend's copy of an NPC stays a corpse after the host reloads to before its death",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed and shipped."
   },
   {
    "id": "41sa3",
@@ -1436,15 +1372,6 @@
    "note": "Found on the rig: Back from Password while hosting goes to Host controls"
   },
   {
-   "id": "5a8r",
-   "title": "questscan: stages that turn NPCs on the player without a faction change get no kMoves row (KiddieKingdomMain 590, DLC03_ADV017 8)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 491
-  },
-  {
    "id": "5buv",
    "title": "PR 302: a friend's take at a host supply-line workbench that is unloaded on the host never reaches the host's pile (dupe)",
    "kind": "bug",
@@ -1643,15 +1570,6 @@
    "note": ""
   },
   {
-   "id": "676k",
-   "title": "Two characters of one PC share workshop store keys: the second's piece under an ID the first's has replaces it",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; its own scene still needs a look in a running game",
-   "pr": 482
-  },
-  {
    "id": "67h95",
    "title": "Quest mods: the cost of the classifier's Flow on a crafted function",
    "kind": "feature",
@@ -1779,16 +1697,6 @@
    "note": "Shipped in 0.29.12"
   },
   {
-   "id": "6o40",
-   "title": "Compare mods lists the HD texture pack as missing",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed for the next release; waiting for the long test before it ships.",
-   "pr": 151,
-   "desc": "The mod comparison listed DLCUltraHighResolution.esm as missing on a game that has the file. It is a texture pack with no game records, so one player having it and another not makes no difference in a session. The next release leaves it out of the comparison. We tested it on two real games with the pack on only one."
-  },
-  {
    "id": "6oa1",
    "title": "Share more quests: a host setting adding every quest an automatic safety rule passes",
    "kind": "feature",
@@ -1880,9 +1788,10 @@
    "id": "6xkg",
    "title": "Shared workshop: a friend can build at the host's settlement while the host is away from it",
    "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": "Players asked for it too; planned after the security patch"
+   "priority": 1,
+   "stage": 5,
+   "note": "Players asked for it too; planned after the security patch",
+   "pr": 1242
   },
   {
    "id": "6yjh0",
@@ -2098,15 +2007,6 @@
    "pr": 634
   },
   {
-   "id": "83dc",
-   "title": "Script-based weapon replacers: dropped ones unseen, worn ones in pieces",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 477
-  },
-  {
    "id": "859e",
    "title": "hits.sh: resetinterior doesn't bring Corvega's raiders back; the pool still shrinks by 2 dead per run (PR 455's 6frn reset is a no-op)",
    "kind": "bug",
@@ -2166,15 +2066,6 @@
    "priority": 3,
    "stage": 1,
    "note": ""
-  },
-  {
-   "id": "8bqc",
-   "title": "Join by direct IP (and LAN) besides Steam",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.22.0 (2026-11-25)",
-   "pr": 576
   },
   {
    "id": "8c9z",
@@ -2376,8 +2267,9 @@
    "title": "Unit test: the quest classifier's installed-game test fails on a PC without every add-on",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1249
   },
   {
    "id": "957u",
@@ -2431,15 +2323,6 @@
    "note": "Built and tested on two real games, off by default behind bSharedStorage; a few stress cases wait for the long test.",
    "pr": 179,
    "desc": "Players asked for items in shared storage to stay in step across games. Until now each game held its own copy of a container, so copies could drift: a friend's take removed that item type from your stash, or a load quietly rolled one copy back. With the host setting bSharedStorage on, the host's game keeps the one true copy of each home and settlement container, and everyone's takes and puts go through it. Only ammo, aid and junk are shared this way; weapons, armor, keys and notes stay per player."
-  },
-  {
-   "id": "9ftz",
-   "title": "Friend's light-bulb copy glows but never gets ExtraLight (wsinfo lit=no) while the builder's powered bulb has one",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "",
-   "pr": 282
   },
   {
    "id": "9iieb",
@@ -2505,6 +2388,15 @@
    "desc": "A player reported that enemies or other characters move oddly in a session, with other mods installed. We do not know yet which characters, in whose game, or how. A log and an example of where it happens would help."
   },
   {
+   "id": "9r3rk",
+   "title": "Host's settings change as the session runs (friendly fire, combat, being down, radio, most players)",
+   "kind": "feature",
+   "priority": 1,
+   "stage": 5,
+   "note": "",
+   "pr": 1246
+  },
+  {
    "id": "9rue",
    "title": "Encounter save of a followed run, loaded after the owner's run ended, is shared as our own run (owner restarts its finished checkpoint)",
    "kind": "bug",
@@ -2520,15 +2412,6 @@
    "priority": 4,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "9v41",
-   "title": "A friend's stand-in often never gets into a seat: left standing (0.10.0, 253 times in a 5-player session, mostly one plugin's furniture)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "",
-   "pr": 295
   },
   {
    "id": "9vct4",
@@ -2779,16 +2662,6 @@
    "note": ""
   },
   {
-   "id": "b3l8",
-   "title": "Misleading storage messages in the log after shared storage settles",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged for the next release; tested in two games.",
-   "pr": 181,
-   "desc": "While testing shared storage we saw two log messages that read as if items went missing when they did not. Item counts stayed correct throughout. We plan to reword or remove those messages so they don't worry anyone reading the log."
-  },
-  {
    "id": "b4t64",
    "title": "A hit on an NPC could be undone when another player's game took over running it",
    "kind": "bug",
@@ -2983,14 +2856,6 @@
    "pr": 863
   },
   {
-   "id": "br7k",
-   "title": "Bleed-out goes to the main menu when this game has no usable save of its own (engine; rig coc starts and console-named saves)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed and shipped."
-  },
-  {
    "id": "briz",
    "title": "Catch-up XP for lower-level players",
    "kind": "feature",
@@ -3014,15 +2879,6 @@
    "priority": 2,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "bv79",
-   "title": "Catch-up skips Dangerous Minds stage 300, so a joiner loses the companion's post-surgery talk",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 479
   },
   {
    "id": "by5xl",
@@ -3125,15 +2981,6 @@
    "pr": 273
   },
   {
-   "id": "cdu1",
-   "title": "Copies of NPCs only a friend's game holds share the 128-slot spawn book: far ones fill it and a friend's new spawn is dropped",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 466
-  },
-  {
    "id": "ce5yi",
    "title": "A power armor loan ends, and the borrower is sent out, when the lender walks away from where the frame was parked",
    "kind": "bug",
@@ -3141,15 +2988,6 @@
    "stage": 7,
    "note": "Shipped in 0.32.0",
    "pr": 922
-  },
-  {
-   "id": "celo",
-   "title": "The clap emote in power armor slides the view sideways",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed in 0.9.0: emotes are no longer played in power armor.",
-   "desc": "Pressing the clap emote key (F4 by default) in power armor made everything slide to the left on screen. 0.9.0 does not play emotes in power armor and shows a line saying why."
   },
   {
    "id": "cemq",
@@ -3384,15 +3222,6 @@
    "note": "Not reproduced on the rig against 0.21.1 (shared arena, both directions); two code holes found that could explain it; needs a player log or a narrower repro"
   },
   {
-   "id": "d618",
-   "title": "Storing a pre-placed settlement crop in a session leaves it in the friend's game",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 482
-  },
-  {
    "id": "d6jp",
    "title": "PR 408 review follow-ups: debug quickstart stages shared as kick-outs; conditional X6-88 rows use up the one-time warning; HUD names wrong/empty faction; rig step_kickout/step_hostile checks weak",
    "kind": "bug",
@@ -3530,15 +3359,6 @@
    "pr": 897
   },
   {
-   "id": "dmxn",
-   "title": "Server: a client's status level is unbounded and SessionLevel's highest pins the session at it for life",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 476
-  },
-  {
    "id": "dp07d",
    "title": "Mod stories: a hostile stage whose faction can't be named should wait for anyone near",
    "kind": "feature",
@@ -3572,14 +3392,6 @@
    "note": ""
   },
   {
-   "id": "dta6",
-   "title": "Host crash inside the dev-only 'storage' console command (game script engine creating an object), shared-workbench rig work, 2026-11-04 04:01",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed and shipped."
-  },
-  {
    "id": "dvnd5",
    "title": "Settlements shared at most 32 recruited settlers with friends",
    "kind": "bug",
@@ -3595,15 +3407,6 @@
    "priority": 3,
    "stage": 0,
    "note": "Seen once on the rig 12-08; may not be the mod"
-  },
-  {
-   "id": "dyqb",
-   "title": "Kill XP is lost (not shared, no catch-up top-up) when a menu that stops the game opens during the victim's fall",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 450
   },
   {
    "id": "dz3zs",
@@ -3819,15 +3622,6 @@
    "pr": 917
   },
   {
-   "id": "ehqp",
-   "title": "Friend's copy of a powered workshop graph refuses a repeated Powered: 8 tries, givenUp +1 and the log budget spent",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "",
-   "pr": 282
-  },
-  {
    "id": "eiir",
    "title": "Host options to make being downed and revived harder",
    "kind": "feature",
@@ -3837,15 +3631,6 @@
    "pr": 158,
    "partial": "0.9.0",
    "desc": "Players asked for ways to keep side-by-side play from making everyone invincible. 0.9.0 added host settings for how long a downed player bleeds out, how long a revive takes and the health it gives, how many revives per fight or per time window, a cooldown, and whether helpers can revive during a fight. The next release also tells a joiner the host's rules when they join, and a rule change waits until a downed player is back up."
-  },
-  {
-   "id": "eix8",
-   "title": "A copy of a friend's unlent frame was placed and removed ~10 times in 0.7 s while a borrower ran far off in a lent one",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 452
   },
   {
    "id": "ejkw2",
@@ -3931,14 +3716,6 @@
    "note": "To test: America Rising 2 in co-op (player question)"
   },
   {
-   "id": "esyh",
-   "title": "Rig check: quest actors compares creatures read before the fight, but the landfill fight refills its aliases (false FAIL)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "The soak check is fixed"
-  },
-  {
    "id": "etlo",
    "title": "Pre-rc review fixes: server and session",
    "kind": "bug",
@@ -3969,8 +3746,9 @@
    "title": "Shared workshop: a friend's move of the host's piece across a cell's edge is refused and the piece put back",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1166
   },
   {
    "id": "f03z",
@@ -4023,15 +3801,6 @@
    "pr": 809
   },
   {
-   "id": "f9bz",
-   "title": "Multiplayer menu: Menu texts that name a key (see F1) don't follow a rebind",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 446
-  },
-  {
    "id": "fdowj",
    "title": "Stuck-dialogue log line: leave out the time a Barter or Container window is open",
    "kind": "feature",
@@ -4074,16 +3843,6 @@
    "pr": 628
   },
   {
-   "id": "fhkp",
-   "title": "Clutter: copies keep creeping after a rest; a friend's blast and two grenades at once leave items apart",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fix shipped in 0.19.0; a rig proof or a later step is still open",
-   "pr": 486,
-   "partial": "0.19.0"
-  },
-  {
    "id": "fllm",
    "title": "A friend's copy let go to its own AI (owner silent 3 s) can start the friend's own forced first meeting with that NPC",
    "kind": "bug",
@@ -4105,8 +3864,9 @@
    "title": "Robot companions: a name given at the robot workbench isn't shown to friends",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "",
+   "pr": 1170
   },
   {
    "id": "futvc",
@@ -4159,15 +3919,6 @@
    "note": ""
   },
   {
-   "id": "fys2",
-   "title": "Quest scan: quests held in a struct, read from an array, reached through an alias or a form list are invisible to the console-only stage-0 proof",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 491
-  },
-  {
    "id": "fywn",
    "title": "Random encounters that aren't fights (a synth held at gunpoint, the Diamond City synth accusation) show in one player's game only",
    "kind": "feature",
@@ -4216,9 +3967,10 @@
    "id": "g98v2",
    "title": "When every player is downed at once, end it straight away like a death",
    "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": "Requested in live play on 0.30.0"
+   "priority": 1,
+   "stage": 5,
+   "note": "Requested in live play on 0.30.0",
+   "pr": 1239
   },
   {
    "id": "ga0s",
@@ -4355,15 +4107,6 @@
    "note": "Out in 0.34.0"
   },
   {
-   "id": "grij",
-   "title": "Friend markers and ping rings are missing on the power armor compass",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed in 0.9.0; not yet tested in a real game.",
-   "desc": "In power armor the friend's marker and ping rings did not show on the compass, though the text line for pings did. Power armor draws its own compass and the mod only drew on the normal one. 0.9.0 draws on both."
-  },
-  {
    "id": "gve2",
    "title": "Both players can each talk to the same NPC at once, in separate private conversations",
    "kind": "bug",
@@ -4371,14 +4114,6 @@
    "stage": 7,
    "note": "shipped in 0.23.0 (GitHub + Nexus, 2026-11-26)",
    "pr": 631
-  },
-  {
-   "id": "gvs4",
-   "title": "smoke: a host grenade counted as 2 explosions (reported 2, replayed 2) once",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": ""
   },
   {
    "id": "gwgql",
@@ -4431,6 +4166,14 @@
    "stage": 7,
    "note": "Shipped in 0.32.0",
    "pr": 919
+  },
+  {
+   "id": "h59ha",
+   "title": "Later: the enemy that got you comes back (named, stronger, turns up again)",
+   "kind": "feature",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "h5jc",
@@ -4623,15 +4366,6 @@
    "note": ""
   },
   {
-   "id": "huu7",
-   "title": "Calm encounters: REFactionShared (bookkeeping quest) treated as an encounter",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged to main (PR 337) for 0.15.0",
-   "pr": 337
-  },
-  {
    "id": "hv4u",
    "title": "A hit an NPC lands on a friend's stand-in ignores the victim's own perks, legendary armor effects, limb damage, radiation and stagger",
    "kind": "bug",
@@ -4639,15 +4373,6 @@
    "stage": 4,
    "note": "Fixed and tested in a game; waits for the next minor release (it changes the protocol)",
    "pr": 547
-  },
-  {
-   "id": "hwbu",
-   "title": "Shared resources: block value updates during a long load; guard tiny negative record values",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "",
-   "pr": 298
   },
   {
    "id": "hwwt9",
@@ -4670,8 +4395,9 @@
    "title": "Kill moves (melee and VATS paired animations) are not shared (GitHub 674)",
    "kind": "feature",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1232
   },
   {
    "id": "hyzt",
@@ -4835,30 +4561,12 @@
    "pr": 236
   },
   {
-   "id": "ikzy",
-   "title": "Objects a friend built flicker or look blurry",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed for the next release; waiting for the long test before it ships.",
-   "pr": 160,
-   "desc": "Objects another player placed sometimes vibrated or looked blurry on and off, most likely two copies at the same spot. The next release places a friend's building only once the area is loaded in your game, and removes doubled copies a save holds. On two real games a piece waited while the friend was elsewhere, was placed once on return, and scrapped cleanly."
-  },
-  {
    "id": "ilxm",
    "title": "ClickWatch 'shotSounds happened 61 times in under 10 s' in both games during radiant-rr's courser fight",
    "kind": "bug",
    "priority": 3,
    "stage": 0,
    "note": "Queued"
-  },
-  {
-   "id": "imek",
-   "title": "Multiplayer menu: a press may drop while the main page redraws",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed and shipped."
   },
   {
    "id": "imhd",
@@ -4881,9 +4589,10 @@
    "id": "iptxe",
    "title": "Trade with a friend directly, as with a container, without dropping items or going to a settlement (GH #818)",
    "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
+   "priority": 1,
+   "stage": 5,
+   "note": "",
+   "pr": 1245
   },
   {
    "id": "iq9ln",
@@ -4936,15 +4645,6 @@
    "priority": 4,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "iubr",
-   "title": "Rig: a console-recruited Dogmeat never follows the host, so the companions step can't check that the friend's copy follows in sync",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 478
   },
   {
    "id": "iwoy",
@@ -5002,8 +4702,9 @@
    "title": "The Last Voyage of the U.S.S. Constitution (MS11): the ship's launch plays only in the host's game; joiners get the quest completed but no launch, and 'the dinghy in the back' is broken (0.29.10)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "",
+   "pr": 1173
   },
   {
    "id": "j1r92",
@@ -5015,12 +4716,38 @@
    "pr": 1194
   },
   {
+   "id": "j25xc",
+   "title": "Host settings bSaveSession and bShareGuestBuilds count at once in the running session",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "j44r3",
    "title": "Attack Dog: Dogmeat's hold on an NPC another game runs may hold it only in Dogmeat's game",
    "kind": "bug",
    "priority": 4,
    "stage": 0,
    "note": "Found while fixing the pacify perks; not looked at in a game yet"
+  },
+  {
+   "id": "j4qm5",
+   "title": "Fallout: answer a friend's ping (On my way)",
+   "kind": "feature",
+   "priority": 1,
+   "stage": 5,
+   "note": "",
+   "pr": 1251
+  },
+  {
+   "id": "j5y4p",
+   "title": "Together: the server's half and the rules for high-fives, hugs and holding hands",
+   "kind": "feature",
+   "priority": 1,
+   "stage": 7,
+   "note": "",
+   "pr": 1259
   },
   {
    "id": "j6132",
@@ -5084,14 +4811,6 @@
    "pr": 794
   },
   {
-   "id": "jbqf",
-   "title": "After a death and console resurrect, the engine skips the post-teleport autosave (2 of 4 far F7 runs)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed and shipped."
-  },
-  {
    "id": "jd55",
    "title": "Downed: stop the one-frame far camera flash on a re-down within ~0.3 s of a help-up (engine camera transition)",
    "kind": "bug",
@@ -5102,14 +4821,12 @@
    "partial": "0.19.0"
   },
   {
-   "id": "jdnq",
-   "title": "Downed players can crawl toward their friend",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 7,
-   "note": "Built for the next release, experimental and off by default (bDownedCrawl); the crawl itself is untested.",
-   "pr": 165,
-   "desc": "Players asked to be able to crawl while downed, to reach a friend or cover. The next release adds an experimental host setting, bDownedCrawl, off by default. With it on, a downed player crawls slowly with the movement keys; a wall, ledge, railing or lack of ground stops it, and so does being within helping range of a friend. We could only test that the setting reaches every game, not the crawling itself."
+   "id": "jh4f3",
+   "title": "Nuka-World Gauntlet, Colter: only one player gets the Thirst Zapper, his shield goes down only in that game, he fights only that player, no health bar for the others",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "jh4kk",
@@ -5135,6 +4852,14 @@
    "stage": 7,
    "note": "Merged; ships in the next release",
    "pr": 487
+  },
+  {
+   "id": "jjdy5",
+   "title": "1.0 trailer: a wedding, a deathclaw, and the bride's Fat Man",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "jo04",
@@ -5170,15 +4895,6 @@
    "stage": 7,
    "note": "Fixed and shipped.",
    "pr": 418
-  },
-  {
-   "id": "ju8l",
-   "title": "Dev channel click: a click refused at the second check is counted sent and dropped, and the Alt tap already went out; step_combat's after-shot health check still runs after a refused click",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 446
   },
   {
    "id": "jvscd",
@@ -5274,15 +4990,6 @@
    "note": ""
   },
   {
-   "id": "k9ll",
-   "title": "Multiplayer menu: Controls page: a key the game also uses (E, WASD) does both; warn from the game's control map",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 476
-  },
-  {
    "id": "kaqru",
    "title": "Disabling an NPC the host's game spawned doesn't disable the joiner's copy",
    "kind": "bug",
@@ -5295,14 +5002,6 @@
    "title": "A lower quest stage that play sets after a higher one, with no stage script between them, is still dropped in a friend's game",
    "kind": "bug",
    "priority": 4,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "kb04c",
-   "title": "Mod quests: a mod's repeatable jobs (AR2's AR_RQ01-04) were left out of the plan with nothing in the log",
-   "kind": "bug",
-   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -5331,15 +5030,6 @@
    "stage": 7,
    "note": "Merged for the next release",
    "pr": 236
-  },
-  {
-   "id": "kgwm",
-   "title": "A friend can't pick up a dropped item while the giver stands on it",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 457
   },
   {
    "id": "kihp",
@@ -5589,9 +5279,10 @@
    "id": "l9wu",
    "title": "Height arrows (above/below) on a friend's compass and map markers",
    "kind": "feature",
-   "priority": 3,
+   "priority": 1,
    "stage": 0,
-   "note": "Request: show if a friend is above or below you"
+   "note": "Request: show if a friend is above or below you",
+   "pr": 1231
   },
   {
    "id": "lccor",
@@ -5672,7 +5363,7 @@
    "title": "Automatron: the Mechanist's lair doors open only in the game of the player whose robot opens them; the friend is locked out",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
+   "stage": 5,
    "note": "",
    "pr": 1179
   },
@@ -5754,6 +5445,22 @@
    "note": ""
   },
   {
+   "id": "ly3jf",
+   "title": "Let other mods sync their own emotes and two-person interactions through ours",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "ly3jf.1",
+   "title": "Mods' own interactions: messages and the server's part",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "lz8p0",
    "title": "Workshop: a move report waiting for its cell is retried behind a newer report of the same piece and wins",
    "kind": "bug",
@@ -5762,32 +5469,12 @@
    "note": "Found by the TLA+ model; needs a rig repro"
   },
   {
-   "id": "lzyx",
-   "title": "Explosions from enemies you can't see hit you (DLC you don't own)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed for the next release; blasts thrown by enemies aren't tested yet.",
-   "pr": 167,
-   "desc": "If the host has a DLC you don't own, its enemies are not shown in your game, but their explosions could still hit you. The next release names the enemy that set off a blast, so a game without a copy of that enemy doesn't set the blast off. Players' grenades were tested both ways on two real games."
-  },
-  {
    "id": "m0jqk",
    "title": "Share Nuka-World's raids on settlements, with a host setting for what happens to the settlement",
    "kind": "feature",
    "priority": 2,
    "stage": 1,
    "note": "Comes after the supply cache jobs"
-  },
-  {
-   "id": "m4da",
-   "title": "A player walking into a friend's stand-in can stick fast against it (stick pushed 20 s, no movement)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fix shipped in 0.19.0; a rig proof or a later step is still open",
-   "pr": 489,
-   "partial": "0.19.0"
   },
   {
    "id": "m5ffn",
@@ -5861,10 +5548,10 @@
    "id": "mivl",
    "title": "Enemies detect a sneaking friend's stand-in without the friend's stealth perks, Stealth Boy or shadowed armor",
    "kind": "bug",
-   "priority": 4,
-   "stage": 2,
+   "priority": 1,
+   "stage": 7,
    "note": "In a game: a friend's Sneak ranks and Stealth Boy go on their character, but a raider already fighting it kept shooting it; more work needed",
-   "pr": 871
+   "pr": 1250
   },
   {
    "id": "mj31p",
@@ -5997,14 +5684,6 @@
    "note": ""
   },
   {
-   "id": "mu7m",
-   "title": "A friend's inert laser beam registers (0-damage) hits on a player in power armor",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": ""
-  },
-  {
    "id": "mvt8",
    "title": "VATS targets a friend's companion (e.g. Dogmeat) even with bVatsSkipsFriends on (Nexus, 0.23.2)",
    "kind": "bug",
@@ -6063,6 +5742,14 @@
    "stage": 7,
    "note": "Fixed in 0.9.0.",
    "desc": "In workshop mode a friend's copy of a generator or light could be wired to your own, which linked it into your power grid and left a dead link when the copy was later removed. It could also be scrapped for free materials. 0.9.0 stops workshop mode from picking a friend's copies and cleans up any grid link to one. This was tested in both directions."
+  },
+  {
+   "id": "n2bmv",
+   "title": "Institute: the same synth keeps shooting the player, then their companion, with no danger shown (Nexus)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "n2gk",
@@ -6141,15 +5828,6 @@
    "note": "Queued"
   },
   {
-   "id": "ngtk",
-   "title": "A one-off crash a few seconds after starting the game",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 1,
-   "note": "Closed: the crash is inside the game's own code; nothing of the mod's is on it",
-   "desc": "On one start the host's game crashed about 12 seconds in, before any join, inside the game's own interface drawing setup. The mod's code was not part of the crash, and it did not happen again across many later starts and a one-hour test. We are watching for a repeat. If you see a crash, a crash log from Buffout 4 or Addictol helps."
-  },
-  {
    "id": "nk7q",
    "title": "CTD a few seconds after launch with the Fusion Wabbajack modlist",
    "kind": "bug",
@@ -6165,15 +5843,6 @@
    "stage": 7,
    "note": "Shipped in 0.32.0",
    "pr": 892
-  },
-  {
-   "id": "nmrt",
-   "title": "Multiplayer menu: Settings page mixes host rules with personal ones; split them",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 476
   },
   {
    "id": "nnzu",
@@ -6207,9 +5876,10 @@
    "id": "nt0e2",
    "title": "Player-to-player interactions: high-five, hug, handshake and similar paired actions between friends",
    "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
+   "priority": 1,
+   "stage": 7,
+   "note": "",
+   "pr": 1259
   },
   {
    "id": "nuyli",
@@ -6542,14 +6212,6 @@
    "note": "Shipped (in 0.23.2 or earlier)"
   },
   {
-   "id": "paue",
-   "title": "Weapons fired from inside power armor: laser tracers not shown, an inert laser hit a watcher",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed and shipped."
-  },
-  {
    "id": "pcg4",
    "title": "Doors and gates opened by scripts stay shut for friends (Vault 114)",
    "kind": "bug",
@@ -6634,15 +6296,6 @@
    "priority": 3,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "pttk",
-   "title": "Stage rules check stage 0 as a quest's start-up stage, but MQ205's is 10",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 449
   },
   {
    "id": "pujbu",
@@ -7190,16 +6843,6 @@
    "pr": 1091
   },
   {
-   "id": "s2tp",
-   "title": "A friend's Raider chest piece shows with the wrong mods",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed for the next release; a plain piece and power armor pieces weren't tested.",
-   "pr": 163,
-   "desc": "Armor on friends looked right except the Raider chest piece, which was armored in one game and plain in another because a friend's game rolled its own mods onto it. The next release sends a plain piece as plain. A modded chest piece and a leather swap matched in testing on two real games."
-  },
-  {
    "id": "s45qc",
    "title": "Quests: a loaded NPC is killed before the quest that starts at its place (Quincy's custom items lost)",
    "kind": "bug",
@@ -7227,15 +6870,6 @@
    "pr": 487
   },
   {
-   "id": "s9dy",
-   "title": "Multiplayer menu: key names in Controls (Space, Shift, Mouse 4, Esc...) are English in every language",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed and shipped.",
-   "pr": 346
-  },
-  {
    "id": "saow",
    "title": "More quests shared: Fly Fishing, Skylanes, Join the Cult, Virgil and others",
    "kind": "feature",
@@ -7261,14 +6895,6 @@
    "note": ""
   },
   {
-   "id": "scoj",
-   "title": "Shared creature lines are never voiced in a friend's game (no voice file)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged to main (PR 337) for 0.15.0"
-  },
-  {
    "id": "se4f",
    "title": "Quickstart rows not regenerated after the kickouts-followup merge into integ/next",
    "kind": "bug",
@@ -7276,15 +6902,6 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 464
-  },
-  {
-   "id": "se4h",
-   "title": "Shared bench: a refused build the guest can't pay for stands short",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; its own scene still needs a look in a running game",
-   "pr": 482
   },
   {
    "id": "sedz",
@@ -7351,7 +6968,7 @@
    "id": "sokb",
    "title": "Ride the same vertibird together (shared seats, flight path, door gun)",
    "kind": "feature",
-   "priority": 3,
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
@@ -7507,14 +7124,6 @@
    "note": "Filed from the 2026-12-15 play session; check by reading face values on both sides"
   },
   {
-   "id": "t7ak",
-   "title": "DESIGN.md: the ours-there paragraph still describes the old stopgap (hostile counts, latched, placed copy goes)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed and shipped."
-  },
-  {
    "id": "t7if",
    "title": "Some furniture never takes a friend's stand-in (work furniture, a DLC's seats): the friend shows standing",
    "kind": "bug",
@@ -7523,15 +7132,6 @@
    "note": "Shipped in 0.19.0; waits on a rig check of a friend's E press on a lounger (memory lounger) and the water pump",
    "pr": 480,
    "partial": "0.19.0"
-  },
-  {
-   "id": "t7kj",
-   "title": "Companion quests: kEach stages write no journal entry in the friend's game",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 484
   },
   {
    "id": "t8kx",
@@ -7620,6 +7220,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.4",
    "pr": 834
+  },
+  {
+   "id": "tl3w8",
+   "title": "PR 1242: a waiting wire can end with one piece at both ends",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "tn6b",
@@ -7717,15 +7325,6 @@
    "note": "Fixed and shipped."
   },
   {
-   "id": "u9p4",
-   "title": "Curie's quest: a friend left alone at stage 200 waits for the owner's 24-hour timer to reach 300",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 483
-  },
-  {
    "id": "u9y9",
    "title": "BOS quests split between players: Fire Support and Call to Arms (GitHub #638)",
    "kind": "bug",
@@ -7787,16 +7386,6 @@
    "pr": 562
   },
   {
-   "id": "ul6d",
-   "title": "An extra power armor frame after saving while a companion steps out",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed for the next release; we couldn't test it with a companion in a frame.",
-   "pr": 164,
-   "desc": "If the game saved in the few seconds a companion was stepping out of a friend's frame copy, loading that save brought the copy back as an ordinary frame, one extra suit. The next release still sends the companion out after that load, so the copy no longer comes back. 0.9.2 lists this as a known issue."
-  },
-  {
    "id": "ul9c",
    "title": "Health share: an infinite health maximum sends share 0 and sets friends' copies to 0 health; a NaN maximum sends a report the receiver refuses every 250 ms",
    "kind": "bug",
@@ -7804,15 +7393,6 @@
    "stage": 7,
    "note": "shipped in 0.21.2",
    "pr": 562
-  },
-  {
-   "id": "unyl",
-   "title": "Compile the Flash menus (.swf) from source in a GitHub workflow, and a release-package workflow only the maintainer starts",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 7,
-   "note": "",
-   "pr": 294
   },
   {
    "id": "us64l",
@@ -7834,9 +7414,10 @@
    "id": "uvvg2",
    "title": "Text chat in the session",
    "kind": "feature",
-   "priority": 4,
-   "stage": 0,
-   "note": "Nexus request; queued"
+   "priority": 1,
+   "stage": 7,
+   "note": "Nexus request; queued",
+   "pr": 1259
   },
   {
    "id": "uvy1m",
@@ -7862,14 +7443,6 @@
    "priority": 4,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "uyru",
-   "title": "Quest sim: a stage the plugin defers for the opening is set at once (kOpeningWaits not handled)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed and shipped."
   },
   {
    "id": "v1vfd",
@@ -7995,6 +7568,15 @@
    "pr": 915
   },
   {
+   "id": "vk0gv",
+   "title": "The whole group down: start again together at the last safe spot, no load",
+   "kind": "feature",
+   "priority": 1,
+   "stage": 7,
+   "note": "",
+   "pr": 1259
+  },
+  {
    "id": "vkshm",
    "title": "A wire to a recruitment beacon doesn't reach the friend's game when it was strung outside workshop mode",
    "kind": "bug",
@@ -8063,6 +7645,14 @@
    "pr": 897
   },
   {
+   "id": "vplrw",
+   "title": "Menu: a very short Esc press can fall between two frames at low frame rates and the F1 menu or chat box stays open",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "vqf2h",
    "title": "A raised copy keeps full health while its runner's game has it hurt, and no state report corrects it",
    "kind": "bug",
@@ -8126,15 +7716,6 @@
    "desc": "A player said that when a friend shoots, it looks as if they are shooting at you. 0.9.2 fixed the most likely cause: a friend's character fired real shots at your character. Their shots now follow where they actually aim. We have not checked the aim during firing in both directions."
   },
   {
-   "id": "vxxg",
-   "title": "A max-health difference between games makes an enemy die early",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 486
-  },
-  {
    "id": "vzd5f",
    "title": "Crime and bounty: compare with how Skyrim keeps them (note on this PC)",
    "kind": "feature",
@@ -8150,14 +7731,6 @@
    "stage": 7,
    "note": "Shipped in 0.16.0",
    "pr": 337
-  },
-  {
-   "id": "w088",
-   "title": "Achievements tied to shared quest stages also fire in the friend's game",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed and shipped."
   },
   {
    "id": "w0n0",
@@ -8374,14 +7947,6 @@
    "pr": 965
   },
   {
-   "id": "ww4h",
-   "title": "Stand-in glides when our own game runs slowed (Jet, VATS without real-time): legs animate at our slowed speed while it moves at full speed",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed and shipped."
-  },
-  {
    "id": "wxfud",
    "title": "A friend's character can play its own falling animation while standing on an edge",
    "kind": "bug",
@@ -8396,15 +7961,6 @@
    "priority": 3,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "wz59",
-   "title": "An opened chest briefly shows loot a friend already took",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged for the next release; in testing the takes were already in before the chest was opened.",
-   "pr": 208
   },
   {
    "id": "x3gl6",
@@ -8439,15 +7995,6 @@
    "stage": 7,
    "note": "Shipped in 0.24.0 (2026-11-28)",
    "pr": 651
-  },
-  {
-   "id": "xegs",
-   "title": "Dev session file keeps test-built pieces that come back as friends' copies at every join",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 7,
-   "note": "",
-   "pr": 243
   },
   {
    "id": "xej9z",
@@ -8558,15 +8105,6 @@
    "note": ""
   },
   {
-   "id": "xr9k",
-   "title": "Game-side stability batch: workshop graveyard growth, EnableParents loader-thread flag, auditLock across engine looks, uncapped MainThread::Post",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 460
-  },
-  {
    "id": "xregp",
    "title": "Security: a friend running a modified copy could pick terminal options for everyone",
    "kind": "bug",
@@ -8641,25 +8179,6 @@
    "pr": 623
   },
   {
-   "id": "y1dj",
-   "title": "Some explosions aren't shared, like gas canisters",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "A gas canister was shared in testing; logging now names anything that isn't",
-   "pr": 217,
-   "desc": "Explosions from things a player shoots should happen once in every game. 0.9.2 covered cars, barrels and fuel tanks; gas canisters and similar small props still need checking."
-  },
-  {
-   "id": "y2c9",
-   "title": "A joiner's copy of a friend's spawn stands at full health until its next health report",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 450
-  },
-  {
    "id": "y4oq",
    "title": "Nexus report: a Mr Gutsy the joiner met on the road wasn't there for the host, nor the fight",
    "kind": "bug",
@@ -8702,15 +8221,6 @@
    "note": "Shipped in 0.16.1."
   },
   {
-   "id": "ybqf",
-   "title": "Power armor return: with no fixed object loaded in the new spot's cell, the owner's frame falls back to the player's cell; a parked copy flashes at the old spot for 0.25 s when a waiting move lands",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 465
-  },
-  {
    "id": "yca5",
    "title": "A pre-placed crop or bed the host stored or scrapped before the session still stands in a friend's game",
    "kind": "bug",
@@ -8725,24 +8235,6 @@
    "priority": 3,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "yeyc",
-   "title": "Pre-save flush re-logs refs marked for deletion at every later save",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "",
-   "pr": 215
-  },
-  {
-   "id": "yf75",
-   "title": "Friendly fire ignores the shooter's difficulty: player-on-player hits are sent before fDiffMultHPByPC* and the victim's game applies none",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 477
   },
   {
    "id": "yf7u",
@@ -8763,29 +8255,12 @@
    "pr": 1131
   },
   {
-   "id": "ygna",
-   "title": "Travel autosave: read bSaveOnTravel from the Prefs collection's bare key before the ini file",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 7,
-   "note": "",
-   "pr": 216
-  },
-  {
    "id": "ygp4",
    "title": "Explosion mixed with gunfire on a friend's NPC can double-count damage: our recorded hit figures are pre-multiplier, so more of the blast is counted as ours",
    "kind": "bug",
    "priority": 2,
    "stage": 7,
    "note": "Fixed and merged"
-  },
-  {
-   "id": "yhpo",
-   "title": "Downed: the camera reads ~34,000 units from the player for a frame on a re-down ('away 33734')",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Logging merged; the fix itself is a separate item"
   },
   {
    "id": "yih9n",
@@ -8829,14 +8304,6 @@
    "note": ""
   },
   {
-   "id": "yo28",
-   "title": "Host made no Steam lobby once after a deploy (lobby=0, no 'Steam: hosting lobby' line); a redeploy fixed it",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed and shipped."
-  },
-  {
    "id": "yoyb",
    "title": "Moving a body by hand (grab) isn't shared: each player sees the corpse where their own game left it (Nexus, 0.23.2)",
    "kind": "bug",
@@ -8852,15 +8319,6 @@
    "priority": 2,
    "stage": 7,
    "note": ""
-  },
-  {
-   "id": "yqm3",
-   "title": "A knocked object that rolls on shows in the wrong place for a friend",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged for the next release; tested with the friend away from the object.",
-   "pr": 207
   },
   {
    "id": "yqz5",
@@ -8879,15 +8337,6 @@
    "stage": 7,
    "note": "",
    "pr": 279
-  },
-  {
-   "id": "yrbg",
-   "title": "Workshop belts: after a friend leaves, our copy of their belt stays shown running (a save then may keep it running)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 448
   },
   {
    "id": "ysfe",
@@ -9107,9 +8556,10 @@
    "id": "zh8z",
    "title": "Feature: one button that collects both players' logs into a zip (GitHub #624)",
    "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": "queued"
+   "priority": 2,
+   "stage": 5,
+   "note": "queued",
+   "pr": 1237
   },
   {
    "id": "zk7q",
