@@ -4393,7 +4393,7 @@ namespace DevCommands
 			return id ? NpcSync::DescribeMirror(*id) : "error: usage: mirror <refHex>";
 		}
 
-		// sneak [refHex]: how our player and the friends sneak, as their games say, and what the NPC has noticed of each.
+		// sneaking [refHex]: how our player and the friends sneak, as their games say, and what the NPC has noticed of each.
 		std::string SneakCommand(std::string_view a_args)
 		{
 			return Sneaking::Describe(ParseHex(a_args).value_or(0));
@@ -6631,7 +6631,7 @@ namespace DevCommands
 			Entry{ "motion", MotionInfo },
 			Entry{ "gear", Gear },
 			Entry{ "mirror", Mirror },
-			Entry{ "sneak", SneakCommand },
+			Entry{ "sneaking", SneakCommand },
 			Entry{ "rolls", RollsCommand },
 			Entry{ "ghosts", Ghosts },
 			Entry{ "wsreport", WsReport },

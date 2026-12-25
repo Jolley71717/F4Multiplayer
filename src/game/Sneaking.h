@@ -23,6 +23,6 @@ namespace Sneaking
 
 	[[nodiscard]] std::vector<std::vector<std::uint8_t>> TakeOutgoing();
 
-	// For the dev channel's `sneak`: our numbers and the friends', the counts, and with a reference what that NPC has noticed.
+	// For the dev channel's `sneaking`: our numbers and the friends', the counts, and with a reference what that NPC has noticed.
 	[[nodiscard]] std::string Describe(std::uint32_t a_ref = 0);
 }

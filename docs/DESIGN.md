@@ -3208,7 +3208,7 @@ player the real NPC has not noticed. Not seen in a game yet.
   log says so.
 - Not covered: a perk with a condition on the observer is reckoned with the player as the observer. An NPC already in a fight
   may keep its target through a Stealth Boy, as in the game itself.
-- `sneak [refHex]` on the dev channel: the numbers, the counts, and what that NPC has noticed of each player.
+- `sneaking [refHex]` on the dev channel: the numbers, the counts, and what that NPC has noticed of each player.
 
 ## Form IDs across load orders (common/FormIds.h, common/FormTranslate.h)
 
