@@ -6724,7 +6724,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   lobby, who's here, and five settings written back to the ini (`common/IniFile.h`, one line
   replaced). The button press is kept under a lock and acted on in the next frame, where the next
   page is created. See docs/MENU.md.
-- Friendly fire (`bFriendlyFire`, the host's setting, sent in `Welcome`): our hits on a stand-in
+- Friendly fire (`bFriendlyFire`, the host's setting, sent in `Welcome`, and since 0.38.0 as the host changes it: "Rules
+  changed as the session runs" below): our hits on a stand-in
   become `PlayerHit{byPlayer}` like an NPC's; the server drops them when it's off. Our replayed
   shots launch nothing, so each hit is only counted in the shooter's game. A friend's explosion, which goes off in our
   game too, and the fire it leaves hurt our player and our companions only when it is on (`FriendBlasts`, below the
@@ -6938,7 +6939,15 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   with `kNotAllowed` before the host's game hears of it, and tells each player whether they may as they join and at each
   change, and the host's game of everyone (kBuildRight 244). A player with no identity is never a chosen one. The host's
   setting is `sWhoBuilds` (`everyone`, `chosen`, `host`), and what a friend's game does with its right is under "Who may
-  build" of the shared workshop (tests/BuildRightTests.cpp). The downed ones (bleed-out and help
+  build" of the shared workshop (tests/BuildRightTests.cpp). Rules changed as the session runs (0.38.0): each of the
+  host's settings that counts at once goes to its server as the menu changes it (`Session::SendRules`, `HostAction::kSetRules`
+  with `LiveRules`: the rules, friendly fire, the shared radio, group VATS' speed and the most players). The server takes the ones
+  `SessionRules::WithLive` lets through, plays by them from there and tells every game (`SessionRulesChanged`: the rules and
+  friendly fire). A player on the ground gets up or bleeds out under the rules they went down with (`DownRules::Self`), and the
+  count of revives goes on. An enemy rolled already keeps its level. The most players counts for those who join after, and the
+  connections are made for eight from the start (`Server::Options::seats`). The rest wait for the next session, as a game sets
+  them up when it joins: the story, the quests, the loot, the gifts, the storage, the shared workshop, friends' own builds and
+  the saved session (tests/LiveRulesTests.cpp). The downed ones (bleed-out and help
   times, health, revives per fight or per window, the cooldown after getting up, helping only out of combat)
   are kept by DownRules::Self on the downed player's side: out of revives, or in the cooldown, the player is
   not made essential, so a lethal hit kills as it would alone. A fight is over 30 s after the player's last
@@ -8016,6 +8025,49 @@ thread. A right taken away with workshop mode open there leaves it (`RequestExit
 store, repair, move and job hints follow the right as well (`EditAllowed`). The host sets it on Session options or on Host
 controls, where the friends here are chosen: each press goes to its server (kSetBuilders) and the ticks are the server's
 answer. `wsmode` counts it (`door: hooks= mayBuild= refused= left=`). Not run in a game yet.
+
+**While the host is away from the settlement** (`common/WaitingBuilds.h`, the server's half; `src/game/WaitingOwn.h`, the friend's
+game's; `src/game/WaitingServed.h`, the host's game's). The host's game answers a request at a settlement it hasn't loaded with `kBenchNotLoaded`. The server then keeps a build,
+a wire, a scrap, a store, a move or a repair, tells the friend it waits (`kWaits`), and asks the host's game again every few
+seconds until it is done: one thing at a time at each settlement, in the order asked. No message says a settlement is loaded,
+as the same answer comes for a piece without its 3D; so one that isn't loaded lets those that don't depend on it go on, and is
+refused for good after ten rounds with the host there. Settlers' jobs, supply lines and moves don't wait. What may be asked is
+judged as it is asked (the right to build, the edit rule, the pace, the budget), not again when it is done: a right taken away
+later undoes nothing. The host's game gets it under a number of the server's own (`WAITING_SEQ` and up, never used twice, saved),
+so a repeat after a lost answer is known, with where the friend stood as they asked (`askedCell`, `askedWorldspace`, `askedAt`:
+the server's note, whatever the friend's game said).
+A waiting build stands as the friend's own piece, and is named by it: the request says its reference (`target`), and an edit or
+a wire names a waiting piece by its reference and its builder (`builder`, `toBuilder`). Their own later move or scrap of it is
+read from their piece reports. Another friend's scrap of it takes it away for everybody at once, and the host's game makes and
+scraps it later, so what it is worth lands in the host's workbench. An edit of a piece the host built is shown to everyone but
+the host's game at once, to joiners too, and undone if the host's game refuses it; a piece the settlement came with changes
+once it is done. New requests with the host there go straight to its game unless they touch something that waits.
+When a build is made its friend is answered `kApplied` as ever. The server also keeps "made, as this piece of the host's" until
+their game reports its own piece gone, and says so (`kWaitingPieces` 251, with what waits still, so that a game started anew
+leaves those standing) as they say whose world they play. At most 1000 wait at a settlement and 4000 in a session. All of it is
+in the session file (layout 58, written only once something waited); an entry of it that can't be read is left out alone.
+One the host's game never answers goes behind the others, and is given up after ten rounds in which others were done there. A
+builder who takes a piece back just while the host's game has it gets its cost back, and the host's game, which scraps it once
+made, yields material for it too: accepted, as the two can't be told apart in time. tests/WaitingBuildsTests.cpp plays it with three games.
+The friend's game, told that a build waits, keeps the piece standing and reports it as its own; unlike the wait for an answer,
+that one has no end. The player is told once at a settlement. They may move it (reported, so the host's game builds it where it
+stands now), scrap it, and stand other things on it. The end comes as an answer to the request's number or, in another run of
+the game, as a word that names the piece (`kWaitingPieces`). Either is done to the piece once it is loaded there
+(`WaitingFrame`): made, it is taken over as a copy (`Adopt`), unless something of the player's own that doesn't wait stands on it
+(`ChangedWhileWaiting`: theirs stays, and the host's is asked to go); scrapped by another friend, it goes; refused, it stays the
+player's own. A piece the game didn't keep itself is taken for the one meant only if it is of that object and stands within 16
+units of the place (`IsMeant`), as the player may have loaded a save from before it. All the named pieces that are here are put
+in the book before any is acted on (`Recognise`), or a lamp would count as the player's own on a table that is taken over first. A wire to a waiting piece is taken off and
+not asked, as it would be cut when the piece is taken over (`WireKind::kWaits`); it can be strung once the host has been there.
+The engine takes a piece away with what it stood on and tells nobody, so those that wait are looked at in turn, and one that is
+gone by the audit's rules is reported scrapped (`Absence`). `wsmode` counts it (`away: told= builds= edits= words= adopted=
+removed= gone= wiresOff=`). Not run in a game yet; tests/WaitingOwnTests.cpp has the rules.
+The host's game knows a request that waited by its number. It judges nearness by where the friend stood as they asked, and
+doesn't judge the edit rule again. A repeat of one it did is answered as it went (`Served`), and a build with no memory of it
+(the game crashed or started again after making it) is answered with the piece of its object that stands at its spot, within 4
+units and at the same angles, unless that one was made for another request (`GaveToAnother`). The same refusal, which comes every
+few seconds while the host is away, is logged once. Once nothing more was built for 8 s, the host is told how many pieces each
+friend built (`Built`). tests/WaitingServedTests.cpp has the rules.
 
 **A build (phase 1).** The friend's workshop mode places the piece as ever (they paid for it, from the shared bench when
 storage is shared). Its placed event, under the rule, becomes a numbered request instead of a report

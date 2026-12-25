@@ -414,6 +414,14 @@ i 25 Game FadeOutGame ::nonevar True True 1 1
 		return dir;
 	}
 
+	// Where the masters with hand tables stand in the load order: its place, then StageRules::File. Not the same on a PC without
+	// every add-on, or with other plugins. LoadOrder fills it from the plugins its quests name.
+	std::map<Form, Form>& MasterPlaces()
+	{
+		static std::map<Form, Form> places;
+		return places;
+	}
+
 	// The load order's facts; a_dialogue false: no scene, topic or line (what the first shadow runs had)
 	std::optional<Installed> LoadOrder(std::string& a_why, const std::filesystem::path& a_mod = {})
 	{
@@ -449,6 +457,13 @@ i 25 Game FadeOutGame ::nonevar True True 1 1
 				in.shaped.sources[Hex(w[1])].fragments.push_back({ std::stoi(w[2]), std::stoi(w[3]), w[4], w[5] });
 			}
 		}
+		MasterPlaces().clear();
+		for (const auto& [form, q] : in.quests) {
+			static constexpr std::array<std::string_view, 4> MASTERS{ "Fallout4.esm", "DLCCoast.esm", "DLCRobot.esm", "DLCNukaWorld.esm" };  // in StageRules::File's order
+			if (const auto at = std::ranges::find_if(MASTERS, [&](std::string_view a_name) { return QuestFacts::Same(a_name, q.plugin); }); at != MASTERS.end()) {
+				MasterPlaces()[form >> 24] = static_cast<Form>(at - MASTERS.begin());
+			}
+		}
 		for (auto& [form, q] : in.quests) {
 			const auto& facts = in.shaped.world.quests.at(form);
 			q.untyped.type = static_cast<std::int8_t>(facts.type);
@@ -475,12 +490,12 @@ i 25 Game FadeOutGame ::nonevar True True 1 1
 		return in;
 	}
 
-	// StageRules::File << 24 | local for a master's form, by its place in the official load order; others as they are
+	// StageRules::File << 24 | local for a master's form, by its place in the load order LoadOrder read; others as they are
 	Form MasterKey(Form a_form)
 	{
-		static const std::map<Form, Form> FILES{ { 0, 0 }, { 3, 1 }, { 1, 2 }, { 6, 3 } };
-		const auto it = FILES.find(a_form >> 24);
-		return it == FILES.end() ? (a_form >> 24 < 0xFE ? a_form | 0x80000000u : a_form) : it->second << 24 | (a_form & 0xFFFFFF);
+		const auto& files = MasterPlaces();
+		const auto  it = files.find(a_form >> 24);
+		return it == files.end() ? (a_form >> 24 < 0xFE ? a_form | 0x80000000u : a_form) : it->second << 24 | (a_form & 0xFFFFFF);
 	}
 
 	QuestClassifierReport::Judged JudgedOf(Form a_quest, int a_stage, const QuestClassifier::Verdict& a_v)
@@ -1478,8 +1493,10 @@ TEST("quest filter: of the installed game's quests of no type, the rule lets in 
 		return;
 	}
 	std::size_t untyped = 0, let = 0, vault = 0, missed = 0;
+	bool        vaultHere = false;  // the add-on with Vault 88 is installed
 	for (const auto& [form, q] : in->quests) {
 		const auto& facts = in->shaped.world.quests.at(form);
+		vaultHere |= facts.editorId.starts_with("DLC06");
 		if (facts.type != 0) {
 			continue;
 		}
@@ -1501,7 +1518,7 @@ TEST("quest filter: of the installed game's quests of no type, the rule lets in 
 	}
 	Test::Print("  %zu quests of no type in the story masters: %zu let in, %zu of SAFE's with objectives left out; %zu of Vault 88's let in\n", untyped, let, missed, vault);
 	CHECK(let >= 25);
-	CHECK(vault == 8);
+	CHECK(vault == (vaultHere ? 8u : 0u));
 }
 
 TEST("quest classifier: a mod kept outside the game, F4MP_QUESTFACTS_MOD its plugin's path: its stories, stage by stage (skipped without it)")

@@ -512,6 +512,8 @@ namespace UiPages
 		void ShowJoinWaiting(std::size_t a_page);
 		void ShowBuilders(std::size_t a_page);
 		const UiSettingsRows::Row& WhoBuildsRow();
+		const UiSettingsRows::Row& FriendlyFireRow();
+		void ChooseValue(const UiSettingsRows::Row& a_row, std::string_view a_value);
 
 		// Sends a_command, then shows a_show once the server has answered (a_done hears the answer first), or after a
 		// moment without one. Not hosting any more: the main page.
@@ -1028,6 +1030,12 @@ namespace UiPages
 			}
 			entries.push_back({ Text::Format("menu.hc_players", { { "n", others } }), [] { ShowHostPlayers(0); }, Text::Get("menu.hc_pick_player") });
 			entries.push_back({ Text::Format("menu.hc_builders", { { "state", UiSettingsRows::Shown(WhoBuildsRow(), Config::Get()) } }), [] { ShowBuilders(0); }, Text::Get("menu.who_builds_what") });
+			entries.push_back({ Text::Format("menu.setting_button", { { "name", Text::Get("menu.friendly_fire") }, { "state", OnOff(Config::Get().friendlyFire) } }), [a_page] {
+								   ChooseValue(FriendlyFireRow(), Config::Get().friendlyFire ? "false" : "true");
+								   nextPage.keepRow = true;
+								   ShowHostControls(a_page);
+							   },
+				Text::Get("menu.friendly_fire_what") });
 			entries.push_back({ Text::Get(info->locked ? "menu.hc_unlock" : "menu.hc_lock"), [locked = info->locked, a_page] {
 								   HostDo({ locked ? Protocol::HostAction::kUnlock : Protocol::HostAction::kLock }, [a_page] {
 									   nextPage.keepRow = true;
@@ -1518,6 +1526,9 @@ namespace UiPages
 			} else if (key == "sWhoBuilds") {
 				(void)Session::SendBuilders({});  // while hosting, at once; otherwise the next session hosted starts with it
 			}
+			if (UiSettingsRows::IsHost(a_row.page) && a_row.applies == UiSettingsRows::Applies::kNow) {
+				(void)Session::SendRules();  // the same way
+			}
 			// bQuestClassifierShadow needs nothing here: QuestClassifierGame::OnGameLoaded reads it at the next game loaded, and
 			// it judges once per game start (a run already made in this one is not made again).
 		}
@@ -1658,6 +1669,12 @@ namespace UiPages
 		const UiSettingsRows::Row& WhoBuildsRow()
 		{
 			static const auto& row = *std::ranges::find(UiSettingsRows::ROWS, std::string_view{ "sWhoBuilds" }, [](const auto& a_row) { return std::string_view{ a_row.key }; });
+			return row;
+		}
+
+		const UiSettingsRows::Row& FriendlyFireRow()
+		{
+			static const auto& row = *std::ranges::find(UiSettingsRows::ROWS, std::string_view{ "bFriendlyFire" }, [](const auto& a_row) { return std::string_view{ a_row.key }; });
 			return row;
 		}
 

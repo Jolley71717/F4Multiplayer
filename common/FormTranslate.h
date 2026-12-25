@@ -951,7 +951,13 @@ namespace FormTranslate
 			// (the host's game could make nothing of it, and the friend's piece stays their own, as before the rule). The asker is told
 			// so at once: by the server (handleWorkshopRequest) for what the host's game lacks, by their own game
 			// (WorkshopSync::Unsent) for what the session's table lacks.
-			Apply<WorkshopRequest>(a_packet, ctx, DecodeWorkshopRequest, [&](WorkshopRequest& m) { return ctx.Key(m.workshop) && ctx.Key(m.base) && ctx.Key(m.wireFrom) && ctx.Key(m.wireTo) && ctx.Key(m.target) && ctx.Key(m.settler); }, typed);
+			Apply<WorkshopRequest>(a_packet, ctx, DecodeWorkshopRequest, [&](WorkshopRequest& m) { return ctx.Key(m.workshop) && ctx.Key(m.base) && ctx.Key(m.wireFrom) && ctx.Key(m.wireTo) && ctx.Key(m.target) && ctx.Key(m.settler) && (ctx.Detail(m.askedCell), ctx.Detail(m.askedWorldspace), true); }, typed);
+			break;
+		case MessageType::kWaitingPieces:
+			Apply<WaitingPieces>(a_packet, ctx, DecodeWaitingPieces, [&](WaitingPieces& m) {
+				ctx.Entries(m.pieces, [&](WaitingPiece& a_entry) { return ctx.Key(a_entry.refId) && ctx.Key(a_entry.workshop) && ctx.Key(a_entry.base) && ctx.Key(a_entry.made); });
+				return !m.pieces.empty();
+			}, plain);
 			break;
 		case MessageType::kReportWorkshopAnswer:
 		case MessageType::kWorkshopAnswer:

@@ -1866,6 +1866,9 @@ namespace Sim
 		case MT::kBuildRight:  // who may build at the host's settlements, after the welcome and on each change
 			unless(Protocol::DecodeBuildRight(a_data).has_value());
 			break;
+		case MT::kWaitingPieces:  // our own pieces that wait for the host's game, or that it made
+			unless(Protocol::DecodeWaitingPieces(a_data).has_value());
+			break;
 		case MT::kHostInfo:  // the host controls' state, to the host's game
 			unless(Protocol::DecodeHostInfo(a_data).has_value());
 			break;

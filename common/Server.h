@@ -29,6 +29,8 @@ public:
 	{
 		std::uint16_t port = 7779;
 		std::size_t   maxPlayers = 4;
+		std::size_t   seats = 0;  // connections are made for this many at least, so the host can raise maxPlayers as the session runs
+		[[nodiscard]] std::size_t Seats() const { return maxPlayers < seats ? seats : maxPlayers; }
 		std::string   password;  // empty = no password
 
 		// The only source addresses that may connect over UDP, as the setting is written (common/AddressAllowList.h: IPv4

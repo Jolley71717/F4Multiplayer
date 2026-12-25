@@ -4311,6 +4311,11 @@ namespace WorldSync
 		lootRule.OnSessionLeft();
 	}
 
+	bool OnFriendlyFire(bool a_on)
+	{
+		return friendlyFire.exchange(a_on) != a_on;
+	}
+
 	bool FriendlyFire()
 	{
 		return friendlyFire.load(std::memory_order_relaxed);

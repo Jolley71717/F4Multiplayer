@@ -399,7 +399,10 @@ namespace Protocol
 	//   239, 240  what a blow must take to put a player down (kReportVitals, kPlayerVitals)
 	//   241, 242  what a player's ping means, or that it is gone (kPingWord, kPingWordOf)
 	//   243, 244  who may build at the host's settlements (kSetBuilders, kBuildRight)
-	//   245-252   on other open pull requests
+	//   245-248   friends' logs in a bug report (another branch)
+	//   249, 250  trading with a friend (another branch)
+	//   251       what waits of a friend's builds while the host is away (kWaitingPieces)
+	//   252       the piece a friend is placing (another branch)
 	//   253       how a player sneaks, and what an NPC has noticed of them (kSneak, the same number both ways)
 	//   254       the next free value. The type is one byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
@@ -585,6 +588,7 @@ namespace Protocol
 		kPlayerGrab = 238,        // an NPC another game runs grabbed a player there, or let go (PlayerGrab, with that game's player): played here on our copies, or on our player
 		kPlayerVitals = 240,      // another player's (PlayerVitals)
 		kBuildRight = 244,        // whether a player may build at the host's settlements (BuildRight): to that player, and to the host's game
+		kWaitingPieces = 251,     // to a builder who is back: which of their own pieces still wait for the host's game, which it made meanwhile, and which are gone (WaitingPieces)
 		kKillMove = 204,          // another game's player or NPC began a paired kill move (KillMove, with the server's id): played here on our copies
 		kQuestAliasDeaths = 205,  // the quest aliases whose creature died in the session, all of them (QuestAliasDeaths): a new one of ours from such an alias is killed quietly, never shared
 		kBuiltStates = 210,       // the open state of another player's switches and built doors in their game (BuiltStates): their copies here are set so
@@ -895,7 +899,36 @@ namespace Protocol
 			return out;
 		}
 
+		// These rules with the ones of a_asked that may change as the session runs. The rest stay as the session began with
+		// them: what they keep apart or bring together (the story's catch-up, loot, storage, the settlements' pieces) is set up
+		// as a game joins. Who may build has a message of its own (SetBuilders).
+		[[nodiscard]] SessionRules WithLive(const SessionRules& a_asked) const
+		{
+			auto out = a_asked;
+			out.quests = quests;
+			out.perPlayerLoot = perPlayerLoot;
+			out.containerGifts = containerGifts;
+			out.sharedStorage = sharedStorage;
+			out.sharedWorkshop = sharedWorkshop;
+			out.shareGuestBuilds = shareGuestBuilds;
+			out.whoBuilds = whoBuilds;
+			return out.Clamped();
+		}
+
 		bool operator==(const SessionRules&) const = default;
+	};
+
+	// What the host may change as the session runs, all of it at once (HostAction::kSetRules): the rules (those of
+	// SessionRules::WithLive), and what the server alone or the welcome carries.
+	struct LiveRules
+	{
+		SessionRules rules;
+		bool         friendlyFire = false;
+		bool         sharedRadio = true;
+		float        groupVatsSpeed = 0.0f;  // 0 = off (TimeScaleBook::GroupSpeed)
+		std::uint8_t maxPlayers = 4;         // for those who join from now on: nobody is sent away
+
+		bool operator==(const LiveRules&) const = default;
 	};
 
 	// Host controls (protocol 42). Only the host's own game may send kHostCommand and kRequestHostInfo (the server
@@ -910,10 +943,11 @@ namespace Protocol
 		kSetPassword = 6,  // password; "" = none
 		kAdmit = 7,        // playerId: a joiner by address who waits (HostInfo::Waiting::id): let in
 		kRefuse = 8,       // playerId: the same, turned away
+		kSetRules = 9,     // rules: the ones that may change as the session runs (LiveRules); every game is told (SessionRulesChanged)
 	};
 	[[nodiscard]] constexpr bool IsHostAction(std::uint8_t a_value)
 	{
-		return a_value >= static_cast<std::uint8_t>(HostAction::kKick) && a_value <= static_cast<std::uint8_t>(HostAction::kRefuse);
+		return a_value >= static_cast<std::uint8_t>(HostAction::kKick) && a_value <= static_cast<std::uint8_t>(HostAction::kSetRules);
 	}
 
 	struct HostCommand
@@ -922,6 +956,7 @@ namespace Protocol
 		std::uint32_t playerId = 0;
 		std::uint64_t ban = 0;
 		std::string   password;  // at most MAX_PASSWORD_LENGTH
+		LiveRules     rules;     // with kSetRules alone (the others leave it out)
 
 		bool operator==(const HostCommand&) const = default;
 	};
@@ -1048,12 +1083,13 @@ namespace Protocol
 		std::uint32_t hostId = 0;
 	};
 
-	// kSessionRules: the session's rules, changed while it runs (the dev channel's `rules set` on the host, for the rig: a
-	// rule tried both ways without hosting again). The same bytes as the welcome's rules. Each game plays by them from here,
-	// as it would have from a welcome that carried them.
+	// kSessionRules: the session's rules, changed while it runs (by the host's menu, or the dev channel's `rules set` on the
+	// host, for the rig: a rule tried both ways without hosting again). The same bytes as the welcome's rules, then whether
+	// players can hurt each other. Each game plays by them from here, as it would have from a welcome that carried them.
 	struct SessionRulesChanged
 	{
 		SessionRules rules;
+		bool         friendlyFire = false;
 	};
 
 	struct Reject
@@ -2229,6 +2265,15 @@ namespace Protocol
 		return "?";
 	}
 
+	//
+	// While the host is away from that settlement the server keeps the request (common/WaitingBuilds.h) and asks the host's game
+	// later, under a number of its own: WAITING_SEQ and up, which no friend's game may use. The host's game knows by it that
+	// the friend may be anywhere by now, and goes by where they stood as they asked (askedAt, the server's note). A build
+	// names the friend's own piece (target: its reference in their world), and that is how a wire's end or an edit names it
+	// while it waits: that reference, and who built it (builder for the target or wireFrom, toBuilder for wireTo; 0: a piece
+	// of the host's).
+	inline constexpr std::uint32_t WAITING_SEQ = 0x8000'0000;
+
 	struct WorkshopRequest
 	{
 		std::uint32_t        playerId = 0;  // who asks (the server sets it)
@@ -2241,8 +2286,13 @@ namespace Protocol
 		float                scale = 1.0f;
 		std::uint32_t        wireFrom = 0;  // kWire: the host's pieces at each end
 		std::uint32_t        wireTo = 0;
-		std::uint32_t        target = 0;    // kScrap, kStore, kMove, kRepair: the host's piece. kAssign: the host's piece the settler is given. kSupplyLine, kTransfer: the location it goes to
+		std::uint32_t        target = 0;    // kBuild: the friend's own piece (0: not said). kScrap, kStore, kMove, kRepair: the host's piece. kAssign: the host's piece the settler is given. kSupplyLine, kTransfer: the location it goes to
 		std::uint32_t        settler = 0;   // kAssign, kSupplyLine, kTransfer: the settler, as the session knows it (a plugin's NPC, or a spawn id)
+		std::uint32_t        builder = 0;   // whose piece the target or wireFrom is, while it waits (0: the host's)
+		std::uint32_t        toBuilder = 0; // ...and wireTo
+		std::uint32_t        askedCell = 0;  // the server's: where the friend stood as they asked (PlayerState's cell, worldspace, place); all 0 as they send it
+		std::uint32_t        askedWorldspace = 0;
+		std::array<float, 3> askedAt{};
 
 		bool operator==(const WorkshopRequest&) const = default;
 	};
@@ -2281,8 +2331,9 @@ namespace Protocol
 			kNoLocalLeader,   // the host's game: its player lacks Local Leader (a supply line needs it)
 			kAlreadyLinked,   // the host's game: a supply line already links the two settlements (it would be a second one)
 			kNoSuchForm,      // the server: the host's game lacks the plugin of something the request names, so its game would never see it (0.36.0)
+			kWaits,           // the server: the host isn't near that settlement; the request is kept and done once they are (common/WaitingBuilds.h). Another answer to the same request comes then
 		};
-		static constexpr Why LAST_WHY = Why::kNoSuchForm;
+		static constexpr Why LAST_WHY = Why::kWaits;
 
 		std::uint32_t seq = 0;
 		std::uint32_t playerId = 0;
@@ -2293,6 +2344,41 @@ namespace Protocol
 
 		bool operator==(const WorkshopAnswer&) const = default;
 	};
+
+	// kWaitingPieces: pieces in the world the player plays now that they built at the host's settlements while the host was away.
+	// Sent as their game says whose world it is, as one of them is done while they play another run of their game, and as
+	// another friend moves one. The piece is theirs by its reference and only if its base is this one, and, made or gone, it
+	// stands at this place: another save may have another piece there.
+	struct WaitingPiece
+	{
+		enum class State : std::uint8_t
+		{
+			kWaits = 0,  // stays standing as their own, at this place
+			kMade,       // the host's game made it (made): theirs is taken over as a copy of that
+			kGone,       // another friend scrapped it: theirs goes
+		};
+		static constexpr State LAST_STATE = State::kGone;
+
+		std::uint32_t        refId = 0;  // in their own world
+		State                state = State::kWaits;
+		std::uint32_t        workshop = 0;
+		std::uint32_t        base = 0;
+		std::array<float, 3> position{};
+		std::array<float, 3> rotation{};
+		std::uint32_t        made = 0;  // kMade: the host's piece
+
+		bool operator==(const WaitingPiece&) const = default;
+	};
+
+	struct WaitingPieces
+	{
+		std::uint32_t             hostId = 0;  // whose pieces `made` are
+		std::vector<WaitingPiece> pieces;
+
+		bool operator==(const WaitingPieces&) const = default;
+	};
+
+	inline constexpr std::size_t MAX_WAITING_PIECES_PER_PACKET = 100;
 
 	constexpr const char* Name(WorkshopAnswer::Why a_why)
 	{
@@ -2351,6 +2437,8 @@ namespace Protocol
 			return "a supply line links them already";
 		case WorkshopAnswer::Why::kNoSuchForm:
 			return "the host's game lacks its plugin";
+		case WorkshopAnswer::Why::kWaits:
+			return "waits until the host is near";
 		}
 		return "unknown";
 	}
@@ -3936,6 +4024,9 @@ namespace Protocol
 		return LoadOrderRequest{};
 	}
 
+	inline void         WriteRules(Writer& a_w, const SessionRules& a_rules);
+	inline SessionRules ReadRules(Reader& a_r);
+
 	inline std::vector<std::uint8_t> Encode(const HostCommand& a_msg)
 	{
 		Writer w{ MessageType::kHostCommand };
@@ -3943,6 +4034,13 @@ namespace Protocol
 		w.U32(a_msg.playerId);
 		w.U64(a_msg.ban);
 		w.Str(a_msg.password, MAX_PASSWORD_LENGTH);
+		if (a_msg.action == HostAction::kSetRules) {
+			WriteRules(w, a_msg.rules.rules);
+			w.U8(a_msg.rules.friendlyFire ? 1 : 0);
+			w.U8(a_msg.rules.sharedRadio ? 1 : 0);
+			w.F32(a_msg.rules.groupVatsSpeed);
+			w.U8(a_msg.rules.maxPlayers);
+		}
 		return w.Data();
 	}
 
@@ -3955,6 +4053,16 @@ namespace Protocol
 		msg.playerId = r.U32();
 		msg.ban = r.U64();
 		msg.password = r.Str(MAX_PASSWORD_LENGTH);
+		if (action == static_cast<std::uint8_t>(HostAction::kSetRules)) {
+			msg.rules.rules = ReadRules(r);
+			msg.rules.friendlyFire = r.U8() != 0;
+			msg.rules.sharedRadio = r.U8() != 0;
+			msg.rules.groupVatsSpeed = r.F32();
+			msg.rules.maxPlayers = r.U8();
+			if (!std::isfinite(msg.rules.groupVatsSpeed) || msg.rules.maxPlayers == 0) {
+				return std::nullopt;
+			}
+		}
 		if (!r.Ok() || !r.AtEnd() || !IsHostAction(action)) {
 			return std::nullopt;
 		}
@@ -4260,6 +4368,7 @@ namespace Protocol
 	{
 		Writer w{ MessageType::kSessionRules };
 		WriteRules(w, a_msg.rules);
+		w.U8(a_msg.friendlyFire ? 1 : 0);
 		return w.Data();
 	}
 
@@ -4268,6 +4377,7 @@ namespace Protocol
 		Reader r{ a_data };
 		r.U8();
 		SessionRulesChanged msg{ ReadRules(r) };
+		msg.friendlyFire = r.U8() != 0;
 		if (!r.Ok() || !r.AtEnd()) {
 			return std::nullopt;
 		}
@@ -6206,6 +6316,17 @@ namespace Protocol
 		if (a_msg.seq == 0 || a_msg.workshop == 0 || !WorkshopRequestOp::IsKnown(a_msg.op)) {
 			return false;
 		}
+		// Whose piece an end is: only an edit's target and a wire's ends have a builder, and only a piece made at run time.
+		const bool wire = a_msg.op == WorkshopRequestOp::kWire;
+		if (a_msg.builder != 0 && !(wire && (a_msg.wireFrom >> 24) == 0xFF) && !(WorkshopRequestOp::IsEdit(a_msg.op) && (a_msg.target >> 24) == 0xFF)) {
+			return false;
+		}
+		if (a_msg.toBuilder != 0 && !(wire && (a_msg.wireTo >> 24) == 0xFF)) {
+			return false;
+		}
+		if (!std::ranges::all_of(a_msg.askedAt, [](float a_v) { return std::isfinite(a_v); })) {
+			return false;
+		}
 		if (WorkshopRequestOp::IsTransfer(a_msg.op)) {
 			return IsActorRef(a_msg.settler) && a_msg.target != 0 && (a_msg.target >> 24) != 0xFF && a_msg.target != a_msg.workshop && a_msg.base == 0 && a_msg.wireFrom == 0 &&
 			       a_msg.wireTo == 0;
@@ -6230,11 +6351,11 @@ namespace Protocol
 			}
 			return true;
 		}
-		if (a_msg.target != 0) {
-			return false;
+		if (wire) {
+			return a_msg.target == 0 && a_msg.wireFrom != 0 && a_msg.wireTo != 0 && (a_msg.wireFrom != a_msg.wireTo || a_msg.builder != a_msg.toBuilder) && a_msg.base == 0;
 		}
-		if (a_msg.op == WorkshopRequestOp::kWire) {
-			return a_msg.wireFrom != 0 && a_msg.wireTo != 0 && a_msg.wireFrom != a_msg.wireTo && a_msg.base == 0;
+		if (a_msg.target != 0 && (a_msg.target >> 24) != 0xFF) {
+			return false;  // a build: the friend's own piece, made at run time
 		}
 		if (a_msg.base == 0 || (a_msg.base >> 24) == 0xFF || a_msg.wireFrom != 0 || a_msg.wireTo != 0) {
 			return false;
@@ -6267,6 +6388,13 @@ namespace Protocol
 		w.U32(a_msg.wireTo);
 		w.U32(a_msg.target);
 		w.U32(a_msg.settler);
+		w.U32(a_msg.builder);
+		w.U32(a_msg.toBuilder);
+		w.U32(a_msg.askedCell);
+		w.U32(a_msg.askedWorldspace);
+		for (const float v : a_msg.askedAt) {
+			w.F32(v);
+		}
 		return w.Data();
 	}
 
@@ -6291,9 +6419,185 @@ namespace Protocol
 		msg.wireTo = r.U32();
 		msg.target = r.U32();
 		msg.settler = r.U32();
+		msg.builder = r.U32();
+		msg.toBuilder = r.U32();
+		msg.askedCell = r.U32();
+		msg.askedWorldspace = r.U32();
+		for (float& v : msg.askedAt) {
+			v = r.F32();
+		}
 		if (!r.Ok() || !r.AtEnd() || !IsValid(msg)) {
 			return std::nullopt;
 		}
+		return msg;
+	}
+
+	// At most MAX_WAITING_PIECES_PER_PACKET (any more are left off: the server splits them).
+	inline std::vector<std::uint8_t> Encode(const WaitingPieces& a_msg)
+	{
+		Writer     w{ MessageType::kWaitingPieces };
+		const auto count = (std::min)(a_msg.pieces.size(), MAX_WAITING_PIECES_PER_PACKET);
+		w.U32(a_msg.hostId);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& piece = a_msg.pieces[i];
+			w.U32(piece.refId);
+			w.U8(std::to_underlying(piece.state));
+			w.U32(piece.workshop);
+			w.U32(piece.base);
+			for (const float v : piece.position) {
+				w.F32(v);
+			}
+			for (const float v : piece.rotation) {
+				w.F32(v);
+			}
+			w.U32(piece.made);
+		}
+		return w.Data();
+	}
+
+	// None if a piece is none made at run time, stands nowhere, or says the host's game made it without its piece.
+	inline std::optional<WaitingPieces> DecodeWaitingPieces(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		WaitingPieces msg;
+		msg.hostId = r.U32();
+		const std::size_t count = r.U8();
+		if (!r.Ok() || count == 0 || count > MAX_WAITING_PIECES_PER_PACKET) {
+			return std::nullopt;
+		}
+		msg.pieces.resize(count);
+		for (auto& piece : msg.pieces) {
+			piece.refId = r.U32();
+			const auto state = r.U8();
+			piece.state = static_cast<WaitingPiece::State>(state);
+			piece.workshop = r.U32();
+			piece.base = r.U32();
+			for (float& v : piece.position) {
+				v = r.F32();
+			}
+			for (float& v : piece.rotation) {
+				v = r.F32();
+			}
+			piece.made = r.U32();
+			if (!r.Ok() || (piece.refId >> 24) != 0xFF || state > std::to_underlying(WaitingPiece::LAST_STATE) || piece.workshop == 0 || piece.base == 0 ||
+				(piece.state == WaitingPiece::State::kMade) != (piece.made != 0 && msg.hostId != 0) ||
+				!std::ranges::all_of(piece.position, [](float a_v) { return InWorld(a_v); }) || !std::ranges::all_of(piece.rotation, [](float a_v) { return std::isfinite(a_v); })) {
+				return std::nullopt;
+			}
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// The server's session file since its layout 58 (SessionFile::WAITING_BUILDS): a request that waits, as the host's game is
+	// asked it, with what the server knows of it besides.
+	struct KeptWaiting
+	{
+		WorkshopRequest request;
+		WorkshopRequest original;         // as the friend asked it
+		std::uint64_t   character = 0;    // whose world a build's own piece is in
+		std::uint64_t   fromCharacter = 0;  // ...the piece the target or wireFrom names, and wireTo
+		std::uint64_t   toCharacter = 0;
+		std::uint32_t   fromPlayer = 0;   // whose those are (0: the host's)
+		std::uint32_t   toPlayer = 0;
+		std::uint8_t    flags = 0;        // kMayHaveRun, kGone
+
+		static constexpr std::uint8_t kMayHaveRun = 1 << 0;
+		static constexpr std::uint8_t kGone = 1 << 1;
+
+		bool operator==(const KeptWaiting&) const = default;
+	};
+
+	// ...and a build done or scrapped that its builder hasn't been told of: a WaitingPieces of that one piece, with whose it is.
+	struct KeptOwed
+	{
+		std::uint32_t player = 0;
+		std::uint64_t character = 0;
+		WaitingPiece  piece;
+
+		bool operator==(const KeptOwed&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> EncodeKeptWaiting(const KeptWaiting& a_msg)
+	{
+		Writer     w{ MessageType::kWorkshopRequest };
+		const auto request = Encode(a_msg.request, MessageType::kWorkshopRequest);
+		const auto original = Encode(a_msg.original, MessageType::kWorkshopRequest);
+		for (const auto* packet : { &request, &original }) {
+			w.U8(static_cast<std::uint8_t>(packet->size()));
+			for (const auto byte : *packet) {
+				w.U8(byte);
+			}
+		}
+		w.U64(a_msg.character);
+		w.U64(a_msg.fromCharacter);
+		w.U64(a_msg.toCharacter);
+		w.U32(a_msg.fromPlayer);
+		w.U32(a_msg.toPlayer);
+		w.U8(a_msg.flags);
+		return w.Data();
+	}
+
+	inline std::optional<KeptWaiting> DecodeKeptWaiting(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		KeptWaiting msg;
+		for (auto* request : { &msg.request, &msg.original }) {
+			std::vector<std::uint8_t> packet(r.U8());
+			for (auto& byte : packet) {
+				byte = r.U8();
+			}
+			const auto decoded = r.Ok() && !packet.empty() ? DecodeWorkshopRequest(packet) : std::nullopt;
+			if (!decoded) {
+				return std::nullopt;
+			}
+			*request = *decoded;
+		}
+		msg.character = r.U64();
+		msg.fromCharacter = r.U64();
+		msg.toCharacter = r.U64();
+		msg.fromPlayer = r.U32();
+		msg.toPlayer = r.U32();
+		msg.flags = r.U8();
+		if (!r.Ok() || !r.AtEnd() || msg.request.seq < WAITING_SEQ || msg.original.seq >= WAITING_SEQ || msg.request.op != msg.original.op || msg.request.op > WorkshopRequestOp::kRepair ||
+			msg.request.playerId == 0 || msg.flags > (KeptWaiting::kMayHaveRun | KeptWaiting::kGone)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> EncodeKeptOwed(const KeptOwed& a_msg)
+	{
+		Writer w{ MessageType::kWaitingPieces };
+		w.U32(a_msg.player);
+		w.U64(a_msg.character);
+		for (const auto byte : Encode(WaitingPieces{ 1, { a_msg.piece } })) {
+			w.U8(byte);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<KeptOwed> DecodeKeptOwed(std::span<const std::uint8_t> a_data)
+	{
+		constexpr std::size_t HEAD = 1 + sizeof(std::uint32_t) + sizeof(std::uint64_t);
+		if (a_data.size() <= HEAD) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		KeptOwed msg;
+		msg.player = r.U32();
+		msg.character = r.U64();
+		const auto word = DecodeWaitingPieces(a_data.subspan(HEAD));
+		if (!word || word->pieces.size() != 1 || word->pieces[0].state == WaitingPiece::State::kWaits || msg.player == 0) {
+			return std::nullopt;
+		}
+		msg.piece = word->pieces[0];
 		return msg;
 	}
 
