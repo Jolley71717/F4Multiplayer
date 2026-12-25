@@ -97,7 +97,7 @@ namespace
 		void Handle(const Packets& a_packets)
 		{
 			for (const auto& packet : a_packets) {
-				if (packet[0] == Type(MT::kActorOwners)) {
+				if (Protocol::PeekType(packet) == MT::kActorOwners) {
 					const auto batch = Protocol::DecodeOwners(packet);
 					REQUIRE(batch);
 					for (const auto& entry : *batch) {
@@ -107,13 +107,13 @@ namespace
 							owners[entry.refId] = entry.playerId;
 						}
 					}
-				} else if (packet[0] == Type(MT::kPlayerStates)) {
+				} else if (Protocol::PeekType(packet) == MT::kPlayerStates) {
 					const auto batch = Protocol::DecodePlayerStates(packet);
 					REQUIRE(batch);
 					for (const auto& entry : batch->players) {
 						lastStates[entry.playerId] = entry.state;
 					}
-				} else if (packet[0] == Type(MT::kActorStatesRelay)) {
+				} else if (Protocol::PeekType(packet) == MT::kActorStatesRelay) {
 					const auto states = Protocol::DecodeActorStates(packet);
 					REQUIRE(states);
 					for (const auto& state : *states) {

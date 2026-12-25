@@ -63,6 +63,7 @@
 #include "game/RefTag.h"
 #include "game/RemoteEdits.h"
 #include "game/Spawns.h"
+#include "game/Together.h"
 #include "game/WeaponFire.h"
 
 #include <atomic>
@@ -152,6 +153,7 @@ namespace RemotePlayers
 			std::uint32_t        registeredId = 0;
 			std::uint8_t         health = 100;
 			bool                 downed = false;
+			bool                 healthTold = false;  // by their game as it is now: not before their first status, nor from a load's start until the first after it
 			std::string          shownName;  // the name tag currently on the stand-in
 			Clock::time_point    knownAt{};    // when we first heard of them
 			bool                 lightOn = false;  // their Pip-Boy light
@@ -1885,7 +1887,7 @@ namespace RemotePlayers
 		constexpr auto HOLD_LOG_INTERVAL = 10s;
 		void CheckHold(RemotePlayer& a_player, RE::Actor* a_actor, const RE::NiPoint3& a_target, float a_speed, Clock::time_point a_now)
 		{
-			if (GrabSync::Has(a_actor)) {
+			if (GrabSync::Has(a_actor) || Together::PlaceOf(a_player.id)) {
 				a_player.lastTarget.reset();  // the pair places it; afresh once it is over
 				return;
 			}
@@ -3231,6 +3233,7 @@ namespace RemotePlayers
 			return;
 		}
 		++loadsHeard;
+		remote.healthTold = false;  // a death's load brings them back up, before their next status says so
 		REX::INFO("RemotePlayers: player {}'s game starts {} (their last state before it is {}): their stand-in goes, and the NPCs their game runs are held still until a later state of theirs comes",
 			a_notice.playerId, LoadingNotice::KindName(a_notice.kind), a_notice.lastSequence);
 	}
@@ -3243,6 +3246,12 @@ namespace RemotePlayers
 	bool Has(std::uint32_t a_id)
 	{
 		return a_id != 0 && players.contains(a_id);
+	}
+
+	bool InPowerArmor(std::uint32_t a_id)
+	{
+		const auto it = players.find(a_id);
+		return it != players.end() && (it->second.inPowerArmor || it->second.powerArmorOn);
 	}
 
 	bool Up(std::uint32_t a_id)
@@ -3262,7 +3271,20 @@ namespace RemotePlayers
 		if (const auto it = players.find(a_id); it != players.end()) {
 			it->second.health = a_percent;
 			it->second.downed = a_downed;
+			// One that comes while they still load may be from before it.
+			it->second.healthTold = !it->second.loading.Now(Clock::now());
 		}
+	}
+
+	bool NobodyLeftToHelp()
+	{
+		static std::vector<DownRules::FriendSeen> seen;  // main thread, every frame
+		seen.clear();
+		const auto now = Clock::now();
+		for (const auto& [id, remote] : players) {
+			seen.push_back({ .downed = remote.downed, .health = remote.health, .loading = remote.loading.Now(now).has_value(), .told = remote.healthTold });
+		}
+		return DownRules::NobodyLeft(seen);
 	}
 
 	void PlayShot(std::uint32_t a_id, std::uint32_t a_sound, const ShotAim::Sent& a_aim, std::uint32_t a_projectile)
@@ -3282,6 +3304,9 @@ namespace RemotePlayers
 		if (a_action == Protocol::ShotAction::kLightOn || a_action == Protocol::ShotAction::kLightOff) {
 			player.lightOn = a_action == Protocol::ShotAction::kLightOn;
 			return;  // Update() keeps the light with the stand-in
+		}
+		if (Together::Show(a_id, a_action)) {
+			return;  // a hug, a high five or a held hand
 		}
 		const auto actor = GetActor(player);
 		// A drink from water: the stand-in's update asks its graph in and out of it (Puppets::SetDrinking).
@@ -5327,6 +5352,18 @@ namespace RemotePlayers
 
 			// From its set-up on, the climb has it: at the frame's entry point, then wherever the clips take it.
 			if (climbing && remote.climb.phase != StandInClimb::Phase::kWanted && remote.climb.phase != StandInClimb::Phase::kFrame) {
+				continue;
+			}
+
+			// In a hug or a high five with our player: beside them as the two belong together, not where the friend's game has them.
+			if (const auto place = Together::PlaceOf(remote.id)) {
+				Puppets::SetTarget(actor, Puppets::Motion{
+					.position = { place->x, place->y, place->z },
+					.heading = place->heading,
+					.moveMode = state->moveMode,
+					.rate = RealTime::PlayerRate(remote.id),
+					.place = true,
+				});
 				continue;
 			}
 

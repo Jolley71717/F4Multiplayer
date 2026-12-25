@@ -52,7 +52,7 @@ namespace
 		{
 			Sync(f, peer);
 			for (const auto& packet : f.fake->Take(peer)) {
-				if (packet.empty() || packet[0] != Type(MT::kActorOwners)) {
+				if (Protocol::PeekType(packet) != MT::kActorOwners) {
 					continue;
 				}
 				const auto batch = Protocol::DecodeOwners(packet);

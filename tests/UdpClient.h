@@ -52,12 +52,12 @@ public:
 
 	// Services the connection until a packet of a_type arrives (or a_timeout passes); the packets before it are kept
 	// (Received).
-	std::optional<std::vector<std::uint8_t>> WaitFor(std::uint8_t a_type, std::chrono::milliseconds a_timeout = std::chrono::seconds(30))
+	std::optional<std::vector<std::uint8_t>> WaitFor(std::uint16_t a_type, std::chrono::milliseconds a_timeout = std::chrono::seconds(30))
 	{
 		const auto until = std::chrono::steady_clock::now() + a_timeout;
 		for (;;) {
 			for (auto it = received.begin(); it != received.end(); ++it) {
-				if (!it->empty() && (*it)[0] == a_type) {
+				if (Protocol::PeekType(*it) == static_cast<Protocol::MessageType>(a_type)) {
 					auto found = std::move(*it);
 					received.erase(it);
 					return found;

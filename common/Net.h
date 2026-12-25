@@ -25,6 +25,9 @@ namespace Net
 	// Nothing is sent while the link isn't open.
 	void Send(ENetPeer* a_peer, SecureLink::Link& a_link, std::span<const std::uint8_t> a_data, bool a_reliable);
 
+	// Bytes of reliable packets a_peer hasn't acknowledged yet: on the wire, and waiting for room on it.
+	std::size_t QueuedReliable(ENetPeer* a_peer);
+
 	// Splits "host" or "host:port" (exactly one colon means a port; a port of 0 or not a number fails, so does an empty host).
 	// Pure: no lookup.
 	bool SplitAddress(std::string_view a_hostAndPort, std::uint16_t a_defaultPort, std::string& a_host, std::uint16_t& a_port);

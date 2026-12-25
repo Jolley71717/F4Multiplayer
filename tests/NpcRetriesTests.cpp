@@ -28,7 +28,7 @@ namespace
 		Sync(a_f, a_peer);
 		std::vector<Protocol::ActorState> out;
 		for (const auto& packet : a_f.fake->Take(a_peer)) {
-			if (!packet.empty() && packet[0] == Type(MT::kActorStatesRelay)) {
+			if (Protocol::PeekType(packet) == MT::kActorStatesRelay) {
 				const auto batch = Protocol::DecodeActorStates(packet);
 				REQUIRE(batch);
 				out.insert(out.end(), batch->begin(), batch->end());

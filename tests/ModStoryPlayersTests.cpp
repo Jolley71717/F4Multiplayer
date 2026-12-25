@@ -257,12 +257,12 @@ TEST("mod stories, three players: a stage whose doer hasn't been moved yet is wa
 	const auto  told = Received(f, CAROL);
 	std::size_t runsAt = told.size(), worldAt = told.size(), planAt = told.size();
 	for (std::size_t i = told.size(); i-- > 0;) {
-		const auto type = told[i].empty() ? std::uint8_t{ 0 } : told[i][0];
-		if (type == Type(MT::kStoryMove)) {
+		const auto type = Protocol::PeekType(told[i]);
+		if (type == MT::kStoryMove) {
 			runsAt = i;
-		} else if (type == Type(MT::kWorldState)) {
+		} else if (type == MT::kWorldState) {
 			worldAt = i;
-		} else if (type == Type(MT::kStoryPlan)) {
+		} else if (type == MT::kStoryPlan) {
 			planAt = i;
 		}
 	}

@@ -595,7 +595,7 @@ TEST("form translate: the host's settlement figures leave out a settlement the o
 	for (const auto type : { MT::kReportBenchNumbers, MT::kBenchNumbers }) {
 		const auto packet = After(Encode(BenchNumbers{ { figures(SHARED), figures(MINE), figures(0x0001'2345) } }, type), MISSING, Way::kToSession);
 		REQUIRE(packet);
-		CHECK((*packet)[0] == static_cast<std::uint8_t>(type));
+		CHECK(Protocol::PeekType(*packet) == type);
 		const auto numbers = DecodeBenchNumbers(*packet);
 		REQUIRE(numbers);
 		CHECK((numbers->benches == std::vector<BenchFigures>{ figures(SESSION_SHARED), figures(0x0001'2345) }));

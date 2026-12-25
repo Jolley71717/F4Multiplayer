@@ -19,6 +19,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | What | Status | Details |
 |---|---|---|
 | Walking, running, sneaking, jumping | Synced | Friends are drawn a fraction of a second behind, so their movement stays smooth. |
+| Being noticed while sneaking | Synced | Each enemy notices each player by their own perks, gear and light. A sneak attack counts if the enemy hasn't noticed you, even when it runs in a friend's game. |
 | Face, hair, body | Synced | Their own face, sculpting and body shape. With LooksMenu on both sides, its body sliders and overlays too (not tried yet). If another mod has changed how the game builds faces, friends get a settler's face instead. |
 | Armor and weapons worn | Synced | With the mods on each piece. Gear a script mod made while playing shows without that item or mod. Nothing a friend wears is in your game to loot. |
 | Shooting, reloading, aiming | Synced | With the gun's own sound and muzzle flash. Friends' bullets, tracers and laser beams are seen in flight and do no damage. Many rounds of an automatic weapon show no tracer. |
@@ -29,12 +30,13 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Getting hit by enemies | Partly | An enemy that a friend's game runs hurts you through their game. You lose the health (scaled by your own difficulty), but your perks and legendary armor effects don't count against that hit, and it does no limb damage, radiation or stagger. |
 | Going down and being helped up | Synced | A lethal hit knocks you down; a friend has 45 seconds to help you up. The host sets the rules. |
 | Crawling while down | Synced | The host's `bDownedCrawl`, off by default and experimental. |
+| Everybody down | Synced | The group gets up again together at the last safe spot (the host's `bGroupRestart`, on by default). With it off, each loads their own last save. |
 | Dying | Your own | Dying loads your own last save. You can't save while you're down (no quicksave, pause-menu save or autosave), so bleeding out never stands you back up on the spot. The host can have everyone autosave as they go down (`bSaveOnDown`): that one save is made. |
 | Power armor | Synced | Friends see you get in and out and wear it. A frame you park stands where you left it in their game. Up to 64 frames per player that were placed during play are shared (12 until 0.36). Each shows the pieces on it in friends' games, and a piece put on or taken off follows. |
 | Borrowing a friend's power armor | Partly | You can ask to borrow a friend's parked frame (their own `bLendPowerArmor`, on by default); it goes back to them where you get out. The loan ends if either of you leaves or you load a save. A piece with a mod made while playing isn't lent. |
 | VATS | Partly | VATS runs in real time in a session, so friends don't stand frozen. The host can keep the game's slow motion, or slow everyone together while anyone is in VATS. VATS never picks a friend (your own `bVatsSkipsFriends`), nor a friend's companion such as Dogmeat unless it turns on you (your own `bVatsSkipsFriendsCompanions`). |
 | Emotes (F2 to F4) | Synced | Point, cheer, clap. Not in power armor. |
-| Ping (F8) | Synced | An enemy, an item, a friend or a spot, in the world and on everyone's compass for 15 seconds: look here, enemy here or going here. |
+| Ping (F8) | Synced | An enemy, an item, a friend or a spot, in the world and on everyone's compass for 15 seconds: look here, enemy here or going here. Tap a friend's mark to say you're on your way. |
 | Voice chat | Synced | Steam voice, full volume up close and fading with distance. |
 | Sitting and lying down | Partly | Chairs, couches, benches, stools, beds and sleeping bags show. At a workbench, a terminal, a cooking or chemistry station or a work spot, a friend just stands. A vertibird seat isn't shown. |
 | Lockpicking, hacking, looting, talking, crafting | Not yet | No animation: a friend just stands there, and their tag says "[in a menu]". In the Pip-Boy their tag says "[Pip-Boy]" and they glance at their wrist now and then. |
@@ -61,7 +63,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Two hits at the same moment | Not yet | If you and a friend hit the same enemy in the same instant, one of the hits can be lost. |
 | Explosions | Synced | Each goes off once in every game: grenades, mines, traps, cars, barrels, robots' and turrets' death blasts. |
 | Limbs blown off | Not yet | Shown only in the game where it happened, for any creature. |
-| Friendly fire | Synced | Off by default (the host's F1 menu). A friend's grenade or Fat Man shell that lands at your feet hurts you even with it off. |
+| Friendly fire | Synced | Off by default. The host can switch it in the F1 menu while you play, and everyone gets a message. A friend's grenade or Fat Man shell that lands at your feet hurts you even with it off. |
 | Group difficulty | Synced | The host's `iGroupDifficulty` makes enemies tougher for each extra player (off by default). |
 
 ## NPCs and companions
@@ -73,7 +75,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Conversations | Partly | A conversation plays in one game. Friends nearby see its subtitles and hear its lines (their own `bSpokenLines`). Its choices reach the others when they move a quest on. |
 | Companions | Partly | One owner each: the first to recruit a companion keeps them, and a second player's recruit of the same one is dismissed with a notice. A companion walks with their owner in every game. Dogmeat too. |
 | Companion affinity, romance, inventory | Your own | Each game keeps its own. |
-| Robots built at a robot workbench | Partly | Each is its builder's, and friends see it with its parts and paint, following or not. Friends can't talk to it or recruit it, and a name you give it isn't shown to them. Up to 8 that aren't following are shown at once. |
+| Robots built at a robot workbench | Partly | Each is its builder's, and friends see it with its parts and paint, following or not. A name you give it is shown to them too, up to 64 characters. Friends can't talk to it or recruit it. Up to 8 that aren't following are shown at once. |
 | Vendors and trading | Your own | Each game's vendors have their own stock and caps. |
 | Pickpocketing, an NPC's inventory | Your own | |
 | Dead NPCs coming back | Partly | They stay dead for everyone until the host's game resets that area. On a dedicated server they stay dead for the whole session. |
@@ -168,8 +170,9 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 | Giving an item | Synced | Drop it from your Pip-Boy near a friend: it moves from your game to theirs with its mods, legendary effect and name, and only one of you can take it. |
 | What can't be given | Not yet | Keys, notes, holotapes, books, bobbleheads, magazines, quest items, items a mod made while playing, and an item you found lying in the world and picked up before the session (or before your last load). Things you looted, bought or crafted can be given whenever you got them. |
 | Giving through a container | Yes | Weapons and armor put in a container (one a player built too) are given to whoever takes them first, with the host's `bContainerGifts` (on by default). A built container scrapped while it holds one leaves it on the ground. Ammo, aid and junk in a container are shared loot anyway. |
-| Caps | Partly | Put them in a container for a friend (caps can't be dropped). |
-| Trading with a friend | Not yet | You can't talk to, trade with or hand things to a friend's stand-in. |
+| Caps | Yes | Hand them to a friend beside you, or put them in a container for them (caps can't be dropped). |
+| Handing a friend something | New, not seen in a game yet | Press E on a friend beside you: a container window with their name opens, and what you put in it is theirs when you close it, with its mods, condition and name. Ammo, aid, junk and caps too. What can't be given stays with you. What their game hasn't taken yet can be taken back on the multiplayer menu's first page. |
+| Talking to a friend's stand-in | Not yet | There is nothing to say to them, and you can't look into their inventory. |
 | Weapon racks (Contraptions) | Partly | Friends see the weapons on your racks where their game has the same rack, but can't take them. |
 | Loading an old save after giving | Not yet | Loading a save from before you gave an item a friend has since taken leaves you both with it. |
 

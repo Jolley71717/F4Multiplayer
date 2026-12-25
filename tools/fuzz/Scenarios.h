@@ -53,6 +53,9 @@ namespace Scenarios
 			const auto  dropped = Encode(drop, MT::kReportDrop);
 			drop.nonce = 8;
 			const auto droppedToo = Encode(drop, MT::kReportDrop);
+			const auto given = Encode(Trade{ 3, drop }, MT::kReportTrade);
+			drop.nonce = 9;
+			const auto givenToo = Encode(Trade{ 3, drop }, MT::kReportTrade);
 
 			constexpr std::uint32_t STATION = 0x0001E8B2, TAPE = 0x0001E8B3, SONG = 0x0001E8B4, INFO = 0x0001E8B5, VOICE = 0x0002C001;
 			const auto              radio = [](const RadioState& a_state) { return Encode(a_state, MT::kReportRadio); };
@@ -77,6 +80,9 @@ namespace Scenarios
 				// Dropped, there for all, taken, given back and taken by another; the next one kept by its dropper.
 				{ "drop", 0, { { 2, stand(1000.0f) }, { 3, stand(1100.0f) }, { 2, dropped }, { 2, took(1, DropClaim::kPlaced) }, { 3, took(1, DropClaim::kTake) }, { 3, took(1, DropClaim::kGiveBack) }, { 1, took(1, DropClaim::kTake) },
 									 { 2, droppedToo }, { 2, took(2, DropClaim::kKept) }, { 3, Encode(DropRecord{ 1, { 7 }, { 1 } }) } } },
+				// Given to a friend: an outsider asks for it, the friend takes it, gives it back, takes it again after their record; the next one is taken back.
+				{ "trade", 0, { { 2, stand(1000.0f) }, { 3, stand(1100.0f) }, { 2, given }, { 2, took(1, DropClaim::kPlaced) }, { 1, took(1, DropClaim::kTake) }, { 3, took(1, DropClaim::kTake) }, { 3, took(1, DropClaim::kGiveBack) },
+									  { 3, Encode(DropRecord{ 1, {}, {} }) }, { 3, took(1, DropClaim::kTake) }, { 2, givenToo }, { 2, took(2, DropClaim::kPlaced) }, { 2, took(2, DropClaim::kTake) }, { 2, Encode(DropRecord{ 1, {}, {} }) } } },
 				// The host's chest, after the friend's game settled its past moves: said, looked into, taken from and put into, then one take too many.
 				{ "storage", 0, { { 2, Encode(StorageSettle{ 1 }) }, { 1, Encode(StorageListing{ CHEST, 0, { { STIMPAK, 5 } } }, MT::kReportStorage) }, { 2, Encode(StorageView{ CHEST, true }) }, { 2, put(-2) }, { 2, put(1) }, { 2, put(-90) },
 										{ 1, Encode(StorageListing{ CHEST, 2, { { STIMPAK, 4 } } }, MT::kReportStorage) }, { 1, Encode(StorageShort{ 1, 1 }) }, { 2, Encode(WorldRequest{}) }, { 2, Encode(StorageSettle{ 2, 1, 0, { 0 }, {} }) }, { 1, Encode(StorageRelease{ CHEST }) } } },
@@ -85,6 +91,13 @@ namespace Scenarios
 										 { 1, Encode(WorkshopAnswer{ 5, 2, WorkshopRequestOp::kBuild, WorkshopAnswer::Why::kApplied, BENCH, MADE }, MT::kReportWorkshopAnswer) },
 										 { 2, Encode(WorkshopRequest{ 0, 6, WorkshopRequestOp::kMove, BENCH, 0, { 64.0f, -32.0f, 8.0f }, { 0.0f, 0.0f, 1.0f }, 1.0f, 0, 0, MADE }, MT::kReportWorkshopRequest) },
 										 { 1, Encode(WorkshopAnswer{ 6, 2, WorkshopRequestOp::kMove, WorkshopAnswer::Why::kPieceBusy, BENCH, 0 }, MT::kReportWorkshopAnswer) } } },
+				// The host is away: a build waits, another friend moves it and wires it, its builder scraps it; one more is made late.
+				{ "waiting", 0, { { 2, Encode(WorkshopRequest{ 0, 5, WorkshopRequestOp::kBuild, BENCH, LAMP, { 1.0f, 2.0f, 3.0f }, {}, 1.0f, 0, 0, MADE }, MT::kReportWorkshopRequest) },
+										 { 1, Encode(WorkshopAnswer{ 5, 2, WorkshopRequestOp::kBuild, WorkshopAnswer::Why::kBenchNotLoaded, BENCH, 0 }, MT::kReportWorkshopAnswer) },
+										 { 3, Encode(WorkshopRequest{ 0, 6, WorkshopRequestOp::kMove, BENCH, 0, { 64.0f, -32.0f, 8.0f }, {}, 1.0f, 0, 0, MADE, 0, 2 }, MT::kReportWorkshopRequest) },
+										 { 3, Encode(WorkshopRequest{ 0, 7, WorkshopRequestOp::kWire, BENCH, 0, {}, {}, 1.0f, MADE, MADE, 0, 0, 2, 0 }, MT::kReportWorkshopRequest) },
+										 { 1, Encode(WorkshopAnswer{ WAITING_SEQ | 1, 2, WorkshopRequestOp::kBuild, WorkshopAnswer::Why::kApplied, BENCH, MADE }, MT::kReportWorkshopAnswer) },
+										 { 3, Encode(WorkshopRequest{ 0, 8, WorkshopRequestOp::kScrap, BENCH, 0, {}, {}, 1.0f, 0, 0, MADE, 0, 2 }, MT::kReportWorkshopRequest) } } },
 				// The host chooses who builds: a friend is refused, chosen, asks again, says the list themselves, and loses the right.
 				{ "builders", 0, { { 1, Encode(SetBuilders{ BuildRule::kChosen, {} }) }, { 2, Encode(WorkshopRequest{ 0, 5, WorkshopRequestOp::kBuild, BENCH, LAMP }, MT::kReportWorkshopRequest) },
 										 { 1, Encode(SetBuilders{ BuildRule::kChosen, { { 2, true } } }) }, { 2, Encode(WorkshopRequest{ 0, 6, WorkshopRequestOp::kBuild, BENCH, LAMP }, MT::kReportWorkshopRequest) },
@@ -93,6 +106,9 @@ namespace Scenarios
 				{ "damage", 0, { { 2, stand(1000.0f) }, { 3, stand(1100.0f) }, { 2, claim(ClaimReason::kUnowned) }, { 3, hit(7) }, { 2, Encode(DamageAnswer{ NPC, 7, 3, DamageAnswer::Why::kApplied, 0.25f }, MT::kReportDamageAnswer) },
 									   { 0, Bytes{ 20 } }, { 3, claim(ClaimReason::kInteract) }, { 2, hit(1) }, { 3, Encode(ActorDeath{ .refId = NPC, .x = 1050.0f }, MT::kReportDeath) }, { 2, hit(2) } } },
 				// Two on one station, the host wishes for the lead and gets it; their Pip-Boys, and a holotape each plays.
+				// Friends' logs in one bug report: two asked, one's report sent in two pieces, the other's stopped.
+				{ "reports", 0, { { 1, Encode(ReportAsk{}) }, { 2, Encode(ReportAnswer{ 1, 0, ReportWord::kYes, 8200 }) }, { 3, Encode(ReportAnswer{ 1, 0, ReportWord::kYes, 5 }) },
+										{ 2, Encode(ReportPiece{ 1, 0, 0, Bytes(MAX_REPORT_PIECE, 'a') }) }, { 2, Encode(ReportPiece{ 1, 0, 8192, Bytes(8, 'b') }) }, { 3, Encode(ReportAnswer{ 1, 0, ReportWord::kStopped }) } } },
 				{ "radio", 0, { { 2, plays }, { 3, listens }, { 2, playsOn }, { 2, pipBoy }, { 3, pipBoy }, { 1, listens }, { 0, second }, { 2, yields }, { 1, line }, { 2, tape }, { 3, tape }, { 0, Bytes{ 30 } },
 									  { 1, switchedOff }, { 3, pipBoyOff }, { 2, tapeOff }, { 2, switchedOff }, { 3, switchedOff } } },
 				// The password: a stranger answers wrongly, with an old answer, and rightly, and speaks; a player whose answer is changed.

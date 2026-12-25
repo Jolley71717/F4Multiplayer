@@ -609,3 +609,16 @@ TEST("through save: the plugin looks references up by id only through SaveGuard:
 		}
 	}
 }
+
+// CommonLibF4 declares bhkPickData::GetNiAVObject without the hit it is asked about, so a call reads it from whatever the
+// register held: both games of the rig crashed on it (2026-12-24). SafeSpots' ObjectHit passes the hit.
+TEST("engine calls: nothing asks a pick for its object the library's way, which leaves the hit out")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);  // run the tests from the repository or its build folder
+	for (const auto& [file, code] : SourceTree::PluginCode(*root)) {
+		if (code.find(".GetNiAVObject(") != std::string::npos || code.find("->GetNiAVObject(") != std::string::npos) {
+			Test::Fail(__FILE__, __LINE__, std::format("{} calls bhkPickData::GetNiAVObject without its hit", file));
+		}
+	}
+}

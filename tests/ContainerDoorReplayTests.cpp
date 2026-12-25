@@ -167,7 +167,7 @@ namespace
 					}
 					const std::span<const std::uint8_t> data{ packet };
 					Incoming in;
-					switch (static_cast<MT>(packet[0])) {
+					switch (Protocol::PeekType(packet).value_or(MT{})) {
 					case MT::kContainerChanged:
 						if (const auto change = Protocol::DecodeIndexedContainerChange(data)) {
 							if (change->change.item == Protocol::CONTAINER_EMPTIED && Who(change->playerId) != q) {

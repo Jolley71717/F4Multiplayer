@@ -71,6 +71,9 @@ namespace Session
 	// Kick, ban, unban, lock, unlock or a new password, to our own server (it takes them from the host's game only).
 	// False when we aren't hosting and in our own session.
 	bool SendHostCommand(const Protocol::HostCommand& a_command);
+	// The settings of ours that may change as the session runs, to our own server (HostRules::LiveFrom). False: not hosting,
+	// and the next session hosted starts with them.
+	bool SendRules();
 	// Who may build at our settlements, to our own server while we host: the rule as the settings have it now (sWhoBuilds) and
 	// the friends chosen or no longer chosen. False when we aren't hosting and in our own session: the rule then goes with the
 	// next session hosted.
@@ -111,6 +114,7 @@ namespace Session
 		bool          hostWaiting = false;  // bHost, but not hosting yet: it starts once we're in the world, out of Vault 111
 	};
 	[[nodiscard]] Status GetStatus();
+	[[nodiscard]] std::uint32_t LocalId();  // our player number in the session; 0: not in one
 
 	// Our mods compared with the host's, once the host's list came: with a refusal for the load order, with the welcome
 	// when ours differs only in plugins the host lets differ, or after AskHostMods. None otherwise (our load order is

@@ -74,7 +74,7 @@ namespace
 				if (packet.empty()) {
 					continue;
 				}
-				if (packet[0] == Type(MT::kActorOwners)) {
+				if (Protocol::PeekType(packet) == MT::kActorOwners) {
 					const auto owners = Protocol::DecodeOwners(packet);
 					REQUIRE(owners);
 					for (const auto& owner : *owners) {
@@ -82,7 +82,7 @@ namespace
 							mirrors.try_emplace(owner.refId);
 						}
 					}
-				} else if (packet[0] == Type(MT::kActorStatesRelay)) {
+				} else if (Protocol::PeekType(packet) == MT::kActorStatesRelay) {
 					const auto states = Protocol::DecodeActorStates(packet);
 					REQUIRE(states);
 					for (const auto& state : *states) {
@@ -90,7 +90,7 @@ namespace
 							++it->second.snapshots;
 						}
 					}
-				} else if (packet[0] == Type(MT::kNpcEquipment)) {
+				} else if (Protocol::PeekType(packet) == MT::kNpcEquipment) {
 					const auto gear = Protocol::DecodeNpcEquipment(packet);
 					REQUIRE(gear);
 					if (const auto it = mirrors.find(gear->refId); it != mirrors.end()) {

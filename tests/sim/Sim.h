@@ -1803,8 +1803,14 @@ namespace Sim
 		case MT::kPinged:
 			unless(Protocol::DecodePing(a_data).has_value());
 			break;
+		case MT::kSneak:
+			unless(Protocol::DecodeSneak(a_data).has_value());
+			break;
 		case MT::kPingWordOf:
 			unless(Protocol::DecodePingWord(a_data).has_value());
+			break;
+		case MT::kPlacing:
+			unless(Protocol::DecodePlacing(a_data).has_value());
 			break;
 		case MT::kPartyXp:
 			unless(Protocol::DecodeXpGain(a_data).has_value());
@@ -1818,6 +1824,15 @@ namespace Sim
 			} else {
 				unless(false);
 			}
+			break;
+		case MT::kReportAsked:
+			unless(Protocol::DecodeReportAsked(a_data).has_value());
+			break;
+		case MT::kReportAnswer:
+			unless(Protocol::DecodeReportAnswer(a_data).has_value());
+			break;
+		case MT::kReportPiece:
+			unless(Protocol::DecodeReportPiece(a_data).has_value());
 			break;
 		case MT::kVoiceRelay:
 			unless(Protocol::DecodeVoice(a_data).has_value());
@@ -1853,6 +1868,18 @@ namespace Sim
 			break;
 		case MT::kBuildRight:  // who may build at the host's settlements, after the welcome and on each change
 			unless(Protocol::DecodeBuildRight(a_data).has_value());
+			break;
+		case MT::kWaitingPieces:  // our own pieces that wait for the host's game, or that it made
+			unless(Protocol::DecodeWaitingPieces(a_data).has_value());
+			break;
+		case MT::kGroupDown:  // everybody is down: where we start again
+			unless(Protocol::DecodeGroupDown(a_data).has_value());
+			break;
+		case MT::kTogether:  // a high five, a hug or holding hands, asked, begun or over
+			unless(Protocol::DecodeTogether(a_data).has_value());
+			break;
+		case MT::kChat:  // a line another player wrote
+			unless(Protocol::DecodeChat(a_data).has_value());
 			break;
 		case MT::kHostInfo:  // the host controls' state, to the host's game
 			unless(Protocol::DecodeHostInfo(a_data).has_value());

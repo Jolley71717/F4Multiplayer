@@ -103,7 +103,8 @@ Steam's part.
 
 The mod keeps its settings, logs and crash reports on your PC (see [INSTALL.md](dist/INSTALL.md), "Problems"). A bug
 report is a file you attach yourself, and the mod takes names, Steam IDs, addresses and your Windows user name out of it
-first.
+first. A friend you play with can ask for yours to go with theirs. It is sent only if you pick *Send* when asked, each
+time, with the same things taken out first, through the session to that friend alone.
 
 ## Code signing policy
 

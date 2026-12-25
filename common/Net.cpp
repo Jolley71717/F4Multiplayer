@@ -52,6 +52,15 @@ namespace Net
 		}
 	}
 
+	std::size_t QueuedReliable(ENetPeer* a_peer)
+	{
+		std::size_t bytes = a_peer->reliableDataInTransit;
+		for (auto node = enet_list_begin(&a_peer->outgoingSendReliableCommands); node != enet_list_end(&a_peer->outgoingSendReliableCommands); node = enet_list_next(node)) {
+			bytes += reinterpret_cast<const ENetOutgoingCommand*>(node)->fragmentLength;  // as ENet reads its own list: the node comes first
+		}
+		return bytes;
+	}
+
 	bool SplitAddress(std::string_view a_hostAndPort, std::uint16_t a_defaultPort, std::string& a_host, std::uint16_t& a_port)
 	{
 		a_host = a_hostAndPort;

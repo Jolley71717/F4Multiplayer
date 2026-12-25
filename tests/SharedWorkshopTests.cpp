@@ -364,6 +364,7 @@ TEST("shared workshop: the answer's verdict: a build applied is adopted, refused
 	// A second wire between two pieces the host's grid joins, and an end that takes no wire: said as such (a friend told
 	// "couldn't be strung" strung the same wire again and again), never as the build's "the piece is your own".
 	const std::pair<Why, std::string_view> WIRE_NOTICES[] = { { Why::kAlreadyWired, "workshop.shared.wire_already" }, { Why::kNotWireEnd, "workshop.shared.wire_no_end" },
+		{ Why::kPieceBusy, "workshop.shared.piece_busy" },
 		{ Why::kFailed, "workshop.shared.wire_refused" }, { Why::kBenchNotLoaded, "workshop.shared.wire_refused" } };
 	for (const auto& [why, notice] : WIRE_NOTICES) {
 		const auto verdict = Judge(Op::kWire, why);
@@ -511,11 +512,19 @@ TEST("shared workshop: a request that can't be sent is answered here as the serv
 
 TEST("shared workshop: a wire is ours with both ends ours, a request with both ends one builder's copies, and mixed otherwise")
 {
-	CHECK(KindOfWire(false, false, false) == WireKind::kOwn);
-	CHECK(KindOfWire(true, true, true) == WireKind::kRequest);
-	CHECK(KindOfWire(true, true, false) == WireKind::kMixed);  // two friends' copies: no one game holds both
-	CHECK(KindOfWire(true, false, false) == WireKind::kMixed);
-	CHECK(KindOfWire(false, true, false) == WireKind::kMixed);
+	CHECK(KindOfWire(WireEnd::kOurs, WireEnd::kOurs, false) == WireKind::kOwn);
+	CHECK(KindOfWire(WireEnd::kCopy, WireEnd::kCopy, true) == WireKind::kRequest);
+	CHECK(KindOfWire(WireEnd::kCopy, WireEnd::kCopy, false) == WireKind::kMixed);  // two friends' copies: no one game holds both
+	CHECK(KindOfWire(WireEnd::kCopy, WireEnd::kOurs, false) == WireKind::kMixed);
+	CHECK(KindOfWire(WireEnd::kOurs, WireEnd::kCopy, false) == WireKind::kMixed);
+	// A waiting end: taken off, never left as ours, whoever has the other end; to one that is ours for good it is mixed.
+	for (const bool same : { false, true }) {
+		CHECK(KindOfWire(WireEnd::kWaits, WireEnd::kWaits, same) == WireKind::kWaits);
+		CHECK(KindOfWire(WireEnd::kWaits, WireEnd::kCopy, same) == WireKind::kWaits);
+		CHECK(KindOfWire(WireEnd::kCopy, WireEnd::kWaits, same) == WireKind::kWaits);
+		CHECK(KindOfWire(WireEnd::kWaits, WireEnd::kOurs, same) == WireKind::kMixed);
+		CHECK(KindOfWire(WireEnd::kOurs, WireEnd::kWaits, same) == WireKind::kMixed);
+	}
 }
 
 TEST("shared workshop: the host's game refuses in the order it looks: the settlement, the host being there, then the object or the wire's ends")
@@ -548,6 +557,9 @@ TEST("shared workshop: the host's game refuses in the order it looks: the settle
 	facts.endsTakeWire = true;
 	CHECK(Refusal(Op::kWire, facts) == Why::kAlreadyWired);  // a second wire between the same two ends
 	facts.alreadyWired = false;
+	facts.targetHeld = true;
+	CHECK(Refusal(Op::kWire, facts) == Why::kPieceBusy);  // the host carries one of the ends
+	facts.targetHeld = false;
 	CHECK(!Refusal(Op::kWire, facts));
 	CHECK(!Refusal(Op::kBuild, facts));  // a build asks nothing of the wire facts
 	facts.endsAtBench = false;
@@ -2024,4 +2036,31 @@ TEST("shared workshop: two friends who scrap the same scripted loose piece get o
 			CHECK(Judge(op, why).notice != nullptr);
 		}
 	}
+}
+
+TEST("shared workshop: a piece that waited is changed only by something of ours for good standing on it")
+{
+	CHECK(!ChangedWhileWaiting({}));
+	const std::array theirs{ StackedChild{ .copy = true }, StackedChild{ .waits = true } };
+	CHECK(!ChangedWhileWaiting(theirs));
+	const std::array ours{ StackedChild{ .waits = true }, StackedChild{} };
+	CHECK(ChangedWhileWaiting(ours));
+}
+
+TEST("shared workshop: a piece made for one build is not the piece of another like it")
+{
+	Served                    served;
+	Protocol::WorkshopRequest first{ .seq = 5, .op = Protocol::WorkshopRequestOp::kBuild, .workshop = 1, .base = 2 };
+	first.playerId = 3;
+	auto                      second = first;
+	second.seq = 6;
+	served.Made(first, 0xFF000100);
+	CHECK(served.GaveToAnother(0xFF000100, second));
+	CHECK(!served.GaveToAnother(0xFF000100, first));
+	CHECK(!served.GaveToAnother(0xFF000101, second));
+	auto move = first;
+	move.op = Protocol::WorkshopRequestOp::kMove;
+	move.seq = 7;
+	served.Ran(move, Protocol::WorkshopAnswer::Why::kApplied, 0xFF000102);
+	CHECK(!served.GaveToAnother(0xFF000102, second));  // moved for somebody, not made for them
 }

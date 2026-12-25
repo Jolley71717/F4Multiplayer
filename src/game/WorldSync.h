@@ -36,7 +36,9 @@ namespace WorldSync
 	// disconnected: its per-player loot rule no longer holds, so a move made before the next session's welcome (while
 	// loading into another host's) isn't judged by it (LootSync::SessionRule).
 	void OnSessionLeft();
-	// The host's friendly fire rule (bFriendlyFire), as the welcome said. Any thread.
+	// The host turned friendly fire on or off as the session runs (kSessionRules): the next hit is judged by it. False: it was so.
+	bool OnFriendlyFire(bool a_on);
+	// The host's friendly fire rule (bFriendlyFire), as the welcome said or the host changed it since. Any thread.
 	[[nodiscard]] bool FriendlyFire();
 
 	// The loot engine: which of the session's container changes our world holds (or waits to), and our IDs in
