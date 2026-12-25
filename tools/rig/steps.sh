@@ -4942,7 +4942,7 @@ step_sharedws_move() {
 	if wait_for 15 _sws_at vm "$vb" "$b1"; then pass "$label: the VM's copy followed it there (the host's report of its moved piece, the piece stream alone)" "$(_sws_place vm "$vb")"
 	else fail "$label: the VM's copy followed it there (the host's report of its moved piece, the piece stream alone)" "host at '$b1', the copy at '$(_sws_place vm "$vb")'"; fi
 	out=$(host "wsmove $hb $far")
-	if grep -q "^refused: too far from the workbench" <<<"$out" && grep -q "inReach=false" <<<"$out" && _sws_at host "$hb" "$b1" 1; then pass "$label: ... and a move two cells off is refused (out of reach: nothing moved)" "$(cut -c1-200 <<<"$out")"
+	if grep -q "^refused: too far from the workbench" <<<"$out" && grep -qE "in(Area|Reach)=false" <<<"$out" && _sws_at host "$hb" "$b1" 1; then pass "$label: ... and a move two cells off is refused (out of reach: nothing moved)" "$(cut -c1-200 <<<"$out")"
 	else fail "$label: ... and a move two cells off is refused (out of reach: nothing moved)" "$(cut -c1-240 <<<"$out"); stands at '$(_sws_place host "$hb")'"; fi
 	# the VM's game asks when the cell there is loaded (two cells off may be), and says so when it isn't: its copy ends where it stood
 	out=$(vm "wsmove $vb $far")
@@ -4963,7 +4963,7 @@ step_sharedws_move() {
 	if _sws_move_logged host "WorkshopSync: our $hb at workbench [0-9A-F]{8} moved for player [0-9]+'s request [0-9]+ from .* to .*: $SWS_MOVE_STEPS"; then pass "$label: the host ran the engine's steps of a moved piece's drop for the request, in their order" "$(grep -oE "WorkshopSync: our $hb at workbench [^;]*" "$A_OUT/windelta-sws-host.txt" | head -1 | cut -c1-300)"
 	else fail "$label: the host ran the engine's steps of a moved piece's drop for the request, in their order" "$(grep -E "WorkshopSync: (our $hb|the move of our $hb|player)" "$A_OUT/windelta-sws-host.txt" | tail -2 | tr '\n' '|' | cut -c1-400)"; fi
 	expect_eq "$label: the VM counts one move asked" "$(( $(_sws_counter vm movesAsked) - ${a0:-0} ))" 1
-	expect_eq "$label: the host counts two moves made (its own probe's and the request's: the refused ones made none)" "$(( $(_sws_counter host movesServed) - ${s0:-0} ))" 2
+	expect_eq "$label: the host counts one move made since (the request's; the refused ones made none)" "$(( $(_sws_counter host movesServed) - ${s0:-0} ))" 1
 	if wait_for 5 _sws_at host "$hb" "$b2"; then pass "$label: the host's bag stands where the VM put its copy" "$(_sws_place host "$hb")"; else fail "$label: the host's bag stands where the VM put its copy" "asked '$b2', stands at '$(_sws_place host "$hb")'"; fi
 	sleep 3   # the host's report of its moved piece has reached the VM by now: the copy stays where it is
 	if _sws_at vm "$vb" "$b2"; then pass "$label: the VM's copy stands there too, after the host's report" "$(_sws_place vm "$vb")"; else fail "$label: the VM's copy stands there too, after the host's report" "asked '$b2', stands at '$(_sws_place vm "$vb")'"; fi
