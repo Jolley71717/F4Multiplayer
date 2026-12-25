@@ -634,7 +634,7 @@ menu.beta_quest_classifier_what = 実験的：他のModのクエストをスク�
 menu.max_players = 人数
 menu.max_players_what = セッションに入れる人数です（自分を含む）（ホストの設定、すぐに反映）
 menu.save_session = セッションを保存
-menu.save_session_what = 共有ワールドが保存され、このキャラクターで次にホストするときに引き継がれます（ホストの設定、次にホストするセッションから）
+menu.save_session_what = 共有ワールドが保存され、このキャラクターで次にホストするときに引き継がれます（ホストの設定、すぐに反映）
 menu.real_time_vats = リアルタイムV.A.T.S.
 menu.real_time_vats_what = セッション中はV.A.T.S.でワールドが遅くなりません（ホストの設定、すぐに反映）
 menu.group_vats = グループV.A.T.S.スロー
@@ -689,7 +689,7 @@ menu.build_everyone = 全員
 menu.build_chosen = 選んだフレンド
 menu.build_host = 自分だけ
 menu.share_guest_builds = フレンドの以前の建築
-menu.share_guest_builds_what = フレンドが自分のセーブで参加前に建てたものも表示されます（ホストの設定、次にホストするセッションから）
+menu.share_guest_builds_what = フレンドが自分のセーブで参加前に建てたものも表示されます（ホストの設定、すぐに反映）
 menu.shared_attacks = 居住地襲撃の共有
 menu.shared_attacks_what = ホストの居住地への襲撃はホストだけのものですが、フレンドにも見えます（ホストの設定、すぐに反映）
 

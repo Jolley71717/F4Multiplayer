@@ -5,8 +5,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <set>
+#include <span>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 // What a player built before the session (the host, and a guest when the host lets them): the walls, wires
 // and turrets of a settlement built in an earlier game, before the mod was installed, or while hosting
@@ -91,9 +94,30 @@ namespace BuiltWalk
 		return ours ? ActorPiece::kOurs : ActorPiece::kNo;
 	}
 
+	// Whether the spawn a living actor of ours is shared under ends: it is a piece our game has reported since. A guest's
+	// turret fought as a spawn while the host kept friends' earlier building out, and the host lets it in as the session runs:
+	// the others hold the piece from then on, and the spawn's copy would stand beside it. That its ID was reported is not
+	// enough: the game gives a gone turret's ID to another actor later, which is no piece and stays a spawn.
+	[[nodiscard]] constexpr bool EndsSpawn(const ActorFacts& a_facts, bool a_dead)
+	{
+		return !a_dead && a_facts.reported && PieceActor(a_facts) == ActorPiece::kOurs;
+	}
+
 	class Walk
 	{
 	public:
+		// The cells to look over for what our player built, of a_fresh (attached since the last look) and a_attached (all that
+		// are now, those with them): none while our game doesn't report it (Shares), and all of them once it does. The host may
+		// turn bShareGuestBuilds on while a guest stands in their settlement, whose cells attached long ago.
+		[[nodiscard]] std::vector<std::uint32_t> CellsToLook(bool a_shares, std::span<const std::uint32_t> a_fresh, const std::set<std::uint32_t>& a_attached)
+		{
+			const bool before = std::exchange(shared, a_shares);
+			if (!a_shares) {
+				return {};
+			}
+			return before ? std::vector<std::uint32_t>{ a_fresh.begin(), a_fresh.end() } : std::vector<std::uint32_t>{ a_attached.begin(), a_attached.end() };
+		}
+
 		// A reference found in a cell, or in a workbench's list: queued to be reported, once a session.
 		// False if it isn't one its player built, or it was offered already.
 		bool Offer(const Piece& a_piece)
@@ -127,6 +151,7 @@ namespace BuiltWalk
 		{
 			seen.clear();
 			queued.clear();
+			shared = false;
 		}
 
 		[[nodiscard]] std::size_t   Queued() const { return queued.size(); }
@@ -136,5 +161,6 @@ namespace BuiltWalk
 		std::unordered_set<std::uint32_t> seen;  // offered this session
 		std::deque<Piece>                 queued;
 		std::uint32_t                     reported = 0;  // ever, for the status line
+		bool                              shared = false;  // our game reported what its player built at the last look (CellsToLook)
 	};
 }

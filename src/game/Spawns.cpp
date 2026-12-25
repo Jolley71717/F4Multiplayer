@@ -2528,6 +2528,8 @@ namespace Spawns
 				}
 				return 0;
 			}
+		} else if (WorkshopSync::EndsSpawn(*a_actor)) {
+			return 0;  // no id, so NpcSync releases the spawn: the others have the piece
 		}
 		const auto now = Clock::now();
 		if (!settleRuns) {

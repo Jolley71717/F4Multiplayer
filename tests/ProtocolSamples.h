@@ -454,7 +454,7 @@ namespace ProtocolSamples
 		}
 		s.push_back({ "LoadOrderRequest", Encode(LoadOrderRequest{}), D(DecodeLoadOrderRequest) });
 		s.push_back({ "HostCommand", Encode(HostCommand{ HostAction::kSetPassword, 2, 0x0123456789ABCDEFull, "hunter2" }), D(DecodeHostCommand) });
-		s.push_back({ "HostCommandRules", Encode(HostCommand{ .action = HostAction::kSetRules, .rules = { SessionRules{ .maxRevives = 3 }, true, false, 0.5f, 6 } }), D(DecodeHostCommand) });
+		s.push_back({ "HostCommandRules", Encode(HostCommand{ .action = HostAction::kSetRules, .rules = { SessionRules{ .maxRevives = 3 }, true, false, 0.5f, 6, false } }), D(DecodeHostCommand) });
 		s.push_back({ "SetBuilders", Encode(SetBuilders{ BuildRule::kChosen, { { 2, true }, { 3, false } } }), D(DecodeSetBuilders) });
 		s.push_back({ "BuildRight", Encode(BuildRight{ 2, true, true }), D(DecodeBuildRight) });
 		s.push_back({ "HostInfoRequest", Encode(HostInfoRequest{}), D(DecodeHostInfoRequest) });

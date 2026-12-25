@@ -3017,7 +3017,7 @@ namespace WorkshopSync
 			}
 		};
 
-		void OfferAndReportBuilt(const std::vector<AttachedCell>& a_fresh)
+		void OfferAndReportBuilt(const std::vector<std::uint32_t>& a_cells)
 		{
 			const auto tes = RE::TES::GetSingleton();
 			const auto world = tes && !tes->interiorCell ? tes->worldSpace : nullptr;
@@ -3025,8 +3025,8 @@ namespace WorkshopSync
 				builtWorld = world->GetFormID();
 				OfferBuiltIn(world->persistentCell);
 			}
-			for (const auto& cell : a_fresh) {
-				const auto found = RE::TESForm::GetFormByID<RE::TESObjectCELL>(cell.id);
+			for (const auto cell : a_cells) {
+				const auto found = RE::TESForm::GetFormByID<RE::TESObjectCELL>(cell);
 				if (found && found->IsAttached()) {
 					OfferBuiltIn(found);
 				}
@@ -14057,9 +14057,14 @@ namespace WorkshopSync
 				QueueWalks(fresh);
 			}
 			// What our player built before the session: the host's always, a guest's only if the host's rules share it
-			// (bShareGuestBuilds).
+			// (bShareGuestBuilds), which the host may turn on and off as the session runs.
+			std::vector<std::uint32_t> freshIds;
+			for (const auto& cell : fresh) {
+				freshIds.push_back(cell.id);
+			}
+			const auto toLook = builtWalk.CellsToLook(shares, freshIds, attachedCells);
 			if (shares) {
-				OfferAndReportBuilt(fresh);
+				OfferAndReportBuilt(toLook);
 			}
 			NoteBenches(fresh);
 			for (const auto& cell : fresh) {
@@ -14837,25 +14842,39 @@ namespace WorkshopSync
 		return !a_ref.IsDeleted() && IsWorkshopObject(&a_ref) && !IsCopy(&a_ref) && !InGraveyard(&a_ref) && !Blocked(a_ref);
 	}
 
+	namespace
+	{
+		BuiltWalk::ActorFacts PieceFactsOf(RE::Actor& a_actor)
+		{
+			BuiltWalk::ActorFacts facts;
+			facts.ref = a_actor.GetFormID();
+			facts.copy = IsCopy(&a_actor) || InGraveyard(&a_actor) || Blocked(a_actor);
+			if (!facts.copy) {
+				const auto bench = BenchOf(a_actor);
+				facts.linked = bench && IsWorkbenchAnchor(bench);
+			}
+			if (facts.linked) {
+				const auto baseId = BaseIdOf(a_actor);
+				const auto base = baseId != 0 ? RE::TESForm::GetFormByID<RE::TESBoundObject>(baseId) : nullptr;
+				facts.builds = base && Buildable(base);
+				facts.shares = BuiltWalk::Shares(hosting, HostRules::Get());
+				std::scoped_lock l{ actorPiecesLock };
+				facts.reported = actorPieces.contains(facts.ref);
+			}
+			return facts;
+		}
+	}
+
 	BuiltWalk::ActorPiece PieceActor(RE::Actor& a_actor)
 	{
 		MainThread::Assert("WorkshopSync::PieceActor");
-		BuiltWalk::ActorFacts facts;
-		facts.ref = a_actor.GetFormID();
-		facts.copy = IsCopy(&a_actor) || InGraveyard(&a_actor) || Blocked(a_actor);
-		if (!facts.copy) {
-			const auto bench = BenchOf(a_actor);
-			facts.linked = bench && IsWorkbenchAnchor(bench);
-		}
-		if (facts.linked) {
-			const auto baseId = BaseIdOf(a_actor);
-			const auto base = baseId != 0 ? RE::TESForm::GetFormByID<RE::TESBoundObject>(baseId) : nullptr;
-			facts.builds = base && Buildable(base);
-			facts.shares = BuiltWalk::Shares(hosting, HostRules::Get());
-			std::scoped_lock l{ actorPiecesLock };
-			facts.reported = actorPieces.contains(facts.ref);
-		}
-		return BuiltWalk::PieceActor(facts);
+		return BuiltWalk::PieceActor(PieceFactsOf(a_actor));
+	}
+
+	bool EndsSpawn(RE::Actor& a_actor)
+	{
+		MainThread::Assert("WorkshopSync::EndsSpawn");
+		return BuiltWalk::EndsSpawn(PieceFactsOf(a_actor), a_actor.IsDead(false));
 	}
 
 	bool HoldsAnything(RE::TESObjectREFR* a_ref)

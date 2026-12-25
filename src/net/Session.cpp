@@ -1906,8 +1906,12 @@ namespace Session
 		options.ignoredPlugins = settings.ignoredPlugins;
 		const auto character = CurrentCharacter();
 		binding.OnHostingStarted(character);
-		if (settings.saveSession) {
-			if (const auto folder = Identity::DataFolder()) {
+		options.saveSession = settings.saveSession;
+		if (const auto folder = Identity::DataFolder()) {
+			if (!settings.saveSession) {
+				// Where it goes if the host turns it on as the session runs: until then nothing there is read or taken over.
+				options.sessionFile = (*folder / CharacterBinding::FileName(character, settings.devChannel)).string();
+			} else {
 				// This character's own session (the old shared file is taken over if the loaded save played in it). Told
 				// once per character, not at every start (a port that can't be had is tried every few seconds).
 				const auto path = CharacterBinding::PrepareFile(*folder, character, settings.devChannel, WorldSync::Loot().Point().sessionId,

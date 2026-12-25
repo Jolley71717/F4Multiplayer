@@ -615,7 +615,7 @@ menu.beta_quest_classifier_what = 实验性：根据脚本判断你其他模组�
 menu.max_players = 玩家人数
 menu.max_players_what = 会话中最多有多少人，包括你自己（主机的设置，立即生效）
 menu.save_session = 保留会话
-menu.save_session_what = 共享的世界会被保存，下次用这个角色当主机时继续（主机的设置，下次当主机时生效）
+menu.save_session_what = 共享的世界会被保存，下次用这个角色当主机时继续（主机的设置，立即生效）
 menu.real_time_vats = 实时 VATS
 menu.real_time_vats_what = 会话中 VATS 不会让世界变慢（主机的设置，立即生效）
 menu.group_vats = 群体 VATS 减速
@@ -670,7 +670,7 @@ menu.build_everyone = 所有人
 menu.build_chosen = 我选定的好友
 menu.build_host = 只有我
 menu.share_guest_builds = 好友之前的建造
-menu.share_guest_builds_what = 好友加入前在自己存档里建造的东西也会出现（主机的设置，下次当主机时生效）
+menu.share_guest_builds_what = 好友加入前在自己存档里建造的东西也会出现（主机的设置，立即生效）
 menu.shared_attacks = 共享聚落袭击
 menu.shared_attacks_what = 对主机某个聚落的袭击只算主机的，好友能看到（主机的设置，立即生效）
 

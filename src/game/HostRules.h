@@ -65,6 +65,7 @@ namespace HostRules
 		live.sharedRadio = a_settings.sharedRadio;
 		live.groupVatsSpeed = TimeScaleBook::GroupSpeed(a_settings.groupVatsSlowdown, a_settings.groupVatsSpeed);
 		live.maxPlayers = static_cast<std::uint8_t>(std::clamp<std::size_t>(a_settings.maxPlayers, 1, 255));
+		live.saveSession = a_settings.saveSession;
 		return live;
 	}
 

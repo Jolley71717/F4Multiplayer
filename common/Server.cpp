@@ -1048,7 +1048,7 @@ void Server::Run()
 	// The saved session, if any: adopted as this run's session (the first player's load order must
 	// match, or the hello path starts a fresh one). Saved again every few seconds while it changes.
 	const std::filesystem::path sessionPath{ options.sessionFile };
-	if (!options.sessionFile.empty()) {
+	if (options.saveSession && !options.sessionFile.empty()) {
 		if (const auto saved = SessionFile::Recover(sessionPath, [&](const std::string& a_line) { log("server: " + a_line); })) {
 			sessionContentHash = saved->contentHash;
 			sessionTable = saved->plugins;
@@ -1241,8 +1241,10 @@ void Server::Run()
 	// the time of day alone is never a change, so a save the host's game asked for would otherwise be lost.
 	SaveRetry  saveRetry{ options.saveInterval };
 	const auto touched = [&] { ++revision; };
+	// Whether the file at sessionPath is this session's to replace: not one kept before a session that began unsaved.
+	bool       fileIsOurs = options.saveSession;
 	const auto saveSession = [&](bool a_stopping = false) {
-		if (options.sessionFile.empty() || sessionContentHash == 0) {
+		if (!options.saveSession || options.sessionFile.empty() || sessionContentHash == 0) {
 			return true;
 		}
 		SessionFile::Snapshot snapshot;
@@ -1343,7 +1345,10 @@ void Server::Run()
 		snapshot.legendaryMult = sessionLegendary;
 		snapshot.plugins = sessionTable;
 		const auto saved = revision;
-		if (!SessionFile::Save(sessionPath, snapshot)) {
+		if (!fileIsOurs) {
+			fileIsOurs = SessionFile::SetEarlierAside(sessionPath, [&](const std::string& a_line) { log("server: " + a_line); });
+		}
+		if (!fileIsOurs || !SessionFile::Save(sessionPath, snapshot)) {
 			if (saveRetry.Failed(Clock::now()) && !a_stopping) {  // (stopping says its own line)
 				log(std::format("server: could not save the session to {}; trying again until it works", sessionPath.filename().string()));
 			}
@@ -7940,6 +7945,15 @@ void Server::Run()
 				tellPipBoy(player, options.sharedRadio);
 			}
 			log(std::format("server: {} turned the shared radio {}", a_by, options.sharedRadio ? "on" : "off"));
+		}
+		if (options.saveSession != a_asked.saveSession) {
+			options.saveSession = a_asked.saveSession;
+			if (options.saveSession) {
+				saveRequested = true;  // all the server holds, this tick: what changed while it was off too
+			} else {
+				(void)saveRetry.Succeeded();  // a save that kept failing is not tried again
+			}
+			log(std::format("server: {} turned keeping the session {}", a_by, options.saveSession ? "on: saved from now on" : "off: its file stays as last saved"));
 		}
 		return Protocol::HostResult::kDone;
 	};
