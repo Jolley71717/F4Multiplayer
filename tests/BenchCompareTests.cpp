@@ -398,6 +398,160 @@ TEST("bench compare: an area that unloads halfway takes nothing from the friends
 	CHECK(world.friends.size() == 200);
 }
 
+TEST("bench compare: a crate seen deleted once as its area goes, and there again with the area, keeps what is in it")
+{
+	World world;
+	world.Build(0xFF001000, CRATE, 100.0f);
+	world.Placed(0xFF001000);
+	world.pieces[0xFF001000].deleted = true;
+	while (world.seenDeleted == 0 && world.looks < 1000) {
+		world.Frame();
+	}
+	REQUIRE(world.seenDeleted == 1);
+	world.compare.Drop();  // the cells around us changed before the second look
+	world.settled = false;
+	world.Run(20s);
+	world.pieces[0xFF001000].deleted = false;
+	world.pieces[0xFF001000].handle = 77;  // made again with its area
+	world.settled = true;
+	world.Run(40s);
+	CHECK(world.told.size() == 1);
+	CHECK(world.friends.size() == 1);
+}
+
+TEST("bench compare: a crate deleted just before its area goes is still judged: by the audit, once it isn't in memory; one never seen deleted isn't")
+{
+	World world;
+	for (const std::uint32_t id : { 0xFF001000, 0xFF001001 }) {
+		world.Build(id, CRATE);
+		world.Placed(id);
+	}
+	world.pieces[0xFF001000].deleted = true;
+	while (world.seenDeleted == 0 && world.looks < 1000) {
+		world.Frame();
+	}
+	REQUIRE(world.seenDeleted == 1);
+	world.compare.Drop();
+	world.compare.Drop();  // the cells change more than once on the way
+	world.pieces.clear();
+	world.Run(60s);
+	CHECK(world.audit == std::vector<std::uint32_t>{ 0xFF001000 });
+	CHECK(world.stay == std::vector<std::uint32_t>{ 0xFF001001 });
+	CHECK(world.told.size() == 2);
+	// Still there deleted as the area is back: gone by its looks, as ever.
+	World back;
+	back.Build(0xFF001000, CRATE);
+	back.Placed(0xFF001000);
+	back.pieces[0xFF001000].deleted = true;
+	while (back.seenDeleted == 0 && back.looks < 1000) {
+		back.Frame();
+	}
+	back.compare.Drop();
+	back.Run(40s);
+	CHECK(back.Told(SCRAPPED, 0xFF001000) == 1);
+}
+
+TEST("bench compare: a part switched on again after its second look, before the round ends, is not taken away")
+{
+	World world;
+	for (const std::uint32_t id : { 0xFF001000, 0xFF001001 }) {
+		world.Build(id);
+		world.Placed(id);
+		world.pieces[id].off = true;
+	}
+	world.Run(BenchCompare::OFF_FOR - 100ms);
+	world.pieces[0xFF001001].off = false;  // on again elsewhere: looked at once more a second later, and the round waits for it
+	world.pieces[0xFF001001].x = 500.0f;
+	world.Run(500ms);
+	world.pieces[0xFF001000].off = false;
+	world.Run(60s);
+	CHECK(world.Told(SCRAPPED, 0xFF001000) == 0);
+	CHECK(world.compare.MovedPieces() == 1);
+	CHECK(world.friends.size() == 2);
+}
+
+TEST("bench compare: many parts taken away at once are looked at a last time a few a frame, and all go")
+{
+	World world;
+	for (std::uint32_t i = 0; i < 500; ++i) {
+		world.Build(0xFF001000 + i);
+		world.Placed(0xFF001000 + i);
+	}
+	for (std::uint32_t i = 0; i < 200; ++i) {
+		world.pieces[0xFF001000 + i].off = true;
+	}
+	std::size_t most = 0;
+	for (int i = 0; i < 1500; ++i) {
+		world.looks = 0;
+		world.Frame();
+		most = (std::max)(most, world.looks);
+	}
+	CHECK(world.friends.size() == 300);
+	CHECK(world.brakes == 0);
+	CHECK(most <= BenchCompare::LOOKS_PER_FRAME);
+}
+
+TEST("bench compare: the containers unlinked with the rest count toward too many at once")
+{
+	World world;
+	for (std::uint32_t i = 0; i < 30; ++i) {
+		world.Build(0xFF001000 + i, i < 18 ? CRATE : WALL);
+		world.Placed(0xFF001000 + i);
+	}
+	world.Run(1s);
+	for (auto& [id, piece] : world.pieces) {
+		piece.listed = false;
+	}
+	world.Run(50s);
+	CHECK(world.told.size() == 30);
+	CHECK(world.brakes == 1);
+	CHECK(world.compare.BrakedBenches() == 1);
+	for (auto& [id, piece] : world.pieces) {
+		piece.listed = true;
+	}
+	world.Run(50s);
+	CHECK(world.compare.BrakedBenches() == 0);  // counted afresh each round
+	CHECK(world.told.size() == 30);
+}
+
+TEST("bench compare: a crate whose object alone changes is the same reference and keeps what is in it; a wall is told anew")
+{
+	World world;
+	world.Build(0xFF001000, CRATE);
+	world.Build(0xFF001001, WALL);
+	world.Placed(0xFF001000);
+	world.Placed(0xFF001001);
+	world.pieces[0xFF001000].base = FLOOR;  // the handles stay
+	world.pieces[0xFF001001].base = FLOOR;
+	world.Run(60s);
+	CHECK(world.Told(SCRAPPED, 0xFF001000) == 0);
+	CHECK(world.stay.size() == 1);
+	CHECK(world.friends[0xFF001001] == FLOOR);
+	world.Build(0xFF001000, FLOOR);  // another reference under its ID
+	world.Run(40s);
+	CHECK(world.Told(SCRAPPED, 0xFF001000) == 1);
+	CHECK(world.friends[0xFF001000] == FLOOR);
+}
+
+TEST("bench compare: with as many pieces known as the server keeps, one more isn't reported again every round")
+{
+	World world;
+	for (std::uint32_t i = 0; i < BenchCompare::MAX_KNOWN; ++i) {
+		Protocol::WorkshopItem item;
+		item.refId = 0xFF100000 + i;
+		item.op = PLACED;
+		item.base = WALL;
+		item.workshop = BENCH + 1;  // another settlement's
+		world.compare.Reported(item, 1);
+	}
+	world.Build(0xFF001000);
+	world.Run(60s);
+	CHECK(world.told.empty());
+	world.compare.Forget(0xFF100000);
+	world.Run(40s);
+	CHECK(world.told.size() == 1);
+}
+
 TEST("bench compare: a list that can't be read takes nothing away, and its next round finds what is new")
 {
 	World world;
@@ -429,6 +583,49 @@ TEST("bench compare: a piece the player holds is never told of until it is put d
 	world.Run(40s);
 	CHECK(world.told.size() == 2);
 	CHECK(world.friends.size() == 2);
+}
+
+TEST("bench compare: a piece carried about, one on its way out of memory and one that can't be told now say nothing")
+{
+	World world;
+	for (std::uint32_t id = 0xFF001000; id < 0xFF001003; ++id) {
+		world.Build(id, id == 0xFF001000 ? WALL : CRATE);
+		world.Placed(id);
+	}
+	const auto kept = world.pieces;
+	for (auto& [id, piece] : world.pieces) {
+		piece.held = true;  // (kBusy, whatever the reason)
+	}
+	world.pieces[0xFF001000].x = 700.0f;
+	world.pieces[0xFF001001].listed = false;
+	world.pieces[0xFF001002].base = 0;
+	world.Run(60s);
+	CHECK(world.told.size() == 3);
+	CHECK(world.stay.empty());
+	CHECK(world.audit.empty());
+	world.pieces = kept;
+	world.Run(40s);
+	CHECK(world.told.size() == 3);
+}
+
+TEST("bench compare: a loading screen or a menu between the two looks at a piece: the first counts for nothing")
+{
+	World world;
+	world.Build(0xFF001000, CRATE);
+	world.Placed(0xFF001000);
+	world.pieces[0xFF001000].deleted = true;
+	while (world.seenDeleted == 0 && world.looks < 1000) {
+		world.Frame();
+	}
+	REQUIRE(world.seenDeleted == 1);
+	world.settled = false;
+	const auto looks = world.looks;
+	world.Run(20s);
+	CHECK(world.looks == looks);  // nothing is looked at meanwhile
+	world.pieces[0xFF001000].deleted = false;
+	world.settled = true;
+	world.Run(40s);
+	CHECK(world.told.size() == 1);
 }
 
 TEST("bench compare: a scrap that finds the line full is told by a later round")

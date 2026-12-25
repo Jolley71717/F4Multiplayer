@@ -7529,14 +7529,18 @@ may be halfway, and a piece built by hand has its own event on the way (one that
 
 A scrap empties a container for every game and lets the gifts in it fall loose, so one piece too many is nothing and one
 wrongly called gone may be somebody's gear. A deleted reference is scrapped at a second look, a second later. One switched
-off or linked to no workbench may be a script's pause in a rebuild: it is scrapped once it was so at both looks 10 s apart.
+off or linked to no workbench may be a script's pause in a rebuild: it is scrapped once it was so at both looks 10 s apart
+and still is as the round ends.
 A container (`CONT`) never is: it stays reported until it is deleted, and one log line says so. If more than half of a
-settlement's pieces (10 or more) are switched off or unlinked in one round, none of them is reported, and the next round
+settlement's pieces (10 or more, containers counted) are switched off or unlinked in one round, none of them is reported, and the next round
 looks again; deleted ones aren't held up. A piece not in memory is handed to `WorkshopAudit` (above), which tells "gone"
-from "not loaded", but for a container, which stays. The engine uses a deleted reference's ID again (`UsedIds.h`): another
+from "not loaded", but for a container, which stays unless it was seen deleted before. One with no parent cell is on its way
+out of memory with its area, and says nothing. The engine uses a deleted reference's ID again (`UsedIds.h`): another
 object under a known ID, or the same one after the old was seen deleted, is a scrap and then a new piece. The same object
 under its ID in another place is a move, whatever its handle (a piece made again as its area loads has a new one), and a
-turret or a loose item isn't judged by its place. A round waits until the world is settled and the workbench's cell has
+turret or a loose item isn't judged by its place. That a piece was seen deleted is forgotten as an area comes or goes, so
+one made again with its area never passes for another; a container whose object changed under the same handle is the same
+reference, and stays. A round waits until the world is settled and the workbench's cell has
 been attached for 10 s, starts afresh when an area comes or goes, and leaves alone a piece the player holds. No list of
 mods: what is linked to a workbench is seen. `wsstatus` counts `scriptBuilt(found gone moved known rounds unread braked)`.
 Not covered: parts linked to a piece and not to the workbench (most of what stands in some mods' plots, so a friend doesn't

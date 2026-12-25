@@ -27,12 +27,14 @@
 //
 // A scrap empties a container for every game, and gifts in it fall loose. So one piece too many at a friend's is nothing, and
 // one wrongly called gone may be somebody's gear:
-//   - deleted, or another object under its ID: scrapped after a second look;
-//   - switched off or unlinked (a script may be in the middle of a rebuild): scrapped once seen so for OFF_FOR. A container
-//     never: it stays reported until it is deleted;
-//   - not in memory: handed to WorkshopAudit, which tells "gone" from "not loaded". A container isn't: it stays reported;
+//   - deleted, or another reference under its ID: scrapped after a second look. That it was seen deleted is forgotten as the
+//     cells around us change: a piece made again with its area has a new handle too, and would pass for another. A container
+//     whose object alone changed (its handle did not) is the same reference: it stays;
+//   - switched off or unlinked (a script may be in the middle of a rebuild): scrapped once seen so for OFF_FOR, and
+//     still so as the round ends. A container never: it stays reported until it is deleted;
+//   - not in memory: handed to WorkshopAudit, which tells "gone" from "not loaded". A container isn't, unless it was seen deleted: it stays reported;
 //   - the same object under its ID in another place: a move, never a scrap, unless the old one was seen deleted before;
-//   - more than half of a settlement's pieces switched off or unlinked at once (BRAKE_FROM or more): something else is going
+//   - more than half of a settlement's pieces switched off or unlinked at once (BRAKE_FROM or more, containers counted): something else is going
 //     on, and none is scrapped that round.
 //
 // Free of the game; the engine (WorkshopSync.cpp's, or a test's stand-in) gives:
@@ -62,7 +64,7 @@ namespace BenchCompare
 	enum class Seen : std::uint8_t
 	{
 		kMissing,  // no reference with that ID in memory
-		kBusy,     // held by our player, or it can't be told now
+		kBusy,     // held by our player, on its way out of memory with its cell, or it can't be told now
 		kStands,   // a piece our game built (BuiltWalk::Built), linked to a workbench
 		kOff,      // there, but switched off or linked to no workbench
 		kDeleted,  // deleted, or no piece of ours at all (a copy of a friend's)
@@ -103,13 +105,20 @@ namespace BenchCompare
 
 		[[nodiscard]] bool Knows(std::uint32_t a_ref) const { return known.contains(a_ref); }
 
-		// The cells around us changed: what was under way is dropped, and that workbench has its round afresh.
+		// The cells around us changed: what was under way is dropped, and that workbench has its round afresh. So is what was
+		// seen of a deletion: a piece that comes back with its area has a new handle, and is no other piece for that.
 		void Drop()
 		{
+			for (auto& [id, piece] : known) {
+				if (std::exchange(piece.deleted, false)) {
+					piece.wasDeleted = true;
+				}
+			}
 			round.clear();
 			again.clear();
 			againOff.clear();
 			off.clear();
+			cratesOff = 0;
 			doubts.clear();
 			if (bench != 0) {
 				next.erase(bench);
@@ -154,8 +163,8 @@ namespace BenchCompare
 			if (looks > 0 || !again.empty() || !againOff.empty()) {
 				return;
 			}
-			if (bench != 0) {
-				TakeOff(a_engine);
+			if (bench != 0 && !TakeOff(a_engine)) {
+				return;  // the rest next frame
 			}
 			bench = 0;
 			Start(a_engine, a_benches, a_now);
@@ -176,6 +185,7 @@ namespace BenchCompare
 			std::uint32_t          handle = 0;
 			bool                   asked = false;    // handed to the audit, not seen since
 			bool                   deleted = false;  // seen deleted: what stands under the ID next is another
+			bool                   wasDeleted = false;  // ... before the cells around us changed: if it isn't in memory now, the audit may judge it
 			bool                   said = false;     // a container that stays (Engine::Stays)
 		};
 
@@ -263,7 +273,7 @@ namespace BenchCompare
 			if (a_look.base != a_known->item.base || (a_known->deleted && a_look.handle != a_known->handle)) {
 				return a_look.seen == Seen::kStands ? Doubt::kOther : Doubt::kDeleted;
 			}
-			a_known->deleted = false;
+			a_known->deleted = a_known->wasDeleted = false;
 			if (a_look.seen == Seen::kOff) {
 				return Doubt::kOff;
 			}
@@ -310,7 +320,7 @@ namespace BenchCompare
 			if (look.seen == Seen::kMissing || look.seen == Seen::kBusy) {
 				doubts.erase(a_id);
 				if (piece && look.seen == Seen::kMissing) {
-					if (a_engine.Container(piece->item)) {
+					if (!piece->wasDeleted && a_engine.Container(piece->item)) {
 						Stays(a_engine, *piece);
 					} else if (!std::exchange(piece->asked, true)) {
 						a_engine.Missing(piece->item);
@@ -321,13 +331,22 @@ namespace BenchCompare
 			if (piece) {
 				piece->asked = false;
 			}
-			const auto doubt = DoubtOf(piece, look);
+			const bool full = !piece && known.size() >= MAX_KNOWN;  // it couldn't be kept in mind, and would be new again each round
+			// Its object changed, and it is the same reference: what is in it is still there.
+			const bool changed = piece && look.seen != Seen::kDeleted && look.handle != 0 && look.handle == piece->handle && look.base != piece->item.base;
+			if (changed && a_engine.Container(piece->item)) {
+				doubts.erase(a_id);
+				Stays(a_engine, *piece);
+				return;
+			}
+			const auto doubt = full ? std::nullopt : DoubtOf(piece, look);
 			if (!doubt) {
 				doubts.erase(a_id);
 				return;
 			}
 			if (*doubt == Doubt::kOff && a_engine.Container(piece->item)) {
 				doubts.erase(a_id);
+				++cratesOff;
 				Stays(a_engine, *piece);
 				return;
 			}
@@ -366,23 +385,36 @@ namespace BenchCompare
 			}
 		}
 
-		// The round's end: what was switched off or unlinked all along goes, unless it is most of the settlement.
+		// The round's end: what was switched off or unlinked all along, and still is, goes, unless it is most of the
+		// settlement. A frame's looks at most; false if some are left. (Taking some out never makes the rest too many.)
 		template <class Engine>
-		void TakeOff(Engine& a_engine)
+		bool TakeOff(Engine& a_engine)
 		{
 			const auto of = static_cast<std::size_t>(std::ranges::count_if(known, [&](const auto& a_entry) { return a_entry.second.item.workshop == bench; }));
-			if (off.size() >= BRAKE_FROM && off.size() * 2 > of) {
+			const auto away = off.size() + cratesOff;
+			if (away >= BRAKE_FROM && away * 2 > of) {
 				if (braked.insert(bench).second) {
-					a_engine.Braked(bench, off.size(), of);
+					a_engine.Braked(bench, away, of);
 				}
 				off.clear();
-				return;
+				cratesOff = 0;
+				return true;
 			}
 			braked.erase(bench);
-			for (const auto id : off) {
-				Scrap(a_engine, id);
+			for (std::size_t looks = 0; looks < LOOKS_PER_FRAME && !off.empty(); ++looks) {
+				const auto id = off.back();
+				off.pop_back();
+				// Its second look may be seconds old: the round waits for the others'.
+				const auto it = known.find(id);
+				if (it != known.end() && DoubtOf(&it->second, a_engine.Look(id)) == Doubt::kOff) {
+					Scrap(a_engine, id);
+				}
 			}
-			off.clear();
+			if (!off.empty()) {
+				return false;
+			}
+			cratesOff = 0;
+			return true;
 		}
 
 		std::unordered_map<std::uint32_t, Known>             known;   // by our reference ID
@@ -393,6 +425,7 @@ namespace BenchCompare
 		std::deque<std::uint32_t>                            round;      // what it still looks at
 		std::deque<std::pair<std::uint32_t, Clock::time_point>> again, againOff;  // second looks, the first due first
 		std::vector<std::uint32_t>                           off;     // switched off or unlinked at both looks, this round
+		std::size_t                                          cratesOff = 0;  // containers switched off or unlinked, this round: they stay, but count
 		std::unordered_set<std::uint32_t>                    braked;  // workbenches whose last round was held back
 		std::uint32_t                                        rounds = 0, unread = 0, found = 0, gone = 0, moved = 0;  // ever
 	};

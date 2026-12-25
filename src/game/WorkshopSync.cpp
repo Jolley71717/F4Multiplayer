@@ -2606,6 +2606,8 @@ namespace WorkshopSync
 		// ---- Cells as they attach -----------------------------------------------------------------
 
 		constexpr auto CELL_LOOK_INTERVAL = std::chrono::seconds(1);
+		// A cell that left between two looks at a piece is noticed before the second, which is dropped then (Compare::Drop).
+		static_assert(CELL_LOOK_INTERVAL <= BenchCompare::LOOK_AGAIN);
 
 		struct AttachedCell
 		{
@@ -3169,6 +3171,8 @@ namespace WorkshopSync
 					look.seen = Seen::kBusy;  // (a templated turret whose templates can't be followed now)
 				} else if (ref->IsDeleted() || IsCopy(ref.get()) || Drops::IsCopyRef(a_id)) {
 					look.seen = Seen::kDeleted;
+				} else if (!ref->GetParentCell()) {
+					look.seen = Seen::kBusy;  // its cell is unloading: found by its ID for a moment yet, with no cell
 				} else {
 					look.seen = BuiltWalk::Built(PieceOf(*ref)) ? Seen::kStands : Seen::kOff;
 				}
@@ -3178,12 +3182,12 @@ namespace WorkshopSync
 			bool Container(const Protocol::WorkshopItem& a_item)
 			{
 				const auto base = RE::TESForm::GetFormByID(a_item.base);
-				return base && base->Is(RE::ENUM_FORM_ID::kCONT);
+				return !base || base->Is(RE::ENUM_FORM_ID::kCONT);  // an object we can't tell may be one
 			}
 
 			void Stays(const Protocol::WorkshopItem& a_item)
 			{
-				REX::INFO("WorkshopSync: container {:08X} (base {:08X}) is switched off, unlinked or not in memory, but not seen deleted: it stays for the others, with what is in it",
+				REX::INFO("WorkshopSync: container {:08X} (base {:08X}) is switched off, unlinked, changed or not in memory, but not seen deleted: it stays for the others, with what is in it",
 					a_item.refId, a_item.base);
 			}
 
