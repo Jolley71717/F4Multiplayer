@@ -37,6 +37,7 @@
 #include "game/InventoryNow.h"
 #include "game/ItemCopies.h"
 #include "game/KillBlasts.h"
+#include "game/Lifts.h"
 #include "game/LinkedTargets.h"
 #include "game/LogPace.h"
 #include "game/LootScope.h"
@@ -2040,6 +2041,9 @@ namespace WorldSync
 			{
 				const auto& target = a_event.objectActivated;
 				const auto& by = a_event.actionRef;
+				if (Lifts::Pressing()) {
+					return RE::BSEventNotifyControl::kContinue;  // a friend's press, made in our player's name (Lifts.h)
+				}
 				if (by && by->IsPlayerRef()) {
 					FrameLoans::OnPlayerActivated(target.get());  // their own fusion cores, before the game puts one into a friend's frame (FrameLoans.h)
 					QuestSync::OnPlayerActivated();  // a menu it opens (a workbench, a bobblehead's inspection) is our player's (CatchUpMenus)
@@ -4511,7 +4515,7 @@ namespace WorldSync
 		return a_actor ? StartWaitingFor(a_actor) : nullptr;
 	}
 
-	void ApplyRemoteActivation(std::uint32_t a_refId, std::uint32_t a_playerId)
+	void ApplyRemoteActivation(std::uint32_t a_refId, std::uint32_t a_playerId, Protocol::LiftFloor a_floor)
 	{
 		if (!InWorld() || Story::InOpening() || !IsShareableRef(a_refId)) {
 			return;
@@ -4521,8 +4525,8 @@ namespace WorldSync
 			return;  // not where we are: whatever it drives reaches us as a door state, or not at all
 		}
 		const auto base = ref->GetObjectReference();
-		if (!base || !base->Is(RE::ENUM_FORM_ID::kACTI)) {
-			return;
+		if (!base || (!base->Is(RE::ENUM_FORM_ID::kACTI) && (!base->Is(RE::ENUM_FORM_ID::kDOOR) || a_floor == Protocol::LiftFloor::kNone))) {
+			return;  // a door only as what calls a lift
 		}
 		// A shared gate pressed by hand: its state follows (SharedGates), where a replayed press would toggle it, the
 		// wrong way if ours and theirs disagree.
@@ -4540,6 +4544,15 @@ namespace WorldSync
 		// from a player we know nothing about) would run its script here on their say-so.
 		const auto senderAt = RemotePlayers::PositionOf(a_playerId);
 		if (!senderAt || senderAt->GetDistance(ref->data.location) > ACTIVATION_REACH) {
+			++activationsRefused;
+			return;
+		}
+		// A lift goes to the floor theirs went to (Lifts), and a load elevator's own panel never takes our player along from afar.
+		if (Lifts::TakePress(*ref, a_playerId, a_floor)) {
+			++activationsApplied;
+			return;
+		}
+		if (base->Is(RE::ENUM_FORM_ID::kDOOR) || Lifts::TakesUsAway(*ref)) {
 			++activationsRefused;
 			return;
 		}
@@ -5001,6 +5014,7 @@ namespace WorldSync
 	{
 		MainThread::Assert("WorldSync::Frame");
 		PutBackLandedProtections(Clock::now());  // first: a kill the last frame's task queue landed
+		Lifts::Frame();
 		CopyWatch::Frame();
 		std::vector<std::uint32_t> newDeaths;
 		std::vector<std::pair<std::uint32_t, bool>> newLoads;
@@ -5140,8 +5154,11 @@ namespace WorldSync
 			// A button, switch or lever: the others press it too, so what it drives happens in their games. Not a trap: its
 			// state is shared (Traps), and a press replayed by our stand-in would disarm theirs and give their player the XP.
 			const auto base = RE::TESForm::GetFormByID(activation.base);
-			if (base && base->Is(RE::ENUM_FORM_ID::kACTI) && !Traps::IsTrap(SaveGuard::LookUp<RE::TESObjectREFR>(activation.ref))) {
-				Queue(Protocol::Encode(Protocol::Activation{ 0, activation.ref }, Protocol::MessageType::kReportActivation));
+			// A lift's button says which floor its lift goes to, and so does a lift's outer door, the only door that goes this way.
+			const auto ref = base && (base->Is(RE::ENUM_FORM_ID::kACTI) || base->Is(RE::ENUM_FORM_ID::kDOOR)) ? SaveGuard::LookUp<RE::TESObjectREFR>(activation.ref) : nullptr;
+			const auto floor = ref ? Lifts::OurPress(*ref) : Protocol::LiftFloor::kNone;
+			if (base && (base->Is(RE::ENUM_FORM_ID::kACTI) ? !Traps::IsTrap(ref) : floor != Protocol::LiftFloor::kNone)) {
+				Queue(Protocol::Encode(Protocol::Activation{ .refId = activation.ref, .floor = floor }, Protocol::MessageType::kReportActivation));
 				++activationsSent;
 			}
 		}
@@ -5434,6 +5451,7 @@ namespace WorldSync
 
 	void Reset()
 	{
+		Lifts::Reset();
 		EventTap::OnSessionEnd();  // the sinks on the sources are listed again in the next session
 		// No lift waits past the session (KillNamingNoKiller). After a load (its thread) none is left: Session put them back
 		// before it, in the world they name.

@@ -202,6 +202,9 @@ namespace RemotePlayers
 	// The dev's `standindraw [off|once|hold|fade]`: every stand-in's 3D culled once or every frame, or faded out every frame, so the steps for a friend near us
 	// who is not shown (StandInDraw.h) can be seen on the rig; what the mode and the counts are.
 	[[nodiscard]] std::string SetDrawTest(std::string_view a_mode);
+	// The stand-ins on our own copy of what their players stand on (PlatformRide), for net status and the dev's `lifts`. a_afresh:
+	// the counts start again.
+	[[nodiscard]] std::string DescribeRides(bool a_afresh = false);
 	// The dev's `standinpass [on|off]`: our player let through friends' stand-ins it is held by or that are put inside its body
 	// (StandInPass.h; on by default), or never, for a test against how it was; the counts and each friend's state.
 	[[nodiscard]] std::string SetPassTest(std::string_view a_mode);

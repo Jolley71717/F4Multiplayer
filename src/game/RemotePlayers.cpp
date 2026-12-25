@@ -25,9 +25,11 @@
 #include "game/ItemCopies.h"
 #include "game/LoadingNotice.h"
 #include "game/LogPace.h"
+#include "game/Lifts.h"
 #include "game/MenuBadges.h"
 #include "game/MoveSync.h"
 #include "game/NetSim.h"
+#include "game/PlatformRide.h"
 #include "game/SaveGuard.h"
 #include "game/ThroughSave.h"
 #include "game/SaveStrays.h"
@@ -124,9 +126,25 @@ namespace RemotePlayers
 			RE::ObjectRefHandle             covered;             // our copy of their shared frame, hidden (StandInClimb::CoversShared)
 		};
 
+		// Our copy of what a friend stands on (PlatformRide): its node, looked up by name once, and again when the state names
+		// another or our copy's 3D is another.
+		struct PlatformAnchor
+		{
+			std::uint32_t                 ref = 0;
+			std::string                   node;
+			RE::NiPointer<RE::NiAVObject> root;
+			RE::NiPointer<RE::NiAVObject> found;
+			PlatformRide::Placer          placer;
+			bool                          riding = false;  // placed from it last frame
+			bool                          missed = false;  // named, and not placed from it (said once a spell)
+			std::uint32_t                 frames = 0;      // this ride
+			float                         apartMost = 0.0f;
+		};
+
 		struct RemotePlayer
 		{
 			std::uint32_t        id = 0;  // their player ID: what the log calls them (never by name)
+			PlatformAnchor       platform;
 			std::string          name;
 			std::uint32_t        appearance = 0;
 			bool                 appearanceWarned = false;  // told the log once that their look is not one we place
@@ -755,6 +773,10 @@ namespace RemotePlayers
 		std::uint32_t                         passedInside = 0;
 		std::uint32_t                         passFrames = 0;
 		std::atomic<bool>                     passOn{ true };
+		std::uint32_t                         rideFrames = 0;       // frames a stand-in was placed from our copy of what its player stands on (PlatformRide)
+		std::uint32_t                         rideMisses = 0;       // ... and where they report being, though they named a thing
+		float                                 rideApartMost = 0.0f; // the furthest our copy's place was from the report while it was used
+		float                                 rideGapMost = 0.0f;   // the furthest a stand-in stood above or below its place on our copy, used or not
 
 		// The items we can put on a stand-in here (forms another game has but ours doesn't are skipped).
 		// A grenade or mine the owner holds: given to the stand-in (its replayed throw needs one in hand,
@@ -1792,6 +1814,87 @@ namespace RemotePlayers
 		float ClearOf(const RemotePlayer& a_player, const RE::Actor* a_us)
 		{
 			return a_player.inPowerArmor || Equipment::InPowerArmor(a_us) ? StandInSpace::CLEAR_ARMOR : StandInSpace::CLEAR;
+		}
+
+		// Our copy's node of what a friend stands on, or nothing: no such reference here, no 3D of it, or no node of that name.
+		std::optional<PlatformRide::Node> PlatformNodeOf(PlatformAnchor& a_anchor, const Protocol::PlayerState& a_state)
+		{
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_state.platform);
+			const auto root = ref && !ref->IsDeleted() && !ref->IsDisabled() && !ref->As<RE::Actor>() ? ref->Get3D() : nullptr;
+			if (!root) {
+				a_anchor.root.reset();
+				a_anchor.found.reset();
+				return std::nullopt;
+			}
+			if (a_anchor.ref != a_state.platform || a_anchor.node != a_state.platformNode || a_anchor.root.get() != root) {
+				a_anchor.ref = a_state.platform;
+				a_anchor.node = a_state.platformNode;
+				a_anchor.root.reset(root);
+				a_anchor.found.reset(a_state.platformNode.empty() ? root : root->GetObjectByName(RE::BSFixedString{ a_state.platformNode.c_str() }));
+			}
+			if (!a_anchor.found) {
+				return std::nullopt;
+			}
+			const auto& at = a_anchor.found->world.translate;
+			return PlatformRide::Node{ at.x, at.y, at.z };
+		}
+
+		// Their state, its place taken from our own copy of what they stand on: a lift's car runs a network trip apart in the two
+		// games, and the stand-in goes with ours (PlatformRide). As it is for a friend in a seat (the furniture, or the bird they
+		// ride, has the stand-in), in a frame, or in something they do together, and for one who stands on nothing of the kind.
+		Protocol::PlayerState Ridden(RemotePlayer& a_player, const Protocol::PlayerState& a_state, const RE::Actor* a_actor, Clock::time_point a_now)
+		{
+			auto&      ride = a_player.platform;
+			auto       placed = a_state;
+			const auto ended = [&](std::string_view a_why) {
+				if (std::exchange(ride.riding, false)) {
+					REX::INFO("RemotePlayers: player {}'s stand-in no longer goes with our {:08X} ({}): {} frames with it, at most {:.0f} from where they reported being", a_player.id,
+						ride.ref, a_why, ride.frames, ride.apartMost);
+				}
+			};
+			if (a_state.platform == 0 || a_player.seat || a_player.seatHeld || StandInClimb::Busy(a_player.climb.phase) || Together::PlaceOf(a_player.id)) {
+				ended("they stand on it no more");
+				ride = {};
+				return placed;
+			}
+			if (ride.ref != a_state.platform) {
+				ended("they stand on something else");
+				ride = {};
+			}
+			const auto node = PlatformNodeOf(ride, a_state);
+			if (node && a_actor && a_actor->Get3D()) {
+				rideGapMost = (std::max)(rideGapMost, std::fabs(a_actor->data.location.z - (node->z + a_state.pz)));
+			}
+			if (!Lifts::On()) {
+				ended("switched off");
+				return placed;
+			}
+			const auto spot = ride.placer.Place(a_state, node ? std::addressof(*node) : nullptr, a_now);
+			if (!spot.rode) {
+				++rideMisses;
+				const std::string_view why = node ? "ours stands elsewhere" : "none drawn here, or no such node on it";
+				ended(why);
+				if (!std::exchange(ride.missed, true)) {
+					REX::INFO("RemotePlayers: player {} stands on {:08X} (node '{}'), {} ({:.0f} apart): their stand-in goes where they report being", a_player.id, a_state.platform,
+						a_state.platformNode, why, spot.apart);
+				}
+				return placed;
+			}
+			placed.x = spot.x;
+			placed.y = spot.y;
+			placed.z = spot.z;
+			if (!std::exchange(ride.riding, true)) {
+				ride.missed = false;
+				ride.frames = 0;
+				ride.apartMost = 0.0f;
+				REX::INFO("RemotePlayers: player {} stands on {:08X} (node '{}'): their stand-in goes with ours ({:.0f} from where they report being)", a_player.id, a_state.platform,
+					a_state.platformNode, spot.apart);
+			}
+			++rideFrames;
+			++ride.frames;
+			ride.apartMost = (std::max)(ride.apartMost, spot.apart);
+			rideApartMost = (std::max)(rideApartMost, spot.apart);
+			return placed;
 		}
 
 		// Where a friend's stand-in is put this frame: their spot, or a body's room out from us when that is ours
@@ -4654,6 +4757,15 @@ namespace RemotePlayers
 		return out;
 	}
 
+	std::string DescribeRides(bool a_afresh)
+	{
+		if (a_afresh) {
+			rideFrames = rideMisses = 0;
+			rideApartMost = rideGapMost = 0.0f;
+		}
+		return std::format("rideFrames={} rideMisses={} rideApartMost={:.0f} rideGapMost={:.0f}", rideFrames, rideMisses, rideApartMost, rideGapMost);
+	}
+
 	std::string SetPassTest(std::string_view a_mode)
 	{
 		if (a_mode == "on") {
@@ -5014,7 +5126,8 @@ namespace RemotePlayers
 			}
 			// Their spot, unless it is ours: never through our own body (StandInSpace). Placed, followed by its frame copy, checked
 			// for holding still and put there each frame from this.
-			const auto spot = SpotOf(remote, *state, player);
+			// On a lift's car: from our own car (Ridden).
+			const auto spot = SpotOf(remote, Ridden(remote, *state, actor, now), player);
 
 			if (actor && look.left != StandInRange::Left::kKeep) {
 				++leftBehind;

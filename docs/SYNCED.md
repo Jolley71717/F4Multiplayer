@@ -106,7 +106,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 |---|---|---|
 | Doors | Synced | Opened, closed, locked and unlocked. A door a script or a quest opens nearby too. |
 | Gates and vault doors | Partly | Security gates opened from a terminal, a card reader or a button, and Vault 114's gear door, open for everyone. Some other doors a quest script opens may still open only for the player who opened them. |
-| Elevators | Not yet | Each game runs its own elevator. Doors that open by themselves and Pulowski shelters aren't shared either. |
+| Elevators | Partly | A friend's button press sends yours to the same floor, and a friend riding one is drawn on your own car. A few special ones (Mass Fusion's glass elevator, mini cart lifts) still run on their own. Load elevators take each player by themselves. Doors that open by themselves and Pulowski shelters aren't shared. |
 | Locks | Synced | A lock one of you picks, or opens with a key or a terminal, is open for everyone. |
 | Terminals | Partly | What you read on a terminal is your own. What it opens or unlocks is shared. |
 | Loot in containers and on bodies | Synced | Ammo, aid, food, junk and caps: what one of you takes is gone for the others. A chest and a body start with the same loot in every game (from 0.27.0; not an NPC spawned at run time, nor a chest already rolled in your save before the session). |

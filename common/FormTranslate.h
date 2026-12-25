@@ -490,11 +490,15 @@ namespace FormTranslate
 			break;
 
 		case MessageType::kPlayerState:
-			Apply<PlayerState>(a_packet, ctx, DecodePlayerState, [&](PlayerState& m) { return ctx.Place(m.cell, m.worldspace); }, plain);
+			Apply<PlayerState>(a_packet, ctx, DecodePlayerState, [&](PlayerState& m) {
+				ctx.Detail(m.platform);  // what they stand on: none where the other side has no such reference
+				return ctx.Place(m.cell, m.worldspace);
+			}, plain);
 			break;
 		case MessageType::kPlayerStates:
 			Apply<PlayerStates>(a_packet, ctx, DecodePlayerStates, [&](PlayerStates& m) {
 				ctx.Entries(m.players, [&](RemoteState& a_entry) {
+					ctx.Detail(a_entry.state.platform);
 					if (ctx.Place(a_entry.state.cell, a_entry.state.worldspace)) {
 						return true;
 					}

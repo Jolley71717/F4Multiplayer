@@ -70,6 +70,7 @@
 #include "game/InjectInput.h"
 #include "game/InertShots.h"
 #include "game/InputLayers.h"
+#include "game/Lifts.h"
 #include "game/LooksMenu.h"
 #include "game/MuzzleFlash.h"
 #include "game/Companions.h"
@@ -3528,6 +3529,15 @@ namespace DevCommands
 			return RemotePlayers::SetPassTest(args.empty() ? std::string_view{} : std::string_view{ args[0] });
 		}
 
+		// lifts [on|off|reset]: a friend's press sends our lift to the floor theirs went to, and a friend on a lift's car is drawn on
+		// our own car (Lifts.h, PlatformRide.h; on by default), or as before (off: for a test). Each starts the counts again, and
+		// no argument only says them. rideGapMost: the furthest a stand-in stood above or below its place on our car, on or off.
+		std::string LiftsTest(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			return Lifts::SetTest(args.empty() ? std::string_view{} : std::string_view{ args[0] });
+		}
+
 		// presspast [on|off]: our player's E on a friend's stand-in goes on to the door our look meant behind it (PressPast.h; on
 		// by default), or does nothing (off: as before, for a test); with no argument, the mode and the counts.
 		std::string PressPastTest(std::string_view a_args)
@@ -6655,6 +6665,7 @@ namespace DevCommands
 			Entry{ "standin", StandIn },
 			Entry{ "standindraw", StandInDrawTest },
 			Entry{ "standinpass", StandInPassTest },
+			Entry{ "lifts", LiftsTest },
 			Entry{ "presspast", PressPastTest },
 			Entry{ "weapontail", WeaponTailTest },
 			Entry{ "ccflags", CharacterControllerFlags },
