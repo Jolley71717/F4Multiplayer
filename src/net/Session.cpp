@@ -39,6 +39,7 @@
 #include "game/CreatureKills.h"
 #include "game/GrabSync.h"
 #include "game/KillMoveSync.h"
+#include "game/Sneaking.h"
 #include "game/SyncAnimProbe.h"
 #include "game/ExitInventory.h"
 #include "game/FadeWatch.h"
@@ -733,6 +734,7 @@ namespace Session
 					sentFace.reset();
 					localId = msg->playerId;
 					NpcSync::SetLocalPlayer(localId);
+					Sneaking::Started();
 					Party::SetLocalPlayer(localId);
 					RadiantSync::SetLocalPlayer(localId);
 					StoryShare::SetLocalPlayer(localId);
@@ -929,6 +931,7 @@ namespace Session
 					RemotePlayers::Remove(msg->playerId);
 					buildersSerial += static_cast<std::uint32_t>(buildersHere.erase(msg->playerId));
 					Party::OnPlayerLeft(msg->playerId);
+					Sneaking::OnPlayerLeft(msg->playerId);
 					FrameLoans::OnPlayerLeft(msg->playerId);
 					Voice::OnPlayerLeft(msg->playerId);
 					WorkshopSync::OnPlayerLeft(msg->playerId);  // their copies' power, shown no more
@@ -1195,6 +1198,11 @@ namespace Session
 			case MessageType::kPinged:
 				if (const auto msg = Protocol::DecodePing(a_data)) {
 					Party::ApplyPing(*msg);
+				}
+				break;
+			case MessageType::kSneak:
+				if (const auto msg = Protocol::DecodeSneak(a_data)) {
+					Sneaking::Apply(*msg);
 				}
 				break;
 			case MessageType::kPlacing:
@@ -1627,6 +1635,7 @@ namespace Session
 			FrameLoans::Reset();  // before Spawns: a frame lent to us and not worn yet is emptied while our copy of it is there
 			Spawns::Reset(std::exchange(lastHeard, std::nullopt).value_or(std::chrono::steady_clock::now()));  // our copies of friends' spawns go (before NpcSync forgets their mirrors)
 			NpcSync::Reset();
+			Sneaking::Reset();
 			WeaponFire::EndAllShields();
 			InertShots::ForgetExpected();  // no stand-in of this session fires again
 			WeaponFire::DropHandThrowables();
@@ -2436,6 +2445,7 @@ namespace Session
 		PERF_NEXT(perf, "NpcSync");
 		if (welcomed) {
 			NpcSync::Frame(hostedServer && hostedServer->Running());
+			Sneaking::Frame();  // after the NPCs that changed hands
 			RollHook::Frame();  // the session's rolls written on our NPCs that aren't loaded
 			ItemRollHook::Frame(hostedServer && hostedServer->Running());  // the respawn epoch leveled items are seeded with
 			Spawns::Frame();
@@ -2504,6 +2514,12 @@ namespace Session
 		for (auto& packet : NpcSync::TakeOutgoing()) {
 			if (welcomed) {
 				SendOut(std::move(packet.data), packet.reliable);
+			}
+		}
+
+		for (auto& packet : Sneaking::TakeOutgoing()) {
+			if (welcomed) {
+				SendOut(std::move(packet), true);
 			}
 		}
 
