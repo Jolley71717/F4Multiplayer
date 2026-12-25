@@ -146,7 +146,13 @@ menus() { dc "$1" menus | grep -oE 'open=[^ ]*' | sed 's/^open=//'; }
 # ---- real input ------------------------------------------------------------------------------------------------------------------
 # rkey <who> <vk> [ms]: a real key press into that game's window (brought to the front first). KEY_SAID: the dev channel's answer
 # ("pressing 45 for 100 ms front=yes"; a key sent with another window in front is dropped: front=no names that window)
-rkey() { dc "$1" focus >/dev/null; sleep 0.3; KEY_SAID=$(dc "$1" "key $2 ${3:-80}"); }
+# With the host's PC locked no key reaches its game (front=no): the pad's button for that key is pressed instead, where there is one.
+rkey() {
+	local b=""; dc "$1" focus >/dev/null; sleep 0.3; KEY_SAID=$(dc "$1" "key $2 ${3:-80}")
+	[ "$1" = host ] && [[ $KEY_SAID == *front=no* ]] || return 0
+	case $2 in "$VK_E" | "$VK_ENTER") b=a ;; "$VK_R") b=x ;; "$VK_TAB") b=b ;; "$VK_UP") b=up ;; "$VK_DOWN") b=down ;; "$VK_LEFT") b=left ;; "$VK_RIGHT") b=right ;; esac
+	[ -z "$b" ] || KEY_SAID="$KEY_SAID; the pad's $b instead: $(dc "$1" "pad button $b ${3:-80}")"
+}
 # rquicksave <who>, rquickload <who>: the game's quick save (a real F5) and quick load (a real F9), as a player saves and loads;
 # 0 when that game's plugin log says the save was written (QUICK_SAVED: its line) or the load began (QUICK_LOADED: its line),
 # within 20 s (a load then waits for the game to be back in play). A quick load loads the newest save: make it right after the

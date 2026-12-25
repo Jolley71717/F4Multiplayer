@@ -412,6 +412,7 @@ namespace
 		WaitingBuilds::Piece      piece;    // a build's own piece in the friend's world
 	};
 	constexpr std::size_t MAX_ASKED_LIVE = 1024;
+	constexpr auto        UNDONE_FOR = std::chrono::seconds{ 30 };  // Options::undoneStages
 	constexpr float       HOST_NEAR = 8192.0f;  // the host this near to where a friend stood has that settlement loaded (two cells; five by five are)
 
 	struct Player
@@ -428,6 +429,7 @@ namespace
 		std::optional<Protocol::Face> face;
 		bool                       faceDirty = false;  // the latest face hasn't gone to the others yet (Options::faceInterval)
 		bool                       welcomed = false;
+		std::uint32_t              hostInfoAsks = 0;  // the host's own game's kRequestHostInfo of this connection (Server::KeepCopy)
 		bool                       kicked = false;
 		bool                       hasState = false;
 		// Their game loads (Protocol::Loading): until a state numbered after this one comes, or LOAD_LIMIT is over. Their health
@@ -1243,10 +1245,7 @@ void Server::Run()
 	const auto touched = [&] { ++revision; };
 	// Whether the file at sessionPath is this session's to replace: not one kept before a session that began unsaved.
 	bool       fileIsOurs = options.saveSession;
-	const auto saveSession = [&](bool a_stopping = false) {
-		if (!options.saveSession || options.sessionFile.empty() || sessionContentHash == 0) {
-			return true;
-		}
+	const auto snapshotNow = [&] {
 		SessionFile::Snapshot snapshot;
 		snapshot.contentHash = sessionContentHash;
 		snapshot.sessionId = sessionId;
@@ -1344,6 +1343,13 @@ void Server::Run()
 		snapshot.npcLevel = sessionLevel;
 		snapshot.legendaryMult = sessionLegendary;
 		snapshot.plugins = sessionTable;
+		return snapshot;
+	};
+	const auto saveSession = [&](bool a_stopping = false) {
+		if (!options.saveSession || options.sessionFile.empty() || sessionContentHash == 0) {
+			return true;
+		}
+		const auto snapshot = snapshotNow();
 		const auto saved = revision;
 		if (!fileIsOurs) {
 			fileIsOurs = SessionFile::SetEarlierAside(sessionPath, [&](const std::string& a_line) { log("server: " + a_line); });
@@ -1361,6 +1367,49 @@ void Server::Run()
 		return true;
 	};
 	Clock::time_point nextSave = Clock::now() + options.saveInterval;
+
+	// The copies the host's saves asked for (KeepCopy). One whose moment never comes (the host's connection went) is given up:
+	// a copy without the host's last moves would hand them out twice. That save then has none, and loading it carries on.
+	constexpr auto COPY_WITHIN = std::chrono::seconds{ 10 };
+	std::vector<std::pair<CopyRequest, Clock::time_point>> copiesOwed;
+	const auto keepCopies = [&](Clock::time_point a_now) {
+		for (auto& request : TakeCopyRequests()) {
+			copiesOwed.emplace_back(std::move(request), a_now);
+		}
+		std::erase_if(copiesOwed, [&](auto& a_owed) {
+			auto& [request, since] = a_owed;
+			const auto host = std::ranges::find_if(players, [](const auto& a_entry) { return a_entry.second.local && a_entry.second.welcomed; });
+			if (host == players.end() || host->second.hostInfoAsks < request.after) {
+				if (a_now - since < COPY_WITHIN) {
+					return false;
+				}
+				log("server: the save has no copy of the session: the host's game was not heard after it");
+				return true;
+			}
+			if (!options.saveSession || sessionContentHash == 0) {
+				return true;
+			}
+			try {
+				const auto began = std::chrono::steady_clock::now();
+				request.info.made = SessionBack::NextMade(SessionBack::List(request.folder, request.dev),
+					static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count()));
+				const auto bytes = SessionBack::Write(request.folder, request.dev, request.info, snapshotNow());
+				const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
+				if (bytes == 0) {
+					log("server: the save's copy of the session could not be written; loading that save later carries on");
+					return true;
+				}
+				const auto pruned = SessionBack::Prune(request.folder, request.dev, [&](const std::string& a_save) {
+					std::error_code error;
+					return std::filesystem::exists(request.saves / (a_save + ".fos"), error);
+				});
+				log(std::format("server: a copy of the session is kept with the save ({:016X}, {} KB in {} ms; {} older removed)", request.info.key, (bytes + 1023) / 1024, took, pruned));
+			} catch (const std::exception& e) {
+				log(std::format("server: the save's copy of the session: {}", e.what()));
+			}
+			return true;
+		});
+	};
 
 	const auto resetWorld = [&] {
 		deadActors.clear();
@@ -7583,6 +7632,10 @@ void Server::Run()
 		}
 		const auto now = Clock::now();
 		const bool known = questStageKeys.contains(questKey(*stage));
+		if (!known && !a_player.local && now - a_player.connectedAt < UNDONE_FOR && options.undoneStages.contains({ stage->quest, static_cast<std::uint32_t>(stage->stage) })) {
+			log(std::format("server: player {} did {:08X} stage {} before the session went back with the host's save; not taken", a_player.id, stage->quest, stage->stage));
+			return;
+		}
 		// A joiner's new stages within their budget and all joiners' (QUEST_STAGE_BURST); one the session has costs nothing.
 		if (!known && !a_player.local && !spend(a_player, &RateBudget::questStages, now)) {
 			refusedOnce(a_player, "quest stages past their budget", std::format("{:08X} stage {} (and any more until it refills)", stage->quest, stage->stage));
@@ -8592,6 +8645,7 @@ void Server::Run()
 				refuseNotHost(a_player);
 				break;
 			}
+			++a_player.hostInfoAsks;
 			send(a_player.key, Protocol::Encode(hostInfo(Protocol::HostResult::kNone, Protocol::HostAction::kKick)), true);
 			break;
 		case MessageType::kReportXp:
@@ -8964,6 +9018,7 @@ void Server::Run()
 			player.stateDirty = false;
 		}
 
+		keepCopies(now);
 		// The session goes to disk when it changed (checked every saveInterval), when asked (the host's game
 		// saves, or its connection goes), when a save failed and its wait is over, and when the server stops.
 		if (saveRequested.exchange(false)) {
@@ -8980,6 +9035,7 @@ void Server::Run()
 			}
 		}
 	}
+	keepCopies(Clock::now());  // (a save just before the game quit)
 	// One last try, whatever the wait: the file may be free again by now.
 	if (!saveSession(true)) {
 		log("server: could not save the session when the server stopped; the last save that worked is what it keeps");

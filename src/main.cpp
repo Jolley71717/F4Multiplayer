@@ -98,6 +98,7 @@
 #include "game/WorldClock.h"
 #include "game/QuestSync.h"
 #include "game/QuestWatch.h"
+#include "SessionBack.h"
 #include "net/Session.h"
 #include "Text.h"
 
@@ -343,6 +344,9 @@ namespace
 	constexpr std::uint32_t STARTS_RECORD = 'STRW';
 	constexpr std::uint32_t STARTS_VERSION = 1;
 	constexpr std::uint32_t STARTS_MAX_LENGTH = static_cast<std::uint32_t>(HandOver::Wanted::MAX * (5 + 2 * HandOver::Wanted::MAX_STAGES));
+	// The key of the copy of the session kept with this save (Session::SaveBackRecord): asked about when an earlier save is hosted.
+	constexpr std::uint32_t BACK_RECORD = 'BACK';
+	constexpr std::uint32_t BACK_VERSION = 1;
 	constexpr std::uint32_t REWARD_RECORD = 'QRWD';
 	constexpr std::uint32_t REWARD_VERSION = 1;
 	constexpr std::uint32_t REWARD_MAX_LENGTH = static_cast<std::uint32_t>(RewardBook::Receiver::MAX_RECORD);
@@ -410,6 +414,9 @@ namespace
 		// the game that loads this save carries it on from the step it is in.
 		if (const auto body = QuestSync::SaveBodyRecord(); !body.empty() && a_intfc->OpenRecord(BODY_RECORD, BODY_VERSION)) {
 			a_intfc->WriteRecordData(body.data(), static_cast<std::uint32_t>(body.size()));
+		}
+		if (const auto back = Session::SaveBackRecord(); !back.empty() && a_intfc->OpenRecord(BACK_RECORD, BACK_VERSION)) {
+			a_intfc->WriteRecordData(back.data(), static_cast<std::uint32_t>(back.size()));
 		}
 		// The host's weather, should this save hold it forced after all (WorldClock::BeforeSave unforces it): let go after its load.
 		if (const auto weather = WorldClock::SaveRecord(); !weather.empty() && a_intfc->OpenRecord(WEATHER_RECORD, WEATHER_VERSION)) {
@@ -500,6 +507,11 @@ namespace
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
 					QuestSync::LoadBodyRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
 				}
+			} else if (type == BACK_RECORD && version == BACK_VERSION && length == SessionBack::World::LENGTH) {
+				std::vector<std::uint8_t> bytes(length);
+				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
+					Session::LoadBackRecord(bytes);
+				}
 			} else if (type == WEATHER_RECORD && version == WEATHER_VERSION && length == WEATHER_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
@@ -527,6 +539,7 @@ namespace
 		WorldClock::RevertRecord();
 		StoryNatives::RevertRecord();
 		StoryHandOver::RevertRecord();
+		Session::RevertBackRecord();
 	}
 
 	// bRunInBackground: while a session runs or is under way, or with the developer channel on, the game runs on while its
@@ -735,7 +748,7 @@ namespace
 			// leave the others' objects in the save.
 			try {
 				RunBeforeSaveOrLoad(
-					[] {
+					[name = std::string{ MessageText(a_msg) }] {
 						// Every reference the work reads by id or handle (SaveGuard::LookUp, HoldForWork) is held until it ends: run on the
 						// save's own thread (the main thread did not come in 2 s), the main thread unloading cells beside it frees none of them
 						// under a reader. Let go of at the end on the main thread, or handed to it.
@@ -754,7 +767,7 @@ namespace
 						step("the friend bot", [] { FriendBot::BeforeSaveOrLoad(); });  // no save holds an AI-driven player or a package made at run time
 						step("the unworn loans", [] { FrameLoans::EndUnwornBeforeSave(); });  // before the rest: an unworn loan's copy and kit go with it, before Spawns discards copies
 						step("the settlement attacks", [] { SettlementAttacks::BeforeSave(); });  // no save holds a run of the host's attack that rolls damage in ours
-						step("the session", [] { Session::OnBeforeSaveOrLoad(false); });
+						step("the session", [&name] { Session::OnBeforeSaveOrLoad(false, name); });
 						step("the loans", [] { FrameLoans::BeforeSave(); });  // after Spawns kept the frame our player wears on loan: what this save's LOAN record holds
 						step("the ghosts", [] { WeaponFire::HideGhostsFromSave(); });  // after the shields end there: a ghost against a friend's explosion is never saved
 						step("Havok", [] { HavokGuard::BeforeSaveOrLoad(); });  // a reference reset a moment ago is saved on, as it was

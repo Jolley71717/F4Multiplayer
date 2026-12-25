@@ -442,7 +442,7 @@ TEST("placing: the copies come off before a save, a load and the session's end, 
 	const auto session = CodeOf("src/net/Session.cpp");
 	REQUIRE(!session.empty());
 	CHECK(Times(session, "PlacingPreview::DropAll();") == 1);
-	CHECK(Times(BodyOf(session, "void OnBeforeSaveOrLoad(bool a_load)"), "PlacingPreview::DropAll();") == 1);
+	CHECK(Times(BodyOf(session, "void OnBeforeSaveOrLoad(bool a_load, std::string_view a_save)"), "PlacingPreview::DropAll();") == 1);
 	CHECK(Times(session, "PlacingPreview::Release();") == 2);
 	CHECK(Times(BodyOf(session, "void OnGameLoaded(bool a_newGame)"), "PlacingPreview::Release();") == 1);
 	CHECK(session.find("PlacingPreview::Release();") > session.find("void OnDisconnected()"));

@@ -1386,6 +1386,8 @@ namespace Protocol
 		std::uint32_t   index = 0;
 		std::uint32_t   playerId = 0;
 		ContainerChange change;
+
+		bool operator==(const IndexedContainerChange&) const = default;
 	};
 
 	// Shared storage (SessionRules::sharedStorage): a home's or a settlement's container (LootScope::IsStorage in the
