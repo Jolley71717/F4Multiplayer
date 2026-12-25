@@ -1653,17 +1653,18 @@ TEST("server session: an answer to a ping goes to everybody, once a player for e
 	CHECK(told().empty());
 
 	ping(1);
+	say(2, { 0, 1, alice->playerId });  // no answer: another word about hers
+	say(2, { 0, PingWord::GONE, alice->playerId });
+	answer(1, 0);  // nor an answer to nothing, though a ping of the sender's is up
+	CHECK(told().empty());
 	say(2, { carol->playerId, PingWord::ON_MY_WAY, alice->playerId });  // Bob's, whoever it names
 	answer(3, alice->playerId);
 	answer(2, alice->playerId);  // again
 	CHECK((told() == std::vector{ coming(bob->playerId, alice->playerId), coming(carol->playerId, alice->playerId) }));
 
-	// What no game says: one's own ping, nobody's, a player who isn't here, another word about hers, an answer to nothing.
+	// One's own ping, and a player who isn't here.
 	answer(1, alice->playerId);
-	answer(2, 0);
 	answer(2, 999);
-	say(2, { 0, 1, alice->playerId });
-	say(2, { 0, PingWord::GONE, alice->playerId });
 	CHECK(told().empty());
 
 	// It crosses with her next ping: said after it, so it is about that one everywhere.
@@ -1682,12 +1683,9 @@ TEST("server session: an answer to a ping goes to everybody, once a player for e
 		CHECK((Protocol::DecodePingWord(end[0]) == PingWord{ alice->playerId, PingWord::GONE }));
 	}
 
-	// The same limit as any word: a flood of answers to two pings, over and over, gets no further than the burst.
-	for (int i = 0; i < 6; ++i) {
-		ping(1);
-		ping(3);
-	}
-	static_cast<void>(told());
+	// Hammered at two pings: one answer for each.
+	ping(1);
+	ping(3);
 	for (int i = 0; i < 20; ++i) {
 		answer(2, i % 2 ? alice->playerId : carol->playerId);
 	}

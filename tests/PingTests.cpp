@@ -595,4 +595,8 @@ TEST("ping rules: the crosshair picks the friend's mark nearest its middle, in o
 	put(5, -100.0f);
 	CHECK(on() == 5u);
 	CHECK(!PingRules::FriendsMark(ray, marks, 1, 0x1234, 0));  // we are indoors
+	put(6, 0.0f, 0);
+	marks[6].ping.cell = 0x1234;
+	CHECK(PingRules::FriendsMark(ray, marks, 1, 0x1234, 0) == 6u);
+	CHECK(!PingRules::FriendsMark(ray, marks, 1, 0x5678, 0));  // in another building
 }

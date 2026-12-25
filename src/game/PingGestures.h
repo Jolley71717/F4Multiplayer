@@ -1,4 +1,4 @@
-// Shared with SkyrimCoop, taken from its commit df7404fecb741ff752b7fe3290083ba57cec5ced as it is: a change to a rule here goes to both.
+// Shared with SkyrimCoop, taken from its commit df7404fecb741ff752b7fe3290083ba57cec5ced and changed here since: a tap on a friend's mark (Do::kAnswer), not there yet. A change to a rule goes to both.
 #pragma once
 
 #include <chrono>
