@@ -896,7 +896,36 @@ namespace Protocol
 			return out;
 		}
 
+		// These rules with the ones of a_asked that may change as the session runs. The rest stay as the session began with
+		// them: what they keep apart or bring together (the story's catch-up, loot, storage, the settlements' pieces) is set up
+		// as a game joins. Who may build has a message of its own (SetBuilders).
+		[[nodiscard]] SessionRules WithLive(const SessionRules& a_asked) const
+		{
+			auto out = a_asked;
+			out.quests = quests;
+			out.perPlayerLoot = perPlayerLoot;
+			out.containerGifts = containerGifts;
+			out.sharedStorage = sharedStorage;
+			out.sharedWorkshop = sharedWorkshop;
+			out.shareGuestBuilds = shareGuestBuilds;
+			out.whoBuilds = whoBuilds;
+			return out.Clamped();
+		}
+
 		bool operator==(const SessionRules&) const = default;
+	};
+
+	// What the host may change as the session runs, all of it at once (HostAction::kSetRules): the rules (those of
+	// SessionRules::WithLive), and what the server alone or the welcome carries.
+	struct LiveRules
+	{
+		SessionRules rules;
+		bool         friendlyFire = false;
+		bool         sharedRadio = true;
+		float        groupVatsSpeed = 0.0f;  // 0 = off (TimeScaleBook::GroupSpeed)
+		std::uint8_t maxPlayers = 4;         // for those who join from now on: nobody is sent away
+
+		bool operator==(const LiveRules&) const = default;
 	};
 
 	// Host controls (protocol 42). Only the host's own game may send kHostCommand and kRequestHostInfo (the server
@@ -911,10 +940,11 @@ namespace Protocol
 		kSetPassword = 6,  // password; "" = none
 		kAdmit = 7,        // playerId: a joiner by address who waits (HostInfo::Waiting::id): let in
 		kRefuse = 8,       // playerId: the same, turned away
+		kSetRules = 9,     // rules: the ones that may change as the session runs (LiveRules); every game is told (SessionRulesChanged)
 	};
 	[[nodiscard]] constexpr bool IsHostAction(std::uint8_t a_value)
 	{
-		return a_value >= static_cast<std::uint8_t>(HostAction::kKick) && a_value <= static_cast<std::uint8_t>(HostAction::kRefuse);
+		return a_value >= static_cast<std::uint8_t>(HostAction::kKick) && a_value <= static_cast<std::uint8_t>(HostAction::kSetRules);
 	}
 
 	struct HostCommand
@@ -923,6 +953,7 @@ namespace Protocol
 		std::uint32_t playerId = 0;
 		std::uint64_t ban = 0;
 		std::string   password;  // at most MAX_PASSWORD_LENGTH
+		LiveRules     rules;     // with kSetRules alone (the others leave it out)
 
 		bool operator==(const HostCommand&) const = default;
 	};
@@ -1049,12 +1080,13 @@ namespace Protocol
 		std::uint32_t hostId = 0;
 	};
 
-	// kSessionRules: the session's rules, changed while it runs (the dev channel's `rules set` on the host, for the rig: a
-	// rule tried both ways without hosting again). The same bytes as the welcome's rules. Each game plays by them from here,
-	// as it would have from a welcome that carried them.
+	// kSessionRules: the session's rules, changed while it runs (by the host's menu, or the dev channel's `rules set` on the
+	// host, for the rig: a rule tried both ways without hosting again). The same bytes as the welcome's rules, then whether
+	// players can hurt each other. Each game plays by them from here, as it would have from a welcome that carried them.
 	struct SessionRulesChanged
 	{
 		SessionRules rules;
+		bool         friendlyFire = false;
 	};
 
 	struct Reject
@@ -3940,6 +3972,9 @@ namespace Protocol
 		return LoadOrderRequest{};
 	}
 
+	inline void         WriteRules(Writer& a_w, const SessionRules& a_rules);
+	inline SessionRules ReadRules(Reader& a_r);
+
 	inline std::vector<std::uint8_t> Encode(const HostCommand& a_msg)
 	{
 		Writer w{ MessageType::kHostCommand };
@@ -3947,6 +3982,13 @@ namespace Protocol
 		w.U32(a_msg.playerId);
 		w.U64(a_msg.ban);
 		w.Str(a_msg.password, MAX_PASSWORD_LENGTH);
+		if (a_msg.action == HostAction::kSetRules) {
+			WriteRules(w, a_msg.rules.rules);
+			w.U8(a_msg.rules.friendlyFire ? 1 : 0);
+			w.U8(a_msg.rules.sharedRadio ? 1 : 0);
+			w.F32(a_msg.rules.groupVatsSpeed);
+			w.U8(a_msg.rules.maxPlayers);
+		}
 		return w.Data();
 	}
 
@@ -3959,6 +4001,16 @@ namespace Protocol
 		msg.playerId = r.U32();
 		msg.ban = r.U64();
 		msg.password = r.Str(MAX_PASSWORD_LENGTH);
+		if (action == static_cast<std::uint8_t>(HostAction::kSetRules)) {
+			msg.rules.rules = ReadRules(r);
+			msg.rules.friendlyFire = r.U8() != 0;
+			msg.rules.sharedRadio = r.U8() != 0;
+			msg.rules.groupVatsSpeed = r.F32();
+			msg.rules.maxPlayers = r.U8();
+			if (!std::isfinite(msg.rules.groupVatsSpeed) || msg.rules.maxPlayers == 0) {
+				return std::nullopt;
+			}
+		}
 		if (!r.Ok() || !r.AtEnd() || !IsHostAction(action)) {
 			return std::nullopt;
 		}
@@ -4264,6 +4316,7 @@ namespace Protocol
 	{
 		Writer w{ MessageType::kSessionRules };
 		WriteRules(w, a_msg.rules);
+		w.U8(a_msg.friendlyFire ? 1 : 0);
 		return w.Data();
 	}
 
@@ -4272,6 +4325,7 @@ namespace Protocol
 		Reader r{ a_data };
 		r.U8();
 		SessionRulesChanged msg{ ReadRules(r) };
+		msg.friendlyFire = r.U8() != 0;
 		if (!r.Ok() || !r.AtEnd()) {
 			return std::nullopt;
 		}

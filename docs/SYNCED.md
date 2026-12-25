@@ -61,7 +61,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Two hits at the same moment | Not yet | If you and a friend hit the same enemy in the same instant, one of the hits can be lost. |
 | Explosions | Synced | Each goes off once in every game: grenades, mines, traps, cars, barrels, robots' and turrets' death blasts. |
 | Limbs blown off | Not yet | Shown only in the game where it happened, for any creature. |
-| Friendly fire | Synced | Off by default (the host's F1 menu). A friend's grenade or Fat Man shell that lands at your feet hurts you even with it off. |
+| Friendly fire | Synced | Off by default. The host can switch it in the F1 menu while you play, and everyone gets a message. A friend's grenade or Fat Man shell that lands at your feet hurts you even with it off. |
 | Group difficulty | Synced | The host's `iGroupDifficulty` makes enemies tougher for each extra player (off by default). |
 
 ## NPCs and companions

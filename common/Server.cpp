@@ -593,7 +593,7 @@ bool Server::Start(const Options& a_options, std::vector<std::unique_ptr<ServerT
 	// Allow a couple of extra connections so full servers can still send a rejection.
 	std::string error;
 	// A port a network can reach gets a few more, so a couple of idle strangers can't hold every one (JoinGuard).
-	auto        enet = EnetServerTransport::Create(options.port, options.maxPlayers + 2 + (options.udpLoopbackOnly ? 0 : 6), options.udpLoopbackOnly, error);
+	auto        enet = EnetServerTransport::Create(options.port, options.Seats() + 2 + (options.udpLoopbackOnly ? 0 : 6), options.udpLoopbackOnly, error);
 	if (!enet) {
 		log("server: " + error);
 		return false;
@@ -812,7 +812,7 @@ void Server::Run()
 	RadioBook::Book                                       radio;          // who leads each radio station and what plays on it (not saved: each game says again)
 	ReportBook::Book                                      reports;        // the open ask for the others' logs, for a bug report (not saved)
 	TimeScaleBook::Book                                   timeScales;     // who is in VATS and how fast each game runs (not saved: each game says again after its welcome)
-	const float                                           groupVatsSpeed = TimeScaleBook::GroupSpeed(options.groupVatsSpeed > 0.0f, options.groupVatsSpeed);
+	float                                                 groupVatsSpeed = TimeScaleBook::GroupSpeed(options.groupVatsSpeed > 0.0f, options.groupVatsSpeed);
 	RewardBook::Ledger                                    rewardLedger;  // shared quest rewards of the server's run (a random run id: ids restart with it), and whose games have each (not saved)
 	RewardBook::Gate                                      rewardGate;    // what each player's game reported of the stages it turned in, and their rewards' pace (by Who)
 	WaitingBuilds::Book                                   waitingBuilds;  // what friends asked for at the host's settlements while the host was away, until its game does it
@@ -936,8 +936,8 @@ void Server::Run()
 	// The same for explosions, with room for every seat's own budget at once: a game sends no more than its ReportGate allows,
 	// well within its own, so what the others spend never drops one it sent; a client that leaves and comes back as someone
 	// new gets no more than a full session's worth.
-	TokenBucket joinersExplosions{ static_cast<double>((std::max)(options.maxPlayers, std::size_t{ 1 })) * EXPLOSION_BURST,
-		static_cast<double>((std::max)(options.maxPlayers, std::size_t{ 1 })) * EXPLOSIONS_PER_SECOND };
+	TokenBucket joinersExplosions{ static_cast<double>((std::max)(options.Seats(), std::size_t{ 1 })) * EXPLOSION_BURST,
+		static_cast<double>((std::max)(options.Seats(), std::size_t{ 1 })) * EXPLOSIONS_PER_SECOND };
 	// Where an NPC fell, by the report that killed it; a joiner gets these before the dead list so its copy
 	// lies where the killer saw it. Not saved: after a restart the list alone is what there is.
 	std::unordered_map<std::uint32_t, std::array<float, 3>> deathPositions;
@@ -2853,10 +2853,10 @@ void Server::Run()
 		// speed before anyone is in VATS, so its own VATS is slowed at once).
 		send(a_player.key, Protocol::Encode(timeScales.Table(groupVatsSpeed)), true);
 		// ... which radio stations somebody leads and what plays there, so a radio switched on follows from its first moment.
-		for (const auto& tuned : pipBoys.All()) {
+		for (const auto& tuned : options.sharedRadio ? pipBoys.All() : std::vector<Protocol::RadioState>{}) {
 			send(a_player.key, Protocol::Encode(tuned, Protocol::MessageType::kRadio), true);
 		}
-		for (const auto& tape : tapes.All(Clock::now())) {
+		for (const auto& tape : options.sharedRadio ? tapes.All(Clock::now()) : std::vector<Protocol::RadioState>{}) {
 			send(a_player.key, Protocol::Encode(tape, Protocol::MessageType::kRadio), true);
 		}
 		for (const auto station : radio.All()) {
@@ -6281,23 +6281,24 @@ void Server::Run()
 	// How a radio station is in the player's game, and what it plays there if it leads (common/RadioBook.h). Their game says it again
 	// every few seconds, so one the event cap dropped is not lost.
 	const auto handleRadio = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
-		if (!options.sharedRadio || !allowEvent(a_player)) {
+		if (!allowEvent(a_player)) {
 			return;
 		}
+		// With the shared radio off the Pip-Boys are only written down, for when the host turns it on.
 		const auto report = Protocol::DecodeRadioState(a_data);
 		if (report && report->kind == Protocol::RadioState::kPipBoy) {
-			if (const auto told = pipBoys.Report(a_player.id, *report)) {
+			if (const auto told = pipBoys.Report(a_player.id, *report); told && options.sharedRadio) {
 				broadcast(Protocol::Encode(*told, Protocol::MessageType::kRadio), true, a_player.key);
 			}
 			return;
 		}
 		if (report && report->kind == Protocol::RadioState::kTape) {
-			if (const auto told = tapes.Report(a_player.id, *report, Clock::now())) {
+			if (const auto told = tapes.Report(a_player.id, *report, Clock::now()); told && options.sharedRadio) {
 				broadcast(Protocol::Encode(*told, Protocol::MessageType::kRadio), true, a_player.key);
 			}
 			return;
 		}
-		if (!report) {
+		if (!report || !options.sharedRadio) {
 			return;
 		}
 		std::vector<RadioBook::Word> words;
@@ -7509,6 +7510,69 @@ void Server::Run()
 		return Protocol::HostResult::kDone;
 	};
 
+	// What a player's Pip-Boy plays, told to the others: as it is, or silent (the shared radio turned off; the books keep it).
+	const auto tellPipBoy = [&](const Player& a_player, bool a_plays) {
+		const auto tell = [&](const std::optional<Protocol::RadioState>& a_state) {
+			if (a_state) {
+				broadcast(Protocol::Encode(*a_state, Protocol::MessageType::kRadio), true, a_player.key);
+			}
+		};
+		if (!a_plays) {
+			auto silentRadio = pipBoys;
+			auto silentTape = tapes;
+			tell(silentRadio.Left(a_player.id));
+			tell(silentTape.Left(a_player.id));
+			return;
+		}
+		for (const auto& states : { pipBoys.All(), tapes.All(Clock::now()) }) {
+			for (const auto& state : states) {
+				if (state.playerId == a_player.id) {
+					tell(state);
+				}
+			}
+		}
+	};
+
+	// The host changed the rules that may change as the session runs (Protocol::LiveRules): played by from here, and every
+	// game told of what it plays by itself.
+	const auto setRules = [&](const Protocol::LiveRules& a_asked, std::string_view a_by) {
+		const auto rules = options.rules.Clamped().WithLive(a_asked.rules);
+		const bool fire = std::exchange(options.friendlyFire, a_asked.friendlyFire) != a_asked.friendlyFire;
+		const auto before = std::exchange(options.rules, rules);
+		if (fire || before != rules) {
+			broadcast(Protocol::Encode(Protocol::SessionRulesChanged{ rules, options.friendlyFire }), true, 0);
+			log(std::format("server: {} changed the rules as the session runs{}", a_by, fire ? options.friendlyFire ? ": friendly fire is on" : ": friendly fire is off" : ""));
+		}
+		if (before.npcLevel != rules.npcLevel || before.legendary != rules.legendary) {
+			updateSessionLevel(0);  // for the enemies rolled from now on
+		}
+		if (const auto speed = TimeScaleBook::GroupSpeed(a_asked.groupVatsSpeed > 0.0f, a_asked.groupVatsSpeed); speed != groupVatsSpeed) {
+			groupVatsSpeed = speed;
+			broadcast(Protocol::Encode(timeScales.Table(groupVatsSpeed)), true, 0);
+			log(std::format("server: {} set group VATS slow motion to {}", a_by, speed > 0.0f ? std::format("x{:.2f}", speed) : std::string{ "off" }));
+		}
+		if (const auto most = std::clamp<std::size_t>(a_asked.maxPlayers, 1, options.Seats()); most != options.maxPlayers) {
+			options.maxPlayers = most;
+			log(std::format("server: {} set the most players to {}", a_by, most));
+		}
+		if (options.sharedRadio != a_asked.sharedRadio) {
+			// The Pip-Boys' books go on as they are, so turned on again it is all told; the stations' games say theirs again.
+			if (options.sharedRadio) {
+				std::vector<RadioBook::Word> words;
+				for (const auto& [key, player] : players) {
+					radio.Left(player.id, words);
+				}
+				tellRadio(words);
+			}
+			options.sharedRadio = a_asked.sharedRadio;
+			for (const auto& [key, player] : players) {
+				tellPipBoy(player, options.sharedRadio);
+			}
+			log(std::format("server: {} turned the shared radio {}", a_by, options.sharedRadio ? "on" : "off"));
+		}
+		return Protocol::HostResult::kDone;
+	};
+
 	const auto hostCommand = [&](const Protocol::HostCommand& a_command, std::string_view a_by) {
 		using Protocol::HostAction;
 		switch (a_command.action) {
@@ -7528,6 +7592,8 @@ void Server::Run()
 			return decideJoin(a_command.playerId, true, a_by);
 		case HostAction::kRefuse:
 			return decideJoin(a_command.playerId, false, a_by);
+		case HostAction::kSetRules:
+			return setRules(a_command.rules, a_by);
 		}
 		return Protocol::HostResult::kNone;
 	};
@@ -7588,7 +7654,7 @@ void Server::Run()
 			return;
 		}
 		if (ruled) {
-			broadcast(Protocol::Encode(Protocol::SessionRulesChanged{ options.rules.Clamped() }), true, 0);
+			broadcast(Protocol::Encode(Protocol::SessionRulesChanged{ options.rules.Clamped(), options.friendlyFire }), true, 0);
 		}
 		for (const auto& [key, other] : players) {
 			if (other.welcomed && !other.kicked) {
@@ -7623,7 +7689,7 @@ void Server::Run()
 			log(std::format("server: dev: no rule '{}' to set (perPlayerLoot, sharedStorage)", a_rule));
 			return;
 		}
-		const auto packet = Protocol::Encode(Protocol::SessionRulesChanged{ rules.Clamped() });
+		const auto packet = Protocol::Encode(Protocol::SessionRulesChanged{ rules.Clamped(), options.friendlyFire });
 		for (auto& [key, player] : players) {
 			if (!player.welcomed) {
 				continue;
@@ -8199,7 +8265,7 @@ void Server::Run()
         } else {
             for (const auto& ip : request->ips) {
                 std::string error;
-                auto        transport = EnetServerTransport::Create(options.port, options.maxPlayers + 8, false, error, ip);
+                auto        transport = EnetServerTransport::Create(options.port, options.Seats() + 8, false, error, ip);
                 if (!transport) {
                     request->error = std::move(error);
                     break;

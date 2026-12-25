@@ -201,7 +201,7 @@ by. They are kept apart from your own switches because they do nothing in someon
 
 | Setting | Ini key | Takes effect |
 |---|---|---|
-| Friendly fire | `bFriendlyFire` | the next session you host (it's sent to joiners in the welcome) |
+| Friendly fire | `bFriendlyFire` | at once, in the session you host too (*Host controls* has it as well); everyone gets a message that it's on or off |
 | Shared story | `sStory` (`shared`/`own`) | the next session you host |
 | More quests | `sQuests` (`safe`/`story`) | the next session you host (with the story shared) |
 | [beta] Quest mods' stories | `bShareModQuests` (on) | the next session you host (with the story shared) |

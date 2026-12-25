@@ -6,6 +6,7 @@
 #include "RulesSummary.h"
 #include "SessionLevel.h"
 #include "Text.h"
+#include "TimeScaleBook.h"
 
 #include <algorithm>
 #include <cmath>
@@ -15,8 +16,8 @@
 
 // The session's rules (Protocol::SessionRules): downed and revive, what runs in real time, whose earlier building is
 // shared, and whether each player loots on their own. The host's ini sets them,
-// its server sends them with every welcome (the host's own game is welcomed too), and every game plays by the ones it was
-// welcomed with until the session ends. Out of a session nothing here applies. The conversion is free of the game, so
+// its server sends them with every welcome (the host's own game is welcomed too) and as the host changes them, and every
+// game plays by the last it was told until the session ends. Out of a session nothing here applies. The conversion is free of the game, so
 // it is tested; the session's copy lives in HostRules.cpp (main thread).
 namespace HostRules
 {
@@ -54,6 +55,18 @@ namespace HostRules
 		return rules.Clamped();
 	}
 
+	// What of a host's settings goes to its running session (Protocol::LiveRules).
+	inline Protocol::LiveRules LiveFrom(const Config::Settings& a_settings)
+	{
+		Protocol::LiveRules live;
+		live.rules = FromSettings(a_settings);
+		live.friendlyFire = a_settings.friendlyFire;
+		live.sharedRadio = a_settings.sharedRadio;
+		live.groupVatsSpeed = TimeScaleBook::GroupSpeed(a_settings.groupVatsSlowdown, a_settings.groupVatsSpeed);
+		live.maxPlayers = static_cast<std::uint8_t>(std::clamp<std::size_t>(a_settings.maxPlayers, 1, 255));
+		return live;
+	}
+
 	// One line for the log and the dev channel.
 	inline std::string Describe(const Protocol::SessionRules& a_rules)
 	{
@@ -77,6 +90,17 @@ namespace HostRules
 			list += (list.empty() ? "" : ", ") + Text::Expand(Text::Get(part.key), args);
 		}
 		return list.empty() ? list : Text::Format("rules.host", { { "rules", list } });
+	}
+
+	// What a friend is told once the host changed the rules as the session runs. a_before: the summary of those they knew.
+	// Empty: nothing they read of the rules changed.
+	inline std::string ChangeNotice(const std::string& a_before, const Protocol::SessionRules& a_now)
+	{
+		const auto now = Summary(a_now);
+		if (now == a_before) {
+			return {};
+		}
+		return now.empty() ? std::string{ Text::Get("rules.host_usual") } : now;  // back to the defaults: said, or the last line would stand
 	}
 
 	// The game's side (HostRules.cpp), main thread.
