@@ -306,6 +306,7 @@ workshop.shared.no_right_kept = Хост не разрешил вам строи
 workshop.shared.scrap_pending = Игра хоста разбирает этот объект: подождите немного
 workshop.shared.scrap_refused = Игра хоста не смогла разобрать этот объект: он остался как был
 workshop.shared.scrap_no_piece = В игре хоста нет такого объекта для разборки
+workshop.shared.move_busy = Хост сейчас занят другим: попробуйте ещё раз чуть позже
 workshop.shared.piece_busy = Хост сейчас держит этот объект: попробуйте ещё раз чуть позже
 workshop.shared.scrap_gone = Этот объект уже разобран
 workshop.shared.wire_no_scrap = Это провод хоста: друзья не могут его разобрать, только объекты, которые он соединяет

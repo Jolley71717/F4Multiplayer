@@ -285,6 +285,7 @@ workshop.shared.no_right_kept = 主机没有允许你在这里建造：这个建
 workshop.shared.scrap_pending = 主机的游戏正在拆解这件建筑：请稍等
 workshop.shared.scrap_refused = 主机的游戏无法拆解这件建筑：它保持原样
 workshop.shared.scrap_no_piece = 主机的游戏里没有可拆解的该建筑
+workshop.shared.move_busy = 主机正忙于其他事情：请稍后再试
 workshop.shared.piece_busy = 主机正拿着这件建筑：请稍后再试
 workshop.shared.scrap_gone = 这件建筑已经被拆解了
 workshop.shared.wire_no_scrap = 这是主机的电线：好友不能拆解它，只能拆解它连接的建筑

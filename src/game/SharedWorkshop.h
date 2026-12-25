@@ -766,6 +766,9 @@ namespace SharedWorkshop
 			case Why::kNotWireEnd:
 				verdict.notice = "workshop.shared.wire_no_end";
 				break;
+			case Why::kPieceBusy:
+				verdict.notice = "workshop.shared.piece_busy";  // the host carries one of its ends
+				break;
 			case Why::kNotAllowed:
 				verdict.notice = "workshop.shared.no_right";
 				break;
@@ -1343,6 +1346,9 @@ namespace SharedWorkshop
 			}
 			if (a_facts.alreadyWired) {
 				return Why::kAlreadyWired;  // two requests for the same wire (the friend's game asked twice before the first came back)
+			}
+			if (a_facts.targetHeld) {
+				return Why::kPieceBusy;  // the host carries one of the ends: the wire would be strung to where that end happens to be now
 			}
 			return std::nullopt;
 		}

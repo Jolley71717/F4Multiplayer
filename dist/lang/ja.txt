@@ -302,6 +302,7 @@ workshop.shared.no_right_kept = ホストはここでの建築を許可してい
 workshop.shared.scrap_pending = ホストのゲームがその設備を解体中です：少し待ってください
 workshop.shared.scrap_refused = ホストのゲームがその設備を解体できませんでした：元のままです
 workshop.shared.scrap_no_piece = ホストのゲームに解体する設備がありません
+workshop.shared.move_busy = ホストは別の作業をしています：少ししてからもう一度試してください
 workshop.shared.piece_busy = ホストがその設備を持っています：少ししてからもう一度試してください
 workshop.shared.scrap_gone = その設備はすでに解体されています
 workshop.shared.wire_no_scrap = これはホストのワイヤーです：フレンドは解体できません。解体できるのはワイヤーがつなぐ設備だけです
