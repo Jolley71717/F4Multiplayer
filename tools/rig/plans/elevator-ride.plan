@@ -57,6 +57,15 @@ expect reply 'bElevatorIsAtTop=false bElevatorIsMoving=false'
 step plaza-friend-presses
 dc host lifts reset
 dc vm lifts reset
+# The body our character stands on is set by the engine without a lock (docs/ENGINE-TRACE.md). Recorded over this whole ride.
+dc host enginetrace on CharController_SetSupportBody,f4mp_frame
+expect reply 'patched=[0-9]+ refused=0 '
+dc host enginetrace ring CharController_SetSupportBody,f4mp_frame
+dc host enginetrace clear
+dc vm enginetrace on CharController_SetSupportBody,f4mp_frame
+expect reply 'patched=[0-9]+ refused=0 '
+dc vm enginetrace ring CharController_SetSupportBody,f4mp_frame
+dc vm enginetrace clear
 aim vm 000A65FC 10
 press vm 000A65FC pad button a
 wait 12
@@ -70,6 +79,16 @@ dc vm lifts
 expect reply 'rideGapMost=[0-3]?[0-9]( |$)' -- and the host's on the friend's
 expect host has 'Lifts: player [0-9]+ sent lift 000A6607 to the top .*pressed here too'
 expect vm none 'Lifts: player [0-9]+ sent' -- the press made in the host's name was not sent back
+dc host enginetrace off
+dc host enginetrace dump
+expect host has 'EngineTrace: CharController_SetSupportBody on calls=[1-9]'
+dc host enginetrace between f4mp_frame CharController_SetSupportBody
+expect reply 'spans=[1-9][0-9]* .*concurrent=0 .*dropped=0 lost=0' -- no other thread sets the body while our frame work may copy it
+dc vm enginetrace off
+dc vm enginetrace dump
+expect vm has 'EngineTrace: CharController_SetSupportBody on calls=[1-9]'
+dc vm enginetrace between f4mp_frame CharController_SetSupportBody
+expect reply 'spans=[1-9][0-9]* .*concurrent=0 .*dropped=0 lost=0' -- no other thread sets the body while our frame work may copy it
 
 step plaza-host-presses
 dc host lifts reset
