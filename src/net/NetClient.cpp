@@ -149,6 +149,9 @@ void NetClient::Run(std::string a_address, std::uint16_t a_defaultPort)
 				break;
 			}
 		}
+		if (connected && QueueWatched()) {
+			SetQueued(Net::QueuedReliable(peer));
+		}
 		if (const auto now = std::chrono::steady_clock::now(); now - forgedLogged >= FORGED_LOG_INTERVAL) {
 			if (const auto forged = link.TakeForged(); forged != 0) {
 				REX::WARN("NetClient: dropped {} packets that failed the connection's check", forged);

@@ -480,6 +480,7 @@ namespace Protocol
 		kReleaseStorage = 198,         // the host's game: a storage container it kept is no longer storage it keeps (StorageRelease)
 		kReportRackWeapons = 200,      // the weapons the sender's own weapon racks show now, all of them (RackWeapons; none: they show nothing)
 		kReportPlayerGrab = 237,       // an NPC the sender's game runs began a paired animation on a friend's stand-in, or it is over (PlayerGrab)
+		kAskReports = 245,             // the sender writes a bug report and asks the others for theirs (the type alone; common/ReportBook.h)
 		kReportVitals = 239,           // what a blow must take to put the sender's player down, and whether a kill move may play on them (PlayerVitals)
 		kSetBuilders = 243,            // the host's own game: who may build at its settlements, and the friends it chose for it (SetBuilders)
 		kReportKillMove = 203,         // the sender's player or an NPC its game runs began a paired kill move on an NPC (KillMove)
@@ -599,6 +600,9 @@ namespace Protocol
 		kStoryPicks = 226,        // the picks of a planned quest every game starts it with, or who is to make them (StoryPicks, with the server's id; 0.35.0)
 		kTrade = 250,             // an item given to one player (Trade): offered to its giver first, then waiting for its receiver; told to those two alone
 		kRadio = 235,             // who leads a radio station and what plays on it (RadioState, with the leader's id): each change, and to a joiner
+		kReportAsked = 246,       // a player writes a bug report: the moment for every log, and whether this player is asked for theirs (ReportAsked)
+		kReportAnswer = 247,      // both ways: what became of an ask for a player's report (ReportAnswer)
+		kReportPiece = 248,       // both ways: a piece of a report a player said yes to sending, passed to the asker alone (ReportPiece)
 		kPingWordOf = 242,        // what another player's ping means, or that it is gone (PingWord, with their id)
 	};
 
@@ -3317,6 +3321,52 @@ namespace Protocol
 	struct VoiceData
 	{
 		std::uint32_t             playerId = 0;
+		std::vector<std::uint8_t> data;
+	};
+
+	// Friends' logs in one bug report (common/ReportBook.h has the server's rules, src/ReportShare.h the games').
+	inline constexpr std::size_t MAX_REPORT_BYTES = 2 * 1024 * 1024;  // one player's report
+	inline constexpr std::size_t MAX_REPORT_PIECE = 8 * 1024;         // every piece but the last is this long
+
+	struct ReportAsk
+	{};
+
+	struct ReportAsked
+	{
+		std::uint32_t ask = 0;       // the server's number for it, from 1
+		std::uint32_t playerId = 0;  // who asks
+		bool          asked = false;  // this player is asked for theirs (false: only the moment, for the log)
+	};
+
+	enum class ReportWord : std::uint8_t
+	{
+		// A player's game, and passed on to the asker:
+		kYes,      // sends it, `size` bytes, when it is their turn
+		kNo,
+		kCant,     // it could not be written there
+		kStopped,  // it goes no further: they stopped it, left, broke the rules, or (to the sender) the asker left
+		// The server's own:
+		kAsked,     // to the asker: this player was asked
+		kBegin,     // it is this player's turn to send
+		kNoAnswer,  // the question lapsed
+		kRefused,   // to the asker: nobody is asked now (another ask is open, or theirs came too soon)
+	};
+	inline constexpr std::uint8_t REPORT_WORDS_FROM_PLAYERS = 4;
+	inline constexpr std::uint8_t REPORT_WORDS = 8;
+
+	struct ReportAnswer
+	{
+		std::uint32_t ask = 0;       // 0 with kRefused alone
+		std::uint32_t playerId = 0;  // whose report it is about (from a player: ignored, the server names them)
+		ReportWord    word = ReportWord::kNo;
+		std::uint32_t size = 0;      // with kYes alone
+	};
+
+	struct ReportPiece
+	{
+		std::uint32_t             ask = 0;
+		std::uint32_t             playerId = 0;  // whose report (from a player: ignored, the server names them)
+		std::uint32_t             offset = 0;
 		std::vector<std::uint8_t> data;
 	};
 
@@ -8256,6 +8306,96 @@ namespace Protocol
 		msg.playerId = r.U32();
 		msg.data = r.Bytes(MAX_VOICE_BYTES);
 		if (!r.Ok() || !r.AtEnd() || msg.data.empty()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(ReportAsk)
+	{
+		return Writer{ MessageType::kAskReports }.Data();
+	}
+
+	inline std::optional<ReportAsk> DecodeReportAsk(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		return r.Ok() && r.AtEnd() ? std::optional{ ReportAsk{} } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const ReportAsked& a_msg)
+	{
+		Writer w{ MessageType::kReportAsked };
+		w.U32(a_msg.ask);
+		w.U32(a_msg.playerId);
+		w.U8(a_msg.asked ? 1 : 0);
+		return w.Data();
+	}
+
+	inline std::optional<ReportAsked> DecodeReportAsked(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		ReportAsked msg;
+		msg.ask = r.U32();
+		msg.playerId = r.U32();
+		const auto asked = r.U8();
+		if (!r.Ok() || !r.AtEnd() || msg.ask == 0 || msg.playerId == 0 || asked > 1) {
+			return std::nullopt;
+		}
+		msg.asked = asked != 0;
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const ReportAnswer& a_msg)
+	{
+		Writer w{ MessageType::kReportAnswer };
+		w.U32(a_msg.ask);
+		w.U32(a_msg.playerId);
+		w.U8(static_cast<std::uint8_t>(a_msg.word));
+		w.U32(a_msg.size);
+		return w.Data();
+	}
+
+	inline std::optional<ReportAnswer> DecodeReportAnswer(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		ReportAnswer msg;
+		msg.ask = r.U32();
+		msg.playerId = r.U32();
+		const auto word = r.U8();
+		msg.size = r.U32();
+		if (!r.Ok() || !r.AtEnd() || word >= REPORT_WORDS || msg.size > MAX_REPORT_BYTES) {
+			return std::nullopt;
+		}
+		msg.word = static_cast<ReportWord>(word);
+		if ((msg.word == ReportWord::kYes) != (msg.size != 0) || (msg.word == ReportWord::kRefused) != (msg.ask == 0)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const ReportPiece& a_msg)
+	{
+		Writer w{ MessageType::kReportPiece };
+		w.U32(a_msg.ask);
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.offset);
+		w.Bytes(a_msg.data);
+		return w.Data();
+	}
+
+	inline std::optional<ReportPiece> DecodeReportPiece(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		ReportPiece msg;
+		msg.ask = r.U32();
+		msg.playerId = r.U32();
+		msg.offset = r.U32();
+		msg.data = r.Bytes(MAX_REPORT_PIECE);
+		if (!r.Ok() || !r.AtEnd() || msg.ask == 0 || msg.data.empty() || msg.offset > MAX_REPORT_BYTES - msg.data.size()) {
 			return std::nullopt;
 		}
 		return msg;

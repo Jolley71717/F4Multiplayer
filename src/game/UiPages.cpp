@@ -2,6 +2,7 @@
 #include "game/UiPages.h"
 
 #include "BugReport.h"
+#include "net/FriendReports.h"
 #include "Config.h"
 #include "game/Downed.h"
 #include "game/HostRules.h"
@@ -174,6 +175,12 @@ namespace UiPages
 		int listeningFor = -1;     // the Keybinds row waiting for its key
 		bool voiceShowing = false;  // the Voice page of Settings is the one showing, in the panel (its mic test lasts as long)
 		Clock::time_point nextVoiceDraw{};
+		// The pages of a bug report with friends' logs, in the panel: how our own goes, or the question of a friend's (by its
+		// number); redrawn as either changes.
+		bool              reportShowing = false;
+		std::uint64_t     reportAskShowing = 0;
+		std::string       reportBody;
+		Clock::time_point nextReportCheck{};
 		bool modsShowing = false;  // the Mods page is the one showing, in the panel
 		std::string modsBody;      // what it says, to redraw when the host's answer changes that
 		Clock::time_point nextModsCheck{};
@@ -186,6 +193,8 @@ namespace UiPages
 			listeningFor = -1;    // ShowKeybinds says so after this
 			voiceShowing = false; // ShowGroup says so after this
 			modsShowing = false;  // ShowMods says so after this
+			reportShowing = false;  // ShowFriendReport says so after this
+			reportAskShowing = 0;   // ShowReportAsk says so after this
 			// The panel: no limit on buttons, and the first, the page's way back (see ShowPaged), is Esc rather than a row.
 			if (inPanel) {
 				// A redraw of the same rows in place (the main page as a friend's distance changes) keeps the serial, so a
@@ -442,7 +451,9 @@ namespace UiPages
 			for (const auto& [id, n] : Trades::Waits()) {
 				now += "\n" + TakeBackRow(id, n);
 			}
-			return now;
+			// A friend's question for our log, and ours on its way, each have a row.
+			const auto question = FriendReports::Waiting();
+			return now + std::format("\n{} {}", question ? question->serial : 0, FriendReports::Sending());
 		}
 
 		void Host()
@@ -1088,6 +1099,107 @@ namespace UiPages
 				{ { Text::Get("menu.back"), back }, { Text::Get("menu.close"), back } });
 		}
 
+		// A bug report with friends' logs (net/FriendReports.h): how each friend's goes, a line each.
+		std::string FriendReportBody()
+		{
+			using State = ReportShare::Asker::State;
+			using Stage = ReportShare::Stage;
+			const auto& ours = FriendReports::Ours();
+			const auto  state = ours.Now();
+			auto        body = Text::Format("menu.report_friends_text", { { "file", FriendReports::OurFile() } }) + "\n";
+			if (state == State::kRefused) {
+				return body + "\n" + Text::Get("menu.report_friends_refused");
+			}
+			if (state == State::kOver && ours.Friends().empty()) {
+				return body + "\n" + Text::Get("menu.report_friends_nobody");
+			}
+			for (const auto& entry : ours.Friends()) {
+				const auto line = [&]() -> std::string_view {
+					switch (entry.stage) {
+					case Stage::kWaiting:
+						return "report.stage_waiting";
+					case Stage::kNext:
+						return "report.stage_next";
+					case Stage::kSaved:
+						return "report.stage_saved";
+					case Stage::kFailed:
+						return "report.stage_failed";
+					case Stage::kNo:
+						return "report.stage_no";
+					case Stage::kCant:
+						return "report.stage_cant";
+					case Stage::kStopped:
+						return "report.stage_stopped";
+					case Stage::kNoAnswer:
+						return "report.stage_no_answer";
+					default:
+						return {};
+					}
+				}();
+				body += "\n" + (line.empty() ? Text::Format("report.stage_sending", { { "player", entry.name }, { "percent", entry.Percent() } }) : Text::Format(line, { { "player", entry.name } }));
+			}
+			return body;
+		}
+
+		void ShowFriendReport()
+		{
+			const auto body = FriendReportBody();
+			nextPage.title = Clean(Text::Get("menu.report_friends_title"));
+			Show(body, { { Text::Get("menu.back"), ShowAbout } });
+			reportShowing = true;
+			reportBody = body;
+		}
+
+		// The About page's "Write one with friends' logs": ours is written now, and the others are asked in their own games.
+		void AskFriendReports()
+		{
+			if (FriendReports::Ask(Session::LocalId()).file.empty()) {
+				const auto back = [] {
+					nextPage.keepRow = true;
+					ShowAbout();
+				};
+				ShowDialog(Text::Get("menu.bug_report"), Text::Get("menu.report_failed_text"), { { Text::Get("menu.back"), back }, { Text::Get("menu.close"), back } });
+				return;
+			}
+			ShowFriendReport();
+		}
+
+		// A friend asks for our log: the question, answered only by a press on this very page. Back is no answer.
+		void ShowReportAsk()
+		{
+			const auto question = FriendReports::Waiting();
+			if (!question) {
+				Show(Text::Get("menu.report_over"), { { Text::Get("menu.back"), ShowMain } });
+				return;
+			}
+			const auto asked = question->serial;
+			const auto name = question->name;
+			Show(Text::Format("menu.report_ask", { { "player", name } }),
+				{ { Text::Get("menu.back"), ShowMain },
+					{ Text::Get("menu.report_dont_send"), [asked] {
+						 if (FriendReports::No(asked)) {
+							 ShowMain();
+						 } else {
+							 ShowReportAsk();  // another question by now, or none
+						 }
+					 } },
+					{ Text::Get("menu.report_send"), [asked, name] {
+						 std::string file;
+						 switch (FriendReports::Yes(asked, file)) {
+						 case FriendReports::Sent::kSending:
+							 Show(Text::Format("menu.report_sending_text", { { "player", name }, { "file", file } }), { { Text::Get("menu.back"), ShowMain } });
+							 break;
+						 case FriendReports::Sent::kFailed:
+							 Show(Text::Get("menu.report_cant_text"), { { Text::Get("menu.back"), ShowMain } });
+							 break;
+						 case FriendReports::Sent::kOver:
+							 ShowReportAsk();
+							 break;
+						 }
+					 } } });
+			reportAskShowing = asked;
+		}
+
 		void ShowAbout()
 		{
 			std::ifstream in{ Platform::GamePath("Data/F4SE/Plugins/F4Multiplayer/about.txt"), std::ios::binary };
@@ -1101,6 +1213,9 @@ namespace UiPages
 				rows.push_back({ Text::Get("menu.release_notes"), ShowReleaseNotes });
 			}
 			rows.push_back({ Text::Get("menu.bug_report"), WriteBugReport, Text::Get("menu.bug_report_hint") });
+			if (Session::GetStatus().link == Session::Status::Link::kJoined && !RemotePlayers::List().empty()) {
+				rows.push_back({ Text::Get("menu.report_friends"), AskFriendReports, Text::Get("menu.report_friends_hint") });
+			}
 			Show(body, std::move(rows));
 		}
 
@@ -1115,6 +1230,15 @@ namespace UiPages
 			const auto          said = StatusBody();
 			const auto          body = notice.empty() ? said : std::exchange(notice, {}) + "\n" + said;
 			std::vector<Button> entries;
+			if (const auto question = FriendReports::Waiting()) {
+				entries.push_back({ Text::Format("menu.report_asks", { { "player", question->name } }), ShowReportAsk });
+			}
+			if (FriendReports::Sending() != 0) {
+				entries.push_back({ Text::Format("menu.report_stop", { { "player", FriendReports::SendingTo() } }), [] {
+									   FriendReports::Stop();
+									   ShowMain();
+								   } });
+			}
 			if (const auto mods = Session::HostMods(); mods && !mods->Empty() && !status.hosting) {
 				entries.push_back({ Text::Format("menu.mods", { { "n", mods->Count() } }), [] { ShowMods(0); } });
 			}
@@ -1916,6 +2040,17 @@ namespace UiPages
 				if (!diff || ModDiff::Pages(*diff, ALL_NAMES).front() != modsBody) {
 					nextPage.keepRow = true;
 					ShowMods(0);
+				}
+			}
+			if (inPanel && (reportShowing || reportAskShowing != 0) && Clock::now() >= nextReportCheck) {
+				nextReportCheck = Clock::now() + 500ms;
+				if (reportShowing && FriendReportBody() != reportBody) {
+					nextPage.keepRow = true;
+					ShowFriendReport();
+				} else if (reportAskShowing != 0) {
+					if (const auto question = FriendReports::Waiting(); !question || question->serial != reportAskShowing) {
+						ShowReportAsk();  // over, or another's: never under the same buttons
+					}
 				}
 			}
 			if (inPanel && buildersShowing && !pendingHost && Session::BuildersSerial() != buildersDrawn) {

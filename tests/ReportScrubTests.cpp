@@ -415,7 +415,7 @@ TEST("report bundle: the report is one scrubbed text file, written whole, and on
 	CHECK(written.path == folder.path / "F4Multiplayer-report-2026-11-29_10-15-00.txt");
 
 	const auto text = ReadFile(written.path);
-	CHECK(text.starts_with("F4Multiplayer 0.24.0 bug report, 2026-11-29 10:15:00 (asked for in the menu)\n"));
+	CHECK(text.starts_with("F4Multiplayer v0.24.0 bug report, 2026-11-29 10:15:00 (asked for in the menu)\n"));
 	CHECK(text.find("https://github.com/Jolley71717/F4Multiplayer/issues/new?template=bug_report.yml") != std::string::npos);
 	CHECK(text.find("  this launch's plugin log: F4Multiplayer.log (") != std::string::npos);
 	CHECK(text.find("  the previous launch's plugin log: none\n") != std::string::npos);

@@ -2,6 +2,7 @@
 
 #include "Config.h"
 #include "BugReport.h"
+#include "net/FriendReports.h"
 #include "CrashWatch.h"
 #include "DevChannel.h"
 #include "Log.h"
@@ -6328,8 +6329,21 @@ namespace DevCommands
 
 		// report: writes the bug report now, as the menu's About page does (BugReport.h), and says where (the user's folder
 		// as %USERPROFILE%). For the rig: the report's file can then be read back and checked for what it must not hold.
-		std::string BugReportCommand(std::string_view)
+		// report friends asks the others for theirs too, as the button beside it does, and report status says how that goes and
+		// whether we are asked. There is no command that says yes: that is the player's, in the menu.
+		std::string BugReportCommand(std::string_view a_args)
 		{
+			const auto args = SplitArgs(a_args);
+			if (!args.empty() && args[0] == "status") {
+				return FriendReports::Describe();
+			}
+			if (!args.empty() && args[0] == "friends") {
+				if (Session::LocalId() == 0) {
+					return "error: not in a session";
+				}
+				const auto file = FriendReports::Ask(Session::LocalId()).file;
+				return file.empty() ? "error: ours couldn't be written" : "report=" + file;
+			}
 			const auto result = BugReport::Write(BugReport::Why::kDev);
 			return result.written ? "report=" + result.shown : "error: " + result.error;
 		}

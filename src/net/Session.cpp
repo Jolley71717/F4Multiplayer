@@ -1,4 +1,5 @@
 ﻿#include "net/Session.h"
+#include "net/FriendReports.h"
 
 #include "BugReport.h"
 #include "Config.h"
@@ -1331,6 +1332,21 @@ namespace Session
 					TerminalSync::Apply(*msg);
 				}
 				break;
+			case MessageType::kReportAsked:
+				if (const auto msg = Protocol::DecodeReportAsked(a_data)) {
+					FriendReports::OnAsked(*msg, localId);
+				}
+				break;
+			case MessageType::kReportAnswer:
+				if (const auto msg = Protocol::DecodeReportAnswer(a_data)) {
+					FriendReports::OnAnswer(*msg, localId);
+				}
+				break;
+			case MessageType::kReportPiece:
+				if (const auto msg = Protocol::DecodeReportPiece(a_data)) {
+					FriendReports::OnPiece(*msg);
+				}
+				break;
 			case MessageType::kVoiceRelay:
 				if (const auto msg = Protocol::DecodeVoice(a_data)) {
 					Voice::Apply(*msg);
@@ -1589,6 +1605,7 @@ namespace Session
 			Party::Reset();
 			WorldClock::Reset();
 			Voice::Reset();
+			FriendReports::Reset();  // no yes outlives the session it was given in
 			MapShare::Reset();
 			WorkshopSync::Reset();
 			Conversations::Reset();
@@ -1947,6 +1964,8 @@ namespace Session
 		nextConnectAttempt = {};
 		return true;
 	}
+
+	std::uint32_t LocalId() { return localId; }
 
 	std::optional<Protocol::HostInfo> HostControls()
 	{
@@ -2494,6 +2513,8 @@ namespace Session
 		}
 		if (welcomed && InGame()) {
 			Trades::Frame();
+		} else if (InGame()) {
+			Trades::Settle();
 		}
 		for (auto& packet : Trades::TakeOutgoing()) {
 			if (welcomed) {
@@ -2564,6 +2585,14 @@ namespace Session
 		for (auto& packet : Voice::TakeOutgoing()) {
 			if (welcomed) {
 				SendOut(std::move(packet), false);
+			}
+		}
+
+		client->WatchQueue(FriendReports::Sending() != 0);
+		FriendReports::Frame(client->QueuedReliable());
+		for (auto& packet : FriendReports::TakeOutgoing()) {
+			if (welcomed) {
+				SendOut(std::move(packet), true);
 			}
 		}
 

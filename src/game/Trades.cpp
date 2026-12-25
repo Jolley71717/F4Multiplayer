@@ -232,7 +232,8 @@ namespace Trades
 				if (!l.owns_lock()) {
 					return false;
 				}
-				accepts = false;  // no move of the menu's from here on (Move)
+				accepts = false;  // no move of the menu's from here on (Move): none can start, and none is under way
+				l.unlock();       // before the first stack: the game sends its events as they move, and the menu's thread may want the lock
 				windowOpen = false;
 				const auto box = Box();
 				if (!box) {
@@ -505,6 +506,11 @@ namespace Trades
 			}
 		}
 		client.Frame();
+	}
+
+	void Settle()
+	{
+		(void)client.Settle();
 	}
 
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing()

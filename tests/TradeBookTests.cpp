@@ -286,6 +286,23 @@ TEST("trade book: a window that must close gives nothing, and a container that w
 	CHECK(!a.client.Open(FRIEND));
 }
 
+TEST("trade book: a container that wouldn't empty as the session ended is asked again with no session")
+{
+	Alone a;
+	REQUIRE(a.client.Open(FRIEND));
+	a.game.box = { Pistol() };
+	a.game.boxStuck = true;
+	a.client.Reset();
+	CHECK(a.client.Returning());
+	CHECK(!a.client.Settle());
+	a.game.boxStuck = false;
+	CHECK(a.client.Settle());
+	CHECK(a.game.world.Count(Pistol()) == 1);
+	CHECK(a.client.Settle());
+	CHECK(a.game.world.Count(Pistol()) == 1);
+	CHECK(a.Reports().empty());
+}
+
 TEST("trade book: a friend no longer beside us gets nothing")
 {
 	Alone a;

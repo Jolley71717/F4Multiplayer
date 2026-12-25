@@ -6811,10 +6811,16 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   Friends are not sent the crouch flag while the player is down or getting up, and a stand-in that
   gets up is told its sneak state again 2 s later, so it is not left crouched.
   45 s or giving up (the last friend leaving, or a dropped connection, changes nothing until then; a friend back in
-  time can still help): essential off (base form and the character's own flag)
+  time can still help), or 2 s with every friend in the session down or dead too: essential off (base form and the
+  character's own flag)
   and `player.kill`; essential stays off until they are dead or the game stands them up, and the
   kill is repeated every 2 s while they are still alive and down. The rules are in
-  src/game/DownRules.h (tested). Both flags are cleared for a save; a save made while down stands
+  src/game/DownRules.h (tested). Each game works out for itself that nobody is left (`DownRules::NobodyLeft`), from the
+  `downed` and health in its friends' statuses. A friend who loads, or whose status since the load isn't here yet, counts as
+  able to help, as does one on their feet anywhere; the 2 s stand still in a menu and start over when somebody can help
+  again (a helper hit as their help-up goes out hasn't lost it). A player the game has down for a script (DiMA's memories)
+  is told as hurt, no longer as dead. "Everybody is down." on the HUD: to the last one down as they go down, in place of the lines about help
+  (`tellEverybody`, `tellHelp`; those follow if somebody can help after all), to the others as their down ends; `everybodyDown=` in `rules`. Both flags are cleared for a save; a save made while down stands
   the player up when it's loaded. A stand-in never dies in our game while its friend lives: it is
   essential through its reference's own override from the moment it is placed (`Puppets::MakeEssential`,
   `ExtraDataList::OverrideEssential`), so a lethal blow from anything here (an NPC, an explosion, a fall,
@@ -9600,6 +9606,28 @@ world's own count), `wsnumbers bar on|off` (the bar's hooks answer or pass throu
 builds a generator, a machinegun turret and a bed and the VM's figures are the host's again, figure for figure, with
 no mirror on the VM's workbench; the VM's workshop mode there says the notice once with the host's figures and the
 bar's calls are answered; after the scraps the VM's figures are the host's once more.
+
+## Friends' logs in one bug report (common/ReportBook.h, src/ReportShare.h, src/net/FriendReports.cpp)
+
+*About* > *Write one with friends' logs*. The asker's game writes its own report (`BugReport::Write`), then sends
+kAskReports (245). The server keeps one ask open at a time and takes one a minute from a player; it numbers it and tells
+everyone (kReportAsked 246), so each game's log has the same line at the same moment (`Bug report mark <n>, asked by player
+<m>`) and the logs can be lined up. Each other player is asked in their own menu. Nothing leaves a game without that
+player's own *Send*, for the question that page was drawn for: a question that is over or replaced takes no answer, *Back*
+is no answer, and there is no "always" and no dev command that says yes. A no holds for 10 minutes, whoever asks.
+
+On *Send* the game makes the report, scrubs it as it does its own, cuts it to 2 MB, saves that text as `...-sent.txt`, and
+sends exactly it. If it can't be saved, nothing is sent. The answers go through kReportAnswer (247), and the text in pieces
+of at most 8 KB (kReportPiece 248), which the server passes to the asker alone.
+
+The server takes pieces only from the player whose turn it is, in order and no more than the size they said. One player
+sends at a time (kBegin says whose turn it is), a turn ends after 60 seconds without a piece (a game says nothing through a
+long loading screen) or 10 minutes in all, and an ask with no answer lapses after 2 minutes. The sender sends 32 KB a second
+at most, and waits while more than 16 KB of its reliable data is still on its way (ENet's own counts; Steam's session status, and by pace alone where it isn't to be had),
+so play goes first. The asker's game holds the same limits itself, scrubs what came again, and names the file from the
+player's number, never from anything sent: `...-player<n>.txt` beside its own.
+
+`report friends` and `report status` on the dev channel. Not run in a game yet.
 
 ## Status (2026-10-09)
 

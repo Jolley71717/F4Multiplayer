@@ -26,6 +26,8 @@ namespace Trades
 
 	// Every frame while welcomed and in the game.
 	void Frame();
+	// Every frame in the game with no session: a container that wouldn't empty as the session ended is asked again.
+	void Settle();
 
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing();
 
