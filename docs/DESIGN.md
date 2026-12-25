@@ -2489,6 +2489,29 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   read. Each game's corpse of a
   spawn carries its own loot: each player loots their own.
 
+### Overboss Colter's fight (src/game/OverbossRules.h, Overboss.cpp)
+
+Nuka-World's Gauntlet is run by a hidden quest of its own, DLC04MQ01Gauntlet, whose stages spring traps and shut gates behind the
+one player who walked in. It stays each game's own. What a friend needs of the last fight is worked out in each game from the
+shared story quest DLC04MQ01, with no message (GitHub #1257).
+
+- **The gun.** One Thirst Zapper is placed per game. A friend's taking sets the story's 550, which ends the step for everybody. Our
+  player, once in the building, is then handed the one that lies in their own game, unless they took it before (stage 1250, saved).
+  The gun's own script fills in the water, up to 999.
+- **The fight.** The story's 710 sets the Gauntlet's 1520 here, only with our player in the building. 1510, which shuts the
+  challengers' gate and warps the companion, is never set: a friend outside walks in through their own open gate and sets it.
+  His death (800) sets 2000 and the opened way out (820) sets 2020, which opens every gate, so nobody is shut in.
+- **The shield.** The quest's script asks for hits on him by the gun's form. A friend's shot goes off here as an explosion with no
+  weapon, so it never counted in any other game. Each game now tells its own script of each friend's water shot that burst on him
+  (`EventTap::TellScripts`: the script handler alone, +10A1420), and so each game's shield goes down by the same shots. The scene of the
+  short circuit waits for a package he runs, which a copy never does, so in a game that has a copy it is stopped after its timers.
+- **His targets.** 1520 sends him at that game's own player, and raiders are neutral to the player and to stand-ins. The game that
+  runs him sends him at everyone in the arena, every 3 s.
+- **The health bar.** It shows for an actor hostile to the player (+A345E0). He is made angry with the player in every game.
+
+Known limits: the shields are kept alike by the same shots, not by a value sent, so they can differ for a moment after a late join
+or a missed shot. A game that runs him with its own player still outside keeps him to his half of the arena, as before 1510.
+
 ### A town's scene over placed NPCs (src/game/PlacedSceneRules.h, PlacedScenes.cpp)
 
 Diamond City's synth accusation (FFDiamondCity12) is a run-once misc quest the story manager starts in each game as

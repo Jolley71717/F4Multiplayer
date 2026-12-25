@@ -334,6 +334,44 @@ namespace EventTap
 		return out;
 	}
 
+	bool TellScripts(RE::TESObjectREFR* a_target, RE::TESObjectREFR* a_cause, std::uint32_t a_source)
+	{
+		const auto source = RE::TESHitEvent::GetEventSource();
+		if (!source || !a_target) {
+			return false;
+		}
+		// GameScript::CombatEventHandler, by its vtable as a hit event's sink (+25B4A08, ID 226990). Its ProcessEvent (+10A1420, ID
+		// 2250077) reads the target, the cause and the two form ids, and the hit data only where the event says it has some.
+		static const REL::Relocation<std::uintptr_t> vtable{ RE::VTABLE::GameScript__CombatEventHandler[0] };
+		RE::BSTEventSink<RE::TESHitEvent>*           scripts = nullptr;
+		{
+			const auto                     view = ViewOf(source);
+			RE::BSAutoLock<RE::BSSpinLock> locker(*view.lock);
+			if (*view.size > MAX_SINKS || !view.data) {
+				return false;
+			}
+			for (std::uint32_t i = 0; i < *view.size && !scripts; ++i) {
+				if (view.data[i] && *static_cast<std::uintptr_t*>(view.data[i]) == vtable.address()) {
+					scripts = static_cast<RE::BSTEventSink<RE::TESHitEvent>*>(view.data[i]);
+				}
+			}
+		}
+		if (!scripts) {
+			return false;
+		}
+		// As the engine's sender with no hit data makes one (+52CF80, ID 2201637). HitData has no default constructor, so the event
+		// lies in zeroed memory: no hit data, no material, and only the two references to let go of after.
+		alignas(RE::TESHitEvent) std::array<std::byte, sizeof(RE::TESHitEvent)> memory{};
+		auto&                                                                   event = *reinterpret_cast<RE::TESHitEvent*>(memory.data());
+		event.target.reset(a_target);
+		event.cause.reset(a_cause);
+		event.sourceFormID = a_source;
+		scripts->ProcessEvent(event, source);
+		event.target.reset();
+		event.cause.reset();
+		return true;
+	}
+
 	void SetHandling(bool a_on)
 	{
 		handling = a_on;

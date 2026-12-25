@@ -1,0 +1,138 @@
+#pragma once
+
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <optional>
+
+// Nuka-World's Gauntlet and its last fight, Overboss Colter in the Cola-Cars arena, for every player who is there
+// (GitHub #1257). The story's quest DLC04MQ01 is shared, but the hidden DLC04MQ01Gauntlet that runs the place is each game's
+// own: its stages spring traps and shut gates behind the one player who walked in, so sharing them would lock a friend in or
+// out. What a friend needs of it follows from the shared quest's stages, and is worked out here in each game by itself. No
+// message is sent. Kept free of the game so it can be tested (Overboss.cpp reads and acts).
+namespace OverbossRules
+{
+	using Clock = std::chrono::steady_clock;
+
+	// Form ids in DLCNukaWorld.esm.
+	inline constexpr std::uint32_t STORY = 0x000801;            // DLC04MQ01, shared with the story
+	inline constexpr std::uint32_t GAUNTLET = 0x00A549;         // DLC04MQ01Gauntlet, each game's own
+	inline constexpr std::uint32_t BOSS = 0x00A52F;             // Colter
+	inline constexpr std::uint32_t CELL = 0x00805B;             // DLC04ColaCars01: the overlook, the locker room and the arena
+	inline constexpr std::uint32_t GUN_REF = 0x00A558;          // the one Thirst Zapper placed in the locker room
+	inline constexpr std::uint32_t GUN = 0x007BC8;              // its weapon, the script's hit filter
+	inline constexpr std::uint32_t WATER = 0x02BDC5;            // the explosion of its shot, what a friend's game reports
+	inline constexpr std::uint32_t SHIELD = 0x00A469;           // actor value: 0 shield up, 1 down
+	inline constexpr std::uint32_t DISCHARGES[] = { 0x00A54E, 0x00A551 };  // the short circuit's scenes (three hits, two hits)
+
+	// Stages of the story's quest, set by the Gauntlet's own.
+	inline constexpr std::uint16_t STORY_GUN = 550;     // someone took the gun (Gauntlet 1250)
+	inline constexpr std::uint16_t STORY_FIGHT = 710;   // the fight is on (1520)
+	inline constexpr std::uint16_t STORY_KILLED = 800;  // he is dead (2000)
+	inline constexpr std::uint16_t STORY_OPEN = 820;    // Gage has unlocked the way out
+	// Stages of the Gauntlet's.
+	inline constexpr std::uint16_t GUN_TAKEN = 1250;  // our player took it
+	inline constexpr std::uint16_t READY = 1500;      // the speech is over: the shield's script listens, the ghosting is off (story 700)
+	inline constexpr std::uint16_t FIGHT = 1520;      // he is made aggressive and sent at this game's player. Moves nobody, shuts nothing
+	inline constexpr std::uint16_t KILLED = 2000;     // the fight's timers and music end, and the gate no longer shuts behind anyone
+	inline constexpr std::uint16_t DOORS = 2020;      // every gate of the arena opens
+
+	struct Stages
+	{
+		bool running = false;  // the Gauntlet's quest runs in this game
+		bool storyGun = false;
+		bool storyFight = false;
+		bool storyKilled = false;
+		bool storyOpen = false;
+		bool gunTaken = false;
+		bool ready = false;
+		bool fight = false;
+		bool killed = false;
+		bool doors = false;
+	};
+
+	// The Gauntlet's stage to set here next, from what the shared quest says a friend's game has done. The fight only with our
+	// player in the building: its arena music plays wherever they are, and he is not loaded elsewhere. The death and the doors
+	// wherever they are, so nobody who comes later is shut in by the gate.
+	[[nodiscard]] constexpr std::optional<std::uint16_t> Next(const Stages& a_stages, bool a_inCell)
+	{
+		if (!a_stages.running) {
+			return std::nullopt;
+		}
+		if (a_stages.storyKilled) {
+			if (!a_stages.killed) {
+				return KILLED;
+			}
+			return a_stages.storyOpen && !a_stages.doors ? std::optional{ DOORS } : std::nullopt;
+		}
+		if (a_stages.storyFight && a_stages.ready && !a_stages.fight && !a_stages.killed && a_inCell) {
+			return FIGHT;
+		}
+		return std::nullopt;
+	}
+
+	[[nodiscard]] constexpr bool FightOn(const Stages& a_stages)
+	{
+		return a_stages.running && a_stages.fight && !a_stages.killed && !a_stages.storyKilled;
+	}
+
+	struct GunFacts
+	{
+		bool inCell = false;  // our player is in the building
+		bool up = false;      // alive and on their feet
+		bool lying = false;   // our game's own gun still lies in the world
+		bool holds = false;   // our player has one already, whoever's
+	};
+
+	// Whether our player is handed the gun that lies in their own game: a friend took theirs, which ends the step that says to
+	// take it for everybody. Stage 1250 is set by our player's own taking and saved, so it comes once, and a gun they dropped
+	// since stays dropped. Its script fills in the water ammunition as it reaches them (up to 999, never above).
+	[[nodiscard]] constexpr bool GunDue(const Stages& a_stages, const GunFacts& a_facts)
+	{
+		return a_stages.running && a_stages.storyGun && !a_stages.gunTaken && !a_stages.killed && !a_stages.storyKilled &&
+		       a_facts.inCell && a_facts.up && a_facts.lying && !a_facts.holds;
+	}
+
+	struct Spot
+	{
+		float x = 0;
+		float y = 0;
+		float z = 0;
+	};
+
+	// Past the challengers' gate (x -910) and clear of the locker room and the overlook, which lie south of the arena in the same
+	// cell and nearer to him than its far end.
+	[[nodiscard]] constexpr bool InArena(const Spot& a_spot)
+	{
+		return a_spot.x < -900.0f && a_spot.y > -1152.0f;
+	}
+
+	// Whom he is sent at in the game that runs him. His fight stage sends him at that game's own player only, and a friend's
+	// stand-in is neutral to him (raiders and the player have no quarrel until one is made), so he never looked at anyone else.
+	[[nodiscard]] constexpr bool Targeted(bool a_sameCell, bool a_up, const Spot& a_spot)
+	{
+		return a_sameCell && a_up && InArena(a_spot);
+	}
+
+	// A friend's water shot that burst at a_burst hit him, standing at a_boss here: his body in power armor, and what he may have
+	// walked since their game saw it.
+	inline constexpr float HIT_AROUND = 160.0f;
+	inline constexpr float HIT_BELOW = 60.0f;
+	inline constexpr float HIT_ABOVE = 240.0f;
+	[[nodiscard]] inline bool WaterHit(const Spot& a_burst, const Spot& a_boss)
+	{
+		const float up = a_burst.z - a_boss.z;
+		return std::hypot(a_burst.x - a_boss.x, a_burst.y - a_boss.y) <= HIT_AROUND && up >= -HIT_BELOW && up <= HIT_ABOVE;
+	}
+
+	// The short circuit's scene in a game that has only a copy of him. Its timers drop the shield (2.8 s in all, in its last phase),
+	// but its end waits for a package he runs, and a copy runs none. The script listens for the next hit only from that end, so the
+	// scene is stopped here, which runs its end as any other.
+	inline constexpr std::uint32_t LAST_PHASE = 3;
+	inline constexpr auto          SCENE_LENGTH = std::chrono::seconds{ 4 };
+	inline constexpr auto          SCENE_STUCK = std::chrono::seconds{ 10 };  // whatever phase it is in
+	[[nodiscard]] constexpr bool EndsScene(bool a_copy, std::uint32_t a_phase, Clock::duration a_played)
+	{
+		return a_copy && ((a_phase >= LAST_PHASE && a_played >= SCENE_LENGTH) || a_played >= SCENE_STUCK);
+	}
+}

@@ -1,0 +1,173 @@
+# gauntlet-fight.plan: Overboss Colter's fight in Nuka-World's Gauntlet for both players (issue 1257). Run on the Intel PC:
+#     bash tools/rig/runplan.sh gauntlet-fight --partner <dir> --commit <sha> --sha256 <the DLL's sha256>
+#   guns      the host takes the Thirst Zapper. The friend must be handed the one in their own game, once, with its water.
+#   arena     the host walks in through the gate, the friend after. His fight is on in both games, and the friend is shut out of nothing.
+#   shield    the friend's water shots alone bring the shield down in both games, it comes up again, and the host's do the same.
+#   targets   he goes for the host and for the friend.
+#   hurt      with the shield down each player's bullets hurt him.
+#   over      he dies in both games, and once Gage has opened the way out every gate is open in both.
+# The quest is used up, so the plan needs its own start.
+# The references: ..00A52F Colter, ..00A558 the gun, ..007BC8 its weapon, ..009192 the challengers' gate with its collision ..00A54A,
+# ..00A469 the actor value of the shield (0 up, 1 down).
+# Set-up by console, said so: the stages up to the locker room, the speech's end, the last blow and Gage's opening of the door.
+# Not asserted: the health bar itself. The pictures of the friend's screen in the step targets show it, to be looked at.
+
+title  Overboss Colter, both players armed, both fought, the shield the same in both games
+cell   DLC04ColaCars01
+restore latest
+newsession -- the quest must be untouched
+timeline both 'Overboss: |QuestSync: .*00000801'
+
+step guns
+need vm 'net status' 'status=joined' rejoin
+set P host 'quests edid:DLC04MQ01' '([0-9A-F]{2})000801 DLC04MQ01 '
+need vm 'quests edid:DLC04MQ01' '${P}000801 DLC04MQ01 ' -- the friend's load order gives the same numbers
+need host 'count 00000014 ${P}007BC8' '^0$' -- set-up: nobody has the gun
+need vm 'count 00000014 ${P}007BC8' '^0$'
+dc host god on
+dc vm god on
+dc host console startquest ${P}00A549 -- set-up: the Gauntlet runs in both games, as the story starts it
+dc vm console startquest ${P}00A549
+dc host console setstage ${P}000801 500 -- set-up: Gage says to take the gun
+until vm 'stages ${P}000801' 'done\([0-9]+\)=([0-9]+,)*500(,| )' 40
+wait 1
+enduntil
+need host 'refinfo ${P}00A558' 'disabled=false' -- the gun lies in the host's game
+need vm 'refinfo ${P}00A558' 'disabled=false' -- and in the friend's
+dc host activate ${P}00A558 -- the host takes it
+until vm 'count 00000014 ${P}007BC8' '^1$' 40 -- the friend is handed theirs
+wait 1
+enduntil
+wait 12
+dc host count 00000014 ${P}007BC8
+expect reply '^1$' -- the host has one
+dc vm count 00000014 ${P}007BC8
+expect reply '^1$' -- the friend still has one, not two
+dc host count 00000014 ${P}04C0E4
+expect reply '^999$' -- the host's water
+dc vm count 00000014 ${P}04C0E4
+expect reply '^999$' -- the friend's water
+expect vm count 'Overboss: a friend took the Thirst Zapper; our player is handed' == 1
+expect host none 'Overboss: a friend took the Thirst Zapper'
+
+step arena
+dc host console setstage ${P}000801 700 -- standing for the end of his speech: the gate opens
+until vm 'stages ${P}00A549' 'done\([0-9]+\)=([0-9]+,)*1500(,| )' 60
+wait 1
+enduntil
+dc host setpos 00000014 -720 -60 0 270 -- set-up: both before the open gate
+dc vm setpos 00000014 -720 0 0 270
+wait 3
+walk host -1300 -60 0.8 120 60 -- the host walks in, and the gate shuts behind them in their own game
+until vm 'stages ${P}00A549' 'done\([0-9]+\)=([0-9]+,)*1520(,| )' 40 -- the fight is on in the friend's game, who still stands outside
+wait 1
+enduntil
+dc vm stages ${P}00A549
+expect reply 'done\([0-9]+\)=([0-9]+,)*1500,1520(,| )' -- without 1510, which shuts the gate
+dc vm gap 00000014 ${P}009192
+expect reply 'gap=[0-4]?[0-9]{1,2}([^0-9]|$)' -- the friend was not moved
+walk vm -1300 60 0.8 120 60 -- the friend walks in through their own gate
+
+step shield
+dc host console player.equipitem ${P}007BC8
+dc vm console player.equipitem ${P}007BC8
+dc host draw on
+dc vm draw on
+wait 4
+until host 'av ${P}00A52F ${P}00A469' '^0(\.0+)?$' 60 -- the shield is up
+wait 1
+enduntil
+until host 'av ${P}00A52F ${P}00A469' '^(1|0\.[0-9]*[1-9])' 60 -- the friend's shots alone bring it down in the host's game
+dc vm turnto ${P}00A52F 200 aim
+dc vm click 80
+wait 1
+enduntil
+until vm 'av ${P}00A52F ${P}00A469' '^(1|0\.[0-9]*[1-9])' 10 -- and in the friend's
+wait 1
+enduntil
+expect host has 'Overboss: player [0-9]+.s water shot hit him'
+until host 'av ${P}00A52F ${P}00A469' '^0(\.0+)?$' 120 -- it comes up again in the host's game
+wait 1
+enduntil
+until vm 'av ${P}00A52F ${P}00A469' '^0(\.0+)?$' 60 -- and in the friend's
+wait 1
+enduntil
+until vm 'av ${P}00A52F ${P}00A469' '^(1|0\.[0-9]*[1-9])' 60 -- the host's shots alone bring it down in the friend's game: its script listens still
+dc host turnto ${P}00A52F 200 aim
+dc host click 80
+wait 1
+enduntil
+until host 'av ${P}00A52F ${P}00A469' '^(1|0\.[0-9]*[1-9])' 10
+wait 1
+enduntil
+
+step targets
+run repro/vm-burst.sh start 60 -- pictures of the friend's screen: is his health bar there
+dc vm turnto ${P}00A52F 200 aim
+set VS host 'net status' 'puppet=(FF[0-9A-F]{6})'
+set HOST host 'net status' ' id=([0-9]+) '
+need host 'refinfo ${P}00A52F' 'owner=$HOST ' -- the host's game runs him, so whom he fights is read there
+until host 'combat ${P}00A52F' 'inCombat=true target=(00000014|$VS) ' 60 -- he fights in the game that runs him (the host's first)
+wait 1
+enduntil
+until host 'combat ${P}00A52F' 'target=$VS ' 120 -- he goes for the friend
+wait 1
+enduntil
+until host 'combat ${P}00A52F' 'target=00000014 ' 120 -- and for the host
+wait 1
+enduntil
+run repro/vm-burst.sh fetch gauntlet
+
+step hurt
+dc host console player.additem 00004822 1 -- a 10mm pistol each
+dc vm console player.additem 00004822 1
+dc host console player.additem 0001F276 200
+dc vm console player.additem 0001F276 200
+dc vm console player.equipitem 00004822
+wait 3
+until host 'refinfo ${P}00A52F' 'modDamage=-[1-9]' 90 -- the host's water, the friend's bullets
+dc host turnto ${P}00A52F 200 aim
+dc host click 80
+dc vm turnto ${P}00A52F 200 aim
+dc vm click 80
+wait 1
+enduntil
+dc host console '${P}00A52F.resetHealth' -- set-up: whole again
+dc host console player.equipitem 00004822
+dc vm console player.equipitem ${P}007BC8
+wait 3
+until host 'refinfo ${P}00A52F' 'modDamage=-[1-9]' 90 -- the friend's water, the host's bullets
+dc vm turnto ${P}00A52F 200 aim
+dc vm click 80
+dc host turnto ${P}00A52F 200 aim
+dc host click 80
+wait 1
+enduntil
+
+step over
+dc host console '${P}00A52F.setav DLC04RaiderOverbossResistanceMult 1' -- set-up: the shield down for the last blow
+dc host console '${P}00A52F.kill' -- standing for the last blow
+until vm 'combat ${P}00A52F' 'dead=true' 40 -- dead in the friend's game
+wait 1
+enduntil
+until vm 'stages ${P}00A549' 'done\([0-9]+\)=([0-9]+,)*2000(,| )' 40
+wait 1
+enduntil
+dc host stages ${P}00A549
+expect reply 'done\([0-9]+\)=([0-9]+,)*2000(,| )'
+dc host console setstage ${P}000801 820 -- standing for Gage at the way out
+until vm 'stages ${P}00A549' 'done\([0-9]+\)=([0-9]+,)*2020(,| )' 60
+wait 1
+enduntil
+until host 'stages ${P}00A549' 'done\([0-9]+\)=([0-9]+,)*2020(,| )' 30
+wait 1
+enduntil
+wait 3
+dc vm refinfo ${P}00A54A
+expect reply 'disabled=true' -- nothing bars the gate in the friend's game
+dc host refinfo ${P}00A54A
+expect reply 'disabled=true' -- nor in the host's
+walk vm -720 0 0.8 120 60 -- the friend walks out
+walk host -720 -60 0.8 120 60 -- and the host
+dc vm count 00000014 ${P}007BC8
+expect reply '^1$' -- still one gun

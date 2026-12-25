@@ -18,6 +18,7 @@
 #include "game/MuzzleFlash.h"
 #include "game/AttackKind.h"
 #include "game/NpcSync.h"
+#include "game/Overboss.h"
 #include "game/Puppets.h"
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
@@ -2746,6 +2747,9 @@ namespace WeaponFire
 			// and a trap's do) passes our player and our companions by with friendly fire off, with what it leaves (GitHub #675).
 			// The rest are written down as nobody's: an NPC's Molotov landing beside a friend's grenade still burns us.
 			FriendBlasts::OnSetOff(ref.get(), a_reported && a_explosion.source == 0 ? a_explosion.playerId : 0u, radius);
+		}
+		if (a_reported && a_explosion.source == 0) {
+			Overboss::OnFriendsBurst(a_explosion.playerId, a_explosion.base, at);
 		}
 		++explosionsSetOff;
 	}
