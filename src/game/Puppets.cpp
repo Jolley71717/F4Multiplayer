@@ -407,6 +407,9 @@ namespace Puppets
 			a_actor->boolFlags.set(static_cast<RE::Actor::BOOL_FLAGS>(SUPPRESSED_BEHAVIOR));
 			if (a_kind == Kind::kPlayer) {
 				a_actor->boolFlags.set(RE::Actor::BOOL_FLAGS::kEssential);
+				// A friend beside us always notices us, and would keep our HIDDEN line on DETECTED. Its look at who is near
+				// (+DB66B0, ID 2234111) is the one reader of this mark in the game.
+				a_actor->boolFlags.set(RE::Actor::BOOL_FLAGS::kDoNotShowOnStealthMeter);
 			}
 		}
 

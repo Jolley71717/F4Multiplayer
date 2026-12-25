@@ -3185,7 +3185,8 @@ player the real NPC has not noticed. Not seen in a game yet.
 - The sneak attack bonus (+E39D20, ID 2236864) is given to the player at the keyboard alone, crouched, and only when what the
   target has noticed of them (+C97060, ID 2230190) is not above 0. Entry point 12 (Ninja, Mister Sandman) is asked there, in
   the attacker's own game, so it needs nothing from the others. The HIDDEN and CAUTION line (+D70020, ID 2233096) goes by the
-  most any actor near has noticed (+DB66B0, ID 2234111). For a copy of a friend's NPC both went by what the copy noticed, and
+  most any actor near has noticed (+DB66B0, ID 2234111). It skips the player's companions and whoever is marked not to show on
+  the stealth meter, so every friend's stand-in is marked: two players side by side would never read HIDDEN. For a copy of a friend's NPC both went by what the copy noticed, and
   the copy's AI is off.
 - How a player sneaks (`kSneak` 253, `Sneak::kSelf`): each game looks at its own player four times a second and says the
   numbers when they change by what an NPC would notice. Perks are reckoned in the player's own game, where their conditions
