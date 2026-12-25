@@ -240,6 +240,9 @@ The commands it uses:
 - `armpose <actorHex> left|right <x> <y> <z>`, `armpose <actorHex> off`, `armpose`: holds the actor's hand at a place in the
   world over whatever it plays, our player's too (in third person). `off=` is how far the hand is from the place, `slip=` how
   far the engine's own hand was a frame later from where it was put (near 0: it holds). Another actor needs a puppet about.
+- `nopush <actorHex> on|off`: other people and the actor no longer push each other apart (the character controller's own flag). The world still
+  stops them. For two who stand arm in arm.
+- `gamekeys`: the letters, digits and F keys the game leaves free in play, then each other key with what it does.
 - `idlefile <actorHex> <path.hkx> [once]`, `idlefile <actorHex> stop`: plays one of the game's animation files on an actor,
   our player too (in third person), over and over unless `once`, and ends it. The path begins at `Actors\`.
 - `pairidle <actorHex> <idleHex> <targetHex> [untested]`: plays an idle on the actor with the target through its AI

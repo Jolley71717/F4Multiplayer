@@ -32,6 +32,7 @@
 #include "game/Equipment.h"
 #include "game/GrabSync.h"
 #include "game/HostileHold.h"
+#include "game/GameKeys.h"
 #include "game/IdleFile.h"
 #include "game/HostRules.h"
 #include "game/RealTime.h"
@@ -5981,6 +5982,28 @@ namespace DevCommands
 			return ArmPose::Hold(actor, args[1] == "left", *x, *y, *z);
 		}
 
+		// nopush <actorHex> on|off: other people don't push the actor and the actor doesn't push them. The character controller's own
+		// flag (kNoCharacterCollisions): the engine's contact test (+18B9800, ID 2278651) then lets the two bodies through each other.
+		// The world and all else still stop them. The engine sets and clears it itself for some states of an actor (+C83F80).
+		std::string NoPushCommand(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto ref = args.size() == 2 ? LookupRef(args[0]) : nullptr;
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			if (!actor || (args[1] != "on" && args[1] != "off")) {
+				return "error: usage: nopush <actorHex> on|off";
+			}
+			const auto process = actor->currentProcess;
+			const auto controller = process && process->middleHigh ? process->middleHigh->charController.get() : nullptr;
+			if (!controller) {
+				return "error: no character controller (not loaded?)";
+			}
+			constexpr auto flag = std::to_underlying(RE::CHARACTER_FLAGS::kNoCharacterCollisions);
+			const bool     was = (controller->flags & flag) != 0;
+			controller->flags = args[1] == "on" ? controller->flags | flag : controller->flags & ~flag;
+			return std::format("ok: nopush {} for {:08X} (was {})", args[1], actor->GetFormID(), was ? "on" : "off");
+		}
+
 		// idlefile <actorHex> <path.hkx> [once] | idlefile <actorHex> stop: plays one of the game's animation files on the actor, our
 		// player too (in third person), over and over unless `once` (IdleFile.h).
 		std::string IdleFileCommand(std::string_view a_args)
@@ -6695,6 +6718,8 @@ namespace DevCommands
 			Entry{ "syncanims", SyncAnims },
 			Entry{ "armpose", ArmPoseCommand },
 			Entry{ "idlefile", IdleFileCommand },
+			Entry{ "nopush", NoPushCommand },
+			Entry{ "gamekeys", [](std::string_view) { return GameKeys::Describe(); } },
 			Entry{ "pairidle", PairIdle },
 			Entry{ "pairstop", PairStop },
 			Entry{ "workshop", Workshop },
