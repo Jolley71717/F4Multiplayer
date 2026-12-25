@@ -66,7 +66,7 @@ TEST("emote rules: a pose goes in, round until it is left, and out, each file as
 		CHECK(std::string{ out->path } == files.out && !out->loop);
 		CHECK(act.Leave(2000.1f));  // again: it is on its way out already
 		CHECK(!act.Step(2000.0f + files.outFor - 0.1f) && !act.Done());
-		CHECK(!act.Step(2000.0f + files.outFor) && act.Done());
+		CHECK(!act.Step(2000.0f + files.outFor + 0.01f) && act.Done());  // (a hair more: a float this large is rounded)
 	}
 }
 
