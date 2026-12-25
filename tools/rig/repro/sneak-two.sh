@@ -40,13 +40,16 @@ CLEARED=""; hb=$(field "$(dc host 'net status')" puppet)
 for w in host vm; do for a in $(dc $w 'actors 6000' | tr ';' '\n' | grep 'dead=false off=false' | grep -oE '^ *[0-9A-F]{8}'); do
 	[ "$a" = "$hb" ] || [ "$a" = "$sb" ] || [ "$a" = 00000014 ] || { dc $w "console $a.disable" >/dev/null; CLEARED="$CLEARED $w:$a"; }
 done; done; say "set-up: switched off for the run:${CLEARED:- nobody}"
+# `actors` lists the player's own cell only: Codsworth, a cell away, sees both by day. By name, and far off, for he may come back on
+for i in 1 2 3; do for w in host vm; do dc $w "setpos $CODSWORTH -78300 91500 7850 0" >/dev/null; dc $w "console $CODSWORTH.disable" >/dev/null; done; sleep 1; done
+say "Codsworth: $(for w in host vm; do dc $w "refinfo $CODSWORTH" | grep -oE '(^| )(x|y|disabled)=[^ ]*' | paste -sd' ' -; done | paste -sd/ -)"
 # raider <distance> [back]: one that stands still and only looks, set down that far to the east of the host (spawned anywhere it may land a street away). R
 to_start() { local w; for w in host vm; do dc $w "sneak off" >/dev/null; dc $w "pad unplug" >/dev/null; done; sleep 2; rwalk host $P0 40; rwalk vm $P1 40; for w in host vm; do dc $w "console player.setangle z 90" >/dev/null; done; crouch; }
 raider() {
 	local r i k; rmark host made; rmark vm made; r=$(dc host "spawnenemies $RAIDER 1 600"); R=$(grep -oE 'ids=[0-9A-F]+' <<<"$r" | cut -d= -f2); [ -n "$R" ] || verdict VOID "no raider was made: $r"
 	dc host "console $R.setav aggression 0" >/dev/null; dc host "console $R.setav health 5000" >/dev/null
 	for k in 1 2 3 4; do dc host "setpos $R $(awk -v x="${P0% *}" -v d="$1" 'BEGIN { printf "%.0f", x + d }') ${P0#* } $(awk -v z="$(field "$(dc host pos)" z)" 'BEGIN { printf "%.0f", z + 10 }') $([ "$2" = back ] && echo 90 || echo 270)" >/dev/null; sleep 1.5; i=$(dc host "refinfo $R"); [ "$(dist_xy "$P0" "$(field "$i" x) $(field "$i" y)")" -lt $(($1 + 120)) ] && break; done
-	dc host "console $R.setangle z $([ "$2" = back ] && echo 90 || echo 270)" >/dev/null; dc host "console $R.setrestrained 1" >/dev/null; sleep 5
+	dc host "console $R.setangle z $([ "$2" = back ] && echo 90 || echo 270)" >/dev/null; dc host "console $R.setrestrained 1" >/dev/null; for i in 1 2 3; do dc host "console $R.stopcombat" >/dev/null; sleep 2; done
 	SID=$(rsince host made | grep -oE "sharing $R .* as FF[0-9A-F]{6}" | tail -1 | grep -oE "[0-9A-F]{8}$"); [ -n "$SID" ] || verdict VOID "$BAD the session has no number for the raider $R"
 	i=$(dc host "refinfo $R"); AT="$(field "$i" x) $(field "$i" y)"; say "raider $R (session $SID)${2:+ (its back to them)}: $(dist_xy "$(pos_of host)" "$AT") u from the host, $(dist_xy "$(pos_of vm)" "$AT") from the friend; $(grep -oE '(rz|z)=[^ ]*' <<<"$i" | paste -sd' ' -)"
 	[ "$(dist_xy "$(pos_of host)" "$AT")" -lt $(($1 + 200)) ] || verdict VOID "$BAD the raider did not come to its place"
@@ -82,7 +85,7 @@ raider 700; sleep 2; S=$(steady level); E1=$(heye vm); say "a raider in front: h
 [ "$E1" != HIDDEN ] && [ -n "$E1" ] || bad "seen by a raider the friend's line says '$E1'"; off
 
 # The hidden shot, at one that runs in the host's game and looks away
-raider 500 back; S=$(steady level); C=$(rsince vm made | grep -oE "placed FF[0-9A-F]+ .* as our copy of player 1's $SID" | tail -1 | grep -oE 'FF[0-9A-F]+' | head -1); [ -n "$C" ] || verdict VOID "$BAD the raider has no copy in the friend's game"
+dc host "console set gamehour to 23" >/dev/null; sleep 4; raider 500 back; sleep 8; S=$(steady level); C=$(rsince vm made | grep -oE "placed FF[0-9A-F]+ .* as our copy of player 1's $SID" | tail -1 | grep -oE 'FF[0-9A-F]+' | head -1); [ -n "$C" ] || verdict VOID "$BAD the raider has no copy in the friend's game"
 say "the friend is noticed at ${S:-?} before the shot; its line says '$(eye)'"
 if is_int "$S" && [ "$S" -le 0 ]; then
 	dc vm "console player.equipitem $PISTOL" >/dev/null; dc vm "pad unplug" >/dev/null; dc vm "draw on" >/dev/null; sleep 2; t=""; hit=""
@@ -95,6 +98,7 @@ if is_int "$S" && [ "$S" -le 0 ]; then
 	grep -qi 'sneak attack' <<<"$t" || bad "the friend's screen said no sneak attack"
 else bad "a raider with its back to them noticed the friend with every sneak perk ($S)"; fi
 dc vm "draw off" >/dev/null; off
+dc host "console set gamehour to 12" >/dev/null
 
 # The host's companion beside the friend: a stranger may be told of, a companion never, and the line says HIDDEN
 for w in host vm; do dc $w "console $CODSWORTH.enable" >/dev/null; done; dc host "console $CODSWORTH.setplayerteammate 1" >/dev/null; dc host "console $CODSWORTH.moveto $hb" >/dev/null; crouch; sleep 9
