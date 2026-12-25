@@ -17,6 +17,9 @@ play() { say "idlefile $1 ...\\$(tail -c 32 <<<"$2"): $(dc $W "idlefile $1 $2")"
 npc() { local r c; r=$(dc $W "spawn $BASE 200" | grep -oE 'ref=[0-9A-F]+' | head -1 | cut -d= -f2); [ -n "$r" ] && { sleep 1.5; for c in "setav aggression 0" "setghost 1"; do dc $W "console $r.$c" >/dev/null; done; dc $W "puppet $r 1" >/dev/null; echo "$r"; }; }   # out of its own control, so that it stays and faces as it is put
 put() { dc $W "setpos $1 $2 $3 $Z $4" >/dev/null; }
 hook() { rlog $W 1500 | grep 'IdleFile:' | tail -"$1" | cut -c1-200 | while read -r l; do say "$l"; done; }
+view() { local i c; for i in 1 2 3 4 5; do c=$(dc $W controls | grep -oE 'camera=[0-9]+' | head -1 | cut -d= -f2)   # first|third: the mouse wheel until `controls` says so
+	if [ "$1" = first ]; then [ "$c" = 0 ] && return 0; else [ -n "$c" ] && [ "$c" != 0 ] && return 0; fi
+	dc $W focus >/dev/null; dc $W "mouse wheel $([ "$1" = third ] && echo -120 || echo 480)" >/dev/null; sleep 1.2; done; return 1; }
 
 for w in host vm; do dc $w "console 0001CA7D.disable" >/dev/null; done   # Codsworth kills them at sight
 dc $W "god on" >/dev/null; dc $W "sneak off" >/dev/null; dc $W "draw off" >/dev/null; P=$(dc $W pos); X=$(field "$P" x); Y=$(field "$P" y); Z=$(awk -v z="$(field "$P" z)" 'BEGIN { printf "%.0f", z + 10 }')
@@ -33,11 +36,11 @@ play $A "Meshes\\$C\\NPC1\\SyncIdle.hkx"; film with-meshes 4; dc $W "idlefile $A
 say "---- 4: handing out the suit"
 stand; play $A "$V\\NPC1\\SyncIdle.hkx"; play $B "$V\\NPC2\\SyncIdle.hkx"; film suit 6; for r in $A $B; do dc $W "idlefile $r stop" >/dev/null; done
 say "---- 5: a hand held at a place"
-stand; dc $W "armpose $A right $(at "$X" 170) $(at "$Y" 20) $(at "$Z" 110)" >/dev/null; sleep 2; say "$(dc $W armpose)"; film arm 5; say "$(dc $W armpose)"; say "off: $(dc $W "armpose $A off")"; film arm-off 4
+stand; I=$(dc $W "refinfo $A"); AT="$(field "$I" x) $(at "$(field "$I" y)" 40) $(at "$(field "$I" z)" 110)"; say "the hand's place: $AT, the NPC: $(field "$I" x) $(field "$I" y) $(field "$I" z)"; dc $W "armpose $A right $AT" >/dev/null; sleep 2; say "$(dc $W armpose)"; film arm 5; say "$(dc $W armpose)"; say "off: $(dc $W "armpose $A off")"; film arm-off 4
 say "---- 2: on the host's stand-in, then on our own player"
 S=$(dc $W 'net status' | grep -oE 'puppet=FF[0-9A-F]+' | head -1 | cut -d= -f2); dc $W "turnto $S 300 aim" >/dev/null; sleep 1; play "$S" "$C\\NPC1\\SyncIdle.hkx"; film stand-in 5; say "stop: $(dc $W "idlefile $S stop")"
-dc $W "sneak off" >/dev/null; rkey $W 86 80; sleep 2   # V: third person
+dc $W "sneak off" >/dev/null; view third || say "the camera did not go to third person: $(dc $W controls | grep -oE 'camera=[0-9]+')"; sleep 1
 play 14 "$C\\NPC1\\SyncIdle.hkx"; film player 6; say "stop: $(dc $W "idlefile 14 stop")"; film player-stopped 4
-rkey $W 86 80; hook 9
+view first; hook 9
 [ -z "$BAD" ] || verdict YES "$BAD"
 verdict NO "all parts were played and filmed: to be judged by eye"
