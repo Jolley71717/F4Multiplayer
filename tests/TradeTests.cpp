@@ -348,8 +348,13 @@ TEST("trade: an item given to oneself is no trade: nothing is kept, and nobody i
 	StandAt(f, 1, 0, WORLD, 1000.0f, 0.0f, 0.0f);
 	StandAt(f, 2, 0, WORLD, 1000.0f, 0.0f, 0.0f);
 	Clear(f, { 1, 2 });
+	auto far = Gun(2);
+	far.x = 90000.0f;  // refused for that too: each refusal must stay unsaid
 	Report(f, 1, alice, Gun(1));
-	CHECK(Received(f, 1).empty());  // an answer naming its owner as its receiver is one no game reads
+	Report(f, 1, alice, far);
+	const auto back = Received(f, 1);
+	CHECK(Told(back) == 0);
+	CHECK(Count(back, MT::kTrade) == 0);  // nor an answer no game can read: Trades() would leave it out
 	CHECK(Told(Received(f, 2)) == 0);
 }
 
