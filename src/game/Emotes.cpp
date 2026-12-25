@@ -44,6 +44,7 @@ namespace Emotes
 			bool  armed = false;    // a weapon was out, and isn't put away yet
 			bool  walking = true;   // the movement keys are held since before it began
 			bool  behind = false;   // the view was put behind them for it
+			std::optional<float> viewZ;  // the height the view was given for a pose near the ground
 		};
 		std::optional<Own>      own;
 		TogetherPose::StopAgain stopOurs;
@@ -74,6 +75,37 @@ namespace Emotes
 			return npc && npc->IsFemale();
 		}
 
+		RE::ThirdPersonState* ViewState()
+		{
+			const auto camera = RE::PlayerCamera::GetSingleton();
+			return camera ? static_cast<RE::ThirdPersonState*>(camera->cameraStates[RE::CameraStates::k3rdPerson].get()) : nullptr;
+		}
+
+		// The view glides to its shoulder offset by itself (+102EED0, ID 2248474); y is along the look, z up (+102E8A0, ID 2248472).
+		// The game sets the offset anew as a weapon is drawn or put away, so this is looked at each frame.
+		void LowerView(Own& a_own)
+		{
+			const auto view = EmoteRules::ViewOf(a_own.act.What());
+			const auto state = view.down > 0.0f ? ViewState() : nullptr;
+			if (!state || state->targetShoulderOffset.z == a_own.viewZ) {
+				return;
+			}
+			state->targetShoulderOffset.z -= view.down;
+			state->targetShoulderOffset.y -= view.back;
+			a_own.viewZ = state->targetShoulderOffset.z;
+		}
+
+		// The game's own offset again, by what it runs as a weapon is drawn or put away (+102DAD0, ID 2248461). The offset is
+		// saved with the game: a save ends the emote first (Together's), so ours is never in one.
+		void RaiseView(RE::PlayerCharacter* a_player, Own& a_own)
+		{
+			const auto was = std::exchange(a_own.viewZ, std::nullopt);
+			const auto state = was && a_player ? ViewState() : nullptr;
+			if (state && state->targetShoulderOffset.z == was) {
+				state->ProcessWeaponDrawnChange(a_player->GetWeaponMagicDrawn());
+			}
+		}
+
 		std::string PlayFile(RE::Actor* a_actor, const EmoteRules::File& a_file)
 		{
 			return IdleFile::Play(a_actor, std::format(R"(Actors\Character\Animations\{})", a_file.path), a_file.loop);
@@ -81,7 +113,8 @@ namespace Emotes
 
 		void End(RE::PlayerCharacter* a_player, const char* a_why, bool a_stop)
 		{
-			const auto was = *std::exchange(own, std::nullopt);
+			auto was = *std::exchange(own, std::nullopt);
+			RaiseView(a_player, was);
 			lastEnd = a_why;
 			REX::INFO("Emotes: {} over after {:.1f} s: {}", EmoteRules::FilesOf(was.act.What()).text, Now() - was.since, a_why);
 			if (a_stop && was.begun) {
@@ -128,6 +161,11 @@ namespace Emotes
 			if (one.act.Done()) {
 				End(a_player, "it is done", false);
 				return;
+			}
+			if (one.act.Leaving()) {
+				RaiseView(a_player, one);  // as they stand up
+			} else {
+				LowerView(one);
 			}
 			const auto action = EmoteRules::ActionOf(one.act.What());
 			if (!one.begun || (EmoteRules::Held(one.act.What()) && !one.act.Leaving() && a_now - one.toldAt >= EmoteRules::TELL_AGAIN)) {
@@ -196,6 +234,9 @@ namespace Emotes
 		}
 		const auto now = Now();
 		const bool behind = own && own->behind;  // one after the other: the view stays
+		if (own) {
+			RaiseView(player, *own);
+		}
 		own = Own{ .act = Act{ a_emote, Female(player), now }, .since = now, .health = Together::HealthNow(player), .armed = player->GetWeaponMagicDrawn() };
 		own->behind = Together::ViewFromBehind() || behind;
 		if (own->armed) {

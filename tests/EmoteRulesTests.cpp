@@ -70,6 +70,18 @@ TEST("emote rules: a pose goes in, round until it is left, and out, each file as
 	}
 }
 
+TEST("emote rules: our own view goes down and back for a pose near the ground, and for nothing else")
+{
+	using EmoteRules::ViewOf;
+	for (const auto emote : EmoteRules::ALL) {
+		const bool low = emote == Emote::kSit || emote == Emote::kPushUps || emote == Emote::kPray || emote == Emote::kCower;
+		CHECK((ViewOf(emote).down > 0.0f) == low);
+		CHECK((ViewOf(emote).back > 0.0f) == low);
+		CHECK(!low || EmoteRules::Held(emote));
+	}
+	CHECK(ViewOf(Emote::kPushUps).down > ViewOf(Emote::kSit).down);
+}
+
 TEST("emote rules: one left before its first file was asked for has no way out")
 {
 	Act act{ Emote::kSit, false, 0.0f };

@@ -71,6 +71,27 @@ namespace EmoteRules
 	}
 	[[nodiscard]] constexpr bool Held(Emote a_emote) { return FilesOf(a_emote).held != nullptr; }
 
+	// How far our own third-person view goes down and back for a pose near the ground, in units: it looks from standing height
+	// over the shoulder, and our player saw little or nothing of themselves. None for the ones on their feet.
+	struct View
+	{
+		float down = 0.0f;
+		float back = 0.0f;
+	};
+	[[nodiscard]] constexpr View ViewOf(Emote a_emote)
+	{
+		switch (a_emote) {
+		case Emote::kSit:
+		case Emote::kPray:
+		case Emote::kCower:
+			return { 45.0f, 60.0f };
+		case Emote::kPushUps:
+			return { 75.0f, 60.0f };
+		default:
+			return {};
+		}
+	}
+
 	// ---- what friends are told (Protocol::ShotAction) ------------------------------------------------------------------
 
 	[[nodiscard]] constexpr std::uint8_t ActionOf(Emote a_emote) { return static_cast<std::uint8_t>(Protocol::ShotAction::kEmoteFirst + static_cast<std::uint8_t>(a_emote)); }
