@@ -19,7 +19,7 @@ REPRO_YES_EXIT=1; run_cap 600; need_session
 RAIDER=${RAIDER:-001AE38D}; CODSWORTH=0001CA7D; PISTOL=00004822; AMMO=0001F276; PERKS="0004C935 000B9882 000B9883 000B9884 000B9881"; BAD=""
 bad() { BAD="$BAD $1;"; say "FAIL $1"; }
 sn() { dc "$1" "sneaking $2"; }
-level() { local v; v=$(field "$(sn host "$R")" player2); is_int "$v" && echo "$v"; }
+level() { local v; v=$(field "$(sn host "$SID")" player2); is_int "$v" && echo "$v"; }
 # steady <command>: the middle of five looks, half a second apart (the engine looks again in its own time)
 steady() { local i; for i in 1 2 3 4 5; do "$@"; sleep 0.5; done | sort -n | sed -n 3p; }
 eye() { dc vm "gfx HUDMenu root 3" >/dev/null; rlog vm 600 | grep -iE "gfx: [^ ]*(stealth|sneak)[^ ]* .*text='" | sed -E "s/.*text='([^']*)'.*/\1/" | grep . | tail -1; }
@@ -39,20 +39,21 @@ for w in host vm; do for a in $(dc $w 'actors 6000' | tr ';' '\n' | grep 'dead=f
 done; done; say "set-up: switched off for the run:${CLEARED:- nobody}"
 # raider <distance> [back]: one that stands still and only looks. R
 raider() {
-	local r z; r=$(dc host "spawnenemies $RAIDER 1 $1"); R=$(grep -oE 'ids=[0-9A-F]+' <<<"$r" | cut -d= -f2); [ -n "$R" ] || verdict VOID "no raider was made: $r"
+	local r z; rmark host made; r=$(dc host "spawnenemies $RAIDER 1 $1"); R=$(grep -oE 'ids=[0-9A-F]+' <<<"$r" | cut -d= -f2); [ -n "$R" ] || verdict VOID "no raider was made: $r"
 	dc host "console $R.setav aggression 0" >/dev/null; dc host "console $R.setrestrained 1" >/dev/null; dc host "console $R.setav health 5000" >/dev/null
 	[ "$2" = back ] && { z=$(field "$(dc host "refinfo $R")" rz); z=${z%.*}; dc host "console $R.setangle z $(( (${z:-0} + 180) % 360 ))" >/dev/null; }; sleep 5
-	i=$(dc host "refinfo $R"); AT="$(field "$i" x) $(field "$i" y)"; say "raider $R${2:+ (its back to them)}: $(dist_xy "$(pos_of host)" "$AT") u from the host, $(dist_xy "$(pos_of vm)" "$AT") from the friend; $(grep -oE 'rz=[^ ]*' <<<"$i")"
+	SID=$(rsince host made | grep -oE "sharing $R .* as FF[0-9A-F]{6}" | tail -1 | grep -oE "[0-9A-F]{8}$"); [ -n "$SID" ] || verdict VOID "$BAD the session has no number for the raider $R"
+	i=$(dc host "refinfo $R"); AT="$(field "$i" x) $(field "$i" y)"; say "raider $R (session $SID)${2:+ (its back to them)}: $(dist_xy "$(pos_of host)" "$AT") u from the host, $(dist_xy "$(pos_of vm)" "$AT") from the friend; $(grep -oE 'rz=[^ ]*' <<<"$i")"
 }
 off() { [ -z "$R" ] || dc host "remove $R" >/dev/null; R=""; sleep 2; }
 p=$(pos_of host); rwalk vm $(awk -v p="$p" 'BEGIN { split(p, a, " "); printf "%.0f %.0f", a[1] + 130, a[2] }') 50; dc vm "draw off" >/dev/null; crouch
 
 # The same raider's place twice: the friend without the perks, then with them
 for D in ${DISTANCES:-900 1400}; do
-	n0=$(field "$(sn host)" reckoned); skilled removeperk 1; crouch; raider $D; U=$(steady level); UH=$(field "$(sn host "$R")" us)
-	say "$D u, no perks: the raider's level for the friend ${U:-?}, for the host ${UH:-?}; the friend's game was told $(field "$(sn vm "$R")" word), its line says '$(eye)' | $(sn host "$R" | grep -oE 'player=2 [^|]*')"; off
-	skilled addperk 10; crouch; raider $D; S=$(steady level); SH=$(field "$(sn host "$R")" us)
-	say "$D u, every sneak perk: ${S:-?}, for the host ${SH:-?}; the friend's game was told $(field "$(sn vm "$R")" word), its line says '$(eye)' | $(sn host "$R" | grep -oE 'player=2 [^|]*')"; off
+	n0=$(field "$(sn host)" reckoned); skilled removeperk 1; crouch; raider $D; U=$(steady level); UH=$(field "$(sn host "$SID")" us)
+	say "$D u, no perks: the raider's level for the friend ${U:-?}, for the host ${UH:-?}; the friend's game was told $(field "$(sn vm "$SID")" word), its line says '$(eye)' | $(sn host "$SID" | grep -oE 'player=2 [^|]*')"; off
+	skilled addperk 10; crouch; raider $D; S=$(steady level); SH=$(field "$(sn host "$SID")" us)
+	say "$D u, every sneak perk: ${S:-?}, for the host ${SH:-?}; the friend's game was told $(field "$(sn vm "$SID")" word), its line says '$(eye)' | $(sn host "$SID" | grep -oE 'player=2 [^|]*')"; off
 	n1=$(field "$(sn host)" reckoned); [ "${n1:-0}" -gt "${n0:-0}" ] || bad "the raider's looks at the friend did not use the friend's numbers ($n0 to $n1)"
 	is_int "$S" && is_int "$U" || verdict VOID "the host's game has no level of the raider for the friend (${U:-none}, ${S:-none})"
 	[ "$U" -ge $((S + 10)) ] || bad "$D u: the raider notices the friend no more without the perks ($U) than with them ($S)"
