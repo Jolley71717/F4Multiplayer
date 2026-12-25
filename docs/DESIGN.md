@@ -5233,7 +5233,7 @@ which steps can still come after one, and that is what a general rule would need
 950 starts a launch script that runs for 48.5 s in every game and finds each ship and marker through the quest's aliases.
 Its own last act is 975, which stops the quest 3 s later and empties them. Live, every game is a few seconds behind the first
 at most. In a catch-up 975 came right behind 950, and the launch ended before its first ship moved, with the ship at the
-bank for good. So a friend's 975 waits for 51 s of play (`LongScripts::END_ROWS`), holding only its own quest. A game
+bank for good. So a friend's 975 waits for 51 s of play (`LongScripts::END_ROWS`), holding only its own quest, and only once: held by a fight after that, it does not wait anew. A game
 whose own script gets there first has set it itself. The script also kills a player within 3000 units of the landing place, which is
 some 15000 units south of the bank. Live, that player's own game shows the ship come in. A player caught up to 950 long after
 may just be standing there, so within 4000 units of it 950 waits until they are clear (`DANGER_ROWS`).

@@ -50,7 +50,9 @@ namespace LongScripts
 		// The longest time one look counts for: a loading screen or a menu between two looks is no play, and no script runs in it.
 		static constexpr auto MAX_LOOK = std::chrono::seconds(1);
 
-		// One look at the stage. a_started: the stage that starts the script is done here. True while the stage is to wait.
+		// One look at the stage. a_started: the stage that starts the script is done here. True while the stage is to wait. One
+		// that waited its time never waits again (until Clear: a load, another session): it can still be held for another
+		// reason, a fight say, and is looked at again after it.
 		bool Look(std::uint64_t a_key, const EndRow& a_row, bool a_started, Clock::time_point a_now)
 		{
 			if (!a_started) {
@@ -58,13 +60,12 @@ namespace LongScripts
 				return false;
 			}
 			auto& wait = kept.try_emplace(a_key, Wait{ {}, a_now }).first->second;
+			if (wait.played >= a_row.runs) {
+				return false;
+			}
 			wait.played += (std::min)(a_now - wait.seen, Clock::duration(MAX_LOOK));
 			wait.seen = a_now;
-			if (wait.played < a_row.runs) {
-				return true;
-			}
-			kept.erase(a_key);
-			return false;
+			return wait.played < a_row.runs;
 		}
 
 		void Clear() { kept.clear(); }

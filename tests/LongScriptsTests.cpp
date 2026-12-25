@@ -41,7 +41,9 @@ TEST("long scripts: the wait counts play alone, ends by itself, and is none wher
 	}
 	at += 10min;  // a loading screen: a second of it counts, which is all that was left
 	CHECK(!waits.Look(KEY, row, true, at));
-	CHECK(waits.Look(KEY, row, true, at));  // asked again later (another load's catch-up), it waits anew
+	CHECK(!waits.Look(KEY, row, true, at + 5s));  // held by a fight just then and asked again: it waited already
+	waits.Clear();
+	CHECK(waits.Look(KEY, row, true, at + 6s));  // another load's catch-up: it waits anew
 
 	Waits paused;
 	at = T0;
