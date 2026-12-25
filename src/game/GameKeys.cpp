@@ -48,6 +48,32 @@ namespace GameKeys
 		return control ? Say(*control) : std::string{};
 	}
 
+	std::string Describe()
+	{
+		const auto map = RE::ControlMap::GetSingleton();
+		if (!map) {
+			return "error: no control map yet";
+		}
+		const auto  controls = Controls(*map);
+		std::string free;
+		std::string out;
+		for (std::uint32_t vk = 1; vk < UiKeyNames::NO_KEY; ++vk) {
+			const auto name = ModDiff::KeyName(vk);
+			std::string on;
+			for (const auto& control : controls) {
+				if (WhereOf(control.context) == Where::kPlay && SameKey(KeyOf(control.mouse, control.code), vk)) {
+					on += std::format("{}{} ({:X})", on.empty() ? "" : ", ", control.name, control.context);
+				}
+			}
+			if (!on.empty()) {
+				out += std::format("\n{} = {}", name, on);
+			} else if ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z') || (vk >= 0x70 && vk <= 0x7B)) {
+				free += std::format(" {}", name);
+			}
+		}
+		return std::format("ok: free in play:{}{}", free, out);
+	}
+
 	void LogOurs()
 	{
 		static bool said = false;
