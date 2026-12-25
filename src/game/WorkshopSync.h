@@ -406,8 +406,9 @@ namespace WorkshopSync
 	// that the others hold copies of, or an NPC as any other. One shared as a piece is never shared as a spawn too
 	// (Spawns::Share asks). The main thread.
 	[[nodiscard]] BuiltWalk::ActorPiece PieceActor(RE::Actor& a_actor);
-	// Whether our game reported this actor of ours placed, as a piece, in this session (BuiltWalk::EndsSpawn). Any thread.
-	[[nodiscard]] bool ReportedAsPiece(std::uint32_t a_actor);
+	// Whether the spawn our game shares this actor of ours under ends, as it is a piece we reported since (BuiltWalk::EndsSpawn).
+	// The main thread.
+	[[nodiscard]] bool EndsSpawn(RE::Actor& a_actor);
 
 	// Whether the reference holds anything in our game.
 	[[nodiscard]] bool HoldsAnything(RE::TESObjectREFR* a_ref);

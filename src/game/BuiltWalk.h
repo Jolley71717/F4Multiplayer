@@ -94,12 +94,13 @@ namespace BuiltWalk
 		return ours ? ActorPiece::kOurs : ActorPiece::kNo;
 	}
 
-	// Whether the spawn a living actor of ours is shared under ends: our game has reported the actor as a piece since. A guest's
+	// Whether the spawn a living actor of ours is shared under ends: it is a piece our game has reported since. A guest's
 	// turret fought as a spawn while the host kept friends' earlier building out, and the host lets it in as the session runs:
-	// the others hold the piece from then on, and the spawn's copy would stand beside it.
-	[[nodiscard]] constexpr bool EndsSpawn(bool a_spawn, bool a_dead, bool a_reported)
+	// the others hold the piece from then on, and the spawn's copy would stand beside it. That its ID was reported is not
+	// enough: the game gives a gone turret's ID to another actor later, which is no piece and stays a spawn.
+	[[nodiscard]] constexpr bool EndsSpawn(const ActorFacts& a_facts, bool a_dead)
 	{
-		return a_spawn && !a_dead && a_reported;
+		return !a_dead && a_facts.reported && PieceActor(a_facts) == ActorPiece::kOurs;
 	}
 
 	class Walk

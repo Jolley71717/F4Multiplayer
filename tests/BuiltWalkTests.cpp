@@ -156,10 +156,31 @@ TEST("built walk: let in as the session runs, the cells that attached long ago a
 	CHECK((walk.CellsToLook(true, {}, here) == Cells{ 1, 2, 3 }));
 }
 
-TEST("built walk: a turret shared as a spawn until its game reported it as a piece ends as a spawn, and one that is dead or no piece doesn't")
+TEST("built walk: a turret shared as a spawn until its game reported it as a piece ends as a spawn, and a dead one or one not reported doesn't")
 {
-	CHECK(BuiltWalk::EndsSpawn(true, false, true));
-	CHECK(!BuiltWalk::EndsSpawn(true, false, false));
-	CHECK(!BuiltWalk::EndsSpawn(true, true, true));  // the server is to have its death first
-	CHECK(!BuiltWalk::EndsSpawn(false, false, true));
+	using BuiltWalk::ActorFacts;
+	using BuiltWalk::EndsSpawn;
+	for (const bool shares : { true, false }) {  // the host may have turned it off again since: the others hold the piece still
+		ActorFacts turret{ .ref = 0xFF000F40, .linked = true, .builds = true, .shares = shares, .reported = true };
+		CHECK(EndsSpawn(turret, false));
+		CHECK(!EndsSpawn(turret, true));  // the server is to have its death first
+		turret.reported = false;
+		CHECK(!EndsSpawn(turret, false));
+	}
+}
+
+TEST("built walk: an actor that has the ID of a turret reported before stays a spawn, in the host's game too")
+{
+	using BuiltWalk::ActorFacts;
+	using BuiltWalk::ActorPiece;
+	for (const bool shares : { true, false }) {
+		const ActorFacts raider{ .ref = 0xFF000F40, .shares = shares, .reported = true };
+		CHECK(!BuiltWalk::EndsSpawn(raider, false));
+		CHECK(BuiltWalk::PieceActor(raider) == ActorPiece::kNo);  // ... and is offered as one
+		// A settler with it is linked to a workbench, and nothing workshop mode builds.
+		auto settler = raider;
+		settler.linked = true;
+		CHECK(!BuiltWalk::EndsSpawn(settler, false));
+		CHECK(BuiltWalk::PieceActor(settler) == ActorPiece::kNo);
+	}
 }
