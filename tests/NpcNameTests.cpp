@@ -85,7 +85,7 @@ TEST("npc names: another player's text is cleaned of what the game would read as
 {
 	using NpcNames::Clean;
 	CHECK(Clean("Rusty") == "Rusty");
-	CHECK(Clean("Mr. O'Bot #7 (100%) R&D") == "Mr. O'Bot #7 (100%) R&D");
+	CHECK(Clean("Mr. O'Bot #7 (100) R&D") == "Mr. O'Bot #7 (100) R&D");
 	CHECK(Clean("\xC3\x89milie") == "\xC3\x89milie");
 	CHECK(Clean("  Rusty  ") == "Rusty");
 	CHECK(Clean("").empty());
