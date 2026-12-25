@@ -27,18 +27,20 @@ apart() {   # apart [units]: the friend is put so far from the host (setpos: a s
 	dc vm "setpos 00000014 $(awk -v a="$x" -v d="${1:-120}" 'BEGIN{printf "%.0f", a + d}') $y $(awk -v z="$z" 'BEGIN{printf "%.0f", z + 6}')" >/dev/null; sleep 2.5; look
 }
 look() { local w; for w in host vm; do dc $w "turnto $(pup $w) 300 aim" >/dev/null; done; sleep 0.9; }
-tap() { rkey "$1" $H 80; }
+# The host's PC is locked, so no key reaches its game: the dev channel does what the key does.
+mkey() { [ "$1" = host ] && [ "$(dc host "hotkeys press $2")" = pressed ] || rkey "$1" "$3" "$4"; }
+tap() { mkey "$1" together $H 80; }
 labels() { dc "$1" mpmenu | sed -nE "s/.*buttons='(.*)' body='.*/\1/p"; }
 row() { local i=0 l; local IFS='|'; for l in $(labels "$1"); do [[ $l =~ ^$2$ ]] && { dc "$1" "mpmenu press $i" >/dev/null; return 0; }; i=$((i + 1)); done; return 1; }
 begin() {   # begin <asker> <kind: 1 high five, 2 hug, 3 hands>: the ask (H, or the list's row) and the yes
 	local a=$1 b k=$2; [ $a = host ] && b=vm || b=host; look
-	if [ "$k" = 2 ]; then tap $a; else rkey $a $H 900; sleep 0.8; row $a "$([ $k = 1 ] && echo High five || echo Hold hands)" || { say "$a: the list has no such row: $(labels $a)"; dc $a "mpmenu close" >/dev/null; return 1; }; fi
+	if [ "$k" = 2 ]; then tap $a; else mkey $a togetherlist $H 900; sleep 0.8; row $a "$([ $k = 1 ] && echo High five || echo Hold hands)" || { say "$a: the list has no such row: $(labels $a)"; dc $a "mpmenu close" >/dev/null; return 1; }; fi
 	wait_for 6 asked $b || { say "$a: $(tg $a); $b: $(tg $b); $(rhud $a)"; return 1; }
 	sleep 0.6; tap $b; wait_for 5 both_in "$k" || { say "host: $(tg host); vm: $(tg vm)"; return 1; }
 }
 free() {   # free <who> <label>: they walk, turn, jump and draw
-	local w=$1 p q d a b o=""; p=$(pos_of $w); a=$(field "$(dc $w pos)" heading); dc $w 'pad stick l 0 1 900' >/dev/null; sleep 1.3; q=$(pos_of $w); d=$(dist_xy "$p" "$q"); is_int "$d" && [ "$d" -ge 60 ] || o="$o walk($d)"
-	dc $w 'pad stick r 0.8 0 500' >/dev/null; sleep 0.8; b=$(field "$(dc $w pos)" heading); [ "$a" != "$b" ] || o="$o turn"
+	local w=$1 p q d a b o=""; p=$(pos_of $w); a=$(field "$(dc $w pos)" rz); dc $w 'pad stick l 0 1 900' >/dev/null; sleep 1.3; q=$(pos_of $w); d=$(dist_xy "$p" "$q"); is_int "$d" && [ "$d" -ge 60 ] || o="$o walk($d)"
+	dc $w 'pad stick r 0.8 0 500' >/dev/null; sleep 0.8; b=$(field "$(dc $w pos)" rz); [ "$a" != "$b" ] || o="$o turn"
 	dc $w 'draw on' >/dev/null; sleep 1.2; dc $w controls | grep -qiE 'drawn=(1|true|yes)' || say "$w after $2: $(dc $w controls | cut -c1-160)"; dc $w 'draw off' >/dev/null; dc $w 'pad unplug' >/dev/null; sleep 0.8
 	[ -z "$o" ] && say "$w after $2: walks $d units, turns" || bad "$w after $2 can't:$o"
 	dc $w "idlefile 14 stop" >/dev/null 2>&1

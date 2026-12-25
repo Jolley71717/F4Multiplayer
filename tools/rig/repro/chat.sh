@@ -17,7 +17,7 @@ box() { dc "$1" mpmenu | grep -qE "showing=true.*buttons='[^']*Send"; }
 shut() { local w; for w in host vm; do box $w && dc $w "mpmenu close" >/dev/null; done; }; on_end shut
 k() { dc "$1" "key $2 60" >/dev/null; sleep 0.09; }
 type_() { local i c; for ((i = 0; i < ${#2}; i++)); do c=${2:i:1}; [ "$c" = ' ' ] && k "$1" 0x20 || k "$1" 0x$(printf '%02X' "'${c^^}"); done; }
-open_() { rkey "$1" $Y 80; sleep 1.2; box "$1"; }
+open_() { [ "$1" = host ] && [ "$(dc host "hotkeys press chat")" = pressed ] && { TYPE=dev; true; } || rkey "$1" $Y 80; sleep 1.2; box "$1"; }
 seen() { [ "$(n "$1" heard)" -ge "$2" ]; }
 for w in host vm; do [ -n "$(n $w sent)" ] || verdict VOID "$w has no chat line in net status"; done
 labels() { dc vm mpmenu | sed -nE "s/.*buttons='(.*)' body='.*/\1/p"; }
@@ -35,7 +35,7 @@ sleep 1; box vm && bad "the friend's box stayed open after sending"
 HOSTKEYS=yes; open_ host || { grep -q 'in front' <<<"$KEY_SAID" && { HOSTKEYS=no; say "NOT TESTED: typing in the host's game (its screen is locked, no key reaches it)"; } || bad "Y opened no box in the host's game"; }; W=host; [ $HOSTKEYS = yes ] || W=vm
 L2="$TAG while open"; open_ vm; type_ vm "$L2"; k vm $ENTER; sleep 1.5; [ $W = vm ] && { open_ vm; sleep 0.5; }; B=$(rgfx_text $W MPMenu root 8 2>/dev/null | tr '\n' ' ')
 seen host $((h0 + 2)) || bad "the second line did not reach the host"; grep -qi "$L2" <<<"$B" && say "with the box open the line stands in the list" || bad "the line is not in the open list ($W) (read: $(cut -c1-300 <<<"$B"))"
-[ $W = vm ] && dc vm "mpmenu close" >/dev/null; [ $HOSTKEYS = no ] || { type_ host "back $TAG"; k host $ENTER; sleep 1.5; seen vm $((v0 + 1)) && say "the host's line reached the friend" || bad "the host's line did not reach the friend"; }
+[ $W = vm ] && dc vm "mpmenu close" >/dev/null; [ $HOSTKEYS = no ] || { if [ "$TYPE" = dev ]; then dc host "mpmenu type back-$TAG" >/dev/null; i=0; IFS="|"; for l in $(dc host mpmenu | sed -nE "s/.*buttons='(.*)' body='.*/\1/p"); do [ "$l" = Send ] && { unset IFS; dc host "mpmenu press $i" >/dev/null; break; }; i=$((i + 1)); done; unset IFS; else type_ host "back $TAG"; k host $ENTER; fi; sleep 1.5; seen vm $((v0 + 1)) && say "the host's line reached the friend" || bad "the host's line did not reach the friend"; }
 
 open_ vm; type_ vm "kept $TAG"; k vm $ESC; sleep 1.5; box vm && bad "Esc did not close the box"; menu_open vm PauseMenu && { bad "Esc opened the pause menu"; k vm $ESC; sleep 1; }
 h2=$(n host heard); s2=$(n vm sent); open_ vm; dc vm "mpmenu" >/dev/null; k vm $ENTER; sleep 2; [ "$(n vm sent)" = $((s2 + 1)) ] && [ "$(n host heard)" = $((h2 + 1)) ] && say "Esc kept the line: Y and Enter sent it" || bad "the line was gone after Esc (sent $s2 to $(n vm sent), heard $h2 to $(n host heard))"; sleep 10
