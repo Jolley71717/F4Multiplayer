@@ -1337,7 +1337,7 @@ TEST("group down server: a friend who loads or is in a menu is waited for till f
 		CHECK(r.Told(1).size() == 1);
 		CHECK(r.Told(2).empty());
 	};
-	for (const std::uint16_t bleedOut : { 20, 45 }) {
+	for (const auto bleedOut : { std::uint16_t{ 20 }, std::uint16_t{ 45 } }) {
 		waits([](Session& a_r) { a_r.Loads(2, Protocol::LoadingKind::kDoor); }, bleedOut);
 		waits([](Session& a_r) { a_r.Status(2, 80, false, Protocol::MenuKind::kPipboy); }, bleedOut);
 		// Dead, and their save loads: they may come back.
