@@ -577,7 +577,7 @@ menu.beta_quest_classifier_what = 實驗性：依腳本判斷你其他模組的�
 menu.max_players = 玩家人數
 menu.max_players_what = 工作階段中最多有多少人，包括你自己（主機的設定，立即生效）
 menu.save_session = 保留工作階段
-menu.save_session_what = 共享的世界會被儲存，下次用這個角色擔任主機時繼續（主機的設定，下次擔任主機時生效）
+menu.save_session_what = 共享的世界會被儲存，下次用這個角色擔任主機時繼續（主機的設定，立即生效）
 menu.real_time_vats = 即時 VATS
 menu.real_time_vats_what = 工作階段中 VATS 不會讓世界變慢（主機的設定，立即生效）
 menu.group_vats = 群體 VATS 減速
@@ -630,7 +630,7 @@ menu.build_everyone = 所有人
 menu.build_chosen = 我選定的好友
 menu.build_host = 只有我
 menu.share_guest_builds = 好友之前的建造
-menu.share_guest_builds_what = 好友加入前在自己存檔裡建造的東西也會出現（主機的設定，下次擔任主機時生效）
+menu.share_guest_builds_what = 好友加入前在自己存檔裡建造的東西也會出現（主機的設定，立即生效）
 menu.shared_attacks = 共享聚落襲擊
 menu.shared_attacks_what = 對主機某個聚落的襲擊只算主機的，好友能看到（主機的設定，立即生效）
 

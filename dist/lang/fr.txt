@@ -581,7 +581,7 @@ menu.beta_quest_classifier_what = expérimental : juge les quêtes de vos autres
 menu.max_players = Joueurs
 menu.max_players_what = combien de joueurs peuvent être dans la session, vous compris (réglage de l'hôte, immédiat)
 menu.save_session = Garder la session
-menu.save_session_what = le monde partagé est sauvegardé et repris la prochaine fois que vous hébergez ce personnage (réglage de l'hôte, dès la prochaine session hébergée)
+menu.save_session_what = le monde partagé est sauvegardé et repris la prochaine fois que vous hébergez ce personnage (réglage de l'hôte, immédiat)
 menu.real_time_vats = SVAV en temps réel
 menu.real_time_vats_what = le SVAV ne ralentit pas le monde en session (réglage de l'hôte, immédiat)
 menu.group_vats = Ralentissement SVAV de groupe
@@ -634,7 +634,7 @@ menu.build_everyone = Tout le monde
 menu.build_chosen = Les amis que je choisis
 menu.build_host = Moi seulement
 menu.share_guest_builds = Constructions antérieures des amis
-menu.share_guest_builds_what = ce que les amis ont construit dans leurs propres sauvegardes avant de rejoindre apparaît aussi (réglage de l'hôte, dès la prochaine session hébergée)
+menu.share_guest_builds_what = ce que les amis ont construit dans leurs propres sauvegardes avant de rejoindre apparaît aussi (réglage de l'hôte, immédiat)
 menu.shared_attacks = Attaques de colonie partagées
 menu.shared_attacks_what = une attaque sur une colonie de l'hôte ne concerne que l'hôte, et les amis la voient (réglage de l'hôte, immédiat)
 

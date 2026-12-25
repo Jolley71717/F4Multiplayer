@@ -33,7 +33,7 @@ namespace TestServer
 		~TempSessionFile()
 		{
 			std::error_code error;
-			for (const auto* suffix : { "", ".tmp", ".bak", ".corrupt" }) {
+			for (const auto* suffix : { "", ".tmp", ".bak", ".corrupt", ".earlier", ".earlier.bak", ".earlier.tmp", ".earlier2", ".earlier2.bak" }) {
 				std::filesystem::remove(path.string() + suffix, error);
 			}
 		}

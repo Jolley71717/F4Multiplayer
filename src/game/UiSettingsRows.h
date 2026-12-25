@@ -207,7 +207,7 @@ namespace UiSettingsRows
 		// --- Session options: the rules of a session the player hosts ---
 		{ "menu.max_players", "menu.max_players_what", "iMaxPlayers", Page::kRulesSession, Applies::kNow, MAX_PLAYERS, nullptr, 1,
 			[](const Config::Settings& a_s) { return detail::Number(a_s.maxPlayers); } },
-		{ "menu.save_session", "menu.save_session_what", "bSaveSession", Page::kRulesSession, Applies::kNextHosted, ON_OFF },
+		{ "menu.save_session", "menu.save_session_what", "bSaveSession", Page::kRulesSession, Applies::kNow, ON_OFF },
 		{ "menu.shared_story", "menu.shared_story_what", "sStory", Page::kRulesSession, Applies::kNextHosted, STORY },
 		{ "menu.safe_quests", "menu.safe_quests_what", "sQuests", Page::kRulesSession, Applies::kNextHosted, QUESTS },
 		{ "menu.share_mod_quests", "menu.share_mod_quests_what", "bShareModQuests", Page::kRulesSession, Applies::kNextHosted, ON_OFF },
@@ -251,7 +251,7 @@ namespace UiSettingsRows
 		{ "menu.shared_workshop_edit", "menu.shared_workshop_edit_what", "bSharedWorkshopEdit", Page::kRulesLoot, Applies::kNow, ON_OFF },
 		// The host's server takes it as it changes (Session::SendBuilders); Host controls has it too, with the friends to choose.
 		{ "menu.who_builds", "menu.who_builds_what", "sWhoBuilds", Page::kRulesLoot, Applies::kNow, WHO_BUILDS },
-		{ "menu.share_guest_builds", "menu.share_guest_builds_what", "bShareGuestBuilds", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
+		{ "menu.share_guest_builds", "menu.share_guest_builds_what", "bShareGuestBuilds", Page::kRulesLoot, Applies::kNow, ON_OFF },
 		{ "menu.shared_radio", "menu.shared_radio_what", "bSharedRadio", Page::kRulesLoot, Applies::kNow, ON_OFF },
 		// The host's game reads it as it goes (SettlementAttacks), and a joiner's is never asked.
 		{ "menu.shared_attacks", "menu.shared_attacks_what", "bSharedAttacks", Page::kRulesLoot, Applies::kNow, ON_OFF },

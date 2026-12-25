@@ -139,3 +139,27 @@ TEST("built walk: a turret shared as a workshop piece, ours or our copy of a fri
 	CHECK(PieceActor(plugins) == ActorPiece::kNo);
 	CHECK(PieceActor({}) == ActorPiece::kNo);
 }
+
+TEST("built walk: let in as the session runs, the cells that attached long ago are looked over too, once each time it is turned on")
+{
+	using Cells = std::vector<std::uint32_t>;
+	const std::set<std::uint32_t> here{ 1, 2, 3 };
+	const Cells                   fresh{ 3 };
+	BuiltWalk::Walk               walk;
+	CHECK(walk.CellsToLook(false, fresh, here).empty());
+	CHECK((walk.CellsToLook(true, {}, here) == Cells{ 1, 2, 3 }));
+	CHECK(walk.CellsToLook(true, {}, here).empty());
+	CHECK(walk.CellsToLook(true, fresh, here) == fresh);
+	CHECK(walk.CellsToLook(false, fresh, here).empty());
+	CHECK((walk.CellsToLook(true, fresh, here) == Cells{ 1, 2, 3 }));
+	walk.Clear();  // a new session
+	CHECK((walk.CellsToLook(true, {}, here) == Cells{ 1, 2, 3 }));
+}
+
+TEST("built walk: a turret shared as a spawn until its game reported it as a piece ends as a spawn, and one that is dead or no piece doesn't")
+{
+	CHECK(BuiltWalk::EndsSpawn(true, false, true));
+	CHECK(!BuiltWalk::EndsSpawn(true, false, false));
+	CHECK(!BuiltWalk::EndsSpawn(true, true, true));  // the server is to have its death first
+	CHECK(!BuiltWalk::EndsSpawn(false, false, true));
+}

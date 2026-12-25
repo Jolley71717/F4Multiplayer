@@ -146,13 +146,13 @@ you pick another.
 - *Game*: `bFastLoading`, `bRunInBackground`, `bForceSteamRelay` (from your next session), `sPlayerName` (your character's name or your Steam name, from your
   next session; a name of your own is written in the ini), `sLanguage` (from the next start of the game).
 - *Password*: `sPassword`. The hotkeys are on the main page's *Keybinds*.
-- *Session options*, which count at once in the session you host, but for the ones marked *: *Session and story* (`iMaxPlayers`, `bSaveSession`*, `sStory`*,
+- *Session options*, which count at once in the session you host, but for the ones marked *: *Session and story* (`iMaxPlayers`, `bSaveSession`, `sStory`*,
   `sQuests`*, `bShareModQuests`*), *Combat and enemies* (`bFriendlyFire`, `bRealTimeVats`, `bGroupVatsSlowdown`, `fGroupVatsSpeed`,
   `sNpcLevel`, `sLegendaryDifficulty`, `iGroupDifficulty`, `iCatchUpXp`, `bCreatureKillMoves`), *Down and revive* (`bRevive`,
   `iBleedOutSeconds`, `fReviveSeconds`, `iReviveHealth`, `iMaxRevives`, `iReviveWindowMinutes`,
   `iReviveCooldownSeconds`, `bReviveOutOfCombat`, `bDownedCrawl`, `bSaveOnDown`) and *Loot and settlements*
   (`bPerPlayerLoot`*, `bContainerGifts`*, `bSharedStorage`*, `bSharedWorkshop`*, `bSharedWorkshopEdit`,
-  `bShareGuestBuilds`*, `bSharedRadio`, `sWhoBuilds`, `bSharedAttacks`). Those marked count from the next session you host. Anyone can set them, for a session they host; in
+  `bShareGuestBuilds`, `bSharedRadio`, `sWhoBuilds`, `bSharedAttacks`). Those marked count from the next session you host. Anyone can set them, for a session they host; in
   a friend's session the page says the friend's are the ones in play.
 - *Host a session* sets `bHost` once hosting has started (your own game is in the session), and *Stop hosting*
   clears it; *Host controls* sets `bDirectJoin` and `sAllowedAddresses`.
@@ -207,10 +207,15 @@ host: choose *Stop hosting*, then *Host a session* again.
 - `sIgnoredPlugins` (empty): plugins, comma-separated, that guests may have different. A guest is not told about
   them when their mods differ from the host's.
 - `bSaveSession` (true): the host's game keeps the shared world on disk and carries on with it next time that
-  character hosts. Guests see no difference, but a guest who joins later catches up on what is kept.
+  character hosts. Guests see no difference, but a guest who joins later catches up on what is kept. Turned on while you
+  host, all of the session so far is saved at once. If an earlier session of that character was kept, its file is renamed
+  to end in `.earlier` (then `.earlier2` and so on), and you can rename it back to carry on with it. Turned off while you
+  host, nothing more is written and the file stays as it was last saved.
 - `bShareGuestBuilds` (false): off, what a guest built in their own save before joining does not come into the host's
   world: only building done during the session is shared. On, a guest's earlier settlement building comes into the
-  host's world too. Two saves with different building at the same settlement then show both.
+  host's world too. Two saves with different building at the same settlement then show both. It can be
+  turned on and off while you host. Turned off, what has come in already stays; only earlier building not yet shared is
+  kept out.
 - `bSharedWorkshop` (true): at a settlement the host owns, what a guest builds or wires in workshop mode is made by the
   host's game as one of the host's own pieces: on the host's power grid, counted in the host's settlement, kept in the
   host's save and not the guest's. Guests there see the host's figures on the workshop bar and the host's settlers.

@@ -6962,13 +6962,20 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   setting is `sWhoBuilds` (`everyone`, `chosen`, `host`), and what a friend's game does with its right is under "Who may
   build" of the shared workshop (tests/BuildRightTests.cpp). Rules changed as the session runs (0.38.0): each of the
   host's settings that counts at once goes to its server as the menu changes it (`Session::SendRules`, `HostAction::kSetRules`
-  with `LiveRules`: the rules, friendly fire, the shared radio, group VATS' speed and the most players). The server takes the ones
+  with `LiveRules`: the rules, friendly fire, the shared radio, group VATS' speed, the most players and keeping the session). The server takes the ones
   `SessionRules::WithLive` lets through, plays by them from there and tells every game (`SessionRulesChanged`: the rules and
   friendly fire). A player on the ground gets up or bleeds out under the rules they went down with (`DownRules::Self`), and the
   count of revives goes on. An enemy rolled already keeps its level. The most players counts for those who join after, and the
   connections are made for eight from the start (`Server::Options::seats`). The rest wait for the next session, as a game sets
-  them up when it joins: the story, the quests, the loot, the gifts, the storage, the shared workshop, friends' own builds and
-  the saved session (tests/LiveRulesTests.cpp). The downed ones (bleed-out and help
+  them up when it joins: the story, the quests, the loot, the gifts, the storage and the shared workshop
+  (tests/LiveRulesTests.cpp). *Keeping the session* (`bSaveSession`): the server knows the file's place either way
+  (`Server::Options::saveSession`). Turned on, all it holds is saved at once; a session kept there from before one that began
+  unsaved is set aside first, backup and all (`SessionFile::SetEarlierAside`: `.earlier`, `.earlier2`...). Turned off, the
+  file stays as last saved. *Friends' own builds* (`bShareGuestBuilds`): the server keeps a piece whoever built it and
+  whatever the rule, so the rule only says whether a guest's game reports what it built before the session. Turned on, that
+  game looks over every cell attached by then (`BuiltWalk::Walk::CellsToLook`), and a turret of theirs shared as a spawn
+  until then ends as one (`BuiltWalk::EndsSpawn`). Turned off, what was reported stays, for later joiners and in the saved
+  session too, and what still waits to be reported waits until it is on again. The downed ones (bleed-out and help
   times, health, revives per fight or per window, the cooldown after getting up, helping only out of combat)
   are kept by DownRules::Self on the downed player's side: out of revives, or in the cooldown, the player is
   not made essential, so a lethal hit kills as it would alone. A fight is over 30 s after the player's last

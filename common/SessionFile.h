@@ -4,6 +4,7 @@
 #include "StoryWire.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -828,6 +829,37 @@ namespace SessionFile
 	// Beside the file: the version before the last save, and a file that couldn't be read, set aside.
 	[[nodiscard]] inline std::filesystem::path BackupOf(const std::filesystem::path& a_path) { return a_path.string() + ".bak"; }
 	[[nodiscard]] inline std::filesystem::path SetAsideOf(const std::filesystem::path& a_path) { return a_path.string() + ".corrupt"; }
+
+	// Moves another session's file at a_path out of the way, with its backup and the temporary file of a save cut short, so that
+	// this session's saves replace none of it: to the first name of ".earlier", ".earlier2"... that is free. Renamed back, the
+	// earlier session is carried on. False if one of them couldn't be moved: nothing may be saved at a_path yet.
+	[[nodiscard]] inline bool SetEarlierAside(const std::filesystem::path& a_path, const std::function<void(const std::string&)>& a_log)
+	{
+		// The file itself last: while it stands the rest is still to be moved.
+		constexpr std::array PARTS{ ".bak", ".tmp", "" };
+		const auto           part = [](const std::filesystem::path& a_file, const char* a_part) { return std::filesystem::path{ a_file.string() + a_part }; };
+		std::error_code      error;
+		const auto           any = [&](const std::filesystem::path& a_file) {
+			return std::ranges::any_of(PARTS, [&](const char* a_part) { return std::filesystem::exists(part(a_file, a_part), error); });
+		};
+		if (!any(a_path)) {
+			return true;
+		}
+		std::filesystem::path aside = a_path.string() + ".earlier";
+		for (int number = 2; any(aside); ++number) {
+			aside = std::format("{}.earlier{}", a_path.string(), number);
+		}
+		for (const auto* name : PARTS) {
+			if (const auto from = part(a_path, name); std::filesystem::exists(from, error)) {
+				std::filesystem::rename(from, part(aside, name), error);
+				if (error) {
+					return false;
+				}
+			}
+		}
+		a_log(std::format("the session kept in {} before is now {}", a_path.filename().string(), aside.filename().string()));
+		return true;
+	}
 
 	inline std::optional<Snapshot> Load(const std::filesystem::path& a_path)
 	{

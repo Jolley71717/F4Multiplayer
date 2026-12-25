@@ -578,7 +578,7 @@ menu.beta_quest_classifier_what = sperimentale: giudica le missioni delle altre 
 menu.max_players = Giocatori
 menu.max_players_what = quanti possono essere nella sessione, te compreso (impostazione dell'host, subito)
 menu.save_session = Conserva la sessione
-menu.save_session_what = il mondo condiviso viene salvato e ripreso la prossima volta che ospiti questo personaggio (impostazione dell'host, dalla prossima sessione ospitata)
+menu.save_session_what = il mondo condiviso viene salvato e ripreso la prossima volta che ospiti questo personaggio (impostazione dell'host, subito)
 menu.real_time_vats = VATS in tempo reale
 menu.real_time_vats_what = il VATS non rallenta il mondo in sessione (impostazione dell'host, subito)
 menu.group_vats = Rallentamento VATS di gruppo
@@ -631,7 +631,7 @@ menu.build_everyone = Tutti
 menu.build_chosen = Gli amici che scelgo
 menu.build_host = Solo io
 menu.share_guest_builds = Costruzioni precedenti degli amici
-menu.share_guest_builds_what = compare anche ciò che gli amici hanno costruito nei propri salvataggi prima di unirsi (impostazione dell'host, dalla prossima sessione ospitata)
+menu.share_guest_builds_what = compare anche ciò che gli amici hanno costruito nei propri salvataggi prima di unirsi (impostazione dell'host, subito)
 menu.shared_attacks = Attacchi condivisi agli insediamenti
 menu.shared_attacks_what = un attacco a un insediamento dell'host riguarda solo l'host, e gli amici lo vedono (impostazione dell'host, subito)
 

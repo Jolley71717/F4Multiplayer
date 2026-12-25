@@ -903,8 +903,8 @@ namespace Protocol
 		}
 
 		// These rules with the ones of a_asked that may change as the session runs. The rest stay as the session began with
-		// them: what they keep apart or bring together (the story's catch-up, loot, storage, the settlements' pieces) is set up
-		// as a game joins. Who may build has a message of its own (SetBuilders).
+		// them: what they keep apart or bring together (the story's catch-up, loot, storage, the shared workshop) is set up as
+		// a game joins. Who may build has a message of its own (SetBuilders).
 		[[nodiscard]] SessionRules WithLive(const SessionRules& a_asked) const
 		{
 			auto out = a_asked;
@@ -913,7 +913,6 @@ namespace Protocol
 			out.containerGifts = containerGifts;
 			out.sharedStorage = sharedStorage;
 			out.sharedWorkshop = sharedWorkshop;
-			out.shareGuestBuilds = shareGuestBuilds;
 			out.whoBuilds = whoBuilds;
 			return out.Clamped();
 		}
@@ -930,6 +929,7 @@ namespace Protocol
 		bool         sharedRadio = true;
 		float        groupVatsSpeed = 0.0f;  // 0 = off (TimeScaleBook::GroupSpeed)
 		std::uint8_t maxPlayers = 4;         // for those who join from now on: nobody is sent away
+		bool         saveSession = true;     // whether the server keeps the session on disk (Server::Options::saveSession)
 
 		bool operator==(const LiveRules&) const = default;
 	};
@@ -4053,6 +4053,7 @@ namespace Protocol
 			w.U8(a_msg.rules.sharedRadio ? 1 : 0);
 			w.F32(a_msg.rules.groupVatsSpeed);
 			w.U8(a_msg.rules.maxPlayers);
+			w.U8(a_msg.rules.saveSession ? 1 : 0);
 		}
 		return w.Data();
 	}
@@ -4072,6 +4073,7 @@ namespace Protocol
 			msg.rules.sharedRadio = r.U8() != 0;
 			msg.rules.groupVatsSpeed = r.F32();
 			msg.rules.maxPlayers = r.U8();
+			msg.rules.saveSession = r.U8() != 0;
 			if (!std::isfinite(msg.rules.groupVatsSpeed) || msg.rules.maxPlayers == 0) {
 				return std::nullopt;
 			}

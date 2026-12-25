@@ -860,6 +860,80 @@ TEST("workshop session: with the host's bShareGuestBuilds on, a guest's earlier 
 	CHECK(bob.At(100.0f) == 1);
 }
 
+TEST("workshop session: the host lets friends' earlier building in and keeps it out again as the session runs: it comes at once, once, and what came stays")
+{
+	constexpr std::uint64_t HOST_ID = 0x0000'A11C'E000'0001;
+	Server::Options         options;
+	options.hostIdentity = HOST_ID;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	JoinAs(f, 1, "Alice", HOST_ID);
+	JoinAs(f, 2, "Bob");
+	auto alice = GameAt(100.0f);
+	alice.Receive(Received(f, 1));
+	BuiltBefore bobSave{ f, 2, { { 0xFF00B0B1, 300.0f } } };
+	Received(f, 2);
+	// The host's menu, then what a_peer's game plays by from there.
+	const auto let = [&](bool a_on, PeerId a_peer) {
+		Protocol::HostCommand command{ .action = Protocol::HostAction::kSetRules };
+		command.rules.rules.shareGuestBuilds = a_on;
+		f.fake->Deliver(1, Protocol::Encode(command));
+		Sync(f, 1);
+		const auto told = Decoded(Received(f, a_peer), MT::kSessionRules, [](auto a_data) { return Protocol::DecodeSessionRules(a_data); });
+		return told.empty() ? Protocol::SessionRules{} : told.back().rules;
+	};
+	const auto aliceSees = [&] {
+		alice.Receive(Received(f, 1));
+		alice.RunUntilIdle();
+	};
+
+	bobSave.Frame(false, {});
+	aliceSees();
+	CHECK(alice.At(300.0f) == 0);
+
+	const auto on = let(true, 2);
+	CHECK(on.shareGuestBuilds);
+	bobSave.Frame(false, on);
+	aliceSees();
+	CHECK(alice.At(300.0f) == 1);
+
+	// Off again: his piece stays, and he can still move or scrap it as any built in the session.
+	const auto off = let(false, 2);
+	CHECK(!off.shareGuestBuilds);
+	bobSave.pieces[0xFF00B0B2] = 400.0f;  // another settlement of his, reached now
+	bobSave.Frame(false, off);
+	aliceSees();
+	CHECK(alice.At(300.0f) == 1);
+	CHECK(alice.At(400.0f) == 0);
+
+	// One who joins now gets the piece that came in, and their own earlier building stays out.
+	const auto carolWelcome = f.Join(3, Fixture::MakeHello("Carol"));
+	REQUIRE(carolWelcome);
+	auto carol = GameAt(100.0f);
+	carol.Receive(Received(f, 3));
+	carol.RunUntilIdle();
+	CHECK(carol.At(300.0f) == 1);
+	CHECK(carol.At(400.0f) == 0);
+	BuiltBefore carolSave{ f, 3, { { 0xFF00CA01, 500.0f } } };
+	carolSave.Frame(false, carolWelcome->rules);
+	aliceSees();
+	CHECK(alice.At(500.0f) == 0);
+
+	const auto again = let(true, 2);
+	bobSave.Frame(false, again);
+	carolSave.Frame(false, again);
+	aliceSees();
+	CHECK(bobSave.walk.Reported() == 2);  // the first one isn't reported twice
+	CHECK(alice.At(300.0f) == 1);
+	CHECK(alice.At(400.0f) == 1);
+	CHECK(alice.At(500.0f) == 1);
+
+	let(false, 2);
+	f.fake->Deliver(2, Report(Scrapped(Wall(0xFF00B0B1, 300.0f))));
+	aliceSees();
+	CHECK(alice.At(300.0f) == 0);
+}
+
 TEST("workshop session: after a reload, a friend's piece moved or scrapped later still moves or goes")
 {
 	Fixture f;

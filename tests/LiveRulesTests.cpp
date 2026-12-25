@@ -7,6 +7,9 @@
 #include "game/HostRules.h"
 #include "game/UiSettingsRows.h"
 
+#include "SessionFile.h"
+
+#include <fstream>
 #include <limits>
 
 namespace
@@ -63,6 +66,59 @@ namespace
 		return Count(Received(a_f, a_to), MT::kPlayerDamaged) == 1;
 	}
 
+	// a_peer's game reports a wall it built.
+	void Build(Fixture& a_f, PeerId a_peer, std::uint32_t a_ref)
+	{
+		Protocol::WorkshopItem item;
+		item.refId = a_ref;
+		item.base = 0x0001F2A1;
+		item.workshop = 0x000250FE;
+		item.position[0] = static_cast<float>(a_ref & 0xFFF);
+		a_f.fake->Deliver(a_peer, Protocol::Encode(item, MT::kReportWorkshopItem));
+		Sync(a_f, a_peer);
+	}
+
+	// The pieces the session file at a_path keeps, by their builder's reference IDs; empty with no file that can be read.
+	std::set<std::uint32_t> KeptIn(const std::filesystem::path& a_path)
+	{
+		std::set<std::uint32_t> out;
+		if (const auto saved = SessionFile::Load(a_path)) {
+			for (const auto& item : saved->workshopItems) {
+				out.insert(item.refId);
+			}
+		}
+		return out;
+	}
+
+	// Returns once the server has gone through a whole tick since everything delivered so far. It writes the session file at
+	// a tick's end, after it told the host's game where Bob is, so the second telling comes after the first tick's write.
+	void Ticks(Fixture& a_f)
+	{
+		static std::uint32_t sequence = 0;
+		for (int i = 0; i < 2; ++i) {
+			Received(a_f, HOST_PEER);
+			Protocol::PlayerState state;
+			state.sequence = ++sequence;
+			state.worldspace = 0x0000003C;
+			a_f.fake->Deliver(FRIEND_PEER, Protocol::Encode(state));
+			REQUIRE(a_f.fake->WaitFor(HOST_PEER, Type(MT::kPlayerStates)));
+		}
+	}
+
+	// The host's game saves, and the server has had the time to write.
+	void HostSaves(Fixture& a_f)
+	{
+		Sync(a_f, HOST_PEER);
+		a_f.server.RequestSave();
+		Ticks(a_f);
+	}
+
+	std::string Bytes(const std::filesystem::path& a_path)
+	{
+		std::ifstream in{ a_path, std::ios::binary };
+		return { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+	}
+
 	// Both stand at the Commonwealth's origin: the server judges a hit by where the two are.
 	void StandTogether(Fixture& a_f, std::initializer_list<PeerId> a_peers)
 	{
@@ -79,7 +135,7 @@ namespace
 TEST("live rules: the messages come back as sent, and one cut short, too long or with no sense in it is refused")
 {
 	for (const bool on : { true, false }) {
-		const Protocol::HostCommand command{ .action = HostAction::kSetRules, .rules = { { .maxRevives = 3, .npcLevel = Protocol::NpcLevelRule::kHighest }, on, !on, 0.5f, 6 } };
+		const Protocol::HostCommand command{ .action = HostAction::kSetRules, .rules = { { .maxRevives = 3, .npcLevel = Protocol::NpcLevelRule::kHighest }, on, !on, 0.5f, 6, !on } };
 		const auto                  asked = Protocol::Encode(command);
 		CHECK(Protocol::DecodeHostCommand(asked) == command);
 		const auto told = Protocol::Encode(Protocol::SessionRulesChanged{ { .maxRevives = 3 }, on });
@@ -209,13 +265,18 @@ TEST("live rules: more players may join once the host says so, and fewer sends n
 	Fixture f{ options };
 	JoinHost(f);
 	JoinAs(f, FRIEND_PEER, "Bob", FRIEND_ID);
-	CHECK(!f.Join(OTHER_PEER, Fixture::MakeHello("Carol", OTHER_ID)));
+	const auto refused = [&](PeerId a_peer, const Protocol::Hello& a_hello) {
+		f.fake->Connect(a_peer);
+		f.fake->Deliver(a_peer, Protocol::Encode(a_hello));
+		return f.fake->WaitFor(a_peer, Type(MT::kReject)).has_value();
+	};
+	CHECK(refused(OTHER_PEER, Fixture::MakeHello("Carol", OTHER_ID)));
 	Set(f, HOST_PEER, { .maxPlayers = 3 });
 	CHECK(f.Join(4, Fixture::MakeHello("Carol", OTHER_ID)));
 	Set(f, HOST_PEER, { .maxPlayers = 2 });
 	Sync(f, 4);
 	CHECK(!f.fake->Disconnected(4));
-	CHECK(!f.Join(5, Fixture::MakeHello("Dave", 0x0000'DADA'0000'0004)));
+	CHECK(refused(5, Fixture::MakeHello("Dave", 0x0000'DADA'0000'0004)));
 }
 
 TEST("live rules: the shared radio turned off silences friends' Pip-Boys, and turned on they play again")
@@ -310,4 +371,145 @@ TEST("live rules: a friend is told of changed rules, of the usual ones too, and 
 	CHECK(HostRules::ChangeNotice(offText, usual) == "Host's rules: the usual ones");
 	CHECK(HostRules::ChangeNotice("", usual).empty());
 	CHECK(HostRules::ChangeNotice(offText, off).empty());
+}
+
+TEST("live rules: keeping the session turned on saves all of it at once, turned off leaves the file as it was, and on again saves what came between")
+{
+	TempSessionFile file;
+	auto            options = Hosted();
+	options.sessionFile = file.path.string();
+	options.saveSession = false;
+	options.saveInterval = std::chrono::hours{ 1 };  // only what the switch or the host's game asks for is written
+	{
+		Fixture f{ options };
+		JoinHost(f);
+		JoinAs(f, FRIEND_PEER, "Bob", FRIEND_ID);
+		Build(f, FRIEND_PEER, 0xFF000001);
+		HostSaves(f);
+		CHECK(!std::filesystem::exists(file.path));
+
+		Set(f, HOST_PEER, { .saveSession = true });
+		Ticks(f);
+		CHECK((KeptIn(file.path) == std::set<std::uint32_t>{ 0xFF000001 }));  // built before the switch
+
+		Set(f, HOST_PEER, { .saveSession = false });
+		const auto before = Bytes(file.path);
+		Build(f, FRIEND_PEER, 0xFF000002);
+		HostSaves(f);
+		CHECK(Bytes(file.path) == before);
+
+		// One who joins after the switch gets all of it, kept or not.
+		const auto carol = JoinAs(f, OTHER_PEER, "Carol", OTHER_ID);
+		CHECK(carol != 0);
+
+		Set(f, HOST_PEER, { .saveSession = true });
+		Ticks(f);
+		CHECK((KeptIn(file.path) == std::set<std::uint32_t>{ 0xFF000001, 0xFF000002 }));
+		const auto saved = SessionFile::Load(file.path);
+		REQUIRE(saved);
+		CHECK(std::ranges::any_of(saved->identities, [&](const auto& a_entry) { return a_entry.second == carol; }));
+
+		Set(f, HOST_PEER, { .saveSession = false });
+		Build(f, FRIEND_PEER, 0xFF000003);
+	}
+	// Nor does the server write as it stops.
+	CHECK((KeptIn(file.path) == std::set<std::uint32_t>{ 0xFF000001, 0xFF000002 }));
+	CHECK(!std::filesystem::exists(file.path.string() + ".earlier"));  // it was this session's own file all along
+
+	// The next time they host, it is carried on.
+	options.saveSession = true;
+	Fixture f{ options };
+	JoinHost(f);
+	JoinAs(f, FRIEND_PEER, "Bob", FRIEND_ID);
+	CHECK(f.Logged("loaded the saved session"));
+}
+
+TEST("live rules: a friend can't turn off keeping the session")
+{
+	TempSessionFile file;
+	auto            options = Hosted();
+	options.sessionFile = file.path.string();
+	options.saveInterval = std::chrono::hours{ 1 };
+	Fixture f{ options };
+	JoinHost(f);
+	JoinAs(f, FRIEND_PEER, "Bob", FRIEND_ID);
+	Set(f, FRIEND_PEER, { .saveSession = false });
+	Build(f, FRIEND_PEER, 0xFF000001);
+	HostSaves(f);
+	CHECK((KeptIn(file.path) == std::set<std::uint32_t>{ 0xFF000001 }));
+}
+
+TEST("live rules: a session kept before one that began unsaved is not read, and is set aside whole before the new one is saved")
+{
+	TempSessionFile file;
+	const auto      keep = [&](const std::filesystem::path& a_path, std::uint64_t a_session) {
+		SessionFile::Snapshot old;
+		old.contentHash = 1;
+		old.sessionId = a_session;
+		REQUIRE(SessionFile::Save(a_path, old));
+	};
+	keep(file.path, 70);
+	keep(file.path, 71);  // the one before it is its backup now
+	auto options = Hosted();
+	options.sessionFile = file.path.string();
+	options.saveSession = false;
+	options.saveInterval = std::chrono::hours{ 1 };
+	const auto idAt = [&](std::string_view a_suffix) {
+		const auto saved = SessionFile::Load(file.path.string() + std::string{ a_suffix });
+		return saved ? saved->sessionId : 0;
+	};
+	for (const auto* aside : { ".earlier", ".earlier2" }) {
+		const auto was = idAt("");
+		const auto wasBackup = idAt(".bak");
+		Fixture    f{ options };
+		JoinHost(f);
+		JoinAs(f, FRIEND_PEER, "Bob", FRIEND_ID);
+		CHECK(!f.Logged("loaded the saved session"));
+		HostSaves(f);
+		CHECK(idAt("") == was);
+		Set(f, HOST_PEER, { .saveSession = true });
+		Ticks(f);
+		for (int saves = 0; saves < 3; ++saves) {
+			HostSaves(f);
+		}
+		CHECK(idAt("") != was);
+		CHECK(idAt("") != 0);
+		CHECK(idAt(aside) == was);
+		CHECK(idAt(std::string{ aside } + ".bak") == wasBackup);
+		// Off and on again it is this session's own file, and moves nothing.
+		Set(f, HOST_PEER, { .saveSession = false });
+		Set(f, HOST_PEER, { .saveSession = true });
+		Ticks(f);
+		CHECK(idAt(aside) == was);
+	}
+	CHECK(idAt(".earlier") == 71);
+	CHECK(!std::filesystem::exists(file.path.string() + ".earlier3"));
+}
+
+TEST("live rules: friends' earlier building turned on and off is told to every game and later joiners, and no piece goes with it, not in the saved session either")
+{
+	TempSessionFile file;
+	auto            options = Hosted();
+	options.sessionFile = file.path.string();
+	{
+		Fixture f{ options };
+		JoinHost(f);
+		JoinAs(f, FRIEND_PEER, "Bob", FRIEND_ID);
+		Clear(f, { HOST_PEER, FRIEND_PEER });
+		LiveRules asked;
+		for (const bool on : { true, false, true, false }) {
+			asked.rules.shareGuestBuilds = on;
+			Set(f, HOST_PEER, asked);
+			const auto told = Rules(Received(f, FRIEND_PEER));
+			REQUIRE(told.size() == 1);
+			CHECK(told[0].rules.shareGuestBuilds == on);
+			if (on) {
+				Build(f, FRIEND_PEER, 0xFF000001);  // his game reports what he built before
+			}
+		}
+		const auto welcome = f.Join(OTHER_PEER, Fixture::MakeHello("Carol", OTHER_ID));
+		REQUIRE(welcome);
+		CHECK(!welcome->rules.shareGuestBuilds);
+	}
+	CHECK((KeptIn(file.path) == std::set<std::uint32_t>{ 0xFF000001 }));
 }

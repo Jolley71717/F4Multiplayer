@@ -2980,7 +2980,7 @@ namespace WorkshopSync
 			}
 		};
 
-		void OfferAndReportBuilt(const std::vector<AttachedCell>& a_fresh)
+		void OfferAndReportBuilt(const std::vector<std::uint32_t>& a_cells)
 		{
 			const auto tes = RE::TES::GetSingleton();
 			const auto world = tes && !tes->interiorCell ? tes->worldSpace : nullptr;
@@ -2988,8 +2988,8 @@ namespace WorkshopSync
 				builtWorld = world->GetFormID();
 				OfferBuiltIn(world->persistentCell);
 			}
-			for (const auto& cell : a_fresh) {
-				const auto found = RE::TESForm::GetFormByID<RE::TESObjectCELL>(cell.id);
+			for (const auto cell : a_cells) {
+				const auto found = RE::TESForm::GetFormByID<RE::TESObjectCELL>(cell);
 				if (found && found->IsAttached()) {
 					OfferBuiltIn(found);
 				}
@@ -13883,9 +13883,14 @@ namespace WorkshopSync
 				QueueWalks(fresh);
 			}
 			// What our player built before the session: the host's always, a guest's only if the host's rules share it
-			// (bShareGuestBuilds).
+			// (bShareGuestBuilds), which the host may turn on and off as the session runs.
+			std::vector<std::uint32_t> freshIds;
+			for (const auto& cell : fresh) {
+				freshIds.push_back(cell.id);
+			}
+			const auto toLook = builtWalk.CellsToLook(shares, freshIds, attachedCells);
 			if (shares) {
-				OfferAndReportBuilt(fresh);
+				OfferAndReportBuilt(toLook);
 			}
 			NoteBenches(fresh);
 			for (const auto& cell : fresh) {
@@ -14682,6 +14687,12 @@ namespace WorkshopSync
 			facts.reported = actorPieces.contains(facts.ref);
 		}
 		return BuiltWalk::PieceActor(facts);
+	}
+
+	bool ReportedAsPiece(std::uint32_t a_actor)
+	{
+		std::scoped_lock l{ actorPiecesLock };
+		return actorPieces.contains(a_actor);
 	}
 
 	bool HoldsAnything(RE::TESObjectREFR* a_ref)
