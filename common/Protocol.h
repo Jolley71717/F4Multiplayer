@@ -2930,7 +2930,13 @@ namespace Protocol
 		inline constexpr std::uint8_t kHandLeft = 15;
 		inline constexpr std::uint8_t kHandRight = 16;
 		inline constexpr std::uint8_t kLetGo = 17;
-		inline constexpr std::uint8_t kMax = kLetGo;
+		// Emotes that play files of the game's own (src/game/EmoteRules.h has them in this order): a gesture is said once, a pose
+		// held again every second. Players only.
+		inline constexpr std::uint8_t kEmoteFirst = 18;
+		inline constexpr std::uint8_t kEmoteLast = 27;
+		inline constexpr std::uint8_t kEmoteUp = 28;    // the pose ends by its way out (they stand up)
+		inline constexpr std::uint8_t kEmoteOver = 29;  // it ends at once (they walk off)
+		inline constexpr std::uint8_t kMax = kEmoteOver;
 	}
 
 	// A weapon shot (or another ShotAction), for the animation. refId 0 = the player themselves,

@@ -13,7 +13,7 @@ namespace IdleFile
 		// his gun (dyn_ActivationLoop) and the arrival by teleport (dyn_ActivationAllowMovement).
 		constexpr std::uint32_t LOOPING = 0x00100506;
 		constexpr std::uint32_t ONCE = 0x001EB156;
-		constexpr std::size_t   MOST = 32;
+		constexpr std::size_t   MOST = 64;
 
 		// Our idles, one a file and way, kept for good: an actor's process and its graph hold on to the one they play. Their
 		// form ID is 0, so a save written meanwhile names none.

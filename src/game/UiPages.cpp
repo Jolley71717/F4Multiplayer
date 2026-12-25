@@ -5,6 +5,7 @@
 #include "net/FriendReports.h"
 #include "Config.h"
 #include "game/Downed.h"
+#include "game/Emotes.h"
 #include "game/HostRules.h"
 #include "game/Hotkeys.h"
 #include "game/Hud.h"
@@ -1528,6 +1529,18 @@ namespace UiPages
 			UiPanel::CaptureText(true);
 		}
 
+		void ShowTogether(const Together::Choices& a_choices);
+
+		// The gestures, and the poses held until our player moves. Each closes the menu, so it is seen.
+		void ShowEmotes()
+		{
+			std::vector<Button> rows{ { Text::Get("menu.back"), [] { ShowTogether(Together::Look()); } } };
+			for (const auto emote : EmoteRules::ALL) {
+				rows.push_back({ Text::Get(EmoteRules::FilesOf(emote).text), [emote] { Emotes::Play(emote); } });
+			}
+			Show(Text::Format("emote.what", { { "key", UiKeyNames::Display(Config::Get().keyTogether) } }), std::move(rows));
+		}
+
 		// What two friends can do, and the emotes. Each closes the menu, so it is seen.
 		void ShowTogether(const Together::Choices& a_choices)
 		{
@@ -1553,6 +1566,10 @@ namespace UiPages
 			rows.push_back({ Text::Get("menu.kb_point"), [] { Party::Emote(Protocol::ShotAction::kPoint); } });
 			rows.push_back({ Text::Get("menu.kb_cheer"), [] { Party::Emote(Protocol::ShotAction::kCheer); } });
 			rows.push_back({ Text::Get("menu.kb_clap"), [] { Party::Emote(Protocol::ShotAction::kClap); } });
+			if (Emotes::Ours()) {
+				rows.push_back({ Text::Get("emote.stop"), Emotes::Leave });
+			}
+			rows.push_back({ Text::Get("emote.more"), ShowEmotes });
 			Show(body, std::move(rows));
 		}
 
