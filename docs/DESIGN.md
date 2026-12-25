@@ -4137,7 +4137,8 @@ body it stands on (+18EA650, ID 2280907), and a stand-in only pushes it sideways
   state names what they stand on (`PlayerState::platform`: the reference of the character controller's support body, the node, the
   offset), and the other game places the stand-in from its own copy of that node. By the body's collision layer and whether the
   reference hangs on another (its record's XATR), never by a list. Loose things, characters, runtime references and seats name
-  nothing. With no such reference here, or our car at rest more than 160 units from theirs for 3 seconds, the stand-in goes where
+  nothing. Feet that leave the car for a moment, as they do on a fast lift, count as on it for up to a second (`Sender::Held`). With
+  no such reference here, or our car at rest more than 160 units from theirs for 3 seconds, the stand-in goes where
   its player reports being, as before.
 - **Only one car went, or they went opposite ways.** `ElevatorMasterScript`, the commonest lift, answers `Game.GetPlayer()` alone,
   so a friend's press never moved ours. The others toggle, so cars at different floors stayed apart for good. A press now says
@@ -4145,12 +4146,13 @@ body it stands on (+18EA650, ID 2280907), and a stand-in only pushes it sideways
   there, and while it runs the press waits. The doors lift gets the scripts' activate event in our player's name (+52B880, ID
   2201555), of which nothing is sent on. The lift is found from its button by its script and the links that script reads
   (`LiftRules::SCRIPTS`), so a mod's lift on these scripts works. Any other lift is pressed as before.
+  A button in a car rides with it by its 3D alone, so how near the presser is counts from there too (`LiftRules::PressedBeside`).
 - **A load elevator took our real player along.** `LoadElevatorPanelScript`'s inside panel activates its load door with
   `Game.GetPlayer()` whoever pressed, and the door asks no distance (+469410, ID 2198689). A friend's press on it is made here only
   with our player in the same car.
 
 `net status` says `liftPresses=` (pressed / left alone / waited / forgotten), `liftPanelsLeft=`, `rideFrames=`, `rideMisses=`,
-`rideApartMost=`, `rideGapMost=` and `ridesNamed=`; dev `lifts [on|off|reset]` switches both halves for a test. Lifts with a
+`rideApartMost=`, `rideGapMost=`, `ridesNamed=`, `rideHeldMost=` (ms) and `rideDriftMost=`; dev `lifts [on|off|reset]` switches both halves for a test. Lifts with a
 script of their own (Mass Fusion's glass elevator, the mini cart lifts, the lighthouse's) still toggle in each game, though a
 rider is drawn on ours. Built elevators (Contraptions) are runtime references with their own sharing below.
 

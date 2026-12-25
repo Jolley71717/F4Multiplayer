@@ -81,6 +81,45 @@ TEST("PlatformRide: a fixed thing that creeps is seen to move, and a step onto a
 	CHECK(sender.Sample(other, 110, 190, 500, t0 + 400ms).ref == 0);
 }
 
+TEST("PlatformRide: a rider whose feet leave the car for a moment stays its rider, till they are off it for good")
+{
+	const auto           t0 = Clock::now();
+	PlatformRide::Sender sender;
+	auto                 car = Car(1000);
+	CHECK(sender.Held(&car, 110, 190, 1000, t0).ref == 0);  // never stood on it
+	REQUIRE(sender.Sample(car, 110, 190, 1000, t0).ref == CAR);
+
+	// The car runs up at the quarry's speed while they stand on nothing, or touch a wall: named from where it is now.
+	car.z = 1500;
+	CHECK(sender.Sample({}, 110, 190, 1540, t0 + 500ms).ref == 0);
+	const auto held = sender.Held(&car, 110, 190, 1540, t0 + 500ms);
+	CHECK(held.ref == CAR);
+	CHECK(held.node == "ElevatorPlatform");
+	CHECK(held.dz == 40.0f);
+	CHECK(sender.Sample(Car(1500, Body::kOther), 110, 190, 1540, t0 + 600ms).ref == 0);
+	CHECK(sender.Held(&car, 110, 190, 1540, t0 + 600ms).ref == CAR);
+	CHECK(sender.heldMost == 600ms);
+
+	// Off it for longer than HOLD, and not taken up again by a later moment.
+	CHECK(sender.Held(&car, 110, 190, 1540, t0 + PlatformRide::HOLD + 1ms).ref == 0);
+	CHECK(sender.Held(&car, 110, 190, 1540, t0 + 10ms).ref == 0);
+
+	// The car leaves without them, its 3D is gone, they sit down, or the place is no number: at once.
+	const auto stand = [&] { REQUIRE(sender.Sample(Car(1000), 110, 190, 1000, t0).ref == CAR); };
+	stand();
+	car.z = 1000 + PlatformRide::HOLD_DRIFT + 1;
+	CHECK(sender.Held(&car, 110, 190, 1000, t0 + 100ms).ref == 0);
+	stand();
+	CHECK(sender.Held(nullptr, 110, 190, 1000, t0 + 100ms).ref == 0);
+	stand();
+	sender.Drop();
+	car.z = 1000;
+	CHECK(sender.Held(&car, 110, 190, 1000, t0 + 100ms).ref == 0);
+	stand();
+	car.z = std::numeric_limits<float>::quiet_NaN();
+	CHECK(sender.Held(&car, 110, 190, 1000, t0 + 100ms).ref == 0);
+}
+
 TEST("PlatformRide: a place that the protocol would refuse is never named")
 {
 	const auto           t0 = Clock::now();

@@ -37,6 +37,7 @@
 #include "game/InventoryNow.h"
 #include "game/ItemCopies.h"
 #include "game/KillBlasts.h"
+#include "game/LiftRules.h"
 #include "game/Lifts.h"
 #include "game/LinkedTargets.h"
 #include "game/LogPace.h"
@@ -4406,13 +4407,16 @@ namespace WorldSync
 					// A gate's terminal can be down the corridor. An ambush's creature runs in their game wherever they stand
 					// in its loaded cells (AmbushShare::REACH).
 					const auto  reach = IsSharedGate(ref) ? SharedGates::REACH : IsAmbush(ref) ? AmbushShare::REACH : IsLairControl(ref) ? LairDoors::REACH : ACTIVATION_REACH;
-					if (!senderAt || senderAt->GetDistance(ref->data.location) > reach) {
+					// A door on a lift's car rides with it (LiftRules::Apart).
+					const auto  at = [](const RE::NiPoint3& a_point) { return LiftRules::At{ a_point.x, a_point.y, a_point.z }; };
+					const float apart = senderAt ? LiftRules::Apart(at(*senderAt), at(ref->data.location), at(ref->Get3D()->world.translate)) : 0.0f;
+					if (!senderAt || apart > reach) {
 						refusedStates.Keep(a_state, Clock::now());
 						if (!a_retry) {
 							++refStatesRefused;
 							REX::INFO("WorldSync: {:08X} (cell {:08X}) state from player {} refused: they are {} away; offered again for {} s", a_state.refId,
 								thingCell ? thingCell->GetFormID() : 0, a_state.playerId,
-								senderAt ? std::format("{:.0f}", senderAt->GetDistance(ref->data.location)) : std::format("nowhere known ({})", why.empty() ? "no cell to compare with" : why),
+								senderAt ? std::format("{:.0f}", apart) : std::format("nowhere known ({})", why.empty() ? "no cell to compare with" : why),
 								std::chrono::duration_cast<std::chrono::seconds>(DoorShare::Refused::KEEP).count());
 						}
 						return;
@@ -4543,7 +4547,8 @@ namespace WorldSync
 		// Only a press by someone standing at the thing: a report naming a far-away activator (or
 		// from a player we know nothing about) would run its script here on their say-so.
 		const auto senderAt = RemotePlayers::PositionOf(a_playerId);
-		if (!senderAt || senderAt->GetDistance(ref->data.location) > ACTIVATION_REACH) {
+		const auto at = [](const RE::NiPoint3& a_point) { return LiftRules::At{ a_point.x, a_point.y, a_point.z }; };
+		if (!senderAt || !LiftRules::PressedBeside(at(*senderAt), at(ref->data.location), at(ref->Get3D()->world.translate), a_floor != Protocol::LiftFloor::kNone, ACTIVATION_REACH)) {
 			++activationsRefused;
 			return;
 		}

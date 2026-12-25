@@ -3,6 +3,7 @@
 #include "Protocol.h"
 #include "game/ScriptNames.h"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -211,6 +212,24 @@ namespace LiftRules
 	{
 		float x = 0, y = 0, z = 0;
 	};
+
+	// How far a friend stands from a thing they report on. A button in a car rides with it, and only its 3D moves (its reference
+	// stays at the floor it was placed at, 3,450 units under the button at the top of the Thicket Excavations), so the nearer of the two counts.
+	inline float Apart(const At& a_friend, const At& a_ref, const At& a_drawn)
+	{
+		const auto from = [&](const At& a_at) { return std::hypot(a_friend.x - a_at.x, a_friend.y - a_at.y, a_friend.z - a_at.z); };
+		return (std::min)(from(a_ref), from(a_drawn));
+	}
+
+	// Whether a press comes from beside the button. One that names its lift's floor is made in the shaft, at whatever height their
+	// car stands while ours is at the other end: it counts by how far to the side they are.
+	inline bool PressedBeside(At a_friend, At a_ref, At a_drawn, bool a_namesFloor, float a_reach)
+	{
+		if (a_namesFloor) {
+			a_friend.z = a_ref.z = a_drawn.z = 0.0f;
+		}
+		return Apart(a_friend, a_ref, a_drawn) <= a_reach;
+	}
 
 	inline bool InSameCar(const At& a_us, const At& a_panel, const At& a_door, float a_doorHeading)
 	{

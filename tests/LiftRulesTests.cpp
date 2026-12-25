@@ -215,3 +215,19 @@ TEST("LiftRules: a load elevator's panel is replayed only with our player in the
 	CHECK(!InSameCar({ -20, -80, 512 }, panel, door, 0));   // a floor up
 	CHECK(InSameCar({ -20, 80, 0 }, { 60, 100, 50 }, door, 0));  // whichever way the door is turned
 }
+
+TEST("LiftRules: a press on a button that rides with its car counts at the top of the shaft too")
+{
+	constexpr float REACH = 1500.0f;
+	const At        ref{ 0, 0, 870.9f };       // where the button was placed, at the bottom
+	const At        top{ 0, 0, 4321.8f };      // where it is drawn with the car up
+	const At        presser{ 60, 0, 4260 };
+	CHECK(Apart(presser, ref, ref) > REACH);
+	CHECK(Apart(presser, ref, top) < 100.0f);
+	CHECK(PressedBeside(presser, ref, top, false, REACH));
+	// Our car is still at the bottom: a press that names its floor counts all the same, a plain button's does not.
+	CHECK(PressedBeside(presser, ref, ref, true, REACH));
+	CHECK(!PressedBeside(presser, ref, ref, false, REACH));
+	// From across the map neither does.
+	CHECK(!PressedBeside({ 9000, 0, 870 }, ref, top, true, REACH));
+}

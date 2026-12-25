@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -63,8 +64,11 @@ namespace PlatformRide
 	inline constexpr auto  APART_FOR = std::chrono::seconds(3);
 	// A node that moved less than MOVED for this long stands.
 	inline constexpr auto STILL = std::chrono::milliseconds(500);
-	// A rider with nothing under their feet (the car dropped from under them, a hop) is still its rider for this long.
-	inline constexpr auto HOLD = std::chrono::milliseconds(400);
+	// A rider whose feet leave the car for a moment (it drops from under them, a hop, a touch of the shaft's wall) is still its
+	// rider for this long after they last stood on it, while they stay within HOLD_DRIFT of their place on it. On a fast lift a
+	// moment unnamed put the stand-in a whole network trip behind, through the floor (337 units on a slow connection).
+	inline constexpr auto  HOLD = std::chrono::milliseconds(1000);
+	inline constexpr float HOLD_DRIFT = 256.0f;
 
 	// The sender's side. An animated static is named moving or not: when the friend's car leaves first, a stand-in put on ours only
 	// once ours moved would stand in the floor for the trip between.
@@ -92,12 +96,41 @@ namespace PlatformRide
 			if (a_support.body != Body::kAnimated && (movedAt == Clock::time_point{} || a_now - movedAt > MOVING_FOR)) {
 				return {};
 			}
-			return { a_support.ref, a_support.node, dx, dy, dz };
+			named = Report{ a_support.ref, a_support.node, dx, dy, dz };
+			namedAt = a_now;
+			return named;
 		}
+
+		// For a sample that named nothing: what was named last, from where its node is drawn now (a_node, null when it is gone).
+		Report Held(const Support* a_node, float a_x, float a_y, float a_z, Clock::time_point a_now)
+		{
+			if (named.ref == 0) {
+				return {};
+			}
+			if (a_node) {
+				const float dx = a_x - a_node->x, dy = a_y - a_node->y, dz = a_z - a_node->z;
+				const float drift = std::hypot(dx - named.dx, dy - named.dy, dz - named.dz);
+				if (a_now - namedAt <= HOLD && drift <= HOLD_DRIFT) {  // a drift that is no number holds nothing
+					heldMost = (std::max)(heldMost, std::chrono::duration_cast<std::chrono::milliseconds>(a_now - namedAt));
+					driftMost = (std::max)(driftMost, drift);
+					return { named.ref, named.node, dx, dy, dz };
+				}
+			}
+			named = {};
+			return {};
+		}
+
+		// The player sits down or leaves the world: nothing is held.
+		void Drop() { named = {}; }
+
+		std::chrono::milliseconds heldMost{};         // the longest it was held, for net status
+		float                     driftMost = 0.0f;   // and the farthest off
 
 	private:
 		Support           last;
 		Clock::time_point movedAt{};
+		Report            named;
+		Clock::time_point namedAt{};
 	};
 
 	struct Node
