@@ -54,6 +54,8 @@ want() { [ "$ONLY" = all ] || [ "$ONLY" = "$1" ]; }
 for w in host vm; do tg $w >/dev/null || verdict VOID "$w has no Together line"; dc $w 'god on' >/dev/null; done; rmark host all; rmark vm all
 
 if want looks; then
+	# out of the bush where a coc to SanctuaryExt ends, onto the open ground a walk of 400 units from it: the films need it (a set-up, not a walk)
+	dc host "setpos 00000014 -79918 89820 7890" >/dev/null; sleep 2; say "filmed at: $(dc host pos | cut -c1-90)"
 	apart; c=$(cam vm); rec 9; begin vm 2 || bad "the hug the friend asked for did not begin"; sleep 5; say "the friend's camera: $c before, $(cam vm) in it; $(tg vm)"; fetch hug-friend-asks
 	dc vm 'pad stick l 0 -1 700' >/dev/null; over "walking off (the friend)"; [ "$(cam vm)" = "$c" ] || bad "the friend's view did not come back ($c, now $(cam vm))"
 	apart; rec 9; begin host 2 || bad "the hug the host asked for did not begin"; sleep 5; fetch hug-host-asks; tap host; over "the host's tap"
