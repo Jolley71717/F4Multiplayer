@@ -11,6 +11,7 @@
 #include "game/Puppets.h"
 #include "game/QuestSync.h"
 #include "game/SceneClaim.h"
+#include "game/Spawns.h"
 #include "game/StalledDialogue.h"
 #include "game/Story.h"
 #include "game/StrandedDialogue.h"
@@ -117,7 +118,7 @@ namespace Dialogue
 			facts.scene = scene->GetFormID();
 			facts.shared = scene->parentQuest && QuestSync::SharesHere(scene->parentQuest);
 			const auto lists = RE::ProcessLists::GetSingleton();
-			if (!facts.shared || facts.talking || !lists) {
+			if (facts.talking || !lists) {
 				return facts;
 			}
 			const auto me = NpcSync::LocalPlayer();
@@ -137,6 +138,7 @@ namespace Dialogue
 					facts.ourNpcs = true;
 				} else {
 					facts.foreignNpcs = true;
+					facts.theirCompanion = facts.theirCompanion || Spawns::IsClosedCompanionCopy(id);
 				}
 			}
 			return facts;
@@ -175,7 +177,9 @@ namespace Dialogue
 			// A menu the scene opened is the other game's conversation: ended as a forced one is (Close). That walks our player out of
 			// the scene, so the scene is stopped below whether it still holds them or not. It can open the menu once more as it
 			// stops: the retry ends that too.
-			if (OpenMenus::Open(OpenMenus::Menu::kDialogue)) {
+			// A greeting of a friend's companion holds our player in the conversation before any menu shows (menuOpen, input off).
+			const auto topics = TopicManager();
+			if (OpenMenus::Open(OpenMenus::Menu::kDialogue) || (sceneFacts.theirCompanion && topics && topics->menuOpen)) {
 				REX::INFO("Dialogue: closing the dialogue menu scene {:08X} opened: it is the other game's conversation, not one our player started", scene->GetFormID());
 				End(true);
 			}

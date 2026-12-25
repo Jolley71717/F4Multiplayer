@@ -169,6 +169,23 @@ TEST("foreign scene: an NPC of ours in the scene keeps it and its menu, whoever 
 	CHECK(watch.Update(facts, T0 + 30s) == Verdict::kKeep);
 }
 
+TEST("foreign scene: a friend's companion that greets our player is stopped, though its quest is no shared one")
+{
+	ForeignScene::Watch watch;
+	auto                greeting = Theirs();
+	greeting.shared = false;
+	greeting.theirCompanion = true;
+	CHECK(watch.Update(greeting, T0) == Verdict::kWait);
+	CHECK(watch.Update(greeting, T0 + ForeignScene::GRACE) == Verdict::kStop);
+	auto ours = greeting;
+	ours.ourNpcs = true;
+	auto pressed = greeting;
+	pressed.talking = true;
+	for (const auto& kept : { ours, pressed }) {
+		CHECK(!ForeignScene::IsForeign(kept));
+	}
+}
+
 TEST("foreign scene: a menu of an unshared quest's scene, or with no scene, is left alone")
 {
 	auto unshared = Theirs();

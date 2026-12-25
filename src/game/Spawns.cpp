@@ -2953,6 +2953,11 @@ namespace Spawns
 		return theirs.IdOf(a_local);
 	}
 
+	bool IsClosedCompanionCopy(std::uint32_t a_local)
+	{
+		return a_local != 0 && std::ranges::any_of(companionCopies, [a_local](const auto& a_entry) { return a_entry.second.local == a_local && a_entry.second.blocked; });
+	}
+
 	void RemoveFollowedActor(std::uint32_t a_local, std::uint32_t a_quest)
 	{
 		const auto actor = SaveGuard::LookUp<RE::Actor>(a_local);

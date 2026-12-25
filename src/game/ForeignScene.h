@@ -23,7 +23,9 @@
 //
 // So a scene that holds our player, is of a quest the session shares, and is played by NPCs another game runs (and none of
 // ours), with no conversation of ours open, is stopped here (the game that runs its NPCs plays it), the menu it opened is
-// closed, and its NPCs are not claimed. A conversation of ours is one our player started: the dialogue menu opened with
+// closed, and its NPCs are not claimed. So is one of any quest whose NPC is our copy of a friend's companion made at run time
+// (MadeCompanions.h): a robot just built greets whoever stands near, by the companions' talk quest, which is no shared one,
+// and the copy greeted the friend too, who then stood there with their input off (the rig, 2026-12-24). A conversation of ours is one our player started: the dialogue menu opened with
 // our player's activation of its speaker just before (Talk). A scene with one of our NPCs in it, or one our player's talk
 // is part of, stays.
 namespace ForeignScene
@@ -46,6 +48,7 @@ namespace ForeignScene
 		bool          shared = false;       // its quest is one the session shares
 		bool          foreignNpcs = false;  // an NPC in it is run by another game
 		bool          ourNpcs = false;      // an NPC in it is run by ours (or by none yet, or is a town scene's of ours)
+		bool          theirCompanion = false;  // an NPC in it is our copy of a friend's companion made at run time (closed to talk here)
 	};
 
 	// How long an activation of an NPC counts as what opened its dialogue menu.
@@ -78,7 +81,7 @@ namespace ForeignScene
 	// Whether the scene is another game's to play (the facts alone, no wait).
 	constexpr bool IsForeign(const Facts& a_facts)
 	{
-		return a_facts.scene != 0 && !a_facts.talking && a_facts.shared && a_facts.foreignNpcs && !a_facts.ourNpcs;
+		return a_facts.scene != 0 && !a_facts.talking && (a_facts.shared || a_facts.theirCompanion) && a_facts.foreignNpcs && !a_facts.ourNpcs;
 	}
 
 	enum class Verdict
