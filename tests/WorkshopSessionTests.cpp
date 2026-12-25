@@ -503,6 +503,36 @@ TEST("workshop session: a friend who loads a save gets the others' building back
 	CHECK(bob.At(400.0f) == 0);
 }
 
+TEST("workshop session: a crate reported twice (found on the workbench's list, then by the workshop's own event) is one crate for a friend, and what they put in it stays")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	auto bob = GameAt(100.0f);
+	bob.Receive(Received(f, 2));
+	auto crate = Wall(0xFF000001, 100.0f);
+	crate.base = CRATE;
+	f.fake->Deliver(1, Report(crate));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	REQUIRE(bob.copies.size() == 1);
+	const auto copy = bob.copies.begin()->second;
+	bob.world.at(copy).held = 3;
+
+	f.fake->Deliver(1, Report(crate));
+	const auto again = Received(f, 2);
+	for (const auto& packet : again) {
+		CHECK((packet.empty() || packet[0] != Type(MT::kContainerChanged)));  // nothing is emptied
+	}
+	bob.Receive(again);
+	bob.RunUntilIdle();
+	REQUIRE(bob.copies.size() == 1);
+	CHECK(bob.copies.begin()->second == copy);
+	CHECK(bob.world.size() == 1);
+	CHECK(bob.world.at(copy).held == 3);
+	CHECK(bob.inventory == 0);
+}
+
 TEST("workshop session: our own piece where a friend's identical one stands (saves that share a past) stays ours, and no copy is put over it")
 {
 	Fixture f;
