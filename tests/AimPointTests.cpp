@@ -132,7 +132,8 @@ namespace
 
 		void Frame(const Protocol::ActorState& a_state, const AimPoint::Point& a_feet)
 		{
-			const auto order = AimPoint::ForMirror(Protocol::UnpackAimPitch(a_state.aimPitch), point.has_value(), a_feet, a_state.heading);
+			const auto order = AimPoint::ForMirror(Protocol::UnpackAimPitch(a_state.aimPitch), point.has_value(), a_feet,
+				AimPoint::AimHeading(a_state.heading, Protocol::UnpackAimTurn(a_state.aimTurn)));
 			if (order.act == AimPoint::MirrorOrder::Act::kSet) {
 				point = order.point;
 				++sets;
@@ -179,6 +180,7 @@ namespace
 		state.heading = a_heading;
 		state.flags = Protocol::kWeaponDrawn;
 		state.aimPitch = Protocol::PackAimPitch(AimPoint::OwnerPitch(a_feet, a_aimPoint));
+		state.aimTurn = Protocol::PackAimTurn(AimPoint::OwnerTurn(a_feet, a_heading, a_aimPoint));
 		return state;
 	}
 
@@ -216,9 +218,9 @@ TEST("aim point: a mirrored NPC aims up and down where its owner's copy aims, th
 		copy.Frame(got[i], copyFeet);
 		REQUIRE(copy.point);
 		// From the copy's shoulders, its point is at the pitch the host's raider aims at from its own (rounded to a
-		// degree on the way), along the way it faces, REACH away.
+		// degree on the way), toward what it aims at (rounded to a step of the turn), REACH away.
 		CHECK(std::abs(AimPoint::PitchTo(Shoulders(copyFeet), *copy.point) - wanted) < 0.6f);
-		CHECK(AngleDifference(AimPoint::HeadingTo(copyFeet, *copy.point), heading) < 0.001f);
+		CHECK(AngleDifference(AimPoint::HeadingTo(copyFeet, *copy.point), AimPoint::HeadingTo(feet, targets[i])) < 0.0125f);
 		CHECK(std::abs(Distance(Shoulders(copyFeet), *copy.point) - AimPoint::REACH) < 1.0f);
 	}
 	// Up at the bloatfly (about 56 degrees from its shoulders, not the 64 from its feet), up at the roof, down at
@@ -366,4 +368,60 @@ TEST("aim point: straight along +y is heading 0, not a full turn, and a hair to 
 	// A quarter turn to the left (-x) is three quarters of a turn, and the right (+x) a quarter.
 	CHECK(std::abs(AimPoint::HeadingTo(at, { -90.0f, 20.0f, 30.0f }) - 1.5f * AimPoint::PI) < 0.001f);
 	CHECK(std::abs(AimPoint::HeadingTo(at, { 110.0f, 20.0f, 30.0f }) - 0.5f * AimPoint::PI) < 0.001f);
+}
+
+TEST("aim point: an NPC that walks one way and shoots another points its gun at its target in a friend's game")
+{
+	// The host's companion faces north and walks on while it shoots at a raider to its right, behind it, and to its left.
+	const AimPoint::Point feet{ 1000.0f, 2000.0f, 0.0f };
+	const float           shoulder = AimPoint::MIRROR_HEIGHT;
+	const struct
+	{
+		AimPoint::Point target;
+		float           degrees;
+	} cases[] = {
+		{ { feet.x + 800.0f, feet.y, shoulder }, 90.0f },
+		{ { feet.x + 500.0f, feet.y + 500.0f, shoulder }, 45.0f },
+		{ { feet.x - 800.0f, feet.y, shoulder }, 270.0f },
+		{ { feet.x, feet.y - 800.0f, shoulder }, 180.0f },
+	};
+	for (const auto& c : cases) {
+		for (const float heading : { 0.0f, 6.2f, 3.0f }) {
+			const auto got = RelayRaider({ OwnedRaider(feet, heading, c.target) });
+			REQUIRE(got.size() == 1);
+			CopyAim copy;
+			copy.Frame(got[0], feet);
+			REQUIRE(copy.point);
+			CHECK(AngleDifference(AimPoint::HeadingTo(feet, *copy.point), c.degrees / AimPoint::TO_DEGREES) < 0.0125f);
+		}
+	}
+}
+
+TEST("aim point: the turn of an NPC's aim at its edges")
+{
+	const AimPoint::Point feet{ 10.0f, 20.0f, 30.0f };
+	// No aim point, a nonsense one, or one straight overhead: along the body.
+	CHECK(AimPoint::OwnerTurn(feet, 1.0f, std::nullopt) == 0.0f);
+	CHECK(AimPoint::OwnerTurn(feet, 1.0f, AimPoint::Point{ NaN, 0.0f, 0.0f }) == 0.0f);
+	CHECK(AimPoint::OwnerTurn(feet, NaN, AimPoint::Point{ 500.0f, 0.0f, 0.0f }) == 0.0f);
+	CHECK(AimPoint::OwnerTurn(feet, 1.0f, AimPoint::Point{ feet.x, feet.y, 900.0f }) == 0.0f);
+	// Packed: a half turn either way is the one value, nonsense is none.
+	CHECK(Protocol::PackAimTurn(0.0f) == 0);
+	CHECK(Protocol::PackAimTurn(AimPoint::PI) == -128);
+	CHECK(Protocol::PackAimTurn(-AimPoint::PI) == -128);
+	CHECK(Protocol::PackAimTurn(AimPoint::PI / 2.0f) == 64);
+	CHECK(Protocol::PackAimTurn(NaN) == 0);
+	CHECK(Protocol::ActorState{}.aimTurn == 0);
+	for (int i = -128; i < 128; ++i) {
+		CHECK(Protocol::PackAimTurn(Protocol::UnpackAimTurn(static_cast<std::int8_t>(i))) == i);
+	}
+	// Between two states it goes the shorter way round, over the back; a gun just coming up takes the later state's.
+	const float right = 170.0f / AimPoint::TO_DEGREES;
+	CHECK(std::abs(AimPoint::BlendTurn(true, 0.0f, 1.0f, 0.25f) - 0.25f) < 0.001f);
+	CHECK(AngleDifference(AimPoint::BlendTurn(true, right, -right, 0.5f), AimPoint::PI) < 0.001f);
+	CHECK(AimPoint::BlendTurn(false, 0.0f, 1.0f, 0.25f) == 1.0f);
+	CHECK(AimPoint::BlendTurn(true, NaN, 1.0f, 0.5f) == 1.0f);
+	CHECK(AimPoint::BlendTurn(true, 1.0f, NaN, 0.5f) == 0.0f);
+	CHECK(std::abs(AimPoint::AimHeading(6.0f, 1.0f) - (7.0f - 2.0f * AimPoint::PI)) < 0.001f);
+	CHECK(AimPoint::AimHeading(NaN, NaN) == 0.0f);
 }

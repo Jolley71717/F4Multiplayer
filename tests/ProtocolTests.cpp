@@ -323,7 +323,7 @@ namespace
 	{
 		return a.refId == b.refId && a.cell == b.cell && a.worldspace == b.worldspace && a.x == b.x && a.y == b.y &&
 		       a.z == b.z && a.heading == b.heading && a.speed == b.speed && a.moveMode == b.moveMode && a.flags == b.flags && a.direction == b.direction &&
-		       a.gait == b.gait && a.gaitRate == b.gaitRate && a.aimPitch == b.aimPitch && a.sentMs == b.sentMs;
+		       a.gait == b.gait && a.gaitRate == b.gaitRate && a.aimPitch == b.aimPitch && a.aimTurn == b.aimTurn && a.sentMs == b.sentMs;
 	}
 }
 
@@ -1140,11 +1140,11 @@ TEST("protocol: an NPC state carries its owner's graph's gait and clip rate, a p
 		REQUIRE(out->size() == 1);
 		CHECK(SameActorState(out->front(), in));
 	}
-	// The layout is unchanged by what the gait means: one state is 44 bytes after the type and count (39 before the
-	// owner's clock, sentMs, came; 43 before its life, down or up, came in 0.29).
+	// The layout is unchanged by what the gait means: one state is 45 bytes after the type and count (39 before the
+	// owner's clock, sentMs, came; 43 before its life, down or up, came in 0.29; 44 before its aim's turn).
 	const auto one = Encode(std::vector<ActorState>{ MakeActorState(0) }, MT::kActorStates);
 	const auto two = Encode(std::vector<ActorState>{ MakeActorState(0), MakeActorState(1) }, MT::kActorStates);
-	CHECK(two.size() - one.size() == 44);
+	CHECK(two.size() - one.size() == 45);
 }
 
 TEST("protocol: ActorStates round trip with both message types")

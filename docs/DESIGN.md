@@ -2015,7 +2015,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   server tells from a paired quest actor's (`kQuestActor`, protocol 61): an encounter quest is repeatable and every
   game's run of it is its own, so two games running `RETravelKMK01` at two ends of the map both share theirs, and
   the twin refusal is for quest actors alone. A friend's encounter spawn gets a copy as any spawn does, placed,
-  mirrored (position, heading, gait, weapon drawn and aim pitch, gear, health), shot and killed with it (the accused
+  mirrored (position, heading, gait, weapon drawn and aim, gear, health), shot and killed with it (the accused
   killed by the quest's script dies in the owner's game, the death is the session's); its base may be a unique NPC
   (the named characters encounters create exist here only through our own run of that encounter), and it is never
   paired as a quest actor. Its lines travel too: Conversations reports a line of an NPC our game shares as a spawn
@@ -2857,6 +2857,11 @@ until its stages are read for RadiantRules' Entry::attack.
   shot's own "WeaponFire": `ShotAim::Snapshot`) and what their gun fires (`projectile`, a projectile record's form id; 0
   where the other side lacks the record). An NPC's shot, a swing or a punch and every other action carry neither (pitch
   -128, `Protocol::NO_AIM`), and the decoder refuses an aim or a projectile on anything but a shot (protocol 77).
+- An NPC's copy aims its gun and its replayed shots by its owner's states: `ActorState::aimPitch` and, since 0.39.0,
+  `aimTurn`, how far the aim is turned from the body's heading (256 steps a turn, 0 with no aim). An NPC walks one way and
+  shoots another, and with the pitch alone its copies fired along the body, which could be toward a player beside the
+  fight (harmless, a replayed shot is inert). `AimPoint::OwnerTurn` reads it, `BlendTurn` draws it between two states, and
+  `Puppets::Aim` and `Puppets::AimOf` use `AimPoint::AimHeading`. The dev `aim` shows it as `ownerTurn=`.
 - Replay: "attackStart" on the stand-in's or mirrored NPC's graph plays the full firing animation
   (recoil, aim pose). Nothing may be launched: damage already arrives through health sync, and real
   projectiles from stand-ins would add friendly fire and kills nobody made. The animation's own

@@ -1448,10 +1448,13 @@ namespace NpcSync
 					}
 				}
 				ReadGait(actor, kind, state);
-				// The pitch it aims its gun at, from the point its combat AI gave its weapon aim; the copies have no AI
-				// to give them one (AimPoint::ForMirror).
+				// The pitch it aims its gun at and how far that aim is turned from its body, from the point its combat AI gave
+				// its weapon aim; the copies have no AI to give them one (AimPoint::ForMirror).
 				if (const auto point = Puppets::AimPointOf(actor)) {
-					state.aimPitch = Protocol::PackAimPitch(AimPoint::OwnerPitch({ pos.x, pos.y, pos.z }, AimPoint::Point{ point->x, point->y, point->z }));
+					const AimPoint::Point feet{ pos.x, pos.y, pos.z };
+					const AimPoint::Point at{ point->x, point->y, point->z };
+					state.aimPitch = Protocol::PackAimPitch(AimPoint::OwnerPitch(feet, at));
+					state.aimTurn = Protocol::PackAimTurn(AimPoint::OwnerTurn(feet, state.heading, at));
 				}
 				if (actor->GetWeaponMagicDrawn()) {
 					state.flags |= Protocol::kWeaponDrawn;
@@ -2265,7 +2268,8 @@ namespace NpcSync
 			std::size_t          next = snaps.size();  // the first state the path goes on through (MotionPath.h)
 			// The pitch its owner's copy aims at: blended between the two states it is drawn between, as its place and
 			// heading are, so its gun sweeps up a target rather than stepping (AimPoint::BlendAim).
-			auto ownerAim = Protocol::UnpackAimPitch(state.aimPitch);
+			auto  ownerAim = Protocol::UnpackAimPitch(state.aimPitch);
+			float ownerTurn = Protocol::UnpackAimTurn(state.aimTurn);
 			for (std::size_t i = 1; i < snaps.size(); ++i) {
 				const auto& a = snaps[i - 1];
 				const auto& b = snaps[i];
@@ -2280,6 +2284,7 @@ namespace NpcSync
 				state.z = std::lerp(a.state.z, b.state.z, t);
 				state.heading = LerpAngle(a.state.heading, b.state.heading, t);
 				ownerAim = AimPoint::BlendAim(Protocol::UnpackAimPitch(a.state.aimPitch), Protocol::UnpackAimPitch(b.state.aimPitch), t);
+				ownerTurn = AimPoint::BlendTurn(Protocol::UnpackAimPitch(a.state.aimPitch).has_value(), Protocol::UnpackAimTurn(a.state.aimTurn), Protocol::UnpackAimTurn(b.state.aimTurn), t);
 				const float dx = b.state.x - a.state.x;
 				const float dy = b.state.y - a.state.y;
 				if (dx * dx + dy * dy > 1.0f) {
@@ -2315,6 +2320,7 @@ namespace NpcSync
 				.gait = state.gait,
 				.gaitRate = state.gaitRate,
 				.ownerAim = ownerAim,
+				.ownerTurn = ownerTurn,
 				.path = path,
 				.lookAhead = gap > 0.0f ? MotionDrive::LookAheadFor(gap) : 0.0f,
 			};
