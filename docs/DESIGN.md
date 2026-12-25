@@ -4617,6 +4617,61 @@ Until the session's world state has come after a welcome or a load (or 15 s have
 offers to run no NPC, and never one the session has dead (`WorldSync::MayClaim`, `SessionDeaths`): its game
 can have it alive from a save older than the kill.
 
+### Going back to an earlier save
+
+A host who loads an earlier save of the same character used to meet a session that was ahead of it. `common/SessionBack.h`
+(game-free, `tests/SessionBackTests.cpp`) lets the session go back with the save.
+
+**The copies.** Each save the host's game writes while it hosts with `bSaveSession` on gets a copy of the session under a random
+key, in `F4Multiplayer.<character>.<key>.sessioncopy` beside the kept file. The save's co-save names the key (record `BACK`,
+version 1, eight bytes; an older build skips it, an older save has none). The server thread writes the copy, so the save doesn't
+wait. It writes it only after the host's last moves have reached it (`Server::KeepCopy` waits for a marker sent behind them, 10 s at
+most, else that save has no copy). A copy has a header, a checksum and the bytes of the kept file's own format, so it needs no
+layout of its own. A save played on without hosting carries the loaded save's key on.
+
+**The question.** As hosting starts, `SessionBack::Look` wants all of these, or it carries on without a word. The loaded save names
+a readable copy of this character, that copy isn't the character's newest (which is a normal continue), and going back would change
+something a player sees (`Differs`: not the time of day, nor where a can rolled). Then the game's own message box asks, with nothing
+hosted behind it. Hosting waits 120 s at most and then carries on, and a load drops the question. A load in the middle of hosting
+never asks.
+
+**What goes back.** `SessionBack::Merge` makes the new session of the two:
+
+| From the copy | As it is now |
+| --- | --- |
+| deaths, quest stages, story picks, locks and doors, map markers, wrecks, object places, the host's pickups, traps, NPC rolls, world time | identities, accounts and salt, chosen builders, waiting builds and their number |
+| the host's own settlement pieces | friends' own settlement pieces (they stand in the friends' worlds) |
+| what the host moved in containers since is undone | drops, gifts and trades, and what friends picked up, moved in containers or carried off as a trap |
+
+**Items.** The numbered container changes are never cut, since every game and every save counts them. What the host moved since the
+copy is undone by new changes at the log's end, written as the host's. Friends' games undo it, and the host's own game skips them as
+its own, which is right because the loaded save never had those moves. What friends moved stays in the log, and the host's game takes
+it from its save's number on as after any load. So no number goes backwards, and nothing friends put away is lost. Storage the host's
+game keeps (`StorageBook`) is left to its save. A container of the host's that was built since goes with the save. What friends
+had put in it comes back to them as trades from the host that wait in the `DropStore`, which hands each out once. One that was
+scrapped since stands again with what it held at the save and what friends moved in it before. What the host took from a friend's
+container that was scrapped since goes back to that friend.
+
+`Merge` refuses, and the session carries on, when the copy is of another session, its changes or plugins are not the beginning of the
+kept ones, the host isn't in it, or the undoing doesn't fit (60,000 changes, 512 stacks given back).
+
+**Changing the files.** The new session is written to `<file>.back` first, then the kept one is set aside (`SetEarlierAside`), then the
+new one takes its place. A stop in between is ended by `SessionBack::Finish` at the next start. The copy gone back to becomes the
+newest, so loading that save again is a normal continue. Copies go when their save is written over or deleted, and past 100 files or
+256 MB the oldest go. A saves folder that holds none of the known saves is taken for the wrong one, and then only the two limits count.
+
+**A friend who is further along.** Their save keeps its finished quests. Joining sends no baseline of them, so the session isn't
+pushed forward by that. A friend's game that stayed up repeats the stages of its last minute as it is let back in, and those the
+session has just undone are not taken for 30 s (`Options::undoneStages`). Once that friend plays on in such a quest, their next new
+stage moves the session forward as any other.
+
+**What it can't mend.** An item the host put in after the save and a friend then took is had twice, as after any load of an earlier
+save. Pieces built at the host's settlements since are gone, with the materials friends paid for theirs (the question gives the
+number). Given-back items and undone moves carry no weapon mods, as container changes have none.
+
+Developer channel: `net back` says whether the question is up, `net back carry` and `net back go` answer it. The rig's run is
+`tools/rig/plans/session-back.plan`.
+
 ### Deaths that end (cell resets)
 
 A killed NPC is dead in the session, but the game brings a cleared cell's NPCs back after days away. A
