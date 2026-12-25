@@ -152,6 +152,7 @@ namespace RemotePlayers
 			std::uint32_t        registeredId = 0;
 			std::uint8_t         health = 100;
 			bool                 downed = false;
+			bool                 healthTold = false;  // by their game as it is now: not before their first status, nor from a load's start until the first after it
 			std::string          shownName;  // the name tag currently on the stand-in
 			Clock::time_point    knownAt{};    // when we first heard of them
 			bool                 lightOn = false;  // their Pip-Boy light
@@ -3231,6 +3232,7 @@ namespace RemotePlayers
 			return;
 		}
 		++loadsHeard;
+		remote.healthTold = false;  // a death's load brings them back up, before their next status says so
 		REX::INFO("RemotePlayers: player {}'s game starts {} (their last state before it is {}): their stand-in goes, and the NPCs their game runs are held still until a later state of theirs comes",
 			a_notice.playerId, LoadingNotice::KindName(a_notice.kind), a_notice.lastSequence);
 	}
@@ -3262,7 +3264,20 @@ namespace RemotePlayers
 		if (const auto it = players.find(a_id); it != players.end()) {
 			it->second.health = a_percent;
 			it->second.downed = a_downed;
+			// One that comes while they still load may be from before it.
+			it->second.healthTold = !it->second.loading.Now(Clock::now());
 		}
+	}
+
+	bool NobodyLeftToHelp()
+	{
+		static std::vector<DownRules::FriendSeen> seen;  // main thread, every frame
+		seen.clear();
+		const auto now = Clock::now();
+		for (const auto& [id, remote] : players) {
+			seen.push_back({ .downed = remote.downed, .health = remote.health, .loading = remote.loading.Now(now).has_value(), .told = remote.healthTold });
+		}
+		return DownRules::NobodyLeft(seen);
 	}
 
 	void PlayShot(std::uint32_t a_id, std::uint32_t a_sound, const ShotAim::Sent& a_aim, std::uint32_t a_projectile)
