@@ -10,7 +10,9 @@ W=vm; BASE=${BASE:-001AE38D}; BAD=""; A=""; B=""; C='Actors\Character\Animations
 bad() { BAD="$BAD $1;"; say "FAIL $1"; }
 back() { local r; dc $W "idlefile 14 stop" >/dev/null; dc $W "armpose 14 off" >/dev/null; for r in $A $B; do dc $W "armpose $r off" >/dev/null; dc $W "remove $r" >/dev/null; done; dc $W "pad unplug" >/dev/null; }
 on_end back
-film() { bash "$STAGE/film/vmrec.sh" "${2:-5}" >/dev/null 2>&1; sleep $((${2:-5} + 6)); scp -q -i "$VM_KEY" -o LogLevel=ERROR "$VM_SSH:C:/F4MP/rec.mp4" "$REPRO_OUT/$1.mp4" 2>/dev/null && say "clip $1: $REPRO_OUT/$1.mp4" || bad "no clip $1"; }
+# fetch <name>: the VM's recording once it is whole (the recorder starts some seconds late, so when it ends isn't known)
+fetch() { local i; for i in $(seq 1 25); do scp -q -i "$VM_KEY" -o LogLevel=ERROR "$VM_SSH:C:/F4MP/rec.mp4" "$REPRO_OUT/$1.mp4" 2>/dev/null; ffprobe -v error "$REPRO_OUT/$1.mp4" >/dev/null 2>&1 && { say "clip $1: $REPRO_OUT/$1.mp4"; return 0; }; sleep 2; done; bad "no clip $1"; }
+film() { bash "$STAGE/film/vmrec.sh" "${2:-5}" >/dev/null 2>&1; sleep "${2:-5}"; fetch "$1"; }
 play() { say "idlefile $1 ...\\$(tail -c 32 <<<"$2"): $(dc $W "idlefile $1 $2")"; }
 npc() { local r; r=$(dc $W "spawnenemies $BASE 1 400" | grep -oE 'ids=[0-9A-F]+' | cut -d= -f2); [ -n "$r" ] && { for c in "setav aggression 0" "setav confidence 4" "removefromallfactions" "stopcombat" "unequipall"; do dc $W "console $r.$c" >/dev/null; done; echo "$r"; }; }
 put() { dc $W "console $1.setpos x $2" >/dev/null; dc $W "console $1.setpos y $3" >/dev/null; dc $W "console $1.setpos z $Z" >/dev/null; dc $W "console $1.setangle z $4" >/dev/null; }
