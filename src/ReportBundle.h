@@ -318,7 +318,7 @@ namespace ReportBundle
 	// The report's text: what it is and holds, then every file through ReportScrub::Text.
 	inline std::string Assemble(const Facts& a_facts, const std::vector<Gathered>& a_parts, const ReportScrub::Known& a_known)
 	{
-		std::string out = std::format("F4Multiplayer {} bug report, {} ({})\n", a_facts.version, a_facts.time, a_facts.why);
+		std::string out = std::format("F4Multiplayer v{} bug report, {} ({})\n", a_facts.version, a_facts.time, a_facts.why);  // the v: a friend's is scrubbed again as it arrives, and four numbers read as an address (Redact::Scrub)
 		out += a_facts.sent ? "Sent to the player who writes the bug report, with this player's yes. This is all that was sent.\n" :
 		                      "Attach this one file to your bug report: https://github.com/Jolley71717/F4Multiplayer/issues/new?template=bug_report.yml\n";
 		out += "Taken out of every file below: the Steam names of you, the players and the friends this game saw this launch, and "

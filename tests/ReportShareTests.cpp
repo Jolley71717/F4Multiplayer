@@ -288,13 +288,14 @@ TEST("report bundle: a report for a friend is cut to size, scrubbed, and what is
 	for (const auto* name : { "F4Multiplayer.log", "F4Multiplayer.1.log", "crash-2026-12-24-09-00-00.log", "F4Multiplayer-crash-2026-12-24_09-00-00.txt", "F4Multiplayer-hang-2026-12-24_09-00-00.txt" }) {
 		folder.Put(name, longLog);
 	}
-	const ReportBundle::Facts facts{ "0.36.0", "2026-12-24 10:00:00", "for player 1's bug report", true };
+	const ReportBundle::Facts facts{ "0.36.0.0", "2026-12-24 10:00:00", "for player 1's bug report", true };
 	const auto                sent = ReportBundle::WriteSent(folder.path, "F4Multiplayer.log", STAMP, facts, Names(), Protocol::MAX_REPORT_BYTES);
 	REQUIRE(sent.written.error.empty());
 	CHECK(sent.written.path == folder.path / "F4Multiplayer-report-2026-12-24_10-00-00-sent.txt");
 	CHECK(sent.text == folder.Read("F4Multiplayer-report-2026-12-24_10-00-00-sent.txt"));
 	CHECK(sent.text.size() > 1024 * 1024 && sent.text.size() <= Protocol::MAX_REPORT_BYTES);
 	CHECK(sent.text.find("the rest is left out") == std::string::npos);  // each file's share leaves room for the labels
+	CHECK(ReportScrub::Text(sent.text, Names()) == sent.text);  // scrubbed again as it arrives: nothing more goes, our version neither
 	for (const auto* gone : { "Bob", "Wanda", "198.51.100.77", "issues/new" }) {
 		CHECK(sent.text.find(gone) == std::string::npos);
 	}
