@@ -5305,6 +5305,32 @@ nothing of the order. A goal of OPEN_GOALS whose objectives are closed
 here stays passed even so, since this game settled it its own way. Nothing is added on the wire. The session's list names no player, so
 a late joiner who is already past the stage still doesn't get it. One who isn't gets both, in ascending order.
 
+### A stage above the steps still to come (StageRules::SIDE_STAGES, src/game/LongScripts.h)
+
+A report (GitHub #1101) had the U.S.S. Constitution (MS11) launch for the host alone, with the quest said to be completed. Read, not seen in a game yet. Either scavenger leader's death,
+Mandy's or Davies', sets MS11's 1275, whatever the quest was doing. The game keeps the highest stage a quest reached as its
+current one (`TESQuest::SetStage`, +66B550, ID 2207743), so a game with 1275 done was taken for past the 900, 930, 950 and
+960 still to come. The player who goes on has the ship made ready, the countdown and the launch. In the others' games every one of
+those is dropped as passed, so the ship stands at the bank and the lifeboat at its stern stays a working lift. All they get
+is the line that this player completed the quest. PlayedBack (above) helps only where one player did both the killing and
+the rest. SIDE_STAGES names such a stage, and a quest standing at one is judged by its highest other stage (`PlaceOf`).
+
+The table is read by hand. A stage belongs in it when a death sets it, it is above the stage that completes the quest, and its
+script neither ends the quest nor turns it another way. Most of the deaths numbered so high do end theirs (a quest giver's
+death fails the job), and taking those for no step would run stages of a job that is over. What a scan could not say is
+which steps can still come after one, and that is what a general rule would need.
+
+950 starts a launch script that runs for 48.5 s in every game and finds each ship and marker through the quest's aliases.
+Its own last act is 975, which stops the quest 3 s later and empties them. Live, every game is a few seconds behind the first
+at most. In a catch-up 975 came right behind 950, and the launch ended before its first ship moved, with the ship at the
+bank for good. So a friend's 975 waits for 51 s of play (`LongScripts::END_ROWS`), holding only its own quest, and only once: held by a fight after that, it does not wait anew. A game
+whose own script gets there first has set it itself. The script also kills a player within 3000 units of the landing place, which is
+some 15000 units south of the bank. Live, that player's own game shows the ship come in. A player caught up to 950 long after
+may just be standing there, so within 4000 units of it 950 waits until they are clear (`DANGER_ROWS`).
+
+In a game whose player the launch kills, the game's own script never puts the landed ship in, and it still doesn't here. The
+lift is each game's own, so a friend riding it is drawn in the air where this game's lifeboat isn't with them.
+
 ### The hostile hold (StageRules::HOSTILE, Verdict::kHostileWaits, src/game/HostileHold.h, QuestSync.cpp)
 
 The jobs shared by their run (RadiantRules, Share::kShared) are held the same way. Their stages pass through the same judge, and the

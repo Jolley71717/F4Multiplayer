@@ -1,0 +1,43 @@
+# constitution-launch-far.plan: the U.S.S. Constitution launches while the friend is far away (issue 1101). Run on the Intel PC:
+#     bash tools/rig/runplan.sh constitution-launch-far --partner <dir> --commit <sha> --sha256 <the DLL's sha256>
+# The friend's game has nothing of the ship loaded, so it can play no launch. What must be right is what they find when they come
+# there. The references and the script's times are in constitution-launch.plan's header.
+# Set-up by console, said so: the stages, standing for the death, Ironsides' word and the breaker.
+
+title  The launch of the Constitution while the friend is far away
+cell   USSConstitutionExt
+restore latest
+newsession -- the quest must be untouched
+timeline both 'QuestSync: .*00022A02'
+
+step far
+need vm 'net status' 'status=joined' rejoin
+need host 'stages 00022A02' 'done\([0-9]+\)=(none|[0-9](,[0-9])*)( |$)' -- set-up: the host's game has not begun it
+need vm 'stages 00022A02' 'done\([0-9]+\)=(none|[0-9](,[0-9])*)( |$)' -- nor the friend's
+need host 'gap 00000014 001C01D4' 'gap=([4-9][0-9]{3}|[1-9][0-9]{4})' -- the host is clear of the landing place
+coc vm SanctuaryExt
+dc host console setstage 00022A02 55 -- set-up: the quest handed out
+until vm 'stages 00022A02' 'done\([0-9]+\)=([0-9]+,)*55(,| )' 30
+wait 1
+enduntil
+dc vm console setstage 00022A02 1275 -- standing for the friend's killing of Mandy
+wait 10
+dc host console setstage 00022A02 900 -- standing for Ironsides' word to throw the breaker
+wait 10
+dc host console setstage 00022A02 930 -- standing for the breaker, and the countdown says 950 by itself
+until vm 'stages 00022A02' 'done\([0-9]+\)=([0-9]+,)*950,([0-9]+,)*1275(,| )' 120 -- the friend's game took the launch
+wait 1
+enduntil
+wait 75
+coc vm USSConstitutionExt
+wait 5
+dc vm refinfo 0023A406
+expect reply 'disabled=true' -- the ship isn't at the bank
+dc vm refinfo 002496C7
+expect reply 'disabled=false' -- it is at the landing place
+dc vm refinfo 00249CF2
+expect reply 'disabled=true' -- and nothing that was fastened to it, the lifeboat with it, hangs where it was
+dc vm stages 00022A02
+expect reply 'done\([0-9]+\)=([0-9]+,)*950,960,975(,| )' -- the friend's quest is done
+run repro/vm-burst.sh start 5 -- the bank as the friend sees it, no second ship in the air
+run repro/vm-burst.sh fetch constitution-bank

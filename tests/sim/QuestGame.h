@@ -30,6 +30,7 @@
 
 #include "Protocol.h"
 
+#include "game/LongScripts.h"
 #include "game/SceneHold.h"
 #include "game/StageLog.h"
 #include "game/StageRules.h"
@@ -517,6 +518,7 @@ namespace Sim
 				waiting.Keep({ locked->quest, locked->releaseQuest });
 			} else {
 				waiting.Clear();
+				longWaits.Clear();
 			}
 			waited.clear();
 			liveAt.clear();
@@ -560,6 +562,7 @@ namespace Sim
 			stoppedShort.Clear();
 			reportFrom.reset();
 			waiting.Clear();
+			longWaits.Clear();
 			waited.clear();
 			liveAt.clear();
 			offers.clear();
@@ -811,7 +814,12 @@ namespace Sim
 				(a_id >> 24) == 0 && StageRules::IsClosedGoal(StageRules::File::kFallout4, a_id & 0x00FFFFFF, a_stage, [&](std::uint16_t a_objective) { return it->second.closed.contains(a_objective); }))) {
 				return it->second.done.contains(a_stage);
 			}
-			return it == quests.end() || a_stage <= it->second.current || it->second.done.contains(a_stage);
+			if (it == quests.end()) {
+				return true;
+			}
+			// QuestSync's place of a quest whose current stage is no step of it (StageRules::SIDE_STAGES).
+			const auto place = (a_id >> 24) == 0 ? StageRules::PlaceOf(StageRules::File::kFallout4, a_id & 0x00FFFFFF, it->second.running, it->second.current, it->second.done) : it->second.current;
+			return a_stage <= place || it->second.done.contains(a_stage);
 		}
 
 		bool CombatHold()
@@ -901,6 +909,11 @@ namespace Sim
 		{
 			const auto  local = a_id & 0x00FFFFFF;
 			const auto& quest = quests.at(a_id);
+			// QuestSync's LongScriptWaits: a stage that would end its quest under the quest's own long script.
+			if (const auto end = (a_id >> 24) == 0 ? LongScripts::FindEnd(StageRules::File::kFallout4, local, a_stage) : nullptr;
+				end && longWaits.Look(Key(a_id, a_stage), *end, quest.done.contains(end->starts), now)) {
+				return StageLog::Set::kQuestWaits;
+			}
 			const bool  starting = !quest.running || (!Started(a_id, quest) && !startedHere.contains(a_id));
 			// The model's start-up stage is its 0 (Do), where the quest has one: QuestStageLayout::StartUps.
 			const auto  startUps = !quest.running && quest.stages.contains(0) ? std::vector<std::uint16_t>{ 0 } : std::vector<std::uint16_t>{};
@@ -1036,6 +1049,7 @@ namespace Sim
 			waiting.Unlock();
 			if (!a_inSession) {
 				waiting.Clear();
+				longWaits.Clear();
 			}
 		}
 
@@ -1101,6 +1115,7 @@ namespace Sim
 		StageLog::QuickSteps                                quickSteps;
 		StageLog::FirstReports                              firstReports;
 		StageLog::PlayedBack                                playedBack;
+		LongScripts::Waits                                  longWaits;
 		StageLog::StoppedShort                              stoppedShort;
 		StageLog::Outbox<Packet>                            outbox;
 		SceneHold::Watch                                    sceneHold;
