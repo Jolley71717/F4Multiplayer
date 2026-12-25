@@ -1,0 +1,15 @@
+# 1223.plan: PR #1223, a friend's kill move is played as chosen, without rolling its own chance again. Run on the Intel PC:
+#     bash tools/rig/runplan.sh tools/rig/plans/1223.plan --build --pr 1223
+# About 5 minutes, one pass. repro/shared-kill-move.sh starts a Deathclaw's move that has a chance among its conditions on a raider,
+# both of the friend's game, and the host's game must play it too.
+# Not covered: that no condition is asked (the unit test's part: one pass could be luck), a player's own kill move, VATS.
+
+title  a kill move with a chance of its own, begun in one game, is played in the other too
+cell   SanctuaryExt
+restore latest
+
+step move
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/shared-kill-move.sh vm
+expect exit 0 -- begun in the VM game, played in the host game, the raider dead
+report host 'KillMoveSync: '

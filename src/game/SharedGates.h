@@ -35,8 +35,8 @@
 // stage that does more (DN017_PrototypeLabDoorScript: Arcjet's, the Brotherhood's story; DN103_SetStageOnOpen:
 // Poseidon Energy's protectrons wake; DLC04_GauntletGasDoorScript: Nuka-World's story), are the story's
 // (DN084_AssaultronDoorScript), or move with something of their own: the Mechanist's lair doors
-// (DLC01_MechanistDoorScript, 84) follow their door controls, whose red and green state is each game's own and would
-// disagree with a door set from outside; the track system's doors (DLC01_TrackSystemDoor) open and close as its carts
+// (DLC01_MechanistDoorScript, 84) follow their door controls, which would disagree with a door set from outside, so the
+// controls are shared instead (LairDoors); the track system's doors (DLC01_TrackSystemDoor) open and close as its carts
 // pass, in each game. A gate with another script beside the base one is shared only when that script does its thing on
 // activation alone (SIBLINGS): SetOpenNoWait raises no OnActivate, so it happens in the presser's game only. Left out:
 // dn133_SecurityDoorScript (the Castle's, a script of its own opening the gate), DN009_SecurityDoor (sets Hunter/Hunted's

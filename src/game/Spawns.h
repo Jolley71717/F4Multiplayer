@@ -27,7 +27,7 @@ namespace Spawns
 
 	// NpcSync's walk found a power armor frame our game made (a_share: FrameShare::SharesMade says it is ours to share
 	// now): the spawn id it goes by once the server granted it, which keeps it ours (0: not shared, or not granted yet).
-	// One not shared yet is reported (TakeOutgoing), while our game shares fewer frames than FrameShare::MAX_MADE. One
+	// One not shared yet is reported (TakeOutgoing), while a frame's place is free (SpawnPlaces.h). One
 	// that is no longer ours to share gets 0, and NpcSync lets it go.
 	std::uint32_t ShareFrame(RE::TESObjectREFR* a_frame, bool a_share);
 

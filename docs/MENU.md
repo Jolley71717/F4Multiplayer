@@ -189,10 +189,11 @@ changes nothing yet.
 
 Then, in the panel, *Password* (for hosting or joining), and *Session options*.
 
-The *Voice* page, the first of Settings, also has *Voice volume* (`iVoiceVolume`, in steps of percent), *Talk icon* (`bTalkHud`),
+The *Voice* page, the first of Settings, also has *Voice volume* (`iVoiceVolume`, in steps of percent), *Friends' radios*
+(`iFriendRadioVolume`: the radios and holotapes on friends' Pip-Boys, off to 100 percent), *Talk icon* (`bTalkHud`),
 *Output device* (`sVoiceOutput`, the system's default and then each device by name, a press moving to the next) and, in
 the panel, *Mic test*. The mic test plays you back and shows your level above the rows, sending nothing to friends, and
-stops when the page closes. With voice chat off, the page's other rows are greyed out and do nothing. The microphone
+stops when the page closes. With voice chat off, the page's other rows but *Friends' radios* and *Spoken lines* are greyed out and do nothing. The microphone
 itself is the one chosen in Steam's voice settings, since Steam's voice calls take no device.
 
 **Session options**, a row of Settings: the rules of a session you host, which everyone in it plays
@@ -200,7 +201,7 @@ by. They are kept apart from your own switches because they do nothing in someon
 
 | Setting | Ini key | Takes effect |
 |---|---|---|
-| Friendly fire | `bFriendlyFire` | the next session you host (it's sent to joiners in the welcome) |
+| Friendly fire | `bFriendlyFire` | at once, in the session you host too (*Host controls* has it as well); everyone gets a message that it's on or off |
 | Shared story | `sStory` (`shared`/`own`) | the next session you host |
 | More quests | `sQuests` (`safe`/`story`) | the next session you host (with the story shared) |
 | [beta] Quest mods' stories | `bShareModQuests` (on) | the next session you host (with the story shared) |

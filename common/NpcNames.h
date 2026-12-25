@@ -10,7 +10,7 @@
 #include <unordered_map>
 #include <utility>
 
-// The name a player gave an NPC of theirs (0.36.0): a robot named at Automatron's robot workbench, or a companion a mod
+// The name a player gave an NPC of theirs: a robot named at Automatron's robot workbench, or a companion a mod
 // lets them name. The game keeps it on the reference (its text display data) and every place that shows the NPC's name
 // reads it there, so a friend's copy needs only the text. The game that runs the NPC says it (Protocol::NpcName), the
 // server cleans it, keeps the session's and passes it on.

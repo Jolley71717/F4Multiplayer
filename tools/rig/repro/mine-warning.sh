@@ -100,12 +100,12 @@ if [ "$MODE" = placed ]; then
 	dc "$WATCHER" "turnto $M 300" >/dev/null
 	for g in host vm; do dc "$g" 'traps probe on' >/dev/null; done
 	rmark host; rmark vm
-	sample host & sample vm &
+	sample host & SAMPLERS=$!; sample vm & SAMPLERS="$SAMPLERS $!"
 	sleep 1.5
 	rwalk "$ACTOR" "$MX" "$MY" 25 0.6
 	wait_for 12 eval '[ "$(armed_mines "$ACTOR" | grep -c "^$M ")" = 0 ]'; GONE_A=$?
 	wait_for 8 eval '[ "$(armed_mines "$WATCHER" | grep -c "^$M ")" = 0 ]'; GONE_W=$?
-	sleep 3; touch "$REPRO_OUT/stop"; wait
+	sleep 3; touch "$REPRO_OUT/stop"; wait $SAMPLERS  # not a bare wait: see below
 	for g in host vm; do dc "$g" 'traps probe off' >/dev/null; done
 	rsince host > "$REPRO_OUT/run-host.log"; rsince vm > "$REPRO_OUT/run-vm.log"
 	say "$ACTOR walked onto it ($WALKED); the mine gone: $ACTOR's game $([ $GONE_A = 0 ] && echo yes || echo no), $WATCHER's $([ $GONE_W = 0 ] && echo yes || echo no); $WATCHER stood $WD u from it"
@@ -147,11 +147,11 @@ AP=$(pos_of "$ACTOR"); WP=$(pos_of "$WATCHER")
 BACK=$(awk -v m="$LX $LY" -v w="$WP" 'BEGIN { split(m, a, " "); split(w, b, " "); d = sqrt((a[1]-b[1])^2 + (a[2]-b[2])^2); if (d < 1) d = 1; printf "%d %d", a[1] + (a[1]-b[1]) / d * 450, a[2] + (a[2]-b[2]) / d * 450 }')
 rwalk "$ACTOR" ${BACK% *} ${BACK#* } 80 0.6
 say "$ACTOR stepped back to $(dist_xy "$(pos_of "$ACTOR")" "$LX $LY") u of its mine ($WALKED); $WATCHER walks onto where it lies"
-sample "$WATCHER" &
+sample "$WATCHER" & SAMPLER=$!
 sleep 1
 rwalk "$WATCHER" "$LX" "$LY" 25 0.6
 wait_for 8 eval '[ "$(mine_refs "$ACTOR" | grep -c "^$LM ")" = 0 ]'; GONE_A=$?
-sleep 3; touch "$REPRO_OUT/stop"; wait
+sleep 3; touch "$REPRO_OUT/stop"; wait "$SAMPLER"  # not a bare wait: that waits for run_cap's watcher too, until the cap
 read_log "$WATCHER" -
 say "$WATCHER walked to it ($WALKED): the mine went off in $ACTOR's game: $([ $GONE_A = 0 ] && echo yes || echo "no (still there)"); explosions sent/set off: $ACTOR $XA0 -> $(blasts_of "$ACTOR"), $WATCHER $XW0 -> $(blasts_of "$WATCHER"); $(told "$WATCHER" "$BLAST")"
 SHARED="not tried"

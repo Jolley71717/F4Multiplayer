@@ -4,8 +4,8 @@
 
 // Downed and revive: in a session with friends, a lethal hit knocks the player down instead of
 // killing them (the game's "essential" state, held down until helped). A friend who stays next
-// to them for 2 s helps them up; after 45 s, when they give up, or when the last friend leaves,
-// they die as usual. The host's session rules can change those times and limit it (SetRules).
+// to them for 2 s helps them up; after 45 s, when they give up, or once every friend is down or dead
+// too, they die as usual. The host's session rules can change those times and limit it (SetRules).
 // Main thread only.
 namespace Downed
 {
@@ -33,6 +33,10 @@ namespace Downed
 
 	// Down and still waiting for help: what friends are told (status `downed`), so they stop helping once one has.
 	[[nodiscard]] bool WaitsForHelp();
+
+	// The game's own down of a player a script keeps essential (DiMA's memories): the game stands them up again by itself. Not
+	// down for friends, and not dead either, which the game's IsDead says of it.
+	[[nodiscard]] bool DownForScript();
 
 	// Die now instead of waiting for help.
 	void GiveUp();

@@ -48,6 +48,7 @@
 #include "game/PlacedScenes.h"
 #include "game/Prediction.h"
 #include "game/Puppets.h"
+#include "game/QuestSync.h"
 #include "game/RealTime.h"
 #include "game/RemoteEdits.h"
 #include "game/RemotePlayers.h"
@@ -185,6 +186,7 @@ namespace NpcSync
 		std::uint32_t                                        talksRefused = 0;
 		std::uint32_t                                        talksForced = 0;  // refused ones that needed the forced ending, not the menu's own cancel
 		std::vector<std::uint32_t>                           holding;        // loaded NPCs holding our player (Dialogue::Holds), as of the last scan
+		std::unordered_set<std::uint32_t>                    yieldedHolds;   // ...left unclaimed while a friend talks to them (TalkOwner::KeepsHold), logged once each
 		Clock::time_point                                    nextTalkClaim{};
 		// Workshop mode (SettlerCommand): the workbench our player is at, and its shared settlers as of the last scan.
 		std::uint32_t                                        commandBench = 0;
@@ -486,7 +488,9 @@ namespace NpcSync
 		std::unordered_set<std::uint32_t>            standingFrames;   // frames found standing, loaded, by the last walk
 		std::unordered_set<std::uint32_t>            usedFrames;       // frames our player got into or out of, or had left last: ours to run
 		// Frames our game made (0xFF......), shared as spawns (FrameShare::SharesMade, Spawns::ShareFrame), by their ids here.
-		constexpr std::size_t                        MAX_MADE_SEEN = 64;  // standing ones looked at, and our player's own kept, at most
+		constexpr std::size_t                        MAX_MADE_SEEN = 256;  // standing ones looked at (friends' copies among them), and our player's own kept, at most
+		std::size_t                                  madeWaiting = 0;     // ours to share, but with every place taken, at the last scan
+		bool                                         madeWaitingSaid = false;
 		std::unordered_set<std::uint32_t>            standingMade;        // found standing, loaded, by the last walk
 		std::unordered_set<std::uint32_t>            usedMade;            // our player got into or out of, had left last, or put a piece on
 		// Containers our game made that our player put something into, as the event said it (OnPlayerPutInMade), for the next scan.
@@ -726,6 +730,26 @@ namespace NpcSync
 			for (std::size_t i = 0; i < a_items.size(); i += Protocol::MAX_ACTORS_PER_PACKET) {
 				const auto end = (std::min)(a_items.size(), i + Protocol::MAX_ACTORS_PER_PACKET);
 				outgoing.push_back({ a_encode(std::vector<T>(a_items.begin() + i, a_items.begin() + end)), a_reliable });
+			}
+		}
+
+		// Our companion's claims held back while a friend talks to it (Scan), a stretch of scans counted once, and when last.
+		std::uint32_t                                        companionWaits = 0;
+		std::unordered_map<std::uint32_t, Clock::time_point> companionWaitedAt;
+
+		// Our companion a_owner's game runs is not claimed while a friend talks to it (Scan): counted, and logged now and then.
+		void NoteCompanionWait(std::uint32_t a_id, std::uint32_t a_owner, std::uint32_t a_talker, Clock::time_point a_now)
+		{
+			if (companionWaitedAt.size() >= 512) {
+				companionWaitedAt.clear();
+			}
+			const auto last = std::exchange(companionWaitedAt[a_id], a_now);
+			if (last != Clock::time_point{} && a_now - last < 2s) {
+				return;
+			}
+			if (MoveSync::Loggable(++companionWaits)) {
+				REX::INFO("NpcSync: our companion {:08X} is not claimed from player {} while player {} talks to it ({} such waits so far)", a_id, a_owner, a_talker,
+					companionWaits);
 			}
 		}
 
@@ -1019,6 +1043,12 @@ namespace NpcSync
 			// A settlement the host's game runs for us (the shared workshop): its settlers stay the host's, a job is a request.
 			const bool commandHostRuns = commandBench != 0 && WorkshopSync::HostRunsSettlement(commandBench);
 
+			// The scene our player is in, if it is of a quest the session shares: its NPCs stay claimed for it whoever talks to
+			// them (TalkOwner::KeepsHold).
+			const auto ourPlayer = RE::PlayerCharacter::GetSingleton();
+			const auto ourScene = ourPlayer ? ourPlayer->GetCurrentScene() : nullptr;
+			const auto sharedScene = ourScene && ourScene->parentQuest && QuestSync::SharesHere(ourScene->parentQuest) ? ourScene : nullptr;
+
 			const auto lists = RE::ProcessLists::GetSingleton();
 			// Our companions no other game runs (one made here at runtime too, in no list of the session's): what they throw
 			// and fire is ours to report (WeaponFire: their throws and shots arm its watches).
@@ -1072,9 +1102,18 @@ namespace NpcSync
 					}
 					downNow.erase(id);
 					// ... and the NPCs of a town's scene our game runs for the session (PlacedScenes): claimed as a
-					// conversation's speaker is, taken over if a friend's game ran them till now.
-					if ((Dialogue::Holds(actor) && id != refusedTalk) || PlacedScenes::Holds(id)) {
-						holding.push_back(id);
+					// conversation's speaker is, taken over if a friend's game ran them till now. A scene's NPC only while it keeps its claim (SceneClaim.h).
+					// Not one a friend is in a conversation with while it only holds us in a scene: their conversation needs it
+					// run in their game (TalkOwner::KeepsHold).
+					if ((Dialogue::HoldsForClaim(actor) && id != refusedTalk) || PlacedScenes::Holds(id)) {
+						const bool sharedQuest = sharedScene && actor->GetCurrentScene() == sharedScene;
+						if (TalkOwner::KeepsHold(peerTalks, localId, id, id == talkingTo && talkFirm, sharedQuest, a_now)) {
+							holding.push_back(id);
+							yieldedHolds.erase(id);
+						} else if (yieldedHolds.size() < 256 && yieldedHolds.insert(id).second) {
+							REX::INFO("NpcSync: {:08X} holds our player in a scene, but player {} is in a conversation with it: no longer claimed for our scene, so their game can take it over and it can talk there",
+								id, peerTalks.Holder(id, localId, a_now).value_or(0));
+						}
 					}
 
 					const auto owner = OwnerOf(id);
@@ -1121,7 +1160,17 @@ namespace NpcSync
 					// keeps essential is offered marked so, even with the session having it dead: its death waits here, and from
 					// the host's game the claim undoes one an older build saved by mistake (Dogmeat, taken for dead as he went down).
 					const bool essential = WorldSync::IsEssential(actor);
-					if (const auto reason = claimBook.Offer(id, owner, localId, IsOurCompanion(actor), WorldSync::MayClaim(id, essential), a_now)) {
+					const bool companion = IsOurCompanion(actor);
+					// Our companion another game runs is not taken from it while a friend talks to it (their status names it,
+					// TalkOwner): the conversation is theirs, and the server refuses that takeover too (Server.cpp's handleClaims).
+					// Our claim goes once it is over.
+					if (companion && owner != 0) {
+						if (const auto talker = peerTalks.Holder(id, localId, a_now)) {
+							NoteCompanionWait(id, owner, *talker, a_now);
+							continue;
+						}
+					}
+					if (const auto reason = claimBook.Offer(id, owner, localId, companion, WorldSync::MayClaim(id, essential), a_now)) {
 						claims.push_back({ id, *reason, essential });
 					}
 				}
@@ -1251,6 +1300,7 @@ namespace NpcSync
 			talkFirm = false;
 			refusedTalk = 0;
 			holding.clear();
+			yieldedHolds.clear();
 			commanding.clear();
 			commandBench = 0;
 			sentFrames.clear();
@@ -2446,20 +2496,22 @@ namespace NpcSync
 
 		// Scan's part for frames our game made: each one ours to share (FrameShare::SharesMade) goes to the server under a
 		// spawn id, and counts as loaded once granted (kept); one that no longer is (worn, gone, or a stranger's left in a
-		// cell since unloaded) is not, and is let go of, which ends the copies in the other games. Our player's own first,
-		// then the ones we share already, then the ones standing about (FrameShare::MAX_MADE). One that is a copy an older
+		// cell since unloaded) is not, and is let go of, which ends the copies in the other games. Those shared already
+		// first, then our player's own, then the ones standing about (FrameShare::Places). One that is a copy an older
 		// version's workshop sync left in the save (FrameShare::Ghost) is cleared instead of shared.
 		void ShareMade(std::unordered_set<std::uint32_t>& a_loaded)
 		{
 			std::erase_if(usedMade, [](std::uint32_t a_local) { return !MadeFrameRef(a_local); });
-			std::vector<std::uint32_t> order(usedMade.begin(), usedMade.end());
+			std::vector<std::uint32_t> order;
 			for (const auto& [id, track] : owned) {
 				if (const auto local = Protocol::IsSpawnRef(id) ? Spawns::LocalOf(id) : 0; MadeFrameRef(local)) {
 					order.push_back(local);
 				}
 			}
+			order.insert(order.end(), usedMade.begin(), usedMade.end());
 			order.insert(order.end(), standingMade.begin(), standingMade.end());
 			std::unordered_set<std::uint32_t> seen;
+			FrameShare::Places                places;
 			for (const auto local : order) {
 				if (!seen.insert(local).second) {
 					continue;
@@ -2471,10 +2523,14 @@ namespace NpcSync
 					ClearGhost(frame, ours);
 					continue;
 				}
-				const bool share = frame && FrameShare::SharesMade(ours, hosting, usedMade.contains(local), lent);
+				const bool share = frame && FrameShare::SharesMade(ours, hosting, usedMade.contains(local), lent) && places.Take();
 				if (const auto spawn = Spawns::ShareFrame(frame, share)) {
 					a_loaded.insert(spawn);
 				}
+			}
+			madeWaiting = places.Waiting();
+			if (madeWaiting > 0 && !std::exchange(madeWaitingSaid, true)) {
+				REX::INFO("NpcSync: {} frames made during play are shared, as many as a game shares at once; {} more wait, and friends' games do not see them", FrameShare::MAX_MADE, madeWaiting);
 			}
 		}
 
@@ -4157,6 +4213,7 @@ namespace NpcSync
 		claimBook.Clear();
 		hold.Clear();
 		hands.Clear();
+		companionWaitedAt.clear();
 		ownedBlocked.clear();
 		fightingStandIns = 0;
 		handOffBook.Clear();
@@ -4169,6 +4226,7 @@ namespace NpcSync
 		peerTalks.Clear();
 		refusedTalk = 0;
 		holding.clear();
+		yieldedHolds.clear();
 		commanding.clear();
 		commandBench = 0;
 		owned.clear();
@@ -4179,6 +4237,8 @@ namespace NpcSync
 		usedFrames.clear();
 		standingMade.clear();
 		usedMade.clear();
+		madeWaiting = 0;
+		madeWaitingSaid = false;
 		{
 			std::scoped_lock l{ putInMadeLock };
 			putInMade.clear();
@@ -4433,11 +4493,11 @@ namespace NpcSync
 		// fallbackWhy: elsewhere/silent/far (NpcPlace::Lost); hands: changes of hands/within 10 s of the last (NpcHands.h);
 		// snapBacks: jumps of a body's length or more as a copy is mirrored again, and the longest; holds: copies held
 		// still while their owner's game was stopped by a menu/of them let go after all, and the longest hold in seconds.
-		return std::format("npcs: owned={} fast={} mirrored={} puppeted={} known={} talkingTo={:08X} conversations={} talksRefused={}/{} fallbacks={} fallbackWhy={}/{}/{} fallbacksPaused={} snapBacks={} snapMax={:.0f} holds={}/{} holdMax={:.1f} holdsForLoad={} hands={}/{} ownedBlocked={} fightStandIns={} brought={}/{} switchedOn={}/{} handOffs={}/{} friendlyHandOffs={}/{} handOffsBackedOff={}/{} pauseHandOffs={} pausedFor={:.1f} delayMs={}-{} gear={}/{} rolls={}/{}/{}/{}/{} refusals={} gaveUp={}/{} cmds={}/{} busy={} rereg={} released={} keptOffStory={} notBroughtOwnerFar={} notBroughtBusy={} notBroughtOverOwnerFar={} frames={}/{} framesMade={}/{}/{} frameStates={} framesMoved={}/{} frameGaveUp={} ghostsCleared={} commandBench={:08X} commanding={} settlerTakeovers={} spawnFights={} effectHolds={}/{}/{}/{}/{}/{}/{} actorMods={}/{}/{}/{}/{}/{}/{} modsNoScript={} framesNotShown={}", owned.size(),
+		return std::format("npcs: owned={} fast={} mirrored={} puppeted={} known={} talkingTo={:08X} conversations={} talksRefused={}/{} fallbacks={} fallbackWhy={}/{}/{} fallbacksPaused={} snapBacks={} snapMax={:.0f} holds={}/{} holdMax={:.1f} holdsForLoad={} hands={}/{} ownedBlocked={} fightStandIns={} brought={}/{} switchedOn={}/{} handOffs={}/{} friendlyHandOffs={}/{} handOffsBackedOff={}/{} pauseHandOffs={} pausedFor={:.1f} delayMs={}-{} gear={}/{} rolls={}/{}/{}/{}/{} refusals={} gaveUp={}/{} cmds={}/{} busy={} rereg={} released={} keptOffStory={} notBroughtOwnerFar={} notBroughtBusy={} notBroughtOverOwnerFar={} frames={}/{} framesMade={}/{}/{} framesWaiting={} frameStates={} framesMoved={}/{} frameGaveUp={} ghostsCleared={} commandBench={:08X} commanding={} settlerTakeovers={} spawnFights={} effectHolds={}/{}/{}/{}/{}/{}/{} actorMods={}/{}/{}/{}/{}/{}/{} modsNoScript={} framesNotShown={}", owned.size(),
 			fastNpcs, mirrors.size(), puppeted, owners.size(), talkingTo, conversations, talksRefused, talksForced, localFallbacks, fallbackWhy[std::to_underlying(NpcPlace::Lost::kElsewhere)], fallbackWhy[std::to_underlying(NpcPlace::Lost::kSilent)],
 			fallbackWhy[std::to_underlying(NpcPlace::Lost::kFar)], fallbacksPaused, snapBacks, snapBackMax, holds, holdsRanOut, holdMax, holdsForLoad, hands.Changes(), hands.Quick(), ownedBlocked.size(), fightingStandIns,
 			broughtOver, broughtIn, switchedOn, switchedOnParents, handOffs, handOffsCameBack, friendlyHandOffs, friendlyCameBack, handOffBook.BackedOffCount(), handOffsExcused, pauseHandOffs, std::chrono::duration<float>(stoppedFor).count(), minDelay, maxDelay, gearSent, gearApplied, rollsSent, rolls.Size(), rollsWritten, rollsKept, factionsSet, claimBook.Refusals(), switchOns.GaveUp(), bringIns.GaveUp(), meter.Last(), meter.Most(), meter.BusyFrames(), meter.Registrations(), meter.Releases(),
-			keptOffStory, notBroughtOwnerFar, notBroughtBusy, notBroughtOverOwnerFar, ownedFrames, standingFrames.size(), sharedMade, standingMade.size(), usedMade.size(), frameStates, framesNudged, framesBrought, frameBrings.GaveUp(), ghostsCleared, commandBench, commanding.size(), settlerTakeovers, claimBook.SpawnFights(), effectHolds, effectHold.Size(), effectsBooked, EffectWatch::Activations(), EffectWatch::TerminalActors(), EffectWatch::Hacks(), EffectWatch::Effects(), modWork.size(), modCalls, modCallsLate, modCallsRefused, modsMatched, modsGaveUp, modCallBook.Outstanding(), modNoScript.size(), framesNotShown) +
+			keptOffStory, notBroughtOwnerFar, notBroughtBusy, notBroughtOverOwnerFar, ownedFrames, standingFrames.size(), sharedMade, standingMade.size(), usedMade.size(), madeWaiting, frameStates, framesNudged, framesBrought, frameBrings.GaveUp(), ghostsCleared, commandBench, commanding.size(), settlerTakeovers, claimBook.SpawnFights(), effectHolds, effectHold.Size(), effectsBooked, EffectWatch::Activations(), EffectWatch::TerminalActors(), EffectWatch::Hacks(), EffectWatch::Effects(), modWork.size(), modCalls, modCallsLate, modCallsRefused, modsMatched, modsGaveUp, modCallBook.Outstanding(), modNoScript.size(), framesNotShown) +
 		       // gearRolled: copies dressed to their owner's roll (RolledGear.h): dressings that changed something/items taken/given/copies left to
 		       // their own gear (a companion's, a settler's)/given up on/looks that found a dressed copy changed since by the engine (CheckRolled).
 		       // dressEquips: the copies' dressings' equips and unequips without the engine's sound/with it (the equip manager refused one).
@@ -4455,6 +4515,7 @@ namespace NpcSync
 		       // names: names our game reported/put on our references (SyncNames).
 		       std::format(" npcNames={}/{}", namesSaid, namesPut) +
 		       // talkReplays: our Es on copies played again once ours/granted ones not played (TalkReplay.h).
-		       std::format(" talkReplays={}/{}", talkReplays, talkReplaysDropped);
+		       // companionWaits: our companion's claims held back while a friend talks to it, each stretch once.
+		       std::format(" companionWaits={} talkReplays={}/{}", companionWaits, talkReplays, talkReplaysDropped);
 	}
 }

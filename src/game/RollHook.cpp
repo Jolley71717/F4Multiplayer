@@ -722,6 +722,11 @@ namespace RollHook
 		REX::INFO("RollHook: session {:016X}, NPC level rule {} ({})", a_sessionId, SessionLevel::Name(a_rule), installed ? (enabled ? "hooked" : "off after a fault") : "not hooked");
 	}
 
+	void OnRule(Protocol::NpcLevelRule a_rule)
+	{
+		rule = static_cast<std::uint8_t>(a_rule);
+	}
+
 	void SetSessionWorld(const Protocol::SessionWorld& a_world)
 	{
 		if (sessionLevel.exchange(a_world.level) != a_world.level) {

@@ -10,9 +10,11 @@
 #include <vector>
 
 #include "Protocol.h"
+#include "game/PingGestures.h"
 
-// Pings ("look at this"): what the crosshair is on, how long a ping is shown, and how often a player may ping. Kept
-// free of the game so it can be tested; Party.cpp casts the ray, lists what is near it and draws the result.
+// Pings: what the crosshair is on, which pings are shown and for how long, and where their marks go on the screen. What
+// the key means is PingGestures.h. Kept free of the game so it can be tested; Party.cpp casts the ray and lists what is
+// near it, Compass.cpp and UiPingHud.cpp draw the result.
 namespace PingRules
 {
 	using namespace std::chrono_literals;
@@ -22,7 +24,7 @@ namespace PingRules
 	inline constexpr auto LIFETIME = 15s;
 	// The least time between two of a player's pings, pressed. More than the server's limit by arrival
 	// (Protocol::PING_SERVER_GAP, Server.cpp's handlePing) by more than the network's jitter, so a ping our player sees on
-	// their own compass is one the server passes on too.
+	// their own screen is one the server passes on too.
 	inline constexpr auto MIN_GAP = 1s;
 	static_assert(MIN_GAP - Protocol::PING_SERVER_GAP >= 200ms, "the server must pass on every ping a game sends");
 	// How far the crosshair reaches (about 140 m). Past that, or at the sky, the ping is where the player stands.
@@ -68,6 +70,19 @@ namespace PingRules
 		const float pitch = -(std::isfinite(a_angleX) ? std::clamp(a_angleX, -1.55f, 1.55f) : 0.0f);
 		const float flat = std::cos(pitch);
 		return { a_from, { std::sin(heading) * flat, std::cos(heading) * flat, std::sin(pitch) } };
+	}
+
+	// The ray through the middle of the screen, where the crosshair is, from the camera the game draws the world with: its
+	// place and the way it looks (the first row of its rotation). In third person that camera turns about the player, so
+	// their own heading may point somewhere else. Nothing if either is no number, or the way is no direction.
+	[[nodiscard]] inline std::optional<Ray> CameraRay(const Vec& a_at, const Vec& a_forward)
+	{
+		const float length = std::hypot(a_forward.x, a_forward.y, a_forward.z);
+		if (!std::isfinite(a_at.x) || !std::isfinite(a_at.y) || !std::isfinite(a_at.z) || (a_at.x == 0.0f && a_at.y == 0.0f && a_at.z == 0.0f) ||
+			!std::isfinite(length) || length < 0.5f) {
+			return std::nullopt;
+		}
+		return Ray{ a_at, { a_forward.x / length, a_forward.y / length, a_forward.z / length } };
 	}
 
 	[[nodiscard]] inline Vec Along(const Ray& a_ray, float a_distance)
@@ -136,9 +151,17 @@ namespace PingRules
 	// One player's ping as shown: until when, and where the target is now (Party moves it with an NPC it follows).
 	struct Mark
 	{
-		Protocol::Ping    ping;
-		Clock::time_point until{};
+		Protocol::Ping        ping;
+		Clock::time_point     until{};
+		PingGestures::Meaning meaning = PingGestures::Meaning::kLook;
+		bool                  told = false;  // the HUD's line about it is out
 	};
+
+	// How a ping reads: "look here" at an item lying in the world is "loot".
+	[[nodiscard]] inline PingGestures::Reading ReadingOf(const Mark& a_mark)
+	{
+		return PingGestures::ReadingOf(a_mark.meaning, a_mark.ping.kind == Protocol::PingKind::kItem);
+	}
 
 	// The pings shown, at most one per player: a player's next ping replaces their last, and each goes after
 	// LIFETIME.
@@ -148,6 +171,24 @@ namespace PingRules
 		void Add(const Protocol::Ping& a_ping, Clock::time_point a_now)
 		{
 			marks[a_ping.playerId] = { a_ping, a_now + LIFETIME };
+		}
+
+		// What a player's ping means, or that it is gone. About one that isn't up any more it is nothing.
+		void Word(const Protocol::PingWord& a_word)
+		{
+			const auto it = marks.find(a_word.playerId);
+			if (it == marks.end()) {
+				return;
+			}
+			if (a_word.word == Protocol::PingWord::GONE) {
+				marks.erase(it);
+				return;
+			}
+			const auto meaning = PingGestures::MeaningOf(a_word.word);
+			if (it->second.meaning != meaning) {
+				it->second.meaning = meaning;
+				it->second.told = false;
+			}
 		}
 
 		void Expire(Clock::time_point a_now)
@@ -181,34 +222,103 @@ namespace PingRules
 		std::map<std::uint32_t, Mark> marks;
 	};
 
-	// Our own player's pings: one per MIN_GAP. A press sooner is let go (the server would drop it anyway).
-	class Limiter
+	// How far above a ping's place its mark hangs: over the head of a person or a creature (whose place is at the feet), and
+	// a little over anything else.
+	[[nodiscard]] inline Vec MarkSpot(const Protocol::Ping& a_ping)
 	{
-	public:
-		[[nodiscard]] bool Try(Clock::time_point a_now)
-		{
-			if (last && a_now - *last < MIN_GAP) {
-				++refused;
-				return false;
-			}
-			last = a_now;
-			return true;
-		}
+		const bool stands = a_ping.kind == Protocol::PingKind::kActor || a_ping.kind == Protocol::PingKind::kPlayer;
+		return { a_ping.x, a_ping.y, a_ping.z + (stands ? 150.0f : 25.0f) };
+	}
 
-		void Reset()
-		{
-			last.reset();
-		}
+	// The crosshair counts as on a mark within this angle of it: about the size it is drawn at.
+	inline constexpr float MARK_ANGLE_DEGREES = 2.5f;
 
-		[[nodiscard]] std::uint32_t Refused() const
-		{
-			return refused;
-		}
+	[[nodiscard]] inline bool OnMark(const Ray& a_ray, const Vec& a_mark)
+	{
+		const Vec   v{ a_mark.x - a_ray.from.x, a_mark.y - a_ray.from.y, a_mark.z - a_ray.from.z };
+		const float length = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+		const float along = v.x * a_ray.direction.x + v.y * a_ray.direction.y + v.z * a_ray.direction.z;
+		return std::isfinite(length) && length > 1.0f && along >= length * std::cos(MARK_ANGLE_DEGREES * 3.14159265f / 180.0f);
+	}
 
-	private:
-		std::optional<Clock::time_point> last;
-		std::uint32_t                    refused = 0;
+	// The engine's projection of a point (HUDMenuUtils::WorldPtToScreenPt3): x from the left edge and y from the bottom one,
+	// 0 to 1 across the screen, z between 0 and 1 for a point in front of the camera. It divides by how far in front or
+	// behind the point is, without the sign, so for one behind x and y are still off to its side. All 0: it is square to the
+	// side of the camera, and the engine says nothing.
+	struct Screen
+	{
+		float x = 0.0f;
+		float y = 0.0f;
+		float z = 0.0f;
 	};
+
+	// The part of a movie's stage that is on the screen, in its own units.
+	struct Stage
+	{
+		float left = 0.0f;
+		float top = 0.0f;
+		float right = 1280.0f;
+		float bottom = 720.0f;
+	};
+
+	// Marks stay this far inside the screen: clear of its edges, and at the bottom of the compass and the meters.
+	inline constexpr float EDGE = 60.0f;
+	inline constexpr float EDGE_BOTTOM = 130.0f;
+
+	// Where a mark is drawn. edge: its spot is out of view, and it waits at the edge on the side to turn to; angle: that
+	// way, in degrees as Flash turns things (0 to the right, 90 down).
+	struct Drawn
+	{
+		float x = 0.0f;
+		float y = 0.0f;
+		bool  edge = false;
+		float angle = 0.0f;
+	};
+
+	// Nothing for a spot that is no number. The engine's projection says where, or which way; where it says nothing the way
+	// is taken from the look.
+	[[nodiscard]] inline std::optional<Drawn> Place(const Ray& a_look, const Vec& a_mark, const Screen& a_screen, const Stage& a_stage)
+	{
+		if (!IsFinite(a_mark) || !IsFinite(a_look.from) || !IsFinite(a_look.direction)) {
+			return std::nullopt;
+		}
+		const float width = a_stage.right - a_stage.left;
+		const float height = a_stage.bottom - a_stage.top;
+		const float middleX = a_stage.left + width / 2.0f;
+		const float middleY = a_stage.top + height / 2.0f;
+		const float left = a_stage.left + EDGE;
+		const float right = a_stage.right - EDGE;
+		const float top = a_stage.top + EDGE;
+		const float bottom = a_stage.bottom - EDGE_BOTTOM;
+		float       dx = 0.0f;
+		float       dy = 0.0f;
+		if (IsFinite({ a_screen.x, a_screen.y, a_screen.z }) && (a_screen.x != 0.0f || a_screen.y != 0.0f || a_screen.z != 0.0f)) {
+			const float x = a_stage.left + a_screen.x * width;
+			const float y = a_stage.top + (1.0f - a_screen.y) * height;
+			if (a_screen.z > 0.0f && a_screen.z < 1.0f && x >= left && x <= right && y >= top && y <= bottom) {
+				return Drawn{ x, y };
+			}
+			dx = x - middleX;
+			dy = y - middleY;
+		} else {
+			// The look's own right and up: level, and square to both.
+			const Vec&  f = a_look.direction;
+			const float flat = (std::max)(std::sqrt(f.x * f.x + f.y * f.y), 0.001f);
+			const Vec   side{ f.y / flat, -f.x / flat, 0.0f };
+			const Vec   up{ side.y * f.z, -side.x * f.z, side.x * f.y - side.y * f.x };
+			const Vec   v{ a_mark.x - a_look.from.x, a_mark.y - a_look.from.y, a_mark.z - a_look.from.z };
+			dx = v.x * side.x + v.y * side.y;
+			dy = -(v.x * up.x + v.y * up.y + v.z * up.z);
+		}
+		if (std::abs(dx) < 0.001f && std::abs(dy) < 0.001f) {
+			dy = 1.0f;  // straight behind: either way is as good
+		}
+		// From the middle that way to the edge.
+		const float toX = dx > 0.0f ? (right - middleX) / dx : dx < 0.0f ? (left - middleX) / dx : 1.0e9f;
+		const float toY = dy > 0.0f ? (bottom - middleY) / dy : dy < 0.0f ? (top - middleY) / dy : 1.0e9f;
+		const float far = (std::min)(toX, toY);
+		return Drawn{ std::clamp(middleX + dx * far, left, right), std::clamp(middleY + dy * far, top, bottom), true, std::atan2(dy, dx) * 180.0f / 3.14159265f };
+	}
 
 	// Which of the eight compass points (0 N, 1 NE ... 7 NW) an offset points to: dx east, dy north. 0 for an offset
 	// that is not a number.

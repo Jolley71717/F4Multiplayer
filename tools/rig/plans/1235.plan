@@ -1,0 +1,26 @@
+# 1235.plan: PR #1235, pings of three kinds. Run on the Intel PC:
+#     bash tools/rig/runplan.sh tools/rig/plans/1235.plan --build --pr 1235
+# About 14 minutes, one pass. The build needs PingHud.swf in Data/Interface/F4Multiplayer of both games: a partner build brings only the DLL.
+#
+# CLAIM    Look here, enemy here and going here are drawn in both games under the crosshair, in first and third person, and can be taken away.
+# HAPPENED The log's own line of each ping; the line on the host's HUD is read only while the host moves (the idle camera of the game hides the HUD).
+# OTHER WAY The same code; the marks on the host's screen can't be pictured while the PC is locked.
+# BACK     The key of the ping as before, what was placed is removed. Nothing is saved.
+# Not covered: a double tap and a hold by a real key, the side buttons of a mouse.
+title  pings of three kinds, in first and third person
+cell   SanctuaryExt
+restore latest
+step kinds
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/pings.sh
+expect exit 0 -- look, loot, enemy, going, the edge, taken away
+step camera
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/pings-camera.sh
+expect exit 0 -- under the crosshair with the camera turned away from the body
+step idle
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/pings-idle.sh
+expect exit 0 -- each line on the HUD of the host while it moves, none in the idle camera
+report host 'Party: player [0-9]+ pinged|Party: player [0-9]+.s ping'
+report vm 'Party: (pinged|our ping)'

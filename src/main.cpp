@@ -4,9 +4,11 @@
 #include "game/GameClock.h"
 #include "game/UiMainMenuEntry.h"
 #include "game/UiPanel.h"
+#include "game/UiPingHud.h"
 #include "game/UiTalkHud.h"
 #include "game/AutoSave.h"
 #include "game/BodySave.h"
+#include "game/BoneStrengths.h"
 #include "game/Equipment.h"
 #include "game/Downed.h"
 #include "game/Drops.h"
@@ -28,6 +30,8 @@
 #include "game/FrameWatch.h"
 #include "game/GhostLedger.h"
 #include "game/GpuWatch.h"
+#include "game/CreatureKills.h"
+#include "game/GrabSync.h"
 #include "game/Hotkeys.h"
 #include "game/Hud.h"
 #include "game/InputGate.h"
@@ -41,6 +45,7 @@
 #include "game/UiPages.h"
 #include "game/MenuWatch.h"
 #include "game/OpenMenus.h"
+#include "game/Radio.h"
 #include "game/RealTime.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
@@ -646,6 +651,7 @@ namespace
 			}
 			UiPanel::Register();  // the multiplayer menu of our own, before the main menu can open it
 			UiTalkHud::Register();
+			UiPingHud::Register();
 			Hud::Install();  // the loading screen watcher, for the frame and the hang watch too
 			ExitMusic::Install();  // quitting crashed in the cells' music check after the region state was gone
 			ExitTexture::Install();  // and in the game's exit handlers, on a texture handle the texture database outlived
@@ -706,6 +712,7 @@ namespace
 						step("the strays", [] { SaveGuard::BeforeLoad(); });  // after DespawnAll (OnBeforeSaveOrLoad): what of ours is on its way out as the load comes
 						step("the frame copies", [] { RemotePlayers::BeforeLoad(); });  // after DespawnAll too: who was being sent out of a friend's frame copy is forgotten
 						step("the lit copies", [] { WorkshopSync::BeforeLoad(); });  // before the load's threads make its lights (LightPoweredHook)
+						step("the radio", [] { Radio::BeforeLoad(); });  // what is held of a station is the old world's
 					},
 					"load");
 			} catch (const std::exception& e) {
@@ -801,8 +808,12 @@ namespace
 				// (WeaponFire::AfterSave waits for the next frame: no console command is sent from the save's own message.)
 				if (OnMainThread()) {
 					Downed::OnAfterSave();
+					CreatureKills::AfterSave();  // a kill the save kept waiting is done
 				} else {
-					MainThread::Post([] { Downed::OnAfterSave(); });
+					MainThread::Post([] {
+						Downed::OnAfterSave();
+						CreatureKills::AfterSave();
+					});
 				}
 			}
 			EndSaveOrLoad(SaveLoadHold::Global().Newest(), "save");
@@ -944,6 +955,10 @@ namespace
 			if (a_onMain) {
 				PERF_SCOPE("UiTalkHud");
 				UiTalkHud::Frame();
+			}
+			if (a_onMain) {
+				PERF_SCOPE("UiPingHud");
+				UiPingHud::Frame();
 			}
 			{
 				PERF_SCOPE("RealTime");
@@ -1361,10 +1376,11 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	}
 	// Before F4SE::Init opens (and empties) the log: the last launches' logs are kept.
 	const auto notKept = Log::RotateBeforeInit(a_f4se->GetSaveFolderName());
-	// 1256 of 2048 bytes used: eighty 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
+	// 1340 of 2048 bytes used: eighty-six 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
 	// calls to the same hook) (WorkshopSync::InstallNumbers' thirteen, one for each figure the
 	// workshop bar asks for; WorkshopSync::InstallSettlers' four (the give-command and InstallTransfers' three);
 	// WorkshopSync::InstallBenchUse's two (the activate event and the workshop key's search);
+	// WorkshopSync::InstallBenchDoor's call and jump share one (workshop mode's start);
 	// TextureWait::Install's one call, LoadStart::Install's two door teleport calls share one, ConsoleQueue::Install's one, PlacePick::Install's one, Face::Install's six share one,
 	// Equipment::InstallFrameUse's two, Equipment::InstallFrameGate's three share one (the container menu's item move), RollHook::Install's one, ItemRollHook::Install's forty-three calls share ten (the
 	// random float, an inventory's start, a container's leveled entries, an outfit, death items, a leveled list, the two
@@ -1373,12 +1389,12 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	// the move button, the menu's Accept, the menu's Store key, the scrap confirmation's Yes, the store box's Yes, the general
 	// pick's run and filter, the wire pick's run and filter, and both picks' casts and hits), CombatReactions::Install's
 	// one, EffectTasks::Install's one, ExitInventory::Install's one, KillBlasts::Install's two share one, Puppets::InstallMoveStep's one,
-	// SyncAnimProbe::Install's two share one, KillMoveSync::InstallXpHook's one,
+	// SyncAnimProbe::Install's two share one, KillMoveSync::InstallXpHook's one, CreatureKills::Install's two,
 	// CellEffects::Install's five calls share four (debris's two share one; an effect's attach, an explosion's strike and its reach one each),
 	// FriendBlasts::Install's five share three (the explosion's targets' one call, and a hazard's NPCs' and its player's two each),
 	// FriendBot::Install's two share one (dev channel only), AutoSave::Install's nine share five (the save gate, the three kinds of save it tells apart, and the exit save's name),
 	// Storage::InstallGather's two share one,
-	// VatsTargets::Install's four share one, Downed::Install's ten share one, EventTap::Install's two share one), HavokGuard::Install's
+	// VatsTargets::Install's four share one, BoneStrengths::Install's eight share three, Downed::Install's ten share one, EventTap::Install's two share one), HavokGuard::Install's
 	// two detours (2 x 56), and
 	// InertShots::Install's jump (a 14-byte branch stub and a 10-byte continuation) and its impact check's four calls (sharing one stub).
 	// The engine trace (src/trace) takes none of it: its stubs are in 64 KB of its own near the game's code.
@@ -1434,11 +1450,14 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	ActivateWatch::Install();    // dev channel only: the player's activate presses can be logged (controls watch; ActivateWatch.h)
 	SyncAnimMark::InstallConstructorFix();  // no actor built from now on starts marked as in a synced animation
 	SyncAnimProbe::Install();    // paired animations (kill moves) seen as they start, for KillMoveSync (and logged with the dev channel)
+	GrabSync::Install();         // a paired clip's own stop, which tells a creature's grab played to its end from one cut off (PlayerGrabs.h)
+	CreatureKills::Install();    // a creature's kill move can play on a player its blow would put down, who goes down as it ends (KillPairs.h)
 	KillMoveSync::InstallXpHook();  // a friend's kill move replayed here doesn't also give our player its kill XP (KillMoves.h)
 	KillBlasts::Install();       // the console's kill (which lands a friend's game's deaths here) and Papyrus's Actor.Kill crashed on a torso with no limb value: a flying ant swarm's (KillBlast.h)
 	CellEffects::Install();      // debris, effects and explosions thrown in a cell that isn't loaded here are left out: a quest stage that cripples a robot far away crashed the game (CellEffect.h)
 	WeaponFire::SetHandThrowables(Config::Get().grenadeInHand);  // a friend's grenade in their stand-in's hand (HandThrowable.h)
 	WeaponFire::SetShotTrails(Config::Get().friendShotTrails);  // a friend's plain bullet or beam flies inert (AttackKind::ShotReplay)
+	BoneStrengths::Install();  // the game's table of face strengths is changed by one thread at a time (BoneStrengths.h)
 	Face::Install();         // friends' stand-ins get their own head, built the way the player's is (FaceHeads.h)
 	VatsTargets::Install();  // VATS never targets a friend's stand-in (bVatsSkipsFriends; VatsTargetRules.h)
 	Downed::Install();       // the camera's way back from a down never loops on its own transition (DownRules::Camera::Pushed)
@@ -1457,6 +1476,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	WorkshopSync::InstallPicks();     // the host's pieces at its settlement can be wired by a friend, never grabbed, stored or scrapped (SharedWorkshop.h)
 	WorkshopSync::InstallSettlers();  // a friend's job for one of the host's settlers is asked of the host's game (SettlerRequests.h)
 	WorkshopSync::InstallBenchUse();  // a friend's E at the host's workbench opens workshop mode there, their game claiming nothing
+	WorkshopSync::InstallBenchDoor();  // workshop mode stays shut at the host's settlements for a friend the host doesn't let build
 	WorkshopSync::InstallScrapAll();  // the console's ScrapAll is refused on a friend's game in a session (it scraps the host's pieces there alone)
 	VirtualPad::Install();  // the dev channel's virtual gamepad: the game's XInput imports (dev channel only)
 	UiMainMenuEntry::Install();  // a Multiplayer entry in the main and pause menus, after Load (UiMainMenuPlace.h)

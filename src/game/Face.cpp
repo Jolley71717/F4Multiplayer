@@ -1,6 +1,7 @@
 #include "game/Face.h"
 
 #include "Config.h"
+#include "game/BoneStrengths.h"
 #include "game/EngineRefs.h"
 #include "game/HookChain.h"
 #include "trace/Mark.h"
@@ -496,14 +497,14 @@ namespace Face
 			// Drawn at the strength their own game draws them at, not the settler's the duplicate came with (FaceHeads.h).
 			const auto  player = RE::PlayerCharacter::GetSingleton();
 			const auto  ours = player ? player->GetNPC() : nullptr;
-			const float want = FaceHeads::BoneStrength(ours ? ours->GetFacialBoneMorphIntensity() : FaceHeads::NO_BONE_STRENGTH);
-			const float had = npc->GetFacialBoneMorphIntensity();
+			const float want = FaceHeads::BoneStrength(ours ? BoneStrengths::Of(*ours) : FaceHeads::NO_BONE_STRENGTH);
+			const float had = BoneStrengths::Of(*npc);
 			if (had != want) {
 				static REL::Relocation<void (*)(RE::TESNPC*, float)> setStrength{ SET_BONE_STRENGTH };
 				setStrength(npc, want);
 				++strengths;
 			}
-			strength = std::format(", bone sculpt drawn at strength {:.2f} (the copy came with {:.2f}, ours is {:.2f})", npc->GetFacialBoneMorphIntensity(), had, want);
+			strength = std::format(", bone sculpt drawn at strength {:.2f} (the copy came with {:.2f}, ours is {:.2f})", BoneStrengths::Of(*npc), had, want);
 		}
 
 		std::size_t tintCount = 0;

@@ -30,11 +30,11 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Going down and being helped up | Synced | A lethal hit knocks you down; a friend has 45 seconds to help you up. The host sets the rules. |
 | Crawling while down | Synced | The host's `bDownedCrawl`, off by default and experimental. |
 | Dying | Your own | Dying loads your own last save. You can't save while you're down (no quicksave, pause-menu save or autosave), so bleeding out never stands you back up on the spot. The host can have everyone autosave as they go down (`bSaveOnDown`): that one save is made. |
-| Power armor | Synced | Friends see you get in and out and wear it. A frame you park stands where you left it in their game. A frame placed during play shows the pieces on it in friends' games, and a piece put on or taken off follows. |
+| Power armor | Synced | Friends see you get in and out and wear it. A frame you park stands where you left it in their game. Up to 64 frames per player that were placed during play are shared (12 until 0.36). Each shows the pieces on it in friends' games, and a piece put on or taken off follows. |
 | Borrowing a friend's power armor | Partly | You can ask to borrow a friend's parked frame (their own `bLendPowerArmor`, on by default); it goes back to them where you get out. The loan ends if either of you leaves or you load a save. A piece with a mod made while playing isn't lent. |
 | VATS | Partly | VATS runs in real time in a session, so friends don't stand frozen. The host can keep the game's slow motion, or slow everyone together while anyone is in VATS. VATS never picks a friend (your own `bVatsSkipsFriends`), nor a friend's companion such as Dogmeat unless it turns on you (your own `bVatsSkipsFriendsCompanions`). |
 | Emotes (F2 to F4) | Synced | Point, cheer, clap. Not in power armor. |
-| Ping (F8) | Synced | An enemy, an item, a friend or a spot, on everyone's compass for 15 seconds. |
+| Ping (F8) | Synced | An enemy, an item, a friend or a spot, in the world and on everyone's compass for 15 seconds: look here, enemy here or going here. |
 | Voice chat | Synced | Steam voice, full volume up close and fading with distance. |
 | Sitting and lying down | Partly | Chairs, couches, benches, stools, beds and sleeping bags show. At a workbench, a terminal, a cooking or chemistry station or a work spot, a friend just stands. A vertibird seat isn't shown. |
 | Lockpicking, hacking, looting, talking, crafting | Not yet | No animation: a friend just stands there, and their tag says "[in a menu]". In the Pip-Boy their tag says "[Pip-Boy]" and they glance at their wrist now and then. |
@@ -57,10 +57,11 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Random encounters and ambushes | Partly | Shared, fights and calm meetings alike (traders, travellers). Only the player whose game runs it can talk in it; the others see and hear it. Up to 32 such NPCs per player, 128 per session, are shared at once. |
 | Enemy idle and work animations | Not yet | An NPC run by a friend's game walks and fights, but doesn't play its idle, work or sitting animations (hands up, cowering, sitting) in your game, or greet you. Talking to it works. |
 | An enemy whose player opens a menu | Partly | Its copies stand still for a few seconds, then a friend's game nearby takes it over. |
+| Creatures' kill moves on players | Synced | When a creature's blow would put a player down anyway, its kill move can play on them, and everyone sees it. They go down as it ends, and friends can help them up. The host can turn it off (`bCreatureKillMoves`). |
 | Two hits at the same moment | Not yet | If you and a friend hit the same enemy in the same instant, one of the hits can be lost. |
 | Explosions | Synced | Each goes off once in every game: grenades, mines, traps, cars, barrels, robots' and turrets' death blasts. |
 | Limbs blown off | Not yet | Shown only in the game where it happened, for any creature. |
-| Friendly fire | Synced | Off by default (the host's F1 menu). A friend's grenade or Fat Man shell that lands at your feet hurts you even with it off. |
+| Friendly fire | Synced | Off by default. The host can switch it in the F1 menu while you play, and everyone gets a message. A friend's grenade or Fat Man shell that lands at your feet hurts you even with it off. |
 | Group difficulty | Synced | The host's `iGroupDifficulty` makes enemies tougher for each extra player (off by default). |
 
 ## NPCs and companions
@@ -103,7 +104,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 |---|---|---|
 | Doors | Synced | Opened, closed, locked and unlocked. A door a script or a quest opens nearby too. |
 | Gates and vault doors | Partly | Security gates opened from a terminal, a card reader or a button, and Vault 114's gear door, open for everyone. Some other doors a quest script opens may still open only for the player who opened them. |
-| Elevators | Not yet | Each game runs its own elevator. Doors that open by themselves, the Mechanist's lair doors and Pulowski shelters aren't shared either. |
+| Elevators | Not yet | Each game runs its own elevator. Doors that open by themselves and Pulowski shelters aren't shared either. |
 | Locks | Synced | A lock one of you picks, or opens with a key or a terminal, is open for everyone. |
 | Terminals | Partly | What you read on a terminal is your own. What it opens or unlocks is shared. |
 | Loot in containers and on bodies | Synced | Ammo, aid, food, junk and caps: what one of you takes is gone for the others. A chest and a body start with the same loot in every game (from 0.27.0; not an NPC spawned at run time, nor a chest already rolled in your save before the session). |
@@ -130,6 +131,7 @@ At a settlement the host owns, with the host's `bSharedWorkshop` (on by default)
 | What | Status | Details |
 |---|---|---|
 | Building | Synced | What a friend builds becomes the host's piece: on the host's power grid, counted in the host's settlement and kept in the host's save. The host must be nearby. |
+| Who may build | Synced | The host's `sWhoBuilds`: everyone (the default), only friends the host chooses in the menu, or nobody else. A friend who may not build can't open the workbench there. The friends chosen are kept with the session. |
 | Turrets and robots a friend builds | Not yet | They stay the friend's own pieces. |
 | Scrapping, storing, repairing | Synced | Done by the host's game (`bSharedWorkshopEdit`, on by default). Scrap goes to the host's workbench, which also pays for repairs. Only fully destroyed pieces can be repaired. |
 | Moving pieces | Partly | A friend can move the host's pieces, with what stands on them and their wires, while the host is at the settlement too. A piece snapped on to pass power can't be moved by a friend, nor can one be moved across the edge of a map square. |
@@ -177,10 +179,10 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 |---|---|---|
 | Discovered locations | Synced | A place one of you discovers is on everyone's map, ready for fast travel (your own `bShareMap`). |
 | Friends on the map | Synced | The world map and the local map show friends with their name. You can't fast travel to a friend there (use F7). |
-| Compass | Synced | A marker in each friend's color, in the same interior or the same land. |
+| Compass | Synced | A marker in each friend's color, in the same interior or the same land. An arrow by it says they are above or below you, on the Pip-Boy's maps too. |
 | Map mods | Not yet | A mod's own map page that doesn't line up with the game's map shows no friends. |
 | Inventory, stats, perks, quests list | Your own | Your Pip-Boy is yours. The quests in it move with the shared quests. |
-| Radio | Your own | |
+| Radio | Yes | A station plays the same song and the same DJ line at the same place for everyone who listens to it, with the host's `bSharedRadio` (on by default). Which station you listen to is your own, and so are distress signals and job broadcasts. A station that offers jobs (Radio Freedom) is shared only by players whose jobs are: with `bSyncQuests` or `bSharedRadiants` off, or with the story not shared, it stays your own. The radio on a friend's Pip-Boy is heard from where they stand, unless you already hear that station, and so is an audio holotape they play (heard only: what a tape does to quests happens in its owner's game). Not yet: a subtitle for a DJ line that a friend's game leads. |
 
 ## Saves
 
@@ -202,7 +204,8 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 | DiMA's memories | Your own | |
 | Nuka-World raider jobs | Partly | The jobs to kill or collar a rival boss or a troublemaker are shared as radiant jobs are, between players the raiders follow. The cache jobs and settlement raids stay each player's own. |
 | The add-ons' settlement attacks | Synced | Far Harbor's, Automatron's and Nuka-World's attacks on the host's settlements and outposts are the host's, as other attacks. |
-| Automatron's Mechanist lair and track system doors | Not yet | They open and close in each game on their own. |
+| Automatron's Mechanist lair doors | Synced | A door one player's robot opens is open for everyone, also for a player who comes or joins later. One robot is enough. While you are sealed in for the boss fight, your doors stay shut. |
+| The lair's track system doors and elevator | Not yet | They work in each game on their own. |
 | Workshop add-ons (Contraptions, Vault-Tec, Wasteland Workshop) | Partly | Their pieces are shared as any settlement piece. Machines, elevators and conveyor belts run in their builder's game and show in the others, but what rides on belts isn't shared, and Contraptions' baseball pitcher isn't either. |
 | Mods only one player has | Not yet | What comes from a mod only one of you has (an NPC, an item, a quest, a piece) is left out in the other games. The F1 menu's *Compare mods* page names the mods that differ. |
 

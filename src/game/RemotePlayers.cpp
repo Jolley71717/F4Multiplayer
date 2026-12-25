@@ -1,4 +1,5 @@
-﻿#include "game/RemotePlayers.h"
+﻿#include "game/RadioTogether.h"
+#include "game/RemotePlayers.h"
 #include "game/ArmorFrames.h"
 #include "trace/Mark.h"
 #include "game/ClickWatch.h"
@@ -16,6 +17,7 @@
 #include "game/FriendLight.h"
 #include "game/FriendPlace.h"
 #include "game/GameStop.h"
+#include "game/GrabSync.h"
 #include "game/GraphInfo.h"
 #include "game/HeldCopy.h"
 #include "game/Hud.h"
@@ -150,6 +152,7 @@ namespace RemotePlayers
 			std::uint32_t        registeredId = 0;
 			std::uint8_t         health = 100;
 			bool                 downed = false;
+			bool                 healthTold = false;  // by their game as it is now: not before their first status, nor from a load's start until the first after it
 			std::string          shownName;  // the name tag currently on the stand-in
 			Clock::time_point    knownAt{};    // when we first heard of them
 			bool                 lightOn = false;  // their Pip-Boy light
@@ -1883,6 +1886,10 @@ namespace RemotePlayers
 		constexpr auto HOLD_LOG_INTERVAL = 10s;
 		void CheckHold(RemotePlayer& a_player, RE::Actor* a_actor, const RE::NiPoint3& a_target, float a_speed, Clock::time_point a_now)
 		{
+			if (GrabSync::Has(a_actor)) {
+				a_player.lastTarget.reset();  // the pair places it; afresh once it is over
+				return;
+			}
 			const auto last = a_player.lastTarget;
 			a_player.lastTarget = a_target;
 			if (!last || !a_actor->Get3D()) {
@@ -2257,6 +2264,7 @@ namespace RemotePlayers
 		void DeleteActor(RemotePlayer& a_player)
 		{
 			DeleteLight(a_player);
+			RadioTogether::BeforeStandInDeleted(a_player.actor.get_handle());
 			const auto actor = GetActor(a_player);
 			EndClimb(a_player, actor);
 			// Whoever fights it as it goes is turned on the next one for this friend (StandInSilence::Book, TurnFoes): left
@@ -3224,6 +3232,7 @@ namespace RemotePlayers
 			return;
 		}
 		++loadsHeard;
+		remote.healthTold = false;  // a death's load brings them back up, before their next status says so
 		REX::INFO("RemotePlayers: player {}'s game starts {} (their last state before it is {}): their stand-in goes, and the NPCs their game runs are held still until a later state of theirs comes",
 			a_notice.playerId, LoadingNotice::KindName(a_notice.kind), a_notice.lastSequence);
 	}
@@ -3255,7 +3264,20 @@ namespace RemotePlayers
 		if (const auto it = players.find(a_id); it != players.end()) {
 			it->second.health = a_percent;
 			it->second.downed = a_downed;
+			// One that comes while they still load may be from before it.
+			it->second.healthTold = !it->second.loading.Now(Clock::now());
 		}
+	}
+
+	bool NobodyLeftToHelp()
+	{
+		static std::vector<DownRules::FriendSeen> seen;  // main thread, every frame
+		seen.clear();
+		const auto now = Clock::now();
+		for (const auto& [id, remote] : players) {
+			seen.push_back({ .downed = remote.downed, .health = remote.health, .loading = remote.loading.Now(now).has_value(), .told = remote.healthTold });
+		}
+		return DownRules::NobodyLeft(seen);
 	}
 
 	void PlayShot(std::uint32_t a_id, std::uint32_t a_sound, const ShotAim::Sent& a_aim, std::uint32_t a_projectile)

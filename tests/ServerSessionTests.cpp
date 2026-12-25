@@ -273,12 +273,7 @@ TEST("server session: the wrong password is rejected, the right one gets in")
 	// No password at all: nothing proves one, so the joiner is asked to (kChallenge) and never gets in.
 	f.fake->Connect(2);
 	f.fake->Deliver(2, Protocol::Encode(Fixture::MakeHello("Nobody")));
-#ifdef _WIN32
 	CHECK(f.fake->WaitFor(2, Type(MT::kChallenge)));
-#else
-	// Off Windows the challenge can't be made (common/JoinProof.cpp): the joiner is refused instead.
-	CHECK(f.fake->WaitFor(2, Type(MT::kReject)));
-#endif
 	CHECK(Count(f.fake->Take(2), MT::kWelcome) == 0u);
 
 	auto right = Fixture::MakeHello("Alice");
@@ -1505,10 +1500,10 @@ TEST("server session: XP from a connection without a hello is not shared")
 
 // ---- pings, lines, heartbeats ------------------------------------------------------------
 
-TEST("server session: pings are passed on at most once a second")
+TEST("server session: two pings at once are passed on, then one per PING_SERVER_GAP")
 {
 	Fixture f;
-	f.HoldClock();  // the second is the server clock's: a busy PC can't make the pings later than the test means
+	f.HoldClock();  // the gaps are the server clock's: a busy PC can't stretch them
 	const auto alice = f.Join(1, Fixture::MakeHello("Alice"));
 	REQUIRE(alice);
 	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
@@ -1519,11 +1514,11 @@ TEST("server session: pings are passed on at most once a second")
 	ping.x = 1.0f;
 	ping.y = 2.0f;
 	ping.z = 3.0f;
-	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
-	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
-	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
+	for (int i = 0; i < 4; ++i) {
+		f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
+	}
 	auto pinged = OfType(Settle(f, 2), MT::kPinged);
-	REQUIRE(pinged.size() == 1);
+	REQUIRE(pinged.size() == 2);
 	const auto relayed = Protocol::DecodePing(pinged[0]);
 	REQUIRE(relayed);
 	CHECK(relayed->playerId == alice->playerId);
@@ -1531,33 +1526,91 @@ TEST("server session: pings are passed on at most once a second")
 	CHECK(relayed->worldspace == 0x3C);
 	CHECK(OfType(f.fake->Take(1), MT::kPinged).empty());
 
-	f.Advance(900ms);
+	f.Advance(Protocol::PING_SERVER_GAP - 50ms);
+	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
+	CHECK(OfType(Settle(f, 2), MT::kPinged).empty());
+	f.Advance(100ms);
+	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
 	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
 	CHECK(OfType(Settle(f, 2), MT::kPinged).size() == 1);
 }
 
-TEST("server session: a ping pressed a second after the last that arrives a little early is passed on too")
+TEST("server session: a word about a ping goes to the others as the sender's, and only about a ping of theirs")
 {
-	// The game spaces pings a second apart by key press (PingRules::MIN_GAP); the network brings one sooner or later.
 	Fixture f;
-	f.HoldClock();  // the gaps are the server clock's: a busy PC can't stretch them
-	REQUIRE(f.Join(1, Fixture::MakeHello("Alice")));
-	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	f.HoldClock();
+	const auto alice = f.Join(1, Fixture::MakeHello("Alice"));
+	const auto bob = f.Join(2, Fixture::MakeHello("Bob"));
+	REQUIRE(alice);
+	REQUIRE(bob);
 	f.fake->Take(1);
 
+	const auto say = [&](PeerId a_from, std::uint32_t a_whose, std::uint8_t a_word) {
+		f.fake->Deliver(a_from, Protocol::Encode(Protocol::PingWord{ a_whose, a_word }, MT::kPingWord));
+	};
 	Protocol::Ping ping;
 	ping.worldspace = 0x3C;
-	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
-	REQUIRE(OfType(Settle(f, 2), MT::kPinged).size() == 1);
 
-	// The next, its press a second later, comes 150 ms early (the first was slow on the way).
-	f.Advance(850ms);
-	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
-	CHECK(OfType(Settle(f, 2), MT::kPinged).size() == 1);
+	say(1, alice->playerId, 1);  // she has no ping up
+	CHECK(OfType(Settle(f, 2), MT::kPingWordOf).empty());
 
-	// One sooner than the server's gap is still dropped.
 	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
-	CHECK(OfType(Settle(f, 2), MT::kPinged).empty());
+	say(1, bob->playerId, 1);  // about her own, whoever it names
+	auto words = OfType(Settle(f, 2), MT::kPingWordOf);
+	REQUIRE(words.size() == 1);
+	CHECK((Protocol::DecodePingWord(words[0]) == Protocol::PingWord{ alice->playerId, 1 }));
+	CHECK(OfType(f.fake->Take(1), MT::kPingWordOf).empty());
+	say(2, alice->playerId, Protocol::PingWord::GONE);  // Bob can't take hers away
+	CHECK(OfType(Settle(f, 1), MT::kPingWordOf).empty());
+
+	say(1, 0, Protocol::PingWord::GONE);
+	say(1, 0, 2);  // gone already
+	words = OfType(Settle(f, 2), MT::kPingWordOf);
+	REQUIRE(words.size() == 1);
+	CHECK((Protocol::DecodePingWord(words[0]) == Protocol::PingWord{ alice->playerId, Protocol::PingWord::GONE }));
+
+	// A flood of them: what is left of the burst, then two per ping's gap.
+	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
+	for (int i = 0; i < 20; ++i) {
+		say(1, 0, static_cast<std::uint8_t>(1 + i % 2));
+	}
+	CHECK(OfType(Settle(f, 2), MT::kPingWordOf).size() == Protocol::PING_WORD_BURST - 2);
+	f.Advance(Protocol::PING_SERVER_GAP + 10ms);
+	for (int i = 0; i < 20; ++i) {
+		say(1, 0, static_cast<std::uint8_t>(1 + i % 2));
+	}
+	CHECK(OfType(Settle(f, 2), MT::kPingWordOf).size() == 2);
+}
+
+TEST("server session: a word about a ping the server refused changes nothing of the one before it, and takes it away when it is gone")
+{
+	Fixture f;
+	f.HoldClock();
+	REQUIRE(f.Join(1, Fixture::MakeHello("Alice")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	Protocol::Ping ping;
+	ping.worldspace = 0x3C;
+	const auto say = [&](std::uint8_t a_word) { f.fake->Deliver(1, Protocol::Encode(Protocol::PingWord{ 0, a_word }, MT::kPingWord)); };
+
+	for (std::uint32_t i = 0; i < Protocol::PING_SERVER_BURST; ++i) {
+		f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
+	}
+	CHECK(OfType(Settle(f, 2), MT::kPinged).size() == Protocol::PING_SERVER_BURST);
+	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));  // one too many
+	say(1);
+	auto sent = Settle(f, 2);
+	CHECK(OfType(sent, MT::kPinged).empty());
+	CHECK(OfType(sent, MT::kPingWordOf).empty());
+	say(Protocol::PingWord::GONE);
+	CHECK(OfType(Settle(f, 2), MT::kPingWordOf).size() == 1);
+
+	// The next one that goes on has its words again.
+	f.Advance(Protocol::PING_SERVER_GAP + 10ms);
+	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
+	say(1);
+	sent = Settle(f, 2);
+	CHECK(OfType(sent, MT::kPinged).size() == 1);
+	CHECK(OfType(sent, MT::kPingWordOf).size() == 1);
 }
 
 TEST("server session: a ping reaches the others with what it names, as the sender's, and a malformed one goes nowhere")
