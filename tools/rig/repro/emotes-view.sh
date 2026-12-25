@@ -34,7 +34,9 @@ say "host $(dc host pos)"; say "vm $(dc vm pos)"
 for i in 1 2 3 4 5; do [ "$(cam)" != 0 ] && break; dc vm focus >/dev/null; dc vm "mouse wheel -120" >/dev/null; sleep 1.2; done; [ "$(cam)" != 0 ] || verdict VOID "the friend's camera did not go to third person"
 one vm own-sit "Sit on the ground" 21 0; one vm own-push-ups "Push-ups" 21 0; one vm own-pray "Kneel and pray" 21 0; one vm own-cower "Cower" 21 0
 
-say "==== with a weapon out"; dc vm "console player.additem 00004822 1" >/dev/null; dc vm "console player.equipitem 00004822" >/dev/null; sleep 1; dc vm "draw on" >/dev/null; sleep 3
+say "==== with a weapon out"; dc vm "console player.additem 00004822 1" >/dev/null; dc vm "console player.additem 0001F276 100" >/dev/null; dc vm "console player.equipitem 00004822" >/dev/null
+out() { dc vm equipped | grep -q "drawn=true"; }; for i in 1 2 3 4; do sleep 1.5; out && break; dc vm "draw on" >/dev/null; sleep 2.5; out && break; rkey vm 0x52 80; done
+out && say "the gun is out: $(dc vm equipped | cut -c1-120)" || bad "the gun did not come out, so that pose was not tested with one: $(dc vm equipped | cut -c1-120)"
 say "$(dc vm controls | cut -c1-200)"; one vm armed-sit "Sit on the ground" 21 0; dc vm "draw off" >/dev/null; sleep 2
 
 say "==== from first person"
