@@ -385,6 +385,31 @@ namespace SafeSpots
 			       InputLayers::Lets(RE::UserEvents::USER_EVENT_FLAG::kMovement);
 		}
 
+		// What keeps our player from being at peace (Calm), for the log. Empty: nothing.
+		std::string Unrest(RE::PlayerCharacter* a_player)
+		{
+			using CharacterState = RE::IMovementState::CHARACTER_STATE;
+			std::string out;
+			const auto  say = [&](bool a_is, std::string_view a_what) {
+				if (a_is) {
+					out += out.empty() ? "" : ", ";
+					out += a_what;
+				}
+			};
+			const auto state = static_cast<const RE::IMovementState&>(*a_player).DoGetCharacterState();
+			const auto scene = a_player->GetCurrentScene();
+			say(a_player->IsDead(false), "dead");
+			say(Tumbling(a_player), "knocked down");
+			say(a_player->IsInCombat(), "in combat");
+			say(GameStop::Now(), "the game is stopped");
+			say(a_player->trespassing, "trespassing");
+			say(state != CharacterState::kOnGround, std::format("not on the ground ({})", static_cast<int>(state)));
+			say(static_cast<int>(a_player->DoGetSitSleepState()) != 0, "sitting or asleep");
+			say(scene != nullptr, std::format("in scene {:08X}", scene ? scene->GetFormID() : 0));
+			say(!InputLayers::Lets(RE::UserEvents::USER_EVENT_FLAG::kMovement), "movement is off");
+			return out;
+		}
+
 		bool Safe(RE::PlayerCharacter* a_player, const Point& a_at)
 		{
 			const RE::NiPoint3 at{ a_at.x, a_at.y, a_at.z };
@@ -460,6 +485,15 @@ namespace SafeSpots
 		const bool  calm = looks && a_up && Calm(a_player);
 		if (looks) {
 			lookedAt = a_now;
+			// The first few changes only: a way with no calm place on it offers no spot, and the log says why.
+			if (static int left = 12; left > 0 && a_up) {
+				static std::string said;
+				if (auto now = Unrest(a_player); now != said) {
+					--left;
+					said = std::move(now);
+					REX::INFO("SafeSpots: no safe spot is kept here: {}", said.empty() ? "no longer so" : said);
+				}
+			}
 		}
 		if (!looks || !way.Due(*place, at, calm)) {
 			if (way.Passed(*place, at, body, sweep)) {
