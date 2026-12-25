@@ -150,6 +150,12 @@ namespace
 		case MT::kChat:
 			add(DecodeChat(a_packet));
 			break;
+		case MT::kModTogether:
+			add(DecodeModTogether(a_packet));
+			break;
+		case MT::kModValues:
+			add(DecodeModValues(a_packet));
+			break;
 		case MT::kPartyXp:
 			add(DecodeXpGain(a_packet));
 			break;

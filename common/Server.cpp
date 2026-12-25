@@ -451,6 +451,7 @@ namespace
 		TokenBucket                pings{ Protocol::PING_SERVER_BURST, 1.0 / std::chrono::duration<double>(Protocol::PING_SERVER_GAP).count() };
 		TokenBucket                togetherAsks{ Protocol::TOGETHER_ASK_BURST, 0.5 };
 		TokenBucket                chatLines = ChatRules::Budget();
+		TokenBucket                modValues{ Protocol::MOD_VALUES_BURST, Protocol::MOD_VALUES_A_SECOND };
 		TokenBucket                pingWords{ Protocol::PING_WORD_BURST, 2.0 / std::chrono::duration<double>(Protocol::PING_SERVER_GAP).count() };
 		bool                       pingRefused = false;  // their last one was not passed on
 		bool                       pinged = false;
@@ -2315,13 +2316,18 @@ void Server::Run()
 	} };
 	const auto sayTogether = [&](const std::vector<TogetherBook::Word>& a_words, ConnectionKey a_except) {
 		for (const auto& word : a_words) {
-			if (word.message.word == Protocol::TogetherWord::kBegun || word.message.word == Protocol::TogetherWord::kOver) {
-				log(std::format("server: together {} (kind {}) {} for player {}, with player {}", word.message.number, static_cast<int>(word.message.kind),
-					word.message.word == Protocol::TogetherWord::kBegun ? "begins" : "is over", word.to, word.message.playerId));
+			const auto about = word.mod ? word.mod->word : word.message.word;
+			if (about == Protocol::TogetherWord::kBegun || about == Protocol::TogetherWord::kOver) {
+				// (Of another mod's never the name: it is whatever a player's game says, and the log is public.)
+				log(std::format("server: together {} ({}) {} for player {}, with player {}", word.mod ? word.mod->number : word.message.number,
+					word.mod ? "a mod's" : std::format("kind {}", static_cast<int>(word.message.kind)), about == Protocol::TogetherWord::kBegun ? "begins" : "is over", word.to,
+					word.mod ? word.mod->playerId : word.message.playerId));
 			}
+			const auto packet = word.mod ? Protocol::Encode(*word.mod) : Protocol::Encode(word.message, Protocol::MessageType::kTogether);
+			const bool others = word.to == TogetherBook::Word::OTHERS;
 			for (const auto& [key, player] : players) {
-				if (player.id == word.to && player.welcomed && !player.kicked && key != a_except) {
-					send(key, Protocol::Encode(word.message, Protocol::MessageType::kTogether), true);
+				if ((others ? player.id != word.mod->first && player.id != word.mod->playerId : player.id == word.to) && player.welcomed && !player.kicked && key != a_except) {
+					send(key, packet, true);
 				}
 			}
 		}
@@ -2788,6 +2794,12 @@ void Server::Run()
 				Protocol::Encode(Protocol::SessionWorld{ rules.npcLevel == Protocol::NpcLevelRule::kOwn ? std::uint16_t{ 0 } : sessionLevel,
 					rules.legendary == Protocol::LegendaryRule::kOwn ? std::uint16_t{ 0 } : sessionLegendary }),
 				true);
+		}
+		{
+			// Other mods' interactions going on, whose two they are told of before those come into view.
+			std::vector<TogetherBook::Word> words;
+			together.Going(a_player.id, words);
+			sayTogether(words, 0);
 		}
 		// Whose game keeps each storage container, ahead of the world state: their game judges its changes there by it.
 		if (options.rules.sharedStorage) {
@@ -6550,6 +6562,35 @@ void Server::Run()
 		sayTogether(words, 0);
 	};
 
+	// Another mod's interaction of two players: the same book, and the same budget for asks. The server knows no mod: it passes on
+	// what one is called, and whether the friend's game has it that game says.
+	const auto handleModTogether = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		const auto message = Protocol::DecodeModTogether(a_data);
+		const auto now = Clock::now();
+		if (!message || (message->word == Protocol::TogetherWord::kAsk && (!allowEvent(a_player) || !a_player.togetherAsks.Take(now)))) {
+			return;
+		}
+		std::vector<TogetherBook::Word> words;
+		together.Hear(a_player.id, *message, now, words);
+		sayTogether(words, 0);
+	};
+
+	const auto handleModValues = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		auto message = Protocol::DecodeModValues(a_data);
+		if (!message || (message->round == 0 && !a_player.modValues.Take(Clock::now()))) {
+			return;
+		}
+		std::vector<TogetherBook::ValuesFor> out;
+		together.Values(a_player.id, std::move(*message), out);
+		for (const auto& values : out) {
+			for (const auto& [key, player] : players) {
+				if (player.id == values.to && player.welcomed && !player.kicked) {
+					send(key, Protocol::Encode(values.message), true);
+				}
+			}
+		}
+	};
+
 	// The piece a player holds in workshop mode, passed on to the others as theirs and not kept. It has a budget of its own, as
 	// it comes ten times a second while they move it. The end of one that is shown always goes on: it costs nothing to say
 	// again, as the next one shown is paid for.
@@ -8448,6 +8489,12 @@ void Server::Run()
 			break;
 		case MessageType::kReportChat:
 			handleChat(a_player, a_data);
+			break;
+		case MessageType::kModTogether:
+			handleModTogether(a_player, a_data);
+			break;
+		case MessageType::kModValues:
+			handleModValues(a_player, a_data);
 			break;
 		case MessageType::kReportMarkers:
 			handleMarkers(a_player, a_data);

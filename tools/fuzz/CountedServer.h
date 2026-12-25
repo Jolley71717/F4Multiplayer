@@ -98,6 +98,8 @@ namespace CountedProtocol
 	}
 	COUNTED(DecodeActivation)
 	COUNTED(DecodeTogether)
+	COUNTED(DecodeModTogether)
+	COUNTED(DecodeModValues)
 	COUNTED(DecodeActorDeath)
 	COUNTED(DecodeActorHealth)
 	COUNTED(DecodeActorStates)

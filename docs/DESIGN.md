@@ -9769,6 +9769,41 @@ Nobody may be left in one:
 `TogetherTests.cpp` runs four games and the server with every line as slow as it likes, players leaving with their words on
 the way and loads in between: both sides agree once everything has arrived, and after a stop nobody is in one.
 
+## Other mods' interactions of two players (common/ModInteraction.h, common/TogetherBook.h)
+
+The messages and the server's half, so that a mod can sync a two-person thing of its own (rock paper scissors, a handshake, a
+dance) through ours. No game sends or reads it yet, and there is nothing yet for a mod to call.
+
+**kModTogether** (262, both ways) is Together's message for these: ask, yes, no, stop, and from the server asked, begun, over, no
+answer, can't. They are judged by the same book as high fives and hugs, not by a copy: near each other, up, in the same place,
+in one thing at a time whichever kind it is, an ask that lapses after 10 seconds, 10 more before the same friend is asked again,
+one budget for asks of both kinds. What it adds:
+- **The name**: the mod's plugin file name (compared without regard to case, never a path or a load order number) and a short
+  name, 64 bytes at most. Both must be printable. An ask without them can't be. They are not written to the server's log.
+- **The mod's terms**: how far apart ends it (64 to 1000 units, 300 if not given) and how long it lasts (600 seconds at most, and
+  if not given). They come with the ask, count as `ModInteraction::Within` makes them, and both games are told them that way. It
+  begins within 200 units as a hug does, or nearer if the mod's distance is less. When two ask each other for the same, the first
+  one's terms count.
+- **kLacksMod**: the friend's game has no such mod, or not this interaction of it, or doesn't know the interface's version. That
+  game says it, as the server knows no mod. It isn't a no: something else may be asked at once.
+- **Begun** carries a random number of the server's, the same for both, and which of the two is first: the one whose ask it was.
+  A mod that wants the first drawn by lot takes it from the random number.
+- **Onlookers** hear kSeenBegun and kSeenOver: the interaction's name and terms, the two, and who is first. Not the random number,
+  and nothing the mod says. A later joiner hears of those going on.
+- **The interface's version**, one byte, passed on as the asker's game gave it.
+
+**kModValues** (263, both ways) is what a mod says to its copy in the friend's game while the two are in one: one to eight whole
+numbers and floats (none that is no number or endless), to the friend alone. They are data and do nothing by themselves. Twenty at
+once, then ten a second; past that they are dropped. With a round (from 1 up) it is a **hidden choice**: the server keeps it until
+it has the friend's for that round too, then tells both. The first one said for a round stays. Rounds go one by one: a choice for
+any other round than the one going on is dropped, so the server keeps one a player at most. A choice has no budget, as one a round
+is all that counts. A choice still open as the interaction ends is told to nobody.
+
+One person's emotes (a mod's animation, once or held, told again while it lasts) don't belong here: they have no friend to ask, no
+number and no end to agree on, and go to everyone. They want a message of their own, beside our own emotes'.
+
+Tested in `ModInteractionTests.cpp`.
+
 ## Text chat (common/ChatRules.h)
 
 The rules and the server's half. A game says kReportChat (260) with the line, and the server sends kChat (261), with the

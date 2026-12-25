@@ -578,6 +578,16 @@ namespace ProtocolSamples
 		for (const auto type : { MT::kReportChat, MT::kChat }) {
 			s.push_back({ "Chat", Encode(Chat{ 2, "behind you! \xD0\x9D\xD0\xB5\xD1\x82" }, type), D(DecodeChat) });
 		}
+		{
+			const ModTerms salsa{ 1, "Dances.esp", "Salsa", 400.0f, 120 };
+			s.push_back({ "ModTogether(ask)", Encode(ModTogether{ TogetherWord::kAsk, salsa, 2, 0, 7 }), D(DecodeModTogether) });
+			s.push_back({ "ModTogether(begun)", Encode(ModTogether{ TogetherWord::kBegun, salsa, 2, 5, 7, 1, 0xDEADBEEF }), D(DecodeModTogether) });
+			s.push_back({ "ModTogether(stop)", Encode(ModTogether{}), D(DecodeModTogether) });
+			s.push_back({ "ModTogether(lacks)", Encode(ModTogether{ .word = TogetherWord::kLacksMod, .number = 5 }), D(DecodeModTogether) });
+			s.push_back({ "ModTogether(seen)", Encode(ModTogether{ TogetherWord::kSeenBegun, salsa, 2, 5, 0, 1, 0 }), D(DecodeModTogether) });
+			s.push_back({ "ModValues", Encode(ModValues{ 2, 5, 0, { std::int32_t{ -3 }, 1.5f } }), D(DecodeModValues) });
+			s.push_back({ "ModValues(choice)", Encode(ModValues{ 2, 5, 1, { std::int32_t{ 2 } } }), D(DecodeModValues) });
+		}
 		for (const auto type : { MT::kReportTogether, MT::kTogether }) {
 			s.push_back({ "Together(ask)", Encode(Together{ TogetherWord::kAsk, TogetherKind::kHug, 2, 0, 7 }, type), D(DecodeTogether) });
 			s.push_back({ "Together(begun)", Encode(Together{ TogetherWord::kBegun, TogetherKind::kHands, 2, 5, 7 }, type), D(DecodeTogether) });
@@ -765,6 +775,8 @@ namespace ProtocolSamples
 		case MT::kTogether:
 		case MT::kReportChat:
 		case MT::kChat:
+		case MT::kModTogether:
+		case MT::kModValues:
 		case MT::kHostInfo:
 		case MT::kObjectHeld:
 		case MT::kObjectRested:

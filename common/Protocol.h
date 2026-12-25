@@ -15,6 +15,7 @@
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "VersionCheck.h"
@@ -407,6 +408,7 @@ namespace Protocol
 	//   254       kept for something sent very often; past it, take 256 and up.
 	//   256, 257  high fives, hugs and holding hands (kReportTogether, kTogether)
 	//   260, 261  a line of text chat (kReportChat, kChat)
+	//   262, 263  two players' interaction of another mod, and what the mod says in it (kModTogether, kModValues, the same number both ways)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -619,6 +621,8 @@ namespace Protocol
 		kTogether = 257,          // a friend asks for one, or one begins or is over, to the two alone (Together, with the friend's id)
 		kReportChat = 260,        // (client -> server) a line of text chat the sender wrote (Chat)
 		kChat = 261,              // a line another player wrote, to everyone else in the session (Chat, with the writer's id)
+		kModTogether = 262,       // both ways: an interaction another mod brings, asked for, begun or over; to the two, and that there is one to everyone else (ModTogether)
+		kModValues = 263,         // both ways: a few numbers the mod sends its copy in the friend's game during one, or a hidden choice (ModValues)
 		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
 	};
 
@@ -3426,6 +3430,10 @@ namespace Protocol
 		kOver = 7,      // the one of that number, begun or only asked for
 		kNoAnswer = 8,  // the asker's ask ran out
 		kCant = 9,      // the asker's ask can't be: too far, one of the two is down or in one already, asked again too soon
+		// of a mod's interaction alone (ModTogether)
+		kLacksMod = 10,   // from the friend's game, and to the asker: that game hasn't the mod, or knows no such interaction of it
+		kSeenBegun = 11,  // to everyone else: two players are in one
+		kSeenOver = 12,   // and no more
 	};
 	inline constexpr auto  TOGETHER_ASK_LASTS = std::chrono::seconds{ 10 };
 	inline constexpr auto  TOGETHER_ASK_AGAIN = std::chrono::seconds{ 10 };  // the same friend, after their no or an ask they didn't answer
@@ -3443,6 +3451,54 @@ namespace Protocol
 		std::uint32_t ask = 0;       // the asker's own number for their ask, back to them alone (0: none)
 
 		bool operator==(const Together&) const = default;
+	};
+
+	// An interaction of two players that another mod brings (rock paper scissors, a handshake, a dance): asked for, begun and
+	// ended by the rules of the ones above, and nobody is in two of either kind (common/TogetherBook.h). The mod is named by its
+	// plugin's file name, as each game numbers its plugins its own way, and the interaction by a short name the mod gives it.
+	inline constexpr std::uint8_t  MOD_INTERFACE_VERSION = 1;       // of what our mod offers others
+	inline constexpr std::size_t   MAX_INTERACTION_NAME = 64;       // in bytes
+	inline constexpr float         MOD_LEAST_APART = 64.0f;         // two people chest to chest
+	inline constexpr float         MOD_MOST_APART = 1000.0f;        // some 14 m
+	inline constexpr std::uint16_t MOD_LONGEST_SECONDS = 600;
+	struct ModTerms
+	{
+		std::uint8_t  version = MOD_INTERFACE_VERSION;  // the interface the asker's mod was made for; the friend's game says kLacksMod to one it doesn't know
+		std::string   plugin;                           // "Handshakes.esp", compared without regard to case
+		std::string   name;
+		float         apart = 0.0f;  // farther than this ends it (0: TOGETHER_APART); within the limits above (common/ModInteraction.h)
+		std::uint16_t seconds = 0;   // it ends by itself after this long (0: MOD_LONGEST_SECONDS)
+
+		bool operator==(const ModTerms&) const = default;
+	};
+	struct ModTogether
+	{
+		TogetherWord  word = TogetherWord::kStop;
+		ModTerms      terms;         // in an ask; from the server always, as it holds the two to them
+		std::uint32_t playerId = 0;  // as Together's; to everyone else (kSeen...) the second of the two
+		std::uint32_t number = 0;    // as Together's, from the same count
+		std::uint32_t ask = 0;       // as Together's
+		std::uint32_t first = 0;     // in kBegun and kSeen...: which of the two goes first, the one whose ask it began with
+		std::uint32_t random = 0;    // in kBegun: the same for both, of the server's making
+
+		bool operator==(const ModTogether&) const = default;
+	};
+
+	// What a mod says to its copy in the friend's game while the two are in one: whole numbers and floats, which mean nothing
+	// to our mod and do nothing by themselves. round 0: passed on as it comes. Else a hidden choice for that round, from 1 up:
+	// the server keeps it until it has the friend's too, then tells both. The first one said for a round stays.
+	using ModValue = std::variant<std::int32_t, float>;
+	inline constexpr std::size_t MAX_MOD_VALUES = 8;
+	inline constexpr int         MOD_VALUES_BURST = 20;     // a player's messages at once,
+	inline constexpr int         MOD_VALUES_A_SECOND = 10;  // then this many a second. A choice has no limit: one a round counts.
+	struct ModValues
+	{
+		std::uint32_t         playerId = 0;  // whose they are (ignored client -> server: always the sender's)
+		std::uint32_t         number = 0;    // ModTogether's
+		std::uint32_t         round = 0;
+		std::vector<ModValue> values;        // one at least
+
+		bool operator==(const ModValues&) const = default;
 	};
 
 	// A line of text chat (common/ChatRules.h). playerId: who wrote it (ignored client -> server: always the sender's). The
@@ -8707,6 +8763,93 @@ namespace Protocol
 		msg.word = static_cast<TogetherWord>(word);
 		msg.kind = static_cast<TogetherKind>(kind);
 		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const ModTogether& a_msg)
+	{
+		Writer w{ MessageType::kModTogether };
+		w.U8(static_cast<std::uint8_t>(a_msg.word));
+		w.U8(a_msg.terms.version);
+		w.LongStr(a_msg.terms.plugin, MAX_PLUGIN_NAME_LENGTH);
+		w.Str(a_msg.terms.name, MAX_INTERACTION_NAME);
+		w.F32(a_msg.terms.apart);
+		w.U16(a_msg.terms.seconds);
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.number);
+		w.U32(a_msg.ask);
+		w.U32(a_msg.first);
+		w.U32(a_msg.random);
+		return w.Data();
+	}
+
+	// None for a word there isn't, or a distance that is no number.
+	inline std::optional<ModTogether> DecodeModTogether(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		ModTogether msg;
+		const auto  word = r.U8();
+		msg.terms.version = r.U8();
+		msg.terms.plugin = r.LongStr(MAX_PLUGIN_NAME_LENGTH);
+		msg.terms.name = r.Str(MAX_INTERACTION_NAME);
+		msg.terms.apart = r.F32();
+		msg.terms.seconds = r.U16();
+		msg.playerId = r.U32();
+		msg.number = r.U32();
+		msg.ask = r.U32();
+		msg.first = r.U32();
+		msg.random = r.U32();
+		if (!r.AtEnd() || word < static_cast<std::uint8_t>(TogetherWord::kAsk) || word > static_cast<std::uint8_t>(TogetherWord::kSeenOver) || !std::isfinite(msg.terms.apart)) {
+			return std::nullopt;
+		}
+		msg.word = static_cast<TogetherWord>(word);
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const ModValues& a_msg)
+	{
+		Writer w{ MessageType::kModValues };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.number);
+		w.U32(a_msg.round);
+		const auto count = (std::min)(a_msg.values.size(), MAX_MOD_VALUES);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto whole = std::get_if<std::int32_t>(&a_msg.values[i]);
+			w.U8(whole ? 0 : 1);
+			if (whole) {
+				w.U32(static_cast<std::uint32_t>(*whole));
+			} else {
+				w.F32(std::get<float>(a_msg.values[i]));
+			}
+		}
+		return w.Data();
+	}
+
+	// None for no values or too many, a kind of value there isn't, or a float that is no number or endless.
+	inline std::optional<ModValues> DecodeModValues(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		ModValues msg;
+		msg.playerId = r.U32();
+		msg.number = r.U32();
+		msg.round = r.U32();
+		const auto count = r.U8();
+		if (count == 0 || count > MAX_MOD_VALUES) {
+			return std::nullopt;
+		}
+		for (int i = 0; i < count; ++i) {
+			const auto kind = r.U8();
+			if (kind == 0) {
+				msg.values.emplace_back(static_cast<std::int32_t>(r.U32()));
+			} else if (const auto value = r.F32(); kind == 1 && std::isfinite(value)) {
+				msg.values.emplace_back(value);
+			} else {
+				return std::nullopt;
+			}
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
 	}
 
 	inline std::vector<std::uint8_t> Encode(const Chat& a_msg, MessageType a_type)
