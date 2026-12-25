@@ -2,6 +2,7 @@
 
 #include "game/DownRules.h"
 #include "game/GameStop.h"
+#include "game/InputLayers.h"
 #include "game/RemotePlayers.h"
 #include "game/Traps.h"
 
@@ -369,10 +370,10 @@ namespace SafeSpots
 		bool Calm(RE::PlayerCharacter* a_player)
 		{
 			using CharacterState = RE::IMovementState::CHARACTER_STATE;
-			const auto controls = RE::BSInputEnableManager::GetSingleton();
 			return !a_player->IsDead(false) && !Tumbling(a_player) && !a_player->IsInCombat() && !GameStop::Now() && !a_player->trespassing &&
 			       static_cast<const RE::IMovementState&>(*a_player).DoGetCharacterState() == CharacterState::kOnGround &&
-			       static_cast<int>(a_player->DoGetSitSleepState()) == 0 && !a_player->GetCurrentScene() && controls;
+			       static_cast<int>(a_player->DoGetSitSleepState()) == 0 && !a_player->GetCurrentScene() &&
+			       InputLayers::Lets(RE::UserEvents::USER_EVENT_FLAG::kMovement);
 		}
 
 		bool Safe(RE::PlayerCharacter* a_player, const Point& a_at)
