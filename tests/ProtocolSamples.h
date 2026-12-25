@@ -311,7 +311,7 @@ namespace ProtocolSamples
 			s.push_back({ "Ping(item)", Encode(Ping{ 1, 0x0001A2B3, 0, 1.0f, 2.0f, 3.0f, PingKind::kItem, REF_B, 0x00023736, "Stimpak" }, type), D(DecodePing) });
 			s.push_back({ "Ping(player)", Encode(Ping{ 1, 0, 0x3C, 5.0f, 6.0f, 7.0f, PingKind::kPlayer, 2, 0, "" }, type), D(DecodePing) });
 		}
-		s.push_back({ "Sneak", Encode(Sneak{ Sneak::kSelf, 2, { 7, 3, 0.5f, 30, 40, 0.8f, -2, 0.5f, 75, true }, {} }), D(DecodeSneak) });
+		s.push_back({ "Sneak", Encode(Sneak{ Sneak::kSelf, 2, { 7, 3, 0.5f, 30, 40, 0.8f, -2, 0.5f, 75, true, true, true }, {} }), D(DecodeSneak) });
 		s.push_back({ "Sneak(seen)", Encode(Sneak{ Sneak::kSeen, 2, {}, { { 0x0001F3A2, 40 }, { 0xFF000123, -100 } } }), D(DecodeSneak) });
 		for (const auto type : { MT::kPingWord, MT::kPingWordOf }) {
 			s.push_back({ "PingWord", Encode(PingWord{ 1, 1 }, type), D(DecodePingWord) });

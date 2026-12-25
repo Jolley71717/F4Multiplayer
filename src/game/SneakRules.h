@@ -42,7 +42,7 @@ namespace SneakRules
 	[[nodiscard]] inline bool Worth(const Protocol::SneakSelf& a_was, const Protocol::SneakSelf& a_now)
 	{
 		const auto moved = [](float a_a, float a_b, float a_by) { return std::fabs(a_a - a_b) >= a_by; };
-		return a_was.lightFoot != a_now.lightFoot || moved(a_was.agility, a_now.agility, 0.5f) || moved(a_was.sneak, a_now.sneak, 0.5f) ||
+		return a_was.lightFoot != a_now.lightFoot || a_was.moves != a_now.moves || a_was.runs != a_now.runs || moved(a_was.agility, a_now.agility, 0.5f) || moved(a_was.sneak, a_now.sneak, 0.5f) ||
 		       moved(a_was.noise, a_now.noise, 0.02f) || moved(a_was.weight, a_now.weight, 0.5f) || moved(a_was.light, a_now.light, 3.0f) ||
 		       moved(a_was.lightTimes, a_now.lightTimes, 0.01f) || moved(a_was.lightPlus, a_now.lightPlus, 0.5f) || moved(a_was.moving, a_now.moving, 0.01f) ||
 		       moved(a_was.unseen, a_now.unseen, 1.0f);
@@ -109,6 +109,10 @@ namespace SneakRules
 			a_asked.visibility *= clear;
 			a_asked.sightRange *= clear;
 		}
+		// The engine asks the stand-in's movement controller how fast it goes (5 a second and more is moving), and a stand-in is
+		// placed where its friend is, so the answer is always that it stands.
+		a_asked.moving = a_self.moves;
+		a_asked.running = a_self.runs;
 		if (a_self.lightFoot) {
 			a_asked.running = false;  // as the engine does for entry point 0F
 			if (a_asked.sneaking) {
@@ -161,6 +165,8 @@ namespace SneakRules
 			std::atomic<std::uint32_t>        id{ 0 };
 			std::array<std::atomic<float>, 9> numbers{};
 			std::atomic<bool>                 lightFoot{ false };
+			std::atomic<bool>                 moves{ false };
+			std::atomic<bool>                 runs{ false };
 
 			void Write(const Entry& a_entry) noexcept
 			{
@@ -174,6 +180,8 @@ namespace SneakRules
 					numbers[i].store(from[i], std::memory_order_relaxed);
 				}
 				lightFoot.store(s.lightFoot, std::memory_order_relaxed);
+				moves.store(s.moves, std::memory_order_relaxed);
+				runs.store(s.runs, std::memory_order_relaxed);
 				turn.store(was + 2, std::memory_order_release);
 			}
 
@@ -189,6 +197,8 @@ namespace SneakRules
 						*to[i] = numbers[i].load(std::memory_order_relaxed);
 					}
 					s.lightFoot = lightFoot.load(std::memory_order_relaxed);
+					s.moves = moves.load(std::memory_order_relaxed);
+					s.runs = runs.load(std::memory_order_relaxed);
 					std::atomic_thread_fence(std::memory_order_acquire);
 					if ((before & 1) == 0 && turn.load(std::memory_order_relaxed) == before) {
 						return out;

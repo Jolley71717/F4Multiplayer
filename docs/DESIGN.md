@@ -3191,6 +3191,10 @@ player the real NPC has not noticed. Not seen in a game yet.
 - How a player sneaks (`kSneak` 253, `Sneak::kSelf`): each game looks at its own player four times a second and says the
   numbers when they change by what an NPC would notice. Perks are reckoned in the player's own game, where their conditions
   hold. The server names the player and keeps the newest for joiners.
+- Whether they walk or run is said there too. The engine asks the target's movement controller for its speed (5 a second and
+  more is moving, +CA6860, ID 2230406; a run by +C5B6C0, ID 2229629), and a stand-in is placed where its friend is, so it
+  always stood. Measured with both players crouched side by side before one raider: walking added about 40 for the engine's
+  own player and nothing for the friend. In a game that stands still in a menu its player does not move.
 - The four calls of the sum are hooked, and a friend's stand-in gets its friend's numbers in the block just before it. Entry
   point 30 is asked inside the sum, so that one call is hooked as well. Distance, sight, the observer's own numbers and the sum
   stay the engine's, so a mod's settings and gear count.

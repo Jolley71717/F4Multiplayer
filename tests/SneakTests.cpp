@@ -30,7 +30,7 @@ namespace
 	constexpr std::uint32_t  DOG = 0x00023456;
 	const Steady::time_point T0 = Steady::time_point{} + 1h;
 
-	const SneakSelf THIEF{ 8.0f, 60.0f, 0.5f, 12.0f, 25.0f, 0.5f, -5.0f, 0.5f, 0.0f, true };
+	const SneakSelf THIEF{ 8.0f, 60.0f, 0.5f, 12.0f, 25.0f, 0.5f, -5.0f, 0.5f, 0.0f, true, true, true };
 
 	Sneak Seen(std::uint32_t a_player, std::vector<Protocol::SneakSight> a_npcs) { return { Sneak::kSeen, a_player, {}, std::move(a_npcs) }; }
 
@@ -61,7 +61,7 @@ TEST("sneak message: both kinds read back as written")
 	CHECK(Protocol::DecodeSneak(Protocol::Encode(Seen(2, {}))));
 }
 
-TEST("sneak message: no number, one past the most, an unknown kind, foot or level, an NPC of no id and a wrong length are refused")
+TEST("sneak message: no number, one past the most, an unknown kind, flag or level, an NPC of no id and a wrong length are refused")
 {
 	const auto refused = [](auto a_change) {
 		auto self = THIEF;
@@ -72,10 +72,10 @@ TEST("sneak message: no number, one past the most, an unknown kind, foot or leve
 	CHECK(refused([](SneakSelf& a_s) { a_s.moving = std::numeric_limits<float>::infinity(); }));
 	CHECK(refused([](SneakSelf& a_s) { a_s.light = SneakSelf::MOST * 2; }));
 	auto bytes = Protocol::Encode(Sneak{ Sneak::kSelf, 1, THIEF, {} });
-	REQUIRE(bytes.back() == 1);
-	bytes.back() = 2;
+	REQUIRE(bytes.back() == 7);
+	bytes.back() = 8;
 	CHECK(!Protocol::DecodeSneak(bytes));
-	bytes.back() = 1;
+	bytes.back() = 7;
 	bytes.push_back(0);
 	CHECK(!Protocol::DecodeSneak(bytes));
 	bytes.resize(bytes.size() - 2);
@@ -179,6 +179,8 @@ TEST("sneak rules: our numbers are said first and when they change by what an NP
 	CHECK(worth([](SneakSelf& a_s) { a_s.moving = 1.0f; }));
 	CHECK(worth([](SneakSelf& a_s) { a_s.unseen = 75.0f; }));
 	CHECK(worth([](SneakSelf& a_s) { a_s.lightFoot = false; }));
+	CHECK(worth([](SneakSelf& a_s) { a_s.moves = false; }));
+	CHECK(worth([](SneakSelf& a_s) { a_s.runs = false; }));
 	teller.Clear();
 	CHECK(teller.Say(self));  // a new session hears it anew
 	CHECK(SneakRules::Sound(std::numeric_limits<float>::quiet_NaN(), 1.0f) == 1.0f);
@@ -203,7 +205,7 @@ TEST("sneak rules: the sum is given the friend's numbers for the stand-in's, and
 	// One with no perks and the same gear: nothing changes, but for a stand-in unseen a moment longer than its friend.
 	auto plain = standIn;
 	plain.unseen = true;
-	const SneakSelf same{ .agility = 5, .noise = 1, .weight = 40, .light = 50 };
+	const SneakSelf same{ .agility = 5, .noise = 1, .weight = 40, .light = 50, .moves = true, .runs = true };
 	const auto      theirs = SneakRules::Theirs(same, plain);
 	CHECK(theirs == standIn);
 
@@ -224,6 +226,29 @@ TEST("sneak rules: the sum is given the friend's numbers for the stand-in's, and
 	auto perk = same;
 	perk.lightPlus = -500.0f;
 	CHECK(SneakRules::Theirs(perk, standIn).seenLight == 0.0f);
+}
+
+TEST("sneak rules: a friend who walks or runs is noticed as one who does, though their stand-in goes at no speed")
+{
+	const SneakRules::Asked standIn{ .agility = 5, .light = 50, .seenLight = 50, .visibility = 1, .sightRange = 1000, .sneaking = true };
+	SneakSelf               walks{ .agility = 5, .light = 50, .moves = true };
+	CHECK(SneakRules::Theirs(walks, standIn).moving);
+	CHECK(!SneakRules::Theirs(walks, standIn).running);
+	walks.runs = true;
+	CHECK(SneakRules::Theirs(walks, standIn).running);
+
+	// And one who stands is not, should the stand-in still be on its way.
+	auto going = standIn;
+	going.moving = going.running = true;
+	const SneakSelf stands{ .agility = 5, .light = 50 };
+	CHECK(!SneakRules::Theirs(stands, going).moving);
+	CHECK(!SneakRules::Theirs(stands, going).running);
+
+	// Both come through the table the engine's threads read.
+	SneakRules::Friends friends;
+	const std::array    one{ SneakRules::Friends::Entry{ 0xFF000801, walks } };
+	friends.Assign(one);
+	CHECK(friends.Of(0xFF000801) == walks);
 }
 
 TEST("sneak rules: the friends' table is found by the stand-in, and one who left is gone")

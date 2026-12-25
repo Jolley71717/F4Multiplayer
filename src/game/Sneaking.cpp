@@ -1,5 +1,6 @@
 #include "game/Sneaking.h"
 
+#include "game/GameStop.h"
 #include "game/HookChain.h"
 #include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
@@ -44,6 +45,8 @@ namespace Sneaking
 		constexpr REL::ID     HIGHEST{ 2234111 };          // the most any actor near has noticed of one (+DB66B0): (ProcessLists, target, int* count)
 		constexpr REL::ID     PERKS{ 2206243 };            // BGSEntryPoint::HandleEntryPoint (+618860)
 		constexpr REL::ID     COMMANDER{ 2230082 };        // who commands an actor (+C8D970): (actor, handle*)
+		constexpr REL::ID     MOVES{ 2230406 };            // whether an actor goes at 5 a second or more (+CA6860), as +CC00C0 asks of the target
+		constexpr REL::ID     RUNS{ 2229629 };             // whether at a run's pace (+C5B6C0), asked there too
 		constexpr std::size_t CALL_STUB = 14;              // what a write_call<5> takes of the trampoline (sites sharing a hook share it)
 
 		struct Site
@@ -195,13 +198,21 @@ namespace Sneaking
 			float lightFoot = 0.0f;
 			RE::BGSEntryPoint::HandleEntryPoint(Point::kIgnoreRunningDuringDetection, player, &lightFoot);
 			self.lightFoot = lightFoot != 0.0f;
+			// A game that stands still keeps the speed it stopped with, while the friends' NPCs go on looking.
+			if (!GameStop::Now()) {
+				using AskFn = bool (*)(RE::Actor*);
+				static REL::Relocation<AskFn> moves{ MOVES };
+				static REL::Relocation<AskFn> runs{ RUNS };
+				self.moves = moves(player);
+				self.runs = runs(player);
+			}
 			return self;
 		}
 
 		std::string Say(const Protocol::SneakSelf& a_self)
 		{
-			return std::format("agility={:.0f} sneak={:.1f} noise={:.2f} weight={:.1f} light={:.0f} lightPerks=x{:.2f}{:+.1f} moving={:.2f} unseen={:.0f} lightFoot={}", a_self.agility,
-				a_self.sneak, a_self.noise, a_self.weight, a_self.light, a_self.lightTimes, a_self.lightPlus, a_self.moving, a_self.unseen, a_self.lightFoot ? 1 : 0);
+			return std::format("agility={:.0f} sneak={:.1f} noise={:.2f} weight={:.1f} light={:.0f} lightPerks=x{:.2f}{:+.1f} moving={:.2f} unseen={:.0f} lightFoot={} moves={} runs={}", a_self.agility,
+				a_self.sneak, a_self.noise, a_self.weight, a_self.light, a_self.lightTimes, a_self.lightPlus, a_self.moving, a_self.unseen, a_self.lightFoot ? 1 : 0, a_self.moves ? 1 : 0, a_self.runs ? 1 : 0);
 		}
 
 		// ---- the tables, and the NPCs our game runs ----

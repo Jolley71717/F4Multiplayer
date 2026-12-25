@@ -2897,6 +2897,8 @@ namespace Protocol
 		float moving = 1;      // perks on being seen moving: times this
 		float unseen = 0;      // invisibility, of 100
 		bool  lightFoot = false;  // a perk has their running not heard
+		bool  moves = false;      // on the move, and running, as their own game has it: a stand-in is placed, so it goes at no speed
+		bool  runs = false;
 
 		friend bool operator==(const SneakSelf&, const SneakSelf&) = default;
 	};
@@ -8155,7 +8157,7 @@ namespace Protocol
 			for (const auto v : { s.agility, s.sneak, s.noise, s.weight, s.light, s.lightTimes, s.lightPlus, s.moving, s.unseen }) {
 				w.F32(v);
 			}
-			w.U8(s.lightFoot ? 1 : 0);
+			w.U8(static_cast<std::uint8_t>((s.lightFoot ? 1 : 0) | (s.moves ? 2 : 0) | (s.runs ? 4 : 0)));
 			return w.Data();
 		}
 		const auto count = (std::min)(a_msg.npcs.size(), MAX_SNEAK_SEEN);
@@ -8167,7 +8169,7 @@ namespace Protocol
 		return w.Data();
 	}
 
-	// None for a kind it doesn't know, a number that is none or past MOST, more than MAX_SNEAK_SEEN NPCs, one of no id, a level
+	// None for a kind or a flag it doesn't know, a number that is none or past MOST, more than MAX_SNEAK_SEEN NPCs, one of no id, a level
 	// past MAX_SNEAK_LEVEL, or a byte too many or few. A list of none reads: the form translation may leave every NPC out.
 	inline std::optional<Sneak> DecodeSneak(std::span<const std::uint8_t> a_data)
 	{
@@ -8184,9 +8186,11 @@ namespace Protocol
 					return std::nullopt;
 				}
 			}
-			const auto foot = r.U8();
-			s.lightFoot = foot != 0;
-			return r.Ok() && r.AtEnd() && foot <= 1 ? std::optional{ msg } : std::nullopt;
+			const auto flags = r.U8();
+			s.lightFoot = (flags & 1) != 0;
+			s.moves = (flags & 2) != 0;
+			s.runs = (flags & 4) != 0;
+			return r.Ok() && r.AtEnd() && flags <= 7 ? std::optional{ msg } : std::nullopt;
 		}
 		const auto count = r.U8();
 		if (!r.Ok() || msg.kind != Sneak::kSeen || count > MAX_SNEAK_SEEN) {
