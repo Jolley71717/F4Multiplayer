@@ -155,6 +155,14 @@ namespace PingRules
 		Clock::time_point     until{};
 		PingGestures::Meaning meaning = PingGestures::Meaning::kLook;
 		bool                  told = false;  // the HUD's line about it is out
+
+		// Who is on their way to it, in the order they said so, and whether the HUD's line about that is out.
+		struct Answer
+		{
+			std::uint32_t playerId = 0;
+			bool          told = false;
+		};
+		std::vector<Answer> answers;
 	};
 
 	// How a ping reads: "look here" at an item lying in the world is "loot".
@@ -173,9 +181,17 @@ namespace PingRules
 			marks[a_ping.playerId] = { a_ping, a_now + LIFETIME };
 		}
 
-		// What a player's ping means, or that it is gone. About one that isn't up any more it is nothing.
+		// What a player's ping means, that it is gone, or that they are on their way to another's. About one that isn't up any
+		// more it is nothing.
 		void Word(const Protocol::PingWord& a_word)
 		{
+			if (a_word.about != 0) {
+				const auto to = marks.find(a_word.about);
+				if (to != marks.end() && a_word.word == Protocol::PingWord::ON_MY_WAY && a_word.playerId != a_word.about && !Answered(a_word.playerId, a_word.about)) {
+					to->second.answers.push_back({ a_word.playerId });
+				}
+				return;
+			}
 			const auto it = marks.find(a_word.playerId);
 			if (it == marks.end()) {
 				return;
@@ -196,10 +212,20 @@ namespace PingRules
 			std::erase_if(marks, [&](const auto& a_entry) { return a_entry.second.until <= a_now; });
 		}
 
-		// A player left: their ping goes with them.
+		// Whether a player is on their way to another's ping.
+		[[nodiscard]] bool Answered(std::uint32_t a_playerId, std::uint32_t a_pinger) const
+		{
+			const auto it = marks.find(a_pinger);
+			return it != marks.end() && std::ranges::contains(it->second.answers, a_playerId, &Mark::Answer::playerId);
+		}
+
+		// A player left: their ping goes with them, and so does what they answered.
 		void Forget(std::uint32_t a_playerId)
 		{
 			marks.erase(a_playerId);
+			for (auto& [pinger, mark] : marks) {
+				std::erase_if(mark.answers, [&](const auto& a_answer) { return a_answer.playerId == a_playerId; });
+			}
 		}
 
 		void Clear()
@@ -239,6 +265,26 @@ namespace PingRules
 		const float length = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
 		const float along = v.x * a_ray.direction.x + v.y * a_ray.direction.y + v.z * a_ray.direction.z;
 		return std::isfinite(length) && length > 1.0f && along >= length * std::cos(MARK_ANGLE_DEGREES * 3.14159265f / 180.0f);
+	}
+
+	// Whose mark the crosshair is on, of the others' in our player's cell or worldspace: the one nearest its middle.
+	[[nodiscard]] inline std::optional<std::uint32_t> FriendsMark(const Ray& a_ray, const std::map<std::uint32_t, Mark>& a_marks, std::uint32_t a_ourId, std::uint32_t a_cell, std::uint32_t a_worldspace)
+	{
+		std::optional<std::uint32_t> best;
+		float                        bestCosine = 0.0f;
+		for (const auto& [pinger, mark] : a_marks) {
+			const auto spot = MarkSpot(mark.ping);
+			if (pinger == a_ourId || mark.ping.cell != a_cell || mark.ping.worldspace != a_worldspace || !OnMark(a_ray, spot)) {
+				continue;
+			}
+			const Vec   v{ spot.x - a_ray.from.x, spot.y - a_ray.from.y, spot.z - a_ray.from.z };
+			const float cosine = (v.x * a_ray.direction.x + v.y * a_ray.direction.y + v.z * a_ray.direction.z) / std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+			if (!best || cosine > bestCosine) {
+				best = pinger;
+				bestCosine = cosine;
+			}
+		}
+		return best;
 	}
 
 	// The engine's projection of a point (HUDMenuUtils::WorldPtToScreenPt3): x from the left edge and y from the bottom one,

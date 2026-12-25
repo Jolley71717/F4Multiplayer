@@ -3860,14 +3860,14 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, LairDoors.h, 
   game, and a friend's word on a load door's open state (from a game before this, live or in the world state) is not
   applied, as nothing here reads one. Its lock is still shared: one a friend picked, one a quest stage unlocks, read by
   the poll below when it has a lock (`DoorShare::Polled`). Players at a door together stand in each other's way: the
-  engine's activate pick stops at the first body under the crosshair, and a friend's stand-in takes no activation
-  (`Puppets`: no prompt, nothing done), so a first E often landed on the friend in front of the door, or overlapping
+  engine's activate pick stops at the first body under the crosshair, and a friend's stand-in takes no activation of the
+  game's (`Puppets`), so a first E often landed on the friend in front of the door, or overlapping
   our own body (a stand-in that close is walked through), and did nothing. Our E on a friend's stand-in now goes on,
   the next frame, to the door our look meant behind it: the first door whose world bound the look's ray (from the
   camera) passes through, within the engine's reach of our eye (`PressPast::DoorAlong`), activated by our player as
   their own E would (`ActivateRef`: its lock, its scripts and its teleport are the engine's). Every door, load or
   plain, whoever stands in front. The dev channel's `presspast [on|off]` switches it and counts presses on stand-ins
-  and those that went on to a door;
+  and those that went on to a door. With no door meant, the press is for the friend ("Giving an item directly");
 - a plain door an NPC our game runs opens near our player (TESActivateEvent names the NPC; `NpcSync::RunsLocally`,
   not a load door, within 1200 of our player, else the friend refuses the report): watched for 30 s, so the
   friend's door opens and closes as their copy of the NPC, whose AI is off, walks through. `npcDoors=` counts them;
@@ -4257,6 +4257,51 @@ reach of it in the last 2 s, from the stack that is that item, `ItemCopies::Take
 counted and logged as a duplicate (`takenBack=`, `dup=`). A weapon or mod missing in a game is not shown there
 (`missing=` in `racks=` of the status). A friend's list said again looks afresh only at the weapons that changed, so a
 missing or no-rack line is logged once for each weapon.
+
+### Giving an item directly (Trade; not seen in a game yet)
+
+An item one player gives a friend beside them goes from one inventory into the other and lies nowhere in between. It is
+a drop with a receiver (`DroppedItem::receiverId`), so all of the above holds for it: the offer, the takes, each game's
+record, the characters, and the one case where both have it (its giver loads a save from before giving it).
+
+- **Messages.** `kReportTrade` (249) names the friend and the item; `kTrade` (250) is the server's: to the giver first (the
+  offer; drop ID 0 is a refusal, and the item stays theirs), then, once the giver's game says the item left their inventory
+  (`kClaimDrop` kPlaced), to the giver and the receiver. The receiver's game takes it at once (kTake). The giver may take
+  back what still waits with the same claim. `kDropGone` goes to those two. Nobody else is told of a trade or may take it,
+  nor who has it.
+- **Refused:** a friend who isn't in the session or isn't within `TRADE_REACH` (2048, as for helping up) of the giver, and
+  a trade past a drop's limits. At a limit it is refused rather than an older drop thrown away for it, and no newer drop
+  makes a waiting trade go. The drops' own checks hold too (an item every game has, a count a drop can hold).
+- **Waiting.** A receiver who leaves, dies or loads before taking it finds it with the next list of what lies in the
+  session, the giver sees there what still waits, and nothing goes back by itself. A take the receiver's game couldn't
+  finish is told to the giver alone until the receiver's next record, so a game that can't make the item doesn't ask
+  without end. Session file layout 57 (59 when something waits for the host too), written only when it holds a trade; a trade's offer is kept as a gift's.
+- A giver who takes an item back and then loads a save from after the giving gives it again: that world lacks it, so it
+  waits once more, and the friend's game takes it at once. Nothing is lost or doubled.
+- `tests/TradeTests.cpp`: two friends give each other an item at once, with a lost link or an old save loaded before any two
+  steps on either side. `tests/TradeBookTests.cpp` runs the same with both games' own rules (below).
+
+Our game's half: the rules are game-free (`src/game/TradeBook.h`), the engine's part is `src/game/Trades.cpp`.
+
+- **The window.** Our player's E on a friend's stand-in, when no door is meant behind it (`PressPast::DoorAlong`), opens the
+  game's own container menu (+103E540, ID 2248608) on a container of ours. The prompt under the friend's name says so while
+  it would. The container is made for the window alone, 1500 units below our player in their cell, owned by our player and
+  named after the friend. Its base is the plain, empty, script-free, never refilling container with the lowest ID in the
+  game's own data (no list by hand; the log names it). `SaveGuard` keeps it out of saves, and nothing of ours takes it for
+  a container of the world (`Trades::IsBox`: shared loot, shared storage, gifts, frames).
+- **Nothing is given from the container.** As the window closes, everything in it goes back into our player's inventory
+  first (the engine moves the stacks themselves), and only then is each stack reported. The offer takes that item out of the
+  inventory again, of its class alone (`GiftBook::Class`), one not worn first, all of it or nothing. So whatever ends the
+  window, no item is in a container about to go: a save or a load of any kind (`Session`'s "the trade" step), a door or a
+  fast travel (`Trades::BeforeMove`, in front of the move), our player down, the friend gone, the link lost. Those give
+  nothing. A menu's move into the container is refused once it is being emptied (`Trades::Move`, one lock for both). An
+  item put in the window is no longer worn or a favorite when it comes back.
+- **What can be given** is what a drop gives (`DropBook::Judge`), caps too: the menu's list filter
+  (`nsContainerMenu::ValidFunc`, +1041000, ID 2248640) leaves our player's caps and keys out, and our hook shows the caps
+  alone, while the container is ours. The rest goes back to our player with a line that says so.
+- **What waits.** An item the friend's game can't make, or hasn't taken after 15 s, is said once. The multiplayer menu's
+  first page has a row for each friend with something waiting, which takes it back.
+- The dev channel's `trade` shows the counters and opens and closes the window. `tradeOwnRefused=` must stay 0.
 
 ### Giving through a container (0.10.0, the host's `bContainerGifts`, on by default since 0.32.0; welcome flag bit 64)
 
@@ -6707,12 +6752,31 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   doesn't know reads as "look here"; there is room for more. The server passes on two pings at once and then one per
   800 ms, and four words at once and then two per 800 ms, a word only while a ping of its sender's is up (one about a ping it refused is dropped, unless it says gone) and always as the
   sender's own. The HUD's line for a ping comes a frame later, so a hold makes one line; a double tap makes two.
+  A tap on the mark of a friend's ping answers it, "on my way", and places nothing; our own mark is looked at first, and of
+  several friends' the one nearest the crosshair (`PingRules::FriendsMark`). A second tap or a hold there pings as anywhere.
+  The answer is a word too (`PingWord::about`: whose ping, 254 on my way). The server passes on one a player for each ping
+  that is up, of somebody else's, within the words' budget, and to its sender as well: their game shows it only then, so an
+  answer that crosses with the ping's end or with its player's next ping reads the same on every screen (it counts for the
+  next one). Everybody gets a line, and the mark says how many are on their way. An answer goes with its ping, which it
+  doesn't make last longer, or with its player. The mark's answers haven't been seen in a game yet.
   The marks in the world are drawn by a menu of our own rather than on the HUD (see Menus for what the HUD did). Where each
   goes is the engine's projection (`HUDMenuUtils::WorldPtToScreenPt3`, +A37C90, ID 2222464). It divides by the distance
   without its sign, so for a spot behind the camera it still says which side it is on, and z tells the two apart. A mark is
   kept 60 units inside the 1280x720 stage and 130 at the bottom, over the compass. None shows for a ping in another cell or
   worldspace, nor while a menu is up. The hint about the key comes once, ten seconds after the first friend is in the world
   with us (`bPingHintShown`). Not seen in a game yet.
+- A piece somebody is placing (`Protocol::Placing`, `PlacingRules.h`, tested): the
+  others are shown the piece a player holds in workshop mode, a new one's ghost or one they grabbed. The first word goes
+  once the same object was held for 0.3 s, as scrolling the build menu makes a ghost for every row; then ten a second at
+  most when it moved a unit, turned half a degree, changed its size or space or whether it can be put down, and every 2 s
+  when it stays still, which is also how one who joins hears of it. The first word and the end are sent reliably, moves are
+  not: each has a number, and an older one is dropped, by the server and by the games. The end comes before another object,
+  so a game that lacks the new object's plugin still takes the old one away. Without a word for 5 s it goes too.
+  What is sent is where the piece is drawn: the engine moves a held piece's 3D, and its reference only as it is put down.
+  A wire isn't sent, nor an object no recipe makes, and the other game checks the recipe again (`PlacingPreview`). It shows
+  a copy of the object's model with its collision taken off (`ModelCopy`, shared with the badge over a friend's head), hung
+  under the loaded cell's DynamicNode as the engine's own debris is, half see-through and fainter where it can't be put
+  down. There is no reference and no form, so nothing of it can be saved; it comes off before a save or a load all the same.
 - A notice's time on the HUD: `HUDMenu.swf` decides it, not the engine. Its `HUDMessageItem` clip plays 7 frames of
   fading in, 58 at full strength and 7 of fading out at 30 frames a second, whatever the text's length: about two seconds
   to read it. The notice after a crash (`report.after_problem`) waits until the player is in the world and the UI has
@@ -8045,7 +8109,7 @@ once it is done. New requests with the host there go straight to its game unless
 When a build is made its friend is answered `kApplied` as ever. The server also keeps "made, as this piece of the host's" until
 their game reports its own piece gone, and says so (`kWaitingPieces` 251, with what waits still, so that a game started anew
 leaves those standing) as they say whose world they play. At most 1000 wait at a settlement and 4000 in a session. All of it is
-in the session file (layout 58, written only once something waited); an entry of it that can't be read is left out alone.
+in the session file (layout 58, or 59 with a trade in it too, written only once something waited); an entry of it that can't be read is left out alone.
 One the host's game never answers goes behind the others, and is given up after ten rounds in which others were done there. A
 builder who takes a piece back just while the host's game has it gets its cost back, and the host's game, which scraps it once
 made, yields material for it too: accepted, as the two can't be told apart in time. tests/WaitingBuildsTests.cpp plays it with three games.
@@ -9711,7 +9775,8 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kDestructions` | any game, of a plugin's destructible object (a car, a barrel) | the reporter's position must be known and the object within 16000 units of it, in the same space (where the session first had it, once it has: a report names where its object stands, a relay doesn't); the event budget; a plugin's reference, a health in [0, 1000000]; only news (lower health, or destroyed) is kept and relayed, and kept for good; each player's share of the table; `explode` with any news, from whoever reports it (no window, and not the explosion budget: a stage comes once), within a budget of its own of 64 at once, then 64 a second per joiner; past it the stage is relayed with nothing going off | a destructible object of ours, not an actor; only a lower health than ours is taken (a wreck is never mended); an explosion only for a stage our copy passes now, through `ApplyExplosion`'s checks; a catch-up sets nothing off | yes (layout 34) |
 | `kReportTrap` | a game that has the trap loaded | its position must be known and the trap (where the session has it, once it has it) within 16000 units of it, in the same space, for a spring, 1024 for a disarm or a take; the event budget; a plugin's reference, a state of 1 to 3 and a place in the world; first kept, then only a take (after a spring or a disarm); past the session's table size or the player's share, dropped | done only to a trap of ours that is armed and settled; set off as it went only within 3 s and 512 units of where theirs was, else spent quietly | yes |
 | `kSneak` | any player for their own numbers; the game that runs the NPC for what it noticed | the event budget; numbers finite and in bounds, the newest kept when they come too often; at most 32 NPCs, each run by the sender and alive | how well other games' enemies notice the sender; the named friend's sneak attack and HIDDEN line on that NPC, for 5 s | no |
-| `kPing`, `kPingWord` | any player | the event budget; a budget of 2 and 1.25 a second, 4 and 2.5 for the words; a place in the world and a target that fits its kind; a word only while a ping of the sender's is up; both go on as the sender's | a mark on the compass and in the world, one a player, for 15 s; nothing in the world changes | no |
+| `kPing`, `kPingWord` | any player | the event budget; a budget of 2 and 1.25 a second, 4 and 2.5 for the words; a place in the world and a target that fits its kind; a word only while a ping of the sender's is up, or one answer for each ping of another's that is; both go on as the sender's | a mark on the compass and in the world, one a player, for 15 s; nothing in the world changes | no |
+| `kPlacing` (252, both ways) | any player, of the piece they hold in workshop mode | a budget of 15 and 12 a second (not the event budget; the end of a shown piece always goes on); a number newer than their last; a plugin's object in one space, a place in the world, finite angles, a scale above 0 and at most 100; goes on as the sender's; when they leave, the server says the end | a see-through copy, one a player, in our own space within 8000 units; nothing in the world or the save changes | no |
 | `kActorStates` (NPCs) | the player running the actor | owner only | an NPC a friend's game runs is moved to where their game has it (from a cell we have not loaded, or after it went far) only while our copy of the friend is within 1500 units of that spot: a companion walks with them. This goes for every NPC their game runs, so a settler their game moved far from them runs its own AI here until they come; in the own story, our story's characters are not switched on by a friend's game | no |
 | `kPlayerDamaged` | the game whose NPC (or player, with friendly fire) hit the victim's stand-in | a known victim, not the sender; no hit by a dead NPC, a spawn only from its owner; within 32768 units of the victim, in the same space, either of them as they are or were before they last changed place in the 30 s before (`HIT_REACH`, `nearPlayerLately`; refusals logged once a connection); at most 500 a hit and 1500 a second per reporter | taken when our copy of the NPC is here to see, or the reporter is within 20000 units; never from a reporter we can see is farther than 32768 units in our cell or worldspace, whatever the hit names (`PlayerHits::Judge`, `kFarOff`) | no |
 | `kRevived` | a friend helping a downed player up | a known player, not the sender, whose last status says they are down (`PlayerStatus::downed`), and the helper within 2048 units of them in the same space (`HELP_UP_REACH`, as for hits); refusals logged once a connection | taken only from a friend whose stand-in is within 2048 units of our player in our cell or worldspace (`DownRules::HelpFromBeside`), and only while we are down: each help-up uses one of our revives | no |

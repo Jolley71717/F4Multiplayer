@@ -2,6 +2,7 @@
 #include "DevChannel.h"
 #include "DevCommands.h"
 #include "game/GameClock.h"
+#include "game/Trades.h"
 #include "game/UiMainMenuEntry.h"
 #include "game/UiPanel.h"
 #include "game/UiPingHud.h"
@@ -1470,6 +1471,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	Equipment::InstallFrameUse();  // what turns our player away from a power armor frame is mended first (FrameUse.h)
 	Equipment::SetFrameGate(&RemotePlayers::KeepOutOfFrame);  // a copy of a friend's frame is theirs (FriendFrame.h)
 	Equipment::InstallFrameGate();  // and its Transfer
+	Trades::Install();  // the window our player gives a friend something in lists their caps too
 	RollHook::Install();  // leveled NPCs built with the session's roll (SharedRoll.h; off with bSharedRolls = false)
 	ItemRollHook::Install();  // leveled items (chests, NPCs' inventories, outfits, death items) rolled with the session's dice (ItemRoll.h)
 	WorkshopSync::InstallCrafting();  // a friend's crafting station copied here reads our workbench's junk (CraftingWorkshop.h)

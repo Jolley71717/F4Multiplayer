@@ -158,6 +158,9 @@ namespace
 	// A friend helps a downed player up from beside them (DownRules::HELP_RANGE, 300 units, in the helper's game): believed
 	// from within this of the downed player, with room for their positions reaching the server late (DownRules::HELP_UP_REACH).
 	constexpr float HELP_UP_REACH = 2048.0f;
+	// A player gives a friend an item from beside them: the game's activate reach is far shorter, so the same room for late
+	// positions does.
+	constexpr float TRADE_REACH = HELP_UP_REACH;
 	// Where the game that runs an NPC last had it (its kActorStates), for a death reported with no place: kept for at most
 	// this many NPCs, those nobody runs any longer making room first.
 	constexpr std::size_t MAX_NPC_SPOTS = 8192;
@@ -447,6 +450,11 @@ namespace
 		TokenBucket                pingWords{ Protocol::PING_WORD_BURST, 2.0 / std::chrono::duration<double>(Protocol::PING_SERVER_GAP).count() };
 		bool                       pingRefused = false;  // their last one was not passed on
 		bool                       pinged = false;
+		// The piece they hold in workshop mode (Protocol::Placing): whether the others are shown one, and its last word's number.
+		TokenBucket                placings{ Protocol::PLACING_BURST, Protocol::PLACING_PER_SECOND };
+		bool                       placing = false;
+		std::optional<std::uint32_t> placingSequence;
+		std::set<std::uint32_t>    pingAnswered;  // who answered the ping of theirs that is up
 		Clock::time_point          lastRename{};  // a name changes twice a second at most (a game sends one on a change only, once a second)
 		Clock::time_point          loadOrderSent{};  // when the session's load order last went to them (LOAD_ORDER_INTERVAL)
 		std::optional<std::string> pendingName;   // cleaned; waits for RENAME_INTERVAL to pass (flushRename)
@@ -1764,6 +1772,32 @@ void Server::Run()
 		}
 	};
 
+	// A trade (Protocol::Trade) to one of the two it is between, as kept.
+	const auto sendTrade = [&](const Player& a_to, const Protocol::DroppedItem& a_drop) {
+		send(a_to.key, Protocol::Encode(Protocol::Trade{ a_drop.receiverId, a_drop }, Protocol::MessageType::kTrade), true);
+	};
+	// What lies in the session now, told to everyone who may take it: a drop or a gift to every player, a trade to its giver and
+	// its receiver alone (a_except as broadcast's).
+	const auto announceDrop = [&](const Protocol::DroppedItem& a_drop, ConnectionKey a_except) {
+		if (a_drop.receiverId == 0) {
+			broadcastDrop(a_drop, a_except);
+			return;
+		}
+		for (const auto& [key, other] : players) {
+			if (key != a_except && other.welcomed && DropStore::MayTake(a_drop, other.id)) {
+				sendTrade(other, a_drop);
+			}
+		}
+	};
+	// A trade that waits no more, to the two it was between.
+	const auto tradeGone = [&](const Protocol::DropGone& a_gone, std::uint32_t a_owner, std::uint32_t a_receiver) {
+		for (const auto& [key, other] : players) {
+			if (other.welcomed && (other.id == a_owner || other.id == a_receiver)) {
+				send(key, Protocol::Encode(a_gone), true);
+			}
+		}
+	};
+
 	const auto sendWorldState = [&](ConnectionKey a_to, std::uint32_t a_containerFrom) {
 		sendMarkers(a_to);
 		// The spent traps before the world state that ends the catching up, so a game holds the whole list by then.
@@ -2278,6 +2312,9 @@ void Server::Run()
 			stories.Left(a_player.id);
 			if (options.hostIdentity == 0 && std::ranges::none_of(players, [&](const auto& p) { return p.second.welcomed && p.first != a_player.key; })) {
 				stories.Emptied();
+			}
+			if (a_player.placing) {
+				broadcast(Protocol::Encode(Protocol::Placing{ .playerId = a_player.id, .sequence = a_player.placingSequence.value_or(0) + 1 }), true, a_player.key);
 			}
 			broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_player.id }), true, a_player.key);
 			// The rewards sent to them just before may have gone down a dead link: their next welcome sends them again.
@@ -4884,12 +4921,17 @@ void Server::Run()
 		if (!a_player.welcomed) {
 			return;
 		}
-		const auto item = Protocol::DecodeDroppedItem(a_data);
-		if (!item) {
-			return;
+		// A drop, a gift, or an item given to a friend directly (kReportTrade): one more thing to say of the last, who it is for.
+		auto item = Protocol::PeekType(a_data) == Protocol::MessageType::kReportTrade ? std::nullopt : Protocol::DecodeDroppedItem(a_data);
+		if (const auto trade = item ? std::nullopt : Protocol::DecodeTrade(a_data); trade && Protocol::PeekType(a_data) == Protocol::MessageType::kReportTrade) {
+			item = trade->item;
+			item->receiverId = trade->receiverId;
+		}
+		if (!item || item->receiverId == a_player.id) {
+			return;  // given to oneself: no game reports that, and none could read an answer (DecodeTrade)
 		}
 		const auto tlaReport = [&](std::uint32_t a_dropId, std::string_view a_result) {
-			log(std::format("[tla] s report player={} nonce={} drop={} gift={} result={}", a_player.id, tlaNonce(item->nonce), a_dropId, item->holder != 0 ? 1 : 0, a_result));
+			log(std::format("[tla] s report player={} nonce={} drop={} gift={} result={}", a_player.id, tlaNonce(item->nonce), a_dropId, DropStore::Loose(*item) ? 0 : 1, a_result));
 		};
 		const auto refuse = [&] {
 			// Not kept: their game keeps the item as it is (an ordinary item on its ground, or in its container). Said by a
@@ -4898,8 +4940,27 @@ void Server::Run()
 			refused.dropId = 0;
 			refused.ownerId = a_player.id;
 			refused.takerId = 0;
-			send(a_player.key, Protocol::Encode(refused, Protocol::MessageType::kDropPlaced), true);
+			if (refused.receiverId != 0) {
+				sendTrade(a_player, refused);
+			} else {
+				send(a_player.key, Protocol::Encode(refused, Protocol::MessageType::kDropPlaced), true);
+			}
 		};
+		if (item->receiverId != 0) {
+			// Given to a friend: one who is in the session and beside them.
+			const auto friendOf = playerById(item->receiverId);
+			if (!friendOf || !friendOf->welcomed) {
+				tlaReport(0, "refused");
+				refuse();  // left meanwhile
+				return;
+			}
+			if (!nearPlayerLately(a_player, *friendOf, TRADE_REACH)) {
+				tlaReport(0, "refused");
+				refuse();
+				refusedOnce(a_player, "item given from far away", std::format("to player {}", friendOf->id));
+				return;
+			}
+		}
 		if (item->holder != 0 && !options.rules.containerGifts) {
 			tlaReport(0, "refused");
 			refuse();  // a gift, without the host's bContainerGifts: the weapon stays in its player's own copy of the container
@@ -4947,13 +5008,19 @@ void Server::Run()
 			added.outcome == DropStore::Outcome::kAdded ? "added" : added.outcome == DropStore::Outcome::kRepeat ? (added.drop ? "repeat" : "taken") : added.outcome == DropStore::Outcome::kInvalid ? "invalid" : "refused");
 		switch (added.outcome) {
 		case DropStore::Outcome::kAdded:
-			sendDrop(a_player, *added.drop);  // the offer
-			if (added.drop->holder != 0) {
-				dropsChanged();  // a gift's offer is saved (DropStore::DropOffers)
+			if (added.drop->receiverId != 0) {
+				sendTrade(a_player, *added.drop);  // the offer
+			} else {
+				sendDrop(a_player, *added.drop);
+			}
+			if (!DropStore::Loose(*added.drop)) {
+				dropsChanged();  // a gift's or a trade's offer is saved (DropStore::DropOffers)
 			}
 			break;
 		case DropStore::Outcome::kRepeat:
-			if (added.drop) {
+			if (added.drop && added.drop->receiverId != 0) {
+				sendTrade(a_player, *added.drop);
+			} else if (added.drop) {
 				sendDrop(a_player, *added.drop);
 			}
 			break;
@@ -5003,7 +5070,9 @@ void Server::Run()
 				tlaClaim("giveback", "laid");
 				dropsChanged();
 				for (const auto& drop : laidDrops(*back)) {  // loose, if its container is gone
-					broadcastDrop(drop, 0);
+					// A trade isn't told to whoever just gave it back: their game would try again at once, without end. Their
+					// next record's list has it.
+					announceDrop(drop, drop.receiverId != 0 ? a_player.key : 0);
 				}
 			} else {
 				tlaClaim("giveback", "none");
@@ -5019,7 +5088,7 @@ void Server::Run()
 				}
 				dropsChanged();
 				for (const auto& drop : laidDrops(*laid)) {  // loose, if its container went while it was offered
-					broadcastDrop(drop, 0);
+					announceDrop(drop, 0);
 				}
 			} else {
 				tlaClaim("placed", "none");
@@ -5037,12 +5106,17 @@ void Server::Run()
 				heldOurs().taken.push_back(claim->dropId);
 			}
 			dropsChanged();
-			broadcast(Protocol::Encode(*gone), true, 0);
+			if (const auto took = drops.Taken(gone->dropId); took && took->receiverId != 0) {
+				tradeGone(*gone, took->ownerId, took->receiverId);
+			} else {
+				broadcast(Protocol::Encode(*gone), true, 0);
+			}
 			return;
 		}
 		// Someone else's already, or gone: their copy goes (naming who has it, as everyone heard).
-		tlaClaim("take", std::format("taker{}", drops.TakerOf(claim->dropId)));
-		send(a_player.key, Protocol::Encode(Protocol::DropGone{ claim->dropId, drops.TakerOf(claim->dropId) }), true);
+		const auto taker = drops.TakerFor(claim->dropId, a_player.id);
+		tlaClaim("take", std::format("taker{}", taker));
+		send(a_player.key, Protocol::Encode(Protocol::DropGone{ claim->dropId, taker }), true);
 	};
 
 	const auto answerDropRecord = [&](Player& a_player, const Protocol::DropRecord& a_record, std::uint32_t a_saidBefore, Clock::time_point a_now) {
@@ -5057,16 +5131,19 @@ void Server::Run()
 		for (const auto& gone : out.withdrawn) {
 			broadcast(Protocol::Encode(gone), true, 0);
 		}
+		for (const auto& [gone, owner, receiver] : out.tradesWithdrawn) {
+			tradeGone(gone, owner, receiver);
+		}
 		for (const auto& drop : out.returned) {
 			for (const auto& laid : laidDrops(drop)) {  // loose, if its container is gone
-				broadcastDrop(laid, 0);
+				announceDrop(laid, 0);
 			}
 		}
 		// Their offers: one their world swapped out lies there for the others now; one it still has never lay anywhere. A gift
 		// whose container went meanwhile lies loose, which their game hears too.
 		for (const auto& drop : out.confirmed) {
 			for (const auto& laid : laidDrops(drop)) {
-				broadcastDrop(laid, laid.holder == drop.holder ? a_player.key : 0);
+				announceDrop(laid, laid.holder == drop.holder ? a_player.key : 0);
 			}
 		}
 		for (const auto& gone : out.unoffered) {
@@ -5075,9 +5152,9 @@ void Server::Run()
 		if (out.changed) {
 			dropsChanged();
 		}
-		if (!out.withdrawn.empty() || !out.returned.empty()) {
+		if (!out.withdrawn.empty() || !out.tradesWithdrawn.empty() || !out.returned.empty()) {
 			log(std::format("server: player {}'s world holds {} items that lay in the session (now theirs) and lacks {} it was said to hold (lying there again)", a_player.id,
-				out.withdrawn.size(), out.returned.size()));
+				out.withdrawn.size() + out.tradesWithdrawn.size(), out.returned.size()));
 		}
 		if (out.dupRisk != 0) {
 			log(std::format("server: player {}'s world holds {} items someone else holds too (a save from before they dropped them)", a_player.id, out.dupRisk));
@@ -5097,6 +5174,10 @@ void Server::Run()
 			send(a_player.key, Protocol::Encode(Protocol::DropList{ end == lying.size(), { lying.begin() + static_cast<std::ptrdiff_t>(i), lying.begin() + static_cast<std::ptrdiff_t>(end) } }), true);
 			i = end;
 		} while (i < lying.size());
+		// ... and what waits between them and a friend, given or received.
+		for (const auto& drop : drops.TradesOf(a_player.id)) {
+			sendTrade(a_player, drop);
+		}
 	};
 
 	// Not counted against the event budget (sent once after a welcome or a load, and a dropped one would leave their game
@@ -6328,6 +6409,7 @@ void Server::Run()
 			return;
 		}
 		a_player.pinged = true;
+		a_player.pingAnswered.clear();
 		a_player.pingRefused = false;
 		ping->playerId = a_player.id;
 		broadcast(Protocol::Encode(*ping, Protocol::MessageType::kPinged), true, a_player.key);
@@ -6377,6 +6459,18 @@ void Server::Run()
 			return;
 		}
 		auto word = Protocol::DecodePingWord(a_data);
+		if (word && (word->about != 0 || word->word == Protocol::PingWord::ON_MY_WAY)) {
+			// An answer to somebody else's ping: once for each ping that is up. It goes to its sender too, whose game shows it
+			// only then, so one that crosses with the ping's end or with the next ping reads the same on every screen.
+			const auto pinger = word->about != 0 && word->about != a_player.id && word->word == Protocol::PingWord::ON_MY_WAY ? playerById(word->about) : nullptr;
+			if (!pinger || !pinger->pinged || pinger->pingAnswered.contains(a_player.id) || !a_player.pingWords.Take(Clock::now())) {
+				return;
+			}
+			pinger->pingAnswered.insert(a_player.id);
+			word->playerId = a_player.id;
+			broadcast(Protocol::Encode(*word, Protocol::MessageType::kPingWordOf), true, 0);
+			return;
+		}
 		const bool gone = word && word->word == Protocol::PingWord::GONE;
 		if (!word || !a_player.pinged || (a_player.pingRefused && !gone) || !a_player.pingWords.Take(Clock::now())) {
 			return;
@@ -6384,6 +6478,24 @@ void Server::Run()
 		a_player.pinged = !gone;
 		word->playerId = a_player.id;
 		broadcast(Protocol::Encode(*word, Protocol::MessageType::kPingWordOf), true, a_player.key);
+	};
+
+	// The piece a player holds in workshop mode, passed on to the others as theirs and not kept. It has a budget of its own, as
+	// it comes ten times a second while they move it. The end of one that is shown always goes on: it costs nothing to say
+	// again, as the next one shown is paid for.
+	const auto handlePlacing = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		auto word = a_player.welcomed ? Protocol::DecodePlacing(a_data) : std::nullopt;
+		if (!word || (a_player.placingSequence && !Protocol::IsNewerSequence(word->sequence, *a_player.placingSequence))) {
+			return;
+		}
+		const bool ends = word->base == 0;
+		if (ends ? !a_player.placing : !a_player.placings.Take(Clock::now())) {
+			return;
+		}
+		a_player.placingSequence = word->sequence;
+		const bool turns = std::exchange(a_player.placing, !ends) == ends;  // the first word of a piece, or its end
+		word->playerId = a_player.id;
+		broadcast(Protocol::Encode(*word), turns, a_player.key);
 	};
 
 	// The name a player asked for last (pendingName) becomes theirs and is told to the others, two a second at most:
@@ -8063,6 +8175,7 @@ void Server::Run()
 			handleWorkshopGone(a_player, a_data);
 			break;
 		case MessageType::kReportDrop:
+		case MessageType::kReportTrade:
 			handleReportDrop(a_player, a_data);
 			break;
 		case MessageType::kClaimDrop:
@@ -8163,6 +8276,9 @@ void Server::Run()
 			break;
 		case MessageType::kSneak:
 			handleSneak(a_player, a_data);
+			break;
+		case MessageType::kPlacing:
+			handlePlacing(a_player, a_data);
 			break;
 		case MessageType::kReportLine:
 			handleLine(a_player, a_data);

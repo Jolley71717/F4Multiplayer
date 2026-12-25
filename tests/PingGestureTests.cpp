@@ -181,6 +181,29 @@ TEST("own ping: a second tap while the first is still looking makes its ping an 
 	CHECK(own.Placed(T0 + 5200ms) == Meaning::kLook);
 }
 
+TEST("own ping: a tap on a friend's mark answers it and places nothing; our own mark comes first")
+{
+	Own own{ RULES };
+	Place(own, T0);
+	CHECK(own.Touched(TAP, T0 + 5s, true, true, true) == Do::kTakeAway);
+	CHECK(own.Touched(TAP, T0 + 6s, false, true, true) == Do::kAnswer);
+	CHECK(!own.Looking());
+	CHECK(!own.Shown(T0 + 6s));
+	CHECK(own.Touched(TAP, T0 + 7s, false, true, true) == Do::kAnswer);  // whether it is answered already is the caller's to know
+	CHECK(own.Touched(TAP, T0 + 8s, false, false, true) == Do::kPlace);  // a server that passes on no words: a ping, as before
+}
+
+TEST("own ping: on a friend's mark a second tap and a hold ping as anywhere, and change no ping from before")
+{
+	Own own{ RULES };
+	Place(own, T0);
+	CHECK(own.Touched(TAP, T0 + 5s, false, true, true) == Do::kAnswer);
+	CHECK(own.Touched(AGAIN, T0 + 5200ms, false, true, true) == Do::kPlace);  // not kChange: the ping of T0 stays as it is
+	CHECK(own.Placed(T0 + 5200ms) == Meaning::kEnemy);
+	CHECK(own.Touched(HOLD, T0 + 7s, false, true, true) == Do::kPlace);
+	CHECK(own.Placed(T0 + 7s) == Meaning::kGoing);
+}
+
 TEST("own ping: with a server that passes on no meanings every ping is plain on our screen too, and stays up")
 {
 	Own own{ RULES };
