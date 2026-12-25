@@ -35,7 +35,7 @@ dc vm npcname $HC
 expect reply 'named=false' -- before: the copy shows its record's name
 dc host npcname $H Rusty Bolt
 expect reply 'named=true shown=.Rusty Bolt.' -- the host's robot is named (the window's own call)
-waitfor vm 'NpcSync: $HS has a name of 10 characters in the session: shown here' 15
+waitfor vm 'NpcSync: $HS has a name of 10 characters in the session: shown here' 45 -- a robot just made may greet the friend too: its copy takes no name while it talks to the friend
 dc vm npcname $HC
 expect reply 'named=true shown=.Rusty Bolt.' -- the friend's copy shows the name
 dc vm activatetext $HC
@@ -66,10 +66,10 @@ expect reply 'named=true shown=.[^<>$]*9Gear' -- markup and a translation key do
 step friends-robot
 dc host npcname $H Sprocket
 dc vm console 'player.placeatme 01001EED 1' -- set-up: the friend's robot
-until vm 'actors 4000' '[0-9A-F]{8} [^;]*.Automatron.' 10
+until vm 'actors 4000' 'Automatron.*Automatron' 10 -- the copy of the robot of the host, and the friend's own
 wait 1
 enduntil
-set V vm 'actors 4000' '([0-9A-F]{8}) [^;]*.Automatron.'
+set V vm 'actors 4000' '.*Automatron.*; ([0-9A-F]{8}) [^;]*.Automatron.' -- the newer one: the first is the copy
 dc vm console 'cqf Followers "FollowersScript.SetCompanion" $V 1 1 1' -- set-up: recruited
 waitfor vm 'Spawns: sharing $V \(base [0-9A-F]{8}\) as FF[0-9A-F]{6}' 30
 log VS vm 'Spawns: sharing $V \(base [0-9A-F]{8}\) as (FF[0-9A-F]{6})'
