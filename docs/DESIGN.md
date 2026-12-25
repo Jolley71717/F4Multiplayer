@@ -3203,7 +3203,9 @@ player the real NPC has not noticed. Not seen in a game yet.
   in a row. The server passes on only the word of the game that runs the NPC.
 - Those the HIDDEN line's own look skips say nothing: the dead, a player's teammate, a creature that player commands, and an
   actor marked to be kept off it. The game that runs the NPC asks this of its own, and so does the sneaking player's game,
-  as a companion is one in their player's game alone.
+  as a companion is one in their player's game alone. So the runner says of all but the dead that they count for nothing
+  (`SNEAK_ASIDE` in place of a level), and the friend's game leaves the copy out of the line's look (its call of +C96E40, ID
+  2230184). Before that, a companion walking beside a crouched friend made the friend's line read DETECTED, as a stranger would.
 - A word ends at once when its NPC dies, changes hands or its runner leaves, and 5 s after it was last said. Without one, the copy's
   own answer counts, as before.
 - The sneak attack goes by the word alone. The HIDDEN line shows whichever noticed more, so it never says hidden while a

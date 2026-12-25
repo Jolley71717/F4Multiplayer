@@ -38,11 +38,13 @@ namespace Sneaking
 		std::atomic<std::uint64_t> reckoned{ 0 };  // sums given a friend's numbers
 		std::atomic<std::uint64_t> attacks{ 0 };   // our sneak attack told a runner's word
 		std::atomic<std::uint64_t> eyes{ 0 };      // the HIDDEN line told one
+		std::atomic<std::uint64_t> asides{ 0 };    // a friend's companion left out of it
 
 		// 1.11.240, by Address Library ID.
 		constexpr REL::ID     SUM{ 2208963 };              // the detection's sum (+6C8770): (observer, target, DetectionFormulaData*)
 		constexpr REL::ID     LEVEL{ 2230190 };            // what an actor has noticed of another (+C97060): (observer, target, kind)
 		constexpr REL::ID     HIGHEST{ 2234111 };          // the most any actor near has noticed of one (+DB66B0): (ProcessLists, target, int* count)
+		constexpr REL::ID     SIGHT{ 2230184 };            // what an actor has noticed of another, whole (+C96E40): (observer, target, kind), none when nothing
 		constexpr REL::ID     PERKS{ 2206243 };            // BGSEntryPoint::HandleEntryPoint (+618860)
 		constexpr REL::ID     COMMANDER{ 2230082 };        // who commands an actor (+C8D970): (actor, handle*)
 		constexpr REL::ID     MOVES{ 2230406 };            // whether an actor goes at 5 a second or more (+CA6860), as +CC00C0 asks of the target
@@ -60,11 +62,14 @@ namespace Sneaking
 		constexpr std::array MOVING_CALL{ Site{ 2208963, 0x30C } };                        // the sum asks the target's perks on being seen moving (entry point 30)
 		constexpr std::array ATTACK_CALLS{ Site{ 2236864, 0x427 }, Site{ 2236864, 0x47C } };  // a hit's sneak attack bonus (+E39D20), for the player at the keyboard alone
 		constexpr std::array EYE_CALL{ Site{ 2233096, 0x10A } };                           // the HIDDEN and CAUTION line (+D70020)
+		constexpr std::array SIGHT_CALL{ Site{ 2234111, 0x1AD } };                         // HIGHEST's look at each actor near; one with nothing noticed is passed over
 
 		using SumFn = void (*)(RE::Actor*, RE::Actor*, Data*);
 		using PerkFn = void (*)(Point, RE::Actor*, const RE::BGSObjectInstance*, float*);
 		using LevelFn = std::int32_t (*)(RE::Actor*, RE::Actor*, std::int32_t);
 		using HighestFn = std::int32_t (*)(void*, RE::Actor*, std::int32_t*);
+		using SightFn = void* (*)(RE::Actor*, RE::Actor*, std::int32_t);
+		SightFn   originalSight = nullptr;
 		SumFn     originalSum = nullptr;
 		PerkFn    originalPerk = nullptr;
 		LevelFn   originalLevel = nullptr;
@@ -136,6 +141,16 @@ namespace Sneaking
 				eyes.fetch_add(1, std::memory_order_relaxed);
 			}
 			return SneakRules::ForEye(own, word);
+		}
+
+		// A friend's companion is no teammate here, so the engine takes the copy at our player's side for a stranger who sees them.
+		void* SightHook(RE::Actor* a_observer, RE::Actor* a_target, std::int32_t a_kind)
+		{
+			if (a_observer && a_target && a_target->IsPlayerRef() && sights.Aside(a_observer->GetFormID())) {
+				asides.fetch_add(1, std::memory_order_relaxed);
+				return nullptr;
+			}
+			return originalSight(a_observer, a_target, a_kind);
 		}
 
 		// Whether every one of a_sites calls a_expected, or one hook of another plugin's that all of them share.
@@ -280,10 +295,11 @@ namespace Sneaking
 					}
 				};
 				for (const auto& [ref, npc] : run) {
-					if (!SneakRules::Counts(OnlookerOf(npc))) {
+					const auto onlooker = OnlookerOf(npc);
+					if (onlooker.dead) {
 						continue;
 					}
-					if (const auto news = watch.Look(player.id, ref, level(npc, player.actor, 3), a_now)) {
+					if (const auto news = watch.Look(player.id, ref, SneakRules::Counts(onlooker) ? level(npc, player.actor, 3) : Protocol::SNEAK_ASIDE, a_now)) {
 						msg.npcs.push_back({ ref, *news });
 						if (msg.npcs.size() == Protocol::MAX_SNEAK_SEEN) {
 							flush();
@@ -301,7 +317,7 @@ namespace Sneaking
 		if (originalSum || originalLevel || originalHighest) {
 			return;
 		}
-		if (const auto room = REL::GetTrampoline().free_size(); room < 4 * CALL_STUB) {
+		if (const auto room = REL::GetTrampoline().free_size(); room < 5 * CALL_STUB) {
 			REX::WARN("Sneaking: no room for the hooks ({} bytes free); a friend is noticed by their stand-in's own sneaking", room);
 			return;
 		}
@@ -316,7 +332,10 @@ namespace Sneaking
 		if (Whole(EYE_CALL, HIGHEST, "the hidden line's look at who is near")) {
 			Hook(EYE_CALL, &EyeHook, originalHighest);
 		}
-		REX::INFO("Sneaking: hooked the detection {}, the sneak attack {}, the hidden line {}", originalSum ? 1 : 0, originalLevel ? 1 : 0, originalHighest ? 1 : 0);
+		if (Whole(SIGHT_CALL, SIGHT, "the hidden line's look at each one near")) {
+			Hook(SIGHT_CALL, &SightHook, originalSight);
+		}
+		REX::INFO("Sneaking: hooked the detection {}, the sneak attack {}, the hidden line {}, who counts for it {}", originalSum ? 1 : 0, originalLevel ? 1 : 0, originalHighest ? 1 : 0, originalSight ? 1 : 0);
 	}
 
 	void Started()
@@ -381,8 +400,8 @@ namespace Sneaking
 
 	std::string Describe(std::uint32_t a_ref)
 	{
-		auto out = std::format("hooks=sum:{},attack:{},eye:{} reckoned={} attacks={} eyes={} watched={} ours=({})", originalSum ? 1 : 0, originalLevel ? 1 : 0, originalHighest ? 1 : 0,
-			reckoned.load(), attacks.load(), eyes.load(), watch.Size(), ours ? Say(*ours) : "none");
+		auto out = std::format("hooks=sum:{},attack:{},eye:{} reckoned={} attacks={} eyes={} asides={} watched={} ours=({})", originalSum ? 1 : 0, originalLevel ? 1 : 0, originalHighest ? 1 : 0,
+			reckoned.load(), attacks.load(), eyes.load(), asides.load(), watch.Size(), ours ? Say(*ours) : "none");
 		for (const auto& [player, self] : theirs) {
 			out += std::format(" | player={} {}", player, Say(self));
 		}
@@ -390,7 +409,7 @@ namespace Sneaking
 		if (npc && !npc->IsPlayerRef()) {
 			static REL::Relocation<LevelFn> level{ LEVEL };
 			const auto                      word = sights.Of(npc->GetFormID());
-			out += std::format(" | npc={:08X} us={} word={}", a_ref, level(npc, RE::PlayerCharacter::GetSingleton(), 3), word ? std::to_string(*word) : "none");
+			out += std::format(" | npc={:08X} us={} word={}", a_ref, level(npc, RE::PlayerCharacter::GetSingleton(), 3), word ? std::to_string(*word) : sights.Aside(npc->GetFormID()) ? "aside" : "none");
 			for (const auto& player : RemotePlayers::List()) {
 				if (player.actor) {
 					out += std::format(" player{}={}", player.id, level(npc, player.actor, 3));

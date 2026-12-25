@@ -224,7 +224,8 @@ namespace SneakRules
 
 	// Whether what they have noticed says anything: a companion beside the one who sneaks always knows where they are, and the
 	// engine skips them. A companion is one in their player's game alone, so the game that runs an NPC and the game of the one
-	// who sneaks each ask, of their own.
+	// who sneaks each ask, of their own, and the runner says so (Protocol::SNEAK_ASIDE): the copy at the friend's side counts
+	// for nothing there either.
 	[[nodiscard]] constexpr bool Counts(const Onlooker& a_npc) { return !a_npc.dead && !a_npc.teammate && !a_npc.commanded && !a_npc.keptOffLine; }
 
 	// ---- the runner: what an NPC of ours has noticed of a friend who sneaks ----
@@ -232,7 +233,7 @@ namespace SneakRules
 	class Watch
 	{
 	public:
-		// a_level: the engine's answer now. The level to say, or none: nothing sure yet, or nothing new.
+		// a_level: the engine's answer now, or SNEAK_ASIDE for one that does not count here. The level to say, or none: nothing sure yet, or nothing new.
 		[[nodiscard]] std::optional<std::int8_t> Look(std::uint32_t a_player, std::uint32_t a_ref, int a_level, Clock::time_point a_now)
 		{
 			auto& one = seen[{ a_player, a_ref }];
@@ -241,8 +242,9 @@ namespace SneakRules
 			if (a_level == NO_LEVEL && one.nones < SURE_AFTER) {
 				return std::nullopt;
 			}
-			const auto level = static_cast<std::int8_t>(std::clamp(a_level, -Protocol::MAX_SNEAK_LEVEL, Protocol::MAX_SNEAK_LEVEL));
-			if (one.said && (*one.said > 0) == (level > 0) && std::abs(*one.said - level) < WORTH_LEVEL && a_now - one.saidAt < SAY_AGAIN) {
+			const bool aside = a_level == Protocol::SNEAK_ASIDE;
+			const auto level = aside ? Protocol::SNEAK_ASIDE : static_cast<std::int8_t>(std::clamp(a_level, -Protocol::MAX_SNEAK_LEVEL, Protocol::MAX_SNEAK_LEVEL));
+			if (one.said && (*one.said == Protocol::SNEAK_ASIDE) == aside && (*one.said > 0) == (level > 0) && std::abs(*one.said - level) < WORTH_LEVEL && a_now - one.saidAt < SAY_AGAIN) {
 				return std::nullopt;
 			}
 			one.said = level;
@@ -325,7 +327,7 @@ namespace SneakRules
 				slot.store(it == a_words.end() ? 0 : Pack(it->first, it->second), std::memory_order_release);
 			}
 			for (const auto& [id, level] : a_words) {
-				if (id == 0 || Of(id)) {
+				if (id == 0 || Held(id)) {
 					continue;
 				}
 				const auto empty = std::ranges::find_if(slots, [](const auto& a_slot) { return a_slot.load(std::memory_order_relaxed) == 0; });
@@ -335,7 +337,31 @@ namespace SneakRules
 				empty->store(Pack(id, level), std::memory_order_release);
 			}
 		}
+		// The level its runner says. None: no word, or it is one that counts for nothing.
 		[[nodiscard]] std::optional<int> Of(std::uint32_t a_id) const noexcept
+		{
+			const auto level = Held(a_id);
+			return level == Protocol::SNEAK_ASIDE ? std::nullopt : level;
+		}
+		// Its runner says it counts for nothing: the copy here is left out of the HIDDEN line's look.
+		[[nodiscard]] bool Aside(std::uint32_t a_id) const noexcept { return Held(a_id) == Protocol::SNEAK_ASIDE; }
+
+		// The highest there is, for the HIDDEN line. None: no word at all.
+		[[nodiscard]] std::optional<int> Most() const noexcept
+		{
+			std::optional<int> most;
+			for (const auto& slot : slots) {
+				const auto word = slot.load(std::memory_order_acquire);
+				const auto level = static_cast<std::int8_t>(word & 0xFF);
+				if (IdOf(word) != 0 && level != Protocol::SNEAK_ASIDE) {
+					most = (std::max)(most.value_or(-Protocol::MAX_SNEAK_LEVEL), static_cast<int>(level));
+				}
+			}
+			return most;
+		}
+
+	private:
+		[[nodiscard]] std::optional<int> Held(std::uint32_t a_id) const noexcept
 		{
 			if (a_id != 0) {
 				for (const auto& slot : slots) {
@@ -347,19 +373,6 @@ namespace SneakRules
 			return std::nullopt;
 		}
 
-		// The highest there is, for the HIDDEN line. None: no word at all.
-		[[nodiscard]] std::optional<int> Most() const noexcept
-		{
-			std::optional<int> most;
-			for (const auto& slot : slots) {
-				if (const auto word = slot.load(std::memory_order_acquire); IdOf(word) != 0) {
-					most = (std::max)(most.value_or(-Protocol::MAX_SNEAK_LEVEL), static_cast<int>(static_cast<std::int8_t>(word & 0xFF)));
-				}
-			}
-			return most;
-		}
-
-	private:
 		[[nodiscard]] static constexpr std::uint32_t IdOf(std::uint64_t a_word) { return static_cast<std::uint32_t>(a_word >> 32); }
 		[[nodiscard]] static constexpr std::uint64_t Pack(std::uint32_t a_id, std::int8_t a_level)
 		{

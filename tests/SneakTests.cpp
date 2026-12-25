@@ -86,6 +86,8 @@ TEST("sneak message: no number, one past the most, an unknown kind, flag or leve
 	REQUIRE(level.back() == 200);
 	level.back() = 201;
 	CHECK(!Protocol::DecodeSneak(level));
+	level.back() = 254;
+	CHECK(!Protocol::DecodeSneak(level));
 	level.pop_back();
 	CHECK(!Protocol::DecodeSneak(level));
 	auto kind = Protocol::Encode(Seen(2, {}));
@@ -336,6 +338,35 @@ TEST("sneak rules: the engine's empty answer is no word until it stands three ti
 	watch.Forget(T0 + 2s);
 	CHECK(watch.Size() == 0u);
 	CHECK(watch.Look(2, GUARD, -99, T0 + 2100ms) == std::int8_t{ -99 });
+}
+
+TEST("sneak rules: a friend's companion is said to count for nothing, once while it stays so, and at once when it changes")
+{
+	using Protocol::SNEAK_ASIDE;
+	const auto msg = Seen(2, { { GUARD, SNEAK_ASIDE }, { 0x777, 100 } });
+	CHECK(Protocol::DecodeSneak(Protocol::Encode(msg)) == msg);
+
+	SneakRules::Watch watch;
+	CHECK(watch.Look(2, GUARD, 100, T0) == std::int8_t{ 100 });
+	CHECK(watch.Look(2, GUARD, SNEAK_ASIDE, T0 + 250ms) == SNEAK_ASIDE);  // recruited
+	CHECK(!watch.Look(2, GUARD, SNEAK_ASIDE, T0 + 500ms));
+	CHECK(watch.Look(2, GUARD, SNEAK_ASIDE, T0 + 2250ms) == SNEAK_ASIDE);
+	CHECK(watch.Look(2, GUARD, 100, T0 + 2500ms) == std::int8_t{ 100 });  // sent home
+
+	// The copy at our side: left out of the line's look, no word for a sneak attack, and never the highest there is.
+	SneakRules::Sights                                             sights;
+	const std::vector<std::pair<std::uint32_t, std::int8_t>> both{ { 0x12345, SNEAK_ASIDE }, { 0x777, std::int8_t{ -30 } } };
+	sights.Assign(both);
+	sights.Assign(both);
+	CHECK(sights.Aside(0x12345));
+	CHECK(!sights.Aside(0x777));
+	CHECK(!sights.Aside(0));
+	CHECK(!sights.Of(0x12345));
+	CHECK(sights.Most() == -30);
+	sights.Assign(std::span{ both }.first(1));
+	CHECK(!sights.Most());
+	sights.Assign({});
+	CHECK(!sights.Aside(0x12345));
 }
 
 // ---- the one who sneaks ----

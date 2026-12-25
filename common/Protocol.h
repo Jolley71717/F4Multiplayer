@@ -3015,6 +3015,7 @@ namespace Protocol
 	// How far an NPC has noticed a sneaking player: the game's detection level, above 0 noticed.
 	inline constexpr std::size_t MAX_SNEAK_SEEN = 32;
 	inline constexpr int         MAX_SNEAK_LEVEL = 100;  // either way: the game's own go further, and mean no more
+	inline constexpr std::int8_t SNEAK_ASIDE = 127;         // instead of a level: whatever it noticed says nothing (a player's companion), in any game
 	struct SneakSight
 	{
 		std::uint32_t refId = 0;
@@ -8531,7 +8532,8 @@ namespace Protocol
 		w.U8(static_cast<std::uint8_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
 			w.U32(a_msg.npcs[i].refId);
-			w.U8(static_cast<std::uint8_t>(std::clamp<int>(a_msg.npcs[i].level, -MAX_SNEAK_LEVEL, MAX_SNEAK_LEVEL) + MAX_SNEAK_LEVEL));
+			const auto level = a_msg.npcs[i].level;
+			w.U8(level == SNEAK_ASIDE ? std::uint8_t{ 0xFF } : static_cast<std::uint8_t>(std::clamp<int>(level, -MAX_SNEAK_LEVEL, MAX_SNEAK_LEVEL) + MAX_SNEAK_LEVEL));
 		}
 		return w.Data();
 	}
@@ -8565,11 +8567,12 @@ namespace Protocol
 		}
 		for (std::uint8_t i = 0; i < count; ++i) {
 			const auto ref = r.U32();
-			const int  level = r.U8() - MAX_SNEAK_LEVEL;
+			const auto byte = r.U8();
+			const int  level = byte == 0xFF ? 0 : byte - MAX_SNEAK_LEVEL;
 			if (!r.Ok() || ref == 0 || level > MAX_SNEAK_LEVEL) {
 				return std::nullopt;
 			}
-			msg.npcs.push_back({ ref, static_cast<std::int8_t>(level) });
+			msg.npcs.push_back({ ref, byte == 0xFF ? SNEAK_ASIDE : static_cast<std::int8_t>(level) });
 		}
 		return r.AtEnd() ? std::optional{ msg } : std::nullopt;
 	}
