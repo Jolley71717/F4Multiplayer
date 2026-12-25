@@ -4,7 +4,7 @@
 # saved while they stand. Every step's answer is said, pictures go to $REPRO_OUT. Always REPRO: NO once it ran to its end; VOID when the furniture can't be made.
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
-run_cap 420; need_session
+run_cap 560; need_session
 HOLD=0019EDD7; MADE=""
 _shot_there() { vmssh 'Test-Path C:\F4MP\shot.png' | grep -q True; }
 shot() {
