@@ -29,7 +29,9 @@ skilled() { local p; for p in $PERKS; do dc vm "console player.$1 $p" >/dev/null
 # both down, and seen to be: an "on" sent right after an "off" can be lost
 crouch() { local w i; for w in host vm; do for i in 1 2 3 4; do dc $w "sneak on" >/dev/null; sleep 1.5; dc $w "refinfo 00000014" | grep -qE 'sneaking=(true|1)' && continue 2; done; verdict VOID "$BAD $w's player did not crouch"; done; }
 R=""
+awake() { local w; for w in host vm; do dc $w "console $CODSWORTH.setunconscious 0" >/dev/null; done; }
 back() { dc host "console set gamehour to 12" >/dev/null; dc host "pad unplug" >/dev/null; dc vm "pad unplug" >/dev/null; for p in $PERKS; do dc host "console player.removeperk $p" >/dev/null; done; dc vm "console $sb.enable" >/dev/null; dc host "sneak off" >/dev/null; dc vm "sneak off" >/dev/null; skilled removeperk 5; dc host "console $CODSWORTH.setplayerteammate 0" >/dev/null; [ -z "$R" ] || dc host "remove $R" >/dev/null; for w in host vm; do dc $w "pad unplug" >/dev/null; dc $w 'god on' >/dev/null; done; }
+on_end awake
 on_end back
 hooks=$(sn vm | cut -c1-60); say "the friend's game: $hooks"; for w in host vm; do sn $w | grep -q 'hooks=sum:1,attack:1,eye:1' || bad "$w: not every hook is in"; dc $w 'god on' >/dev/null; done
 for c in "additem $PISTOL 1" "additem $AMMO 100" "equipitem $PISTOL"; do dc vm "console player.$c" >/dev/null; done
@@ -40,16 +42,16 @@ CLEARED=""; hb=$(field "$(dc host 'net status')" puppet)
 for w in host vm; do for a in $(dc $w 'actors 6000' | tr ';' '\n' | grep 'dead=false off=false' | grep -oE '^ *[0-9A-F]{8}'); do
 	[ "$a" = "$hb" ] || [ "$a" = "$sb" ] || [ "$a" = 00000014 ] || { dc $w "console $a.disable" >/dev/null; CLEARED="$CLEARED $w:$a"; }
 done; done; say "set-up: switched off for the run:${CLEARED:- nobody}"
-# `actors` lists the player's own cell only: Codsworth, a cell away, sees both by day. By name, and far off, for he may come back on
-for i in 1 2 3; do for w in host vm; do dc $w "setpos $CODSWORTH -78300 91500 7850 0" >/dev/null; dc $w "console $CODSWORTH.disable" >/dev/null; done; sleep 1; done
-say "Codsworth: $(for w in host vm; do dc $w "refinfo $CODSWORTH" | grep -oE '(^| )(x|y|disabled)=[^ ]*' | paste -sd' ' -; done | paste -sd/ -)"
+# `actors` lists the player's own cell only. Codsworth, a cell away, notices both by day, and switched off he comes back on: unconscious he notices nobody
+for w in host vm; do dc $w "console $CODSWORTH.setunconscious 1" >/dev/null; done; sleep 3; say "Codsworth out cold, his level for the host: $(field "$(sn host $CODSWORTH)" us)"
 # raider <distance> [back]: one that stands still and only looks, set down that far to the east of the host (spawned anywhere it may land a street away). R
 to_start() { local w; for w in host vm; do dc $w "sneak off" >/dev/null; dc $w "pad unplug" >/dev/null; done; sleep 2; rwalk host $P0 40; rwalk vm $P1 40; for w in host vm; do dc $w "console player.setangle z 90" >/dev/null; done; crouch; }
 raider() {
 	local r i k; rmark host made; rmark vm made; r=$(dc host "spawnenemies $RAIDER 1 600"); R=$(grep -oE 'ids=[0-9A-F]+' <<<"$r" | cut -d= -f2); [ -n "$R" ] || verdict VOID "no raider was made: $r"
 	dc host "console $R.setav aggression 0" >/dev/null; dc host "console $R.setav health 5000" >/dev/null
+	dc host "console $R.setrestrained 1" >/dev/null; dc host "console $R.stopcombat" >/dev/null   # before he is set down: one in a fight walks off
 	for k in 1 2 3 4; do dc host "setpos $R $(awk -v x="${P0% *}" -v d="$1" 'BEGIN { printf "%.0f", x + d }') ${P0#* } $(awk -v z="$(field "$(dc host pos)" z)" 'BEGIN { printf "%.0f", z + 10 }') $([ "$2" = back ] && echo 90 || echo 270)" >/dev/null; sleep 1.5; i=$(dc host "refinfo $R"); [ "$(dist_xy "$P0" "$(field "$i" x) $(field "$i" y)")" -lt $(($1 + 120)) ] && break; done
-	dc host "console $R.setangle z $([ "$2" = back ] && echo 90 || echo 270)" >/dev/null; dc host "console $R.setrestrained 1" >/dev/null; for i in 1 2 3; do dc host "console $R.stopcombat" >/dev/null; sleep 2; done
+	dc host "console $R.setangle z $([ "$2" = back ] && echo 90 || echo 270)" >/dev/null; for i in 1 2 3; do dc host "console $R.stopcombat" >/dev/null; sleep 1.5; done
 	SID=$(rsince host made | grep -oE "sharing $R .* as FF[0-9A-F]{6}" | tail -1 | grep -oE "[0-9A-F]{8}$"); [ -n "$SID" ] || verdict VOID "$BAD the session has no number for the raider $R"
 	i=$(dc host "refinfo $R"); AT="$(field "$i" x) $(field "$i" y)"; say "raider $R (session $SID)${2:+ (its back to them)}: $(dist_xy "$(pos_of host)" "$AT") u from the host, $(dist_xy "$(pos_of vm)" "$AT") from the friend; $(grep -oE '(rz|z)=[^ ]*' <<<"$i" | paste -sd' ' -)"
 	[ "$(dist_xy "$(pos_of host)" "$AT")" -lt $(($1 + 200)) ] || verdict VOID "$BAD the raider did not come to its place"
@@ -101,8 +103,10 @@ dc vm "draw off" >/dev/null; off
 dc host "console set gamehour to 12" >/dev/null
 
 # The host's companion beside the friend: a stranger may be told of, a companion never, and the line says HIDDEN
-for w in host vm; do dc $w "console $CODSWORTH.enable" >/dev/null; done; dc host "console $CODSWORTH.setplayerteammate 1" >/dev/null; dc host "console $CODSWORTH.moveto $hb" >/dev/null; crouch; sleep 9
-C=$(field "$(sn vm "$CODSWORTH")" word); E2=$(eye); say "the host's companion Codsworth beside the friend: his level for them in the host's game $(field "$(sn host "$CODSWORTH")" player2), told $C; the friend's line says '$E2'"
+awake; dc host "console $CODSWORTH.setplayerteammate 1" >/dev/null; dc host "console $CODSWORTH.moveto $hb" >/dev/null; crouch; sleep 9
+# He must notice the friend, or the line proves nothing: the friend walks crouched to and fro
+L=""; for i in 1 2 3 4; do dc vm "pad stick l $([ $((i % 2)) = 1 ] && echo 1 || echo -1) 0 2500" >/dev/null; sleep 1.2; L=$(field "$(sn host "$CODSWORTH")" player2); C=$(field "$(sn vm "$CODSWORTH")" word); E2=$(eye); say "the host's companion Codsworth, the friend walking by: his level for them in the host's game $L, told $C; the friend's line says '$E2'"; is_int "$L" && [ "$L" -gt 0 ] && ! grep -qi hidden <<<"$E2" && break; sleep 1.5; done; dc vm "pad unplug" >/dev/null
+is_int "$L" && [ "$L" -gt 0 ] || bad "NOT SHOWN: the companion never noticed the friend ($L)"
 [ "$C" = none ] || bad "the host's companion still counts for the friend's line ($C)"
 grep -qi hidden <<<"$E2" || bad "the friend's line does not say HIDDEN beside the host's companion ('$E2')"
 [ -z "$BAD" ] || verdict YES "$BAD"
