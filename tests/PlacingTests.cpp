@@ -357,3 +357,26 @@ TEST("placing: a player who leaves while holding a piece takes it with them, and
 	f.fake->Deliver(3, Protocol::Encode(Said(2)));
 	CHECK(Heard(f, 4).size() == 1);
 }
+
+TEST("placing: the server sends the first word of a piece and its end reliably, and the moves between them not")
+{
+	Fixture f;
+	f.HoldClock();
+	REQUIRE(f.Join(1, Fixture::MakeHello("Alice")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	f.fake->Take(2);
+	const auto say = [&](Placing a_word) { f.fake->Deliver(1, Protocol::Encode(a_word)); };
+	say(Said(1));
+	say(Said(2));
+	say(Said(3));
+	say(Said(4, 0));
+	say(Said(5, LAMP));
+	REQUIRE(f.fake->Settle());
+	std::vector<bool> reliable;
+	for (const auto& sent : f.fake->TakeSent(2)) {
+		if (!sent.data.empty() && sent.data[0] == Type(MT::kPlacing)) {
+			reliable.push_back(sent.reliable);
+		}
+	}
+	CHECK((reliable == std::vector<bool>{ true, false, false, true, true }));
+}
