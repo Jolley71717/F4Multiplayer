@@ -623,7 +623,36 @@ TEST("waiting builds: the session file keeps the list, what builders are owed an
 	CHECK(back->waitingNumber == 7);
 	CHECK(back->waiting == snapshot.waiting);
 	CHECK(back->waitingOwed == snapshot.waitingOwed);
-	CHECK(!SessionFile::Readable(SessionFile::OTHERS_57));
+	// With a trade as well: both in one layout, and each alone in its own.
+	Protocol::DroppedItem given;
+	given.dropId = 9;
+	given.nonce = 11;
+	given.ownerId = BEN;
+	given.receiverId = CAT;
+	given.base = LAMP;
+	given.count = 2;
+	given.worldspace = 0x3C;
+	auto both = snapshot;
+	both.drops = { given };
+	const auto bytes = SessionFile::Encode(both);
+	CHECK(layoutOf(bytes) == SessionFile::TRADES_AND_WAITING);
+	const auto together = SessionFile::Decode(bytes);
+	REQUIRE(together);
+	CHECK(together->drops == both.drops);
+	CHECK(together->waitingNumber == 7);
+	CHECK(together->waiting == both.waiting);
+	CHECK(together->waitingOwed == both.waitingOwed);
+	// A plain drop beside what waits doesn't need the trades' layout, and is read as one given to nobody.
+	both.drops[0].receiverId = 0;
+	const auto plain = SessionFile::Encode(both);
+	CHECK(layoutOf(plain) == SessionFile::WAITING_BUILDS);
+	const auto plainBack = SessionFile::Decode(plain);
+	REQUIRE(plainBack);
+	CHECK(plainBack->drops == both.drops);
+	CHECK(plainBack->waiting == both.waiting);
+	static_assert(SessionFile::HasTrades(SessionFile::TRADES) && !SessionFile::HasWaiting(SessionFile::TRADES));
+	static_assert(!SessionFile::HasTrades(SessionFile::WAITING_BUILDS) && SessionFile::HasWaiting(SessionFile::WAITING_BUILDS));
+	static_assert(SessionFile::HasTrades(SessionFile::FORMAT) && SessionFile::HasWaiting(SessionFile::FORMAT));
 	// Each kept packet cut short anywhere is none.
 	const auto waiting = Protocol::EncodeKeptWaiting(snapshot.waiting[0]);
 	for (std::size_t length = 0; length < waiting.size(); ++length) {

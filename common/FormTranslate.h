@@ -752,6 +752,12 @@ namespace FormTranslate
 		case MessageType::kLineSpoken:
 			Apply<Line>(a_packet, ctx, DecodeLine, [&](Line& m) { return detail::MapLine(ctx, m); }, typed);
 			break;
+		case MessageType::kSneak:  // an NPC the other game doesn't have is left out
+			Apply<Sneak>(a_packet, ctx, DecodeSneak, [&](Sneak& m) {
+				ctx.Entries(m.npcs, [&](SneakSight& a_npc) { return ctx.Key(a_npc.refId); });
+				return true;
+			}, plain);
+			break;
 		case MessageType::kReportNpcEquipment:
 		case MessageType::kNpcEquipment:
 			Apply<NpcEquipment>(a_packet, ctx, DecodeNpcEquipment, [&](NpcEquipment& m) {
@@ -879,6 +885,10 @@ namespace FormTranslate
 		case MessageType::kDropPlaced:
 			Apply<DroppedItem>(a_packet, ctx, DecodeDroppedItem, [&](DroppedItem& m) { return detail::MapDrop(ctx, m); }, typed);
 			break;
+		case MessageType::kReportTrade:
+		case MessageType::kTrade:
+			Apply<Trade>(a_packet, ctx, DecodeTrade, [&](Trade& m) { return detail::MapDrop(ctx, m.item); }, typed);
+			break;
 		case MessageType::kDropList:
 			// Its `last` stays: the list still ends where the server's does.
 			Apply<DropList>(a_packet, ctx, DecodeDropList, [&](DropList& m) {
@@ -889,6 +899,10 @@ namespace FormTranslate
 		case MessageType::kReportObjectHold:
 		case MessageType::kObjectHeld:
 			Apply<ObjectHold>(a_packet, ctx, DecodeObjectHold, [&](ObjectHold& m) { return ctx.Key(m.refId); }, typed);
+			break;
+		case MessageType::kPlacing:
+			// (an object the reader's game lacks: nothing is shown. The end of the piece before it came on its own.)
+			Apply<Placing>(a_packet, ctx, DecodePlacing, [&](Placing& m) { return ctx.Key(m.base) && ctx.Place(m.cell, m.worldspace); }, plain);
 			break;
 		case MessageType::kReportObjectRest:
 		case MessageType::kObjectRested:

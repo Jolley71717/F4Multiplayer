@@ -314,10 +314,16 @@ namespace ProtocolSamples
 			s.push_back({ "Ping(item)", Encode(Ping{ 1, 0x0001A2B3, 0, 1.0f, 2.0f, 3.0f, PingKind::kItem, REF_B, 0x00023736, "Stimpak" }, type), D(DecodePing) });
 			s.push_back({ "Ping(player)", Encode(Ping{ 1, 0, 0x3C, 5.0f, 6.0f, 7.0f, PingKind::kPlayer, 2, 0, "" }, type), D(DecodePing) });
 		}
+		s.push_back({ "Sneak", Encode(Sneak{ Sneak::kSelf, 2, { 7, 3, 0.5f, 30, 40, 0.8f, -2, 0.5f, 75, true, true, true }, {} }), D(DecodeSneak) });
+		s.push_back({ "Sneak(seen)", Encode(Sneak{ Sneak::kSeen, 2, {}, { { 0x0001F3A2, 40 }, { 0xFF000123, -100 } } }), D(DecodeSneak) });
 		for (const auto type : { MT::kPingWord, MT::kPingWordOf }) {
 			s.push_back({ "PingWord", Encode(PingWord{ 1, 1 }, type), D(DecodePingWord) });
+			s.push_back({ "PingWord(answer)", Encode(PingWord{ 1, PingWord::ON_MY_WAY, 2 }, type), D(DecodePingWord) });
 			s.push_back({ "PingWord(gone)", Encode(PingWord{ 1, PingWord::GONE }, type), D(DecodePingWord) });
 		}
+		s.push_back({ "Placing", Encode(Placing{ 1, 7, 0x0001D971, 0, 0x3C, { 100.0f, -200.0f, 300.5f }, { 0.0f, 0.0f, 1.5f }, 1.0f, true }), D(DecodePlacing) });
+		s.push_back({ "Placing(indoors)", Encode(Placing{ 1, 8, 0x0001D971, 0x0001A2B3, 0, { 1.0f, 2.0f, 3.0f }, {}, 0.5f, false }), D(DecodePlacing) });
+		s.push_back({ "Placing(ended)", Encode(Placing{ 1, 9 }), D(DecodePlacing) });
 		for (const auto type : { MT::kReportLine, MT::kLineSpoken }) {
 			s.push_back({ "Line", Encode(Line{ 1, REF_A, "Welcome to Diamond City!" }, type), D(DecodeLine) });
 			s.push_back({ "Line", Encode(Line{ 1, REF_A, "Welcome to Diamond City!", 0x0002A2B3, 1, 0x0002F7A1 }, type), D(DecodeLine) });
@@ -460,6 +466,9 @@ namespace ProtocolSamples
 		s.push_back({ "JoinWait", Encode(JoinWait{}), D(DecodeJoinWait) });
 		s.push_back({ "PasswordProof", Encode(PasswordProof{ std::vector<std::uint8_t>(PROOF_SIZE, 0x33) }), D(DecodePasswordProof) });
 		s.push_back({ "LoadOrder", Encode(LoadOrder{ { "Fallout4.esm", "DLCCoast.esm", "MyMod.esp", std::string{ LIGHT_PLUGINS }, "Light.esl" }, { "HDTextures.esm" } }), D(DecodeLoadOrder) });
+		for (const auto type : { MT::kReportTrade, MT::kTrade }) {
+			s.push_back({ "Trade", Encode(Trade{ 9, MakeDrop() }, type), D(DecodeTrade) });
+		}
 		for (const auto type : { MT::kReportDrop, MT::kDropPlaced }) {
 			s.push_back({ "Drop", Encode(MakeDrop(), type), D(DecodeDroppedItem) });
 			DroppedItem plain{ .nonce = 7, .base = 0x0001F276, .count = 120, .templateIndex = 0xFFFF, .cell = 0x0001A2B3 };
@@ -628,6 +637,7 @@ namespace ProtocolSamples
 		case MT::kRadio:
 		case MT::kPing:
 		case MT::kPingWord:
+		case MT::kSneak:
 		case MT::kReportXp:
 		case MT::kHeartbeat:
 		case MT::kReportQuestDone:
@@ -647,6 +657,7 @@ namespace ProtocolSamples
 		case MT::kRequestLoadOrder:
 		case MT::kReportDestruction:
 		case MT::kReportDrop:
+		case MT::kReportTrade:
 		case MT::kClaimDrop:
 		case MT::kDropRecord:
 		case MT::kReportWorkshopPower:
@@ -714,6 +725,7 @@ namespace ProtocolSamples
 		case MT::kWorldTime:
 		case MT::kPinged:
 		case MT::kPingWordOf:
+		case MT::kPlacing:
 		case MT::kPartyXp:
 		case MT::kHeartbeatAck:
 		case MT::kQuestDone:
@@ -736,6 +748,7 @@ namespace ProtocolSamples
 		case MT::kLoadOrder:
 		case MT::kDestructions:
 		case MT::kDropPlaced:
+		case MT::kTrade:
 		case MT::kDropGone:
 		case MT::kDropList:
 		case MT::kWorkshopPower:

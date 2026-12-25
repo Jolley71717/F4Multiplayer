@@ -1,3 +1,4 @@
+#include "game/Trades.h"
 #include "game/UiPages.h"
 
 #include "BugReport.h"
@@ -430,12 +431,25 @@ namespace UiPages
 			return rows;
 		}
 
+		// What our player gave a friend whose game hasn't taken it yet (Trades): the row that takes it back.
+		std::string TakeBackRow(std::uint32_t a_friend, std::size_t a_n)
+		{
+			auto name = Trades::NameOf(a_friend);
+			if (name.empty()) {
+				name = Text::Get("trade.friend_gone");
+			}
+			return Text::Format("menu.take_back", { { "player", name }, { "n", a_n } });
+		}
+
 		// What the main page says, to redraw it when that changes.
 		std::string MainPageNow()
 		{
 			auto now = StatusBody();
 			for (const auto& row : PanelPlayersList()) {
 				now += "\n" + row;
+			}
+			for (const auto& [id, n] : Trades::Waits()) {
+				now += "\n" + TakeBackRow(id, n);
 			}
 			// A friend's question for our log, and ours on its way, each have a row.
 			const auto question = FriendReports::Waiting();
@@ -1260,6 +1274,14 @@ namespace UiPages
 				entries.push_back({ Text::Get("menu.host"), Host });
 				entries.push_back({ Text::Get("menu.join"), [] { RequestJoin(0); } });
 			}
+			if (status.link == Session::Status::Link::kJoined) {
+				for (const auto& [id, n] : Trades::Waits()) {
+					entries.push_back({ TakeBackRow(id, n), [id] {
+										   Trades::TakeBack(id);
+										   ShowMain();
+									   } });
+				}
+			}
 			entries.push_back({ Text::Get("menu.settings"), [] { ShowSettings(0); } });
 			if (inPanel) {
 				entries.push_back({ Text::Get("menu.keybinds"), [] { ShowKeybinds(-1, {}); } });
@@ -1687,7 +1709,7 @@ namespace UiPages
 				ShowMain();
 				return;
 			}
-			constexpr auto      ANSWER_WAIT = 250ms;
+			static constexpr auto ANSWER_WAIT = 250ms;
 			const auto&         row = WhoBuildsRow();
 			const auto          current = UiSettingsRows::Current(row, Config::Get());
 			auto                body = Text::Get("menu.who_builds_what");

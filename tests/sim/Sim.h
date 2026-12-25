@@ -1803,8 +1803,14 @@ namespace Sim
 		case MT::kPinged:
 			unless(Protocol::DecodePing(a_data).has_value());
 			break;
+		case MT::kSneak:
+			unless(Protocol::DecodeSneak(a_data).has_value());
+			break;
 		case MT::kPingWordOf:
 			unless(Protocol::DecodePingWord(a_data).has_value());
+			break;
+		case MT::kPlacing:
+			unless(Protocol::DecodePlacing(a_data).has_value());
 			break;
 		case MT::kPartyXp:
 			unless(Protocol::DecodeXpGain(a_data).has_value());
