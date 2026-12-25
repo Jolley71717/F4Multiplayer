@@ -45,7 +45,7 @@ clock_offset() {
 			t=$(nowms); v=${v//[^0-9]/}; [ -n "$v" ] || continue
 			d=$((v - t)); n=$((n + 1)); all="$all $d"
 			if [ -z "$best" ] || [ $d -gt $best ]; then best=$d; fi
-		done < <(timeout 30 ssh -i "$K" -o LogLevel=ERROR -o ConnectTimeout=8 "$H" "powershell -NoProfile -NonInteractive -EncodedCommand $enc" 2>/dev/null)
+		done < <(timeout 30 ssh -n -i "$K" -o LogLevel=ERROR -o ConnectTimeout=8 "$H" "powershell -NoProfile -NonInteractive -EncodedCommand $enc" 2>/dev/null)
 		[ -n "$best" ] || continue
 		near=0; for d in $all; do [ $((best - d)) -le 5 ] && near=$((near + 1)); done
 		[ $near -ge 5 ] && { echo "$best"; return 0; }
@@ -68,7 +68,7 @@ clock_offset_tries() {
 
 # clock_resync: starts the VM's time service and resyncs it (ssh on the VM is elevated). Prints the result.
 clock_resync() {
-	timeout 40 ssh -i "$K" -o LogLevel=ERROR -o ConnectTimeout=8 "$H" 'Start-Service w32time -ErrorAction SilentlyContinue; "w32time: " + (Get-Service w32time).Status; w32tm /resync /force 2>&1 | Select-Object -Last 1' 2>&1 | tr -d '\r' | grep -v '^$' | sed 's/^/  /'
+	timeout 40 ssh -n -i "$K" -o LogLevel=ERROR -o ConnectTimeout=8 "$H" 'Start-Service w32time -ErrorAction SilentlyContinue; "w32time: " + (Get-Service w32time).Status; w32tm /resync /force 2>&1 | Select-Object -Last 1' 2>&1 | tr -d '\r' | grep -v '^$' | sed 's/^/  /'
 }
 
 abs() { local v=$1; echo $((v < 0 ? -v : v)); }

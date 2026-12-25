@@ -1,0 +1,77 @@
+# 922.plan: the rig recipe of "Borrowed frames: the loan holds as the lender walks away; a stuck send-out gets the player out".
+#     bash tools/rig/runplan.sh 922
+# The host lends a frame it placed by console (said); the VM borrows with real E presses. A loan is ended by the host's console
+# disabling its frame: the loan ends with its owner still in the session, the path of the field report. Movement is real.
+# Steps:
+#   walk-away  the VM wears the borrowed suit; the host walks 3 cells east and back. The loan holds: no "ended without a
+#              return", and the lender's game holds the frame in memory.
+#   worn       the loan ends while the VM stands in the suit, powered: sent out within a few seconds, no forced exit, and the
+#              player moves after.
+#   seat       the VM sits in a vertibird (placed by the VM's console, boarded with a real E) in the suit; the loan ends. The
+#              exit waits while seated; a real E off the seat; then the player gets out and moves. The last rig run (at
+#              e9b63ada7a) found the player frozen after the forced exit here: input layer left behind.
+# Not scripted: the unpowered cases (a frame without its core), mid-exit (the loan ending 0.9 s into a hold of E), a lender
+# who quits far away, and the stuck notice (it needs a forced run that never gets the player out).
+
+title  Borrowed frames: the loan holds as the lender walks away; a stuck send-out gets the player out
+pr     922
+cell   SanctuaryExt
+restore 0.29.10
+timeline both 'FrameLoans'
+
+step walk-away
+need host 'net status' 'status=joined|status=hosting'
+run plans/frameloan.sh newframe 00249849
+expect exit 0
+run plans/frameloan.sh borrow
+expect exit 0 -- in the suit
+walk host -67544 89022 1 300 240
+wait 20
+expect host has 'our frame FF[0-9A-F]{6}, lent to player [0-9]+, is held in memory while it is lent' -- held while lent
+expect both none 'ended without a return' -- the loan holds
+run plans/frameloan.sh inpa
+expect exit 0 -- still in the suit
+walk host -79300 88700 1 300 240
+run plans/frameloan.sh out
+expect exit 0 -- out with a real hold of E
+waitfor vm 'given back \(our player got out\)' 20
+
+step worn
+run plans/frameloan.sh newframe 00249849
+expect exit 0
+run plans/frameloan.sh borrow
+expect exit 0 -- in the suit
+wait 8
+run plans/frameloan.sh endloan
+waitfor vm 'is lent to us no more; our player is sen' 15
+waitfor vm 'given back \(our player got out\)' 20
+expect vm none 'exit is run to its end at once' -- out without a forced run
+run plans/frameloan.sh moves
+expect exit 0 -- the player moves after
+
+step seat
+run plans/frameloan.sh newframe 00249849
+expect exit 0
+run plans/frameloan.sh bird
+expect exit 0
+run plans/frameloan.sh borrow
+expect exit 0 -- in the suit
+run plans/frameloan.sh board
+expect exit 0 -- seated in the vertibird in the suit
+run plans/frameloan.sh endloan
+waitfor vm 'the engine.s exit waits while' 40
+wait 30
+expect vm none 'exit is run to its end at once' -- no forced run while seated
+expect vm none 'they are told so' -- no stuck notice while seated
+run plans/frameloan.sh unboard
+waitfor vm 'given back \(our player got out\)|exit is run to its end at once' 40
+wait 10
+run plans/frameloan.sh inpa
+expect exit 1 -- out of the suit
+run plans/frameloan.sh moves
+expect exit 0 -- the player moves after (the last run froze here)
+report vm 'exit is run to its end at once'
+
+final
+expect both none 'ANOTHER THREAD'
+report vm 'still in FF[0-9A-F]{6}'
