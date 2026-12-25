@@ -6,16 +6,16 @@
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 REPRO_YES_EXIT=1; run_cap 840; need_session
-W=vm; BASE=${BASE:-001AE38D}; BAD=""; A=""; B=""; C='Actors\Character\Animations\Furniture\CoupleHolding'; V='Actors\Character\Animations\Furniture\HandingOutVaultSuit'
+W=vm; BASE=${BASE:-0020A57B}; BAD=""; A=""; B=""; C='Actors\Character\Animations\Furniture\CoupleHolding'; V='Actors\Character\Animations\Furniture\HandingOutVaultSuit'
 bad() { BAD="$BAD $1;"; say "FAIL $1"; }
-back() { local r w; for w in host vm; do dc $w "console 0001CA7D.enable" >/dev/null; done; dc $W "idlefile 14 stop" >/dev/null; dc $W "armpose 14 off" >/dev/null; for r in $A $B; do dc $W "armpose $r off" >/dev/null; dc $W "remove $r" >/dev/null; done; dc $W "pad unplug" >/dev/null; }
+back() { local r w; for w in host vm; do dc $w "console 0001CA7D.enable" >/dev/null; done; dc $W "idlefile 14 stop" >/dev/null; dc $W "armpose 14 off" >/dev/null; for r in $A $B; do dc $W "armpose $r off" >/dev/null; dc $W "puppet $r 0" >/dev/null; dc $W "remove $r" >/dev/null; done; dc $W "pad unplug" >/dev/null; }
 on_end back
 # fetch <name>: the VM's recording once it is whole (the recorder starts some seconds late, so when it ends isn't known)
 fetch() { local i; for i in $(seq 1 25); do scp -q -i "$VM_KEY" -o LogLevel=ERROR "$VM_SSH:C:/F4MP/rec.mp4" "$REPRO_OUT/$1.mp4" 2>/dev/null; ffprobe -v error "$REPRO_OUT/$1.mp4" >/dev/null 2>&1 && { say "clip $1: $REPRO_OUT/$1.mp4"; return 0; }; sleep 2; done; bad "no clip $1"; }
 film() { bash "$STAGE/film/vmrec.sh" "${2:-5}" >/dev/null 2>&1; sleep "${2:-5}"; fetch "$1"; }
 play() { say "idlefile $1 ...\\$(tail -c 32 <<<"$2"): $(dc $W "idlefile $1 $2")"; }
-npc() { local r; r=$(dc $W "spawnenemies $BASE 1 400" | grep -oE 'ids=[0-9A-F]+' | cut -d= -f2); [ -n "$r" ] && { for c in "setav aggression 0" "setav confidence 4" "removefromallfactions" "stopcombat" "unequipall" "setghost 1"; do dc $W "console $r.$c" >/dev/null; done; echo "$r"; }; }
-put() { dc $W "console $1.setpos x $2" >/dev/null; dc $W "console $1.setpos y $3" >/dev/null; dc $W "console $1.setpos z $Z" >/dev/null; dc $W "console $1.setangle z $4" >/dev/null; }
+npc() { local r c; r=$(dc $W "spawn $BASE 200" | grep -oE 'ref=[0-9A-F]+' | head -1 | cut -d= -f2); [ -n "$r" ] && { sleep 1.5; for c in "setav aggression 0" "setghost 1"; do dc $W "console $r.$c" >/dev/null; done; dc $W "puppet $r 1" >/dev/null; echo "$r"; }; }   # out of its own control, so that it stays and faces as it is put
+put() { dc $W "setpos $1 $2 $3 $Z $4" >/dev/null; }
 hook() { rlog $W 1500 | grep 'IdleFile:' | tail -"$1" | cut -c1-200 | while read -r l; do say "$l"; done; }
 
 for w in host vm; do dc $w "console 0001CA7D.disable" >/dev/null; done   # Codsworth kills them at sight
