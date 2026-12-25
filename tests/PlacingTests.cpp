@@ -467,6 +467,7 @@ TEST("placing: a copy is put in the always drawn table as it is hung and taken o
 	CHECK(takeOff.find("KeepVisible(KEEP_VISIBLE_END,") < takeOff.find("->DetachChild("));
 	const auto drop = BodyOf(code, "void DropAll()");
 	CHECK(drop.find("TakeOff(piece);") < drop.find("parked.push_back(std::move(piece));"));
+	CHECK(Times(drop, "parked.push_back(std::move(piece));") == 1);
 	CHECK(Times(drop, "parked.clear();") == 0);
 	const auto frame = BodyOf(code, "void Frame()");
 	CHECK(frame.find("Hud::LoadingScreenUp()") < frame.find("parked.clear();"));
