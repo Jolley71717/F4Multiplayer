@@ -28,6 +28,15 @@ namespace Rides
 	// Our player gets off the bird they ride, at once, for a move by SetPosition. True if they rode one.
 	bool GetOurPlayerOff();
 
+	// Our player is in a bird's seat, or getting into one.
+	[[nodiscard]] bool WeRide();
+
+	// A friend rides, by their own game's word.
+	[[nodiscard]] bool FriendRides(std::uint32_t a_player);
+
+	// Our player pressed E on that stand-in (RideRules::PressOn). True: the press was for a bird, or for nothing, and is dealt with.
+	bool PressOn(RE::Actor* a_standIn);
+
 	// The engine's own travel leaves a rider in the seat, wherever it takes them (RideRules::Leaving). So these say ahead that one is
 	// asked for, by a shared mission's script (any thread, before the script's call) or by us to go to a friend, and BeforeTravel, on
 	// the main thread right before the engine makes it, has our player get off.

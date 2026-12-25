@@ -1164,6 +1164,7 @@ namespace Party
 				pendingTeleport.reset();
 				return;
 			}
+			Rides::GetOurPlayerOff();  // boarded meanwhile: the seat's controller would put them back on it
 			player->SetPosition(to, true);
 			arrival = Arrival{ pendingTeleport->playerId, a_now };
 			REX::INFO("Party: arrived beside player {} at {}", pendingTeleport->playerId, Where(to));

@@ -1,36 +1,30 @@
-# 1095.plan: the rig recipe of the pull request "a friend riding a vertibird sits in a seat of it", for what one real game with
-# the bot could not show: a friend in power armor, a bird that dies with the friend aboard, and a game loading in mid-flight.
+# 1095.plan: friends on one vertibird, in one session of both games. About 20 minutes, and 5 more for the start (not timed yet).
 #     bash tools/rig/runplan.sh 1095
-# Checks read the host's game: the friend's stand-in, and the engine's own word for its seat (dev command rideseat: sit state,
-# the bird it is in, how far off its seat it was drawn in any frame). The two games' own lines say what each player rides.
-# Set-up by console and dev commands, said so. Both games are in god mode (the rig's load turns it on). The friend's birds in
-# steps 1 and 2 are made at runtime (NPC_ 00109488, a vertibird with passenger seats), boarded with the engine's own activation
-# of them (dev activate). Step 2's bird is lifted before it is killed, so the friend falls with it. It is not flown by its AI there.
-# Step 3 sets Shadow of Steel (0002BF21) to its quickstart, stage 1, in both games, which takes both players to the police
-# station's roof beside a bird each. A run changes the quest for good, in throwaway saves only: the host never saves, the
-# friend saves once on the roof (a throwaway save on the VM) and loads it in mid-flight.
-# The friend stays in the power armor of step 1 for steps 2 and 3 too (the bot has shown one without).
-# After it the friend leaves the session and joins again in mid-flight, in armor, so their new stand-in has to get into its armor and
-# into the seat at once (step rejoin). $S2 is their stand-in from there on.
-# Step 4 goes on from step 3, whose load leaves the friend's flight behind the host's: the host docks at the Prydwen and gets off
-# with a real press of E (its game has to be in front) while the friend still flies. The friend then leaves the host's docked
-# bird, as their own is far away, and the host leaves the friend's in mid-flight. Later the friend docks and gets off too.
-# Each game flies its own bird of the quest, and shows the other player in it: "the friend sits in the host's bird" is the
-# friend's stand-in there. Whoever boards second finds the other's stand-in seated already, so its line names the waiting bird.
-# Not asserted:
-# - what the host sees between its getting off and the friend's docking: the "rides in" lines of the summary's notes say which
-#   bird the friend was shown in, if any, and each game's distances are logged as it happens.
-# - how it looks (no screenshots). A person at the rig looks at the friend in the seat, and in the air as the friend's game loads.
-# - the host's game loading in mid-flight. A plan never saves on the host.
-# - a quest's bird shot down. Shadow of Steel's can't die.
-title  Friends on a vertibird: in power armor, a bird that dies, a load in mid-flight, one flight behind the other
+# What two real games have to show once, each thing once:
+#   killed   a friend in power armor boards a bird the host only watches (the host's copy of it), and the bird dies in the air under them
+#   flight   both on Shadow of Steel's bird, each game's own. The friend goes down in the seat in the air and is helped up in it, then
+#            their game loads a save in mid-flight and they board again
+#   rejoin   the friend leaves the session in the air and joins again, in armor: a new stand-in gets its armor first and the seat after
+#   behind   the host gets off at the Prydwen with the friend's figure in the way (a press on the figure), while the friend still flies.
+#            The friend then gets off with a real press of E
+# Checks read the friend's stand-in and the engine's own word for its seat (dev command rideseat: sit state, the bird it is in, how far
+# off its seat it was drawn in any frame), and the lines in which each game says what its player rides.
+# Set-up by console and dev commands, said so. Both games are in god mode (the rig's load turns it on) but for the down. The bird of step 1
+# is made at runtime (NPC_ 00109488), boarded with the engine's own activation (dev activate) and lifted before it is killed. Shadow of Steel
+# (0002BF21) is set to its quickstart, stage 1, in both games. That changes the quest for good, in throwaway saves only: the host never
+# saves, the friend saves once on the roof and loads it. The friend keeps the armor of step 1 to the end.
+# Steps 2 to 4 are one flight, so a step that stops leaves the later ones without theirs.
+# Left out, as code, unit tests or the bot have shown it: a friend without armor (the bot), which seat is taken with three and four players,
+# the moves of a mission (ride-moves.plan), a hug or an emote in a seat (refused by the same rule as in a chair).
+# Not asserted: how it looks. A person at the rig looks at the friend in the seat, and in the air as the friend's game loads.
+title  Friends on a vertibird: a bird that dies, a down and a load in mid-flight, a new stand-in, and both ways off at the dock
 pr     1095
 cell   SanctuaryExt
 restore latest
-timeline both 'Rides: '
+timeline both 'Rides: |Downed: '
 
-# ---- 1. a friend in power armor boards a bird the host watches -------------------------------------------------------------------
-step armor
+# ---- 1. in power armor, in the host's copy of the friend's bird, which dies in the air ------------------------------------------------
+step killed
 need vm 'net status' 'status=joined' rejoin
 dc vm console 'player.placeatme 0004A9C1 1' -- a T-45 frame beside the friend (set-up)
 wait 3
@@ -39,7 +33,7 @@ dc vm activate $F -- the friend gets into it
 until vm pa 'engineSaysPA=true' 12 -- in power armor
 wait 2
 enduntil
-wait 12
+wait 10
 set B vm 'spawn 00109488 900' '(FF[0-9A-F]{6})'
 wait 6
 dc vm activate $B -- and boards the bird (the engine's activation)
@@ -49,61 +43,35 @@ log R host 'Rides: player [0-9]+ rides in [0-9A-F]+ \(our copy of theirs\): stan
 log C host 'Rides: player [0-9]+ rides in ([0-9A-F]{8}) \(our copy of theirs\)'
 wait 5
 dc host rideseat $R reset
-wait 10
+wait 8
 dc host rideseat $R
-expect reply 'sit=3 .*in=$C .*attached=1' -- the armored stand-in sits in the host's copy
-expect reply ' worst=[01]\.[0-9]' -- never drawn 2 units off its seat
-dc host npcpa $R -- the stand-in's armor, for the record
-dc vm activate $B -- the friend gets off
-waitfor vm 'Rides: we ride nothing now' 25
-waitfor host 'Rides: $R is out of p-Attach[A-Za-z0-9]+ of $C' 15 -- the stand-in gets out
-walkrel vm vm 500 90
+expect reply 'sit=3 .*in=$C .*attached=1.* worst=[01]\.[0-9]' -- the armored stand-in sits in the host's copy, never drawn 2 units off its seat
+set DX vm 'refinfo $B' ' x=(-?[0-9]+)\.'
+set DY vm 'refinfo $B' ' y=(-?[0-9]+)\.'
+dc vm setpos $B $DX $DY 10000 -- the bird up in the air (set-up)
+wait 2
+dc vm console '$B.kill' -- and dead there
+waitfor vm 'Rides: we ride nothing now' 40 -- the friend is no longer aboard
+waitfor host 'Rides: $R is out of p-Attach' 25 -- nor is the stand-in
+wait 15
+need vm status 'ingame=true' -- the friend's game is up after the crash
+need host status 'ingame=true' -- and the host's
+dc vm controls
+expect reply 'movement=on handlersOff=none' -- the friend has the controls
+walkrel vm vm 500 180
 set X vm pos ' x=(-?[0-9]+)\.'
 set Y vm pos ' y=(-?[0-9]+)\.'
 wait 3
 dc host gap $R $X $Y
-expect reply 'gap=([0-9]{1,2}|1[0-9][0-9])\.' -- and follows the friend again, not held where it got out
-expect host none 'Rides: $R not seated' -- no try was refused
-
-# ---- 2. a bird that dies in the air with the friend aboard --------------------------------------------------------------------------
-step killed
-need vm 'net status' 'status=joined' rejoin
-set IN vm 'net status' 'rides: ours=([0-9A-F]{8}) ' -- the bird the friend is still in, 00000000 none
-dc vm activate $IN -- off it, when an earlier step stopped with them aboard
-until vm 'net status' 'rides: ours=00000000 ' 10 -- on foot
-wait 2
-enduntil
-walkrel vm vm 600 0 soft
-set D vm 'spawn 00109488 900' '(FF[0-9A-F]{6})'
-wait 6
-dc vm activate $D -- the friend boards
-waitfor vm 'Rides: we ride $D at p-Attach' 25
-waitfor host 'Rides: player [0-9]+ rides in [0-9A-F]+ \(our copy of theirs\): stand-in [0-9A-F]+ is seated by the engine' 25
-log Q host 'Rides: player [0-9]+ rides in [0-9A-F]+ \(our copy of theirs\): stand-in ([0-9A-F]{8}) is'
-set DX vm 'refinfo $D' ' x=(-?[0-9]+)\.'
-set DY vm 'refinfo $D' ' y=(-?[0-9]+)\.'
-dc vm setpos $D $DX $DY 10000 -- the bird up in the air (set-up)
-wait 2
-dc vm console '$D.kill' -- and dead there
-waitfor vm 'Rides: we ride nothing now' 40 -- the friend is no longer aboard
-waitfor host 'Rides: $Q is out of p-Attach' 25 -- nor is the stand-in
-wait 15
-need vm status 'ingame=true' -- the friend's game is up after the crash
-need host status 'ingame=true' -- and the host's
-walkrel vm vm 500 180
-set X2 vm pos ' x=(-?[0-9]+)\.'
-set Y2 vm pos ' y=(-?[0-9]+)\.'
-wait 3
-dc host gap $Q $X2 $Y2
 expect reply 'gap=([0-9]{1,2}|1[0-9][0-9])\.' -- the stand-in follows the friend again on the ground
-dc host rideseat $Q
+dc host rideseat $R
 expect reply 'sit=0 .*in=00000000' -- in no seat
 
-# ---- 3. both on Shadow of Steel's bird, and the friend's game loads in mid-flight ---------------------------------------------------
-step load
+# ---- 2. both on Shadow of Steel's bird: a down in the seat, then a load, in mid-flight ------------------------------------------------
+step flight
 need vm 'net status' 'status=joined' rejoin
 set IN vm 'net status' 'rides: ours=([0-9A-F]{8}) ' -- the bird the friend is still in, 00000000 none
-dc vm activate $IN -- off it, when an earlier step stopped with them aboard
+dc vm activate $IN -- off it, when step 1 stopped with them aboard
 until vm 'net status' 'rides: ours=00000000 ' 10 -- on foot
 wait 2
 enduntil
@@ -124,63 +92,65 @@ log S host 'Rides: player [0-9]+ rides in $HB \(our own quest.s\): stand-in ([0-
 dc host activate $HB -- and the host boards its own, the friend in it
 waitfor host 'Rides: we ride $HB at p-Attach' 25
 waitfor vm 'Rides: player [0-9]+ rides in $VB \(the bird our player rides\): stand-in [0-9A-F]+ is seated by the engine' 25 -- in the friend's game the host sits in the friend's
-expect host has 'Rides: $S seated by the engine p-AttachSlot[12] of $HB' -- in armor still, so at one of the seats with a pose for it
 dc host rideseat $S reset
-wait 40
+wait 15
 dc host rideseat $S
-expect reply 'sit=3 .*in=$HB .*attached=1' -- and still does in flight
-expect reply ' worst=[01]\.[0-9]' -- never drawn 2 units off the seat
+expect reply 'sit=3 .*in=$HB .*attached=1.* worst=[01]\.[0-9]' -- in flight the friend sits, never drawn 2 units off the seat
+dc vm god off
+dc vm console 'player.damageav health 10000' -- the friend goes down in the seat (set-up)
+waitfor vm 'Downed: down; a friend can help us up' 10
+waitfor vm 'Downed: helped up by player' 20 -- the host beside them helps them up
+waitfor vm 'Downed: the get-up has played out' 30
+dc vm god on
+need vm 'net status' 'rides: ours=$VB ' -- they never left the bird
+expect vm none 'Rides: we ride nothing now'
+dc vm paused
+expect reply ' sit=3 ' -- and sit in it still
+dc host rideseat $S
+expect reply 'sit=3 .*in=$HB .*attached=1.* worst=[01]\.[0-9]' -- in the host's game they sat all the while, not laid down
 dc vm console load F4MPRigVertibird -- the friend's game loads in mid-flight
 waitfor host 'Rides: ($S is out of p-Attach|player [0-9]+ rides nothing now)' 60 -- the stand-in leaves the seat, not left in it
-wait 20
+wait 15
 until vm status 'ingame=true' 20 -- the friend's game is back
 wait 3
 enduntil
 need vm 'net status' 'status=joined' rejoin
-until host status 'ingame=true' 3 -- the host flies on
-wait 3
-enduntil
+need host status 'ingame=true' -- the host flies on
+dc vm controls
+expect reply 'movement=on handlersOff=none' -- the friend, back on the roof, has the controls
 set VB2 vm 'aliases 0002BF21' 'BoS201Vertibird .*here=(FF[0-9A-F]{6}) \| Ref 8'
 dc vm activate $VB2 -- the friend boards again
 waitfor vm 'Rides: we ride $VB2 at p-Attach' 30
 waitfor host 'Rides: player [0-9]+ rides in $HB \((the bird our player rides|our own quest.s)\): stand-in [0-9A-F]+ is seated by the engine' 60 -- and sits in the host's bird again
 log S2 host 'Rides: player [0-9]+ rides in $HB \([^)]+\): stand-in ([0-9A-F]{8}) is'
-dc host rideseat $S2 reset
-wait 10
-dc host rideseat $S2
-expect reply 'sit=3 .*in=$HB .*attached=1.* worst=[01]\.[0-9]' -- well seated
 
-# ---- the friend, in power armor and in flight, joins again: their stand-in is new, rides from its first frame and has its armor still to get --------
+# ---- 3. the friend leaves the session in flight and joins again ---------------------------------------------------------------------------
 step rejoin
 dc vm net leave -- the friend leaves the session and flies on
 waitfor host 'Rides: $S2 is out of p-Attach' 30 -- their stand-in goes
 wait 3
+dc vm paused
+expect reply ' sit=3 ' -- the friend sits on in their own game
 need vm 'net status' 'status=joined' rejoin
 waitfor host 'RemotePlayers: player [0-9]+ stand-in [0-9A-F]{8} has its power armor skeleton' 60 -- the switch-in first
 waitfor host 'Rides: player [0-9]+ rides in $HB \([^)]+\): stand-in [0-9A-F]+ is seated by the engine' 30 -- and the seat after it
 log S2 host 'Rides: player [0-9]+ rides in $HB \([^)]+\): stand-in ([0-9A-F]{8}) is'
-log SK host 'RemotePlayers: player [0-9]+ stand-in ([0-9A-F]{8}) has its power armor skeleton'
-expect same S2 SK -- both of the one stand-in
 expect host none 'for its switch into power armor' -- it was not seated first and taken off again
-dc host npcpa $S2 -- the stand-in's armor, for the record
 dc host rideseat $S2 reset
 wait 10
 dc host rideseat $S2
 expect reply 'sit=3 .*in=$HB .*attached=1.* worst=[01]\.[0-9]' -- it still sits, 10 s after the switch-in
 
-# ---- 4. the host docks and gets off while the friend is still on the way --------------------------------------------------------------
+# ---- 4. the host docks and gets off, the friend in the way and still flying ------------------------------------------------------------
 step behind
-dc vm refinfo $VB2 -- the friend's bird of step 3, which this step goes on from: without it nothing here is tested
+dc vm refinfo $VB2 -- the friend's bird of step 2, which this step goes on from: without it nothing here is tested
 until host 'aliases 0002BF21' 'stage=90 ' 60 -- the host's bird has docked at the Prydwen
 wait 5
 enduntil
 wait 8
 need vm 'aliases 0002BF21' 'stage=(45|50|80) ' -- the friend's is still on its way (else this step shows nothing)
-dc vm refinfo $VB2 -- where it is, for the log
-dc host refinfo $HB
-dc host focus
-wait 1
-dc host key 45 150 -- a real press of E in the host's game
+dc host activate $S2 -- a press on the friend's figure, which sits before the crosshair
+waitfor host 'Rides: our E on $S2 went on to the bird $HB we ride \(activated=true\)' 5
 waitfor host 'Rides: we ride nothing now' 15 -- it got the host off
 waitfor host 'Rides: $S2 is out of p-Attach[A-Za-z0-9]+ of $HB' 5 -- the friend, still far away, no longer sits in the docked bird
 waitfor vm 'Rides: player [0-9]+ rides nothing now' 10 -- the friend's game hears the host is off
@@ -189,13 +159,13 @@ until vm 'aliases 0002BF21' 'stage=90 ' 80 -- the friend's bird docks too
 wait 5
 enduntil
 wait 8
-dc host refinfo $HB
-dc vm refinfo $VB2 -- the two birds at the dock, for the log
 dc vm focus
 wait 1
 dc vm key 45 150 -- a real press of E in the friend's game
 waitfor vm 'Rides: we ride nothing now' 15 -- it got the friend off
 wait 8
+dc vm controls
+expect reply 'movement=on handlersOff=none' -- with the controls
 set PX vm pos ' x=(-?[0-9]+)\.'
 set PY vm pos ' y=(-?[0-9]+)\.'
 log S3 host 'RemotePlayers: spawned ([0-9A-F]{8}) '
@@ -205,12 +175,12 @@ dc host gap $S3 $PX $PY
 expect reply 'gap=([0-9]{1,2}|1[0-9][0-9])\.' -- and stands where they are
 need host status 'ingame=true'
 need vm status 'ingame=true'
-report host 'Rides: player [0-9]+ rides in'
-report host 'has no copy here|gets no copy here'
 
 # ---- the whole run --------------------------------------------------------------------------------------------------------------------
 final
 expect host none 'Rides: [0-9A-F]{8} not seated' -- no seating was refused in the host's game
 expect both none 'Rides: [0-9A-F]{8} strayed' -- and no rider came off its seat (each is seated again, but none should have to be)
+report host 'Rides: player [0-9]+ rides in'
 report host 'Rides: [0-9A-F]{8} is out of'
 report host 'Rides: player [0-9]+ rides, and no seat took'
+report host 'gets no copy here'

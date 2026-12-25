@@ -199,6 +199,38 @@ TEST("ride rules: every travel of a mission's script and of ours to a friend is 
 	CHECK(off != std::string::npos && off < start.find("sender.Frame(queued)"));
 }
 
+TEST("ride rules: our player's E on a friend in a bird is for the bird on the ground, and for nothing in the air")
+{
+	constexpr Flight none, landed{ .aboard = true }, perched{ .aboard = true, .fly = 5 }, air{ .aboard = true, .fly = 2 }, wreck{ .aboard = true, .gone = true };
+	CHECK(PressOn(none, none) == Press::kFriend);  // both on foot: the trade, as anywhere
+	// Aboard, with a friend before the crosshair: off the bird as soon as it stands, whether the friend is in it or beside it.
+	CHECK(PressOn(landed, landed) == Press::kBird);
+	CHECK(PressOn(perched, none) == Press::kBird);
+	CHECK(PressOn(air, air) == Press::kNothing);
+	CHECK(PressOn(air, none) == Press::kNothing);
+	CHECK(PressOn(landed, air) == Press::kBird);  // ours is the one that counts
+	// On foot, and the friend sits in the bird our player wants to board.
+	CHECK(PressOn(none, perched) == Press::kBird);
+	CHECK(PressOn(none, air) == Press::kNothing);
+	CHECK(PressOn(none, wreck) == Press::kFriend);
+}
+
+TEST("ride rules: every move of our player by SetPosition that may find them in a seat has them off it first")
+{
+	const auto code = [](const char* a_file) { return SourceTree::CodeOnly(SourceTree::Read(a_file)); };
+	const auto offBefore = [](const std::string& a_code, std::string_view a_move) {
+		const auto at = a_code.find(a_move);
+		const auto off = a_code.rfind("Rides::GetOurPlayerOff();", at);
+		return at != std::string::npos && off != std::string::npos && at - off < 400;
+	};
+	const auto party = code("src/game/Party.cpp"), spots = code("src/game/SafeSpots.cpp");
+	CHECK(offBefore(party, "player->SetPosition(to, true);"));
+	CHECK(offBefore(party, "player->SetPosition(position, true);"));
+	CHECK(offBefore(spots, "a_player->SetPosition({ to.x, to.y, to.z + 10.0f }, true);"));
+	// Everybody down: who sits in a bird gets up in it.
+	CHECK(code("src/game/Downed.cpp").contains("a_msg.spot && !rides && place"));
+}
+
 TEST("ride rules: together in the bird our player rides, else in their own, else in ours while it stands at the same pad")
 {
 	auto ours = Here(90000.0f);

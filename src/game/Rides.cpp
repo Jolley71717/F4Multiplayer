@@ -520,6 +520,14 @@ namespace Rides
 			return on && IsMount(on->As<RE::Actor>()) && sit >= 1 && sit <= 3 ? on : RE::NiPointer<RE::TESObjectREFR>{};
 		}
 
+		RideRules::Flight FlightOf(RE::Actor* a_bird)
+		{
+			if (!a_bird) {
+				return {};
+			}
+			return { .aboard = true, .gone = a_bird->IsDead(false) || a_bird->IsDisabled() || a_bird->IsDeleted(), .fly = static_cast<std::uint8_t>(static_cast<const RE::ActorState&>(*a_bird).flyState) };
+		}
+
 		Protocol::Ride OwnRide(RE::Actor* a_player)
 		{
 			Protocol::Ride ride;
@@ -579,11 +587,42 @@ namespace Rides
 		if (!bird) {
 			return false;
 		}
-		const RideRules::Flight flight{ .aboard = true, .gone = bird->IsDead(false) || bird->IsDisabled() || bird->IsDeleted(), .fly = static_cast<std::uint8_t>(static_cast<const RE::ActorState&>(*bird).flyState) };
+		const auto flight = FlightOf(bird);
 		if (!RideRules::InTheAir(flight)) {
 			return false;
 		}
 		return RideRules::OthersFlight(flight, HoldsOf(bird), a_mission, OwnPlugin(a_mission));
+	}
+
+	bool WeRide()
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		return player && BirdOf(player);
+	}
+
+	bool FriendRides(std::uint32_t a_player) { return friends.contains(a_player); }
+
+	bool PressOn(RE::Actor* a_standIn)
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (!player || !a_standIn) {
+			return false;
+		}
+		const auto on = BirdOf(player);
+		const auto entry = book.Find(WhoIs(a_standIn));
+		const auto seated = entry ? SaveGuard::LookUp<RE::Actor>(entry->bird.id) : nullptr;
+		const auto ours = on ? on->As<RE::Actor>() : nullptr;
+		const auto theirs = seated && WhoIs(seated) == entry->bird ? seated : nullptr;
+		const auto press = RideRules::PressOn(FlightOf(ours), FlightOf(theirs));
+		if (press == RideRules::Press::kFriend) {
+			return false;
+		}
+		if (press == RideRules::Press::kBird) {
+			const auto bird = ours ? ours : theirs;
+			const bool done = bird->ActivateRef(player, nullptr, 1, false, false, false);
+			REX::INFO("Rides: our E on {:08X} went on to the bird {:08X} {} (activated={})", a_standIn->GetFormID(), bird->GetFormID(), ours ? "we ride" : "they sit in", done);
+		}
+		return true;
 	}
 
 	bool GetOurPlayerOff()

@@ -5617,6 +5617,19 @@ The chosen one keeps each quest's scene on its own bird, which the scenes need, 
   comes to be there goes. Withheld from 256 units farther than taken, so none comes and goes at the edge. A copy with our
   player or a stand-in aboard is never taken. Once anything showed a spawn to be a vehicle it stays one
   (`SpawnBook::VehicleKind`), since the leveled list a copy is placed from shows nothing.
+- **E on a friend in the way.** E goes to what the crosshair is on, and to the bird itself only when that is nothing (+D698A0, ID 2233037, falls
+  back on the rider's mount, +CDD170, ID 2231240). A friend's stand-in beside our player hid the bird, so E asked for a trade and nobody got off. While our
+  player rides, and when the friend sits in a bird our player stands before, the press goes on to the bird by the engine's own activation,
+  which gets a rider off and anyone else in (+CA2FB0, ID 2230352). In the air it does nothing (`RideRules::PressOn`). No trade is offered then.
+- **Down in the seat.** The engine's start of a down (+C83F80, ID 2230033, by +C83990, ID 2230031) ends no mount, so who goes down in a seat
+  stays in it, in the air too, and falls nowhere. Helped up they are in it still. When everybody is down and the group starts again, they get up
+  where they sit and are not moved to a safe spot, which may be far below. Friends see them sitting on, not laid down in the cabin. If
+  they bleed out, the engine's own kill takes them off (+CA00C0, ID 2230339), and that of the bird takes off every rider of it.
+- **Hugs and emotes.** A seated player can begin none (`TogetherPose::Ends`). What a friend's figure still plays as they board is ended before it is
+  seated, and a word of one that comes late is dropped, as a stopped animation would take the figure out of its seat's pose.
+- **Every way out.** Landed, E. In the air there is no way out by hand, as in the game alone. A dead bird throws its riders off by the engine. A load
+  gives the world of the save. Leaving the session touches no seat of our player's, only the stand-ins'. A move of ours by SetPosition has our
+  player off first (`Rides::GetOurPlayerOff`), and one by the engine's travel right before it.
 - **To look at it.** `net status` lists the rides and, for each seated stand-in, how far it was drawn from its seat over every
   frame. The dev command `rideseat` says the same of one, or seats one. `tools\fastlane.ps1 vertibird` flies one past.
 

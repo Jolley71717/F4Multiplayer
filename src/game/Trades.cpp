@@ -13,6 +13,7 @@
 #include "game/ItemCopies.h"
 #include "game/OpenMenus.h"
 #include "game/RemotePlayers.h"
+#include "game/Rides.h"
 #include "game/SaveGuard.h"
 #include "game/TradeBook.h"
 
@@ -479,12 +480,12 @@ namespace Trades
 	void Frame()
 	{
 		std::vector<std::uint32_t> now;
-		const bool                 canOpen = Base() && engine.Ready() && !Downed::IsDown() && !OpenMenus::Open(OpenMenus::Menu::kWorkshop);
+		const bool                 canOpen = Base() && engine.Ready() && !Downed::IsDown() && !OpenMenus::Open(OpenMenus::Menu::kWorkshop) && !Rides::WeRide();
 		for (const auto& player : RemotePlayers::List()) {
 			if (auto& name = names[player.id]; name != player.name) {
 				name = player.name;
 			}
-			if (const auto standIn = canOpen && RemotePlayers::Up(player.id) ? RemotePlayers::ActorIdOf(player.id) : 0; standIn != 0) {
+			if (const auto standIn = canOpen && RemotePlayers::Up(player.id) && !Rides::FriendRides(player.id) ? RemotePlayers::ActorIdOf(player.id) : 0; standIn != 0) {
 				now.push_back(standIn);
 			}
 		}

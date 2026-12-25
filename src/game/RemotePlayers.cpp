@@ -5223,9 +5223,10 @@ namespace RemotePlayers
 
 			// Down in their game: lying where they lie here too, in or out of its frame, and up again when they are
 			// (DownRules::StandInDown). Not while its frame switch is still under way (it would lie down beside the empty
-			// frame, then be switched in lying), nor in furniture.
+			// frame, then be switched in lying), nor in furniture, nor on a vertibird: down in its seat they sit on in their own game
+			// too (the engine's start of a down, +C83F80, ends no mount).
 			{
-				const bool ready = actor->Get3D() != nullptr && !switching && !climbing && !remote.seatHeld && !Puppets::FurnitureOf(actor);
+				const bool ready = actor->Get3D() != nullptr && !switching && !climbing && !riding && !remote.seatHeld && !Puppets::FurnitureOf(actor);
 				const bool lying = DownRules::IsDownState(LifeState(actor));
 				const auto& down = remote.standInDown;
 				const auto  stoodUp = down.stoodUp;

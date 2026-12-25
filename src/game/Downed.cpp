@@ -10,6 +10,7 @@
 #include "game/Hud.h"
 #include "game/OpenMenus.h"
 #include "game/RemotePlayers.h"
+#include "game/Rides.h"
 #include "game/SafeSpots.h"
 #include "game/InputLayers.h"
 #include "game/HookChain.h"
@@ -1365,7 +1366,9 @@ namespace Downed
 		}
 		const auto            place = SafeSpots::PlaceOf(player);
 		const SafeSpot::Point at{ a_msg.at.x, a_msg.at.y, a_msg.at.z };
-		const bool            moves = a_msg.spot && place && place->cell == a_msg.cell && place->worldspace == a_msg.worldspace && SafeSpots::Loaded(player, at);
+		// In a vertibird's seat they get up where they sit: it falls with nobody, and a spot on the way there may be far below it.
+		const bool            rides = Rides::WeRide();
+		const bool            moves = a_msg.spot && !rides && place && place->cell == a_msg.cell && place->worldspace == a_msg.worldspace && SafeSpots::Loaded(player, at);
 		if (!self.StartAgain(a_msg.number, moves, now)) {
 			return;
 		}
@@ -1377,7 +1380,7 @@ namespace Downed
 			SafeSpots::Move(at, a_msg.heading);
 			tellStart = true;
 		} else {
-			REX::INFO("Downed: everybody is down: our player gets up where they lie ({} in a row{})", starts.Row(), a_msg.spot ? "; the spot is not loaded here" : "");
+			REX::INFO("Downed: everybody is down: our player gets up where they lie ({} in a row{})", starts.Row(), rides ? "; in a vertibird's seat" : a_msg.spot ? "; the spot is not loaded here" : "");
 			Hud::Notify(Text::Get("down.group_here"));
 		}
 	}

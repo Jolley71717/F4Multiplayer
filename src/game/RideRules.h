@@ -149,6 +149,24 @@ namespace RideRules
 		return a_flight.aboard && !a_flight.gone && a_flight.fly != NONE && a_flight.fly != PERCHED;
 	}
 
+	// Our player's E on a friend's stand-in, which hides the bird from the crosshair. It is for the bird while our player rides (to get
+	// off) and when that friend sits in one (to get in beside them), and never for a trade then. The engine's own activation of a mount
+	// does both (+CA2FB0, ID 2230352: a rider is sent off by the actor's own way out). In the air it does neither (+CDCED0, ID 2231236,
+	// wants a mount that stands), so there nothing is asked of it.
+	enum class Press : std::uint8_t
+	{
+		kFriend,   // for the friend, as anywhere
+		kBird,     // goes on to the bird
+		kNothing,  // in the air
+	};
+
+	// a_ours: the bird our player rides. a_theirs: the one the stand-in sits in. aboard is false where there is none.
+	constexpr Press PressOn(const Flight& a_ours, const Flight& a_theirs)
+	{
+		const auto& bird = a_ours.aboard ? a_ours : a_theirs;
+		return !bird.aboard || bird.gone ? Press::kFriend : InTheAir(bird) ? Press::kNothing : Press::kBird;
+	}
+
 	// Whether an actor is carried: it has a mount, and is getting in, in the seat or getting out of it (ActorState::interactingState 1, 2 and
 	// 3, which +CB12B0, ID 2230495, sets from the sit states). The engine's IsPlayerRiding asks for 2 alone (+CA2D20, ID 2230350), and
 	// a player is on the way into a vertibird's seat for more than 2 s.

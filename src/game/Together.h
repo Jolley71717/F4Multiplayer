@@ -50,6 +50,10 @@ namespace Together
 	[[nodiscard]] std::optional<Place> PlaceOf(std::uint32_t a_player);
 
 	void OnPlayerLeft(std::uint32_t a_player);
+
+	// A friend boards a vertibird: what their figure plays ends now, before it is seated, so no later stop takes it out of its
+	// seat's pose. Nothing new is shown on it while they ride.
+	void OnFriendRides(std::uint32_t a_player);
 	// A save or a load comes: out of it first, so no save holds our player in one.
 	void BeforeSaveOrLoad();
 	void OnGameLoaded();

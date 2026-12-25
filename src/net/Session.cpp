@@ -965,6 +965,9 @@ namespace Session
 				break;
 			case MessageType::kPlayerRide:
 				if (const auto msg = Protocol::DecodeRide(a_data); msg && msg->playerId != localId) {
+					if (msg->seat != Protocol::RideSeat::kNone) {
+						Together::OnFriendRides(msg->playerId);
+					}
 					Rides::Set(*msg);
 				}
 				break;

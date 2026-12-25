@@ -4,6 +4,7 @@
 #include "game/GameStop.h"
 #include "game/InputLayers.h"
 #include "game/RemotePlayers.h"
+#include "game/Rides.h"
 #include "game/Traps.h"
 
 #include <algorithm>
@@ -586,6 +587,7 @@ namespace SafeSpots
 		case SafeSpot::Landing::Do::kPut:
 			// As Party's move beside a friend within the loaded cells: the controller warped, its velocity zeroed (+C60B50).
 			if (const auto& to = *landing.To(); Loaded(a_player, to)) {
+				Rides::GetOurPlayerOff();  // the seat's controller would put them back on it
 				a_player->SetPosition({ to.x, to.y, to.z + 10.0f }, true);
 				a_player->SetHeading(landingHeading);
 				if (const auto controller = Controller(a_player)) {

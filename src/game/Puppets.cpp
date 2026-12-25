@@ -25,6 +25,7 @@
 #include "game/PuppetCombat.h"
 #include "game/Papyrus.h"
 #include "game/RealTime.h"
+#include "game/Rides.h"
 #include "game/SaveGuard.h"
 #include "game/StandInTime.h"
 #include "game/StandInMove.h"
@@ -2807,6 +2808,9 @@ namespace Puppets
 			const auto tes = RE::TES::GetSingleton();
 			if (!player || !tes || player->IsDead(false) || !player->GetParentCell()) {
 				return;
+			}
+			if (Rides::PressOn(SaveGuard::LookUp<RE::Actor>(a_standIn))) {
+				return;  // they sit in a vertibird, or our player does: the press was for the bird
 			}
 			RE::NiPoint3 eye{}, looking{};
 			player->GetEyeVector(eye, looking, false);
