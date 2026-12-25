@@ -153,6 +153,7 @@ TEST("used ids: what we knew of an ended spawn's gear goes with it, but a loan i
 	known.mods[USED].Want(SAWS);
 	known.noScript.insert(USED);
 	known.redresses[USED] = 2;
+	known.names[USED] = "Rusty";
 	known.loans[USED].taken = { KNIFE };
 	CHECK(known.Knows(USED));
 	CHECK(!known.dressings.May(USED));

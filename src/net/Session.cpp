@@ -1274,6 +1274,11 @@ namespace Session
 					NpcSync::ApplyEquipment(*msg);
 				}
 				break;
+			case MessageType::kNpcName:
+				if (const auto msg = Protocol::DecodeNpcName(a_data)) {
+					NpcSync::ApplyName(*msg);
+				}
+				break;
 			case MessageType::kNpcIdentity:
 				if (const auto msg = Protocol::DecodeNpcIdentity(a_data)) {
 					NpcSync::ApplyIdentity(*msg);
