@@ -15,7 +15,9 @@ $ErrorActionPreference = 'Stop'
 
 $RENDERER_DATA = 2704429  # ID::BSGraphics::GetRendererData (lib/commonlibf4/include/RE/IDs.h)
 
-$bin = Join-Path $GamePath 'Data\F4SE\Plugins\version-1-11-240-0.bin'
+# The Address Library file of the version this folder holds.
+$ver = (Get-Item -LiteralPath (Join-Path $GamePath 'Fallout4.exe')).VersionInfo.FileVersion -replace '\.', '-'
+$bin = Join-Path $GamePath "Data\F4SE\Plugins\version-$ver.bin"
 $db = [IO.File]::ReadAllBytes($bin)
 $count = [BitConverter]::ToUInt64($db, 0)
 $offset = $null
