@@ -823,6 +823,13 @@ The mod changes no Windows settings and installs nothing outside these folders.
   *Unblock* > *OK*, and run it again. The script can't know the Steam names of the players and friends
   your game saw: look for them in the file before you post it. It is plain text: read it in Notepad
   first. When F4SE couldn't load the mod, the script also says so and why.
+- A bug that shows in one game often has its cause in another's. While you play together, *About* also has *Write one
+  with friends' logs*: yours is written at once, and each friend is asked in their own game (a note on screen, and a row
+  at the top of their F1 menu). Only a friend who picks *Send* there sends theirs, each time anew: the same kind of file,
+  with the same things taken out before it leaves their game and their list of mods in it. A copy of exactly what was
+  sent is saved beside their own `F4Multiplayer.log` (`...-sent.txt`), and *Stop sending* on their menu ends it. It comes
+  a little at a time while you all play, and lands beside your report as `...-player<number>.txt`: attach them all. Read
+  them before you post them, as your own.
 - F4SE says "F4Multiplayer.dll couldn't load plugin" when the game starts (or `f4se.log` in
   `Documents\My Games\Fallout4\F4SE` has that line): Windows refused to load the mod's file, so the mod
   never ran and wrote no log of its own. The usual causes, most likely first:

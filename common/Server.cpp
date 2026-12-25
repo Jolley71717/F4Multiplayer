@@ -21,6 +21,7 @@
 #include "CompanionBook.h"
 #include "TimeScaleBook.h"
 #include "RadioBook.h"
+#include "ReportBook.h"
 #include "RewardBook.h"
 #include "WorkshopPace.h"
 #include "ObjectMovers.h"
@@ -382,6 +383,8 @@ namespace
 		std::size_t       aliasDeathsAdded = 0;  // quest aliases their game added to the list of the dead unshared (MAX_ALIAS_DEATHS_PER_PLAYER)
 		std::size_t       markersAdded = 0;  // map markers their game added to the session this run (Protocol::MAX_MARKERS_PER_PLAYER)
 		std::unordered_set<std::uint32_t> placedObjects;  // objects whose place their share paid for: the same one again, after the table forgot it, costs nothing (at most the share)
+		std::optional<Clock::time_point> reportAskAt;  // when they last asked the others for their logs (ReportBook::ASK_EVERY)
+		std::optional<Clock::time_point> reportNoAt;   // when they last said no to one (ReportBook::NO_HOLDS)
 		int               connections = 0;  // connections using it (it isn't forgotten while any do)
 		Clock::time_point lastSeen{};
 	};
@@ -801,6 +804,7 @@ void Server::Run()
 	RadioBook::PipBoys                                    pipBoys;        // whose Pip-Boy radio is on, and where (not saved)
 	RadioBook::Tapes                                      tapes;          // who plays a holotape, and what of it (not saved)
 	RadioBook::Book                                       radio;          // who leads each radio station and what plays on it (not saved: each game says again)
+	ReportBook::Book                                      reports;        // the open ask for the others' logs, for a bug report (not saved)
 	TimeScaleBook::Book                                   timeScales;     // who is in VATS and how fast each game runs (not saved: each game says again after its welcome)
 	const float                                           groupVatsSpeed = TimeScaleBook::GroupSpeed(options.groupVatsSpeed > 0.0f, options.groupVatsSpeed);
 	RewardBook::Ledger                                    rewardLedger;  // shared quest rewards of the server's run (a random run id: ids restart with it), and whose games have each (not saved)
@@ -2236,6 +2240,18 @@ void Server::Run()
 			}
 		}
 		answerRoutedTo(a_player.id);
+		{
+			// Their part in a bug report others send their logs for is over (their own ask, or their report's turn).
+			std::vector<ReportBook::Word> words;
+			reports.Left(a_player.id, Clock::now(), words);
+			for (const auto& word : words) {
+				for (const auto& [key, other] : players) {
+					if (key != a_player.key && other.welcomed && other.id == word.to) {
+						send(key, Protocol::Encode(word.answer), true);
+					}
+				}
+			}
+		}
 		// The host's game: what it said of settlements, and its attacks, go with it. The others forget them all (their
 		// mirrors of its attacks end, defused); its game says again when it is back.
 		if (a_player.local && a_player.welcomed) {
@@ -6502,6 +6518,76 @@ void Server::Run()
 		broadcast(Protocol::Encode(*voice, Protocol::MessageType::kVoiceRelay), false, a_player.key);
 	};
 
+	// Friends' logs in one bug report (common/ReportBook.h).
+	const auto sayReports = [&](const std::vector<ReportBook::Word>& a_words) {
+		for (const auto& word : a_words) {
+			if (const auto to = playerById(word.to); to && to->welcomed) {
+				send(to->key, Protocol::Encode(word.answer), true);
+			}
+		}
+	};
+
+	const auto handleAskReports = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player) || !Protocol::DecodeReportAsk(a_data)) {
+			return;
+		}
+		const auto now = Clock::now();
+		auto&      last = budgetOf(a_player).reportAskAt;
+		if (reports.Open() || (last && now - *last < ReportBook::ASK_EVERY)) {
+			send(a_player.key, Protocol::Encode(Protocol::ReportAnswer{ 0, a_player.id, Protocol::ReportWord::kRefused }), true);
+			return;
+		}
+		last = now;
+		std::vector<ReportBook::Friend> friends;
+		for (auto& [key, other] : players) {
+			if (other.welcomed && !other.kicked && other.id != a_player.id) {
+				const auto& no = budgetOf(other).reportNoAt;
+				friends.push_back({ other.id, no && now - *no < ReportBook::NO_HOLDS });
+			}
+		}
+		std::vector<ReportBook::Word> words;
+		const auto                    ask = reports.Ask(a_player.id, friends, now, words);
+		log(std::format("Bug report mark {}, asked by player {}", ask, a_player.id));
+		for (const auto& [key, other] : players) {
+			if (other.welcomed && !other.kicked) {
+				send(key, Protocol::Encode(Protocol::ReportAsked{ ask, a_player.id, reports.Asks(other.id) }), true);
+			}
+		}
+		sayReports(words);
+	};
+
+	const auto handleReportAnswer = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		const auto answer = Protocol::DecodeReportAnswer(a_data);
+		if (!answer) {
+			return;
+		}
+		const auto                    now = Clock::now();
+		std::vector<ReportBook::Word> words;
+		if (reports.Answer(a_player.id, *answer, now, words) && answer->word == Protocol::ReportWord::kNo) {
+			budgetOf(a_player).reportNoAt = now;
+		}
+		sayReports(words);
+	};
+
+	// Own budget (the book's): only the one player whose turn it is may send any, and nothing of it is kept.
+	const auto handleReportPiece = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!a_player.welcomed || !reports.Sends(a_player.id)) {
+			return;
+		}
+		auto                          piece = Protocol::DecodeReportPiece(a_data);
+		std::vector<ReportBook::Word> words;
+		if (const auto to = reports.Piece(a_player.id, piece ? &*piece : nullptr, Clock::now(), words); to != 0) {
+			if (const auto asker = playerById(to)) {
+				piece->playerId = a_player.id;
+				send(asker->key, Protocol::Encode(*piece), true);
+			}
+		}
+		sayReports(words);
+	};
+
 	const auto handleRevive = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!allowEvent(a_player)) {
 			return;
@@ -7780,6 +7866,15 @@ void Server::Run()
 		case MessageType::kVoice:
 			handleVoice(a_player, a_data);
 			break;
+		case MessageType::kAskReports:
+			handleAskReports(a_player, a_data);
+			break;
+		case MessageType::kReportAnswer:
+			handleReportAnswer(a_player, a_data);
+			break;
+		case MessageType::kReportPiece:
+			handleReportPiece(a_player, a_data);
+			break;
 		case MessageType::kReportMarkers:
 			handleMarkers(a_player, a_data);
 			break;
@@ -7969,6 +8064,12 @@ void Server::Run()
 			std::vector<RadioBook::Word> words;
 			radio.Tick(now, words);
 			tellRadio(words);
+		}
+		{
+			// Questions nobody answered lapse, and a sender gone silent loses their turn.
+			std::vector<ReportBook::Word> words;
+			reports.Tick(now, words);
+			sayReports(words);
 		}
 		if (const auto dropped = attackBook.Expire(now); dropped != 0) {
 			log(std::format("server: {} of the host's attacks never told over in {} h are forgotten", dropped, std::chrono::duration_cast<std::chrono::hours>(AttackBook::Book::LIVE_FOR).count()));

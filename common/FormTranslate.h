@@ -478,6 +478,11 @@ namespace FormTranslate
 		// A player id, a kind of load and a state's number.
 		case MessageType::kReportLoading:
 		case MessageType::kPlayerLoading:
+		// Player ids and a report's own text.
+		case MessageType::kAskReports:
+		case MessageType::kReportAsked:
+		case MessageType::kReportAnswer:
+		case MessageType::kReportPiece:
 			break;
 
 		case MessageType::kPlayerState:

@@ -153,6 +153,9 @@ namespace
 		case MT::kRevived:
 			add(DecodeRevive(a_packet));
 			break;
+		case MT::kReportAsked:
+			add(DecodeReportAsked(a_packet));
+			break;
 		case MT::kVoiceRelay:
 			add(DecodeVoice(a_packet));
 			break;

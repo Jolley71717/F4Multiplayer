@@ -93,6 +93,9 @@ namespace Scenarios
 				{ "damage", 0, { { 2, stand(1000.0f) }, { 3, stand(1100.0f) }, { 2, claim(ClaimReason::kUnowned) }, { 3, hit(7) }, { 2, Encode(DamageAnswer{ NPC, 7, 3, DamageAnswer::Why::kApplied, 0.25f }, MT::kReportDamageAnswer) },
 									   { 0, Bytes{ 20 } }, { 3, claim(ClaimReason::kInteract) }, { 2, hit(1) }, { 3, Encode(ActorDeath{ .refId = NPC, .x = 1050.0f }, MT::kReportDeath) }, { 2, hit(2) } } },
 				// Two on one station, the host wishes for the lead and gets it; their Pip-Boys, and a holotape each plays.
+				// Friends' logs in one bug report: two asked, one's report sent in two pieces, the other's stopped.
+				{ "reports", 0, { { 1, Encode(ReportAsk{}) }, { 2, Encode(ReportAnswer{ 1, 0, ReportWord::kYes, 8200 }) }, { 3, Encode(ReportAnswer{ 1, 0, ReportWord::kYes, 5 }) },
+										{ 2, Encode(ReportPiece{ 1, 0, 0, Bytes(MAX_REPORT_PIECE, 'a') }) }, { 2, Encode(ReportPiece{ 1, 0, 8192, Bytes(8, 'b') }) }, { 3, Encode(ReportAnswer{ 1, 0, ReportWord::kStopped }) } } },
 				{ "radio", 0, { { 2, plays }, { 3, listens }, { 2, playsOn }, { 2, pipBoy }, { 3, pipBoy }, { 1, listens }, { 0, second }, { 2, yields }, { 1, line }, { 2, tape }, { 3, tape }, { 0, Bytes{ 30 } },
 									  { 1, switchedOff }, { 3, pipBoyOff }, { 2, tapeOff }, { 2, switchedOff }, { 3, switchedOff } } },
 				// The password: a stranger answers wrongly, with an old answer, and rightly, and speaks; a player whose answer is changed.
