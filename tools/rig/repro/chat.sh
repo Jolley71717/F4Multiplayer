@@ -26,7 +26,7 @@ dc vm focus >/dev/null; dc vm "mpmenu panel" >/dev/null; sleep 1.5; press_ '^Con
 rmark host all; rmark vm all; h0=$(n host heard); v0=$(n vm heard); V0=$(dc vm 'net status' | grep -oE 'voice: available=.*' | grep -oE ' sent=[0-9]+' | head -1)
 
 # page <who>: the lines of the open box, from a dump of the menu alone (mpmenu keeps them out of its report; they are one text of several rows, so whole log lines)
-page() { rmark "$1" box; dc "$1" "gfx MPMenu root 8" >/dev/null; sleep 0.5; rsince "$1" box | grep -v DevCommands | tr '\n' ' '; }
+page() { rmark "$1" box; dc "$1" "gfx F4MPMenu root 8" >/dev/null; sleep 0.5; rsince "$1" box | grep -v DevCommands | tr '\n' ' '; }
 # every letter once: what the friend's box took is what the host's screen shows. A letter gone twice is taken by something in the game, gone once it is the rig's key
 ALL=abcdefghijklmnopqrstuvwxyz; GONE=$ALL; for try in 1 2; do
 	open_ vm || verdict VOID "Y opened no box in the friend's game"; type_ vm "zz$GONE"; k vm $ENTER; HUD=""; for i in 1 2 3 4 5; do HUD="$HUD|$(rhud host)"; sleep 0.4; done
