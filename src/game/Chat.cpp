@@ -1,0 +1,71 @@
+#include "game/Chat.h"
+
+#include "ChatRules.h"
+#include "Config.h"
+#include "Text.h"
+#include "game/Hud.h"
+#include "game/RemotePlayers.h"
+#include "game/UiChatEntry.h"
+#include "game/UiPages.h"
+
+#include <format>
+#include <utility>
+
+namespace Chat
+{
+	namespace
+	{
+		UiChatEntry::Lines          lines;
+		std::vector<Protocol::Chat> outgoing;
+		std::uint32_t               sent = 0;
+		std::uint32_t               heard = 0;
+	}
+
+	std::string Refusal()
+	{
+		return RemotePlayers::List().empty() ? Text::Get("chat.alone") : std::string{};
+	}
+
+	bool Send(std::string_view a_text)
+	{
+		auto text = ChatRules::Cleaned(a_text);
+		if (text.empty() || !Refusal().empty()) {
+			return false;
+		}
+		lines.Add(Text::Format("chat.line", { { "player", Text::Get("chat.you") }, { "text", text } }));
+		outgoing.push_back({ .text = std::move(text) });
+		++sent;
+		return true;
+	}
+
+	void Hear(const Protocol::Chat& a_message)
+	{
+		if (!Config::Get().textChat) {
+			return;
+		}
+		// Cleaned by the server already; a host of another build may not have.
+		const auto text = ChatRules::Cleaned(a_message.text);
+		const auto name = RemotePlayers::NameOf(a_message.playerId);
+		if (text.empty() || name.empty()) {
+			return;
+		}
+		++heard;
+		auto line = Text::Format("chat.line", { { "player", name }, { "text", text } });
+		lines.Add(line);
+		if (!UiPages::DrawChat()) {  // the box isn't open: top left
+			Hud::Notify(line);
+		}
+	}
+
+	std::vector<Protocol::Chat> TakeOutgoing() { return std::exchange(outgoing, {}); }
+
+	std::string Page() { return lines.Page(); }
+
+	void Reset()
+	{
+		lines.Clear();
+		outgoing.clear();
+	}
+
+	std::string Describe() { return std::format("chat: sent={} heard={} kept={}", sent, heard, lines.Size()); }
+}

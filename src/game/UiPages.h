@@ -15,6 +15,11 @@ namespace UiPages
 	// load, the message box (Open).
 	void OpenFromKey();
 
+	// The chat key: the box to type a line in, with the newest lines above it.
+	void OpenChat();
+	// A line came: drawn if the chat is open. False: it isn't.
+	bool DrawChat();
+
 	// The together key held: the list of what our player can do with the friend they look at, and the emotes, in the same menu.
 	void OpenTogether();
 

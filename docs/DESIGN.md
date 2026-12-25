@@ -9681,6 +9681,18 @@ In the game (`Together.cpp`):
 - Everyone else hears it as an action (`ShotAction::kHugRight` to `kLetGo`), told again each second. A figure whose player
   isn't heard from for 3.5 s lets go.
 
+## Text chat (common/ChatRules.h, src/game/Chat.cpp, src/game/UiChatEntry.h)
+
+`iKeyChat` (Y) opens a box in the multiplayer menu's movie, over a page of its own (the movie sizes a dialog by the page under
+it). It types as the password and address boxes do, by the player's own keyboard layout. Enter sends and closes. Esc closes and
+keeps the line for the next time.
+
+A game sends kReportChat (260), the server cleans it, counts it against the sender's budget and sends kChat (261) to everybody else
+in the session. A friend's line shows top left as a notice, or in the list if the box is open. The list holds the session's last 50
+lines and is gone with it. No history goes to those who join later. With `bTextChat` off a game shows no line and its key does nothing.
+
+What is typed is never logged, neither by a game nor by the server.
+
 ## The whole group down (common/GroupBook.h, src/game/SafeSpot.h, src/game/SafeSpots.cpp, src/game/DownRules.h)
 
 The rules are taken over from SkyrimCoop. The host's rule is `bGroupRestart` (`groupRestart` in `SessionRules`, on unless the host says), and

@@ -14,6 +14,7 @@ namespace Hotkeys
 		kPingEnemy,     // tapped twice: the second tap
 		kPingGoing,     // held
 		kWhere,         // pressed: each friend's distance and direction
+		kChat,          // pressed: the box to type a line in
 		kTogether,      // tapped: a hug, or yes to a friend who asks
 		kTogetherList,  // held: the list of what two friends can do
 		kEmotePoint,    // pressed: emotes, played on your stand-in for others

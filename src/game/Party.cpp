@@ -1214,6 +1214,9 @@ namespace Party
 				case Hotkeys::Action::kWhere:
 					ShowWhere();
 					break;
+				case Hotkeys::Action::kChat:
+					UiPages::OpenChat();
+					break;
 				case Hotkeys::Action::kTogether:
 					Together::Tap();
 					break;
