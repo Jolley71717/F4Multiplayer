@@ -44,7 +44,7 @@ namespace
 	constexpr std::string_view PASSWORD = "sweetroll";
 
 	// The server's answer to a password proved: counted with the messages it takes, which this type is none of.
-	constexpr std::uint8_t PROVED = TestServer::Type(Protocol::MessageType::kPasswordProof);
+	constexpr std::uint16_t PROVED = TestServer::Type(Protocol::MessageType::kPasswordProof);
 
 	// What the server has sent a peer: a game must be able to read all of it.
 	std::vector<Seeds::Bytes> Heard(TestServer::Fixture& a_f, PeerId a_peer)
@@ -53,13 +53,13 @@ namespace
 		auto              packets = a_f.fake->Take(a_peer);
 		for (const auto& packet : packets) {
 			if (say) {
-				std::fprintf(stderr, "to %u: type %d, %zu bytes\n", static_cast<unsigned>(a_peer), packet.empty() ? 0 : packet[0], packet.size());
+				std::fprintf(stderr, "to %u: type %d, %zu bytes\n", static_cast<unsigned>(a_peer), ProtocolSamples::TypeNumber(packet), packet.size());
 			}
-			if (!packet.empty() && packet[0] == PROVED) {
+			if (ProtocolSamples::TypeNumber(packet) == PROVED) {
 				++handled[PROVED];
 			}
 			if (!Seeds::Decodes(packet)) {
-				Fault(std::format("the server sent peer {} a message of type {} ({} bytes) that no game can read", a_peer, packet.empty() ? 0 : packet[0], packet.size()));
+				Fault(std::format("the server sent peer {} a message of type {} ({} bytes) that no game can read", a_peer, ProtocolSamples::TypeNumber(packet), packet.size()));
 			}
 		}
 		return packets;
@@ -91,7 +91,7 @@ namespace
 			a_f.fake->Deliver(a_peer, Protocol::Encode(hello));
 			Settle(a_f);
 			for (const auto& packet : Heard(a_f, a_peer)) {
-				if (const auto challenge = packet[0] == TestServer::Type(Protocol::MessageType::kChallenge) ? Protocol::DecodeChallenge(packet) : std::nullopt) {
+				if (const auto challenge = Protocol::PeekType(packet) == Protocol::MessageType::kChallenge ? Protocol::DecodeChallenge(packet) : std::nullopt) {
 					a_challenges[a_peer] = *challenge;
 				}
 			}

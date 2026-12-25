@@ -138,7 +138,7 @@ namespace
 		Sync(f, 2);
 		std::vector<Protocol::ActorState> got;
 		for (const auto& packet : f.fake->Take(2)) {
-			if (!packet.empty() && packet[0] == Type(MT::kActorStatesRelay)) {
+			if (Protocol::PeekType(packet) == MT::kActorStatesRelay) {
 				const auto batch = Protocol::DecodeActorStates(packet);
 				REQUIRE(batch);
 				got.insert(got.end(), batch->begin(), batch->end());

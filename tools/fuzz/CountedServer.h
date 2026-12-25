@@ -78,7 +78,7 @@
 namespace
 {
 	// How many messages of each type a handler has taken.
-	std::array<std::atomic<std::uint32_t>, 256> handled{};
+	std::array<std::atomic<std::uint32_t>, 0x10000> handled{};
 }
 
 // Protocol, with the decoders the server calls counted. One missing here leaves its type at nothing, and the count says so.
@@ -91,8 +91,8 @@ namespace CountedProtocol
 	auto a_decoder(std::span<const std::uint8_t> a_data, Args... a_args)            \
 	{                                                                               \
 		auto message = ::Protocol::a_decoder(a_data, a_args...);                    \
-		if (message && !a_data.empty()) {                                           \
-			++handled[a_data[0]];                                                   \
+		if (message) {                                                              \
+			++handled[static_cast<std::uint16_t>(::Protocol::PeekType(a_data).value_or(::Protocol::MessageType{}))]; \
 		}                                                                           \
 		return message;                                                             \
 	}
@@ -209,7 +209,7 @@ namespace CountedJoinProof
 namespace
 {
 	// The types the server has a handler for, by name, read where it is written (common/Server.cpp, handlePacket).
-	std::map<std::string, std::uint8_t> Handlers()
+	std::map<std::string, std::uint16_t> Handlers()
 	{
 		const auto root = SourceTree::Root();
 		REQUIRE(root);
@@ -220,13 +220,13 @@ namespace
 		const auto types = protocol.find("enum class MessageType");
 		REQUIRE((from != std::string::npos && to != std::string::npos && types != std::string::npos));
 		constexpr std::string_view          LABEL = "\n\t\tcase MessageType::";
-		std::map<std::string, std::uint8_t> out;
+		std::map<std::string, std::uint16_t> out;
 		for (auto at = server.find(LABEL, from); at < to; at = server.find(LABEL, at + 1)) {
 			const auto begin = at + LABEL.size();
 			const auto name = server.substr(begin, server.find(':', begin) - begin);
 			const auto value = protocol.find("\t" + name + " = ", types);
 			REQUIRE(value != std::string::npos);
-			out[name] = static_cast<std::uint8_t>(std::atoi(protocol.c_str() + value + name.size() + 4));
+			out[name] = static_cast<std::uint16_t>(std::atoi(protocol.c_str() + value + name.size() + 4));
 		}
 		REQUIRE(!out.empty());
 		return out;

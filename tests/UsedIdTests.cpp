@@ -44,12 +44,12 @@ namespace
 		void Hear(const std::vector<std::vector<std::uint8_t>>& a_packets)
 		{
 			for (const auto& packet : a_packets) {
-				if (packet[0] == Type(MT::kSpawned)) {
+				if (Protocol::PeekType(packet) == MT::kSpawned) {
 					const auto spawn = *Protocol::DecodeSpawn(packet);
 					if (theirs.Add(spawn, us)) {
 						gear.Forget(spawn.refId);
 					}
-				} else if (packet[0] == Type(MT::kActorOwners)) {
+				} else if (Protocol::PeekType(packet) == MT::kActorOwners) {
 					const auto owners = Protocol::DecodeOwners(packet);
 					for (const auto& owner : *owners) {
 						if (!ours.Answered(owner.refId, owner.playerId, us, T0) && owner.playerId == 0) {
@@ -57,14 +57,14 @@ namespace
 							gear.Forget(owner.refId);
 						}
 					}
-				} else if (packet[0] == Type(MT::kNpcEquipment)) {
+				} else if (Protocol::PeekType(packet) == MT::kNpcEquipment) {
 					const auto report = *Protocol::DecodeNpcEquipment(packet);
 					told[report.refId] = report;
 					gear.gear[report.refId] = report.items;
 					if (report.modsRead && !report.actorMods.empty()) {
 						gear.mods[report.refId].Want(report.actorMods);
 					}
-				} else if (packet[0] == Type(MT::kActorDied)) {
+				} else if (Protocol::PeekType(packet) == MT::kActorDied) {
 					theirs.Died(Protocol::DecodeActorDeath(packet)->refId);
 				}
 			}

@@ -892,8 +892,8 @@ TEST("shared rolls: each death of a plugin's NPC is a new life, told to every ga
 		REQUIRE(f.Join(3, Fixture::MakeHello("Carol")));
 		auto       got = Received(f, 3);
 		CHECK(lifeOf(got, REF) == 1);
-		const auto livesAt = std::ranges::find_if(got, [](const auto& a_p) { return !a_p.empty() && a_p[0] == Type(MT::kRollLives); });
-		const auto rollsAt = std::ranges::find_if(got, [](const auto& a_p) { return !a_p.empty() && a_p[0] == Type(MT::kNpcIdentities); });
+		const auto livesAt = std::ranges::find_if(got, [](const auto& a_p) { return Protocol::PeekType(a_p) == MT::kRollLives; });
+		const auto rollsAt = std::ranges::find_if(got, [](const auto& a_p) { return Protocol::PeekType(a_p) == MT::kNpcIdentities; });
 		CHECK(livesAt < rollsAt);  // a roll told is seeded with its life: the life comes first
 	}
 }

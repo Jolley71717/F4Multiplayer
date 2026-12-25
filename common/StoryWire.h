@@ -247,7 +247,7 @@ namespace Protocol
 	inline std::optional<StoryQuest> DecodeStoryQuest(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		StoryQuest msg;
 		msg.plan = r.U32();
 		msg.index = r.U16();
@@ -375,7 +375,7 @@ namespace Protocol
 	inline std::optional<StoryOffer> DecodeStoryOffer(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		const StoryOffer msg{ r.U16() };
 		return r.AtEnd() && msg.changed <= MAX_STORY_QUESTS ? std::optional{ msg } : std::nullopt;
 	}
@@ -398,7 +398,7 @@ namespace Protocol
 	inline std::optional<StoryPicks> DecodeStoryPicks(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		StoryPicks msg;
 		msg.playerId = r.U32();
 		msg.quest = r.U32();
@@ -441,7 +441,7 @@ namespace Protocol
 	inline std::optional<StoryMove> DecodeStoryMove(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		StoryMove msg;
 		msg.playerId = r.U32();
 		msg.serial = r.U32();

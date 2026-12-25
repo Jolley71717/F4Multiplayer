@@ -5,7 +5,7 @@
 #include "VersionCheck.h"
 
 static_assert(LinkCrypto::CHANNELS == Protocol::CHANNEL_COUNT, "a link seals every channel ENet carries");
-static_assert(SecureLink::HANDSHAKE_TYPE < static_cast<std::uint8_t>(Protocol::MessageType::kHello), "a handshake is no message of any version");
+static_assert(Protocol::MessageType{ SecureLink::HANDSHAKE_TYPE } < Protocol::MessageType::kHello, "a handshake is no message of any version");
 
 namespace SecureLink
 {
@@ -36,7 +36,7 @@ namespace SecureLink
 		bool IsVersionHello(std::span<const std::uint8_t> a_data)
 		{
 			Protocol::Reader r{ a_data };
-			const bool head = r.U8() == static_cast<std::uint8_t>(Protocol::MessageType::kHello) && r.U32() == Protocol::MAGIC && r.U16() == Protocol::HELLO_NUMBER;
+			const bool head = r.Type() == Protocol::MessageType::kHello && r.U32() == Protocol::MAGIC && r.U16() == Protocol::HELLO_NUMBER;
 			static_cast<void>(r.Str(VersionCheck::MAX_LENGTH));
 			return head && r.AtEnd();
 		}
@@ -57,7 +57,7 @@ namespace SecureLink
 	std::optional<Handshake> DecodeHandshake(std::span<const std::uint8_t> a_data)
 	{
 		Protocol::Reader r{ a_data };
-		if (r.U8() != HANDSHAKE_TYPE || r.U32() != MAGIC || !r.Ok()) {
+		if (r.Type() != Protocol::MessageType{ HANDSHAKE_TYPE } || r.U32() != MAGIC || !r.Ok()) {
 			return std::nullopt;
 		}
 		Handshake out;

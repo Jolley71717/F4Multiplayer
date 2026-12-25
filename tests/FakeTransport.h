@@ -3,6 +3,7 @@
 // A ServerTransport the tests drive by hand: they connect players, send packets as them and read
 // what the server sent back. The server polls it from its own thread, hence the lock.
 
+#include "Protocol.h"
 #include "Transport.h"
 
 #include <algorithm>
@@ -61,15 +62,15 @@ public:
 		return out;
 	}
 
-	// Waits up to a_timeout for the server to send a_peer a packet whose first byte is a_type,
+	// Waits up to a_timeout for the server to send a_peer a packet of type a_type,
 	// and returns it (packets before it stay queued for Take).
-	std::optional<std::vector<std::uint8_t>> WaitFor(PeerId a_peer, std::uint8_t a_type, std::chrono::milliseconds a_timeout = std::chrono::seconds(30))
+	std::optional<std::vector<std::uint8_t>> WaitFor(PeerId a_peer, std::uint16_t a_type, std::chrono::milliseconds a_timeout = std::chrono::seconds(30))
 	{
 		std::unique_lock lock{ mutex };
 		std::optional<std::vector<std::uint8_t>> found;
 		changed.wait_for(lock, a_timeout, [&] {
 			const auto it = std::ranges::find_if(sent, [&](const Sent& a_sent) {
-				return a_sent.peer == a_peer && !a_sent.data.empty() && a_sent.data[0] == a_type;
+				return a_sent.peer == a_peer && Protocol::PeekType(a_sent.data) == static_cast<Protocol::MessageType>(a_type);
 			});
 			if (it == sent.end()) {
 				return false;
@@ -99,16 +100,16 @@ public:
 		return true;
 	}
 
-	// Waits up to a_timeout for the server to send a_peer a packet whose first byte is a_type, and returns everything it
+	// Waits up to a_timeout for the server to send a_peer a packet of type a_type, and returns everything it
 	// sent a_peer up to and including that one, in the order sent (empty when none came; the rest stay queued).
-	std::vector<std::vector<std::uint8_t>> TakeThrough(PeerId a_peer, std::uint8_t a_type, std::chrono::milliseconds a_timeout = std::chrono::seconds(30))
+	std::vector<std::vector<std::uint8_t>> TakeThrough(PeerId a_peer, std::uint16_t a_type, std::chrono::milliseconds a_timeout = std::chrono::seconds(30))
 	{
 		std::unique_lock                       lock{ mutex };
 		std::vector<std::vector<std::uint8_t>> out;
 		changed.wait_for(lock, a_timeout, [&] {
-			return std::ranges::any_of(sent, [&](const Sent& a_sent) { return a_sent.peer == a_peer && !a_sent.data.empty() && a_sent.data[0] == a_type; });
+			return std::ranges::any_of(sent, [&](const Sent& a_sent) { return a_sent.peer == a_peer && Protocol::PeekType(a_sent.data) == static_cast<Protocol::MessageType>(a_type); });
 		});
-		const auto last = std::ranges::find_if(sent, [&](const Sent& a_sent) { return a_sent.peer == a_peer && !a_sent.data.empty() && a_sent.data[0] == a_type; });
+		const auto last = std::ranges::find_if(sent, [&](const Sent& a_sent) { return a_sent.peer == a_peer && Protocol::PeekType(a_sent.data) == static_cast<Protocol::MessageType>(a_type); });
 		if (last == sent.end()) {
 			return out;
 		}

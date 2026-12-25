@@ -342,11 +342,11 @@ namespace
 				if (packet.empty()) {
 					continue;
 				}
-				if (packet[0] == Type(MT::kWorkshopItem)) {
+				if (Protocol::PeekType(packet) == MT::kWorkshopItem) {
 					const auto item = Protocol::DecodeWorkshopItem(packet);
 					REQUIRE(item);
 					inbox.Arrive({ item->playerId, item->refId }, *item);
-				} else if (packet[0] == Type(MT::kWorkshopItems)) {
+				} else if (Protocol::PeekType(packet) == MT::kWorkshopItems) {
 					const auto items = Protocol::DecodeWorkshopItems(packet);
 					REQUIRE(items);
 					for (const auto& item : *items) {
@@ -493,7 +493,7 @@ TEST("workshop session: a friend who loads a save gets the others' building back
 	CHECK(bob.counts.moved == 0);  // sent again unchanged: nothing is moved (each move marks the copy changed in his save)
 	// His own piece is his game's own, not sent back to him as a copy.
 	for (const auto& packet : answer) {
-		if (!packet.empty() && packet[0] == Type(MT::kWorkshopItems)) {
+		if (Protocol::PeekType(packet) == MT::kWorkshopItems) {
 			const auto items = Protocol::DecodeWorkshopItems(packet);  // named: the loop's range must outlive the loop
 			for (const auto& item : *items) {
 				CHECK(item.playerId == alice);
@@ -2063,9 +2063,9 @@ TEST("workshop session: a wire's shape goes to the others with it, and to whoeve
 	const auto heard = [](const Packets& a_packets) {
 		std::vector<Protocol::WorkshopItem> items;
 		for (const auto& packet : a_packets) {
-			if (!packet.empty() && packet[0] == Type(MT::kWorkshopItem)) {
+			if (Protocol::PeekType(packet) == MT::kWorkshopItem) {
 				items.push_back(*Protocol::DecodeWorkshopItem(packet));
-			} else if (!packet.empty() && packet[0] == Type(MT::kWorkshopItems)) {
+			} else if (Protocol::PeekType(packet) == MT::kWorkshopItems) {
 				const auto batch = Protocol::DecodeWorkshopItems(packet);
 				items.insert(items.end(), batch->begin(), batch->end());
 			}
@@ -2254,12 +2254,12 @@ namespace
 					continue;
 				}
 				std::vector<Protocol::WorkshopItem> items;
-				if (packet[0] == Type(MT::kWorkshopItem)) {
+				if (Protocol::PeekType(packet) == MT::kWorkshopItem) {
 					items.push_back(*Protocol::DecodeWorkshopItem(packet));
-				} else if (packet[0] == Type(MT::kWorkshopItems)) {
+				} else if (Protocol::PeekType(packet) == MT::kWorkshopItems) {
 					CHECK(!catchUp.Done(Clock::time_point{}));  // never after the list that says it is all here
 					items = *Protocol::DecodeWorkshopItems(packet);
-				} else if (packet[0] == Type(MT::kDropList) && Protocol::DecodeDropList(packet)->last) {
+				} else if (Protocol::PeekType(packet) == MT::kDropList && Protocol::DecodeDropList(packet)->last) {
 					catchUp.Told();
 				}
 				for (const auto& item : items) {
@@ -2326,7 +2326,7 @@ namespace
 		JoinAs(a_f, a_peer, "Carol");
 		std::optional<Protocol::WorkshopItem> kept;
 		for (const auto& packet : Received(a_f, a_peer)) {
-			if (!packet.empty() && packet[0] == Type(MT::kWorkshopItems)) {
+			if (Protocol::PeekType(packet) == MT::kWorkshopItems) {
 				const auto items = Protocol::DecodeWorkshopItems(packet);
 				for (const auto& item : *items) {
 					if (item.refId == a_ref) {

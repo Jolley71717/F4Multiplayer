@@ -584,7 +584,7 @@ namespace Session
 			skips.packets += a_result.kind == FormTranslate::Result::Kind::kDropped ? 1 : 0;
 			skips.entries += a_result.entries;
 			skips.fields += a_result.fields;
-			const auto type = a_packet.empty() ? 0 : a_packet[0];
+			const auto type = static_cast<int>(Protocol::PeekType(a_packet).value_or(Protocol::MessageType{}));
 			for (const auto id : a_result.unmapped) {
 				auto plugin = out ? forms.LocalPlugin(id) : forms.SessionPlugin(id);
 				if (plugin.empty()) {

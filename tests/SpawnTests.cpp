@@ -246,9 +246,9 @@ TEST("spawns: a newcomer places the spawns already shared before it hears who ru
 
 	JoinAs(f, 2, "Bob");
 	const auto packets = Received(f, 2);
-	const auto spawned = std::ranges::find_if(packets, [](const auto& a_packet) { return a_packet[0] == Type(MT::kSpawned); });
+	const auto spawned = std::ranges::find_if(packets, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kSpawned; });
 	const auto owners = std::ranges::find_if(packets, [&](const auto& a_packet) {
-		const auto decoded = a_packet[0] == Type(MT::kActorOwners) ? Protocol::DecodeOwners(a_packet) : std::nullopt;
+		const auto decoded = Protocol::PeekType(a_packet) == MT::kActorOwners ? Protocol::DecodeOwners(a_packet) : std::nullopt;
 		return decoded && HasOwner(*decoded, SPAWN, alice);
 	});
 	REQUIRE(spawned != packets.end());
@@ -282,8 +282,8 @@ TEST("spawns: a late joiner is told the health of a hurt spawn another game runs
 
 	JoinAs(f, 3, "Carol");
 	const auto packets = Received(f, 3);
-	const auto spawned = std::ranges::find_if(packets, [](const auto& a_packet) { return a_packet[0] == Type(MT::kSpawned); });
-	const auto health = std::ranges::find_if(packets, [](const auto& a_packet) { return a_packet[0] == Type(MT::kActorHealth); });
+	const auto spawned = std::ranges::find_if(packets, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kSpawned; });
+	const auto health = std::ranges::find_if(packets, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kActorHealth; });
 	REQUIRE(spawned != packets.end());
 	REQUIRE(health != packets.end());
 	// The world state's healths come just ahead of the spawns: the joiner's game holds the health of a spawn it has not
@@ -1150,16 +1150,16 @@ TEST("spawns: two games share an ambush through the server, and the joiner's kil
 	constexpr std::uint32_t BOB_RAIDER = 0xFF0013ED;   // a raider Bob's game made on its own: the number Alice's has there
 	const auto deliver = [&](PeerId a_peer, SpawnBook::Ours& a_ours, SpawnBook::Theirs& a_theirs, std::uint32_t a_us) {
 		for (const auto& packet : Received(f, a_peer)) {
-			if (packet[0] == Type(MT::kSpawned)) {
+			if (Protocol::PeekType(packet) == MT::kSpawned) {
 				a_theirs.Add(*Protocol::DecodeSpawn(packet), a_us);
-			} else if (packet[0] == Type(MT::kActorOwners)) {
+			} else if (Protocol::PeekType(packet) == MT::kActorOwners) {
 				const auto owners = Protocol::DecodeOwners(packet);  // named: the loop's range must outlive the loop
 				for (const auto& owner : *owners) {
 					if (!a_ours.Answered(owner.refId, owner.playerId, a_us, T0) && owner.playerId == 0) {
 						a_theirs.Gone(owner.refId);
 					}
 				}
-			} else if (packet[0] == Type(MT::kActorDied)) {
+			} else if (Protocol::PeekType(packet) == MT::kActorDied) {
 				const auto death = *Protocol::DecodeActorDeath(packet);
 				if (a_theirs.Knows(death.refId)) {
 					a_theirs.Died(death.refId);
@@ -1669,16 +1669,16 @@ TEST("spawns: two games that rolled one encounter each share their raiders throu
 	constexpr std::uint32_t BOB_RAIDER = 0xFF0014A2;    // the same encounter's raider in Bob's game, at the same marker
 	const auto deliver = [&](PeerId a_peer, SpawnBook::Ours& a_ours, SpawnBook::Theirs& a_theirs, std::uint32_t a_us) {
 		for (const auto& packet : Received(f, a_peer)) {
-			if (packet[0] == Type(MT::kSpawned)) {
+			if (Protocol::PeekType(packet) == MT::kSpawned) {
 				a_theirs.Add(*Protocol::DecodeSpawn(packet), a_us);
-			} else if (packet[0] == Type(MT::kActorOwners)) {
+			} else if (Protocol::PeekType(packet) == MT::kActorOwners) {
 				const auto owners = Protocol::DecodeOwners(packet);
 				for (const auto& owner : *owners) {
 					if (!a_ours.Answered(owner.refId, owner.playerId, a_us, T0) && owner.playerId == 0) {
 						a_theirs.Gone(owner.refId);
 					}
 				}
-			} else if (packet[0] == Type(MT::kActorDied)) {
+			} else if (Protocol::PeekType(packet) == MT::kActorDied) {
 				const auto death = *Protocol::DecodeActorDeath(packet);
 				if (a_theirs.Knows(death.refId)) {
 					a_theirs.Died(death.refId);

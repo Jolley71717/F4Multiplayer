@@ -2535,7 +2535,7 @@ namespace WorldSync
 				}
 			}
 			for (auto& packet : loot.Report(a_moves, engine)) {
-				if (const auto change = !packet.empty() && packet[0] == static_cast<std::uint8_t>(Protocol::MessageType::kReportContainer) ? Protocol::DecodeContainerChange(packet) : std::nullopt) {
+				if (const auto change = Protocol::PeekType(packet) == Protocol::MessageType::kReportContainer ? Protocol::DecodeContainerChange(packet) : std::nullopt) {
 					Trace::Mark(Trace::MarkId::kLootSent, change->container, change->item);  // the engine trace's ring, when it records
 				}
 				Queue(std::move(packet));
@@ -5348,7 +5348,7 @@ namespace WorldSync
 
 	void Unsent(std::span<const std::uint8_t> a_packet)
 	{
-		if (a_packet.empty() || a_packet[0] != static_cast<std::uint8_t>(Protocol::MessageType::kReportContainer)) {
+		if (Protocol::PeekType(a_packet) != Protocol::MessageType::kReportContainer) {
 			return;
 		}
 		if (const auto change = Protocol::DecodeContainerChange(a_packet); change && Protocol::IsBuiltHolder(*change)) {
@@ -5359,7 +5359,7 @@ namespace WorldSync
 
 	void Sent(std::span<const std::uint8_t> a_packet)
 	{
-		if (a_packet.empty() || a_packet[0] != static_cast<std::uint8_t>(Protocol::MessageType::kReportContainer)) {
+		if (Protocol::PeekType(a_packet) != Protocol::MessageType::kReportContainer) {
 			return;
 		}
 		if (const auto change = Protocol::DecodeContainerChange(a_packet)) {

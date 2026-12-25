@@ -39,7 +39,7 @@ namespace TestServer
 		}
 	};
 
-	constexpr std::uint8_t Type(MT a_type) { return static_cast<std::uint8_t>(a_type); }
+	constexpr std::uint16_t Type(MT a_type) { return static_cast<std::uint16_t>(a_type); }  // for WaitFor and its like; a packet's own: PeekType
 
 	struct Fixture
 	{
@@ -206,7 +206,7 @@ namespace TestServer
 
 	inline std::size_t Count(const std::vector<std::vector<std::uint8_t>>& a_packets, MT a_type)
 	{
-		return static_cast<std::size_t>(std::ranges::count_if(a_packets, [&](const auto& a_packet) { return !a_packet.empty() && a_packet[0] == Type(a_type); }));
+		return static_cast<std::size_t>(std::ranges::count_if(a_packets, [&](const auto& a_packet) { return Protocol::PeekType(a_packet) == a_type; }));
 	}
 
 	// The packets of a_type, decoded.
@@ -216,7 +216,7 @@ namespace TestServer
 		using T = typename std::invoke_result_t<Decode, std::span<const std::uint8_t>>::value_type;
 		std::vector<T> out;
 		for (const auto& packet : a_packets) {
-			if (!packet.empty() && packet[0] == Type(a_type)) {
+			if (Protocol::PeekType(packet) == a_type) {
 				auto message = a_decode(std::span<const std::uint8_t>{ packet });
 				REQUIRE(message);
 				out.push_back(std::move(*message));

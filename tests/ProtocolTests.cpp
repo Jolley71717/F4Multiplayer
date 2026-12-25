@@ -3,10 +3,13 @@
 #include "Protocol.h"
 #include "ProtocolSamples.h"
 #include "SourceTree.h"
+#include "WelcomeGate.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <functional>
 #include <limits>
 #include <map>
@@ -53,30 +56,30 @@ TEST("protocol: every message type has a sample packet")
 {
 	const auto samples = Samples();
 	int        types = 0;
-	for (int byte = 0; byte <= 0xFF; ++byte) {
-		if (!IsMessageType(static_cast<std::uint8_t>(byte))) {
+	for (int number = 0; number <= 0xFFFF; ++number) {
+		if (!IsMessageType(static_cast<std::uint16_t>(number))) {
 			continue;
 		}
 		++types;
-		const auto has = std::ranges::any_of(samples, [&](const Sample& a_s) { return a_s.packet[0] == byte; });
+		const auto has = std::ranges::any_of(samples, [&](const Sample& a_s) { return TypeNumber(a_s.packet) == number; });
 		if (!has) {
-			Test::Fail(__FILE__, __LINE__, std::format("message type {} has no entry in Samples()", byte));
+			Test::Fail(__FILE__, __LINE__, std::format("message type {} has no entry in Samples()", number));
 		}
 	}
 	for (const auto& sample : samples) {
-		if (!IsMessageType(sample.packet[0])) {
+		if (!IsMessageType(TypeNumber(sample.packet))) {
 			Test::Fail(__FILE__, __LINE__, sample.name + ": its type is not a message type");
 		}
 	}
 	CHECK(types > 0);
 }
 
-TEST("protocol: PeekType reads the type byte of every message")
+TEST("protocol: PeekType reads the type of every message, and each of today's is one byte")
 {
 	CHECK(!PeekType({}));
 	for (const auto& sample : Samples()) {
 		const auto type = PeekType(sample.packet);
-		if (!type || std::to_underlying(*type) != sample.packet[0]) {
+		if (!type || std::to_underlying(*type) != sample.packet[0]) {  // the byte itself: none of them moved
 			Test::Fail(__FILE__, __LINE__, sample.name + ": PeekType mismatch");
 		}
 	}
@@ -91,6 +94,95 @@ TEST("protocol: PeekType reads the type byte of every message")
 	CHECK(PeekType(Encode(Ping{}, MT::kPinged)) == MT::kPinged);
 	const std::uint8_t one[] = { 200 };
 	CHECK(PeekType(one) == static_cast<MT>(200));
+}
+
+TEST("protocol: a type up to 254 is one byte, and one from 256 follows 255 in two")
+{
+	for (int number = 0; number <= 254; ++number) {
+		CHECK((Writer{ static_cast<MT>(number) }.Data() == Bytes{ static_cast<std::uint8_t>(number) }));
+	}
+	CHECK((Writer{ static_cast<MT>(256) }.Data() == Bytes{ 255, 0, 1 }));
+	CHECK((Writer{ static_cast<MT>(0x1234) }.Data() == Bytes{ 255, 0x34, 0x12 }));
+	CHECK((Writer{ static_cast<MT>(0xFFFF) }.Data() == Bytes{ 255, 255, 255 }));
+	for (int number = 0; number <= 0xFFFF; ++number) {
+		const auto type = PeekType(Writer{ static_cast<MT>(number) }.Data());
+		CHECK(number == 255 ? !type : type == static_cast<MT>(number));
+	}
+}
+
+TEST("protocol: a type has one way to be written, and any other is refused")
+{
+	CHECK(PeekType(Bytes{ 254 }) == static_cast<MT>(254));
+	CHECK(!PeekType(Bytes{ 255 }));
+	CHECK(!PeekType(Bytes{ 255, 0 }));
+	for (int number = 0; number <= 255; ++number) {  // each has its own byte, and 255 is none
+		CHECK(!PeekType(Bytes{ 255, static_cast<std::uint8_t>(number), 0 }));
+		CHECK(!PeekType(Bytes{ 255, static_cast<std::uint8_t>(number), 0, 1, 2, 3 }));
+	}
+	CHECK(PeekType(Bytes{ 255, 0, 1 }) == static_cast<MT>(256));
+
+	// A decoder too: every message of today, its type written the long way.
+	for (const auto& sample : Samples()) {
+		Bytes packet{ 255, sample.packet[0], 0 };
+		packet.insert(packet.end(), sample.packet.begin() + 1, sample.packet.end());
+		if (sample.decode(packet)) {
+			Test::Fail(__FILE__, __LINE__, sample.name + " is read with its type written the long way");
+		}
+	}
+	const Bytes none;
+	Reader      r{ none };
+	CHECK(r.Type() == MT{});
+	CHECK(!r.Ok());
+}
+
+TEST("protocol: a message whose type is past one byte goes round, and nobody who doesn't know it takes it")
+{
+	constexpr auto LATER = static_cast<MT>(300);  // no type yet
+	REQUIRE(!IsMessageType(300));
+	const auto packet = Encode(Heartbeat{ 0x01020304 }, LATER);
+	REQUIRE(packet.size() == Encode(Heartbeat{ 0x01020304 }, MT::kHeartbeat).size() + 2);
+	CHECK(PeekType(packet) == LATER);
+	CHECK(TypeNumber(packet) == 300);
+	const auto back = DecodeHeartbeat(packet);
+	CHECK(back && back->token == 0x01020304);
+	for (std::size_t length = 0; length < packet.size(); ++length) {
+		CHECK(!DecodeHeartbeat(std::span{ packet }.first(length)));
+	}
+	CHECK(!WelcomeGate::ServerReads(LATER));
+	CHECK(!WelcomeGate::ClientReads(LATER));
+}
+
+// Only Writer, Reader::Type and PeekType know how a type is written. A peek at the first byte works for the types of
+// today and misses the later ones without a word.
+TEST("protocol: no source reads a message's type byte itself")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const std::regex first{ R"(Reader\s+\w+\{ a_data \};\s+\w+\.U8\(\))" };  // a decoder's first read
+	const std::regex peek{ R"(uint8_t>\(\s*(Protocol::)?MessageType|static_cast<(Protocol::)?MessageType>\(\s*\w+\[0\]|uint8_t>\((a_)?type\))" };
+	std::size_t      files = 0;
+	for (const auto folder : { "common", "server", "bot", "src/net", "src/game", "tools/fuzz" }) {
+		for (const auto& entry : std::filesystem::recursive_directory_iterator{ *root / folder }) {
+			const auto extension = entry.path().extension().string();
+			if (extension != ".h" && extension != ".cpp") {
+				continue;
+			}
+			++files;
+			const auto text = SourceTree::Read(entry.path());
+			if (std::regex_search(text, first)) {
+				Test::Fail(__FILE__, __LINE__, entry.path().filename().string() + " has a decoder that begins with U8, not Type");
+			}
+			std::istringstream in{ text };
+			int                number = 0;
+			for (std::string line; std::getline(in, line);) {
+				++number;
+				if (line.find("essageType") != std::string::npos && std::regex_search(line, peek)) {
+					Test::Fail(__FILE__, __LINE__, std::format("{}:{} reads a type itself", entry.path().filename().string(), number));
+				}
+			}
+		}
+	}
+	CHECK(files > 100);
 }
 
 TEST("protocol: values are little-endian after the type byte")
@@ -2497,8 +2589,9 @@ TEST("protocol: decoders survive random bytes")
 			for (auto& byte : buffer) {
 				byte = static_cast<std::uint8_t>(rng());
 			}
-			if (!buffer.empty()) {
-				buffer[0] = sample.packet[0];
+			const auto type = Writer{ static_cast<MT>(TypeNumber(sample.packet)) }.Data();
+			if (buffer.size() >= type.size()) {
+				std::ranges::copy(type, buffer.begin());
 			}
 			decoded += sample.decode(buffer) ? 1 : 0;
 		}
@@ -3652,7 +3745,7 @@ TEST("protocol: no two message types have the same number, and each names its ow
 			continue;
 		}
 		const int number = std::stoi(match[2]);
-		CHECK(number > 0 && number <= 255);
+		CHECK(number > 0 && number != LONG_TYPE && number <= 0xFFFF);
 		if (const auto [it, fresh] = names.emplace(number, match[1]); !fresh) {
 			Test::Fail(__FILE__, __LINE__, std::format("{} and {} are both {}", it->second, match[1].str(), number));
 		}

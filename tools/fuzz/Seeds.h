@@ -28,9 +28,10 @@ namespace Seeds
 	// Runs every decoder that reads a_packet's message type; true when one of them takes it.
 	inline bool Decodes(std::span<const std::uint8_t> a_packet)
 	{
-		bool taken = false;
+		const auto type = ProtocolSamples::TypeNumber(a_packet);
+		bool       taken = false;
 		for (const auto& sample : All()) {
-			if (!a_packet.empty() && sample.packet[0] == a_packet[0]) {
+			if (ProtocolSamples::TypeNumber(sample.packet) == type) {
 				taken = sample.decode(a_packet) || taken;
 			}
 		}
@@ -39,9 +40,9 @@ namespace Seeds
 
 	// With FUZZ_COUNT=1, for a run over what there is (-runs=0): at its end, how many messages of each type were taken. A type
 	// of which none was, and that a_never (type and reason) doesn't name, ends the program with an error.
-	using Counts = std::array<std::atomic<std::uint32_t>, 256>;
+	using Counts = std::array<std::atomic<std::uint32_t>, 0x10000>;
 	inline bool Counting() { return std::getenv("FUZZ_COUNT") != nullptr; }
-	inline void CountAtEnd(const Counts& a_counts, std::map<std::string, std::uint8_t> a_types, std::map<std::string, std::string> a_never)
+	inline void CountAtEnd(const Counts& a_counts, std::map<std::string, std::uint16_t> a_types, std::map<std::string, std::string> a_never)
 	{
 		static const Counts& counts = a_counts;
 		static const auto    types = std::move(a_types);

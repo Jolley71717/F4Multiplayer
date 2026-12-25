@@ -73,11 +73,11 @@ namespace
 	{
 		std::map<Key, bool> out;
 		for (const auto& packet : a_packets) {
-			if (packet[0] == Type(MT::kWorkshopItem)) {
+			if (Protocol::PeekType(packet) == MT::kWorkshopItem) {
 				const auto item = Protocol::DecodeWorkshopItem(packet);
 				REQUIRE(item);
 				out[{ item->playerId, item->refId }] = item->op == Protocol::WorkshopOp::kPlaced;
-			} else if (packet[0] == Type(MT::kWorkshopItems)) {
+			} else if (Protocol::PeekType(packet) == MT::kWorkshopItems) {
 				const auto items = Protocol::DecodeWorkshopItems(packet);
 				REQUIRE(items);
 				for (const auto& item : *items) {

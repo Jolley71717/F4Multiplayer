@@ -572,7 +572,13 @@ namespace ProtocolSamples
 		return s;
 	}
 
-	// Whether a byte is a message type. The compiler keeps this list whole: a type added to the enum
+	// The number of a packet's type, 0 for one that begins with none.
+	inline std::uint16_t TypeNumber(std::span<const std::uint8_t> a_packet)
+	{
+		return static_cast<std::uint16_t>(Protocol::PeekType(a_packet).value_or(MT{}));
+	}
+
+	// Whether a number is a message type. The compiler keeps this list whole: a type added to the enum
 	// and not here stops the tests building (C4062, turned into an error just for this switch), and the
 	// protocol tests fail for a type here that has no entry in Samples(). gcc's -Wswitch (on, in -Wall)
 	// is the same check.
@@ -583,9 +589,9 @@ namespace ProtocolSamples
 #	pragma GCC diagnostic push
 #	pragma GCC diagnostic error "-Wswitch"
 #endif
-	constexpr bool IsMessageType(std::uint8_t a_byte)
+	constexpr bool IsMessageType(std::uint16_t a_number)
 	{
-		switch (static_cast<MT>(a_byte)) {
+		switch (static_cast<MT>(a_number)) {
 		case MT::kHello:
 		case MT::kPlayerState:
 		case MT::kReportDeath:

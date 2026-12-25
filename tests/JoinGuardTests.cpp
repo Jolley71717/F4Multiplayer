@@ -134,7 +134,7 @@ TEST("welcome gate: before the welcome the server reads a hello only, a game onl
 {
 	using Protocol::MessageType;
 	std::size_t serverReads = 0;
-	for (int value = 0; value <= 255; ++value) {
+	for (int value = 0; value <= 0xFFFF; ++value) {
 		const auto type = static_cast<MessageType>(value);
 		serverReads += WelcomeGate::ServerReads(type) ? 1 : 0;
 	}
@@ -396,7 +396,7 @@ TEST("join challenge: a joiner over UDP proves the password and never sends it")
 	// The server proves the password back before the welcome.
 	const auto sent = f.fake->TakeThrough(2, Type(MT::kWelcome));
 	REQUIRE(!sent.empty());
-	const auto proofAt = std::ranges::find_if(sent, [](const auto& a_packet) { return a_packet[0] == Type(MT::kPasswordProof); });
+	const auto proofAt = std::ranges::find_if(sent, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kPasswordProof; });
 	REQUIRE(proofAt != sent.end());
 	const auto proof = Protocol::DecodePasswordProof(*proofAt);
 	REQUIRE(proof);

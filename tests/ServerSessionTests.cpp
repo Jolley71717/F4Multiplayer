@@ -36,7 +36,7 @@ namespace
 	{
 		Packets out;
 		for (const auto& packet : a_packets) {
-			if (!packet.empty() && packet[0] == Type(a_type)) {
+			if (Protocol::PeekType(packet) == a_type) {
 				out.push_back(packet);
 			}
 		}
@@ -1903,7 +1903,7 @@ TEST("server session: a joiner whose load order differs is sent the session's, a
 	std::vector<std::vector<std::uint8_t>> toBob;
 	REQUIRE(Await(f, 2, MT::kWelcome, toBob));
 	const auto at = [&](MT a_type) {
-		return std::ranges::find_if(toBob, [&](const auto& a_packet) { return !a_packet.empty() && a_packet[0] == Type(a_type); }) - toBob.begin();
+		return std::ranges::find_if(toBob, [&](const auto& a_packet) { return Protocol::PeekType(a_packet) == a_type; }) - toBob.begin();
 	};
 	CHECK(at(MT::kLoadOrder) < at(MT::kPluginTable));
 	CHECK(at(MT::kPluginTable) < at(MT::kWelcome));
