@@ -4,6 +4,9 @@
 #include "game/QuestFilter.h"
 #include "game/StageRules.h"
 
+#include <algorithm>
+#include <iterator>
+
 // Overboss Colter's fight for every player in the arena (GitHub #1257).
 namespace
 {
@@ -125,6 +128,10 @@ TEST("overboss: a friend's water shot counts where it burst on him")
 
 TEST("overboss: the short circuit's scene is ended for a copy only, once it has dropped the shield")
 {
+	// The script listens for the next hit only from a scene's end, in each of the three.
+	for (const std::uint32_t scene : { 0x00A54Eu, 0x00A550u, 0x00A551u }) {
+		CHECK(std::ranges::find(DISCHARGES, scene) != std::end(DISCHARGES));
+	}
 	CHECK(!EndsScene(true, LAST_PHASE, 3s));
 	CHECK(EndsScene(true, LAST_PHASE, 4s));
 	CHECK(!EndsScene(true, 1, 4s));   // the shield is not down yet

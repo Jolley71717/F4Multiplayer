@@ -23,7 +23,7 @@ namespace OverbossRules
 	inline constexpr std::uint32_t GUN = 0x007BC8;              // its weapon, the script's hit filter
 	inline constexpr std::uint32_t WATER = 0x02BDC5;            // the explosion of its shot, what a friend's game reports
 	inline constexpr std::uint32_t SHIELD = 0x00A469;           // actor value: 0 shield up, 1 down
-	inline constexpr std::uint32_t DISCHARGES[] = { 0x00A54E, 0x00A551 };  // the short circuit's scenes (three hits, two hits)
+	inline constexpr std::uint32_t DISCHARGES[] = { 0x00A54E, 0x00A551, 0x00A550 };  // the short circuit's scenes (three hits, two hits, one while the shield is half down)
 
 	// Stages of the story's quest, set by the Gauntlet's own.
 	inline constexpr std::uint16_t STORY_GUN = 550;     // someone took the gun (Gauntlet 1250)
