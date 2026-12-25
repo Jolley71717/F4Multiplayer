@@ -140,7 +140,18 @@ namespace SneakRules
 		}
 		[[nodiscard]] std::optional<Protocol::SneakSelf> Of(std::uint32_t a_id) const noexcept
 		{
-			return Find([&](const Entry& a_entry) { return a_id != 0 && a_entry.id == a_id; });
+			if (a_id == 0) {
+				return std::nullopt;
+			}
+			for (const auto& slot : slots) {
+				// The id alone first: nearly every actor asked about is nobody here. Read() has the last word on it.
+				if (slot.id.load(std::memory_order_relaxed) == a_id) {
+					if (const auto entry = slot.Read(); entry && entry->id == a_id) {
+						return entry->self;
+					}
+				}
+			}
+			return std::nullopt;
 		}
 
 	private:
@@ -187,19 +198,24 @@ namespace SneakRules
 			}
 		};
 
-		template <class Is>
-		[[nodiscard]] std::optional<Protocol::SneakSelf> Find(Is a_is) const noexcept
-		{
-			for (const auto& slot : slots) {
-				if (const auto entry = slot.Read(); entry && a_is(*entry)) {
-					return entry->self;
-				}
-			}
-			return std::nullopt;
-		}
-
 		std::array<Slot, MOST> slots;
 	};
+
+	// ---- who counts ----
+
+	// An NPC as the HIDDEN line's own look goes through them (+DB66B0, ID 2234111).
+	struct Onlooker
+	{
+		bool dead = false;
+		bool teammate = false;     // a player's companion
+		bool commanded = false;    // does what a player told them to (a tamed creature)
+		bool keptOffLine = false;  // marked not to show there
+	};
+
+	// Whether what they have noticed says anything: a companion beside the one who sneaks always knows where they are, and the
+	// engine skips them. A companion is one in their player's game alone, so the game that runs an NPC and the game of the one
+	// who sneaks each ask, of their own.
+	[[nodiscard]] constexpr bool Counts(const Onlooker& a_npc) { return !a_npc.dead && !a_npc.teammate && !a_npc.commanded && !a_npc.keptOffLine; }
 
 	// ---- the runner: what an NPC of ours has noticed of a friend who sneaks ----
 

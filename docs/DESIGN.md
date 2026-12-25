@@ -3196,7 +3196,10 @@ player the real NPC has not noticed. Not seen in a game yet.
 - What an NPC has noticed (`Sneak::kSeen`) goes from the game that runs it to the sneaking friend's game alone: a level that
   crossed 0 or moved by 10, and each again after 2 s. The engine's empty answer (-1000) counts as unnoticed only the third time
   in a row. The server passes on only the word of the game that runs the NPC.
-- A word ends at once when its NPC changes hands or its runner leaves, and 5 s after it was last said. Without one, the copy's
+- Those the HIDDEN line's own look skips say nothing: the dead, a player's teammate, a creature that player commands, and an
+  actor marked to be kept off it. The game that runs the NPC asks this of its own, and so does the sneaking player's game,
+  as a companion is one in their player's game alone.
+- A word ends at once when its NPC dies, changes hands or its runner leaves, and 5 s after it was last said. Without one, the copy's
   own answer counts, as before.
 - The sneak attack goes by the word alone. The HIDDEN line shows whichever noticed more, so it never says hidden while a
   witness in this game sees the player. Theft and trespass are untouched.

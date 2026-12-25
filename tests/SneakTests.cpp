@@ -268,6 +268,18 @@ TEST("sneak rules: a reader on another thread never has half of one friend's num
 	CHECK(torn.load() == 0);
 }
 
+// ---- who counts ----
+
+TEST("sneak rules: the dead, companions, tamed creatures and those kept off the hidden line say nothing of who is seen")
+{
+	using SneakRules::Counts;
+	CHECK(Counts({}));
+	CHECK(!Counts({ .dead = true }));
+	CHECK(!Counts({ .teammate = true }));
+	CHECK(!Counts({ .commanded = true }));
+	CHECK(!Counts({ .keptOffLine = true }));
+}
+
 // ---- the game that runs the NPC ----
 
 TEST("sneak rules: a level is said when it is news, and again every two seconds")

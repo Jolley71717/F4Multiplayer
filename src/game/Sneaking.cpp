@@ -43,6 +43,7 @@ namespace Sneaking
 		constexpr REL::ID     LEVEL{ 2230190 };            // what an actor has noticed of another (+C97060): (observer, target, kind)
 		constexpr REL::ID     HIGHEST{ 2234111 };          // the most any actor near has noticed of one (+DB66B0): (ProcessLists, target, int* count)
 		constexpr REL::ID     PERKS{ 2206243 };            // BGSEntryPoint::HandleEntryPoint (+618860)
+		constexpr REL::ID     COMMANDER{ 2230082 };        // who commands an actor (+C8D970): (actor, handle*)
 		constexpr std::size_t CALL_STUB = 14;              // what a write_call<5> takes of the trampoline (sites sharing a hook share it)
 
 		struct Site
@@ -205,6 +206,20 @@ namespace Sneaking
 
 		// ---- the tables, and the NPCs our game runs ----
 
+		SneakRules::Onlooker OnlookerOf(RE::Actor* a_npc)
+		{
+			constexpr std::uint32_t TEAMMATE = 1u << 26;  // Actor +2D0, what GetPlayerTeammate reads
+			SneakRules::Onlooker    out{ .dead = a_npc->IsDead(false), .teammate = (a_npc->niFlags.flags & TEAMMATE) != 0, .keptOffLine = a_npc->boolFlags.any(RE::Actor::BOOL_FLAGS::kDoNotShowOnStealthMeter) };
+			if (a_npc->boolFlags.any(RE::Actor::BOOL_FLAGS::kIsCommandedActor)) {
+				using CommanderFn = RE::ObjectRefHandle* (*)(RE::Actor*, RE::ObjectRefHandle*);
+				static REL::Relocation<CommanderFn> commander{ COMMANDER };
+				RE::ObjectRefHandle                 who;
+				commander(a_npc, &who);
+				out.commanded = who.get().get() == RE::PlayerCharacter::GetSingleton();
+			}
+			return out;
+		}
+
 		void ShowFriends(const std::vector<RemotePlayers::Info>& a_players)
 		{
 			std::vector<SneakRules::Friends::Entry> entries;
@@ -222,8 +237,13 @@ namespace Sneaking
 		{
 			std::vector<std::pair<std::uint32_t, std::int8_t>> ready;
 			for (const auto& [ref, level] : words.Live(a_now, [](std::uint32_t a_ref) { return NpcSync::Owner(a_ref); })) {
-				if (NpcSync::Mirrored(ref)) {
-					ready.emplace_back(NpcSync::LocalRef(ref), level);
+				if (!NpcSync::Mirrored(ref)) {
+					continue;
+				}
+				// Not of one that is dead here, or our own companion: its last word would hold the HIDDEN line up.
+				const auto local = NpcSync::LocalRef(ref);
+				if (const auto npc = SaveGuard::LookUp<RE::Actor>(local); npc && SneakRules::Counts(OnlookerOf(npc))) {
+					ready.emplace_back(local, level);
 				}
 			}
 			sights.Assign(ready);
@@ -249,7 +269,7 @@ namespace Sneaking
 					}
 				};
 				for (const auto& [ref, npc] : run) {
-					if (npc->IsDead(false)) {
+					if (!SneakRules::Counts(OnlookerOf(npc))) {
 						continue;
 					}
 					if (const auto news = watch.Look(player.id, ref, level(npc, player.actor, 3), a_now)) {
