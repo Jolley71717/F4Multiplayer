@@ -19,6 +19,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | What | Status | Details |
 |---|---|---|
 | Walking, running, sneaking, jumping | Synced | Friends are drawn a fraction of a second behind, so their movement stays smooth. |
+| Being noticed while sneaking | Synced | Each enemy notices each player by their own perks, gear and light. A sneak attack counts if the enemy hasn't noticed you, even when it runs in a friend's game. |
 | Face, hair, body | Synced | Their own face, sculpting and body shape. With LooksMenu on both sides, its body sliders and overlays too (not tried yet). If another mod has changed how the game builds faces, friends get a settler's face instead. |
 | Armor and weapons worn | Synced | With the mods on each piece. Gear a script mod made while playing shows without that item or mod. Nothing a friend wears is in your game to loot. |
 | Shooting, reloading, aiming | Synced | With the gun's own sound and muzzle flash. Friends' bullets, tracers and laser beams are seen in flight and do no damage. Many rounds of an automatic weapon show no tracer. |

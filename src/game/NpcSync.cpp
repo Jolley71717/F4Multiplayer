@@ -3637,6 +3637,18 @@ namespace NpcSync
 		return owned.contains(a_refId);
 	}
 
+	std::vector<std::pair<std::uint32_t, RE::Actor*>> RunHere()
+	{
+		std::vector<std::pair<std::uint32_t, RE::Actor*>> out;
+		out.reserve(owned.size());
+		for (const auto& [id, state] : owned) {
+			if (const auto actor = LoadedActor(id)) {
+				out.emplace_back(id, actor);
+			}
+		}
+		return out;
+	}
+
 	bool IsAshed(RE::Actor* a_actor)
 	{
 		if (!a_actor || a_actor->IsDeleted() || a_actor->IsPlayerRef() || Puppets::IsPuppet(a_actor) || a_actor->Get3D() || !a_actor->IsDead(false)) {

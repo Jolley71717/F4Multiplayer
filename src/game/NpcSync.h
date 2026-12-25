@@ -127,6 +127,9 @@ namespace NpcSync
 	// A save was loaded: the mod calls of the world before it are no longer waited on (ActorMods::Calls).
 	void OnGameLoaded();
 
+	// The NPCs our game runs that are loaded here, by their session ids. Main thread; the actors are for this frame.
+	[[nodiscard]] std::vector<std::pair<std::uint32_t, RE::Actor*>> RunHere();
+
 	// Which player runs the NPC (0: nobody yet).
 	std::uint32_t Owner(std::uint32_t a_refId);
 

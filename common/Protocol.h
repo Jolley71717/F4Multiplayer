@@ -406,7 +406,7 @@ namespace Protocol
 	//   249, 250  an item given to a friend directly (kReportTrade, kTrade)
 	//   251       what waits of a friend's builds while the host is away (kWaitingPieces)
 	//   252       the piece a player is placing in workshop mode (kPlacing)
-	//   253       how a player sneaks and what notices them (another branch)
+	//   253       how a player sneaks, and what an NPC has noticed of them (kSneak, the same number both ways)
 	//   254       the next free value. The type is one byte, so 255 is the last.
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	enum class MessageType : std::uint8_t
@@ -455,6 +455,7 @@ namespace Protocol
 		kRequestHostInfo = 55,     // the host's own game wants the host controls' state (answered with kHostInfo)
 		// 18 and 120 were the ping before version 43, which named only where the sender stood.
 		kPing = 56,                // the sender pinged what is under their crosshair: a spot, an NPC, an item or a friend
+		kSneak = 253,              // both ways: how the sender's player sneaks, or what the NPCs the sender runs have noticed of a friend who does (Sneak)
 		kPingWord = 241,           // what the sender's last ping means, when it is more than "look here", or that they took it away (PingWord)
 		kReportRadiantStart = 58,  // a radiant quest started in the sender's game: who and where it sends them to (RadiantRules)
 		kReportRadiantStage = 59,  // a shared radiant quest reached a new stage in the sender's game
@@ -3010,6 +3011,56 @@ namespace Protocol
 		bool          free = false;
 
 		friend bool operator==(const PlayerVitals&, const PlayerVitals&) = default;
+	};
+
+	// What the game's detection reads of a player beyond where they are and whether they sneak (RE::DetectionFormulaData), as
+	// their own game has it, their perks reckoned in (src/game/SneakRules.h).
+	struct SneakSelf
+	{
+		static constexpr float MOST = 100000.0f;
+
+		float agility = 0;
+		float sneak = 0;       // the sneak value
+		float noise = 1;       // how loud their movement is
+		float weight = 0;      // what they wear weighs
+		float light = 0;       // how lit they are
+		float lightTimes = 1;  // perks on the light: times this ...
+		float lightPlus = 0;   // ... and this more
+		float moving = 1;      // perks on being seen moving: times this
+		float unseen = 0;      // invisibility, of 100
+		bool  lightFoot = false;  // a perk has their running not heard
+		bool  moves = false;      // on the move, and running, as their own game has it: a stand-in is placed, so it goes at no speed
+		bool  runs = false;
+
+		friend bool operator==(const SneakSelf&, const SneakSelf&) = default;
+	};
+
+	// How far an NPC has noticed a sneaking player: the game's detection level, above 0 noticed.
+	inline constexpr std::size_t MAX_SNEAK_SEEN = 32;
+	inline constexpr int         MAX_SNEAK_LEVEL = 100;  // either way: the game's own go further, and mean no more
+	inline constexpr std::int8_t SNEAK_ASIDE = 127;         // instead of a level: whatever it noticed says nothing (a player's companion), in any game
+	struct SneakSight
+	{
+		std::uint32_t refId = 0;
+		std::int8_t   level = 0;
+
+		friend bool operator==(const SneakSight&, const SneakSight&) = default;
+	};
+
+	// kSneak. kSelf: how a player sneaks, said as it changes, to everyone and to a joiner; playerId is the server's to set.
+	// kSeen: what the NPCs a game runs have noticed of a friend who sneaks, to that friend's game alone; playerId is the friend
+	// to the server, and from it the player whose game runs the NPCs.
+	struct Sneak
+	{
+		static constexpr std::uint8_t kSelf = 1;
+		static constexpr std::uint8_t kSeen = 2;
+
+		std::uint8_t            kind = kSelf;
+		std::uint32_t           playerId = 0;
+		SneakSelf               self;
+		std::vector<SneakSight> npcs;
+
+		friend bool operator==(const Sneak&, const Sneak&) = default;
 	};
 
 	// A form from a plugin file, the same record in every game with the same load order (or translated: FormTranslate);
@@ -8512,6 +8563,68 @@ namespace Protocol
 		w.U32(a_msg.base);
 		w.Str(a_msg.name, MAX_PING_NAME_LENGTH);
 		return w.Data();
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Sneak& a_msg)
+	{
+		Writer w{ MessageType::kSneak };
+		w.U8(a_msg.kind);
+		w.U32(a_msg.playerId);
+		if (a_msg.kind == Sneak::kSelf) {
+			const auto& s = a_msg.self;
+			for (const auto v : { s.agility, s.sneak, s.noise, s.weight, s.light, s.lightTimes, s.lightPlus, s.moving, s.unseen }) {
+				w.F32(v);
+			}
+			w.U8(static_cast<std::uint8_t>((s.lightFoot ? 1 : 0) | (s.moves ? 2 : 0) | (s.runs ? 4 : 0)));
+			return w.Data();
+		}
+		const auto count = (std::min)(a_msg.npcs.size(), MAX_SNEAK_SEEN);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.npcs[i].refId);
+			const auto level = a_msg.npcs[i].level;
+			w.U8(level == SNEAK_ASIDE ? std::uint8_t{ 0xFF } : static_cast<std::uint8_t>(std::clamp<int>(level, -MAX_SNEAK_LEVEL, MAX_SNEAK_LEVEL) + MAX_SNEAK_LEVEL));
+		}
+		return w.Data();
+	}
+
+	// None for a kind or a flag it doesn't know, a number that is none or past MOST, more than MAX_SNEAK_SEEN NPCs, one of no id, a level
+	// past MAX_SNEAK_LEVEL, or a byte too many or few. A list of none reads: the form translation may leave every NPC out.
+	inline std::optional<Sneak> DecodeSneak(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Sneak msg;
+		msg.kind = r.U8();
+		msg.playerId = r.U32();
+		if (msg.kind == Sneak::kSelf) {
+			auto& s = msg.self;
+			for (const auto v : { &s.agility, &s.sneak, &s.noise, &s.weight, &s.light, &s.lightTimes, &s.lightPlus, &s.moving, &s.unseen }) {
+				*v = r.F32();
+				if (!(*v >= -SneakSelf::MOST && *v <= SneakSelf::MOST)) {
+					return std::nullopt;
+				}
+			}
+			const auto flags = r.U8();
+			s.lightFoot = (flags & 1) != 0;
+			s.moves = (flags & 2) != 0;
+			s.runs = (flags & 4) != 0;
+			return r.Ok() && r.AtEnd() && flags <= 7 ? std::optional{ msg } : std::nullopt;
+		}
+		const auto count = r.U8();
+		if (!r.Ok() || msg.kind != Sneak::kSeen || count > MAX_SNEAK_SEEN) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count; ++i) {
+			const auto ref = r.U32();
+			const auto byte = r.U8();
+			const int  level = byte == 0xFF ? 0 : byte - MAX_SNEAK_LEVEL;
+			if (!r.Ok() || ref == 0 || level > MAX_SNEAK_LEVEL) {
+				return std::nullopt;
+			}
+			msg.npcs.push_back({ ref, byte == 0xFF ? SNEAK_ASIDE : static_cast<std::int8_t>(level) });
+		}
+		return r.AtEnd() ? std::optional{ msg } : std::nullopt;
 	}
 
 	inline std::vector<std::uint8_t> Encode(const PingWord& a_msg, MessageType a_type)

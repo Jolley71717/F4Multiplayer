@@ -3201,6 +3201,51 @@ hold as it is now has not been seen in a game.
   of our player.
 - `net status`: `creatureKills: asked= yes= refused= tooWeak= done= standInKills= endsHeld=`, and `hitsLeft=` among the grabs.
 
+## Sneaking as two (src/game/SneakRules.h, Sneaking.cpp)
+
+Every NPC notices each player by that player's own sneaking, whichever game runs the NPC, and a sneak attack counts for the
+player the real NPC has not noticed. Not seen in a game yet.
+
+- What the engine does. An observer's look at a target (+C98900, ID 2230213) first reads both actors into one block
+  (+CC00C0, ID 2230824, `RE::DetectionFormulaData`), then sums it (+6C8770, ID 2208963): distance and sight, and of the target
+  the light on them, agility, sneak value, worn weight, movement noise, whether they move or run, and invisibility. Three more
+  functions do the same for one question (+C98F10, +C98FC0, +C990B0). Perks come in at entry points 0F, 2F and 39 as the block
+  is read and at 30 in the sum. All of it is read from the stand-in, which has none of its friend's perks or effects.
+- The sneak attack bonus (+E39D20, ID 2236864) is given to the player at the keyboard alone, crouched, and only when what the
+  target has noticed of them (+C97060, ID 2230190) is not above 0. Entry point 12 (Ninja, Mister Sandman) is asked there, in
+  the attacker's own game, so it needs nothing from the others. The HIDDEN and CAUTION line (+D70020, ID 2233096) goes by the
+  most any actor near has noticed (+DB66B0, ID 2234111). It skips the player's companions and whoever is marked not to show on
+  the stealth meter, so every friend's stand-in is marked: two players side by side would never read HIDDEN. For a copy of a friend's NPC both went by what the copy noticed, and
+  the copy's AI is off.
+- How a player sneaks (`kSneak` 253, `Sneak::kSelf`): each game looks at its own player four times a second and says the
+  numbers when they change by what an NPC would notice. Perks are reckoned in the player's own game, where their conditions
+  hold. The server names the player and keeps the newest for joiners.
+- Whether they walk or run is said there too. The engine asks the target's movement controller for its speed (5 a second and
+  more is moving, +CA6860, ID 2230406; a run by +C5B6C0, ID 2229629), and a stand-in is placed where its friend is, so it
+  always stood. Measured with both players crouched side by side before one raider: walking added about 40 for the engine's
+  own player and nothing for the friend. In a game that stands still in a menu its player does not move.
+- The four calls of the sum are hooked, and a friend's stand-in gets its friend's numbers in the block just before it. Entry
+  point 30 is asked inside the sum, so that one call is hooked as well. Distance, sight, the observer's own numbers and the sum
+  stay the engine's, so a mod's settings and gear count.
+- What an NPC has noticed (`Sneak::kSeen`) goes from the game that runs it to the sneaking friend's game alone: a level that
+  crossed 0 or moved by 10, and each again after 2 s. The engine's empty answer (-1000) counts as unnoticed only the third time
+  in a row. The server passes on only the word of the game that runs the NPC.
+- Those the HIDDEN line's own look skips say nothing: the dead, a player's teammate, a creature that player commands, and an
+  actor marked to be kept off it. The game that runs the NPC asks this of its own, and so does the sneaking player's game,
+  as a companion is one in their player's game alone. So the runner says of all but the dead that they count for nothing
+  (`SNEAK_ASIDE` in place of a level), and the friend's game leaves the copy out of the line's look (its call of +C96E40, ID
+  2230184). Before that, a companion walking beside a crouched friend made the friend's line read DETECTED, as a stranger would.
+- A word ends at once when its NPC dies, changes hands or its runner leaves, and 5 s after it was last said. Without one, the copy's
+  own answer counts, as before.
+- The sneak attack goes by the word alone. The HIDDEN line shows whichever noticed more, so it never says hidden while a
+  witness in this game sees the player. Theft and trespass are untouched.
+- The hooks run on the engine's job threads and read fixed tables of atomics: no lock, no memory taken, no form looked up. Where
+  a call is not as read, or leads to another plugin's function that not all of a kind share, that part is left as it is and the
+  log says so.
+- Not covered: a perk with a condition on the observer is reckoned with the player as the observer. An NPC already in a fight
+  may keep its target through a Stealth Boy, as in the game itself.
+- `sneaking [refHex]` on the dev channel: the numbers, the counts, and what that NPC has noticed of each player.
+
 ## Form IDs across load orders (common/FormIds.h, common/FormTranslate.h)
 
 Everything shared is named by form ID, and a form ID's top byte is its plugin's place in the load
@@ -9852,6 +9897,7 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kExplosion` | any game, of what its player or an NPC it runs set off, only what the server is sure to pass on (`RemoteEdits::ReportGate`) | the reporter's position must be known and the explosion within 8000 units of it in 3D, or of another player in that cell or worldspace (an NPC's blast beside a friend, far from its own game's player); a joiner's own budget of 16, 4 a second (kept across rejoining, as for deaths; no window after a shot or a throw), and all joiners' together have room for every seat's at once; relayed reliably | within 6000 units of us, or beside an NPC our game runs, in our cell or worldspace, and the explosion's radius in (0, 1024] (`RemoteEdits::SetOff`). It goes off beside us and our companions too: it is what kills the enemies there in our game; with friendly fire off it hurts neither, nor does what it leaves (`FriendBlasts`, see below) | no |
 | `kDestructions` | any game, of a plugin's destructible object (a car, a barrel) | the reporter's position must be known and the object within 16000 units of it, in the same space (where the session first had it, once it has: a report names where its object stands, a relay doesn't); the event budget; a plugin's reference, a health in [0, 1000000]; only news (lower health, or destroyed) is kept and relayed, and kept for good; each player's share of the table; `explode` with any news, from whoever reports it (no window, and not the explosion budget: a stage comes once), within a budget of its own of 64 at once, then 64 a second per joiner; past it the stage is relayed with nothing going off | a destructible object of ours, not an actor; only a lower health than ours is taken (a wreck is never mended); an explosion only for a stage our copy passes now, through `ApplyExplosion`'s checks; a catch-up sets nothing off | yes (layout 34) |
 | `kReportTrap` | a game that has the trap loaded | its position must be known and the trap (where the session has it, once it has it) within 16000 units of it, in the same space, for a spring, 1024 for a disarm or a take; the event budget; a plugin's reference, a state of 1 to 3 and a place in the world; first kept, then only a take (after a spring or a disarm); past the session's table size or the player's share, dropped | done only to a trap of ours that is armed and settled; set off as it went only within 3 s and 512 units of where theirs was, else spent quietly | yes |
+| `kSneak` | any player for their own numbers; the game that runs the NPC for what it noticed | the event budget; numbers finite and in bounds, the newest kept when they come too often; at most 32 NPCs, each run by the sender and alive | how well other games' enemies notice the sender; the named friend's sneak attack and HIDDEN line on that NPC, for 5 s | no |
 | `kPing`, `kPingWord` | any player | the event budget; a budget of 2 and 1.25 a second, 4 and 2.5 for the words; a place in the world and a target that fits its kind; a word only while a ping of the sender's is up, or one answer for each ping of another's that is; both go on as the sender's | a mark on the compass and in the world, one a player, for 15 s; nothing in the world changes | no |
 | `kPlacing` (252, both ways) | any player, of the piece they hold in workshop mode | a budget of 15 and 12 a second (not the event budget; the end of a shown piece always goes on); a number newer than their last; a plugin's object in one space, a place in the world, finite angles, a scale above 0 and at most 100; goes on as the sender's; when they leave, the server says the end | a see-through copy, one a player, in our own space within 8000 units; nothing in the world or the save changes | no |
 | `kActorStates` (NPCs) | the player running the actor | owner only | an NPC a friend's game runs is moved to where their game has it (from a cell we have not loaded, or after it went far) only while our copy of the friend is within 1500 units of that spot: a companion walks with them. This goes for every NPC their game runs, so a settler their game moved far from them runs its own AI here until they come; in the own story, our story's characters are not switched on by a friend's game | no |

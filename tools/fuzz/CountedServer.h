@@ -167,6 +167,7 @@ namespace CountedProtocol
 	COUNTED(DecodeSettlementAttack)
 	COUNTED(DecodeSettlementOwner)
 	COUNTED(DecodeShot)
+	COUNTED(DecodeSneak)
 	COUNTED(DecodeSpawn)
 	COUNTED(DecodeStorageListing)
 	COUNTED(DecodeStorageRelease)
