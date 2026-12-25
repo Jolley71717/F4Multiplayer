@@ -2262,7 +2262,7 @@ TEST("server world: a friend aboard the same flight helps up a player whose own 
 	const auto bob = JoinAs(f, 2, "Bob");
 	f.fake->Deliver(1, StateAt(1, 401.0f, 0.0f));
 	f.fake->Deliver(2, StateAt(1, -7290.0f, 0.0f));
-	const auto rides = [&](std::uint64_t a_key, std::uint32_t a_vehicle, std::uint16_t a_alias, Protocol::RideSeat a_seat) {
+	const auto rides = [&](PeerId a_key, std::uint32_t a_vehicle, std::uint16_t a_alias, Protocol::RideSeat a_seat) {
 		Protocol::Ride ride;
 		ride.seat = a_seat;
 		if (a_seat != Protocol::RideSeat::kNone) {
