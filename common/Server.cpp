@@ -6596,6 +6596,19 @@ void Server::Run()
 		}
 	};
 
+	// How his shield stands is said by the game that runs him alone, by the server's own book, and goes to everyone else.
+	const auto handleBossShield = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		const auto msg = Protocol::DecodeBossShield(a_data);
+		const auto owner = msg ? actorOwners.find(msg->refId) : actorOwners.end();
+		if (owner == actorOwners.end() || owner->second.playerId != a_player.id || deadActors.contains(msg->refId)) {
+			return;
+		}
+		broadcast(Protocol::Encode(*msg), true, a_player.key);
+	};
+
 	// About the sender's own ping, whoever the message names. What a refused ping means says nothing of the one the others
 	// still show; that it is gone does, as the sender shows neither.
 	const auto handlePingWord = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
@@ -8509,6 +8522,9 @@ void Server::Run()
 			break;
 		case MessageType::kSneak:
 			handleSneak(a_player, a_data);
+			break;
+		case MessageType::kBossShield:
+			handleBossShield(a_player, a_data);
 			break;
 		case MessageType::kPlacing:
 			handlePlacing(a_player, a_data);
