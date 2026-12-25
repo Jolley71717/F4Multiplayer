@@ -36,8 +36,8 @@ say "---- 5: a hand held at a place"
 stand; dc $W "armpose $A right $(at "$X" 170) $(at "$Y" 20) $(at "$Z" 110)" >/dev/null; sleep 2; say "$(dc $W armpose)"; film arm 5; say "$(dc $W armpose)"; say "off: $(dc $W "armpose $A off")"; film arm-off 4
 say "---- 2: on the host's stand-in, then on our own player"
 S=$(dc $W 'net status' | grep -oE 'puppet=FF[0-9A-F]+' | head -1 | cut -d= -f2); dc $W "turnto $S 300 aim" >/dev/null; sleep 1; play "$S" "$C\\NPC1\\SyncIdle.hkx"; film stand-in 5; say "stop: $(dc $W "idlefile $S stop")"
-dc $W "pad button rs 100" >/dev/null; sleep 1.5   # third person
+dc $W "sneak off" >/dev/null; rkey $W 86 80; sleep 2   # V: third person
 play 14 "$C\\NPC1\\SyncIdle.hkx"; film player 6; say "stop: $(dc $W "idlefile 14 stop")"; film player-stopped 4
-hook 9
+rkey $W 86 80; hook 9
 [ -z "$BAD" ] || verdict YES "$BAD"
 verdict NO "all parts were played and filmed: to be judged by eye"
