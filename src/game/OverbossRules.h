@@ -135,7 +135,7 @@ namespace OverbossRules
 	inline constexpr float SHIELD_STEP = 0.1f;                              // a change in its value worth a word
 	inline constexpr auto  SHIELD_AGAIN = std::chrono::seconds{ 3 };        // said again, for who came since
 	inline constexpr auto  SHIELD_KEPT = std::chrono::seconds{ 10 };        // a word older than this holds no more
-	inline constexpr auto  SHIELD_APART = std::chrono::milliseconds{ 1500 };  // up here and down there: the same shot's scenes may end this far apart
+	inline constexpr auto  SHIELD_APART = std::chrono::milliseconds{ 1500 };  // up in one and down in the other: the same shot's scenes may end this far apart
 	inline constexpr auto  SHIELD_CALLS = std::chrono::seconds{ 1 };        // between two calls of the script, which runs later
 	inline constexpr float SHIELD_LAG = 0.3f;                               // ours has come back this much further than theirs
 
@@ -188,7 +188,9 @@ namespace OverbossRules
 			}
 			std::optional<float> call;
 			if (apart) {
-				if (a_now - *apart >= SHIELD_APART) {
+				// Down there and up here is followed at once: he can be hurt for a few seconds only (rig, 2026-12-25), and it does
+				// no harm if the script here comes to the same a moment later. Not in its last bit, when ours is just ahead of it.
+				if (*theirs > SHIELD_LAG || a_now - *apart >= SHIELD_APART) {
 					call = down ? 1.0f : -100.0f;
 				}
 			} else if (down && *theirs > a_ours + SHIELD_LAG) {

@@ -164,12 +164,11 @@ TEST("overboss: a copy's shield follows the game that runs him")
 	ShieldFollower follow;
 	CHECK(!follow.Step(0.0f, T0));  // no word yet: the script here goes its own way
 
-	// The missed shot of 2026-12-25: down there, still up here. The same shot may land a moment later here, so not at once.
+	// The missed shot of 2026-12-25: down there, still up here. At once, he is open for a few seconds only.
 	follow.Hear(1.0f, T0);
-	CHECK(!follow.Step(0.0f, T0));
-	CHECK(!follow.Step(0.0f, T0 + 1s));
-	CHECK(follow.Step(0.0f, T0 + 1500ms) == 1.0f);
-	CHECK(!follow.Step(0.0f, T0 + 2s));  // the script runs later: not called again at once
+	CHECK(follow.Step(0.0f, T0) == 1.0f);
+	CHECK(!follow.Step(0.0f, T0 + 500ms));  // the script runs later: not called again at once
+	CHECK(follow.Step(0.0f, T0 + 1s) == 1.0f);
 	CHECK(!follow.Step(1.0f, T0 + 3s));  // it took
 
 	// It comes back there step by step, faster or slower than here.
@@ -178,6 +177,14 @@ TEST("overboss: a copy's shield follows the game that runs him")
 	CHECK(!follow.Step(0.5f, T0 + 4s));
 	CHECK(!follow.Step(0.3f, T0 + 5s));
 	CHECK(follow.Step(0.1f, T0 + 6s) == 1.0f);
+
+	// Its last bit there, and ours is up already: it is about to be there too.
+	follow.Hear(0.2f, T0 + 7s);
+	CHECK(!follow.Step(0.0f, T0 + 7s));
+	CHECK(!follow.Step(0.0f, T0 + 8s));
+	CHECK(follow.Step(0.0f, T0 + 8500ms) == 1.0f);
+	follow.Hear(0.0f, T0 + 9s);
+	CHECK(!follow.Step(0.0f, T0 + 9s));
 
 	// Up there and down here: put up.
 	follow.Hear(0.0f, T0 + 10s);

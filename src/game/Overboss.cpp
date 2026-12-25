@@ -35,6 +35,7 @@ namespace Overboss
 		using namespace std::chrono_literals;
 
 		constexpr auto POLL = 500ms;
+		constexpr auto SHIELD_POLL = 100ms;  // his shield, while the fight is on: it is down for a few seconds only
 		constexpr auto RETRY = 5s;   // a stage or the gun asked for again, if the last asking did nothing
 		constexpr auto UNSHIELD = 2s;  // the shield of one told dead taken down again, until he lies
 		constexpr auto TARGETS = 3s;  // how often he is sent at everybody in the arena
@@ -55,6 +56,8 @@ namespace Overboss
 
 		std::optional<Ids>                                                       ids;
 		Clock::time_point                                                        nextPoll{};
+		Clock::time_point                                                        nextShield{};
+		bool                                                                     fightHere = false;  // as of the last look
 		Clock::time_point                                                        nextStage{};
 		Clock::time_point                                                        nextGun{};
 		Clock::time_point                                                        nextTargets{};
@@ -271,8 +274,11 @@ namespace Overboss
 				return;
 			}
 			say.Forget();
-			if (const auto call = follow.Step(value, a_now); call && CallShield(a_ids, *call) && (*call > 0.0f) != (value > 0.0f)) {
-				REX::INFO("Overboss: his shield is {} here, as in the game that runs him", *call > 0.0f ? "taken down" : "put up");
+			if (const auto call = follow.Step(value, a_now); call && CallShield(a_ids, *call)) {
+				const bool down = *call > 0.0f || value + *call > 0.0f;
+				if (down != (value > 0.0f)) {
+					REX::INFO("Overboss: his shield is {} here, as in the game that runs him", down ? "taken down" : "put up");
+				}
 			}
 		}
 
@@ -294,10 +300,23 @@ namespace Overboss
 	void Frame(bool a_active)
 	{
 		const auto now = Clock::now();
-		if (!a_active || now < nextPoll) {
+		if (!a_active) {
+			fightHere = false;
+			return;
+		}
+		if (now < nextPoll) {
+			if (fightHere && now >= nextShield && !Hud::LoadingScreenUp()) {
+				nextShield = now + SHIELD_POLL;
+				if (const auto forms = Find()) {
+					if (const auto boss = Boss(*forms)) {
+						KeepShield(*forms, boss, IsCopy(boss), now);
+					}
+				}
+			}
 			return;
 		}
 		nextPoll = now + POLL;
+		fightHere = false;
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto cell = player ? player->GetParentCell() : nullptr;
 		const auto forms = Find();
@@ -332,6 +351,7 @@ namespace Overboss
 			SendAtEveryone(boss, player, now);
 		}
 		EndStuckScenes(*forms, copy, now);
+		fightHere = true;
 		KeepShield(*forms, boss, copy, now);
 		NoteShield(*forms, boss);
 	}
