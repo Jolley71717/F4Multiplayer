@@ -2,6 +2,7 @@
 
 #include "game/ActionState.h"
 #include "game/AimPoint.h"
+#include "game/ArmPose.h"
 #include "game/ClickWatch.h"
 #include "game/ConsoleQueue.h"
 #include "game/CreatureGait.h"
@@ -2300,6 +2301,13 @@ namespace Puppets
 			originalUpdateAnimation(a_this, step);
 		}
 
+		// The animation's step, then an arm held at a place on top of what it wrote (ArmPose.h; nothing while none is).
+		void AnimationHook(RE::Actor* a_this, float a_delta)
+		{
+			UpdateAnimationHook(a_this, a_delta);
+			ArmPose::AfterAnimation(a_this);
+		}
+
 		// The engine's combat update, on its job threads, for an actor in a fight. A puppet is driven by us and its fight is its
 		// owner's game's (PuppetCombat.h): the behaviour tree that would aim its gun, sight a foe and throw a grenade by performing
 		// actions on its animation graph, off the main thread, is not run. Most of the call's time is the lookup: any other actor
@@ -2685,7 +2693,7 @@ namespace Puppets
 			HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(movementSlot), 0), "Puppets: an actor's ApplyMovementDelta");
 			originalApplyMovement = *reinterpret_cast<ApplyMovementFn*>(movementSlot);
 			REL::WriteSafeData(slot, hook);
-			REL::WriteSafeData(animationSlot, reinterpret_cast<std::uintptr_t>(&UpdateAnimationHook));
+			REL::WriteSafeData(animationSlot, reinterpret_cast<std::uintptr_t>(&AnimationHook));
 			REL::WriteSafeData(combatSlot, reinterpret_cast<std::uintptr_t>(&UpdateCombatHook));
 			REL::WriteSafeData(movementSlot, reinterpret_cast<std::uintptr_t>(&ApplyMovementDeltaHook));
 			hookedVtable = vtable;

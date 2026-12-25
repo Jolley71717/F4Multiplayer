@@ -237,6 +237,14 @@ The commands it uses:
 - `syncanims`: paired animations (kill moves, VATS sync kills, paired enters) seen starting in this game since
   launch, with the last few: both actors, the idle each one's process says it plays, and the engine's kill-move
   mark. The log has a line for each of the first 40. The dev channel's probe only; it changes nothing.
+- `armpose <actorHex> left|right <x> <y> <z>`, `armpose <actorHex> off`, `armpose`: holds the actor's hand at a place in the
+  world over whatever it plays, our player's too (in third person). `off=` is how far the hand is from the place, `slip=` how
+  far the engine's own hand was a frame later from where it was put (near 0: it holds). Another actor needs a puppet about.
+- `nopush <actorHex> on|off`: other people and the actor no longer push each other apart (the character controller's own flag). The world still
+  stops them. For two who stand arm in arm.
+- `gamekeys`: the letters, digits and F keys the game leaves free in play, then each other key with what it does.
+- `idlefile <actorHex> <path.hkx> [once]`, `idlefile <actorHex> stop`: plays one of the game's animation files on an actor,
+  our player too (in third person), over and over unless `once`, and ends it. The path begins at `Actors\`.
 - `pairidle <actorHex> <idleHex> <targetHex> [untested]`: plays an idle on the actor with the target through its AI
   process, if the idle's own conditions hold; with `untested` whether or not they do, as a friend's kill move is
   replayed. Find kill moves with `idles KillMove`.

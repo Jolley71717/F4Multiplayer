@@ -15,6 +15,7 @@
 
 #include "game/ActivateWatch.h"
 #include "game/AimCheck.h"
+#include "game/ArmPose.h"
 #include "game/BenchWatch.h"
 #include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
@@ -31,6 +32,8 @@
 #include "game/Equipment.h"
 #include "game/GrabSync.h"
 #include "game/HostileHold.h"
+#include "game/GameKeys.h"
+#include "game/IdleFile.h"
 #include "game/HostRules.h"
 #include "game/RealTime.h"
 #include "game/Face.h"
@@ -5956,6 +5959,64 @@ namespace DevCommands
 			return said;
 		}
 
+		// armpose <actorHex> left|right <x> <y> <z> | armpose <actorHex> off | armpose: holds the actor's hand at a place in the world,
+		// our player's too (seen in third person); then every arm held (ArmPose.h).
+		std::string ArmPoseCommand(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			if (args.empty()) {
+				return ArmPose::Describe();
+			}
+			const auto ref = LookupRef(args[0]);
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			if (actor && args.size() == 2 && args[1] == "off") {
+				return ArmPose::Release(actor);
+			}
+			const auto x = args.size() == 5 ? ParseFloat(args[2]) : std::nullopt;
+			const auto y = args.size() == 5 ? ParseFloat(args[3]) : std::nullopt;
+			const auto z = args.size() == 5 ? ParseFloat(args[4]) : std::nullopt;
+			if (!actor || !x || !y || !z || (args[1] != "left" && args[1] != "right")) {
+				return "error: usage: armpose <actorHex> left|right <x> <y> <z> | armpose <actorHex> off | armpose";
+			}
+			return ArmPose::Hold(actor, args[1] == "left", *x, *y, *z);
+		}
+
+		// nopush <actorHex> on|off: other people don't push the actor and the actor doesn't push them. The character controller's own
+		// flag (kNoCharacterCollisions): the engine's contact test (+18B9800, ID 2278651) then lets the two bodies through each other.
+		// The world and all else still stop them. The engine sets and clears it itself for some states of an actor (+C83F80).
+		std::string NoPushCommand(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto ref = args.size() == 2 ? LookupRef(args[0]) : nullptr;
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			if (!actor || (args[1] != "on" && args[1] != "off")) {
+				return "error: usage: nopush <actorHex> on|off";
+			}
+			const auto process = actor->currentProcess;
+			const auto controller = process && process->middleHigh ? process->middleHigh->charController.get() : nullptr;
+			if (!controller) {
+				return "error: no character controller (not loaded?)";
+			}
+			constexpr auto flag = std::to_underlying(RE::CHARACTER_FLAGS::kNoCharacterCollisions);
+			const bool     was = (controller->flags & flag) != 0;
+			controller->flags = args[1] == "on" ? controller->flags | flag : controller->flags & ~flag;
+			return std::format("ok: nopush {} for {:08X} (was {})", args[1], actor->GetFormID(), was ? "on" : "off");
+		}
+
+		// idlefile <actorHex> <path.hkx> [once] | idlefile <actorHex> stop: plays one of the game's animation files on the actor, our
+		// player too (in third person), over and over unless `once` (IdleFile.h).
+		std::string IdleFileCommand(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto ref = args.size() >= 2 ? LookupRef(args[0]) : nullptr;
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			const bool once = args.size() == 3 && args[2] == "once";
+			if (!actor || (args.size() != 2 && !once)) {
+				return "error: usage: idlefile <actorHex> <path.hkx> [once] | idlefile <actorHex> stop";
+			}
+			return args[1] == "stop" ? IdleFile::Stop(actor) : IdleFile::Play(actor, args[1], !once);
+		}
+
 		std::string SyncMark(std::string_view a_args)
 		{
 			if (a_args == "set") {
@@ -6654,6 +6715,10 @@ namespace DevCommands
 			Entry{ "controls", Controls },
 			Entry{ "syncmark", SyncMark },
 			Entry{ "syncanims", SyncAnims },
+			Entry{ "armpose", ArmPoseCommand },
+			Entry{ "idlefile", IdleFileCommand },
+			Entry{ "nopush", NoPushCommand },
+			Entry{ "gamekeys", [](std::string_view) { return GameKeys::Describe(); } },
 			Entry{ "pairidle", PairIdle },
 			Entry{ "pairstop", PairStop },
 			Entry{ "workshop", Workshop },
