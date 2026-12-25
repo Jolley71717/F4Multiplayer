@@ -1,5 +1,5 @@
 #!/bin/bash
-# session-back.sh play | check | again: the host loads an earlier save, hosts, and takes the shared session back to it
+# session-back.sh play | load | check | again: the host loads an earlier save, hosts, and takes the shared session back to it
 # (common/SessionBack.h, docs/DESIGN.md "Going back to an earlier save"). Nothing may be lost or doubled, and the host may not be stuck.
 # A phase each, as the friend has to join again in between (the plan's `need ... rejoin`):
 #   play   Set-up by console, said so: one Stimpak and one RadAway in BOX in both games, one Rad-X for the host, one Purified Water
@@ -7,6 +7,7 @@
 #          The host saves (S1). By the pad's own buttons the host then takes the Stimpak and puts the Rad-X in, the friend takes the RadAway
 #          and puts the Water in BOX and the Jet in the host's new box. The host saves again (S2), stops hosting, loads S1 and hosts:
 #          the question must come up with nothing hosted behind it, and its second button (Down, Enter: real keys) goes back.
+#   load   Play's second half alone (stop, load S1, host, go back), for a play that stopped after both saves.
 #   check  With the friend in again: every item is in exactly one place in each game, and the Jet is back in the friend's pockets.
 #   again  The host stops, loads S1 once more and hosts: no question now, and the counts are the same.
 # The saves are console saves under names of their own (S1, S2), so none of the host player's is written over. They stay in the host's
@@ -57,16 +58,24 @@ host_saves() {   # host_saves <name>: a console save, and the session's copy wit
 }
 asking() { [ "$(field "$(dc host 'net back')" shown)" = true ]; }
 hosts() { dc host "net status" | grep -q 'hosting=true'; }
-# host_loads <name>: hosting stopped as by the menu's button, the save loaded. The engine's own box about a save made by console is
-# answered with Enter while ours is not up.
+# stops_hosting: by the menu's own button. (net stophost alone leaves bHost on: with it the game hosts again at once.)
+labels() { dc "$1" mpmenu | grep -oE "buttons='[^']*'" | cut -d"'" -f2 | tr '|' '\n'; }
+not_hosting() { ! hosts; }
+stops_hosting() {
+	local n; hosts || return 0
+	dc host "mpmenu close" >/dev/null; sleep 1; dc host "mpmenu panel" >/dev/null; sleep 1.5
+	n=$(labels host | grep -nx 'Stop hosting' | cut -d: -f1); [ -n "$n" ] || return 1
+	dc host "mpmenu press $((n - 1))" >/dev/null; wait_for 8 not_hosting; dc host "mpmenu close" >/dev/null; sleep 5; not_hosting
+}
+# host_loads <name>: hosting stopped, the save loaded. The engine's own box ("Creations are currently loaded ... continue loading this
+# save?") comes before the load and is answered with Enter while ours is not up.
 host_loads() {
-	local k; dc host "net stophost" >/dev/null; sleep 3; hosts && return 1
+	local k; stops_hosting || verdict VOID "the host's Stop hosting did not stop it: $(dc host 'net status' | cut -c1-120)"
 	rmark host load; dc host focus >/dev/null; dc host "console load $1" >/dev/null
-	wait_for 15 eval "rsince host load | grep -q 'Save: loading '" || return 1
 	for k in $(seq 1 60); do
 		sleep 2; asking && return 0
 		if menu_open host MessageBoxMenu; then asking || rkey host $VK_ENTER; continue; fi
-		dc host status | grep -q 'ingame=true' && return 0
+		rsince host load | grep -q 'Save: loading ' && dc host status | grep -q 'ingame=true' && return 0
 	done
 	return 1
 }
@@ -90,6 +99,19 @@ finish() {
 	rkeep host "session-back-$1"; rkeep vm "session-back-$1"
 	[ -z "$FAILED" ] || verdict YES "$FAILED"
 	verdict NO "$2"
+}
+
+goes_back() {   # goes_back <phase>: hosting stopped, S1 loaded, hosted, the question answered with its second button
+	rmark host back; host_loads $S1 || verdict YES "the host's load of $S1 did not come back"
+	asking || dc host "net host" >/dev/null
+	wait_for 40 asking || verdict YES "no question came: $(dc host 'net back')"
+	hosts && verdict YES "the session is shared behind the question"
+	say "the question: $(rmsgbox host | cut -c1-300)"
+	rkey host $VK_DOWN; sleep 0.5; rkey host $VK_ENTER
+	wait_for 30 hosts || verdict YES "the host is stuck: $(dc host 'net back'), $(dc host 'net status' | cut -c1-200)"
+	rsince host back | grep -E "Session: .*(earlier|set aside|is back at|carries on)" | cut -c1-300 | while read -r l; do say "  host: $l"; done
+	rsince host back | grep -q "the session is back at the save's copy" || verdict YES "hosting started without going back"
+	finish "$1" "asked, gone back, hosting"
 }
 
 case "$1" in
@@ -116,16 +138,10 @@ play)
 	host_saves $S2 || verdict VOID "no copy of the session came with the host's second save"
 	declare -p H_STIM H_RADX V_RADAWAY V_WATER V_JET PUT_JET | sed 's/^declare -- //' > "$STATE"
 
-	rmark host back; host_loads $S1 || verdict YES "the host's load of $S1 did not come back"
-	asking || dc host "net host" >/dev/null
-	wait_for 40 asking || verdict YES "no question came: $(dc host 'net back')"
-	hosts && verdict YES "the session is shared behind the question"
-	say "the question: $(rmsgbox host | cut -c1-300)"
-	rkey host $VK_DOWN; sleep 0.5; rkey host $VK_ENTER
-	wait_for 30 hosts || verdict YES "the host is stuck: $(dc host 'net back'), $(dc host 'net status' | cut -c1-200)"
-	rsince host back | grep -E "Session: .*(earlier|set aside|is back at|carries on)" | cut -c1-300 | while read -r l; do say "  host: $l"; done
-	rsince host back | grep -q "the session is back at the save's copy" || verdict YES "hosting started without going back"
-	finish play "asked, gone back, hosting" ;;
+	goes_back play ;;
+load)
+	[ -s "$STATE" ] || verdict VOID "play did not get through"
+	goes_back load ;;
 check)
 	need_session; [ -s "$STATE" ] || verdict VOID "play did not get through"
 	. "$STATE"; back() { [ "$(in_box vm $STIM)" = 1 ] && [ "$(in_box host $WATER)" = 1 ] && { [ -z "$PUT_JET" ] || [ "$(mine vm $JET)" = "$V_JET" ]; }; }
@@ -141,5 +157,5 @@ again)
 	is "the host's box, Water" "$(in_box host $WATER)" 1; is "the host's box, RadAway" "$(in_box host $RADAWAY)" 0
 	say "left in the host's Saves folder, for its owner to remove: $S1 and $S2 (.fos and .f4se)"
 	finish again "no question for the save now played on, and the same counts" ;;
-*) echo "session-back.sh play | check | again"; exit 2 ;;
+*) echo "session-back.sh play | load | check | again"; exit 2 ;;
 esac
