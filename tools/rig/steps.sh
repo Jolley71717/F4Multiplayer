@@ -982,6 +982,8 @@ pa_get_in() {
 		k0=$(keys_seen "$w"); fr=$(dc "$w" "key 0x45 120" | grep -oE 'front=[a-z]+'); sleep 10; k1=$(keys_seen "$w")
 		if pa_in "$w"; then echo "  $w: in frame $PA_FRAME at E $PA_TRIES ($how; $st)${PA_WHY:+; before it:$PA_WHY}"; return 0; fi
 		PA_WHY="$PA_WHY E $PA_TRIES ($how): ${fr:-front=?} keys ${k0:-?} -> ${k1:-?}, $st, $(dc "$w" "paframes 400" | grep -oE 'framesStoodUp=[0-9]+ refusals=[0-9]+ enterRefusals=[0-9]+ keptOut=[0-9]+' | head -1);"
+		# A window the E opened instead of the frame (a friend's stand-in in the way) holds the later E's back until it closes: Tab.
+		r=$(clear_menus "$w"); [ -n "$r" ] && PA_WHY="$PA_WHY it opened a menu, closed ($r);"
 		[ "$PA_TRIES" -lt 3 ] && { dc "$w" "key 0x57 100" >/dev/null; sleep 0.8; }
 	done
 	if [ -n "$label" ] && [ -n "$PA_FRAME" ]; then
@@ -2947,6 +2949,12 @@ step_downed_repeat() {
 	g=$(_god "$down" on); dc "$down" "console player.restoreav health 10000" >/dev/null
 	# "pa": the down player in a frame first (pa_get_in: a real E), and out of it at the end (pa_leave). A blast at the feet shoves a
 	# downed player in power armor 150-250 u, where one out of it lies still: the helper's follow below is what keeps them in reach.
+	# The helper walks off first: with their stand-in at the frame the E is for them, and opens the window to give them something
+	# (0.38.0-rc1's gate, 2026-12-25). They walk back to the stand-in below.
+	if [ -n "$pa" ]; then
+		walk "$helper" "repeat ($lb): set-up: the helper walks away from the frame" 0.8 100 -79600 88900 || return
+		dc "$helper" "pad unplug" >/dev/null
+	fi
 	if [ -n "$pa" ] && ! pa_get_in "$down" "repeat ($lb)"; then rig_fault input "repeat ($lb): set-up: in a frame" "extraPA is not true after 4 tries of the E${PA_FRAME:+ and the dev channel activate} (frame ${PA_FRAME:-not found}):$PA_WHY"; _pa_frames_off "$down"; return; fi
 	[ -n "$pa" ] && sleep 3   # the helper's game puts the stand-in in the suit
 	puppet=$(dc "$helper" 'net status' | grep -oE 'puppet=FF[0-9A-F]+' | head -1 | cut -d= -f2)
