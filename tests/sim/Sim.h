@@ -1875,6 +1875,9 @@ namespace Sim
 		case MT::kTogether:  // a high five, a hug or holding hands, asked, begun or over
 			unless(Protocol::DecodeTogether(a_data).has_value());
 			break;
+		case MT::kChat:  // a line another player wrote
+			unless(Protocol::DecodeChat(a_data).has_value());
+			break;
 		case MT::kHostInfo:  // the host controls' state, to the host's game
 			unless(Protocol::DecodeHostInfo(a_data).has_value());
 			break;

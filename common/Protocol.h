@@ -406,6 +406,7 @@ namespace Protocol
 	//   253       how a player sneaks, and what an NPC has noticed of them (kSneak, the same number both ways)
 	//   254       kept for something sent very often; past it, take 256 and up.
 	//   256, 257  high fives, hugs and holding hands (kReportTogether, kTogether)
+	//   260, 261  a line of text chat (kReportChat, kChat)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -616,6 +617,8 @@ namespace Protocol
 		kPingWordOf = 242,        // what another player's ping means, or that it is gone (PingWord, with their id)
 		kReportTogether = 256,    // (client -> server) the sender asks a friend for a high five, a hug or to hold hands, answers, or stops (Together)
 		kTogether = 257,          // a friend asks for one, or one begins or is over, to the two alone (Together, with the friend's id)
+		kReportChat = 260,        // (client -> server) a line of text chat the sender wrote (Chat)
+		kChat = 261,              // a line another player wrote, to everyone else in the session (Chat, with the writer's id)
 		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
 	};
 
@@ -3440,6 +3443,18 @@ namespace Protocol
 		std::uint32_t ask = 0;       // the asker's own number for their ask, back to them alone (0: none)
 
 		bool operator==(const Together&) const = default;
+	};
+
+	// A line of text chat (common/ChatRules.h). playerId: who wrote it (ignored client -> server: always the sender's). The
+	// text is what someone else typed: whoever takes it cleans it (ChatRules::Cleaned) before showing or passing it on, and
+	// never writes it to a log.
+	inline constexpr std::size_t MAX_CHAT_LENGTH = 800;  // in bytes: 200 characters of UTF-8, up to four each
+	struct Chat
+	{
+		std::uint32_t playerId = 0;
+		std::string   text;
+
+		bool operator==(const Chat&) const = default;
 	};
 
 	// A word about a player's last ping: what it means (PingGestures::Meaning by its number; one this version doesn't know
@@ -8692,6 +8707,24 @@ namespace Protocol
 		msg.word = static_cast<TogetherWord>(word);
 		msg.kind = static_cast<TogetherKind>(kind);
 		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Chat& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.LongStr(a_msg.text, MAX_CHAT_LENGTH);
+		return w.Data();
+	}
+
+	inline std::optional<Chat> DecodeChat(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		Chat msg;
+		msg.playerId = r.U32();
+		msg.text = r.LongStr(MAX_CHAT_LENGTH);
+		return r.Ok() && r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
 	}
 
 	inline std::vector<std::uint8_t> Encode(const Placing& a_msg)

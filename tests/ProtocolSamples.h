@@ -575,6 +575,9 @@ namespace ProtocolSamples
 			kit.kit.push_back(LentItem{ .slot = 2, .base = 0x00075FE4, .health = 0.25f, .core = true });
 			s.push_back({ "FrameKit", Encode(kit, type), D(DecodeFrameKit), false });
 		}
+		for (const auto type : { MT::kReportChat, MT::kChat }) {
+			s.push_back({ "Chat", Encode(Chat{ 2, "behind you! \xD0\x9D\xD0\xB5\xD1\x82" }, type), D(DecodeChat) });
+		}
 		for (const auto type : { MT::kReportTogether, MT::kTogether }) {
 			s.push_back({ "Together(ask)", Encode(Together{ TogetherWord::kAsk, TogetherKind::kHug, 2, 0, 7 }, type), D(DecodeTogether) });
 			s.push_back({ "Together(begun)", Encode(Together{ TogetherWord::kBegun, TogetherKind::kHands, 2, 5, 7 }, type), D(DecodeTogether) });
@@ -760,6 +763,8 @@ namespace ProtocolSamples
 		case MT::kWaitingPieces:
 		case MT::kReportTogether:
 		case MT::kTogether:
+		case MT::kReportChat:
+		case MT::kChat:
 		case MT::kHostInfo:
 		case MT::kObjectHeld:
 		case MT::kObjectRested:

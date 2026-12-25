@@ -147,6 +147,9 @@ namespace
 		case MT::kPlacing:
 			add(DecodePlacing(a_packet));
 			break;
+		case MT::kChat:
+			add(DecodeChat(a_packet));
+			break;
 		case MT::kPartyXp:
 			add(DecodeXpGain(a_packet));
 			break;

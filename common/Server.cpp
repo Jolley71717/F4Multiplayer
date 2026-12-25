@@ -17,6 +17,7 @@
 #include "AttackBook.h"
 #include "BenchNumbersBook.h"
 #include "BuiltStock.h"
+#include "ChatRules.h"
 #include "ClockPace.h"
 #include "CompanionBook.h"
 #include "TimeScaleBook.h"
@@ -449,6 +450,7 @@ namespace
 		// Their pings and the words about them (Protocol::PingWord), and whether a ping of theirs is up for a word to be about.
 		TokenBucket                pings{ Protocol::PING_SERVER_BURST, 1.0 / std::chrono::duration<double>(Protocol::PING_SERVER_GAP).count() };
 		TokenBucket                togetherAsks{ Protocol::TOGETHER_ASK_BURST, 0.5 };
+		TokenBucket                chatLines = ChatRules::Budget();
 		TokenBucket                pingWords{ Protocol::PING_WORD_BURST, 2.0 / std::chrono::duration<double>(Protocol::PING_SERVER_GAP).count() };
 		bool                       pingRefused = false;  // their last one was not passed on
 		bool                       pinged = false;
@@ -6516,6 +6518,24 @@ void Server::Run()
 	};
 
 	// Only an ask counts against what a player may send: an answer and a stop always get through, so nobody is left in one.
+	// A line of text chat goes to everyone else in the session, wherever and however they are, and is kept nowhere: not for
+	// who joins later, not in the session file, and never in the log.
+	const auto handleChat = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto line = Protocol::DecodeChat(a_data);
+		if (!line) {
+			return;
+		}
+		line->playerId = a_player.id;
+		line->text = ChatRules::Cleaned(line->text);
+		if (line->text.empty() || !a_player.chatLines.Take(Clock::now())) {
+			return;
+		}
+		broadcast(Protocol::Encode(*line, Protocol::MessageType::kChat), true, a_player.key);
+	};
+
 	const auto handleTogether = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!a_player.welcomed) {
 			return;
@@ -8425,6 +8445,9 @@ void Server::Run()
 			break;
 		case MessageType::kReportTogether:
 			handleTogether(a_player, a_data);
+			break;
+		case MessageType::kReportChat:
+			handleChat(a_player, a_data);
 			break;
 		case MessageType::kReportMarkers:
 			handleMarkers(a_player, a_data);

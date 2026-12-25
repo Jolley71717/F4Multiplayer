@@ -436,6 +436,8 @@ namespace FormTranslate
 		case MessageType::kPingWordOf:
 		case MessageType::kReportTogether:
 		case MessageType::kTogether:
+		case MessageType::kReportChat:
+		case MessageType::kChat:
 		case MessageType::kHeartbeat:
 		case MessageType::kRevive:
 		case MessageType::kVoice:
