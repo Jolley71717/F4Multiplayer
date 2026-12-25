@@ -7,6 +7,7 @@
 #include "game/Equipment.h"
 #include "game/Hud.h"
 #include "game/IdleFile.h"
+#include "game/OpenMenus.h"
 #include "game/Party.h"
 #include "game/RemotePlayers.h"
 #include "game/SafeSpots.h"
@@ -38,14 +39,14 @@ namespace Together
 
 		constexpr auto  AWAY_WAIT = std::chrono::milliseconds{ 1500 };  // for a weapon to be put away, at most
 		constexpr auto  WALK_ON = std::chrono::milliseconds{ 1000 };
-		constexpr auto  STOP_AGAIN = std::chrono::milliseconds{ 250 };
 		constexpr float FIVE_REST = 0.5f;      // seconds after ours: the friend's may have begun later
-		constexpr int   STOPS = 8;             // a file asked for may come in after the first stop
 		constexpr float PUSHED = 0.25f;        // of the movement input, as StandInPass has it
 		constexpr float HURT = 0.5f;           // points of health
 		constexpr float AIR_FOR = 0.3f;        // seconds off the ground: a step down is none
 
 		float Seconds(Clock::duration a_time) { return std::chrono::duration<float>(a_time).count(); }
+		const Clock::time_point STARTED = Clock::now();
+		float Now(Clock::time_point a_now) { return Seconds(a_now - STARTED); }  // for StopAgain
 
 		TogetherRules::View                view;
 		std::vector<Protocol::Together>    outgoing;
@@ -74,8 +75,7 @@ namespace Together
 		std::optional<Own> own;
 
 		// Our player's animation is asked to stop some times more.
-		int               stopsLeft = 0;
-		Clock::time_point stopAt{};
+		TogetherPose::StopAgain stopOurs;
 
 		// What each friend's figure shows.
 		struct Shown
@@ -84,6 +84,7 @@ namespace Together
 			Clock::time_point since{};
 			Clock::time_point heard{};
 			std::uint32_t     actor = 0;  // the figure it plays on
+			TogetherPose::StopAgain stop;  // of the hug it was in
 		};
 		std::map<std::uint32_t, Shown> shown;
 
@@ -145,6 +146,9 @@ namespace Together
 			facts.tumbling = static_cast<RE::ActorState&>(*a_player).knockState != 0;
 			facts.scene = a_player->GetCurrentScene() != nullptr;
 			facts.inAir = state == CharacterState::kJumping || state == CharacterState::kInAir || state == CharacterState::kSwimming;
+			using enum OpenMenus::Menu;
+			facts.menu = OpenMenus::AnyOpen({ kDialogue, kLooks, kPause, kPipboy, kPowerArmorMod, kVats, kWorkshop, kBarter, kBook, kContainer, kCooking, kExamine, kHolotape, kLevelUp, kLockpicking,
+				kMessageBox, kSleepWait, kTerminal, kTerminalHolotape, kCaravan, kRobotMod });
 			if (a_own) {
 				const float health = HealthOf(a_player);
 				facts.hurt = health < a_own->health - HURT;
@@ -165,17 +169,23 @@ namespace Together
 			return facts;
 		}
 
-		// The line for the HUD if our player can't now, or nothing.
-		std::optional<std::string> CannotNow(TogetherKind a_kind)
+		// Why our player can't begin one now, or none. Asked as they ask, as they say yes, and as it begins: the asker may have done
+		// anything since.
+		const char* Hindrance()
 		{
-			const auto player = Player();
-			auto       facts = FactsOf(player, Clock::now(), nullptr);
+			auto facts = FactsOf(Player(), Clock::now(), nullptr);
 			facts.walks = false;  // they stop for it
-			if (facts.powerArmor) {
+			// Hand in hand they may walk, but it begins standing on their own feet as the others do.
+			return TogetherPose::Ends(TogetherKind::kHug, facts);
+		}
+
+		// The line for the HUD if our player can't now, or nothing.
+		std::optional<std::string> CannotNow()
+		{
+			if (const auto player = Player(); player && Equipment::InPowerArmor(player)) {
 				return Text::Get("party.no_emote_armor");
 			}
-			// Hand in hand they may walk, but it begins standing on their own feet as the others do.
-			return TogetherPose::Ends(a_kind == TogetherKind::kHands ? TogetherKind::kHug : a_kind, facts) ? std::optional{ Text::Get("together.not_now") } : std::nullopt;
+			return Hindrance() ? std::optional{ Text::Get("together.not_now") } : std::nullopt;
 		}
 
 		std::uint32_t FriendLookedAt()
@@ -200,7 +210,7 @@ namespace Together
 				Hud::Notify(Text::Format("together.nobody", { { "key", KeyName() } }));
 				return;
 			}
-			if (const auto why = CannotNow(a_kind)) {
+			if (const auto why = CannotNow()) {
 				Hud::Notify(*why);
 				return;
 			}
@@ -246,8 +256,15 @@ namespace Together
 					if (const auto figure = TogetherPose::IsHug(one.pose) ? FigureOf(a_player) : nullptr) {
 						static_cast<void>(IdleFile::Stop(figure));
 					}
+					auto stop = one.stop;
+					if (TogetherPose::IsHug(a_pose)) {
+						stop.Cancel();
+					} else if (TogetherPose::IsHug(one.pose)) {
+						stop.Begin(Now(a_now));
+					}
 					ArmPose::Forget(one.actor);
-					one = { .pose = a_pose, .since = a_now };
+					// A new hug begins on the figure even if it is the same one.
+					one = { .pose = a_pose, .since = a_now, .actor = stop.Waiting() ? one.actor : 0, .stop = stop };
 				}
 			}
 			one.heard = a_now;
@@ -272,8 +289,7 @@ namespace Together
 			static_cast<void>(ArmPose::Release(a_player));
 			if (TogetherPose::IsHug(was.pose)) {
 				static_cast<void>(IdleFile::Stop(a_player));
-				stopsLeft = STOPS;
-				stopAt = Clock::now() + STOP_AGAIN;
+				stopOurs.Begin(Now(Clock::now()));
 			}
 			const auto camera = RE::PlayerCamera::GetSingleton();
 			if (was.wasFirstPerson && camera && !Downed::IsDown() && !a_player->IsDead(false) && camera->QCameraEquals(RE::CameraStates::k3rdPerson)) {
@@ -286,6 +302,13 @@ namespace Together
 			const auto figure = a_player ? FigureOf(a_with.playerId) : nullptr;
 			if (!figure) {
 				lastEnd = "the friend isn't to be seen";
+				Send(view.Stop());
+				return;
+			}
+			if (const auto why = Hindrance()) {  // before the camera or the weapon is touched
+				lastEnd = why;
+				REX::INFO("Together: {} with player {} can't begin: {}", static_cast<int>(a_with.kind), a_with.playerId, why);
+				Hud::Notify(Text::Get("together.not_now"));
 				Send(view.Stop());
 				return;
 			}
@@ -312,7 +335,7 @@ namespace Together
 			if (one.armed) {
 				a_player->DrawWeaponMagicHands(false);
 			}
-			stopsLeft = 0;
+			stopOurs.Cancel();
 			++begun;
 			REX::INFO("Together: {} with player {} begins, {:.0f} units apart", static_cast<int>(a_with.kind), a_with.playerId, TogetherPose::Flat(one.theirFrom - one.from));
 			own = one;
@@ -415,7 +438,12 @@ namespace Together
 				if (one.actor != 0 && one.actor != id) {
 					ArmPose::Forget(one.actor);  // that figure is gone
 				}
-				if (one.pose == Pose::kNone || !RemotePlayers::Has(it->first)) {
+				if (figure && one.actor == id && one.stop.Due(Now(a_now)) && IdleFile::Playing(figure)) {
+					REX::INFO("Together: player {}'s figure still plays the hug: stopped again", it->first);
+					static_cast<void>(IdleFile::Stop(figure));
+				}
+				const bool stopping = one.stop.Waiting() && figure && one.actor == id;
+				if ((one.pose == Pose::kNone && !stopping) || !RemotePlayers::Has(it->first)) {
 					ArmPose::Forget(id);
 					it = shown.erase(it);
 					continue;
@@ -431,7 +459,7 @@ namespace Together
 						} else {
 							static_cast<void>(ArmPose::Release(figure));
 						}
-					} else {
+					} else if (TogetherPose::IsHand(one.pose)) {
 						const bool with = own && own->with.kind == TogetherKind::kHands && own->with.playerId == it->first;
 						const auto other = with ? static_cast<RE::Actor*>(a_player) : HandsWith(it->first, figure);
 						if (other) {
@@ -489,7 +517,7 @@ namespace Together
 		if (!asks) {
 			return;
 		}
-		if (const auto why = a_yes ? CannotNow(asks->kind) : std::nullopt) {
+		if (const auto why = a_yes ? CannotNow() : std::nullopt) {
 			Hud::Notify(*why);  // the question stands: they may put their armor off
 			return;
 		}
@@ -551,13 +579,9 @@ namespace Together
 				Play(player, now);
 			}
 		}
-		if (stopsLeft > 0 && now >= stopAt) {
-			--stopsLeft;
-			stopAt = now + STOP_AGAIN;
-			if (player && !own && IdleFile::Playing(player)) {
-				REX::INFO("Together: our player's hug still plays: stopped again ({} left)", stopsLeft);
-				static_cast<void>(IdleFile::Stop(player));
-			}
+		if (stopOurs.Due(Now(now)) && player && !own && IdleFile::Playing(player)) {
+			REX::INFO("Together: our player's hug still plays: stopped again");
+			static_cast<void>(IdleFile::Stop(player));
 		}
 		if (!shown.empty()) {
 			ShowFrame(player, now);
@@ -626,7 +650,7 @@ namespace Together
 			ArmPose::Forget(one.actor);
 		}
 		shown.clear();
-		stopsLeft = 0;
+		stopOurs.Cancel();
 	}
 
 	void Reset()

@@ -9665,7 +9665,9 @@ In the game (`Together.cpp`):
   list in the multiplayer menu: hug, high five, hold hands, and the emotes.
 - Our player's controls are never locked, so nothing can stay locked. Put on them are an animation, an arm's turn that lasts one
   frame and the view from behind, and each comes off at the end. A hug's file may still be loading then and come in late, so for
-  two seconds more the game looks whether it plays and stops it again.
+  two seconds more the game looks whether it plays and stops it again, on our player and on friends' figures alike.
+- What keeps our player from it is asked as they ask, as they say yes, and again as it begins, before the view or the weapon is
+  touched. A menu of the game's (the Pip-Boy, a talk, a workshop) keeps from it and ends it.
 - A hug is the game's own pair of files for a couple's furniture. Both face the same way, the right one 39 units to the side and 5
   behind the left one. The player with the higher id is the right one. Both games work the same two places out of where the two
   stood, around the middle, and go there in 0.45 s. The way must be free (`SafeSpots::WayTo`), else it ends before it begins.

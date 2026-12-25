@@ -122,7 +122,7 @@ TEST("together pose: whatever happens to our player ends a hug, and walking does
 {
 	CHECK(!Ends(TogetherKind::kHug, {}));
 	CHECK(!Ends(TogetherKind::kHands, {}));
-	for (const auto any : { &Facts::down, &Facts::fighting, &Facts::powerArmor, &Facts::drawn, &Facts::hurt, &Facts::tumbling, &Facts::friendGone }) {
+	for (const auto any : { &Facts::down, &Facts::fighting, &Facts::powerArmor, &Facts::drawn, &Facts::hurt, &Facts::menu, &Facts::tumbling, &Facts::friendGone }) {
 		Facts facts;
 		facts.*any = true;
 		for (const auto kind : { TogetherKind::kHug, TogetherKind::kHighFive, TogetherKind::kHands }) {
@@ -146,4 +146,21 @@ TEST("together pose: each pose has an action of its own")
 	}
 	CHECK(!PoseOf(Protocol::ShotAction::kClap));
 	CHECK(!PoseOf(Protocol::ShotAction::kDrinkStop));
+}
+
+TEST("together pose: a hug's file that comes in late is looked for during two seconds, and not after a new hug began")
+{
+	StopAgain stop;
+	CHECK(!stop.Waiting() && !stop.Due(100.0f));
+	stop.Begin(10.0f);
+	int looks = 0;
+	for (int i = 0; i <= 300; ++i) {
+		looks += stop.Due(10.0f + static_cast<float>(i) * 0.01f);
+	}
+	CHECK(looks == StopAgain::TIMES);
+	CHECK(!stop.Waiting());
+	stop.Begin(20.0f);
+	CHECK(!stop.Due(20.1f));
+	stop.Cancel();
+	CHECK(!stop.Due(30.0f));
 }

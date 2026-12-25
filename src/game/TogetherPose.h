@@ -239,6 +239,39 @@ namespace TogetherPose
 		return best;
 	}
 
+	// ---- a file that comes in late -------------------------------------------------------------------------------------
+
+	// A hug's file is loaded as it is asked for, so one ended at once may begin after its stop. For two seconds the game looks again
+	// whether it plays.
+	class StopAgain
+	{
+	public:
+		void Begin(float a_now)
+		{
+			left = TIMES;
+			at = a_now + EVERY;
+		}
+		void Cancel() { left = 0; }
+		[[nodiscard]] bool Waiting() const { return left > 0; }
+		// Whether it is time to look.
+		[[nodiscard]] bool Due(float a_now)
+		{
+			if (left == 0 || a_now < at) {
+				return false;
+			}
+			--left;
+			at = a_now + EVERY;
+			return true;
+		}
+
+		static constexpr int   TIMES = 8;
+		static constexpr float EVERY = 0.25f;  // seconds
+
+	private:
+		int   left = 0;
+		float at = 0.0f;
+	};
+
 	// ---- what ends it ------------------------------------------------------------------------------------------------
 
 	// Our player as they are now. Nobody is left standing in one: whatever is wanted of them, or happens to them, ends it.
@@ -256,6 +289,7 @@ namespace TogetherPose
 		bool inAir = false;      // jumping, falling or swimming
 		bool tumbling = false;   // knocked over
 		bool scene = false;      // a scene of the story has them
+		bool menu = false;       // the Pip-Boy, a talk, a workshop, a terminal, ... (not our own menu)
 		bool friendGone = false; // no figure of the friend here
 	};
 	// Why it ends, or none.
@@ -278,6 +312,9 @@ namespace TogetherPose
 		}
 		if (a_facts.hurt) {
 			return "our player was hit";
+		}
+		if (a_facts.menu) {
+			return "a menu";
 		}
 		if (a_facts.tumbling) {
 			return "knocked over";
