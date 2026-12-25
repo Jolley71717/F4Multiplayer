@@ -254,6 +254,7 @@ workshop.shared.no_right_kept = El anfitrión no te deja construir aquí: la pie
 workshop.shared.scrap_pending = El juego del anfitrión está desarmando esa pieza: espera un momento
 workshop.shared.scrap_refused = El juego del anfitrión no pudo desarmar esa pieza: sigue como estaba
 workshop.shared.scrap_no_piece = El juego del anfitrión no tiene esa pieza para desarmar
+workshop.shared.move_busy = El anfitrión está ocupado con otra cosa: inténtalo de nuevo en un momento
 workshop.shared.piece_busy = El anfitrión está sosteniendo esa pieza: inténtalo de nuevo en un momento
 workshop.shared.scrap_gone = Esa pieza ya se desarmó
 workshop.shared.wire_no_scrap = Ese cable es del anfitrión: los amigos no pueden desarmarlo, solo las piezas que une

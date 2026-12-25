@@ -256,6 +256,7 @@ workshop.shared.no_right_kept = Host nie pozwala ci tu budować: element jest tw
 workshop.shared.scrap_pending = Gra hosta złomuje ten element: poczekaj chwilę
 workshop.shared.scrap_refused = Gra hosta nie mogła zezłomować tego elementu: stoi tak jak wcześniej
 workshop.shared.scrap_no_piece = Gra hosta nie ma takiego elementu do zezłomowania
+workshop.shared.move_busy = Host jest zajęty czymś innym: spróbuj ponownie za chwilę
 workshop.shared.piece_busy = Host trzyma ten element: spróbuj ponownie za chwilę
 workshop.shared.scrap_gone = Ten element został już zezłomowany
 workshop.shared.wire_no_scrap = To kabel hosta: znajomi nie mogą go złomować, tylko elementy, które łączy

@@ -254,6 +254,7 @@ workshop.shared.no_right_kept = Der Host lässt dich hier nicht bauen: Das Stüc
 workshop.shared.scrap_pending = Das Spiel des Hosts verschrottet dieses Stück gerade: warte einen Moment
 workshop.shared.scrap_refused = Das Spiel des Hosts konnte dieses Stück nicht verschrotten: es steht wie zuvor
 workshop.shared.scrap_no_piece = Das Spiel des Hosts hat kein solches Stück zum Verschrotten
+workshop.shared.move_busy = Der Host ist gerade mit etwas anderem beschäftigt: versuch es gleich noch einmal
 workshop.shared.piece_busy = Der Host hält dieses Stück gerade: versuch es gleich noch einmal
 workshop.shared.scrap_gone = Dieses Stück wurde schon verschrottet
 workshop.shared.wire_no_scrap = Das ist ein Kabel des Hosts: Freunde können es nicht verschrotten, nur die Stücke, die es verbindet

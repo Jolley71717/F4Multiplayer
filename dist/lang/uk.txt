@@ -276,6 +276,7 @@ workshop.shared.no_right_kept = Хост не дозволив вам будув
 workshop.shared.scrap_pending = Гра хоста розбирає цей об'єкт: зачекайте трохи
 workshop.shared.scrap_refused = Гра хоста не змогла розібрати цей об'єкт: він залишився як був
 workshop.shared.scrap_no_piece = У грі хоста немає такого об'єкта, щоб його розібрати
+workshop.shared.move_busy = Хост зараз зайнятий іншим: спробуйте ще раз за мить
 workshop.shared.piece_busy = Хост зараз тримає цей об'єкт: спробуйте ще раз за мить
 workshop.shared.scrap_gone = Цей об'єкт уже розібрано
 workshop.shared.wire_no_scrap = Це дріт хоста: друзі не можуть його розібрати, лише об'єкти, які він з'єднує

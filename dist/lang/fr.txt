@@ -258,6 +258,7 @@ workshop.shared.no_right_kept = L'hôte ne vous laisse pas construire ici : l'é
 workshop.shared.scrap_pending = Le jeu de l'hôte démonte cette pièce : attendez un instant
 workshop.shared.scrap_refused = Le jeu de l'hôte n'a pas pu démonter cette pièce : elle reste telle quelle
 workshop.shared.scrap_no_piece = Le jeu de l'hôte n'a pas cette pièce à démonter
+workshop.shared.move_busy = L'hôte est occupé à autre chose : réessayez dans un instant
 workshop.shared.piece_busy = L'hôte tient cette pièce : réessayez dans un instant
 workshop.shared.scrap_gone = Cette pièce a déjà été démontée
 workshop.shared.wire_no_scrap = C'est un câble de l'hôte : les amis ne peuvent pas le démonter, seulement les pièces qu'il relie

@@ -255,6 +255,7 @@ workshop.shared.no_right_kept = L'host non ti permette di costruire qui: il pezz
 workshop.shared.scrap_pending = Il gioco dell'host sta smontando quel pezzo: aspetta un momento
 workshop.shared.scrap_refused = Il gioco dell'host non è riuscito a smontare quel pezzo: è rimasto com'era
 workshop.shared.scrap_no_piece = Il gioco dell'host non ha quel pezzo da smontare
+workshop.shared.move_busy = L'host è occupato con qualcos'altro: riprova tra un momento
 workshop.shared.piece_busy = L'host sta tenendo quel pezzo: riprova tra un momento
 workshop.shared.scrap_gone = Quel pezzo è già stato smontato
 workshop.shared.wire_no_scrap = È un cavo dell'host: gli amici non possono smontarlo, solo i pezzi che collega
