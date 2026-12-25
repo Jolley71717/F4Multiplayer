@@ -115,6 +115,38 @@ namespace AimPoint
 		return std::isfinite(pitch) ? std::optional<float>{ pitch } : std::nullopt;
 	}
 
+	// Closer than this, flat, to where it stands, an aim point says no way to turn (straight over its head or at its feet).
+	inline constexpr float TURN_REACH = 1.0f;
+
+	// How far (radians, clockwise, half a turn at most either way) that aim is turned from the way its body faces, for
+	// ActorState::aimTurn. An NPC walks one way and shoots another: sent the pitch alone, its copies fired along the body.
+	// 0 with no aim point.
+	inline float OwnerTurn(const Point& a_feet, float a_heading, const std::optional<Point>& a_aimPoint)
+	{
+		if (!a_aimPoint || !IsFinite(*a_aimPoint) || !IsFinite(a_feet) || !std::isfinite(a_heading) ||
+			std::hypot(a_aimPoint->x - a_feet.x, a_aimPoint->y - a_feet.y) < TURN_REACH) {
+			return 0.0f;
+		}
+		return std::remainder(HeadingTo(a_feet, *a_aimPoint) - a_heading, 2.0f * PI);
+	}
+
+	// The turn between two of its owner's states, the shorter way round. While the earlier one had no aim
+	// (a_fromAims false), the later state's, as BlendAim.
+	inline float BlendTurn(bool a_fromAims, float a_from, float a_to, float a_t)
+	{
+		if (!a_fromAims || !std::isfinite(a_from) || !std::isfinite(a_to) || !std::isfinite(a_t)) {
+			return std::isfinite(a_to) ? a_to : 0.0f;
+		}
+		return std::remainder(a_from + std::remainder(a_to - a_from, 2.0f * PI) * std::clamp(a_t, 0.0f, 1.0f), 2.0f * PI);
+	}
+
+	// The way (radians, 0 to a full turn) a copy aims and shoots: its own heading, turned as its owner's copy's aim is.
+	inline float AimHeading(float a_heading, float a_turn)
+	{
+		const float heading = std::remainder((std::isfinite(a_heading) ? a_heading : 0.0f) + (std::isfinite(a_turn) ? a_turn : 0.0f), 2.0f * PI);
+		return heading < 0.0f ? heading + 2.0f * PI : heading;
+	}
+
 	// What a mirrored NPC's aim point is made each frame. Its AI is off, so nothing else gives it one.
 	struct MirrorOrder
 	{
@@ -129,7 +161,7 @@ namespace AimPoint
 	};
 
 	// While its owner's copy aims (a_ownerPitch, from ActorState::aimPitch), the copy is given a point REACH units
-	// along its own heading at that pitch, from MIRROR_HEIGHT above where it stands. While the owner's copy aims at
+	// along a_heading (AimHeading) at that pitch, from MIRROR_HEIGHT above where it stands. While the owner's copy aims at
 	// nothing, a point the copy still has (a_hasPoint: its last one from us, or one its own AI set before it was
 	// taken over) is forgotten, so an NPC that stopped fighting there lowers its gun here rather than holding the
 	// aim. A copy whose place is not known is left as it is.

@@ -2849,6 +2849,9 @@ namespace Protocol
 		// The pitch its owner's copy aims its gun at, up (+) or down (-) in degrees (AimPoint.h), or NO_AIM while that
 		// copy has no aim point. The flags have no bit left to say which.
 		std::int8_t aimPitch = NO_AIM;
+		// How far that aim is turned from the body's heading (PackAimTurn), 0 with no aim: an NPC shoots to its side as it
+		// walks, and its copies would point the gun and fire along the body.
+		std::int8_t aimTurn = 0;
 		// When the owner's game sampled it, on the owner's clock (SentMs; 0: not said), as PlayerState::sentMs: the copies
 		// draw the states as far apart as they were sampled, however they arrive (MirrorClock.h).
 		std::uint32_t sentMs = 0;
@@ -2886,6 +2889,23 @@ namespace Protocol
 			return std::nullopt;
 		}
 		return static_cast<float>(a_aimPitch);
+	}
+
+	// ActorState::aimTurn from the angle an NPC's aim is turned from its body's heading (radians, clockwise positive, as
+	// headings are): 256 steps a turn, about 1.4 degrees each. No finite angle is no turn.
+	inline std::int8_t PackAimTurn(float a_radians)
+	{
+		constexpr float TURN = 2.0f * 3.14159265358979f;
+		if (!std::isfinite(a_radians)) {
+			return 0;
+		}
+		const auto steps = static_cast<int>(std::lround(std::remainder(a_radians, TURN) / TURN * 256.0f));
+		return static_cast<std::int8_t>(steps >= 128 ? steps - 256 : steps);
+	}
+
+	inline float UnpackAimTurn(std::int8_t a_aimTurn)
+	{
+		return static_cast<float>(a_aimTurn) / 256.0f * 2.0f * 3.14159265358979f;
 	}
 
 	// kPlayerHit: playerId is the victim; byPlayer = the sender hit them (friendly fire), not an
@@ -8302,6 +8322,7 @@ namespace Protocol
 			w.U8(a.gait);
 			w.U8(a.gaitRate);
 			w.U8(static_cast<std::uint8_t>(a.aimPitch));
+			w.U8(static_cast<std::uint8_t>(a.aimTurn));
 			w.U32(a.sentMs);
 			w.U8(a.life);
 		});
@@ -8325,6 +8346,7 @@ namespace Protocol
 			a.gait = r.U8();
 			a.gaitRate = r.U8();
 			a.aimPitch = static_cast<std::int8_t>(r.U8());
+			a.aimTurn = static_cast<std::int8_t>(r.U8());
 			a.sentMs = r.U32();
 			a.life = r.U8() == ActorLife::kDown ? ActorLife::kDown : ActorLife::kUp;
 			return a;

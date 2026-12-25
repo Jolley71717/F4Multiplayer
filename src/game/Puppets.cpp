@@ -538,13 +538,13 @@ namespace Puppets
 		}
 
 		// A stand-in aims where its owner aims (AimPoint.h), from where it stands now. A mirrored NPC aims at the
-		// pitch its owner's copy aims at, and lowers its gun when that copy aims at nothing (AimPoint::ForMirror).
+		// pitch and the turn from its body its owner's copy aims at, and lowers its gun when that copy aims at nothing (AimPoint::ForMirror).
 		void Aim(RE::Actor* a_actor, const Puppet& a_puppet)
 		{
 			const auto&           at = a_actor->data.location;
 			const AimPoint::Point feet{ at.x, at.y, at.z };
 			if (a_puppet.kind == Kind::kNpc) {
-				const auto order = AimPoint::ForMirror(a_puppet.target.ownerAim, GetAimPoint(a_actor).has_value(), feet, a_puppet.target.heading);
+				const auto order = AimPoint::ForMirror(a_puppet.target.ownerAim, GetAimPoint(a_actor).has_value(), feet, AimPoint::AimHeading(a_puppet.target.heading, a_puppet.target.ownerTurn));
 				if (order.act == AimPoint::MirrorOrder::Act::kSet) {
 					SetAimPoint(a_actor, order.point);
 				} else if (order.act == AimPoint::MirrorOrder::Act::kClear) {
@@ -2965,7 +2965,10 @@ namespace Puppets
 			return std::nullopt;
 		}
 		const auto& target = it->second.target;
-		return OwnerAim{ .heading = target.heading, .pitch = it->second.kind == Kind::kPlayer ? target.pitch : target.ownerAim.value_or(0.0f) };
+		if (it->second.kind == Kind::kPlayer) {
+			return OwnerAim{ .heading = target.heading, .pitch = target.pitch };
+		}
+		return OwnerAim{ .heading = target.ownerAim ? AimPoint::AimHeading(target.heading, target.ownerTurn) : target.heading, .pitch = target.ownerAim.value_or(0.0f) };
 	}
 
 	namespace
@@ -3602,7 +3605,7 @@ namespace Puppets
 				out += std::format(" ownerPitch={:.0f}", entry->target.pitch);
 			} else if (entry) {
 				// A mirrored NPC: the pitch its owner's copy aims at, as received (none: it aims at nothing there).
-				out += entry->target.ownerAim ? std::format(" ownerAim={:.0f}", *entry->target.ownerAim) : std::string{ " ownerAim=none" };
+				out += entry->target.ownerAim ? std::format(" ownerAim={:.0f} ownerTurn={:.0f}", *entry->target.ownerAim, entry->target.ownerTurn * AimPoint::TO_DEGREES) : std::string{ " ownerAim=none" };
 			}
 		}
 		// What the weapon behaviour's aim modifier makes of it: bAimActive while it turns the arms, its offsets
