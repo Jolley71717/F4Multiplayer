@@ -3408,10 +3408,14 @@ void Server::Run()
 		return nearLately(a_player, now.cell, now.worldspace, a_x, a_y, a_z, a_range) || nearLately(a_player, left.cell, left.worldspace, a_x, a_y, a_z, a_range);
 	};
 	// Whether a_player is, or lately was, within a_range of where a_other is, or lately was (either may have gone through a
-	// door as the report was made). Nobody is near a player who hasn't said where they are.
+	// door as the report was made). Nobody is near a player who hasn't said where they are. Two aboard one bird are beside each
+	// other wherever their games fly it (Protocol::RideTogether).
 	const auto nearPlayerLately = [&](const Player& a_player, const Player& a_other, float a_range) {
-		if (!a_other.hasState) {
+		if (!a_player.hasState || !a_other.hasState) {
 			return false;
+		}
+		if (a_player.ride && a_other.ride && Protocol::RideTogether(*a_player.ride, *a_other.ride)) {
+			return true;
 		}
 		const auto near = [&](const Protocol::PlayerState& a_at) { return nearLately(a_player, a_at.cell, a_at.worldspace, a_at.x, a_at.y, a_at.z, a_range); };
 		return near(a_other.state) || (a_other.leftAt != Clock::time_point{} && Clock::now() - a_other.leftAt <= LEFT_GRACE && near(a_other.leftState));

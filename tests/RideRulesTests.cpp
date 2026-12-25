@@ -301,6 +301,18 @@ TEST("ride rules: another friend's bird of the same flight is the last one for t
 	b.alias = 8;
 	CHECK(!SameFlight(a, b));
 	CHECK(!SameFlight(Protocol::Ride{}, Protocol::Ride{}));  // birds no quest holds
+
+	// Aboard one bird: the same alias, or the same bird by name. Never one who rides nothing.
+	CHECK(!Protocol::RideTogether(a, b));
+	b.alias = a.alias;
+	CHECK(Protocol::RideTogether(a, b));
+	b.quest = 0, b.alias = 0;
+	CHECK(!Protocol::RideTogether(a, b));
+	b.vehicle = a.vehicle;
+	CHECK(Protocol::RideTogether(a, b));
+	b.seat = Seat::kNone;
+	CHECK(!Protocol::RideTogether(a, b));
+	CHECK(!Protocol::RideTogether(Protocol::Ride{ .seat = Seat::kGunner }, Protocol::Ride{ .seat = Seat::kGunner }));
 }
 
 namespace

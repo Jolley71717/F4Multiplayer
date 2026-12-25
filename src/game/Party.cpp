@@ -1351,7 +1351,7 @@ namespace Party
 				// Holding the teleport key goes to them.
 				teleportTarget = a_status.playerId;
 				const auto target = FindPlayer(a_status.playerId);
-				const auto where = target && target->state ? DistanceTo(target->state->cell, target->state->worldspace, target->state->x, target->state->y) : std::string{};
+				const auto where = Rides::RidesWithUs(a_status.playerId) ? Text::Get("player.right_here") : target && target->state ? DistanceTo(target->state->cell, target->state->worldspace, target->state->x, target->state->y) : std::string{};
 				REX::INFO("Party: player {} is down", a_status.playerId);
 				Hud::Notify(where.empty() ? Text::Format("party.friend_down_far", { { "player", name }, { "key", KeyName(Config::Get().keyTeleport) } }) :
 				                            Text::Format("party.friend_down_near", { { "player", name }, { "where", where } }));
