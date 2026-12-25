@@ -4,6 +4,7 @@
 #include "game/ClickWatch.h"
 #include "game/Hotkeys.h"
 #include "game/RemotePlayers.h"
+#include "game/UiPages.h"
 #include "game/VoiceGate.h"
 #include "game/VoiceLevel.h"
 #include "game/VoiceRamp.h"
@@ -305,16 +306,18 @@ namespace Voice
 			Queue(speaker, samples);
 		}
 
+		// Not while a box takes text: the talk key may be a letter of what is typed.
+		bool TalkKeyDown() { return Hotkeys::Held(Config::Get().keyVoice) && !UiPages::TakesText(); }
+
 		bool TalkKeyHeld()
 		{
-			const auto& settings = Config::Get();
-			return forceTalk || micTest || settings.voiceOpenMic || Hotkeys::Held(settings.keyVoice);
+			return forceTalk || micTest || Config::Get().voiceOpenMic || TalkKeyDown();
 		}
 
 		void Capture(const SteamApi::Api& a_api, bool a_mayTalk, bool a_inSession)
 		{
 			const bool alone = meterAlone && !RemotePlayers::Any() && !loopback && !micTest && !forceTalk;
-			const bool talk = a_mayTalk && (alone ? Hotkeys::Held(Config::Get().keyVoice) : TalkKeyHeld());
+			const bool talk = a_mayTalk && (alone ? TalkKeyDown() : TalkKeyHeld());
 			const auto now = Clock::now();
 			switch (VoiceGate::Next(mic, talk)) {
 			case VoiceGate::Change::kStart:

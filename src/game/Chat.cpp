@@ -71,6 +71,7 @@ namespace Chat
 		lines.Clear();
 		outgoing.clear();
 		budget = ChatRules::Budget();
+		UiPages::ForgetChat();
 	}
 
 	std::string Describe() { return std::format("chat: sent={} heard={} kept={}", sent, heard, lines.Size()); }

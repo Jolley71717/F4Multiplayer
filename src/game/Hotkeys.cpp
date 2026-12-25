@@ -7,6 +7,7 @@
 #include "game/KeyWatch.h"
 #include "game/OpenMenus.h"
 #include "game/PingKey.h"
+#include "game/UiPages.h"
 #include "net/ModDiff.h"
 
 // user32/kernel32 (windows.h clashes with CommonLibF4's names).
@@ -195,7 +196,8 @@ namespace Hotkeys
 			const bool physical = IsDown(a_vk);
 			const bool down = active && !chord && physical;
 			anyHotkey |= physical;
-			if (physical && !a_key.physical && a_key.logged < LOGGED_PRESSES) {
+			// Not while a box takes text: the key is then a letter of a line or a password.
+			if (physical && !a_key.physical && a_key.logged < LOGGED_PRESSES && !UiPages::TakesText()) {
 				++a_key.logged;
 				if (down) {
 					REX::INFO("Hotkeys: {} ({}) pressed: taken", a_name, ModDiff::KeyName(a_vk));

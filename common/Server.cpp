@@ -6546,7 +6546,6 @@ void Server::Run()
 		broadcast(Protocol::Encode(*word, Protocol::MessageType::kPingWordOf), true, a_player.key);
 	};
 
-	// Only an ask counts against what a player may send: an answer and a stop always get through, so nobody is left in one.
 	// A line of text chat goes to everyone else in the session, wherever and however they are, and is kept nowhere: not for
 	// who joins later, not in the session file, and never in the log.
 	const auto handleChat = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
@@ -6565,6 +6564,7 @@ void Server::Run()
 		broadcast(Protocol::Encode(*line, Protocol::MessageType::kChat), true, a_player.key);
 	};
 
+	// Only an ask counts against what a player may send: an answer and a stop always get through, so nobody is left in one.
 	const auto handleTogether = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!a_player.welcomed) {
 			return;

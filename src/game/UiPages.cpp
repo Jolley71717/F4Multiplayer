@@ -1879,6 +1879,16 @@ namespace UiPages
 		UiPanel::OpenCentered();
 	}
 
+	void ForgetChat()
+	{
+		typedChat.clear();
+	}
+
+	bool TakesText()
+	{
+		return inPanel && typing != Typing::kNone;
+	}
+
 	bool DrawChat()
 	{
 		if (!inPanel || typing != Typing::kChat) {

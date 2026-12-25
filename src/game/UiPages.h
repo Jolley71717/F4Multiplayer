@@ -20,6 +20,12 @@ namespace UiPages
 	// A line came: drawn if the chat is open. False: it isn't.
 	bool DrawChat();
 
+	// The session is over: an unsent line isn't kept for the next one, with other players.
+	void ForgetChat();
+
+	// A box takes what is typed now (a line, a password, an address): a letter is no key of ours then.
+	[[nodiscard]] bool TakesText();
+
 	// The together key held: the list of what our player can do with the friend they look at, and the emotes, in the same menu.
 	void OpenTogether();
 
