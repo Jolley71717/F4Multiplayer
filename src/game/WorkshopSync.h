@@ -166,7 +166,7 @@ namespace WorkshopSync
 	// Dev: a move without the engine's grab (wsmove <ref> x y z heading; the heading in radians here). On our copy of the host's
 	// piece (a friend's game): the copy put there and its move asked of the host, as a drop of a grabbed copy asks it, but
 	// without the grab key's own tests (so the host's refusals can be met: a power piece's copy is asked too); never into
-	// another cell. On a piece of ours (the host's game): moved there with the steps a friend's request runs, its refusals
+	// a cell that isn't loaded. On a piece of ours (the host's game): moved there with the steps a friend's request runs, its refusals
 	// too; what ran, and whether it arrived.
 	[[nodiscard]] std::string MoveForDev(RE::TESObjectREFR* a_ref, const std::array<float, 3>& a_position, float a_heading);
 	// Dev: wsstack <child> <parent>: the child linked to the parent as a piece stacked on it (the rig has no workshop placement that stacks).
@@ -406,6 +406,9 @@ namespace WorkshopSync
 	// that the others hold copies of, or an NPC as any other. One shared as a piece is never shared as a spawn too
 	// (Spawns::Share asks). The main thread.
 	[[nodiscard]] BuiltWalk::ActorPiece PieceActor(RE::Actor& a_actor);
+	// Whether the spawn our game shares this actor of ours under ends, as it is a piece we reported since (BuiltWalk::EndsSpawn).
+	// The main thread.
+	[[nodiscard]] bool EndsSpawn(RE::Actor& a_actor);
 
 	// Whether the reference holds anything in our game.
 	[[nodiscard]] bool HoldsAnything(RE::TESObjectREFR* a_ref);

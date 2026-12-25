@@ -66,6 +66,9 @@ namespace NpcSync
 	// What an NPC wears and holds in its owner's world: dress our copy the same.
 	void ApplyEquipment(const Protocol::NpcEquipment& a_equipment);
 
+	// The name the session has for an NPC (common/NpcNames.h): our copy shows it while we mirror it.
+	void ApplyName(const Protocol::NpcName& a_name);
+
 	// A friend's NPC died (WorldSync's death from its game): what the dressings gave our copy of it is forgotten
 	// (RolledGear::Given), so the copy a cell's reset brings back with a fresh roll on the same reference is dressed afresh.
 	// Its owner's last gear report may come before the death reaches our copy, so the report alone can't tell.

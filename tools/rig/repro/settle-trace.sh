@@ -22,6 +22,21 @@
 #                                game put down means its piece, so this game's copy of it is the one aimed at.
 #   store <who> <name|ref>       The same with the Store key, the yes or no box answered with Accept, else E.
 #   assign <who> <name|ref>      Codsworth highlighted and Accept (Command), then the piece highlighted and Accept (Assign).
+#   carry <who> <x> <y> <edgeY>  The piece that player holds, carried by a real walk to there, over the cell's border at y=edgeY,
+#                                turned with the mouse until it may be put down on that side, and put down with Accept.
+#   cell <name> north|south      Both games keep the piece in the cell north (0000DD3F) or south (0000DD60) of y = 90112, looked
+#                                at for up to 20 s.
+#   watch <who> <name>           That player looks at the piece until workshop mode highlights it, and presses nothing.
+#   nudge-back <who> <name>      The piece under that player's crosshair picked up with Accept and let go with Cancel, with no new
+#                                look first: it must stand where it stood before the key.
+#   ghost <who> <menu path>      A new piece's ghost from the build menu, left in that player's hands.
+#   letgo <who>                  What that player holds let go of with Cancel. Exit 1 when nothing is held any more.
+#   make <name> <base> <near> <dx> <dy> [wire|stack|alone]
+#                                Set-up by the dev channel, said so: a host's piece made that far from another one, finished with
+#                                the engine's steps, and wired to it (wswire) or standing on it (wsstack).
+#   shift <who> <name> <x> <y>   A move without the grab (dev wsmove), for a piece no look can pick up here (a turret).
+#   nudge <who> <name> <dx> <dy> A shift by that many units.
+#   wired <a> <b>                The host's grids hold both pieces, and name nothing that is gone.
 #   marker                       A map marker both maps hide, shown on the friend's map by its console (showmap <id> 1), said so.
 #   free                         Codsworth let go (setrestrained 0).
 #   look <who> <name|ref> [label]  One look at the piece from where the player stands: what the pick met, and what is highlighted.
@@ -31,6 +46,7 @@ cd "$(dirname "$0")" || exit 2
 REPRO_OUT=${REPRO_OUT:-${PLAN_OUT:+$PLAN_OUT/settle-trace}}
 REPRO_NAME=settle-trace
 . ./lib.sh
+NORTH_CELL=0000DD3F; SOUTH_CELL=0000DD60   # Sanctuary's cells on both sides of y = 90112
 BENCH=000250FE; CODSWORTH=0001CA7D; CODS_SPOT=${CODS_SPOT:-"-79500 89560 7840"}
 STATE=${PLAN_OUT:-$REPRO_OUT}/settle-trace.names
 ACTION=$1; shift
@@ -253,6 +269,96 @@ drop)
 		say "settle-trace: $who's $h stands where it stood after the put-down: $(rsince "$who" drop | grep -E "$h (put back|let go)" | tail -1 | cut -c1-400)"; _repro_finish; exit 1
 	fi
 	_done "$who put $h down by a real Accept; before: $b; after: $(dc "$who" "refinfo $h" | cut -c1-200)" ;;
+carry)
+	who=$1 tx=$2 ty=$3 edge=$4
+	h=$(field "$(ws_state "$who")" held); _held "$who" || verdict VOID "$who holds nothing"
+	b=$(dc "$who" "refinfo $h" | cut -c1-200); FROM=$(_at "$who" "$h")
+	[ "$ty" -gt "$edge" ] && side=1 || side=-1
+	_past() { local y; y=$(field "$(dc "$who" "refinfo $h")" y); y=${y%.*}; is_int "$y" && [ $(( (y - edge) * side )) -ge 40 ]; }   # clear of the border, on the side it is carried to
+	rwalk "$who" "$tx" "$ty" 60 0.5
+	green=""; dc "$who" focus >/dev/null
+	for p in 25 35 15; do
+		pitch_down "$who" "$p"
+		for i in $(seq 1 9); do
+			[ "$(field "$(ws_state "$who")" canPlace)" = true ] && _past && { green=1; break 2; }
+			dc "$who" "mouse 400 0" >/dev/null; sleep 0.9
+		done
+	done
+	[ -n "$green" ] || verdict VOID "$who's piece $h never green past y=$edge (walk: $WALKED; $(ws_state "$who" | cut -c1-120); $(_at "$who" "$h"))"
+	rmark "$who" drop; rkey "$who" "$(_key "$who" Accept)"; sleep 1.5
+	_held "$who" && verdict VOID "$who's Accept put $h not down ($(ws_state "$who" | cut -c1-160))"
+	if ! _apart "$(_at "$who" "$h")" "$FROM" 8 99999; then   # as drop: never tried again when it went back
+		say "settle-trace: $who's $h stands where it stood after the put-down: $(rsince "$who" drop | grep -E "$h (put back|let go)" | tail -1 | cut -c1-400)"; _repro_finish; exit 1
+	fi
+	_done "$who carried $h over y=$edge and put it down by a real Accept; before: $b; after: $(dc "$who" "refinfo $h" | cut -c1-200)" ;;
+cell)
+	name=$1; case "$2" in north) want=$NORTH_CELL ;; south) want=$SOUTH_CELL ;; *) verdict VOID "cell wants north or south, not '$2'" ;; esac
+	_ok() { A=$(field "$(dc host "refinfo $(_target host "$name")")" cell); B=$(field "$(dc vm "refinfo $(_target vm "$name")")" cell); [ "$A" = "$want" ] && [ "$B" = "$want" ]; }
+	if wait_for 20 _ok; then _done "$name is in the $2 cell in both ($want)"; fi
+	say "settle-trace: $name is not in the $2 cell ($want) in both: host '$A', friend '$B'"; _repro_finish; exit 1 ;;
+watch)
+	who=$1; ref=$(_target "$who" "$2") || true; [ -n "$ref" ] || verdict VOID "$who has no piece for '$2'"
+	_ws_in "$who" || verdict VOID "$who is not in workshop mode (enter first)"
+	ws_top "$who"; _held "$who" && verdict VOID "$who's workshop mode holds something ($(ws_state "$who" | cut -c1-120))"
+	_place "$who" "$ref"; _near "$who" "$ref"
+	_aim "$who" "$ref" || verdict VOID "$who's workshop mode never highlighted $ref: $AIMED"
+	_done "$who looks at $ref, highlighted and not held ($AIMED)" ;;
+ghost)
+	who=$1; _ws_in "$who" || verdict VOID "$who is not in workshop mode (enter first)"
+	ws_top "$who" || verdict VOID "$who's build menu did not go back to its top ($(ws_path "$who"))"
+	# shellcheck disable=SC2046
+	ws_nav "$who" $(tr ',' ' ' <<<"$2") || verdict VOID "$who: $WS_NAV"
+	_held "$who" || verdict VOID "$who holds no ghost after the menu ($WS_NAV)"
+	_done "$who holds the ghost $(field "$(ws_state "$who")" held)" ;;
+letgo)
+	who=$1; h=$(field "$(ws_state "$who")" held)
+	_held "$who" || { say "settle-trace: $who holds nothing any more ($(ws_state "$who" | cut -c1-160))"; _repro_finish; exit 1; }
+	rkey "$who" "$(_key "$who" Cancel)"; sleep 1.5
+	[ "$(field "$(ws_state "$who")" held)" = "$h" ] && verdict VOID "$who's Cancel let $h not go ($(ws_state "$who" | cut -c1-160))"
+	_done "$who let go of $h with Cancel" ;;
+nudge-back)
+	who=$1; ref=$(_target "$who" "$2") || true; [ -n "$ref" ] || verdict VOID "$who has no piece for '$2'"
+	wait_for 5 _selected "$who" "$ref" || verdict VOID "$who's crosshair is no longer on $ref ($(ws_state "$who" | cut -c1-160))"
+	FROM=$(_at "$who" "$ref")
+	rkey "$who" "$(_key "$who" Accept)"; sleep 1.5
+	h=$(field "$(ws_state "$who")" held); [ "$h" = "$ref" ] || verdict VOID "$who's Accept on $ref picked nothing up (held=$h)"
+	rkey "$who" "$(_key "$who" Cancel)"; sleep 1.5
+	_held "$who" && verdict VOID "$who's Cancel let nothing go ($(ws_state "$who" | cut -c1-160))"
+	A=$(_at "$who" "$ref")
+	if _apart "$A" "$FROM" 0 2; then _done "$who picked $ref up and cancelled: it stands where it did ($A)"; fi
+	say "settle-trace: $who picked $ref up and cancelled: it stood at $FROM and is at $A now"; _repro_finish; exit 1 ;;
+make)
+	name=$1 base=$2 near=$(_target host "$3") dx=$4 dy=$5 how=${6:-alone}
+	[ -n "$near" ] || verdict VOID "the host has no piece for '$3'"
+	read -r x y z <<<"$(_at host "$near")"; [ -n "$z" ] || verdict VOID "the host's $near does not stand"
+	r=$(dc host "wsreport place $base $BENCH quiet" | grep -oE '[0-9A-F]{8}' | head -1); [ -n "$r" ] || verdict VOID "the host made no piece of base $base"
+	dc host "setpos $r $(awk -v x="$x" -v y="$y" -v z="$z" -v dx="$dx" -v dy="$dy" 'BEGIN { printf "%.1f %.1f %.1f", x + dx, y + dy, z }')" >/dev/null
+	dc host "wsreport $r $BENCH" >/dev/null; sleep 2
+	f=$(dc host "wsfinish $r $BENCH"); case "$f" in finished*) ;; *) verdict VOID "the host's finish of $r: $(cut -c1-160 <<<"$f")" ;; esac
+	_put "$name" host "$r"; _at host "$r" > "$REPRO_OUT/from-$name"
+	case "$how" in
+	wire) f=$(dc host "wswire $near $r") ;;
+	stack) f=$(dc host "wsstack $r $near") ;;
+	*) f=alone ;;
+	esac
+	case "$f" in error*) verdict VOID "$how of $r and $near: $(cut -c1-160 <<<"$f")" ;; esac
+	_copied() { [ -n "$(_target vm "$name")" ]; }   # (_target itself answers yes with nothing to print)
+	wait_for 30 _copied || verdict VOID "the friend has no copy of $name ($r)"
+	_done "set-up (dev channel): the host's $r (base $base) made as $name, $how: $(cut -c1-160 <<<"$f")" ;;
+shift)
+	who=$1; ref=$(_target "$who" "$2") || true; [ -n "$ref" ] || verdict VOID "$who has no piece for '$2'"
+	r=$(dc "$who" "refinfo $ref"); z=$(field "$r" z); rz=$(field "$r" rz); echo "$(_at "$who" "$ref")" > "$REPRO_OUT/from-$2"
+	f=$(dc "$who" "wsmove $ref $3 $4 $z ${rz:-0}")
+	case "$f" in "copy "*asked* | "moved "*arrived=true*) _done "$who's $ref moved without the grab (dev wsmove): $(cut -c1-300 <<<"$f")" ;; esac
+	say "settle-trace: $who's wsmove of $ref: $(cut -c1-300 <<<"$f")"; _repro_finish; exit 1 ;;
+nudge)
+	who=$1; ref=$(_target "$who" "$2") || true; read -r x y _ <<<"$(_at "$who" "$ref")"
+	[ -n "$y" ] || verdict VOID "$who has no piece standing for '$2'"
+	exec bash ./settle-trace.sh shift "$who" "$2" "$(awk -v a="$x" -v b="$3" 'BEGIN { printf "%.1f", a + b }')" "$(awk -v a="$y" -v b="$4" 'BEGIN { printf "%.1f", a + b }')" ;;
+wired)
+	a=$(_target host "$1"); b=$(_target host "$2"); g=$(dc host "wsgrid $BENCH")
+	if [ -n "$a" ] && [ -n "$b" ] && grep -q "$a" <<<"$g" && grep -q "$b" <<<"$g" && grep -q 'gone named=0' <<<"$g"; then _done "the host's grids hold $a and $b, and nothing that is gone"; fi
+	say "settle-trace: the host's grids don't hold $a and $b, or name something gone: $(cut -c1-300 <<<"$g")"; _repro_finish; exit 1 ;;
 look)
 	# look <who> <name|ref> [label]: from where the player stands, one look at the piece's centre: the pick's whole reply and what is highlighted.
 	who=$1; ref=$(_target "$who" "$2") || true; [ -n "$ref" ] || verdict VOID "$who has no piece for '$2'"
@@ -303,5 +409,5 @@ free)
 	dc host "console $CODSWORTH.setrestrained 0" >/dev/null
 	_done "Codsworth let go" ;;
 *)
-	verdict VOID "no such action '$ACTION' (setup, enter, leave, build, scrap, store, assign, marker, free)" ;;
+	verdict VOID "no such action '$ACTION' (setup, enter, leave, build, scrap, store, assign, grab, drop, carry, body, same, landed, look, cell, watch, nudge-back, ghost, letgo, make, shift, nudge, wired, marker, free)" ;;
 esac

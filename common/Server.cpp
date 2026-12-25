@@ -34,6 +34,7 @@
 #include "SaveRetry.h"
 #include "SessionFile.h"
 #include "SessionBuilds.h"
+#include "NpcNames.h"
 #include "SessionLevel.h"
 #include "SettlerRoster.h"
 #include "StageAuthority.h"
@@ -227,6 +228,10 @@ namespace
 	// two seconds. A row set once (TerminalValues::once) is taken once while the last one is fresh (TERMINAL_CHOICE_LIFE).
 	constexpr double      TERMINAL_CHOICE_BURST = 6.0;
 	constexpr double      TERMINAL_CHOICES_PER_SECOND = 0.5;
+	// The name a player gave an NPC (kReportNpcName): a game says at most one a second (NpcSync), after a load all of its
+	// player's named robots in a row.
+	constexpr double      NPC_NAME_BURST = 20.0;
+	constexpr double      NPC_NAMES_PER_SECOND = 1.0;
 	// Hello identities remembered per server run; a client can make up new ones, so there's a cap.
 	constexpr std::size_t MAX_IDENTITIES = 1024;
 	// Budgets remembered per server run (see Budget). Past this, the one unused longest goes; never one
@@ -384,6 +389,7 @@ namespace
 		TokenBucket       questDones{ QUEST_DONE_BURST, QUEST_DONES_PER_SECOND };         // quests completed, told to the others
 		std::unordered_map<std::uint32_t, Clock::time_point> questDoneAt;                 // ...each one's last, for repeats
 		TokenBucket       terminalChoices{ TERMINAL_CHOICE_BURST, TERMINAL_CHOICES_PER_SECOND };  // choices at quest terminals
+		TokenBucket       npcNames{ NPC_NAME_BURST, NPC_NAMES_PER_SECOND };                   // names given to NPCs
 		Clock::time_point spawnsLogged{};
 		std::size_t       spawnsRefused = 0;
 		std::array<std::size_t, kTables> added{};  // entries their games added to each table this run (built objects: those still kept)
@@ -895,6 +901,7 @@ void Server::Run()
 	SessionBuilds::Book npcBuilds;
 	bool                buildsFullLogged = false;
 	std::unordered_set<std::uint64_t> buildsRefusedSaid;  // (NPC, player) whose different build was said once
+	NpcNames::Book npcNames;  // the name a player gave each NPC, kept as the builds are
 	NpcHealths::Book npcHealths;  // the health of each run NPC hurt here, from its runner: sent to a joiner and after a load
 	// The game each NPC was just taken over from: its report for a moment after goes to the new runner alone (TakeoverWord).
 	TakeoverWord::Book takeoverWords;
@@ -1041,7 +1048,7 @@ void Server::Run()
 	// The saved session, if any: adopted as this run's session (the first player's load order must
 	// match, or the hello path starts a fresh one). Saved again every few seconds while it changes.
 	const std::filesystem::path sessionPath{ options.sessionFile };
-	if (!options.sessionFile.empty()) {
+	if (options.saveSession && !options.sessionFile.empty()) {
 		if (const auto saved = SessionFile::Recover(sessionPath, [&](const std::string& a_line) { log("server: " + a_line); })) {
 			sessionContentHash = saved->contentHash;
 			sessionTable = saved->plugins;
@@ -1234,8 +1241,10 @@ void Server::Run()
 	// the time of day alone is never a change, so a save the host's game asked for would otherwise be lost.
 	SaveRetry  saveRetry{ options.saveInterval };
 	const auto touched = [&] { ++revision; };
+	// Whether the file at sessionPath is this session's to replace: not one kept before a session that began unsaved.
+	bool       fileIsOurs = options.saveSession;
 	const auto saveSession = [&](bool a_stopping = false) {
-		if (options.sessionFile.empty() || sessionContentHash == 0) {
+		if (!options.saveSession || options.sessionFile.empty() || sessionContentHash == 0) {
 			return true;
 		}
 		SessionFile::Snapshot snapshot;
@@ -1336,7 +1345,10 @@ void Server::Run()
 		snapshot.legendaryMult = sessionLegendary;
 		snapshot.plugins = sessionTable;
 		const auto saved = revision;
-		if (!SessionFile::Save(sessionPath, snapshot)) {
+		if (!fileIsOurs) {
+			fileIsOurs = SessionFile::SetEarlierAside(sessionPath, [&](const std::string& a_line) { log("server: " + a_line); });
+		}
+		if (!fileIsOurs || !SessionFile::Save(sessionPath, snapshot)) {
 			if (saveRetry.Failed(Clock::now()) && !a_stopping) {  // (stopping says its own line)
 				log(std::format("server: could not save the session to {}; trying again until it works", sessionPath.filename().string()));
 			}
@@ -1385,6 +1397,7 @@ void Server::Run()
 		npcEquipment.clear();
 		npcSpots.clear();
 		npcBuilds.Clear();
+		npcNames.Clear();
 		buildsFullLogged = false;
 		buildsRefusedSaid.clear();
 		npcHealths.Clear();
@@ -2118,6 +2131,7 @@ void Server::Run()
 			npcHealths.Forget(a_entry.first);  // its next runner reports its own reading
 			if (spawns.erase(a_entry.first) != 0) {  // nobody else's game has it to run: the others' copies go
 				npcBuilds.Forget(a_entry.first);  // another creature may have its id next
+				npcNames.Forget(a_entry.first);
 				npcIdentities.erase(a_entry.first);
 			}
 			return true;
@@ -2978,6 +2992,10 @@ void Server::Run()
 				send(a_player.key, Protocol::Encode(told, Protocol::MessageType::kNpcEquipment), true);
 			}
 		}
+		// ... and the names players gave NPCs, run now or not.
+		for (const auto& [ref, kept] : npcNames.All()) {
+			send(a_player.key, Protocol::Encode(Protocol::NpcName{ kept.playerId, ref, false, kept.name }, Protocol::MessageType::kNpcName), true);
+		}
 		// ... and what every NPC of the session was rolled as, run now or not (protocol 57): their game builds it so when
 		// it first meets it (src/game/RollHook.h). How many times each died first (a roll's seed takes it), then the rolls,
 		// packed: a session's thousands of rolls are a few hundred reliable sends, not one each.
@@ -3296,6 +3314,7 @@ void Server::Run()
 		actorOwners.erase(a_death.refId);
 		npcEquipment.erase(a_death.refId);
 		npcBuilds.Forget(a_death.refId);
+		npcNames.Forget(a_death.refId);
 		npcHealths.Forget(a_death.refId);
 		npcIdentities.erase(a_death.refId);
 		a_death.killerId = friendsKill(a_player, a_death, now);
@@ -3554,6 +3573,7 @@ void Server::Run()
 		npcEquipment.erase(death->refId);
 		npcSpots.erase(death->refId);
 		npcBuilds.Forget(death->refId);
+		npcNames.Forget(death->refId);
 		npcHealths.Forget(death->refId);
 		npcIdentities.erase(death->refId);
 		death->killerId = friendsKill(a_player, *death, diedNow);
@@ -5596,6 +5616,63 @@ void Server::Run()
 		broadcast(Protocol::Encode(*equipment, Protocol::MessageType::kNpcEquipment), true, a_player.key);
 	};
 
+	// The name a player gave an NPC (Protocol::NpcName), from the game that runs it or the player whose companion it is:
+	// cleaned, kept and passed on. The text is never logged, only its length. A name refused for the session's is answered
+	// with the session's, so the sender's copy takes it.
+	const auto handleNpcName = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto report = Protocol::DecodeNpcName(a_data);
+		if (!report) {
+			return;
+		}
+		const auto owner = actorOwners.find(report->refId);
+		const bool runs = owner != actorOwners.end() && owner->second.playerId == a_player.id;
+		// (A spawn that is over has no name to keep: the next NPC under its id is another.)
+		const bool companions = companionBook.Owns(report->refId, a_player.id) && (!Protocol::IsSpawnRef(report->refId) || spawns.contains(report->refId));
+		if (!runs && !companions) {
+			return;  // a hand-over crossed it, or it is no NPC of theirs
+		}
+		if (!budgetOf(a_player).npcNames.Take(Clock::now())) {
+			refusedOnce(a_player, "names for NPCs faster than they are typed", std::format("{:08X}", report->refId));
+			return;
+		}
+		if (!Name::ValidUtf8(report->name)) {
+			refusedOnce(a_player, "name for an NPC", std::format("{:08X}, not UTF-8", report->refId));
+			return;
+		}
+		const bool named = !report->name.empty();
+		report->name = NpcNames::Clean(report->name);
+		if (named && report->name.empty()) {
+			refusedOnce(a_player, "name for an NPC", std::format("{:08X}, nothing in it can be shown", report->refId));
+			return;
+		}
+		switch (npcNames.Judge(a_player.id, companions, *report)) {
+		case NpcNames::Verdict::kSame:
+			return;
+		case NpcNames::Verdict::kFull:
+			refusedOnce(a_player, "name for an NPC", std::format("{:08X}, the session keeps {} names, its most", report->refId, NpcNames::MAX_NAMES));
+			return;
+		case NpcNames::Verdict::kRefused:
+			if (const auto kept = npcNames.Find(report->refId)) {
+				send(a_player.key, Protocol::Encode(Protocol::NpcName{ kept->playerId, report->refId, false, kept->name }, Protocol::MessageType::kNpcName), true);
+			}
+			return;
+		case NpcNames::Verdict::kKept: {
+			const auto length = Name::Characters(report->name);  // never the name itself: a player typed it
+			log(std::format("server: {:08X} has a name of {} characters from player {}", report->refId, length, a_player.id));
+			break;
+		}
+		case NpcNames::Verdict::kCleared:
+			log(std::format("server: {:08X} has no name of a player's any more (player {})", report->refId, a_player.id));
+			break;
+		}
+		report->playerId = a_player.id;
+		report->changed = false;
+		broadcast(Protocol::Encode(*report, Protocol::MessageType::kNpcName), true, a_player.key);
+	};
+
 	// What an NPC was rolled as, from the player whose game runs it: kept (the first runner's, see npcIdentities) and
 	// passed on. The same report again, or another runner's while the first one's stands, goes no further. A body a
 	// quest's globals roll (Curie's, src/game/SharedRoll.h) is never kept or passed on: every game's own globals decide
@@ -5668,6 +5745,7 @@ void Server::Run()
 				// A plugin's NPC keeps the session's roll while nobody runs it (protocol 57): the next game to meet it builds it so.
 				if (spawns.erase(ref) != 0) {  // a spawn its owner's game let go of (unloaded) is gone: the copies go
 					npcBuilds.Forget(ref);  // another creature may have its id next
+					npcNames.Forget(ref);
 					npcIdentities.erase(ref);
 				}
 				noteFighting(a_player, ref, now);  // it ran in their game until now (see noteRan)
@@ -7868,6 +7946,15 @@ void Server::Run()
 			}
 			log(std::format("server: {} turned the shared radio {}", a_by, options.sharedRadio ? "on" : "off"));
 		}
+		if (options.saveSession != a_asked.saveSession) {
+			options.saveSession = a_asked.saveSession;
+			if (options.saveSession) {
+				saveRequested = true;  // all the server holds, this tick: what changed while it was off too
+			} else {
+				(void)saveRetry.Succeeded();  // a save that kept failing is not tried again
+			}
+			log(std::format("server: {} turned keeping the session {}", a_by, options.saveSession ? "on: saved from now on" : "off: its file stays as last saved"));
+		}
 		return Protocol::HostResult::kDone;
 	};
 
@@ -8304,6 +8391,9 @@ void Server::Run()
 			break;
 		case MessageType::kReportNpcEquipment:
 			handleNpcEquipment(a_player, a_data);
+			break;
+		case MessageType::kReportNpcName:
+			handleNpcName(a_player, a_data);
 			break;
 		case MessageType::kReportNpcIdentity:
 			handleNpcIdentity(a_player, a_data);

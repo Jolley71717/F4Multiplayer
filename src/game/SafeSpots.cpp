@@ -169,6 +169,15 @@ namespace SafeSpots
 			return SafeSpot::Passes(a_layer, kind, PassedLayers()) ? Met{} : Met{ Met::kThing, a_ref ? a_ref->GetFormID() : 0, SafeSpot::Moves(kind) };
 		}
 
+		// The scene object a pick hit (bhkPickData::GetNiAVObject, +18789D0). It takes the hit asked about as well, as the engine's own
+		// callers pass it (+C93CB9): CommonLibF4 declares it without, and called so it read the hit from whatever the register held.
+		RE::NiAVObject* ObjectHit(RE::bhkPickData& a_pick)
+		{
+			using ObjectFn = RE::NiAVObject*(RE::bhkPickData*, const RE::hknpCollisionResult*);
+			static REL::Relocation<ObjectFn> get{ RE::ID::bhkPickData::GetNiAVObject };
+			return get(&a_pick, &a_pick.result);
+		}
+
 		// The engine's own pick (bhkWorld::PickObject, +1876060, through TESObjectCELL::Pick, +4CAB60).
 		Met Ray(RE::PlayerCharacter* a_player, const Point& a_from, const Point& a_to)
 		{
@@ -194,7 +203,7 @@ namespace SafeSpots
 					return {};
 				}
 				const auto layer = static_cast<std::uint32_t>(pick.result.hitBodyInfo.shapeCollisionFilterInfo.val().GetCollisionLayer());
-				const auto object = pick.GetNiAVObject();
+				const auto object = ObjectHit(pick);
 				if (const auto met = Judge(layer, object ? RE::TESObjectREFR::FindReferenceFor3D(object) : nullptr); met.what != Met::kNothing) {
 					return met;
 				}
@@ -367,13 +376,39 @@ namespace SafeSpots
 		bool Tumbling(RE::PlayerCharacter* a_player) { return static_cast<RE::ActorState&>(*a_player).knockState != 0; }
 
 		// Whether our player stands there in peace: nothing they would be put back into, and nowhere they may not be.
+		// Not asked: Actor::trespassing. The game leaves it set far from any place it could mean (both games in Sanctuary, a session
+		// apart one alone), and then no place on the way counted and everybody got up where they fell.
 		bool Calm(RE::PlayerCharacter* a_player)
 		{
 			using CharacterState = RE::IMovementState::CHARACTER_STATE;
-			return !a_player->IsDead(false) && !Tumbling(a_player) && !a_player->IsInCombat() && !GameStop::Now() && !a_player->trespassing &&
+			return !a_player->IsDead(false) && !Tumbling(a_player) && !a_player->IsInCombat() && !GameStop::Now() &&
 			       static_cast<const RE::IMovementState&>(*a_player).DoGetCharacterState() == CharacterState::kOnGround &&
 			       static_cast<int>(a_player->DoGetSitSleepState()) == 0 && !a_player->GetCurrentScene() &&
 			       InputLayers::Lets(RE::UserEvents::USER_EVENT_FLAG::kMovement);
+		}
+
+		// What keeps our player from being at peace (Calm), for the log. Empty: nothing.
+		std::string Unrest(RE::PlayerCharacter* a_player)
+		{
+			using CharacterState = RE::IMovementState::CHARACTER_STATE;
+			std::string out;
+			const auto  say = [&](bool a_is, std::string_view a_what) {
+				if (a_is) {
+					out += out.empty() ? "" : ", ";
+					out += a_what;
+				}
+			};
+			const auto state = static_cast<const RE::IMovementState&>(*a_player).DoGetCharacterState();
+			const auto scene = a_player->GetCurrentScene();
+			say(a_player->IsDead(false), "dead");
+			say(Tumbling(a_player), "knocked down");
+			say(a_player->IsInCombat(), "in combat");
+			say(GameStop::Now(), "the game is stopped");
+			say(state != CharacterState::kOnGround, std::format("not on the ground ({})", static_cast<int>(state)));
+			say(static_cast<int>(a_player->DoGetSitSleepState()) != 0, "sitting or asleep");
+			say(scene != nullptr, std::format("in scene {:08X}", scene ? scene->GetFormID() : 0));
+			say(!InputLayers::Lets(RE::UserEvents::USER_EVENT_FLAG::kMovement), "movement is off");
+			return out;
 		}
 
 		bool Safe(RE::PlayerCharacter* a_player, const Point& a_at)
@@ -451,6 +486,15 @@ namespace SafeSpots
 		const bool  calm = looks && a_up && Calm(a_player);
 		if (looks) {
 			lookedAt = a_now;
+			// The first few changes only: a way with no calm place on it offers no spot, and the log says why.
+			if (static int left = 12; left > 0 && a_up) {
+				static std::string said;
+				if (auto now = Unrest(a_player); now != said) {
+					--left;
+					said = std::move(now);
+					REX::INFO("SafeSpots: no safe spot is kept here: {}", said.empty() ? "no longer so" : said);
+				}
+			}
 		}
 		if (!looks || !way.Due(*place, at, calm)) {
 			if (way.Passed(*place, at, body, sweep)) {

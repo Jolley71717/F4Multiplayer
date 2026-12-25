@@ -59,6 +59,9 @@ namespace Hotkeys
 
 		KeyWatch::Watch keyWatch;
 
+		std::mutex          askedLock;
+		std::vector<Action> asked;  // by the dev channel (Press)
+
 		enum class Focus
 		{
 			kOurs,
@@ -260,9 +263,25 @@ namespace Hotkeys
 			actions.push_back(Action::kTeleportGo);
 		}
 		teleport.physical = teleportPhysical;
+		if (std::scoped_lock l{ askedLock }; !asked.empty() && !MenuOpen()) {
+			actions.insert(actions.end(), asked.begin(), asked.end());
+			asked.clear();
+		}
 		actionsFired += actions.size();
 		WatchKeys(active, anyHotkey);
 		return actions;
+	}
+
+	bool Press(std::string_view a_name)
+	{
+		constexpr std::pair<std::string_view, Action> NAMES[] = { { "chat", Action::kChat }, { "together", Action::kTogether }, { "togetherlist", Action::kTogetherList } };
+		const auto                                     it = std::ranges::find(NAMES, a_name, [](const auto& a_entry) { return a_entry.first; });
+		if (it == std::end(NAMES)) {
+			return false;
+		}
+		std::scoped_lock l{ askedLock };
+		asked.push_back(it->second);
+		return true;
 	}
 
 	bool Held(std::uint32_t a_vk)

@@ -1900,12 +1900,41 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   never stands for a friend's (`OwnMadeNpcAt`), nor pairs with one as its twin (`CandidateFor` skips it; the rig had a friend's robot built beside ours taken as a spot twin, so it was never shared). A friend's living copy has its activation blocked
   (`ObjectReference.BlockActivation`, `KeepCompanionCopies`): talked to, it would come with the wrong player, and our game
   would stop mirroring it. A dead one can be searched. VATS leaves the copy out as any friend's companion
-  (`bVatsSkipsFriendsCompanions`). Not carried: a name given at the workbench (no field on the wire), and a mod's runtime
+  (`bVatsSkipsFriendsCompanions`). Its name goes too (next entry). Not carried: a mod's runtime
   companion whose record is unique (`BaseOk` places no second of a named character). Log: `Spawns: sharing <ref> (base
   <base>) as <id>, our companion (calm)`. `net status`: spawns `made: madeOurs= madeShared= madeHeld= madeTheirs=
   madeBlocked=`. Dev `sharewhy <ref>` gains `made: current= been= canBe= madeOurs=`.
   A copy's parts (NpcSync `ApplyActorMods`) wait out a fight read as a hit on it lately or its weapon out, not the engine's
   combat flag: a puppet's combat update is never run, so a hit leaves IsInCombat set for good and its parts never came.
+- *The name a player gives a robot (common/NpcNames.h, src/game/NpcNameRules.h, src/game/NpcNaming.h, kReportNpcName 232 and
+  kNpcName 233).* The robot workbench's menu (RobotModMenu) takes the typed text in ExamineMenu (+A5E400, ID
+  2223002: tags cut out, an empty text ignored, no length limit seen) and writes it on the robot itself (+AF61A0, ID
+  2224395) with ExtraDataList::SetOverrideName (+27DD70, ID 2190167): text display data (extra type 0x99) of the custom
+  kind, saved with the reference (+2AD110, ID 2191326, read back by +2ACDF0, ID 2191325).
+  TESObjectREFR::GetDisplayFullName (+513630, ID 2201126) gives it to the activation text (+656D60, ID 2207443), a
+  dialogue's speaker (+107E520), hit messages and the workbench's list of robots (+1089180, ID 2249747). So a friend's copy
+  needs the text on its own reference and nothing else. Which reader the enemy health bar and the compass use was not
+  settled from the code.
+  Once a second each game looks at the NPCs it runs, and at our companion whoever runs it (`SyncNames`). One seen named, or
+  whose name changed, is said (one message a second at most). The server takes it from the game that runs the NPC or the
+  player whose companion it is, keeps it as it keeps a robot's parts (the first game's name stands but for its player's
+  change, `NpcNames::Book`), passes it on, and tells a joiner after the spawns. It is kept for the session's life in memory.
+  After a server's restart each game says its names again, so the session file holds none. The copies we mirror show the
+  session's, looked at each time, since our own workbench lists them too. A friend's rename of our robot is undone.
+  One rule for every NPC of the companions' kind (MadeCompanions::Is), so Automatron's own robot companions, the others the
+  workbench takes and a companion a mod lets its player rename by the same text go too. No other NPC's: the game writes
+  override names on leveled NPCs by itself, and nobody should rename a settler or a story's NPC in a friend's game. A name
+  that is a quest's or a message's text (a provisioner's) is left alone. On a plugin's own companion the name stays in the
+  friend's save, as its parts do.
+  The text is another player's. The message holds 128 bytes at most, and the server refuses what is not UTF-8. Server and
+  game both clean it (`NpcNames::Clean`): no control, hidden or direction characters (nor the fillers and tags nothing is
+  drawn for; a name of spaces alone is none), no `<` or `>` (HTML, `<Alias=...>`),
+  no `$` (a translation key), no `%` (a format), no `&` before a `;` (an entity), 64 characters at most. Twenty at once and one a second are
+  taken from a player, and none for a spawn that is over, by its companion's owner either. No log line holds the text, only its length, and the lines that name a companion give its record's
+  name (`NpcNaming::LogName`). Log: `NpcSync: <ref> (ours) has a name of <n> characters from our player: told` and
+  `NpcSync: <ref> has a name of <n> characters in the session: shown here`. `net status`: `npcNames=said/put`. Dev
+  `npcname`. The workbench's menu can't take a name off. One taken off another way goes to the friends as none. Rig plan:
+  tools/rig/plans/robot-names.plan. Not run in a game.
 - *A fight that was won stays won (src/game/QuestAliasDeaths.h, kQuestAliasDeaths 205, GitHub #771).* A
   created alias makes its creature as its quest starts. The alias fill's created case (+675D60, ID 2207851, called for
   each alias from FillAliases +66EE80, ID 2207786) makes a temporary reference of the alias's leveled actor at its linked
@@ -7033,13 +7062,20 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   setting is `sWhoBuilds` (`everyone`, `chosen`, `host`), and what a friend's game does with its right is under "Who may
   build" of the shared workshop (tests/BuildRightTests.cpp). Rules changed as the session runs (0.38.0): each of the
   host's settings that counts at once goes to its server as the menu changes it (`Session::SendRules`, `HostAction::kSetRules`
-  with `LiveRules`: the rules, friendly fire, the shared radio, group VATS' speed and the most players). The server takes the ones
+  with `LiveRules`: the rules, friendly fire, the shared radio, group VATS' speed, the most players and keeping the session). The server takes the ones
   `SessionRules::WithLive` lets through, plays by them from there and tells every game (`SessionRulesChanged`: the rules and
   friendly fire). A player on the ground gets up or bleeds out under the rules they went down with (`DownRules::Self`), and the
   count of revives goes on. An enemy rolled already keeps its level. The most players counts for those who join after, and the
   connections are made for eight from the start (`Server::Options::seats`). The rest wait for the next session, as a game sets
-  them up when it joins: the story, the quests, the loot, the gifts, the storage, the shared workshop, friends' own builds and
-  the saved session (tests/LiveRulesTests.cpp). The downed ones (bleed-out and help
+  them up when it joins: the story, the quests, the loot, the gifts, the storage and the shared workshop
+  (tests/LiveRulesTests.cpp). *Keeping the session* (`bSaveSession`): the server knows the file's place either way
+  (`Server::Options::saveSession`). Turned on, all it holds is saved at once; a session kept there from before one that began
+  unsaved is set aside first, backup and all (`SessionFile::SetEarlierAside`: `.earlier`, `.earlier2`...). Turned off, the
+  file stays as last saved. *Friends' own builds* (`bShareGuestBuilds`): the server keeps a piece whoever built it and
+  whatever the rule, so the rule only says whether a guest's game reports what it built before the session. Turned on, that
+  game looks over every cell attached by then (`BuiltWalk::Walk::CellsToLook`), and a turret of theirs shared as a spawn
+  until then ends as one (`BuiltWalk::EndsSpawn`). Turned off, what was reported stays, for later joiners and in the saved
+  session too, and what still waits to be reported waits until it is on again. The downed ones (bleed-out and help
   times, health, revives per fight or per window, the cooldown after getting up, helping only out of combat)
   are kept by DownRules::Self on the downed player's side: out of revives, or in the cooldown, the player is
   not made essential, so a lethal hit kills as it would alone. A fight is over 30 s after the player's last
@@ -8649,13 +8685,16 @@ holds it, and whose drop half puts it down: the stack link found again, `Worksho
 "moving, not new" byte set: no scripts started again, no loaded event, no initial power state; it calls
 `PowerUtils::UpdateMovingWirelessItem` 2195088 for the moved piece), `SetFurnitureUsed(piece, false)`, the moved event
 (`Workshop::ItemMovedEvent`, its source 2195288, the one `RegisterForItemMoved` 2194932 hands out), the navmesh and the bench's
-resources. Nothing read proves `SetLocationOnReference` 2201138 re-homes a reference into another exterior cell.
+resources. `SetLocationOnReference` 2201138 (+513DB0) changes a reference's place and never its cell. The cell is
+`MakeReferenceStatic`'s (+38C3B0): for a piece that is no actor it looks up the worldspace's cell at the piece's spot (2202888,
++574BE0, called at +0x68) and, when that is not the cell the piece is in, hands it over with `TESObjectREFR::MoveRefToNewSpace`
+(2201149, +514F80, called at +0x83), before it makes the body and hangs the 3D under the new cell.
 
 The first slice (power pieces, pieces something stands on and actors are refused there; phase 2k, below, lifts those refusals) is the one where nothing can be left half done. **The host's game moves for a friend only a piece that has
 nothing to do with power** (no power generated, radiated, required or passed on, no connection point, no wire, not on a grid:
 `IsPowerPiece`, `TiedToPower`), **that nothing stands on** (no stacked child, keyword 4797181), that is no actor, that the host's
-own workshop mode does not hold or highlight, and only to a spot inside the build area, the bench's reach and the piece's own
-cell. **And only a piece the host's engine says is a settlement piece that may be moved** (`SharedMove::Target`, `JudgeTarget`,
+own workshop mode does not hold, and only to a spot inside the build area and the bench's reach, in a cell that is
+loaded. **And only a piece the host's engine says is a settlement piece that may be moved** (`SharedMove::Target`, `JudgeTarget`,
 read by `TargetOf`): the friend's grab key only ever tests the friend's copy, so the host asks of its own reference, as a scrap
 and a store do. It must have been built in the host's game (`Protocol::IsRuntimeRef`: a bed, a pump or a crop that came with
 the settlement is refused, as a store refuses it; its move would be written into the host's save and pre-merged scenery would
@@ -8665,10 +8704,10 @@ game, and for a pre-placed one by its base's kind; the engine's grab does not re
 it, which a move for a friend never does), `WorkshopCanScrapRef` and `CanStoreRef`. Furniture someone uses or has reserved (a
 settler asleep in the bed, the host in the chair: the reference's furniture markers, `Equipment::FrameUseOf`) is busy. Everything
 else is a plain refusal (`SharedMove::Refusal`, in the order the host looks): the workbench and the setting as a
-scrap, `kHostBusy` while the host's workshop mode is open elsewhere or holds anything, `kNoSuchPiece`, `kNotWorkshopItem` (an
+scrap, `kHostBusy` while the host's workshop mode is open elsewhere, `kNoSuchPiece`, `kNotWorkshopItem` (an
 actor, a piece not built in this game, one an engine test refuses), `kBenchNotLoaded` (its 3D not in), `kPieceBusy` (held,
-highlighted, or furniture in use), the new `kPieceWired` and `kPieceStacked`, and `kOutOfReach` (the area,
-the reach or another cell). A request's angles are bounded as its spot is (`MAX_REQUEST_ANGLE`, two turns either way: one outside
+or furniture in use), the new `kPieceWired` and `kPieceStacked`, and `kOutOfReach` (the area,
+the reach, or a cell that isn't loaded). A request's angles are bounded as its spot is (`MAX_REQUEST_ANGLE`, two turns either way: one outside
 is no valid message). An admitted move runs the drop half's steps on the host's piece (`SharedMove::MOVE_STEPS`,
 `MovePiece`), inside the bench scope and with the moving byte set: furniture taken, the stack link cleared (the piece no longer
 stands on what it stood on), the transform (`SetLocationOnReference`, `SetAngleOnReference`, `Update3DPosition`),
@@ -8678,7 +8717,7 @@ piece that has any is refused. The budget is untouched (a move changes none). Th
 stands where it was asked (`Arrived`), else `kFailed`; a pending move is refused `kHostBusy` before a save, as a store is.
 
 **The friend's side** has two entries. The dev command `wsmove <copy> x y z headingDeg` puts the copy there and asks, without
-the engine's grab (never into another cell); on a piece of the game's own it is the host's probe (the same refusals, the same
+the engine's grab (never into a cell that isn't loaded); on a piece of the game's own it is the host's probe (the same refusals, the same
 steps). The real one is workshop mode's own grab, **behind a dev switch that is off by default** (`wsmode grab on|off`): off, the
 Accept key on a copy is refused as it always was. On, `GrabKeyOnCopy` (`SharedMove::OnGrabKey`) lets the engine's own test and
 grab take a copy the host would move (not a wire, an actor, a damaged piece, a power piece or one tied to power, one something
@@ -8689,22 +8728,22 @@ let go when it no longer holds it). While the copy is held, the host's reports f
 when it is let go, so a scrap of the host's piece meanwhile takes the copy then). When it is let go, what the engine's drop or
 cancel did to the copy in the friend's game is undone (`UnplaceCopy`: off the friend's bench again, its stack link
 cleared, blocked again, the placed event answered with the destroyed one when it was seen), and `SharedMove::OnDrop` decides:
-where it stood (a cancel, or put down in place) sends nothing; elsewhere, in its cell, the move is asked (`AskMove`: the request
-remembers where the copy stood); anything else (another cell, the setting gone, a report that came meanwhile, too many requests
+where it stood (a cancel, or put down in place) sends nothing; elsewhere, in a cell that is loaded, the move is asked (`AskMove`: the request
+remembers where the copy stood); anything else (a cell that isn't loaded, the setting gone, a report that came meanwhile, too many requests
 waiting) puts the copy back with a notice and asks nothing. The answer (`AnsweredMove`, `JudgeMove`): applied, nothing more (the
 host's report is what every copy follows); refused or never answered, the copy goes back to where it stood before the grab, if
 it still stands where it was put down (`StillWhereDropped`: moved since, the host's report moved it), with a notice naming why
 (`workshop.shared.move_*`).
 
 **Not covered, on purpose.** (Power pieces, pieces something stands on and actors were left out of the first slice and are phase 2k, below.) A piece with a power link that is no wire (snapped on to pass power). A moved piece is not stacked again on what it lands on (`Workshop::CheckStackItem` reads
-workshop mode's placement data): it stands free. Moves across a cell's edge. A snapped neighbour is left where it is (a snap is
+workshop mode's placement data): it stands free. A snapped neighbour is left where it is (a snap is
 only where a piece was put, and the move's own transform is the friend's drop, which the friend's engine snapped). The grab
 itself has not run in a game: until it has, it stays behind the switch. Known open ends of the grab, each said in the code:
 Papyrus in the friend's game hears the engine's grabbed, moved and placed events for the copy; a copy deleted while the engine
 holds it (the session ending, its builder leaving) is left to the engine's own cancel; a save taken while a copy is held saves
 it as any copy (cleaned as every copy is on load). The rig check `sharedws-move` (opt-in, written with this change and not yet
-run): the host's probe moves its sleeping bag and the VM's copy follows; a generator and a spot in another cell are refused with
-their reasons and nothing moves; the VM's dev move of its copy is asked, made by the host with the steps in order and answered
+run): the host's probe moves its sleeping bag and the VM's copy follows; a spot two cells off is refused with
+its reason and nothing moves; the VM's dev move of its copy is asked, made by the host with the steps in order and answered
 applied, with benches, inventories, budgets and grids unchanged; a power piece's copy asked the same way is refused and put
 back; then, with the switch on, the real Accept key picks the copy up, Cancel lets it go and asks nothing, and a carry by
 turning the view and a second Accept asks the move, the host's bag ending where the VM's copy stands; last an in-session save
@@ -8722,7 +8761,7 @@ standing on it, and on those (`StackDescendants`, linked children under the stac
 keeps relative to the moved piece (`SharedMove::Carried`: the child's offset turned by the heading's change). Refused, as a
 whole and before anything moves, when more than `MAX_CARRIED` (64) stand on it, when the move would tilt the piece (only the
 heading turns the stack), or when one of them is a piece the host would not move itself (`CanCarry`: the same target tests as
-the piece, its 3D in, not held, not in use, not a copy or a wire, nothing snapped to it for power, and still in its cell):
+the piece, its 3D in, not held, not in use, not a copy or a wire, nothing snapped to it for power, and its new spot in a loaded cell):
 `kPieceStacked`. A friend's copy carries no stack link (the protocol has none), so the friend's grab never needed a refusal for
 it; the copies of the carried pieces follow through the host's moved reports as any moved piece's copy does.
 2. *A power piece, or anything wired or on a grid.* For a piece a grid names or that has power links the host's steps are
@@ -8737,7 +8776,7 @@ the part of the class not done. The friend's grab key refuses only a copy our ow
 (`tied`, which a copy never is).
 3. *A turret or another built actor.* The same steps with the actor's own placement (`Actor::SetPosition` with its character
 controller, in the move's transform and again where a copy is put back) and no `MakeReferenceStatic` (an actor has no static
-body to make). A settler or a companion, which are linked to the bench too, are refused by the engine's own store test as they
+body to make; over a cell's border see below). A settler or a companion, which are linked to the bench too, are refused by the engine's own store test as they
 always were (`SharedMove::Target`; the rule no longer refuses an actor by being one).
 4. *A wire.* A wire is the host's piece like any other, linked to the workbench, but the engine's scrap test refuses it (no recipe
 makes it) and has no confirmation to open, so the friend's Scrap and Store keys on a copy of the host's wire ask the host at once
@@ -8752,7 +8791,70 @@ Accept key, the carry by turning the view, the drop asked and applied, a cancel 
 `wsmode grab off` is the dev switch that refuses it as before. The rig check `sharedws-moveclass` (opt-in) proves each of the
 four on both games. Dev: `wsstack <child> <parent>` links a piece as standing on another (the rig has no placement that
 stacks); `wsscrap` and `wsstore` on a copy of the host's piece ask the host.
-**Phase 2 (the rest, not here).** Moves across a cell's edge, and of pieces snapped on for power (**A move.**, above, and phase 2k); a
+
+**A move over a cell's border.** Outdoors the world is a grid of cells 4096 units a side, and a settlement can lie across several.
+A move that ended in another cell was refused at first, however short. The host's steps already did what the engine's drop does
+for it, since `MakeReferenceStatic` is one of them (`kStatic`), so the border refuses nothing now. What must hold is that the cell
+at the new spot is attached (`SharedMove::CellReady`, `CellReadyFor`, with the engine's own lookup): `MoveRefToNewSpace` into a cell
+that isn't loaded takes the piece's 3D and lets the reference go from memory. That stays refused, `kOutOfReach`, with the notice
+that the host's game can't move the piece that far. It is asked for the piece and for each piece carried on it, by its own spot.
+
+- *A turret.* `MakeReferenceStatic` skips actors. The engine's own move of an actor to a spot (2229712, +C61100) sets its position
+  and then makes the same `MoveRefToNewSpace` call (+0x205), so `IntoItsCell` does that for a turret in the same step.
+- *The friend's own copy.* The engine's drop puts it into the next cell in the friend's game. The host's report then finds it at the
+  host's spot already and does nothing (`WorkshopMove::HowToMove`), so its cell must be right by then: `GrabLetGo` sees to it for a
+  turret. A copy put back (refused, no answer, an older host) goes back to its old cell too (`PlaceCopy`). Before, it kept the cell
+  it had been dropped in.
+- *Everyone else's copies*, and those of the carried pieces, are made again in the new cell from the host's report, as after a
+  move of the host's own over a border (`HowToMove`'s `kRecreate`).
+- *Saves.* A piece made in the game is saved under its worldspace with its position (2228015, +BF72F0), and a load puts it into the
+  cell at that position. The server's list (`WorkshopStore::Report`) is kept by builder and piece, not by cell, and a late joiner
+  places each piece by its position (`WhereOf`, `SpotAttached`).
+- *Mixed versions.* No message changed. An older host refuses such a move as before and the friend's copy goes back. An older
+  friend's game doesn't ask for one.
+
+The rig ran it both ways (tools/rig/plans/move-across-cells.plan): the place and the cell are right in both games, after the
+friend's save and load and after the host's trip too.
+
+**The piece under the host's crosshair.** A move was refused as "the host is holding that piece" while the host only looked at it
+in workshop mode, which two people building side by side do all the time. Only a piece in the host's hands is refused now. What
+the engine keeps for the piece it highlights (`Workshop::SetSelectedEditItem` 2195119, +392D60, called by the pick each frame and
+doing nothing while the piece stays the same) is its handle (4797235), its place and angles (+30F76C0, +30F76D0), and its 3D, which
+the outline's list holds a reference to (2195644, +3C4F20). For an actor it outlines the pieces linked to it too. No pointer there
+goes bad when the piece moves. The place does go wrong: a grab does not read it again, a cancelled grab puts the piece back at the
+place it had when it was highlighted (2195151, +397420), and a drop tells by it whether the piece moved (2195152, +397780).
+So `HighlightOff` takes the highlight off the piece, what stands on it and any wire, before and after the change, with the
+call the pick itself makes for nothing under the crosshair (a null handle), and the next pick highlights it afresh.
+
+`SharedMove::HostHands` keeps a request and the Accept key apart. While a request is served the key picks nothing up, and a key
+just pressed, or a piece put down less than a tenth of a second ago (+397780 clears the held byte before the drop's work), counts
+as held. One request served inside another ends with the outer one. A friend's scrap, store and repair were never refused for a
+look. They take the highlight off and use the same agreement now, as does a wire, which is refused (`kPieceBusy`) while the host
+carries one of its ends, since it would be strung to wherever that end is at that moment.
+
+**The host holds something else.** A move was refused while the host held any piece or a new piece's ghost, which the build menu
+shows nearly all the time, and the friend was told the host held that very piece. The move goes through now. What its steps share
+with the piece in the host's hands, read in the game's code:
+- *The current workbench* (4797241) and *the "moving" byte* (2661518, read by `MakeReferenceStatic` 2195055, +38C3B0) are set for
+  the steps and put back. With a ghost in hand the byte is 0, and the general pick would take the ghost's place if it found a 1
+  (2194909, +3820F0). It can't run in between: the pick, the placement update (+37E6A0, from the job 2227555, +BD5660) and the
+  menu's keys (the input poll 2228927, +C34EB0, from the jobs 2227608 and 2227611) all run inside `Main::Update` (2228917, +C339D0),
+  which waits for its jobs (2227538, +BD51C0). Our frame runs outside it. Builds have run beside the host's ghost the same way.
+- *The byte that lets the held piece be put down* (4797146) is written by the shaping of a wire (2195059, +38CED0). It is put back
+  after each wire, for a friend's wire too.
+- *What the held piece snaps to* is not kept by reference. A drop looks for its power neighbours by place, where the piece's own
+  connect points are (2195213, +3A2500), so a piece moved away leaves nothing behind there.
+- *Pieces standing on the held one* are carried by the engine (its list at +30F8088, asked by `MakeReferenceStatic` through 2195168,
+  +39B6A0). They count as in the host's hands. So does a moved piece with one of its own in the host's hands. Both are refused at once.
+
+One case waits. When the held piece is a wire away from the moved one, or is a wire being strung to it, both the move and the host's
+put-down would take off and string the same wires. The request then stays in the host's game and is judged afresh each frame
+(`SharedMove::Waits`), up to `HOLD_WAIT` (12 s, inside the friend's own 15 s). After that it is refused as `kHostBusy`, now told as
+"The host is busy with something else". A friend who leaves is refused by the usual presence check, a host who leaves drops the
+request, and the same request asked again joins the one that waits. A scrap, a store, a repair, a wire or a build was never refused
+for another held piece.
+
+**Phase 2 (the rest, not here).** Moves of pieces snapped on for power (**A move.**, above, and phase 2k); a
 refusal re-placing the copy from the server's kept report; repair, settler assignment and the host's settlement numbers. **Phase 3.** Items on belts and machine products shared as drops; a friend's pre-session pieces
 adopted; per-workbench owners for dedicated servers.
 

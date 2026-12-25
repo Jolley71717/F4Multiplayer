@@ -364,6 +364,7 @@ TEST("shared workshop: the answer's verdict: a build applied is adopted, refused
 	// A second wire between two pieces the host's grid joins, and an end that takes no wire: said as such (a friend told
 	// "couldn't be strung" strung the same wire again and again), never as the build's "the piece is your own".
 	const std::pair<Why, std::string_view> WIRE_NOTICES[] = { { Why::kAlreadyWired, "workshop.shared.wire_already" }, { Why::kNotWireEnd, "workshop.shared.wire_no_end" },
+		{ Why::kPieceBusy, "workshop.shared.piece_busy" },
 		{ Why::kFailed, "workshop.shared.wire_refused" }, { Why::kBenchNotLoaded, "workshop.shared.wire_refused" } };
 	for (const auto& [why, notice] : WIRE_NOTICES) {
 		const auto verdict = Judge(Op::kWire, why);
@@ -556,6 +557,9 @@ TEST("shared workshop: the host's game refuses in the order it looks: the settle
 	facts.endsTakeWire = true;
 	CHECK(Refusal(Op::kWire, facts) == Why::kAlreadyWired);  // a second wire between the same two ends
 	facts.alreadyWired = false;
+	facts.targetHeld = true;
+	CHECK(Refusal(Op::kWire, facts) == Why::kPieceBusy);  // the host carries one of the ends
+	facts.targetHeld = false;
 	CHECK(!Refusal(Op::kWire, facts));
 	CHECK(!Refusal(Op::kBuild, facts));  // a build asks nothing of the wire facts
 	facts.endsAtBench = false;

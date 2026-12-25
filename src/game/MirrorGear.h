@@ -6,6 +6,7 @@
 #include "game/RolledGear.h"
 
 #include <cstdint>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -26,6 +27,7 @@ namespace MirrorGear
 		std::unordered_map<std::uint32_t, ActorMods::Work>            mods;       // its own mods (a robot's parts)
 		std::unordered_set<std::uint32_t>                             noScript;   // seen with no script object to give them by
 		std::unordered_map<std::uint32_t, CompanionGear::Loan>        loans;      // what our copy of a friend's companion is lent
+		std::unordered_map<std::uint32_t, std::string>                names;      // the name a player gave it, as the session has it (NpcNameRules.h)
 		std::unordered_map<std::uint32_t, int>                        redresses;  // lent copies dressed again
 
 		// A spawn is over, or a new one has come under its ID. A loan not given back yet stays: its copy still has it on.
@@ -37,6 +39,7 @@ namespace MirrorGear
 			dressings.Renew(a_id);
 			given.Died(a_id);
 			mods.erase(a_id);
+			names.erase(a_id);
 			noScript.erase(a_id);
 			if (const auto loan = loans.find(a_id); loan != loans.end() && loan->second.Empty()) {
 				loans.erase(loan);
@@ -48,7 +51,7 @@ namespace MirrorGear
 		[[nodiscard]] bool Knows(std::uint32_t a_id) const
 		{
 			return gear.contains(a_id) || frame.contains(a_id) || rolled.contains(a_id) || !dressings.May(a_id) || given.Has(a_id) || mods.contains(a_id) || noScript.contains(a_id) ||
-			       loans.contains(a_id) || redresses.contains(a_id);
+			       loans.contains(a_id) || names.contains(a_id) || redresses.contains(a_id);
 		}
 	};
 }

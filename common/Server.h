@@ -149,6 +149,10 @@ public:
 		// Where the session's world is saved (and loaded from at start), so it survives the host
 		// quitting. Empty = not saved.
 		std::string sessionFile;
+		// Off: sessionFile is neither read nor written, until the host turns it on as the session runs (Protocol::LiveRules).
+		// Turned on, what the server holds is saved at once, and a session kept there from before is set aside first
+		// (SessionFile::SetEarlierAside). Turned off, the file stays as it was last saved.
+		bool saveSession = true;
 
 		// How often the session file is checked for changes to write. Tests shorten it.
 		std::chrono::milliseconds saveInterval{ 15000 };

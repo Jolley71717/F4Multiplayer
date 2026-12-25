@@ -225,6 +225,9 @@ namespace Protocol
 	// handshake opens it and every packet after is sealed (common/SecureLink.h). A copy before 0.36 is refused at the
 	// handshake with a version refusal, and a new copy tells an old server its version the same way. The password's answer
 	// is tied to the connection, and the server proves the password back (kPasswordProof).
+	//
+	// The name a player gave an NPC of theirs, a robot named at the robot workbench (kReportNpcName 232, kNpcName 233,
+	// NpcName): new message ids only, no welcome bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -392,7 +395,7 @@ namespace Protocol
 	//   227, 228  who makes the plan where no game hosts (kStoryOffer, kStoryAsk)
 	//   229, 230  the vertibird ride
 	//   231       a quest creature that died unshared (kReportQuestAliasDeath)
-	//   232, 233  a robot's name on another open pull request
+	//   232, 233  the name a player gave an NPC (kReportNpcName, kNpcName)
 	//   234, 235  the radio everyone hears together (kReportRadio, kRadio)
 	//   236       the server's proof of the password (kPasswordProof)
 	//   237, 238  a creature's grab of a player (kReportPlayerGrab, kPlayerGrab)
@@ -507,6 +510,7 @@ namespace Protocol
 		kReportStoryPicks = 225,  // what the sender's game picked for a planned quest as it started, or a question whether it may pick (StoryPicks; 0.35.0)
 		kReportRadio = 234,       // how a radio station is in the sender's game, and what it plays there when it leads (RadioState)
 		kReportQuestAliasDeath = 231,  // a run-once quest's creature died in the sender's game that no spawn of theirs stood for (QuestAliasDeath)
+		kReportNpcName = 232,     // the name a player gave an NPC the sender's game runs, or their companion, as it is now (NpcName)
 
 		kReportTrade = 249,       // the sender gives a friend beside them an item, theirs alone to take (Trade: the item as in kReportDrop)
 
@@ -610,6 +614,7 @@ namespace Protocol
 		kStoryMove = 224,         // a planned story's scene or line takes another player somewhere (StoryMove, with the server's id): ours goes with them (0.35.0)
 		kStoryAsk = 228,          // a dedicated server, to one who offered: make the plan and send it, as a host's game does; with a number, to everyone: so many of its quests changed since the session was last played (StoryOffer; 0.35.0)
 		kStoryPicks = 226,        // the picks of a planned quest every game starts it with, or who is to make them (StoryPicks, with the server's id; 0.35.0)
+		kNpcName = 233,           // the name the session has for an NPC, cleaned (NpcName, with whose game said it); empty: none
 		kTrade = 250,             // an item given to one player (Trade): offered to its giver first, then waiting for its receiver; told to those two alone
 		kRadio = 235,             // who leads a radio station and what plays on it (RadioState, with the leader's id): each change, and to a joiner
 		kReportAsked = 246,       // a player writes a bug report: the moment for every log, and whether this player is asked for theirs (ReportAsked)
@@ -919,8 +924,8 @@ namespace Protocol
 		}
 
 		// These rules with the ones of a_asked that may change as the session runs. The rest stay as the session began with
-		// them: what they keep apart or bring together (the story's catch-up, loot, storage, the settlements' pieces) is set up
-		// as a game joins. Who may build has a message of its own (SetBuilders).
+		// them: what they keep apart or bring together (the story's catch-up, loot, storage, the shared workshop) is set up as
+		// a game joins. Who may build has a message of its own (SetBuilders).
 		[[nodiscard]] SessionRules WithLive(const SessionRules& a_asked) const
 		{
 			auto out = a_asked;
@@ -929,7 +934,6 @@ namespace Protocol
 			out.containerGifts = containerGifts;
 			out.sharedStorage = sharedStorage;
 			out.sharedWorkshop = sharedWorkshop;
-			out.shareGuestBuilds = shareGuestBuilds;
 			out.whoBuilds = whoBuilds;
 			return out.Clamped();
 		}
@@ -946,6 +950,7 @@ namespace Protocol
 		bool         sharedRadio = true;
 		float        groupVatsSpeed = 0.0f;  // 0 = off (TimeScaleBook::GroupSpeed)
 		std::uint8_t maxPlayers = 4;         // for those who join from now on: nobody is sent away
+		bool         saveSession = true;     // whether the server keeps the session on disk (Server::Options::saveSession)
 
 		bool operator==(const LiveRules&) const = default;
 	};
@@ -2637,6 +2642,24 @@ namespace Protocol
 		bool operator==(const NpcEquipment&) const = default;
 	};
 
+	// A name on the wire, in bytes of UTF-8. What may be in it, and how many characters: NpcNames::Clean (common/NpcNames.h).
+	inline constexpr std::size_t MAX_NPC_NAME_LENGTH = 128;
+
+	// The name a player gave an NPC: a robot at Automatron's robot workbench, or a companion of a mod that lets them
+	// be named. The game keeps it on the reference, which no friend's game reads. refId: a plugin's NPC or a spawn. name:
+	// empty when it has none (any more). changed (client -> server only): the sender's game saw it change while it looked,
+	// so it is its player's doing and replaces the session's. playerId is ignored client -> server. The text is one another
+	// player typed: the server takes it only as whole UTF-8 and cleans it, a game cleans it again, and neither logs it.
+	struct NpcName
+	{
+		std::uint32_t playerId = 0;
+		std::uint32_t refId = 0;
+		bool          changed = false;
+		std::string   name;
+
+		bool operator==(const NpcName&) const = default;
+	};
+
 	// Mods on one NPC's own reference: a robot has a few attach points (torso, head, two arms, legs, armor and paint on
 	// each).
 	inline constexpr std::size_t MAX_ACTOR_MODS = 48;
@@ -4241,6 +4264,7 @@ namespace Protocol
 			w.U8(a_msg.rules.sharedRadio ? 1 : 0);
 			w.F32(a_msg.rules.groupVatsSpeed);
 			w.U8(a_msg.rules.maxPlayers);
+			w.U8(a_msg.rules.saveSession ? 1 : 0);
 		}
 		return w.Data();
 	}
@@ -4260,6 +4284,7 @@ namespace Protocol
 			msg.rules.sharedRadio = r.U8() != 0;
 			msg.rules.groupVatsSpeed = r.F32();
 			msg.rules.maxPlayers = r.U8();
+			msg.rules.saveSession = r.U8() != 0;
 			if (!std::isfinite(msg.rules.groupVatsSpeed) || msg.rules.maxPlayers == 0) {
 				return std::nullopt;
 			}
@@ -7190,6 +7215,33 @@ namespace Protocol
 		for (float& v : msg.weight) {
 			v = std::clamp(v, 0.0f, 1.0f);
 		}
+		return msg;
+	}
+
+	// kReportNpcName or kNpcName.
+	inline std::vector<std::uint8_t> Encode(const NpcName& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.refId);
+		w.U8(a_msg.changed ? 1 : 0);
+		w.Str(a_msg.name, MAX_NPC_NAME_LENGTH);
+		return w.Data();
+	}
+
+	inline std::optional<NpcName> DecodeNpcName(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		NpcName msg;
+		msg.playerId = r.U32();
+		msg.refId = r.U32();
+		const auto changed = r.U8();
+		msg.name = r.Str(MAX_NPC_NAME_LENGTH);
+		if (!r.Ok() || !r.AtEnd() || changed > 1 || !IsActorRef(msg.refId)) {
+			return std::nullopt;
+		}
+		msg.changed = changed != 0;
 		return msg;
 	}
 
