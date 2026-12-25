@@ -376,10 +376,12 @@ namespace SafeSpots
 		bool Tumbling(RE::PlayerCharacter* a_player) { return static_cast<RE::ActorState&>(*a_player).knockState != 0; }
 
 		// Whether our player stands there in peace: nothing they would be put back into, and nowhere they may not be.
+		// Not asked: Actor::trespassing. The game leaves it set far from any place it could mean (both games in Sanctuary, a session
+		// apart one alone), and then no place on the way counted and everybody got up where they fell.
 		bool Calm(RE::PlayerCharacter* a_player)
 		{
 			using CharacterState = RE::IMovementState::CHARACTER_STATE;
-			return !a_player->IsDead(false) && !Tumbling(a_player) && !a_player->IsInCombat() && !GameStop::Now() && !a_player->trespassing &&
+			return !a_player->IsDead(false) && !Tumbling(a_player) && !a_player->IsInCombat() && !GameStop::Now() &&
 			       static_cast<const RE::IMovementState&>(*a_player).DoGetCharacterState() == CharacterState::kOnGround &&
 			       static_cast<int>(a_player->DoGetSitSleepState()) == 0 && !a_player->GetCurrentScene() &&
 			       InputLayers::Lets(RE::UserEvents::USER_EVENT_FLAG::kMovement);
@@ -402,7 +404,6 @@ namespace SafeSpots
 			say(Tumbling(a_player), "knocked down");
 			say(a_player->IsInCombat(), "in combat");
 			say(GameStop::Now(), "the game is stopped");
-			say(a_player->trespassing, "trespassing");
 			say(state != CharacterState::kOnGround, std::format("not on the ground ({})", static_cast<int>(state)));
 			say(static_cast<int>(a_player->DoGetSitSleepState()) != 0, "sitting or asleep");
 			say(scene != nullptr, std::format("in scene {:08X}", scene ? scene->GetFormID() : 0));
