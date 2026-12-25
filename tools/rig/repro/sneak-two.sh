@@ -26,7 +26,8 @@ level() { local v; v=$(field "$(sn host "$SID")" player2); is_int "$v" && echo "
 steady() { local i; for i in 1 2 3 4 5; do "$@"; sleep 0.5; done | sort -n | sed -n 3p; }
 eye() { dc vm "gfx HUDMenu root 3" >/dev/null; rlog vm 600 | grep -iE "gfx: [^ ]*(stealth|sneak)[^ ]* .*text='" | sed -E "s/.*text='([^']*)'.*/\1/" | grep . | tail -1; }
 skilled() { local p; for p in $PERKS; do dc vm "console player.$1 $p" >/dev/null; done; dc vm "console player.setav agility $2" >/dev/null; sleep 2; }
-crouch() { local w; for w in host vm; do dc $w "sneak on" >/dev/null; done; sleep 1.5; }
+# both down, and seen to be: an "on" sent right after an "off" can be lost
+crouch() { local w i; for w in host vm; do for i in 1 2 3 4; do dc $w "sneak on" >/dev/null; sleep 1.5; dc $w "refinfo 00000014" | grep -qE 'sneaking=(true|1)' && continue 2; done; verdict VOID "$BAD $w's player did not crouch"; done; }
 R=""
 back() { dc host "console set gamehour to 12" >/dev/null; dc host "pad unplug" >/dev/null; dc vm "pad unplug" >/dev/null; for p in $PERKS; do dc host "console player.removeperk $p" >/dev/null; done; dc vm "console $sb.enable" >/dev/null; dc host "sneak off" >/dev/null; dc vm "sneak off" >/dev/null; skilled removeperk 5; dc host "console $CODSWORTH.setplayerteammate 0" >/dev/null; [ -z "$R" ] || dc host "remove $R" >/dev/null; for w in host vm; do dc $w "pad unplug" >/dev/null; dc $w 'god on' >/dev/null; done; }
 on_end back
@@ -40,7 +41,7 @@ for w in host vm; do for a in $(dc $w 'actors 6000' | tr ';' '\n' | grep 'dead=f
 	[ "$a" = "$hb" ] || [ "$a" = "$sb" ] || [ "$a" = 00000014 ] || { dc $w "console $a.disable" >/dev/null; CLEARED="$CLEARED $w:$a"; }
 done; done; say "set-up: switched off for the run:${CLEARED:- nobody}"
 # raider <distance> [back]: one that stands still and only looks, set down that far to the east of the host (spawned anywhere it may land a street away). R
-to_start() { local w; for w in host vm; do dc $w "sneak off" >/dev/null; dc $w "pad unplug" >/dev/null; done; rwalk host $P0 40; rwalk vm $P1 40; for w in host vm; do dc $w "console player.setangle z 90" >/dev/null; done; crouch; }
+to_start() { local w; for w in host vm; do dc $w "sneak off" >/dev/null; dc $w "pad unplug" >/dev/null; done; sleep 2; rwalk host $P0 40; rwalk vm $P1 40; for w in host vm; do dc $w "console player.setangle z 90" >/dev/null; done; crouch; }
 raider() {
 	local r i k; rmark host made; rmark vm made; r=$(dc host "spawnenemies $RAIDER 1 600"); R=$(grep -oE 'ids=[0-9A-F]+' <<<"$r" | cut -d= -f2); [ -n "$R" ] || verdict VOID "no raider was made: $r"
 	dc host "console $R.setav aggression 0" >/dev/null; dc host "console $R.setav health 5000" >/dev/null
@@ -75,7 +76,7 @@ perks host removeperk 1; perks vm addperk 10; to_start
 
 # Alone, crouched side by side: both read HIDDEN. Then a raider in front who sees the friend: their line must still say so
 heye() { dc "$1" "gfx HUDMenu root 3" >/dev/null; rlog "$1" 600 | grep -iE "gfx: [^ ]*StealthText[^ ]* .*text='" | sed -E "s/.*text='([^']*)'.*/\1/" | grep . | tail -1; }
-sleep 7; E0=$(heye host); E1=$(heye vm); say "alone side by side: the host's line '$E0', the friend's '$E1'"
+sleep 7; E0=$(heye host); E1=$(heye vm); say "alone side by side: the host's line '$E0', the friend's '$E1'; crouched: $(for w in host vm; do dc $w "refinfo 00000014" | grep -oE 'sneaking=[a-z0-9]+'; done | paste -sd' ' -); the friend's own numbers: $(rlog host 3000 | grep 'is noticed by their own' | tail -1 | grep -oE 'agility=.*')"
 [ "$E0" = HIDDEN ] && [ "$E1" = HIDDEN ] || bad "alone together they don't both read HIDDEN (host '$E0', friend '$E1')"
 raider 700; sleep 2; S=$(steady level); E1=$(heye vm); say "a raider in front: his level for the friend ${S:-?}, the friend's line '$E1'"; is_int "$S" && [ "$S" -gt 0 ] || bad "the raider in front did not notice the friend"
 [ "$E1" != HIDDEN ] && [ -n "$E1" ] || bad "seen by a raider the friend's line says '$E1'"; off
