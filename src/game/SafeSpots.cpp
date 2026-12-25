@@ -169,6 +169,15 @@ namespace SafeSpots
 			return SafeSpot::Passes(a_layer, kind, PassedLayers()) ? Met{} : Met{ Met::kThing, a_ref ? a_ref->GetFormID() : 0, SafeSpot::Moves(kind) };
 		}
 
+		// The scene object a pick hit (bhkPickData::GetNiAVObject, +18789D0). It takes the hit asked about as well, as the engine's own
+		// callers pass it (+C93CB9): CommonLibF4 declares it without, and called so it read the hit from whatever the register held.
+		RE::NiAVObject* ObjectHit(RE::bhkPickData& a_pick)
+		{
+			using ObjectFn = RE::NiAVObject*(RE::bhkPickData*, const RE::hknpCollisionResult*);
+			static REL::Relocation<ObjectFn> get{ RE::ID::bhkPickData::GetNiAVObject };
+			return get(&a_pick, &a_pick.result);
+		}
+
 		// The engine's own pick (bhkWorld::PickObject, +1876060, through TESObjectCELL::Pick, +4CAB60).
 		Met Ray(RE::PlayerCharacter* a_player, const Point& a_from, const Point& a_to)
 		{
@@ -194,7 +203,7 @@ namespace SafeSpots
 					return {};
 				}
 				const auto layer = static_cast<std::uint32_t>(pick.result.hitBodyInfo.shapeCollisionFilterInfo.val().GetCollisionLayer());
-				const auto object = pick.GetNiAVObject();
+				const auto object = ObjectHit(pick);
 				if (const auto met = Judge(layer, object ? RE::TESObjectREFR::FindReferenceFor3D(object) : nullptr); met.what != Met::kNothing) {
 					return met;
 				}
