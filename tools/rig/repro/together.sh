@@ -67,6 +67,9 @@ if want load; then
 	apart; begin vm 2 && { sleep 1; rquicksave vm || bad "no quick save in a hug"; over "a quick save"; } || bad "the hug before the save did not begin"
 	apart; begin host 2 && { sleep 1; rquickload vm || bad "the quick load did not begin"; wait_ingame vm 60; wait_for 60 pup vm; sleep 6; over "the friend's quick load"; say "the friend after loading the save made in a hug: $(dc vm 'flags 00000014' | grep -oE 'lifeState=[0-9]+')"; rec 4; sleep 4; fetch after-load; } || bad "the hug before the load did not begin"
 fi
+if want leave; then
+	apart; begin host 2 && { sleep 1; dc vm "net leave" >/dev/null; wait_for 12 both_out || bad "after the friend left not both out (host $(in_ host), friend $(in_ vm))"; sleep 2.5; say "the friend left the session: host $(tg host); friend $(tg vm)"; for w in host vm; do free $w "the friend left"; done; } || bad "the hug before the friend left did not begin"
+fi
 for w in host vm; do rsince $w all | grep -E 'Together:' | cut -c1-170 | tail -30 | while read -r l; do say "$w: $l"; done; rsince $w all | grep -E '\[[WE]\]' | grep -v DevCommands | head -5 | cut -c1-200 | while read -r l; do say "$w: $l"; done; done
 [ -z "$BAD" ] || verdict YES "$BAD"
 verdict NO "all begun and ended as said; the looks are on film"
