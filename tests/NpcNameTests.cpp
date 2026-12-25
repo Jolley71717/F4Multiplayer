@@ -91,6 +91,9 @@ TEST("npc names: another player's text is cleaned of what the game would read as
 	CHECK(Clean("").empty());
 	CHECK(Clean("$$ <>").empty());
 	CHECK(Clean("$SETTINGS") == "SETTINGS");  // a translation key
+	CHECK(Clean("100% Bolt") == "100 Bolt");  // never part of a format
+	CHECK(Clean("%s%n%1$d") == "sn1d");
+	CHECK(Clean("%%").empty());
 	CHECK(Clean("a\nb\x01").find_first_of("\n\x01") == std::string::npos);
 	for (const std::string_view text : { "<font size='90'>Big</font>", "<Alias=Player>", "<img src='img://x'>", "&lt;b&gt;", "&amp;lt;", "&$lt;", "&<lt;", "\xFF\xFEx", "\xE2\x80\xAEtxt",
 			 "\xC2\x85x", "\xE2\x80\xA8x" }) {

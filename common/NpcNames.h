@@ -25,6 +25,7 @@ namespace NpcNames
 	// a_text as another player's game may show it: Name::Sanitize (whole UTF-8 characters, no control or hidden ones, no
 	// < or >, so neither HTML nor the game's <Alias=...> replacement is left), and besides
 	// - no $: the game's text fields look a $KEY up in the translation files;
+	// - no %: nothing says the game never puts such a text together with a format of its own;
 	// - no & that a ; follows: an HTML entity (&lt;) would be read back into the character left out above.
 	// At most MAX_CHARACTERS characters and Protocol::MAX_NPC_NAME_LENGTH bytes. "" when nothing is left.
 	[[nodiscard]] inline std::string Clean(std::string_view a_text)
@@ -33,7 +34,7 @@ namespace NpcNames
 		kept.reserve(a_text.size());
 		for (std::size_t at = 0; at < a_text.size(); ++at) {
 			const char c = a_text[at];
-			if (c == '$' || (c == '&' && a_text.find(';', at) != std::string_view::npos)) {
+			if (c == '$' || c == '%' || (c == '&' && a_text.find(';', at) != std::string_view::npos)) {
 				continue;
 			}
 			kept.push_back(c);

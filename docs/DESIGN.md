@@ -1929,7 +1929,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   The text is another player's. The message holds 128 bytes at most, and the server refuses what is not UTF-8. Server and
   game both clean it (`NpcNames::Clean`): no control, hidden or direction characters (nor the fillers and tags nothing is
   drawn for; a name of spaces alone is none), no `<` or `>` (HTML, `<Alias=...>`),
-  no `$` (a translation key), no `&` before a `;` (an entity), 64 characters at most. Twenty at once and one a second are
+  no `$` (a translation key), no `%` (a format), no `&` before a `;` (an entity), 64 characters at most. Twenty at once and one a second are
   taken from a player, and none for a spawn that is over, by its companion's owner either. No log line holds the text, only its length, and the lines that name a companion give its record's
   name (`NpcNaming::LogName`). Log: `NpcSync: <ref> (ours) has a name of <n> characters from our player: told` and
   `NpcSync: <ref> has a name of <n> characters in the session: shown here`. `net status`: `npcNames=said/put`. Dev
