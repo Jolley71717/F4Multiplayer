@@ -43,7 +43,7 @@ for w in host vm; do for a in $(dc $w 'actors 6000' | tr ';' '\n' | grep 'dead=f
 	[ "$a" = "$hb" ] || [ "$a" = "$sb" ] || [ "$a" = 00000014 ] || { dc $w "console $a.disable" >/dev/null; CLEARED="$CLEARED $w:$a"; }
 done; done; say "set-up: switched off for the run:${CLEARED:- nobody}"
 # `actors` lists the player's own cell only. Codsworth, a cell away, notices both by day, and switched off he comes back on: unconscious he notices nobody
-for w in host vm; do dc $w "console $CODSWORTH.setunconscious 1" >/dev/null; done; sleep 3; say "Codsworth out cold, his level for the host: $(field "$(sn host $CODSWORTH)" us)"
+if [ "$MODE" != companion ]; then for w in host vm; do dc $w "console $CODSWORTH.setunconscious 1" >/dev/null; done; sleep 3; say "Codsworth out cold, his level for the host: $(field "$(sn host $CODSWORTH)" us)"; fi
 # raider <distance> [back]: one that stands still and only looks, set down that far to the east of the host (spawned anywhere it may land a street away). R
 to_start() { local w; for w in host vm; do dc $w "sneak off" >/dev/null; dc $w "pad unplug" >/dev/null; done; sleep 2; rwalk host $P0 40; rwalk vm $P1 40; for w in host vm; do dc $w "console player.setangle z 90" >/dev/null; done; crouch; }
 raider() {
@@ -107,6 +107,8 @@ fi
 
 # The host's companion beside the friend: a stranger may be told of, a companion never, and the line says HIDDEN
 awake; dc host "console $CODSWORTH.setplayerteammate 1" >/dev/null; dc host "console $CODSWORTH.moveto $hb" >/dev/null; crouch; sleep 9
+# Knocked out before, he takes his time to come to
+for i in $(seq 30); do L=$(field "$(sn host "$CODSWORTH")" player2); is_int "$L" && [ "$L" -gt -1000 ] && break; sleep 2; done; say "Codsworth is awake: his level for the friend $L"
 # He must notice the friend, or the line proves nothing: the friend walks crouched to and fro
 L=""; for i in 1 2 3 4; do dc vm "pad stick l $([ $((i % 2)) = 1 ] && echo 1 || echo -1) 0 2500" >/dev/null; sleep 1.2; L=$(field "$(sn host "$CODSWORTH")" player2); C=$(field "$(sn vm "$CODSWORTH")" word); E2=$(eye); say "the host's companion Codsworth, the friend walking by: his level for them in the host's game $L, told $C; the friend's line says '$E2'"; is_int "$L" && [ "$L" -gt 0 ] && ! grep -qi hidden <<<"$E2" && break; sleep 1.5; done; dc vm "pad unplug" >/dev/null
 is_int "$L" && [ "$L" -gt 0 ] || bad "NOT SHOWN: the companion never noticed the friend ($L)"
