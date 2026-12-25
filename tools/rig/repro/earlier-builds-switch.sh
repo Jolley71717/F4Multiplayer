@@ -26,7 +26,7 @@ switch_() {   # switch_ <On|Off>: the host's row, on the page of the session opt
 turrets() { dc "$1" 'actors 6000' | tr ';' '\n' | grep -i turret | grep -v 'dead=true'; }
 count() { turrets "$1" | grep -c .; }
 piece() { dc host 'wspower copies' | grep -qE "[0-9A-F]{8}( \(not loaded\))?=[0-9]+:$1"; }
-back() { [ -n "$FOE" ] && dc host "console $FOE.kill" >/dev/null; switch_ Off >/dev/null; for r in $T $G; do dc vm "console $r.disable" >/dev/null; dc vm "console $r.markfordelete" >/dev/null; done; }
+back() { local f; for f in $FOE; do dc host "console $f.kill" >/dev/null; done; switch_ Off >/dev/null; for r in $T $G; do dc vm "console $r.disable" >/dev/null; dc vm "console $r.markfordelete" >/dev/null; done; }
 on_end back
 t0h=$(count host); t0v=$(count vm); say "turrets here before: host $t0h, friend $t0v"
 dc vm 'net leave' >/dev/null; sleep 6; [ "$(field "$(dc vm 'net status')" status)" != joined ] || verdict VOID "the friend did not leave"
@@ -35,9 +35,10 @@ T=$(dc vm "wsreport place $TURRET $BENCH" | grep -oE '[0-9A-F]{8}' | head -1); G
 sleep 2; for r in $T $G; do dc vm "wsfinish $r $BENCH" >/dev/null; sleep 1.5; done   # the engine's own placing steps: only now is it linked to the bench, as a built piece is
 say "alone, the friend built a turret $T and a generator $G"; rmark host sw; rmark vm sw; ops_vm_join >/dev/null || verdict VOID "the friend did not join again"
 sleep 12; piece "$G" && bad "with the setting off the generator is at the host already"; piece "$T" && bad "with the setting off the turret is a piece at the host already"
-FOE=$(dc host "spawnenemies $RAIDER 1 900" | grep -oE 'ids=[0-9A-F]+' | cut -d= -f2); say "a raider near (set-up): $FOE"
 one_h() { [ "$(count host)" = $((t0h + 1)) ]; }; both_one() { one_h && [ "$(count vm)" = $((t0v + 1)) ]; }
-wait_for 45 one_h && say "off: the host sees the friend's turret as an NPC: $(turrets host | tail -1 | cut -c1-120)" || say "off: the turret did not show at the host within 45 s (turrets there: $(count host)): did it fight? friend: $(turrets vm | tail -1 | cut -c1-140)"
+# a raider can blow itself up before the turret fires (2026-12-25): up to three, one after the other, until the host has seen the turret
+FOE=""; for try in 1 2 3; do one_h && break; f=$(dc host "spawnenemies $RAIDER 1 600" | grep -oE 'ids=[0-9A-F]+' | cut -d= -f2); FOE="$FOE $f"; say "a raider near (set-up): $f"; wait_for 30 one_h; done
+one_h && say "off: the host sees the friend's turret as an NPC: $(turrets host | tail -1 | cut -c1-120)" || say "off: the turret did not show at the host with three raiders (turrets there: $(count host)): did it fight? friend: $(turrets vm | tail -1 | cut -c1-140)"
 [ "$(count host)" -le $((t0h + 1)) ] || bad "off: $(count host) turrets at the host"
 SEEN=$(one_h && echo yes || echo no); switch_ On || bad "the host's switch did not turn on"
 got() { piece "$G" && piece "$T"; }; wait_for 40 got && say "on: both earlier pieces are at the host, the friend never left" || bad "40 s after the switch the host lacks a piece (generator $(piece "$G" && echo there || echo missing), turret $(piece "$T" && echo there || echo missing))"
