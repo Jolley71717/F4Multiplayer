@@ -25,6 +25,10 @@ namespace Hotkeys
 	// Actions triggered since the last call. Call once per frame from the main thread.
 	[[nodiscard]] std::vector<Action> Poll();
 
+	// The dev channel's press of a hotkey by name (chat, together, togetherlist): taken at the next Poll with no menu open, also
+	// while the game is not in front (a locked PC takes no key). False: no such name.
+	bool Press(std::string_view a_name);
+
 	// The key is down and the game window is in front (menus don't matter).
 	[[nodiscard]] bool Held(std::uint32_t a_vk);
 
