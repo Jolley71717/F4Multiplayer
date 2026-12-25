@@ -274,6 +274,10 @@ namespace Text
 		{ "workshop.rescued", "What you kept in a friend's container is in your inventory" },
 		{ "workshop.putaway", "Your own pieces that the host's settlement already shows are hidden for this session. They come back when it ends." },
 		{ "workshop.shared.built", "Built as the host's piece: on their grid, in their settlement" },
+		// Said once at a settlement: a friend builds there while the host is somewhere else.
+		{ "workshop.shared.waits", "The host isn't here: it becomes the host's piece once they come near. Until then it stays yours" },
+		{ "workshop.shared.edit_waits", "The host isn't here: their game does it once they come near" },
+		{ "workshop.shared.wire_waits", "That piece still waits for the host: it can be wired once the host has been here" },
 		{ "workshop.shared.wired", "Wired on the host's grid" },
 		{ "workshop.shared.not_owned", "This isn't a settlement the host owns: the piece is your own" },
 		{ "workshop.shared.host_away", "The host isn't near this settlement: the piece is your own" },
@@ -294,6 +298,8 @@ namespace Text
 		{ "workshop.shared.a_mod", "that DLC or mod" },
 		{ "workshop.shared.pending", "The host's game is building this: wait a moment" },
 		{ "workshop.shared.bench_unopened", "The host hasn't opened this settlement's workshop yet: the piece is your own" },
+		// To the host, once at a settlement: what a friend built there meanwhile is made now. {n}: how many pieces.
+		{ "workshop.shared.host_built", "{player} built here while you were away. Pieces: {n}" },
 		{ "workshop.shared.host_open_bench", "A friend tried to build at your settlement: open its workshop once so they can" },
 		{ "workshop.shared.figures", "The host's settlement: people {people}, food {food}, water {water}, power {power} (in use {used}), defense {safety}, beds {beds}, happiness {happiness}" },
 		{ "workshop.shared.edit_off", "The host doesn't let friends scrap or store their pieces here" },
