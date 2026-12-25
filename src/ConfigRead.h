@@ -274,6 +274,8 @@ namespace Config
 				a_settings.perPlayerLoot = detail::ParseBool(value);
 			} else if (key == "bCreatureKillMoves") {
 				a_settings.creatureKillMoves = detail::ParseBool(value);
+			} else if (key == "bGroupRestart") {
+				a_settings.groupRestart = detail::ParseBool(value);
 			} else if (key == "bFastLoading") {
 				a_settings.fastLoading = detail::ParseBool(value);
 			} else if (key == "iFastLoadingSeconds") {

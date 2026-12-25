@@ -175,6 +175,8 @@ down.bleed_out_loads_save = {n}秒以内に助け起こされないと死亡し�
 down.death_loads_save = 死亡すると最後のセーブデータがロードされます
 down.no_save = ダウン中はセーブできません
 down.everybody = 全員がダウンしました。
+down.group = 全員がダウンしました。最後の安全な場所から一緒に再開します。
+down.group_here = 全員がダウンしました。倒れた場所で立ち上がります。
 
 rules.host = ホストのルール：{rules}
 rules.host_usual = ホストのルール：標準のルール
@@ -614,6 +616,8 @@ menu.revive_out_of_combat = 戦闘外のみ助け起こし
 menu.revive_out_of_combat_what = フレンドが戦闘中でないときだけ助け起こせます（ホストの設定、すぐに反映）
 menu.downed_crawl = ダウン中の匍匐
 menu.downed_crawl_what = 実験的：ダウン中のプレイヤーが移動キーでゆっくり這います（ホストの設定、すぐに反映）
+menu.group_restart = 全員で再開
+menu.group_restart_what = 全員がダウンしたとき、セーブをロードせずに最後の安全な場所で立ち上がります（ホストの設定、すぐに反映）
 menu.save_on_down = ダウン時にセーブ
 menu.save_on_down_what = 誰かがダウンするとオートセーブされ、死亡するとその時点からロードされます（ホストの設定、すぐに反映）
 menu.container_gifts = コンテナで武器と防具を共有

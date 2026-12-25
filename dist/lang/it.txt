@@ -161,6 +161,8 @@ down.bleed_out_loads_save = Se nessuno ti rialza entro {n} secondi, muori e il g
 down.death_loads_save = Se muori, il gioco carica il tuo ultimo salvataggio
 down.no_save = Non puoi salvare mentre sei a terra
 down.everybody = Siete tutti a terra.
+down.group = Eravate tutti a terra. Ripartite insieme dall'ultimo punto sicuro.
+down.group_here = Eravate tutti a terra. Ti rialzi dove sei caduto.
 
 rules.host = Regole dell'host: {rules}
 rules.host_usual = Regole dell'host: quelle abituali
@@ -596,6 +598,8 @@ menu.revive_out_of_combat = Soccorso solo fuori dal combattimento
 menu.revive_out_of_combat_what = gli amici possono rialzarti solo se non stanno combattendo (impostazione dell'host, subito)
 menu.downed_crawl = Strisciare a terra
 menu.downed_crawl_what = sperimentale: un giocatore a terra striscia lentamente con i tasti di movimento (impostazione dell'host, subito)
+menu.group_restart = Ripartire insieme
+menu.group_restart_what = se siete tutti a terra, vi rialzate nell'ultimo punto sicuro invece di caricare un salvataggio (impostazione dell'host, subito)
 menu.save_on_down = Salva alla caduta
 menu.save_on_down_what = il gioco di tutti si salva in automatico quando un giocatore cade, così una morte ricarica quel momento (impostazione dell'host, subito)
 menu.container_gifts = Condividi armi e armature nei contenitori

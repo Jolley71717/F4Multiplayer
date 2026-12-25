@@ -9660,11 +9660,10 @@ Nobody may be left in one:
 `TogetherTests.cpp` runs four games and the server with every line as slow as it likes, players leaving with their words on
 the way and loads in between: both sides agree once everything has arrived, and after a stop nobody is in one.
 
-## The whole group down (common/GroupBook.h, src/game/SafeSpot.h, src/game/DownRules.h)
+## The whole group down (common/GroupBook.h, src/game/SafeSpot.h, src/game/SafeSpots.cpp, src/game/DownRules.h)
 
-The rules and the server's half, taken over from SkyrimCoop. The game's half is not written: no game keeps the way walked,
-sends an offer or takes a start yet, and no ini key turns the rule on. The host's rule is `groupRestart` in
-`SessionRules` (off), and changes as the session runs like the others.
+The rules are taken over from SkyrimCoop. The host's rule is `bGroupRestart` (`groupRestart` in `SessionRules`, off), and
+changes as the session runs like the others.
 
 With everybody down nobody can help, and each would die and load an old save of their own. With the rule on the group
 starts again together at the last safe spot instead: no death, no load, no save.
@@ -9689,7 +9688,18 @@ revive is counted. A move that hasn't come after 10 seconds of play leaves nobod
 
 **The way back** (`SafeSpot::Way`) keeps the places our player walked, and looks along them again when they are down. What
 stands in the way now shut behind them, and nothing beyond it is taken. After three starts within two minutes of each other
-there is no fourth (`SafeSpot::Starts`). The width of the body and the collision layers from 48 up must still be read in our game.
+there is no fourth (`SafeSpot::Starts`).
+
+**The casts** (`SafeSpots`). The ground is asked for with the engine's pick (`TESObjectCELL::Pick`, +4CAB60) and a step with a ball
+of the player's own width swept by `hknpWorld::castShape` (+12A52C0), under the world's read lock and with the world's own
+filter, as the engine's pick does it. Both ask on the character controllers' layer in our player's group, so they meet what
+stops a player. Trigger volumes, sensors and the layers whose record the character controllers' record doesn't name are
+passed, read from the load order's own records. A door that is locked or blocked is shut, any other is a way through. The search for a
+spot takes at most 8 casts a frame. A place is safe with its cell attached, nobody hostile and no trap, mine or hazard near.
+
+**Being put there** (`SafeSpot::Landing`). `Actor::SetPosition` (+C60B50) while still down, once our player has stopped tumbling, and
+again if something takes them away. They get up when they have lain there for 300 ms. If the spot isn't loaded here they get up where
+they lie. Health is what the rule gives after a help-up.
 
 ## Status (2026-10-09)
 

@@ -186,7 +186,7 @@ TEST("settings rows: every setting in the settings file is in the menu or on the
 	}
 	// The ones the issue asked for are in it: every session rule the host's ini sends is a row of Session options.
 	for (const auto key : { "bRevive", "iBleedOutSeconds", "fReviveSeconds", "iReviveHealth", "iMaxRevives", "iReviveWindowMinutes", "iReviveCooldownSeconds",
-			 "bReviveOutOfCombat", "bDownedCrawl", "bRealTimeVats", "bShareGuestBuilds", "bSharedStorage", "bSharedWorkshop", "bSharedWorkshopEdit",
+			 "bReviveOutOfCombat", "bDownedCrawl", "bGroupRestart", "bRealTimeVats", "bShareGuestBuilds", "bSharedStorage", "bSharedWorkshop", "bSharedWorkshopEdit",
 			 "bContainerGifts", "bSaveOnDown", "sNpcLevel", "sLegendaryDifficulty", "sQuests", "iCatchUpXp", "iGroupDifficulty", "bPerPlayerLoot", "sWhoBuilds" }) {
 		const auto row = RowOf(key);
 		CHECK(row && UiSettingsRows::IsHost(row->page));

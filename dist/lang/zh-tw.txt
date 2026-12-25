@@ -160,6 +160,8 @@ down.bleed_out_loads_save = 如果 {n} 秒內沒人扶起你，你會死亡，�
 down.death_loads_save = 如果你死亡，遊戲會讀取你最近的存檔
 down.no_save = 倒下時無法存檔
 down.everybody = 所有人都倒下了。
+down.group = 所有人都倒下了。你們將在最後的安全地點一起重新開始。
+down.group_here = 所有人都倒下了。你在倒下的地方重新站起。
 
 rules.host = 主機的規則：{rules}
 rules.host_usual = 主機的規則：預設規則
@@ -595,6 +597,8 @@ menu.revive_out_of_combat = 僅限戰鬥外扶起
 menu.revive_out_of_combat_what = 好友只有在沒有戰鬥時才能扶你起來（主機的設定，立即生效）
 menu.downed_crawl = 倒下時爬行
 menu.downed_crawl_what = 實驗性：倒下的玩家可用移動鍵緩慢爬行（主機的設定，立即生效）
+menu.group_restart = 一起重新開始
+menu.group_restart_what = 所有人都倒下時，會在最後的安全地點重新站起，而不是讀取存檔（主機的設定，立即生效）
 menu.save_on_down = 倒下時存檔
 menu.save_on_down_what = 有人倒下時所有人的遊戲自動存檔，這樣死亡會讀取那一刻（主機的設定，立即生效）
 menu.container_gifts = 在容器中共享武器與護甲

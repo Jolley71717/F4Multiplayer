@@ -1373,6 +1373,11 @@ namespace Session
 					Downed::ApplyRevive(*msg);
 				}
 				break;
+			case MessageType::kGroupDown:
+				if (const auto msg = Protocol::DecodeGroupDown(a_data)) {
+					Downed::StartAgain(*msg);
+				}
+				break;
 			case MessageType::kQuestDone:
 				if (const auto msg = Protocol::DecodeQuestDone(a_data)) {
 					QuestSync::ApplyDone(*msg);

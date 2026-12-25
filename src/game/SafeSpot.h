@@ -11,8 +11,8 @@
 #include <vector>
 
 // The last safe spot (docs/DESIGN.md, "The whole group down"), the parts with no game in them: the way our player walked,
-// and which place on it they start again from when the whole group is down. SkyrimCoop's SafeSpot.h; the game's side is not
-// written yet. The sizes are Skyrim's (its units and its human body are near enough ours) until they are read in our game.
+// and which place on it they start again from when the whole group is down. SkyrimCoop's SafeSpot.h; the game's side is
+// SafeSpots.cpp. The sizes are Skyrim's, whose units and human body are near enough ours; the body's width is our player's own.
 //
 // The way is kept as places STEP apart, in one interior or one worldspace: another one begins it anew. Between two of them our
 // player is looked at each frame, too. As a place is kept, a ball swept along the step to it says how it was walked: straight (nothing in
@@ -113,6 +113,32 @@ namespace SafeSpot
 	}
 
 	[[nodiscard]] constexpr bool Moves(Kind a_kind) { return a_kind == Kind::kShut || a_kind == Kind::kActivator; }
+
+	// What the layer alone says a body is: people and their parts, and what is loose or flies. None: the reference says it.
+	[[nodiscard]] constexpr std::optional<Kind> KindOfLayer(std::uint32_t a_layer)
+	{
+		switch (a_layer) {
+		case 8:   // biped
+		case 30:  // character controller
+		case 32:  // dead biped
+		case 33:  // biped without a character controller
+		case 56:  // the bumper on a character controller (L_CHARBUMPER, a record of Fallout4.esm)
+			return Kind::kActor;
+		case 5:   // weapon
+		case 6:   // projectile
+		case 7:   // spell
+		case 11:  // water: they swim, and the ground is under it
+		case 19:  // debris
+		case 20:
+		case 25:  // shell casing
+			return Kind::kLoose;
+		default:
+			return std::nullopt;
+		}
+	}
+
+	// The exterior cell a coordinate is in.
+	[[nodiscard]] inline int GridOf(float a_coord) { return static_cast<int>(std::floor(a_coord / 4096.0f)); }
 
 	// A look: where, and how wide the ball is for which the piece to it was clear as it was walked.
 	struct Look
@@ -318,6 +344,60 @@ namespace SafeSpot
 		Place              place;
 		std::deque<Sample> samples;
 		std::vector<Look>  looks;  // since the last place kept
+	};
+
+	// Our downed player put at the new start. One still tumbling is not put there yet: the engine's get-up lays them where
+	// their body came to rest, and a move made before that was undone (seen in SkyrimCoop's game). They are there once they have
+	// lain there for SETTLE, and are put there again when something took them away.
+	class Landing
+	{
+	public:
+		static constexpr float NEAR_ENOUGH = 150.0f;
+		static constexpr auto  SETTLE = 300ms;
+		static constexpr auto  PUT_EVERY = 500ms;
+
+		enum class Do
+		{
+			kNothing,
+			kPut,
+			kThere,  // there, or no move was asked for
+		};
+
+		void Begin(const Point& a_to)
+		{
+			to = a_to;
+			putAt.reset();
+		}
+		void Clear()
+		{
+			to.reset();
+			putAt.reset();
+		}
+		[[nodiscard]] Do Frame(const Point& a_at, bool a_tumbling, Clock::time_point a_now)
+		{
+			if (!to) {
+				return Do::kThere;
+			}
+			if (a_tumbling) {
+				putAt.reset();
+				return Do::kNothing;
+			}
+			const bool there = Between(*to, a_at) <= NEAR_ENOUGH;
+			if (!putAt || (!there && a_now - *putAt >= PUT_EVERY)) {
+				putAt = a_now;
+				return Do::kPut;
+			}
+			if (there && a_now - *putAt >= SETTLE) {
+				Clear();
+				return Do::kThere;
+			}
+			return Do::kNothing;
+		}
+		[[nodiscard]] const std::optional<Point>& To() const { return to; }
+
+	private:
+		std::optional<Point>             to;
+		std::optional<Clock::time_point> putAt;
 	};
 
 	// New starts in a row: a spot that is none (they fall again at once) must not go round for ever.

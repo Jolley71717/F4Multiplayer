@@ -160,6 +160,8 @@ down.bleed_out_loads_save = Si nadie te levanta en {n} s, mueres y el juego carg
 down.death_loads_save = Si mueres, el juego carga tu última partida guardada
 down.no_save = No puedes guardar mientras estás caído
 down.everybody = Todos cayeron.
+down.group = Todos cayeron. Empiezan de nuevo juntos en el último lugar seguro.
+down.group_here = Todos cayeron. Te levantas donde caíste.
 
 rules.host = Reglas del anfitrión: {rules}
 rules.host_usual = Reglas del anfitrión: las habituales
@@ -595,6 +597,8 @@ menu.revive_out_of_combat = Levantar solo fuera de combate
 menu.revive_out_of_combat_what = los amigos solo pueden levantarte si no están peleando (opción del anfitrión, al instante)
 menu.downed_crawl = Arrastrarse caído
 menu.downed_crawl_what = experimental: un jugador caído se arrastra despacio con las teclas de movimiento (opción del anfitrión, al instante)
+menu.group_restart = Empezar de nuevo juntos
+menu.group_restart_what = si todos caen, se levantan en el último lugar seguro en vez de cargar una partida (opción del anfitrión, al instante)
 menu.save_on_down = Guardar al caer
 menu.save_on_down_what = el juego de todos se guarda automáticamente cuando alguien cae, así que una muerte carga ese momento (opción del anfitrión, al instante)
 menu.container_gifts = Compartir armas y armaduras en contenedores

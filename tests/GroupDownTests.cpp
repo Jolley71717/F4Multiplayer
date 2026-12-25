@@ -1,5 +1,6 @@
 #include "Test.h"
 
+#include "ConfigRead.h"
 #include "FormTranslate.h"
 #include "GroupBook.h"
 #include "Protocol.h"
@@ -1491,4 +1492,67 @@ TEST("group down: whatever the server says or doesn't, and whenever it comes, ev
 	CHECK(started > 500);
 	CHECK(refused > 100);
 	CHECK(bledOut > 500);
+}
+
+// ---- put at the new start ----
+
+TEST("group down, put there: one still tumbling is put there only once they lie still, and is there after lying there a while")
+{
+	using Do = SafeSpot::Landing::Do;
+	const Point       spot{ 1000.0f, 0.0f, 0.0f };
+	const Point       fell{};
+	SafeSpot::Landing landing;
+	auto              t = Clock::time_point{ 1000s };
+	CHECK(landing.Frame(fell, false, t) == Do::kThere);  // no move asked for
+	landing.Begin(spot);
+	for (int i = 0; i < 20; ++i, t += FRAME) {
+		CHECK(landing.Frame(fell, true, t) == Do::kNothing);
+	}
+	CHECK(landing.Frame(fell, false, t) == Do::kPut);
+	CHECK(landing.Frame(spot, false, t += FRAME) == Do::kNothing);
+	CHECK(landing.Frame(spot, false, t += SafeSpot::Landing::SETTLE) == Do::kThere);
+	CHECK(!landing.To());
+}
+
+TEST("group down, put there: taken back to where they fell, they are put there again, not each frame, and not told as there")
+{
+	using Do = SafeSpot::Landing::Do;
+	const Point       spot{ 1000.0f, 0.0f, 0.0f };
+	SafeSpot::Landing landing;
+	auto              t = Clock::time_point{ 1000s };
+	landing.Begin(spot);
+	int puts = 0;
+	for (const auto end = t + 2s; t < end; t += FRAME) {
+		const auto what = landing.Frame({}, false, t);
+		CHECK(what != Do::kThere);
+		puts += what == Do::kPut;
+	}
+	CHECK(puts == 4);
+	// Tumbling again where they were put: the time there starts over.
+	CHECK(landing.Frame(spot, true, t) == Do::kNothing);
+	CHECK(landing.Frame(spot, false, t += FRAME) == Do::kPut);
+	CHECK(landing.Frame(spot, false, t += FRAME) == Do::kNothing);
+	landing.Clear();
+	CHECK(landing.Frame({}, false, t) == Do::kThere);
+}
+
+TEST("group down, the way: a layer tells people and loose things apart from walls, and a place its cell")
+{
+	CHECK(SafeSpot::KindOfLayer(30) == SafeSpot::Kind::kActor);
+	CHECK(SafeSpot::KindOfLayer(56) == SafeSpot::Kind::kActor);
+	CHECK(SafeSpot::KindOfLayer(19) == SafeSpot::Kind::kLoose);
+	for (const auto layer : { 1u, 2u, 13u, 17u, 27u }) {
+		CHECK(!SafeSpot::KindOfLayer(layer));
+	}
+	CHECK(SafeSpot::GridOf(0.0f) == 0);
+	CHECK(SafeSpot::GridOf(4095.0f) == 0);
+	CHECK(SafeSpot::GridOf(-1.0f) == -1);
+	CHECK(SafeSpot::GridOf(-4096.0f) == -1);
+}
+
+TEST("group down: the ini's bGroupRestart turns the rule on")
+{
+	Config::Settings settings;
+	Config::Read("bGroupRestart = true\n", settings, [](bool, const std::string&) {});
+	CHECK(HostRules::FromSettings(settings).groupRestart);
 }

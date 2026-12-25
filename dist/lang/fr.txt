@@ -164,6 +164,8 @@ down.bleed_out_loads_save = Si personne ne vous relève dans les {n} s, vous mou
 down.death_loads_save = Si vous mourez, le jeu charge votre dernière sauvegarde
 down.no_save = Vous ne pouvez pas sauvegarder tant que vous êtes à terre
 down.everybody = Tout le monde est à terre.
+down.group = Tout le monde était à terre. Vous repartez ensemble du dernier endroit sûr.
+down.group_here = Tout le monde était à terre. Vous vous relevez là où vous êtes tombé.
 
 rules.host = Règles de l'hôte : {rules}
 rules.host_usual = Règles de l'hôte : les règles habituelles
@@ -599,6 +601,8 @@ menu.revive_out_of_combat = Relever hors combat seulement
 menu.revive_out_of_combat_what = les amis ne peuvent vous relever que s'ils ne combattent pas (réglage de l'hôte, immédiat)
 menu.downed_crawl = Ramper à terre
 menu.downed_crawl_what = expérimental : un joueur à terre rampe lentement avec les touches de déplacement (réglage de l'hôte, immédiat)
+menu.group_restart = Repartir ensemble
+menu.group_restart_what = si tout le monde est à terre, vous vous relevez au dernier endroit sûr au lieu de charger une sauvegarde (réglage de l'hôte, immédiat)
 menu.save_on_down = Sauvegarder à la chute
 menu.save_on_down_what = le jeu de tous se sauvegarde automatiquement quand un joueur tombe, donc une mort recharge ce moment (réglage de l'hôte, immédiat)
 menu.container_gifts = Partager armes et armures dans les conteneurs

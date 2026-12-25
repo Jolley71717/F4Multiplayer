@@ -242,6 +242,7 @@ namespace UiSettingsRows
 			[](const Config::Settings& a_s) { return detail::Number(a_s.reviveCooldownSeconds); } },
 		{ "menu.revive_out_of_combat", "menu.revive_out_of_combat_what", "bReviveOutOfCombat", Page::kRulesDown, Applies::kNow, ON_OFF },
 		{ "menu.downed_crawl", "menu.downed_crawl_what", "bDownedCrawl", Page::kRulesDown, Applies::kNow, ON_OFF },
+		{ "menu.group_restart", "menu.group_restart_what", "bGroupRestart", Page::kRulesDown, Applies::kNow, ON_OFF },
 		{ "menu.save_on_down", "menu.save_on_down_what", "bSaveOnDown", Page::kRulesDown, Applies::kNow, ON_OFF },
 
 		{ "menu.per_player_loot", "menu.per_player_loot_what", "bPerPlayerLoot", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },

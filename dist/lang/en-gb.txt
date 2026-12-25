@@ -177,6 +177,8 @@ down.bleed_out_loads_save = If nobody helps you up in {n} seconds, you die and t
 down.death_loads_save = If you die, the game loads your last save
 down.no_save = You can't save while you're down
 down.everybody = Everybody is down.
+down.group = Everybody was down. You start again together at the last safe spot.
+down.group_here = Everybody was down. You get up again where you fell.
 
 # --- The host's rules for being down, as a joiner is told them ---
 rules.host = Host's rules: {rules}
@@ -616,6 +618,8 @@ menu.revive_out_of_combat = Help only out of combat
 menu.revive_out_of_combat_what = friends can help you up only while they are not fighting (host's setting, at once)
 menu.downed_crawl = Crawl while down
 menu.downed_crawl_what = experimental: a downed player crawls slowly with the movement keys (host's setting, at once)
+menu.group_restart = Start again together
+menu.group_restart_what = with everybody down, you all get up again at the last safe spot instead of loading a save (host's setting, at once)
 menu.save_on_down = Save when downed
 menu.save_on_down_what = everyone's game autosaves as they go down, so a death loads that moment (host's setting, at once)
 menu.container_gifts = Share weapons and armour in containers

@@ -44,6 +44,9 @@ namespace Downed
 	// A friend helped us up (playerId = the friend).
 	void ApplyRevive(const Protocol::Revive& a_revive);
 
+	// The server's word: everybody is down, and our player starts again with the group (SessionRules::groupRestart).
+	void StartAgain(const Protocol::GroupDown& a_msg);
+
 	// A friend's downed state, from their status.
 	void SetFriendDown(std::uint32_t a_id, bool a_down);
 	void OnPlayerLeft(std::uint32_t a_id);

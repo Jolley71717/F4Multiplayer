@@ -160,6 +160,8 @@ down.bleed_out_loads_save = Hilft dir in {n} Sek. niemand auf, stirbst du und da
 down.death_loads_save = Stirbst du, lädt das Spiel deinen letzten Spielstand
 down.no_save = Du kannst nicht speichern, solange du am Boden bist
 down.everybody = Alle liegen am Boden.
+down.group = Alle lagen am Boden. Ihr fangt zusammen an der letzten sicheren Stelle neu an.
+down.group_here = Alle lagen am Boden. Du stehst dort wieder auf, wo du gefallen bist.
 
 rules.host = Regeln des Hosts: {rules}
 rules.host_usual = Regeln des Hosts: die üblichen
@@ -595,6 +597,8 @@ menu.revive_out_of_combat = Nur außerhalb von Kämpfen helfen
 menu.revive_out_of_combat_what = Freunde können dir nur aufhelfen, solange sie nicht kämpfen (Einstellung des Hosts, sofort)
 menu.downed_crawl = Kriechen im Liegen
 menu.downed_crawl_what = Experimentell: Ein niedergestreckter Spieler kriecht langsam mit den Bewegungstasten (Einstellung des Hosts, sofort)
+menu.group_restart = Gemeinsam neu anfangen
+menu.group_restart_what = Liegen alle am Boden, steht ihr an der letzten sicheren Stelle wieder auf, statt einen Spielstand zu laden (Einstellung des Hosts, sofort)
 menu.save_on_down = Speichern beim Niedergehen
 menu.save_on_down_what = Das Spiel aller speichert automatisch, wenn jemand niedergeht, ein Tod lädt also diesen Moment (Einstellung des Hosts, sofort)
 menu.container_gifts = Waffen und Rüstung in Behältern teilen

@@ -162,6 +162,8 @@ down.bleed_out_loads_save = Jeśli nikt nie pomoże ci wstać w ciągu {n} s, zg
 down.death_loads_save = Jeśli zginiesz, gra wczyta twój ostatni zapis
 down.no_save = Nie możesz zapisać gry, gdy jesteś powalony
 down.everybody = Wszyscy leżą.
+down.group = Wszyscy leżeli. Zaczynacie razem od ostatniego bezpiecznego miejsca.
+down.group_here = Wszyscy leżeli. Wstajesz tam, gdzie cię powalono.
 
 rules.host = Zasady hosta: {rules}
 rules.host_usual = Zasady hosta: domyślne
@@ -597,6 +599,8 @@ menu.revive_out_of_combat = Pomoc tylko poza walką
 menu.revive_out_of_combat_what = znajomi mogą cię podnieść tylko wtedy, gdy sami nie walczą (ustawienie hosta, od razu)
 menu.downed_crawl = Czołganie w powaleniu
 menu.downed_crawl_what = eksperyment: powalony gracz powoli czołga się klawiszami ruchu (ustawienie hosta, od razu)
+menu.group_restart = Wspólny nowy start
+menu.group_restart_what = gdy wszyscy leżą, wstajecie w ostatnim bezpiecznym miejscu zamiast wczytywać zapis (ustawienie hosta, od razu)
 menu.save_on_down = Zapis przy powaleniu
 menu.save_on_down_what = gra wszystkich zapisuje się automatycznie, gdy ktoś pada, więc śmierć wczytuje ten moment (ustawienie hosta, od razu)
 menu.container_gifts = Udostępniaj broń i pancerze w pojemnikach
