@@ -6766,10 +6766,16 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   Friends are not sent the crouch flag while the player is down or getting up, and a stand-in that
   gets up is told its sneak state again 2 s later, so it is not left crouched.
   45 s or giving up (the last friend leaving, or a dropped connection, changes nothing until then; a friend back in
-  time can still help): essential off (base form and the character's own flag)
+  time can still help), or 2 s with every friend in the session down or dead too: essential off (base form and the
+  character's own flag)
   and `player.kill`; essential stays off until they are dead or the game stands them up, and the
   kill is repeated every 2 s while they are still alive and down. The rules are in
-  src/game/DownRules.h (tested). Both flags are cleared for a save; a save made while down stands
+  src/game/DownRules.h (tested). Each game works out for itself that nobody is left (`DownRules::NobodyLeft`), from the
+  `downed` and health in its friends' statuses. A friend who loads, or whose status since the load isn't here yet, counts as
+  able to help, as does one on their feet anywhere; the 2 s stand still in a menu and start over when somebody can help
+  again (a helper hit as their help-up goes out hasn't lost it). A player the game has down for a script (DiMA's memories)
+  is told as hurt, no longer as dead. "Everybody is down." on the HUD: to the last one down as they go down, in place of the lines about help
+  (`tellEverybody`, `tellHelp`; those follow if somebody can help after all), to the others as their down ends; `everybodyDown=` in `rules`. Both flags are cleared for a save; a save made while down stands
   the player up when it's loaded. A stand-in never dies in our game while its friend lives: it is
   essential through its reference's own override from the moment it is placed (`Puppets::MakeEssential`,
   `ExtraDataList::OverrideEssential`), so a lethal blow from anything here (an NPC, an explosion, a fall,

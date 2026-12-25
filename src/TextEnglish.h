@@ -205,6 +205,7 @@ namespace Text
 		{ "down.bleed_out_loads_save", "If nobody helps you up in {n} seconds, you die and the game loads your last save" },
 		{ "down.death_loads_save", "If you die, the game loads your last save" },
 		{ "down.no_save", "You can't save while you're down" },
+		{ "down.everybody", "Everybody is down." },
 
 		// --- The host's rules for being down and per-player loot, as a joiner is told them (HostRules::Summary) ---
 		{ "rules.host", "Host's rules: {rules}" },
