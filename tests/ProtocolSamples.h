@@ -584,6 +584,7 @@ namespace ProtocolSamples
 		}
 		for (const auto type : { MT::kReportTogether, MT::kTogether }) {
 			s.push_back({ "Together(ask)", Encode(Together{ TogetherWord::kAsk, TogetherKind::kHug, 2, 0, 7 }, type), D(DecodeTogether) });
+			s.push_back({ "Together(kiss)", Encode(Together{ TogetherWord::kYes, TogetherKind::kKiss, 2, 5, 0 }, type), D(DecodeTogether) });
 			s.push_back({ "Together(begun)", Encode(Together{ TogetherWord::kBegun, TogetherKind::kHands, 2, 5, 7 }, type), D(DecodeTogether) });
 			s.push_back({ "Together(stop)", Encode(Together{ TogetherWord::kStop, TogetherKind::kNone, 0, 0, 0 }, type), D(DecodeTogether) });
 		}

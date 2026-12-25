@@ -90,7 +90,8 @@ TEST("head reach: what lies between two turns leads from the one to the other, h
 
 TEST("head reach: two mouths meet in one place, face to face, whoever is asked first")
 {
-	const Settings settings;
+	Settings settings;
+	settings.gap = 0.0f;
 	const auto     one = HeadOf(ONE);
 	const auto     other = HeadOf(OTHER);
 	const auto     here = Meet(one, other, settings);
@@ -114,6 +115,12 @@ TEST("head reach: two mouths meet in one place, face to face, whoever is asked f
 	REQUIRE(wide);
 	CHECK(std::abs(Length(wide->one.mouth - wide->other.mouth) - 3.0f) < 1e-3f);
 	CHECK(Length(wide->one.mouth - one.place) < Length(wide->other.mouth - one.place));  // each on its own side
+	// As built the lips press together a little: each a bit past the middle, never by the 1.2 that cut into the faces.
+	const auto built = Meet(one, other, {});
+	REQUIRE(built);
+	const float into = Dot(built->one.mouth - built->other.mouth, AheadOf(built->one.head));
+	CHECK(into > 0.3f && into < 1.0f);
+	CHECK(Close((built->one.mouth + built->other.mouth) * 0.5f, here->one.mouth, 1e-3f));
 }
 
 TEST("head reach: each head leans to its own right, so the noses pass each other")

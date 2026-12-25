@@ -24,6 +24,7 @@
 #include <format>
 #include <map>
 #include <utility>
+#include <vector>
 
 namespace Together
 {
@@ -38,6 +39,8 @@ namespace Together
 		// The game's own hug, two files of a pair of furniture nobody could be put into (IdleFile.h).
 		constexpr const char* HUG_RIGHT_FILE = R"(Actors\Character\Animations\Furniture\CoupleHolding\NPC1\SyncIdle.hkx)";
 		constexpr const char* HUG_LEFT_FILE = R"(Actors\Character\Animations\Furniture\CoupleHolding\NPC2\SyncIdle.hkx)";
+
+		const char* HugFile(Pose a_pose) { return TogetherPose::IsRightSide(a_pose) ? HUG_RIGHT_FILE : HUG_LEFT_FILE; }
 
 		constexpr auto  AWAY_WAIT = std::chrono::milliseconds{ 1500 };  // for a weapon to be put away, at most
 		constexpr auto  WALK_ON = std::chrono::milliseconds{ 1000 };
@@ -222,7 +225,8 @@ namespace Together
 			}
 			const auto player = Player();
 			const auto figure = FigureOf(a_friend);
-			if (!player || !figure || !SafeSpots::WayTo(player, { figure->data.location.x, figure->data.location.y, figure->data.location.z })) {
+			const bool there = own && own->with.playerId == a_friend && Protocol::GoesOver(own->with.kind, a_kind);  // in each other's arms
+			if (!player || !figure || (!there && !SafeSpots::WayTo(player, { figure->data.location.x, figure->data.location.y, figure->data.location.z }))) {
 				Hud::Notify(Text::Get("together.no_way"));
 				return;
 			}
@@ -252,8 +256,8 @@ namespace Together
 		{
 			auto& one = shown[a_player];
 			if (one.pose != a_pose) {
-				if (TogetherPose::IsHand(one.pose) && TogetherPose::IsHand(a_pose)) {
-					one.pose = a_pose;  // the other hand
+				if (TogetherPose::GoesOn(one.pose, a_pose)) {
+					one.pose = a_pose;
 				} else {
 					if (const auto figure = TogetherPose::IsHug(one.pose) ? FigureOf(a_player) : nullptr) {
 						static_cast<void>(IdleFile::Stop(figure));
@@ -375,15 +379,15 @@ namespace Together
 						return;
 					}
 					one.stood = a_now;
-					if (one.with.kind == TogetherKind::kHug) {
-						pose = TogetherPose::HugOf(localId, friendId);
-						REX::INFO("Together: our player's hug: {}", IdleFile::Play(a_player, pose == Pose::kHugRight ? HUG_RIGHT_FILE : HUG_LEFT_FILE, true));
+					if (TogetherPose::InHug(one.with.kind)) {
+						REX::INFO("Together: our player's hug: {}", IdleFile::Play(a_player, HugFile(TogetherPose::HugOf(one.with.kind, localId, friendId)), true));
 					} else {
 						pose = Pose::kHighFive;
 					}
 				}
-				if (one.with.kind == TogetherKind::kHug) {
-					theirs = TogetherPose::HugOf(friendId, localId);
+				if (TogetherPose::InHug(one.with.kind)) {
+					pose = TogetherPose::HugOf(one.with.kind, localId, friendId);  // each frame: a hug may become a kiss
+					theirs = TogetherPose::HugOf(one.with.kind, friendId, localId);
 				} else {
 					const auto hand = TogetherPose::HighFive(At(a_player), a_player->data.angle.z, Seconds(a_now - *one.stood));
 					if (hand) {
@@ -453,7 +457,8 @@ namespace Together
 				if (figure) {
 					if (TogetherPose::IsHug(one.pose)) {
 						if (one.actor != id) {  // it begins, or the figure is a new one
-							REX::INFO("Together: player {}'s figure's hug: {}", it->first, IdleFile::Play(figure, one.pose == Pose::kHugRight ? HUG_RIGHT_FILE : HUG_LEFT_FILE, true));
+							REX::INFO("Together: player {}'s figure's hug: {}", it->first, IdleFile::Play(figure, HugFile(one.pose), true));
+							one.since = a_now;  // a kiss waits until it has settled on this one
 						}
 					} else if (one.pose == Pose::kHighFive) {
 						if (const auto hand = TogetherPose::HighFive(At(figure), figure->data.angle.z, seconds)) {
@@ -476,6 +481,36 @@ namespace Together
 				++it;
 			}
 		}
+
+		// Everyone who kisses, our own player with their friend first.
+		void KissFrame(RE::PlayerCharacter* a_player, Clock::time_point a_now)
+		{
+			std::vector<Kiss::Couple> couples;
+			// How long the hug has played on the friend's figure, or none if it plays on none of now.
+			const auto playsFor = [&](std::uint32_t a_id, const RE::Actor* a_figure) -> std::optional<float> {
+				const auto it = shown.find(a_id);
+				return it != shown.end() && TogetherPose::IsHug(it->second.pose) && it->second.actor == a_figure->GetFormID() ? std::optional{ Seconds(a_now - it->second.since) } : std::nullopt;
+			};
+			if (own && a_player && own->stood && TogetherPose::InHug(own->with.kind)) {
+				const auto figure = FigureOf(own->with.playerId);
+				if (const auto plays = figure ? playsFor(own->with.playerId, figure) : std::nullopt) {
+					couples.push_back({ a_player, figure, std::min(Seconds(a_now - *own->stood), *plays), own->with.kind == TogetherKind::kKiss });
+				}
+			}
+			std::vector<TogetherPose::Kisser> others;
+			for (const auto& [id, one] : shown) {
+				const auto figure = TogetherPose::IsKiss(one.pose) && !(own && own->with.playerId == id) ? FigureOf(id) : nullptr;
+				if (figure && playsFor(id, figure)) {
+					others.push_back({ id, TogetherPose::IsRightSide(one.pose), At(figure) });
+				}
+			}
+			for (const auto& [right, left] : TogetherPose::CouplesOf(others)) {
+				const auto one = FigureOf(right);
+				const auto other = FigureOf(left);
+				couples.push_back({ one, other, std::min(*playsFor(right, one), *playsFor(left, other)), true });
+			}
+			Kiss::Frame(couples);
+		}
 	}
 
 	void Tap()
@@ -484,12 +519,12 @@ namespace Together
 			Emotes::Leave();
 			return;
 		}
-		if (view.Now()) {
-			LetGo();
+		if (view.AskedBy()) {  // first: in a hug the friend may ask for a kiss, and their line says this key is the yes
+			Answer(true);
 			return;
 		}
-		if (view.AskedBy()) {
-			Answer(true);
+		if (view.Now()) {
+			LetGo();
 			return;
 		}
 		if (const auto& asking = view.Asking()) {
@@ -502,12 +537,14 @@ namespace Together
 	Choices Look()
 	{
 		Choices out;
-		if (const auto& now = view.Now()) {
-			looked = now->playerId;
-			out.in = true;
-		} else if (const auto asks = view.AskedBy()) {
+		const auto& now = view.Now();
+		out.in = now.has_value();
+		out.mayKiss = now && Protocol::GoesOver(now->kind, TogetherKind::kKiss);
+		if (const auto asks = view.AskedBy()) {
 			looked = asks->playerId;
 			out.askedFor = asks->kind;
+		} else if (now) {
+			looked = now->playerId;
 		} else {
 			looked = FriendLookedAt();
 		}
@@ -542,11 +579,8 @@ namespace Together
 		const bool ours = view.Asking() && a_message.ask != 0 && view.Asking()->ask == a_message.ask;
 		switch (a_message.word) {
 		case TogetherWord::kAsked:
-			{
-				const auto what = a_message.kind == TogetherKind::kHug ? "together.asks_hug" : a_message.kind == TogetherKind::kHighFive ? "together.asks_five" : "together.asks_hands";
-				Hud::NotifyToRead(Text::Format(what, { { "player", name }, { "key", KeyName() } }));
-				break;
-			}
+			Hud::NotifyToRead(Text::Format(TogetherRules::AsksText(a_message.kind), { { "player", name }, { "key", KeyName() } }));
+			break;
 		case TogetherWord::kNo:
 		case TogetherWord::kNoAnswer:
 			if (ours) {
@@ -570,6 +604,11 @@ namespace Together
 		localId = a_localId;
 		const auto player = Player();
 		view.Tick(now);
+		// Our hug has become a kiss: it goes on where it is.
+		if (const auto& with = view.Now(); own && with && with->playerId == own->with.playerId && Protocol::GoesOver(own->with.kind, with->kind)) {
+			REX::INFO("Together: the hug with player {} is a kiss now", with->playerId);
+			own->with = *with;
+		}
 		// Begun or ended by a word that came.
 		if (own && (!view.Now() || view.Now()->number != own->with.number)) {
 			EndOwn(player, "the other let go, or the server ended it");
@@ -585,8 +624,6 @@ namespace Together
 				Play(player, now);
 			}
 		}
-		const bool hugging = own && own->with.kind == TogetherKind::kHug && own->stood;
-		Kiss::Frame(player, hugging ? FigureOf(own->with.playerId) : nullptr, hugging ? Seconds(now - *own->stood) : 0.0f);
 		if (stopOurs.Due(Now(now)) && player && !own && !Emotes::Ours() && IdleFile::Lingers(player)) {
 			REX::INFO("Together: our player's hug still plays: stopped again");
 			static_cast<void>(IdleFile::Stop(player));
@@ -594,6 +631,7 @@ namespace Together
 		if (!shown.empty()) {
 			ShowFrame(player, now);
 		}
+		KissFrame(player, now);
 		Emotes::Frame(player);
 	}
 
@@ -627,7 +665,7 @@ namespace Together
 		auto from = own->theirFrom;
 		auto to = own->meeting.them;
 		to.z = player ? player->data.location.z : from.z;
-		if (const float closer = Kiss::Closer(); closer != 0.0f && own->with.kind == TogetherKind::kHug) {
+		if (const float closer = Kiss::Closer(RemotePlayers::ActorIdOf(a_player)); closer != 0.0f && TogetherPose::InHug(own->with.kind)) {
 			// Toward our own player, who stays: each game does it with its friend's figure, so both see the two as near.
 			auto way = own->meeting.us - own->meeting.them;
 			way.z = 0.0f;

@@ -6017,7 +6017,7 @@ namespace DevCommands
 		}
 
 		// kiss | kiss on | kiss off | kiss set <name> <number> [<name> <number> ...] | kiss defaults: the two heads of the hug our
-		// player is in, and the kiss over it, which nothing but this turns on (Kiss.h). Each PC shows its own: say it to both.
+		// player is in, and the kiss over it (Kiss.h). on and off count on this PC alone, whatever the two asked each other for.
 		std::string KissCommand(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);

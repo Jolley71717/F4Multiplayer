@@ -18,7 +18,7 @@ namespace ArmPose
 	namespace
 	{
 		constexpr std::size_t UPDATE_ANIMATION_INDEX = 0x9F;  // TESObjectREFR::UpdateAnimation; the player's own is +D61DD0 (ID 2233005)
-		constexpr std::size_t MOST = 8;
+		constexpr std::size_t MOST = 32;  // arms, and heads: a session of the menu's largest size has 8 players, each with one of both
 		constexpr std::size_t LONGEST = 8;  // bones from the upper arm to the hand: 5 on a human
 
 		struct Held

@@ -46,11 +46,13 @@ namespace HeadReach
 		// Each head to its own right, so the two noses pass each other. They stick out 1.3 past the lips, 2.2 above them.
 		// With the game's own heads they stop cutting into each other between 28 and 32.
 		float tilt = 30.0f;
-		float gap = 0.0f;     // between the lips; less than 0 presses them together
+		// Between the lips; less than 0 presses them together. Filmed best: at 0 they only just touch, -1.2 cuts into the faces.
+		float gap = -0.6f;
 		float closer = 0.0f;  // how much nearer than in the hug the two stand
 		// How far each bone may turn from where the animation has it. One that may turn more also takes more of the way. The neck
 		// and the head need this much: the hug has the two look past each other, some 65 degrees off, and that turns them back.
 		std::array<float, BONES> limits{ 6.0f, 8.0f, 12.0f, 50.0f, 60.0f };
+		float eyes = 1.0f;  // how far shut (Eyelids.h)
 	};
 
 	// One of the numbers by its name, with how far it may go: nothing the rig types turns a head inside out.
@@ -61,7 +63,7 @@ namespace HeadReach
 		float        least = 0.0f;
 		float        most = 0.0f;
 	};
-	inline std::array<Number, 11> Numbers(Settings& a_settings)
+	inline std::array<Number, 12> Numbers(Settings& a_settings)
 	{
 		return { {
 			{ "mouthup", &a_settings.mouth.x, -10.0f, 10.0f },
@@ -75,6 +77,7 @@ namespace HeadReach
 			{ "chest", &a_settings.limits[2], 0.0f, 90.0f },
 			{ "neck", &a_settings.limits[NECK], 0.0f, 90.0f },
 			{ "head", &a_settings.limits[HEAD], 0.0f, 90.0f },
+			{ "eyes", &a_settings.eyes, 0.0f, 1.0f },
 		} };
 	}
 
@@ -280,7 +283,7 @@ namespace HeadReach
 
 	inline constexpr float SETTLES = 1.5f;  // seconds a hug has gone on before the heads move: its file is loaded and blended in
 	inline constexpr float COMES = 0.9f;    // seconds until the mouths are there
-	inline constexpr float GOES = 0.5f;     // and until the heads are the animation's again
+	inline constexpr float GOES = 0.8f;     // and until the heads are the animation's again, over the body standing up from the hug
 
 	// How far into the kiss the two are. It goes on from where it is, so one let go of on its way in doesn't jump.
 	class Ease

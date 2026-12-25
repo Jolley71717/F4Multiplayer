@@ -32,7 +32,7 @@ namespace ArmPose
 	std::string Describe();
 
 	// Main thread. The head goes to a_goal, a_weight of the way, until ForgetHead, or until the actor dies or has no 3D. No goal:
-	// nothing is turned, and HeadOf tells where the animation has it. Asked again each frame, it goes on from the last. Why not
+	// nothing is turned, and HeadOf tells where the animation has it. Past 32 heads one more isn't held. Asked again each frame, it goes on from the last. Why not
 	// otherwise, or none.
 	const char* HoldHead(RE::Actor* a_actor, const std::optional<HeadReach::Goal>& a_goal, const HeadReach::Settings& a_settings, float a_weight);
 	void        ForgetHead(std::uint32_t a_actor);
