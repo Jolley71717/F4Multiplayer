@@ -1209,6 +1209,11 @@ namespace Session
 					Sneaking::Apply(*msg);
 				}
 				break;
+			case MessageType::kBossShield:
+				if (const auto msg = Protocol::DecodeBossShield(a_data)) {
+					Overboss::OnShield(*msg);
+				}
+				break;
 			case MessageType::kPlacing:
 				if (const auto msg = Protocol::DecodePlacing(a_data)) {
 					PlacingPreview::Hear(*msg);
@@ -1660,6 +1665,7 @@ namespace Session
 			Spawns::Reset(std::exchange(lastHeard, std::nullopt).value_or(std::chrono::steady_clock::now()));  // our copies of friends' spawns go (before NpcSync forgets their mirrors)
 			NpcSync::Reset();
 			Sneaking::Reset();
+			Overboss::Reset();
 			WeaponFire::EndAllShields();
 			InertShots::ForgetExpected();  // no stand-in of this session fires again
 			WeaponFire::DropHandThrowables();
@@ -2689,6 +2695,9 @@ namespace Session
 		}
 		PERF_NEXT(perf, "Overboss");
 		Overboss::Frame(welcomed && !Story::InOpening());
+		if (const auto shield = Overboss::TakeShield(); shield && welcomed) {
+			SendOut(Protocol::Encode(*shield), true);
+		}
 		PERF_NEXT(perf, "Voice");
 		Voice::Frame(welcomed);
 		for (auto& packet : Voice::TakeOutgoing()) {

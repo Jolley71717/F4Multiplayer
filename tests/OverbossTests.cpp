@@ -1,11 +1,17 @@
 #include "Test.h"
 
+#include "Protocol.h"
+#include "ServerFixture.h"
 #include "game/OverbossRules.h"
 #include "game/QuestFilter.h"
 #include "game/StageRules.h"
 
 #include <algorithm>
+#include <chrono>
 #include <iterator>
+#include <limits>
+#include <thread>
+#include <vector>
 
 // Overboss Colter's fight for every player in the arena (GitHub #1257).
 namespace
@@ -150,4 +156,96 @@ TEST("overboss: the short circuit's scene is ended for a copy only, once it has 
 	CHECK(!EndsScene(true, 1, 4s));   // the shield is not down yet
 	CHECK(EndsScene(true, 1, 10s));   // stuck: the script must listen again
 	CHECK(!EndsScene(false, LAST_PHASE, 60s));  // his own game ends it itself
+}
+
+TEST("overboss: a copy's shield follows the game that runs him")
+{
+	const auto     T0 = Clock::time_point{} + 1h;
+	ShieldFollower follow;
+	CHECK(!follow.Step(0.0f, T0));  // no word yet: the script here goes its own way
+
+	// The missed shot of 2026-12-25: down there, still up here. The same shot may land a moment later here, so not at once.
+	follow.Hear(1.0f, T0);
+	CHECK(!follow.Step(0.0f, T0));
+	CHECK(!follow.Step(0.0f, T0 + 1s));
+	CHECK(follow.Step(0.0f, T0 + 1500ms) == 1.0f);
+	CHECK(!follow.Step(0.0f, T0 + 2s));  // the script runs later: not called again at once
+	CHECK(!follow.Step(1.0f, T0 + 3s));  // it took
+
+	// It comes back there step by step, faster or slower than here.
+	follow.Hear(0.5f, T0 + 3s);
+	CHECK(follow.Step(0.9f, T0 + 3s) == 0.5f - 0.9f);
+	CHECK(!follow.Step(0.5f, T0 + 4s));
+	CHECK(!follow.Step(0.3f, T0 + 5s));
+	CHECK(follow.Step(0.1f, T0 + 6s) == 1.0f);
+
+	// Up there and down here: put up.
+	follow.Hear(0.0f, T0 + 10s);
+	CHECK(!follow.Step(0.4f, T0 + 10s));
+	CHECK(follow.Step(0.4f, T0 + 12s) == -100.0f);
+	CHECK(!follow.Step(0.0f, T0 + 13s));
+
+	// An old word holds no more, nor one from before he changed hands.
+	CHECK(!follow.Step(0.4f, T0 + 21s));
+	CHECK(!follow.Step(0.4f, T0 + 30s));
+	follow.Hear(0.0f, T0 + 31s);
+	follow.Forget();
+	CHECK(!follow.Step(0.4f, T0 + 31s));
+	CHECK(!follow.Step(0.4f, T0 + 34s));
+}
+
+TEST("overboss: his shield is said as it turns, as it comes back, and now and then")
+{
+	const auto T0 = Clock::time_point{} + 1h;
+	ShieldSay  say;
+	CHECK(say.Due(0.0f, T0));
+	CHECK(!say.Due(0.0f, T0 + 1s));
+	CHECK(say.Due(1.0f, T0 + 1500ms));
+	CHECK(!say.Due(0.95f, T0 + 2s));
+	CHECK(say.Due(0.85f, T0 + 2500ms));
+	CHECK(say.Due(0.85f, T0 + 5500ms));
+	CHECK(say.Due(0.04f, T0 + 6s));
+	CHECK(say.Due(0.0f, T0 + 6500ms));  // a small step, but up
+	say.Forget();
+	CHECK(say.Due(0.0f, T0 + 6600ms));
+}
+
+TEST("overboss: his shield is passed on from the game that runs him alone, while he lives")
+{
+	using namespace TestServer;
+	using MT = Protocol::MessageType;
+	constexpr std::uint32_t COLTER = 0x0400A52F;
+	Fixture                 f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Alice")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	const auto told = [&](PeerId a_peer) {
+		REQUIRE(f.fake->Settle());
+		std::this_thread::sleep_for(100ms);
+		std::vector<Protocol::BossShield> out;
+		for (const auto& packet : f.fake->Take(a_peer)) {
+			if (Protocol::PeekType(packet) == MT::kBossShield) {
+				const auto msg = Protocol::DecodeBossShield(packet);
+				REQUIRE(msg);
+				out.push_back(*msg);
+			}
+		}
+		return out;
+	};
+	const Protocol::BossShield down{ COLTER, 1.0f };
+	f.fake->Deliver(1, Protocol::Encode(down));  // nobody runs him
+	CHECK(told(2).empty());
+	f.fake->Deliver(1, Protocol::Encode(std::vector<Protocol::ActorClaim>{ { COLTER, Protocol::ClaimReason::kUnowned } }));
+	f.fake->Deliver(1, Protocol::Encode(down));
+	CHECK((told(2) == std::vector{ down }));
+	CHECK(told(1).empty());
+	f.fake->Deliver(2, Protocol::Encode(Protocol::BossShield{ COLTER, 0.0f }));  // a copy's
+	CHECK(told(1).empty());
+	f.fake->Deliver(1, Protocol::Encode(Protocol::ActorDeath{ COLTER, 0, true }, MT::kReportDeath));
+	f.fake->Deliver(1, Protocol::Encode(down));
+	CHECK(told(2).empty());
+
+	for (const float bad : { -0.1f, 1.1f, std::numeric_limits<float>::quiet_NaN() }) {
+		CHECK(!Protocol::DecodeBossShield(Protocol::Encode(Protocol::BossShield{ COLTER, bad })));
+	}
+	CHECK(!Protocol::DecodeBossShield(Protocol::Encode(Protocol::BossShield{ 0, 1.0f })));
 }

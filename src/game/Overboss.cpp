@@ -1,5 +1,7 @@
 #include "game/Overboss.h"
 
+#include "Protocol.h"
+
 #include "game/CombatReactions.h"
 #include "game/ConsoleQueue.h"
 #include "game/Downed.h"
@@ -15,6 +17,7 @@
 #include "game/RemotePlayers.h"
 #include "game/SaveGuard.h"
 #include "game/StageRules.h"
+#include "game/WorldSync.h"
 
 #include <algorithm>
 #include <array>
@@ -22,6 +25,7 @@
 #include <format>
 #include <iterator>
 #include <optional>
+#include <utility>
 
 namespace Overboss
 {
@@ -32,6 +36,7 @@ namespace Overboss
 
 		constexpr auto POLL = 500ms;
 		constexpr auto RETRY = 5s;   // a stage or the gun asked for again, if the last asking did nothing
+		constexpr auto UNSHIELD = 2s;  // the shield of one told dead taken down again, until he lies
 		constexpr auto TARGETS = 3s;  // how often he is sent at everybody in the arena
 
 		// The ids in this load order, 0 without Nuka-World.
@@ -55,6 +60,11 @@ namespace Overboss
 		Clock::time_point                                                        nextTargets{};
 		std::array<std::optional<Clock::time_point>, std::size(DISCHARGES)> playing{};  // each scene's start, as we saw it
 		std::optional<bool>                                                      shieldUp;  // as last logged
+		ShieldSay                                                                say;
+		ShieldFollower                                                           follow;
+		std::optional<Protocol::BossShield>                                      shieldToTell;
+		Clock::time_point                                                        nextUnshield{};
+		std::uint32_t                                                            shieldCalls = 0;
 		std::uint32_t                                                            stagesSet = 0;
 		std::uint32_t                                                            gunsGiven = 0;
 		std::uint32_t                                                            waterHits = 0;
@@ -217,6 +227,55 @@ namespace Overboss
 			}
 		}
 
+		// The quest's own function (OverbossRules::ShieldFollower::Step). A shield taken down also counts as hit now, as after a shot
+		// of the script's own: it comes back faster the longer ago the last hit was.
+		bool CallShield(const Ids& a_ids, float a_mod)
+		{
+			constexpr auto SCRIPT = "DLC04:DLC04MQ01GauntletQuestScript";
+			const auto     quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_ids.gauntlet);
+			if (!quest || !Papyrus::CallMethod(quest, SCRIPT, "SetRaiderOverbossResistanceMult", false, a_mod)) {
+				return false;
+			}
+			if (a_mod > 0.0f) {
+				Papyrus::CallMethod(quest, SCRIPT, "RegisterForRaiderOverbossHitEvent", false);
+			}
+			++shieldCalls;
+			return true;
+		}
+
+		// A friend's game has him dead while his shield is up here: invulnerable, he takes no kill (WorldSync tries it every 2 s).
+		void UnshieldTheDead(const Ids& a_ids, Clock::time_point a_now)
+		{
+			if (a_now < nextUnshield || !WorldSync::ToldDead(a_ids.boss)) {
+				return;
+			}
+			nextUnshield = a_now + UNSHIELD;
+			const auto boss = SaveGuard::LookUp<RE::Actor>(a_ids.boss);
+			if (boss && !boss->IsDeleted() && !boss->IsDead(false) && static_cast<RE::MagicTarget*>(boss)->IsInvulnerable()) {
+				REX::INFO("Overboss: he is dead in a friend's game and his shield is up here; it is {}", CallShield(a_ids, 1.0f) ? "taken down for the kill" : "left, the script can't be called");
+			}
+		}
+
+		void KeepShield(const Ids& a_ids, RE::Actor* a_boss, bool a_copy, Clock::time_point a_now)
+		{
+			const auto info = RE::TESForm::GetFormByID<RE::ActorValueInfo>(a_ids.shield);
+			if (!info) {
+				return;
+			}
+			const float value = std::clamp(static_cast<RE::ActorValueOwner*>(a_boss)->GetActorValue(*info), 0.0f, 1.0f);
+			if (!a_copy) {
+				follow.Forget();
+				if (const auto session = NpcSync::SessionId(a_boss->GetFormID()); session && say.Due(value, a_now)) {
+					shieldToTell = Protocol::BossShield{ session, value };
+				}
+				return;
+			}
+			say.Forget();
+			if (const auto call = follow.Step(value, a_now); call && CallShield(a_ids, *call) && (*call > 0.0f) != (value > 0.0f)) {
+				REX::INFO("Overboss: his shield is {} here, as in the game that runs him", *call > 0.0f ? "taken down" : "put up");
+			}
+		}
+
 		void NoteShield(const Ids& a_ids, RE::Actor* a_boss)
 		{
 			const auto info = RE::TESForm::GetFormByID<RE::ActorValueInfo>(a_ids.shield);
@@ -249,6 +308,7 @@ namespace Overboss
 		if (!stages.running) {
 			return;
 		}
+		UnshieldTheDead(*forms, now);
 		const bool inCell = cell->GetFormID() == forms->cell;
 		stages.friendIn = inCell && stages.ready && !stages.fight && FriendIn(cell);
 		if (const auto stage = Next(stages, inCell)) {
@@ -259,6 +319,8 @@ namespace Overboss
 		if (!boss) {
 			shieldUp.reset();
 			playing = {};
+			say.Forget();
+			follow.Forget();
 			return;
 		}
 		// Hostile to our player whatever his factions (+C7B260, ID 2229965), as he is to all of them now. The health bar on the
@@ -270,6 +332,7 @@ namespace Overboss
 			SendAtEveryone(boss, player, now);
 		}
 		EndStuckScenes(*forms, copy, now);
+		KeepShield(*forms, boss, copy, now);
 		NoteShield(*forms, boss);
 	}
 
@@ -291,8 +354,28 @@ namespace Overboss
 		}
 	}
 
+	void OnShield(const Protocol::BossShield& a_shield)
+	{
+		const auto forms = Find();
+		if (forms && NpcSync::LocalRef(a_shield.refId) == forms->boss) {
+			follow.Hear(a_shield.value, Clock::now());
+		}
+	}
+
+	std::optional<Protocol::BossShield> TakeShield()
+	{
+		return std::exchange(shieldToTell, std::nullopt);
+	}
+
+	void Reset()
+	{
+		say.Forget();
+		follow.Forget();
+		shieldToTell.reset();
+	}
+
 	std::string Describe()
 	{
-		return std::format("overboss: stages={} guns={} waterHits={} sentAt={} scenesEnded={}", stagesSet, gunsGiven, waterHits, sentAt, scenesEnded);
+		return std::format("overboss: stages={} guns={} waterHits={} sentAt={} scenesEnded={} shieldCalls={}", stagesSet, gunsGiven, waterHits, sentAt, scenesEnded, shieldCalls);
 	}
 }

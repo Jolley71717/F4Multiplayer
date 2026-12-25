@@ -8,8 +8,8 @@
 // Nuka-World's Gauntlet and its last fight, Overboss Colter in the Cola-Cars arena, for every player who is there
 // (GitHub #1257). The story's quest DLC04MQ01 is shared, but the hidden DLC04MQ01Gauntlet that runs the place is each game's
 // own: its stages spring traps and shut gates behind the one player who walked in, so sharing them would lock a friend in or
-// out. What a friend needs of it follows from the shared quest's stages, and is worked out here in each game by itself. No
-// message is sent. Kept free of the game so it can be tested (Overboss.cpp reads and acts).
+// out. What a friend needs of it follows from the shared quest's stages, and is worked out here in each game by itself.
+// Only his shield is told, by the game that runs him. Kept free of the game so it can be tested (Overboss.cpp reads and acts).
 namespace OverbossRules
 {
 	using Clock = std::chrono::steady_clock;
@@ -127,6 +127,87 @@ namespace OverbossRules
 		const float up = a_burst.z - a_boss.z;
 		return std::hypot(a_burst.x - a_boss.x, a_burst.y - a_boss.y) <= HIT_AROUND && up >= -HIT_BELOW && up <= HIT_ABOVE;
 	}
+
+	// The shield is the script's own in each game: it counts the water hits against the clock and comes back with his steps, so
+	// a hit one game missed left it up there and down elsewhere (rig, 2026-12-25). While it is up the script makes his base
+	// invulnerable, and neither bullets nor a kill told by a friend's game touch him (the console's kill, +5C03D0, ID 2204420,
+	// asks +C93640, ID 2230154, first and does nothing for one that is). So the game that runs him says where it stands and the copies follow.
+	inline constexpr float SHIELD_STEP = 0.1f;                              // a change in its value worth a word
+	inline constexpr auto  SHIELD_AGAIN = std::chrono::seconds{ 3 };        // said again, for who came since
+	inline constexpr auto  SHIELD_KEPT = std::chrono::seconds{ 10 };        // a word older than this holds no more
+	inline constexpr auto  SHIELD_APART = std::chrono::milliseconds{ 1500 };  // up here and down there: the same shot's scenes may end this far apart
+	inline constexpr auto  SHIELD_CALLS = std::chrono::seconds{ 1 };        // between two calls of the script, which runs later
+	inline constexpr float SHIELD_LAG = 0.3f;                               // ours has come back this much further than theirs
+
+	class ShieldSay
+	{
+	public:
+		// Whether a_value is to be said now.
+		[[nodiscard]] bool Due(float a_value, Clock::time_point a_now)
+		{
+			if (said && (*said > 0.0f) == (a_value > 0.0f) && std::abs(*said - a_value) < SHIELD_STEP && a_now - at < SHIELD_AGAIN) {
+				return false;
+			}
+			said = a_value;
+			at = a_now;
+			return true;
+		}
+		void Forget() { said.reset(); }
+
+	private:
+		std::optional<float> said;
+		Clock::time_point    at{};
+	};
+
+	class ShieldFollower
+	{
+	public:
+		void Hear(float a_value, Clock::time_point a_now)
+		{
+			theirs = a_value;
+			heard = a_now;
+		}
+		void Forget() { *this = {}; }
+
+		// What our script's SetRaiderOverbossResistanceMult is to be called with now, or none: above 0 it takes the shield down
+		// (value 1), else it is added to the value, which at 0 puts the shield up. Both with all that goes with it.
+		[[nodiscard]] std::optional<float> Step(float a_ours, Clock::time_point a_now)
+		{
+			if (!theirs || a_now - heard > SHIELD_KEPT) {
+				apart.reset();
+				return std::nullopt;
+			}
+			const bool down = *theirs > 0.0f;
+			if (down == (a_ours > 0.0f)) {
+				apart.reset();
+			} else if (!apart) {
+				apart = a_now;
+			}
+			if (a_now < next) {
+				return std::nullopt;
+			}
+			std::optional<float> call;
+			if (apart) {
+				if (a_now - *apart >= SHIELD_APART) {
+					call = down ? 1.0f : -100.0f;
+				}
+			} else if (down && *theirs > a_ours + SHIELD_LAG) {
+				call = 1.0f;
+			} else if (down && *theirs < a_ours - SHIELD_STEP) {
+				call = *theirs - a_ours;
+			}
+			if (call) {
+				next = a_now + SHIELD_CALLS;
+			}
+			return call;
+		}
+
+	private:
+		std::optional<float>             theirs;
+		Clock::time_point                heard{};
+		std::optional<Clock::time_point> apart;  // since when it is up in one and down in the other
+		Clock::time_point                next{};
+	};
 
 	// The short circuit's scene in a game that has only a copy of him. Its timers drop the shield (2.8 s in all, in its last phase),
 	// but its end waits for a package he runs, and a copy runs none. The script listens for the next hit only from that end, so the
