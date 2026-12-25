@@ -9,6 +9,7 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <set>
 
 using namespace TestServer;
 using namespace std::chrono_literals;

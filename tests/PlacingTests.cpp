@@ -42,7 +42,7 @@ namespace
 		REQUIRE(a_f.fake->Settle());
 		std::vector<Placing> out;
 		for (const auto& packet : a_f.fake->Take(a_peer)) {
-			if (!packet.empty() && packet[0] == Type(MT::kPlacing)) {
+			if (Protocol::PeekType(packet) == MT::kPlacing) {
 				const auto word = Protocol::DecodePlacing(packet);
 				REQUIRE(word);
 				out.push_back(*word);
@@ -376,7 +376,7 @@ TEST("placing: the server sends the first word of a piece and its end reliably, 
 	REQUIRE(f.fake->Settle());
 	std::vector<bool> reliable;
 	for (const auto& sent : f.fake->TakeSent(2)) {
-		if (!sent.data.empty() && sent.data[0] == Type(MT::kPlacing)) {
+		if (Protocol::PeekType(sent.data) == MT::kPlacing) {
 			reliable.push_back(sent.reliable);
 		}
 	}

@@ -3,10 +3,13 @@
 #include "Protocol.h"
 #include "ProtocolSamples.h"
 #include "SourceTree.h"
+#include "WelcomeGate.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <functional>
 #include <limits>
 #include <map>
@@ -53,30 +56,32 @@ TEST("protocol: every message type has a sample packet")
 {
 	const auto samples = Samples();
 	int        types = 0;
-	for (int byte = 0; byte <= 0xFF; ++byte) {
-		if (!IsMessageType(static_cast<std::uint8_t>(byte))) {
+	for (int number = 0; number <= 0xFFFF; ++number) {
+		if (!IsMessageType(static_cast<std::uint16_t>(number))) {
 			continue;
 		}
 		++types;
-		const auto has = std::ranges::any_of(samples, [&](const Sample& a_s) { return a_s.packet[0] == byte; });
+		const auto has = std::ranges::any_of(samples, [&](const Sample& a_s) { return TypeNumber(a_s.packet) == number; });
 		if (!has) {
-			Test::Fail(__FILE__, __LINE__, std::format("message type {} has no entry in Samples()", byte));
+			Test::Fail(__FILE__, __LINE__, std::format("message type {} has no entry in Samples()", number));
 		}
 	}
 	for (const auto& sample : samples) {
-		if (!IsMessageType(sample.packet[0])) {
+		if (!IsMessageType(TypeNumber(sample.packet))) {
 			Test::Fail(__FILE__, __LINE__, sample.name + ": its type is not a message type");
 		}
 	}
 	CHECK(types > 0);
 }
 
-TEST("protocol: PeekType reads the type byte of every message")
+TEST("protocol: PeekType reads the type of every message, one byte up to 254 and three from 256")
 {
 	CHECK(!PeekType({}));
 	for (const auto& sample : Samples()) {
 		const auto type = PeekType(sample.packet);
-		if (!type || std::to_underlying(*type) != sample.packet[0]) {
+		const auto& p = sample.packet;
+		const int   number = p[0] != 255 ? p[0] : p[1] | p[2] << 8;  // the bytes themselves
+		if (!type || std::to_underlying(*type) != number || (p[0] == 255) != (number >= 256)) {
 			Test::Fail(__FILE__, __LINE__, sample.name + ": PeekType mismatch");
 		}
 	}
@@ -91,6 +96,95 @@ TEST("protocol: PeekType reads the type byte of every message")
 	CHECK(PeekType(Encode(Ping{}, MT::kPinged)) == MT::kPinged);
 	const std::uint8_t one[] = { 200 };
 	CHECK(PeekType(one) == static_cast<MT>(200));
+}
+
+TEST("protocol: a type up to 254 is one byte, and one from 256 follows 255 in two")
+{
+	for (int number = 0; number <= 254; ++number) {
+		CHECK((Writer{ static_cast<MT>(number) }.Data() == Bytes{ static_cast<std::uint8_t>(number) }));
+	}
+	CHECK((Writer{ static_cast<MT>(256) }.Data() == Bytes{ 255, 0, 1 }));
+	CHECK((Writer{ static_cast<MT>(0x1234) }.Data() == Bytes{ 255, 0x34, 0x12 }));
+	CHECK((Writer{ static_cast<MT>(0xFFFF) }.Data() == Bytes{ 255, 255, 255 }));
+	for (int number = 0; number <= 0xFFFF; ++number) {
+		const auto type = PeekType(Writer{ static_cast<MT>(number) }.Data());
+		CHECK(number == 255 ? !type : type == static_cast<MT>(number));
+	}
+}
+
+TEST("protocol: a type has one way to be written, and any other is refused")
+{
+	CHECK(PeekType(Bytes{ 254 }) == static_cast<MT>(254));
+	CHECK(!PeekType(Bytes{ 255 }));
+	CHECK(!PeekType(Bytes{ 255, 0 }));
+	for (int number = 0; number <= 255; ++number) {  // each has its own byte, and 255 is none
+		CHECK(!PeekType(Bytes{ 255, static_cast<std::uint8_t>(number), 0 }));
+		CHECK(!PeekType(Bytes{ 255, static_cast<std::uint8_t>(number), 0, 1, 2, 3 }));
+	}
+	CHECK(PeekType(Bytes{ 255, 0, 1 }) == static_cast<MT>(256));
+
+	// A decoder too: every message of today, its type written the long way.
+	for (const auto& sample : Samples()) {
+		Bytes packet{ 255, sample.packet[0], 0 };
+		packet.insert(packet.end(), sample.packet.begin() + 1, sample.packet.end());
+		if (sample.decode(packet)) {
+			Test::Fail(__FILE__, __LINE__, sample.name + " is read with its type written the long way");
+		}
+	}
+	const Bytes none;
+	Reader      r{ none };
+	CHECK(r.Type() == MT{});
+	CHECK(!r.Ok());
+}
+
+TEST("protocol: a message whose type is past one byte goes round, and nobody who doesn't know it takes it")
+{
+	constexpr auto LATER = static_cast<MT>(300);  // no type yet
+	REQUIRE(!IsMessageType(300));
+	const auto packet = Encode(Heartbeat{ 0x01020304 }, LATER);
+	REQUIRE(packet.size() == Encode(Heartbeat{ 0x01020304 }, MT::kHeartbeat).size() + 2);
+	CHECK(PeekType(packet) == LATER);
+	CHECK(TypeNumber(packet) == 300);
+	const auto back = DecodeHeartbeat(packet);
+	CHECK(back && back->token == 0x01020304);
+	for (std::size_t length = 0; length < packet.size(); ++length) {
+		CHECK(!DecodeHeartbeat(std::span{ packet }.first(length)));
+	}
+	CHECK(!WelcomeGate::ServerReads(LATER));
+	CHECK(!WelcomeGate::ClientReads(LATER));
+}
+
+// Only Writer, Reader::Type and PeekType know how a type is written. A peek at the first byte works for the types of
+// today and misses the later ones without a word.
+TEST("protocol: no source reads a message's type byte itself")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const std::regex first{ R"(Reader\s+(\w+)\{ a_data \};[^.]*\b\1\.U8\(\))" };  // a decoder's first read
+	const std::regex peek{ R"(uint8_t>\(\s*(Protocol::)?MessageType|static_cast<(Protocol::)?MessageType>\(\s*\w+\[0\]|uint8_t>\((a_)?type\))" };
+	std::size_t      files = 0;
+	for (const auto folder : { "common", "server", "bot", "src/net", "src/game", "tools/fuzz" }) {
+		for (const auto& entry : std::filesystem::recursive_directory_iterator{ *root / folder }) {
+			const auto extension = entry.path().extension().string();
+			if (extension != ".h" && extension != ".cpp") {
+				continue;
+			}
+			++files;
+			const auto text = SourceTree::Read(entry.path());
+			if (std::regex_search(text, first)) {
+				Test::Fail(__FILE__, __LINE__, entry.path().filename().string() + " has a decoder that begins with U8, not Type");
+			}
+			std::istringstream in{ text };
+			int                number = 0;
+			for (std::string line; std::getline(in, line);) {
+				++number;
+				if (line.find("essageType") != std::string::npos && std::regex_search(line, peek)) {
+					Test::Fail(__FILE__, __LINE__, std::format("{}:{} reads a type itself", entry.path().filename().string(), number));
+				}
+			}
+		}
+	}
+	CHECK(files > 100);
 }
 
 TEST("protocol: values are little-endian after the type byte")
@@ -1174,7 +1268,7 @@ TEST("protocol: Shot round trips, for the player and for an NPC")
 		CHECK(!IsDataFileForm(0));
 
 		for (const auto action : { ShotAction::kReload, ShotAction::kAimStart, ShotAction::kAimStop, ShotAction::kLightOn, ShotAction::kLightOff, ShotAction::kPoint, ShotAction::kCheer, ShotAction::kClap, ShotAction::kThrow, ShotAction::kDrinkStart,
-			 ShotAction::kDrinkStop }) {
+			 ShotAction::kDrinkStop, ShotAction::kHugRight, ShotAction::kHugLeft, ShotAction::kHighFive, ShotAction::kHandLeft, ShotAction::kHandRight, ShotAction::kLetGo }) {
 			const auto other = DecodeShot(Encode(Shot{ 4, 0, action }, type));
 			REQUIRE(other);
 			CHECK(other->action == action);
@@ -2497,8 +2591,9 @@ TEST("protocol: decoders survive random bytes")
 			for (auto& byte : buffer) {
 				byte = static_cast<std::uint8_t>(rng());
 			}
-			if (!buffer.empty()) {
-				buffer[0] = sample.packet[0];
+			const auto type = Writer{ static_cast<MT>(TypeNumber(sample.packet)) }.Data();
+			if (buffer.size() >= type.size()) {
+				std::ranges::copy(type, buffer.begin());
 			}
 			decoded += sample.decode(buffer) ? 1 : 0;
 		}
@@ -3309,7 +3404,7 @@ TEST("protocol: the welcome carries the host's sQuests (protocol 58); a rule thi
 	// The byte after legendary's, before 64's two bytes, 67's and 68's (the shared workshop's two bytes), 0.25.0's per-player loot
 	// byte and the host's id.
 	auto bytes = Encode(Welcome{ 3, 4, false, true, SessionRules{ .legendary = LegendaryRule::kHost, .quests = QuestRule::kSafe } });
-	auto& questsByte = bytes[bytes.size() - 12];
+	auto& questsByte = bytes[bytes.size() - 13];
 	CHECK(questsByte == static_cast<std::uint8_t>(QuestRule::kSafe));
 	questsByte = QUEST_RULES;
 	const auto odd = DecodeWelcome(bytes);
@@ -3319,7 +3414,7 @@ TEST("protocol: the welcome carries the host's sQuests (protocol 58); a rule thi
 	CHECK(odd->rules.sharedWorkshop);
 	CHECK(SessionRules{ .quests = static_cast<QuestRule>(9) }.Clamped().quests == QuestRule::kStory);
 	// A welcome of 57's, without it (nor 64's, 67's and 0.25.0's bytes), is short.
-	bytes.resize(bytes.size() - 11);
+	bytes.resize(bytes.size() - 12);
 	CHECK(!DecodeWelcome(bytes));
 }
 
@@ -3338,8 +3433,8 @@ TEST("protocol: the welcome carries the host's iCatchUpXp and iGroupDifficulty (
 	// The two bytes after quests', before 67's and 68's (the shared workshop's two bytes), 0.25.0's and the host's four; past their limits they
 	// are their limits (a level behind doubles the XP already; two players thrice as tough is enough).
 	auto bytes = Encode(Welcome{ 3, 4, false, true, SessionRules{ .catchUpXp = 10, .groupDifficulty = 50 } });
-	auto& catchUpByte = bytes[bytes.size() - 11];
-	auto& difficultyByte = bytes[bytes.size() - 10];
+	auto& catchUpByte = bytes[bytes.size() - 12];
+	auto& difficultyByte = bytes[bytes.size() - 11];
 	CHECK(catchUpByte == 10);
 	CHECK(difficultyByte == 50);
 	catchUpByte = 250;
@@ -3351,7 +3446,7 @@ TEST("protocol: the welcome carries the host's iCatchUpXp and iGroupDifficulty (
 	CHECK(SessionRules{ .catchUpXp = 101 }.Clamped().catchUpXp == 100);
 	CHECK(SessionRules{ .groupDifficulty = 201 }.Clamped().groupDifficulty == 200);
 	// A welcome of 63's, without them (nor 67's, 68's and 0.25.0's bytes), is short; so is one cut between them.
-	bytes.resize(bytes.size() - 9);
+	bytes.resize(bytes.size() - 10);
 	bytes.pop_back();
 	CHECK(!DecodeWelcome(bytes));
 	bytes.pop_back();
@@ -3380,16 +3475,17 @@ TEST("protocol: the welcome carries the host's bSharedWorkshop and the host's ow
 	// The shared workshop's byte after 64's groupDifficulty, its edit byte (bSharedWorkshopEdit) after that, the per-player loot
 	// byte (0.25.0), then the host's id, little-endian, the welcome's last four.
 	auto bytes = Encode(Welcome{ 3, 4, false, true, SessionRules{ .groupDifficulty = 50, .sharedWorkshop = true, .sharedWorkshopEdit = false }, 0x01020304u });
-	CHECK(bytes[bytes.size() - 10] == 50);
-	CHECK(bytes[bytes.size() - 9] == 1);
-	CHECK(bytes[bytes.size() - 8] == 0);
-	CHECK(bytes[bytes.size() - 7] == 0);  // per-player loot: off
-	CHECK(bytes[bytes.size() - 6] == 1);  // creatures' kill moves (0.37.0): on
-	CHECK(bytes[bytes.size() - 5] == 0);  // who may build (0.37.0): everyone
+	CHECK(bytes[bytes.size() - 11] == 50);
+	CHECK(bytes[bytes.size() - 10] == 1);
+	CHECK(bytes[bytes.size() - 9] == 0);
+	CHECK(bytes[bytes.size() - 8] == 0);  // per-player loot: off
+	CHECK(bytes[bytes.size() - 7] == 1);  // creatures' kill moves (0.37.0): on
+	CHECK(bytes[bytes.size() - 6] == 0);  // who may build (0.37.0): everyone
+	CHECK(bytes[bytes.size() - 5] == 1);  // everybody down, a new start together: on
 	CHECK(bytes[bytes.size() - 4] == 0x04);
 	CHECK(bytes.back() == 0x01);
 	// A welcome of 65's, without them, is short; so is one cut anywhere in the host's id.
-	for (int i = 0; i < 9; ++i) {
+	for (int i = 0; i < 10; ++i) {
 		bytes.pop_back();
 		CHECK(!DecodeWelcome(bytes));
 	}
@@ -3411,9 +3507,9 @@ TEST("protocol: the welcome carries the host's bPerPlayerLoot (0.25.0), off unle
 	const auto plain = Encode(Welcome{ 3, 4, false, true, SessionRules{}, 7 });
 	REQUIRE(bytes.size() == plain.size());
 	for (std::size_t i = 0; i < bytes.size(); ++i) {
-		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 7));
+		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 8));
 	}
-	bytes[bytes.size() - 7] = 9;
+	bytes[bytes.size() - 8] = 9;
 	const auto odd = DecodeWelcome(bytes);
 	REQUIRE(odd);
 	CHECK(odd->rules.perPlayerLoot);
@@ -3432,7 +3528,7 @@ TEST("protocol: the welcome carries the host's bCreatureKillMoves (0.37.0), on u
 	const auto bytes = Encode(off), plain = Encode(Welcome{ 3, 4, false, true, SessionRules{}, 7 });
 	REQUIRE(bytes.size() == plain.size());
 	for (std::size_t i = 0; i < bytes.size(); ++i) {
-		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 6));
+		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 7));
 	}
 }
 
@@ -3448,11 +3544,26 @@ TEST("protocol: the welcome carries who may build at the host's settlements (0.3
 	}
 	// A rule past the known ones is the default, as any other.
 	auto bytes = Encode(Welcome{ 3, 4, false, true, SessionRules{ .whoBuilds = BuildRule::kHostOnly }, 7 });
-	CHECK(bytes[bytes.size() - 5] == 2);
-	bytes[bytes.size() - 5] = BUILD_RULES;
+	CHECK(bytes[bytes.size() - 6] == 2);
+	bytes[bytes.size() - 6] = BUILD_RULES;
 	const auto odd = DecodeWelcome(bytes);
 	REQUIRE(odd);
 	CHECK(odd->rules.whoBuilds == BuildRule::kEveryone);
+}
+
+TEST("protocol: the welcome carries the host's rule for a new start with everybody down, on unless the host says, its own byte before the host's id")
+{
+	CHECK(SessionRules{}.groupRestart);
+	const Welcome off{ 3, 4, false, true, SessionRules{ .groupRestart = false }, 7 };
+	const auto    out = DecodeWelcome(Encode(off));
+	REQUIRE(out);
+	CHECK(out->rules == off.rules);  // no other rule moves with it
+	CHECK(out->hostId == 7);
+	const auto bytes = Encode(off), plain = Encode(Welcome{ 3, 4, false, true, SessionRules{}, 7 });
+	REQUIRE(bytes.size() == plain.size());
+	for (std::size_t i = 0; i < bytes.size(); ++i) {
+		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 5));
+	}
 }
 
 TEST("protocol: a quest reward round trips, and a bad one is refused")
@@ -3652,7 +3763,7 @@ TEST("protocol: no two message types have the same number, and each names its ow
 			continue;
 		}
 		const int number = std::stoi(match[2]);
-		CHECK(number > 0 && number <= 255);
+		CHECK(number > 0 && number != LONG_TYPE && number <= 0xFFFF);
 		if (const auto [it, fresh] = names.emplace(number, match[1]); !fresh) {
 			Test::Fail(__FILE__, __LINE__, std::format("{} and {} are both {}", it->second, match[1].str(), number));
 		}

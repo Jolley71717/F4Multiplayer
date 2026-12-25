@@ -74,6 +74,8 @@ namespace Party
 	[[nodiscard]] std::optional<std::chrono::steady_clock::time_point> TeleportedTo(std::uint32_t a_id);
 	// A teleport to this friend is on its way (their cell loading): our player isn't beside them until it lands.
 	[[nodiscard]] bool TeleportingTo(std::uint32_t a_id);
+	// An emote of our player's (ShotAction::kPoint, kCheer, kClap), which their friends see too.
+	void Emote(std::uint8_t a_action);
 	// The ping key was touched: a ping, another meaning for the last one, or its end (PingGestures::Own).
 	void TouchPing(const PingGestures::Touch& a_touch);
 

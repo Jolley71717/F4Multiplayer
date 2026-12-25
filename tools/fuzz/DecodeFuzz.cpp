@@ -17,10 +17,10 @@ namespace
 extern "C" int LLVMFuzzerInitialize(int* a_argc, char*** a_argv)
 {
 	if (Seeds::Counting()) {
-		std::map<std::string, std::uint8_t> types;
-		for (int type = 0; type < 256; ++type) {
-			if (ProtocolSamples::IsMessageType(static_cast<std::uint8_t>(type))) {
-				types[std::format("type {}", type)] = static_cast<std::uint8_t>(type);
+		std::map<std::string, std::uint16_t> types;
+		for (int type = 0; type <= 0xFFFF; ++type) {
+			if (ProtocolSamples::IsMessageType(static_cast<std::uint16_t>(type))) {
+				types[std::format("type {}", type)] = static_cast<std::uint16_t>(type);
 			}
 		}
 		Seeds::CountAtEnd(taken, std::move(types), {});
@@ -35,7 +35,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* a_bytes, std::size_t a
 		return 0;
 	}
 	if (Seeds::Decodes(data)) {
-		++taken[data[0]];
+		++taken[ProtocolSamples::TypeNumber(data)];
 	}
 	// The layouts only a session file has: no message type picks them, so they read every input.
 	Run([](auto a_data) { return Protocol::DecodeWorkshopItemsBeforeWires(a_data); }, data);

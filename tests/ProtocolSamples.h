@@ -575,6 +575,16 @@ namespace ProtocolSamples
 			kit.kit.push_back(LentItem{ .slot = 2, .base = 0x00075FE4, .health = 0.25f, .core = true });
 			s.push_back({ "FrameKit", Encode(kit, type), D(DecodeFrameKit), false });
 		}
+		s.push_back({ "GroupDown(offer)", Encode(GroupDown{ .kind = GroupDown::kOffer, .number = 3, .cell = 0x0001A2B3, .lies = { 10.0f, 20.0f, 30.0f }, .shut = true }), D(DecodeGroupDown) });
+		s.push_back({ "GroupDown(start)", Encode(GroupDown{ .kind = GroupDown::kStart, .number = 3, .worldspace = 0x0000003C, .spot = true, .at = { -59420.5f, 72560.25f, 6174.0f }, .heading = 1.5f }), D(DecodeGroupDown) });
+		for (const auto type : { MT::kReportChat, MT::kChat }) {
+			s.push_back({ "Chat", Encode(Chat{ 2, "behind you! \xD0\x9D\xD0\xB5\xD1\x82" }, type), D(DecodeChat) });
+		}
+		for (const auto type : { MT::kReportTogether, MT::kTogether }) {
+			s.push_back({ "Together(ask)", Encode(Together{ TogetherWord::kAsk, TogetherKind::kHug, 2, 0, 7 }, type), D(DecodeTogether) });
+			s.push_back({ "Together(begun)", Encode(Together{ TogetherWord::kBegun, TogetherKind::kHands, 2, 5, 7 }, type), D(DecodeTogether) });
+			s.push_back({ "Together(stop)", Encode(Together{ TogetherWord::kStop, TogetherKind::kNone, 0, 0, 0 }, type), D(DecodeTogether) });
+		}
 		for (const auto type : { MT::kReportNpcName, MT::kNpcName }) {
 			s.push_back({ "NpcName", Encode(NpcName{ 2, REF_B, type == MT::kReportNpcName, "Rusty" }, type), D(DecodeNpcName) });
 			s.push_back({ "NpcName(a built robot's, none)", Encode(NpcName{ 2, RUNTIME_REF, false, "" }, type), D(DecodeNpcName) });
@@ -585,7 +595,13 @@ namespace ProtocolSamples
 		return s;
 	}
 
-	// Whether a byte is a message type. The compiler keeps this list whole: a type added to the enum
+	// The number of a packet's type, 0 for one that begins with none.
+	inline std::uint16_t TypeNumber(std::span<const std::uint8_t> a_packet)
+	{
+		return static_cast<std::uint16_t>(Protocol::PeekType(a_packet).value_or(MT{}));
+	}
+
+	// Whether a number is a message type. The compiler keeps this list whole: a type added to the enum
 	// and not here stops the tests building (C4062, turned into an error just for this switch), and the
 	// protocol tests fail for a type here that has no entry in Samples(). gcc's -Wswitch (on, in -Wall)
 	// is the same check.
@@ -596,9 +612,9 @@ namespace ProtocolSamples
 #	pragma GCC diagnostic push
 #	pragma GCC diagnostic error "-Wswitch"
 #endif
-	constexpr bool IsMessageType(std::uint8_t a_byte)
+	constexpr bool IsMessageType(std::uint16_t a_number)
 	{
-		switch (static_cast<MT>(a_byte)) {
+		switch (static_cast<MT>(a_number)) {
 		case MT::kHello:
 		case MT::kPlayerState:
 		case MT::kReportDeath:
@@ -753,6 +769,11 @@ namespace ProtocolSamples
 		case MT::kRemoved:
 		case MT::kBuildRight:
 		case MT::kWaitingPieces:
+		case MT::kReportTogether:
+		case MT::kTogether:
+		case MT::kGroupDown:
+		case MT::kReportChat:
+		case MT::kChat:
 		case MT::kHostInfo:
 		case MT::kObjectHeld:
 		case MT::kObjectRested:

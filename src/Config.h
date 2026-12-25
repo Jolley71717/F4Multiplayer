@@ -164,6 +164,10 @@ namespace Config
 		std::uint32_t keyEmotePoint = 0x71;  // F2: point (F9 is the game's quickload)
 		std::uint32_t keyEmoteCheer = 0x72;  // F3: cheer
 		std::uint32_t keyEmoteClap = 0x73;   // F4: clap
+		// Text chat with everybody in the session (Chat.h): off, the key does nothing and no line is shown.
+		bool          textChat = true;
+		std::uint32_t keyChat = 0x59;        // Y: type a line to everybody
+		std::uint32_t keyTogether = 0x48;    // H: tap to ask the friend looked at for a hug (or to say yes), hold for the list (Together.h)
 
 		// Every Steam connection, joining or hosting, goes through Valve's relays, so nobody is told our IP address
 		// (net/RelayRule.h). Off, that holds only with players who are no Steam friends of ours.
@@ -292,6 +296,9 @@ namespace Config
 		// Who may build at the host's settlements (sWhoBuilds, Protocol::BuildRule): 0 everyone, 1 the friends the host chose
 		// (Host controls; the session keeps them), 2 the host alone. The host's rule, and it counts at once as it changes.
 		std::uint8_t whoBuilds = 0;
+		// The host's rule (bGroupRestart; Protocol::SessionRules::groupRestart): with everybody down, the group starts again
+		// together at the last safe spot, with no death and no load.
+		bool groupRestart = true;
 
 		// A freeze this long (seconds without the game reading its window messages; a save, a load or a
 		// loading screen gets four times as long) is logged with a short report of where the game was

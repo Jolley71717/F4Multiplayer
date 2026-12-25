@@ -38,7 +38,7 @@ namespace
 	{
 		std::uint32_t owner = 0;
 		for (const auto& packet : Received(a_f, a_peer)) {
-			if (!packet.empty() && packet[0] == Type(MT::kActorOwners)) {
+			if (Protocol::PeekType(packet) == MT::kActorOwners) {
 				const auto owners = Protocol::DecodeOwners(packet);
 				REQUIRE(owners);
 				for (const auto& entry : *owners) {

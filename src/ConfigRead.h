@@ -274,6 +274,8 @@ namespace Config
 				a_settings.perPlayerLoot = detail::ParseBool(value);
 			} else if (key == "bCreatureKillMoves") {
 				a_settings.creatureKillMoves = detail::ParseBool(value);
+			} else if (key == "bGroupRestart") {
+				a_settings.groupRestart = detail::ParseBool(value);
 			} else if (key == "bFastLoading") {
 				a_settings.fastLoading = detail::ParseBool(value);
 			} else if (key == "iFastLoadingSeconds") {
@@ -358,6 +360,12 @@ namespace Config
 				detail::ParseInt(value, a_settings.keyEmoteCheer, 16);
 			} else if (key == "iKeyEmoteClap") {
 				detail::ParseInt(value, a_settings.keyEmoteClap, 16);
+			} else if (key == "bTextChat") {
+				a_settings.textChat = detail::ParseBool(value);
+			} else if (key == "iKeyChat") {
+				detail::ParseInt(value, a_settings.keyChat, 16);
+			} else if (key == "iKeyTogether") {
+				detail::ParseInt(value, a_settings.keyTogether, 16);
 			} else if (key == "iHangSeconds") {
 				detail::ParseInt(value, a_settings.hangSeconds);
 			} else if (key == "bHangDump") {

@@ -247,7 +247,7 @@ namespace
 				}
 			}
 			for (const auto& sample : Seeds::All()) {
-				if (sample.packet[0] == static_cast<std::uint8_t>(Protocol::MessageType::kHello) || sample.packet[0] == static_cast<std::uint8_t>(Protocol::MessageType::kReject)) {
+				if (Protocol::PeekType(sample.packet) == Protocol::MessageType::kHello || Protocol::PeekType(sample.packet) == Protocol::MessageType::kReject) {
 					out.push_back(sample.packet);
 				}
 			}

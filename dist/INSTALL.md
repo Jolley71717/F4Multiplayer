@@ -147,10 +147,10 @@ you pick another.
   next session; a name of your own is written in the ini), `sLanguage` (from the next start of the game).
 - *Password*: `sPassword`. The hotkeys are on the main page's *Keybinds*.
 - *Session options*, which count at once in the session you host, but for the ones marked *: *Session and story* (`iMaxPlayers`, `bSaveSession`*, `sStory`*,
-  `sQuests`*, `bShareModQuests`*), *Combat and enemies* (`bFriendlyFire`, `bRealTimeVats`, `bGroupVatsSlowdown`, `fGroupVatsSpeed`,
+  `sQuests`*, `bShareModQuests`*, `bSaveOnDown`), *Combat and enemies* (`bFriendlyFire`, `bRealTimeVats`, `bGroupVatsSlowdown`, `fGroupVatsSpeed`,
   `sNpcLevel`, `sLegendaryDifficulty`, `iGroupDifficulty`, `iCatchUpXp`, `bCreatureKillMoves`), *Down and revive* (`bRevive`,
   `iBleedOutSeconds`, `fReviveSeconds`, `iReviveHealth`, `iMaxRevives`, `iReviveWindowMinutes`,
-  `iReviveCooldownSeconds`, `bReviveOutOfCombat`, `bDownedCrawl`, `bSaveOnDown`) and *Loot and settlements*
+  `iReviveCooldownSeconds`, `bReviveOutOfCombat`, `bDownedCrawl`, `bGroupRestart`) and *Loot and settlements*
   (`bPerPlayerLoot`*, `bContainerGifts`*, `bSharedStorage`*, `bSharedWorkshop`*, `bSharedWorkshopEdit`,
   `bShareGuestBuilds`*, `bSharedRadio`, `sWhoBuilds`, `bSharedAttacks`). Those marked count from the next session you host. Anyone can set them, for a session they host; in
   a friend's session the page says the friend's are the ones in play.
@@ -311,7 +311,7 @@ host: choose *Stop hosting*, then *Host a session* again.
   `--per-player-loot`.
 - The rules for going down: `bRevive` (true), `iBleedOutSeconds` (45), `fReviveSeconds` (2.0), `iReviveHealth` (30),
   `iMaxRevives` (0, no limit), `iReviveWindowMinutes` (0, per fight), `iReviveCooldownSeconds` (0),
-  `bReviveOutOfCombat` (false), `bDownedCrawl` (false) and `bSaveOnDown` (false). Guests play by the host's. See
+  `bReviveOutOfCombat` (false), `bDownedCrawl` (false), `bGroupRestart` (true) and `bSaveOnDown` (false). Guests play by the host's. See
   [Going down](#going-down).
 - `sNpcLevel` (average): the level every game builds leveled enemies at (raiders, ghouls, bloatflies, legendaries),
   so you all meet the same ones. `average` is the average level of the players in the session now (it changes as
@@ -348,7 +348,7 @@ These change only your own game. Set them as you like; friends don't need the sa
 
 - `sPlayerName` (character): the name others see. See above.
 - `sLanguage` (empty, the game's language): the language of the mod's messages and menu.
-- `iKeyMenu`, `iKeyPlayerList`, `iKeyTeleport`, `iKeyPing`, `iKeyWhere`, `iKeyEmotePoint`, `iKeyEmoteCheer`,
+- `iKeyMenu`, `iKeyPlayerList`, `iKeyTeleport`, `iKeyPing`, `iKeyWhere`, `iKeyChat`, `iKeyTogether`, `iKeyEmotePoint`, `iKeyEmoteCheer`,
   `iKeyEmoteClap` and `iKeyVoice`: your hotkeys. See [Hotkeys](#hotkeys).
 - `bVoiceChat` (true), `bVoiceOpenMic` (false) and `fVoiceRange` (60): your voice chat. See [Voice chat](#voice-chat).
   `fVoiceRange` is how far away you can still hear a friend (0: you hear everyone, wherever they are). It changes
@@ -469,9 +469,11 @@ At start-up the mod checks the game's version (it needs exactly 1.11.240) and th
 | F7 | Teleport to a friend: tap to choose who, then hold for a second to go there. While you're down: hold to give up |
 | F8 | Ping what you are looking at: an enemy, an item lying there, a friend, or the spot under your crosshair. **Tap** for "Look here" ("Loot" on an item lying there), **tap twice** for "Enemy here", **hold** for "Going here". For 15 seconds you and your friends see an icon there (a white arrow, gold for loot; a red cross for an enemy; two green chevrons for where you're going) with how far it is in your marker's color, held at the edge of the screen while it is out of view, a ring on the compass, and a line naming it ("Enemy here: Raider (23 m NE)"). An enemy you ping is the same one in every game. A new ping replaces your last, one a second at most; a tap with your crosshair on your own mark takes it away. A mouse button works too: pick it in the F1 menu under Controls |
 | F2, F3, F4 | Emotes: point, cheer, clap. Your friends see your stand-in do it. Not in power armor: they slid the view sideways there, so the key says so and does nothing |
+| Y | Text chat. Opens a box to type a line to everybody in the session, with the last lines above it. Enter sends, Esc closes and keeps what you typed. A friend's line shows at the top left. The game goes on while you type. `bTextChat = false` turns it off. Letters your keyboard makes with an input window (Chinese, Japanese) or with an accent key first can be pasted with Ctrl+V |
+| H | Hugs, high fives and holding hands. **Tap** to ask the friend you are looking at for a hug, **hold** for a list with a hug, a high five, holding hands and the emotes. Your friend sees who asks, and taps H for yes. A hug ends as soon as either of you walks, is hit or taps H. Holding hands, you can both walk around, and a tap lets go. Not in power armor or in a fight. Pick another key in the F1 menu under Controls |
 | F10 | Where are my friends: a line each with their distance and direction ("Sam: 240 m NE"), or the place they are in when it is elsewhere |
 
-Change them in `F4Multiplayer.ini` (`iKeyPlayerList`, `iKeyTeleport`, `iKeyPing`, `iKeyWhere`, `iKeyEmotePoint`, `iKeyEmoteCheer`, `iKeyEmoteClap`). They don't
+Change them in `F4Multiplayer.ini` (`iKeyPlayerList`, `iKeyTeleport`, `iKeyPing`, `iKeyWhere`, `iKeyChat`, `iKeyTogether`, `iKeyEmotePoint`, `iKeyEmoteCheer`, `iKeyEmoteClap`). They don't
 work while a menu or the console is open.
 
 ### Voice chat
@@ -502,12 +504,18 @@ the time to bleed out (`iBleedOutSeconds`), to help up (`fReviveSeconds`), the h
 changed any of these, joiners are told the rules as they join, and the F1 menu shows them. The HUD
 tells you how many revives you have left. The dedicated server takes the same rules as options (`--bleed-out`,
 `--revive-seconds`, `--revive-health`, `--max-revives`, `--revive-window`, `--revive-cooldown`,
-`--revive-out-of-combat`, `--no-revive`, `--downed-crawl`, `--save-on-down`).
+`--revive-out-of-combat`, `--no-revive`, `--downed-crawl`, `--no-group-restart`, `--save-on-down`).
 
 The host can also let downed players crawl (`bDownedCrawl = true`; experimental, off by default):
 while down, forward and back crawl slowly and left and right turn you, so you can reach a friend or
 cover before you bleed out. Walls, ledges and steep ground stop you, and so does a friend right next
 to you, so their help isn't broken. Your friends see you drag yourself along the ground.
+
+The whole group starts again together (`bGroupRestart`, on by default, the host's choice). When everybody
+is down, you all get up again a few seconds later at the last safe spot you walked through, with no enemies or
+traps close by. Nobody dies and no save is loaded. If a gate or a wall has shut behind you, you get up on your
+side of it. After three times in a row within a few minutes, the next one is a death as usual.
+With `bGroupRestart = false` everybody bleeds out as usual.
 
 Dying, in a session or alone, makes the game load your last save, so you lose what you did since it; the HUD
 says so as you go down. Teleporting to a friend with F7 makes an autosave when you land, as a door or fast

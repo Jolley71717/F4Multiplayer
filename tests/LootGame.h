@@ -31,7 +31,7 @@ namespace LootTest
 
 	inline bool IsType(const std::vector<std::uint8_t>& a_packet, MT a_type)
 	{
-		return !a_packet.empty() && a_packet[0] == Type(a_type);
+		return Protocol::PeekType(a_packet) == a_type;
 	}
 
 	struct Game final :

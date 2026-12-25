@@ -76,13 +76,13 @@ namespace
 				if (packet.empty()) {
 					continue;
 				}
-				if (packet[0] == Type(MT::kActorDied)) {
+				if (Protocol::PeekType(packet) == MT::kActorDied) {
 					const auto death = Protocol::DecodeActorDeath(packet);
 					REQUIRE(death);
 					deaths.push_back(*death);
 					continue;
 				}
-				if (packet[0] != Type(MT::kActorOwners)) {
+				if (Protocol::PeekType(packet) != MT::kActorOwners) {
 					continue;
 				}
 				const auto batch = Protocol::DecodeOwners(packet);

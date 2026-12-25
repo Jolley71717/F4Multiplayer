@@ -63,6 +63,7 @@
 #include "game/RefTag.h"
 #include "game/RemoteEdits.h"
 #include "game/Spawns.h"
+#include "game/Together.h"
 #include "game/WeaponFire.h"
 
 #include <atomic>
@@ -1886,7 +1887,7 @@ namespace RemotePlayers
 		constexpr auto HOLD_LOG_INTERVAL = 10s;
 		void CheckHold(RemotePlayer& a_player, RE::Actor* a_actor, const RE::NiPoint3& a_target, float a_speed, Clock::time_point a_now)
 		{
-			if (GrabSync::Has(a_actor)) {
+			if (GrabSync::Has(a_actor) || Together::PlaceOf(a_player.id)) {
 				a_player.lastTarget.reset();  // the pair places it; afresh once it is over
 				return;
 			}
@@ -3247,6 +3248,12 @@ namespace RemotePlayers
 		return a_id != 0 && players.contains(a_id);
 	}
 
+	bool InPowerArmor(std::uint32_t a_id)
+	{
+		const auto it = players.find(a_id);
+		return it != players.end() && (it->second.inPowerArmor || it->second.powerArmorOn);
+	}
+
 	bool Up(std::uint32_t a_id)
 	{
 		const auto it = players.find(a_id);
@@ -3297,6 +3304,9 @@ namespace RemotePlayers
 		if (a_action == Protocol::ShotAction::kLightOn || a_action == Protocol::ShotAction::kLightOff) {
 			player.lightOn = a_action == Protocol::ShotAction::kLightOn;
 			return;  // Update() keeps the light with the stand-in
+		}
+		if (Together::Show(a_id, a_action)) {
+			return;  // a hug, a high five or a held hand
 		}
 		const auto actor = GetActor(player);
 		// A drink from water: the stand-in's update asks its graph in and out of it (Puppets::SetDrinking).
@@ -5342,6 +5352,18 @@ namespace RemotePlayers
 
 			// From its set-up on, the climb has it: at the frame's entry point, then wherever the clips take it.
 			if (climbing && remote.climb.phase != StandInClimb::Phase::kWanted && remote.climb.phase != StandInClimb::Phase::kFrame) {
+				continue;
+			}
+
+			// In a hug or a high five with our player: beside them as the two belong together, not where the friend's game has them.
+			if (const auto place = Together::PlaceOf(remote.id)) {
+				Puppets::SetTarget(actor, Puppets::Motion{
+					.position = { place->x, place->y, place->z },
+					.heading = place->heading,
+					.moveMode = state->moveMode,
+					.rate = RealTime::PlayerRate(remote.id),
+					.place = true,
+				});
 				continue;
 			}
 

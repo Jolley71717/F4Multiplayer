@@ -145,3 +145,16 @@ TEST("arm reach: turning the opposite way round is a turn too")
 		CHECK(Near(Out(turned, from), from * -1.0f, 1e-3f));
 	}
 }
+
+TEST("arm reach: a pose comes in from where the animation has the hand")
+{
+	const auto arm = Arm();
+	auto       hand = ABOVE;
+	for (const auto& bone : arm) {
+		hand = Under(hand, bone);
+	}
+	const Vec target = hand.place + Vec{ 6, -4, 8 };
+	CHECK(Near(PartWay(ABOVE, arm, target, 0.0f), hand.place));
+	CHECK(Near(PartWay(ABOVE, arm, target, 0.5f), hand.place + Vec{ 3, -2, 4 }));
+	CHECK(Near(PartWay(ABOVE, arm, target, 1.0f), target));
+}

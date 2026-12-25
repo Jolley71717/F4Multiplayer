@@ -39,6 +39,7 @@
 #include "game/StageRules.h"
 #include "game/StandInSeat.h"
 #include "game/Story.h"
+#include "game/Together.h"
 #include "game/WorldSync.h"
 #include "game/XpClaim.h"
 #include "Text.h"
@@ -51,7 +52,6 @@ namespace Party
 {
 	namespace
 	{
-		void Emote(std::uint8_t a_action);
 
 		using Clock = std::chrono::steady_clock;
 
@@ -1243,6 +1243,15 @@ namespace Party
 				case Hotkeys::Action::kWhere:
 					ShowWhere();
 					break;
+				case Hotkeys::Action::kChat:
+					UiPages::OpenChat();
+					break;
+				case Hotkeys::Action::kTogether:
+					Together::Tap();
+					break;
+				case Hotkeys::Action::kTogetherList:
+					UiPages::OpenTogether();
+					break;
 				case Hotkeys::Action::kEmotePoint:
 				case Hotkeys::Action::kEmoteCheer:
 				case Hotkeys::Action::kEmoteClap:
@@ -1251,21 +1260,6 @@ namespace Party
 				case Hotkeys::Action::kMenu:
 					break;  // handled above
 				}
-			}
-		}
-
-		// An emote: our stand-in plays it for the others, and so do we (third person shows it).
-		// (A frame has its own skeleton and animation graph: the human arm animation of a point, cheer or clap there slid the
-		// player's view sideways. Refused with a line saying why.)
-		void Emote(std::uint8_t a_action)
-		{
-			if (const auto player = Player(); player && Equipment::InPowerArmor(player)) {
-				Hud::Notify(Text::Get("party.no_emote_armor"));
-				return;
-			}
-			WeaponFire::QueueAction(a_action);
-			if (const auto idle = WeaponFire::EmoteIdleName(a_action)) {
-				ConsoleQueue::Run(std::format("player.playidle {}", idle));
 			}
 		}
 
@@ -1283,6 +1277,21 @@ namespace Party
 		std::string KeyName(std::uint32_t a_vk)
 		{
 			return UiKeyNames::Display(a_vk);
+		}
+	}
+
+	// An emote: our stand-in plays it for the others, and so do we (third person shows it).
+	// (A frame has its own skeleton and animation graph: the human arm animation of a point, cheer or clap there slid the
+	// player's view sideways. Refused with a line saying why.)
+	void Emote(std::uint8_t a_action)
+	{
+		if (const auto player = Player(); player && Equipment::InPowerArmor(player)) {
+			Hud::Notify(Text::Get("party.no_emote_armor"));
+			return;
+		}
+		WeaponFire::QueueAction(a_action);
+		if (const auto idle = WeaponFire::EmoteIdleName(a_action)) {
+			ConsoleQueue::Run(std::format("player.playidle {}", idle));
 		}
 	}
 

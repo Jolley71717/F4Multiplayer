@@ -151,8 +151,8 @@ TEST("frame loans: a joiner hears of a frame lent out after the spawn it is, and
 
 	const auto dave = JoinAs(s.f, 4, "Dave");
 	const auto daveGot = Received(s.f, 4);
-	const auto spawned = std::ranges::find_if(daveGot, [](const auto& a_packet) { return a_packet[0] == Type(MT::kSpawned); });
-	const auto lent = std::ranges::find_if(daveGot, [](const auto& a_packet) { return a_packet[0] == Type(MT::kFrameLent); });
+	const auto spawned = std::ranges::find_if(daveGot, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kSpawned; });
+	const auto lent = std::ranges::find_if(daveGot, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kFrameLent; });
 	REQUIRE(spawned != daveGot.end());
 	REQUIRE(lent != daveGot.end());
 	CHECK(spawned < lent);
@@ -467,8 +467,8 @@ TEST("frame kits: one who joins later hears the latest kit after the frame's spa
 
 	JoinAs(s.f, 4, "Dave");
 	const auto daveGot = Received(s.f, 4);
-	const auto spawned = std::ranges::find_if(daveGot, [](const auto& a_packet) { return a_packet[0] == Type(MT::kSpawned); });
-	const auto kit = std::ranges::find_if(daveGot, [](const auto& a_packet) { return a_packet[0] == Type(MT::kFrameKit); });
+	const auto spawned = std::ranges::find_if(daveGot, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kSpawned; });
+	const auto kit = std::ranges::find_if(daveGot, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kFrameKit; });
 	REQUIRE(spawned != daveGot.end());
 	REQUIRE(kit != daveGot.end());
 	CHECK(spawned < kit);

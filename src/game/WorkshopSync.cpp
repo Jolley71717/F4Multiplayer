@@ -10117,7 +10117,7 @@ namespace WorkshopSync
 
 	void Unsent(std::span<const std::uint8_t> a_packet, std::uint32_t a_lacked)
 	{
-		if (a_packet.empty() || a_packet[0] != static_cast<std::uint8_t>(Protocol::MessageType::kReportWorkshopRequest)) {
+		if (Protocol::PeekType(a_packet) != Protocol::MessageType::kReportWorkshopRequest) {
 			return;
 		}
 		if (const auto request = Protocol::DecodeWorkshopRequest(a_packet)) {
