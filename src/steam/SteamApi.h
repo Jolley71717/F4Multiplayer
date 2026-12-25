@@ -141,6 +141,26 @@ namespace SteamApi
 	constexpr std::int32_t ICE_DISABLE = 0;
 	constexpr std::int32_t ICE_DEFAULT = -1;
 
+	// SteamNetConnectionRealTimeStatus_t (steamnetworkingtypes.h; SteamNetworkingQuickConnectionStatus before it, the same to
+	// here), as far as it is read, with room to spare for what a later Steam library may add to it.
+	struct ConnectionStatus
+	{
+		int           state = 0;  // ESteamNetworkingConnectionState: 3 = connected
+		int           ping = 0;
+		float         qualityLocal = 0.0f, qualityRemote = 0.0f;
+		float         outPackets = 0.0f, outBytes = 0.0f, inPackets = 0.0f, inBytes = 0.0f;  // a second
+		int           sendRate = 0;
+		int           pendingUnreliable = 0;
+		int           pendingReliable = 0;      // bytes not on the wire yet, or to be sent again
+		int           sentUnackedReliable = 0;  // bytes on the wire, not acknowledged
+		std::int64_t  queueTime = 0;
+		std::uint32_t rest[64]{};
+	};
+	static_assert(offsetof(ConnectionStatus, pendingReliable) == 40);
+	static_assert(offsetof(ConnectionStatus, sentUnackedReliable) == 44);
+	static_assert(offsetof(ConnectionStatus, queueTime) == 48);
+	constexpr int CONNECTION_CONNECTED = 3;
+
 	struct Api
 	{
 		void* user = nullptr;
@@ -171,6 +191,8 @@ namespace SteamApi
 		bool (*AcceptSessionWithUser)(void*, const NetworkingIdentity*) = nullptr;
 		bool (*CloseSessionWithUser)(void*, const NetworkingIdentity*) = nullptr;
 		void (*ReleaseMessage)(NetworkingMessage*) = nullptr;
+		// Optional: nullptr if this Steam library lacks it. The third, a SteamNetConnectionInfo_t*, may be null.
+		int (*GetSessionConnectionInfo)(void*, const NetworkingIdentity*, void*, ConnectionStatus*) = nullptr;
 
 		void (*InitRelayNetworkAccess)(void*) = nullptr;
 		int (*GetRelayNetworkStatus)(void*, void*) = nullptr;

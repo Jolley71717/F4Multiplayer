@@ -48,6 +48,7 @@ public:
 			outbox.clear();
 		}
 		stopRequested = false;
+		transportQueued = -1;
 		status = Status::kConnecting;
 		SetChannelBinding({});
 		thread = std::thread([this, a_address, a_defaultPort] { Run(a_address, a_defaultPort); });
@@ -84,6 +85,25 @@ public:
 	}
 
 	[[nodiscard]] Status GetStatus() const { return status; }
+
+	// Whether the network thread should keep count of what is still on its way (it asks the transport for it only then).
+	void WatchQueue(bool a_on) { queueWatched = a_on; }
+
+	// Bytes sent reliably that the other side hasn't confirmed, those the network thread hasn't taken yet among them; none
+	// while not watched, or when the transport can't say. For what may wait until play's own messages are through.
+	[[nodiscard]] std::optional<std::size_t> QueuedReliable()
+	{
+		const auto there = transportQueued.load();
+		if (!queueWatched || there < 0) {
+			return std::nullopt;
+		}
+		std::scoped_lock l{ queueLock };
+		auto             bytes = static_cast<std::size_t>(there);
+		for (const auto& packet : outbox) {
+			bytes += packet.reliable ? packet.data.size() : 0;
+		}
+		return bytes;
+	}
 
 	// What names this connection to both ends (the encrypted link's channel binding over UDP, common/SecureLink.h), or
 	// empty (Steam, or not up yet). The password's answer is tied to it (common/JoinProof.h).
@@ -123,6 +143,10 @@ protected:
 		binding = std::move(a_binding);
 	}
 
+	// For the background thread: whether to count, and what it counted (none: the transport can't say).
+	[[nodiscard]] bool QueueWatched() const { return queueWatched; }
+	void               SetQueued(std::optional<std::size_t> a_bytes) { transportQueued = a_bytes ? static_cast<std::int64_t>(*a_bytes) : -1; }
+
 	void Finish(Failure a_failure = Failure::kNone)
 	{
 		status = Status::kDisconnected;
@@ -139,4 +163,6 @@ private:
 	std::vector<Event>    inbox;
 	mutable std::mutex        bindingLock;
 	std::vector<std::uint8_t> binding;
+	std::atomic<bool>         queueWatched{ false };
+	std::atomic<std::int64_t> transportQueued{ -1 };  // -1: not known
 };
