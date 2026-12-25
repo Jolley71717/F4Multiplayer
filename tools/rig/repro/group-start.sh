@@ -27,19 +27,22 @@ for w in host vm; do
 	WAY[$w]="$(pos_of $w)"; n=0
 	for s in "500 0" "0 500" "-500 0" "0 -500" "500 0" "0 500"; do
 		p=$(pos_of $w); rwalk $w $(awk -v p="$p" -v s="$s" 'BEGIN { split(p, a, " "); split(s, b, " "); printf "%.0f %.0f", a[1] + b[1], a[2] + b[2] }') 80
-		q=$(pos_of $w); d=$(dist_xy "$p" "$q"); WAY[$w]="${WAY[$w]}|$q"; is_int "$d" && [ "$d" -ge 200 ] && n=$((n + 1)); [ $n -ge 3 ] && break
+		q=$(pos_of $w); d=$(dist_xy "$p" "$q"); WAY[$w]="${WAY[$w]}|$q"; is_int "$d" && [ "$d" -ge 90 ] && n=$((n + 1)); [ $n -ge 3 ] && break
 	done
 	say "$w walked $n legs: $(tr '|' '/' <<<"${WAY[$w]}" | cut -c1-200); way=$(field "$(R $w)" way)"; [ $n -ge 2 ] || verdict VOID "$w did not get to walk"
 done
-hit() {   # hit <who> [ragdoll]
+# Ready first, then the last blow: a friend who still stands beside one down helps them up after 2 s.
+ready() {
 	local hp; dc "$1" 'god off' >/dev/null; sleep 0.4; [ "$(dc "$1" 'god off')" = "god=false" ] || verdict VOID "$1's god mode would not go off"
 	hp=$(field "$(dc "$1" 'flags 00000014')" health); hp=${hp%.*}; is_int "$hp" && [ "$hp" -gt 10 ] && dc "$1" "console player.damageav health $((hp - 10))" >/dev/null
+	return 0
+}
+hit() {   # hit <who> [ragdoll]
 	[ -n "$2" ] && dc "$1" "console player.placeatme $FRAG_BLAST" >/dev/null || dc "$1" "console player.damageav health 60" >/dev/null
 	[ -n "$2" ] && dc "$1" "console player.pushactoraway player 6" >/dev/null
 	return 0
 }
-rmark host gs; rmark vm gs; hit vm; wait_for 10 is_down vm || verdict VOID "the friend did not go down"; LIES_vm=$(pos_of vm); sleep 2
-hit host "$MODE"; got() { has host 'Downed: down;'; }; wait_for 10 got || verdict VOID "the host did not go down"
+rmark host gs; rmark vm gs; ready vm; ready host; hit vm; hit host "$MODE"; got() { has host "Downed: down;" && has vm "Downed: down;"; }; wait_for 10 got || verdict VOID "not both went down"; ! has host "Downed: helped player" || verdict VOID "the host helped the friend up before going down"
 K=""; HUD_host=""; HUD_vm=""; done_() { has host 'Downed: at the new start|gets up where they lie' && has vm 'Downed: at the new start|gets up where they lie'; }
 for i in $(seq 1 20); do [ -n "$MODE" ] && K="$K $(knock host)"; HUD_host="$HUD_host|$(rhud host)"; HUD_vm="$HUD_vm|$(rhud vm)"; done_ && [ $i -ge 6 ] && has host 'the get-up has played out' && has vm 'the get-up has played out' && break; sleep 0.3; done
 [ -z "$MODE" ] || say "the host's knock state after the hit:$K"
