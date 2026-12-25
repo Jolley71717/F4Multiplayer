@@ -1,7 +1,7 @@
 {
- "release": "0.38.0",
+ "release": "0.39.0",
  "known_issues": [],
- "updated": "2026-12-25T11:51:53+00:00",
+ "updated": "2026-12-25T23:44:14+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -488,8 +488,9 @@
    "title": "More emotes: gestures, held poses, kiss a friend",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1261
   },
   {
    "id": "1qa0v",
@@ -859,15 +860,6 @@
    "priority": 4,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "3683",
-   "title": "Quests: more developer quickstart stages are still shared (Inst307Fight 0 and 1, BoS303 1-3, six stage-0 quickstarts)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 487
   },
   {
    "id": "37je",
@@ -1826,14 +1818,6 @@
    "note": "Parked: player sync bugs first"
   },
   {
-   "id": "75zb",
-   "title": "Shared workshop: friend hears no store sound after Yes on the host's piece",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed and shipped."
-  },
-  {
    "id": "7605",
    "title": "Kill moves (melee and VATS kill animations) aren't shared: the friend's game doesn't play the paired animation",
    "kind": "feature",
@@ -1944,15 +1928,6 @@
    "priority": 1,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "7sup",
-   "title": "Preston's defend job (PR 411): a friend's own local 290/310 can fail the job in the friend's game while the host's attack succeeds",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 453
   },
   {
    "id": "7tag3",
@@ -2138,6 +2113,14 @@
    "note": "The 0.19.0 fix doesn't hold on the rig (startsOwned read false after it was set); queued again",
    "pr": 490,
    "partial": "0.19.0"
+  },
+  {
+   "id": "8n8f8",
+   "title": "Pings: the mark over a corpse hangs at standing height",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "8nr7m",
@@ -2828,23 +2811,6 @@
    "pr": 192,
    "partial": "0.9.0",
    "desc": "After a player died and reloaded, they often could not hurt enemies. Enemies are made untouchable for a moment during a friend's explosion, and a save written at that moment kept them that way. 0.9.0 stops that from being saved, and the next release repairs enemies an older save kept in that state. We tested the repair on two real games but not yet with a real old save."
-  },
-  {
-   "id": "bnk6",
-   "title": "Rig step radiant-min: empty starting timer-cancel count is read as 0, so the cancel check passes on an earlier cancel",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed and shipped."
-  },
-  {
-   "id": "boyt",
-   "title": "Shared workshop: a friend's Store (or Scrap) on a pre-placed piece at the host's settlement still runs in the friend's own game (stored list in the friend's save)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 482
   },
   {
    "id": "bq7za",
@@ -3609,8 +3575,9 @@
    "title": "Nuka-World Colter: dead on the client, alive and talkable on the host (not targetable in VATS) after both quickloaded during the fight",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Player report: Colter stays alive for the host"
+   "stage": 7,
+   "note": "Player report: Colter stays alive for the host",
+   "pr": 1266
   },
   {
    "id": "egg5d",
@@ -4012,15 +3979,6 @@
    "priority": 4,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "gfzz",
-   "title": "questscan doesn't follow scenes: stages that start a scene which moves the player get no kMoves row",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 491
   },
   {
    "id": "ggyq3",
@@ -4825,8 +4783,9 @@
    "title": "Nuka-World Gauntlet, Colter: only one player gets the Thirst Zapper, his shield goes down only in that game, he fights only that player, no health bar for the others",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1266
   },
   {
    "id": "jh4kk",
@@ -4843,15 +4802,6 @@
    "priority": 2,
    "stage": 2,
    "note": "Moved to 2.0; 1.0 quest sharing uses the current tables"
-  },
-  {
-   "id": "jhyj",
-   "title": "Hostile hold watches only the first faction of a multi-faction kick-out (DLC04RaiderKickout 20, DLC04MQ02 1500: Disciples only)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 487
   },
   {
    "id": "jjdy5",
@@ -4908,6 +4858,14 @@
   {
    "id": "jw6eo",
    "title": "Shared workshop: a piece the friend scrapped after it was kept as theirs comes back as the host's when the host's late answer arrives",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "jwa8v",
+   "title": "Colter's copy fires no visible shots in the friend's game",
    "kind": "bug",
    "priority": 3,
    "stage": 0,
@@ -5368,6 +5326,15 @@
    "pr": 1179
   },
   {
+   "id": "ls7dw",
+   "title": "Vertibird: a friend who goes down in the seat is thrown off the bird and nobody can help them up",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 2,
+   "note": "",
+   "pr": 1095
+  },
+  {
    "id": "lstf",
    "title": "Share all quests in co-op (the end goal), step by step after the safe ones",
    "kind": "feature",
@@ -5417,15 +5384,6 @@
    "priority": 3,
    "stage": 0,
    "note": "Filed from a review; queued"
-  },
-  {
-   "id": "lvil",
-   "title": "Goodneighbor gate guards: the host's event never ends when a friend's play started it and 20's scene never plays in the host's game",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 458
   },
   {
    "id": "lxbz",
@@ -5699,15 +5657,6 @@
    "priority": 3,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "mx9q",
-   "title": "Settlement attacks: a friend with an add-on the host lacks keeps its own attack at a shared settlement and rolls damage there",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 453
   },
   {
    "id": "mzhl",
@@ -6000,15 +5949,6 @@
    "pr": 801
   },
   {
-   "id": "oadc",
-   "title": "PR 410 review follow-ups: Combat Zone 250 lists one of two hostile factions; CZ 200 sets 250 when the receiver is outside the arena (needs a rig case); skipped-payment log line also matches kOwn",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 487
-  },
-  {
    "id": "odma0",
    "title": "The game's own crash while a location loads its quests' scenes and lines (+693B0E, November's in PathingCell::FixupNumericID)",
    "kind": "bug",
@@ -6127,6 +6067,15 @@
    "priority": 3,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "own35",
+   "title": "A companion's shots go toward the friend, without damage (Nexus)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 5,
+   "note": "",
+   "pr": 1267
   },
   {
    "id": "oxbc",
@@ -7445,6 +7394,14 @@
    "note": ""
   },
   {
+   "id": "uzzn6",
+   "title": "Held poses jump toward standing for a moment where the loop begins",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "v1vfd",
    "title": "Joiner can't see the host's dropped items (the host sees the joiner's)",
    "kind": "bug",
@@ -8613,15 +8570,6 @@
    "stage": 7,
    "note": "Shipped in 0.24.0 (2026-11-28)",
    "pr": 654
-  },
-  {
-   "id": "ztoq",
-   "title": "Settlement attacks: a friend's random attack at the settlement where the host's Preston 'defend the settlement' job runs is not defused",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 453
   },
   {
    "id": "zvag6",
