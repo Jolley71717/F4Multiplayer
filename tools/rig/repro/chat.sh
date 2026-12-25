@@ -22,7 +22,7 @@ seen() { [ "$(n "$1" heard)" -ge "$2" ]; }
 for w in host vm; do [ -n "$(n $w sent)" ] || verdict VOID "$w has no chat line in net status"; done
 labels() { dc vm mpmenu | sed -nE "s/.*buttons='(.*)' body='.*/\1/p"; }
 press_() { local i=0 l; local IFS='|'; for l in $(labels); do [[ $l =~ $1 ]] && { dc vm "mpmenu press $i" >/dev/null; sleep 1.2; return 0; }; i=$((i + 1)); done; return 1; }
-dc vm focus >/dev/null; dc vm "mpmenu panel" >/dev/null; sleep 1.5; press_ '^Controls$' && press_ '^Push to talk' && { k vm 0x4C; sleep 1.5; }; TALK=$(dc vm hotkeys | grep -oE 'voice=[0-9A-F]+'); say "the friend's talk key (4C is L): $TALK"; [ "$TALK" = voice=4C ] || bad "the talk key did not go to L ($TALK)"
+dc vm focus >/dev/null; dc vm "mpmenu panel" >/dev/null; sleep 1.5; press_ '^Controls$' && press_ '^Push to talk' && { k vm 0x4C; sleep 1.5; }; TALK=$(dc vm hotkeys | grep -oE 'voice=[0-9A-F]+'); say "the friend's talk key (4C is L): $TALK"; [ "$TALK" = voice=4C ] || bad "the talk key did not go to L ($TALK)"; dc vm "mpmenu close" >/dev/null; sleep 1
 rmark host all; rmark vm all; h0=$(n host heard); v0=$(n vm heard); V0=$(dc vm 'net status' | grep -oE 'voice: available=.*' | grep -oE ' sent=[0-9]+' | head -1)
 
 L1="hello from the friend $TAG"; open_ vm || verdict VOID "Y opened no box in the friend's game: $(dc vm mpmenu | cut -c1-200)"

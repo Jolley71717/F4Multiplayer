@@ -4,7 +4,7 @@
 # CLAIM    A friend's turret built before joining stands once in both games, before and after the host turns "Friends' earlier building" on, and
 #          the friend's other earlier piece appears at the host without the friend leaving.
 # SETTING  The shared workshop is off: with it on, a friend keeps their own pieces out of the host's settlement whatever this setting says.
-# SCENE    Sanctuary, the setting off (hostini). The friend leaves, builds a turret and a generator alone (dev wsreport place, linked to the bench
+# SCENE    Sanctuary, the setting off (hostini). The friend leaves, builds a turret and a generator alone (dev wsreport place and wsfinish: linked to the bench
 #          as a built piece is), joins again. A raider put near makes the turret fight (set-up).
 # HAPPENED The turret shows at the host as an NPC (a spawn's copy) while the setting is off; `rules`/the menu's row says On after the switch.
 # CHECK    Turrets counted in each game by `actors`; the generator's and the turret's copy as a piece (`wspower copies`) at the host.
@@ -32,6 +32,7 @@ t0h=$(count host); t0v=$(count vm); say "turrets here before: host $t0h, friend 
 dc vm 'net leave' >/dev/null; sleep 6; [ "$(field "$(dc vm 'net status')" status)" != joined ] || verdict VOID "the friend did not leave"
 T=$(dc vm "wsreport place $TURRET $BENCH" | grep -oE '[0-9A-F]{8}' | head -1); G=$(dc vm "wsreport place $GEN $BENCH" | grep -oE '[0-9A-F]{8}' | head -1)
 [ -n "$T" ] && [ -n "$G" ] || verdict VOID "the friend could not build alone (turret '$T', generator '$G')"
+sleep 2; for r in $T $G; do dc vm "wsfinish $r $BENCH" >/dev/null; sleep 1.5; done   # the engine's own placing steps: only now is it linked to the bench, as a built piece is
 say "alone, the friend built a turret $T and a generator $G"; rmark host sw; rmark vm sw; ops_vm_join >/dev/null || verdict VOID "the friend did not join again"
 sleep 12; piece "$G" && bad "with the setting off the generator is at the host already"; piece "$T" && bad "with the setting off the turret is a piece at the host already"
 FOE=$(dc host "spawnenemies $RAIDER 1 900" | grep -oE 'ids=[0-9A-F]+' | cut -d= -f2); say "a raider near (set-up): $FOE"
