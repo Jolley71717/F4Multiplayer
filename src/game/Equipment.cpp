@@ -21,6 +21,7 @@
 #include "game/Gifts.h"
 #include "game/Storage.h"
 #include "game/HookChain.h"
+#include "game/Trades.h"
 #include "game/WorldSync.h"
 
 // kernel32: who set a climbing actor's sit state (Equipment::SetSitHook).
@@ -3376,7 +3377,7 @@ namespace Equipment
 					const auto show = menuShows.fetch_add(1) + 1;
 					MainThread::Post([target, show] { WatchMenuTarget(target, show, 0); });
 				}
-				if (!closed) {
+				if (!closed && !Trades::IsBox(target)) {  // the window our player gives a friend something in is no container of the world
 					WorldSync::OnMenuShown(target);  // what waits for it goes in now, as when it loads (a chest rolls as it opens)
 					Storage::OnMenuShown(target);  // a friend's storage: its true copy shown in ours
 					Gifts::OnMenuShown(target);    // the gifts lying in it shown in our copy
@@ -3419,7 +3420,11 @@ namespace Equipment
 				}
 				return 0;
 			}
-			return originalMoveItem(a_menu, a_entry, a_count, a_fromContainer);
+			if (!ref) {
+				return originalMoveItem(a_menu, a_entry, a_count, a_fromContainer);
+			}
+			// Trades' own container: only while its window is open (a move as it is emptied would be lost with it).
+			return Trades::Move(a_menu->containerRef, [&] { return originalMoveItem(a_menu, a_entry, a_count, a_fromContainer); });
 		}
 
 		void InstallMoveGuard()
@@ -3495,6 +3500,11 @@ namespace Equipment
 		return std::format("redraws={} redrawRequests={} redrawsOnFrame={} redrawsOnMessage={} redrawsHeld={} redrawsCleared={} requestsClosed={} menuFrames={} updateMessages={} transfersRefusedOnGone={}",
 			containerRedraws.load(), redrawRequests.load(), redrawsOnFrame.load(), redrawsOnMessage.load(), redrawsHeld.load(), redrawsCleared.load(), requestsClosed.load(),
 			containerFrames.load(), updateMessages.load(), transfersRefusedOnGone.load());
+	}
+
+	void CloseContainerMenu()
+	{
+		CloseTransfer(0);
 	}
 
 	void InstallFrameGate()

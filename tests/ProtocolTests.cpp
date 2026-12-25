@@ -160,7 +160,7 @@ TEST("protocol: no source reads a message's type byte itself")
 {
 	const auto root = SourceTree::Root();
 	REQUIRE(root);
-	const std::regex first{ R"(Reader\s+\w+\{ a_data \};\s+\w+\.U8\(\))" };  // a decoder's first read
+	const std::regex first{ R"(Reader\s+(\w+)\{ a_data \};[^.]*\b\1\.U8\(\))" };  // a decoder's first read
 	const std::regex peek{ R"(uint8_t>\(\s*(Protocol::)?MessageType|static_cast<(Protocol::)?MessageType>\(\s*\w+\[0\]|uint8_t>\((a_)?type\))" };
 	std::size_t      files = 0;
 	for (const auto folder : { "common", "server", "bot", "src/net", "src/game", "tools/fuzz" }) {

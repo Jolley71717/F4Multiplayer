@@ -6,6 +6,7 @@
 #include "game/HookChain.h"
 #include "game/LoadStart.h"
 #include "game/TextureFlush.h"
+#include "game/Trades.h"
 
 #include <array>
 #include <atomic>
@@ -358,6 +359,7 @@ namespace TextureWait
 			// moves the player: it runs every frame).
 			try {
 				Drops::BeforeMove();
+				Trades::BeforeMove();  // the window our player gives a friend something in: its things back with them first
 			} catch (...) {
 				REX::ERROR("Texture wait: our drops before a move failed");
 			}

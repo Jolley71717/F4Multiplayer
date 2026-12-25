@@ -1803,8 +1803,14 @@ namespace Sim
 		case MT::kPinged:
 			unless(Protocol::DecodePing(a_data).has_value());
 			break;
+		case MT::kSneak:
+			unless(Protocol::DecodeSneak(a_data).has_value());
+			break;
 		case MT::kPingWordOf:
 			unless(Protocol::DecodePingWord(a_data).has_value());
+			break;
+		case MT::kPlacing:
+			unless(Protocol::DecodePlacing(a_data).has_value());
 			break;
 		case MT::kPartyXp:
 			unless(Protocol::DecodeXpGain(a_data).has_value());
@@ -1871,6 +1877,9 @@ namespace Sim
 			break;
 		case MT::kTogether:  // a high five, a hug or holding hands, asked, begun or over
 			unless(Protocol::DecodeTogether(a_data).has_value());
+			break;
+		case MT::kChat:  // a line another player wrote
+			unless(Protocol::DecodeChat(a_data).has_value());
 			break;
 		case MT::kHostInfo:  // the host controls' state, to the host's game
 			unless(Protocol::DecodeHostInfo(a_data).has_value());

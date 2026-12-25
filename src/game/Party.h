@@ -90,6 +90,7 @@ namespace Party
 		float         y = 0.0f;
 		PingGestures::Reading reading = PingGestures::Reading::kLook;
 		PingRules::Vec        mark;
+		std::size_t           coming = 0;  // how many are on their way to it
 	};
 	[[nodiscard]] std::vector<PingMarker> PingMarkers();
 

@@ -17,6 +17,7 @@ namespace Chat
 	{
 		UiChatEntry::Lines          lines;
 		std::vector<Protocol::Chat> outgoing;
+		TokenBucket                 budget = ChatRules::Budget();  // the server's: what it would drop isn't sent
 		std::uint32_t               sent = 0;
 		std::uint32_t               heard = 0;
 	}
@@ -30,6 +31,10 @@ namespace Chat
 	{
 		auto text = ChatRules::Cleaned(a_text);
 		if (text.empty() || !Refusal().empty()) {
+			return false;
+		}
+		if (!budget.Take(TokenBucket::Clock::now())) {
+			Hud::Notify(Text::Get("chat.too_fast"));
 			return false;
 		}
 		lines.Add(Text::Format("chat.line", { { "player", Text::Get("chat.you") }, { "text", text } }));
@@ -65,6 +70,7 @@ namespace Chat
 	{
 		lines.Clear();
 		outgoing.clear();
+		budget = ChatRules::Budget();
 	}
 
 	std::string Describe() { return std::format("chat: sent={} heard={} kept={}", sent, heard, lines.Size()); }

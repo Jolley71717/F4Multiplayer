@@ -1,3 +1,4 @@
+#include "game/Trades.h"
 #include "game/WorldSync.h"
 #include "game/ConsoleQueue.h"
 #include "game/OurActs.h"
@@ -1864,7 +1865,8 @@ namespace WorldSync
 			{
 				// Shared storage's own changes (a friend's copy shown, a refused move undone) and Gifts' (a gift's copy, a take held
 				// back or granted): never a move of the player's.
-				if (Storage::Applying() || Gifts::Applying()) {
+				// Trades' (giving a friend an item directly), and the player's moves into and out of its window: no container of the world.
+				if (Storage::Applying() || Gifts::Applying() || Trades::Applying() || Trades::IsBox(a_event.oldContainerFormID) || Trades::IsBox(a_event.newContainerFormID)) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
 				// Only moves the local player makes. Changes we apply for other players go between a
