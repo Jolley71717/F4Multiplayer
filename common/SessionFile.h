@@ -112,7 +112,13 @@ namespace SessionFile
 	// 57 adds to 56 who each drop was given to directly (Protocol::DroppedItem::receiverId, after its characters: a trade,
 	// common/DropStore.h), and keeps a trade's offer as a gift's. A session with none is written as before (56 or older); a
 	// file before 57 never holds one.
-	inline constexpr std::uint16_t FORMAT = 57;
+	// 58 adds to 56 what waits for the host's game at its settlements (Snapshot::waiting, waitingOwed: a packet each) and the
+	// last number given to such a request (after the builders). A session where nothing ever waited is written as before.
+	// 59 holds both what 57 adds and what 58 adds. Those two came from two branches, so 58 is not 57 with more: a file of 57 has
+	// nothing waiting and one of 58 no trades, and a session with both is written as 59 (HasTrades, HasWaiting).
+	inline constexpr std::uint16_t FORMAT = 59;
+	inline constexpr std::uint16_t TRADES_AND_WAITING = 59;
+	inline constexpr std::uint16_t WAITING_BUILDS = 58;
 	inline constexpr std::uint16_t TRADES = 57;
 	inline constexpr std::uint16_t BUILDERS = 56;
 	inline constexpr std::uint16_t BOUND_ACCOUNTS = 55;
@@ -122,7 +128,7 @@ namespace SessionFile
 	inline constexpr std::uint16_t BUILT_GIFTS = 48;
 	// Layouts taken on other branches and open pull requests (see Protocol.h's note on message ids): 48 next-1.0's built gifts,
 	// 49 the quest alias deaths' test builds'. 50 is built contents, 51 another branch's, 52 story picks, 53 quest alias deaths, 54 both of those,
-	// 55 the bound accounts, 56 the chosen builders, 57 trades. The next free one is 58.
+	// 55 the bound accounts, 56 the chosen builders, 57 trades, 58 what waits for the host, 59 both of those. The next free one is 60.
 	inline constexpr std::uint16_t BUILT_HOLDERS = 47;
 	inline constexpr std::uint16_t STORAGE_RELEASED = 46;
 	inline constexpr std::uint16_t STAGE_GLOBALS = 45;
@@ -146,7 +152,7 @@ namespace SessionFile
 
 	// The header values of the layout before 29: the protocol versions it was written under before it
 	// had its own, 23 to 28 (test builds of protocol 27 wrote 27, and the shared-quest test builds of
-	// protocol 28 wrote 28), and 26 once it had. The next layout takes 57 (35 was the destructibles' test builds', 37 shared storage's).
+	// protocol 28 wrote 28), and 26 once it had. The next layout takes 60 (35 was the destructibles' test builds', 37 shared storage's).
 	[[nodiscard]] constexpr bool Legacy(std::uint16_t a_format)
 	{
 		return a_format >= 23 && a_format <= 28;
@@ -174,7 +180,8 @@ namespace SessionFile
 	[[nodiscard]] constexpr bool HasQuestAliasDeaths(std::uint16_t a_format) { return a_format >= QUEST_ALIAS_DEATHS; }
 	[[nodiscard]] constexpr bool HasBoundAccounts(std::uint16_t a_format) { return a_format >= BOUND_ACCOUNTS; }
 	[[nodiscard]] constexpr bool HasBuilders(std::uint16_t a_format) { return a_format >= BUILDERS; }
-	[[nodiscard]] constexpr bool HasTrades(std::uint16_t a_format) { return a_format >= TRADES; }
+	[[nodiscard]] constexpr bool HasTrades(std::uint16_t a_format) { return a_format == TRADES || a_format >= TRADES_AND_WAITING; }  // (not 58)
+	[[nodiscard]] constexpr bool HasWaiting(std::uint16_t a_format) { return a_format >= WAITING_BUILDS; }
 
 	// The layout a snapshot is written in: the oldest that holds it, so a session without a quest alias's creature dead
 	// (a_questAliasDeaths), a storage container given back
@@ -182,13 +189,15 @@ namespace SessionFile
 	// known pickers (a_pickers), workshop characters or lost pieces (a_workshop), NPC rolls (a_rolls), gifts in built
 	// containers (a_builtGifts), what machines left in built containers (a_builtContents), gifts or drops with
 	// known characters (a_characters) or shared storage is still one an older build reads; nor is one with no identity bound to
-	// a Steam account (a_boundAccounts), one with no friend chosen to build (a_builders), or one with nothing given from
-	// player to player (a_trades).
+	// a Steam account (a_boundAccounts), one with no friend chosen to build (a_builders), one with nothing given from player to
+	// player (a_trades), or one where nothing ever waited for the host (a_waiting).
 	[[nodiscard]] inline std::uint16_t LayoutFor(bool a_characters, bool a_storage, bool a_rolls = false, bool a_workshop = false, bool a_pickers = false, bool a_hostDeaths = false,
 		bool a_stageGlobals = false, bool a_storageReleased = false, bool a_builtHolders = false, bool a_builtGifts = false, bool a_builtContents = false,
-		bool a_questAliasDeaths = false, bool a_storyPicks = false, bool a_boundAccounts = false, bool a_builders = false, bool a_trades = false)
+		bool a_questAliasDeaths = false, bool a_storyPicks = false, bool a_boundAccounts = false, bool a_builders = false, bool a_trades = false, bool a_waiting = false)
 	{
-		return a_trades           ? TRADES :
+		return a_trades && a_waiting ? TRADES_AND_WAITING :
+		       a_waiting          ? WAITING_BUILDS :
+		       a_trades           ? TRADES :
 		       a_builders         ? BUILDERS :
 		       a_boundAccounts    ? BOUND_ACCOUNTS :
 		       a_storyPicks && a_questAliasDeaths ? PICKS_AND_ALIAS_DEATHS :
@@ -210,7 +219,7 @@ namespace SessionFile
 
 	[[nodiscard]] constexpr bool Readable(std::uint16_t a_format)
 	{
-		return Legacy(a_format) || (a_format >= 29 && a_format <= FORMAT && a_format != DESTRUCTIBLES_TEST && a_format != STORAGE_TEST && a_format != QUEST_ALIAS_DEATHS_TEST && a_format != OTHERS_51);
+		return Legacy(a_format) || (a_format >= 29 && a_format <= FORMAT && a_format != DESTRUCTIBLES_TEST && a_format != STORAGE_TEST && a_format != QUEST_ALIAS_DEATHS_TEST && a_format != OTHERS_51 );
 	}
 
 	struct Snapshot
@@ -227,6 +236,12 @@ namespace SessionFile
 		std::vector<std::pair<std::uint64_t, std::uint64_t>> accounts;
 		// The friends the host chose to build at its settlements (Protocol::BuildRule::kChosen), by hello identity. Layout 56.
 		std::vector<std::uint64_t>                          builders;
+		// What friends asked for at the host's settlements that its game hasn't done yet, in order, the builds done or scrapped
+		// that their builders haven't been told of, and the last number given to such a request (WaitingBuilds). Layout 58.
+		std::vector<Protocol::KeptWaiting>                  waiting;
+		std::vector<Protocol::KeptOwed>                     waitingOwed;
+		std::uint32_t                                       waitingNumber = 0;
+		std::size_t                                         waitingUnread = 0;  // of those two, how many a file had that couldn't be read: left out, the rest of the session stands
 		std::vector<std::uint32_t>                          deadActors;
 		// The deaths a build before layout 29 saved, which may be mistakes: those builds took an essential NPC
 		// going down (Dogmeat) for dead. The host's game can undo one of these (Server's handleClaims), never a
@@ -326,7 +341,8 @@ namespace SessionFile
 			!a_snapshot.questAliasDeaths.empty() || !a_snapshot.hostQuestAliasDeaths.empty(),
 			!a_snapshot.storyPicks.empty() || !a_snapshot.storyPrints.empty() || !a_snapshot.storyAside.empty(),
 			!a_snapshot.accounts.empty() && a_snapshot.accountSalt != 0, !a_snapshot.builders.empty(),
-			std::ranges::any_of(a_snapshot.drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.receiverId != 0; }));
+			std::ranges::any_of(a_snapshot.drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.receiverId != 0; }),
+			a_snapshot.waitingNumber != 0 || !a_snapshot.waiting.empty() || !a_snapshot.waitingOwed.empty());
 		put(layout);
 		put(a_snapshot.contentHash);
 		put(a_snapshot.sessionId);
@@ -367,6 +383,9 @@ namespace SessionFile
 			for (const auto identity : a_snapshot.builders) {
 				put(identity);
 			}
+		}
+		if (HasWaiting(layout)) {
+			put(a_snapshot.waitingNumber);
 		}
 
 		if (!a_snapshot.plugins.empty()) {
@@ -437,6 +456,12 @@ namespace SessionFile
 			Protocol::ForEachChunk(a_snapshot.rollLives, Protocol::MAX_ACTORS_PER_PACKET, [&](auto a_first, auto a_last, bool) {
 				packet(Protocol::Encode(std::vector<Protocol::RollLife>{ a_first, a_last }));
 			});
+		}
+		for (const auto& waiting : a_snapshot.waiting) {
+			packet(Protocol::EncodeKeptWaiting(waiting));
+		}
+		for (const auto& owed : a_snapshot.waitingOwed) {
+			packet(Protocol::EncodeKeptOwed(owed));
 		}
 		for (const auto& contents : a_snapshot.builtContents) {
 			packet(Protocol::Encode(contents));
@@ -552,6 +577,9 @@ namespace SessionFile
 					return std::nullopt;  // none is written: a damaged file's
 				}
 			}
+		}
+		if (HasWaiting(version) && !take(snapshot.waitingNumber)) {
+			return std::nullopt;
 		}
 		while (offset < a_data.size()) {
 			std::uint32_t length = 0;
@@ -707,6 +735,28 @@ namespace SessionFile
 					return std::nullopt;
 				}
 				snapshot.rollLives.insert(snapshot.rollLives.end(), lives->begin(), lives->end());
+				break;
+			}
+			case Protocol::MessageType::kWorkshopRequest: {
+				if (!HasWaiting(version)) {
+					return std::nullopt;
+				}
+				if (const auto waiting = Protocol::DecodeKeptWaiting(packet)) {
+					snapshot.waiting.push_back(*waiting);
+				} else {
+					++snapshot.waitingUnread;
+				}
+				break;
+			}
+			case Protocol::MessageType::kWaitingPieces: {
+				if (!HasWaiting(version)) {
+					return std::nullopt;
+				}
+				if (const auto owed = Protocol::DecodeKeptOwed(packet)) {
+					snapshot.waitingOwed.push_back(*owed);
+				} else {
+					++snapshot.waitingUnread;
+				}
 				break;
 			}
 			case Protocol::MessageType::kBuiltContents: {

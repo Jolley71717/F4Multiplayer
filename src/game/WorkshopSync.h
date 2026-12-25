@@ -102,6 +102,10 @@ namespace WorkshopSync
 	// A friend's game: the host's game (or the server) answered one of our requests (kWorkshopAnswer).
 	void OnAnswer(const Protocol::WorkshopAnswer& a_answer);
 
+	// A friend's game: the server names pieces of ours that waited while the host was away from the settlement, and how each
+	// stands (kWaitingPieces, WaitingOwn.h). Acted on as each is loaded here.
+	void OnWaitingPieces(const Protocol::WaitingPieces& a_word);
+
 	// A friend's game: a packet of ours can't go, as it names a form of a plugin the session's table lacks (a_lacked, in our
 	// numbering). A request of ours is answered so here, at once: nobody else will.
 	void Unsent(std::span<const std::uint8_t> a_packet, std::uint32_t a_lacked);

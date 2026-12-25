@@ -234,6 +234,9 @@ namespace ProtocolSamples
 			s.push_back({ "WorkshopRequest supply line", Encode(WorkshopRequest{ 3, 12, WorkshopRequestOp::kSupplyLine, REF_A, 0, {}, {}, 1.0f, 0, 0, 0x0001F222, REF_B }, type), D(DecodeWorkshopRequest) });
 			s.push_back({ "WorkshopRequest move", Encode(WorkshopRequest{ 3, 13, WorkshopRequestOp::kTransfer, REF_A, 0, {}, {}, 1.0f, 0, 0, 0x0001F222, REF_B }, type), D(DecodeWorkshopRequest) });
 		}
+		s.push_back({ "WorkshopRequest build with its own piece", Encode(WorkshopRequest{ 3, WAITING_SEQ | 9, WorkshopRequestOp::kBuild, REF_A, 0x0001D971, { 1.0f, 2.0f, 3.0f }, {}, 1.0f, 0, 0, RUNTIME_REF, 0, 0, 0, 0, 0x0000003C, { 4.0f, 5.0f, 6.0f } }, MT::kWorkshopRequest), D(DecodeWorkshopRequest) });
+		s.push_back({ "WorkshopRequest wire to waiting pieces", Encode(WorkshopRequest{ 3, 14, WorkshopRequestOp::kWire, REF_A, 0, {}, {}, 1.0f, RUNTIME_REF, RUNTIME_REF, 0, 0, 3, 4 }, MT::kReportWorkshopRequest), D(DecodeWorkshopRequest) });
+		s.push_back({ "WaitingPieces", Encode(WaitingPieces{ 1, { { RUNTIME_REF, WaitingPiece::State::kWaits, REF_A, 0x0001D971, { 1.0f, 2.0f, 3.0f } }, { RUNTIME_REF + 1, WaitingPiece::State::kMade, REF_A, 0x0001D971, {}, {}, RUNTIME_REF + 2 }, { RUNTIME_REF + 3, WaitingPiece::State::kGone, REF_A, 0x0001D971 } } }), D(DecodeWaitingPieces) });
 		for (const auto type : { MT::kReportWorkshopAnswer, MT::kWorkshopAnswer }) {
 			s.push_back({ "WorkshopAnswer applied", Encode(WorkshopAnswer{ 9, 3, WorkshopRequestOp::kBuild, WorkshopAnswer::Why::kApplied, REF_A, RUNTIME_REF }, type), D(DecodeWorkshopAnswer) });
 			s.push_back({ "WorkshopAnswer refused", Encode(WorkshopAnswer{ 9, 3, WorkshopRequestOp::kWire, WorkshopAnswer::Why::kNoSuchPiece, REF_A, 0 }, type), D(DecodeWorkshopAnswer) });
@@ -734,6 +737,7 @@ namespace ProtocolSamples
 		case MT::kTerminalChoice:
 		case MT::kRemoved:
 		case MT::kBuildRight:
+		case MT::kWaitingPieces:
 		case MT::kHostInfo:
 		case MT::kObjectHeld:
 		case MT::kObjectRested:

@@ -1322,6 +1322,11 @@ namespace Session
 					WorkshopSync::OnAnswer(*msg);
 				}
 				break;
+			case MessageType::kWaitingPieces:
+				if (const auto msg = Protocol::DecodeWaitingPieces(a_data)) {
+					WorkshopSync::OnWaitingPieces(*msg);
+				}
+				break;
 			case MessageType::kWorkshopResources:
 				if (const auto msg = Protocol::DecodeResourceStates(a_data)) {
 					WorkshopSync::ApplyResources(*msg);

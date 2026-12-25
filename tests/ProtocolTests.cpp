@@ -513,7 +513,7 @@ TEST("protocol: ActorDeath, ActorHealth, RefPickedUp round trip with both messag
 		wire.wireTo = RUNTIME_REF + 1;
 		wire.base = REF_B;
 		CHECK(!DecodeWorkshopRequest(Encode(wire, MT::kWorkshopRequest)));
-		// A scrap names its target and nothing else; a build or a wire names no target.
+		// A scrap names its target and nothing else; a build only the friend's own piece, made at run time; a wire no target.
 		WorkshopRequest scrap{ 3, 43, WorkshopRequestOp::kScrap, REF_A, 0, {}, {}, 1.0f, 0, 0, RUNTIME_REF };
 		CHECK(DecodeWorkshopRequest(Encode(scrap, MT::kWorkshopRequest)));
 		scrap.target = 0;
@@ -524,8 +524,30 @@ TEST("protocol: ActorDeath, ActorHealth, RefPickedUp round trip with both messag
 		scrap.base = 0;
 		scrap.wireFrom = RUNTIME_REF + 1;
 		CHECK(!DecodeWorkshopRequest(Encode(scrap, MT::kWorkshopRequest)));
+		auto own = good;
+		own.target = RUNTIME_REF;
+		CHECK(DecodeWorkshopRequest(Encode(own, MT::kWorkshopRequest)) == own);
 		bad = good;
-		bad.target = RUNTIME_REF;
+		bad.target = REF_B;
+		CHECK(!DecodeWorkshopRequest(Encode(bad, MT::kWorkshopRequest)));
+		// Whose piece an end is goes with an edit's target or a wire's end, and only with a piece made at run time.
+		bad = own;
+		bad.builder = 3;
+		CHECK(!DecodeWorkshopRequest(Encode(bad, MT::kWorkshopRequest)));
+		WorkshopRequest theirs{ 3, 43, WorkshopRequestOp::kScrap, REF_A, 0, {}, {}, 1.0f, 0, 0, RUNTIME_REF, 0, 2 };
+		CHECK(DecodeWorkshopRequest(Encode(theirs, MT::kWorkshopRequest)) == theirs);
+		theirs.toBuilder = 2;
+		CHECK(!DecodeWorkshopRequest(Encode(theirs, MT::kWorkshopRequest)));
+		theirs.toBuilder = 0;
+		theirs.target = REF_B;
+		CHECK(!DecodeWorkshopRequest(Encode(theirs, MT::kWorkshopRequest)));
+		// Two friends' pieces may have one reference; one friend's piece is no wire's both ends.
+		WorkshopRequest between{ 3, 43, WorkshopRequestOp::kWire, REF_A, 0, {}, {}, 1.0f, RUNTIME_REF, RUNTIME_REF, 0, 0, 2, 3 };
+		CHECK(DecodeWorkshopRequest(Encode(between, MT::kWorkshopRequest)) == between);
+		between.toBuilder = 2;
+		CHECK(!DecodeWorkshopRequest(Encode(between, MT::kWorkshopRequest)));
+		bad = good;
+		bad.askedAt[1] = std::numeric_limits<float>::infinity();
 		CHECK(!DecodeWorkshopRequest(Encode(bad, MT::kWorkshopRequest)));
 		// A store is laid out and checked as a scrap is: its target and nothing else.
 		WorkshopRequest store{ 3, 44, WorkshopRequestOp::kStore, REF_A, 0, {}, {}, 1.0f, 0, 0, RUNTIME_REF };
@@ -591,11 +613,12 @@ TEST("protocol: ActorDeath, ActorHealth, RefPickedUp round trip with both messag
 		move.rotation[2] = 1.0f;
 		CHECK(DecodeWorkshopRequest(Encode(move, MT::kWorkshopRequest)));
 		// The reasons a move alone is refused for are named, and so are a repair's; an assignment's two come right after them,
-		// then a supply line's or a settler's move's three, then what the host's game lacks, the last one the wire carries.
+		// then a supply line's or a settler's move's three, then what the host's game lacks, then that it waits, the last one the wire carries.
 		CHECK(std::to_underlying(WorkshopAnswer::Why::kNoSuchSettler) == std::to_underlying(WorkshopAnswer::Why::kNotDamaged) + 1);
 		CHECK(std::to_underlying(WorkshopAnswer::Why::kBadDestination) == std::to_underlying(WorkshopAnswer::Why::kNotAssignable) + 1);
 		CHECK(std::to_underlying(WorkshopAnswer::Why::kNoSuchForm) == std::to_underlying(WorkshopAnswer::Why::kAlreadyLinked) + 1);
-		CHECK(WorkshopAnswer::LAST_WHY == WorkshopAnswer::Why::kNoSuchForm);
+		CHECK(std::to_underlying(WorkshopAnswer::Why::kWaits) == std::to_underlying(WorkshopAnswer::Why::kNoSuchForm) + 1);
+		CHECK(WorkshopAnswer::LAST_WHY == WorkshopAnswer::Why::kWaits);
 		CHECK(std::string{ Name(WorkshopAnswer::Why::kPieceWired) } == "the piece is wired or powered");
 		CHECK(std::string{ Name(WorkshopAnswer::Why::kPieceStacked) } == "something stands on the piece");
 		// A repair is laid out and checked as a scrap is: its target and nothing else.

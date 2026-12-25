@@ -91,6 +91,13 @@ namespace Scenarios
 										 { 1, Encode(WorkshopAnswer{ 5, 2, WorkshopRequestOp::kBuild, WorkshopAnswer::Why::kApplied, BENCH, MADE }, MT::kReportWorkshopAnswer) },
 										 { 2, Encode(WorkshopRequest{ 0, 6, WorkshopRequestOp::kMove, BENCH, 0, { 64.0f, -32.0f, 8.0f }, { 0.0f, 0.0f, 1.0f }, 1.0f, 0, 0, MADE }, MT::kReportWorkshopRequest) },
 										 { 1, Encode(WorkshopAnswer{ 6, 2, WorkshopRequestOp::kMove, WorkshopAnswer::Why::kPieceBusy, BENCH, 0 }, MT::kReportWorkshopAnswer) } } },
+				// The host is away: a build waits, another friend moves it and wires it, its builder scraps it; one more is made late.
+				{ "waiting", 0, { { 2, Encode(WorkshopRequest{ 0, 5, WorkshopRequestOp::kBuild, BENCH, LAMP, { 1.0f, 2.0f, 3.0f }, {}, 1.0f, 0, 0, MADE }, MT::kReportWorkshopRequest) },
+										 { 1, Encode(WorkshopAnswer{ 5, 2, WorkshopRequestOp::kBuild, WorkshopAnswer::Why::kBenchNotLoaded, BENCH, 0 }, MT::kReportWorkshopAnswer) },
+										 { 3, Encode(WorkshopRequest{ 0, 6, WorkshopRequestOp::kMove, BENCH, 0, { 64.0f, -32.0f, 8.0f }, {}, 1.0f, 0, 0, MADE, 0, 2 }, MT::kReportWorkshopRequest) },
+										 { 3, Encode(WorkshopRequest{ 0, 7, WorkshopRequestOp::kWire, BENCH, 0, {}, {}, 1.0f, MADE, MADE, 0, 0, 2, 0 }, MT::kReportWorkshopRequest) },
+										 { 1, Encode(WorkshopAnswer{ WAITING_SEQ | 1, 2, WorkshopRequestOp::kBuild, WorkshopAnswer::Why::kApplied, BENCH, MADE }, MT::kReportWorkshopAnswer) },
+										 { 3, Encode(WorkshopRequest{ 0, 8, WorkshopRequestOp::kScrap, BENCH, 0, {}, {}, 1.0f, 0, 0, MADE, 0, 2 }, MT::kReportWorkshopRequest) } } },
 				// The host chooses who builds: a friend is refused, chosen, asks again, says the list themselves, and loses the right.
 				{ "builders", 0, { { 1, Encode(SetBuilders{ BuildRule::kChosen, {} }) }, { 2, Encode(WorkshopRequest{ 0, 5, WorkshopRequestOp::kBuild, BENCH, LAMP }, MT::kReportWorkshopRequest) },
 										 { 1, Encode(SetBuilders{ BuildRule::kChosen, { { 2, true } } }) }, { 2, Encode(WorkshopRequest{ 0, 6, WorkshopRequestOp::kBuild, BENCH, LAMP }, MT::kReportWorkshopRequest) },
