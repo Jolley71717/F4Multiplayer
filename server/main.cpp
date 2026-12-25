@@ -11,7 +11,7 @@
 // The session's rules, as the game's ini sets them when it hosts (dist/F4Multiplayer.ini): --no-revive (bRevive = false),
 // --bleed-out (iBleedOutSeconds), --revive-seconds (fReviveSeconds), --revive-health (iReviveHealth), --max-revives
 // (iMaxRevives), --revive-window (iReviveWindowMinutes), --revive-cooldown (iReviveCooldownSeconds), --revive-out-of-combat
-// (bReviveOutOfCombat), --downed-crawl (bDownedCrawl), --group-restart (bGroupRestart), --slow-vats (bRealTimeVats = false), --group-vats SPEED
+// (bReviveOutOfCombat), --downed-crawl (bDownedCrawl), --no-group-restart (bGroupRestart = false), --slow-vats (bRealTimeVats = false), --group-vats SPEED
 // (bGroupVatsSlowdown with fGroupVatsSpeed: while anyone is in VATS, every game runs at SPEED, 0.05 to under 1; off
 // unless given), --share-guest-builds
 // (bShareGuestBuilds; with no host game, every player is a guest), --no-container-gifts (bContainerGifts = false: a weapon
@@ -127,8 +127,8 @@ int main(int argc, char* argv[])
 			options.rules.reviveOutsideCombat = true;
 		} else if (arg == "--downed-crawl") {
 			options.rules.downedCrawl = true;
-		} else if (arg == "--group-restart") {
-			options.rules.groupRestart = true;
+		} else if (arg == "--no-group-restart") {
+			options.rules.groupRestart = false;
 		} else if (arg == "--slow-vats") {
 			options.rules.realTimeVats = false;
 		} else if (float speed = 0.0f; arg == "--group-vats" && hasValue && ParseNumber(argv[i + 1], speed) && speed >= Protocol::MIN_GROUP_VATS_SPEED && speed < 1.0f) {
@@ -178,7 +178,7 @@ int main(int argc, char* argv[])
 		} else {
 			std::cerr << "usage: F4MPServer [--port N] [--max-players N] [--password X] [--friendly-fire] [--own-story] [--session-file PATH] [--ban-file PATH] [--loopback-only] [--max-world-entries N] [--max-share N]\n"
 						 "                  [--no-revive] [--bleed-out SECONDS] [--revive-seconds SECONDS] [--revive-health PERCENT] [--max-revives N]\n"
-						 "                  [--revive-window MINUTES] [--revive-cooldown SECONDS] [--revive-out-of-combat] [--downed-crawl] [--group-restart] [--slow-vats] [--group-vats SPEED]\n"
+						 "                  [--revive-window MINUTES] [--revive-cooldown SECONDS] [--revive-out-of-combat] [--downed-crawl] [--no-group-restart] [--slow-vats] [--group-vats SPEED]\n"
 						 "                  [--share-guest-builds] [--container-gifts] [--no-shared-radio] [--save-on-down] [--npc-level RULE] [--legendary-difficulty RULE] [--safe-quests]\n"
 						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT] [--per-player-loot] [--no-creature-kill-moves] [--allowed-addresses LIST]\n";
 			return 2;

@@ -871,8 +871,8 @@ namespace Protocol
 		// goes on saying whether they may also scrap, store, move and repair; the server refuses every request of one who may not.
 		BuildRule whoBuilds = BuildRule::kEveryone;
 		// With everybody down, the group starts again together at the last safe spot instead of each one dying and loading
-		// (common/GroupBook.h; bGroupRestart; off; the byte after whoBuilds).
-		bool groupRestart = false;
+		// (common/GroupBook.h; bGroupRestart; on; the byte after whoBuilds).
+		bool groupRestart = true;
 
 		// Limits: what an ini or the wire may ask for is brought within them (Clamped).
 		static constexpr std::uint16_t MIN_BLEED_OUT = 5, MAX_BLEED_OUT = 600;

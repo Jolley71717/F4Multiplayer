@@ -211,6 +211,7 @@ namespace UiSettingsRows
 		{ "menu.shared_story", "menu.shared_story_what", "sStory", Page::kRulesSession, Applies::kNextHosted, STORY },
 		{ "menu.safe_quests", "menu.safe_quests_what", "sQuests", Page::kRulesSession, Applies::kNextHosted, QUESTS },
 		{ "menu.share_mod_quests", "menu.share_mod_quests_what", "bShareModQuests", Page::kRulesSession, Applies::kNextHosted, ON_OFF },
+		{ "menu.save_on_down", "menu.save_on_down_what", "bSaveOnDown", Page::kRulesSession, Applies::kNow, ON_OFF },
 
 		// The host's rules that count at once go to its running session as they change (Session::SendRules). Host controls has
 		// friendly fire too.
@@ -243,7 +244,6 @@ namespace UiSettingsRows
 		{ "menu.revive_out_of_combat", "menu.revive_out_of_combat_what", "bReviveOutOfCombat", Page::kRulesDown, Applies::kNow, ON_OFF },
 		{ "menu.downed_crawl", "menu.downed_crawl_what", "bDownedCrawl", Page::kRulesDown, Applies::kNow, ON_OFF },
 		{ "menu.group_restart", "menu.group_restart_what", "bGroupRestart", Page::kRulesDown, Applies::kNow, ON_OFF },
-		{ "menu.save_on_down", "menu.save_on_down_what", "bSaveOnDown", Page::kRulesDown, Applies::kNow, ON_OFF },
 
 		{ "menu.per_player_loot", "menu.per_player_loot_what", "bPerPlayerLoot", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },
 		{ "menu.container_gifts", "menu.container_gifts_what", "bContainerGifts", Page::kRulesLoot, Applies::kNextHosted, ON_OFF },

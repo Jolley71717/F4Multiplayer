@@ -9662,7 +9662,7 @@ the way and loads in between: both sides agree once everything has arrived, and 
 
 ## The whole group down (common/GroupBook.h, src/game/SafeSpot.h, src/game/SafeSpots.cpp, src/game/DownRules.h)
 
-The rules are taken over from SkyrimCoop. The host's rule is `bGroupRestart` (`groupRestart` in `SessionRules`, off), and
+The rules are taken over from SkyrimCoop. The host's rule is `bGroupRestart` (`groupRestart` in `SessionRules`, on unless the host says), and
 changes as the session runs like the others.
 
 With everybody down nobody can help, and each would die and load an old save of their own. With the rule on the group

@@ -147,10 +147,10 @@ you pick another.
   next session; a name of your own is written in the ini), `sLanguage` (from the next start of the game).
 - *Password*: `sPassword`. The hotkeys are on the main page's *Keybinds*.
 - *Session options*, which count at once in the session you host, but for the ones marked *: *Session and story* (`iMaxPlayers`, `bSaveSession`*, `sStory`*,
-  `sQuests`*, `bShareModQuests`*), *Combat and enemies* (`bFriendlyFire`, `bRealTimeVats`, `bGroupVatsSlowdown`, `fGroupVatsSpeed`,
+  `sQuests`*, `bShareModQuests`*, `bSaveOnDown`), *Combat and enemies* (`bFriendlyFire`, `bRealTimeVats`, `bGroupVatsSlowdown`, `fGroupVatsSpeed`,
   `sNpcLevel`, `sLegendaryDifficulty`, `iGroupDifficulty`, `iCatchUpXp`, `bCreatureKillMoves`), *Down and revive* (`bRevive`,
   `iBleedOutSeconds`, `fReviveSeconds`, `iReviveHealth`, `iMaxRevives`, `iReviveWindowMinutes`,
-  `iReviveCooldownSeconds`, `bReviveOutOfCombat`, `bDownedCrawl`, `bGroupRestart`, `bSaveOnDown`) and *Loot and settlements*
+  `iReviveCooldownSeconds`, `bReviveOutOfCombat`, `bDownedCrawl`, `bGroupRestart`) and *Loot and settlements*
   (`bPerPlayerLoot`*, `bContainerGifts`*, `bSharedStorage`*, `bSharedWorkshop`*, `bSharedWorkshopEdit`,
   `bShareGuestBuilds`*, `bSharedRadio`, `sWhoBuilds`, `bSharedAttacks`). Those marked count from the next session you host. Anyone can set them, for a session they host; in
   a friend's session the page says the friend's are the ones in play.
@@ -311,7 +311,7 @@ host: choose *Stop hosting*, then *Host a session* again.
   `--per-player-loot`.
 - The rules for going down: `bRevive` (true), `iBleedOutSeconds` (45), `fReviveSeconds` (2.0), `iReviveHealth` (30),
   `iMaxRevives` (0, no limit), `iReviveWindowMinutes` (0, per fight), `iReviveCooldownSeconds` (0),
-  `bReviveOutOfCombat` (false), `bDownedCrawl` (false), `bGroupRestart` (false) and `bSaveOnDown` (false). Guests play by the host's. See
+  `bReviveOutOfCombat` (false), `bDownedCrawl` (false), `bGroupRestart` (true) and `bSaveOnDown` (false). Guests play by the host's. See
   [Going down](#going-down).
 - `sNpcLevel` (average): the level every game builds leveled enemies at (raiders, ghouls, bloatflies, legendaries),
   so you all meet the same ones. `average` is the average level of the players in the session now (it changes as
@@ -502,17 +502,18 @@ the time to bleed out (`iBleedOutSeconds`), to help up (`fReviveSeconds`), the h
 changed any of these, joiners are told the rules as they join, and the F1 menu shows them. The HUD
 tells you how many revives you have left. The dedicated server takes the same rules as options (`--bleed-out`,
 `--revive-seconds`, `--revive-health`, `--max-revives`, `--revive-window`, `--revive-cooldown`,
-`--revive-out-of-combat`, `--no-revive`, `--downed-crawl`, `--group-restart`, `--save-on-down`).
+`--revive-out-of-combat`, `--no-revive`, `--downed-crawl`, `--no-group-restart`, `--save-on-down`).
 
 The host can also let downed players crawl (`bDownedCrawl = true`; experimental, off by default):
 while down, forward and back crawl slowly and left and right turn you, so you can reach a friend or
 cover before you bleed out. Walls, ledges and steep ground stop you, and so does a friend right next
 to you, so their help isn't broken. Your friends see you drag yourself along the ground.
 
-The host can also let the whole group start again (`bGroupRestart = true`, off by default). When everybody
+The whole group starts again together (`bGroupRestart`, on by default, the host's choice). When everybody
 is down, you all get up again a few seconds later at the last safe spot you walked through, with no enemies or
 traps close by. Nobody dies and no save is loaded. If a gate or a wall has shut behind you, you get up on your
 side of it. After three times in a row within a few minutes, the next one is a death as usual.
+With `bGroupRestart = false` everybody bleeds out as usual.
 
 Dying, in a session or alone, makes the game load your last save, so you lose what you did since it; the HUD
 says so as you go down. Teleporting to a friend with F7 makes an autosave when you land, as a door or fast

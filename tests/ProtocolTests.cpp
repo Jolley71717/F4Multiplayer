@@ -3551,15 +3551,15 @@ TEST("protocol: the welcome carries who may build at the host's settlements (0.3
 	CHECK(odd->rules.whoBuilds == BuildRule::kEveryone);
 }
 
-TEST("protocol: the welcome carries the host's rule for a new start with everybody down, off unless the host says, its own byte before the host's id")
+TEST("protocol: the welcome carries the host's rule for a new start with everybody down, on unless the host says, its own byte before the host's id")
 {
-	CHECK(!SessionRules{}.groupRestart);
-	const Welcome on{ 3, 4, false, true, SessionRules{ .groupRestart = true }, 7 };
-	const auto    out = DecodeWelcome(Encode(on));
+	CHECK(SessionRules{}.groupRestart);
+	const Welcome off{ 3, 4, false, true, SessionRules{ .groupRestart = false }, 7 };
+	const auto    out = DecodeWelcome(Encode(off));
 	REQUIRE(out);
-	CHECK(out->rules == on.rules);  // no other rule moves with it
+	CHECK(out->rules == off.rules);  // no other rule moves with it
 	CHECK(out->hostId == 7);
-	const auto bytes = Encode(on), plain = Encode(Welcome{ 3, 4, false, true, SessionRules{}, 7 });
+	const auto bytes = Encode(off), plain = Encode(Welcome{ 3, 4, false, true, SessionRules{}, 7 });
 	REQUIRE(bytes.size() == plain.size());
 	for (std::size_t i = 0; i < bytes.size(); ++i) {
 		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 5));

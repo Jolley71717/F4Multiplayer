@@ -94,17 +94,17 @@ TEST("group down protocol: a word comes back as it went, and one that does not h
 	CHECK(!Protocol::DecodeGroupDown(Protocol::Encode(turned)));
 }
 
-TEST("group down: the host's rule is off by default, goes with the others and changes as the session runs")
+TEST("group down: the host's rule is on by default, goes with the others and changes as the session runs")
 {
-	CHECK(!Protocol::SessionRules{}.groupRestart);
+	CHECK(Protocol::SessionRules{}.groupRestart);
 	Config::Settings settings;
-	CHECK(!HostRules::FromSettings(settings).groupRestart);
-	settings.groupRestart = true;
+	CHECK(HostRules::FromSettings(settings).groupRestart);
 	const auto rules = HostRules::FromSettings(settings);
 	CHECK(rules.groupRestart);
 	CHECK(HostRules::Describe(rules).find("groupRestart=true") != std::string::npos);
 	CHECK(DownRules::Rules::From(rules).groupRestart);
-	CHECK(Protocol::SessionRules{}.WithLive(HostRules::LiveFrom(settings).rules).groupRestart);
+	settings.groupRestart = false;
+	CHECK(!Protocol::SessionRules{}.WithLive(HostRules::LiveFrom(settings).rules).groupRestart);
 	const auto changed = Protocol::DecodeSessionRules(Protocol::Encode(Protocol::SessionRulesChanged{ rules, true }));
 	REQUIRE(changed);
 	CHECK(changed->rules == rules);
@@ -1550,9 +1550,11 @@ TEST("group down, the way: a layer tells people and loose things apart from wall
 	CHECK(SafeSpot::GridOf(-4096.0f) == -1);
 }
 
-TEST("group down: the ini's bGroupRestart turns the rule on")
+TEST("group down: the ini's bGroupRestart turns the rule off and on")
 {
 	Config::Settings settings;
+	Config::Read("bGroupRestart = false\n", settings, [](bool, const std::string&) {});
+	CHECK(!HostRules::FromSettings(settings).groupRestart);
 	Config::Read("bGroupRestart = true\n", settings, [](bool, const std::string&) {});
 	CHECK(HostRules::FromSettings(settings).groupRestart);
 }

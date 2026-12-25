@@ -294,7 +294,7 @@ namespace Config
 		std::uint8_t whoBuilds = 0;
 		// The host's rule (bGroupRestart; Protocol::SessionRules::groupRestart): with everybody down, the group starts again
 		// together at the last safe spot, with no death and no load.
-		bool groupRestart = false;
+		bool groupRestart = true;
 
 		// A freeze this long (seconds without the game reading its window messages; a save, a load or a
 		// loading screen gets four times as long) is logged with a short report of where the game was
