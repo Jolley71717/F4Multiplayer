@@ -544,6 +544,7 @@ TEST("session back: a full disk changes nothing, and a stop in the middle is end
 	CHECK(!SessionBack::GoBack(*offer, NO_LOG));
 	CHECK(SessionFile::Load(kept.file)->deadActors.size() == 2);
 	CHECK(!std::filesystem::exists(kept.file.string() + ".earlier"));
+	CHECK(!SessionBack::Owed(kept.file));
 	std::filesystem::remove(blocked);
 
 	// Stopped before the kept one was set aside: it stands, and what was written goes.
@@ -552,8 +553,11 @@ TEST("session back: a full disk changes nothing, and a stop in the middle is end
 	CHECK(SessionFile::Load(kept.file)->deadActors.size() == 2);
 	// Stopped after it: the one from the save takes the place, rather than a fresh session.
 	REQUIRE(SessionFile::Save(SessionBack::Waiting(kept.file), offer->merged.session));
+	CHECK(!SessionBack::Owed(kept.file));
 	REQUIRE(SessionFile::SetEarlierAside(kept.file, NO_LOG));
+	CHECK(SessionBack::Owed(kept.file));
 	CHECK(SessionBack::Finish(kept.file));
+	CHECK(!SessionBack::Owed(kept.file));
 	CHECK(SessionFile::Load(kept.file)->deadActors.size() == 1);
 	CHECK(SessionBack::Finish(kept.file));
 }

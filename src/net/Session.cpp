@@ -1953,10 +1953,14 @@ namespace Session
 				} catch (const std::exception& e) {
 					REX::ERROR("Session: going back with the save: {}", e.what());
 				}
-				if (done) {
+				// (Only the last rename failed: StartHosting ends it, now or at a later try, and says so while it can't.)
+				const bool owed = !done && SessionBack::Owed(offer->session);
+				if (done || owed) {
 					backUndone = offer->merged.undone;
 				}
-				Notify(done ? "back.done" : "back.failed");
+				if (!owed) {
+					Notify(done ? "back.done" : "back.failed");
+				}
 			} else {
 				REX::INFO("Session: the shared session carries on as it is ({})", step == Step::kTimeUp ? "no answer in time" : "the player's answer");
 				if (step == Step::kTimeUp) {
@@ -3115,6 +3119,7 @@ namespace Session
 				REX::INFO("Session: save loaded; asking for the session's changes since #{}", a_request.containerFrom);
 			});
 		DropBackQuestion();
+		backUndone.clear();  // (a start that failed after a yes: not another world's)
 		backWorld.Started(hostedServer != nullptr);  // (another character's save has stopped hosting by now)
 	}
 

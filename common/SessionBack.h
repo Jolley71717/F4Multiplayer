@@ -798,6 +798,13 @@ namespace SessionBack
 		return !error;
 	}
 
+	// Whether a going back only waits for its last rename: the kept session is set aside, the new one not in its place yet.
+	[[nodiscard]] inline bool Owed(const std::filesystem::path& a_session)
+	{
+		std::error_code error;
+		return std::filesystem::exists(Waiting(a_session), error) && !std::filesystem::exists(a_session, error);
+	}
+
 	// Sets the kept session aside (never deleted) and puts the merged one in its place. False: the kept one stands as it was, or
 	// (the rename alone failed) Finish still has to end it. The copy becomes the newest: loading that save again is a normal continue.
 	inline bool GoBack(const Offer& a_offer, const std::function<void(const std::string&)>& a_log)
