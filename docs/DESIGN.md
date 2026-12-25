@@ -9920,6 +9920,9 @@ In the game (`Together.cpp`):
   or a high five. Holding hands survives walking, sneaking, sitting, jumps and scenes. Keys still held as it begins
   count as walking only after a second.
 - Before every save and load it ends, so no save holds a player in one.
+- A kiss over the hug is being tried out (`Kiss.cpp`, `HeadReach.h`), by the dev command `kiss` alone: nothing a player does
+  leads to it. The game has no such animation. The spine, the neck and the head are turned right after the hug's own step, as an
+  arm is, so that the mouths meet halfway between the two heads as the hug has them, each head tilted to its own right.
 - Everyone else hears it as an action (`ShotAction::kHugRight` to `kLetGo`), told again each second. A figure whose player
   isn't heard from for 3.5 s lets go.
 

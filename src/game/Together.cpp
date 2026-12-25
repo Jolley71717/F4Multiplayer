@@ -8,6 +8,7 @@
 #include "game/Equipment.h"
 #include "game/Hud.h"
 #include "game/IdleFile.h"
+#include "game/Kiss.h"
 #include "game/OpenMenus.h"
 #include "game/Party.h"
 #include "game/RemotePlayers.h"
@@ -584,6 +585,8 @@ namespace Together
 				Play(player, now);
 			}
 		}
+		const bool hugging = own && own->with.kind == TogetherKind::kHug && own->stood;
+		Kiss::Frame(player, hugging ? FigureOf(own->with.playerId) : nullptr, hugging ? Seconds(now - *own->stood) : 0.0f);
 		if (stopOurs.Due(Now(now)) && player && !own && !Emotes::Ours() && IdleFile::Lingers(player)) {
 			REX::INFO("Together: our player's hug still plays: stopped again");
 			static_cast<void>(IdleFile::Stop(player));
@@ -624,6 +627,14 @@ namespace Together
 		auto from = own->theirFrom;
 		auto to = own->meeting.them;
 		to.z = player ? player->data.location.z : from.z;
+		if (const float closer = Kiss::Closer(); closer != 0.0f && own->with.kind == TogetherKind::kHug) {
+			// Toward our own player, who stays: each game does it with its friend's figure, so both see the two as near.
+			auto way = own->meeting.us - own->meeting.them;
+			way.z = 0.0f;
+			if (const float apart = TogetherPose::Flat(way); apart > 1.0f) {
+				to = to + way * (closer / apart);
+			}
+		}
 		const auto at = TogetherPose::Between(from, to, seconds);
 		return Place{ at.x, at.y, at.z, TogetherPose::Turned(own->theirHeading, own->meeting.theirHeading, seconds) };
 	}
@@ -645,6 +656,7 @@ namespace Together
 	{
 		Send(view.Stop());
 		EndOwn(Player(), "a save or a load comes");
+		Kiss::Clear();
 		Emotes::Stop("a save or a load comes");
 	}
 
@@ -654,6 +666,7 @@ namespace Together
 		Send(view.Stop());
 		view.Reset();
 		own.reset();
+		Kiss::Clear();
 		for (const auto& [id, one] : shown) {
 			ArmPose::Forget(one.actor);
 		}
@@ -665,6 +678,7 @@ namespace Together
 	void Reset()
 	{
 		EndOwn(Player(), "the session ended");
+		Kiss::Clear();
 		Emotes::Stop("the session ended");
 		Emotes::Clear();
 		for (const auto& [id, one] : shown) {

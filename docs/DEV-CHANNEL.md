@@ -246,6 +246,13 @@ The commands it uses:
 - `armpose <actorHex> left|right <x> <y> <z>`, `armpose <actorHex> off`, `armpose`: holds the actor's hand at a place in the
   world over whatever it plays, our player's too (in third person). `off=` is how far the hand is from the place, `slip=` how
   far the engine's own hand was a frame later from where it was put (near 0: it holds). Another actor needs a puppet about.
+- `kiss`: the two heads of the hug our player is in: where each is, its heading (as the game's angles), how far it looks up and
+  leans to its own right (degrees), its mouth, and how far apart the mouths and the heads are. As drawn, then (while the kiss is
+  held) as the animation alone has them, with `off=` (the mouth from its goal), `slip=` (the engine's own mouth a frame later from
+  where it was put, near 0 when it holds), and the numbers. `kiss on|off` lays a kiss over the running hug on this PC alone, so say
+  it to both PCs. It ends with the hug. `kiss set <name> <number> [<name> <number> ...]` changes the numbers at once, until the game
+  ends: `mouthup`, `mouthahead`, `mouthleft` (the lips from the HEAD bone), `tilt`, `gap` (between the lips), `closer` (how much
+  nearer they stand), and the degrees each bone may turn: `spine1`, `spine2`, `chest`, `neck`, `head`. `kiss defaults`: as built.
 - `nopush <actorHex> on|off`: other people and the actor no longer push each other apart (the character controller's own flag). The world still
   stops them. For two who stand arm in arm.
 - `gamekeys`: the letters, digits and F keys the game leaves free in play, then each other key with what it does.
