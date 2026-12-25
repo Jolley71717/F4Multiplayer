@@ -32,6 +32,8 @@ namespace DownRules
 	// game using up our revives; the server refuses those too (Server.cpp handleRevive).
 	inline constexpr float HELP_UP_REACH = 2048.0f;
 	constexpr bool HelpFromBeside(std::optional<float> a_apart) { return a_apart && *a_apart <= HELP_UP_REACH; }
+	inline constexpr auto  EVERYBODY_DOWN = 2s;     // down, and nobody left in the session to help, this long with the game running: it ends there
+	inline constexpr auto  EVERYBODY_FRAME = 500ms; // of that, what one frame counts for at most (a game that hung saw nobody meanwhile)
 	inline constexpr auto  FIGHT_OVER = 30s;    // out of a fight this long, it is over (revives "per fight")
 	inline constexpr auto  PUT_DOWN_RETRY = 500ms;  // stood up by the game while waiting for help: put down again this often
 	inline constexpr auto  PUT_DOWN_GIVE_UP = 5s;   // still up after this long of that: up it is
@@ -305,6 +307,28 @@ namespace DownRules
 		}
 	};
 
+	// A friend in the session, as their game last told of them (RemotePlayers).
+	struct FriendSeen
+	{
+		bool         downed = false;   // on the ground, waiting for help
+		std::uint8_t health = 100;     // 0: dead
+		bool         loading = false;  // their game loads
+		bool         told = true;      // that health is theirs of now; not before their first, nor from a load's start until the first after it
+	};
+
+	// Whether they could still help somebody up, wherever they are. One who loads, or hasn't told their health since, counts as
+	// able to: nobody's down is ended on a guess.
+	constexpr bool CanStillHelp(const FriendSeen& a_friend)
+	{
+		return a_friend.loading || !a_friend.told || (!a_friend.downed && a_friend.health > 0);
+	}
+
+	// Friends are in the session, and every one of them is down or dead.
+	constexpr bool NobodyLeft(std::span<const FriendSeen> a_friends)
+	{
+		return !a_friends.empty() && std::ranges::none_of(a_friends, CanStillHelp);
+	}
+
 	// What the game shows of our player this frame.
 	struct Facts
 	{
@@ -322,6 +346,7 @@ namespace DownRules
 		bool cameraLoop = false;      // the player camera goes back to its own transition, or that transition goes to itself (Downed.cpp CameraLoop); read always
 		bool inTransition = false;    // the player camera is in its transition state (kPCTransition)
 		bool keptEssential = false;   // a script keeps the player essential on their own reference (Actor.SetEssential(true): DiMA's memories), whatever downed mode does (Self)
+		bool nobodyLeft = false;      // every friend in the session is down or dead (NobodyLeft)
 		Clock::duration gameDownTime = GAME_DOWN_TIME;  // the longest the game's own essential down lasts with the game running (its settings; Self)
 	};
 
@@ -331,7 +356,10 @@ namespace DownRules
 		std::optional<bool> essential;  // set our essential flag on or off
 		std::optional<bool> stayDown;   // keep the game from standing them up by itself
 		bool                kill = false;
-		bool                wentDown = false;    // "You're down!"
+		bool                wentDown = false;    // knocked down, and waiting for help
+		bool                tellHelp = false;    // say "You're down!", and what comes if nobody helps
+		bool                tellEverybody = false;  // say "Everybody is down."
+		bool                everybodyDown = false;  // with kill: ended before its time, nobody being left to help
 		bool                trimHealth = false;  // up after being helped: the game gave full health, cut it back
 		int                 secondsLeft = -1;    // a reminder of the time left to be helped up
 		bool                lastRevive = false;    // (AfterRevive) helped up for the last time this window or fight
@@ -413,6 +441,15 @@ namespace DownRules
 	// instead (Camera::Pushed): the soak's downs at once on each help-up and every death made one before (0.16.0's soak: 9
 	// fixes on the downs, one per death). fixCamera, finishDown and endTransition stay as the net under it, for a push the
 	// hook is not on (another plugin's patch at one of its calls) and whatever else may leave a loop.
+	//
+	// With every friend in the session down or dead too (nobodyLeft), nobody can come: after EVERYBODY_DOWN of that without a
+	// break the down ends as if its time had run out, instead of everybody lying there for the rest of it. The wait keeps a
+	// help-up that is on its way from being cut off (the helper went down as it was done). It counts only while no menu stops
+	// the game, and starts over when any friend can help again (up, loading, or new).
+	//
+	// The last one down is told "Everybody is down." as they go down, and nothing of help: those two lines were wrong by then,
+	// and kept it waiting on the HUD until the save loaded. Should somebody be able to help after all while they still lie
+	// there, the two are said then (tellHelp). Whoever was told of help is told that everybody is down as the down ends for it.
 	//
 	// A script can keep the player essential on their own reference (Actor.SetEssential(true), the engine's
 	// ExtraEssentialProtected), which outweighs the base form's flag downed mode sets: DiMA's memories (Far Harbor,
@@ -524,6 +561,7 @@ namespace DownRules
 				} else if (a_facts.essential && a_facts.down && !a_facts.dead) {
 					phase = Phase::kDown;
 					giveUp = false;
+					nobodyLeftFor.reset();
 					downSince = a_now;
 					// A reminder needs time before it: no "30 seconds left" when there were only 30 to start with.
 					reminders = rules.bleedOut <= 15s ? 2 : rules.bleedOut <= 35s ? 1 : 0;
@@ -531,9 +569,19 @@ namespace DownRules
 					// The game would stand the player up again by itself after a while.
 					step.stayDown = true;
 					step.wentDown = true;
+					toldEverybody = a_facts.nobodyLeft;
+					step.tellEverybody = toldEverybody;
+					step.tellHelp = !toldEverybody;
 				}
 				break;
 			case Phase::kDown:
+				if (!a_facts.nobodyLeft) {
+					nobodyLeftFor.reset();
+				} else if (!nobodyLeftFor) {
+					nobodyLeftFor = Clock::duration{};
+				} else if (a_facts.down && !a_facts.paused) {
+					*nobodyLeftFor += (std::min)(a_now - lastFrame, Clock::duration{ EVERYBODY_FRAME });
+				}
 				if (!a_facts.down) {
 					StoodUp(a_facts, step, a_now);
 					break;
@@ -548,15 +596,24 @@ namespace DownRules
 					KeptUp(step, a_now);
 					break;
 				}
-				// A down ends by its own clock, a give-up, or help; never by the friend count: a dropped connection or
-				// a friend who crashed and comes back within the bleed-out can still help.
+				// A down ends by its own clock, a give-up, help, or everybody being down; never by the friend count: a
+				// dropped connection or a friend who crashed and comes back within the bleed-out can still help.
 				if (giveUp || a_now - downSince >= rules.bleedOut) {
 					// Bleeding out counts real time, paused or not: friends' games go on while ours is stopped.
+					BleedOut(step, a_now);
+				} else if (nobodyLeftFor && *nobodyLeftFor >= EVERYBODY_DOWN) {
+					step.everybodyDown = true;
+					step.tellEverybody = !toldEverybody;
+					++everybodyDowns;
 					BleedOut(step, a_now);
 				} else {
 					// A save clears both flags (Downed::OnBeforeSave); still down, so set them again.
 					step.essential = true;
 					step.stayDown = true;
+					if (toldEverybody && !a_facts.nobodyLeft) {
+						toldEverybody = false;  // somebody can help after all
+						step.tellHelp = true;
+					}
 					const auto left = std::chrono::duration_cast<std::chrono::seconds>(rules.bleedOut - (a_now - downSince)).count();
 					if ((reminders == 0 && left <= 30) || (reminders == 1 && left <= 10)) {
 						++reminders;
@@ -732,6 +789,7 @@ namespace DownRules
 		std::uint32_t downs = 0;
 		std::uint32_t revives = 0;
 		std::uint32_t bleedOuts = 0;
+		std::uint32_t everybodyDowns = 0;  // of those, ended early: nobody was left to help
 		std::uint32_t killRetries = 0;
 		std::uint32_t standUps = 0;  // times the game stood the player up while they waited for help
 		std::uint32_t putDowns = 0;  // times they were put down again for it
@@ -972,6 +1030,8 @@ namespace DownRules
 
 		Phase             phase = Phase::kUp;
 		bool              giveUp = false;
+		std::optional<Clock::duration> nobodyLeftFor;  // down, and nobody left to help: for this long with the game running
+		bool toldEverybody = false;  // this down's player knows that everybody is down, and was told nothing of help
 		Clock::time_point downSince{};
 		Clock::time_point revivedAt{};
 		Clock::duration   pausedGettingUp{};  // of the time since revivedAt, how long the game was paused
@@ -997,6 +1057,14 @@ namespace DownRules
 		std::optional<Clock::time_point> transitionSince;       // the camera in its transition state since, the game running (StuckTransition)
 		std::optional<Clock::time_point> transitionEndedAt;     // that was last ended
 	};
+
+	// Whether we may help friends up now: in a session with them, and up ourselves. Not whether the rules have revive on: turned
+	// off as the session runs, a friend who is down stays down under the rules they went down with (Self::SetRules), and nobody
+	// goes down anew, so whoever is known to be down can still be helped.
+	[[nodiscard]] constexpr bool MayHelp(bool a_withFriends, Self::Phase a_phase, bool a_dead, bool a_down)
+	{
+		return a_withFriends && a_phase == Self::Phase::kUp && !a_dead && !a_down;
+	}
 
 	// Helping downed friends up: stay within HELP_RANGE of one's stand-in for the rules' help time (HELP_TIME), and,
 	// when the rules say so, not while in a fight.

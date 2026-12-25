@@ -31,6 +31,12 @@ namespace VoiceSteps
 		return static_cast<std::int16_t>(std::clamp(static_cast<float>(a_sample) * a_gain, -32768.0f, 32767.0f));
 	}
 
+	// The samples a decoder wrote to a_buffer: as many as a_bytes, what it says it wrote, and never past the buffer's end.
+	inline std::span<std::int16_t> Decoded(std::span<std::int16_t> a_buffer, std::uint32_t a_bytes)
+	{
+		return a_buffer.first((std::min<std::size_t>)(a_bytes / sizeof(std::int16_t), a_buffer.size()));
+	}
+
 	// A level as a bar of a_width: -60 dB and below empty, 0 dB full.
 	inline std::string Bar(float a_db, std::size_t a_width = 24)
 	{

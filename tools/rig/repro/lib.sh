@@ -77,10 +77,11 @@ rrows() {
 		{ q = p; while (sub(/\.[^.]*$/, "", q)) if (q in hid) next
 		  t = substr(s, RSTART + 7, RLENGTH - 7); c = t; sub(/.*\047 color=/, "", c); sub(/\047 color=[0-9A-Fa-f]+$/, "", t); if (t != "Item") print c, t }'
 }
-# rgfx_text <who> <menu> <path> <depth> <regex on the object's path>: the texts of the matching display objects, one a line
+# rgfx_text <who> <menu> <path> <depth> <regex on the object's path>: the texts of the matching display objects, one a line. The last
+# dump alone: an empty list gives nothing, not the text it held before (2026-12-24)
 rgfx_text() {
 	dc "$1" "gfx $2 $3 $4" >/dev/null
-	rlog "$1" 400 | grep "gfx: $3" | grep -E "gfx: [^ ]*$5[^ ]* " | grep -oE "visible=[a-z]+ .*text='.*' color=" | sed -E "s/visible=([a-z]+) .*text='/\1 /; s/' color=$//" | tail -40
+	rlog "$1" 400 | grep "gfx: $3" | awk -v p="gfx: $3 " 'index($0, p) { b = "" } { b = b $0 "\n" } END { printf "%s", b }' | grep -E "gfx: [^ ]*$5[^ ]* " | grep -oE "visible=[a-z]+ .*text='.*' color=" | sed -E "s/visible=([a-z]+) .*text='/\1 /; s/' color=$//" | tail -40
 }
 # rhud <who>: the HUD's messages now (the notifications at the top left), visible ones only, "|"-joined
 rhud() { rgfx_text "$1" HUDMenu root.HUDNotificationsGroup_mc.Messages_mc 4 MessageText_tf | awk '$1 == "true" { $1 = ""; print substr($0, 2) }' | sort -u | paste -sd'|' -; }

@@ -141,7 +141,18 @@ _confirm() {
 _near() { rwalk "$1" "$2" "${3:-180}" 0.6 >/dev/null; }   # a real walk to about that far from the reference
 _done() { _repro_finish; say "settle-trace: $ACTION: $*"; say "REPRO: NO - done"; exit 0; }
 
+# _refresh <name>: a piece the friend built is its copy of the host's, and a rejoin takes the copies away and makes new ones under new
+# IDs (2026-12-23: FF00120B buried at the link's loss, FF001268 after it). So the name goes to the copy that stands for the same piece
+# of the host's now; with none listed (scrapped, or not back yet) the old one stays, and the check that follows says so.
+_refresh() {
+	local h c; [ "$(_who_of "$1")" = vm ] || return 0
+	h=$(_ref_of "$1@host"); [ -n "$h" ] || return 0
+	c=$(ws_copy_of vm "$h"); [ -n "$c" ] && [ "$c" != "$(_ref_of "$1")" ] || return 0
+	say "settle-trace: $1 is $c in the friend's game now, no longer $(_ref_of "$1") (its copy of the host's $h was made again)"; _put "$1" vm "$c"
+}
+
 need_session
+[ "$ACTION" = build ] || for a in "$@"; do _refresh "$a"; done
 case "$ACTION" in
 setup)
 	r=$(dc host rules)
@@ -378,7 +389,7 @@ same)
 landed)
 	# landed <name>: the other game has a copy of that piece, of the same base and within 8 units, looked at for up to 30 s
 	NAME=$1; w=$(_who_of "$1"); g=$(_ref_of "$1"); [ -n "$g" ] || verdict VOID "no piece named '$1'"; o=vm; [ "$w" = vm ] && o=host
-	_ok() { C=$(_target "$o" "$NAME"); [ -n "$C" ] || return 1; P=$(dc "$w" "describe $g"); Q=$(dc "$o" "describe $C"); [ -n "$(field "$P" base)" ] && [ "$(field "$P" base)" = "$(field "$Q" base)" ] && _apart "$(_at "$w" "$g")" "$(_at "$o" "$C")" 0 8; }
+	_ok() { _refresh "$NAME"; g=$(_ref_of "$NAME"); C=$(_target "$o" "$NAME"); [ -n "$C" ] || return 1; P=$(dc "$w" "describe $g"); Q=$(dc "$o" "describe $C"); [ -n "$(field "$P" base)" ] && [ "$(field "$P" base)" = "$(field "$Q" base)" ] && _apart "$(_at "$w" "$g")" "$(_at "$o" "$C")" 0 8; }
 	if wait_for 30 _ok; then _done "$w's $1 ($g, base $(field "$P" base)) stands in $o's game as $C"; fi
 	say "settle-trace: $w's $1 ($g, base $(field "$P" base)) is not in $o's game as it should be: copy '$C', base $(field "$Q" base)"; _repro_finish; exit 1 ;;
 marker)

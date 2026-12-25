@@ -1,6 +1,9 @@
 #!/bin/bash
 # dcfast.sh <host|vm> <command>: one dev-channel command over a raw socket (no PowerShell start-up).
 # dcfast.sh both <command>: the same command to both games, written back to back (a few ms apart).
+# dcfast.sh <host|vm> watch <stop file> <command>...: the commands asked again and again, every 0.2 s, one line a round
+#   (<time> <reply> | <reply>), until the stop file is there or 120 s are over. One connection a round and no new process,
+#   so another call gets in between; a round that finds the game busy is left out. For readings only: nothing is retried.
 # dcfast.sh selftest: the answer / no answer cases against a listener of its own (needs perl; touches no game).
 # The game's listener serves one client at a time (backlog 1), so a connect or auth can be refused
 # while another call is in flight: every call is retried up to three times. A VM call that still gets no answer asks
@@ -19,6 +22,7 @@
 [ "$1" = selftest ] && : "${VM_SSH:=selftest-no-vm}"
 . "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 who=$1; shift; cmd="$*"
+if [ "$1" = watch ]; then shift; WATCH_ARGS=("$@"); else unset WATCH_ARGS; fi
 DC_T_AUTH=${DC_T_AUTH:-5}; DC_T_ANS=${DC_T_ANS:-20}   # seconds waited for the auth's reply and for the command's
 # dc_count: this call is counted (DC_SEQ: the run's dev calls so far, this one among them), with the game it reads. The
 # file is read whole with read -N (in blocks: about 8 ms for 200 000 calls on Git Bash) rather than sized with stat (a
@@ -44,6 +48,21 @@ try() {
 	for i in 1 2 3; do one "$@" && return 0; [ -n "$NA" ] && na=$((na + 1)); sleep 0.4; done
 	if [ -n "$NA" ]; then na_set "$4" "$NA, in $na of three tries"; else na_clear "$4"; fi   # the last try is what the game does now
 	echo "error: dev channel unreachable on port $1" >&2; return 1
+}
+watch_game() {  # watch_game <port> <token> <stop file> <command>...
+	local port=$1 tok=$2 stop=$3 c r line t0=$SECONDS at now; shift 3
+	while [ ! -e "$stop" ] && [ $((SECONDS - t0)) -lt "${DC_WATCH_MAX:-120}" ]; do
+		at=${EPOCHREALTIME/./}; line=""
+		if exec 3<>/dev/tcp/127.0.0.1/$port; then
+			echo "auth $tok" >&3; read -t 2 -r r <&3
+			if [ "$r" = ok ]; then
+				for c in "$@"; do echo "$c" >&3; read -t 2 -r r <&3 || { line=""; break; }; line+=" | $r"; done
+				[ -z "$line" ] || printf '%(%T)T.%s %s\n' "${at:0:10}" "${at:10:3}" "${line:3}"
+			fi
+			exec 3>&-
+		fi
+		now=${EPOCHREALTIME/./}; r=$((200000 - (now - at))); [ $r -gt 0 ] && { printf -v r '0.%06d' $r; sleep $r; }
+	done 2>/dev/null
 }
 both() {  # both: 0 = both answered; 1 = the host's side failed; 2 = the VM's side did
 	local a b ra rb f=1
@@ -103,7 +122,8 @@ if [ "$who" = selftest ]; then
 			my $s = IO::Socket::INET->new(Listen => 5, LocalAddr => "127.0.0.1", LocalPort => $p, ReuseAddr => 1) or exit 1;
 			while (my $c = $s->accept) { $c->autoflush(1); my $l = <$c> // ""; exit 0 if $l =~ /^auth quit/;
 				if ($m eq "mute") { my $q = <$c>; close $c; next }                 # no reply to auth
-				print $c "ok\n"; my $q = <$c> // "";
+				print $c "ok\n"; if ($m eq "many") { while (my $q = <$c>) { print $c "re $q" } close $c; next }
+				my $q = <$c> // "";
 				if ($m eq "silent") { push @held, $c; next }   # held open, never answered: the next call is taken at once
 				print $c "answer to $q" if $m ne "drop";
 				close $c }' "$1" "$2" &
@@ -122,6 +142,9 @@ if [ "$who" = selftest ]; then
 	na_set host "took the command and gave no answer in 1 s"; try $((p + 9)) t "net status" host >/dev/null 2>&1; okt "nothing listening: the call fails" $? 1
 	okt "... and a game that can't be reached is not called hung (it may be down or have crashed)" "$(st host)" none
 	( F4MP_DC_STATE=""; dc_count; one $((p + 1)) t "net status" vm >/dev/null ); okt "with no run to tell, nothing is written" "$(ls "$d" | wc -l | tr -d ' ')" 0
+	lis $((p + 4)) many; ( DC_WATCH_MAX=3 watch_game $((p + 4)) t "$d/stop" pos "refinfo 14" > "$d/w" ) & sleep 2; touch "$d/stop"; wait $!
+	okt "watch: a round a line, every answer in it, about 5 a second" "$(grep -cE '^[0-9:]{8}\.[0-9]{3} re pos \| re refinfo 14$' "$d/w" | awk '{ print ($1 >= 6 && $1 <= 12) ? "yes" : $1 }') $(grep -vc 're pos | re ref' "$d/w")" "yes 0"; rm -f "$d/w" "$d/stop"
+	( DC_WATCH_MAX=1 watch_game $((p + 9)) t "$d/stop" pos > "$d/w" ); okt "... a game that isn't there gives no line, and it ends" "$(wc -l < "$d/w" | tr -d ' ')" 0; rm -f "$d/w"
 	# every call is counted, and a no-answer holds the count of its call: assert.sh tells the check that read it from a later one
 	dc_count; dc_count; okt "each call is counted" "$DC_SEQ" 2; ( dc_count ); dc_count; okt "... one made in another process too" "$DC_SEQ" 4
 	one $((p + 1)) t "net status" vm >/dev/null; okt "a no-answer holds its call's count" "$(cut -f2 "$F4MP_DC_STATE.vm")" 4
@@ -133,11 +156,15 @@ if [ "$who" = selftest ]; then
 	tok_host=t; cmd=focus; okt "locked: focus says front=yes(locked)" "$(host_locked "front=no (LockApp [x]) input: sent=0")" "front=yes(locked) (LockApp [x]) input: sent=0"
 	okt "... another window in front stays front=no" "$(host_locked "front=no (chrome.exe [x]) input")" "front=no (chrome.exe [x]) input"; okt "... the game in front stays so" "$(host_locked "front=yes input")" "front=yes input"
 	cmd="key 45 150"; okt "... with another window in front no pad stands in" "$(host_locked "pressing 45 for 150 ms front=no (chrome.exe [x])")" "pressing 45 for 150 ms front=no (chrome.exe [x])"; cmd="net status"
-	for q in $p $((p + 1)) $((p + 2)) $((p + 3)); do one $q quit x host >/dev/null 2>&1; done; wait 2>/dev/null
+	for q in $p $((p + 1)) $((p + 2)) $((p + 3)) $((p + 4)); do one $q quit x host >/dev/null 2>&1; done; wait 2>/dev/null
 	rm -rf "$d"; [ $bad -eq 0 ] && echo "selftest: all ok" || echo "selftest: FAILED"; exit $bad
 fi
 tok_host=$(tr -d '\r\n ' < "$HOST_F4SE/F4Multiplayer_dev.token")
 tok_vm() { tr -d '\r\n ' < "$STAGE/vm-dev.token"; }   # read at each try: a heal can write a new one
+if [ "${WATCH_ARGS+x}" ]; then
+	case "$who" in host) p=7790; t=$tok_host ;; vm) p=7792; t=$(tok_vm) ;; *) exit 2 ;; esac
+	watch_game $p "$t" "${WATCH_ARGS[@]}"; exit
+fi
 dc_count
 case "$who" in
 host) # a click the lock screen covers is refused and warned of in the game's log, so whether it is locked is asked first

@@ -1,5 +1,7 @@
 #include "game/QuestWatch.h"
 
+#include "game/ActorShake.h"
+#include "game/DownRules.h"
 #include "game/EnableParents.h"
 #include "game/NpcSync.h"
 #include "game/OurActs.h"
@@ -9,6 +11,7 @@
 
 #include <format>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace QuestWatch
@@ -21,11 +24,14 @@ namespace QuestWatch
 			const Watched*                    watched = nullptr;
 			std::uint32_t                     quest = 0;  // its form ID in our game
 			std::array<std::uint32_t, EXTRAS> extras{};   // the extras' form IDs in our game (0: none)
+			bool                              running = false;  // as of the last look
 		};
 
 		std::vector<Row>  rows;
 		bool              resolved = false;
 		Book              book;
+		ActorShake::Book  shakes;
+		std::unordered_set<std::uint32_t> boneless;  // said to have no bone to go by, until the next load
 		Clock::time_point nextLook{};
 
 		void Resolve()
@@ -123,11 +129,85 @@ namespace QuestWatch
 			Write(say, state, line);
 		}
 
-		void LookAt(const Row& a_row, Clock::time_point a_now)
+		// (a signed field of 4 bits: kFireSighted, 8, would read -8)
+		bool Fires(const RE::ActorState& a_state)
+		{
+			const auto gun = static_cast<std::uint32_t>(a_state.gunState) & 0xF;
+			return gun == static_cast<std::uint32_t>(RE::GUN_STATE::kFire) || gun == static_cast<std::uint32_t>(RE::GUN_STATE::kFireSighted);
+		}
+
+		// The bone a body hangs on; null for a skeleton with neither.
+		RE::NiAVObject* BodyBone(RE::NiAVObject* a_root)
+		{
+			static const RE::BSFixedString COM{ "COM" };
+			static const RE::BSFixedString PELVIS{ "Pelvis" };
+			const auto                     com = a_root->GetObjectByName(COM);
+			return com ? com : a_root->GetObjectByName(PELVIS);
+		}
+
+		// One frame of the row's references that are up, or down and getting up again, with their 3D in: what throws one about
+		// (ActorShake.h). A corpse lies where its physics leaves it, and is nobody's to run.
+		void WatchShakes(const Row& a_row, Clock::time_point a_now)
+		{
+			for (std::size_t i = 0; i < EXTRAS; ++i) {
+				const auto ref = a_row.extras[i] ? SaveGuard::LookUp(a_row.extras[i]) : nullptr;
+				const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+				const auto root = actor && !actor->IsDeleted() && !actor->IsDisabled() ? actor->Get3D() : nullptr;
+				if (!root) {
+					continue;
+				}
+				const auto& state = static_cast<const RE::ActorState&>(*actor);
+				const auto  life = static_cast<std::int32_t>(state.lifeState);
+				if (actor->IsDead(false) && !DownRules::IsDownState(life)) {
+					continue;
+				}
+				const auto  id = actor->GetFormID();
+				const auto  session = NpcSync::SessionId(id);
+				const auto& at = actor->data.location;
+				const auto& middle = root->worldBound.center;
+				const auto  bone = BodyBone(root);
+				if (!bone && boneless.insert(id).second) {
+					REX::INFO("QuestWatch: {} '{}' {:08X} has neither a COM nor a Pelvis bone: whether its body is off its place isn't judged", a_row.watched->edid, a_row.watched->extras[i].label, id);
+				}
+				const auto body = bone ? bone->world.translate : RE::NiPoint3{};
+				const auto report = shakes.Frame(id,
+					{ .place = { at.x, at.y, at.z },
+						 .body = { body.x, body.y, body.z },
+						 .drawn = { middle.x, middle.y, middle.z },
+						 .bone = bone != nullptr,
+						 .root = reinterpret_cast<std::uintptr_t>(root),
+						 .runner = session != 0 ? NpcSync::Owner(session) : 0,
+						 .mirrored = session != 0 && NpcSync::Mirrored(session),
+						 .down = life != 0,
+						 .knocked = static_cast<std::uint32_t>(state.knockState) != 0,
+						 .beaten = life == DownRules::LIFE_ESSENTIAL_DOWN,
+						 .firing = Fires(state) },
+					a_now);
+				if (!report) {
+					continue;
+				}
+				const auto& counts = report->counts;
+				const auto  scene = actor->GetCurrentScene();
+				const auto  line = std::format(
+					"QuestWatch: {} '{}' {:08X} moves: {}. {} frames, jumps={} (back={}, longest {:.0f}), runner changes={}, mirror changes={}, 3D made again={}, falls={}, down or knocked frames={}, "
+					"body off frames={} (its bone's farthest {:.0f}, the middle of all drawn {:.0f}), firing frames={}, not finite={}, scene={:08X}; {}{}",
+					a_row.watched->edid, a_row.watched->extras[i].label, id, ActorShake::Name(report->kind), counts.frames, counts.jumps, counts.back, counts.longest, counts.runners, counts.mirrors,
+					counts.rebuilt, counts.falls, counts.knocked, counts.bodyOff, counts.farthest, counts.farthestDrawn, counts.firing, counts.notFinite, scene ? scene->GetFormID() : 0, Details(actor, a_now),
+					report->last ? " (its last such line until the next load)" : "");
+				if (report->kind == ActorShake::Kind::kSteady) {
+					REX::INFO("{}", line);
+				} else {
+					REX::WARN("{}", line);
+				}
+			}
+		}
+
+		// Whether the quest runs.
+		bool LookAt(const Row& a_row, Clock::time_point a_now)
 		{
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_row.quest);
 			if (!quest) {
-				return;
+				return false;
 			}
 			const bool running = (quest->data.flags & QuestActors::QUEST_RUNNING) != 0;
 			const auto stage = static_cast<std::uint32_t>(quest->currentStage);
@@ -136,7 +216,7 @@ namespace QuestWatch
 										   OurActs::DescribeLast(a_row.quest, a_now)));
 			}
 			if (!running) {
-				return;
+				return false;
 			}
 			for (const auto alias : quest->aliases) {
 				const char* type = alias ? alias->QType().c_str() : nullptr;
@@ -155,25 +235,39 @@ namespace QuestWatch
 					LookAt(a_row, EXTRA_SLOT + static_cast<std::uint32_t>(i), std::format("ref '{}'", a_row.watched->extras[i].label), SaveGuard::LookUp(id), id, a_now);
 				}
 			}
+			return true;
 		}
 	}
 
 	void Frame()
 	{
 		const auto now = Clock::now();
-		if (now < nextLook || !WorldSync::InWorld()) {
+		if (!WorldSync::InWorld()) {
+			return;
+		}
+		for (const auto& row : rows) {
+			if (row.running) {
+				WatchShakes(row, now);
+			}
+		}
+		if (now < nextLook) {
 			return;
 		}
 		nextLook = now + SCAN_EVERY;
 		Resolve();
-		for (const auto& row : rows) {
-			LookAt(row, now);
+		for (auto& row : rows) {
+			row.running = LookAt(row, now);
 		}
 	}
 
 	void OnGameLoaded()
 	{
 		book.Forget();
+		shakes.Forget();
+		boneless.clear();
+		for (auto& row : rows) {
+			row.running = false;
+		}
 		nextLook = {};
 	}
 }

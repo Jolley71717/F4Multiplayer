@@ -43,11 +43,20 @@ namespace BugReport
 		std::string file;   // the report's file name
 		std::string shown;  // its path as logged, %USERPROFILE% for the user's folder
 		std::string error;  // why it wasn't written
+		std::string stamp;  // its "2026-11-04_07-04-37": friends' files are named by it (ReportBundle::FriendFile)
 	};
 
 	// Writes the report now and says so in the log and on the HUD. Any thread; one at a time (a second at the same
 	// moment is refused: "busy").
 	Result Write(Why a_why);
+
+	// Friends' logs in one bug report (net/FriendReports.h). Ours for a_player's report: made and scrubbed now and saved
+	// next to the log; a_text is then exactly what the file holds, and stays empty when it couldn't be written. Says so in
+	// the log alone. Main thread.
+	Result WriteForFriend(std::uint32_t a_player, std::string& a_text);
+
+	// Saves a_player's report, as it came, beside ours of a_stamp, through our own scrub. Any thread; waits for one being written.
+	Result SaveFriend(const std::string& a_stamp, std::uint32_t a_player, std::string_view a_text);
 
 	// The game's data is loaded (F4SE's kGameDataReady).
 	void OnDataReady();
