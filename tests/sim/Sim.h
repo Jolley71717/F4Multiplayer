@@ -1819,6 +1819,15 @@ namespace Sim
 				unless(false);
 			}
 			break;
+		case MT::kReportAsked:
+			unless(Protocol::DecodeReportAsked(a_data).has_value());
+			break;
+		case MT::kReportAnswer:
+			unless(Protocol::DecodeReportAnswer(a_data).has_value());
+			break;
+		case MT::kReportPiece:
+			unless(Protocol::DecodeReportPiece(a_data).has_value());
+			break;
 		case MT::kVoiceRelay:
 			unless(Protocol::DecodeVoice(a_data).has_value());
 			break;

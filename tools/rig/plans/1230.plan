@@ -1,0 +1,25 @@
+# 1230.plan: PR #1230, a creature's grab that ends early, and grabs of the player whose game runs the creature. Run on the Intel PC:
+#     bash tools/rig/runplan.sh tools/rig/plans/1230.plan --build --pr 1230
+# About 7 minutes, one pass.
+#
+# CLAIM    A Deathclaw's grab taken apart right after its start lets the friend go without the throw, a normal one still throws and hits once, and a
+#          Bloodbug's grab of the host's own player is seen by the friend.
+# COVERS   Both ways a grab ends in the game that runs it, told apart by the clip's own stop; the third-person partner of a first-person grab.
+# HAPPENED The host's own log has the start of each pair, and for the early one the line that it was cut off.
+# ELSE     The friend's player stays put also if nothing was played: the VM's own start line with (player) says it was.
+# OTHER WAY The same code; friend to host is not run here.
+# BACK     The creatures are removed, the VM's raised health is put back. Nothing is saved.
+# Not covered: kill moves, power armor, a third player watching, the engine choosing a grab by itself, how it looks.
+
+title  a grab cut off early throws nobody, a whole one still does, and friends see a grab of the host
+cell   SanctuaryExt
+restore latest
+
+step ends
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/grab-ends.sh
+expect exit 0 -- a whole grab, one taken apart, and one of the host's own player
+expect trace vm Actor_KillImpl == 0 -- nothing is killed in the friend's game, the player least of all
+report host 'GrabSync: '
+report vm 'GrabSync: '
+need vm 'net status' 'status=joined'

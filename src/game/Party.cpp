@@ -676,7 +676,7 @@ namespace Party
 			Protocol::PlayerStatus status;
 			status.location = player->currentLocation ? player->currentLocation->GetFormID() : 0;
 			status.cell = SpaceOf(player).first;
-			status.health = DownRules::StatusHealth(player->IsDead(false), Downed::IsDown(), current, maximum);
+			status.health = DownRules::StatusHealth(player->IsDead(false), Downed::IsDown() || Downed::DownForScript(), current, maximum);
 			status.level = static_cast<std::uint16_t>((std::max)(player->GetLevel(), std::int16_t{ 0 }));
 			// What the session's legendary chance is made of (sLegendaryDifficulty, docs/SHARED-ROLLS.md).
 			const auto difficulty = RollHook::OwnDifficulty();
