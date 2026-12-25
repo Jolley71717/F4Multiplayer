@@ -19,9 +19,9 @@ namespace IdleFile
 	// Plays a_path ("Actors\Character\Animations\...hkx") on a_actor, again and again with a_loop. Says what came of it.
 	std::string Play(RE::Actor* a_actor, std::string_view a_path, bool a_loop);
 
-	// Whether a_actor plays a file of ours, or is about to (its file is still being loaded).
-	[[nodiscard]] bool Playing(RE::Actor* a_actor);
+	// Whether a stopped a_actor still has a file of ours: the graph refused the stop, or the file is still being loaded.
+	[[nodiscard]] bool Lingers(RE::Actor* a_actor);
 
-	// Ends the idle a_actor plays, one of ours or not.
+	// Ends the idle a_actor plays, one of ours or not, and calls off the file being loaded for it.
 	std::string Stop(RE::Actor* a_actor);
 }

@@ -66,15 +66,18 @@ namespace IdleFile
 		return std::format("{} event={} loading='{}'", said ? "asked" : "refused", idle->animEventName.c_str(), process->high->loadingDynamicIdleFilename.c_str());
 	}
 
-	bool Playing(RE::Actor* a_actor)
+	bool Lingers(RE::Actor* a_actor)
 	{
 		const auto process = a_actor ? a_actor->currentProcess : nullptr;
 		if (!process || !process->high || !process->middleHigh) {
 			return false;
 		}
+		// The game's stop (+CFB470, ID 2231705) leaves currentIdle as it is: that one only says what played last. A stop the
+		// graph refused is marked stopIdleFailed.
 		const std::string_view loading{ process->high->loadingDynamicIdleFilename.c_str() };
 		return std::ranges::any_of(idles, [&](const auto& a_one) {
-			return process->middleHigh->currentIdle == a_one.second || (!loading.empty() && loading == a_one.second->animFileName.c_str());
+			return (process->middleHigh->stopIdleFailed && process->middleHigh->currentIdle == a_one.second) ||
+			       (!loading.empty() && loading == a_one.second->animFileName.c_str());
 		});
 	}
 
@@ -83,6 +86,10 @@ namespace IdleFile
 		const auto process = a_actor ? a_actor->currentProcess : nullptr;
 		if (!process) {
 			return "error: the actor has no process";
+		}
+		// Only the stop that isn't instant calls off a file still being loaded (+CFB470), which would begin once it is there.
+		if (process->high && !std::string_view{ process->high->loadingDynamicIdleFilename.c_str() }.empty()) {
+			process->StopCurrentIdle(a_actor, false, false);
 		}
 		process->StopCurrentIdle(a_actor, true, false);
 		return "asked to stop";

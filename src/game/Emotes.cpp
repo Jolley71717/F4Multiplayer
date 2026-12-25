@@ -167,7 +167,7 @@ namespace Emotes
 						one.act.reset();
 						one.ended = a_now;
 					}
-				} else if (figure && one.actor == id && one.stop.Due(a_now) && IdleFile::Playing(figure)) {
+				} else if (figure && one.actor == id && one.stop.Due(a_now) && IdleFile::Lingers(figure)) {
 					static_cast<void>(IdleFile::Stop(figure));  // a file that came in late
 				}
 				const bool over = !one.act && a_now - one.ended >= EmoteRules::LATE && !(one.stop.Waiting() && figure && one.actor == id);
@@ -226,7 +226,7 @@ namespace Emotes
 		if (own) {
 			OwnFrame(a_player, now);
 		}
-		if (!own && a_player && stopOurs.Due(now) && !Together::In() && IdleFile::Playing(a_player)) {
+		if (!own && a_player && stopOurs.Due(now) && !Together::In() && IdleFile::Lingers(a_player)) {
 			static_cast<void>(IdleFile::Stop(a_player));
 		}
 		if (!shown.empty()) {

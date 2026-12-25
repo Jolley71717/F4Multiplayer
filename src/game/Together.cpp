@@ -439,7 +439,7 @@ namespace Together
 				if (one.actor != 0 && one.actor != id) {
 					ArmPose::Forget(one.actor);  // that figure is gone
 				}
-				if (figure && one.actor == id && one.stop.Due(Now(a_now)) && !Emotes::On(it->first) && IdleFile::Playing(figure)) {
+				if (figure && one.actor == id && one.stop.Due(Now(a_now)) && !Emotes::On(it->first) && IdleFile::Lingers(figure)) {
 					REX::INFO("Together: player {}'s figure still plays the hug: stopped again", it->first);
 					static_cast<void>(IdleFile::Stop(figure));
 				}
@@ -584,7 +584,7 @@ namespace Together
 				Play(player, now);
 			}
 		}
-		if (stopOurs.Due(Now(now)) && player && !own && !Emotes::Ours() && IdleFile::Playing(player)) {
+		if (stopOurs.Due(Now(now)) && player && !own && !Emotes::Ours() && IdleFile::Lingers(player)) {
 			REX::INFO("Together: our player's hug still plays: stopped again");
 			static_cast<void>(IdleFile::Stop(player));
 		}
