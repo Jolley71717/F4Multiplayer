@@ -16,7 +16,7 @@
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 REPRO_YES_EXIT=1; run_cap 900; need_session
-RAIDER=${RAIDER:-001AE38D}; MODE=${1:-}; [ "$MODE" = rest ] && HOURS=""   # rest: without the measurement
+RAIDER=${RAIDER:-001AE38D}; MODE=${1:-}; case $MODE in rest|companion) HOURS="";; esac   # rest: without the measurement; companion: the last part alone
 CODSWORTH=0001CA7D; PISTOL=00004822; AMMO=0001F276; PERKS="0004C935 000B9882 000B9883 000B9884 000B9881"; BAD=""
 bad() { BAD="$BAD $1;"; say "FAIL $1"; }
 sn() { dc "$1" "sneaking $2"; }
@@ -75,10 +75,11 @@ for hour in ${HOURS-12 23}; do dc host "console set gamehour to $hour" >/dev/nul
 		{ [ "$a" -gt 0 ] && [ "$d" -le 0 ]; } || { [ "$c" -gt 0 ] && [ "$b" -le 0 ]; } && ONLY="$ONLY hour $hour $D u $how;"
 		[ "$a" -ge $((b + 6)) ] || continue; SHOWN=1; [ "$c" -ge $((d + (a - b) / 2)) ] || bad "hour $hour, $D u, $how: perks take $((a - b)) off the host's level and $((c - d)) off the friend's"; done
 done; done; dc host "console set gamehour to 12" >/dev/null
-n1=$(field "$(sn host)" reckoned); [ "$MODE" = rest ] || [ "${n1:-0}" -gt "${n0:-0}" ] || bad "the raider's looks at the friend did not use the friend's numbers ($n0 to $n1)"
+n1=$(field "$(sn host)" reckoned); [ -n "$MODE" ] || [ "${n1:-0}" -gt "${n0:-0}" ] || bad "the raider's looks at the friend did not use the friend's numbers ($n0 to $n1)"
 say "only the one without perks was noticed: ${ONLY:-never}"; [ -n "$SHOWN" ] || say "NOT SHOWN: nowhere did the engine's own player gain by the perks"
 perks host removeperk 1; perks vm addperk 10; to_start
 
+if [ "$MODE" != companion ]; then
 # Alone, crouched side by side: both read HIDDEN. Then a raider in front who sees the friend: their line must still say so
 heye() { dc "$1" "gfx HUDMenu root 3" >/dev/null; rlog "$1" 600 | grep -iE "gfx: [^ ]*StealthText[^ ]* .*text='" | sed -E "s/.*text='([^']*)'.*/\1/" | grep . | tail -1; }
 sleep 7; E0=$(heye host); E1=$(heye vm); say "alone side by side: the host's line '$E0', the friend's '$E1'; crouched: $(for w in host vm; do dc $w "refinfo 00000014" | grep -oE 'sneaking=[a-z0-9]+'; done | paste -sd' ' -); the friend's own numbers: $(rlog host 3000 | grep 'is noticed by their own' | tail -1 | grep -oE 'agility=.*')"
@@ -102,12 +103,18 @@ else bad "a raider with its back to them noticed the friend with every sneak per
 dc vm "draw off" >/dev/null; off
 dc host "console set gamehour to 12" >/dev/null
 
+fi
+
 # The host's companion beside the friend: a stranger may be told of, a companion never, and the line says HIDDEN
 awake; dc host "console $CODSWORTH.setplayerteammate 1" >/dev/null; dc host "console $CODSWORTH.moveto $hb" >/dev/null; crouch; sleep 9
 # He must notice the friend, or the line proves nothing: the friend walks crouched to and fro
 L=""; for i in 1 2 3 4; do dc vm "pad stick l $([ $((i % 2)) = 1 ] && echo 1 || echo -1) 0 2500" >/dev/null; sleep 1.2; L=$(field "$(sn host "$CODSWORTH")" player2); C=$(field "$(sn vm "$CODSWORTH")" word); E2=$(eye); say "the host's companion Codsworth, the friend walking by: his level for them in the host's game $L, told $C; the friend's line says '$E2'"; is_int "$L" && [ "$L" -gt 0 ] && ! grep -qi hidden <<<"$E2" && break; sleep 1.5; done; dc vm "pad unplug" >/dev/null
 is_int "$L" && [ "$L" -gt 0 ] || bad "NOT SHOWN: the companion never noticed the friend ($L)"
-[ "$C" = none ] || bad "the host's companion still counts for the friend's line ($C)"
+[ "$C" = none ] || [ "$C" = aside ] || bad "the host's companion still counts for the friend's line ($C)"
+S0=$(sn vm "$CODSWORTH"); say "in the friend's game: $(grep -oE 'asides=[0-9]+' <<<"$S0") $(grep -oE 'npc=.*' <<<"$S0")"
 grep -qi hidden <<<"$E2" || bad "the friend's line does not say HIDDEN beside the host's companion ('$E2')"
+# The other way: no companion any more, he gives the friend away
+dc host "console $CODSWORTH.setplayerteammate 0" >/dev/null; sleep 2; O=""; for i in 1 2 3 4; do dc vm "pad stick l $([ $((i % 2)) = 1 ] && echo 1 || echo -1) 0 2500" >/dev/null; sleep 1.2; L=$(field "$(sn host "$CODSWORTH")" player2); E3=$(eye); say "no companion any more: his level $L, told $(field "$(sn vm "$CODSWORTH")" word); the friend's line says '$E3'"; is_int "$L" && [ "$L" -gt 0 ] && ! grep -qi hidden <<<"$E3" && { O=1; break; }; sleep 1.5; done; dc vm "pad unplug" >/dev/null
+[ -n "$O" ] || bad "as a stranger he did not bring the line off HIDDEN: the check above proves nothing"
 [ -z "$BAD" ] || verdict YES "$BAD"
 verdict NO "the raider noticed the friend by the friend's own sneaking, the hidden shot was a sneak attack, and the companion did not count"

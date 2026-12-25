@@ -27,9 +27,11 @@ dc $W "god on" >/dev/null; dc $W "sneak off" >/dev/null; dc $W "draw off" >/dev/
 gone
 A=$(npc); B=$(npc); [ -n "$A" ] && [ -n "$B" ] || verdict VOID "no two NPCs were made"
 if [ "$1" = pair ]; then   # the files turn the bodies: NPC1 looks to the west, NPC2 to the east, so they stand in a line from west to east, seen from the south
-	for try in "39 5" "39 -5" "28 5"; do read -r D O <<<"$try"; put $B "$X" "$(at "$Y" 170)" 0; put $A "$(at "$X" "$D")" "$(at "$Y" $((170 + O)))" 0; sleep 2; dc $W "pad stick r 0.2 0 100" >/dev/null; sleep 0.6; dc $W "pad unplug" >/dev/null; dc $W "turnto $A 300 aim" >/dev/null; sleep 1
-		say "---- $D apart, $O to the side"; play $A "$C\\NPC1\\SyncIdle.hkx"; play $B "$C\\NPC2\\SyncIdle.hkx"; film "pair${D}_$O" 6; for r in $A $B; do dc $W "idlefile $r stop" >/dev/null; done; done
-	[ -z "$BAD" ] || verdict YES "$BAD"; verdict NO "the pair was filmed in three places: to be judged by eye"
+	for r in $A $B; do say "$(dc $W "nopush $r on")"; done   # or their bodies push each other apart while they hold each other (PR #1255)
+	for try in "39 5" "39 -5"; do read -r D O <<<"$try"; put $B "$X" "$(at "$Y" 170)" 0; put $A "$(at "$X" "$D")" "$(at "$Y" $((170 + O)))" 0; sleep 2; dc $W "pad stick r 0.2 0 100" >/dev/null; sleep 0.6; dc $W "pad unplug" >/dev/null; dc $W "turnto $A 300 aim" >/dev/null; sleep 1
+		say "---- $D apart, $O to the side"; dc $W "idlefile $A $C\\NPC1\\SyncIdle.hkx" >/dev/null & dc $W "idlefile $B $C\\NPC2\\SyncIdle.hkx" >/dev/null; wait $!; hook 2; film "pair${D}_$O" 6; for r in $A $B; do dc $W "idlefile $r stop" >/dev/null; done; done
+	for r in $A $B; do dc $W "nopush $r off" >/dev/null; done; dc $W gamekeys > "$REPRO_OUT/gamekeys.txt"; say "the keys the game leaves free: $(head -1 "$REPRO_OUT/gamekeys.txt")"
+	[ -z "$BAD" ] || verdict YES "$BAD"; verdict NO "the pair was filmed in two places: to be judged by eye"
 fi
 stand() { put $A "$(at "$X" 170)" "$(at "$Y" -20)" 0; put $B "$(at "$X" 175)" "$(at "$Y" 19)" 0; sleep 2; dc $W "pad stick r 0.2 0 100" >/dev/null; sleep 0.6; dc $W "pad unplug" >/dev/null; dc $W "turnto $A 300 aim" >/dev/null; sleep 1; }
 stand; say "two NPCs, looked at from the side: $(dc $W "refinfo $A" | grep -oE '(^| )(x|y|z|rz)=[^ ]*' | paste -sd' ' -) / $(dc $W "refinfo $B" | grep -oE '(^| )(x|y|z|rz)=[^ ]*' | paste -sd' ' -)"
