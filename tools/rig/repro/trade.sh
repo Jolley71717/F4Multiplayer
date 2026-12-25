@@ -6,13 +6,14 @@
 # COVERS   Trades.cpp (window, caps, CloseNow before a save), TradeBook.h, Server.cpp's trades and DropStore's receiver, both ways round.
 # SCENE    Sanctuary, both beside each other. Set-up by console additem: a gun and armor with the mods the game rolls, 40 rounds, 60 caps, one worn dress.
 # HAPPENED The window is open on Trades' own container, and the pad's A took each thing out of the giver's pockets.
+#          A quest item never leaves its player.
 # CHECK    `count 00000014 <item>` in both games before and after each part; the mods by `itemmods`; tradeOwnRefused=0; the messages on both screens.
 # BREAK    0.37.0 opens nothing on a friend.
 # BACK     The things are taken away again by console; the friend's quick save is the VM's own.
 # REPRO: NO all as said (exit 0). YES something else, named (exit 1). VOID the scene was not reached (exit 2).
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
-REPRO_YES_EXIT=1; run_cap 900; need_session
+REPRO_YES_EXIT=1; run_cap 1080; need_session
 GUN=0014831C; ARM=0011D3C6; DRESS=000FD9A8; AMMO=0001F276; CAPS=0000000F; ITEMS="$GUN $ARM $DRESS $AMMO $CAPS"; BAD=""
 declare -A NAMES=([$GUN]='.*(Combat Shotgun.*|\.\.\.)' [$ARM]='.*Combat Armor.*' [$DRESS]='.*Red Dress.*' [$AMMO]='10mm Round.*' [$CAPS]='.*Cap.*') WHAT=([$GUN]=gun [$ARM]=armor [$DRESS]=dress [$AMMO]=rounds [$CAPS]=caps) GIVE=([$GUN]=1 [$ARM]=1 [$DRESS]=1 [$AMMO]=40 [$CAPS]=60)
 MINE=root.FilterHolder_mc.Menu_mc.PlayerInventory_mc.PlayerList_mc
@@ -57,6 +58,19 @@ for FROM in host vm; do
 	M1=$(dc $TO "itemmods $GUN" | cut -c1-300); say "the gun's mods: $M0 | $M1"
 	grep -q 'gave you' <<<"$t" || bad "$TO's screen said nothing of the gift"
 done
+
+# A quest item: the Distress Pulser of the quest BoS301, given by the quest's own stage 155 on the host. It must stay the host's
+say "---- a quest item"; clean; c0=$(dc host "contents 00000014" | grep -oE '[0-9A-F]{8} ?x[0-9]+' | cut -c1-8 | sort -u)
+dc host "console startquest 000AE51C" >/dev/null; sleep 4; dc host "console setstage 000AE51C 155" >/dev/null; sleep 8
+Q=$(comm -13 <(echo "$c0") <(dc host "contents 00000014" | grep -oE '[0-9A-F]{8} ?x[0-9]+' | cut -c1-8 | sort -u) | head -1); [ -n "$Q" ] || verdict VOID "$BAD the quest gave the host nothing"
+WHAT[$Q]="quest item"; NAMES[$Q]='.*(Distress|Pulser).*'; q0=$(has host $Q); q1=$(has vm $Q); rmark host quest; say "the host has the quest item $Q: $q0, the friend $q1 (console startquest, setstage)"
+dc host "console player.additem $GUN 1" >/dev/null; sleep 1; g=$(has vm $GUN); open_window host; put host $GUN
+if to_row host $Q; then
+	put host $Q; shut host; t=""; for k in 1 2 3 4 5 6; do t="$t|$(rhud host)"; sleep 0.5; done; sleep 2; say "the host's screen: $(tr '|' '\n' <<<"$t" | sort -u | grep . | paste -sd/ - | cut -c1-240)"
+	rsince host quest | grep "Trades:" | tail -4 | cut -c20-240 | while read -r l; do say "  $l"; done
+else say "the window doesn't list the quest item, so it can't be put in"; shut host; sleep 4; fi
+[ "$(has host $Q)" = "$q0" ] || bad "the host has $(has host $Q) of the quest item, had $q0"; [ "$(has vm $Q)" = "$q1" ] || bad "the friend has $(has vm $Q) of the quest item, had $q1"
+[ "$(has vm $GUN)" = $((g + 1)) ] || bad "the gun put in beside the quest item did not reach the friend"; say "after: the quest item $(has host $Q)/$(has vm $Q), $(each)"
 
 # A save with the window open: the friend's, by its own F5, or by the console when the window takes no F5
 say "---- a save with the window open"; clean; dc vm "console player.additem $GUN 1" >/dev/null; dc vm "console player.additem $AMMO 40" >/dev/null; sleep 2; S0=$(sums); say "before: $(each)"; A=$(has vm $GUN)

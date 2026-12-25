@@ -13,7 +13,7 @@
 # REPRO: NO all as said (exit 0). YES something else, named (exit 1). VOID the scene was not reached (exit 2).
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
-REPRO_YES_EXIT=1; run_cap 720; need_session
+REPRO_YES_EXIT=1; run_cap 900; need_session
 B=000250FE; BAD=""; PUT=""
 bad() { BAD="$BAD $1;"; say "FAIL $1"; }
 pl() { dc "$1" placing; }
@@ -33,7 +33,7 @@ for w in host vm; do case "$(dc $w status)" in *Sanctuary*) ;; *) say "set-up: $
 _owned() { dc host "scriptvars $B WorkshopScript OwnedByPlayer" | grep -q 'OwnedByPlayer=true'; }
 dc host "console $B.cf \"WorkshopScript.SetOwnedByPlayer\" 1" >/dev/null; wait_for 20 _owned || verdict VOID "Sanctuary did not become the host's"
 _ws_in vm || ws_enter_real vm $B || verdict VOID "the friend's E opened no workshop mode ($ENTER_SAID)"; rwalk vm -78900 89950 60
-_ws_in host || ws_enter_real host $B || verdict VOID "the host's E opened no workshop mode ($ENTER_SAID)"; rwalk host -79150 89950 60
+_ws_in host || ws_enter_real host $B || verdict VOID "the host's E opened no workshop mode ($ENTER_SAID)"; rwalk host -79750 89150 60
 
 # The friend holds a new floor; the host sees it
 rmark host new; rmark vm new; gone host || bad "something was shown before anybody held a piece ($(pl host))"
@@ -41,7 +41,7 @@ ws_top vm && ws_nav vm STRUCTURES WOOD FLOORS || verdict VOID "the friend's buil
 [ -n "$(ours vm)" ] || verdict VOID "the friend holds nothing the game would tell of ($(pl vm))"
 if wait_for 10 seen host; then say "the host's game shows the friend's piece"; else bad "the host's game never showed it ($(pl host); $(rsince host new | grep 'PlacingPreview' | tail -2 | cut -c20-220 | paste -sd/ -))"; fi
 same vm host || bad "not where the friend has it: $SAME"; say "$SAME"
-ws_green vm || verdict VOID "the friend's floor never turned green"; same vm host || bad "after it moved: $SAME"; say "moved, may be put down: $SAME"
+ws_green vm || { say "never green at $(pos_of vm) ($(ws_state vm | grep -oE 'canPlace=[a-z]+ placeStatus=[0-9]+')): the friend walks to other open ground"; rwalk vm -79100 90250 80; ws_green vm; } || verdict VOID "$BAD the friend's floor never turned green ($(ws_state vm | cut -c1-200))"; same vm host || bad "after it moved: $SAME"; say "moved, may be put down: $SAME"
 G=$(field "$(ws_state vm)" held); rkey vm $VK_ENTER; sleep 1.5
 [ "$(field "$(dc vm "refinfo $G")" deleted)" = false ] && [ "$(field "$(ws_state vm)" held)" != "$G" ] || verdict VOID "Enter put nothing down"; PUT=$G
 # (the menu hands the friend the next floor at once: put away with Tab)
