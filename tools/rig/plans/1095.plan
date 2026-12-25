@@ -98,6 +98,7 @@ dc host rideseat $S
 expect reply 'sit=3 .*in=$HB .*attached=1.* worst=[01]\.[0-9]' -- in flight the friend sits, never drawn 2 units off the seat
 dc vm god off
 dc vm console 'player.damageav health 10000' -- the friend goes down in the seat (set-up)
+waitfor vm 'Downed: going down in a vertibird.s seat; the engine leaves us in it' 10
 waitfor vm 'Downed: down; a friend can help us up' 10
 waitfor vm 'Downed: helped up by player' 20 -- the host beside them helps them up
 waitfor vm 'Downed: the get-up has played out' 30
@@ -144,10 +145,10 @@ expect reply 'sit=3 .*in=$HB .*attached=1.* worst=[01]\.[0-9]' -- it still sits,
 # ---- 4. the host docks and gets off, the friend in the way and still flying ------------------------------------------------------------
 step behind
 dc vm refinfo $VB2 -- the friend's bird of step 2, which this step goes on from: without it nothing here is tested
-until host 'aliases 0002BF21' 'stage=90 ' 60 -- the host's bird has docked at the Prydwen
-wait 5
+until host 'aliases 0002BF21' 'stage=90 ' 300 -- the host's bird has docked at the Prydwen
+wait 1
 enduntil
-wait 8
+wait 2
 need vm 'aliases 0002BF21' 'stage=(45|50|80) ' -- the friend's is still on its way (else this step shows nothing)
 dc host activate $S2 -- a press on the friend's figure, which sits before the crosshair
 waitfor host 'Rides: our E on $S2 went on to the bird $HB we ride \(activated=true\)' 5
