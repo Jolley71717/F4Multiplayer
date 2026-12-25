@@ -9681,7 +9681,7 @@ something shut behind them, and which of its downs that is. The server says star
   where anybody lies. Another's spot counts only within 6000 units, and nobody leaves the interior or worldspace they fell in.
 
 **Our own down always ends** (`DownRules::Self`). With everybody down it ended after 2 seconds. Where a start may still come
-(the rule on, the server in touch and holding our offer) that wait is 10 seconds. With no start by then, or by the down's own
+(the rule on, the server in touch, our starts not used up) that wait is 10 seconds. With no start by then, or by the down's own
 time if that is sooner, it ends as before; when a start can come no more, at once. A start is taken only by the down it was
 offered for, never by one who is up, helped, dead or giving up. Our player is then moved while still down and gets up there. No
 revive is counted. A move that hasn't come after 10 seconds of play leaves nobody lying: they get up where they are.

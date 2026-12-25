@@ -958,6 +958,29 @@ TEST("group down, our own: with everybody down and no word from the server, the 
 	CHECK(About(used.Ends(), DownRules::EVERYBODY_DOWN));
 }
 
+TEST("group down, our own: the last to fall, still tumbling as everybody else lies there, is there for the start")
+{
+	Player player;
+	player.facts.nobodyLeft = true;  // the others are down already
+	player.facts.startMayCome = true;
+	player.facts.knockedOver = true;
+	player.Fall();
+	player.Run(3s);  // no offer goes out before they lie still
+	CHECK(player.self.Now() == Phase::kDown);
+	player.facts.knockedOver = false;
+	player.Run(3s);  // and the server waits its own three seconds
+	REQUIRE(player.self.StartAgain(player.self.downs, true, player.now));
+	CHECK(player.Ends() <= 200ms);
+	CHECK(player.ups == 1);
+	CHECK(player.kills == 0);
+	// A body that never comes to rest: over all the same.
+	Player rolling;
+	rolling.facts.nobodyLeft = rolling.facts.startMayCome = rolling.facts.knockedOver = true;
+	rolling.Fall();
+	CHECK(About(rolling.Ends(), DownRules::START_WAIT));
+	CHECK(rolling.kills == 1);
+}
+
 TEST("group down, our own: the wait for a start never goes past the down's own time")
 {
 	Player player;

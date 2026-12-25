@@ -352,7 +352,7 @@ namespace DownRules
 		bool inTransition = false;    // the player camera is in its transition state (kPCTransition)
 		bool keptEssential = false;   // a script keeps the player essential on their own reference (Actor.SetEssential(true): DiMA's memories), whatever downed mode does (Self)
 		bool nobodyLeft = false;      // every friend in the session is down or dead (NobodyLeft)
-		bool startMayCome = false;    // we are in touch with the server, and it has our word on where we would start again: not once our starts are used up (SafeSpot::Starts)
+		bool startMayCome = false;    // we are in touch with the server, our word on where we would start again sent or still to come: not once our starts are used up (SafeSpot::Starts)
 		bool landed = true;           // no move of our player is on its way (StartAgain)
 		Clock::duration gameDownTime = GAME_DOWN_TIME;  // the longest the game's own essential down lasts with the game running (its settings; Self)
 	};

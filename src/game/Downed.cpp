@@ -1170,7 +1170,9 @@ namespace Downed
 			.inTransition = InTransition(),
 			.keptEssential = essentialOverride == DownRules::EssentialOverride::kEssential,
 			.nobodyLeft = enabled && RemotePlayers::NobodyLeftToHelp(),
-			.startMayCome = enabled && offered && starts.Left(now),
+			// Without our offer sent, too: a ragdoll or the search for the spot holds it back, and the last to fall has nobody left from
+			// the first frame. START_WAIT bounds it.
+			.startMayCome = enabled && starts.Left(now),
 			.landed = self.Now() != DownRules::Self::Phase::kMoving || SafeSpots::MoveFrame(player, now),
 			.gameDownTime = essentialOverride == DownRules::EssentialOverride::kEssential ? GameDownTime() : DownRules::GAME_DOWN_TIME };
 		const auto step = self.Frame(facts, now);
@@ -1453,6 +1455,7 @@ namespace Downed
 		starts.Clear();
 		offered.reset();
 		spotLooked.reset();
+		tellStart = false;  // a move on its way still ends, unsaid
 	}
 
 	void SetHelpUpCut(bool a_on)
