@@ -53,14 +53,17 @@ over() {   # over <label>: out in both games, nothing left on, both free
 want() { [ "$ONLY" = all ] || [ "$ONLY" = "$1" ]; }
 for w in host vm; do tg $w >/dev/null || verdict VOID "$w has no Together line"; dc $w 'god on' >/dev/null; done; rmark host all; rmark vm all
 
+# Every part starts on open ground (a set-up, not a walk): a coc to SanctuaryExt ends in a bush, and the walk hand in hand ends beside a wreck,
+# where the mod rightly says there is no way to the friend.
+dc host "setpos 00000014 -79918 89820 7890" >/dev/null; sleep 2; say "begins at: $(dc host pos | cut -c1-90)"
 if want looks; then
-	# out of the bush where a coc to SanctuaryExt ends, onto the open ground a walk of 400 units from it: the films need it (a set-up, not a walk)
-	dc host "setpos 00000014 -79918 89820 7890" >/dev/null; sleep 2; say "filmed at: $(dc host pos | cut -c1-90)"
 	apart; c=$(cam vm); rec 9; begin vm 2 || bad "the hug the friend asked for did not begin"; sleep 5; say "the friend's camera: $c before, $(cam vm) in it; $(tg vm)"; fetch hug-friend-asks
 	dc vm 'pad stick l 0 -1 700' >/dev/null; over "walking off (the friend)"; [ "$(cam vm)" = "$c" ] || bad "the friend's view did not come back ($c, now $(cam vm))"
 	apart; rec 9; begin host 2 || bad "the hug the host asked for did not begin"; sleep 5; fetch hug-host-asks; tap host; over "the host's tap"
-	apart 90; rec 7; begin vm 1 || bad "the high five did not begin"; sleep 4; fetch high-five; over "the high five by itself"
 	apart 90; begin vm 3 && { rec 14; a=$(pos_of vm); for w in host vm; do dc $w "turnto $(pup host) 300" >/dev/null 2>&1; dc $w "console player.setangle z 90" >/dev/null; done; sleep 1; dc host 'pad stick l 0 0.6 9000' >/dev/null; dc vm 'pad stick l 0 0.6 9000' >/dev/null; sleep 10; d=$(dist_xy "$a" "$(pos_of vm)"); say "hand in hand the friend walked $d units; $(tg host); apart $(dist_xy "$(pos_of host)" "$(pos_of vm)")"; both_in 3 || bad "holding hands ended on the walk"; fetch hands; tap vm; over "letting go of the hands"; } || bad "holding hands did not begin"
+fi
+if want looks || want five; then
+	apart 90; rec 16; begin vm 1 || bad "the high five did not begin"; sleep 6; fetch high-five; over "the high five by itself"
 fi
 if want ends; then
 	apart; begin vm 2 && { tap vm; over "an end at once"; } || bad "the hug before the end at once did not begin"
