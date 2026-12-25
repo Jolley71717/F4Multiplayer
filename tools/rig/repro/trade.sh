@@ -13,9 +13,9 @@
 # REPRO: NO all as said (exit 0). YES something else, named (exit 1). VOID the scene was not reached (exit 2).
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
-REPRO_YES_EXIT=1; run_cap 1080; need_session
+REPRO_YES_EXIT=1; run_cap 1500; need_session
 GUN=0014831C; ARM=0011D3C6; DRESS=000FD9A8; AMMO=0001F276; CAPS=0000000F; ITEMS="$GUN $ARM $DRESS $AMMO $CAPS"; BAD=""
-declare -A NAMES=([$GUN]='.*(Combat Shotgun.*|\.\.\.)' [$ARM]='.*Combat Armor.*' [$DRESS]='.*Red Dress.*' [$AMMO]='10mm Round.*' [$CAPS]='.*Cap.*') WHAT=([$GUN]=gun [$ARM]=armor [$DRESS]=dress [$AMMO]=rounds [$CAPS]=caps) GIVE=([$GUN]=1 [$ARM]=1 [$DRESS]=1 [$AMMO]=40 [$CAPS]=60)
+declare -A NAMES=([$GUN]='.*(Combat Shotgun.*|\.\.\.)' [$ARM]='.*Combat Armor.*' [$DRESS]='.*Red Dress.*' [$AMMO]='10mm Round.*' [$CAPS]='.*[Cc]aps?( .*)?') WHAT=([$GUN]=gun [$ARM]=armor [$DRESS]=dress [$AMMO]=rounds [$CAPS]=caps) GIVE=([$GUN]=1 [$ARM]=1 [$DRESS]=1 [$AMMO]=40 [$CAPS]=60)
 MINE=root.FilterHolder_mc.Menu_mc.PlayerInventory_mc.PlayerList_mc
 bad() { BAD="$BAD $1;"; say "FAIL $1"; }
 pad() { dc "$1" "pad $2" >/dev/null; sleep 1; }
@@ -23,7 +23,16 @@ has() { dc "$1" "count 00000014 $2" | grep -oE '[0-9]+' | tail -1; }
 sums() { local i s=""; for i in $ITEMS; do s="$s ${WHAT[$i]}=$(($(has host $i) + $(has vm $i)))"; done; echo "${s# }"; }
 each() { local i s=""; for i in $ITEMS; do s="$s ${WHAT[$i]} $(has host $i)/$(has vm $i)"; done; echo "host/friend:$s"; }
 row_now() { rrows "$1" ContainerMenu "$MINE" | sed -n 's/^000000 //p' | head -1; }
-to_row() { local n key; for key in down up; do for n in $(seq 1 40); do row_now "$1" | grep -qxE "${NAMES[$2]}" && return 0; dc "$1" "pad button $key 100" >/dev/null; sleep 0.5; done; done; return 1; }
+# to_row <who> <item>: reads the rows on screen once, then as many presses as the item is away (reading each row on the way took minutes)
+to_row() {
+	local n k key l; for key in down up; do for n in 1 2 3 4 5 6; do
+		l=$(rrows "$1" ContainerMenu "$MINE")
+		sed -n 's/^000000 //p' <<<"$l" | head -1 | grep -qxE "${NAMES[$2]}" && return 0
+		k=$(ROW="^(${NAMES[$2]})\$" awk '$1 == "000000" { s = NR } { t = substr($0, 8) } t ~ ENVIRON["ROW"] && !h { h = NR } END { if (h && s) print h - s }' <<<"$l")
+		if [ -n "$k" ]; then [ "$k" -gt 0 ] && steps "$1" down "$k" || steps "$1" up $((-k)); else steps "$1" $key 7; fi
+	done; done; return 1
+}
+steps() { local i; for i in $(seq 1 "$3"); do dc "$1" "pad button $2 80" >/dev/null; sleep 0.25; done; sleep 0.3; }
 body() { dc "$1" 'net status' | grep -oE 'puppet=FF[0-9A-F]+' | head -1 | cut -d= -f2; }
 in_menu() { menu_open "$1" ContainerMenu; }
 out_menu() { ! in_menu "$1"; }
