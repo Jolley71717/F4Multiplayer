@@ -448,6 +448,7 @@ namespace
 		TokenBucket                placings{ Protocol::PLACING_BURST, Protocol::PLACING_PER_SECOND };
 		bool                       placing = false;
 		std::optional<std::uint32_t> placingSequence;
+		std::set<std::uint32_t>    pingAnswered;  // who answered the ping of theirs that is up
 		Clock::time_point          lastRename{};  // a name changes twice a second at most (a game sends one on a change only, once a second)
 		Clock::time_point          loadOrderSent{};  // when the session's load order last went to them (LOAD_ORDER_INTERVAL)
 		std::optional<std::string> pendingName;   // cleaned; waits for RENAME_INTERVAL to pass (flushRename)
@@ -6399,6 +6400,7 @@ void Server::Run()
 			return;
 		}
 		a_player.pinged = true;
+		a_player.pingAnswered.clear();
 		a_player.pingRefused = false;
 		ping->playerId = a_player.id;
 		broadcast(Protocol::Encode(*ping, Protocol::MessageType::kPinged), true, a_player.key);
@@ -6411,6 +6413,18 @@ void Server::Run()
 			return;
 		}
 		auto word = Protocol::DecodePingWord(a_data);
+		if (word && (word->about != 0 || word->word == Protocol::PingWord::ON_MY_WAY)) {
+			// An answer to somebody else's ping: once for each ping that is up. It goes to its sender too, whose game shows it
+			// only then, so one that crosses with the ping's end or with the next ping reads the same on every screen.
+			const auto pinger = word->about != 0 && word->about != a_player.id && word->word == Protocol::PingWord::ON_MY_WAY ? playerById(word->about) : nullptr;
+			if (!pinger || !pinger->pinged || pinger->pingAnswered.contains(a_player.id) || !a_player.pingWords.Take(Clock::now())) {
+				return;
+			}
+			pinger->pingAnswered.insert(a_player.id);
+			word->playerId = a_player.id;
+			broadcast(Protocol::Encode(*word, Protocol::MessageType::kPingWordOf), true, 0);
+			return;
+		}
 		const bool gone = word && word->word == Protocol::PingWord::GONE;
 		if (!word || !a_player.pinged || (a_player.pingRefused && !gone) || !a_player.pingWords.Take(Clock::now())) {
 			return;
