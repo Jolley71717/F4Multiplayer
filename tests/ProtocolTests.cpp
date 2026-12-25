@@ -3481,7 +3481,7 @@ TEST("protocol: the welcome carries the host's bSharedWorkshop and the host's ow
 	CHECK(bytes[bytes.size() - 8] == 0);  // per-player loot: off
 	CHECK(bytes[bytes.size() - 7] == 1);  // creatures' kill moves (0.37.0): on
 	CHECK(bytes[bytes.size() - 6] == 0);  // who may build (0.37.0): everyone
-	CHECK(bytes[bytes.size() - 5] == 0);  // everybody down, a new start together: off
+	CHECK(bytes[bytes.size() - 5] == 1);  // everybody down, a new start together: on
 	CHECK(bytes[bytes.size() - 4] == 0x04);
 	CHECK(bytes.back() == 0x01);
 	// A welcome of 65's, without them, is short; so is one cut anywhere in the host's id.
