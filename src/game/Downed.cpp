@@ -10,6 +10,7 @@
 #include "game/Hud.h"
 #include "game/OpenMenus.h"
 #include "game/RemotePlayers.h"
+#include "game/Rides.h"
 #include "game/SafeSpots.h"
 #include "game/InputLayers.h"
 #include "game/HookChain.h"
@@ -427,6 +428,49 @@ namespace Downed
 				}
 			}
 			return originalPush(a_stack, a_state);
+		}
+
+		// The engine's kill (1.11.240: +CA00C0, ID 2230339) asks for the actor's ride (+4FE6E0, ID 2200870: the interaction, a reference
+		// taken, false for none) at +CA05EF and takes a rider off it, by a knock-down where the cell is loaded (+D35990, ID 2232384).
+		// Only later (+CA0AB9) does it ask whether the actor may die (+C5B410, ID 2229623: the actor, the killer), and lay an essential
+		// one down. Our player, who will only go down, is answered for as one with no ride there, so they go down in the seat
+		// (RideRules::KeepsSeat). The answer is asked with themself as the killer: a protected actor may die by the player's hand.
+		using RideFn = bool (*)(RE::Actor*, void**);
+		constexpr REL::ID        KILL{ 2230339 };
+		constexpr std::ptrdiff_t KILL_RIDE_CALL = 0x52F;
+		constexpr REL::ID        RIDE_OF{ 2200870 };
+		RideFn                   originalRideOf = nullptr;
+
+		bool RideOfHook(RE::Actor* a_actor, void** a_interaction)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (player && a_actor == player) {
+				static REL::Relocation<bool (*)(RE::Actor*, RE::Actor*)> mayDie{ REL::ID(2229623) };
+				if (Rides::KeepsSeat(player, mayDie(player, player))) {
+					REX::INFO("Downed: going down in a vertibird's seat; the engine leaves us in it");
+					return false;
+				}
+			}
+			return originalRideOf(a_actor, a_interaction);
+		}
+
+		void InstallSeatKept()
+		{
+			if (originalRideOf) {
+				return;
+			}
+			auto& trampoline = REL::GetTrampoline();
+			if (trampoline.free_size() < CALL_STUB) {
+				REX::WARN("Downed: no room for the kill's ride hook ({} bytes free); a down in a vertibird's seat throws us off it", trampoline.free_size());
+				return;
+			}
+			const auto at = KILL.address() + KILL_RIDE_CALL;
+			if (!HookChain::Note(HookChain::AtCall(at, RIDE_OF.address()), "Downed: the kill's look for a ride")) {
+				REX::WARN("Downed: the kill's +{:X} doesn't ask for the ride where 1.11.240 does (another plugin's patch?); a down in a vertibird's seat throws us off it", KILL_RIDE_CALL);
+				return;
+			}
+			originalRideOf = reinterpret_cast<RideFn>(HookChain::AtCall(at, RIDE_OF.address()).target);  // set before the patch, so the hook never finds none
+			trampoline.write_call<5>(at, &RideOfHook);
 		}
 
 		// The player camera in its transition state.
@@ -1061,6 +1105,7 @@ namespace Downed
 	bool Install()
 	{
 		InstallEssentialCondition();
+		InstallSeatKept();
 		if (pushSites.load() != 0) {
 			return true;
 		}
@@ -1365,7 +1410,9 @@ namespace Downed
 		}
 		const auto            place = SafeSpots::PlaceOf(player);
 		const SafeSpot::Point at{ a_msg.at.x, a_msg.at.y, a_msg.at.z };
-		const bool            moves = a_msg.spot && place && place->cell == a_msg.cell && place->worldspace == a_msg.worldspace && SafeSpots::Loaded(player, at);
+		// In a vertibird's seat they get up where they sit: it falls with nobody, and a spot on the way there may be far below it.
+		const bool            rides = Rides::WeRide();
+		const bool            moves = a_msg.spot && !rides && place && place->cell == a_msg.cell && place->worldspace == a_msg.worldspace && SafeSpots::Loaded(player, at);
 		if (!self.StartAgain(a_msg.number, moves, now)) {
 			return;
 		}
@@ -1377,7 +1424,7 @@ namespace Downed
 			SafeSpots::Move(at, a_msg.heading);
 			tellStart = true;
 		} else {
-			REX::INFO("Downed: everybody is down: our player gets up where they lie ({} in a row{})", starts.Row(), a_msg.spot ? "; the spot is not loaded here" : "");
+			REX::INFO("Downed: everybody is down: our player gets up where they lie ({} in a row{})", starts.Row(), rides ? "; in a vertibird's seat" : a_msg.spot ? "; the spot is not loaded here" : "");
 			Hud::Notify(Text::Get("down.group_here"));
 		}
 	}

@@ -14,6 +14,7 @@
 #include "game/QuestSync.h"
 #include "game/RadiantSync.h"
 #include "game/RemotePlayers.h"
+#include "game/Rides.h"
 #include "game/SceneHang.h"
 #include "game/ShareWork.h"
 #include "game/StageMoves.h"
@@ -166,14 +167,14 @@ namespace StoryShare
 			return false;
 		}
 
-		// Whether something carries our player: a vertibird, or a mod's own vehicle. As the IsPlayerRiding condition has it for one of
-		// them (+CA2D20, ID 2230350): the player is interacting, and one of their interactions is with an actor that is ridden. A
+		// Whether something carries our player: a vertibird, or a mod's own vehicle (RideRules::Carries). Nearly as the IsPlayerRiding
+		// condition has it (+CA2D20, ID 2230350): one of the player's interactions is with an actor that is ridden. A
 		// passenger's is made for an actor that is the furniture they are in (+BB33A0 ID 2227202, +CDD3C0 ID 2231243), so a chair has
 		// none, and nor has a power armor frame, which leaves the state alone set.
 		bool Rides(RE::PlayerCharacter* a_player)
 		{
 			const auto& state = static_cast<const RE::ActorState&>(*a_player);
-			return state.interactingState == RE::INTERACTING_STATE::kInteracting && a_player->GetMountHandle().get() != nullptr;
+			return RideRules::Carries(static_cast<std::uint32_t>(state.interactingState), a_player->GetMountHandle().get() != nullptr);
 		}
 
 		void WatchScene(Clock::duration a_played)
@@ -717,7 +718,8 @@ namespace StoryShare
 		if (world) {
 			StoryNatives::Keep();
 		}
-		OwnMoves(player, world && !Hud::LoadingScreenUp() && player->Get3D() && !Party::Arriving(), now);
+		// Not while something carries them either: the friends would be put where the bird was, in the air. They land as they get off.
+		OwnMoves(player, world && !Hud::LoadingScreenUp() && player->Get3D() && !Party::Arriving() && !Rides(player), now);
 		GoOn(now);
 		FriendsStages(now);
 	}
@@ -936,6 +938,7 @@ namespace StoryShare
 		here.down = player->IsDead(false) || Downed::IsDown();
 		here.memory = Party::InMemory();
 		here.talking = OpenMenus::Open(OpenMenus::Menu::kDialogue);
+		here.flies = ::Rides::OnOthersFlight(a_quest);
 		here.scene = OthersScene(player, a_quest) != nullptr;
 		const auto hung = here.scene ? HungScene() : nullptr;
 		here.hangs = hung != nullptr;

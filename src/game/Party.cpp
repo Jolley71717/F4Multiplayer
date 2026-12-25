@@ -35,6 +35,7 @@
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
+#include "game/Rides.h"
 #include "game/RollHook.h"
 #include "game/StageRules.h"
 #include "game/StandInSeat.h"
@@ -1163,6 +1164,7 @@ namespace Party
 				pendingTeleport.reset();
 				return;
 			}
+			Rides::GetOurPlayerOff();  // boarded meanwhile: the seat's controller would put them back on it
 			player->SetPosition(to, true);
 			arrival = Arrival{ pendingTeleport->playerId, a_now };
 			REX::INFO("Party: arrived beside player {} at {}", pendingTeleport->playerId, Where(to));
@@ -1660,6 +1662,9 @@ namespace Party
 			if (sameSpace && (a_cell != 0 || !TeleportRules::NeedsLoad(from.x, from.y, position.x, position.y))) {
 				const bool travel = AutoSaveRules::TeleportIsTravel(true, a_cell != 0, from.GetDistance(position));
 				FadeWatch::Arm("moved the player to a friend");
+				// SetPosition (+C60B50, ID 2229706) leaves a rider in a vertibird's seat, whose controller would have them back on it in
+				// the next frame. So does the engine's own travel, by the coc or cow below (Rides::WeTravel).
+				Rides::GetOurPlayerOff();
 				player->SetPosition(position, true);
 				landing.Begin(Clock::now(), travel);
 				fallLogged = false;
@@ -1677,6 +1682,7 @@ namespace Party
 				}
 				FadeWatch::Arm("teleported the player to a friend");
 				RemotePlayers::DespawnAll();
+				Rides::WeTravel();
 				ConsoleQueue::Run(std::format("coc {}", editorId));
 			} else if (const auto world = RE::TESForm::GetFormByID<RE::TESWorldSpace>(a_worldspace)) {
 				const std::string editorId = world->GetFormEditorID();
@@ -1690,6 +1696,7 @@ namespace Party
 				}
 				FadeWatch::Arm("teleported the player to a friend");
 				RemotePlayers::DespawnAll();
+				Rides::WeTravel();
 				ConsoleQueue::Run(std::format("cow {} {} {}", editorId, TeleportRules::GridOf(position.x), TeleportRules::GridOf(position.y)));
 			} else {
 				REX::INFO("Party: can't teleport to player {}: no cell {:08X} or worldspace {:08X} here", a_id, a_cell, a_worldspace);

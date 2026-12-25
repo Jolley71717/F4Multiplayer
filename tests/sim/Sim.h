@@ -1809,6 +1809,9 @@ namespace Sim
 		case MT::kSneak:
 			unless(Protocol::DecodeSneak(a_data).has_value());
 			break;
+		case MT::kPlayerRide:
+			unless(Protocol::DecodeRide(a_data).has_value());
+			break;
 		case MT::kPingWordOf:
 			unless(Protocol::DecodePingWord(a_data).has_value());
 			break;

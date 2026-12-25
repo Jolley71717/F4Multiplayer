@@ -613,7 +613,9 @@
   state in another space or out of sight, the last one never drawn, placing failed; and with what their states were doing: how
   many are held, how long ago the newest was taken, how far behind now it is stamped, how many came since and were refused); it stands in a cell the engine does not draw; its 3D never came; its 3D is culled, faded out (counted only within
   `FADE_NEAR`, 800 units: further off the engine fades actors by the player's own setting) or scaled to nothing; its 3D is a bare
-  skeleton with no body or clothes on it; it is drawn more than `ELSEWHERE` (2000 units) from where they are. One in a power
+  skeleton with no body or clothes on it; it is drawn more than `ELSEWHERE` (2000 units) from where they are. A friend who
+  rides a vertibird belongs in the bird they sit in here, not where their own game's flight of it is (`StandInDraw::Belongs`), so a
+  seated stand-in's 3D is measured from its seat. One in a power
   armor frame is not looked at (ArmorFrames has its own watch). Unseen for `DRAW_WAIT` (5 s), or `LOAD_WAIT` (15 s) while its 3D
   or its cell is still on the way (the engine loads a fresh stand-in's 3D in the background: 1.0-6.6 s on the rig after fast
   travels, so 5 s took loading ones for unseen ones), and the wait starts again whenever its 3D or its cell comes or goes (a
@@ -2919,7 +2921,10 @@ until its stages are read for RadiantRules' Entry::attack.
   `Actor::Update` shows them and plays the drawn action once it has loaded; a puppet's update (the no-AI one)
   never reached that tail. It now runs it (dev `weapontail [on|off|bare]`, on by default; the status line's
   `weaponTail=weapon/default/open` counts the switches it finished, open before the call and nothing of them
-  open after, and the calls that left one open); the holster-and-redraw stays until a rig run shows it is no
+  open after, and the calls that left one open). An actor whose graph is not ready for a weapon (`bEquipOk`, Actor vtable 0xD5,
+  +CD5C10, ID 2231162), as in a vertibird's seat, has the new subgraph taken all the same. Only the last part waits, showing the
+  weapon and playing its action, and the engine asks again every update (+CB37A0 through the flag at 0x594), for its own NPCs
+  too. The log says once that it waits and once that it is over (`src/game/SubgraphSwitch.h`). The holster-and-redraw stays until a rig run shows it is no
   longer needed. `weapontail bare` runs the tail with the holster-and-redraw off and DrawMatch's asking again
   off too (only the first ask for each state the friend's weapon changes to; a re-ask or a stalled state set
   back is skipped, the first skip logged), for that run: change weapons with the weapon drawn, then attack, and
@@ -5587,6 +5592,133 @@ The Vertibird Signal's rides are a misc quest, every game's own. More of the cla
 the player and sets a stage) is found the same way: scenes whose phase conditions read the player (IsPlayerRiding, a
 trigger, a distance) and the stages those phases or the scene's end set. No protocol change: each game decides alone.
 
+### Riding a vertibird (src/game/RideRules.h, src/game/Rides.cpp)
+
+How the game does it (1.11.240, read from its code):
+
+- **What it is.** A vertibird is an actor whose base carries `hasPassengerMounts` (000EECC2). Its seats are connect points on
+  its skeleton (its `CPA` extra data, `BSConnectPoint::Parents`), named as a keyword is (`p-AttachGunner`, `p-AttachPilot`, `p-AttachCopilot`, `p-AttachPassenger`, `p-AttachSlot1`,
+  `p-AttachSlot2`), and no furniture markers. A rider sits at the one whose keyword it carries
+  (+984630, ID 2219354, with a default when it carries none). The node there is made when somebody first sits at it (+985610,
+  ID 2219367, by +186EFA0, ID 2277627), so an empty seat has no node. A seat is free when no other rider of that mount
+  has its keyword (+984710, ID 2219355). Every player carries the gunner's.
+- **Sitting in it.** The engine makes a `PassengerInteraction` (+CDD3C0, ID 2231243), held by the extra data of both rider
+  and bird. The animated way in is stepped by the AI's own update (+CEF0B0, ID 2231533), so a body whose AI is off never
+  finishes it. The instant way (+CDC660, ID 2231229, what `Actor.SnapIntoInteraction` uses, +BB33A0, ID 2227202) needs no
+  AI. It loads the seat's animations (+CFDDB0, ID 2231749), sets sit state 3 and attaches.
+- **What carries a rider.** A controller on the rider's own 3D (`TESObjectREFRSync::REFRSyncController`, put on by +568CB0,
+  ID 2202729). As the scene graph updates it takes the seat node's place and sets the rider's 3D and its reference there
+  (+569050, ID 2202735). No AI, no physics and no network is in it. The rider's character controller is told to rest
+  meanwhile (+1898050, ID 2278226).
+- **Who is updated first.** Each actor has a job that moves and animates it (+DB9C00, ID 2234149) and one that updates its 3D
+  (+DB9CA0, ID 2234150, by +CA9500, ID 2230447), and those of different actors run at once. A rider updated before its bird takes the seat's place of
+  the frame before. So the engine queues riders in a second lot, begun when the first is through (+DB2BA0, ID 2234076). In it go
+  actors with an interaction with a mount and actors whose process has a follow target (+DBCE90, ID 2234200).
+- **Boarding and getting off.** A bird can be boarded when it is alive, its fly state is 0 or 5 (on the ground), the seat is
+  free and the rider is in range (+CDCED0, ID 2231236). "On a flying mount" is every other fly state (+CA2CB0, ID 2230349),
+  and in it a rider can't act. E goes to whatever reference the crosshair is on (+DDF390, ID 2234876), which has to be the
+  player's own bird.
+
+Why it looked wrong before. The stand-in of a rider followed their states as a walker, so it walked in the air beside the
+bird (GitHub #677). Tries to place it on the bird each frame (`Actor::SetPosition`, +C60B50, ID 2229706) fought two things
+at once: its character controller, never told to rest, which let it fall, and the time between two paths, the rider's
+states and the bird's, which made it shake. In the quests each game makes a bird of its own and got a copy of the other's
+beside it (GitHub #692), and at the Prydwen that copy lay under the crosshair, so E asked the copy and not the bird
+(GitHub #693).
+
+What was weighed, and what both players see:
+
+| | One shared bird a quest, others' own held back | The stand-in placed on the bird by us, or hidden | The stand-in a passenger of the engine's, in our own bird of the same flight, else in our copy of theirs (chosen) |
+|---|---|---|---|
+| Riding together | one of the two is only a watcher on a bird flown by the other game, and their quest's own scene waits on a bird it does not have | beside each other, shaking, or alone | side by side in the bird each has, as smooth as their own companion |
+| Riding apart | the same | the same | each sees the other in a copy of their bird |
+| One boards later | the scene has started without them | no change | the friend sits in the bird that waits, until theirs is far enough off for a copy |
+| A rider or the bird dies | both quests stop | left in the air | the stand-in is let out first, then lies down as ever |
+| One game is loading | the flight stops for both | no change | the stand-in goes with the loading notice and is seated again after |
+
+The chosen one keeps each quest's scene on its own bird, which the scenes need, and leaves the motion to the engine.
+
+- **Told.** `kReportRide` / `kPlayerRide` (229, 230): the seat, the bird's own id (a reference of a plugin or a spawn id) and
+  the quest alias that holds it, sent when it changes. The server checks it, names the sender and tells who joins later.
+  No place is sent, since the seat says it. A bird our player rides is shared as a spawn however calm it is.
+- **Which bird.** `RideRules::Worth`: the one our own player rides, when the same alias of a shared quest holds it, however far
+  apart in time the two flights are. Else our copy of their bird. Else our own quest's bird while it waits within 2048 units.
+  Else our copy of the bird of another friend whose ride names the same quest alias, within 4096 units of where they are. Two
+  friends on one flight fly a few hundred to 2000 units apart, and who only watches has a copy of one of the two birds (the
+  rule on one bird below). The friend changes over once their own bird's copy is there. With them in it that copy is never taken
+  away, so they do not change back. A bird they are in counts 256 units farther than one they are not in.
+- **Which seat.** Theirs if it is free, else the passenger's or the copilot's (slots 1 and 2 in power armor), the seats with a
+  pose for that body. With those taken, one of the other two pairs without a pose, held on the node by the controller alone,
+  so four players fit in one bird beside a quest's pilot and passenger. The nodes of the passenger and of both slots are on
+  the cabin's floor (138.7 to 138.8 units under the bird's own origin in the skeleton), the slots by the left and right
+  door, 97 and 92 units off the middle. So a body there stands upright on the floor, facing the way the bird does. The copilot's is
+  50 units higher in the cockpit, no room for power armor to stand, and comes last for it. The engine is not asked for such a seat,
+  so it isn't among the bird's riders (+984710 goes by their interactions) and a passenger the quest puts there later finds the
+  seat free. The friend then makes room. The pilot's seat is never a friend's, and the gunner's only in the copy of their own bird.
+- **Tries.** Five seatings that do not take in one bird. Another bird gets its own five.
+- **Armor first.** The engine's switch into power armor ends whatever the actor sits in (+989D90, ID 2219442, calls +CDBFA0, ID 2231227) and
+  has its 3D built again (+D02600, ID 2231882), and the controller that carries a rider is on the old one. Switched in 256 ms after it was seated,
+  a stand-in stayed in the bird's books (sit state 2, attached) and was 34534 units off its seat on average. So a stand-in whose
+  switch-in is due is not seated until it has its power armor skeleton, for at most 10 s from when it is ready (`RideRules::WaitsForArmor`). A
+  switch-in that comes later finds it seated. It gets out of the seat first, is switched in a frame later and seated again after
+  (`SeatBook::LeaveForArmor`). A friend who gets out of their armor gets a new stand-in, which is seated afresh.
+- **Off its seat.** Whatever the cause, a rider that was on its seat and is then more than 128 units off it for 10 frames in a row is
+  hidden, taken off and seated again, five times in one bird (forgotten after a minute in the seat). Frames in which the bird, the rider or the
+  seat's node has no 3D don't count (`RideRules::Strays`). The log says "strayed" each time.
+- **Held.** Seated, nothing of ours places the stand-in. When the engine's way in refuses, the controller alone holds it on the
+  node in its standing pose. With no bird or no seat it is not drawn, never left walking in the air.
+- **In step with the bird.** One held by the controller alone has no interaction, so it was up to a frame's flight (29 units) behind in a
+  third of the frames. It has the bird as its follow target now, which puts it in the engine's second lot. The engine's movement call would
+  also put its reference where its character controller is, so for it that is the other way round, as the engine has it for sitters.
+- **In the bird's cell.** The engine keeps a bird that flies in its worldspace's sky cell and takes the riders it knows there and back with
+  it (+CA6120, ID 2230400). One held by the controller alone stayed in the land's cells and was moved to the next one at each border. An actor new
+  in a cell is left out of that frame's updates (+DAFC00, ID 2234052, and +DBE080, ID 2234226), so it was drawn a frame's flight behind, once a
+  border. It goes into the sky cell and out of it with its bird now (`RideRules::MoveWith`), by the engine's own calls (+5776F0, ID 2202922, and
+  +577980, ID 2202923).
+- **Drawn once seated.** The first frame after a seating can still have the stand-in where it was before, 214 units off in a bird
+  in flight. It is drawn from the frame it is on its seat, or after 30 frames, and measured from then on (`RideRules::Settle`).
+  The engine draws whatever it takes into the sky cell (+4E9370, ID 2200620), the seating included, so it is hidden after the seating too.
+- **A mission's move.** No move of the engine's takes a rider off. SetPosition leaves the seat's controller on (+C60B50, ID 2229706). The
+  queued travel behind a script's MoveTo, a coc and a cow ends any other sitting, but asks first whether the player has a mount and
+  leaves that one be (+D56330, ID 2232905, by +46E690, ID 2198759), since a flight goes through cells. The friend then stood in the new
+  cell still seated in a bird of the old one. So a script's call notes the bird its player rides, our own move to a friend notes that it
+  is one, and right before the engine makes the travel (`LoadStart::BeforeMove`) they get off (`RideRules::GetsOff`). A bird of the
+  mission's own is left to its script, and one boarded after the call is where the script wants them.
+  A player a mission put on a bird counts as landed where they get off, not where the bird was. They are carried from the way into the
+  seat on (`RideRules::Carries`), which takes more than 2 s, not only once they sit. How friends' stand-ins sit holds
+  up no move.
+- **Never out of a flight.** The move waits while our player is in the air in a bird that another quest flies, with no time limit
+  (`RideRules::OthersFlight`), and they are told once that they join when they get off. In the air is the engine's own test (+CA2CB0, ID 2230349:
+  the mount's fly state is neither none nor perched), read afresh each time. So the bird's landing, its death, a load, or the player getting
+  off lets the move go on by the usual rules. The mission's own flight holds nothing past the 30 s of any seat, or a script that ends its flight
+  by the move would wait for itself. It is the mission's if any alias of its quest, or of another quest of the same mod, holds the bird.
+  A bird no quest can be named for has the 30 s too.
+- **Given back.** `RideRules::SeatBook` keeps who sits and who is hidden, by form ID and handle: the engine gives a temporary's
+  form ID again. A seating that does not take gives back the hold, the keyword and the rested controller at once, as getting out does.
+- **One bird, not two.** A friend's bird gets no copy beside the one our player rides that stands for it, nor within 1772 units
+  of another living vehicle here (`SpawnBook::VehicleWhy`: two half-diagonals of 822 and 128 to get off; another copy of the
+  same friend's does not count, since both stand that way in their game), and a copy that
+  comes to be there goes. Withheld from 256 units farther than taken, so none comes and goes at the edge. A copy with our
+  player or a stand-in aboard is never taken. Once anything showed a spawn to be a vehicle it stays one
+  (`SpawnBook::VehicleKind`), since the leveled list a copy is placed from shows nothing.
+- **E on a friend in the way.** E goes to what the crosshair is on, and to the bird itself only when that is nothing (+D698A0, ID 2233037, falls
+  back on the rider's mount, +CDD170, ID 2231240). A friend's stand-in beside our player hid the bird, so E asked for a trade and nobody got off. While our
+  player rides, and when the friend sits in a bird our player stands before, the press goes on to the bird by the engine's own activation,
+  which gets a rider off and anyone else in (+CA2FB0, ID 2230352). In the air it does nothing (`RideRules::PressOn`). No trade is offered then.
+- **Down in the seat.** The engine's start of a down (+C83F80, ID 2230033, by +C83990, ID 2230031) ends no mount, but its kill before it
+  (+CA00C0, ID 2230339) does: it takes any rider off at +CA05EF, by a knock-down, and asks only at +CA0AB9 whether they may die. In the first
+  game with it a friend hung in the air for the 45 s of the down while the bird flew on. So our player, when that kill will only lay them
+  down, is answered for there as one without a ride (`RideRules::KeepsSeat`), stays in the seat, in the air too, and falls nowhere. Helped up they are in it still. When everybody is down and the group starts again, they get up
+  where they sit and are not moved to a safe spot, which may be far below. Friends see them sitting on, not laid down in the cabin. If
+  they bleed out, the engine's own kill takes them off (+CA00C0, ID 2230339), and that of the bird takes off every rider of it.
+- **Hugs and emotes.** A seated player can begin none (`TogetherPose::Ends`). What a friend's figure still plays as they board is ended before it is
+  seated, and a word of one that comes late is dropped, as a stopped animation would take the figure out of its seat's pose.
+- **Every way out.** Landed, E. In the air there is no way out by hand, as in the game alone. A dead bird throws its riders off by the engine. A load
+  gives the world of the save. Leaving the session touches no seat of our player's, only the stand-ins'. A move of ours by SetPosition has our
+  player off first (`Rides::GetOurPlayerOff`), and one by the engine's travel right before it.
+- **To look at it.** `net status` lists the rides and, for each seated stand-in, how far it was drawn from its seat over every
+  frame. The dev command `rideseat` says the same of one, or seats one. `tools\fastlane.ps1 vertibird` flies one past.
+
 ### A friend fights the people our player is talking to (src/game/TalkFight.h, QuestSync.cpp)
 
 Friends' stages wait while our player is in a talk, however long its menu stays open (SceneHold). Slag's talk in the Saugus
@@ -6730,7 +6862,7 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   stool, bed, sleeping bag, workbench, chem or cooking station, terminal: the engine's sit/sleep state says they are in
   it or getting in, and it names the furniture they occupy), the status carries it: the reference when every game has
   it, its base and where it stands (to the unit). Never a power armor frame or station, nor in power armor (the frames'
-  own path above), nor a seat on an actor (a vertibird), nor work furniture (a base with the keyword
+  own path above), nor a seat on an actor (a vertibird, told on its own, see "Riding a vertibird"), nor work furniture (a base with the keyword
   `FurnitureClassWork` and without `FurnitureClassRelaxation`: a water pump, a vault door's console). No stand-in
   ever got into work furniture: asked both ways 6 times over, nothing happened (sit state 0 after every try; rig,
   2026-11-14), and every base that took one is relaxation furniture. A friend there is followed standing where they

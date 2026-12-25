@@ -261,6 +261,17 @@ namespace FormTranslate
 			return true;
 		}
 
+		// What a player rides (0.35.0). A bird or a quest of a plugin the other side lacks is left unnamed (a spawn id stays): they
+		// ride something no game here has.
+		inline bool MapRide(Context& a_ctx, Protocol::Ride& a_msg)
+		{
+			a_ctx.Detail(a_msg.vehicle);
+			if (a_msg.quest != 0 && !a_ctx.Detail(a_msg.quest)) {
+				a_msg.alias = 0;
+			}
+			return true;
+		}
+
 		// A return's place, or none (both 0): the owner's game then puts its frame back where it was lent from.
 		inline bool MapReturn(Context& a_ctx, Protocol::FrameReturn& a_msg)
 		{
@@ -1091,6 +1102,10 @@ namespace FormTranslate
 		case MessageType::kReportFrameKit:
 		case MessageType::kFrameKit:
 			Apply<FrameKit>(a_packet, ctx, DecodeFrameKit, [&](FrameKit& m) { return detail::MapFrameKit(ctx, m); }, typed);
+			break;
+		case MessageType::kReportRide:
+		case MessageType::kPlayerRide:
+			Apply<Ride>(a_packet, ctx, DecodeRide, [&](Ride& m) { return detail::MapRide(ctx, m); }, typed);
 			break;
 		}
 		return out;
