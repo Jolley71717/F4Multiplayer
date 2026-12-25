@@ -3,6 +3,7 @@
 #
 # CLAIM    A friend's turret built before joining stands once in both games, before and after the host turns "Friends' earlier building" on, and
 #          the friend's other earlier piece appears at the host without the friend leaving.
+# SETTING  The shared workshop is off: with it on, a friend keeps their own pieces out of the host's settlement whatever this setting says.
 # SCENE    Sanctuary, the setting off (hostini). The friend leaves, builds a turret and a generator alone (dev wsreport place, linked to the bench
 #          as a built piece is), joins again. A raider put near makes the turret fight (set-up).
 # HAPPENED The turret shows at the host as an NPC (a spawn's copy) while the setting is off; `rules`/the menu's row says On after the switch.

@@ -22,7 +22,7 @@ seen() { [ "$(n "$1" heard)" -ge "$2" ]; }
 for w in host vm; do [ -n "$(n $w sent)" ] || verdict VOID "$w has no chat line in net status"; done
 labels() { dc vm mpmenu | sed -nE "s/.*buttons='(.*)' body='.*/\1/p"; }
 press_() { local i=0 l; local IFS='|'; for l in $(labels); do [[ $l =~ $1 ]] && { dc vm "mpmenu press $i" >/dev/null; sleep 1.2; return 0; }; i=$((i + 1)); done; return 1; }
-dc vm focus >/dev/null; dc vm "mpmenu panel" >/dev/null; sleep 1.5; press_ '^Controls$' && press_ '^Push to talk' && { k vm 0x4C; sleep 1.5; }; TALK=$(labels | tr '|' '\n' | grep '^Push to talk'); say "the friend's talk key: $TALK"; grep -qE ': ?L$' <<<"$TALK" || bad "the talk key did not go to L ($TALK)"; dc vm "mpmenu close" >/dev/null; sleep 1
+dc vm focus >/dev/null; dc vm "mpmenu panel" >/dev/null; sleep 1.5; press_ '^Controls$' && press_ '^Push to talk' && { k vm 0x4C; sleep 1.5; }; TALK=$(dc vm hotkeys | grep -oE 'voice=[0-9A-F]+'); say "the friend's talk key (4C is L): $TALK"; [ "$TALK" = voice=4C ] || bad "the talk key did not go to L ($TALK)"
 rmark host all; rmark vm all; h0=$(n host heard); v0=$(n vm heard); V0=$(dc vm 'net status' | grep -oE 'voice: available=.*' | grep -oE ' sent=[0-9]+' | head -1)
 
 L1="hello from the friend $TAG"; open_ vm || verdict VOID "Y opened no box in the friend's game: $(dc vm mpmenu | cut -c1-200)"
@@ -32,12 +32,13 @@ seen host $((h0 + 1)) || bad "the friend's line did not reach the host"
 grep -qi "$L1" <<<"$HUD" && say "the host's screen shows the line top left" || bad "the line was not on the host's screen (read: $(tr '|' '\n' <<<"$HUD" | sort -u | grep . | paste -sd/ - | cut -c1-200))"
 sleep 1; box vm && bad "the friend's box stayed open after sending"
 
-open_ host || bad "Y opened no box in the host's game"; L2="$TAG while open"; open_ vm; type_ vm "$L2"; k vm $ENTER; sleep 1.5; B=$(rgfx_text host MPMenu root 8 2>/dev/null | tr '\n' ' ')
-seen host $((h0 + 2)) || bad "the second line did not reach the host"; grep -qi "$L2" <<<"$B" && say "with the box open the line stands in the list" || bad "the line is not in the host's open list (read: $(cut -c1-300 <<<"$B"))"
-type_ host "back $TAG"; k host $ENTER; sleep 1.5; seen vm $((v0 + 1)) && say "the host's line reached the friend" || bad "the host's line did not reach the friend"
+HOSTKEYS=yes; open_ host || { grep -q 'in front' <<<"$KEY_SAID" && { HOSTKEYS=no; say "NOT TESTED: typing in the host's game (its screen is locked, no key reaches it)"; } || bad "Y opened no box in the host's game"; }; W=host; [ $HOSTKEYS = yes ] || W=vm
+L2="$TAG while open"; open_ vm; type_ vm "$L2"; k vm $ENTER; sleep 1.5; [ $W = vm ] && { open_ vm; sleep 0.5; }; B=$(rgfx_text $W MPMenu root 8 2>/dev/null | tr '\n' ' ')
+seen host $((h0 + 2)) || bad "the second line did not reach the host"; grep -qi "$L2" <<<"$B" && say "with the box open the line stands in the list" || bad "the line is not in the open list ($W) (read: $(cut -c1-300 <<<"$B"))"
+[ $W = vm ] && dc vm "mpmenu close" >/dev/null; [ $HOSTKEYS = no ] || { type_ host "back $TAG"; k host $ENTER; sleep 1.5; seen vm $((v0 + 1)) && say "the host's line reached the friend" || bad "the host's line did not reach the friend"; }
 
 open_ vm; type_ vm "kept $TAG"; k vm $ESC; sleep 1.5; box vm && bad "Esc did not close the box"; menu_open vm PauseMenu && { bad "Esc opened the pause menu"; k vm $ESC; sleep 1; }
-open_ vm; B=$(rgfx_text vm MPMenu root 8 2>/dev/null | tr '\n' ' '); grep -qi "kept $TAG" <<<"$B" && say "Esc kept the line" || bad "the line was gone after Esc"; k vm $ENTER; sleep 11
+h2=$(n host heard); s2=$(n vm sent); open_ vm; dc vm "mpmenu" >/dev/null; k vm $ENTER; sleep 2; [ "$(n vm sent)" = $((s2 + 1)) ] && [ "$(n host heard)" = $((h2 + 1)) ] && say "Esc kept the line: Y and Enter sent it" || bad "the line was gone after Esc (sent $s2 to $(n vm sent), heard $h2 to $(n host heard))"; sleep 10
 
 h1=$(n host heard); for i in 1 2 3 4 5 6; do open_ vm; type_ vm "q$(printf "\\x$(printf %x $((96 + i)))")"; k vm $ENTER; sleep 0.2; done; sleep 1.5
 box vm && stay=yes || stay=no; got=$(($(n host heard) - h1)); say "six quick lines: $got reached the host, the last one stays in the box: $stay"
