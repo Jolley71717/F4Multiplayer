@@ -560,6 +560,8 @@ TEST("shared move: the host's look at a piece leaves it free, and a grab or a pu
 	CHECK(hands.On(PIECE));
 	hands.Frame(0, start + 9s);
 	CHECK(hands.On(PIECE));
+	hands.Frame(0, start + 9s + HostHands::SETTLE - 1ms);
+	CHECK(hands.On(PIECE));
 	hands.Frame(0, start + 9s + HostHands::SETTLE);
 	CHECK(!hands.On(PIECE));
 }
