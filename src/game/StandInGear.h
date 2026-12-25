@@ -43,7 +43,7 @@ namespace StandInGear
 
 	struct Gear
 	{
-		std::vector<std::uint32_t> items;            // what they wear and hold (base forms), as last reported
+		std::vector<std::uint32_t> items;            // what they wear and hold (base forms), as last reported, in their inventory's order
 		std::vector<Protocol::ItemMods> mods;        // the mods on those of them that carry any, by item
 		bool                       has = false;      // reported at all
 		bool                       dressed = false;  // the stand-in was dressed afresh for what it wears now
@@ -73,20 +73,31 @@ namespace StandInGear
 		return a_one == a_other;
 	}
 
-	// The item index of an instance extra that names no template combination: the engine builds instance data only from an
-	// extra that has mods and names one (BGSObjectInstanceExtra::CreateBaseInstanceData).
+	// The same items, in whatever order (each once in either list).
+	inline bool SameItems(std::vector<std::uint32_t> a_one, std::vector<std::uint32_t> a_other)
+	{
+		std::ranges::sort(a_one);
+		std::ranges::sort(a_other);
+		return a_one == a_other;
+	}
+
+	// The item index of an instance extra that names no template combination. Its mods count all the same: the engine
+	// applies them unless the extra has neither mods nor an index (+24A680, ID 2189042). A modded piece whose record has
+	// no object template reads so after every load of a save (+24A240, ID 2189039: an index the record has no combination
+	// for becomes this), and a mod's armor often has none.
 	constexpr std::uint16_t NO_TEMPLATE = 0xFFFF;
 
 	// What of their copy's mods the stand-in's copy is built with here (Equipment::Give). a_resolves(mod): whether this
 	// game has the mod; one from a plugin it hasn't (another load order, a plugin the host ignores) is left off.
-	// Nothing, when they have none on record, none of their mods is here, or their copy names no template combination:
-	// the copy is then given the item's default combination, as with nothing on record. The stand-in's copy is checked
+	// Nothing, when they have none on record or none of their mods is here: the copy is then given the item's default
+	// combination, as with nothing on record. Mods with no template combination named (NO_TEMPLATE) are built like any
+	// others: leaving them off lost the look of a layering mod's clothes once their owner had loaded a save. The stand-in's copy is checked
 	// against this, not against everything they listed: a copy built without a mod it cannot have would never match,
 	// and its gun was taken away and given again (and left holstered) on every dressing, for a hat.
 	template <class Resolves>
 	std::optional<Protocol::ItemMods> Buildable(const Protocol::ItemMods* a_theirs, Resolves&& a_resolves)
 	{
-		if (!a_theirs || a_theirs->templateIndex == NO_TEMPLATE) {
+		if (!a_theirs) {
 			return std::nullopt;
 		}
 		Protocol::ItemMods out{ a_theirs->item, a_theirs->templateIndex, {} };
@@ -209,21 +220,30 @@ namespace StandInGear
 
 	// A report from their game. False when it is what they have on already, in whatever order: nothing to do. Mods of an
 	// item not in the list are dropped, and new mods on an item they keep on are a change.
+	// The items stay in the order given, their inventory's, which decides between pieces that want the same biped slot
+	// (BipedTies.h). Another order alone is no change and never dresses the stand-in again: their inventory's order moves
+	// when anything in it is used up, and their own body is not drawn again for that either. It is kept for the next time
+	// the stand-in is dressed. An older game sends the list sorted, and its stand-in is dressed in that order, as before.
 	inline bool Report(Gear& a_gear, std::vector<std::uint32_t> a_items, std::vector<Protocol::ItemMods> a_mods = {})
 	{
-		std::ranges::sort(a_items);
-		a_items.erase(std::unique(a_items.begin(), a_items.end()), a_items.end());
-		std::erase_if(a_mods, [&](const Protocol::ItemMods& a_entry) { return !std::ranges::binary_search(a_items, a_entry.item); });
+		std::vector<std::uint32_t> items;
+		for (const auto item : a_items) {
+			if (!std::ranges::contains(items, item)) {
+				items.push_back(item);
+			}
+		}
+		std::erase_if(a_mods, [&](const Protocol::ItemMods& a_entry) { return !std::ranges::contains(items, a_entry.item); });
 		std::ranges::stable_sort(a_mods, {}, &Protocol::ItemMods::item);
 		a_mods.erase(std::ranges::unique(a_mods, {}, &Protocol::ItemMods::item).begin(), a_mods.end());
-		if (a_gear.has && a_gear.items == a_items && a_gear.mods == a_mods) {
+		const bool same = a_gear.has && SameItems(a_gear.items, items) && a_gear.mods == a_mods;
+		a_gear.items = std::move(items);
+		if (same) {
 			return false;
 		}
-		a_gear.items = std::move(a_items);
 		a_gear.mods = std::move(a_mods);
 		a_gear.has = true;
 		// Back to what the stand-in has on (a change and its undoing within the gap) is nothing to put on.
-		a_gear.changed = a_gear.dressed && (a_gear.items != a_gear.worn || a_gear.mods != a_gear.wornMods);
+		a_gear.changed = a_gear.dressed && (!SameItems(a_gear.items, a_gear.worn) || a_gear.mods != a_gear.wornMods);
 		a_gear.fixes = 0;
 		return true;
 	}
@@ -301,7 +321,7 @@ namespace StandInGear
 	}
 
 	// Whether a stand-in showing a_shown wears a_wanted, what it was dressed in (both as an NPC's inventory shows worn
-	// items, sorted). The same list, or, when a_wanted names more than one weapon in the hand, which no one can hold:
+	// items, in any order). The same items, or, when a_wanted names more than one weapon in the hand, which no one can hold:
 	// everything else, and one of those weapons. Such a list came from a game that reported a stale equipped flag beside
 	// the gun its player held (fixed in the sender since, GearReport; an older game still sends it). Dressing the stand-in
 	// again could never do better, and put its gun away each time: the check found it "not wearing their gear" three times
@@ -309,7 +329,7 @@ namespace StandInGear
 	template <class InHand>
 	bool Wears(const std::vector<std::uint32_t>& a_shown, const std::vector<std::uint32_t>& a_wanted, InHand&& a_inHand)
 	{
-		if (a_shown == a_wanted) {
+		if (SameItems(a_shown, a_wanted)) {
 			return true;
 		}
 		const auto wantedHands = HandWeapons(a_wanted, a_inHand);

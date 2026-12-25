@@ -394,6 +394,45 @@ TEST("stand-in gear: a friend's game sending its gear again, or in another order
 	CHECK(bob.refits == 0);
 }
 
+TEST("stand-in gear: a friend's gear is dressed in the order their game gives, and a new order alone waits for the next dressing")
+{
+	Session session;
+	Ours    bob;
+	bob.Receive(session.Report({ VAULT_SUIT, HAT, GLASSES }));
+	bob.Frames(70);
+	CHECK((bob.gear.items == std::vector<std::uint32_t>{ VAULT_SUIT, HAT, GLASSES }));  // through the server, never sorted
+	CHECK((bob.standIn.wears == std::vector<std::uint32_t>{ VAULT_SUIT, HAT, GLASSES }));
+	CHECK(bob.applies == 1);
+	// Their inventory's order moved, again and again: nothing on the stand-in does.
+	for (int i = 0; i < 3; ++i) {
+		bob.Receive(session.Report({ GLASSES, VAULT_SUIT, HAT }));
+		bob.Frames(400);
+		bob.Receive(session.Report({ HAT, GLASSES, VAULT_SUIT }));
+		bob.Frames(400);
+	}
+	CHECK(bob.applies == 1);
+	CHECK(bob.wears == 0);
+	CHECK(bob.changes == 0);
+	CHECK(bob.refits == 0);
+	CHECK((bob.standIn.wears == std::vector<std::uint32_t>{ VAULT_SUIT, HAT, GLASSES }));
+	// A new stand-in (a door) is dressed in the order as it is now.
+	bob.Place();
+	bob.standIn.has3D = true;
+	bob.Frames(70);
+	CHECK(bob.applies == 2);
+	CHECK((bob.standIn.wears == std::vector<std::uint32_t>{ HAT, GLASSES, VAULT_SUIT }));
+}
+
+TEST("stand-in gear: a report naming an item twice keeps its first place, and the mods of items in any order")
+{
+	StandInGear::Gear gear;
+	CHECK(StandInGear::Report(gear, { VAULT_SUIT, HAT, VAULT_SUIT, GLASSES }, { { VAULT_SUIT, 1, { CUSTOM_LINING } }, { HAT, 1, { CUSTOM_LINING } } }));
+	CHECK((gear.items == std::vector<std::uint32_t>{ VAULT_SUIT, HAT, GLASSES }));
+	CHECK(gear.mods.size() == 2);
+	CHECK(!StandInGear::Report(gear, { GLASSES, HAT, VAULT_SUIT }, { { HAT, 1, { CUSTOM_LINING } }, { VAULT_SUIT, 1, { CUSTOM_LINING } } }));
+	CHECK(StandInGear::Report(gear, { GLASSES, HAT }, {}));
+}
+
 TEST("stand-in gear: a friend's game flipping between two outfits as fast as it can redresses their stand-in at most once a second")
 {
 	Session session;
@@ -991,7 +1030,7 @@ TEST("stand-in gear: a friend's gun with a barrel from a plugin this game hasn't
 	CHECK(bob.replaces == 1);
 }
 
-TEST("stand-in gear: an item whose mods are all from plugins this game hasn't, none at all, or no template combination is given its default copy once and keeps it")
+TEST("stand-in gear: an item whose mods are all from plugins this game hasn't, or none at all, is given its default copy once and keeps it, and mods with no template combination are built")
 {
 	Session session;
 	Ours    bob;
@@ -1008,7 +1047,7 @@ TEST("stand-in gear: an item whose mods are all from plugins this game hasn't, n
 	bob.Frames(70);
 	CHECK(bob.standIn.copies[PISTOL] == DEFAULT_COMBINATION);
 	CHECK(bob.standIn.copies[VAULT_SUIT] == DEFAULT_COMBINATION);
-	CHECK(bob.standIn.copies[HAT] == DEFAULT_COMBINATION);
+	CHECK(bob.standIn.copies[HAT] == odd[2].mods);  // left off before: what her game says of a modded hat with no combinations once she loaded a save
 	CHECK(bob.gives == 3);
 	// A grenade and glasses: nothing of hers is given again.
 	bob.Receive(session.Report({ PISTOL, VAULT_SUIT, HAT, FRAG }, 2000ms, odd));
@@ -1039,7 +1078,7 @@ TEST("stand-in gear: a piece on record as plain is kept while the stand-in's cop
 	CHECK(!StandInGear::Buildable(&plain, [](std::uint32_t) { return true; }));
 }
 
-TEST("stand-in gear: the mods a copy is built with here are theirs less the ones this game hasn't, and none without a template combination")
+TEST("stand-in gear: the mods a copy is built with here are theirs less the ones this game hasn't, with a template combination or without")
 {
 	using StandInGear::Buildable;
 	using Mods = std::vector<Protocol::ItemMod>;
@@ -1058,7 +1097,7 @@ TEST("stand-in gear: the mods a copy is built with here are theirs less the ones
 	const Protocol::ItemMods none{ PISTOL, 3, {} };
 	CHECK(!Buildable(&none, all));
 	const Protocol::ItemMods untemplated{ PISTOL, StandInGear::NO_TEMPLATE, { STANDARD_RECEIVER } };
-	CHECK(!Buildable(&untemplated, all));
+	CHECK(Buildable(&untemplated, all) == untemplated);
 	const Protocol::ItemMods missing{ PISTOL, 3, { CUSTOM_BARREL, CUSTOM_LINING } };
 	CHECK(!Buildable(&missing, here));
 }

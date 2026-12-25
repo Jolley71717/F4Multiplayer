@@ -142,6 +142,8 @@ namespace RemotePlayers
 			const char*          noStandIn = "";        // why the stand-ins' pass last left them without one
 			StandInGear::Gear    gear;  // what they wear and hold, and what the stand-in was dressed in
 			StandInLoaded::State loadTold;  // its dressings, and the last one the game's load event was sent again for
+			std::vector<std::uint32_t> tiesSaid;  // the armor whose contested biped slots were last logged, sorted
+			std::vector<std::uint32_t> leftOffSaid;  // the pieces last logged as left off (Equipment::LeftOff)
 			StateBuffer::Buffer  states;  // what they sent lately, and how far in the past it is drawn
 			FriendPlace::Track   place;   // their latest state named a place our game lacks: `states` is where they were, not where they are
 			RE::ObjectRefHandle  actor;
@@ -798,13 +800,25 @@ namespace RemotePlayers
 			return ArmorFrames::Kept(a_items, a_dress, KindOf);
 		}
 
+		// What of that a stand-in can wear at once in this game: out of a frame, without the pieces that this game's records
+		// would have the engine take the friend's outfit off for (Equipment::LeftOff).
+		std::vector<std::uint32_t> Fitting(const std::vector<std::uint32_t>& a_items, ArmorFrames::Dress a_dress)
+		{
+			auto out = Kept(a_items, a_dress);
+			if (a_dress == ArmorFrames::Dress::kClothes) {
+				const auto off = Equipment::LeftOff(out);
+				std::erase_if(out, [&](std::uint32_t a_item) { return std::ranges::contains(off, a_item); });
+			}
+			return out;
+		}
+
 		// What a stand-in should wear now, dressed as the engine has it (ArmorFrames::ChooseDress): out of a frame, all the
 		// owner has on but the power armor pieces and the frame (their gear list names those while they are in theirs, and
 		// the stand-in is not in its own until both are loaded, or ever, should the switch not take); in its frame, their
 		// pieces and weapons.
 		std::vector<std::uint32_t> Outfit(const RemotePlayer& a_player, ArmorFrames::Dress a_dress)
 		{
-			return Kept(a_player.gear.items, a_dress);
+			return Fitting(a_player.gear.items, a_dress);
 		}
 
 		std::vector<std::uint32_t> Wearable(const std::vector<std::uint32_t>& a_items)
@@ -1586,7 +1600,7 @@ namespace RemotePlayers
 			const auto  worn = Equipment::Read(a_actor);
 			const auto  pick = Equipment::FramePick(a_actor);
 			// What it was dressed in, as an NPC's inventory shows it (Wearable), sorted as Read gives it.
-			auto dressedIn = Wearable(Kept(a_player.gear.worn, ArmorFrames::Dress::kClothes));
+			auto dressedIn = Wearable(Fitting(a_player.gear.worn, ArmorFrames::Dress::kClothes));
 			std::ranges::sort(dressedIn);
 			ArmorFrames::PickFacts facts{
 				.named = theirs != 0,
@@ -5242,8 +5256,12 @@ namespace RemotePlayers
 			const auto dress = ArmorFrames::ChooseDress(inArmor, inArmor && OnArmorSkeleton(remote, actor, playedNow) && !gearWaits);
 			const auto shown = [&] { return dress == ArmorFrames::Dress::kArmor ? Kept(Equipment::Read(actor), dress) : Equipment::Read(actor); };
 			const auto dressing = StandInGear::Dress(remote.gear, dress, !climbing && actor->Get3D() != nullptr && Equipment::ReadyForItems(actor, "stand-in dressing"), now, HandWeapon,
-				[&](const std::vector<std::uint32_t>& a_worn) { return StandInGear::Wears(Wearable(shown()), Wearable(Kept(a_worn, dress)), HandWeapon); });
-			switch (dressing.put) {
+				[&](const std::vector<std::uint32_t>& a_worn) { return StandInGear::Wears(Wearable(shown()), Wearable(Fitting(a_worn, dress)), HandWeapon); });
+			// A change is put on last, which gives a biped slot two pieces want equally to the wrong one when the owner's order
+			// says otherwise. Only then is it dressed afresh for a change. That is once for each change they report, so no more
+			// often than any change goes on, and its gun stays in its hand.
+			const auto put = dressing.put == StandInGear::Put::kWear && Equipment::OrderLost(actor, Outfit(remote, dress), remote.gear.mods) ? StandInGear::Put::kApply : dressing.put;
+			switch (put) {
 			case StandInGear::Put::kApply:
 				if (Equipment::Apply(actor, Outfit(remote, dress), remote.gear.mods)) {
 					StandInGear::TookAway(remote.gear, now);
@@ -5271,13 +5289,34 @@ namespace RemotePlayers
 						armor.push_back(item);
 					}
 				}
+				if (dress == ArmorFrames::Dress::kClothes) {
+					if (auto off = Equipment::LeftOff(Kept(remote.gear.items, dress)); off != remote.leftOffSaid) {
+						std::string names;
+						for (const auto item : off) {
+							const auto form = RE::TESForm::GetFormByID(item);
+							names += std::format(" {:08X} '{}'", item, form ? RE::TESFullName::GetFullName(*form) : std::string_view{});
+						}
+						if (!off.empty()) {
+							REX::WARN("RemotePlayers: player {} wears pieces together that this game's records don't allow at once; their stand-in {:08X} keeps the outfit and goes without{} (a mod that "
+									  "changes armor slots runs in one game only, or another plugin overrides it here)",
+								remote.id, actor->GetFormID(), names);
+						}
+						remote.leftOffSaid = std::move(off);
+					}
+				}
 				std::ranges::sort(armor);
-				StandInLoaded::Dressed(remote.loadTold, now, std::move(armor), dressing.put == StandInGear::Put::kApply);
+				StandInLoaded::Dressed(remote.loadTold, now, std::move(armor), put == StandInGear::Put::kApply);
 			}
 			if (StandInLoaded::Pending(remote.loadTold) &&
 				StandInLoaded::Due(remote.loadTold, actor->Get3D() != nullptr, Equipment::BipedHolds(actor, Outfit(remote, dress)), now)) {
 				Equipment::SendLoaded(actor);
 				++loadsTold;
+				if (remote.tiesSaid != remote.loadTold.armor) {
+					remote.tiesSaid = remote.loadTold.armor;
+					if (const auto ties = Equipment::DescribeTies(actor); !ties.empty()) {
+						REX::INFO("RemotePlayers: player {} stand-in {:08X} wears pieces that want the same biped slots (item/addon): {}", remote.id, actor->GetFormID(), ties);
+					}
+				}
 			}
 			gearChanges += dressing.change;
 			// Gear put on or taken off, a gun drawn again: what its tree becomes is not a rebuild of ours coming in (a swap of
@@ -5295,7 +5334,7 @@ namespace RemotePlayers
 				++equipmentFixesTotal;
 				std::string worn, wanted;
 				for (const auto item : Wearable(shown())) worn += std::format("{:08X} ", item);
-				for (const auto item : Wearable(Kept(remote.gear.worn, dress))) wanted += std::format("{:08X} ", item);
+				for (const auto item : Wearable(Fitting(remote.gear.worn, dress))) wanted += std::format("{:08X} ", item);
 				REX::INFO("RemotePlayers: player {} stand-in isn't wearing their gear; dressing it again (wears {} wants {})", remote.id, worn, wanted);
 			}
 

@@ -68,6 +68,10 @@ namespace Equipment
 	// hold is left out when it holds another one (a stale flag; GearReport::HandsAsHeld).
 	std::vector<std::uint32_t> Read(RE::Actor* a_actor);
 
+	// The same items in the order of the actor's inventory, which the engine dresses its body in when it builds it anew
+	// (+51F690, ID 2201253). What our player's friends are told, for pieces that want the same biped slot (BipedTies.h).
+	std::vector<std::uint32_t> ReadInOrder(RE::Actor* a_actor);
+
 	// The mods on the actor's copies of those items (their BGSObjectInstanceExtra), for the items whose copy carries
 	// one: what a friend's stand-in of the actor is given its copies built with. Of two copies flagged equipped, our
 	// player's is the one the engine holds (GearReport::StackToRead).
@@ -199,6 +203,22 @@ namespace Equipment
 	// engine picked for the actor's race and sex). That is what a mod reading the biped at the load event sees it
 	// wearing. Weapons and other items are not looked at. False with no biped.
 	bool BipedHolds(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items);
+
+	// Those of these items of a friend's that can't be worn with the others by this game's records (BipedTies::LeftOff), out of
+	// power armor. Changes nothing.
+	[[nodiscard]] std::vector<std::uint32_t> LeftOff(const std::vector<std::uint32_t>& a_items);
+
+	// Whether WearOnStandIn with these items would leave a biped slot that two of them want equally to another one than the
+	// order of a_items does (BipedTies::OrderLost). The stand-in is then dressed afresh (Apply) instead. Changes nothing.
+	[[nodiscard]] bool OrderLost(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods);
+
+	// The biped slots that two or more worn pieces want equally, each with the item and addon that hold it and those that
+	// want it (item/addon). Empty when there are none.
+	[[nodiscard]] std::string DescribeTies(RE::Actor* a_actor);
+
+	// For the `biped` dev command: the armor worn in the inventory's order, then every filled armor slot (30 to 61) as
+	// slot=item/addon/model, `none` for no model and item 00000000 for the naked skin, then DescribeTies.
+	[[nodiscard]] std::string DescribeBiped(RE::Actor* a_actor);
 
 	// Sends the game's load event (TESObjectLoadedEvent, loaded) for the actor, through the engine's own send
 	// (+52D9A0, ID 2201668), as the engine sends it when a reference comes into an attached cell. See StandInLoaded.h.

@@ -22,6 +22,10 @@ game's own code can:
   sounds played, and so on. `mods` says what is known of the host's mods (`mods ask` asks again), and
   `mods forms [formHex]` shows our load order against the session's plugin table, what was skipped
   either way, and a form ID in both numberings.
+- **What shows on a body:** `biped [actorHex]` (read only, the player unless given) prints `order=` the armor worn in the
+  inventory's order, then `slots:` with each filled armor slot (30 to 61) as `slot=item/addon/model` (`none` for no model,
+  item 00000000 for the naked skin), then `ties:` the slots two or more worn pieces want equally, with who holds each. The
+  same slots on a player and on their stand-in in a friend's game mean both show the same.
 - **A gun as its 3D is put together:** `gunparts <actorHex>` (read only) lists every node and shape under the
   actor's Weapon node (third person, our player's too) with where it sits in that node's own frame, so the same
   gun with the same mods reads the same on its owner and on their stand-in in a friend's game, whatever either
