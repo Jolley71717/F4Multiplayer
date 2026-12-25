@@ -22,6 +22,7 @@
 #include "game/Party.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
+#include "game/Together.h"
 #include "LocalAddress.h"
 #include "net/Session.h"
 #include "Platform.h"
@@ -103,6 +104,7 @@ namespace UiPages
 		// UiHold): the box is one of the game's menus, and is shown once the UI has settled, from Frame.
 		bool                openWaiting = false;
 		bool                keyWaiting = false;  // the same for the panel, asked for with the menu key
+		std::optional<Together::Choices> togetherAsked;  // the panel opens on the list about this friend, not on the main page
 		bool                inPanel = false;  // the pages go to the panel (MPMenu) rather than to message boxes
 		std::string         typedPassword;           // the password page's text so far
 		// A dialog to type in is showing, with the keys going to it: the password, the address to join, or one to allow.
@@ -1477,6 +1479,34 @@ namespace UiPages
 			}
 		}
 
+		// What two friends can do, and the emotes. Each closes the menu, so it is seen.
+		void ShowTogether(const Together::Choices& a_choices)
+		{
+			using Protocol::TogetherKind;
+			std::vector<Button> rows{ { Text::Get("menu.close"), {} } };
+			std::string         body;
+			if (a_choices.in) {
+				body = Text::Format("together.with", { { "player", a_choices.friendName } });
+				rows.push_back({ Text::Get("together.let_go"), Together::LetGo });
+			} else if (a_choices.askedFor) {
+				const auto what = *a_choices.askedFor == TogetherKind::kHug ? "together.wants_hug" : *a_choices.askedFor == TogetherKind::kHighFive ? "together.wants_five" : "together.wants_hands";
+				body = Text::Format(what, { { "player", a_choices.friendName } });
+				rows.push_back({ Text::Get("together.yes"), [] { Together::Answer(true); } });
+				rows.push_back({ Text::Get("together.no"), [] { Together::Answer(false); } });
+			} else if (!a_choices.friendName.empty()) {
+				body = Text::Format("together.with", { { "player", a_choices.friendName } });
+				rows.push_back({ Text::Get("together.hug"), [] { Together::Ask(TogetherKind::kHug); } });
+				rows.push_back({ Text::Get("together.five"), [] { Together::Ask(TogetherKind::kHighFive); } });
+				rows.push_back({ Text::Get("together.hands"), [] { Together::Ask(TogetherKind::kHands); } });
+			} else {
+				body = Text::Get("together.look_at");
+			}
+			rows.push_back({ Text::Get("menu.kb_point"), [] { Party::Emote(Protocol::ShotAction::kPoint); } });
+			rows.push_back({ Text::Get("menu.kb_cheer"), [] { Party::Emote(Protocol::ShotAction::kCheer); } });
+			rows.push_back({ Text::Get("menu.kb_clap"), [] { Party::Emote(Protocol::ShotAction::kClap); } });
+			Show(body, std::move(rows));
+		}
+
 		void ShowSessionOptions(std::size_t a_page);
 		void ShowGroupPage(std::size_t a_page);
 		void ShowChoicePage(std::size_t a_page);
@@ -1759,6 +1789,7 @@ namespace UiPages
 
 	void Open()
 	{
+		togetherAsked.reset();
 		if (std::exchange(inPanel, false)) {
 			UiPanel::Close();  // the panel could not be shown, or a box was asked for over it
 		}
@@ -1775,10 +1806,20 @@ namespace UiPages
 		if (UiPanel::Showing()) {
 			return;
 		}
+		togetherAsked.reset();
 		if (!Hud::IsSettled()) {
 			keyWaiting = true;  // opened from Frame once the UI has settled
 			return;
 		}
+		UiPanel::OpenCentered();
+	}
+
+	void OpenTogether()
+	{
+		if (UiPanel::Showing() || !Hud::IsSettled()) {
+			return;  // no list a while after the key: whom they looked at is gone by then
+		}
+		togetherAsked = Together::Look();
 		UiPanel::OpenCentered();
 	}
 
@@ -1790,6 +1831,10 @@ namespace UiPages
 			return;
 		}
 		pendingHost.reset();
+		if (const auto choices = std::exchange(togetherAsked, std::nullopt)) {
+			ShowTogether(*choices);
+			return;
+		}
 		ShowMain();
 	}
 

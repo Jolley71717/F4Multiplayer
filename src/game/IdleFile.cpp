@@ -66,6 +66,18 @@ namespace IdleFile
 		return std::format("{} event={} loading='{}'", said ? "asked" : "refused", idle->animEventName.c_str(), process->high->loadingDynamicIdleFilename.c_str());
 	}
 
+	bool Playing(RE::Actor* a_actor)
+	{
+		const auto process = a_actor ? a_actor->currentProcess : nullptr;
+		if (!process || !process->high || !process->middleHigh) {
+			return false;
+		}
+		const std::string_view loading{ process->high->loadingDynamicIdleFilename.c_str() };
+		return std::ranges::any_of(idles, [&](const auto& a_one) {
+			return process->middleHigh->currentIdle == a_one.second || (!loading.empty() && loading == a_one.second->animFileName.c_str());
+		});
+	}
+
 	std::string Stop(RE::Actor* a_actor)
 	{
 		const auto process = a_actor ? a_actor->currentProcess : nullptr;

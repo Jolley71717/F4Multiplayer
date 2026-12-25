@@ -15,6 +15,9 @@ namespace UiPages
 	// load, the message box (Open).
 	void OpenFromKey();
 
+	// The together key held: the list of what our player can do with the friend they look at, and the emotes, in the same menu.
+	void OpenTogether();
+
 	// Shows the main page in the multiplayer menu of our own (MPMenu), which shows every page from then on until it closes.
 	void OpenInPanel();
 

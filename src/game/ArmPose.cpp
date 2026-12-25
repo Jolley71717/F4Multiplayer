@@ -24,6 +24,7 @@ namespace ArmPose
 		{
 			bool                         left = false;
 			ArmReach::Vec                target;
+			float                        weight = 1.0f;
 			std::optional<ArmReach::Vec> put;           // where the hand was put a frame ago
 			float                        off = -1.0f;   // from the target
 			float                        slip = -1.0f;  // from where it was put, as the engine has it a frame later
@@ -138,7 +139,9 @@ namespace ArmPose
 				arm.push_back(BoneOf(*chain.joints[i].local));
 			}
 			const auto elbow = arm.size() - 1 - chain.elbow;
-			const auto at = ArmReach::Pose(BoneOf(*chain.joints.back().world), arm, elbow, a_held.target);
+			const auto above = BoneOf(*chain.joints.back().world);
+			const auto to = ArmReach::PartWay(above, arm, a_held.target, a_held.weight);
+			const auto at = ArmReach::Pose(above, arm, elbow, to);
 			if (!at) {
 				a_held.put.reset();
 				return "the arithmetic gave nothing";
@@ -146,7 +149,7 @@ namespace ArmPose
 			SetTurn(*chain.joints[chain.joints.size() - 2].local, arm[0].turn);
 			SetTurn(*chain.joints[chain.elbow].local, arm[elbow].turn);
 			a_held.put = at;
-			a_held.off = ArmReach::Length(*at - a_held.target);
+			a_held.off = ArmReach::Length(*at - to);
 			++a_held.frames;
 			return "held";
 		}
@@ -169,12 +172,12 @@ namespace ArmPose
 		}
 	}
 
-	std::string Hold(RE::Actor* a_actor, bool a_left, float a_x, float a_y, float a_z)
+	std::string Hold(RE::Actor* a_actor, bool a_left, float a_x, float a_y, float a_z, float a_weight)
 	{
 		if (!a_actor || !a_actor->Get3D(false) || a_actor->IsDead(false)) {
 			return "error: no living actor with 3D";
 		}
-		if (!std::isfinite(a_x) || !std::isfinite(a_y) || !std::isfinite(a_z)) {
+		if (!std::isfinite(a_x) || !std::isfinite(a_y) || !std::isfinite(a_z) || !std::isfinite(a_weight)) {
 			return "error: no place";
 		}
 		if (a_actor->IsPlayerRef()) {
@@ -185,7 +188,12 @@ namespace ArmPose
 			if (arms.size() >= MOST && !arms.contains(a_actor->GetFormID())) {
 				return "error: too many arms held";
 			}
-			arms[a_actor->GetFormID()] = { .left = a_left, .target = { a_x, a_y, a_z } };
+			auto& arm = arms[a_actor->GetFormID()];
+			if (arm.left != a_left) {
+				arm = { .left = a_left };
+			}
+			arm.target = { a_x, a_y, a_z };
+			arm.weight = std::clamp(a_weight, 0.0f, 1.0f);
 			held.store(arms.size(), std::memory_order_relaxed);
 		}
 		return Describe();

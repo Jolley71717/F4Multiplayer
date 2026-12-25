@@ -21,6 +21,9 @@ namespace SafeSpots
 	[[nodiscard]] std::optional<SafeSpot::Place> PlaceOf(RE::PlayerCharacter* a_player);
 	// Whether the ground at a place is loaded here, so our player can be put there.
 	[[nodiscard]] bool Loaded(RE::PlayerCharacter* a_player, const SafeSpot::Point& a_at);
+	// Whether our player could go straight to a_at now: nothing stands in the way of their body, and there is ground there. For
+	// the few steps two friends take to each other (Together.cpp).
+	[[nodiscard]] bool WayTo(RE::PlayerCharacter* a_player, const SafeSpot::Point& a_at);
 	// Our player, still down, is to lie at a_at. MoveFrame does it, each frame until it says they are there.
 	void Move(const SafeSpot::Point& a_at, float a_heading);
 	bool MoveFrame(RE::PlayerCharacter* a_player, SafeSpot::Clock::time_point a_now);

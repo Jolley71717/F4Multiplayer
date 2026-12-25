@@ -9636,9 +9636,9 @@ player's number, never from anything sent: `...-player<n>.txt` beside its own.
 
 `report friends` and `report status` on the dev channel. Not run in a game yet.
 
-## High fives, hugs and holding hands (common/TogetherBook.h, src/game/TogetherRules.h)
+## High fives, hugs and holding hands (common/TogetherBook.h, src/game/TogetherRules.h, TogetherPose.h, Together.cpp)
 
-The rules and the server's half. Nothing starts one yet: no key, no menu and no animation, and no game sends or reads it.
+The server decides who is in one, each game shows it.
 
 A game says kReportTogether (256): ask, yes, no or stop. The server says kTogether (257), to the two alone. An ask reaches
 the friend; their yes begins it, and so does asking back for the same. Both hear that it begins and that it is over, under
@@ -9659,6 +9659,25 @@ Nobody may be left in one:
 
 `TogetherTests.cpp` runs four games and the server with every line as slow as it likes, players leaving with their words on
 the way and loads in between: both sides agree once everything has arrived, and after a stop nobody is in one.
+
+In the game (`Together.cpp`):
+- `iKeyTogether` (H). A tap says yes to the friend who asks, lets go, or asks the friend looked at for a hug. Held, it opens the
+  list in the multiplayer menu: hug, high five, hold hands, and the emotes.
+- Our player's controls are never locked, so nothing can stay locked. Put on them are an animation, an arm's turn that lasts one
+  frame and the view from behind, and each comes off at the end. A hug's file may still be loading then and come in late, so for
+  two seconds more the game looks whether it plays and stops it again.
+- A hug is the game's own pair of files for a couple's furniture. Both face the same way, the right one 39 units to the side and 5
+  behind the left one. The player with the higher id is the right one. Both games work the same two places out of where the two
+  stood, around the middle, and go there in 0.45 s. The way must be free (`SafeSpots::WayTo`), else it ends before it begins.
+- While in a hug or a high five the friend's figure is placed by our own game beside our player. The game's figure and our
+  player already pass through each other that close (StandInSpace).
+- A high five and held hands are arm poses (`ArmPose`), which blend in and out. Hand in hand both may walk.
+- Walking, sneaking, sitting down, a jump, a scene, a hit, a fight, a drawn weapon, power armor, going down and a fall end a hug
+  or a high five. Holding hands survives walking, sneaking, sitting, jumps and scenes. Keys still held as it begins
+  count as walking only after a second.
+- Before every save and load it ends, so no save holds a player in one.
+- Everyone else hears it as an action (`ShotAction::kHugRight` to `kLetGo`), told again each second. A figure whose player
+  isn't heard from for 3.5 s lets go.
 
 ## The whole group down (common/GroupBook.h, src/game/SafeSpot.h, src/game/SafeSpots.cpp, src/game/DownRules.h)
 

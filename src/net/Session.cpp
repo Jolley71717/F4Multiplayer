@@ -100,6 +100,7 @@
 #include "game/Story.h"
 #include "game/StoryShare.h"
 #include "game/TerminalSync.h"
+#include "game/Together.h"
 #include "game/Traps.h"
 #include "game/UiKeyNames.h"
 #include "game/VatsTargets.h"
@@ -926,6 +927,7 @@ namespace Session
 					RemotePlayers::Remove(msg->playerId);
 					buildersSerial += static_cast<std::uint32_t>(buildersHere.erase(msg->playerId));
 					Party::OnPlayerLeft(msg->playerId);
+					Together::OnPlayerLeft(msg->playerId);
 					FrameLoans::OnPlayerLeft(msg->playerId);
 					Voice::OnPlayerLeft(msg->playerId);
 					WorkshopSync::OnPlayerLeft(msg->playerId);  // their copies' power, shown no more
@@ -1373,6 +1375,11 @@ namespace Session
 					Downed::ApplyRevive(*msg);
 				}
 				break;
+			case MessageType::kTogether:
+				if (const auto msg = Protocol::DecodeTogether(a_data)) {
+					Together::Hear(*msg);
+				}
+				break;
 			case MessageType::kGroupDown:
 				if (const auto msg = Protocol::DecodeGroupDown(a_data)) {
 					Downed::StartAgain(*msg);
@@ -1622,6 +1629,7 @@ namespace Session
 			WeaponFire::DropHandThrowables();
 			MenuBadges::DropAll();
 			MenuBadges::Release();  // the model and our node it hangs under go with the session
+			Together::Reset();  // our player out of a hug, before the friends' figures go
 			Party::Reset();
 			WorldClock::Reset();
 			Voice::Reset();
@@ -2501,6 +2509,14 @@ namespace Session
 		if (welcomed) {
 			WorldClock::Frame();
 		}
+		if (welcomed && InGame()) {
+			Together::Frame(localId);
+		}
+		for (const auto& word : Together::TakeOutgoing()) {
+			if (welcomed) {
+				SendOut(Protocol::Encode(word, Protocol::MessageType::kReportTogether), true);
+			}
+		}
 		for (auto& packet : Party::TakeOutgoing()) {
 			if (welcomed) {
 				SendOut(std::move(packet), true);
@@ -2712,6 +2728,7 @@ namespace Session
 		// Into the stand-ins' graveyard, which DespawnAll empties: no living copy is saved. One that lies dead is handed to our
 		// game before a save, and saved as its own corpses are.
 		step("the spawns", [a_load] { Spawns::DiscardCopies(a_load); });
+		step("the hug", [] { Together::BeforeSaveOrLoad(); });  // no save holds our player in one
 		step("the stand-ins", [save] { RemotePlayers::DespawnAll(save); });
 		step("the mirrors", [save] { NpcSync::ReleaseMirrors(save); });
 		step("the shields", [] { WeaponFire::EndAllShields(); });  // a ghost made against a friend's explosion is never saved
@@ -2766,6 +2783,7 @@ namespace Session
 		MapShare::Rebaseline();
 		Downed::OnGameLoaded();
 		Party::OnGameLoaded();
+		Together::OnGameLoaded();
 		RemotePlayers::OnGameLoaded();
 		Spawns::OnGameLoaded();
 		FrameLoans::OnGameLoaded();  // after Spawns: our frames' spawns are let go
@@ -2835,7 +2853,7 @@ namespace Session
 		}
 		return std::format("status={} id={} hosting={} direct={} server='{}' hash={:08X} reject='{}' world: {} players: {}",
 			       status, localId, hostedServer && hostedServer->Running(), hostedServer && hostedServer->DirectOpen(), serverAddress.empty() ? "" : hostedServer ? "own" : SteamTransport::ParseAddress(serverAddress) ? "steam" : "udp", contentHash,
-			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + QuestSync::Describe() + " " + StoryShare::Describe() + " " + QuestRewards::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + KillMoveSync::Describe() + " " + GrabSync::Describe() + " " + CreatureKills::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + ConsoleQueue::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + CellEffects::Describe() + " " + DeathDrops::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Drop3D::Describe() + " " + Equipment::DescribeOwnGear(), RemotePlayers::Describe()) +
+			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + QuestSync::Describe() + " " + StoryShare::Describe() + " " + QuestRewards::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + KillMoveSync::Describe() + " " + GrabSync::Describe() + " " + CreatureKills::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + ConsoleQueue::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + CellEffects::Describe() + " " + DeathDrops::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + Together::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Drop3D::Describe() + " " + Equipment::DescribeOwnGear(), RemotePlayers::Describe()) +
 		       std::format(" hits: taken={} unseen={} ignored={} dealt={:.1f} mult={} forms={} skippedOut={} skippedIn={}", hitsTaken, hitsUnseen, hitsIgnored, hitsDealt, lastHitMult, forms.Identity() ? "same" : "translated", skippedOut.packets + skippedOut.entries + skippedOut.fields, skippedIn.packets + skippedIn.entries + skippedIn.fields) + RealHits::Describe() + " " + SaveGuard::Describe() + " " + AutoSave::Describe() + " frameHook=" + MainThread::HookState() + std::format(" postedMost={} loadsTold={} ", MainThread::PostedMost(), loadsTold) + (steamMode ? Steam::Describe() : "steam=off");
 	}
 

@@ -126,6 +126,20 @@ namespace ArmReach
 		return Reached{ a_shoulder + ahead * along + bend * aside, a_shoulder + ahead * reach };
 	}
 
+	// A place on the way from where the arm's own animation has its hand (0) to a_target (1), so that a pose comes and goes softly.
+	// The bones as Pose takes them.
+	inline Vec PartWay(const Bone& a_above, std::span<const Bone> a_arm, const Vec& a_target, float a_weight)
+	{
+		if (a_weight >= 1.0f) {
+			return a_target;
+		}
+		auto hand = a_above;
+		for (const auto& bone : a_arm) {
+			hand = Under(hand, bone);
+		}
+		return hand.place + (a_target - hand.place) * a_weight;
+	}
+
 	// The arm's bones from the upper arm to the hand, each in its parent's space, below a_above (the upper arm's parent, in
 	// the world). a_elbow: which of them the elbow is at (the first forearm bone). Turns the upper arm and that one, so that
 	// the hand is at a_target or as near as it gets; the wrist and what is between keep their own turns. Says where the hand

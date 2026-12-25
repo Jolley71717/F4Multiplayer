@@ -414,6 +414,12 @@ namespace SafeSpots
 		}
 	}
 
+	bool WayTo(RE::PlayerCharacter* a_player, const Point& a_at)
+	{
+		const auto from = ToPoint(a_player->data.location);
+		return Along(a_player, from, a_at, Body(a_player) * SafeSpot::NARROW).what == Met::kNothing && Down(a_player, a_at).what == Met::kThing;
+	}
+
 	std::optional<SafeSpot::Place> PlaceOf(RE::PlayerCharacter* a_player)
 	{
 		const auto cell = a_player->GetParentCell();

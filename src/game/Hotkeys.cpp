@@ -44,6 +44,8 @@ namespace Hotkeys
 		Key ping;
 		PingGestures::PolledKey pingTouch;  // what its taps and holds come to
 		Key where;
+		Key together;
+		PingGestures::PolledKey togetherTouch;
 		Key emotePoint;
 		Key emoteCheer;
 		Key emoteClap;
@@ -225,6 +227,13 @@ namespace Hotkeys
 			}
 		}
 		press(where, settings.keyWhere, Action::kWhere, "where");
+		{
+			const bool since = PressedSince(settings.keyTogether) && polls > 1;
+			(void)pressed(together, settings.keyTogether, "together");
+			if (const auto touch = togetherTouch.Look(together.physical, since, active && !chord, now); touch && !touch->again) {
+				actions.push_back(touch->meaning == PingGestures::Meaning::kGoing ? Action::kTogetherList : Action::kTogether);
+			}
+		}
 		press(emotePoint, settings.keyEmotePoint, Action::kEmotePoint, "emote point");
 		press(emoteCheer, settings.keyEmoteCheer, Action::kEmoteCheer, "emote cheer");
 		press(emoteClap, settings.keyEmoteClap, Action::kEmoteClap, "emote clap");
@@ -272,6 +281,6 @@ namespace Hotkeys
 		return std::format("hotkeys: focus={} ({}) menuMode={} console={} chord: alt={} ctrl={} win={} polls={} fired={} blocked={} keysSeen={} keys:",
 				   GameHasFocus(), FocusName(GameFocus()), mode ? static_cast<int>(*mode) : -1, OpenMenus::Open(OpenMenus::Menu::kConsole), IsDown(0x12),
 				   IsDown(0x11), IsDown(0x5B) || IsDown(0x5C), polls, actionsFired, blockedPresses, keyWatch.Seen()) +
-		       key("menu", settings.keyMenu) + key("list", settings.keyPlayerList) + key("teleport", settings.keyTeleport) + key("ping", settings.keyPing) + key("where", settings.keyWhere) + key("voice", settings.keyVoice);
+		       key("menu", settings.keyMenu) + key("list", settings.keyPlayerList) + key("teleport", settings.keyTeleport) + key("ping", settings.keyPing) + key("where", settings.keyWhere) + key("together", settings.keyTogether) + key("voice", settings.keyVoice);
 	}
 }

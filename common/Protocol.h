@@ -2895,7 +2895,15 @@ namespace Protocol
 		// only. They arrive with the 0.30.0 minor release, and a game from before it never joins one that sends them.
 		inline constexpr std::uint8_t kDrinkStart = 10;
 		inline constexpr std::uint8_t kDrinkStop = 11;
-		inline constexpr std::uint8_t kMax = kDrinkStop;
+		// What two friends do together, for everyone who sees them (src/game/TogetherPose.h): said again every second while it
+		// lasts, and the figure lets go some seconds past the last one it heard. Players only.
+		inline constexpr std::uint8_t kHugRight = 12;
+		inline constexpr std::uint8_t kHugLeft = 13;
+		inline constexpr std::uint8_t kHighFive = 14;
+		inline constexpr std::uint8_t kHandLeft = 15;
+		inline constexpr std::uint8_t kHandRight = 16;
+		inline constexpr std::uint8_t kLetGo = 17;
+		inline constexpr std::uint8_t kMax = kLetGo;
 	}
 
 	// A weapon shot (or another ShotAction), for the animation. refId 0 = the player themselves,

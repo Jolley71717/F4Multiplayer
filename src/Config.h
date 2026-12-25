@@ -164,6 +164,7 @@ namespace Config
 		std::uint32_t keyEmotePoint = 0x71;  // F2: point (F9 is the game's quickload)
 		std::uint32_t keyEmoteCheer = 0x72;  // F3: cheer
 		std::uint32_t keyEmoteClap = 0x73;   // F4: clap
+		std::uint32_t keyTogether = 0x48;    // H: tap to ask the friend looked at for a hug (or to say yes), hold for the list (Together.h)
 
 		// Every Steam connection, joining or hosting, goes through Valve's relays, so nobody is told our IP address
 		// (net/RelayRule.h). Off, that holds only with players who are no Steam friends of ours.

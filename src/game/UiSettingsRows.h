@@ -269,12 +269,13 @@ namespace UiSettingsRows
 		const char*                        key;
 		const char*                        what = nullptr;  // the key of what it says while chosen, if anything
 	};
-	inline constexpr std::array<Keybind, 9> KEYBINDS{ {
+	inline constexpr std::array<Keybind, 10> KEYBINDS{ {
 		{ "menu.kb_menu", &Config::Settings::keyMenu, "iKeyMenu" },
 		{ "menu.kb_list", &Config::Settings::keyPlayerList, "iKeyPlayerList" },
 		{ "menu.kb_teleport", &Config::Settings::keyTeleport, "iKeyTeleport" },
 		{ "menu.kb_ping", &Config::Settings::keyPing, "iKeyPing", "menu.kb_ping_what" },
 		{ "menu.kb_where", &Config::Settings::keyWhere, "iKeyWhere" },
+		{ "menu.kb_together", &Config::Settings::keyTogether, "iKeyTogether", "menu.kb_together_what" },
 		{ "menu.kb_point", &Config::Settings::keyEmotePoint, "iKeyEmotePoint" },
 		{ "menu.kb_cheer", &Config::Settings::keyEmoteCheer, "iKeyEmoteCheer" },
 		{ "menu.kb_clap", &Config::Settings::keyEmoteClap, "iKeyEmoteClap" },
