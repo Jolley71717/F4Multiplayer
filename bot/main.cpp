@@ -1303,7 +1303,7 @@ int main(int argc, char* argv[])
 			if (ride) {
 				if (!rideFrom) {
 					rideFrom = now;
-					Net::Send(peer, Protocol::Encode(Protocol::Spawn{ 0, ride->spawnId, ride->base, cell, cell ? 0 : worldspace, cx, cy + flight.away, cz, std::numbers::pi_v<float> / 2 }, Protocol::MessageType::kReportSpawn), true);
+					Net::Send(peer, link, Protocol::Encode(Protocol::Spawn{ 0, ride->spawnId, ride->base, cell, cell ? 0 : worldspace, cx, cy + flight.away, cz, std::numbers::pi_v<float> / 2 }, Protocol::MessageType::kReportSpawn), true);
 					std::cout << std::format("ride: spawn {:08X} base {:08X} shared", ride->spawnId, ride->base) << std::endl;
 				}
 				flight.radius = radius;
@@ -1311,7 +1311,7 @@ int main(int argc, char* argv[])
 				const auto at = RideArgs::Where(flight, std::chrono::duration<float>(now - *rideFrom).count());
 				if (at.aboard != rideAboard) {
 					rideAboard = at.aboard;
-					Net::Send(peer, Protocol::Encode(at.aboard ? Protocol::Ride{ 0, Protocol::RideSeat::kGunner, ride->spawnId, rideAlias ? rideAlias->quest : 0, rideAlias ? rideAlias->alias : std::uint16_t{ 0 } } : Protocol::Ride{}, Protocol::MessageType::kReportRide), true);
+					Net::Send(peer, link, Protocol::Encode(at.aboard ? Protocol::Ride{ 0, Protocol::RideSeat::kGunner, ride->spawnId, rideAlias ? rideAlias->quest : 0, rideAlias ? rideAlias->alias : std::uint16_t{ 0 } } : Protocol::Ride{}, Protocol::MessageType::kReportRide), true);
 					std::cout << (at.aboard ? "ride: aboard" : "ride: off") << std::endl;
 				}
 				if (at.flying != rideFlying) {
@@ -1330,7 +1330,7 @@ int main(int argc, char* argv[])
 				bird.moveMode = at.speed > 1.0f ? 0x81 : 0;
 				bird.sentMs = state.sentMs;
 				if (sequence % 3 != 0) {
-					Net::Send(peer, Protocol::Encode(std::vector<Protocol::ActorState>{ bird }, Protocol::MessageType::kActorStates), false);
+					Net::Send(peer, link, Protocol::Encode(std::vector<Protocol::ActorState>{ bird }, Protocol::MessageType::kActorStates), false);
 				}
 				// Aboard we are where its door is, sitting as the engine has a rider sit; off it we stand beside it.
 				state.x = bird.x + (at.aboard ? 0.0f : 300.0f);
