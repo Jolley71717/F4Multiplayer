@@ -64,6 +64,7 @@ namespace Text
 
 		// --- What the server says when it refuses a player (the server sends English; these are shown in the player's language) ---
 		{ "reject.not_client", "Not an F4Multiplayer client" },
+		{ "reject.game_version", "This session plays Fallout 4 {session} and you have {you}. Everyone needs the same version of the game." },
 		{ "reject.version_older", "The host has F4Multiplayer {host} and you have {you}. Both players need the same version: the host should update to the latest from the Nexus Files tab, and remove or disable the old copy in the mod manager or Data\\F4SE\\Plugins." },
 		{ "reject.version_older_unknown", "The host has an older F4Multiplayer than your {you}. Both players need the same version: the host should update to the latest from the Nexus Files tab, and remove or disable the old copy in the mod manager or Data\\F4SE\\Plugins." },
 		{ "reject.version_newer", "The host has F4Multiplayer {host} and you have {you}. Both players need the same version: update to the latest from the Nexus Files tab, and remove or disable the old copy in the mod manager or Data\\F4SE\\Plugins." },
@@ -861,6 +862,9 @@ namespace Text
 		{ "startup.no_library", "F4Multiplayer needs the Address Library for F4SE Plugins, its file for Fallout 4 {need}: {file} is not in Data\\F4SE\\Plugins. The mod is off for this launch. Install the Address Library's file for {need} (enable and deploy it in your mod manager), then start the game again." },
 		{ "startup.library_other", "F4Multiplayer needs the Address Library's file for Fallout 4 {need} ({file}), but Data\\F4SE\\Plugins has it only for {have}. The mod is off for this launch. Install the Address Library's file for {need} (enable and deploy it in your mod manager), then start the game again." },
 		{ "startup.library_damaged", "The Address Library file {file} in Data\\F4SE\\Plugins is cut off or empty. F4Multiplayer is off for this launch. Download the Address Library's file for {need} again, then start the game again." },
+		{ "startup.engine_differs", "F4Multiplayer can't run safely in this version of Fallout 4 ({have}): some of the game's code it needs is different or missing. The mod is off for this launch, so your saves are not at risk. F4Multiplayer is tested with Fallout 4 {need}." },
+		{ "startup.old_f4se", "F4Multiplayer needs a newer F4SE than {have} in this version of Fallout 4: at least {need}. The mod is off for this launch. Install the newest F4SE made for your version of the game, then start the game again." },
+		{ "startup.experimental", "F4Multiplayer is experimental in Fallout 4 {have}: it is tested with {need} only. Some of it may be off, and F4Multiplayer.log says what." },
 		{ "startup.see_log", "F4SE may then say that a plugin failed to load and ask whether to go on: choose the answer that keeps playing, and the game starts without the mod. F4Multiplayer.log in Documents\\My Games\\Fallout4\\F4SE says the same." },
 	};
 }

@@ -75,7 +75,7 @@ namespace PlacePick
 			REX::WARN("PlacePick: no room for the hook ({} bytes free); a friend's job or story quest whose marker isn't loaded here can't start until it is", trampoline.free_size());
 			return false;
 		}
-		const auto site = FILL_REF.address() + PlacePickRules::FIND_CALL;
+		const auto site = HookChain::Site(FILL_REF.id(), PlacePickRules::FIND_CALL, FIND.address());
 		if (!HookChain::Note(HookChain::AtCall(site, FIND.address()), "PlacePick: an alias's fill from its place")) {
 			REX::WARN("PlacePick: an alias's fill doesn't ask its place where 1.11.240 does (another plugin's patch?); left as it is, and a friend's job or story quest whose marker isn't loaded here can't start until it is");
 			return false;

@@ -112,6 +112,7 @@
 #include "game/WeaponFire.h"
 #include "game/WorldSync.h"
 #include "Log.h"
+#include "Startup.h"
 #include "net/BlastCasts.h"
 #include "net/HostStart.h"
 #include "net/Identity.h"
@@ -2216,6 +2217,10 @@ namespace Session
 					hello.world = SessionSteps::OnHello(binding, WorldSync::Loot(), CurrentCharacter());
 					hello.identity = OurIdentity();
 					hello.plugins = plugins;
+					// Only a game the mod is not built for says its version (Protocol::Hello::gameVersion).
+					if (const auto game = Startup::GetGameVersion(); game != StartupCheck::GAME) {
+						hello.gameVersion = StartupCheck::Name(game);
+					}
 					sentHello = hello;
 					SendOut(Protocol::Encode(hello), true);
 					REX::INFO("[tla] g hello");  // the TLA+ check of a run (Drops.cpp, specs/tla/README.md)

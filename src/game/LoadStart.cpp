@@ -59,11 +59,11 @@ namespace LoadStart
 
 		void HookTeleportCalls()
 		{
+			const auto           teleport = REL::ID(2198691).address();
 			const std::uintptr_t sites[] = {
-				REL::ID(2198765).address() + FADE_CALLBACK_CALL,
-				REL::ID(2198694).address() + DOOR_PATH_CALL,
+				HookChain::Site(REL::ID(2198765).id(), FADE_CALLBACK_CALL, teleport),
+				HookChain::Site(REL::ID(2198694).id(), DOOR_PATH_CALL, teleport),
 			};
-			const auto teleport = REL::ID(2198691).address();
 			for (const auto site : sites) {
 				// Hooked only where the call still goes straight to the game's teleport (no other plugin's patch there).
 				const bool call = *reinterpret_cast<const std::uint8_t*>(site) == CALL_OPCODE;

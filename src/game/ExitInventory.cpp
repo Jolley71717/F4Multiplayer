@@ -69,7 +69,7 @@ namespace ExitInventory
 			REX::WARN("ExitInventory: the inventory list's destructor doesn't load the inventory interface where 1.11.240 does (another plugin's patch?); left as it is");
 			return false;
 		}
-		const auto site = destructor + CALL;
+		const auto site = HookChain::Site(LIST_DESTRUCTOR.id(), CALL, REMOVE_ALL_AGENTS.address());
 		if (!HookChain::Note(HookChain::AtCall(site, REMOVE_ALL_AGENTS.address()), "ExitInventory: the inventory list destructor's RemoveAllAgents")) {
 			REX::WARN("ExitInventory: the inventory list's destructor doesn't call RemoveAllAgents where 1.11.240 does (another plugin's patch?); left as it is");
 			return false;

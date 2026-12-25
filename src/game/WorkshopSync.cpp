@@ -9752,9 +9752,11 @@ namespace WorkshopSync
 		// Each call may hold the game's function or another plugin's hook of it, and ours then goes in front of it and calls it.
 		const auto                                     fill = BAR_FILL.address();
 		std::array<HookChain::Found, BAR_SITES.size()> found{};
+		std::array<std::uintptr_t, BAR_SITES.size()>   at{};
 		for (std::size_t i = 0; i < BAR_SITES.size(); ++i) {
 			const auto& site = BAR_SITES[i];
-			found[i] = HookChain::AtCall(fill + site.offset, site.target.address());
+			at[i] = HookChain::Site(BAR_FILL.id(), site.offset, site.target.address());
+			found[i] = HookChain::AtCall(at[i], site.target.address());
 			if (!found[i].Chains()) {
 				REX::WARN("WorkshopSync: the workshop bar doesn't ask for {} ({:X}+{:X}) where 1.11.240 does (another plugin's patch?); the bar is not patched: at the host's settlement it shows this game's own figures, and the host's are said in a line",
 					site.figure, fill, site.offset);
@@ -9774,7 +9776,7 @@ namespace WorkshopSync
 		}
 		const auto hooks = BarHooks(std::make_index_sequence<WorkshopNumbers::BARS>{});
 		for (std::size_t i = 0; i < BAR_SITES.size(); ++i) {
-			trampoline.write_call<5>(fill + BAR_SITES[i].offset, hooks[i]);
+			trampoline.write_call<5>(at[i], hooks[i]);
 		}
 		barInstalled = true;
 		REX::INFO("WorkshopSync: workshop bar hooked ({:X}, {} calls): at a settlement the host owns, a friend's bar shows the host's figures", fill, BAR_SITES.size());
@@ -9896,7 +9898,7 @@ namespace WorkshopSync
 		std::array<HookChain::Found, 11> found{};
 		for (std::size_t i = 0; i < sites.size(); ++i) {
 			const auto& site = sites[i];
-			found[i] = HookChain::AtCall(site.function.address() + site.offset, site.target.address());
+			found[i] = HookChain::AtCall(HookChain::Site(site.function.id(), site.offset, site.target.address()), site.target.address());
 			bool shared = true;
 			for (std::size_t j = 0; j < i; ++j) {
 				shared = shared && (sites[j].original != site.original || found[j].function == found[i].function);
@@ -9926,7 +9928,7 @@ namespace WorkshopSync
 		// hits) go in only where they reach the same function (HookChain::Pick, the game's where either still calls it).
 		std::array<HookChain::Found, 8> watchFound{};
 		for (std::size_t i = 0; i < watch.size(); ++i) {
-			watchFound[i] = HookChain::AtCall(watch[i].function.address() + watch[i].offset, watch[i].target.address());
+			watchFound[i] = HookChain::AtCall(HookChain::Site(watch[i].function.id(), watch[i].offset, watch[i].target.address()), watch[i].target.address());
 		}
 		std::array<bool, 8> watchable{};
 		for (std::size_t i = 0; i < watch.size(); ++i) {
@@ -9951,7 +9953,7 @@ namespace WorkshopSync
 		for (std::size_t i = 0; i < sites.size(); ++i) {
 			const auto& site = sites[i];
 			HookChain::Note(found[i], std::format("WorkshopSync: {}", site.what));
-			const auto original = trampoline.write_call<5>(site.function.address() + site.offset, site.hook);
+			const auto original = trampoline.write_call<5>(HookChain::Site(site.function.id(), site.offset, site.target.address()), site.hook);
 			if (!*site.original) {
 				*site.original = reinterpret_cast<void*>(original);
 			}
@@ -9960,7 +9962,7 @@ namespace WorkshopSync
 		for (std::size_t i = 0; i < watch.size(); ++i) {
 			if (watchable[i]) {
 				HookChain::Note(watchFound[i], std::format("WorkshopSync: {}", watch[i].what));
-				const auto original = trampoline.write_call<5>(watch[i].function.address() + watch[i].offset, watch[i].hook);
+				const auto original = trampoline.write_call<5>(HookChain::Site(watch[i].function.id(), watch[i].offset, watch[i].target.address()), watch[i].hook);
 				if (!*watch[i].original) {
 					*watch[i].original = reinterpret_cast<void*>(original);
 				}
@@ -12022,9 +12024,9 @@ namespace WorkshopSync
 				const char*    what;
 			};
 			const std::array<Site, 3> sites{ {
-				{ WORKSHOP_MENU.address() + WORKSHOP_MENU_PERK_CALL, GET_PERK_RANK.address(), "workshop mode's Supply Line asks for Local Leader" },
-				{ CARAVAN_MENU_CALL.address() + CARAVAN_FILTER_CALL, CARAVAN_FILTER.address(), "the caravan menu's list calls its filter" },
-				{ CARAVAN_MENU_CALL.address() + CARAVAN_TRANSFER_CALL, SEND_TRANSFER_EVENT.address(), "the caravan menu's pick sends the transfer event" },
+				{ HookChain::Site(WORKSHOP_MENU.id(), WORKSHOP_MENU_PERK_CALL, GET_PERK_RANK.address()), GET_PERK_RANK.address(), "workshop mode's Supply Line asks for Local Leader" },
+				{ HookChain::Site(CARAVAN_MENU_CALL.id(), CARAVAN_FILTER_CALL, CARAVAN_FILTER.address()), CARAVAN_FILTER.address(), "the caravan menu's list calls its filter" },
+				{ HookChain::Site(CARAVAN_MENU_CALL.id(), CARAVAN_TRANSFER_CALL, SEND_TRANSFER_EVENT.address()), SEND_TRANSFER_EVENT.address(), "the caravan menu's pick sends the transfer event" },
 			} };
 			// Each the game's call or another plugin's hook of it (ours then goes in front of it and calls it).
 			std::array<HookChain::Found, 3> found{};
@@ -12314,7 +12316,7 @@ namespace WorkshopSync
 			return;
 		}
 		InstallSettlersAway();  // our own runtime settlers at the host's settlements put away (PutAway::Settlers)
-		const auto where = GIVE_COMMAND.address() + GIVE_COMMAND_EVENT_CALL;
+		const auto where = HookChain::Site(GIVE_COMMAND.id(), GIVE_COMMAND_EVENT_CALL, SEND_GIVE_COMMAND.address());
 		if (!HookChain::Note(HookChain::AtCall(where, SEND_GIVE_COMMAND.address()), "WorkshopSync: command mode's give-command event")) {
 			REX::WARN("WorkshopSync: the give-command's event ({:X}+{:X}) doesn't call what 1.11.240 calls there (another plugin's patch?); not patched, so a friend's job for one of the host's settlers is not asked of the host",
 				GIVE_COMMAND.address(), GIVE_COMMAND_EVENT_CALL);
@@ -12924,7 +12926,7 @@ namespace WorkshopSync
 			REX::WARN("WorkshopSync: no room for the light maker's hook ({} bytes free); a friend's light bulb glows but casts no light here", trampoline.free_size());
 			return;
 		}
-		const auto site = GENERATE_LIGHT.address() + GENERATE_LIGHT_IS_POWERED_CALL;
+		const auto site = HookChain::Site(GENERATE_LIGHT.id(), GENERATE_LIGHT_IS_POWERED_CALL, IS_POWERED.address());
 		if (!HookChain::Note(HookChain::AtCall(site, IS_POWERED.address()), "WorkshopSync: the light maker's IsPowered")) {
 			REX::WARN("WorkshopSync: the light maker doesn't ask Workshop::IsPowered where 1.11.240 does (another plugin's patch?); a friend's light bulb glows but casts no light here");
 			return;
@@ -13103,7 +13105,7 @@ namespace WorkshopSync
 		if (originalSendActivate) {
 			return;
 		}
-		const auto site = ACTIVATE_REF.address() + ACTIVATE_REF_EVENT_CALL;
+		const auto site = HookChain::Site(ACTIVATE_REF.id(), ACTIVATE_REF_EVENT_CALL, SEND_ACTIVATE.address());
 		if (!HookChain::Note(HookChain::AtCall(site, SEND_ACTIVATE.address()), "WorkshopSync: ActivateRef's activate event")) {
 			REX::WARN("WorkshopSync: ActivateRef ({:X}+{:X}) doesn't send the activate event where 1.11.240 does (another plugin's patch?); not patched, so a friend's E at a workbench of the host's settlement their game doesn't own is refused as in vanilla",
 				ACTIVATE_REF.address(), ACTIVATE_REF_EVENT_CALL);
@@ -13119,7 +13121,7 @@ namespace WorkshopSync
 		REX::INFO("WorkshopSync: the activate event hooked ({:X}+{:X}): a friend's E at a workbench of the host's settlement opens workshop mode there, their game owning nothing of it",
 			ACTIVATE_REF.address(), ACTIVATE_REF_EVENT_CALL);
 
-		const auto keySite = FIND_NEARBY_WORKSHOP.address() + FIND_NEARBY_BLOCKED_CALL;
+		const auto keySite = HookChain::Site(FIND_NEARBY_WORKSHOP.id(), FIND_NEARBY_BLOCKED_CALL, IS_ACTIVATION_BLOCKED.address());
 		if (!HookChain::Note(HookChain::AtCall(keySite, IS_ACTIVATION_BLOCKED.address()), "WorkshopSync: the workshop key search's IsActivationBlocked")) {
 			REX::WARN("WorkshopSync: the workshop key's search ({:X}+{:X}) doesn't ask IsActivationBlocked where 1.11.240 does (another plugin's patch?); not patched, so the workshop key at the host's settlement is refused as in vanilla (E still opens it)",
 				FIND_NEARBY_WORKSHOP.address(), FIND_NEARBY_BLOCKED_CALL);
@@ -13148,9 +13150,10 @@ namespace WorkshopSync
 		// The call and the jump share the hook and its stub, and so one original (HookChain::Pick); each is whole on its own.
 		const auto                                       start = START_WORKSHOP.address();
 		std::array<HookChain::Found, START_SITES.size()> found{};
+		std::array<std::uintptr_t, START_SITES.size()>   at{};
 		for (std::size_t i = 0; i < START_SITES.size(); ++i) {
-			const auto at = START_SITES[i].function.address() + START_SITES[i].offset;
-			found[i] = START_SITES[i].jump ? HookChain::AtJump(at, start) : HookChain::AtCall(at, start);
+			at[i] = HookChain::Site(START_SITES[i].function.id(), START_SITES[i].offset, start, START_SITES[i].jump ? HookChain::Branch::kJump : HookChain::Branch::kCall);
+			found[i] = START_SITES[i].jump ? HookChain::AtJump(at[i], start) : HookChain::AtCall(at[i], start);
 		}
 		const auto pick = HookChain::Pick(found, start);
 		if (pick) {
@@ -13164,11 +13167,10 @@ namespace WorkshopSync
 				continue;
 			}
 			HookChain::Note(found[i], std::format("WorkshopSync: the workshop start at +{:X}", site.function.offset() + site.offset));
-			const auto at = site.function.address() + site.offset;
 			if (site.jump) {
-				trampoline.write_jmp<5>(at, &StartWorkshopHook);
+				trampoline.write_jmp<5>(at[i], &StartWorkshopHook);
 			} else {
-				trampoline.write_call<5>(at, &StartWorkshopHook);
+				trampoline.write_call<5>(at[i], &StartWorkshopHook);
 			}
 			++startSitesHooked;
 		}
@@ -13242,7 +13244,7 @@ namespace WorkshopSync
 			REX::WARN("WorkshopSync: no room for the crafting menus' hook ({} bytes free); a friend's crafting station reads only our player's things", trampoline.free_size());
 			return;
 		}
-		const auto site = WORKBENCH_GATHER.address() + CraftingWorkshop::GET_WORKSHOP_CALL;
+		const auto site = HookChain::Site(WORKBENCH_GATHER.id(), CraftingWorkshop::GET_WORKSHOP_CALL, GET_WORKSHOP.address());
 		if (!HookChain::Note(HookChain::AtCall(site, GET_WORKSHOP.address()), "WorkshopSync: the crafting menus' GetWorkshop")) {
 			REX::WARN("WorkshopSync: the crafting menus' gather doesn't ask Workshop::GetWorkshop where 1.11.240 does (another plugin's patch?); a friend's crafting station reads only "
 					  "our player's things");

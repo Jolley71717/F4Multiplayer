@@ -6,6 +6,7 @@
 #include "ModVersions.h"
 #include "EnetTransport.h"
 #include "FormIds.h"
+#include "GameCheck.h"
 #include "IdentityBinding.h"
 #include "FormTranslate.h"
 #include "JoinGuard.h"
@@ -714,6 +715,7 @@ void Server::Run()
 	std::map<std::uint32_t, BudgetKey>        workshopBudgets;
 	std::uint32_t                             tick = 0;
 	std::uint32_t                             sessionContentHash = 0;  // set by the first player
+	std::string                               sessionGame;             // ... and so is the Fallout 4 everyone in it has (GameCheck.h)
 	std::vector<std::string>                  sessionPlugins;          // their load order, to name the difference
 	// The plugins that number every form ID the session holds and relays (Protocol::PluginTable, common/FormIds.h): the
 	// saved session's, or the first player's load order, with every later joiner's other plugins added after it.
@@ -2630,6 +2632,19 @@ void Server::Run()
 				return;
 			}
 		}
+		// Everyone in a session has one version of the game (GameCheck.h), and the first in it says which. Before the host is
+		// asked about them: they could not join whatever the host answers.
+		const auto game = GameCheck::Said(hello->gameVersion);
+		if (!game) {
+			log(std::format("server: player {} refused: their hello's game version is not a version", a_player.id));
+			reject(a_player, "Not an F4Multiplayer client");
+			return;
+		}
+		if (welcomedCount() != 0 && *game != sessionGame) {
+			log(std::format("server: player {} refused: a different game version (they have Fallout 4 {}; this session plays {})", a_player.id, *game, sessionGame));
+			reject(a_player, GameCheck::Refusal(sessionGame, *game));
+			return;
+		}
 		// A joiner by address waits for the host to let them in: the host's own game has to be there to ask. Anyone who was in
 		// this run (and wasn't kicked) is let back in without asking again.
 		if (options.approveJoins && !local && a_player.source != 0 && !inSession && !a_player.approved) {
@@ -2675,6 +2690,10 @@ void Server::Run()
 			}
 			sessionContentHash = hello->contentHash;
 			sessionPlugins = hello->plugins;
+			if (*game != GameCheck::TESTED) {
+				log(std::format("server: this session plays Fallout 4 {}", *game));
+			}
+			sessionGame = *game;
 		} else if (hello->contentHash != sessionContentHash) {
 			// The session's list first, whether they are let in or not: their game names every plugin that differs, the
 			// host's ignored ones left out where they move no other plugin (the refusal names none). Before the refusal, on

@@ -1075,8 +1075,10 @@ namespace Downed
 		// call is whole on its own, as the hook changes only what that call pushes.
 		const auto                                    push = CAMERA_PUSH.address();
 		std::array<HookChain::Found, PUSH_SITES.size()> found{};
+		std::array<std::uintptr_t, PUSH_SITES.size()>   at{};
 		for (std::size_t i = 0; i < PUSH_SITES.size(); ++i) {
-			found[i] = HookChain::AtCall(PUSH_SITES[i].function.address() + PUSH_SITES[i].offset, push);
+			at[i] = HookChain::Site(PUSH_SITES[i].function.id(), PUSH_SITES[i].offset, push);
+			found[i] = HookChain::AtCall(at[i], push);
 		}
 		const auto pick = HookChain::Pick(found, push);
 		if (pick) {
@@ -1090,7 +1092,7 @@ namespace Downed
 				continue;
 			}
 			HookChain::Note(found[i], std::format("Downed: the camera's push at +{:X}", site.function.offset() + site.offset));
-			trampoline.write_call<5>(site.function.address() + site.offset, &PushHook);
+			trampoline.write_call<5>(at[i], &PushHook);
 			++hooked;
 		}
 		pushSites = hooked;

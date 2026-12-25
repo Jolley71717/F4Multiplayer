@@ -1,6 +1,10 @@
 #include "game/HookChain.h"
 
 #include "Config.h"
+#include "EngineCheck.h"
+
+#include <map>
+#include <mutex>
 
 // The game's side of HookChain.h, which reads from memory what a call or a vtable slot leads to.
 namespace HookChain
@@ -73,6 +77,67 @@ namespace HookChain
 			}
 			return { holder, *target, function };
 		}
+	}
+
+	namespace
+	{
+		// What a site that isn't in this game is given as: memory of ours, which can be read and is no code of the game's, so
+		// AtCall and AtJump refuse it.
+		constexpr std::array<std::uint8_t, 16> NOWHERE{};
+
+		struct Sites
+		{
+			std::mutex                                                          lock;
+			std::map<std::tuple<std::uint64_t, std::size_t, Branch>, std::uintptr_t> given;
+			std::size_t                                                         known = 0;
+			std::size_t                                                         searched = 0;
+			std::size_t                                                         lost = 0;
+		};
+
+		Sites& AllSites()
+		{
+			static Sites sites;
+			return sites;
+		}
+	}
+
+	std::uintptr_t Site(std::uint64_t a_function, std::size_t a_offset, std::uintptr_t a_expected, Branch a_branch)
+	{
+		const auto function = REL::ID(a_function).address();
+		if (!EngineCheck::Experimental()) {
+			return function + a_offset;
+		}
+		auto&                  sites = AllSites();
+		const std::scoped_lock l{ sites.lock };
+		const auto             key = std::tuple{ a_function, a_offset, a_branch };
+		if (const auto it = sites.given.find(key); it != sites.given.end()) {
+			return it->second;
+		}
+		const auto taken = [&](std::uintptr_t a_at) { return std::ranges::any_of(sites.given, [&](const auto& a_one) { return a_one.second == a_at; }); };
+		const auto code = EngineCheck::CodeAt(function);
+		const auto what = a_branch == Branch::kCall ? "call" : "jump";
+		auto       at = function + a_offset;
+		const auto found = !EngineCheck::Holds(function, a_offset, 5) ? Found{} : a_branch == Branch::kCall ? AtCall(at, a_expected) : AtJump(at, a_expected);
+		if ((found.Chains() || found.holder == Holder::kPluginKept) && !taken(at)) {
+			++sites.known;
+		} else if (const auto moved = OnlyBranch(code, function, a_branch == Branch::kCall ? 0xE8 : 0xE9, a_expected); moved && !taken(function + *moved)) {
+			++sites.searched;
+			at = function + *moved;
+			REX::INFO("Hook sites: ID {}: the {} of {} is at +{:X} here, not +{:X}", a_function, what, Where(a_expected), *moved, a_offset);
+		} else {
+			++sites.lost;
+			REX::WARN("Hook sites: ID {}: the {} of {} is not at +{:X} and no single other one was found ({:X} bytes of code)", a_function, what, Where(a_expected), a_offset, code.size());
+			at = reinterpret_cast<std::uintptr_t>(NOWHERE.data());
+		}
+		sites.given.emplace(key, at);
+		return at;
+	}
+
+	std::string DescribeSites()
+	{
+		auto&                  sites = AllSites();
+		const std::scoped_lock l{ sites.lock };
+		return std::format("{} at the known offset, {} found by search, {} not found", sites.known, sites.searched, sites.lost);
 	}
 
 	Found AtCall(std::uintptr_t a_site, std::uintptr_t a_expected)

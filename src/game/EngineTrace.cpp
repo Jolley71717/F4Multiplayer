@@ -2,6 +2,7 @@
 
 #include "Config.h"
 #include "DevChannel.h"
+#include "EngineCheck.h"
 #include "Log.h"
 #include "game/RemotePlayers.h"
 #include "trace/Trace.h"
@@ -123,6 +124,9 @@ namespace EngineTrace
 
 	std::string Command(std::string_view a_args)
 	{
+		if (!EngineCheck::On(EngineIds::Feature::kEngineTrace)) {
+			return "error: the engine trace is off in this game version (its log says why)";
+		}
 		if (a_args.find("players") != std::string_view::npos) {
 			playersIn = 0;  // the list at once, not up to PLAYERS_EVERY frames on
 		}

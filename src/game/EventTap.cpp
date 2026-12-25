@@ -215,11 +215,11 @@ namespace EventTap
 			REX::WARN("EventTap: no room for the hook ({} bytes free); a hit another plugin's sink stops before ours is not seen", trampoline.free_size());
 			return false;
 		}
-		const std::array<std::uintptr_t, 2>        bases{ SEND_PLAIN.address(), SEND_HITDATA.address() };
+		const std::array<std::uint64_t, 2>         senders{ SEND_PLAIN.id(), SEND_HITDATA.id() };
 		std::array<std::uintptr_t, 2>              at{};
 		std::array<std::array<std::uint8_t, 5>, 2> bytes{};
 		for (std::size_t i = 0; i < at.size(); ++i) {
-			at[i] = bases[i] + EventTapRules::SITES[i].offset;
+			at[i] = HookChain::Site(senders[i], EventTapRules::SITES[i].offset, NOTIFY.address());
 			std::memcpy(bytes[i].data(), reinterpret_cast<const void*>(at[i]), bytes[i].size());
 		}
 		// Each call may hold another plugin's hook of the function instead. When every one holds that same hook, ours goes in

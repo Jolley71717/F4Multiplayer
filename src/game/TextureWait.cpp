@@ -377,7 +377,7 @@ namespace TextureWait
 	bool Install()
 	{
 		const auto& e = Game();
-		const auto  site = REL::ID(2228917).address() + PUMP_CALL;  // Main::OnIdle
+		const auto  site = HookChain::Site(REL::ID(2228917).id(), PUMP_CALL, e.pump);  // Main::OnIdle
 		// The game's PositionPlayerJob::Run, or another plugin's hook of the call (ours goes in front of it and calls it).
 		if (!HookChain::Note(HookChain::AtCall(site, e.pump), "Texture wait: Main::OnIdle's PositionPlayerJob::Run")) {
 			REX::WARN("Texture wait: Main::OnIdle doesn't call PositionPlayerJob::Run where 1.11.240 does (another plugin's patch?); no hand-over before a move");

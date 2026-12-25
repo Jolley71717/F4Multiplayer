@@ -159,7 +159,7 @@ namespace Sneaking
 		{
 			std::array<HookChain::Found, N> found{};
 			for (std::size_t i = 0; i < N; ++i) {
-				found[i] = HookChain::AtCall(REL::ID{ a_sites[i].function }.address() + a_sites[i].offset, a_expected.address());
+				found[i] = HookChain::AtCall(HookChain::Site(a_sites[i].function, a_sites[i].offset, a_expected.address()), a_expected.address());
 				if (!found[i].Chains() || found[i].function != found[0].function) {
 					REX::WARN("Sneaking: {} is not where 1.11.240 has it (another plugin's patch?); left as it is", a_what);
 					return false;
@@ -169,12 +169,12 @@ namespace Sneaking
 		}
 
 		template <class Fn, std::size_t N>
-		void Hook(const std::array<Site, N>& a_sites, Fn a_hook, Fn& a_original)
+		void Hook(const std::array<Site, N>& a_sites, REL::ID a_expected, Fn a_hook, Fn& a_original)
 		{
 			auto& trampoline = REL::GetTrampoline();
 			for (const auto& site : a_sites) {
 				// The first call's old target is the original, set before any other site of it leads here.
-				const auto was = trampoline.write_call<5>(REL::ID{ site.function }.address() + site.offset, a_hook);
+				const auto was = trampoline.write_call<5>(HookChain::Site(site.function, site.offset, a_expected.address()), a_hook);
 				if (!a_original) {
 					a_original = reinterpret_cast<Fn>(was);
 				}
@@ -323,17 +323,17 @@ namespace Sneaking
 		}
 		// Both of the detection's, or neither: a friend's skill with a stand-in's perks would be half an answer.
 		if (Whole(SUM_CALLS, SUM, "the detection's sum") && Whole(MOVING_CALL, PERKS, "the detection's perks on moving")) {
-			Hook(MOVING_CALL, &MovingHook, originalPerk);
-			Hook(SUM_CALLS, &SumHook, originalSum);
+			Hook(MOVING_CALL, PERKS, &MovingHook, originalPerk);
+			Hook(SUM_CALLS, SUM, &SumHook, originalSum);
 		}
 		if (Whole(ATTACK_CALLS, LEVEL, "the sneak attack's look at the target")) {
-			Hook(ATTACK_CALLS, &AttackHook, originalLevel);
+			Hook(ATTACK_CALLS, LEVEL, &AttackHook, originalLevel);
 		}
 		if (Whole(EYE_CALL, HIGHEST, "the hidden line's look at who is near")) {
-			Hook(EYE_CALL, &EyeHook, originalHighest);
+			Hook(EYE_CALL, HIGHEST, &EyeHook, originalHighest);
 		}
 		if (Whole(SIGHT_CALL, SIGHT, "the hidden line's look at each one near")) {
-			Hook(SIGHT_CALL, &SightHook, originalSight);
+			Hook(SIGHT_CALL, SIGHT, &SightHook, originalSight);
 		}
 		REX::INFO("Sneaking: hooked the detection {}, the sneak attack {}, the hidden line {}, who counts for it {}", originalSum ? 1 : 0, originalLevel ? 1 : 0, originalHighest ? 1 : 0, originalSight ? 1 : 0);
 	}

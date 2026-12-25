@@ -23,6 +23,7 @@
 #include "game/RadiantSync.h"
 #include "game/CreationsReply.h"
 #include "game/ExitMusic.h"
+#include "game/ShutdownStage.h"
 #include "game/ExitTexture.h"
 #include "game/Face.h"
 #include "game/FastLoad.h"
@@ -55,6 +56,7 @@
 #include "BugReport.h"
 #include "CallGuardSetup.h"
 #include "CrashWatch.h"
+#include "EngineCheck.h"
 #include "HangWatch.h"
 #include "Background.h"
 #include "Log.h"
@@ -123,7 +125,7 @@ namespace
 	// read on the main thread and the load's.
 	std::atomic<bool> gameDataReady{ false };
 
-	// Set at the game's shutdown stage (ExitMusic::AtShutdown), on the main thread, as Main::Shutdown begins: from there
+	// Set at the game's shutdown stage (ShutdownStage.h), on the main thread, as Main::Shutdown begins: from there
 	// on the engine tears the world down, and no game work of ours runs (see Quitting).
 	std::atomic<bool> shutdownStage{ false };
 
@@ -655,10 +657,11 @@ namespace
 			UiTalkHud::Register();
 			UiPingHud::Register();
 			Hud::Install();  // the loading screen watcher, for the frame and the hang watch too
-			ExitMusic::Install();  // quitting crashed in the cells' music check after the region state was gone
-			ExitTexture::Install();  // and in the game's exit handlers, on a texture handle the texture database outlived
+			EngineCheck::Install(EngineIds::Feature::kExitMusic, &ExitMusic::Install);  // quitting crashed in the cells' music check after the region state was gone
+			EngineCheck::Install(EngineIds::Feature::kExitTexture, &ExitTexture::Install);  // and in the game's exit handlers, on a texture handle the texture database outlived
 			// Quitting ended the server thread without its last save (up to 15 s of kills and loot lost each time).
-			ExitMusic::AtShutdown([] {
+			ShutdownStage::Install([] {
+				ExitMusic::AtShutdown();
 				shutdownStage = true;  // first: a frame message the engine dispatches from here on runs nothing
 				QuestClassifierGame::Stop();  // its worker reads scripts no more: waited for, before the game's loaders go
 				ExitTexture::AtShutdown();  // before the session's: the Pip-Boy light's texture let go while the texture database is surely there
@@ -835,6 +838,7 @@ namespace
 						Session::OnGameLoaded(!loaded);
 						WorldClock::AfterLoad();  // after the session's: a lock of ours the save held goes, unless the session wants it
 						Hud::OnGameLoaded();
+						Startup::TellExperimental();  // once a launch, on a game version the mod is not tested in
 						QuestClassifierGame::OnGameLoaded();
 						HavokGuard::OnGameLoaded();
 						SyncAnimMark::OnGameStart();  // a save made with the player stuck in no synced animation loads stuck
@@ -1435,32 +1439,32 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 
 	F4SE::GetTaskInterface()->AddTaskPermanent(OnFrame);
 	TextureWait::Install();  // before every move, the texture requests the walk owes are handed over (TextureFlush.h)
-	LoadStart::Install();    // a door's Activate notes the move it queues, told as a door's (LoadingNotice.h)
-	PlacePick::Install();  // a friend's job whose marker isn't loaded here gets that very marker from its place (PlacePickRules.h)
-	ConsoleQueue::Install();  // our console commands asked for while the engine runs its console queue (a console save or load) wait for its end (ConsoleHold.h)
-	FormTypeGuard::Install();  // the game's record type lookup never answers with another thread's type (FormTypeLookup.h)
-	HavokGuard::Install();   // Havok's angle loop ends on a NaN instead of spinning for ever (HavokNan.h)
-	InertShots::Install();   // a friend's or a copy's missile flies here with no blast of its own (InertShot.h)
+	EngineCheck::Install(EngineIds::Feature::kLoadStart, &LoadStart::Install);    // a door's Activate notes the move it queues, told as a door's (LoadingNotice.h)
+	EngineCheck::Install(EngineIds::Feature::kPlacePick, &PlacePick::Install);  // a friend's job whose marker isn't loaded here gets that very marker from its place (PlacePickRules.h)
+	EngineCheck::Install(EngineIds::Feature::kConsoleQueue, &ConsoleQueue::Install);  // our console commands asked for while the engine runs its console queue (a console save or load) wait for its end (ConsoleHold.h)
+	EngineCheck::Install(EngineIds::Feature::kFormTypeGuard, &FormTypeGuard::Install);  // the game's record type lookup never answers with another thread's type (FormTypeLookup.h)
+	EngineCheck::Install(EngineIds::Feature::kHavokGuard, &HavokGuard::Install);   // Havok's angle loop ends on a NaN instead of spinning for ever (HavokNan.h)
+	EngineCheck::Install(EngineIds::Feature::kInertShots, &InertShots::Install);   // a friend's or a copy's missile flies here with no blast of its own (InertShot.h)
 	CombatReactions::Install();  // a queued hit reaction skips a victim disabled since (a replaced stand-in), which crashed in EnterCombat (CombatReaction.h)
 	Sneaking::Install();         // enemies notice a friend by the friend's own sneaking, and a sneak attack goes by what the real enemy noticed (SneakRules.h)
 	EventTap::Install();         // every hit event the engine sends is seen before any sink, so one another plugin's sink stops before ours is still handled (EventTapRules.h)
-	EffectTasks::Install();      // a queued hit-effect refresh skips an effect freed since (a replaced stand-in's), which crashed on a pure virtual call (EffectTask.h)
-	ExitInventory::Install();    // quitting from workshop mode crashed at the shutdown's end in an inventory list's destructor (ExitInventory.h)
+	EngineCheck::Install(EngineIds::Feature::kEffectTasks, &EffectTasks::Install);      // a queued hit-effect refresh skips an effect freed since (a replaced stand-in's), which crashed on a pure virtual call (EffectTask.h)
+	EngineCheck::Install(EngineIds::Feature::kExitInventory, &ExitInventory::Install);    // quitting from workshop mode crashed at the shutdown's end in an inventory list's destructor (ExitInventory.h)
 	AutoSave::Install();         // no save while down in a session but the host's bSaveOnDown autosave (AutoSaveRules::SaveGate)
 	FriendBot::Install();        // dev channel only: the friend bot lets go of the player before the engine's save check and Pip-Boy key ask whether it is AI-driven (FriendBotPlan.h)
-	EngineTrace::Install();      // dev and rig only: with bDevChannel, sEngineTrace's probes are put in at the first frame; none otherwise (docs/ENGINE-TRACE.md)
+	EngineCheck::Install(EngineIds::Feature::kEngineTrace, &EngineTrace::Install);      // dev and rig only: with bDevChannel, sEngineTrace's probes are put in at the first frame; none otherwise (docs/ENGINE-TRACE.md)
 	FriendBlasts::Install();     // a friend's explosion, and the fire it leaves, pass our player and our companions by with friendly fire off (FriendBlast.h)
 	ActivateWatch::Install();    // dev channel only: the player's activate presses can be logged (controls watch; ActivateWatch.h)
-	SyncAnimMark::InstallConstructorFix();  // no actor built from now on starts marked as in a synced animation
+	EngineCheck::Install(EngineIds::Feature::kSyncAnimMark, &SyncAnimMark::InstallConstructorFix);  // no actor built from now on starts marked as in a synced animation
 	SyncAnimProbe::Install();    // paired animations (kill moves) seen as they start, for KillMoveSync (and logged with the dev channel)
 	GrabSync::Install();         // a paired clip's own stop, which tells a creature's grab played to its end from one cut off (PlayerGrabs.h)
 	CreatureKills::Install();    // a creature's kill move can play on a player its blow would put down, who goes down as it ends (KillPairs.h)
 	KillMoveSync::InstallXpHook();  // a friend's kill move replayed here doesn't also give our player its kill XP (KillMoves.h)
 	KillBlasts::Install();       // the console's kill (which lands a friend's game's deaths here) and Papyrus's Actor.Kill crashed on a torso with no limb value: a flying ant swarm's (KillBlast.h)
-	CellEffects::Install();      // debris, effects and explosions thrown in a cell that isn't loaded here are left out: a quest stage that cripples a robot far away crashed the game (CellEffect.h)
+	EngineCheck::Install(EngineIds::Feature::kCellEffects, &CellEffects::Install);      // debris, effects and explosions thrown in a cell that isn't loaded here are left out: a quest stage that cripples a robot far away crashed the game (CellEffect.h)
 	WeaponFire::SetHandThrowables(Config::Get().grenadeInHand);  // a friend's grenade in their stand-in's hand (HandThrowable.h)
 	WeaponFire::SetShotTrails(Config::Get().friendShotTrails);  // a friend's plain bullet or beam flies inert (AttackKind::ShotReplay)
-	BoneStrengths::Install();  // the game's table of face strengths is changed by one thread at a time (BoneStrengths.h)
+	EngineCheck::Install(EngineIds::Feature::kBoneStrengths, &BoneStrengths::Install);  // the game's table of face strengths is changed by one thread at a time (BoneStrengths.h)
 	Face::Install();         // friends' stand-ins get their own head, built the way the player's is (FaceHeads.h)
 	VatsTargets::Install();  // VATS never targets a friend's stand-in (bVatsSkipsFriends; VatsTargetRules.h)
 	Downed::Install();       // the camera's way back from a down never loops on its own transition (DownRules::Camera::Pushed)
@@ -1473,7 +1477,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	Equipment::InstallFrameGate();  // and its Transfer
 	Trades::Install();  // the window our player gives a friend something in lists their caps too
 	RollHook::Install();  // leveled NPCs built with the session's roll (SharedRoll.h; off with bSharedRolls = false)
-	ItemRollHook::Install();  // leveled items (chests, NPCs' inventories, outfits, death items) rolled with the session's dice (ItemRoll.h)
+	EngineCheck::Install(EngineIds::Feature::kItemRolls, &ItemRollHook::Install);  // leveled items (chests, NPCs' inventories, outfits, death items) rolled with the session's dice (ItemRoll.h)
 	WorkshopSync::InstallCrafting();  // a friend's crafting station copied here reads our workbench's junk (CraftingWorkshop.h)
 	WorkshopSync::InstallLights();    // a friend's light bulb shown powered here casts its light
 	WorkshopSync::InstallNumbers();   // a friend's workshop bar at the host's settlement shows the host's figures (WorkshopNumbers.h)
@@ -1484,7 +1488,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	WorkshopSync::InstallScrapAll();  // the console's ScrapAll is refused on a friend's game in a session (it scraps the host's pieces there alone)
 	VirtualPad::Install();  // the dev channel's virtual gamepad: the game's XInput imports (dev channel only)
 	UiMainMenuEntry::Install();  // a Multiplayer entry in the main and pause menus, after Load (UiMainMenuPlace.h)
-	CreationsReply::Install();   // Bethesda.net's answer for the Creations menu reaches only a menu that still exists (a vanilla crash)
+	EngineCheck::Install(EngineIds::Feature::kCreationsReply, &CreationsReply::Install);   // Bethesda.net's answer for the Creations menu reaches only a menu that still exists (a vanilla crash)
 
 	if (const auto serialization = F4SE::GetSerializationInterface()) {
 		serialization->SetUniqueID(SERIALIZATION_ID);
@@ -1496,6 +1500,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	}
 
 	DevChannel::Start();
+	Startup::LogSites();  // on an experimental game version, how many of the hooks' places were found
 
 	return true;
 }

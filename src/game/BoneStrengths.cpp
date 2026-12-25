@@ -57,7 +57,7 @@ namespace BoneStrengths
 		std::array<HookChain::Found, SITES.size()> found{};
 		std::size_t                                whole = 0;
 		for (std::size_t i = 0; i < SITES.size(); ++i) {
-			at[i] = REL::ID{ SITES[i].function }.address() + SITES[i].offset;
+			at[i] = HookChain::Site(SITES[i].function, SITES[i].offset, Expected(SITES[i].calls));
 			found[i] = HookChain::AtCall(at[i], Expected(SITES[i].calls));
 			// The calls of one function share one original: each must reach the same one.
 			const auto first = static_cast<std::size_t>(std::ranges::find(SITES, SITES[i].calls, &Site::calls) - SITES.begin());

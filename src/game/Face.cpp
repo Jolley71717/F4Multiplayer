@@ -185,7 +185,7 @@ namespace Face
 		std::array<std::uintptr_t, SITES.size()>               at{};
 		std::array<std::array<std::uint8_t, 5>, SITES.size()> bytes{};
 		for (std::size_t i = 0; i < SITES.size(); ++i) {
-			at[i] = SITES[i].function.address() + SITES[i].offset;
+			at[i] = HookChain::Site(SITES[i].function.id(), SITES[i].offset, target);
 			std::memcpy(bytes[i].data(), reinterpret_cast<const void*>(at[i]), bytes[i].size());
 		}
 		// Each call may hold another plugin's hook of the function instead. When every one holds that same hook, ours goes in

@@ -65,7 +65,7 @@
   itself with what is set then, so a host who let in a non-friend stays on the relays for later joiners until they host
   again. A direct connection still open from before is closed first. If Steam can't be set to it, a connection that needs it
   isn't made, and the joiner is told. `net status`: `relayOnly=`.
-- **Server:** `common/Server.cpp`, one thread. Joining is checked for the mod's version (the same major.minor, any patch: common/VersionCheck.h), max players
+- **Server:** `common/Server.cpp`, one thread. Joining is checked for the mod's version (the same major.minor, any patch: common/VersionCheck.h), the version of Fallout 4 (one a session, the first player's: common/GameCheck.h), max players
   (default 4), an optional password and, for a hello without a plugin list, a load-order hash that must match the
   session's (with lists, any load order gets in: see Form IDs across load orders).
   Until its welcome a connection is read for its hello only, and a game reads only the answers to its hello (the
@@ -764,6 +764,20 @@
   time. `puppet` (dev) shows `animScaled=count xScale step=seconds` of all puppets and, of the one asked,
   `ownerRate= ownScaled= ownScale=`; the log line `Puppets: our game runs at x0.30, its owner's runs it at x1.00:
   ...'s animation is stepped x3.33` marks a puppet's change of scale.
+
+## Other versions of the game (src/GameVersions.h, src/EngineCheck.h, src/EngineIds.h)
+
+The mod is tested in 1.11.240 only. In the versions `GameVersions::EXPERIMENTAL` lists it also loads, as an experiment
+that nobody has run in a game yet. There it compares the game's code with what it needs before it hooks anything, turns
+off the parts whose code is missing or different, and stays off as a whole when the core's is. The log says all of it
+and the player gets one notice in the game for each launch. How it works and how to add a version is in docs/HOOKS.md,
+"Other game versions". On 1.11.240 none of it runs.
+
+A session has one version of the game. The check of the load order can't tell versions apart, since it compares plugin
+names and lets other mods in, so the hello names the joiner's version when it is not 1.11.240 and the server refuses
+another than the first player's. The byte before the hello's plugin list is 1 then, which servers from before this refuse
+as well, so an experimental game never gets into an old session. Mixed sessions might work, but nobody has seen one, and
+what goes over the wire includes places in the engine's own lists.
 
 ## Findings (reverse engineering, runtime 1.11.240)
 

@@ -1595,7 +1595,7 @@ namespace Puppets
 			// next frames up (this hook is reached by a jump from the trampoline: +C66160's, then its caller's).
 			void*                callers[3]{};
 			const auto           seen = RtlCaptureStackBackTrace(1, 3, callers, nullptr);
-			const std::uintptr_t loopReturn = LOOP_MOVE_STEP.address() + LOOP_MOVE_STEP_RETURN;
+			static const std::uintptr_t loopReturn = HookChain::Site(LOOP_MOVE_STEP.id(), LOOP_MOVE_STEP_RETURN - 5, MOVE_STEP_CALLER.address()) + 5;
 			bool                 fromLoop = false;
 			for (unsigned short i = 0; i < seen; ++i) {
 				fromLoop = fromLoop || reinterpret_cast<std::uintptr_t>(callers[i]) == loopReturn;
@@ -3752,7 +3752,7 @@ namespace Puppets
 			REX::WARN("Puppets: no room for the movement step's hook ({} bytes free); puppetdrive move stays off", trampoline.free_size());
 			return;
 		}
-		const auto site = MOVE_STEP_CALLER.address() + MOVE_STEP_CALL;
+		const auto site = HookChain::Site(MOVE_STEP_CALLER.id(), MOVE_STEP_CALL, MOVE_STEP.address());
 		// The engine's movement step, or another plugin's hook of this call (ours goes in front of it and calls it, docs/HOOKS.md).
 		if (!HookChain::Note(HookChain::AtCall(site, MOVE_STEP.address()), "Puppets: the actor's movement step")) {
 			REX::WARN("Puppets: the actor's step doesn't call the movement step where 1.11.240 does (another plugin's patch?); left as it is, puppetdrive move stays off");

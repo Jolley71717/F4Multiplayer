@@ -733,6 +733,10 @@ namespace Protocol
 		// The answer to a server's kChallenge (protocol 85), PROOF_SIZE bytes; empty in a hello that answers none. With it the
 		// password field is empty (a join over UDP never sends the password).
 		std::vector<std::uint8_t> proof;
+		// The joiner's Fallout 4, "1.11.191" (GameCheck.h), only when it is not the one the mod is built for: empty for
+		// 1.11.240, whose hello is the same bytes as before. One that names a version sets the byte at the old list's place
+		// too, so a server from before this, which would let it in without a word, refuses it.
+		std::string gameVersion;
 	};
 
 	// kChallenge: what a server holding a password asks of a hello that doesn't prove it: HMAC-SHA256 of the nonce and the
@@ -4110,9 +4114,13 @@ namespace Protocol
 		w.U64(a_msg.identity);
 		// Where versions before 35 had their list (a byte's count of names of up to 80 bytes): empty, so a server of
 		// one of those still reads the hello whole and says the version differs. The list follows.
-		w.U8(0);
+		// (1 instead when a game version comes at the end, which no older server takes.)
+		w.U8(a_msg.gameVersion.empty() ? 0 : 1);
 		WritePlugins(w, a_msg.plugins);
 		w.Bytes(a_msg.proof);
+		if (!a_msg.gameVersion.empty()) {
+			w.Str(a_msg.gameVersion, VersionCheck::MAX_LENGTH);
+		}
 		return w.Data();
 	}
 
@@ -4216,11 +4224,18 @@ namespace Protocol
 		msg.world.sessionId = r.U64();
 		msg.world.containerFrom = r.U32();
 		msg.identity = r.U64();
-		if (r.U8() != 0) {
+		const auto more = r.U8();
+		if (more > 1) {
 			return std::nullopt;  // the old list's place, empty since version 35
 		}
 		auto plugins = ReadPlugins(r);
 		msg.proof = r.Bytes(PROOF_SIZE);
+		if (more == 1) {
+			msg.gameVersion = r.Str(VersionCheck::MAX_LENGTH);
+			if (msg.gameVersion.empty()) {
+				return std::nullopt;
+			}
+		}
 		if (!plugins || !r.Ok() || (!msg.proof.empty() && msg.proof.size() != PROOF_SIZE)) {
 			return std::nullopt;
 		}

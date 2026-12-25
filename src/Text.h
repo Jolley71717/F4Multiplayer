@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "GameCheck.h"
 #include "ModVersions.h"
 #include "TextEnglish.h"
 #include "VersionCheck.h"
@@ -352,6 +353,10 @@ namespace Text
 		// A server from 0.24.0 on names both versions and who updates (VersionCheck::Refusal).
 		if (const auto refused = VersionCheck::ReadRefusal(a_reason)) {
 			return Expand(get(refused->hostOlder ? "reject.version_older" : "reject.version_newer"), { { "host", refused->host }, { "you", refused->you } });
+		}
+		// The session plays another version of the game (GameCheck::Refusal).
+		if (const auto refused = GameCheck::ReadRefusal(a_reason)) {
+			return Expand(get("reject.game_version"), { { "session", refused->session }, { "you", refused->you } });
 		}
 		// A server at 0.23 or older says its protocol number and ours, which mean nothing to a player:
 		// "Version mismatch: server uses protocol 86, you have 87. Install the same mod version." Ours (Protocol::HELLO_NUMBER)

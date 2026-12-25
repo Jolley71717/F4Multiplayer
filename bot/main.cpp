@@ -25,6 +25,7 @@
 //           [--talk REFHEX]  (claims this NPC as if talking to it, every 2 s)
 //           [--say REFHEX]  (reports a line said by this NPC every 3 s; 0 = the bot itself)
 //           [--opening 1]  (status says the bot is still in the game's opening, before leaving Vault 111)
+//           [--game-version 1.11.191]  (sent in Hello; empty, the default, is 1.11.240)
 //           [--identity HEX]  (sent in Hello; the server gives the same identity the same player ID again)
 //           [--npc-slow 1]  (with --own: the NPC sends 10 states a second, like one far from every player, instead of 20)
 //           [--hit-player ID:DAMAGE:ATTACKERHEX|p]  (reports hitting that player once they are in the game)
@@ -182,6 +183,7 @@ int main(int argc, char* argv[])
 	int           statusHealth = 100;
 	bool          statusDowned = false;
 	bool          statusOpening = false;  // status says the bot hasn't left Vault 111 yet
+	std::string   gameVersion;            // Hello::gameVersion: empty is 1.11.240
 	std::uint64_t identity = 0;           // Hello::identity: the same value comes back as the same player
 	bool          voiceEcho = false;
 	bool          voiceSilence = false;
@@ -266,6 +268,8 @@ int main(int argc, char* argv[])
 			server = value;
 		} else if (key == "--name") {
 			name = value;
+		} else if (key == "--game-version") {
+			gameVersion = value;
 		} else if (key == "--password") {
 			password = value;
 		} else if (key == "--cell") {
@@ -574,7 +578,7 @@ int main(int argc, char* argv[])
 					enet_packet_destroy(event.packet);
 					if (step.opened) {
 						std::cout << "connected, sending hello\n";
-						sentHello = Protocol::Hello{ .contentHash = contentHash, .name = name, .password = password, .appearance = appearance, .world = world, .identity = identity };
+						sentHello = Protocol::Hello{ .contentHash = contentHash, .name = name, .password = password, .appearance = appearance, .world = world, .identity = identity, .gameVersion = gameVersion };
 						Net::Send(peer, link, Protocol::Encode(sentHello), true);
 					}
 					if (!step.packet) {

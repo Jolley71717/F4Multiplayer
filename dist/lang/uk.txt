@@ -51,6 +51,7 @@ world.history_full = Мультиплеєр: спільна історія се�
 
 # --- What the server says when it refuses a player (the server sends English; these are shown in the player's language) ---
 reject.not_client = Це не клієнт F4Multiplayer
+reject.game_version = У цій сесії грають у Fallout 4 {session}, а у вас {you}. Усім потрібна однакова версія гри.
 reject.version_older = У хоста F4Multiplayer {host}, а у вас {you}. Потрібна однакова версія: хосту треба оновитися до останньої на вкладці Files на Nexus і видалити або вимкнути стару копію в менеджері модів або в Data\F4SE\Plugins.
 reject.version_older_unknown = У хоста старіша версія F4Multiplayer, ніж ваша {you}. Потрібна однакова версія: хосту треба оновитися до останньої на вкладці Files на Nexus і видалити або вимкнути стару копію в менеджері модів або в Data\F4SE\Plugins.
 reject.version_newer = У хоста F4Multiplayer {host}, а у вас {you}. Потрібна однакова версія: оновіться до останньої на вкладці Files на Nexus і видаліть або вимкніть стару копію в менеджері модів або в Data\F4SE\Plugins.
@@ -825,4 +826,7 @@ startup.newer_game = F4Multiplayer потрібна Fallout 4 {need}, а ця г
 startup.no_library = F4Multiplayer потрібна Address Library for F4SE Plugins, її файл для Fallout 4 {need}: у Data\F4SE\Plugins немає {file}. Мод вимкнено на цей запуск. Встановіть файл Address Library для {need} (увімкніть і розгорніть його в менеджері модів) і запустіть гру знову.
 startup.library_other = F4Multiplayer потрібен файл Address Library для Fallout 4 {need} ({file}), а в Data\F4SE\Plugins він є лише для {have}. Мод вимкнено на цей запуск. Встановіть файл Address Library для {need} (увімкніть і розгорніть його в менеджері модів) і запустіть гру знову.
 startup.library_damaged = Файл Address Library {file} у Data\F4SE\Plugins обрізаний або порожній. F4Multiplayer вимкнено на цей запуск. Завантажте файл Address Library для {need} ще раз і запустіть гру знову.
+startup.engine_differs = F4Multiplayer не може безпечно працювати в цій версії Fallout 4 ({have}): частина потрібного йому коду гри відрізняється або відсутня. Мод вимкнено на цей запуск, тож вашим збереженням нічого не загрожує. F4Multiplayer перевірено з Fallout 4 {need}.
+startup.old_f4se = У цій версії Fallout 4 F4Multiplayer потрібен F4SE, новіший за {have}: не нижче {need}. Мод вимкнено на цей запуск. Встановіть найновіший F4SE для вашої версії гри, а потім запустіть гру знову.
+startup.experimental = F4Multiplayer у Fallout 4 {have} експериментальний: його перевірено лише з {need}. Частину може бути вимкнено, F4Multiplayer.log каже, яку.
 startup.see_log = Потім F4SE може повідомити, що плагін не завантажився, і спитати, чи продовжувати: оберіть відповідь, за якої гра продовжиться, і вона запуститься без мода. У F4Multiplayer.log у Documents\My Games\Fallout4\F4SE написано те саме.
