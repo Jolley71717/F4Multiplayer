@@ -449,8 +449,6 @@ namespace
 		Clock::time_point          statusAt{};  // when it came
 		// Their pings and the words about them (Protocol::PingWord), and whether a ping of theirs is up for a word to be about.
 		TokenBucket                pings{ Protocol::PING_SERVER_BURST, 1.0 / std::chrono::duration<double>(Protocol::PING_SERVER_GAP).count() };
-		// For the whole group down (common/GroupBook.h).
-		TokenBucket                groupOffers{ 8.0, 2.0 };
 		TokenBucket                togetherAsks{ Protocol::TOGETHER_ASK_BURST, 0.5 };
 		TokenBucket                pingWords{ Protocol::PING_WORD_BURST, 2.0 / std::chrono::duration<double>(Protocol::PING_SERVER_GAP).count() };
 		bool                       pingRefused = false;  // their last one was not passed on
@@ -6421,12 +6419,13 @@ void Server::Run()
 		sayTogether(words, 0);
 	};
 
-	// Where a downed player lies and the safe spot their game knows.
+	// Where a downed player lies and the safe spot their game knows. No budget of its own: a game says it only when it has
+	// changed, so one dropped after a stall would stay lost, and taking one is no more than keeping it.
 	const auto handleGroupDown = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!allowEvent(a_player)) {
 			return;
 		}
-		if (const auto word = Protocol::DecodeGroupDown(a_data); word && word->kind == Protocol::GroupDown::kOffer && a_player.groupOffers.Take(Clock::now())) {
+		if (const auto word = Protocol::DecodeGroupDown(a_data); word && word->kind == Protocol::GroupDown::kOffer) {
 			groupDown.Offer(a_player.id, *word);
 		}
 	};
