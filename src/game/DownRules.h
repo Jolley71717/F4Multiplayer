@@ -34,6 +34,9 @@ namespace DownRules
 	constexpr bool HelpFromBeside(std::optional<float> a_apart) { return a_apart && *a_apart <= HELP_UP_REACH; }
 	inline constexpr auto  EVERYBODY_DOWN = 2s;     // down, and nobody left in the session to help, this long with the game running: it ends there
 	inline constexpr auto  EVERYBODY_FRAME = 500ms; // of that, what one frame counts for at most (a game that hung saw nobody meanwhile)
+	inline constexpr auto  START_WAIT = 10s;        // ... or this long, where the server may yet start the whole group again (common/GroupBook.h)
+	inline constexpr auto  MOVE_MAX = 10s;          // of play: the move to the group's new start is waited for this long, then up it is
+	inline constexpr auto  MOVE_FRAME = 1s;         // of that, what one frame counts for at most (a loading screen lies between two)
 	inline constexpr auto  FIGHT_OVER = 30s;    // out of a fight this long, it is over (revives "per fight")
 	inline constexpr auto  PUT_DOWN_RETRY = 500ms;  // stood up by the game while waiting for help: put down again this often
 	inline constexpr auto  PUT_DOWN_GIVE_UP = 5s;   // still up after this long of that: up it is
@@ -63,6 +66,7 @@ namespace DownRules
 		bool            outsideCombat = false;  // a helper in a fight cannot help
 		bool            crawl = false;          // down, the player crawls with their movement keys (Crawl)
 		bool            saveOnDown = false;     // going down makes an autosave (AutoSaveRules::DownSave)
+		bool            groupRestart = false;   // everybody down: the group starts again together (StartAgain)
 
 		static Rules From(const Protocol::SessionRules& a_session)
 		{
@@ -78,6 +82,7 @@ namespace DownRules
 			rules.outsideCombat = session.reviveOutsideCombat;
 			rules.crawl = session.downedCrawl;
 			rules.saveOnDown = session.saveOnDown;
+			rules.groupRestart = session.groupRestart;
 			return rules;
 		}
 	};
@@ -347,6 +352,8 @@ namespace DownRules
 		bool inTransition = false;    // the player camera is in its transition state (kPCTransition)
 		bool keptEssential = false;   // a script keeps the player essential on their own reference (Actor.SetEssential(true): DiMA's memories), whatever downed mode does (Self)
 		bool nobodyLeft = false;      // every friend in the session is down or dead (NobodyLeft)
+		bool startMayCome = false;    // we are in touch with the server, and it has our word on where we would start again: not once our starts are used up (SafeSpot::Starts)
+		bool landed = true;           // no move of our player is on its way (StartAgain)
 		Clock::duration gameDownTime = GAME_DOWN_TIME;  // the longest the game's own essential down lasts with the game running (its settings; Self)
 	};
 
@@ -451,6 +458,13 @@ namespace DownRules
 	// and kept it waiting on the HUD until the save loaded. Should somebody be able to help after all while they still lie
 	// there, the two are said then (tellHelp). Whoever was told of help is told that everybody is down as the down ends for it.
 	//
+	// Where the host has it (groupRestart), the server starts the whole group again then (common/GroupBook.h, StartAgain):
+	// our player is moved to a safe spot while still down (kMoving), and gets up there as from a help-up, no revive counted.
+	// While that start may come (startMayCome) the wait is START_WAIT instead. It ends all the same: with no word from the
+	// server the down ends as ever, by then or by its own time if that is sooner, and at once (EVERYBODY_DOWN gone by) when a
+	// start can come no more. A start is taken only by the very down it was offered for (its number, downs), never by one who
+	// is up, helped, bled out or giving up. A move that doesn't come within MOVE_MAX leaves nobody lying: up they get.
+	//
 	// A script can keep the player essential on their own reference (Actor.SetEssential(true), the engine's
 	// ExtraEssentialProtected), which outweighs the base form's flag downed mode sets: DiMA's memories (Far Harbor,
 	// MQ04Script.EnterVR) do it for as long as the player is in one. The game then never lets the player die, so a
@@ -477,6 +491,7 @@ namespace DownRules
 		{
 			kUp,
 			kDown,
+			kMoving,  // the whole group starts again: on the way there, still down
 			kGettingUp,
 			kBledOut,
 		};
@@ -601,7 +616,7 @@ namespace DownRules
 				if (giveUp || a_now - downSince >= rules.bleedOut) {
 					// Bleeding out counts real time, paused or not: friends' games go on while ours is stopped.
 					BleedOut(step, a_now);
-				} else if (nobodyLeftFor && *nobodyLeftFor >= EVERYBODY_DOWN) {
+				} else if (nobodyLeftFor && *nobodyLeftFor >= (rules.groupRestart && a_facts.startMayCome ? Clock::duration{ START_WAIT } : Clock::duration{ EVERYBODY_DOWN })) {
 					step.everybodyDown = true;
 					step.tellEverybody = !toldEverybody;
 					++everybodyDowns;
@@ -618,6 +633,29 @@ namespace DownRules
 					if ((reminders == 0 && left <= 30) || (reminders == 1 && left <= 10)) {
 						++reminders;
 						step.secondsLeft = static_cast<int>(left);
+					}
+				}
+				break;
+			case Phase::kMoving:
+				if (a_facts.dead) {
+					phase = Phase::kBledOut;  // a script's kill: their own load follows, as after any death
+					step.stayDown = false;
+					step.essential = false;
+					killedAt = a_now;
+				} else if (!a_facts.down) {
+					phase = Phase::kUp;
+					step.stayDown = false;
+					step.trimHealth = true;
+					upAt = a_now;
+				} else {
+					step.essential = true;
+					step.stayDown = true;
+					if (!a_facts.paused) {
+						movingFor += (std::min)(a_now - lastFrame, Clock::duration{ MOVE_FRAME });
+					}
+					if (a_facts.landed || movingFor >= MOVE_MAX) {
+						movesLost += a_facts.landed ? 0u : 1u;
+						BeginGettingUp(a_now);
 					}
 				}
 				break;
@@ -685,18 +723,34 @@ namespace DownRules
 			if (phase != Phase::kDown) {
 				return false;
 			}
-			standingSince.reset();
-			lastPutDown.reset();
-			phase = Phase::kGettingUp;
-			revivedAt = a_now;
-			pausedGettingUp = {};
-			standAskedAt.reset();
-			standUpAsksNow = 0;
+			BeginGettingUp(a_now);
 			++revives;
 			helpedUpAt.push_back(a_now);
 			++fightRevives;
 			return true;
 		}
+
+		// The server's word that the whole group starts again (see the class). a_number: the down it is for, by our own count
+		// (downs). a_moved: a move of our player was asked for just now (Facts::landed says when it is done); else they get
+		// up where they lie. False: not for us any more, and nothing is changed.
+		bool StartAgain(std::uint32_t a_number, bool a_moved, Clock::time_point a_now)
+		{
+			if (!MayStartAgain(a_number)) {
+				return false;
+			}
+			++startsAgain;
+			if (a_moved) {
+				standingSince.reset();
+				lastPutDown.reset();
+				phase = Phase::kMoving;
+				movingFor = {};
+			} else {
+				BeginGettingUp(a_now);
+			}
+			return true;
+		}
+		// Asked before the player is moved.
+		[[nodiscard]] bool MayStartAgain(std::uint32_t a_number) const { return phase == Phase::kDown && !giveUp && a_number == downs; }
 
 		// After a Revive that stood us up: what the player is told of the rules (the last revive, the cooldown).
 		[[nodiscard]] Step AfterRevive(Clock::time_point a_now) const
@@ -762,8 +816,8 @@ namespace DownRules
 		}
 
 		[[nodiscard]] Phase Now() const { return phase; }
-		// On the ground: down, or helped and getting up (friends are told the real health, DownRules::StatusHealth).
-		[[nodiscard]] bool IsDown() const { return phase == Phase::kDown || phase == Phase::kGettingUp; }
+		// On the ground: down, taken to the group's new start, or helped and getting up (friends are told the real health, DownRules::StatusHealth).
+		[[nodiscard]] bool IsDown() const { return phase == Phase::kDown || phase == Phase::kMoving || phase == Phase::kGettingUp; }
 		// No save may be made (AutoSaveRules::SaveGate): on the ground, or bled out and not yet loaded or stood up. A save
 		// of any of these would load with the player down, and stand them up as if helped. Up (the cooldown too), saves
 		// as ever.
@@ -789,6 +843,8 @@ namespace DownRules
 		std::uint32_t downs = 0;
 		std::uint32_t revives = 0;
 		std::uint32_t bleedOuts = 0;
+		std::uint32_t startsAgain = 0;     // new starts with the whole group (StartAgain)
+		std::uint32_t movesLost = 0;       // of those, the move didn't come in time: got up all the same
 		std::uint32_t everybodyDowns = 0;  // of those, ended early: nobody was left to help
 		std::uint32_t killRetries = 0;
 		std::uint32_t standUps = 0;  // times the game stood the player up while they waited for help
@@ -991,19 +1047,24 @@ namespace DownRules
 			}
 		}
 
-		// Down while a script keeps the player essential (see the class): stood up as from a help-up (the engine's own end of
-		// the down, then the rest of a get-up), without counting a revive.
-		void KeptUp(Step& a_step, Clock::time_point a_now)
+		void BeginGettingUp(Clock::time_point a_now)
 		{
 			phase = Phase::kGettingUp;
-			giveUp = false;
 			standingSince.reset();
 			lastPutDown.reset();
-			keptDownFor.reset();
 			revivedAt = a_now;
 			pausedGettingUp = {};
 			standAskedAt.reset();
 			standUpAsksNow = 0;
+		}
+
+		// Down while a script keeps the player essential (see the class): stood up as from a help-up (the engine's own end of
+		// the down, then the rest of a get-up), without counting a revive.
+		void KeptUp(Step& a_step, Clock::time_point a_now)
+		{
+			BeginGettingUp(a_now);
+			giveUp = false;
+			keptDownFor.reset();
 			a_step.stayDown = false;
 			a_step.keptUp = true;
 			++keptUps;
@@ -1034,6 +1095,7 @@ namespace DownRules
 		bool toldEverybody = false;  // this down's player knows that everybody is down, and was told nothing of help
 		Clock::time_point downSince{};
 		Clock::time_point revivedAt{};
+		Clock::duration   movingFor{};        // on the way to the group's new start, for this long with the game running
 		Clock::duration   pausedGettingUp{};  // of the time since revivedAt, how long the game was paused
 		Clock::time_point lastFrame{};
 		Clock::time_point killedAt{};

@@ -404,6 +404,7 @@ namespace Protocol
 	//   251       what waits of a friend's builds while the host is away (kWaitingPieces)
 	//   252       the next free value. 254 is kept for something sent very often; past it, take 256 and up.
 	//   256, 257  high fives, hugs and holding hands (kReportTogether, kTogether)
+	//   258       the whole group down (kGroupDown)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -610,6 +611,7 @@ namespace Protocol
 		kPingWordOf = 242,        // what another player's ping means, or that it is gone (PingWord, with their id)
 		kReportTogether = 256,    // (client -> server) the sender asks a friend for a high five, a hug or to hold hands, answers, or stops (Together)
 		kTogether = 257,          // a friend asks for one, or one begins or is over, to the two alone (Together, with the friend's id)
+		kGroupDown = 258,         // both ways: where our downed player lies and the safe spot our game knows; and to that player alone: everybody is down, start again there (GroupDown)
 	};
 
 	enum StateFlags : std::uint8_t
@@ -868,6 +870,9 @@ namespace Protocol
 		// Who may build at the host's settlements (0.37.0, the byte after creatureKillMoves). For one who may, sharedWorkshopEdit
 		// goes on saying whether they may also scrap, store, move and repair; the server refuses every request of one who may not.
 		BuildRule whoBuilds = BuildRule::kEveryone;
+		// With everybody down, the group starts again together at the last safe spot instead of each one dying and loading
+		// (common/GroupBook.h; bGroupRestart; off; the byte after whoBuilds).
+		bool groupRestart = false;
 
 		// Limits: what an ini or the wire may ask for is brought within them (Clamped).
 		static constexpr std::uint16_t MIN_BLEED_OUT = 5, MAX_BLEED_OUT = 600;
@@ -3328,6 +3333,42 @@ namespace Protocol
 	inline constexpr int PING_SERVER_BURST = 2;
 	inline constexpr int PING_WORD_BURST = 4;
 
+	struct GroupPoint
+	{
+		float x = 0, y = 0, z = 0;
+
+		bool operator==(const GroupPoint&) const = default;
+	};
+
+	// The whole group down (the server's book: common/GroupBook.h). kOffer, from a game whose player is down: the interior
+	// cell or the worldspace they lie in, where in it, and the last safe spot there its game knows (spot; at and heading),
+	// which may be on this side of something that shut behind them (shut). Said again when it changes. kStart, from the server
+	// to one player: start again at that spot, or, with none, get up where you lie. A place the reader lacks reads 0 and 0.
+	struct GroupDown
+	{
+		enum Kind : std::uint8_t
+		{
+			kOffer = 0,
+			kStart = 1,
+		};
+		std::uint8_t  kind = kOffer;
+		std::uint32_t number = 0;  // which of its downs, by the player's own game; a start says the offer's again
+		std::uint32_t cell = 0;
+		std::uint32_t worldspace = 0;
+		GroupPoint    lies;
+		bool          spot = false;
+		bool          shut = false;
+		GroupPoint    at;
+		float         heading = 0;
+
+		[[nodiscard]] bool IsFinite() const
+		{
+			return InWorld(lies.x) && InWorld(lies.y) && InWorld(lies.z) && InWorld(at.x) && InWorld(at.y) && InWorld(at.z) && std::isfinite(heading);
+		}
+
+		bool operator==(const GroupDown&) const = default;
+	};
+
 	// High fives, hugs and holding hands (common/TogetherBook.h, src/game/TogetherRules.h).
 	enum class TogetherKind : std::uint8_t
 	{
@@ -4313,6 +4354,7 @@ namespace Protocol
 		a_w.U8(rules.perPlayerLoot ? 1 : 0);  // 0.25.0
 		a_w.U8(rules.creatureKillMoves ? 1 : 0);  // 0.37.0
 		a_w.U8(static_cast<std::uint8_t>(rules.whoBuilds));  // 0.37.0
+		a_w.U8(rules.groupRestart ? 1 : 0);
 	}
 
 	// WriteRules' bytes, clamped (a rule the wire names past the known ones becomes its default, as any other out-of-range
@@ -4345,6 +4387,7 @@ namespace Protocol
 		rules.perPlayerLoot = a_r.U8() != 0;  // 0.25.0
 		rules.creatureKillMoves = a_r.U8() != 0;  // 0.37.0
 		rules.whoBuilds = static_cast<BuildRule>(a_r.U8());  // 0.37.0
+		rules.groupRestart = a_r.U8() != 0;
 		return rules.Clamped();
 	}
 
@@ -8482,6 +8525,42 @@ namespace Protocol
 		msg.playerId = r.U32();
 		msg.word = r.U8();
 		return r.Ok() && r.AtEnd() ? std::optional{ msg } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const GroupDown& a_msg)
+	{
+		Writer w{ MessageType::kGroupDown };
+		w.U8(a_msg.kind);
+		w.U32(a_msg.number);
+		w.U32(a_msg.cell);
+		w.U32(a_msg.worldspace);
+		w.U8(static_cast<std::uint8_t>((a_msg.spot ? 1 : 0) | (a_msg.shut ? 2 : 0)));
+		for (const auto v : { a_msg.lies.x, a_msg.lies.y, a_msg.lies.z, a_msg.at.x, a_msg.at.y, a_msg.at.z, a_msg.heading }) {
+			w.F32(v);
+		}
+		return w.Data();
+	}
+
+	// None for a kind or a flag there isn't, or a place no world has.
+	inline std::optional<GroupDown> DecodeGroupDown(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		GroupDown msg;
+		msg.kind = r.U8();
+		msg.number = r.U32();
+		msg.cell = r.U32();
+		msg.worldspace = r.U32();
+		const auto flags = r.U8();
+		msg.spot = (flags & 1) != 0;
+		msg.shut = (flags & 2) != 0;
+		for (auto* v : { &msg.lies.x, &msg.lies.y, &msg.lies.z, &msg.at.x, &msg.at.y, &msg.at.z, &msg.heading }) {
+			*v = r.F32();
+		}
+		if (!r.Ok() || !r.AtEnd() || msg.kind > GroupDown::kStart || flags > 3 || !msg.IsFinite()) {
+			return std::nullopt;
+		}
+		return msg;
 	}
 
 	inline std::vector<std::uint8_t> Encode(const Together& a_msg, MessageType a_type)

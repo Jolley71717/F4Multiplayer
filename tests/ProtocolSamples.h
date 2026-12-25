@@ -566,6 +566,8 @@ namespace ProtocolSamples
 			kit.kit.push_back(LentItem{ .slot = 2, .base = 0x00075FE4, .health = 0.25f, .core = true });
 			s.push_back({ "FrameKit", Encode(kit, type), D(DecodeFrameKit), false });
 		}
+		s.push_back({ "GroupDown(offer)", Encode(GroupDown{ .kind = GroupDown::kOffer, .number = 3, .cell = 0x0001A2B3, .lies = { 10.0f, 20.0f, 30.0f }, .shut = true }), D(DecodeGroupDown) });
+		s.push_back({ "GroupDown(start)", Encode(GroupDown{ .kind = GroupDown::kStart, .number = 3, .worldspace = 0x0000003C, .spot = true, .at = { -59420.5f, 72560.25f, 6174.0f }, .heading = 1.5f }), D(DecodeGroupDown) });
 		for (const auto type : { MT::kReportTogether, MT::kTogether }) {
 			s.push_back({ "Together(ask)", Encode(Together{ TogetherWord::kAsk, TogetherKind::kHug, 2, 0, 7 }, type), D(DecodeTogether) });
 			s.push_back({ "Together(begun)", Encode(Together{ TogetherWord::kBegun, TogetherKind::kHands, 2, 5, 7 }, type), D(DecodeTogether) });
@@ -747,6 +749,7 @@ namespace ProtocolSamples
 		case MT::kWaitingPieces:
 		case MT::kReportTogether:
 		case MT::kTogether:
+		case MT::kGroupDown:
 		case MT::kHostInfo:
 		case MT::kObjectHeld:
 		case MT::kObjectRested:

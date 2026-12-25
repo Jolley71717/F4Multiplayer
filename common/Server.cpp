@@ -23,6 +23,7 @@
 #include "RadioBook.h"
 #include "ReportBook.h"
 #include "TogetherBook.h"
+#include "GroupBook.h"
 #include "RewardBook.h"
 #include "WaitingBuilds.h"
 #include "WorkshopPace.h"
@@ -88,6 +89,7 @@ namespace
 		}
 	};
 
+	constexpr auto LOAD_LIMIT = std::chrono::seconds(60);  // a load no state ended is over then, as the games have it (LoadingNotice::LIMIT)
 	constexpr auto TICK_INTERVAL = std::chrono::milliseconds(16);  // ~60 Hz relay of new player states
 	constexpr int  MAX_STATES_PER_SECOND = 60;                     // player states (sent at 30 Hz)
 	constexpr int  MAX_ACTOR_BATCHES_PER_SECOND = 120;             // NPC state batches (20 Hz, one per 64 NPCs)
@@ -418,6 +420,14 @@ namespace
 		bool                       welcomed = false;
 		bool                       kicked = false;
 		bool                       hasState = false;
+		// Their game loads (Protocol::Loading): until a state numbered after this one comes, or LOAD_LIMIT is over. Their health
+		// is told again only by the first status after it.
+		std::optional<std::uint32_t> loadAfter;
+		Clock::time_point          loadAt{};
+		bool                       healthTold = false;
+		Clock::time_point          downedAt{};   // their status says they are down, since then
+		Clock::duration            downedFor{};  // and for so long at most
+		[[nodiscard]] bool         Loads(Clock::time_point a_now) const { return loadAfter && a_now - loadAt <= LOAD_LIMIT; }
 		bool                       stateDirty = false;
 		// Asked for the world state once too often: it goes when their budget refills, from owedFrom on.
 		// Until then their container changes aren't echoed to them (the world state carries them, in order).
@@ -439,6 +449,8 @@ namespace
 		Clock::time_point          statusAt{};  // when it came
 		// Their pings and the words about them (Protocol::PingWord), and whether a ping of theirs is up for a word to be about.
 		TokenBucket                pings{ Protocol::PING_SERVER_BURST, 1.0 / std::chrono::duration<double>(Protocol::PING_SERVER_GAP).count() };
+		// For the whole group down (common/GroupBook.h).
+		TokenBucket                groupOffers{ 8.0, 2.0 };
 		TokenBucket                togetherAsks{ Protocol::TOGETHER_ASK_BURST, 0.5 };
 		TokenBucket                pingWords{ Protocol::PING_WORD_BURST, 2.0 / std::chrono::duration<double>(Protocol::PING_SERVER_GAP).count() };
 		bool                       pingRefused = false;  // their last one was not passed on
@@ -2284,8 +2296,11 @@ void Server::Run()
 			}
 		}
 	};
+	// The whole group down (common/GroupBook.h): where each downed player's game would start them again.
+	GroupBook groupDown;
 	// A player is gone, or their game holds another world now.
 	const auto endTogether = [&](const Player& a_player, ConnectionKey a_except) {
+		groupDown.Up(a_player.id);
 		std::vector<TogetherBook::Word> words;
 		together.Away(a_player.id, words);
 		sayTogether(words, a_except);
@@ -2988,6 +3003,9 @@ void Server::Run()
 		}
 		a_player.state = *state;
 		a_player.hasState = true;
+		if (a_player.loadAfter && state->sequence > *a_player.loadAfter) {
+			a_player.loadAfter.reset();
+		}
 		a_player.stateDirty = true;
 	};
 
@@ -6250,8 +6268,16 @@ void Server::Run()
 		// The session's NPC level and legendary chance follow the players' levels and difficulties: looked at again only
 		// when this status brings a new one (a status comes several times a second from each player).
 		const bool levelled = !a_player.status || a_player.status->level != status->level || a_player.status->legendaryMult != status->legendaryMult;
+		const bool wasDown = a_player.status && a_player.status->downed;
 		a_player.status = *status;
 		a_player.statusAt = Clock::now();
+		a_player.healthTold = !a_player.Loads(a_player.statusAt);
+		if (status->downed && !wasDown) {
+			a_player.downedAt = a_player.statusAt;
+			a_player.downedFor = std::chrono::seconds{ options.rules.Clamped().bleedOutSeconds };  // a down ends under the rules it began with
+		} else if (!status->downed && wasDown) {
+			groupDown.Up(a_player.id);
+		}
 		broadcast(Protocol::Encode(*status, Protocol::MessageType::kPlayerStatus), true, a_player.key);
 		if (levelled) {
 			updateSessionLevel(0);
@@ -6271,6 +6297,11 @@ void Server::Run()
 			return;
 		}
 		endTogether(a_player, 0);
+		if (!a_player.hasState || a_player.state.sequence <= loading->lastSequence) {  // else they are back from it already
+			a_player.loadAfter = loading->lastSequence;
+			a_player.loadAt = Clock::now();
+			a_player.healthTold = false;
+		}
 		loading->playerId = a_player.id;
 		broadcast(Protocol::Encode(*loading, Protocol::MessageType::kPlayerLoading), true, a_player.key);
 	};
@@ -6388,6 +6419,45 @@ void Server::Run()
 		std::vector<TogetherBook::Word> words;
 		together.Hear(a_player.id, *message, now, words);
 		sayTogether(words, 0);
+	};
+
+	// Where a downed player lies and the safe spot their game knows.
+	const auto handleGroupDown = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		if (const auto word = Protocol::DecodeGroupDown(a_data); word && word->kind == Protocol::GroupDown::kOffer && a_player.groupOffers.Take(Clock::now())) {
+			groupDown.Offer(a_player.id, *word);
+		}
+	};
+
+	// Everybody down, and nobody left to help: each one's own game is told where they start again.
+	const auto startGroupAgain = [&](Clock::time_point a_now) {
+		if (!options.rules.groupRestart || !options.rules.revive) {
+			groupDown.Clear();
+			return;
+		}
+		std::vector<GroupBook::Seen> seen;
+		for (const auto& [key, player] : players) {
+			if (!player.welcomed || player.kicked) {
+				continue;
+			}
+			GroupBook::Seen one{ .player = player.id, .inWorld = player.hasState && player.status.has_value() };
+			const bool      known = player.status && player.healthTold && !player.Loads(a_now);
+			one.waiting = known && player.status->downed;
+			one.dead = known && !player.status->downed && player.status->health == 0;
+			one.away = !known || player.status->menu != Protocol::MenuKind::kNone;
+			if (one.waiting) {
+				one.left = std::chrono::duration_cast<std::chrono::seconds>(player.downedFor - (a_now - player.downedAt));
+			}
+			seen.push_back(one);
+		}
+		for (const auto& start : groupDown.Tick(seen, a_now)) {
+			if (const auto to = playerById(start.player)) {
+				log(std::format("server: everybody is down: player {} starts again {}", start.player, start.word.spot ? "at a safe spot" : "where they lie"));
+				send(to->key, Protocol::Encode(start.word), true);
+			}
+		}
 	};
 
 	// The name a player asked for last (pendingName) becomes theirs and is told to the others, two a second at most:
@@ -8258,6 +8328,9 @@ void Server::Run()
 		case MessageType::kReportPiece:
 			handleReportPiece(a_player, a_data);
 			break;
+		case MessageType::kGroupDown:
+			handleGroupDown(a_player, a_data);
+			break;
 		case MessageType::kReportTogether:
 			handleTogether(a_player, a_data);
 			break;
@@ -8463,6 +8536,7 @@ void Server::Run()
 			together.Tick(now, words);
 			sayTogether(words, 0);
 		}
+		startGroupAgain(now);
 		if (now >= waitingNext) {
 			// What waits for the host's game, asked of it again: one thing at a time at each settlement.
 			waitingNext = now + WaitingBuilds::PACE;

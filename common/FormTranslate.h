@@ -737,6 +737,17 @@ namespace FormTranslate
 		case MessageType::kPinged:
 			Apply<Ping>(a_packet, ctx, DecodePing, [&](Ping& m) { return detail::MapPing(ctx, m); }, typed);
 			break;
+		// The whole group down: a place the reader lacks reads nowhere (nobody else is there, and one told so gets up where they lie).
+		case MessageType::kGroupDown:
+			Apply<GroupDown>(a_packet, ctx, DecodeGroupDown, [&](GroupDown& m) {
+				if (!ctx.Place(m.cell, m.worldspace)) {
+					m.cell = m.worldspace = 0;
+					++out.fields;
+					ctx.changed = true;
+				}
+				return true;
+			}, plain);
+			break;
 		case MessageType::kReportQuestDone:
 		case MessageType::kQuestDone:
 			Apply<QuestDone>(a_packet, ctx, DecodeQuestDone, [&](QuestDone& m) { return ctx.Key(m.quest); }, typed);

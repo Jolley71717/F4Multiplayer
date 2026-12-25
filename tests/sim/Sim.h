@@ -1866,6 +1866,9 @@ namespace Sim
 		case MT::kWaitingPieces:  // our own pieces that wait for the host's game, or that it made
 			unless(Protocol::DecodeWaitingPieces(a_data).has_value());
 			break;
+		case MT::kGroupDown:  // everybody is down: where we start again
+			unless(Protocol::DecodeGroupDown(a_data).has_value());
+			break;
 		case MT::kTogether:  // a high five, a hug or holding hands, asked, begun or over
 			unless(Protocol::DecodeTogether(a_data).has_value());
 			break;

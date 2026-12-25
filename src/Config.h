@@ -292,6 +292,9 @@ namespace Config
 		// Who may build at the host's settlements (sWhoBuilds, Protocol::BuildRule): 0 everyone, 1 the friends the host chose
 		// (Host controls; the session keeps them), 2 the host alone. The host's rule, and it counts at once as it changes.
 		std::uint8_t whoBuilds = 0;
+		// The host's rule (Protocol::SessionRules::groupRestart): with everybody down, the group starts again together. No key
+		// of the ini reads it yet: bGroupRestart comes with the game's half, which does it.
+		bool groupRestart = false;
 
 		// A freeze this long (seconds without the game reading its window messages; a save, a load or a
 		// loading screen gets four times as long) is logged with a short report of where the game was
