@@ -1360,14 +1360,22 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "$1" = selftest ]; then
 	t "baseline: a metric with no tolerance" "$(bk 'untol[host]')" UNCHECKED
 	t "baseline: the gate" "$(tail -1 "$bl/diff.tsv")" "GATE: FAIL 13 regressions, 2 fixed, 3 inconclusive"
 	# the rerun of the inconclusive checks' steps: judged again from it where it has them
+	# the reruns re-measure a counter, so they get a run file for it too (the counters live there, as in the first runs)
 	bl_side_mk "$A/rerun" "$(bl_rows x 'PASS|join|pass-rig|x' 'PASS|join|rig-pass|x')" "join${T}60"
+	mkdir -p "$A/rerun/run"; printf '%s\n' 'COUNTER host snapBacks 1' > "$A/rerun/run/run-final-121000.txt"
 	bl_side_mk "$B/rerun" "$(bl_rows x 'PASS|join|pass-rig|x' 'FAIL|join|rig-pass|now it fails')" "join${T}60"
+	mkdir -p "$B/rerun/run"; printf '%s\n' 'COUNTER host snapBacks 9' > "$B/rerun/run/run-final-121000.txt"
 	bl_compare "$A" "$B" > "$bl/diff2.tsv"
 	bk2() { awk -F'\t' -v k="$1" '$3 == k { print $1 "|" $6; exit }' "$bl/diff2.tsv"; }
 	t "baseline: rerun, PASS on both now" "$(bk2 join::pass-rig)" "SAME|after a rerun"
 	t "baseline: rerun, the candidate fails it" "$(bk2 join::rig-pass)" "REGRESSION|after a rerun: now it fails"
 	t "baseline: rerun, made on neither side" "$(bk2 join::pass-missing)" "INCONCLUSIVE|the rerun made it on neither side; not made by the candidate"
-	t "baseline: the gate after the rerun" "$(tail -1 "$bl/diff2.tsv")" "GATE: FAIL 14 regressions, 2 fixed, 1 inconclusive"
+	t "baseline: a metric the first run left SAME but the rerun made worse, judged from the rerun" \
+		"$(awk -F'\t' '$3 == "snapBacks[host]" { print $1, $4, $5 }' "$bl/diff2.tsv")" "REGRESSION 1 9"
+	t "baseline: ... and says so in the note" \
+		"$(awk -F'\t' '$3 == "snapBacks[host]" { print $6 }' "$bl/diff2.tsv" | grep -c ', from the rerun')" 1
+	t "baseline: the gate counts the rerun's regression too, a check and the metric" \
+		"$(tail -1 "$bl/diff2.tsv")" "GATE: FAIL 15 regressions, 2 fixed, 1 inconclusive"
 	rm -rf "$A/rerun" "$B/rerun"
 	# the gate's other two reasons, and a pass
 	t "baseline: a build against itself, 1 inconclusive of 1 allowed" "$(bl_compare "$A" "$A" | tail -1)" "GATE: PASS 0 regressions, 0 fixed, 1 inconclusive"
