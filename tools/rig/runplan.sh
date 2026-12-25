@@ -1004,6 +1004,8 @@ fi
 # the plan's `hostini` lines: a setting only a new session reads, set before the game starts (the same restore puts it back)
 for x in "${PLAN_INI[@]}"; do
 	k=${x%% *}; v=${x#* }
+	# a setting newer than the ini on this machine (a mod update never writes into it): added at the end for the run
+	grep -qiE "^[[:blank:]]*$k[[:blank:]]*=" "$HOST_INI" || { printf "\n%s = %s\n" "$k" "$v" >> "$HOST_INI"; warn "hostini $k" "the host's F4Multiplayer.ini had no $k line: added for this run"; }
 	ini_set "$HOST_INI" "$k" "$v" || { rig_fault setup "hostini $k" "the host's F4Multiplayer.ini has not exactly one $k line"; exit 3; }
 done
 # the plan's `newsession`: the host's saved sessions are put aside, so its game starts one with no quest, death or container in it.
