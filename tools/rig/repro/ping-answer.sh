@@ -32,11 +32,12 @@ for w in host vm; do _ws_in $w && ws_leave $w; dc $w "sneak off" >/dev/null; dc 
 p=$(pos_of host); rwalk vm $(awk -v p="$p" 'BEGIN { split(p, a, " "); printf "%.0f %.0f", a[1] + 160, a[2] }') 60
 
 dc host "console player.setangle x 12" >/dev/null; sleep 0.8; dc host 'party ping' >/dev/null; wait_for 4 has vm $H 'coming=0' || verdict VOID "the host's ping did not reach the friend: $(mark host $H) / $(dc vm party | cut -c1-300)"
-aim_mark vm $H; rmark vm answer; dc vm 'party ping' >/dev/null; hs=$(says host); vs=$(says vm)
+aim_mark vm $H; rmark vm answer; dc vm 'party ping' >/dev/null; { says host > "$REPRO_OUT/host.txt" & }; W1=$!; { says vm > "$REPRO_OUT/vm.txt" & }; W2=$!
+wait_for 4 has host $H "coming=1"; mh=$(mark host $H); wait_for 3 has vm $H "coming=1"; mv=$(mark vm $H); oh=$(mark host $V); ov=$(mark vm $V); shot answered; wait $W1 $W2; hs=$(cat "$REPRO_OUT/host.txt"); vs=$(cat "$REPRO_OUT/vm.txt")
 rsince vm answer | grep -q 'Party: on our way to player' || verdict VOID "the tap did not find the host's mark: $(rsince vm answer | grep 'Party: ' | tail -2 | cut -c20-200 | paste -sd/ -)"
-for w in host vm; do has $w $H 'coming=1' || bad "$w counts nobody coming: $(mark $w $H)"; none $w $V || bad "$w shows a ping of the friend's own: $(mark $w $V)"; done
+for m in "$mh" "$mv"; do grep -q "coming=1" <<<"$m" || bad "nobody counted as coming: host $mh, friend $mv"; done; [ -z "$oh$ov" ] || bad "a ping of the friend's own is up: $oh $ov"
 grep -qi 'on my way to your mark' <<<"$hs" || bad "the host's screen did not say it: $hs"; grep -qi 'on your way to' <<<"$vs" || bad "the friend's screen did not say it: $vs"
-say "answered. the host reads: $hs | the friend reads: $vs | $(mark host $H) $(mark vm $H)"; shot answered
+say "answered. the host reads: $hs | the friend reads: $vs | $mh $mv"
 
 wait_for 20 none vm $H || bad "the host's ping never ran out"; dc host 'party ping' >/dev/null; wait_for 4 has vm $H 'coming=0' || verdict VOID "$BAD the host's second ping did not reach the friend, or came with an answer already"
 aim_mark vm $H; dc vm 'party enemy' >/dev/null; wait_for 4 has host $V 'means=1 ' || bad "a double tap on the mark made no enemy ping: $(dc host party | cut -c1-300)"

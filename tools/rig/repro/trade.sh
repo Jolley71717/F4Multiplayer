@@ -54,13 +54,14 @@ back() { for w in host vm; do in_menu $w && dc $w "pad button b 100" >/dev/null;
 on_end back
 clean; dc vm "draw off" >/dev/null; dc host "draw off" >/dev/null
 
-for FROM in host vm; do
+MODE=${1:-}
+for FROM in $([ "$MODE" = rest ] || echo host vm); do
 	TO=$(other_game $FROM); say "---- $FROM gives"; clean
 	for i in $ITEMS; do dc $FROM "console player.additem $i ${GIVE[$i]}" >/dev/null; done; dc $FROM "console player.equipitem $DRESS" >/dev/null; sleep 2
 	declare -A F0=() T0=(); for i in $ITEMS; do F0[$i]=$(has $FROM $i); T0[$i]=$(has $TO $i); done
 	S0=$(sums); M0=$(dc $FROM "itemmods $GUN" | cut -c1-300); rmark $TO got; rmark $FROM gave; say "before: $(each)"
 	open_window $FROM; declare -A PUT=(); for i in $ITEMS; do put $FROM $i && PUT[$i]=$((F0[$i] - $(has $FROM $i))); done
-	shut $FROM; t=""; for k in 1 2 3 4 5 6 7 8; do t="$t|$(rhud $TO)"; sleep 0.5; done; sleep 2
+	shut $FROM; t=""; for k in $(seq 1 24); do t="$t|$(rhud $TO)"; grep -q "gave you" <<<"$t" && break; sleep 0.5; done; sleep 2
 	say "after: $(each); $TO's screen: $(tr '|' '\n' <<<"$t" | sort -u | grep . | paste -sd/ - | cut -c1-200)"
 	for i in $ITEMS; do [ "$(has $TO $i)" = $((T0[$i] + ${PUT[$i]:-0})) ] || bad "$TO has $(has $TO $i) ${WHAT[$i]}, not $((T0[$i] + ${PUT[$i]:-0}))"; done
 	[ "$(sums)" = "$S0" ] || bad "the counts together were $S0 and are $(sums)"
@@ -68,6 +69,7 @@ for FROM in host vm; do
 	grep -q 'gave you' <<<"$t" || bad "$TO's screen said nothing of the gift"
 done
 
+if [ "$MODE" != rest ]; then
 # A quest item: the Distress Pulser of the quest BoS301, given by the quest's own stage 155 on the host. It must stay the host's
 say "---- a quest item"; clean; c0=$(dc host "contents 00000014" | grep -oE '[0-9A-F]{8} ?x[0-9]+' | cut -c1-8 | sort -u)
 dc host "console startquest 000AE51C" >/dev/null; sleep 4; dc host "console setstage 000AE51C 155" >/dev/null; sleep 8
@@ -75,18 +77,20 @@ Q=$(comm -13 <(echo "$c0") <(dc host "contents 00000014" | grep -oE '[0-9A-F]{8}
 WHAT[$Q]="quest item"; NAMES[$Q]='.*(Distress|Pulser).*'; q0=$(has host $Q); q1=$(has vm $Q); rmark host quest; say "the host has the quest item $Q: $q0, the friend $q1 (console startquest, setstage)"
 dc host "console player.additem $GUN 1" >/dev/null; sleep 1; g=$(has vm $GUN); open_window host; put host $GUN
 if to_row host $Q; then
-	put host $Q; shut host; t=""; for k in 1 2 3 4 5 6; do t="$t|$(rhud host)"; sleep 0.5; done; sleep 2; say "the host's screen: $(tr '|' '\n' <<<"$t" | sort -u | grep . | paste -sd/ - | cut -c1-240)"
+	pad host "button a 100"; grep -q "cannot be removed" <<<"$(rhud host)" && say "the game itself refuses it: Quest Items cannot be removed"; shut host; t=""; for k in 1 2 3 4 5 6; do t="$t|$(rhud host)"; sleep 0.5; done; sleep 2; say "the host's screen: $(tr '|' '\n' <<<"$t" | sort -u | grep . | paste -sd/ - | cut -c1-240)"
 	rsince host quest | grep "Trades:" | tail -4 | cut -c20-240 | while read -r l; do say "  $l"; done
 else say "the window doesn't list the quest item, so it can't be put in"; shut host; sleep 4; fi
 [ "$(has host $Q)" = "$q0" ] || bad "the host has $(has host $Q) of the quest item, had $q0"; [ "$(has vm $Q)" = "$q1" ] || bad "the friend has $(has vm $Q) of the quest item, had $q1"
 [ "$(has vm $GUN)" = $((g + 1)) ] || bad "the gun put in beside the quest item did not reach the friend"; say "after: the quest item $(has host $Q)/$(has vm $Q), $(each)"
+
+fi
 
 # A save with the window open: the friend's, by its own F5, or by the console when the window takes no F5
 say "---- a save with the window open"; clean; dc vm "console player.additem $GUN 1" >/dev/null; dc vm "console player.additem $AMMO 40" >/dev/null; sleep 2; S0=$(sums); say "before: $(each)"; A=$(has vm $GUN)
 open_window vm; put vm $GUN; rmark vm save
 rquicksave vm || { dc vm "console save F4MPRigTrade" >/dev/null; sleep 6; }
 say "saved: $(rsince vm save | grep -E 'Save: .* written|Trades: the window closed' | cut -c1-220 | paste -sd/ -)"
-rsince vm save | grep -qE 'Save: .* written' || verdict VOID "$BAD no save was written with the window open"
+rsince vm save | grep -qE "Save: .* written" || { say "the game writes no save while the window is open (F5, then the console); closed now, which gives the gun"; shut vm; sleep 5; [ "$(has vm $GUN)" = $((A - 1)) ] || bad "the friend still has $(has vm $GUN) guns, had $A"; [ "$(sums)" = "$S0" ] || bad "the counts changed: $S0 to $(sums)"; rquicksave vm || verdict VOID "$BAD the friend's quick save was not written"; A=$(has vm $GUN); }
 wait_for 5 out_menu vm || shut vm; sleep 3; say "after: $(each)"
 [ "$(has vm $GUN)" = "$A" ] || bad "after the save the friend has $(has vm $GUN) guns, had $A"; [ "$(sums)" = "$S0" ] || bad "the save changed the counts: $S0 to $(sums)"
 
