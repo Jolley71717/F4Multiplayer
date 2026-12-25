@@ -5,6 +5,7 @@
 #include "game/Dialogue.h"
 #include "game/GameStop.h"
 #include "game/Hud.h"
+#include "game/NpcNaming.h"
 #include "game/NpcSync.h"
 #include "game/Papyrus.h"
 #include "game/QuestSync.h"
@@ -203,6 +204,13 @@ namespace Companions
 			return name && *name ? std::string{ name } : std::string{ "?" };
 		}
 
+		// The same for a log line: a name a player typed stays out of it.
+		std::string LogNameOf(std::uint32_t a_id)
+		{
+			const auto name = NpcNaming::LogName(LoadedActor(a_id));
+			return name.empty() ? std::string{ "?" } : name;
+		}
+
 		std::string PlayerName(std::uint32_t a_playerId)
 		{
 			const auto name = RemotePlayers::NameOf(a_playerId);
@@ -251,7 +259,7 @@ namespace Companions
 			if (waiting.size() < 64 && waiting.insert(a_id).second) {
 				++dismissalsWaiting;
 				REX::INFO("Companions: {:08X} ({}) is player {}'s by the server's word, but their stand-in is not beside it here: it waits for them (at most {} s)", a_id,
-					NameOf(a_id), a_owner, std::chrono::duration_cast<std::chrono::seconds>(CompanionRules::OWNER_WAIT).count());
+					LogNameOf(a_id), a_owner, std::chrono::duration_cast<std::chrono::seconds>(CompanionRules::OWNER_WAIT).count());
 			}
 			return CompanionRules::OwnerAt::kAway;
 		}
@@ -405,7 +413,7 @@ namespace Companions
 				if (log) {
 					++followLines;
 					REX::INFO("Companions: follow check, our player in {}: our {} {:08X} ({}) is {} ({}), following={}, runs here={}", SpaceText(us), SlotName(held.slot), held.id,
-						NameOf(held.id), CompanionRules::AlongText(along), SpaceText(PlaceOf(actor)), FollowingNow(actor), NpcSync::RunsLocally(held.id));
+						LogNameOf(held.id), CompanionRules::AlongText(along), SpaceText(PlaceOf(actor)), FollowingNow(actor), NpcSync::RunsLocally(held.id));
 				}
 			}
 			for (const auto id : FriendsCompanions()) {
@@ -420,7 +428,7 @@ namespace Companions
 				if (log) {
 					++followLines;
 					REX::INFO("Companions: follow check, our player in {}: player {}'s companion {:08X} ({}) is here, {} us; its owner's stand-in is {} it ({}), following={}, runs here={}",
-						SpaceText(us), owner, id, NameOf(id), CompanionRules::AlongText(CompanionRules::AlongWith(us, place)), CompanionRules::AlongText(withOwner),
+						SpaceText(us), owner, id, LogNameOf(id), CompanionRules::AlongText(CompanionRules::AlongWith(us, place)), CompanionRules::AlongText(withOwner),
 						SpaceText(PlaceOfPlayer(owner)), FollowingNow(actor), NpcSync::RunsLocally(id));
 				}
 			}
@@ -467,18 +475,18 @@ namespace Companions
 			const auto        function = answer.restore ? RestoreCallName(answer.slot) : std::format("{}.{}", SCRIPT, DismissFunction(answer.slot));
 			if (!answer.ran) {
 				++(answer.restore ? restoreCallsCancelled : dismissCallsCancelled);
-				REX::WARN("Companions: the VM cancelled {} for {:08X} ({}); the {} alias holds {}", function, answer.id, NameOf(answer.id), SlotName(answer.slot), holds);
+				REX::WARN("Companions: the VM cancelled {} for {:08X} ({}); the {} alias holds {}", function, answer.id, LogNameOf(answer.id), SlotName(answer.slot), holds);
 				continue;
 			}
 			++(answer.restore ? restoreCallsRan : dismissCallsRan);
-			REX::INFO("Companions: the VM ran {} for {:08X} ({}); the {} alias holds {}", function, answer.id, NameOf(answer.id), SlotName(answer.slot), holds);
+			REX::INFO("Companions: the VM ran {} for {:08X} ({}); the {} alias holds {}", function, answer.id, LogNameOf(answer.id), SlotName(answer.slot), holds);
 		}
 		for (const auto& report : book.Look(HeldOrKept(quest), now, true)) {
-			REX::INFO("Companions: our {} {:08X} ({}); reported", report.recruited ? "aliases hold" : "aliases let go of", report.refId, NameOf(report.refId));
+			REX::INFO("Companions: our {} {:08X} ({}); reported", report.recruited ? "aliases hold" : "aliases let go of", report.refId, LogNameOf(report.refId));
 			outgoing.push_back(Protocol::Encode(report));
 		}
 		for (const auto id : book.GivenUp(now)) {
-			REX::WARN("Companions: {:08X} ({}) is still in our aliases after {} dismissals; left as it is", id, NameOf(id), CompanionRules::DISMISS_TRIES);
+			REX::WARN("Companions: {:08X} ({}) is still in our aliases after {} dismissals; left as it is", id, LogNameOf(id), CompanionRules::DISMISS_TRIES);
 		}
 		const bool aliasesEmpty = !Aliased(quest, aliasIds.companion) && !Aliased(quest, aliasIds.dogmeat);
 		const auto dropsBefore = book.RestoresDropped();
@@ -486,8 +494,8 @@ namespace Companions
 			const auto actor = LoadedActor(due->id);
 			if (!GameStop::Now() && actor && !Busy(actor) && Up(actor)) {
 				if (Restore(quest, actor, due->slot)) {
-					REX::INFO("Companions: {:08X} ({}) recruited again by {}: our recruit of {:08X} ({}) took its place and was refused", due->id, NameOf(due->id), RestoreCallName(due->slot),
-						due->refused, NameOf(due->refused));
+					REX::INFO("Companions: {:08X} ({}) recruited again by {}: our recruit of {:08X} ({}) took its place and was refused", due->id, LogNameOf(due->id), RestoreCallName(due->slot),
+						due->refused, LogNameOf(due->refused));
 				} else {
 					++restoreCallsRefused;
 				}
@@ -508,7 +516,7 @@ namespace Companions
 			// An NPC the aliases hold but the game can't find counts as a try: the aliases say otherwise next look, or it is given up on.
 			if (actor && Dismiss(quest, actor, due->slot)) {
 				++dismissCallsQueued;
-				REX::INFO("Companions: dismissing {:08X} ({}) by {}.{} (try {} of {}): player {}'s companion, not ours", due->id, NameOf(due->id), SCRIPT, DismissFunction(due->slot),
+				REX::INFO("Companions: dismissing {:08X} ({}) by {}.{} (try {} of {}): player {}'s companion, not ours", due->id, LogNameOf(due->id), SCRIPT, DismissFunction(due->slot),
 					due->attempt, CompanionRules::DISMISS_TRIES, book.OwnerOf(due->id).value_or(0));
 			} else {
 				++dismissCallsRefused;
@@ -521,7 +529,7 @@ namespace Companions
 	{
 		const auto now = Clock::now();
 		const auto word = book.OnOwner(a_owner, NpcSync::LocalPlayer(), now);
-		const auto name = NameOf(a_owner.refId);
+		const auto name = LogNameOf(a_owner.refId);
 		switch (word.verdict) {
 		case CompanionRules::Verdict::kNone:
 			break;

@@ -134,6 +134,7 @@ namespace CountedProtocol
 	COUNTED(DecodeMarkers)
 	COUNTED(DecodeNpcEquipment)
 	COUNTED(DecodeNpcIdentity)
+	COUNTED(DecodeNpcName)
 	COUNTED(DecodeObjectHold)
 	COUNTED(DecodeObjectRest)
 	COUNTED(DecodePieceDamages)

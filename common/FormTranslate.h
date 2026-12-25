@@ -789,6 +789,10 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		case MessageType::kReportNpcName:
+		case MessageType::kNpcName:
+			Apply<NpcName>(a_packet, ctx, DecodeNpcName, [&](NpcName& m) { return ctx.Key(m.refId); }, typed);
+			break;
 		case MessageType::kReportRackWeapons:
 		case MessageType::kRackWeapons:
 			// A weapon whose base, a mod or place has no ID on the other side is left out, as a drop of it would be; so is
