@@ -44,9 +44,9 @@ own_mark() {
 }
 # The mark with its longer text, filmed on the friend's screen from before the ping to after the answer
 film_answer() {
-	local o; bash "$STAGE/film/vmrec.sh" 25 >/dev/null 2>&1 & o=$!
-	sleep 5; dc host "pad stick r 0.2 0 100" >/dev/null; sleep 0.6; dc host "pad unplug" >/dev/null; sleep 0.4; dc host "console player.setangle x 8" >/dev/null; sleep 0.8; dc host 'party ping' >/dev/null; wait_for 4 has vm $H 'coming=0'; aim_mark vm $H; say "filmed: $(mark vm $H)"; dc vm 'party ping' >/dev/null; wait_for 4 has vm $H 'coming=1'; say "filmed: $(mark vm $H) $(dc vm 'net status' | grep -oE 'pinghud: [^;]*' | cut -c1-90)"
-	wait $o; sleep 5; scp -q -i "$VM_KEY" -o LogLevel=ERROR "$VM_SSH:C:/F4MP/rec.mp4" "$REPRO_OUT/answer.mp4" 2>/dev/null && say "the friend's screen: $REPRO_OUT/answer.mp4" || bad "no recording of the answer"
+	local t0=$SECONDS; bash "$STAGE/film/vmrec.sh" 25 >/dev/null 2>&1
+	sleep 1; dc host "pad stick r 0.2 0 100" >/dev/null; sleep 0.6; dc host "pad unplug" >/dev/null; sleep 0.4; dc host "console player.setangle x 8" >/dev/null; sleep 0.8; dc host 'party ping' >/dev/null; wait_for 4 has vm $H 'coming=0'; aim_mark vm $H; say "filmed: $(mark vm $H)"; dc vm 'party ping' >/dev/null; wait_for 4 has vm $H 'coming=1'; say "filmed: $(mark vm $H) $(dc vm 'net status' | grep -oE 'pinghud: [^;]*' | cut -c1-90)"
+	while [ $((SECONDS - t0)) -lt 36 ]; do sleep 1; done; scp -q -i "$VM_KEY" -o LogLevel=ERROR "$VM_SSH:C:/F4MP/rec.mp4" "$REPRO_OUT/answer.mp4" 2>/dev/null && say "the friend's screen: $REPRO_OUT/answer.mp4" || bad "no recording of the answer"
 }
 if [ "$MODE" = own ]; then film_answer; own_mark; [ -z "$BAD" ] || verdict YES "$BAD"; verdict NO "a tap on one's own mark takes it away in both games"; fi
 
