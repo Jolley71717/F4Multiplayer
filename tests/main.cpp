@@ -1,11 +1,13 @@
+#include "Selection.h"
 #include "Test.h"
 
 #include <atomic>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <exception>
+#include <string>
+#include <vector>
 
 #ifdef _WIN32
 #	ifndef WIN32_LEAN_AND_MEAN
@@ -140,12 +142,16 @@ int main(int a_argc, char** a_argv)
 	std::setvbuf(stdout, buffer, _IOFBF, sizeof buffer);
 	InstallCrashHandlers();
 
-	const char* filter = a_argc > 1 ? a_argv[1] : nullptr;
+	Test::Selection which;
+	if (const auto error = which.Read(std::vector<std::string>(a_argv + (a_argc > 0 ? 1 : 0), a_argv + a_argc)); !error.empty()) {
+		std::printf("%s\n%s\n", error.c_str(), Test::Selection::USAGE);
+		return 125;
+	}
 	int         run = 0;
 	int         failed = 0;
 	int         known = 0;  // known bugs still failing
 	for (const auto& test : Test::Cases()) {
-		if (filter && !std::strstr(test.name, filter)) {
+		if (!which.Takes(test.name)) {
 			continue;
 		}
 		++run;

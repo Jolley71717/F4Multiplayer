@@ -15,6 +15,20 @@ namespace Dialogue
 	// in. Deleting it now would leave the conversation without its speaker.
 	[[nodiscard]] bool Holds(RE::TESObjectREFR* a_ref);
 
+	// How a_ref holds the player's conversation: as the speaker of the open dialogue menu, or as an NPC in the scene they
+	// are in.
+	enum class Hold
+	{
+		kNone,
+		kSpeaker,
+		kScene,
+	};
+	[[nodiscard]] Hold HoldOf(RE::TESObjectREFR* a_ref);
+
+	// Whether that hold keeps a_ref claimed for us now (NpcSync's holding): the speaker always, an NPC of the player's scene
+	// only for SceneClaim::CLAIM_FOR past the later of the player entering it and the dialogue menu last being up.
+	[[nodiscard]] bool HoldsForClaim(RE::TESObjectREFR* a_ref);
+
 	// Whether a stage of a_quest set in this game is not reported now: a scene of the quest was stopped here lately
 	// (ForeignScene::Guard), so a stage its end set is not progress. a_remote: when a stage of it last came from another game.
 	[[nodiscard]] bool StageHeldBack(std::uint32_t a_quest, std::optional<std::chrono::steady_clock::time_point> a_remote);
@@ -33,19 +47,22 @@ namespace Dialogue
 
 	// Ends a conversation left open without its speaker (gone, disabled or deleted) and without its
 	// dialogue menu, when the plugin itself took that speaker out of the world (Removed): a friend's
-	// stand-in. One the game left open, and a quest's scene, are left to the game. Call every frame;
-	// out of dialogue it only checks that.
+	// stand-in. One the game left open, and a quest's scene, are left to the game. In a session, also ends a
+	// conversation that holds our player with input off and nothing moving, sooner when another game runs its speaker
+	// or its scene, the game's way (StalledDialogue.h).
+	// Call every frame; out of dialogue it only checks that.
 	void Frame();
 
 	// Ends the conversation the engine has open with a speaker, as a player ends one that lets them go: a_forced false asks
 	// the menu to cancel (Tab, its Goodbye: MenuInput), which the engine ends the conversation itself on; true ends it
-	// ourselves with the reset every conversation ends with, for one that took no cancel (a greeting that can't be skipped).
+	// ourselves the way the game's Goodbye does (MenuTopicManager::SpeakerShutMenu: the speaker let go, the player walked out of a
+	// dialogue scene, the reset), for one that took no cancel (a greeting that can't be skipped).
 	// For a conversation our game must not have (NpcSync, TalkOwner). The forced ending hides the menu only after the reset:
 	// a hide while the conversation still held the speaker crashed the game (MenuMessages). Empty when it went, else why not.
 	// Main thread.
 	std::string End(bool a_forced);
 
-	// Test (dev `dialogue reset`): ends the conversation as End(true) does (the reset every conversation ends with, which lets go of
+	// Test (dev `dialogue reset`): ends the conversation as End(true) does (the game's own end, whose reset lets go of
 	// its input layer and clears menuOpen, then the menu hidden: it stays up after the reset alone), and with
 	// a_overScene also clears overSceneActor, which a conversation ended out of turn can leave set. Returns
 	// the fields before and after.

@@ -1,0 +1,16 @@
+# batch-0351b.plan: what batch-0351.plan had no result for on 2026-12-24, on the same build.
+title  0.35.1: a real trade, and the greeting in Vault 81
+cell   SanctuaryExt
+restore latest
+
+step trade
+need vm 'net status' 'status=joined' rejoin
+run repro/fixes-0351.sh trade
+expect exit 0 -- the window of the trader opens once by a real choice and is never ended (#1199, #1203)
+
+step vault
+need vm 'net status' 'status=joined' rejoin
+dc host console coc Vault81 -- the host first, so its game runs Austin
+coc vm Vault81
+run repro/fixes-0351.sh vault
+expect exit 0 -- Austin greeting plays, or lets the friend go (#1199)

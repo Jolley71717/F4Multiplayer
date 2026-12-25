@@ -3819,56 +3819,6 @@ namespace QuestSync
 			Hud::Notify(Text::Format("quest.stuck", { { "quest", shown } }));
 		}
 
-		// An objective a stage taken after a higher one showed on a quest that is finished here (StageRules::LEFT_SHOWN:
-		// MQ204 5's MQ202 120, after a catch-up's MQ202 320): completed, as the quest's own end left the others. Asked again
-		// at most every LEFT_SHOWN_RETRY while it still reads shown (the console runs it a moment later), LEFT_SHOWN_TRIES
-		// times in all; if it still reads shown after that, one line says so and it is left alone until the session ends.
-		constexpr auto     LEFT_SHOWN_RETRY = 10s;
-		constexpr unsigned LEFT_SHOWN_TRIES = 3;
-		struct LeftShownAsk
-		{
-			Clock::time_point at;
-			unsigned          tries = 0;
-		};
-		std::unordered_map<std::uint64_t, LeftShownAsk> leftShownAsked;
-		void CompleteLeftShown(Clock::time_point a_now)
-		{
-			const auto handler = RE::TESDataHandler::GetSingleton();
-			if (!handler) {
-				return;
-			}
-			for (const auto& row : StageRules::LEFT_SHOWN) {
-				const auto quest = handler->LookupForm<RE::TESQuest>(row.quest, StageRules::FileName(static_cast<StageRules::File>(row.file)));
-				if (!quest || !(quest->data.flags & QUEST_COMPLETED)) {
-					continue;
-				}
-				for (const auto objective : quest->objectives) {
-					if (!objective || objective->index != row.objective ||
-						!StageRules::CompletesLeftShown(true, static_cast<std::int8_t>(objective->state))) {
-						continue;
-					}
-					const auto key = Key(quest->GetFormID(), row.objective);
-					auto&      asked = leftShownAsked[key];
-					if (asked.tries > LEFT_SHOWN_TRIES || (asked.tries > 0 && a_now - asked.at < LEFT_SHOWN_RETRY)) {
-						continue;
-					}
-					const char* name = quest->GetFullName();
-					if (asked.tries == LEFT_SHOWN_TRIES) {
-						++asked.tries;  // given up on: no more tries or lines this session
-						REX::WARN("QuestSync: {:08X} '{}' objective {} still reads shown after {} tries to complete it; leaving it for this session",
-							quest->GetFormID(), name ? name : "", row.objective, LEFT_SHOWN_TRIES);
-						continue;
-					}
-					++asked.tries;
-					asked.at = a_now;
-					REX::INFO("QuestSync: {:08X} '{}' is completed here, and its objective {} is shown again (a stage taken after a higher one showed it): completing it",
-						quest->GetFormID(), name ? name : "", row.objective);
-					ConsoleQueue::Run(std::format("setobjectivecompleted {:08X} {} 1", quest->GetFormID(), row.objective));
-					++repaired;
-				}
-			}
-		}
-
 		// A quest that was cut short here while a friend did the stage that completes it. Saves made before a catch-up kept its
 		// order have Out of Time (0001CC2A) so: stopped by DialogueConcordArea's 200, at its 1000, its 65 (Complete Quest) never
 		// done, so it stands in the Pip-Boy as an open quest for good. StageLog::StoppedAs says which quests, by their own data.
@@ -4693,7 +4643,6 @@ namespace QuestSync
 		if (a_inSession && report && Story::Shared() && !Story::InOpening()) {
 			RepairStory(now);
 			RepairVirgil(now);
-			CompleteLeftShown(now);
 		}
 		// Whatever the story's setting: Sanctuary's quest is a side quest, its stages every game's.
 		if (a_inSession && report) {
@@ -5010,7 +4959,6 @@ namespace QuestSync
 		eachStarts.clear();
 		eachStartsGaveUp.clear();
 		skippedStartsAsked.clear();
-		leftShownAsked.clear();  // a later session tries again
 		workshopObjectivesAsked.Clear();
 		workshopObjectivesMet.Clear();
 		virgilTries = 0;

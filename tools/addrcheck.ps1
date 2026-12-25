@@ -257,6 +257,14 @@ if ($null -ne $onIdle -and $null -ne $pump) {
 		(HexMatches (BytesAt ($onIdle + 0x379) 2) '0F 84') -and $call[0] -eq 0xE8 -and ($onIdle + 0x384 + [BitConverter]::ToInt32($call, 1)) -eq $pump) 'Main::OnIdle tests the position flag and calls PositionPlayerJob::Run at +0x37F'
 }
 
+# The record signature to form type lookup FormTypeGuard::Install patches a byte of (src/game/FormTypeLookup.h): cmp
+# ecx,[last signature]; mov edx,ecx; jne +7; mov eax,[last type]; ret; xor eax,eax: the search.
+$formType = Resolve 2193107
+if ($null -ne $formType) {
+	Report ($formType -eq 0x312530) ('the form type lookup ID 2193107 is +{0:X}' -f $formType)
+	Report (HexMatches (BytesAt $formType 19) '3B 0D ?? ?? ?? ?? 8B D1 75 07 8B 05 ?? ?? ?? ?? C3 33 C0') 'the form type lookup begins as read'
+}
+
 # Havok's angle loop HavokGuard::Install puts a detour on (HavokNan.h, docs/HANG-20261011.md): the constraint setup at
 # +156F5C0, and its two copies of the exit test (cmpneqss xmm0,xmm5; movd eax,xmm0; bt eax,0; jb back 0x8B to the top).
 $constraints = Resolve 2263389
@@ -348,7 +356,9 @@ foreach ($site in @(@(2198054, 0x384, 2232956, 'TESFurniture::Activate calls the
 		@(2225013, 0x6BC, 2194892, 'the workshop bar asks Workshop::GetPowerRating'),
 		@(2233152, 0x153, 2201591, 'the player''s give-command sends the command-mode event'),
 		@(2201147, 0x42B, 2201555, 'TESObjectREFR::ActivateRef sends the scripts'' activate event (a friend''s E at the host''s workbench, WorkshopSync::InstallBenchUse)'),
-		@(2194879, 0x3E, 2201146, 'Workshop::FindNearbyWorkshop (the workshop key) asks TESObjectREFR::IsActivationBlocked (WorkshopSync::InstallBenchUse)'))) {
+		@(2194879, 0x3E, 2201146, 'Workshop::FindNearbyWorkshop (the workshop key) asks TESObjectREFR::IsActivationBlocked (WorkshopSync::InstallBenchUse)'),
+		@(2194880, 0x3C, 2195134, 'Workshop::StartNearbyWorkshop (the workshop key) calls Workshop::StartWorkshop (WorkshopSync::InstallBenchDoor)'),
+		@(2194903, 0xC, 2195134, '+37E390 ends with a jump to Workshop::StartWorkshop (WorkshopSync::InstallBenchDoor)', 0xE9))) {
 	$fn = Resolve $site[0]
 	$target = Resolve $site[2]
 	if ($null -eq $fn -or $null -eq $target) {
@@ -357,7 +367,9 @@ foreach ($site in @(@(2198054, 0x384, 2232956, 'TESFurniture::Activate calls the
 	}
 	$at = $fn + $site[1]
 	$call = BytesAt $at 5
-	Report ($call[0] -eq 0xE8 -and ($at + 5 + [BitConverter]::ToInt32($call, 1)) -eq $target) ('{0}+0x{1:X} (+{2:X}): {3}' -f $site[0], $site[1], $at, $site[3])
+	# A call (E8), or the fifth entry's opcode: a tail jump is hooked as one (HookChain::AtJump).
+	$opcode = if ($site.Count -gt 4) { $site[4] } else { 0xE8 }
+	Report ($call[0] -eq $opcode -and ($at + 5 + [BitConverter]::ToInt32($call, 1)) -eq $target) ('{0}+0x{1:X} (+{2:X}): {3}' -f $site[0], $site[1], $at, $site[3])
 }
 
 # The shared workshop's settlers offered Command (WorkshopSync::InstallSettlers, common/SettlerRoster.h): Actor's
@@ -633,6 +645,21 @@ if ($null -ne $vatsCheck) {
 		$call = BytesAt $at 5
 		Report ($call[0] -eq 0xE8 -and ($at + 5 + [BitConverter]::ToInt32($call, 1)) -eq $vatsCheck) ('{0}+0x{1:X} (+{2:X}): {3} calls VATS''s target check' -f $site[0], $site[1], $at, $site[2])
 	}
+}
+# The eight calls BoneStrengths::Install patches (src/game/BoneStrengths.h), all or none: each calls the face strength
+# table's insert, removal or reader.
+$strengthCalls = @{ kInsert = Resolve 2207568; kRemove = Resolve 2207675; kRead = Resolve 2207416 }
+$strengthSites = [regex]::Matches((Get-Content -Raw (Join-Path $PSScriptRoot '..\src\game\BoneStrengths.h')), '\{ (\d+), (0x[0-9A-F]+), Calls::(\w+) \}')
+Report ($strengthSites.Count -eq 8) ('{0} calls of the face strength table are listed' -f $strengthSites.Count)
+foreach ($site in $strengthSites) {
+	$fn = Resolve ([int]$site.Groups[1].Value)
+	if ($null -eq $fn) {
+		Report $false ('face strength site {0}: not in the Address Library' -f $site.Groups[1].Value)
+		continue
+	}
+	$at = $fn + [int]$site.Groups[2].Value
+	$call = BytesAt $at 5
+	Report ($call[0] -eq 0xE8 -and ($at + 5 + [BitConverter]::ToInt32($call, 1)) -eq $strengthCalls[$site.Groups[3].Value]) ('{0}+{1} (+{2:X}): calls the face strength table ({3})' -f $site.Groups[1].Value, $site.Groups[2].Value, $at, $site.Groups[3].Value)
 }
 # VATS's potential target list (VatsTargets::DescribeTargets, dev only): a BSTArray whose capacity (+8) and size (+10)
 # have IDs of their own.

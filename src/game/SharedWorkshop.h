@@ -97,6 +97,24 @@ namespace SharedWorkshop
 		       !a_use.inWorkshopMode;
 	}
 
+	// ---- Who may build at the host's settlements (Protocol::BuildRule) --------------------------------------
+
+	// What a friend's game knows as workshop mode is about to start at a workbench, however it was asked for.
+	struct BenchDoor
+	{
+		bool friendsGame = false;    // in a session, and not the host's own game
+		bool mayBuild = true;        // our player may build at the host's settlements (kBuildRight, the server's word)
+		bool hostSaysOwned = false;  // the host's game named the workbench's settlement among those its player owns now
+	};
+
+	// Whether workshop mode is kept shut there: the settlement is the host's by its own game's word, and the host hasn't let our
+	// player build. Whoever owns it in our own game, since what is built there is seen by everyone at the host's. Everywhere
+	// else, out of a session and in the host's game it opens as ever.
+	[[nodiscard]] constexpr bool RefusesBench(const BenchDoor& a_door)
+	{
+		return a_door.friendsGame && !a_door.mayBuild && a_door.hostSaysOwned;
+	}
+
 	// ---- What the answers taught about each workbench ---------------------------------------------------
 
 	// A workbench the host's game refused as not the host's settlement: further builds there stay ours without asking (and
@@ -150,6 +168,7 @@ namespace SharedWorkshop
 		std::optional<Protocol::WorkshopRequest> asked;  // the request as it was sent (asked again as it was); none for a settler's job
 		std::optional<Protocol::WorkshopItem> known;  // a scrap, a store, a move or a repair: what the session had last said of its piece
 		std::uint32_t     withdrawFor = 0;  // a scrap of the host's piece, asked so that our kept piece (this one) stands alone (OpenWithdraw)
+		bool              waited = false;   // a build told to wait for the host (kWaits, WaitingOwn.h), its late answer come: ChangedWhileWaiting judges it
 		std::uint32_t     handle = 0;       // the piece's reference's: another may have its ID once it is gone (UsedIds.h); 0: not known
 	};
 
@@ -185,6 +204,21 @@ namespace SharedWorkshop
 	[[nodiscard]] inline bool ChangedSinceKept(const KeptAs& a_kept, const WorkshopMove::Transform& a_now, bool a_tiedNow, bool a_linksNow, bool a_stackedNow)
 	{
 		return !WorkshopMove::Same(a_kept.at, a_now) || (a_tiedNow && !a_kept.tied) || (a_linksNow && !a_kept.links) || (a_stackedNow && !a_kept.stacked);
+	}
+
+	// A piece standing on one of ours.
+	struct StackedChild
+	{
+		bool copy = false;   // a copy of somebody's piece
+		bool waits = false;  // ours, and waiting for the host's game too
+	};
+
+	// The same for a piece that waited for the host (WaitingOwn.h), however long. Its moves went to the server, so the host's
+	// game built it where it stands: no change. No wire of ours is on it (KindOfWire). What stands on it is a change only if that
+	// is ours for good: one that waits too becomes the host's in its turn, and a copy is the host's already.
+	[[nodiscard]] constexpr bool ChangedWhileWaiting(std::span<const StackedChild> a_onIt)
+	{
+		return std::ranges::any_of(a_onIt, [](const StackedChild& a_child) { return !a_child.copy && !a_child.waits; });
 	}
 
 	// How a piece kept as ours stands when the host's game turns out to have made it after all (a late answer, or one to a
@@ -659,6 +693,24 @@ namespace SharedWorkshop
 	// game plays it when the host's answer says the piece was stored. One answer, one sound: a request is answered once.
 	inline constexpr const char* STORE_SOUND = "UIWorkshopModeItemStore";
 
+	// The notice for anything but a build that names what the host's game lacks (kNoSuchForm): a job, a repair, a wire. As
+	// "workshop.shared.no_form" (a build's), it says the plugin file ({file}).
+	inline constexpr const char* NO_FORM_HERE = "workshop.shared.no_form_here";
+
+	// Whether what the host's game lacks is the workbench itself: the settlement is of a DLC or mod the host doesn't have, so it
+	// is not the host's, and nothing more need be asked there. Both in our numbering.
+	[[nodiscard]] constexpr bool LacksBench(Why a_why, std::uint32_t a_lacked, std::uint32_t a_bench)
+	{
+		return a_why == Why::kNoSuchForm && a_lacked != 0 && a_lacked == a_bench;
+	}
+
+	// The answer our own game gives a request that can't be sent, as it names a form of a plugin the session's table has no room
+	// for (WorkshopSync::Unsent): what the server says of one the host's game lacks. a_lacked: that form.
+	[[nodiscard]] inline Protocol::WorkshopAnswer UnsentAnswer(const Protocol::WorkshopRequest& a_request, std::uint32_t a_lacked)
+	{
+		return { a_request.seq, 0, a_request.op, Why::kNoSuchForm, a_request.workshop, a_lacked };
+	}
+
 	[[nodiscard]] constexpr Verdict Judge(std::uint8_t a_op, Why a_why)
 	{
 		const bool wire = a_op == Protocol::WorkshopRequestOp::kWire;
@@ -678,6 +730,10 @@ namespace SharedWorkshop
 			return { Outcome::kDrop, false, nullptr };
 		}
 		Verdict verdict{ wire || scrap || store ? Outcome::kNothing : Outcome::kKeepOwn, a_why == Why::kNotHostOwned, nullptr };
+		if (a_why == Why::kNoSuchForm) {
+			verdict.notice = verdict.outcome == Outcome::kKeepOwn ? "workshop.shared.no_form" : NO_FORM_HERE;
+			return verdict;
+		}
 		if (scrap || store) {
 			switch (a_why) {
 			case Why::kNotAllowed:
@@ -710,6 +766,9 @@ namespace SharedWorkshop
 			case Why::kNotWireEnd:
 				verdict.notice = "workshop.shared.wire_no_end";
 				break;
+			case Why::kNotAllowed:
+				verdict.notice = "workshop.shared.no_right";
+				break;
 			default:
 				verdict.notice = "workshop.shared.wire_refused";
 				break;
@@ -732,6 +791,9 @@ namespace SharedWorkshop
 		case Why::kHostAway:
 		case Why::kOff:
 			verdict.notice = "workshop.shared.no_host";
+			break;
+		case Why::kNotAllowed:
+			verdict.notice = "workshop.shared.no_right_kept";  // the right was taken as the piece was placed
 			break;
 		case Why::kNoAnswer:
 			verdict.notice = "workshop.shared.no_answer";
@@ -911,20 +973,34 @@ namespace SharedWorkshop
 
 	// What a wire the friend's workshop mode just strung is: ours as ever (both ends our own pieces: reported as before), a
 	// request (both ends copies of one builder's pieces, so the host's game can string it between its pieces), or mixed (one
-	// end ours: nothing can string it in one game; taken off and refused).
+	// end ours: nothing can string it in one game; taken off and refused). An end of ours that waits for the host's game
+	// (WaitingOwn.h) becomes the host's piece: a wire of ours on it would be cut as it is taken over, so none is left on it, and
+	// the player is told it can be strung once the host has been there (kWaits). To a piece that is ours for good it is mixed.
 	enum class WireKind : std::uint8_t
 	{
 		kOwn,
 		kRequest,
 		kMixed,
+		kWaits,
 	};
 
-	[[nodiscard]] constexpr WireKind KindOfWire(bool a_fromCopy, bool a_toCopy, bool a_sameBuilder)
+	enum class WireEnd : std::uint8_t
 	{
-		if (!a_fromCopy && !a_toCopy) {
+		kOurs,
+		kWaits,
+		kCopy,
+	};
+
+	[[nodiscard]] constexpr WireKind KindOfWire(WireEnd a_from, WireEnd a_to, bool a_sameBuilder)
+	{
+		if (a_from == WireEnd::kWaits || a_to == WireEnd::kWaits) {
+			return a_from == WireEnd::kOurs || a_to == WireEnd::kOurs ? WireKind::kMixed : WireKind::kWaits;
+		}
+		const bool fromCopy = a_from == WireEnd::kCopy, toCopy = a_to == WireEnd::kCopy;
+		if (!fromCopy && !toCopy) {
 			return WireKind::kOwn;
 		}
-		return a_fromCopy && a_toCopy && a_sameBuilder ? WireKind::kRequest : WireKind::kMixed;
+		return fromCopy && toCopy && a_sameBuilder ? WireKind::kRequest : WireKind::kMixed;
 	}
 
 	// ---- The host's side -------------------------------------------------------------------------------------
@@ -973,6 +1049,14 @@ namespace SharedWorkshop
 				return std::nullopt;
 			}
 			return Answer{ it->second.why, it->second.piece };
+		}
+
+		// Whether the piece was made for another request: a second build like it, close by, is not that one.
+		[[nodiscard]] bool GaveToAnother(std::uint32_t a_piece, const Protocol::WorkshopRequest& a_request) const
+		{
+			return std::ranges::any_of(made, [&](const auto& a_entry) {
+				return a_entry.second.piece == a_piece && a_entry.second.request.op == Protocol::WorkshopRequestOp::kBuild && a_entry.first != std::make_pair(a_request.playerId, a_request.seq);
+			});
 		}
 
 		[[nodiscard]] std::size_t Size() const { return made.size(); }

@@ -1,0 +1,24 @@
+# pair-on-player.plan: the first try for kill moves on players (GitHub #674), before any code for it. Run on the Intel PC:
+#     bash tools/rig/runplan.sh tools/rig/plans/pair-on-player.plan --release <the newest version in releases.lock>
+# About 7 minutes. One question: does the engine play a paired kill move on the real player, and does an essential player go down
+# from it instead of dying? repro/pair-on-player.sh asks for a Deathclaw's move on the VM's player (its game takes the mouse wheel even when the host PC is locked) with the dev channel, once in
+# first and once in third person, then the friend helps them up and they walk. A failed step is an answer, not a bug of the build:
+# its REPRO line names what the engine did.
+# Not covered: a move the engine picks by itself, one on a stand-in, and one cut short.
+
+title  the engine plays a Deathclaw kill move on our own essential player, who goes down and can be helped up
+cell   SanctuaryExt
+restore latest
+
+step third
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/pair-on-player.sh third vm
+expect exit 0 -- played in third person, down, let go, helped up, walks
+report vm 'SyncAnimProbe: a paired animation started'
+
+step first
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/pair-on-player.sh first vm
+expect exit 0 -- played in first person, down, let go, helped up, walks
+report vm 'SyncAnimProbe: a paired animation started'
+need vm 'net status' 'status=joined' rejoin

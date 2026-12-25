@@ -562,7 +562,7 @@ namespace FrameLoan
 		return FrameHold::kLetGo;
 	}
 
-	// Frames held so at once, at most: as many as our game shares (FrameShare::MAX_MADE), and the ones given back and not yet
+	// Frames held so at once, at most: one for each friend, who borrows one at a time, and the ones given back and not yet
 	// let go of.
 	constexpr std::size_t MAX_HELD = 32;
 

@@ -152,9 +152,13 @@ namespace Party
 		// of it crosses ours.
 		KillFeed::Book killFeed;
 
-		// Pings shown (ours and our friends'), ours held to one a second, and for Describe what went out and came in.
+		// Pings shown (ours and our friends'), what the next touch of the key does with ours, and for Describe what went out
+		// and came in.
 		PingRules::Board   pings;
-		PingRules::Limiter pingLimit;
+		PingGestures::Own  ownPing{ { PingRules::LIFETIME, PingRules::MIN_GAP } };
+		std::uint32_t      pingsTooSoon = 0;
+		std::uint32_t      pingWordsSent = 0;
+		std::uint32_t      pingWordsReceived = 0;
 		std::uint32_t      pingsSent = 0;
 		std::uint32_t      pingsReceived = 0;
 
@@ -250,12 +254,12 @@ namespace Party
 		}
 
 		// What a ping names, as our player reads it: our own game's name for the NPC or item ("Raider", "Stimpak"),
-		// else the one the pinger's game sent; the friend's name ("you" for us); "over here" for a spot.
+		// else the one the pinger's game sent; the friend's name ("you" for us); nothing for a spot.
 		std::string WhatOf(const Protocol::Ping& a_ping)
 		{
 			switch (a_ping.kind) {
 			case Protocol::PingKind::kSpot:
-				return Text::Get("party.ping_here");
+				return {};
 			case Protocol::PingKind::kPlayer:
 				{
 					if (a_ping.target == localId) {
@@ -281,6 +285,16 @@ namespace Party
 				}
 			}
 			return Text::Get("party.ping_something");
+		}
+
+		// What a ping says, on the HUD's line: "Enemy here: Raider", "Loot: Stimpak", "Look here".
+		std::string SaysOf(const PingRules::Mark& a_mark)
+		{
+			using enum PingGestures::Reading;
+			const auto reading = PingRules::ReadingOf(a_mark);
+			const auto word = Text::Get(reading == kEnemy ? "party.ping_enemy" : reading == kGoing ? "party.ping_going" : reading == kLoot ? "party.ping_loot" : "party.ping_look");
+			const auto name = WhatOf(a_mark.ping);
+			return name.empty() ? word : Text::Format("party.ping_named", { { "word", word }, { "name", name } });
 		}
 
 		// How far and which way a ping is from our player, or where it is when that's elsewhere.
@@ -395,14 +409,8 @@ namespace Party
 			const auto& feet = a_player->data.location;
 			Protocol::Ping ping{ 0, cell, worldspace, feet.x, feet.y, feet.z };
 
-			PingRules::Vec eye{ feet.x, feet.y, feet.z + 120.0f };
-			if (const auto camera = RE::PlayerCamera::GetSingleton(); camera && camera->cameraRoot) {
-				const auto& at = camera->cameraRoot->world.translate;
-				if (std::isfinite(at.x) && std::isfinite(at.y) && std::isfinite(at.z) && (at.x != 0.0f || at.y != 0.0f || at.z != 0.0f)) {
-					eye = { at.x, at.y, at.z };
-				}
-			}
-			const auto ray = PingRules::LookRay(eye, a_player->data.angle.z, a_player->data.angle.x);
+			const auto  ray = LookNow(a_player);
+			const auto& eye = ray.from;
 			const auto surface = SurfaceAlong(a_player->GetParentCell(), ray, feet);
 
 			std::vector<PingRules::Candidate>  candidates;
@@ -457,6 +465,48 @@ namespace Party
 			              Protocol::IsShareableRef(ref->GetFormID())   ? ref->GetFormID() :
 			                                                             0;
 			return ping;
+		}
+
+		// The HUD's line for each ping that hasn't had one, or means something else since: ours and our friends'.
+		void TellPings()
+		{
+			for (auto& [pinger, mark] : pings.Marks()) {
+				if (std::exchange(mark.told, true)) {
+					continue;
+				}
+				const auto what = SaysOf(mark);
+				const auto where = WhereOf(mark.ping);
+				if (pinger == localId) {
+					Hud::Notify(Text::Format("party.called", { { "what", what }, { "where", where } }));
+					continue;
+				}
+				const auto name = RemotePlayers::NameOf(pinger);
+				Hud::Notify(Text::Format("party.ping", { { "player", name.empty() ? Text::Get("party.a_friend") : name }, { "what", what }, { "where", where } }));
+			}
+		}
+
+		// Once, ever (bPingHintShown): what the ping key does, a little after the first friend is in the world with us.
+		std::optional<Clock::time_point> friendHereSince;
+		void HintAtPing(Clock::time_point a_now)
+		{
+			static bool shown = false;  // this run: the setting is read at the start
+			const auto& settings = Config::Get();
+			if (shown || settings.pingHintShown || settings.keyPing == 0) {
+				return;
+			}
+			if (localId == 0 || !Player() || std::ranges::none_of(RemotePlayers::List(), [](const auto& a_info) { return a_info.state.has_value(); })) {
+				friendHereSince.reset();
+				return;
+			}
+			if (!friendHereSince) {
+				friendHereSince = a_now;
+			}
+			if (a_now - *friendHereSince < 10s || !Hud::IsSettled() || GameStop::Now()) {
+				return;
+			}
+			shown = true;
+			Config::Write("bPingHintShown", "true");
+			Hud::NotifyToRead(Text::Format("party.ping_hint", { { "key", UiKeyNames::Display(settings.keyPing) } }));
 		}
 
 		const char* KindName(Protocol::PingKind a_kind)
@@ -626,7 +676,7 @@ namespace Party
 			Protocol::PlayerStatus status;
 			status.location = player->currentLocation ? player->currentLocation->GetFormID() : 0;
 			status.cell = SpaceOf(player).first;
-			status.health = DownRules::StatusHealth(player->IsDead(false), Downed::IsDown(), current, maximum);
+			status.health = DownRules::StatusHealth(player->IsDead(false), Downed::IsDown() || Downed::DownForScript(), current, maximum);
 			status.level = static_cast<std::uint16_t>((std::max)(player->GetLevel(), std::int16_t{ 0 }));
 			// What the session's legendary chance is made of (sLegendaryDifficulty, docs/SHARED-ROLLS.md).
 			const auto difficulty = RollHook::OwnDifficulty();
@@ -701,7 +751,11 @@ namespace Party
 				return;
 			}
 			const bool changed = !sentStatus || *sentStatus != *status;
-			if ((changed && a_now - lastStatusSent >= STATUS_MIN_GAP) || a_now >= nextStatus) {
+			// A conversation begun or over goes out this frame, past STATUS_MIN_GAP: it is what keeps friends' companion claims
+			// and the server's takeovers off the NPC our player talks to (NpcSync, TalkOwner), and NpcSync's talk claim of it
+			// leaves this same frame (Session runs NpcSync's frame first).
+			const bool talk = sentStatus && sentStatus->talkingTo != status->talkingTo;
+			if ((changed && (talk || a_now - lastStatusSent >= STATUS_MIN_GAP)) || a_now >= nextStatus) {
 				outgoing.push_back(Protocol::Encode(*status, Protocol::MessageType::kReportStatus));
 				sentStatus = status;
 				lastStatusSent = a_now;
@@ -1149,7 +1203,13 @@ namespace Party
 					TeleportToTarget();
 					break;
 				case Hotkeys::Action::kPing:
-					SendPing();
+					TouchPing({ PingGestures::Meaning::kLook, false });
+					break;
+				case Hotkeys::Action::kPingEnemy:
+					TouchPing({ PingGestures::Meaning::kEnemy, true });
+					break;
+				case Hotkeys::Action::kPingGoing:
+					TouchPing({ PingGestures::Meaning::kGoing, false });
 					break;
 				case Hotkeys::Action::kWhere:
 					ShowWhere();
@@ -1210,6 +1270,8 @@ namespace Party
 		AutoSave::Frame();
 		pings.Expire(now);
 		FollowPings();
+		TellPings();
+		HintAtPing(now);
 		// Not in the opening: no friend could get there to help.
 		Downed::Frame(localId != 0 && !RemotePlayers::List().empty() && !Story::InOpening());
 		if (localId == 0) {
@@ -1272,18 +1334,21 @@ namespace Party
 		Downed::SetFriendDown(a_status.playerId, a_status.downed);
 	}
 
-	// A friend's ping: on our compass in their color for PingRules::LIFETIME (in place of their last one), and a HUD
-	// line naming what it is and how far.
+	// A friend's ping: on our compass and in the world in their color for PingRules::LIFETIME (in place of their last one),
+	// and a HUD line naming what it is and how far, from the next frame: a word that comes with it is in that line.
 	void ApplyPing(const Protocol::Ping& a_ping)
 	{
 		++pingsReceived;
 		pings.Add(a_ping, Clock::now());
-		FollowPings();  // our own copy of the NPC or item, where it is here
-		const auto& shown = pings.Marks().at(a_ping.playerId).ping;
 		REX::INFO("Party: player {} pinged a {} (target {:08X}, ours {:08X})", a_ping.playerId, KindName(a_ping.kind), a_ping.target,
 			LocalTarget(a_ping) ? LocalTarget(a_ping)->GetFormID() : 0);
-		const auto name = RemotePlayers::NameOf(a_ping.playerId);
-		Hud::Notify(Text::Format("party.ping", { { "player", name.empty() ? Text::Get("party.a_friend") : name }, { "what", WhatOf(shown) }, { "where", WhereOf(shown) } }));
+	}
+
+	void ApplyPingWord(const Protocol::PingWord& a_word)
+	{
+		++pingWordsReceived;
+		pings.Word(a_word);
+		REX::INFO("Party: player {}'s ping: {}", a_word.playerId, a_word.word == Protocol::PingWord::GONE ? "gone" : std::format("meaning {}", a_word.word));
 	}
 
 	void ApplyXp(const Protocol::XpGain& a_gain)
@@ -1630,7 +1695,31 @@ namespace Party
 		return pendingTeleport && pendingTeleport->playerId == a_id;
 	}
 
-	void SendPing()
+	// As the game's own crosshair: NiCamera::ViewPointToRay at the middle of the view (+16D1460 ID 2270338, asked for by
+	// +DA6640 ID 2233959) is the world camera's place and the first row of its rotation. The marks are drawn with that
+	// camera too, so a ping lies under the crosshair in first and third person.
+	PingRules::Ray LookNow(RE::PlayerCharacter* a_player)
+	{
+		if (const auto drawn = RE::Main::WorldRootCamera()) {
+			const auto& at = drawn->world.translate;
+			const auto& forward = drawn->world.rotate.entry[0];
+			if (const auto ray = PingRules::CameraRay({ at.x, at.y, at.z }, { forward.x, forward.y, forward.z })) {
+				return *ray;
+			}
+		}
+		// No camera to ask: the player's own heading.
+		const auto&    feet = a_player->data.location;
+		PingRules::Vec eye{ feet.x, feet.y, feet.z + 120.0f };
+		if (const auto camera = RE::PlayerCamera::GetSingleton(); camera && camera->cameraRoot) {
+			const auto& at = camera->cameraRoot->world.translate;
+			if (std::isfinite(at.x) && std::isfinite(at.y) && std::isfinite(at.z) && (at.x != 0.0f || at.y != 0.0f || at.z != 0.0f)) {
+				eye = { at.x, at.y, at.z };
+			}
+		}
+		return PingRules::LookRay(eye, a_player->data.angle.z, a_player->data.angle.x);
+	}
+
+	void TouchPing(const PingGestures::Touch& a_touch)
 	{
 		const auto player = Player();
 		if (!player) {
@@ -1640,31 +1729,57 @@ namespace Party
 			Hud::Notify(Text::Get("party.not_in_session"));
 			return;
 		}
-		const auto [cell, worldspace] = SpaceOf(player);
-		if ((cell == 0) == (worldspace == 0)) {
+		const auto space = SpaceOf(player);
+		if ((space.first == 0) == (space.second == 0)) {
 			return;  // nowhere the others could place it
 		}
+		const auto sayWord = [](std::uint8_t a_word) {
+			const Protocol::PingWord word{ localId, a_word };
+			outgoing.push_back(Protocol::Encode(word, Protocol::MessageType::kPingWord));
+			++pingWordsSent;
+			pings.Word(word);
+		};
 		const auto now = Clock::now();
-		if (!pingLimit.Try(now)) {
-			return;  // a second press within PingRules::MIN_GAP: the last ping stands
+		const auto mine = pings.Marks().find(localId);
+		const bool on = mine != pings.Marks().end() && std::pair{ mine->second.ping.cell, mine->second.ping.worldspace } == space &&
+		                PingRules::OnMark(LookNow(player), PingRules::MarkSpot(mine->second.ping));
+		// Every server here passes the words on: one of another minor version lets nobody in.
+		switch (ownPing.Touched(a_touch, now, on, true)) {
+		case PingGestures::Do::kNothing:
+			++pingsTooSoon;
+			return;
+		case PingGestures::Do::kChange:
+			sayWord(std::to_underlying(a_touch.meaning));
+			REX::INFO("Party: our ping means {} now", std::to_underlying(a_touch.meaning));
+			return;
+		case PingGestures::Do::kTakeAway:
+			sayWord(Protocol::PingWord::GONE);
+			REX::INFO("Party: our ping is taken away");
+			return;
+		case PingGestures::Do::kPlace:
+			break;
 		}
 		auto ping = AimedPing(player);
 		if (!Protocol::InWorld(ping.x) || !Protocol::InWorld(ping.y) || !Protocol::InWorld(ping.z)) {
+			ownPing.Missed();
 			return;  // a spot the engine handed us as no number: friends' games would refuse it, and the next press may do
 		}
 		outgoing.push_back(Protocol::Encode(ping, Protocol::MessageType::kPing));
 		++pingsSent;
 		ping.playerId = localId;
 		pings.Add(ping, now);
-		REX::INFO("Party: pinged a {} (target {:08X}, base {:08X})", KindName(ping.kind), ping.target, ping.base);
-		Hud::Notify(Text::Format("party.called", { { "what", WhatOf(ping) }, { "where", WhereOf(ping) } }));
+		const auto meaning = ownPing.Placed(now);
+		REX::INFO("Party: pinged a {} (target {:08X}, base {:08X}), meaning {}", KindName(ping.kind), ping.target, ping.base, std::to_underlying(meaning));
+		if (meaning != PingGestures::Meaning::kLook) {
+			sayWord(std::to_underlying(meaning));
+		}
 	}
 
 	std::vector<PingMarker> PingMarkers()
 	{
 		std::vector<PingMarker> markers;
 		for (const auto& [pinger, mark] : pings.Marks()) {
-			markers.push_back({ pinger, mark.ping.cell, mark.ping.worldspace, mark.ping.x, mark.ping.y });
+			markers.push_back({ pinger, mark.ping.cell, mark.ping.worldspace, mark.ping.x, mark.ping.y, PingRules::ReadingOf(mark), PingRules::MarkSpot(mark.ping) });
 		}
 		return markers;
 	}
@@ -1710,7 +1825,8 @@ namespace Party
 		landing.Cancel();
 		Downed::Reset();
 		pings.Clear();
-		pingLimit.Reset();
+		ownPing.Reset();
+		friendHereSince.reset();
 	}
 
 	std::string Describe()
@@ -1724,10 +1840,10 @@ namespace Party
 		for (const auto& info : RemotePlayers::List()) {
 			out += info.unreachable ? std::format(" [friend {} unreachable]", info.id) : info.state ? std::format(" [friend {} cell={:08X} ws={:08X}]", info.id, info.state->cell, info.state->worldspace) : std::format(" [friend {} no state]", info.id);
 		}
-		out += std::format(" pings: sent={} received={} tooSoon={}", pingsSent, pingsReceived, pingLimit.Refused());
+		out += std::format(" pings: sent={} received={} tooSoon={} words={}/{}", pingsSent, pingsReceived, pingsTooSoon, pingWordsSent, pingWordsReceived);
 		for (const auto& [pinger, mark] : pings.Marks()) {
 			const auto ref = LocalTarget(mark.ping);
-			out += std::format(" [ping {} {} target={:08X} ours={:08X} base={:08X} at={:.0f},{:.0f},{:.0f} left={}s]", pinger, KindName(mark.ping.kind), mark.ping.target, ref ? ref->GetFormID() : 0,
+			out += std::format(" [ping {} {} means={} target={:08X} ours={:08X} base={:08X} at={:.0f},{:.0f},{:.0f} left={}s]", pinger, KindName(mark.ping.kind), std::to_underlying(mark.meaning), mark.ping.target, ref ? ref->GetFormID() : 0,
 				mark.ping.base, mark.ping.x, mark.ping.y, mark.ping.z, std::chrono::duration_cast<std::chrono::seconds>(mark.until - Clock::now()).count());
 		}
 		return out + " " + Downed::Describe();

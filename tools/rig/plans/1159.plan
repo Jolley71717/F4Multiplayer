@@ -95,6 +95,8 @@ run repro/settle-trace.sh same ha gone
 expect exit 0 -- it is gone for both
 expect vm has 'WorkshopSync: 1 requests not asked again after the link failed: their pieces were moved, scrapped'
 expect host count 'scrapped for player 2' == 1 -- paid once
+run repro/settle-trace.sh landed fc
+expect exit 0 -- the friend's own bed is back after the rejoin, one for both
 
 step request-held
 run repro/settle-trace.sh enter vm

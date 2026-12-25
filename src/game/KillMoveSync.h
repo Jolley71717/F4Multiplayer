@@ -37,6 +37,10 @@ namespace KillMoveSync
 	// from that alone, not from the timing of death events.
 	[[nodiscard]] bool XpHookInstalled();
 
+	// The friends' kill moves playing here now, for a log line: "no friend's kill move playing", or each one's attacker and
+	// victim. Main thread.
+	[[nodiscard]] std::string DescribePlaying();
+
 	// For net status: reported, played, not played (copies missing or apart), let go without a start, deaths held.
 	[[nodiscard]] std::string Describe();
 }

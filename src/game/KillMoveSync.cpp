@@ -1,5 +1,6 @@
 #include "game/KillMoveSync.h"
 
+#include "game/GrabSync.h"
 #include "game/KillMoves.h"
 #include "game/NpcSync.h"
 #include "game/Puppets.h"
@@ -222,11 +223,13 @@ namespace KillMoveSync
 				}
 				return true;
 			}
-			const bool said = process->PlayIdle(*attacker, idle, victim);  // its answer isn't what tells a start (KillMoves.h): the mark is
+			// Without the idle's own conditions (the false): the attacker's game has chosen it already, and one of them can be a
+			// chance (GetRandomPercent), which each friend's game would roll again. The answer isn't what tells a start: the mark is.
+			const bool said = process->SetupSpecialIdle(*attacker, RE::DEFAULT_OBJECT::kActionIdle, idle, false, victim);
 			playing[victimId] = entry;
 			NoteVictim(victimId, Clock::time_point::max());
 			if (++played <= 20) {
-				REX::INFO("KillMoveSync: player {}'s kill move played here{}: idle {:08X}, PlayIdle said {} ({})", a_move.playerId,
+				REX::INFO("KillMoveSync: player {}'s kill move played here{}: idle {:08X}, the engine said {} ({})", a_move.playerId,
 					a_now != a_since ? std::format(" after {} ms", std::chrono::duration_cast<std::chrono::milliseconds>(a_now - a_since).count()) : "",
 					a_move.idle, said, copies);
 			}
@@ -242,6 +245,9 @@ namespace KillMoveSync
 			const auto victim = ActorOf(start.second);
 			if (!attacker || !victim) {
 				continue;
+			}
+			if (victim->IsPlayerRef() || Puppets::IsPuppet(victim)) {
+				GrabSync::OnStart(attacker, victim, start.idle);  // on our player or a friend's stand-in: a grab of a player (PlayerGrabs.h)
 			}
 			const auto attackerSession = attacker->IsPlayerRef() ? 0 : NpcSync::SessionId(start.first);
 			const auto victimSession = victim->IsPlayerRef() || Puppets::IsPuppet(victim) ? 0 : NpcSync::SessionId(start.second);
@@ -364,6 +370,18 @@ namespace KillMoveSync
 		waiting.clear();
 		const std::scoped_lock l{ victimsLock };
 		replayVictims.clear();
+	}
+
+	std::string DescribePlaying()
+	{
+		if (playing.empty()) {
+			return "no friend's kill move playing";
+		}
+		std::string text = "a friend's kill move playing:";
+		for (const auto& [victim, entry] : playing) {
+			text += std::format(" {:08X} on {:08X}", entry.attacker, victim);
+		}
+		return text;
 	}
 
 	std::string Describe()

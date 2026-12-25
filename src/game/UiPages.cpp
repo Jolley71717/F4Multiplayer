@@ -1,11 +1,13 @@
 #include "game/UiPages.h"
 
 #include "BugReport.h"
+#include "net/FriendReports.h"
 #include "Config.h"
 #include "game/Downed.h"
 #include "game/HostRules.h"
 #include "game/Hotkeys.h"
 #include "game/Hud.h"
+#include "game/GameKeys.h"
 #include "game/UiKeyNames.h"
 #include "AddressAllowList.h"
 #include "game/UiAddressEntry.h"
@@ -167,9 +169,17 @@ namespace UiPages
 		}
 
 		bool mainShowing = false;  // the main page is the one showing
+		bool buildersShowing = false;  // the page of who may build is the one showing, in the panel (Host controls)
+		std::uint32_t buildersDrawn = 0;  // Session::BuildersSerial as it was drawn
 		int listeningFor = -1;     // the Keybinds row waiting for its key
 		bool voiceShowing = false;  // the Voice page of Settings is the one showing, in the panel (its mic test lasts as long)
 		Clock::time_point nextVoiceDraw{};
+		// The pages of a bug report with friends' logs, in the panel: how our own goes, or the question of a friend's (by its
+		// number); redrawn as either changes.
+		bool              reportShowing = false;
+		std::uint64_t     reportAskShowing = 0;
+		std::string       reportBody;
+		Clock::time_point nextReportCheck{};
 		bool modsShowing = false;  // the Mods page is the one showing, in the panel
 		std::string modsBody;      // what it says, to redraw when the host's answer changes that
 		Clock::time_point nextModsCheck{};
@@ -178,9 +188,12 @@ namespace UiPages
 		{
 			auto page = std::exchange(nextPage, {});
 			mainShowing = false;  // ShowMainPage says so after this
+			buildersShowing = false;  // ShowBuilders says so after this
 			listeningFor = -1;    // ShowKeybinds says so after this
 			voiceShowing = false; // ShowGroup says so after this
 			modsShowing = false;  // ShowMods says so after this
+			reportShowing = false;  // ShowFriendReport says so after this
+			reportAskShowing = 0;   // ShowReportAsk says so after this
 			// The panel: no limit on buttons, and the first, the page's way back (see ShowPaged), is Esc rather than a row.
 			if (inPanel) {
 				// A redraw of the same rows in place (the main page as a friend's distance changes) keeps the serial, so a
@@ -424,7 +437,9 @@ namespace UiPages
 			for (const auto& row : PanelPlayersList()) {
 				now += "\n" + row;
 			}
-			return now;
+			// A friend's question for our log, and ours on its way, each have a row.
+			const auto question = FriendReports::Waiting();
+			return now + std::format("\n{} {}", question ? question->serial : 0, FriendReports::Sending());
 		}
 
 		void Host()
@@ -495,6 +510,10 @@ namespace UiPages
 		void ShowHostPlayers(std::size_t a_page);
 		void ShowBans(std::size_t a_page);
 		void ShowJoinWaiting(std::size_t a_page);
+		void ShowBuilders(std::size_t a_page);
+		const UiSettingsRows::Row& WhoBuildsRow();
+		const UiSettingsRows::Row& FriendlyFireRow();
+		void ChooseValue(const UiSettingsRows::Row& a_row, std::string_view a_value);
 
 		// Sends a_command, then shows a_show once the server has answered (a_done hears the answer first), or after a
 		// moment without one. Not hosting any more: the main page.
@@ -1010,6 +1029,13 @@ namespace UiPages
 				entries.push_back({ Text::Format("menu.join_asks", { { "n", info->waiting.size() } }), [] { ShowJoinWaiting(0); }, Text::Get("menu.join_pick") });
 			}
 			entries.push_back({ Text::Format("menu.hc_players", { { "n", others } }), [] { ShowHostPlayers(0); }, Text::Get("menu.hc_pick_player") });
+			entries.push_back({ Text::Format("menu.hc_builders", { { "state", UiSettingsRows::Shown(WhoBuildsRow(), Config::Get()) } }), [] { ShowBuilders(0); }, Text::Get("menu.who_builds_what") });
+			entries.push_back({ Text::Format("menu.setting_button", { { "name", Text::Get("menu.friendly_fire") }, { "state", OnOff(Config::Get().friendlyFire) } }), [a_page] {
+								   ChooseValue(FriendlyFireRow(), Config::Get().friendlyFire ? "false" : "true");
+								   nextPage.keepRow = true;
+								   ShowHostControls(a_page);
+							   },
+				Text::Get("menu.friendly_fire_what") });
 			entries.push_back({ Text::Get(info->locked ? "menu.hc_unlock" : "menu.hc_lock"), [locked = info->locked, a_page] {
 								   HostDo({ locked ? Protocol::HostAction::kUnlock : Protocol::HostAction::kLock }, [a_page] {
 									   nextPage.keepRow = true;
@@ -1067,6 +1093,107 @@ namespace UiPages
 				{ { Text::Get("menu.back"), back }, { Text::Get("menu.close"), back } });
 		}
 
+		// A bug report with friends' logs (net/FriendReports.h): how each friend's goes, a line each.
+		std::string FriendReportBody()
+		{
+			using State = ReportShare::Asker::State;
+			using Stage = ReportShare::Stage;
+			const auto& ours = FriendReports::Ours();
+			const auto  state = ours.Now();
+			auto        body = Text::Format("menu.report_friends_text", { { "file", FriendReports::OurFile() } }) + "\n";
+			if (state == State::kRefused) {
+				return body + "\n" + Text::Get("menu.report_friends_refused");
+			}
+			if (state == State::kOver && ours.Friends().empty()) {
+				return body + "\n" + Text::Get("menu.report_friends_nobody");
+			}
+			for (const auto& entry : ours.Friends()) {
+				const auto line = [&]() -> std::string_view {
+					switch (entry.stage) {
+					case Stage::kWaiting:
+						return "report.stage_waiting";
+					case Stage::kNext:
+						return "report.stage_next";
+					case Stage::kSaved:
+						return "report.stage_saved";
+					case Stage::kFailed:
+						return "report.stage_failed";
+					case Stage::kNo:
+						return "report.stage_no";
+					case Stage::kCant:
+						return "report.stage_cant";
+					case Stage::kStopped:
+						return "report.stage_stopped";
+					case Stage::kNoAnswer:
+						return "report.stage_no_answer";
+					default:
+						return {};
+					}
+				}();
+				body += "\n" + (line.empty() ? Text::Format("report.stage_sending", { { "player", entry.name }, { "percent", entry.Percent() } }) : Text::Format(line, { { "player", entry.name } }));
+			}
+			return body;
+		}
+
+		void ShowFriendReport()
+		{
+			const auto body = FriendReportBody();
+			nextPage.title = Clean(Text::Get("menu.report_friends_title"));
+			Show(body, { { Text::Get("menu.back"), ShowAbout } });
+			reportShowing = true;
+			reportBody = body;
+		}
+
+		// The About page's "Write one with friends' logs": ours is written now, and the others are asked in their own games.
+		void AskFriendReports()
+		{
+			if (FriendReports::Ask(Session::LocalId()).file.empty()) {
+				const auto back = [] {
+					nextPage.keepRow = true;
+					ShowAbout();
+				};
+				ShowDialog(Text::Get("menu.bug_report"), Text::Get("menu.report_failed_text"), { { Text::Get("menu.back"), back }, { Text::Get("menu.close"), back } });
+				return;
+			}
+			ShowFriendReport();
+		}
+
+		// A friend asks for our log: the question, answered only by a press on this very page. Back is no answer.
+		void ShowReportAsk()
+		{
+			const auto question = FriendReports::Waiting();
+			if (!question) {
+				Show(Text::Get("menu.report_over"), { { Text::Get("menu.back"), ShowMain } });
+				return;
+			}
+			const auto asked = question->serial;
+			const auto name = question->name;
+			Show(Text::Format("menu.report_ask", { { "player", name } }),
+				{ { Text::Get("menu.back"), ShowMain },
+					{ Text::Get("menu.report_dont_send"), [asked] {
+						 if (FriendReports::No(asked)) {
+							 ShowMain();
+						 } else {
+							 ShowReportAsk();  // another question by now, or none
+						 }
+					 } },
+					{ Text::Get("menu.report_send"), [asked, name] {
+						 std::string file;
+						 switch (FriendReports::Yes(asked, file)) {
+						 case FriendReports::Sent::kSending:
+							 Show(Text::Format("menu.report_sending_text", { { "player", name }, { "file", file } }), { { Text::Get("menu.back"), ShowMain } });
+							 break;
+						 case FriendReports::Sent::kFailed:
+							 Show(Text::Get("menu.report_cant_text"), { { Text::Get("menu.back"), ShowMain } });
+							 break;
+						 case FriendReports::Sent::kOver:
+							 ShowReportAsk();
+							 break;
+						 }
+					 } } });
+			reportAskShowing = asked;
+		}
+
 		void ShowAbout()
 		{
 			std::ifstream in{ Platform::GamePath("Data/F4SE/Plugins/F4Multiplayer/about.txt"), std::ios::binary };
@@ -1080,6 +1207,9 @@ namespace UiPages
 				rows.push_back({ Text::Get("menu.release_notes"), ShowReleaseNotes });
 			}
 			rows.push_back({ Text::Get("menu.bug_report"), WriteBugReport, Text::Get("menu.bug_report_hint") });
+			if (Session::GetStatus().link == Session::Status::Link::kJoined && !RemotePlayers::List().empty()) {
+				rows.push_back({ Text::Get("menu.report_friends"), AskFriendReports, Text::Get("menu.report_friends_hint") });
+			}
 			Show(body, std::move(rows));
 		}
 
@@ -1094,6 +1224,15 @@ namespace UiPages
 			const auto          said = StatusBody();
 			const auto          body = notice.empty() ? said : std::exchange(notice, {}) + "\n" + said;
 			std::vector<Button> entries;
+			if (const auto question = FriendReports::Waiting()) {
+				entries.push_back({ Text::Format("menu.report_asks", { { "player", question->name } }), ShowReportAsk });
+			}
+			if (FriendReports::Sending() != 0) {
+				entries.push_back({ Text::Format("menu.report_stop", { { "player", FriendReports::SendingTo() } }), [] {
+									   FriendReports::Stop();
+									   ShowMain();
+								   } });
+			}
 			if (const auto mods = Session::HostMods(); mods && !mods->Empty() && !status.hosting) {
 				entries.push_back({ Text::Format("menu.mods", { { "n", mods->Count() } }), [] { ShowMods(0); } });
 			}
@@ -1315,22 +1454,6 @@ namespace UiPages
 			return a_vk == 0 ? Text::Get("menu.key_off") : UiKeyNames::Display(a_vk) + ")";  // W), as the game's Controls page has it
 		}
 
-		// The game's own control on this key or mouse button while playing, by its name in the game's control map ("Activate"),
-		// or nothing. A bind on such a key does both, so the page says so. a_code is the code of the game's input event.
-		std::string GameControlOn(bool a_keyboard, std::uint32_t a_code)
-		{
-			const auto map = RE::ControlMap::GetSingleton();
-			const auto context = map ? map->controlMaps[std::to_underlying(RE::UserEvents::INPUT_CONTEXT_ID::kMainGameplay)] : nullptr;
-			if (!context) {
-				return {};
-			}
-			std::vector<UiKeyNames::GameControl> controls;
-			for (const auto& mapping : context->deviceMappings[std::to_underlying(a_keyboard ? RE::INPUT_DEVICE::kKeyboard : RE::INPUT_DEVICE::kMouse)]) {
-				controls.push_back({ mapping.eventID.c_str(), static_cast<std::uint32_t>(mapping.inputKey) });
-			}
-			return std::string{ UiKeyNames::GameControlOn(a_code, controls) };
-		}
-
 		// a_listening: the row waiting for a key, or -1. a_said: what happened to the last key, in the status line.
 		void ShowKeybinds(int a_listening, std::string a_said)
 		{
@@ -1345,7 +1468,7 @@ namespace UiPages
 									nextPage.keepRow = true;
 									ShowKeybinds(i, {});
 								},
-					{}, i == a_listening ? Text::Get("menu.key_waiting") : KeyText(settings.*bind.value) });
+					bind.what ? Text::Get(bind.what) : std::string{}, i == a_listening ? Text::Get("menu.key_waiting") : KeyText(settings.*bind.value) });
 			}
 			Show(a_listening >= 0 ? Text::Get("menu.key_how") : !a_said.empty() ? std::move(a_said) : Text::Get("menu.settings_saved"), std::move(rows));
 			listeningFor = a_listening;
@@ -1400,6 +1523,11 @@ namespace UiPages
 					settings.engineMovement = false;
 					Config::Write(a_row.key, "false");
 				}
+			} else if (key == "sWhoBuilds") {
+				(void)Session::SendBuilders({});  // while hosting, at once; otherwise the next session hosted starts with it
+			}
+			if (UiSettingsRows::IsHost(a_row.page) && a_row.applies == UiSettingsRows::Applies::kNow) {
+				(void)Session::SendRules();  // the same way
 			}
 			// bQuestClassifierShadow needs nothing here: QuestClassifierGame::OnGameLoaded reads it at the next game loaded, and
 			// it judges once per game start (a run already made in this one is not made again).
@@ -1431,7 +1559,7 @@ namespace UiPages
 			shownGroup = a_group;
 			const bool          host = UiSettingsRows::IsHost(a_group);
 			const auto&         settings = Config::Get();
-			// The Voice page: with voice off, its other rows are greyed out and do nothing, and there is nothing to test.
+			// The Voice page: with voice off, its other rows (but the friends' radios and the NPCs' spoken lines) are greyed out and do nothing, and there is nothing to test.
 			const bool voice = a_group == UiSettingsRows::Page::kVoice;
 			const bool voiceOff = voice && !settings.voiceChat;
 			if (voiceOff) {
@@ -1468,7 +1596,7 @@ namespace UiPages
 									   }
 								   },
 					inPanel ? Text::Get(row.what) : std::string{} });
-				if (voiceOff && std::string_view{ row.key } != "bVoiceChat") {
+				if (const std::string_view key = row.key; voiceOff && key != "bVoiceChat" && key != "iFriendRadioVolume" && key != "bSpokenLines") {  // neither is voice chat
 					entries.back().action = again;
 					entries.back().dimmed = true;
 				}
@@ -1536,6 +1664,72 @@ namespace UiPages
 								   } });
 			}
 			ShowPaged(body, std::move(entries), a_page, ShowChoicePage, { Text::Get("menu.back"), [] { ShowGroupPage(0); } });
+		}
+
+		const UiSettingsRows::Row& WhoBuildsRow()
+		{
+			static const auto& row = *std::ranges::find(UiSettingsRows::ROWS, std::string_view{ "sWhoBuilds" }, [](const auto& a_row) { return std::string_view{ a_row.key }; });
+			return row;
+		}
+
+		const UiSettingsRows::Row& FriendlyFireRow()
+		{
+			static const auto& row = *std::ranges::find(UiSettingsRows::ROWS, std::string_view{ "bFriendlyFire" }, [](const auto& a_row) { return std::string_view{ a_row.key }; });
+			return row;
+		}
+
+		// Host controls: who may build at our settlements. The three choices, the one in force marked, and with "friends I choose"
+		// each player here, whom a press lets build or stops. All of it counts at once; the ticks are our server's word (it keeps
+		// them with the session), so the page waits a moment for it after a press.
+		void ShowBuilders(std::size_t a_page)
+		{
+			if (!Session::GetStatus().hosting) {
+				ShowMain();
+				return;
+			}
+			constexpr auto      ANSWER_WAIT = 250ms;
+			const auto&         row = WhoBuildsRow();
+			const auto          current = UiSettingsRows::Current(row, Config::Get());
+			auto                body = Text::Get("menu.who_builds_what");
+			std::vector<Button> entries;
+			for (std::size_t i = 0; i < row.options.size(); ++i) {
+				auto label = UiSettingsRows::Label(row, row.options[i]);
+				if (current == i) {
+					label = Text::Format("menu.option_now", { { "option", label } });
+				}
+				entries.push_back({ std::move(label), [i, a_page] {
+									   Choose(WhoBuildsRow(), i);
+									   nextPage.keepRow = true;
+									   ShowBuilders(a_page);
+								   } });
+			}
+			if (static_cast<Protocol::BuildRule>(Config::Get().whoBuilds) == Protocol::BuildRule::kChosen) {
+				bool any = false;
+				for (const auto& player : RemotePlayers::List()) {
+					if (std::ranges::contains(justRemoved, player.id)) {
+						continue;
+					}
+					any = true;
+					const bool chosen = Session::IsChosenBuilder(player.id);
+					entries.push_back({ Text::Format(chosen ? "menu.hc_builder_on" : "menu.hc_builder_off", { { "player", player.name } }), [id = player.id, chosen, a_page] {
+										   if (!Session::SendBuilders({ { id, !chosen } })) {
+											   ShowMain();
+											   return;
+										   }
+										   pendingHost = PendingHost{ [a_page] {
+																		 nextPage.keepRow = true;
+																		 ShowBuilders(a_page);
+																	 },
+											   {}, Clock::now() + ANSWER_WAIT, Session::HostControlsSerial() };
+									   } });
+				}
+				if (!any) {
+					body += "\n" + Text::Get("menu.hc_nobody");
+				}
+			}
+			ShowPaged(body, std::move(entries), a_page, ShowBuilders, { Text::Get("menu.back"), [] { ShowHostControls(0); } });
+			buildersShowing = inPanel;
+			buildersDrawn = Session::BuildersSerial();
 		}
 
 		// Settings: the pages of the player's own settings, the password, and the way to Session options.
@@ -1628,8 +1822,8 @@ namespace UiPages
 				settings.*bind.value = next;
 				Config::Write(bind.key, std::format("{:02X}", next));
 				// The key is the player's to choose, but one the game acts on too does both: say so.
-				if (const auto control = next == 0 ? std::string{} : GameControlOn(a_keyboard, a_code); !control.empty()) {
-					REX::INFO("Menu: {} is now on the game's {} key too", bind.key, control);
+				if (const auto control = GameKeys::Named(next, UiSettingsRows::ReadInMenus(bind)); !control.empty()) {
+					REX::INFO("Menu: {} is now the game's key too: {}", bind.key, control);
 					said = Text::Format("menu.key_game_too", { { "key", UiKeyNames::Display(next) } });
 				}
 			}
@@ -1842,6 +2036,21 @@ namespace UiPages
 					nextPage.keepRow = true;
 					ShowMods(0);
 				}
+			}
+			if (inPanel && (reportShowing || reportAskShowing != 0) && Clock::now() >= nextReportCheck) {
+				nextReportCheck = Clock::now() + 500ms;
+				if (reportShowing && FriendReportBody() != reportBody) {
+					nextPage.keepRow = true;
+					ShowFriendReport();
+				} else if (reportAskShowing != 0) {
+					if (const auto question = FriendReports::Waiting(); !question || question->serial != reportAskShowing) {
+						ShowReportAsk();  // over, or another's: never under the same buttons
+					}
+				}
+			}
+			if (inPanel && buildersShowing && !pendingHost && Session::BuildersSerial() != buildersDrawn) {
+				nextPage.keepRow = true;
+				ShowBuilders(0);  // someone joined or left, or our server's word came late
 			}
 			if (inPanel && mainShowing && !pendingJoin && !pendingHost && Clock::now() >= nextMainCheck) {
 				nextMainCheck = Clock::now() + 1s;

@@ -31,15 +31,34 @@ namespace Net
 		}
 	}
 
-	void Send(ENetPeer* a_peer, std::span<const std::uint8_t> a_data, bool a_reliable)
+	void SendRaw(ENetPeer* a_peer, std::uint8_t a_channel, std::span<const std::uint8_t> a_data, bool a_reliable)
 	{
 		const auto packet = enet_packet_create(a_data.data(), a_data.size(), a_reliable ? ENET_PACKET_FLAG_RELIABLE : 0);
 		if (!packet) {
 			return;
 		}
-		if (enet_peer_send(a_peer, a_reliable ? Protocol::CHANNEL_RELIABLE : Protocol::CHANNEL_STATE, packet) != 0) {
+		if (enet_peer_send(a_peer, a_channel, packet) != 0) {
 			enet_packet_destroy(packet);
 		}
+	}
+
+	void Send(ENetPeer* a_peer, SecureLink::Link& a_link, std::span<const std::uint8_t> a_data, bool a_reliable)
+	{
+		const auto channel = a_reliable ? Protocol::CHANNEL_RELIABLE : Protocol::CHANNEL_STATE;
+		// One buffer per thread, reused: sealing allocates nothing once it has grown to the largest packet (ENet copies it).
+		thread_local std::vector<std::uint8_t> sealed;
+		if (a_link.Seal(channel, a_data, sealed)) {
+			SendRaw(a_peer, channel, sealed, a_reliable);
+		}
+	}
+
+	std::size_t QueuedReliable(ENetPeer* a_peer)
+	{
+		std::size_t bytes = a_peer->reliableDataInTransit;
+		for (auto node = enet_list_begin(&a_peer->outgoingSendReliableCommands); node != enet_list_end(&a_peer->outgoingSendReliableCommands); node = enet_list_next(node)) {
+			bytes += reinterpret_cast<const ENetOutgoingCommand*>(node)->fragmentLength;  // as ENet reads its own list: the node comes first
+		}
+		return bytes;
 	}
 
 	bool SplitAddress(std::string_view a_hostAndPort, std::uint16_t a_defaultPort, std::string& a_host, std::uint16_t& a_port)

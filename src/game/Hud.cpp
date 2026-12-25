@@ -1,6 +1,7 @@
 #include "game/Hud.h"
 
 #include "HangWatch.h"
+#include "game/NoticeHold.h"
 #include "game/SaveLoadHold.h"
 
 namespace Hud
@@ -50,6 +51,63 @@ namespace Hud
 		{
 			RE::SendHUDMessage::ShowHUDMessage(a_clean.c_str(), NOTICE_SOUND, false, false);
 		}
+
+		// The notice to be read (NotifyToRead), and the lock on it.
+		std::mutex       holdLock;
+		NoticeHold::Hold hold;
+
+		using GValue = Scaleform::GFx::Value;
+
+		bool Flag(const GValue& a_object, const char* a_name)
+		{
+			GValue value;
+			return a_object.GetMember(a_name, &value) && value.IsBoolean() && value.GetBoolean();
+		}
+
+		// Stops the notice to be read before it fades, and plays it on. HUDMenu.swf's Messages keeps a HUDMessageItem
+		// child for each notice shown: its data.messageText is the text the engine gave it (+9D2730, ID 2220631),
+		// fadeOutStarted is set as it goes to its "FadeOut" part (still at full strength there). A HUD movie of
+		// another make without them leaves the notice as short as any.
+		void HoldNotice(RE::IMenu* a_hud)
+		{
+			std::scoped_lock l{ holdLock };
+			if (hold.Text().empty()) {
+				return;
+			}
+			const auto movie = a_hud->uiMovie.get();
+			GValue     messages;
+			if (!movie || !movie->GetVariable(&messages, "root.HUDNotificationsGroup_mc.Messages_mc") || !messages.IsDisplayObject()) {
+				return;
+			}
+			GValue children;
+			GValue item;
+			bool   there = false;
+			if (messages.GetMember("numChildren", &children)) {
+				const double count = children.GetType() == GValue::ValueType::kInt ? children.GetInt() : children.GetType() == GValue::ValueType::kUInt ? children.GetUInt() : children.IsNumber() ? children.GetNumber() : 0.0;
+				for (int i = 0; i < count && !there; ++i) {
+					const GValue arg{ static_cast<double>(i) };
+					GValue       data;
+					GValue       text;
+					there = messages.Invoke("getChildAt", &item, &arg, 1) && item.IsDisplayObject() && item.GetMember("data", &data) && data.IsObject() &&
+					        data.GetMember("messageText", &text) && text.IsString() && hold.Text() == text.GetString() && !Flag(item, "fullyFadedOut");
+				}
+			}
+			switch (hold.Update(NoticeHold::Clock::now(), there, there && Flag(item, "fadeOutStarted"))) {
+			case NoticeHold::Step::kStop:
+				{
+					const GValue label{ "FadeOut" };  // its first frame, however far a slow frame took it
+					const bool   done = item.Invoke("gotoAndStop", nullptr, &label, 1);
+					REX::INFO("Hud: a notice to be read is held on the HUD{}", done ? "" : ", but its clip did not stop");
+				}
+				break;
+			case NoticeHold::Step::kPlay:
+				item.Invoke("play", nullptr, nullptr, 0);
+				REX::INFO("Hud: the notice to be read was held its time and plays on");
+				break;
+			default:
+				break;
+			}
+		}
 	}
 
 	bool LoadingScreenUp()
@@ -79,8 +137,11 @@ namespace Hud
 		}
 	}
 
-	void OnHudAdvance()
+	void OnHudAdvance(RE::IMenu* a_hud, bool a_free)
 	{
+		if (a_free && IsSettled()) {
+			HoldNotice(a_hud);
+		}
 		if (const auto message = queue.Pop(IsSettled())) {
 			Show(*message);
 		}
@@ -91,6 +152,15 @@ namespace Hud
 		// Not logged at any level: many of these name players (and carry their chat), and players attach the
 		// log to public bug reports. What the log needs is logged by the callers, by player ID.
 		queue.Push(a_message, IsSettled());
+	}
+
+	void NotifyToRead(const std::string& a_message)
+	{
+		{
+			std::scoped_lock l{ holdLock };
+			hold.Expect(UiHold::Queue::Clean(a_message));  // the text as the HUD gets it
+		}
+		Notify(a_message);
 	}
 
 	std::string Describe()

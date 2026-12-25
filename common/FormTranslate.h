@@ -432,6 +432,8 @@ namespace FormTranslate
 		case MessageType::kHello:
 		case MessageType::kRequestWorldState:
 		case MessageType::kReportXp:
+		case MessageType::kPingWord:
+		case MessageType::kPingWordOf:
 		case MessageType::kHeartbeat:
 		case MessageType::kRevive:
 		case MessageType::kVoice:
@@ -440,6 +442,9 @@ namespace FormTranslate
 		case MessageType::kWelcome:
 		case MessageType::kChallenge:
 		case MessageType::kJoinWait:
+		case MessageType::kReportVitals:
+		case MessageType::kPlayerVitals:
+		case MessageType::kPasswordProof:
 		case MessageType::kReject:
 		case MessageType::kPlayerLeft:
 		case MessageType::kStoryOffer:
@@ -460,6 +465,8 @@ namespace FormTranslate
 		case MessageType::kDropGone:
 		case MessageType::kHostCommand:
 		case MessageType::kRequestHostInfo:
+		case MessageType::kSetBuilders:
+		case MessageType::kBuildRight:
 		case MessageType::kRemoved:
 		case MessageType::kHostInfo:
 		// A row of TerminalRules' table and its value.
@@ -471,6 +478,11 @@ namespace FormTranslate
 		// A player id, a kind of load and a state's number.
 		case MessageType::kReportLoading:
 		case MessageType::kPlayerLoading:
+		// Player ids and a report's own text.
+		case MessageType::kAskReports:
+		case MessageType::kReportAsked:
+		case MessageType::kReportAnswer:
+		case MessageType::kReportPiece:
 			break;
 
 		case MessageType::kPlayerState:
@@ -623,7 +635,14 @@ namespace FormTranslate
 		case MessageType::kPlayerDamaged:
 			// The NPC that hit the stand-in is a detail: a hit by one the other side can't name still hurts the victim
 			// (attacker 0: PlayerHits), where dropping it left that NPC unable to hurt them at all.
-			Apply<PlayerHit>(a_packet, ctx, DecodePlayerHit, [&](PlayerHit& m) { ctx.Detail(m.attacker); return true; }, typed);
+			// So are the weapon and the explosion it came from: one of a plugin the victim lacks is none, and the victim's game
+			// makes the hit with its copy's own weapon, or takes it as the stand-in took it (RealHits).
+			Apply<PlayerHit>(a_packet, ctx, DecodePlayerHit, [&](PlayerHit& m) {
+				ctx.Detail(m.attacker);
+				ctx.Detail(m.weapon);
+				ctx.Detail(m.explosion);
+				return true;
+			}, typed);
 			break;
 		case MessageType::kReportQuestStage:
 		case MessageType::kQuestStage:
@@ -670,6 +689,16 @@ namespace FormTranslate
 			// Each a key: an NPC or an idle the other side can't name leaves nothing to play (the attacker 0 is the player).
 			Apply<KillMove>(a_packet, ctx, DecodeKillMove, [&](KillMove& m) { return ctx.Key(m.attacker) && ctx.Key(m.victim) && ctx.Key(m.idle); }, typed);
 			break;
+		case MessageType::kReportPlayerGrab:
+		case MessageType::kPlayerGrab:
+			// As a kill move: nothing to play without the NPC or the idle. The victim is a player's number.
+			Apply<PlayerGrab>(a_packet, ctx, DecodePlayerGrab, [&](PlayerGrab& m) {
+				if (m.blow) {
+					ctx.Detail(m.blow->weapon);
+				}
+				return ctx.Key(m.attacker) && ctx.Key(m.idle);
+			}, typed);
+			break;
 		case MessageType::kReportStatus:
 		case MessageType::kPlayerStatus:
 			Apply<PlayerStatus>(a_packet, ctx, DecodePlayerStatus, [&](PlayerStatus& m) { return detail::MapStatus(ctx, m); }, typed);
@@ -681,6 +710,24 @@ namespace FormTranslate
 				ctx.Detail(m.weather);
 				ctx.Detail(m.outgoing);
 				ctx.Detail(m.region);
+				return true;
+			}, typed);
+			break;
+		// A song or a line one side has no form for: nothing plays, as far as it can tell. Who leads the station it must hear all the same.
+		case MessageType::kReportRadio:
+		case MessageType::kRadio:
+			Apply<RadioState>(a_packet, ctx, DecodeRadioState, [&](RadioState& m) {
+				if (!ctx.Key(m.source)) {
+					return false;
+				}
+				const bool song = m.sound != 0;
+				const bool line = m.info != 0;
+				ctx.Detail(m.sound);
+				ctx.Detail(m.info);
+				ctx.Detail(m.voiceType);
+				if ((song && m.sound == 0) || (line && (m.info == 0 || m.voiceType == 0))) {
+					m.Silent();
+				}
 				return true;
 			}, typed);
 			break;
@@ -895,12 +942,29 @@ namespace FormTranslate
 		case MessageType::kReportWorkshopRequest:
 		case MessageType::kWorkshopRequest:
 			// A build's object, its workbench, a wire's ends, a scrap's or a store's target and an assignment's settler: what the other side lacks drops the request
-			// (the host's game could make nothing of it, and the friend's piece stays their own, as before the rule).
-			Apply<WorkshopRequest>(a_packet, ctx, DecodeWorkshopRequest, [&](WorkshopRequest& m) { return ctx.Key(m.workshop) && ctx.Key(m.base) && ctx.Key(m.wireFrom) && ctx.Key(m.wireTo) && ctx.Key(m.target) && ctx.Key(m.settler); }, typed);
+			// (the host's game could make nothing of it, and the friend's piece stays their own, as before the rule). The asker is told
+			// so at once: by the server (handleWorkshopRequest) for what the host's game lacks, by their own game
+			// (WorkshopSync::Unsent) for what the session's table lacks.
+			Apply<WorkshopRequest>(a_packet, ctx, DecodeWorkshopRequest, [&](WorkshopRequest& m) { return ctx.Key(m.workshop) && ctx.Key(m.base) && ctx.Key(m.wireFrom) && ctx.Key(m.wireTo) && ctx.Key(m.target) && ctx.Key(m.settler) && (ctx.Detail(m.askedCell), ctx.Detail(m.askedWorldspace), true); }, typed);
+			break;
+		case MessageType::kWaitingPieces:
+			Apply<WaitingPieces>(a_packet, ctx, DecodeWaitingPieces, [&](WaitingPieces& m) {
+				ctx.Entries(m.pieces, [&](WaitingPiece& a_entry) { return ctx.Key(a_entry.refId) && ctx.Key(a_entry.workshop) && ctx.Key(a_entry.base) && ctx.Key(a_entry.made); });
+				return !m.pieces.empty();
+			}, plain);
 			break;
 		case MessageType::kReportWorkshopAnswer:
 		case MessageType::kWorkshopAnswer:
-			Apply<WorkshopAnswer>(a_packet, ctx, DecodeWorkshopAnswer, [&](WorkshopAnswer& m) { return ctx.Key(m.workshop) && ctx.Key(m.refId); }, typed);
+			Apply<WorkshopAnswer>(a_packet, ctx, DecodeWorkshopAnswer, [&](WorkshopAnswer& m) {
+				// Never dropped: the asker waits for it. Its number says which request it is of, so the workbench is a detail; a
+				// piece made that has no ID here can't be adopted, and is a refusal (the asker named all but a piece made at run
+				// time, so neither comes of a sound game).
+				ctx.Detail(m.workshop);
+				if (!ctx.Detail(m.refId) && m.why == WorkshopAnswer::Why::kApplied) {
+					m.why = WorkshopAnswer::Why::kFailed;
+				}
+				return true;
+			}, typed);
 			break;
 		case MessageType::kReportWorkshopResources:
 		case MessageType::kWorkshopResources:
