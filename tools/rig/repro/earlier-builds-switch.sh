@@ -23,7 +23,7 @@ switch_() {   # switch_ <On|Off>: the host's row, on the page of the session opt
 	for p in '[Ll]oot' '[Ss]ettlement'; do press "$p" && [ -n "$(row)" ] && break; done
 	[[ $(row) == *": $1"* ]] || press "^Friends' earlier building"; say "the host's row: $(row)"; [[ $(row) == *": $1"* ]]; local ok=$?; dc host "mpmenu close" >/dev/null; sleep 1; return $ok
 }
-turrets() { dc "$1" 'actors 6000' | tr ';' '\n' | grep -i turret | grep -v 'dead=true'; }
+turrets() { dc "$1" 'actors 6000' | tr ';' '\n' | grep -i turret | grep -vE 'dead=true|off=true'; }   # a switched-off copy stands nowhere
 count() { turrets "$1" | grep -c .; }
 piece() { dc host 'wspower copies' | grep -qE "[0-9A-F]{8}( \(not loaded\))?=[0-9]+:$1"; }
 back() { local f; for f in $FOE; do dc host "console $f.kill" >/dev/null; done; switch_ Off >/dev/null; for r in $T $G; do dc vm "console $r.disable" >/dev/null; dc vm "console $r.markfordelete" >/dev/null; done; }
@@ -42,7 +42,7 @@ one_h && say "off: the host sees the friend's turret as an NPC: $(turrets host |
 [ "$(count host)" -le $((t0h + 1)) ] || bad "off: $(count host) turrets at the host"
 SEEN=$(one_h && echo yes || echo no); switch_ On || bad "the host's switch did not turn on"
 got() { piece "$G" && piece "$T"; }; wait_for 40 got && say "on: both earlier pieces are at the host, the friend never left" || bad "40 s after the switch the host lacks a piece (generator $(piece "$G" && echo there || echo missing), turret $(piece "$T" && echo there || echo missing))"
-sleep 6; for i in 1 2 3; do h=$(count host); v=$(count vm); say "on, look $i: turrets host $h, friend $v"; [ "$h" = $((t0h + 1)) ] && [ "$v" = $((t0v + 1)) ] || bad "on, look $i: host $h, friend $v, wanted one more than before in each"; sleep 5; done
+sleep 6; for i in 1 2 3; do h=$(count host); v=$(count vm); say "on, look $i: turrets host $h, friend $v; the host's list: $(dc host 'actors 6000' | tr ';' '\n' | grep -i turret | paste -sd, -)"; [ "$h" = $((t0h + 1)) ] && [ "$v" = $((t0v + 1)) ] || bad "on, look $i: host $h, friend $v, wanted one more than before in each"; sleep 5; done
 switch_ Off || bad "the switch did not turn off"; sleep 8; piece "$G" && piece "$T" || bad "off again: a shared piece went away"
 for w in host vm; do rsince $w sw | grep -E '\[[WE]\]' | grep -v DevCommands | head -4 | cut -c1-200 | while read -r l; do say "$w: $l"; done; done
 [ -z "$BAD" ] || verdict YES "$BAD"
