@@ -68,9 +68,12 @@ done
 [ -n "$SHOWN" ] || say "NOT SHOWN: at no distance did the engine's own player gain by the perks"
 both removeperk 1; skilled addperk 10; crouch
 
-# Nobody but the host's body beside the friend: the line, with that body there and with it switched off for a moment
-sleep 6; E0=$(eye); dc vm "console $sb.disable" >/dev/null; sleep 3; E1=$(eye); dc vm "console $sb.enable" >/dev/null; say "alone with the host's body: '$E0'; with that body switched off: '$E1'"
-[ "$E0" = "$E1" ] || bad "the host's own body beside the friend counts as somebody who sees them ('$E0', without it '$E1')"
+# Alone, crouched side by side: both read HIDDEN. Then a raider in front who sees the friend: their line must still say so
+heye() { dc "$1" "gfx HUDMenu root 3" >/dev/null; rlog "$1" 600 | grep -iE "gfx: [^ ]*StealthText[^ ]* .*text='" | sed -E "s/.*text='([^']*)'.*/\1/" | grep . | tail -1; }
+sleep 7; E0=$(heye host); E1=$(heye vm); say "alone side by side: the host's line '$E0', the friend's '$E1'"
+[ "$E0" = HIDDEN ] && [ "$E1" = HIDDEN ] || bad "alone together they don't both read HIDDEN (host '$E0', friend '$E1')"
+raider 700; sleep 2; S=$(steady level); E1=$(heye vm); say "a raider in front: his level for the friend ${S:-?}, the friend's line '$E1'"; is_int "$S" && [ "$S" -gt 0 ] || bad "the raider in front did not notice the friend"
+[ "$E1" != HIDDEN ] && [ -n "$E1" ] || bad "seen by a raider the friend's line says '$E1'"; off
 
 # The hidden shot, at one that runs in the host's game and looks away
 rmark vm made; raider 500 back; S=$(steady level); C=$(rsince vm made | grep -oE "placed FF[0-9A-F]+ .* as our copy of player 1's $SID" | tail -1 | grep -oE 'FF[0-9A-F]+' | head -1); [ -n "$C" ] || verdict VOID "$BAD the raider has no copy in the friend's game"
