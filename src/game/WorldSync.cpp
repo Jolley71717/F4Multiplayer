@@ -1,3 +1,4 @@
+#include "game/Trades.h"
 #include "game/WorldSync.h"
 #include "game/ConsoleQueue.h"
 #include "game/OurActs.h"
@@ -1864,7 +1865,8 @@ namespace WorldSync
 			{
 				// Shared storage's own changes (a friend's copy shown, a refused move undone) and Gifts' (a gift's copy, a take held
 				// back or granted): never a move of the player's.
-				if (Storage::Applying() || Gifts::Applying()) {
+				// Trades' (giving a friend an item directly), and the player's moves into and out of its window: no container of the world.
+				if (Storage::Applying() || Gifts::Applying() || Trades::Applying() || Trades::IsBox(a_event.oldContainerFormID) || Trades::IsBox(a_event.newContainerFormID)) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
 				// Only moves the local player makes. Changes we apply for other players go between a
@@ -2535,7 +2537,7 @@ namespace WorldSync
 				}
 			}
 			for (auto& packet : loot.Report(a_moves, engine)) {
-				if (const auto change = !packet.empty() && packet[0] == static_cast<std::uint8_t>(Protocol::MessageType::kReportContainer) ? Protocol::DecodeContainerChange(packet) : std::nullopt) {
+				if (const auto change = Protocol::PeekType(packet) == Protocol::MessageType::kReportContainer ? Protocol::DecodeContainerChange(packet) : std::nullopt) {
 					Trace::Mark(Trace::MarkId::kLootSent, change->container, change->item);  // the engine trace's ring, when it records
 				}
 				Queue(std::move(packet));
@@ -5348,7 +5350,7 @@ namespace WorldSync
 
 	void Unsent(std::span<const std::uint8_t> a_packet)
 	{
-		if (a_packet.empty() || a_packet[0] != static_cast<std::uint8_t>(Protocol::MessageType::kReportContainer)) {
+		if (Protocol::PeekType(a_packet) != Protocol::MessageType::kReportContainer) {
 			return;
 		}
 		if (const auto change = Protocol::DecodeContainerChange(a_packet); change && Protocol::IsBuiltHolder(*change)) {
@@ -5359,7 +5361,7 @@ namespace WorldSync
 
 	void Sent(std::span<const std::uint8_t> a_packet)
 	{
-		if (a_packet.empty() || a_packet[0] != static_cast<std::uint8_t>(Protocol::MessageType::kReportContainer)) {
+		if (Protocol::PeekType(a_packet) != Protocol::MessageType::kReportContainer) {
 			return;
 		}
 		if (const auto change = Protocol::DecodeContainerChange(a_packet)) {

@@ -4,6 +4,7 @@
 #include "StoryWire.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -109,12 +110,17 @@ namespace SessionFile
 	// account that uses it.
 	// 56 adds to 55 the friends the host chose to build at its settlements (Snapshot::builders, a count and each identity after
 	// the accounts). A session with none is written as before (55 or older); a file before 56 reads as one with none chosen.
+	// 57 adds to 56 who each drop was given to directly (Protocol::DroppedItem::receiverId, after its characters: a trade,
+	// common/DropStore.h), and keeps a trade's offer as a gift's. A session with none is written as before (56 or older); a
+	// file before 57 never holds one.
 	// 58 adds to 56 what waits for the host's game at its settlements (Snapshot::waiting, waitingOwed: a packet each) and the
-	// last number given to such a request (after the builders). A session where nothing ever waited is written as before. 57 is
-	// another branch's (trading): not read here.
-	inline constexpr std::uint16_t FORMAT = 58;
+	// last number given to such a request (after the builders). A session where nothing ever waited is written as before.
+	// 59 holds both what 57 adds and what 58 adds. Those two came from two branches, so 58 is not 57 with more: a file of 57 has
+	// nothing waiting and one of 58 no trades, and a session with both is written as 59 (HasTrades, HasWaiting).
+	inline constexpr std::uint16_t FORMAT = 59;
+	inline constexpr std::uint16_t TRADES_AND_WAITING = 59;
 	inline constexpr std::uint16_t WAITING_BUILDS = 58;
-	inline constexpr std::uint16_t OTHERS_57 = 57;
+	inline constexpr std::uint16_t TRADES = 57;
 	inline constexpr std::uint16_t BUILDERS = 56;
 	inline constexpr std::uint16_t BOUND_ACCOUNTS = 55;
 	inline constexpr std::uint16_t PICKS_AND_ALIAS_DEATHS = 54;
@@ -123,7 +129,7 @@ namespace SessionFile
 	inline constexpr std::uint16_t BUILT_GIFTS = 48;
 	// Layouts taken on other branches and open pull requests (see Protocol.h's note on message ids): 48 next-1.0's built gifts,
 	// 49 the quest alias deaths' test builds'. 50 is built contents, 51 another branch's, 52 story picks, 53 quest alias deaths, 54 both of those,
-	// 55 the bound accounts, 56 the chosen builders, 57 another branch's (trading), 58 what waits for the host. The next free one is 59.
+	// 55 the bound accounts, 56 the chosen builders, 57 trades, 58 what waits for the host, 59 both of those. The next free one is 60.
 	inline constexpr std::uint16_t BUILT_HOLDERS = 47;
 	inline constexpr std::uint16_t STORAGE_RELEASED = 46;
 	inline constexpr std::uint16_t STAGE_GLOBALS = 45;
@@ -147,7 +153,7 @@ namespace SessionFile
 
 	// The header values of the layout before 29: the protocol versions it was written under before it
 	// had its own, 23 to 28 (test builds of protocol 27 wrote 27, and the shared-quest test builds of
-	// protocol 28 wrote 28), and 26 once it had. The next layout takes 59 (35 was the destructibles' test builds', 37 shared storage's).
+	// protocol 28 wrote 28), and 26 once it had. The next layout takes 60 (35 was the destructibles' test builds', 37 shared storage's).
 	[[nodiscard]] constexpr bool Legacy(std::uint16_t a_format)
 	{
 		return a_format >= 23 && a_format <= 28;
@@ -175,6 +181,7 @@ namespace SessionFile
 	[[nodiscard]] constexpr bool HasQuestAliasDeaths(std::uint16_t a_format) { return a_format >= QUEST_ALIAS_DEATHS; }
 	[[nodiscard]] constexpr bool HasBoundAccounts(std::uint16_t a_format) { return a_format >= BOUND_ACCOUNTS; }
 	[[nodiscard]] constexpr bool HasBuilders(std::uint16_t a_format) { return a_format >= BUILDERS; }
+	[[nodiscard]] constexpr bool HasTrades(std::uint16_t a_format) { return a_format == TRADES || a_format >= TRADES_AND_WAITING; }  // (not 58)
 	[[nodiscard]] constexpr bool HasWaiting(std::uint16_t a_format) { return a_format >= WAITING_BUILDS; }
 
 	// The layout a snapshot is written in: the oldest that holds it, so a session without a quest alias's creature dead
@@ -183,12 +190,15 @@ namespace SessionFile
 	// known pickers (a_pickers), workshop characters or lost pieces (a_workshop), NPC rolls (a_rolls), gifts in built
 	// containers (a_builtGifts), what machines left in built containers (a_builtContents), gifts or drops with
 	// known characters (a_characters) or shared storage is still one an older build reads; nor is one with no identity bound to
-	// a Steam account (a_boundAccounts), nor one with no friend chosen to build (a_builders), nor one where nothing ever waited for the host (a_waiting).
+	// a Steam account (a_boundAccounts), one with no friend chosen to build (a_builders), one with nothing given from player to
+	// player (a_trades), or one where nothing ever waited for the host (a_waiting).
 	[[nodiscard]] inline std::uint16_t LayoutFor(bool a_characters, bool a_storage, bool a_rolls = false, bool a_workshop = false, bool a_pickers = false, bool a_hostDeaths = false,
 		bool a_stageGlobals = false, bool a_storageReleased = false, bool a_builtHolders = false, bool a_builtGifts = false, bool a_builtContents = false,
-		bool a_questAliasDeaths = false, bool a_storyPicks = false, bool a_boundAccounts = false, bool a_builders = false, bool a_waiting = false)
+		bool a_questAliasDeaths = false, bool a_storyPicks = false, bool a_boundAccounts = false, bool a_builders = false, bool a_trades = false, bool a_waiting = false)
 	{
-		return a_waiting          ? WAITING_BUILDS :
+		return a_trades && a_waiting ? TRADES_AND_WAITING :
+		       a_waiting          ? WAITING_BUILDS :
+		       a_trades           ? TRADES :
 		       a_builders         ? BUILDERS :
 		       a_boundAccounts    ? BOUND_ACCOUNTS :
 		       a_storyPicks && a_questAliasDeaths ? PICKS_AND_ALIAS_DEATHS :
@@ -210,7 +220,7 @@ namespace SessionFile
 
 	[[nodiscard]] constexpr bool Readable(std::uint16_t a_format)
 	{
-		return Legacy(a_format) || (a_format >= 29 && a_format <= FORMAT && a_format != DESTRUCTIBLES_TEST && a_format != STORAGE_TEST && a_format != QUEST_ALIAS_DEATHS_TEST && a_format != OTHERS_51 && a_format != OTHERS_57);
+		return Legacy(a_format) || (a_format >= 29 && a_format <= FORMAT && a_format != DESTRUCTIBLES_TEST && a_format != STORAGE_TEST && a_format != QUEST_ALIAS_DEATHS_TEST && a_format != OTHERS_51 );
 	}
 
 	struct Snapshot
@@ -332,6 +342,7 @@ namespace SessionFile
 			!a_snapshot.questAliasDeaths.empty() || !a_snapshot.hostQuestAliasDeaths.empty(),
 			!a_snapshot.storyPicks.empty() || !a_snapshot.storyPrints.empty() || !a_snapshot.storyAside.empty(),
 			!a_snapshot.accounts.empty() && a_snapshot.accountSalt != 0, !a_snapshot.builders.empty(),
+			std::ranges::any_of(a_snapshot.drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.receiverId != 0; }),
 			a_snapshot.waitingNumber != 0 || !a_snapshot.waiting.empty() || !a_snapshot.waitingOwed.empty());
 		put(layout);
 		put(a_snapshot.contentHash);
@@ -419,7 +430,7 @@ namespace SessionFile
 		});
 		Protocol::ForEachChunk(a_snapshot.drops, Protocol::MAX_DROPS_PER_PACKET, [&](auto a_first, auto a_last, bool a_isLast) {
 			const Protocol::DropList list{ a_isLast, { a_first, a_last } };
-			packet(HasCharacters(layout) ? Protocol::EncodeWithCharacters(list) : HasHolders(layout) ? Protocol::Encode(list) : Protocol::EncodeBeforeHolders(list));
+			packet(HasTrades(layout) ? Protocol::EncodeWithReceivers(list) : HasCharacters(layout) ? Protocol::EncodeWithCharacters(list) : HasHolders(layout) ? Protocol::Encode(list) : Protocol::EncodeBeforeHolders(list));
 		});
 		Protocol::ForEachChunk(a_snapshot.traps, Protocol::MAX_TRAPS_PER_PACKET, [&](auto a_first, auto a_last, bool) {
 			packet(Protocol::Encode(Protocol::TrapStates{ false, { a_first, a_last } }));
@@ -646,6 +657,7 @@ namespace SessionFile
 			}
 			case Protocol::MessageType::kDropList: {
 				const auto list = !HasDrops(version)    ? std::nullopt :
+				                  HasTrades(version)     ? Protocol::DecodeDropListWithReceivers(packet) :
 				                  HasCharacters(version) ? Protocol::DecodeDropListWithCharacters(packet) :
 				                  HasHolders(version)    ? Protocol::DecodeDropList(packet) :
 				                                           Protocol::DecodeDropListBeforeHolders(packet);
@@ -817,6 +829,37 @@ namespace SessionFile
 	// Beside the file: the version before the last save, and a file that couldn't be read, set aside.
 	[[nodiscard]] inline std::filesystem::path BackupOf(const std::filesystem::path& a_path) { return a_path.string() + ".bak"; }
 	[[nodiscard]] inline std::filesystem::path SetAsideOf(const std::filesystem::path& a_path) { return a_path.string() + ".corrupt"; }
+
+	// Moves another session's file at a_path out of the way, with its backup and the temporary file of a save cut short, so that
+	// this session's saves replace none of it: to the first name of ".earlier", ".earlier2"... that is free. Renamed back, the
+	// earlier session is carried on. False if one of them couldn't be moved: nothing may be saved at a_path yet.
+	[[nodiscard]] inline bool SetEarlierAside(const std::filesystem::path& a_path, const std::function<void(const std::string&)>& a_log)
+	{
+		// The file itself last: while it stands the rest is still to be moved.
+		constexpr std::array PARTS{ ".bak", ".tmp", "" };
+		const auto           part = [](const std::filesystem::path& a_file, const char* a_part) { return std::filesystem::path{ a_file.string() + a_part }; };
+		std::error_code      error;
+		const auto           any = [&](const std::filesystem::path& a_file) {
+			return std::ranges::any_of(PARTS, [&](const char* a_part) { return std::filesystem::exists(part(a_file, a_part), error); });
+		};
+		if (!any(a_path)) {
+			return true;
+		}
+		std::filesystem::path aside = a_path.string() + ".earlier";
+		for (int number = 2; any(aside); ++number) {
+			aside = std::format("{}.earlier{}", a_path.string(), number);
+		}
+		for (const auto* name : PARTS) {
+			if (const auto from = part(a_path, name); std::filesystem::exists(from, error)) {
+				std::filesystem::rename(from, part(aside, name), error);
+				if (error) {
+					return false;
+				}
+			}
+		}
+		a_log(std::format("the session kept in {} before is now {}", a_path.filename().string(), aside.filename().string()));
+		return true;
+	}
 
 	inline std::optional<Snapshot> Load(const std::filesystem::path& a_path)
 	{

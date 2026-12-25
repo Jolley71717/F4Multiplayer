@@ -98,8 +98,8 @@ TEST("dev rules: shared storage turned on as the session runs: a friend settles 
 	REQUIRE(told.size() == 1);
 	CHECK(told[0].sharedStorage);
 	// The catch-up comes after the rules (their game takes the rule first, then settles against it).
-	const auto rulesAt = std::ranges::find_if(got, [](const auto& a_packet) { return a_packet[0] == Type(MT::kSessionRules); });
-	const auto caughtAt = std::ranges::find_if(got, [](const auto& a_packet) { return a_packet[0] == Type(MT::kStorageCaughtUp); });
+	const auto rulesAt = std::ranges::find_if(got, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kSessionRules; });
+	const auto caughtAt = std::ranges::find_if(got, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kStorageCaughtUp; });
 	REQUIRE(caughtAt != got.end());
 	CHECK(rulesAt < caughtAt);
 	const auto caughtUp = Decoded(got, MT::kStorageCaughtUp, [](auto a_data) { return Protocol::DecodeStorageCaughtUp(a_data); });

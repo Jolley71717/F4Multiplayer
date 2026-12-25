@@ -4170,3 +4170,83 @@ TEST("sim quests: a mod's lower stage with no goal the plan could tell stays dro
 	CHECK((host.Quests().Of(CHARGES).open == std::set<std::uint16_t>{ 7, 21, 22, 23, 24, 25 }));
 	CHECK(host.Quests().WaitingCount() == 0);
 }
+
+// ---- the U.S.S. Constitution's launch -------------------------------------------------------------------
+
+namespace
+{
+	constexpr std::uint32_t MS11 = 0x00022A02;  // 1275: a scavenger leader died. 950 launches the ship, 960 completes the quest, 975 stops it
+
+	Quest Constitution()
+	{
+		auto quest = Started({ 55, 800, 850, 900, 910, 930, 950, 960, 975, 1275 });
+		quest.completes = { 960 };
+		quest.stops = { 975 };
+		return quest;
+	}
+}
+
+TEST("sim quests: the Constitution launches in every game though one player killed the scavengers' leader and another threw the breaker")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	auto&   carol = s.Player("Carol");
+	for (const auto player : { &host, &bob, &carol }) {
+		player->GiveQuest(MS11, Constitution());
+		REQUIRE(player->Join());
+	}
+	Settled(s);
+	for (const auto stage : std::initializer_list<std::uint16_t>{ 55, 800, 850 }) {
+		host.Stage(MS11, stage);
+		s.PlayFor(8s);
+	}
+	bob.Stage(MS11, 1275);  // Bob shot Mandy
+	s.PlayFor(8s);
+	REQUIRE(host.Quests().Has(MS11, 1275));
+	REQUIRE(carol.Quests().Has(MS11, 1275));
+	for (const auto stage : std::initializer_list<std::uint16_t>{ 900, 930, 950 }) {
+		host.Stage(MS11, stage);
+		s.PlayFor(8s);
+		CHECK(bob.Quests().Has(MS11, stage));
+		CHECK(carol.Quests().Has(MS11, stage));
+	}
+	s.PlayFor(23s);
+	host.Stage(MS11, 960);
+	s.PlayFor(8s);
+	for (const auto player : { &bob, &carol }) {
+		CHECK((Order(*player, MS11) == std::vector<std::uint16_t>{ 55, 800, 850, 1275, 900, 930, 950, 960 }));
+		CHECK(player->Quests().Of(MS11).completed);
+	}
+}
+
+TEST("sim quests: a player who joins after the Constitution's launch has the whole launch before the quest stops, once")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   late = s.Player("Late");
+	for (const auto player : { &host, &late }) {
+		player->GiveQuest(MS11, Constitution());
+	}
+	late.Stage(MS11, 1275);  // the leader is dead in the joiner's own save too
+	REQUIRE(host.Join());
+	Settled(s);
+	for (const auto stage : std::initializer_list<std::uint16_t>{ 55, 850, 900, 930, 950, 960, 975 }) {
+		host.Stage(MS11, stage);
+		s.PlayFor(6s);
+	}
+	REQUIRE(late.Join());
+	for (int i = 0; i < 60 && !late.Quests().Has(MS11, 950); ++i) {
+		s.PlayFor(1s);
+	}
+	REQUIRE(late.Quests().Has(MS11, 950));
+	s.PlayFor(48s);
+	CHECK(late.Quests().Has(MS11, 960));
+	CHECK(!late.Quests().Has(MS11, 975));
+	CHECK(late.Quests().Of(MS11).running);
+	s.PlayFor(15s);
+	CHECK(late.Quests().Has(MS11, 975));
+	CHECK(!late.Quests().Of(MS11).running);
+	CHECK((Order(late, MS11) == std::vector<std::uint16_t>{ 1275, 55, 850, 900, 930, 950, 960, 975 }));
+	CHECK(late.Quests().WaitingCount() == 0);
+}

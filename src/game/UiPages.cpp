@@ -1,9 +1,11 @@
+#include "game/Trades.h"
 #include "game/UiPages.h"
 
 #include "BugReport.h"
 #include "net/FriendReports.h"
 #include "Config.h"
 #include "game/Downed.h"
+#include "game/Emotes.h"
 #include "game/HostRules.h"
 #include "game/Hotkeys.h"
 #include "game/Hud.h"
@@ -22,6 +24,10 @@
 #include "game/Party.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
+#include "ChatRules.h"
+#include "game/Chat.h"
+#include "game/Together.h"
+#include "game/UiChatEntry.h"
 #include "LocalAddress.h"
 #include "net/Session.h"
 #include "Platform.h"
@@ -103,6 +109,10 @@ namespace UiPages
 		// UiHold): the box is one of the game's menus, and is shown once the UI has settled, from Frame.
 		bool                openWaiting = false;
 		bool                keyWaiting = false;  // the same for the panel, asked for with the menu key
+		bool                chatAsked = false;  // the panel opens on the chat, not on the main page
+		std::chrono::steady_clock::time_point chatOpened{};
+		std::string         typedChat;  // kept when the box is closed without sending; never logged
+		std::optional<Together::Choices> togetherAsked;  // the panel opens on the list about this friend, not on the main page
 		bool                inPanel = false;  // the pages go to the panel (MPMenu) rather than to message boxes
 		std::string         typedPassword;           // the password page's text so far
 		// A dialog to type in is showing, with the keys going to it: the password, the address to join, or one to allow.
@@ -111,7 +121,8 @@ namespace UiPages
 			kNone,
 			kPassword,
 			kAddress,
-			kAllow
+			kAllow,
+			kChat
 		};
 		Typing              typing = Typing::kNone;
 		std::string         typedAddress;  // the address dialog's text so far: whole in its box, nowhere else, never logged
@@ -430,12 +441,25 @@ namespace UiPages
 			return rows;
 		}
 
+		// What our player gave a friend whose game hasn't taken it yet (Trades): the row that takes it back.
+		std::string TakeBackRow(std::uint32_t a_friend, std::size_t a_n)
+		{
+			auto name = Trades::NameOf(a_friend);
+			if (name.empty()) {
+				name = Text::Get("trade.friend_gone");
+			}
+			return Text::Format("menu.take_back", { { "player", name }, { "n", a_n } });
+		}
+
 		// What the main page says, to redraw it when that changes.
 		std::string MainPageNow()
 		{
 			auto now = StatusBody();
 			for (const auto& row : PanelPlayersList()) {
 				now += "\n" + row;
+			}
+			for (const auto& [id, n] : Trades::Waits()) {
+				now += "\n" + TakeBackRow(id, n);
 			}
 			// A friend's question for our log, and ours on its way, each have a row.
 			const auto question = FriendReports::Waiting();
@@ -1260,6 +1284,14 @@ namespace UiPages
 				entries.push_back({ Text::Get("menu.host"), Host });
 				entries.push_back({ Text::Get("menu.join"), [] { RequestJoin(0); } });
 			}
+			if (status.link == Session::Status::Link::kJoined) {
+				for (const auto& [id, n] : Trades::Waits()) {
+					entries.push_back({ TakeBackRow(id, n), [id] {
+										   Trades::TakeBack(id);
+										   ShowMain();
+									   } });
+				}
+			}
 			entries.push_back({ Text::Get("menu.settings"), [] { ShowSettings(0); } });
 			if (inPanel) {
 				entries.push_back({ Text::Get("menu.keybinds"), [] { ShowKeybinds(-1, {}); } });
@@ -1477,6 +1509,70 @@ namespace UiPages
 			}
 		}
 
+		// The chat's box, the newest lines above it. The row chosen is Send, so Enter sends.
+		void ShowChat()
+		{
+			std::vector<Button> rows{ { Text::Get("menu.close"), {} } };
+			rows.push_back({ Text::Get("chat.send"), [] {
+								if (Chat::Send(typedChat)) {
+									typedChat.clear();  // sent, and the box closes: the game goes on
+								} else {
+									nextPage.keepRow = true;
+									ShowChat();
+								}
+							} });
+			nextPage.input = true;
+			nextPage.inputText = UiChatEntry::Tail(typedChat);
+			ShowDialog(Text::Get("chat.title"), Chat::Page(), std::move(rows));
+			lastBody = {};  // not for the dev channel's report (Describe)
+			typing = Typing::kChat;
+			UiPanel::CaptureText(true);
+		}
+
+		void ShowTogether(const Together::Choices& a_choices);
+
+		// The gestures, and the poses held until our player moves. Each closes the menu, so it is seen.
+		void ShowEmotes()
+		{
+			std::vector<Button> rows{ { Text::Get("menu.back"), [] { ShowTogether(Together::Look()); } } };
+			for (const auto emote : EmoteRules::ALL) {
+				rows.push_back({ Text::Get(EmoteRules::FilesOf(emote).text), [emote] { Emotes::Play(emote); } });
+			}
+			Show(Text::Format("emote.what", { { "key", UiKeyNames::Display(Config::Get().keyTogether) } }), std::move(rows));
+		}
+
+		// What two friends can do, and the emotes. Each closes the menu, so it is seen.
+		void ShowTogether(const Together::Choices& a_choices)
+		{
+			using Protocol::TogetherKind;
+			std::vector<Button> rows{ { Text::Get("menu.close"), {} } };
+			std::string         body;
+			if (a_choices.in) {
+				body = Text::Format("together.with", { { "player", a_choices.friendName } });
+				rows.push_back({ Text::Get("together.let_go"), Together::LetGo });
+			} else if (a_choices.askedFor) {
+				const auto what = *a_choices.askedFor == TogetherKind::kHug ? "together.wants_hug" : *a_choices.askedFor == TogetherKind::kHighFive ? "together.wants_five" : "together.wants_hands";
+				body = Text::Format(what, { { "player", a_choices.friendName } });
+				rows.push_back({ Text::Get("together.yes"), [] { Together::Answer(true); } });
+				rows.push_back({ Text::Get("together.no"), [] { Together::Answer(false); } });
+			} else if (!a_choices.friendName.empty()) {
+				body = Text::Format("together.with", { { "player", a_choices.friendName } });
+				rows.push_back({ Text::Get("together.hug"), [] { Together::Ask(TogetherKind::kHug); } });
+				rows.push_back({ Text::Get("together.five"), [] { Together::Ask(TogetherKind::kHighFive); } });
+				rows.push_back({ Text::Get("together.hands"), [] { Together::Ask(TogetherKind::kHands); } });
+			} else {
+				body = Text::Get("together.look_at");
+			}
+			rows.push_back({ Text::Get("menu.kb_point"), [] { Party::Emote(Protocol::ShotAction::kPoint); } });
+			rows.push_back({ Text::Get("menu.kb_cheer"), [] { Party::Emote(Protocol::ShotAction::kCheer); } });
+			rows.push_back({ Text::Get("menu.kb_clap"), [] { Party::Emote(Protocol::ShotAction::kClap); } });
+			if (Emotes::Ours()) {
+				rows.push_back({ Text::Get("emote.stop"), Emotes::Leave });
+			}
+			rows.push_back({ Text::Get("emote.more"), ShowEmotes });
+			Show(body, std::move(rows));
+		}
+
 		void ShowSessionOptions(std::size_t a_page);
 		void ShowGroupPage(std::size_t a_page);
 		void ShowChoicePage(std::size_t a_page);
@@ -1687,7 +1783,7 @@ namespace UiPages
 				ShowMain();
 				return;
 			}
-			constexpr auto      ANSWER_WAIT = 250ms;
+			static constexpr auto ANSWER_WAIT = 250ms;
 			const auto&         row = WhoBuildsRow();
 			const auto          current = UiSettingsRows::Current(row, Config::Get());
 			auto                body = Text::Get("menu.who_builds_what");
@@ -1759,6 +1855,8 @@ namespace UiPages
 
 	void Open()
 	{
+		togetherAsked.reset();
+		chatAsked = false;
 		if (std::exchange(inPanel, false)) {
 			UiPanel::Close();  // the panel could not be shown, or a box was asked for over it
 		}
@@ -1775,10 +1873,55 @@ namespace UiPages
 		if (UiPanel::Showing()) {
 			return;
 		}
+		togetherAsked.reset();
 		if (!Hud::IsSettled()) {
 			keyWaiting = true;  // opened from Frame once the UI has settled
 			return;
 		}
+		UiPanel::OpenCentered();
+	}
+
+	void OpenChat()
+	{
+		if (UiPanel::Showing() || !Hud::IsSettled() || !Config::Get().textChat) {
+			return;
+		}
+		if (const auto why = Chat::Refusal(); !why.empty()) {
+			Hud::Notify(why);
+			return;
+		}
+		togetherAsked.reset();
+		chatAsked = true;
+		chatOpened = std::chrono::steady_clock::now();
+		UiPanel::OpenCentered();
+	}
+
+	void ForgetChat()
+	{
+		typedChat.clear();
+	}
+
+	bool TakesText()
+	{
+		return inPanel && typing != Typing::kNone;
+	}
+
+	bool DrawChat()
+	{
+		if (!inPanel || typing != Typing::kChat) {
+			return false;
+		}
+		nextPage.keepRow = true;
+		ShowChat();
+		return true;
+	}
+
+	void OpenTogether()
+	{
+		if (UiPanel::Showing() || !Hud::IsSettled()) {
+			return;  // no list a while after the key: whom they looked at is gone by then
+		}
+		togetherAsked = Together::Look();
 		UiPanel::OpenCentered();
 	}
 
@@ -1790,6 +1933,16 @@ namespace UiPages
 			return;
 		}
 		pendingHost.reset();
+		if (std::exchange(chatAsked, false)) {
+			// A page first: the movie sizes the dialog by the one under it.
+			Show(Text::Get("chat.hint"), { { Text::Get("menu.close"), {} } });
+			ShowChat();
+			return;
+		}
+		if (const auto choices = std::exchange(togetherAsked, std::nullopt)) {
+			ShowTogether(*choices);
+			return;
+		}
 		ShowMain();
 	}
 
@@ -1837,6 +1990,17 @@ namespace UiPages
 		if (!inPanel || typing == Typing::kNone) {
 			return;
 		}
+		if (typing == Typing::kChat) {
+			// The press that opened it is no letter of the line.
+			constexpr auto OPENING = std::chrono::milliseconds{ 250 };
+			if (a_key == Config::Get().keyChat && std::chrono::steady_clock::now() - chatOpened < OPENING) {
+				return;
+			}
+			if (a_key == UiKeyNames::BACKSPACE ? UiChatEntry::Back(typedChat) : UiChatEntry::Add(typedChat, a_character)) {
+				static_cast<void>(DrawChat());
+			}
+			return;
+		}
 		if (typing == Typing::kAllow) {
 			if (a_key == UiKeyNames::BACKSPACE) {
 				if (typedAllow.empty()) {
@@ -1874,6 +2038,11 @@ namespace UiPages
 			return;
 		}
 		const auto text = ReadClipboard();  // nothing of it is logged
+		if (typing == Typing::kChat) {
+			typedChat = ChatRules::Cleaned(typedChat + text);
+			static_cast<void>(DrawChat());
+			return;
+		}
 		if (typing == Typing::kAddress) {
 			const auto address = UiAddressEntry::FromClipboard(text);
 			nextPage.keepRow = true;

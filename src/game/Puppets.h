@@ -26,6 +26,8 @@ namespace Puppets
 		// A mirrored NPC: the pitch its owner's copy aims its gun at (Protocol::ActorState::aimPitch), none while that
 		// copy aims at nothing (AimPoint::ForMirror).
 		std::optional<float> ownerAim;
+		// With ownerAim: how far that aim is turned from its heading (radians; Protocol::ActorState::aimTurn).
+		float ownerTurn = 0.0f;
 		// Where it goes from the moment this motion was sampled (MotionPath.h): the engine's update puts it where the path is
 		// at the moment that update runs. Empty: at position and heading.
 		MotionPath::Path path;
@@ -142,7 +144,7 @@ namespace Puppets
 	[[nodiscard]] bool InFurniture(const RE::Actor* a_actor);
 
 	// Where a puppet's owner aims: the heading (radians) and the pitch (degrees up) its owner's game sent, or for a
-	// mirrored NPC the pitch its owner's copy aims at (none while it aims at nothing: level). None for no puppet. Any
+	// mirrored NPC the way its owner's copy aims (while it aims at nothing: level, along its body). None for no puppet. Any
 	// thread (the puppet's last state, under its lock): the launch hook aims every launch of a stand-in's and a copy's
 	// inert shot by it (InertShots, InertShot::Aims), as the engine otherwise fires an NPC's shot at whoever it looks at.
 	struct OwnerAim

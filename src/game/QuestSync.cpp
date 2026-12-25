@@ -22,8 +22,10 @@
 #include "game/HostileHold.h"
 #include "game/InputLayers.h"
 #include "game/Hud.h"
+#include "game/LongScripts.h"
 #include "game/MenuInput.h"
 #include "game/MenuMessages.h"
+#include "game/NpcNaming.h"
 #include "game/NpcSync.h"
 #include "game/OpenMenus.h"
 #include "game/OwnAction.h"
@@ -240,6 +242,8 @@ namespace QuestSync
 		std::unordered_set<std::uint64_t>                trapWaitLogged;     // stages logged as waiting for the player to leave a trap's cells (StageRules::TRAPS)
 		std::unordered_set<std::uint64_t>                memoryWaitLogged;   // stages logged as waiting for the player to leave a memory (StageRules::MEMORY_PLACES, MEMORY_WAITS)
 		std::unordered_set<std::uint64_t>                refWaitLogged;      // stages logged as waiting for the reference their script acts on to load (StageNeedsRef)
+		LongScripts::Waits                               longWaits;          // friends' stages that would end a quest under its own long script (LongScripts)
+		std::unordered_set<std::uint64_t>                longWaitLogged;     // stages logged as waiting for such a script, or for the player to be clear of it
 		StageNeedsRef::Settling                          refSettling;        // ... and since when each reference has been loaded
 		std::unordered_set<std::uint64_t>                eachWaitLogged;  // companion quests' kEach stages logged as waiting for their quest to start here
 		std::unordered_set<std::uint64_t>                eachSettleLogged;  // ... and as waiting for the game to settle (Companions::AliasesReadable)
@@ -702,9 +706,8 @@ namespace QuestSync
 		{
 			const auto faction = RE::TESForm::GetFormByID<RE::TESFaction>(a_faction);
 			if (!faction && a_faction != 0) {
-				const auto  actor = SaveGuard::LookUp<RE::Actor>(a_faction);
-				const char* shown = actor ? actor->GetDisplayFullName() : nullptr;
-				return shown ? std::string{ shown } : std::string{};
+				const auto actor = SaveGuard::LookUp<RE::Actor>(a_faction);
+				return NpcNaming::LogName(actor);  // it goes to the log too: never a name a player typed
 			}
 			const auto name = faction ? RE::TESFullName::GetFullName(*faction) : std::string_view{};
 			return std::string{ name };
@@ -855,7 +858,7 @@ namespace QuestSync
 			const auto  player = a_friendId ? RemotePlayers::NameOf(a_friendId) : Text::Get("quest.a_friend");
 			const auto  companion = companionName && *companionName ? std::string{ companionName } : Text::Get("quest.a_companion");
 			REX::INFO("QuestSync: '{}' stage {} dismisses the player's companion {:08X} '{}' (a friend's stage, as the game has it for the one who chose; its faction {:08X} '{}'); the HUD says so once",
-				a_stageName ? a_stageName : "", a_stage, following->GetFormID(), companionName ? companionName : "", faction ? faction->GetFormID() : 0u, factionName);
+				a_stageName ? a_stageName : "", a_stage, following->GetFormID(), NpcNaming::LogName(following), faction ? faction->GetFormID() : 0u, factionName);
 			Hud::Notify(factionName.empty() ? Text::Format("quest.hostile_companion_unnamed", { { "player", player }, { "companion", companion } })
 											: Text::Format("quest.hostile_companion", { { "player", player }, { "faction", factionName }, { "companion", companion } }));
 		}
@@ -1246,7 +1249,11 @@ namespace QuestSync
 			if (Unordered(quest) || WentBack(quest, a_stage) || OpenGoal(quest, a_stage) || (story && (story->flags & Protocol::StoryQuest::kAnyOrder))) {
 				return QuestStageLayout::IsStageDone(quest, a_stage);
 			}
-			return a_stage <= quest->currentStage || QuestStageLayout::IsStageDone(quest, a_stage);
+			// Not by a stage that is no step (StageRules::SIDE_STAGES: Mandy's death is above the whole of the Constitution's launch).
+			const auto place = file && StageRules::IsSideStage(*file, a_quest & 0x00FFFFFF, quest->currentStage) ?
+			                       StageRules::PlaceOf(*file, a_quest & 0x00FFFFFF, (quest->data.flags & QUEST_RUNNING) != 0, quest->currentStage, QuestStageLayout::Done(quest)) :
+			                       quest->currentStage;
+			return a_stage <= place || QuestStageLayout::IsStageDone(quest, a_stage);
 		}
 
 		// The stages of its quest that a friend's stage of a quest mod's story comes after though they are higher (StoryRules::ComesAfter).
@@ -1511,6 +1518,43 @@ namespace QuestSync
 			if (refWaitLogged.insert(key).second) {
 				REX::INFO("QuestSync: {:08X} '{}' stage {} waits: its script acts on {:08X}, {}, which isn't loaded here (or not for long); set once it has been for {} s",
 					a_quest, a_name ? a_name : "", a_stage, ref->GetFormID(), row->what, std::chrono::duration_cast<std::chrono::seconds>(StageNeedsRef::SETTLE).count());
+			}
+			return true;
+		}
+
+		// Before a friend's stage is judged (SetHere): whether it would end its quest under a script that still runs here, or
+		// starts one that would kill this player where they stand (LongScripts: the Constitution's launch). Its quest waits,
+		// judged again at the next poll (logged once), and other quests go on.
+		bool LongScriptWaits(const RE::TESQuest* a_quest, std::uint16_t a_stage, std::optional<StageRules::File> a_file, std::uint32_t a_local, const char* a_name, Clock::time_point a_now)
+		{
+			if (!a_file) {
+				return false;
+			}
+			const auto  id = a_quest->GetFormID();
+			const auto  key = Key(id, a_stage);
+			std::string why;
+			if (const auto end = LongScripts::FindEnd(*a_file, a_local, a_stage)) {
+				if (longWaits.Look(key, *end, QuestStageLayout::IsStageDone(a_quest, end->starts), a_now)) {
+					why = std::format("the script its {} started needs the quest for up to {} s", end->starts, end->runs.count());
+				}
+			}
+			if (const auto danger = LongScripts::FindDanger(*a_file, a_local, a_stage)) {
+				const auto player = RE::PlayerCharacter::GetSingleton();
+				const auto cell = player ? player->GetParentCell() : nullptr;
+				const auto space = cell && !cell->IsInterior() && cell->worldSpace ? cell->worldSpace->GetFormID() : 0u;
+				const auto live = liveAt.Find(key);
+				if (player && LongScripts::InDanger(*danger, live && a_now - live->at < LIVE_FOR, space, player->data.location.x, player->data.location.y, player->data.location.z)) {
+					why = "its script kills a player who stands where this one does, and this is a catch-up";
+				}
+			}
+			if (why.empty()) {
+				if (longWaitLogged.erase(key) > 0) {
+					REX::INFO("QuestSync: {:08X} '{}' stage {} has waited long enough; setting it now", id, a_name ? a_name : "", a_stage);
+				}
+				return false;
+			}
+			if (longWaitLogged.insert(key).second) {
+				REX::INFO("QuestSync: {:08X} '{}' stage {} waits: {}", id, a_name ? a_name : "", a_stage, why);
 			}
 			return true;
 		}
@@ -2923,6 +2967,11 @@ namespace QuestSync
 			// A stage whose script acts on a reference that must be loaded (StageNeedsRef: Vault 81's gear door): its quest waits
 			// until it is, so a catch-up away from the place doesn't use the stage up on a door that takes no animation.
 			if (RefWaits(a_quest, a_stage, file, local, name, a_now)) {
+				return StageLog::Set::kQuestWaits;
+			}
+			// One that ends its quest while the quest's own long script still needs it, or starts one that kills where this player
+			// stands (LongScripts: the Constitution's launch).
+			if (LongScriptWaits(quest, a_stage, file, local, name, a_now)) {
 				return StageLog::Set::kQuestWaits;
 			}
 			// A stage only this player's own boarding of a ride reaches here (OwnAction: Shadow of Steel's 45): its quest waits
@@ -4899,6 +4948,8 @@ namespace QuestSync
 		trapWaitLogged.clear();
 		memoryWaitLogged.clear();
 		refWaitLogged.clear();
+		longWaits.Clear();
+		longWaitLogged.clear();
 		refSettling.Clear();
 		eachWaitLogged.clear();
 		eachSettleLogged.clear();
@@ -4988,6 +5039,8 @@ namespace QuestSync
 		trapWaitLogged.clear();
 		memoryWaitLogged.clear();
 		refWaitLogged.clear();
+		longWaits.Clear();
+		longWaitLogged.clear();
 		refSettling.Clear();
 		eachWaitLogged.clear();
 		eachSettleLogged.clear();

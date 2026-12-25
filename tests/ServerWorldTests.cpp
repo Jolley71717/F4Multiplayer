@@ -3906,7 +3906,7 @@ TEST("server trust: an explosion is relayed near its reporter, reliably, with no
 	f.fake->Deliver(1, Explosion(600.0f, 300.0f));
 	Sync(f, 1);  // handled in order: by the answer to this, the explosion was handled too
 	auto sent = f.fake->TakeSent(2);
-	std::erase_if(sent, [](const auto& a_sent) { return a_sent.data.empty() || a_sent.data[0] != Type(MT::kExplosion); });
+	std::erase_if(sent, [](const auto& a_sent) { return Protocol::PeekType(a_sent.data) != MT::kExplosion; });
 	REQUIRE(sent.size() == 1);
 	CHECK(sent[0].reliable);
 }
@@ -4581,7 +4581,7 @@ namespace
 			a_f, a_watcher,
 			[&](const Packets& a_packets) {
 				for (const auto& packet : a_packets) {
-					if (packet[0] == Type(MT::kPlayerStates)) {
+					if (Protocol::PeekType(packet) == MT::kPlayerStates) {
 						Note(a_heard, packet);
 					}
 				}
@@ -4638,13 +4638,13 @@ namespace
 		void Handle(const Packets& a_packets)
 		{
 			for (const auto& packet : a_packets) {
-				if (packet[0] == Type(MT::kPlayerStates)) {
+				if (Protocol::PeekType(packet) == MT::kPlayerStates) {
 					Note(heard, packet);
-				} else if (packet[0] == Type(MT::kActorDied)) {
+				} else if (Protocol::PeekType(packet) == MT::kActorDied) {
 					const auto death = Protocol::DecodeActorDeath(packet);
 					REQUIRE(death);
 					Take(death->refId, book.Received(*death, now));
-				} else if (packet[0] == Type(MT::kWorldState)) {
+				} else if (Protocol::PeekType(packet) == MT::kWorldState) {
 					const auto world = Protocol::DecodeWorldState(packet);
 					REQUIRE(world);
 					for (const auto ref : world->deadActors) {
@@ -4845,7 +4845,7 @@ namespace
 		void Handle(const Packets& a_packets)
 		{
 			for (const auto& packet : a_packets) {
-				if (packet[0] == Type(MT::kActorOwners)) {
+				if (Protocol::PeekType(packet) == MT::kActorOwners) {
 					const auto batch = Protocol::DecodeOwners(packet);
 					REQUIRE(batch);
 					for (const auto& entry : *batch) {
@@ -4855,13 +4855,13 @@ namespace
 							owners[entry.refId] = entry.playerId;
 						}
 					}
-				} else if (packet[0] == Type(MT::kPlayerStates)) {
+				} else if (Protocol::PeekType(packet) == MT::kPlayerStates) {
 					const auto batch = Protocol::DecodePlayerStates(packet);
 					REQUIRE(batch);
 					for (const auto& entry : batch->players) {
 						lastStates[entry.playerId] = entry.state;
 					}
-				} else if (packet[0] == Type(MT::kActorStatesRelay)) {
+				} else if (Protocol::PeekType(packet) == MT::kActorStatesRelay) {
 					const auto states = Protocol::DecodeActorStates(packet);
 					REQUIRE(states);
 					for (const auto& state : *states) {

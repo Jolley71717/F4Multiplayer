@@ -74,7 +74,7 @@ namespace
 				if (packet.empty()) {
 					continue;
 				}
-				if (packet[0] == Type(MT::kActorOwners)) {
+				if (Protocol::PeekType(packet) == MT::kActorOwners) {
 					const auto batch = Protocol::DecodeOwners(packet);
 					REQUIRE(batch);
 					for (const auto& entry : *batch) {
@@ -85,7 +85,7 @@ namespace
 							owners[entry.refId] = entry.playerId;
 						}
 					}
-				} else if (packet[0] == Type(MT::kActorStatesRelay)) {
+				} else if (Protocol::PeekType(packet) == MT::kActorStatesRelay) {
 					const auto states = Protocol::DecodeActorStates(packet);
 					REQUIRE(states);
 					relayed.insert(relayed.end(), states->begin(), states->end());

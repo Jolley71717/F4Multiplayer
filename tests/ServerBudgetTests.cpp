@@ -127,7 +127,7 @@ namespace
 
 	std::size_t IndexOf(const Packets& a_packets, MT a_type)
 	{
-		const auto it = std::ranges::find_if(a_packets, [&](const auto& a_packet) { return !a_packet.empty() && a_packet[0] == Type(a_type); });
+		const auto it = std::ranges::find_if(a_packets, [&](const auto& a_packet) { return Protocol::PeekType(a_packet) == a_type; });
 		return static_cast<std::size_t>(it - a_packets.begin());
 	}
 

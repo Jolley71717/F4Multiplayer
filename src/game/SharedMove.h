@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <span>
 
@@ -28,9 +29,10 @@
 //   to where it stood, with a notice.
 // - The host's side. What it refuses (Refusal): anything on or for a power grid (a move takes a piece off its grid and the
 //   wires strung to it, and nothing read so far says how a drop outside workshop mode ties them back), a piece something
-//   stands on (the engine's own move scraps what can't follow), an actor, a piece the host has under its crosshair, a spot
-//   outside the build area or in another cell than the piece stands in; and, asked of the host's own reference (Target,
-//   JudgeTarget): a piece that was not built in this game (one that came with the settlement), one the engine's own tests
+//   stands on (the engine's own move scraps what can't follow), an actor, a piece the host carries (one merely under its
+//   crosshair is moved: HostHands), a spot
+//   outside the build area or in a cell that isn't loaded (CellReady: a cell's border alone refuses nothing); and, asked of
+//   the host's own reference (Target, JudgeTarget): a piece that was not built in this game (one that came with the settlement), one the engine's own tests
 //   refuse, and furniture someone is using. What it does for the rest (MOVE_STEPS, Move): the engine's own drop of a moved
 //   piece, minus the grab's grid work (none to undo) and the stacking.
 namespace SharedMove
@@ -269,6 +271,8 @@ namespace SharedMove
 			verdict.notice = "workshop.shared.move_stacked";
 			break;
 		case Why::kHostBusy:
+			verdict.notice = "workshop.shared.move_busy";
+			break;
 		case Why::kPieceBusy:
 			verdict.notice = "workshop.shared.piece_busy";
 			break;
@@ -354,17 +358,19 @@ namespace SharedMove
 	struct MoveFacts
 	{
 		Target target;              // the piece itself, asked of the engine (read only for one of the workbench's own pieces, no actor)
-		bool hostHolds = false;     // the host holds something in workshop mode (a ghost or a grabbed piece)
-		bool targetPicked = false;  // workshop mode's placement item is the piece (under the host's crosshair, or held)
+		bool hostHolds = false;     // the host holds something in workshop mode (a ghost or a grabbed piece). Said in the log, refuses nothing
+		bool tiedToHeld = false;    // ...and it is wired to the piece or to one standing on it, or is a wire being strung to one: the move waits (Waits)
+		bool childHeld = false;     // a piece standing on it is in the host's hands
+		bool targetPicked = false;  // workshop mode's placement item is the piece: under the host's crosshair (Facts::targetHeld says held). Said in the log, refuses nothing
 		bool actor = false;         // a turret, a robot, a settler: never moved for a friend
 		bool power = false;         // a power piece by its base (IsPowerPiece), or one with power links, or one a grid names
 		bool snappedPower = false;   // a power link that is no wire (a piece snapped on to pass power): position-bound, so not carried
 		bool stacked = false;       // something stands on it (a stack child linked to it)
 		std::size_t stackChildren = 0;  // every piece standing on it, and on those (carried along)
-		bool childrenRefused = false;  // one of them the host could not move itself (Target, in use, another cell)
+		bool childrenRefused = false;  // one of them the host could not move itself (Target, in use, its new spot in a cell that isn't loaded)
 		bool inArea = false;        // the destination is inside the workbench's build area
 		bool inReach = false;       // ...and within the workbench's reach
-		bool sameCell = false;      // ...and in the cell the piece stands in (SameCell)
+		bool cellReady = false;     // ...and the cell there can take the piece (CellReady)
 	};
 
 	// The most pieces the host carries along with one it moves (everything standing on it, and on those). More is refused
@@ -389,20 +395,109 @@ namespace SharedMove
 		return out;
 	}
 
-	// An exterior cell's side, in game units.
-	inline constexpr float CELL_SIZE = 4096.0f;
-
-	// Whether a move stays inside the piece's cell: always in an interior; outside, both spots in one cell of the grid. The
-	// steps below put the reference's place and its 3D there and nothing more: what the engine's own carry does for a piece
-	// that crosses into the next cell (the cell that holds the reference, and so the one it is saved and loaded with) is not
-	// among them, so a move across a cell's border is refused rather than made halfway.
-	[[nodiscard]] inline bool SameCell(const Transform& a_from, const Transform& a_to, bool a_interior)
+	// Whether the cell a piece is to stand in can take it. An interior is one cell. Outside, the engine's own drop hands a piece
+	// that lands in the next cell over to it (Workshop::MakeReferenceStatic, +38C3B0, 2195055, calls
+	// TESObjectREFR::MoveRefToNewSpace, +514F80, 2201149), so a cell's border alone refuses nothing. But a piece handed to a cell
+	// that is not loaded loses its 3D there and then and leaves memory, so that cell must be attached. a_attached(a_to): whether
+	// the exterior cell at that spot is. Each piece carried along is asked about its own spot (Carried).
+	template <class Attached>
+	[[nodiscard]] constexpr bool CellReady(bool a_interior, const Transform& a_to, Attached&& a_attached)
 	{
-		if (a_interior) {
+		return a_interior || a_attached(a_to);
+	}
+
+	// What to do about the cell of a reference that was put somewhere by its place alone (which never changes the cell).
+	enum class CellStep : std::uint8_t
+	{
+		kStays,      // it is in the cell its spot is in, or in an interior
+		kHandOver,   // its spot is in another cell, and that one is attached: handed over to it
+		kNotLoaded,  // its spot is in a cell that is not attached, or that the worldspace has not made: left in the cell it is in
+	};
+
+	[[nodiscard]] constexpr CellStep JudgeCell(bool a_interior, bool a_sameCell, bool a_attached)
+	{
+		if (a_interior || a_sameCell) {
+			return CellStep::kStays;
+		}
+		return a_attached ? CellStep::kHandOver : CellStep::kNotLoaded;
+	}
+
+	// What the host's hands are on in workshop mode, for a friend's request that would change the piece. The piece under the host's
+	// crosshair is not in its hands. But the Accept key that picks it up runs on the UI's thread and a request is served on the
+	// main thread, so a look can turn into a grab in the very moment of the move, and a put-down can still be at work after the
+	// engine's "held" byte is off (it is cleared first). So the key and the request agree here: a request being served keeps the
+	// key out, and a key just pressed, or a piece just let go of, counts as held for a moment. The lock is never held across an
+	// engine call.
+	class HostHands
+	{
+	public:
+		static constexpr auto SETTLE = 100ms;  // the engine's grab follows the key within the same handler, its drop's work within the call
+
+		// The UI's thread: Accept on a piece. False: a request is being served this very moment, the key does nothing.
+		[[nodiscard]] bool OnAccept(std::uint32_t a_piece, Clock::time_point a_now)
+		{
+			std::scoped_lock l{ lock };
+			if (serving != 0) {
+				return false;
+			}
+			pressed = a_piece;
+			pressedAt = a_now;
 			return true;
 		}
-		const auto cell = [](float a_at) { return std::floor(a_at / CELL_SIZE); };
-		return cell(a_from.position[0]) == cell(a_to.position[0]) && cell(a_from.position[1]) == cell(a_to.position[1]);
+
+		// The main thread, around serving a request, before what it is judged on is read.
+		void Begin()
+		{
+			std::scoped_lock l{ lock };
+			++serving;
+		}
+
+		void End()
+		{
+			std::scoped_lock l{ lock };
+			--serving;
+		}
+
+		// The main thread, once a frame: the piece workshop mode holds now (0: none).
+		void Frame(std::uint32_t a_held, Clock::time_point a_now)
+		{
+			std::scoped_lock l{ lock };
+			if (a_held != 0) {
+				carried = a_held;
+				letGo.reset();
+			} else if (carried != 0) {
+				if (!letGo) {
+					letGo = a_now;
+				} else if (a_now - *letGo >= SETTLE) {
+					carried = 0;
+					letGo.reset();
+				}
+			}
+			if (pressed != 0 && a_now - pressedAt >= SETTLE) {
+				pressed = 0;
+			}
+		}
+
+		[[nodiscard]] bool On(std::uint32_t a_piece) const
+		{
+			std::scoped_lock l{ lock };
+			return a_piece != 0 && (carried == a_piece || pressed == a_piece);
+		}
+
+	private:
+		mutable std::mutex               lock;
+		std::uint32_t                    serving = 0;  // one inside another: only the last to end lets the key in again
+		std::uint32_t                    pressed = 0;
+		Clock::time_point                pressedAt{};
+		std::uint32_t                    carried = 0;
+		std::optional<Clock::time_point> letGo;
+	};
+
+	// Whether workshop mode's highlight must be taken off for a change to our pieces: it is on one of them, or on a wire (which a
+	// change to its ends strings again or takes away). Never while the host holds something: the placement item is that then.
+	[[nodiscard]] constexpr bool TakesHighlightOff(bool a_highlighted, bool a_holds, bool a_oneOfThem, bool a_wire)
+	{
+		return a_highlighted && !a_holds && (a_oneOfThem || a_wire);
 	}
 
 	// Why the move is refused, or none: it can be made. In the order the host's game looks.
@@ -423,9 +518,9 @@ namespace SharedMove
 		if (!a_facts.editAllowed) {
 			return Why::kNotAllowed;
 		}
-		if (a_facts.otherBenchOpen || a_move.hostHolds) {
-			// The move's steps run with workshop mode's current workbench and its moving byte set for them: never under a
-			// workshop mode that is open elsewhere, or that holds something itself. Refused outright: the friend tries again.
+		if (a_facts.otherBenchOpen) {
+			// The move's steps run with workshop mode's current workbench set to the piece's: never under a workshop mode that is
+			// open elsewhere. Refused outright: the friend tries again.
 			return Why::kHostBusy;
 		}
 		if (!a_facts.targetKnown || !a_facts.targetAtBench) {
@@ -438,7 +533,7 @@ namespace SharedMove
 		if (!a_facts.targetLoaded) {
 			return Why::kBenchNotLoaded;  // its 3D not in: nothing to move but the reference's place
 		}
-		if (a_facts.targetHeld || a_move.targetPicked || rule == TargetRule::kInUse) {
+		if (a_facts.targetHeld || a_move.childHeld || rule == TargetRule::kInUse) {
 			return Why::kPieceBusy;
 		}
 		if (a_move.snappedPower) {
@@ -447,10 +542,24 @@ namespace SharedMove
 		if (a_move.stackChildren > MAX_CARRIED || a_move.childrenRefused) {
 			return Why::kPieceStacked;
 		}
-		if (!a_move.inArea || !a_move.inReach || !a_move.sameCell) {
+		if (!a_move.inArea || !a_move.inReach || !a_move.cellReady) {
 			return Why::kOutOfReach;
 		}
+		if (a_move.tiedToHeld) {
+			return Why::kHostBusy;  // last, so only a move that could be made otherwise waits
+		}
 		return std::nullopt;
+	}
+
+	// How long the host's game keeps a move that waits for the host to let go: less than the friend's own wait for an answer
+	// (SharedWorkshop::ANSWER_WAIT), so the friend hears why instead of nothing.
+	inline constexpr auto HOLD_WAIT = 12s;
+	static_assert(HOLD_WAIT + 2s <= SharedWorkshop::ANSWER_WAIT);
+
+	// Whether a move that can't be made this frame is kept and tried again the next: only what the host holds is in its way.
+	[[nodiscard]] constexpr bool Waits(const SharedWorkshop::Facts& a_facts, const MoveFacts& a_move, Clock::duration a_waited)
+	{
+		return a_move.tiedToHeld && !a_facts.otherBenchOpen && a_waited < HOLD_WAIT && Refusal(a_facts, a_move) == Why::kHostBusy;
 	}
 
 	// The host's game moves its piece for a friend with the engine's own drop of a moved piece (Workshop::UpdateActiveEdit's
@@ -469,7 +578,7 @@ namespace SharedMove
 		kStackLink,       // its own stack-parent link cleared (it no longer stands on what it stood on), as the drop does
 		kTransform,       // TESObjectREFR::SetLocationOnReference, SetAngleOnReference, and its 3D moved (Update3DPosition)
 		kPowerIn,         // ...and back on after it stands: its wireless links (Workshop::ExtraData::AddItem) and each wire strung again (ConnectSpline, AddConnection)
-		kStatic,          // Workshop::MakeReferenceStatic(piece): its havok body where it stands now, in the cell it stands in
+		kStatic,          // Workshop::MakeReferenceStatic(piece): the piece handed over to the cell its spot is in, and its havok body where it stands now (an actor: the hand-over alone, WorkshopSync::IntoItsCell)
 		kFurnitureFree,   // Workshop::SetFurnitureUsed(piece, false): its furniture markers free again
 		kMovedEvent,      // ItemMovedEvent{bench, piece}: Papyrus (OnWorkshopObjectMoved), and our own sink reports the piece as placed
 		kNavmesh,         // TESObjectREFR::UpdateDynamicNavmesh(true): its embedded navmesh where it stands now

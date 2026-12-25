@@ -1,6 +1,7 @@
 #include "game/NpcSync.h"
 
 #include "AttackBook.h"
+#include "NpcNames.h"
 #include "game/ActorMods.h"
 #include "game/AmbushShare.h"
 #include "game/ConsoleQueue.h"
@@ -38,6 +39,8 @@
 #include "game/NpcClaims.h"
 #include "game/NpcHands.h"
 #include "game/NpcHold.h"
+#include "game/NpcNameRules.h"
+#include "game/NpcNaming.h"
 #include "game/NpcPlace.h"
 #include "game/OpenMenus.h"
 #include "game/Papyrus.h"
@@ -354,6 +357,12 @@ namespace NpcSync
 		std::mutex                 modAnswerLock;
 		std::vector<std::uint32_t> modAnswers;  // serials the VM answered, from its threads, for the main thread (TakeModAnswers)
 		std::uint32_t              modCalls = 0, modCallsLate = 0, modCallsRefused = 0, modsMatched = 0, modsGaveUp = 0;
+		// The name a player gave an NPC (common/NpcNames.h): the session's, and what each one we run was called at the last
+		// look (NpcNameRules::Look), which goes with the run, as runBuilds does.
+		auto&                                                    knownNames = mirrorGear.names;
+		std::unordered_map<std::uint32_t, NpcNameRules::Look>    nameLooks;
+		std::uint32_t                                            namesSaid = 0;  // names our game reported
+		std::uint32_t                                            namesPut = 0;   // names put on our references
 		// The power armor frame a mirrored NPC is in in its owner's game (NpcEquipment::frame): our copy isn't put in one
 		// (a frame of its own would be a frame of this world, in its saves), so it is said once a session for each.
 		std::unordered_set<std::uint32_t>                frameSaid;
@@ -1186,6 +1195,7 @@ namespace NpcSync
 				owned.erase(a_id);
 				sentGear.erase(a_id);
 				runBuilds.erase(a_id);
+				nameLooks.erase(a_id);
 				sentRolls.Forget(a_id);
 				hold.Forget(a_id);
 				handOffBook.HandedOff(a_id, a_kind, a_for, a_now);
@@ -1228,6 +1238,7 @@ namespace NpcSync
 					owners.erase(it->first);
 					sentGear.erase(it->first);
 					runBuilds.erase(it->first);
+					nameLooks.erase(it->first);
 					sentRolls.Forget(it->first);
 					it = owned.erase(it);
 				} else {
@@ -1437,10 +1448,13 @@ namespace NpcSync
 					}
 				}
 				ReadGait(actor, kind, state);
-				// The pitch it aims its gun at, from the point its combat AI gave its weapon aim; the copies have no AI
-				// to give them one (AimPoint::ForMirror).
+				// The pitch it aims its gun at and how far that aim is turned from its body, from the point its combat AI gave
+				// its weapon aim; the copies have no AI to give them one (AimPoint::ForMirror).
 				if (const auto point = Puppets::AimPointOf(actor)) {
-					state.aimPitch = Protocol::PackAimPitch(AimPoint::OwnerPitch({ pos.x, pos.y, pos.z }, AimPoint::Point{ point->x, point->y, point->z }));
+					const AimPoint::Point feet{ pos.x, pos.y, pos.z };
+					const AimPoint::Point at{ point->x, point->y, point->z };
+					state.aimPitch = Protocol::PackAimPitch(AimPoint::OwnerPitch(feet, at));
+					state.aimTurn = Protocol::PackAimTurn(AimPoint::OwnerTurn(feet, state.heading, at));
 				}
 				if (actor->GetWeaponMagicDrawn()) {
 					state.flags |= Protocol::kWeaponDrawn;
@@ -1546,6 +1560,87 @@ namespace NpcSync
 				outgoing.push_back({ Protocol::Encode(report, Protocol::MessageType::kReportNpcEquipment), true });
 				sentGear[id] = std::move(report);
 				++gearSent;
+			}
+		}
+
+		// Puts the session's name (or none) on our reference. Said with its length: the text is one a player typed.
+		void PutName(std::uint32_t a_id, RE::Actor* a_actor, const std::string& a_name)
+		{
+			if (!NpcNaming::Put(a_actor, a_name)) {
+				return;
+			}
+			++namesPut;
+			if (a_name.empty()) {
+				REX::INFO("NpcSync: {:08X} has no name of a player's in the session: ours is taken off", a_id);
+			} else {
+				REX::INFO("NpcSync: {:08X} has a name of {} characters in the session: shown here", a_id, Name::Characters(a_name));
+			}
+		}
+
+		// The names players gave the NPCs we run, and our companion's whoever runs it: said when new or changed, one a second
+		// at most (the server's budget is made for that), and the session's put on one that lost or never had it. The copies
+		// we mirror show the session's, looked at each time: a workbench of ours can rename a friend's copy too. Only on an
+		// NPC of the companions' kind, so nobody can rename a settler or a story's NPC in a friend's game.
+		void SyncNames(Clock::time_point a_now)
+		{
+			if (GamePaused()) {
+				return;
+			}
+			const auto sessions = [](std::uint32_t a_id) {
+				const auto it = knownNames.find(a_id);
+				return it != knownNames.end() ? it->second : std::string{};
+			};
+			bool       said = false;
+			const auto look = [&](std::uint32_t a_id, RE::Actor* a_actor, bool a_ourCompanion) {
+				const auto name = NpcNaming::Read(a_actor);
+				const auto session = sessions(a_id);
+				if (!name || (name->empty() && session.empty() && !nameLooks.contains(a_id)) || !Spawns::IsCompanionKind(a_actor)) {
+					return;
+				}
+				switch (const auto verdict = NpcNameRules::Decide(nameLooks[a_id], *name, session, a_ourCompanion, a_now); verdict) {
+				case NpcNameRules::Do::kNothing:
+					break;
+				case NpcNameRules::Do::kSay:
+				case NpcNameRules::Do::kSayChanged:
+					outgoing.push_back({ Protocol::Encode(Protocol::NpcName{ 0, a_id, verdict == NpcNameRules::Do::kSayChanged, *name }, Protocol::MessageType::kReportNpcName), true });
+					knownNames[a_id] = *name;  // the session's, unless the server answers with another
+					++namesSaid;
+					said = true;
+					REX::INFO("NpcSync: {:08X} (ours) has a name of {} characters from our player{}: told", a_id, Name::Characters(*name),
+						verdict == NpcNameRules::Do::kSayChanged ? ", changed" : "");
+					break;
+				case NpcNameRules::Do::kPut:
+					PutName(a_id, a_actor, session);
+					nameLooks[a_id].last = NpcNaming::Read(a_actor);  // as it took it: what our own doing left is no change of our player's
+					break;
+				}
+			};
+			for (const auto& [id, track] : owned) {
+				if (said) {
+					break;  // the rest at the next look
+				}
+				if (const auto actor = LoadedActor(id); actor && !actor->IsDead(false)) {
+					look(id, actor, IsOurCompanion(actor));
+				}
+			}
+			for (const auto& [id, mirror] : mirrors) {
+				const auto actor = LoadedActor(id);
+				if (!actor || mirror.registered != actor) {
+					continue;
+				}
+				if (IsOurCompanion(actor)) {
+					if (!said && !actor->IsDead(false)) {
+						look(id, actor, true);
+					}
+					continue;
+				}
+				const auto known = knownNames.find(id);
+				if (known == knownNames.end()) {
+					continue;  // nothing said of it: it keeps what it has
+				}
+				if (const auto name = NpcNaming::Read(actor); name && *name != known->second && Spawns::IsCompanionKind(actor)) {
+					PutName(id, actor, known->second);
+				}
 			}
 		}
 
@@ -2173,7 +2268,8 @@ namespace NpcSync
 			std::size_t          next = snaps.size();  // the first state the path goes on through (MotionPath.h)
 			// The pitch its owner's copy aims at: blended between the two states it is drawn between, as its place and
 			// heading are, so its gun sweeps up a target rather than stepping (AimPoint::BlendAim).
-			auto ownerAim = Protocol::UnpackAimPitch(state.aimPitch);
+			auto  ownerAim = Protocol::UnpackAimPitch(state.aimPitch);
+			float ownerTurn = Protocol::UnpackAimTurn(state.aimTurn);
 			for (std::size_t i = 1; i < snaps.size(); ++i) {
 				const auto& a = snaps[i - 1];
 				const auto& b = snaps[i];
@@ -2188,6 +2284,7 @@ namespace NpcSync
 				state.z = std::lerp(a.state.z, b.state.z, t);
 				state.heading = LerpAngle(a.state.heading, b.state.heading, t);
 				ownerAim = AimPoint::BlendAim(Protocol::UnpackAimPitch(a.state.aimPitch), Protocol::UnpackAimPitch(b.state.aimPitch), t);
+				ownerTurn = AimPoint::BlendTurn(Protocol::UnpackAimPitch(a.state.aimPitch).has_value(), Protocol::UnpackAimTurn(a.state.aimTurn), Protocol::UnpackAimTurn(b.state.aimTurn), t);
 				const float dx = b.state.x - a.state.x;
 				const float dy = b.state.y - a.state.y;
 				if (dx * dx + dy * dy > 1.0f) {
@@ -2223,6 +2320,7 @@ namespace NpcSync
 				.gait = state.gait,
 				.gaitRate = state.gaitRate,
 				.ownerAim = ownerAim,
+				.ownerTurn = ownerTurn,
 				.path = path,
 				.lookAhead = gap > 0.0f ? MotionDrive::LookAheadFor(gap) : 0.0f,
 			};
@@ -3400,6 +3498,7 @@ namespace NpcSync
 				ownedBlocked.erase(entry.refId);  // not ours to find blocked any more; logged again if it is when we run it next
 				sentGear.erase(entry.refId);  // the server forgot its gear with its runner: report it afresh when we run it
 				runBuilds.erase(entry.refId);
+				nameLooks.erase(entry.refId);
 				sentRolls.Forget(entry.refId);  // and its roll
 				if (Protocol::IsSpawnRef(entry.refId)) {
 					rolls.Forget(entry.refId);  // a spawn's goes with it; a plugin's NPC's is the session's for good (protocol 57)
@@ -3459,6 +3558,7 @@ namespace NpcSync
 				ownedBlocked.erase(entry.refId);
 				sentGear.erase(entry.refId);  // when we run it again, report its gear afresh
 				runBuilds.erase(entry.refId);
+				nameLooks.erase(entry.refId);
 				sentRolls.Forget(entry.refId);
 			}
 		}
@@ -3541,6 +3641,18 @@ namespace NpcSync
 	bool RunsLocally(std::uint32_t a_refId)
 	{
 		return owned.contains(a_refId);
+	}
+
+	std::vector<std::pair<std::uint32_t, RE::Actor*>> RunHere()
+	{
+		std::vector<std::pair<std::uint32_t, RE::Actor*>> out;
+		out.reserve(owned.size());
+		for (const auto& [id, state] : owned) {
+			if (const auto actor = LoadedActor(id)) {
+				out.emplace_back(id, actor);
+			}
+		}
+		return out;
 	}
 
 	bool IsAshed(RE::Actor* a_actor)
@@ -3810,6 +3922,7 @@ namespace NpcSync
 			TakeModAnswers(now);
 			SendOwnedGear(now);
 			ApplyActorMods(now);
+			SyncNames(now);
 			SendOwnedRolls();
 			CheckRolls(now);
 			SendVendors(now);
@@ -4006,6 +4119,13 @@ namespace NpcSync
 		}
 	}
 
+	void ApplyName(const Protocol::NpcName& a_name)
+	{
+		// Cleaned again: the server did, and a name that isn't clean would never match the one read back (NpcNaming::Read).
+		// An empty one is kept too: it takes the name off our copy.
+		knownNames[a_name.refId] = NpcNames::Clean(a_name.name);
+	}
+
 	void ApplyIdentity(const Protocol::NpcIdentity& a_identity)
 	{
 		// A body a quest's globals roll (Curie's): a report of it, from an older server's store or an older build's game,
@@ -4055,6 +4175,7 @@ namespace NpcSync
 		vendors.Clear();  // the world is another: the welcome tells what the others' scripts have in it
 		sentVendors.Clear();
 		Rolls::RemoveSavedVendorFactions();  // a save made in a session may keep a friend's store on a settler
+		nameLooks.clear();  // another world's names: none of them is a change our player made
 		// The VM's calls queued before the load don't run on this world's references: an NPC isn't kept in flight for one.
 		modCallBook.Clear();
 		modCall.reset();
@@ -4080,6 +4201,8 @@ namespace NpcSync
 		localId = 0;
 		sentGear.clear();
 		runBuilds.clear();
+		nameLooks.clear();
+		knownNames.clear();
 		knownGear.clear();
 		wearLater.clear();
 		knownRolled.clear();
@@ -4408,6 +4531,8 @@ namespace NpcSync
 				   std::ranges::count_if(loans, [](const auto& a_loan) { return !a_loan.second.Empty(); }), loansLost,
 				   std::ranges::fold_left(loans, std::size_t{ 0 }, [](std::size_t a_sum, const auto& a_loan) { return a_sum + a_loan.second.taken.size(); }),
 				   loansRedressed, takeoverFights, regenHeld, regenJoined, regenRanOut) +
+		       // names: names our game reported/put on our references (SyncNames).
+		       std::format(" npcNames={}/{}", namesSaid, namesPut) +
 		       // talkReplays: our Es on copies played again once ours/granted ones not played (TalkReplay.h).
 		       // companionWaits: our companion's claims held back while a friend talks to it, each stretch once.
 		       std::format(" companionWaits={} talkReplays={}/{}", companionWaits, talkReplays, talkReplaysDropped);

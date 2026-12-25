@@ -1900,12 +1900,41 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   never stands for a friend's (`OwnMadeNpcAt`), nor pairs with one as its twin (`CandidateFor` skips it; the rig had a friend's robot built beside ours taken as a spot twin, so it was never shared). A friend's living copy has its activation blocked
   (`ObjectReference.BlockActivation`, `KeepCompanionCopies`): talked to, it would come with the wrong player, and our game
   would stop mirroring it. A dead one can be searched. VATS leaves the copy out as any friend's companion
-  (`bVatsSkipsFriendsCompanions`). Not carried: a name given at the workbench (no field on the wire), and a mod's runtime
+  (`bVatsSkipsFriendsCompanions`). Its name goes too (next entry). Not carried: a mod's runtime
   companion whose record is unique (`BaseOk` places no second of a named character). Log: `Spawns: sharing <ref> (base
   <base>) as <id>, our companion (calm)`. `net status`: spawns `made: madeOurs= madeShared= madeHeld= madeTheirs=
   madeBlocked=`. Dev `sharewhy <ref>` gains `made: current= been= canBe= madeOurs=`.
   A copy's parts (NpcSync `ApplyActorMods`) wait out a fight read as a hit on it lately or its weapon out, not the engine's
   combat flag: a puppet's combat update is never run, so a hit leaves IsInCombat set for good and its parts never came.
+- *The name a player gives a robot (common/NpcNames.h, src/game/NpcNameRules.h, src/game/NpcNaming.h, kReportNpcName 232 and
+  kNpcName 233).* The robot workbench's menu (RobotModMenu) takes the typed text in ExamineMenu (+A5E400, ID
+  2223002: tags cut out, an empty text ignored, no length limit seen) and writes it on the robot itself (+AF61A0, ID
+  2224395) with ExtraDataList::SetOverrideName (+27DD70, ID 2190167): text display data (extra type 0x99) of the custom
+  kind, saved with the reference (+2AD110, ID 2191326, read back by +2ACDF0, ID 2191325).
+  TESObjectREFR::GetDisplayFullName (+513630, ID 2201126) gives it to the activation text (+656D60, ID 2207443), a
+  dialogue's speaker (+107E520), hit messages and the workbench's list of robots (+1089180, ID 2249747). So a friend's copy
+  needs the text on its own reference and nothing else. Which reader the enemy health bar and the compass use was not
+  settled from the code.
+  Once a second each game looks at the NPCs it runs, and at our companion whoever runs it (`SyncNames`). One seen named, or
+  whose name changed, is said (one message a second at most). The server takes it from the game that runs the NPC or the
+  player whose companion it is, keeps it as it keeps a robot's parts (the first game's name stands but for its player's
+  change, `NpcNames::Book`), passes it on, and tells a joiner after the spawns. It is kept for the session's life in memory.
+  After a server's restart each game says its names again, so the session file holds none. The copies we mirror show the
+  session's, looked at each time, since our own workbench lists them too. A friend's rename of our robot is undone.
+  One rule for every NPC of the companions' kind (MadeCompanions::Is), so Automatron's own robot companions, the others the
+  workbench takes and a companion a mod lets its player rename by the same text go too. No other NPC's: the game writes
+  override names on leveled NPCs by itself, and nobody should rename a settler or a story's NPC in a friend's game. A name
+  that is a quest's or a message's text (a provisioner's) is left alone. On a plugin's own companion the name stays in the
+  friend's save, as its parts do.
+  The text is another player's. The message holds 128 bytes at most, and the server refuses what is not UTF-8. Server and
+  game both clean it (`NpcNames::Clean`): no control, hidden or direction characters (nor the fillers and tags nothing is
+  drawn for; a name of spaces alone is none), no `<` or `>` (HTML, `<Alias=...>`),
+  no `$` (a translation key), no `%` (a format), no `&` before a `;` (an entity), 64 characters at most. Twenty at once and one a second are
+  taken from a player, and none for a spawn that is over, by its companion's owner either. No log line holds the text, only its length, and the lines that name a companion give its record's
+  name (`NpcNaming::LogName`). Log: `NpcSync: <ref> (ours) has a name of <n> characters from our player: told` and
+  `NpcSync: <ref> has a name of <n> characters in the session: shown here`. `net status`: `npcNames=said/put`. Dev
+  `npcname`. The workbench's menu can't take a name off. One taken off another way goes to the friends as none. Rig plan:
+  tools/rig/plans/robot-names.plan. Not run in a game.
 - *A fight that was won stays won (src/game/QuestAliasDeaths.h, kQuestAliasDeaths 205, GitHub #771).* A
   created alias makes its creature as its quest starts. The alias fill's created case (+675D60, ID 2207851, called for
   each alias from FillAliases +66EE80, ID 2207786) makes a temporary reference of the alias's leveled actor at its linked
@@ -1986,7 +2015,7 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   server tells from a paired quest actor's (`kQuestActor`, protocol 61): an encounter quest is repeatable and every
   game's run of it is its own, so two games running `RETravelKMK01` at two ends of the map both share theirs, and
   the twin refusal is for quest actors alone. A friend's encounter spawn gets a copy as any spawn does, placed,
-  mirrored (position, heading, gait, weapon drawn and aim pitch, gear, health), shot and killed with it (the accused
+  mirrored (position, heading, gait, weapon drawn and aim, gear, health), shot and killed with it (the accused
   killed by the quest's script dies in the owner's game, the death is the session's); its base may be a unique NPC
   (the named characters encounters create exist here only through our own run of that encounter), and it is never
   paired as a quest actor. Its lines travel too: Conversations reports a line of an NPC our game shares as a spawn
@@ -2460,6 +2489,34 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   read. Each game's corpse of a
   spawn carries its own loot: each player loots their own.
 
+### Overboss Colter's fight (src/game/OverbossRules.h, Overboss.cpp)
+
+Nuka-World's Gauntlet is run by a hidden quest of its own, DLC04MQ01Gauntlet, whose stages spring traps and shut gates behind the
+one player who walked in. It stays each game's own. What a friend needs of the last fight is worked out in each game from the
+shared story quest DLC04MQ01, and only his shield is sent (GitHub #1257).
+
+- **The gun.** One Thirst Zapper is placed per game. A friend's taking sets the story's 550, which ends the step for everybody. Our
+  player, once in the building, is then handed the one that lies in their own game, unless they took it before (stage 1250, saved).
+  The gun's own script fills in the water, up to 999.
+- **The fight.** The story's 710, or a friend's stand-in seen in the arena, sets the Gauntlet's 1520 here, only with our player in the building. 1510, which shuts the
+  challengers' gate and warps the companion, is never set: a friend outside walks in through their own open gate and sets it.
+  710 alone is not enough: done within 3 s of a friend's 700 while a scene of the quest plays, it is taken for the scene's doing
+  and never reported (`StageLog::QuickSteps`).
+  His death (800) sets 2000 and the opened way out (820) sets 2020, which opens every gate, so nobody is shut in.
+- **The shield.** The quest's script asks for hits on him by the gun's form. A friend's shot goes off here as an explosion with no
+  weapon, so it never counted in any other game. Each game now tells its own script of each friend's water shot that burst on him
+  (`EventTap::TellScripts`: the script handler alone, +10A1420), and so each game's shield goes down by the same shots. The scene of the
+  short circuit waits for a package he runs, which a copy never does, so in a game that has a copy it is stopped after its timers.
+  Counting the same shots was not enough: a shot one game missed left the shield down in one and up in the other. So the game
+  that runs him sends its value (`kBossShield` 270, on a change and every 3 s) and the copies follow (`ShieldFollower`), through the
+  quest's own SetRaiderOverbossResistanceMult, which also shows it. While it is up the script has him invulnerable, and the
+  console's kill does nothing then: a copy told dead has its shield taken down, and the next try kills it.
+- **His targets.** 1520 sends him at that game's own player, and raiders are neutral to the player and to stand-ins. The game that
+  runs him sends him at everyone in the arena, every 3 s.
+- **The health bar.** It shows for an actor hostile to the player (+A345E0). He is made angry with the player in every game.
+
+Known limits: the shields can differ for a second or two after a missed shot. A game that runs him with its own player still outside keeps him to his half of the arena, as before 1510.
+
 ### A town's scene over placed NPCs (src/game/PlacedSceneRules.h, PlacedScenes.cpp)
 
 Diamond City's synth accusation (FFDiamondCity12) is a run-once misc quest the story manager starts in each game as
@@ -2828,6 +2885,11 @@ until its stages are read for RadiantRules' Entry::attack.
   shot's own "WeaponFire": `ShotAim::Snapshot`) and what their gun fires (`projectile`, a projectile record's form id; 0
   where the other side lacks the record). An NPC's shot, a swing or a punch and every other action carry neither (pitch
   -128, `Protocol::NO_AIM`), and the decoder refuses an aim or a projectile on anything but a shot (protocol 77).
+- An NPC's copy aims its gun and its replayed shots by its owner's states: `ActorState::aimPitch` and, since 0.39.0,
+  `aimTurn`, how far the aim is turned from the body's heading (256 steps a turn, 0 with no aim). An NPC walks one way and
+  shoots another, and with the pitch alone its copies fired along the body, which could be toward a player beside the
+  fight (harmless, a replayed shot is inert). `AimPoint::OwnerTurn` reads it, `BlendTurn` draws it between two states, and
+  `Puppets::Aim` and `Puppets::AimOf` use `AimPoint::AimHeading`. The dev `aim` shows it as `ownerTurn=`.
 - Replay: "attackStart" on the stand-in's or mirrored NPC's graph plays the full firing animation
   (recoil, aim pose). Nothing may be launched: damage already arrives through health sync, and real
   projectiles from stand-ins would add friendly fire and kills nobody made. The animation's own
@@ -3171,6 +3233,51 @@ hold as it is now has not been seen in a game.
 - Known gap: between the end of the move and the down, a frame or two, a creature our own game runs can still begin a grab
   of our player.
 - `net status`: `creatureKills: asked= yes= refused= tooWeak= done= standInKills= endsHeld=`, and `hitsLeft=` among the grabs.
+
+## Sneaking as two (src/game/SneakRules.h, Sneaking.cpp)
+
+Every NPC notices each player by that player's own sneaking, whichever game runs the NPC, and a sneak attack counts for the
+player the real NPC has not noticed. Not seen in a game yet.
+
+- What the engine does. An observer's look at a target (+C98900, ID 2230213) first reads both actors into one block
+  (+CC00C0, ID 2230824, `RE::DetectionFormulaData`), then sums it (+6C8770, ID 2208963): distance and sight, and of the target
+  the light on them, agility, sneak value, worn weight, movement noise, whether they move or run, and invisibility. Three more
+  functions do the same for one question (+C98F10, +C98FC0, +C990B0). Perks come in at entry points 0F, 2F and 39 as the block
+  is read and at 30 in the sum. All of it is read from the stand-in, which has none of its friend's perks or effects.
+- The sneak attack bonus (+E39D20, ID 2236864) is given to the player at the keyboard alone, crouched, and only when what the
+  target has noticed of them (+C97060, ID 2230190) is not above 0. Entry point 12 (Ninja, Mister Sandman) is asked there, in
+  the attacker's own game, so it needs nothing from the others. The HIDDEN and CAUTION line (+D70020, ID 2233096) goes by the
+  most any actor near has noticed (+DB66B0, ID 2234111). It skips the player's companions and whoever is marked not to show on
+  the stealth meter, so every friend's stand-in is marked: two players side by side would never read HIDDEN. For a copy of a friend's NPC both went by what the copy noticed, and
+  the copy's AI is off.
+- How a player sneaks (`kSneak` 253, `Sneak::kSelf`): each game looks at its own player four times a second and says the
+  numbers when they change by what an NPC would notice. Perks are reckoned in the player's own game, where their conditions
+  hold. The server names the player and keeps the newest for joiners.
+- Whether they walk or run is said there too. The engine asks the target's movement controller for its speed (5 a second and
+  more is moving, +CA6860, ID 2230406; a run by +C5B6C0, ID 2229629), and a stand-in is placed where its friend is, so it
+  always stood. Measured with both players crouched side by side before one raider: walking added about 40 for the engine's
+  own player and nothing for the friend. In a game that stands still in a menu its player does not move.
+- The four calls of the sum are hooked, and a friend's stand-in gets its friend's numbers in the block just before it. Entry
+  point 30 is asked inside the sum, so that one call is hooked as well. Distance, sight, the observer's own numbers and the sum
+  stay the engine's, so a mod's settings and gear count.
+- What an NPC has noticed (`Sneak::kSeen`) goes from the game that runs it to the sneaking friend's game alone: a level that
+  crossed 0 or moved by 10, and each again after 2 s. The engine's empty answer (-1000) counts as unnoticed only the third time
+  in a row. The server passes on only the word of the game that runs the NPC.
+- Those the HIDDEN line's own look skips say nothing: the dead, a player's teammate, a creature that player commands, and an
+  actor marked to be kept off it. The game that runs the NPC asks this of its own, and so does the sneaking player's game,
+  as a companion is one in their player's game alone. So the runner says of all but the dead that they count for nothing
+  (`SNEAK_ASIDE` in place of a level), and the friend's game leaves the copy out of the line's look (its call of +C96E40, ID
+  2230184). Before that, a companion walking beside a crouched friend made the friend's line read DETECTED, as a stranger would.
+- A word ends at once when its NPC dies, changes hands or its runner leaves, and 5 s after it was last said. Without one, the copy's
+  own answer counts, as before.
+- The sneak attack goes by the word alone. The HIDDEN line shows whichever noticed more, so it never says hidden while a
+  witness in this game sees the player. Theft and trespass are untouched.
+- The hooks run on the engine's job threads and read fixed tables of atomics: no lock, no memory taken, no form looked up. Where
+  a call is not as read, or leads to another plugin's function that not all of a kind share, that part is left as it is and the
+  log says so.
+- Not covered: a perk with a condition on the observer is reckoned with the player as the observer. An NPC already in a fight
+  may keep its target through a Stealth Boy, as in the game itself.
+- `sneaking [refHex]` on the dev channel: the numbers, the counts, and what that NPC has noticed of each player.
 
 ## Form IDs across load orders (common/FormIds.h, common/FormTranslate.h)
 
@@ -3817,14 +3924,14 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, LairDoors.h, 
   game, and a friend's word on a load door's open state (from a game before this, live or in the world state) is not
   applied, as nothing here reads one. Its lock is still shared: one a friend picked, one a quest stage unlocks, read by
   the poll below when it has a lock (`DoorShare::Polled`). Players at a door together stand in each other's way: the
-  engine's activate pick stops at the first body under the crosshair, and a friend's stand-in takes no activation
-  (`Puppets`: no prompt, nothing done), so a first E often landed on the friend in front of the door, or overlapping
+  engine's activate pick stops at the first body under the crosshair, and a friend's stand-in takes no activation of the
+  game's (`Puppets`), so a first E often landed on the friend in front of the door, or overlapping
   our own body (a stand-in that close is walked through), and did nothing. Our E on a friend's stand-in now goes on,
   the next frame, to the door our look meant behind it: the first door whose world bound the look's ray (from the
   camera) passes through, within the engine's reach of our eye (`PressPast::DoorAlong`), activated by our player as
   their own E would (`ActivateRef`: its lock, its scripts and its teleport are the engine's). Every door, load or
   plain, whoever stands in front. The dev channel's `presspast [on|off]` switches it and counts presses on stand-ins
-  and those that went on to a door;
+  and those that went on to a door. With no door meant, the press is for the friend ("Giving an item directly");
 - a plain door an NPC our game runs opens near our player (TESActivateEvent names the NPC; `NpcSync::RunsLocally`,
   not a load door, within 1200 of our player, else the friend refuses the report): watched for 30 s, so the
   friend's door opens and closes as their copy of the NPC, whose AI is off, walks through. `npcDoors=` counts them;
@@ -4214,6 +4321,51 @@ reach of it in the last 2 s, from the stack that is that item, `ItemCopies::Take
 counted and logged as a duplicate (`takenBack=`, `dup=`). A weapon or mod missing in a game is not shown there
 (`missing=` in `racks=` of the status). A friend's list said again looks afresh only at the weapons that changed, so a
 missing or no-rack line is logged once for each weapon.
+
+### Giving an item directly (Trade; not seen in a game yet)
+
+An item one player gives a friend beside them goes from one inventory into the other and lies nowhere in between. It is
+a drop with a receiver (`DroppedItem::receiverId`), so all of the above holds for it: the offer, the takes, each game's
+record, the characters, and the one case where both have it (its giver loads a save from before giving it).
+
+- **Messages.** `kReportTrade` (249) names the friend and the item; `kTrade` (250) is the server's: to the giver first (the
+  offer; drop ID 0 is a refusal, and the item stays theirs), then, once the giver's game says the item left their inventory
+  (`kClaimDrop` kPlaced), to the giver and the receiver. The receiver's game takes it at once (kTake). The giver may take
+  back what still waits with the same claim. `kDropGone` goes to those two. Nobody else is told of a trade or may take it,
+  nor who has it.
+- **Refused:** a friend who isn't in the session or isn't within `TRADE_REACH` (2048, as for helping up) of the giver, and
+  a trade past a drop's limits. At a limit it is refused rather than an older drop thrown away for it, and no newer drop
+  makes a waiting trade go. The drops' own checks hold too (an item every game has, a count a drop can hold).
+- **Waiting.** A receiver who leaves, dies or loads before taking it finds it with the next list of what lies in the
+  session, the giver sees there what still waits, and nothing goes back by itself. A take the receiver's game couldn't
+  finish is told to the giver alone until the receiver's next record, so a game that can't make the item doesn't ask
+  without end. Session file layout 57 (59 when something waits for the host too), written only when it holds a trade; a trade's offer is kept as a gift's.
+- A giver who takes an item back and then loads a save from after the giving gives it again: that world lacks it, so it
+  waits once more, and the friend's game takes it at once. Nothing is lost or doubled.
+- `tests/TradeTests.cpp`: two friends give each other an item at once, with a lost link or an old save loaded before any two
+  steps on either side. `tests/TradeBookTests.cpp` runs the same with both games' own rules (below).
+
+Our game's half: the rules are game-free (`src/game/TradeBook.h`), the engine's part is `src/game/Trades.cpp`.
+
+- **The window.** Our player's E on a friend's stand-in, when no door is meant behind it (`PressPast::DoorAlong`), opens the
+  game's own container menu (+103E540, ID 2248608) on a container of ours. The prompt under the friend's name says so while
+  it would. The container is made for the window alone, 1500 units below our player in their cell, owned by our player and
+  named after the friend. Its base is the plain, empty, script-free, never refilling container with the lowest ID in the
+  game's own data (no list by hand; the log names it). `SaveGuard` keeps it out of saves, and nothing of ours takes it for
+  a container of the world (`Trades::IsBox`: shared loot, shared storage, gifts, frames).
+- **Nothing is given from the container.** As the window closes, everything in it goes back into our player's inventory
+  first (the engine moves the stacks themselves), and only then is each stack reported. The offer takes that item out of the
+  inventory again, of its class alone (`GiftBook::Class`), one not worn first, all of it or nothing. So whatever ends the
+  window, no item is in a container about to go: a save or a load of any kind (`Session`'s "the trade" step), a door or a
+  fast travel (`Trades::BeforeMove`, in front of the move), our player down, the friend gone, the link lost. Those give
+  nothing. A menu's move into the container is refused once it is being emptied (`Trades::Move`, one lock for both). An
+  item put in the window is no longer worn or a favorite when it comes back.
+- **What can be given** is what a drop gives (`DropBook::Judge`), caps too: the menu's list filter
+  (`nsContainerMenu::ValidFunc`, +1041000, ID 2248640) leaves our player's caps and keys out, and our hook shows the caps
+  alone, while the container is ours. The rest goes back to our player with a line that says so.
+- **What waits.** An item the friend's game can't make, or hasn't taken after 15 s, is said once. The multiplayer menu's
+  first page has a row for each friend with something waiting, which takes it back.
+- The dev channel's `trade` shows the counters and opens and closes the window. `tradeOwnRefused=` must stay 0.
 
 ### Giving through a container (0.10.0, the host's `bContainerGifts`, on by default since 0.32.0; welcome flag bit 64)
 
@@ -5214,6 +5366,32 @@ the quest runs here and is no further than theirs was. A stage relayed with no p
 nothing of the order. A goal of OPEN_GOALS whose objectives are closed
 here stays passed even so, since this game settled it its own way. Nothing is added on the wire. The session's list names no player, so
 a late joiner who is already past the stage still doesn't get it. One who isn't gets both, in ascending order.
+
+### A stage above the steps still to come (StageRules::SIDE_STAGES, src/game/LongScripts.h)
+
+A report (GitHub #1101) had the U.S.S. Constitution (MS11) launch for the host alone, with the quest said to be completed. Read, not seen in a game yet. Either scavenger leader's death,
+Mandy's or Davies', sets MS11's 1275, whatever the quest was doing. The game keeps the highest stage a quest reached as its
+current one (`TESQuest::SetStage`, +66B550, ID 2207743), so a game with 1275 done was taken for past the 900, 930, 950 and
+960 still to come. The player who goes on has the ship made ready, the countdown and the launch. In the others' games every one of
+those is dropped as passed, so the ship stands at the bank and the lifeboat at its stern stays a working lift. All they get
+is the line that this player completed the quest. PlayedBack (above) helps only where one player did both the killing and
+the rest. SIDE_STAGES names such a stage, and a quest standing at one is judged by its highest other stage (`PlaceOf`).
+
+The table is read by hand. A stage belongs in it when a death sets it, it is above the stage that completes the quest, and its
+script neither ends the quest nor turns it another way. Most of the deaths numbered so high do end theirs (a quest giver's
+death fails the job), and taking those for no step would run stages of a job that is over. What a scan could not say is
+which steps can still come after one, and that is what a general rule would need.
+
+950 starts a launch script that runs for 48.5 s in every game and finds each ship and marker through the quest's aliases.
+Its own last act is 975, which stops the quest 3 s later and empties them. Live, every game is a few seconds behind the first
+at most. In a catch-up 975 came right behind 950, and the launch ended before its first ship moved, with the ship at the
+bank for good. So a friend's 975 waits for 51 s of play (`LongScripts::END_ROWS`), holding only its own quest, and only once: held by a fight after that, it does not wait anew. A game
+whose own script gets there first has set it itself. The script also kills a player within 3000 units of the landing place, which is
+some 15000 units south of the bank. Live, that player's own game shows the ship come in. A player caught up to 950 long after
+may just be standing there, so within 4000 units of it 950 waits until they are clear (`DANGER_ROWS`).
+
+In a game whose player the launch kills, the game's own script never puts the landed ship in, and it still doesn't here. The
+lift is each game's own, so a friend riding it is drawn in the air where this game's lifeboat isn't with them.
 
 ### The hostile hold (StageRules::HOSTILE, Verdict::kHostileWaits, src/game/HostileHold.h, QuestSync.cpp)
 
@@ -6664,12 +6842,31 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   doesn't know reads as "look here"; there is room for more. The server passes on two pings at once and then one per
   800 ms, and four words at once and then two per 800 ms, a word only while a ping of its sender's is up (one about a ping it refused is dropped, unless it says gone) and always as the
   sender's own. The HUD's line for a ping comes a frame later, so a hold makes one line; a double tap makes two.
+  A tap on the mark of a friend's ping answers it, "on my way", and places nothing; our own mark is looked at first, and of
+  several friends' the one nearest the crosshair (`PingRules::FriendsMark`). A second tap or a hold there pings as anywhere.
+  The answer is a word too (`PingWord::about`: whose ping, 254 on my way). The server passes on one a player for each ping
+  that is up, of somebody else's, within the words' budget, and to its sender as well: their game shows it only then, so an
+  answer that crosses with the ping's end or with its player's next ping reads the same on every screen (it counts for the
+  next one). Everybody gets a line, and the mark says how many are on their way. An answer goes with its ping, which it
+  doesn't make last longer, or with its player. The mark's answers haven't been seen in a game yet.
   The marks in the world are drawn by a menu of our own rather than on the HUD (see Menus for what the HUD did). Where each
   goes is the engine's projection (`HUDMenuUtils::WorldPtToScreenPt3`, +A37C90, ID 2222464). It divides by the distance
   without its sign, so for a spot behind the camera it still says which side it is on, and z tells the two apart. A mark is
   kept 60 units inside the 1280x720 stage and 130 at the bottom, over the compass. None shows for a ping in another cell or
   worldspace, nor while a menu is up. The hint about the key comes once, ten seconds after the first friend is in the world
   with us (`bPingHintShown`). Not seen in a game yet.
+- A piece somebody is placing (`Protocol::Placing`, `PlacingRules.h`, tested): the
+  others are shown the piece a player holds in workshop mode, a new one's ghost or one they grabbed. The first word goes
+  once the same object was held for 0.3 s, as scrolling the build menu makes a ghost for every row; then ten a second at
+  most when it moved a unit, turned half a degree, changed its size or space or whether it can be put down, and every 2 s
+  when it stays still, which is also how one who joins hears of it. The first word and the end are sent reliably, moves are
+  not: each has a number, and an older one is dropped, by the server and by the games. The end comes before another object,
+  so a game that lacks the new object's plugin still takes the old one away. Without a word for 5 s it goes too.
+  What is sent is where the piece is drawn: the engine moves a held piece's 3D, and its reference only as it is put down.
+  A wire isn't sent, nor an object no recipe makes, and the other game checks the recipe again (`PlacingPreview`). It shows
+  a copy of the object's model with its collision taken off (`ModelCopy`, shared with the badge over a friend's head), hung
+  under the loaded cell's DynamicNode as the engine's own debris is, half see-through and fainter where it can't be put
+  down. There is no reference and no form, so nothing of it can be saved; it comes off before a save or a load all the same.
 - A notice's time on the HUD: `HUDMenu.swf` decides it, not the engine. Its `HUDMessageItem` clip plays 7 frames of
   fading in, 58 at full strength and 7 of fading out at 30 frames a second, whatever the text's length: about two seconds
   to read it. The notice after a crash (`report.after_problem`) waits until the player is in the world and the UI has
@@ -6898,13 +7095,20 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   setting is `sWhoBuilds` (`everyone`, `chosen`, `host`), and what a friend's game does with its right is under "Who may
   build" of the shared workshop (tests/BuildRightTests.cpp). Rules changed as the session runs (0.38.0): each of the
   host's settings that counts at once goes to its server as the menu changes it (`Session::SendRules`, `HostAction::kSetRules`
-  with `LiveRules`: the rules, friendly fire, the shared radio, group VATS' speed and the most players). The server takes the ones
+  with `LiveRules`: the rules, friendly fire, the shared radio, group VATS' speed, the most players and keeping the session). The server takes the ones
   `SessionRules::WithLive` lets through, plays by them from there and tells every game (`SessionRulesChanged`: the rules and
   friendly fire). A player on the ground gets up or bleeds out under the rules they went down with (`DownRules::Self`), and the
   count of revives goes on. An enemy rolled already keeps its level. The most players counts for those who join after, and the
   connections are made for eight from the start (`Server::Options::seats`). The rest wait for the next session, as a game sets
-  them up when it joins: the story, the quests, the loot, the gifts, the storage, the shared workshop, friends' own builds and
-  the saved session (tests/LiveRulesTests.cpp). The downed ones (bleed-out and help
+  them up when it joins: the story, the quests, the loot, the gifts, the storage and the shared workshop
+  (tests/LiveRulesTests.cpp). *Keeping the session* (`bSaveSession`): the server knows the file's place either way
+  (`Server::Options::saveSession`). Turned on, all it holds is saved at once; a session kept there from before one that began
+  unsaved is set aside first, backup and all (`SessionFile::SetEarlierAside`: `.earlier`, `.earlier2`...). Turned off, the
+  file stays as last saved. *Friends' own builds* (`bShareGuestBuilds`): the server keeps a piece whoever built it and
+  whatever the rule, so the rule only says whether a guest's game reports what it built before the session. Turned on, that
+  game looks over every cell attached by then (`BuiltWalk::Walk::CellsToLook`), and a turret of theirs shared as a spawn
+  until then ends as one (`BuiltWalk::EndsSpawn`). Turned off, what was reported stays, for later joiners and in the saved
+  session too, and what still waits to be reported waits until it is on again. The downed ones (bleed-out and help
   times, health, revives per fight or per window, the cooldown after getting up, helping only out of combat)
   are kept by DownRules::Self on the downed player's side: out of revives, or in the cooldown, the player is
   not made essential, so a lethal hit kills as it would alone. A fight is over 30 s after the player's last
@@ -8029,7 +8233,7 @@ once it is done. New requests with the host there go straight to its game unless
 When a build is made its friend is answered `kApplied` as ever. The server also keeps "made, as this piece of the host's" until
 their game reports its own piece gone, and says so (`kWaitingPieces` 251, with what waits still, so that a game started anew
 leaves those standing) as they say whose world they play. At most 1000 wait at a settlement and 4000 in a session. All of it is
-in the session file (layout 58, written only once something waited); an entry of it that can't be read is left out alone.
+in the session file (layout 58, or 59 with a trade in it too, written only once something waited); an entry of it that can't be read is left out alone.
 One the host's game never answers goes behind the others, and is given up after ten rounds in which others were done there. A
 builder who takes a piece back just while the host's game has it gets its cost back, and the host's game, which scraps it once
 made, yields material for it too: accepted, as the two can't be told apart in time. tests/WaitingBuildsTests.cpp plays it with three games.
@@ -8541,13 +8745,16 @@ holds it, and whose drop half puts it down: the stack link found again, `Worksho
 "moving, not new" byte set: no scripts started again, no loaded event, no initial power state; it calls
 `PowerUtils::UpdateMovingWirelessItem` 2195088 for the moved piece), `SetFurnitureUsed(piece, false)`, the moved event
 (`Workshop::ItemMovedEvent`, its source 2195288, the one `RegisterForItemMoved` 2194932 hands out), the navmesh and the bench's
-resources. Nothing read proves `SetLocationOnReference` 2201138 re-homes a reference into another exterior cell.
+resources. `SetLocationOnReference` 2201138 (+513DB0) changes a reference's place and never its cell. The cell is
+`MakeReferenceStatic`'s (+38C3B0): for a piece that is no actor it looks up the worldspace's cell at the piece's spot (2202888,
++574BE0, called at +0x68) and, when that is not the cell the piece is in, hands it over with `TESObjectREFR::MoveRefToNewSpace`
+(2201149, +514F80, called at +0x83), before it makes the body and hangs the 3D under the new cell.
 
 The first slice (power pieces, pieces something stands on and actors are refused there; phase 2k, below, lifts those refusals) is the one where nothing can be left half done. **The host's game moves for a friend only a piece that has
 nothing to do with power** (no power generated, radiated, required or passed on, no connection point, no wire, not on a grid:
 `IsPowerPiece`, `TiedToPower`), **that nothing stands on** (no stacked child, keyword 4797181), that is no actor, that the host's
-own workshop mode does not hold or highlight, and only to a spot inside the build area, the bench's reach and the piece's own
-cell. **And only a piece the host's engine says is a settlement piece that may be moved** (`SharedMove::Target`, `JudgeTarget`,
+own workshop mode does not hold, and only to a spot inside the build area and the bench's reach, in a cell that is
+loaded. **And only a piece the host's engine says is a settlement piece that may be moved** (`SharedMove::Target`, `JudgeTarget`,
 read by `TargetOf`): the friend's grab key only ever tests the friend's copy, so the host asks of its own reference, as a scrap
 and a store do. It must have been built in the host's game (`Protocol::IsRuntimeRef`: a bed, a pump or a crop that came with
 the settlement is refused, as a store refuses it; its move would be written into the host's save and pre-merged scenery would
@@ -8557,10 +8764,10 @@ game, and for a pre-placed one by its base's kind; the engine's grab does not re
 it, which a move for a friend never does), `WorkshopCanScrapRef` and `CanStoreRef`. Furniture someone uses or has reserved (a
 settler asleep in the bed, the host in the chair: the reference's furniture markers, `Equipment::FrameUseOf`) is busy. Everything
 else is a plain refusal (`SharedMove::Refusal`, in the order the host looks): the workbench and the setting as a
-scrap, `kHostBusy` while the host's workshop mode is open elsewhere or holds anything, `kNoSuchPiece`, `kNotWorkshopItem` (an
+scrap, `kHostBusy` while the host's workshop mode is open elsewhere, `kNoSuchPiece`, `kNotWorkshopItem` (an
 actor, a piece not built in this game, one an engine test refuses), `kBenchNotLoaded` (its 3D not in), `kPieceBusy` (held,
-highlighted, or furniture in use), the new `kPieceWired` and `kPieceStacked`, and `kOutOfReach` (the area,
-the reach or another cell). A request's angles are bounded as its spot is (`MAX_REQUEST_ANGLE`, two turns either way: one outside
+or furniture in use), the new `kPieceWired` and `kPieceStacked`, and `kOutOfReach` (the area,
+the reach, or a cell that isn't loaded). A request's angles are bounded as its spot is (`MAX_REQUEST_ANGLE`, two turns either way: one outside
 is no valid message). An admitted move runs the drop half's steps on the host's piece (`SharedMove::MOVE_STEPS`,
 `MovePiece`), inside the bench scope and with the moving byte set: furniture taken, the stack link cleared (the piece no longer
 stands on what it stood on), the transform (`SetLocationOnReference`, `SetAngleOnReference`, `Update3DPosition`),
@@ -8570,7 +8777,7 @@ piece that has any is refused. The budget is untouched (a move changes none). Th
 stands where it was asked (`Arrived`), else `kFailed`; a pending move is refused `kHostBusy` before a save, as a store is.
 
 **The friend's side** has two entries. The dev command `wsmove <copy> x y z headingDeg` puts the copy there and asks, without
-the engine's grab (never into another cell); on a piece of the game's own it is the host's probe (the same refusals, the same
+the engine's grab (never into a cell that isn't loaded); on a piece of the game's own it is the host's probe (the same refusals, the same
 steps). The real one is workshop mode's own grab, **behind a dev switch that is off by default** (`wsmode grab on|off`): off, the
 Accept key on a copy is refused as it always was. On, `GrabKeyOnCopy` (`SharedMove::OnGrabKey`) lets the engine's own test and
 grab take a copy the host would move (not a wire, an actor, a damaged piece, a power piece or one tied to power, one something
@@ -8581,22 +8788,22 @@ let go when it no longer holds it). While the copy is held, the host's reports f
 when it is let go, so a scrap of the host's piece meanwhile takes the copy then). When it is let go, what the engine's drop or
 cancel did to the copy in the friend's game is undone (`UnplaceCopy`: off the friend's bench again, its stack link
 cleared, blocked again, the placed event answered with the destroyed one when it was seen), and `SharedMove::OnDrop` decides:
-where it stood (a cancel, or put down in place) sends nothing; elsewhere, in its cell, the move is asked (`AskMove`: the request
-remembers where the copy stood); anything else (another cell, the setting gone, a report that came meanwhile, too many requests
+where it stood (a cancel, or put down in place) sends nothing; elsewhere, in a cell that is loaded, the move is asked (`AskMove`: the request
+remembers where the copy stood); anything else (a cell that isn't loaded, the setting gone, a report that came meanwhile, too many requests
 waiting) puts the copy back with a notice and asks nothing. The answer (`AnsweredMove`, `JudgeMove`): applied, nothing more (the
 host's report is what every copy follows); refused or never answered, the copy goes back to where it stood before the grab, if
 it still stands where it was put down (`StillWhereDropped`: moved since, the host's report moved it), with a notice naming why
 (`workshop.shared.move_*`).
 
 **Not covered, on purpose.** (Power pieces, pieces something stands on and actors were left out of the first slice and are phase 2k, below.) A piece with a power link that is no wire (snapped on to pass power). A moved piece is not stacked again on what it lands on (`Workshop::CheckStackItem` reads
-workshop mode's placement data): it stands free. Moves across a cell's edge. A snapped neighbour is left where it is (a snap is
+workshop mode's placement data): it stands free. A snapped neighbour is left where it is (a snap is
 only where a piece was put, and the move's own transform is the friend's drop, which the friend's engine snapped). The grab
 itself has not run in a game: until it has, it stays behind the switch. Known open ends of the grab, each said in the code:
 Papyrus in the friend's game hears the engine's grabbed, moved and placed events for the copy; a copy deleted while the engine
 holds it (the session ending, its builder leaving) is left to the engine's own cancel; a save taken while a copy is held saves
 it as any copy (cleaned as every copy is on load). The rig check `sharedws-move` (opt-in, written with this change and not yet
-run): the host's probe moves its sleeping bag and the VM's copy follows; a generator and a spot in another cell are refused with
-their reasons and nothing moves; the VM's dev move of its copy is asked, made by the host with the steps in order and answered
+run): the host's probe moves its sleeping bag and the VM's copy follows; a spot two cells off is refused with
+its reason and nothing moves; the VM's dev move of its copy is asked, made by the host with the steps in order and answered
 applied, with benches, inventories, budgets and grids unchanged; a power piece's copy asked the same way is refused and put
 back; then, with the switch on, the real Accept key picks the copy up, Cancel lets it go and asks nothing, and a carry by
 turning the view and a second Accept asks the move, the host's bag ending where the VM's copy stands; last an in-session save
@@ -8614,7 +8821,7 @@ standing on it, and on those (`StackDescendants`, linked children under the stac
 keeps relative to the moved piece (`SharedMove::Carried`: the child's offset turned by the heading's change). Refused, as a
 whole and before anything moves, when more than `MAX_CARRIED` (64) stand on it, when the move would tilt the piece (only the
 heading turns the stack), or when one of them is a piece the host would not move itself (`CanCarry`: the same target tests as
-the piece, its 3D in, not held, not in use, not a copy or a wire, nothing snapped to it for power, and still in its cell):
+the piece, its 3D in, not held, not in use, not a copy or a wire, nothing snapped to it for power, and its new spot in a loaded cell):
 `kPieceStacked`. A friend's copy carries no stack link (the protocol has none), so the friend's grab never needed a refusal for
 it; the copies of the carried pieces follow through the host's moved reports as any moved piece's copy does.
 2. *A power piece, or anything wired or on a grid.* For a piece a grid names or that has power links the host's steps are
@@ -8629,7 +8836,7 @@ the part of the class not done. The friend's grab key refuses only a copy our ow
 (`tied`, which a copy never is).
 3. *A turret or another built actor.* The same steps with the actor's own placement (`Actor::SetPosition` with its character
 controller, in the move's transform and again where a copy is put back) and no `MakeReferenceStatic` (an actor has no static
-body to make). A settler or a companion, which are linked to the bench too, are refused by the engine's own store test as they
+body to make; over a cell's border see below). A settler or a companion, which are linked to the bench too, are refused by the engine's own store test as they
 always were (`SharedMove::Target`; the rule no longer refuses an actor by being one).
 4. *A wire.* A wire is the host's piece like any other, linked to the workbench, but the engine's scrap test refuses it (no recipe
 makes it) and has no confirmation to open, so the friend's Scrap and Store keys on a copy of the host's wire ask the host at once
@@ -8644,7 +8851,70 @@ Accept key, the carry by turning the view, the drop asked and applied, a cancel 
 `wsmode grab off` is the dev switch that refuses it as before. The rig check `sharedws-moveclass` (opt-in) proves each of the
 four on both games. Dev: `wsstack <child> <parent>` links a piece as standing on another (the rig has no placement that
 stacks); `wsscrap` and `wsstore` on a copy of the host's piece ask the host.
-**Phase 2 (the rest, not here).** Moves across a cell's edge, and of pieces snapped on for power (**A move.**, above, and phase 2k); a
+
+**A move over a cell's border.** Outdoors the world is a grid of cells 4096 units a side, and a settlement can lie across several.
+A move that ended in another cell was refused at first, however short. The host's steps already did what the engine's drop does
+for it, since `MakeReferenceStatic` is one of them (`kStatic`), so the border refuses nothing now. What must hold is that the cell
+at the new spot is attached (`SharedMove::CellReady`, `CellReadyFor`, with the engine's own lookup): `MoveRefToNewSpace` into a cell
+that isn't loaded takes the piece's 3D and lets the reference go from memory. That stays refused, `kOutOfReach`, with the notice
+that the host's game can't move the piece that far. It is asked for the piece and for each piece carried on it, by its own spot.
+
+- *A turret.* `MakeReferenceStatic` skips actors. The engine's own move of an actor to a spot (2229712, +C61100) sets its position
+  and then makes the same `MoveRefToNewSpace` call (+0x205), so `IntoItsCell` does that for a turret in the same step.
+- *The friend's own copy.* The engine's drop puts it into the next cell in the friend's game. The host's report then finds it at the
+  host's spot already and does nothing (`WorkshopMove::HowToMove`), so its cell must be right by then: `GrabLetGo` sees to it for a
+  turret. A copy put back (refused, no answer, an older host) goes back to its old cell too (`PlaceCopy`). Before, it kept the cell
+  it had been dropped in.
+- *Everyone else's copies*, and those of the carried pieces, are made again in the new cell from the host's report, as after a
+  move of the host's own over a border (`HowToMove`'s `kRecreate`).
+- *Saves.* A piece made in the game is saved under its worldspace with its position (2228015, +BF72F0), and a load puts it into the
+  cell at that position. The server's list (`WorkshopStore::Report`) is kept by builder and piece, not by cell, and a late joiner
+  places each piece by its position (`WhereOf`, `SpotAttached`).
+- *Mixed versions.* No message changed. An older host refuses such a move as before and the friend's copy goes back. An older
+  friend's game doesn't ask for one.
+
+The rig ran it both ways (tools/rig/plans/move-across-cells.plan): the place and the cell are right in both games, after the
+friend's save and load and after the host's trip too.
+
+**The piece under the host's crosshair.** A move was refused as "the host is holding that piece" while the host only looked at it
+in workshop mode, which two people building side by side do all the time. Only a piece in the host's hands is refused now. What
+the engine keeps for the piece it highlights (`Workshop::SetSelectedEditItem` 2195119, +392D60, called by the pick each frame and
+doing nothing while the piece stays the same) is its handle (4797235), its place and angles (+30F76C0, +30F76D0), and its 3D, which
+the outline's list holds a reference to (2195644, +3C4F20). For an actor it outlines the pieces linked to it too. No pointer there
+goes bad when the piece moves. The place does go wrong: a grab does not read it again, a cancelled grab puts the piece back at the
+place it had when it was highlighted (2195151, +397420), and a drop tells by it whether the piece moved (2195152, +397780).
+So `HighlightOff` takes the highlight off the piece, what stands on it and any wire, before and after the change, with the
+call the pick itself makes for nothing under the crosshair (a null handle), and the next pick highlights it afresh.
+
+`SharedMove::HostHands` keeps a request and the Accept key apart. While a request is served the key picks nothing up, and a key
+just pressed, or a piece put down less than a tenth of a second ago (+397780 clears the held byte before the drop's work), counts
+as held. One request served inside another ends with the outer one. A friend's scrap, store and repair were never refused for a
+look. They take the highlight off and use the same agreement now, as does a wire, which is refused (`kPieceBusy`) while the host
+carries one of its ends, since it would be strung to wherever that end is at that moment.
+
+**The host holds something else.** A move was refused while the host held any piece or a new piece's ghost, which the build menu
+shows nearly all the time, and the friend was told the host held that very piece. The move goes through now. What its steps share
+with the piece in the host's hands, read in the game's code:
+- *The current workbench* (4797241) and *the "moving" byte* (2661518, read by `MakeReferenceStatic` 2195055, +38C3B0) are set for
+  the steps and put back. With a ghost in hand the byte is 0, and the general pick would take the ghost's place if it found a 1
+  (2194909, +3820F0). It can't run in between: the pick, the placement update (+37E6A0, from the job 2227555, +BD5660) and the
+  menu's keys (the input poll 2228927, +C34EB0, from the jobs 2227608 and 2227611) all run inside `Main::Update` (2228917, +C339D0),
+  which waits for its jobs (2227538, +BD51C0). Our frame runs outside it. Builds have run beside the host's ghost the same way.
+- *The byte that lets the held piece be put down* (4797146) is written by the shaping of a wire (2195059, +38CED0). It is put back
+  after each wire, for a friend's wire too.
+- *What the held piece snaps to* is not kept by reference. A drop looks for its power neighbours by place, where the piece's own
+  connect points are (2195213, +3A2500), so a piece moved away leaves nothing behind there.
+- *Pieces standing on the held one* are carried by the engine (its list at +30F8088, asked by `MakeReferenceStatic` through 2195168,
+  +39B6A0). They count as in the host's hands. So does a moved piece with one of its own in the host's hands. Both are refused at once.
+
+One case waits. When the held piece is a wire away from the moved one, or is a wire being strung to it, both the move and the host's
+put-down would take off and string the same wires. The request then stays in the host's game and is judged afresh each frame
+(`SharedMove::Waits`), up to `HOLD_WAIT` (12 s, inside the friend's own 15 s). After that it is refused as `kHostBusy`, now told as
+"The host is busy with something else". A friend who leaves is refused by the usual presence check, a host who leaves drops the
+request, and the same request asked again joins the one that waits. A scrap, a store, a repair, a wire or a build was never refused
+for another held piece.
+
+**Phase 2 (the rest, not here).** Moves of pieces snapped on for power (**A move.**, above, and phase 2k); a
 refusal re-placing the copy from the server's kept report; repair, settler assignment and the host's settlement numbers. **Phase 3.** Items on belts and machine products shared as drops; a friend's pre-session pieces
 adopted; per-workbench owners for dedicated servers.
 
@@ -9663,6 +9933,129 @@ player's number, never from anything sent: `...-player<n>.txt` beside its own.
 
 `report friends` and `report status` on the dev channel. Not run in a game yet.
 
+## High fives, hugs and holding hands (common/TogetherBook.h, src/game/TogetherRules.h, TogetherPose.h, Together.cpp)
+
+The server decides who is in one, each game shows it.
+
+A game says kReportTogether (256): ask, yes, no or stop. The server says kTogether (257), to the two alone. An ask reaches
+the friend; their yes begins it, and so does asking back for the same. Both hear that it begins and that it is over, under
+the server's number for it. An ask lapses after 10 seconds, and after that or a no the same friend can't be asked by the
+same player for 10 more. A new ask replaces the last.
+
+One begins between two who are up, in the same cell or worldspace and within 200 units, neither in one already; that is
+looked at when it is asked and again at the yes. A high five ends after 3 seconds. Either one's stop ends any of them, and so
+do going down, a loading screen, a load, a restart, leaving, another place, and being more than 300 units apart (250 holding hands).
+
+Nobody may be left in one:
+- A stop and an answer have no budget; only asks have.
+- The server looks at every pair each tick, by where the two last said they are. What the ways out above miss ends there.
+- A stop without a number ends whatever its sender is in or asked for. A game's words arrive in order, so it can't meet one
+  begun after it. A stop with a number ends that one alone.
+- A game that hears one begin that it no longer asked for or said yes to (taken back, a save loaded) answers with a stop.
+- Our own stop ends it on our screen at once, whatever the server says after. A friend's leaving does too.
+
+`TogetherTests.cpp` runs four games and the server with every line as slow as it likes, players leaving with their words on
+the way and loads in between: both sides agree once everything has arrived, and after a stop nobody is in one.
+
+In the game (`Together.cpp`):
+- `iKeyTogether` (H). A tap says yes to the friend who asks, lets go, or asks the friend looked at for a hug. Held, it opens the
+  list in the multiplayer menu: hug, high five, hold hands, and the emotes.
+- Our player's controls are never locked, so nothing can stay locked. Put on them are an animation, an arm's turn that lasts one
+  frame and the view from behind, and each comes off at the end. A hug's file may still be loading then and come in late, so for
+  two seconds more the game looks whether it plays and stops it again, on our player and on friends' figures alike.
+- What keeps our player from it is asked as they ask, as they say yes, and again as it begins, before the view or the weapon is
+  touched. A menu of the game's (the Pip-Boy, a talk, a workshop) keeps from it and ends it.
+- A hug is the game's own pair of files for a couple's furniture. Both face the same way, the right one 39 units to the side and 5
+  behind the left one. The player with the higher id is the right one. Both games work the same two places out of where the two
+  stood, around the middle, and go there in 0.45 s. The way must be free (`SafeSpots::WayTo`), else it ends before it begins.
+- While in a hug or a high five the friend's figure is placed by our own game beside our player. The game's figure and our
+  player already pass through each other that close (StandInSpace).
+- A high five and held hands are arm poses (`ArmPose`), which blend in and out. Hand in hand both may walk.
+- Walking, sneaking, sitting down, a jump, a scene, a hit, a fight, a drawn weapon, power armor, going down and a fall end a hug
+  or a high five. Holding hands survives walking, sneaking, sitting, jumps and scenes. Keys still held as it begins
+  count as walking only after a second.
+- Before every save and load it ends, so no save holds a player in one.
+- Everyone else hears it as an action (`ShotAction::kHugRight` to `kLetGo`), told again each second. A figure whose player
+  isn't heard from for 3.5 s lets go.
+
+## Emotes from the game's own files (src/game/EmoteRules.h, src/game/Emotes.cpp)
+
+Pointing, cheering and clapping play idles by name. The ones under "More emotes" play animation files (`IdleFile`), as a hug
+does. A gesture is one file, played once. A pose has a way in, a file that goes round and a way out. The next file is asked
+for 0.25 s before the last one ends, so that nobody stands up in between. The lengths in `EmoteRules::FilesOf` are the files' own.
+
+- Friends hear it as an action (`ShotAction::kEmoteFirst` and on): a gesture once, a pose again each second. Two more say how it
+  ends: `kEmoteUp` by its way out, `kEmoteOver` at once. A figure that hears nothing more of a pose for 3.5 s ends it.
+- Moving, a hit, a drawn weapon, a menu, power armor, sitting down, a jump, a scene, going down, a hug and every save and load end
+  it at once. The key ends a pose by its way out. The controls are never locked.
+- For a pose near the ground our own third-person view goes up and back (`EmoteRules::ViewOf`: the camera turns toward a point at standing height, so from above it looks down on them), by the camera state's shoulder
+  offset, which the game glides to. The game's own offset comes back as our player stands up or the emote ends.
+- `Together` hands its frame, its actions and its ends on to `Emotes`, and a figure or a player is never in both.
+
+## Text chat (common/ChatRules.h, src/game/Chat.cpp, src/game/UiChatEntry.h)
+
+`iKeyChat` (Y) opens a box in the multiplayer menu's movie, over a page of its own (the movie sizes a dialog by the page under
+it). It types as the password and address boxes do, by the player's own keyboard layout. Enter sends and closes. Esc closes and
+keeps the line for the next time.
+
+A friend's line shows top left as a notice, or in the list if the box is open. The list holds the session's last 50 lines and is
+gone with it. With `bTextChat` off a game shows no line and its key does nothing. A game keeps the server's budget too, so a line
+the server would drop stays in the box.
+
+A game says kReportChat (260) with the line, and the server sends kChat (261), with the
+writer's player id put in by the server, to everyone else in the session: wherever they are, down or in a menu. The writer
+gets nothing back. Nothing is kept: a later joiner gets no earlier lines, and the session file has none. **The text goes in no
+log**, on the server or in a game.
+
+A line is at most 200 characters (800 bytes). `ChatRules::Cleaned` drops what isn't valid UTF-8, control characters, `<` and
+`>` (the game's text fields read them as markup), and the marks that reorder or hide text. A line break or a tab becomes a
+space, and gaps at both ends go. The writer's game, the server and each game that shows the line all clean it, and a line
+with nothing left is not sent. Because the zero-width joiner goes too, an emoji made of several shows as its parts.
+
+A player may send five lines at once, then one every two seconds (`ChatRules::Budget`). One past that is dropped, and the
+player stays connected. Tested in `ChatTests.cpp`.
+
+## The whole group down (common/GroupBook.h, src/game/SafeSpot.h, src/game/SafeSpots.cpp, src/game/DownRules.h)
+
+The rules are taken over from SkyrimCoop. The host's rule is `bGroupRestart` (`groupRestart` in `SessionRules`, on unless the host says), and
+changes as the session runs like the others.
+
+With everybody down nobody can help, and each would die and load an old save of their own. With the rule on the group
+starts again together at the last safe spot instead: no death, no load, no save.
+
+kGroupDown (258) goes both ways. A downed player's game offers where they lie, the last safe spot it knows, whether
+something shut behind them, and which of its downs that is. The server says start, with that number, to that player alone.
+
+**The server's book** (`GroupBook`):
+- All must be down for 3 seconds, and at least two must be in the world. The dead can't help and don't start again.
+- One who is loading, in a menu or back from a load with no word on their health is waited for until a downed player has 5
+  seconds left. The server counts those by itself, from the status that says they are down and the rule's time then.
+- One who is down with no offer has used up their new starts, so nobody is started and each game ends its own down.
+- An offer may come before the status that says they are down. It is dropped when they are up again, load, leave or restart.
+- Those near each other share a spot. One on the inner side of something that shut goes first, then the one furthest from
+  where anybody lies. Another's spot counts only within 6000 units, and nobody leaves the interior or worldspace they fell in.
+
+**Our own down always ends** (`DownRules::Self`). With everybody down it ended after 2 seconds. Where a start may still come
+(the rule on, the server in touch, our starts not used up) that wait is 10 seconds. With no start by then, or by the down's own
+time if that is sooner, it ends as before; when a start can come no more, at once. A start is taken only by the down it was
+offered for, never by one who is up, helped, dead or giving up. Our player is then moved while still down and gets up there. No
+revive is counted. A move that hasn't come after 10 seconds of play leaves nobody lying: they get up where they are.
+
+**The way back** (`SafeSpot::Way`) keeps the places our player walked, and looks along them again when they are down. What
+stands in the way now shut behind them, and nothing beyond it is taken. After three starts within two minutes of each other
+there is no fourth (`SafeSpot::Starts`).
+
+**The casts** (`SafeSpots`). The ground is asked for with the engine's pick (`TESObjectCELL::Pick`, +4CAB60) and a step with a ball
+of the player's own width swept by `hknpWorld::castShape` (+12A52C0), under the world's read lock and with the world's own
+filter, as the engine's pick does it. Both ask on the character controllers' layer in our player's group, so they meet what
+stops a player. Trigger volumes, sensors and the layers whose record the character controllers' record doesn't name are
+passed, read from the load order's own records. A door that is locked or blocked is shut, any other is a way through. The search for a
+spot takes at most 8 casts a frame. A place is safe with its cell attached, nobody hostile and no trap, mine or hazard near.
+
+**Being put there** (`SafeSpot::Landing`). `Actor::SetPosition` (+C60B50) while still down, once our player has stopped tumbling, and
+again if something takes them away. They get up when they have lain there for 300 ms. If the spot isn't loaded here they get up where
+they lie. Health is what the rule gives after a help-up.
+
 ## Status (2026-10-09)
 
 Protocol VERSION 86 (86: a player's status names the NPC they are in a conversation with, `PlayerStatus::talkingTo`, a new field last on kReportStatus and kPlayerStatus, so one conversation per NPC, whoever starts first owns it, see "One conversation per NPC"; and a plugin NPC's vendor factions, `NpcIdentity::kVendorFactions`, a new flag in kReportNpcIdentity and kNpcIdentity: a settler given a store is put in its vendor faction in the other games too, see "A settler's store" under Shared workshop, no new message ids, no welcome bytes; 85 is refused at the hello; 85 (see Protocol.h); 84: each rack weapon says which rack holds it in its owner's game, `RackWeapon::rackBase`, `rackX`, `rackY` and `rackZ`, new fields at the end of each entry of kReportRackWeapons and kRackWeapons: its base and its place, so another game shows the weapon only where a rack of that base stands at that spot, see "Weapons on weapon racks", no new message ids, no welcome bytes; 83 is refused at the hello; 83: an NPC's gear report says what its own reference carries besides, `NpcEquipment::modsRead`, `actorMods`, `frame` and `modsChanged`, new fields at the end: the mods on the NPC itself (a robot's parts from the robot workbench; the first runner's build is the session's, kept by the server) and the power armor frame it is in, see "Mods on the NPC itself" under NPC gear, and the weapons a player's own weapon racks show, kReportRackWeapons 200 and kRackWeapons 201 (`RackWeapons`: the whole list each time, passed on and not kept), shown in the other games as copies nobody can take, see "Weapons on weapon racks", no welcome bytes; 82 is refused at the hello; 82: a storage container the host's game kept can be given back, the host's game says a workbench it listed is no longer storage it keeps (kReleaseStorage 198, `StorageRelease`) and the server tells every game with a kStorageOwners entry whose ownerId is 0, no welcome bytes, session file layout 46, see "Shared storage" under "Shared world"; 81 is refused at the hello; 81: a game's time scale says how its own player is paced in it, `TimeScale::playerFactor`, a float last on kReportTimeScale and on each row of kTimeScales, so a friend slowed alone has a stand-in, and NPCs, whose legs keep to the ground they cover, no new message ids, no welcome bytes, see "VATS and the time scale"; 80 is refused at the hello; 80: a death can name the player whose blow it was when that is not its reporter, `ActorDeath::killerId`, a new field at the end of kReportDeath and kActorDied, no new message ids, no welcome bytes; 79 is refused at the hello; 79: a health report carries the sender's health maximum for the NPC after the fraction, `ActorHealth::maximum`, no new message ids, no welcome bytes, see docs/HEALTH-SYNC.md; 78 is refused at the hello; 78: a radiant's start says how the job was given in its owner's game, `RadiantStart::intro`, a new byte at the end of kReportRadiantStart and kRadiantStarted, no welcome bytes; 77 is refused at the hello; 77: a shot carries where its shooter aimed as it left and which projectile their gun fires, `Shot::heading`, `pitch` and `projectile`, three new fields at the end, a player's own gunshots only, no welcome bytes, see "Weapon fire"; 76 is refused at the hello; 76: a friend's work on the host's settlers in the shared workshop, `WorkshopRequestOp` `kAssign` 6, `kSupplyLine` 7 and `kTransfer` 8 with `WorkshopRequest::settler`, the host's settlers and settlements told (kReportSettlers 194, kSettlers 195, kReportHostSettlements 196, kHostSettlements 197) and a settler made at run time shared as a spawn of its own kind (`SpawnKind::kSettler`), no welcome bytes, see "Shared workshop"; 75 is refused at the hello; 75: 72, 73 and 74 together, made side by side on separate branches (a friend's move, settlement damage and a friend's repair, the host's settlement figures), nothing of its own: `WorkshopRequestOp` `kMove` 4 and `kRepair` 5, `WorkshopAnswer` reasons `kPieceWired`, `kPieceStacked`, `kNoMaterials` and `kNotDamaged`, message ids 190 to 193; 74 is refused at the hello; 74: the host's settlement figures, kReportBenchNumbers 192 and kBenchNumbers 193, `BenchNumbers`: what each settlement the host owns shows in its workshop bar, told by the host's game on a change and at most once a second, kept by the server and told to the others and to a joiner, no welcome bytes, see "The host's settlement figures"; 73 is refused at the hello; 73: settlement damage and a friend's repair, `kReportWorkshopDamage` 190 and `kWorkshopDamage` 191, a `WorkshopRequestOp` `kRepair` (5), `WorkshopAnswer` reasons `kNoMaterials` and `kNotDamaged`, no welcome bytes, see "Settlement damage and repair"; 72 is refused at the hello; 72: a friend's move of the host's piece in the shared workshop, a fifth `WorkshopRequestOp` (`kMove` 4: its target as a scrap's, with the position and rotation its copy was put down at), `WorkshopAnswer` applied with the piece moved, or refused with the new `kPieceWired` and `kPieceStacked` or `kOutOfReach`; no new message ids, no new fields, no welcome bytes; 71 is refused at the hello; 71: a friend's store of the host's piece in the shared workshop, a fourth `WorkshopRequestOp` (build, wire, scrap, store: 0, 1, 2, 3) with its target as a scrap's, `WorkshopAnswer` applied with the piece stored, or refused with `kNotAllowed` or `kPieceBusy`, the scrap's and the store's own, and the host's `bSharedWorkshopEdit` says whether friends may scrap or store the host's pieces there, no new message ids, no welcome bytes, see "Shared workshop"; 70 is refused at the hello; 70: a quest stage carries the globals its script decides by, `QuestStage::globals` in kReportQuestStage and kQuestStage and a tail of per-stage globals in kWorldState, no new message ids, see the Quest stages row; 69 is refused at the hello; 69: VATS and time, kReportTimeScale 83 and kTimeScales 138, `TimeScale` and `TimeScales`, who is in VATS, each game's time multiplier and the host's group VATS speed, see "VATS and the time scale"; 68 is refused at the hello; 68: a friend's scrap of the host's piece in the shared workshop: the host's `bSharedWorkshopEdit` in the welcome, the byte after `sharedWorkshop`'s and before the host's id (`SessionRules::sharedWorkshopEdit`, on by default: friends may scrap the host's pieces there), a scrap as a third `WorkshopRequestOp` (build, wire, scrap: 0, 1, 2) with its target, the host's piece, last on `WorkshopRequest`, and `WorkshopAnswer` applied with the piece scrapped, or refused with `kNotAllowed` or `kPieceBusy`, the scrap's own, see "Shared workshop"; 67 is refused at the hello; 67: the shared workshop, the host's `bSharedWorkshop` in the welcome, `SessionRules::sharedWorkshop`, a byte after 64's `groupDifficulty` (on by default), the host's own game's player id in the welcome after it, the welcome's last four bytes (`Welcome::hostId`, 0 on a dedicated server), and a friend's build or wire at a settlement the host owns as a numbered request the host's game performs on its own pieces and answers, kReportWorkshopRequest 81 and kWorkshopRequest 185 (`WorkshopRequest`: the number, build or wire, the workbench, a build's object, spot, rotation and scale, a wire's two ends as the host's references) and kReportWorkshopAnswer 82 and kWorkshopAnswer 186 (`WorkshopAnswer`: the number, whose, applied with the piece made or refused and why), see "Shared workshop"; 66 is refused at the hello; 66: settlement attacks are the host's, kReportSettlementAttack 88, kReportSettlementOwner 89, kSettlementAttack 188 and kSettlementOwner 189 (`SettlementAttack`: a settlement's workbench, the attack quest, its location, phase and outcome; `SettlementOwner`: whether a settlement is the host's), see "Settlement attacks"; 65 is refused at the hello; 65: one owner per companion, kReportCompanion 80 and kCompanionOwner 184 (`CompanionReport`: an NPC the sender's Followers aliases hold now, or let go of; `CompanionOwner`: whose it is, with `CompanionState` free, owner, held for one who left, or full), see "Companions: one owner each"; 64 is refused at the hello; 64: the host's `iCatchUpXp` and `iGroupDifficulty` in the welcome, `SessionRules::catchUpXp` and `groupDifficulty`, two bytes after `sQuests`' (past 100 and 200 they are 100 and 200), see "Catch-up XP" and "Group difficulty" under Party; 63: a spawn's kind, `Spawn::kind` a byte last on kReportSpawn and kSpawned (plain, a quest actor, a random encounter's actor), see "Random encounters shared calm" under Spawns, the twin refusal for quest actors alone, and a line's speaker may be a spawn id (`Line::speaker`, `IsActorRef`), which the server takes from the game that shares the spawn alone; 62: the host's supply lines at a friend's builds, kReportBenchLinks 79 and kBenchLinks 183 (`BenchLinks`: a workbench and the workbenches the keeper's supply lines link to it), see "The host's supply lines"; 61: a spawn names the quest alias that created it, `Spawn::quest` and `alias` last on kReportSpawn and kSpawned, see "A quest alias's creatures" under Spawns, and the server refuses another game's report of an alias a live spawn names; and a player's choices at a quest's terminals, kReportTerminalChoice 78 and kTerminalChoice 182 (`TerminalChoice`: a row of src/game/TerminalRules.h, its value and the choice's age), see "Quest terminals"; 60: with bSharedStorage the host's workbenches are viewed from friends' workshop and crafting menus, no message of its own; 59: what each player's workshop pieces count for in their settlement, kReportWorkshopResources 77 and kWorkshopResources 181 (`ResourceStates`: per piece a mask and a float for each of food, water, defense, beds, power made and power taken that isn't 0), see "A friend's pieces count in your settlement"; 58: the host's `sQuests` in the welcome, `SessionRules::quests`, a byte after `sLegendaryDifficulty`'s (an unknown value is `story`): with `sStory = shared`, `safe` shares the quests src/game/QuestFilter.h SAFE holds too, see the Quest stages row; 0.11.2's 57 is refused at the hello; 57: one roll per leveled NPC for the session, docs/SHARED-ROLLS.md: the host's `sNpcLevel` and `sLegendaryDifficulty` in the welcome, a byte each after the limits, each game's difficulty and legendary multiplier last on its status, and kSessionWorld 177 with the session's NPC level and legendary multiplier; the server keeps plugin NPCs' rolls for the session's life and counts their deaths, kRollLives 178, each death a new life and a new roll; a joiner's rolls packed, kNpcIdentities 179; and, in the same number (57 was not yet released), what the session keeps as a player's own building in the world their game plays sent to them once their record after the welcome or a load says whose world it is, kOwnWorkshopItems 180 (its lost pieces marked `WorkshopOp::kLost` 2, read only there), and their game's answer naming what its world lacks, kReportWorkshopGone 76, both laid out as kWorkshopItems, see "A piece its builder's world lost goes for everyone"; session file layout 42: each built piece's character after it and the lost pieces, `EncodeKeptWorkshopItems`, written only when a session has either, a 41 file still read; 56: a hit on a copy is a numbered request answered by the game that runs the NPC, `ActorHealth::seq` and `playerId` on kReportDamage and kActorDamaged, `DamageAnswer` on kReportDamageAnswer 75 and kDamageAnswer 176, and damage sent to the runner alone, docs/HEALTH-SYNC.md; 28 adds who reported a quest stage to kQuestStage, 29 the sender's clock to player states, to NPC states their owner's graph's direction and a dog's gait, and kReportSpawn and kSpawned for NPCs made at runtime, 30 whether a claimed NPC is essential to kClaimActors and the frame a player left parked to their status, 31 a line's recording (info, response number and voice type) in place of its topic, 33 a mirrored NPC's gait, 34 kRename and kRenamed, and names of 32 UTF-8 characters, 128 bytes on the wire, 35 a hello's load order, kRequestLoadOrder and kLoadOrder; 47 the next release's branches together, which took 36 to 46 for their own test builds (44 was a trial bundle's): the session's plugin table and kPluginTable (36), items given by dropping them: kReportDrop, kClaimDrop, kDropRecord, kDropPlaced, kDropGone, kDropList (37), a power wire's shape on a workshop item (38), LooksMenu skins and overlays on the face (39), kReportDamage and kActorDamaged for damage over time (40), kReportObjectHold, kReportObjectRest, kObjectHeld and kObjectRested for loose objects moved by hand (41), the host controls kHostCommand, kRequestHostInfo, kRemoved and kHostInfo (42), pings of what is under the crosshair, kPing 56 and kPinged 156 in place of 18 and 120 (43), the Minutemen's settlement requests shared by their run: kReportRadiantStart, kReportRadiantStage, kRadiantStarted and kRadiantStage (45), and whether workshop pieces are powered: kReportWorkshopPower and kWorkshopPower, see "Settlement power" (46); 48 the menu a player is in (PlayerStatus::menu); 49 the host's session rules in the welcome (SessionRules); 50 the next release's branches together, which took 51, 52 and 54 for their own test builds: world traps, kReportTrap 64 and kTraps 164 (51), destructible objects' damage, kReportDestruction 34 and kDestructions 137, see "Destructible objects" (52), and a leveled NPC's roll and a spawn's factions, kReportNpcIdentity 67 and kNpcIdentity 167, see "Shared NPC AI" (54), and, with no test build of its own, kPlayerReloaded 160: the others told a player loaded a save, so their games send their radiant runs going again (RadiantSync)); 55 0.10.0's changes together, one number for the release: shared storage, kReportStorage 68, kViewStorage 69, kReportStorageShort 70, kStorageSettle 71, kStorageContents 168, kStorageOwners 169 (each owner with the claim's log index), kStorageRefused 170, kStorageCaughtUp 171, kStorageReversals 172 (the session file's), welcome flag bit 32 and why a world request is sent, `WorldRequest::reason` (a load or a gap asked again), last on it; gifts through a container: the container a drop lies in, `DroppedItem::holder`, and welcome flag bit 64; kPlayerHit and kPlayerDamaged may name no attacker (0) for an NPC the sender's game can't name on the wire, where such a hit was dropped before: FormTranslate keeps it, and the victim takes it when the sender is near, see "Deaths that end"; and when an NPC state was sampled on its owner's clock, ActorState::sentMs, see "Shared NPC AI"; and whose world a drop record speaks for, `DropRecord::character`, last on it; power armor lent between players, kBorrowFrame 72, kLendFrame 73, kReturnFrame 74, kLoanAsked 173, kFrameLent 174, kFrameReturned 175 and PlayerStatus flag bit 64 (lends), see Spawns; an autosave as a player goes down, the host's `bSaveOnDown`: welcome flag bit 128, the flag byte's last). The sections below record each review as it was written.
@@ -9694,7 +10087,10 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kExplosion` | any game, of what its player or an NPC it runs set off, only what the server is sure to pass on (`RemoteEdits::ReportGate`) | the reporter's position must be known and the explosion within 8000 units of it in 3D, or of another player in that cell or worldspace (an NPC's blast beside a friend, far from its own game's player); a joiner's own budget of 16, 4 a second (kept across rejoining, as for deaths; no window after a shot or a throw), and all joiners' together have room for every seat's at once; relayed reliably | within 6000 units of us, or beside an NPC our game runs, in our cell or worldspace, and the explosion's radius in (0, 1024] (`RemoteEdits::SetOff`). It goes off beside us and our companions too: it is what kills the enemies there in our game; with friendly fire off it hurts neither, nor does what it leaves (`FriendBlasts`, see below) | no |
 | `kDestructions` | any game, of a plugin's destructible object (a car, a barrel) | the reporter's position must be known and the object within 16000 units of it, in the same space (where the session first had it, once it has: a report names where its object stands, a relay doesn't); the event budget; a plugin's reference, a health in [0, 1000000]; only news (lower health, or destroyed) is kept and relayed, and kept for good; each player's share of the table; `explode` with any news, from whoever reports it (no window, and not the explosion budget: a stage comes once), within a budget of its own of 64 at once, then 64 a second per joiner; past it the stage is relayed with nothing going off | a destructible object of ours, not an actor; only a lower health than ours is taken (a wreck is never mended); an explosion only for a stage our copy passes now, through `ApplyExplosion`'s checks; a catch-up sets nothing off | yes (layout 34) |
 | `kReportTrap` | a game that has the trap loaded | its position must be known and the trap (where the session has it, once it has it) within 16000 units of it, in the same space, for a spring, 1024 for a disarm or a take; the event budget; a plugin's reference, a state of 1 to 3 and a place in the world; first kept, then only a take (after a spring or a disarm); past the session's table size or the player's share, dropped | done only to a trap of ours that is armed and settled; set off as it went only within 3 s and 512 units of where theirs was, else spent quietly | yes |
-| `kPing`, `kPingWord` | any player | the event budget; a budget of 2 and 1.25 a second, 4 and 2.5 for the words; a place in the world and a target that fits its kind; a word only while a ping of the sender's is up; both go on as the sender's | a mark on the compass and in the world, one a player, for 15 s; nothing in the world changes | no |
+| `kBossShield` | the player running him | owner only, him alive; a value from 0 to 1; the event budget | our copy of Colter's shield, in his fight alone | no |
+| `kSneak` | any player for their own numbers; the game that runs the NPC for what it noticed | the event budget; numbers finite and in bounds, the newest kept when they come too often; at most 32 NPCs, each run by the sender and alive | how well other games' enemies notice the sender; the named friend's sneak attack and HIDDEN line on that NPC, for 5 s | no |
+| `kPing`, `kPingWord` | any player | the event budget; a budget of 2 and 1.25 a second, 4 and 2.5 for the words; a place in the world and a target that fits its kind; a word only while a ping of the sender's is up, or one answer for each ping of another's that is; both go on as the sender's | a mark on the compass and in the world, one a player, for 15 s; nothing in the world changes | no |
+| `kPlacing` (252, both ways) | any player, of the piece they hold in workshop mode | a budget of 15 and 12 a second (not the event budget; the end of a shown piece always goes on); a number newer than their last; a plugin's object in one space, a place in the world, finite angles, a scale above 0 and at most 100; goes on as the sender's; when they leave, the server says the end | a see-through copy, one a player, in our own space within 8000 units; nothing in the world or the save changes | no |
 | `kActorStates` (NPCs) | the player running the actor | owner only | an NPC a friend's game runs is moved to where their game has it (from a cell we have not loaded, or after it went far) only while our copy of the friend is within 1500 units of that spot: a companion walks with them. This goes for every NPC their game runs, so a settler their game moved far from them runs its own AI here until they come; in the own story, our story's characters are not switched on by a friend's game | no |
 | `kPlayerDamaged` | the game whose NPC (or player, with friendly fire) hit the victim's stand-in | a known victim, not the sender; no hit by a dead NPC, a spawn only from its owner; within 32768 units of the victim, in the same space, either of them as they are or were before they last changed place in the 30 s before (`HIT_REACH`, `nearPlayerLately`; refusals logged once a connection); at most 500 a hit and 1500 a second per reporter | taken when our copy of the NPC is here to see, or the reporter is within 20000 units; never from a reporter we can see is farther than 32768 units in our cell or worldspace, whatever the hit names (`PlayerHits::Judge`, `kFarOff`) | no |
 | `kRevived` | a friend helping a downed player up | a known player, not the sender, whose last status says they are down (`PlayerStatus::downed`), and the helper within 2048 units of them in the same space (`HELP_UP_REACH`, as for hits); refusals logged once a connection | taken only from a friend whose stand-in is within 2048 units of our player in our cell or worldspace (`DownRules::HelpFromBeside`), and only while we are down: each help-up uses one of our revives | no |

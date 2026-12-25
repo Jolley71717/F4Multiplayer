@@ -101,4 +101,7 @@ namespace GameKeys
 	// Once, with the first frame the control map is there: a line in the log for each of our hotkeys the game uses too, or one
 	// that says there is none.
 	void LogOurs();
+
+	// Every key with what the game does with it in play, and the letters, digits and F keys it leaves free (dev channel).
+	[[nodiscard]] std::string Describe();
 }

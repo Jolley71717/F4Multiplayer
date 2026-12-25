@@ -80,12 +80,12 @@ namespace
 				}
 				std::uint32_t last = 0;
 				for (const auto& packet : packets) {
-					if (packet[0] == Type(MT::kPlayerLeft)) {
+					if (Protocol::PeekType(packet) == MT::kPlayerLeft) {
 						const auto gone = Protocol::DecodePlayerLeft(packet);
 						REQUIRE(gone);
 						order.push_back(std::format("left {}", gone->playerId));
 						friends.erase(gone->playerId);
-					} else if (packet[0] == Type(MT::kPlayerStatus)) {
+					} else if (Protocol::PeekType(packet) == MT::kPlayerStatus) {
 						const auto status = Protocol::DecodePlayerStatus(packet);
 						REQUIRE(status);
 						order.push_back(std::format("status {}", status->playerId));

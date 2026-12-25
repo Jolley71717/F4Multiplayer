@@ -38,7 +38,7 @@ namespace
 	{
 		std::map<std::uint32_t, std::string> names;
 		for (const auto& packet : a_f.fake->Take(a_peer)) {
-			if (!packet.empty() && packet[0] == Type(MT::kPlayerJoined)) {
+			if (Protocol::PeekType(packet) == MT::kPlayerJoined) {
 				const auto joined = Protocol::DecodePlayerJoined(packet);
 				REQUIRE(joined);
 				names[joined->playerId] = joined->name;
@@ -236,7 +236,7 @@ TEST("log privacy: a host whose plugin names carry a line break or a Steam id le
 	REQUIRE(f.fake->WaitFor(2, Type(MT::kWelcome)));
 	std::optional<Protocol::LoadOrder> order;
 	for (const auto& sent : f.fake->Take(2)) {
-		if (!sent.empty() && sent[0] == Type(MT::kLoadOrder)) {
+		if (Protocol::PeekType(sent) == MT::kLoadOrder) {
 			order = Protocol::DecodeLoadOrder(sent);
 		}
 	}

@@ -1,6 +1,7 @@
 #include "game/Rolls.h"
 #include "game/ConsoleQueue.h"
 #include "game/LeveledEntries.h"
+#include "game/NpcNaming.h"
 #include "game/SaveGuard.h"
 
 #include "MainThread.h"
@@ -211,12 +212,6 @@ namespace Rolls
 				return node;
 			}
 			return std::nullopt;
-		}
-
-		std::string NameOf(RE::Actor* a_actor)
-		{
-			const auto name = a_actor->GetDisplayFullName();
-			return name ? name : "";
 		}
 
 		// The NPC's own health value (its stats, before the actor's), "?" without the value's form.
@@ -521,7 +516,7 @@ namespace Rolls
 					return commands;
 				}
 			}
-			const auto before = NameOf(a_actor) + ", " + ToughnessOf(a_actor);
+			const auto before = NpcNaming::LogName(a_actor) + ", " + ToughnessOf(a_actor);
 			// The roll is kept on the reference (a save of ours keeps theirs). The engine puts the actor's NPC together
 			// from it when the actor loads: on the rig, ghouls written so were the owner's roll (name, damage resistance)
 			// once their cell loaded again. The NPC already made is not put together again in place: neither
@@ -576,7 +571,7 @@ namespace Rolls
 			return "no actor";
 		}
 		const auto ours = ReadOurs(a_actor, true);
-		std::string out = std::format("name=\"{}\" level={} {} leveled={} original={:08X} templates=", NameOf(a_actor), ours.level, ToughnessOf(a_actor), ours.leveled, ours.originalBase);
+		std::string out = std::format("name=\"{}\" level={} {} leveled={} original={:08X} templates=", NpcNaming::LogName(a_actor), ours.level, ToughnessOf(a_actor), ours.leveled, ours.originalBase);
 		for (std::size_t i = 0; i < ours.templates.size(); ++i) {
 			out += std::format("{}{:08X}", i ? "," : "", ours.templates[i]);
 		}
