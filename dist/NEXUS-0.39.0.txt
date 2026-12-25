@@ -1,0 +1,5 @@
+Everyone in a session needs 0.39.x, so update together. A 0.38 game and a 0.39 game can't join each other. A dedicated server needs 0.39.x too.
+Ten more emotes: hold H and pick "More emotes". Salute, nod, shake your head, boo, victory, sit on the ground, push-ups, pray, hands up and cower.
+Nuka-World: the fight with Overboss Colter now works for everyone in the arena. Every player gets a Thirst Zapper, everyone's water takes his shield down, and he goes after all of you.
+Colter is now dead for everybody once he dies, also if you saved and loaded during the fight, and the way out opens for everyone.
+Companions and other characters now point their guns at what they are aiming at on a friend's screen.
