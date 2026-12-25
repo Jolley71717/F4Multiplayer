@@ -5272,7 +5272,7 @@ namespace DevCommands
 		}
 #endif
 
-		// net [connect <address> | leave | stophost | host | direct [on|off]]: leave and stophost are the in-game menu's Leave and Stop
+		// net [connect <address> | leave | stophost | host | back [carry|go] | direct [on|off]]: leave and stophost are the in-game menu's Leave and Stop
 		// hosting (the session ends here, as a player's would); host starts hosting again.
 		std::string Net(std::string_view a_args)
 		{
@@ -5288,6 +5288,9 @@ namespace DevCommands
 			if (args.size() == 1 && args[0] == "leave") {
 				Session::Leave();
 				return "left";
+			}
+			if (!args.empty() && args.size() <= 2 && args[0] == "back") {
+				return Session::DevBack(args.size() == 2 ? args[1] : std::string_view{});  // back [carry | go]: an earlier save's question
 			}
 			if (args.size() == 1 && args[0] == "stophost") {
 				Session::StopHosting();

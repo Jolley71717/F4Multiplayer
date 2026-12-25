@@ -108,10 +108,12 @@
 #include "game/Chat.h"
 #include "game/Traps.h"
 #include "game/UiKeyNames.h"
+#include "game/UiPanel.h"
 #include "game/VatsTargets.h"
 #include "game/WeaponFire.h"
 #include "game/WorldSync.h"
 #include "Log.h"
+#include "SessionBack.h"
 #include "net/BlastCasts.h"
 #include "net/HostStart.h"
 #include "net/Identity.h"
@@ -125,6 +127,9 @@
 #include "steam/Steam.h"
 #include "steam/SteamTransport.h"
 
+#include <mutex>
+#include <random>
+#include <set>
 #include <unordered_set>
 
 namespace Session
@@ -205,6 +210,51 @@ namespace Session
 		bool                              removedAfterPoll = false;
 		Clock::time_point nextHostAttempt{};  // bHost: when Frame may try to start the server again
 		std::string       lastHostError;      // what went wrong the last time (said once, not at every try)
+		// Going back to an earlier save (common/SessionBack.h): the loaded world's key, the question hosting waits for, and what a
+		// yes does.
+		SessionBack::World                                backWorld;
+		SessionBack::Question                             backQuestion;
+		std::optional<SessionBack::Offer>                 backOffer;
+		bool                                              backRemember = false;  // the menu's Host started it (StartHosting's a_remember)
+		std::set<std::pair<std::uint32_t, std::uint32_t>> backUndone;            // for the next server started
+		std::uint32_t                                     hostInfoAsked = 0;     // our kRequestHostInfo of this connection (Server::KeepCopy)
+
+		// The box's press, on whichever thread runs the menu; it waits for Frame.
+		class BackCallback final : public RE::IMessageBoxCallback
+		{
+		public:
+			explicit BackCallback(std::uint32_t a_serial) :
+				serial(a_serial)
+			{}
+
+			void operator()(std::uint8_t a_button) override
+			{
+				std::scoped_lock l{ lock };
+				pressed = { serial, a_button };
+			}
+
+			static inline std::mutex                                            lock;
+			static inline std::optional<std::pair<std::uint32_t, std::uint32_t>> pressed;
+
+		private:
+			std::uint32_t serial;
+		};
+
+		std::uint64_t RandomKey()
+		{
+			std::random_device random;
+			std::uint64_t      key = 0;
+			while (key == 0) {
+				key = (std::uint64_t{ random() } << 32) | random();
+			}
+			return key;
+		}
+
+		void DropBackQuestion()
+		{
+			backQuestion.Drop();
+			backOffer.reset();
+		}
 		// bHost is written only once hosting works, and a start leaves a marker until then (HostStart.h).
 		HostStart::Tracker hostStart;
 
@@ -1648,6 +1698,7 @@ namespace Session
 			unwelcomedLogged = false;
 			formPluginsLogged.clear();
 			localId = 0;
+			hostInfoAsked = 0;
 			Drops::Reset();  // our copies of what lies about go (the record stays: it is our world's)
 			Trades::Reset();  // the window closes, what is in it back with our player; what waits is the server's to keep
 			Gifts::Reset();  // our copies of gifts leave the container; nothing is given back (the server waits for our record)
@@ -1835,6 +1886,91 @@ namespace Session
 		}
 	}
 
+	namespace
+	{
+		// Our save asks the server for its copy of the session (Server::KeepCopy), and the save's record gets the copy's key.
+		void KeepBackCopy(std::string_view a_save)
+		{
+			backWorld.Saving(0);
+			const auto folder = Identity::DataFolder();
+			if (!hostedServer || !hostedServer->Running() || !welcomed || !Config::Get().saveSession || !folder) {
+				return;
+			}
+			auto name = a_save.substr(0, a_save.find('\0'));
+			if (const auto slash = name.find_last_of("/\\"); slash != std::string_view::npos) {
+				name.remove_prefix(slash + 1);
+			}
+			if (name.ends_with(".fos")) {
+				name.remove_suffix(4);
+			}
+			Server::CopyRequest request;
+			request.folder = *folder;
+			request.saves = folder->parent_path() / "Saves";
+			request.dev = Config::Get().devChannel;
+			request.info.character = CharacterBinding::Character(binding.Hosted());
+			request.info.key = RandomKey();
+			request.info.save = std::string{ name };
+			request.after = ++hostInfoAsked;
+			backWorld.Saving(request.info.key);
+			hostedServer->KeepCopy(std::move(request));
+			SendOut(Protocol::Encode(Protocol::HostInfoRequest{}), true);
+		}
+
+		// The question before hosting starts: put up once the UI has settled, answered by its box or by time, then hosting starts.
+		void BackFrame(Clock::time_point a_now)
+		{
+			std::optional<std::pair<std::uint32_t, std::uint32_t>> press;
+			{
+				std::scoped_lock l{ BackCallback::lock };
+				press = std::exchange(BackCallback::pressed, std::nullopt);
+			}
+			if (press && !backQuestion.Answer(press->first, press->second) && press->second == SessionBack::Question::GO_BACK) {
+				Notify("back.late");
+			}
+			using Step = SessionBack::Question::Step;
+			const auto step = backQuestion.Next(a_now, InGame() && Hud::IsSettled() && !OpenMenus::Open(OpenMenus::Menu::kMessageBox) && !UiPanel::Showing());
+			if (step == Step::kNone) {
+				return;
+			}
+			if (step == Step::kShow) {
+				if (const auto manager = RE::MessageMenuManager::GetSingleton(); manager && backOffer) {
+					auto body = Text::Get("back.ask");
+					if (const auto n = backOffer->merged.piecesGone; n != 0) {
+						body += "\n\n" + Text::Format("back.ask_pieces", { { "n", n } });
+					}
+					const auto carry = Text::Get("back.carry_on");
+					const auto back = Text::Get("back.go_back");
+					manager->Create("F4Multiplayer", body.c_str(), new BackCallback(backQuestion.Serial()), RE::WARNING_TYPES::kDefault, carry.c_str(), back.c_str(), nullptr, nullptr);
+					REX::INFO("Session: the question whether to go back with the save is shown");
+				}
+				return;
+			}
+			const auto offer = std::exchange(backOffer, std::nullopt);
+			if (step == Step::kGoBack && offer) {
+				bool done = false;
+				try {
+					done = SessionBack::GoBack(*offer, [](const std::string& a_line) { REX::INFO("Session: {}", a_line); });
+				} catch (const std::exception& e) {
+					REX::ERROR("Session: going back with the save: {}", e.what());
+				}
+				if (done) {
+					backUndone = offer->merged.undone;
+				}
+				Notify(done ? "back.done" : "back.failed");
+			} else {
+				REX::INFO("Session: the shared session carries on as it is ({})", step == Step::kTimeUp ? "no answer in time" : "the player's answer");
+				if (step == Step::kTimeUp) {
+					Notify("back.no_answer");
+				}
+			}
+			backWorld.Hosting();  // asked once for each load
+			if (auto error = StartHosting(backRemember); !error.empty()) {
+				Hud::Notify(Text::Format("session.notice", { { "text", error } }));  // Frame tries again while hosting is wanted
+				lastHostError = std::move(error);
+			}
+		}
+	}
+
 	void Initialize()
 	{
 		contentHash = ComputeContentHash();
@@ -1890,6 +2026,35 @@ namespace Session
 			REX::INFO("Session: can't host: {}", Text::GetEnglish("host.err_allowed"));
 			return Text::Get("host.err_allowed");
 		}
+		// An earlier save of this character, with the session moved on since: the player says first which it is to be, and nothing
+		// is shared before that.
+		if (backQuestion.Open()) {
+			return {};
+		}
+		if (const auto folder = Identity::DataFolder(); folder && settings.saveSession) {
+			const auto path = *folder / CharacterBinding::FileName(CurrentCharacter(), settings.devChannel);
+			if (!SessionBack::Finish(path)) {
+				REX::WARN("Session: can't host yet: the session that went back with a save can't take its place in {}", path.filename().string());
+				return Text::Get("host.err_back");
+			}
+			std::string why;
+			try {
+				backOffer = SessionBack::Look(*folder, settings.devChannel, CharacterBinding::Character(CurrentCharacter()), backWorld.ToAsk(), path, OurIdentity(), RandomKey, why);
+			} catch (const std::exception& e) {
+				backOffer.reset();
+				why = e.what();
+			}
+			if (!why.empty()) {
+				REX::INFO("Session: an earlier save, and the shared session carries on: {}", why);
+			}
+			if (backOffer) {
+				REX::INFO("Session: this save's shared session ({:016X}) is behind the kept one; asking which to host ({} quest stages, {} of our container moves, {} stacks to friends, {} pieces)", backOffer->info.key,
+					backOffer->merged.undone.size(), backOffer->merged.reversed, backOffer->merged.returned, backOffer->merged.piecesGone);
+				backRemember = a_remember;
+				backQuestion.Ask(Clock::now());
+				return {};
+			}
+		}
 		// From here a crash is a crash while hosting starts: the marker says so to the next launch until our game is in.
 		DoHostSteps(hostStart.Starting(a_remember));
 		hostedServer = std::make_unique<Server>([](std::string_view a_line) {
@@ -1914,6 +2079,7 @@ namespace Session
 		const auto character = CurrentCharacter();
 		binding.OnHostingStarted(character);
 		options.saveSession = settings.saveSession;
+		options.undoneStages = backUndone;
 		if (const auto folder = Identity::DataFolder()) {
 			if (!settings.saveSession) {
 				// Where it goes if the host turns it on as the session runs: until then nothing there is read or taken over.
@@ -1946,6 +2112,8 @@ namespace Session
 			REX::INFO("Session: can't host: {}", Text::FormatEnglish("host.err_port", { { "port", settings.port } }));
 			return Text::Format("host.err_port", { { "port", settings.port } });
 		}
+		backWorld.Hosting();
+		backUndone.clear();
 		if (steamMode) {
 			Steam::StartHosting(options.Seats(), settings.forceSteamRelay);
 		}
@@ -1971,6 +2139,7 @@ namespace Session
 	{
 		// The start is over without a crash; by the player, a menu Host not yet remembered is not remembered now.
 		DoHostSteps(hostStart.Ended(a_byPlayer));
+		DropBackQuestion();
 		if (!hostedServer) {
 			return;
 		}
@@ -2091,6 +2260,7 @@ namespace Session
 	void AskHostControls()
 	{
 		if (hostedServer && welcomed) {
+			++hostInfoAsked;
 			SendOut(Protocol::Encode(Protocol::HostInfoRequest{}), true);
 		}
 	}
@@ -2274,6 +2444,7 @@ namespace Session
 		}
 
 		PERF_NEXT(perf, "Hosting");
+		BackFrame(now);
 		// Once a second, hosting follows the character that is loaded (CharacterBinding::Tracker::Check). Steam's lobby
 		// and rich presence come with the server, so friends can't even try before our own game is in.
 		if (now >= nextCharacterCheck) {
@@ -2753,11 +2924,29 @@ namespace Session
 		// The others first: what follows can take a while, and our states stop here (the load clears our world).
 		OnLoadStarting(Protocol::LoadingKind::kSaveLoad);
 		binding.OnLoadStarting();
+		DropBackQuestion();  // of the world before
 		// Only a world the player is in has a character to compare: at the main menu or at boot the engine's ID may be anything.
 		QuestRewards::BeforeLoad(InGame() ? std::optional<std::uint64_t>{ CurrentCharacter() } : std::nullopt);
 	}
 
-	void OnBeforeSaveOrLoad(bool a_load)
+	std::vector<std::uint8_t> SaveBackRecord() { return backWorld.Save(); }
+	void                      LoadBackRecord(std::span<const std::uint8_t> a_bytes) { backWorld.Loaded(a_bytes); }
+	void                      RevertBackRecord() { backWorld.Revert(); }
+	bool                      AsksToGoBack() { return backQuestion.Open(); }
+
+	std::string DevBack(std::string_view a_answer)
+	{
+		if (a_answer == "carry" || a_answer == "go") {
+			if (!backQuestion.Shown()) {
+				return "error: no question is shown";
+			}
+			BackCallback{ backQuestion.Serial() }(a_answer == "go" ? SessionBack::Question::GO_BACK : SessionBack::Question::CARRY_ON);
+			return "answered";
+		}
+		return std::format("back: asking={} shown={} key={:016X} pieces={}", backQuestion.Open(), backQuestion.Shown(), backWorld.ToAsk(), backOffer ? backOffer->merged.piecesGone : 0);
+	}
+
+	void OnBeforeSaveOrLoad(bool a_load, std::string_view a_save)
 	{
 		// The player's last moves, and what the last frame left to send, go out now, while their world
 		// stands: after a load they would be forgotten (WorldSync::Reset), and sent ahead of the load's
@@ -2830,6 +3019,9 @@ namespace Session
 				hostedServer->RequestSave();
 			}
 		});
+		if (!a_load) {
+			step("the session's copy", [a_save] { KeepBackCopy(a_save); });  // behind the last moves above
+		}
 	}
 
 	void Shutdown()
@@ -2922,6 +3114,8 @@ namespace Session
 				Drops::SendRecord();  // what the loaded world holds of the items given: the server makes the session agree
 				REX::INFO("Session: save loaded; asking for the session's changes since #{}", a_request.containerFrom);
 			});
+		DropBackQuestion();
+		backWorld.Started(hostedServer != nullptr);  // (another character's save has stopped hosting by now)
 	}
 
 	std::string Describe()
