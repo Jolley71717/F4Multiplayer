@@ -14,7 +14,7 @@
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 REPRO_YES_EXIT=1; run_cap 900; need_session
-B=000250FE; BAD=""; PUT=""
+MODE=${1:-}; B=000250FE; BAD=""; PUT=""
 bad() { BAD="$BAD $1;"; say "FAIL $1"; }
 pl() { dc "$1" placing; }
 ours() { pl "$1" | sed -nE 's/.*; ours base=([0-9A-F]+) at=\(([-0-9]+),([-0-9]+),([-0-9]+)\) canPlace=([a-z]+).*/\1 \2 \3 \4 \5/p'; }
@@ -59,6 +59,14 @@ else
 	rmark vm grab; dc host "pad stick r 0.4 0 500" >/dev/null; sleep 1
 	wait_for 10 seen vm && say "the friend's game shows what the host holds" || bad "the friend's game never showed the grabbed piece ($(pl vm))"
 	same host vm || bad "grabbed, not where the host has it: $SAME"; say "$SAME"
+	if [ "$MODE" = picture ]; then   # the held piece away from where it stood, alone on the ground, then the same after it was let go
+		p=$(pos_of host); rwalk host $(awk -v p="$p" 'BEGIN { split(p, a, " "); printf "%.0f %.0f", a[1] - 60, a[2] - 420 }') 60; sleep 2; same host vm || bad "walked with, not where the host has it: $SAME"; say "the host walked with it: $SAME"
+		read -r _ sx sy sz _ <<<"$(theirs vm)"; [ -n "$sz" ] || verdict VOID "$BAD nothing is shown to look at"; ws_leave vm; rwalk vm "$((sx + 420)) $((sy + 60))" 60
+		q=$(dc vm pos); read -r ax az <<<"$(awk -v x="$(field "$q" x)" -v y="$(field "$q" y)" -v z="$(field "$q" z)" -v a="$sx" -v b="$sy" -v c="$sz" 'BEGIN { p = 57.29578; dx = a - x; dy = b - y; dz = c - z - 110; printf "%.2f %.2f", -atan2(dz, sqrt(dx * dx + dy * dy)) * p, atan2(dx, dy) * p }')"
+		dc vm "console player.setangle x $ax" >/dev/null; dc vm "console player.setangle z $az" >/dev/null; sleep 1; say "looked at from $(pos_of vm): $(theirs vm)"
+		bash "$STAGE/film/vmrec.sh" 6 >/dev/null; sleep 10; scp -q -i "$VM_KEY" -o LogLevel=ERROR "$VM_SSH:C:/F4MP/rec.mp4" "$REPRO_OUT/rec.mp4" 2>/dev/null && say "the friend's screen: $REPRO_OUT/rec.mp4" || bad "no recording"
+		[ -z "$BAD" ] || verdict YES "$BAD"; verdict NO "the held piece alone on the ground is recorded"
+	fi
 	t=$(theirs vm); b=$(ws_copy_of vm "$H"); dc vm "turnto ${b:-$PUT} 300 aim" >/dev/null; sleep 1   # its own copy of that floor stands where it was; the shown one is beside it
 	bash "$STAGE/film/vmrec.sh" 6 >/dev/null; sleep 10; scp -q -i "$VM_KEY" -o LogLevel=ERROR "$VM_SSH:C:/F4MP/rec.mp4" "$REPRO_OUT/rec.mp4" 2>/dev/null && say "the friend's screen: $REPRO_OUT/rec.mp4"
 	ws_leave vm; sleep 1; if rquicksave vm; then say "the friend saved while it was shown: $(cut -c1-120 <<<"$QUICK_SAVED")"; else verdict VOID "$BAD the friend's quick save was not written"; fi
