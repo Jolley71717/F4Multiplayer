@@ -3,7 +3,7 @@
 # CLAIM    targets: he goes for each of the two players. water: each player's water alone brings the shield down in both games. hurt: with the shield down each player's bullets hurt him. over: he dies in both games, and
 #          once the way out is opened every gate is open in both.
 # SCENE    Both players in the arena, the fight on, both with a Thirst Zapper. Set-up by the console, said so: in hurt the shield is put down in the
-#          game that runs him by the quest script's own function (that the water does it is the plan's step shield), in over the last blow and Gage's opening.
+#          game that runs him by the quest script's own function (that the water does it is the mode water), in over the last blow and Gage's opening.
 # REPRO: NO all of that held (exit 0). YES something did not (exit 1). VOID nobody runs him (exit 2).
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh

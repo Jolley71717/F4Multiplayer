@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/TogetherPose.h"
 #include "game/TogetherRules.h"
 
 #include <cstdint>
@@ -53,6 +54,16 @@ namespace Together
 	void BeforeSaveOrLoad();
 	void OnGameLoaded();
 	void Reset();  // the session ended
+
+	// ---- for the emotes (Emotes.cpp) ------------------------------------------------------------------------------------
+
+	[[nodiscard]] bool In();  // our player is in one with a friend
+	// Our player as they are now; hurt and drawn are the caller's to know.
+	[[nodiscard]] TogetherPose::Facts FactsNow(RE::PlayerCharacter* a_player);
+	[[nodiscard]] float               HealthNow(RE::PlayerCharacter* a_player);
+	// The view goes behind our player. False: it was there already.
+	bool ViewFromBehind();
+	void ViewBack(RE::PlayerCharacter* a_player);  // and through their eyes again
 
 	[[nodiscard]] std::string Describe();
 }

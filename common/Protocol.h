@@ -411,6 +411,8 @@ namespace Protocol
 	//   256, 257  high fives, hugs and holding hands (kReportTogether, kTogether)
 	//   258       the whole group down (kGroupDown)
 	//   260, 261  a line of text chat (kReportChat, kChat)
+	//   262-269   kept for what other mods' interactions send
+	//   270       Overboss Colter's shield (kBossShield, the same number both ways)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -626,6 +628,7 @@ namespace Protocol
 		kGroupDown = 258,         // both ways: where our downed player lies and the safe spot our game knows; and to that player alone: everybody is down, start again there (GroupDown)
 		kReportChat = 260,        // (client -> server) a line of text chat the sender wrote (Chat)
 		kChat = 261,              // a line another player wrote, to everyone else in the session (Chat, with the writer's id)
+		kBossShield = 270,        // both ways: how Overboss Colter's shield stands in the game that runs him (BossShield)
 		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
 	};
 
@@ -2973,7 +2976,13 @@ namespace Protocol
 		inline constexpr std::uint8_t kHandLeft = 15;
 		inline constexpr std::uint8_t kHandRight = 16;
 		inline constexpr std::uint8_t kLetGo = 17;
-		inline constexpr std::uint8_t kMax = kLetGo;
+		// Emotes that play files of the game's own (src/game/EmoteRules.h has them in this order): a gesture is said once, a pose
+		// held again every second. Players only.
+		inline constexpr std::uint8_t kEmoteFirst = 18;
+		inline constexpr std::uint8_t kEmoteLast = 27;
+		inline constexpr std::uint8_t kEmoteUp = 28;    // the pose ends by its way out (they stand up)
+		inline constexpr std::uint8_t kEmoteOver = 29;  // it ends at once (they walk off)
+		inline constexpr std::uint8_t kMax = kEmoteOver;
 	}
 
 	// A weapon shot (or another ShotAction), for the animation. refId 0 = the player themselves,
@@ -3104,6 +3113,16 @@ namespace Protocol
 		std::vector<SneakSight> npcs;
 
 		friend bool operator==(const Sneak&, const Sneak&) = default;
+	};
+
+	// kBossShield: how Overboss Colter's shield stands in the game that runs him, for the copies to follow
+	// (src/game/OverbossRules.h). value: 0 it is up, to 1 just brought down, as his script keeps it.
+	struct BossShield
+	{
+		std::uint32_t refId = 0;
+		float         value = 0.0f;
+
+		friend bool operator==(const BossShield&, const BossShield&) = default;
 	};
 
 	// A form from a plugin file, the same record in every game with the same load order (or translated: FormTranslate);
@@ -8720,6 +8739,25 @@ namespace Protocol
 		w.U32(a_msg.base);
 		w.Str(a_msg.name, MAX_PING_NAME_LENGTH);
 		return w.Data();
+	}
+
+	inline std::vector<std::uint8_t> Encode(const BossShield& a_msg)
+	{
+		Writer w{ MessageType::kBossShield };
+		w.U32(a_msg.refId);
+		w.F32(a_msg.value);
+		return w.Data();
+	}
+
+	// None for a reference of no plugin file or a value that is no number from 0 to 1.
+	inline std::optional<BossShield> DecodeBossShield(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		BossShield msg;
+		msg.refId = r.U32();
+		msg.value = r.F32();
+		return r.Ok() && r.AtEnd() && IsShareableRef(msg.refId) && msg.value >= 0.0f && msg.value <= 1.0f ? std::optional{ msg } : std::nullopt;
 	}
 
 	inline std::vector<std::uint8_t> Encode(const Sneak& a_msg)

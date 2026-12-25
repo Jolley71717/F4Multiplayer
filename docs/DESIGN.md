@@ -2489,6 +2489,34 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   read. Each game's corpse of a
   spawn carries its own loot: each player loots their own.
 
+### Overboss Colter's fight (src/game/OverbossRules.h, Overboss.cpp)
+
+Nuka-World's Gauntlet is run by a hidden quest of its own, DLC04MQ01Gauntlet, whose stages spring traps and shut gates behind the
+one player who walked in. It stays each game's own. What a friend needs of the last fight is worked out in each game from the
+shared story quest DLC04MQ01, and only his shield is sent (GitHub #1257).
+
+- **The gun.** One Thirst Zapper is placed per game. A friend's taking sets the story's 550, which ends the step for everybody. Our
+  player, once in the building, is then handed the one that lies in their own game, unless they took it before (stage 1250, saved).
+  The gun's own script fills in the water, up to 999.
+- **The fight.** The story's 710, or a friend's stand-in seen in the arena, sets the Gauntlet's 1520 here, only with our player in the building. 1510, which shuts the
+  challengers' gate and warps the companion, is never set: a friend outside walks in through their own open gate and sets it.
+  710 alone is not enough: done within 3 s of a friend's 700 while a scene of the quest plays, it is taken for the scene's doing
+  and never reported (`StageLog::QuickSteps`).
+  His death (800) sets 2000 and the opened way out (820) sets 2020, which opens every gate, so nobody is shut in.
+- **The shield.** The quest's script asks for hits on him by the gun's form. A friend's shot goes off here as an explosion with no
+  weapon, so it never counted in any other game. Each game now tells its own script of each friend's water shot that burst on him
+  (`EventTap::TellScripts`: the script handler alone, +10A1420), and so each game's shield goes down by the same shots. The scene of the
+  short circuit waits for a package he runs, which a copy never does, so in a game that has a copy it is stopped after its timers.
+  Counting the same shots was not enough: a shot one game missed left the shield down in one and up in the other. So the game
+  that runs him sends its value (`kBossShield` 270, on a change and every 3 s) and the copies follow (`ShieldFollower`), through the
+  quest's own SetRaiderOverbossResistanceMult, which also shows it. While it is up the script has him invulnerable, and the
+  console's kill does nothing then: a copy told dead has its shield taken down, and the next try kills it.
+- **His targets.** 1520 sends him at that game's own player, and raiders are neutral to the player and to stand-ins. The game that
+  runs him sends him at everyone in the arena, every 3 s.
+- **The health bar.** It shows for an actor hostile to the player (+A345E0). He is made angry with the player in every game.
+
+Known limits: the shields can differ for a second or two after a missed shot. A game that runs him with its own player still outside keeps him to his half of the arena, as before 1510.
+
 ### A town's scene over placed NPCs (src/game/PlacedSceneRules.h, PlacedScenes.cpp)
 
 Diamond City's synth accusation (FFDiamondCity12) is a run-once misc quest the story manager starts in each game as
@@ -9923,6 +9951,20 @@ In the game (`Together.cpp`):
 - Everyone else hears it as an action (`ShotAction::kHugRight` to `kLetGo`), told again each second. A figure whose player
   isn't heard from for 3.5 s lets go.
 
+## Emotes from the game's own files (src/game/EmoteRules.h, src/game/Emotes.cpp)
+
+Pointing, cheering and clapping play idles by name. The ones under "More emotes" play animation files (`IdleFile`), as a hug
+does. A gesture is one file, played once. A pose has a way in, a file that goes round and a way out. The next file is asked
+for 0.25 s before the last one ends, so that nobody stands up in between. The lengths in `EmoteRules::FilesOf` are the files' own.
+
+- Friends hear it as an action (`ShotAction::kEmoteFirst` and on): a gesture once, a pose again each second. Two more say how it
+  ends: `kEmoteUp` by its way out, `kEmoteOver` at once. A figure that hears nothing more of a pose for 3.5 s ends it.
+- Moving, a hit, a drawn weapon, a menu, power armor, sitting down, a jump, a scene, going down, a hug and every save and load end
+  it at once. The key ends a pose by its way out. The controls are never locked.
+- For a pose near the ground our own third-person view goes up and back (`EmoteRules::ViewOf`: the camera turns toward a point at standing height, so from above it looks down on them), by the camera state's shoulder
+  offset, which the game glides to. The game's own offset comes back as our player stands up or the emote ends.
+- `Together` hands its frame, its actions and its ends on to `Emotes`, and a figure or a player is never in both.
+
 ## Text chat (common/ChatRules.h, src/game/Chat.cpp, src/game/UiChatEntry.h)
 
 `iKeyChat` (Y) opens a box in the multiplayer menu's movie, over a page of its own (the movie sizes a dialog by the page under
@@ -10018,6 +10060,7 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kExplosion` | any game, of what its player or an NPC it runs set off, only what the server is sure to pass on (`RemoteEdits::ReportGate`) | the reporter's position must be known and the explosion within 8000 units of it in 3D, or of another player in that cell or worldspace (an NPC's blast beside a friend, far from its own game's player); a joiner's own budget of 16, 4 a second (kept across rejoining, as for deaths; no window after a shot or a throw), and all joiners' together have room for every seat's at once; relayed reliably | within 6000 units of us, or beside an NPC our game runs, in our cell or worldspace, and the explosion's radius in (0, 1024] (`RemoteEdits::SetOff`). It goes off beside us and our companions too: it is what kills the enemies there in our game; with friendly fire off it hurts neither, nor does what it leaves (`FriendBlasts`, see below) | no |
 | `kDestructions` | any game, of a plugin's destructible object (a car, a barrel) | the reporter's position must be known and the object within 16000 units of it, in the same space (where the session first had it, once it has: a report names where its object stands, a relay doesn't); the event budget; a plugin's reference, a health in [0, 1000000]; only news (lower health, or destroyed) is kept and relayed, and kept for good; each player's share of the table; `explode` with any news, from whoever reports it (no window, and not the explosion budget: a stage comes once), within a budget of its own of 64 at once, then 64 a second per joiner; past it the stage is relayed with nothing going off | a destructible object of ours, not an actor; only a lower health than ours is taken (a wreck is never mended); an explosion only for a stage our copy passes now, through `ApplyExplosion`'s checks; a catch-up sets nothing off | yes (layout 34) |
 | `kReportTrap` | a game that has the trap loaded | its position must be known and the trap (where the session has it, once it has it) within 16000 units of it, in the same space, for a spring, 1024 for a disarm or a take; the event budget; a plugin's reference, a state of 1 to 3 and a place in the world; first kept, then only a take (after a spring or a disarm); past the session's table size or the player's share, dropped | done only to a trap of ours that is armed and settled; set off as it went only within 3 s and 512 units of where theirs was, else spent quietly | yes |
+| `kBossShield` | the player running him | owner only, him alive; a value from 0 to 1; the event budget | our copy of Colter's shield, in his fight alone | no |
 | `kSneak` | any player for their own numbers; the game that runs the NPC for what it noticed | the event budget; numbers finite and in bounds, the newest kept when they come too often; at most 32 NPCs, each run by the sender and alive | how well other games' enemies notice the sender; the named friend's sneak attack and HIDDEN line on that NPC, for 5 s | no |
 | `kPing`, `kPingWord` | any player | the event budget; a budget of 2 and 1.25 a second, 4 and 2.5 for the words; a place in the world and a target that fits its kind; a word only while a ping of the sender's is up, or one answer for each ping of another's that is; both go on as the sender's | a mark on the compass and in the world, one a player, for 15 s; nothing in the world changes | no |
 | `kPlacing` (252, both ways) | any player, of the piece they hold in workshop mode | a budget of 15 and 12 a second (not the event budget; the end of a shown piece always goes on); a number newer than their last; a plugin's object in one space, a place in the world, finite angles, a scale above 0 and at most 100; goes on as the sender's; when they leave, the server says the end | a see-through copy, one a player, in our own space within 8000 units; nothing in the world or the save changes | no |

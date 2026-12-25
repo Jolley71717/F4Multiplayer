@@ -765,6 +765,9 @@ namespace FormTranslate
 		case MessageType::kLineSpoken:
 			Apply<Line>(a_packet, ctx, DecodeLine, [&](Line& m) { return detail::MapLine(ctx, m); }, typed);
 			break;
+		case MessageType::kBossShield:
+			Apply<BossShield>(a_packet, ctx, DecodeBossShield, [&](BossShield& m) { return ctx.Key(m.refId); }, plain);
+			break;
 		case MessageType::kSneak:  // an NPC the other game doesn't have is left out
 			Apply<Sneak>(a_packet, ctx, DecodeSneak, [&](Sneak& m) {
 				ctx.Entries(m.npcs, [&](SneakSight& a_npc) { return ctx.Key(a_npc.refId); });

@@ -242,7 +242,7 @@ namespace TogetherPose
 	// ---- a file that comes in late -------------------------------------------------------------------------------------
 
 	// A hug's file is loaded as it is asked for, so one ended at once may begin after its stop. For two seconds the game looks again
-	// whether it plays.
+	// whether something of it is left.
 	class StopAgain
 	{
 	public:
