@@ -1927,9 +1927,10 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   that is a quest's or a message's text (a provisioner's) is left alone. On a plugin's own companion the name stays in the
   friend's save, as its parts do.
   The text is another player's. The message holds 128 bytes at most, and the server refuses what is not UTF-8. Server and
-  game both clean it (`NpcNames::Clean`): no control, hidden or direction characters, no `<` or `>` (HTML, `<Alias=...>`),
+  game both clean it (`NpcNames::Clean`): no control, hidden or direction characters (nor the fillers and tags nothing is
+  drawn for; a name of spaces alone is none), no `<` or `>` (HTML, `<Alias=...>`),
   no `$` (a translation key), no `&` before a `;` (an entity), 64 characters at most. Twenty at once and one a second are
-  taken from a player. No log line holds the text, only its length, and the lines that name a companion give its record's
+  taken from a player, and none for a spawn that is over, by its companion's owner either. No log line holds the text, only its length, and the lines that name a companion give its record's
   name (`NpcNaming::LogName`). Log: `NpcSync: <ref> (ours) has a name of <n> characters from our player: told` and
   `NpcSync: <ref> has a name of <n> characters in the session: shown here`. `net status`: `npcNames=said/put`. Dev
   `npcname`. The workbench's menu can't take a name off. One taken off another way goes to the friends as none. Rig plan:

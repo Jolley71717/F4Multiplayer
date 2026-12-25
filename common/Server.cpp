@@ -5482,7 +5482,8 @@ void Server::Run()
 		}
 		const auto owner = actorOwners.find(report->refId);
 		const bool runs = owner != actorOwners.end() && owner->second.playerId == a_player.id;
-		const bool companions = companionBook.Owns(report->refId, a_player.id);
+		// (A spawn that is over has no name to keep: the next NPC under its id is another.)
+		const bool companions = companionBook.Owns(report->refId, a_player.id) && (!Protocol::IsSpawnRef(report->refId) || spawns.contains(report->refId));
 		if (!runs && !companions) {
 			return;  // a hand-over crossed it, or it is no NPC of theirs
 		}

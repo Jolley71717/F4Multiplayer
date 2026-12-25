@@ -214,12 +214,6 @@ namespace Rolls
 			return std::nullopt;
 		}
 
-		std::string NameOf(RE::Actor* a_actor)
-		{
-			const auto name = a_actor->GetDisplayFullName();
-			return name ? name : "";
-		}
-
 		// The NPC's own health value (its stats, before the actor's), "?" without the value's form.
 		std::string BaseHealthOf(RE::TESNPC& a_npc)
 		{
@@ -577,7 +571,7 @@ namespace Rolls
 			return "no actor";
 		}
 		const auto ours = ReadOurs(a_actor, true);
-		std::string out = std::format("name=\"{}\" level={} {} leveled={} original={:08X} templates=", NameOf(a_actor), ours.level, ToughnessOf(a_actor), ours.leveled, ours.originalBase);
+		std::string out = std::format("name=\"{}\" level={} {} leveled={} original={:08X} templates=", NpcNaming::LogName(a_actor), ours.level, ToughnessOf(a_actor), ours.leveled, ours.originalBase);
 		for (std::size_t i = 0; i < ours.templates.size(); ++i) {
 			out += std::format("{}{:08X}", i ? "," : "", ours.templates[i]);
 		}

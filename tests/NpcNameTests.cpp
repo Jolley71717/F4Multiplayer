@@ -100,6 +100,13 @@ TEST("npc names: another player's text is cleaned of what the game would read as
 		CHECK(Name::ValidUtf8(clean));
 		CHECK(Clean(clean) == clean);  // what the server cleaned, a game reads back the same
 	}
+	// Characters nothing is drawn for, or that turn the text around, and a name of spaces alone.
+	CHECK(Clean("Ru\xC2\xADsty\xD8\x9C") == "Rusty");
+	for (const std::string_view blank : { "\xE3\x85\xA4", "\xE1\x85\x9F\xE1\x85\xA0", "\xEF\xBE\xA0", "\xC2\xA0", "\xE3\x80\x80 \xE2\x80\x83", "\xF3\xA0\x81\x81", "\xE1\xA0\x8E",
+			 "\xE2\xA0\x80" }) {
+		CHECK(Clean(blank).empty());
+	}
+	CHECK(Clean("\xE3\x83\xAD\xE3\x83\x9C\xE3\x80\x80\xE4\xB8\x80") == "\xE3\x83\xAD\xE3\x83\x9C\xE3\x80\x80\xE4\xB8\x80");  // a wide space between words stays
 	// Cut at whole characters, by their count and by their bytes.
 	CHECK(Clean(std::string(200, 'a')) == std::string(NpcNames::MAX_CHARACTERS, 'a'));
 	std::string faces;
@@ -274,6 +281,20 @@ TEST("npc names: gone with the robot, by its death or as its spawn ends")
 	}
 }
 
+TEST("npc names: a robot that is gone takes no name any more, from the player whose companion it was either")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	f.fake->Deliver(1, Built());
+	f.fake->Deliver(1, Protocol::Encode(Protocol::CompanionReport{ BUILT, true }));
+	f.fake->Deliver(1, Named(BUILT, "Rusty"));
+	f.fake->Deliver(1, Protocol::EncodeRelease(std::vector<std::uint32_t>{ BUILT }));
+	f.fake->Deliver(1, Named(BUILT, "Bolts", true));
+	Clear(f, { 1 });
+	JoinAs(f, 2, "Bob");
+	CHECK(Names(f, 2).empty());
+}
+
 TEST("npc names: the session's book is full at its most, and takes no more than changes")
 {
 	NpcNames::Book book;
@@ -313,6 +334,11 @@ TEST("npc names: a game says a name it sees given, and shows the session's other
 	CHECK(Decide(handed, "Rusty", "Rusty", false, t0 + 1s) == Do::kNothing);
 	CHECK(Decide(handed, "Rusty", "Bolts", false, t0 + 2s) == Do::kPut);  // renamed by its owner
 	CHECK(Decide(handed, "Mine", "Bolts", false, t0 + 3s) == Do::kSayChanged);
+	// The text went on otherwise than it was sent (the caller says what is there): put again, never told as a change.
+	NpcNameRules::Look odd;
+	CHECK(Decide(odd, "", "Rusty", false, t0) == Do::kPut);
+	odd.last = "";
+	CHECK(Decide(odd, "", "Rusty", false, t0 + 1s) == Do::kPut);
 	// One that has another name here: said once, and the server's answer is shown.
 	NpcNameRules::Look other;
 	CHECK(Decide(other, "Tin", "Rusty", false, t0) == Do::kSay);

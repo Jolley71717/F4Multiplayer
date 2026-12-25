@@ -1608,6 +1608,7 @@ namespace NpcSync
 					break;
 				case NpcNameRules::Do::kPut:
 					PutName(a_id, a_actor, session);
+					nameLooks[a_id].last = NpcNaming::Read(a_actor);  // as it took it: what our own doing left is no change of our player's
 					break;
 				}
 			};
