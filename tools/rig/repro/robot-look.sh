@@ -15,6 +15,8 @@ HS=""; for i in $(seq 1 30); do HS=$(rlog host 600 | grep -aoE "Spawns: sharing 
 C=""; for i in $(seq 1 30); do C=$(dc vm "gap $HS 0 0" | grep -oE 'a=[0-9A-F]{8}' | cut -d= -f2); [ -n "$C" ] && [ "$C" != 00000000 ] && break; sleep 1; done; [ -n "$C" ] || verdict VOID "no copy in the friend's game"
 ok=0; for i in $(seq 1 45); do dc vm "npcname $C" | grep -q 'shown=.Sprocket' && { ok=1; break; }; sleep 1; done; say "the friend's copy $C: $(dc vm "npcname $C" | cut -c1-160)"
 dc vm "draw off" >/dev/null; sleep 1; rwalk vm $C 80; say "the friend stands $(dc vm "gap 00000014 $C" | grep -oE "gap=[0-9]+") from it"; dc host "console $H.damageactorvalue health 40" >/dev/null; sleep 1; say "hurt: $(dc host "refinfo $H" | grep -oE 'hp=[0-9.]+ permHp=[0-9.]+' | head -1)"
+# the host out of the way (its name was in the crosshair) and first person, or the crosshair is beside what is looked at
+h=$(dc host pos); dc host "setpos 00000014 $(awk -v x="$(field "$h" x)" "BEGIN { printf \"%.0f\", x - 400 }") $(field "$h" y) $(field "$h" z)" >/dev/null; for i in 1 2 3 4 5; do dc vm controls | grep -q "camera=0" && break; dc vm focus >/dev/null; dc vm "mouse wheel 480" >/dev/null; sleep 1.2; done
 bash "$STAGE/film/vmrec.sh" 14 >/dev/null 2>&1; for i in 1 2 3 4 5 6; do dc vm "turnto $C 200 aim" >/dev/null; sleep 1.7; done; fetch robot-bar
 [ $ok = 1 ] && verdict NO "the friend's copy is named; the clip is for a person to look at"
 verdict YES "the friend's copy never got the name"
