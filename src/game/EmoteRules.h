@@ -71,11 +71,13 @@ namespace EmoteRules
 	}
 	[[nodiscard]] constexpr bool Held(Emote a_emote) { return FilesOf(a_emote).held != nullptr; }
 
-	// How far our own third-person view goes down and back for a pose near the ground, in units: it looks from standing height
-	// over the shoulder, and our player saw little or nothing of themselves. None for the ones on their feet.
+	// How far our own third-person view goes up and back for a pose near the ground, in units: it looks from standing height
+	// over the shoulder, and our player saw little or nothing of themselves. Up, not down: the camera is turned toward the
+	// skeleton's CamTarget, which stays at standing height (ThirdPersonState's update, +102CD50, ID 2248456), so from lower
+	// down it looked up at the sky (rig, 2026-12-25), and from higher up it looks down on them. None for the ones on their feet.
 	struct View
 	{
-		float down = 0.0f;
+		float up = 0.0f;
 		float back = 0.0f;
 	};
 	[[nodiscard]] constexpr View ViewOf(Emote a_emote)
@@ -84,9 +86,9 @@ namespace EmoteRules
 		case Emote::kSit:
 		case Emote::kPray:
 		case Emote::kCower:
-			return { 45.0f, 60.0f };
+			return { 70.0f, 110.0f };
 		case Emote::kPushUps:
-			return { 75.0f, 60.0f };
+			return { 90.0f, 140.0f };
 		default:
 			return {};
 		}

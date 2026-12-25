@@ -83,21 +83,21 @@ namespace Emotes
 
 		// The view glides to its shoulder offset by itself (+102EED0, ID 2248474); y is along the look, z up (+102E8A0, ID 2248472).
 		// The game sets the offset anew as a weapon is drawn or put away, so this is looked at each frame.
-		void LowerView(Own& a_own)
+		void MoveView(Own& a_own)
 		{
 			const auto view = EmoteRules::ViewOf(a_own.act.What());
-			const auto state = view.down > 0.0f ? ViewState() : nullptr;
+			const auto state = view.up > 0.0f ? ViewState() : nullptr;
 			if (!state || state->targetShoulderOffset.z == a_own.viewZ) {
 				return;
 			}
-			state->targetShoulderOffset.z -= view.down;
+			state->targetShoulderOffset.z += view.up;
 			state->targetShoulderOffset.y -= view.back;
 			a_own.viewZ = state->targetShoulderOffset.z;
 		}
 
 		// The game's own offset again, by what it runs as a weapon is drawn or put away (+102DAD0, ID 2248461). The offset is
 		// saved with the game: a save ends the emote first (Together's), so ours is never in one.
-		void RaiseView(RE::PlayerCharacter* a_player, Own& a_own)
+		void PutViewBack(RE::PlayerCharacter* a_player, Own& a_own)
 		{
 			const auto was = std::exchange(a_own.viewZ, std::nullopt);
 			const auto state = was && a_player ? ViewState() : nullptr;
@@ -114,7 +114,7 @@ namespace Emotes
 		void End(RE::PlayerCharacter* a_player, const char* a_why, bool a_stop)
 		{
 			auto was = *std::exchange(own, std::nullopt);
-			RaiseView(a_player, was);
+			PutViewBack(a_player, was);
 			lastEnd = a_why;
 			REX::INFO("Emotes: {} over after {:.1f} s: {}", EmoteRules::FilesOf(was.act.What()).text, Now() - was.since, a_why);
 			if (a_stop && was.begun) {
@@ -163,9 +163,9 @@ namespace Emotes
 				return;
 			}
 			if (one.act.Leaving()) {
-				RaiseView(a_player, one);  // as they stand up
+				PutViewBack(a_player, one);  // as they stand up
 			} else {
-				LowerView(one);
+				MoveView(one);
 			}
 			const auto action = EmoteRules::ActionOf(one.act.What());
 			if (!one.begun || (EmoteRules::Held(one.act.What()) && !one.act.Leaving() && a_now - one.toldAt >= EmoteRules::TELL_AGAIN)) {
@@ -235,7 +235,7 @@ namespace Emotes
 		const auto now = Now();
 		const bool behind = own && own->behind;  // one after the other: the view stays
 		if (own) {
-			RaiseView(player, *own);
+			PutViewBack(player, *own);
 		}
 		own = Own{ .act = Act{ a_emote, Female(player), now }, .since = now, .health = Together::HealthNow(player), .armed = player->GetWeaponMagicDrawn() };
 		own->behind = Together::ViewFromBehind() || behind;

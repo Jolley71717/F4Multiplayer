@@ -9928,7 +9928,7 @@ for 0.25 s before the last one ends, so that nobody stands up in between. The le
   ends: `kEmoteUp` by its way out, `kEmoteOver` at once. A figure that hears nothing more of a pose for 3.5 s ends it.
 - Moving, a hit, a drawn weapon, a menu, power armor, sitting down, a jump, a scene, going down, a hug and every save and load end
   it at once. The key ends a pose by its way out. The controls are never locked.
-- For a pose near the ground our own third-person view goes down and back (`EmoteRules::ViewOf`), by the camera state's shoulder
+- For a pose near the ground our own third-person view goes up and back (`EmoteRules::ViewOf`: the camera turns toward a point at standing height, so from above it looks down on them), by the camera state's shoulder
   offset, which the game glides to. The game's own offset comes back as our player stands up or the emote ends.
 - `Together` hands its frame, its actions and its ends on to `Emotes`, and a figure or a player is never in both.
 

@@ -2,6 +2,7 @@
 
 #include "game/EmoteRules.h"
 
+#include <cmath>
 #include <set>
 #include <string>
 
@@ -70,16 +71,27 @@ TEST("emote rules: a pose goes in, round until it is left, and out, each file as
 	}
 }
 
-TEST("emote rules: our own view goes down and back for a pose near the ground, and for nothing else")
+TEST("emote rules: our own view goes up and back for a pose near the ground, and for nothing else")
 {
 	using EmoteRules::ViewOf;
 	for (const auto emote : EmoteRules::ALL) {
 		const bool low = emote == Emote::kSit || emote == Emote::kPushUps || emote == Emote::kPray || emote == Emote::kCower;
-		CHECK((ViewOf(emote).down > 0.0f) == low);
+		CHECK((ViewOf(emote).up > 0.0f) == low);
 		CHECK((ViewOf(emote).back > 0.0f) == low);
 		CHECK(!low || EmoteRules::Held(emote));
 	}
-	CHECK(ViewOf(Emote::kPushUps).down > ViewOf(Emote::kSit).down);
+	// The picture: a camera about 110 units behind a CamTarget about 115 above the feet, turned toward it, sees about 25
+	// degrees to either side of its middle, up and down (both read off the rig's films).
+	const auto below = [](EmoteRules::View a_view, float a_height) {
+		const float away = 110.0f + a_view.back;
+		return (std::atan2(115.0f + a_view.up - a_height, away) - std::atan2(a_view.up, away)) * 180.0f / 3.14159265f;
+	};
+	CHECK(below({}, 0.0f) > 25.0f);    // as it was: not the feet, nor much of one who sits
+	CHECK(below({}, 60.0f) > 25.0f);
+	for (const auto emote : { Emote::kSit, Emote::kPushUps, Emote::kPray, Emote::kCower }) {
+		CHECK(below(ViewOf(emote), 0.0f) < 24.0f);  // down to the ground they are on
+		CHECK(below(ViewOf(emote), 90.0f) > 0.0f);
+	}
 }
 
 TEST("emote rules: one left before its first file was asked for has no way out")
