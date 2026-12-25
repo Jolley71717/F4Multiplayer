@@ -59,12 +59,10 @@ else
 	rmark vm grab; dc host "pad stick r 0.4 0 500" >/dev/null; sleep 1
 	wait_for 10 seen vm && say "the friend's game shows what the host holds" || bad "the friend's game never showed the grabbed piece ($(pl vm))"
 	same host vm || bad "grabbed, not where the host has it: $SAME"; say "$SAME"
-	if [ "$MODE" = picture ]; then   # the held piece away from where it stood, alone on the ground, then the same after it was let go
-		p=$(pos_of host); rwalk host $(awk -v p="$p" 'BEGIN { split(p, a, " "); printf "%.0f %.0f", a[1] - 60, a[2] - 420 }') 60; sleep 2; same host vm || bad "walked with, not where the host has it: $SAME"; say "the host walked with it: $SAME"
-		read -r _ sx sy sz _ <<<"$(theirs vm)"; [ -n "$sz" ] || verdict VOID "$BAD nothing is shown to look at"; ws_leave vm; rwalk vm "$((sx + 420)) $((sy + 60))" 60
-		q=$(dc vm pos); read -r ax az <<<"$(awk -v x="$(field "$q" x)" -v y="$(field "$q" y)" -v z="$(field "$q" z)" -v a="$sx" -v b="$sy" -v c="$sz" 'BEGIN { p = 57.29578; dx = a - x; dy = b - y; dz = c - z - 110; printf "%.2f %.2f", -atan2(dz, sqrt(dx * dx + dy * dy)) * p, atan2(dx, dy) * p }')"
-		dc vm "console player.setangle x $ax" >/dev/null; dc vm "console player.setangle z $az" >/dev/null; sleep 1; say "looked at from $(pos_of vm): $(theirs vm)"
-		bash "$STAGE/film/vmrec.sh" 6 >/dev/null; sleep 10; scp -q -i "$VM_KEY" -o LogLevel=ERROR "$VM_SSH:C:/F4MP/rec.mp4" "$REPRO_OUT/rec.mp4" 2>/dev/null && say "the friend's screen: $REPRO_OUT/rec.mp4" || bad "no recording"
+	if [ "$MODE" = picture ]; then   # the held piece alone: the friend's copy of the built floor, which stands right beside it, is switched off for the recording
+		b=$(ws_copy_of vm "$H"); ws_leave vm; dc vm "sneak off" >/dev/null; dc vm "turnto ${b:-$PUT} 300 aim" >/dev/null; sleep 1; say "with the built floor beside it: $(theirs vm)"
+		film() { bash "$STAGE/film/vmrec.sh" 3 >/dev/null; sleep 7; scp -q -i "$VM_KEY" -o LogLevel=ERROR "$VM_SSH:C:/F4MP/rec.mp4" "$REPRO_OUT/$1.mp4" 2>/dev/null && say "the friend's screen: $REPRO_OUT/$1.mp4" || bad "no recording $1"; }
+		film both; dc vm "console ${b:-$PUT}.disable" >/dev/null; sleep 1.5; say "alone: $(theirs vm)"; film alone; dc vm "console ${b:-$PUT}.enable" >/dev/null
 		[ -z "$BAD" ] || verdict YES "$BAD"; verdict NO "the held piece alone on the ground is recorded"
 	fi
 	t=$(theirs vm); b=$(ws_copy_of vm "$H"); dc vm "turnto ${b:-$PUT} 300 aim" >/dev/null; sleep 1   # its own copy of that floor stands where it was; the shown one is beside it
