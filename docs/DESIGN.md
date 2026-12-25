@@ -9923,6 +9923,20 @@ In the game (`Together.cpp`):
 - Everyone else hears it as an action (`ShotAction::kHugRight` to `kLetGo`), told again each second. A figure whose player
   isn't heard from for 3.5 s lets go.
 
+## Emotes from the game's own files (src/game/EmoteRules.h, src/game/Emotes.cpp)
+
+Pointing, cheering and clapping play idles by name. The ones under "More emotes" play animation files (`IdleFile`), as a hug
+does. A gesture is one file, played once. A pose has a way in, a file that goes round and a way out. The next file is asked
+for 0.25 s before the last one ends, so that nobody stands up in between. The lengths in `EmoteRules::FilesOf` are the files' own.
+
+- Friends hear it as an action (`ShotAction::kEmoteFirst` and on): a gesture once, a pose again each second. Two more say how it
+  ends: `kEmoteUp` by its way out, `kEmoteOver` at once. A figure that hears nothing more of a pose for 3.5 s ends it.
+- Moving, a hit, a drawn weapon, a menu, power armor, sitting down, a jump, a scene, going down, a hug and every save and load end
+  it at once. The key ends a pose by its way out. The controls are never locked.
+- For a pose near the ground our own third-person view goes up and back (`EmoteRules::ViewOf`: the camera turns toward a point at standing height, so from above it looks down on them), by the camera state's shoulder
+  offset, which the game glides to. The game's own offset comes back as our player stands up or the emote ends.
+- `Together` hands its frame, its actions and its ends on to `Emotes`, and a figure or a player is never in both.
+
 ## Text chat (common/ChatRules.h, src/game/Chat.cpp, src/game/UiChatEntry.h)
 
 `iKeyChat` (Y) opens a box in the multiplayer menu's movie, over a page of its own (the movie sizes a dialog by the page under
