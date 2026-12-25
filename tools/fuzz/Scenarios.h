@@ -53,6 +53,9 @@ namespace Scenarios
 			const auto  dropped = Encode(drop, MT::kReportDrop);
 			drop.nonce = 8;
 			const auto droppedToo = Encode(drop, MT::kReportDrop);
+			const auto given = Encode(Trade{ 3, drop }, MT::kReportTrade);
+			drop.nonce = 9;
+			const auto givenToo = Encode(Trade{ 3, drop }, MT::kReportTrade);
 
 			constexpr std::uint32_t STATION = 0x0001E8B2, TAPE = 0x0001E8B3, SONG = 0x0001E8B4, INFO = 0x0001E8B5, VOICE = 0x0002C001;
 			const auto              radio = [](const RadioState& a_state) { return Encode(a_state, MT::kReportRadio); };
@@ -77,6 +80,9 @@ namespace Scenarios
 				// Dropped, there for all, taken, given back and taken by another; the next one kept by its dropper.
 				{ "drop", 0, { { 2, stand(1000.0f) }, { 3, stand(1100.0f) }, { 2, dropped }, { 2, took(1, DropClaim::kPlaced) }, { 3, took(1, DropClaim::kTake) }, { 3, took(1, DropClaim::kGiveBack) }, { 1, took(1, DropClaim::kTake) },
 									 { 2, droppedToo }, { 2, took(2, DropClaim::kKept) }, { 3, Encode(DropRecord{ 1, { 7 }, { 1 } }) } } },
+				// Given to a friend: an outsider asks for it, the friend takes it, gives it back, takes it again after their record; the next one is taken back.
+				{ "trade", 0, { { 2, stand(1000.0f) }, { 3, stand(1100.0f) }, { 2, given }, { 2, took(1, DropClaim::kPlaced) }, { 1, took(1, DropClaim::kTake) }, { 3, took(1, DropClaim::kTake) }, { 3, took(1, DropClaim::kGiveBack) },
+									  { 3, Encode(DropRecord{ 1, {}, {} }) }, { 3, took(1, DropClaim::kTake) }, { 2, givenToo }, { 2, took(2, DropClaim::kPlaced) }, { 2, took(2, DropClaim::kTake) }, { 2, Encode(DropRecord{ 1, {}, {} }) } } },
 				// The host's chest, after the friend's game settled its past moves: said, looked into, taken from and put into, then one take too many.
 				{ "storage", 0, { { 2, Encode(StorageSettle{ 1 }) }, { 1, Encode(StorageListing{ CHEST, 0, { { STIMPAK, 5 } } }, MT::kReportStorage) }, { 2, Encode(StorageView{ CHEST, true }) }, { 2, put(-2) }, { 2, put(1) }, { 2, put(-90) },
 										{ 1, Encode(StorageListing{ CHEST, 2, { { STIMPAK, 4 } } }, MT::kReportStorage) }, { 1, Encode(StorageShort{ 1, 1 }) }, { 2, Encode(WorldRequest{}) }, { 2, Encode(StorageSettle{ 2, 1, 0, { 0 }, {} }) }, { 1, Encode(StorageRelease{ CHEST }) } } },

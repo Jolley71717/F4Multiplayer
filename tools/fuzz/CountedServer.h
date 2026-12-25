@@ -178,6 +178,7 @@ namespace CountedProtocol
 	COUNTED(DecodeStoryQuest)
 	COUNTED(DecodeTerminalChoice)
 	COUNTED(DecodeTimeScale)
+	COUNTED(DecodeTrade)
 	COUNTED(DecodeTrapState)
 	COUNTED(DecodeVoice)
 	COUNTED(DecodeWorkshopAnswer)

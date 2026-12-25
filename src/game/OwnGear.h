@@ -65,6 +65,10 @@ namespace OwnGear
 		// in one game only). Any actor's body here, a friend's stand-in and an NPC mirrored for a friend's game too (a stand-in's
 		// gun on the ground would be a free copy of a friend's): never our player, never a container.
 		kDeathDrop,
+		// Giving a friend an item directly (Trades): what our player put in the window's container moved back to them, a stack the
+		// session took into the trade out of their inventory, and what a friend gave them put in it. Our player, by their own act
+		// or a friend's gift to them alone, or a container this game made (the window's).
+		kTrade,
 		kCount,
 	};
 
@@ -106,8 +110,9 @@ namespace OwnGear
 			return Verdict::kGone;
 		}
 		if (a_target.player) {
-			return a_change == Change::kStorageUndo || a_change == Change::kGiftTake || a_change == Change::kLoan || a_change == Change::kRackCopy ? Verdict::kGo
-			                                                                                                                                        : Verdict::kOurPlayer;
+			return a_change == Change::kStorageUndo || a_change == Change::kGiftTake || a_change == Change::kLoan || a_change == Change::kRackCopy || a_change == Change::kTrade ?
+			           Verdict::kGo :
+			           Verdict::kOurPlayer;
 		}
 		switch (a_change) {
 		case Change::kDressStandIn:
@@ -153,6 +158,11 @@ namespace OwnGear
 			return a_target.standIn ? Verdict::kWrongActor : Verdict::kGo;
 		case Change::kDeathDrop:
 			return a_target.container ? Verdict::kWrongActor : Verdict::kGo;
+		case Change::kTrade:
+			if (!a_target.container || a_target.standIn || a_target.mirrored) {
+				return Verdict::kWrongActor;
+			}
+			return a_target.madeHere ? Verdict::kGo : Verdict::kNotCopy;
 		case Change::kCount:
 			break;
 		}
@@ -188,6 +198,8 @@ namespace OwnGear
 			return "rackCopy";
 		case Change::kDeathDrop:
 			return "deathDrop";
+		case Change::kTrade:
+			return "trade";
 		case Change::kCount:
 			break;
 		}

@@ -463,6 +463,9 @@ namespace ProtocolSamples
 		s.push_back({ "JoinWait", Encode(JoinWait{}), D(DecodeJoinWait) });
 		s.push_back({ "PasswordProof", Encode(PasswordProof{ std::vector<std::uint8_t>(PROOF_SIZE, 0x33) }), D(DecodePasswordProof) });
 		s.push_back({ "LoadOrder", Encode(LoadOrder{ { "Fallout4.esm", "DLCCoast.esm", "MyMod.esp", std::string{ LIGHT_PLUGINS }, "Light.esl" }, { "HDTextures.esm" } }), D(DecodeLoadOrder) });
+		for (const auto type : { MT::kReportTrade, MT::kTrade }) {
+			s.push_back({ "Trade", Encode(Trade{ 9, MakeDrop() }, type), D(DecodeTrade) });
+		}
 		for (const auto type : { MT::kReportDrop, MT::kDropPlaced }) {
 			s.push_back({ "Drop", Encode(MakeDrop(), type), D(DecodeDroppedItem) });
 			DroppedItem plain{ .nonce = 7, .base = 0x0001F276, .count = 120, .templateIndex = 0xFFFF, .cell = 0x0001A2B3 };
@@ -639,6 +642,7 @@ namespace ProtocolSamples
 		case MT::kRequestLoadOrder:
 		case MT::kReportDestruction:
 		case MT::kReportDrop:
+		case MT::kReportTrade:
 		case MT::kClaimDrop:
 		case MT::kDropRecord:
 		case MT::kReportWorkshopPower:
@@ -729,6 +733,7 @@ namespace ProtocolSamples
 		case MT::kLoadOrder:
 		case MT::kDestructions:
 		case MT::kDropPlaced:
+		case MT::kTrade:
 		case MT::kDropGone:
 		case MT::kDropList:
 		case MT::kWorkshopPower:

@@ -226,6 +226,11 @@ namespace
 				ids.push_back(drop->ownerId);
 			}
 			break;
+		case MT::kTrade:
+			if (const auto trade = DecodeTrade(a_packet)) {
+				ids.push_back(trade->item.ownerId);  // (the receiver is another player by design)
+			}
+			break;
 		case MT::kDropGone:
 			if (const auto gone = DecodeDropGone(a_packet)) {
 				ids.push_back(gone->takerId);

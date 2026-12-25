@@ -400,7 +400,7 @@ namespace Protocol
 	//   241, 242  what a player's ping means, or that it is gone (kPingWord, kPingWordOf)
 	//   243, 244  who may build at the host's settlements (kSetBuilders, kBuildRight)
 	//   245-248   friends' logs in a bug report (kAskReports, kReportAsked, kReportAnswer, kReportPiece)
-	//   249, 250  trading with a friend (another branch)
+	//   249, 250  an item given to a friend directly (kReportTrade, kTrade)
 	//   251       what waits of a friend's builds while the host is away (kWaitingPieces)
 	//   252       the piece a player is placing in workshop mode (kPlacing)
 	//   253       how a player sneaks and what notices them (another branch)
@@ -499,6 +499,8 @@ namespace Protocol
 		kReportStoryPicks = 225,  // what the sender's game picked for a planned quest as it started, or a question whether it may pick (StoryPicks; 0.35.0)
 		kReportRadio = 234,       // how a radio station is in the sender's game, and what it plays there when it leads (RadioState)
 		kReportQuestAliasDeath = 231,  // a run-once quest's creature died in the sender's game that no spawn of theirs stood for (QuestAliasDeath)
+
+		kReportTrade = 249,       // the sender gives a friend beside them an item, theirs alone to take (Trade: the item as in kReportDrop)
 
 		// server -> client
 		kWelcome = 101,
@@ -600,6 +602,7 @@ namespace Protocol
 		kStoryMove = 224,         // a planned story's scene or line takes another player somewhere (StoryMove, with the server's id): ours goes with them (0.35.0)
 		kStoryAsk = 228,          // a dedicated server, to one who offered: make the plan and send it, as a host's game does; with a number, to everyone: so many of its quests changed since the session was last played (StoryOffer; 0.35.0)
 		kStoryPicks = 226,        // the picks of a planned quest every game starts it with, or who is to make them (StoryPicks, with the server's id; 0.35.0)
+		kTrade = 250,             // an item given to one player (Trade): offered to its giver first, then waiting for its receiver; told to those two alone
 		kRadio = 235,             // who leads a radio station and what plays on it (RadioState, with the leader's id): each change, and to a joiner
 		kReportAsked = 246,       // a player writes a bug report: the moment for every log, and whether this player is asked for theirs (ReportAsked)
 		kReportAnswer = 247,      // both ways: what became of an ask for a player's report (ReportAnswer)
@@ -1641,8 +1644,25 @@ namespace Protocol
 		// takes it back nor lays it down again. 0: not known (an older build's record or file), which any character matches.
 		std::uint64_t        ownerCharacter = 0;
 		std::uint64_t        takerCharacter = 0;
+		// The player it was given to directly (Trade); 0: a drop or a gift, anyone's to take. Set only in the server's own
+		// book and its session file: on the wire the receiver is Trade's.
+		std::uint32_t        receiverId = 0;
 
 		bool operator==(const DroppedItem&) const = default;
+	};
+
+	// kReportTrade / kTrade: an item one player gives another directly (common/DropStore.h, a drop with a receiver). The item
+	// lies nowhere, so it has no holder; its place is where its giver stood. In a report the item's ids are 0, as in a
+	// drop's. The server answers the giver with the offer (drop ID 0: refused, the item stays theirs); once their game says
+	// the item left their inventory (kClaimDrop kPlaced), it is the receiver's to take: told to them and the giver alone,
+	// again with every list of what lies there, and taken with kTake as a drop is, by the receiver's game at once, or by the
+	// giver's to have it back. kDropGone goes to those two.
+	struct Trade
+	{
+		std::uint32_t receiverId = 0;
+		DroppedItem   item;
+
+		bool operator==(const Trade&) const = default;
 	};
 
 	// ---- weapons on weapon racks (protocol 83; their racks, 84) --------------------------------------------------------
@@ -8817,8 +8837,8 @@ namespace Protocol
 	{
 		// a_holders false: as the session files from before gifts held a drop (SessionFile::GIFTS), with no holder.
 		// a_characters: as a session file since SessionFile::CHARACTERS holds it, with its owner's and taker's characters
-		// (never on the wire).
-		inline void WriteDrop(Writer& w, const DroppedItem& a_drop, bool a_holders = true, bool a_characters = false)
+		// (never on the wire). a_receivers: as one since SessionFile::TRADES holds it, with who it was given to as well.
+		inline void WriteDrop(Writer& w, const DroppedItem& a_drop, bool a_holders = true, bool a_characters = false, bool a_receivers = false)
 		{
 			w.U32(a_drop.dropId);
 			w.U32(a_drop.ownerId);
@@ -8850,6 +8870,9 @@ namespace Protocol
 			if (a_holders && a_characters) {
 				w.U64(a_drop.ownerCharacter);
 				w.U64(a_drop.takerCharacter);
+				if (a_receivers) {
+					w.U32(a_drop.receiverId);
+				}
 			}
 		}
 
@@ -8857,7 +8880,7 @@ namespace Protocol
 		// none), and one place: an interior or a worldspace, at a coordinate the world holds. A gift's holder is a plugin's
 		// reference with no builder, or a built holder (a runtime reference) with one, and a gift is one item (each item put in
 		// is given on its own).
-		inline std::optional<DroppedItem> ReadDrop(Reader& r, bool a_holders = true, bool a_characters = false)
+		inline std::optional<DroppedItem> ReadDrop(Reader& r, bool a_holders = true, bool a_characters = false, bool a_receivers = false)
 		{
 			DroppedItem drop;
 			drop.dropId = r.U32();
@@ -8895,6 +8918,12 @@ namespace Protocol
 			if (a_holders && a_characters) {
 				drop.ownerCharacter = r.U64();
 				drop.takerCharacter = r.U64();
+				if (a_receivers) {
+					drop.receiverId = r.U32();
+				}
+			}
+			if (drop.receiverId != 0 && (drop.holder != 0 || drop.receiverId == drop.ownerId)) {
+				return std::nullopt;  // given to a player, so in no container, and never to its giver
 			}
 			const bool healthOk = drop.health == -1.0f || (std::isfinite(drop.health) && drop.health >= 0.0f && drop.health <= 1.0f);
 			const bool holderOk = drop.holder == 0          ? drop.holderBuilder == 0 :
@@ -8925,6 +8954,27 @@ namespace Protocol
 			return std::nullopt;
 		}
 		return drop;
+	}
+
+	// kReportTrade, kTrade
+	inline std::vector<std::uint8_t> Encode(const Trade& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.receiverId);
+		detail::WriteDrop(w, a_msg.item, false);
+		return w.Data();
+	}
+
+	inline std::optional<Trade> DecodeTrade(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto receiver = r.U32();
+		auto       item = detail::ReadDrop(r, false);
+		if (!item || !r.AtEnd() || receiver == 0 || receiver == item->ownerId) {
+			return std::nullopt;
+		}
+		return Trade{ receiver, std::move(*item) };
 	}
 
 	// kReportRackWeapons, kRackWeapons: the player, a count, and each entry: its key, the weapon as a drop (no holder), its
@@ -9079,19 +9129,19 @@ namespace Protocol
 
 	namespace detail
 	{
-		inline std::vector<std::uint8_t> EncodeDropList(const DropList& a_msg, bool a_holders, bool a_characters = false)
+		inline std::vector<std::uint8_t> EncodeDropList(const DropList& a_msg, bool a_holders, bool a_characters = false, bool a_receivers = false)
 		{
 			Writer w{ MessageType::kDropList };
 			w.U8(a_msg.last ? 1 : 0);
 			const auto count = (std::min)(a_msg.drops.size(), MAX_DROPS_PER_PACKET);
 			w.U8(static_cast<std::uint8_t>(count));
 			for (std::size_t i = 0; i < count; ++i) {
-				detail::WriteDrop(w, a_msg.drops[i], a_holders, a_characters);
+				detail::WriteDrop(w, a_msg.drops[i], a_holders, a_characters, a_receivers);
 			}
 			return w.Data();
 		}
 
-		inline std::optional<DropList> DecodeDropList(std::span<const std::uint8_t> a_data, bool a_holders, bool a_characters = false)
+		inline std::optional<DropList> DecodeDropList(std::span<const std::uint8_t> a_data, bool a_holders, bool a_characters = false, bool a_receivers = false)
 		{
 			Reader r{ a_data };
 			r.U8();
@@ -9103,7 +9153,7 @@ namespace Protocol
 			}
 			msg.last = last == 1;
 			for (std::uint8_t i = 0; i < count; ++i) {
-				auto drop = ReadDrop(r, a_holders, a_characters);
+				auto drop = ReadDrop(r, a_holders, a_characters, a_receivers);
 				if (!drop) {
 					return std::nullopt;
 				}
@@ -9143,6 +9193,17 @@ namespace Protocol
 	inline std::vector<std::uint8_t> EncodeWithCharacters(const DropList& a_msg)
 	{
 		return detail::EncodeDropList(a_msg, true, true);
+	}
+
+	// ... and since SessionFile::TRADES: with the player each was given to as well.
+	inline std::vector<std::uint8_t> EncodeWithReceivers(const DropList& a_msg)
+	{
+		return detail::EncodeDropList(a_msg, true, true, true);
+	}
+
+	inline std::optional<DropList> DecodeDropListWithReceivers(std::span<const std::uint8_t> a_data)
+	{
+		return detail::DecodeDropList(a_data, true, true, true);
 	}
 
 	inline std::optional<DropList> DecodeDropListWithCharacters(std::span<const std::uint8_t> a_data)
