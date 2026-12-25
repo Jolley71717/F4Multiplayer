@@ -18,12 +18,12 @@ PISTOL=00004822; AMMO=0001F276; FRAG_BLAST=000E574F; BAD=""
 bad() { BAD="$BAD $1;"; say "FAIL $1"; }
 labels() { dc host mpmenu | sed -nE "s/.*buttons='(.*)' body='.*/\1/p"; }
 press() { local i=0 l; local IFS='|'; for l in $(labels); do [[ $l =~ $1 ]] && { dc host "mpmenu press $i" >/dev/null; sleep 1.2; return 0; }; i=$((i + 1)); done; return 1; }
-page() { dc host "mpmenu close" >/dev/null; sleep 1; dc host "mpmenu panel" >/dev/null; sleep 1.5; press '^Session options' && press "^$1"; }
+page() { dc host "mpmenu close" >/dev/null; sleep 1; dc host "mpmenu panel" >/dev/null; sleep 1.5; press '^Settings$' && press '^Session options' && press "^$1"; }
 # set_row <page> <row> <value as shown>: a switch flips at a press, a longer list opens its values
 set_row() {
 	page "$1" || return 1
 	labels | tr '|' '\n' | grep -qE "^$2: $3" && { dc host "mpmenu close" >/dev/null; return 0; }
-	press "^$2" || return 1
+	press "^$2: " || return 1
 	labels | tr '|' '\n' | grep -qE "^$2: " || press "^$3" || return 1
 	dc host "mpmenu close" >/dev/null; sleep 1
 }
@@ -35,13 +35,18 @@ health() { local h; h=$(field "$(dc host 'flags 00000014')" health); echo "${h%.
 rounds() { dc vm "contents 00000014" | grep -oE "$AMMO ?x[0-9]+" | head -1 | sed "s/.*x//"; }   # the ammo left in the friend's pack
 body() { dc vm 'net status' | grep -oE 'puppet=FF[0-9A-F]+' | head -1 | cut -d= -f2; }
 said() { local i t=""; for i in $(seq 1 "$3"); do t="$t|$(rhud "$1")"; grep -q "$2" <<<"$t" && return 0; sleep 0.4; done; SAID=$(tr '|' '\n' <<<"$t" | sort -u | paste -sd/ - | cut -c1-200); return 1; }
-# shots <label>: six shots at the host's body; LOST is what the host's health fell by
+# told <what the friend's screen must say> <command...>: the screen is read while the command runs, as a notice is up for a few seconds only
+told() {
+	local w=$1 r; shift; ( said vm "$w" 30; r=$?; echo "$SAID" > "$REPRO_OUT/told"; exit $r ) & r=$!
+	"$@"; local did=$?; wait $r; r=$?; SAID=$(cat "$REPRO_OUT/told"); [ $did = 0 ] || verdict VOID "the menu row was not reached ($*; $(labels | cut -c1-200))"; return $r
+}
+# shots <label>: six shots at the host's body; LOST is what the host's health fell by. The friend's god mode is off too: it spends no ammo
 shots() {
 	local b i h0 r0 r1; b=$(body); [ -n "$b" ] || verdict VOID "$1: the friend's game shows no body of the host"
 	dc vm "turnto $b 300 aim" | grep -q 'inPick=true' || { rwalk vm "$b" 400 0.8; dc vm "turnto $b 300 aim" | grep -q 'inPick=true'; } || verdict VOID "$1: the friend has no clear line to the host"
-	dc host 'god off' >/dev/null; sleep 0.5; h0=$(health); r0=$(rounds)
+	dc host 'god off' >/dev/null; dc vm 'god off' >/dev/null; sleep 0.5; h0=$(health); r0=$(rounds)
 	for i in 1 2 3 4 5 6; do dc vm "turnto $b 200 aim" >/dev/null; sleep 0.3; dc vm "click 120" >/dev/null; sleep 0.9; done; sleep 1
-	LOST=$((h0 - $(health))); r1=$(rounds); dc host 'god on' >/dev/null; dc host 'console player.restoreav health 10000' >/dev/null
+	LOST=$((h0 - $(health))); r1=$(rounds); dc host 'god on' >/dev/null; dc vm 'god on' >/dev/null; dc host 'console player.restoreav health 10000' >/dev/null
 	say "$1: the host's health fell by $LOST (from $h0); the friend's rounds ${r0:-?} to ${r1:-?}"
 	is_int "$r0" && is_int "$r1" && [ "$r1" -ge "$r0" ] && verdict VOID "$1: the friend's gun did not fire"
 }
@@ -56,12 +61,18 @@ on_end back
 for w in host vm; do rule_is $w revive true || verdict VOID "$w: revive is off"; rule_is $w bleedOut 45s || verdict VOID "$w: the bleed-out is $(rule $w bleedOut), wanted 45s"; dc $w 'god on' >/dev/null; done
 for c in "additem $PISTOL 1" "additem $AMMO 200" "equipitem $PISTOL"; do dc vm "console player.$c" >/dev/null; done; sleep 2; dc vm "draw on" >/dev/null; sleep 1
 
+if [ "$1" = notice ]; then   # the two notices alone
+	told "friendly fire is on" set_row "Combat and enemies" "Friendly fire" On || bad "not told friendly fire is on (read: $SAID)"
+	told "friendly fire is off" set_row "Combat and enemies" "Friendly fire" Off || bad "not told friendly fire is off (read: $SAID)"
+	[ -z "$BAD" ] || verdict YES "$BAD"; verdict NO "the friend's screen said friendly fire is on, then off"
+fi
+
 # Friendly fire: off, on, off
 shots "friendly fire off"; [ "$LOST" -le 0 ] || verdict VOID "the host lost $LOST health with friendly fire off: something else hurts them"
 set_row 'Combat and enemies' 'Friendly fire' On || verdict VOID "the menu's friendly fire row was not reached ($(labels | cut -c1-200))"
 said vm 'friendly fire is on' 12 && say "the friend's screen said friendly fire is on" || bad "the friend was not told friendly fire is on (read: $SAID)"
 shots "friendly fire on"; [ "$LOST" -gt 0 ] || bad "friendly fire on, but the friend's shots took nothing off the host"
-set_row 'Combat and enemies' 'Friendly fire' Off; said vm 'friendly fire is off' 12 || bad "the friend was not told friendly fire is off (read: $SAID)"
+told "friendly fire is off" set_row "Combat and enemies" "Friendly fire" Off || bad "the friend was not told friendly fire is off (read: $SAID)"
 shots "friendly fire off again"; [ "$LOST" -le 0 ] || bad "friendly fire off again, but the host still lost $LOST health"
 
 # The rules for being down, changed while the friend is down (help is kept off: the host stays where it is, out of reach)

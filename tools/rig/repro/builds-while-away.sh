@@ -49,7 +49,8 @@ go() { say "the host goes to $1 (console coc)"; dc host "console coc $1" >/dev/n
 none_yet() { local p; for p in "$@"; do [ "$(field "$(dc vm "refinfo $p")" deleted)" = false ] || bad "$p does not stand in the friend's game while it waits"; [ -z "$(host_ref "$p")" ] || verdict VOID "$p is the host's already"; done; }
 back() {  # back <pieces>: the host comes back; its notice is looked for from its return on
 	local i t="" hud all n=$1; rmark host back; rmark vm back; go SanctuaryExt
-	for i in $(seq 1 60); do hud=$(rhud host); all="$all|$hud"; grep -q 'while you were away' <<<"$hud" && { t=$hud; break; }; sleep 1; done
+	# (Without input for 120 s the game takes the HUD away: the idle camera. A nudge of the stick brings it back.)
+	for i in $(seq 1 60); do [ $((i % 20)) = 1 ] && dc host "pad stick r 0.2 0 100" >/dev/null; hud=$(rhud host); all="$all|$hud"; grep -q 'while you were away' <<<"$hud" && { t=$hud; break; }; sleep 1; done; dc host "pad unplug" >/dev/null
 	if [ -n "$t" ]; then say "the host reads: $t"; grep -qE "Pieces: $n([^0-9]|\$)" <<<"$t" || bad "the host was told another number than $n"; else bad "the host was never told on screen"; say "the host's screen said: $(tr '|' '\n' <<<"$all" | sort -u | paste -sd/ - | cut -c1-300)"; fi
 }
 once() {  # once <pieces>: that many builds made, one line about them
@@ -89,7 +90,7 @@ restart)
 	_build table FURNITURE,TABLES; TABLE=$PUT; waits table "$TABLE" two; ws_leave vm
 	LAMP=$(dc vm "wsreport place $LANTERN $B quiet" | grep -oE '[0-9A-F]{8}' | head -1); [ -n "$LAMP" ] || verdict VOID "no lantern was made"
 	read -r x y z <<<"$(at vm "$TABLE")"; for a in "x $x" "y $y" "z $(awk -v z="$z" 'BEGIN { print z + 45 }')"; do dc vm "console $LAMP.setpos $a" >/dev/null; done; sleep 1
-	say "set-up: the lantern $LAMP on the table: $(dc vm "wsstack $LAMP $TABLE" | cut -c1-160)"; dc vm "wsreport $LAMP $B" >/dev/null; waits lantern "$LAMP" two
+	say "set-up: the lantern $LAMP on the table: $(dc vm "wsstack $LAMP $TABLE" | cut -c1-160)"; dc vm "wsfinish $LAMP $B" >/dev/null; waits lantern "$LAMP" two
 	none_yet "$TABLE" "$LAMP"
 	rquicksave vm || verdict VOID "the friend's F5 made no save"
 	SAVE=$(vmssh 'Get-ChildItem "$env:USERPROFILE\Documents\My Games\Fallout4\Saves" -Filter "Quicksave*.fos" | Sort LastWriteTime | Select -Last 1 | % BaseName' | tr -d '\r\n'); [ -n "$SAVE" ] || verdict VOID "the friend's quick save was not found"
