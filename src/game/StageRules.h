@@ -8015,6 +8015,52 @@ namespace StageRules
 		});
 	}
 
+	// A stage that is no step of its quest though it is numbered above them: somebody's death sets it, whenever it comes, and
+	// the quest goes on from where it was. The game keeps a quest's highest stage as its current one (TESQuest::SetStage,
+	// +66B550, ID 2207743), so a game with such a stage done says it is past everything still to come, and a friend's next
+	// steps were all dropped there as passed. The U.S.S. Constitution (MS11): the scavengers' leaders, Mandy and Davies, are
+	// enemies of a player who sides with the ship (its 390, 728 or 800), and either's death sets 1275 (their aliases'
+	// DefaultAliasOnDeath), whose script makes the scavengers hostile and ends nothing. In every game that had it, 900 (the
+	// ship made ready), 930 (the breaker), 950 (the launch) and 960 (the quest done) from another player were dropped. The
+	// ship flies in the game of the player who goes on and nowhere else, and the others only read that this player completed
+	// the quest (GitHub #1101 says just that). StageLog::PlayedBack takes them where the same player told both the death and
+	// the steps. Where one player killed her and another went on, or a joiner's own save had the death, nothing did.
+	// Read by hand: that a death sets it, that it is above the stage that completes the quest, and that its script neither
+	// ends the quest nor takes another way through it. Most such stages do end theirs (a quest giver's death fails the job),
+	// and a game with one of those done is past the rest. Sorted by file, quest and stage.
+	struct SideStage
+	{
+		std::uint8_t  file;  // File
+		std::uint32_t quest;
+		std::uint16_t stage;
+	};
+	inline constexpr SideStage SIDE_STAGES[] = {
+		{ 0, 0x022A02, 1275 },  // MS11: Mandy's or Davies' death
+	};
+
+	[[nodiscard]] inline bool IsSideStage(File a_file, std::uint32_t a_quest, std::uint16_t a_stage)
+	{
+		return std::ranges::any_of(SIDE_STAGES, [&](const SideStage& a_row) { return a_row.file == static_cast<std::uint8_t>(a_file) && a_row.quest == a_quest && a_row.stage == a_stage; });
+	}
+
+	// How far a quest is in this game, for judging whether a friend's stage is passed: its current stage, or the highest stage
+	// done that is a step where the current one is a side stage (0 if none is). A quest that doesn't run here is judged by its
+	// current stage as before: it ended. a_done: the stages done here.
+	template <class Stages>
+	[[nodiscard]] inline std::uint16_t PlaceOf(File a_file, std::uint32_t a_quest, bool a_running, std::uint16_t a_current, const Stages& a_done)
+	{
+		if (!a_running || !IsSideStage(a_file, a_quest, a_current)) {
+			return a_current;
+		}
+		std::uint16_t place = 0;
+		for (const std::uint16_t stage : a_done) {
+			if (stage < a_current && !IsSideStage(a_file, a_quest, stage)) {
+				place = (std::max)(place, stage);
+			}
+		}
+		return place;
+	}
+
 	// Goals that can be done in any order. One stage shows several objectives at once, each is closed by a stage of its
 	// own, and every one of those stages asks the same thing next, which goes on only when all are done. Nuka-World's Grand
 	// Tour (DLC04MQ03) shows a flag to raise in each of five parks, its 110, 210, 310, 410 and 510 each close one and count

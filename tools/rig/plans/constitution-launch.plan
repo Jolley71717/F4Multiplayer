@@ -1,0 +1,105 @@
+# constitution-launch.plan: the U.S.S. Constitution launches in a friend's game too (issue 1101). Run on the Intel PC:
+#     bash tools/rig/runplan.sh constitution-launch --partner <dir> --commit <sha> --sha256 <the DLL's sha256>
+# On a release before the fix, `--release 0.34.2` in place of the build: the friend's 900 never comes, which is the report.
+#   beside    both games at the ship. The friend's game has a scavenger leader's death (MS11's 1275, above every step of the
+#             launch), and the host goes on. 900, 930, 950 and 960 must still be set in the friend's game.
+#   late      the friend loads their save from before the launch, far from the ship, and joins again. The catch-up brings 950
+#             and 975 together, and 975 must wait for the launch, or the ship stays at the bank for good.
+# constitution-launch-far.plan is the friend who is far away while it launches. The quest is used up, so each needs its own start.
+# In each game 950 starts its own launch script: the ship flies about 3.5 s later, the wreck comes in after 28.5 s, the landed ship after
+# 32.5 s, and after 48.5 s it sets 975, which stops the quest. The script kills a player within 3000 units of the LANDING place
+# (001C01D4), some 15000 units south of the ship, not of the ship itself.
+# The references: 0023A406 the ship at the bank (gone after), 000B1808 what stood around it (gone), 000B1810 the whole tower (gone),
+# 002469BC the damaged tower (there after), 002496C7 the landed ship (there after), 00249CF2 what is fastened to the ship, the
+# lifeboat lift 00072354 at its stern with it (gone), 00107992 the flying ship.
+# Set-up by console, said so: the stages, standing for the death, Ironsides' word and the breaker.
+
+title  The launch of the Constitution in the game of a friend, beside it and joining after
+cell   USSConstitutionExt
+restore latest
+newsession -- the quest must be untouched
+timeline both 'QuestSync: .*00022A02'
+
+step ready
+need vm 'net status' 'status=joined' rejoin
+need host 'stages 00022A02' 'done\([0-9]+\)=(none|[0-9](,[0-9])*)( |$)' -- set-up: the host's game has not begun it
+need vm 'stages 00022A02' 'done\([0-9]+\)=(none|[0-9](,[0-9])*)( |$)' -- nor the friend's
+need host 'gap 00000014 001C01D4' 'gap=([4-9][0-9]{3}|[1-9][0-9]{4})' -- the host is clear of the landing place
+need vm 'gap 00000014 001C01D4' 'gap=([4-9][0-9]{3}|[1-9][0-9]{4})' -- and so is the friend
+dc vm refinfo 00107992
+expect reply '3d=(1|true|\()' -- the flying ship is loaded in the friend's game, or it can take no animation
+dc host console setstage 00022A02 55 -- set-up: the quest handed out
+until vm 'stages 00022A02' 'done\([0-9]+\)=([0-9]+,)*55(,| )' 30
+wait 1
+enduntil
+dc vm console save F4MPRigShipBefore -- the friend's throwaway save, for the step after
+
+step beside
+dc vm console setstage 00022A02 1275 -- standing for the friend's killing of Mandy
+wait 10
+dc vm stages 00022A02
+expect reply 'stage=1275 ' -- the friend's quest stands above every step of the launch
+dc host console setstage 00022A02 900 -- standing for Ironsides' word to throw the breaker (it pays, and turns the ship ready)
+until vm 'stages 00022A02' 'done\([0-9]+\)=([0-9]+,)*900,([0-9]+,)*1275(,| )' 40 -- the friend's game took it though it stands at 1275
+wait 1
+enduntil
+wait 5
+run repro/vm-burst.sh start 150 -- pictures of the screen of the friend, from the breaker on
+dc host console setstage 00022A02 930 -- standing for the breaker, and Ironsides' countdown says 950 by itself
+until vm 'stages 00022A02' 'done\([0-9]+\)=([0-9]+,)*930,([0-9]+,)*1275(,| )' 40
+wait 1
+enduntil
+until vm 'stages 00022A02' 'done\([0-9]+\)=([0-9]+,)*950,([0-9]+,)*1275(,| )' 120 -- the launch began in the friend's game
+wait 1
+enduntil
+wait 12
+dc vm refinfo 0023A406
+expect reply 'disabled=true' -- the ship has left the bank in the friend's game
+dc host refinfo 0023A406
+expect reply 'disabled=true' -- and in the host's
+wait 60
+run repro/vm-burst.sh fetch constitution
+dc host refinfo 002496C7
+expect reply 'disabled=false' -- the ship stands at the landing place in the host's game
+dc vm refinfo 002496C7
+expect reply 'disabled=false' -- and in the friend's
+dc vm refinfo 002469BC
+expect reply 'disabled=false' -- on the damaged tower
+dc vm refinfo 000B1810
+expect reply 'disabled=true' -- and the whole one is gone
+dc vm refinfo 000B1808
+expect reply 'disabled=true' -- what stood around the ship at the bank is gone
+dc vm refinfo 00072354
+expect reply 'disabled=true' -- the lifeboat lift at the stern went with it
+dc host refinfo 00072354
+expect reply 'disabled=true' -- in the host's game too
+dc host stages 00022A02
+expect reply 'done\([0-9]+\)=([0-9]+,)*950,960,975(,| )' -- the host's quest is done
+dc vm stages 00022A02
+expect reply 'done\([0-9]+\)=([0-9]+,)*950,960,975(,| )' -- the friend's too
+report both 'QuestSync: .*00022A02 .*stage 9[0-9][0-9]'
+
+step late
+dc vm net leave
+wait 6
+load vm F4MPRigShipBefore
+dc vm refinfo 0023A406
+expect reply 'disabled=false' -- set-up: the ship is at the bank again in the friend's game
+coc vm SanctuaryExt
+need vm 'net status' 'status=joined' rejoin -- the friend joins after the launch, far from it
+until vm 'stages 00022A02' 'done\([0-9]+\)=([0-9]+,)*950(,| )' 120 -- caught up to the launch
+wait 1
+enduntil
+wait 5
+dc vm stages 00022A02
+expect reply 'waiting=.*975' -- the stage that stops the quest waits for the launch
+expect vm has 'QuestSync: 00022A02 .* stage 975 waits: the script its 950 started'
+until vm 'stages 00022A02' 'done\([0-9]+\)=([0-9]+,)*975(,| )' 75 -- and comes once it is over
+wait 1
+enduntil
+dc vm refinfo 0023A406
+expect reply 'disabled=true' -- the ship isn't at the bank
+dc vm refinfo 002496C7
+expect reply 'disabled=false' -- it is at the landing place
+dc vm refinfo 00249CF2
+expect reply 'disabled=true' -- and nothing that was fastened to it, the lifeboat with it, hangs where it was
