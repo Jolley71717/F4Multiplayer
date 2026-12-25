@@ -46,7 +46,7 @@ L2="$TAG while open"; open_ vm; type_ vm "$L2"; k vm $ENTER; sleep 1.5; [ $W = v
 seen host $((h0 + 2)) || bad "the second line did not reach the host"; grep -qi "while open" <<<"$B" && say "with the box open the line stands in the list" || bad "the line is not in the open list ($W) (read: $(tail -c 300 <<<"$B"))"
 [ $W = vm ] && dc vm "mpmenu close" >/dev/null; [ $HOSTKEYS = no ] || { if [ "$TYPE" = dev ]; then dc host "mpmenu type back-$TAG" >/dev/null; i=0; IFS="|"; for l in $(dc host mpmenu | sed -nE "s/.*buttons='(.*)' body='.*/\1/p"); do [ "$l" = Send ] && { unset IFS; dc host "mpmenu press $i" >/dev/null; break; }; i=$((i + 1)); done; unset IFS; else type_ host "back $TAG"; k host $ENTER; fi; sleep 1.5; seen vm $((v0 + 1)) && say "the host's line reached the friend" || bad "the host's line did not reach the friend"; }
 
-open_ vm; type_ vm "kept $TAG"; k vm $ESC; sleep 1.5; box vm && bad "Esc did not close the box"; menu_open vm PauseMenu && { bad "Esc opened the pause menu"; k vm $ESC; sleep 1; }
+open_ vm; type_ vm "kept $TAG"; dc vm "key $ESC 250" >/dev/null; sleep 0.4; sleep 1.5; box vm && bad "Esc did not close the box"; menu_open vm PauseMenu && { bad "Esc opened the pause menu"; dc vm "key $ESC 250" >/dev/null; sleep 0.4; sleep 1; }
 h2=$(n host heard); s2=$(n vm sent); open_ vm; dc vm "mpmenu" >/dev/null; k vm $ENTER; sleep 2; [ "$(n vm sent)" = $((s2 + 1)) ] && [ "$(n host heard)" = $((h2 + 1)) ] && say "Esc kept the line: Y and Enter sent it" || bad "the line was gone after Esc (sent $s2 to $(n vm sent), heard $h2 to $(n host heard))"; sleep 10
 
 h1=$(n host heard); for i in 1 2 3 4 5 6; do open_ vm; type_ vm "q$(printf "\\x$(printf %x $((96 + i)))")"; k vm $ENTER; sleep 0.2; done; sleep 1.5
