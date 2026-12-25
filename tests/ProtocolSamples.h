@@ -566,6 +566,11 @@ namespace ProtocolSamples
 			kit.kit.push_back(LentItem{ .slot = 2, .base = 0x00075FE4, .health = 0.25f, .core = true });
 			s.push_back({ "FrameKit", Encode(kit, type), D(DecodeFrameKit), false });
 		}
+		for (const auto type : { MT::kReportTogether, MT::kTogether }) {
+			s.push_back({ "Together(ask)", Encode(Together{ TogetherWord::kAsk, TogetherKind::kHug, 2, 0, 7 }, type), D(DecodeTogether) });
+			s.push_back({ "Together(begun)", Encode(Together{ TogetherWord::kBegun, TogetherKind::kHands, 2, 5, 7 }, type), D(DecodeTogether) });
+			s.push_back({ "Together(stop)", Encode(Together{ TogetherWord::kStop, TogetherKind::kNone, 0, 0, 0 }, type), D(DecodeTogether) });
+		}
 		for (const auto type : { MT::kReturnFrame, MT::kFrameReturned }) {
 			s.push_back({ "FrameReturn", Encode(FrameReturn{ 2, 3, RUNTIME_REF, false, 0, 0x0000003C, -59420.5f, 72560.25f, 6174.0f, 1.5f, { { 0, true, 0.25f }, { 3, false, -1.0f }, { 7, true, 0.0f } } }, type), D(DecodeFrameReturn) });
 		}
@@ -740,6 +745,8 @@ namespace ProtocolSamples
 		case MT::kRemoved:
 		case MT::kBuildRight:
 		case MT::kWaitingPieces:
+		case MT::kReportTogether:
+		case MT::kTogether:
 		case MT::kHostInfo:
 		case MT::kObjectHeld:
 		case MT::kObjectRested:

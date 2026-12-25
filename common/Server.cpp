@@ -22,6 +22,7 @@
 #include "TimeScaleBook.h"
 #include "RadioBook.h"
 #include "ReportBook.h"
+#include "TogetherBook.h"
 #include "RewardBook.h"
 #include "WaitingBuilds.h"
 #include "WorkshopPace.h"
@@ -438,6 +439,7 @@ namespace
 		Clock::time_point          statusAt{};  // when it came
 		// Their pings and the words about them (Protocol::PingWord), and whether a ping of theirs is up for a word to be about.
 		TokenBucket                pings{ Protocol::PING_SERVER_BURST, 1.0 / std::chrono::duration<double>(Protocol::PING_SERVER_GAP).count() };
+		TokenBucket                togetherAsks{ Protocol::TOGETHER_ASK_BURST, 0.5 };
 		TokenBucket                pingWords{ Protocol::PING_WORD_BURST, 2.0 / std::chrono::duration<double>(Protocol::PING_SERVER_GAP).count() };
 		bool                       pingRefused = false;  // their last one was not passed on
 		bool                       pinged = false;
@@ -2260,6 +2262,35 @@ void Server::Run()
 		}
 	};
 
+	// High fives, hugs and holding hands (common/TogetherBook.h), with each player where their game last said.
+	TogetherBook::Book together{ [&](std::uint32_t a_id) -> std::optional<TogetherBook::Place> {
+		for (const auto& [key, player] : players) {
+			if (player.id == a_id && player.welcomed && !player.kicked && player.hasState && player.status) {
+				return TogetherBook::Place{ !player.status->downed && player.status->health > 0, player.state.cell, player.state.worldspace, player.state.x, player.state.y, player.state.z };
+			}
+		}
+		return std::nullopt;
+	} };
+	const auto sayTogether = [&](const std::vector<TogetherBook::Word>& a_words, ConnectionKey a_except) {
+		for (const auto& word : a_words) {
+			if (word.message.word == Protocol::TogetherWord::kBegun || word.message.word == Protocol::TogetherWord::kOver) {
+				log(std::format("server: together {} (kind {}) {} for player {}, with player {}", word.message.number, static_cast<int>(word.message.kind),
+					word.message.word == Protocol::TogetherWord::kBegun ? "begins" : "is over", word.to, word.message.playerId));
+			}
+			for (const auto& [key, player] : players) {
+				if (player.id == word.to && player.welcomed && !player.kicked && key != a_except) {
+					send(key, Protocol::Encode(word.message, Protocol::MessageType::kTogether), true);
+				}
+			}
+		}
+	};
+	// A player is gone, or their game holds another world now.
+	const auto endTogether = [&](const Player& a_player, ConnectionKey a_except) {
+		std::vector<TogetherBook::Word> words;
+		together.Away(a_player.id, words);
+		sayTogether(words, a_except);
+	};
+
 	// The player is gone: the others are told, the NPCs they ran are free for someone else, and the hits sent to their
 	// game are answered for it.
 	const auto leave = [&](const Player& a_player) {
@@ -2279,6 +2310,9 @@ void Server::Run()
 				log(std::format("server: player {} left within {} s of being sent {} reward(s): sent again when they come back", a_player.id,
 					RewardBook::UNSURE_SEND.count(), unsure));
 			}
+		}
+		if (a_player.welcomed) {
+			endTogether(a_player, a_player.key);
 		}
 		releaseAll(a_player.id);
 		{
@@ -6236,6 +6270,7 @@ void Server::Run()
 		if (!loading) {
 			return;
 		}
+		endTogether(a_player, 0);
 		loading->playerId = a_player.id;
 		broadcast(Protocol::Encode(*loading, Protocol::MessageType::kPlayerLoading), true, a_player.key);
 	};
@@ -6338,6 +6373,21 @@ void Server::Run()
 		a_player.pinged = !gone;
 		word->playerId = a_player.id;
 		broadcast(Protocol::Encode(*word, Protocol::MessageType::kPingWordOf), true, a_player.key);
+	};
+
+	// Only an ask counts against what a player may send: an answer and a stop always get through, so nobody is left in one.
+	const auto handleTogether = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!a_player.welcomed) {
+			return;
+		}
+		const auto message = Protocol::DecodeTogether(a_data);
+		const auto now = Clock::now();
+		if (!message || (message->word == Protocol::TogetherWord::kAsk && (!allowEvent(a_player) || !a_player.togetherAsks.Take(now)))) {
+			return;
+		}
+		std::vector<TogetherBook::Word> words;
+		together.Hear(a_player.id, *message, now, words);
+		sayTogether(words, 0);
 	};
 
 	// The name a player asked for last (pendingName) becomes theirs and is told to the others, two a second at most:
@@ -7329,6 +7379,7 @@ void Server::Run()
 		}
 		++a_player.worldAsked;  // the world state that answers it carries the count either way (Protocol::StorageCaughtUp)
 		if (!gap) {  // a load (or a request that doesn't decode)
+			endTogether(a_player, 0);
 			a_player.storageSettled = !options.rules.sharedStorage;
 			// The others' games send their radiant runs going again: the loaded game knows none of them now. At most once in
 			// Options::reloadToldEvery for a player (a game asking over and over has every other game resend its runs); one asked
@@ -7899,6 +7950,9 @@ void Server::Run()
 		switch (type) {
 		case MessageType::kHello:
 			a_player.containersHeard = 0;
+			if (a_player.welcomed) {
+				endTogether(a_player, 0);  // its game restarted, also when its hello waits below
+			}
 			// Waiting for the host's answer: their hello is kept, and says no more.
 			if (a_player.awaiting) {
 				break;
@@ -8204,6 +8258,9 @@ void Server::Run()
 		case MessageType::kReportPiece:
 			handleReportPiece(a_player, a_data);
 			break;
+		case MessageType::kReportTogether:
+			handleTogether(a_player, a_data);
+			break;
 		case MessageType::kReportMarkers:
 			handleMarkers(a_player, a_data);
 			break;
@@ -8399,6 +8456,12 @@ void Server::Run()
 			std::vector<ReportBook::Word> words;
 			reports.Tick(now, words);
 			sayReports(words);
+		}
+		{
+			// Whoever is down, away or too far from the other is in one no more, whatever else was missed.
+			std::vector<TogetherBook::Word> words;
+			together.Tick(now, words);
+			sayTogether(words, 0);
 		}
 		if (now >= waitingNext) {
 			// What waits for the host's game, asked of it again: one thing at a time at each settlement.

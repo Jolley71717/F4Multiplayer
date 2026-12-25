@@ -403,6 +403,7 @@ namespace Protocol
 	//   249, 250  trading with a friend (another branch)
 	//   251       what waits of a friend's builds while the host is away (kWaitingPieces)
 	//   252       the next free value. 254 is kept for something sent very often; past it, take 256 and up.
+	//   256, 257  high fives, hugs and holding hands (kReportTogether, kTogether)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -607,6 +608,8 @@ namespace Protocol
 		kReportAnswer = 247,      // both ways: what became of an ask for a player's report (ReportAnswer)
 		kReportPiece = 248,       // both ways: a piece of a report a player said yes to sending, passed to the asker alone (ReportPiece)
 		kPingWordOf = 242,        // what another player's ping means, or that it is gone (PingWord, with their id)
+		kReportTogether = 256,    // (client -> server) the sender asks a friend for a high five, a hug or to hold hands, answers, or stops (Together)
+		kTogether = 257,          // a friend asks for one, or one begins or is over, to the two alone (Together, with the friend's id)
 	};
 
 	enum StateFlags : std::uint8_t
@@ -3324,6 +3327,46 @@ namespace Protocol
 	// PING_SERVER_GAP and two per PING_SERVER_GAP: a ping has two at most, its meaning and its end.
 	inline constexpr int PING_SERVER_BURST = 2;
 	inline constexpr int PING_WORD_BURST = 4;
+
+	// High fives, hugs and holding hands (common/TogetherBook.h, src/game/TogetherRules.h).
+	enum class TogetherKind : std::uint8_t
+	{
+		kNone = 0,
+		kHighFive = 1,
+		kHug = 2,
+		kHands = 3,
+	};
+	enum class TogetherWord : std::uint8_t
+	{
+		// from a game
+		kAsk = 1,
+		kYes = 2,
+		kNo = 3,  // and from the server: the friend said no
+		kStop = 4,
+		// from the server
+		kAsked = 5,     // the friend asks
+		kBegun = 6,     // to both
+		kOver = 7,      // the one of that number, begun or only asked for
+		kNoAnswer = 8,  // the asker's ask ran out
+		kCant = 9,      // the asker's ask can't be: too far, one of the two is down or in one already, asked again too soon
+	};
+	inline constexpr auto  TOGETHER_ASK_LASTS = std::chrono::seconds{ 10 };
+	inline constexpr auto  TOGETHER_ASK_AGAIN = std::chrono::seconds{ 10 };  // the same friend, after their no or an ask they didn't answer
+	inline constexpr auto  HIGH_FIVE_LASTS = std::chrono::seconds{ 3 };
+	inline constexpr float TOGETHER_REACH = 200.0f;  // how near the two are for one to begin
+	inline constexpr float TOGETHER_APART = 300.0f;  // farther than this ends it
+	inline constexpr float HANDS_APART = 250.0f;     // and this, holding hands
+	inline constexpr int   TOGETHER_ASK_BURST = 4;   // a player's asks at once, then one every two seconds. No other word has a limit.
+	struct Together
+	{
+		TogetherWord  word = TogetherWord::kStop;
+		TogetherKind  kind = TogetherKind::kNone;
+		std::uint32_t playerId = 0;  // the friend: whom, or from the server who
+		std::uint32_t number = 0;    // the server's number for the ask and what it begins; in a stop 0: whatever the sender is in or asked for
+		std::uint32_t ask = 0;       // the asker's own number for their ask, back to them alone (0: none)
+
+		bool operator==(const Together&) const = default;
+	};
 
 	// A word about a player's last ping: what it means (PingGestures::Meaning by its number; one this version doesn't know
 	// reads as "look here"), or that it is gone. playerId: whose ping it is (ignored client -> server: a word is always
@@ -8439,6 +8482,36 @@ namespace Protocol
 		msg.playerId = r.U32();
 		msg.word = r.U8();
 		return r.Ok() && r.AtEnd() ? std::optional{ msg } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Together& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U8(static_cast<std::uint8_t>(a_msg.word));
+		w.U8(static_cast<std::uint8_t>(a_msg.kind));
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.number);
+		w.U32(a_msg.ask);
+		return w.Data();
+	}
+
+	// None for a word or a kind there isn't.
+	inline std::optional<Together> DecodeTogether(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		Together   msg;
+		const auto word = r.U8();
+		const auto kind = r.U8();
+		msg.playerId = r.U32();
+		msg.number = r.U32();
+		msg.ask = r.U32();
+		if (!r.AtEnd() || word < static_cast<std::uint8_t>(TogetherWord::kAsk) || word > static_cast<std::uint8_t>(TogetherWord::kCant) || kind > static_cast<std::uint8_t>(TogetherKind::kHands)) {
+			return std::nullopt;
+		}
+		msg.word = static_cast<TogetherWord>(word);
+		msg.kind = static_cast<TogetherKind>(kind);
+		return msg;
 	}
 
 	// Whether a ping's target fits its kind: a spot names nothing; an NPC or an item names, if anything, a base form and

@@ -74,12 +74,14 @@ TEST("protocol: every message type has a sample packet")
 	CHECK(types > 0);
 }
 
-TEST("protocol: PeekType reads the type of every message, and each of today's is one byte")
+TEST("protocol: PeekType reads the type of every message, one byte up to 254 and three from 256")
 {
 	CHECK(!PeekType({}));
 	for (const auto& sample : Samples()) {
 		const auto type = PeekType(sample.packet);
-		if (!type || std::to_underlying(*type) != sample.packet[0]) {  // the byte itself: none of them moved
+		const auto& p = sample.packet;
+		const int   number = p[0] != 255 ? p[0] : p[1] | p[2] << 8;  // the bytes themselves
+		if (!type || std::to_underlying(*type) != number || (p[0] == 255) != (number >= 256)) {
 			Test::Fail(__FILE__, __LINE__, sample.name + ": PeekType mismatch");
 		}
 	}
