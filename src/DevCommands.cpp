@@ -5338,8 +5338,12 @@ namespace DevCommands
 		}
 
 		// hotkeys: why a hotkey may do nothing (focus, menu mode, chords, each key's state).
-		std::string HotkeysCommand(std::string_view)
+		// hotkeys press chat|together|togetherlist: does what that key does, also on a PC whose screen is locked.
+		std::string HotkeysCommand(std::string_view a_args)
 		{
+			if (const auto args = SplitArgs(a_args); !args.empty()) {
+				return args.size() == 2 && args[0] == "press" && Hotkeys::Press(args[1]) ? "pressed" : "error: usage: hotkeys [press chat|together|togetherlist]";
+			}
 			return Hotkeys::Describe();
 		}
 
