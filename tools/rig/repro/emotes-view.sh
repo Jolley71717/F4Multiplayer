@@ -5,6 +5,7 @@
 # SCENE    Open ground, the friend's (the VM's) own player: only the VM's screen can be filmed. Last, the host's stand-in cowers.
 # RESULT   Clips to be judged by eye (each begins before the pose and ends after it); checked here: the log lines of each file and the walk after it.
 # REPRO: NO all of that held (exit 0). YES something did not (exit 1). VOID the scene was not made (exit 2).
+PART=${1:-all}
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 REPRO_YES_EXIT=1; run_cap 1500; need_session; BAD=""
@@ -38,6 +39,8 @@ say "==== with a weapon out"; dc vm "console player.additem 00004822 1" >/dev/nu
 out() { dc vm equipped | grep -q "drawn=true"; }; for i in 1 2 3 4; do sleep 1.5; out && break; dc vm "draw on" >/dev/null; sleep 2.5; out && break; rkey vm 0x52 80; done
 out && say "the gun is out: $(dc vm equipped | cut -c1-120)" || bad "the gun did not come out, so that pose was not tested with one: $(dc vm equipped | cut -c1-120)"
 say "$(dc vm controls | cut -c1-200)"; one vm armed-sit "Sit on the ground" 21 0; dc vm "draw off" >/dev/null; sleep 2
+
+[ "$PART" = short ] && { [ -z "$BAD" ] || verdict YES "$BAD"; verdict NO "the four poses and one with the gun out were filmed"; }
 
 say "==== from first person"
 for i in 1 2 3 4 5; do [ "$(cam)" = 0 ] && break; dc vm focus >/dev/null; dc vm "mouse wheel 480" >/dev/null; sleep 1.2; done; say "camera=$(cam) before"
