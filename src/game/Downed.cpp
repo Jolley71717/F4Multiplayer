@@ -1358,9 +1358,10 @@ namespace Downed
 		if (!player) {
 			return;
 		}
-		// Only from a friend beside us (DownRules::HelpFromBeside): each help-up uses one of our revives.
+		// Only from a friend beside us (DownRules::HelpFromBeside): each help-up uses one of our revives. One aboard our bird is,
+		// wherever their own game flies it.
 		const auto beside = RemotePlayers::PositionOf(a_revive.playerId);
-		if (!DownRules::HelpFromBeside(beside ? std::optional{ beside->GetDistance(player->data.location) } : std::nullopt)) {
+		if (!Rides::RidesWithUs(a_revive.playerId) && !DownRules::HelpFromBeside(beside ? std::optional{ beside->GetDistance(player->data.location) } : std::nullopt)) {
 			if (farHelpLogged.insert(a_revive.playerId).second) {
 				REX::WARN("Downed: a help-up from player {} ignored: they are {} (said once a player)", a_revive.playerId,
 					beside ? std::format("{:.0f} units away", beside->GetDistance(player->data.location)) : std::string{ "not in our cell" });

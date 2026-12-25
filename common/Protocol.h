@@ -3306,6 +3306,15 @@ namespace Protocol
 		}
 	};
 
+	// Two players aboard one bird: the very same one, or each their own game's bird of one flight (the same quest alias). Each game
+	// flies its own along the path in its own time, so their places can be thousands of units apart while each sees the other in the
+	// seat beside them. For any rule that asks whether two players are beside each other, they are.
+	constexpr bool RideTogether(const Ride& a_one, const Ride& a_other)
+	{
+		return a_one.seat != RideSeat::kNone && a_other.seat != RideSeat::kNone &&
+		       ((a_one.vehicle != 0 && a_one.vehicle == a_other.vehicle) || (a_one.quest != 0 && a_one.quest == a_other.quest && a_one.alias == a_other.alias));
+	}
+
 	// The radio everyone hears together (kReportRadio, kRadio with the server's id; common/RadioRules.h, RadioBook.h): how a station is
 	// in the sender's game, and from its leader what plays on it. A game reports when it starts or stops listening, at a pause, and
 	// again every few seconds; the leader each item as well, and again when it is given the lead. The server tells everyone who leads

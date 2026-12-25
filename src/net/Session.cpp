@@ -454,7 +454,7 @@ namespace Session
 			facts.byPlayer = a_hit.byPlayer;
 			facts.attacker = a_hit.byPlayer ? PlayerHits::Attacker::kUnnamed : AttackerState(player, a_hit.attacker);
 			if (const auto reporter = RemotePlayers::PositionOf(a_hit.playerId)) {
-				facts.reporterApart = reporter->GetDistance(player->data.location);
+				facts.reporterApart = Rides::RidesWithUs(a_hit.playerId) ? 0.0f : reporter->GetDistance(player->data.location);
 			}
 			const auto now = Clock::now();
 			const auto verdict = PlayerHits::Judge(facts);

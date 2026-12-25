@@ -5624,7 +5624,7 @@ The chosen one keeps each quest's scene on its own bird, which the scenes need, 
 - **Down in the seat.** The engine's start of a down (+C83F80, ID 2230033, by +C83990, ID 2230031) ends no mount, but its kill before it
   (+CA00C0, ID 2230339) does: it takes any rider off at +CA05EF, by a knock-down, and asks only at +CA0AB9 whether they may die. In the first
   game with it a friend hung in the air for the 45 s of the down while the bird flew on. So our player, when that kill will only lay them
-  down, is answered for there as one without a ride (`RideRules::KeepsSeat`), stays in the seat, in the air too, and falls nowhere. Helped up they are in it still. When everybody is down and the group starts again, they get up
+  down, is answered for there as one without a ride (`RideRules::KeepsSeat`), stays in the seat, in the air too, and falls nowhere. Helped up they are in it still. Each game flies its own bird along the path in its own time, seen 7,700 units apart, so the places two riders report say nothing of who is beside whom: two aboard one bird (`Protocol::RideTogether`, the same bird by name or the same quest alias) count as beside each other, on the server (a help-up, an item handed over, a hit, a grab) and in the game that is helped up or hit. When everybody is down and the group starts again, they get up
   where they sit and are not moved to a safe spot, which may be far below. Friends see them sitting on, not laid down in the cabin. If
   they bleed out, the engine's own kill takes them off (+CA00C0, ID 2230339), and that of the bird takes off every rider of it.
 - **Hugs and emotes.** A seated player can begin none (`TogetherPose::Ends`). What a friend's figure still plays as they board is ended before it is

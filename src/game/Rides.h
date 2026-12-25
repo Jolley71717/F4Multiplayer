@@ -37,6 +37,9 @@ namespace Rides
 	// A friend rides, by their own game's word.
 	[[nodiscard]] bool FriendRides(std::uint32_t a_player);
 
+	// Our player and that friend are aboard one bird (Protocol::RideTogether): beside each other, wherever their own game flies it.
+	[[nodiscard]] bool RidesWithUs(std::uint32_t a_player);
+
 	// Our player pressed E on that stand-in (RideRules::PressOn). True: the press was for a bird, or for nothing, and is dealt with.
 	bool PressOn(RE::Actor* a_standIn);
 

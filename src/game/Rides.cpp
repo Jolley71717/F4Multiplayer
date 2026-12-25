@@ -608,6 +608,12 @@ namespace Rides
 
 	bool FriendRides(std::uint32_t a_player) { return friends.contains(a_player); }
 
+	bool RidesWithUs(std::uint32_t a_player)
+	{
+		const auto it = friends.find(a_player);  // not lastRides: that keeps the bird of one who got off
+		return told && it != friends.end() && Protocol::RideTogether(*told, it->second.ride);
+	}
+
 	bool PressOn(RE::Actor* a_standIn)
 	{
 		const auto player = RE::PlayerCharacter::GetSingleton();

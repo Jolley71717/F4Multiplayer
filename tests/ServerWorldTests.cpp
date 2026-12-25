@@ -2255,6 +2255,42 @@ TEST("server world: a help-up reaches only a player whose game says they are dow
 	CHECK(f.LoggedSoon(std::format("refused player {}'s help-up from far away", mallory)));
 }
 
+TEST("server world: a friend aboard the same flight helps up a player whose own game flies it thousands of units away")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, StateAt(1, 401.0f, 0.0f));
+	f.fake->Deliver(2, StateAt(1, -7290.0f, 0.0f));
+	const auto rides = [&](std::uint64_t a_key, std::uint32_t a_vehicle, std::uint16_t a_alias, Protocol::RideSeat a_seat) {
+		Protocol::Ride ride;
+		ride.seat = a_seat;
+		if (a_seat != Protocol::RideSeat::kNone) {
+			ride.vehicle = a_vehicle, ride.quest = 0x05D3DE, ride.alias = a_alias;
+		}
+		f.fake->Deliver(a_key, Protocol::Encode(ride, MT::kReportRide));
+	};
+	Protocol::PlayerStatus status;
+	status.downed = true;
+	f.fake->Deliver(2, Protocol::Encode(status, MT::kReportStatus));
+	const auto helped = [&] {
+		Clear(f, { 1, 2 });
+		f.fake->Deliver(1, Protocol::Encode(Protocol::Revive{ bob }, MT::kRevive));
+		return Count(Received(f, 2), MT::kRevived);
+	};
+
+	CHECK(helped() == 0);  // no ride told: far apart
+	rides(2, 0xFFB07102, 7, Protocol::RideSeat::kPassenger);
+	CHECK(helped() == 0);  // only one of them rides
+	rides(1, 0xFFB07101, 8, Protocol::RideSeat::kGunner);
+	CHECK(helped() == 0);  // another flight
+	rides(1, 0xFFB07101, 7, Protocol::RideSeat::kGunner);
+	CHECK(helped() == 1);  // the same flight, each in their own game's bird
+	rides(1, 0, 0, Protocol::RideSeat::kNone);
+	CHECK(helped() == 0);  // got off
+	CHECK(f.LoggedSoon(std::format("refused player {}'s help-up from far away", alice)));
+}
+
 TEST("server world: a death another player reports is believed only near them, and near where another game ran the NPC")
 {
 	Fixture    f;
