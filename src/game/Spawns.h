@@ -55,6 +55,10 @@ namespace Spawns
 	// (it is never deleted, and saved as our game's: unpaired before every save).
 	[[nodiscard]] std::uint32_t CopyIdOf(std::uint32_t a_local);
 
+	// Our copy of a friend's companion made at run time, closed to talk here (KeepCompanionCopies: within a second or so of
+	// its body being there).
+	[[nodiscard]] bool IsClosedCompanionCopy(std::uint32_t a_local);
+
 	// A friend's game shares one (kSpawned).
 	void Add(const Protocol::Spawn& a_spawn);
 

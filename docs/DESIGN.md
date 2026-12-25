@@ -5462,6 +5462,9 @@ game's and none of ours in a shared quest's scene, is not ours: `Dialogue::Holds
 scene stopped, reset, menu hidden last) and the scene stopped; the scene may open the menu once more as it stops, and the retry
 (every 5 s, 3 times) ends that one too. A conversation our E opened, a scene with an NPC our game runs (Codsworth's greeting
 when our game runs him), an unshared quest's scene and the session's own scene are left alone.
+A friend's companion made at run time (a robot from the workbench, MadeCompanions.h) is stopped the same way though the quest it
+greets with (DLC01COMRobotCompanionTalk) is no shared one: its copy is closed to talk here (`Spawns::IsClosedCompanionCopy`).
+Once on the rig the copy greeted the friend before that, and held them with their input off until the stall guard's 15 s.
 The talk partner (`NpcSync::FindPartner`) is the engine's conversation speaker when the dialogue menu is open, the NPC the player
 activated or the nearest one only as a fallback: a forced greeting by an NPC with another standing nearer no longer claims the
 nearer one.
