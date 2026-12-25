@@ -61,6 +61,29 @@ namespace PlacingRules
 		return std::hypot(a_one[0] - a_other[0], a_one[1] - a_other[1], a_one[2] - a_other[2]);
 	}
 
+	// A turn as the engine keeps one (rows of a rotation), and as three angles for the wire: X, then Y, then Z. A held piece's
+	// angles are read off what is drawn (its reference's own are set only once it is put down) and made back into a turn in the
+	// other game, both here, so the two always agree.
+	using Matrix = std::array<std::array<float, 3>, 3>;
+
+	[[nodiscard]] inline Matrix MatrixOf(const std::array<float, 3>& a_angles)
+	{
+		const auto [sx, sy, sz] = std::array{ std::sin(a_angles[0]), std::sin(a_angles[1]), std::sin(a_angles[2]) };
+		const auto [cx, cy, cz] = std::array{ std::cos(a_angles[0]), std::cos(a_angles[1]), std::cos(a_angles[2]) };
+		return { { { cy * cz, cy * sz, -sy },
+			{ sx * sy * cz - cx * sz, sx * sy * sz + cx * cz, sx * cy },
+			{ cx * sy * cz + sx * sz, cx * sy * sz - sx * cz, cx * cy } } };
+	}
+
+	[[nodiscard]] inline std::array<float, 3> AnglesOf(const Matrix& a_turn)
+	{
+		const auto y = std::asin(std::clamp(-a_turn[0][2], -1.0f, 1.0f));
+		if (std::hypot(a_turn[0][0], a_turn[0][1]) < 1e-4f) {
+			return { std::atan2(-a_turn[2][1], a_turn[1][1]), y, 0.0f };  // stood on end: X and Z turn it alike, so X has it all
+		}
+		return { std::atan2(a_turn[1][2], a_turn[2][2]), y, std::atan2(a_turn[0][1], a_turn[0][0]) };
+	}
+
 	// What our game tells the others of the piece our player holds.
 	class Sender
 	{

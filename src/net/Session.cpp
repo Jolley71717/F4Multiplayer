@@ -78,6 +78,7 @@
 #include "game/Destructibles.h"
 #include "game/MovedObjects.h"
 #include "game/WorkshopSync.h"
+#include "game/PlacingPreview.h"
 #include "game/Voice.h"
 #include "game/Party.h"
 #include "game/WorldClock.h"
@@ -910,6 +911,7 @@ namespace Session
 					FrameLoans::OnPlayerLeft(msg->playerId);
 					Voice::OnPlayerLeft(msg->playerId);
 					WorkshopSync::OnPlayerLeft(msg->playerId);  // their copies' power, shown no more
+					PlacingPreview::OnPlayerLeft(msg->playerId);  // the piece they held
 					MovedObjects::OnPlayerLeft(msg->playerId);
 					EncounterRuns::OnPlayerLeft(msg->playerId);  // their encounters' runs we follow end here
 					StoryShare::OnPlayerLeft(msg->playerId);
@@ -1172,6 +1174,11 @@ namespace Session
 			case MessageType::kPinged:
 				if (const auto msg = Protocol::DecodePing(a_data)) {
 					Party::ApplyPing(*msg);
+				}
+				break;
+			case MessageType::kPlacing:
+				if (const auto msg = Protocol::DecodePlacing(a_data)) {
+					PlacingPreview::Hear(*msg);
 				}
 				break;
 			case MessageType::kPingWordOf:
@@ -1578,6 +1585,7 @@ namespace Session
 			WeaponFire::DropHandThrowables();
 			MenuBadges::DropAll();
 			MenuBadges::Release();  // the model and our node it hangs under go with the session
+			PlacingPreview::Release();  // and the pieces friends were placing
 			Party::Reset();
 			WorldClock::Reset();
 			Voice::Reset();
@@ -2459,6 +2467,11 @@ namespace Session
 		} else {
 			WorkshopSync::Sweep();  // copies left to delete when the session ended go once their cell is loaded
 		}
+		if (welcomed) {
+			if (const auto word = PlacingPreview::Say(InGame() ? WorkshopSync::HeldPiece() : std::nullopt)) {
+				SendOut(Protocol::Encode(word->said), word->reliable);
+			}
+		}
 		for (auto& packet : WorkshopSync::TakeOutgoing(welcomed)) {
 			SendOut(std::move(packet), true);
 		}
@@ -2562,6 +2575,7 @@ namespace Session
 		MenuIcons::Frame();
 		FriendMap::Frame();
 		MenuBadges::Frame();
+		PlacingPreview::Frame();
 		if (InGame()) {
 			FadeWatch::Frame();
 			SyncAnimProbe::Frame();  // dev channel only: the probe's later reads
@@ -2650,6 +2664,7 @@ namespace Session
 		step("the shields", [] { WeaponFire::EndAllShields(); });  // a ghost made against a friend's explosion is never saved
 		step("the throwables", [] { WeaponFire::DropHandThrowables(); });
 		step("the menu badge", [] { MenuBadges::DropAll(); });  // a node in a stand-in's 3D, never saved: off before it goes all the same
+		step("the pieces being placed", [] { PlacingPreview::DropAll(); });  // our own nodes in the cells' 3D, never saved: off all the same
 		step("going down", [] { Downed::OnBeforeSave(); });
 		step("the moved objects", [] { MovedObjects::BeforeSaveOrLoad(); });
 		step("the destructibles", [] { Destructibles::BeforeSaveOrLoad(); });
@@ -2672,6 +2687,7 @@ namespace Session
 		}
 		// Only what must happen before the game is gone: the world is being torn down, so no stand-ins or HUD.
 		MenuBadges::AtExit();  // first: what the badge holds of the engine's is let go of without being freed
+		PlacingPreview::AtExit();  // the same of the pieces friends were placing
 		client->Disconnect();
 		const bool hosting = hostedServer != nullptr;
 		if (hostedServer) {
@@ -2720,6 +2736,7 @@ namespace Session
 		QuestWatch::OnGameLoaded();  // the loaded world's quest actors are logged afresh
 		blastCasts.Clear();
 		WeaponFire::OnGameLoaded();  // a ghost of ours a save brought comes off, once in a session
+		PlacingPreview::Release();   // the pieces friends were placing hung in the cells before
 		MenuBadges::Release();       // a new game comes with no pre-load message: nothing of the badge's is from the world before
 		if (a_newGame) {
 			unnamedTold = false;  // its own notice if it isn't named (Frame)

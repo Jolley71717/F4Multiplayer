@@ -6670,13 +6670,18 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   kept 60 units inside the 1280x720 stage and 130 at the bottom, over the compass. None shows for a ping in another cell or
   worldspace, nor while a menu is up. The hint about the key comes once, ten seconds after the first friend is in the world
   with us (`bPingHintShown`). Not seen in a game yet.
-- A piece somebody is placing (`Protocol::Placing`, `PlacingRules.h`, tested; the game's half isn't written yet): the
+- A piece somebody is placing (`Protocol::Placing`, `PlacingRules.h`, tested): the
   others are shown the piece a player holds in workshop mode, a new one's ghost or one they grabbed. The first word goes
   once the same object was held for 0.3 s, as scrolling the build menu makes a ghost for every row; then ten a second at
   most when it moved a unit, turned half a degree, changed its size or space or whether it can be put down, and every 2 s
   when it stays still, which is also how one who joins hears of it. The first word and the end are sent reliably, moves are
   not: each has a number, and an older one is dropped, by the server and by the games. The end comes before another object,
   so a game that lacks the new object's plugin still takes the old one away. Without a word for 5 s it goes too.
+  What is sent is where the piece is drawn: the engine moves a held piece's 3D, and its reference only as it is put down.
+  A wire isn't sent, nor an object no recipe makes, and the other game checks the recipe again (`PlacingPreview`). It shows
+  a copy of the object's model with its collision taken off (`ModelCopy`, shared with the badge over a friend's head), hung
+  under the loaded cell's DynamicNode as the engine's own debris is, half see-through and fainter where it can't be put
+  down. There is no reference and no form, so nothing of it can be saved; it comes off before a save or a load all the same.
 - A notice's time on the HUD: `HUDMenu.swf` decides it, not the engine. Its `HUDMessageItem` clip plays 7 frames of
   fading in, 58 at full strength and 7 of fading out at 30 frames a second, whatever the text's length: about two seconds
   to read it. The notice after a crash (`report.after_problem`) waits until the player is in the world and the UI has

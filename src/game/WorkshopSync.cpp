@@ -20,6 +20,7 @@
 #include "game/InventoryStacks.h"
 #include "game/LeveledEntries.h"
 #include "game/LinkedTargets.h"
+#include "game/PlacingRules.h"
 #include "game/PutAway.h"
 #include "game/RefSet.h"
 #include "game/RemoteEdits.h"
@@ -12210,6 +12211,30 @@ namespace WorkshopSync
 				SearchReached(wire, watched), wire.picked == watched);
 		}
 		return out;
+	}
+
+	std::optional<PlacingRules::Held> HeldPiece()
+	{
+		const auto now = PlacementNow();
+		const auto player = now.Holds() ? RE::PlayerCharacter::GetSingleton() : nullptr;
+		const auto here = player ? player->GetParentCell() : nullptr;
+		const auto ref = here ? PlacementRef() : nullptr;
+		const auto base = ref ? ref->GetObjectReference() : nullptr;
+		// Where it is drawn: the engine moves a held piece's 3D, and its reference only as it is put down.
+		const auto root = base ? ref->Get3D() : nullptr;
+		if (!root || IsWire(base) || (base->inGameFormFlags & 1) == 0) {
+			return std::nullopt;
+		}
+		PlacingRules::Matrix turn{};
+		for (std::size_t row = 0; row < 3; ++row) {
+			for (std::size_t column = 0; column < 3; ++column) {
+				turn[row][column] = root->world.rotate.entry[row][column];
+			}
+		}
+		const auto& at = root->world.translate;
+		const auto  space = SpaceOf(here);
+		return PlacingRules::Held{ .base = base->GetFormID(), .cell = here->IsInterior() ? space : 0, .worldspace = here->IsInterior() ? 0 : space, .position = { at.x, at.y, at.z },
+			.rotation = PlacingRules::AnglesOf(turn), .scale = ref->refScale / 100.0f, .canPlace = now.canPlace };
 	}
 
 	std::string DescribeShared()

@@ -2,9 +2,11 @@
 // (Protocol::Placing) and the server passing it on.
 
 #include "ServerFixture.h"
+#include "SourceTree.h"
 #include "game/PlacingRules.h"
 
 #include <limits>
+#include <numbers>
 #include <thread>
 
 using namespace TestServer;
@@ -379,4 +381,93 @@ TEST("placing: the server sends the first word of a piece and its end reliably, 
 		}
 	}
 	CHECK((reliable == std::vector<bool>{ true, false, false, true, true }));
+}
+
+TEST("placing: a turn goes to the other game as three angles and comes out the same, stood on end too")
+{
+	for (const float x : { -3.0f, -0.4f, 0.0f, 1.2f, 2.9f }) {
+		for (const float y : { -std::numbers::pi_v<float> / 2, -0.7f, 0.0f, 0.3f, std::numbers::pi_v<float> / 2 }) {
+			for (const float z : { -2.5f, 0.0f, 0.9f, 3.1f }) {
+				const auto turn = PlacingRules::MatrixOf({ x, y, z });
+				const auto back = PlacingRules::MatrixOf(PlacingRules::AnglesOf(turn));
+				for (std::size_t row = 0; row < 3; ++row) {
+					for (std::size_t column = 0; column < 3; ++column) {
+						CHECK(std::abs(turn[row][column] - back[row][column]) < 1e-3f);
+					}
+				}
+			}
+		}
+	}
+	const auto angles = PlacingRules::AnglesOf(PlacingRules::MatrixOf({ 0.2f, -0.3f, 1.5f }));
+	CHECK(PlacingRules::Apart(angles, { 0.2f, -0.3f, 1.5f }) < 1e-3f);
+}
+
+namespace
+{
+	std::string CodeOf(std::string_view a_file)
+	{
+		const auto root = SourceTree::Root();
+		if (root) {
+			for (auto& [file, code] : SourceTree::PluginCode(*root)) {
+				if (file == a_file) {
+					std::erase(code, '\r');
+					return code;
+				}
+			}
+		}
+		return {};
+	}
+
+	std::size_t Times(std::string_view a_code, std::string_view a_text)
+	{
+		std::size_t times = 0;
+		for (auto at = a_code.find(a_text); at != std::string_view::npos; at = a_code.find(a_text, at + a_text.size())) {
+			++times;
+		}
+		return times;
+	}
+
+	// The body of the function that starts so.
+	std::string_view BodyOf(std::string_view a_code, std::string_view a_start, std::string_view a_end = "\n\t}\n")
+	{
+		const auto at = a_code.find(a_start);
+		return at == std::string_view::npos ? std::string_view{} : a_code.substr(at, a_code.find(a_end, at) - at);
+	}
+}
+
+// Our copies hang in the cells' 3D: they come off before a save or a load, at the session's end and after a load, and are
+// kept unfreed at the game's exit.
+TEST("placing: the copies come off before a save, a load and the session's end, and are kept at the game's exit")
+{
+	const auto session = CodeOf("src/net/Session.cpp");
+	REQUIRE(!session.empty());
+	CHECK(Times(session, "PlacingPreview::DropAll();") == 1);
+	CHECK(Times(BodyOf(session, "void OnBeforeSaveOrLoad(bool a_load)"), "PlacingPreview::DropAll();") == 1);
+	CHECK(Times(session, "PlacingPreview::Release();") == 2);
+	CHECK(Times(BodyOf(session, "void OnGameLoaded(bool a_newGame)"), "PlacingPreview::Release();") == 1);
+	CHECK(session.find("PlacingPreview::Release();") > session.find("void OnDisconnected()"));
+	const auto shutdown = BodyOf(session, "void Shutdown()");
+	CHECK(shutdown.find("PlacingPreview::AtExit();") < shutdown.find("client->Disconnect();"));
+	CHECK(Times(session, "PlacingPreview::OnPlayerLeft(msg->playerId);") == 1);
+}
+
+// The table that keeps a copy drawn is keyed by its address: one left in it would name freed memory. And the drop before a
+// save may run on the load's thread, where nothing of the engine's is freed.
+TEST("placing: a copy is put in the always drawn table as it is hung and taken out as it comes off, and a drop frees nothing")
+{
+	const auto code = CodeOf("src/game/PlacingPreview.cpp");
+	REQUIRE(!code.empty());
+	CHECK(Times(code, "->AttachChild(") == 1);
+	CHECK(Times(code, "->DetachChild(") == 1);
+	CHECK(Times(code, "KeepVisible(KEEP_VISIBLE,") == 1);
+	CHECK(Times(code, "KeepVisible(KEEP_VISIBLE_END,") == 1);
+	const auto hang = BodyOf(code, "bool Hang(", "\n\t\t}\n");
+	CHECK(hang.find("->AttachChild(") < hang.find("KeepVisible(KEEP_VISIBLE,"));
+	const auto takeOff = BodyOf(code, "void TakeOff(", "\n\t\t}\n");
+	CHECK(takeOff.find("KeepVisible(KEEP_VISIBLE_END,") < takeOff.find("->DetachChild("));
+	const auto drop = BodyOf(code, "void DropAll()");
+	CHECK(drop.find("TakeOff(piece);") < drop.find("parked.push_back(std::move(piece));"));
+	CHECK(Times(drop, "parked.clear();") == 0);
+	const auto frame = BodyOf(code, "void Frame()");
+	CHECK(frame.find("Hud::LoadingScreenUp()") < frame.find("parked.clear();"));
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game/BuiltWalk.h"
+#include "game/PlacingRules.h"
 
 #include "Protocol.h"
 
@@ -58,6 +59,10 @@ namespace WorkshopSync
 	// is silent. At plugin load (it takes trampoline call stubs); no-op after. Each site's bytes are checked first: none
 	// patched unless all are as 1.11.240 has them.
 	void InstallPicks();
+
+	// The piece our player holds in workshop mode, a new piece's ghost or one they grabbed, as it is drawn now: for the others to
+	// see (PlacingPreview). None: nothing held, a wire, or an object no recipe makes. Main thread.
+	[[nodiscard]] std::optional<PlacingRules::Held> HeldPiece();
 
 	// ---- The host's settlement figures (WorkshopNumbers.h) ------------------------------------------------
 	//
