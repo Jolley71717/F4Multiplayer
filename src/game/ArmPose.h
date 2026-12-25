@@ -19,6 +19,8 @@ namespace ArmPose
 	// a_weight: how far there from where the animation has it (1: all the way). Asked again each frame, it goes on from the last.
 	std::string Hold(RE::Actor* a_actor, bool a_left, float a_x, float a_y, float a_z, float a_weight = 1.0f);
 	std::string Release(RE::Actor* a_actor);
+	// The same by form ID, for an actor that may be gone: another may get its ID.
+	void Forget(std::uint32_t a_actor);
 	// For each arm held: how far the hand is from the place asked for, and how far the engine's own hand was from where we put
 	// it a frame before (near 0: the pose holds).
 	std::string Describe();

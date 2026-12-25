@@ -245,9 +245,7 @@ namespace Together
 					if (const auto figure = TogetherPose::IsHug(one.pose) ? FigureOf(a_player) : nullptr) {
 						static_cast<void>(IdleFile::Stop(figure));
 					}
-					if (const auto figure = FigureOf(a_player)) {
-						static_cast<void>(ArmPose::Release(figure));
-					}
+					ArmPose::Forget(one.actor);
 					one = { .pose = a_pose, .since = a_now };
 				}
 			}
@@ -413,7 +411,11 @@ namespace Together
 				if (one.pose != Pose::kNone && Seconds(a_now - one.heard) >= TogetherPose::LAPSE) {
 					ShowOn(it->first, Pose::kNone, a_now);
 				}
+				if (one.actor != 0 && one.actor != id) {
+					ArmPose::Forget(one.actor);  // that figure is gone
+				}
 				if (one.pose == Pose::kNone || !RemotePlayers::Has(it->first)) {
+					ArmPose::Forget(id);
 					it = shown.erase(it);
 					continue;
 				}
@@ -601,7 +603,10 @@ namespace Together
 		if (own && own->with.playerId == a_player) {
 			EndOwn(Player(), "the friend left");
 		}
-		shown.erase(a_player);
+		if (const auto it = shown.find(a_player); it != shown.end()) {
+			ArmPose::Forget(it->second.actor);
+			shown.erase(it);
+		}
 	}
 
 	void BeforeSaveOrLoad()
@@ -616,6 +621,9 @@ namespace Together
 		Send(view.Stop());
 		view.Reset();
 		own.reset();
+		for (const auto& [id, one] : shown) {
+			ArmPose::Forget(one.actor);
+		}
 		shown.clear();
 		stopsLeft = 0;
 	}
@@ -624,9 +632,7 @@ namespace Together
 	{
 		EndOwn(Player(), "the session ended");
 		for (const auto& [id, one] : shown) {
-			if (const auto figure = FigureOf(id)) {
-				static_cast<void>(ArmPose::Release(figure));
-			}
+			ArmPose::Forget(one.actor);
 		}
 		shown.clear();
 		view.Reset();

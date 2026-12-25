@@ -199,6 +199,13 @@ namespace ArmPose
 		return Describe();
 	}
 
+	void Forget(std::uint32_t a_actor)
+	{
+		const std::scoped_lock l{ lock };
+		arms.erase(a_actor);
+		held.store(arms.size(), std::memory_order_relaxed);
+	}
+
 	std::string Release(RE::Actor* a_actor)
 	{
 		const std::scoped_lock l{ lock };
