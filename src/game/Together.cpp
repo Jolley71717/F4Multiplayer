@@ -10,6 +10,7 @@
 #include "game/Party.h"
 #include "game/RemotePlayers.h"
 #include "game/SafeSpots.h"
+#include "game/SaveGuard.h"
 #include "game/TogetherPose.h"
 #include "game/UiKeyNames.h"
 #include "game/WeaponFire.h"
@@ -102,7 +103,7 @@ namespace Together
 		RE::Actor* FigureOf(std::uint32_t a_player)
 		{
 			const auto id = RemotePlayers::ActorIdOf(a_player);
-			const auto actor = id ? RE::TESForm::GetFormByID<RE::Actor>(id) : nullptr;
+			const auto actor = id ? SaveGuard::LookUp<RE::Actor>(id) : nullptr;
 			return actor && actor->Get3D(false) && !actor->IsDisabled() && !actor->IsDeleted() && !actor->IsDead(false) ? actor : nullptr;
 		}
 		float HealthOf(RE::PlayerCharacter* a_player)
