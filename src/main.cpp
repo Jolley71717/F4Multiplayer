@@ -64,6 +64,7 @@
 #include "game/SaveGuard.h"
 #include "game/SettlementAttacks.h"
 #include "game/SettlementGoals.h"
+#include "game/Sneaking.h"
 #include "game/SyncAnimMark.h"
 #include "game/SyncAnimProbe.h"
 #include "game/MemoryLounger.h"
@@ -1394,7 +1395,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	// FriendBlasts::Install's five share three (the explosion's targets' one call, and a hazard's NPCs' and its player's two each),
 	// FriendBot::Install's two share one (dev channel only), AutoSave::Install's nine share five (the save gate, the three kinds of save it tells apart, and the exit save's name),
 	// Storage::InstallGather's two share one,
-	// VatsTargets::Install's four share one, BoneStrengths::Install's eight share three, Downed::Install's ten share one, EventTap::Install's two share one), HavokGuard::Install's
+	// VatsTargets::Install's four share one, BoneStrengths::Install's eight share three, Downed::Install's ten share one, Sneaking::Install's eight share four, EventTap::Install's two share one), HavokGuard::Install's
 	// two detours (2 x 56), and
 	// InertShots::Install's jump (a 14-byte branch stub and a 10-byte continuation) and its impact check's four calls (sharing one stub).
 	// The engine trace (src/trace) takes none of it: its stubs are in 64 KB of its own near the game's code.
@@ -1440,6 +1441,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	HavokGuard::Install();   // Havok's angle loop ends on a NaN instead of spinning for ever (HavokNan.h)
 	InertShots::Install();   // a friend's or a copy's missile flies here with no blast of its own (InertShot.h)
 	CombatReactions::Install();  // a queued hit reaction skips a victim disabled since (a replaced stand-in), which crashed in EnterCombat (CombatReaction.h)
+	Sneaking::Install();         // enemies notice a friend by the friend's own sneaking, and a sneak attack goes by what the real enemy noticed (SneakRules.h)
 	EventTap::Install();         // every hit event the engine sends is seen before any sink, so one another plugin's sink stops before ours is still handled (EventTapRules.h)
 	EffectTasks::Install();      // a queued hit-effect refresh skips an effect freed since (a replaced stand-in's), which crashed on a pure virtual call (EffectTask.h)
 	ExitInventory::Install();    // quitting from workshop mode crashed at the shutdown's end in an inventory list's destructor (ExitInventory.h)

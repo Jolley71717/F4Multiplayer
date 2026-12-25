@@ -78,6 +78,7 @@
 #include "game/Rolls.h"
 #include "game/MemoryLounger.h"
 #include "game/SaveGuard.h"
+#include "game/Sneaking.h"
 #include "game/Spawns.h"
 #include "game/EnableParents.h"
 #include "game/Story.h"
@@ -4391,6 +4392,12 @@ namespace DevCommands
 			return id ? NpcSync::DescribeMirror(*id) : "error: usage: mirror <refHex>";
 		}
 
+		// sneak [refHex]: how our player and the friends sneak, as their games say, and what the NPC has noticed of each.
+		std::string SneakCommand(std::string_view a_args)
+		{
+			return Sneaking::Describe(ParseHex(a_args).value_or(0));
+		}
+
 		// rolls [show|pick <refHex>]: the session's rolls of leveled NPCs (docs/SHARED-ROLLS.md). Alone, the counters;
 		// show, an NPC's roll as our game built it and whether the session has one of it (the line two games compare);
 		// pick, what the session's deterministic pick of it is now (made nowhere).
@@ -6610,6 +6617,7 @@ namespace DevCommands
 			Entry{ "motion", MotionInfo },
 			Entry{ "gear", Gear },
 			Entry{ "mirror", Mirror },
+			Entry{ "sneak", SneakCommand },
 			Entry{ "rolls", RollsCommand },
 			Entry{ "ghosts", Ghosts },
 			Entry{ "wsreport", WsReport },

@@ -421,6 +421,12 @@ namespace
 		RateWindow                 rate;
 		std::optional<Protocol::PlayerStatus> status;
 		Clock::time_point          statusAt{};  // when it came
+		// How they sneak (Protocol::Sneak), the newest, for whoever joins later. Their game looks four times a second at most;
+		// past the budget the newest is owed. And how many NPCs' sights of a friend they may say: a crowd of 64, four times a second.
+		std::optional<Protocol::SneakSelf> sneaks;
+		TokenBucket                sneakSays{ 8.0, 5.0 };
+		bool                       sneakOwed = false;
+		TokenBucket                sneakSights{ 512.0, 256.0 };
 		// Their pings and the words about them (Protocol::PingWord), and whether a ping of theirs is up for a word to be about.
 		TokenBucket                pings{ Protocol::PING_SERVER_BURST, 1.0 / std::chrono::duration<double>(Protocol::PING_SERVER_GAP).count() };
 		TokenBucket                pingWords{ Protocol::PING_WORD_BURST, 2.0 / std::chrono::duration<double>(Protocol::PING_SERVER_GAP).count() };
@@ -2660,6 +2666,9 @@ void Server::Run()
 			}
 			if (other.status) {
 				send(a_player.key, Protocol::Encode(*other.status, Protocol::MessageType::kPlayerStatus), true);
+			}
+			if (other.sneaks) {
+				send(a_player.key, Protocol::Encode(Protocol::Sneak{ Protocol::Sneak::kSelf, other.id, *other.sneaks, {} }), true);
 			}
 			// Let the newcomer see players who are standing still right away.
 			other.stateDirty = other.hasState;
@@ -5995,6 +6004,43 @@ void Server::Run()
 		broadcast(Protocol::Encode(*ping, Protocol::MessageType::kPinged), true, a_player.key);
 	};
 
+	// How the sender sneaks goes to everyone else, named by the server. What an NPC has noticed goes to the one who sneaks
+	// alone, and only from the game that runs that NPC, by the server's own book: a word decides their sneak attack.
+	const auto flushSneaks = [&](Player& a_player, Clock::time_point a_now) {
+		if (a_player.sneakOwed && a_player.sneaks && a_player.sneakSays.Take(a_now)) {
+			a_player.sneakOwed = false;
+			broadcast(Protocol::Encode(Protocol::Sneak{ Protocol::Sneak::kSelf, a_player.id, *a_player.sneaks, {} }), true, a_player.key);
+		}
+	};
+	const auto handleSneak = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto msg = Protocol::DecodeSneak(a_data);
+		if (!msg) {
+			return;
+		}
+		const auto now = Clock::now();
+		if (msg->kind == Protocol::Sneak::kSelf) {
+			a_player.sneaks = msg->self;
+			a_player.sneakOwed = true;
+			flushSneaks(a_player, now);
+			return;
+		}
+		const auto to = msg->playerId != a_player.id ? keyOfPlayer(msg->playerId) : 0;
+		if (to == 0) {
+			return;
+		}
+		std::erase_if(msg->npcs, [&](const Protocol::SneakSight& a_npc) {
+			const auto owner = actorOwners.find(a_npc.refId);
+			return owner == actorOwners.end() || owner->second.playerId != a_player.id || deadActors.contains(a_npc.refId) || !a_player.sneakSights.Take(now);
+		});
+		if (!msg->npcs.empty()) {
+			msg->playerId = a_player.id;
+			send(to, Protocol::Encode(*msg), true);
+		}
+	};
+
 	// About the sender's own ping, whoever the message names. What a refused ping means says nothing of the one the others
 	// still show; that it is gone does, as the sender shows neither.
 	const auto handlePingWord = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
@@ -7651,6 +7697,9 @@ void Server::Run()
 		case MessageType::kPingWord:
 			handlePingWord(a_player, a_data);
 			break;
+		case MessageType::kSneak:
+			handleSneak(a_player, a_data);
+			break;
 		case MessageType::kReportLine:
 			handleLine(a_player, a_data);
 			break;
@@ -8002,6 +8051,7 @@ void Server::Run()
 				broadcast(Protocol::Encode(*player.face, Protocol::MessageType::kPlayerFace), true, key);
 			}
 			flushRename(player, now);
+			flushSneaks(player, now);
 			if (player.welcomed && player.reloadOwed && now - player.reloadToldAt >= options.reloadToldEvery) {
 				tellReloaded(player, now);
 			}
