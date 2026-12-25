@@ -799,12 +799,17 @@ do_line() {  # one plan line, the words in TOK, its label in $1, where it is in 
 		# the player turned to face the reference (dev aimat: the middle of its 3D from the eye, then a little off it each try),
 		# until the activate pick names it (dev crosshair). Never on it: the plan's aim is wrong, not the mod (RIG), and the step
 		# stops before a press that would hit something else (a talk press on the door beside the NPC)
-		local tries=${TOK[3]:-6} n
+		local tries=${TOK[3]:-6} n nudged=0
 		echo "  $who aims at ${TOK[2]}"
 		for ((n = 0; n < tries; n++)); do
 			got=$(dc "$who" "aimat ${TOK[2]} 300 try $n"); [[ $got == error* ]] && break
 			sleep 1; got=$(dc "$who" "crosshair ${TOK[2]}"); LAST_REPLY=$got
 			[[ $got == ok* ]] && break
+			# two minutes without input and the game's idle camera is on, where the pick names nothing: a nudge of the stick ends it,
+			# and the same try is made again (once a step's aim)
+			if [ $nudged = 0 ] && [[ $got == *"aimed at nothing"* ]]; then
+				nudged=1; dc "$who" "pad stick r 0.2 0 100" >/dev/null; sleep 1; n=$((n - 1)); echo "    (nothing under the crosshair: a nudge of $who's stick, in case of the idle camera)"
+			fi
 		done
 		if [[ $got == ok* ]]; then pass "$who: $(_label "aim ${TOK[2]}" "$lab")" "try $n: ${got:0:140}"
 		else setup_fault "$who: $(_label "aim ${TOK[2]}" "$lab")" "${got:0:200}"; stop_step "the crosshair never came onto ${TOK[2]}"; fi ;;
