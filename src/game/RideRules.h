@@ -149,6 +149,11 @@ namespace RideRules
 		return a_flight.aboard && !a_flight.gone && a_flight.fly != NONE && a_flight.fly != PERCHED;
 	}
 
+	// Whether our player keeps the seat through the engine's kill of them (+CA00C0, ID 2230339). It takes a rider off the mount before it
+	// asks whether they may die at all, so one who only goes down hung in the air where they were hit. Off a dead bird, and by a kill
+	// that is one, they come off as ever.
+	constexpr bool KeepsSeat(const Flight& a_ours, bool a_dies) { return a_ours.aboard && !a_ours.gone && !a_dies; }
+
 	// Our player's E on a friend's stand-in, which hides the bird from the crosshair. It is for the bird while our player rides (to get
 	// off) and when that friend sits in one (to get in beside them), and never for a trade then. The engine's own activation of a mount
 	// does both (+CA2FB0, ID 2230352: a rider is sent off by the actor's own way out). In the air it does neither (+CDCED0, ID 2231236,

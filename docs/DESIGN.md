@@ -5621,8 +5621,10 @@ The chosen one keeps each quest's scene on its own bird, which the scenes need, 
   back on the rider's mount, +CDD170, ID 2231240). A friend's stand-in beside our player hid the bird, so E asked for a trade and nobody got off. While our
   player rides, and when the friend sits in a bird our player stands before, the press goes on to the bird by the engine's own activation,
   which gets a rider off and anyone else in (+CA2FB0, ID 2230352). In the air it does nothing (`RideRules::PressOn`). No trade is offered then.
-- **Down in the seat.** The engine's start of a down (+C83F80, ID 2230033, by +C83990, ID 2230031) ends no mount, so who goes down in a seat
-  stays in it, in the air too, and falls nowhere. Helped up they are in it still. When everybody is down and the group starts again, they get up
+- **Down in the seat.** The engine's start of a down (+C83F80, ID 2230033, by +C83990, ID 2230031) ends no mount, but its kill before it
+  (+CA00C0, ID 2230339) does: it takes any rider off at +CA05EF, by a knock-down, and asks only at +CA0AB9 whether they may die. In the first
+  game with it a friend hung in the air for the 45 s of the down while the bird flew on. So our player, when that kill will only lay them
+  down, is answered for there as one without a ride (`RideRules::KeepsSeat`), stays in the seat, in the air too, and falls nowhere. Helped up they are in it still. When everybody is down and the group starts again, they get up
   where they sit and are not moved to a safe spot, which may be far below. Friends see them sitting on, not laid down in the cabin. If
   they bleed out, the engine's own kill takes them off (+CA00C0, ID 2230339), and that of the bird takes off every rider of it.
 - **Hugs and emotes.** A seated player can begin none (`TogetherPose::Ends`). What a friend's figure still plays as they board is ended before it is

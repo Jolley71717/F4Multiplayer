@@ -215,6 +215,16 @@ TEST("ride rules: our player's E on a friend in a bird is for the bird on the gr
 	CHECK(PressOn(none, wreck) == Press::kFriend);
 }
 
+TEST("ride rules: a kill that is only a down leaves our player in the seat, a real one and a dead bird do not")
+{
+	constexpr Flight none, landed{ .aboard = true }, air{ .aboard = true, .fly = 2 }, wreck{ .aboard = true, .gone = true };
+	CHECK(RideRules::KeepsSeat(air, false));
+	CHECK(RideRules::KeepsSeat(landed, false));
+	CHECK(!RideRules::KeepsSeat(air, true));
+	CHECK(!RideRules::KeepsSeat(wreck, false));
+	CHECK(!RideRules::KeepsSeat(none, false));
+}
+
 TEST("ride rules: every move of our player by SetPosition that may find them in a seat has them off it first")
 {
 	const auto code = [](const char* a_file) { return SourceTree::CodeOnly(SourceTree::Read(a_file)); };

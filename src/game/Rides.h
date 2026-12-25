@@ -11,7 +11,7 @@
 
 // Friends riding a vertibird: their stand-ins put in a seat of our bird by the engine and carried by it (RideRules.h has the
 // rules, docs/DESIGN.md "Riding a vertibird" how the engine does it), and what our own player rides told to them.
-// Game thread only, but for Riding.
+// Game thread only, but for Riding and KeepsSeat.
 namespace Rides
 {
 	// Each frame in the game: what our player rides now, told when it changes. The messages wait in TakeOutgoing.
@@ -30,6 +30,9 @@ namespace Rides
 
 	// Our player is in a bird's seat, or getting into one.
 	[[nodiscard]] bool WeRide();
+
+	// Our player keeps the seat through a kill that is only a down (RideRules::KeepsSeat). a_dies: the engine's own word on that. Any thread.
+	[[nodiscard]] bool KeepsSeat(const RE::PlayerCharacter* a_player, bool a_dies);
 
 	// A friend rides, by their own game's word.
 	[[nodiscard]] bool FriendRides(std::uint32_t a_player);

@@ -600,6 +600,12 @@ namespace Rides
 		return player && BirdOf(player);
 	}
 
+	bool KeepsSeat(const RE::PlayerCharacter* a_player, bool a_dies)
+	{
+		const auto on = BirdOf(a_player);
+		return RideRules::KeepsSeat(FlightOf(on ? on->As<RE::Actor>() : nullptr), a_dies);
+	}
+
 	bool FriendRides(std::uint32_t a_player) { return friends.contains(a_player); }
 
 	bool PressOn(RE::Actor* a_standIn)
