@@ -1613,6 +1613,118 @@ TEST("server session: a word about a ping the server refused changes nothing of 
 	CHECK(OfType(sent, MT::kPingWordOf).size() == 1);
 }
 
+TEST("server session: an answer to a ping goes to everybody, once a player for each ping that is up, and as the sender's")
+{
+	Fixture f;
+	f.HoldClock();
+	const auto alice = f.Join(1, Fixture::MakeHello("Alice"));
+	const auto bob = f.Join(2, Fixture::MakeHello("Bob"));
+	const auto carol = f.Join(3, Fixture::MakeHello("Carol"));
+	REQUIRE(alice);
+	REQUIRE(bob);
+	REQUIRE(carol);
+	using Protocol::PingWord;
+	const auto say = [&](PeerId a_from, PingWord a_word) { f.fake->Deliver(a_from, Protocol::Encode(a_word, MT::kPingWord)); };
+	const auto answer = [&](PeerId a_from, std::uint32_t a_about) { say(a_from, { 0, PingWord::ON_MY_WAY, a_about }); };
+	const auto ping = [&](PeerId a_from) {
+		f.Advance(Protocol::PING_SERVER_GAP * 2);
+		Protocol::Ping spot;
+		spot.worldspace = 0x3C;
+		f.fake->Deliver(a_from, Protocol::Encode(spot, MT::kPing));
+	};
+	// What each of the three was told since, the same for all.
+	const auto told = [&] {
+		std::vector<PingWord> words;
+		for (const auto& packet : OfType(Settle(f, 1), MT::kPingWordOf)) {
+			words.push_back(Protocol::DecodePingWord(packet).value());
+		}
+		for (const PeerId other : { 2, 3 }) {
+			std::vector<PingWord> theirs;
+			for (const auto& packet : OfType(f.fake->Take(other), MT::kPingWordOf)) {
+				theirs.push_back(Protocol::DecodePingWord(packet).value());
+			}
+			CHECK(theirs == words);
+		}
+		return words;
+	};
+	const auto coming = [](std::uint32_t a_who, std::uint32_t a_to) { return PingWord{ a_who, PingWord::ON_MY_WAY, a_to }; };
+
+	answer(2, alice->playerId);  // no ping of hers is up
+	CHECK(told().empty());
+
+	ping(1);
+	say(2, { carol->playerId, PingWord::ON_MY_WAY, alice->playerId });  // Bob's, whoever it names
+	answer(3, alice->playerId);
+	answer(2, alice->playerId);  // again
+	CHECK((told() == std::vector{ coming(bob->playerId, alice->playerId), coming(carol->playerId, alice->playerId) }));
+
+	// What no game says: one's own ping, nobody's, a player who isn't here, another word about hers, an answer to nothing.
+	answer(1, alice->playerId);
+	answer(2, 0);
+	answer(2, 999);
+	say(2, { 0, 1, alice->playerId });
+	say(2, { 0, PingWord::GONE, alice->playerId });
+	CHECK(told().empty());
+
+	// It crosses with her next ping: said after it, so it is about that one everywhere.
+	ping(1);
+	answer(2, alice->playerId);
+	CHECK((told() == std::vector{ coming(bob->playerId, alice->playerId) }));
+
+	// And with the end of one.
+	ping(1);
+	say(1, { 0, PingWord::GONE });
+	answer(2, alice->playerId);
+	CHECK(OfType(Settle(f, 1), MT::kPingWordOf).empty());  // her own word: she isn't told of it
+	for (const PeerId other : { 2, 3 }) {
+		const auto end = OfType(f.fake->Take(other), MT::kPingWordOf);
+		REQUIRE(end.size() == 1);
+		CHECK((Protocol::DecodePingWord(end[0]) == PingWord{ alice->playerId, PingWord::GONE }));
+	}
+
+	// The same limit as any word: a flood of answers to two pings, over and over, gets no further than the burst.
+	for (int i = 0; i < 6; ++i) {
+		ping(1);
+		ping(3);
+	}
+	static_cast<void>(told());
+	for (int i = 0; i < 20; ++i) {
+		answer(2, i % 2 ? alice->playerId : carol->playerId);
+	}
+	CHECK(told().size() == 2);
+
+	// She leaves, and nothing is left to answer.
+	f.fake->Drop(1);
+	REQUIRE(f.fake->Settle());
+	answer(3, alice->playerId);
+	REQUIRE(f.fake->Settle());
+	CHECK(OfType(f.fake->Take(2), MT::kPingWordOf).empty());
+}
+
+TEST("server session: answers come out of the words' budget")
+{
+	Fixture f;
+	f.HoldClock();
+	const auto alice = f.Join(1, Fixture::MakeHello("Alice"));
+	REQUIRE(alice);
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bob")));
+	Protocol::Ping ping;
+	ping.worldspace = 0x3C;
+	f.fake->Deliver(1, Protocol::Encode(ping, MT::kPing));
+	f.fake->Deliver(2, Protocol::Encode(ping, MT::kPing));
+	for (int i = 0; i < Protocol::PING_WORD_BURST; ++i) {
+		f.fake->Deliver(2, Protocol::Encode(Protocol::PingWord{ 0, static_cast<std::uint8_t>(1 + i % 2) }, MT::kPingWord));
+	}
+	REQUIRE(f.fake->Settle());
+	f.fake->Take(1);
+	const auto answer = [&] { f.fake->Deliver(2, Protocol::Encode(Protocol::PingWord{ 0, Protocol::PingWord::ON_MY_WAY, alice->playerId }, MT::kPingWord)); };
+	answer();
+	CHECK(OfType(Settle(f, 1), MT::kPingWordOf).empty());
+	f.Advance(Protocol::PING_SERVER_GAP + 10ms);
+	answer();  // one refused for that is no answer given
+	CHECK(OfType(Settle(f, 1), MT::kPingWordOf).size() == 1);
+}
+
 TEST("server session: a ping reaches the others with what it names, as the sender's, and a malformed one goes nowhere")
 {
 	Fixture f;

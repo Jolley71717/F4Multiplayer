@@ -3234,14 +3234,16 @@ namespace Protocol
 	inline constexpr int PING_WORD_BURST = 4;
 
 	// A word about a player's last ping: what it means (PingGestures::Meaning by its number; one this version doesn't know
-	// reads as "look here"), or that it is gone. playerId: whose ping it is (ignored client -> server: a word is always
-	// about the sender's own).
+	// reads as "look here"), or that it is gone. playerId: whose word it is, and ping (ignored client -> server: always the
+	// sender's). about: 0, or whose ping the word answers instead: then it is ON_MY_WAY, which is said of no other.
 	struct PingWord
 	{
 		static constexpr std::uint8_t GONE = 255;
+		static constexpr std::uint8_t ON_MY_WAY = 254;
 
 		std::uint32_t playerId = 0;
 		std::uint8_t  word = 0;
+		std::uint32_t about = 0;
 
 		friend bool operator==(const PingWord&, const PingWord&) = default;
 	};
@@ -8100,6 +8102,7 @@ namespace Protocol
 		Writer w{ a_type };
 		w.U32(a_msg.playerId);
 		w.U8(a_msg.word);
+		w.U32(a_msg.about);
 		return w.Data();
 	}
 
@@ -8110,6 +8113,7 @@ namespace Protocol
 		PingWord msg;
 		msg.playerId = r.U32();
 		msg.word = r.U8();
+		msg.about = r.U32();
 		return r.Ok() && r.AtEnd() ? std::optional{ msg } : std::nullopt;
 	}
 

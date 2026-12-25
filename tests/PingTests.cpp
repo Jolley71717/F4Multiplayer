@@ -532,3 +532,67 @@ TEST("ping key: a tap is a tap within one frame and through a frame that hangs, 
 	CHECK(!opened.Look(true, false, true, start + 1s));
 	CHECK(!opened.Look(false, false, true, start + 2s));
 }
+
+TEST("ping rules: who answers a ping is kept with it, once each, and goes with it, with its next one or as they leave")
+{
+	using Protocol::PingWord;
+	PingRules::Board board;
+	const auto       now = PingRules::Clock::now();
+	const auto       answers = [&](std::uint32_t a_from, std::uint32_t a_about, std::uint8_t a_word = PingWord::ON_MY_WAY) { board.Word({ a_from, a_word, a_about }); };
+	answers(7, 4);  // no ping of theirs is up
+	CHECK(board.Marks().empty());
+	board.Add(Outside(PingKind::kSpot, 0, 0, ""), now);
+	const auto until = board.Marks().at(4).until;
+	answers(7, 4);
+	answers(9, 4);
+	answers(7, 4);                    // again
+	answers(4, 4);                    // their own
+	answers(8, 4, 1);                 // another word
+	answers(8, 4, PingWord::GONE);    // not theirs to take away
+	answers(8, 5);                    // of a player with none
+	REQUIRE(board.Marks().contains(4));
+	const auto& mark = board.Marks().at(4);
+	REQUIRE(mark.answers.size() == 2);
+	CHECK(mark.answers[0].playerId == 7);
+	CHECK(mark.answers[1].playerId == 9);
+	CHECK(mark.meaning == PingGestures::Meaning::kLook);
+	CHECK(mark.until == until);  // no longer up for it
+	CHECK(board.Answered(7, 4));
+	CHECK(!board.Answered(8, 4));
+	board.Forget(7);
+	CHECK(!board.Answered(7, 4));
+	CHECK(board.Answered(9, 4));
+	board.Word({ 4, 1 });  // what it means now: those on their way still are
+	CHECK(board.Answered(9, 4));
+	board.Add(Outside(PingKind::kSpot, 0, 0, ""), now + 1s);
+	CHECK(!board.Answered(9, 4));
+	answers(9, 4);
+	board.Word({ 4, PingWord::GONE });
+	CHECK(!board.Answered(9, 4));
+}
+
+TEST("ping rules: the crosshair picks the friend's mark nearest its middle, in our space, and never our own")
+{
+	const auto ray = PingRules::LookRay({ 0.0f, 0.0f, 100.0f }, 0.0f, 0.0f);  // along +y
+	std::map<std::uint32_t, PingRules::Mark> marks;
+	const auto put = [&](std::uint32_t a_player, float a_x, std::uint32_t a_worldspace = 0x3C) {
+		Protocol::Ping ping;
+		ping.playerId = a_player;
+		ping.worldspace = a_worldspace;
+		ping.x = a_x;
+		ping.y = 9000.0f;
+		ping.z = 75.0f;  // its mark hangs 25 over it, level with the ray
+		marks[a_player] = { .ping = ping };
+	};
+	const auto on = [&] { return PingRules::FriendsMark(ray, marks, 1, 0, 0x3C); };
+	CHECK(!on());
+	put(1, 0.0f);  // ours
+	put(2, 0.0f, 0x99);  // another worldspace
+	put(3, 900.0f);  // beside it
+	CHECK(!on());
+	put(4, 300.0f);
+	CHECK(on() == 4u);
+	put(5, -100.0f);
+	CHECK(on() == 5u);
+	CHECK(!PingRules::FriendsMark(ray, marks, 1, 0x1234, 0));  // we are indoors
+}

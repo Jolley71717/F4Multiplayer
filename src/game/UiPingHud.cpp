@@ -165,8 +165,11 @@ namespace UiPingHud
 				const auto  screen = RE::HUDMenuUtils::WorldPtToScreenPt3({ ping.mark.x, ping.mark.y, ping.mark.z });
 				const float dx = ping.x - feet.x;
 				const float dy = ping.y - feet.y;
-				state.marks.push_back({ ping.reading, Compass::MarkerColor(ping.pinger), ping.mark, { screen.x, screen.y, screen.z },
-					Text::Format("party.ping_meters", { { "m", PingRules::Meters(std::sqrt(dx * dx + dy * dy)) } }) });
+				auto        text = Text::Format("party.ping_meters", { { "m", PingRules::Meters(std::sqrt(dx * dx + dy * dy)) } });
+				if (ping.coming > 0) {
+					text = Text::Format("party.ping_coming", { { "where", text }, { "n", ping.coming } });
+				}
+				state.marks.push_back({ ping.reading, Compass::MarkerColor(ping.pinger), ping.mark, { screen.x, screen.y, screen.z }, std::move(text) });
 			}
 			return state;
 		}

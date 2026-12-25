@@ -78,7 +78,8 @@ game's own code can:
   a crash soak. `menu` opens and closes menus by message, but not the dialogue or the workshop menu: a
   conversation ends on its own, and workshop mode is `workshop enter` and `workshop exit`.
 - **The ping key and its marks**: `party ping|enemy|going` does what a tap, the second tap and a hold do; `pinghud` says how
-  many marks the movie shows and how many of them wait at the screen's edge.
+  many marks the movie shows and how many of them wait at the screen's edge. With the crosshair on a friend's mark `party ping`
+  answers it; `party` lists each ping with how many are on their way (`coming=`).
 - **The icons over friends in a menu** (off unless the ini has `bMenuIcons = true`; DESIGN.md, Menus):
   `menuicons` projects each friend's spot over the head as the icon would (where on the screen, how far,
   shown or not) and says what was drawn (`shown`, `made`, `writes`, `hides`). `menuicons layer <path>

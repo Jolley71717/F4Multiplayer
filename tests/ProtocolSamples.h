@@ -313,6 +313,7 @@ namespace ProtocolSamples
 		}
 		for (const auto type : { MT::kPingWord, MT::kPingWordOf }) {
 			s.push_back({ "PingWord", Encode(PingWord{ 1, 1 }, type), D(DecodePingWord) });
+			s.push_back({ "PingWord(answer)", Encode(PingWord{ 1, PingWord::ON_MY_WAY, 2 }, type), D(DecodePingWord) });
 			s.push_back({ "PingWord(gone)", Encode(PingWord{ 1, PingWord::GONE }, type), D(DecodePingWord) });
 		}
 		for (const auto type : { MT::kReportLine, MT::kLineSpoken }) {
