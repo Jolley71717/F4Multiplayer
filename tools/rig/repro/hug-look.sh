@@ -1,0 +1,40 @@
+#!/bin/bash
+# hug-look.sh: the first look at a hug made of the game's own animation files, and at a hand held at a place (dev commands idlefile and armpose, PR #1255).
+# CLAIM    `idlefile` plays CoupleHolding's files on an NPC, on our player and on a friend's stand-in, over and over, and `stop` ends them; `armpose` holds a hand.
+# SCENE    All in the friend's game, whose screen can be filmed: two NPCs of its own stand 39 units apart, looked at from the side.
+# RESULT   Clips and numbers for a person to judge; REPRO NO: every part was played and filmed. A set-up that fails is said and the next part goes on.
+cd "$(dirname "$0")" || exit 2
+. ./lib.sh
+REPRO_YES_EXIT=1; run_cap 780; need_session
+W=vm; BASE=${BASE:-001AE38D}; BAD=""; A=""; B=""; C='Actors\Character\Animations\Furniture\CoupleHolding'; V='Actors\Character\Animations\Furniture\HandingOutVaultSuit'
+bad() { BAD="$BAD $1;"; say "FAIL $1"; }
+back() { local r; dc $W "idlefile 14 stop" >/dev/null; dc $W "armpose 14 off" >/dev/null; for r in $A $B; do dc $W "armpose $r off" >/dev/null; dc $W "remove $r" >/dev/null; done; dc $W "pad unplug" >/dev/null; }
+on_end back
+film() { bash "$STAGE/film/vmrec.sh" "${2:-5}" >/dev/null 2>&1; sleep $((${2:-5} + 3)); scp -q -i "$VM_KEY" -o LogLevel=ERROR "$VM_SSH:C:/F4MP/rec.mp4" "$REPRO_OUT/$1.mp4" 2>/dev/null && say "clip $1: $REPRO_OUT/$1.mp4" || bad "no clip $1"; }
+play() { say "idlefile $1 ...\\$(tail -c 32 <<<"$2"): $(dc $W "idlefile $1 $2")"; }
+npc() { local r; r=$(dc $W "spawnenemies $BASE 1 400" | grep -oE 'ids=[0-9A-F]+' | cut -d= -f2); [ -n "$r" ] && { for c in "setav aggression 0" "setav confidence 4" "removefromallfactions" "stopcombat" "unequipall"; do dc $W "console $r.$c" >/dev/null; done; echo "$r"; }; }
+put() { dc $W "console $1.setpos x $2" >/dev/null; dc $W "console $1.setpos y $3" >/dev/null; dc $W "console $1.setpos z $Z" >/dev/null; dc $W "console $1.setangle z $4" >/dev/null; }
+hook() { rlog $W 1500 | grep 'IdleFile:' | tail -"$1" | cut -c1-200 | while read -r l; do say "$l"; done; }
+
+dc $W "god on" >/dev/null; dc $W "sneak off" >/dev/null; dc $W "draw off" >/dev/null; P=$(dc $W pos); X=$(field "$P" x); Y=$(field "$P" y); Z=$(awk -v z="$(field "$P" z)" 'BEGIN { printf "%.0f", z + 10 }')
+at() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.0f", a + b }'; }
+A=$(npc); B=$(npc); [ -n "$A" ] && [ -n "$B" ] || verdict VOID "no two NPCs were made"
+stand() { put $A "$(at "$X" 170)" "$(at "$Y" -20)" 0; put $B "$(at "$X" 175)" "$(at "$Y" 19)" 0; sleep 2; dc $W "pad stick r 0.2 0 100" >/dev/null; sleep 0.6; dc $W "pad unplug" >/dev/null; dc $W "turnto $A 300 aim" >/dev/null; sleep 1; }
+stand; say "two NPCs, looked at from the side: $(dc $W "refinfo $A" | grep -oE '(^| )(x|y|z|rz)=[^ ]*' | paste -sd' ' -) / $(dc $W "refinfo $B" | grep -oE '(^| )(x|y|z|rz)=[^ ]*' | paste -sd' ' -)"
+
+say "---- 1 and 3: the holding pair, both at once, then the pose, then the end"
+play $A "$C\\NPC1\\SyncIdle.hkx"; play $B "$C\\NPC2\\SyncIdle.hkx"; hook 2; film hold 8
+play $A "$C\\NPC1\\PoseA_Idle1.hkx"; play $B "$C\\NPC2\\PoseA_Idle1.hkx"; film pose 5
+for r in $A $B; do say "stop: $(dc $W "idlefile $r stop")"; done; film stopped 4
+play $A "Meshes\\$C\\NPC1\\SyncIdle.hkx"; film with-meshes 4; dc $W "idlefile $A stop" >/dev/null
+say "---- 4: handing out the suit"
+stand; play $A "$V\\NPC1\\SyncIdle.hkx"; play $B "$V\\NPC2\\SyncIdle.hkx"; film suit 6; for r in $A $B; do dc $W "idlefile $r stop" >/dev/null; done
+say "---- 5: a hand held at a place"
+stand; dc $W "armpose $A right $(at "$X" 170) $(at "$Y" 20) $(at "$Z" 110)" >/dev/null; sleep 2; say "$(dc $W armpose)"; film arm 5; say "$(dc $W armpose)"; say "off: $(dc $W "armpose $A off")"; film arm-off 4
+say "---- 2: on the host's stand-in, then on our own player"
+S=$(dc $W 'net status' | grep -oE 'puppet=FF[0-9A-F]+' | head -1 | cut -d= -f2); dc $W "turnto $S 300 aim" >/dev/null; sleep 1; play "$S" "$C\\NPC1\\SyncIdle.hkx"; film stand-in 5; say "stop: $(dc $W "idlefile $S stop")"
+dc $W "pad button rs 100" >/dev/null; sleep 1.5   # third person
+play 14 "$C\\NPC1\\SyncIdle.hkx"; film player 6; say "stop: $(dc $W "idlefile 14 stop")"; film player-stopped 4
+hook 9
+[ -z "$BAD" ] || verdict YES "$BAD"
+verdict NO "all parts were played and filmed: to be judged by eye"
