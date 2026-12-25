@@ -7224,7 +7224,7 @@ namespace Protocol
 	inline std::optional<NpcName> DecodeNpcName(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
-		r.U8();
+		r.Type();
 		NpcName msg;
 		msg.playerId = r.U32();
 		msg.refId = r.U32();
