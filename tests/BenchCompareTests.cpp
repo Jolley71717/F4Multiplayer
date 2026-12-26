@@ -31,6 +31,8 @@ namespace
 			bool          held = false;
 			bool          loose = false;
 			bool          listed = true;
+			bool          buildable = true;
+			bool          inBooks = false;  // our books of friends' pieces or drops hold its ID
 		};
 		std::map<std::uint32_t, Piece> pieces;
 		bool                           settled = true;
@@ -77,7 +79,27 @@ namespace
 		}
 
 		// The workshop's own event, as for a piece placed by hand.
-		void Placed(std::uint32_t a_id) { Tell(ItemOf(a_id, Protocol::WorkshopOp::kPlaced), pieces[a_id].handle); }
+		void Placed(std::uint32_t a_id)
+		{
+			if (BuiltWalk::Tells(Protocol::WorkshopOp::kPlaced, a_id, pieces[a_id].buildable)) {
+				TellPlaced(a_id);
+			}
+		}
+		// Pieces a script placed: no event tells of them, a look finds them.
+		void FindAll()
+		{
+			for (int i = 0; i < 10000 && friends.size() < pieces.size(); ++i) {
+				Frame();
+			}
+			Run(1s);
+		}
+		// Told by the walk over what was built before the session.
+		void Walked(std::uint32_t a_id)
+		{
+			compare.Walked(a_id, pieces[a_id].handle);
+			TellPlaced(a_id);
+		}
+		void TellPlaced(std::uint32_t a_id) { Tell(ItemOf(a_id, Protocol::WorkshopOp::kPlaced), pieces[a_id].handle); }
 
 		bool Settled(std::uint32_t) { return settled; }
 
@@ -103,10 +125,10 @@ namespace
 				return {};
 			}
 			const auto&        piece = it->second;
-			BenchCompare::Look look{ .handle = piece.handle, .base = piece.base, .loose = piece.loose };
+			BenchCompare::Look look{ .handle = piece.handle, .base = piece.base, .loose = piece.loose, .deleted = piece.deleted };
 			look.position[0] = piece.x;
 			seenDeleted += piece.deleted ? 1 : 0;
-			look.seen = piece.held ? Seen::kBusy : piece.deleted ? Seen::kDeleted : piece.off || !piece.listed ? Seen::kOff : Seen::kStands;
+			look.seen = piece.held ? Seen::kBusy : piece.deleted || piece.inBooks ? Seen::kDeleted : piece.off || !piece.listed || !piece.buildable ? Seen::kOff : Seen::kStands;
 			return look;
 		}
 
@@ -128,7 +150,7 @@ namespace
 			return true;
 		}
 		bool Container(const Protocol::WorkshopItem& a_item) { return a_item.base == CRATE; }
-		void Stays(const Protocol::WorkshopItem& a_item) { stay.push_back(a_item.refId); }
+		void Stays(const Protocol::WorkshopItem& a_item, std::uint32_t) { stay.push_back(a_item.refId); }
 		void Braked(std::uint32_t, std::size_t, std::size_t) { ++brakes; }
 		void Missing(const Protocol::WorkshopItem& a_item) { audit.push_back(a_item.refId); }
 
@@ -194,14 +216,110 @@ TEST("bench compare: a piece built by hand is told by its own event alone, also 
 	CHECK(world.told.size() == 2);
 }
 
+TEST("bench compare: a bed, stairs and walls our player placed never go for being off, unlinked, unread or in our books: only deleted")
+{
+	// A player's report: what the host built showed for the friends some ten seconds, then went, while it stood in the host's game.
+	World world;
+	for (std::uint32_t id = 0xFF001000; id < 0xFF001007; ++id) {
+		world.Build(id);
+		world.Placed(id);
+	}
+	world.Run(20s);  // all seen standing
+	world.pieces[0xFF001000].off = true;
+	world.pieces[0xFF001001].listed = false;
+	world.pieces[0xFF001002].buildable = false;
+	world.pieces[0xFF001003].inBooks = true;
+	world.pieces[0xFF001004].inBooks = true;
+	world.pieces[0xFF001004].handle = 77;  // made again with its area as well
+	world.pieces.erase(0xFF001005);
+	world.Run(90s);
+	CHECK(world.friends.size() == 7);
+	CHECK(world.compare.Gone() == 0);
+	CHECK(world.audit.empty());  // (the audit would call it gone 10 s later)
+	CHECK(world.stay.size() == 6);
+	world.pieces[0xFF001000].deleted = world.pieces[0xFF001003].deleted = true;
+	world.Run(40s);
+	CHECK(world.Told(SCRAPPED, 0xFF001000) == 1);
+	CHECK(world.Told(SCRAPPED, 0xFF001003) == 1);
+	CHECK(world.friends.size() == 5);
+}
+
+TEST("bench compare: a piece our player placed whose object a mod swaps is shown as the new one, never taken away")
+{
+	World world;
+	world.Build(0xFF001000);
+	world.Build(0xFF001001);
+	world.Placed(0xFF001000);
+	world.Placed(0xFF001001);
+	world.Run(1s);
+	world.pieces[0xFF001000].base = FLOOR;
+	world.Build(0xFF001001, FLOOR).off = true;  // another handle, and off
+	world.Run(60s);
+	CHECK(world.compare.Gone() == 0);
+	CHECK(world.friends[0xFF001000] == FLOOR);
+	CHECK(world.friends[0xFF001001] == WALL);
+}
+
+TEST("bench compare: a piece the look found is no copy of a friend's while it is the reference we reported")
+{
+	World world;
+	world.Build(0xFF001000);
+	world.Build(0xFF001001);
+	world.FindAll();
+	world.pieces[0xFF001000].inBooks = true;
+	world.pieces[0xFF001001].inBooks = true;
+	world.pieces[0xFF001001].handle = 77;  // the ID used again, for a copy
+	world.Run(60s);
+	CHECK(world.Told(SCRAPPED, 0xFF001000) == 0);
+	CHECK(world.Told(SCRAPPED, 0xFF001001) == 1);
+}
+
+TEST("bench compare: a piece built before the session stays while it is off or unlinked, and the audit judges it once it isn't in memory")
+{
+	World world;
+	for (std::uint32_t id = 0xFF001000; id < 0xFF001003; ++id) {
+		world.Build(id);
+		world.Walked(id);
+	}
+	world.Run(20s);
+	world.pieces[0xFF001000].off = true;
+	world.pieces[0xFF001001].listed = false;
+	world.pieces.erase(0xFF001002);
+	world.Run(60s);
+	CHECK(world.compare.Gone() == 0);
+	CHECK(world.audit == std::vector<std::uint32_t>{ 0xFF001002 });
+}
+
+TEST("bench compare: the audit never calls a piece gone that our player placed, unless the engine deleted it")
+{
+	using Keep = BenchCompare::Compare::Keep;
+	World world;
+	world.Build(0xFF001000);
+	world.Placed(0xFF001000);
+	const auto handle = world.pieces[0xFF001000].handle;
+	CHECK(world.compare.Keeps(0xFF001000, handle) == Keep::kStands);
+	CHECK(world.compare.Keeps(0xFF001000, 77) == Keep::kStands);  // made again with its area
+	CHECK(world.compare.Keeps(0xFF001000, 0) == Keep::kUnseen);  // not in memory
+	CHECK(world.compare.Keeps(0xFF001009, 5) == Keep::kNo);  // not reported since the load: an older save's
+	world.Build(0xFF001001);
+	world.Walked(0xFF001001);
+	CHECK(world.compare.Keeps(0xFF001001, world.pieces[0xFF001001].handle) == Keep::kStands);
+	CHECK(world.compare.Keeps(0xFF001001, 77) == Keep::kNo);
+	CHECK(world.compare.Keeps(0xFF001001, 0) == Keep::kNo);
+	world.pieces[0xFF001000].deleted = true;
+	while (world.seenDeleted == 0 && world.looks < 1000) {
+		world.Frame();
+	}
+	CHECK(world.compare.Keeps(0xFF001000, 0) == Keep::kNo);
+}
+
 TEST("bench compare: an old part a script deletes, switches off or unlinks goes for the friends too, and one switched on again is back")
 {
 	World world;
 	for (std::uint32_t id = 0xFF001000; id < 0xFF001005; ++id) {
 		world.Build(id);
-		world.Placed(id);
 	}
-	world.Run(1s);
+	world.FindAll();
 	world.pieces[0xFF001000].off = true;
 	world.pieces[0xFF001001].listed = false;
 	world.pieces[0xFF001002].deleted = true;
@@ -215,6 +333,100 @@ TEST("bench compare: an old part a script deletes, switches off or unlinks goes 
 	world.Run(40s);
 	CHECK(world.friends.size() == 3);
 	CHECK(world.told.size() == 9);
+}
+
+TEST("bench compare: a new settlement's few pieces, built by hand and never once read as standing, stay for the friends")
+{
+	// What the look misses in a piece it misses from the first look on, and under BRAKE_FROM pieces nothing else holds a scrap back.
+	World world;
+	for (std::uint32_t id = 0xFF001000; id < 0xFF001005; ++id) {
+		world.Build(id);
+		world.Placed(id);
+	}
+	world.pieces[0xFF001000].off = world.pieces[0xFF001001].off = true;
+	world.pieces[0xFF001002].listed = world.pieces[0xFF001003].listed = world.pieces[0xFF001004].listed = false;
+	world.Run(60s);
+	CHECK(world.friends.size() == 5);
+	CHECK(world.Told(SCRAPPED, 0xFF001000) == 0);
+	CHECK(world.stay.size() == 5);  // said once each
+	// Made again with its area (a new handle), it is no other piece for that.
+	world.pieces[0xFF001002].handle = 77;
+	world.Run(40s);
+	CHECK(world.friends.size() == 5);
+	// Seen standing once, it still goes by nothing but a deletion.
+	world.pieces[0xFF001000].off = false;
+	world.Run(20s);
+	world.pieces[0xFF001000].off = true;
+	world.pieces[0xFF001001].deleted = true;
+	world.Run(60s);
+	CHECK(world.Told(SCRAPPED, 0xFF001000) == 0);
+	CHECK(world.Told(SCRAPPED, 0xFF001001) == 1);
+	CHECK(world.friends.size() == 4);
+}
+
+TEST("bench compare: a script's piece our player moves is still a script's, and one placed by hand stays by hand")
+{
+	World world;
+	world.Build(0xFF001000);
+	world.Build(0xFF001002);
+	world.FindAll();
+	world.Build(0xFF001001);
+	world.Placed(0xFF001001);
+	for (const std::uint32_t id : { 0xFF001000, 0xFF001001 }) {
+		world.pieces[id].x = 300.0f;
+		world.Placed(id);  // moved by hand
+		world.pieces[id].off = true;
+	}
+	world.pieces[0xFF001002].x = 300.0f;  // moved by its script: a look tells of it
+	world.pieces[0xFF001002].handle = 77;  // and made again with its area
+	world.Run(40s);
+	CHECK(world.compare.MovedPieces() == 1);
+	world.pieces[0xFF001002].off = true;
+	world.Run(60s);
+	CHECK(world.Told(SCRAPPED, 0xFF001000) == 1);
+	CHECK(world.Told(SCRAPPED, 0xFF001001) == 0);
+	CHECK(world.Told(SCRAPPED, 0xFF001002) == 1);
+}
+
+TEST("bench compare: an armor rack, no turret or robot by its race, is neither told placed nor told gone")
+{
+	World world;
+	world.Build(0xFF001000).buildable = false;
+	world.Build(0xFF001001);
+	world.Placed(0xFF001000);
+	world.Placed(0xFF001001);
+	world.Run(60s);
+	CHECK(world.told.size() == 1);
+	CHECK(world.Told(PLACED, 0xFF001001) == 1);
+	// Told all the same, as 0.40 did, it is not scrapped while it stands.
+	world.TellPlaced(0xFF001000);
+	world.Run(60s);
+	CHECK(world.Told(SCRAPPED, 0xFF001000) == 0);
+	CHECK(world.friends.size() == 2);
+}
+
+TEST("built walk: only a placed piece of our own is held to what workshop mode builds")
+{
+	CHECK(BuiltWalk::Tells(PLACED, 0xFF001000, true));
+	CHECK(!BuiltWalk::Tells(PLACED, 0xFF001000, false));
+	CHECK(BuiltWalk::Tells(PLACED, 0x0001A2B3, false));  // the settlement's own, moved
+	CHECK(BuiltWalk::Tells(SCRAPPED, 0xFF001000, false));
+}
+
+TEST("bench compare: pieces never seen standing count toward too many at once")
+{
+	World world;
+	for (std::uint32_t i = 0; i < 20; ++i) {
+		world.Build(0xFF001000 + i).off = i < 11;
+		world.Placed(0xFF001000 + i);
+	}
+	world.Run(1s);
+	for (std::uint32_t i = 11; i < 14; ++i) {
+		world.pieces[0xFF001000 + i].off = true;
+	}
+	world.Run(60s);
+	CHECK(world.friends.size() == 20);
+	CHECK(world.brakes == 1);
 }
 
 TEST("bench compare: a part off or unlinked for seconds in the middle of a rebuild is left alone")
@@ -283,9 +495,8 @@ TEST("bench compare: every link of a workbench gone for a round takes nothing fr
 	World world;
 	for (std::uint32_t i = 0; i < 100; ++i) {
 		world.Build(0xFF001000 + i);
-		world.Placed(0xFF001000 + i);
 	}
-	world.Run(1s);
+	world.FindAll();
 	for (auto& [id, piece] : world.pieces) {
 		piece.listed = false;
 	}
@@ -333,9 +544,7 @@ TEST("bench compare: another object under a used ID takes the old one's place fo
 	World world;
 	world.Build(0xFF001000, WALL, 100.0f);
 	world.Build(0xFF001001, WALL, 100.0f);
-	world.Placed(0xFF001000);
-	world.Placed(0xFF001001);
-	world.Run(1s);
+	world.FindAll();
 	world.Build(0xFF001000, FLOOR, 100.0f);
 	world.pieces[0xFF001001].deleted = true;
 	while (world.seenDeleted == 0 && world.looks < 1000) {
@@ -373,7 +582,7 @@ TEST("bench compare: an area that unloads halfway takes nothing from the friends
 	World world;
 	for (std::uint32_t i = 0; i < 200; ++i) {
 		world.Build(0xFF001000 + i);
-		world.Placed(0xFF001000 + i);
+		world.Walked(0xFF001000 + i);
 	}
 	world.told.clear();
 	world.Frame();  // the round starts
@@ -475,13 +684,13 @@ TEST("bench compare: many parts taken away at once are looked at a last time a f
 	World world;
 	for (std::uint32_t i = 0; i < 500; ++i) {
 		world.Build(0xFF001000 + i);
-		world.Placed(0xFF001000 + i);
 	}
+	world.FindAll();
 	for (std::uint32_t i = 0; i < 200; ++i) {
 		world.pieces[0xFF001000 + i].off = true;
 	}
 	std::size_t most = 0;
-	for (int i = 0; i < 1500; ++i) {
+	for (int i = 0; i < 2000; ++i) {
 		world.looks = 0;
 		world.Frame();
 		most = (std::max)(most, world.looks);
@@ -529,8 +738,18 @@ TEST("bench compare: a crate whose object alone changes is the same reference an
 	CHECK(world.friends[0xFF001001] == FLOOR);
 	world.Build(0xFF001000, FLOOR);  // another reference under its ID
 	world.Run(40s);
+	CHECK(world.Told(SCRAPPED, 0xFF001000) == 0);  // our player's own: what is in it is worth more than the swap
+	CHECK(world.friends[0xFF001000] == CRATE);
+	world.pieces[0xFF001000].deleted = true;  // deleted, it goes, whatever object stands there
+	world.Run(40s);
 	CHECK(world.Told(SCRAPPED, 0xFF001000) == 1);
-	CHECK(world.friends[0xFF001000] == FLOOR);
+	World scripts;
+	scripts.Build(0xFF001000, CRATE);
+	scripts.FindAll();
+	scripts.Build(0xFF001000, FLOOR);
+	scripts.Run(40s);
+	CHECK(scripts.Told(SCRAPPED, 0xFF001000) == 1);
+	CHECK(scripts.friends[0xFF001000] == FLOOR);
 }
 
 TEST("bench compare: with as many pieces known as the server keeps, one more isn't reported again every round")
