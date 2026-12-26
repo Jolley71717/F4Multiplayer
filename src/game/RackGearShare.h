@@ -9,6 +9,7 @@
 #include <map>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -20,6 +21,7 @@
 // is never with two players:
 //  - a copy is dressed only while it is shut and alive, and emptied, or taken away and made again, when it is not;
 //  - what gets out of it all the same is taken back from whoever has it, but only that (Judge);
+//  - what someone puts into one, dressed or bare, goes back to them before the copy is next emptied (Moves, JudgeReturn);
 //  - no save holds a dressed copy (BeforeSave), nor the record its cell's unload writes of one (Gone).
 namespace RackGearShare
 {
@@ -227,6 +229,76 @@ namespace RackGearShare
 		return only ? Taking{ Take::kTake, *only, count } : Taking{ Take::kUnsure };
 	}
 
+	// Someone put a_count of a_item into a copy that has a_given of ours on it (a bare one: nothing), and its stacks of it are
+	// a_stacks now: the number of the one that goes back to them. Ours is worn, so one with other mods than ours is theirs for
+	// certain; else one that is not worn, which is the same thing. None: there is none that isn't ours.
+	[[nodiscard]] inline std::optional<std::uint32_t> JudgeReturn(const std::vector<Given>& a_given, std::uint32_t a_item, std::int32_t a_count, const std::vector<Stack>& a_stacks)
+	{
+		if (a_count <= 0) {
+			return std::nullopt;
+		}
+		const auto ours = std::ranges::find(a_given, a_item, &Given::item);
+		for (const bool certain : { true, false }) {
+			for (std::uint32_t i = 0; i < a_stacks.size(); ++i) {
+				const auto& stack = a_stacks[i];
+				const bool  notTheirs = certain ? ours != a_given.end() && stack.mods == ours->mods : stack.marked;
+				if (!notTheirs && stack.count >= static_cast<std::uint32_t>(a_count)) {
+					return i;
+				}
+			}
+		}
+		return std::nullopt;
+	}
+
+	// Something that got out of a copy, or into one, as the game said it.
+	struct Move
+	{
+		std::uint32_t copy = 0;
+		std::uint32_t other = 0;  // who has it, or put it in; 0: the world
+		std::uint32_t item = 0;
+		std::int32_t  count = 0;
+		std::uint32_t ref = 0;    // the reference made of it, when it lies in the world
+		bool          in = false;
+
+		bool operator==(const Move&) const = default;
+	};
+
+	// The copies watched, every one that stands, dressed or bare, and what moved at them until it is put right. The caller locks.
+	class Moves
+	{
+	public:
+		static constexpr std::size_t MAX = 256;
+
+		void Watch(std::unordered_set<std::uint32_t> a_copies) { copies = std::move(a_copies); }
+		void WatchToo(std::uint32_t a_copy) { copies.insert(a_copy); }
+
+		// The game moved a_count of a_item from one inventory to another (0: nowhere, or the world as a_ref). True: at a copy.
+		bool Note(std::uint32_t a_from, std::uint32_t a_to, std::uint32_t a_item, std::int32_t a_count, std::uint32_t a_ref)
+		{
+			const bool out = copies.contains(a_from);
+			if (!out && !copies.contains(a_to)) {
+				return false;
+			}
+			const auto other = out ? a_to : a_from;
+			if (a_count > 0 && (other != 0 || (out && a_ref != 0)) && moves.size() < MAX) {
+				moves.push_back({ .copy = out ? a_from : a_to, .other = other, .item = a_item, .count = a_count, .ref = a_ref, .in = !out });
+			}
+			return true;
+		}
+
+		[[nodiscard]] std::vector<Move> Take() { return std::exchange(moves, {}); }
+		[[nodiscard]] std::size_t       Watched() const { return copies.size(); }
+		void                            Clear()
+		{
+			copies.clear();
+			moves.clear();
+		}
+
+	private:
+		std::unordered_set<std::uint32_t> copies;
+		std::vector<Move>                 moves;
+	};
+
 	// ---- The copies we dressed -------------------------------------------------------------------------------
 
 	// A copy as it is now.
@@ -330,6 +402,12 @@ namespace RackGearShare
 		{
 			const auto it = copies.find(a_id);
 			return it != copies.end() ? &it->second : nullptr;
+		}
+		// What is on it of ours; nothing on a bare one.
+		[[nodiscard]] std::vector<Given> GivenOf(std::uint32_t a_id) const
+		{
+			const auto it = copies.find(a_id);
+			return it != copies.end() ? it->second.given : std::vector<Given>{};
 		}
 		void Forget(std::uint32_t a_id) { copies.erase(a_id); }
 

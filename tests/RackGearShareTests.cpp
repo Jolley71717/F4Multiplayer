@@ -224,6 +224,87 @@ TEST("rack gear: only what we gave is taken back, never more, never twice")
 	CHECK(Judge(two, HELMET, 2, { { 1, {} } }).what == Take::kUnsure);
 }
 
+TEST("rack gear: what is put into a bare copy goes back before the copy is dressed")
+{
+	constexpr std::uint32_t PLAYER = 0x14;
+	Dressed                 book;
+	RackGearShare::Moves    moves;
+	moves.Watch({ COPY });  // it stands, bare
+	const auto want = Wearing(RACK, { HELMET });
+
+	// A script takes our player's helmet, the very kind the rack wears, and puts it in.
+	std::uint32_t pockets = 0;
+	std::uint32_t inCopy = 1;
+	CHECK(moves.Note(PLAYER, COPY, HELMET, 1, 0));
+
+	// A look: the moves first, then the dressing, which empties the copy.
+	const auto look = [&](Clock::time_point a_at) {
+		for (const auto& move : moves.Take()) {
+			CHECK((move == RackGearShare::Move{ .copy = COPY, .other = PLAYER, .item = HELMET, .count = 1, .in = true }));
+			std::vector<Stack> stacks;
+			if (book.Size() != 0) {
+				stacks.push_back({ 1, {}, true });  // ours, worn
+			}
+			stacks.push_back({ inCopy, {} });
+			const auto back = RackGearShare::JudgeReturn(book.GivenOf(COPY), move.item, move.count, stacks);
+			REQUIRE(back);
+			CHECK(*back == stacks.size() - 1);
+			--inCopy;
+			++pockets;
+		}
+		if (book.Next(COPY, GOOD, &want, a_at) == Step::kDress) {
+			CHECK(inCopy == 0);  // nothing of theirs goes with the emptying
+			Dress(book, COPY, a_at);
+		}
+	};
+	look(START);
+	CHECK(book.Size() == 1);
+	CHECK(pockets == 1);
+
+	// And once it is dressed, as before: ours stays on it.
+	--pockets;
+	++inCopy;
+	CHECK(moves.Note(PLAYER, COPY, HELMET, 1, 0));
+	look(START + 5s);
+	CHECK(pockets == 1);
+	CHECK(book.Size() == 1);
+	CHECK(moves.Take().empty());
+}
+
+TEST("rack gear: only moves at a copy that stands are noted, and only those someone made")
+{
+	RackGearShare::Moves moves;
+	CHECK(!moves.Note(0x14, COPY, HELMET, 1, 0));
+	moves.WatchToo(COPY);  // just made
+	CHECK(moves.Watched() == 1);
+	CHECK(moves.Note(0x14, COPY, HELMET, 1, 0));
+	CHECK(!moves.Note(0x14, COPY + 1, HELMET, 1, 0));
+	CHECK(moves.Note(0, COPY, HELMET, 1, 0));  // from nowhere: nobody misses it
+	CHECK(moves.Note(COPY, 0, HELMET, 1, 0));  // used up
+	CHECK(moves.Take().size() == 1);
+	CHECK(moves.Note(COPY, 0, HELMET, 1, 0xFF000B00));  // into the world
+	CHECK(!moves.Take().front().in);
+	for (std::size_t i = 0; i < RackGearShare::Moves::MAX + 5; ++i) {
+		moves.Note(0x14, COPY, HELMET, 1, 0);
+	}
+	CHECK(moves.Take().size() == RackGearShare::Moves::MAX);
+	moves.Clear();
+	CHECK(!moves.Note(0x14, COPY, HELMET, 1, 0));
+}
+
+TEST("rack gear: what goes back is never ours")
+{
+	const std::vector<Given> given{ { HELMET, 1, { MOD_A } } };
+	CHECK(RackGearShare::JudgeReturn(given, HELMET, 1, { { 1, { MOD_A }, true }, { 1, { MOD_B } } }) == 1u);
+	CHECK(RackGearShare::JudgeReturn(given, HELMET, 1, { { 1, { MOD_A }, true }, { 1, { MOD_A } } }) == 1u);
+	// Ours came off it: the one with other mods is theirs, wherever it lies.
+	CHECK(RackGearShare::JudgeReturn(given, HELMET, 1, { { 1, { MOD_A } }, { 1, { MOD_B } } }) == 1u);
+	CHECK(!RackGearShare::JudgeReturn(given, HELMET, 1, { { 1, { MOD_A }, true } }));
+	CHECK(!RackGearShare::JudgeReturn(given, HELMET, 2, { { 1, { MOD_B } } }));
+	CHECK(!RackGearShare::JudgeReturn(given, HELMET, 0, { { 1, { MOD_B } } }));
+	CHECK(RackGearShare::JudgeReturn({}, CHEST, 3, { { 3, {} } }) == 0u);
+}
+
 TEST("rack gear: a copy whose cell unloads dressed has its record dropped, and is made again")
 {
 	Dressed book;

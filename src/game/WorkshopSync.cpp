@@ -2289,6 +2289,8 @@ namespace WorkshopSync
 			return emptied;
 		}
 
+		void WatchRack(const Copy& a_copy);  // with the armor racks, below
+
 		// Whether a copy of the piece may stand here (see WorkshopApply::Placeable).
 		WorkshopApply::Placeable CanPlace(const Protocol::WorkshopItem& a_item)
 		{
@@ -2599,6 +2601,7 @@ namespace WorkshopSync
 			void Keep(const Copy& a_copy, const Protocol::WorkshopItem& a_item)
 			{
 				NoteCopy(a_copy, a_item.workshop, a_item.playerId);
+				WatchRack(a_copy);
 				if (const auto ref = Live(a_copy)) {
 					BlockInteraction(*ref);
 				}
@@ -13611,21 +13614,10 @@ namespace WorkshopSync
 		std::uint32_t           rackGearLogged = 0;
 		constexpr std::uint32_t RACK_GEAR_LOG_MAX = 64;
 
-		// Something that got out of a dressed copy, or into one, from the event's thread.
-		struct RackMove
-		{
-			std::uint32_t copy = 0;
-			std::uint32_t other = 0;  // who has it, or put it in; 0: the world
-			std::uint32_t item = 0;
-			std::int32_t  count = 0;
-			std::uint32_t ref = 0;    // the reference made of it, when it lies in the world
-			bool          in = false;
-		};
-		constexpr std::size_t             MAX_RACK_MOVES = 256;
-		std::mutex                        rackMovesLock;
-		std::unordered_set<std::uint32_t> rackIds;    // the dressed copies (under rackMovesLock)
-		std::vector<RackMove>             rackMoves;  // (under rackMovesLock)
-		std::atomic<std::uint32_t>        rackIdCount{ 0 };
+		// What got out of a copy, or into one, from the event's thread (RackGearShare::Moves).
+		std::mutex                 rackMovesLock;
+		RackGearShare::Moves       rackMoves;           // (under rackMovesLock)
+		std::atomic<std::uint32_t> racksWatched{ 0 };   // how many copies it watches: none, and an event asks no lock
 
 		// Above 0 while our own code changes what a copy, or someone who took from one, holds. The game says each change on the
 		// thread that makes it, in the call.
@@ -13638,17 +13630,35 @@ namespace WorkshopSync
 			RackWork& operator=(const RackWork&) = delete;
 		};
 
-		void WatchRacks()
+		// Every copy that stands is watched, dressed or bare: what is put into a bare one would go as it is next dressed.
+		void WatchRacks(std::unordered_set<std::uint32_t> a_standing)
 		{
-			std::unordered_set<std::uint32_t> ids;
 			racksDressed.Each([&](std::uint32_t a_id, const RackGearShare::Dressed::Copy& a_copy) {
 				if (!a_copy.given.empty()) {
-					ids.insert(a_id);
+					a_standing.insert(a_id);  // one waiting to be deleted, too
 				}
 			});
 			std::scoped_lock l{ rackMovesLock };
-			rackIdCount = static_cast<std::uint32_t>(ids.size());
-			rackIds = std::move(ids);
+			rackMoves.Watch(std::move(a_standing));
+			racksWatched = static_cast<std::uint32_t>(rackMoves.Watched());
+		}
+
+		// A copy just made, or found: from now on, not from the next look.
+		void WatchRack(const Copy& a_copy)
+		{
+			if (a_copy.id != 0 && IsRackBase(RE::TESForm::GetFormByID(a_copy.base))) {
+				std::scoped_lock l{ rackMovesLock };
+				rackMoves.WatchToo(a_copy.id);
+				racksWatched = static_cast<std::uint32_t>(rackMoves.Watched());
+			}
+		}
+
+		// None any more: the session ends, or the world goes.
+		void ForgetRackMoves()
+		{
+			std::scoped_lock l{ rackMovesLock };
+			rackMoves.Clear();
+			racksWatched = 0;
 		}
 
 		void ForgetRackGear(const Key& a_key) { racksHeard.Forget(a_key); }
@@ -13658,21 +13668,18 @@ namespace WorkshopSync
 		// What got out of the copies, or into them, put right (RackGearShare::Judge). Before anything is emptied or let go.
 		void SettleRackMoves()
 		{
-			std::vector<RackMove> moves;
+			std::vector<RackGearShare::Move> moves;
 			{
 				std::scoped_lock l{ rackMovesLock };
-				moves.swap(rackMoves);
+				moves = rackMoves.Take();
 			}
 			const RackWork ours;
 			for (const auto& move : moves) {
-				const auto copy = racksDressed.Find(move.copy);
-				if (!copy) {
-					continue;
-				}
+				const auto given = racksDressed.GivenOf(move.copy);
 				if (move.in) {
 					const RE::NiPointer<RE::TESObjectREFR> rack{ SaveGuard::LookUp<RE::TESObjectREFR>(move.copy) };
 					const RE::NiPointer<RE::TESObjectREFR> from{ SaveGuard::LookUp<RE::TESObjectREFR>(move.other) };
-					const bool back = rack && Equipment::ReturnFromRack(rack->As<RE::Actor>(), from.get(), copy->given, move.item, move.count);
+					const bool back = rack && Equipment::ReturnFromRack(rack->As<RE::Actor>(), from.get(), given, move.item, move.count);
 					rackGearReturned += back ? 1 : 0;
 					REX::WARN("WorkshopSync: {} of {:08X} put into copy {:08X}, a friend's armor rack, by {:08X}: {}", move.count, move.item, move.copy, move.other,
 						back ? "given back" : "not found in it");
@@ -13681,12 +13688,12 @@ namespace WorkshopSync
 				RackGearShare::Taking taking;
 				if (move.other != 0) {
 					const RE::NiPointer<RE::TESObjectREFR> holder{ SaveGuard::LookUp<RE::TESObjectREFR>(move.other) };
-					taking = Equipment::TakeBackRackGear(holder.get(), copy->given, move.item, move.count);
+					taking = Equipment::TakeBackRackGear(holder.get(), given, move.item, move.count);
 				} else if (const RE::NiPointer<RE::TESObjectREFR> loose{ SaveGuard::LookUp<RE::TESObjectREFR>(move.ref) };
-						   loose && loose->IsCreated() && !loose->IsDeleted() && BaseIdOf(*loose) == move.item && std::ranges::contains(copy->given, move.item, &RackGearShare::Given::item)) {
+						   loose && loose->IsCreated() && !loose->IsDeleted() && BaseIdOf(*loose) == move.item && std::ranges::contains(given, move.item, &RackGearShare::Given::item)) {
 					Bury(*loose);
 					taking = { RackGearShare::Take::kTake, 0, move.count };
-				} else {
+				} else if (std::ranges::contains(given, move.item, &RackGearShare::Given::item)) {
 					taking = { RackGearShare::Take::kUnsure };
 				}
 				if (taking.what == RackGearShare::Take::kNotOurs) {
@@ -13885,7 +13892,7 @@ namespace WorkshopSync
 			SettleRackMoves();
 			racksDressed.BeforeSave(RackThere, DropRackRecord, EmptyRack, TakeOutRack, Clock::now());
 			racksDressed.SaveDone();
-			WatchRacks();
+			ForgetRackMoves();
 		}
 
 		// Held as the rack's own script holds it (still, no target, its head too), its activation blocked with no event sent for
@@ -13940,7 +13947,7 @@ namespace WorkshopSync
 				}
 				dressed |= DressRackCopy(key, copy, *actor, shut, !dressed, a_now);
 			}
-			WatchRacks();
+			WatchRacks(std::move(racks));
 			rackHolds.Keep([&](std::uint32_t a_id) { return racks.contains(a_id); });
 		}
 
@@ -15356,11 +15363,7 @@ namespace WorkshopSync
 		ForgetOwnPieces("loading");
 		buriedBook.Clear();  // the world going: none of its ids is looked up again (a long load lets frames run)
 		racksDressed.Clear();
-		WatchRacks();
-		{
-			std::scoped_lock m{ rackMovesLock };
-			rackMoves.clear();
-		}
+		ForgetRackMoves();
 		std::scoped_lock l{ litLock };
 		litCopies.clear();
 	}
@@ -15422,7 +15425,7 @@ namespace WorkshopSync
 		damageReporter.SendAll();
 		rackReporter.Clear();  // the loaded world's racks are read anew
 		racksDressed.Clear();  // the save held none dressed, and the numbers name other things now
-		WatchRacks();
+		ForgetRackMoves();
 		damageMirror.Invalidate();
 		copiesLost.clear();
 		graphsTold.Clear();  // the copies' graphs are made anew, and an address may come back for another
@@ -15518,26 +15521,17 @@ namespace WorkshopSync
 		if (rackWork > 0) {
 			return true;
 		}
-		if (rackIdCount.load() == 0) {
+		if (racksWatched.load() == 0) {
 			return false;
 		}
 		std::scoped_lock l{ rackMovesLock };
-		const bool       out = rackIds.contains(a_from);
-		if (!out && !rackIds.contains(a_to)) {
-			return false;
-		}
-		const auto other = out ? a_to : a_from;
-		if (a_count > 0 && (other != 0 || (out && a_ref != 0)) && rackMoves.size() < MAX_RACK_MOVES) {
-			rackMoves.push_back({ .copy = out ? a_from : a_to, .other = other, .item = a_item, .count = a_count, .ref = a_ref, .in = !out });
-		}
-		return true;
+		return rackMoves.Note(a_from, a_to, a_item, a_count, a_ref);
 	}
 
 	void BeforeSaveRacks()
 	{
 		SettleRackMoves();
 		const auto saved = racksDressed.BeforeSave(RackThere, DropRackRecord, EmptyRack, TakeOutRack, Clock::now());
-		WatchRacks();
 		if (saved.emptied + saved.takenOut + saved.dropped > 0) {
 			REX::INFO("WorkshopSync: the save holds no friend's armor rack dressed: {} emptied, {} taken away, {} unloaded ones' records dropped", saved.emptied, saved.takenOut, saved.dropped);
 		}

@@ -8809,7 +8809,8 @@ and move requests:
   - What leaves it all the same (the game's own container event says what, how many and for whom) is taken back from that
     inventory alone: that item, at most that count, from the one stack with the mods we gave it that is not worn, named, a
     favorite or a quest's (`Judge`). Where no stack or more than one fits, nothing is taken: counted (`unsure=`) and logged.
-    What someone puts into a copy goes back to them.
+    What someone puts into a copy goes back to them, before the copy is next emptied: every standing copy is watched for
+    it, a bare one too (`Moves`).
   - No save holds a dressed copy: each is emptied before any save is written, one the game won't empty is taken away, and
     all are dressed again after. One whose cell unloads dressed has the record its cell keeps of it dropped, as a buried
     piece's is, and is made again when the cell loads (`BeforeSave`, `Gone`). Leaving a session empties them all first.

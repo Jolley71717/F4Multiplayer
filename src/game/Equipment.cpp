@@ -2015,20 +2015,12 @@ namespace Equipment
 		if (!a_copy || !a_to || !object || a_count <= 0) {
 			return false;
 		}
-		const auto ours = std::ranges::find(a_given, a_item, &RackGearShare::Given::item);
-		const auto stacks = RackStacksOf(a_copy, a_item);
-		// Ours is worn. One with other mods than ours is theirs for certain; else any that is not worn, which is the same thing.
-		for (const bool certain : { true, false }) {
-			for (std::uint32_t i = 0; i < stacks.size(); ++i) {
-				const auto& stack = stacks[i];
-				if (stack.count < static_cast<std::uint32_t>(a_count) || (certain ? ours != a_given.end() && stack.mods == ours->mods : stack.marked)) {
-					continue;
-				}
-				InventoryStacks::RemoveStack(a_copy, { .object = object, .stack = i, .count = a_count }, a_to);
-				return true;
-			}
+		const auto stack = RackGearShare::JudgeReturn(a_given, a_item, a_count, RackStacksOf(a_copy, a_item));
+		if (!stack) {
+			return false;
 		}
-		return false;
+		InventoryStacks::RemoveStack(a_copy, { .object = object, .stack = *stack, .count = a_count }, a_to);
+		return true;
 	}
 
 	bool BipedHolds(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items)

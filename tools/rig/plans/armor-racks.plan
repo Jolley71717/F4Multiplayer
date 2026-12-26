@@ -3,7 +3,8 @@
 # the dressed one's copy must wear the same armor: a press opens nothing, an item menu opened on it all the same moves
 # nothing, and what a console command takes out of it is taken back, the friend's own suit left alone. The host's own rack
 # still opens and keeps its gear. Then the same after the friend goes away and comes back, and after the friend saves and
-# loads: the save holds no dressed copy. Last, the host bares the rack, and so is the copy.
+# loads: the save holds no dressed copy. Then the host bares the rack, and so is the copy. Last, real play: the host opens the
+# rack with a real key, puts the suit on it from its menu with the controller and takes it off again; the copy follows both.
 # On a release (0.40.2 was seen) the friend has no copy at all, and the step copies fails.
 # Form ids: DLCworkshop02.esm is at load index 3 on both rig machines. 030008AC and 030008B3 the two armor racks, 0001EED7 the
 # Vault 111 suit.
@@ -52,6 +53,16 @@ expect reply '3d=true' -- and the friend's copies still stand
 expect reply 'deleted=false disabled=false'
 dc vm refinfo $CB
 expect reply 'deleted=false disabled=false'
+
+step put-in-bare
+dc vm console player.additem 0001F276 7 -- set-up: something of the friend's own
+wait 2
+set HAD vm 'contents 14' '0001F276x([0-9]+)'
+dc vm console player.removeitem 0001F276 7 $CB -- into the bare copy, past every lock, as a script could
+wait 3
+dc vm contents 14
+expect reply '0001F276x$HAD( |,|$)' -- given back
+expect vm has '7 of 0001F276 put into copy $CB, a friend.s armor rack, by 00000014: given back'
 
 step gear
 dc host console $A.additem 0001EED7 1 -- set-up: the Vault 111 suit on the host's rack
@@ -158,6 +169,20 @@ expect reply '0001EED7x1' -- the suit is on the host's rack still
 step bared
 dc host console $A.removeallitems 14
 until vm 'contents $CA3' '(empty|no inventory)' 20 -- and the copy with it
+wait 1
+enduntil
+
+step real-play
+run repro/rack-dress.sh $A on -- the host's own hands: a real key, then the pad in the rack's menu
+expect exit 0
+until vm 'contents $CA3' '0001EED7x1' 20 -- the friend sees the suit go on
+wait 1
+enduntil
+dc vm wsstatus
+expect reply 'armorRacks\(copies=2 .*dressed=1 '
+run repro/rack-dress.sh $A off
+expect exit 0
+until vm 'contents $CA3' '(empty|no inventory)' 20 -- and come off
 wait 1
 enduntil
 
