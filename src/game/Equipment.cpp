@@ -783,15 +783,18 @@ namespace Equipment
 			return false;
 		}
 
-		// Taken off quietly, else by the console as before (its sound, counted by ClickWatch). Whether it went quietly.
+		// Taken off quietly, else, still worn, by the console (its sound, counted by ClickWatch). Whether it went quietly. By
+		// what the copy wears, never by UnequipQuietly's answer (GearPlan::TakeOff). The engine clears the stack's equipped
+		// flag before it returns (Actor::UnequipObject, +CADEB0, ID 2230479), as the call is not a queued one.
 		bool UnequipOnCopy(RE::Actor* a_actor, std::uint32_t a_item)
 		{
-			if (UnequipQuietly(a_actor, a_item)) {
-				return true;
-			}
-			ClickWatch::Note(ClickRates::Source::kEquip);
-			ConsoleQueue::Run(std::format("{:08X}.unequipitem {:08X}", a_actor->GetFormID(), a_item));
-			return false;
+			return GearPlan::TakeOff(
+				[&] { UnequipQuietly(a_actor, a_item); },
+				[&] { return FindStackOf(a_actor, a_item, true).has_value(); },
+				[&] {
+					ClickWatch::Note(ClickRates::Source::kEquip);
+					ConsoleQueue::Run(std::format("{:08X}.unequipitem {:08X}", a_actor->GetFormID(), a_item));
+				});
 		}
 
 		std::uint32_t quietEquips = 0;  // dressings' equips and unequips the engine took without its sound
