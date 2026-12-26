@@ -142,6 +142,9 @@ namespace EngineIds
 		// WorkshopMenu's constructor and what follows it, up to 1.11.169: the movie is loaded with one scale mode, which later
 		// versions pick by the screen's shape (62 bytes more at +1FE). The menu's fields and every call after it are the same.
 		KnownCode{ 2224973, 0x4BB5100579B8EB1B },
+		// The console command by its number (+5BA080), up to 1.11.191: the list has one command fewer, and its length is a number
+		// in this code, which CommonLibF4 reads from here (SCRIPT_FUNCTION). Every other instruction is the same.
+		KnownCode{ 2204350, 0xBBDBDADA24BEDDEE },
 	};
 
 	// A hook's place that such a change moved to a piece of its function that HookChain::Site doesn't search. Taken only when the
@@ -176,23 +179,29 @@ namespace EngineIds
 
 	// Next-gen's functions keep the Anniversary's numbers but for these few, most of its global data and types do not. Each
 	// number was found by its neighbours in 1.10.980's and 1.10.984's Address Library files (the same distances in the
-	// same order), or by its class for a vtable or type, and EngineCheck takes none on trust.
+	// same order), or by its class for a vtable or type, or is the one CommonLibF4 states for that family, and EngineCheck
+	// takes none on trust.
 	inline constexpr std::array FAMILY_IDS{
 		FamilyId{ 4471522, 2193197 },
 		FamilyId{ 4471693, 2189084 },
 		FamilyId{ 4477212, 2194967 },
 		FamilyId{ 4484191, 2228908 },
+		FamilyId{ 4491359, 2268339 },
 		FamilyId{ 4494126, 2285936 },
 		FamilyId{ 4494254, 2287430 },
 		FamilyId{ 4796064, 2688800 },
 		FamilyId{ 4796065, 2688801 },
+		FamilyId{ 4796078, 2688814 },
 		FamilyId{ 4796135, 2688883 },
 		FamilyId{ 4796160, 2688869 },
 		FamilyId{ 4796297, 2689007 },
 		FamilyId{ 4796298, 0 },
 		FamilyId{ 4796306, 0 },
+		FamilyId{ 4796312, 2689026 },
 		FamilyId{ 4796314, 2689028 },
 		FamilyId{ 4796372, 2689086 },
+		FamilyId{ 4796373, 2689087 },
+		FamilyId{ 4796374, 2689088 },
 		FamilyId{ 4796375, 2689089 },
 		FamilyId{ 4796377, 2689091 },
 		FamilyId{ 4796378, 2689092 },
@@ -201,7 +210,9 @@ namespace EngineIds
 		FamilyId{ 4796421, 2689135 },
 		FamilyId{ 4796464, 2689177 },
 		FamilyId{ 4796465, 2689178 },
+		FamilyId{ 4796466, 2689179 },
 		FamilyId{ 4796476, 2689189 },
+		FamilyId{ 4796477, 2689190 },
 		FamilyId{ 4796566, 2689279 },
 		FamilyId{ 4796586, 2689299 },
 		FamilyId{ 4796889, 2689600 },
@@ -240,11 +251,13 @@ namespace EngineIds
 		FamilyId{ 4798248, 2690955 },
 		FamilyId{ 4798287, 2690994 },
 		FamilyId{ 4798289, 2690996 },
+		FamilyId{ 4799238, 2691945 },
 		FamilyId{ 4799306, 2692013 },
 		FamilyId{ 4799307, 2692014 },
 		FamilyId{ 4799854, 2692562 },
 		FamilyId{ 4800802, 2693510 },
 		FamilyId{ 4804507, 2697132 },
+		FamilyId{ 4807767, 2694300 },
 		FamilyId{ 4818455, 2725673 },
 		FamilyId{ 4826539, 267421 },
 		FamilyId{ 4826540, 925390 },

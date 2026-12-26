@@ -14,10 +14,9 @@
 //   +128 the lock of the layers (owner thread, then count at +12C), taken before the first one wherever both are held
 //   +130 the layers' masks, +148 who holds them, +160 their names
 //
-// CommonLibF4's class says the same in its comments, but compiles otherwise: its singleton base is empty and its locks need
-// only 4-byte alignment, so everything from +110 to +12F sits 4 bytes too low there, until the first array is aligned to 8
-// again. A mask read through it is its neighbour, and its layerLock lies over the forced other events and the owner of
-// the game's own lock. So those are never read or locked through it, only through InputLayers.h (which asserts both).
+// CommonLibF4's class compiled otherwise until the plugin moved to the Dear-Modding-FO4 fork: everything from +110 to +12F
+// sat 4 bytes too low there. It has these offsets now. The plugin still reads and locks them only through InputLayers.h,
+// whose source asserts that the two agree.
 //
 // No game calls, unit tested.
 namespace InputLayers

@@ -1,4 +1,5 @@
 ﻿#include "DevCommands.h"
+#include "Runtime.h"
 
 #include "Config.h"
 #include "BugReport.h"
@@ -115,6 +116,7 @@
 #include "game/WeaponFire.h"
 #include "game/VirtualPad.h"
 #include "game/FriendBot.h"
+#include "game/WeaponOut.h"
 #include "game/WindowFocus.h"
 #include "game/WorkshopResources.h"
 #include "game/WorkshopSync.h"
@@ -1771,7 +1773,7 @@ namespace DevCommands
 				// What our last state carried (Session::LastSentFacing): the body friends are shown, in first person not our own.
 				const auto  sent = Session::LastSentFacing();
 				trace.rows.push_back(std::format("{},sme,{:.2f},{:.2f},{:.2f},{:.2f},{:.1f},{:.4f},{:.4f},{},{},{},{:X},{:.2f},{:.4f},{}", ms, p.x, p.y, p.z, player->data.angle.z * 57.29578f, speed, dirGraph, dirReal,
-					first ? 1 : 0, player->GetWeaponMagicDrawn() ? 1 : 0, player->IsSneaking() ? 1 : 0,
+					first ? 1 : 0, WeaponOut(*player) ? 1 : 0, player->IsSneaking() ? 1 : 0,
 					static_cast<std::uint16_t>(static_cast<const RE::ActorState&>(*player).moveMode),
 					sent ? sent->heading * 57.29578f : -1000.0f, sent ? sent->direction : -1.0f, sent && sent->shaped ? 1 : 0));
 			}
@@ -2031,7 +2033,7 @@ namespace DevCommands
 				return "error: no such actor";
 			}
 			// The weapon state's own value too (RE::WEAPON_STATE: 4 wants to sheathe, 5 sheathing), which drawn= reads as away.
-			std::string out = std::format("drawn={} weaponState={}", actor->GetWeaponMagicDrawn(), std::to_underlying(static_cast<const RE::ActorState&>(*actor).weaponState) & 0x7);
+			std::string out = std::format("drawn={} weaponState={}", WeaponOut(*actor), std::to_underlying(static_cast<const RE::ActorState&>(*actor).weaponState) & 0x7);
 			for (const auto id : Equipment::Read(actor)) {
 				const auto form = RE::TESForm::GetFormByID(id);
 				out += std::format(" {:08X} '{}'", id, form ? RE::TESFullName::GetFullName(*form) : ""sv);
@@ -4059,6 +4061,11 @@ namespace DevCommands
 			if (!data || !spline) {
 				return "error: the first reference isn't one of a workbench's items (with its workshop data)";
 			}
+			// Workshop::ExtraData::AddConnection, 1.11.240's (old-gen and next-gen not read yet).
+			constexpr REL::ID ADD_CONNECTION{ 0, 0, 2194998 };
+			if (!Runtime::Has(ADD_CONNECTION)) {
+				return "error: the workshop's wire connection is not known on " + Runtime::Describe();
+			}
 			RE::NEW_REFR_DATA place;
 			place.location = from->data.location;
 			place.direction = from->data.angle;
@@ -4072,7 +4079,7 @@ namespace DevCommands
 				return "error: no wire made";
 			}
 			using add_t = void (*)(RE::Workshop::ExtraData*, RE::TESObjectREFR&, RE::TESObjectREFR&, RE::TESObjectREFR*);
-			static REL::Relocation<add_t> addConnection{ REL::ID{ 2194998 } };
+			static Runtime::Relocation<add_t> addConnection{ ADD_CONNECTION };
 			RE::SplineUtils::ConnectSpline(from, 0, to, 0, wire.get());
 			// Its shape, as the workshop's own wiring gives it (+38DB50): ConnectSpline only links the ends, and a wire whose 3D
 			// loaded before the links had none ever (no geometry, bound radius 0).
@@ -4830,7 +4837,7 @@ namespace DevCommands
 				if (!light || static_cast<int>(light->data.radius) < minRadius || (id >> 24) >= 0x02 || count >= 40) {
 					continue;
 				}
-				out += std::format("{:08X} r={} c={:06X} f={:04X} fov={:.0f} fade={:.1f} | ", id, light->data.radius, light->data.color & 0xFFFFFF, light->data.flags, light->data.fov, light->fade);
+				out += std::format("{:08X} r={} c={:06X} f={:04X} fov={:.0f} fade={:.1f} | ", id, light->data.radius, light->data.color & 0xFFFFFF, light->data.flags.underlying(), light->data.fov, light->fade);
 				++count;
 			}
 			return out.empty() ? "none" : out;

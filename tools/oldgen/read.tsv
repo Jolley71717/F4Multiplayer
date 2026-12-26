@@ -1,0 +1,48 @@
+# Addresses read in both games' code, side by side, and found to do the same. Unlike map.tsv's these are checked, by reading only.
+# "core" is used on the old game (src/oldgame/Engine.h). The others belong to parts that do not run there yet.
+ae_id	og_id	name	use
+2698043	756304	Main singleton	core
+4798212	412034	PlayerCharacter singleton	core
+4796135	711558	TESDataHandler singleton	core
+2192301	500304	TESDataHandler::CreateReferenceAtLocation	core
+2188681	967277	BSPointerHandleManagerInterface::GetSmartPointer	core
+2222440	1163005	SendHUDMessage::ShowHUDMessage	core
+2201126	1212056	TESObjectREFR::GetDisplayFullName	core
+2229807	89993	Actor::InitiateDoNothingPackage	core
+2229625	353571	Actor::SetHeading	core
+2214545	27400	IAnimationGraphManagerHolder::SetGraphVariableFloat	core
+2268729	507142	BSStringPool::GetEntry	core
+2268720	1204430	BSStringPool::Entry::Release	core
+2193092	796114	TESForm::GetFormByNumericID	core
+2697789	177947	BGSSaveLoadGame singleton	core
+2227903	1364817	CLEAR_CHANGES	core
+2228915	847266	Main::Run_WindowsMessageLoop	core
+4484191	1125396	Main::Run	
+2227913	440088	HAS_CHANGES	
+2214544	732926	IAnimationGraphManagerHolder::SetGraphVariableInt	core
+2214543	1437197	IAnimationGraphManagerHolder::SetGraphVariableBool	
+2201134	1049748	TESObjectREFR::SetAngleOnReference	
+2201167	576133	TESObjectREFR::GetWorldSpace	
+2193125	482454	TESForm::SetTemporary	
+2207655	1173627	Actor::IsSneaking	
+2190483	900091	SET_MODEL_SWAP	
+2190519	759738	SET_HEALTH	
+2190653	328650	OVERRIDE_ESSENTIAL	
+2190654	408037	the protected one's twin of OVERRIDE_ESSENTIAL	
+2190936	877089	GET_EXTRA_DATA (ExtraDataList::GetExtraData), a leftover before	
+2194757	933667	POWER_ARMOR_DEFAULT_FRAME	
+2194890	550908	Workshop::GetHappinessTarget	
+2209078	746800	LEGENDARY_MULTS	
+2224723	540497	VATSMenu::AdvanceMovie, a leftover before. The old one calls the work the new one has inlined	
+2227900	1299339	GET_CHANGE_FLAGS	
+2231432	1445652	IDLE_RESTART	
+2232684	482479	CLEAR_MUSIC	
+2267958	573403	the random float, whose helper differs	
+2190936	877089	ExtraDataList::GetExtraData	
+2194033	385955	BGSInventoryInterface::RemoveAllAgents	
+2194154	658835	~BGSInventoryList; the call the hook goes on is in a function of its own there, 1080446 (+1ABA60)	
+2202630	1134005	TESObjectREFR::GetCalcLevel	
+2209307	1211128	BSFaceGenManager::QueueHeadParts; the same work through other resource classes, so the hook sites need reading	
+2227138	337600	MenuTopicManager's reset	
+2227664	296379	RadioManager::RegisterRadioReceiver	
+2277764	597770	the scene object a pick hit, by the hit handed to it (not bhkPickData::GetNiAVObject of the library, 2277763)	

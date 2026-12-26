@@ -3,6 +3,7 @@
 #include <array>
 #include <compare>
 #include <cstdint>
+#include <string_view>
 
 // Which Fallout 4 versions the plugin runs in (StartupCheck.h acts on it, EngineCheck.h checks each but the tested one).
 // One DLL serves them all: the game's functions are named by Address Library ID, and the numbers are kept from patch to
@@ -38,6 +39,10 @@ namespace GameVersions
 
 	// The tested version (CommonLibF4's RUNTIME_LATEST, which Startup.cpp checks).
 	inline constexpr Version TESTED{ 1, 11, 240, 0 };
+	// Old-gen's last version. The plugin as such is refused there; with a setting on, a small core of its own runs instead
+	// (oldgame/OldGame.h, asked before anything below is).
+	inline constexpr Version OLD_GAME{ 1, 10, 163, 0 };
+	inline constexpr std::string_view OLD_GAME_SETTING = "bExperimentalOldGame";  // the setting that turns it on
 	inline constexpr Version FIRST_NEXT_GEN{ 1, 10, 980, 0 };
 	inline constexpr Version FIRST_ANNIVERSARY{ 1, 11, 137, 0 };
 

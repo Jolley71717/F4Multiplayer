@@ -194,6 +194,25 @@ namespace
 	constexpr std::uint32_t FIRST_NUMBER = 2180000;
 	constexpr std::uint32_t LAST_NUMBER = 4899999;
 
+	// An ID's numbers for the three families, `{ og, ng, ae }` (src/Runtime.h), count by the last, the Anniversary's. Where
+	// the last of a row of plain numbers that starts at a_at begins.
+	std::size_t LastOfRow(std::string_view a_text, std::size_t a_at)
+	{
+		for (auto next = a_at;;) {
+			a_at = next;
+			while (next < a_text.size() && IsDigit(a_text[next])) {
+				++next;
+			}
+			if (next == a_text.size() || a_text[next] != ',') {
+				return a_at;
+			}
+			next = a_text.find_first_not_of(" \t", next + 1);
+			if (next == std::string_view::npos || !IsDigit(a_text[next])) {
+				return a_at;
+			}
+		}
+	}
+
 	std::set<std::uint32_t> NumbersIn(std::string_view a_code)
 	{
 		std::set<std::uint32_t> ids;
@@ -202,6 +221,10 @@ namespace
 				++i;
 				continue;
 			}
+			const bool named = AfterId(a_code.substr(i > 120 ? i - 120 : 0, i > 120 ? 120 : i));
+			if (named) {
+				i = LastOfRow(a_code, i);
+			}
 			auto end = i;
 			while (end < a_code.size() && IsDigit(a_code[end])) {
 				++end;
@@ -209,7 +232,7 @@ namespace
 			std::uint32_t id = 0;
 			if (end - i >= 4 && end - i <= 9 && (end == a_code.size() || (!IsWord(a_code[end]) && a_code[end] != '.'))) {
 				std::from_chars(a_code.data() + i, a_code.data() + end, id);
-				if ((id >= FIRST_NUMBER && id <= LAST_NUMBER) || AfterId(a_code.substr(i > 120 ? i - 120 : 0, i > 120 ? 120 : i))) {
+				if ((id >= FIRST_NUMBER && id <= LAST_NUMBER) || named) {
 					ids.insert(id);
 				}
 			}
@@ -225,7 +248,7 @@ namespace
 		std::istringstream                                in{ ReadFile(a_header) };
 		for (std::string line; std::getline(in, line);) {
 			const auto open = line.find('{');
-			const auto id = line.find("REL::ID");
+			const auto id = std::min(line.find("REL::ID"), line.find("REL::VariantID"));
 			if (open == std::string::npos || id == std::string::npos || id > open) {
 				continue;
 			}
@@ -241,7 +264,8 @@ namespace
 			for (std::size_t i = open; i < line.size();) {
 				if (IsDigit(line[i]) && !IsWord(line[i - 1])) {
 					std::uint32_t value = 0;
-					const auto    to = std::from_chars(line.data() + i, line.data() + line.size(), value).ptr;
+					i = LastOfRow(line, i);
+					const auto to = std::from_chars(line.data() + i, line.data() + line.size(), value).ptr;
 					ids.push_back(value);
 					i = static_cast<std::size_t>(to - line.data());
 				} else {
@@ -354,7 +378,10 @@ namespace
 			const auto one = static_cast<std::uint8_t>(bytes[i - 1]);
 			const auto two = static_cast<std::uint8_t>(bytes[i - 2]);
 			const auto three = static_cast<std::uint8_t>(bytes[i - 3]);
-			if ((one >= 0xB8 && one <= 0xBF) || two == 0xC7 || three == 0xC7 || (i % 8 == 0 && At<std::uint32_t>(bytes, i + 4) == 0)) {
+			// C7, its ModRM byte and one more before the number: a one-byte offset, or a SIB byte with no offset. With both, the
+			// number starts a byte later, and what is read here is the offset and a line number (2317872 once, from [rsp+30h]).
+			const bool store = three == 0xC7 && ((two >> 6 == 1 && (two & 7) != 4) || (two >> 6 == 0 && (two & 7) == 4));
+			if ((one >= 0xB8 && one <= 0xBF) || two == 0xC7 || store || (i % 8 == 0 && At<std::uint32_t>(bytes, i + 4) == 0)) {
 				found.insert(value);
 			}
 		}

@@ -17,6 +17,7 @@
 #include "game/TogetherPose.h"
 #include "game/UiKeyNames.h"
 #include "game/WeaponFire.h"
+#include "game/WeaponOut.h"
 
 #include <algorithm>
 #include <chrono>
@@ -157,7 +158,7 @@ namespace Together
 				a_own->health = health;
 				a_own->walking = a_own->walking && facts.walks && a_now - a_own->since < WALK_ON;
 				facts.walks = facts.walks && !a_own->walking;
-				const bool out = a_player->GetWeaponMagicDrawn();
+				const bool out = WeaponOut(*a_player);
 				facts.drawn = out && !a_own->armed;
 				a_own->armed = a_own->armed && out && a_now - a_own->since < AWAY_WAIT * 2;
 				facts.friendGone = FigureOf(a_own->with.playerId) == nullptr;
@@ -323,7 +324,7 @@ namespace Together
 			Emotes::Stop("a friend and they do something together");  // first: it puts the view back
 			Own one{ .with = a_with, .since = a_now, .from = At(a_player), .fromHeading = a_player->data.angle.z, .theirFrom = At(figure), .theirHeading = figure->data.angle.z };
 			one.health = HealthOf(a_player);
-			one.armed = a_player->GetWeaponMagicDrawn();
+			one.armed = WeaponOut(*a_player);
 			one.walking = true;
 			if (a_with.kind == TogetherKind::kHands) {
 				one.stood = a_now;
@@ -375,7 +376,7 @@ namespace Together
 					a_player->SetHeading(heading);
 				}
 				if (!one.stood) {
-					if (!there || (a_player->GetWeaponMagicDrawn() && a_now - one.since < AWAY_WAIT)) {
+					if (!there || (WeaponOut(*a_player) && a_now - one.since < AWAY_WAIT)) {
 						return;
 					}
 					one.stood = a_now;

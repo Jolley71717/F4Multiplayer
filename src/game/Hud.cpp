@@ -137,14 +137,19 @@ namespace Hud
 		}
 	}
 
+	void ShowNext()
+	{
+		if (const auto message = queue.Pop(IsSettled())) {
+			Show(*message);
+		}
+	}
+
 	void OnHudAdvance(RE::IMenu* a_hud, bool a_free)
 	{
 		if (a_free && IsSettled()) {
 			HoldNotice(a_hud);
 		}
-		if (const auto message = queue.Pop(IsSettled())) {
-			Show(*message);
-		}
+		ShowNext();
 	}
 
 	void Notify(const std::string& a_message)

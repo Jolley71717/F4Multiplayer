@@ -12,14 +12,14 @@ namespace InputLayers
 		static_assert(offsetof(Manager, layers) == 0x130);
 		static_assert(offsetof(Manager, layerWrappers) == 0x148);
 		static_assert(offsetof(Manager, debugNames) == 0x160);
-		// What it has wrong, 4 bytes below the game's (InputLayersLayout.h). If one of these fails, the library was changed:
-		// check it against the game's offsets, and read through the class again if they agree.
-		static_assert(offsetof(Manager, cacheLock) == offsetof(ManagerHead, cacheLock) - 4);
-		static_assert(offsetof(Manager, cachedInputUserEventsFlags) == offsetof(ManagerHead, masks) + offsetof(Masks, cachedUser) - 4);
-		static_assert(offsetof(Manager, cachedOtherInputEventsFlags) == offsetof(ManagerHead, masks) + offsetof(Masks, cachedOther) - 4);
-		static_assert(offsetof(Manager, forceEnableInputUserEventsFlags) == offsetof(ManagerHead, masks) + offsetof(Masks, forcedUser) - 4);
-		static_assert(offsetof(Manager, forceOtherInputEventsFlags) == offsetof(ManagerHead, masks) + offsetof(Masks, forcedOther) - 4);
-		static_assert(offsetof(Manager, layerLock) == offsetof(ManagerHead, layerLock) - 4);
+		// What the library had wrong until it moved to the Dear-Modding-FO4 fork, 4 bytes below the game's (InputLayersLayout.h).
+		// It agrees with the game's offsets now, which are read all the same.
+		static_assert(offsetof(Manager, cacheLock) == offsetof(ManagerHead, cacheLock));
+		static_assert(offsetof(Manager, cachedInputUserEventsFlags) == offsetof(ManagerHead, masks) + offsetof(Masks, cachedUser));
+		static_assert(offsetof(Manager, cachedOtherInputEventsFlags) == offsetof(ManagerHead, masks) + offsetof(Masks, cachedOther));
+		static_assert(offsetof(Manager, forceEnableInputUserEventsFlags) == offsetof(ManagerHead, masks) + offsetof(Masks, forcedUser));
+		static_assert(offsetof(Manager, forceOtherInputEventsFlags) == offsetof(ManagerHead, masks) + offsetof(Masks, forcedOther));
+		static_assert(offsetof(Manager, layerLock) == offsetof(ManagerHead, layerLock));
 		static_assert(sizeof(RE::BSSpinLock) == sizeof(Lock));
 
 		RE::BSSpinLock& LockAt(Manager* a_manager, std::size_t a_offset)

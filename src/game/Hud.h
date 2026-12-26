@@ -33,6 +33,9 @@ namespace Hud
 	// rearranged (the notice to be read is left alone then).
 	void OnHudAdvance(RE::IMenu* a_hud, bool a_free);
 
+	// The next waiting message alone, on the main thread between frames: the old game's core, which has no hook in the HUD.
+	void ShowNext();
+
 	// Queues a notification for the HUD. Any thread. Not logged: many of these name players.
 	void Notify(const std::string& a_message);
 

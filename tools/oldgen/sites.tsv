@@ -1,0 +1,198 @@
+# Hook and patch sites of the plugin: the 1.11.240 function (ID), the offset in it (hex) and the constant that names it.
+# Taken from the engine audit and the plugin's site tables; add a row with each new hook.
+ae_id	offset	name
+2190664	2B11	ItemRollHook.cpp table
+2192002	191	Face.cpp table
+2192301	931	ItemRollHook.cpp table
+2192301	A13	ItemRollHook.cpp table
+2192884	5BF	RESOLVE_COPY_ARRAY
+2192884	70E	ItemRollHook.cpp table
+2192884	CB	RESOLVED_CALL
+2194154	7C	LOAD_SINGLETON
+2194154	87	CALL
+2194879	3E	FIND_NEARBY_BLOCKED_CALL
+2194909	46	FOREGROUND_PICK_CALL
+2194909	CC	FOREGROUND_WIRE_CALL
+2194963	80	CAN_STORE_CALL
+2194964	80	CAN_SELECT_CALL
+2194966	85	REQUEST_SCRAP_CALL
+2195116	178	COLLECT_LINKED_CALL
+2195192	188	CAN_SCRAP_CALL
+2195312	3ED	PICK_SORT_CALL
+2195312	469	PICK_HIT_CALL
+2195312	4FA	PICK_BLOCKED_CALL
+2195312	511	PICK_FILTER_CALL
+2195314	3ED	PICK_SORT_CALL
+2195314	469	PICK_HIT_CALL
+2195314	4FA	PICK_BLOCKED_CALL
+2195314	511	PICK_FILTER_CALL
+2195501	DE	STORE_ACCEPT_CALL
+2195603	107	SCRAP_ACCEPT_CALL
+2198054	384	FrameUse::USE_CALL
+2198256	1A9	GENERATE_LIGHT_IS_POWERED_CALL
+2199472	4A	ZONE_SCALE_LOAD
+2200352	3FA	ItemRollHook.cpp table
+2200618	4C8	ItemRollHook.cpp table
+2200857	11	REF_HAS_KEYWORD_ADJUST
+2200878	8E	ItemRollHook.cpp table
+2200959	37B	ItemRollHook.cpp table
+2200959	47	ItemRollHook.cpp table
+2200959	53	ItemRollHook.cpp table
+2200961	25A	ItemRollHook.cpp table
+2200961	304	ItemRollHook.cpp table
+2201013	C8	ItemRollHook.cpp table
+2201147	42B	ACTIVATE_REF_EVENT_CALL
+2201152	1B2	ItemRollHook.cpp table
+2201330	9B	ItemRollHook.cpp table
+2204420	160	KillBlast::TEST_CALL
+2204800	190	ItemRollHook.cpp table
+2205589	A4	ItemRollHook.cpp table
+2207435	3B	Face.cpp table
+2207742	4F	QuestStartRules::FILL_CALL
+2207742	62	QuestStartRules::BEGIN_CALL
+2209307	A7	Face.cpp table
+2209326	63	Face.cpp table
+2209355	62	Face.cpp table
+2209355	88	Face.cpp table
+2210555	2F8	ItemRollHook.cpp table
+2211321	3E3	ItemRollHook.cpp table
+2219442	46F	ItemRollHook.cpp table
+2219486	72	ItemRollHook.cpp table
+2219486	E6	ItemRollHook.cpp table
+2219636	66	ItemRollHook.cpp table
+2224716	CB	VatsTargetRules.h table
+2224725	58	VatsTargetRules.h table
+2224730	69	VatsTargetRules.h table
+2224731	18F	VatsTargetRules.h table
+2224943	10D	CraftingWorkshop::GET_WORKSHOP_CALL
+2224943	426	CRAFTING_GATHER_CALL
+2224973	2E54	WORKSHOP_MENU_PERK_CALL
+2224981	148D	MENU_SELECT_CALL
+2224981	A5B	MENU_STORE_CALL
+2225103	2F9	CARAVAN_FILTER_CALL
+2225103	E7	CARAVAN_TRANSFER_CALL
+2225111	50	CARAVAN_FILTER_OWNER_LEA
+2228045	F7	SAVE_ASKS
+2228917	37F	TextureWait PUMP_CALL
+2228998	EF	TextureWait PUMP_LENGTH (function length)
+2229323	2DAA	CombatReaction::TASK_CALL
+2229323	92C	EffectTask::TASK_CALL
+2229488	310	TextureWait WAIT_LENGTH (to its last ret)
+2229588	4B	ItemRollHook.cpp table
+2229723	115	ItemRollHook.cpp table
+2230072	1265	ItemRollHook.cpp table
+2230720	18	ItemRollHook.cpp table
+2230799	81	ItemRollHook.cpp table
+2230799	A9	ItemRollHook.cpp table
+2231428	DB	FIRST_CALL
+2231432	3D	SECOND_CALL
+2231432	48	IDLE
+2233039	25F	FrameUse::ENTER_MESSAGE_CALL
+2233152	153	GIVE_COMMAND_EVENT_CALL
+2233251	3FD	ItemRollHook.cpp table
+2235285	1D5	ItemRollHook.cpp table
+2236559	1E	InertImpact.h table
+2236664	10B	PROCESS_TARGETS table
+2236666	15E8	TARGETS_CALL
+2236802	2EB	UPDATE_NPCS_CALL
+2236802	2FC	UPDATE_PLAYER_CALL
+2236821	135	APPLY_NPCS_CALL
+2236821	146	APPLY_PLAYER_CALL
+2236825	1C	HAZARD_NPCS table
+2236825	247	HAZARD_NPCS table
+2236825	60	HAZARD_NPCS table
+2236887	115	InertImpact.h table
+2237022	CB8	InertImpact.h table
+2237063	76C	InertImpact.h table
+2248345	44	Downed.cpp table
+2248360	AD	Downed.cpp table
+2248365	DD	Downed.cpp table
+2248370	5E	Downed.cpp table
+2248373	BC	Downed.cpp table
+2248380	53	Downed.cpp table
+2248411	4BF	Downed.cpp table
+2248411	51E	Downed.cpp table
+2248422	4A	Downed.cpp table
+2248423	1F	Downed.cpp table
+2249426	9C	PIPBOY_ASKS
+2251647	7F	ItemRollHook.cpp table
+2251668	100	ItemRollHook.cpp table
+2251955	E4	KillBlast::SCRIPT_TEST_CALL
+2267948	29	ItemRollHook.cpp table
+2267950	33	ItemRollHook.cpp table
+2267952	22	ItemRollHook.cpp table
+2267953	2A	ItemRollHook.cpp table
+2267954	18	ItemRollHook.cpp table
+2267956	18	ItemRollHook.cpp table
+2267957	18	ItemRollHook.cpp table
+2267958	18	ItemRollHook.cpp table
+4477212	8E	REQUEST_STORE_CALL
+# Added since 2026-12-12: the sites tools/addrcheck.ps1 checks, and the call sites of AutoSave, ConsoleQueue, LoadStart, KillMoveSync, EventTap and Puppets.
+2194899	12	Workshop::Repair clears the piece's destruction first (BGSDestructibleObjectForm::ClearDestruction)
+2194932	9	Workshop::RegisterForItemMoved asks the moved event's source
+2195152	1198	Workshop::UpdateActiveEdit's drop asks the moved event's source
+2225013	100	the workshop bar asks Workshop::GetSafety
+2225013	10B	the workshop bar asks Workshop::GetPopulation
+2225013	116	the workshop bar asks Workshop::GetHappiness
+2225013	122	the workshop bar asks Workshop::GetFoodRating
+2225013	12D	the workshop bar asks Workshop::GetWaterRating
+2225013	13B	the workshop bar asks Workshop::GetSafetyRating
+2225013	147	the workshop bar asks Workshop::GetBedsRating
+2225013	153	the workshop bar asks Workshop::GetHappinessTarget
+2225013	6BC	the workshop bar asks Workshop::GetPowerRating
+2225013	CA	the workshop bar asks Workshop::GetGeneratedPower
+2225013	D8	the workshop bar asks Workshop::GetFood
+2225013	E6	the workshop bar asks Workshop::GetWater
+2225013	F4	the workshop bar asks Workshop::GetBeds
+2228036	25	AutoSave SAVE_GAME_ASKS
+2228083	154	AutoSave AUTOSAVE_COMMIT
+2228083	219	AutoSave QUICKSAVE_COMMIT
+2228083	2B3	AutoSave SAVE_AND_QUIT
+2228083	335	AutoSave SAVE_AND_QUIT_DESKTOP
+2228083	2D3	AutoSave EXIT_NAME
+2228083	355	AutoSave EXIT_NAME_DESKTOP
+2228041	5E	AutoSave QUICKSAVE_NOW_SAVES
+2228043	E4	AutoSave AUTOSAVE_NOW_SAVES
+2228917	DC4	ConsoleQueue WALK_CALL
+2198765	1C	LoadStart FADE_CALLBACK_CALL
+2198694	110	LoadStart DOOR_PATH_CALL
+2230339	102C	KillMoveSync KILL_REWARD_CALL
+2229753	120	Puppets MOVE_STEP_CALL
+# Added since 2026-12-21, from every HookChain::Site call and the tables they read.
+2207356	475	BoneStrengths table
+2207415	49	BoneStrengths table
+2207356	44D	BoneStrengths table
+2207415	24	BoneStrengths table
+2207354	2B7	BoneStrengths table
+2207356	419	BoneStrengths table
+2207361	3FD	BoneStrengths table
+2207414	F7	BoneStrengths table
+2197355	1C7	CellEffect table
+2198917	447	CellEffect table
+2212112	1C9	CellEffect table
+2236648	20B	CellEffect table
+2236681	57	CellEffect table
+2231076	40	CreatureKills.cpp CAN_BE_KILLED_CALL
+2231076	1F0	CreatureKills.cpp TRY_BLOW_CALL
+2230339	52F	Downed.cpp KILL_RIDE_CALL
+2248612	11E	Equipment.cpp DO_ITEM_TRANSFER_CALL
+2248619	22B	Equipment.cpp TAKE_ALL_CALL
+2248620	1FC	Equipment.cpp STORE_ALL_JUNK_CALL
+2236731	6C	InertImpact table
+2236607	1E	InertImpact table
+2236775	28	InertImpact table
+2193273	8B	ItemRollHook table
+2193259	330	ItemRollHook table
+2207851	573	PlacePick.cpp PlacePickRules::FIND_CALL
+2234008	10F	Puppets.cpp LOOP_MOVE_STEP_RETURN - 5
+2230213	74	Sneaking table
+2230214	73	Sneaking table
+2230215	A5	Sneaking table
+2230216	71	Sneaking table
+2208963	30C	Sneaking table
+2236864	427	Sneaking table
+2236864	47C	Sneaking table
+2233096	10A	Sneaking table
+2234111	1AD	Sneaking table
+2194880	3C	WorkshopSync table
+2194903	C	WorkshopSync table

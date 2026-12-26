@@ -1,0 +1,19 @@
+# Vtable slots the plugin patches or calls by number: the class (RTTI name), the offset of the subobject whose vtable it
+# is, the slot (hex) and what it is for. The tool checks the old game has the same function at the same slot.
+class	offset	slot	what
+.?AVActor@@	0	CF	Puppets: Actor::Update
+.?AVActor@@	0	9F	Puppets: UpdateAnimation
+.?AVActor@@	0	FF	Puppets: UpdateCombat
+.?AVActor@@	0	AD	Puppets: apply movement
+.?AVActor@@	0	59	SaveGuard: allow promote
+.?AVTESNPC@@	0	40	Puppets: Activate
+.?AVTESNPC@@	0	60	Puppets: activate text
+.?AVTESNPC@@	104	7	RollHook: copy from templates
+.?AVContainerMenu@@	0	3	Equipment: ProcessMessage
+.?AVContainerMenu@@	0	4	Equipment: AdvanceMovie
+.?AVHUDMenu@@	0	4	Compass, FriendMap: AdvanceMovie
+.?AVMainMenu@@	0	4	UiMainMenuEntry: AdvanceMovie
+.?AVVirtualMachine@Internal@BSScript@@	0	17	Papyrus: CreateObject
+.?AVVirtualMachine@Internal@BSScript@@	0	18	Papyrus: CreateStruct
+.?AVVirtualMachine@Internal@BSScript@@	0	2C	Papyrus: DispatchStaticCall
+.?AVVirtualMachine@Internal@BSScript@@	0	2D	Papyrus: DispatchMethodCall

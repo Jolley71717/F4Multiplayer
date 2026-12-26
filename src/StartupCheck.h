@@ -29,6 +29,8 @@ namespace StartupCheck
 	inline constexpr Version GAME = GameVersions::TESTED;
 	// The first next-gen build (2024-04-25); everything before it is old-gen (1.10.163 is its last).
 	inline constexpr Version FIRST_NEXT_GEN = GameVersions::FIRST_NEXT_GEN;
+	// Old-gen's last version, the one the experimental core is for (oldgame/OldGame.h).
+	inline constexpr Version OLD_GAME = GameVersions::OLD_GAME;
 	// The first F4SE whose interface has GetSaveFolderName (and so the log's folder CommonLib opens).
 	inline constexpr Version F4SE_SAVE_FOLDER{ 0, 7, 1, 0 };
 
@@ -126,6 +128,18 @@ namespace StartupCheck
 		kEngineDiffers,        // an experimental version whose code is not what the mod needs (EngineCheck.h, not Check)
 	};
 
+	// What is wrong with the Address Library's file for the running game, if anything.
+	[[nodiscard]] inline Problem LibraryProblem(const Facts& a_facts)
+	{
+		if (!a_facts.libraryLooked) {
+			return Problem::kNone;  // could not tell: CommonLib reads the file next and says what it finds
+		}
+		if (!a_facts.libraryFound) {
+			return a_facts.otherLibraries.empty() ? Problem::kNoLibrary : Problem::kLibraryOtherVersion;
+		}
+		return a_facts.libraryWhole == false ? Problem::kLibraryDamaged : Problem::kNone;
+	}
+
 	// What stops the mod from running in this game, if anything. The game's version comes first: with the wrong
 	// game no Address Library file can help.
 	[[nodiscard]] inline Problem Check(const Facts& a_facts)
@@ -136,16 +150,7 @@ namespace StartupCheck
 		if (a_facts.f4se < F4SE_SAVE_FOLDER) {
 			return Problem::kOldF4SE;
 		}
-		if (!a_facts.libraryLooked) {
-			return Problem::kNone;  // could not tell: CommonLib reads the file next and says what it finds
-		}
-		if (!a_facts.libraryFound) {
-			return a_facts.otherLibraries.empty() ? Problem::kNoLibrary : Problem::kLibraryOtherVersion;
-		}
-		if (a_facts.libraryWhole == false) {
-			return Problem::kLibraryDamaged;
-		}
-		return Problem::kNone;
+		return LibraryProblem(a_facts);
 	}
 
 	// The text key of the box (and the log line) for a problem; empty for none.
@@ -266,6 +271,9 @@ namespace StartupCheck
 
 		if (problem != Problem::kNone) {
 			lines.push_back({ true, "Startup: F4Multiplayer is off for this launch: " + Explain(a_facts, problem, true) });
+		}
+		if (a_facts.game == OLD_GAME) {
+			lines.push_back({ false, "Startup: a small first part of the mod can be tried on this game, experimental and unsupported. docs/OLDGEN.md in the mod's repository says how (bExperimentalOldGame)" });
 		}
 		return lines;
 	}

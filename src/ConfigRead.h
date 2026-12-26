@@ -2,6 +2,7 @@
 
 #include "BuildRules.h"
 #include "Config.h"
+#include "GameVersions.h"
 #include "SessionLevel.h"
 #include "StorySetting.h"
 
@@ -386,6 +387,8 @@ namespace Config
 				detail::ParseInt(value, a_settings.devChannelPort);
 			} else if (key == "sEngineTrace") {
 				a_settings.engineTrace = value;
+			} else if (key == GameVersions::OLD_GAME_SETTING) {
+				// Read before any other setting, by OldGame::Wanted. It means nothing in every other game.
 			} else {
 				a_say(true, std::format("Config: unknown key '{}'", key));
 			}
