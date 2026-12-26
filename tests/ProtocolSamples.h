@@ -552,6 +552,9 @@ namespace ProtocolSamples
 			s.push_back({ "RackWeapons", Encode(RackWeapons{ 2, { onRack } }, type), D(DecodeRackWeapons) });
 			s.push_back({ "RackWeapons(none)", Encode(RackWeapons{}, type), D(DecodeRackWeapons) });
 		}
+		for (const auto type : { MT::kReportRackGear, MT::kRackGear }) {
+			s.push_back({ "RackGears", Encode(RackGears{ 2, { { RUNTIME_REF, { REF_A, REF_B }, { { REF_B, 2, { { REF_A, 1, 3 } } } } }, { 0xFF000042, {}, {} } } }, type), D(DecodeRackGears) });
+		}
 		s.push_back({ "TimeScale", Encode(TimeScale{ 0, kTimeVats | kTimeSlowed, 0.04f }), D(DecodeTimeScale) });
 		s.push_back({ "TimeScale(full speed)", Encode(TimeScale{ 0, 0, 1.0f }), D(DecodeTimeScale) });
 		s.push_back({ "TimeScale(on Jet)", Encode(TimeScale{ 0, kTimeSlowed, 0.3f, 2.0f }), D(DecodeTimeScale) });
@@ -819,6 +822,8 @@ namespace ProtocolSamples
 		case MT::kHostSettlements:
 		case MT::kReportRackWeapons:
 		case MT::kRackWeapons:
+		case MT::kReportRackGear:
+		case MT::kRackGear:
 		case MT::kReportBuiltStates:
 		case MT::kReportBuiltAnims:
 		case MT::kBuiltAnims:

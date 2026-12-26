@@ -1865,6 +1865,11 @@ namespace WorldSync
 		public:
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent& a_event, RE::BSTEventSource<RE::TESContainerChangedEvent>*) override
 			{
+				// What gets out of, or into, our copy of a friend's armor rack, and our own work on one: put right there, and never
+				// anybody's loot.
+				if (WorkshopSync::OnRackMoved(a_event.oldContainerFormID, a_event.newContainerFormID, a_event.baseObjectFormID, a_event.itemCount, a_event.referenceFormID)) {
+					return RE::BSEventNotifyControl::kContinue;
+				}
 				// Shared storage's own changes (a friend's copy shown, a refused move undone) and Gifts' (a gift's copy, a take held
 				// back or granted): never a move of the player's.
 				// Trades' (giving a friend an item directly), and the player's moves into and out of its window: no container of the world.

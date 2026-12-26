@@ -154,6 +154,7 @@ namespace CountedProtocol
 	COUNTED(DecodeQuestDone)
 	COUNTED(DecodeQuestReward)
 	COUNTED(DecodeQuestStage)
+	COUNTED(DecodeRackGears)
 	COUNTED(DecodeRackWeapons)
 	COUNTED(DecodeRadiantStage)
 	COUNTED(DecodeRadiantStart)

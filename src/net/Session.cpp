@@ -1504,6 +1504,11 @@ namespace Session
 					WorkshopSync::ApplyDamage(*msg);
 				}
 				break;
+			case MessageType::kRackGear:
+				if (const auto msg = Protocol::DecodeRackGears(a_data)) {
+					WorkshopSync::ApplyRackGear(*msg, LocalId());
+				}
+				break;
 			case MessageType::kWorkshopRequest:
 				if (const auto msg = Protocol::DecodeWorkshopRequest(a_data)) {
 					WorkshopSync::OnRequest(*msg);
@@ -3113,6 +3118,9 @@ namespace Session
 			}
 		});
 		step("the rack weapons", [save] { RackDisplays::DiscardCopies(save); });  // no copy of a friend's rack weapon is saved
+		if (save) {
+			step("the armor racks", [] { WorkshopSync::BeforeSaveRacks(); });  // no copy of a friend's rack is saved with armor on it
+		}
 		step("the gifts", [] {
 			Gifts::BeforeSaveOrLoad();  // no copy of a gift is saved; a take of one our player just made is claimed
 			for (auto& packet : Gifts::TakeOutgoing()) {

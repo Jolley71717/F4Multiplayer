@@ -61,6 +61,9 @@ namespace OwnGear
 		// past its blocked activation: taken back out of that inventory, our player's or an NPC's or a container's here,
 		// from the stack that is that copy's item alone. Never a stand-in's.
 		kRackCopy,
+		// Our copy of a friend's armor rack (WorkshopSync), given copies of what their rack wears, to be looked at, and emptied
+		// of them: never a rack of our own, whose armor is our player's.
+		kDressRack,
 		// What an actor dropped as it died, picked back up into it (DeathDrops: each game undoes its own drop, so no weapon lies
 		// in one game only). Any actor's body here, a friend's stand-in and an NPC mirrored for a friend's game too (a stand-in's
 		// gun on the ground would be a free copy of a friend's): never our player, never a container.
@@ -85,6 +88,7 @@ namespace OwnGear
 		bool heldByPlayer = false;   // in no cell, and the engine names the local player as the inventory that holds it
 		bool heldHere = false;       // in no cell, and the engine names another inventory here as its holder (a container's, an NPC's)
 		bool container = false;      // a container's reference (its base is one), not an actor
+		bool friendsRack = false;    // our copy of a friend's armor rack (WorkshopSync::IsFriendsRack)
 		// A plugin's reference our player picked up from the world this session and has dropped again (Drops' note of their
 		// pickups; the engine can't tell). Read by kOwnDrop alone.
 		bool pickedUp = false;
@@ -156,6 +160,11 @@ namespace OwnGear
 			return a_target.madeHere && !a_target.standIn && !a_target.mirrored ? Verdict::kGo : Verdict::kNotCopy;
 		case Change::kRackCopy:
 			return a_target.standIn ? Verdict::kWrongActor : Verdict::kGo;
+		case Change::kDressRack:
+			if (a_target.standIn || a_target.mirrored || a_target.container) {
+				return Verdict::kWrongActor;
+			}
+			return a_target.madeHere && a_target.friendsRack ? Verdict::kGo : Verdict::kNotCopy;
 		case Change::kDeathDrop:
 			return a_target.container ? Verdict::kWrongActor : Verdict::kGo;
 		case Change::kTrade:
@@ -196,6 +205,8 @@ namespace OwnGear
 			return "ownDrop";
 		case Change::kRackCopy:
 			return "rackCopy";
+		case Change::kDressRack:
+			return "dressRack";
 		case Change::kDeathDrop:
 			return "deathDrop";
 		case Change::kTrade:

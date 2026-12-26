@@ -858,6 +858,18 @@ TEST("form translate: a rack's weapon whose base, mod, place or rack the other s
 	CHECK(DecodeRackWeapons(*none)->entries.empty());
 }
 
+TEST("form translate: a rack's armor the other side lacks is left out, the rest of the rack kept")
+{
+	const RackGears theirs{ 2, { { 0xFF000101, { SESSION_SHARED, THEIRS }, { { SESSION_SHARED, 2, { { SESSION_SHARED, 0, 1 }, { THEIRS, 1, 1 } } }, { THEIRS, 0, {} } } }, { 0xFF000102, { THEIRS }, {} } } };
+	const auto here = After(Encode(theirs, MT::kRackGear), MISSING, Way::kToLocal);
+	REQUIRE(here);
+	const auto heard = DecodeRackGears(*here);
+	REQUIRE(heard);
+	REQUIRE(heard->entries.size() == 2u);
+	CHECK((heard->entries[0] == RackGear{ 0xFF000101, { SHARED }, { { SHARED, 2, { { SHARED, 0, 1 } } } } }));
+	CHECK((heard->entries[1] == RackGear{ 0xFF000102, {}, {} }));  // all of it unknown here: shown bare
+}
+
 TEST("form translate: a kill move goes only with both actors and its idle named on the other side")
 {
 	// Our player's kill move on a shared NPC, with a shared idle: renumbered and sent.

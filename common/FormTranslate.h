@@ -154,11 +154,11 @@ namespace FormTranslate
 			}
 		}
 
-		inline bool MapEquipment(Context& a_ctx, Protocol::Equipment& a_msg)
+		inline bool MapWorn(Context& a_ctx, std::vector<std::uint32_t>& a_items, std::vector<Protocol::ItemMods>& a_mods)
 		{
-			a_ctx.Ids(a_msg.items);
+			a_ctx.Ids(a_items);
 			// The mods of an item left out go with it (its ID has none either); the rest follow their item's new ID.
-			a_ctx.Entries(a_msg.mods, [&](Protocol::ItemMods& a_entry) {
+			a_ctx.Entries(a_mods, [&](Protocol::ItemMods& a_entry) {
 				if (!a_ctx.Key(a_entry.item)) {
 					return false;
 				}
@@ -167,6 +167,8 @@ namespace FormTranslate
 			});
 			return true;
 		}
+
+		inline bool MapEquipment(Context& a_ctx, Protocol::Equipment& a_msg) { return MapWorn(a_ctx, a_msg.items, a_msg.mods); }
 
 		inline bool MapStatus(Context& a_ctx, Protocol::PlayerStatus& a_msg)
 		{
@@ -839,6 +841,14 @@ namespace FormTranslate
 			Apply<RackWeapons>(a_packet, ctx, DecodeRackWeapons, [&](RackWeapons& m) {
 				ctx.Entries(m.entries, [&](RackWeapon& a_entry) { return detail::MapDrop(ctx, a_entry.item) && ctx.Key(a_entry.rackBase); });
 				return true;
+			}, typed);
+			break;
+		case MessageType::kReportRackGear:
+		case MessageType::kRackGear:
+			// Armor or a mod with no ID on the other side is left out, and the rest of the rack's shown.
+			Apply<RackGears>(a_packet, ctx, DecodeRackGears, [&](RackGears& m) {
+				ctx.Entries(m.entries, [&](RackGear& a_entry) { return ctx.Key(a_entry.refId) && detail::MapWorn(ctx, a_entry.items, a_entry.mods); });
+				return !m.entries.empty();
 			}, typed);
 			break;
 		case MessageType::kReportNpcIdentity:

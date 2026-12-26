@@ -8792,12 +8792,31 @@ and move requests:
 - *Armor racks.* The Contraptions add-on's two racks are actors, told from any other by the keyword the engine's own workshop
   code knows them by: its default object `WorkshopArmorRackKeyword_DO`, found by name (`ArmorRacks.h`), so a mod's mannequin
   with the keyword counts too, and a settler or a companion never does. Without the add-on's data nothing is a rack. A friend
-  sees an empty copy: what is on a rack is worn gear, is never sent, and must not be there twice. The copy is made without its
+  sees a copy that shows the armor (below) and gives none: it must not be there twice. The copy is made without its
   base's script, which opens the inventory at a press even where activation is blocked, and is held as that script holds the
   rack each time its area loads (restrained, a ghost, no head tracking, activation blocked: `ArmorRacks::Holds`). A press on it
   is kept from every script, and an item menu opened on it by any other way moves nothing (`WorkshopSync::IsFriendsRack`). As a
   robot, a rack stays its builder's own: never asked of the host, and friends don't move, store or scrap it. `wsstatus` counts
-  `armorRacks(copies held pressesKept)`. Not covered: a friend doesn't see the gear on it.
+  them (`armorRacks(...)`).
+- *The armor on them* (`RackGearShare.h`; `kReportRackGear` 271, `kRackGear` 272). The builder's game reads what its own
+  racks wear once a second (armor only, with its mods, no power armor) and says what changed; all of it when someone joins,
+  after a load, and every 60 s. The server passes it on under the builder's number and keeps nothing. A friend's game puts
+  copies of those pieces on its copy of the rack, one rack a look, without their effects, as a stand-in's are, and calls
+  what the container menu calls last when a player dresses a rack (`Update3dModel`, 2231882). The engine has no way to show
+  armor that isn't there, so these are real items, and four rules keep anyone from having them:
+  - A copy is dressed only while it reads as shut, stands and is settled (`Dressed::Next`). Opened, it is emptied at once;
+    dead, or not to be emptied, it is taken away and made again.
+  - What leaves it all the same (the game's own container event says what, how many and for whom) is taken back from that
+    inventory alone: that item, at most that count, from the one stack with the mods we gave it that is not worn, named, a
+    favorite or a quest's (`Judge`). Where no stack or more than one fits, nothing is taken: counted (`unsure=`) and logged.
+    What someone puts into a copy goes back to them.
+  - No save holds a dressed copy: each is emptied before any save is written, one the game won't empty is taken away, and
+    all are dressed again after. One whose cell unloads dressed has the record its cell keeps of it dropped, as a buried
+    piece's is, and is made again when the cell loads (`BeforeSave`, `Gone`). Leaving a session empties them all first.
+  - An entry about a rack this game built is refused, whoever it is said to be from (`Heard::Set`), and only our own copy
+    of a friend's rack is ever dressed (`OwnGear::Change::kDressRack`).
+  A friend's rack is bare until its builder's game has had the settlement loaded, and after its builder leaves. Not seen in a
+  game yet.
 - *Turrets.* An actor placed from a templated NPC (a Machinegun Turret, 000B3036; a Heavy one, 001167A8) gets a base the
   engine makes at runtime, with `ExtraLeveledCreature` naming the original; a Laser Turret keeps its own. A piece is reported
   and known by `WorkshopApply::ReportedBase`: its own base, or the original when the engine's is a runtime one, so a friend's
@@ -10369,6 +10388,7 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kPlayerVitals` | each player's own game | the event budget; health finite and not negative; the sender's own id; only while the host's kill moves are on | only whether a creature we run asks for a kill move on that player; their own game judges the blow again | no |
 | `kRackWeapons` | the player whose racks show the weapons | the event budget; at most 64 entries, each a dropped item's checks | a copy only of a weapon (`RackShare::Receivable`), never anything else a list names, within 6144 units of us | no |
 | `kActivation` of a built piece | anyone, of their copy of someone else's piece | the event budget; to the builder alone, and only for a piece the session keeps under that builder, not the sender's own, the builder there and of that world | a piece of ours built at a workbench, a use that may be shared (`BuiltUse::Decide`: a state piece only set, never toggled blind), the presser within 1500 units of it | no |
+| `kRackGear` | the player whose armor racks they are | the event budget; 1 to 8 racks, each a reference from the runtime range, once, with no item twice; the sender stamped | shown only on our copy of that player's armor rack, never on a rack this game built; armor only, and nobody can take it | no |
 | `kBuiltStates` | the player whose switches and built doors they are | the event budget; at most 255 entries, runtime references only | set only on our copy of that player's piece, never on anything else | no |
 | `kBuiltAnims` | the player whose machines they are | the event budget; at most 64 entries, runtime references only, names of 1 to 48 printable ASCII characters | given only to our copy of that player's piece, as an animation event | no |
 | `kReportMachineMoves` | the player whose machines they are | at most 64 moves, runtime references only, counts a container change may have; only for a piece the session keeps as the sender's; past the event budget only what came out is counted; at most 65536 kinds of item over all pieces | - | never answered |

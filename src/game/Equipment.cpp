@@ -259,6 +259,7 @@ namespace Equipment
 			target.standIn = actor && Puppets::IsPuppet(actor);
 			target.mirrored = actor && !target.standIn && Puppets::IsRegistered(actor);
 			target.madeHere = a_ref->IsCreated();
+			target.friendsRack = actor && target.madeHere && WorkshopSync::IsFriendsRack(*actor);
 			const auto base = a_ref->GetObjectReference();
 			target.container = !actor && base && base->Is(RE::ENUM_FORM_ID::kCONT);
 			const auto ours = player ? PowerArmorFrameOf(player) : RE::NiPointer<RE::TESObjectREFR>{};
@@ -1907,6 +1908,127 @@ namespace Equipment
 			}
 		}
 		return out + " fromItems=" + active;
+	}
+
+	namespace
+	{
+		// The stacks of an item in a reference's inventory, numbered as RemoveItem takes them, with what tells ours on a rack's
+		// copy from what was there before.
+		std::vector<RackGearShare::Stack> RackStacksOf(RE::TESObjectREFR* a_ref, std::uint32_t a_item)
+		{
+			std::vector<RackGearShare::Stack> out;
+			const auto                        list = a_ref ? a_ref->inventoryList : nullptr;
+			if (!list) {
+				return out;
+			}
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& entry : list->data) {
+				if (!entry.object || entry.object->GetFormID() != a_item) {
+					continue;
+				}
+				for (auto stack = entry.stackData.get(); stack; stack = stack->nextStack.get()) {
+					RackGearShare::Stack info{ .count = stack->count };
+					if (const auto instance = InstanceOf(*stack); instance && instance->values) {
+						for (const auto& data : instance->GetIndexData()) {
+							if (!data.disabled && data.objectID != 0) {
+								info.mods.push_back(data.objectID);
+							}
+						}
+						std::ranges::sort(info.mods);
+					}
+					const auto text = stack->extra ? stack->extra->GetByType<RE::ExtraTextDisplayData>() : nullptr;
+					info.marked = stack->IsEquipped() || InventoryStacks::QuestItem(stack->extra.get()) || (text && !text->displayName.empty()) ||
+					              (stack->extra && stack->extra->HasType(RE::EXTRA_DATA_TYPE::kFavorite));
+					out.push_back(std::move(info));
+				}
+				break;  // one entry per base
+			}
+			return out;
+		}
+	}
+
+	std::optional<Protocol::RackGear> ReadRack(RE::Actor* a_rack)
+	{
+		if (!a_rack || !a_rack->inventoryList) {
+			return std::nullopt;
+		}
+		Protocol::RackGear gear{ .refId = a_rack->GetFormID() };
+		for (const auto item : Read(a_rack)) {
+			const auto form = RE::TESForm::GetFormByID(item);
+			if (form && form->Is(RE::ENUM_FORM_ID::kARMO) && !GearReport::MadeAtRuntime(item) && !IsFrameItem(form) && !IsPowerArmorPiece(form)) {
+				gear.items.push_back(item);
+			}
+		}
+		gear.mods = ReadMods(a_rack);
+		return RackGearShare::Tidy(std::move(gear));
+	}
+
+	std::uint32_t DressRack(RE::Actor* a_copy, const Protocol::RackGear& a_gear, std::vector<RackGearShare::Given>& a_given)
+	{
+		if (!a_copy || !MayChange(a_copy, OwnGear::Change::kDressRack)) {
+			return 0;
+		}
+		MainThread::Assert("Equipment::DressRack");
+		const WorkMark done{ a_copy };
+		std::uint32_t  on = 0;
+		for (const auto item : a_gear.items) {
+			const auto form = RE::TESForm::GetFormByID(item);
+			if (!form || !form->Is(RE::ENUM_FORM_ID::kARMO) || IsFrameItem(form) || IsPowerArmorPiece(form)) {
+				continue;  // not in this game, or nothing a rack wears
+			}
+			a_given.push_back({ item, 1, {} });  // noted first: whatever goes wrong below, it is known to be ours
+			Give(a_copy, true, item, StandInGear::ModsOf(a_gear.mods, item), 0, true);
+			const auto stacks = RackStacksOf(a_copy, item);
+			if (stacks.empty()) {
+				a_given.pop_back();
+				continue;
+			}
+			a_given.back().mods = stacks.front().mods;  // the copy was empty: that stack is this one
+			on += EquipQuietly(a_copy, item) ? 1 : 0;
+		}
+		// Shown as the container menu shows it when a player dresses a rack (the last thing its equip does, +103F560, ID
+		// 2248618): the model brought up to what is worn.
+		if (const auto process = a_copy->currentProcess; on != 0 && process && a_copy->Get3D()) {
+			static REL::Relocation<void (*)(RE::AIProcess*, RE::Actor*, bool)> update3d{ UPDATE_3D_MODEL };
+			update3d(process, a_copy, true);
+		}
+		return on;
+	}
+
+	RackGearShare::Taking TakeBackRackGear(RE::TESObjectREFR* a_holder, const std::vector<RackGearShare::Given>& a_given, std::uint32_t a_item, std::int32_t a_count)
+	{
+		auto       taking = RackGearShare::Judge(a_given, a_item, a_count, RackStacksOf(a_holder, a_item));
+		const auto object = RE::TESForm::GetFormByID<RE::TESBoundObject>(a_item);
+		if (taking.what != RackGearShare::Take::kTake) {
+			return taking;
+		}
+		if (!object || !MayChange(a_holder, OwnGear::Change::kRackCopy)) {
+			return { RackGearShare::Take::kUnsure };
+		}
+		InventoryStacks::RemoveStack(a_holder, { .object = object, .stack = taking.stack, .count = taking.count });
+		return taking;
+	}
+
+	bool ReturnFromRack(RE::Actor* a_copy, RE::TESObjectREFR* a_to, const std::vector<RackGearShare::Given>& a_given, std::uint32_t a_item, std::int32_t a_count)
+	{
+		const auto object = RE::TESForm::GetFormByID<RE::TESBoundObject>(a_item);
+		if (!a_copy || !a_to || !object || a_count <= 0) {
+			return false;
+		}
+		const auto ours = std::ranges::find(a_given, a_item, &RackGearShare::Given::item);
+		const auto stacks = RackStacksOf(a_copy, a_item);
+		// Ours is worn. One with other mods than ours is theirs for certain; else any that is not worn, which is the same thing.
+		for (const bool certain : { true, false }) {
+			for (std::uint32_t i = 0; i < stacks.size(); ++i) {
+				const auto& stack = stacks[i];
+				if (stack.count < static_cast<std::uint32_t>(a_count) || (certain ? ours != a_given.end() && stack.mods == ours->mods : stack.marked)) {
+					continue;
+				}
+				InventoryStacks::RemoveStack(a_copy, { .object = object, .stack = i, .count = a_count }, a_to);
+				return true;
+			}
+		}
+		return false;
 	}
 
 	bool BipedHolds(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items)

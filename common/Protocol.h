@@ -418,6 +418,7 @@ namespace Protocol
 	//   260, 261  a line of text chat (kReportChat, kChat)
 	//   262-269   kept for what other mods' interactions send
 	//   270       Overboss Colter's shield (kBossShield, the same number both ways)
+	//   271, 272  the armor on a player's armor racks (kReportRackGear, kRackGear)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -636,6 +637,8 @@ namespace Protocol
 		kReportChat = 260,        // (client -> server) a line of text chat the sender wrote (Chat)
 		kChat = 261,              // a line another player wrote, to everyone else in the session (Chat, with the writer's id)
 		kBossShield = 270,        // both ways: how Overboss Colter's shield stands in the game that runs him (BossShield)
+		kReportRackGear = 271,    // (client -> server) the armor the sender's own armor racks wear now (RackGears)
+		kRackGear = 272,          // the armor another player's armor racks wear in their game: their copies here show it, nobody takes it (RackGears)
 		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
 	};
 
@@ -1754,6 +1757,29 @@ namespace Protocol
 	};
 
 	inline constexpr std::size_t MAX_RACK_WEAPONS = 64;
+
+	// What one of the sender's own armor racks (an actor their game built in workshop mode) wears now: its armor, as Equipment
+	// lists a player's. None: the rack is bare. It replaces what was said of that rack before.
+	struct RackGear
+	{
+		std::uint32_t              refId = 0;
+		std::vector<std::uint32_t> items;
+		std::vector<ItemMods>      mods;
+
+		bool operator==(const RackGear&) const = default;
+	};
+
+	// kReportRackGear / kRackGear: the racks whose armor changed, or all of them (someone joined), MAX_RACK_GEAR at most a
+	// packet. Passed on as the sender's, and not kept. Shown on the friends' copies of those racks (src/game/RackGearShare.h).
+	struct RackGears
+	{
+		std::uint32_t         playerId = 0;  // stamped by the server
+		std::vector<RackGear> entries;
+
+		bool operator==(const RackGears&) const = default;
+	};
+
+	inline constexpr std::size_t MAX_RACK_GEAR = 8;
 
 	// A gift's offer as the server's session file keeps it (its takerId there; never sent): its giver's game may have taken
 	// the item out of its world before the link went, so the offer waits for their next record (DropStore::DropOffers).
@@ -6134,36 +6160,80 @@ namespace Protocol
 		return msg;
 	}
 
+	namespace detail
+	{
+		// Worn gear: the items (MAX_EQUIPMENT at most), then the mods of the items sent, one entry each (one for an item left
+		// off, or a second for the same item, is not).
+		inline void WriteWorn(Writer& w, const std::vector<std::uint32_t>& a_items, const std::vector<ItemMods>& a_mods)
+		{
+			const auto count = (std::min)(a_items.size(), MAX_EQUIPMENT);
+			w.U8(static_cast<std::uint8_t>(count));
+			for (std::size_t i = 0; i < count; ++i) {
+				w.U32(a_items[i]);
+			}
+			const auto sent = std::span(a_items).first(count);
+			std::vector<const ItemMods*> mods;
+			for (const auto& entry : a_mods) {
+				if (mods.size() < MAX_EQUIPMENT && std::ranges::contains(sent, entry.item) &&
+					std::ranges::none_of(mods, [&](const ItemMods* a_other) { return a_other->item == entry.item; })) {
+					mods.push_back(&entry);
+				}
+			}
+			w.U8(static_cast<std::uint8_t>(mods.size()));
+			for (const auto entry : mods) {
+				w.U32(entry->item);
+				w.U16(entry->templateIndex);
+				const auto modCount = (std::min)(entry->mods.size(), MAX_ITEM_MODS);
+				w.U8(static_cast<std::uint8_t>(modCount));
+				for (std::size_t i = 0; i < modCount; ++i) {
+					w.U32(entry->mods[i].mod);
+					w.U8(entry->mods[i].index);
+					w.U8(entry->mods[i].rank);
+				}
+			}
+		}
+
+		// False if it breaks a limit, names mods for an item it doesn't list or names an item's twice, or runs out.
+		inline bool ReadWorn(Reader& r, std::vector<std::uint32_t>& a_items, std::vector<ItemMods>& a_mods)
+		{
+			const auto count = r.U8();
+			if (count > MAX_EQUIPMENT) {
+				return false;
+			}
+			for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+				a_items.push_back(r.U32());
+			}
+			const auto modded = r.U8();
+			if (modded > MAX_EQUIPMENT) {
+				return false;
+			}
+			for (std::uint8_t i = 0; i < modded && r.Ok(); ++i) {
+				ItemMods entry;
+				entry.item = r.U32();
+				entry.templateIndex = r.U16();
+				const auto modCount = r.U8();
+				if (modCount > MAX_ITEM_MODS || !std::ranges::contains(a_items, entry.item) ||
+					std::ranges::any_of(a_mods, [&](const ItemMods& a_other) { return a_other.item == entry.item; })) {
+					return false;
+				}
+				for (std::uint8_t m = 0; m < modCount && r.Ok(); ++m) {
+					ItemMod mod;
+					mod.mod = r.U32();
+					mod.index = r.U8();
+					mod.rank = r.U8();
+					entry.mods.push_back(mod);
+				}
+				a_mods.push_back(std::move(entry));
+			}
+			return r.Ok();
+		}
+	}
+
 	inline std::vector<std::uint8_t> Encode(const Equipment& a_msg, MessageType a_type)
 	{
 		Writer w{ a_type };
 		w.U32(a_msg.playerId);
-		const auto count = (std::min)(a_msg.items.size(), MAX_EQUIPMENT);
-		w.U8(static_cast<std::uint8_t>(count));
-		for (std::size_t i = 0; i < count; ++i) {
-			w.U32(a_msg.items[i]);
-		}
-		// The mods of the items sent, one entry each (one for an item left off, or a second for the same item, is not).
-		const auto sent = std::span(a_msg.items).first(count);
-		std::vector<const ItemMods*> mods;
-		for (const auto& entry : a_msg.mods) {
-			if (mods.size() < MAX_EQUIPMENT && std::ranges::contains(sent, entry.item) &&
-				std::ranges::none_of(mods, [&](const ItemMods* a_other) { return a_other->item == entry.item; })) {
-				mods.push_back(&entry);
-			}
-		}
-		w.U8(static_cast<std::uint8_t>(mods.size()));
-		for (const auto entry : mods) {
-			w.U32(entry->item);
-			w.U16(entry->templateIndex);
-			const auto modCount = (std::min)(entry->mods.size(), MAX_ITEM_MODS);
-			w.U8(static_cast<std::uint8_t>(modCount));
-			for (std::size_t i = 0; i < modCount; ++i) {
-				w.U32(entry->mods[i].mod);
-				w.U8(entry->mods[i].index);
-				w.U8(entry->mods[i].rank);
-			}
-		}
+		detail::WriteWorn(w, a_msg.items, a_msg.mods);
 		return w.Data();
 	}
 
@@ -6173,37 +6243,52 @@ namespace Protocol
 		r.Type();
 		Equipment msg;
 		msg.playerId = r.U32();
+		if (!detail::ReadWorn(r, msg.items, msg.mods) || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kReportRackGear, kRackGear: the player, a count, and each entry: the rack, and what it wears. Up to MAX_RACK_GEAR
+	// entries (any more are left off: the sender splits them, RackGearShare::Chunks).
+	inline std::vector<std::uint8_t> Encode(const RackGears& a_msg, MessageType a_type)
+	{
+		Writer     w{ a_type };
+		const auto count = (std::min)(a_msg.entries.size(), MAX_RACK_GEAR);
+		w.U32(a_msg.playerId);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.entries[i].refId);
+			detail::WriteWorn(w, a_msg.entries[i].items, a_msg.entries[i].mods);
+		}
+		return w.Data();
+	}
+
+	// None if it names no rack, one no game made at runtime, one twice, or an item twice or of no ID.
+	inline std::optional<RackGears> DecodeRackGears(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		RackGears msg;
+		msg.playerId = r.U32();
 		const auto count = r.U8();
-		if (count > MAX_EQUIPMENT) {
+		if (!r.Ok() || count == 0 || count > MAX_RACK_GEAR) {
 			return std::nullopt;
 		}
-		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
-			msg.items.push_back(r.U32());
-		}
-		const auto modded = r.U8();
-		if (modded > MAX_EQUIPMENT) {
-			return std::nullopt;
-		}
-		for (std::uint8_t i = 0; i < modded && r.Ok(); ++i) {
-			ItemMods entry;
-			entry.item = r.U32();
-			entry.templateIndex = r.U16();
-			const auto modCount = r.U8();
-			// Only for an item the list names, once.
-			if (modCount > MAX_ITEM_MODS || !std::ranges::contains(msg.items, entry.item) ||
-				std::ranges::any_of(msg.mods, [&](const ItemMods& a_other) { return a_other.item == entry.item; })) {
+		for (std::uint8_t i = 0; i < count; ++i) {
+			RackGear entry;
+			entry.refId = r.U32();
+			if (!detail::ReadWorn(r, entry.items, entry.mods) || !IsRuntimeRef(entry.refId) || std::ranges::contains(msg.entries, entry.refId, &RackGear::refId)) {
 				return std::nullopt;
 			}
-			for (std::uint8_t m = 0; m < modCount && r.Ok(); ++m) {
-				ItemMod mod;
-				mod.mod = r.U32();
-				mod.index = r.U8();
-				mod.rank = r.U8();
-				entry.mods.push_back(mod);
+			for (auto it = entry.items.begin(); it != entry.items.end(); ++it) {
+				if (*it == 0 || std::find(entry.items.begin(), it, *it) != it) {
+					return std::nullopt;
+				}
 			}
-			msg.mods.push_back(std::move(entry));
+			msg.entries.push_back(std::move(entry));
 		}
-		if (!r.Ok() || !r.AtEnd()) {
+		if (!r.AtEnd()) {
 			return std::nullopt;
 		}
 		return msg;
