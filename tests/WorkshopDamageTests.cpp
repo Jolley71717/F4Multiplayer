@@ -790,7 +790,8 @@ TEST("workshop damage: a turret copy is taken down and raised as its builder's, 
 	CHECK(show(TurretState(false), TurretState(false)) == TurretShow::kNothing);
 	CHECK(show(TurretState(false), State{ 40.0f, false }) == TurretShow::kNothing);
 	CHECK(show(TurretState(true), State{ 40.0f, false }) == TurretShow::kRaise);
-	CHECK(show(TurretState(true), State{ 40.0f, true }) == TurretShow::kNothing);
+	// (No game says a health of a turret. One down already is taken down again, which changes nothing: it has no health left.)
+	CHECK(show(TurretState(true), State{ 40.0f, true }) == TurretShow::kDown);
 }
 
 TEST("workshop damage: of actors the host's game repairs only a turret, and only what a recipe builds at the workbench")
