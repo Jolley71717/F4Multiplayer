@@ -713,12 +713,48 @@ namespace WorkshopSync
 			}
 		}
 
+		bool        Buildable(const RE::TESBoundObject* a_base);
+		std::string WhyNoTurret(const RE::TESBoundObject& a_base);
+		std::mutex                        untoldLock;
+		std::unordered_set<std::uint32_t> untoldBases;  // under untoldLock: bases of ours not reported (BuiltWalk::Tells), logged once each
+
+		std::mutex          refusalsLock;
+		PieceRefusals::Gate refusals;  // under refusalsLock
+
+		// A piece that doesn't come to the other game, in the log of the game that refuses it: a line for each reason and
+		// workbench at a time (PieceRefusals::Gate). Any thread (our workshop events come off the main one).
+		void SayRefused(std::string_view a_whose, std::uint32_t a_ref, std::uint32_t a_base, std::uint32_t a_bench, PieceRefusals::Why a_why, std::string_view a_what)
+		{
+			std::optional<std::uint32_t> unsaid;
+			{
+				std::scoped_lock l{ refusalsLock };
+				unsaid = refusals.Say(a_why, a_bench, PieceRefusals::Clock::now());
+			}
+			if (unsaid) {
+				REX::INFO("WorkshopSync: {} {:08X} (base {:08X}) at workbench {:08X} is {}: {} ({} more like it since the last such line)", a_whose, a_ref, a_base, a_bench, a_what,
+					PieceRefusals::Name(a_why), *unsaid);
+			}
+		}
+
 		// False if nothing was reported.
 		bool ReportRef(RE::TESObjectREFR* a_ref, RE::TESObjectREFR* a_workshop, std::uint8_t a_op)
 		{
 			const auto base = a_ref ? a_ref->GetObjectReference() : nullptr;
-			if (!base || IsCopy(a_ref) || Drops::IsCopyRef(a_ref->GetFormID())) {
-				return false;  // a copy of a friend's piece, or of a friend's drop: theirs, not something we built
+			// Said of what is placed only: a copy scrapped or moved by the engine is reported by nobody, rightly and often.
+			const auto untold = [&](PieceRefusals::Why a_why) {
+				if (a_op == Protocol::WorkshopOp::kPlaced) {
+					SayRefused("our", a_ref->GetFormID(), base->GetFormID(), a_workshop ? a_workshop->GetFormID() : 0, a_why, "not told to the others");
+				}
+				return false;
+			};
+			if (!base) {
+				return false;
+			}
+			if (IsCopy(a_ref)) {
+				return GrabHolds(a_ref->GetFormID()) ? false : untold(PieceRefusals::Why::kCopyHere);  // a friend's piece: theirs, not something we built
+			}
+			if (Drops::IsCopyRef(a_ref->GetFormID())) {
+				return untold(PieceRefusals::Why::kDropHere);  // ...or a friend's drop
 			}
 			if (a_ref == a_workshop || IsWorkbenchAnchor(a_ref)) {
 				// A settlement's workbench is never one of its pieces (a console report of the wrong reference): kept as built,
@@ -727,16 +763,24 @@ namespace WorkshopSync
 			}
 			const auto baseId = BaseIdOf(*a_ref);
 			if (baseId == 0) {
-				return false;  // a base made at runtime exists only here, and names no original (a templated turret's does)
+				return untold(PieceRefusals::Why::kRuntimeBase);  // a base made at runtime exists only here, and names no original (a templated turret's does)
 			}
 			if (!WorkshopApply::Shared(true, Equipment::IsPowerArmorFrame(base))) {
 				return false;  // a frame moved in workshop mode: RemotePlayers shares it, as parked
+			}
+			const auto told = RE::TESForm::GetFormByID<RE::TESBoundObject>(baseId);
+			if (!BuiltWalk::Tells(a_op, a_ref->GetFormID(), told && (Buildable(told) || IsWire(told)))) {
+				if (std::scoped_lock l{ untoldLock }; untoldBases.size() < 64 && untoldBases.insert(baseId).second) {
+					REX::INFO("WorkshopSync: our {:08X} is not reported placed: its base {:08X} is {}, which no friend's game takes for a piece workshop mode builds{}", a_ref->GetFormID(), baseId,
+						told ? told->GetFormTypeString() : "not in this game", told ? WhyNoTurret(*told) : std::string{});
+				}
+				return false;
 			}
 			std::optional<Protocol::WireShape> wire;
 			if (IsWire(base) && a_op == Protocol::WorkshopOp::kPlaced) {
 				wire = WireShapeOf(*a_ref);
 				if (!wire) {
-					return false;  // still being strung, or a shape no friend's game would take
+					return untold(PieceRefusals::Why::kNoWireShape);  // still being strung, or a shape no friend's game would take
 				}
 			}
 			Protocol::WorkshopItem item;
@@ -2483,6 +2527,10 @@ namespace WorkshopSync
 			{
 				const auto cell = CellFor(a_item);
 				return cell && (cell->IsInterior() || SpotAttached(a_item));
+			}
+			void Refused(const Protocol::WorkshopItem& a_item, PieceRefusals::Why a_why)
+			{
+				SayRefused(std::format("player {}'s", a_item.playerId), a_item.refId, a_item.base, a_item.workshop, a_why, "not placed here");
 			}
 			WorkshopCells::Where     WhereOf(const Protocol::WorkshopItem& a_item) { return WorkshopSync::WhereOf(a_item); }
 			WorkshopCells::Where     WhereScrapped(const Protocol::WorkshopItem& a_item) { return WorkshopSync::WhereScrapped(a_item); }
@@ -13323,8 +13371,8 @@ namespace WorkshopSync
 		const auto base = ref ? ref->GetObjectReference() : nullptr;
 		// Where it is drawn: the engine moves a held piece's 3D, and its reference only as it is put down.
 		const auto root = base ? ref->Get3D() : nullptr;
-		if (!root || IsWire(base) || (base->inGameFormFlags & 1) == 0) {
-			return std::nullopt;
+		if (!root || IsWire(base) || (base->inGameFormFlags & 1) == 0 || !Buildable(base)) {
+			return std::nullopt;  // (nor one whose piece no friend's game would take once it is put down: seen, and then gone)
 		}
 		PlacingRules::Matrix turn{};
 		for (std::size_t row = 0; row < 3; ++row) {

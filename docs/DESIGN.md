@@ -7975,7 +7975,11 @@ and still is as the round ends.
 A container (`CONT`) never is: it stays reported until it is deleted, and one log line says so. Nor is a piece never seen
 standing since it was reported: its placed event was taken at its word, so a look that reads it as off or unlinked from the
 first time on has seen no change, and in a new settlement (under 10 pieces) no brake would hold the scrap back. It stays
-until it is deleted, or seen standing first. If more than half of a
+until it is deleted, or seen standing first. An object our own check calls nothing workshop mode builds (`Buildable`: the
+Contraptions add-on's two armor racks are actors of a race of their own) is refused by friends' games by the same check, so
+it is not reported placed at all (`BuiltWalk::Tells`), nor shown while it is held, and the log names its base once. Any
+other piece that isn't told to the others, or of which a friend's game makes no copy, leaves a line with the reason in the
+log of the game that refuses it, one for each reason and workbench a minute (`PieceRefusals`). If more than half of a
 settlement's pieces (10 or more, containers counted) are switched off or unlinked in one round, none of them is reported, and the next round
 looks again; deleted ones aren't held up. A piece not in memory is handed to `WorkshopAudit` (above), which tells "gone"
 from "not loaded", but for a container, which stays unless it was seen deleted before. One with no parent cell is on its way

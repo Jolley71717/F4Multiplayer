@@ -104,6 +104,8 @@ namespace
 
 		// ---- the World WorkshopApply asks ----
 
+		std::vector<PieceRefusals::Why> refusals;  // why no copy was made, in order (the log's lines)
+		void                 Refused(const Protocol::WorkshopItem&, PieceRefusals::Why a_why) { refusals.push_back(a_why); }
 		bool                 Loaded(const Protocol::WorkshopItem& a_item) const { return benches.contains(a_item.workshop) && loaded.contains(Cell(a_item)); }
 		WorkshopCells::Where WhereOf(const Protocol::WorkshopItem& a_item) const { return benches.contains(a_item.workshop) ? Cell(a_item) : WorkshopCells::Where{}; }
 		WorkshopCells::Where WhereScrapped(const Protocol::WorkshopItem& a_item) const { return WhereOf(a_item); }
@@ -551,6 +553,7 @@ TEST("workshop session: our own piece where a friend's identical one stands (sav
 	bob.Receive(Received(f, 2));
 	bob.RunUntilIdle();
 	CHECK(bob.counts.oursThere == 1);
+	CHECK(std::ranges::count(bob.refusals, PieceRefusals::Why::kOurs) == 1);
 	CHECK(bob.counts.adopted == 0);  // the unlinked piece at 200 carries no copy keyword: it is the player's, never taken over
 	CHECK(bob.At(100.0f) == 1);  // not doubled
 	CHECK(bob.copies.size() == 1);
@@ -658,6 +661,7 @@ TEST("workshop session: two friends whose saves share a past both report the sam
 	carol.RunUntilIdle();
 	CHECK(carol.counts.placed == 1);
 	CHECK(carol.counts.twinned == 1);
+	CHECK(std::ranges::count(carol.refusals, PieceRefusals::Why::kTwin) == 1);
 	CHECK(carol.At(100.0f) == 1);  // not doubled
 }
 
@@ -1436,6 +1440,7 @@ TEST("workshop session: a joiner who claims to scrap the host's piece, or to bui
 	CHECK(carol.At(60000.0f) == 0);
 	CHECK(carol.At(200.0f) == 1);  // left where it stood
 	CHECK(carol.counts.refused == 2);
+	CHECK(std::ranges::count(carol.refusals, PieceRefusals::Why::kReach) == 2);
 }
 
 // ---- what a copy held, when it goes ----------------------------------------------------------

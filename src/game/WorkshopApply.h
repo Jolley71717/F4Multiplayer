@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/PieceRefusals.h"
 #include "game/WorkshopCells.h"
 #include "game/WorkshopInbox.h"
 #include "game/WorkshopMove.h"
@@ -18,6 +19,7 @@
 // drive. A World gives:
 //
 //   using Copy = ...;                                    a copy as we keep it (a handle)
+//   void Refused(item, PieceRefusals::Why)               no copy is made of it, or not yet, and why: for the log
 //   bool Loaded(const Protocol::WorkshopItem&)           the cell it stands in is loaded here (what stands at its spot is seen)
 //   WorkshopCells::Where WhereOf(item), WhereScrapped(item)   where it waits until it is
 //   bool InReach(item)                                   it stands within its workbench's reach
@@ -288,9 +290,11 @@ namespace WorkshopApply
 	bool Place(World& a_world, std::map<Key, typename World::Copy>& a_copies, Twins<Key>& a_twins, Counts& a_counts, const Key& a_key, const Protocol::WorkshopItem& a_item)
 	{
 		if (!a_world.Loaded(a_item)) {
+			a_world.Refused(a_item, PieceRefusals::Why::kWaits);
 			return false;
 		}
 		if (!a_world.InReach(a_item)) {
+			a_world.Refused(a_item, PieceRefusals::Why::kReach);
 			++a_counts.refused;
 			return true;  // dropped, and a copy already standing is left where it was
 		}
@@ -374,10 +378,12 @@ namespace WorkshopApply
 		}
 		const auto placeable = a_world.CanPlace(a_item);
 		if (placeable == Placeable::kNo) {
+			a_world.Refused(a_item, PieceRefusals::Why::kObject);
 			settle(nullptr);
 			return true;
 		}
 		if (placeable == Placeable::kFrame) {
+			a_world.Refused(a_item, PieceRefusals::Why::kFrame);
 			// What 0.9.x's copy of the frame left in this save (the server still sends its report) goes; a frame of the
 			// same base at the spot that no copy of ours made (the player's own suit) is left alone.
 			if (const auto left = a_world.FindExisting(a_item); left && a_world.MadeByUs(*left)) {
@@ -391,6 +397,7 @@ namespace WorkshopApply
 			// Our save and theirs share a past (one save, played on by both): the piece they built before it parted is ours
 			// too, linked to our workbench, with its settler's job. A copy over it would double it, and taking it over would
 			// make it a copy: out of workshop mode's reach, off our workbench, and deleted when the session ends.
+			a_world.Refused(a_item, PieceRefusals::Why::kOurs);
 			++a_counts.oursThere;
 			settle(nullptr);
 			DiscardLeftovers(a_world, a_item, a_counts, nullptr);
@@ -400,6 +407,7 @@ namespace WorkshopApply
 			// Two friends whose saves share a past each report the piece built before it parted: the first made the copy, and
 			// the second's would double it. Kept, for when the first's copy goes or moves (Untwin).
 			a_twins.insert_or_assign(a_key, Twin<Key>{ *twin, a_item });
+			a_world.Refused(a_item, PieceRefusals::Why::kTwin);
 			++a_counts.twinned;
 			settle(nullptr);
 			return true;
@@ -435,6 +443,7 @@ namespace WorkshopApply
 			settle(&*made);  // before the leftovers are looked for: gone, it is none of them
 			DiscardLeftovers(a_world, a_item, a_counts, &*made);
 		} else {
+			a_world.Refused(a_item, PieceRefusals::Why::kNotMade);
 			settle(nullptr);
 		}
 		return true;

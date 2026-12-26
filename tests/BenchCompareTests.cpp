@@ -31,6 +31,7 @@ namespace
 			bool          held = false;
 			bool          loose = false;
 			bool          listed = true;
+			bool          buildable = true;
 		};
 		std::map<std::uint32_t, Piece> pieces;
 		bool                           settled = true;
@@ -77,7 +78,13 @@ namespace
 		}
 
 		// The workshop's own event, as for a piece placed by hand.
-		void Placed(std::uint32_t a_id) { Tell(ItemOf(a_id, Protocol::WorkshopOp::kPlaced), pieces[a_id].handle); }
+		void Placed(std::uint32_t a_id)
+		{
+			if (BuiltWalk::Tells(Protocol::WorkshopOp::kPlaced, a_id, pieces[a_id].buildable)) {
+				TellPlaced(a_id);
+			}
+		}
+		void TellPlaced(std::uint32_t a_id) { Tell(ItemOf(a_id, Protocol::WorkshopOp::kPlaced), pieces[a_id].handle); }
 
 		bool Settled(std::uint32_t) { return settled; }
 
@@ -106,7 +113,7 @@ namespace
 			BenchCompare::Look look{ .handle = piece.handle, .base = piece.base, .loose = piece.loose };
 			look.position[0] = piece.x;
 			seenDeleted += piece.deleted ? 1 : 0;
-			look.seen = piece.held ? Seen::kBusy : piece.deleted ? Seen::kDeleted : piece.off || !piece.listed ? Seen::kOff : Seen::kStands;
+			look.seen = piece.held ? Seen::kBusy : piece.deleted ? Seen::kDeleted : piece.off || !piece.listed || !piece.buildable ? Seen::kOff : Seen::kStands;
 			return look;
 		}
 
@@ -263,6 +270,31 @@ TEST("bench compare: a piece seen standing keeps that through a move, and one a 
 	world.Run(60s);
 	CHECK(world.Told(SCRAPPED, 0xFF001000) == 1);
 	CHECK(world.Told(SCRAPPED, 0xFF001001) == 1);
+}
+
+TEST("bench compare: an armor rack, no turret or robot by its race, is neither told placed nor told gone")
+{
+	World world;
+	world.Build(0xFF001000).buildable = false;
+	world.Build(0xFF001001);
+	world.Placed(0xFF001000);
+	world.Placed(0xFF001001);
+	world.Run(60s);
+	CHECK(world.told.size() == 1);
+	CHECK(world.Told(PLACED, 0xFF001001) == 1);
+	// Told all the same, as 0.40 did, it is not scrapped while it stands.
+	world.TellPlaced(0xFF001000);
+	world.Run(60s);
+	CHECK(world.Told(SCRAPPED, 0xFF001000) == 0);
+	CHECK(world.friends.size() == 2);
+}
+
+TEST("built walk: only a placed piece of our own is held to what workshop mode builds")
+{
+	CHECK(BuiltWalk::Tells(PLACED, 0xFF001000, true));
+	CHECK(!BuiltWalk::Tells(PLACED, 0xFF001000, false));
+	CHECK(BuiltWalk::Tells(PLACED, 0x0001A2B3, false));  // the settlement's own, moved
+	CHECK(BuiltWalk::Tells(SCRAPPED, 0xFF001000, false));
 }
 
 TEST("bench compare: pieces never seen standing count toward too many at once")
