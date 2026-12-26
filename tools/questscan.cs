@@ -7335,3 +7335,245 @@ public static class HarmScan
         return sb.ToString();
     }
 }
+
+// The stages that put an NPC somewhere and restrain it there (-Placements), what src/game/QuestPlacements.h holds: the
+// quest is one whose stages reach a friend's game (QuestScan.HeldKind); the stage has one fragment, and every run of it
+// moves an alias of the quest (MoveTo or TryToMoveTo, no offset) to one placed reference (a property's, or an alias's
+// forced one) and restrains it (SetRestrained(true)), nothing later in the fragment undoing either; the reference
+// stands in an interior, so "in another cell" says the NPC is not there. Its ends are the quest's later stages whose
+// fragments, on any branch, move, free, kill, switch off or refill the NPC (through any alias of the quest filled with
+// the same actor). No row when a function of the quest's own scripts does one of those things, since no stage says when,
+// nor when more than MAX_ENDS stages do. Each such stage is listed with why. What the scripts of other quests do to the same actor
+// (and the lower stages of its own that do)
+// is listed under its row, to be read by hand: the plugin moves nobody once the row's quest stops.
+public static class PlaceScan
+{
+    const int MAX_ENDS = 12;  // QuestPlacements.h's
+    static bool Is(string a, string b) { return a.Equals(b, StringComparison.OrdinalIgnoreCase); }
+    static string Bare(string a_var) { var n = a_var.Replace("::", ""); return n.EndsWith("_var", StringComparison.OrdinalIgnoreCase) ? n.Substring(0, n.Length - 4) : n; }
+
+    static readonly string[] READS = { "GetActorRef", "GetActorReference", "GetReference", "GetRef" };
+    static readonly string[] MOVES = { "MoveTo", "TryToMoveTo" };
+    static readonly string[] TOUCHES = { "MoveTo", "TryToMoveTo", "MoveToIfUnloaded", "MoveToNode", "MoveToMyEditorLocation", "MoveToPackageLocation", "SetPosition", "TranslateTo", "TranslateToRef",
+        "SetRestrained", "Kill", "KillSilent", "KillEssential", "TryToKill", "Disable", "DisableNoWait", "TryToDisable", "TryToDisableNoWait", "Delete", "DeleteWhenAble", "Reset", "TryToReset",
+        "ForceRefTo", "ForceRefIfEmpty", "Clear" };
+
+    public class Act { public string Name; public string Subject; public string Target; public GearScan.Instr At; }
+
+    // The calls of TOUCHES in a function's code, in order, with the script variable the call's object was read from and, for
+    // a move, the one its target was ("#n": the own quest's alias n; null: not followed).
+    static List<Act> Acts(GearScan.Func f)
+    {
+        var acts = new List<Act>();
+        var from = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Func<string, string> origin = v =>
+        {
+            string s;
+            if (from.TryGetValue(v, out s)) return s;
+            return v.StartsWith("::", StringComparison.Ordinal) && !v.StartsWith("::temp", StringComparison.OrdinalIgnoreCase) && !Is(v, "::NoneVar") ? v : null;
+        };
+        Action<string, string> write = (dest, source) => { if (source != null) from[dest] = source; else from.Remove(dest); };
+        foreach (var i in f.Code)
+        {
+            if ((i.Op == 13 || i.Op == 14) && i.Args.Count > 1) { write(i.Args[0], origin(i.Args[1])); continue; }
+            if (i.Op == 23 && i.Args.Count > 2)
+            {
+                int n;
+                if (READS.Any(r => Is(i.Args[0], r))) { write(i.Args[2], origin(i.Args[1])); continue; }
+                if (Is(i.Args[0], "GetAlias") && Is(i.Args[1], "self") && i.Args.Count > 3 && int.TryParse(i.Args[3], out n)) { write(i.Args[2], "#" + n); continue; }
+                if (TOUCHES.Any(t => Is(i.Args[0], t)))
+                    acts.Add(new Act { Name = i.Args[0], Subject = origin(i.Args[1]), Target = i.Args.Count > 3 ? origin(i.Args[3]) : null, At = i });
+            }
+            foreach (var d in MoveScan.Dests(i)) write(i.Args[d], null);
+        }
+        return acts;
+    }
+
+    // The alias of the quest (its key) a variable of its scripts names, or -1.
+    static int AliasOf(GearScan.Quest a_quest, uint a_key, string a_var)
+    {
+        if (a_var == null) return -1;
+        if (a_var.StartsWith("#", StringComparison.Ordinal)) return int.Parse(a_var.Substring(1));
+        List<uint> forms; List<int> aliases;
+        var name = Bare(a_var);
+        if (!a_quest.Props.TryGetValue(name, out forms) || !a_quest.PropAliases.TryGetValue(name, out aliases) || forms.Count != 1) return -1;
+        return forms[0] == a_key ? aliases[0] : -1;
+    }
+
+    // The placed reference a variable names: a property's own, or what the alias it names is forced to; 0 none.
+    static uint RefOf(GearScan.Quest a_quest, uint a_key, string a_var)
+    {
+        int alias = AliasOf(a_quest, a_key, a_var);
+        if (alias >= 0) { var held = a_quest.Aliases.FirstOrDefault(a => a.Id == alias); return held == null ? 0 : held.ForcedRef; }
+        List<uint> forms; List<int> aliases;
+        if (a_var == null || a_var.StartsWith("#", StringComparison.Ordinal) || !a_quest.Props.TryGetValue(Bare(a_var), out forms) || forms.Count != 1) return 0;
+        return a_quest.PropAliases.TryGetValue(Bare(a_var), out aliases) && aliases[0] >= 0 ? 0 : forms[0];
+    }
+
+    // The aliases of a quest filled with the same actor as a_alias of a_from (itself in it, in its own quest).
+    static HashSet<int> Same(GearScan.Quest a_quest, GearScan.Quest a_from, GearScan.Alias a_alias)
+    {
+        var set = new HashSet<int>();
+        if (a_quest == a_from) set.Add(a_alias.Id);
+        foreach (var a in a_quest.Aliases)
+            if ((a.Unique != 0 && a.Unique == a_alias.Unique) || (a.ForcedRef != 0 && a.ForcedRef == a_alias.ForcedRef)) set.Add(a.Id);
+        return set;
+    }
+
+    // The interior each of these references of one file is placed in (none for one outdoors or not found).
+    static void Interiors(string a_path, int a_file, HashSet<uint> a_refs, Dictionary<uint, uint> a_cells)
+    {
+        var all = File.ReadAllBytes(a_path);
+        int own = GearScan.Masters(a_path);
+        bool indoors = false;
+        uint cell = 0;
+        for (int p = 24 + (int)BitConverter.ToUInt32(all, 4); p < all.Length;)
+        {
+            string type = Encoding.ASCII.GetString(all, p, 4);
+            uint size = BitConverter.ToUInt32(all, p + 4);
+            if (type == "GRUP")
+            {
+                if (BitConverter.ToInt32(all, p + 12) == 0) { indoors = Encoding.ASCII.GetString(all, p + 8, 4) == "CELL"; cell = 0; }
+                p += 24;
+                continue;
+            }
+            uint id = BitConverter.ToUInt32(all, p + 12);
+            bool ours = (id >> 24) == own;
+            uint key = ((uint)a_file << 24) | (id & 0xFFFFFF);
+            if (type == "CELL") cell = ours ? key : 0;
+            else if (type == "REFR" && indoors && cell != 0 && ours && a_refs.Contains(key)) a_cells[key] = cell;
+            p += 24 + (int)size;
+        }
+    }
+
+    class Row { public int File; public GearScan.Quest Quest; public int Stage; public GearScan.Alias Alias; public uint Marker; public List<int> Ends = new List<int>(); public List<int> Lower = new List<int>(); }
+    public class Result { public string Header; public string Report; public int Count; }
+
+    // SafeScan.Load has run, so the quests a friend's stage reaches are known.
+    public static Result Run(string data)
+    {
+        MoveScan.Load(data);
+        var rows = new List<Row>();
+        var left = new List<string>();
+        for (int file = 0; file < GearScan.MASTERS.Length; file++)
+        {
+            foreach (var quest in MoveScan.perFile[file].Values.OrderBy(q => q.Id & 0xFFFFFF))
+            {
+                if (QuestScan.HeldKind(quest, file) == null) continue;
+                uint questKey = ((uint)file << 24) | (quest.Id & 0xFFFFFF);
+                var fragments = MoveScan.Fragments(file, quest.Id);
+                foreach (var stage in fragments.Keys.OrderBy(k => k))
+                {
+                    foreach (var f in fragments[stage])
+                    {
+                        var acts = Acts(f);
+                        // One look at each alias the fragment restrains.
+                        foreach (var id in acts.Where(a => Is(a.Name, "SetRestrained")).Select(a => AliasOf(quest, questKey, a.Subject)).Distinct().ToList())
+                        {
+                            var alias = quest.Aliases.FirstOrDefault(a => a.Id == id);
+                            var where = string.Format("#   {0} {1:X6} {2} {3} {4}: ", file, quest.Id & 0xFFFFFF, stage, quest.Edid, alias == null ? "?" : alias.Name);
+                            if (alias == null) { left.Add(where + "restrains what is not followed to an alias of the quest"); continue; }
+                            var its = acts.Where(a => AliasOf(quest, questKey, a.Subject) == id).ToList();
+                            var restrain = its.Last(a => Is(a.Name, "SetRestrained"));
+                            if (restrain.At.Args.Count < 4 || !Is(restrain.At.Args[3], "True")) continue;  // it frees the NPC
+                            var move = its.LastOrDefault(a => MOVES.Any(m => Is(m, a.Name)));
+                            if (move == null) { left.Add(where + "restrains, moves nobody"); continue; }
+                            if (its.SkipWhile(a => a != move).Skip(1).Any(a => !Is(a.Name, "SetRestrained"))) { left.Add(where + "something else is done to it after the move"); continue; }
+                            var sure = MoveScan.Sure(f, null);
+                            if (fragments[stage].Count != 1 || !sure.Contains(move.At) || !sure.Contains(restrain.At)) { left.Add(where + "moved or restrained on a branch"); continue; }
+                            double off;
+                            if (move.At.Args.Skip(4).Take(3).Any(a => !double.TryParse(a, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out off) || off != 0)) { left.Add(where + "moved with an offset"); continue; }
+                            uint marker = RefOf(quest, questKey, move.Target);
+                            if (marker == 0) { left.Add(where + "moved to " + (move.Target == null ? "what is not followed" : Bare(move.Target)) + ", no one placed reference"); continue; }
+                            var same = Same(quest, quest, alias);
+                            Func<GearScan.Func, bool> touches = g => Acts(g).Any(a => same.Contains(AliasOf(quest, questKey, a.Subject)));
+                            var own = quest.Scripts.Distinct(StringComparer.OrdinalIgnoreCase).SelectMany(s => MoveScan.ScriptFunctions(s)).FirstOrDefault(touches);
+                            if (own != null) { left.Add(where + "the quest's own script handles it too (" + own.Obj + "." + own.Name + ")"); continue; }
+                            var row = new Row { File = file, Quest = quest, Stage = stage, Alias = alias, Marker = marker };
+                            row.Ends.AddRange(fragments.Where(kv => kv.Key > stage && kv.Value.Any(touches)).Select(kv => kv.Key).OrderBy(k => k));
+                            row.Lower.AddRange(fragments.Where(kv => kv.Key < stage && kv.Value.Any(touches)).Select(kv => kv.Key).OrderBy(k => k));
+                            if (row.Ends.Count == 0) { left.Add(where + "no later stage moves or frees it"); continue; }
+                            if (row.Ends.Count > MAX_ENDS) { left.Add(where + row.Ends.Count + " later stages move or free it, more than a row holds"); continue; }
+                            rows.Add(row);
+                        }
+                    }
+                }
+            }
+        }
+        var cells = new Dictionary<uint, uint>();
+        for (int file = 0; file < GearScan.MASTERS.Length; file++)
+        {
+            var wanted = new HashSet<uint>(rows.Select(r => r.Marker).Where(m => (int)(m >> 24) == file));
+            if (wanted.Count > 0) Interiors(Path.Combine(data, GearScan.MASTERS[file].Esm), file, wanted, cells);
+        }
+        foreach (var r in rows.Where(r => !cells.ContainsKey(r.Marker)))
+            left.Add(string.Format("#   {0} {1:X6} {2} {3} {4}: moved to {5:X8}, in no interior", r.File, r.Quest.Id & 0xFFFFFF, r.Stage, r.Quest.Edid, r.Alias.Name, r.Marker));
+        rows.RemoveAll(r => !cells.ContainsKey(r.Marker));
+
+        var h = new StringBuilder();
+        Action<string> line = s => h.Append(s).Append('\n');
+        line("#pragma once");
+        line("");
+        line("#include <array>");
+        line("#include <cstddef>");
+        line("#include <cstdint>");
+        line("");
+        line("// Generated by tools/questscan.ps1 -Placements from the game's own files: do not edit by hand. The stages of shared quests");
+        line("// that move an NPC to a marker in an interior and restrain it there, on every run of their script (PlaceScan in");
+        line("// tools/questscan.cs says how they are found and what is left out). QuestPutBack uses them.");
+        line("namespace QuestPlacements");
+        line("{");
+        line("\tinline constexpr std::size_t MAX_ENDS = " + MAX_ENDS + ";");
+        line("");
+        line("\tstruct Row");
+        line("\t{");
+        line("\t\tstd::uint8_t                        file;  // StageRules::File");
+        line("\t\tstd::uint32_t                       quest;");
+        line("\t\tstd::uint16_t                       stage;");
+        line("\t\tstd::uint32_t                       alias;       // of the quest: the NPC");
+        line("\t\tstd::uint8_t                        markerFile;  // StageRules::File");
+        line("\t\tstd::uint32_t                       marker;");
+        line("\t\tstd::uint32_t                       cell;  // the interior the marker is in, in the marker's file");
+        line("\t\tstd::array<std::uint16_t, MAX_ENDS> ends;  // later stages of the quest that move, free, kill or switch off the NPC (0: none more)");
+        line("\t};");
+        line("");
+        line("\t// Each: the quest's editor id and the alias's name.");
+        if (rows.Count == 0) line("\tinline constexpr std::array<Row, 0> ROWS{};");
+        else
+        {
+            line("\tinline constexpr std::array ROWS{");
+            foreach (var r in rows)
+                line(string.Format("\t\tRow{{ {0}, 0x{1:X6}, {2}, {3}, {4}, 0x{5:X6}, 0x{6:X6}, {{ {7} }} }},  // {8}: {9}", r.File, r.Quest.Id & 0xFFFFFF, r.Stage, r.Alias.Id, r.Marker >> 24, r.Marker & 0xFFFFFF,
+                    cells[r.Marker] & 0xFFFFFF, string.Join(", ", r.Ends.Select(e => e.ToString()).ToArray()), r.Quest.Edid, r.Alias.Name));
+            line("\t};");
+        }
+        line("");
+        line("\t// How many rows the scan wrote.");
+        line("\tinline constexpr std::size_t SCANNED = " + rows.Count + ";");
+        line("}");
+
+        var report = new StringBuilder();
+        foreach (var r in rows)
+        {
+            report.AppendLine(string.Format("{0} {1:X6} {2} {3} {4}: to {5:X8} in {6:X8}, until {7}", r.File, r.Quest.Id & 0xFFFFFF, r.Stage, r.Quest.Edid, r.Alias.Name, r.Marker, cells[r.Marker],
+                string.Join(", ", r.Ends.Select(e => e.ToString()).ToArray())));
+            foreach (var kv in r.Lower) report.AppendLine(string.Format("#   read by hand: its own stage {0}, numbered below, handles it too", kv));
+            for (int file = 0; file < GearScan.MASTERS.Length; file++)
+                foreach (var q in MoveScan.perFile[file].Values.OrderBy(q => q.Id & 0xFFFFFF))
+                {
+                    if (q == r.Quest) continue;
+                    var same = Same(q, r.Quest, r.Alias);
+                    if (same.Count == 0) continue;
+                    uint key = ((uint)file << 24) | (q.Id & 0xFFFFFF);
+                    Func<GearScan.Func, bool> touches = g => Acts(g).Any(a => same.Contains(AliasOf(q, key, a.Subject)));
+                    foreach (var kv in MoveScan.Fragments(file, q.Id).Where(kv => kv.Value.Any(touches)).OrderBy(kv => kv.Key))
+                        report.AppendLine(string.Format("#   read by hand: {0} {1:X6} {2} {3} handles the same actor", file, q.Id & 0xFFFFFF, kv.Key, q.Edid));
+                    foreach (var g in q.Scripts.Distinct(StringComparer.OrdinalIgnoreCase).SelectMany(s => MoveScan.ScriptFunctions(s)).Where(touches))
+                        report.AppendLine(string.Format("#   read by hand: {0} {1:X6} {2} {3}.{4} handles the same actor", file, q.Id & 0xFFFFFF, q.Edid, g.Obj, g.Name));
+                }
+        }
+        report.AppendLine("# left out, a stage that restrains an NPC but makes no row:");
+        foreach (var l in left) report.AppendLine(l);
+        return new Result { Header = h.ToString(), Report = report.ToString(), Count = rows.Count };
+    }
+}

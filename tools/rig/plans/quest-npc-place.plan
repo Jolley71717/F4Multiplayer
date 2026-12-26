@@ -1,0 +1,85 @@
+# quest-npc-place.plan: the rig recipe of the pull request "Quest NPCs: one a quest has moved stays there". Run on the Intel PC:
+#     bash tools/rig/runplan.sh quest-npc-place --pr <n>
+# The Secret of Cabot House (MS09, 00022A00). Its 750 moves Edward Deegan (00047EC1) from Cabot House (0003A317) to Parsons
+# (0005C257) and restrains him there.
+# 1. The friend stands beside Edward in Cabot House, their game runs him, and they are in a conversation, so the host's 750 waits in the
+#    friend's game. The host stands in the house too. The host's Edward must stay at Parsons all the same. The conversation ends, the
+#    friend's Edward goes to Parsons by the game's own script, and their game lets him go.
+# 2. A save already broken: the host's Edward is put back in Cabot House by console, and both players leave. The host's game must move
+#    him to Parsons again.
+# Set-up by console, said so: the placements, the stages, Edward's move in step 2, and Codsworth (0001CA7D) brought to the friend for the
+# conversation, since the greeting he gives takes neither Tab nor Esc (1012.plan). It is over with `dialogue reset`.
+# Not asserted: the scene at Parsons with Jack, a real talk that lasts past the 60 s limit (tests/QuestNpcHoldTests.cpp has it),
+# a late game that finds Edward run by nobody and does not offer (the same tests).
+
+title  Quest NPCs: one a quest has moved stays there, and one pulled away is put back
+cell   SanctuaryExt
+restore latest
+newsession -- the plan counts on quests no earlier run has touched
+timeline both '00047EC1'
+
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+set VM vm 'net status' ' id=([0-9]+) '
+dc host god on
+dc vm god on
+dc host console 'setstage 00022A00 250' -- set-up: the quest at Cabot House, Edward in it
+until vm 'stages 00022A00' 'done\([0-9]+\)=([0-9]+,)*250[, ]' 20 -- the friend's game has it too
+wait 3
+enduntil
+coc vm CabotHouse01
+dc vm console 'player.moveto 00047EC1' -- set-up: the friend beside Edward
+until vm 'refinfo 00047EC1' 'cell=0003A317 3d=true .*owner=$VM ' 20 -- the friend's game runs Edward, there first
+wait 2
+enduntil
+need vm 'refinfo 00047EC1' 'cell=0003A317 3d=true .*owner=$VM ' -- set-up: Edward in Cabot House, run by the friend's game
+coc host CabotHouse01
+wait 10
+need host 'refinfo 00047EC1' 'cell=0003A317 3d=true .*owner=$VM ' -- set-up: and mirrored in the host's
+
+step late
+dc vm console '0001CA7D.moveto player' -- set-up: somebody for the friend to talk to
+wait 3
+dc vm activate 0001CA7D -- the friend's press on him
+until vm 'dialogue' 'dialogueMenu=true ' 20
+wait 1
+enduntil
+need vm 'dialogue' 'dialogueMenu=true ' -- set-up: the friend is in a conversation
+need vm 'refinfo 00047EC1' 'owner=$VM ' -- set-up: still run by the friend's game
+dc host console 'setstage 00022A00 750' -- the host's stage that moves Edward to Parsons
+waitfor host 'NpcSync: not bringing 00047EC1 in to where player .* stage 750 of 00022A00 puts it in cell 0005C257, and that stage is done here' 30
+wait 20
+need vm 'dialogue' 'dialogueMenu=true ' -- set-up: the conversation has gone on
+dc vm refinfo 00047EC1
+expect reply 'cell=0003A317 ' -- the friend's stands where it was
+dc host refinfo 00047EC1
+expect reply ' cell=0005C257 ' -- the host's is still at Parsons, with the host in Cabot House
+expect host none 'NpcSync: bringing 00047EC1 in'
+dc vm dialogue reset -- the conversation over (set-up)
+waitfor vm 'QuestSync: set 00022A00 .* stage 750 ' 60
+waitfor vm 'NpcSync: letting 00047EC1 go: stage 750 of 00022A00 ' 15
+until vm 'refinfo 00047EC1' ' cell=0005C257 ' 10
+wait 1
+enduntil
+dc vm refinfo 00047EC1
+expect reply ' cell=0005C257 ' -- the friend's Edward is at Parsons too
+dc host refinfo 00047EC1
+expect reply ' cell=0005C257 '
+
+step back
+dc host console '00047EC1.moveto 0001F5EF' -- set-up: the host's Edward in Cabot House, as a save broken before has him
+wait 3
+need host 'refinfo 00047EC1' ' cell=0003A317 ' -- set-up: he is
+expect host none 'NpcSync: putting 00047EC1 back' -- not while a player sees him
+coc vm SanctuaryExt
+coc host SanctuaryExt
+waitfor host 'NpcSync: putting 00047EC1 back at 00055C7A in cell 0005C257' 60
+wait 3
+dc host refinfo 00047EC1
+expect reply ' cell=0005C257 ' -- at Parsons again
+
+final
+expect host count 'NpcSync: putting 00047EC1 back' == 1 -- once
+expect vm none 'NpcSync: putting 00047EC1 back' -- the friend's was never away
+expect both none 'NpcSync: bringing 00047EC1 in'
+report vm 'NpcSync: (not )?offering to run'

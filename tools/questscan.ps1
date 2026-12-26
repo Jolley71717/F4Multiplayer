@@ -1,5 +1,5 @@
 # questscan.ps1 [-Data <game Data folder>] [-SetsOther | -Moves | -Rules [-Files 2,3] | -PerGame | -Globals [-Quests <regex>] | -DisabledParents | -Companion | -Hostile | -HostileActors |
-# -Quickstarts | -NeverSet [-Show <regex>] | -StoryEvents [-Quests <regex>] | -Own | -Harms | -Holds | -HoldRows | -GoesBack | -Goals | -WorkshopObjectives | -Imods] [-Safe]: reads the game's own files (Fallout4.esm, DLCCoast.esm, DLCRobot.esm, DLCNukaWorld.esm and their script
+# -Quickstarts | -NeverSet [-Show <regex>] | -StoryEvents [-Quests <regex>] | -Own | -Harms | -Holds | -HoldRows | -GoesBack | -Goals | -WorkshopObjectives | -Imods | -Placements] [-Safe]: reads the game's own files (Fallout4.esm, DLCCoast.esm, DLCRobot.esm, DLCNukaWorld.esm and their script
 # archives; nothing is written there) and lists every quest stage whose own fragment takes something from the player,
 # unequips them or empties their inventory by a direct call on Game.GetPlayer() or a PlayerRef property, with whether a
 # session shares the quest (what it does not see, such as calls through kmyQuest or a player alias, is listed in
@@ -99,6 +99,9 @@
 # the HUD put in memory mode), by their fragment, a script they call, a stage they set or a scene they start (ImodScan in
 # tools/questscan.cs says how): what src/game/StageRules.h's SOLO rows were checked against (Kellogg's memory's
 # PausedImod, MQ203 100 and 120, stays on in a friend's game that never runs the memory's way out).
+# With -Placements: writes src/game/QuestPlacements.h (or -Out), every stage of a shared quest that moves an NPC to a marker in
+# an interior and restrains it there, with the later stages that move or free it (PlaceScan in tools/questscan.cs says
+# how); prints the rows, what else handles the same NPC (to be read by hand) and the stages left out with why.
 # With -Facts -Quests 'Edid:stage,stage;Edid' (or all): for those stages (every stage of a quest named alone; with all, of
 # every quest shared by its type, a finale or a dialogue quest), the facts the plugin's classifier (common/QuestClassifier.h)
 # walks and this scan's verdicts on them (-Moves' walk, -Rules' wait, -Hostile's rows with no hand input), what
@@ -108,7 +111,7 @@
 # decision inputs and verdicts (the calls it reaches with the forms they touch, unordered; the verdicts), written to
 # tests/data/QuestVerdicts.txt (or -Out). FactScan in tools/questscan.cs says what is recorded.
 param([switch]$Companion, [string[]]$Quests, [string]$Function, [string[]]$Actors, [string]$Data = 'F:\SteamLibrary\steamapps\common\Fallout 4\Data', [switch]$SetsOther, [switch]$Targets, [switch]$Moves, [switch]$Rules,
-	[string[]]$Files = @(2, 3), [switch]$PerGame, [switch]$Safe, [switch]$Holds, [switch]$HoldRows, [switch]$Harms, [switch]$Globals, [switch]$Achievements, [switch]$DisabledParents, [switch]$Hostile, [switch]$HostileActors, [switch]$Quickstarts, [switch]$NeverSet, [string]$Show = '', [switch]$StoryEvents, [switch]$Own, [switch]$GoesBack, [switch]$Goals, [switch]$WorkshopObjectives, [switch]$Imods,
+	[string[]]$Files = @(2, 3), [switch]$PerGame, [switch]$Safe, [switch]$Holds, [switch]$HoldRows, [switch]$Harms, [switch]$Globals, [switch]$Achievements, [switch]$DisabledParents, [switch]$Hostile, [switch]$HostileActors, [switch]$Quickstarts, [switch]$NeverSet, [string]$Show = '', [switch]$StoryEvents, [switch]$Own, [switch]$GoesBack, [switch]$Goals, [switch]$WorkshopObjectives, [switch]$Imods, [switch]$Placements,
 	[switch]$Facts, [switch]$Verdicts, [string]$PexOut = '',
 	[string]$Out = (Join-Path $PSScriptRoot '..\src\game\DisabledParents.h'))
 $ErrorActionPreference = 'Stop'
@@ -148,6 +151,15 @@ if ($Globals) { [void][SafeScan]::Load($Data, $filter, $radiants, $stageRules); 
 if ($StoryEvents) { [void][SafeScan]::Load($Data, $filter, $radiants, $stageRules); [StoryEventScan]::Run($radiants, (Join-Path $PSScriptRoot '..\common\AttackBook.h'), ($Quests -join '|')); return }
 if ($Safe -and -not ($Rules -or $SetsOther -or $Moves -or $Achievements -or $Hostile -or $Quickstarts -or $NeverSet -or $Own -or $GoesBack -or $Goals -or $HostileActors)) { [SafeScan]::Run($Data, $filter, $radiants, $stageRules); return }
 if ($Safe -or $Hostile -or $Quickstarts -or $NeverSet -or $Own -or $GoesBack -or $Goals -or $HostileActors) { [void][SafeScan]::Load($Data, $filter, $radiants, $stageRules) }
+if ($Placements) {
+	[void][SafeScan]::Load($Data, $filter, $radiants, $stageRules)
+	if (-not $PSBoundParameters.ContainsKey('Out')) { $Out = Join-Path $PSScriptRoot '..\src\game\QuestPlacements.h' }
+	$result = [PlaceScan]::Run($Data)
+	[IO.File]::WriteAllText([IO.Path]::GetFullPath($Out), $result.Header)  # ASCII, LF, as the repository keeps it
+	$result.Report
+	"# wrote $($result.Count) rows to $([IO.Path]::GetFullPath($Out))"
+	return
+}
 if ($Holds) { [HoldScan]::Run($Data); return }
 if ($HoldRows) { [HoldScan]::Rows($Data); return }
 if ($Harms) { [HarmScan]::Run($Data); return }

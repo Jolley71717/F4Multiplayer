@@ -4366,6 +4366,32 @@ namespace QuestSync
 		return waiting.Waiting(a_quest);
 	}
 
+	std::unordered_map<std::uint32_t, QuestNpcHold::Cause> WaitedNpcs()
+	{
+		std::unordered_map<std::uint32_t, QuestNpcHold::Cause> npcs;
+		if (!inSession) {
+			return npcs;
+		}
+		for (const auto id : waiting.Quests()) {
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(id);
+			const auto stages = waiting.Waiting(id);
+			if (!quest || stages.empty() || !Shared(quest)) {
+				continue;
+			}
+			for (const auto alias : quest->aliases) {
+				const char* type = alias ? alias->QType().c_str() : nullptr;
+				if (!type || std::string_view{ type } != RE::BGSRefAlias::TYPE) {
+					continue;
+				}
+				const auto held = quest->GetAliasedRef(alias->aliasID).get();
+				if (held && !held->IsPlayerRef() && held->As<RE::Actor>()) {
+					npcs.try_emplace(held->GetFormID(), QuestNpcHold::Cause{ id, stages.front(), busy });
+				}
+			}
+		}
+		return npcs;
+	}
+
 	void SendStageWord(std::uint32_t a_quest, std::vector<std::uint8_t> a_word)
 	{
 		const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(a_quest);
