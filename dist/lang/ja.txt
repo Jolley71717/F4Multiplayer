@@ -311,6 +311,7 @@ workshop.shared.wire_mixed = ホストの設備からのワイヤーは、ここ
 workshop.shared.wire_already = その二つはホストの電力網ですでに配線されています
 workshop.shared.wire_no_end = そのワイヤーの片方の端は、ホストのゲームではワイヤーを繋げられません
 workshop.shared.no_grab = これはホストの設備です：ここで配線はできますが、移動・収納・解体はできません
+workshop.shared.no_settler_trade = これはホストの入植者です：取引できるのはホストだけです
 workshop.shared.no_answer = ホストのゲームが時間内に応答しませんでした：この設備はあなたのものです
 workshop.shared.no_form = ホストのゲームには{file}がありません：この設備はあなたのものです
 workshop.shared.no_form_here = ホストのゲームには{file}がありません：ここではできません
