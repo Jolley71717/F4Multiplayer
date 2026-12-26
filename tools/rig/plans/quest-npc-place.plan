@@ -24,6 +24,7 @@ set VM vm 'net status' ' id=([0-9]+) '
 dc host god on
 dc vm god on
 dc host console 'setstage 00022A00 250' -- set-up: the quest at Cabot House, Edward in it
+dc vm console 'setstage 00022A00 250' -- set-up: the same in the friend's game (the quest shows no objective before 850, so the host's stages are not told until then)
 until vm 'stages 00022A00' 'done\([0-9]+\)=([0-9]+,)*250[, ]' 20 -- the friend's game has it too
 wait 3
 enduntil
@@ -38,15 +39,17 @@ wait 10
 need host 'refinfo 00047EC1' 'cell=0003A317 3d=true .*owner=$VM ' -- set-up: and mirrored in the host's
 
 step late
-dc vm console '0001CA7D.moveto player' -- set-up: somebody for the friend to talk to
-wait 3
-dc vm activate 0001CA7D -- the friend's press on him
-until vm 'dialogue' 'dialogueMenu=true ' 20
+until vm 'dialogue' 'dialogueMenu=true ' 8 -- set-up: somebody for the friend to talk to, and their press on him (again when he has walked off)
+dc vm console '0001CA7D.moveto player'
 wait 1
+dc vm activate 0001CA7D
+wait 5
 enduntil
 need vm 'dialogue' 'dialogueMenu=true ' -- set-up: the friend is in a conversation
 need vm 'refinfo 00047EC1' 'owner=$VM ' -- set-up: still run by the friend's game
 dc host console 'setstage 00022A00 750' -- the host's stage that moves Edward to Parsons
+wait 2
+dc host console 'setstage 00022A00 850' -- the first stage with an objective: now the host's stages go out, 750 among them
 waitfor host 'NpcSync: not bringing 00047EC1 in to where player .* stage 750 of 00022A00 puts it in cell 0005C257, and that stage is done here' 30
 wait 20
 need vm 'dialogue' 'dialogueMenu=true ' -- set-up: the conversation has gone on
@@ -72,7 +75,8 @@ wait 3
 need host 'refinfo 00047EC1' ' cell=0003A317 ' -- set-up: he is
 expect host none 'NpcSync: putting 00047EC1 back' -- not while a player sees him
 coc vm SanctuaryExt
-coc host SanctuaryExt
+coc host SanctuaryExt -- the game keeps the cell just left loaded, and he counts as seen while it does ...
+coc host RedRocketExt -- ... so one place further on: here it lets Cabot House go. Without this stop he is put back only later
 waitfor host 'NpcSync: putting 00047EC1 back at 00055C7A in cell 0005C257' 60
 wait 3
 dc host refinfo 00047EC1
