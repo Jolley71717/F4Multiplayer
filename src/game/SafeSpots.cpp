@@ -170,12 +170,13 @@ namespace SafeSpots
 			return SafeSpot::Passes(a_layer, kind, PassedLayers()) ? Met{} : Met{ Met::kThing, a_ref ? a_ref->GetFormID() : 0, SafeSpot::Moves(kind) };
 		}
 
-		// The scene object a pick hit (bhkPickData::GetNiAVObject, +18789D0). It takes the hit asked about as well, as the engine's own
-		// callers pass it (+C93CB9): CommonLibF4 declares it without, and called so it read the hit from whatever the register held.
+		// The scene object a pick hit (+18789D0). It takes the hit asked about, as the engine's own callers pass it (+C93CB9), and
+		// checks its body under the world's lock. By our own number, not CommonLibF4's bhkPickData::GetNiAVObject: that is now the
+		// function before it (+18789A0), which reads the pick's own hit without the lock or the check.
 		RE::NiAVObject* ObjectHit(RE::bhkPickData& a_pick)
 		{
 			using ObjectFn = RE::NiAVObject*(RE::bhkPickData*, const RE::hknpCollisionResult*);
-			static REL::Relocation<ObjectFn> get{ RE::ID::bhkPickData::GetNiAVObject };
+			static REL::Relocation<ObjectFn> get{ REL::ID(2277764) };
 			return get(&a_pick, &a_pick.result);
 		}
 

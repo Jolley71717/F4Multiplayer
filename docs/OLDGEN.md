@@ -103,7 +103,8 @@ Buffout log and `F4Multiplayer.log`.
 | The core's 17 addresses, 7 virtual functions and the fields it uses | read side by side in both games' code |
 | Actor, player and reference virtual tables | the same number of slots in both games, from their RTTI (`tools/oldgen/vtables.pl`) |
 | Settings, session separation, placing, direction, legs | unit tests |
-| 1.11.240: every engine ID resolves where it did | `tools/addrcheck.ps1` before and after |
+| 1.11.240: every engine ID the mod names itself resolves where it did | `tools/addrcheck.ps1` before and after. It does not see the library's own numbers |
+| 1.11.240: the library's numbers and function bodies | both libraries compiled and compared function by function, below |
 | 1.11.240: the new CommonLibF4 | below |
 
 Not checked in a game: two players on two PCs, a password, more than one save and reload, long sessions, and other plugins
@@ -131,12 +132,31 @@ CommonLibF4 now comes from the Dear-Modding-FO4 fork, which knows both games. Co
   use since the first one. None of them has another layout or another virtual table in the new library. The classes that do
   differ are the ones above, and the plugin reads none of their moved fields by the library's name. `FrameClock` and
   `GameClock` read the frame timer's mark by offset, the same field as before.
-- **The version check** compares more IDs with this library, because it brings more of its own into the DLL (884, 781 before).
+- **The version check** compares more IDs with this library, because it brings more of its own into the DLL (885, 781 before).
   One of the new ones, the console command by its number, is shorter by one command up to 1.11.191, and that difference is
   now a known one. 1.11.169, 1.11.191 and 1.11.221 still pass the check.
-- **Addresses the library moved** on 1.11.240: 8, none used by the plugin.
-- Enums, function bodies and matrix order were compared in pull request 967, and the code added since was checked against
-  that list. One script walk that answered by the enum's name now uses the mod's pinned number.
+- **Every function was compared** on December 26, after a review found a moved address this list had missed. The plugin and the
+  library were compiled against the old commit and against the new one, and each function of the library the plugin reaches was
+  compared in the machine code: the library's numbers it asks for, its offsets, its constants, its virtual slots and what it
+  calls. The plugin reaches 290 of the library's numbers. All 7,002 enumerators of the old library were compared too. What
+  changes for our code, and what was done:
+  - **Addresses the library moved** on 1.11.240: 8, and the plugin used one. `bhkPickData::GetNiAVObject` was +18789D0
+    (ID 2277764) and is now +18789A0 (ID 2277763), which asks neither about the hit handed to it nor under the world's lock.
+    The safe spot search now names 2277764 itself. The old game's is ID 597770 (+1D72D40), the same code.
+  - **`GetWeaponMagicDrawn`** says something else while a weapon is being put away. The old library's `WEAPON_STATE` was signed, so
+    the two states of a holster read as negative and "not drawn". The new one is unsigned and says "drawn". Friends would have
+    seen a weapon put away later than before. The mod now asks its own `WeaponOut`, which keeps the old answer, and a test
+    keeps the library's function out of the source.
+  - **`ActorState::interactingState`** is unsigned now too. The mod only asks whether it is zero. Two log lines say 2 where they said -2.
+  - **`ForEachResult`** has its two names swapped. The script walks use the mod's pinned numbers, and the other walks are the
+    library's own loops, which go by name.
+  - **`NiAVObject::Update`** calls the game's own function (+16C8570, ID 2270101) where the old library wrote it out. The game's
+    makes the same two calls and first clears two fields of the update data.
+  - **Script command tables** take their length from the game's code (+5BA080, ID 2204350): 818 as before, and 524 console commands
+    for 523. The plugin looks up two script commands by name.
+  - **Script objects, arrays and structs** the plugin lets go of last are freed on the game's heap. The old library used the plugin's.
+  - **No effect here:** an actor's script type is 41 for 40, and the game makes the same handle from both (+109A4F0, ID 2249975).
+    Smart pointers take the new object before they let go of the old one.
 
 It has not been tested in a game with the new library.
 
@@ -146,16 +166,16 @@ The matcher (`tools/oldgen`), run again on December 26 with everything `main` ha
 
 | | count |
 |---|---|
-| Engine IDs in play | 865: 564 named by the plugin, 265 the library's, 36 virtual tables |
-| Old-gen number known, from the library or shared by both games | 400 |
+| Engine IDs in play | 865: 565 named by the plugin, 264 the library's, 36 virtual tables |
+| Old-gen number known, from the library or shared by both games | 399 |
 | Matched by the tool, a candidate until someone reads it | 419: 382 high confidence, 37 medium. 135 differ in size or calls |
-| Not matched, to find by hand | 46, of which 8 are found and read |
-| **Read in both games' code and confirmed** (`tools/oldgen/read.tsv`) | **41** of today's IDs: 20 known, 13 matched, 8 by hand |
+| Not matched, to find by hand | 47, of which 9 are found and read |
+| **Read in both games' code and confirmed** (`tools/oldgen/read.tsv`) | **42** of today's IDs: 20 known, 13 matched, 9 by hand |
 | Matched and still unread | 406 |
 | By hand and still unknown | 38 |
 | Hook and patch sites | 193: 145 make the same call, 7 are the same instruction, 12 look different, 29 not placed. None is read, and none is used on the old game |
 
-The version check's table has 884 rows, as it also has the types the plugin casts to and counts the library's numbers its own way.
+The version check's table has 885 rows, as it also has the types the plugin casts to and counts the library's numbers its own way.
 
 The 38 unknown ones by what needs them:
 

@@ -26,6 +26,7 @@
 #include "game/SaveGuard.h"
 #include "game/ThrowReplays.h"
 #include "game/Traps.h"
+#include "game/WeaponOut.h"
 
 #include "game/ShotLoops.h"
 
@@ -775,7 +776,7 @@ namespace WeaponFire
 		}
 		// A gun put away (the stand-in draws it again after it is dressed) still sounds: only the firing animation
 		// needs it out (AttackKind::ReplayShot).
-		const auto replay = AttackKind::ReplayShot(HoldsGun(a_actor), a_actor->GetWeaponMagicDrawn());
+		const auto replay = AttackKind::ReplayShot(HoldsGun(a_actor), WeaponOut(*a_actor));
 		if (replay == AttackKind::Replay::kNone) {
 			return;
 		}
@@ -907,7 +908,7 @@ namespace WeaponFire
 			ArmGhostWatch(a_actor->GetFormID());
 			return;
 		}
-		if (!a_actor->GetWeaponMagicDrawn()) {
+		if (!WeaponOut(*a_actor)) {
 			return;
 		}
 		bool taken = false;

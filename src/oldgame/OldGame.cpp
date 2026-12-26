@@ -16,6 +16,7 @@
 #include "game/Hud.h"
 #include "game/MirrorGait.h"
 #include "game/StateBuffer.h"
+#include "game/WeaponOut.h"
 #include "net/Identity.h"
 #include "net/NameChoice.h"
 #include "net/NetClient.h"
@@ -583,7 +584,7 @@ namespace OldGame
 			if (bits.stance == 1) {  // as Actor::IsSneaking tests it (+243E0, ID 1173627)
 				state.flags |= Protocol::kSneaking;
 			}
-			if (bits.GetWeaponMagicDrawn()) {
+			if (WeaponOut(bits)) {
 				state.flags |= Protocol::kWeaponDrawn;
 			}
 			using CharacterState = RE::IMovementState::CHARACTER_STATE;

@@ -68,6 +68,7 @@
 #include "Text.h"
 #include "game/Story.h"
 #include "game/WeaponFire.h"
+#include "game/WeaponOut.h"
 #include "game/WorkshopSync.h"
 #include "game/WorldSync.h"
 #include "net/PlayerHitRules.h"
@@ -1329,7 +1330,7 @@ namespace NpcSync
 				{
 					static const RE::BSFixedString& gaitVar = *new RE::BSFixedString{ MirrorGait::GAIT_VARIABLE };
 					static const RE::BSFixedString& weaponGaitVar = *new RE::BSFixedString{ MirrorGait::WEAPON_GAIT_VARIABLE };
-					const bool drawn = a_actor->GetWeaponMagicDrawn();
+					const bool drawn = WeaponOut(*a_actor);
 					const auto gait = graph->GetGraphVariableImplInt(drawn ? weaponGaitVar : gaitVar, state) ? MirrorGait::PersonGait(drawn, state) : std::nullopt;
 					if (!gait) {
 						return;
@@ -1457,7 +1458,7 @@ namespace NpcSync
 					state.aimPitch = Protocol::PackAimPitch(AimPoint::OwnerPitch(feet, at));
 					state.aimTurn = Protocol::PackAimTurn(AimPoint::OwnerTurn(feet, state.heading, at));
 				}
-				if (actor->GetWeaponMagicDrawn()) {
+				if (WeaponOut(*actor)) {
 					state.flags |= Protocol::kWeaponDrawn;
 				}
 				if (actor->IsSneaking()) {
@@ -2015,7 +2016,7 @@ namespace NpcSync
 				// A copy's fight is its owner's game's: the engine never runs a puppet's combat update (Puppets), so IsInCombat set by a hit
 				// stays set for good (a robot shot at by a friend took no part for two minutes on the rig, 2026-12-17). A hit lately
 				// here or its weapon out (mirrored from its owner's) is the fight.
-				const bool fighting = actor && (hold.FoughtLately(id, a_now) || actor->GetWeaponMagicDrawn());
+				const bool fighting = actor && (hold.FoughtLately(id, a_now) || WeaponOut(*actor));
 				if (!mirrored || IsOurCompanion(actor) || !ActorMods::Ready(work, true, actor->Get3D() != nullptr, actor->IsDead(false), fighting, false)) {
 					continue;
 				}

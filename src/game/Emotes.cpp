@@ -10,6 +10,7 @@
 #include "game/Together.h"
 #include "game/TogetherPose.h"
 #include "game/WeaponFire.h"
+#include "game/WeaponOut.h"
 
 #include <chrono>
 #include <format>
@@ -103,7 +104,7 @@ namespace Emotes
 			const auto was = std::exchange(a_own.viewZ, std::nullopt);
 			const auto state = was && a_player ? ViewState() : nullptr;
 			if (state && state->targetShoulderOffset.z == was) {
-				state->ProcessWeaponDrawnChange(a_player->GetWeaponMagicDrawn());
+				state->ProcessWeaponDrawnChange(WeaponOut(*a_player));
 			}
 		}
 
@@ -140,7 +141,7 @@ namespace Emotes
 			a_own.health = health;
 			a_own.walking = a_own.walking && facts.walks && a_now - a_own.since < WALK_ON;
 			facts.walks = facts.walks && !a_own.walking;
-			const bool out = a_player && a_player->GetWeaponMagicDrawn();
+			const bool out = a_player && WeaponOut(*a_player);
 			facts.drawn = out && !a_own.armed;
 			a_own.armed = a_own.armed && out && a_now - a_own.since < AWAY_WAIT * 2;
 			return TogetherPose::Ends(Protocol::TogetherKind::kHug, facts);
@@ -153,7 +154,7 @@ namespace Emotes
 				return;
 			}
 			auto& one = *own;
-			if (!one.begun && a_player->GetWeaponMagicDrawn() && a_now - one.since < AWAY_WAIT) {
+			if (!one.begun && WeaponOut(*a_player) && a_now - one.since < AWAY_WAIT) {
 				return;
 			}
 			if (const auto file = one.act.Step(a_now)) {
@@ -238,7 +239,7 @@ namespace Emotes
 		if (own) {
 			PutViewBack(player, *own);
 		}
-		own = Own{ .act = Act{ a_emote, Female(player), now }, .since = now, .health = Together::HealthNow(player), .armed = player->GetWeaponMagicDrawn() };
+		own = Own{ .act = Act{ a_emote, Female(player), now }, .since = now, .health = Together::HealthNow(player), .armed = WeaponOut(*player) };
 		own->behind = Together::ViewFromBehind() || behind;
 		if (own->armed) {
 			player->DrawWeaponMagicHands(false);
