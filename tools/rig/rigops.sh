@@ -95,7 +95,18 @@ ops_installdir() {  # ops_installdir <extracted zip>: the zip's DLL decides what
 }
 ops_hashes() { echo "host $(sha_host "$HOST_PLUGINS/F4Multiplayer.dll")"; echo "vm   $(sha_vm "$(_vm_win "$VM_PLUGINS/F4Multiplayer.dll")")"; }
 
+# The VM's game is started from the folder C:\F4MP\game-path.txt names; everything else here goes by VM_GAME. Two folders (a second
+# game version beside the first) and only one of them changed: the plugin would go into one game and the other would run.
+ops_vm_folder() {
+	local at want; want=$(_vm_win "$VM_GAME")
+	at=$(vmssh "Get-Content C:\\F4MP\\game-path.txt -ErrorAction SilentlyContinue | Select-Object -First 1" | tr -d '\r\n'); at=${at%\\}
+	[ -n "$at" ] || { ops_say "the VM did not say which folder its game starts from (C:\\F4MP\\game-path.txt)"; return 1; }
+	[ "${at,,}" = "${want,,}" ] && return 0
+	ops_say "the VM starts its game from $at, but VM_GAME is $want: make them the same"; return 1
+}
+
 ops_start() {
+	ops_vm_folder || return 1
 	local t0 i lg="$HOST_F4SE/F4Multiplayer.log" g
 	t0=$(date +%s); g=$(cygpath -w "$HOST_GAME" 2>/dev/null || echo "$HOST_GAME")
 	powershell -NoProfile -Command "Start-Process -FilePath '$g\\f4se_loader.exe' -WorkingDirectory '$g'" || { ops_say "the host's game did not start"; return 1; }
