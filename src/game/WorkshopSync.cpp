@@ -5,6 +5,7 @@
 #include "Runtime.h"
 
 #include "game/ActorTemplates.h"
+#include "game/ArmorRacks.h"
 #include "game/BaseScripts.h"
 #include "game/BenchCompare.h"
 #include "game/BuiltUse.h"
@@ -2098,7 +2099,40 @@ namespace WorkshopSync
 
 		// An actor form as ActorTemplates reads it: an NPC (its turret or robot keywords, its own or its race's, and its
 		// templates), a leveled actor list (its entries), or anything else. None when no form is under the id.
-		std::optional<ActorTemplates::Form> TemplateFormOf(std::uint32_t a_id, bool a_robots)
+		// The keyword the engine's own workshop code knows an armor rack by (+37DCD0, ID 2194898, reads it off this default
+		// object): found by the object's name, which the engine files it under as it starts, so no address of ours. Null
+		// without the add-on's data: nothing is a rack then, and the log says so once. Any thread, once the game's data is loaded.
+		RE::BGSKeyword* RackKeyword()
+		{
+			static std::atomic<RE::BGSKeyword*> known{ nullptr };
+			static std::atomic<bool>            said{ false };
+			if (const auto keyword = known.load()) {
+				return keyword;
+			}
+			const auto object = RE::TESForm::GetFormByEditorID<RE::BGSDefaultObject>(ArmorRacks::KEYWORD_OBJECT);
+			const auto keyword = object ? object->GetForm<RE::BGSKeyword>() : nullptr;
+			if (keyword) {
+				known.store(keyword);
+			}
+			if (!said.exchange(true)) {
+				REX::INFO("WorkshopSync: armor racks: {}", keyword ? std::format("known by the keyword {:08X}", keyword->GetFormID()) :
+				                                            object  ? std::string{ "the game's data names no keyword for them: not shared" } :
+				                                                      std::string{ "the game has no default object for them: not shared" });
+			}
+			return keyword;
+		}
+
+		ArmorRacks::Marks MarksOf(const RE::TESNPC& a_npc)
+		{
+			ArmorRacks::Marks marks{ .turret = a_npc.HasApplicableKeywordString("ActorTypeTurret"), .robot = a_npc.HasApplicableKeywordString("ActorTypeRobot") };
+			if (const auto keyword = RackKeyword()) {
+				const auto race = a_npc.GetFormRace();
+				marks.rack = static_cast<const RE::BGSKeywordForm&>(a_npc).HasKeyword(keyword) || (race && static_cast<const RE::BGSKeywordForm*>(race)->HasKeyword(keyword));
+			}
+			return marks;
+		}
+
+		std::optional<ActorTemplates::Form> TemplateFormOf(std::uint32_t a_id, ArmorRacks::Asked a_asked)
 		{
 			const auto form = RE::TESForm::GetFormByID(a_id);
 			if (!form) {
@@ -2107,7 +2141,7 @@ namespace WorkshopSync
 			ActorTemplates::Form out;
 			if (const auto npc = form->As<RE::TESNPC>()) {
 				out.kind = ActorTemplates::Form::Kind::kNpc;
-				out.builds = npc->HasApplicableKeywordString("ActorTypeTurret") || (a_robots && npc->HasApplicableKeywordString("ActorTypeRobot"));
+				out.builds = ArmorRacks::Says(MarksOf(*npc), a_asked);
 				out.useFlags = npc->actorData.templateUseFlags.underlying();
 				out.baseTemplate = npc->baseTemplateForm ? npc->baseTemplateForm->GetFormID() : 0;
 				if (npc->templateForms) {
@@ -2127,17 +2161,27 @@ namespace WorkshopSync
 		// Whether an actor base is a turret or a robot, its template chain followed (ActorTemplates::Builds).
 		ActorTemplates::Verdict TurretChain(std::uint32_t a_base)
 		{
-			return ActorTemplates::Builds(a_base, [](std::uint32_t a_id) { return TemplateFormOf(a_id, true); });
+			return ActorTemplates::Builds(a_base, [](std::uint32_t a_id) { return TemplateFormOf(a_id, ArmorRacks::Asked::kPieces); });
 		}
 
 		// Whether an actor base is a turret, robots left out: a turret is a piece of the settlement like any other, handed over,
 		// moved, stored and scrapped as one. A robot can be a settler with a job or a companion, so it stays its builder's own.
 		bool IsTurretBase(std::uint32_t a_base)
 		{
-			return ActorTemplates::Builds(a_base, [](std::uint32_t a_id) { return TemplateFormOf(a_id, false); }).builds;
+			return ActorTemplates::Builds(a_base, [](std::uint32_t a_id) { return TemplateFormOf(a_id, ArmorRacks::Asked::kTurrets); }).builds;
 		}
 
-		// An actor that is no turret: a settler, a companion, a robot. The base asked is the one it is reported under (a
+		// Whether a base is an armor rack's (ArmorRacks.h).
+		bool IsRackBase(const RE::TESForm* a_base)
+		{
+			return a_base && a_base->Is(RE::ENUM_FORM_ID::kNPC_) && RackKeyword() &&
+			       ActorTemplates::Builds(a_base->GetFormID(), [](std::uint32_t a_id) { return TemplateFormOf(a_id, ArmorRacks::Asked::kRacks); }).builds;
+		}
+
+		// ...and a reference our copy of a friend's one. Any thread (IsCopy).
+		bool IsRackCopy(const RE::TESObjectREFR& a_ref) { return a_ref.As<RE::Actor>() && ArmorRacks::Shut(IsCopy(&a_ref), IsRackBase(a_ref.GetObjectReference())); }
+
+		// An actor that is no turret: a settler, a companion, a robot, an armor rack. The base asked is the one it is reported under (a
 		// templated turret's own base is made at runtime).
 		bool NoTurretActor(const RE::TESObjectREFR& a_ref) { return a_ref.As<RE::Actor>() && !IsTurretBase(BaseIdOf(a_ref)); }
 
@@ -2287,6 +2331,9 @@ namespace WorkshopSync
 		// or a gate opens, a mod's object works.
 		bool CopyStartsScripts(const RE::TESBoundObject& a_base)
 		{
+			if (IsRackBase(&a_base)) {
+				return false;  // its script opens the inventory at a press, blocked or not (ArmorRacks.h)
+			}
 			const auto names = BaseScripts::Of(&a_base);
 			if (!names || !BaseScriptRules::OnlyBookkeeping(*names)) {
 				return true;
@@ -6084,6 +6131,7 @@ namespace WorkshopSync
 			facts.editAllowed = EditAllowed();
 			facts.wire = IsWire(a_ref.GetObjectReference());
 			facts.actor = a_ref.As<RE::Actor>() != nullptr;
+			facts.rack = IsRackBase(a_ref.GetObjectReference());
 			facts.damaged = EngineNeedsRepair(a_ref);
 			facts.power = IsPowerPieceRef(a_ref);
 			{
@@ -9029,8 +9077,10 @@ namespace WorkshopSync
 				const auto base = target->GetObjectReference();
 				facts.targetPicked = placement.handle != 0 && placement.handle == target->GetHandle().get_handle();
 				facts.actor = target->As<RE::Actor>() != nullptr || (base && base->As<RE::TESNPC>() != nullptr);
-				if (a_atBench) {
-					facts.target = TargetOf(*target);  // an actor too: a turret passes the tests, a settler or a companion does not (CanStoreRef)
+				if (a_atBench && !NoTurretActor(*target)) {
+					// A turret passes the tests. The engine's would let an armor rack pass too: it stays where its builder put it,
+					// like any actor but a turret (no target: refused as no workshop item).
+					facts.target = TargetOf(*target);
 				}
 				facts.power = IsPowerPieceRef(*target) || TiedToPower(*target);
 				facts.snappedPower = HasSnappedPower(*target);
@@ -11556,7 +11606,7 @@ namespace WorkshopSync
 			const auto keyword = CommandKeyword();
 			facts.commandable = keyword && static_cast<const RE::IKeywordFormBase&>(a_actor).HasKeyword(keyword);
 			const auto race = a_actor.race;
-			facts.built = race && static_cast<const RE::BGSKeywordForm*>(race)->HasKeywordString("ActorTypeRobot");
+			facts.built = (race && static_cast<const RE::BGSKeywordForm*>(race)->HasKeywordString("ActorTypeRobot")) || IsRackBase(a_actor.GetObjectReference());
 			facts.persistent = (a_actor.formFlags & PERSISTENT_FLAG) != 0;
 			facts.attached = a_actor.parentCell && a_actor.parentCell->IsAttached();
 			return facts;
@@ -12906,7 +12956,7 @@ namespace WorkshopSync
 		// A robot (Automatron's, built at the robot workbench): commandable, but a built piece. Its live race says so (a
 		// templated record's own race need not).
 		const auto race = a_actor.race;
-		facts.built = race && static_cast<const RE::BGSKeywordForm*>(race)->HasKeywordString("ActorTypeRobot");
+		facts.built = (race && static_cast<const RE::BGSKeywordForm*>(race)->HasKeywordString("ActorTypeRobot")) || IsRackBase(a_actor.GetObjectReference());
 		return SettlerSpawns::BenchToName(facts);
 	}
 
@@ -13524,6 +13574,55 @@ namespace WorkshopSync
 			originalStartWorkshop(a_bench);
 		}
 
+		// ---- Our copies of friends' armor racks (ArmorRacks.h) ----
+
+		ArmorRacks::Holds          rackHolds;
+		Clock::time_point          nextRackLook{};
+		std::uint32_t              racksHeld = 0;         // times one was held still, shut and emptied
+		std::atomic<std::uint32_t> rackPressesKept{ 0 };  // presses kept from a copy's script
+		constexpr auto             RACK_LOOK_EVERY = std::chrono::milliseconds(250);
+
+		// Held as the rack's own script holds it (still, no target, its head too), its activation blocked with no event sent for
+		// a press, and what its base came with taken out. Main thread.
+		void HoldRack(RE::Actor& a_copy)
+		{
+			++racksHeld;
+			EmptyNow(a_copy);
+			const bool shut = Papyrus::CallMethod(&a_copy, "ObjectReference", "BlockActivation", true, true, true);
+			const bool still = Papyrus::CallMethod(&a_copy, "Actor", "SetRestrained", true, true);
+			const bool ghost = Papyrus::CallMethod(&a_copy, "Actor", "SetGhost", true, true);
+			const bool head = Papyrus::CallMethod(&a_copy, "Actor", "SetHeadTracking", true, false);
+			REX::INFO("WorkshopSync: copy {:08X}, a friend's armor rack, held still and shut (asked: blocked={} restrained={} ghost={} head={})", a_copy.GetFormID(), shut, still, ghost, head);
+		}
+
+		void RackFrame(Clock::time_point a_now)
+		{
+			if (a_now < nextRackLook) {
+				return;
+			}
+			nextRackLook = a_now + RACK_LOOK_EVERY;
+			std::unordered_set<std::uint32_t> racks;
+			for (const auto& [key, copy] : copies) {
+				if (!IsRackBase(RE::TESForm::GetFormByID(copy.base))) {
+					continue;
+				}
+				racks.insert(copy.id);
+				const auto ref = Live(copy);
+				const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+				if (!actor || actor->IsDeleted() || actor->IsDisabled()) {
+					continue;
+				}
+				const bool shut = ActivationBlocked(actor);
+				if (rackHolds.Due(copy.id, { .handle = actor->GetHandle().get_handle(), .drawn = actor->Get3D() != nullptr, .shut = shut }, a_now)) {
+					HoldRack(*actor);
+					if (rackHolds.LastTry(copy.id)) {
+						REX::WARN("WorkshopSync: copy {:08X}, a friend's armor rack, never reads as shut; a press on it still sends its script nothing", copy.id);
+					}
+				}
+			}
+			rackHolds.Keep([&](std::uint32_t a_id) { return racks.contains(a_id); });
+		}
+
 		// Defined with the built pieces' use below: our player's press on a part a script placed at a copy, taken from the
 		// copy's own scripts and asked of the builder's game (BuiltWant::kPart).
 		bool TakesPartPress(RE::TESObjectREFR& a_part);
@@ -13561,6 +13660,11 @@ namespace WorkshopSync
 				return;
 			}
 			if (a_target && a_by && a_by->IsPlayerRef() && TakesPartPress(*a_target)) {
+				return;
+			}
+			// A friend's armor rack: whatever script is on our copy of it, a press opens nothing (ArmorRacks.h).
+			if (a_target && IsRackCopy(*a_target)) {
+				rackPressesKept.fetch_add(1);
 				return;
 			}
 			originalSendActivate(a_target, a_by);
@@ -14601,6 +14705,7 @@ namespace WorkshopSync
 		DrawShapedWires(now);
 		SharedFrame(now, a_host);
 		DoorFrame(now);
+		RackFrame(now);
 		PutAwayFrame(now);
 		SettlersAwayFrame(now);
 		PowerFrame(now);
@@ -15386,6 +15491,8 @@ namespace WorkshopSync
 		return BuiltWalk::PieceActor(PieceFactsOf(a_actor));
 	}
 
+	bool IsFriendsRack(RE::Actor& a_actor) { return IsRackCopy(a_actor); }
+
 	bool EndsSpawn(RE::Actor& a_actor)
 	{
 		MainThread::Assert("WorkshopSync::EndsSpawn");
@@ -15608,6 +15715,7 @@ namespace WorkshopSync
 		       std::format(" builtBefore={} (queued={}) wiresDrawn={} movedOwn={} movedOwnAcross={} ownRefused={} ownLinked={} olderForgotten={} settledAgain={} putBack={}", builtWalk.Reported(), builtWalk.Queued(), wiresDrawn, counts.movedOwn, counts.movedOwnAcross, counts.ownRefused, counts.ownLinked, counts.olderForgotten, settledAgain, putBack) +
 		       std::format(" scriptBuilt(found={} gone={} moved={} known={} rounds={} unread={} braked={})", compare.Found(), compare.Gone(), compare.MovedPieces(), compare.KnownPieces(),
 				   compare.Rounds(), compare.Unread(), compare.BrakedBenches()) +
+		       std::format(" armorRacks(copies={} held={} pressesKept={})", rackHolds.Size(), racksHeld, rackPressesKept.load()) +
 		       std::format(" framesCleared={} craftingAtCopies={} craftingUnbenched={}", counts.framesCleared, craftingAtCopies.load(), craftingUnbenched.load()) +
 		       std::format(" copyCleanup({})", CopyCleanup::Status()) + [] {
 			       std::scoped_lock a{ auditLock };

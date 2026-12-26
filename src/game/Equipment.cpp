@@ -24,6 +24,7 @@
 #include "game/Storage.h"
 #include "game/HookChain.h"
 #include "game/Trades.h"
+#include "game/WorkshopSync.h"
 #include "game/WorldSync.h"
 #include "Text.h"
 
@@ -3246,7 +3247,8 @@ namespace Equipment
 			const auto ref = a_target.get();
 			if (ref && !ref->IsDeleted() && !ref->IsDisabled()) {
 				const auto actor = ref->As<RE::Actor>();
-				settlerJudged.store((std::uint64_t{ a_show } << 32) | (actor && NpcSync::HostsSettlerHere(actor) ? 1u : 0u));
+				settlerJudged.store((std::uint64_t{ a_show } << 32) | (actor && NpcSync::HostsSettlerHere(actor) ? 1u : 0u) |
+				                    (actor && WorkshopSync::IsFriendsRack(*actor) ? 2u : 0u));
 				MainThread::Post([a_target, a_show] { WatchMenuTarget(a_target, a_show, 60); });
 				return;
 			}
@@ -3466,6 +3468,10 @@ namespace Equipment
 				const auto show = menuShows.load();
 				const bool known = static_cast<std::uint32_t>(judged >> 32) == show;
 				if (!known && (ref->GetFormID() >> 24) == 0xFF) {
+					return 0;
+				}
+				if (known && (judged & 2) != 0) {
+					REX::INFO("Equipment: a move {} the container menu's {:08X} refused: our copy of a friend's armor rack", a_fromContainer ? "out of" : "into", ref->GetFormID());
 					return 0;
 				}
 				if (known && (judged & 1) != 0) {

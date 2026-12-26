@@ -1,0 +1,137 @@
+# armor-racks.plan: an armor rack of the Contraptions Workshop as the friend sees it, and that nobody can take what is on it.
+# The host builds both racks. The friend's game must show a copy of each that stays, empty, held still and shut: a press opens
+# nothing, and an item menu opened on it all the same moves nothing. The host's own rack still opens and keeps its gear. Then
+# the same after the friend goes away and comes back, and after the friend loads a save.
+# On a release (0.40.2 was seen) the friend has no copy at all, and the step copies fails.
+# Form ids: DLCworkshop02.esm is at load index 3 on both rig machines. 030008AC and 030008B3 the two armor racks, 0001EED7 the
+# Vault 111 suit.
+# Set-up by console or the dev channel, said so: Sanctuary SetOwnedByPlayer (settle-trace.sh setup), the racks (wsreport place,
+# finished by the engine's own steps), the suit on the host's rack (additem, equipitem), the friend's trip (coc). The friend's
+# press is the engine's own activation by the player (dev activate).
+# Not checked here: the racks from the build menu, and how the copy looks.
+
+title  A friend sees the armor racks of the host, and can take nothing from them
+pr     0
+cell   SanctuaryExt
+restore latest
+timeline both '(armor rack|not placed here|not told to the others)'
+
+step setup
+run repro/settle-trace.sh setup
+expect exit 0
+run repro/settle-trace.sh free
+run walkto.sh host 000250FE 1 400 90
+run walkto.sh vm 000250FE 1 600 90
+
+step copies
+set A host 'wsreport place 030008AC 000250FE' '([0-9A-F]{8})'
+set B host 'wsreport place 030008B3 000250FE' '([0-9A-F]{8})'
+until host 'refinfo $A' '3d=true' 10
+wait 1
+enduntil
+dc host wsfinish $A 000250FE
+dc host wsfinish $B 000250FE
+until vm 'wsuse copy $A' 'copy=[0-9A-F]{8}' 30
+wait 1
+enduntil
+until vm 'wsuse copy $B' 'copy=[0-9A-F]{8}' 30
+wait 1
+enduntil
+set CA vm 'wsuse copy $A' 'copy=([0-9A-F]{8})'
+set CB vm 'wsuse copy $B' 'copy=([0-9A-F]{8})'
+waitfor vm 'copy $CA, a friend.s armor rack, held still and shut' 20
+waitfor vm 'copy $CB, a friend.s armor rack, held still and shut' 20
+wait 40
+dc host wsstatus
+expect reply 'scriptBuilt\(found=[0-9]+ gone=0 ' -- the host's game doesn't report them scrapped
+dc vm refinfo $CA
+expect reply '3d=true' -- and the friend's copies still stand
+expect reply 'deleted=false disabled=false'
+dc vm refinfo $CB
+expect reply 'deleted=false disabled=false'
+
+step gear
+dc host console $A.additem 0001EED7 1 -- set-up: the Vault 111 suit on the host's rack
+wait 1
+dc host console $A.equipitem 0001EED7
+wait 5
+dc host contents $A
+expect reply '0001EED7x1'
+dc vm contents $CA
+expect reply '(empty|no inventory)' -- the friend's copy is told nothing of it
+
+step press
+dc vm activate $CA
+wait 3
+dc vm menus
+expect reply 'open=([^C ]|C[^o ]|Co[^n ]|Con[^t ])*( |$)' -- a press opens nothing
+dc vm wsstatus
+expect reply 'armorRacks\(copies=2 .*pressesKept=[1-9]'
+dc vm console $CA.additem 0001F276 5 -- set-up: something in the copy that could be taken
+dc vm console $CA.openactorcontainer 1 -- its item menu by console, past the press
+until vm 'menus' 'ContainerMenu' 10
+wait 1
+enduntil
+wait 2
+dc vm pad button a 120
+wait 2
+expect vm has 'Equipment: a move (out of|into) the container menu.s $CA refused: our copy of a friend.s armor rack'
+dc vm pad button b 120
+wait 3
+dc vm contents $CA
+expect reply '0001F276x5' -- nothing went out of it
+
+step own-rack
+dc host activate $A
+until host 'menus' 'ContainerMenu' 10 -- the host's own rack opens as ever
+wait 1
+enduntil
+dc host pad button b 120
+wait 3
+dc host contents $A
+expect reply '0001EED7x1'
+
+step away-and-back
+coc vm DmndValentines01 -- set-up: the friend goes away
+wait 10
+coc vm SanctuaryExt
+waitfor vm 'copy [0-9A-F]{8}, a friend.s armor rack, held still and shut' 60
+set CA2 vm 'wsuse copy $A' 'copy=([0-9A-F]{8})'
+until vm 'refinfo $CA2' '3d=true' 20
+wait 1
+enduntil
+dc vm contents $CA2
+expect reply '(empty|no inventory)'
+dc vm activate $CA2
+wait 3
+dc vm menus
+expect reply 'open=([^C ]|C[^o ]|Co[^n ]|Con[^t ])*( |$)'
+
+step save
+dc vm console save F4MPRigArmorRacks -- a throwaway friend's save
+wait 10
+load vm F4MPRigArmorRacks
+need vm 'net status' 'status=joined' rejoin
+until vm 'wsuse copy $A' 'copy=[0-9A-F]{8}' 60
+wait 1
+enduntil
+set CA3 vm 'wsuse copy $A' 'copy=([0-9A-F]{8})'
+until vm 'refinfo $CA3' '3d=true' 20
+wait 1
+enduntil
+wait 3
+dc vm contents $CA3
+expect reply '(empty|no inventory)'
+dc vm activate $CA3
+wait 3
+dc vm menus
+expect reply 'open=([^C ]|C[^o ]|Co[^n ]|Con[^t ])*( |$)'
+dc host contents $A
+expect reply '0001EED7x1' -- the suit is on the host's rack, and nowhere else
+
+step cleanup
+dc host wsscrap $A engine
+dc host wsscrap $B engine
+until vm 'wsuse copy $A' 'no copy' 20 -- and the friend's copies go with them
+wait 1
+enduntil
