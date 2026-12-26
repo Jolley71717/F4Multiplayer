@@ -74,4 +74,9 @@ namespace LinkedTargets
 		const auto link = EntryUnder(a_ref, a_keyword);
 		return link ? TargetId(*link) : 0;
 	}
+
+	RE::TESObjectREFR* Linked(RE::TESObjectREFR& a_ref, RE::BGSKeyword* a_keyword)
+	{
+		return LinkedRefs::Resolve<RE::TESObjectREFR>(reinterpret_cast<std::uintptr_t>(a_ref.GetLinkedRef(a_keyword)), GuardedId, Lookup);
+	}
 }
