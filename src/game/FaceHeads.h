@@ -84,6 +84,14 @@ namespace FaceHeads
 		return std::isfinite(a_ours) && a_ours >= 0.0f ? a_ours : NO_BONE_STRENGTH;
 	}
 
+	// The race a player's face is sent as: the one their character was made with, also while a mod has put another race on
+	// them for a while. A friend's game makes no face of another race than the settler's it copies (Face::MakeBase), and the
+	// parts we send are the own ones. The race worn when the game names none from character creation (0).
+	constexpr std::uint32_t OwnRace(std::uint32_t a_worn, std::uint32_t a_made)
+	{
+		return a_made != 0 ? a_made : a_worn;
+	}
+
 	// A face's sculpting entries (morphs, bone regions), in one order and no more than a_max: sorted by a_key first and
 	// cut after, so what a full face leaves out is always its highest keys, not whichever the game's map listed last.
 	// Returns how many were left out.
