@@ -53,7 +53,8 @@ even notice one that is missing. It answers with the next number's address. So o
   and when more than 5 in 100 differ that way the mod stays off, as it writes to those structures.
 - **A global** has no code to compare, so the game's own code is asked. Up to three functions that refer to it are kept
   with the place of the reference, and where they lead must be where the number leads.
-- **A vtable or a type** is known by the class name the game keeps with it.
+- **A vtable or a type** is known by the class name the game keeps with it. A vtable of another length counts as wrong
+  unless it is in `EngineIds::LONGER_VTABLES`, where someone has looked at which entry was added.
 - **A call** a hook goes on is looked for at 1.11.240's offset, and then as the function's only call to that target
   (`HookChain::Site`). With none or several the hook steps aside as it does for another plugin's patch.
 

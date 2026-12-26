@@ -122,6 +122,13 @@ namespace EngineIds
 		2228917,  // Main::OnIdle, ConsoleQueue's walk
 	};
 
+	// Vtables whose other length in an older version was looked at. A vtable has no other check of its entries' order, and one
+	// entry added before a hooked slot would put the hook on another function, so any other vtable of another length is wrong.
+	inline constexpr std::array<std::uint32_t, 2> LONGER_VTABLES{
+		481406,  // PauseMenu: 1.11.240 has an entry more, at slot 23; the hooks are on 0 and 4 (UiMainMenuEntry)
+		643428,  // MainMenu: the same
+	};
+
 	// An ID whose number is not the Anniversary's in another family. 0 is a number nobody knows, so the witnesses alone
 	// must find it. Old-gen's (1.10.163) numbers all differ, so supporting it would fill that column for every row.
 	struct FamilyId

@@ -593,6 +593,8 @@ TEST("engine ids: in every supported version's Address Library file, only what i
 				core += (row.features & Bit(Feature::kCore)) != 0 ? 1 : 0;
 			} else if ((row.kind == Kind::kFunction || row.kind == Kind::kVtable) && library.Length(*at) != row.length) {
 				resized.push_back(row.id);
+				// Of a version it may run in, each such vtable was looked at.
+				CHECK(row.kind != Kind::kVtable || family != GameVersions::Family::kAnniversary || std::ranges::contains(EngineIds::LONGER_VTABLES, row.id));
 			}
 			CHECK(version != GameVersions::TESTED || tested.LengthOf(row.id) == row.length);
 		}

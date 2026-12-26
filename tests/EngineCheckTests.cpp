@@ -321,6 +321,11 @@ TEST("engine check: a vtable is known by its class, not its number")
 	CHECK(table.Run(game).MayRun());
 	game.ids[1] = 0x2018;
 	CHECK(!table.Run(game).MayRun());  // another class's vtable under that number: hooked, it would change the wrong one
+
+	// The right class with an entry fewer: every hook behind the missing one would go on another function.
+	game.ids[1] = 0x2008;
+	game.ids[2] = 0x2010;
+	CHECK(!table.Run(game).MayRun());
 }
 
 TEST("engine check: the log says what is off and why, and what was compared")

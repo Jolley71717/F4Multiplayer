@@ -270,14 +270,18 @@ namespace EngineCheck
 					missing(row, "is another class in this game");
 					break;
 				}
+				if (row.kind == Kind::kVtable && a_game.Length(*at) != row.length) {
+					report.resized.push_back(row.id);
+					if (std::ranges::find(EngineIds::LONGER_VTABLES, row.id) == EngineIds::LONGER_VTABLES.end()) {
+						missing(row, "has other entries in this game");
+						break;
+					}
+				}
 				if (family) {
 					++report.byFamily;
 					report.added.emplace_back(row.id, *at);
 				}
 				++report.types;
-				if (row.kind == Kind::kVtable && a_game.Length(*at) != row.length) {
-					report.resized.push_back(row.id);
-				}
 				break;
 			}
 		}
