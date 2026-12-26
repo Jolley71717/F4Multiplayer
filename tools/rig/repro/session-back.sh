@@ -9,7 +9,8 @@
 #          the question must come up with nothing hosted behind it, and its second button (Down, Enter: real keys) goes back.
 #   load   Play's second half alone (stop, load S1, host, go back), for a play that stopped after both saves.
 #   check  With the friend in again: every item is in exactly one place in each game, and the Jet is back in the friend's pockets.
-#   again  The host stops, loads S1 once more and hosts: no question now, and the counts are the same.
+#   again  The host stops, loads S1 once more and hosts: no question now, and the counts are the same. (Only what a player sees since
+#          the going back would bring one: an NPC killed or a door opened in between. The scene has none.)
 # The saves are console saves under names of their own (S1, S2), so none of the host player's is written over. They stay in the host's
 # Saves folder and are named at the end, for its owner to remove (backup.sh check says them as new).
 # REPRO: YES when an item is lost or doubled, or hosting did not start; NO when all is right; VOID when the scene couldn't be made.

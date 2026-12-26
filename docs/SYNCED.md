@@ -194,7 +194,7 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 | Your save | Your own | What happens in a session goes into your save when you save. Friends' stand-ins are never saved. |
 | The shared world between sessions | Synced | The host's PC keeps it: dead NPCs stay dead, buildings stand, the map stays filled in. |
 | Catching up | Synced | Joining, reconnecting, loading a save or dying catches you up on what happened meanwhile. |
-| The host loading an older save | Partly | Something the host killed alone after that save comes back for everyone. What a friend saw die stays dead. |
+| The host loading an older save | Partly | When the host loads a save from the main menu, or with hosting stopped, and then hosts, they are asked whether the shared world carries on or goes back to how it was at that save. This also holds for the last save, if the shared world moved on after it. No question comes for a save made before the character first hosted, or for a load in the middle of hosting. Then the shared world carries on: something the host killed alone after that save comes back for everyone, and what a friend saw die stays dead. |
 | The host's game crashing | Partly | The session carries on from the last time it was saved to disk; what came after can be lost. |
 | The opening (Vault 111) | Your own | A new character plays it alone and joins the shared world on leaving the vault. |
 
