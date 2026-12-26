@@ -25,6 +25,17 @@ The mod is built for and tested in Fallout 4 1.11.240. It does not run in 1.10.9
 - After a save loads, a notice says that this version is experimental. `F4Multiplayer.log` lists what is off, in the lines that begin with `Engine check:` and `Hook sites:`. Please send that log with any report.
 - Everyone in a session needs the same version of the game. A player with another one can't join, and is told which version the session plays.
 
+## Other mods
+
+To share a mod's content, everyone needs the same version of that mod. What comes from a mod only one of you has is left out in the other game. These are the mods we know about so far:
+
+- **[America Rising 2](https://www.nexusmods.com/fallout4/mods/75767)** works in our tests. We played its first missions and a few later ones together, not the whole story.
+- **Fallout 34** works in two-player co-op, tested by a player on 1.11.240. Its Fallout 3 and New Vegas quests and dialogue may not be shared yet ([#855](https://github.com/Jolley71717/F4Multiplayer/issues/855)).
+- **[Sim Settlements 2](https://www.nexusmods.com/fallout4/mods/47976)** partly works. Friends see the plots, but many buildings are still incomplete on their screen.
+- **[New Equipment Overhaul (NEO)](https://www.nexusmods.com/fallout4/mods/65761)** has a known problem. Friends may see your character without armor.
+- **[Fusion Vehicles](https://www.nexusmods.com/fallout4/mods/112130)** has a known problem. You can drive, but the vehicle is invisible.
+- **Fallout: London** doesn't work yet, because it needs Fallout 4 1.10.163.
+
 ## Linux and Steam Deck
 
 F4SE and this mod run under Proton, and a Linux player can play with Windows players (the same mods, in any order, as above).
