@@ -45,6 +45,7 @@ ae_id	og_id	name	use
 2209307	1211128	BSFaceGenManager::QueueHeadParts; the same work through other resource classes, so the hook sites need reading	
 2227138	337600	MenuTopicManager's reset	
 2227664	296379	RadioManager::RegisterRadioReceiver	
+2277764	597770	the scene object a pick hit, by the hit handed to it (not bhkPickData::GetNiAVObject of the library, 2277763)	
 4796314	548587	UI::Singleton	menu
 2284766	1519575	UI::RegisterMenu	menu
 4796377	82123	UIMessageQueue::Singleton	menu

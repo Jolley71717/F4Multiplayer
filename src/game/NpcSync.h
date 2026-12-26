@@ -27,6 +27,10 @@ namespace NpcSync
 	// Whether the actor is our own current companion (it follows us, whoever runs it elsewhere).
 	[[nodiscard]] bool IsOurCompanion(RE::Actor* a_actor);
 
+	// Whether the actor is our copy of a living settler the host's game made: what a player here puts in it never reaches the host's
+	// settler and goes with the copy, and what it wears is lent (CompanionGear.h), so the trade window moves nothing (Equipment).
+	[[nodiscard]] bool HostsSettlerHere(RE::Actor* a_actor);
+
 	// Whether our game runs this NPC.
 	[[nodiscard]] bool RunsLocally(std::uint32_t a_refId);
 

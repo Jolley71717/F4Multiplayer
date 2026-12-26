@@ -1185,10 +1185,14 @@ so first, and its next state says it is back:
   friend's game, there are two (a rig step checks it).
   The rest of a corpse (its chems, caps and other inventory an NPC's lists or death items add) is not gear and not this
   dressing's: each game rolls it for its own copy, and the loot of a shared corpse is a matter for its loot sharing.
+  A settler's copy (GitHub #1291: a suit the host gave one never showed for the friend) keeps its loan when the friend's game takes
+  over running it, and the trade window moves nothing in or out of it: what a friend put in it never reached the host's settler
+  and was gone with the copy, and what they took out they had twice. A friend dressing the host's settler needs a message of its
+  own, not built. A settler with a place in the game's data (Sturges) is each game's own, as before.
   Never our companion, a friend's or a settler (`RolledGear::Dressable`: their gear is what a player gave them): a
   settler is one linked to a workbench here, a copy of the host's settler spawn (a beacon's recruit, which Spawns places
   with no workbench link), or any NPC in the workshop NPCs' faction (a plugin's settler at a settlement this game hasn't
-  linked). A friend's companion is lent what theirs wears instead (`CompanionGear.h`, `Equipment::LendCompanionGear`): what
+  linked). A friend's companion, and our copy of a settler the host's game made, is lent what theirs wears instead (`CompanionGear.h`, `Equipment::LendCompanionGear`): what
   they handed it is on no list of its own, and our copy had worn its own coat whatever they gave it. Ours is given what
   theirs wears and ours lacks, built with their mods, and puts away (keeps in its pockets) what it wears of its own that
   theirs does not. All of it goes back while it is still a mirror, as we stop mirroring it (before every save and load, at
@@ -8409,8 +8413,9 @@ remembers a workbench refused as "not the host's" and builds there as its own fr
 cleared when the session ends). The welcome names the host's own game's player id (`Welcome::hostId`, after the session id):
 the copies a friend may wire are the host's alone (another friend's copies, or two builders' pieces whose runtime ids happen
 to agree, are never asked), and with none (0: a dedicated server) nothing is handed over at all, no round trip, no notice; a
-server answer of "no host's game" or "the rule is off" likewise stops the asking for the session. Turrets and robots stay
-their builder's own, quietly (not in phase 1).
+server answer of "no host's game" or "the rule is off" likewise stops the asking for the session. A turret is
+handed over like any other piece (GitHub #1289: the host could not pick up or scrap one a friend built). Robots stay their
+builder's own, quietly: one can be a settler with a job or a companion.
 
 **A friend's E at the host's workbench (0.20.2).** A friend whose own game doesn't own the settlement couldn't open workshop
 mode there at all: the workbench's activation is blocked in their game (`WorkshopScript.OnLoad`: `BlockActivation(!OwnedByPlayer)`),
@@ -8773,7 +8778,8 @@ and move requests:
   engine makes at runtime, with `ExtraLeveledCreature` naming the original; a Laser Turret keeps its own. A piece is reported
   and known by `WorkshopApply::ReportedBase`: its own base, or the original when the engine's is a runtime one, so a friend's
   machinegun turret has a copy (an actor copy, in the player's faction) and counts in the host's defense like a laser one.
-  Hand-over of turrets (built on the host from the recipe) stays out of phase 1.
+  A turret is asked of the host by that original base, which has the recipe, and the host's game puts what it built on the
+  player's side. One kept as the friend's own (built before this, a refusal, no answer) stays theirs.
   A turret or robot shared as a piece is never shared as a spawn too. Both the builder's turret and a friend's copy of it
   are actors their games made at run time, and a game shares such an NPC as a spawn once it fights (`Spawns::Share`): a
   turret that fired would have stood twice in a friend's game, the copy and a puppet beside it, and the friend's copy, firing
@@ -9177,7 +9183,7 @@ friend's own, not a host rule: no protocol or session file change. The log says 
 each settlement and "shown again" when they come back; the dev command `wsputaway` says the state and, with a reference and
 `cull`, `collision`, `both` or `off`, hides or shows one by hand. Rig: `sharedws-putaway`.
 
-Not covered: our own turrets and robots (actors) stand around the host's settlement in the friend's game (our own settlers made
+Not covered: our own robots, and turrets the host didn't take over (actors), stand around the host's settlement in the friend's game (our own settlers made
 at run time are put away, below; a plugin's settler is every game's); a loose object
 resting on a put-away piece falls only with `bPutAwayWalkThrough` (freezing loose objects first is not built); the stage 2 rule (one owner per
 settlement, a friend-owned settlement shown to everyone) is not here.
@@ -9588,7 +9594,7 @@ put away as they are made, so the host's Defenders' copies are the Castle's only
 that are persistent. MinRecruit09's refugees made settlers at the friend's own 400 are put away by the same rule if any outlived
 the follow.
 
-**Limits.** A friend's own turrets, robots and brahmin there still stand (actors: neither the pieces' nor the settlers' rule).
+**Limits.** A friend's own robots and brahmin, and turrets the host didn't take over, there still stand (actors: neither the pieces' nor the settlers' rule).
 Not watched: the debug console's `DisableAllActors` (a disable of ours it repeats stays ours, and is undone when we let go).
 A plugin that binds Disable anew between two of the 10 s checks has its calls unwatched until the check sees it. A temporary settler of the friend's own stands (above), and so does one its quest has let go of (the Castle's Defenders after the
 siege, should its aliases clear). Coming back to a settlement, one let go as its cell detached is put away again at the next
@@ -9818,6 +9824,13 @@ scraps into the component, the junk with the fewest parts first, the leftover pa
 taken unless all of it can be) and runs the engine's own `Workshop::Repair` on the real piece. The host's reporter then
 tells the mended state to every copy, the friend's included: the friend's game repairs nothing itself and pays nothing.
 
+**Turrets.** The workshop's turrets are essential: at no health they go down, and Repair raises them (`Workshop::Repair`,
+2194899, resurrects nothing). The host's reporter follows its own turrets too and says down as the destroyed flag, up as whole,
+never a health (`WorkshopDamage::TurretState`): each game's copy fights its own fights with its own health. A friend's copy is
+taken down (its health, then the engine's essential-down, 2230033) or raised to it, within the same caps, so a copy only the
+friend's game downed gets up again. Repair on a downed copy asks the host as for any piece, and the workbench pays. The messages
+are the same: an older friend's game shows no turret's state, an older host answers that it isn't a piece to repair.
+
 **Refusals**, each a notice on the friend's screen: the host's setting off (said at the press, without asking, once the
 friend's game knows it, and by the host's answer otherwise), the workbench lacking the materials (`kNoMaterials`), the piece
 needing no repair in the host's game (`kNotDamaged`: a stale copy, mended by the next snapshot), the piece gone, the piece
@@ -9829,8 +9842,8 @@ while one is asked says so and asks nothing.
 
 - Only the settlement's own workbench pays: no supply lines, no host's pockets, no friend's pockets. Vanilla's own repair
   draws on supply lines too.
-- Turrets and other actors are out: their health is an actor's, synced as NPCs are, and Repair on a turret copy is still
-  swallowed.
+- Of actors only essential turrets are in. Robots, settlers and turrets that can die (a mod's) are out. A turret's health is
+  not mirrored, only down and up, and neither is whether it has power.
 - Pieces the settlement came with (plugin references) stay on the destructibles sync above, which never mends.
 - Partial damage is mirrored, but only a destroyed piece can be repaired, as in vanilla's workshop mode.
 - A piece whose stage takes it away, or whose cell unloads in its builder's game, isn't read until it is back; its

@@ -13,6 +13,7 @@
 #include "game/ItemWork.h"
 #include "game/LeveledEntries.h"
 #include "game/MirrorFrames.h"
+#include "game/NpcSync.h"
 #include "game/OpenMenus.h"
 #include "game/InputLayers.h"
 #include "game/Puppets.h"
@@ -24,6 +25,7 @@
 #include "game/HookChain.h"
 #include "game/Trades.h"
 #include "game/WorldSync.h"
+#include "Text.h"
 
 // kernel32: who set a climbing actor's sit state (Equipment::SetSitHook).
 extern "C" {
@@ -1606,7 +1608,7 @@ namespace Equipment
 			ItemWorkDone(a_actor);
 		}
 		if (plan.Changes() || !plan.lost.empty()) {
-			REX::INFO("Equipment: {:08X}, a friend's companion, lent {} of their companion's items ({} not taken), {} given back, {} taken from it (never lent again), {} put on, "
+			REX::INFO("Equipment: {:08X}, a friend's companion or the host's settler, lent {} of their companion's items ({} not taken), {} given back, {} taken from it (never lent again), {} put on, "
 					  "{} of its own taken off ({} in the way, the rest kept on till what replaces it is held), and on loan now are {} lent and {} put away",
 				a_actor->GetFormID(), out.lent, plan.lend.size() - lent.size(), out.givenBack, plan.lost.size(), out.equipped, out.putAway, plan.putAway.size(), a_loan.lent.size(),
 				a_loan.putAway.size());
@@ -1628,7 +1630,7 @@ namespace Equipment
 		for (const auto item : back.putOn) {
 			++(EquipOnCopy(a_actor, item) ? quietEquips : loudEquips);
 		}
-		REX::INFO("Equipment: {:08X}, a friend's companion, gave back {} of {} lent items ({} taken from it, never lent again) and put {} of its own on again", a_actor->GetFormID(), out, back.takeOut.size(), back.taken.size(),
+		REX::INFO("Equipment: {:08X}, a friend's companion or the host's settler, gave back {} of {} lent items ({} taken from it, never lent again) and put {} of its own on again", a_actor->GetFormID(), out, back.takeOut.size(), back.taken.size(),
 			back.putOn.size());
 		CompanionGear::Returned(a_loan, back);
 		return out;
@@ -3225,6 +3227,10 @@ namespace Equipment
 		std::atomic<std::uint32_t> menuShows{ 0 };
 		std::atomic<std::uint32_t> menusClosedOnGone{ 0 };
 
+		// Whose settler the menu is open on, judged on the main thread each frame of the watch below, read by the move guard on the
+		// UI's: the show it was judged for in the high half, and whether the host's settler's copy (NpcSync::HostsSettlerHere) in bit 0.
+		std::atomic<std::uint64_t> settlerJudged{ 0 };
+
 		void WatchMenuTarget(RE::ObjectRefHandle a_target, std::uint32_t a_show, std::uint32_t a_frames)
 		{
 			if (menuShows.load() != a_show) {
@@ -3239,6 +3245,8 @@ namespace Equipment
 			}
 			const auto ref = a_target.get();
 			if (ref && !ref->IsDeleted() && !ref->IsDisabled()) {
+				const auto actor = ref->As<RE::Actor>();
+				settlerJudged.store((std::uint64_t{ a_show } << 32) | (actor && NpcSync::HostsSettlerHere(actor) ? 1u : 0u));
 				MainThread::Post([a_target, a_show] { WatchMenuTarget(a_target, a_show, 60); });
 				return;
 			}
@@ -3435,6 +3443,8 @@ namespace Equipment
 		MoveItemFn                 originalMoveItem = nullptr;
 		std::atomic<std::uint32_t> transfersRefusedOnGone{ 0 };  // moves refused: the menu's container deleted or disabled
 		std::uint32_t              moveSitesHooked = 0;
+		std::atomic<std::uint32_t> settlerMovesRefused{ 0 };  // moves refused: the menu open on our copy of the host's settler
+		std::atomic<std::uint32_t> settlerToldShow{ 0 };      // the show the player was last told so for
 
 		std::uint32_t MoveItemHook(RE::ContainerMenu* a_menu, const void* a_entry, std::uint32_t a_count, bool a_fromContainer)
 		{
@@ -3448,6 +3458,25 @@ namespace Equipment
 			}
 			if (!ref) {
 				return originalMoveItem(a_menu, a_entry, a_count, a_fromContainer);
+			}
+			// The copy of the host's settler: an item put in would go with the copy, and one taken out would be had twice. One made at
+			// runtime is refused too until the main thread has judged it (the menu's first frame or two).
+			if (ref->As<RE::Actor>()) {
+				const auto judged = settlerJudged.load();
+				const auto show = menuShows.load();
+				const bool known = static_cast<std::uint32_t>(judged >> 32) == show;
+				if (!known && (ref->GetFormID() >> 24) == 0xFF) {
+					return 0;
+				}
+				if (known && (judged & 1) != 0) {
+					if (settlerMovesRefused.fetch_add(1) < TRANSFERS_REFUSED_LOGGED) {
+						REX::INFO("Equipment: a move {} the container menu's {:08X} refused: our copy of the host's settler", a_fromContainer ? "out of" : "into", ref->GetFormID());
+					}
+					if (settlerToldShow.exchange(show) != show) {
+						Hud::Notify(Text::Get("workshop.shared.no_settler_trade"));  // once a window
+					}
+					return 0;
+				}
 			}
 			// Trades' own container: only while its window is open (a move as it is emptied would be lost with it).
 			return Trades::Move(a_menu->containerRef, [&] { return originalMoveItem(a_menu, a_entry, a_count, a_fromContainer); });

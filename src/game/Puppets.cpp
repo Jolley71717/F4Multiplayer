@@ -698,8 +698,8 @@ namespace Puppets
 		static_assert(std::to_underlying(RE::WEAPON_STATE::kWantToSheathe) == std::to_underlying(DrawMatch::State::kWantToSheathe));
 		static_assert(std::to_underlying(RE::WEAPON_STATE::kSheathing) == std::to_underlying(DrawMatch::State::kSheathing));
 
-		// The actor's weapon state as the engine keeps it, not as GetWeaponMagicDrawn reads it (DrawMatch::StateOf: a weapon
-		// on its way to the holster read as away).
+		// The actor's weapon state as the engine keeps it, not as WeaponOut has it (DrawMatch::StateOf: a weapon on its way
+		// to the holster counts as away there).
 		DrawMatch::State WeaponStateOf(const RE::Actor* a_actor)
 		{
 			return DrawMatch::StateOf(std::to_underlying(static_cast<const RE::ActorState&>(*a_actor).weaponState));

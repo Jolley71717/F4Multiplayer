@@ -1,0 +1,5 @@
+You can update one by one: 0.40.x games can play together. For the turret fixes, everyone in the group should update.
+The host can select, move, store and scrap a turret that a friend builds at the host's settlement. A turret built before this update stays as it is.
+A turret that is down is down for everyone, and a friend can repair it. The settlement's workbench pays.
+Friends see the clothes the host gives a settler.
+Friends can't trade with settlers who moved in at the host's settlements: what they gave never reached the host's game and was lost. Only the host can trade with them now.

@@ -115,6 +115,7 @@
 #include "game/UiPanel.h"
 #include "game/VatsTargets.h"
 #include "game/WeaponFire.h"
+#include "game/WeaponOut.h"
 #include "game/WorldSync.h"
 #include "Log.h"
 #include "SessionBack.h"
@@ -1715,7 +1716,7 @@ namespace Session
 					.vy = vy,
 					.speed = state.speed,
 					.firstPerson = first,
-					.weaponDrawn = player->GetWeaponMagicDrawn(),
+					.weaponDrawn = WeaponOut(*player),
 					.holding = static_cast<bool>(player->grabbedObject.get()),
 					.sprinting = (state.moveMode & Gait::MOVE_SPRINTING) != 0,
 					.seconds = seconds });
@@ -1749,7 +1750,7 @@ namespace Session
 			if (player->IsSneaking() && !Downed::IsDown()) {
 				state.flags |= Protocol::kSneaking;
 			}
-			if (player->GetWeaponMagicDrawn()) {
+			if (WeaponOut(*player)) {
 				state.flags |= Protocol::kWeaponDrawn;
 			}
 			using CharacterState = RE::IMovementState::CHARACTER_STATE;

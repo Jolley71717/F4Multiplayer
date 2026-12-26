@@ -165,7 +165,6 @@ ae_id	source	name	group	og_id	how	differs	where
 2277728	commonlib	bhkWorld::Activate	a	1207639	CommonLibF4's old-gen number		
 2277730	commonlib	bhkWorld::EnableCollision	a	50037	CommonLibF4's old-gen number		
 2277762	commonlib	bhkPickData::GetBody	a	1223055	CommonLibF4's old-gen number		
-2277763	commonlib	bhkPickData::GetNiAVObject	a	863406	CommonLibF4's old-gen number		
 2277770	commonlib	bhkPickData::HasHit	a	1181584	CommonLibF4's old-gen number		
 2277771	commonlib	bhkPickData::GetHitFraction	a	476687	CommonLibF4's old-gen number		
 2277913	commonlib	bhkNPCollisionObject::SetMotionType	a	200912	CommonLibF4's old-gen number		
@@ -759,6 +758,7 @@ ae_id	source	name	group	og_id	how	differs	where
 2275476	plugin	ADD_TO_BATCH	c		no match		src/game/TextureWait.cpp:56
 2275477	plugin	SUBMIT_BATCH	b	758265	high: graph*	offsets	src/game/TextureWait.cpp:55
 2277627	plugin		b	629285	high: sig	calls 8->7	src/game/Rides.cpp:134
+2277764	plugin		c		no match		src/game/SafeSpots.cpp:179
 2277918	plugin		b	384125	high: graph*		src/game/SafeSpots.cpp:224
 2278186	plugin		b	1336231	high: graph*		src/game/Puppets.cpp:2431
 2278188	plugin	CONTROLLER_RESET	b	365634	high: graph*		src/game/Puppets.cpp:1573
