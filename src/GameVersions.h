@@ -42,10 +42,9 @@ namespace GameVersions
 	inline constexpr Version FIRST_ANNIVERSARY{ 1, 11, 137, 0 };
 
 	// The others it may run in. A version that is not here is refused, however close: nobody has looked at its Address
-	// Library file (tests/EngineIdsTests.cpp does, for each of these).
+	// Library file (tests/EngineIdsTests.cpp does, for each of these). Not 1.11.137 and 1.11.159, each the newest for about a
+	// week: their code passes the check too, but F4SE's builds for them can't be had, so they can't be played.
 	inline constexpr std::array EXPERIMENTAL{
-		Version{ 1, 11, 137, 0 },
-		Version{ 1, 11, 159, 0 },
 		Version{ 1, 11, 169, 0 },
 		Version{ 1, 11, 191, 0 },
 		Version{ 1, 11, 221, 0 },

@@ -119,14 +119,14 @@ TEST("game versions: only the tested one is tested, the looked-at ones are exper
 {
 	using GameVersions::SupportOf;
 	CHECK(SupportOf({ 1, 11, 240, 0 }) == Support::kTested);
-	for (const auto build : std::array<std::uint16_t, 5>{ 137, 159, 169, 191, 221 }) {
+	for (const auto build : std::array<std::uint16_t, 3>{ 169, 191, 221 }) {
 		CHECK(SupportOf({ 1, 11, build, 0 }) == Support::kExperimental);
 		CHECK(GameVersions::FamilyOf({ 1, 11, build, 0 }) == Family::kAnniversary);
 	}
 	for (const auto build : std::array<std::uint16_t, 2>{ 980, 984 }) {
 		CHECK(SupportOf({ 1, 10, build, 0 }) == Support::kLookedAt);  // never kExperimental while its structures are not mapped
 	}
-	for (const GameVersions::Version other : { GameVersions::Version{ 1, 10, 163, 0 }, { 1, 11, 138, 0 }, { 1, 11, 241, 0 }, { 1, 11, 240, 1 }, { 1, 12, 0, 0 }, { 0, 0, 0, 0 } }) {
+	for (const GameVersions::Version other : { GameVersions::Version{ 1, 10, 163, 0 }, { 1, 11, 137, 0 }, { 1, 11, 159, 0 }, { 1, 11, 241, 0 }, { 1, 11, 240, 1 }, { 1, 12, 0, 0 }, { 0, 0, 0, 0 } }) {
 		CHECK(SupportOf(other) == Support::kRefused);
 	}
 	CHECK(GameVersions::FamilyOf({ 1, 10, 163, 0 }) == Family::kOldGen);

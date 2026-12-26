@@ -3609,7 +3609,7 @@ namespace Equipment
 		// class; PlayerCharacter's has the same function and is left alone). Each call for the watched actor logs the
 		// state asked for and the return addresses above it, as game RVAs, so the caller is named.
 		constexpr std::size_t    SET_SIT_INDEX = 35;
-		constexpr std::uintptr_t ACTOR_STATE_VTABLE = 0x2568F78;  // Actor's ActorState vtable, by RVA (1.11.240)
+		constexpr REL::ID        ACTOR_STATE_VTABLE{ 519904 };  // Actor's ActorState vtable (+2568F78)
 		using SetSitFn = std::uint64_t (*)(RE::ActorState*, std::int32_t);
 		SetSitFn                      originalSetSit = nullptr;
 		std::atomic<RE::ActorState*>  sitWatched{ nullptr };  // only compared, never read through
@@ -3675,7 +3675,7 @@ namespace Equipment
 			const auto state = static_cast<RE::ActorState*>(a_actor);
 			const auto vtable = *reinterpret_cast<std::uintptr_t*>(state);
 			const auto base = reinterpret_cast<std::uintptr_t>(REX::W32::GetModuleHandleW(nullptr));
-			if (vtable - base != ACTOR_STATE_VTABLE) {
+			if (vtable != ACTOR_STATE_VTABLE.address()) {
 				REX::WARN("Equipment: climb {:08X}: its ActorState vtable is +{:X}, not Actor's: its sit state isn't watched", a_actor->GetFormID(), vtable - base);
 				return;
 			}
