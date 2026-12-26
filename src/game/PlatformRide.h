@@ -66,8 +66,8 @@ namespace PlatformRide
 	inline constexpr auto STILL = std::chrono::milliseconds(500);
 	// A rider whose feet leave the car for a moment (it drops from under them, a hop, a touch of the shaft's wall) is still its
 	// rider for this long after they last stood on it, while they stay within HOLD_DRIFT of their place on it. On a fast lift a
-	// moment unnamed put the stand-in a whole network trip behind, through the floor (337 units on a slow connection).
-	inline constexpr auto  HOLD = std::chrono::milliseconds(1000);
+	// moment unnamed put the stand-in a whole network trip behind, through the floor (337 units on a slow connection). The longest seen in a game was 755 ms.
+	inline constexpr auto  HOLD = std::chrono::milliseconds(2000);
 	inline constexpr float HOLD_DRIFT = 256.0f;
 
 	// The sender's side. An animated static is named moving or not: when the friend's car leaves first, a stand-in put on ours only
