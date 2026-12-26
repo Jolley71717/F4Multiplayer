@@ -1,10 +1,12 @@
 # Old Fallout 4 (1.10.163): experimental
 
 A first, small part of the mod can load on 1.10.163. It is off by default and unsupported. It has run
-twice on a real 1.10.163 install, both on December 26. With commit `40291c58b9` it loaded under F4SE 0.6.23 and joined a
+three times on a real 1.10.163 install, all on December 26. With commit `40291c58b9` it loaded under F4SE 0.6.23 and joined a
 server, the stand-in walked, a save and a reload with it in view worked, and the game quit cleanly. With `c830cbcf31` the
 menu opened, joined an address typed, pasted and chosen by mouse, closed in all three ways and went through a load while
-open. The crosshair gave the friend's name, and the game quit cleanly again.
+open. The crosshair gave the friend's name, and the game quit cleanly again. With `bd84d70f03` the stand-in wore
+the clothes it was given and held its pistol, whole, out and away in turns, and both came off again. One stand-in was there
+after a load, the player's own inventory had not changed, it offered no talk, and other people in the world still talked.
 
 On every other game nothing of this runs. The plugin asks F4SE once which game it is in, and goes on as before. The versions
 the mod itself runs in, and its check of the game's code, are in [HOOKS.md](HOOKS.md) ("Other game versions"). To that check
@@ -17,18 +19,19 @@ the mod itself runs in, and its check of the game's code, are in [HOOKS.md](HOOK
 | The plugin loads (F4SE 0.6.23's query and load) and writes its log | on, seen in a game |
 | The multiplayer menu and its key (F1): join by address, leave, who is here | on, seen in a game |
 | Other players' names on their stand-ins, under the crosshair | on, seen in a game |
-| The use key leaves stand-ins alone: no offer to talk, no picking of pockets | on, **never run in a game** |
-| Stand-ins' clothes and weapons, drawn and put away | on, **never run in a game** |
+| The use key leaves stand-ins alone: no offer to talk, no picking of pockets | on, seen in a game. Pressing it while sneaking was not tried |
+| Stand-ins' clothes and weapons, drawn and put away | on, seen in a game |
+| Stand-ins crouch, and move crouched | on, **never run in a game** |
 | Joining a server by address | on, seen in a game. A password was not tried there |
 | Other players as a settler that moves, turns and walks | on, seen in a game |
 | Notices on the HUD (joined, left, refused) | on |
 | Saves: no stand-in is written into one | on, one save and reload seen in a game |
 | Hosting from the game | off, not brought over. Run `F4MPServer.exe` |
-| Steam invites and Join Game | off, never checked with the old game's Steam library |
+| Steam invites and Join Game | off. The old game's Steam library lacks the messages they go over |
 | The menu's other pages (hosting, friends, mods, settings) | off, they work on parts that are off |
 | The multiplayer entry in the main and pause menus | off, its hooks are not read |
 | Voice chat | off, it goes over Steam |
-| Stand-ins' faces, sneaking, grenades, power armor | off, addresses not confirmed |
+| Stand-ins' faces, grenades, power armor | off, addresses not confirmed |
 | Pings, compass, map markers | off, addresses not confirmed |
 | Combat between players, shared enemies | off, not brought over |
 | Shared loot, quests, settlements, time, weather | off, not brought over |
@@ -126,13 +129,16 @@ Steps:
     gun in pieces, a gun left in the air, and clicking sounds. Then quicksave and load with it in view. Your own inventory
     should be what it was, and the settler should be dressed again after the load.
     Press E at it, and once more while sneaking. Nothing should happen, and only its name should show.
-11. The menu. In the world press F1. The panel should open in the middle of the screen, in the HUD's color, and say which
+11. Crouching. Close the bot and start it again with `--sneak 10 --speed 60`, then once more with `--draw 17 --wear 1EED7,4822`
+    added. The settler should crouch for ten seconds and walk upright for ten, its legs keeping up with the ground both ways,
+    with the gun away and with it out. Look for sliding, a crouch that does not end, and a jerk every two seconds.
+12. The menu. In the world press F1. The panel should open in the middle of the screen, in the HUD's color, and say which
     session you are in. The world goes on under it, and your keys and mouse should not move the player. Choose Leave, then Type
     an address, type or paste `127.0.0.1:7779` and choose Join. Close it with Esc, with F1 and with Tab, once each, and check
     that the player can move, look, shoot and use E, VATS and the favourites again each time. Open it once more and go through
     a load with it open.
-12. The name. Look at the settler. The crosshair should give the friend's name, not Settler.
-13. With two players: let the server through the firewall (UDP 7779), put its address in both inis, and meet. Each player
+13. The name. Look at the settler. The crosshair should give the friend's name, not Settler.
+14. With two players: let the server through the firewall (UDP 7779), put its address in both inis, and meet. Each player
     should see a settler where the other one is, which follows as they walk, run, back up and turn, and which wears and holds what
     they do.
 
@@ -147,13 +153,14 @@ Buffout log and `F4Multiplayer.log`.
 | Actor, player and reference virtual tables | the same number of slots in both games, from their RTTI (`tools/oldgen/vtables.pl`) |
 | The menu's 52 addresses and the name's one, their virtual functions and fields | read side by side in both games' code |
 | The gear's 23 addresses and the use key's one with the two functions it stands in for, their virtual functions and fields | read side by side in both games' code |
-| Settings, session separation, placing, direction, legs, menu key and Esc | unit tests |
+| The crouch's events and variables | `Fallout4 - Animations.ba2`, which holds the graphs that take them, is the same file byte for byte in both games |
+| Settings, session separation, placing, direction, legs, crouch, menu key and Esc | unit tests |
 | 1.11.240: every engine ID the mod names itself resolves where it did | `tools/addrcheck.ps1` before and after. It does not see the library's own numbers |
 | 1.11.240: the library's numbers and function bodies | both libraries compiled and compared function by function, below |
 | 1.11.240: the new CommonLibF4 | below |
 
 Not checked in a game: two players on two PCs, a password, more than one save and reload, long sessions, and other plugins
-beside it. The gear and the use key's part have not run in a game at all.
+beside it. The crouch has not run in a game at all.
 
 **The bent pose.** In the first run the stand-in looked bent in some frames, like a crouched run. The cause was the test, not
 the mod. `F4MPBot` sends one fixed height, so where the ground is higher the stand-in stood below it, and the game bent its
@@ -241,11 +248,12 @@ candidates it could compare. Only the plugin's old-gen numbers in `src/oldgame/E
 
 In order:
 
-1. Run the test's gear steps and fix what they show.
-2. Friends' faces, then sneaking.
-3. Bring over one part at a time: read its addresses and layouts in both games, write its old-gen numbers in, and let it run
+1. Run the test's crouching step and fix what it shows.
+2. Steam invites and hosting from the game, without which few can play on it. The old game's Steam library has no
+   `ISteamNetworkingMessages`, so what carries the messages has to be chosen first.
+3. Friends' faces.
+4. Bring over one part at a time: read its addresses and layouts in both games, write its old-gen numbers in, and let it run
    there behind its `Runtime::Feature`.
-4. Hosting from the game, which needs the session's saved file and the host's duties.
 
 Struct layouts known to differ on the old game, from the library: `BSTimer`, `UI`'s tail, `BSGraphics::State` from +A8,
 `RenderTargetManager`, `BSShader`, `GameVM`, and Papyrus functors. Any part that reads one needs the library's accessors.

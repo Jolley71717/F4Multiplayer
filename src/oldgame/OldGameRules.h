@@ -129,6 +129,7 @@ namespace OldGameRules
 		{
 			kNothing,
 			kStart,
+			kStillMoving,  // the same again: a graph that moves as told refuses it
 			kStop,
 		};
 
@@ -158,9 +159,23 @@ namespace OldGameRules
 			if (now == moving && told != Clock::time_point{} && a_now - told < AGAIN) {
 				return Tell::kNothing;
 			}
-			moving = now;
+			const bool same = std::exchange(moving, now) == now && told != Clock::time_point{};
 			told = a_now;
-			return now ? Tell::kStart : Tell::kStop;
+			return !now ? Tell::kStop : same ? Tell::kStillMoving : Tell::kStart;
+		}
+
+		// Crouched or upright. True when the graph is to be told: as they crouch or stand up, for a new body, and the same
+		// again now and then.
+		bool              sneaking = false;
+		Clock::time_point stanceTold{};
+		bool Stance(bool a_sneaking, Clock::time_point a_now)
+		{
+			if (a_sneaking == sneaking && stanceTold != Clock::time_point{} && a_now - stanceTold < AGAIN) {
+				return false;
+			}
+			sneaking = a_sneaking;
+			stanceTold = a_now;
+			return true;
 		}
 	};
 

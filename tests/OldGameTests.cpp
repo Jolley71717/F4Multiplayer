@@ -201,7 +201,7 @@ TEST("old game: the legs are told once as they start or stop, and again now and 
 	CHECK(legs.Next(0.0f, start + 100ms) == Tell::kNothing);
 	CHECK(legs.Next(200.0f, start + 200ms) == Tell::kStart);
 	CHECK(legs.Next(200.0f, start + 300ms) == Tell::kNothing);
-	CHECK(legs.Next(200.0f, start + 2300ms) == Tell::kStart);
+	CHECK(legs.Next(200.0f, start + 2300ms) == Tell::kStillMoving);
 	CHECK(legs.Next(0.0f, start + 2400ms) == Tell::kStop);
 	CHECK(legs.Next(std::numeric_limits<float>::quiet_NaN(), start + 2500ms) == Tell::kNothing);  // no speed: standing
 }
@@ -221,6 +221,22 @@ TEST("old game: the legs walk or run by the friend's pace, and a new body's grap
 	CHECK(legs.Pace(100.0f, Gait::MOVE_WALKING, start + 2100ms));  // the friend's own game says walking
 	CHECK(legs.gait == Gait::Kind::kWalk);
 	CHECK(OldGameRules::Legs{}.Next(100.0f, start) == OldGameRules::Legs::Tell::kStart);  // a new body is told, whatever the last one was
+}
+
+TEST("old game: a stand-in crouches and stands up as its friend does, and a new body is told which")
+{
+	OldGameRules::Legs legs;
+	const auto         start = OldGameRules::Clock::now();
+	CHECK(legs.Stance(false, start));  // a new body: upright, whatever it was built with
+	CHECK(!legs.Stance(false, start + 100ms));
+	CHECK(legs.Stance(true, start + 200ms));
+	CHECK(legs.sneaking);
+	CHECK(!legs.Stance(true, start + 300ms));
+	CHECK(legs.Stance(true, start + 2300ms));  // told again, in case the graph refused it
+	CHECK(legs.Stance(false, start + 2400ms));
+	CHECK(!legs.sneaking);
+	legs = {};
+	CHECK(legs.Stance(true, start + 2500ms));  // placed while they crouch
 }
 
 TEST("old game: every address a part needs was read in both games' code")

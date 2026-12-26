@@ -38,7 +38,7 @@ TEST("bot walk: what it wears is read from the line, all of it or none")
 	CHECK(!WalkArgs::ParseItems("0"));
 }
 
-TEST("bot walk: its weapon is out and away in turns")
+TEST("bot walk: its weapon is out and away in turns, and so is its crouch")
 {
 	CHECK(!WalkArgs::Out(3.0f, 0.0f));
 	CHECK(WalkArgs::Out(3.0f, 10.0f));

@@ -137,7 +137,7 @@ namespace OldGameRules
 
 	inline constexpr std::array PARTS{
 		Part{ true, "Joining a server by address (sServerAddress, or the menu)" },
-		Part{ true, "Other players' stand-ins, moving" },
+		Part{ true, "Other players' stand-ins, moving and crouching" },
 		Part{ true, "Notices on the HUD" },
 		Part{ true, "The multiplayer menu and its key: join by address, leave, who is here", {}, MENU },
 		Part{ true, "Other players' names on their stand-ins", {}, NAME_TAGS },
@@ -146,10 +146,10 @@ namespace OldGameRules
 		Part{ false, "The menu's other pages (hosting, friends, mods, settings)", "they work on parts that are off" },
 		Part{ false, "The multiplayer entry in the main and pause menus", "its hooks are not read" },
 		Part{ false, "Hosting from the game", "not brought over, run F4MPServer.exe" },
-		Part{ false, "Steam invites and Join Game", "never checked with the old game's Steam library" },
+		Part{ false, "Steam invites and Join Game", "the old game's Steam library lacks the messages they go over" },
 		Part{ false, "Pings, compass and map markers", "their addresses are not confirmed" },
 		Part{ false, "Voice chat", "it goes over Steam's voice, never checked here" },
-		Part{ false, "Stand-ins' faces, sneaking, grenades and power armor", "their addresses are not confirmed" },
+		Part{ false, "Stand-ins' faces, grenades and power armor", "their addresses are not confirmed" },
 		Part{ false, "Combat between players and shared enemies", "not brought over" },
 		Part{ false, "Shared loot, quests, settlements, time and weather", "not brought over" },
 		Part{ false, "Crash and freeze reports", "not brought over, use Buffout 4" },

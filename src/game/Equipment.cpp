@@ -1995,7 +1995,9 @@ namespace Equipment
 			}
 			if (a_by == By::kConsole) {
 				ConsoleQueue::Run(std::format("{:08X}.unequipitem {:08X}", id, worn));
-			} else if (!UnequipQuietly(a_actor, worn, false)) {
+			} else if (UnequipQuietly(a_actor, worn, false); FindStackOf(a_actor, worn, true)) {
+				// Judged by what it still wears. The function's own answer is no whatever it did: it is a byte the function
+				// clears first (+E1C0B0, ID 1292493, on 1.10.163), and nothing it calls sets it.
 				REX::WARN("Equipment: {:08X} did not take {:08X} off", id, worn);
 			}
 		}

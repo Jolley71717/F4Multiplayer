@@ -7,6 +7,7 @@
 //   --wear HEX[,HEX...]            the gear reported at the welcome, base forms
 //   --wear-then HEX[,HEX...]       reported CHANGE seconds later in its place, so a change is seen too
 //   --draw SECONDS                 its weapon is out for that long, then away for as long, and so on
+//   --sneak SECONDS                it crouches for that long, then stands up for as long, and so on
 
 #include <algorithm>
 #include <charconv>
@@ -45,7 +46,7 @@ namespace WalkArgs
 		return out;
 	}
 
-	// Whether its weapon is out a_seconds after the start. a_each 0: never.
+	// Whether its weapon is out, or it is crouched, a_seconds after the start. a_each 0: never.
 	[[nodiscard]] inline bool Out(float a_seconds, float a_each)
 	{
 		return a_each > 0.0f && std::fmod(a_seconds, 2.0f * a_each) < a_each;
