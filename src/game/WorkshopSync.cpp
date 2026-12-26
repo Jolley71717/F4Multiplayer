@@ -3875,7 +3875,7 @@ namespace WorkshopSync
 			if (const auto now = TurretHealth(a_turret); now > 0.0f) {
 				static_cast<RE::ActorValueOwner&>(a_turret).ModActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage, *info, -(now + 1.0f));
 			}
-			const auto state = static_cast<RE::ActorState&>(a_turret).lifeState;
+			const auto state = static_cast<RE::ACTOR_LIFE_STATE>(static_cast<RE::ActorState&>(a_turret).lifeState);
 			if (state != RE::ACTOR_LIFE_STATE::kEssentialDown && state != RE::ACTOR_LIFE_STATE::kUnconscious) {
 				TurretEssentialDown(a_turret, true);  // the health alone may not have done it
 			}
@@ -3889,7 +3889,7 @@ namespace WorkshopSync
 			if (a_turret.IsDead(false)) {
 				return false;  // nothing here resurrects
 			}
-			if (static_cast<RE::ActorState&>(a_turret).lifeState == RE::ACTOR_LIFE_STATE::kUnconscious) {
+			if (static_cast<RE::ACTOR_LIFE_STATE>(static_cast<RE::ActorState&>(a_turret).lifeState) == RE::ACTOR_LIFE_STATE::kUnconscious) {
 				a_turret.SetLifeState(RE::ACTOR_LIFE_STATE::kEssentialDown);
 			}
 			TurretEssentialDown(a_turret, false);
