@@ -1,0 +1,24 @@
+# 1227.plan: PR #1227, a creature's grab on a friend is played on the friend's own player. Run on the Intel PC:
+#     bash tools/rig/runplan.sh tools/rig/plans/1227.plan --build --pr 1227
+# About 7 minutes, one pass.
+#
+# CLAIM    A Deathclaw's grab begun on a friend's stand-in is played in the friend's game, its hit counts once, and they are always free after it.
+# COVERS   Messages 237 and 238, the play on the real player, both ways a grab ends (by itself, cut off).
+# HAPPENED The pair began in the host's game (its own log line) before anything is asked of the VM.
+# ELSE     The hit alone would lower the health too: the VM's own start line with (player) and the idle tells the pair was played.
+# OTHER WAY The same code; friend to host is not run here.
+# BACK     The Deathclaws are removed, the VM's raised health is put back. Nothing is saved.
+# Not covered: kill moves, power armor, a third player watching, the engine choosing the grab by itself.
+
+title  a Deathclaw grab on a friend is played on their real player, counts its hit once and lets them go
+cell   SanctuaryExt
+restore latest
+
+step grabs
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/grab-on-friend.sh
+expect exit 0 -- one grab to its own end, one cut off, each hit once, the player walks after both
+expect trace vm Actor_KillImpl == 0 -- nothing is killed in the friend's game, the player least of all
+report host 'GrabSync: '
+report vm 'GrabSync: '
+need vm 'net status' 'status=joined'

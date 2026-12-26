@@ -132,6 +132,14 @@ namespace BuiltHolders
 			return moved;
 		}
 
+		// How many of the item the session says the piece has (Protocol::BuiltContents), whatever the book had.
+		void Set(const Key& a_key, std::uint32_t a_item, std::int64_t a_count)
+		{
+			const auto& items = Of(a_key);
+			const auto  it = items.find(a_item);
+			Apply(a_key, a_item, a_count - (it != items.end() ? it->second : 0));
+		}
+
 		// What our player's own move did (Own), for its undoing should the session not number it (LootSync's BuiltRefused).
 		struct Moved
 		{

@@ -25,6 +25,10 @@ namespace QuestSync
 	// loading. Waits its turn; some aren't set at all (see StageRules).
 	void Apply(const Protocol::QuestStage& a_stage, bool a_live);
 
+	// These quests of other plugins are shared from now on, by the host's plan (StoryShare): the host's game reports what is
+	// done in them so far.
+	void OnStoriesShared(const std::vector<std::uint32_t>& a_quests, bool a_host);
+
 	// A friend's stage of a radiant's run shared here (RadiantSync), to set like theirs of any quest.
 	void ApplyRadiant(std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_playerId, bool a_live);
 
@@ -36,6 +40,13 @@ namespace QuestSync
 
 	// The stages from other players still waiting for this quest, ascending.
 	[[nodiscard]] std::vector<std::uint16_t> Waiting(std::uint32_t a_quest);
+
+	// The last word on a stage of ours that the others wait with (StageMoves.h): behind the stage and the word ahead of it, over
+	// the same outbox and with the same marks, so that whatever becomes of the link they arrive in that order or not at all.
+	void SendStageWord(std::uint32_t a_quest, std::vector<std::uint8_t> a_word);
+
+	// Who did a friend's stage that came live and still counts so here (0: nobody, or it isn't known).
+	[[nodiscard]] std::uint32_t LiveDoer(std::uint32_t a_quest, std::uint16_t a_stage);
 
 	// The player has started this quest: one of its objectives has been shown. (A quest can be
 	// running long before that: a new game already runs some side quests in the background.)
@@ -83,6 +94,8 @@ namespace QuestSync
 	// game, except those that give the player their controls back after a stage set here took them
 	// (set even though the story is the player's own again). What other players moved lately goes too.
 	void OnSessionEnded();
+	// A player left: a stage of theirs that waits here to turn people on our player is no longer judged by where they are.
+	void OnPlayerLeft(std::uint32_t a_playerId);
 
 	// Before a save or a load: a friend's purchase's price waived here (StageRules::PRICES) has its own value back, so no save
 	// holds it at 0; the waiver goes on after a save (its next poll sets it to 0 again).
@@ -114,6 +127,9 @@ namespace QuestSync
 	// ("drive=scripts marked=true driven=false mirrored=true ours=false", or "drive=unsettled"); empty for any other quest.
 	// For `stages`.
 	[[nodiscard]] std::string DriveText(RE::TESQuest* a_quest);
+
+	// Whether an input layer (a quest's script, mostly) has the player's movement off. For `controls`.
+	[[nodiscard]] bool MovementOff();
 
 	// When a stage change of a quest that gives XP (shared and misc quests) was last seen here.
 	[[nodiscard]] std::chrono::steady_clock::time_point LastStageChange();

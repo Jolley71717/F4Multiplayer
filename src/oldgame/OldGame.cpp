@@ -89,11 +89,13 @@ namespace OldGame
 		Refusals   refusals;
 
 		Protocol::Hello   sentHello;
+		JoinProof::Joiner joiner;
 		std::uint32_t     contentHash = 0;
 		std::uint32_t     localId = 0;
 		std::uint32_t     sequence = 0;
 		bool              welcomed = false;
 		bool              removed = false;  // turned away for good: not tried again this run
+		bool              unproven = false;  // the server did not prove the password: left after the poll
 		bool              failureTold = false;
 		bool              loading = false;  // from a load's start to its end
 		Clock::time_point savingSince{};    // a save under way, or zero
@@ -334,8 +336,9 @@ namespace OldGame
 			if (answer.notify) {
 				Say(Text::Format("session.notice", { { "text", Text::Reject(a_message.reason) } }), a_message.reason);
 				if (a_message.reason.starts_with(Protocol::REJECT_LOAD_ORDER)) {
-					REX::WARN("Old game: the session has other plugins, or it is one of the current game's. {} and the current game never share a session (docs/OLDGEN.md)",
-						OldGameRules::GAME_NAME);
+					REX::WARN("Old game: the session has other plugins");
+				} else if (GameCheck::ReadRefusal(a_message.reason)) {
+					REX::WARN("Old game: the session is another game version's. {} and the current game never share a session (docs/OLDGEN.md)", OldGameRules::GAME_NAME);
 				}
 			}
 			nextConnect = a_now + answer.retryIn;
@@ -354,6 +357,10 @@ namespace OldGame
 			switch (*type) {
 			case MessageType::kWelcome:
 				if (const auto msg = Protocol::DecodeWelcome(a_data); msg && !welcomed) {
+					if (!joiner.MayEnter(!Config::Get().password.empty())) {
+						unproven = true;
+						break;
+					}
 					welcomed = true;
 					localId = msg->playerId;
 					refusals.Clear();
@@ -362,7 +369,7 @@ namespace OldGame
 					if (InWorld()) {
 						// For a test with one player: what F4MPBot is started with to walk beside them (docs/OLDGEN.md).
 						const auto spot = SpotOf(*Player());
-						REX::INFO("Old game: a bot beside us: --content-hash {:08X} --cell {:X} --worldspace {:X} --x {:.0f} --y {:.0f} --z {:.0f}", contentHash, spot.cell,
+						REX::INFO("Old game: a bot beside us: --game-version {} --content-hash {:08X} --cell {:X} --worldspace {:X} --x {:.0f} --y {:.0f} --z {:.0f}", OldGameRules::GAME_VERSION, contentHash, spot.cell,
 							spot.worldspace, spot.x, spot.y, spot.z);
 					}
 				}
@@ -374,18 +381,27 @@ namespace OldGame
 				break;
 			case MessageType::kChallenge:
 				if (const auto msg = Protocol::DecodeChallenge(a_data); msg && !welcomed) {
-					const auto key = JoinProof::DeriveKey(Config::Get().password, msg->salt);
-					const auto answer = key ? JoinProof::Answer(*key, msg->nonce) : std::nullopt;
-					if (answer) {
+					// Tied to this connection, and the server must prove the password back (kPasswordProof), as in Session.cpp.
+					if (const auto answer = joiner.Answer(Config::Get().password, msg->salt, msg->nonce, client->ChannelBinding())) {
 						auto hello = sentHello;
 						hello.proof.assign(answer->begin(), answer->end());
 						client->Send(Protocol::Encode(hello), true);
 					} else {
 						REX::WARN("Old game: the password challenge could not be answered");
+						unproven = unproven || joiner.AskedTooOften();
 					}
 				}
 				break;
+			case MessageType::kPasswordProof:
+				if (const auto msg = Protocol::DecodePasswordProof(a_data); msg && !welcomed && !joiner.OnServerProof(msg->proof)) {
+					unproven = true;
+				}
+				break;
 			case MessageType::kJoinWait:
+				if (!joiner.MayEnter(!Config::Get().password.empty())) {
+					unproven = true;
+					break;
+				}
 				Notify("session.join_waiting");
 				break;
 			case MessageType::kRemoved:
@@ -460,12 +476,17 @@ namespace OldGame
 		void Network(Clock::time_point a_now)
 		{
 			for (auto& event : client->Poll()) {
+				if (unproven) {
+					break;  // nothing more of this connection is taken
+				}
 				switch (event.type) {
 				case ClientConnection::Event::Type::kConnected:
+					joiner.Reset();
 					sentHello = {};
+					sentHello.gameVersion = OldGameRules::GAME_VERSION;
 					sentHello.contentHash = contentHash;  // and no plugin list (OldGameRules::SessionHash)
 					sentHello.name = OurName();
-					sentHello.identity = Identity::Get();
+					sentHello.identity = Identity::Get(0);
 					client->Send(Protocol::Encode(sentHello), true);
 					failureTold = false;
 					break;
@@ -476,6 +497,12 @@ namespace OldGame
 					Handle(event.data, a_now);
 					break;
 				}
+			}
+			if (std::exchange(unproven, false)) {
+				REX::WARN("Old game: the server did not prove it has the session's password; left, not reconnecting");
+				client->Disconnect();
+				removed = true;
+				Notify("session.server_unproven");
 			}
 			const auto& address = Config::Get().serverAddress;
 			if (!removed && !address.empty() && client->GetStatus() == ClientConnection::Status::kDisconnected && a_now >= nextConnect && InWorld()) {
@@ -634,7 +661,7 @@ namespace OldGame
 			}
 			StandIns(now);
 			Graves(now);
-			Hud::OnHudAdvance();  // the next notice, once the HUD has settled after a load (no hook of the HUD's own update here)
+			Hud::ShowNext();  // the next notice, once the HUD has settled after a load (no hook of the HUD's own update here)
 		}
 
 		NestedPump::Range FunctionAt(std::uintptr_t a_address)
@@ -804,7 +831,7 @@ namespace OldGame
 
 	bool Wanted(const F4SE::QueryInterface* a_f4se)
 	{
-		if (!a_f4se || a_f4se->IsEditor() || a_f4se->RuntimeVersion() != REL::Version{ 1, 10, 163, 0 }) {
+		if (!a_f4se || a_f4se->IsEditor() || a_f4se->RuntimeVersion() != REL::Version{ GameVersions::OLD_GAME.major, GameVersions::OLD_GAME.minor, GameVersions::OLD_GAME.build, GameVersions::OLD_GAME.sub }) {
 			return false;
 		}
 		try {

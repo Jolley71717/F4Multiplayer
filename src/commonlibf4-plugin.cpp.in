@@ -1,0 +1,22 @@
+// What F4SE reads of the plugin before it loads it, in place of CommonLibF4's own template (xmake.lua). The same but for
+// one thing: it also says it may be loaded in the next-gen games (1.10.980 and 1.10.984), whose F4SE asks for bits of its
+// own. The mod does not run there yet. It looks at the game's code, writes that to its log and says why it is off
+// (src/GameVersions.h), where F4SE would only have said that the plugin is incompatible.
+#include <F4SE/F4SE.h>
+
+F4SE_PLUGIN_VERSION = []() noexcept {
+    using Data = F4SE::PluginVersionData;
+    Data v{};
+    v.PluginVersion({ ${COMMONLIB_PLUGIN_VERSION_MAJOR}, ${COMMONLIB_PLUGIN_VERSION_MINOR}, ${COMMONLIB_PLUGIN_VERSION_PATCH}, 0 });
+    v.PluginName("${COMMONLIB_PLUGIN_NAME}");
+    v.AuthorName("${COMMONLIB_PLUGIN_AUTHOR}");
+    v.UsesSigScanning(${COMMONLIBF4_OPTION_SIG_SCANNING});
+    v.UsesAddressLibrary(${COMMONLIBF4_OPTION_ADDRESS_LIBRARY});
+    v.HasNoStructUse(${COMMONLIBF4_OPTION_NO_STRUCT_USE});
+    v.IsLayoutDependent(${COMMONLIBF4_OPTION_LAYOUT_DEPENDENT});
+    v.addressIndependence |= Data::kAddressIndependence_AddressLibrary_1_10_980;
+    v.structureIndependence |= Data::kStructureIndependence_1_10_980Layout;
+    v.CompatibleVersions({ F4SE::RUNTIME_LATEST });
+    v.MinimumRequiredXSEVersion({ ${COMMONLIB_PLUGIN_XSE_VERSION_MAJOR}, ${COMMONLIB_PLUGIN_XSE_VERSION_MINOR}, ${COMMONLIB_PLUGIN_XSE_VERSION_PATCH}, 0 });
+    return v;
+}();

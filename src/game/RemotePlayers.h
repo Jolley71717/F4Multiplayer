@@ -86,6 +86,12 @@ namespace RemotePlayers
 	[[nodiscard]] bool Any();
 	// Whether player a_id is in the session (the server told us they joined, and not yet that they left).
 	[[nodiscard]] bool Has(std::uint32_t a_id);
+	// Whether they are in the session and on their feet, by their last health report: neither downed nor dead.
+	[[nodiscard]] bool Up(std::uint32_t a_id);
+	// Whether they are in power armor, as their status says.
+	[[nodiscard]] bool InPowerArmor(std::uint32_t a_id);
+	// Whether others are in the session and every one of them is downed or dead, wherever they are (DownRules::NobodyLeft).
+	[[nodiscard]] bool NobodyLeftToHelp();
 
 	// Where a player last said they were, if they are in our cell or worldspace; nothing otherwise.
 	[[nodiscard]] std::optional<RE::NiPoint3> PositionOf(std::uint32_t a_id);
@@ -196,6 +202,9 @@ namespace RemotePlayers
 	// The dev's `standindraw [off|once|hold|fade]`: every stand-in's 3D culled once or every frame, or faded out every frame, so the steps for a friend near us
 	// who is not shown (StandInDraw.h) can be seen on the rig; what the mode and the counts are.
 	[[nodiscard]] std::string SetDrawTest(std::string_view a_mode);
+	// The stand-ins on our own copy of what their players stand on (PlatformRide), for net status and the dev's `lifts`. a_afresh:
+	// the counts start again.
+	[[nodiscard]] std::string DescribeRides(bool a_afresh = false);
 	// The dev's `standinpass [on|off]`: our player let through friends' stand-ins it is held by or that are put inside its body
 	// (StandInPass.h; on by default), or never, for a test against how it was; the counts and each friend's state.
 	[[nodiscard]] std::string SetPassTest(std::string_view a_mode);

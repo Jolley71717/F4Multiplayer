@@ -23,6 +23,7 @@ namespace
 	Protocol::Hello OldHello(std::string a_name, const std::vector<std::string>& a_order = ORDER)
 	{
 		auto hello = Fixture::MakeHello(std::move(a_name));
+		hello.gameVersion = OldGameRules::GAME_VERSION;
 		hello.contentHash = OldGameRules::SessionHash(a_order);
 		return hello;
 	}
@@ -35,13 +36,30 @@ namespace
 		return hello;
 	}
 
-	bool RefusedForOrder(Fixture& a_f, PeerId a_peer, const Protocol::Hello& a_hello)
+	std::string Refusal(Fixture& a_f, PeerId a_peer, const Protocol::Hello& a_hello)
 	{
 		a_f.fake->Connect(a_peer);
 		a_f.fake->Deliver(a_peer, Protocol::Encode(a_hello));
 		const auto packet = a_f.fake->WaitFor(a_peer, Type(MT::kReject));
 		const auto reject = packet ? Protocol::DecodeReject(*packet) : std::nullopt;
-		return reject && reject->reason.starts_with(Protocol::REJECT_LOAD_ORDER);
+		return reject ? reject->reason : "";
+	}
+
+	bool RefusedForOrder(Fixture& a_f, PeerId a_peer, const Protocol::Hello& a_hello)
+	{
+		return Refusal(a_f, a_peer, a_hello).starts_with(Protocol::REJECT_LOAD_ORDER);
+	}
+
+	bool RefusedForGame(Fixture& a_f, PeerId a_peer, const Protocol::Hello& a_hello)
+	{
+		return GameCheck::ReadRefusal(Refusal(a_f, a_peer, a_hello)).has_value();
+	}
+
+	// The same hello with no word of the game's version: the hash alone must keep the games apart.
+	Protocol::Hello Unnamed(Protocol::Hello a_hello)
+	{
+		a_hello.gameVersion.clear();
+		return a_hello;
 	}
 }
 
@@ -100,15 +118,16 @@ TEST("old game: refused by a session of the current game, with the same plugins 
 {
 	Fixture f;
 	REQUIRE(f.Join(1, NewHello("Alice")));
-	CHECK(RefusedForOrder(f, 2, OldHello("Bob")));
+	CHECK(RefusedForGame(f, 2, OldHello("Bob")));
 	REQUIRE(f.Join(3, NewHello("Carol")));
+	CHECK(RefusedForOrder(f, 4, Unnamed(OldHello("Dave"))));
 }
 
 TEST("old game: the current game is refused by a session an old game began")
 {
 	Fixture f;
 	REQUIRE(f.Join(1, OldHello("Alice")));
-	CHECK(RefusedForOrder(f, 2, NewHello("Bob")));
+	CHECK(RefusedForGame(f, 2, NewHello("Bob")));
 }
 
 TEST("old game: an old game on a server the current game left empty begins a session of its own")
@@ -118,12 +137,13 @@ TEST("old game: an old game on a server the current game left empty begins a ses
 	f.fake->Drop(1);
 	REQUIRE(f.fake->Settle());
 	REQUIRE(f.Join(2, OldHello("Bob")));
-	CHECK(RefusedForOrder(f, 3, NewHello("Alice")));
+	CHECK(RefusedForGame(f, 3, NewHello("Alice")));
 }
 
 TEST("old game: only what the core handles is heard")
 {
 	CHECK(OldGameRules::Hears(MT::kWelcome));
+	CHECK(OldGameRules::Hears(MT::kPasswordProof));
 	CHECK(OldGameRules::Hears(MT::kPlayerStates));
 	CHECK(OldGameRules::Hears(MT::kPlayerLoading));
 	CHECK(!OldGameRules::Hears(MT::kWorldState));

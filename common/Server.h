@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "SessionBack.h"
 #include "Transport.h"
 
 #include <array>
@@ -8,10 +9,12 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -29,6 +32,8 @@ public:
 	{
 		std::uint16_t port = 7779;
 		std::size_t   maxPlayers = 4;
+		std::size_t   seats = 0;  // connections are made for this many at least, so the host can raise maxPlayers as the session runs
+		[[nodiscard]] std::size_t Seats() const { return maxPlayers < seats ? seats : maxPlayers; }
 		std::string   password;  // empty = no password
 
 		// The only source addresses that may connect over UDP, as the setting is written (common/AddressAllowList.h: IPv4
@@ -66,6 +71,10 @@ public:
 		// is in VATS, every game runs at this time multiplier. 0: off (the default), each game keeps its own time. Sent in
 		// kTimeScales, not the welcome, so the welcome's bytes stay as they are.
 		float groupVatsSpeed = 0.0f;
+
+		// The players on the same radio station hear the same (common/RadioBook.h). Off: nobody leads a station, so every game plays
+		// its own, as without the mod.
+		bool sharedRadio = true;
 
 		// Container changes one player may author in a session: one client cannot fill the shared table
 		// (60,000) on its own. Held per player ID and, for the server's run, per budget (a reconnect with a
@@ -143,6 +152,15 @@ public:
 		// Where the session's world is saved (and loaded from at start), so it survives the host
 		// quitting. Empty = not saved.
 		std::string sessionFile;
+		// Off: sessionFile is neither read nor written, until the host turns it on as the session runs (Protocol::LiveRules).
+		// Turned on, what the server holds is saved at once, and a session kept there from before is set aside first
+		// (SessionFile::SetEarlierAside). Turned off, the file stays as it was last saved.
+		bool saveSession = true;
+
+		// The session just went back with the host's save (common/SessionBack.h): the quest stages (quest, stage) it had and has no
+		// more. A friend whose game stayed up sends the stages of its last minute again as it is let back in; one of these from
+		// them in the first moments (UNDONE_FOR) is no news and must not push the quest forward again.
+		std::set<std::pair<std::uint32_t, std::uint32_t>> undoneStages;
 
 		// How often the session file is checked for changes to write. Tests shorten it.
 		std::chrono::milliseconds saveInterval{ 15000 };
@@ -155,6 +173,11 @@ public:
 	// The refusal of a hello with Options::hostIdentity that isn't the host's own game (no host token, or not from this
 	// machine): another game sharing that player.id file, which makes a new one once the file is gone.
 	static constexpr std::string_view HOST_IDENTITY_REFUSAL = "This game has the host's identity: on this PC, delete F4Multiplayer_player.id and join again";
+	// The refusal of a hello over Steam whose identity the session keeps for another Steam account (common/IdentityBinding.h):
+	// a player.id file copied from another player's PC, or one that two accounts on one PC shared up to 0.35 (each has its own
+	// since: src/net/IdentityFile.h). Their game makes a new one once it is gone.
+	static constexpr std::string_view ACCOUNT_IDENTITY_REFUSAL =
+		"This game's player identity belongs to another Steam account in this session: on this PC, delete F4Multiplayer_player.id and join again";
 
 	using LogFn = std::function<void(std::string_view)>;
 
@@ -178,6 +201,25 @@ public:
 	// Writes the session file on the server thread's next tick, changed or not (the host's game is saving:
 	// the file is then never older than the host's save). Any thread.
 	void RequestSave() { saveRequested = true; }
+
+	// The host's game is saving: a copy of the session as it stands goes beside its file under the save's own key
+	// (common/SessionBack.h), written on the server thread once it has read the host's game's a_after-th kRequestHostInfo of its
+	// connection. Their game sends that one behind its last moves, so they are in the copy. Any thread.
+	struct CopyRequest
+	{
+		std::filesystem::path folder;
+		std::filesystem::path saves;  // the game's saves, whose copies stay
+		bool                  dev = false;
+		SessionBack::Info     info;   // its time is set as it is written
+		std::uint32_t         after = 0;
+	};
+	void KeepCopy(CopyRequest a_request)
+	{
+		std::lock_guard lock{ consoleMutex };
+		if (copyRequests.size() < 16) {
+			copyRequests.push_back(std::move(a_request));
+		}
+	}
 
 	// A line typed at the dedicated server's console (help, players, kick <n>, ban <n>, bans, unban <n|alias|all>,
 	// password [<text> | -], lock, unlock, allow <address | range | all>, disallow <n | address | range>, allowed): carried out
@@ -269,6 +311,11 @@ private:
 		std::lock_guard lock{ consoleMutex };
 		return std::exchange(consoleLines, {});
 	}
+	std::vector<CopyRequest> TakeCopyRequests()
+	{
+		std::lock_guard lock{ consoleMutex };
+		return std::exchange(copyRequests, {});
+	}
 	std::vector<std::pair<std::string, bool>> TakeDevRules()
 	{
 		std::lock_guard lock{ consoleMutex };
@@ -293,5 +340,6 @@ private:
 	std::mutex                                    consoleMutex;
 	std::vector<std::string>                      consoleLines;
 	std::vector<std::pair<std::string, bool>>     devRules;
+	std::vector<CopyRequest>                      copyRequests;
 	std::optional<std::string>                    allowChange;
 };

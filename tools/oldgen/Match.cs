@@ -189,7 +189,8 @@ public static class Program
         var named = new Regex(@"([A-Za-z_]\w*)\s*(?:=\s*|[\{\(]\s*)(?:\d+\s*,\s*\d+\s*,\s*)?$");
         var number = new Regex(@"(?<![\w.'])(\d{5,7})(?![\w.'])");
         var three = new Regex(@"(\d+)\s*,\s*\d+\s*,\s*$");
-        foreach (var file in Directory.GetFiles(Path.Combine(repo, "src"), "*.*", SearchOption.AllDirectories).Where(f => f.EndsWith(".cpp") || f.EndsWith(".h")).OrderBy(f => f))
+        // (not the version check's own table, EngineIds, which repeats them beside other games' numbers)
+        foreach (var file in Directory.GetFiles(Path.Combine(repo, "src"), "*.*", SearchOption.AllDirectories).Where(f => f.EndsWith(".cpp") || f.EndsWith(".h")).Where(f => !Path.GetFileName(f).StartsWith("EngineIds") && !Path.GetFileName(f).StartsWith("EngineCheck")).OrderBy(f => f))
         {
             var text = System.IO.File.ReadAllText(file);
             text = Regex.Replace(text, @"/\*.*?\*/", m => new string('\n', m.Value.Count(c => c == '\n')), RegexOptions.Singleline);

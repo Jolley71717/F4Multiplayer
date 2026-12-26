@@ -47,7 +47,7 @@ actors): counted, not in the default ring, so a plan names them with `ring` and 
 method queued on a script object, counted only), `Actor_MoveStep` +C66910,
 `Actor_ApplyMovementDelta` +CAB070, `Actor_SetPosition` +C60B50, `Actor_Swim` +CA5F90, `Actor_Subgraph_CB3560`,
 `Actor_WeaponSubgraph_CB37A0`, `Actor_PerformAction` +CD6C60, `LoopingActivate_Handle` +E00360 (a drink's sip), `Anim_ReevaluateGraphState` +E00390,
-`TESQuest_SetStage` +66B550, `TESQuest_SetCompleted` +66ACE0, `QuestEvent_668260`,
+`TESQuest_SetStage` +66B550, `TESQuest_SetCompleted` +66ACE0, `ExtraDataList_SetOwner` +27AC00 (a reference's owner set: a settler's assignment lands there; counted only), `QuestEvent_668260`,
 `Sky_ForceWeather` +6BFCE0, `Sky_SetWeather` +6BFB60, `Regions_Pick_DA6DD0` +DA6DD0 (the regions over a position picked,
 the weather region among them: on the player's cell change), `Budget_AddObject` +3903E0, `Budget_RemoveObject` +3905A0, `Actor_GetLevel_31939B`, `Actor_GetLevel_317960`, the
 engine's window-message pumps `Pump_C336B0`, `Pump_C33950`, `Pump_C3A010`, `Pump_C3B030`, `Pump_C42470`, the scene walk's
@@ -56,6 +56,12 @@ worker; counted only), the disable's `Actor_Disable` +C5D0D0 and `REFR_DisableRu
 +C58F81 in Actor::Set3D, reached only when an actor's 3D is dropped), `TESObjectREFR_SetDelete` +4FAAE0 (a reference deleted: a copy and the markers its scripts placed; counted only), and the
 plugin's marks `f4mp_frame`, `f4mp_disable`, `f4mp_reset3d_queued`, `f4mp_friends_blow` (a friend's blow on an NPC we run, tagged with the NPC, extra 1 when it got the engine's hit reaction) (and `f4mp_drop3d_hold`, `f4mp_drop3d_release`,
 reserved for when the plugin holds 3D drops).
+
+For the ride on an elevator (Session.cpp's SupportOf, which copies the body our character stands on during `f4mp_frame`):
+`CharController_SetSupportBody` +1897140 (ID 2278217, tag: the controller, extra: the body). It takes no lock, so a call from
+another thread while we copy the pointer could free the body under us. `between f4mp_frame CharController_SetSupportBody`
+answers that in its `concurrent` count, which must be 0. The verdict leaves that count out. Counted only, a plan names it
+with `ring`.
 
 For a friend's loot put into our world at once (InventoryNow): `TESObjectREFR_RemoveItem` +500BA0 (ID 2200919: every
 reference's removal, an actor's too, as Actor's own +C9ACD0 calls it first), `TESObjectREFR_AddInventoryItem` +502C70
@@ -205,6 +211,9 @@ The ini key `sEngineTrace = <probe,...|all>` (in `Data/F4SE/Plugins/F4Multiplaye
 only with `bDevChannel=1`) does `enginetrace on` at the first frame, so a rig run counts from the main menu on.
 
 ## In a rig plan
+
+`runplan.sh` records a light set of probes in every plan by itself, and a plan names more with `trace` and `expect trace`
+([the format](../tools/rig/plans/README.md#the-engine-trace)). What follows is for a plan that drives the trace itself.
 
 A plan turns the trace on, clears it right before its scene, runs the scene, stops recording, dumps, and checks the
 dump's lines and the order replies (`tools/rig/plans/README.md` has the format):

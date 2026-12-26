@@ -1,0 +1,51 @@
+# 1213.plan: is the audio holotape a friend plays heard from where they stand? Run once, after 1211.plan.
+#
+# The tape is the one with the most lines (`radio tape list`). It is started as the Pip-Boy does, in the host's game, whose save is
+# put back afterwards: a tape may move a quest on. By ear, and nobody but a person can say it: does the voice come from the host's
+# stand-in, does it fade as the VM walks away, is it as loud as it should be next to a friend's radio?
+# Read in the VM's log as well: no line "(reported)" for a line of the tape, which would play it a second time.
+# The readings are the "TAPE:" lines.
+title  The holotape a friend plays is heard from their stand-in
+pr     1213
+cell   SanctuaryExt
+restore latest
+
+step station
+dc host console startquest RadioDiamondCity
+dc vm console startquest RadioDiamondCity
+dc host console set timescale to 10000
+wait 25
+dc host console set timescale to 20
+wait 10
+dc vm radio stations
+expect reply 'quest=00067FF9 [^;]*others=true' -- Radio Freedom is known to offer other quests' jobs
+expect reply 'quest=0001FA58 [^;]*others=false' -- Diamond City Radio is not
+
+step tune
+need vm 'net status' 'status=joined' rejoin
+run repro/radio-tune.sh host
+expect exit 0 -- the host is on Diamond City Radio
+run repro/radio-tune.sh vm
+expect exit 0 -- the VM is on Diamond City Radio
+
+step lines
+run repro/radio-lines.sh
+expect exit 0 -- no DJ line starts over in the other game once it has played
+
+step heard
+need vm 'net status' 'status=joined' rejoin
+need vm 'radio tape' 'own=' -- the build has the feature
+dc host god on
+dc vm god on
+walkrel vm host 300 90 150 soft
+run repro/friend-tape.sh heard
+expect exit 0 -- the stand-in says the line the host hears, at the same place in it, and the next one
+
+step pause
+run repro/friend-tape.sh pause
+expect exit 0 -- paused it is silent, going on it is heard again
+
+step load
+run repro/friend-tape.sh load
+expect exit 0 -- after a load it is heard again
+

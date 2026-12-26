@@ -38,3 +38,10 @@ ae_id	og_id	name	use
 2231432	1445652	IDLE_RESTART	
 2232684	482479	CLEAR_MUSIC	
 2267958	573403	the random float, whose helper differs	
+2190936	877089	ExtraDataList::GetExtraData	
+2194033	385955	BGSInventoryInterface::RemoveAllAgents	
+2194154	658835	~BGSInventoryList; the call the hook goes on is in a function of its own there, 1080446 (+1ABA60)	
+2202630	1134005	TESObjectREFR::GetCalcLevel	
+2209307	1211128	BSFaceGenManager::QueueHeadParts; the same work through other resource classes, so the hook sites need reading	
+2227138	337600	MenuTopicManager's reset	
+2227664	296379	RadioManager::RegisterRadioReceiver	

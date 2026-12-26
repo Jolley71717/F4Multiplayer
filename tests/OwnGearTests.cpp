@@ -296,6 +296,21 @@ TEST("own gear: a gift's copy goes in and out of a container only, and our playe
 	}
 }
 
+TEST("own gear: a trade's moves are our player's and its window's container's, and nobody else's")
+{
+	CHECK(OwnGear::Judge(Change::kTrade, Player()) == Verdict::kGo);
+	Target box;
+	box.container = true;
+	CHECK(OwnGear::Judge(Change::kTrade, box) == Verdict::kNotCopy);  // a container of the world's
+	box.madeHere = true;
+	CHECK(OwnGear::Judge(Change::kTrade, box) == Verdict::kGo);
+	CHECK(OwnGear::Judge(Change::kTrade, Target{}) == Verdict::kWrongActor);
+	CHECK(OwnGear::Judge(Change::kTrade, StandIn()) == Verdict::kWrongActor);
+	CHECK(OwnGear::Judge(Change::kTrade, Mirrored()) == Verdict::kWrongActor);
+	box.exists = false;
+	CHECK(OwnGear::Judge(Change::kTrade, box) == Verdict::kGone);
+}
+
 TEST("own gear: every change and every verdict has a log name of its own, so a refusal's line names what was refused and why")
 {
 	std::set<std::string_view> changeNames;

@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 #include "game/LootScope.h"
+#include "game/RefSet.h"
 
 #include <algorithm>
 #include <chrono>
@@ -220,6 +221,68 @@ namespace DropBook
 	{
 		return a_created || a_pickedUp;
 	}
+
+	// The items lying near our player before a drop whose event names no reference, so the one that has come since is
+	// the drop. Noted as the menu items are dropped from opens (the world stands still behind it). A form ID says nothing of which
+	// is newer: the ID of an item picked up goes to the next one dropped (RefSet.h), below that of others lying there.
+	class LooseSeen
+	{
+	public:
+		static constexpr std::size_t MAX = 256;
+
+		struct Ref
+		{
+			std::uint32_t id = 0;
+			std::uint32_t handle = 0;
+			float         distance = 0;  // from our player
+		};
+
+		// The menu opened: what lies there is no drop from it. What was noted before is forgotten.
+		void Opened(std::span<const Ref> a_lying)
+		{
+			seen.Clear();
+			for (const auto& ref : a_lying) {
+				seen.Add(ref.id, ref.handle);
+			}
+			noted = true;
+		}
+
+		void Closed() { noted = false; }
+
+		[[nodiscard]] bool Noted() const { return noted; }
+
+		// Which of the items lying there (all of the dropped one's base) our player's drop is, as an index: one not seen before,
+		// the nearest of several. It is no later drop. Nor are the others when nothing was noted as a menu opened, as they may
+		// have lain there all along; else each is another drop, whose own event is still to be looked at.
+		[[nodiscard]] std::optional<std::size_t> Pick(std::span<const Ref> a_lying)
+		{
+			std::optional<std::size_t> found;
+			for (std::size_t i = 0; i < a_lying.size(); ++i) {
+				if (!seen.Has(a_lying[i].id, a_lying[i].handle) && (!found || a_lying[i].distance < a_lying[*found].distance)) {
+					found = i;
+				}
+			}
+			if (seen.Size() + a_lying.size() > MAX) {
+				seen.Clear();
+			}
+			for (std::size_t i = 0; i < a_lying.size(); ++i) {
+				if (!noted || i == found) {
+					seen.Add(a_lying[i].id, a_lying[i].handle);
+				}
+			}
+			return found;
+		}
+
+		void Clear()
+		{
+			seen.Clear();
+			noted = false;
+		}
+
+	private:
+		RefSet seen;
+		bool   noted = false;
+	};
 
 	// How the item our player dropped makes way for the session's copy (on the server's offer). A reference made at
 	// runtime is deleted and kept out of saves, as every copy is. A plugin's is only disabled, as a friend's pickup does

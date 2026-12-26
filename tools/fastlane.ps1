@@ -48,7 +48,8 @@ if (-not (Test-Path $path)) { $path = Join-Path $laneDir "$Scenario.lane" }
 if (-not (Test-Path $path)) { Write-Host "fastlane: no scenario $Scenario (looked for $path)"; exit 2 }
 
 # ---- reading a scenario -----------------------------------------------------------------------------------------------------------------
-# Words split on blanks, '...' one word taken as it is ('' inside it is one '): tools/rig/runplan.sh's tok.
+# Words split on blanks, '...' one word taken as it is ('' inside it is one '): tools/rig/runplan.sh's tok. A ' opens a
+# quote only at a word's start, so an apostrophe inside a word (a title's "player's") is a letter.
 function Split-Words([string]$s) {
 	$words = New-Object System.Collections.Generic.List[string]
 	$w = ''; $q = $false; $have = $false
@@ -58,7 +59,7 @@ function Split-Words([string]$s) {
 			if ($c -eq "'") {
 				if ($i + 1 -lt $s.Length -and $s[$i + 1] -eq "'") { $w += "'"; $i++ } else { $q = $false }
 			} else { $w += $c }
-		} elseif ($c -eq "'") { $q = $true; $have = $true }
+		} elseif ($c -eq "'" -and -not $have) { $q = $true; $have = $true }
 		elseif ($c -eq ' ' -or $c -eq "`t") { if ($have) { $words.Add($w) }; $w = ''; $have = $false }
 		else { $w += $c; $have = $true }
 	}
@@ -72,7 +73,9 @@ function Split-Label([string]$s) {
 	$q = $false
 	for ($i = 0; $i -lt $s.Length; $i++) {
 		$c = $s[$i]
-		if ($c -eq "'") { $q = -not $q }
+		# as Split-Words: a quote opens only at a word's start, and '' inside one is a letter
+		if ($q -and $c -eq "'") { if ($i + 1 -lt $s.Length -and $s[$i + 1] -eq "'") { $i++ } else { $q = $false } }
+		elseif (-not $q -and $c -eq "'" -and ($i -eq 0 -or $s[$i - 1] -match '\s')) { $q = $true }
 		elseif (-not $q -and $i + 1 -lt $s.Length -and $s.Substring($i, 2) -eq '--' -and ($i -eq 0 -or $s[$i - 1] -match '\s') -and ($i + 2 -eq $s.Length -or $s[$i + 2] -match '\s')) {
 			return @($s.Substring(0, $i), $s.Substring($i + 2).Trim())
 		}
@@ -88,8 +91,10 @@ function Test-Line([string[]]$t) {
 	switch ($t[0]) {
 		'title' { if ($n -lt 2) { return 'title wants text' } }
 		'server' { if ($n -lt 2) { return 'server wants the server''s extra arguments' } }
+		'host' { if ($n -ne 2 -or $t[1] -ne 'game') { return 'host wants game' } }
 		'step' { if ($n -ne 2 -or $t[1] -notmatch '^[A-Za-z0-9_.-]+$') { return 'step wants one name (letters, digits, . _ -)' } }
 		'need' { if ($n -ne 2 -or $t[1] -ne 'game') { return 'need wants game' } }
+		'gate' { if ($n -ne 1) { return 'gate takes nothing' } }
 		{ $_ -in 'dev', 'dc' } { if ($n -lt 2) { return 'dev wants a dev command' } }
 		'set' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[3] -notmatch '\(') { return 'set wants <NAME> <dev command> <regex with a (group)>' } }
 		'log' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[2] -notmatch $SOURCE_RE -or $t[3] -notmatch '\(') { return 'log wants <NAME> <game|server|bot:name> <regex with a (group)>' } }
@@ -121,7 +126,7 @@ function Test-Line([string[]]$t) {
 }
 
 $lines = New-Object System.Collections.ArrayList
-$title = ''; $serverArgs = @(); $bad = 0; $steps = 0; $ln = 0
+$title = ''; $serverArgs = @(); $gameHosts = $false; $bad = 0; $steps = 0; $ln = 0
 foreach ($raw in [IO.File]::ReadAllLines((Resolve-Path $path))) {
 	$ln++
 	if ($raw -match '^\s*(#|$)') { continue }
@@ -130,9 +135,9 @@ foreach ($raw in [IO.File]::ReadAllLines((Resolve-Path $path))) {
 	if ($null -eq $t) { Write-Host "$path`:$ln`: a quote is not closed"; $bad++; continue }
 	$why = Test-Line $t
 	if ($why) { Write-Host "$path`:$ln`: $why"; $bad++; continue }
-	if ($t[0] -eq 'title' -or $t[0] -eq 'server') {
+	if ($t[0] -in 'title', 'server', 'host') {
 		if ($steps -gt 0) { Write-Host "$path`:$ln`: $($t[0]) belongs before the first step"; $bad++; continue }
-		if ($t[0] -eq 'title') { $title = ($t[1..($t.Count - 1)] -join ' ') } else { $serverArgs += $t[1..($t.Count - 1)] }
+		if ($t[0] -eq 'title') { $title = ($t[1..($t.Count - 1)] -join ' ') } elseif ($t[0] -eq 'host') { $gameHosts = $true } else { $serverArgs += $t[1..($t.Count - 1)] }
 		continue
 	}
 	if ($t[0] -eq 'step') { $steps++ } elseif ($steps -eq 0) { Write-Host "$path`:$ln`: '$($t[0])' before any step"; $bad++; continue }
@@ -260,10 +265,14 @@ public class FastLaneChild
 '@
 }
 
-function Read-Text([string]$p) {
+# From a byte offset when given (a log's length taken earlier), so the text before it is skipped by bytes, not by
+# characters: a cut by characters went past the lines written while the game joined whenever the log held any
+# non-ASCII text before. A file shorter than the offset (started again) is read whole.
+function Read-Text([string]$p, [long]$fromByte = 0) {
 	try {
 		$fs = [IO.File]::Open($p, 'Open', 'Read', 'ReadWrite')
-		$reader = New-Object IO.StreamReader($fs)
+		if ($fromByte -gt 0 -and $fromByte -le $fs.Length) { [void]$fs.Seek($fromByte, 'Begin') }
+		$reader = New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8)
 		$text = $reader.ReadToEnd()
 		$reader.Close()
 		return $text
@@ -291,13 +300,22 @@ function Open-Dev {
 	$writer.WriteLine("auth $((Get-Content $tokenPath -Raw).Trim())")
 	if ($reader.ReadLine() -ne 'ok') { $client.Close(); return 'the dev channel refused the token (an old token file from another run?)' }
 	$script:dev = [pscustomobject]@{ Client = $client; Writer = $writer; Reader = $reader }
+	$script:devUsed = Get-Date
 	return ''
 }
+# The channel hangs up on a client that says nothing for 15 s (src/DevChannel.cpp), as in a long wait on the server or a bot.
+# So a connection idle for 10 s is opened again before the command, never after it: a command must not run twice.
 function Dev([string]$command) {
 	if (-not $script:dev) { return 'error: no game' }
+	if (((Get-Date) - $script:devUsed).TotalSeconds -gt 10) {
+		$script:dev.Client.Close()
+		$why = Open-Dev
+		if ($why) { return "error: $why" }
+	}
 	try {
 		$script:dev.Writer.WriteLine($command)
 		$reply = $script:dev.Reader.ReadLine()
+		$script:devUsed = Get-Date
 		if ($null -eq $reply) { return 'error: the dev channel closed' }
 		return $reply
 	} catch { return "error: the dev channel did not answer ($($_.Exception.Message))" }
@@ -340,8 +358,12 @@ $gameUp = $false
 $gameLog = ''
 $gameLogFrom = 0
 $joined = $false
+$directWasOff = $false
 $vars = @{ PORT = "$Port" }
 $failedToRun = $false
+$laneOver = $false  # a bot that should be in the session isn't: nothing after it means anything
+$gate = if (@($lines | Where-Object { $_.Words[0] -eq 'gate' })) { 'ahead' } else { 'none' }
+$GATE_SHUT = 'fastlane: stopped at the gate, and with it every lane after this one'
 try {
 	$serverLog = Join-Path $logDir 'server.log'
 	$arguments = (@('--port', "$Port", '--max-players', '8', '--loopback-only', '--session-file', "`"$(Join-Path $logDir 'lane.session')`"") + $serverArgs) -join ' '
@@ -365,7 +387,17 @@ try {
 		$gameLog = Dev 'log path'
 		[void](Dev 'log flush')
 		$gameLogFrom = if (Test-Path $gameLog) { (Get-Item $gameLog).Length } else { 0 }
-		[void](Dev "net connect 127.0.0.1:$Port")
+		if ($gameHosts) {
+			# host game: the game's own server, joins by address on, and the bots go there. 'net direct on' writes bDirectJoin to
+			# the player's ini, so what it was is asked first and put back in the end, after Ctrl+C too.
+			$was = Dev 'net direct'
+			if ($was -ne 'direct=on' -and $was -ne 'direct=off') { Write-Host "fastlane: the game doesn't say what bDirectJoin is ($was), so it is left alone"; $failedToRun = $true; exit 2 }
+			[void](Dev 'net host')
+			$directWasOff = $was -eq 'direct=off'
+			[void](Dev 'net direct on')
+		} else {
+			[void](Dev "net connect 127.0.0.1:$Port")
+		}
 		$deadline = (Get-Date).AddSeconds(30)
 		do { Start-Sleep -Milliseconds 500; $net = Dev 'net status' } while ((Get-Date) -lt $deadline -and (Field $net 'status') -ne 'joined')
 		if ((Field $net 'status') -ne 'joined') {
@@ -373,6 +405,20 @@ try {
 		} else {
 			$joined = $true
 			$gameUp = $true
+			if ($gameHosts) {
+				# net status says only server='own'. The port is in the line the game writes as it opens.
+				$own = $null
+				$deadline = (Get-Date).AddSeconds(20)
+				do {
+					[void](Dev 'log flush')
+					$own = [regex]::Matches((Read-Text $gameLog $gameLogFrom), 'server: joins by address open on UDP port (\d+)') | Select-Object -Last 1
+					if (-not $own) { Start-Sleep -Milliseconds 500 }
+				} while (-not $own -and (Get-Date) -lt $deadline)
+				if (-not $own) { Write-Host 'fastlane: the game hosts, but opened no port for the bots in 20 s'; $failedToRun = $true; if ($gate -ne 'none') { throw $GATE_SHUT }; exit 2 }
+				$Port = [int]$own.Groups[1].Value
+				$vars['PORT'] = "$Port"
+				Write-Host "  the bots join the game's own server, port $Port"
+			}
 			$vars['HASH'] = Field $net 'hash'
 			$pos = Dev 'pos'
 			$status = Dev 'status'
@@ -389,14 +435,36 @@ try {
 		$vars['HASH'] = '2C42CB18'; $vars['X'] = '-80352'; $vars['Y'] = '89600'; $vars['Z'] = '7790'; $vars['CELL'] = '0'; $vars['WS'] = '0000003C'
 	}
 
+	# The buttons of the game's multiplayer menu, as `mpmenu` says them; one of them pressed by its label, waited for up to 4 s.
+	function Get-MenuButtons { if ((Dev 'mpmenu') -match "buttons='(.*)' body='") { return , $Matches[1].Split('|') }; return , @() }
+	function Push-MenuButton([string]$label) {
+		for ($try = 0; $try -lt 8; $try++) {
+			$labels = Get-MenuButtons
+			for ($i = 0; $i -lt $labels.Count; $i++) {
+				if ($labels[$i] -match $label) { [void](Dev "mpmenu press $i"); Start-Sleep -Milliseconds 800; return $true }
+			}
+			Start-Sleep -Milliseconds 500
+		}
+		return $false
+	}
+	# A game that hosts asks its player before anyone who joins by address gets in. For a bot of this lane that is answered in the
+	# game's own menu, as tools/rig does it. Only the row with that bot's name is pressed: anyone else who waits goes on waiting.
+	function Approve-Bot([string]$name) {
+		[void](Dev 'mpmenu close'); Start-Sleep -Milliseconds 500
+		[void](Dev 'mpmenu panel'); Start-Sleep -Milliseconds 800
+		$n = [regex]::Escape($name)
+		$ok = (Push-MenuButton '^Host controls$') -and (Push-MenuButton '^Waiting to join: [0-9]+$') -and (Push-MenuButton "^$n`$") -and (Push-MenuButton "^Let $n in`$")
+		[void](Dev 'mpmenu close')
+		return $ok
+	}
+
 	# Each source's text since the lane began, as lines.
 	function Lines-Of([string]$src) {
 		if ($src -eq 'server') { $text = Read-Text $serverLog }
 		elseif ($src -eq 'game') {
 			if (-not $gameUp) { return $null }
 			[void](Dev 'log flush')
-			$text = Read-Text $gameLog
-			if ($text.Length -ge $gameLogFrom) { $text = $text.Substring([int]$gameLogFrom) }
+			$text = Read-Text $gameLog $gameLogFrom
 		} else {
 			$b = $bots[$src.Substring(4)]
 			if (-not $b) { return @() }
@@ -407,19 +475,30 @@ try {
 
 	# ---- the steps ----------------------------------------------------------------------------------------------------------------------
 	$windowFrom = @{}   # each source's first line in this step's window
+	$firstStep = $true
 	$cursor = @{}       # each source's line after the last waitfor's find
 	$lastReply = $null  # $null after a dc that was skipped
 	$stopped = ''
 	foreach ($line in $lines) {
 		$t = [string[]]$line.Words.Clone()
+		if ($t[0] -eq 'gate') {
+			# Whatever failed up to here makes the rest worthless: the lane ends, and so do those a script would play after it.
+			if (-not $gameUp) { Say 'FAIL' 'gate' "no game: $why" }
+			if ($counts.FAIL) { $gate = 'shut'; Write-Host '        the gate is shut: the whole run stops here'; break }
+			$gate = 'passed'
+			continue
+		}
+		if ($laneOver) { continue }
 		if ($t[0] -eq 'step') {
 			$step = $t[1]; $stopped = ''
 			Write-Host "step $step"
 			foreach ($src in @('server', 'game') + @($bots.Keys | ForEach-Object { "bot:$_" })) {
 				$ls = Lines-Of $src
-				$windowFrom[$src] = if ($ls) { [Math]::Max(0, $ls.Count - 1) } else { 0 }
+				# The first step's window holds the join too: what the server and the game wrote as the game joined.
+				$windowFrom[$src] = if ($ls -and -not $firstStep) { [Math]::Max(0, $ls.Count - 1) } else { 0 }
 				$cursor[$src] = $windowFrom[$src]
 			}
+			$firstStep = $false
 			continue
 		}
 		if ($stopped) { continue }
@@ -456,7 +535,7 @@ try {
 			}
 			'bot' {
 				$name = $t[1]
-				$given = $t[2..($t.Count - 1)]
+				$given = @($t | Select-Object -Skip 2)  # not $t[2..1]: with no flags that range counts down and gives the name again
 				$defaults = [ordered]@{ '--server' = "127.0.0.1:$Port"; '--name' = $name; '--content-hash' = $vars['HASH']; '--seconds' = '300';
 					'--cell' = $vars['CELL']; '--worldspace' = $vars['WS']; '--x' = $vars['X']; '--y' = $vars['Y']; '--z' = $vars['Z'] }
 				$argv = @()
@@ -464,9 +543,29 @@ try {
 				$argv += $given
 				if ($bots[$name] -and -not $bots[$name].Run.Process.HasExited) { $bots[$name].Run.Close() }
 				$log = Join-Path $logDir "bot-$name.log"
+				$logFrom = if (Test-Path $log) { (Get-Item $log).Length } else { 0 }
+				if ($gameHosts -and $gameUp) { [void](Dev 'log flush') }
+				$gameBefore = if ($gameUp -and (Test-Path $gameLog)) { (Get-Item $gameLog).Length } else { 0 }
 				$bots[$name] = [pscustomobject]@{ Run = [FastLaneChild]::Start($botExe, (($argv | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '), $log); Log = $log }
 				$windowFrom["bot:$name"] = 0; $cursor["bot:$name"] = 0
 				Write-Host "        bot $name`: F4MPBot $($argv -join ' ')"
+				if ($gameHosts -and $gameUp) {
+					# In the session by its own word, and a player in the host's game by that game's: `Session: player N joined`.
+					$deadline = (Get-Date).AddSeconds(60); $in = $false; $next = (Get-Date).AddSeconds(1); $as = ''
+					while (-not $in -and (Get-Date) -lt $deadline -and -not $bots[$name].Run.Process.HasExited) {
+						if (-not $as -and (Get-Date) -ge $next) { [void](Approve-Bot $name); $next = (Get-Date).AddSeconds(8) }
+						Start-Sleep -Milliseconds 500
+						if (-not $as) { if ((Read-Text $log $logFrom) -match '(?m)^welcomed as player ([0-9]+) ') { $as = $Matches[1] } else { continue } }
+						[void](Dev 'log flush')
+						$in = (Read-Text $gameLog $gameBefore) -match "Session: player $as joined"
+					}
+					if ($in) { Say 'PASS' "bot $name is player $as in the host's game" }
+					else {
+						Say 'FAIL' "bot $name is a player in the host's game" "not in 60 s; its last word: $(((Read-Text $log $logFrom).Trim() -split '\r?\n')[-1])"
+						$stopped = "the bot isn't in the session"; $laneOver = $true
+						Write-Host '        the rest of the lane is not run'
+					}
+				}
 			}
 			'stop' {
 				$b = $bots[$t[1].Substring(4)]
@@ -564,7 +663,8 @@ try {
 					}
 				} else {
 					$src = $t[1]
-					$ls = @(Lines-Of $src | Select-Object -Skip $windowFrom[$src])
+					$all = Lines-Of $src  # held first: piped as it comes it is one object (an array), and a -Skip drops the whole of it
+					$ls = @($all | Select-Object -Skip $windowFrom[$src])
 					$n = @($ls | Where-Object { $_ -match $t[3] }).Count
 					$what = Name-Of $line "$src $($t[2]) /$($t[3])/"
 					switch ($t[2]) {
@@ -582,8 +682,13 @@ try {
 		if ($stopped) { Write-Host "        (the rest of step $step is not run: $stopped)" }
 	}
 } finally {
+	if ($directWasOff) {
+		$script:devUsed = [DateTime]::MinValue  # a new connection: a stopped run may have left an answer unread on this one
+		$back = Dev 'net direct off'
+		if ($back -ne 'direct=off') { Write-Host "fastlane: bDirectJoin could not be put back ($back): set it to false in F4Multiplayer.ini" -ForegroundColor Red }
+	}
 	foreach ($b in $bots.Values) { $b.Run.Close() }
-	if ($joined) { [void](Dev 'net leave') }
+	if ($joined) { [void](Dev $(if ($gameHosts) { 'net stophost' } else { 'net leave' })) }
 	if ($script:dev) { $script:dev.Client.Close() }
 	if ($server) { $server.Close() }
 	if (-not $failedToRun) {
@@ -595,5 +700,6 @@ try {
 		if ($counts.FAIL -or $KeepLogs) { Write-Host "  logs: $logDir" } else { Remove-Item -Recurse -Force $logDir -ErrorAction SilentlyContinue }
 	}
 }
+if ($gate -eq 'shut') { throw $GATE_SHUT }
 if ($counts.FAIL) { exit 1 }
 exit 0

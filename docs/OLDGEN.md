@@ -3,7 +3,9 @@
 A first, small part of the mod can load on 1.10.163. It is off by default and unsupported. **It has never run in a game.**
 Every address it uses was read in both games' code, but only a real 1.10.163 install can show whether it works.
 
-On the supported game, 1.11.240, nothing of this runs. The plugin asks F4SE once which game it is in, and goes on as before.
+On every other game nothing of this runs. The plugin asks F4SE once which game it is in, and goes on as before. The versions
+the mod itself runs in, and its check of the game's code, are in [HOOKS.md](HOOKS.md) ("Other game versions"). To that check
+1.10.163 stays a refused version, and `GameVersions::OLD_GAME` names it for this core.
 
 ## What works on 1.10.163, what is off
 
@@ -31,7 +33,7 @@ The mod has no text chat on any game, only pings and voice. The log lists the sa
 `bExperimentalOldGame = true` in `F4Multiplayer.ini`. The ini the mod writes does not have the line. Without it, 1.10.163
 is refused with the same box as before, and the log names this file.
 
-None of the mod's ordinary code runs on the old game. It names over 400 engine addresses, and most have no confirmed
+None of the mod's ordinary code runs on the old game. It names over 560 engine addresses, and most have no confirmed
 1.10.163 number. A separate core runs instead (`src/oldgame`). It touches 16 addresses, listed with the fields and
 virtual functions it uses in `src/oldgame/Engine.h`. If the installed Address Library lacks one, the core does not start.
 It patches no game code. It hooks the game's window procedure, as the mod does on 1.11.240, and works only when the
@@ -40,10 +42,10 @@ game's own message loop hands it a message, between frames.
 ## Old and current games never share a session
 
 There was no way to show from the code that mixing them is safe, so they are kept apart, with no change to the protocol or
-the server. The old game's hello has the hash of its load order with the game's name in front, and no plugin list. The
-server already refuses a hello without a list whose hash is not the session's. So an old game is refused by a session of
-current games, and a current game by a session an old game began. `tests/OldGameTests.cpp` runs both against the real
-server.
+the server. The old game's hello names its game version, as that of every version but 1.11.240 does, and the server refuses a
+joiner with another version than the session's. An empty server's saved session is not asked its version, so the hash
+of the old game's load order also has the game's name in front, and no plugin list goes with it. `tests/OldGameTests.cpp`
+runs both kinds of game against the real server.
 
 Two things follow.
 
@@ -115,6 +117,12 @@ CommonLibF4 now comes from the Dear-Modding-FO4 fork, which knows both games. Co
   (+1668D20, ID 2268249) uses +110, so a developer command that reads the fields after it is now right.
 - **Virtual functions:** six tables differ. In the script machine's the names changed and the slots did not. The plugin
   uses none of the other four.
+- **Since then** `main` came to rely on two places where the library differs. The input layers' locks and masks sat 4 bytes too
+  low in the old library, and the new one has them right (`src/game/InputLayers.cpp` asserts it). `GameVM::saveLoad` is read
+  through the library's accessor. The full comparison was not repeated for `main`'s newer code.
+- **The version check** compares more IDs with this library, because it brings more of its own into the DLL (884, 781 before).
+  One of the new ones, the console command by its number, is shorter by one command up to 1.11.191, and that difference is
+  now a known one. 1.11.169, 1.11.191 and 1.11.221 still pass the check.
 - **Addresses the library moved** on 1.11.240: 8, none used by the plugin.
 - Enums, function bodies and matrix order were compared in pull request 967, and the code added since was checked against
   that list. One script walk that answered by the enum's name now uses the mod's pinned number.
@@ -123,18 +131,34 @@ It has not been tested in a game with the new library.
 
 ## What is left
 
-The matcher (`tools/oldgen`), run again on December 21 with everything `main` has gained since:
+The matcher (`tools/oldgen`), run again on December 26 with everything `main` has gained since:
 
 | | count |
 |---|---|
-| Engine IDs in play | 738: 456 named by the plugin, 252 the library's, 30 virtual tables |
-| Old-gen number known, from the library or shared by both games | 362 |
-| Matched by the tool, a candidate until someone reads it | 341: 307 high confidence, 34 medium. 108 differ in size or calls |
-| To find by hand | 35 |
-| **Read in both games' code and confirmed** (`tools/oldgen/read.tsv`) | **37**: 20 known, 13 matched, 2 by hand |
-| Matched and still unread | 328 |
-| By hand and still unknown | 33 |
-| Hook and patch sites | 163: 123 make the same call, 18 look different, 22 not placed. None is read, and none is used on the old game |
+| Engine IDs in play | 865: 564 named by the plugin, 265 the library's, 36 virtual tables |
+| Old-gen number known, from the library or shared by both games | 400 |
+| Matched by the tool, a candidate until someone reads it | 419: 382 high confidence, 37 medium. 135 differ in size or calls |
+| Not matched, to find by hand | 46, of which 8 are found and read |
+| **Read in both games' code and confirmed** (`tools/oldgen/read.tsv`) | **41** of today's IDs: 20 known, 13 matched, 8 by hand |
+| Matched and still unread | 406 |
+| By hand and still unknown | 38 |
+| Hook and patch sites | 193: 145 make the same call, 7 are the same instruction, 12 look different, 29 not placed. None is read, and none is used on the old game |
+
+The version check's table has 884 rows, as it also has the types the plugin casts to and counts the library's numbers its own way.
+
+The 38 unknown ones by what needs them:
+
+| part | unknown |
+|---|---|
+| Settlements (scrapping, budget, conveyor belts, the caravan menu) and workbench storage | 11 |
+| Riding (the vertibird's seats) | 3 |
+| Shared leveled items | 3 |
+| Radio | 3 |
+| Engine trace | 2 |
+| VATS targets | 1 |
+| Downed players | 2 |
+| Crash guards (bone strengths, cell effects, textures at exit, the Creations menu) | 5 |
+| Gear, quest markers, story, autosave, synced animations, the use key, blasts, texture hand-over | 1 each |
 
 All 13 of the tool's candidates that were read turned out right. A second check, by virtual table slot, agreed with the 17
 candidates it could compare. Only the plugin's old-gen numbers in `src/oldgame/Engine.h` are used on the old game.

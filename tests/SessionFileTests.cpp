@@ -932,3 +932,142 @@ TEST("session file: a layout 42 file (0.12.0's) loads with its pickups, none wit
 	// Written again with nobody known: the same layout, byte for byte.
 	CHECK(SessionFile::Encode(*out) == bytes);
 }
+
+TEST("session file: the picks of quest mods and the version each quest is of take layout 52, and an older file holding either is damaged")
+{
+	auto in = MakeSnapshot();
+	CHECK(SessionFile::Encode(in)[4] < SessionFile::STORY_PICKS);
+	in.storyPrints = { { 0x05000800, 0x1122334455667788ull }, { 0x05000900, 0 } };
+	for (const bool picks : { false, true }) {
+		if (picks) {
+			in.storyPicks = { { 1, 0x05000800, { { 4, 0, 0x05000201 } } } };
+		}
+		auto bytes = SessionFile::Encode(in);
+		CHECK(bytes[4] == SessionFile::STORY_PICKS);
+		const auto out = SessionFile::Decode(bytes);
+		REQUIRE(out);
+		CHECK(out->storyPrints == in.storyPrints && out->storyPicks == in.storyPicks);
+		CHECK(SessionFile::Encode(*out) == bytes);
+		bytes[4] = SessionFile::BUILT_CONTENTS;
+		CHECK(!SessionFile::Decode(bytes));
+	}
+}
+
+TEST("session file: what was set aside of other versions of a mod reads back by quest and version, and one that mixes them up is damaged")
+{
+	constexpr std::uint32_t QUEST = 0x05000800;
+	auto                    in = MakeSnapshot();
+	in.storyPrints = { { QUEST, 3 } };
+	in.storyPicks = { { 1, QUEST, { { 4, 0, 0x05000201 } } } };
+	in.storyAside = { { QUEST, 1, { { QUEST, 10 }, { QUEST, 20 } }, { 2, QUEST, { { 4, 0, 0x05000202 } } } }, { QUEST, 2, {}, { 2, QUEST, { { 4, 0, 0x05000203 } } } }, { 0x05000900, 1, { { 0x05000900, 10 } }, {} } };
+	for (std::uint16_t stage = 0; stage < Protocol::WORLD_STATE_CHUNK + 1; ++stage) {  // more than one packet of them
+		in.storyAside[2].stages.push_back({ 0x05000900, static_cast<std::uint16_t>(stage + 11) });
+	}
+	const auto bytes = SessionFile::Encode(in);
+	CHECK(bytes[4] == SessionFile::STORY_PICKS);
+	const auto out = SessionFile::Decode(bytes);
+	REQUIRE(out);
+	CHECK(out->storyAside == in.storyAside);
+	CHECK(out->storyPrints == in.storyPrints && out->storyPicks == in.storyPicks && out->questStages == in.questStages);
+	CHECK(SessionFile::Encode(*out) == bytes);
+	auto alone = MakeSnapshot();
+	alone.storyAside = in.storyAside;
+	CHECK(SessionFile::Encode(alone)[4] == SessionFile::STORY_PICKS);
+	CHECK(!alone.Empty());
+	auto mixed = in;
+	mixed.storyAside[0].stages[1].quest = 0x05000900;
+	CHECK(!SessionFile::Decode(SessionFile::Encode(mixed)));
+	mixed = in;
+	mixed.storyAside[0].picks.quest = 0x05000900;
+	CHECK(!SessionFile::Decode(SessionFile::Encode(mixed)));
+}
+
+// The limits are each list's own: what was set aside, last in the file, must not count against the session's, or a file the server
+// wrote itself would be thrown away.
+TEST("session file: picks, versions and what was set aside of others read back at the limits of each, and one past them is damaged")
+{
+	auto in = MakeSnapshot();
+	for (std::uint32_t n = 0; n < Protocol::MAX_STORY_KEPT; ++n) {
+		in.storyPrints.emplace_back(0x05000800 + n, n + 1);
+		in.storyPicks.push_back({ 1, 0x05000800 + n, { { 4, 0, 0x05000201 } } });
+	}
+	constexpr std::size_t STAGES = Protocol::MAX_STORY_ASIDE_STAGES / Protocol::MAX_STORY_ASIDE;
+	for (std::uint32_t n = 0; n < Protocol::MAX_STORY_ASIDE; ++n) {
+		const std::uint32_t   quest = 0x05000800 + n;
+		Protocol::StoryAside aside{ quest, 7, {}, { 2, quest, { { 4, 0, 0x05000202 } } } };
+		for (std::size_t s = 0; s < STAGES; ++s) {
+			aside.stages.push_back({ quest, static_cast<std::uint16_t>(s) });
+		}
+		in.storyAside.push_back(std::move(aside));
+	}
+	const auto bytes = SessionFile::Encode(in);
+	const auto out = SessionFile::Decode(bytes);
+	REQUIRE(out);
+	CHECK(out->storyPrints == in.storyPrints && out->storyPicks == in.storyPicks && out->storyAside == in.storyAside);
+	CHECK(SessionFile::Encode(*out) == bytes);
+
+	const auto damaged = [&](auto a_change) {
+		auto more = in;
+		a_change(more);
+		return !SessionFile::Decode(SessionFile::Encode(more));
+	};
+	CHECK(damaged([](auto& s) { s.storyPrints.emplace_back(0x05100000, 1); }));
+	CHECK(damaged([](auto& s) { s.storyPicks.push_back({ 1, 0x05100000, { { 4, 0, 0x05000201 } } }); }));
+	CHECK(damaged([](auto& s) { s.storyAside.push_back({ 0x05100000, 7, {}, { 2, 0x05100000, { { 4, 0, 0x05000202 } } } }); }));
+	CHECK(damaged([](auto& s) { s.storyAside.back().stages.push_back({ s.storyAside.back().quest, 900 }); }));
+}
+
+// Layouts 52 and 53 came from two branches: neither holds what the other adds, and 54 holds both.
+TEST("session file: the picks of quest mods and the dead of quest aliases read back together as layout 54, and each alone as its own")
+{
+	static_assert(SessionFile::HasStoryPicks(52) && !SessionFile::HasStoryPicks(53) && SessionFile::HasStoryPicks(54));
+	static_assert(!SessionFile::HasQuestAliasDeaths(52) && SessionFile::HasQuestAliasDeaths(53) && SessionFile::HasQuestAliasDeaths(54));
+	static_assert(!SessionFile::HasStoryPicks(50) && !SessionFile::HasQuestAliasDeaths(50));
+	constexpr std::uint32_t QUEST = 0x05000800;
+	for (const bool picks : { false, true }) {
+		for (const bool deaths : { false, true }) {
+			auto in = MakeSnapshot();
+			if (picks) {
+				in.storyPrints = { { QUEST, 3 } };
+				in.storyPicks = { { 1, QUEST, { { 4, 0, 0x05000201 } } } };
+				in.storyAside = { { QUEST, 1, { { QUEST, 10 } }, { 2, QUEST, { { 4, 0, 0x05000202 } } } } };
+			}
+			if (deaths) {
+				in.questAliasDeaths = { { QUEST, 7 }, { 0x000BACBC, 3 } };
+				in.hostQuestAliasDeaths = { { 0x000BACBC, 3 } };
+			}
+			auto bytes = SessionFile::Encode(in);
+			if (picks || deaths) {
+				CHECK(bytes[4] == (!deaths ? 52 : !picks ? 53 : 54));
+			} else {
+				CHECK(bytes[4] <= SessionFile::BUILT_CONTENTS);
+			}
+			const auto out = SessionFile::Decode(bytes);
+			REQUIRE(out);
+			CHECK(out->storyPrints == in.storyPrints && out->storyPicks == in.storyPicks && out->storyAside == in.storyAside);
+			CHECK(out->questAliasDeaths == in.questAliasDeaths && out->hostQuestAliasDeaths == in.hostQuestAliasDeaths);
+			CHECK(out->questStages == in.questStages && out->deadActors == in.deadActors);
+			CHECK(SessionFile::Encode(*out) == bytes);
+			if (picks && deaths) {
+				bytes[4] = SessionFile::QUEST_ALIAS_DEATHS;  // one of 53 never holds picks
+				CHECK(!SessionFile::Decode(bytes));
+			}
+		}
+	}
+}
+
+TEST("session file: what machines left in built containers takes layout 50, and an older file holding it is damaged")
+{
+	auto in = MakeSnapshot();
+	CHECK(SessionFile::Encode(in)[4] < SessionFile::BUILT_CONTENTS);
+	in.builtContents = { { 1, 0xFF000900, 4, true, 0, { { 0x0001F276, 12 } } }, { 1, 0xFF000901, 4, true, 0, {} } };
+	auto bytes = SessionFile::Encode(in);
+	CHECK(bytes[4] == SessionFile::BUILT_CONTENTS);
+	const auto out = SessionFile::Decode(bytes);
+	REQUIRE(out);
+	CHECK(out->builtContents == in.builtContents);
+	CHECK(SessionFile::Encode(*out) == bytes);
+	bytes[4] = SessionFile::BUILT_GIFTS;
+	CHECK(!SessionFile::Decode(bytes));
+	CHECK(!SessionFile::Readable(SessionFile::QUEST_ALIAS_DEATHS_TEST));
+}

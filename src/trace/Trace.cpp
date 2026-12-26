@@ -55,6 +55,7 @@ namespace Trace
 			REL::ID{ 2235379 },  // +E00390 ReevaluateGraphStateHandler, slot 1: Anim_ReevaluateGraphState
 			REL::ID{ 2207743 },  // +66B550 TESQuest::SetStage
 			REL::ID{ 2207732 },  // +66ACE0 TESQuest::SetCompleted
+			REL::ID{ 2190115 },  // +27AC00 ExtraDataList_SetOwner
 			REL::ID{ 2207701 },  // +668260 QuestEvent_668260
 			REL::ID{ 2208861 },  // +6BFCE0 Sky::ForceWeather
 			REL::ID{ 2208859 },  // +6BFB60 Sky::SetWeather
@@ -94,6 +95,7 @@ namespace Trace
 			REL::ID{ 2233152 },  // +D733A0 PlayerCharacter_GiveCommand
 			REL::ID{ 2201591 },  // +52C310 SendCommandModeGiveCommand
 			REL::ID{ 2204588 },  // +5C8770 Console_ShowMap
+			REL::ID{ 2278217 },  // +1897140 CharController_SetSupportBody
 		};
 
 		consteval bool AddressesMatch()

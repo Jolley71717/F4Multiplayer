@@ -3,6 +3,7 @@
 #include "game/FrameShare.h"
 #include "game/HandOffClaim.h"
 #include "game/RemoteEdits.h"
+#include "game/SpawnPlaces.h"
 #include "game/StandInHold.h"
 
 #include "Protocol.h"
@@ -164,18 +165,19 @@ namespace SpawnBook
 	class Ours
 	{
 	public:
-		static constexpr std::size_t MAX = Protocol::MAX_SPAWNS_PER_PLAYER;
-		static constexpr std::size_t MAX_SETTLERS = Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER;  // ...and the host's game's settlers, beside them
 		static constexpr auto        ANSWER_WAIT = std::chrono::seconds(5);    // a report never answered (dropped in a flood) is made again
 		static constexpr auto        REFUSED_WAIT = std::chrono::seconds(10);  // a refused NPC is offered again after this
 
 		// One of our runtime NPCs that is ours to share (Spawns decides which): the spawn id to report it under now, if any.
-		// Not while one is reported and unanswered (for ANSWER_WAIT), nor for REFUSED_WAIT after a refusal, nor past MAX.
-		// a_taken(id): a friend's game shares a spawn under that id (Theirs::Knows). a_settler: one of the host's game's
-		// settlers (Protocol::SpawnKind::kSettler), which takes one of MAX_SETTLERS places of their own and none of MAX.
+		// Not while one is reported and unanswered (for ANSWER_WAIT), nor for REFUSED_WAIT after a refusal, nor past
+		// its group's places (SpawnPlaces.h).
+		// a_taken(id): a friend's game shares a spawn under that id (Theirs::Knows).
+		// a_handle: its reference's. Another NPC under an ID we shared one by before (UsedIds.h) is a new spawn: it waits out no
+		// refusal of the old one's, and asks for another id, so nothing said of the old spawn meanwhile is taken as its.
 		template <class Taken>
-		std::optional<std::uint32_t> Offer(std::uint32_t a_local, Clock::time_point a_now, Taken&& a_taken, bool a_settler = false)
+		std::optional<std::uint32_t> Offer(std::uint32_t a_local, std::uint32_t a_handle, Clock::time_point a_now, Taken&& a_taken, SpawnPlaces::Group a_group = SpawnPlaces::Group::kFight)
 		{
+			LetGoOfOther(a_local, a_handle);
 			if (const auto known = byLocal.find(a_local); known != byLocal.end()) {
 				auto& entry = byId.at(known->second);
 				if (entry.confirmed || a_now - entry.reportedAt < ANSWER_WAIT) {
@@ -186,13 +188,14 @@ namespace SpawnBook
 			}
 			std::uint32_t attempt = 0;
 			if (const auto it = refused.find(a_local); it != refused.end()) {
-				if (a_now - it->second.at < REFUSED_WAIT) {
+				const bool other = it->second.handle != a_handle;
+				if (!other && a_now - it->second.at < REFUSED_WAIT) {
 					return std::nullopt;
 				}
-				attempt = it->second.attempt;
+				attempt = it->second.attempt + (other ? 1u : 0u);
 				refused.erase(it);
 			}
-			if (!HasRoom(a_settler)) {
+			if (!HasRoom(a_group)) {
 				return std::nullopt;
 			}
 			std::uint32_t id = 0;
@@ -206,22 +209,38 @@ namespace SpawnBook
 			if (id == 0) {
 				return std::nullopt;
 			}
-			byId[id] = { a_local, false, a_now, attempt, a_settler };
+			byId[id] = { a_local, a_handle, false, a_now, attempt, a_group };
 			byLocal[a_local] = id;
 			return id;
 		}
 
-		// Whether a new one of that kind has a place: the settlers' places and the others' are counted apart.
-		[[nodiscard]] bool HasRoom(bool a_settler) const
+		// The reference with a_local's ID is a_handle's now: a spawn of another that had the ID before is let go of (its id is
+		// in no scan of ours any more, so NpcSync releases it). True when there was one.
+		bool LetGoOfOther(std::uint32_t a_local, std::uint32_t a_handle)
 		{
-			const auto settlers = Settlers();
-			return a_settler ? settlers < MAX_SETTLERS : byId.size() - settlers < MAX;
+			const auto known = byLocal.find(a_local);
+			if (known == byLocal.end()) {
+				return false;
+			}
+			const auto it = byId.find(known->second);
+			if (it->second.handle == a_handle) {
+				return false;
+			}
+			if (refused.size() < MAX_REFUSED || refused.contains(a_local)) {
+				refused[a_local] = { it->second.reportedAt, it->second.attempt, it->second.handle };
+			}
+			byId.erase(it);
+			byLocal.erase(known);
+			return true;
 		}
 
-		// How many of ours are reported (answered or not) as settlers.
-		[[nodiscard]] std::size_t Settlers() const
+		// Whether a new one of that group has a place: each group's are counted apart.
+		[[nodiscard]] bool HasRoom(SpawnPlaces::Group a_group) const { return Count(a_group) < SpawnPlaces::LimitOf(a_group).game; }
+
+		// How many of ours of that group are reported (answered or not).
+		[[nodiscard]] std::size_t Count(SpawnPlaces::Group a_group) const
 		{
-			return static_cast<std::size_t>(std::ranges::count_if(byId, [](const auto& a_entry) { return a_entry.second.settler; }));
+			return static_cast<std::size_t>(std::ranges::count_if(byId, [&](const auto& a_entry) { return a_entry.second.group == a_group; }));
 		}
 
 		// The server named who runs a spawn id (in answer to our report, or to everyone): ours confirms it. Anyone
@@ -242,7 +261,7 @@ namespace SpawnBook
 				std::erase_if(refused, [&](const auto& a_entry) { return a_now - a_entry.second.at >= REFUSED_WAIT; });
 			}
 			if (refused.size() < MAX_REFUSED) {
-				refused[it->second.local] = { a_now, it->second.attempt + (a_owner != 0 ? 1u : 0u) };
+				refused[it->second.local] = { a_now, it->second.attempt + (a_owner != 0 ? 1u : 0u), it->second.handle };
 			}
 			byLocal.erase(it->second.local);
 			byId.erase(it);
@@ -254,6 +273,13 @@ namespace SpawnBook
 		{
 			const auto it = byLocal.find(a_local);
 			return it != byLocal.end() && byId.at(it->second).confirmed ? it->second : 0;
+		}
+
+		// The spawn id our NPC is reported under and the server has not answered yet, 0 if none.
+		[[nodiscard]] std::uint32_t UnansweredIdOf(std::uint32_t a_local) const
+		{
+			const auto it = byLocal.find(a_local);
+			return it != byLocal.end() && !byId.at(it->second).confirmed ? it->second : 0;
 		}
 
 		// Our NPC under a spawn id granted to us, 0 if none.
@@ -295,15 +321,17 @@ namespace SpawnBook
 		struct Entry
 		{
 			std::uint32_t     local = 0;
+			std::uint32_t     handle = 0;  // its reference's: another may have its ID later
 			bool              confirmed = false;
 			Clock::time_point reportedAt{};
 			std::uint32_t     attempt = 0;  // which CandidateId it is
-			bool              settler = false;  // shared as a settler: one of MAX_SETTLERS, not of MAX
+			SpawnPlaces::Group group = SpawnPlaces::Group::kFight;  // whose places it takes one of
 		};
 		struct Refusal
 		{
 			Clock::time_point at{};
 			std::uint32_t     attempt = 0;  // the CandidateId to ask for next
+			std::uint32_t     handle = 0;   // whose it was
 		};
 		std::unordered_map<std::uint32_t, Entry>         byId;
 		std::unordered_map<std::uint32_t, std::uint32_t> byLocal;
@@ -361,6 +389,100 @@ namespace SpawnBook
 		return (a_ourBase != 0 && a_ourBase == a_spawnBase) || (a_ourOriginal != 0 && a_ourOriginal == a_spawnOriginal);
 	}
 
+	// A friend's vehicle (an actor the engine seats riders on: a vertibird) is shared as any NPC once it fights, and each
+	// game placed a copy of the other's quest bird beside its own (GitHub #692): two birds of one quest, and at the
+	// Prydwen the copy parked on the pad on top of ours, 15 units off, where E to get off found no way out (GitHub #693).
+	// OursThere could not catch it: the two birds fly the same path a little apart in time (265 to 2052 units on the
+	// rig), never within NPC_SAME_SPOT, and it only ever withholds a copy about to be placed, never one placed already.
+	//
+	// So a vehicle's copy has two rules of its own, for one placed or about to be:
+	// - The vehicle our player rides, one our own game made that stands for the friend's (StandsFor: the same quest's bird,
+	//   or the same encounter's), within VEHICLE_SAME_RIDE of where their game has theirs, is its answer: no copy beside it,
+	//   and a placed one goes. The friend is still seen: their stand-in sits in ours (Rides).
+	// - A vehicle's copy never stands within VEHICLE_CLEARANCE of another vehicle here (one of our own game's, or another
+	//   friend's copy placed before it): not placed there, and a placed one that comes there goes. Two birds that close
+	//   overlap, and a rider of either may have no room to get off.
+	// A copy our player or a friend's stand-in rides is never taken from under them. A vehicle that is dead (a bird shot
+	// down) counts for neither rule: a wreck is no ride, and keeps no living friend's bird away. Each rule withholds a copy from a little farther than it
+	// discards one (VEHICLE_MARGIN), so a copy at the edge is not placed and deleted over and over.
+	constexpr float VEHICLE_SAME_RIDE = 4096.0f;
+	// Two vertibirds' half-diagonals (their bounds are +-558 by +-603 units: 822 each) and a rider's room to get off.
+	constexpr float VEHICLE_CLEARANCE = 2.0f * 822.0f + 128.0f;
+	constexpr float VEHICLE_MARGIN = 256.0f;
+
+	// What the game sees around a friend's vehicle, for VehicleWhy.
+	struct VehicleFacts
+	{
+		bool                 vehicle = false;  // the spawn is a vehicle (its race is a vertibird's, or it has passenger mounts)
+		bool                 ridden = false;   // our player, or a friend's stand-in, rides our copy of it
+		std::optional<float> ourRide;          // how far from where their game has it the vehicle our player rides is, when that one is our own game's and stands for it
+		std::optional<float> nearest;          // how far from it the nearest other vehicle here is (ours, or a copy placed before it)
+	};
+
+	enum class VehicleKeep : std::uint8_t
+	{
+		kFree,      // nothing of these rules keeps it
+		kOurRide,   // the vehicle our player rides is its answer
+		kInTheWay,  // it would stand on or beside another vehicle
+	};
+
+	// Whether a friend's vehicle has no copy here (a_placed: one placed already goes; else none is placed).
+	constexpr VehicleKeep VehicleWhy(const VehicleFacts& a_facts, bool a_placed)
+	{
+		if (!a_facts.vehicle || (a_placed && a_facts.ridden)) {
+			return VehicleKeep::kFree;
+		}
+		const float margin = a_placed ? 0.0f : VEHICLE_MARGIN;
+		if (a_facts.ourRide && *a_facts.ourRide < VEHICLE_SAME_RIDE + margin) {
+			return VehicleKeep::kOurRide;
+		}
+		if (a_facts.nearest && *a_facts.nearest < VEHICLE_CLEARANCE + margin) {
+			return VehicleKeep::kInTheWay;
+		}
+		return VehicleKeep::kFree;
+	}
+
+	// Whether another living vehicle here counts against a friend's vehicle's copy (VehicleFacts::nearest): our own game's
+	// always; another friend's copy only if it is placed and, for a copy placed already, only one under a lower spawn id,
+	// so of two copies that drift together the one under the higher id goes and they never go for each other in turn.
+	// Which copies a game holds differs between games with three players or more (each game holds no copy of its own
+	// vehicle, which stands there as its own), so another game may keep a different one: this only keeps each game clear.
+	// A dead one (a bird shot down, a_dead) is a wreck and never counts. Nor does another of the same friend's (a_sameOwner): both
+	// stand that way in their game, so they are no two games' versions of one bird, and with the copy withheld a friend who
+	// boards the second of two birds on one pad was not drawn at all.
+	constexpr bool VehicleCounts(bool a_ownGame, bool a_otherPlaced, std::uint32_t a_otherId, std::uint32_t a_id, bool a_placed, bool a_dead = false, bool a_sameOwner = false)
+	{
+		if (a_dead || (a_sameOwner && !a_ownGame)) {
+			return false;
+		}
+		if (a_ownGame) {
+			return true;
+		}
+		return a_otherPlaced && a_otherId != a_id && (!a_placed || a_otherId < a_id);
+	}
+
+	// Whether a friend's spawn is a vehicle (VehicleFacts::vehicle). Spawns sees it in three places: the base their game
+	// made it from, the base our copy is placed from, and our copy once placed. They need not agree: once the owner's roll
+	// of a quest's bird is in, our copy is placed from the roll's original base, a leveled list, which shows no race and no
+	// keyword. On the rig (2026-11-29) that made the friend's bird no vehicle while it had no copy here and a vehicle once
+	// it had one: placed, gone a second later by these rules, placed again, every 2 s of the flight (51 and 61 copies gone
+	// in 6 minutes, none ever drawn). So any one of the three is enough, and once one has shown it the spawn stays a
+	// vehicle while it lasts: the rule that takes its copy away keeps holding the next one back.
+	class VehicleKind
+	{
+	public:
+		constexpr bool Saw(bool a_spawnBase, bool a_placeBase, bool a_copy)
+		{
+			known = known || a_spawnBase || a_placeBase || a_copy;
+			return known;
+		}
+
+		[[nodiscard]] constexpr bool Known() const { return known; }
+
+	private:
+		bool known = false;
+	};
+
 	// What the game sees of one spawn, for Theirs::Decide.
 	struct Facts
 	{
@@ -376,6 +498,8 @@ namespace SpawnBook
 		// fights its own instead of its own and a copy of the friend's on the same spot). Only for a copy about to be
 		// placed: one placed already stays, whatever comes to stand beside it.
 		bool                oursThere = false;
+		// A vehicle's own rules (VehicleWhy): these do take a placed copy away.
+		VehicleFacts        vehicle;
 	};
 
 	enum class Act
@@ -417,8 +541,8 @@ namespace SpawnBook
 	class Theirs
 	{
 	public:
-		// Friends' spawns known at once: the server holds 128, and the host's game's settlers beside them.
-		static constexpr std::size_t MAX = 128 + Protocol::MAX_SETTLER_SPAWNS_PER_PLAYER;
+		// Friends' spawns known at once: as many as the server holds.
+		static constexpr std::size_t MAX = SpawnPlaces::InSession();
 		// Of those, friends' plugin NPCs our game lacks (Spawns::Absent, under the reference's own id) at most: the rest is
 		// friends' spawns', and a spawn that finds the book full takes the place of one of these with no copy placed.
 		static constexpr std::size_t MAX_ABSENT = 64;
@@ -637,6 +761,10 @@ namespace SpawnBook
 				if (!a_facts.copyAt || unloaded || !RemoteEdits::Within(RemoteEdits::Distance(*a_facts.copyAt, a_facts.player), KEEP_RANGE)) {
 					return Act::kDiscard;
 				}
+				// A vehicle's copy our own ride answers, or one standing on or beside another vehicle (GitHub #693).
+				if (!copy.dead && VehicleWhy(a_facts.vehicle, true) != VehicleKeep::kFree) {
+					return Act::kDiscard;
+				}
 				return Act::kNone;
 			}
 			if (copy.gone || copy.dead) {
@@ -660,6 +788,8 @@ namespace SpawnBook
 			kOwnerFar,      // its owner's stand-in is past OWNER_RANGE of it, or in another place
 			kRollWait,      // its owner's roll of it is yet to come (NpcRoll::IDENTITY_WAIT)
 			kOursThere,     // a runtime NPC of our own stands where their game has it: ours stands for it (Facts::oursThere)
+			kOurRide,       // a vehicle: the one our player rides, our own game's, is its answer (VehicleWhy)
+			kInTheWay,      // a vehicle: it would stand on or beside another vehicle here (VehicleWhy)
 			kUnknown,       // no such spawn
 		};
 
@@ -681,6 +811,14 @@ namespace SpawnBook
 			}
 			if (a_facts.oursThere) {
 				return Why::kOursThere;
+			}
+			switch (VehicleWhy(a_facts.vehicle, false)) {
+			case VehicleKeep::kOurRide:
+				return Why::kOurRide;
+			case VehicleKeep::kInTheWay:
+				return Why::kInTheWay;
+			case VehicleKeep::kFree:
+				break;
 			}
 			if (copy.tries >= PLACE_TRIES) {
 				return Why::kGaveUp;
@@ -725,6 +863,10 @@ namespace SpawnBook
 				return "waiting for its owner's roll of it";
 			case Why::kOursThere:
 				return "an NPC our own game made stands there and stands for it";
+			case Why::kOurRide:
+				return "the vehicle our player rides, our own game's, stands for it";
+			case Why::kInTheWay:
+				return "it would stand on or beside another vehicle here";
 			default:
 				return "unknown";
 			}

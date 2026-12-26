@@ -10,6 +10,7 @@
 #   rigops.sh start                start both games, wait for the host's "Game data ready", the tunnel, both dev channels
 #   rigops.sh join [cell]          both games into a cell (default SanctuaryExt) with god mode on and real input checked,
 #                                  then the VM joins the host's lobby through Steam
+#   rigops.sh restartvm [cell]     the VM's game quit and started again, into a cell (a fresh world), and joined again
 #
 # Nothing here takes the rig: the caller holds rig.lock (rigq.sh take, guard.sh) and has backed up the ini and the session
 # files (backup.sh save). Every copy is checked by sha256 on the machine it went to; a mismatch is exit 1, said.
@@ -33,7 +34,7 @@ HOST_INI="$HOST_PLUGINS/F4Multiplayer.ini"   # as backup.sh's
 ops_say() { echo "rigops: $*"; }
 declare -F field >/dev/null || field() { grep -oE "(^|[] [(;|,:])$2=[^] ;|,)]*" <<<"$1" | head -1 | sed 's/^[^=]*=//'; }   # as assert.sh's
 # _menus_clear <who>: no menu open but the HUD's and the cursor's ("open=Name:...,Name:..." in `menus`)
-_menus_clear() { local o; o=$(dc "$1" menus | grep -oE 'open=[^ ]*' | sed 's/^open=//'); [ -z "$(tr ',' '\n' <<<"$o" | cut -d: -f1 | grep -vxE 'HUDMenu|CursorMenu|')" ]; }
+_menus_clear() { local o; o=$(dc "$1" menus | grep -oE 'open=[^ ]*' | sed 's/^open=//'); [ -z "$(tr ',' '\n' <<<"$o" | cut -d: -f1 | grep -vxE 'HUDMenu|F4MPTalkHud|F4MPPingHud|CursorMenu|')" ]; }
 sha_host() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 # sha_vm <path on the VM>: lower case, empty when the file isn't there or ssh gave no answer
 sha_vm() { vmssh "\$p = '$1'; if (Test-Path -LiteralPath \$p) { (Get-FileHash -Algorithm SHA256 -LiteralPath \$p).Hash.ToLower() }" | tail -1 | tr -d ' '; }
@@ -94,7 +95,18 @@ ops_installdir() {  # ops_installdir <extracted zip>: the zip's DLL decides what
 }
 ops_hashes() { echo "host $(sha_host "$HOST_PLUGINS/F4Multiplayer.dll")"; echo "vm   $(sha_vm "$(_vm_win "$VM_PLUGINS/F4Multiplayer.dll")")"; }
 
+# The VM's game is started from the folder C:\F4MP\game-path.txt names; everything else here goes by VM_GAME. Two folders (a second
+# game version beside the first) and only one of them changed: the plugin would go into one game and the other would run.
+ops_vm_folder() {
+	local at want; want=$(_vm_win "$VM_GAME")
+	at=$(vmssh "Get-Content C:\\F4MP\\game-path.txt -ErrorAction SilentlyContinue | Select-Object -First 1" | tr -d '\r\n'); at=${at%\\}
+	[ -n "$at" ] || { ops_say "the VM did not say which folder its game starts from (C:\\F4MP\\game-path.txt)"; return 1; }
+	[ "${at,,}" = "${want,,}" ] && return 0
+	ops_say "the VM starts its game from $at, but VM_GAME is $want: make them the same"; return 1
+}
+
 ops_start() {
+	ops_vm_folder || return 1
 	local t0 i lg="$HOST_F4SE/F4Multiplayer.log" g
 	t0=$(date +%s); g=$(cygpath -w "$HOST_GAME" 2>/dev/null || echo "$HOST_GAME")
 	powershell -NoProfile -Command "Start-Process -FilePath '$g\\f4se_loader.exe' -WorkingDirectory '$g'" || { ops_say "the host's game did not start"; return 1; }
@@ -154,7 +166,10 @@ _restart_one() {  # one game again, after dead input
 	local i; for i in $(seq 1 90); do dc "$1" status | grep -q . && break; sleep 2; done
 	rig_autosave_off "$1"   # the game's own autosaves off in the game just started (fails when it never answered)
 }
-ops_vm_join() {  # the VM joins the host's lobby by Steam; waits for status=joined
+ops_vm_join() {  # the VM joins the host's lobby by Steam; tried twice: Steam sometimes answers one entry with a plain error (response 5)
+	_vm_join_once || { ops_say "asking Steam once more"; sleep 5; _vm_join_once; }
+}
+_vm_join_once() {  # waits for status=joined
 	local lobby i
 	[ -n "$HOST_STEAMID64" ] || { ops_say "HOST_STEAMID64 is not set in rig.conf: the VM can't be sent the host's lobby"; return 1; }
 	lobby=$(field "$(dc host 'net status')" lobby); [ -n "$lobby" ] || { ops_say "the host's net status has no lobby="; return 1; }
@@ -162,22 +177,39 @@ ops_vm_join() {  # the VM joins the host's lobby by Steam; waits for status=join
 	for i in $(seq 1 20); do dc vm 'net status' | grep -q 'status=joined' && { ops_say "the VM joined"; return 0; }; sleep 3; done
 	ops_say "the VM did not join (its net status: $(dc vm 'net status' | cut -c1-120))"; return 1
 }
-ops_join() {  # ops_join [cell]
-	local cell=${1:-SanctuaryExt} w n
-	for w in host vm; do
-		for n in 1 2 3 4 5; do
-			_load "$w" "$cell" && { ops_say "$w in $cell, god on, moves on a real key"; break; }
-			[ $n = 5 ] && { ops_say "$w never came up with working input after 5 starts"; return 1; }
-			ops_say "$w: no movement on a real key (try $n); its game again"; _restart_one "$w" || return 1
-		done
+_load_moving() {  # _load_moving <who> <cell>: _load, its game started again after dead input, up to 5 starts
+	local n
+	for n in 1 2 3 4 5; do
+		_load "$1" "$2" && { ops_say "$1 in $2, god on, moves on a real key"; return 0; }
+		[ $n = 5 ] && { ops_say "$1 never came up with working input after 5 starts"; return 1; }
+		ops_say "$1: no movement on a real key (try $n); its game again"; _restart_one "$1" || return 1
 	done
+}
+ops_join() {  # ops_join [cell]: both worlds load at the same time (two machines), then the VM joins
+	local cell=${1:-SanctuaryExt} vm_load host_bad=0 vm_bad=0
+	_load_moving vm "$cell" & vm_load=$!
+	_load_moving host "$cell" || host_bad=1
+	wait "$vm_load" || vm_bad=1
+	[ $host_bad = 0 ] && [ $vm_bad = 0 ] || return 1
+	ops_vm_join
+}
+
+# ops_restart_vm [cell]: the VM's game quit to the desktop and started again (its autosaves off), into a cell by coc from its
+# main menu (a fresh world, as a friend's game that starts again and joins), and joined to the host's lobby again. For a plan's
+# `run rigops.sh restartvm <cell>`; the `need vm 'net status' 'status=joined'` after it says whether it worked. A start whose
+# input is dead is started again, as for ops_join (_load_moving).
+ops_restart_vm() {
+	local cell=${1:-SanctuaryExt}
+	_restart_one vm || { ops_say "vm: its game did not answer after the restart"; return 1; }
+	_load_moving vm "$cell" || return 1
+	ops_say "vm in $cell again, a fresh world"
 	ops_vm_join
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 	case "$1" in
 	stop) ops_stop;; install) shift; ops_install "$@";; installdir) ops_installdir "$2";; hashes) ops_hashes;;
-	start) ops_start;; join) ops_join "$2";;
+	start) ops_start;; join) ops_join "$2";; restartvm) ops_restart_vm "$2";;
 	*) sed -n '2,20p' "$0"; exit 2;;
 	esac
 fi

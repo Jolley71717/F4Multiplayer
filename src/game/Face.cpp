@@ -2,6 +2,7 @@
 #include "Runtime.h"
 
 #include "Config.h"
+#include "game/BoneStrengths.h"
 #include "game/EngineRefs.h"
 #include "game/HookChain.h"
 #include "trace/Mark.h"
@@ -192,7 +193,7 @@ namespace Face
 		std::array<std::uintptr_t, SITES.size()>               at{};
 		std::array<std::array<std::uint8_t, 5>, SITES.size()> bytes{};
 		for (std::size_t i = 0; i < SITES.size(); ++i) {
-			at[i] = *Runtime::TryAddress(SITES[i].function) + SITES[i].offset;
+			at[i] = HookChain::Site(SITES[i].function.id(), SITES[i].offset, target);
 			std::memcpy(bytes[i].data(), reinterpret_cast<const void*>(at[i]), bytes[i].size());
 		}
 		// Each call may hold another plugin's hook of the function instead. When every one holds that same hook, ours goes in
@@ -504,14 +505,14 @@ namespace Face
 			// Drawn at the strength their own game draws them at, not the settler's the duplicate came with (FaceHeads.h).
 			const auto  player = RE::PlayerCharacter::GetSingleton();
 			const auto  ours = player ? player->GetNPC() : nullptr;
-			const float want = FaceHeads::BoneStrength(ours ? ours->GetFacialBoneMorphIntensity() : FaceHeads::NO_BONE_STRENGTH);
-			const float had = npc->GetFacialBoneMorphIntensity();
+			const float want = FaceHeads::BoneStrength(ours ? BoneStrengths::Of(*ours) : FaceHeads::NO_BONE_STRENGTH);
+			const float had = BoneStrengths::Of(*npc);
 			if (had != want) {
 				static REL::Relocation<void (*)(RE::TESNPC*, float)> setStrength{ SET_BONE_STRENGTH };
 				setStrength(npc, want);
 				++strengths;
 			}
-			strength = std::format(", bone sculpt drawn at strength {:.2f} (the copy came with {:.2f}, ours is {:.2f})", npc->GetFacialBoneMorphIntensity(), had, want);
+			strength = std::format(", bone sculpt drawn at strength {:.2f} (the copy came with {:.2f}, ours is {:.2f})", BoneStrengths::Of(*npc), had, want);
 		}
 
 		std::size_t tintCount = 0;

@@ -1,12 +1,14 @@
 #include "game/TextureWait.h"
 #include "Runtime.h"
 
+#include "EngineCheck.h"
 #include "HangWatch.h"
 #include "game/Drops.h"
 #include "game/ConsoleQueue.h"
 #include "game/HookChain.h"
 #include "game/LoadStart.h"
 #include "game/TextureFlush.h"
+#include "game/Trades.h"
 
 #include <array>
 #include <atomic>
@@ -23,7 +25,7 @@ namespace TextureWait
 		// A batch (BSTextureStreamer::TextureModifyBatch): a vtable, then a singly linked list of requests (head, and the
 		// address of the last link). A request's next link is at +B8.
 		constexpr std::uintptr_t BATCH_HEAD = 0x8;
-		constexpr std::uintptr_t REQUEST_NEXT = 0xB8;
+		constexpr std::uintptr_t REQUEST_NEXT = 0xB8;  // 1.11.240's
 		constexpr std::uint32_t  LIST_LIMIT = 100000;  // a walk along a list stops here (a pool holds far fewer)
 
 		// NiTexture's flags: 0x10 while a request for it is in a batch (the walk sets it, ReleaseBatch clears it); the walk
@@ -129,6 +131,25 @@ namespace TextureWait
 			return std::format("pending={} done={} total={}", a_counters.pending ? 1 : 0, a_counters.done, a_counters.total);
 		}
 
+		// Where a request's next link is in the running game. An older version's is read from its AddToBatch, which ends in
+		// `batch.last = &request.next` (lea rax, [rbx+disp32], +B0 in 1.11.191). None when that is not there once.
+		std::optional<std::uintptr_t> RequestNext()
+		{
+			static const auto next = []() -> std::optional<std::uintptr_t> {
+				if (!EngineCheck::Experimental()) {
+					return REQUEST_NEXT;
+				}
+				const auto found = TextureFlush::LinkOffset(EngineCheck::CodeAt(Address(ADD_TO_BATCH)));
+				if (found) {
+					REX::INFO("Texture wait: a request's link is at +{:X} in this game version", *found);
+				} else {
+					REX::WARN("Texture wait: a request's link was not found in this game version; a list counts as one request");
+				}
+				return found;
+			}();
+			return next;
+		}
+
 		// Requests linked into a batch's list, read through ReadMemory (another thread may own the list): none when the
 		// batch can't be read.
 		std::optional<std::uint32_t> Owed(std::uintptr_t a_batch)
@@ -140,7 +161,7 @@ namespace TextureWait
 			std::uint32_t owed = 0;
 			while (at != 0 && owed < LIST_LIMIT) {
 				++owed;
-				if (!HangWatch::ReadMemory(at + REQUEST_NEXT, &at, sizeof(at))) {
+				if (const auto next = RequestNext(); !next || !HangWatch::ReadMemory(at + *next, &at, sizeof(at))) {
 					break;
 				}
 			}
@@ -389,6 +410,7 @@ namespace TextureWait
 			// moves the player: it runs every frame).
 			try {
 				Drops::BeforeMove();
+				Trades::BeforeMove();  // the window our player gives a friend something in: its things back with them first
 			} catch (...) {
 				REX::ERROR("Texture wait: our drops before a move failed");
 			}
@@ -409,7 +431,7 @@ namespace TextureWait
 			return false;
 		}
 		const auto& e = Game();
-		const auto  site = Address(ON_IDLE) + PUMP_CALL;  // Main::OnIdle
+		const auto  site = HookChain::Site(ON_IDLE.id(), PUMP_CALL, e.pump);  // Main::OnIdle
 		// The game's PositionPlayerJob::Run, or another plugin's hook of the call (ours goes in front of it and calls it).
 		if (!HookChain::Note(HookChain::AtCall(site, e.pump), "Texture wait: Main::OnIdle's PositionPlayerJob::Run")) {
 			REX::WARN("Texture wait: Main::OnIdle doesn't call PositionPlayerJob::Run where 1.11.240 does (another plugin's patch?); no hand-over before a move");

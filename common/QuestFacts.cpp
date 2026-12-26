@@ -81,6 +81,68 @@ namespace QuestFacts
 		}
 
 		std::string Dashless(std::string_view a_word) { return a_word == "-" ? std::string{} : std::string{ a_word }; }
+
+		// a list of forms (8 hex digits each, by commas), or - for none
+		std::optional<std::vector<Form>> Forms(std::string_view a_text)
+		{
+			std::vector<Form> list;
+			if (a_text == "-") {
+				return list;
+			}
+			for (std::size_t at = 0; at <= a_text.size();) {
+				const auto end = std::min(a_text.find(',', at), a_text.size());
+				const auto value = Hex(a_text.substr(at, end - at));
+				if (!value) {
+					return std::nullopt;
+				}
+				list.push_back(*value);
+				at = end + 1;
+			}
+			return list;
+		}
+
+		// a list of names by commas, or - for none
+		std::vector<std::string> Names(std::string_view a_text)
+		{
+			std::vector<std::string> list;
+			if (a_text == "-") {
+				return list;
+			}
+			for (std::size_t at = 0; at <= a_text.size();) {
+				const auto end = std::min(a_text.find(',', at), a_text.size());
+				if (end > at) {
+					list.emplace_back(a_text.substr(at, end - at));
+				}
+				at = end + 1;
+			}
+			return list;
+		}
+
+		std::optional<Speaker> SpeakerNamed(std::string_view a_text)
+		{
+			for (const auto s : { Speaker::kUnknown, Speaker::kPlayer, Speaker::kUnique, Speaker::kPlaced, Speaker::kGeneric }) {
+				if (a_text == SpeakerName(s)) {
+					return s;
+				}
+			}
+			return std::nullopt;
+		}
+	}
+
+	std::string_view SpeakerName(Speaker a_speaker)
+	{
+		switch (a_speaker) {
+		case Speaker::kPlayer:
+			return "player";
+		case Speaker::kUnique:
+			return "unique";
+		case Speaker::kPlaced:
+			return "placed";
+		case Speaker::kGeneric:
+			return "generic";
+		default:
+			return "unknown";
+		}
 	}
 
 	bool CaseLess::operator()(std::string_view a_left, std::string_view a_right) const
@@ -100,8 +162,23 @@ namespace QuestFacts
 		return it == quests.end() ? nullptr : &it->second;
 	}
 
+	namespace
+	{
+		constexpr std::string_view FORM_NAME = "Form_";
+
+		std::optional<Form> FormNamed(std::string_view a_name)
+		{
+			return a_name.size() == FORM_NAME.size() + 8 && a_name.starts_with(FORM_NAME) ? Hex(a_name.substr(FORM_NAME.size())) : std::nullopt;
+		}
+	}
+
+	std::string World::NameOf(Form a_form) { return std::format("{}{:08X}", FORM_NAME, a_form); }
+
 	const Quest* World::QuestByEditorId(std::string_view a_editorId) const
 	{
+		if (const auto form = FormNamed(a_editorId)) {
+			return QuestOf(*form);
+		}
 		const auto it = questsByEditorId.find(a_editorId);
 		return it == questsByEditorId.end() ? nullptr : QuestOf(it->second);
 	}
@@ -120,8 +197,23 @@ namespace QuestFacts
 
 	const Scene* World::SceneByEditorId(std::string_view a_editorId) const
 	{
+		if (const auto form = FormNamed(a_editorId)) {
+			return SceneOf(*form);
+		}
 		const auto it = scenesByEditorId.find(a_editorId);
 		return it == scenesByEditorId.end() ? nullptr : SceneOf(it->second);
+	}
+
+	const Topic* World::TopicOf(Form a_form) const
+	{
+		const auto it = topics.find(a_form);
+		return it == topics.end() ? nullptr : &it->second;
+	}
+
+	const Info* World::InfoOf(Form a_form) const
+	{
+		const auto it = infos.find(a_form);
+		return it == infos.end() ? nullptr : &it->second;
 	}
 
 	std::string HashString(std::string_view a_quoted)
@@ -143,12 +235,16 @@ namespace QuestFacts
 			return std::ranges::find(kept, a_op) != std::end(kept);
 		}
 
+		// An array's search: it writes the index it found into its second argument.
+		bool Searches(std::uint8_t a_op) { return a_op == Pex::kArrayFind || a_op == Pex::kArrayRFind || a_op == Pex::kArrayFindStruct || a_op == Pex::kArrayRFindStruct; }
+
 		template <class I>
 		Instr ReduceAny(const I& a_instr)
 		{
 			Instr      out{ a_instr.op };
-			const bool all = KeptWhole(a_instr.op);
-			for (std::size_t k = 0; k < a_instr.args.size() && (all || k < 1); ++k) {
+			const bool        all = KeptWhole(a_instr.op);
+			const std::size_t most = Searches(a_instr.op) ? 2 : 1;
+			for (std::size_t k = 0; k < a_instr.args.size() && (all || k < most); ++k) {
 				const std::string_view a = a_instr.args[k];
 				out.args.push_back(a.starts_with('"') ? HashString(a) : std::string{ a });
 			}
@@ -181,6 +277,9 @@ namespace QuestFacts
 			size += sizeof(Script) + node + 2 * held(o.name) + held(o.parent);
 			for (const auto& [name, type] : o.types) {
 				size += held(name) + held(type) + node;
+			}
+			for (const auto& [name, value] : o.numbers) {
+				size += held(name) + held(value) + node;
 			}
 			if (size > limit) {
 				return tooBig(o.name);
@@ -222,6 +321,9 @@ namespace QuestFacts
 			for (const auto& [name, type] : o.types) {
 				s.types.try_emplace(std::string{ name }, type);
 			}
+			for (const auto& [name, value] : o.numbers) {
+				s.numbers.try_emplace(std::string{ name }, value);
+			}
 			for (const auto* f : of[k]) {
 				auto& g = a_world.functions.emplace_back(Function{ s.name, std::string{ f->state }, std::string{ f->name } });
 				for (const auto p : f->params) {
@@ -245,6 +347,12 @@ namespace QuestFacts
 
 	void World::Index()
 	{
+		startScenes.clear();
+		for (const auto& [form, scene] : scenes) {
+			if (scene.beginsOnStart && scene.quest) {
+				startScenes[scene.quest].push_back(form);
+			}
+		}
 		questsByEditorId.clear();
 		scenesByEditorId.clear();
 		for (const auto& [form, quest] : quests) {
@@ -252,6 +360,50 @@ namespace QuestFacts
 		}
 		for (const auto& [form, scene] : scenes) {
 			scenesByEditorId.insert_or_assign(scene.editorId, form);  // the last, as questscan's lookup keeps
+		}
+	}
+
+	void AddFragments(World& a_world, Form a_quest, std::span<const StageFragment> a_table)
+	{
+		const auto quest = a_world.quests.find(a_quest);
+		if (quest == a_world.quests.end()) {
+			return;
+		}
+		// each script the rows name, in the order first named, with the stages each of its functions runs for
+		std::vector<std::string>      order;
+		ByName<ByName<std::set<int>>> bound;
+		for (const auto& row : a_table) {
+			if (!bound.contains(row.script)) {
+				order.push_back(row.script);
+			}
+			bound[row.script][row.function].insert(row.stage);
+		}
+		std::set<std::pair<int, const Function*>> added;  // what the quest has already, and what is added here
+		for (const auto& [stage, list] : quest->second.fragments) {
+			for (const auto* f : list) {
+				added.emplace(stage, f);
+			}
+		}
+		for (const auto& name : order) {
+			const auto* script = a_world.ScriptOf(name);
+			if (!script) {
+				continue;
+			}
+			const auto& functions = bound.at(name);
+			for (const auto* f : script->functions) {
+				if (!f->state.empty()) {
+					continue;
+				}
+				const auto stages = functions.find(f->name);
+				if (stages == functions.end()) {
+					continue;
+				}
+				for (const int stage : stages->second) {
+					if (added.emplace(stage, f).second) {
+						quest->second.fragments[stage].push_back(f);
+					}
+				}
+			}
 		}
 	}
 
@@ -372,6 +524,74 @@ namespace QuestFacts
 					return fail("a bad scene");
 				}
 				world.scenes[*form] = Scene{ *form, std::string{ w[2] }, *quest, Dashless(w[4]), *stages };
+			} else if (key == "door" && w.size() == 6 && (w[3] == "0" || w[3] == "1") && (w[4] == "0" || w[4] == "1")) {
+				world.doors[std::string{ w[1] } + "." + std::string{ w[2] }].push_back({ w[3] == "1", w[4] == "1", Names(w[5]) });
+			} else if (key == "dialogue-read" && w.size() == 1) {
+				world.dialogueRead = true;
+			} else if (key == "scene-detail" && w.size() == 4) {
+				const auto form = Hex(w[1]);
+				if (!form || !world.scenes.contains(*form) || (w[2] != "0" && w[2] != "1")) {
+					return fail("a scene's detail of no scene listed before it");
+				}
+				auto& s = world.scenes[*form];
+				s.detailed = true;
+				s.beginsOnStart = w[2] == "1";
+				s.functions = Names(w[3]);
+			} else if (key == "scene-speaker" && w.size() == 4) {
+				const auto form = Hex(w[1]);
+				const auto alias = Int(w[2]);
+				const auto speaker = SpeakerNamed(w[3]);
+				if (!form || !world.scenes.contains(*form) || !alias || !speaker) {
+					return fail("a bad scene speaker");
+				}
+				world.scenes[*form].speakers[*alias] = *speaker;
+			} else if (key == "scene-action" && w.size() == 8) {
+				const auto form = Hex(w[1]);
+				const auto kind = Int(w[2]);
+				const auto alias = w[3] == "-" ? std::optional<int>{ -1 } : Int(w[3]);
+				auto       lines = Forms(w[4]);
+				auto       choices = Forms(w[5]);
+				auto       scenes = Forms(w[6]);
+				auto       stages = Ints(w[7]);
+				if (!form || !world.scenes.contains(*form) || !kind || *kind < 0 || *kind > 6 || !alias || !lines || !choices || !scenes || !stages) {
+					return fail("a bad scene action");
+				}
+				world.scenes[*form].actions.push_back(
+					SceneAction{ static_cast<ActionKind>(*kind), *alias, std::move(*lines), std::move(*choices), std::move(*scenes), std::move(*stages) });
+			} else if (key == "topic" && w.size() == 5) {
+				const auto form = Hex(w[1]);
+				const auto quest = w[2] == "-" ? std::optional<Form>{ 0 } : Hex(w[2]);
+				const auto type = Int(w[3]);
+				const auto subtype = Int(w[4]);
+				if (!form || !quest || !type || !subtype) {
+					return fail("a bad topic");
+				}
+				auto& t = world.topics[*form];
+				t.form = *form;
+				t.quest = *quest;
+				t.type = *type;
+				t.subtype = *subtype;
+			} else if (key == "info" && w.size() == 8) {
+				const auto form = Hex(w[1]);
+				const auto topic = Hex(w[2]);
+				auto       stages = Ints(w[5]);
+				const auto scene = w[6] == "-" ? std::optional<Form>{ 0 } : Hex(w[6]);
+				const auto shared = w[7] == "-" ? std::optional<Form>{ 0 } : Hex(w[7]);
+				if (!form || !topic || !world.topics.contains(*topic) || !stages || !scene || !shared) {
+					return fail("an info of no topic listed before it");
+				}
+				auto& t = world.topics[*topic];
+				t.infos.push_back(*form);
+				world.infos[*form] = Info{ *form, *topic, t.quest, Dashless(w[3]), Names(w[4]), std::move(*stages), *scene, *shared, {} };
+			} else if (key == "detail-prop" && w.size() == 4) {
+				const auto form = Hex(w[1]);
+				auto       forms = Forms(w[3]);
+				const auto scene = form ? world.scenes.find(*form) : world.scenes.end();
+				const auto info = form ? world.infos.find(*form) : world.infos.end();
+				if (!forms || (scene == world.scenes.end() && info == world.infos.end())) {
+					return fail("a property of no scene or info listed before it");
+				}
+				(scene != world.scenes.end() ? scene->second.properties : info->second.properties)[std::string{ w[2] }] = std::move(*forms);
 			} else if (key == "script" && w.size() == 3) {
 				auto& s = world.scripts[std::string{ w[1] }];
 				s.name = w[1];

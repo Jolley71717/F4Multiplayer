@@ -127,14 +127,7 @@ ae_id	offset	name	old_offset	state
 4477212	8E	REQUEST_STORE_CALL	40	same call
 2194899	12	Workshop::Repair clears the piece's destruction first (BGSDestructibleObjectForm::ClearDestruction)	12	same call
 2194932	9	Workshop::RegisterForItemMoved asks the moved event's source	9	same call
-2195152	1165	Workshop::UpdateActiveEdit's drop calls Workshop::SetFurnitureUsed	113E	same call
 2195152	1198	Workshop::UpdateActiveEdit's drop asks the moved event's source	1175	same call
-2195152	6E4	Workshop::UpdateActiveEdit's grab asks TESObjectREFR::CanBeMoved	655	same call
-2195152	716	Workshop::UpdateActiveEdit's grab calls Workshop::SetFurnitureUsed	687	same call
-2195152	B4D	Workshop::UpdateActiveEdit's drop calls Workshop::MakeReferenceStatic	A9D	same call
-2224981	124F	the workshop menu's Accept drops the held piece (Workshop::UpdateActiveEdit)	1141	same call
-2224981	14C5	the workshop menu's Accept asks Workshop::ItemNeedsRepair of the highlighted piece	13B9	same call
-2224981	14F7	the workshop menu's Accept grabs the highlighted piece (Workshop::UpdateActiveEdit)	13EB	same call
 2225013	100	the workshop bar asks Workshop::GetSafety	AF	same call
 2225013	10B	the workshop bar asks Workshop::GetPopulation	BA	same call
 2225013	116	the workshop bar asks Workshop::GetHappiness	C5	same call
@@ -162,3 +155,40 @@ ae_id	offset	name	old_offset	state
 2198694	110	LoadStart DOOR_PATH_CALL	110	same call
 2230339	102C	KillMoveSync KILL_REWARD_CALL	BDC	same call
 2229753	120	Puppets MOVE_STEP_CALL	120	same call
+2207356	475	BoneStrengths table	42C	same call
+2207415	49	BoneStrengths table		function not found
+2207356	44D	BoneStrengths table		no instruction stands there
+2207415	24	BoneStrengths table		function not found
+2207354	2B7	BoneStrengths table		no instruction stands there
+2207356	419	BoneStrengths table	421	same call
+2207361	3FD	BoneStrengths table	314	same call
+2207414	F7	BoneStrengths table	EC	same call
+2197355	1C7	CellEffect table	1C7	same call
+2198917	447	CellEffect table	490	same call
+2212112	1C9	CellEffect table	192	same call
+2236648	20B	CellEffect table	10C	same call
+2236681	57	CellEffect table	51	same call
+2231076	40	CreatureKills.cpp CAN_BE_KILLED_CALL	3F	same call
+2231076	1F0	CreatureKills.cpp TRY_BLOW_CALL	1D0	same call
+2230339	52F	Downed.cpp KILL_RIDE_CALL	424	same call
+2248612	11E	Equipment.cpp DO_ITEM_TRANSFER_CALL		no instruction stands there
+2248619	22B	Equipment.cpp TAKE_ALL_CALL		no instruction stands there
+2248620	1FC	Equipment.cpp STORE_ALL_JUNK_CALL		no instruction stands there
+2236731	6C	InertImpact table	68	same call
+2236607	1E	InertImpact table	1E	same call
+2236775	28	InertImpact table	28	same call
+2193273	8B	ItemRollHook table	79	same call
+2193259	330	ItemRollHook table	327	same call
+2207851	573	PlacePick.cpp PlacePickRules::FIND_CALL	4F9	same call
+2234008	10F	Puppets.cpp LOOP_MOVE_STEP_RETURN - 5	BE	same call
+2230213	74	Sneaking table	71	same call
+2230214	73	Sneaking table	73	same call
+2230215	A5	Sneaking table	A5	same call
+2230216	71	Sneaking table	71	same call
+2208963	30C	Sneaking table	32B	same call
+2236864	427	Sneaking table	2D3	same call
+2236864	47C	Sneaking table	328	same call
+2233096	10A	Sneaking table	10A	same call
+2234111	1AD	Sneaking table	159	same call
+2194880	3C	WorkshopSync table	3C	same call
+2194903	C	WorkshopSync table	C	same operation

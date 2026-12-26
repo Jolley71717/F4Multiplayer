@@ -1,0 +1,72 @@
+# A job of America Rising 2 done while our player was away (docs/MOD-QUEST-SHARING.md, "Goals in any order"): AR_RQ02 shows an
+# objective at 100 that 40 closes, so one who joins late must do 100 and then 40. In number order 100 would open it again. Bots are the
+# friends: lee, who stays, dan, who gives the job, eve, who does 100, and fay, who does 40. About two minutes.
+#   tools\fastlane.ps1 ar2joblate
+# Needs America Rising 2 (AmericaRising2.esm) in the game's load order; nothing of it is in this repository. Before the game
+# starts, set sStory = shared, bDevChannel = true and bHost = false in F4Multiplayer.ini. A save out of the opening, and AR_RQ02 not
+# running. The places are a set a real game picked, whole, all of them Fallout 4's own, so every session numbers them alike. A job
+# that ended here with the same places is not taken again for a quarter of an hour, so play this before ar2job.
+title one who joins late does a job's 100 and then its 40, as the friends did
+server --shared-story --max-players 8
+
+step plan
+need game
+dev stories on
+expect reply 'set=on'
+dev net leave
+wait 3
+dev net connect 127.0.0.1:$PORT
+wait until server 'server: player [0-9]+ shares [1-9][0-9]* quest' 120 -- the server's plan is made by our game
+set JOB 'quests edid:AR_RQ02' '([0-9A-F]{8}) AR_RQ02 '
+set JOBLOW 'quests edid:AR_RQ02' '[0-9A-F]{2}0*([1-9A-F][0-9A-F]*) AR_RQ02 '
+bot lee --seconds 900
+wait until bot:lee 'story plan [0-9]+: [1-9][0-9]* quests in all' 20 -- a friend stays all along
+log SJOB bot:lee 'story plan [0-9]+: ([0-9a-f]{1,2}0*$JOBLOW) with' -- a bot sends the session's numbers, which may differ from this game's
+
+# The marker isn't in our game's memory: the job must get that very one from the friend's place all the same.
+step there
+need game
+dev refinfo 00124330
+expect reply 'no such reference' -- the place for the eyebot isn't loaded here
+
+step late
+need game
+dev net leave
+wait 5
+bot dan --run-give $SJOB:1=L0004D135,8=R00124330,9=R0002C1DB,10=L0004D135,11=L0,12=L0,13=L0
+wait until bot:lee 'job 0*$SJOB run [0-9]+/1: picks 1=0004D135' 40 -- a friend gives the job while our player is away
+wait until bot:dan 'job 0*$SJOB: given by the bot' 10
+bot eve --run-stage $SJOB:100
+wait until bot:lee 'job 0*$SJOB run [0-9]+/1 stage 100 by player' 30 -- another does 100
+bot fay --run-stage $SJOB:40
+wait until bot:lee 'job 0*$SJOB run [0-9]+/1 stage 40 by player' 30 -- and a third does 40 after it
+dev quests edid:AR_RQ02
+expect reply 'running=false' -- our game, away, has none of it
+dev net connect 127.0.0.1:$PORT
+wait until bot:dan 'job 0*$SJOB: given again, with 2 stage' 60 -- its giver sends it to us, with what was done, as a game does
+wait until game 'RadiantSync: .*00124330 isn.t loaded here, and the friend.s place has it' 60
+wait until game 'RadiantSync: sharing player [0-9]+.s run 1 of $JOB' 60 -- the job begins here with the friend's places
+wait until game 'QuestSync: set $JOB .*stage 40 \(was 100\).*after its 100 here' 60 -- 40 comes after 100, by the quest's own order
+wait 5
+expect game count 'QuestSync: set $JOB .*stage 100 ' == 1 -- 100 is set once, before it
+dev aliases $JOB
+expect reply ' 1 Dungeon [^|]*here=0004D135' -- the friend's place is ours
+expect reply ' 10 Dungeon_ExclBoSAndInst (?:(?! here=).)* here=0004D135' -- and the place of its kind
+expect reply ' 8 marker [^|]*here=00124330' -- the friend's place for the eyebot
+expect reply ' 9 DungeonMapMarker [^|]*here=0002C1DB' -- and the friend's mark on the map
+expect reply ' 0 questgiver [^|]*here=(?!00000000)' -- the giver is there in our game
+dev stages $JOB
+expect reply 'done\([0-9]+\)=([0-9]+,)*40,([0-9]+,)*100(,| )' -- both are done
+dev refinfo 00124330 -- for the log: the game has read the real marker by now, wherever our player is
+dev objectives $JOB
+expect reply '; 10 state=[2-5] ' -- the first goal is over, not open again
+expect reply '; 20 state=1 ' -- and the next one is open
+expect game none 'QuestSync: .*stage.* given up'
+dev console setstage AR_RQ02 1000 -- set-up: the job is ended
+wait until game 'RadiantSync: $JOB .* stopped here; its shared run is over' 60
+
+# Whatever happened: what each place holds, for the log.
+step places
+need game
+dev aliases $JOB
+dev quests edid:AR_RQ02

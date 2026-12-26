@@ -81,7 +81,12 @@ namespace RadiantRules
 		// a player in the owner's game, is this game's player in a friend's (a player in a fill stands for the player:
 		// Protocol::PLAYER_REF_ID), so the quest's own script reads "killed by the player" in every game alike.
 		bool kill = false;
+		// A quest mod's job, by the host's plan (docs/MOD-QUEST-SHARING.md): in no list here, so file names none. Shared as soon as
+		// it runs, since nothing is known of when its player is given it. Its fills are only those the plan names
+		// (PluginPicks), all of which a friend's game must take (PlannedFill), and a player in one is each game's own.
+		bool planned = false;
 	};
+	inline constexpr std::uint8_t NO_FILE = 0xFF;  // a planned job's Entry::file
 
 	// The radiants by file and form ID (tools/questscan.cs reads them; their aliases were read the same way). Fallout4.esm's first.
 	inline constexpr std::array RADIANTS{
@@ -246,8 +251,18 @@ namespace RadiantRules
 		// friend's own removed as they come, and the Enemies, Raiders and RaiderBots collections (which can't be forced)
 		// go the same way. Their 200 counts the job towards Headhunting in each game (TRIGGERED, below: one run per
 		// trigger, so no game counts two). Never started again here: only the giver's event starts them
-		// (NOT_RESTARTED). The fifth assault, the Brotherhood's, flies a vertibird with its pilot and gunner by a scene,
-		// as High Ground's: each player's own (QuestFilter::PER_GAME).
+		// (NOT_RESTARTED). The fifth assault, the Brotherhood's, also makes a vertibird, its pilot and gunner and two more
+		// soldiers at a start marker by conditions (VertibirdStartLocation, 78), all disabled; its 30 (the player near the
+		// box) enables the vertibird and starts DLC01MQPostQuestRadiantAssault05VertibirdScene, which sets its 15 (the
+		// passengers enabled) and 16 as it flies them in; its 40 (the robots dead) sends the bird home
+		// (REVertibirdLandAirport). Unlike High Ground's (RRR11, left alone) no player ever sits in it, so it is one more
+		// actor the start makes: the owner's bird and crew stand in every game as its soldiers do (Entry::spawned). A
+		// friend's own, made by its start of the run, is removed as any actor of a followed run is once it loads
+		// (Spawns' FollowedRadiantOf: one its own scene flies in, after its 30 there, too), and a friend's game's copy of
+		// the owner's is a puppet whose AI is off, so no scene there flies the owner's bird. Its 15 and 16 are the owner's
+		// flight's (OWNER_STAGES, UNTAKEN): never set by the owner's in a friend's game, where they would enable only that
+		// game's own passengers at the start marker, nor reported from it. Read in DLCRobot.esm and its fragment
+		// (QF_DLC01MQPostQuestRadiantAs_0100AF51) for 1.11.240.
 		Entry{ 2, 0x003E8A, "DLC01MQPostQuestRadiantAssault01", Share::kShared, false, true },      // a robot and the five settlers it attacks
 		Entry{ 2, 0x003E8F, "DLC01MQPostQuestRadiantScene01", Share::kShared, false, true },        // a robot and its enemies
 		Entry{ 2, 0x003E90, "DLC01MQPostQuestRadiantTravel01", Share::kShared, false, true },       // a travelling robot
@@ -255,6 +270,7 @@ namespace RadiantRules
 		Entry{ 2, 0x00AF4C, "DLC01MQPostQuestRadiantAssault04_Inst", Share::kShared, false, true },  // robots and the Institute's synths
 		Entry{ 2, 0x00AF4D, "DLC01MQPostQuestRadiantAssault02", Share::kShared, false, true },      // three robots and five settlers
 		Entry{ 2, 0x00AF50, "DLC01MQPostQuestRadiantAssault03_Min", Share::kShared, false, true },  // robots and the Minutemen
+		Entry{ 2, 0x00AF51, "DLC01MQPostQuestRadiantAssault05_BOS", Share::kShared, false, true },  // robots and the Brotherhood, flown in by vertibird
 		Entry{ 2, 0x00D5FC, "DLC01MQPostQuestRadiantScene02", Share::kShared, false, true },        // a robot and its enemies by a dungeon
 		// Nuka-World's gang jobs on one person (DLC04:DLC04_RQ_QuestScript; a raider's, RAIDER_JOBS): DLC04_RQ_Manager sends
 		// DLC04_RQ_Start with the giver (Mags, Nisha or Mason) as a giver comes near, and the story manager rolls one job;
@@ -320,8 +336,12 @@ namespace RadiantRules
 	// theirs, DLC03:WorkshopTimedAttackScript for 01, starts the attack): their 130 and 300 too. 03 then sends the player
 	// to the trappers' dungeon with the settlement's spokesman: its 415 makes the spokesman the player's teammate
 	// (SetPlayerTeammate: the escort) and its 418 starts the spokesman's scene at the dungeon, each game's own, as the
-	// Brotherhood's escorts are their owner's alone. Rows by file and form ID there (file 0, Fallout4.esm, unless named: an
-	// add-on's runtime form ID carries its load index, so RadiantSync looks its rows up by file).
+	// Brotherhood's escorts are their owner's alone. Automatron's Brotherhood assault's 15 and 16 are set by its vertibird's
+	// scene as the owner's bird flies in (15 enables its pilot, gunner and the two soldiers it carries, TryToEnable on
+	// their aliases): in a friend's game following the run those aliases hold its own, or the owner's copies, and its own
+	// passengers enabled by the owner's flight would stand at the start marker as a second crew. Rows by file and form ID
+	// there (file 0, Fallout4.esm, unless named: an add-on's runtime form ID carries its load index, so RadiantSync looks
+	// its rows up by file).
 	struct Untaken
 	{
 		std::uint32_t quest;
@@ -353,6 +373,8 @@ namespace RadiantRules
 		Untaken{ 0x039953, 300, 1 },
 		Untaken{ 0x039953, 415, 1 },  // the spokesman made the player's teammate: the owner's escort
 		Untaken{ 0x039953, 418, 1 },  // the spokesman's scene at the trappers' dungeon
+		Untaken{ 0x00AF51, 15, 2 },   // DLC01MQPostQuestRadiantAssault05_BOS: the passengers enabled by the owner's flight
+		Untaken{ 0x00AF51, 16, 2 },   // the owner's flight's next phase
 	};
 
 	// Whether a friend's stage of a shared radiant is set here, by the quest's file and its form ID there.
@@ -383,6 +405,8 @@ namespace RadiantRules
 	// game sets its own as they happen there (its settlers, its settlement's damage), but its arrival never starts the
 	// host's attack while the host is away, and its own count never ends the host's. The reward (400) is either player's
 	// turn-in, as any job's. Far Harbor's two settlement attacks the same (their rows by file: Untaken::file).
+	// Automatron's Brotherhood assault's 15 and 16 (UNTAKEN, above): a friend's game whose own scene flew its own bird
+	// before the owner's copies came (its player near the box first) never sets the owner's passengers out early.
 	inline constexpr std::array OWNER_STAGES{
 		Untaken{ 0x000C8675, 45 },  // BoSR03
 		Untaken{ 0x000CF3E2, 65 },  // BoSR04
@@ -418,6 +442,8 @@ namespace RadiantRules
 		Untaken{ 0x039953, 200, 1 },
 		Untaken{ 0x039953, 290, 1 },
 		Untaken{ 0x039953, 310, 1 },
+		Untaken{ 0x00AF51, 15, 2 },  // DLC01MQPostQuestRadiantAssault05_BOS: the owner's flight
+		Untaken{ 0x00AF51, 16, 2 },
 	};
 
 	// Whether a stage of a run shared here is reported to the friends: every stage of our own run, and of a friend's run
@@ -468,6 +494,7 @@ namespace RadiantRules
 		Filed{ 2, 0x00AF4C },  // DLC01MQPostQuestRadiantAssault04_Inst
 		Filed{ 2, 0x00AF4D },  // DLC01MQPostQuestRadiantAssault02
 		Filed{ 2, 0x00AF50 },  // DLC01MQPostQuestRadiantAssault03_Min
+		Filed{ 2, 0x00AF51 },  // DLC01MQPostQuestRadiantAssault05_BOS
 		Filed{ 2, 0x00D5FC },  // DLC01MQPostQuestRadiantScene02
 		Filed{ 3, 0x017F46 },  // DLC04_RQ_KillRivalBoss: the giver from the event, which rolls a new one as it comes near
 		Filed{ 3, 0x0322DA },  // DLC04_RQ_KillTroubleMaker
@@ -563,7 +590,7 @@ namespace RadiantRules
 	// its aliases made (Spawns::StopQuestRun); to the same quest, it is followed as any spawned radiant (its actors removed
 	// as the owner's come). Either way the one run left counts once in each game, the chooser's outcome for both.
 	inline constexpr std::uint8_t           TRIGGERED_FILE = 2;  // DLCRobot.esm
-	inline constexpr std::array<std::uint32_t, 8> TRIGGERED{
+	inline constexpr std::array<std::uint32_t, 9> TRIGGERED{
 		0x003E8A,  // DLC01MQPostQuestRadiantAssault01
 		0x003E8F,  // DLC01MQPostQuestRadiantScene01
 		0x003E90,  // DLC01MQPostQuestRadiantTravel01
@@ -571,9 +598,10 @@ namespace RadiantRules
 		0x00AF4C,  // DLC01MQPostQuestRadiantAssault04_Inst
 		0x00AF4D,  // DLC01MQPostQuestRadiantAssault02
 		0x00AF50,  // DLC01MQPostQuestRadiantAssault03_Min
+		0x00AF51,  // DLC01MQPostQuestRadiantAssault05_BOS
 		0x00D5FC,  // DLC01MQPostQuestRadiantScene02
 	};
-	inline constexpr std::uint32_t TRIGGER_ALIAS = 1;  // TRIGGER, in all eight
+	inline constexpr std::uint32_t TRIGGER_ALIAS = 1;  // TRIGGER, in all nine (DLCRobot.esm 1.11.240)
 	// Stages that say the player is in the job: 30 the assault begun (the player near: REScript's distance check), 35
 	// the player took part (an assault's 40 puts its settlers in REDialogueRescued only where 35 is done), 40 and 50 the
 	// assault over, 200 the job done, 500 its end.
@@ -675,13 +703,11 @@ namespace RadiantRules
 		return done(ON_RADIANT_SET) && !done(ON_RADIANT_CLEARED);
 	}
 
-	// The Brotherhood's assault (DLC01MQPostQuestRadiantAssault05_BOS) is no shared run (QuestFilter::PER_GAME: its vertibird
-	// flies by a scene), but the same triggers roll it and it sets and clears the same global (its 20 and 500): one running
-	// here, handed out, holds DLC01PlayerOnRadiant as any of the family does, and no stop of ours sets it back meanwhile.
-	inline constexpr std::uint32_t ON_RADIANT_BOS = 0x00AF51;
+	// The quests that set and clear DLC01PlayerOnRadiant (their 20 and 500): the family, the Brotherhood's assault among them
+	// since it is shared by its run too.
 	inline bool SetsOnRadiant(std::uint8_t a_file, std::uint32_t a_quest)
 	{
-		return IsTriggered(a_file, a_quest) || (a_file == TRIGGERED_FILE && a_quest == ON_RADIANT_BOS);
+		return IsTriggered(a_file, a_quest);
 	}
 
 	// ---- A run of the family this mod stops (RadiantSync's TriggerStop) ---------------------------------
@@ -918,7 +944,7 @@ namespace RadiantRules
 	// death's from the moment it runs.
 	inline bool Handed(const Entry& a_entry, bool a_shown)
 	{
-		return a_shown || a_entry.kill;
+		return a_shown || a_entry.kill || a_entry.planned;
 	}
 
 	// Whether a run's fills name a player (ours, or a friend's stand-in here) as the player (Protocol::PLAYER_REF_ID):
@@ -926,7 +952,7 @@ namespace RadiantRules
 	// an older game refuses a start naming one, and an encounter's run would read the player as a target near ours.
 	inline bool SendsPlayers(const Entry& a_entry)
 	{
-		return a_entry.kill;
+		return a_entry.kill || a_entry.planned;
 	}
 
 	// Whether a friend's run of a radiant, sent here, may be shared here: not an attack while this game hosts (only the
@@ -976,8 +1002,8 @@ namespace RadiantRules
 	//   the refusal (90; MinRecruit02's 85): an owned settlement's happiness modifier is lowered by 10;
 	//   the success (400): an owned settlement's happiness modifier is raised by 10, another's set to 0.
 	// A friend's run is started here with no story event, so the handler never runs and it stayed false in a settlement
-	// this player owns: it is set as the handler would have, from this game's own workbench, right after the start and
-	// before the stages that came with the run are set here (their fragments run here as each is set). What else the
+	// this player owns: it is set as the handler would have, from this game's own workbench, once the start has reset the
+	// script (ScriptsOwed) and before the stages of the run are set here (their fragments run here as each is set). What else the
 	// handler sets comes from the event's own values, which this game never saw. The jobs for a settlement that is the
 	// player's already (MinRadiantOwned*, whose scripts extend this one) get the write too, and nothing reads it there.
 	// Far Harbor's two (DLC03:WorkshopRadiantOwnedScript) set it in their handler as well, and nothing reads it either:
@@ -1432,6 +1458,13 @@ namespace RadiantRules
 	};
 
 	// An alias as the game files it.
+	// How an alias of a planned job counts: one of the plan's picks as each game's own pick, which a friend's run is
+	// started with or not at all, every other as one left to this game.
+	constexpr Fill PlannedFill(Fill a_fill, bool a_picked)
+	{
+		return a_picked ? Fill::kSource : a_fill == Fill::kFixed ? Fill::kFixed : Fill::kDerived;
+	}
+
 	struct Alias
 	{
 		std::uint32_t    id = 0;
@@ -1453,6 +1486,20 @@ namespace RadiantRules
 	constexpr std::uint32_t ForcedFlags(std::uint32_t a_flags, bool a_lifted)
 	{
 		return (a_flags & ~ALIAS_BY_OTHERS) | (a_lifted ? ALIAS_ALLOW_RESERVED : 0u);
+	}
+
+	inline constexpr std::uint32_t ALIAS_ALLOW_REUSE = 1u << 3;
+	inline constexpr std::uint32_t ALIAS_ALLOW_DEAD = 1u << 4;
+	inline constexpr std::uint32_t ALIAS_ALLOW_DISABLED = 1u << 7;
+	inline constexpr std::uint32_t ALIAS_ALLOW_DESTROYED = 1u << 12;
+
+	// The flags for a friend's start of an alias whose friend's pick the game takes from its place (Take, PlacePick). The place's
+	// list leaves out what is dead, disabled or destroyed here (+67AD80, ID 2207884), and the fill what another alias of the same run
+	// holds (+6783D0, ID 2207852). A reference forced into an alias is asked none of that (+675D60, ID 2207851, fill type 1): the
+	// friend's game has judged it. So neither is this one, loaded here or not. Reservations count as for a forced one (ForcedFlags).
+	constexpr std::uint32_t TakenFlags(std::uint32_t a_flags, bool a_lifted)
+	{
+		return (a_flags & ~ALIAS_BY_OTHERS) | ALIAS_ALLOW_REUSE | ALIAS_ALLOW_DEAD | ALIAS_ALLOW_DISABLED | ALIAS_ALLOW_DESTROYED | (a_lifted ? ALIAS_ALLOW_RESERVED : 0u);
 	}
 
 	// Whether a forced alias's own conditions are lifted for a friend's start (put back with the rest): an optional pick
@@ -1561,6 +1608,26 @@ namespace RadiantRules
 
 	// How this game starts a friend's run: the aliases to force, or why it can't (fallback set: the run stays each
 	// player's own).
+	// A reference alias the game fills from the friend's place itself, with theirs, which isn't in memory here (PlacePick).
+	struct Take
+	{
+		bool operator==(const Take&) const = default;
+
+		std::uint32_t alias = 0;
+		std::uint32_t form = 0;
+		// Theirs or none: a pick the run stands or falls with. Of any other, theirs where the place's own list still has it free,
+		// and otherwise one of the game's own choosing, as without this.
+		bool          only = false;
+	};
+
+	// A friend's pick that isn't loaded here: whether the game can take it from its place all the same.
+	enum class InPlace : std::uint8_t
+	{
+		kNoPlace,    // the alias isn't filled from a place, or from one that isn't known here
+		kNotListed,  // it is, and that place hasn't the reference in its own list
+		kListed,
+	};
+
 	struct Plan
 	{
 		std::vector<Force>         forces;
@@ -1568,6 +1635,13 @@ namespace RadiantRules
 		// Reference aliases that follow the others whose friend's fill this game didn't have loaded at the start (a settler of a
 		// settlement far away): left to the aliases they follow, and only noted if they differ once it runs (Compare).
 		std::vector<std::uint32_t> unforced;
+		// References that aren't in memory here, but that the friend's place has in its own list: a marker of a place this game
+		// hasn't loaded. The game takes them from that list itself, as the friend's did, the very same ones. One that follows the
+		// others (a place's boss, its map marker) is in unforced as well.
+		std::vector<Take>          fromPlace;
+		// With a fallback: whether it can never be otherwise in this game (RadiantWaits). A location and a quest's aliases are in
+		// the game's files, all in memory. A reference may only not be loaded, and a place empty in the friend's game may fill.
+		bool                       never = false;
 
 		[[nodiscard]] bool Ok() const { return fallback.empty(); }
 	};
@@ -1642,14 +1716,16 @@ namespace RadiantRules
 	// be (a settlement has two settlers with its boss's location reference type, and each game may take either; the boss is
 	// then pushed into the spokesman), and otherwise left to the aliases they follow, as in the friend's game. Every fill
 	// they sent must be one of this quest's aliases (their game's files and ours are the same).
-	template <class Resolve>
-	Plan MakePlan(std::span<const Alias> a_aliases, std::span<const Protocol::RadiantFill> a_fills, Resolve&& a_resolve)
+	// a_listed(alias, form): whether the alias is filled from a place, and the friend's place has the reference in its own list.
+	template <class Resolve, class Listed>
+	Plan MakePlan(std::span<const Alias> a_aliases, std::span<const Protocol::RadiantFill> a_fills, Resolve&& a_resolve, Listed&& a_listed)
 	{
 		Plan plan;
 		for (const auto& fill : a_fills) {
 			const auto known = std::ranges::any_of(a_aliases, [&](const Alias& a_alias) { return a_alias.id == fill.alias && static_cast<std::uint8_t>(a_alias.kind) == fill.kind; });
 			if (!known) {
 				plan.fallback = std::format("the friend's quest has an alias {} this game's hasn't", fill.alias);
+				plan.never = true;
 				return plan;
 			}
 		}
@@ -1672,18 +1748,33 @@ namespace RadiantRules
 			}
 			const std::optional<std::uint32_t> local = a_resolve(alias.kind, form);
 			if (!local || *local == 0) {
-				if (alias.fill != Fill::kSource) {
+				const bool pick = alias.fill == Fill::kSource;
+				const bool listed = alias.kind == Kind::kRef && form != Protocol::RADIANT_UNSHARED_REF && !Protocol::IsSpawnRef(form) && a_listed(alias.id, form);
+				if (listed) {
+					plan.fromPlace.push_back({ alias.id, form, pick });
+				}
+				if (listed && pick) {
+					continue;
+				}
+				if (!pick) {
 					if (alias.kind == Kind::kRef) {
 						plan.unforced.push_back(alias.id);
 					}
 					continue;
 				}
 				plan.fallback = Why(alias, form);
+				plan.never = alias.kind == Kind::kLoc;
 				return plan;
 			}
 			plan.forces.push_back({ alias.id, alias.kind, *local });
 		}
 		return plan;
+	}
+
+	template <class Resolve>
+	Plan MakePlan(std::span<const Alias> a_aliases, std::span<const Protocol::RadiantFill> a_fills, Resolve&& a_resolve)
+	{
+		return MakePlan(a_aliases, a_fills, a_resolve, [](std::uint32_t, std::uint32_t) { return false; });
 	}
 
 	// A fill this game has that the friend's doesn't.
@@ -1695,6 +1786,42 @@ namespace RadiantRules
 		std::uint32_t    theirs = 0;        // as this game's form (0: empty)
 		std::uint32_t    ours = 0;
 	};
+
+	// The friend's fill as this game's form, for an alias that holds a_ours here. A placed reference that isn't loaded can stand in
+	// an alias and still not be found by its id: the game makes a stand-in with that id, which its list of forms leaves out until the
+	// real one is read (PlacePickRules.h). The alias holding the very id is told first, so that it is no other target.
+	template <class Resolve>
+	std::optional<std::uint32_t> TheirsHere(Kind a_kind, std::uint32_t a_form, std::uint32_t a_ours, Resolve&& a_resolve)
+	{
+		const bool sameEverywhere = a_form != 0 && a_form != Protocol::RADIANT_UNSHARED_REF && !Protocol::IsSpawnRef(a_form);
+		return sameEverywhere && a_form == a_ours ? std::optional{ a_form } : a_resolve(a_kind, a_form);
+	}
+
+	// The target that a quest's optional picks push into another alias as they fill, held the same in both games. Finch
+	// Farm's Out of the Fire (DN121) and Graygarden's Troubled Waters (DN151) each file two ways to their settlement's
+	// workbench, FoundWorkshop (its conditions: not owned yet, few jobs running) and EventWorkshop (the start's event, which
+	// only the quest's own change-of-location start passes), and both push it into Workshop ("Force Into Alias When
+	// Filled", read at the alias's load, +61F7E0, ID 2206440). Which of the two filled says how each game came to the job,
+	// not where it is. So such a pick that is empty in one game, and in the other holds what an alias filled by others
+	// holds in both games, is no other target. a_pick is the one that isn't empty, as this game's form.
+	template <class Resolve, class Here>
+	bool OnlyAnotherWayIn(std::span<const Alias> a_aliases, std::span<const Protocol::RadiantFill> a_fills, const Alias& a_alias, std::uint32_t a_pick, Resolve&& a_resolve, Here&& a_here)
+	{
+		if (a_alias.fill != Fill::kSource || !a_alias.optional || a_pick == 0) {
+			return false;
+		}
+		return std::ranges::any_of(a_aliases, [&](const Alias& a_other) {
+			if (a_other.kind != a_alias.kind || a_other.fill != Fill::kByOthers || a_here(a_other.kind, a_other.id) != a_pick) {
+				return false;
+			}
+			const auto fill = FillFor(a_fills, a_other);
+			if (!fill || fill->form == 0) {
+				return false;
+			}
+			const std::optional<std::uint32_t> local = TheirsHere(a_other.kind, fill->form, a_pick, a_resolve);
+			return local && *local == a_pick;
+		});
+	}
 
 	// After the start, or for a quest that already runs here: the fills of this game (a_here(kind, alias), 0 when empty)
 	// that differ from the friend's. Only those this game can name (a fill made at runtime in each game is each game's).
@@ -1728,17 +1855,19 @@ namespace RadiantRules
 			const bool picked = (alias.fill == Fill::kSource || alias.fill == Fill::kByOthers || alias.kind == Kind::kLoc) && !unforced && !player;
 			std::uint32_t theirs = 0;
 			if (fill->form != 0) {
-				const std::optional<std::uint32_t> local = a_resolve(alias.kind, fill->form);
+				const std::optional<std::uint32_t> local = TheirsHere(alias.kind, fill->form, ours, a_resolve);
 				if (!local || *local == 0) {
 					if (alias.fill == Fill::kSource || alias.kind == Kind::kLoc) {
-						out.push_back({ alias.id, alias.name, true, fill->form, ours });
+						const bool wayIn = ours == 0 && OnlyAnotherWayIn(a_aliases, a_fills, alias, fill->form, a_resolve, a_here);
+						out.push_back({ alias.id, alias.name, !wayIn, fill->form, ours });
 					}
 					continue;
 				}
 				theirs = *local;
 			}
 			if (ours != theirs) {
-				out.push_back({ alias.id, alias.name, picked, theirs, ours });
+				const bool wayIn = (ours == 0 || theirs == 0) && OnlyAnotherWayIn(a_aliases, a_fills, alias, ours != 0 ? ours : theirs, a_resolve, a_here);
+				out.push_back({ alias.id, alias.name, picked && !wayIn, theirs, ours });
 			}
 		}
 		return out;
@@ -1791,6 +1920,78 @@ namespace RadiantRules
 		std::uint32_t serial = 0;
 
 		auto operator<=>(const Run&) const = default;
+	};
+
+	// What a friend's run of a settlement job still has to have written into this game's script (OWNED_*, INTRO_*). The
+	// engine resets the scripts of a job that can run again a moment after its start (QuestStartRules::ScriptsReady), so
+	// what was written right after the start was lost (the rig, 2026-11-16: startsOwned set, and false at every read after).
+	// Kept by quest until the script is ready. The job's stages wait meanwhile (StageLog::Wait::kScript), since their
+	// fragments read what is written here. A script that never reads ready is written all the same after SCRIPT_POLLS
+	// polls with the game running, so nothing waits for good.
+	inline constexpr std::uint32_t SCRIPT_POLLS = 20;  // 10 s of QuestSync's polls
+
+	class ScriptsOwed
+	{
+	public:
+		struct Owed
+		{
+			Run                        run;
+			bool                       owned = false;  // startsOwned too: a run started here, not one joined
+			std::uint8_t               intro = 0;      // how the job was given in its owner's game (Protocol::RadiantStart::intro)
+			std::vector<std::uint16_t> stages;         // the run's stages taken here meanwhile, set after the writes
+			std::uint32_t              polls = 0;
+		};
+
+		// The same run sent again adds to what is owed. Another run of the quest takes its place.
+		void Owe(std::uint32_t a_quest, const Run& a_run, bool a_owned, std::uint8_t a_intro, std::span<const std::uint16_t> a_stages)
+		{
+			auto& entry = owed[a_quest];
+			if (entry.run != a_run) {
+				entry = Owed{};
+				entry.run = a_run;
+			}
+			entry.owned = entry.owned || a_owned;
+			entry.intro = static_cast<std::uint8_t>(entry.intro | a_intro);
+			entry.stages.insert(entry.stages.end(), a_stages.begin(), a_stages.end());
+		}
+
+		// A stage of the run taken here while its script waits.
+		void Taken(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			if (const auto it = owed.find(a_quest); it != owed.end()) {
+				it->second.stages.push_back(a_stage);
+			}
+		}
+
+		[[nodiscard]] bool Waits(std::uint32_t a_quest) const { return owed.contains(a_quest); }
+
+		// One poll of the quest: what is to be written now, owed no more, or nothing yet. A paused game runs no script, so
+		// its polls don't count.
+		[[nodiscard]] std::optional<Owed> Due(std::uint32_t a_quest, bool a_ready, bool a_paused)
+		{
+			const auto it = owed.find(a_quest);
+			if (it == owed.end() || (!a_ready && (a_paused || ++it->second.polls < SCRIPT_POLLS))) {
+				return std::nullopt;
+			}
+			auto out = std::move(it->second);
+			owed.erase(it);
+			return out;
+		}
+
+		void Forget(std::uint32_t a_quest) { owed.erase(a_quest); }
+		void Clear() { owed.clear(); }
+
+		[[nodiscard]] std::vector<std::uint32_t> Quests() const
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto& entry : owed) {
+				out.push_back(entry.first);
+			}
+			return out;
+		}
+
+	private:
+		std::map<std::uint32_t, Owed> owed;
 	};
 
 	// What this game knows of a run of the family at the trigger of a friend's new run (RadiantSync's TriggerClash), read
@@ -2069,7 +2270,8 @@ namespace RadiantRules
 	// save's record, Save and Restore, or the one kept at the session's end), so a friend who finished it ignores it, and
 	// the runs finished here are kept with the save. A run shared again under a new number all the same (a save from
 	// before its share, or one made before this was kept) is known by its targets, but only for a while after a run with
-	// them finished here (SAME_RUN_WINDOW): later, the same targets are a new run handed out again (kDone otherwise).
+	// them finished here (SAME_RUN_WINDOW): later, the same targets are a new run handed out again (kDone otherwise). A run its
+	// own game saw start (RadiantStart::fresh) is new at once, whatever its targets.
 	// That window is the only guard for such a save: one older than the run's share, loaded more than 15 minutes after
 	// a friend finished the run (or after their game restarted, as the window isn't saved), starts it there again.
 	// The runs finished here are kept through loads, sessions and servers, each known in its own session (Bind).
@@ -2095,7 +2297,8 @@ namespace RadiantRules
 
 		// This game started the quest in a session (the player has it): a run of ours, with the stages done so far.
 		// a_fills: its fills here (FillsOf), which name its targets.
-		Run Begin(std::uint32_t a_quest, std::uint32_t a_self, std::span<const std::uint16_t> a_done, std::span<const Protocol::RadiantFill> a_fills = {})
+		// a_fresh: this game saw it start, so it is a new run whatever its targets.
+		Run Begin(std::uint32_t a_quest, std::uint32_t a_self, std::span<const std::uint16_t> a_done, std::span<const Protocol::RadiantFill> a_fills = {}, bool a_fresh = false)
 		{
 			const Run run{ a_self, ++serial };
 			auto&     instance = quests[a_quest];
@@ -2104,11 +2307,20 @@ namespace RadiantRules
 			instance.runs.push_back(run);
 			instance.reported.insert(a_done.begin(), a_done.end());
 			instance.targets = TargetsOf(a_fills);
+			instance.fresh = a_fresh;
 			return run;
 		}
 
-		// a_fills: the start's.
-		[[nodiscard]] Answer OnStart(std::uint32_t a_quest, const Run& a_run, bool a_running, std::span<const Protocol::RadiantFill> a_fills = {}, Time a_now = {}) const
+		// Whether the run of ours was seen to start (Begin's a_fresh), for its start sent again.
+		[[nodiscard]] bool Fresh(std::uint32_t a_quest) const
+		{
+			const auto it = quests.find(a_quest);
+			return it != quests.end() && it->second.fresh;
+		}
+
+		// a_fills: the start's. a_fresh: its game saw it start, so the same targets as a run finished here a moment ago are a new
+		// run of them, not that one shared again.
+		[[nodiscard]] Answer OnStart(std::uint32_t a_quest, const Run& a_run, bool a_running, std::span<const Protocol::RadiantFill> a_fills = {}, Time a_now = {}, bool a_fresh = false) const
 		{
 			if (FinishedRun(a_run) || refused.contains(a_run)) {
 				return Answer::kIgnore;
@@ -2126,7 +2338,7 @@ namespace RadiantRules
 			if (a_running) {
 				return Answer::kCompare;
 			}
-			return FinishedHere(a_quest, a_fills, a_now) ? Answer::kDone : Answer::kStart;
+			return !a_fresh && FinishedHere(a_quest, a_fills, a_now) ? Answer::kDone : Answer::kStart;
 		}
 
 		// Whether a run of the quest with these fills' targets finished here less than SAME_RUN_WINDOW before a_now.
@@ -2172,6 +2384,13 @@ namespace RadiantRules
 		void Refuse(std::uint32_t a_quest, const Run& a_run)
 		{
 			refused.insert(a_run);
+			Postpone(a_quest, a_run);
+		}
+
+		// A friend's run whose start here failed for now (RadiantWaits): nothing of it goes here, and the same run may be asked
+		// again.
+		void Postpone(std::uint32_t a_quest, const Run& a_run)
+		{
 			if (const auto it = quests.find(a_quest); it != quests.end() && it->second.state == State::kStarting && std::ranges::find(it->second.runs, a_run) != it->second.runs.end()) {
 				quests.erase(it);
 			}
@@ -2453,6 +2672,7 @@ namespace RadiantRules
 			std::set<std::uint16_t> taken;     // friends' stages taken for it
 			std::set<std::uint16_t> reported;  // stages that need no report from here (reported, sent with the start, or taken)
 			std::vector<Protocol::RadiantFill> targets;  // TargetsOf its fills
+			bool                    fresh = false;     // ours, seen to start
 		};
 
 		static constexpr std::size_t MAX_DONE = 32;  // targets kept for each quest, the oldest forgotten

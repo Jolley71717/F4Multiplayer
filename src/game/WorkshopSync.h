@@ -1,9 +1,11 @@
 #pragma once
 
 #include "game/BuiltWalk.h"
+#include "game/PlacingRules.h"
 
 #include "Protocol.h"
 
+#include <array>
 #include <functional>
 #include <optional>
 #include <span>
@@ -37,6 +39,11 @@ namespace WorkshopSync
 	// after. The site's bytes are checked first: not patched unless they are as 1.11.240 has them (vanilla's refusal then).
 	void InstallBenchUse();
 
+	// Patches the engine's two calls that start workshop mode, so it stays shut at the host's settlements for a friend the host
+	// hasn't let build (SharedWorkshop::RefusesBench), with a notice. At plugin load (the two share one trampoline call stub);
+	// no-op after. A call that isn't as 1.11.240 has it is left alone.
+	void InstallBenchDoor();
+
 	// Watches the console's ScrapAll (its execute in the console commands' table swapped for ours): in a session on a friend's
 	// game it is refused (it would scrap or store the copies of the host's pieces there, past every scrap and store hook;
 	// SharedWorkshop::RefusesScrapAll), said in the console and the log. At plugin load; no-op after. Not watched unless the
@@ -53,6 +60,10 @@ namespace WorkshopSync
 	// patched unless all are as 1.11.240 has them.
 	void InstallPicks();
 
+	// The piece our player holds in workshop mode, a new piece's ghost or one they grabbed, as it is drawn now: for the others to
+	// see (PlacingPreview). None: nothing held, a wire, or an object no recipe makes. Main thread.
+	[[nodiscard]] std::optional<PlacingRules::Held> HeldPiece();
+
 	// ---- The host's settlement figures (WorkshopNumbers.h) ------------------------------------------------
 	//
 	// The host's game tells the session what its workshop bar shows at each settlement its player owns; a friend's game shows
@@ -68,6 +79,9 @@ namespace WorkshopSync
 	// A friend's game: the host's figures at that settlement (people, beds, happiness and the rest), or none: the host's game
 	// tells none for it (not its player's, the rule off, nothing heard yet). Never any on the host's own game. Any thread.
 	[[nodiscard]] std::optional<Protocol::BenchFigures> HostFigures(std::uint32_t a_bench);
+	// What friends' pieces count for at that settlement in this game, by ResourceMirror::Kind (all 0: none, or the host's
+	// figures are the settlement's here). Their beds too, which are put on no workbench. Main thread.
+	[[nodiscard]] std::array<float, Protocol::RESOURCE_KINDS> FriendsWorth(std::uint32_t a_bench);
 	// Dev: the counters, and the figures at the workbench (null: the one workshop mode is open at) as key=value.
 	[[nodiscard]] std::string DescribeNumbers(RE::TESObjectREFR* a_bench);
 	// Dev: off, the bar asks the engine as if unpatched (this game's own figures); on again shows the host's.
@@ -79,7 +93,12 @@ namespace WorkshopSync
 
 	// Welcomed: the host's own game's player id (0: none, a dedicated server: no game hands over), whose pieces a friend may wire
 	// and whose game takes the requests.
-	void OnWelcome(std::uint32_t a_hostId);
+	// a_ourId: our player ID in the session. a_sameSession: welcomed back into the session the link failed in.
+	void OnWelcome(std::uint32_t a_hostId, std::uint32_t a_ourId, bool a_sameSession);
+
+	// The server has sent all it sends of the session's building after a welcome (the list of what lies about follows it): what a
+	// link failure lost of our moves and scraps goes now (WorkshopResend).
+	void OnCaughtUp();
 
 	// The host's game: a friend asks for a build or a wire (kWorkshopRequest). Checked, made and finished over the next frames
 	// (Frame), and answered.
@@ -87,6 +106,14 @@ namespace WorkshopSync
 
 	// A friend's game: the host's game (or the server) answered one of our requests (kWorkshopAnswer).
 	void OnAnswer(const Protocol::WorkshopAnswer& a_answer);
+
+	// A friend's game: the server names pieces of ours that waited while the host was away from the settlement, and how each
+	// stands (kWaitingPieces, WaitingOwn.h). Acted on as each is loaded here.
+	void OnWaitingPieces(const Protocol::WaitingPieces& a_word);
+
+	// A friend's game: a packet of ours can't go, as it names a form of a plugin the session's table lacks (a_lacked, in our
+	// numbering). A request of ours is answered so here, at once: nobody else will.
+	void Unsent(std::span<const std::uint8_t> a_packet, std::uint32_t a_lacked);
 
 	// Patches command mode's give-command for the shared workshop's settlers (SettlerRequests.h): at a settlement the host
 	// owns, a friend's job for a settler (workshop mode's command) is kept from the friend's game's workshop scripts and asked
@@ -100,6 +127,9 @@ namespace WorkshopSync
 	// A friend's game: the host's game named the settlers it has loaded at one of its settlements (kSettlers; workbench 0:
 	// forget them all). In workshop mode there, Command is offered on them (SettlerRoster.h). The main thread.
 	void OnSettlers(const Protocol::BenchSettlers& a_list);
+	// Whether our player may build at the host's settlements, as the server says (kBuildRight). Taken away while workshop mode
+	// is open at one, workshop mode is left at the next frame. The main thread.
+	void OnBuildRight(bool a_mayBuild);
 	// A friend's game: the host's game named every settlement its player owns and its Local Leader rank (kHostSettlements; none:
 	// forget them). At a settlement the host's game runs, the caravan menu (Supply Line, Move) lists those, and workshop mode
 	// is told the host's rank (SettlerTransfers.h). The main thread.
@@ -110,6 +140,9 @@ namespace WorkshopSync
 	// For an actor our game made at run time (Spawns::Share); a plugin's settler is every game's and NpcSync's. The main
 	// thread.
 	[[nodiscard]] std::uint32_t SettlerBenchToShare(RE::Actor& a_actor);
+	// A friend's game: whether that actor of ours is a settler of our own world at one of the host's settlements, waiting to be
+	// put away for the session (PutAway::SettlerAwaits). Never shared meanwhile (Spawns::Share). The main thread.
+	[[nodiscard]] bool AwaitsPutAway(RE::Actor& a_actor);
 	// Dev (wsmode): the settlers' counts.
 	[[nodiscard]] std::string DescribeSettlers();
 
@@ -133,7 +166,7 @@ namespace WorkshopSync
 	// Dev: a move without the engine's grab (wsmove <ref> x y z heading; the heading in radians here). On our copy of the host's
 	// piece (a friend's game): the copy put there and its move asked of the host, as a drop of a grabbed copy asks it, but
 	// without the grab key's own tests (so the host's refusals can be met: a power piece's copy is asked too); never into
-	// another cell. On a piece of ours (the host's game): moved there with the steps a friend's request runs, its refusals
+	// a cell that isn't loaded. On a piece of ours (the host's game): moved there with the steps a friend's request runs, its refusals
 	// too; what ran, and whether it arrived.
 	[[nodiscard]] std::string MoveForDev(RE::TESObjectREFR* a_ref, const std::array<float, 3>& a_position, float a_heading);
 	// Dev: wsstack <child> <parent>: the child linked to the parent as a piece stacked on it (the rig has no workshop placement that stacks).
@@ -178,7 +211,8 @@ namespace WorkshopSync
 	void Frame(bool a_host);
 
 	// The reports to send now: no more than SendPacer::WORKSHOP_PER_SECOND a second, the rest waiting their turn
-	// in order. a_sending: false while they can't be (not in a session): all of them are dropped, and a piece of
+	// in order. a_sending: false while they can't be (not in a session): all of them are dropped, but for moves and
+	// scraps made while a session's link is down (WorkshopResend), and a piece of
 	// the world they reported scrapped is reported again when the walk finds it.
 	[[nodiscard]] std::vector<std::vector<std::uint8_t>> TakeOutgoing(bool a_sending);
 
@@ -292,6 +326,25 @@ namespace WorkshopSync
 	void                      SetRepairsForDev(bool a_on);
 	[[nodiscard]] std::string RepairCostForDev(RE::TESObjectREFR* a_ref);
 
+	// ---- Using what someone built (see BuiltUse.h) -----------------------------------------------------
+	//
+	// Our player's E on a copy of a friend's switch, button or built door goes to the friend's game, which presses its own
+	// piece. Our own switches' and built doors' open state is sent to the others, and their copies here are set as their
+	// builder's game has them.
+
+	// A friend's press on their copy of one of our pieces (Protocol::Activation with its builder): pressed here by their
+	// stand-in, or set as the press left their copy, as the piece's use says (BuiltUse::Decide).
+	void ApplyBuiltPress(const Protocol::Activation& a_press);
+	// The open state of another player's switches and built doors in their game.
+	void ApplyBuiltStates(const Protocol::BuiltStates& a_states);
+	// The animation events another player's built machines were last given in their game (MachineShare.h).
+	void ApplyBuiltAnims(const Protocol::BuiltAnims& a_anims);
+	// Dev (`wsuse`): the counters, and what a reference is to this (its use, its state, a copy's key and want).
+	[[nodiscard]] std::string DescribeBuiltUse();
+	[[nodiscard]] std::string DescribeBuiltUseOf(RE::TESObjectREFR* a_ref);
+	// Dev (`wsuse copy <theirRefHex>`): our copy of a piece of anyone's, by its builder's reference ID (the rig presses it).
+	[[nodiscard]] std::string FindCopyForDev(std::uint32_t a_theirRef);
+
 	// Someone joined: all our pieces' power, and their damage, goes to them.
 	void OnPlayerJoined();
 
@@ -353,6 +406,9 @@ namespace WorkshopSync
 	// that the others hold copies of, or an NPC as any other. One shared as a piece is never shared as a spawn too
 	// (Spawns::Share asks). The main thread.
 	[[nodiscard]] BuiltWalk::ActorPiece PieceActor(RE::Actor& a_actor);
+	// Whether the spawn our game shares this actor of ours under ends, as it is a piece we reported since (BuiltWalk::EndsSpawn).
+	// The main thread.
+	[[nodiscard]] bool EndsSpawn(RE::Actor& a_actor);
 
 	// Whether the reference holds anything in our game.
 	[[nodiscard]] bool HoldsAnything(RE::TESObjectREFR* a_ref);

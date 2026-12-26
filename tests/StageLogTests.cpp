@@ -1,6 +1,9 @@
 #include "Test.h"
 
+#include "game/SceneHang.h"
 #include "game/StageLog.h"
+#include "game/StageRules.h"
+#include "game/StoryRules.h"
 
 #include <algorithm>
 #include <functional>
@@ -47,6 +50,9 @@ namespace
 		std::map<std::pair<std::uint32_t, std::uint16_t>, StageLog::Set> verdicts;  // kSet if not here
 		std::map<std::pair<std::uint32_t, std::uint16_t>, Clock::duration> holds;
 		std::set<std::pair<std::uint32_t, std::uint16_t>>              setsAnother;  // stages whose script sets another quest's
+		std::set<std::pair<std::uint32_t, std::uint16_t>>              scripts;      // stages whose script the game says runs now
+
+		bool Runs(std::uint32_t a_quest, std::uint16_t a_stage) const { return scripts.contains({ a_quest, a_stage }); }
 
 		bool Running(std::uint32_t a_quest) { return (quests[a_quest].flags & StageLog::QUEST_RUNNING) != 0; }
 
@@ -110,6 +116,18 @@ namespace
 
 		bool SetsAnother(std::uint32_t a_quest, std::uint16_t a_stage) { return setsAnother.contains({ a_quest, a_stage }); }
 
+		// what each of those sets, where the test says
+		std::map<std::pair<std::uint32_t, std::uint16_t>, std::vector<std::pair<std::uint32_t, std::uint16_t>>> targets;
+		template <class Fn>
+		void ForTargets(std::uint32_t a_quest, std::uint16_t a_stage, Fn&& a_fn)
+		{
+			if (const auto it = targets.find({ a_quest, a_stage }); it != targets.end()) {
+				for (const auto& [quest, stage] : it->second) {
+					a_fn(quest, stage);
+				}
+			}
+		}
+
 		std::vector<Stage> Poll(StageLog::Queue& a_queue, Clock::time_point a_now, bool a_paused = false) { return a_queue.Poll(a_now, *this, a_paused); }
 
 		// Polls and runs the console until nothing is waiting (or a_polls run out).
@@ -120,6 +138,49 @@ namespace
 				Tick();
 				a_now += 500ms;
 			}
+		}
+	};
+
+	// One whose stages come after higher ones of their quest (Poll's After). Those read settled only once done, as their
+	// objective is open by then.
+	struct LateGame : FakeGame
+	{
+		std::map<std::uint16_t, std::vector<std::uint16_t>> after;
+
+		std::vector<std::uint16_t> After(std::uint32_t, std::uint16_t a_stage) const
+		{
+			const auto it = after.find(a_stage);
+			return it != after.end() ? it->second : std::vector<std::uint16_t>{};
+		}
+		std::map<std::uint16_t, std::uint16_t> until;
+		std::optional<std::uint16_t> LateUntil(std::uint32_t, std::uint16_t a_stage) const
+		{
+			const auto it = until.find(a_stage);
+			return it != until.end() ? std::optional{ it->second } : std::nullopt;
+		}
+		bool Scripted(std::uint32_t a_quest, std::uint16_t a_stage) const { return scripts.contains({ a_quest, a_stage }); }
+		bool Settled(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			const auto& quest = quests.at(a_quest);
+			const auto  it = after.find(a_stage);
+			const bool  open = it != after.end() && std::ranges::any_of(it->second, [&](std::uint16_t s) { return quest.done.contains(s) && !scripts.contains({ a_quest, s }); });
+			return quest.done.contains(a_stage) || (a_stage <= quest.current && !open);
+		}
+		void Turns(StageLog::Queue& a_queue, Clock::time_point& a_now, int a_polls)
+		{
+			for (int i = 0; i < a_polls; ++i) {
+				a_queue.Poll(a_now, *this);
+				Tick();
+				a_now += 500ms;
+			}
+		}
+		std::vector<std::uint16_t> Order() const
+		{
+			std::vector<std::uint16_t> stages;
+			for (const auto& s : set) {
+				stages.push_back(s.stage);
+			}
+			return stages;
 		}
 	};
 
@@ -199,6 +260,47 @@ TEST("stage queue: stages are set lowest first, the next once the last reads don
 	CHECK(queue.Size() == 0);
 	CHECK(queue.Setting() == 0);
 	CHECK((game.quests[SIDE].done == std::set<std::uint16_t>{ 10, 20, 30 }));
+}
+
+TEST("stage queue: a stage whose script runs on for as long as nobody can tell is not overtaken by its quest's next, and holds no other quest")
+{
+	FakeGame game;
+	game.quests[SIDE].current = 5;
+	game.quests[MQ104].current = 5;
+	game.onStage = [&](std::uint32_t a_quest, std::uint16_t a_stage) {
+		if (a_quest == SIDE && a_stage == 10) {
+			game.scripts.insert({ SIDE, 10 });  // waits a property's time, then takes the controls; 20 gives them back
+		}
+	};
+	StageLog::Queue queue;
+	queue.Add(SIDE, 10);
+	queue.Add(SIDE, 20);
+	queue.Add(MQ104, 10);
+	auto now = Start();
+	for (int k = 0; k < 60; ++k) {  // 30 s
+		game.Poll(queue, now += 500ms);
+		game.Tick();
+	}
+	CHECK(!game.quests[SIDE].done.contains(20));
+	CHECK(game.quests[MQ104].done.contains(10));
+	game.scripts.clear();
+	for (int k = 0; k < 3; ++k) {
+		game.Poll(queue, now += 500ms);
+		game.Tick();
+	}
+	CHECK(game.quests[SIDE].done.contains(20));
+
+	// One that waits for that very stage: not for good.
+	game.quests[SIDE] = { .current = 5 };
+	queue.Add(SIDE, 10);
+	queue.Add(SIDE, 20);
+	const auto from = now;
+	while (!game.quests[SIDE].done.contains(20)) {
+		game.Poll(queue, now += 500ms);
+		game.Tick();
+		REQUIRE(now - from < 90s);
+	}
+	CHECK(now - from >= StageLog::Queue::MAX_SCRIPT);
 }
 
 TEST("stage queue: a quest another quest's stage starts gets its stages then (MQ104 210 starts MQ105)")
@@ -349,6 +451,117 @@ TEST("stage queue: nothing is set while the player is busy, and it waits")
 	game.busy = false;
 	game.Poll(queue, now);
 	CHECK((game.set == std::vector<Stage>{ { SIDE, 10 } }));
+}
+
+TEST("stage queue: two moves held behind the same scene go in the order they came once it hangs, the second's shorter warning or not")
+{
+	// The friend's game: a scene of the base game holds every quest, until it has stood still long enough for the stories' stages.
+	struct HeldGame : FakeGame
+	{
+		SceneHang::Watch                          scene;
+		StoryRules::Turns                         turns;
+		Clock::time_point                         now{};
+		std::optional<Clock::time_point>          warnedAt;
+		std::map<std::uint32_t, std::uint8_t>     warn;
+		std::vector<std::pair<Stage, Clock::time_point>> went;
+		bool                                      turnWaited = false;
+
+		StageLog::Quest Quest(std::uint32_t a_quest)
+		{
+			busy = !scene.Hangs(0x900);
+			return FakeGame::Quest(a_quest);
+		}
+		StageLog::Set Set(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			StoryRules::Situation s;
+			s.live = true;
+			if (warnedAt) {
+				s.warned = now - *warnedAt;
+			}
+			const auto key = static_cast<std::uint64_t>(a_quest) << 16 | a_stage;
+			const auto turned = turns.Judge(key, { a_stage, Protocol::StoryStage::kMoves, warn.at(a_quest) }, s, now);  // as JudgeStory does
+			if (turned.verdict == StoryRules::Verdict::kWarn) {
+				warnedAt = now;
+			}
+			if (turned.verdict != StoryRules::Verdict::kSet || turned.turnWaits) {
+				turnWaited = turnWaited || turned.turnWaits;
+				return StageLog::Set::kStartsWait;
+			}
+			went.push_back({ { a_quest, a_stage }, now });
+			return FakeGame::Set(a_quest, a_stage);
+		}
+	};
+	HeldGame game;
+	game.quests[MQ206].current = 5;
+	game.quests[SIDE].current = 5;
+	game.warn = { { MQ206, std::uint8_t{ 10 } }, { SIDE, std::uint8_t{ 5 } } };
+	StageLog::Queue queue;
+	queue.Add(MQ206, 10);
+	queue.Add(SIDE, 10);
+	const auto start = Start();
+	for (game.now = start; game.now < start + 200s; game.now += 500ms) {
+		game.scene.Advance({ .scene = 0x900, .phase = 3, .game = true }, 500ms);
+		queue.Poll(game.now, game);
+		game.Tick();
+	}
+	REQUIRE(game.went.size() == 2);
+	CHECK((game.went[0].first == Stage{ MQ206, 10 }));
+	CHECK((game.went[1].first == Stage{ SIDE, 10 }));
+	CHECK(game.turnWaited);  // the second's warning ran out first
+	CHECK(game.went[0].second >= start + SceneHang::HANGS + 10s);  // warned once it hangs, and not before
+	CHECK(game.went[0].second <= start + SceneHang::HANGS + 12s);
+	CHECK(game.went[1].second - game.went[0].second >= StoryRules::Turns::GAP);
+}
+
+TEST("stage queue: two moves held by a flight wait for all of it and go in the order they came once the player is off")
+{
+	// The friend's game, as JudgeStory asks: the same flight holds both missions' moves.
+	struct FlyingGame : FakeGame
+	{
+		StoryRules::Turns                                 turns;
+		Clock::time_point                                 now{}, lands{};
+		std::map<std::uint32_t, Clock::time_point>        warnedAt;
+		std::map<std::uint32_t, std::uint8_t>             warn;
+		std::vector<std::pair<Stage, Clock::time_point>>  went;
+
+		StageLog::Set Set(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			StoryRules::Situation s;
+			s.live = true;
+			s.hold = StoryRules::HoldOf({ .flies = now < lands, .seated = now < lands });
+			if (const auto it = warnedAt.find(a_quest); it != warnedAt.end()) {
+				s.warned = now - it->second;
+			}
+			const auto key = static_cast<std::uint64_t>(a_quest) << 16 | a_stage;
+			const auto turned = turns.Judge(key, { a_stage, Protocol::StoryStage::kMoves, warn.at(a_quest) }, s, now);
+			if (turned.verdict == StoryRules::Verdict::kWarn) {
+				warnedAt[a_quest] = now;
+			}
+			if (turned.verdict != StoryRules::Verdict::kSet || turned.turnWaits) {
+				return StageLog::Set::kStartsWait;
+			}
+			went.push_back({ { a_quest, a_stage }, now });
+			return FakeGame::Set(a_quest, a_stage);
+		}
+	};
+	FlyingGame game;
+	game.quests[MQ206].current = 5;
+	game.quests[SIDE].current = 5;
+	game.warn = { { MQ206, std::uint8_t{ 10 } }, { SIDE, std::uint8_t{ 5 } } };  // the second's warning runs out first
+	StageLog::Queue queue;
+	queue.Add(MQ206, 10);
+	queue.Add(SIDE, 10);
+	const auto start = Start();
+	game.lands = start + 400s;  // far past the seat's 30 s and the 3 minutes
+	for (game.now = start; game.now < start + 450s; game.now += 500ms) {
+		queue.Poll(game.now, game);
+		game.Tick();
+	}
+	REQUIRE(game.went.size() == 2);
+	CHECK((game.went[0].first == Stage{ MQ206, 10 }));
+	CHECK((game.went[1].first == Stage{ SIDE, 10 }));
+	CHECK(game.went[0].second >= game.lands + 10s);  // warned as they get off, not in the air
+	CHECK(game.went[1].second - game.went[0].second >= StoryRules::Turns::GAP);
 }
 
 TEST("stage queue: stages are set in the order they came, a few per poll")
@@ -908,6 +1121,8 @@ TEST("stage log: a friend's stages say why they wait: a quest not running or not
 	CHECK(StageLog::WaitsFor(quest) == Wait::kNotStarted);  // Vault 81 at its door: running, no objective shown
 	quest.started = true;
 	CHECK(StageLog::WaitsFor(quest) == Wait::kNone);
+	quest.scriptOwed = true;
+	CHECK(StageLog::WaitsFor(quest) == Wait::kScript);  // a friend's run just started here
 	quest.busy = true;
 	CHECK(StageLog::WaitsFor(quest) == Wait::kBusy);
 	quest.inWorld = false;
@@ -1563,4 +1778,308 @@ TEST("stage log: a conditional entry followed by a fallback logs both when the c
 	// Entries made exclusive by their own conditions (one on a stage done, the next on it not done): the one that holds.
 	CHECK((plan({ CONDITION_HOLDS, CONDITION_FAILS }) == Plan{ 0 }));
 	CHECK((plan({ CONDITION_FAILS, CONDITION_HOLDS }) == Plan{ 1 }));
+}
+
+TEST("stage log: a quest the host's player starts is news once, unless the catch-up had it or a friend began it, and only while hosting")
+{
+	StageLog::HostStarts starts;
+	CHECK(!starts.News(SIDE));  // not hosting
+	starts.Know(MQ102);         // nor is anything known yet
+	starts.Begin();
+	starts.Know(MQ103);
+	CHECK(starts.News(MQ102));
+	CHECK(!starts.News(MQ102));
+	CHECK(!starts.News(MQ103));
+	starts.Begin();  // a load: the next catch-up
+	CHECK(starts.News(MQ103));
+	starts.Clear();
+	CHECK(!starts.News(SIDE));
+}
+
+TEST("stage log: a stage done moments after a friend's is held, and reported only if no friend has it, went on past it, or a scene played")
+{
+	const auto start = StageLog::Clock::time_point{} + std::chrono::hours(1);
+	const auto later = start + StageLog::QuickSteps::ANSWER;
+	// a_held: in doubt at first. One a friend has already is answered at once.
+	const auto run = [&](auto&& a_before, auto&& a_after, bool a_held = true) {
+		StageLog::QuickSteps steps;
+		steps.Told(SIDE, 10);
+		steps.Set(SIDE, 10);
+		a_before(steps);
+		CHECK(steps.Step(SIDE, { 20 }, true, start).empty());
+		CHECK(steps.Has(SIDE) == a_held);
+		a_after(steps);
+		CHECK(steps.Step(SIDE, {}, false, later - std::chrono::seconds(1)).empty());
+		CHECK(steps.Step(SIDE, {}, true, later).empty());  // another friend's stage was just set: later
+		const auto out = steps.Step(SIDE, {}, false, later);
+		CHECK(!steps.Has(SIDE));
+		return out;
+	};
+	const auto nothing = [](StageLog::QuickSteps&) {};
+	CHECK((run(nothing, nothing) == StageLog::Stages{ 20 }));                                                    // the player's own
+	CHECK(run(nothing, [](StageLog::QuickSteps& a_steps) { a_steps.Told(SIDE, 20); }).empty());                  // the friend's script set it too
+	CHECK(run([](StageLog::QuickSteps& a_steps) { a_steps.Told(SIDE, 20); }, nothing, false).empty());                  // ... or the session's list had it
+	CHECK(run(nothing, [](StageLog::QuickSteps& a_steps) { a_steps.Told(SIDE, 15); }).empty());                  // the friend's script went another way
+	CHECK(run([](StageLog::QuickSteps& a_steps) { a_steps.SceneSeen(SIDE); }, nothing).empty());                 // this game's copy of a scene
+	CHECK((run(nothing, [](StageLog::QuickSteps& a_steps) { a_steps.Told(MQ102, 20); }) == StageLog::Stages{ 20 }));  // another quest's says nothing
+
+	// With no friend's stage about, nothing is held.
+	StageLog::QuickSteps steps;
+	CHECK((steps.Step(SIDE, { 10, 20 }, false, start) == StageLog::Stages{ 10, 20 }));
+	// One done while another is held goes after it, whatever becomes of that one.
+	steps.Set(SIDE, 10);
+	CHECK(steps.Step(SIDE, { 20 }, true, start).empty());
+	CHECK(steps.Step(SIDE, { 30 }, false, start + std::chrono::seconds(4)).empty());
+	CHECK((steps.Step(SIDE, {}, false, later) == StageLog::Stages{ 20, 30 }));
+}
+
+TEST("stage log: every stage held moments after a friend's and then not reported is named, with the reason")
+{
+	using Steps = StageLog::QuickSteps;
+	using Drop = Steps::Drop;
+	const auto start = StageLog::Clock::time_point{} + std::chrono::hours(1);
+	const auto later = start + Steps::ANSWER;
+	const auto run = [&](auto&& a_meanwhile) {
+		Steps                       steps;
+		std::vector<Steps::Dropped> dropped;
+		steps.Told(SIDE, 60);
+		steps.Set(SIDE, 60);
+		CHECK(steps.Step(SIDE, {}, true, start, &dropped).empty());
+		a_meanwhile(steps);
+		CHECK(steps.Step(SIDE, { 70 }, true, start, &dropped).empty());
+		const auto out = steps.Step(SIDE, {}, false, later, &dropped);
+		CHECK(out.size() + dropped.size() == 1);  // reported or named, never neither
+		return dropped;
+	};
+	CHECK(run([](Steps&) {}).empty());
+	CHECK((run([](Steps& s) { s.SceneSeen(SIDE); }) == std::vector{ Steps::Dropped{ 70, 60, Drop::kScene } }));
+	CHECK((run([](Steps& s) { s.Told(SIDE, 80); }) == std::vector{ Steps::Dropped{ 70, 60, Drop::kPast } }));
+	CHECK((run([](Steps& s) { s.Told(SIDE, 70); }) == std::vector{ Steps::Dropped{ 70, 60, Drop::kTheirs } }));
+	Steps                       none;
+	std::vector<Steps::Dropped> dropped;
+	CHECK(none.Step(SIDE, { 5 }, true, start, &dropped).empty());  // the start-up stage of a quest started here for a friend
+	CHECK((dropped == std::vector{ Steps::Dropped{ 5, 0, Drop::kStart } }));
+	for (const auto why : { Drop::kTheirs, Drop::kScene, Drop::kPast, Drop::kStart }) {
+		CHECK(!Steps::Why(why).empty());
+	}
+}
+
+TEST("stage log: a quest's first report in a session brings the stages done below it, once")
+{
+	StageLog::FirstReports reports;
+	CHECK(reports.Below(SIDE, {}, { 10, 20 }).empty());  // nothing to report yet: not its first
+	CHECK((reports.Below(SIDE, { 30 }, { 10, 20, 30, 50 }) == StageLog::Stages{ 10, 20 }));
+	CHECK(reports.Below(SIDE, { 40 }, { 10, 20, 30, 40, 50 }).empty());
+	CHECK((reports.Below(MQ102, { 20, 40 }, { 10, 20, 30, 40 }) == StageLog::Stages{ 10, 30 }));
+	reports.Told(MQ103, 10);  // the session has it
+	CHECK((reports.Below(MQ103, { 30 }, { 10, 20, 30 }) == StageLog::Stages{ 20 }));
+	reports.Clear();  // another session, or a load
+	CHECK((reports.Below(SIDE, { 40 }, { 30, 40 }) == StageLog::Stages{ 30 }));
+}
+
+TEST("stage log: a stage a player reports below one they reported before comes after it, while the quest is no further here")
+{
+	StageLog::PlayedBack back;
+	back.Report(1, SIDE, 30);
+	back.Report(2, SIDE, 10);  // another player's says nothing of the first's
+	CHECK(!back.ComesAfter(SIDE, 10, 30));
+	back.Report(1, SIDE, 20);
+	CHECK(back.ComesAfter(SIDE, 20, 30));
+	CHECK(!back.ComesAfter(SIDE, 20, 40));
+	CHECK(!back.ComesAfter(MQ102, 20, 30));
+	back.Report(1, SIDE, 40);  // on again
+	back.Report(1, SIDE, 35);
+	CHECK(back.ComesAfter(SIDE, 35, 40));
+	back.Report(0, SIDE, 40);  // nobody's: told late, not just done
+	back.Report(0, SIDE, 25);
+	CHECK(!back.ComesAfter(SIDE, 25, 30));
+	back.Clear();
+	CHECK(!back.ComesAfter(SIDE, 35, 40));
+}
+
+TEST("stage log: what friends report can't grow the lower stages' tables past their bound, and what is in them goes on working")
+{
+	StageLog::PlayedBack back;
+	back.Report(1, SIDE, 30);
+	for (std::uint32_t quest = 1; quest <= StageLog::PlayedBack::MAX_KEPT + 10; ++quest) {
+		back.Report(2, 0x01000000 + quest, 30);
+	}
+	CHECK(back.Size() == StageLog::PlayedBack::MAX_KEPT);
+	back.Report(2, 0x01000000 + StageLog::PlayedBack::MAX_KEPT + 10, 20);  // not remembered: passed as before
+	CHECK(!back.ComesAfter(0x01000000 + StageLog::PlayedBack::MAX_KEPT + 10, 20, 30));
+	back.Report(1, SIDE, 20);
+	CHECK(back.ComesAfter(SIDE, 20, 30));
+	for (std::uint32_t stage = 0; stage < StageLog::PlayedBack::MAX_KEPT + 10; ++stage) {
+		back.Report(3, MQ102, static_cast<std::uint16_t>(60000));
+		back.Report(1, SIDE, static_cast<std::uint16_t>(50000));
+		back.Report(1, SIDE, static_cast<std::uint16_t>(stage + 100));
+	}
+	CHECK(back.Size() <= 2 * StageLog::PlayedBack::MAX_KEPT);
+}
+
+TEST("stage queue: a stage its quest has done after a higher one waits for that one and its script, whatever its number")
+{
+	using Order = std::vector<std::uint16_t>;
+	LateGame        game;
+	StageLog::Queue queue;
+	auto            now = Start();
+	game.quests[SIDE];
+	game.after = { { 40, { 100 } } };
+	for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 20, 40, 100, 200 }) {
+		CHECK(queue.Add(SIDE, stage));
+	}
+	game.onStage = [&](std::uint32_t a_quest, std::uint16_t a_stage) {
+		if (a_stage == 100) {
+			game.scripts.insert({ a_quest, a_stage });
+		}
+	};
+	game.Turns(queue, now, 20);
+	CHECK((game.Order() == Order{ 20, 100 }));
+	CHECK(queue.Contains(SIDE, 40));  // passed by number, and its objective not shown yet: it is kept all the same
+	game.scripts.clear();
+	game.Turns(queue, now, 10);
+	CHECK((game.Order() == Order{ 20, 100, 40, 200 }));
+	CHECK(queue.Size() == 0);
+}
+
+TEST("stage queue: stages that come after each other go lowest first, and a script that never ends holds one that comes after it a minute of play")
+{
+	using Order = std::vector<std::uint16_t>;
+	{
+		LateGame        game;
+		StageLog::Queue queue;
+		auto            now = Start();
+		game.quests[SIDE];
+		game.after = { { 40, { 100 } }, { 100, { 40 } } };
+		queue.Add(SIDE, 100);
+		queue.Add(SIDE, 40);
+		game.Turns(queue, now, 10);
+		CHECK((game.Order() == Order{ 40, 100 }));
+		CHECK(queue.Size() == 0);
+	}
+	LateGame        game;
+	StageLog::Queue queue;
+	auto            now = Start();
+	game.quests[SIDE].done = { 100 };  // the player's own
+	game.quests[SIDE].current = 100;
+	game.quests[MQ103];
+	game.scripts = { { SIDE, 100 } };
+	game.after = { { 40, { 100 } } };
+	queue.Add(SIDE, 40);
+	queue.Add(MQ103, 10);
+	game.Turns(queue, now, 60);
+	CHECK((game.Order() == Order{ 10 }));  // another quest's goes on
+	queue.Poll(now, game, true);           // a menu open for an hour is no play
+	now += std::chrono::hours(1);
+	queue.Poll(now, game, true);
+	game.Turns(queue, now, 40);
+	CHECK(queue.Contains(SIDE, 40));
+	game.Turns(queue, now, 40);
+	CHECK(queue.Size() == 0);  // given up: it reads settled
+	CHECK((game.Order() == Order{ 10 }));
+}
+
+TEST("stage queue: while a goal waits for the script of the player's own stage, no stage above the one it counts up to is set, for a minute at most")
+{
+	using Order = std::vector<std::uint16_t>;
+	for (const bool ends : { true, false }) {
+		LateGame        game;
+		StageLog::Queue queue;
+		auto            now = Start();
+		game.quests[SIDE].done = { 100 };  // the player did it, and its script runs
+		game.quests[SIDE].current = 100;
+		game.quests[MQ103];
+		game.scripts = { { SIDE, 100 } };
+		game.after = { { 40, { 100 } } };
+		game.until = { { 40, 150 } };
+		for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 40, 120, 200 }) {
+			queue.Add(SIDE, stage);
+		}
+		queue.Add(MQ103, 10);
+		game.Turns(queue, now, 20);
+		CHECK(std::ranges::count(game.Order(), 120) == 1);  // up to there it still counts
+		CHECK(std::ranges::count(game.Order(), 200) == 0);
+		CHECK(std::ranges::count(game.Order(), 10) == 1);  // another quest's goes on
+		if (ends) {
+			game.scripts.clear();
+			game.Turns(queue, now, 10);
+			CHECK((game.quests[SIDE].done == std::set<std::uint16_t>{ 40, 100, 120, 200 }));
+			const auto order = game.Order();
+			CHECK(std::ranges::find(order, 40) < std::ranges::find(order, 200));
+		} else {
+			game.Turns(queue, now, 90);  // 10 s and 45 s
+			CHECK(std::ranges::count(game.Order(), 200) == 0);
+			game.Turns(queue, now, 30);
+			CHECK(std::ranges::count(game.Order(), 200) == 1);
+		}
+		CHECK(queue.Size() == 0);
+	}
+}
+
+TEST("stage queue: a friend blows up the submarine, our player's own blast never comes, and the quest goes on")
+{
+	constexpr std::uint32_t MS02 = 0x000229F7;  // Here There Be Monsters
+	// Live beside the friend, live far from them, and caught up by a player who joins (or loads a save) after it.
+	for (const auto& situation : { StageRules::Situation{ .sharedStory = true, .live = true, .nearFriend = true },
+			 StageRules::Situation{ .sharedStory = true, .live = true }, StageRules::Situation{ .sharedStory = true } }) {
+		FakeGame game;
+		game.quests[MS02].current = 5;
+		int blasts = 0;
+		game.onStage = [&](std::uint32_t a_quest, std::uint16_t a_stage) { blasts += a_quest == MS02 && a_stage == 7 ? 1 : 0; };
+		StageLog::Queue queue;
+		for (const std::uint16_t stage : std::initializer_list<std::uint16_t>{ 1000, 7, 900 }) {
+			const auto verdict = StageRules::Judge(StageRules::Find(StageRules::File::kFallout4, MS02, stage), situation);
+			game.verdicts[{ MS02, stage }] = verdict == StageRules::Verdict::kSkip ? StageLog::Set::kSkipped : StageLog::Set::kSet;
+			CHECK(queue.Add(MS02, stage));
+		}
+		auto now = Start();
+		game.Run(queue, now);
+		CHECK(blasts == 0);
+		CHECK((game.set == std::vector<Stage>{ { MS02, 900 }, { MS02, 1000 } }));
+		CHECK(queue.Size() == 0);
+		// Not marked done either: our own player can still make the same choice.
+		CHECK(!game.quests[MS02].done.contains(7));
+		game.SetStage(MS02, 7);
+		CHECK(blasts == 1);
+	}
+}
+
+TEST("stage log: a quest cut short here is completed only as a run-once main quest with one ending this game went past (StoppedAs)")
+{
+	using namespace StageLog;
+	const auto quest = [](bool a_wentPast) {
+		return std::vector<StoppedStage>{ { .index = 25, .done = true }, { .index = 65, .completes = true, .completesHere = true }, { .index = 200, .done = a_wentPast },
+			{ .index = 1000, .done = true, .shutsDown = true } };
+	};
+	const std::set<std::uint16_t> missed{ 30, 65 };
+	CHECK(StoppedAs(quest(true), missed, true, MAIN_QUEST) == Stopped::kComplete);
+	CHECK(StoppedAs(quest(true), { 30 }, true, MAIN_QUEST) == Stopped::kNothing);
+	CHECK(StoppedAs(quest(true), missed, false, MAIN_QUEST) == Stopped::kRunsAgain);
+	CHECK(StoppedAs(quest(true), missed, true, 2) == Stopped::kNotMain);     // BoS202, closed by its faction's kick-out
+	CHECK(StoppedAs(quest(false), missed, true, MAIN_QUEST) == Stopped::kNotPast);  // MQ206, stopped by the Minutemen's way in
+	auto fails = quest(true);
+	fails.push_back({ .index = 750, .fails = true });
+	CHECK(StoppedAs(fails, missed, true, MAIN_QUEST) == Stopped::kOtherEnds);
+	auto twoEnds = quest(true);
+	twoEnds.push_back({ .index = 80, .completes = true });
+	CHECK(StoppedAs(twoEnds, missed, true, MAIN_QUEST) == Stopped::kOtherEnds);
+	auto last = quest(true);
+	last.back().completes = true;  // a Complete Quest entry on the shutdown stage is no second ending
+	CHECK(StoppedAs(last, missed, true, MAIN_QUEST) == Stopped::kComplete);
+	auto unmet = quest(true);
+	unmet[1].completesHere = false;
+	CHECK(StoppedAs(unmet, missed, true, MAIN_QUEST) == Stopped::kConditions);
+
+	StoppedShort shortOnes;
+	CHECK(shortOnes.TakeNews() == nullptr);
+	CHECK(!shortOnes.Told(1, 65, true, true, false));   // it runs
+	CHECK(!shortOnes.Told(1, 65, false, false, false));  // it never ran here
+	CHECK(!shortOnes.Told(1, 65, false, true, true));   // done here
+	CHECK(shortOnes.TakeNews() == nullptr);
+	CHECK(shortOnes.Told(1, 30, false, true, false));
+	CHECK(!shortOnes.Told(1, 65, false, true, false));
+	const auto news = shortOnes.TakeNews();
+	REQUIRE(news != nullptr);
+	CHECK(news->at(1) == missed);
+	CHECK(shortOnes.TakeNews() == nullptr);
 }

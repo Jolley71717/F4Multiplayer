@@ -35,8 +35,6 @@ ae_id	source	name	group	og_id	how	differs	where
 2195060	commonlib	PowerUtils::ItemIsPowerReceiver	a	210626	CommonLibF4's old-gen number		
 2195073	commonlib	SplineUtils::ConnectSpline	a	59311	CommonLibF4's old-gen number		
 2195078	commonlib	PowerUtils::ItemIsPowerConnection	a	17704	CommonLibF4's old-gen number		
-2195119	commonlib	Workshop::SetSelectedEditItem	a	2562	CommonLibF4's old-gen number		
-2195134	commonlib	Workshop::StartWorkshop	a	171771	CommonLibF4's old-gen number		
 2195135	commonlib	Workshop::RequestExitWorkshop	a	209891	CommonLibF4's old-gen number		
 2195643	commonlib	Workshop::PlacementItemData::Set	a	1460935	CommonLibF4's old-gen number		
 2195747	commonlib	hkReferencedObject::RemoveReference	a	1379897	CommonLibF4's old-gen number		
@@ -58,6 +56,7 @@ ae_id	source	name	group	og_id	how	differs	where
 2200939	commonlib	TESObjectREFR::GetInventoryObjectCount	a	333415	CommonLibF4's old-gen number		
 2200996	commonlib	TESObjectREFR::GetItemCount	a	635042	CommonLibF4's old-gen number		
 2201071	commonlib	TESObjectREFR::UpdateReference3D	a	1568075	CommonLibF4's old-gen number		
+2201082	commonlib	TESObjectREFR::FindReferenceFor3D	a	766937	CommonLibF4's old-gen number		
 2201134	commonlib	TESObjectREFR::SetAngleOnReference	a	1049748	CommonLibF4's old-gen number		
 2201138	commonlib	TESObjectREFR::SetLocationOnReference	a	1101832	CommonLibF4's old-gen number		
 2201149	commonlib	TESObjectREFR::MoveRefToNewSpace	a	629658	CommonLibF4's old-gen number		
@@ -98,7 +97,9 @@ ae_id	source	name	group	og_id	how	differs	where
 2223204	commonlib	GameMenuBase::SetIsTopButtonBar	a	1367353	CommonLibF4's old-gen number		
 2223205	commonlib	GameMenuBase::OnMenuDisplayStateChanged	a	1274450	CommonLibF4's old-gen number		
 2224955	commonlib	WorkbenchMenuBase::UpdateOptimizedAutoBuildInv	a	769581	CommonLibF4's old-gen number		
+2227673	commonlib	RadioManager::EnablePlayerRadio	a	653012	CommonLibF4's old-gen number		
 2228080	commonlib	BGSSaveLoadManager::QueueSaveLoadTask	a	1487308	CommonLibF4's old-gen number		
+2228956	commonlib	Main::WorldRootCamera	a	384264	CommonLibF4's old-gen number		
 2229302	commonlib	TaskQueueInterface::QueueRebuildBendableSpline	a	198419	CommonLibF4's old-gen number		
 2229668	commonlib	Actor::GetGhost	a	1298473	CommonLibF4's old-gen number		
 2229674	commonlib	Actor::GetSex	a	1216256	CommonLibF4's old-gen number		
@@ -107,8 +108,10 @@ ae_id	source	name	group	og_id	how	differs	where
 2230013	commonlib	Actor::IsFollowing	a	629579	CommonLibF4's old-gen number		
 2230668	commonlib	bhkPickData::ctor	a	526783	CommonLibF4's old-gen number		
 2231227	commonlib	Actor::StopInteractingQuick	a	129904	CommonLibF4's old-gen number		
+2231230	commonlib	Actor::GetMountHandle	a	313362	CommonLibF4's old-gen number		
 2231395	commonlib	ActorEquipManager::UnequipObject	a	1292493	CommonLibF4's old-gen number		
 2231704	commonlib	AIProcess::SetupSpecialIdle	a	1446774	CommonLibF4's old-gen number		
+2231705	commonlib	AIProcess::StopCurrentIdle	a	434460	CommonLibF4's old-gen number		
 2231757	commonlib	AIProcess::IsWeaponSubgraphFinishedLoading	a	320183	CommonLibF4's old-gen number		
 2232986	commonlib	PlayerCharacter::IsGodMode	a	1032309	CommonLibF4's old-gen number		
 2233004	commonlib	PlayerCharacter::HasLOSToTarget	a	449775	CommonLibF4's old-gen number		
@@ -117,17 +120,22 @@ ae_id	source	name	group	og_id	how	differs	where
 2233203	commonlib	PlayerCharacter::ShowPipboyLight	a	1304102	CommonLibF4's old-gen number		
 2236622	commonlib	bhkPickData::SetStartEnd	a	747470	CommonLibF4's old-gen number		
 2236659	commonlib	Explosion::GetActorOwner	a	551996	CommonLibF4's old-gen number		
+2248421	commonlib	PlayerCamera::QCameraEquals	a	839543	CommonLibF4's old-gen number		
 2248537	commonlib	Console::ExecuteCommand	a	1061864	CommonLibF4's old-gen number		
 2248593	commonlib	ConsoleLog::AddString	a	764	CommonLibF4's old-gen number		
+2248740	commonlib	FavoritesManager::HandleEvent	a	1049251	CommonLibF4's old-gen number		
 2248840	commonlib	HUDMenuUtils::GetGameplayHUDColor	a	34363	CommonLibF4's old-gen number		
 2249456	commonlib	MessageMenuManager::Create	a	89563	CommonLibF4's old-gen number		
 2249707	commonlib	UIUtils::PlayMenuSound	a	1227993	CommonLibF4's old-gen number		
+2256377	commonlib	hknpSphereShape::CreateSphereShape	a	1116388	CommonLibF4's old-gen number		
 2267042	commonlib	BSSoundHandle::Play	a	384073	CommonLibF4's old-gen number		
 2267045	commonlib	BSSoundHandle::Stop	a	1340948	CommonLibF4's old-gen number		
 2267046	commonlib	BSSoundHandle::IsPlaying	a	1514207	CommonLibF4's old-gen number		
+2267047	commonlib	BSSoundHandle::IsPaused	a	543387	CommonLibF4's old-gen number		
 2267048	commonlib	BSSoundHandle::IsValid	a	1154607	CommonLibF4's old-gen number		
 2267051	commonlib	BSSoundHandle::IsEnvelopeLoop	a	529498	CommonLibF4's old-gen number		
 2267053	commonlib	BSSoundHandle::SetOutputModel	a	170407	CommonLibF4's old-gen number		
+2267062	commonlib	BSSoundHandle::GetDuration	a	1192939	CommonLibF4's old-gen number		
 2267064	commonlib	BSSoundHandle::SetPosition	a	1538508	CommonLibF4's old-gen number		
 2267066	commonlib	BSSoundHandle::SetObjectToFollow	a	1179144	CommonLibF4's old-gen number		
 2267076	commonlib	BSSoundHandle::FadeOutAndRelease	a	260328	CommonLibF4's old-gen number		
@@ -150,18 +158,21 @@ ae_id	source	name	group	og_id	how	differs	where
 2269490	commonlib	BSResource::GetOrCreateStream	a	1143155	CommonLibF4's old-gen number		
 2269806	commonlib	NiMatrix3::ToEulerAnglesXYZ	a	34114	CommonLibF4's old-gen number		
 2270101	commonlib	NiAVObject::Update	a	121052	CommonLibF4's old-gen number		
+2274858	commonlib	BSUtilities::GetFlattenedBoneTree	a	1539401	CommonLibF4's old-gen number		
 2275154	commonlib	BSModelDB::Demand2	a	1225688	CommonLibF4's old-gen number		
 2277671	commonlib	hknpBSWorld::SetBodyLinearVelocity	a	1552859	CommonLibF4's old-gen number		
 2277672	commonlib	hknpBSWorld::SetBodyAngularVelocity	a	1020581	CommonLibF4's old-gen number		
 2277728	commonlib	bhkWorld::Activate	a	1207639	CommonLibF4's old-gen number		
 2277730	commonlib	bhkWorld::EnableCollision	a	50037	CommonLibF4's old-gen number		
 2277762	commonlib	bhkPickData::GetBody	a	1223055	CommonLibF4's old-gen number		
+2277763	commonlib	bhkPickData::GetNiAVObject	a	863406	CommonLibF4's old-gen number		
 2277770	commonlib	bhkPickData::HasHit	a	1181584	CommonLibF4's old-gen number		
 2277771	commonlib	bhkPickData::GetHitFraction	a	476687	CommonLibF4's old-gen number		
 2277913	commonlib	bhkNPCollisionObject::SetMotionType	a	200912	CommonLibF4's old-gen number		
 2277926	commonlib	bhkNPCollisionObject::GetBody	a	1127049	CommonLibF4's old-gen number		
 2277928	commonlib	bhkNPCollisionObject::GetBodyId	a	1286222	CommonLibF4's old-gen number		
 2277944	commonlib	bhkNPCollisionObject::GetTransform	a	1508189	CommonLibF4's old-gen number		
+2277945	commonlib	bhkNPCollisionObject::SetTransform	a	178085	CommonLibF4's old-gen number		
 2277997	commonlib	bhkWorld::IsBodyAdded	a	1062018	CommonLibF4's old-gen number		
 2284723	commonlib	GFx::CreateMovie	a	912291	CommonLibF4's old-gen number		
 2284766	commonlib	UI::RegisterMenu	a	1519575	CommonLibF4's old-gen number		
@@ -195,6 +206,7 @@ ae_id	source	name	group	og_id	how	differs	where
 2314437	commonlib	BSScript_Object::DecRef	a	541793	CommonLibF4's old-gen number		
 2314680	commonlib	BSScript_Internal_Stack::GetPageForFrame	a	1429302	CommonLibF4's old-gen number		
 2314681	commonlib	BSScript_Internal_Stack::GetStackFrameVariable	a	897539	CommonLibF4's old-gen number		
+2316324	commonlib	BSShaderTextureSet::CreateObject	a	993063	CommonLibF4's old-gen number		
 2661402	commonlib	TESFullName::SparseFullNameMap	a	226372	CommonLibF4's old-gen number		
 2662368	commonlib	TESNPC::AlternateHeadPartListMap	a	1306546	CommonLibF4's old-gen number		
 2666307	commonlib	BSTimer::QGlobalTimeMultiplier	a	365546	CommonLibF4's old-gen number		
@@ -202,6 +214,7 @@ ae_id	source	name	group	og_id	how	differs	where
 2667999	commonlib	BSScaleformManager::FileUncacheOnMenuOpen	a	454316	CommonLibF4's old-gen number		
 2697802	commonlib	BGSSaveLoadManager::Singleton	a	1247320	CommonLibF4's old-gen number		
 2698044	commonlib	TES::Singleton	a	1194835	CommonLibF4's old-gen number		
+2698072	commonlib	PlayerCharacter::GetPlayerHandle	a	522947	CommonLibF4's old-gen number		
 2698331	commonlib	TaskQueueInterface::Singleton	a	7491	CommonLibF4's old-gen number		
 2698609	commonlib	AITimer::fTimer	a	936770	CommonLibF4's old-gen number		
 2701704	commonlib	SubtitleManager::RWLock	a	589656	CommonLibF4's old-gen number		
@@ -251,51 +264,56 @@ ae_id	source	name	group	og_id	how	differs	where
 4799307	commonlib	ControlMap::Singleton	a	325206	CommonLibF4's old-gen number		
 4807767	commonlib	BSInputDeviceManager::Singleton	a	1284221	CommonLibF4's old-gen number		
 4818455	commonlib	RTDynamicCast	a	84112	CommonLibF4's old-gen number		
-48089	plugin	ACTOR_KEYWORD_VTABLE	a	48089	same ID in old-gen's Address Library		src/game/WorkshopSync.cpp:9217
-474811	plugin	PRELOAD_PA_EXIT	a	474811	same ID in old-gen's Address Library		src/game/Equipment.cpp:74
-1398770	plugin	PRELOAD_PA_ENTER	a	1398770	same ID in old-gen's Address Library		src/game/Equipment.cpp:102
-1455516	plugin	ACTOR_VTABLE	a	1455516	same ID in old-gen's Address Library		src/game/WorkshopSync.cpp:10090
-1493042	plugin	REF_VALUE_VTABLE	a	1493042	same ID in old-gen's Address Library		src/game/WorkshopSync.cpp:9139
+48089	plugin	ACTOR_KEYWORD_VTABLE	a	48089	same ID in old-gen's Address Library		src/game/WorkshopSync.cpp:10539
+474811	plugin	PRELOAD_PA_EXIT	a	474811	same ID in old-gen's Address Library		src/game/Equipment.cpp:75
+519904	plugin	ACTOR_STATE_VTABLE	a	519904	same ID in old-gen's Address Library		src/game/Equipment.cpp:3644
+1398770	plugin	PRELOAD_PA_ENTER	a	1398770	same ID in old-gen's Address Library		src/game/Equipment.cpp:103
+1455516	plugin	ACTOR_VTABLE	a	1455516	same ID in old-gen's Address Library		src/game/WorkshopSync.cpp:11465
+1493042	plugin	REF_VALUE_VTABLE	a	1493042	same ID in old-gen's Address Library		src/game/WorkshopSync.cpp:10461
 2188681	plugin		a	967277	CommonLibF4's old-gen number		src/oldgame/Engine.h:17
 2189244	plugin		a	147297	CommonLibF4's old-gen number		src/game/InventoryNow.cpp:55
-2189352	plugin	SET_CONVEYOR_BELT	c	1134005	low: sig	size 301->65, calls 5->2, offsets	src/game/WorkshopSync.cpp:1212
-2189353	plugin	CONVEYOR_BELT_RUNS	c		no match		src/game/WorkshopSync.cpp:1211
-2189355	plugin	FIND_CONVEYOR_BELT	b	1410102	high: sig		src/game/WorkshopSync.cpp:1210
+2189352	plugin	SET_CONVEYOR_BELT	c	1134005	low: sig	size 301->65, calls 5->2, offsets	src/game/WorkshopSync.cpp:1384
+2189353	plugin	CONVEYOR_BELT_RUNS	c		no match		src/game/WorkshopSync.cpp:1383
+2189355	plugin	FIND_CONVEYOR_BELT	b	1410102	high: sig		src/game/WorkshopSync.cpp:1382
+2190115	plugin		b	772604	high: graph*	calls 7->9	src/trace/Probes.h:365
 2190170	plugin		b	1165459	high: graph*	calls 5->7	src/game/InventoryNow.cpp:71
 2190331	plugin	LEV_CREA_MODIFIER	b	1578631	high: sig		src/game/RollHook.cpp:45
 2190356	plugin	EXTRA_ENCOUNTER_ZONE	b	1520699	high: bytes+sig		src/game/RollHook.cpp:40
 2190483	plugin	SET_MODEL_SWAP	b	900091	medium: graph	calls 5->6	src/game/Destructibles.cpp:44
 2190518	plugin	GET_HEALTH	b	1025343	high: bytes+sig		src/game/Destructibles.cpp:39
 2190519	plugin	SET_HEALTH	b	759738	medium: graph	calls 4->6	src/game/Destructibles.cpp:41
-2190600	plugin	GET_POWER_ARMOR_HANDLE	b	606934	high: bytes+sig		src/game/Equipment.cpp:69
-2190605	plugin	GET_POWER_ARMOR_STATE	b	1297723	high: graph*		src/game/Equipment.cpp:71
-2190653	plugin	OVERRIDE_ESSENTIAL	b	328650	medium: graph	calls 4->6	src/game/Puppets.cpp:1128
-2190654	plugin		b	408037	medium: graph	calls 4->6	src/game/WorldSync.cpp:4207
+2190600	plugin	GET_POWER_ARMOR_HANDLE	b	606934	high: bytes+sig		src/game/Equipment.cpp:70
+2190605	plugin	GET_POWER_ARMOR_STATE	b	1297723	high: graph*		src/game/Equipment.cpp:72
+2190653	plugin	OVERRIDE_ESSENTIAL	b	328650	medium: graph	calls 4->6	src/game/Puppets.cpp:1141
+2190654	plugin		b	408037	medium: graph	calls 4->6	src/game/WorldSync.cpp:4856
 2190664	plugin		b	516776	high: sig+string	calls 604->646, offsets	src/game/ItemRollHook.cpp:37
-2190936	plugin	GET_EXTRA_DATA	c	775868	low: sig	calls 6->2, offsets	src/game/Equipment.cpp:76
+2190936	plugin	GET_EXTRA_DATA	c	775868	low: sig	calls 6->2, offsets	src/game/Equipment.cpp:77
 2190971	plugin	REMOVE_EXTRA	b	76237	high: graph*	size 82->151, offsets	src/game/Destructibles.cpp:46
-2191466	plugin	ANIM_GRAPH_PRELOAD_READY	b	580460	high: sig		src/game/Equipment.cpp:75
+2191466	plugin	ANIM_GRAPH_PRELOAD_READY	b	580460	high: sig		src/game/Equipment.cpp:76
 2191991	plugin	QUEUE_RELEASE	c		no match		src/game/ExitTexture.cpp:18
-2192002	plugin		b	391526	high: sig+vtable	size 402->516, calls 6->5, offsets	src/game/Face.cpp:38
+2192002	plugin		b	391526	high: sig+vtable	size 402->516, calls 6->5, offsets	src/game/Face.cpp:39
 2192301	plugin		a	500304	CommonLibF4's old-gen number		src/game/ItemRollHook.cpp:37
 2192671	plugin	GET_DESTRUCTIBLE	b	65291	high: sig	offsets	src/game/Destructibles.cpp:37
 2192683	plugin	APPLY_DAMAGE_STAGE	b	1382943	high: graph*		src/game/Destructibles.cpp:49
 2192700	plugin	CLEAR_DESTRUCTION	b	1163157	high: graph*		src/game/Destructibles.cpp:54
+2192791	plugin	OPEN_CLOSE_ACTIVATE	b	767629	high: sig	size 1030->1459, calls 27->33, offsets	src/game/WorkshopSync.cpp:13465
 2192884	plugin		b	382446	high: sig	calls 46->45, offsets	src/game/ItemRollHook.cpp:37
 2192891	plugin	NPC_LEVEL	a	151866	CommonLibF4's old-gen number		src/game/ItemRollHook.cpp:57
-2193008	plugin	CONTAINER_CAN_HOLD_FORM	a	713551	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:4047
+2193008	plugin	CONTAINER_CAN_HOLD_FORM	a	713551	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:4503
 2193092	plugin		a	796114	CommonLibF4's old-gen number		src/oldgame/Engine.h:27
+2193107	plugin		a	1535959	CommonLibF4's old-gen number		src/game/FormTypeGuard.cpp:23
 2193111	plugin	REMOVE_FROM_DATA_STRUCTURES	b	1256105	high: sig	calls 9->8	src/game/SaveGuard.cpp:64
 2193205	plugin	FORMS_MAP_REMOVE	b	398474	medium: graph	size 365->258, calls 2->1, offsets	src/game/SaveGuard.cpp:68
 2193259	plugin	CALCULATE_LIST	a	603811	CommonLibF4's old-gen number		src/game/ItemRollHook.cpp:51
 2193273	plugin		b	1351137	high: graph	offsets	src/game/ItemRollHook.cpp:64
 2194033	plugin	REMOVE_ALL_AGENTS	c	385955	low: graph		src/game/ExitInventory.cpp:17
 2194154	plugin	LIST_DESTRUCTOR	c		no match		src/game/ExitInventory.cpp:16
-2194741	plugin	POWER_ARMOR_FURNITURE_KEYWORD	b	788741	high: graph*		src/game/Equipment.cpp:46
-2194744	plugin	POWER_ARMOR_FRAME_KEYWORD	b	256520	high: graph*		src/game/Equipment.cpp:47
-2194755	plugin	POWER_ARMOR_RACE	b	761167	high: graph*		src/game/Equipment.cpp:49
-2194757	plugin	POWER_ARMOR_DEFAULT_FRAME	b	933667	medium: graph		src/game/Equipment.cpp:48
-2194879	plugin	FIND_NEARBY_WORKSHOP	b	592127	high: sig		src/game/WorkshopSync.cpp:11668
+2194741	plugin	POWER_ARMOR_FURNITURE_KEYWORD	b	788741	high: graph*		src/game/Equipment.cpp:47
+2194744	plugin	POWER_ARMOR_FRAME_KEYWORD	b	256520	high: graph*		src/game/Equipment.cpp:48
+2194755	plugin	POWER_ARMOR_RACE	b	761167	high: graph*		src/game/Equipment.cpp:50
+2194757	plugin	POWER_ARMOR_DEFAULT_FRAME	b	933667	medium: graph		src/game/Equipment.cpp:49
+2194879	plugin	FIND_NEARBY_WORKSHOP	b	592127	high: sig		src/game/WorkshopSync.cpp:13152
+2194880	plugin		b	937340	high: sig		src/game/WorkshopSync.cpp:13211
 2194882	plugin		b	751157	high: graph*		src/game/WorkshopResources.cpp:284
 2194883	plugin		b	923535	high: graph*		src/game/WorkshopResources.cpp:285
 2194884	plugin		b	1096455	high: graph*		src/game/WorkshopResources.cpp:286
@@ -309,140 +327,171 @@ ae_id	source	name	group	og_id	how	differs	where
 2194894	plugin		b	882323	high: graph*		src/game/WorkshopResources.cpp:294
 2194895	plugin		b	350226	high: graph*		src/game/WorkshopResources.cpp:295
 2194896	plugin		b	691945	high: sig		src/game/WorkshopResources.cpp:296
-2194899	plugin	WORKSHOP_REPAIR	b	243380	high: sig		src/game/WorkshopSync.cpp:4090
-2194909	plugin	FOREGROUND_JOB	b	882546	medium: graph	size 177->263, calls 4->3, offsets	src/game/WorkshopSync.cpp:4016
-2194916	plugin	IS_POWERED	b	1546240	high: graph*	size 142->206, calls 5->8, offsets	src/game/WorkshopSync.cpp:1195
-2194958	plugin	WORKSHOP_CAN_SELECT_REF	b	1229851	high: sig		src/game/WorkshopSync.cpp:3989
-2194959	plugin	CAN_SCRAP_REF	b	431436	high: bytes+sig		src/game/WorkshopSync.cpp:349
-2194963	plugin	CAN_STORE_PLACEMENT_ITEM	b	1188514	medium: graph	size 114->244, calls 2->1, offsets	src/game/WorkshopSync.cpp:3937
-2194964	plugin	CAN_SELECT_PLACEMENT_REF	b	1534132	medium: graph	size 114->244, calls 2->1, offsets	src/game/WorkshopSync.cpp:3990
-2194966	plugin	REQUEST_SCRAP_PLACEMENT_ITEM	b	1292439	medium: graph	size 123->209, calls 3->2, offsets	src/game/WorkshopSync.cpp:3947
-2194972	plugin	SET_IS_WORKSHOP_ITEM	b	1064601	high: sig		src/game/WorkshopSync.cpp:4063
-2194973	plugin	GET_WORKSHOP	b	266741	high: graph*		src/game/WorkshopSync.cpp:3834
+2194899	plugin	WORKSHOP_REPAIR	b	243380	high: sig		src/game/WorkshopSync.cpp:4546
+2194903	plugin		b	1331715	high: sig		src/game/WorkshopSync.cpp:13211
+2194909	plugin	FOREGROUND_JOB	b	882546	medium: graph	size 177->263, calls 4->3, offsets	src/game/WorkshopSync.cpp:4472
+2194916	plugin	IS_POWERED	b	1546240	high: graph*	size 142->206, calls 5->8, offsets	src/game/WorkshopSync.cpp:1367
+2194958	plugin	WORKSHOP_CAN_SELECT_REF	b	1229851	high: sig		src/game/WorkshopSync.cpp:4445
+2194959	plugin	CAN_SCRAP_REF	b	431436	high: bytes+sig		src/game/WorkshopSync.cpp:385
+2194963	plugin	CAN_STORE_PLACEMENT_ITEM	b	1188514	medium: graph	size 114->244, calls 2->1, offsets	src/game/WorkshopSync.cpp:4393
+2194964	plugin	CAN_SELECT_PLACEMENT_REF	b	1534132	medium: graph	size 114->244, calls 2->1, offsets	src/game/WorkshopSync.cpp:4446
+2194966	plugin	REQUEST_SCRAP_PLACEMENT_ITEM	b	1292439	medium: graph	size 123->209, calls 3->2, offsets	src/game/WorkshopSync.cpp:4403
+2194972	plugin	SET_IS_WORKSHOP_ITEM	b	1064601	high: sig		src/game/WorkshopSync.cpp:4519
+2194973	plugin	GET_WORKSHOP	b	266741	high: graph*		src/game/WorkshopSync.cpp:4287
 2194977	plugin		b	957664	high: graph*	size 306->498, calls 7->6, offsets	src/game/Storage.cpp:550
-2194980	plugin	WORKSHOP_GET_RECIPE	b	398065	high: graph*	size 55->148	src/game/WorkshopSync.cpp:4095
-2194984	plugin	RECALCULATE_RESOURCES	b	730242	high: graph*	size 1058->1371, calls 16->18, offsets	src/game/WorkshopSync.cpp:4085
-2194985	plugin	CALCULATE_POWER_RATING	b	63358	high: sig		src/game/WorkshopSync.cpp:4084
-2194992	plugin	ALL_WORKSHOPS_ARRAY	a	1151810	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:9147
-2194996	plugin	EXTRA_ADD_ITEM	b	1030944	high: sig		src/game/WorkshopSync.cpp:4081
-2194997	plugin	REMOVE_GRID_ITEM	b	1456203	high: graph	calls 23->26, offsets	src/game/WorkshopSync.cpp:1189
-2194998	plugin	ADD_CONNECTION	b	523652	medium: graph	calls 31->26, offsets	src/DevCommands.cpp:3964
-2195009	plugin	USE_DELETED_ITEM	c		no match		src/game/WorkshopSync.cpp:3980
+2194980	plugin	WORKSHOP_GET_RECIPE	b	398065	high: graph*	size 55->148	src/game/WorkshopSync.cpp:4551
+2194984	plugin	RECALCULATE_RESOURCES	b	730242	high: graph*	size 1058->1371, calls 16->18, offsets	src/game/WorkshopSync.cpp:4541
+2194985	plugin	CALCULATE_POWER_RATING	b	63358	high: sig		src/game/WorkshopSync.cpp:4540
+2194992	plugin	ALL_WORKSHOPS_ARRAY	a	1151810	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:10469
+2194996	plugin	EXTRA_ADD_ITEM	b	1030944	high: sig		src/game/WorkshopSync.cpp:4537
+2194997	plugin	REMOVE_GRID_ITEM	b	1456203	high: graph	calls 23->26, offsets	src/game/WorkshopSync.cpp:1361
+2194998	plugin	ADD_CONNECTION	b	523652	high: graph	calls 31->26, offsets	src/DevCommands.cpp:4064
+2195009	plugin	USE_DELETED_ITEM	c		no match		src/game/WorkshopSync.cpp:4436
 2195029	plugin	ADD_OTHER_CONTAINERS	b	190731	high: graph		src/game/Storage.cpp:118
-2195055	plugin	MAKE_REFERENCE_STATIC	b	641794	high: sig	calls 30->29, offsets	src/game/WorkshopSync.cpp:4077
-2195056	plugin	ITEM_NEEDS_REPAIR	b	773277	high: sig		src/game/WorkshopSync.cpp:4144
-2195071	plugin	SHAPE_WIRE	b	1150803	high: sig		src/game/WorkshopSync.cpp:4105
-2195074	plugin		a	750682	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:1192
-2195079	plugin	ITEM_GENERATES_POWER	b	1068273	high: graph*		src/game/WorkshopSync.cpp:1197
-2195088	plugin	UPDATE_MOVING_WIRELESS	b	958345	high: graph*	calls 34->35, offsets	src/game/WorkshopSync.cpp:4111
-2195102	plugin	ESTABLISH_TERMINAL_LINKS	b	608512	high: graph	size 1268->1670, calls 29->40, offsets	src/game/WorkshopSync.cpp:4082
-2195106	plugin	BUDGET_INITIALIZE	c		no match		src/game/WorkshopSync.cpp:4072
-2195107	plugin	BUDGET_ADD_OBJECT	b	1002706	high: graph	size 335->427, calls 6->5, offsets	src/game/WorkshopSync.cpp:4064
-2195108	plugin	BUDGET_REMOVE_OBJECT	b	1161918	high: graph*	size 355->450, calls 6->5, offsets	src/game/WorkshopSync.cpp:4065
+2195055	plugin	MAKE_REFERENCE_STATIC	b	641794	high: sig	calls 30->29, offsets	src/game/WorkshopSync.cpp:4533
+2195056	plugin	ITEM_NEEDS_REPAIR	b	773277	high: sig		src/game/WorkshopSync.cpp:4607
+2195071	plugin	SHAPE_WIRE	b	1150803	high: sig		src/game/WorkshopSync.cpp:4561
+2195074	plugin		a	750682	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:1364
+2195079	plugin	ITEM_GENERATES_POWER	b	1068273	high: graph*		src/game/WorkshopSync.cpp:1369
+2195088	plugin	UPDATE_MOVING_WIRELESS	b	958345	high: graph*	calls 34->35, offsets	src/game/WorkshopSync.cpp:4567
+2195102	plugin	ESTABLISH_TERMINAL_LINKS	b	608512	high: graph	size 1268->1670, calls 29->40, offsets	src/game/WorkshopSync.cpp:4538
+2195106	plugin	BUDGET_INITIALIZE	c		no match		src/game/WorkshopSync.cpp:4528
+2195107	plugin	BUDGET_ADD_OBJECT	b	1002706	high: graph	size 335->427, calls 6->5, offsets	src/game/WorkshopSync.cpp:4520
+2195108	plugin	BUDGET_REMOVE_OBJECT	b	1161918	high: graph*	size 355->450, calls 6->5, offsets	src/game/WorkshopSync.cpp:4521
 2195116	plugin	COLLECT_LINKED	b	911327	high: graph*	size 385->507, calls 8->7, offsets	src/game/Storage.cpp:119
 2195117	plugin		b	804418	high: graph*	offsets	src/game/Storage.cpp:1574
-2195122	plugin	DESTROY_ITEM	b	666921	high: graph*	offsets	src/game/WorkshopSync.cpp:3969
-2195123	plugin		b	798394	high: graph	size 1387->1972, calls 36->35, offsets	src/trace/Probes.h:406
-2195125	plugin	SCRAP_REFERENCE	a	636327	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:3958
-2195152	plugin		b	69261	high: sig	calls 107->109, offsets	src/trace/Probes.h:399
-2195155	plugin		a	1058211	CommonLibF4's old-gen number		src/trace/Probes.h:397
-2195158	plugin	SET_FURNITURE_USED	b	1093518	high: sig	size 153->280, offsets	src/game/WorkshopSync.cpp:4078
-2195179	plugin	IS_INTERACTION_BLOCKED	b	518905	high: graph		src/game/WorkshopSync.cpp:3932
-2195190	plugin	FIND_AND_REMOVE_HOLOTAPE	b	1271194	high: graph	size 263->535, calls 6->5, offsets	src/game/WorkshopSync.cpp:3976
-2195192	plugin	CAN_SCRAP_PLACEMENT_REF	c		no match		src/game/WorkshopSync.cpp:3946
-2195195	plugin	CAN_STORE_REF	b	829383	high: sig	size 405->701, calls 11->14, offsets	src/game/WorkshopSync.cpp:3939
-2195213	plugin	CHECK_SNAPPED_POWER	b	1169064	high: graph*	calls 33->38, offsets	src/game/WorkshopSync.cpp:4079
-2195286	plugin	DESTROYED_EVENT_SOURCE	b	563220	high: graph*	size 147->201, calls 7->9, offsets	src/game/WorkshopSync.cpp:4132
-2195288	plugin	MOVED_EVENT_SOURCE	b	1426604	high: graph	size 147->201, calls 7->9, offsets	src/game/WorkshopSync.cpp:4136
-2195289	plugin	PLACED_EVENT_SOURCE	b	1067439	high: graph	size 147->201, calls 7->9, offsets	src/game/WorkshopSync.cpp:4096
-2195312	plugin	PICK_WIRE	b	326169	high: graph	calls 18->22	src/game/WorkshopSync.cpp:3931
-2195314	plugin	PICK_GENERAL	b	1411424	high: graph	calls 18->22	src/game/WorkshopSync.cpp:3930
-2195501	plugin	STORE_ACCEPT	b	345412	high: sig+vtable		src/game/WorkshopSync.cpp:3968
-2195555	plugin	PLACEMENT_DATA_CLEAR	b	1395813	high: graph*	calls 9->7	src/game/WorkshopSync.cpp:4080
-2195584	plugin	WIRE_FILTER	b	1399046	medium: graph	size 385->572, calls 7->8, offsets	src/game/WorkshopSync.cpp:4035
-2195585	plugin	GENERAL_FILTER	b	1371490	high: sig	size 222->357, calls 9->8, offsets	src/game/WorkshopSync.cpp:4020
-2195603	plugin	SCRAP_ACCEPT	b	182732	high: sig+vtable	calls 25->24, offsets	src/game/WorkshopSync.cpp:3957
+2195119	plugin	SET_SELECTED_EDIT_ITEM	a	2562	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:4591
+2195122	plugin	DESTROY_ITEM	b	666921	high: graph*	offsets	src/game/WorkshopSync.cpp:4425
+2195123	plugin		b	798394	high: graph	size 1387->1972, calls 36->35, offsets	src/trace/Probes.h:412
+2195125	plugin	SCRAP_REFERENCE	a	636327	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:4414
+2195134	plugin	START_WORKSHOP	a	171771	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:13204
+2195152	plugin		b	69261	high: sig	calls 107->109, offsets	src/trace/Probes.h:405
+2195155	plugin		a	1058211	CommonLibF4's old-gen number		src/trace/Probes.h:403
+2195158	plugin	SET_FURNITURE_USED	b	1093518	high: sig	size 153->280, offsets	src/game/WorkshopSync.cpp:4534
+2195179	plugin	IS_INTERACTION_BLOCKED	b	518905	high: graph		src/game/WorkshopSync.cpp:4388
+2195190	plugin	FIND_AND_REMOVE_HOLOTAPE	b	1271194	high: graph	size 263->535, calls 6->5, offsets	src/game/WorkshopSync.cpp:4432
+2195192	plugin	CAN_SCRAP_PLACEMENT_REF	c		no match		src/game/WorkshopSync.cpp:4402
+2195195	plugin	CAN_STORE_REF	b	829383	high: sig	size 405->701, calls 11->14, offsets	src/game/WorkshopSync.cpp:4395
+2195213	plugin	CHECK_SNAPPED_POWER	b	1169064	high: graph*	calls 33->38, offsets	src/game/WorkshopSync.cpp:4535
+2195286	plugin	DESTROYED_EVENT_SOURCE	b	563220	high: graph*	size 147->201, calls 7->9, offsets	src/game/WorkshopSync.cpp:4595
+2195288	plugin	MOVED_EVENT_SOURCE	b	1426604	high: graph	size 147->201, calls 7->9, offsets	src/game/WorkshopSync.cpp:4599
+2195289	plugin	PLACED_EVENT_SOURCE	b	1067439	high: graph	size 147->201, calls 7->9, offsets	src/game/WorkshopSync.cpp:4552
+2195312	plugin	PICK_WIRE	b	326169	high: graph	calls 18->22	src/game/WorkshopSync.cpp:4387
+2195314	plugin	PICK_GENERAL	b	1411424	high: graph	calls 18->22	src/game/WorkshopSync.cpp:4386
+2195501	plugin	STORE_ACCEPT	b	345412	high: sig+vtable		src/game/WorkshopSync.cpp:4424
+2195555	plugin	PLACEMENT_DATA_CLEAR	b	1395813	high: graph*	calls 9->7	src/game/WorkshopSync.cpp:4536
+2195584	plugin	WIRE_FILTER	b	1399046	medium: graph	size 385->572, calls 7->8, offsets	src/game/WorkshopSync.cpp:4491
+2195585	plugin	GENERAL_FILTER	b	1371490	high: sig	size 222->357, calls 9->8, offsets	src/game/WorkshopSync.cpp:4476
+2195603	plugin	SCRAP_ACCEPT	b	182732	high: sig+vtable	calls 25->24, offsets	src/game/WorkshopSync.cpp:4413
 2196424	plugin		b	708775	high: graph		src/game/WorldClock.cpp:189
+2196835	plugin	START	b	654601	high: sig+vtable	calls 24->23	src/game/RadioHold.cpp:26
+2196836	plugin	END	b	786009	high: sig+vtable		src/game/RadioHold.cpp:27
+2196837	plugin	UPDATE	b	67337	high: sig+vtable	calls 13->12	src/game/RadioHold.cpp:28
 2197355	plugin		b	794080	high: sig		src/game/CellEffect.h:57
 2197525	plugin		b	1021923	high: sig		src/game/InventoryNow.cpp:70
 2198041	plugin	GET_MARKER_ENABLED	b	797927	high: graph*		src/game/BenchWatch.cpp:25
-2198054	plugin		a	37704	CommonLibF4's old-gen number		src/game/Equipment.cpp:3069
-2198253	plugin	SWITCH_LIGHT	b	1360621	high: bytes+sig		src/game/WorkshopSync.cpp:1204
-2198256	plugin	GENERATE_LIGHT	a	30546	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:3887
-2198689	plugin		b	1278339	high: vtable	calls 91->98, offsets	src/game/LoadStart.cpp:108
-2198691	plugin		b	232839	high: graph*	calls 14->20	src/game/LoadStart.cpp:66
-2198694	plugin		b	775690	high: sig+vtable		src/game/LoadStart.cpp:64
-2198765	plugin		b	1371762	high: bytes+sig		src/game/LoadStart.cpp:63
+2198054	plugin		a	37704	CommonLibF4's old-gen number		src/game/Equipment.cpp:3056
+2198253	plugin	SWITCH_LIGHT	b	1360621	high: bytes+sig		src/game/WorkshopSync.cpp:1376
+2198256	plugin	GENERATE_LIGHT	a	30546	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:4340
+2198378	plugin	IS_SWITCH	b	750140	high: bytes+sig		src/game/WorkshopSync.cpp:13459
+2198689	plugin		b	1278339	high: vtable	calls 91->98, offsets	src/game/LoadStart.cpp:109
+2198691	plugin		b	232839	high: graph*	calls 14->20	src/game/LoadStart.cpp:63
+2198694	plugin		b	775690	high: sig+vtable		src/game/LoadStart.cpp:66
+2198765	plugin		b	1371762	high: bytes+sig		src/game/LoadStart.cpp:65
 2198795	plugin		b	1297095	high: sig		src/game/InventoryNow.cpp:64
 2198917	plugin		b	1578899	high: string	calls 12->14, offsets	src/game/CellEffect.h:58
+2198956	plugin		b	752116	high: sig		src/game/MuzzleFlash.cpp:337
 2199472	plugin	ZONE_LEVEL	b	917456	high: sig		src/game/RollHook.cpp:43
 2199627	plugin	FIND_LOCATION_WITH_KEYWORD	b	1342993	high: sig		src/game/Storage.cpp:123
-2199663	plugin	ARE_LOCATIONS_LINKED	a	1248762	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:9144
-2200153	plugin		b	316802	high: sig		src/trace/Probes.h:340
-2200155	plugin		b	36819	high: sig+string	size 995->1326, calls 24->30, offsets	src/trace/Probes.h:393
+2199663	plugin	ARE_LOCATIONS_LINKED	a	1248762	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:10466
+2199915	plugin		c	149082	low: graph	size 234->471	src/game/StoryNatives.cpp:262
+2200153	plugin		b	316802	high: sig		src/trace/Probes.h:345
+2200155	plugin		b	36819	high: sig+string	size 995->1326, calls 24->30, offsets	src/trace/Probes.h:399
 2200243	plugin	CELL_OWN_ENCOUNTER_ZONE	b	710612	high: bytes+sig		src/game/RollHook.cpp:41
 2200352	plugin		b	1080467	high: graph*	size 2289->2866, calls 70->77, offsets	src/game/ItemRollHook.cpp:37
+2200580	plugin	CELL_DYNAMIC_NODE	b	321812	high: graph*	calls 1->0, offsets	src/game/PlacingPreview.cpp:20
 2200618	plugin		b	128520	high: sig	calls 51->56, offsets	src/game/ItemRollHook.cpp:37
-2200787	plugin		b	1179928	high: vtable	size 750->434, calls 13->8, offsets	src/trace/Probes.h:365
-2200857	plugin	REF_HAS_KEYWORD	b	56391	high: bytes+sig+vtable		src/game/WorkshopSync.cpp:9219
-2200873	plugin		b	478350	high: sig	size 240->166, calls 8->6	src/game/Downed.cpp:251
+2200787	plugin		b	1179928	high: vtable	size 750->434, calls 13->8, offsets	src/trace/Probes.h:371
+2200857	plugin	REF_HAS_KEYWORD	b	56391	high: bytes+sig+vtable		src/game/WorkshopSync.cpp:10541
+2200870	plugin	RIDE_OF	b	1290196	high: graph*		src/game/Downed.cpp:452
+2200873	plugin		b	478350	high: sig	size 240->166, calls 8->6	src/game/Downed.cpp:313
 2200878	plugin		c		no match		src/game/ItemRollHook.cpp:41
-2200919	plugin		a	943233	CommonLibF4's old-gen number		src/trace/Probes.h:389
+2200888	plugin		b	1125030	high: sig+vtable		src/game/RadioLayout.h:167
+2200919	plugin		a	943233	CommonLibF4's old-gen number		src/trace/Probes.h:395
 2200933	plugin		b	1079367	high: graph*	size 145->248, offsets	src/game/InventoryNow.cpp:21
-2200949	plugin		a	78185	CommonLibF4's old-gen number		src/trace/Probes.h:382
+2200949	plugin		a	78185	CommonLibF4's old-gen number		src/trace/Probes.h:388
 2200959	plugin	LEVELED_ENTRIES	b	69131	high: graph*	offsets	src/game/ItemRollHook.cpp:40
 2200961	plugin	INIT_INVENTORY	b	957249	high: graph*	size 564->823, calls 15->21, offsets	src/game/ItemRollHook.cpp:36
 2200985	plugin		a	685531	CommonLibF4's old-gen number		src/game/InventoryStacks.cpp:21
-2201003	plugin	REF_GET_VALUE	b	220647	high: sig+vtable		src/game/WorkshopSync.cpp:9141
+2201003	plugin	REF_GET_VALUE	b	220647	high: sig+vtable		src/game/WorkshopSync.cpp:10463
 2201013	plugin		b	670305	high: graph	size 924->573, calls 26->16, offsets	src/game/ItemRollHook.cpp:52
 2201126	plugin		a	1212056	CommonLibF4's old-gen number		src/oldgame/Engine.h:19
-2201146	plugin	IS_ACTIVATION_BLOCKED	b	407609	high: sig		src/game/WorkshopSync.cpp:11664
-2201147	plugin	ACTIVATE_REF	a	753531	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:11661
-2201151	plugin		c		no match		src/trace/Probes.h:395
+2201146	plugin		b	407609	high: sig		src/game/SafeSpots.cpp:70
+2201147	plugin	ACTIVATE_REF	a	753531	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:13145
+2201151	plugin		c		no match		src/trace/Probes.h:401
 2201152	plugin		b	195631	high: sig+vtable	calls 24->22, offsets	src/game/ItemRollHook.cpp:38
-2201162	plugin	GET_STARTING_POSITION	b	1228912	high: bytes+sig		src/game/RemotePlayers.cpp:1217
-2201206	plugin	UPDATE_DYNAMIC_NAVMESH	a	1518094	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:4083
+2201162	plugin	GET_STARTING_POSITION	b	1228912	high: bytes+sig		src/game/RemotePlayers.cpp:1244
+2201206	plugin	UPDATE_DYNAMIC_NAVMESH	a	1518094	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:4539
 2201330	plugin		b	1415541	high: sig	calls 22->21, offsets	src/game/ItemRollHook.cpp:52
-2201555	plugin	SEND_ACTIVATE	b	199175	high: graph*		src/game/WorkshopSync.cpp:11663
-2201591	plugin	SEND_GIVE_COMMAND	b	420514	high: graph*		src/game/WorkshopSync.cpp:9093
+2201555	plugin		b	199175	high: graph*		src/game/Lifts.cpp:206
+2201591	plugin	SEND_GIVE_COMMAND	b	420514	high: graph*		src/game/WorkshopSync.cpp:10415
 2201637	plugin	SEND_PLAIN	b	708603	high: sig		src/game/EventTap.cpp:20
 2201638	plugin	SEND_HITDATA	b	1133049	high: sig		src/game/EventTap.cpp:21
-2201647	plugin	SEND_TRANSFER_EVENT	b	387081	high: graph		src/game/WorkshopSync.cpp:9138
-2201668	plugin	SEND_OBJECT_LOADED	b	1022934	high: graph*		src/game/Equipment.cpp:53
+2201647	plugin	SEND_TRANSFER_EVENT	b	387081	high: graph		src/game/WorkshopSync.cpp:10460
+2201668	plugin	SEND_OBJECT_LOADED	b	1022934	high: graph*		src/game/Equipment.cpp:54
+2201862	plugin		a	540905	CommonLibF4's old-gen number		src/game/StoryNatives.cpp:579
+2201863	plugin		a	181651	CommonLibF4's old-gen number		src/game/StoryNatives.cpp:580
 2202308	plugin	NOTIFY	b	527425	high: graph*	calls 3->2	src/game/EventTap.cpp:19
 2202566	plugin	GET_MARKER_USER	b	1289825	high: sig		src/game/BenchWatch.cpp:26
-2202567	plugin	SET_MARKER_USED	b	132520	high: sig		src/game/Equipment.cpp:3068
-2202569	plugin	HAS_FREE_MARKER	b	157232	high: bytes+sig		src/game/Equipment.cpp:96
-2202574	plugin	HAS_USERS_OTHER_THAN	c	195577	low: graph	size 263->509, calls 6->10, offsets	src/game/Equipment.cpp:97
-2202623	plugin	SET_OWNER	b	750649	high: graph*	size 180->347, calls 5->4, offsets	src/game/Equipment.cpp:85
+2202567	plugin	SET_MARKER_USED	b	132520	high: sig		src/game/Equipment.cpp:3055
+2202569	plugin	HAS_FREE_MARKER	b	157232	high: bytes+sig		src/game/Equipment.cpp:97
+2202574	plugin	HAS_USERS_OTHER_THAN	c	195577	low: graph	size 263->509, calls 6->10, offsets	src/game/Equipment.cpp:98
+2202623	plugin	SET_OWNER	b	750649	high: graph*	size 180->347, calls 5->4, offsets	src/game/Equipment.cpp:86
 2202627	plugin	REF_ENCOUNTER_ZONE	a	1413642	CommonLibF4's old-gen number		src/game/RollHook.cpp:39
 2202630	plugin	CALC_LEVEL	c		no match		src/game/ItemRollHook.cpp:55
 2202656	plugin	IS_RESOLVED	b	544297	high: bytes+sig		src/game/RollHook.cpp:36
-2202691	plugin	GET_ENABLE_PARENT	b	1025526	high: graph*		src/game/EnableParents.h:23
-2202888	plugin	WORLD_CELL_AT	b	282116	high: sig		src/game/WorkshopSync.cpp:1110
-2204287	plugin		a	526625	CommonLibF4's old-gen number		src/trace/Probes.h:370
+2202691	plugin	GET_ENABLE_PARENT	b	1025526	high: graph*		src/game/EnableParents.h:24
+2202729	plugin		b	816663	high: sig		src/game/Rides.cpp:188
+2202730	plugin		b	975369	high: bytes+sig		src/game/Rides.cpp:283
+2202888	plugin	WORLD_CELL_AT	b	282116	high: sig		src/game/WorkshopSync.cpp:1246
+2202922	plugin		b	1023611	high: graph*	size 444->648, calls 14->21, offsets	src/game/Rides.cpp:225
+2202923	plugin		b	1089454	high: sig		src/game/Rides.cpp:226
+2203930	plugin	ESSENTIAL_CONDITION	b	968740	high: sig		src/game/Downed.cpp:105
+2204092	plugin	KILL_CONDITION	b	1230725	high: sig		src/game/CreatureKills.cpp:30
+2204287	plugin		a	526625	CommonLibF4's old-gen number		src/trace/Probes.h:376
 2204420	plugin	KILL_COMMAND	b	1421490	high: sig		src/game/KillBlasts.cpp:16
-2204588	plugin		b	147207	high: sig		src/trace/Probes.h:412
+2204588	plugin		b	147207	high: sig		src/trace/Probes.h:418
 2204800	plugin		b	500734	high: sig		src/game/ItemRollHook.cpp:41
 2205589	plugin		b	509089	high: sig		src/game/ItemRollHook.cpp:38
-2205648	plugin	SCRAP_ALL_EXECUTE	b	825740	high: string		src/game/WorkshopSync.cpp:11808
-2207415	plugin	SET_BONE_STRENGTH	a	1256673	CommonLibF4's old-gen number		src/game/Face.cpp:25
-2207435	plugin		a	134537	CommonLibF4's old-gen number		src/game/Face.cpp:39
+2205648	plugin	SCRAP_ALL_EXECUTE	b	825740	high: string		src/game/WorkshopSync.cpp:13380
+2206243	plugin	PERKS	a	714336	CommonLibF4's old-gen number		src/game/Sneaking.cpp:48
+2207354	plugin		b	988487	high: sig+vtable	size 1008->721, calls 35->29	src/game/BoneStrengths.h:68
+2207356	plugin		b	1042304	high: sig+vtable	calls 35->38	src/game/BoneStrengths.h:64
+2207361	plugin		b	410870	high: graph	size 1004->1522, calls 13->19, offsets	src/game/BoneStrengths.h:70
+2207414	plugin		c	1097691	low: graph	size 341->515, calls 2->3, offsets	src/game/BoneStrengths.h:71
+2207415	plugin		a	1256673	CommonLibF4's old-gen number		src/game/BoneStrengths.h:65
+2207435	plugin		a	134537	CommonLibF4's old-gen number		src/game/Face.cpp:40
 2207448	plugin	COPY_FROM_TEMPLATES	b	250940	high: sig+vtable		src/game/RollHook.cpp:37
-2207701	plugin		b	1451079	high: graph		src/trace/Probes.h:360
-2207732	plugin		b	437285	high: graph*		src/trace/Probes.h:359
-2207742	plugin	ENSURE_STARTED	b	966433	high: graph*	offsets	src/game/QuestStart.cpp:16
-2207743	plugin		a	952799	CommonLibF4's old-gen number		src/trace/Probes.h:358
-2207786	plugin	FILL_ALIASES	b	1252688	high: sig	calls 34->29, offsets	src/game/QuestStart.cpp:17
-2207791	plugin	FORCE_INTO_ALIAS	b	448234	high: sig		src/game/RadiantSync.cpp:148
-2208693	plugin	FIND_BODY_REF	b	881781	high: bytes+sig		src/game/WorkshopSync.cpp:4018
+2207568	plugin	INSERT	b	1256673	medium: graph	calls 5->3, offsets	src/game/BoneStrengths.cpp:9
+2207675	plugin	REMOVE	c		no match		src/game/BoneStrengths.cpp:10
+2207701	plugin		b	1451079	high: graph		src/trace/Probes.h:366
+2207732	plugin		b	437285	high: graph*		src/trace/Probes.h:364
+2207742	plugin	ENSURE_STARTED	b	966433	high: graph*	offsets	src/game/QuestStart.cpp:18
+2207743	plugin		a	952799	CommonLibF4's old-gen number		src/trace/Probes.h:363
+2207786	plugin	FILL_ALIASES	b	1252688	high: sig	calls 34->29, offsets	src/game/QuestStart.cpp:19
+2207791	plugin	FORCE_INTO_ALIAS	b	448234	high: sig		src/game/RadiantSync.cpp:192
+2207803	plugin		b	642907	high: sig		src/game/RadiantSync.cpp:2106
+2207851	plugin	FILL_REF	b	771548	high: sig	calls 175->202, offsets	src/game/PlacePickRules.h:30
+2207884	plugin	FIND	c	293207	low: graph	size 241->447, calls 3->6, offsets	src/game/PlacePickRules.h:31
+2208693	plugin	FIND_BODY_REF	b	881781	high: bytes+sig		src/game/WorkshopSync.cpp:4474
 2208859	plugin		a	1244028	CommonLibF4's old-gen number		src/game/WorldClock.cpp:83
-2208861	plugin		a	698558	CommonLibF4's old-gen number		src/trace/Probes.h:361
+2208861	plugin		a	698558	CommonLibF4's old-gen number		src/trace/Probes.h:367
+2208963	plugin	SUM	b	1267425	high: graph*		src/game/Sneaking.cpp:44
 2209078	plugin	LEGENDARY_MULTS	b	746800	medium: graph	offsets	src/game/RollHook.cpp:47
-2209307	plugin		c	1375162	low: sig	size 531->1660, calls 0->41, offsets	src/game/Face.cpp:40
-2209308	plugin		a	969238	CommonLibF4's old-gen number		src/game/Face.cpp:30
-2209326	plugin		b	493840	high: vtable	offsets	src/game/Face.cpp:41
-2209355	plugin		b	159356	high: sig		src/game/Face.cpp:42
+2209307	plugin		c	1375162	low: sig	size 531->1660, calls 0->41, offsets	src/game/Face.cpp:41
+2209308	plugin		a	969238	CommonLibF4's old-gen number		src/game/Face.cpp:31
+2209326	plugin		b	493840	high: vtable	offsets	src/game/Face.cpp:42
+2209355	plugin		b	159356	high: sig		src/game/Face.cpp:43
 2210555	plugin		b	1215386	high: sig		src/game/ItemRollHook.cpp:44
 2211321	plugin		b	1500016	high: sig		src/game/ItemRollHook.cpp:44
 2211661	plugin	CREATE_PACKAGE	b	884776	high: sig	offsets	src/game/FriendBot.cpp:47
@@ -459,20 +508,23 @@ ae_id	source	name	group	og_id	how	differs	where
 2211990	plugin	CONDITIONS_HOLD	a	743921	CommonLibF4's old-gen number		src/game/QuestStageLayout.h:172
 2212059	plugin	DEBRIS_CONSTRUCTOR	a	1075623	CommonLibF4's old-gen number		src/game/CellEffect.h:52
 2212112	plugin	PARTICLE_SITE	b	1302108	high: graph*	size 510->840, calls 8->16, offsets	src/game/CellEffect.h:61
-2214209	plugin	BEGIN_START_UP	b	648186	high: sig		src/game/QuestStart.cpp:18
+2214209	plugin	BEGIN_START_UP	b	648186	high: sig		src/game/QuestStart.cpp:20
 2214431	plugin	PAIR_START	b	666374	high: sig		src/game/SyncAnimProbe.cpp:24
+2214441	plugin	LEAVE_PAIR	b	435062	high: graph*	size 645->204, calls 8->4, offsets	src/game/GrabSync.cpp:35
 2214545	plugin		a	27400	CommonLibF4's old-gen number		src/oldgame/Engine.h:22
-2214742	plugin		a	858847	CommonLibF4's old-gen number		src/game/Downed.cpp:618
-2219424	plugin	POWER_ARMOR_FRAME_PICK	b	121828	high: graph*	calls 15->19, offsets	src/game/Equipment.cpp:56
-2219442	plugin	SWITCH_INTO_POWER_ARMOR	b	1187476	high: sig	calls 102->106, offsets	src/game/Equipment.cpp:68
-2219448	plugin	POWER_ARMOR_EXIT_STEP	b	1150710	high: sig	calls 30->29, offsets	src/game/Equipment.cpp:73
-2219449	plugin	POWER_ARMOR_EXIT_FINISH	b	764308	high: graph*	size 788->1396, calls 26->34, offsets	src/game/Equipment.cpp:78
-2219450	plugin	BEGIN_POWER_ARMOR_EXIT	b	550299	high: sig+string	calls 44->42	src/game/Equipment.cpp:72
-2219453	plugin	SYNC_FRAME_VISUALS	a	1078979	CommonLibF4's old-gen number		src/game/Equipment.cpp:82
+2214742	plugin		a	858847	CommonLibF4's old-gen number		src/game/Downed.cpp:712
+2219355	plugin		c		no match		src/game/Rides.cpp:143
+2219370	plugin		c		no match		src/game/Rides.cpp:135
+2219424	plugin	POWER_ARMOR_FRAME_PICK	b	121828	high: graph*	calls 15->19, offsets	src/game/Equipment.cpp:57
+2219442	plugin	SWITCH_INTO_POWER_ARMOR	b	1187476	high: sig	calls 102->106, offsets	src/game/Equipment.cpp:69
+2219448	plugin	POWER_ARMOR_EXIT_STEP	b	1150710	high: sig	calls 30->29, offsets	src/game/Equipment.cpp:74
+2219449	plugin	POWER_ARMOR_EXIT_FINISH	b	764308	high: graph*	size 788->1396, calls 26->34, offsets	src/game/Equipment.cpp:79
+2219450	plugin	BEGIN_POWER_ARMOR_EXIT	b	550299	high: sig+string	calls 44->42	src/game/Equipment.cpp:73
+2219453	plugin	SYNC_FRAME_VISUALS	a	1078979	CommonLibF4's old-gen number		src/game/Equipment.cpp:83
 2219486	plugin		c	553118	low: sig	calls 14->16, offsets	src/game/ItemRollHook.cpp:52
 2219544	plugin		b	345895	high: sig		src/game/ActivateWatch.cpp:44
 2219636	plugin		b	782658	high: graph*	calls 17->16, offsets	src/game/ItemRollHook.cpp:41
-2222440	plugin		a	1163005	CommonLibF4's old-gen number		src/game/Equipment.cpp:3072
+2222440	plugin		a	1163005	CommonLibF4's old-gen number		src/game/Equipment.cpp:3059
 2224716	plugin		c		no match		src/game/VatsTargetRules.h:66
 2224723	plugin	MENU_UPDATE	c		no match		src/game/VatsTargetRules.h:164
 2224725	plugin		b	7767	high: sig		src/game/VatsTargetRules.h:67
@@ -481,18 +533,30 @@ ae_id	source	name	group	og_id	how	differs	where
 2224731	plugin		b	1414565	high: graph*	size 544->717, offsets	src/game/VatsTargetRules.h:64
 2224764	plugin	MENU_REBUILD	b	1019037	high: sig	size 1045->1583, calls 14->13, offsets	src/game/VatsTargetRules.h:165
 2224943	plugin	CRAFTING_GATHER	b	589226	high: graph*	calls 34->33, offsets	src/game/Storage.cpp:121
-2224973	plugin	WORKSHOP_MENU	b	598489	high: sig+string	offsets	src/game/WorkshopSync.cpp:9131
-2224981	plugin	WORKSHOP_MENU_EVENT	b	119865	high: sig+string+vtable	calls 227->272, offsets	src/game/WorkshopSync.cpp:3988
-2225013	plugin	BAR_FILL	b	1490307	high: string	calls 44->43	src/game/WorkshopSync.cpp:8529
-2225103	plugin	CARAVAN_MENU_CALL	b	34970	high: vtable	size 584->978, calls 15->24, offsets	src/game/WorkshopSync.cpp:9134
-2225111	plugin	CARAVAN_FILTER	c	1028954	low: graph	size 318->1088, calls 8->13, offsets	src/game/WorkshopSync.cpp:9136
+2224973	plugin	WORKSHOP_MENU	b	598489	high: sig+string	offsets	src/game/WorkshopSync.cpp:10453
+2224981	plugin	WORKSHOP_MENU_EVENT	b	119865	high: sig+string+vtable	calls 227->272, offsets	src/game/WorkshopSync.cpp:4444
+2225013	plugin	BAR_FILL	b	1490307	high: string	calls 44->43	src/game/WorkshopSync.cpp:9776
+2225103	plugin	CARAVAN_MENU_CALL	b	34970	high: vtable	size 584->978, calls 15->24, offsets	src/game/WorkshopSync.cpp:10456
+2225111	plugin	CARAVAN_FILTER	c	1028954	low: graph	size 318->1088, calls 8->13, offsets	src/game/WorkshopSync.cpp:10458
 2226006	plugin	REFRESH	b	43978	high: sig	calls 4->5	src/game/EffectTasks.cpp:18
 2226380	plugin		b	619076	high: graph		src/game/InventoryNow.cpp:29
-2227138	plugin	RESET_MENU	c	140960	low: sig	size 393->229, calls 10->3, offsets	src/game/Dialogue.cpp:35
+2227138	plugin	RESET_MENU	c	140960	low: sig	size 393->229, calls 10->3, offsets	src/game/Dialogue.cpp:37
+2227155	plugin	SPEAKER_SHUT_MENU	b	674395	high: sig		src/game/Dialogue.cpp:50
+2227199	plugin	PARTNER	b	217197	high: graph		src/game/CreatureKills.cpp:41
 2227201	plugin		b	987365	high: graph*		src/game/InventoryNow.cpp:79
-2227557	plugin		b	109842	high: sig		src/trace/Probes.h:392
-2227616	plugin		c		no match		src/trace/Probes.h:342
-2227900	plugin	GET_CHANGE_FLAGS	b	1299339	medium: graph		src/game/EnableParents.h:38
+2227557	plugin		b	109842	high: sig		src/trace/Probes.h:398
+2227616	plugin		c		no match		src/trace/Probes.h:347
+2227664	plugin		c	1025939	low: sig	calls 5->13, offsets	src/game/RadioLayout.h:276
+2227665	plugin		b	1146467	high: sig	calls 6->8, offsets	src/game/RadioLayout.h:282
+2227670	plugin		a	227903	CommonLibF4's old-gen number		src/game/RadioLayout.h:302
+2227674	plugin		a	811921	CommonLibF4's old-gen number		src/game/RadioLayout.h:296
+2227676	plugin		b	359086	high: graph*	calls 33->27	src/game/RadioLayout.h:139
+2227677	plugin		b	822534	high: sig	calls 34->27	src/game/RadioLayout.h:149
+2227678	plugin		b	674538	high: sig		src/game/RadioLayout.h:159
+2227679	plugin		b	1019602	high: graph*	size 69->395, calls 4->5, offsets	src/game/RadioLayout.h:173
+2227681	plugin		c	223800	low: sig	size 227->393, calls 3->8, offsets	src/game/RadioLayout.h:179
+2227744	plugin		c		no match		src/game/RadioLayout.h:261
+2227900	plugin	GET_CHANGE_FLAGS	b	1299339	medium: graph		src/game/EnableParents.h:39
 2227903	plugin	CLEAR_CHANGES	b	1364817	high: graph*		src/game/SaveGuard.cpp:55
 2227909	plugin	RELEASE_CREATED_REFERENCE	b	999620	high: bytes+sig		src/game/SaveGuard.cpp:46
 2227913	plugin	HAS_CHANGES	b	440088	high: graph		src/game/SaveGuard.cpp:56
@@ -502,137 +566,180 @@ ae_id	source	name	group	og_id	how	differs	where
 2228043	plugin	AUTOSAVE_NOW	a	1280471	CommonLibF4's old-gen number		src/game/AutoSave.cpp:263
 2228045	plugin	SAVING_ALLOWED	b	735045	high: sig	calls 9->11, offsets	src/game/AutoSave.cpp:260
 2228083	plugin	SAVE_TASKS	c	927422	low: sig	size 1003->1710, calls 39->60, offsets	src/game/AutoSave.cpp:261
-2228915	plugin		a	847266	CommonLibF4's old-gen number		src/main.cpp:985
-2228916	plugin		b	287661	high: graph		src/trace/Probes.h:385
+2228915	plugin		a	847266	CommonLibF4's old-gen number		src/main.cpp:1059
+2228916	plugin		b	287661	high: graph		src/trace/Probes.h:391
 2228917	plugin	ON_IDLE	a	633524	CommonLibF4's old-gen number		src/game/ConsoleQueue.cpp:18
-2228981	plugin	REGISTER_FOR_STAGE_EVENTS	b	624645	high: graph		src/game/ExitMusic.cpp:23
-2228984	plugin		b	256157	high: sig		src/trace/Probes.h:386
-2228998	plugin	PUMP	b	395190	high: graph		src/game/TextureWait.cpp:51
-2229119	plugin		b	377973	high: sig		src/trace/Probes.h:388
-2229181	plugin		b	882638	high: graph	size 399->315, calls 3->4, offsets	src/trace/Probes.h:341
+2228981	plugin	REGISTER_FOR_STAGE_EVENTS	b	624645	high: graph		src/game/ShutdownStage.cpp:22
+2228984	plugin		b	256157	high: sig		src/trace/Probes.h:392
+2228998	plugin	PUMP	b	395190	high: graph		src/game/TextureWait.cpp:53
+2229119	plugin		b	377973	high: sig		src/trace/Probes.h:394
+2229181	plugin		b	882638	high: graph	size 399->315, calls 3->4, offsets	src/trace/Probes.h:346
 2229188	plugin	NODE_ATTACH	b	492756	high: graph*		src/game/CellEffect.h:53
 2229207	plugin	QUEUE_START_COMBAT	b	179777	high: graph		src/game/CombatReactions.cpp:132
-2229293	plugin	QUEUE_FRAME_VISUALS	b	1437924	high: graph		src/game/Equipment.cpp:92
+2229293	plugin	QUEUE_FRAME_VISUALS	b	1437924	high: graph		src/game/Equipment.cpp:93
 2229308	plugin	QUEUE_REACTION	b	302072	high: graph*		src/game/CombatReactions.cpp:80
 2229323	plugin	TASK_UNPACK	a	1546751	CommonLibF4's old-gen number		src/game/CombatReactions.cpp:18
-2229488	plugin	WAIT	b	567356	medium: graph	size 309->784, offsets	src/game/TextureWait.cpp:52
-2229568	plugin		b	382480	high: sig+vtable	calls 25->30, offsets	src/trace/Probes.h:396
+2229488	plugin	WAIT	b	567356	medium: graph	size 309->784, offsets	src/game/TextureWait.cpp:54
+2229568	plugin		b	382480	high: sig+vtable	calls 25->30, offsets	src/trace/Probes.h:402
 2229571	plugin	BODY_PART_DATA	a	1485196	CommonLibF4's old-gen number		src/game/KillBlasts.cpp:19
 2229588	plugin		b	708753	high: graph*		src/game/ItemRollHook.cpp:48
-2229621	plugin		b	1085880	high: sig		src/game/Downed.cpp:167
+2229621	plugin		b	1085880	high: sig		src/game/Downed.cpp:229
+2229623	plugin	CAN_BE_KILLED	b	101434	high: sig		src/game/CreatureKills.cpp:32
 2229625	plugin		a	353571	CommonLibF4's old-gen number		src/oldgame/Engine.h:21
-2229661	plugin	ACTOR_DISABLE	b	1232894	high: bytes+sig+vtable		src/game/WorkshopSync.cpp:10092
-2229669	plugin		b	1377793	high: graph*		src/game/WeaponFire.cpp:2015
-2229706	plugin		b	1502440	high: sig+vtable	calls 8->7	src/trace/Probes.h:347
+2229629	plugin	RUNS	b	419247	high: graph*		src/game/Sneaking.cpp:51
+2229661	plugin	ACTOR_DISABLE	b	1232894	high: bytes+sig+vtable		src/game/WorkshopSync.cpp:11467
+2229669	plugin		b	1377793	high: graph*		src/game/StartHolds.cpp:35
+2229706	plugin		b	1502440	high: sig+vtable	calls 8->7	src/trace/Probes.h:352
+2229715	plugin	KILL	b	1523716	high: sig		src/game/CreatureKills.cpp:42
 2229723	plugin		b	1265261	high: sig+vtable		src/game/ItemRollHook.cpp:44
 2229734	plugin	ACTOR_LEVEL	a	661617	CommonLibF4's old-gen number		src/game/ItemRollHook.cpp:63
-2229753	plugin	MOVE_STEP_CALLER	b	1482782	high: sig		src/game/Puppets.cpp:1528
-2229759	plugin	MOVE_STEP	b	1479787	high: sig	calls 22->24, offsets	src/game/Puppets.cpp:1530
-2229765	plugin	ANIMATION_DRIVEN	b	39187	high: sig		src/game/Puppets.cpp:1531
+2229753	plugin	MOVE_STEP_CALLER	b	1482782	high: sig		src/game/Puppets.cpp:1563
+2229759	plugin	MOVE_STEP	b	1479787	high: sig	calls 22->24, offsets	src/game/Puppets.cpp:1565
+2229765	plugin	ANIMATION_DRIVEN	b	39187	high: sig		src/game/Puppets.cpp:1566
 2229807	plugin		a	89993	CommonLibF4's old-gen number		src/oldgame/Engine.h:20
-2229912	plugin	KNOCKED_OR_UP	b	1101101	high: sig		src/game/Puppets.cpp:1532
-2229913	plugin		a	302888	CommonLibF4's old-gen number		src/trace/Probes.h:337
-2229916	plugin	SET_COMMAND_STATE	a	1512511	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:9096
-2230033	plugin	ESSENTIAL_DOWN	b	513258	high: sig		src/game/Downed.cpp:213
+2229912	plugin	KNOCKED_OR_UP	b	1101101	high: sig		src/game/Puppets.cpp:1567
+2229913	plugin		a	302888	CommonLibF4's old-gen number		src/trace/Probes.h:342
+2229916	plugin	SET_COMMAND_STATE	a	1512511	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:10418
+2229931	plugin		b	7551	high: sig	calls 12->11	src/game/StartHolds.cpp:28
+2229991	plugin		a	1474995	CommonLibF4's old-gen number		src/game/SafeSpots.cpp:161
+2230033	plugin	ESSENTIAL_DOWN	b	513258	high: sig		src/game/Downed.cpp:275
 2230072	plugin		b	955509	high: vtable	calls 142->126, offsets	src/game/ItemRollHook.cpp:44
-2230113	plugin		a	1407968	CommonLibF4's old-gen number		src/game/Rolls.cpp:33
-2230115	plugin		b	862355	high: sig		src/game/Rolls.cpp:44
-2230125	plugin	GET_PERK_RANK	a	1368313	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:9133
+2230082	plugin	COMMANDER	b	304259	high: graph*		src/game/Sneaking.cpp:49
+2230113	plugin		a	1407968	CommonLibF4's old-gen number		src/game/Rolls.cpp:34
+2230115	plugin		b	862355	high: sig		src/game/Rolls.cpp:45
+2230125	plugin	GET_PERK_RANK	a	1368313	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:10455
 2230165	plugin	IN_DIALOGUE	b	873284	high: bytes+sig		src/game/CombatReactions.cpp:126
-2230190	plugin		b	943772	high: bytes+sig		src/game/NpcSync.cpp:893
-2230283	plugin	SET_LOOK_AT	b	164535	high: graph		src/game/Puppets.cpp:489
-2230288	plugin	LOOK_AT_POINT	b	1201082	high: bytes+sig		src/game/Puppets.cpp:490
-2230291	plugin	CLEAR_LOOK_AT	b	1345971	high: graph*		src/game/Puppets.cpp:491
-2230339	plugin	KILL	b	319011	high: sig+vtable	calls 235->255, offsets	src/game/KillMoveSync.cpp:59
-2230341	plugin		b	1063535	high: graph*		src/trace/Probes.h:338
+2230184	plugin	SIGHT	b	971167	high: graph		src/game/Sneaking.cpp:47
+2230190	plugin		b	943772	high: bytes+sig		src/game/NpcSync.cpp:938
+2230213	plugin	Site	a	589441	CommonLibF4's old-gen number		src/game/Sneaking.cpp:61
+2230214	plugin	Site	b	1052411	high: graph		src/game/Sneaking.cpp:61
+2230215	plugin	Site	b	1131816	high: sig		src/game/Sneaking.cpp:61
+2230216	plugin	Site	b	1383975	high: graph		src/game/Sneaking.cpp:61
+2230283	plugin	SET_LOOK_AT	b	164535	high: graph		src/game/Puppets.cpp:502
+2230288	plugin	LOOK_AT_POINT	b	1201082	high: bytes+sig		src/game/Puppets.cpp:503
+2230291	plugin	CLEAR_LOOK_AT	b	1345971	high: graph*		src/game/Puppets.cpp:504
+2230339	plugin	KILL	b	319011	high: sig+vtable	calls 235->255, offsets	src/game/Downed.cpp:450
+2230341	plugin		b	1063535	high: graph*		src/trace/Probes.h:343
 2230394	plugin		a	323782	CommonLibF4's old-gen number		src/game/InventoryNow.cpp:85
-2230399	plugin	SET_SWIMMING	b	987127	high: sig	offsets	src/game/Puppets.cpp:1537
-2230428	plugin	REWARD	a	262786	CommonLibF4's old-gen number		src/game/KillMoveSync.cpp:60
-2230460	plugin		b	957046	high: sig+vtable	offsets	src/trace/Probes.h:346
-2230557	plugin	FINISH_DEFAULT_SWITCH	b	200929	high: sig		src/game/Puppets.cpp:1305
-2230558	plugin	FINISH_WEAPON_SWITCH	b	612104	high: sig		src/game/Puppets.cpp:1306
+2230399	plugin	SET_SWIMMING	b	987127	high: sig	offsets	src/game/Puppets.cpp:1572
+2230406	plugin	MOVES	a	825392	CommonLibF4's old-gen number		src/game/Sneaking.cpp:50
+2230428	plugin	REWARD	a	262786	CommonLibF4's old-gen number		src/game/KillMoveSync.cpp:61
+2230460	plugin		b	957046	high: sig+vtable	offsets	src/trace/Probes.h:351
+2230557	plugin	FINISH_DEFAULT_SWITCH	b	200929	high: sig		src/game/Puppets.cpp:1318
+2230558	plugin	FINISH_WEAPON_SWITCH	b	612104	high: sig		src/game/Puppets.cpp:1319
 2230720	plugin		b	369126	high: bytes+sig		src/game/ItemRollHook.cpp:48
 2230799	plugin	DEATH_ITEMS	b	1331946	high: sig	calls 17->16	src/game/ItemRollHook.cpp:47
-2231157	plugin	PROCESS_TEST	b	1529829	high: graph*		src/game/KillBlasts.cpp:18
-2231177	plugin		a	1057231	CommonLibF4's old-gen number		src/trace/Probes.h:352
+2231076	plugin	SHOULD_KILL	b	885769	high: graph*	calls 15->18, offsets	src/game/CreatureKills.cpp:31
+2231111	plugin	QUEUE_DO_HIT_ME	b	103180	high: graph*		src/game/RealHits.cpp:24
+2231157	plugin	KILL_WAITS	b	1529829	high: graph*		src/game/CreatureKills.cpp:43
+2231177	plugin		a	1057231	CommonLibF4's old-gen number		src/trace/Probes.h:357
 2231180	plugin	REACT	b	577395	high: sig		src/game/CombatReactions.cpp:19
-2231392	plugin		a	988029	CommonLibF4's old-gen number		src/trace/Probes.h:378
+2231229	plugin		c	101569	low: sig	size 296->426, calls 13->12, offsets	src/game/Rides.cpp:165
+2231243	plugin		b	1240052	high: sig		src/game/Rides.cpp:164
+2231392	plugin		a	988029	CommonLibF4's old-gen number		src/trace/Probes.h:384
 2231428	plugin	IDLE_START	c	661649	low: sig	size 130->409, calls 4->17, offsets	src/game/SyncAnimProbe.cpp:23
 2231432	plugin	IDLE_RESTART	b	1445652	medium: graph	calls 7->10, offsets	src/game/SyncAnimProbe.cpp:25
 2231462	plugin	STATE_CONSTRUCTOR	b	462407	high: graph*		src/game/SyncAnimMark.cpp:23
 2231582	plugin	CLEAR_CURRENT_PACKAGE	b	241540	high: graph*		src/game/FriendBot.cpp:61
-2231748	plugin	SUBGRAPHS_LOADED	b	1280327	high: sig		src/game/Puppets.cpp:1124
-2231753	plugin	DEFAULT_SUBGRAPH_LOADED	b	1225473	high: graph		src/game/Puppets.cpp:1314
-2231760	plugin	WEAPON_REQUEST_OPEN	b	824807	high: bytes+sig		src/game/Puppets.cpp:1315
-2231763	plugin	WEAPON_SUBGRAPH_NOT_READY	b	199713	high: bytes+sig		src/game/Puppets.cpp:1307
-2231778	plugin		a	1128871	CommonLibF4's old-gen number		src/game/Puppets.cpp:190
-2231882	plugin	UPDATE_3D_MODEL	a	986782	CommonLibF4's old-gen number		src/game/Equipment.cpp:83
-2231944	plugin	END_FADE	b	997955	high: sig		src/game/RemotePlayers.cpp:727
+2231748	plugin	SUBGRAPHS_LOADED	b	1280327	high: sig		src/game/Puppets.cpp:1137
+2231753	plugin	DEFAULT_SUBGRAPH_LOADED	b	1225473	high: graph		src/game/Puppets.cpp:1327
+2231760	plugin	WEAPON_REQUEST_OPEN	b	824807	high: bytes+sig		src/game/Puppets.cpp:1328
+2231763	plugin	WEAPON_SUBGRAPH_NOT_READY	b	199713	high: bytes+sig		src/game/Puppets.cpp:1320
+2231778	plugin		a	1128871	CommonLibF4's old-gen number		src/game/Puppets.cpp:198
+2231882	plugin	UPDATE_3D_MODEL	a	986782	CommonLibF4's old-gen number		src/game/Equipment.cpp:84
+2231944	plugin	END_FADE	b	997955	high: sig		src/game/RemotePlayers.cpp:750
+2232004	plugin		b	1224786	high: sig	offsets	src/game/NpcSync.cpp:3354
 2232294	plugin		b	771423	high: graph		src/game/InventoryNow.cpp:37
-2232337	plugin	QUEUED_INITIAL_POSE	b	355418	high: bytes+sig		src/game/Puppets.cpp:1121
-2232357	plugin	FURNITURE_START	b	1468710	high: sig		src/game/Equipment.cpp:101
-2232365	plugin	SET_DESIRED_SPEED	b	163114	high: graph*		src/game/Puppets.cpp:1535
-2232369	plugin	SET_MOVE_ANGLE	b	1385763	high: graph*		src/game/Puppets.cpp:1536
-2232418	plugin	FURNITURE_MARKER_DATA	b	402961	high: sig	calls 22->21, offsets	src/game/Equipment.cpp:100
-2232435	plugin	CLEAR_PACKAGE_DATA	b	577581	high: graph	calls 49->40, offsets	src/game/FriendBot.cpp:60
-2232440	plugin	SET_CURRENT_FURNITURE	b	374187	high: bytes+sig		src/game/Equipment.cpp:99
+2232337	plugin	QUEUED_INITIAL_POSE	b	355418	high: bytes+sig		src/game/Puppets.cpp:1134
+2232357	plugin	FURNITURE_START	b	1468710	high: sig		src/game/Equipment.cpp:102
+2232365	plugin	SET_DESIRED_SPEED	b	163114	high: graph*		src/game/Puppets.cpp:1570
+2232369	plugin	SET_MOVE_ANGLE	b	1385763	high: graph*		src/game/Puppets.cpp:1571
+2232418	plugin	FURNITURE_MARKER_DATA	b	402961	high: sig	calls 22->21, offsets	src/game/Equipment.cpp:101
+2232435	plugin	CLEAR_PACKAGE_DATA	b	577581	high: graph*	calls 49->40, offsets	src/game/FriendBot.cpp:60
+2232440	plugin	SET_CURRENT_FURNITURE	b	374187	high: bytes+sig		src/game/Equipment.cpp:100
 2232497	plugin	HITS_IGNORED	b	1256421	high: bytes+sig		src/game/CombatReactions.cpp:83
-2232684	plugin	CLEAR_MUSIC	b	482479	medium: graph		src/game/ExitMusic.cpp:31
-2232956	plugin	PLAYER_USE_FURNITURE	b	1340894	high: sig+string	calls 24->25, offsets	src/game/Equipment.cpp:3070
+2232523	plugin	CLEAR_WAITING	b	1318960	high: graph		src/game/CreatureKills.cpp:44
+2232684	plugin	CLEAR_MUSIC	b	482479	medium: graph		src/game/ExitMusic.cpp:14
+2232956	plugin	PLAYER_USE_FURNITURE	b	1340894	high: sig+string	calls 24->25, offsets	src/game/Equipment.cpp:3057
 2232994	plugin	ADD_TO_LOG	a	272757	CommonLibF4's old-gen number		src/game/QuestStageLayout.h:167
-2233039	plugin	PLAYER_ENTER_FURNITURE	b	785533	high: string	calls 41->36, offsets	src/game/Equipment.cpp:3071
+2233039	plugin	PLAYER_ENTER_FURNITURE	b	785533	high: string	calls 41->36, offsets	src/game/Equipment.cpp:3058
 2233042	plugin	UNDER_AI_CONTROL	b	63719	high: graph*		src/game/FriendBot.cpp:271
 2233056	plugin	DIFFICULTY	a	922962	CommonLibF4's old-gen number		src/game/RollHook.cpp:46
-2233152	plugin	GIVE_COMMAND	a	354559	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:9091
+2233096	plugin	Site	b	1226068	high: sig+string		src/game/Sneaking.cpp:64
+2233152	plugin	GIVE_COMMAND	a	354559	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:10413
+2233207	plugin		a	1581042	CommonLibF4's old-gen number		src/game/RadioLayout.h:213
+2233208	plugin		a	1567456	CommonLibF4's old-gen number		src/game/RadioLayout.h:220
 2233251	plugin		b	851850	high: sig		src/game/ItemRollHook.cpp:45
-2233969	plugin		b	192570	high: sig		src/trace/Probes.h:363
-2234008	plugin	LOOP_MOVE_STEP	b	1075994	high: graph*	size 273->363, calls 3->2, offsets	src/game/Puppets.cpp:1533
+2233969	plugin		b	192570	high: sig		src/trace/Probes.h:369
+2234008	plugin	LOOP_MOVE_STEP	b	1075994	high: graph*	size 273->363, calls 3->2, offsets	src/game/Puppets.cpp:1568
+2234111	plugin	HIGHEST	a	1036693	CommonLibF4's old-gen number		src/game/Sneaking.cpp:46
 2234814	plugin	PERFORM_INPUT	c	463069	low: sig	size 254->1015, calls 7->24, offsets	src/game/ActivateWatch.cpp:20
 2235285	plugin		b	1044904	high: vtable	size 458->585, calls 10->9, offsets	src/game/ItemRollHook.cpp:45
-2235378	plugin		b	360133	high: bytes+sig+vtable		src/trace/Probes.h:354
-2235379	plugin		b	94244	high: vtable		src/trace/Probes.h:356
-2236559	plugin		b	123278	high: sig+vtable		src/game/InertImpact.h:56
+2235293	plugin	KILL_ACTOR	b	1453318	high: sig+vtable		src/game/CreatureKills.cpp:40
+2235324	plugin	PAIRED_STOP	b	1194942	high: sig+vtable		src/game/GrabSync.cpp:80
+2235327	plugin	KILL_MOVE_END	b	1260697	high: vtable		src/game/CreatureKills.cpp:50
+2235378	plugin		b	360133	high: bytes+sig+vtable		src/trace/Probes.h:359
+2235379	plugin		b	94244	high: vtable		src/trace/Probes.h:361
+2236559	plugin		b	123278	high: sig+vtable		src/game/InertImpact.h:59
+2236607	plugin		b	1182890	high: sig+vtable		src/game/InertImpact.h:62
 2236648	plugin	STRIKE_SITE	c	1580650	low: vtable	size 300->555, calls 4->7, offsets	src/game/CellEffect.h:66
 2236664	plugin	PROCESS_TARGETS	a	1146379	CommonLibF4's old-gen number		src/game/FriendBlasts.cpp:28
 2236666	plugin	BLAST_STRIKE	b	1540997	high: sig	size 4273->5682, calls 52->53, offsets	src/game/CellEffect.h:64
 2236677	plugin	BLAST_REACH	b	758545	high: sig	size 1121->2148, offsets	src/game/CellEffect.h:65
 2236681	plugin	REACH_SITE	b	1166533	high: sig	size 1577->2113, calls 24->28, offsets	src/game/CellEffect.h:67
+2236731	plugin		b	1372	high: vtable	size 380->502, calls 4->3, offsets	src/game/InertImpact.h:61
+2236775	plugin		b	148884	high: sig+vtable	calls 11->10	src/game/InertImpact.h:63
 2236802	plugin	HAZARD_UPDATE	c		no match		src/game/FriendBlasts.cpp:29
 2236821	plugin	HAZARD_APPLY	b	1342747	medium: graph	size 197->336, calls 4->3, offsets	src/game/FriendBlasts.cpp:30
 2236825	plugin	HAZARD_NPCS	b	1046395	high: sig		src/game/FriendBlasts.cpp:31
 2236830	plugin	HAZARD_PLAYER	b	6273	high: sig	offsets	src/game/FriendBlasts.cpp:32
-2236887	plugin		b	759618	high: vtable		src/game/InertImpact.h:57
+2236839	plugin	HIT_DATA_CTOR	b	335592	medium: graph*	size 88->296, calls 3->6, offsets	src/game/RealHits.cpp:20
+2236841	plugin	HIT_DATA_DTOR	b	1292566	high: sig		src/game/RealHits.cpp:21
+2236845	plugin	TRY_BLOW	b	1330650	high: graph*	offsets	src/game/CreatureKills.cpp:33
+2236849	plugin	INIT_BLAST_HIT	b	568163	high: sig		src/game/RealHits.cpp:23
+2236864	plugin	Site	b	1364261	high: sig	size 1345->1686, calls 19->21, offsets	src/game/Sneaking.cpp:63
+2236887	plugin		b	759618	high: vtable		src/game/InertImpact.h:60
 2236958	plugin	LAUNCH_ID	b	1452334	high: sig	calls 39->42, offsets	src/game/InertShot.h:32
-2237022	plugin		b	1336114	high: graph*	size 3395->4751, calls 39->41, offsets	src/game/InertImpact.h:54
-2237061	plugin	IS_VALID_IMPACT	b	1509644	high: sig		src/game/InertImpact.h:51
-2237063	plugin		b	801720	high: vtable	size 1874->2917, offsets	src/game/InertImpact.h:55
-2248345	plugin		b	441577	high: sig		src/game/Downed.cpp:340
-2248360	plugin		b	891332	high: sig		src/game/Downed.cpp:341
-2248365	plugin		c		no match		src/game/Downed.cpp:342
-2248370	plugin		b	290338	high: bytes+sig		src/game/Downed.cpp:343
-2248373	plugin		a	10202	CommonLibF4's old-gen number		src/game/Downed.cpp:344
-2248380	plugin		b	512200	high: bytes+sig		src/game/Downed.cpp:345
-2248381	plugin		b	857699	high: graph	offsets	src/game/Downed.cpp:243
-2248411	plugin		b	168565	medium: graph	calls 21->19, offsets	src/game/Downed.cpp:346
-2248422	plugin		a	746523	CommonLibF4's old-gen number		src/game/Downed.cpp:348
-2248423	plugin		c		no match		src/game/Downed.cpp:349
-2248443	plugin	CAMERA_PUSH	b	578298	high: graph*		src/game/Downed.cpp:328
+2237022	plugin		b	1336114	high: graph*	size 3395->4751, calls 39->41, offsets	src/game/InertImpact.h:57
+2237061	plugin	IS_VALID_IMPACT	b	1509644	high: sig		src/game/InertImpact.h:54
+2237063	plugin		b	801720	high: vtable	size 1874->2917, offsets	src/game/InertImpact.h:58
+2248340	plugin		b	110083	high: bytes+sig		src/game/Together.cpp:249
+2248345	plugin		b	441577	high: sig		src/game/Downed.cpp:402
+2248348	plugin		b	162201	high: sig		src/game/Together.cpp:244
+2248360	plugin		b	891332	high: sig		src/game/Downed.cpp:403
+2248365	plugin		c		no match		src/game/Downed.cpp:404
+2248370	plugin		b	290338	high: bytes+sig		src/game/Downed.cpp:405
+2248373	plugin		a	10202	CommonLibF4's old-gen number		src/game/Downed.cpp:406
+2248380	plugin		b	512200	high: bytes+sig		src/game/Downed.cpp:407
+2248381	plugin		b	857699	high: graph	offsets	src/game/Downed.cpp:305
+2248411	plugin		b	168565	medium: graph	calls 21->19, offsets	src/game/Downed.cpp:408
+2248422	plugin		a	746523	CommonLibF4's old-gen number		src/game/Downed.cpp:410
+2248423	plugin		c		no match		src/game/Downed.cpp:411
+2248443	plugin	CAMERA_PUSH	b	578298	high: graph*		src/game/Downed.cpp:390
 2248538	plugin	WALK	a	675475	CommonLibF4's old-gen number		src/game/ConsoleQueue.cpp:19
-2248607	plugin	MOVE_ITEM	b	552046	high: graph*	calls 56->58, offsets	src/game/Equipment.cpp:3438
-2248612	plugin	DO_ITEM_TRANSFER	b	1261293	high: sig+vtable	offsets	src/game/Equipment.cpp:3439
-2248619	plugin	TAKE_ALL	a	1323703	CommonLibF4's old-gen number		src/game/Equipment.cpp:3440
-2248620	plugin	STORE_ALL_JUNK	b	73456	high: string	size 563->826, calls 13->14, offsets	src/game/Equipment.cpp:3441
+2248607	plugin	MOVE_ITEM	b	552046	high: graph*	calls 56->58, offsets	src/game/Equipment.cpp:3425
+2248608	plugin	OPEN_CONTAINER_MENU	b	1105206	high: sig	size 188->329, calls 5->11	src/game/Trades.cpp:34
+2248612	plugin	DO_ITEM_TRANSFER	b	1261293	high: sig+vtable	offsets	src/game/Equipment.cpp:3426
+2248619	plugin	TAKE_ALL	a	1323703	CommonLibF4's old-gen number		src/game/Equipment.cpp:3427
+2248620	plugin	STORE_ALL_JUNK	b	73456	high: string	size 563->826, calls 13->14, offsets	src/game/Equipment.cpp:3428
+2248640	plugin	LIST_FILTER	b	1423241	high: sig+vtable		src/game/Trades.cpp:36
 2249426	plugin	PIPBOY_KEY	b	181358	high: sig+vtable	size 619->932, calls 22->27, offsets	src/game/FriendBot.cpp:269
-2249542	plugin	ADD_SUBTITLE	a	875508	CommonLibF4's old-gen number		src/game/Conversations.cpp:117
-2249543	plugin	REMOVE_SUBTITLE	b	755147	high: sig		src/game/Conversations.cpp:118
+2249542	plugin	ADD_SUBTITLE	a	875508	CommonLibF4's old-gen number		src/game/Conversations.cpp:119
+2249543	plugin	REMOVE_SUBTITLE	b	755147	high: sig		src/game/Conversations.cpp:120
 2249654	plugin		b	34903	medium: graph*	size 329->816, calls 6->15, offsets	src/game/InventoryNow.cpp:45
 2251647	plugin		b	118493	high: sig+string		src/game/ItemRollHook.cpp:38
 2251668	plugin		b	285176	high: string	calls 13->11, offsets	src/game/ItemRollHook.cpp:45
 2251955	plugin	SCRIPT_KILL	b	113828	high: sig+string		src/game/KillBlasts.cpp:17
 2253314	plugin		b	111025	medium: string	size 899->1150, calls 21->30, offsets	src/game/Storage.cpp:1296
 2253317	plugin		b	516188	high: string	calls 17->20, offsets	src/game/Storage.cpp:1297
-2256236	plugin	PICK_SORT	b	568999	high: graph*	calls 3->2	src/game/WorkshopSync.cpp:4052
+2254380	plugin	QUEST_SET_STAGE	b	844510	high: string	calls 12->11, offsets	src/game/StoryNatives.cpp:41
+2254381	plugin	QUEST_START	b	817092	high: string	calls 7->6, offsets	src/game/StoryNatives.cpp:41
+2256236	plugin	PICK_SORT	b	568999	high: graph*	calls 3->2	src/game/WorkshopSync.cpp:4508
+2256243	plugin		a	110287	CommonLibF4's old-gen number		src/game/SafeSpots.cpp:338
 2263389	plugin	CONSTRAINT_SETUP	b	1425267	high: graph	offsets	src/game/HavokGuard.cpp:363
+2267057	plugin		b	422259	high: graph*		src/game/RadioLayout.h:199
+2267068	plugin		b	1524823	medium: graph		src/game/RadioLayout.h:192
+2267069	plugin		b	115053	high: graph*		src/game/RadioLayout.h:186
 2267948	plugin		b	1053275	high: graph*		src/game/ItemRollHook.cpp:32
 2267950	plugin		a	694400	CommonLibF4's old-gen number		src/game/ItemRollHook.cpp:32
 2267952	plugin		a	1212543	CommonLibF4's old-gen number		src/game/ItemRollHook.cpp:32
@@ -642,80 +749,100 @@ ae_id	source	name	group	og_id	how	differs	where
 2267957	plugin		b	1544113	high: graph*		src/game/ItemRollHook.cpp:33
 2267958	plugin		b	573403	medium: graph		src/game/ItemRollHook.cpp:33
 2267959	plugin	CANONICAL	c		no match		src/game/ItemRollHook.cpp:31
+2268248	plugin		b	243830	medium: graph*	size 135->237, calls 1->0, offsets	src/game/InputLayers.cpp:36
 2268674	plugin	FIXED_ASSIGN	b	785523	high: bytes+sig		src/game/AutoSave.cpp:264
 2268720	plugin		a	1204430	CommonLibF4's old-gen number		src/oldgame/Engine.h:24
 2268729	plugin		a	507142	CommonLibF4's old-gen number		src/oldgame/Engine.h:23
-2268879	plugin		b	266372	high: graph*	size 2351->3505, calls 23->28, offsets	src/trace/Probes.h:343
+2268879	plugin		b	266372	high: graph*	size 2351->3505, calls 23->28, offsets	src/trace/Probes.h:348
 2269463	plugin	RELEASE_ENTRY	a	777279	CommonLibF4's old-gen number		src/game/ExitTexture.cpp:17
-2275476	plugin	ADD_TO_BATCH	c		no match		src/game/TextureWait.cpp:54
-2275477	plugin	SUBMIT_BATCH	b	758265	high: graph*	offsets	src/game/TextureWait.cpp:53
-2278188	plugin	CONTROLLER_RESET	b	365634	high: graph*		src/game/Puppets.cpp:1538
-2315168	plugin		b	1551659	high: vtable		src/trace/Probes.h:349
-2661518	plugin	MOVING_ITEM	b	657577	high: read in the same place by 7 of 7 matched functions		src/game/WorkshopSync.cpp:4120
-2697789	plugin	SAVE_LOAD_GAME	a	177947	CommonLibF4's old-gen number		src/game/EnableParents.h:37
+2270069	plugin		b	906762	high: graph		src/game/ArmPose.cpp:96
+2275476	plugin	ADD_TO_BATCH	c		no match		src/game/TextureWait.cpp:56
+2275477	plugin	SUBMIT_BATCH	b	758265	high: graph*	offsets	src/game/TextureWait.cpp:55
+2277627	plugin		b	629285	high: sig	calls 8->7	src/game/Rides.cpp:134
+2277918	plugin		b	384125	high: graph*		src/game/SafeSpots.cpp:224
+2278186	plugin		b	1336231	high: graph*		src/game/Puppets.cpp:2431
+2278188	plugin	CONTROLLER_RESET	b	365634	high: graph*		src/game/Puppets.cpp:1573
+2278217	plugin		b	1535473	high: sig		src/trace/Probes.h:420
+2278226	plugin		b	40068	high: graph*		src/game/Rides.cpp:177
+2315168	plugin		b	1551659	high: vtable		src/trace/Probes.h:354
+2317373	plugin	KEEP_VISIBLE	a	272586	CommonLibF4's old-gen number		src/game/PlacingPreview.cpp:23
+2317374	plugin	KEEP_VISIBLE_END	a	697930	CommonLibF4's old-gen number		src/game/PlacingPreview.cpp:24
+2661518	plugin	MOVING_ITEM	b	657577	high: read in the same place by 7 of 7 matched functions		src/game/WorkshopSync.cpp:4576
+2664038	plugin		c		no matched function reads it		src/game/RadioLayout.h:60
+2697748	plugin		b	1445507	high: read in the same place by 21 of 22 matched functions		src/game/RadioLayout.h:67
+2697789	plugin	SAVE_LOAD_GAME	a	177947	CommonLibF4's old-gen number		src/game/EnableParents.h:38
 2698043	plugin		a	756304	CommonLibF4's old-gen number		src/oldgame/Engine.h:13
-2698346	plugin	PENDING	b	970743	high: read in the same place by 7 of 7 matched functions		src/game/TextureWait.cpp:41
-2698349	plugin	DONE	b	64175	high: read in the same place by 6 of 6 matched functions		src/game/TextureWait.cpp:42
-2698350	plugin	SECOND	b	965016	high: read in the same place by 3 of 3 matched functions		src/game/TextureWait.cpp:43
-2698351	plugin	CURRENT	b	1184458	high: read in the same place by 8 of 8 matched functions		src/game/TextureWait.cpp:44
-2698352	plugin	TOTAL	b	1403651	high: read in the same place by 6 of 6 matched functions		src/game/TextureWait.cpp:46
-2698354	plugin	STAGE	b	40723	high: read in the same place by 6 of 6 matched functions		src/game/TextureWait.cpp:47
-2698358	plugin	OWNER	b	871641	high: read in the same place by 4 of 4 matched functions		src/game/TextureWait.cpp:48
-2698359	plugin	COUNT	b	190628	high: read in the same place by 4 of 4 matched functions		src/game/TextureWait.cpp:49
-2698368	plugin	MAIN_BATCH	b	605898	high: read in the same place by 3 of 3 matched functions		src/game/TextureWait.cpp:45
+2698346	plugin	PENDING	b	970743	high: read in the same place by 7 of 7 matched functions		src/game/TextureWait.cpp:43
+2698349	plugin	DONE	b	64175	high: read in the same place by 6 of 6 matched functions		src/game/TextureWait.cpp:44
+2698350	plugin	SECOND	b	965016	high: read in the same place by 3 of 3 matched functions		src/game/TextureWait.cpp:45
+2698351	plugin	CURRENT	b	1184458	high: read in the same place by 8 of 8 matched functions		src/game/TextureWait.cpp:46
+2698352	plugin	TOTAL	b	1403651	high: read in the same place by 6 of 6 matched functions		src/game/TextureWait.cpp:48
+2698354	plugin	STAGE	b	40723	high: read in the same place by 6 of 6 matched functions		src/game/TextureWait.cpp:49
+2698358	plugin	OWNER	b	871641	high: read in the same place by 4 of 4 matched functions		src/game/TextureWait.cpp:50
+2698359	plugin	COUNT	b	190628	high: read in the same place by 4 of 4 matched functions		src/game/TextureWait.cpp:51
+2698368	plugin	MAIN_BATCH	b	605898	high: read in the same place by 3 of 3 matched functions		src/game/TextureWait.cpp:47
 2698636	plugin	PLAYER_LIGHT_TEXTURE	b	517187	high: read in the same place by 3 of 3 matched functions		src/game/ExitTexture.cpp:15
-2699124	plugin	MOVEMENT_SET_WARP	b	26691	high: read in the same place by 8 of 8 matched functions		src/game/Equipment.cpp:3682
-2703490	plugin	TEXTURES	b	1413689	high: read in the same place by 4 of 4 matched functions		src/game/TextureWait.cpp:50
+2699124	plugin	MOVEMENT_SET_WARP	b	26691	high: read in the same place by 8 of 8 matched functions		src/game/Equipment.cpp:3678
+2703490	plugin	TEXTURES	b	1413689	high: read in the same place by 4 of 4 matched functions		src/game/TextureWait.cpp:52
 2716753	plugin	TARGET_DTOR	b	382720	high: graph*		src/game/FriendBot.cpp:56
-4477212	plugin	REQUEST_STORE_PLACEMENT_ITEM	b	494312	high: sig	size 296->513, offsets	src/game/WorkshopSync.cpp:3938
-4484191	plugin		a	1125396	CommonLibF4's old-gen number		src/main.cpp:985
-4796064	plugin	TOPIC_MANAGER	a	1391114	CommonLibF4's old-gen number		src/game/Dialogue.cpp:27
+4477212	plugin	REQUEST_STORE_PLACEMENT_ITEM	b	494312	high: sig	size 296->513, offsets	src/game/WorkshopSync.cpp:4394
+4484191	plugin		a	1125396	CommonLibF4's old-gen number		src/main.cpp:1059
+4796064	plugin	TOPIC_MANAGER	a	1391114	CommonLibF4's old-gen number		src/game/Dialogue.cpp:31
 4796135	plugin	DATA_HANDLER	a	711558	CommonLibF4's old-gen number		src/oldgame/Engine.h:15
+4796298	plugin	STORY_TELLER	b	562259	high: read in the same place by 20 of 20 matched functions		src/game/QuestStart.cpp:21
 4796306	plugin	TEXTURE_DB	b	1126862	high: read in the same place by 20 of 20 matched functions		src/game/ExitTexture.cpp:16
+4796381	plugin	VISIBILITY_DATA	a	787073	CommonLibF4's old-gen number		src/game/PlacingPreview.cpp:25
 4796421	plugin		b	777304	high: read in the same place by 21 of 21 matched functions		src/game/WorldClock.cpp:178
-4796566	plugin	UPRIGHT_ANGLE_COSINE	b	529565	high: read in the same place by 2 of 2 matched functions		src/game/Equipment.cpp:103
+4796566	plugin	UPRIGHT_ANGLE_COSINE	b	529565	high: read in the same place by 2 of 2 matched functions		src/game/Equipment.cpp:104
 4796586	plugin	INTERFACE_SINGLETON	a	501899	CommonLibF4's old-gen number		src/game/ExitInventory.cpp:18
-4797146	plugin	CAN_PLACE	b	365920	high: read in the same place by 2 of 2 matched functions		src/game/WorkshopSync.cpp:4128
-4797147	plugin	ACTIVE_EDIT	b	591432	high: read in the same place by 10 of 10 matched functions		src/game/WorkshopSync.cpp:4127
-4797148	plugin	SCRAP_GATE	b	816517	high: read in the same place by 4 of 4 matched functions		src/game/WorkshopSync.cpp:4042
-4797162	plugin	BUDGET_TRIANGLES	b	1006485	medium: read in the same place by 2 of 3 matched functions		src/game/WorkshopSync.cpp:4073
-4797163	plugin	BUDGET_DRAWS	b	325157	medium: read in the same place by 2 of 3 matched functions		src/game/WorkshopSync.cpp:4074
-4797181	plugin	STACK_KEYWORD	b	922838	high: read in the same place by 16 of 16 matched functions		src/game/RackDisplays.cpp:43
-4797192	plugin	POWER_KEYWORD	b	643407	medium: read in the same place by 1 of 1 matched functions		src/game/WorkshopSync.cpp:4038
-4797212	plugin	SCRAP_BLOCK_KEYWORD	b	835104	high: read in the same place by 2 of 2 matched functions		src/game/WorkshopSync.cpp:4045
-4797235	plugin	PLACEMENT_ITEM	a	526727	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:4126
-4797239	plugin	WIRE_TARGET	b	518280	high: read in the same place by 7 of 7 matched functions		src/game/WorkshopSync.cpp:4037
-4797240	plugin	WIRE_FIRST_END	b	1418848	high: read in the same place by 7 of 8 matched functions		src/game/WorkshopSync.cpp:4036
-4797241	plugin	CURRENT_WORKSHOP	c	684112	medium: read in the same place by 1 of 3 matched functions		src/game/WorkshopSync.cpp:4114
-4797248	plugin	BUDGET_MAX_TRIANGLES	b	644577	medium: read in the same place by 1 of 1 matched functions		src/game/WorkshopSync.cpp:4075
-4797252	plugin	BUDGET_MAX_DRAWS	b	956986	medium: read in the same place by 1 of 1 matched functions		src/game/WorkshopSync.cpp:4076
+4797146	plugin	CAN_PLACE	b	365920	high: read in the same place by 2 of 2 matched functions		src/game/WorkshopSync.cpp:4584
+4797147	plugin	ACTIVE_EDIT	b	591432	high: read in the same place by 10 of 10 matched functions		src/game/WorkshopSync.cpp:4583
+4797148	plugin	SCRAP_GATE	b	816517	high: read in the same place by 4 of 4 matched functions		src/game/WorkshopSync.cpp:4498
+4797162	plugin	BUDGET_TRIANGLES	b	1006485	medium: read in the same place by 2 of 3 matched functions		src/game/WorkshopSync.cpp:4529
+4797163	plugin	BUDGET_DRAWS	b	325157	medium: read in the same place by 2 of 3 matched functions		src/game/WorkshopSync.cpp:4530
+4797181	plugin	STACK_KEYWORD	b	922838	high: read in the same place by 16 of 16 matched functions		src/game/RackDisplays.cpp:44
+4797192	plugin	POWER_KEYWORD	b	643407	medium: read in the same place by 1 of 1 matched functions		src/game/WorkshopSync.cpp:4494
+4797212	plugin	SCRAP_BLOCK_KEYWORD	b	835104	high: read in the same place by 2 of 2 matched functions		src/game/WorkshopSync.cpp:4501
+4797235	plugin	PLACEMENT_ITEM	a	526727	CommonLibF4's old-gen number		src/game/WorkshopSync.cpp:4582
+4797239	plugin	WIRE_TARGET	b	518280	high: read in the same place by 7 of 7 matched functions		src/game/WorkshopSync.cpp:4493
+4797240	plugin	WIRE_FIRST_END	b	1418848	high: read in the same place by 7 of 8 matched functions		src/game/WorkshopSync.cpp:4492
+4797241	plugin	CURRENT_WORKSHOP	c	684112	medium: read in the same place by 1 of 3 matched functions		src/game/WorkshopSync.cpp:4570
+4797248	plugin	BUDGET_MAX_TRIANGLES	b	644577	medium: read in the same place by 1 of 1 matched functions		src/game/WorkshopSync.cpp:4531
+4797252	plugin	BUDGET_MAX_DRAWS	b	956986	medium: read in the same place by 1 of 1 matched functions		src/game/WorkshopSync.cpp:4532
 4797256	plugin		b	1083072	high: read in the same place by 7 of 7 matched functions		src/game/Storage.cpp:1543
 4797293	plugin	SETTLEMENT_KEYWORD	c		no matched function reads it		src/game/Storage.cpp:124
-4797310	plugin	CARAVAN_LINK_KEYWORD	b	533308	high: read in the same place by 3 of 3 matched functions		src/game/WorkshopSync.cpp:9145
-4797312	plugin	BUILD_AREA_KEYWORD	b	486462	medium: read in the same place by 1 of 1 matched functions		src/game/WorkshopSync.cpp:2512
-4797360	plugin	BLOCK_INTERACTION_KEYWORD	b	856489	medium: read in the same place by 1 of 1 matched functions		src/game/RackDisplays.cpp:46
-4797403	plugin	ALL_WORKSHOPS	b	44597	medium: read in the same place by 1 of 1 matched functions		src/game/WorkshopSync.cpp:8532
+4797310	plugin	CARAVAN_LINK_KEYWORD	b	533308	high: read in the same place by 3 of 3 matched functions		src/game/WorkshopSync.cpp:10467
+4797312	plugin	BUILD_AREA_KEYWORD	b	486462	medium: read in the same place by 1 of 1 matched functions		src/game/WorkshopSync.cpp:2801
+4797360	plugin	BLOCK_INTERACTION_KEYWORD	b	856489	medium: read in the same place by 1 of 1 matched functions		src/game/RackDisplays.cpp:47
+4797403	plugin	ALL_WORKSHOPS	b	44597	medium: read in the same place by 1 of 1 matched functions		src/game/WorkshopSync.cpp:9779
 4797738	plugin		b	1261078	high: read in the same place by 23 of 23 matched functions		src/game/ActivateWatch.cpp:43
 4798032	plugin	DEFAULT_ENCOUNTER_ZONE	b	1254572	high: read in the same place by 13 of 13 matched functions		src/game/RollHook.cpp:42
-4798157	plugin	MUSIC_CHANGER	b	333281	medium: read in the same place by 1 of 1 matched functions		src/game/ExitMusic.cpp:26
+4798157	plugin	MUSIC_CHANGER	b	333281	medium: read in the same place by 1 of 1 matched functions		src/game/ExitMusic.cpp:9
 4798212	plugin	PLAYER	a	412034	CommonLibF4's old-gen number		src/oldgame/Engine.h:14
-4798238	plugin	COMMAND_KEYWORD	c		no matched function reads it		src/game/WorkshopSync.cpp:9222
-4798240	plugin	CARAVAN_KEYWORD	c		no matched function reads it		src/game/WorkshopSync.cpp:9126
-4798242	plugin	MOVE_KEYWORD	c		no matched function reads it		src/game/WorkshopSync.cpp:9127
-4798244	plugin	SUPPLY_ACTION_KEYWORD	b	1201984	medium: read in the same place by 1 of 1 matched functions		src/game/WorkshopSync.cpp:9128
-4798246	plugin	MOVE_ACTION_KEYWORD	b	1155181	high: read in the same place by 2 of 2 matched functions		src/game/WorkshopSync.cpp:9129
-4798248	plugin	LOCAL_LEADER_PERK	b	1108558	high: read in the same place by 2 of 2 matched functions		src/game/WorkshopSync.cpp:9130
-4799854	plugin	CARAVAN_MATCH_KEYWORD	b	369707	high: read in the same place by 4 of 4 matched functions		src/game/WorkshopSync.cpp:9146
+4798238	plugin	COMMAND_KEYWORD	c		no matched function reads it		src/game/WorkshopSync.cpp:10544
+4798240	plugin	CARAVAN_KEYWORD	c		no matched function reads it		src/game/WorkshopSync.cpp:10448
+4798242	plugin	MOVE_KEYWORD	c		no matched function reads it		src/game/WorkshopSync.cpp:10449
+4798244	plugin	SUPPLY_ACTION_KEYWORD	b	1201984	medium: read in the same place by 1 of 1 matched functions		src/game/WorkshopSync.cpp:10450
+4798246	plugin	MOVE_ACTION_KEYWORD	b	1155181	high: read in the same place by 2 of 2 matched functions		src/game/WorkshopSync.cpp:10451
+4798248	plugin	LOCAL_LEADER_PERK	b	1108558	high: read in the same place by 2 of 2 matched functions		src/game/WorkshopSync.cpp:10452
+4799854	plugin	CARAVAN_MATCH_KEYWORD	b	369707	high: read in the same place by 4 of 4 matched functions		src/game/WorkshopSync.cpp:10468
+4800802	plugin	STORY_TELLER_LOCK	b	315357	high: read in the same place by 3 of 3 matched functions		src/game/QuestStart.cpp:22
 4804507	plugin	POTENTIAL_TARGETS	b	1168598	medium: read in the same place by 2 of 3 matched functions		src/game/VatsTargets.cpp:28
 5497	vtable	PipboyMenu[0]	a	5497	same ID in old-gen's Address Library		src/game/FriendMap.cpp
+7077	vtable	PairedStopHandler[0]	a	7077	same ID in old-gen's Address Library		src/game/GrabSync.cpp
 115170	vtable	BGSCharacterTint__PaletteEntry[0]	a	115170	same ID in old-gen's Address Library		src/game/Face.cpp
 163062	vtable	BSTAnimationGraphDataChannel_Actor_float_ActorSpeedChannel_[0]	a	163062	same ID in old-gen's Address Library		src/game/Puppets.cpp
+175266	vtable	KillActorHandler[0]	a	175266	same ID in old-gen's Address Library		src/game/CreatureKills.cpp
 195034	vtable	BGSCharacterTint__Template__Mask[0]	a	195034	same ID in old-gen's Address Library		src/game/Face.cpp
+226990	vtable	GameScript__CombatEventHandler[0]	a	226990	same ID in old-gen's Address Library		src/game/EventTap.cpp
 287808	vtable	BGSCharacterTint__TextureSetEntry[0]	a	287808	same ID in old-gen's Address Library		src/game/Face.cpp
+333494	vtable	BGSSceneActionRadio[0]	a	333494	same ID in old-gen's Address Library		src/game/RadioHold.cpp
 336901	vtable	ActiveEffectReferenceEffectController[0]	a	336901	same ID in old-gen's Address Library		src/game/EffectTasks.cpp
+399633	vtable	KillMoveEndHandler[0]	a	399633	same ID in old-gen's Address Library		src/game/CreatureKills.cpp
 481406	vtable	PauseMenu[0]	a	481406	same ID in old-gen's Address Library		src/game/UiMainMenuEntry.cpp
 579181	vtable	GameScript____RemoveItemFunctor[0]	a	579181	same ID in old-gen's Address Library		src/game/Storage.cpp
 643428	vtable	MainMenu[0]	a	643428	same ID in old-gen's Address Library		src/game/UiMainMenuEntry.cpp
+679349	vtable	nsContainerMenu__ValidFunc[0]	a	679349	same ID in old-gen's Address Library		src/game/Trades.cpp
 792171	vtable	TESObjectDOOR[0]	a	792171	same ID in old-gen's Address Library		src/game/LoadStart.cpp
 834180	vtable	MenuTopicManager[0]	a	834180	same ID in old-gen's Address Library		src/game/Dialogue.cpp
 853256	vtable	VATSMenu[0]	a	853256	same ID in old-gen's Address Library		src/game/VatsTargets.cpp

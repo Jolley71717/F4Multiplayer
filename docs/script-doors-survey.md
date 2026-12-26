@@ -72,11 +72,10 @@ These are the gaps worth closing, most noticed first. None of them is a quest st
    16, `CircuitBreakerMasterScript` 30...) is pressed in the friend's game by the presser's stand-in, but only if
    the friend has it loaded (its 3D) and the stand-in is there. Pressed while they were elsewhere, it stays as it
    was in their game, for good: nothing is replayed later. Same fix as 1 covers the gates and doors among them;
-   toggles (a lift's car, a breaker) would need their state, not a replayed press.
-4. **Lifts and moving platforms.** A lift's car is moved by its script in each game separately; the press is
-   replayed (3), so both cars move when the friend has the lift loaded. Each player rides their own game's car; the
-   stand-in doesn't ride, it is moved to where its player reports being. Load elevators (`LoadElevatorPanelScript`,
-   `loadelevatordoorscript`) teleport whoever uses them: each player rides their own and there is nothing to share.
+   toggles (a breaker) would need their state, not a replayed press.
+4. **Lifts and moving platforms.** Done for the lifts of four scripts (DESIGN.md, "Lifts"): a press sends every game's car to
+   the same floor, and a stand-in rides the car of the game it is drawn in. A lift with another script gets the press replayed (3).
+   Load elevators (`LoadElevatorPanelScript`, `loadelevatordoorscript`) teleport whoever uses them: each player rides their own.
 
 Since then (`SharedGates`, src/game/SharedGates.h): 1 and 2 are closed for gates that run `Default2StateActivator` and
 no other script (the scripts that extend it set stages or sound klaxons, and are left out, as are Mass Fusion's gates):
@@ -124,7 +123,7 @@ one: it is the one called, and its overrides run.
 | dn143RemoveFromCaptiveFaction | 2 (1A58A0, 1A58A9, Vault 75's cells) | beside | on activation: the captives turn on the player | shared (SIBLINGS): SetOpenNoWait raises no OnActivate, so the captives are let out only in the presser's game |
 | DefaultRefEnableLinkedRefOnActivate | 1 (0D676F, Boston Airport ruins) | beside | on activation: enables its link, which is unset | shared (SIBLINGS) |
 | DLC01:DLC01_GarageDoorKlaxonScript | 1 (01001C54, the Mechanist's lair) | beside | klaxon lights and sound while the door moves | shared (SIBLINGS) |
-| DLC01:DLC01_MechanistDoorScript | 84 (the Mechanist's lair) | extends | opened in sequence by a door control (DLC01_MechanistDoorControlScript), whose red and green state is each game's, set by DLC01Lair's quest script | not shared: a door set from outside would disagree with its control |
+| DLC01:DLC01_MechanistDoorScript | 84 (the Mechanist's lair) | extends | opened in sequence by a door control (DLC01_MechanistDoorControlScript), whose red and green state is each game's, set by DLC01Lair's quest script | shared through the control (`LairDoors`): a door set from outside would disagree with it |
 | DLC01:DLC01_TrackSystemDoor | 24 (the lair's track system) | extends | opened and closed as the track's carts pass, held open while its trigger holds something | not shared: each game's track runs its own |
 | DN017_PrototypeLabDoorScript | 1 (11C90A, Arcjet) | extends | sets DN017 40 and 41, then activates the lab's stinger | not shared: Arcjet's stages are BoS101's (NEVER) |
 | DN103_SetStageOnOpen | 1 (122410, Poseidon Energy) | extends | sets DN103 10, which sets 20: the protectrons wake | not shared: it would move NPCs in the friend's game |
@@ -157,7 +156,7 @@ together (Fallout4.esm, DLCCoast.esm, DLCNukaWorld.esm, DLCRobot.esm; the Creati
 | loadelevatordoorscript, LoadElevatorDoorScript, ElevatorDoorForwardActivationScript, InvisibleDoorBlockActivationScript, DefaultBlockActivationOnLoad | 101 | elevators and load elevators | not shared (gap 4) |
 | Vault111LeverScript, CharGenFridgeDoorScript | 26 | the opening | not shared: NEVER |
 | MS17DoorLockOnLoadScript (+ defaultStartSceneOnActivate), MS17CovenantDoor | 6 | Covenant locks them on load and starts its scene | not shared |
-| DLC01:DLC01Lair_SecurityDoorScript | 3 | blocks activation; the lair's quest opens it, with scenes | not shared |
+| DLC01:DLC01Lair_SecurityDoorScript | 3 | blocks activation; the lair's quest opens it, with scenes | shared (QUIET), and said when found open |
 | DLC03:DLC03POI04LockedBunkerDoorScript | 1 | blocks activation; opens itself, lets feral ghouls in | not shared |
 | StimObjectScript, SentinelSiteDoorBlockAfterActivate, REObject02FakeDoorScript, DN130_CambridgePDDoorStateToggle, DBPOI01PipeScript | 6 | block activation and open or unlock by script, a random encounter, the Brotherhood's stage, a power box lid | not shared |
 

@@ -7,9 +7,15 @@ place. Addresses are Fallout4.exe 1.11.240's, as `+RVA (ID n)` with the Address 
 ## The rule for a new hook
 
 1. Read what the game does at the place first (tools/engine-audit/README.md), and cite `+RVA` and the id.
-2. Ask `HookChain::AtCall(site, expected)` for a call, or `HookChain::AtSlot(value, expected)` for a vtable slot or a
-   function pointer, what holds the place now. Go in only if `Chains()` says so, and pass the result to
-   `HookChain::Note` so a place another plugin hooked first is named in the log.
+2. Get the place of a call from `HookChain::Site(function id, offset, expected)`, never as function + offset written
+   out. On 1.11.240 that is all it is. On an experimental version the call may have moved, and Site finds it ("Other game
+   versions" below). A test fails on a site that does not ask.
+   Ask `HookChain::AtCall(site, expected)` for a call, or `HookChain::AtSlot(value, expected)` for a vtable slot or a
+   function pointer, what holds the place now. A function that ends by jumping to another (`E9`, a tail call) is asked
+   about with `HookChain::AtJump(site, expected)` and patched with `write_jmp<5>`, never `write_call`: a call would come
+   back to bytes the jump skips. Decompiled text and call indexes show such a jump as a call: read the byte. Go in only
+   if `Chains()` says so, and pass the result to `HookChain::Note` so a place another plugin hooked first is named in the
+   log.
 3. Call what was there, never the game's function by name. For a call that is what `write_call<5>` returns, and for a
    slot it is the value read before the write.
 4. Calls that share one hook function share one trampoline stub and so one original. They go in only where they reach
@@ -17,6 +23,8 @@ place. Addresses are Fallout4.exe 1.11.240's, as `+RVA (ID n)` with the Address 
    `HookChain::Pick` with `HookChain::Joins` when each call is whole on its own.
 5. A hook that has to replace the game's code rather than wrap a call (an entry detour, a patch inside a loop) checks
    the bytes it replaces and logs one WARN line and steps aside when they are not the game's.
+6. A new Address Library ID, in a hook or not, needs a row in `src/EngineIds.inl` ("Other game versions"). A test names
+   the ones that have none.
 
 What `HookChain` lets a hook wrap, and what it leaves alone.
 
@@ -29,6 +37,65 @@ What `HookChain` lets a hook wrap, and what it leaves alone.
 | Another function of the game's | no | Not the code the hook was written against. |
 | Our own hook | no | A second install would call itself. |
 | No call at all, or memory that can't be read | no | Someone rewrote the place. |
+
+## Other game versions
+
+The mod is built for and tested in 1.11.240. `src/GameVersions.h` lists the other versions it may load in, which are
+experimental. **None of them has been run in a game yet.** Every version that is not on the list is refused with a box.
+One DLL serves them all, because the Address Library names a function by the same number from patch to patch.
+
+A number that is in a version's file does not prove that it is the same function, and CommonLibF4's lookup does not
+even notice one that is missing. It answers with the next number's address. So on an experimental version
+`src/EngineCheck.h` looks at the game itself after F4SE loads the plugin and before any hook goes in.
+
+- **A function** is compared by a fingerprint of its code (`src/CodePrint.h`), which leaves out the addresses in it but
+  not a structure's offsets. Another fingerprint at the same length is what a moved field looks like. The log lists them,
+  and when more than 5 in 100 differ that way the mod stays off, as it writes to those structures. One changed function in
+  the core is enough too, unless it starts with another plugin's hook or its new code was read and is in
+  `EngineIds::KNOWN_CODE`.
+- **A global** has no code to compare, so the game's own code is asked. Up to three functions that refer to it are kept
+  with the place of the reference, and where they lead must be where the number leads.
+- **A vtable or a type** is known by the class name the game keeps with it. A vtable of another length counts as wrong
+  unless it is in `EngineIds::LONGER_VTABLES`, where someone has looked at which entry was added.
+- **A call** a hook goes on is looked for at 1.11.240's offset, and then as the function's only call to that target
+  (`HookChain::Site`). With none or several the hook steps aside as it does for another plugin's patch.
+
+`src/EngineIds.h` says which IDs belong to a part of the mod that can be left out on its own (`PARTS`). An ID in any
+other file is the core's. What does not match turns its part off, and in the core it keeps the whole mod off with a box.
+A part is one whose whole use of the game stands behind one `Install`, called through `EngineCheck::Install`.
+
+`src/EngineIds.inl` is written by the unit tests, from the source, the built DLL (for the IDs CommonLibF4 brings) and a
+1.11.240 game. It holds lengths, fingerprints and places, none of the game's code. After adding or removing an ID, build,
+then run this in PowerShell and build again. The Address Library files and the game never go in the repository.
+
+```
+$env:F4MP_ADDRESS_FILES = '<folder with version-1-11-240-0.bin and the other versions'' files>'
+$env:F4MP_GAME_FOLDER = '<the folder of a 1.11.240 Fallout4.exe>'
+$env:F4MP_WRITE_ENGINE_IDS = 'src\EngineIds.inl'
+build\windows\x64\releasedbg\F4MPTests.exe "engine ids: the tested game passes"
+```
+
+With `F4MP_OLD_GAMES` set to a folder that has `<version>\game\Fallout4.exe`, the same check runs on an older game's program
+file, which says what a launch there would (every 1.11 version in `GameVersions::EXPERIMENTAL` passes; the exe of 1.10.984 is encrypted on disk and can't be read).
+Run it before a version is tried in a game.
+
+Without the last variable the same tests (`F4MPTests.exe "engine ids"`) check every version's file and say which IDs it
+lacks and which functions have another length there. Without the files they are skipped.
+
+**Next-gen, 1.10.980 and 1.10.984, is only looked at.** The mod loads there, compares the code, writes the result to its
+log and stays off with a box. The functions are there under the same numbers and `EngineIds::FAMILY_IDS` has the other
+numbers of the globals and types, so names are not what is missing. Structures are. The frame timer, the message box and the
+script machine are known to be laid out otherwise there, and the plugin and CommonLibF4 read and
+write them as 1.11.240 has them. The log of one launch says which of the mod's functions differ
+(`Engine check: changed at the same length` and `another length`), which is where that work starts. Only when every
+structure behind them is mapped may the version move to `EXPERIMENTAL`.
+
+To try another version, look at its file that way first, then add it to `GameVersions::EXPERIMENTAL`. Then read the log
+of a real run. The lines to look at begin with `Engine check:` and `Hook sites:`, and `Startup: hook sites on this
+experimental game version:` has the counts. An ID with another number in another family of versions gets a row in
+`EngineIds::FAMILY_IDS`. 1.10.163 has other numbers for everything, so it would need that column filled for every row.
+
+Players of one session need the same version of the game (`common/GameCheck.h`), so nobody mixes them by accident.
 
 ## What another mod's hook on the same place meant before, and means now
 
@@ -51,12 +118,16 @@ All of these already checked the call and stepped aside. Now each chains to what
 | File | Hook on | Called from | Sites | Shared original |
 | --- | --- | --- | --- | --- |
 | AutoSave.cpp:422 | SaveGame +BF9330 (ID 2228036), IsSavingAllowed +BFB3A0 (ID 2228045), BSFixedString assign +167C470 (ID 2268674) | the save tasks +BFED40 (ID 2228083), quicksave now +BFAFD0 (ID 2228041), autosave now +BFB1F0 (ID 2228043), SaveGame | 9 | Common per original (6 saves, 2 exit names, 1 ask), all or none |
+| BoneStrengths.cpp:76 | the face strength table's insert +6637B0 (ID 2207568), removal +667430 (ID 2207675), reader +654E20 (ID 2207416) | TESNPC's copy +650FE0, clear +64EF50 and strength setter +654DC0, and two readers' +651E20 +654BB0 | 8 | all or none, and each function's calls reach one function |
 | CellEffects.cpp:157 | BSTempEffectDebris's constructor +76C390 (ID 2212059) | debris spawn +42D500, shell casing +476060 | 2 | Common |
 | CellEffects.cpp:171 | QueueNodeAttach +C45970 (ID 2229188) | an effect's attach +771440 (ID 2212112) | 1 | |
 | CellEffects.cpp:133 | an explosion's strike +E287D0 (ID 2236666), its reach +E2A960 (ID 2236677) | Explosion's update +E265D0 (ID 2236648), its first step +E2B7A0 (ID 2236681) | 2 | no, one hook each |
 | CombatReactions.cpp:66 | hit reaction +CD6F70 (ID 2231180) | task queue unpack +C4D320 (ID 2229323) | 1 | |
 | ConsoleQueue.cpp:155 | +1036880 (ID 2248538) | Main::OnIdle +C339D0 (ID 2228917) | 1 | |
+| CreatureKills.cpp:36 | whether an actor may be killed +C5B410 (ID 2229623) | the kill move's question +CCFA20 (ID 2231076) | 1 | |
+| CreatureKills.cpp:259 | InitializeHitData +E36AD0 (ID 2236845) | the kill move's question +CCFA20 (ID 2231076) | 1 | |
 | Downed.cpp:992 | camera push +102BCC0 (ID 2248443) | ten camera states | 10 | Pick and Joins, each call whole |
+| Downed.cpp (InstallSeatKept) | an actor's ride +4FE6E0 (ID 2200870) | the kill +CA00C0 (ID 2230339) | 1 | |
 | EffectTasks.cpp:79 | effect refresh +B74950 (ID 2226006) | task queue unpack +C4D320 (ID 2229323) | 1 | |
 | Equipment.cpp:2990 | container menu item move +103D910 (ID 2248607) | transfer, take all, store all junk | 3 | Pick and Joins |
 | Equipment.cpp:3075 | player furniture use +D5D6B0 (ID 2232956) | TESFurniture::Activate +44CA40 (ID 2198054) | 1 | |
@@ -68,7 +139,7 @@ All of these already checked the call and stepped aside. Now each chains to what
 | FriendBlasts.cpp:422 | hazard spell on actors +E35BD0 (ID 2236825) | hazard update and apply | 2 | Common |
 | FriendBlasts.cpp:425 | hazard spell on the player +E35F40 (ID 2236830) | hazard update and apply | 2 | Common |
 | FriendBot.cpp:322 (dev) | GetUnderAIControl +D6A3D0 (ID 2233042) | save check +BFB3A0, Pip-Boy key +1077010 | 2 | Pick and Joins |
-| InertShots.cpp:780 | Projectile::IsValidImpact +E4DE70 (ID 2237061) | four impact paths | 4 | Common |
+| InertShots.cpp:785 | Projectile::IsValidImpact +E4DE70 (ID 2237061) | seven impact paths | 7 | Common |
 | ItemRollHook.cpp:293 | ten roll functions (random float +165B6A0, inventory start +504D80, leveled entries +5045B0, outfit +989D90, death items +CBF220, leveled list +317630, levels +562AA0, +30A7E0, +C633E0) | 43 calls | 43 | Common per group |
 | KillBlasts.cpp:85 | AI process test +CD5A30 (ID 2231157) | console kill +5C03D0, Actor.Kill +1108D30 | 2 | Pick and Joins |
 | KillMoveSync.cpp:287 | Actor::RewardExperience +CA71B0 (ID 2230428) | the kill +CA00C0 (ID 2230339) | 1 | |
@@ -86,6 +157,7 @@ All of these already checked the call and stepped aside. Now each chains to what
 | WorkshopSync.cpp:10803 | IsPowered +382530 (ID 2194916) | light generation +454880 (ID 2198256) | 1 | |
 | WorkshopSync.cpp:10941 | send activate +52B880 (ID 2201555) | activate ref +5144B0 (ID 2201147) | 1 | |
 | WorkshopSync.cpp:10956 | IsActivationBlocked +514430 (ID 2201146) | find nearby workshop +37D5C0 (ID 2194879) | 1 | |
+| WorkshopSync.cpp (InstallBenchDoor) | Workshop::StartWorkshop +3960A0 (ID 2195134) | start nearby workshop +37D640 (ID 2194880), +37E390 (ID 2194903; a tail jump, hooked as one) | 2 | Pick and Joins |
 | WorkshopSync.cpp:11034 | GetWorkshop +385A80 (ID 2194973) | workbench gather +B28540 (ID 2224943) | 1 | |
 
 ## Slot and pointer hooks (`WriteSafeData`)
@@ -102,13 +174,16 @@ INFO line when the slot already held another plugin's hook.
 | WorkshopSync.cpp:10048 | a reference's GetActorValue +507ED0 (ID 2201003) | checked |
 | WorkshopSync.cpp:10287 | Actor's HasKeyword thunk (vtable ID 48089 slot 1) | checked. The thunk's own bytes are still checked too. |
 | WorkshopSync.cpp:11008 | the console's ScrapAll execute +5FA9A0 (ID 2205648) | checked |
-| Compass.cpp:348, 369 | PowerArmorHUDMenu and HUDMenu AdvanceMovie | chained |
+| Compass.cpp:371, 392 | PowerArmorHUDMenu and HUDMenu AdvanceMovie | chained |
 | Equipment.cpp:3054, 3058 | ContainerMenu ProcessMessage and AdvanceMovie | chained |
-| FriendMap.cpp:782 | PipboyMenu AdvanceMovie | chained |
-| Puppets.cpp:1977 to 2216 | post-channel functor, MagicTarget AddTarget, Actor update 0xCF, animation 0x9F, combat 0xFF, ApplyMovementDelta 0xAD, base form Activate 0x40 and its text 0x60 | chained |
+| Trades.cpp | the container menu's list filter +1041000 (ID 2248640), slot 0 of nsContainerMenu::ValidFunc | chained |
+| FriendMap.cpp:784 | PipboyMenu AdvanceMovie | chained |
+| Puppets.cpp:1977 to 2216 | post-channel functor, MagicTarget AddTarget (an NPC's and our player's), Actor update 0xCF, animation 0x9F, combat 0xFF, ApplyMovementDelta 0xAD, base form Activate 0x40 and its text 0x60 | chained |
 | SaveGuard.cpp:157 | an actor's AllowPromoteToPersistent 0x59 | chained |
 | UiMainMenuEntry.cpp:328, 332 | MainMenu and PauseMenu AdvanceMovie and destructor | chained |
 | WeaponFire.cpp:486, 870 | the player's and NPCs' animation event sink ProcessEvent | chained |
+| Downed.cpp | the IsEssential condition +5A3090 (ID 2203930), its entry in the script function table | chained |
+| CreatureKills.cpp | the ShouldAttackKill condition +5AA0B0 (ID 2204092), its entry in the script function table; KillActorHandler's call +DFDA90 (ID 2235293) and KillMoveEndHandler's +DFEB20 (ID 2235327), slot 1 of each | chained |
 | Achievements.cpp | Game.AddAchievement's native, through a copy of its vtable (MarshallAndDispatch, slot 0x16) | chained to the slot as read. Now it calls the shared vtable's slot as it is at each call, so a plugin that hooks that slot later still runs for this native too. |
 | GraphProbe.cpp, VirtualPad.cpp (dev) | probe slots, XInput imports, keyboard and mouse Poll | chained, left as they are |
 
@@ -118,6 +193,7 @@ INFO line when the slot already held another plugin's hook.
 | --- | --- | --- |
 | InertShots.cpp:822 | Projectile::Launch entry +E421E0 (ID 2236958), `write_jmp<5>` with a relocated continuation | An entry detour replaces the function's first bytes. When another plugin's detour is there first the bytes don't match and ours logs a WARN and stays out. A plugin that hooks the entry after ours finds a plain jmp, which detour libraries carry over, so both run. |
 | HavokGuard.cpp:391 | a patch inside the constraint setup's angle loop in +156F5C0 (ID 2263389) | It replaces instructions, not a call, so there is nothing of another plugin's to call. A copy of the loop that isn't the game's is left alone with a WARN. |
+| FormTypeGuard.cpp:29 | one byte in the game's record signature to form type lookup +312530 (ID 2193107), its `jne` at +8 made a `jmp` | It replaces an instruction, not a call. A function that doesn't start as the game's is left alone with a WARN. |
 | EventTap.cpp StarveSink (dev) | a hit event sink that returns kStop | Only the dev channel's SetStarve puts it in, to test what a plugin that stops events does to ours. Never on in play. |
 | src/trace (dev) | the engine trace's probes | A developer tool, off in play. Its probes check the bytes they replace. |
 

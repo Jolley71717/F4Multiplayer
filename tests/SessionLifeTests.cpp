@@ -403,7 +403,7 @@ TEST("session life: a door closed again and a wall moved reach the file at the n
 	CHECK(world[0].refStates[0].open == Protocol::RefState::kNo);
 	bool wallAt20 = false;
 	for (const auto& packet : received) {
-		if (packet[0] == Type(MT::kWorkshopItems)) {
+		if (Protocol::PeekType(packet) == MT::kWorkshopItems) {
 			const auto items = Protocol::DecodeWorkshopItems(packet);
 			REQUIRE(items);
 			wallAt20 |= std::ranges::any_of(*items, [](const auto& a_item) { return a_item.refId == WALL && a_item.position[0] == 20.0f; });

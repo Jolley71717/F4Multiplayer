@@ -27,7 +27,7 @@ namespace Spawns
 
 	// NpcSync's walk found a power armor frame our game made (a_share: FrameShare::SharesMade says it is ours to share
 	// now): the spawn id it goes by once the server granted it, which keeps it ours (0: not shared, or not granted yet).
-	// One not shared yet is reported (TakeOutgoing), while our game shares fewer frames than FrameShare::MAX_MADE. One
+	// One not shared yet is reported (TakeOutgoing), while a frame's place is free (SpawnPlaces.h). One
 	// that is no longer ours to share gets 0, and NpcSync lets it go.
 	std::uint32_t ShareFrame(RE::TESObjectREFR* a_frame, bool a_share);
 
@@ -95,7 +95,8 @@ namespace Spawns
 	[[nodiscard]] bool KilledHere(std::uint32_t a_local);
 
 	// One of our runtime NPCs died here: the spawn id to report its death under (0: none, or one we were told of).
-	std::uint32_t OnLocalDeath(std::uint32_t a_local);
+	// a_reported: its death was reported as it began to fall, seconds before (the server may have ended its spawn since).
+	std::uint32_t OnLocalDeath(std::uint32_t a_local, bool a_reported);
 
 	// A quest run of ours another part of the plugin gives way (SettlementAttacks: a roll of our own at the host's
 	// settlement): stopped from Frame as an encounter that gave way is (stopquest), every actor its aliases made removed
@@ -142,6 +143,10 @@ namespace Spawns
 	// Our copies of friends' companions made at run time (MadeCompanions.h: a built robot), by their ids here. Main thread.
 	[[nodiscard]] std::vector<std::uint32_t> CompanionCopies();
 
+	// Whether an NPC is of the companions' kind (MadeCompanions::Is): our companion, one that was, or one that can be by its
+	// record. Only such a one is given a name another player typed (NpcSync). Main thread.
+	[[nodiscard]] bool IsCompanionKind(RE::Actor* a_actor);
+
 	// An NPC hit our player (WorldSync's hit watch; any thread): if it is an actor of an encounter run of ours, the run
 	// stands from now on (Encounters::Book::OursHurt), seen to on the next Frame.
 	void OnPlayerHitBy(std::uint32_t a_local);
@@ -175,6 +180,14 @@ namespace Spawns
 	// encounter runs met as the next session's world comes up are settled, as at a session's start.
 	void OnServerChanged();
 
+	// We were welcomed into a session: a creature of a quest's single alias is not shared until the session's list of the
+	// aliases whose creature died has come (QuestAliasDeaths.h; the world state brings it).
+	void OnWelcome();
+
+	// The session's list of the quest aliases whose creature died (kQuestAliasDeaths): a creature of ours from one, not
+	// shared yet and not from a fight going on in our world, is killed here quietly and never shared (Share).
+	void OnAliasDeaths(const Protocol::QuestAliasDeaths& a_list);
+
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing();
 
 	// Before a save or a load (a_load): our copies are deleted (no living copy is saved), and placed again afterwards while
@@ -191,11 +204,6 @@ namespace Spawns
 	// Our copies of friends' frames now (RemotePlayers tells the container menu's hook which our player is kept out of).
 	[[nodiscard]] std::vector<RE::ObjectRefHandle> FrameCopies();
 
-	// How many of our copies of friends' NPCs stand alive and 3D-loaded within a_radius of a_anchor (in its cell or
-	// worldspace), the host's settlers (SpawnKind::kSettler) not counted: SettlementAttacks asks whether the host's
-	// attackers are at a settlement here.
-	[[nodiscard]] std::size_t CopiesNear(const RE::TESObjectREFR* a_anchor, float a_radius);
-
 	// A save was loaded: our NPCs' ids name the loaded game's now, and our copies went before it.
 	void OnGameLoaded();
 
@@ -207,6 +215,10 @@ namespace Spawns
 	// it is in high process (the scan offers only those), and every fact the rules read (led: LedCreatures.h, ledFails= the
 	// first fact that keeps it from being led, "none" when it is). Changes nothing.
 	std::string DescribeShare(std::uint32_t a_ref);
+
+	// The dev channel's sharehold: while on, our game offers no new spawn, so a rig can have a creature nobody shared. Off
+	// again when the session ends.
+	void HoldNewShares(bool a_on);
 
 	std::string Describe();
 }

@@ -3,16 +3,20 @@
 
 #include "Config.h"
 #include "BugReport.h"
+#include "net/FriendReports.h"
 #include "CrashWatch.h"
 #include "DevChannel.h"
 #include "Log.h"
+#include "net/Identity.h"
 #include "net/Session.h"
 #include "Protocol.h"
+#include "RunMap.h"
 
 #include <random>
 
 #include "game/ActivateWatch.h"
 #include "game/AimCheck.h"
+#include "game/ArmPose.h"
 #include "game/BenchWatch.h"
 #include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
@@ -27,7 +31,10 @@
 #include "game/EnemySpawn.h"
 #include "game/Downed.h"
 #include "game/Equipment.h"
+#include "game/GrabSync.h"
 #include "game/HostileHold.h"
+#include "game/GameKeys.h"
+#include "game/IdleFile.h"
 #include "game/HostRules.h"
 #include "game/RealTime.h"
 #include "game/Face.h"
@@ -36,12 +43,14 @@
 #include "game/FrameClock.h"
 #include "game/GameStop.h"
 #include "game/MapMarkerLayout.h"
+#include "game/Trades.h"
 #include "game/UiMainMenuEntry.h"
 #include "game/UiPages.h"
 #include "game/UiPanel.h"
 #include "game/MenuClock.h"
 #include "game/MenuMessages.h"
 #include "game/MenuBadges.h"
+#include "game/PlacingPreview.h"
 #include "game/FriendMap.h"
 #include "game/MenuIcons.h"
 #include "game/MenuInput.h"
@@ -52,6 +61,8 @@
 #include "game/MovedObjects.h"
 #include "game/FrameStats.h"
 #include "game/GpuWatch.h"
+#include "game/UiPingHud.h"
+#include "game/UiTalkHud.h"
 #include "game/Perf.h"
 #include "game/GraphInfo.h"
 #include "game/GraphProbe.h"
@@ -59,24 +70,33 @@
 #include "game/Hud.h"
 #include "game/InjectInput.h"
 #include "game/InertShots.h"
+#include "game/InputLayers.h"
+#include "game/Lifts.h"
+#include "game/LinkedTargets.h"
 #include "game/LooksMenu.h"
 #include "game/MuzzleFlash.h"
 #include "game/Companions.h"
 #include "game/SettlementAttacks.h"
+#include "game/SettlementGoals.h"
+#include "game/NpcNaming.h"
 #include "game/NpcSync.h"
 #include "game/OpenMenus.h"
 #include "game/Papyrus.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
 #include "game/RollHook.h"
+#include "game/Rides.h"
 #include "game/Rolls.h"
 #include "game/MemoryLounger.h"
 #include "game/SaveGuard.h"
+#include "game/Sneaking.h"
 #include "game/Spawns.h"
 #include "game/EnableParents.h"
 #include "game/Story.h"
+#include "game/StoryShare.h"
 #include "game/SharedGates.h"
 #include "game/SneakKey.h"
+#include "game/SoundSnapshot.h"
 #include "game/StandInSeat.h"
 #include "game/SyncAnimMark.h"
 #include "game/SyncAnimProbe.h"
@@ -90,6 +110,7 @@
 #include "game/QuestSync.h"
 #include "game/QuestStart.h"
 #include "game/RadiantSync.h"
+#include "game/Radio.h"
 #include "game/Party.h"
 #include "game/Voice.h"
 #include "game/WeaponFire.h"
@@ -225,7 +246,9 @@ namespace DevCommands
 			       }()) +
 			       std::format(" vel=({:.0f},{:.0f},{:.0f}) moveMode={:04X} sneaking={} 3dWorld=({:.0f},{:.0f},{:.0f}) rx={:.1f}",
 				velocity.x, velocity.y, velocity.z, static_cast<std::uint32_t>(static_cast<const RE::ActorState&>(*actor).moveMode), actor->IsSneaking(), w.x, w.y, w.z,
-				actor->data.angle.x * TO_DEGREES);  // looking down is positive
+				actor->data.angle.x * TO_DEGREES) +  // looking down is positive
+			       // in power armor (0, 1 getting in, 2 in it, 3 to 6 getting out, 7 out) and in furniture (0 not, 1 wanting to, 2 getting in, 3 in, 4 getting up)
+			       std::format(" pa={} sit={}", Equipment::PowerArmorState(actor), static_cast<std::int32_t>(actor->DoGetSitSleepState()));
 		}
 
 		std::string DescribeRef(RE::TESObjectREFR* a_ref)
@@ -1861,20 +1884,19 @@ namespace DevCommands
 					inject(Encode(equipment, MT::kPlayerEquipment));
 				}
 				inject(Encode(std::vector<ActorOwner>{ { pick(refs), static_cast<std::uint32_t>(rng() % 3) }, { pick(refs), 2 } }));
-				// Random bytes under every server-to-client type, the first byte being the type. The session's
+				// Random bytes under every server-to-client type. The session's
 				// own bookkeeping messages are left out: a random "player left" or "joined" would drop a real
 				// friend from the list or add a phantom for the rest of the session, which is noise, not a find.
-				for (std::uint8_t type = 101; type <= 133; ++type) {
+				for (std::uint16_t type = 101; type <= 133; ++type) {
 					const auto t = static_cast<MT>(type);
 					if (t == MT::kWelcome || t == MT::kPlayerJoined || t == MT::kPlayerLeft || t == MT::kReject) {
 						continue;
 					}
-					std::vector<std::uint8_t> packet(1 + rng() % 48);
-					packet[0] = type;
-					for (std::size_t i = 1; i < packet.size(); ++i) {
-						packet[i] = static_cast<std::uint8_t>(rng());
+					Protocol::Writer packet{ t };
+					for (auto left = rng() % 48; left > 0; --left) {
+						packet.U8(static_cast<std::uint8_t>(rng()));
 					}
-					inject(std::move(packet));
+					inject(packet.Data());
 				}
 			}
 			return std::format("fuzz: {} packets over {} rounds with {} refs and {} bases; still here", sent, rounds, refs.size(), bases.size());
@@ -2939,6 +2961,29 @@ namespace DevCommands
 			return id ? Spawns::DescribeShare(*id) : "error: usage: sharewhy <refHex>";
 		}
 
+		// npcname <refHex> [text|-]: the name an NPC shows, and whether a player gave it (NpcNaming.h). With a text, names it
+		// as the robot workbench's own window does.
+		std::string NpcNameCommand(std::string_view a_args)
+		{
+			const auto space = a_args.find(' ');
+			const auto id = ParseHex(a_args.substr(0, space));
+			const auto actor = id ? SaveGuard::LookUp<RE::Actor>(*id) : nullptr;
+			if (!actor) {
+				return "error: usage: npcname <refHex of an NPC here> [text|-]";
+			}
+			return NpcNaming::Command(actor, space == std::string_view::npos ? std::string_view{} : a_args.substr(space + 1));
+		}
+
+		// sharehold on|off: our game offers no new spawn while on (Spawns::HoldNewShares).
+		std::string ShareHold(std::string_view a_args)
+		{
+			if (a_args != "on" && a_args != "off") {
+				return "error: usage: sharehold on|off";
+			}
+			Spawns::HoldNewShares(a_args == "on");
+			return std::format("sharehold={}", a_args);
+		}
+
 		// gap <ref|spawn> <ref|spawn> | gap <ref|spawn> <x> <y>: how far apart two references stand (in 3D), or a reference
 		// from a point (in x and y), and whether the two are in one cell or worldspace (always, for a point). A spawn id names
 		// our copy of it. "gap=<units> sameSpace=<bool> a=<id> at=(<x>,<y>,<z>) b=<id|point>", at= where a stands. The rig reads whether a copy walks beside the NPC
@@ -3078,10 +3123,29 @@ namespace DevCommands
 
 		// questverdicts <questHex>: the quest classifier's verdicts on a quest's stages, as its shadow mode logged them at data load
 		// (QuestClassifierGame.h), or why it has none.
+		// questverdicts run: judges now (the lane tools/fastlane/questclassifier.lane).
 		std::string QuestVerdicts(std::string_view a_args)
 		{
+			if (a_args == "run") {
+				return QuestClassifierGame::Run();
+			}
 			const auto id = ParseHex(a_args);
-			return id ? QuestClassifierGame::Describe(*id) : "error: usage: questverdicts <questHex>";
+			return id ? QuestClassifierGame::Describe(*id) : "error: usage: questverdicts <questHex> | run";
+		}
+
+		// stories [on | off | ini]: the stories of quest mods shared (StoryShare). on and off stand for the host's bShareModQuests in
+		// this run of the game alone, from the next start of hosting (net stophost, net host): nothing is written, so a test has
+		// nothing to put back. ini: the file's value again.
+		std::string Stories(std::string_view a_args)
+		{
+			if (!a_args.empty()) {
+				if (a_args != "on" && a_args != "off" && a_args != "ini") {
+					return "error: usage: stories [on | off | ini]";
+				}
+				StoryShare::SetForThisRun(a_args == "ini" ? std::nullopt : std::optional{ a_args == "on" });
+				return std::format("set={}, from the next start of hosting", a_args);
+			}
+			return StoryShare::Describe();
 		}
 
 		// scripts <refHex>: the script objects bound to a reference, as the VM's ForEachBoundObject visits them. Walked
@@ -3468,6 +3532,15 @@ namespace DevCommands
 			return RemotePlayers::SetPassTest(args.empty() ? std::string_view{} : std::string_view{ args[0] });
 		}
 
+		// lifts [on|off|reset]: a friend's press sends our lift to the floor theirs went to, and a friend on a lift's car is drawn on
+		// our own car (Lifts.h, PlatformRide.h; on by default), or as before (off: for a test). Each starts the counts again, and
+		// no argument only says them. rideGapMost: the furthest a stand-in stood above or below its place on our car, on or off.
+		std::string LiftsTest(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			return Lifts::SetTest(args.empty() ? std::string_view{} : std::string_view{ args[0] });
+		}
+
 		// presspast [on|off]: our player's E on a friend's stand-in goes on to the door our look meant behind it (PressPast.h; on
 		// by default), or does nothing (off: as before, for a test); with no argument, the mode and the counts.
 		std::string PressPastTest(std::string_view a_args)
@@ -3608,6 +3681,33 @@ namespace DevCommands
 				}
 			}
 			return Puppets::Describe(actor);
+		}
+
+		// rideseat <riderHex> <birdHex> <seat> [engine|fixed] | rideseat <riderHex> [reset] | rideseat <riderHex> out: puts a puppet in
+		// a vertibird's seat (gunner, pilot, copilot, passenger, slot1, slot2) as a friend's stand-in is (Rides), by the engine's
+		// passenger path alone or its controller alone, or says how well it sits: how far off its seat it was drawn each frame.
+		std::string RideSeat(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto ref = args.empty() ? nullptr : LookupRef(args[0]);
+			const auto rider = ref ? ref->As<RE::Actor>() : nullptr;
+			if (!rider) {
+				return "error: usage: rideseat <riderHex> <birdHex> <seat> [engine|fixed] | rideseat <riderHex> [reset|out]";
+			}
+			if (args.size() == 1 || args[1] == "reset") {
+				return Rides::DescribeRider(rider, args.size() > 1);
+			}
+			if (args[1] == "out" && rider == RE::PlayerCharacter::GetSingleton()) {  // set-up: off at once, as before a move
+				return std::format("off={}", Rides::GetOurPlayerOff());
+			}
+			if (!Puppets::IsRegistered(rider)) {
+				return "error: only a puppet";
+			}
+			if (args[1] == "out") {
+				return Rides::Dev(rider, nullptr, "out", "");
+			}
+			const auto bird = LookupRef(args[1]);
+			return Rides::Dev(rider, bird ? bird->As<RE::Actor>() : nullptr, args.size() > 2 ? args[2] : "passenger", args.size() > 3 ? args[3] : "");
 		}
 
 		// lounger: each memory lounger's way in as MemoryLounger sees it (the sit and seated stages, the sit stage's layer, our
@@ -3954,7 +4054,7 @@ namespace DevCommands
 				return *asked;
 			}
 			const auto keyword = RE::TESForm::GetFormByID<RE::BGSKeyword>(0x00054BA6);  // WorkshopItemKeyword
-			const auto bench = keyword ? from->GetLinkedRef(keyword) : nullptr;
+			const auto bench = keyword ? LinkedTargets::Linked(*from, keyword) : nullptr;
 			const auto data = bench && bench->extraList ? bench->extraList->GetByType<RE::Workshop::ExtraData>() : nullptr;
 			const auto spline = RE::TESForm::GetFormByID<RE::TESBoundObject>(0x0001D971);  // the workshop's power wire
 			if (!data || !spline) {
@@ -4151,6 +4251,25 @@ namespace DevCommands
 			return "error: usage: wspower [block on|off | audit | copies | hushlog on|off | show <refHex> on|off | want <builderIdHex> <theirRefHex> on|off]";
 		}
 
+		// wsuse: using what someone built across games (BuiltUse.h). No argument: the counters. wsuse <refHex>: what a reference
+		// is to it (its use, whether it's a switch, its open state, and a copy's key and wants or our piece's power).
+		// wsuse copy <theirRefHex>: our copy of a piece by its builder's reference ID.
+		std::string WsUse(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			if (args.empty()) {
+				return WorkshopSync::DescribeBuiltUse();
+			}
+			if (args[0] == "copy" && args.size() == 2) {
+				const auto theirRef = ParseHex(args[1]);
+				return theirRef ? WorkshopSync::FindCopyForDev(*theirRef) : "error: usage: wsuse copy <theirRefHex>";
+			}
+			if (args.size() == 1) {
+				return WorkshopSync::DescribeBuiltUseOf(LookupRef(args[0]));
+			}
+			return "error: usage: wsuse [<refHex> | copy <theirRefHex>]";
+		}
+
 		// wsdamage: settlement pieces' damage across games (WorkshopDamage.h). No argument: the counters. wsdamage <refHex>:
 		// one reference's damage here, and what is said of it (a piece of ours) or wanted of it (a copy). wsdamage mirror
 		// on|off: the mirror's kill switch (off: copies are left as this game has them). wsdamage wreck <refHex>: a piece of
@@ -4335,6 +4454,12 @@ namespace DevCommands
 		{
 			const auto id = ParseHex(a_args);
 			return id ? NpcSync::DescribeMirror(*id) : "error: usage: mirror <refHex>";
+		}
+
+		// sneaking [refHex]: how our player and the friends sneak, as their games say, and what the NPC has noticed of each.
+		std::string SneakCommand(std::string_view a_args)
+		{
+			return Sneaking::Describe(ParseHex(a_args).value_or(0));
 		}
 
 		// rolls [show|pick <refHex>]: the session's rolls of leveled NPCs (docs/SHARED-ROLLS.md). Alone, the counters;
@@ -4634,7 +4759,7 @@ namespace DevCommands
 			return WeaponFire::LogAnimationEvents(!args.empty() && args[0] == "on");
 		}
 
-		// party list|pick|go|ping: what the multiplayer hotkeys do.
+		// party list|pick|go|ping|enemy|going: what the multiplayer hotkeys do (enemy: the second tap of the ping key; going: its hold).
 		std::string PartyCommand(std::string_view a_args)
 		{
 			if (a_args == "list") {
@@ -4644,9 +4769,13 @@ namespace DevCommands
 			} else if (a_args == "go") {
 				Party::TeleportToTarget();
 			} else if (a_args == "ping") {
-				Party::SendPing();
+				Party::TouchPing({});
+			} else if (a_args == "enemy") {
+				Party::TouchPing({ PingGestures::Meaning::kEnemy, true });
+			} else if (a_args == "going") {
+				Party::TouchPing({ PingGestures::Meaning::kGoing, false });
 			} else if (!a_args.empty()) {
-				return "error: usage: party [list|pick|go|ping]";
+				return "error: usage: party [list|pick|go|ping|enemy|going]";
 			}
 			return Party::Describe();
 		}
@@ -4935,7 +5064,8 @@ namespace DevCommands
 		// proj <projectileHex|actorHex>: a projectile record (an actor's: what its gun fires), its flags, explosion, speed and
 		// model, and whether InertShots holds an inert copy of it (a stand-in's or a copy's shot of it flies with no blast).
 		// For an actor also whether its gun carries an enchantment that lands on a hit (enchantedOnHit: a stand-in's shots of
-		// such a gun are held; the rig's trails step rolls another copy).
+		// such a gun are held; the rig's trails step rolls another copy) and how many shots a second the
+		// engine says it fires (shotsPerSecond).
 		std::string Proj(std::string_view a_args)
 		{
 			const auto id = ParseHex(a_args);
@@ -4949,7 +5079,7 @@ namespace DevCommands
 			return std::format("projectile={:08X} '{}' flags={:X} motion={:X} explosion={:08X} proximity={:.1f} timer={:.2f} speed={:.0f} range={:.0f} force={:.1f} lifetime={:.1f} model='{}' goesOff={} inertCopy={} enchantmentExplodes={} enchantedOnHit={}",
 				projectile->GetFormID(), projectile->GetFullName() ? projectile->GetFullName() : "", data.flags, (data.flags >> 16) & 0x7F, data.explosionType ? data.explosionType->GetFormID() : 0,
 				data.explosionProximity, data.explosionTimer, data.speed, data.range, data.force, data.lifetime, projectile->GetModel() ? projectile->GetModel() : "",
-				data.explosionType != nullptr || (data.flags & 0x2) != 0, InertShots::HasCopy(projectile), actor && MuzzleFlash::GunEnchantmentExplodes(actor), actor && MuzzleFlash::GunEnchanted(actor)) + (actor ? " " + MuzzleFlash::DescribeLoad(actor) : "");
+				data.explosionType != nullptr || (data.flags & 0x2) != 0, InertShots::HasCopy(projectile), actor && MuzzleFlash::GunEnchantmentExplodes(actor), actor && MuzzleFlash::GunEnchanted(actor)) + (actor ? std::format(" shotsPerSecond={:.2f} ", MuzzleFlash::GunRate(actor)) + MuzzleFlash::DescribeLoad(actor) : "");
 		}
 
 		std::string WeapSound(std::string_view a_args)
@@ -5020,61 +5150,10 @@ namespace DevCommands
 			return std::format("handle={:X} played={}", handle.soundID, played);
 		}
 
-		// One sound as SnapshotSounds copied it: plain data, read under SEH.
-		struct SoundRow
-		{
-			std::uint32_t                id = 0;
-			bool                         follows = false;
-			char                         node[64]{};
-			std::uint32_t                chain = 0;          // how many of the followed node's parents were read
-			std::array<std::uintptr_t, 8> userData{};        // each one's user data, the followed node first
-			std::array<std::uint32_t, 8>  formId{};          // the form ID that user data's head holds (TESForm::formID)
-		};
-
-		// Copies up to a_max sounds of the audio manager, while its thread runs: a list it changes meanwhile, or a node it
-		// frees, faults here and ends the copy (what was copied stays), instead of the game. Plain data only (SEH): forms
-		// are looked up by the caller, outside it.
-		std::size_t SnapshotSounds(RE::BSAudioManager* a_audio, SoundRow* a_rows, std::size_t a_max, bool* a_more)
-		{
-			std::size_t count = 0;
-			__try {
-				for (const auto& [id, sound] : a_audio->soundMap) {
-					if (count == a_max) {
-						*a_more = true;
-						break;
-					}
-					auto& row = a_rows[count++];
-					row.id = id;
-					const auto follow = a_audio->movingRefrMap.find(id);
-					if (follow == a_audio->movingRefrMap.end() || !follow->second) {
-						continue;
-					}
-					const RE::NiAVObject* node = follow->second.get();
-					row.follows = true;
-					if (const auto name = node->name.c_str()) {
-						strncpy_s(row.node, name, _TRUNCATE);
-					}
-					for (auto at = node; at && row.chain < row.userData.size(); at = at->parent) {
-						const auto data = at->userData;
-						row.userData[row.chain] = data;
-						if (data) {
-							std::uintptr_t head[3];
-							std::memcpy(head, reinterpret_cast<const void*>(data), sizeof(head));
-							row.formId[row.chain] = static_cast<std::uint32_t>(head[2] >> 32);
-						}
-						++row.chain;
-					}
-				}
-			} __except (1) {  // EXCEPTION_EXECUTE_HANDLER
-				*a_more = true;
-			}
-			return count;
-		}
-
 		// sounds: every sound the audio manager holds (its handle ID), the reference whose 3D it follows, if any, and that
 		// reference's distance from the player. One that follows the player is marked PLAYER: it is heard wherever the player
 		// goes. Which sound each one is isn't read (the engine's BSGameSound is not mapped; its first 0x180 bytes hold no
-		// pointer to its descriptor). Copied while the audio thread runs (SnapshotSounds), so a dev probe only: a node
+		// pointer to its descriptor). Copied while the audio thread runs (SoundSnapshot), so a dev probe only: a node
 		// freed meanwhile can print a wrong name.
 		std::string Sounds(std::string_view)
 		{
@@ -5083,9 +5162,9 @@ namespace DevCommands
 			if (!audio || !player) {
 				return "error: no audio manager";
 			}
-			std::array<SoundRow, 64> rows{};
+			std::array<SoundSnapshot::Row, 64> rows{};
 			bool                     more = false;
-			const auto               count = SnapshotSounds(audio, rows.data(), rows.size(), &more);
+			const auto               count = SoundSnapshot::Take(audio, rows.data(), rows.size(), &more);
 			std::string out = std::format("sounds={} following={}", audio->soundMap.size(), audio->movingRefrMap.size());
 			for (std::size_t i = 0; i < count; ++i) {
 				const auto& row = rows[i];
@@ -5212,7 +5291,33 @@ namespace DevCommands
 			return "error: log [level info|debug | flush | path]";
 		}
 
-		// net [connect <address> | leave | stophost | host]: leave and stophost are the in-game menu's Leave and Stop
+#ifdef F4MP_RUN_MAP
+		// runmap [clear | write <name>]: which of our own code ran (common/RunMap.h; test builds only). write: every block, to
+		// F4Multiplayer_runmap_<name>.txt beside the log. The server in this game is counted with it.
+		std::string RunMapCommand(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto counts = RunMap::Count();
+			if (args.empty()) {
+				return counts ? std::format("blocks={} ran={}", counts->blocks, counts->ran) : "error: the flags and their table don't belong together";
+			}
+			if (args.size() == 1 && args[0] == "clear") {
+				RunMap::Clear();
+				return "cleared";
+			}
+			if (args.size() == 2 && args[0] == "write" && std::ranges::all_of(args[1], [](unsigned char a_c) { return std::isalnum(a_c) || a_c == '-' || a_c == '_'; })) {
+				const auto folder = Identity::DataFolder();
+				if (!folder) {
+					return "error: no folder to write in";
+				}
+				const auto error = RunMap::Write(*folder / std::format("F4Multiplayer_runmap_{}.txt", args[1]));
+				return error.empty() && counts ? std::format("written blocks={} ran={}", counts->blocks, counts->ran) : "error: " + error;
+			}
+			return "error: usage: runmap [clear | write <name>] (letters, digits, - and _)";
+		}
+#endif
+
+		// net [connect <address> | leave | stophost | host | back [carry|go] | direct [on|off]]: leave and stophost are the in-game menu's Leave and Stop
 		// hosting (the session ends here, as a player's would); host starts hosting again.
 		std::string Net(std::string_view a_args)
 		{
@@ -5229,9 +5334,15 @@ namespace DevCommands
 				Session::Leave();
 				return "left";
 			}
+			if (!args.empty() && args.size() <= 2 && args[0] == "back") {
+				return Session::DevBack(args.size() == 2 ? args[1] : std::string_view{});  // back [carry | go]: an earlier save's question
+			}
 			if (args.size() == 1 && args[0] == "stophost") {
 				Session::StopHosting();
 				return "stopped hosting";
+			}
+			if (args.size() == 1 && args[0] == "direct") {
+				return Config::Get().directJoin ? "direct=on" : "direct=off";  // the setting, not whether the port is open
 			}
 			if (args.size() == 2 && args[0] == "direct" && (args[1] == "on" || args[1] == "off")) {
 				// Joins by address on or off at run time (the menu's switch): the rig checks that nobody else is dropped.
@@ -5275,8 +5386,12 @@ namespace DevCommands
 		}
 
 		// hotkeys: why a hotkey may do nothing (focus, menu mode, chords, each key's state).
-		std::string HotkeysCommand(std::string_view)
+		// hotkeys press chat|together|togetherlist: does what that key does, also on a PC whose screen is locked.
+		std::string HotkeysCommand(std::string_view a_args)
 		{
+			if (const auto args = SplitArgs(a_args); !args.empty()) {
+				return args.size() == 2 && args[0] == "press" && Hotkeys::Press(args[1]) ? "pressed" : "error: usage: hotkeys [press chat|together|togetherlist]";
+			}
 			return Hotkeys::Describe();
 		}
 
@@ -5618,6 +5733,13 @@ namespace DevCommands
 			return std::format("menubadges copy={} (from the next frame: the badge comes off and the model is asked for again)", MenuBadges::CopyWanted() ? "on" : "off");
 		}
 
+		// placing: the pieces friends hold in workshop mode, shown here (PlacingPreview), and ours as the others are told of it.
+		std::string PlacingCommand(std::string_view)
+		{
+			const auto held = WorkshopSync::HeldPiece();
+			return PlacingPreview::Describe() + (held ? std::format("; ours base={:08X} at=({:.0f},{:.0f},{:.0f}) canPlace={}", held->base, held->position[0], held->position[1], held->position[2], held->canPlace) : "; ours none");
+		}
+
 		// friendmap: friends on the Pip-Boy's maps (FriendMap): what the last update of each map read of the page's markers,
 		// the fit it made from them, and where each friend goes; read only, friend IDs and no names.
 		// friendmap [doors [cellHex]]: what the friends' marks on the Pip-Boy's maps last found and drew; doors: the
@@ -5791,23 +5913,15 @@ namespace DevCommands
 			SneakKey::Facts facts{ .lifeState = state.lifeState, .knockState = state.knockState, .meleeAttackState = state.meleeAttackState,
 				.swimming = state.IsSwimming() };
 			std::string   off;  // the layers in use with the sneaking event off, by debug name
-			std::uint32_t forced = 0;
-			if (const auto enable = RE::BSInputEnableManager::GetSingleton()) {
-				constexpr auto sneaking = RE::UserEvents::USER_EVENT_FLAG::kSneaking;
-				// The game's own check: the forced mask wins, else the cache of the layers in use (SneakKey::EventEnabled).
-				forced = enable->forceEnableInputUserEventsFlags.underlying();
-				facts.layersLetSneak = SneakKey::EventEnabled(enable->cachedInputUserEventsFlags.underlying(), forced, static_cast<std::uint32_t>(sneaking));
-				// Under the lock the engine grows the layers with (see Equipment.cpp's LayersWithActivateOff).
-				RE::BSAutoLock l{ enable->layerLock };
-				for (std::uint32_t i = 0; i < enable->layers.size(); ++i) {
-					const auto name = i < enable->debugNames.size() ? enable->debugNames[i].c_str() : "";
-					// A slot nothing but the manager holds is let go: the cache leaves it out, though its name may linger.
-					const auto holder = i < enable->layerWrappers.size() ? enable->layerWrappers[i].get() : nullptr;
-					if (name && *name && holder && SneakKey::LayerCounts(holder->refCount) && enable->layers[i].inputUserEvents.none(sneaking)) {
-						off += std::format("{}'{}'", off.empty() ? "" : ",", name);
-					}
+			constexpr auto sneaking = RE::UserEvents::USER_EVENT_FLAG::kSneaking;
+			facts.layersLetSneak = InputLayers::Lets(sneaking);
+			const auto forced = InputLayers::Read().forcedUser;
+			InputLayers::Each([&](const InputLayers::Layer& a_layer) {
+				// A slot nothing but the manager holds is let go: the cache leaves it out, though its name may linger.
+				if (*a_layer.name && a_layer.held && (a_layer.user & static_cast<std::uint32_t>(sneaking)) == 0) {
+					off += std::format("{}'{}'", off.empty() ? "" : ",", a_layer.name);
 				}
-			}
+			});
 			const auto handler = reinterpret_cast<const RE::BSInputEventUser*>(controls->sneakHandler);
 			facts.handlerOn = handler && handler->inputEventHandlingEnabled;
 			const auto camera = RE::PlayerCamera::GetSingleton();
@@ -5877,8 +5991,8 @@ namespace DevCommands
 					byteAt(0x32), byteAt(0x33), byteAt(0x34), *reinterpret_cast<void* const*>(handler + 0x28) != nullptr);
 			}
 			const auto& d = controls->data;
-			return std::format("player: polling={} held={} block={} handlersOff={} activate=({}) move=({:.2f},{:.2f}) look=({:.2f},{:.2f})", input ? (input->pollingEnabled ? "on" : "off") : "?",
-				held.empty() ? "none" : held, controls->blockPlayerInput, off.empty() ? "none" : off, activate, d.moveInputVec.x, d.moveInputVec.y, d.lookInputVec.x, d.lookInputVec.y);
+			return std::format("player: polling={} held={} block={} movement={} handlersOff={} activate=({}) move=({:.2f},{:.2f}) look=({:.2f},{:.2f})", input ? (input->pollingEnabled ? "on" : "off") : "?",
+				held.empty() ? "none" : held, controls->blockPlayerInput, QuestSync::MovementOff() ? "off" : "on", off.empty() ? "none" : off, activate, d.moveInputVec.x, d.moveInputVec.y, d.lookInputVec.x, d.lookInputVec.y);
 		}
 
 		// syncmark [set]: the player's synced-animation mark and its guard (SyncAnimMark.h). set turns the mark on with no
@@ -5889,13 +6003,15 @@ namespace DevCommands
 			return SyncAnimProbe::Describe();
 		}
 
-		// pairidle <actorHex> <idleHex> <targetHex>: plays an idle on the actor with the target through its AI process, as a
-		// friend's kill move would be replayed (find kill moves with `idles KillMove`).
+		// pairidle <actorHex> <idleHex> <targetHex> [untested]: plays an idle on the actor with the target through its AI process, if
+		// the idle's own conditions hold; untested: whether or not they do, as a friend's kill move is replayed (find kill moves with
+		// `idles KillMove`).
 		std::string PairIdle(std::string_view a_args)
 		{
 			const auto args = SplitArgs(a_args);
-			const auto usage = "error: usage: pairidle <actorHex> <idleHex> <targetHex>";
-			if (args.size() != 3) {
+			const auto usage = "error: usage: pairidle <actorHex> <idleHex> <targetHex> [untested]";
+			const bool untested = args.size() == 4 && args[3] == "untested";
+			if (args.size() != 3 && !untested) {
 				return usage;
 			}
 			const auto actorRef = LookupRef(args[0]);
@@ -5906,7 +6022,81 @@ namespace DevCommands
 			if (!actor || !idle || !target) {
 				return usage;
 			}
-			return SyncAnimProbe::PlayPaired(actor, idle, target);
+			return SyncAnimProbe::PlayPaired(actor, idle, target, !untested);
+		}
+
+		// pairstop <actorHex> [<otherHex>]: takes the actors out of their paired animation at once, so a grab is cut off early.
+		std::string PairStop(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			if (args.empty() || args.size() > 2) {
+				return "error: usage: pairstop <actorHex> [<otherHex>]";
+			}
+			std::string said;
+			for (const auto& arg : args) {
+				const auto ref = LookupRef(arg);
+				const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+				said += std::format("{}{}={}", said.empty() ? "" : " ", arg, !actor ? "no actor" : GrabSync::TakeOut(actor) ? "taken out" : "in no pair");
+			}
+			return said;
+		}
+
+		// armpose <actorHex> left|right <x> <y> <z> | armpose <actorHex> off | armpose: holds the actor's hand at a place in the world,
+		// our player's too (seen in third person); then every arm held (ArmPose.h).
+		std::string ArmPoseCommand(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			if (args.empty()) {
+				return ArmPose::Describe();
+			}
+			const auto ref = LookupRef(args[0]);
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			if (actor && args.size() == 2 && args[1] == "off") {
+				return ArmPose::Release(actor);
+			}
+			const auto x = args.size() == 5 ? ParseFloat(args[2]) : std::nullopt;
+			const auto y = args.size() == 5 ? ParseFloat(args[3]) : std::nullopt;
+			const auto z = args.size() == 5 ? ParseFloat(args[4]) : std::nullopt;
+			if (!actor || !x || !y || !z || (args[1] != "left" && args[1] != "right")) {
+				return "error: usage: armpose <actorHex> left|right <x> <y> <z> | armpose <actorHex> off | armpose";
+			}
+			return ArmPose::Hold(actor, args[1] == "left", *x, *y, *z);
+		}
+
+		// nopush <actorHex> on|off: other people don't push the actor and the actor doesn't push them. The character controller's own
+		// flag (kNoCharacterCollisions): the engine's contact test (+18B9800, ID 2278651) then lets the two bodies through each other.
+		// The world and all else still stop them. The engine sets and clears it itself for some states of an actor (+C83F80).
+		std::string NoPushCommand(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto ref = args.size() == 2 ? LookupRef(args[0]) : nullptr;
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			if (!actor || (args[1] != "on" && args[1] != "off")) {
+				return "error: usage: nopush <actorHex> on|off";
+			}
+			const auto process = actor->currentProcess;
+			const auto controller = process && process->middleHigh ? process->middleHigh->charController.get() : nullptr;
+			if (!controller) {
+				return "error: no character controller (not loaded?)";
+			}
+			constexpr auto flag = std::to_underlying(RE::CHARACTER_FLAGS::kNoCharacterCollisions);
+			const bool     was = (controller->flags & flag) != 0;
+			controller->flags = args[1] == "on" ? controller->flags | flag : controller->flags & ~flag;
+			return std::format("ok: nopush {} for {:08X} (was {})", args[1], actor->GetFormID(), was ? "on" : "off");
+		}
+
+		// idlefile <actorHex> <path.hkx> [once] | idlefile <actorHex> stop: plays one of the game's animation files on the actor, our
+		// player too (in third person), over and over unless `once` (IdleFile.h).
+		std::string IdleFileCommand(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto ref = args.size() >= 2 ? LookupRef(args[0]) : nullptr;
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			const bool once = args.size() == 3 && args[2] == "once";
+			if (!actor || (args.size() != 2 && !once)) {
+				return "error: usage: idlefile <actorHex> <path.hkx> [once] | idlefile <actorHex> stop";
+			}
+			return args[1] == "stop" ? IdleFile::Stop(actor) : IdleFile::Play(actor, args[1], !once);
 		}
 
 		std::string SyncMark(std::string_view a_args)
@@ -5958,19 +6148,14 @@ namespace DevCommands
 			if (a_args.empty()) {
 				// The input enable layers (scripts' DisablePlayerControls, a conversation's, the game's own)
 				// in use, by debug name, with each one's user event and other event flags.
-				if (const auto enable = RE::BSInputEnableManager::GetSingleton()) {
-					std::string held;
-					RE::BSAutoLock l{ enable->layerLock };  // the engine grows the layers under it (as SneakFacts reads them)
-					for (std::uint32_t i = 0; i < enable->layers.size(); ++i) {
-						const auto& layer = enable->layers[i];
-						const auto name = i < enable->debugNames.size() ? enable->debugNames[i].c_str() : "";
-						if (!name || !*name) {  // a free slot
-							continue;
-						}
-						held += std::format(" {}'{}'={:X}/{:X}", i, name, layer.inputUserEvents.underlying(), layer.otherInputEvents.underlying());
+				std::string held;
+				const auto  layers = InputLayers::Each([&](const InputLayers::Layer& a_layer) {
+					if (*a_layer.name) {  // else a free slot
+						held += std::format(" {}'{}'={:X}/{:X}", a_layer.index, a_layer.name, a_layer.user, a_layer.other);
 					}
-					out += std::format(" layers={}{}", enable->layers.size(), held);
-				}
+				});
+				const auto masks = InputLayers::Read();
+				out += std::format(" layers={}{} cached={:08X}/{:08X} forced={:08X}/{:08X}", layers, held, masks.cachedUser, masks.cachedOther, masks.forcedUser, masks.forcedOther);
 				return out + " | " + PlayerInputFacts() + " | " + SyncAnimMark::Describe() + " | " + SneakFacts();
 			}
 			const auto id = ParseHex(a_args);
@@ -6141,11 +6326,10 @@ namespace DevCommands
 			const bool dialogueMenu = OpenMenus::Open(OpenMenus::Menu::kDialogue);
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto scene = player ? player->GetCurrentScene() : nullptr;
-			const auto enable = RE::BSInputEnableManager::GetSingleton();
 			return std::format("last={:08X} dialogueMenu={} menuOpen={} inDialogue={} allowInput={} speaker={:08X} talking={} voiceTimer={:.2f} overSceneActor={} playerScene={:08X} inputFlags={:08X} contexts={} {}",
 				last ? last->GetFormID() : 0, dialogueMenu, topics->menuOpen, RE::IsPlayerInDialogue(), topics->allowInput, speaker ? speaker->GetFormID() : 0,
 				speaker ? speaker->IsTalking() : false, actor ? actor->voiceTimer : -1.0f, topics->overSceneActor, scene ? scene->GetFormID() : 0,
-				enable ? enable->cachedInputUserEventsFlags.underlying() : 0, ContextStack(), ::Dialogue::Describe());
+				InputLayers::Read().cachedUser, ContextStack(), ::Dialogue::Describe());
 		}
 
 		// markers [text|formid]: map markers (name from their data, or the one with that form ID) with the first bytes of their data
@@ -6272,10 +6456,35 @@ namespace DevCommands
 			return Gifts::Command(joined);
 		}
 
+		// trade: giving a friend an item directly (Trades.h): status; open <player id> (the press on them); close (as our player
+		// closes the window: what is in it is given); back <player id> (what they haven't taken yet, taken back).
+		std::string TradeCommand(std::string_view a_args)
+		{
+			const auto  args = SplitArgs(a_args);
+			std::string joined;
+			for (const auto& arg : args) {
+				joined += (joined.empty() ? "" : " ") + std::string(arg);
+			}
+			return Trades::Command(joined);
+		}
+
 		// report: writes the bug report now, as the menu's About page does (BugReport.h), and says where (the user's folder
 		// as %USERPROFILE%). For the rig: the report's file can then be read back and checked for what it must not hold.
-		std::string BugReportCommand(std::string_view)
+		// report friends asks the others for theirs too, as the button beside it does, and report status says how that goes and
+		// whether we are asked. There is no command that says yes: that is the player's, in the menu.
+		std::string BugReportCommand(std::string_view a_args)
 		{
+			const auto args = SplitArgs(a_args);
+			if (!args.empty() && args[0] == "status") {
+				return FriendReports::Describe();
+			}
+			if (!args.empty() && args[0] == "friends") {
+				if (Session::LocalId() == 0) {
+					return "error: not in a session";
+				}
+				const auto file = FriendReports::Ask(Session::LocalId()).file;
+				return file.empty() ? "error: ours couldn't be written" : "report=" + file;
+			}
 			const auto result = BugReport::Write(BugReport::Why::kDev);
 			return result.written ? "report=" + result.shown : "error: " + result.error;
 		}
@@ -6380,6 +6589,16 @@ namespace DevCommands
 			return "error: saveguard [strays | rtti <offset> | exclude <ref> | poison <ref> <name>]";
 		}
 
+		std::string TalkHudState(std::string_view)
+		{
+			return UiTalkHud::Describe();
+		}
+
+		std::string PingHudState(std::string_view)
+		{
+			return UiPingHud::Describe();
+		}
+
 		struct Entry
 		{
 			std::string_view name;
@@ -6388,6 +6607,8 @@ namespace DevCommands
 
 		constexpr std::array COMMANDS{
 			Entry{ "status", Status },
+			Entry{ "talkhud", TalkHudState },
+			Entry{ "pinghud", PingHudState },
 			Entry{ "frames", Frames },
 			Entry{ "perf", PerfStats },
 			Entry{ "stall", Stall },
@@ -6432,12 +6653,14 @@ namespace DevCommands
 			Entry{ "draw", Draw },
 			Entry{ "quests", Quests },
 			Entry{ "objectives", Objectives },
+			Entry{ "goals", [](std::string_view) { return SettlementGoals::Describe(); } },
 			Entry{ "stages", Stages },
 			Entry{ "questlog", QuestLog },
 			Entry{ "aliases", Aliases },
 			Entry{ "radiantstart", RadiantStart },
 			Entry{ "queststart", QuestStartCommand },
 			Entry{ "questverdicts", QuestVerdicts },
+			Entry{ "stories", Stories },
 			Entry{ "global", Global },
 			Entry{ "combat", Combat },
 			Entry{ "enemies", Enemies },
@@ -6462,6 +6685,8 @@ namespace DevCommands
 			Entry{ "describe", Describe },
 			Entry{ "gap", Gap },
 			Entry{ "sharewhy", ShareWhy },
+			Entry{ "npcname", NpcNameCommand },
+			Entry{ "sharehold", ShareHold },
 			Entry{ "openstate", OpenState },
 			Entry{ "enablechain", EnableChainCommand },
 			Entry{ "gate", Gate },
@@ -6478,10 +6703,12 @@ namespace DevCommands
 			Entry{ "standin", StandIn },
 			Entry{ "standindraw", StandInDrawTest },
 			Entry{ "standinpass", StandInPassTest },
+			Entry{ "lifts", LiftsTest },
 			Entry{ "presspast", PressPastTest },
 			Entry{ "weapontail", WeaponTailTest },
 			Entry{ "ccflags", CharacterControllerFlags },
 			Entry{ "seat", Seat },
+			Entry{ "rideseat", RideSeat },
 			Entry{ "lounger", Lounger },
 			Entry{ "benchwatch", BenchWatchCommand },
 			Entry{ "pathto", PathTo },
@@ -6492,6 +6719,9 @@ namespace DevCommands
 			Entry{ "flags", Flags },
 			Entry{ "net", Net },
 			Entry{ "log", LogCommand },
+#ifdef F4MP_RUN_MAP
+			Entry{ "runmap", RunMapCommand },
+#endif
 			Entry{ "echo", Echo },
 			Entry{ "voice", VoiceCommand },
 			Entry{ "markers", Markers },
@@ -6532,6 +6762,7 @@ namespace DevCommands
 			Entry{ "muzzle", Muzzle },
 			Entry{ "playsound", PlaySoundCmd },
 			Entry{ "sounds", Sounds },
+			Entry{ "radio", [](std::string_view a_args) { return Radio::Command(a_args); } },
 			Entry{ "gs", GameSettings },
 			Entry{ "graph", Graph },
 			Entry{ "anim", Anim },
@@ -6550,6 +6781,7 @@ namespace DevCommands
 			Entry{ "motion", MotionInfo },
 			Entry{ "gear", Gear },
 			Entry{ "mirror", Mirror },
+			Entry{ "sneaking", SneakCommand },
 			Entry{ "rolls", RollsCommand },
 			Entry{ "ghosts", Ghosts },
 			Entry{ "wsreport", WsReport },
@@ -6565,6 +6797,7 @@ namespace DevCommands
 			Entry{ "wsgrid", WsGrid },
 			Entry{ "wspower", WsPower },
 			Entry{ "wsdamage", WsDamage },
+			Entry{ "wsuse", WsUse },
 			Entry{ "wsfinish", WsFinish },
 			Entry{ "wsmode", WsMode },
 			Entry{ "wsscrap", WsScrap },
@@ -6575,16 +6808,23 @@ namespace DevCommands
 			Entry{ "menus", Menus },
 			Entry{ "menuicons", MenuIconsCommand },
 			Entry{ "menubadges", MenuBadgesCommand },
+			Entry{ "placing", PlacingCommand },
 			Entry{ "friendmap", FriendMapCommand },
 			Entry{ "input", Input },
 			Entry{ "controls", Controls },
 			Entry{ "syncmark", SyncMark },
 			Entry{ "syncanims", SyncAnims },
+			Entry{ "armpose", ArmPoseCommand },
+			Entry{ "idlefile", IdleFileCommand },
+			Entry{ "nopush", NoPushCommand },
+			Entry{ "gamekeys", [](std::string_view) { return GameKeys::Describe(); } },
 			Entry{ "pairidle", PairIdle },
+			Entry{ "pairstop", PairStop },
 			Entry{ "workshop", Workshop },
 			Entry{ "objects", ObjectsCommand },
 			Entry{ "destruct", DestructCommand },
 			Entry{ "gifts", GiftsCommand },
+			Entry{ "trade", TradeCommand },
 			Entry{ "storage", StorageCommand },
 			Entry{ "crashtest", CrashTest },
 			Entry{ "report", BugReportCommand },
@@ -6601,6 +6841,7 @@ namespace DevCommands
 		VirtualPad::Frame();
 		FriendBot::Frame();
 		ScriptPingFrame();
+		Radio::DevFrame();
 		if (!turn.active) {
 			return;
 		}
@@ -6631,7 +6872,7 @@ namespace DevCommands
 
 	std::string Help()
 	{
-		std::string out = "commands: ping, help, texwait, havoknan";
+		std::string out = "commands: ping, help, texwait, havoknan, formtype";
 		for (const auto& entry : COMMANDS) {
 			out += ", ";
 			out += entry.name;

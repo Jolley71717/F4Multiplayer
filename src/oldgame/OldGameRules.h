@@ -34,14 +34,16 @@ namespace OldGameRules
 		return value == "true" || value == "1";
 	}
 
-	// Old and current games never share a session. No message says which game a player has, so the hello of an old game
-	// uses what the server already checks: its load order's hash has the game's name in front, and it sends no plugin
-	// list. A server lets a hello without a list in only when its hash is the session's (common/Server.cpp), so
+	// Old and current games never share a session. The hello names the game's version (Protocol::Hello::gameVersion), and a
+	// session has one version (common/GameCheck.h). A session saved on an empty server is not asked its version, so the load
+	// order's hash has the game's name in front too, and the hello has no plugin list. A server takes a hello without a
+	// list only by its hash (common/Server.cpp), so even without the version
 	//  - an old game is refused by a session of current games (another hash, and no list to translate by), and
 	//  - a current game is refused by a session an old game began (the session then has no list either).
 	// Two old games with the same plugins in the same order have the same hash. With the same order nothing needs
 	// translating, which is as well, because this core shares no list to translate by.
 	inline constexpr std::string_view GAME_NAME = "Fallout 4 1.10.163";
+	inline constexpr std::string_view GAME_VERSION = "1.10.163";
 
 	[[nodiscard]] inline std::uint32_t SessionHash(std::vector<std::string> a_plugins)
 	{
@@ -57,6 +59,7 @@ namespace OldGameRules
 		case kWelcome:
 		case kReject:
 		case kChallenge:
+		case kPasswordProof:
 		case kJoinWait:
 		case kRemoved:
 		case kPlayerJoined:

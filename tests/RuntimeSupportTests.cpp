@@ -18,18 +18,18 @@ TEST("RuntimeSupport: F4SE's packed versions unpack")
 	CHECK((Unpack(0x010B0F00) == Version{ 1, 11, 240, 0 }));
 }
 
-TEST("RuntimeSupport: each game version is its runtime, and no other")
+TEST("RuntimeSupport: a version's family is the slot its Address Library numbers are in")
 {
-	CHECK(KindOf({ 1, 10, 163, 0 }) == Kind::kOG);
-	CHECK(KindOf({ 1, 10, 984, 0 }) == Kind::kNG);
-	CHECK(KindOf({ 1, 10, 980, 0 }) == Kind::kNG);
-	CHECK(KindOf({ 1, 11, 240, 0 }) == Kind::kAE);
-	CHECK(KindOf({ 1, 11, 137, 0 }) == Kind::kAE);
-	CHECK(!KindOf({ 1, 10, 162, 0 }));
-	CHECK(!KindOf({ 1, 11, 241, 0 }));
-	CHECK(!KindOf({ 1, 9, 4, 0 }));
-	CHECK(Name(Kind::kOG) == "old-gen");
-	CHECK(Name(Kind::kAE) == "Anniversary");
+	using GameVersions::FamilyOf;
+	CHECK(FamilyOf(GameVersions::OLD_GAME) == Kind::kOldGen);
+	CHECK(FamilyOf(GameVersions::TESTED) == Kind::kAnniversary);
+	CHECK(static_cast<int>(Kind::kOldGen) == 0);
+	CHECK(static_cast<int>(Kind::kNextGen) == 1);
+	CHECK(static_cast<int>(Kind::kAnniversary) == 2);
+	CHECK(Name(Kind::kOldGen) == "old-gen");
+	CHECK(Name(Kind::kAnniversary) == "Anniversary");
+	// The mod itself never runs on the old game, whatever its core does there.
+	CHECK(GameVersions::SupportOf(GameVersions::OLD_GAME) == GameVersions::Support::kRefused);
 }
 
 TEST("RuntimeSupport: permanent tasks come with F4SE 0.7, whatever the task interface's version says")

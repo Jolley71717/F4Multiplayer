@@ -77,10 +77,11 @@ rrows() {
 		{ q = p; while (sub(/\.[^.]*$/, "", q)) if (q in hid) next
 		  t = substr(s, RSTART + 7, RLENGTH - 7); c = t; sub(/.*\047 color=/, "", c); sub(/\047 color=[0-9A-Fa-f]+$/, "", t); if (t != "Item") print c, t }'
 }
-# rgfx_text <who> <menu> <path> <depth> <regex on the object's path>: the texts of the matching display objects, one a line
+# rgfx_text <who> <menu> <path> <depth> <regex on the object's path>: the texts of the matching display objects, one a line. The last
+# dump alone: an empty list gives nothing, not the text it held before (2026-12-24)
 rgfx_text() {
 	dc "$1" "gfx $2 $3 $4" >/dev/null
-	rlog "$1" 400 | grep "gfx: $3" | grep -E "gfx: [^ ]*$5[^ ]* " | grep -oE "visible=[a-z]+ .*text='.*' color=" | sed -E "s/visible=([a-z]+) .*text='/\1 /; s/' color=$//" | tail -40
+	rlog "$1" 400 | grep "gfx: $3" | awk -v p="gfx: $3 " 'index($0, p) { b = "" } { b = b $0 "\n" } END { printf "%s", b }' | grep -E "gfx: [^ ]*$5[^ ]* " | grep -oE "visible=[a-z]+ .*text='.*' color=" | sed -E "s/visible=([a-z]+) .*text='/\1 /; s/' color=$//" | tail -40
 }
 # rhud <who>: the HUD's messages now (the notifications at the top left), visible ones only, "|"-joined
 rhud() { rgfx_text "$1" HUDMenu root.HUDNotificationsGroup_mc.Messages_mc 4 MessageText_tf | awk '$1 == "true" { $1 = ""; print substr($0, 2) }' | sort -u | paste -sd'|' -; }
@@ -145,7 +146,13 @@ menus() { dc "$1" menus | grep -oE 'open=[^ ]*' | sed 's/^open=//'; }
 # ---- real input ------------------------------------------------------------------------------------------------------------------
 # rkey <who> <vk> [ms]: a real key press into that game's window (brought to the front first). KEY_SAID: the dev channel's answer
 # ("pressing 45 for 100 ms front=yes"; a key sent with another window in front is dropped: front=no names that window)
-rkey() { dc "$1" focus >/dev/null; sleep 0.3; KEY_SAID=$(dc "$1" "key $2 ${3:-80}"); }
+# With the host's PC locked no key reaches its game (front=no): the pad's button for that key is pressed instead, where there is one.
+rkey() {
+	local b=""; dc "$1" focus >/dev/null; sleep 0.3; KEY_SAID=$(dc "$1" "key $2 ${3:-80}")
+	[ "$1" = host ] && [[ $KEY_SAID == *front=no* ]] || return 0
+	case $2 in "$VK_E" | "$VK_ENTER") b=a ;; "$VK_R") b=x ;; "$VK_TAB") b=b ;; "$VK_UP") b=up ;; "$VK_DOWN") b=down ;; "$VK_LEFT") b=left ;; "$VK_RIGHT") b=right ;; esac
+	[ -z "$b" ] || KEY_SAID="$KEY_SAID; the pad's $b instead: $(dc "$1" "pad button $b ${3:-80}")"
+}
 # rquicksave <who>, rquickload <who>: the game's quick save (a real F5) and quick load (a real F9), as a player saves and loads;
 # 0 when that game's plugin log says the save was written (QUICK_SAVED: its line) or the load began (QUICK_LOADED: its line),
 # within 20 s (a load then waits for the game to be back in play). A quick load loads the newest save: make it right after the
@@ -417,7 +424,7 @@ ws_copy_of() { dc "$1" "wspower copies" | grep -oE "[0-9A-F]{8}(\s\(not loaded\)
 
 # ---- the verdict -----------------------------------------------------------------------------------------------------------------
 # verdict YES|NO|VOID <why>: the last line of every repro script. The run's end steps (on_end) run first and its watchers stop
-verdict() { _repro_finish; say "REPRO: $1 - $2"; say "logs and notes: $REPRO_OUT"; [ "$1" = VOID ] && exit 2; exit 0; }
+verdict() { _repro_finish; say "REPRO: $1 - $2"; say "logs and notes: $REPRO_OUT"; [ "$1" = VOID ] && exit 2; [ "$1" = YES ] && exit "${REPRO_YES_EXIT:-0}"; exit 0; }   # REPRO_YES_EXIT=1: a plan's `expect exit 0` fails on YES
 # need_session: both games answer and are joined; VOID otherwise
 need_session() {
 	local h v; h=$(dc host 'net status'); v=$(dc vm 'net status')

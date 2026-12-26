@@ -35,11 +35,13 @@ deploy() {
 	done
 	local build="$root/build/windows/x64/$mode"
 	local plugins="$game/Data/F4SE/Plugins"
-	mkdir -p "$plugins/F4Multiplayer/lang"
+	mkdir -p "$plugins/F4Multiplayer/lang" "$plugins/F4Multiplayer/CoopRules"
 	cp -f "$build/F4Multiplayer.dll" "$build/F4Multiplayer.pdb" "$plugins/"
 	[ -f "$plugins/F4Multiplayer.ini" ] || cp "$root/dist/F4Multiplayer.ini" "$plugins/"
 	# the texts belong to the build, unlike the ini
 	cp -f "$root/dist/lang/"*.txt "$plugins/F4Multiplayer/lang/"
+	# our co-op rules for quest mods, if there are any
+	find "$root/dist/CoopRules" -name "*.txt" -exec cp -f {} "$plugins/F4Multiplayer/CoopRules/" \;
 	cp -f "$root/dist/about.txt" "$plugins/F4Multiplayer/"
 	# this version's release notes, for the About page's link, if it has them yet
 	local version notes

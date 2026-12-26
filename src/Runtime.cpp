@@ -23,6 +23,10 @@ namespace Runtime
 		std::set<std::uint64_t>     missingReported;  // IDs ReportMissing has logged
 	}
 
+	static_assert(static_cast<int>(REX::FModule::Runtime::kOG) == static_cast<int>(Kind::kOldGen));
+	static_assert(static_cast<int>(REX::FModule::Runtime::kNG) == static_cast<int>(Kind::kNextGen));
+	static_assert(static_cast<int>(REX::FModule::Runtime::kAE) == static_cast<int>(Kind::kAnniversary));
+
 	Kind Current()
 	{
 		return static_cast<Kind>(REX::FModule::GetRuntimeIndex());

@@ -14,7 +14,7 @@
 #include "game/LeveledEntries.h"
 #include "game/MirrorFrames.h"
 #include "game/OpenMenus.h"
-#include "game/SneakKey.h"
+#include "game/InputLayers.h"
 #include "game/Puppets.h"
 #include "game/RolledGear.h"
 #include "game/SaveGuard.h"
@@ -22,6 +22,7 @@
 #include "game/Gifts.h"
 #include "game/Storage.h"
 #include "game/HookChain.h"
+#include "game/Trades.h"
 #include "game/WorldSync.h"
 
 // kernel32: who set a climbing actor's sit state (Equipment::SetSitHook).
@@ -2443,23 +2444,17 @@ namespace Equipment
 		constexpr std::string_view EXIT_LAYER{ "SwitchFromPowerArmor" };
 		constexpr std::string_view POWER_ARMOR_HUD{ "PowerArmorHUDMenu" };
 
-		// That layer's slot while something besides the manager holds it (SneakKey::LayerCounts), or none. Read under the
-		// lock the engine grows the layers with (see LayersWithActivateOff), and let go of before anything is asked of it.
+		// That layer's slot while something besides the manager holds it, or none. The layers' lock is let go of before anything
+		// is asked of the layer.
 		std::optional<std::uint32_t> HeldExitLayer()
 		{
-			const auto enable = RE::BSInputEnableManager::GetSingleton();
-			if (!enable) {
-				return std::nullopt;
-			}
-			RE::BSAutoLock l{ enable->layerLock };
-			for (std::uint32_t i = 0; i < enable->layers.size(); ++i) {
-				const auto name = i < enable->debugNames.size() ? enable->debugNames[i].c_str() : "";
-				const auto holder = i < enable->layerWrappers.size() ? enable->layerWrappers[i].get() : nullptr;
-				if (name && std::string_view{ name }.starts_with(EXIT_LAYER) && holder && SneakKey::LayerCounts(holder->refCount)) {
-					return i;
+			std::optional<std::uint32_t> held;
+			InputLayers::Each([&](const InputLayers::Layer& a_layer) {
+				if (!held && a_layer.held && std::string_view{ a_layer.name }.starts_with(EXIT_LAYER)) {
+					held = a_layer.index;
 				}
-			}
-			return std::nullopt;
+			});
+			return held;
 		}
 	}
 
@@ -2900,20 +2895,12 @@ namespace Equipment
 		std::string LayersWithActivateOff()
 		{
 			std::string out;
-			const auto  enable = RE::BSInputEnableManager::GetSingleton();
-			if (!enable) {
-				return out;
-			}
-			// The engine grows the layers under this lock as a script makes one (InputEnableLayer.Create, on the VM's
-			// thread): read under it too, or the walk could read a buffer just let go.
-			RE::BSAutoLock l{ enable->layerLock };
-			for (std::uint32_t i = 0; i < enable->layers.size(); ++i) {
-				const auto name = i < enable->debugNames.size() ? enable->debugNames[i].c_str() : "";
-				if (!name || !*name || enable->layers[i].inputUserEvents.any(RE::UserEvents::USER_EVENT_FLAG::kActivate)) {
-					continue;  // a free slot, or one that leaves Activate on
+			InputLayers::Each([&](const InputLayers::Layer& a_layer) {
+				if (!*a_layer.name || (a_layer.user & static_cast<std::uint32_t>(RE::UserEvents::USER_EVENT_FLAG::kActivate)) != 0) {
+					return;  // a free slot, or one that leaves Activate on
 				}
-				out += std::format("{}{}'{}'", out.empty() ? "" : ",", i, name);
-			}
+				out += std::format("{}{}'{}'", out.empty() ? "" : ",", a_layer.index, a_layer.name);
+			});
 			return out;
 		}
 
@@ -3169,7 +3156,7 @@ namespace Equipment
 			if (!function || !target) {
 				return std::nullopt;  // a runtime without either (Runtime.h)
 			}
-			const auto site = *function + a_offset;
+			const auto site = HookChain::Site(a_function.id(), a_offset, *target);
 			if (!HookChain::Note(HookChain::AtCall(site, *target), a_what)) {
 				return std::nullopt;
 			}
@@ -3416,7 +3403,7 @@ namespace Equipment
 					const auto show = menuShows.fetch_add(1) + 1;
 					MainThread::Post([target, show] { WatchMenuTarget(target, show, 0); });
 				}
-				if (!closed) {
+				if (!closed && !Trades::IsBox(target)) {  // the window our player gives a friend something in is no container of the world
 					WorldSync::OnMenuShown(target);  // what waits for it goes in now, as when it loads (a chest rolls as it opens)
 					Storage::OnMenuShown(target);  // a friend's storage: its true copy shown in ours
 					Gifts::OnMenuShown(target);    // the gifts lying in it shown in our copy
@@ -3459,7 +3446,11 @@ namespace Equipment
 				}
 				return 0;
 			}
-			return originalMoveItem(a_menu, a_entry, a_count, a_fromContainer);
+			if (!ref) {
+				return originalMoveItem(a_menu, a_entry, a_count, a_fromContainer);
+			}
+			// Trades' own container: only while its window is open (a move as it is emptied would be lost with it).
+			return Trades::Move(a_menu->containerRef, [&] { return originalMoveItem(a_menu, a_entry, a_count, a_fromContainer); });
 		}
 
 		void InstallMoveGuard()
@@ -3471,8 +3462,8 @@ namespace Equipment
 			}
 			// The three moves share the hook and so one original (HookChain::Pick). It is the game's item move while any still
 			// calls it (a move another plugin patched is left to it), or else the one plugin hook all three reach (ours then calls it).
-			const std::array<std::uintptr_t, 3> sites{ DO_ITEM_TRANSFER.address() + DO_ITEM_TRANSFER_CALL, TAKE_ALL.address() + TAKE_ALL_CALL,
-				STORE_ALL_JUNK.address() + STORE_ALL_JUNK_CALL };
+			const std::array<std::uintptr_t, 3> sites{ HookChain::Site(DO_ITEM_TRANSFER.id(), DO_ITEM_TRANSFER_CALL, MOVE_ITEM.address()),
+				HookChain::Site(TAKE_ALL.id(), TAKE_ALL_CALL, MOVE_ITEM.address()), HookChain::Site(STORE_ALL_JUNK.id(), STORE_ALL_JUNK_CALL, MOVE_ITEM.address()) };
 			std::array<HookChain::Found, 3> found{};
 			for (std::size_t i = 0; i < sites.size(); ++i) {
 				found[i] = HookChain::AtCall(sites[i], MOVE_ITEM.address());
@@ -3535,6 +3526,11 @@ namespace Equipment
 		return std::format("redraws={} redrawRequests={} redrawsOnFrame={} redrawsOnMessage={} redrawsHeld={} redrawsCleared={} requestsClosed={} menuFrames={} updateMessages={} transfersRefusedOnGone={}",
 			containerRedraws.load(), redrawRequests.load(), redrawsOnFrame.load(), redrawsOnMessage.load(), redrawsHeld.load(), redrawsCleared.load(), requestsClosed.load(),
 			containerFrames.load(), updateMessages.load(), transfersRefusedOnGone.load());
+	}
+
+	void CloseContainerMenu()
+	{
+		CloseTransfer(0);
 	}
 
 	void InstallFrameGate()
@@ -3645,7 +3641,7 @@ namespace Equipment
 		// class; PlayerCharacter's has the same function and is left alone). Each call for the watched actor logs the
 		// state asked for and the return addresses above it, as game RVAs, so the caller is named.
 		constexpr std::size_t    SET_SIT_INDEX = 35;
-		constexpr std::uintptr_t ACTOR_STATE_VTABLE = 0x2568F78;  // Actor's ActorState vtable, by RVA (1.11.240)
+		constexpr REL::ID        ACTOR_STATE_VTABLE{ 519904 };  // Actor's ActorState vtable (+2568F78)
 		using SetSitFn = std::uint64_t (*)(RE::ActorState*, std::int32_t);
 		SetSitFn                      originalSetSit = nullptr;
 		std::atomic<RE::ActorState*>  sitWatched{ nullptr };  // only compared, never read through
@@ -3711,7 +3707,7 @@ namespace Equipment
 			const auto state = static_cast<RE::ActorState*>(a_actor);
 			const auto vtable = *reinterpret_cast<std::uintptr_t*>(state);
 			const auto base = reinterpret_cast<std::uintptr_t>(REX::W32::GetModuleHandleW(nullptr));
-			if (vtable - base != ACTOR_STATE_VTABLE) {
+			if (vtable != ACTOR_STATE_VTABLE.address()) {
 				REX::WARN("Equipment: climb {:08X}: its ActorState vtable is +{:X}, not Actor's: its sit state isn't watched", a_actor->GetFormID(), vtable - base);
 				return;
 			}

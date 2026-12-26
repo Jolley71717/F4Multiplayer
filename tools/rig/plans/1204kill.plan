@@ -1,0 +1,13 @@
+# 1204kill.plan: the step `kill` of 1204.plan alone, for a run after 1204.plan passed without it.
+
+title  an enemy that runs in the game of a friend hits our player for real, armor counts, never past the bound
+pr     1204
+cell   SanctuaryExt
+restore latest
+timeline host 'RealHits: '
+
+step kill
+need vm 'net status' 'status=joined' rejoin
+run repro/real-hit-kill.sh host
+expect exit 0 -- a raider's own hit puts the host down, the friend gets it up, it walks and has its gear; one blast if a raider throws a grenade
+expect host none 'RealHits: .*(couldn.t|could not|failed|is no )' -- none that could not be made

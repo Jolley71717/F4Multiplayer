@@ -88,8 +88,11 @@ namespace RemoteEdits
 	// BGSBaseAlias's flags that let an alias start its quest without its NPC alive: Optional and Allow Dead.
 	inline constexpr std::uint32_t ALIAS_OPTIONAL = 1u << 1;
 	inline constexpr std::uint32_t ALIAS_ALLOW_DEAD = 1u << 4;
+	// ... and to take one that is switched off.
+	inline constexpr std::uint32_t ALIAS_ALLOW_DISABLED = 1u << 7;
 
-	// One alias of a quest of our game's own that names the NPC (its unique actor, or its forced reference), as our game
+	// One alias of a quest of our game's own that names the NPC (its unique actor, its forced reference, or the only one left of
+	// a type in a place: LocTypeAliases.h), as our game
 	// has the quest now.
 	struct StartAlias
 	{
@@ -461,6 +464,14 @@ namespace RemoteEdits
 		return a_seen.fate != Fate::kOurs;
 	}
 
+	// Whether the explosion a hit names (a_source, its HitData's source reference) is known to have gone off in our game
+	// alone: this is the record of that very one, not of the nearest, and says our game set it off and kept it. Then the
+	// victim's game has no explosion of its own to bring its enchantment (net/BlastCasts.h).
+	constexpr bool KeptAlone(const std::optional<Seen>& a_seen, std::uint32_t a_source)
+	{
+		return a_seen && a_source != 0 && a_seen->source == a_source && a_seen->ours && a_seen->fate == Fate::kOurs;
+	}
+
 	// Whose a drop on a friend's NPC is, by the explosion that reached it, in a game whose hit events don't reach the mod
 	// (CopyHealth::HitEvents: no hit names the blast, so it is found by where it went off). kOwners: it goes off in the
 	// NPC's own game too (DealtThere), which deals its blow there. kOurs: set off by our player or an NPC our game runs and
@@ -604,6 +615,64 @@ namespace RemoteEdits
 			Clock::time_point until{};
 		};
 		std::vector<Watch> watches;
+	};
+
+	// An explosive of ours that lies: a mine one of ours laid goes off when something walks onto it, long after the
+	// watch its throw armed has ended, and no other game has it (a stand-in throws nothing), so its blast went off in
+	// the layer's game alone. Each is known by its reference's handle while it lies; once it lies no more, a watch is
+	// due where it lay, as after a throw, so the scan sees its blast and reports it. One picked up again goes the same
+	// way, and no blast follows. Handle: the engine's reference handle (an id is given to the next reference).
+	template <class Handle>
+	class LaidExplosives
+	{
+	public:
+		static constexpr std::size_t MAX = 64;
+
+		struct Laid
+		{
+			Handle handle{};
+			Spot   at;
+			float  radius = 0.0f;  // its blast's
+		};
+
+		// One found lying (again): where it lies now is kept, as one just thrown still flies and rolls.
+		void Note(const Handle& a_handle, const Spot& a_at, float a_radius)
+		{
+			if (!(a_radius > 0.0f)) {
+				return;
+			}
+			for (auto& laid : list) {
+				if (laid.handle == a_handle) {
+					laid.at = a_at;
+					laid.radius = a_radius;
+					return;
+				}
+			}
+			if (list.size() >= MAX) {
+				list.erase(list.begin());  // the one known longest
+			}
+			list.push_back({ a_handle, a_at, a_radius });
+		}
+
+		// Those that lie no more (a_lies: whether a handle's reference still does), taken out.
+		template <class Lies>
+		[[nodiscard]] std::vector<Laid> TakeGone(Lies&& a_lies)
+		{
+			std::vector<Laid> gone;
+			std::vector<Laid> kept;
+			kept.reserve(list.size());
+			for (auto& laid : list) {
+				(a_lies(laid.handle) ? kept : gone).push_back(laid);
+			}
+			list.swap(kept);
+			return gone;
+		}
+
+		[[nodiscard]] std::size_t Size() const { return list.size(); }
+		void Clear() { list.clear(); }
+
+	private:
+		std::vector<Laid> list;  // oldest first
 	};
 
 	// ---- Workshop (WorkshopSync) ----------------------------------------------------------------

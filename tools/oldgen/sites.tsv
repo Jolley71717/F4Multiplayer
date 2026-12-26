@@ -130,14 +130,7 @@ ae_id	offset	name
 # Added since 2026-12-12: the sites tools/addrcheck.ps1 checks, and the call sites of AutoSave, ConsoleQueue, LoadStart, KillMoveSync, EventTap and Puppets.
 2194899	12	Workshop::Repair clears the piece's destruction first (BGSDestructibleObjectForm::ClearDestruction)
 2194932	9	Workshop::RegisterForItemMoved asks the moved event's source
-2195152	1165	Workshop::UpdateActiveEdit's drop calls Workshop::SetFurnitureUsed
 2195152	1198	Workshop::UpdateActiveEdit's drop asks the moved event's source
-2195152	6E4	Workshop::UpdateActiveEdit's grab asks TESObjectREFR::CanBeMoved
-2195152	716	Workshop::UpdateActiveEdit's grab calls Workshop::SetFurnitureUsed
-2195152	B4D	Workshop::UpdateActiveEdit's drop calls Workshop::MakeReferenceStatic
-2224981	124F	the workshop menu's Accept drops the held piece (Workshop::UpdateActiveEdit)
-2224981	14C5	the workshop menu's Accept asks Workshop::ItemNeedsRepair of the highlighted piece
-2224981	14F7	the workshop menu's Accept grabs the highlighted piece (Workshop::UpdateActiveEdit)
 2225013	100	the workshop bar asks Workshop::GetSafety
 2225013	10B	the workshop bar asks Workshop::GetPopulation
 2225013	116	the workshop bar asks Workshop::GetHappiness
@@ -165,3 +158,41 @@ ae_id	offset	name
 2198694	110	LoadStart DOOR_PATH_CALL
 2230339	102C	KillMoveSync KILL_REWARD_CALL
 2229753	120	Puppets MOVE_STEP_CALL
+# Added since 2026-12-21, from every HookChain::Site call and the tables they read.
+2207356	475	BoneStrengths table
+2207415	49	BoneStrengths table
+2207356	44D	BoneStrengths table
+2207415	24	BoneStrengths table
+2207354	2B7	BoneStrengths table
+2207356	419	BoneStrengths table
+2207361	3FD	BoneStrengths table
+2207414	F7	BoneStrengths table
+2197355	1C7	CellEffect table
+2198917	447	CellEffect table
+2212112	1C9	CellEffect table
+2236648	20B	CellEffect table
+2236681	57	CellEffect table
+2231076	40	CreatureKills.cpp CAN_BE_KILLED_CALL
+2231076	1F0	CreatureKills.cpp TRY_BLOW_CALL
+2230339	52F	Downed.cpp KILL_RIDE_CALL
+2248612	11E	Equipment.cpp DO_ITEM_TRANSFER_CALL
+2248619	22B	Equipment.cpp TAKE_ALL_CALL
+2248620	1FC	Equipment.cpp STORE_ALL_JUNK_CALL
+2236731	6C	InertImpact table
+2236607	1E	InertImpact table
+2236775	28	InertImpact table
+2193273	8B	ItemRollHook table
+2193259	330	ItemRollHook table
+2207851	573	PlacePick.cpp PlacePickRules::FIND_CALL
+2234008	10F	Puppets.cpp LOOP_MOVE_STEP_RETURN - 5
+2230213	74	Sneaking table
+2230214	73	Sneaking table
+2230215	A5	Sneaking table
+2230216	71	Sneaking table
+2208963	30C	Sneaking table
+2236864	427	Sneaking table
+2236864	47C	Sneaking table
+2233096	10A	Sneaking table
+2234111	1AD	Sneaking table
+2194880	3C	WorkshopSync table
+2194903	C	WorkshopSync table

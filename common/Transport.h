@@ -60,4 +60,13 @@ public:
 	// doesn't need either (nothing readable crosses a wire, or Steam's own connection is private) and is never limited
 	// (common/JoinGuard.h). Salted: never logged or saved, only compared.
 	[[nodiscard]] virtual std::uint64_t Source(PeerId) const { return 0; }
+
+	// What names this one connection to both ends, and nobody else's (the encrypted link's channel binding over UDP,
+	// common/SecureLink.h), or empty when the transport has none (Steam). The password's answer is tied to it
+	// (common/JoinProof.h), so an answer heard or passed on works on no other connection.
+	[[nodiscard]] virtual std::vector<std::uint8_t> ChannelBinding(PeerId) const { return {}; }
+
+	// Packets dropped since the last call because they failed the link's check (changed, replayed or forged on the
+	// way), for the server's log now and then. Never their bytes.
+	[[nodiscard]] virtual std::uint64_t TakeForged() { return 0; }
 };

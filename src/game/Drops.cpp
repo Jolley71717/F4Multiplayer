@@ -56,7 +56,6 @@ namespace Drops
 		constexpr auto TAKE_EVERY = 250ms;
 		constexpr std::size_t MAX_PENDING = 32;
 		constexpr std::size_t MAX_INBOX = 64;
-		constexpr std::size_t MAX_SEEN = 256;
 		constexpr std::uint32_t LOGGED = 40;  // lines about single drops a session (the counters go on)
 
 		// ---- the engine's events (any thread) ----
@@ -192,9 +191,8 @@ namespace Drops
 		// (DropBook::GrantsWaiting). Their copies stay placed (and blocked) meanwhile.
 		DropBook::GrantsWaiting grantsWaiting;
 
-		// References of an item's base seen near our player at a drop the event named none for, that weren't it: not taken
-		// for a later one.
-		std::unordered_set<std::uint32_t> seenLoose;
+		// What lay near our player as the menu items are dropped from opened, for a drop whose event names no reference.
+		DropBook::LooseSeen seenLoose;
 		// Plugin references our player picked up and hasn't dropped since: the engine puts such an item back into the world as
 		// that same reference, which the scan may then take for their drop (DropBook::MayBeOurs).
 		DropBook::PlacedPickups placedPickups;
@@ -324,14 +322,6 @@ namespace Drops
 
 		using ItemCopies::KindOf;
 
-		constexpr std::uint32_t FEATURED_ITEM_KEYWORD = 0x001B3FAC;  // bobbleheads and magazines
-
-		bool Featured(const RE::TESForm* a_form)
-		{
-			const auto keywords = a_form ? a_form->As<RE::BGSKeywordForm>() : nullptr;
-			return keywords && keywords->HasKeywordID(FEATURED_ITEM_KEYWORD);
-		}
-
 		const RE::BGSObjectInstanceExtra* InstanceOf(RE::TESObjectREFR* a_ref)
 		{
 			return a_ref->extraList ? a_ref->extraList->GetByType<RE::BGSObjectInstanceExtra>() : nullptr;
@@ -344,7 +334,7 @@ namespace Drops
 			facts.kind = KindOf(base);
 			facts.count = a_count;
 			if (base) {
-				facts.featured = Featured(base);
+				facts.featured = ItemCopies::Featured(base);
 				facts.runtimeBase = base->IsCreated();
 			}
 			facts.questItem = a_ref->extraList && a_ref->extraList->HasType(RE::EXTRA_DATA_TYPE::kAliasInstanceArray);
@@ -420,9 +410,31 @@ namespace Drops
 			return std::ranges::any_of(copies, [&](const auto& a_entry) { return a_entry.second.refId == a_refId; });
 		}
 
+		DropBook::LooseSeen::Ref LyingRef(const RE::PlayerCharacter& a_player, RE::TESObjectREFR& a_ref)
+		{
+			return { a_ref.GetFormID(), a_ref.GetHandle().get_handle(), a_player.data.location.GetDistance(a_ref.data.location) };
+		}
+
+		// Notes the items lying near our player as the menu items are dropped from opens, before any is.
+		void NoteLying()
+		{
+			const auto player = Player();
+			if (!player || !player->GetParentCell()) {
+				return;
+			}
+			std::vector<DropBook::LooseSeen::Ref> found;
+			RE::TES::GetSingleton()->ForEachReferenceInRange(player->data.location, FIND_RADIUS, [&](RE::TESObjectREFR* a_ref) {
+				if (a_ref && !a_ref->As<RE::Actor>() && DropBook::MayBeOurs(a_ref->IsCreated(), placedPickups.Has(a_ref->GetFormID())) && Lies(a_ref)) {
+					found.push_back(LyingRef(*player, *a_ref));
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+			seenLoose.Opened(found);
+		}
+
 		// The reference our player's item became: the one the event names, or else (in the Pip-Boy or the console only,
-		// where items are dropped, and when it can only have been a drop: a_mayScan, DropBook::MayScan) the newest reference
-		// of that item near them that we haven't seen before. Made at runtime, or a plugin's they picked up (an item picked
+		// where items are dropped, and when it can only have been a drop: a_mayScan, DropBook::MayScan) the reference
+		// of that item near them that has come since that menu opened (DropBook::LooseSeen). Made at runtime, or a plugin's they picked up (an item picked
 		// up from where a plugin placed it goes back into the world as that reference: DropBook::MayBeOurs). Never one
 		// another of our systems keeps.
 		RE::TESObjectREFR* FindDropped(const Left& a_left, bool a_mayScan)
@@ -446,30 +458,23 @@ namespace Drops
 				++notScanned;  // used up in the Pip-Boy (food, a stim), or its count changed some other way too
 				return nullptr;
 			}
-			RE::TESObjectREFR*         found = nullptr;
-			std::vector<std::uint32_t> others;
+			std::vector<RE::TESObjectREFR*>       refs;
+			std::vector<DropBook::LooseSeen::Ref> candidates;
 			RE::TES::GetSingleton()->ForEachReferenceInRange(player->data.location, FIND_RADIUS, [&](RE::TESObjectREFR* a_ref) {
 				const auto base = a_ref ? a_ref->GetObjectReference() : nullptr;
 				if (base && base->GetFormID() == a_left.base && DropBook::MayBeOurs(a_ref->IsCreated(), placedPickups.Has(a_ref->GetFormID())) && Loose(a_ref) &&
-					!a_ref->IsDisabled() && !Known(a_ref->GetFormID()) &&
-					!seenLoose.contains(a_ref->GetFormID()) && !OtherSystems(a_ref)) {
-					if (found) {
-						others.push_back((std::min)(found->GetFormID(), a_ref->GetFormID()));
-					}
-					if (!found || a_ref->GetFormID() > found->GetFormID()) {
-						found = a_ref;
-					}
+					!a_ref->IsDisabled() && !Known(a_ref->GetFormID()) && !OtherSystems(a_ref)) {
+					refs.push_back(a_ref);
+					candidates.push_back(LyingRef(*player, *a_ref));
 				}
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
-			if (seenLoose.size() + others.size() > MAX_SEEN) {
-				seenLoose.clear();
+			const auto found = seenLoose.Pick(candidates);
+			if (!found) {
+				return nullptr;
 			}
-			seenLoose.insert(others.begin(), others.end());
-			if (found) {
-				++foundByScan;
-			}
-			return found;
+			++foundByScan;
+			return refs[*found];
 		}
 
 		// Bases whose drop was refused as made at runtime, said once each in a session (SayRuntime).
@@ -636,7 +641,7 @@ namespace Drops
 					continue;
 				}
 				const auto form = RE::TESForm::GetFormByID(drop.base);
-				if (const auto kind = KindOf(form); form && !DropBook::Receivable(kind, Featured(form))) {
+				if (const auto kind = KindOf(form); form && !DropBook::Receivable(kind, ItemCopies::Featured(form))) {
 					// What a drop never gives (DropBook::Judge): an NPC, a projectile, an explosion, a key, a bobblehead. Only a
 					// modified game reports one; never made here.
 					unplaceable.insert(id);
@@ -847,8 +852,12 @@ namespace Drops
 		{
 			if (OpenMenus::AnyOpen({ OpenMenus::Menu::kPipboy, OpenMenus::Menu::kConsole })) {
 				carriedBefore = CarriedAll();
+				if (!seenLoose.Noted()) {
+					NoteLying();
+				}
 			} else {
 				carriedBefore.reset();
+				seenLoose.Closed();
 			}
 		}
 
@@ -1901,7 +1910,7 @@ namespace Drops
 		lostScraps.clear();
 		lostItems.clear();
 		unconfirmed.Clear();  // the loaded world's record says whether they left it
-		seenLoose.clear();
+		seenLoose.Clear();
 		unplaceable.clear();
 		carriedBefore.reset();
 		usedNow.clear();

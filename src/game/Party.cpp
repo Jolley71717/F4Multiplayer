@@ -35,10 +35,12 @@
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
+#include "game/Rides.h"
 #include "game/RollHook.h"
 #include "game/StageRules.h"
 #include "game/StandInSeat.h"
 #include "game/Story.h"
+#include "game/Together.h"
 #include "game/WorldSync.h"
 #include "game/XpClaim.h"
 #include "Text.h"
@@ -51,7 +53,6 @@ namespace Party
 {
 	namespace
 	{
-		void Emote(std::uint8_t a_action);
 
 		using Clock = std::chrono::steady_clock;
 
@@ -140,6 +141,7 @@ namespace Party
 		float                catchUpNotice = 0.0f;
 		Clock::time_point    catchUpNoticeAt{};
 
+		TeleportRules::StoryFollow     storyFollow;  // the friend a quest's stage took somewhere: followed in Survival too
 		std::uint32_t                  teleportTarget = 0;
 		std::optional<PendingTeleport> pendingTeleport;
 		std::optional<Arrival>         arrival;
@@ -152,9 +154,13 @@ namespace Party
 		// of it crosses ours.
 		KillFeed::Book killFeed;
 
-		// Pings shown (ours and our friends'), ours held to one a second, and for Describe what went out and came in.
+		// Pings shown (ours and our friends'), what the next touch of the key does with ours, and for Describe what went out
+		// and came in.
 		PingRules::Board   pings;
-		PingRules::Limiter pingLimit;
+		PingGestures::Own  ownPing{ { PingRules::LIFETIME, PingRules::MIN_GAP } };
+		std::uint32_t      pingsTooSoon = 0;
+		std::uint32_t      pingWordsSent = 0;
+		std::uint32_t      pingWordsReceived = 0;
 		std::uint32_t      pingsSent = 0;
 		std::uint32_t      pingsReceived = 0;
 
@@ -250,12 +256,12 @@ namespace Party
 		}
 
 		// What a ping names, as our player reads it: our own game's name for the NPC or item ("Raider", "Stimpak"),
-		// else the one the pinger's game sent; the friend's name ("you" for us); "over here" for a spot.
+		// else the one the pinger's game sent; the friend's name ("you" for us); nothing for a spot.
 		std::string WhatOf(const Protocol::Ping& a_ping)
 		{
 			switch (a_ping.kind) {
 			case Protocol::PingKind::kSpot:
-				return Text::Get("party.ping_here");
+				return {};
 			case Protocol::PingKind::kPlayer:
 				{
 					if (a_ping.target == localId) {
@@ -281,6 +287,16 @@ namespace Party
 				}
 			}
 			return Text::Get("party.ping_something");
+		}
+
+		// What a ping says, on the HUD's line: "Enemy here: Raider", "Loot: Stimpak", "Look here".
+		std::string SaysOf(const PingRules::Mark& a_mark)
+		{
+			using enum PingGestures::Reading;
+			const auto reading = PingRules::ReadingOf(a_mark);
+			const auto word = Text::Get(reading == kEnemy ? "party.ping_enemy" : reading == kGoing ? "party.ping_going" : reading == kLoot ? "party.ping_loot" : "party.ping_look");
+			const auto name = WhatOf(a_mark.ping);
+			return name.empty() ? word : Text::Format("party.ping_named", { { "word", word }, { "name", name } });
 		}
 
 		// How far and which way a ping is from our player, or where it is when that's elsewhere.
@@ -395,14 +411,8 @@ namespace Party
 			const auto& feet = a_player->data.location;
 			Protocol::Ping ping{ 0, cell, worldspace, feet.x, feet.y, feet.z };
 
-			PingRules::Vec eye{ feet.x, feet.y, feet.z + 120.0f };
-			if (const auto camera = RE::PlayerCamera::GetSingleton(); camera && camera->cameraRoot) {
-				const auto& at = camera->cameraRoot->world.translate;
-				if (std::isfinite(at.x) && std::isfinite(at.y) && std::isfinite(at.z) && (at.x != 0.0f || at.y != 0.0f || at.z != 0.0f)) {
-					eye = { at.x, at.y, at.z };
-				}
-			}
-			const auto ray = PingRules::LookRay(eye, a_player->data.angle.z, a_player->data.angle.x);
+			const auto  ray = LookNow(a_player);
+			const auto& eye = ray.from;
 			const auto surface = SurfaceAlong(a_player->GetParentCell(), ray, feet);
 
 			std::vector<PingRules::Candidate>  candidates;
@@ -457,6 +467,77 @@ namespace Party
 			              Protocol::IsShareableRef(ref->GetFormID())   ? ref->GetFormID() :
 			                                                             0;
 			return ping;
+		}
+
+		std::string NameOrFriend(std::uint32_t a_playerId)
+		{
+			const auto name = RemotePlayers::NameOf(a_playerId);
+			return name.empty() ? Text::Get("party.a_friend") : name;
+		}
+
+		void TellPing(std::uint32_t a_pinger, PingRules::Mark& a_mark)
+		{
+			if (std::exchange(a_mark.told, true)) {
+				return;
+			}
+			const auto what = SaysOf(a_mark);
+			const auto where = WhereOf(a_mark.ping);
+			if (a_pinger == localId) {
+				Hud::Notify(Text::Format("party.called", { { "what", what }, { "where", where } }));
+				return;
+			}
+			Hud::Notify(Text::Format("party.ping", { { "player", NameOrFriend(a_pinger) }, { "what", what }, { "where", where } }));
+		}
+
+		// Who is on their way to a ping: one line for each, ours as well once the server passed it on.
+		void TellAnswers(std::uint32_t a_pinger, PingRules::Mark& a_mark)
+		{
+			for (auto& answer : a_mark.answers) {
+				if (std::exchange(answer.told, true)) {
+					continue;
+				}
+				if (answer.playerId == localId) {
+					Hud::Notify(Text::Format("party.ping_answer_ours", { { "pinger", NameOrFriend(a_pinger) } }));
+				} else if (a_pinger == localId) {
+					Hud::Notify(Text::Format("party.ping_answer_to_us", { { "player", NameOrFriend(answer.playerId) } }));
+				} else {
+					Hud::Notify(Text::Format("party.ping_answer", { { "player", NameOrFriend(answer.playerId) }, { "pinger", NameOrFriend(a_pinger) } }));
+				}
+			}
+		}
+
+		// The HUD's line for each ping that hasn't had one, or means something else since: ours and our friends'. Then those of
+		// who is on their way.
+		void TellPings()
+		{
+			for (auto& [pinger, mark] : pings.Marks()) {
+				TellPing(pinger, mark);
+				TellAnswers(pinger, mark);
+			}
+		}
+
+		// Once, ever (bPingHintShown): what the ping key does, a little after the first friend is in the world with us.
+		std::optional<Clock::time_point> friendHereSince;
+		void HintAtPing(Clock::time_point a_now)
+		{
+			static bool shown = false;  // this run: the setting is read at the start
+			const auto& settings = Config::Get();
+			if (shown || settings.pingHintShown || settings.keyPing == 0) {
+				return;
+			}
+			if (localId == 0 || !Player() || std::ranges::none_of(RemotePlayers::List(), [](const auto& a_info) { return a_info.state.has_value(); })) {
+				friendHereSince.reset();
+				return;
+			}
+			if (!friendHereSince) {
+				friendHereSince = a_now;
+			}
+			if (a_now - *friendHereSince < 10s || !Hud::IsSettled() || GameStop::Now()) {
+				return;
+			}
+			shown = true;
+			Config::Write("bPingHintShown", "true");
+			Hud::NotifyToRead(Text::Format("party.ping_hint", { { "key", UiKeyNames::Display(settings.keyPing) } }));
 		}
 
 		const char* KindName(Protocol::PingKind a_kind)
@@ -626,7 +707,7 @@ namespace Party
 			Protocol::PlayerStatus status;
 			status.location = player->currentLocation ? player->currentLocation->GetFormID() : 0;
 			status.cell = SpaceOf(player).first;
-			status.health = DownRules::StatusHealth(player->IsDead(false), Downed::IsDown(), current, maximum);
+			status.health = DownRules::StatusHealth(player->IsDead(false), Downed::IsDown() || Downed::DownForScript(), current, maximum);
 			status.level = static_cast<std::uint16_t>((std::max)(player->GetLevel(), std::int16_t{ 0 }));
 			// What the session's legendary chance is made of (sLegendaryDifficulty, docs/SHARED-ROLLS.md).
 			const auto difficulty = RollHook::OwnDifficulty();
@@ -701,7 +782,11 @@ namespace Party
 				return;
 			}
 			const bool changed = !sentStatus || *sentStatus != *status;
-			if ((changed && a_now - lastStatusSent >= STATUS_MIN_GAP) || a_now >= nextStatus) {
+			// A conversation begun or over goes out this frame, past STATUS_MIN_GAP: it is what keeps friends' companion claims
+			// and the server's takeovers off the NPC our player talks to (NpcSync, TalkOwner), and NpcSync's talk claim of it
+			// leaves this same frame (Session runs NpcSync's frame first).
+			const bool talk = sentStatus && sentStatus->talkingTo != status->talkingTo;
+			if ((changed && (talk || a_now - lastStatusSent >= STATUS_MIN_GAP)) || a_now >= nextStatus) {
 				outgoing.push_back(Protocol::Encode(*status, Protocol::MessageType::kReportStatus));
 				sentStatus = status;
 				lastStatusSent = a_now;
@@ -1080,18 +1165,24 @@ namespace Party
 				pendingTeleport.reset();
 				return;
 			}
+			Rides::GetOurPlayerOff();  // boarded meanwhile: the seat's controller would put them back on it
 			player->SetPosition(to, true);
 			arrival = Arrival{ pendingTeleport->playerId, a_now };
+			storyFollow.Done(pendingTeleport->playerId);
 			REX::INFO("Party: arrived beside player {} at {}", pendingTeleport->playerId, Where(to));
 			pendingTeleport.reset();
 			landing.Begin(a_now, true);
 			fallLogged = false;
 		}
 
+		// Our player to a place near a friend: straight there in the same place and a cell away at most, else their cell or
+		// worldspace is loaded first and FinishTeleport does the rest. False: the place has no name to load it by.
+		bool Bring(RE::PlayerCharacter* a_player, std::uint32_t a_id, const std::string& a_name, std::uint32_t a_cell, std::uint32_t a_worldspace, const RE::NiPoint3& a_position);
+
 		// Why the player can't teleport right now (the key of the text saying so; "" = they can). Teleporting out of a
 		// conversation, a scene or furniture (a workbench, a vertibird seat) can leave a quest
-		// stuck, and Survival has no fast travel.
-		std::string TeleportBlocked(RE::PlayerCharacter* a_player)
+		// stuck, and Survival has no fast travel (but the way after a friend a quest took somewhere: TeleportRules::StoryFollow).
+		std::string TeleportBlocked(RE::PlayerCharacter* a_player, std::uint32_t a_target)
 		{
 			if (Story::InOpening()) {
 				return Story::Why() == Story::Opening::kUnnamed ? "party.cant_teleport_unnamed" : "party.cant_teleport_opening";
@@ -1111,7 +1202,7 @@ namespace Party
 			if (static_cast<int>(a_player->DoGetSitSleepState()) != 0) {
 				return "party.cant_teleport_busy";
 			}
-			if (a_player->GetDifficultyLevel() >= RE::DifficultyLevel::kSurvival) {
+			if (a_player->GetDifficultyLevel() >= RE::DifficultyLevel::kSurvival && !storyFollow.Allows(a_target, Clock::now())) {
 				return "party.cant_teleport_survival";
 			}
 			return {};
@@ -1145,10 +1236,25 @@ namespace Party
 					TeleportToTarget();
 					break;
 				case Hotkeys::Action::kPing:
-					SendPing();
+					TouchPing({ PingGestures::Meaning::kLook, false });
+					break;
+				case Hotkeys::Action::kPingEnemy:
+					TouchPing({ PingGestures::Meaning::kEnemy, true });
+					break;
+				case Hotkeys::Action::kPingGoing:
+					TouchPing({ PingGestures::Meaning::kGoing, false });
 					break;
 				case Hotkeys::Action::kWhere:
 					ShowWhere();
+					break;
+				case Hotkeys::Action::kChat:
+					UiPages::OpenChat();
+					break;
+				case Hotkeys::Action::kTogether:
+					Together::Tap();
+					break;
+				case Hotkeys::Action::kTogetherList:
+					UiPages::OpenTogether();
 					break;
 				case Hotkeys::Action::kEmotePoint:
 				case Hotkeys::Action::kEmoteCheer:
@@ -1158,21 +1264,6 @@ namespace Party
 				case Hotkeys::Action::kMenu:
 					break;  // handled above
 				}
-			}
-		}
-
-		// An emote: our stand-in plays it for the others, and so do we (third person shows it).
-		// (A frame has its own skeleton and animation graph: the human arm animation of a point, cheer or clap there slid the
-		// player's view sideways. Refused with a line saying why.)
-		void Emote(std::uint8_t a_action)
-		{
-			if (const auto player = Player(); player && Equipment::InPowerArmor(player)) {
-				Hud::Notify(Text::Get("party.no_emote_armor"));
-				return;
-			}
-			WeaponFire::QueueAction(a_action);
-			if (const auto idle = WeaponFire::EmoteIdleName(a_action)) {
-				ConsoleQueue::Run(std::format("player.playidle {}", idle));
 			}
 		}
 
@@ -1193,6 +1284,21 @@ namespace Party
 		}
 	}
 
+	// An emote: our stand-in plays it for the others, and so do we (third person shows it).
+	// (A frame has its own skeleton and animation graph: the human arm animation of a point, cheer or clap there slid the
+	// player's view sideways. Refused with a line saying why.)
+	void Emote(std::uint8_t a_action)
+	{
+		if (const auto player = Player(); player && Equipment::InPowerArmor(player)) {
+			Hud::Notify(Text::Get("party.no_emote_armor"));
+			return;
+		}
+		WeaponFire::QueueAction(a_action);
+		if (const auto idle = WeaponFire::EmoteIdleName(a_action)) {
+			ConsoleQueue::Run(std::format("player.playidle {}", idle));
+		}
+	}
+
 	void SetLocalPlayer(std::uint32_t a_id)
 	{
 		localId = a_id;
@@ -1206,6 +1312,8 @@ namespace Party
 		AutoSave::Frame();
 		pings.Expire(now);
 		FollowPings();
+		TellPings();
+		HintAtPing(now);
 		// Not in the opening: no friend could get there to help.
 		Downed::Frame(localId != 0 && !RemotePlayers::List().empty() && !Story::InOpening());
 		if (localId == 0) {
@@ -1245,7 +1353,7 @@ namespace Party
 				// Holding the teleport key goes to them.
 				teleportTarget = a_status.playerId;
 				const auto target = FindPlayer(a_status.playerId);
-				const auto where = target && target->state ? DistanceTo(target->state->cell, target->state->worldspace, target->state->x, target->state->y) : std::string{};
+				const auto where = Rides::RidesWithUs(a_status.playerId) ? Text::Get("player.right_here") : target && target->state ? DistanceTo(target->state->cell, target->state->worldspace, target->state->x, target->state->y) : std::string{};
 				REX::INFO("Party: player {} is down", a_status.playerId);
 				Hud::Notify(where.empty() ? Text::Format("party.friend_down_far", { { "player", name }, { "key", KeyName(Config::Get().keyTeleport) } }) :
 				                            Text::Format("party.friend_down_near", { { "player", name }, { "where", where } }));
@@ -1268,18 +1376,25 @@ namespace Party
 		Downed::SetFriendDown(a_status.playerId, a_status.downed);
 	}
 
-	// A friend's ping: on our compass in their color for PingRules::LIFETIME (in place of their last one), and a HUD
-	// line naming what it is and how far.
+	// A friend's ping: on our compass and in the world in their color for PingRules::LIFETIME (in place of their last one),
+	// and a HUD line naming what it is and how far, from the next frame: a word that comes with it is in that line.
 	void ApplyPing(const Protocol::Ping& a_ping)
 	{
 		++pingsReceived;
 		pings.Add(a_ping, Clock::now());
-		FollowPings();  // our own copy of the NPC or item, where it is here
-		const auto& shown = pings.Marks().at(a_ping.playerId).ping;
 		REX::INFO("Party: player {} pinged a {} (target {:08X}, ours {:08X})", a_ping.playerId, KindName(a_ping.kind), a_ping.target,
 			LocalTarget(a_ping) ? LocalTarget(a_ping)->GetFormID() : 0);
-		const auto name = RemotePlayers::NameOf(a_ping.playerId);
-		Hud::Notify(Text::Format("party.ping", { { "player", name.empty() ? Text::Get("party.a_friend") : name }, { "what", WhatOf(shown) }, { "where", WhereOf(shown) } }));
+	}
+
+	void ApplyPingWord(const Protocol::PingWord& a_word)
+	{
+		++pingWordsReceived;
+		pings.Word(a_word);
+		if (a_word.about != 0) {
+			REX::INFO("Party: player {} is on their way to player {}'s ping", a_word.playerId, a_word.about);
+			return;
+		}
+		REX::INFO("Party: player {}'s ping: {}", a_word.playerId, a_word.word == Protocol::PingWord::GONE ? "gone" : std::format("meaning {}", a_word.word));
 	}
 
 	void ApplyXp(const Protocol::XpGain& a_gain)
@@ -1381,6 +1496,7 @@ namespace Party
 		NpcSync::OnPeerGone(a_id);
 		Downed::OnPlayerLeft(a_id);
 		pings.Forget(a_id);
+		storyFollow.Done(a_id);
 		if (teleportTarget == a_id) {
 			teleportTarget = 0;
 		}
@@ -1459,7 +1575,7 @@ namespace Party
 	std::string TeleportProblem()
 	{
 		const auto player = Player();
-		const auto reason = player ? TeleportBlocked(player) : std::string{};
+		const auto reason = player ? TeleportBlocked(player, teleportTarget) : std::string{};
 		return reason.empty() ? std::string{} : Text::Get(reason);
 	}
 
@@ -1485,7 +1601,7 @@ namespace Party
 		if (!player || player->IsDead(false)) {
 			return;
 		}
-		if (const auto reason = TeleportBlocked(player); !reason.empty()) {
+		if (const auto reason = TeleportBlocked(player, target->id); !reason.empty()) {
 			REX::INFO("Party: can't teleport to player {}: {}", target->id, Text::GetEnglish(reason));
 			Hud::Notify(Text::Get(reason));
 			return;
@@ -1515,72 +1631,99 @@ namespace Party
 			return;
 		}
 		const auto& state = *target->state;
-		const RE::NiPoint3 position{ state.x, state.y, state.z + 10.0f };
-		landing.Cancel();  // an earlier teleport's: this one lands on its own
-		pendingTeleport.reset();
+		Bring(player, target->id, target->name, state.cell, state.worldspace, { state.x, state.y, state.z + 10.0f });
+	}
 
-		// Same place, a cell away at most: go straight there. Elsewhere, or farther across the worldspace we are in (a
-		// SetPosition beyond the loaded cells put the player far from the friend, in the air: TeleportRules.h): load their
-		// cell or worldspace first, then SetPosition once there (FinishTeleport). The stand-ins are taken out first
-		// (RemotePlayers::DespawnAll, as before a save): disabled in this frame, before the engine clears the cells for the
-		// coc or cow later in it, and deleted a second later, their records kept out of every save meanwhile (a stand-in
-		// left with no cell crashed the next save). Not deleted at once: a physics job of the frames after still handles a
-		// collision with one just beside the player (the crash a save's flush had). They are placed again where we arrive.
-		const auto from = player->data.location;
-		const bool sameSpace = SpaceOf(player) == std::pair{ state.cell, state.worldspace };
-		if (sameSpace && (state.cell != 0 || !TeleportRules::NeedsLoad(from.x, from.y, position.x, position.y))) {
-			const bool travel = AutoSaveRules::TeleportIsTravel(true, state.cell != 0, from.GetDistance(position));
-			FadeWatch::Arm("moved the player to a friend");
-			player->SetPosition(position, true);
-			landing.Begin(Clock::now(), travel);
-			fallLogged = false;
-			arrival = Arrival{ target->id, Clock::now() };
-			REX::INFO("Party: teleported to player {}, from {} to {}", target->id, Where(from), Where(position));
-			Hud::Notify(Text::Format("party.teleported", { { "player", target->name } }));
-			return;
+	bool BringTo(std::uint32_t a_id, std::uint32_t a_cell, std::uint32_t a_worldspace, const RE::NiPoint3& a_position)
+	{
+		const auto player = Player();
+		const auto name = RemotePlayers::NameOf(a_id);
+		return player && Bring(player, a_id, name.empty() ? Text::Get("quest.a_friend") : name, a_cell, a_worldspace, { a_position.x, a_position.y, a_position.z + 10.0f });
+	}
+
+	bool Arriving()
+	{
+		return pendingTeleport.has_value();
+	}
+
+	namespace
+	{
+		bool Bring(RE::PlayerCharacter* player, std::uint32_t a_id, const std::string& a_name, std::uint32_t a_cell, std::uint32_t a_worldspace, const RE::NiPoint3& position)
+		{
+			landing.Cancel();  // an earlier teleport's: this one lands on its own
+			pendingTeleport.reset();
+
+			// Same place, a cell away at most: go straight there. Elsewhere, or farther across the worldspace we are in (a
+			// SetPosition beyond the loaded cells put the player far from the friend, in the air: TeleportRules.h): load their
+			// cell or worldspace first, then SetPosition once there (FinishTeleport). The stand-ins are taken out first
+			// (RemotePlayers::DespawnAll, as before a save): disabled in this frame, before the engine clears the cells for the
+			// coc or cow later in it, and deleted a second later, their records kept out of every save meanwhile (a stand-in
+			// left with no cell crashed the next save). Not deleted at once: a physics job of the frames after still handles a
+			// collision with one just beside the player (the crash a save's flush had). They are placed again where we arrive.
+			const auto from = player->data.location;
+			const bool sameSpace = SpaceOf(player) == std::pair{ a_cell, a_worldspace };
+			if (sameSpace && (a_cell != 0 || !TeleportRules::NeedsLoad(from.x, from.y, position.x, position.y))) {
+				const bool travel = AutoSaveRules::TeleportIsTravel(true, a_cell != 0, from.GetDistance(position));
+				FadeWatch::Arm("moved the player to a friend");
+				// SetPosition (+C60B50, ID 2229706) leaves a rider in a vertibird's seat, whose controller would have them back on it in
+				// the next frame. So does the engine's own travel, by the coc or cow below (Rides::WeTravel).
+				Rides::GetOurPlayerOff();
+				player->SetPosition(position, true);
+				landing.Begin(Clock::now(), travel);
+				fallLogged = false;
+				arrival = Arrival{ a_id, Clock::now() };
+				storyFollow.Done(a_id);
+				REX::INFO("Party: teleported to player {}, from {} to {}", a_id, Where(from), Where(position));
+				Hud::Notify(Text::Format("party.teleported", { { "player", a_name } }));
+				return true;
+			}
+			if (const auto cell = a_cell ? RE::TESForm::GetFormByID<RE::TESObjectCELL>(a_cell) : nullptr) {
+				const std::string editorId = cell->GetFormEditorID();
+				if (editorId.empty()) {
+					REX::INFO("Party: can't teleport to player {}: cell {:08X} has no editor ID", a_id, a_cell);
+					Hud::Notify(Text::Format("party.cant_teleport_into", { { "player", a_name } }));
+					return false;
+				}
+				FadeWatch::Arm("teleported the player to a friend");
+				RemotePlayers::DespawnAll();
+				Rides::WeTravel();
+				ConsoleQueue::Run(std::format("coc {}", editorId));
+			} else if (const auto world = RE::TESForm::GetFormByID<RE::TESWorldSpace>(a_worldspace)) {
+				const std::string editorId = world->GetFormEditorID();
+				if (editorId.empty()) {
+					REX::INFO("Party: can't teleport to player {}: worldspace {:08X} has no editor ID", a_id, a_worldspace);
+					Hud::Notify(Text::Format("party.cant_teleport_into", { { "player", a_name } }));
+					return false;
+				}
+				if (sameSpace) {
+					REX::INFO("Party: player {} is beyond the cells loaded here (from {} to {}): their cell loads first", a_id, Where(from), Where(position));
+				}
+				FadeWatch::Arm("teleported the player to a friend");
+				RemotePlayers::DespawnAll();
+				Rides::WeTravel();
+				ConsoleQueue::Run(std::format("cow {} {} {}", editorId, TeleportRules::GridOf(position.x), TeleportRules::GridOf(position.y)));
+			} else {
+				REX::INFO("Party: can't teleport to player {}: no cell {:08X} or worldspace {:08X} here", a_id, a_cell, a_worldspace);
+				Hud::Notify(Text::Format("party.cant_teleport_to", { { "player", a_name } }));
+				return false;
+			}
+			pendingTeleport = PendingTeleport{ a_cell, a_worldspace, position, Clock::now() + TELEPORT_TIMEOUT, a_id };
+			REX::INFO("Party: teleporting to player {}", a_id);
+			Hud::Notify(Text::Format("party.teleporting", { { "player", a_name } }));
+			return true;
 		}
-		if (const auto cell = state.cell ? RE::TESForm::GetFormByID<RE::TESObjectCELL>(state.cell) : nullptr) {
-			const std::string editorId = cell->GetFormEditorID();
-			if (editorId.empty()) {
-				REX::INFO("Party: can't teleport to player {}: cell {:08X} has no editor ID", target->id, state.cell);
-				Hud::Notify(Text::Format("party.cant_teleport_into", { { "player", target->name } }));
-				return;
-			}
-			FadeWatch::Arm("teleported the player to a friend");
-			RemotePlayers::DespawnAll();
-			ConsoleQueue::Run(std::format("coc {}", editorId));
-		} else if (const auto world = RE::TESForm::GetFormByID<RE::TESWorldSpace>(state.worldspace)) {
-			const std::string editorId = world->GetFormEditorID();
-			if (editorId.empty()) {
-				REX::INFO("Party: can't teleport to player {}: worldspace {:08X} has no editor ID", target->id, state.worldspace);
-				Hud::Notify(Text::Format("party.cant_teleport_into", { { "player", target->name } }));
-				return;
-			}
-			if (sameSpace) {
-				REX::INFO("Party: player {} is beyond the cells loaded here (from {} to {}): their cell loads first", target->id, Where(from), Where(position));
-			}
-			FadeWatch::Arm("teleported the player to a friend");
-			RemotePlayers::DespawnAll();
-			ConsoleQueue::Run(std::format("cow {} {} {}", editorId, TeleportRules::GridOf(state.x), TeleportRules::GridOf(state.y)));
-		} else {
-			REX::INFO("Party: can't teleport to player {}: no cell {:08X} or worldspace {:08X} here", target->id, state.cell, state.worldspace);
-			Hud::Notify(Text::Format("party.cant_teleport_to", { { "player", target->name } }));
-			return;
-		}
-		pendingTeleport = PendingTeleport{ state.cell, state.worldspace, position, Clock::now() + TELEPORT_TIMEOUT, target->id };
-		REX::INFO("Party: teleporting to player {}", target->id);
-		Hud::Notify(Text::Format("party.teleporting", { { "player", target->name } }));
 	}
 
 	std::string OfferFollow(std::uint32_t a_id)
 	{
 		// Holding the teleport key goes to them, as for a friend who is down.
 		teleportTarget = a_id;
+		storyFollow.Offer(a_id, Clock::now());
 		const auto player = Player();
 		if (!player) {
 			return {};
 		}
-		if (const auto reason = TeleportBlocked(player); !reason.empty()) {
+		if (const auto reason = TeleportBlocked(player, a_id); !reason.empty()) {
 			return Text::Get(reason);
 		}
 		if (const auto target = FindPlayer(a_id); target && target->unreachable) {
@@ -1606,7 +1749,31 @@ namespace Party
 		return pendingTeleport && pendingTeleport->playerId == a_id;
 	}
 
-	void SendPing()
+	// As the game's own crosshair: NiCamera::ViewPointToRay at the middle of the view (+16D1460 ID 2270338, asked for by
+	// +DA6640 ID 2233959) is the world camera's place and the first row of its rotation. The marks are drawn with that
+	// camera too, so a ping lies under the crosshair in first and third person.
+	PingRules::Ray LookNow(RE::PlayerCharacter* a_player)
+	{
+		if (const auto drawn = RE::Main::WorldRootCamera()) {
+			const auto& at = drawn->world.translate;
+			const auto& forward = drawn->world.rotate.entry[0];
+			if (const auto ray = PingRules::CameraRay({ at.x, at.y, at.z }, { forward.x, forward.y, forward.z })) {
+				return *ray;
+			}
+		}
+		// No camera to ask: the player's own heading.
+		const auto&    feet = a_player->data.location;
+		PingRules::Vec eye{ feet.x, feet.y, feet.z + 120.0f };
+		if (const auto camera = RE::PlayerCamera::GetSingleton(); camera && camera->cameraRoot) {
+			const auto& at = camera->cameraRoot->world.translate;
+			if (std::isfinite(at.x) && std::isfinite(at.y) && std::isfinite(at.z) && (at.x != 0.0f || at.y != 0.0f || at.z != 0.0f)) {
+				eye = { at.x, at.y, at.z };
+			}
+		}
+		return PingRules::LookRay(eye, a_player->data.angle.z, a_player->data.angle.x);
+	}
+
+	void TouchPing(const PingGestures::Touch& a_touch)
 	{
 		const auto player = Player();
 		if (!player) {
@@ -1616,31 +1783,67 @@ namespace Party
 			Hud::Notify(Text::Get("party.not_in_session"));
 			return;
 		}
-		const auto [cell, worldspace] = SpaceOf(player);
-		if ((cell == 0) == (worldspace == 0)) {
+		const auto space = SpaceOf(player);
+		if ((space.first == 0) == (space.second == 0)) {
 			return;  // nowhere the others could place it
 		}
+		const auto sayWord = [](std::uint8_t a_word) {
+			const Protocol::PingWord word{ localId, a_word };
+			outgoing.push_back(Protocol::Encode(word, Protocol::MessageType::kPingWord));
+			++pingWordsSent;
+			pings.Word(word);
+		};
 		const auto now = Clock::now();
-		if (!pingLimit.Try(now)) {
-			return;  // a second press within PingRules::MIN_GAP: the last ping stands
+		const auto look = LookNow(player);
+		const auto mine = pings.Marks().find(localId);
+		const bool on = mine != pings.Marks().end() && std::pair{ mine->second.ping.cell, mine->second.ping.worldspace } == space &&
+		                PingRules::OnMark(look, PingRules::MarkSpot(mine->second.ping));
+		const auto theirs = PingRules::FriendsMark(look, pings.Marks(), localId, space.first, space.second);
+		// Every server here passes the words on: one of another minor version lets nobody in.
+		switch (ownPing.Touched(a_touch, now, on, true, theirs.has_value())) {
+		case PingGestures::Do::kNothing:
+			++pingsTooSoon;
+			return;
+		case PingGestures::Do::kChange:
+			sayWord(std::to_underlying(a_touch.meaning));
+			REX::INFO("Party: our ping means {} now", std::to_underlying(a_touch.meaning));
+			return;
+		case PingGestures::Do::kTakeAway:
+			sayWord(Protocol::PingWord::GONE);
+			REX::INFO("Party: our ping is taken away");
+			return;
+		case PingGestures::Do::kAnswer:
+			// Shown once the server passed it on to everybody, us too: then it is about the ping the others have.
+			if (theirs && !pings.Answered(localId, *theirs)) {
+				outgoing.push_back(Protocol::Encode(Protocol::PingWord{ localId, Protocol::PingWord::ON_MY_WAY, *theirs }, Protocol::MessageType::kPingWord));
+				++pingWordsSent;
+				REX::INFO("Party: on our way to player {}'s ping", *theirs);
+			}
+			return;
+		case PingGestures::Do::kPlace:
+			break;
 		}
 		auto ping = AimedPing(player);
 		if (!Protocol::InWorld(ping.x) || !Protocol::InWorld(ping.y) || !Protocol::InWorld(ping.z)) {
+			ownPing.Missed();
 			return;  // a spot the engine handed us as no number: friends' games would refuse it, and the next press may do
 		}
 		outgoing.push_back(Protocol::Encode(ping, Protocol::MessageType::kPing));
 		++pingsSent;
 		ping.playerId = localId;
 		pings.Add(ping, now);
-		REX::INFO("Party: pinged a {} (target {:08X}, base {:08X})", KindName(ping.kind), ping.target, ping.base);
-		Hud::Notify(Text::Format("party.called", { { "what", WhatOf(ping) }, { "where", WhereOf(ping) } }));
+		const auto meaning = ownPing.Placed(now);
+		REX::INFO("Party: pinged a {} (target {:08X}, base {:08X}), meaning {}", KindName(ping.kind), ping.target, ping.base, std::to_underlying(meaning));
+		if (meaning != PingGestures::Meaning::kLook) {
+			sayWord(std::to_underlying(meaning));
+		}
 	}
 
 	std::vector<PingMarker> PingMarkers()
 	{
 		std::vector<PingMarker> markers;
 		for (const auto& [pinger, mark] : pings.Marks()) {
-			markers.push_back({ pinger, mark.ping.cell, mark.ping.worldspace, mark.ping.x, mark.ping.y });
+			markers.push_back({ pinger, mark.ping.cell, mark.ping.worldspace, mark.ping.x, mark.ping.y, PingRules::ReadingOf(mark), PingRules::MarkSpot(mark.ping), mark.answers.size() });
 		}
 		return markers;
 	}
@@ -1663,6 +1866,7 @@ namespace Party
 		landing.Cancel();  // the teleport was in the game left behind: no autosave of the one just loaded
 		pendingTeleport.reset();  // and no move into the one just loaded
 		arrival.reset();
+		storyFollow.Reset();
 	}
 
 	void Reset()
@@ -1686,7 +1890,8 @@ namespace Party
 		landing.Cancel();
 		Downed::Reset();
 		pings.Clear();
-		pingLimit.Reset();
+		ownPing.Reset();
+		friendHereSince.reset();
 	}
 
 	std::string Describe()
@@ -1700,11 +1905,11 @@ namespace Party
 		for (const auto& info : RemotePlayers::List()) {
 			out += info.unreachable ? std::format(" [friend {} unreachable]", info.id) : info.state ? std::format(" [friend {} cell={:08X} ws={:08X}]", info.id, info.state->cell, info.state->worldspace) : std::format(" [friend {} no state]", info.id);
 		}
-		out += std::format(" pings: sent={} received={} tooSoon={}", pingsSent, pingsReceived, pingLimit.Refused());
+		out += std::format(" pings: sent={} received={} tooSoon={} words={}/{}", pingsSent, pingsReceived, pingsTooSoon, pingWordsSent, pingWordsReceived);
 		for (const auto& [pinger, mark] : pings.Marks()) {
 			const auto ref = LocalTarget(mark.ping);
-			out += std::format(" [ping {} {} target={:08X} ours={:08X} base={:08X} at={:.0f},{:.0f},{:.0f} left={}s]", pinger, KindName(mark.ping.kind), mark.ping.target, ref ? ref->GetFormID() : 0,
-				mark.ping.base, mark.ping.x, mark.ping.y, mark.ping.z, std::chrono::duration_cast<std::chrono::seconds>(mark.until - Clock::now()).count());
+			out += std::format(" [ping {} {} means={} target={:08X} ours={:08X} base={:08X} at={:.0f},{:.0f},{:.0f} left={}s coming={}]", pinger, KindName(mark.ping.kind), std::to_underlying(mark.meaning), mark.ping.target, ref ? ref->GetFormID() : 0,
+				mark.ping.base, mark.ping.x, mark.ping.y, mark.ping.z, std::chrono::duration_cast<std::chrono::seconds>(mark.until - Clock::now()).count(), mark.answers.size());
 		}
 		return out + " " + Downed::Describe();
 	}

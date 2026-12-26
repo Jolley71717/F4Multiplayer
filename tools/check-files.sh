@@ -410,7 +410,7 @@ if [ -f "$tla/models.txt" ]; then
 			# a generator's model (tools/tla/vectors.py) or a log checker's (tools/tla/logtrace.py): checked below
 			*Gen.cfg | *Gen_*.cfg | *Trace.cfg) continue ;;
 		esac
-		printf '%s\n' "${listed[@]}" | grep -qxF "$(basename "$f")" || fail "$f" "not in $tla/models.txt (CI would never run it)"
+		grep -qxF "$(basename "$f")" <<<"$(printf '%s\n' "${listed[@]}")" || fail "$f" "not in $tla/models.txt (CI would never run it)"
 	done
 	# Test vectors (specs/tla/README.md, "Model-driven tests of the code"): each generator's models have their spec, the
 	# spec has a formatter in tools/tla/vectors.py, its vectors are committed, and tla.yml checks they are what it gives.
@@ -505,6 +505,9 @@ for f in tools/rig/*.sh tools/rig/repro/*.sh; do
 			fail "$f" "line $line starts a game or runs rig.sh join without turning the game's own autosaves off in the 5 lines after it"
 	done < <(tr -d '\r' < "$f" | grep -nE '(bash "\$STAGE/rig\.sh" join|in-vm-3-game\.ps1|f4se_loader\.exe|restart-game\.ps1)' | grep -vE '^[0-9]+:[[:space:]]*#' | grep -vE '^[0-9]+:[^#]*taskkill //IM f4se_loader\.exe')   # (a taskkill of the loader stops a game)
 done
+
+# LF everywhere, or git warns at every edit on Windows
+bash tools/lint-line-endings.sh || bad=1
 
 [ $bad -eq 0 ] && echo "check-files: ${#files[@]} files parse"
 exit $bad

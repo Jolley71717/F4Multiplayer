@@ -1,4 +1,5 @@
-﻿#include "game/RemotePlayers.h"
+﻿#include "game/RadioTogether.h"
+#include "game/RemotePlayers.h"
 #include "Runtime.h"
 #include "game/ArmorFrames.h"
 #include "trace/Mark.h"
@@ -17,6 +18,7 @@
 #include "game/FriendLight.h"
 #include "game/FriendPlace.h"
 #include "game/GameStop.h"
+#include "game/GrabSync.h"
 #include "game/GraphInfo.h"
 #include "game/HeldCopy.h"
 #include "game/Hud.h"
@@ -24,9 +26,12 @@
 #include "game/ItemCopies.h"
 #include "game/LoadingNotice.h"
 #include "game/LogPace.h"
+#include "game/Lifts.h"
 #include "game/MenuBadges.h"
 #include "game/MoveSync.h"
 #include "game/NetSim.h"
+#include "game/PlatformRide.h"
+#include "game/Rides.h"
 #include "game/SaveGuard.h"
 #include "game/ThroughSave.h"
 #include "game/SaveStrays.h"
@@ -62,6 +67,7 @@
 #include "game/RefTag.h"
 #include "game/RemoteEdits.h"
 #include "game/Spawns.h"
+#include "game/Together.h"
 #include "game/WeaponFire.h"
 
 #include <atomic>
@@ -122,9 +128,25 @@ namespace RemotePlayers
 			RE::ObjectRefHandle             covered;             // our copy of their shared frame, hidden (StandInClimb::CoversShared)
 		};
 
+		// Our copy of what a friend stands on (PlatformRide): its node, looked up by name once, and again when the state names
+		// another or our copy's 3D is another.
+		struct PlatformAnchor
+		{
+			std::uint32_t                 ref = 0;
+			std::string                   node;
+			RE::NiPointer<RE::NiAVObject> root;
+			RE::NiPointer<RE::NiAVObject> found;
+			PlatformRide::Placer          placer;
+			bool                          riding = false;  // placed from it last frame
+			bool                          missed = false;  // named, and not placed from it (said once a spell)
+			std::uint32_t                 frames = 0;      // this ride
+			float                         apartMost = 0.0f;
+		};
+
 		struct RemotePlayer
 		{
 			std::uint32_t        id = 0;  // their player ID: what the log calls them (never by name)
+			PlatformAnchor       platform;
 			std::string          name;
 			std::uint32_t        appearance = 0;
 			bool                 appearanceWarned = false;  // told the log once that their look is not one we place
@@ -151,6 +173,7 @@ namespace RemotePlayers
 			std::uint32_t        registeredId = 0;
 			std::uint8_t         health = 100;
 			bool                 downed = false;
+			bool                 healthTold = false;  // by their game as it is now: not before their first status, nor from a load's start until the first after it
 			std::string          shownName;  // the name tag currently on the stand-in
 			Clock::time_point    knownAt{};    // when we first heard of them
 			bool                 lightOn = false;  // their Pip-Boy light
@@ -752,6 +775,10 @@ namespace RemotePlayers
 		std::uint32_t                         passedInside = 0;
 		std::uint32_t                         passFrames = 0;
 		std::atomic<bool>                     passOn{ true };
+		std::uint32_t                         rideFrames = 0;       // frames a stand-in was placed from our copy of what its player stands on (PlatformRide)
+		std::uint32_t                         rideMisses = 0;       // ... and where they report being, though they named a thing
+		float                                 rideApartMost = 0.0f; // the furthest our copy's place was from the report while it was used
+		float                                 rideGapMost = 0.0f;   // the furthest a stand-in stood above or below its place on our copy, used or not
 
 		// The items we can put on a stand-in here (forms another game has but ours doesn't are skipped).
 		// A grenade or mine the owner holds: given to the stand-in (its replayed throw needs one in hand,
@@ -1644,6 +1671,7 @@ namespace RemotePlayers
 				return false;
 			}
 			a_player.armorSkeleton = root;
+			a_player.seatReadySince.reset();  // new 3D, which their pieces go on now: no seat for it till that has had its time
 			// The rebuilt 3D carries a fresh animation graph, in its base state whatever the old one was told.
 			Puppets::GraphRebuilt(a_actor);
 			REX::INFO("RemotePlayers: player {} stand-in {:08X} has its power armor skeleton, {} ms after the switch-in; their pieces go on ({})", a_player.id, a_actor->GetFormID(),
@@ -1770,7 +1798,9 @@ namespace RemotePlayers
 			switchFacts.held = copy == ArmorFrames::Copy::kHold;
 			switch (ArmorFrames::ChooseSwitch(switchFacts)) {
 			case ArmorFrames::Switch::kIn:
-				if (PickReady(a_player, a_actor, a_played)) {
+				// Never in a vertibird's seat: the switch-in takes a rider off it (RideRules::Armor). It gets up now and is switched in
+				// the next frame.
+				if (PickReady(a_player, a_actor, a_played) && !Rides::LeaveForArmor(a_actor)) {
 					SwitchIn(a_player, a_actor, frame.get(), a_played);
 				}
 				break;
@@ -1795,6 +1825,87 @@ namespace RemotePlayers
 		float ClearOf(const RemotePlayer& a_player, const RE::Actor* a_us)
 		{
 			return a_player.inPowerArmor || Equipment::InPowerArmor(a_us) ? StandInSpace::CLEAR_ARMOR : StandInSpace::CLEAR;
+		}
+
+		// Our copy's node of what a friend stands on, or nothing: no such reference here, no 3D of it, or no node of that name.
+		std::optional<PlatformRide::Node> PlatformNodeOf(PlatformAnchor& a_anchor, const Protocol::PlayerState& a_state)
+		{
+			const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_state.platform);
+			const auto root = ref && !ref->IsDeleted() && !ref->IsDisabled() && !ref->As<RE::Actor>() ? ref->Get3D() : nullptr;
+			if (!root) {
+				a_anchor.root.reset();
+				a_anchor.found.reset();
+				return std::nullopt;
+			}
+			if (a_anchor.ref != a_state.platform || a_anchor.node != a_state.platformNode || a_anchor.root.get() != root) {
+				a_anchor.ref = a_state.platform;
+				a_anchor.node = a_state.platformNode;
+				a_anchor.root.reset(root);
+				a_anchor.found.reset(a_state.platformNode.empty() ? root : root->GetObjectByName(RE::BSFixedString{ a_state.platformNode.c_str() }));
+			}
+			if (!a_anchor.found) {
+				return std::nullopt;
+			}
+			const auto& at = a_anchor.found->world.translate;
+			return PlatformRide::Node{ at.x, at.y, at.z };
+		}
+
+		// Their state, its place taken from our own copy of what they stand on: a lift's car runs a network trip apart in the two
+		// games, and the stand-in goes with ours (PlatformRide). As it is for a friend in a seat (the furniture, or the bird they
+		// ride, has the stand-in), in a frame, or in something they do together, and for one who stands on nothing of the kind.
+		Protocol::PlayerState Ridden(RemotePlayer& a_player, const Protocol::PlayerState& a_state, const RE::Actor* a_actor, Clock::time_point a_now)
+		{
+			auto&      ride = a_player.platform;
+			auto       placed = a_state;
+			const auto ended = [&](std::string_view a_why) {
+				if (std::exchange(ride.riding, false)) {
+					REX::INFO("RemotePlayers: player {}'s stand-in no longer goes with our {:08X} ({}): {} frames with it, at most {:.0f} from where they reported being", a_player.id,
+						ride.ref, a_why, ride.frames, ride.apartMost);
+				}
+			};
+			if (a_state.platform == 0 || a_player.seat || a_player.seatHeld || StandInClimb::Busy(a_player.climb.phase) || Together::PlaceOf(a_player.id) || Rides::SeatOf(a_actor)) {
+				ended("they stand on it no more");
+				ride = {};
+				return placed;
+			}
+			if (ride.ref != a_state.platform) {
+				ended("they stand on something else");
+				ride = {};
+			}
+			const auto node = PlatformNodeOf(ride, a_state);
+			if (node && a_actor && a_actor->Get3D()) {
+				rideGapMost = (std::max)(rideGapMost, std::fabs(a_actor->data.location.z - (node->z + a_state.pz)));
+			}
+			if (!Lifts::On()) {
+				ended("switched off");
+				return placed;
+			}
+			const auto spot = ride.placer.Place(a_state, node ? std::addressof(*node) : nullptr, a_now);
+			if (!spot.rode) {
+				++rideMisses;
+				const std::string_view why = node ? "ours stands elsewhere" : "none drawn here, or no such node on it";
+				ended(why);
+				if (!std::exchange(ride.missed, true)) {
+					REX::INFO("RemotePlayers: player {} stands on {:08X} (node '{}'), {} ({:.0f} apart): their stand-in goes where they report being", a_player.id, a_state.platform,
+						a_state.platformNode, why, spot.apart);
+				}
+				return placed;
+			}
+			placed.x = spot.x;
+			placed.y = spot.y;
+			placed.z = spot.z;
+			if (!std::exchange(ride.riding, true)) {
+				ride.missed = false;
+				ride.frames = 0;
+				ride.apartMost = 0.0f;
+				REX::INFO("RemotePlayers: player {} stands on {:08X} (node '{}'): their stand-in goes with ours ({:.0f} from where they report being)", a_player.id, a_state.platform,
+					a_state.platformNode, spot.apart);
+			}
+			++rideFrames;
+			++ride.frames;
+			ride.apartMost = (std::max)(ride.apartMost, spot.apart);
+			rideApartMost = (std::max)(rideApartMost, spot.apart);
+			return placed;
 		}
 
 		// Where a friend's stand-in is put this frame: their spot, or a body's room out from us when that is ours
@@ -1890,6 +2001,10 @@ namespace RemotePlayers
 		constexpr auto HOLD_LOG_INTERVAL = 10s;
 		void CheckHold(RemotePlayer& a_player, RE::Actor* a_actor, const RE::NiPoint3& a_target, float a_speed, Clock::time_point a_now)
 		{
+			if (GrabSync::Has(a_actor) || Together::PlaceOf(a_player.id)) {
+				a_player.lastTarget.reset();  // the pair places it; afresh once it is over
+				return;
+			}
 			const auto last = a_player.lastTarget;
 			a_player.lastTarget = a_target;
 			if (!last || !a_actor->Get3D()) {
@@ -2264,6 +2379,7 @@ namespace RemotePlayers
 		void DeleteActor(RemotePlayer& a_player)
 		{
 			DeleteLight(a_player);
+			RadioTogether::BeforeStandInDeleted(a_player.actor.get_handle());
 			const auto actor = GetActor(a_player);
 			EndClimb(a_player, actor);
 			// Whoever fights it as it goes is turned on the next one for this friend (StandInSilence::Book, TurnFoes): left
@@ -2273,6 +2389,7 @@ namespace RemotePlayers
 				a_player.foes.Take(actor->GetFormID(), foes, Clock::now());
 				foesKept += static_cast<std::uint32_t>((std::min)(foes.size(), StandInSilence::FOES_MAX));
 			}
+			Rides::LetGo(actor);  // out of a vertibird's seat
 			// One in furniture gets up before it goes. Left snapped into a terminal as the player went to another cell, it
 			// crashed the game: the engine still ran its furniture package once it had no AI process.
 			if (actor && Puppets::FurnitureOf(actor)) {
@@ -2500,7 +2617,7 @@ namespace RemotePlayers
 			facts.in = Equipment::InPowerArmor(a_actor);
 			facts.apart = a_actor->data.location.GetDistance(them);
 			facts.running = Equipment::ClimbHolds(a_actor);
-			facts.sits = a_actor->DoGetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal;
+			facts.sits = StandInClimb::Took(static_cast<std::int32_t>(a_actor->DoGetSitSleepState()));
 			if (starting) {
 				const auto seat = Puppets::FurnitureOf(a_actor);
 				const auto process = a_actor->currentProcess;
@@ -3231,6 +3348,7 @@ namespace RemotePlayers
 			return;
 		}
 		++loadsHeard;
+		remote.healthTold = false;  // a death's load brings them back up, before their next status says so
 		REX::INFO("RemotePlayers: player {}'s game starts {} (their last state before it is {}): their stand-in goes, and the NPCs their game runs are held still until a later state of theirs comes",
 			a_notice.playerId, LoadingNotice::KindName(a_notice.kind), a_notice.lastSequence);
 	}
@@ -3245,6 +3363,18 @@ namespace RemotePlayers
 		return a_id != 0 && players.contains(a_id);
 	}
 
+	bool InPowerArmor(std::uint32_t a_id)
+	{
+		const auto it = players.find(a_id);
+		return it != players.end() && (it->second.inPowerArmor || it->second.powerArmorOn);
+	}
+
+	bool Up(std::uint32_t a_id)
+	{
+		const auto it = players.find(a_id);
+		return it != players.end() && !it->second.downed && it->second.health > 0;
+	}
+
 	std::string NameOf(std::uint32_t a_id)
 	{
 		const auto it = players.find(a_id);
@@ -3256,7 +3386,20 @@ namespace RemotePlayers
 		if (const auto it = players.find(a_id); it != players.end()) {
 			it->second.health = a_percent;
 			it->second.downed = a_downed;
+			// One that comes while they still load may be from before it.
+			it->second.healthTold = !it->second.loading.Now(Clock::now());
 		}
+	}
+
+	bool NobodyLeftToHelp()
+	{
+		static std::vector<DownRules::FriendSeen> seen;  // main thread, every frame
+		seen.clear();
+		const auto now = Clock::now();
+		for (const auto& [id, remote] : players) {
+			seen.push_back({ .downed = remote.downed, .health = remote.health, .loading = remote.loading.Now(now).has_value(), .told = remote.healthTold });
+		}
+		return DownRules::NobodyLeft(seen);
 	}
 
 	void PlayShot(std::uint32_t a_id, std::uint32_t a_sound, const ShotAim::Sent& a_aim, std::uint32_t a_projectile)
@@ -3276,6 +3419,9 @@ namespace RemotePlayers
 		if (a_action == Protocol::ShotAction::kLightOn || a_action == Protocol::ShotAction::kLightOff) {
 			player.lightOn = a_action == Protocol::ShotAction::kLightOn;
 			return;  // Update() keeps the light with the stand-in
+		}
+		if (Together::Show(a_id, a_action)) {
+			return;  // a hug, a high five or a held hand
 		}
 		const auto actor = GetActor(player);
 		// A drink from water: the stand-in's update asks its graph in and out of it (Puppets::SetDrinking).
@@ -4431,13 +4577,15 @@ namespace RemotePlayers
 			}
 			const auto cell = a_actor->GetParentCell();
 			const auto root = a_actor->Get3D();
-			return std::format("{:08X}{} cell={:08X}{} 3D={} culled={} fade={:.2f} scale={:.2f} flags={:X} parts={} off={:.0f} away={:.0f} disabled={} faceCopy={:08X} fresh={}/{} rebuilt={} seat={}/{} down={} armor={} menu={} process={} modelState={}", a_actor->GetFormID(),
+			const auto ride = Rides::SeatOf(a_actor);
+			return std::format("{:08X}{} cell={:08X}{} 3D={} culled={} fade={:.2f} scale={:.2f} flags={:X} parts={} off={:.0f} away={:.0f} disabled={} faceCopy={:08X} fresh={}/{} rebuilt={} seat={}/{} ride={:08X} down={} armor={} menu={} process={} modelState={}", a_actor->GetFormID(),
 				a_remote.draw.plain ? " plain" : "", cell ? cell->GetFormID() : 0, cell && cell->IsAttached() ? "" : " (not drawn)", root != nullptr, a_facts.culled, a_facts.fade, a_facts.scale,
 				root ? static_cast<std::uint64_t>(root->GetFlags()) : 0, a_facts.parts, a_facts.off, a_facts.away, a_actor->IsDisabled(), a_remote.faceBaseId, a_remote.draw.replaces, StandInDraw::MAX_REPLACES,
-				a_remote.draw.rebuilt, a_remote.seat.has_value(), a_remote.seatHeld, a_remote.downed, a_remote.inPowerArmor, a_remote.menu, a_actor->currentProcess != nullptr, static_cast<int>(a_actor->modelState));
+				a_remote.draw.rebuilt, a_remote.seat.has_value(), a_remote.seatHeld, ride ? ride->bird : 0, a_remote.downed, a_remote.inPowerArmor, a_remote.menu, a_actor->currentProcess != nullptr, static_cast<int>(a_actor->modelState));
 		}
 
-		// A friend who stands near us (by their newest state, what the compass goes by) and is not shown, whatever the way: said,
+		// A friend who stands near us (by their newest state, what the compass goes by, or by the bird they ride here) and is not
+		// shown, whatever the way: said,
 		// its 3D asked for again, placed again, placed again plain, then left and said (StandInDraw.h). After the stand-ins'
 		// own pass, so that none of its ways out keeps a friend from being looked at.
 		void WatchDrawn(RemotePlayer& a_remote, RE::PlayerCharacter* a_player, RE::TESObjectCELL* a_localCell, bool a_loading, Clock::time_point a_now)
@@ -4446,15 +4594,30 @@ namespace RemotePlayers
 			const auto& snaps = a_remote.states.snapshots;
 			const auto newest = snaps.empty() ? std::nullopt : a_remote.place.Where(std::optional{ snaps.back().state });
 			StandInDraw::Facts facts;
-			if (newest && a_player && a_localCell && !a_loading && SameSpace(*newest, a_localCell)) {
-				const RE::NiPoint3 there{ newest->x, newest->y, newest->z };
+			// Well apart from us (in another space, or farther than APART): what was tried is forgotten (Frame).
+			if (newest && a_player && a_localCell && !a_loading) {
+				const auto spot = [](const RE::NiPoint3& a_at) { return StandInDraw::Spot{ a_at.x, a_at.y, a_at.z }; };
+				StandInDraw::Places places{ .state = { newest->x, newest->y, newest->z }, .us = spot(a_player->data.location), .sameSpace = SameSpace(*newest, a_localCell) };
+				if (const auto seat = Rides::SeatOf(actor)) {
+					places.seat = spot(seat->at);
+				} else if (const auto flight = Rides::SpotInAnother(a_remote.id, { newest->x, newest->y, newest->z })) {
+					places.flight = spot(*flight);
+				}
+				if (actor) {
+					// One on a seat by its 3D, the thing that is drawn: its reference is moved by the bird.
+					const auto root = places.seat ? actor->Get3D() : nullptr;
+					places.body = spot(root ? root->world.translate : actor->data.location);
+				}
+				StandInDraw::Locate(facts, places);
+			}
+			if (facts.located) {
 				// Only while their states still come: one taken, or one that came and was not (StateBuffer's refused), within
 				// STALE_AFTER. A friend whose states have stopped (their own loading screen, their game stopped or gone) is where
 				// they were, as the compass has them, and their stand-in is rightly gone; that is no friend near us.
 				// (Their face on its way, none is placed yet: FACE_GRACE.)
 				const auto heard = (std::max)(a_remote.states.arrived, a_remote.states.refusedAt);
-				facts.away = there.GetDistance(a_player->data.location);
-				facts.wanted = facts.away <= StandInDraw::NEAR && a_now - heard <= StateBuffer::STALE_AFTER && (a_remote.face || a_now - a_remote.knownAt >= FACE_GRACE);
+				facts.wanted = !Rides::Hidden(actor) && facts.away <= StandInDraw::NEAR && a_now - heard <= StateBuffer::STALE_AFTER && (a_remote.face || a_now - a_remote.knownAt >= FACE_GRACE);
+				facts.theirLoad = a_remote.loading.Now(a_now).has_value();
 				facts.placed = actor != nullptr;
 				facts.spawnFailed = a_remote.spawnFailed;
 				if (actor) {
@@ -4475,15 +4638,7 @@ namespace RemotePlayers
 					facts.fade = root ? root->fadeAmount : 0.0f;
 					facts.scale = root ? root->local.scale : 0.0f;
 					facts.parts = root ? PartsOn(actor) : 0;
-					facts.off = there.GetDistance(actor->data.location);
 				}
-			}
-			// Well apart from us by their newest state (in another space, or farther than APART): what was tried is forgotten.
-			if (newest && a_player && a_localCell && !a_loading) {
-				const bool sameSpace = SameSpace(*newest, a_localCell);
-				facts.apart = StandInDraw::Apart(sameSpace, RE::NiPoint3{ newest->x, newest->y, newest->z }.GetDistance(a_player->data.location));
-				facts.located = sameSpace;
-				facts.at = { newest->x, newest->y, newest->z };
 			}
 			const auto before = a_remote.draw;
 			const auto then = StandInDraw::Frame(a_remote.draw, facts, a_now);
@@ -4620,6 +4775,15 @@ namespace RemotePlayers
 			out += std::format(" player {} fresh {}/{}", player.id, StandInDraw::FreshInWindow(player.draw, now), StandInDraw::FRESH_MOST);
 		}
 		return out;
+	}
+
+	std::string DescribeRides(bool a_afresh)
+	{
+		if (a_afresh) {
+			rideFrames = rideMisses = 0;
+			rideApartMost = rideGapMost = 0.0f;
+		}
+		return std::format("rideFrames={} rideMisses={} rideApartMost={:.0f} rideGapMost={:.0f}", rideFrames, rideMisses, rideApartMost, rideGapMost);
 	}
 
 	std::string SetPassTest(std::string_view a_mode)
@@ -4848,7 +5012,13 @@ namespace RemotePlayers
 			heldFrames += sampled && sampled->held && snaps.back().state.speed > 0.0f && now - remote.states.arrived < 1s;
 			aheadFrames += sampled && sampled->ahead && now - remote.states.arrived < 1s;
 			// Nowhere we can draw them while they are somewhere our game lacks (their stand-in goes as for a friend elsewhere).
-			const auto state = sampled && !remote.place.beyond ? std::optional{ sampled->state } : std::nullopt;
+			auto state = sampled && !remote.place.beyond ? std::optional{ sampled->state } : std::nullopt;
+			// In the bird we ride, or another friend's of the same flight, whose own game's flight of it is elsewhere (Rides): drawn where that one is.
+			if (const auto at = state ? Rides::SpotInAnother(id, { state->x, state->y, state->z }) : std::nullopt) {
+				state->x = at->x;
+				state->y = at->y;
+				state->z = at->z;
+			}
 
 			// A frame copy the engine unloaded with its cell (we walked or travelled off): back under its id with the cell, it
 			// is held again; gone, it is forgotten and its record dropped, so the cell never brings it back beside a new one.
@@ -4982,7 +5152,8 @@ namespace RemotePlayers
 			}
 			// Their spot, unless it is ours: never through our own body (StandInSpace). Placed, followed by its frame copy, checked
 			// for holding still and put there each frame from this.
-			const auto spot = SpotOf(remote, *state, player);
+			// On a lift's car: from our own car (Ridden).
+			const auto spot = SpotOf(remote, Ridden(remote, *state, actor, now), player);
 
 			if (actor && look.left != StandInRange::Left::kKeep) {
 				++leftBehind;
@@ -5156,21 +5327,26 @@ namespace RemotePlayers
 			if (!climbing) {
 				UpdatePowerArmor(remote, actor, localCell, spot, state->heading, now, playedNow);
 			}
+			// Its switch into its frame still under way: its 3D is being swapped.
+			const bool switching = remote.inPowerArmor && !(Equipment::InPowerArmor(actor) && OnArmorSkeleton(remote, actor, playedNow)) &&
+			                       remote.switchTries < ArmorFrames::MAX_SWITCH_TRIES;
 			// Held for their furniture, or climbing, it is not where its target is: no hold to check.
-			if (climbing || UpdateSeat(remote, actor, spot, now, playedNow)) {
+			// On a vertibird: in a seat of our bird, carried by the engine (Rides), or not drawn while we have none.
+			const bool inArmor = Equipment::InPowerArmor(actor);
+			const bool riding = !climbing && Rides::UpdateStandIn(remote.id, actor, SeatReady(remote, actor, playedNow), inArmor,
+			                                                   !switching ? RideRules::Armor::kNone : inArmor ? RideRules::Armor::kUnderWay : RideRules::Armor::kDue);
+			if (climbing || riding || UpdateSeat(remote, actor, spot, now, playedNow)) {
 				remote.lastTarget.reset();
 			} else {
 				CheckHold(remote, actor, spot, sampled->OwnSpeed(), now);
 			}
 
-			// Its switch into its frame still under way: its 3D is being swapped.
-			const bool switching = remote.inPowerArmor && !(Equipment::InPowerArmor(actor) && OnArmorSkeleton(remote, actor, playedNow)) &&
-			                       remote.switchTries < ArmorFrames::MAX_SWITCH_TRIES;
 			// Down in their game: lying where they lie here too, in or out of its frame, and up again when they are
 			// (DownRules::StandInDown). Not while its frame switch is still under way (it would lie down beside the empty
-			// frame, then be switched in lying), nor in furniture.
+			// frame, then be switched in lying), nor in furniture, nor on a vertibird: down in its seat they sit on in their own game
+			// too (the engine's start of a down, +C83F80, ends no mount).
 			{
-				const bool ready = actor->Get3D() != nullptr && !switching && !climbing && !remote.seatHeld && !Puppets::FurnitureOf(actor);
+				const bool ready = actor->Get3D() != nullptr && !switching && !climbing && !riding && !remote.seatHeld && !Puppets::FurnitureOf(actor);
 				const bool lying = DownRules::IsDownState(LifeState(actor));
 				const auto& down = remote.standInDown;
 				const auto  stoodUp = down.stoodUp;
@@ -5213,7 +5389,6 @@ namespace RemotePlayers
 			// wrong skeleton. A change they reported while it is dressed is put on over what it wears (WearOnStandIn takes off what
 			// they no longer have on and leaves the rest), at most once a StandInGear::CHANGE_GAP; its gun is put away and
 			// drawn again only when it was taken off it or swapped: over a hat or their last grenade, their shots went silent.
-			const bool inArmor = Equipment::InPowerArmor(actor);
 			// Just climbed in, with their gear not yet telling what they wear in theirs: the pieces of the frame stay on.
 			const bool gearWaits = inArmor && StandInClimb::DressWaits(remote.climb.climbedIn, std::ranges::any_of(remote.gear.items, [](std::uint32_t a_item) { return KindOf(a_item) == ArmorFrames::Item::kFrame; }),
 				playedNow - remote.switchedAt);
@@ -5282,7 +5457,7 @@ namespace RemotePlayers
 			StandInPipboy::Facts pipboyFacts;
 			pipboyFacts.inPipboy = remote.menu == Protocol::MenuKind::kPipboy;
 			pipboyFacts.standIn = actor->GetFormID();
-			pipboyFacts.ready = actor->Get3D() && !climbing && !inArmor && !remote.inPowerArmor && !remote.powerArmorOn && !remote.seat && !remote.seatHeld && !remote.downed &&
+			pipboyFacts.ready = actor->Get3D() && !climbing && !riding && !inArmor && !remote.inPowerArmor && !remote.powerArmorOn && !remote.seat && !remote.seatHeld && !remote.downed &&
 			                    remote.health > 0 && state->speed < 1.0f;
 			const auto pipboyDo = StandInPipboy::Frame(remote.pipboy, pipboyFacts, now);
 			if (pipboyDo != StandInPipboy::Do::kNothing) {
@@ -5313,8 +5488,8 @@ namespace RemotePlayers
 			// character controller where the reference stands as its 3D comes in (Actor's +C5F600, ID 2229704, from
 			// data.location, +CBFDB0), and Actor::SetPosition (+C60B50, ID 2229706) with no controller sets the reference alone.
 			// Not one marked for deletion, nor while it is held for furniture or switching into its power armor frame (both
-			// place it themselves).
-			if (!actor->Get3D() && !actor->IsDeleted() && !remote.seat && !remote.seatHeld && !switching && !climbing) {
+			// place it themselves), nor while it is seated in a bird (held). One that waits for its seat goes with the bird.
+			if (!actor->Get3D() && !actor->IsDeleted() && !(riding && Puppets::IsHeld(actor)) && !remote.seat && !remote.seatHeld && !switching && !climbing) {
 				actor->SetPosition(spot, true);
 			}
 
@@ -5323,13 +5498,18 @@ namespace RemotePlayers
 				continue;
 			}
 
-			// Pushed off our own spot (StandInSpace): its path, which the engine's update goes by, is moved as far.
-			auto path = sampled->path;
-			for (std::uint8_t i = 0; i < path.count; ++i) {
-				path.points[i].x += spot.x - state->x;
-				path.points[i].y += spot.y - state->y;
-				path.points[i].z += spot.z - state->z;
+			// In a hug or a high five with our player: beside them as the two belong together, not where the friend's game has them.
+			if (const auto place = Together::PlaceOf(remote.id)) {
+				Puppets::SetTarget(actor, Puppets::Motion{
+					.position = { place->x, place->y, place->z },
+					.heading = place->heading,
+					.moveMode = state->moveMode,
+					.rate = RealTime::PlayerRate(remote.id),
+					.place = true,
+				});
+				continue;
 			}
+
 			Puppets::SetTarget(actor, Puppets::Motion{
 				.position = spot,
 				.heading = state->heading,
@@ -5338,7 +5518,9 @@ namespace RemotePlayers
 				.pitch = sampled->pitch,
 				.moveMode = state->moveMode,
 				.flags = state->flags,
-				.path = path,
+				// Moved as far as its spot is from theirs (our own body, another bird of the flight). Left at theirs, the engine's update
+				// put a stand-in there: far off, in a cell that is not loaded, where the engine unloaded it as soon as its 3D was in.
+				.path = sampled->PathFrom(spot.x, spot.y, spot.z),
 				.rate = RealTime::PlayerRate(remote.id),
 				.place = switching,  // not glided across the swap of its 3D (Puppets::Drive)
 			});

@@ -33,13 +33,13 @@ namespace TestServer
 		~TempSessionFile()
 		{
 			std::error_code error;
-			for (const auto* suffix : { "", ".tmp", ".bak", ".corrupt" }) {
+			for (const auto* suffix : { "", ".tmp", ".bak", ".corrupt", ".earlier", ".earlier.bak", ".earlier.tmp", ".earlier2", ".earlier2.bak" }) {
 				std::filesystem::remove(path.string() + suffix, error);
 			}
 		}
 	};
 
-	constexpr std::uint8_t Type(MT a_type) { return static_cast<std::uint8_t>(a_type); }
+	constexpr std::uint16_t Type(MT a_type) { return static_cast<std::uint16_t>(a_type); }  // for WaitFor and its like; a packet's own: PeekType
 
 	struct Fixture
 	{
@@ -118,7 +118,7 @@ namespace TestServer
 		void Advance(std::chrono::milliseconds a_by) { server.AdvanceClock(a_by); }
 
 		// Stops the server's clock (Server::HoldClock) for a test of what happens inside a window and after it: it moves
-		// only by Advance. Few heartbeats then (Sync, Received): the server answers ten in each second of its clock.
+		// only by Advance. (Sync and Received go on working: they don't wait for a heartbeat's answer.)
 		void HoldClock() { server.HoldClock(); }
 
 		// Waits (up to a_timeout) for the server to log a line holding a_text. Its thread logs on its own time.
@@ -178,21 +178,15 @@ namespace TestServer
 		return welcome->playerId;
 	}
 
-	// Returns once the server has handled everything delivered so far: it handles packets in the
-	// order they arrive, and answers a heartbeat right away. (At most 10 a second per player.) The
-	// answer is known by its token, because what a_peer already sent can hold heartbeats of its own,
-	// answered the same way. Those earlier answers are dropped here.
+	// Returns once the server has handled everything delivered so far (FakeTransport::Settle). a_peer sends a heartbeat too,
+	// so they count as here, but its answer is not waited for: the server answers at most ten a second per player and is
+	// silent past that, so a test with more Syncs in a second than that would wait for one that never comes. The answers
+	// there are, and those to heartbeats a_peer sent before, are dropped here.
 	inline void Sync(Fixture& a_f, PeerId a_peer)
 	{
-		static std::atomic<std::uint32_t> token = 0x5C000000;  // no protocol sample's token, nor one byte off it
-		const auto                        mine = ++token;
-		a_f.fake->Deliver(a_peer, Protocol::Encode(Protocol::Heartbeat{ mine }, MT::kHeartbeat));
-		for (;;) {
-			const auto ack = a_f.fake->WaitFor(a_peer, Type(MT::kHeartbeatAck));
-			REQUIRE(ack);
-			if (const auto beat = Protocol::DecodeHeartbeat(*ack); beat && beat->token == mine) {
-				return;
-			}
+		a_f.fake->Deliver(a_peer, Protocol::Encode(Protocol::Heartbeat{ 0x5C000000 }, MT::kHeartbeat));  // no protocol sample's token, nor one byte off it
+		REQUIRE(a_f.fake->Settle());
+		while (a_f.fake->WaitFor(a_peer, Type(MT::kHeartbeatAck), std::chrono::milliseconds(0))) {
 		}
 	}
 
@@ -212,7 +206,7 @@ namespace TestServer
 
 	inline std::size_t Count(const std::vector<std::vector<std::uint8_t>>& a_packets, MT a_type)
 	{
-		return static_cast<std::size_t>(std::ranges::count_if(a_packets, [&](const auto& a_packet) { return !a_packet.empty() && a_packet[0] == Type(a_type); }));
+		return static_cast<std::size_t>(std::ranges::count_if(a_packets, [&](const auto& a_packet) { return Protocol::PeekType(a_packet) == a_type; }));
 	}
 
 	// The packets of a_type, decoded.
@@ -222,7 +216,7 @@ namespace TestServer
 		using T = typename std::invoke_result_t<Decode, std::span<const std::uint8_t>>::value_type;
 		std::vector<T> out;
 		for (const auto& packet : a_packets) {
-			if (!packet.empty() && packet[0] == Type(a_type)) {
+			if (Protocol::PeekType(packet) == a_type) {
 				auto message = a_decode(std::span<const std::uint8_t>{ packet });
 				REQUIRE(message);
 				out.push_back(std::move(*message));

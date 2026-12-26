@@ -1,8 +1,11 @@
 #include "Startup.h"
 
+#include "EngineCheck.h"
 #include "Log.h"
 #include "oldgame/OldGame.h"
 #include "Text.h"
+#include "game/HookChain.h"
+#include "game/Hud.h"
 
 #include <REL/IDDB.h>
 #include <Windows.h>
@@ -95,17 +98,10 @@ namespace Startup
 
 		void GatherSteam(StartupCheck::Facts& a_facts)
 		{
-			// The game's own steam_api64.dll (Fallout4.exe imports it); asking whether the Steam client runs needs no
-			// SteamAPI_Init (it reads Steam's registry entry for its process).
-			const auto steam = GetModuleHandleW(L"steam_api64.dll");
-			a_facts.steamLibrary = steam != nullptr;
-			if (!steam) {
-				return;
-			}
-			using Running = bool (*)();
-			if (const auto running = reinterpret_cast<Running>(GetProcAddress(steam, "SteamAPI_IsSteamRunning"))) {
-				a_facts.steamRunning = running();
-			}
+			// The game's own steam_api64.dll (Fallout4.exe imports it). Its SteamAPI_IsSteamRunning isn't asked here: at F4SE's
+			// load it was seen to say no while Steam ran. The session looks once the game's data is ready, when the game has
+			// called SteamAPI_Init (+11C4580, ID 2255123).
+			a_facts.steamLibrary = GetModuleHandleW(L"steam_api64.dll") != nullptr;
 		}
 
 		StartupCheck::Facts Gather(const F4SE::QueryInterface* a_f4se)
@@ -160,15 +156,20 @@ namespace Startup
 		}
 	}
 
+	StartupCheck::Version GetGameVersion()
+	{
+		return From(REX::FModule::GetExecutingModule().GetFileVersion());
+	}
+
 	bool GameAllowed(const F4SE::QueryInterface* a_f4se)
 	{
 		if (!a_f4se || a_f4se->IsEditor()) {
 			return false;
 		}
-		if (From(a_f4se->RuntimeVersion()) == StartupCheck::GAME) {
-			return true;  // the load checks the rest, with CommonLib's log open (every F4SE for this game names its save folder)
+		if (GameVersions::SupportOf(From(a_f4se->RuntimeVersion())) != GameVersions::Support::kRefused && From(a_f4se->F4SEVersion()) >= StartupCheck::F4SE_SAVE_FOLDER) {
+			return true;  // the load checks the rest, with CommonLib's log open (F4SE names its save folder)
 		}
-		// The wrong game is declined whatever happens on the way to the box: nothing here may throw out of F4SE's call.
+		// The wrong game (or an F4SE older than the load needs) is declined whatever happens on the way to the box: nothing here may throw out of F4SE's call.
 		try {
 			const auto facts = Gather(a_f4se);
 			WriteOwnLog(a_f4se, facts);
@@ -219,7 +220,31 @@ namespace Startup
 		// checks (a known bad download) still close the game with its box, but the log names the file first.
 		(void)REL::IDDB::GetSingleton();
 		REX::INFO("Startup: Address Library read");
+		if (!EngineCheck::Allowed(a_facts.game)) {
+			Log::Flush();
+			Show(a_facts, GameVersions::SupportOf(a_facts.game) == GameVersions::Support::kLookedAt ? StartupCheck::Problem::kOnlyLookedAt : StartupCheck::Problem::kEngineDiffers);
+			return false;
+		}
 		return true;
+	}
+
+	void LogSites()
+	{
+		if (EngineCheck::Experimental()) {
+			REX::INFO("Startup: hook sites on this experimental game version: {}", HookChain::DescribeSites());
+		}
+	}
+
+	void TellExperimental()
+	{
+		static bool told = false;
+		if (told || !EngineCheck::Experimental()) {
+			return;
+		}
+		told = true;
+		LogSites();
+		const auto game = GetGameVersion();
+		Hud::NotifyToRead(Text::Format("startup.experimental", { { "have", StartupCheck::Name(game) }, { "need", StartupCheck::Name(StartupCheck::GAME) } }));
 	}
 }
 

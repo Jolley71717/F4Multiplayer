@@ -596,6 +596,7 @@ TEST("workshop damage: every answer to a repair has a notice, and only 'not the 
 	CHECK(std::string_view{ Judge(Why::kNotDamaged).notice } == "workshop.shared.repair_not_damaged");
 	CHECK(std::string_view{ Judge(Why::kNoSuchPiece).notice } == "workshop.shared.repair_no_piece");
 	CHECK(std::string_view{ Judge(Why::kNoAnswer).notice } == REFUSED_NOTICE);
+	CHECK(std::string_view{ Judge(Why::kNoSuchForm).notice } == "workshop.shared.no_form_here");
 	CHECK(std::string_view{ Judge(Why::kHostBusy).notice } == REFUSED_NOTICE);
 	CHECK(std::string_view{ Judge(Why::kBenchUnopened).notice } == "workshop.shared.repair_bench_unopened");  // the host must open it once
 }
