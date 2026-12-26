@@ -49,7 +49,7 @@
 // its own (lights, turrets, a klaxon, enemies let out, a lift's car, a breaker): a press remembered and replayed later,
 // in a game where that switch has since been pressed by the friend or loaded from a save, would undo it or do it twice.
 // Where a press's lasting effect is a gate, the gate's state covers it; where it is a plain door's lock (DoorChain,
-// securityBarScript), DoorShare does. Lifts stay each player's own (their cars are moved by each game's script).
+// securityBarScript), DoorShare does. A lift's press names the floor it goes to (LiftRules.h).
 //
 // Kept free of the game so the rules can be tested.
 namespace SharedGates

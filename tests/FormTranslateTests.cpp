@@ -877,3 +877,25 @@ TEST("form translate: a kill move goes only with both actors and its idle named 
 	REQUIRE(spawn);
 	CHECK(DecodeKillMove(*spawn)->victim == RUNTIME_REF);
 }
+
+TEST("form translate: what a player stands on is mapped, and is nothing where the other side lacks it, their state kept")
+{
+	auto state = MakeState(1);
+	state.cell = 0x0001A2B3;
+	state.platform = SESSION_SHARED;
+	const auto mapped = After(Encode(PlayerStates{ 1, { { 2, state } } }), MISSING, Way::kToLocal);
+	REQUIRE(mapped);
+	const auto read = DecodePlayerStates(*mapped);
+	REQUIRE(read);
+	REQUIRE(read->players.size() == 1);
+	CHECK(read->players[0].state.platform == SHARED);
+	CHECK(read->players[0].state.platformNode == state.platformNode);
+
+	state.platform = MINE;
+	const auto lacking = After(Encode(state), MISSING, Way::kToSession);
+	REQUIRE(lacking);
+	const auto own = DecodePlayerState(*lacking);
+	REQUIRE(own);
+	CHECK(own->platform == 0u);
+	CHECK(own->x == state.x);
+}

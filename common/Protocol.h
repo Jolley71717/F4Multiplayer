@@ -228,6 +228,11 @@ namespace Protocol
 	//
 	// The name a player gave an NPC of theirs, a robot named at the robot workbench (kReportNpcName 232, kNpcName 233,
 	// NpcName): new message ids only, no welcome bytes, no session layout change.
+	//
+	// After 0.39.0 (the release that takes it is a new minor version): a player's state names what they stand on, a lift's car or
+	// another animated static (PlayerState::platform, a U32 last in the state; only when it isn't 0, platformNode and px, py, pz
+	// after it), and a press on a world activator says which floor of a lift it asked for (Activation::floor, a byte last in
+	// the message of a plugin's reference). No new message ids, no welcome bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -665,11 +670,33 @@ namespace Protocol
 		// (0 forward, 64 right, 128 back, 192 left), and the pitch they aim at, up (+) or down (-) in degrees.
 		std::uint8_t direction = 0;
 		std::int8_t  pitch = 0;
+		// What they stand on when the game's own animation moves such things (a lift's car; src/game/PlatformRide.h): the
+		// reference, the node of its 3D under their feet by name (empty: the root of its 3D), and where they are from that
+		// node. A friend's game places the stand-in from its own copy of the node, so it rides the car drawn there. 0: the
+		// ground, or anything else, and then nothing more of this is on the wire.
+		std::uint32_t platform = 0;
+		std::string   platformNode;
+		float         px = 0, py = 0, pz = 0;
+
+		static constexpr std::size_t MAX_PLATFORM_NODE = 64;
+		// A car is a room, and its node is in it or near it: a longer way from the node is no place on it.
+		static constexpr float       MAX_PLATFORM_OFFSET = 2048.0f;
+
+		// Nothing named, or a reference every game has, a node name of printable characters, and a place near the node.
+		[[nodiscard]] bool PlatformValid() const
+		{
+			if (platform == 0) {
+				return platformNode.empty() && px == 0.0f && py == 0.0f && pz == 0.0f;
+			}
+			const auto close = [](float a_v) { return std::isfinite(a_v) && a_v >= -MAX_PLATFORM_OFFSET && a_v <= MAX_PLATFORM_OFFSET; };
+			return IsShareableRef(platform) && platformNode.size() <= MAX_PLATFORM_NODE &&
+			       std::ranges::all_of(platformNode, [](char a_c) { return a_c >= 0x20 && a_c < 0x7F; }) && close(px) && close(py) && close(pz);
+		}
 
 		[[nodiscard]] bool IsFinite() const
 		{
 			return InWorld(x) && InWorld(y) && InWorld(z) &&
-			       std::isfinite(heading) && std::isfinite(speed);
+			       std::isfinite(heading) && std::isfinite(speed) && PlatformValid();
 		}
 	};
 
@@ -1887,6 +1914,14 @@ namespace Protocol
 		kPart = 3,  // press the part of the piece whose base is Activation::part (0.34.0)
 	};
 
+	// Which end of a lift's shaft (Activation::floor).
+	enum class LiftFloor : std::uint8_t
+	{
+		kNone = 0,
+		kBottom = 1,
+		kTop = 2,
+	};
+
 	// A button, switch or lever the sender pressed: the others press the same one, so what it drives
 	// (a door, an elevator, a light) happens in their games too. Only activators travel; doors,
 	// containers and pickups have their own messages.
@@ -1907,6 +1942,9 @@ namespace Protocol
 		// script placed and linked to it (an elevator's button). That reference has no name in the session, as each game's
 		// script places its own. refId is the piece it is linked to.
 		std::uint32_t part = 0;
+		// A plugin's reference only: the floor the press sends its lift to in the presser's own game (src/game/LiftRules.h), so
+		// a friend's lift goes to that floor too, never the other way. kNone: no lift we know, press it and see.
+		LiftFloor floor = LiftFloor::kNone;
 
 		bool operator==(const Activation&) const = default;
 	};
@@ -4096,6 +4134,13 @@ namespace Protocol
 		a_writer.U32(a_state.sentMs);
 		a_writer.U8(a_state.direction);
 		a_writer.U8(static_cast<std::uint8_t>(a_state.pitch));
+		a_writer.U32(a_state.platform);
+		if (a_state.platform != 0) {
+			a_writer.Str(a_state.platformNode, PlayerState::MAX_PLATFORM_NODE);
+			a_writer.F32(a_state.px);
+			a_writer.F32(a_state.py);
+			a_writer.F32(a_state.pz);
+		}
 	}
 
 	inline PlayerState ReadState(Reader& a_reader)
@@ -4114,6 +4159,13 @@ namespace Protocol
 		state.sentMs = a_reader.U32();
 		state.direction = a_reader.U8();
 		state.pitch = static_cast<std::int8_t>(a_reader.U8());
+		state.platform = a_reader.U32();
+		if (state.platform != 0) {
+			state.platformNode = a_reader.Str(PlayerState::MAX_PLATFORM_NODE);
+			state.px = a_reader.F32();
+			state.py = a_reader.F32();
+			state.pz = a_reader.F32();
+		}
 		return state;
 	}
 
@@ -5167,6 +5219,8 @@ namespace Protocol
 			if (a_msg.want == BuiltWant::kPart) {
 				w.U32(a_msg.part);
 			}
+		} else {
+			w.U8(static_cast<std::uint8_t>(a_msg.floor));
 		}
 		return w.Data();
 	}
@@ -5198,9 +5252,11 @@ namespace Protocol
 			}
 			return msg;
 		}
-		if (!r.Ok() || !r.AtEnd() || !IsShareableRef(msg.refId)) {
+		const auto floor = r.U8();
+		if (!r.Ok() || !r.AtEnd() || !IsShareableRef(msg.refId) || floor > static_cast<std::uint8_t>(LiftFloor::kTop)) {
 			return std::nullopt;
 		}
+		msg.floor = static_cast<LiftFloor>(floor);
 		return msg;
 	}
 

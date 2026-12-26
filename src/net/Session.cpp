@@ -45,6 +45,7 @@
 #include "game/FadeWatch.h"
 #include "game/FrameLoans.h"
 #include "game/GameClock.h"
+#include "game/Lifts.h"
 #include "game/LinkOutbox.h"
 #include "game/MenuBadges.h"
 #include "game/FriendMap.h"
@@ -94,12 +95,14 @@
 #include "game/QuestWatch.h"
 #include "game/RackDisplays.h"
 #include "game/RadiantSync.h"
+#include "game/PlatformRide.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
 #include "game/ItemRollHook.h"
 #include "game/Rides.h"
 #include "game/RollHook.h"
 #include "game/SaveGuard.h"
+#include "game/StandInSeat.h"
 #include "game/Spawns.h"
 #include "game/Storage.h"
 #include "game/Story.h"
@@ -287,6 +290,86 @@ namespace Session
 
 		RE::NiPoint3      lastPosition;
 		Clock::time_point lastPositionTime{};
+
+		// What our player stands on, named in our state (PlatformRide), with its node: the last named is held for a hop.
+		struct Standing
+		{
+			RE::NiPointer<RE::NiAVObject> node;
+			PlatformRide::Support         support;
+		};
+		PlatformRide::Sender platformRide;
+		Standing             platformNamed;
+		std::uint32_t        platformStates = 0;  // states that named one
+		std::uint32_t        platformLast = 0;    // the last one named, for the log
+
+		// The body the character controller stands on (bhkCharacterController::supportBody, +390, set by +1897140, ID 2278217, from
+		// the player's own contacts), its node, and the reference that is. Nothing in a seat (a chair, a vertibird's): whatever they
+		// sit in has their stand-in. Nothing on a character, a runtime reference or the ground.
+		Standing SupportOf(RE::PlayerCharacter* a_player)
+		{
+			const auto process = a_player->currentProcess;
+			const auto controller = process && process->middleHigh ? process->middleHigh->charController.get() : nullptr;
+			if (!controller || StandInSeat::InFurniture(static_cast<std::int32_t>(a_player->DoGetSitSleepState()))) {
+				platformRide.Drop();
+				return {};
+			}
+			const auto body = controller->supportBody;  // held: the physics step sets it anew
+			if (!body) {
+				return {};
+			}
+			auto       node = body->GetSceneGraphObject();
+			const auto havok = body->GetBody();
+			const auto kind = havok ? PlatformRide::BodyOf(havok->m_collisionFilterInfo & 0x7F) : PlatformRide::Body::kOther;
+			const auto ref = node && kind != PlatformRide::Body::kOther ? RE::TESObjectREFR::FindReferenceFor3D(node) : nullptr;
+			const auto root = ref && Protocol::IsShareableRef(ref->GetFormID()) && !ref->As<RE::Actor>() ? ref->Get3D() : nullptr;
+			if (!root) {
+				return {};
+			}
+			// A static that hangs on another reference (its record's XATR, ExtraAttachRef, type 0xAC: read at +276791 by +281320) is a
+			// moving part from the start, as a car hangs on its platform helper: named before it goes, like an animated static.
+			const bool hangs = ref->extraList && ref->extraList->HasType(RE::EXTRA_DATA_TYPE::kAttachRef);
+			// The nearest node up from the body a friend's game finds by its name (the first of that name, one with none can't be
+			// asked for); else the root of its 3D.
+			std::string name;
+			for (; node && node != root; node = node->parent) {
+				const char* own = node->name.c_str();
+				if (own && *own && std::string_view{ own }.size() <= Protocol::PlayerState::MAX_PLATFORM_NODE && root->GetObjectByName(node->name) == node &&
+					std::ranges::all_of(std::string_view{ own }, [](char a_c) { return a_c >= 0x20 && a_c < 0x7F; })) {
+					name = own;
+					break;
+				}
+			}
+			if (!node) {
+				node = root;
+			}
+			const auto& at = node->world.translate;
+			return { RE::NiPointer<RE::NiAVObject>{ node },
+				{ .ref = ref->GetFormID(), .node = std::move(name), .x = at.x, .y = at.y, .z = at.z, .body = hangs ? PlatformRide::Body::kAnimated : kind } };
+		}
+
+		// What our state names this time: what they stand on, or for a moment what they stood on last, from where it is now.
+		PlatformRide::Report PlatformUnder(RE::PlayerCharacter* a_player, const RE::NiPoint3& a_pos, Clock::time_point a_now)
+		{
+			auto standing = SupportOf(a_player);
+			if (auto report = platformRide.Sample(standing.support, a_pos.x, a_pos.y, a_pos.z, a_now); report.ref != 0) {
+				platformNamed = std::move(standing);
+				return report;
+			}
+			const auto ref = platformNamed.node ? SaveGuard::LookUp<RE::TESObjectREFR>(platformNamed.support.ref) : nullptr;
+			const bool there = ref && !ref->IsDeleted() && ref->Get3D();
+			if (there) {
+				const auto& at = platformNamed.node->world.translate;
+				platformNamed.support.x = at.x;
+				platformNamed.support.y = at.y;
+				platformNamed.support.z = at.z;
+			}
+			auto report = platformRide.Held(there ? std::addressof(platformNamed.support) : nullptr, a_pos.x, a_pos.y, a_pos.z, a_now);
+			if (report.ref == 0) {
+				platformNamed = {};
+			}
+			return report;
+		}
+
 		// The facing and legs' Direction our states carry: in first person what a third-person body would do (BodyFacing.h),
 		// and what the last one carried, for the trace probe (LastSentFacing).
 		BodyFacing::Body               sentBody;
@@ -1075,7 +1158,7 @@ namespace Session
 					if (msg->builder != 0) {
 						WorkshopSync::ApplyBuiltPress(*msg);  // a friend pressed their copy of one of our built pieces
 					} else {
-						WorldSync::ApplyRemoteActivation(msg->refId, msg->playerId);
+						WorldSync::ApplyRemoteActivation(msg->refId, msg->playerId, msg->floor);
 					}
 				}
 				break;
@@ -1640,6 +1723,23 @@ namespace Session
 				state.pitch = Protocol::PackPitch(AimPoint::PitchFromLooking(player->data.angle.x));
 				std::scoped_lock l{ sentFacingLock };
 				sentFacing = SentFacing{ .heading = body.heading, .direction = body.direction, .shaped = body.shaped };
+			}
+			// What they stand on, if a friend's copy of it moves apart from ours (a lift's car): their stand-in goes with the friend's.
+			{
+				auto ride = PlatformUnder(player, pos, at);
+				platformStates += ride.ref != 0;
+				if (ride.ref == 0 && platformLast != 0) {
+					REX::INFO("Session: our player stands on {:08X} no more", platformLast);
+				}
+				if (ride.ref != 0 && ride.ref != platformLast) {
+					REX::INFO("Session: our player stands on {:08X} (node '{}'), named in our state", ride.ref, ride.node);
+				}
+				platformLast = ride.ref;
+				state.platform = ride.ref;
+				state.platformNode = std::move(ride.node);
+				state.px = ride.dx;
+				state.py = ride.dy;
+				state.pz = ride.dz;
 			}
 			// Not while on the ground: a downed player's stand-in lies down by their status (DownRules::StandInDown), and the
 			// sneak stance the down leaves is stood out of as they get up (DownRules::Self). Sent for being down, as it once
@@ -3158,7 +3258,7 @@ namespace Session
 		return std::format("status={} id={} hosting={} direct={} server='{}' hash={:08X} reject='{}' world: {} players: {}",
 			       status, localId, hostedServer && hostedServer->Running(), hostedServer && hostedServer->DirectOpen(), serverAddress.empty() ? "" : hostedServer ? "own" : SteamTransport::ParseAddress(serverAddress) ? "steam" : "udp", contentHash,
 			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + QuestSync::Describe() + " " + StoryShare::Describe() + " " + QuestRewards::Describe() + " " + Overboss::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + KillMoveSync::Describe() + " " + GrabSync::Describe() + " " + CreatureKills::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + ConsoleQueue::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + CellEffects::Describe() + " " + DeathDrops::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + Together::Describe() + " " + Chat::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Trades::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Drop3D::Describe() + " " + Equipment::DescribeOwnGear() + " " + Rides::Describe(), RemotePlayers::Describe()) +
-		       std::format(" hits: taken={} unseen={} ignored={} dealt={:.1f} mult={} forms={} skippedOut={} skippedIn={}", hitsTaken, hitsUnseen, hitsIgnored, hitsDealt, lastHitMult, forms.Identity() ? "same" : "translated", skippedOut.packets + skippedOut.entries + skippedOut.fields, skippedIn.packets + skippedIn.entries + skippedIn.fields) + RealHits::Describe() + " " + SaveGuard::Describe() + " " + AutoSave::Describe() + " frameHook=" + MainThread::HookState() + std::format(" postedMost={} loadsTold={} ", MainThread::PostedMost(), loadsTold) + (steamMode ? Steam::Describe() : "steam=off");
+		       std::format(" hits: taken={} unseen={} ignored={} dealt={:.1f} mult={} forms={} skippedOut={} skippedIn={}", hitsTaken, hitsUnseen, hitsIgnored, hitsDealt, lastHitMult, forms.Identity() ? "same" : "translated", skippedOut.packets + skippedOut.entries + skippedOut.fields, skippedIn.packets + skippedIn.entries + skippedIn.fields) + std::format(" {} {} ridesNamed={} rideHeldMost={} rideDriftMost={:.0f}", Lifts::Describe(), RemotePlayers::DescribeRides(), platformStates, platformRide.heldMost.count(), platformRide.driftMost) + RealHits::Describe() + " " + SaveGuard::Describe() + " " + AutoSave::Describe() + " frameHook=" + MainThread::HookState() + std::format(" postedMost={} loadsTold={} ", MainThread::PostedMost(), loadsTold) + (steamMode ? Steam::Describe() : "steam=off");
 	}
 
 	std::optional<ModDiff::Difference> HostMods()

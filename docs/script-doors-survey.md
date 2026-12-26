@@ -72,11 +72,10 @@ These are the gaps worth closing, most noticed first. None of them is a quest st
    16, `CircuitBreakerMasterScript` 30...) is pressed in the friend's game by the presser's stand-in, but only if
    the friend has it loaded (its 3D) and the stand-in is there. Pressed while they were elsewhere, it stays as it
    was in their game, for good: nothing is replayed later. Same fix as 1 covers the gates and doors among them;
-   toggles (a lift's car, a breaker) would need their state, not a replayed press.
-4. **Lifts and moving platforms.** A lift's car is moved by its script in each game separately; the press is
-   replayed (3), so both cars move when the friend has the lift loaded. Each player rides their own game's car; the
-   stand-in doesn't ride, it is moved to where its player reports being. Load elevators (`LoadElevatorPanelScript`,
-   `loadelevatordoorscript`) teleport whoever uses them: each player rides their own and there is nothing to share.
+   toggles (a breaker) would need their state, not a replayed press.
+4. **Lifts and moving platforms.** Done for the lifts of four scripts (DESIGN.md, "Lifts"): a press sends every game's car to
+   the same floor, and a stand-in rides the car of the game it is drawn in. A lift with another script gets the press replayed (3).
+   Load elevators (`LoadElevatorPanelScript`, `loadelevatordoorscript`) teleport whoever uses them: each player rides their own.
 
 Since then (`SharedGates`, src/game/SharedGates.h): 1 and 2 are closed for gates that run `Default2StateActivator` and
 no other script (the scripts that extend it set stages or sound klaxons, and are left out, as are Mass Fusion's gates):

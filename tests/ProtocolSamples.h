@@ -76,6 +76,12 @@ namespace ProtocolSamples
 		s.sentMs = 0xF0E1D2C3u + a_seed;
 		s.direction = static_cast<std::uint8_t>(192 + a_seed);
 		s.pitch = -37;
+		// On a lift's car.
+		s.platform = 0x00110358 + a_seed;
+		s.platformNode = "ElevatorPlatform";
+		s.px = 12.5f;
+		s.py = -3.0f;
+		s.pz = 64.0f + a_seed;
 		return s;
 	}
 
@@ -423,6 +429,7 @@ namespace ProtocolSamples
 		}
 		for (const auto type : { MT::kReportActivation, MT::kActivation }) {
 			s.push_back({ "Activation", Encode(Activation{ 2, 0x000A1B2C }, type), D(DecodeActivation) });
+			s.push_back({ "Activation (a lift's button)", Encode(Activation{ .playerId = 2, .refId = 0x000A1B2C, .floor = LiftFloor::kTop }, type), D(DecodeActivation) });
 			s.push_back({ "Activation (a built piece)", Encode(Activation{ 2, RUNTIME_REF, 3, BuiltWant::kOpen }, type), D(DecodeActivation) });
 			s.push_back({ "Activation (a part of a built piece)", Encode(Activation{ 2, RUNTIME_REF, 3, BuiltWant::kPart, 0x000A1B2C }, type), D(DecodeActivation) });
 		}
