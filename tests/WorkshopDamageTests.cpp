@@ -781,6 +781,14 @@ TEST("workshop damage: a turret is down with no health left or dead, and only do
 	static_assert(TurretState(true).destroyed && !HasHealth(TurretState(true)));
 }
 
+TEST("workshop damage: a turret that is only down is not gone, so a repair raises it")
+{
+	// alive 0, dying 1, dead 2, unconscious 3, recycled 5, essential-down 7, bleeding out 8. The engine's IsDead(false) says dead
+	// of 7 too, and a friend's copy asked by it stayed down after the host's was repaired.
+	static_assert(!TurretGone(0) && !TurretGone(3) && !TurretGone(7) && !TurretGone(8));
+	static_assert(TurretGone(1) && TurretGone(2) && TurretGone(5));
+}
+
 TEST("workshop damage: a turret copy is taken down and raised as its builder's, and a health in the word is ignored")
 {
 	const auto show = [](const State& a_shown, const State& a_wanted) { return TurretShowFor(PlanFor(a_shown, a_wanted), a_wanted); };

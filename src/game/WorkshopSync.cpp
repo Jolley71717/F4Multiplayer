@@ -3849,6 +3849,9 @@ namespace WorkshopSync
 		// Down as the engine's Workshop::ItemNeedsRepair has it for a turret.
 		bool TurretIsDown(RE::Actor& a_turret) { return WorkshopDamage::TurretDown(TurretHealth(a_turret), a_turret.IsDead(false)); }
 
+		// Dead for good, not only down (WorkshopDamage::TurretGone).
+		bool TurretIsGone(RE::Actor& a_turret) { return WorkshopDamage::TurretGone(static_cast<std::uint32_t>(static_cast<RE::ActorState&>(a_turret).lifeState)); }
+
 		// The engine's essential-down, entered (true) or left with full health (false, only from that state): Downed.cpp.
 		void TurretEssentialDown(RE::Actor& a_turret, bool a_down)
 		{
@@ -3870,7 +3873,7 @@ namespace WorkshopSync
 		{
 			MainThread::Assert("WorkshopSync::TakeTurretDown");
 			const auto info = RE::ActorValue::GetSingleton()->health;
-			if (!info || a_turret.IsDead(false)) {
+			if (!info || TurretIsGone(a_turret)) {
 				return false;
 			}
 			if (const auto now = TurretHealth(a_turret); now > 0.0f) {
@@ -3887,7 +3890,7 @@ namespace WorkshopSync
 		bool RaiseTurret(RE::Actor& a_turret)
 		{
 			MainThread::Assert("WorkshopSync::RaiseTurret");
-			if (a_turret.IsDead(false)) {
+			if (TurretIsGone(a_turret)) {
 				return false;  // nothing here resurrects
 			}
 			if (static_cast<RE::ACTOR_LIFE_STATE>(static_cast<RE::ActorState&>(a_turret).lifeState) == RE::ACTOR_LIFE_STATE::kUnconscious) {
@@ -9301,7 +9304,7 @@ namespace WorkshopSync
 				const HighlightOff highlightOff{ *target };  // the repair may give the piece another 3D than the outline holds
 				repair(*target);
 			}
-			if (const auto turret = TurretOf(*target); turret && TurretIsDown(*turret) && !turret->IsDead(false)) {
+			if (const auto turret = TurretOf(*target); turret && TurretIsDown(*turret) && !TurretIsGone(*turret)) {
 				// The engine's repair raises a turret it finds essential-down or unconscious; one at no health otherwise is healed here,
 				// so a workbench that paid is never left with it down.
 				REX::INFO("WorkshopSync: the engine's repair left our turret {:08X} down: healed", a_request.target);
