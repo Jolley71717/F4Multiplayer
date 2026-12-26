@@ -35,9 +35,9 @@ namespace OldGame::Engine
 	//   IAnimationGraphManagerHolder (ID 453840) 01 NotifyAnimationGraphImpl (+81DFC0);
 	//   IMovementState (ID 519904) 15 DoGetCharacterState (+DC3850).
 	// Fields, the same in both: TESForm flags +10 and id +14; TESObjectREFR angle +C0, location +D0, parent cell +B8;
-	// TESObjectCELL flags +40 and worldspace +C8; Actor process +300, flags +43C; ActorState move mode +08 (Actor +130),
-	// stance and weapon +0C (Actor +134); AIProcess middle high data +08; its desired speed +428 (+E73970, ID 867517) and
-	// rotation z +C0.
+	// TESObjectCELL flags +40 and worldspace +C8; Actor process +300, flags +43C; ActorState move mode and the
+	// force-sneak bit (30) +08 (Actor +130), stance and weapon +0C (Actor +134); AIProcess middle high data +08; its desired
+	// speed +428 (+E73970, ID 867517) and rotation z +C0.
 
 	// AddChange returns before it records anything for a form with this flag (+CDCE40, ID 1579256, tests bit 14), so a form
 	// that has it while a save is written gets no record (ThroughSave.h has the current game's evidence).

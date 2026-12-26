@@ -226,17 +226,75 @@ TEST("old game: the legs walk or run by the friend's pace, and a new body's grap
 TEST("old game: a stand-in crouches and stands up as its friend does, and a new body is told which")
 {
 	OldGameRules::Legs legs;
-	const auto         start = OldGameRules::Clock::now();
-	CHECK(legs.Stance(false, start));  // a new body: upright, whatever it was built with
-	CHECK(!legs.Stance(false, start + 100ms));
-	CHECK(legs.Stance(true, start + 200ms));
+	CHECK(legs.Stance(false).tell);  // a new body: upright, whatever it was built with
+	CHECK(!legs.Stance(false).tell);
+	CHECK(legs.Stance(true).tell);
 	CHECK(legs.sneaking);
-	CHECK(!legs.Stance(true, start + 300ms));
-	CHECK(legs.Stance(true, start + 2300ms));  // told again, in case the graph refused it
-	CHECK(legs.Stance(false, start + 2400ms));
+	CHECK(!legs.Stance(true).tell);
+	CHECK(legs.Stance(false).tell);
 	CHECK(!legs.sneaking);
 	legs = {};
-	CHECK(legs.Stance(true, start + 2500ms));  // placed while they crouch
+	CHECK(legs.Stance(true).tell);  // placed while they crouch
+}
+
+TEST("old game: a crouch holds against the engine's own update, and is told once")
+{
+	// The engine's side, as Actor::Update has it (+D7B020, ID 534717): an actor that sneaks and is not meant to, or the other
+	// way round, is made to by ActionSneak. The graph's own event sets the stance.
+	struct Engine
+	{
+		bool meant = false;
+		bool stance = false;
+		int  actions = 0;
+
+		void Update()
+		{
+			if (meant != stance) {
+				stance = meant;
+				++actions;
+			}
+		}
+	};
+	Engine             engine;
+	OldGameRules::Legs legs;
+	int                told = 0;
+	int                stood = 0;
+	for (int frame = 0; frame < 600; ++frame) {  // 10 s of a friend who crouches, then 10 s upright
+		const bool sneaks = frame < 300;
+		const auto crouch = legs.Stance(sneaks);
+		engine.meant = crouch.meant;
+		if (crouch.tell) {
+			++told;
+			engine.stance = sneaks;
+		}
+		engine.Update();
+		stood += engine.stance != sneaks ? 1 : 0;
+	}
+	CHECK(told == 2);
+	CHECK(stood == 0);
+	CHECK(engine.actions == 0);
+}
+
+TEST("old game: the gait's events go to a graph that set off or had left its gait, and not to one that refused")
+{
+	using Legs = OldGameRules::Legs;
+	CHECK(Legs::SendGait(Legs::Tell::kStart, false, true, false));
+	CHECK(Legs::SendGait(Legs::Tell::kNothing, false, true, true));
+	CHECK(Legs::SendGait(Legs::Tell::kStillMoving, true, true, false));
+	CHECK(!Legs::SendGait(Legs::Tell::kStillMoving, false, true, false));
+	CHECK(!Legs::SendGait(Legs::Tell::kNothing, false, true, false));
+	CHECK(!Legs::SendGait(Legs::Tell::kStop, true, false, true));
+}
+
+TEST("old game: the crouch's lines in the log thin out")
+{
+	int lines = 0;
+	for (std::uint32_t i = 1; i <= 5000; ++i) {
+		lines += OldGameRules::Loggable(i, 20) ? 1 : 0;
+	}
+	CHECK(OldGameRules::Loggable(20, 20));
+	CHECK(!OldGameRules::Loggable(21, 20));
+	CHECK(lines == 120);
 }
 
 TEST("old game: every address a part needs was read in both games' code")

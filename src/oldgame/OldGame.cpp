@@ -72,6 +72,8 @@ namespace OldGame
 			Gear::Worn          worn;
 			Clock::time_point   nextIdle{};
 			Clock::time_point   nextTry{};
+			std::uint32_t       crouchLines = 0;  // changes and resends seen, for the log's limit
+			std::uint32_t       resendLines = 0;
 		};
 
 		// A stand-in on its way out: disabled, then marked deleted.
@@ -307,11 +309,38 @@ namespace OldGame
 			static const RE::BSFixedString& weaponGaitVar = *new RE::BSFixedString{ MirrorGait::WEAPON_GAIT_VARIABLE };
 			static const RE::BSFixedString& sneakGaitVar = *new RE::BSFixedString{ MirrorGait::SNEAK_GAIT_VARIABLE };
 			static const RE::BSFixedString& inSneakVar = *new RE::BSFixedString{ "iIsInSneak" };
+			static const RE::BSFixedString& isSneakingVar = *new RE::BSFixedString{ "bIsSneaking" };
 			static const RE::BSFixedString& idleVar = *new RE::BSFixedString{ MirrorGait::IDLE_VARIABLE };
 			static const RE::BSFixedString& walkRate = *new RE::BSFixedString{ MirrorGait::WALK_RATE };
 			static const RE::BSFixedString& runRate = *new RE::BSFixedString{ MirrorGait::RUN_RATE };
 			static const RE::BSFixedString& weaponWalkRate = *new RE::BSFixedString{ MirrorGait::WEAPON_WALK_RATE };
 			static const RE::BSFixedString& weaponRunRate = *new RE::BSFixedString{ MirrorGait::WEAPON_RUN_RATE };
+
+			// Told first, so the engine's own update means the same as the graph (Legs::Stance). For the log, what was there
+			// before this frame's writes.
+			const auto crouch = legs.Stance(sneaking);
+			const auto tell = legs.Next(speed, a_now);
+			const bool resends = sneaking && tell == OldGameRules::Legs::Tell::kStillMoving;
+			const bool logged = (crouch.tell && OldGameRules::Loggable(++a_friend.crouchLines, 40)) || (resends && OldGameRules::Loggable(++a_friend.resendLines, 20));
+			std::string line;
+			if (logged) {
+				std::int32_t inSneak = 0;
+				bool         isSneaking = false;
+				const bool   hasInSneak = graph->GetGraphVariableImplInt(inSneakVar, inSneak);
+				const bool   hasIsSneaking = graph->GetGraphVariableImplBool(isSneakingVar, isSneaking);
+				const auto&  state = static_cast<const RE::ActorState&>(a_actor);
+				line = std::format("before: iIsInSneak={} bIsSneaking={} stance={} forceSneak={}; sent:", hasInSneak ? std::to_string(inSneak) : "none",
+					!hasIsSneaking ? "none" : isSneaking ? "1" : "0", std::uint32_t{ state.stance }, std::uint32_t{ state.forceSneak });
+			}
+			// Every event goes through here, so that the line has what the graph answered.
+			const auto send = [&](const RE::BSFixedString& a_event) {
+				const bool taken = graph->NotifyAnimationGraphImpl(a_event);
+				if (logged) {
+					line += std::format(" {}={}", a_event.c_str(), taken ? "taken" : "refused");
+				}
+				return taken;
+			};
+			static_cast<RE::ActorState&>(a_actor).forceSneak = crouch.meant ? 1 : 0;
 			graph->SetGraphVariableInt(gaitVar, Gait::SyncValue(legs.gait));
 			graph->SetGraphVariableInt(weaponGaitVar, Gait::WeaponState(legs.gait));
 			graph->SetGraphVariableInt(sneakGaitVar, Gait::WeaponState(legs.gait));
@@ -323,33 +352,36 @@ namespace OldGame
 				graph->SetGraphVariableFloat(weaponWalkRate, Gait::Playback(legs.gaitSpeed, Gait::WEAPON_WALK_CLIP));
 				graph->SetGraphVariableFloat(weaponRunRate, Gait::Playback(legs.gaitSpeed, Gait::WEAPON_RUN_CLIP));
 			}
-			const auto tell = legs.Next(speed, a_now);
+			bool taken = false;
 			if (tell != OldGameRules::Legs::Tell::kNothing) {
 				if (tell == OldGameRules::Legs::Tell::kStart && sneaking) {
 					static const RE::BSFixedString& setOff = *new RE::BSFixedString{ MoveSync::NamesOf(MoveSync::Event::kStart, true).first };
-					graph->NotifyAnimationGraphImpl(setOff);  // what the weapon-away crouch sets off on, moveStart does not (MoveSync.h)
+					send(setOff);  // what the weapon-away crouch sets off on, moveStart does not (MoveSync.h)
 				}
-				graph->NotifyAnimationGraphImpl(moving ? moveStart : moveStop);
+				taken = send(moving ? moveStart : moveStop);
 			}
-			if (moving && (tell != OldGameRules::Legs::Tell::kNothing || otherGait)) {
+			if (OldGameRules::Legs::SendGait(tell, taken, moving, otherGait)) {
 				static const RE::BSFixedString& walk = *new RE::BSFixedString{ Gait::Event(Gait::Kind::kWalk) };
 				static const RE::BSFixedString& run = *new RE::BSFixedString{ Gait::Event(Gait::Kind::kRun) };
 				static const RE::BSFixedString& weaponWalk = *new RE::BSFixedString{ Gait::WeaponEvent(Gait::Kind::kWalk) };
 				static const RE::BSFixedString& weaponRun = *new RE::BSFixedString{ Gait::WeaponEvent(Gait::Kind::kRun) };
 				const bool                      walks = legs.gait == Gait::Kind::kWalk;
-				graph->NotifyAnimationGraphImpl(walks ? walk : run);  // the graph in use takes its own one and refuses the other
-				graph->NotifyAnimationGraphImpl(walks ? weaponWalk : weaponRun);
-				if (sneaking && (otherGait || tell == OldGameRules::Legs::Tell::kStart)) {
+				send(walks ? walk : run);  // the graph in use takes its own one and refuses the other
+				send(walks ? weaponWalk : weaponRun);
+				if (sneaking) {
 					static const RE::BSFixedString& sneakWalk = *new RE::BSFixedString{ Gait::SneakEvent(Gait::Kind::kWalk) };
 					static const RE::BSFixedString& sneakRun = *new RE::BSFixedString{ Gait::SneakEvent(Gait::Kind::kRun) };
-					graph->NotifyAnimationGraphImpl(walks ? sneakWalk : sneakRun);
+					send(walks ? sneakWalk : sneakRun);
 				}
 			}
 			// After the legs, so a crouch taken on the move goes on moving (iSyncIdleLocomotion above).
-			if (legs.Stance(sneaking, a_now)) {
+			if (crouch.tell) {
 				static const RE::BSFixedString& sneakStart = *new RE::BSFixedString{ "sneakStart" };
 				static const RE::BSFixedString& sneakStop = *new RE::BSFixedString{ "sneakStop" };
-				graph->NotifyAnimationGraphImpl(sneaking ? sneakStart : sneakStop);
+				send(sneaking ? sneakStart : sneakStop);
+			}
+			if (logged) {
+				REX::INFO("Old game: stand-in {:08X} {} ({}); {}", a_actor.GetFormID(), sneaking ? "crouches" : "stands", crouch.tell ? "changed" : "told again", line);
 			}
 		}
 

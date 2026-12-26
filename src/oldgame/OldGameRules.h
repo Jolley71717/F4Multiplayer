@@ -164,20 +164,42 @@ namespace OldGameRules
 			return !now ? Tell::kStop : same ? Tell::kStillMoving : Tell::kStart;
 		}
 
-		// Crouched or upright. True when the graph is to be told: as they crouch or stand up, for a new body, and the same
-		// again now and then.
-		bool              sneaking = false;
-		Clock::time_point stanceTold{};
-		bool Stance(bool a_sneaking, Clock::time_point a_now)
+		// Whether the gait's events go with it: as they set off, in another gait, and when a moving graph took the start it
+		// was told again, as it had left its gait then. Never to a graph that refused it (Gait::Send, as on the current game).
+		// The events for walking upright end a crouch with the gun out, so the crouch's own goes with them every time.
+		[[nodiscard]] static constexpr bool SendGait(Tell a_tell, bool a_taken, bool a_moving, bool a_otherGait)
 		{
-			if (a_sneaking == sneaking && stanceTold != Clock::time_point{} && a_now - stanceTold < AGAIN) {
-				return false;
-			}
+			return a_moving && (a_otherGait || a_tell == Tell::kStart || (a_tell == Tell::kStillMoving && a_taken));
+		}
+
+		// Crouched or upright.
+		// The engine has a say in it on this game. Actor::Update (+D7B020, ID 534717) compares on every update whether the
+		// actor sneaks (its stance, which its graph's own event sets: +F6EA10, ID 280728) with whether it is meant to: its
+		// force-sneak bit (+130, bit 30, the one SetForceSneak writes, +4FFC10, ID 801971), or its package's flag. Where the
+		// two differ it performs ActionSneak. A stand-in told only by event crouched, was found sneaking without being meant
+		// to, and was stood up again at once. The current game's Actor::Update has the same rule (+C648A0, ID 2229751), but
+		// there the mod runs its own update for a stand-in in its place (Puppets::UpdateHook).
+		struct Crouch
+		{
+			bool meant = false;  // the force-sneak bit, written every frame
+			bool tell = false;   // the graph gets its event: as they crouch or stand up, and for a new body. Never again after
+		};
+		bool sneaking = false;
+		bool stanceTold = false;
+		Crouch Stance(bool a_sneaking)
+		{
+			const bool tell = !stanceTold || a_sneaking != sneaking;
 			sneaking = a_sneaking;
-			stanceTold = a_now;
-			return true;
+			stanceTold = true;
+			return { a_sneaking, tell };
 		}
 	};
+
+	// Whether the a_count-th line of its kind about one stand-in's crouch is written: the first a_first, then every 50th.
+	[[nodiscard]] constexpr bool Loggable(std::uint32_t a_count, std::uint32_t a_first)
+	{
+		return a_count <= a_first || a_count % 50 == 0;
+	}
 
 	// The addresses the menu offers beside the ini's own: the recent ones, without the ini's own again. The same one with
 	// and without the default port is one address.

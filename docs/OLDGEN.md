@@ -21,7 +21,7 @@ the mod itself runs in, and its check of the game's code, are in [HOOKS.md](HOOK
 | Other players' names on their stand-ins, under the crosshair | on, seen in a game |
 | The use key leaves stand-ins alone: no offer to talk, no picking of pockets | on, seen in a game. Pressing it while sneaking was not tried |
 | Stand-ins' clothes and weapons, drawn and put away | on, seen in a game |
-| Stand-ins crouch, and move crouched | on, **never run in a game** |
+| Stand-ins crouch, and move crouched | on. The first run showed it did not hold, and the fix has **not run in a game** |
 | Joining a server by address | on, seen in a game. A password was not tried there |
 | Other players as a settler that moves, turns and walks | on, seen in a game |
 | Notices on the HUD (joined, left, refused) | on |
@@ -131,7 +131,9 @@ Steps:
     Press E at it, and once more while sneaking. Nothing should happen, and only its name should show.
 11. Crouching. Close the bot and start it again with `--sneak 10 --speed 60`, then once more with `--draw 17 --wear 1EED7,4822`
     added. The settler should crouch for ten seconds and walk upright for ten, its legs keeping up with the ground both ways,
-    with the gun away and with it out. Look for sliding, a crouch that does not end, and a jerk every two seconds.
+    with the gun away and with it out. Look for sliding, a crouch that does not end or does not hold, and a jerk every two seconds. The log has
+    a line for each change and for what is told again (`stand-in FF...... crouches`), with the graph's answers. While it crouches
+    the lines for `told again` should say `stance=1 forceSneak=1`.
 12. The menu. In the world press F1. The panel should open in the middle of the screen, in the HUD's color, and say which
     session you are in. The world goes on under it, and your keys and mouse should not move the player. Choose Leave, then Type
     an address, type or paste `127.0.0.1:7779` and choose Join. Close it with Esc, with F1 and with Tab, once each, and check
@@ -154,13 +156,24 @@ Buffout log and `F4Multiplayer.log`.
 | The menu's 52 addresses and the name's one, their virtual functions and fields | read side by side in both games' code |
 | The gear's 23 addresses and the use key's one with the two functions it stands in for, their virtual functions and fields | read side by side in both games' code |
 | The crouch's events and variables | `Fallout4 - Animations.ba2`, which holds the graphs that take them, is the same file byte for byte in both games |
+| The force-sneak bit and the engine's rule for it | read side by side in both games' code, with the console's SetForceSneak (+4FFC10 and +5CE250) |
 | Settings, session separation, placing, direction, legs, crouch, menu key and Esc | unit tests |
 | 1.11.240: every engine ID the mod names itself resolves where it did | `tools/addrcheck.ps1` before and after. It does not see the library's own numbers |
 | 1.11.240: the library's numbers and function bodies | both libraries compiled and compared function by function, below |
 | 1.11.240: the new CommonLibF4 | below |
 
 Not checked in a game: two players on two PCs, a password, more than one save and reload, long sessions, and other plugins
-beside it. The crouch has not run in a game at all.
+beside it. The crouch as it is now has not run in a game.
+
+**The crouch that did not hold.** With `c7b47c55de` the stand-in dipped into a crouch for under half a second and stood up,
+and again every two seconds. The engine stood it up. On every update `Actor::Update` (+D7B020, ID 534717) compares whether an
+actor sneaks with whether it is meant to, and performs ActionSneak where the two differ. Whether it sneaks is its stance,
+which the graph's own event sets as it enters the crouch (+F6EA10, ID 280728, through +DB85B0, ID 400155). Whether it is meant
+to is the force-sneak bit (+130, bit 30) or its package's flag, and the core had set neither. On 1.11.240 the same rule is in
++C648A0 (ID 2229751), but there the mod runs its own update for a stand-in in place of the engine's. The core now writes the
+force-sneak bit every frame. The dips came from the core telling the graph `sneakStart` again every two seconds. It is told
+once now. With the gun out, the events for walking upright were also told again every two seconds without the crouch's own,
+which go with them on 1.11.
 
 **The bent pose.** In the first run the stand-in looked bent in some frames, like a crouched run. The cause was the test, not
 the mod. `F4MPBot` sends one fixed height, so where the ground is higher the stand-in stood below it, and the game bent its
@@ -248,7 +261,7 @@ candidates it could compare. Only the plugin's old-gen numbers in `src/oldgame/E
 
 In order:
 
-1. Run the test's crouching step and fix what it shows.
+1. Run the test's crouching step again, now that the crouch should hold.
 2. Steam invites and hosting from the game, without which few can play on it. The old game's Steam library has no
    `ISteamNetworkingMessages`, so what carries the messages has to be chosen first.
 3. Friends' faces.
