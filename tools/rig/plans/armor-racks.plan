@@ -11,7 +11,7 @@
 # Not checked here: the racks from the build menu, and how the copy looks.
 
 title  A friend sees the armor racks of the host, and can take nothing from them
-pr     0
+pr     1306
 cell   SanctuaryExt
 restore latest
 timeline both '(armor rack|not placed here|not told to the others)'
