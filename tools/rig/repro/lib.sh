@@ -421,6 +421,36 @@ ws_leave() {
 _ws_in_not() { ! _ws_in "$1"; }
 # ws_copy_of <who> <other game's ref>: that game's copy of the other game's piece (dev `wspower copies`), or empty
 ws_copy_of() { dc "$1" "wspower copies" | grep -oE "[0-9A-F]{8}(\s\(not loaded\))?=[0-9]+:$2" | grep -oE '^[0-9A-F]{8}' | head -1; }
+# The second look: a piece that stood when it was put down can be gone a little later (a player's report on 0.40.2).
+# ws_note <who> <ref> <label>: the piece as it stands now in that game, to be looked at again by ws_look_again
+_ws_stand() { local s; s=$(dc "$1" "refinfo $2"); echo "3d=$(field "$s" 3d) deleted=$(field "$s" deleted) disabled=$(field "$s" disabled) $(field "$s" x) $(field "$s" y) $(field "$s" z)"; }
+WS_NOTED=()
+ws_note() {
+	local s; [ -n "$2" ] || return 0
+	s=$(_ws_stand "$1" "$2"); [[ $s == *deleted=[tf]* ]] || { sleep 1; s=$(_ws_stand "$1" "$2"); }
+	WS_NOTED+=("$1|$2|$3|$s")
+}
+# _ws_same <noted> <now>: the same state, and within 5 u of the same place
+_ws_same() { awk -v a="$1" -v b="$2" 'BEGIN { if (split(a, p, " ") != 6 || split(b, q, " ") != 6) exit 1; for (i = 1; i <= 3; i++) if (p[i] != q[i]) exit 1; for (i = 4; i <= 6; i++) { d = q[i] - p[i]; if (d > 5 || d < -5) exit 1 } exit 0 }'; }
+# ws_look_again [seconds...]: every noted piece looked at so many seconds from now (default 30 and 60). WS_LOOKED: how many
+# pieces, WS_LOST: how many were gone, hidden or moved at any of the looks. The notes are dropped
+ws_look_again() {
+	local t0=$SECONDS at n who ref label was now lost=" "
+	WS_LOOKED=${#WS_NOTED[@]}; WS_LOST=0
+	[ "$WS_LOOKED" -gt 0 ] || return 0
+	for at in ${*:-30 60}; do
+		while [ $((SECONDS - t0)) -lt "$at" ]; do sleep 1; done
+		for n in "${WS_NOTED[@]}"; do
+			IFS='|' read -r who ref label was <<<"$n"
+			[[ $lost == *" $who:$ref "* ]] && continue
+			now=$(_ws_stand "$who" "$ref"); _ws_same "$was" "$now" && continue
+			sleep 1; now=$(_ws_stand "$who" "$ref"); _ws_same "$was" "$now" && continue   # one answer that didn't come is not a lost piece
+			lost="$lost$who:$ref "; WS_LOST=$((WS_LOST + 1)); say "second look, $at s: $label $ref in $who's game: was '$was', is '$now'"
+		done
+		say "second look, $at s: $((WS_LOOKED - WS_LOST)) of $WS_LOOKED stand as they were put down"
+	done
+	WS_NOTED=()
+}
 
 # ---- the verdict -----------------------------------------------------------------------------------------------------------------
 # verdict YES|NO|VOID <why>: the last line of every repro script. The run's end steps (on_end) run first and its watchers stop
