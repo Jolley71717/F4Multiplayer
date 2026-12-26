@@ -3,6 +3,7 @@
 //   F4MPBot --server 127.0.0.1:7779 --name Bot --cell 0 --worldspace 0000003C
 //           --x -80352 --y 89600 --z 7790 [--radius 300] [--speed 150] [--content-hash HEX] [--seconds N]
 //           [--pitch DEGREES]  (aims up (+) or down (-))
+//           [--wear HEX,HEX [--wear-then HEX,HEX]] [--draw SECONDS] [--sneak SECONDS]  (what it wears, and 30 s on; its weapon out and away, crouched and upright, in turns; WalkArgs.h)
 //           [--shoot WEAPONHEX]  (holds the weapon out and reports shots; with --own, the NPC's)
 //           [--shoot-rate N]  (shots a second, at most 30, the sends a second; default 2)
 //           [--shoot-mods HEX,HEX]  (the mods on that gun, a legendary one among them)
@@ -59,6 +60,7 @@
 #include "OwnPiece.h"
 #include "FrameArgs.h"
 #include "RideArgs.h"
+#include "WalkArgs.h"
 #include "JoinProof.h"
 #include "Net.h"
 #include "Protocol.h"
@@ -141,6 +143,9 @@ int main(int argc, char* argv[])
 	std::uint32_t contentHash = 0;
 	std::uint32_t appearance = 0;
 	float         cx = 0, cy = 0, cz = 0, radius = 300, walkSpeed = 150, pitch = 0;
+	float         drawEach = 0;
+	float         sneakEach = 0;
+	std::vector<std::uint32_t> wear, wearThen;
 	int           seconds = 0;  // 0 = run until killed
 	bool          jump = false;  // jump once during each standing phase
 	// --replay: a recorded path sent in place of the circle (Replay.h)
@@ -296,6 +301,16 @@ int main(int argc, char* argv[])
 			ok = ParseNumber(value, radius);
 		} else if (key == "--speed") {
 			ok = ParseNumber(value, walkSpeed);
+		} else if (key == "--wear" || key == "--wear-then") {
+			const auto items = WalkArgs::ParseItems(value);
+			ok = items.has_value() && items->size() <= Protocol::MAX_EQUIPMENT;
+			if (ok) {
+				(key == "--wear" ? wear : wearThen) = *items;
+			}
+		} else if (key == "--draw") {
+			ok = ParseNumber(value, drawEach) && drawEach >= 0.0f;
+		} else if (key == "--sneak") {
+			ok = ParseNumber(value, sneakEach) && sneakEach >= 0.0f;
 		} else if (key == "--pitch") {
 			ok = ParseNumber(value, pitch);
 		} else if (key == "--quest") {
@@ -635,6 +650,9 @@ int main(int argc, char* argv[])
 							welcomed = true;
 							me = msg->playerId;
 							everWelcomed = true;
+							if (!wear.empty()) {
+								Net::Send(peer, link, Protocol::Encode(Protocol::Equipment{ 0, wear }, Protocol::MessageType::kEquipment), true);
+							}
 							if (shootWeapon) {
 								Net::Send(peer, link, Protocol::Encode(Protocol::Equipment{ 0, { shootWeapon }, shootMods.empty() ? std::vector<Protocol::ItemMods>{} : std::vector<Protocol::ItemMods>{ { shootWeapon, 0, shootMods } } }, Protocol::MessageType::kEquipment), true);
 							}
@@ -1184,10 +1202,10 @@ int main(int argc, char* argv[])
 			const float elapsed = std::chrono::duration<float>(now - start).count();
 			const float dt = std::chrono::duration<float>(now - lastStep).count();
 			lastStep = now;
-			const bool  walking = std::fmod(elapsed, 7.0f) < 4.0f;
+			const bool  walking = radius != 0.0f && std::fmod(elapsed, 7.0f) < 4.0f;
 
 			if (walking) {
-				angle += dt * walkSpeed / radius;
+				angle += WalkArgs::Turn(dt, walkSpeed, radius);
 			}
 			const float a = angle;
 
@@ -1260,8 +1278,16 @@ int main(int argc, char* argv[])
 				Net::Send(peer, link, Protocol::Encode(Protocol::WorldTime{ 0, hour, static_cast<float>(timeDays), worldspace, timeWeather }, Protocol::MessageType::kReportTime), false);
 				timeDays += timeStep / 24.0;
 			}
-			if (shootWeapon) {
+			if (shootWeapon || WalkArgs::Out(elapsed, drawEach)) {
 				state.flags |= Protocol::kWeaponDrawn;
+			}
+			if (WalkArgs::Out(elapsed, sneakEach)) {
+				state.flags |= Protocol::kSneaking;
+			}
+			if (!wearThen.empty() && elapsed >= WalkArgs::CHANGE) {
+				Net::Send(peer, link, Protocol::Encode(Protocol::Equipment{ 0, wearThen }, Protocol::MessageType::kEquipment), true);
+				std::cout << "gear changed: " << wearThen.size() << " items" << std::endl;
+				wearThen.clear();
 			}
 			if (sayRef && sequence % 90 == 5) {
 				const auto text = std::format("Test line {} - can you hear me?", ++linesSaid);

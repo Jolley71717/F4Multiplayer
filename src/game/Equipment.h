@@ -90,6 +90,13 @@ namespace Equipment
 	// it on. True when that gun was only taken away, its new copy to be given in a later dressing (as WearOnStandIn).
 	bool Apply(RE::Actor* a_puppet, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods);
 
+	// A stand-in of old Fallout 4's core (src/oldgame/Gear.cpp), dressed afresh as Apply does it or over what it wears as
+	// WearOnStandIn does, and true as there. By the engine's own functions alone: no console, and nothing of the mod's other
+	// parts, which do not run there. Every address, slot and field it comes to was read in both games' code (oldgame/Parts.h).
+	// The caller knows its stand-ins; our player and any reference that was not made at runtime are refused here all the
+	// same. Not for grenades or power armor: the caller leaves those out.
+	bool DressByEngine(RE::Actor* a_standIn, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods, bool a_afresh);
+
 	// Dresses a mirrored NPC like its owner's copy as far as its own inventory allows (GearPlan): equips those of
 	// these items it carries, unless one would take off something it wears that they are not. Nothing is given
 	// and nothing taken off (the NPC and its inventory are this game's, and go into its saves), and an actor in a

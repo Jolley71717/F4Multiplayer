@@ -41,6 +41,10 @@ namespace UiPanel
 		constexpr const char* NAME = "F4MPMenu";
 		constexpr const char* MOVIE = "Interface/F4Multiplayer/MPMenu.swf";
 
+		// The mod's own pages, unless SetHost was told otherwise. Written before the menu is registered, so before any thread reads it.
+		Host host{ .press = UiPages::PanelPress, .back = UiPages::PanelBack, .key = UiPages::PanelKey, .typed = UiPages::PanelTyped, .pasted = UiPages::PanelPasted, .opened = UiPages::OpenInPanel, .noMovie = UiPages::Open,
+			.powerArmor = [] { return Equipment::InPowerArmor(RE::PlayerCharacter::GetSingleton()); } };
+
 		// The movie's calls into us (BGSCodeObj in MPMenu.as), by the ID each is mapped with.
 		enum class Code : std::uintptr_t
 		{
@@ -192,12 +196,12 @@ namespace UiPanel
 				case Code::kPressed:
 					{
 						if (a_params.argCount > 1) {
-							UiPages::PanelPress(NumberOf(a_params.args[0]), NumberOf(a_params.args[1]));
+							host.press(NumberOf(a_params.args[0]), NumberOf(a_params.args[1]));
 						}
 					}
 					break;
 				case Code::kClose:
-					MainThread::Post([] { UiPages::PanelBack(); });
+					MainThread::Post([] { host.back(); });
 					break;
 				case Code::kPlaySound:
 					if (a_params.argCount > 0 && a_params.args[0].IsString()) {
@@ -243,7 +247,7 @@ namespace UiPanel
 				const auto scaleform = RE::BSScaleformManager::GetSingleton();
 				if (!scaleform || !scaleform->LoadMovieEx(*this, MOVIE, "root")) {
 					REX::ERROR("UiPanel: {} could not be loaded; is it in Data/Interface? Using message boxes", MOVIE);
-					MainThread::Post([] { UiPages::Open(); });
+					MainThread::Post([] { host.noMovie(); });
 					return;
 				}
 				// Our objects with a size, as shader targets for the renderer (each one's bounds becomes a quad; the movie's root
@@ -292,7 +296,7 @@ namespace UiPanel
 						repeatKey = 0;
 					} else if (NowMs() >= repeatAt.load()) {
 						repeatAt = NowMs() + TYPING_REPEAT_EVERY_MS;
-						MainThread::Post([key, character = repeatCharacter.load()] { UiPages::PanelTyped(key, character); });
+						MainThread::Post([key, character = repeatCharacter.load()] { host.typed(key, character); });
 					}
 				}
 				// Nothing written while the UI is held (UiHold.h): the engine may be releasing the movie. The page waits.
@@ -346,7 +350,7 @@ namespace UiPanel
 					const auto key = a_event->QIDCode();
 					// Ctrl+V: the clipboard goes in the box. Read on the main thread; nothing of it is logged, and it does not repeat.
 					if (key == 'V' && (GetAsyncKeyState(0x11) & 0x8000) != 0) {
-						MainThread::Post([] { UiPages::PanelPasted(); });
+						MainThread::Post([] { host.pasted(); });
 						return;
 					}
 					const auto character = key == UiKeyNames::ENTER || key == UiKeyNames::ESCAPE || key == UiKeyNames::TAB ? 0 : CharacterOf(key);
@@ -354,7 +358,7 @@ namespace UiPanel
 						repeatKey = key;
 						repeatCharacter = character;
 						repeatAt = NowMs() + TYPING_REPEAT_DELAY_MS;
-						MainThread::Post([key, character] { UiPages::PanelTyped(key, character); });
+						MainThread::Post([key, character] { host.typed(key, character); });
 						return;
 					}
 				}
@@ -380,7 +384,7 @@ namespace UiPanel
 					}
 					if (capturing && (keyboard || (mouse && UiKeyNames::FromMouse(a_event->QIDCode()) != 0))) {
 						capturing = false;
-						MainThread::Post([keyboard, code = a_event->QIDCode()] { UiPages::PanelKey(keyboard, code); });
+						MainThread::Post([keyboard, code = a_event->QIDCode()] { host.key(keyboard, code); });
 						return;
 					}
 					// The key that opened it closes it, from any page. UiPages::Frame sees the panel gone and tidies up.
@@ -400,7 +404,7 @@ namespace UiPanel
 					constexpr std::uint32_t PAD_B = 0x2000;  // XInput's B
 					if ((keyboard && (a_event->QIDCode() == UiKeyNames::ESCAPE || a_event->QIDCode() == UiKeyNames::TAB)) || (gamepad && a_event->QIDCode() == PAD_B)) {
 						RE::UIUtils::PlayMenuSound("UIMenuCancel");
-						MainThread::Post([] { UiPages::PanelBack(); });
+						MainThread::Post([] { host.back(); });
 						return;
 					}
 				}
@@ -521,7 +525,7 @@ namespace UiPanel
 				return true;
 			}
 			REX::ERROR("UiPanel: {} is not in Data; using message boxes", MOVIE);
-			MainThread::Post([] { UiPages::Open(); });
+			MainThread::Post([] { host.noMovie(); });
 			return false;
 		}
 
@@ -548,8 +552,13 @@ namespace UiPanel
 			if (const auto queue = RE::UIMessageQueue::GetSingleton()) {
 				queue->AddMessage(NAME, RE::UI_MESSAGE_TYPE::kShow);
 			}
-			UiPages::OpenInPanel();
+			host.opened();
 		}
+	}
+
+	void SetHost(const Host& a_host)
+	{
+		host = a_host;
 	}
 
 	void Register()
@@ -580,7 +589,7 @@ namespace UiPanel
 			return;
 		}
 		SetPlayerControls(false);
-		lookColor = Equipment::InPowerArmor(RE::PlayerCharacter::GetSingleton()) ? POWER_ARMOR_COLOR : ReadHudColor();
+		lookColor = host.powerArmor() ? POWER_ARMOR_COLOR : ReadHudColor();
 		Show(0.0f, 0.0f, 0.0f, CENTERED_BOX_HEIGHT, true);
 	}
 
@@ -629,11 +638,11 @@ namespace UiPanel
 	{
 		MainThread::Assert("UiPanel::EscPressed");
 		if (capturing.exchange(false)) {
-			UiPages::PanelKey(true, UiKeyNames::ESCAPE);
+			host.key(true, UiKeyNames::ESCAPE);
 			return;
 		}
 		RE::UIUtils::PlayMenuSound("UIMenuCancel");
-		UiPages::PanelBack();
+		host.back();
 	}
 
 	void OnHudAdvance(RE::IMenu* a_hud)

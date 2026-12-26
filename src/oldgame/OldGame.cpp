@@ -5,6 +5,7 @@
 #include "IniFile.h"
 #include "JoinProof.h"
 #include "Log.h"
+#include "MainThread.h"
 #include "Name.h"
 #include "NestedPump.h"
 #include "Platform.h"
@@ -13,16 +14,23 @@
 #include "Startup.h"
 #include "Text.h"
 #include "WelcomeGate.h"
+#include "game/DrawMatch.h"
 #include "game/Hud.h"
 #include "game/MirrorGait.h"
+#include "game/MoveSync.h"
 #include "game/StateBuffer.h"
+#include "game/UiAddressEntry.h"
 #include "game/WeaponOut.h"
 #include "net/Identity.h"
 #include "net/NameChoice.h"
 #include "net/NetClient.h"
 #include "net/Refusals.h"
+#include "oldgame/Activate.h"
 #include "oldgame/Engine.h"
+#include "oldgame/Gear.h"
+#include "oldgame/Menu.h"
 #include "oldgame/OldGameRules.h"
+#include "oldgame/Parts.h"
 
 #include <Windows.h>
 
@@ -40,6 +48,7 @@ namespace OldGame
 		using namespace std::chrono_literals;
 
 		constexpr auto          SEND_INTERVAL = 33ms;
+		constexpr auto          GEAR_INTERVAL = 1s;  // between two looks at what our player wears
 		constexpr auto          RECONNECT_DELAY = 5s;
 		constexpr auto          FRAME_GAP = 4ms;      // at most one frame's work in this long (the driver ticks every millisecond)
 		constexpr auto          REPOST_AFTER = 2s;    // a frame message that got lost
@@ -58,7 +67,9 @@ namespace OldGame
 			StateBuffer::Buffer states;
 			RE::ObjectRefHandle actor;
 			std::uint32_t       formId = 0;
+			std::string         shownName;  // what the stand-in is called in the game
 			OldGameRules::Legs  legs;
+			Gear::Worn          worn;
 			Clock::time_point   nextIdle{};
 			Clock::time_point   nextTry{};
 		};
@@ -103,6 +114,14 @@ namespace OldGame
 		Clock::time_point savingSince{};    // a save under way, or zero
 		Clock::time_point nextConnect{};
 		Clock::time_point nextSend{};
+		Clock::time_point nextGear{};
+		std::optional<Protocol::Equipment> toldGear;  // what the others in this session were told our player wears
+		std::string       target;             // the server to be in: the ini's, or one joined from the menu
+		bool              fromMenu = false;   // that one is kept among the recent addresses once it lets us in
+		bool              menuOn = false;     // the parts beside the core, set at load
+		bool              namesOn = false;
+		bool              useKeyOn = false;
+		bool              gearOn = false;
 		RE::NiPoint3      lastPosition;
 		Clock::time_point lastPositionAt{};
 
@@ -165,6 +184,8 @@ namespace OldGame
 			if (const auto ref = a_friend.actor.get(); ref && ref->GetFormID() == a_friend.formId) {
 				ref->Disable();
 				graves.push_back({ a_friend.actor, a_friend.formId, a_now });
+			} else {
+				Activate::Remove(a_friend.formId);
 			}
 			a_friend.actor = {};
 			a_friend.formId = 0;
@@ -176,6 +197,7 @@ namespace OldGame
 			std::erase_if(graves, [&](const Grave& a_grave) {
 				const auto ref = a_grave.actor.get();
 				if (!ref || ref->GetFormID() != a_grave.formId) {
+					Activate::Remove(a_grave.formId);  // the number may be another's by now
 					return true;
 				}
 				if (a_now - a_grave.since < DELETE_AFTER || ref->Get3D()) {
@@ -183,6 +205,7 @@ namespace OldGame
 				}
 				ref->SetDelete(true);
 				Engine::ClearChanges(a_grave.formId);  // marking it deleted made a record of the change
+				Activate::Remove(a_grave.formId);
 				return true;
 			});
 		}
@@ -235,6 +258,11 @@ namespace OldGame
 			a_friend.formId = actor->GetFormID();
 			a_friend.legs = {};
 			a_friend.nextIdle = {};
+			a_friend.shownName.clear();
+			Gear::Placed(a_friend.worn);
+			if (const auto placedFrom = actor->GetObjectReference(); useKeyOn && placedFrom) {
+				Activate::Add(a_friend.formId, *placedFrom);
+			}
 			Settle(*actor, a_friend, a_now);
 			REX::INFO("Old game: player {}'s stand-in is {:08X}", a_id, a_friend.formId);
 		}
@@ -249,8 +277,14 @@ namespace OldGame
 			const float speed = std::clamp(a_state.speed, 0.0f, OldGameRules::JUMPED);
 			const bool  moving = speed >= OldGameRules::MOVING;
 			const float direction = moving ? Protocol::UnpackDirection(a_state.direction) : 0.0f;
+			// Crouched with the weapon away, the Speed their own graph plays at that pace (Gait::GraphSpeed), or the legs all
+			// but stop.
+			const bool  sneaking = (a_state.flags & Protocol::kSneaking) != 0;
+			const auto  weapon = DrawMatch::StateOf(std::to_underlying(static_cast<const RE::ActorState&>(a_actor).weaponState));
+			const bool  weaponAway = weapon == DrawMatch::State::kSheathed || weapon == DrawMatch::State::kWantToDraw;
+			const float graphSpeed = moving ? Gait::GraphSpeed(speed, Gait::OwnersSneak(true, false, true, sneaking, weaponAway)) : 0.0f;
 			if (const auto process = a_actor.currentProcess; process && process->middleHigh) {
-				process->middleHigh->desiredSpeed = moving ? speed : 0.0f;
+				process->middleHigh->desiredSpeed = graphSpeed;
 				process->middleHigh->rotation.z = direction * 2.0f * std::numbers::pi_v<float>;
 			}
 			if (!a_actor.Get3D()) {
@@ -262,15 +296,16 @@ namespace OldGame
 			static const RE::BSFixedString& moveStart = *new RE::BSFixedString{ "moveStart" };
 			static const RE::BSFixedString& moveStop = *new RE::BSFixedString{ "moveStop" };
 			const auto graph = static_cast<RE::IAnimationGraphManagerHolder*>(&a_actor);
-			graph->SetGraphVariableFloat(speedVar, moving ? speed : 0.0f);
+			graph->SetGraphVariableFloat(speedVar, graphSpeed);
 			graph->SetGraphVariableFloat(directionVar, direction);
 
 			// The gait and the stance, which a graph enters by its sync variables and nothing else tells it (as
-			// Puppets::DriveAnimation has it for 1.11): walk or run, standing, facing the way it goes. Set before the start.
+			// Puppets::DriveAnimation has it for 1.11): walk or run, standing or crouched, facing the way it goes. Set before the start.
 			auto&      legs = a_friend.legs;
 			const bool otherGait = legs.Pace(speed, a_state.moveMode, a_now);
 			static const RE::BSFixedString& gaitVar = *new RE::BSFixedString{ MirrorGait::GAIT_VARIABLE };
 			static const RE::BSFixedString& weaponGaitVar = *new RE::BSFixedString{ MirrorGait::WEAPON_GAIT_VARIABLE };
+			static const RE::BSFixedString& sneakGaitVar = *new RE::BSFixedString{ MirrorGait::SNEAK_GAIT_VARIABLE };
 			static const RE::BSFixedString& inSneakVar = *new RE::BSFixedString{ "iIsInSneak" };
 			static const RE::BSFixedString& idleVar = *new RE::BSFixedString{ MirrorGait::IDLE_VARIABLE };
 			static const RE::BSFixedString& walkRate = *new RE::BSFixedString{ MirrorGait::WALK_RATE };
@@ -279,7 +314,8 @@ namespace OldGame
 			static const RE::BSFixedString& weaponRunRate = *new RE::BSFixedString{ MirrorGait::WEAPON_RUN_RATE };
 			graph->SetGraphVariableInt(gaitVar, Gait::SyncValue(legs.gait));
 			graph->SetGraphVariableInt(weaponGaitVar, Gait::WeaponState(legs.gait));
-			graph->SetGraphVariableInt(inSneakVar, 0);
+			graph->SetGraphVariableInt(sneakGaitVar, Gait::WeaponState(legs.gait));
+			graph->SetGraphVariableInt(inSneakVar, sneaking ? 1 : 0);
 			graph->SetGraphVariableInt(idleVar, moving ? 1 : 0);
 			if (moving) {
 				graph->SetGraphVariableFloat(walkRate, Gait::Playback(legs.gaitSpeed, Gait::WALK_CLIP));
@@ -289,9 +325,13 @@ namespace OldGame
 			}
 			const auto tell = legs.Next(speed, a_now);
 			if (tell != OldGameRules::Legs::Tell::kNothing) {
-				graph->NotifyAnimationGraphImpl(tell == OldGameRules::Legs::Tell::kStart ? moveStart : moveStop);
+				if (tell == OldGameRules::Legs::Tell::kStart && sneaking) {
+					static const RE::BSFixedString& setOff = *new RE::BSFixedString{ MoveSync::NamesOf(MoveSync::Event::kStart, true).first };
+					graph->NotifyAnimationGraphImpl(setOff);  // what the weapon-away crouch sets off on, moveStart does not (MoveSync.h)
+				}
+				graph->NotifyAnimationGraphImpl(moving ? moveStart : moveStop);
 			}
-			if (tell == OldGameRules::Legs::Tell::kStart || (moving && otherGait)) {
+			if (moving && (tell != OldGameRules::Legs::Tell::kNothing || otherGait)) {
 				static const RE::BSFixedString& walk = *new RE::BSFixedString{ Gait::Event(Gait::Kind::kWalk) };
 				static const RE::BSFixedString& run = *new RE::BSFixedString{ Gait::Event(Gait::Kind::kRun) };
 				static const RE::BSFixedString& weaponWalk = *new RE::BSFixedString{ Gait::WeaponEvent(Gait::Kind::kWalk) };
@@ -299,6 +339,17 @@ namespace OldGame
 				const bool                      walks = legs.gait == Gait::Kind::kWalk;
 				graph->NotifyAnimationGraphImpl(walks ? walk : run);  // the graph in use takes its own one and refuses the other
 				graph->NotifyAnimationGraphImpl(walks ? weaponWalk : weaponRun);
+				if (sneaking && (otherGait || tell == OldGameRules::Legs::Tell::kStart)) {
+					static const RE::BSFixedString& sneakWalk = *new RE::BSFixedString{ Gait::SneakEvent(Gait::Kind::kWalk) };
+					static const RE::BSFixedString& sneakRun = *new RE::BSFixedString{ Gait::SneakEvent(Gait::Kind::kRun) };
+					graph->NotifyAnimationGraphImpl(walks ? sneakWalk : sneakRun);
+				}
+			}
+			// After the legs, so a crouch taken on the move goes on moving (iSyncIdleLocomotion above).
+			if (legs.Stance(sneaking, a_now)) {
+				static const RE::BSFixedString& sneakStart = *new RE::BSFixedString{ "sneakStart" };
+				static const RE::BSFixedString& sneakStop = *new RE::BSFixedString{ "sneakStop" };
+				graph->NotifyAnimationGraphImpl(sneaking ? sneakStart : sneakStop);
 			}
 		}
 
@@ -312,6 +363,7 @@ namespace OldGame
 				auto       actor = ActorOf(ref);
 				if (other.formId != 0 && (!actor || actor->GetFormID() != other.formId)) {
 					REX::INFO("Old game: player {}'s stand-in {:08X} is gone (its cell unloaded)", id, other.formId);
+					Activate::Remove(other.formId);
 					other.actor = {};
 					other.formId = 0;
 					actor = nullptr;
@@ -323,6 +375,14 @@ namespace OldGame
 					Place(id, other, at->state, a_now);
 				} else {
 					Settle(*actor, other, a_now);
+					// As RemotePlayers names one on the current game: what the crosshair says over it.
+					if (namesOn && other.shownName != other.name && actor->extraList) {
+						actor->extraList->SetOverrideName(other.name.c_str());
+						other.shownName = other.name;
+					}
+					if (gearOn) {
+						Gear::Frame(*actor, other.worn, (at->state.flags & Protocol::kWeaponDrawn) != 0, a_now);
+					}
 					Move(*actor, other, at->state, a_now);
 				}
 			}
@@ -397,9 +457,14 @@ namespace OldGame
 					}
 					welcomed = true;
 					localId = msg->playerId;
+					toldGear.reset();
+					nextGear = {};
 					refusals.Clear();
 					REX::INFO("Old game: in the session as player {}", localId);
 					Notify("session.connected_own");
+					if (std::exchange(fromMenu, false)) {
+						Config::RememberAddress(target);
+					}
 					if (InWorld()) {
 						// For a test with one player: what F4MPBot is started with to walk beside them (docs/OLDGEN.md).
 						const auto spot = SpotOf(*Player());
@@ -485,6 +550,13 @@ namespace OldGame
 					}
 				}
 				break;
+			case MessageType::kPlayerEquipment:
+				if (auto msg = Protocol::DecodeEquipment(a_data)) {
+					if (const auto it = friends.find(msg->playerId); it != friends.end()) {
+						StandInGear::Report(it->second.worn.gear, std::move(msg->items), std::move(msg->mods));
+					}
+				}
+				break;
 			default:
 				break;
 			}
@@ -539,11 +611,51 @@ namespace OldGame
 				removed = true;
 				Notify("session.server_unproven");
 			}
-			const auto& address = Config::Get().serverAddress;
-			if (!removed && !address.empty() && client->GetStatus() == ClientConnection::Status::kDisconnected && a_now >= nextConnect && InWorld()) {
+			if (!removed && !target.empty() && client->GetStatus() == ClientConnection::Status::kDisconnected && a_now >= nextConnect && InWorld()) {
 				nextConnect = a_now + RECONNECT_DELAY;
-				client->Connect(address, Config::Get().port);
+				client->Connect(target, Config::Get().port);
 			}
+		}
+
+		// ---- what the menu asks (Menu::Core) ----
+
+		// Out of the session, or of the try to get into one, and not back by itself.
+		void Leave()
+		{
+			client->Disconnect();
+			client->Poll();  // what came of it is no news
+			removed = true;
+			unproven = false;
+			fromMenu = false;
+			if (std::exchange(welcomed, false)) {
+				REX::INFO("Old game: left the session from the menu");
+				Notify("session.disconnected");
+			}
+			OnDisconnected(ClientConnection::Failure::kNone, Clock::now());
+		}
+
+		void Join(std::string a_address)
+		{
+			Leave();
+			REX::INFO("Old game: joining an address from the menu");  // never the address
+			target = std::move(a_address);
+			fromMenu = target != Config::Get().serverAddress;
+			removed = false;
+			failureTold = false;
+			refusals.Clear();
+			nextConnect = {};
+		}
+
+		Menu::Facts Now()
+		{
+			Menu::Facts facts;
+			facts.active = !removed && !target.empty();
+			const std::string_view key = !facts.active ? "party.not_in_session" : welcomed ? "menu.in_session" : client->GetStatus() == ClientConnection::Status::kConnected ? "menu.connected" : "menu.connecting";
+			facts.status = facts.active ? Text::Format(key, { { "address", UiAddressEntry::Masked(target, Config::Get().port) } }) : Text::Get(key);
+			for (const auto& [id, other] : friends) {
+				facts.players.push_back(other.name);
+			}
+			return facts;
 		}
 
 		void SendOurState(Clock::time_point a_now)
@@ -603,6 +715,19 @@ namespace OldGame
 			}
 			if (state.IsFinite()) {
 				client->Send(Protocol::Encode(state), false);
+			}
+		}
+
+		void SendOurGear(Clock::time_point a_now)
+		{
+			if (!gearOn || !welcomed || a_now < nextGear) {
+				return;
+			}
+			nextGear = a_now + GEAR_INTERVAL;
+			if (auto news = Gear::News(toldGear)) {
+				client->Send(Protocol::Encode(*news, Protocol::MessageType::kEquipment), true);
+				REX::INFO("Old game: told the others what our player wears ({} items)", news->items.size());
+				toldGear = std::move(news);
 			}
 		}
 
@@ -670,6 +795,8 @@ namespace OldGame
 				hand(grave.actor, grave.formId);
 			}
 			graves.clear();
+			Activate::Clear();
+			Gear::BeforeLoad();
 		}
 
 		// ---- the frame ----
@@ -689,8 +816,13 @@ namespace OldGame
 			}
 			if (InWorld()) {
 				SendOurState(now);
+				SendOurGear(now);
 			}
 			Network(now);
+			if (menuOn) {
+				MainThread::RunPosted();  // what the panel hands over from the game's own menu update and input
+				Menu::Frame(InWorld());
+			}
 			if (!InWorld()) {
 				return;
 			}
@@ -837,8 +969,12 @@ namespace OldGame
 			case F4SE::MessagingInterface::kGameDataReady:
 				Locked("the game's data", [] {
 					ReadLoadOrder();
-					if (Config::Get().serverAddress.empty()) {
-						REX::WARN("Old game: sServerAddress is empty in F4Multiplayer.ini, so there is no server to join");
+					target = Config::Get().serverAddress;
+					if (target.empty()) {
+						REX::WARN("Old game: sServerAddress is empty in F4Multiplayer.ini{}", menuOn ? ", so a server is joined from the menu" : ", so there is no server to join");
+					}
+					if (menuOn) {
+						Menu::Install({ .now = Now, .join = Join, .leave = Leave });
 					}
 					if (!FrameDriver::Start(Tick, Done)) {
 						ended = true;
@@ -864,6 +1000,24 @@ namespace OldGame
 			default:
 				break;
 			}
+		}
+	}
+
+	namespace
+	{
+		// Whether a part runs: it is meant to, and the installed Address Library has all it needs. Logged either way.
+		bool Starts(const OldGameRules::Part& a_part)
+		{
+			auto why = std::string{ a_part.why };
+			bool on = a_part.on;
+			for (const auto& need : a_part.needs) {
+				if (on && !Runtime::TryAddress(REL::ID{ need.id, need.current, need.current })) {
+					on = false;
+					why = std::format("this Address Library lacks {} ({})", need.name, need.id);
+				}
+			}
+			REX::INFO("Old game: {} {}{}{}{}", on ? "ON " : "OFF", a_part.what, on ? "" : " (", on ? "" : why, on ? "" : ")");
+			return on;
 		}
 	}
 
@@ -902,7 +1056,15 @@ namespace OldGame
 			return false;
 		}
 		for (const auto& part : OldGameRules::PARTS) {
-			REX::INFO("Old game: {} {}{}{}{}", part.on ? "ON " : "OFF", part.what, part.on ? "" : " (", part.why, part.on ? "" : ")");
+			const bool on = Starts(part);
+			menuOn = menuOn || (on && part.needs.data() == OldGameRules::MENU.data());
+			namesOn = namesOn || (on && part.needs.data() == OldGameRules::NAME_TAGS.data());
+			useKeyOn = useKeyOn || (on && part.needs.data() == OldGameRules::USE_KEY.data());
+			gearOn = gearOn || (on && part.needs.data() == OldGameRules::GEAR.data());
+		}
+		if (gearOn && !useKeyOn) {
+			gearOn = false;  // or a player who sneaks could pick a stand-in's pockets, and keep a friend's gear
+			REX::WARN("Old game: stand-ins' clothes and weapons are off too, because the use key can't be kept from them");
 		}
 		Config::Load();
 		Text::Load();

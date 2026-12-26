@@ -5,10 +5,15 @@
 #include "SourceTree.h"
 #include "StartupCheck.h"
 #include "oldgame/OldGameRules.h"
+#include "oldgame/Parts.h"
 
 #include <cmath>
+#include <format>
+#include <fstream>
 #include <limits>
 #include <numbers>
+#include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -146,6 +151,7 @@ TEST("old game: only what the core handles is heard")
 	CHECK(OldGameRules::Hears(MT::kPasswordProof));
 	CHECK(OldGameRules::Hears(MT::kPlayerStates));
 	CHECK(OldGameRules::Hears(MT::kPlayerLoading));
+	CHECK(OldGameRules::Hears(MT::kPlayerEquipment));
 	CHECK(!OldGameRules::Hears(MT::kWorldState));
 	CHECK(!OldGameRules::Hears(MT::kActorDied));
 	CHECK(!OldGameRules::Hears(MT::kQuestStage));
@@ -195,7 +201,7 @@ TEST("old game: the legs are told once as they start or stop, and again now and 
 	CHECK(legs.Next(0.0f, start + 100ms) == Tell::kNothing);
 	CHECK(legs.Next(200.0f, start + 200ms) == Tell::kStart);
 	CHECK(legs.Next(200.0f, start + 300ms) == Tell::kNothing);
-	CHECK(legs.Next(200.0f, start + 2300ms) == Tell::kStart);
+	CHECK(legs.Next(200.0f, start + 2300ms) == Tell::kStillMoving);
 	CHECK(legs.Next(0.0f, start + 2400ms) == Tell::kStop);
 	CHECK(legs.Next(std::numeric_limits<float>::quiet_NaN(), start + 2500ms) == Tell::kNothing);  // no speed: standing
 }
@@ -215,6 +221,86 @@ TEST("old game: the legs walk or run by the friend's pace, and a new body's grap
 	CHECK(legs.Pace(100.0f, Gait::MOVE_WALKING, start + 2100ms));  // the friend's own game says walking
 	CHECK(legs.gait == Gait::Kind::kWalk);
 	CHECK(OldGameRules::Legs{}.Next(100.0f, start) == OldGameRules::Legs::Tell::kStart);  // a new body is told, whatever the last one was
+}
+
+TEST("old game: a stand-in crouches and stands up as its friend does, and a new body is told which")
+{
+	OldGameRules::Legs legs;
+	const auto         start = OldGameRules::Clock::now();
+	CHECK(legs.Stance(false, start));  // a new body: upright, whatever it was built with
+	CHECK(!legs.Stance(false, start + 100ms));
+	CHECK(legs.Stance(true, start + 200ms));
+	CHECK(legs.sneaking);
+	CHECK(!legs.Stance(true, start + 300ms));
+	CHECK(legs.Stance(true, start + 2300ms));  // told again, in case the graph refused it
+	CHECK(legs.Stance(false, start + 2400ms));
+	CHECK(!legs.sneaking);
+	legs = {};
+	CHECK(legs.Stance(true, start + 2500ms));  // placed while they crouch
+}
+
+TEST("old game: every address a part needs was read in both games' code")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);  // run the tests from the repository or its build folder
+	std::ifstream           file(*root / "tools/oldgen/read.tsv");
+	std::set<std::pair<std::uint64_t, std::uint64_t>> read;
+	for (std::string line; std::getline(file, line);) {
+		std::uint64_t      current = 0;
+		std::uint64_t      old = 0;
+		std::istringstream fields(line);
+		if (fields >> current >> old) {
+			read.emplace(old, current);
+		}
+	}
+	REQUIRE(read.size() > 40u);
+	int needs = 0;
+	for (const auto& part : OldGameRules::PARTS) {
+		CHECK(part.on || part.needs.empty());
+		for (const auto& need : part.needs) {
+			++needs;
+			if (!read.contains({ need.id, need.current })) {
+				Test::Fail(__FILE__, __LINE__, std::format("{} ({}) is needed by a part that is on and is not in tools/oldgen/read.tsv", need.name, need.id));
+			}
+		}
+	}
+	CHECK(needs > 50);
+}
+
+TEST("old game: the menu offers an address once")
+{
+	using List = std::vector<std::string>;
+	const auto others = [](std::string_view a_own, const List& a_recent) { return OldGameRules::OtherAddresses(a_own, a_recent, 7779); };
+	CHECK((others("127.0.0.1", { "127.0.0.1", "10.0.0.2" }) == List{ "10.0.0.2" }));
+	CHECK((others("127.0.0.1", { "127.0.0.1:7779", "127.0.0.1:7780" }) == List{ "127.0.0.1:7780" }));  // the ini's port
+	CHECK((others("Example.org:7779", { "example.org" }).empty()));
+	CHECK((others("", { "example.org", "example.org:7779", "10.0.0.2" }) == List{ "example.org", "10.0.0.2" }));
+	CHECK(others("127.0.0.1", {}).empty());
+}
+
+TEST("old game: the menu key counts as it goes down, not while it is held or as the game starts")
+{
+	OldGameRules::KeyPress key;
+	CHECK(!key.Look(true));  // held as the first look is taken
+	CHECK(!key.Look(false));
+	CHECK(key.Look(true));
+	CHECK(!key.Look(true));
+	CHECK(!key.Look(false));
+}
+
+TEST("old game: Esc closes the menu a look after it comes up, and only if it went down with the menu open")
+{
+	OldGameRules::EscWatch esc;
+	CHECK(!esc.Look(true, true));
+	CHECK(!esc.Look(false, true));
+	CHECK(esc.Look(false, true));
+	CHECK(!esc.Look(false, true));  // once
+	CHECK(!esc.Look(true, false));  // down in play, and the menu opened under it
+	CHECK(!esc.Look(false, true));
+	CHECK(!esc.Look(false, true));
+	CHECK(!esc.Look(true, true));
+	CHECK(!esc.Look(false, true));
+	CHECK(!esc.Look(false, false));  // closed by something else meanwhile
 }
 
 TEST("old game: every part that is off says why")

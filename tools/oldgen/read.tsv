@@ -1,5 +1,5 @@
 # Addresses read in both games' code, side by side, and found to do the same. Unlike map.tsv's these are checked, by reading only.
-# "core" is used on the old game (src/oldgame/Engine.h). The others belong to parts that do not run there yet.
+# "core" is used on the old game (src/oldgame/Engine.h). "menu", "names", "use key" and "gear" are its parts (src/oldgame/Parts.h). The others are not used there yet.
 ae_id	og_id	name	use
 2698043	756304	Main singleton	core
 4798212	412034	PlayerCharacter singleton	core
@@ -30,7 +30,7 @@ ae_id	og_id	name	use
 2190653	328650	OVERRIDE_ESSENTIAL	
 2190654	408037	the protected one's twin of OVERRIDE_ESSENTIAL	
 2190936	877089	GET_EXTRA_DATA (ExtraDataList::GetExtraData), a leftover before	
-2194757	933667	POWER_ARMOR_DEFAULT_FRAME	
+2194757	933667	PowerArmor::GetDefaultFrame	gear
 2194890	550908	Workshop::GetHappinessTarget	
 2209078	746800	LEGENDARY_MULTS	
 2224723	540497	VATSMenu::AdvanceMovie, a leftover before. The old one calls the work the new one has inlined	
@@ -46,3 +46,81 @@ ae_id	og_id	name	use
 2227138	337600	MenuTopicManager's reset	
 2227664	296379	RadioManager::RegisterRadioReceiver	
 2277764	597770	the scene object a pick hit, by the hit handed to it (not bhkPickData::GetNiAVObject of the library, 2277763)	
+4796314	548587	UI::Singleton	menu
+2284766	1519575	UI::RegisterMenu	menu
+4796377	82123	UIMessageQueue::Singleton	menu
+2284929	1182019	UIMessageQueue::AddMessage	menu
+4796889	106578	BSScaleformManager::Singleton	menu
+4494254	206895	BSScaleformManager::InitMovieViewport	menu
+2667999	454316	BSScaleformManager::FileUncacheOnMenuOpen	menu
+2268797	40925	BSSystemFileStreamer::UncacheAll	menu
+2287415	67637	SWFToCodeFunctionHandler::RegisterCodeObject	menu
+2284723	912291	GFx::Loader::CreateMovie	menu
+2287230	404814	GFx::Movie::Release	menu
+2286078	788691	GFx::Value::HasMember	menu
+4494126	1517430	GFx::Value::GetMember	menu
+2286589	1360149	GFx::Value::SetMember	menu
+2286101	655847	GFx::Value::Invoke	menu
+2286424	1330475	GFx::Value::PushBack	menu
+2286228	244786	GFx::Value::ObjectAddRef	menu
+2286229	856221	GFx::Value::ObjectRelease	menu
+2707353	939898	Memory::GetGlobalHeap	menu
+2287392	1241790	IMenu::ShouldHandleEvent	menu
+2287379	937304	IMenu::PassesRenderConditionText	menu
+2287375	964859	IMenu::OnSetSafeRect	menu
+2287395	150211	IMenu::ProcessScaleformEvent	menu
+2287374	1071829	IMenu::RefreshPlatform	menu
+2223204	1367353	GameMenuBase::SetIsTopButtonBar	menu
+2223205	1274450	GameMenuBase::OnMenuDisplayStateChanged	menu
+2223200	863029	GameMenuBase::CacheShaderFXQuadsForRenderer_Impl	menu
+2223201	65166	GameMenuBase::TransferCachedShaderFXQuadsForRenderer	menu
+2223202	1554334	GameMenuBase::SetViewportRect	menu
+2223203	583584	GameMenuBase::AppendShaderFXInfos	menu
+2287015	1065592	BSGFxObject::AcquireFlashObjectByPath	menu
+2287033	848563	BSGFxShaderFXTarget::ProcessEvent	menu
+2287021	544646	BSGFxShaderFXTarget::AppendShaderFXInfos	menu
+2287029	783104	BSGFxShaderFXTarget::CreateAndSetFiltersToColor2	menu
+2287027	876001	BSGFxShaderFXTarget::CreateAndSetFiltersToHUD	menu
+2287022	278402	BSGFxShaderFXTarget::EnableShadedBackground	menu
+2707340	421543	ApplyColorUpdateEvent::GetEventSource	menu
+2249707	1227993	UIUtils::PlayMenuSound	menu
+4796297	781703	BSInputEnableManager::Singleton	menu
+2268244	537494	BSInputEnableManager::AllocateNewLayer	menu
+2268263	1432984	BSInputEnableManager::EnableUserEvent	menu
+2268265	1419268	BSInputEnableManager::EnableOtherEvent	menu
+2268272	659989	BSInputEnableLayer::DecRef	menu
+4799307	325206	ControlMap::Singleton	menu
+4491359	1270079	ControlMap::SetTextEntryMode	menu
+4799306	544871	PlayerControls::Singleton	menu
+2703234	767844	INIPrefSettingCollection::Singleton	menu
+2704108	791183	INISettingCollection::Singleton	menu
+2192245	1425657	BSSpinLock::lock	menu
+4471522	343176	MemoryManager::Singleton	menu
+2267872	652767	MemoryManager::Allocate	menu
+2267874	1582181	MemoryManager::Deallocate	menu
+2190167	222303	ExtraDataList::SetOverrideName	names
+4798287	1174340	ActorEquipManager::Singleton	gear
+2231392	988029	ActorEquipManager::EquipObject	gear
+2231395	1292493	ActorEquipManager::UnequipObject	gear
+2231406	1207145	ActorEquipManager: the slot an item goes in, when none is named	gear
+2200949	78185	TESObjectREFR::AddInventoryItem	gear
+2190088	1329859	ExtraDataList::Ctor	gear
+2197563	1095748	BGSObjectInstance::ctor	gear
+2189025	1191757	BGSObjectInstanceExtra::AddMod	gear
+2189244	147297	BGSMod::Template::Items::CreateInstanceDataForObjectAndExtra	gear
+2198325	113585	TESBoundObject::ApplyMods	gear
+842040	842040	BSExtraData[0]	gear
+137209	137209	BGSObjectInstanceExtra[0]	gear
+179124	179124	ExtraInstanceData[0]	gear
+4796465	422985	TESForm::AllForms	gear
+4796476	691815	TESForm::AllFormsMapLock	gear
+2193103	1376557	TESForm::GetFile	gear
+2194744	256520	PowerArmor::GetFrameKeyword	gear
+2267897	1573164	BSReadWriteLock::lock_read	gear
+2267898	336186	BSReadWriteLock::lock_write	gear
+2230239	522078	Actor::RemoveItem	gear
+2229672	645986	Actor::DrawWeaponMagicHands	gear
+2231459	1447316	ActorState::SetWeaponState	gear
+2207441	131472	TESNPC::Activate	use key
+2207443	205117	TESNPC::GetActivateText	use key
+4471693	407804	BSStringT::Set	use key

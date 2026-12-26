@@ -47,8 +47,8 @@ namespace Equipment
 	namespace
 	{
 		constexpr REL::ID POWER_ARMOR_FURNITURE_KEYWORD{ 2194741 };  // PowerArmor::GetFurnitureKeyword
-		constexpr REL::ID POWER_ARMOR_FRAME_KEYWORD{ 2194744 };      // PowerArmor::GetFrameKeyword (+374890)
-		constexpr REL::ID POWER_ARMOR_DEFAULT_FRAME{ 2194757 };      // PowerArmor::GetDefaultFrame (+374AB0)
+		constexpr REL::ID POWER_ARMOR_FRAME_KEYWORD{ 256520, 2194744, 2194744 };  // PowerArmor::GetFrameKeyword (+374890)
+		constexpr REL::ID POWER_ARMOR_DEFAULT_FRAME{ 933667, 2194757, 2194757 };  // PowerArmor::GetDefaultFrame (+374AB0)
 		constexpr REL::ID POWER_ARMOR_RACE{ 2194755 };               // PowerArmor::GetPowerArmorRace (+374A70)
 		// The engine's send of the load event (+52D9A0). It puts (formID, loaded) in a TESObjectLoadedEvent and sends it
 		// through the event's source (+5324D0, ID 2201853). TESObjectREFR::MoveRefToNewSpace (+514F80, ID 2201149) calls
@@ -119,6 +119,13 @@ namespace Equipment
 		{
 			static const Runtime::Feature feature{ "Equipment: power armor", { POWER_ARMOR_FURNITURE_KEYWORD, POWER_ARMOR_FRAME_KEYWORD, POWER_ARMOR_DEFAULT_FRAME,
 				POWER_ARMOR_RACE, POWER_ARMOR_FRAME_PICK, SWITCH_INTO_POWER_ARMOR, GET_POWER_ARMOR_HANDLE, SET_OWNER } };
+			return feature.On();
+		}
+
+		// What tells the frame's own item from other armor (IsFrameItem). Read in old Fallout 4's code too, unlike the rest.
+		bool FrameItemKnown()
+		{
+			static const Runtime::Feature feature{ "Equipment: the power armor frame's item", { POWER_ARMOR_FRAME_KEYWORD, POWER_ARMOR_DEFAULT_FRAME } };
 			return feature.On();
 		}
 
@@ -742,7 +749,8 @@ namespace Equipment
 		// the engine's sound for each piece: 15 copies dressed at once made 41 equips in 10 s in a friend's game (the rig,
 		// 2026-11-29), the clicking that makes players quit. Applied now when the engine takes it, else queued (still without
 		// its sound), landing a moment later (RolledGear::Landing). False when it holds none, or the engine refused both.
-		bool EquipQuietly(RE::Actor* a_actor, std::uint32_t a_item)
+		// a_ownSlot: the slot is the weapon's own. Without it the engine picks it itself, from the same item (By::kEngine).
+		bool EquipQuietly(RE::Actor* a_actor, std::uint32_t a_item, bool a_ownSlot = true)
 		{
 			const auto manager = RE::ActorEquipManager::GetSingleton();
 			const auto stack = manager ? FindStackOf(a_actor, a_item, false) : std::nullopt;
@@ -750,7 +758,7 @@ namespace Equipment
 				return false;
 			}
 			const RE::BGSObjectInstance instance{ stack->object, stack->data.get() };
-			const auto                  slot = EquipSlotOf(stack->object);
+			const auto                  slot = a_ownSlot ? EquipSlotOf(stack->object) : nullptr;
 			// queue, force, sounds, now, locked
 			if (manager->EquipObject(a_actor, instance, stack->index, 1, slot, false, false, false, true, false)) {
 				return true;
@@ -760,7 +768,7 @@ namespace Equipment
 
 		// Takes the item off the copy (its stack flagged equipped) without the engine's sound, there and then. False when it
 		// wears none, or the engine refused.
-		bool UnequipQuietly(RE::Actor* a_actor, std::uint32_t a_item)
+		bool UnequipQuietly(RE::Actor* a_actor, std::uint32_t a_item, bool a_ownSlot = true)
 		{
 			const auto manager = RE::ActorEquipManager::GetSingleton();
 			const auto stack = manager ? FindStackOf(a_actor, a_item, true) : std::nullopt;
@@ -769,7 +777,7 @@ namespace Equipment
 			}
 			const RE::BGSObjectInstance instance{ stack->object, stack->data.get() };
 			// number, slot, stack, queue, force, sounds, now, slot being replaced
-			return manager->UnequipObject(a_actor, &instance, 1, EquipSlotOf(stack->object), stack->index, false, false, false, true, nullptr);
+			return manager->UnequipObject(a_actor, &instance, 1, a_ownSlot ? EquipSlotOf(stack->object) : nullptr, stack->index, false, false, false, true, nullptr);
 		}
 
 		// Put on quietly, else by the console as before (the engine's sound, counted by ClickWatch). Whether it went quietly.
@@ -1066,10 +1074,39 @@ namespace Equipment
 			return Give(a_actor, Puppets::IsPuppet(a_actor), a_item, a_mods, a_outfit, a_direct);
 		}
 
+		// What a stand-in is dressed by. The console everywhere the mod runs in full. On old Fallout 4 (src/oldgame), where the
+		// console and the mod's list of stand-ins are not there, the engine's own functions, each read in both games' code.
+		enum class By
+		{
+			kConsole,
+			kEngine,
+		};
+
+		void GiveCopy(RE::Actor* a_actor, std::uint32_t a_item, const Protocol::ItemMods* a_mods, By a_by)
+		{
+			if (a_by == By::kEngine) {
+				Give(a_actor, true, a_item, a_mods, 0, true);
+			} else {
+				Give(a_actor, a_item, a_mods);
+			}
+		}
+
+		void EquipCopy(RE::Actor* a_actor, std::uint32_t a_item, By a_by)
+		{
+			if (a_by == By::kEngine) {
+				if (!EquipQuietly(a_actor, a_item, false)) {
+					REX::WARN("Equipment: {:08X} did not take {:08X} on", a_actor->GetFormID(), a_item);
+				}
+				return;
+			}
+			ClickWatch::Note(ClickRates::Source::kEquip);
+			ConsoleQueue::Run(std::format("{:08X}.equipitem {:08X}", a_actor->GetFormID(), a_item));
+		}
+
 		// Gives the actor its copy of one of their items as StandInGear::ChooseCopy says, and equips it, unless it wears a
 		// copy that will do already. True when a gun in its hand was only taken away, its new copy to be given in a later
 		// dressing (StandInGear::TakeAwayFirst).
-		bool PutOn(RE::Actor* a_actor, std::uint32_t a_item, const std::vector<Protocol::ItemMods>& a_mods, bool a_wearing)
+		bool PutOn(RE::Actor* a_actor, std::uint32_t a_item, const std::vector<Protocol::ItemMods>& a_mods, bool a_wearing, By a_by = By::kConsole)
 		{
 			const auto theirs = StandInGear::ModsOf(a_mods, a_item);
 			// Checked against the mods its copy is built with here: one of theirs this game hasn't never is on it.
@@ -1107,10 +1144,9 @@ namespace Equipment
 			}
 			// Given only when missing (or carrying other mods): every gear report used to add another copy.
 			if (copy != StandInGear::Copy::kKeep) {
-				Give(a_actor, a_item, theirs);
+				GiveCopy(a_actor, a_item, theirs, a_by);
 			}
-			ClickWatch::Note(ClickRates::Source::kEquip);
-			ConsoleQueue::Run(std::format("{:08X}.equipitem {:08X}", id, a_item));
+			EquipCopy(a_actor, a_item, a_by);
 			return false;
 		}
 	}
@@ -1938,11 +1974,9 @@ namespace Equipment
 		REX::INFO("Equipment: stand-in {:08X} dressed; the game's load event sent for it again (mods that change a character's look see it dressed)", a_actor->GetFormID());
 	}
 
-	bool WearOnStandIn(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods)
+	// WearOnStandIn's work, once it may.
+	static bool DressOver(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods, By a_by)
 	{
-		if (!a_actor || !MayChange(a_actor, OwnGear::Change::kDressStandIn) || !ReadyForItems(a_actor, "dressing")) {
-			return false;
-		}
 		const WorkMark done{ a_actor };
 		const auto id = a_actor->GetFormID();
 		const auto wearing = Read(a_actor);
@@ -1952,16 +1986,33 @@ namespace Equipment
 			if (!form || !form->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP)) {
 				continue;
 			}
-			tookAway |= PutOn(a_actor, item, a_mods, std::ranges::binary_search(wearing, item));
+			tookAway |= PutOn(a_actor, item, a_mods, std::ranges::binary_search(wearing, item), a_by);
 		}
 		// What it wears that they don't comes off, so the two look the same.
 		for (const auto worn : Read(a_actor)) {
-			if (!std::ranges::contains(a_items, worn)) {
+			if (std::ranges::contains(a_items, worn)) {
+				continue;
+			}
+			if (a_by == By::kConsole) {
 				ConsoleQueue::Run(std::format("{:08X}.unequipitem {:08X}", id, worn));
+			} else if (UnequipQuietly(a_actor, worn, false); FindStackOf(a_actor, worn, true)) {
+				// Judged by what it still wears. The function's own answer is no whatever it did: it is a byte the function
+				// clears first (+E1C0B0, ID 1292493, on 1.10.163), and nothing it calls sets it.
+				REX::WARN("Equipment: {:08X} did not take {:08X} off", id, worn);
 			}
 		}
-		HoldThrowable(a_actor, a_items);
+		if (a_by == By::kConsole) {
+			HoldThrowable(a_actor, a_items);
+		}
 		return tookAway;
+	}
+
+	bool WearOnStandIn(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods)
+	{
+		if (!a_actor || !MayChange(a_actor, OwnGear::Change::kDressStandIn) || !ReadyForItems(a_actor, "dressing")) {
+			return false;
+		}
+		return DressOver(a_actor, a_items, a_mods, By::kConsole);
 	}
 
 	bool InPowerArmor(const RE::Actor* a_actor)
@@ -1983,7 +2034,7 @@ namespace Equipment
 	bool IsFrameItem(const RE::TESForm* a_item)
 	{
 		const auto armor = a_item && a_item->GetFormType() == RE::ENUM_FORM_ID::kARMO ? a_item->As<RE::TESObjectARMO>() : nullptr;
-		if (!armor || !PowerArmorKnown()) {
+		if (!armor || !FrameItemKnown()) {
 			return false;
 		}
 		if (armor == DefaultFrame()) {
@@ -2573,12 +2624,9 @@ namespace Equipment
 		return a_ref && (a_ref->GetFormFlags() & PERSISTENT_FLAG) != 0;
 	}
 
-	bool Apply(RE::Actor* a_puppet, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods)
+	// Apply's work, once it may.
+	static bool DressAfresh(RE::Actor* a_puppet, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods, By a_by)
 	{
-		// It empties the inventory first: a friend's stand-in only.
-		if (!a_puppet || !MayChange(a_puppet, OwnGear::Change::kDressStandIn) || !ReadyForItems(a_puppet, "Apply")) {
-			return false;
-		}
 		MainThread::Assert("Equipment::Apply");
 		const WorkMark done{ a_puppet };
 		const auto id = a_puppet->GetFormID();
@@ -2606,16 +2654,43 @@ namespace Equipment
 				continue;
 			}
 			if (gunOn(form)) {
-				tookAway |= PutOn(a_puppet, item, a_mods, true);
+				tookAway |= PutOn(a_puppet, item, a_mods, true, a_by);
 				continue;
 			}
-			Give(a_puppet, item, StandInGear::ModsOf(a_mods, item));
-			ClickWatch::Note(ClickRates::Source::kEquip);
-			ConsoleQueue::Run(std::format("{:08X}.equipitem {:08X}", id, item));
+			GiveCopy(a_puppet, item, StandInGear::ModsOf(a_mods, item), a_by);
+			EquipCopy(a_puppet, item, a_by);
 		}
-		HoldThrowable(a_puppet, a_items);
+		if (a_by == By::kConsole) {
+			HoldThrowable(a_puppet, a_items);
+		}
 		REX::INFO("Equipment: stand-in {:08X} emptied ({} stacks taken out{}) and dressed in {} items", id, emptied, hadList ? "" : ", no inventory list", a_items.size());
 		return tookAway;
+	}
+
+	bool Apply(RE::Actor* a_puppet, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods)
+	{
+		// It empties the inventory first: a friend's stand-in only.
+		if (!a_puppet || !MayChange(a_puppet, OwnGear::Change::kDressStandIn) || !ReadyForItems(a_puppet, "Apply")) {
+			return false;
+		}
+		return DressAfresh(a_puppet, a_items, a_mods, By::kConsole);
+	}
+
+	bool DressByEngine(RE::Actor* a_standIn, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods, bool a_afresh)
+	{
+		if (!a_standIn) {
+			return false;
+		}
+		OwnGear::Target target;
+		target.exists = !a_standIn->IsDeleted();
+		target.player = IsOurPlayer(a_standIn);
+		target.madeHere = a_standIn->IsCreated();
+		target.standIn = target.madeHere;  // the caller's word that it is one, taken only for a reference made at runtime
+		constexpr auto CHANGE = OwnGear::Change::kDressStandIn;
+		if (!Count(a_standIn, CHANGE, OwnGear::Judge(CHANGE, target)) || !ReadyForItems(a_standIn, "dressing")) {
+			return false;
+		}
+		return a_afresh ? DressAfresh(a_standIn, a_items, a_mods, By::kEngine) : DressOver(a_standIn, a_items, a_mods, By::kEngine);
 	}
 
 	namespace
