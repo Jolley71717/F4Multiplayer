@@ -110,7 +110,8 @@ namespace PlatformRide
 			if (a_node) {
 				const float dx = a_x - a_node->x, dy = a_y - a_node->y, dz = a_z - a_node->z;
 				const float drift = std::hypot(dx - named.dx, dy - named.dy, dz - named.dz);
-				if (a_now - namedAt <= HOLD && drift <= HOLD_DRIFT) {  // a drift that is no number holds nothing
+				// A place that is no number holds nothing: asked first, as some libraries' three-way hypot makes 0 of it.
+				if (std::isfinite(dx) && std::isfinite(dy) && std::isfinite(dz) && a_now - namedAt <= HOLD && drift <= HOLD_DRIFT) {
 					heldMost = (std::max)(heldMost, std::chrono::duration_cast<std::chrono::milliseconds>(a_now - namedAt));
 					driftMost = (std::max)(driftMost, drift);
 					return { named.ref, named.node, dx, dy, dz };
