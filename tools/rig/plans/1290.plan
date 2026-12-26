@@ -16,7 +16,7 @@ step mod
 need vm 'net status' 'status=joined' rejoin
 need host 'edid 0801EF06' 'SS2_CityPlanManager'
 need vm 'edid 0801EF06' 'SS2_CityPlanManager'
-need host 'edid 08014AE9' 'type=27'
+need host 'edid 08014ABD' 'type=27'
 until host 'scriptvars 06000F99 WorkshopFramework:mainquest bFrameworkReady' 'bFrameworkReady=true' 40
 wait 5
 enduntil
@@ -27,7 +27,7 @@ wait 120
 dc host console 'set SS2_Settings_ConstructionCosts_Plots to 0'
 dc host console 'set SS2_Settings_ConstructionCosts_BuildingPlans to 0'
 dc host console 'set SS2_Settings_Notifications_PlotConstruction to 0'
-dc host console 'set SS2_Settings_AutoplacePlotFoundations to 1' -- off by default; the script reads it with the same property as the pole's
+dc host console 'set SS2_Settings_AutoplacePlotFoundations to 1' -- the plot below is the one that brings a foundation
 dc host console 'set SS2_Settings_AutoplacePlotPowerPoles to 1'
 dc host menu MessageBoxMenu hide
 dc vm menu MessageBoxMenu hide
@@ -55,7 +55,7 @@ enduntil
 step friend-builds
 walkrel vm host 900 90 250 soft
 need host 'workshop' 'menu=false'
-dc vm wsreport place 08014AE9 000250FE -- A: the friend's plot, asked of the host
+dc vm wsreport place 08014ABD 000250FE -- A: the friend's plot, asked of the host
 wait 4
 log A vm 'adopted as our copy of player [0-9]+.s ([0-9A-F]{8}) at workbench'
 until host 'scriptvars $A SimSettlementsV2:ObjectReferences:SimPlot bPostInitializationStepsComplete' '=true' 12
@@ -68,9 +68,9 @@ expect reply 'iPowerPoleAccessoryIndex=[0-9]' -- A: it has its power Pole
 expect reply 'iFoundationAccessoryIndex=[0-9]' -- A: and its foundation
 
 dc host refs 27 700 Pole -- the poles near the host in its game (for a look)
-dc host refs 27 700 Terraformer
+dc host refs 36 700 oundation
 dc vm refs 27 1400 Pole -- what the friend sees
-dc vm refs 27 1400 Terraformer
+dc vm refs 36 1400 oundation
 
 step host-builds
 dc host workshop enter 000250FE
@@ -82,7 +82,7 @@ until host 'paused' 'menuMode=0 ' 8
 dc host menu MessageBoxMenu hide
 wait 2
 enduntil
-set B host 'wsreport place 08014AE9 000250FE quiet' '([0-9A-F]{8})'
+set B host 'wsreport place 08014ABD 000250FE quiet' '([0-9A-F]{8})'
 dc host wsfinish $B 000250FE
 until host 'scriptvars $B SimSettlementsV2:ObjectReferences:SimPlot bPostInitializationStepsComplete' '=true' 12
 dc host menu MessageBoxMenu hide
@@ -96,7 +96,7 @@ expect reply 'iFoundationAccessoryIndex=[0-9]' -- B: and its foundation
 step friend-builds-host-in-workshop
 walkrel vm host 900 270 250 soft
 window vm reset
-dc vm wsreport place 08014AE9 000250FE -- C
+dc vm wsreport place 08014ABD 000250FE -- C
 wait 4
 log C vm 'adopted as our copy of player [0-9]+.s ([0-9A-F]{8}) at workbench'
 wait 30
@@ -107,8 +107,8 @@ expect reply 'iFoundationAccessoryIndex=[0-9]' -- C: and its foundation
 wait 5
 dc host refs 27 2500 Pole -- all three plots, both games
 dc vm refs 27 2500 Pole
-dc host refs 27 2500 Terraformer
-dc vm refs 27 2500 Terraformer
+dc host refs 36 2500 oundation
+dc vm refs 36 2500 oundation
 dc host workshop exit
 
 step away-and-back
@@ -120,5 +120,5 @@ dc host scriptvars $C SimSettlementsV2:ObjectReferences:SimPlot bPlacedByPlayer 
 expect reply 'bPlacedByPlayer=true' -- still so after the settlement was loaded again
 dc host refs 27 6000 Pole -- as many as before, in both games
 dc vm refs 27 6000 Pole
-dc host refs 27 6000 Terraformer
-dc vm refs 27 6000 Terraformer
+dc host refs 36 6000 oundation
+dc vm refs 36 6000 oundation
