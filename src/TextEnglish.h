@@ -145,11 +145,13 @@ namespace Text
 		{ "chat.line", "{player}: {text}" },
 		{ "chat.alone", "Nobody else is in the session to read it" },
 		{ "chat.too_fast", "Too many lines at once. Send it again in a moment." },
-		// Hugs, high fives and holding hands (Together.cpp).
+		// Hugs, kisses, high fives and holding hands (Together.cpp).
 		{ "together.asks_hug", "{player} wants a hug. {key} says yes." },
+		{ "together.asks_kiss", "{player} wants a kiss. {key} says yes." },
 		{ "together.asks_five", "{player} wants a high five. {key} says yes." },
 		{ "together.asks_hands", "{player} wants to hold hands. {key} says yes." },
 		{ "together.wants_hug", "{player} wants a hug." },
+		{ "together.wants_kiss", "{player} wants a kiss." },
 		{ "together.wants_five", "{player} wants a high five." },
 		{ "together.wants_hands", "{player} wants to hold hands." },
 		{ "together.asked", "You asked {player}" },
@@ -162,6 +164,7 @@ namespace Text
 		{ "together.no_way", "Something is in the way between you" },
 		{ "together.with", "You and {player}" },
 		{ "together.hug", "Hug" },
+		{ "together.kiss", "Kiss" },
 		{ "together.five", "High five" },
 		{ "together.hands", "Hold hands" },
 		{ "together.yes", "Yes" },

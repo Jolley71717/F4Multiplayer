@@ -1550,17 +1550,23 @@ namespace UiPages
 			using Protocol::TogetherKind;
 			std::vector<Button> rows{ { Text::Get("menu.close"), {} } };
 			std::string         body;
-			if (a_choices.in) {
+			if (a_choices.in && !a_choices.askedFor) {
 				body = Text::Format("together.with", { { "player", a_choices.friendName } });
+				if (a_choices.mayKiss) {
+					rows.push_back({ Text::Get("together.kiss"), [] { Together::Ask(TogetherKind::kKiss); } });
+				}
 				rows.push_back({ Text::Get("together.let_go"), Together::LetGo });
 			} else if (a_choices.askedFor) {
-				const auto what = *a_choices.askedFor == TogetherKind::kHug ? "together.wants_hug" : *a_choices.askedFor == TogetherKind::kHighFive ? "together.wants_five" : "together.wants_hands";
-				body = Text::Format(what, { { "player", a_choices.friendName } });
+				body = Text::Format(TogetherRules::WantsText(*a_choices.askedFor), { { "player", a_choices.friendName } });
 				rows.push_back({ Text::Get("together.yes"), [] { Together::Answer(true); } });
 				rows.push_back({ Text::Get("together.no"), [] { Together::Answer(false); } });
+				if (a_choices.in) {  // asked for a kiss in a hug
+					rows.push_back({ Text::Get("together.let_go"), Together::LetGo });
+				}
 			} else if (!a_choices.friendName.empty()) {
 				body = Text::Format("together.with", { { "player", a_choices.friendName } });
 				rows.push_back({ Text::Get("together.hug"), [] { Together::Ask(TogetherKind::kHug); } });
+				rows.push_back({ Text::Get("together.kiss"), [] { Together::Ask(TogetherKind::kKiss); } });
 				rows.push_back({ Text::Get("together.five"), [] { Together::Ask(TogetherKind::kHighFive); } });
 				rows.push_back({ Text::Get("together.hands"), [] { Together::Ask(TogetherKind::kHands); } });
 			} else {

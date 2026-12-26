@@ -10166,7 +10166,7 @@ player's number, never from anything sent: `...-player<n>.txt` beside its own.
 
 `report friends` and `report status` on the dev channel. Not run in a game yet.
 
-## High fives, hugs and holding hands (common/TogetherBook.h, src/game/TogetherRules.h, TogetherPose.h, Together.cpp)
+## High fives, hugs, kisses and holding hands (common/TogetherBook.h, src/game/TogetherRules.h, TogetherPose.h, Together.cpp)
 
 The server decides who is in one, each game shows it.
 
@@ -10178,6 +10178,12 @@ same player for 10 more. A new ask replaces the last.
 One begins between two who are up, in the same cell or worldspace and within 200 units, neither in one already; that is
 looked at when it is asked and again at the yes. A high five ends after 3 seconds. Either one's stop ends any of them, and so
 do going down, a loading screen, a load, a restart, leaving, another place, and being more than 300 units apart (250 holding hands).
+
+A kiss (`TogetherKind::kKiss`, 4) is a hug with the two heads brought together over it: asked, answered, held and ended as a hug
+is. It alone may also be asked of the friend one hugs at that moment (`Protocol::GoesOver`). At their yes the server puts the
+kiss, under its new number, in the hug's place and tells both that it begins, and the hug goes on playing. After a no, or no
+answer, they stay in the hug. A game that hears it begin without having asked or said yes stops it and lets go of the hug too,
+as the server has that no more.
 
 Nobody may be left in one:
 - A stop and an answer have no budget; only asks have.
@@ -10191,8 +10197,9 @@ Nobody may be left in one:
 the way and loads in between: both sides agree once everything has arrived, and after a stop nobody is in one.
 
 In the game (`Together.cpp`):
-- `iKeyTogether` (H). A tap says yes to the friend who asks, lets go, or asks the friend looked at for a hug. Held, it opens the
-  list in the multiplayer menu: hug, high five, hold hands, and the emotes.
+- `iKeyTogether` (H). A tap says yes to the friend who asks (in a hug too, where only a kiss can be asked), lets go, or asks the
+  friend looked at for a hug. Held, it opens the list in the multiplayer menu: hug, kiss, high five, hold hands, and the emotes.
+  In a hug the list has the kiss and letting go.
 - Our player's controls are never locked, so nothing can stay locked. Put on them are an animation, an arm's turn that lasts one
   frame and the view from behind, and each comes off at the end. A hug's file may still be loading then and come in late, so for
   two seconds more the game looks whether it plays and stops it again, on our player and on friends' figures alike.
@@ -10208,8 +10215,22 @@ In the game (`Together.cpp`):
   or a high five. Holding hands survives walking, sneaking, sitting, jumps and scenes. Keys still held as it begins
   count as walking only after a second.
 - Before every save and load it ends, so no save holds a player in one.
-- Everyone else hears it as an action (`ShotAction::kHugRight` to `kLetGo`), told again each second. A figure whose player
-  isn't heard from for 3.5 s lets go.
+- The game has no animation of a kiss (`Kiss.cpp`, `HeadReach.h`). The spine, the neck and the head are turned right after the
+  hug's own step, as an arm is, so that the mouths meet halfway between the two heads as the hug has them, each head tilted to
+  its own right. It begins once the hug has played for 1.5 s, comes in 0.9 s and goes in 0.8 s, from wherever the heads are then.
+  A hug that ends stops its file at once, and the heads go back over the body as it stands up. The dev command `kiss` lays it
+  over a hug on one PC and changes its numbers.
+- The eyes shut with it (`Eyelids.h`). Every drawn face blinks by a stage and a timer (`BSFaceGenAnimationData` +2A8 and +2AC,
+  stepped by +6D0D40, ID 2209126), and the blink goes over the lids last, after speech and expressions. We write "going down,
+  this much left" each frame, under the face's own lock. Once we stop, the game ends that blink and opens the eyes by itself, so
+  nothing can leave them shut. Nothing of it is in a save. A dead face is left alone.
+- Everyone else hears it as an action (`ShotAction::kHugRight` to `kLetGo`, and `kKissRight` and `kKissLeft`), told again each
+  second. A figure whose player isn't heard from for 3.5 s lets go. A game that doesn't know an action drops it.
+- An action says which side of a hug a figure is on, not with whom. Two friends who kiss as a third player sees them are paired
+  by `TogetherPose::CouplesOf`: a right one with a left one, the nearest two first, within 80 units, nobody in two couples. One
+  whose friend isn't to be seen only hugs. 32 heads can be held at once (`ArmPose`), four times what the menu's largest session
+  has. Past that a couple's hug still shows, without the kiss.
+- `Kiss` takes any two actors in the game's hug and doesn't ask whether one is our player.
 
 ## Emotes from the game's own files (src/game/EmoteRules.h, src/game/Emotes.cpp)
 

@@ -88,7 +88,7 @@ namespace EmoteRules
 		case Emote::kCower:
 			return { 70.0f, 110.0f };
 		case Emote::kPushUps:
-			return { 90.0f, 140.0f };
+			return { 90.0f, 220.0f };  // a body lying down reaches toward the camera too: from 140 its near end was cut off
 		default:
 			return {};
 		}

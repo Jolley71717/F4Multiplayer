@@ -34,6 +34,7 @@
 #include "game/HostileHold.h"
 #include "game/GameKeys.h"
 #include "game/IdleFile.h"
+#include "game/Kiss.h"
 #include "game/HostRules.h"
 #include "game/RealTime.h"
 #include "game/Face.h"
@@ -6057,6 +6058,34 @@ namespace DevCommands
 			return ArmPose::Hold(actor, args[1] == "left", *x, *y, *z);
 		}
 
+		// kiss | kiss on | kiss off | kiss set <name> <number> [<name> <number> ...] | kiss defaults: the two heads of the hug our
+		// player is in, and the kiss over it (Kiss.h). on and off count on this PC alone, whatever the two asked each other for.
+		std::string KissCommand(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			if (args.empty()) {
+				return Kiss::Describe();
+			}
+			if (args.size() == 1 && (args[0] == "on" || args[0] == "off")) {
+				return Kiss::Turn(args[0] == "on");
+			}
+			if (args.size() == 1 && args[0] == "defaults") {
+				return Kiss::Defaults();
+			}
+			if (args.size() < 3 || args.size() % 2 == 0 || args[0] != "set") {
+				return "error: usage: kiss | kiss on|off | kiss set <name> <number> [<name> <number> ...] | kiss defaults";
+			}
+			std::string said;
+			for (std::size_t i = 1; i < args.size(); i += 2) {
+				const auto value = ParseFloat(args[i + 1]);
+				said = value ? Kiss::Set(args[i], *value) : std::format("error: {} is no number", args[i + 1]);
+				if (said.starts_with("error")) {
+					break;
+				}
+			}
+			return said;
+		}
+
 		// nopush <actorHex> on|off: other people don't push the actor and the actor doesn't push them. The character controller's own
 		// flag (kNoCharacterCollisions): the engine's contact test (+18B9800, ID 2278651) then lets the two bodies through each other.
 		// The world and all else still stop them. The engine sets and clears it itself for some states of an actor (+C83F80).
@@ -6809,6 +6838,7 @@ namespace DevCommands
 			Entry{ "syncmark", SyncMark },
 			Entry{ "syncanims", SyncAnims },
 			Entry{ "armpose", ArmPoseCommand },
+			Entry{ "kiss", KissCommand },
 			Entry{ "idlefile", IdleFileCommand },
 			Entry{ "nopush", NoPushCommand },
 			Entry{ "gamekeys", [](std::string_view) { return GameKeys::Describe(); } },

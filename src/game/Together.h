@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-// High fives, hugs and holding hands in the game: the key (iKeyTogether), what our own player and friends' figures do, and the
+// High fives, hugs, kisses and holding hands in the game: the key (iKeyTogether), what our own player and friends' figures do, and the
 // ways out (docs/DESIGN.md; the server's side is common/TogetherBook.h, what we asked and are in TogetherRules.h, the places and
 // hands TogetherPose.h). Main thread only.
 //
@@ -26,6 +26,7 @@ namespace Together
 	{
 		std::string                               friendName;  // empty: nobody beside us is looked at
 		bool                                      in = false;  // we are in one: only letting go
+		bool                                      mayKiss = false;  // but the hug we are in can become a kiss
 		std::optional<Protocol::TogetherKind>     askedFor;    // the friend asks us for this
 	};
 	Choices Look();

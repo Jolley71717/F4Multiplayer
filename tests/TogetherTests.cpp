@@ -8,9 +8,11 @@
 #include <limits>
 #include <map>
 #include <random>
+#include <set>
+#include <string>
 #include <vector>
 
-// High fives, hugs and holding hands: the server's book (common/TogetherBook.h), a game's side (src/game/TogetherRules.h),
+// High fives, hugs, kisses and holding hands: the server's book (common/TogetherBook.h), a game's side (src/game/TogetherRules.h),
 // and the two through a real server (kReportTogether, kTogether).
 
 using namespace std::chrono_literals;
@@ -27,6 +29,7 @@ namespace
 	constexpr auto          HUG = TogetherKind::kHug;
 	constexpr auto          HANDS = TogetherKind::kHands;
 	constexpr auto          FIVE = TogetherKind::kHighFive;
+	constexpr auto          KISS = TogetherKind::kKiss;
 
 	struct Table
 	{
@@ -283,9 +286,85 @@ TEST("together: who is in one takes no other, and the asks around it are closed 
 	CHECK(t.book.In(A) == 3);
 }
 
-TEST("together: a high five ends by itself after 3 seconds, a hug and holding hands don't")
+TEST("together: a friend in a hug asked for a kiss: their yes turns the hug into it, a no and no answer leave the hug")
 {
-	for (const auto kind : { FIVE, HUG, HANDS }) {
+	for (const auto asker : { A, B }) {
+		const auto asked = asker == A ? B : A;
+		Table      t;
+		const auto hug = t.Begin(A, B);
+		t.Say(asker, TogetherWord::kAsk, KISS, asked);
+		const auto kiss = t.Told(asked).at(0).number;
+		CHECK((kiss != hug && t.words.empty() && t.book.In(A) == hug));
+		t.Say(asked, TogetherWord::kYes, KISS, asker, kiss);
+		// Each hears that it begins, and nobody that the hug is over.
+		CHECK((t.Told(asker) == std::vector{ Together{ TogetherWord::kBegun, KISS, asked, kiss, 2 } }));
+		CHECK((t.Told(asked) == std::vector{ Together{ TogetherWord::kBegun, KISS, asker, kiss, 0 } }));
+		CHECK((t.book.In(A) == kiss && t.book.In(B) == kiss));
+		t.Say(A, TogetherWord::kStop, HUG, B, hug);  // late, and by its number
+		CHECK((t.words.empty() && t.book.In(A) == kiss));
+		t.After(1h);  // it can be held as long as a hug
+		CHECK(t.book.In(A) == kiss);
+		t.Say(asked, TogetherWord::kStop);
+		t.CheckOver(A, B, kiss, KISS);
+		CHECK(t.book.Empty());
+	}
+	for (const bool no : { true, false }) {
+		Table      t;
+		const auto hug = t.Begin(A, B);
+		t.Say(A, TogetherWord::kAsk, KISS, B);
+		const auto kiss = t.Told(B).at(0).number;
+		if (no) {
+			t.Say(B, TogetherWord::kNo, KISS, A, kiss);
+		} else {
+			t.After(10s);
+		}
+		CHECK((t.Told(A) == std::vector{ Together{ no ? TogetherWord::kNo : TogetherWord::kNoAnswer, KISS, B, kiss, 2 } }));
+		CHECK((t.book.In(A) == hug && t.book.In(B) == hug));
+		t.words.clear();
+		t.Say(A, TogetherWord::kAsk, KISS, B);  // too soon
+		CHECK((t.Told(A).at(0).word == TogetherWord::kCant && t.book.In(A) == hug));
+	}
+	// Both ask for it: that is a yes.
+	Table both;
+	both.Begin(A, B);
+	both.Say(A, TogetherWord::kAsk, KISS, B);
+	both.Say(B, TogetherWord::kAsk, KISS, A);
+	CHECK((both.Told(A).back().word == TogetherWord::kBegun && both.Told(B).back().word == TogetherWord::kBegun));
+	// The hug is over before the yes: two who stand there and both want it.
+	Table apart;
+	apart.Begin(A, B);
+	apart.Say(A, TogetherWord::kAsk, KISS, B);
+	const auto kiss = apart.Told(B).at(0).number;
+	apart.Say(B, TogetherWord::kStop);
+	apart.words.clear();
+	apart.Say(B, TogetherWord::kYes, KISS, A, kiss);
+	CHECK((apart.book.In(A) == kiss && apart.book.In(B) == kiss));
+}
+
+TEST("together: only a hug's own two can go on to a kiss, and nothing goes on from a kiss, a high five or holding hands")
+{
+	Table t;
+	t.Begin(A, B);
+	t.Say(C, TogetherWord::kAsk, KISS, A);
+	CHECK((t.Told(C).at(0).word == TogetherWord::kCant && t.words.empty()));
+	t.Say(A, TogetherWord::kAsk, KISS, C);
+	CHECK((t.Told(A).at(0).word == TogetherWord::kCant && t.words.empty()));
+	for (const auto now : { HUG, KISS, FIVE, HANDS }) {
+		for (const auto next : { HUG, KISS, FIVE, HANDS }) {
+			Table      one;
+			const auto number = one.Begin(A, B, now);
+			one.Say(A, TogetherWord::kAsk, next, B);
+			const bool may = now == HUG && next == KISS;
+			CHECK(one.Told(B).size() == (may ? 1u : 0u));
+			CHECK(one.book.In(A) == number);
+			CHECK(Protocol::GoesOver(now, next) == may);
+		}
+	}
+}
+
+TEST("together: a high five ends by itself after 3 seconds, a hug, a kiss and holding hands don't")
+{
+	for (const auto kind : { FIVE, HUG, HANDS, KISS }) {
 		Table      t;
 		const auto number = t.Begin(A, B, kind);
 		t.After(2999ms);
@@ -312,7 +391,7 @@ TEST("together: whatever parts the two ends it at the next look, with no word fr
 		{ "another worldspace", [](Table& a_t) { a_t.places[A].worldspace = 0x99; } },
 		{ "apart", [](Table& a_t) { a_t.places[B] = Table::At(300.5f); } },
 	};
-	for (const auto kind : { FIVE, HUG, HANDS }) {
+	for (const auto kind : { FIVE, HUG, HANDS, KISS }) {
 		for (const auto& [name, change] : parts) {
 			Table      t;
 			const auto number = t.Begin(A, B, kind);
@@ -379,6 +458,74 @@ TEST("together, a game: we ask, it begins, our stop ends it at once, and a word 
 		REQUIRE(again);
 		view.Hear({ word, HUG, B, 6, again->ask }, now);
 		CHECK(!view.Asking());
+	}
+}
+
+TEST("together, a game: in a hug we ask the friend for a kiss or say yes to theirs, and it takes the hug's place")
+{
+	const auto now = TogetherRules::Clock::now();
+	const auto hugging = [&] {
+		TogetherRules::View view;
+		view.Hear({ TogetherWord::kBegun, HUG, B, 5, view.Ask(B, HUG, now)->ask }, now);
+		REQUIRE(view.Now());
+		return view;
+	};
+	{
+		auto view = hugging();
+		CHECK(!view.Ask(C, KISS, now));
+		CHECK(!view.Ask(B, HUG, now));
+		CHECK(!view.Ask(B, HANDS, now));
+		const auto ask = view.Ask(B, KISS, now);
+		REQUIRE(ask);
+		CHECK((view.Now()->number == 5 && view.Asking()));  // the hug goes on meanwhile
+		CHECK(!view.Hear({ TogetherWord::kBegun, KISS, B, 6, ask->ask }, now));
+		CHECK((view.Now()->kind == KISS && view.Now()->number == 6));
+		view.Hear({ TogetherWord::kOver, HUG, B, 5, 0 }, now);
+		CHECK(view.Now());
+		CHECK(!view.Ask(B, KISS, now));
+		view.Hear({ TogetherWord::kOver, KISS, B, 6, 0 }, now);
+		CHECK(!view.Now());
+	}
+	{
+		auto view = hugging();
+		view.Hear({ TogetherWord::kAsked, KISS, B, 6, 0 }, now);
+		CHECK((view.Answer(true, now) == Together{ TogetherWord::kYes, KISS, B, 6, 0 }));
+		CHECK(!view.Hear({ TogetherWord::kBegun, KISS, B, 6, 0 }, now));
+		CHECK(view.Now()->kind == KISS);
+	}
+	{
+		auto view = hugging();
+		view.Hear({ TogetherWord::kAsked, KISS, B, 6, 0 }, now);
+		CHECK((view.Answer(false, now) == Together{ TogetherWord::kNo, KISS, B, 6, 0 }));
+		CHECK(view.Now()->kind == HUG);
+	}
+	// Another's question waits until the hug is over, and doesn't hide the friend's.
+	{
+		auto view = hugging();
+		view.Hear({ TogetherWord::kAsked, KISS, C, 7, 0 }, now);
+		CHECK((!view.AskedBy() && !view.Answer(true, now) && !view.Answer(false, now)));
+		view.Hear({ TogetherWord::kAsked, KISS, B, 8, 0 }, now);
+		REQUIRE(view.AskedBy());
+		CHECK(view.AskedBy()->playerId == B);
+		view.Stop();
+		CHECK(view.AskedBy()->playerId == C);
+	}
+	// It begins without our yes: the server has it in the hug's place, so we are in neither.
+	{
+		auto view = hugging();
+		CHECK((view.Hear({ TogetherWord::kBegun, KISS, B, 6, 0 }, now) == Together{ TogetherWord::kStop, KISS, B, 6, 0 }));
+		CHECK(!view.Now());
+	}
+}
+
+TEST("together, a game: every kind has lines of its own")
+{
+	for (const auto text : { &TogetherRules::AsksText, &TogetherRules::WantsText }) {
+		std::set<std::string> texts;
+		for (const auto kind : { FIVE, HUG, HANDS, KISS }) {
+			texts.insert(text(kind));
+		}
+		CHECK(texts.size() == 4);
 	}
 }
 
@@ -490,7 +637,7 @@ namespace
 		TogetherBook::Book            book{ [this](std::uint32_t a_id) { return games.contains(a_id) && games.at(a_id).here ? std::optional{ games.at(a_id).place } : std::nullopt; } };
 		Clock::time_point             now = Clock::now();
 		std::mt19937                  random;
-		std::size_t                   begun = 0, sentBack = 0;
+		std::size_t                   begun = 0, sentBack = 0, wentOn = 0;
 
 		explicit Crossing(unsigned a_seed) :
 			random(a_seed)
@@ -543,7 +690,9 @@ namespace
 				game.view.Gone(item.player);
 				return;
 			}
+			const bool hug = game.view.Now() && game.view.Now()->kind == HUG;
 			const auto back = game.view.Hear(item.message, now);
+			wentOn += hug && game.view.Now() && game.view.Now()->kind == KISS;
 			sentBack += back.has_value();
 			Say(game, back);
 		}
@@ -607,8 +756,10 @@ namespace
 			case 7:
 			case 8:
 			case 9:
-				if (game.here) {
-					Say(game, game.view.Ask(1 + random() % 4, static_cast<TogetherKind>(1 + random() % 3), now));
+				if (const auto& with = game.view.Now(); game.here && with && with->kind == HUG) {
+					Say(game, game.view.Ask(with->playerId, KISS, now));
+				} else if (game.here) {
+					Say(game, game.view.Ask(1 + random() % 4, static_cast<TogetherKind>(1 + random() % 4), now));
 				}
 				break;
 			case 10:
@@ -665,7 +816,7 @@ namespace
 
 TEST("together: however words cross, get lost with who leaves, or meet a load, both sides agree in the end and a stop leaves nobody in one")
 {
-	std::size_t begun = 0, sentBack = 0, inOne = 0;
+	std::size_t begun = 0, sentBack = 0, inOne = 0, wentOn = 0;
 	for (unsigned seed = 1; seed <= 3000; ++seed) {
 		Crossing c{ seed };
 		for (int round = 0; round < 4; ++round) {
@@ -703,8 +854,10 @@ TEST("together: however words cross, get lost with who leaves, or meet a load, b
 		}
 		begun += c.begun;
 		sentBack += c.sentBack;
+		wentOn += c.wentOn;
 	}
-	// It was put to the test: many began, some after the asker had taken it back, and some held at a look.
+	// It was put to the test: many began, some after the asker had taken it back, some held at a look, and hugs became kisses.
+	CHECK(wentOn > 100);
 	CHECK(begun > 3000);
 	CHECK(sentBack > 100);
 	CHECK(inOne > 500);
@@ -809,6 +962,32 @@ TEST("server session: a hug is asked, begun and stopped between the two alone")
 	CHECK((r.Told(2) == std::vector{ Together{ TogetherWord::kOver, FIVE, r.ids.at(1), five, 0 } }));
 }
 
+TEST("server session: a kiss is asked and begun between the two alone, from nothing or in their hug, and a third sees it")
+{
+	Room       r;
+	const auto number = r.Begin(KISS);
+	r.Say(2, TogetherWord::kStop, KISS, 1);
+	CHECK((r.Told(1) == std::vector{ Together{ TogetherWord::kOver, KISS, r.ids.at(2), number, 0 } }));
+	const auto hug = r.Begin();
+	r.Say(2, TogetherWord::kAsk, KISS, 1);
+	const auto asked = r.Told(1);
+	REQUIRE((asked.size() == 1 && asked[0].word == TogetherWord::kAsked && asked[0].kind == KISS && asked[0].number != hug));
+	r.Say(1, TogetherWord::kYes, KISS, 2, asked[0].number);
+	CHECK((r.Told(2) == std::vector{ Together{ TogetherWord::kBegun, KISS, r.ids.at(1), asked[0].number, r.asks } }));
+	CHECK((r.Told(1) == std::vector{ Together{ TogetherWord::kBegun, KISS, r.ids.at(2), asked[0].number, 0 } }));
+	CHECK(r.Told(3).empty());
+	// What their figures show goes to everyone else.
+	for (const auto action : { Protocol::ShotAction::kKissLeft, Protocol::ShotAction::kKissRight }) {
+		Clear(r.f, { 1, 2, 3 });
+		r.f.fake->Deliver(1, Protocol::Encode(Protocol::Shot{ 0, 0, action }, MT::kReportShot));
+		const auto seen = Decoded(Received(r.f, 3), MT::kShotFired, Protocol::DecodeShot);
+		REQUIRE(seen.size() == 1);
+		CHECK((seen[0].playerId == r.ids.at(1) && seen[0].refId == 0 && seen[0].action == action));
+	}
+	r.Say(1, TogetherWord::kStop, KISS, 2);
+	CHECK((r.Told(2) == std::vector{ Together{ TogetherWord::kOver, KISS, r.ids.at(1), asked[0].number, 0 } }));
+}
+
 TEST("server session: every way out of a hug ends it for the one left behind")
 {
 	Room r;
@@ -892,11 +1071,12 @@ TEST("server session: a stop and an answer get through though the player has sen
 
 TEST("protocol: a word about a hug goes round, and one with a word or a kind there isn't is refused")
 {
+	CHECK(Protocol::DecodeTogether(Protocol::Encode(Together{ TogetherWord::kAsk, KISS, 2, 0, 7 }, MT::kReportTogether))->kind == KISS);
 	const Together message{ TogetherWord::kBegun, HANDS, 2, 0xFFFFFFFF, 7 };
 	const auto     packet = Protocol::Encode(message, MT::kTogether);
 	CHECK((packet.size() == 17 && packet[0] == 255));
 	CHECK(Protocol::DecodeTogether(packet) == message);
-	for (const auto& [at, value] : { std::pair{ 3, 0 }, std::pair{ 3, 10 }, std::pair{ 4, 4 }, std::pair{ 4, 255 } }) {
+	for (const auto& [at, value] : { std::pair{ 3, 0 }, std::pair{ 3, 10 }, std::pair{ 4, 5 }, std::pair{ 4, 255 } }) {
 		auto broken = packet;
 		broken[static_cast<std::size_t>(at)] = static_cast<std::uint8_t>(value);
 		CHECK(!Protocol::DecodeTogether(broken));

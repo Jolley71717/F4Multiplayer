@@ -4,6 +4,7 @@
 #include "game/HookChain.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <format>
@@ -17,7 +18,7 @@ namespace ArmPose
 	namespace
 	{
 		constexpr std::size_t UPDATE_ANIMATION_INDEX = 0x9F;  // TESObjectREFR::UpdateAnimation; the player's own is +D61DD0 (ID 2233005)
-		constexpr std::size_t MOST = 8;
+		constexpr std::size_t MOST = 32;  // arms, and heads: a session of the menu's largest size has 8 players, each with one of both
 		constexpr std::size_t LONGEST = 8;  // bones from the upper arm to the hand: 5 on a human
 
 		struct Held
@@ -33,9 +34,22 @@ namespace ArmPose
 			const char*                  why = "not stepped yet";
 		};
 
-		std::mutex                     lock;
-		std::map<std::uint32_t, Held>  arms;  // by actor
-		std::atomic<std::size_t>       held{ 0 };
+		struct HeldHead
+		{
+			std::optional<HeadReach::Goal> goal;
+			HeadReach::Settings            settings;
+			float                          weight = 0.0f;
+			std::optional<HeadReach::Vec>  put;  // where the mouth was put a frame ago
+			Head                           said{ .why = "not stepped yet" };
+		};
+
+		std::mutex                        lock;
+		std::map<std::uint32_t, Held>     arms;   // by actor
+		std::map<std::uint32_t, HeldHead> heads;  // by actor
+		std::atomic<std::size_t>          held{ 0 };  // of both
+
+		// With the lock, after either has changed.
+		void Count() { held.store(arms.size() + heads.size(), std::memory_order_relaxed); }
 
 		using UpdateFn = void (*)(RE::Actor*, float);
 		UpdateFn originalPlayerUpdate = nullptr;
@@ -80,6 +94,15 @@ namespace ArmPose
 			static const Names& left = *new Names{ "LArm_UpperArm", "LArm_ForeArm1", "LArm_Hand" };
 			static const Names& right = *new Names{ "RArm_UpperArm", "RArm_ForeArm1", "RArm_Hand" };
 			return a_left ? left : right;
+		}
+
+		// The bones from the lower spine to the head, as an arm's: SPINE1 for the upper arm, HEAD for the hand. The names are the
+		// skeleton's own (CharacterAssets\skeleton.nif: COM, SPINE1, SPINE2, Chest, Neck, HEAD, each the next one's parent;
+		// skeleton.hkx writes some of them in small letters, which a BSFixedString doesn't tell apart).
+		const Names& SpineNames()
+		{
+			static const Names& names = *new Names{ "SPINE1", "Neck", "HEAD" };
+			return names;
 		}
 
 		// The arm from the hand up to the upper arm's parent, that one last, and which is the elbow. Empty: no such arm.
@@ -154,6 +177,50 @@ namespace ArmPose
 			return "held";
 		}
 
+		// The head's chain, HEAD first and COM last, or empty: not a human's spine.
+		Chain SpineOf(RE::NiAVObject* a_root)
+		{
+			auto chain = ChainOf(a_root, SpineNames());
+			return chain.joints.size() == HeadReach::BONES + 1 && chain.elbow == HeadReach::HEAD - HeadReach::NECK ? chain : Chain{};
+		}
+
+		// Notes where the animation has the head and turns the bones to it; why not otherwise.
+		const char* TurnHead(RE::NiAVObject* a_root, HeldHead& a_held)
+		{
+			const auto chain = SpineOf(a_root);
+			if (chain.joints.empty()) {
+				a_held.said.animated.reset();
+				return "no such spine in its skeleton";
+			}
+			if (a_held.put) {
+				a_held.said.slip = HeadReach::Length(HeadReach::MouthOf(BoneOf(*chain.joints.front().world), a_held.settings.mouth) - *a_held.put);
+				a_held.said.worst = std::max(a_held.said.worst, a_held.said.slip);
+			}
+			a_held.put.reset();
+			std::array<HeadReach::Bone, HeadReach::BONES> bones;
+			const auto                                    above = BoneOf(*chain.joints.back().world);
+			auto                                          head = above;
+			for (std::size_t i = 0; i < bones.size(); ++i) {
+				bones[i] = BoneOf(*chain.joints[bones.size() - 1 - i].local);
+				head = ArmReach::Under(head, bones[i]);
+			}
+			a_held.said.animated = head;
+			if (!a_held.goal || a_held.weight <= 0.0f) {
+				return "only watched";
+			}
+			const auto posed = HeadReach::Pose(above, bones, *a_held.goal, a_held.settings, a_held.weight);
+			if (!posed) {
+				return "the arithmetic gave nothing";
+			}
+			for (std::size_t i = 0; i < bones.size(); ++i) {
+				SetTurn(*chain.joints[bones.size() - 1 - i].local, bones[i].turn);
+			}
+			a_held.put = posed->mouth;
+			a_held.said.off = posed->off;
+			++a_held.said.frames;
+			return "held";
+		}
+
 		void PlayerUpdateHook(RE::Actor* a_this, float a_delta)
 		{
 			originalPlayerUpdate(a_this, a_delta);
@@ -194,7 +261,7 @@ namespace ArmPose
 			}
 			arm.target = { a_x, a_y, a_z };
 			arm.weight = std::clamp(a_weight, 0.0f, 1.0f);
-			held.store(arms.size(), std::memory_order_relaxed);
+			Count();
 		}
 		return Describe();
 	}
@@ -203,14 +270,14 @@ namespace ArmPose
 	{
 		const std::scoped_lock l{ lock };
 		arms.erase(a_actor);
-		held.store(arms.size(), std::memory_order_relaxed);
+		Count();
 	}
 
 	std::string Release(RE::Actor* a_actor)
 	{
 		const std::scoped_lock l{ lock };
 		const bool             had = a_actor && arms.erase(a_actor->GetFormID()) != 0;
-		held.store(arms.size(), std::memory_order_relaxed);
+		Count();
 		return had ? "let go" : "no arm of theirs is held";
 	}
 
@@ -224,6 +291,47 @@ namespace ArmPose
 		return out;
 	}
 
+	const char* HoldHead(RE::Actor* a_actor, const std::optional<HeadReach::Goal>& a_goal, const HeadReach::Settings& a_settings, float a_weight)
+	{
+		if (!a_actor || !a_actor->Get3D(false) || a_actor->IsDead(false)) {
+			return "no living actor with 3D";
+		}
+		if (a_actor->IsPlayerRef()) {
+			HookPlayer(a_actor);
+		}
+		const std::scoped_lock l{ lock };
+		if (heads.size() >= MOST && !heads.contains(a_actor->GetFormID())) {
+			return "too many heads held";
+		}
+		auto& head = heads[a_actor->GetFormID()];
+		head.goal = a_goal;
+		head.settings = a_settings;
+		head.weight = std::isfinite(a_weight) ? std::clamp(a_weight, 0.0f, 1.0f) : 0.0f;
+		Count();
+		return nullptr;
+	}
+
+	void ForgetHead(std::uint32_t a_actor)
+	{
+		const std::scoped_lock l{ lock };
+		heads.erase(a_actor);
+		Count();
+	}
+
+	Head HeadOf(std::uint32_t a_actor)
+	{
+		const std::scoped_lock l{ lock };
+		const auto             it = heads.find(a_actor);
+		return it != heads.end() ? it->second.said : Head{};
+	}
+
+	std::optional<HeadReach::Bone> HeadDrawn(RE::Actor* a_actor)
+	{
+		const auto root = a_actor ? a_actor->Get3D(false) : nullptr;
+		const auto chain = root ? SpineOf(root) : Chain{};
+		return chain.joints.empty() ? std::nullopt : std::optional{ BoneOf(*chain.joints.front().world) };
+	}
+
 	void AfterAnimation(RE::Actor* a_actor)
 	{
 		if (held.load(std::memory_order_relaxed) == 0 || !a_actor) {
@@ -231,15 +339,22 @@ namespace ArmPose
 		}
 		const std::scoped_lock l{ lock };
 		const auto             it = arms.find(a_actor->GetFormID());
-		if (it == arms.end()) {
+		const auto             head = heads.find(a_actor->GetFormID());
+		if (it == arms.end() && head == heads.end()) {
 			return;
 		}
 		const auto root = a_actor->Get3D(false);
 		if (!root || a_actor->IsDead(false)) {
-			arms.erase(it);
-			held.store(arms.size(), std::memory_order_relaxed);
+			arms.erase(a_actor->GetFormID());
+			heads.erase(a_actor->GetFormID());
+			Count();
 			return;
 		}
-		it->second.why = Turn(root, it->second);
+		if (head != heads.end()) {
+			head->second.said.why = TurnHead(root, head->second);
+		}
+		if (it != arms.end()) {
+			it->second.why = Turn(root, it->second);
+		}
 	}
 }

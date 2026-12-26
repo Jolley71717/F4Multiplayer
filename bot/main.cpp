@@ -4,6 +4,9 @@
 //           --x -80352 --y 89600 --z 7790 [--radius 300] [--speed 150] [--content-hash HEX] [--seconds N]
 //           [--pitch DEGREES]  (aims up (+) or down (-))
 //           [--shoot WEAPONHEX]  (holds the weapon out and reports shots; with --own, the NPC's)
+//           [--still DEGREES]  (stands at --x --y --z facing that way, 0 = north, instead of walking)
+//           [--action N]  (says this ShotAction each second: 31 and 30 are a kiss's left and right side, 13 and 12 a hug's. Two
+//               bots with --still and the same heading, the right one 39 to the right and 5 behind, are a couple as a third player sees it)
 //           [--shoot-rate N]  (shots a second, at most 30, the sends a second; default 2)
 //           [--shoot-mods HEX,HEX]  (the mods on that gun, a legendary one among them)
 //           [--shoot-in 1]  (it faces the middle of its circle, where the lane has the player stand, and shoots at them)
@@ -243,6 +246,8 @@ int main(int argc, char* argv[])
 	std::optional<Protocol::ContainerChange>             takeBackFrom;
 	std::optional<std::chrono::steady_clock::time_point> takeBackHeard;
 	float         healthValue = 0;
+	std::optional<float>        still;      // --still
+	std::optional<std::uint32_t> sayAction;  // --action
 	Protocol::WorldRequest world;  // what our "world" already has (--session, --from)
 	// --flood: made-up references reported, one after another, from floodFrom on.
 	enum class Flood
@@ -443,6 +448,10 @@ int main(int argc, char* argv[])
 			timeDays = 10.0 + timeHour / 24.0;
 		} else if (key == "--time-step") {
 			ok = ParseNumber(value, timeStep) && timeStep >= 0.0f && timeStep <= 48.0f;
+		} else if (key == "--still") {
+			ok = ParseNumber(value, still.emplace());
+		} else if (key == "--action") {
+			ok = ParseNumber(value, sayAction.emplace()) && *sayAction <= Protocol::ShotAction::kMax;
 		} else if (key == "--weather") {
 			ok = ParseNumber(value, timeWeather, 16);
 		} else if (key == "--seconds") {
@@ -1252,6 +1261,17 @@ int main(int argc, char* argv[])
 				state.speed = place.walking ? ClimbArgs::WALK : 0.0f;
 				state.moveMode = place.walking ? 0x41 : 0;
 				state.flags = climbGear.drawn ? Protocol::kWeaponDrawn : Protocol::kNone;
+			}
+			if (still) {
+				state.x = cx;
+				state.y = cy;
+				state.z = cz;
+				state.heading = *still * std::numbers::pi_v<float> / 180.0f;
+				state.speed = 0.0f;
+				state.moveMode = 0;
+			}
+			if (sayAction && sequence % 30 == 1) {
+				Net::Send(peer, link, Protocol::Encode(Protocol::Shot{ 0, 0, static_cast<std::uint8_t>(*sayAction) }, Protocol::MessageType::kReportShot), false);
 			}
 			// The shots due by this send and by the last: one goes out as the whole number rises.
 			const bool shoot = shootWeapon && !walking && std::floor((sequence + 1) * shootRate / 30.0) > std::floor(sequence * shootRate / 30.0);

@@ -413,7 +413,7 @@ namespace Protocol
 	//   252       the piece a player is placing in workshop mode (kPlacing)
 	//   253       how a player sneaks, and what an NPC has noticed of them (kSneak, the same number both ways)
 	//   254       kept for something sent very often; past it, take 256 and up.
-	//   256, 257  high fives, hugs and holding hands (kReportTogether, kTogether)
+	//   256, 257  high fives, hugs, kisses and holding hands (kReportTogether, kTogether)
 	//   258       the whole group down (kGroupDown)
 	//   260, 261  a line of text chat (kReportChat, kChat)
 	//   262-269   kept for what other mods' interactions send
@@ -3028,7 +3028,10 @@ namespace Protocol
 		inline constexpr std::uint8_t kEmoteLast = 27;
 		inline constexpr std::uint8_t kEmoteUp = 28;    // the pose ends by its way out (they stand up)
 		inline constexpr std::uint8_t kEmoteOver = 29;  // it ends at once (they walk off)
-		inline constexpr std::uint8_t kMax = kEmoteOver;
+		// The hug with a kiss over it, side by side as kHugRight and kHugLeft.
+		inline constexpr std::uint8_t kKissRight = 30;
+		inline constexpr std::uint8_t kKissLeft = 31;
+		inline constexpr std::uint8_t kMax = kKissLeft;
 	}
 
 	// A weapon shot (or another ShotAction), for the animation. refId 0 = the player themselves,
@@ -3609,14 +3612,17 @@ namespace Protocol
 		bool operator==(const GroupDown&) const = default;
 	};
 
-	// High fives, hugs and holding hands (common/TogetherBook.h, src/game/TogetherRules.h).
+	// High fives, hugs, kisses and holding hands (common/TogetherBook.h, src/game/TogetherRules.h).
 	enum class TogetherKind : std::uint8_t
 	{
 		kNone = 0,
 		kHighFive = 1,
 		kHug = 2,
 		kHands = 3,
+		kKiss = 4,  // a hug with the heads brought together over it
 	};
+	// Whether a_asked can be asked of the friend one is in a_now with, and goes on from it. All else begins from nothing.
+	[[nodiscard]] constexpr bool GoesOver(TogetherKind a_now, TogetherKind a_asked) { return a_now == TogetherKind::kHug && a_asked == TogetherKind::kKiss; }
 	enum class TogetherWord : std::uint8_t
 	{
 		// from a game
@@ -9050,7 +9056,7 @@ namespace Protocol
 		msg.playerId = r.U32();
 		msg.number = r.U32();
 		msg.ask = r.U32();
-		if (!r.AtEnd() || word < static_cast<std::uint8_t>(TogetherWord::kAsk) || word > static_cast<std::uint8_t>(TogetherWord::kCant) || kind > static_cast<std::uint8_t>(TogetherKind::kHands)) {
+		if (!r.AtEnd() || word < static_cast<std::uint8_t>(TogetherWord::kAsk) || word > static_cast<std::uint8_t>(TogetherWord::kCant) || kind > static_cast<std::uint8_t>(TogetherKind::kKiss)) {
 			return std::nullopt;
 		}
 		msg.word = static_cast<TogetherWord>(word);
