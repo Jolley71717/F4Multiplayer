@@ -16,7 +16,7 @@ step mod
 need vm 'net status' 'status=joined' rejoin
 need host 'edid 0801EF06' 'SS2_CityPlanManager'
 need vm 'edid 0801EF06' 'SS2_CityPlanManager'
-need host 'edid 08014AE9' 'SS2_Plot_Residential_2x2'
+need host 'edid 08014AE9' 'type=27'
 until host 'scriptvars 06000F99 WorkshopFramework:mainquest bFrameworkReady' 'bFrameworkReady=true' 40
 wait 5
 enduntil
