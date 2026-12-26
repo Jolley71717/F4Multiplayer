@@ -49,6 +49,10 @@
 #include "game/PlacedScenes.h"
 #include "game/Prediction.h"
 #include "game/Puppets.h"
+#include "game/QuestNpcHold.h"
+#include "game/QuestPlacements.h"
+#include "game/QuestPutBack.h"
+#include "game/QuestStageLayout.h"
 #include "game/QuestSync.h"
 #include "game/RealTime.h"
 #include "game/RemoteEdits.h"
@@ -61,6 +65,8 @@
 #include "game/SessionDeaths.h"
 #include "game/SettlerCommand.h"
 #include "game/Spawns.h"
+#include "game/StageLog.h"
+#include "game/StageRules.h"
 #include "game/StandInRange.h"
 #include "game/TakeoverFight.h"
 #include "game/TalkOwner.h"
@@ -85,6 +91,7 @@ namespace NpcSync
 		using Clock = std::chrono::steady_clock;
 
 		constexpr auto SCAN_INTERVAL = 250ms;
+		constexpr auto PUT_BACK_INTERVAL = 2s;  // looks for NPCs a quest placed that stand elsewhere (QuestPutBack)
 		// NPCs fighting or near a player send 20 states a second, the rest 10 (every other tick).
 		constexpr auto  STATE_INTERVAL = 50ms;
 		constexpr float FAST_RANGE = 3000.0f;  // game units from any player
@@ -181,6 +188,10 @@ namespace NpcSync
 		// menu is gone; the NPC stays a mirror here, so our player hears the friend's lines (Conversations::Apply).
 		bool                                                 talkFirm = false;
 		TalkOwner::Book                                      peerTalks;
+		// NPCs left unclaimed while a friend's stage of their quest waits here, and those a quest placed that are put back.
+		QuestNpcHold::Book                                   questHold;
+		QuestPutBack::Book                                   questPutBack;
+		Clock::time_point                                    nextPutBack{};
 		std::uint32_t                                        refusedTalk = 0;  // the NPC of a conversation we are ending (0: none)
 		std::uint32_t                                        refusedOwner = 0;
 		Clock::time_point                                    refusedAt{};
@@ -1011,6 +1022,26 @@ namespace NpcSync
 			}
 		}
 
+		// Whether the NPC, which nobody runs, is left unclaimed for a stage of its quest that waits here (QuestNpcHold).
+		bool HeldForQuest(std::uint32_t a_id, const std::unordered_map<std::uint32_t, QuestNpcHold::Cause>& a_waited, Clock::time_point a_now)
+		{
+			const auto it = a_waited.find(a_id);
+			if (it == a_waited.end() || a_id == talkingTo || std::ranges::contains(holding, a_id)) {
+				return false;
+			}
+			const auto& cause = it->second;
+			const auto  answer = questHold.Ask(a_id, cause, a_now);
+			if (answer.say == QuestNpcHold::Say::kHeld) {
+				REX::INFO("NpcSync: not offering to run {:08X} yet: stage {} of its quest {:08X} came from a friend and still waits here{}", a_id, cause.stage, cause.quest,
+					cause.talk ? " for our player's conversation or scene to end" : "");
+			} else if (answer.say == QuestNpcHold::Say::kGaveUp) {
+				REX::INFO("NpcSync: offering to run {:08X} after all: nobody ran it for {} s, and stage {} of its quest {:08X} still waits here{}", a_id,
+					std::chrono::duration_cast<std::chrono::seconds>(QuestNpcHold::LIMIT).count(), cause.stage, cause.quest,
+					cause.talk ? " (our player's conversation or scene goes on)" : " (no conversation or scene of our player's holds it)");
+			}
+			return answer.hold;
+		}
+
 		void Scan(Clock::time_point a_now)
 		{
 			using HandedTo = std::pair<std::uint32_t, std::uint32_t>;  // the NPC, and the player it is let go for
@@ -1071,6 +1102,8 @@ namespace NpcSync
 				}
 			}
 			WeaponFire::SetOurCompanions(std::move(companions));
+			const auto waited = QuestSync::WaitedNpcs();
+			questHold.Keep([&](std::uint32_t a_id) { return waited.contains(a_id); });
 			if (lists) {
 				for (const auto& handle : lists->highActorHandles) {
 					const auto ptr = handle.get();
@@ -1171,6 +1204,11 @@ namespace NpcSync
 							NoteCompanionWait(id, owner, *talker, a_now);
 							continue;
 						}
+					}
+					// Nobody's, and a friend's stage of its quest still waits here: that stage may move it, so it is not ours to
+					// place yet (QuestNpcHold). One our player talks to, or that holds them, is claimed above all the same.
+					if (owner == 0 && !companion && HeldForQuest(id, waited, a_now)) {
+						continue;
 					}
 					if (const auto reason = claimBook.Offer(id, owner, localId, companion, WorldSync::MayClaim(id, essential), a_now)) {
 						claims.push_back({ id, *reason, essential });
@@ -2364,6 +2402,65 @@ namespace NpcSync
 				.talkingToUs = a_id == talkingTo,
 				.holdsUs = Dialogue::Holds(a_actor),
 			};
+		}
+
+		// Moves an NPC a quest stage placed and restrained back there, when it is in another cell while the quest still needs it
+		// (QuestPutBack). The marker's cell comes from the table: a marker in a cell not loaded need not name its own.
+		void PutBackQuestNpcs(Clock::time_point a_now)
+		{
+			const auto handler = RE::TESDataHandler::GetSingleton();
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!handler || !player || !WorldSync::InWorld() || GameStop::Now()) {
+				return;
+			}
+			for (const auto& row : QuestPlacements::ROWS) {
+				const auto file = StageRules::FileName(static_cast<StageRules::File>(row.file));
+				const auto markerFile = StageRules::FileName(static_cast<StageRules::File>(row.markerFile));
+				const auto quest = handler->LookupForm<RE::TESQuest>(row.quest, file);
+				if (!quest || !QuestSync::SharesHere(quest)) {
+					continue;
+				}
+				QuestPutBack::Facts facts;
+				facts.running = (quest->data.flags & StageLog::QUEST_RUNNING) != 0 && (quest->data.flags & StageLog::QUEST_COMPLETED) == 0;
+				facts.placed = QuestStageLayout::IsStageDone(quest, row.stage);
+				if (!facts.running || !facts.placed) {
+					continue;
+				}
+				const auto waiting = QuestSync::Waiting(quest->GetFormID());
+				facts.goneOn = std::ranges::any_of(row.ends, [&](std::uint16_t a_end) {
+					return a_end != 0 && (QuestStageLayout::IsStageDone(quest, a_end) || std::ranges::contains(waiting, a_end));
+				});
+				const auto held = quest->GetAliasedRef(row.alias).get();
+				const auto actor = held ? held->As<RE::Actor>() : nullptr;
+				const auto marker = handler->LookupFormID(row.marker, markerFile);
+				if (!actor || !Protocol::IsShareableRef(actor->GetFormID()) || !SaveGuard::LookUp<RE::TESObjectREFR>(marker)) {
+					continue;
+				}
+				const auto id = actor->GetFormID();
+				const auto [cell, worldspace] = SpaceOf(actor);
+				facts.usable = !actor->IsDeleted() && !actor->IsDisabled() && !actor->IsDead(false);
+				facts.companion = IsOurCompanion(actor);
+				facts.run = OwnerOf(id) != 0;
+				facts.talking = id == talkingTo || Dialogue::Holds(actor) || peerTalks.Holder(id, localId, a_now).has_value();
+				facts.inScene = actor->GetCurrentScene() != nullptr || PlacedScenes::Holds(id);
+				facts.fighting = actor->IsInCombat();
+				facts.cell = cell;
+				facts.whereKnown = cell != 0 || worldspace != 0;
+				facts.markerCell = handler->LookupFormID(row.cell, markerFile);
+				facts.seen = actor->Get3D() != nullptr || SpaceOf(player) == std::pair{ cell, worldspace };
+				for (const auto& info : RemotePlayers::List()) {
+					// A friend whose place we don't know, or cannot tell, may be looking at it.
+					facts.seen = facts.seen || !info.state || info.unreachable || std::pair{ info.state->cell, info.state->worldspace } == std::pair{ cell, worldspace };
+				}
+				if (!questPutBack.Look(id, QuestPutBack::Judge(facts), a_now)) {
+					continue;
+				}
+				REX::INFO("NpcSync: putting {:08X} back at {:08X} in cell {:08X}: stage {} of {:08X} left it there and the quest still needs it, but it was in cell {:08X} ws {:08X} (once for each load)",
+					id, marker, facts.markerCell, row.stage, quest->GetFormID(), cell, worldspace);
+				OurActs::Note(id, OurActs::By::kNpcSync, OurActs::Act::kMoved, 0);
+				ConsoleQueue::Run(std::format("{:08X}.moveto {:08X}", id, marker));
+				meter.Count(1);
+			}
 		}
 
 		// ---- Power armor frames (FrameShare.h) ------------------------------------------------------------------
@@ -3916,6 +4013,10 @@ namespace NpcSync
 			nextScan = now + SCAN_INTERVAL;
 			Scan(now);
 		}
+		if (now >= nextPutBack) {
+			nextPutBack = now + PUT_BACK_INTERVAL;
+			PutBackQuestNpcs(now);
+		}
 		HoldEffects(now);
 		if (now >= nextStates) {
 			// On schedule, not an interval after this frame (see Session's SEND_INTERVAL).
@@ -4183,6 +4284,8 @@ namespace NpcSync
 
 	void OnGameLoaded()
 	{
+		questHold.Clear();
+		questPutBack.Loaded();
 		MirrorFrames::Forget();  // every mirror left its copy before the load (Session's LeaveAll step); what is noted names the old game
 		vendors.Clear();  // the world is another: the welcome tells what the others' scripts have in it
 		sentVendors.Clear();
@@ -4255,6 +4358,7 @@ namespace NpcSync
 		talkingTo = 0;
 		talkFirm = false;
 		peerTalks.Clear();
+		questHold.Clear();  // questPutBack stays: one move for each load, not for each session
 		refusedTalk = 0;
 		holding.clear();
 		yieldedHolds.clear();
