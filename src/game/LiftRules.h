@@ -31,6 +31,7 @@ namespace LiftRules
 		kSimple,  // an open car and a chain of buttons: every one toggles, for whoever presses
 		kDoors,   // a panel in the car, a call button and a door at each floor; the player's presses alone count
 		kStage,   // Diamond City's: a button at each floor and one in the car
+		kCar,     // Trinity Tower's outside lifts: one button, on the car, that has the script itself. No call button anywhere
 	};
 
 	struct Script
@@ -40,11 +41,12 @@ namespace LiftRules
 		std::string_view top;  // its variable for "at the top"
 	};
 
-	inline constexpr std::array<Script, 4> SCRIPTS{ {
+	inline constexpr std::array<Script, 5> SCRIPTS{ {
 		{ "SimpleElevatorMasterScript", Kind::kSimple, "bElevatorAtTop" },
 		{ "DLC01:DLC01_SimpleElevatorMasterScript", Kind::kSimple, "bElevatorAtTop" },
 		{ "ElevatorMasterScript", Kind::kDoors, "bElevatorIsAtTop" },
 		{ "DiamondCityElevatorScript", Kind::kStage, "ElevatorAtTop" },
+		{ "DN161PowerLiftButton", Kind::kCar, "IsAtBottom" },  // the other way round, and only after its first ride: CarReading
 	} };
 
 	constexpr const Script* ScriptOf(std::string_view a_name)
@@ -83,6 +85,8 @@ namespace LiftRules
 		case Kind::kDoors:
 			return a_keyword == LINK_1 ? Button::kToggle : a_keyword == LINK_2 ? Button::kTop : a_keyword == LINK_3 ? Button::kBottom :
 			       a_keyword == LINK_4 ? Button::kTopDoor : a_keyword == LINK_5 ? Button::kBottomDoor : Button::kNone;
+		case Kind::kCar:
+			return Button::kNone;  // nothing links to it as a button: it is the button
 		case Kind::kStage:
 			return a_keyword == LINK_1 ? Button::kBottom : a_keyword == LINK_2 ? Button::kTop : a_keyword == LINK_3 ? Button::kToggle : Button::kNone;
 		}
@@ -113,8 +117,54 @@ namespace LiftRules
 			return { .top = a_top, .busy = ScriptNames::Same(a_state, "DoNothing") };
 		case Kind::kDoors:
 			return { .top = a_top, .busy = a_moving || a_activated, .riding = a_moving, .off = a_off };
+		case Kind::kCar:
+			break;  // CarReading
 		}
 		return {};
+	}
+
+	// Trinity Tower's two outside lifts (DN161PowerLiftButton, "Curtain Call"). The first ride of each is the quest's, always down,
+	// in the script's state "QuestState", and takes a press by anyone. After it ("PostQuestState") it goes up and down for the
+	// player alone, and is in "DoNothing" while it runs.
+	//
+	// Until that first ride the button is blocked and has no prompt, and a press on a blocked one never reaches the script:
+	// ActivateRef (+5144B0, ID 2201147) turns back at extra flag 8, before it sends the event. The upper one is unblocked only while
+	// this game's own player stands in a trigger beside it, from stage 410 on, and stage 415, which the ride sets as it leaves,
+	// switches that trigger off for good. So a friend's press did nothing in our game, and their stage 415 then left our button
+	// dead with the car at the top: nobody but the friend could get down (two players' reports).
+	struct CarStages
+	{
+		std::uint16_t open = 0;  // from here on a player may press it
+		std::uint16_t left = 0;  // done and no ride begun here: another game's lift left, and nothing unblocks ours any more
+	};
+	constexpr CarStages StagesOf(bool a_upper)
+	{
+		return a_upper ? CarStages{ 410, 415 } : CarStages{ 450, 450 };
+	}
+
+	// a_begun: the first ride has begun in this game. The script enables its TopNavCut as it leaves and never disables it again.
+	constexpr Reading CarReading(std::string_view a_state, bool a_atBottom, bool a_begun, bool a_open)
+	{
+		if (ScriptNames::Same(a_state, "QuestState")) {
+			return { .top = true, .busy = a_begun, .off = !a_begun && !a_open };
+		}
+		return { .top = !a_atBottom, .busy = ScriptNames::Same(a_state, "DoNothing") };
+	}
+
+	// Its button is dead in our game: still blocked for a first ride that another game had. After it was so for DEAD_FOR (the
+	// quest's own scripts are done by then) it is unblocked, which also frees who comes later, and a save this happened in.
+	constexpr bool ButtonDead(std::string_view a_state, bool a_loaded, bool a_begun, bool a_leftDone, bool a_blocked)
+	{
+		return ScriptNames::Same(a_state, "QuestState") && a_loaded && !a_begun && a_leftDone && a_blocked;
+	}
+	inline constexpr auto DEAD_FOR = std::chrono::seconds(5);
+
+	// With no call button, a car that leaves with nobody but a friend's stand-in on it strands our player. So ours stays while our
+	// player is at its height and not on it: they press its button themselves. a_height: from the button, as drawn, to our player.
+	inline constexpr float SAME_LEVEL = 512.0f;
+	inline bool LeavesUs(Kind a_kind, bool a_onCar, float a_height)
+	{
+		return a_kind == Kind::kCar && !a_onCar && std::fabs(a_height) < SAME_LEVEL;
 	}
 
 	constexpr LiftFloor FloorOf(bool a_top)
@@ -150,13 +200,13 @@ namespace LiftRules
 	enum class Do : std::uint8_t
 	{
 		kAsBefore,  // no lift we know, or a press that named no floor: replay it
-		kNothing,   // our lift is where theirs goes, or it is switched off here
+		kNothing,   // our lift is where theirs goes, it is switched off here, or it would leave without our player (LeavesUs)
 		kWait,      // it runs: ask again once it has stopped
 		kPress,
 	};
 
-	// A friend's press on our copy of a_button. a_lift: none when we found no lift behind it or could not read it.
-	constexpr Do Decide(Kind a_kind, Button a_button, LiftFloor a_floor, const std::optional<Reading>& a_lift)
+	// A friend's press on our copy of a_button. a_lift: none when we found no lift behind it or could not read it. a_leavesUs: LeavesUs.
+	constexpr Do Decide(Kind a_kind, Button a_button, LiftFloor a_floor, const std::optional<Reading>& a_lift, bool a_leavesUs = false)
 	{
 		if (a_floor == LiftFloor::kNone || !a_lift || a_button == Button::kNone) {
 			return Do::kAsBefore;
@@ -168,7 +218,7 @@ namespace LiftRules
 			return Do::kWait;
 		}
 		if (FloorOf(a_lift->top) != a_floor) {
-			return Do::kPress;
+			return a_leavesUs ? Do::kNothing : Do::kPress;
 		}
 		// Called to the floor it stands at, a lift with doors opens them; the others do nothing, or show their presser a message.
 		return a_kind == Kind::kDoors && a_button != Button::kToggle ? Do::kPress : Do::kNothing;
