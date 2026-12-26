@@ -13947,8 +13947,8 @@ namespace WorkshopSync
 				}
 				dressed |= DressRackCopy(key, copy, *actor, shut, !dressed, a_now);
 			}
-			WatchRacks(std::move(racks));
 			rackHolds.Keep([&](std::uint32_t a_id) { return racks.contains(a_id); });
+			WatchRacks(std::move(racks));  // last: it takes the list
 		}
 
 		// Defined with the built pieces' use below: our player's press on a part a script placed at a copy, taken from the

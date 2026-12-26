@@ -79,6 +79,11 @@ expect reply 'armorRacks\(copies=2 .*dressed=1 '
 expect vm has 'copy $CA, player [0-9]+.s armor rack $A, dressed: 1 of 1 things on'
 dc vm contents $CB
 expect reply '(empty|no inventory)' -- the bare one stays bare
+set HELD vm 'wsstatus' 'armorRacks\(copies=2 held=([0-9]+) '
+set DRESSINGS vm 'wsstatus' 'armorRacks\([^)]* dressings=([0-9]+) '
+wait 10
+dc vm wsstatus
+expect reply 'armorRacks\(copies=2 held=$HELD .* dressings=$DRESSINGS ' -- held and dressed once, not again at each look
 
 step press
 dc vm activate $CA
