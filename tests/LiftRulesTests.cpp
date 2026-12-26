@@ -231,3 +231,47 @@ TEST("LiftRules: a press on a button that rides with its car counts at the top o
 	// From across the map neither does.
 	CHECK(!PressedBeside({ 9000, 0, 870 }, ref, top, true, REACH));
 }
+
+TEST("LiftRules: a lift with its only button on the car goes with us, waits when we are beside it, and comes back for us")
+{
+	REQUIRE(ScriptOf("dn161powerliftbutton"));
+	CHECK(ScriptOf("DN161PowerLiftButton")->kind == Kind::kCar);
+	// Its first ride: closed until the quest opens it, down once, and busy till the script is done with it.
+	CHECK(CarReading("QuestState", true, false, false).off);
+	const auto first = CarReading("queststate", true, false, true);
+	CHECK(first.top);  // the script's IsAtBottom says true from the start
+	CHECK(!first.off);
+	CHECK(Decide(Kind::kCar, Button::kToggle, LiftFloor::kBottom, first) == Do::kPress);
+	CHECK(Decide(Kind::kCar, Button::kToggle, LiftFloor::kBottom, CarReading("QuestState", true, false, false)) == Do::kNothing);
+	CHECK(Decide(Kind::kCar, Button::kToggle, LiftFloor::kBottom, CarReading("QuestState", true, true, true)) == Do::kWait);
+	CHECK(Goal(Kind::kCar, Button::kToggle, first) == LiftFloor::kBottom);
+	CHECK(Goal(Kind::kCar, Button::kToggle, CarReading("QuestState", true, true, true)) == LiftFloor::kBottom);  // the script took our press already
+	// After it, up and down.
+	for (const bool bottom : { false, true }) {
+		const auto here = CarReading("PostQuestState", bottom, true, true);
+		const auto there = bottom ? LiftFloor::kTop : LiftFloor::kBottom;
+		CHECK(here.top == !bottom);
+		CHECK(Goal(Kind::kCar, Button::kToggle, here) == there);
+		CHECK(Goal(Kind::kCar, Button::kToggle, CarReading("DoNothing", bottom, true, true)) == there);
+		CHECK(Decide(Kind::kCar, Button::kToggle, there, here, false) == Do::kPress);
+		CHECK(Decide(Kind::kCar, Button::kToggle, there, here, true) == Do::kNothing);  // it would leave us
+		CHECK(Decide(Kind::kCar, Button::kToggle, FloorOf(here.top), here, false) == Do::kNothing);
+	}
+	CHECK(!LeavesUs(Kind::kCar, true, 30.0f));
+	CHECK(LeavesUs(Kind::kCar, false, 30.0f));
+	CHECK(!LeavesUs(Kind::kCar, false, 3300.0f));  // the car is at the other end: a friend's ride brings it to us
+	CHECK(!LeavesUs(Kind::kDoors, false, 30.0f));  // those have a call button at each floor
+}
+
+TEST("LiftRules: a car's button is dead only while blocked for a first ride that another game had")
+{
+	CHECK(ButtonDead("QuestState", true, false, true, true));
+	CHECK(!ButtonDead("QuestState", true, false, false, true));     // the quest hasn't come to it
+	CHECK(!ButtonDead("QuestState", true, true, true, true));       // our own ride runs
+	CHECK(!ButtonDead("QuestState", true, false, true, false));     // open already
+	CHECK(!ButtonDead("QuestState", false, false, true, true));     // its script has not set it up
+	CHECK(!ButtonDead("PostQuestState", true, true, true, true));
+	CHECK(StagesOf(true).open == 410);
+	CHECK(StagesOf(true).left == 415);
+	CHECK(StagesOf(false).left == 450);
+}

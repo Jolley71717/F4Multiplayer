@@ -19,6 +19,7 @@ This is a test build. If something breaks, please report it on GitHub.
 ## Fixes
 
 - Friends in Survival can follow you when a quest takes you somewhere, such as into the Institute. They hold the teleport key when the game offers it. Before, the offer came and was then refused. Survival still has no other fast travel.
+- At Trinity Tower, a friend who rides the outside elevator down first no longer leaves you stuck at the top. If your button was already stuck in a save, it works again.
 - What a mod's scripts build at the host's settlement, such as Sim Settlements 2, now shows for friends without loading a save. Many buildings are still not complete on a friend's screen.
 
 ## Good to know
