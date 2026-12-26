@@ -104,3 +104,18 @@ TEST("teleport: a fall does no damage from the move until the player has landed,
 	CHECK(landing.Update(START + 3s, STANDING) == Step::kSave);
 	CHECK(!landing.HoldsFall(START + 3s));  // landed: a jump from here is the player's own
 }
+
+TEST("teleport: in Survival only the friend a quest took somewhere can be followed, once and for a while")
+{
+	StoryFollow follow;
+	CHECK(!follow.Allows(2, START));
+	CHECK(!follow.Allows(0, START));  // nobody picked
+	follow.Offer(2, START);
+	CHECK(follow.Allows(2, START + 4min));
+	CHECK(!follow.Allows(3, START + 1s));  // the others are still fast travel
+	CHECK(!follow.Allows(2, START + 5min));
+	follow.Done(3);
+	CHECK(follow.Allows(2, START + 1s));
+	follow.Done(2);  // landed beside them
+	CHECK(!follow.Allows(2, START + 1s));
+}
