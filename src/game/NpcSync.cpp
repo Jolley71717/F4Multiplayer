@@ -1,5 +1,6 @@
 #include "game/NpcSync.h"
 
+#include "MainThread.h"
 #include "AttackBook.h"
 #include "NpcNames.h"
 #include "game/ActorMods.h"
