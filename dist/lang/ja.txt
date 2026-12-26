@@ -822,4 +822,5 @@ startup.library_damaged = Data\F4SE\Plugins の Address Library のファイル 
 startup.engine_differs = F4Multiplayer はこのバージョンの Fallout 4({have})では安全に動作できません。必要なゲームのコードの一部が異なるか、存在しません。今回の起動では MOD はオフなので、セーブデータに危険はありません。F4Multiplayer は Fallout 4 {need} でテストされています。
 startup.old_f4se = このバージョンの Fallout 4 では、F4Multiplayer に {have} より新しい F4SE が必要です(最低 {need})。今回の起動では MOD はオフです。お使いのゲームのバージョン用の最新の F4SE をインストールしてから、ゲームを起動し直してください。
 startup.experimental = F4Multiplayer は Fallout 4 {have} では試験的な対応です。テスト済みなのは {need} だけです。一部の機能がオフの場合があり、その内容は F4Multiplayer.log に書かれています。
+startup.only_looked_at = F4Multiplayer はまだ Fallout 4 {have} では動作できません。{need} 用に作られています。このゲームのコードを必要なものと比べ、結果を F4Multiplayer.log に書いただけです。これは対応を進める助けになります。今回の起動では MOD はオフです。
 startup.see_log = その後 F4SE が、プラグインを読み込めなかったと表示して続行するか尋ねることがあります。プレイを続ける方の答えを選ぶと、ゲームは MOD なしで起動します。Documents\My Games\Fallout4\F4SE の F4Multiplayer.log にも同じ内容があります。

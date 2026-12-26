@@ -803,4 +803,5 @@ startup.library_damaged = Data\F4SE\Plugins 中的 Address Library 檔案 {file}
 startup.engine_differs = F4Multiplayer 無法在此版本的 Fallout 4({have})中安全執行:它所需的部分遊戲程式碼不同或缺少。本次啟動已關閉此模組,因此你的存檔不會有風險。F4Multiplayer 在 Fallout 4 {need} 上經過測試。
 startup.old_f4se = 在此版本的 Fallout 4 中,F4Multiplayer 需要比 {have} 更新的 F4SE,至少為 {need}。本次啟動已關閉此模組。請安裝適用於你的遊戲版本的最新 F4SE,然後重新啟動遊戲。
 startup.experimental = F4Multiplayer 在 Fallout 4 {have} 中是實驗性的:它只在 {need} 上經過測試。部分功能可能已關閉,F4Multiplayer.log 中寫有具體內容。
+startup.only_looked_at = F4Multiplayer 目前還不能在 Fallout 4 {have} 中執行:它是為 {need} 製作的。它只將此遊戲的程式碼與所需內容作了比較,並把結果寫入 F4Multiplayer.log,這有助於我們實現支援。本次啟動已關閉此模組。
 startup.see_log = 之後 F4SE 可能會提示有外掛載入失敗，並詢問是否繼續：請選擇繼續遊戲的選項，遊戲將不帶此模組啟動。Documents\My Games\Fallout4\F4SE 中的 F4Multiplayer.log 也寫有相同內容。

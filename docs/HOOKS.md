@@ -75,6 +75,14 @@ build\windows\x64\releasedbg\F4MPTests.exe "engine ids: the tested game passes"
 Without the last variable the same tests (`F4MPTests.exe "engine ids"`) check every version's file and say which IDs it
 lacks and which functions have another length there. Without the files they are skipped.
 
+**Next-gen, 1.10.980 and 1.10.984, is only looked at.** The mod loads there, compares the code, writes the result to its
+log and stays off with a box. The functions are there under the same numbers and `EngineIds::FAMILY_IDS` has the other
+numbers of the globals and types, so names are not what is missing. Structures are. The frame timer, the message box and the
+script machine are known to be laid out otherwise there, and the plugin and CommonLibF4 read and
+write them as 1.11.240 has them. The log of one launch says which of the mod's functions differ
+(`Engine check: changed at the same length` and `another length`), which is where that work starts. Only when every
+structure behind them is mapped may the version move to `EXPERIMENTAL`.
+
 To try another version, look at its file that way first, then add it to `GameVersions::EXPERIMENTAL`. Then read the log
 of a real run. The lines to look at begin with `Engine check:` and `Hook sites:`, and `Startup: hook sites on this
 experimental game version:` has the counts. An ID with another number in another family of versions gets a row in

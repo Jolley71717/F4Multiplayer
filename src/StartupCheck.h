@@ -122,6 +122,7 @@ namespace StartupCheck
 		kLibraryOtherVersion,  // the right game, only Address Library files for other versions
 		kLibraryDamaged,       // the right game and file, but the file is cut off or empty
 		kOldF4SE,              // an experimental version with an F4SE before F4SE_SAVE_FOLDER
+		kOnlyLookedAt,         // one of GameVersions::LOOKED_AT, after its code was compared (Startup::Allowed, not Check)
 		kEngineDiffers,        // an experimental version whose code is not what the mod needs (EngineCheck.h, not Check)
 	};
 
@@ -165,6 +166,8 @@ namespace StartupCheck
 			return "startup.library_damaged";
 		case Problem::kOldF4SE:
 			return "startup.old_f4se";
+		case Problem::kOnlyLookedAt:
+			return "startup.only_looked_at";
 		case Problem::kEngineDiffers:
 			return "startup.engine_differs";
 		default:
@@ -226,6 +229,8 @@ namespace StartupCheck
 			lines.push_back({ false, std::format("Startup: Fallout 4 {} (the version this mod is built for)", Name(a_facts.game)) });
 		} else if (GameVersions::SupportOf(a_facts.game) == Support::kExperimental) {
 			lines.push_back({ true, std::format("Startup: Fallout 4 {}: EXPERIMENTAL. This mod is built for and tested in {}; in this version it looks for what it needs and leaves out what it can't find", Name(a_facts.game), Name(GAME)) });
+		} else if (GameVersions::SupportOf(a_facts.game) == Support::kLookedAt) {
+			lines.push_back({ true, std::format("Startup: Fallout 4 {}: this mod is built for {} and can't run in this version yet; it only compares the game's code with what it needs and writes that here", Name(a_facts.game), Name(GAME)) });
 		} else {
 			lines.push_back({ true, std::format("Startup: Fallout 4 {}{}; this mod is built for {} only", Name(a_facts.game), a_facts.game < FIRST_NEXT_GEN ? " (old-gen)" : "", Name(GAME)) });
 		}

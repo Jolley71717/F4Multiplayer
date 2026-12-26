@@ -92,7 +92,7 @@ TEST("startup check: an old-gen, an unlisted older or a newer game turns the mod
 	CHECK(oldGen.find("this game is 1.10.163, the old-gen version") != std::string::npos);
 	CHECK(oldGen.find("F4Multiplayer.log") != std::string::npos);  // where the same is written
 
-	facts.game = { 1, 10, 984, 0 };  // the first next-gen patches are next-gen, but still not the one
+	facts.game = { 1, 10, 985, 0 };  // next-gen, but not one of those looked at
 	CHECK(StartupCheck::Check(facts) == Problem::kOlderGame);
 	facts.game = { 1, 11, 190, 0 };
 	CHECK(StartupCheck::Check(facts) == Problem::kOlderGame);
@@ -131,6 +131,22 @@ TEST("startup check: an experimental game version runs with a warning that says 
 	CHECK(StartupCheck::Explain(facts, Problem::kOldF4SE, true).find("than 0.7.0 in this version of Fallout 4: at least 0.7.1") != std::string::npos);
 	// Its code is not what the mod needs (EngineCheck.h).
 	CHECK(StartupCheck::Explain(facts, Problem::kEngineDiffers, true).find("this version of Fallout 4 (1.11.191)") != std::string::npos);
+}
+
+TEST("startup check: a next-gen game is only looked at, with a line and a box that say the mod can't run there yet")
+{
+	for (const auto& version : GameVersions::LOOKED_AT) {
+		auto facts = Good();
+		facts.game = version;
+		CHECK(StartupCheck::Check(facts) == Problem::kNone);  // no reason yet: the box comes after the look
+		CHECK(Has(StartupCheck::Lines(facts), "can't run in this version yet", true));
+		CHECK(StartupCheck::Explain(facts, Problem::kOnlyLookedAt, true).find("can't run in Fallout 4 " + StartupCheck::Name(version) + " yet") != std::string::npos);
+	}
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	// The check answers no there whatever it finds: nothing of the mod's is installed.
+	const auto check = SourceTree::CodeOnly(SourceTree::Read(*root / "src" / "EngineCheck.cpp"));
+	CHECK(check.find("if (support != GameVersions::Support::kExperimental || !report.MayRun())") != std::string::npos);
 }
 
 TEST("startup check: the right game without its Address Library file names the file it needs, and the versions it found instead")

@@ -341,7 +341,8 @@ namespace EngineCheck
 	// ---- The running game (EngineCheck.cpp, in the plugin only) ----
 
 	// On the tested version does nothing and answers true. On an experimental one runs the check, logs it, and gives the ID
-	// lookup the addresses this family has under other numbers. False: the mod must stay off. Before any other REL::ID.
+	// lookup the addresses this family has under other numbers. On one of GameVersions::LOOKED_AT only runs the
+	// check and logs it. False: the mod must stay off. Before any other REL::ID.
 	[[nodiscard]] bool Allowed(const GameVersions::Version& a_game);
 
 	[[nodiscard]] bool Experimental();        // the running game is one of GameVersions::EXPERIMENTAL

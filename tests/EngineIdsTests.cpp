@@ -375,6 +375,7 @@ namespace
 			std::map<Version, Library> found;
 			const auto                 folder = GameFiles::Env("F4MP_ADDRESS_FILES");
 			std::vector<Version>       versions{ GameVersions::EXPERIMENTAL.begin(), GameVersions::EXPERIMENTAL.end() };
+			versions.insert(versions.end(), GameVersions::LOOKED_AT.begin(), GameVersions::LOOKED_AT.end());
 			versions.push_back(GameVersions::TESTED);
 			for (const auto& version : versions) {
 				std::error_code error;
@@ -568,7 +569,7 @@ TEST("engine ids: a hook on a call asks HookChain for its place")
 
 TEST("engine ids: in every supported version's Address Library file, only what is known to be missing is")
 {
-	if (Skipped(Libraries().size() == GameVersions::EXPERIMENTAL.size() + 1, "F4MP_ADDRESS_FILES does not have every supported version's file")) {
+	if (Skipped(Libraries().size() == GameVersions::EXPERIMENTAL.size() + GameVersions::LOOKED_AT.size() + 1, "F4MP_ADDRESS_FILES does not have every supported version's file")) {
 		return;
 	}
 	const auto& tested = Libraries().at(GameVersions::TESTED);
@@ -599,7 +600,7 @@ TEST("engine ids: in every supported version's Address Library file, only what i
 			Numbers(missing).c_str(), Numbers(resized).c_str());
 		CHECK(core == 0);  // the mod would stay off there
 		CHECK(version != GameVersions::TESTED || (missing.empty() && resized.empty()));
-		CHECK(missing.size() <= 1);
+		CHECK(missing.size() <= (family == GameVersions::Family::kNextGen ? 3u : 1u));
 	}
 }
 

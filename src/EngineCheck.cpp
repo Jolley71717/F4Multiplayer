@@ -127,7 +127,8 @@ namespace EngineCheck
 
 	bool Allowed(const GameVersions::Version& a_game)
 	{
-		if (GameVersions::SupportOf(a_game) != GameVersions::Support::kExperimental) {
+		const auto support = GameVersions::SupportOf(a_game);
+		if (support == GameVersions::Support::kTested) {
 			return true;
 		}
 		if (Table().empty()) {
@@ -143,7 +144,7 @@ namespace EngineCheck
 				REX::INFO("{}", line.text);
 			}
 		}
-		if (!report.MayRun()) {
+		if (support != GameVersions::Support::kExperimental || !report.MayRun()) {
 			return false;
 		}
 		if (!report.added.empty()) {

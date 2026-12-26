@@ -205,7 +205,7 @@ namespace Startup
 		REX::INFO("Startup: Address Library read");
 		if (!EngineCheck::Allowed(a_facts.game)) {
 			Log::Flush();
-			Show(a_facts, StartupCheck::Problem::kEngineDiffers);
+			Show(a_facts, GameVersions::SupportOf(a_facts.game) == GameVersions::Support::kLookedAt ? StartupCheck::Problem::kOnlyLookedAt : StartupCheck::Problem::kEngineDiffers);
 			return false;
 		}
 		return true;

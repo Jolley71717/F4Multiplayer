@@ -932,6 +932,8 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 			"F4Multiplayer needs a newer F4SE than 0.7.0 in this version of Fallout 4: at least 0.7.1. The mod is off for this launch. Install the newest F4SE made for your version of the game, then start the game again." },
 		{ "startup.experimental", { { "need", "1.11.240" }, { "have", "1.11.191" } },
 			"F4Multiplayer is experimental in Fallout 4 1.11.191: it is tested with 1.11.240 only. Some of it may be off, and F4Multiplayer.log says what." },
+		{ "startup.only_looked_at", { { "need", "1.11.240" }, { "have", "1.10.984" } },
+			"F4Multiplayer can't run in Fallout 4 1.10.984 yet: it is built for 1.11.240. It only compared this game's code with what it needs and wrote the result to F4Multiplayer.log, which helps us get there. The mod is off for this launch." },
 		{ "startup.see_log", {}, "F4SE may then say that a plugin failed to load and ask whether to go on: choose the answer that keeps playing, and the game starts without the mod. F4Multiplayer.log in Documents\\My Games\\Fallout4\\F4SE says the same." },
 		{ "menu.session_options_joined", {}, "You are in a friend's session: their rules are the ones in play. These are yours, for a session you host." },
 		{ "menu.group_seeing", {}, "Friends you see" },

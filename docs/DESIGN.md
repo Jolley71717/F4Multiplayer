@@ -771,7 +771,8 @@ The mod is tested in 1.11.240 only. In the versions `GameVersions::EXPERIMENTAL`
 that nobody has run in a game yet. There it compares the game's code with what it needs before it hooks anything, turns
 off the parts whose code is missing or different, and stays off as a whole when the core's is. The log says all of it
 and the player gets one notice in the game for each launch. How it works and how to add a version is in docs/HOOKS.md,
-"Other game versions". On 1.11.240 none of it runs.
+"Other game versions". On 1.11.240 none of it runs. In the next-gen 1.10.980 and 1.10.984 the mod only makes that
+comparison, logs it and stays off, because some of the game's structures are laid out otherwise there.
 
 A session has one version of the game. The check of the load order can't tell versions apart, since it compares plugin
 names and lets other mods in, so the hello names the joiner's version when it is not 1.11.240 and the server refuses

@@ -31,6 +31,7 @@ namespace GameVersions
 	enum class Support : std::uint8_t
 	{
 		kRefused,       // the mod stays off
+		kLookedAt,      // the mod stays off after EngineCheck has compared the game's code and written what it found to the log
 		kExperimental,  // it runs after EngineCheck has looked at the game's code, and says so in the log and the game
 		kTested,        // the version the mod is built for and tested in
 	};
@@ -50,6 +51,14 @@ namespace GameVersions
 		Version{ 1, 11, 221, 0 },
 	};
 
+	// Next-gen, which it can't run in yet. The functions are there, but some structures are laid out otherwise (the frame
+	// timer, the message box, the script machine), and the plugin reads and writes all of them as 1.11.240 has them. A launch
+	// there writes to the log which functions differ, which is what the work on it needs.
+	inline constexpr std::array LOOKED_AT{
+		Version{ 1, 10, 980, 0 },
+		Version{ 1, 10, 984, 0 },
+	};
+
 	[[nodiscard]] constexpr Family FamilyOf(const Version& a_version)
 	{
 		return a_version < FIRST_NEXT_GEN ? Family::kOldGen : a_version < FIRST_ANNIVERSARY ? Family::kNextGen : Family::kAnniversary;
@@ -63,6 +72,11 @@ namespace GameVersions
 		for (const auto& one : EXPERIMENTAL) {
 			if (one == a_version) {
 				return Support::kExperimental;
+			}
+		}
+		for (const auto& one : LOOKED_AT) {
+			if (one == a_version) {
+				return Support::kLookedAt;
 			}
 		}
 		return Support::kRefused;
