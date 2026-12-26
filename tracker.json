@@ -1,7 +1,7 @@
 {
  "release": "0.40.1",
  "known_issues": [],
- "updated": "2026-12-26T08:40:35+00:00",
+ "updated": "2026-12-26T11:24:05+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2793,6 +2793,14 @@
    "pr": 835
   },
   {
+   "id": "bgfa7",
+   "title": "Sim Settlements 2: a friend's plots lack power pole and foundation (GH 1290)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "blbnw",
    "title": "Option to skip a scripted ride to its destination",
    "kind": "feature",
@@ -3020,6 +3028,15 @@
    "stage": 7,
    "note": "Shipped in 0.36.0",
    "pr": 969
+  },
+  {
+   "id": "ck4ye",
+   "title": "Host can't select, move or scrap turrets a friend built (GH 1289)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 2,
+   "note": "",
+   "pr": 1292
   },
   {
    "id": "ckmkn",
@@ -6015,6 +6032,14 @@
    "pr": 788
   },
   {
+   "id": "on2zz",
+   "title": "Crash: opening workshop mode with Workshop Plus's flying on (GH 1288)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "onlwz",
    "title": "Quests: stages before a quest's first objective never reach a joiner unless done in the last 60 s",
    "kind": "bug",
@@ -6090,6 +6115,15 @@
    "priority": 4,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "oxf1t",
+   "title": "Settlers' outfits differ between host and friend, a change by the host doesn't show (GH 1291)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 2,
+   "note": "",
+   "pr": 1293
   },
   {
    "id": "ozb0",
@@ -8121,8 +8155,9 @@
    "title": "Shared settlement: a friend can't repair the host's destroyed turret (actors are outside the piece damage mirror and the repair request)",
    "kind": "feature",
    "priority": 3,
-   "stage": 1,
-   "note": "Planned for 0.18.0: a friend can repair the host's destroyed turret; the settlement's workbench pays"
+   "stage": 2,
+   "note": "Planned for 0.18.0: a friend can repair the host's destroyed turret; the settlement's workbench pays",
+   "pr": 1294
   },
   {
    "id": "xvd12",
