@@ -1,0 +1,7 @@
+Everyone in a session needs 0.40.x, so update together. A 0.39 game and a 0.40 game can't join each other. A dedicated server needs 0.40.x too.
+Ride a vertibird together. A friend who rides one now sits in it on your screen, and quests no longer show a second copy of it.
+Ride elevators together. A button press sends the elevator to the same floor for everyone, and a friend no longer sinks through the floor or hangs at the ceiling.
+When you host from an earlier save, you can take the shared session back to that save too. It works for saves made while hosting with 0.40.0 or later.
+The mod now also runs in Fallout 4 1.11.191, 1.11.169 and 1.11.221, as an experiment. Back up your saves first. Everyone in a session needs the same version of the game.
+Friends in Survival can follow you when a quest takes you somewhere, such as into the Institute.
+What a mod's scripts build at the host's settlement, such as Sim Settlements 2, now shows for friends without loading a save. Many buildings are still not complete on a friend's screen.
