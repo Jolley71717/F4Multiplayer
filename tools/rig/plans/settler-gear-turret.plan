@@ -121,6 +121,13 @@ dc host workshop exit
 wait 3
 
 step repair
+until vm 'wspower copies' '=1:$HT' 15 -- the friend's copy, made again where the host put the turret down
+wait 1
+enduntil
+set CP vm 'wspower copies' '([0-9A-F]{8})( \(not loaded\))?=1:$HT'
+until vm 'refinfo $CP' '3d=true' 10
+wait 1
+enduntil
 dc host wsdamage $HT
 expect reply 'destroyed=0 .*turret=1'
 dc host console 000250FE.additem 000731A4 20 -- set-up: materials in the workbench
@@ -133,29 +140,29 @@ dc host wsdamage cost $HT
 expect reply 'payable=1'
 dc host wsdamage wreck $HT -- set-up: down as the engine's damage leaves one
 expect reply 'destroyed=1 '
-until vm 'wsdamage $FT' ' destroyed=1 .*turret=1' 10 -- the friend's copy is down too
+until vm 'wsdamage $CP' ' destroyed=1 .*turret=1' 10 -- the friend's copy is down too
 wait 1
 enduntil
 run repro/settle-trace.sh enter vm
 expect exit 0
-run repro/settle-trace.sh watch vm $FT
+run repro/settle-trace.sh watch vm $CP
 expect exit 0
 dc vm pad button a 120 -- the friend's Repair
 waitfor host 'WorkshopSync: our $HT .* repaired for player [0-9]+.s request' 15
 until host 'wsdamage $HT' ' destroyed=0 .*turret=1' 5 -- up again in the host's game
 wait 1
 enduntil
-until vm 'wsdamage $FT' ' destroyed=0 .*turret=1' 10 -- and in the friend's
+until vm 'wsdamage $CP' ' destroyed=0 .*turret=1' 10 -- and in the friend's
 wait 1
 enduntil
 
 step scrap
-run repro/settle-trace.sh scrap vm $FT
+run repro/settle-trace.sh scrap vm $CP
 expect exit 0
 expect host count 'WorkshopSync: our $HT .* scrapped for player' == 1 -- once, its materials in the host's workbench
 dc host refinfo $HT
 expect reply '(deleted=true|disabled=true|^no |^error)'
-dc vm refinfo $FT
+dc vm refinfo $CP
 expect reply '(deleted=true|disabled=true|^no |^error)'
 
 final
