@@ -27,6 +27,8 @@ wait 120
 dc host console 'set SS2_Settings_ConstructionCosts_Plots to 0'
 dc host console 'set SS2_Settings_ConstructionCosts_BuildingPlans to 0'
 dc host console 'set SS2_Settings_Notifications_PlotConstruction to 0'
+dc host console 'set SS2_Settings_AutoplacePlotFoundations to 1' -- off by default; the script reads it with the same property as the pole's
+dc host console 'set SS2_Settings_AutoplacePlotPowerPoles to 1'
 dc host menu MessageBoxMenu hide
 dc vm menu MessageBoxMenu hide
 wait 2
@@ -63,6 +65,7 @@ wait 10
 dc host scriptvars $A SimSettlementsV2:ObjectReferences:SimPlot bPlacedByPlayer iFoundationAccessoryIndex iPowerPoleAccessoryIndex AccessoryRefs
 expect reply 'bPlacedByPlayer=true' -- A: the plot knows a player placed it
 expect reply 'iPowerPoleAccessoryIndex=[0-9]' -- A: it has its power Pole
+expect reply 'iFoundationAccessoryIndex=[0-9]' -- A: and its foundation
 
 dc host refs 27 700 Pole -- the poles near the host in its game (for a look)
 dc host refs 27 700 Terraformer
@@ -74,13 +77,21 @@ dc host workshop enter 000250FE
 until host 'workshop' 'menu=true' 25
 wait 1
 enduntil
+wait 3
+until host 'paused' 'menuMode=0 ' 8
+dc host menu MessageBoxMenu hide
 wait 2
+enduntil
 set B host 'wsreport place 08014AE9 000250FE quiet' '([0-9A-F]{8})'
 dc host wsfinish $B 000250FE
-wait 30
+until host 'scriptvars $B SimSettlementsV2:ObjectReferences:SimPlot bPostInitializationStepsComplete' '=true' 12
+dc host menu MessageBoxMenu hide
+wait 5
+enduntil
 dc host scriptvars $B SimSettlementsV2:ObjectReferences:SimPlot bPlacedByPlayer iFoundationAccessoryIndex iPowerPoleAccessoryIndex AccessoryRefs
 expect reply 'bPlacedByPlayer=true' -- B: the host's own, the control
 expect reply 'iPowerPoleAccessoryIndex=[0-9]' -- B: it has its power Pole
+expect reply 'iFoundationAccessoryIndex=[0-9]' -- B: and its foundation
 
 step friend-builds-host-in-workshop
 walkrel vm host 900 270 250 soft
@@ -92,6 +103,7 @@ wait 30
 dc host scriptvars $C SimSettlementsV2:ObjectReferences:SimPlot bPlacedByPlayer iFoundationAccessoryIndex iPowerPoleAccessoryIndex AccessoryRefs
 expect reply 'bPlacedByPlayer=true' -- C: with the host in workshop mode the friend's plot is a player's too
 expect reply 'iPowerPoleAccessoryIndex=[0-9]' -- C: and has its power Pole
+expect reply 'iFoundationAccessoryIndex=[0-9]' -- C: and its foundation
 wait 5
 dc host refs 27 2500 Pole -- all three plots, both games
 dc vm refs 27 2500 Pole
