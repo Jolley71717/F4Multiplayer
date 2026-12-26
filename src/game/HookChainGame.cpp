@@ -117,8 +117,9 @@ namespace HookChain
 		const auto code = EngineCheck::CodeAt(function);
 		const auto what = a_branch == Branch::kCall ? "call" : "jump";
 		auto       at = function + a_offset;
-		const auto found = !EngineCheck::Holds(function, a_offset, 5) ? Found{} : a_branch == Branch::kCall ? AtCall(at, a_expected) : AtJump(at, a_expected);
-		if ((found.Chains() || found.holder == Holder::kPluginKept) && !taken(at)) {
+		const auto found = a_branch == Branch::kCall ? AtCall(at, a_expected) : AtJump(at, a_expected);
+		const bool inside = a_offset + 5 <= code.size() || EngineCheck::Holds(function, a_offset, 5);
+		if (AtKnownPlace(found, inside) && !taken(at)) {
 			++sites.known;
 		} else if (const auto moved = OnlyBranch(code, function, a_branch == Branch::kCall ? 0xE8 : 0xE9, a_expected); moved && !taken(function + *moved)) {
 			++sites.searched;

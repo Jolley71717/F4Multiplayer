@@ -185,6 +185,15 @@ namespace HookChain
 		return only;
 	}
 
+	// Whether what is at a site's 1.11.240 offset in another game version is that site. a_inside: the offset is in the piece of
+	// the function that its address or its unwind entry covers. The library names addresses inside functions and the game lays
+	// some out in pieces with other code between (the workshop menu's, 2224973, whose supply line call is at +2E54 with its
+	// first piece ending at +131E), so a place outside is the site too when the branch there leads to the very function.
+	constexpr bool AtKnownPlace(const Found& a_found, bool a_inside)
+	{
+		return a_found.holder == Holder::kGame || (a_inside && (a_found.Chains() || a_found.holder == Holder::kPluginKept));
+	}
+
 	constexpr std::string_view Name(Holder a_holder)
 	{
 		switch (a_holder) {

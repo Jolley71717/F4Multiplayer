@@ -413,3 +413,15 @@ TEST("hook chain: a call that moved is found by where it leads, only when it is 
 	CHECK(!OnlyBranch(code, AT, 0xE8, TARGET));
 	CHECK(!OnlyBranch(std::span{ code }.first(4), AT, 0xE8, TARGET));
 }
+
+TEST("hook sites: the known place counts beyond a function's first piece only when it leads to the very function")
+{
+	using HookChain::AtKnownPlace;
+	using HookChain::Found;
+	using HookChain::Holder;
+	CHECK(AtKnownPlace(Found{ Holder::kGame }, true) && AtKnownPlace(Found{ Holder::kGame }, false));
+	// Another plugin's hook says nothing of what was there: only where the code is known to be the function's.
+	CHECK(AtKnownPlace(Found{ Holder::kPlugin }, true) && !AtKnownPlace(Found{ Holder::kPlugin }, false));
+	CHECK(AtKnownPlace(Found{ Holder::kPluginKept }, true) && !AtKnownPlace(Found{ Holder::kPluginKept }, false));
+	CHECK(!AtKnownPlace(Found{ Holder::kOtherGame }, true) && !AtKnownPlace(Found{ Holder::kNoCall }, true));
+}
