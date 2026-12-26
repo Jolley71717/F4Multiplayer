@@ -8520,7 +8520,10 @@ false)` 2195158; `Workshop::CheckSnappedPowerConnections` 2195213 with a `Placem
 `Workshop::ExtraData::AddItem` 2194996 (the wireless radiators); `TerminalUtils::EstablishTerminalLinks` 2195102;
 `TESObjectREFR::UpdateDynamicNavmesh(true)` 2201206; `Workshop::CalculatePowerRating` 2194985 and `RecalculateResources` 2194984
 on the bench; and `ItemPlacedEvent{bench, piece}` through `Workshop::QSource<ItemPlacedEvent>()` 2195289, so Papyrus registers the
-piece (`OnWorkshopObjectPlaced`) and our own sink reports it as the host's piece, which every friend's game places as a copy.
+piece (`OnWorkshopObjectPlaced`) and our own sink reports it as the host's piece, which every friend's game places as a copy. Right before
+that event a friend's piece is told that a player placed it: when a script bound to it has a Bool property `bPlacedByPlayer`, it is
+set to true (`PlacedByPlayer.h`). Sim Settlements 2's plot sets it itself only while its own game's player is in workshop mode, and
+gives itself a foundation and a power pole by it, so a friend's plot stood without them.
 Workshop mode's current-workbench static (4797241) is set to the bench for the steps and put back after (`BenchScope`),
 whatever happens in between. Skipped on purpose: the cost and XP (the friend paid), `CheckStackItem` and the moving-stack
 commit (moves only). Not called: 2195155 itself, which dereferences the menu tree's first node without a null check (a host that

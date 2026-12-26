@@ -22,6 +22,7 @@
 #include "game/InventoryStacks.h"
 #include "game/LeveledEntries.h"
 #include "game/LinkedTargets.h"
+#include "game/PlacedByPlayer.h"
 #include "game/PlacingRules.h"
 #include "game/PutAway.h"
 #include "game/RefSet.h"
@@ -8025,11 +8026,81 @@ namespace WorkshopSync
 			return found ? found->GetFormID() : 0;
 		}
 
+		// Friends' pieces whose scripts weren't bound when they were placed (PlacedByPlayer): looked at again each frame.
+		struct Unbound
+		{
+			RE::ObjectRefHandle ref;
+			Clock::time_point   since;
+		};
+		std::vector<Unbound> placedUnbound;
+
+		// Tells a friend's piece that a player placed it, when a script of it has a property for that; what was done.
+		PlacedByPlayer::Do TellPlacedByPlayer(RE::TESObjectREFR& a_ref, Clock::duration a_since)
+		{
+			const auto game = RE::GameVM::GetSingleton();
+			const auto vm = game ? game->GetVM() : nullptr;
+			if (!vm) {
+				return PlacedByPlayer::Do::kNothing;
+			}
+			const auto& handles = vm->GetObjectHandlePolicy();
+			const auto  handle = handles.GetHandleForObject(RE::BSScript::GetVMTypeID<RE::TESObjectREFR>(), &a_ref);
+			std::vector<RE::BSTSmartPointer<RE::BSScript::Object>> scripts;  // read once the VM's lock of the bound ones is let go
+			const RE::BSTThreadScrapFunction<RE::BSContainer::ForEachResult(RE::BSScript::Object*)> visit{ [&](RE::BSScript::Object* a_object) {
+				const auto type = a_object ? a_object->type.get() : nullptr;
+				if (type && _stricmp(type->GetName(), "ObjectReference") != 0) {
+					scripts.emplace_back(a_object);
+				}
+				return Papyrus::BOUND_NEXT;
+			} };
+			if (handle != handles.EmptyHandle()) {
+				vm->ForEachBoundObject(handle, visit);
+			}
+			PlacedByPlayer::Look    look{ .bound = !scripts.empty() };
+			RE::BSScript::Variable* flag = nullptr;
+			std::string             script;
+			for (const auto& object : scripts) {
+				const auto value = object->GetProperty(RE::BSFixedString{ PlacedByPlayer::PROPERTY });
+				if (value && value->is<bool>()) {
+					flag = value;
+					script = object->type->GetName();
+					look.value = RE::BSScript::get<bool>(*value);
+					break;
+				}
+			}
+			if (!look.bound) {
+				const auto names = BaseScripts::Of(a_ref.GetObjectReference());
+				look.carries = names && !names->empty();
+			}
+			const auto next = PlacedByPlayer::Next(look, a_since);
+			const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(a_since).count();
+			if (flag && (next == PlacedByPlayer::Do::kSet || next == PlacedByPlayer::Do::kSetLate)) {
+				*flag = true;
+				if (next == PlacedByPlayer::Do::kSet) {
+					REX::INFO("WorkshopSync: {:08X}, a friend's build: its {}.{} set, as a player placed it ({} ms after)", a_ref.GetFormID(), script, PlacedByPlayer::PROPERTY, ms);
+				} else {
+					REX::WARN("WorkshopSync: {:08X}, a friend's build: its {}.{} set only {} ms after it was placed: its script may have read it before", a_ref.GetFormID(), script,
+						PlacedByPlayer::PROPERTY, ms);
+				}
+			} else if (next == PlacedByPlayer::Do::kGiveUp) {
+				REX::WARN("WorkshopSync: {:08X}, a friend's build: no script bound to it {} ms after it was placed; not looked at for {} again", a_ref.GetFormID(), ms, PlacedByPlayer::PROPERTY);
+			}
+			return next;
+		}
+
+		void PlacedByPlayerFrame(Clock::time_point a_now)
+		{
+			std::erase_if(placedUnbound, [&](const Unbound& a_one) {
+				const auto ref = a_one.ref.get();
+				return !ref || ref->IsDeleted() || TellPlacedByPlayer(*ref, a_now - a_one.since) != PlacedByPlayer::Do::kWait;
+			});
+		}
+
 		// The engine's placement steps on a piece of ours, as SharedWorkshop::Finish drives them.
 		struct FinishEngine
 		{
 			RE::TESObjectREFR& ref;
 			RE::TESObjectREFR& bench;
+			bool               forFriend;  // built for a friend (PlacedByPlayer), not our own
 			std::string        log;
 
 			BenchScope Bench() { return BenchScope{ bench }; }
@@ -8115,6 +8186,9 @@ namespace WorkshopSync
 					recount(bench);
 					break;
 				case SharedWorkshop::Step::kEvent:
+					if (forFriend && TellPlacedByPlayer(ref, {}) == PlacedByPlayer::Do::kWait) {
+						placedUnbound.push_back({ ref.GetHandle(), Clock::now() });
+					}
 					if (const auto events = source()) {
 						RE::Workshop::ItemPlacedEvent event{ RE::NiPointer<RE::TESObjectREFR>{ &bench }, RE::NiPointer<RE::TESObjectREFR>{ &ref } };
 						events->Notify(event);
@@ -8126,15 +8200,15 @@ namespace WorkshopSync
 			}
 		};
 
-		// Finishes a piece of ours at the workbench with the engine's steps; what ran.
-		std::string FinishPiece(RE::TESObjectREFR& a_ref, RE::TESObjectREFR& a_bench)
+		// Finishes a piece of ours at the workbench with the engine's steps; what ran. a_forFriend: a friend built it.
+		std::string FinishPiece(RE::TESObjectREFR& a_ref, RE::TESObjectREFR& a_bench, bool a_forFriend)
 		{
 			// With our own workshop mode open, what it holds before and after the finish (said once per finish): the host's ghost
 			// must come out of a friend's build as it went in (the same piece, still new, still placeable where it stood).
 			const bool menu = OpenMenus::Open(OpenMenus::Menu::kWorkshop);
 			const auto before = PlacementNow();
 			std::size_t done = 0;
-			FinishEngine engine{ a_ref, a_bench };
+			FinishEngine engine{ a_ref, a_bench, a_forFriend };
 			{
 				NewItemScope newItem;  // a new piece: its scripts started, its loaded event sent, its power's initial state set
 				done = SharedWorkshop::Finish(engine);
@@ -9412,7 +9486,7 @@ namespace WorkshopSync
 					return true;
 				}
 				Trace::Mark(Trace::MarkId::kWsServe, ref->GetFormID(), request.op);
-				const auto steps = FinishPiece(*ref, *bench);
+				const auto steps = FinishPiece(*ref, *bench, true);
 				REX::INFO("WorkshopSync: {:08X} (base {:08X}) built for player {} at workbench {:08X}: {}", ref->GetFormID(), request.base, request.playerId, request.workshop, steps);
 				Answer(request, Protocol::WorkshopAnswer::Why::kApplied, ref->GetFormID());
 				return true;
@@ -9636,6 +9710,7 @@ namespace WorkshopSync
 			ReleaseHeld(a_now, false, "kept back long enough");
 			GrabFrame(a_now);  // (SharedMove) the host's copy our player holds: its drop asked, its cancel not
 			SettlersFrame(a_now);
+			PlacedByPlayerFrame(a_now);
 			PublishAsked(a_now);  // what the workshop keys' hooks (the UI's thread) may know of all that
 		}
 
@@ -9811,6 +9886,7 @@ namespace WorkshopSync
 			waitedBuilt.Clear();
 			adoptLater.clear();
 			heldBuilds.clear();
+			placedUnbound.clear();
 			wiresToCount.clear();  // the old world's wires: never counted in the loaded world's budget
 			// The host's side: each friend whose request was still being made waits for its answer. Told now that the
 			// settlement isn't here (the world it was asked of is gone), rather than left to ANSWER_WAIT and its "no answer":
@@ -9864,7 +9940,7 @@ namespace WorkshopSync
 				const auto  ref = a_making.ref.get();
 				const auto  bench = SaveGuard::LookUp<RE::TESObjectREFR>(request.workshop);
 				if (request.op == Protocol::WorkshopRequestOp::kBuild && ref && bench && ref->Get3D()) {
-					const auto steps = FinishPiece(*ref, *bench);
+					const auto steps = FinishPiece(*ref, *bench, true);
 					REX::INFO("WorkshopSync: save: {:08X} built for player {} finished before it: {}", ref->GetFormID(), request.playerId, steps);
 					Answer(request, Protocol::WorkshopAnswer::Why::kApplied, ref->GetFormID());
 					return true;
@@ -13021,7 +13097,7 @@ namespace WorkshopSync
 		if (!a_ref->Get3D()) {
 			return "error: the reference has no 3D yet";
 		}
-		const auto steps = FinishPiece(*a_ref, *a_bench);
+		const auto steps = FinishPiece(*a_ref, *a_bench, false);
 		return std::format("finished {:08X} at {:08X}: {} | {}", a_ref->GetFormID(), a_bench->GetFormID(), steps, DescribeRef(a_ref));
 	}
 

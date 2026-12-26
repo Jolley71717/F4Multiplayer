@@ -746,11 +746,12 @@ _hang_at_stop() {
 	done
 }
 log_privacy() {  # log_privacy <who> <label>: the rc gate's scan, on the delta only; counts, never the matching text
+	# the library's two version lines at start-up ("Runtime: 1.11.240.0") are no addresses
 	local f p s i pf="${F4MP_PRIVATE_PATTERNS:-$HOME/.f4mp-private-patterns}"; f=$A_OUT/logdelta-$1.txt
 	[ -s "$f" ] || f=$(log_delta_file "$1")
 	if [ -s "$pf" ]; then p=$(grep -ciF -f "$pf" "$f"); else p=""; fi
 	s=$(grep -cE '7656[0-9]{13}' "$f")
-	i=$(grep -oE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' "$f" | grep -vE '^127\.0\.0\.1$|^0\.0\.0\.0$' | sort -u | wc -l)
+	i=$(grep -vE "\] (Runtime|F4SE): [0-9.]+[[:space:]]*$" "$f" | grep -oE '\b([0-9]{1,3}\.){3}[0-9]{1,3}\b' | grep -vE '^127\.0\.0\.1$|^0\.0\.0\.0$' | sort -u | wc -l)
 	if [ -z "$p" ]; then warn "$2 privacy: patterns file" "no private-patterns file at $pf: that scan was skipped"; else mod_check expect_zero "$2 privacy: private patterns" "$p"; fi
 	mod_check expect_zero "$2 privacy: Steam ids" "$s"; mod_check expect_zero "$2 privacy: IP addresses other than 127.0.0.1" "$i"
 }
