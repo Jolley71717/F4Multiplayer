@@ -2051,7 +2051,7 @@ namespace WorkshopSync
 
 		// An actor form as ActorTemplates reads it: an NPC (its turret or robot keywords, its own or its race's, and its
 		// templates), a leveled actor list (its entries), or anything else. None when no form is under the id.
-		std::optional<ActorTemplates::Form> TemplateFormOf(std::uint32_t a_id)
+		std::optional<ActorTemplates::Form> TemplateFormOf(std::uint32_t a_id, bool a_robots)
 		{
 			const auto form = RE::TESForm::GetFormByID(a_id);
 			if (!form) {
@@ -2060,7 +2060,7 @@ namespace WorkshopSync
 			ActorTemplates::Form out;
 			if (const auto npc = form->As<RE::TESNPC>()) {
 				out.kind = ActorTemplates::Form::Kind::kNpc;
-				out.builds = npc->HasApplicableKeywordString("ActorTypeTurret") || npc->HasApplicableKeywordString("ActorTypeRobot");
+				out.builds = npc->HasApplicableKeywordString("ActorTypeTurret") || (a_robots && npc->HasApplicableKeywordString("ActorTypeRobot"));
 				out.useFlags = npc->actorData.templateUseFlags.underlying();
 				out.baseTemplate = npc->baseTemplateForm ? npc->baseTemplateForm->GetFormID() : 0;
 				if (npc->templateForms) {
@@ -2080,8 +2080,19 @@ namespace WorkshopSync
 		// Whether an actor base is a turret or a robot, its template chain followed (ActorTemplates::Builds).
 		ActorTemplates::Verdict TurretChain(std::uint32_t a_base)
 		{
-			return ActorTemplates::Builds(a_base, TemplateFormOf);
+			return ActorTemplates::Builds(a_base, [](std::uint32_t a_id) { return TemplateFormOf(a_id, true); });
 		}
+
+		// Whether an actor base is a turret, robots left out: a turret is a piece of the settlement like any other, handed over,
+		// moved, stored and scrapped as one. A robot can be a settler with a job or a companion, so it stays its builder's own.
+		bool IsTurretBase(std::uint32_t a_base)
+		{
+			return ActorTemplates::Builds(a_base, [](std::uint32_t a_id) { return TemplateFormOf(a_id, false); }).builds;
+		}
+
+		// An actor that is no turret: a settler, a companion, a robot. The base asked is the one it is reported under (a
+		// templated turret's own base is made at runtime).
+		bool NoTurretActor(const RE::TESObjectREFR& a_ref) { return a_ref.As<RE::Actor>() && !IsTurretBase(BaseIdOf(a_ref)); }
 
 		// Why an NPC base is no piece workshop mode builds, for the "not placing" line: its race, its default template and the
 		// traits template, and where the chain's verdict came from.
@@ -2240,6 +2251,14 @@ namespace WorkshopSync
 			return false;
 		}
 
+		// An actor in the player's faction (rank 0), so it doesn't fire on us; nothing for any other piece.
+		void ToPlayersSide(const RE::TESObjectREFR& a_ref)
+		{
+			if (a_ref.As<RE::Actor>()) {
+				ConsoleQueue::Run(std::format("{:08X}.addtofaction {:08X} 0", a_ref.GetFormID(), SaveStrays::STAND_IN_FACTION));
+			}
+		}
+
 		std::optional<Copy> Create(const Protocol::WorkshopItem& a_item, Scripts a_scripts = Scripts::kByData)
 		{
 			const auto cell = CellFor(a_item);
@@ -2276,9 +2295,10 @@ namespace WorkshopSync
 			}
 			// A turret or robot the game builds is the settlement's, on the players' side, through its
 			// workbench's scripts; a copy has none of that and would fire on us. It goes in the player's
-			// faction (rank 0: rank 1 marks a stand-in, SaveStrays::StandInFaction).
-			if (ref->As<RE::Actor>()) {
-				ConsoleQueue::Run(std::format("{:08X}.addtofaction {:08X} 0", ref->GetFormID(), SaveStrays::STAND_IN_FACTION));
+			// faction (rank 0: rank 1 marks a stand-in, SaveStrays::StandInFaction). Not the host's own piece made for a friend:
+			// its finish gives it to the workbench's scripts, as workshop mode does.
+			if (a_scripts != Scripts::kAtFinish) {
+				ToPlayersSide(*ref);
 			}
 			return MakeCopy(handle, Clock::now());
 		}
@@ -6552,6 +6572,8 @@ namespace WorkshopSync
 			copies.emplace(a_key, copy);
 			NoteCopy(copy, a_pending.bench, a_key.first);
 			BlockInteraction(*ref);
+			NoteActorPiece(*ref, Protocol::WorkshopOp::kScrapped);  // a turret: the host's piece now, a copy like any
+			ToPlayersSide(*ref);  // ...and the workbench's scripts let go of it below
 			madeHere.Add(a_piece, HandleOf(a_piece));
 			++adoptedHere;
 			++counts.adopted;
@@ -6864,8 +6886,9 @@ namespace WorkshopSync
 				return false;
 			}
 			const auto base = a_item->GetObjectReference();
-			if (!base || (base->GetFormID() >> 24) == 0xFF || !WorkshopApply::Shared(true, Equipment::IsPowerArmorFrame(base)) || base->As<RE::TESNPC>()) {
-				return false;  // (a turret or a robot stays its builder's own, quietly: not in phase 1)
+			const auto baseId = BaseIdOf(*a_item);  // a templated turret's own base is made at runtime: asked for by its original
+			if (!base || baseId == 0 || (baseId >> 24) == 0xFF || !WorkshopApply::Shared(true, Equipment::IsPowerArmorFrame(base)) || NoTurretActor(*a_item)) {
+				return false;  // (a robot stays its builder's own, quietly)
 			}
 			MainThread::Assert("WorkshopSync::HandOver");
 			const auto benchId = a_bench->GetFormID();
@@ -6941,11 +6964,12 @@ namespace WorkshopSync
 				return false;
 			}
 			MarkAsked(a_item->GetFormID(), Protocol::WorkshopRequestOp::kBuild);
+			NoteActorPiece(*a_item, Protocol::WorkshopOp::kPlaced);  // a turret that waits for its answer is a piece, never a spawn of ours
 			Protocol::WorkshopRequest request;
 			request.seq = *seq;
 			request.op = Protocol::WorkshopRequestOp::kBuild;
 			request.workshop = benchId;
-			request.base = base->GetFormID();
+			request.base = baseId;
 			if (!Protocol::IsShareableRef(a_item->GetFormID())) {
 				request.target = a_item->GetFormID();  // what the server knows it by should it wait for the host (WaitingBuilds.h)
 			}
@@ -6962,13 +6986,13 @@ namespace WorkshopSync
 				heldBuilds.push_back({ request, a_item->GetFormID(), Clock::now() });
 				++requestsHeld;
 				REX::INFO("WorkshopSync: our {:08X} (base {:08X}) at workbench {:08X} is request {}, kept back until the takes of its components from the shared pile are answered",
-					a_item->GetFormID(), base->GetFormID(), benchId, *seq);
+					a_item->GetFormID(), baseId, benchId, *seq);
 				return true;
 			}
 			PushShared(request);
 			requests.Asked(*seq, request);  // asked again as it is if the link fails before its answer
 			++requestsSent;
-			REX::INFO("WorkshopSync: our {:08X} (base {:08X}) at workbench {:08X} asked of the host as request {}", a_item->GetFormID(), base->GetFormID(), benchId, *seq);
+			REX::INFO("WorkshopSync: our {:08X} (base {:08X}) at workbench {:08X} asked of the host as request {}", a_item->GetFormID(), baseId, benchId, *seq);
 			return true;
 		}
 
@@ -8321,8 +8345,8 @@ namespace WorkshopSync
 				facts.targetAtBench = facts.targetAtBench || loose == UnlinkedPiece::Take::kTakeIn || loose == UnlinkedPiece::Take::kWait;
 				// The engine's own scrap test, as the friend's key ran it on the copy (WorkshopCanScrapRef with false, the Scrap key's
 				// flag): a settler or a companion assigned here is linked to the bench like a piece, and only a crafted or mistranslated
-				// request names one (copies have keys, actors have none), so no actor passes, whatever the test says.
-				facts.targetScrappable = facts.targetAtBench && !target->As<RE::Actor>() && (IsWire(target->GetObjectReference()) || CanScrap(*target));
+				// request names one, so no actor passes but a turret, whatever the test says.
+				facts.targetScrappable = facts.targetAtBench && !NoTurretActor(*target) && (IsWire(target->GetObjectReference()) || CanScrap(*target));
 				facts.targetLoaded = facts.targetKnown && target->Get3D() != nullptr && loose != UnlinkedPiece::Take::kWait;
 				facts.targetHeld = facts.targetKnown && InHostsHands(*target);
 				if (facts.targetKnown) {
@@ -8340,10 +8364,10 @@ namespace WorkshopSync
 				const auto loose = facts.targetKnown && !facts.targetAtBench ? LooseTarget(*target, bench) : UnlinkedPiece::Take::kRefuse;
 				facts.targetAtBench = facts.targetAtBench || loose == UnlinkedPiece::Take::kTakeIn || loose == UnlinkedPiece::Take::kWait;
 				// What the engine's own Store refuses (its test on the piece, Workshop::CanStoreRef: a settler or a companion linked to the
-				// bench), a request never does to it; and no living actor, whatever the test says. The settlement's own pieces (the ones
+				// bench), a request never does to it; and no actor but a turret, whatever the test says. The settlement's own pieces (the ones
 				// the game's data placed, linked to this workbench: a crop, a bed, a pump) pass it as a built piece does, and a friend's
 				// request names one by its form id, which is our own reference (phase 2j).
-				facts.targetStorable = facts.targetAtBench && !target->As<RE::Actor>() && (IsWire(target->GetObjectReference()) || EngineCanStore(*target));
+				facts.targetStorable = facts.targetAtBench && !NoTurretActor(*target) && (IsWire(target->GetObjectReference()) || EngineCanStore(*target));
 				facts.targetLoaded = facts.targetKnown && target->Get3D() != nullptr && loose != UnlinkedPiece::Take::kWait;  // FinishDestroyItem takes a piece off the grids only with its 3D in
 				facts.targetHeld = facts.targetKnown && InHostsHands(*target);
 				if (facts.targetKnown) {
@@ -8370,7 +8394,7 @@ namespace WorkshopSync
 			} else {
 				const auto base = RE::TESForm::GetFormByID<RE::TESBoundObject>(a_request.base);
 				facts.objectKnown = base != nullptr;
-				facts.buildable = base && Buildable(base) && WorkshopApply::Shared(true, Equipment::IsPowerArmorFrame(base)) && !base->As<RE::TESNPC>();
+				facts.buildable = base && Buildable(base) && WorkshopApply::Shared(true, Equipment::IsPowerArmorFrame(base)) && (!base->As<RE::TESNPC>() || IsTurretBase(a_request.base));
 				std::copy(a_request.position.begin(), a_request.position.end(), spot.position);
 				facts.inReach = InReach(spot);
 			}
@@ -8625,7 +8649,7 @@ namespace WorkshopSync
 				return;
 			}
 			const auto base = target->GetObjectReference();
-			const auto baseId = base ? base->GetFormID() : 0;
+			const auto baseId = BaseIdOf(*target);  // (a templated turret: the turret workshop mode built)
 			const auto before = StoredCount(*bench, baseId);
 			destroyedHere = 0;
 			// A wire has no stored entry to make (nothing makes it, and nothing is yielded): a store of one is the engine's scrap of it,
@@ -12738,7 +12762,7 @@ namespace WorkshopSync
 		if (Held(*a_ref)) {
 			return std::format("error: {:08X} is held in workshop mode: put it down first", id);
 		}
-		if (a_ref->As<RE::Actor>() || !EngineCanStore(*a_ref)) {
+		if (NoTurretActor(*a_ref) || !EngineCanStore(*a_ref)) {
 			return std::format("error: the engine's own store test refuses {:08X} (an actor, a pre-placed piece, a wire)", id);
 		}
 		const auto base = a_ref->GetObjectReference();
