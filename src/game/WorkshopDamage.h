@@ -58,6 +58,10 @@ namespace WorkshopDamage
 	// The engine's own "a turret needs repair" (Workshop::ItemNeedsRepair): no health left, or dead. A NaN counts as down.
 	[[nodiscard]] constexpr bool TurretDown(float a_health, bool a_dead) { return a_dead || !(a_health > 0.0f); }
 
+	// Dead for good (dying, dead or recycled, by the engine's life state): nothing here raises it. The engine's IsDead(false) is
+	// not this: it answers true for an essential one that is only down, the very one a repair raises.
+	[[nodiscard]] constexpr bool TurretGone(std::uint32_t a_lifeState) { return a_lifeState == 1 || a_lifeState == 2 || a_lifeState == 5; }
+
 	[[nodiscard]] inline bool Same(const State& a_a, const State& a_b)
 	{
 		if (a_a.destroyed != a_b.destroyed || HasHealth(a_a) != HasHealth(a_b)) {
