@@ -28,6 +28,8 @@
 // (WorkshopRequestOp::kRepair, the piece named as a scrap names it); the host's game takes what vanilla's repair costs
 // out of the settlement's workbench (Pay) and mends the real piece with the engine's own repair, and the mended state
 // comes back to every copy through the mirror.
+//
+// A turret is an actor, and essential: it goes down, it doesn't die. Of it only down and up are said, as the destroyed flag.
 namespace WorkshopDamage
 {
 	using Clock = std::chrono::steady_clock;
@@ -49,6 +51,12 @@ namespace WorkshopDamage
 
 	[[nodiscard]] constexpr bool HasHealth(const State& a_state) { return !(a_state.health < 0.0f); }
 	[[nodiscard]] constexpr bool Whole(const State& a_state) { return !a_state.destroyed && !HasHealth(a_state); }
+
+	// A turret piece's damage: down or up, never a health (each game's copy fights its own fights with its own).
+	[[nodiscard]] constexpr State TurretState(bool a_down) { return State{ Protocol::NO_PIECE_HEALTH, a_down }; }
+
+	// The engine's own "a turret needs repair" (Workshop::ItemNeedsRepair): no health left, or dead. A NaN counts as down.
+	[[nodiscard]] constexpr bool TurretDown(float a_health, bool a_dead) { return a_dead || !(a_health > 0.0f); }
 
 	[[nodiscard]] inline bool Same(const State& a_a, const State& a_b)
 	{
@@ -245,6 +253,28 @@ namespace WorkshopDamage
 		const bool tooDestroyed = a_shown.destroyed && !a_wanted.destroyed;
 		const bool tooLow = HasHealth(a_shown) && (!HasHealth(a_wanted) || a_shown.health < a_wanted.health - HEALTH_SLACK);
 		return tooDestroyed || tooLow ? Step::kMendThenLower : Step::kLower;
+	}
+
+	// How a turret copy is shown as its builder's. A health in the word is ignored: only down and up are a turret's.
+	enum class TurretShow : std::uint8_t
+	{
+		kNothing,
+		kDown,
+		kRaise,
+	};
+
+	[[nodiscard]] constexpr TurretShow TurretShowFor(Step a_step, const State& a_wanted)
+	{
+		switch (a_step) {
+		case Step::kLower:
+			return a_wanted.destroyed ? TurretShow::kDown : TurretShow::kNothing;
+		case Step::kMend:
+			return TurretShow::kRaise;
+		case Step::kMendThenLower:
+			return a_wanted.destroyed ? TurretShow::kNothing : TurretShow::kRaise;
+		default:
+			return TurretShow::kNothing;
+		}
 	}
 
 	// A copy its own game's damage took away (a stage that disables the piece: the builder's piece doesn't, or it would not
@@ -471,6 +501,12 @@ namespace WorkshopDamage
 
 	// ---- A friend's repair: the host's side ------------------------------------------------------------------
 
+	// What the host's game repairs for a friend: a piece of the workbench's that something builds; of actors, only a turret.
+	[[nodiscard]] constexpr bool Repairable(bool a_atBench, bool a_hasRecipe, bool a_actor, bool a_turret)
+	{
+		return a_atBench && a_hasRecipe && (!a_actor || a_turret);
+	}
+
 	// What the host's game finds of a repair request (Refusal looks in this order, as a scrap's does).
 	struct Facts
 	{
@@ -482,10 +518,10 @@ namespace WorkshopDamage
 		bool otherBenchOpen = false;    // the host's workshop mode is open at another workbench
 		bool targetKnown = false;
 		bool targetAtBench = false;     // one of this workbench's own pieces, built (made at runtime): not one the settlement came with, a copy, the bench or a wire
-		bool targetRepairable = false;  // not an actor (a turret's repair is its own sync's), and something builds it (it has a recipe)
+		bool targetRepairable = false;  // Repairable: something builds it, and it is no actor but a turret
 		bool targetLoaded = false;
 		bool targetHeld = false;        // in the host's hands in workshop mode
-		bool damaged = false;           // the engine's own test: destroyed
+		bool damaged = false;           // the engine's own test: destroyed (a turret: down)
 	};
 
 	// Why the host's game refuses a repair, none if it may go on to the cost.

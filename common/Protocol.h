@@ -2235,7 +2235,7 @@ namespace Protocol
 	// destruction data, as their game has it now: its health (the engine's own units, as Destruction's; NO_PIECE_HEALTH
 	// while it has none: never damaged, or repaired) and whether the engine counts it destroyed (what workshop mode's
 	// Repair goes by). Unlike Destruction it is the builder's game's say alone and goes both ways: a copy is wrecked to
-	// it and mended to it (src/game/WorkshopDamage.h).
+	// it and mended to it (src/game/WorkshopDamage.h). An entry may name a turret: destroyed is down, and it has no health.
 	inline constexpr float NO_PIECE_HEALTH = -1.0f;
 	inline constexpr float MAX_PIECE_HEALTH = 1.0e7f;  // past this a message is no game's: dropped
 
