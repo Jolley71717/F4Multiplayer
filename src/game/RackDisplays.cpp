@@ -6,6 +6,7 @@
 #include "game/Equipment.h"
 #include "game/HavokNan.h"
 #include "game/ItemCopies.h"
+#include "game/LinkedTargets.h"
 #include "game/OwnGear.h"
 #include "game/Papyrus.h"
 #include "game/RackShare.h"
@@ -158,9 +159,9 @@ namespace RackDisplays
 		{
 			static const auto                              parent = RE::TESForm::GetFormByID<RE::BGSKeyword>(STACKED_PARENT_KEYWORD);
 			static REL::Relocation<RE::BGSKeyword**>       stack{ STACK_KEYWORD };
-			RE::TESObjectREFR*                             rack = parent ? a_weapon->GetLinkedRef(parent) : nullptr;
+			RE::TESObjectREFR*                             rack = parent ? LinkedTargets::Linked(*a_weapon, parent) : nullptr;
 			if (!rack && *stack && *stack != parent) {
-				rack = a_weapon->GetLinkedRef(*stack);
+				rack = LinkedTargets::Linked(*a_weapon, *stack);
 			}
 			return rack && IsRack(rack) ? rack : nullptr;
 		}

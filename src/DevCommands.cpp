@@ -71,6 +71,7 @@
 #include "game/InertShots.h"
 #include "game/InputLayers.h"
 #include "game/Lifts.h"
+#include "game/LinkedTargets.h"
 #include "game/LooksMenu.h"
 #include "game/MuzzleFlash.h"
 #include "game/Companions.h"
@@ -4052,7 +4053,7 @@ namespace DevCommands
 				return *asked;
 			}
 			const auto keyword = RE::TESForm::GetFormByID<RE::BGSKeyword>(0x00054BA6);  // WorkshopItemKeyword
-			const auto bench = keyword ? from->GetLinkedRef(keyword) : nullptr;
+			const auto bench = keyword ? LinkedTargets::Linked(*from, keyword) : nullptr;
 			const auto data = bench && bench->extraList ? bench->extraList->GetByType<RE::Workshop::ExtraData>() : nullptr;
 			const auto spline = RE::TESForm::GetFormByID<RE::TESBoundObject>(0x0001D971);  // the workshop's power wire
 			if (!data || !spline) {

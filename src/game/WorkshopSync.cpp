@@ -11536,7 +11536,7 @@ namespace WorkshopSync
 						const auto& arg = a_frame.GetStackFrameVariable(0, a_frame.GetPageForFrame());
 						keyword = static_cast<RE::BGSKeyword*>(ScriptForm(arg, RE::BSScript::GetVMTypeID<RE::BGSKeyword>()));
 					}
-					const auto chain = PutAway::LinkChainAfter(self, [&](RE::TESObjectREFR* a_ref) { return a_ref->GetLinkedRef(keyword); }, LINK_CHAIN_MOST);
+					const auto chain = PutAway::LinkChainAfter(self, [&](RE::TESObjectREFR* a_ref) { return LinkedTargets::Linked(*a_ref, keyword); }, LINK_CHAIN_MOST);
 					for (const auto ref : chain) {
 						SettlerGameDisabled(ref->GetFormID());
 					}
@@ -13661,7 +13661,7 @@ namespace WorkshopSync
 			if (!Protocol::IsRuntimeRef(a_ref.GetFormID()) || !base || !base->Is(RE::ENUM_FORM_ID::kACTI) || BenchOf(a_ref) || a_ref.IsDeleted()) {
 				return nullptr;
 			}
-			const auto piece = a_ref.GetLinkedRef(nullptr);
+			const auto piece = LinkedTargets::Linked(a_ref, nullptr);
 			return piece && piece != &a_ref && Protocol::IsRuntimeRef(piece->GetFormID()) ? piece : nullptr;
 		}
 

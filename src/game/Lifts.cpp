@@ -113,7 +113,7 @@ namespace Lifts
 			const auto body = controller ? controller->supportBody : nullptr;
 			const auto node = body ? body->GetSceneGraphObject() : nullptr;
 			const auto under = node ? RE::TESObjectREFR::FindReferenceFor3D(node) : nullptr;
-			return under && under == a_button.GetLinkedRef(nullptr);
+			return under && under == LinkedTargets::Linked(a_button, nullptr);
 		}
 
 		bool LeavesUs(const Lift& a_lift, RE::TESObjectREFR& a_button)
@@ -352,7 +352,7 @@ namespace Lifts
 			return false;
 		}
 		const auto player = RE::PlayerCharacter::GetSingleton();
-		const auto door = a_ref.GetLinkedRef(nullptr);
+		const auto door = LinkedTargets::Linked(a_ref, nullptr);
 		if (!player || !door) {
 			return false;  // it opens nothing
 		}
