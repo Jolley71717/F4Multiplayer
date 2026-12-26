@@ -8409,8 +8409,9 @@ remembers a workbench refused as "not the host's" and builds there as its own fr
 cleared when the session ends). The welcome names the host's own game's player id (`Welcome::hostId`, after the session id):
 the copies a friend may wire are the host's alone (another friend's copies, or two builders' pieces whose runtime ids happen
 to agree, are never asked), and with none (0: a dedicated server) nothing is handed over at all, no round trip, no notice; a
-server answer of "no host's game" or "the rule is off" likewise stops the asking for the session. Turrets and robots stay
-their builder's own, quietly (not in phase 1).
+server answer of "no host's game" or "the rule is off" likewise stops the asking for the session. A turret is
+handed over like any other piece (GitHub #1289: the host could not pick up or scrap one a friend built). Robots stay their
+builder's own, quietly: one can be a settler with a job or a companion.
 
 **A friend's E at the host's workbench (0.20.2).** A friend whose own game doesn't own the settlement couldn't open workshop
 mode there at all: the workbench's activation is blocked in their game (`WorkshopScript.OnLoad`: `BlockActivation(!OwnedByPlayer)`),
@@ -8773,7 +8774,8 @@ and move requests:
   engine makes at runtime, with `ExtraLeveledCreature` naming the original; a Laser Turret keeps its own. A piece is reported
   and known by `WorkshopApply::ReportedBase`: its own base, or the original when the engine's is a runtime one, so a friend's
   machinegun turret has a copy (an actor copy, in the player's faction) and counts in the host's defense like a laser one.
-  Hand-over of turrets (built on the host from the recipe) stays out of phase 1.
+  A turret is asked of the host by that original base, which has the recipe, and the host's game puts what it built on the
+  player's side. One kept as the friend's own (built before this, a refusal, no answer) stays theirs.
   A turret or robot shared as a piece is never shared as a spawn too. Both the builder's turret and a friend's copy of it
   are actors their games made at run time, and a game shares such an NPC as a spawn once it fights (`Spawns::Share`): a
   turret that fired would have stood twice in a friend's game, the copy and a puppet beside it, and the friend's copy, firing
@@ -9177,7 +9179,7 @@ friend's own, not a host rule: no protocol or session file change. The log says 
 each settlement and "shown again" when they come back; the dev command `wsputaway` says the state and, with a reference and
 `cull`, `collision`, `both` or `off`, hides or shows one by hand. Rig: `sharedws-putaway`.
 
-Not covered: our own turrets and robots (actors) stand around the host's settlement in the friend's game (our own settlers made
+Not covered: our own robots, and turrets the host didn't take over (actors), stand around the host's settlement in the friend's game (our own settlers made
 at run time are put away, below; a plugin's settler is every game's); a loose object
 resting on a put-away piece falls only with `bPutAwayWalkThrough` (freezing loose objects first is not built); the stage 2 rule (one owner per
 settlement, a friend-owned settlement shown to everyone) is not here.
@@ -9588,7 +9590,7 @@ put away as they are made, so the host's Defenders' copies are the Castle's only
 that are persistent. MinRecruit09's refugees made settlers at the friend's own 400 are put away by the same rule if any outlived
 the follow.
 
-**Limits.** A friend's own turrets, robots and brahmin there still stand (actors: neither the pieces' nor the settlers' rule).
+**Limits.** A friend's own robots and brahmin, and turrets the host didn't take over, there still stand (actors: neither the pieces' nor the settlers' rule).
 Not watched: the debug console's `DisableAllActors` (a disable of ours it repeats stays ours, and is undone when we let go).
 A plugin that binds Disable anew between two of the 10 s checks has its calls unwatched until the check sees it. A temporary settler of the friend's own stands (above), and so does one its quest has let go of (the Castle's Defenders after the
 siege, should its aliases clear). Coming back to a settlement, one let go as its cell detached is put away again at the next
