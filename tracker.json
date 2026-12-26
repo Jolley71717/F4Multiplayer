@@ -1,7 +1,7 @@
 {
- "release": "0.39.0",
+ "release": "0.40.1",
  "known_issues": [],
- "updated": "2026-12-26T02:34:46+00:00",
+ "updated": "2026-12-26T08:40:35+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1669,8 +1669,9 @@
    "title": "Trinity Tower: the outside elevator bugged on the way down with Strong and Rex, and Strong won't help after",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Reported on Nexus, not yet looked into"
+   "stage": 7,
+   "note": "Shipped in 0.40.0",
+   "pr": 1282
   },
   {
    "id": "6nj3e",
@@ -1897,6 +1898,14 @@
    "note": ""
   },
   {
+   "id": "7ojdc",
+   "title": "Vertibird: a friend who takes off beside us is not drawn for about 4 s",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "7q5o",
    "title": "A friend's game crashed while saving inside Kellogg's memories",
    "kind": "bug",
@@ -1912,6 +1921,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.13",
    "pr": 970
+  },
+  {
+   "id": "7r10j",
+   "title": "Settlers' given clothes don't show for friends (Vault 88 vault suit), Strong's armor late",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "7rn2s",
@@ -2318,6 +2335,14 @@
    "pr": 885
   },
   {
+   "id": "9n8aa",
+   "title": "Friends' vertibirds explode after they pick a destination, the host's flies",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "9nmud",
    "title": "A mine's red HUD marker stays on the joiner's HUD after the host or Dogmeat sets it off (GH #814)",
    "kind": "bug",
@@ -2445,8 +2470,8 @@
    "title": "A friend riding a vertibird shows walking in the air beside it, not seated in it",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Being moved onto the 1.0 branch; a riding friend is now held still",
+   "stage": 7,
+   "note": "Released in 0.40.0",
    "pr": 1095
   },
   {
@@ -2542,15 +2567,6 @@
    "priority": 3,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "ahqt",
-   "title": "QuestStart: no cleanup or WARN when the engine says started but the quest isn't enabled (kNotEnabled); RestartFrame's waits inflate the counters",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 447
   },
   {
    "id": "ahut",
@@ -3163,6 +3179,14 @@
    "note": "Shipped in 0.36.0"
   },
   {
+   "id": "d1ugl",
+   "title": "Danse's power armor is broken off on one screen and whole on his owner's",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "d5ix",
    "title": "Nuka-World RobCo Battlezone: scripted spawns heal on hit for a few seconds, then it fixes itself",
    "kind": "bug",
@@ -3591,15 +3615,6 @@
    "note": ""
   },
   {
-   "id": "ekhc",
-   "title": "RadiantSync: Replace stops our own run even when QuestStart can't start theirs (byte check failed) and ours can't be restarted",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 462
-  },
-  {
    "id": "eldm",
    "title": "Looting a corpse isn't shared with friends",
    "kind": "bug",
@@ -3796,6 +3811,14 @@
    "id": "fllm",
    "title": "A friend's copy let go to its own AI (owner silent 3 s) can start the friend's own forced first meeting with that NPC",
    "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "flpby",
+   "title": "Host can teleport a player to themselves",
+   "kind": "feature",
    "priority": 3,
    "stage": 0,
    "note": ""
@@ -4236,8 +4259,8 @@
    "title": "Quest-made vertibird shared as a spawn: the friend's game shows a copy of it beside its own quest bird (two birds)",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
-   "note": "Parked until after 1.0",
+   "stage": 7,
+   "note": "Released in 0.40.0",
    "pr": 1095
   },
   {
@@ -4867,8 +4890,8 @@
    "title": "Prydwen dock: E doesn't get either player out of the Shadow of Steel vertibird (soft-lock)",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
-   "note": "Parked until after 1.0",
+   "stage": 7,
+   "note": "Released in 0.40.0",
    "pr": 1095
   },
   {
@@ -5305,8 +5328,8 @@
    "title": "Vertibird: a friend who goes down in the seat is thrown off the bird and nobody can help them up",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
-   "note": "",
+   "stage": 7,
+   "note": "Shipped in 0.40.0",
    "pr": 1272
   },
   {
@@ -5948,6 +5971,14 @@
    "stage": 7,
    "note": "By design the host's game keeps its spawned enemies; hits always land. The log now says so; reviewed.",
    "pr": 211
+  },
+  {
+   "id": "ojgr4",
+   "title": "Institute teleporter: friends locked in place after the host has gone (not reproduced)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "ojj1z",
@@ -7040,6 +7071,14 @@
    "note": ""
   },
   {
+   "id": "t6jyw",
+   "title": "Look around while downed",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "t75zn",
    "title": "A stand-in's face shape may read different from the friend's own",
    "kind": "bug",
@@ -8086,6 +8125,14 @@
    "note": "Planned for 0.18.0: a friend can repair the host's destroyed turret; the settlement's workbench pays"
   },
   {
+   "id": "xvd12",
+   "title": "Death and respawn mods: the mod's own death reloads a save while a friend is on the way to help",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "xwd2p",
    "title": "The First Step: a friend's settlers won't give the talk, spokesman may differ per game",
    "kind": "bug",
@@ -8109,6 +8156,14 @@
    "stage": 7,
    "note": "shipped in 0.23.0 (GitHub + Nexus, 2026-11-26)",
    "pr": 623
+  },
+  {
+   "id": "y47yi",
+   "title": "A companion turns a faction hostile to their owner only (Danse at the Railroad, Nick at Covenant)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "y4oq",
@@ -8193,6 +8248,15 @@
    "priority": 2,
    "stage": 7,
    "note": "Fixed and merged"
+  },
+  {
+   "id": "yhdw8",
+   "title": "Joiner crashes walking up to Sanctuary with the Minutemen (a settlement copy's link holds an ID)",
+   "kind": "bug",
+   "priority": 0,
+   "stage": 7,
+   "note": "Fix written, game test next",
+   "pr": 1285
   },
   {
    "id": "yih9n",
