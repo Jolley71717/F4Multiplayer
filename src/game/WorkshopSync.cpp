@@ -1165,8 +1165,9 @@ namespace WorkshopSync
 			const auto& location = ref->data.location;
 			const auto& angle = ref->data.angle;
 			now.at = { { location.x, location.y, location.z }, { angle.x, angle.y, angle.z }, ref->refScale / 100.0f };
-			const auto base = ref->GetObjectReference();
-			now.base = base ? base->GetFormID() : 0;
+			// As it is reported: a templated turret's own base is made at runtime, and judged by that one its copy was another object at
+			// every report, made again each time (a friend's turret just adopted among them: GitHub #1289, the rig).
+			now.base = BaseIdOf(*ref);
 			return now;
 		}
 
