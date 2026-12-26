@@ -1,7 +1,7 @@
 {
  "release": "0.39.0",
  "known_issues": [],
- "updated": "2026-12-25T23:44:14+00:00",
+ "updated": "2026-12-26T02:34:46+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -139,14 +139,6 @@
    "stage": 7,
    "note": "Shipped in 0.30.1",
    "pr": 1006
-  },
-  {
-   "id": "0izis",
-   "title": "Going back to an earlier save takes the shared session back with it",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "0jc5k",
@@ -2453,9 +2445,9 @@
    "title": "A friend riding a vertibird shows walking in the air beside it, not seated in it",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
+   "stage": 5,
    "note": "Being moved onto the 1.0 branch; a riding friend is now held still",
-   "pr": 913
+   "pr": 1095
   },
   {
    "id": "a9t8",
@@ -2575,15 +2567,6 @@
    "priority": 3,
    "stage": 7,
    "note": "Shipped in 0.17.1"
-  },
-  {
-   "id": "ak74",
-   "title": "RadiantSync: this game's own radiant run can't be started again after a friend's run of the same quest ends (from-event aliases have no event)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 462
   },
   {
    "id": "alavt",
@@ -4249,21 +4232,13 @@
    "note": "Being worked"
   },
   {
-   "id": "hm82",
-   "title": "Attack mirror and shared radiant starts send no story event: the quest's OnStoryScript never runs in the friend's game",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed and shipped."
-  },
-  {
    "id": "hmwu",
    "title": "Quest-made vertibird shared as a spawn: the friend's game shows a copy of it beside its own quest bird (two birds)",
    "kind": "bug",
    "priority": 1,
-   "stage": 1,
+   "stage": 5,
    "note": "Parked until after 1.0",
-   "pr": 696
+   "pr": 1095
   },
   {
    "id": "hn9jd",
@@ -4892,9 +4867,9 @@
    "title": "Prydwen dock: E doesn't get either player out of the Shadow of Steel vertibird (soft-lock)",
    "kind": "bug",
    "priority": 1,
-   "stage": 1,
+   "stage": 5,
    "note": "Parked until after 1.0",
-   "pr": 696
+   "pr": 1095
   },
   {
    "id": "k03c",
@@ -5330,9 +5305,9 @@
    "title": "Vertibird: a friend who goes down in the seat is thrown off the bird and nobody can help them up",
    "kind": "bug",
    "priority": 1,
-   "stage": 2,
+   "stage": 5,
    "note": "",
-   "pr": 1095
+   "pr": 1272
   },
   {
    "id": "lstf",
