@@ -104,6 +104,7 @@
 #include "game/SaveGuard.h"
 #include "game/StandInSeat.h"
 #include "game/Spawns.h"
+#include "game/StageBoxes.h"
 #include "game/Storage.h"
 #include "game/Story.h"
 #include "game/StoryShare.h"
@@ -2864,6 +2865,9 @@ namespace Session
 		}
 		PERF_NEXT(perf, "Achievements");
 		Achievements::Frame();
+		if (WorldSync::InWorld()) {
+			StageBoxes::Keep();
+		}
 		PERF_NEXT(perf, "QuestSync");
 		// Our quest reports wait while we join or rejoin a session (an address to connect to; a host's own
 		// server is one), and playing alone they are dropped: a session joined later doesn't get them.
@@ -3230,6 +3234,7 @@ namespace Session
 		QuestRewards::OnGameLoaded(a_newGame, CurrentCharacter());
 		Storage::OnGameLoaded();
 		Achievements::OnGameLoaded();
+		StageBoxes::OnGameLoaded();
 		MapShare::Rebaseline();
 		Downed::OnGameLoaded();
 		Party::OnGameLoaded();

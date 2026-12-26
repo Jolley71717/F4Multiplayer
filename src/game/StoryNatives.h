@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 // Who moves the player, or takes their controls or screen, among the scripts of a planned story (docs/MOD-QUEST-SHARING.md).
@@ -64,6 +65,20 @@ namespace StoryNatives
 
 	// Makes the call now, as the script would have (a_call), or answers it without: true for a stage, false for a start.
 	void LetGo(const Held& a_held, bool a_call);
+
+	// The quest's stage whose script makes this call, by the bottom of its stack; none when something else does. Inside a call only.
+	struct Stage
+	{
+		std::uint32_t quest = 0;
+		std::uint16_t stage = 0;
+	};
+	std::optional<Stage> StageCalling(const RE::BSScript::StackFrame& a_frame);
+
+	// The form a script object stands for, or 0.
+	std::uint32_t FormOf(const RE::BSScript::Variable& a_var);
+
+	// A script type's native member function, once the type is linked, or null.
+	RE::BSScript::IFunction* FindNative(std::string_view a_type, std::string_view a_name);
 
 	// Where the player stands.
 	StoryRules::Own::Place PlaceOf(const RE::PlayerCharacter* a_player);
