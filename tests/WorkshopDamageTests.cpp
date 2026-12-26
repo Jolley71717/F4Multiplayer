@@ -771,3 +771,42 @@ TEST("workshop damage: a repair the engine didn't make gives the payment back wh
 	// Nothing paid, nothing given back.
 	CHECK(Refund({}).changes.empty());
 }
+
+TEST("workshop damage: a turret is down with no health left or dead, and only down and up are said of it")
+{
+	static_assert(TurretDown(0.0f, false) && TurretDown(-3.0f, false) && TurretDown(50.0f, true));
+	static_assert(!TurretDown(0.1f, false));
+	CHECK(TurretDown(std::numeric_limits<float>::quiet_NaN(), false));
+	static_assert(Whole(TurretState(false)));
+	static_assert(TurretState(true).destroyed && !HasHealth(TurretState(true)));
+}
+
+TEST("workshop damage: a turret that is only down is not gone, so a repair raises it")
+{
+	// alive 0, dying 1, dead 2, unconscious 3, recycled 5, essential-down 7, bleeding out 8. The engine's IsDead(false) says dead
+	// of 7 too, and a friend's copy asked by it stayed down after the host's was repaired.
+	static_assert(!TurretGone(0) && !TurretGone(3) && !TurretGone(7) && !TurretGone(8));
+	static_assert(TurretGone(1) && TurretGone(2) && TurretGone(5));
+}
+
+TEST("workshop damage: a turret copy is taken down and raised as its builder's, and a health in the word is ignored")
+{
+	const auto show = [](const State& a_shown, const State& a_wanted) { return TurretShowFor(PlanFor(a_shown, a_wanted), a_wanted); };
+	CHECK(show(TurretState(false), TurretState(true)) == TurretShow::kDown);
+	CHECK(show(TurretState(true), TurretState(false)) == TurretShow::kRaise);
+	CHECK(show(TurretState(true), TurretState(true)) == TurretShow::kNothing);
+	CHECK(show(TurretState(false), TurretState(false)) == TurretShow::kNothing);
+	CHECK(show(TurretState(false), State{ 40.0f, false }) == TurretShow::kNothing);
+	CHECK(show(TurretState(true), State{ 40.0f, false }) == TurretShow::kRaise);
+	// (No game says a health of a turret. One down already is taken down again, which changes nothing: it has no health left.)
+	CHECK(show(TurretState(true), State{ 40.0f, true }) == TurretShow::kDown);
+}
+
+TEST("workshop damage: of actors the host's game repairs only a turret, and only what a recipe builds at the workbench")
+{
+	static_assert(Repairable(true, true, false, false));
+	static_assert(Repairable(true, true, true, true));
+	static_assert(!Repairable(true, true, true, false));  // a settler, a robot
+	static_assert(!Repairable(true, false, true, true));
+	static_assert(!Repairable(false, true, true, true));
+}

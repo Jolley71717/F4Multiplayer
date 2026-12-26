@@ -9820,6 +9820,13 @@ scraps into the component, the junk with the fewest parts first, the leftover pa
 taken unless all of it can be) and runs the engine's own `Workshop::Repair` on the real piece. The host's reporter then
 tells the mended state to every copy, the friend's included: the friend's game repairs nothing itself and pays nothing.
 
+**Turrets.** The workshop's turrets are essential: at no health they go down, and Repair raises them (`Workshop::Repair`,
+2194899, resurrects nothing). The host's reporter follows its own turrets too and says down as the destroyed flag, up as whole,
+never a health (`WorkshopDamage::TurretState`): each game's copy fights its own fights with its own health. A friend's copy is
+taken down (its health, then the engine's essential-down, 2230033) or raised to it, within the same caps, so a copy only the
+friend's game downed gets up again. Repair on a downed copy asks the host as for any piece, and the workbench pays. The messages
+are the same: an older friend's game shows no turret's state, an older host answers that it isn't a piece to repair.
+
 **Refusals**, each a notice on the friend's screen: the host's setting off (said at the press, without asking, once the
 friend's game knows it, and by the host's answer otherwise), the workbench lacking the materials (`kNoMaterials`), the piece
 needing no repair in the host's game (`kNotDamaged`: a stale copy, mended by the next snapshot), the piece gone, the piece
@@ -9831,8 +9838,8 @@ while one is asked says so and asks nothing.
 
 - Only the settlement's own workbench pays: no supply lines, no host's pockets, no friend's pockets. Vanilla's own repair
   draws on supply lines too.
-- Turrets and other actors are out: their health is an actor's, synced as NPCs are, and Repair on a turret copy is still
-  swallowed.
+- Of actors only essential turrets are in. Robots, settlers and turrets that can die (a mod's) are out. A turret's health is
+  not mirrored, only down and up, and neither is whether it has power.
 - Pieces the settlement came with (plugin references) stay on the destructibles sync above, which never mends.
 - Partial damage is mirrored, but only a destroyed piece can be repaired, as in vanilla's workshop mode.
 - A piece whose stage takes it away, or whose cell unloads in its builder's game, isn't read until it is back; its
