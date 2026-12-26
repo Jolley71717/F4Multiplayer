@@ -7,7 +7,7 @@
 # Set-up by console: Sanctuary the host's, the mod's costs off. The builds are the shared workshop's own dev commands.
 
 title  Sim Settlements 2: the plot a friend builds gets its foundation and power Pole
-pr     1292
+pr     1298
 cell   SanctuaryExt
 restore latest
 timeline both 'WorkshopSync: '
