@@ -1,7 +1,7 @@
 {
- "release": "0.40.1",
+ "release": "0.40.2",
  "known_issues": [],
- "updated": "2026-12-26T11:24:05+00:00",
+ "updated": "2026-12-26T18:34:56+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2221,15 +2221,6 @@
    "pr": 772
   },
   {
-   "id": "8xkz",
-   "title": "Quests: five quickstarts past stage 63 still shared (QUICKSTART_SETS 64-bit mask)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 449
-  },
-  {
    "id": "8yo7j",
    "title": "Weapons and armor shared in a chest don't show in the quick list when you look at it, only after opening it",
    "kind": "bug",
@@ -2797,8 +2788,9 @@
    "title": "Sim Settlements 2: a friend's plots lack power pole and foundation (GH 1290)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 4,
+   "note": "",
+   "pr": 1298
   },
   {
    "id": "blbnw",
@@ -3034,7 +3026,7 @@
    "title": "Host can't select, move or scrap turrets a friend built (GH 1289)",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
+   "stage": 7,
    "note": "",
    "pr": 1292
   },
@@ -5784,6 +5776,14 @@
    "pr": 286
   },
   {
+   "id": "ndayw",
+   "title": "Settler's copy that dies while the friend's game runs it keeps the lent clothes on its corpse",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "ne13",
    "title": "copyRestores climbs on the host near a hazard: ~150 tiny 'no hit' give-backs (~0.5 hp each) in one run",
    "kind": "bug",
@@ -6121,7 +6121,7 @@
    "title": "Settlers' outfits differ between host and friend, a change by the host doesn't show (GH 1291)",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
+   "stage": 7,
    "note": "",
    "pr": 1293
   },
@@ -6311,6 +6311,14 @@
    "stage": 7,
    "note": "Shipped in 0.30.1",
    "pr": 1007
+  },
+  {
+   "id": "pzcbf",
+   "title": "Shared settlement: a friend can give the host's settlers clothes and weapons",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "q0ka",
@@ -8151,17 +8159,16 @@
    "note": ""
   },
   {
-   "id": "xus7",
-   "title": "Shared settlement: a friend can't repair the host's destroyed turret (actors are outside the piece damage mirror and the repair request)",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 2,
-   "note": "Planned for 0.18.0: a friend can repair the host's destroyed turret; the settlement's workbench pays",
-   "pr": 1294
-  },
-  {
    "id": "xvd12",
    "title": "Death and respawn mods: the mod's own death reloads a save while a friend is on the way to help",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "xvkxd",
+   "title": "A raised turret copy without power could stand active while the host's has none",
    "kind": "bug",
    "priority": 3,
    "stage": 0,
