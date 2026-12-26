@@ -1,7 +1,8 @@
 # Old Fallout 4 (1.10.163): experimental
 
-A first, small part of the mod can load on 1.10.163. It is off by default and unsupported. **It has never run in a game.**
-Every address it uses was read in both games' code, but only a real 1.10.163 install can show whether it works.
+A first, small part of the mod can load on 1.10.163. It is off by default and unsupported. It has run
+once on a real 1.10.163 install, on December 26 with commit `40291c58b9`. It loaded under F4SE 0.6.23 and joined a server.
+The stand-in walked, a save and a reload with it in view worked, and the game quit cleanly.
 
 On every other game nothing of this runs. The plugin asks F4SE once which game it is in, and goes on as before. The versions
 the mod itself runs in, and its check of the game's code, are in [HOOKS.md](HOOKS.md) ("Other game versions"). To that check
@@ -11,11 +12,11 @@ the mod itself runs in, and its check of the game's code, are in [HOOKS.md](HOOK
 
 | part | state |
 |---|---|
-| The plugin loads (F4SE 0.6.23's query and load) and writes its log | on, never run in a game |
-| Joining a server by address, with a password | on, never run in a game |
-| Other players as a settler that moves, turns and walks | on, never run in a game |
-| Notices on the HUD (joined, left, refused) | on, never run in a game |
-| Saves: no stand-in is written into one | on, never run in a game |
+| The plugin loads (F4SE 0.6.23's query and load) and writes its log | on, seen in a game |
+| Joining a server by address | on, seen in a game. A password was not tried there |
+| Other players as a settler that moves, turns and walks | on, seen in a game. The gait has changed since, see below |
+| Notices on the HUD (joined, left, refused) | on |
+| Saves: no stand-in is written into one | on, one save and reload seen in a game |
 | Hosting from the game | off, not brought over. Run `F4MPServer.exe` |
 | Steam invites and Join Game | off, never checked with the old game's Steam library |
 | The multiplayer menu, its key, pings | off, addresses not confirmed |
@@ -34,7 +35,7 @@ The mod has no text chat on any game, only pings and voice. The log lists the sa
 is refused with the same box as before, and the log names this file.
 
 None of the mod's ordinary code runs on the old game. It names over 560 engine addresses, and most have no confirmed
-1.10.163 number. A separate core runs instead (`src/oldgame`). It touches 16 addresses, listed with the fields and
+1.10.163 number. A separate core runs instead (`src/oldgame`). It touches 17 addresses, listed with the fields and
 virtual functions it uses in `src/oldgame/Engine.h`. If the installed Address Library lacks one, the core does not start.
 It patches no game code. It hooks the game's window procedure, as the mod does on 1.11.240, and works only when the
 game's own message loop hands it a message, between frames.
@@ -86,6 +87,7 @@ Steps:
    should say `player 2's stand-in is FF......`, and a settler should walk in a circle around you, its legs moving.
 6. Go through a door and come back. The settler should be gone inside and there again outside.
 7. Quicksave with the settler in view, then load it. There should be one settler again, not two.
+   After step 6 and this one, look at the settler's legs and back: upright, and walking when the bot walks.
 8. Close the server and the bot, load the save again and look for a settler that stayed. There should be none.
 9. Quit to the desktop from the pause menu. The game should close, not hang.
 10. With two players: let the server through the firewall (UDP 7779), put its address in both inis, and meet. Each player
@@ -98,14 +100,20 @@ Buffout log and `F4Multiplayer.log`.
 
 | what | how |
 |---|---|
-| The core's 16 addresses, 7 virtual functions and the fields it uses | read side by side in both games' code |
+| The core's 17 addresses, 7 virtual functions and the fields it uses | read side by side in both games' code |
 | Actor, player and reference virtual tables | the same number of slots in both games, from their RTTI (`tools/oldgen/vtables.pl`) |
 | Settings, session separation, placing, direction, legs | unit tests |
 | 1.11.240: every engine ID resolves where it did | `tools/addrcheck.ps1` before and after |
 | 1.11.240: the new CommonLibF4 | below |
 
-Not checked, because no old game was run: that F4SE 0.6.23 loads the plugin and sends its messages as expected, how a
-stand-in looks and moves, saves and loads with one in view, the shutdown, and other plugins beside it.
+Not checked in a game: two players on two PCs, a password, more than one save and reload, long sessions, and other plugins
+beside it.
+
+**The bent pose.** In the first run the stand-in looked bent in some frames after our player had gone inside and come out
+again, like a crouched run. The likely cause is in the core's code. It told the animation graph only the speed and the
+direction, and a graph never picks walk or run by its speed, nor its stance (`src/game/Gait.h`). A body built anew kept
+whatever it began with. The core now also sets walk or run, standing, and the playback rate, as the mod does on 1.11. It has
+not been seen in a game yet, so whether the pose is right now is open.
 
 ## The library switch on 1.11.240
 
@@ -119,7 +127,10 @@ CommonLibF4 now comes from the Dear-Modding-FO4 fork, which knows both games. Co
   uses none of the other four.
 - **Since then** `main` came to rely on two places where the library differs. The input layers' locks and masks sat 4 bytes too
   low in the old library, and the new one has them right (`src/game/InputLayers.cpp` asserts it). `GameVM::saveLoad` is read
-  through the library's accessor. The full comparison was not repeated for `main`'s newer code.
+  through the library's accessor. The comparison was repeated on December 26 for the 38 library names the plugin has come to
+  use since the first one. None of them has another layout or another virtual table in the new library. The classes that do
+  differ are the ones above, and the plugin reads none of their moved fields by the library's name. `FrameClock` and
+  `GameClock` read the frame timer's mark by offset, the same field as before.
 - **The version check** compares more IDs with this library, because it brings more of its own into the DLL (884, 781 before).
   One of the new ones, the console command by its number, is shorter by one command up to 1.11.191, and that difference is
   now a known one. 1.11.169, 1.11.191 and 1.11.221 still pass the check.

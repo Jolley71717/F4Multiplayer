@@ -200,6 +200,23 @@ TEST("old game: the legs are told once as they start or stop, and again now and 
 	CHECK(legs.Next(std::numeric_limits<float>::quiet_NaN(), start + 2500ms) == Tell::kNothing);  // no speed: standing
 }
 
+TEST("old game: the legs walk or run by the friend's pace, and a new body's graph is told which")
+{
+	OldGameRules::Legs legs;
+	const auto         start = OldGameRules::Clock::now();
+	CHECK(!legs.Pace(100.0f, 0, start));  // a walk, which it starts as
+	CHECK(legs.gait == Gait::Kind::kWalk);
+	bool changed = false;
+	for (int i = 1; i <= 60; ++i) {
+		changed = legs.Pace(370.0f, 0, start + i * 33ms) || changed;
+	}
+	CHECK(changed);
+	CHECK(legs.gait == Gait::Kind::kRun);
+	CHECK(legs.Pace(100.0f, Gait::MOVE_WALKING, start + 2100ms));  // the friend's own game says walking
+	CHECK(legs.gait == Gait::Kind::kWalk);
+	CHECK(OldGameRules::Legs{}.Next(100.0f, start) == OldGameRules::Legs::Tell::kStart);  // a new body is told, whatever the last one was
+}
+
 TEST("old game: every part that is off says why")
 {
 	for (const auto& part : OldGameRules::PARTS) {

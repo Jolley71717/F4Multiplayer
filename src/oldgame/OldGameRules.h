@@ -1,7 +1,9 @@
 #pragma once
 
+#include "GameVersions.h"
 #include "IniFile.h"
 #include "Protocol.h"
+#include "game/Gait.h"
 
 #include <algorithm>
 #include <array>
@@ -25,7 +27,7 @@ namespace OldGameRules
 
 	// The setting that turns it on, in F4Multiplayer.ini. Off unless it is there and says true. It is not in the ini the
 	// mod writes: only someone who read docs/OLDGEN.md is meant to have it.
-	inline constexpr std::string_view SETTING = "bExperimentalOldGame";
+	inline constexpr std::string_view SETTING = GameVersions::OLD_GAME_SETTING;
 
 	[[nodiscard]] inline bool Enabled(std::string_view a_ini)
 	{
@@ -129,6 +131,23 @@ namespace OldGameRules
 
 		bool              moving = false;
 		Clock::time_point told{};
+
+		// Walk or run. The graph never picks it by Speed (game/Gait.h): one that was told nothing keeps the gait it was
+		// built with, and a new body then went at a walk's pace in another gait's clip.
+		Gait::Kind        gait = Gait::Kind::kWalk;
+		Gait::WalkPace    walkPace;
+		float             gaitSpeed = 0.0f;
+		Clock::time_point gaitAt{};
+
+		// The gait for this frame. True when it is another than the last one.
+		bool Pace(float a_speed, std::uint16_t a_moveMode, Clock::time_point a_now)
+		{
+			const float seconds = gaitAt == Clock::time_point{} ? 0.0f : std::chrono::duration<float>(a_now - gaitAt).count();
+			gaitAt = a_now;
+			gaitSpeed = Gait::Smoothed(gaitSpeed, a_speed, seconds);
+			const auto next = Gait::Pick(gaitSpeed, gait, walkPace.Filter(a_moveMode, a_speed, gaitSpeed, seconds));
+			return std::exchange(gait, next) != next;
+		}
 
 		Tell Next(float a_speed, Clock::time_point a_now)
 		{

@@ -19,7 +19,7 @@ ae_id	og_id	name	use
 2228915	847266	Main::Run_WindowsMessageLoop	core
 4484191	1125396	Main::Run	
 2227913	440088	HAS_CHANGES	
-2214544	732926	IAnimationGraphManagerHolder::SetGraphVariableInt	
+2214544	732926	IAnimationGraphManagerHolder::SetGraphVariableInt	core
 2214543	1437197	IAnimationGraphManagerHolder::SetGraphVariableBool	
 2201134	1049748	TESObjectREFR::SetAngleOnReference	
 2201167	576133	TESObjectREFR::GetWorldSpace	

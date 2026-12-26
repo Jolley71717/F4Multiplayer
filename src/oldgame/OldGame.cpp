@@ -14,6 +14,7 @@
 #include "Text.h"
 #include "WelcomeGate.h"
 #include "game/Hud.h"
+#include "game/MirrorGait.h"
 #include "game/StateBuffer.h"
 #include "net/Identity.h"
 #include "net/NameChoice.h"
@@ -262,9 +263,41 @@ namespace OldGame
 			const auto graph = static_cast<RE::IAnimationGraphManagerHolder*>(&a_actor);
 			graph->SetGraphVariableFloat(speedVar, moving ? speed : 0.0f);
 			graph->SetGraphVariableFloat(directionVar, direction);
-			const auto tell = a_friend.legs.Next(speed, a_now);
+
+			// The gait and the stance, which a graph enters by its sync variables and nothing else tells it (as
+			// Puppets::DriveAnimation has it for 1.11): walk or run, standing, facing the way it goes. Set before the start.
+			auto&      legs = a_friend.legs;
+			const bool otherGait = legs.Pace(speed, a_state.moveMode, a_now);
+			static const RE::BSFixedString& gaitVar = *new RE::BSFixedString{ MirrorGait::GAIT_VARIABLE };
+			static const RE::BSFixedString& weaponGaitVar = *new RE::BSFixedString{ MirrorGait::WEAPON_GAIT_VARIABLE };
+			static const RE::BSFixedString& inSneakVar = *new RE::BSFixedString{ "iIsInSneak" };
+			static const RE::BSFixedString& idleVar = *new RE::BSFixedString{ MirrorGait::IDLE_VARIABLE };
+			static const RE::BSFixedString& walkRate = *new RE::BSFixedString{ MirrorGait::WALK_RATE };
+			static const RE::BSFixedString& runRate = *new RE::BSFixedString{ MirrorGait::RUN_RATE };
+			static const RE::BSFixedString& weaponWalkRate = *new RE::BSFixedString{ MirrorGait::WEAPON_WALK_RATE };
+			static const RE::BSFixedString& weaponRunRate = *new RE::BSFixedString{ MirrorGait::WEAPON_RUN_RATE };
+			graph->SetGraphVariableInt(gaitVar, Gait::SyncValue(legs.gait));
+			graph->SetGraphVariableInt(weaponGaitVar, Gait::WeaponState(legs.gait));
+			graph->SetGraphVariableInt(inSneakVar, 0);
+			graph->SetGraphVariableInt(idleVar, moving ? 1 : 0);
+			if (moving) {
+				graph->SetGraphVariableFloat(walkRate, Gait::Playback(legs.gaitSpeed, Gait::WALK_CLIP));
+				graph->SetGraphVariableFloat(runRate, Gait::Playback(legs.gaitSpeed, Gait::RUN_CLIP));
+				graph->SetGraphVariableFloat(weaponWalkRate, Gait::Playback(legs.gaitSpeed, Gait::WEAPON_WALK_CLIP));
+				graph->SetGraphVariableFloat(weaponRunRate, Gait::Playback(legs.gaitSpeed, Gait::WEAPON_RUN_CLIP));
+			}
+			const auto tell = legs.Next(speed, a_now);
 			if (tell != OldGameRules::Legs::Tell::kNothing) {
 				graph->NotifyAnimationGraphImpl(tell == OldGameRules::Legs::Tell::kStart ? moveStart : moveStop);
+			}
+			if (tell == OldGameRules::Legs::Tell::kStart || (moving && otherGait)) {
+				static const RE::BSFixedString& walk = *new RE::BSFixedString{ Gait::Event(Gait::Kind::kWalk) };
+				static const RE::BSFixedString& run = *new RE::BSFixedString{ Gait::Event(Gait::Kind::kRun) };
+				static const RE::BSFixedString& weaponWalk = *new RE::BSFixedString{ Gait::WeaponEvent(Gait::Kind::kWalk) };
+				static const RE::BSFixedString& weaponRun = *new RE::BSFixedString{ Gait::WeaponEvent(Gait::Kind::kRun) };
+				const bool                      walks = legs.gait == Gait::Kind::kWalk;
+				graph->NotifyAnimationGraphImpl(walks ? walk : run);  // the graph in use takes its own one and refuses the other
+				graph->NotifyAnimationGraphImpl(walks ? weaponWalk : weaponRun);
 			}
 		}
 
@@ -460,6 +493,7 @@ namespace OldGame
 		{
 			using Failure = ClientConnection::Failure;
 			if (std::exchange(welcomed, false)) {
+				REX::WARN("Old game: the connection to the server is lost{}", removed ? ", and it is not tried again this run" : "; trying again every few seconds");
 				Notify("session.disconnected");
 			} else if (a_failure == Failure::kResolve && !std::exchange(failureTold, true)) {
 				Notify("session.bad_name");
@@ -772,6 +806,9 @@ namespace OldGame
 			}
 			ended = true;
 			if (const std::unique_lock l{ lock, LOCK_LIMIT }; l) {
+				if (welcomed) {
+					REX::INFO("Old game: leaving the session, as the game closes");
+				}
 				client->Disconnect();
 			}
 			REX::INFO("Old game: the game is quitting");

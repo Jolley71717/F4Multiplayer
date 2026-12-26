@@ -20,6 +20,7 @@ namespace OldGame::Engine
 	inline constexpr REL::ID DO_NOTHING{ 89993, 2229807, 2229807 };         // Actor::InitiateDoNothingPackage (+D7FFA0)
 	inline constexpr REL::ID SET_HEADING{ 353571, 2229625, 2229625 };       // Actor::SetHeading (+D720C0)
 	inline constexpr REL::ID GRAPH_FLOAT{ 27400, 2214545, 2214545 };        // IAnimationGraphManagerHolder::SetGraphVariableFloat (+81D410)
+	inline constexpr REL::ID GRAPH_INT{ 732926, 2214544, 2214544 };         // IAnimationGraphManagerHolder::SetGraphVariableInt (+81D3F0)
 	inline constexpr REL::ID STRING_ENTRY{ 507142, 2268729, 2268729 };      // BSStringPool::GetEntry (+1B43DB0), for BSFixedString
 	inline constexpr REL::ID STRING_RELEASE{ 1204430, 2268720, 2268720 };   // BSStringPool::Entry::Release (+1B42FD0)
 
@@ -45,7 +46,7 @@ namespace OldGame::Engine
 	inline bool Known()
 	{
 		static const Runtime::Feature feature{ "The old game's core",
-			{ MAIN, PLAYER, DATA_HANDLER, CREATE_REFERENCE, SMART_POINTER, SHOW_HUD_MESSAGE, DISPLAY_NAME, DO_NOTHING, SET_HEADING, GRAPH_FLOAT, STRING_ENTRY, STRING_RELEASE,
+			{ MAIN, PLAYER, DATA_HANDLER, CREATE_REFERENCE, SMART_POINTER, SHOW_HUD_MESSAGE, DISPLAY_NAME, DO_NOTHING, SET_HEADING, GRAPH_FLOAT, GRAPH_INT, STRING_ENTRY, STRING_RELEASE,
 				FORM_BY_ID, SAVE_LOAD_GAME, CLEAR_CHANGES, MESSAGE_LOOP } };
 		return feature.On();
 	}
