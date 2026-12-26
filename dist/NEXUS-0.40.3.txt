@@ -1,0 +1,3 @@
+You can update one by one: 0.40.x games can play together. For the Sim Settlements 2 fix, the host needs the update.
+Sim Settlements 2: a plot that a friend builds at the host's settlement gets its foundation and power pole. A plot built before this update stays as it is: scrap it and build it again.
+The library that the mod uses to work with the game was updated.
