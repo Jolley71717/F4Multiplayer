@@ -1,5 +1,5 @@
 # Addresses read in both games' code, side by side, and found to do the same. Unlike map.tsv's these are checked, by reading only.
-# "core" is used on the old game (src/oldgame/Engine.h). The others belong to parts that do not run there yet.
+# "core" is used on the old game (src/oldgame/Engine.h). "menu", "names", "use key" and "gear" are its parts (src/oldgame/Parts.h). The others are not used there yet.
 ae_id	og_id	name	use
 2698043	756304	Main singleton	core
 4798212	412034	PlayerCharacter singleton	core
@@ -30,7 +30,7 @@ ae_id	og_id	name	use
 2190653	328650	OVERRIDE_ESSENTIAL	
 2190654	408037	the protected one's twin of OVERRIDE_ESSENTIAL	
 2190936	877089	GET_EXTRA_DATA (ExtraDataList::GetExtraData), a leftover before	
-2194757	933667	POWER_ARMOR_DEFAULT_FRAME	
+2194757	933667	PowerArmor::GetDefaultFrame	gear
 2194890	550908	Workshop::GetHappinessTarget	
 2209078	746800	LEGENDARY_MULTS	
 2224723	540497	VATSMenu::AdvanceMovie, a leftover before. The old one calls the work the new one has inlined	
@@ -99,3 +99,28 @@ ae_id	og_id	name	use
 2267872	652767	MemoryManager::Allocate	menu
 2267874	1582181	MemoryManager::Deallocate	menu
 2190167	222303	ExtraDataList::SetOverrideName	names
+4798287	1174340	ActorEquipManager::Singleton	gear
+2231392	988029	ActorEquipManager::EquipObject	gear
+2231395	1292493	ActorEquipManager::UnequipObject	gear
+2231406	1207145	ActorEquipManager: the slot an item goes in, when none is named	gear
+2200949	78185	TESObjectREFR::AddInventoryItem	gear
+2190088	1329859	ExtraDataList::Ctor	gear
+2197563	1095748	BGSObjectInstance::ctor	gear
+2189025	1191757	BGSObjectInstanceExtra::AddMod	gear
+2189244	147297	BGSMod::Template::Items::CreateInstanceDataForObjectAndExtra	gear
+2198325	113585	TESBoundObject::ApplyMods	gear
+842040	842040	BSExtraData[0]	gear
+137209	137209	BGSObjectInstanceExtra[0]	gear
+179124	179124	ExtraInstanceData[0]	gear
+4796465	422985	TESForm::AllForms	gear
+4796476	691815	TESForm::AllFormsMapLock	gear
+2193103	1376557	TESForm::GetFile	gear
+2194744	256520	PowerArmor::GetFrameKeyword	gear
+2267897	1573164	BSReadWriteLock::lock_read	gear
+2267898	336186	BSReadWriteLock::lock_write	gear
+2230239	522078	Actor::RemoveItem	gear
+2229672	645986	Actor::DrawWeaponMagicHands	gear
+2231459	1447316	ActorState::SetWeaponState	gear
+2207441	131472	TESNPC::Activate	use key
+2207443	205117	TESNPC::GetActivateText	use key
+4471693	407804	BSStringT::Set	use key

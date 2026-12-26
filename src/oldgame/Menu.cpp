@@ -118,7 +118,7 @@ namespace OldGame::Menu
 									   typed.clear();
 									   ShowAddress({}, false);
 								   } });
-				for (const auto& address : Config::RecentAddresses()) {
+				for (const auto& address : OldGameRules::OtherAddresses(Config::Get().serverAddress, Config::RecentAddresses(), Config::Get().port)) {
 					entries.push_back({ Text::Format("menu.join_address", { { "address", Address(address) } }), [address] { Join(address); } });
 				}
 			}

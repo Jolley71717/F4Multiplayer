@@ -23,7 +23,9 @@
 #include "net/NameChoice.h"
 #include "net/NetClient.h"
 #include "net/Refusals.h"
+#include "oldgame/Activate.h"
 #include "oldgame/Engine.h"
+#include "oldgame/Gear.h"
 #include "oldgame/Menu.h"
 #include "oldgame/OldGameRules.h"
 #include "oldgame/Parts.h"
@@ -44,6 +46,7 @@ namespace OldGame
 		using namespace std::chrono_literals;
 
 		constexpr auto          SEND_INTERVAL = 33ms;
+		constexpr auto          GEAR_INTERVAL = 1s;  // between two looks at what our player wears
 		constexpr auto          RECONNECT_DELAY = 5s;
 		constexpr auto          FRAME_GAP = 4ms;      // at most one frame's work in this long (the driver ticks every millisecond)
 		constexpr auto          REPOST_AFTER = 2s;    // a frame message that got lost
@@ -64,6 +67,7 @@ namespace OldGame
 			std::uint32_t       formId = 0;
 			std::string         shownName;  // what the stand-in is called in the game
 			OldGameRules::Legs  legs;
+			Gear::Worn          worn;
 			Clock::time_point   nextIdle{};
 			Clock::time_point   nextTry{};
 		};
@@ -108,10 +112,14 @@ namespace OldGame
 		Clock::time_point savingSince{};    // a save under way, or zero
 		Clock::time_point nextConnect{};
 		Clock::time_point nextSend{};
+		Clock::time_point nextGear{};
+		std::optional<Protocol::Equipment> toldGear;  // what the others in this session were told our player wears
 		std::string       target;             // the server to be in: the ini's, or one joined from the menu
 		bool              fromMenu = false;   // that one is kept among the recent addresses once it lets us in
 		bool              menuOn = false;     // the parts beside the core, set at load
 		bool              namesOn = false;
+		bool              useKeyOn = false;
+		bool              gearOn = false;
 		RE::NiPoint3      lastPosition;
 		Clock::time_point lastPositionAt{};
 
@@ -174,6 +182,8 @@ namespace OldGame
 			if (const auto ref = a_friend.actor.get(); ref && ref->GetFormID() == a_friend.formId) {
 				ref->Disable();
 				graves.push_back({ a_friend.actor, a_friend.formId, a_now });
+			} else {
+				Activate::Remove(a_friend.formId);
 			}
 			a_friend.actor = {};
 			a_friend.formId = 0;
@@ -185,6 +195,7 @@ namespace OldGame
 			std::erase_if(graves, [&](const Grave& a_grave) {
 				const auto ref = a_grave.actor.get();
 				if (!ref || ref->GetFormID() != a_grave.formId) {
+					Activate::Remove(a_grave.formId);  // the number may be another's by now
 					return true;
 				}
 				if (a_now - a_grave.since < DELETE_AFTER || ref->Get3D()) {
@@ -192,6 +203,7 @@ namespace OldGame
 				}
 				ref->SetDelete(true);
 				Engine::ClearChanges(a_grave.formId);  // marking it deleted made a record of the change
+				Activate::Remove(a_grave.formId);
 				return true;
 			});
 		}
@@ -245,6 +257,10 @@ namespace OldGame
 			a_friend.legs = {};
 			a_friend.nextIdle = {};
 			a_friend.shownName.clear();
+			Gear::Placed(a_friend.worn);
+			if (const auto placedFrom = actor->GetObjectReference(); useKeyOn && placedFrom) {
+				Activate::Add(a_friend.formId, *placedFrom);
+			}
 			Settle(*actor, a_friend, a_now);
 			REX::INFO("Old game: player {}'s stand-in is {:08X}", a_id, a_friend.formId);
 		}
@@ -322,6 +338,7 @@ namespace OldGame
 				auto       actor = ActorOf(ref);
 				if (other.formId != 0 && (!actor || actor->GetFormID() != other.formId)) {
 					REX::INFO("Old game: player {}'s stand-in {:08X} is gone (its cell unloaded)", id, other.formId);
+					Activate::Remove(other.formId);
 					other.actor = {};
 					other.formId = 0;
 					actor = nullptr;
@@ -337,6 +354,9 @@ namespace OldGame
 					if (namesOn && other.shownName != other.name && actor->extraList) {
 						actor->extraList->SetOverrideName(other.name.c_str());
 						other.shownName = other.name;
+					}
+					if (gearOn) {
+						Gear::Frame(*actor, other.worn, (at->state.flags & Protocol::kWeaponDrawn) != 0, a_now);
 					}
 					Move(*actor, other, at->state, a_now);
 				}
@@ -412,6 +432,8 @@ namespace OldGame
 					}
 					welcomed = true;
 					localId = msg->playerId;
+					toldGear.reset();
+					nextGear = {};
 					refusals.Clear();
 					REX::INFO("Old game: in the session as player {}", localId);
 					Notify("session.connected_own");
@@ -500,6 +522,13 @@ namespace OldGame
 						if (const auto it = friends.find(entry.playerId); it != friends.end() && entry.state.IsFinite()) {
 							it->second.states.Push(entry.state, a_now);
 						}
+					}
+				}
+				break;
+			case MessageType::kPlayerEquipment:
+				if (auto msg = Protocol::DecodeEquipment(a_data)) {
+					if (const auto it = friends.find(msg->playerId); it != friends.end()) {
+						StandInGear::Report(it->second.worn.gear, std::move(msg->items), std::move(msg->mods));
 					}
 				}
 				break;
@@ -596,7 +625,7 @@ namespace OldGame
 		{
 			Menu::Facts facts;
 			facts.active = !removed && !target.empty();
-			const std::string_view key = !facts.active ? "menu.not_in_session" : welcomed ? "menu.in_session" : client->GetStatus() == ClientConnection::Status::kConnected ? "menu.connected" : "menu.connecting";
+			const std::string_view key = !facts.active ? "party.not_in_session" : welcomed ? "menu.in_session" : client->GetStatus() == ClientConnection::Status::kConnected ? "menu.connected" : "menu.connecting";
 			facts.status = facts.active ? Text::Format(key, { { "address", UiAddressEntry::Masked(target, Config::Get().port) } }) : Text::Get(key);
 			for (const auto& [id, other] : friends) {
 				facts.players.push_back(other.name);
@@ -664,6 +693,19 @@ namespace OldGame
 			}
 		}
 
+		void SendOurGear(Clock::time_point a_now)
+		{
+			if (!gearOn || !welcomed || a_now < nextGear) {
+				return;
+			}
+			nextGear = a_now + GEAR_INTERVAL;
+			if (auto news = Gear::News(toldGear)) {
+				client->Send(Protocol::Encode(*news, Protocol::MessageType::kEquipment), true);
+				REX::INFO("Old game: told the others what our player wears ({} items)", news->items.size());
+				toldGear = std::move(news);
+			}
+		}
+
 		// ---- saves and loads ----
 
 		// The save's flag off what was kept out of it. One the engine let go of meanwhile (its cell unloaded: its form id is no
@@ -728,6 +770,8 @@ namespace OldGame
 				hand(grave.actor, grave.formId);
 			}
 			graves.clear();
+			Activate::Clear();
+			Gear::BeforeLoad();
 		}
 
 		// ---- the frame ----
@@ -747,6 +791,7 @@ namespace OldGame
 			}
 			if (InWorld()) {
 				SendOurState(now);
+				SendOurGear(now);
 			}
 			Network(now);
 			if (menuOn) {
@@ -989,6 +1034,12 @@ namespace OldGame
 			const bool on = Starts(part);
 			menuOn = menuOn || (on && part.needs.data() == OldGameRules::MENU.data());
 			namesOn = namesOn || (on && part.needs.data() == OldGameRules::NAME_TAGS.data());
+			useKeyOn = useKeyOn || (on && part.needs.data() == OldGameRules::USE_KEY.data());
+			gearOn = gearOn || (on && part.needs.data() == OldGameRules::GEAR.data());
+		}
+		if (gearOn && !useKeyOn) {
+			gearOn = false;  // or a player who sneaks could pick a stand-in's pockets, and keep a friend's gear
+			REX::WARN("Old game: stand-ins' clothes and weapons are off too, because the use key can't be kept from them");
 		}
 		Config::Load();
 		Text::Load();

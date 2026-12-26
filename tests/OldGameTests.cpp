@@ -151,6 +151,7 @@ TEST("old game: only what the core handles is heard")
 	CHECK(OldGameRules::Hears(MT::kPasswordProof));
 	CHECK(OldGameRules::Hears(MT::kPlayerStates));
 	CHECK(OldGameRules::Hears(MT::kPlayerLoading));
+	CHECK(OldGameRules::Hears(MT::kPlayerEquipment));
 	CHECK(!OldGameRules::Hears(MT::kWorldState));
 	CHECK(!OldGameRules::Hears(MT::kActorDied));
 	CHECK(!OldGameRules::Hears(MT::kQuestStage));
@@ -248,6 +249,17 @@ TEST("old game: every address a part needs was read in both games' code")
 		}
 	}
 	CHECK(needs > 50);
+}
+
+TEST("old game: the menu offers an address once")
+{
+	using List = std::vector<std::string>;
+	const auto others = [](std::string_view a_own, const List& a_recent) { return OldGameRules::OtherAddresses(a_own, a_recent, 7779); };
+	CHECK((others("127.0.0.1", { "127.0.0.1", "10.0.0.2" }) == List{ "10.0.0.2" }));
+	CHECK((others("127.0.0.1", { "127.0.0.1:7779", "127.0.0.1:7780" }) == List{ "127.0.0.1:7780" }));  // the ini's port
+	CHECK((others("Example.org:7779", { "example.org" }).empty()));
+	CHECK((others("", { "example.org", "example.org:7779", "10.0.0.2" }) == List{ "example.org", "10.0.0.2" }));
+	CHECK(others("127.0.0.1", {}).empty());
 }
 
 TEST("old game: the menu key counts as it goes down, not while it is held or as the game starts")

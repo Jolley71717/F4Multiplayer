@@ -4,6 +4,7 @@
 #include "IniFile.h"
 #include "Protocol.h"
 #include "game/Gait.h"
+#include "game/UiAddressEntry.h"
 
 #include <algorithm>
 #include <array>
@@ -70,6 +71,7 @@ namespace OldGameRules
 		case kRenamed:
 		case kPlayerLoading:
 		case kPlayerStates:
+		case kPlayerEquipment:
 			return true;
 		default:
 			return false;
@@ -161,6 +163,27 @@ namespace OldGameRules
 			return now ? Tell::kStart : Tell::kStop;
 		}
 	};
+
+	// The addresses the menu offers beside the ini's own: the recent ones, without the ini's own again. The same one with
+	// and without the default port is one address.
+	[[nodiscard]] inline std::vector<std::string> OtherAddresses(std::string_view a_own, const std::vector<std::string>& a_recent, std::uint16_t a_port)
+	{
+		const auto same = [&](std::string_view a_one, std::string_view a_other) {
+			std::string_view oneHost;
+			std::string_view otherHost;
+			std::uint16_t    onePort = 0;
+			std::uint16_t    otherPort = 0;
+			return UiAddressEntry::Split(a_one, oneHost, onePort, a_port) && UiAddressEntry::Split(a_other, otherHost, otherPort, a_port) && onePort == otherPort &&
+			       UiAddressEntry::detail::SameAddress(oneHost, otherHost);
+		};
+		std::vector<std::string> out;
+		for (const auto& address : a_recent) {
+			if (!same(address, a_own) && std::ranges::none_of(out, [&](const std::string& a_other) { return same(address, a_other); })) {
+				out.push_back(address);
+			}
+		}
+		return out;
+	}
 
 	// A key that counts once, as it goes down. One already down at the first look doesn't count.
 	struct KeyPress

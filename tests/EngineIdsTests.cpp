@@ -381,7 +381,8 @@ namespace
 			// C7, its ModRM byte and one more before the number: a one-byte offset, or a SIB byte with no offset. With both, the
 			// number starts a byte later, and what is read here is the offset and a line number (2317872 once, from [rsp+30h]).
 			const bool store = three == 0xC7 && ((two >> 6 == 1 && (two & 7) != 4) || (two >> 6 == 0 && (two & 7) == 4));
-			if ((one >= 0xB8 && one <= 0xBF) || two == 0xC7 || store || (i % 8 == 0 && At<std::uint32_t>(bytes, i + 4) == 0)) {
+			// C7 stores a number only with a ModRM byte whose middle three bits are 0. C7 and E8 are the end of a move and a call.
+			if ((one >= 0xB8 && one <= 0xBF) || (two == 0xC7 && (one & 0x38) == 0) || store || (i % 8 == 0 && At<std::uint32_t>(bytes, i + 4) == 0)) {
 				found.insert(value);
 			}
 		}

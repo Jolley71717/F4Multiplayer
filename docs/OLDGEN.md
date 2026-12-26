@@ -1,8 +1,10 @@
 # Old Fallout 4 (1.10.163): experimental
 
 A first, small part of the mod can load on 1.10.163. It is off by default and unsupported. It has run
-once on a real 1.10.163 install, on December 26 with commit `40291c58b9`. It loaded under F4SE 0.6.23 and joined a server.
-The stand-in walked, a save and a reload with it in view worked, and the game quit cleanly.
+twice on a real 1.10.163 install, both on December 26. With commit `40291c58b9` it loaded under F4SE 0.6.23 and joined a
+server, the stand-in walked, a save and a reload with it in view worked, and the game quit cleanly. With `c830cbcf31` the
+menu opened, joined an address typed, pasted and chosen by mouse, closed in all three ways and went through a load while
+open. The crosshair gave the friend's name, and the game quit cleanly again.
 
 On every other game nothing of this runs. The plugin asks F4SE once which game it is in, and goes on as before. The versions
 the mod itself runs in, and its check of the game's code, are in [HOOKS.md](HOOKS.md) ("Other game versions"). To that check
@@ -13,10 +15,12 @@ the mod itself runs in, and its check of the game's code, are in [HOOKS.md](HOOK
 | part | state |
 |---|---|
 | The plugin loads (F4SE 0.6.23's query and load) and writes its log | on, seen in a game |
-| The multiplayer menu and its key (F1): join by address, leave, who is here | on, **never run in a game** |
-| Other players' names on their stand-ins, under the crosshair | on, **never run in a game** |
+| The multiplayer menu and its key (F1): join by address, leave, who is here | on, seen in a game |
+| Other players' names on their stand-ins, under the crosshair | on, seen in a game |
+| The use key leaves stand-ins alone: no offer to talk, no picking of pockets | on, **never run in a game** |
+| Stand-ins' clothes and weapons, drawn and put away | on, **never run in a game** |
 | Joining a server by address | on, seen in a game. A password was not tried there |
-| Other players as a settler that moves, turns and walks | on, seen in a game. The gait has changed since, see below |
+| Other players as a settler that moves, turns and walks | on, seen in a game |
 | Notices on the HUD (joined, left, refused) | on |
 | Saves: no stand-in is written into one | on, one save and reload seen in a game |
 | Hosting from the game | off, not brought over. Run `F4MPServer.exe` |
@@ -24,7 +28,7 @@ the mod itself runs in, and its check of the game's code, are in [HOOKS.md](HOOK
 | The menu's other pages (hosting, friends, mods, settings) | off, they work on parts that are off |
 | The multiplayer entry in the main and pause menus | off, its hooks are not read |
 | Voice chat | off, it goes over Steam |
-| Stand-ins' gear, faces, weapons, sneaking, power armor | off, addresses not confirmed |
+| Stand-ins' faces, sneaking, grenades, power armor | off, addresses not confirmed |
 | Pings, compass, map markers | off, addresses not confirmed |
 | Combat between players, shared enemies | off, not brought over |
 | Shared loot, quests, settlements, time, weather | off, not brought over |
@@ -49,7 +53,20 @@ The menu is the mod's ordinary panel (`src/game/UiPanel.cpp`), the same code as 
 pages are its own (`src/oldgame/Menu.cpp`), because the ordinary pages, and the ordinary session under them, reach into
 about fifty other parts every frame. So the ordinary start does not run on the old game yet. The core is what runs, and the
 parts are added to it one at a time.
-It patches no game code. It hooks the game's window procedure, as the mod does on 1.11.240, and works only when the
+
+Friends' gear goes the same way. What a stand-in wears is decided by the current game's rules (`src/game/StandInGear.h`,
+`src/game/DrawMatch.h`), and `src/game/Equipment.cpp` reads the inventories and dresses it there too. On the old game it
+does so with the engine's own functions alone (`DressByEngine`), where the current game goes over the console. That is 23
+addresses.
+
+- Our player's gear is only read. The code that dresses refuses our player, and any reference not made at runtime.
+- A stand-in is made at runtime and kept out of saves, and what it carries is part of it.
+- Nobody can take that from it, because the use key does nothing on a stand-in. If that part is off, the gear is off too.
+- Left out are grenades, mines and power armor. A friend in power armor is shown in whatever else they have on.
+- A gun's or an armor's effects are left off the stand-in's copy, as on the current game.
+
+It patches no game code. The use key's part replaces two entries in the virtual table of NPC base forms, as the mod does on
+1.11.240. It hooks the game's window procedure, as the mod does on 1.11.240, and works only when the
 game's own message loop hands it a message, between frames.
 
 ## Old and current games never share a session
@@ -103,14 +120,21 @@ Steps:
    After step 6 and this one, look at the settler's legs and back: upright, and walking when the bot walks.
 8. Close the server and the bot, load the save again and look for a settler that stayed. There should be none.
 9. Quit to the desktop from the pause menu. The game should close, not hang.
-10. The menu. In the world press F1. The panel should open in the middle of the screen, in the HUD's color, and say which
+10. The gear. Close the bot and start it again with `--radius 0 --draw 10 --wear 1EED7,4822 --wear-then 1EED7`, or with
+    other armor and guns, as base form numbers. These are a vault suit and a 10mm pistol. Turn to the settler. It should wear
+    just that, and about two seconds later hold the gun, out for ten seconds and away for ten. After 30 seconds the second list replaces the first. Look for a
+    gun in pieces, a gun left in the air, and clicking sounds. Then quicksave and load with it in view. Your own inventory
+    should be what it was, and the settler should be dressed again after the load.
+    Press E at it, and once more while sneaking. Nothing should happen, and only its name should show.
+11. The menu. In the world press F1. The panel should open in the middle of the screen, in the HUD's color, and say which
     session you are in. The world goes on under it, and your keys and mouse should not move the player. Choose Leave, then Type
     an address, type or paste `127.0.0.1:7779` and choose Join. Close it with Esc, with F1 and with Tab, once each, and check
     that the player can move, look, shoot and use E, VATS and the favourites again each time. Open it once more and go through
     a load with it open.
-11. The name. Look at the settler. The crosshair should give the friend's name, not Settler.
-12. With two players: let the server through the firewall (UDP 7779), put its address in both inis, and meet. Each player
-    should see a settler where the other one is, which follows as they walk, run, back up and turn.
+12. The name. Look at the settler. The crosshair should give the friend's name, not Settler.
+13. With two players: let the server through the firewall (UDP 7779), put its address in both inis, and meet. Each player
+    should see a settler where the other one is, which follows as they walk, run, back up and turn, and which wears and holds what
+    they do.
 
 If the plugin does not load at all, send `Documents\My Games\Fallout4\F4SE\f4se.log`. If the game crashes, send the
 Buffout log and `F4Multiplayer.log`.
@@ -122,19 +146,20 @@ Buffout log and `F4Multiplayer.log`.
 | The core's 17 addresses, 7 virtual functions and the fields it uses | read side by side in both games' code |
 | Actor, player and reference virtual tables | the same number of slots in both games, from their RTTI (`tools/oldgen/vtables.pl`) |
 | The menu's 52 addresses and the name's one, their virtual functions and fields | read side by side in both games' code |
+| The gear's 23 addresses and the use key's one with the two functions it stands in for, their virtual functions and fields | read side by side in both games' code |
 | Settings, session separation, placing, direction, legs, menu key and Esc | unit tests |
 | 1.11.240: every engine ID the mod names itself resolves where it did | `tools/addrcheck.ps1` before and after. It does not see the library's own numbers |
 | 1.11.240: the library's numbers and function bodies | both libraries compiled and compared function by function, below |
 | 1.11.240: the new CommonLibF4 | below |
 
 Not checked in a game: two players on two PCs, a password, more than one save and reload, long sessions, and other plugins
-beside it.
+beside it. The gear and the use key's part have not run in a game at all.
 
-**The bent pose.** In the first run the stand-in looked bent in some frames after our player had gone inside and come out
-again, like a crouched run. The likely cause is in the core's code. It told the animation graph only the speed and the
-direction, and a graph never picks walk or run by its speed, nor its stance (`src/game/Gait.h`). A body built anew kept
-whatever it began with. The core now also sets walk or run, standing, and the playback rate, as the mod does on 1.11. It has
-not been seen in a game yet, so whether the pose is right now is open.
+**The bent pose.** In the first run the stand-in looked bent in some frames, like a crouched run. The cause was the test, not
+the mod. `F4MPBot` sends one fixed height, so where the ground is higher the stand-in stood below it, and the game bent its
+knees to keep its feet on the ground. A real player's game sends the height they stand at. The core had meanwhile learned to
+set walk or run, standing, and the playback rate, as the mod does on 1.11. That was not the cause and stays, because a graph
+never picks its gait by speed (`src/game/Gait.h`).
 
 ## The library switch on 1.11.240
 
@@ -190,8 +215,8 @@ The matcher (`tools/oldgen`), run again on December 26 with everything `main` ha
 | Old-gen number known, from the library or shared by both games | 399 |
 | Matched by the tool, a candidate until someone reads it | 419: 382 high confidence, 37 medium. 135 differ in size or calls |
 | Not matched, to find by hand | 47, of which 9 are found and read |
-| **Read in both games' code and confirmed** (`tools/oldgen/read.tsv`) | **95** of today's IDs: 73 known, 13 matched, 9 by hand |
-| Matched and still unread | 406 |
+| **Read in both games' code and confirmed** (`tools/oldgen/read.tsv`) | **111** of today's IDs: 88 known, 14 matched, 9 by hand |
+| Matched and still unread | 405 |
 | By hand and still unknown | 38 |
 | Hook and patch sites | 193: 145 make the same call, 7 are the same instruction, 12 look different, 29 not placed. None is read, and none is used on the old game |
 
@@ -211,13 +236,13 @@ The 38 unknown ones by what needs them:
 | Crash guards (bone strengths, cell effects, textures at exit, the Creations menu) | 5 |
 | Gear, quest markers, story, autosave, synced animations, the use key, blasts, texture hand-over | 1 each |
 
-All 13 of the tool's candidates that were read turned out right. A second check, by virtual table slot, agreed with the 17
+All 14 of the tool's candidates that were read turned out right. A second check, by virtual table slot, agreed with the 17
 candidates it could compare. Only the plugin's old-gen numbers in `src/oldgame/Engine.h` are used on the old game.
 
 In order:
 
-1. Run the test above and fix what it shows.
-2. Try the menu and the names in a game.
+1. Run the test's gear steps and fix what they show.
+2. Friends' faces, then sneaking.
 3. Bring over one part at a time: read its addresses and layouts in both games, write its old-gen numbers in, and let it run
    there behind its `Runtime::Feature`.
 4. Hosting from the game, which needs the session's saved file and the host's duties.
