@@ -1,3 +1,8 @@
-You can update one by one: 0.40.x games can play together. For the Sim Settlements 2 fix, the host needs the update.
+You can update one by one: 0.40.x games can play together. Everyone needs the update to get all the fixes, and the settlement and save fixes work once the host has it.
+Settlements: a piece you built that still stands is no longer taken away from your friends. We could not make beds, stairs and walls vanish here as one player reported, so please report it if you still see it. The log now names the reason when a piece is taken away.
+Saves: loading your newest save while the shared world has moved on now asks whether to go back too. If you load a save while you are hosting, a message tells you once how to take the shared world back.
+The Secret of Cabot House: Edward Deegan stays at Parsons once the quest has moved him there.
+Quests: a message window that only tells you what a friend just did no longer opens for everyone. A window with a choice still opens.
+Fixed a crash when a mod changes the player's race for a while, as flying in workshop mode with Workshop Plus does.
 Sim Settlements 2: a plot that a friend builds at the host's settlement gets its foundation and power pole. A plot built before this update stays as it is: scrap it and build it again.
 The library that the mod uses to work with the game was updated.
