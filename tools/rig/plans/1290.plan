@@ -1,0 +1,112 @@
+# 1290.plan: issue 1290 (Sim Settlements 2): a plot a friend builds at the host's settlement has no foundation and no power Pole.
+# The plot's script asks "is this game's player in workshop mode?" as it is placed, and only a plot its player placed gets the two. The
+# host's game places a friend's plot, and there the host isn't in workshop mode. Three plots, all in the host's game:
+#   A  the friend's, the host out of workshop mode (the report)
+#   B  the host's own, the host in workshop mode (the control)
+#   C  the friend's, the host in workshop mode (if the cause is right, this one has both)
+# Set-up by console: Sanctuary the host's, the mod's costs off. The builds are the shared workshop's own dev commands.
+
+title  Sim Settlements 2: the plot a friend builds gets its foundation and power Pole
+pr     1292
+cell   SanctuaryExt
+restore latest
+timeline both 'WorkshopSync: '
+
+step mod
+need vm 'net status' 'status=joined' rejoin
+need host 'edid 0801EF06' 'SS2_CityPlanManager'
+need vm 'edid 0801EF06' 'SS2_CityPlanManager'
+need host 'edid 08014AE9' 'SS2_Plot_Residential_2x2'
+until host 'scriptvars 06000F99 WorkshopFramework:mainquest bFrameworkReady' 'bFrameworkReady=true' 40
+wait 5
+enduntil
+until host 'scriptvars 0800EB49 SimSettlementsV2:quests:SS2Main bQuestStartupsComplete' 'bQuestStartupsComplete=true' 40
+wait 5
+enduntil
+wait 120
+dc host console 'set SS2_Settings_ConstructionCosts_Plots to 0'
+dc host console 'set SS2_Settings_ConstructionCosts_BuildingPlans to 0'
+dc host console 'set SS2_Settings_Notifications_PlotConstruction to 0'
+dc host menu MessageBoxMenu hide
+dc vm menu MessageBoxMenu hide
+wait 2
+need host 'paused' 'menuMode=0 '
+need vm 'paused' 'menuMode=0 '
+need vm 'net status' 'status=joined' rejoin
+dc host console '000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1'
+wait 3
+dc host workshop enter 000250FE -- the host opens the workshop once
+until host 'workshop' 'menu=true' 25
+wait 1
+enduntil
+wait 3
+dc host menu MessageBoxMenu hide
+dc host workshop exit
+until host 'workshop' 'menu=false' 15
+wait 1
+enduntil
+until host 'paused' 'menuMode=0 ' 8
+dc host menu MessageBoxMenu hide
+wait 2
+enduntil
+
+step friend-builds
+walkrel vm host 900 90 250 soft
+need host 'workshop' 'menu=false'
+dc vm wsreport place 08014AE9 000250FE -- A: the friend's plot, asked of the host
+wait 4
+log A vm 'adopted as our copy of player [0-9]+.s ([0-9A-F]{8}) at workbench'
+until host 'scriptvars $A SimSettlementsV2:ObjectReferences:SimPlot bPostInitializationStepsComplete' '=true' 12
+wait 5
+enduntil
+wait 10
+dc host scriptvars $A SimSettlementsV2:ObjectReferences:SimPlot bPlacedByPlayer iFoundationAccessoryIndex iPowerPoleAccessoryIndex AccessoryRefs
+expect reply 'bPlacedByPlayer=true' -- A: the plot knows a player placed it
+expect reply 'iPowerPoleAccessoryIndex=[0-9]' -- A: it has its power Pole
+
+dc host refs 27 700 Pole -- the poles near the host in its game (for a look)
+dc host refs 27 700 Terraformer
+dc vm refs 27 1400 Pole -- what the friend sees
+dc vm refs 27 1400 Terraformer
+
+step host-builds
+dc host workshop enter 000250FE
+until host 'workshop' 'menu=true' 25
+wait 1
+enduntil
+wait 2
+set B host 'wsreport place 08014AE9 000250FE quiet' '([0-9A-F]{8})'
+dc host wsfinish $B 000250FE
+wait 30
+dc host scriptvars $B SimSettlementsV2:ObjectReferences:SimPlot bPlacedByPlayer iFoundationAccessoryIndex iPowerPoleAccessoryIndex AccessoryRefs
+expect reply 'bPlacedByPlayer=true' -- B: the host's own, the control
+expect reply 'iPowerPoleAccessoryIndex=[0-9]' -- B: it has its power Pole
+
+step friend-builds-host-in-workshop
+walkrel vm host 900 270 250 soft
+window vm reset
+dc vm wsreport place 08014AE9 000250FE -- C
+wait 4
+log C vm 'adopted as our copy of player [0-9]+.s ([0-9A-F]{8}) at workbench'
+wait 30
+dc host scriptvars $C SimSettlementsV2:ObjectReferences:SimPlot bPlacedByPlayer iFoundationAccessoryIndex iPowerPoleAccessoryIndex AccessoryRefs
+expect reply 'bPlacedByPlayer=true' -- C: with the host in workshop mode the friend's plot is a player's too
+expect reply 'iPowerPoleAccessoryIndex=[0-9]' -- C: and has its power Pole
+wait 5
+dc host refs 27 2500 Pole -- all three plots, both games
+dc vm refs 27 2500 Pole
+dc host refs 27 2500 Terraformer
+dc vm refs 27 2500 Terraformer
+dc host workshop exit
+
+step away-and-back
+coc host Vault111Cryo -- Sanctuary unloads in the host's game
+wait 20
+coc host SanctuaryExt
+wait 40
+dc host scriptvars $C SimSettlementsV2:ObjectReferences:SimPlot bPlacedByPlayer iFoundationAccessoryIndex iPowerPoleAccessoryIndex AccessoryRefs
+expect reply 'bPlacedByPlayer=true' -- still so after the settlement was loaded again
+dc host refs 27 6000 Pole -- as many as before, in both games
+dc vm refs 27 6000 Pole
+dc host refs 27 6000 Terraformer
+dc vm refs 27 6000 Terraformer
