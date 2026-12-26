@@ -12,7 +12,7 @@ title  Settlement copies: a stacked copy goes without a crash
 pr     1285
 cell   SanctuaryExt
 restore latest
-timeline vm 'WorkshopSync: copy [0-9A-F]{8} .*goes'
+timeline vm 'WorkshopSync: [0-9A-F]{8} .*buried'
 
 step setup
 dc host console 000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1 -- Sanctuary the host's (console)
@@ -57,12 +57,12 @@ expect reply 'stands on $LOW now: the parent has 1 stack children' -- the engine
 dc vm wsinfo $HIGH
 expect reply '001C5EDD=$LOW' -- the copy's link names the other copy
 dc host wsscrap $TOP engine
-waitfor vm 'WorkshopSync: copy $HIGH \(base 00075314\) goes' 30
+waitfor vm 'WorkshopSync: $HIGH \(base 00075314\) buried' 30
 wait 3
 dc vm refinfo $HIGH
 expect reply 'deleted=true|no such reference' -- the scrapped piece's copy is gone
 need vm 'refinfo $LOW' 'deleted=false' -- the copy it stood on stays
 dc host wsscrap $UNDER engine
-waitfor vm 'WorkshopSync: copy $LOW \(base 00075314\) goes' 30
+waitfor vm 'WorkshopSync: $LOW \(base 00075314\) buried' 30
 
 final
