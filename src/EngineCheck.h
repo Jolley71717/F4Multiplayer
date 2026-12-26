@@ -61,13 +61,24 @@ namespace EngineCheck
 		return code.empty() ? 0 : CodePrint::Of(code, a_at).value_or(0);
 	}
 
-	// The name in a type descriptor (after its vtable and its spare pointer), as a number, or 0.
+	// Whether a function starts with a jump out of it, as one that another plugin hooked does.
+	inline bool Hooked(const Game& a_game, std::uint32_t a_at)
+	{
+		const auto start = a_game.Bytes(a_at, 2);
+		return !start.empty() && (start[0] == 0xE9 || (start[0] == 0xFF && start[1] == 0x25));
+	}
+
+	// The name in a type descriptor (after its vtable and its spare pointer), as a number, or 0. The name of an anonymous
+	// namespace is another in each build of the game (".?AVAddItemFunctor@?A0xcf422680@GameScript@@"), so its eight digits
+	// are left out.
 	inline std::uint64_t TypePrint(const Game& a_game, std::uint32_t a_at, std::uint32_t a_offset = 0)
 	{
 		auto hash = CodePrint::HASH_START;
 		for (std::uint32_t i = 0; i < 4; ++i) {
 			hash = CodePrint::Hash(hash, static_cast<std::uint8_t>(a_offset >> (8 * i)));
 		}
+		constexpr std::string_view ANONYMOUS = "?A0x";
+		std::size_t                matched = 0;
 		for (std::uint32_t i = 0; i < 1024; ++i) {
 			const auto byte = a_game.Bytes(a_at + 16 + i, 1);
 			if (byte.empty() || (i == 0 && byte[0] != '.')) {  // ".?AVActor@@"
@@ -77,6 +88,11 @@ namespace EngineCheck
 				return hash;
 			}
 			hash = CodePrint::Hash(hash, byte[0]);
+			matched = byte[0] == static_cast<std::uint8_t>(ANONYMOUS[matched]) ? matched + 1 : byte[0] == '?' ? 1 : 0;
+			if (matched == ANONYMOUS.size()) {
+				matched = 0;
+				i += 8;
+			}
 		}
 		return 0;
 	}
@@ -158,6 +174,7 @@ namespace EngineCheck
 		std::size_t byFamily = 0;  // found under the family's own number, or by the witnesses alone
 		std::size_t compared = 0;  // functions
 		std::size_t same = 0;
+		std::size_t known = 0;     // other code, but one of KNOWN_CODE
 		std::size_t globals = 0;
 		std::size_t proven = 0;  // globals the game's own code agreed on
 		std::size_t types = 0;   // vtables and types, each checked by name
@@ -181,6 +198,7 @@ namespace EngineCheck
 		std::span<const EngineIds::Row>      table = EngineIds::TABLE;
 		std::span<const EngineIds::Witness>  witnesses = EngineIds::WITNESSES;
 		std::span<const EngineIds::FamilyId> families = EngineIds::FAMILY_IDS;
+		std::span<const EngineIds::KnownCode> known = EngineIds::KNOWN_CODE;
 	};
 
 	inline Report Run(const Game& a_game, GameVersions::Family a_family, const Lists& a_lists = {})
@@ -255,8 +273,14 @@ namespace EngineCheck
 						break;
 					}
 					(a_game.Length(*at) == row.length ? report.changed : report.resized).push_back(row.id);
-					if ((row.features & EngineIds::Bit(Feature::kCore)) == 0 && std::ranges::find(EngineIds::CALLERS, row.id) == EngineIds::CALLERS.end()) {
-						turnOff(row, "has other code in this game, or another plugin changed it");
+					if (std::ranges::any_of(a_lists.known, [&](const EngineIds::KnownCode& a_one) { return a_one.id == row.id && a_one.print == now; })) {
+						++report.known;
+						break;
+					}
+					// In the core another plugin's hook is no reason to stay off, but code nobody has read is: it may be a moved field.
+					const bool core = (row.features & EngineIds::Bit(Feature::kCore)) != 0;
+					if (core ? !Hooked(a_game, *at) : std::ranges::find(EngineIds::CALLERS, row.id) == EngineIds::CALLERS.end()) {
+						turnOff(row, core ? "has other code in this game, which nobody has looked at" : "has other code in this game, or another plugin changed it");
 					}
 					break;
 				}
@@ -313,8 +337,8 @@ namespace EngineCheck
 	{
 		std::vector<Line> lines;
 		lines.push_back({ false, std::format("Engine check: {} IDs, {} missing or wrong, {} found by this game family's own numbers", a_report.ids, a_report.missing.size(), a_report.byFamily) });
-		lines.push_back({ false, std::format("Engine check: {} of {} functions have 1.11.240's code, {} changed at the same length, {} functions or vtables of another length", a_report.same, a_report.compared,
-									 a_report.changed.size(), a_report.resized.size()) });
+		lines.push_back({ false, std::format("Engine check: {} of {} functions have 1.11.240's code, {} changed at the same length, {} functions or vtables of another length, {} of the changed ones known", a_report.same,
+									 a_report.compared, a_report.changed.size(), a_report.resized.size(), a_report.known) });
 		lines.push_back({ false, std::format("Engine check: {} of {} globals confirmed by the game's own code, {} vtables and types by name", a_report.proven, a_report.globals, a_report.types) });
 		const auto list = [&](std::string_view a_what, const std::vector<std::uint32_t>& a_ids) {
 			if (!a_ids.empty()) {

@@ -129,6 +129,18 @@ namespace EngineIds
 		643428,  // MainMenu: the same
 	};
 
+	// A function of the core's whose code in an older version was read and found to do for the plugin what 1.11.240's does.
+	// By its fingerprint there, so another change to the same function is not let through with it.
+	struct KnownCode
+	{
+		std::uint32_t id;
+		std::uint64_t print;
+	};
+	inline constexpr std::array KNOWN_CODE{
+		KnownCode{ 2275476, 0x5201D566EA8607EB },  // AddToBatch, 1.11.191: a request's fields from its link on are 8 bytes lower (TextureWait reads the link's place here)
+		KnownCode{ 2275477, 0x25A552618CA2ED1A },  // SubmitBatch, 1.11.191: the streamer's own fields are elsewhere, which only the game reads
+	};
+
 	// An ID whose number is not the Anniversary's in another family. 0 is a number nobody knows, so the witnesses alone
 	// must find it. Old-gen's (1.10.163) numbers all differ, so supporting it would fill that column for every row.
 	struct FamilyId

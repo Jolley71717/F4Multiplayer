@@ -5,6 +5,7 @@
 
 #include "EngineCheck.h"
 #include "game/HookChain.h"
+#include "game/TextureFlush.h"
 
 #include <map>
 
@@ -72,6 +73,7 @@ namespace
 	constexpr std::uint32_t THIRD = 12;    // a function of an optional part's
 	constexpr std::uint32_t GLOBAL = 100;
 	constexpr std::uint32_t OTHERS_NUMBER = 50;
+	constexpr std::uint32_t NEIGHBOUR = 999;
 	constexpr auto          CORE = Bit(Feature::kCore);
 	constexpr auto          PART = Bit(Feature::kCellEffects);
 
@@ -91,6 +93,7 @@ namespace
 		std::vector<Row>      rows;
 		std::vector<Witness>  witnesses{ { GLOBAL, FIRST, 3, 0, { 0x8B, 0x05 } }, { GLOBAL, SECOND, 3, 0, { 0x8B, 0x05 } } };
 		std::vector<FamilyId> families;
+		std::vector<EngineIds::KnownCode> known;
 
 		Table()
 		{
@@ -98,7 +101,7 @@ namespace
 			rows = { { FIRST, Kind::kFunction, 0x20, Print(game, 0x1000), CORE }, { SECOND, Kind::kFunction, 0x20, Print(game, 0x1020), CORE },
 				{ THIRD, Kind::kFunction, 0x20, Print(game, 0x1040), PART }, { GLOBAL, Kind::kData, 8, 0, CORE } };
 		}
-		Report Run(const FakeGame& a_game, Family a_family = Family::kAnniversary) const { return EngineCheck::Run(a_game, a_family, { rows, witnesses, families }); }
+		Report Run(const FakeGame& a_game, Family a_family = Family::kAnniversary) const { return EngineCheck::Run(a_game, a_family, { rows, witnesses, families, known }); }
 	};
 
 	std::optional<std::size_t> LengthOf(std::initializer_list<int> a_bytes)
@@ -198,6 +201,7 @@ TEST("engine check: a missing ID is found missing, not answered with the next nu
 	// CommonLib's lookup gives the next number's address for one the file lacks, and a hook there would crash the game.
 	auto game = Tested();
 	game.ids.erase(THIRD);
+	game.ids[NEIGHBOUR] = 0x1040;  // the function before it still ends there
 	auto report = Table{}.Run(game);
 	CHECK(report.MayRun());  // the part's alone
 	CHECK(!report.On(Feature::kCellEffects) && report.On(Feature::kLoadStart));
@@ -209,7 +213,7 @@ TEST("engine check: a missing ID is found missing, not answered with the next nu
 	CHECK(!report.MayRun() && !report.On(Feature::kLoadStart));  // the core's: the mod stays off
 }
 
-TEST("engine check: other code turns off a part, and in the core is counted until it is too much")
+TEST("engine check: other code turns off a part, and in the core the mod, unless it was read or is a plugin's hook")
 {
 	auto game = Tested();
 	game.Reads(0x1040, 0x3008, 0x38);
@@ -225,8 +229,22 @@ TEST("engine check: other code turns off a part, and in the core is counted unti
 	game = Tested();
 	game.Reads(0x1020, 0x3000, 0x28);
 	report = table.Run(game);
-	CHECK(report.MayRun() && report.off == 0);  // the core's: said in the log
+	CHECK(!report.MayRun() && !report.TooDifferent());  // the core's, which nobody has read: a field may have moved
 	CHECK((report.changed == std::vector<std::uint32_t>{ SECOND }));
+
+	table.known = { { SECOND, Print(game, 0x1020) } };
+	report = table.Run(game);
+	CHECK(report.MayRun() && report.off == 0 && report.known == 1);
+	table.known = { { SECOND, Print(game, 0x1020) + 1 } };  // read, but it was another change
+	CHECK(!table.Run(game).MayRun());
+	table.known.clear();
+
+	game = Tested();
+	game.image[0x1020] = 0xE9;  // another plugin's hook
+	CHECK(table.Run(game).MayRun());
+
+	game = Tested();
+	game.Reads(0x1020, 0x3000, 0x28);
 
 	report = Table{}.Run(game);  // one of three: fields moved, and a save could be written wrong
 	CHECK(report.TooDifferent() && !report.MayRun());
@@ -284,6 +302,7 @@ TEST("engine check: a function under another family's number is proven by its co
 	table.families = { { THIRD, OTHERS_NUMBER, 0 } };
 	auto game = Tested();
 	game.ids.erase(THIRD);
+	game.ids[NEIGHBOUR] = 0x1040;  // the function before it still ends there
 	game.ids[OTHERS_NUMBER] = 0x1040;
 	auto report = table.Run(game, Family::kNextGen);
 	CHECK(report.On(Feature::kCellEffects) && report.added.size() == 1);
@@ -328,10 +347,38 @@ TEST("engine check: a vtable is known by its class, not its number")
 	CHECK(!table.Run(game).MayRun());
 }
 
+TEST("engine check: an anonymous namespace's name, another in every build, is left out")
+{
+	FakeGame   game;
+	const auto print = [&](std::string_view a_name) {
+		for (std::uint32_t i = 0; i <= a_name.size(); ++i) {
+			game.image[0x2300 + 16 + i] = i < a_name.size() ? static_cast<std::uint8_t>(a_name[i]) : std::uint8_t{ 0 };
+		}
+		return TypePrint(game, 0x2300);
+	};
+	const auto add = print(".?AVAddItemFunctor@?A0xf5d03229@GameScript@@");
+	CHECK(add != 0 && add == print(".?AVAddItemFunctor@?A0xcf422680@GameScript@@"));
+	CHECK(add != print(".?AVRemoveItemFunctor@?A0xf5d03229@GameScript@@"));
+	CHECK(add != print(".?AVAddItemFunctor@?A0xf5d03229@OtherScript@@"));
+	CHECK(print(".?AV<lambda_0123456789>@@") != print(".?AV<lambda_0123456780>@@"));  // two lambdas could be mixed up
+}
+
+TEST("texture flush: a request's link is read from the one place AddToBatch names it")
+{
+	const std::vector<std::uint8_t> code{ 0x90, 0x48, 0x8D, 0x83, 0xB0, 0, 0, 0, 0xC3 };
+	CHECK(TextureFlush::LinkOffset(code) == 0xB0u);
+	auto twice = code;
+	twice.insert(twice.end(), code.begin(), code.end());
+	CHECK(!TextureFlush::LinkOffset(twice));
+	CHECK(!TextureFlush::LinkOffset(std::span{ code }.first(7)));
+	CHECK(!TextureFlush::LinkOffset({}));
+}
+
 TEST("engine check: the log says what is off and why, and what was compared")
 {
 	auto game = Tested();
 	game.ids.erase(THIRD);
+	game.ids[NEIGHBOUR] = 0x1040;  // the function before it still ends there
 	const auto lines = Lines(Table{}.Run(game));
 	const auto has = [](const std::vector<Line>& a_lines, std::string_view a_text) { return std::ranges::any_of(a_lines, [&](const Line& a_line) { return a_line.text.find(a_text) != std::string::npos; }); };
 	CHECK(has(lines, "4 IDs, 1 missing or wrong"));

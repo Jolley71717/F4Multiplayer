@@ -3,6 +3,7 @@
 //
 //   F4MP_ADDRESS_FILES     a folder with version-1-11-191-0.bin and the like
 //   F4MP_GAME_FOLDER       a 1.11.240 game's folder (Fallout4.exe)
+//   F4MP_OLD_GAMES         a folder with <version>\game\Fallout4.exe for older versions, such as 1.11.191
 //   F4MP_WRITE_ENGINE_IDS  a file to write a new EngineIds.inl to (needs both of the above)
 
 #include "Test.h"
@@ -632,4 +633,34 @@ TEST("engine ids: the tested game passes its own check, every global by its own 
 	}
 	std::printf("  %zu of %zu functions decoded to their end\n", whole, game->functions.size());
 	CHECK(whole * 1000 >= game->functions.size() * 995);
+}
+
+TEST("engine ids: an older game of a version it may run in passes the check, from its program file")
+{
+	const auto  folder = GameFiles::Env("F4MP_OLD_GAMES");
+	std::size_t checked = 0;
+	for (const auto& version : GameVersions::EXPERIMENTAL) {
+		const auto      library = Libraries().find(version);
+		const auto      exe = std::filesystem::path{ folder.value_or("") } / std::format("{}.{}.{}", version.major, version.minor, version.build) / "game" / "Fallout4.exe";
+		std::error_code error;
+		if (!folder || library == Libraries().end() || !std::filesystem::exists(exe, error)) {
+			continue;
+		}
+		++checked;
+		const FileGame game{ exe, library->second };
+		const auto     report = Run(game, GameVersions::FamilyOf(version));
+		std::printf("  %u.%u.%u\n", version.major, version.minor, version.build);
+		for (const auto& line : Lines(report)) {
+			std::printf("  %s\n", line.text.c_str());
+		}
+		for (const auto& ids : { report.changed, report.resized }) {
+			for (const auto id : ids) {
+				if (const auto row = RowOf(id); row && row->kind == Kind::kFunction) {
+					std::printf("  ID %u at +%X, its code there 0x%016llX, features 0x%X\n", id, *game.Find(id), static_cast<unsigned long long>(Print(game, *game.Find(id))), row->features);
+				}
+			}
+		}
+		CHECK(report.MayRun());
+	}
+	Skipped(checked != 0, "F4MP_OLD_GAMES has no older game");
 }

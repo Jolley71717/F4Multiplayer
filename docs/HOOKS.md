@@ -50,7 +50,9 @@ even notice one that is missing. It answers with the next number's address. So o
 
 - **A function** is compared by a fingerprint of its code (`src/CodePrint.h`), which leaves out the addresses in it but
   not a structure's offsets. Another fingerprint at the same length is what a moved field looks like. The log lists them,
-  and when more than 5 in 100 differ that way the mod stays off, as it writes to those structures.
+  and when more than 5 in 100 differ that way the mod stays off, as it writes to those structures. One changed function in
+  the core is enough too, unless it starts with another plugin's hook or its new code was read and is in
+  `EngineIds::KNOWN_CODE`.
 - **A global** has no code to compare, so the game's own code is asked. Up to three functions that refer to it are kept
   with the place of the reference, and where they lead must be where the number leads.
 - **A vtable or a type** is known by the class name the game keeps with it. A vtable of another length counts as wrong
@@ -72,6 +74,10 @@ $env:F4MP_GAME_FOLDER = '<the folder of a 1.11.240 Fallout4.exe>'
 $env:F4MP_WRITE_ENGINE_IDS = 'src\EngineIds.inl'
 build\windows\x64\releasedbg\F4MPTests.exe "engine ids: the tested game passes"
 ```
+
+With `F4MP_OLD_GAMES` set to a folder that has `<version>\game\Fallout4.exe`, the same check runs on an older game's program
+file, which says what a launch there would (1.11.191 passes; the exe of 1.10.984 is encrypted on disk and can't be read).
+Run it before a version is tried in a game.
 
 Without the last variable the same tests (`F4MPTests.exe "engine ids"`) check every version's file and say which IDs it
 lacks and which functions have another length there. Without the files they are skipped.
