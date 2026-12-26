@@ -2,7 +2,7 @@
 
 Four players by default; the host can allow more (`iMaxPlayers`, see [Settings](#settings)). Everyone needs:
 
-- Fallout 4 **1.11.240**. The older versions 1.11.137, 1.11.159, 1.11.169, 1.11.191 and 1.11.221 are **experimental**: the mod loads there, but it has not been run in a game yet (see [Older versions of the game](#older-versions-of-the-game)). The mod checks the game's version at start-up, not the store it came from. It is built and tested on the Steam version, and Steam brings invites, *Join Game*, the friends list and voice chat; without Steam you can still host and join by address (see [Playing without Steam](#playing-without-steam))
+- Fallout 4 **1.11.240**. The older versions 1.11.169, 1.11.191 and 1.11.221 are **experimental**, and only 1.11.191 has been played with two players (see [Older versions of the game](#older-versions-of-the-game)). The mod checks the game's version at start-up, not the store it came from. It is built and tested on the Steam version, and Steam brings invites, *Join Game*, the friends list and voice chat; without Steam you can still host and join by address (see [Playing without Steam](#playing-without-steam))
 - Windows, or Linux / Steam Deck through Proton (see [Linux and Steam Deck](#linux-and-steam-deck): start the game through Steam there)
 - [F4SE 0.7.9](https://www.nexusmods.com/fallout4/mods/42147?tab=files): copy `f4se_loader.exe` and `f4se_1_11_240.dll` next to `Fallout4.exe`
 - [Address Library for F4SE Plugins](https://www.nexusmods.com/fallout4/mods/47327?tab=files) (1.11.240 file)
@@ -18,7 +18,7 @@ The mod checks this at start-up. With a game version the mod does not know (the 
 
 ## Older versions of the game
 
-The mod is built for and tested in Fallout 4 1.11.240. It does not run in 1.10.980 and 1.10.984 yet. There it only compares the game's code with what it needs, writes the result to `F4Multiplayer.log` and stays off. It also loads in 1.11.137, 1.11.159, 1.11.169, 1.11.191 and 1.11.221, as an experiment. **Nobody has run it in a game there yet.** Back up your saves first.
+The mod is built for and tested in Fallout 4 1.11.240. It does not run in 1.10.980 and 1.10.984 yet. There it only compares the game's code with what it needs, writes the result to `F4Multiplayer.log` and stays off. It also loads in 1.11.169, 1.11.191 and 1.11.221, as an experiment. Two players have played a short test in 1.11.191. **In the other two it has only been checked against the game's code.** Back up your saves first.
 
 - Install the F4SE made for your version of the game (its DLL has the version in its name, `f4se_1_11_191.dll` for 1.11.191) and the Address Library's file for that version.
 - When the game starts, the mod compares the game's code with what it needs. What is missing or different is turned off, and when it is something the mod can't do without, a box says so and the mod is off for that launch.
