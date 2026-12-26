@@ -257,6 +257,7 @@ story.wait_opening = 好友的任务在继续：离开开场后你会加入他�
 story.wait_down = 好友的任务在继续：重新站起来后你会加入他们
 story.wait_memory = 好友的任务在继续：离开记忆后你会加入他们
 story.wait_talking = 好友的任务在继续：这段对话结束后你会加入他们
+story.wait_flying = 好友的任务在继续：离开垂直起降机后你会加入他们
 story.wait_seated = 好友的任务在继续：站起来即可加入，否则 30 秒后会带上你
 story.wait_menu = 好友的任务在继续：关闭菜单即可加入
 story.wait_doer = {player}继续后，好友的任务才会推进：届时你会一同前往

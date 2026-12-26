@@ -6,6 +6,7 @@
 #include "StoryPlanner.h"
 #include "game/OverRows.h"
 #include "StoryWire.h"
+#include "game/RideRules.h"
 #include "game/StoryRules.h"
 
 #include <filesystem>
@@ -478,7 +479,7 @@ TEST("story rules: a stage that moves the player is warned of, then set, whereve
 	Situation near{ .live = true, .nearDoer = true, .warned = 3s };
 	CHECK(Judge(moves, near) == Verdict::kSet);
 	// whatever is in the way is waited for, before the warning, so that the warning's seconds are theirs to use
-	for (const auto hold : { Hold::kOpening, Hold::kLoading, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kMenu, Hold::kSeated }) {
+	for (const auto hold : { Hold::kOpening, Hold::kLoading, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kFlying, Hold::kMenu, Hold::kSeated }) {
 		CHECK(Judge(moves, Situation{ .live = true, .hold = hold }) == Verdict::kWaits);
 		CHECK(Judge(moves, Situation{ .live = true, .hold = hold, .warned = 20s }) == Verdict::kWaits);
 	}
@@ -555,6 +556,12 @@ TEST("story rules: a load, a talk, a chair and the like hold a move; a fight and
 	CHECK(HoldOf({ .opening = true, .talking = true }) == Hold::kOpening);
 	CHECK(HoldOf({ .seated = true }) == Hold::kSeated);
 	CHECK(HoldOf({ .menu = true }) == Hold::kMenu);
+	// Another quest's flight is what they are told of, not its scene or its seat, and it holds past the seat's 30 s.
+	CHECK(HoldOf({ .flies = true, .scene = true, .seated = true, .menu = true }) == Hold::kFlying);
+	CHECK(HoldOf({ .flies = true, .scene = true, .hangs = true }) == Hold::kFlying);
+	CHECK(HoldOf({ .talking = true, .flies = true }) == Hold::kTalking);
+	CHECK(HoldOf({ .down = true, .flies = true }) == Hold::kDown);
+	CHECK(HoldOf({ .loading = true, .flies = true }) == Hold::kLoading);
 	CHECK(HoldOf({ .memory = true, .talking = true }) == Hold::kMemory);
 	CHECK(HoldOf({ .down = true, .memory = true }) == Hold::kDown);
 	CHECK(HoldOf({ .loading = true, .down = true, .memory = true, .talking = true, .seated = true, .menu = true }) == Hold::kLoading);
@@ -565,10 +572,11 @@ TEST("story rules: a load, a talk, a chair and the like hold a move; a fight and
 	REQUIRE(from != std::string::npos && to != std::string::npos && from < to);
 	const auto asks = code.substr(from, to - from);
 	CHECK(asks.contains("here.loading ="));
+	CHECK(asks.contains("here.flies = ::Rides::OnOthersFlight(a_quest);"));
 	for (const auto* never : { "InCombat", "Combat", "Survival", "Difficulty", "Hardcore" }) {
 		CHECK(!asks.contains(never));
 	}
-	for (const auto hold : { Hold::kOpening, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kMenu, Hold::kSeated }) {
+	for (const auto hold : { Hold::kOpening, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kFlying, Hold::kMenu, Hold::kSeated }) {
 		CHECK(!HoldText(hold).empty());
 	}
 }
@@ -633,7 +641,7 @@ TEST("story move: the friend is warned as it begins and goes once the doer has l
 
 TEST("story move: what is in the way is waited for as long as it takes, and said once for each reason")
 {
-	for (const auto hold : { Hold::kOpening, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kMenu, Hold::kSeated }) {
+	for (const auto hold : { Hold::kOpening, Hold::kDown, Hold::kMemory, Hold::kTalking, Hold::kFlying, Hold::kMenu, Hold::kSeated }) {
 		Followed f;
 		f.Heard(Move(2, 1, StoryStep::kLanded), 0, T0);
 		const auto first = f.Poll(hold, T0 + 1s);
@@ -826,6 +834,40 @@ TEST("story move: only a scene's or a line's own fragment is one's caller; a sta
 	CHECK(RootOf("ObjectReference", "OnTriggerEnter") == Root::kOther);
 	CHECK(RootOf("Scene", "OnBegin") == Root::kOther);
 	CHECK(RootOf("", "") == Root::kOther);
+}
+
+TEST("story move: a doer who is put in a vertibird lands where they get off, not where the bird was")
+{
+	const Own::Place home{ 0, 0x3C };
+	Own              own;
+	REQUIRE(own.Called(0x800, 0xB00, home, T0, T0));
+	for (int s = 1; s < 240; ++s) {
+		CHECK(!own.Poll({ 0, 0x3C, 1000.0f * static_cast<float>(s), 0.0f, 9000.0f }, false, false, T0 + seconds{ s }));  // carried: not steady
+	}
+	const Own::Place dock{ 0, 0x3C, 240000.0f };
+	CHECK(!own.Poll(dock, true, false, T0 + 240s));
+	const auto landed = own.Poll(dock, true, false, T0 + 242s);
+	REQUIRE(landed);
+	CHECK(landed->step == StoryStep::kLanded && landed->x == dock.x);
+}
+
+TEST("story move: a doer whose mission has them board as it moves them hasn't landed on the way into the seat")
+{
+	// The rig: the call, the bird 0.1 s later, in the seat only more than 2 s after that. interactingState: 1 getting in, 2 in it, 3 getting out.
+	const Own::Place home{ 0, 0x3C }, spot{ 0, 0x3C, 900.0f };
+	Own              own;
+	REQUIRE(own.Called(0x800, 0x809, home, T0, T0));
+	for (auto at = 100ms; at < 60s; at += 100ms) {
+		const std::uint32_t interacting = at < 5s ? 1 : at < 58s ? 2 : 3;
+		CHECK(!own.Poll(spot, !RideRules::Carries(interacting, true), false, T0 + at));
+	}
+	CHECK(!RideRules::Carries(0, true));   // out of it
+	CHECK(!RideRules::Carries(2, false));  // a chair
+	CHECK(!own.Poll(spot, true, false, T0 + 60s));
+	const auto landed = own.Poll(spot, true, false, T0 + 62s);
+	REQUIRE(landed);
+	CHECK(landed->step == StoryStep::kLanded);
+	CHECK(SourceTree::CodeOnly(SourceTree::Read("src/game/StoryShare.cpp")).contains("RideRules::Carries("));
 }
 
 TEST("story rules: a seat holds a move for half a minute, then the mission's move takes the player out of it")

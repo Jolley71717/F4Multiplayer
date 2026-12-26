@@ -393,7 +393,7 @@ namespace Protocol
 	//   221-224   the stories of quest mods (kReportStoryPlan, kStoryPlan, kReportStoryMove, kStoryMove)
 	//   225, 226  the places and people such a quest picked (kReportStoryPicks, kStoryPicks)
 	//   227, 228  who makes the plan where no game hosts (kStoryOffer, kStoryAsk)
-	//   229, 230  the vertibird ride
+	//   229, 230  what a player rides (kReportRide, kPlayerRide)
 	//   231       a quest creature that died unshared (kReportQuestAliasDeath)
 	//   232, 233  the name a player gave an NPC (kReportNpcName, kNpcName)
 	//   234, 235  the radio everyone hears together (kReportRadio, kRadio)
@@ -510,6 +510,7 @@ namespace Protocol
 		kReportStoryMove = 223,   // a planned story's scene or line takes the sender's player somewhere (StoryMove; 0.35.0)
 		kStoryOffer = 227,        // the sender's game would share its quest mods' stories (bShareModQuests); only a dedicated server answers (StoryOffer; 0.35.0)
 		kReportStoryPicks = 225,  // what the sender's game picked for a planned quest as it started, or a question whether it may pick (StoryPicks; 0.35.0)
+		kReportRide = 229,        // the sender's player rides a vertibird, at which seat, or rides nothing now (Ride; 0.35.0)
 		kReportRadio = 234,       // how a radio station is in the sender's game, and what it plays there when it leads (RadioState)
 		kReportQuestAliasDeath = 231,  // a run-once quest's creature died in the sender's game that no spawn of theirs stood for (QuestAliasDeath)
 		kReportNpcName = 232,     // the name a player gave an NPC the sender's game runs, or their companion, as it is now (NpcName)
@@ -616,6 +617,7 @@ namespace Protocol
 		kStoryMove = 224,         // a planned story's scene or line takes another player somewhere (StoryMove, with the server's id): ours goes with them (0.35.0)
 		kStoryAsk = 228,          // a dedicated server, to one who offered: make the plan and send it, as a host's game does; with a number, to everyone: so many of its quests changed since the session was last played (StoryOffer; 0.35.0)
 		kStoryPicks = 226,        // the picks of a planned quest every game starts it with, or who is to make them (StoryPicks, with the server's id; 0.35.0)
+		kPlayerRide = 230,        // what another player rides now (Ride, with the server's id): their stand-in sits there (0.35.0)
 		kNpcName = 233,           // the name the session has for an NPC, cleaned (NpcName, with whose game said it); empty: none
 		kTrade = 250,             // an item given to one player (Trade): offered to its giver first, then waiting for its receiver; told to those two alone
 		kRadio = 235,             // who leads a radio station and what plays on it (RadioState, with the leader's id): each change, and to a joiner
@@ -3268,6 +3270,53 @@ namespace Protocol
 		bool operator==(const Loading&) const = default;
 	};
 
+	// Where a player sits in a vertibird (0.35.0), by the seat's own keyword (Fallout4.esm's p-AttachGunner, ...;
+	// src/game/RideRules.h). kNone: they ride nothing.
+	enum class RideSeat : std::uint8_t
+	{
+		kNone = 0,
+		kGunner = 1,  // the door gun: every player's in their own game
+		kPilot = 2,
+		kCopilot = 3,
+		kPassenger = 4,
+		kSlot1 = 5,
+		kSlot2 = 6,
+	};
+	inline constexpr std::uint8_t MAX_RIDE_SEAT = static_cast<std::uint8_t>(RideSeat::kSlot2);
+
+	// What a player rides, said when it changes and kept by the server for who joins later (0.35.0). Two names for the bird,
+	// each when there is one: the reference every game has or the spawn id their game shares it under, and the quest alias
+	// that holds it, which in a friend's game holds that game's own bird of the same flight. No place in it: the seat says that,
+	// and the friend's game puts their stand-in in the seat of its own bird.
+	struct Ride
+	{
+		std::uint32_t playerId = 0;  // ignored client -> server; the server sets it
+		RideSeat      seat = RideSeat::kNone;
+		std::uint32_t vehicle = 0;
+		std::uint32_t quest = 0;
+		std::uint16_t alias = 0;
+
+		bool operator==(const Ride&) const = default;
+
+		// Riding nothing names nothing, and an alias is a plugin quest's.
+		[[nodiscard]] bool Valid() const
+		{
+			if (static_cast<std::uint8_t>(seat) > MAX_RIDE_SEAT || (vehicle != 0 && !IsActorRef(vehicle)) || (quest != 0 && !IsShareableRef(quest)) || (quest == 0 && alias != 0)) {
+				return false;
+			}
+			return seat != RideSeat::kNone || (vehicle == 0 && quest == 0);
+		}
+	};
+
+	// Two players aboard one bird: the very same one, or each their own game's bird of one flight (the same quest alias). Each game
+	// flies its own along the path in its own time, so their places can be thousands of units apart while each sees the other in the
+	// seat beside them. For any rule that asks whether two players are beside each other, they are.
+	constexpr bool RideTogether(const Ride& a_one, const Ride& a_other)
+	{
+		return a_one.seat != RideSeat::kNone && a_other.seat != RideSeat::kNone &&
+		       ((a_one.vehicle != 0 && a_one.vehicle == a_other.vehicle) || (a_one.quest != 0 && a_one.quest == a_other.quest && a_one.alias == a_other.alias));
+	}
+
 	// The radio everyone hears together (kReportRadio, kRadio with the server's id; common/RadioRules.h, RadioBook.h): how a station is
 	// in the sender's game, and from its leader what plays on it. A game reports when it starts or stops listening, at a pause, and
 	// again every few seconds; the leader each item as well, and again when it is given the lead. The server tells everyone who leads
@@ -4873,6 +4922,34 @@ namespace Protocol
 		msg.kind = r.U8();
 		msg.lastSequence = r.U32();
 		if (!r.Ok()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kReportRide or kPlayerRide.
+	inline std::vector<std::uint8_t> Encode(const Ride& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U8(static_cast<std::uint8_t>(a_msg.seat));
+		w.U32(a_msg.vehicle);
+		w.U32(a_msg.quest);
+		w.U16(a_msg.alias);
+		return w.Data();
+	}
+
+	inline std::optional<Ride> DecodeRide(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		Ride msg;
+		msg.playerId = r.U32();
+		msg.seat = static_cast<RideSeat>(r.U8());
+		msg.vehicle = r.U32();
+		msg.quest = r.U32();
+		msg.alias = r.U16();
+		if (!r.Ok() || !r.AtEnd() || !msg.Valid()) {
 			return std::nullopt;
 		}
 		return msg;

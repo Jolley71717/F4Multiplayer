@@ -3,6 +3,7 @@
 #include "game/HookChain.h"
 #include "game/LoadingNotice.h"
 #include "game/OpenMenus.h"
+#include "game/Rides.h"
 #include "net/Session.h"
 
 #include <atomic>
@@ -121,7 +122,11 @@ namespace LoadStart
 		if (!player) {
 			return;
 		}
-		if (const auto kind = sender.Frame(Read(*player))) {
+		const auto queued = Read(*player);
+		if (LoadingNotice::MovesNow(queued)) {
+			Rides::BeforeTravel();
+		}
+		if (const auto kind = sender.Frame(queued)) {
 			Session::OnLoadStarting(*kind);
 		}
 	}

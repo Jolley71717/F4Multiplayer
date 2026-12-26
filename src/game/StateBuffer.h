@@ -88,6 +88,19 @@ namespace StateBuffer
 		// Where it is from now on, for the engine's update of the stand-in, which may come before or after our next frame's
 		// work (MotionPath.h): here now, then each newer state a delay after its stamp.
 		MotionPath::Path      path;
+
+		// That path for a stand-in drawn at a_x, a_y, a_z now, not at `state`: pushed off our own spot (StandInSpace), or in
+		// another bird of the same flight, tens of thousands of units from theirs (Rides::SpotInAnother).
+		[[nodiscard]] MotionPath::Path PathFrom(float a_x, float a_y, float a_z) const
+		{
+			auto out = path;
+			for (std::uint8_t i = 0; i < out.count; ++i) {
+				out.points[i].x += a_x - state.x;
+				out.points[i].y += a_y - state.y;
+				out.points[i].z += a_z - state.z;
+			}
+			return out;
+		}
 	};
 
 	inline float LerpAngle(float a_from, float a_to, float a_t)

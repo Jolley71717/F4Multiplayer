@@ -257,6 +257,7 @@ story.wait_opening = Die Mission deiner Freunde geht weiter: du kommst dazu, sob
 story.wait_down = Die Mission deiner Freunde geht weiter: du kommst dazu, sobald du wieder auf den Beinen bist
 story.wait_memory = Die Mission deiner Freunde geht weiter: du kommst dazu, sobald du aus der Erinnerung heraus bist
 story.wait_talking = Die Mission deiner Freunde geht weiter: du kommst dazu, sobald dieses Gespräch vorbei ist
+story.wait_flying = Die Mission deiner Freunde geht weiter: du kommst dazu, sobald du aus dem Vertibird ausgestiegen bist
 story.wait_seated = Die Mission deiner Freunde geht weiter: steh auf, um dazuzukommen, sonst nimmt sie dich in 30 s mit
 story.wait_menu = Die Mission deiner Freunde geht weiter: schließe das Menü, um dazuzukommen
 story.wait_doer = Die Mission deiner Freunde geht weiter, sobald {player} weitermacht: dann kommst du mit

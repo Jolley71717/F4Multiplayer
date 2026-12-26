@@ -428,6 +428,61 @@ namespace RE
 	};
 	static_assert(sizeof(ProjectileFlags_F4MP) == 8);
 
+	// PassengerInteraction (RTTI, vtable +252B1B8): an actor riding a mount with hasPassengerMounts (a vertibird). Counted, one
+	// object held by the rider's and the mount's ExtraInteraction (extra type 0xA9). Plugin: src/game/Rides.cpp.
+	struct PassengerInteraction
+	{
+		std::uintptr_t vtable;    // 00
+		std::uint32_t  refCount;  // 08 counted by its reader (+4FE6E0, ID 2200870)
+		std::uint32_t  pad0C;     // 0C
+		std::uint32_t  rider;     // 10 its handle (+984A20)
+		std::uint32_t  mount;     // 14 its handle (+DBF8D0)
+		bool           attached;  // 18 the rider's 3D is on the seat (+985610, ID 2219367)
+		std::byte      pad19[7];  // 19
+		BGSKeyword*    seat;      // 20 the keyword the seat's node is named by (+CDD3C0, ID 2231243)
+	};
+	static_assert(offsetof(PassengerInteraction, rider) == 0x10);
+	static_assert(offsetof(PassengerInteraction, mount) == 0x14);
+	static_assert(offsetof(PassengerInteraction, attached) == 0x18);
+	static_assert(offsetof(PassengerInteraction, seat) == 0x20);
+	// The size: its maker allocates 0x28 bytes for it (+CDD3C0).
+	static_assert(sizeof(PassengerInteraction) == 0x28);
+
+	// One of a model's connect points, in the list a BSConnectPoint::Parents holds (the "CPA" extra data: the list's data at
+	// +18, its count at +28). A vertibird's seats are such points. Counted. No RTTI name, so a name of ours.
+	struct ConnectPoint_F4MP
+	{
+		std::uint32_t refCount;     // 00 (+186EFA0, ID 2277627)
+		std::uint32_t pad04;        // 04
+		std::byte     pad08[0x08];  // 08
+		void*         name;         // 10 BSFixedString (+984630, ID 2219354; +186ECF0, ID 2277623)
+		std::byte     pad18[0x20];  // 18
+	};
+	static_assert(offsetof(ConnectPoint_F4MP, name) == 0x10);
+	// The size: freed as 0x38 bytes (+186EFA0).
+	static_assert(sizeof(ConnectPoint_F4MP) == 0x38);
+
+	// TESObjectREFRSync::REFRSyncController (RTTI, vtable +24A6228), the NiTimeController on a passenger's 3D that carries it:
+	// its Update (+569050, ID 2202735) puts the 3D and the reference on the node. Made by +569600 (ID 2202739), put on by
+	// +568CB0 (ID 2202729), taken off by +568E10 (ID 2202730). A nested class, so the entry has a name of ours.
+	struct REFRSyncController_F4MP
+	{
+		std::byte      pad00[0x48];  // 00 NiTimeController
+		std::uint32_t  rider;        // 48 the handle of the reference it carries (+569050)
+		std::uint32_t  mount;        // 4C the handle of what carries it (+569600)
+		NiAVObject*    node;         // 50 the seat's node, counted (+569050 reads its world transform)
+		std::uintptr_t collision;    // 58 a bhkNPCollisionObject used in the node's place when there is one, counted (+569050, +569730)
+		std::byte      offset[0x40]; // 60 NiTransform from the node (+569600)
+		std::byte      padA0[0x10];  // A0
+	};
+	static_assert(offsetof(REFRSyncController_F4MP, rider) == 0x48);
+	static_assert(offsetof(REFRSyncController_F4MP, mount) == 0x4C);
+	static_assert(offsetof(REFRSyncController_F4MP, node) == 0x50);
+	static_assert(offsetof(REFRSyncController_F4MP, collision) == 0x58);
+	static_assert(offsetof(REFRSyncController_F4MP, offset) == 0x60);
+	// The size: +568CB0 allocates 0xB0 bytes for it.
+	static_assert(sizeof(REFRSyncController_F4MP) == 0xB0);
+
 	// The event of a quest stage's entry run, script or not (its source +532C20, ID 2201862, fired by the item's Run
 	// +683860, ID 2208070; no RTTI name). Read by src/game/StoryNatives.cpp.
 	struct TESQuestStageItemRunEvent_F4MP

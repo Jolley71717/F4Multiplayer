@@ -458,6 +458,7 @@ namespace
 		Protocol::PlayerState      state;
 		RateWindow                 rate;
 		std::optional<Protocol::PlayerStatus> status;
+		std::optional<Protocol::Ride>         ride;  // what they ride now (kReportRide), none riding nothing
 		Clock::time_point          statusAt{};  // when it came
 		// How they sneak (Protocol::Sneak), the newest, for whoever joins later. Their game looks four times a second at most;
 		// past the budget the newest is owed. And how many NPCs' sights of a friend they may say: a crowd of 64, four times a second.
@@ -2909,6 +2910,9 @@ void Server::Run()
 			if (other.status) {
 				send(a_player.key, Protocol::Encode(*other.status, Protocol::MessageType::kPlayerStatus), true);
 			}
+			if (other.ride) {
+				send(a_player.key, Protocol::Encode(*other.ride, Protocol::MessageType::kPlayerRide), true);  // on a vertibird: in its seat from the start
+			}
 			if (other.sneaks) {
 				send(a_player.key, Protocol::Encode(Protocol::Sneak{ Protocol::Sneak::kSelf, other.id, *other.sneaks, {} }), true);
 			}
@@ -3404,10 +3408,14 @@ void Server::Run()
 		return nearLately(a_player, now.cell, now.worldspace, a_x, a_y, a_z, a_range) || nearLately(a_player, left.cell, left.worldspace, a_x, a_y, a_z, a_range);
 	};
 	// Whether a_player is, or lately was, within a_range of where a_other is, or lately was (either may have gone through a
-	// door as the report was made). Nobody is near a player who hasn't said where they are.
+	// door as the report was made). Nobody is near a player who hasn't said where they are. Two aboard one bird are beside each
+	// other wherever their games fly it (Protocol::RideTogether).
 	const auto nearPlayerLately = [&](const Player& a_player, const Player& a_other, float a_range) {
-		if (!a_other.hasState) {
+		if (!a_player.hasState || !a_other.hasState) {
 			return false;
+		}
+		if (a_player.ride && a_other.ride && Protocol::RideTogether(*a_player.ride, *a_other.ride)) {
+			return true;
 		}
 		const auto near = [&](const Protocol::PlayerState& a_at) { return nearLately(a_player, a_at.cell, a_at.worldspace, a_at.x, a_at.y, a_at.z, a_range); };
 		return near(a_other.state) || (a_other.leftAt != Clock::time_point{} && Clock::now() - a_other.leftAt <= LEFT_GRACE && near(a_other.leftState));
@@ -6523,6 +6531,24 @@ void Server::Run()
 		broadcast(Protocol::Encode(*loading, Protocol::MessageType::kPlayerLoading), true, a_player.key);
 	};
 
+	// What a player rides (Protocol::Ride): passed on as theirs, reliably, and kept for who joins while they ride.
+	const auto handleRide = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto ride = Protocol::DecodeRide(a_data);
+		if (!ride) {
+			return;
+		}
+		ride->playerId = a_player.id;
+		if (ride->seat == Protocol::RideSeat::kNone) {
+			a_player.ride.reset();
+		} else {
+			a_player.ride = *ride;
+		}
+		broadcast(Protocol::Encode(*ride, Protocol::MessageType::kPlayerRide), true, a_player.key);
+	};
+
 	// The session's clock is the host's: the host's own game, else the player here longest.
 	const auto handleTime = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!allowEvent(a_player)) {
@@ -8560,6 +8586,9 @@ void Server::Run()
 			break;
 		case MessageType::kReportLoading:
 			handleLoading(a_player, a_data);
+			break;
+		case MessageType::kReportRide:
+			handleRide(a_player, a_data);
 			break;
 		case MessageType::kReportTime:
 			handleTime(a_player, a_data);

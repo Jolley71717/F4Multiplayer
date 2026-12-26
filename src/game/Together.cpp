@@ -11,6 +11,7 @@
 #include "game/OpenMenus.h"
 #include "game/Party.h"
 #include "game/RemotePlayers.h"
+#include "game/Rides.h"
 #include "game/SafeSpots.h"
 #include "game/SaveGuard.h"
 #include "game/TogetherPose.h"
@@ -213,6 +214,10 @@ namespace Together
 			}
 			if (const auto why = CannotNow()) {
 				Hud::Notify(*why);
+				return;
+			}
+			if (Rides::FriendRides(a_friend)) {  // their game would say so a moment later
+				Hud::Notify(Text::Format("together.cant", { { "player", NameOf(a_friend) } }));
 				return;
 			}
 			if (RemotePlayers::InPowerArmor(a_friend)) {
@@ -602,6 +607,9 @@ namespace Together
 		if (!pose) {
 			return Emotes::Show(a_player, a_action);
 		}
+		if (Rides::FriendRides(a_player)) {
+			return true;  // late: it would take their figure out of its seat's pose
+		}
 		// With our own player it goes by what we are in ourselves, not by when their word comes.
 		if (own && own->with.playerId == a_player) {
 			return true;
@@ -636,6 +644,23 @@ namespace Together
 			EndOwn(Player(), "the friend left");
 		}
 		if (const auto it = shown.find(a_player); it != shown.end()) {
+			ArmPose::Forget(it->second.actor);
+			shown.erase(it);
+		}
+	}
+
+	void OnFriendRides(std::uint32_t a_player)
+	{
+		const auto figure = FigureOf(a_player);
+		const auto it = shown.find(a_player);
+		if (figure && (Emotes::On(a_player) || (it != shown.end() && (TogetherPose::IsHug(it->second.pose) || it->second.stop.Waiting())))) {
+			REX::INFO("Together: player {} rides: what their figure plays ends ({})", a_player, IdleFile::Stop(figure));
+		}
+		Emotes::Forget(a_player);
+		if (it != shown.end()) {
+			if (figure) {
+				static_cast<void>(ArmPose::Release(figure));
+			}
 			ArmPose::Forget(it->second.actor);
 			shown.erase(it);
 		}

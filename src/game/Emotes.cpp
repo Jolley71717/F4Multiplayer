@@ -5,6 +5,7 @@
 #include "game/Hud.h"
 #include "game/IdleFile.h"
 #include "game/RemotePlayers.h"
+#include "game/Rides.h"
 #include "game/SaveGuard.h"
 #include "game/Together.h"
 #include "game/TogetherPose.h"
@@ -288,6 +289,9 @@ namespace Emotes
 		const auto emote = EmoteRules::EmoteOf(a_action);
 		if (!emote && a_action != ShotAction::kEmoteUp && a_action != ShotAction::kEmoteOver) {
 			return false;
+		}
+		if (Rides::FriendRides(a_player)) {
+			return true;  // late: it would take their figure out of its seat's pose
 		}
 		const auto now = Now();
 		const auto figure = FigureOf(a_player);
