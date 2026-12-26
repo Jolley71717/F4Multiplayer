@@ -12,6 +12,7 @@ namespace
 	using TeleportRules::Footing;
 	using TeleportRules::Landing;
 	using TeleportRules::Step;
+	using TeleportRules::StoryFollow;
 	using namespace std::chrono_literals;
 
 	constexpr Footing STANDING{ .loaded = true, .onGround = true, .alive = true };
