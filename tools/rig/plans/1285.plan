@@ -1,0 +1,68 @@
+# 1285.plan: the rig recipe of "Settlement copies: a link that holds an ID no longer crashes the game" (GitHub 1276). Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1285                     (this build: passes)
+#     bash tools/rig/runplan.sh 1285 --release 0.40.0    (without the fix: the friend's game crashes in step scrapped)
+# The host builds two pieces at Sanctuary, and the friend's game makes its copies. One copy is stood on the other with the engine's own
+# link under its stacked-piece keyword (001C5EDD), whose entry the engine keys by form ID. The host scraps that piece. The friend's game
+# looks for the copy's parts before it deletes it, and there it read the ID as an address.
+# The link is made on the friend's own copy by dev wsstack: the rig has no placement that stacks. The player's report had a copy
+# from their save at Sanctuary's edge; which list its link was in, the report doesn't say.
+# Set-up by console or the dev channel: Sanctuary SetOwnedByPlayer, the pieces placed by dev wsreport and wsfinish, the scrap by wsscrap.
+
+title  Settlement copies: a stacked copy goes without a crash
+pr     1285
+cell   SanctuaryExt
+restore latest
+timeline vm 'WorkshopSync: copy [0-9A-F]{8} .*goes'
+
+step setup
+dc host console 000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1 -- Sanctuary the host's (console)
+run walkto.sh host 000250FE 1 400 90
+run walkto.sh vm 000250FE 1 600 90
+need host workshop 'inArea=true' -- the host stands in Sanctuary's build area
+dc host workshop enter
+until host workshop 'menu=true' 10
+wait 2
+enduntil
+dc host menu MessageBoxMenu hide
+dc host workshop exit
+until host workshop 'menu=false' 10
+wait 2
+enduntil
+
+step built
+set UNDER host 'wsreport place 00075314 000250FE quiet' '([0-9A-F]{8})'
+until host 'refinfo $UNDER' '3d=true' 10
+wait 1
+enduntil
+dc host wsfinish $UNDER 000250FE
+expect reply '^finished' -- the first piece placed with the engine's own steps
+set TOP host 'wsreport place 00075314 000250FE quiet' '([0-9A-F]{8})'
+until host 'refinfo $TOP' '3d=true' 10
+wait 1
+enduntil
+dc host wsfinish $TOP 000250FE
+expect reply '^finished' -- the second piece too
+until vm 'wspower copies' '[0-9A-F]{8}( \(not loaded\))?=[0-9]+:$TOP' 15
+wait 2
+enduntil
+set LOW vm 'wspower copies' '([0-9A-F]{8})( \(not loaded\))?=[0-9]+:$UNDER'
+set HIGH vm 'wspower copies' '([0-9A-F]{8})( \(not loaded\))?=[0-9]+:$TOP'
+until vm 'refinfo $HIGH' '3d=true' 15
+wait 1
+enduntil
+
+step scrapped
+dc vm wsstack $HIGH $LOW
+expect reply 'stands on $LOW now: the parent has 1 stack children' -- the engine's link under its stacked-piece keyword
+dc vm wsinfo $HIGH
+expect reply '001C5EDD=$LOW' -- the copy's link names the other copy
+dc host wsscrap $TOP engine
+waitfor vm 'WorkshopSync: copy $HIGH \(base 00075314\) goes' 30
+wait 3
+dc vm refinfo $HIGH
+expect reply 'deleted=true|no such reference' -- the scrapped piece's copy is gone
+need vm 'refinfo $LOW' 'deleted=false' -- the copy it stood on stays
+dc host wsscrap $UNDER engine
+waitfor vm 'WorkshopSync: copy $LOW \(base 00075314\) goes' 30
+
+final
