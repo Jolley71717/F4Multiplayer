@@ -30,6 +30,7 @@
 #include "oldgame/Gear.h"
 #include "oldgame/Menu.h"
 #include "oldgame/OldGameRules.h"
+#include "oldgame/SteamProbe.h"
 #include "oldgame/Parts.h"
 
 #include <Windows.h>
@@ -804,6 +805,7 @@ namespace OldGame
 		void Frame()
 		{
 			const auto now = Clock::now();
+			SteamProbe::Frame();  // touches nothing of the game's world
 			if (savingSince != Clock::time_point{}) {
 				if (now - savingSince < SAVE_LIMIT) {
 					return;

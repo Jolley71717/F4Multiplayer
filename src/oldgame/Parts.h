@@ -143,6 +143,7 @@ namespace OldGameRules
 		Part{ true, "Other players' names on their stand-ins", {}, NAME_TAGS },
 		Part{ true, "The use key leaves stand-ins alone", {}, USE_KEY },
 		Part{ true, "Stand-ins' clothes and weapons, drawn and put away", {}, GEAR },
+		Part{ true, "A check at start whether Steam has what invites need (nothing is sent)" },
 		Part{ false, "The menu's other pages (hosting, friends, mods, settings)", "they work on parts that are off" },
 		Part{ false, "The multiplayer entry in the main and pause menus", "its hooks are not read" },
 		Part{ false, "Hosting from the game", "not brought over, run F4MPServer.exe" },

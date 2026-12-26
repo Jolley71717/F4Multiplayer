@@ -28,6 +28,7 @@ the mod itself runs in, and its check of the game's code, are in [HOOKS.md](HOOK
 | Saves: no stand-in is written into one | on, one save and reload seen in a game |
 | Hosting from the game | off, not brought over. Run `F4MPServer.exe` |
 | Steam invites and Join Game | off. The old game's Steam library lacks the messages they go over |
+| A check at start whether the Steam client hands the old game what the mod's messages go over | on, **never run in a game**. It sends nothing to anyone, makes no lobby and searches nothing |
 | The menu's other pages (hosting, friends, mods, settings) | off, they work on parts that are off |
 | The multiplayer entry in the main and pause menus | off, its hooks are not read |
 | Voice chat | off, it goes over Steam |
@@ -129,16 +130,19 @@ Steps:
     gun in pieces, a gun left in the air, and clicking sounds. Then quicksave and load with it in view. Your own inventory
     should be what it was, and the settler should be dressed again after the load.
     Press E at it, and once more while sneaking. Nothing should happen, and only its name should show.
-11. Crouching. Close the bot and start it again with `--sneak 10 --speed 60`, then once more with `--draw 17 --wear 1EED7,4822`
+11. Steam. Nothing to do but wait a minute at the main menu, or in the world. Look in the log for the lines that start with
+    `Old game: Steam check:`. The last ones say whether both interfaces came back, whether the relay-only rule holds, and whether
+    the relay network got ready. That a friend's request arrives can't be seen with one player.
+12. Crouching. Close the bot and start it again with `--sneak 10 --speed 60`, then once more with `--draw 17 --wear 1EED7,4822`
     added. The settler should crouch for ten seconds and walk upright for ten, its legs keeping up with the ground both ways,
     with the gun away and with it out. Look for sliding, a crouch that does not end, and a jerk every two seconds.
-12. The menu. In the world press F1. The panel should open in the middle of the screen, in the HUD's color, and say which
+13. The menu. In the world press F1. The panel should open in the middle of the screen, in the HUD's color, and say which
     session you are in. The world goes on under it, and your keys and mouse should not move the player. Choose Leave, then Type
     an address, type or paste `127.0.0.1:7779` and choose Join. Close it with Esc, with F1 and with Tab, once each, and check
     that the player can move, look, shoot and use E, VATS and the favourites again each time. Open it once more and go through
     a load with it open.
-13. The name. Look at the settler. The crosshair should give the friend's name, not Settler.
-14. With two players: let the server through the firewall (UDP 7779), put its address in both inis, and meet. Each player
+14. The name. Look at the settler. The crosshair should give the friend's name, not Settler.
+15. With two players: let the server through the firewall (UDP 7779), put its address in both inis, and meet. Each player
     should see a settler where the other one is, which follows as they walk, run, back up and turn, and which wears and holds what
     they do.
 
@@ -250,7 +254,8 @@ In order:
 
 1. Run the test's crouching step and fix what it shows.
 2. Steam invites and hosting from the game, without which few can play on it. The old game's Steam library has no
-   `ISteamNetworkingMessages`, so what carries the messages has to be chosen first.
+   `ISteamNetworkingMessages`. The Steam client has it, and `src/oldgame/SteamProbe.cpp` checks whether the client hands it
+   to the old game. The rest waits for that check to have run in a game.
 3. Friends' faces.
 4. Bring over one part at a time: read its addresses and layouts in both games, write its old-gen numbers in, and let it run
    there behind its `Runtime::Feature`.
