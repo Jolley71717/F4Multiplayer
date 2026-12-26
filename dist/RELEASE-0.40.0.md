@@ -5,7 +5,7 @@ Everyone in a session needs 0.40.x, so update together. A 0.39 game and a 0.40 g
 ## New
 
 - **Ride a vertibird together.** A friend who rides one now sits in it on your screen and is carried along with it. Before, they walked in the air beside it. In quests with a vertibird, each game no longer shows a second copy of it.
-- **Ride elevators together.** A button press sends the elevator to the same floor for everyone, and a friend riding with you stands on the car. They no longer sink through the floor or hang at the ceiling.
+- **Ride elevators together.** A button press sends the elevator to the same floor for everyone, and a friend riding with you stands on the car. Before, they could sink through its floor or hang at its ceiling. We rode a few of the game's elevators, not all of them, so tell us if one still goes wrong.
 - **Load an earlier save and take the session back with it.** When you host from an older save, you're asked whether to carry on with the shared world as it is now or go back to how it was at that save. The newer session is kept and never deleted. This works for saves made while hosting with 0.40.0 or later.
 
 ## Older versions of Fallout 4 (experimental)
