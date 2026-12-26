@@ -31,6 +31,7 @@ namespace
 			bool          held = false;
 			bool          loose = false;
 			bool          listed = true;
+			bool          buildable = true;
 		};
 		std::map<std::uint32_t, Piece> pieces;
 		bool                           settled = true;
@@ -77,7 +78,13 @@ namespace
 		}
 
 		// The workshop's own event, as for a piece placed by hand.
-		void Placed(std::uint32_t a_id) { Tell(ItemOf(a_id, Protocol::WorkshopOp::kPlaced), pieces[a_id].handle); }
+		void Placed(std::uint32_t a_id)
+		{
+			if (BuiltWalk::Tells(Protocol::WorkshopOp::kPlaced, a_id, pieces[a_id].buildable)) {
+				TellPlaced(a_id);
+			}
+		}
+		void TellPlaced(std::uint32_t a_id) { Tell(ItemOf(a_id, Protocol::WorkshopOp::kPlaced), pieces[a_id].handle); }
 
 		bool Settled(std::uint32_t) { return settled; }
 
@@ -106,7 +113,7 @@ namespace
 			BenchCompare::Look look{ .handle = piece.handle, .base = piece.base, .loose = piece.loose };
 			look.position[0] = piece.x;
 			seenDeleted += piece.deleted ? 1 : 0;
-			look.seen = piece.held ? Seen::kBusy : piece.deleted ? Seen::kDeleted : piece.off || !piece.listed ? Seen::kOff : Seen::kStands;
+			look.seen = piece.held ? Seen::kBusy : piece.deleted ? Seen::kDeleted : piece.off || !piece.listed || !piece.buildable ? Seen::kOff : Seen::kStands;
 			return look;
 		}
 
@@ -128,7 +135,7 @@ namespace
 			return true;
 		}
 		bool Container(const Protocol::WorkshopItem& a_item) { return a_item.base == CRATE; }
-		void Stays(const Protocol::WorkshopItem& a_item) { stay.push_back(a_item.refId); }
+		void Stays(const Protocol::WorkshopItem& a_item, std::uint32_t) { stay.push_back(a_item.refId); }
 		void Braked(std::uint32_t, std::size_t, std::size_t) { ++brakes; }
 		void Missing(const Protocol::WorkshopItem& a_item) { audit.push_back(a_item.refId); }
 
@@ -215,6 +222,95 @@ TEST("bench compare: an old part a script deletes, switches off or unlinks goes 
 	world.Run(40s);
 	CHECK(world.friends.size() == 3);
 	CHECK(world.told.size() == 9);
+}
+
+TEST("bench compare: a new settlement's few pieces, built by hand and never once read as standing, stay for the friends")
+{
+	// What the look misses in a piece it misses from the first look on, and under BRAKE_FROM pieces nothing else holds a scrap back.
+	World world;
+	for (std::uint32_t id = 0xFF001000; id < 0xFF001005; ++id) {
+		world.Build(id);
+		world.Placed(id);
+	}
+	world.pieces[0xFF001000].off = world.pieces[0xFF001001].off = true;
+	world.pieces[0xFF001002].listed = world.pieces[0xFF001003].listed = world.pieces[0xFF001004].listed = false;
+	world.Run(60s);
+	CHECK(world.friends.size() == 5);
+	CHECK(world.Told(SCRAPPED, 0xFF001000) == 0);
+	CHECK(world.stay.size() == 5);  // said once each
+	// Made again with its area (a new handle), it is no other piece for that.
+	world.pieces[0xFF001002].handle = 77;
+	world.Run(40s);
+	CHECK(world.friends.size() == 5);
+	// Seen standing once, it is judged as any other; deleted, it needs no such look.
+	world.pieces[0xFF001000].off = false;
+	world.Run(20s);
+	world.pieces[0xFF001000].off = true;
+	world.pieces[0xFF001001].deleted = true;
+	world.Run(60s);
+	CHECK(world.Told(SCRAPPED, 0xFF001000) == 1);
+	CHECK(world.Told(SCRAPPED, 0xFF001001) == 1);
+	CHECK(world.friends.size() == 3);
+}
+
+TEST("bench compare: a piece seen standing keeps that through a move, and one a script placed has it from the look that found it")
+{
+	World world;
+	world.Build(0xFF001000);
+	world.Placed(0xFF001000);
+	world.Run(1s);
+	world.pieces[0xFF001000].x = 300.0f;
+	world.Placed(0xFF001000);  // moved by hand
+	world.pieces[0xFF001000].off = true;
+	world.Build(0xFF001001);
+	while (world.Told(PLACED, 0xFF001001) == 0 && world.looks < 1000) {
+		world.Frame();
+	}
+	world.pieces[0xFF001001].off = true;
+	world.Run(60s);
+	CHECK(world.Told(SCRAPPED, 0xFF001000) == 1);
+	CHECK(world.Told(SCRAPPED, 0xFF001001) == 1);
+}
+
+TEST("bench compare: an armor rack, no turret or robot by its race, is neither told placed nor told gone")
+{
+	World world;
+	world.Build(0xFF001000).buildable = false;
+	world.Build(0xFF001001);
+	world.Placed(0xFF001000);
+	world.Placed(0xFF001001);
+	world.Run(60s);
+	CHECK(world.told.size() == 1);
+	CHECK(world.Told(PLACED, 0xFF001001) == 1);
+	// Told all the same, as 0.40 did, it is not scrapped while it stands.
+	world.TellPlaced(0xFF001000);
+	world.Run(60s);
+	CHECK(world.Told(SCRAPPED, 0xFF001000) == 0);
+	CHECK(world.friends.size() == 2);
+}
+
+TEST("built walk: only a placed piece of our own is held to what workshop mode builds")
+{
+	CHECK(BuiltWalk::Tells(PLACED, 0xFF001000, true));
+	CHECK(!BuiltWalk::Tells(PLACED, 0xFF001000, false));
+	CHECK(BuiltWalk::Tells(PLACED, 0x0001A2B3, false));  // the settlement's own, moved
+	CHECK(BuiltWalk::Tells(SCRAPPED, 0xFF001000, false));
+}
+
+TEST("bench compare: pieces never seen standing count toward too many at once")
+{
+	World world;
+	for (std::uint32_t i = 0; i < 20; ++i) {
+		world.Build(0xFF001000 + i).off = i < 11;
+		world.Placed(0xFF001000 + i);
+	}
+	world.Run(1s);
+	for (std::uint32_t i = 11; i < 14; ++i) {
+		world.pieces[0xFF001000 + i].off = true;
+	}
+	world.Run(60s);
+	CHECK(world.friends.size() == 20);
+	CHECK(world.brakes == 1);
 }
 
 TEST("bench compare: a part off or unlinked for seconds in the middle of a rebuild is left alone")
@@ -477,11 +573,12 @@ TEST("bench compare: many parts taken away at once are looked at a last time a f
 		world.Build(0xFF001000 + i);
 		world.Placed(0xFF001000 + i);
 	}
+	world.Run(1s);
 	for (std::uint32_t i = 0; i < 200; ++i) {
 		world.pieces[0xFF001000 + i].off = true;
 	}
 	std::size_t most = 0;
-	for (int i = 0; i < 1500; ++i) {
+	for (int i = 0; i < 2000; ++i) {
 		world.looks = 0;
 		world.Frame();
 		most = (std::max)(most, world.looks);
