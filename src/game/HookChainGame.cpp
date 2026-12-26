@@ -125,6 +125,11 @@ namespace HookChain
 			++sites.searched;
 			at = function + *moved;
 			REX::INFO("Hook sites: ID {}: the {} of {} is at +{:X} here, not +{:X}", a_function, what, Where(a_expected), *moved, a_offset);
+		} else if (const auto there = EngineIds::MovedTo(a_function, a_offset);
+			there != 0 && !taken(function + there) && AtKnownPlace(a_branch == Branch::kCall ? AtCall(function + there, a_expected) : AtJump(function + there, a_expected), false)) {
+			++sites.searched;
+			at = function + there;
+			REX::INFO("Hook sites: ID {}: the {} of {} is at +{:X} here, not +{:X} (read before)", a_function, what, Where(a_expected), there, a_offset);
 		} else {
 			++sites.lost;
 			REX::WARN("Hook sites: ID {}: the {} of {} is not at +{:X} and no single other one was found ({:X} bytes of code)", a_function, what, Where(a_expected), a_offset, code.size());

@@ -139,7 +139,31 @@ namespace EngineIds
 	inline constexpr std::array KNOWN_CODE{
 		KnownCode{ 2275476, 0x5201D566EA8607EB },  // AddToBatch, 1.11.191: a request's fields from its link on are 8 bytes lower (TextureWait reads the link's place here)
 		KnownCode{ 2275477, 0x25A552618CA2ED1A },  // SubmitBatch, 1.11.191: the streamer's own fields are elsewhere, which only the game reads
+		// WorkshopMenu's constructor and what follows it, up to 1.11.169: the movie is loaded with one scale mode, which later
+		// versions pick by the screen's shape (62 bytes more at +1FE). The menu's fields and every call after it are the same.
+		KnownCode{ 2224973, 0x4BB5100579B8EB1B },
 	};
+
+	// A hook's place that such a change moved to a piece of its function that HookChain::Site doesn't search. Taken only when the
+	// call there leads to the function expected.
+	struct MovedPlace
+	{
+		std::uint32_t id;
+		std::uint32_t offset;  // 1.11.240's
+		std::uint32_t there;
+	};
+	inline constexpr std::array MOVED_PLACES{
+		MovedPlace{ 2224973, 0x2E54, 0x2E14 },  // up to 1.11.169: workshop mode's Supply Line asks for Local Leader
+	};
+	constexpr std::uint32_t MovedTo(std::uint64_t a_id, std::size_t a_offset)
+	{
+		for (const auto& one : MOVED_PLACES) {
+			if (one.id == a_id && one.offset == a_offset) {
+				return one.there;
+			}
+		}
+		return 0;
+	}
 
 	// An ID whose number is not the Anniversary's in another family. 0 is a number nobody knows, so the witnesses alone
 	// must find it. Old-gen's (1.10.163) numbers all differ, so supporting it would fill that column for every row.

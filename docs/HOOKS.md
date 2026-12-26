@@ -76,7 +76,7 @@ build\windows\x64\releasedbg\F4MPTests.exe "engine ids: the tested game passes"
 ```
 
 With `F4MP_OLD_GAMES` set to a folder that has `<version>\game\Fallout4.exe`, the same check runs on an older game's program
-file, which says what a launch there would (1.11.191 passes; the exe of 1.10.984 is encrypted on disk and can't be read).
+file, which says what a launch there would (every 1.11 version from 137 on passes; the exe of 1.10.984 is encrypted on disk and can't be read).
 Run it before a version is tried in a game.
 
 Without the last variable the same tests (`F4MPTests.exe "engine ids"`) check every version's file and say which IDs it

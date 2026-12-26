@@ -12,6 +12,8 @@
 #include "GameFiles.h"
 #include "SourceTree.h"
 
+#include "game/HookChain.h"
+
 #include <charconv>
 #include <cstring>
 #include <map>
@@ -661,6 +663,15 @@ TEST("engine ids: an older game of a version it may run in passes the check, fro
 			}
 		}
 		CHECK(report.MayRun());
+		// Where a known change moved a hook's place, the call is there: to the same function as at 1.11.240's offset in the games without it.
+		for (const auto& moved : EngineIds::MOVED_PLACES) {
+			const auto function = *game.Find(moved.id);
+			const auto callsPerkRank = [&](std::uint32_t a_offset) {
+				const auto code = game.Bytes(function + a_offset, 5);
+				return code.size() == 5 && HookChain::CallTarget(code.first<5>(), function + a_offset) == std::uintptr_t{ *game.Find(2230125) };
+			};
+			CHECK(callsPerkRank(std::ranges::contains(report.resized, moved.id) ? moved.there : moved.offset));
+		}
 	}
 	Skipped(checked != 0, "F4MP_OLD_GAMES has no older game");
 }
