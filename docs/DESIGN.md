@@ -6904,7 +6904,13 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   Fallout4.esm's base 0016BD68, the Memory Den's loungers) is never tried, whatever a friend's game names: the stand-in
   is held where it stood, and one in it is stood up at once. A friend's own press on that lounger runs their own way
   into Kellogg's memory (MQ202 160: the controls taken, then the seat), and with the stand-in in it the seat failed and
-  left them without controls (see the memory lounger below). When they get up it is stood up at once (`Actor::StopInteractingQuick`, as a mirror is) and follows
+  left them without controls (see the memory lounger below). Furniture that travels with its player is no seat for the
+  stand-in (`StandInSeat::Travel`): a mod's car or boat is furniture the mod moves with the player in it, so their spot is
+  always near the place told, and the stand-in was held where they got in for the whole drive. Once the place told went 64
+  units across the ground from where it was first told, the stand-in follows its friend, until they use other furniture or
+  none. Judged by that alone, never by a mod's ids. A chair on an elevator only goes up and down and stays a seat. One on a
+  ship that sails in every game keeps the stand-in that is in it (ours stays near them), and takes one that isn't once it
+  has stood still for 2 s. When they get up it is stood up at once (`Actor::StopInteractingQuick`, as a mirror is) and follows
   their states again. Dev: `seat <puppet> <furniture> [snap|activate] [ai]` (`ai`: the engine's own update, AI and
   all, runs on the puppet for 2 s after the ask), `seat <puppet> stand|hold|free`.
 - Heartbeat once a second, answered by the server: round-trip time and "unstable" after 4 s without
