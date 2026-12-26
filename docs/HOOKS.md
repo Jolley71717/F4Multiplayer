@@ -120,6 +120,7 @@ All of these already checked the call and stepped aside. Now each chains to what
 | CreatureKills.cpp:36 | whether an actor may be killed +C5B410 (ID 2229623) | the kill move's question +CCFA20 (ID 2231076) | 1 | |
 | CreatureKills.cpp:259 | InitializeHitData +E36AD0 (ID 2236845) | the kill move's question +CCFA20 (ID 2231076) | 1 | |
 | Downed.cpp:992 | camera push +102BCC0 (ID 2248443) | ten camera states | 10 | Pick and Joins, each call whole |
+| Downed.cpp (InstallSeatKept) | an actor's ride +4FE6E0 (ID 2200870) | the kill +CA00C0 (ID 2230339) | 1 | |
 | EffectTasks.cpp:79 | effect refresh +B74950 (ID 2226006) | task queue unpack +C4D320 (ID 2229323) | 1 | |
 | Equipment.cpp:2990 | container menu item move +103D910 (ID 2248607) | transfer, take all, store all junk | 3 | Pick and Joins |
 | Equipment.cpp:3075 | player furniture use +D5D6B0 (ID 2232956) | TESFurniture::Activate +44CA40 (ID 2198054) | 1 | |

@@ -625,6 +625,17 @@ if ($null -ne $cameraPush) {
 		Report ($call[0] -eq 0xE8 -and ($at + 5 + [BitConverter]::ToInt32($call, 1)) -eq $cameraPush) ('{0}+0x{1:X} (+{2:X}) calls the camera''s push' -f $site[0], $site[1], $at)
 	}
 }
+# The kill's look for the actor's ride (Downed.cpp's RideOfHook): it comes before the kill's question whether the actor may die,
+# and the plugin checks the call itself at load.
+$kill = Resolve 2230339
+$rideOf = Resolve 2200870
+$mayDie = Resolve 2229623
+if (($null -ne $kill) -and ($null -ne $rideOf) -and ($null -ne $mayDie)) {
+	foreach ($site in @(@(0x52F, $rideOf, 'looks for the actor''s ride'), @(0x9F9, $mayDie, 'asks whether the actor may die'))) {
+		$call = BytesAt ($kill + $site[0]) 5
+		Report ($call[0] -eq 0xE8 -and ($kill + $site[0] + 5 + [BitConverter]::ToInt32($call, 1)) -eq $site[1]) ('the kill {0} at +0x{1:X}' -f $site[2], $site[0])
+	}
+}
 # The camera's SetState (Downed.cpp EndTransition): the current state (+28) told its End (vtable +50), then the new one
 # stored there, as a transition's own end does it.
 $setState = Resolve 2214742

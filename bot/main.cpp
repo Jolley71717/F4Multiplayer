@@ -58,6 +58,7 @@
 #include "ClimbArgs.h"
 #include "OwnPiece.h"
 #include "FrameArgs.h"
+#include "RideArgs.h"
 #include "JoinProof.h"
 #include "Net.h"
 #include "Protocol.h"
@@ -148,6 +149,11 @@ int main(int argc, char* argv[])
 	bool                        replayOffset = false;
 	bool                        replayToldDone = false;
 	// --frame, --frame-kit, --frame-kit-later: a power armor frame made during play, shared with its pieces (FrameArgs.h)
+	std::optional<RideArgs::Ride>  ride;       // --ride
+	std::optional<RideArgs::Alias> rideAlias;  // --ride-alias
+	RideArgs::Flight               flight;     // --ride-loops, --ride-height
+	std::optional<std::chrono::steady_clock::time_point> rideFrom;
+	bool rideAboard = false, rideFlying = false;
 	std::optional<FrameArgs::Frame>                frame;
 	std::optional<std::vector<Protocol::LentItem>> frameKit;
 	std::optional<FrameArgs::LaterKit>             frameKitLater;
@@ -470,6 +476,18 @@ int main(int argc, char* argv[])
 		} else if (key == "--frame-kit-later") {
 			frameKitLater = FrameArgs::ParseLaterKit(value);
 			ok = frameKitLater.has_value();
+		} else if (key == "--ride") {
+			ride = RideArgs::ParseRide(value);
+			ok = ride.has_value();
+		} else if (key == "--ride-alias") {
+			rideAlias = RideArgs::ParseAlias(value);
+			ok = rideAlias.has_value();
+		} else if (key == "--ride-loops") {
+			ok = ParseNumber(value, flight.loops) && flight.loops > 0;
+		} else if (key == "--ride-away") {
+			ok = ParseNumber(value, flight.away);
+		} else if (key == "--ride-height") {
+			ok = ParseNumber(value, flight.height);
 		} else if (key == "--climb") {
 			climb = ClimbArgs::ParseClimb(value);
 			ok = climb.has_value();
@@ -707,6 +725,11 @@ int main(int argc, char* argv[])
 								std::cout << "reporting player hit" << std::endl;
 								Net::Send(peer, link, Protocol::Encode(hitPlayer, Protocol::MessageType::kPlayerHit), true);
 							}
+						}
+						break;
+					case Protocol::MessageType::kPlayerRide:
+						if (const auto msg = Protocol::DecodeRide(data)) {
+							std::cout << std::format("rides: player {} seat {} vehicle {:08X} quest {:08X} alias {}", msg->playerId, static_cast<int>(msg->seat), msg->vehicle, msg->quest, msg->alias) << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kActorDied:
@@ -1279,6 +1302,47 @@ int main(int argc, char* argv[])
 				if (floodSent == floodCount) {
 					std::cout << "flood: all " << floodCount << " sent" << std::endl;
 				}
+			}
+			// --ride: aboard the vertibird, which is flown as a game that made it runs it: its states beside our own.
+			if (ride) {
+				if (!rideFrom) {
+					rideFrom = now;
+					Net::Send(peer, link, Protocol::Encode(Protocol::Spawn{ 0, ride->spawnId, ride->base, cell, cell ? 0 : worldspace, cx, cy + flight.away, cz, std::numbers::pi_v<float> / 2 }, Protocol::MessageType::kReportSpawn), true);
+					std::cout << std::format("ride: spawn {:08X} base {:08X} shared", ride->spawnId, ride->base) << std::endl;
+				}
+				flight.radius = radius;
+				flight.speed = walkSpeed;
+				const auto at = RideArgs::Where(flight, std::chrono::duration<float>(now - *rideFrom).count());
+				if (at.aboard != rideAboard) {
+					rideAboard = at.aboard;
+					Net::Send(peer, link, Protocol::Encode(at.aboard ? Protocol::Ride{ 0, Protocol::RideSeat::kGunner, ride->spawnId, rideAlias ? rideAlias->quest : 0, rideAlias ? rideAlias->alias : std::uint16_t{ 0 } } : Protocol::Ride{}, Protocol::MessageType::kReportRide), true);
+					std::cout << (at.aboard ? "ride: aboard" : "ride: off") << std::endl;
+				}
+				if (at.flying != rideFlying) {
+					rideFlying = at.flying;
+					std::cout << (at.flying ? "ride: takes off" : "ride: landed") << std::endl;
+				}
+				Protocol::ActorState bird;
+				bird.refId = ride->spawnId;
+				bird.cell = state.cell;
+				bird.worldspace = state.worldspace;
+				bird.x = cx + at.x;
+				bird.y = cy + flight.away + at.y;
+				bird.z = cz + at.z;
+				bird.heading = at.heading;
+				bird.speed = at.speed;
+				bird.moveMode = at.speed > 1.0f ? 0x81 : 0;
+				bird.sentMs = state.sentMs;
+				if (sequence % 3 != 0) {
+					Net::Send(peer, link, Protocol::Encode(std::vector<Protocol::ActorState>{ bird }, Protocol::MessageType::kActorStates), false);
+				}
+				// Aboard we are where its door is, sitting as the engine has a rider sit; off it we stand beside it.
+				state.x = bird.x + (at.aboard ? 0.0f : 300.0f);
+				state.y = bird.y - (at.aboard ? 0.0f : 200.0f);
+				state.z = bird.z;
+				state.heading = at.heading;
+				state.speed = at.aboard ? at.speed : 0.0f;
+				state.moveMode = 0;
 			}
 			if (ownRef) {
 				// We walk the NPC instead; our own player stays put far away.

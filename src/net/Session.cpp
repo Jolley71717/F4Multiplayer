@@ -45,6 +45,7 @@
 #include "game/FadeWatch.h"
 #include "game/FrameLoans.h"
 #include "game/GameClock.h"
+#include "game/Lifts.h"
 #include "game/LinkOutbox.h"
 #include "game/MenuBadges.h"
 #include "game/FriendMap.h"
@@ -94,11 +95,14 @@
 #include "game/QuestWatch.h"
 #include "game/RackDisplays.h"
 #include "game/RadiantSync.h"
+#include "game/PlatformRide.h"
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
 #include "game/ItemRollHook.h"
+#include "game/Rides.h"
 #include "game/RollHook.h"
 #include "game/SaveGuard.h"
+#include "game/StandInSeat.h"
 #include "game/Spawns.h"
 #include "game/Storage.h"
 #include "game/Story.h"
@@ -108,10 +112,12 @@
 #include "game/Chat.h"
 #include "game/Traps.h"
 #include "game/UiKeyNames.h"
+#include "game/UiPanel.h"
 #include "game/VatsTargets.h"
 #include "game/WeaponFire.h"
 #include "game/WorldSync.h"
 #include "Log.h"
+#include "SessionBack.h"
 #include "Startup.h"
 #include "net/BlastCasts.h"
 #include "net/HostStart.h"
@@ -126,6 +132,9 @@
 #include "steam/Steam.h"
 #include "steam/SteamTransport.h"
 
+#include <mutex>
+#include <random>
+#include <set>
 #include <unordered_set>
 
 namespace Session
@@ -206,6 +215,51 @@ namespace Session
 		bool                              removedAfterPoll = false;
 		Clock::time_point nextHostAttempt{};  // bHost: when Frame may try to start the server again
 		std::string       lastHostError;      // what went wrong the last time (said once, not at every try)
+		// Going back to an earlier save (common/SessionBack.h): the loaded world's key, the question hosting waits for, and what a
+		// yes does.
+		SessionBack::World                                backWorld;
+		SessionBack::Question                             backQuestion;
+		std::optional<SessionBack::Offer>                 backOffer;
+		bool                                              backRemember = false;  // the menu's Host started it (StartHosting's a_remember)
+		std::set<std::pair<std::uint32_t, std::uint32_t>> backUndone;            // for the next server started
+		std::uint32_t                                     hostInfoAsked = 0;     // our kRequestHostInfo of this connection (Server::KeepCopy)
+
+		// The box's press, on whichever thread runs the menu; it waits for Frame.
+		class BackCallback final : public RE::IMessageBoxCallback
+		{
+		public:
+			explicit BackCallback(std::uint32_t a_serial) :
+				serial(a_serial)
+			{}
+
+			void operator()(std::uint8_t a_button) override
+			{
+				std::scoped_lock l{ lock };
+				pressed = { serial, a_button };
+			}
+
+			static inline std::mutex                                            lock;
+			static inline std::optional<std::pair<std::uint32_t, std::uint32_t>> pressed;
+
+		private:
+			std::uint32_t serial;
+		};
+
+		std::uint64_t RandomKey()
+		{
+			std::random_device random;
+			std::uint64_t      key = 0;
+			while (key == 0) {
+				key = (std::uint64_t{ random() } << 32) | random();
+			}
+			return key;
+		}
+
+		void DropBackQuestion()
+		{
+			backQuestion.Drop();
+			backOffer.reset();
+		}
 		// bHost is written only once hosting works, and a start leaves a marker until then (HostStart.h).
 		HostStart::Tracker hostStart;
 
@@ -237,6 +291,86 @@ namespace Session
 
 		RE::NiPoint3      lastPosition;
 		Clock::time_point lastPositionTime{};
+
+		// What our player stands on, named in our state (PlatformRide), with its node: the last named is held for a hop.
+		struct Standing
+		{
+			RE::NiPointer<RE::NiAVObject> node;
+			PlatformRide::Support         support;
+		};
+		PlatformRide::Sender platformRide;
+		Standing             platformNamed;
+		std::uint32_t        platformStates = 0;  // states that named one
+		std::uint32_t        platformLast = 0;    // the last one named, for the log
+
+		// The body the character controller stands on (bhkCharacterController::supportBody, +390, set by +1897140, ID 2278217, from
+		// the player's own contacts), its node, and the reference that is. Nothing in a seat (a chair, a vertibird's): whatever they
+		// sit in has their stand-in. Nothing on a character, a runtime reference or the ground.
+		Standing SupportOf(RE::PlayerCharacter* a_player)
+		{
+			const auto process = a_player->currentProcess;
+			const auto controller = process && process->middleHigh ? process->middleHigh->charController.get() : nullptr;
+			if (!controller || StandInSeat::InFurniture(static_cast<std::int32_t>(a_player->DoGetSitSleepState()))) {
+				platformRide.Drop();
+				return {};
+			}
+			const auto body = controller->supportBody;  // held: the physics step sets it anew
+			if (!body) {
+				return {};
+			}
+			auto       node = body->GetSceneGraphObject();
+			const auto havok = body->GetBody();
+			const auto kind = havok ? PlatformRide::BodyOf(havok->m_collisionFilterInfo & 0x7F) : PlatformRide::Body::kOther;
+			const auto ref = node && kind != PlatformRide::Body::kOther ? RE::TESObjectREFR::FindReferenceFor3D(node) : nullptr;
+			const auto root = ref && Protocol::IsShareableRef(ref->GetFormID()) && !ref->As<RE::Actor>() ? ref->Get3D() : nullptr;
+			if (!root) {
+				return {};
+			}
+			// A static that hangs on another reference (its record's XATR, ExtraAttachRef, type 0xAC: read at +276791 by +281320) is a
+			// moving part from the start, as a car hangs on its platform helper: named before it goes, like an animated static.
+			const bool hangs = ref->extraList && ref->extraList->HasType(RE::EXTRA_DATA_TYPE::kAttachRef);
+			// The nearest node up from the body a friend's game finds by its name (the first of that name, one with none can't be
+			// asked for); else the root of its 3D.
+			std::string name;
+			for (; node && node != root; node = node->parent) {
+				const char* own = node->name.c_str();
+				if (own && *own && std::string_view{ own }.size() <= Protocol::PlayerState::MAX_PLATFORM_NODE && root->GetObjectByName(node->name) == node &&
+					std::ranges::all_of(std::string_view{ own }, [](char a_c) { return a_c >= 0x20 && a_c < 0x7F; })) {
+					name = own;
+					break;
+				}
+			}
+			if (!node) {
+				node = root;
+			}
+			const auto& at = node->world.translate;
+			return { RE::NiPointer<RE::NiAVObject>{ node },
+				{ .ref = ref->GetFormID(), .node = std::move(name), .x = at.x, .y = at.y, .z = at.z, .body = hangs ? PlatformRide::Body::kAnimated : kind } };
+		}
+
+		// What our state names this time: what they stand on, or for a moment what they stood on last, from where it is now.
+		PlatformRide::Report PlatformUnder(RE::PlayerCharacter* a_player, const RE::NiPoint3& a_pos, Clock::time_point a_now)
+		{
+			auto standing = SupportOf(a_player);
+			if (auto report = platformRide.Sample(standing.support, a_pos.x, a_pos.y, a_pos.z, a_now); report.ref != 0) {
+				platformNamed = std::move(standing);
+				return report;
+			}
+			const auto ref = platformNamed.node ? SaveGuard::LookUp<RE::TESObjectREFR>(platformNamed.support.ref) : nullptr;
+			const bool there = ref && !ref->IsDeleted() && ref->Get3D();
+			if (there) {
+				const auto& at = platformNamed.node->world.translate;
+				platformNamed.support.x = at.x;
+				platformNamed.support.y = at.y;
+				platformNamed.support.z = at.z;
+			}
+			auto report = platformRide.Held(there ? std::addressof(platformNamed.support) : nullptr, a_pos.x, a_pos.y, a_pos.z, a_now);
+			if (report.ref == 0) {
+				platformNamed = {};
+			}
+			return report;
+		}
+
 		// The facing and legs' Direction our states carry: in first person what a third-person body would do (BodyFacing.h),
 		// and what the last one carried, for the trace probe (LastSentFacing).
 		BodyFacing::Body               sentBody;
@@ -454,7 +588,7 @@ namespace Session
 			facts.byPlayer = a_hit.byPlayer;
 			facts.attacker = a_hit.byPlayer ? PlayerHits::Attacker::kUnnamed : AttackerState(player, a_hit.attacker);
 			if (const auto reporter = RemotePlayers::PositionOf(a_hit.playerId)) {
-				facts.reporterApart = reporter->GetDistance(player->data.location);
+				facts.reporterApart = Rides::RidesWithUs(a_hit.playerId) ? 0.0f : reporter->GetDistance(player->data.location);
 			}
 			const auto now = Clock::now();
 			const auto verdict = PlayerHits::Judge(facts);
@@ -939,6 +1073,7 @@ namespace Session
 					Sneaking::OnPlayerLeft(msg->playerId);
 					FrameLoans::OnPlayerLeft(msg->playerId);
 					Voice::OnPlayerLeft(msg->playerId);
+					Rides::Left(msg->playerId);
 					WorkshopSync::OnPlayerLeft(msg->playerId);  // their copies' power, shown no more
 					PlacingPreview::OnPlayerLeft(msg->playerId);  // the piece they held
 					MovedObjects::OnPlayerLeft(msg->playerId);
@@ -960,6 +1095,14 @@ namespace Session
 			case MessageType::kPlayerLoading:
 				if (const auto msg = Protocol::DecodeLoading(a_data); msg && msg->playerId != localId) {
 					RemotePlayers::SetLoading(*msg);  // their stand-in goes, and the NPCs their game runs are held still (LoadingNotice.h)
+				}
+				break;
+			case MessageType::kPlayerRide:
+				if (const auto msg = Protocol::DecodeRide(a_data); msg && msg->playerId != localId) {
+					if (msg->seat != Protocol::RideSeat::kNone) {
+						Together::OnFriendRides(msg->playerId);
+					}
+					Rides::Set(*msg);
 				}
 				break;
 			case MessageType::kExplosion:
@@ -1016,7 +1159,7 @@ namespace Session
 					if (msg->builder != 0) {
 						WorkshopSync::ApplyBuiltPress(*msg);  // a friend pressed their copy of one of our built pieces
 					} else {
-						WorldSync::ApplyRemoteActivation(msg->refId, msg->playerId);
+						WorldSync::ApplyRemoteActivation(msg->refId, msg->playerId, msg->floor);
 					}
 				}
 				break;
@@ -1582,6 +1725,23 @@ namespace Session
 				std::scoped_lock l{ sentFacingLock };
 				sentFacing = SentFacing{ .heading = body.heading, .direction = body.direction, .shaped = body.shaped };
 			}
+			// What they stand on, if a friend's copy of it moves apart from ours (a lift's car): their stand-in goes with the friend's.
+			{
+				auto ride = PlatformUnder(player, pos, at);
+				platformStates += ride.ref != 0;
+				if (ride.ref == 0 && platformLast != 0) {
+					REX::INFO("Session: our player stands on {:08X} no more", platformLast);
+				}
+				if (ride.ref != 0 && ride.ref != platformLast) {
+					REX::INFO("Session: our player stands on {:08X} (node '{}'), named in our state", ride.ref, ride.node);
+				}
+				platformLast = ride.ref;
+				state.platform = ride.ref;
+				state.platformNode = std::move(ride.node);
+				state.px = ride.dx;
+				state.py = ride.dy;
+				state.pz = ride.dz;
+			}
 			// Not while on the ground: a downed player's stand-in lies down by their status (DownRules::StandInDown), and the
 			// sneak stance the down leaves is stood out of as they get up (DownRules::Self). Sent for being down, as it once
 			// was to crouch the stand-in, it crouched it as it got up, and a stop the graph refused then left it crouched
@@ -1649,6 +1809,7 @@ namespace Session
 			unwelcomedLogged = false;
 			formPluginsLogged.clear();
 			localId = 0;
+			hostInfoAsked = 0;
 			Drops::Reset();  // our copies of what lies about go (the record stays: it is our world's)
 			Trades::Reset();  // the window closes, what is in it back with our player; what waits is the server's to keep
 			Gifts::Reset();  // our copies of gifts leave the container; nothing is given back (the server waits for our record)
@@ -1659,6 +1820,7 @@ namespace Session
 			EncounterRuns::SetLocalPlayer(0);
 			Storage::OnDisconnected();  // before WorldSync forgets: the session's things leave a friend's copy we view
 			RemotePlayers::RemoveAll();
+			Rides::Reset();
 			WorldSync::Reset();
 			CopyWatch::DropPlayerHits(false);  // the rig's `hitevents off` ends with the session: the next one hears our hits
 			SessionSteps::OnDisconnected(WorldSync::Loot());
@@ -1836,6 +1998,95 @@ namespace Session
 		}
 	}
 
+	namespace
+	{
+		// Our save asks the server for its copy of the session (Server::KeepCopy), and the save's record gets the copy's key.
+		void KeepBackCopy(std::string_view a_save)
+		{
+			backWorld.Saving(0);
+			const auto folder = Identity::DataFolder();
+			if (!hostedServer || !hostedServer->Running() || !welcomed || !Config::Get().saveSession || !folder) {
+				return;
+			}
+			auto name = a_save.substr(0, a_save.find('\0'));
+			if (const auto slash = name.find_last_of("/\\"); slash != std::string_view::npos) {
+				name.remove_prefix(slash + 1);
+			}
+			if (name.ends_with(".fos")) {
+				name.remove_suffix(4);
+			}
+			Server::CopyRequest request;
+			request.folder = *folder;
+			request.saves = folder->parent_path() / "Saves";
+			request.dev = Config::Get().devChannel;
+			request.info.character = CharacterBinding::Character(binding.Hosted());
+			request.info.key = RandomKey();
+			request.info.save = std::string{ name };
+			request.after = ++hostInfoAsked;
+			backWorld.Saving(request.info.key);
+			hostedServer->KeepCopy(std::move(request));
+			SendOut(Protocol::Encode(Protocol::HostInfoRequest{}), true);
+		}
+
+		// The question before hosting starts: put up once the UI has settled, answered by its box or by time, then hosting starts.
+		void BackFrame(Clock::time_point a_now)
+		{
+			std::optional<std::pair<std::uint32_t, std::uint32_t>> press;
+			{
+				std::scoped_lock l{ BackCallback::lock };
+				press = std::exchange(BackCallback::pressed, std::nullopt);
+			}
+			if (press && !backQuestion.Answer(press->first, press->second) && press->second == SessionBack::Question::GO_BACK) {
+				Notify("back.late");
+			}
+			using Step = SessionBack::Question::Step;
+			const auto step = backQuestion.Next(a_now, InGame() && Hud::IsSettled() && !OpenMenus::Open(OpenMenus::Menu::kMessageBox) && !UiPanel::Showing());
+			if (step == Step::kNone) {
+				return;
+			}
+			if (step == Step::kShow) {
+				if (const auto manager = RE::MessageMenuManager::GetSingleton(); manager && backOffer) {
+					auto body = Text::Get("back.ask");
+					if (const auto n = backOffer->merged.piecesGone; n != 0) {
+						body += "\n\n" + Text::Format("back.ask_pieces", { { "n", n } });
+					}
+					const auto carry = Text::Get("back.carry_on");
+					const auto back = Text::Get("back.go_back");
+					manager->Create("F4Multiplayer", body.c_str(), new BackCallback(backQuestion.Serial()), RE::WARNING_TYPES::kDefault, carry.c_str(), back.c_str(), nullptr, nullptr);
+					REX::INFO("Session: the question whether to go back with the save is shown");
+				}
+				return;
+			}
+			const auto offer = std::exchange(backOffer, std::nullopt);
+			if (step == Step::kGoBack && offer) {
+				bool done = false;
+				try {
+					done = SessionBack::GoBack(*offer, [](const std::string& a_line) { REX::INFO("Session: {}", a_line); });
+				} catch (const std::exception& e) {
+					REX::ERROR("Session: going back with the save: {}", e.what());
+				}
+				// (Only the last rename failed: StartHosting ends it, now or at a later try, and says so while it can't.)
+				const bool owed = !done && SessionBack::Owed(offer->session);
+				if (done || owed) {
+					backUndone = offer->merged.undone;
+				}
+				if (!owed) {
+					Notify(done ? "back.done" : "back.failed");
+				}
+			} else {
+				REX::INFO("Session: the shared session carries on as it is ({})", step == Step::kTimeUp ? "no answer in time" : "the player's answer");
+				if (step == Step::kTimeUp) {
+					Notify("back.no_answer");
+				}
+			}
+			backWorld.Hosting();  // asked once for each load
+			if (auto error = StartHosting(backRemember); !error.empty()) {
+				Hud::Notify(Text::Format("session.notice", { { "text", error } }));  // Frame tries again while hosting is wanted
+				lastHostError = std::move(error);
+			}
+		}
+	}
+
 	void Initialize()
 	{
 		contentHash = ComputeContentHash();
@@ -1891,6 +2142,35 @@ namespace Session
 			REX::INFO("Session: can't host: {}", Text::GetEnglish("host.err_allowed"));
 			return Text::Get("host.err_allowed");
 		}
+		// An earlier save of this character, with the session moved on since: the player says first which it is to be, and nothing
+		// is shared before that.
+		if (backQuestion.Open()) {
+			return {};
+		}
+		if (const auto folder = Identity::DataFolder(); folder && settings.saveSession) {
+			const auto path = *folder / CharacterBinding::FileName(CurrentCharacter(), settings.devChannel);
+			if (!SessionBack::Finish(path)) {
+				REX::WARN("Session: can't host yet: the session that went back with a save can't take its place in {}", path.filename().string());
+				return Text::Get("host.err_back");
+			}
+			std::string why;
+			try {
+				backOffer = SessionBack::Look(*folder, settings.devChannel, CharacterBinding::Character(CurrentCharacter()), backWorld.ToAsk(), path, OurIdentity(), RandomKey, why);
+			} catch (const std::exception& e) {
+				backOffer.reset();
+				why = e.what();
+			}
+			if (!why.empty()) {
+				REX::INFO("Session: an earlier save, and the shared session carries on: {}", why);
+			}
+			if (backOffer) {
+				REX::INFO("Session: this save's shared session ({:016X}) is behind the kept one; asking which to host ({} quest stages, {} of our container moves, {} stacks to friends, {} pieces)", backOffer->info.key,
+					backOffer->merged.undone.size(), backOffer->merged.reversed, backOffer->merged.returned, backOffer->merged.piecesGone);
+				backRemember = a_remember;
+				backQuestion.Ask(Clock::now());
+				return {};
+			}
+		}
 		// From here a crash is a crash while hosting starts: the marker says so to the next launch until our game is in.
 		DoHostSteps(hostStart.Starting(a_remember));
 		hostedServer = std::make_unique<Server>([](std::string_view a_line) {
@@ -1915,6 +2195,7 @@ namespace Session
 		const auto character = CurrentCharacter();
 		binding.OnHostingStarted(character);
 		options.saveSession = settings.saveSession;
+		options.undoneStages = backUndone;
 		if (const auto folder = Identity::DataFolder()) {
 			if (!settings.saveSession) {
 				// Where it goes if the host turns it on as the session runs: until then nothing there is read or taken over.
@@ -1947,6 +2228,8 @@ namespace Session
 			REX::INFO("Session: can't host: {}", Text::FormatEnglish("host.err_port", { { "port", settings.port } }));
 			return Text::Format("host.err_port", { { "port", settings.port } });
 		}
+		backWorld.Hosting();
+		backUndone.clear();
 		if (steamMode) {
 			Steam::StartHosting(options.Seats(), settings.forceSteamRelay);
 		}
@@ -1972,6 +2255,7 @@ namespace Session
 	{
 		// The start is over without a crash; by the player, a menu Host not yet remembered is not remembered now.
 		DoHostSteps(hostStart.Ended(a_byPlayer));
+		DropBackQuestion();
 		if (!hostedServer) {
 			return;
 		}
@@ -2092,6 +2376,7 @@ namespace Session
 	void AskHostControls()
 	{
 		if (hostedServer && welcomed) {
+			++hostInfoAsked;
 			SendOut(Protocol::Encode(Protocol::HostInfoRequest{}), true);
 		}
 	}
@@ -2279,6 +2564,7 @@ namespace Session
 		}
 
 		PERF_NEXT(perf, "Hosting");
+		BackFrame(now);
 		// Once a second, hosting follows the character that is loaded (CharacterBinding::Tracker::Check). Steam's lobby
 		// and rich presence come with the server, so friends can't even try before our own game is in.
 		if (now >= nextCharacterCheck) {
@@ -2587,6 +2873,14 @@ namespace Session
 				SendOut(std::move(packet), true);
 			}
 		}
+		if (welcomed) {
+			Rides::Frame();
+		}
+		for (auto& packet : Rides::TakeOutgoing()) {
+			if (welcomed) {
+				SendOut(std::move(packet), true);
+			}
+		}
 		for (auto& packet : WorldClock::TakeOutgoing()) {
 			if (welcomed) {
 				SendOut(std::move(packet), false);
@@ -2758,11 +3052,29 @@ namespace Session
 		// The others first: what follows can take a while, and our states stop here (the load clears our world).
 		OnLoadStarting(Protocol::LoadingKind::kSaveLoad);
 		binding.OnLoadStarting();
+		DropBackQuestion();  // of the world before
 		// Only a world the player is in has a character to compare: at the main menu or at boot the engine's ID may be anything.
 		QuestRewards::BeforeLoad(InGame() ? std::optional<std::uint64_t>{ CurrentCharacter() } : std::nullopt);
 	}
 
-	void OnBeforeSaveOrLoad(bool a_load)
+	std::vector<std::uint8_t> SaveBackRecord() { return backWorld.Save(); }
+	void                      LoadBackRecord(std::span<const std::uint8_t> a_bytes) { backWorld.Loaded(a_bytes); }
+	void                      RevertBackRecord() { backWorld.Revert(); }
+	bool                      AsksToGoBack() { return backQuestion.Open(); }
+
+	std::string DevBack(std::string_view a_answer)
+	{
+		if (a_answer == "carry" || a_answer == "go") {
+			if (!backQuestion.Shown()) {
+				return "error: no question is shown";
+			}
+			BackCallback{ backQuestion.Serial() }(a_answer == "go" ? SessionBack::Question::GO_BACK : SessionBack::Question::CARRY_ON);
+			return "answered";
+		}
+		return std::format("back: asking={} shown={} key={:016X} pieces={}", backQuestion.Open(), backQuestion.Shown(), backWorld.ToAsk(), backOffer ? backOffer->merged.piecesGone : 0);
+	}
+
+	void OnBeforeSaveOrLoad(bool a_load, std::string_view a_save)
 	{
 		// The player's last moves, and what the last frame left to send, go out now, while their world
 		// stands: after a load they would be forgotten (WorldSync::Reset), and sent ahead of the load's
@@ -2835,6 +3147,9 @@ namespace Session
 				hostedServer->RequestSave();
 			}
 		});
+		if (!a_load) {
+			step("the session's copy", [a_save] { KeepBackCopy(a_save); });  // behind the last moves above
+		}
 	}
 
 	void Shutdown()
@@ -2927,6 +3242,9 @@ namespace Session
 				Drops::SendRecord();  // what the loaded world holds of the items given: the server makes the session agree
 				REX::INFO("Session: save loaded; asking for the session's changes since #{}", a_request.containerFrom);
 			});
+		DropBackQuestion();
+		backUndone.clear();  // (a start that failed after a yes: not another world's)
+		backWorld.Started(hostedServer != nullptr);  // (another character's save has stopped hosting by now)
 	}
 
 	std::string Describe()
@@ -2944,8 +3262,8 @@ namespace Session
 		}
 		return std::format("status={} id={} hosting={} direct={} server='{}' hash={:08X} reject='{}' world: {} players: {}",
 			       status, localId, hostedServer && hostedServer->Running(), hostedServer && hostedServer->DirectOpen(), serverAddress.empty() ? "" : hostedServer ? "own" : SteamTransport::ParseAddress(serverAddress) ? "steam" : "udp", contentHash,
-			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + QuestSync::Describe() + " " + StoryShare::Describe() + " " + QuestRewards::Describe() + " " + Overboss::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + KillMoveSync::Describe() + " " + GrabSync::Describe() + " " + CreatureKills::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + ConsoleQueue::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + CellEffects::Describe() + " " + DeathDrops::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + Together::Describe() + " " + Chat::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Trades::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Drop3D::Describe() + " " + Equipment::DescribeOwnGear(), RemotePlayers::Describe()) +
-		       std::format(" hits: taken={} unseen={} ignored={} dealt={:.1f} mult={} forms={} skippedOut={} skippedIn={}", hitsTaken, hitsUnseen, hitsIgnored, hitsDealt, lastHitMult, forms.Identity() ? "same" : "translated", skippedOut.packets + skippedOut.entries + skippedOut.fields, skippedIn.packets + skippedIn.entries + skippedIn.fields) + RealHits::Describe() + " " + SaveGuard::Describe() + " " + AutoSave::Describe() + " frameHook=" + MainThread::HookState() + std::format(" postedMost={} loadsTold={} ", MainThread::PostedMost(), loadsTold) + (steamMode ? Steam::Describe() : "steam=off");
+			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + QuestSync::Describe() + " " + StoryShare::Describe() + " " + QuestRewards::Describe() + " " + Overboss::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + KillMoveSync::Describe() + " " + GrabSync::Describe() + " " + CreatureKills::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + ConsoleQueue::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + CellEffects::Describe() + " " + DeathDrops::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + Together::Describe() + " " + Chat::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Trades::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Drop3D::Describe() + " " + Equipment::DescribeOwnGear() + " " + Rides::Describe(), RemotePlayers::Describe()) +
+		       std::format(" hits: taken={} unseen={} ignored={} dealt={:.1f} mult={} forms={} skippedOut={} skippedIn={}", hitsTaken, hitsUnseen, hitsIgnored, hitsDealt, lastHitMult, forms.Identity() ? "same" : "translated", skippedOut.packets + skippedOut.entries + skippedOut.fields, skippedIn.packets + skippedIn.entries + skippedIn.fields) + std::format(" {} {} ridesNamed={} rideHeldMost={} rideDriftMost={:.0f}", Lifts::Describe(), RemotePlayers::DescribeRides(), platformStates, platformRide.heldMost.count(), platformRide.driftMost) + RealHits::Describe() + " " + SaveGuard::Describe() + " " + AutoSave::Describe() + " frameHook=" + MainThread::HookState() + std::format(" postedMost={} loadsTold={} ", MainThread::PostedMost(), loadsTold) + (steamMode ? Steam::Describe() : "steam=off");
 	}
 
 	std::optional<ModDiff::Difference> HostMods()

@@ -1,0 +1,27 @@
+# session-back.plan: the shared session goes back with an earlier save of the host's. Run on the Intel PC:
+#     bash tools/rig/runplan.sh tools/rig/plans/session-back.plan --build
+# About 10 minutes, one pass.
+#
+# CLAIM    The host loads an earlier save and hosts: asked once, goes back, hosts. What the host moved since is undone in both games, what
+#          the friend put away and took stands, what they had put in a box that is gone is theirs again. Loaded again: no question.
+# HAPPENED The host's log names the copy, the session set aside and the one gone back to; the counts of five items in both games.
+# OTHER WAY "Carry on" is the hosting of today and is left to the unit tests, as are the damaged files.
+# BACK     The session file comes back from the run's backup. The host has to save for this: two console saves of their own names
+#          (f4mpback1, f4mpback2), so no save of the player's is written over. They stay in the host's Saves folder; ask its owner first.
+# Not covered: a third player, quests, scrapped pieces.
+title  the shared session goes back with an earlier save
+cell   SanctuaryExt
+restore latest
+newsession
+step goback
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/session-back.sh play
+expect exit 0 -- asked with nothing shared behind the question, gone back, hosting
+need vm 'net status' 'status=joined' rejoin -- the friend joins the session that went back
+run repro/session-back.sh check
+expect exit 0 -- each item in one place in both games
+run repro/session-back.sh again
+expect exit 0 -- the same save again: no question, the same counts
+report host 'server: a copy of the session is kept'
+final
+expect both none 's log is shorter than our save' -- no game's numbers ran ahead of the session's

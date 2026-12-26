@@ -57,6 +57,12 @@ worker; counted only), the disable's `Actor_Disable` +C5D0D0 and `REFR_DisableRu
 plugin's marks `f4mp_frame`, `f4mp_disable`, `f4mp_reset3d_queued`, `f4mp_friends_blow` (a friend's blow on an NPC we run, tagged with the NPC, extra 1 when it got the engine's hit reaction) (and `f4mp_drop3d_hold`, `f4mp_drop3d_release`,
 reserved for when the plugin holds 3D drops).
 
+For the ride on an elevator (Session.cpp's SupportOf, which copies the body our character stands on during `f4mp_frame`):
+`CharController_SetSupportBody` +1897140 (ID 2278217, tag: the controller, extra: the body). It takes no lock, so a call from
+another thread while we copy the pointer could free the body under us. `between f4mp_frame CharController_SetSupportBody`
+answers that in its `concurrent` count, which must be 0. The verdict leaves that count out. Counted only, a plan names it
+with `ring`.
+
 For a friend's loot put into our world at once (InventoryNow): `TESObjectREFR_RemoveItem` +500BA0 (ID 2200919: every
 reference's removal, an actor's too, as Actor's own +C9ACD0 calls it first), `TESObjectREFR_AddInventoryItem` +502C70
 (2200949, extra: the item) and `TemplateItems_CreateInstanceData` +2550F0 (2189244, an item's instance built from its

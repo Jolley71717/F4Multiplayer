@@ -417,6 +417,8 @@ namespace Trace::Probes
 			"a command's event sent to the scripts (extra: the command)"),
 		Entry("Console_ShowMap", 2204588, 0x5C8770, { 0x40, 0x53, 0x48, 0x81, 0xEC, 0x70, 0x01, 0x00, 0x00 }, NONE, NONE, false, true,
 			"the console's ShowMap: a map marker made known (and travelable)"),
+		Entry("CharController_SetSupportBody", 2278217, 0x1897140, { 0x48, 0x8B, 0xC1, 0x48, 0x8B, 0x89, 0x90, 0x03, 0x00, 0x00 }, RCX_PTR, RDX_PTR, false, false,
+			"the body a character stands on set (tag: the controller; extra: the body)"),
 		Mark("f4mp_frame", MarkId::kFrame, false, "the plugin's frame work on the main thread (extra 0: begins, 1: ends)"),
 		Mark("f4mp_disable", MarkId::kDisable, true, "a stand-in or a copy disabled by the plugin"),
 		Mark("f4mp_reset3d_queued", MarkId::kReset3DQueued, true, "a 3D rebuild queued by the plugin"),

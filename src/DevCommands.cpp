@@ -70,6 +70,7 @@
 #include "game/InjectInput.h"
 #include "game/InertShots.h"
 #include "game/InputLayers.h"
+#include "game/Lifts.h"
 #include "game/LooksMenu.h"
 #include "game/MuzzleFlash.h"
 #include "game/Companions.h"
@@ -82,6 +83,7 @@
 #include "game/Puppets.h"
 #include "game/RemotePlayers.h"
 #include "game/RollHook.h"
+#include "game/Rides.h"
 #include "game/Rolls.h"
 #include "game/MemoryLounger.h"
 #include "game/SaveGuard.h"
@@ -3528,6 +3530,15 @@ namespace DevCommands
 			return RemotePlayers::SetPassTest(args.empty() ? std::string_view{} : std::string_view{ args[0] });
 		}
 
+		// lifts [on|off|reset]: a friend's press sends our lift to the floor theirs went to, and a friend on a lift's car is drawn on
+		// our own car (Lifts.h, PlatformRide.h; on by default), or as before (off: for a test). Each starts the counts again, and
+		// no argument only says them. rideGapMost: the furthest a stand-in stood above or below its place on our car, on or off.
+		std::string LiftsTest(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			return Lifts::SetTest(args.empty() ? std::string_view{} : std::string_view{ args[0] });
+		}
+
 		// presspast [on|off]: our player's E on a friend's stand-in goes on to the door our look meant behind it (PressPast.h; on
 		// by default), or does nothing (off: as before, for a test); with no argument, the mode and the counts.
 		std::string PressPastTest(std::string_view a_args)
@@ -3668,6 +3679,33 @@ namespace DevCommands
 				}
 			}
 			return Puppets::Describe(actor);
+		}
+
+		// rideseat <riderHex> <birdHex> <seat> [engine|fixed] | rideseat <riderHex> [reset] | rideseat <riderHex> out: puts a puppet in
+		// a vertibird's seat (gunner, pilot, copilot, passenger, slot1, slot2) as a friend's stand-in is (Rides), by the engine's
+		// passenger path alone or its controller alone, or says how well it sits: how far off its seat it was drawn each frame.
+		std::string RideSeat(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			const auto ref = args.empty() ? nullptr : LookupRef(args[0]);
+			const auto rider = ref ? ref->As<RE::Actor>() : nullptr;
+			if (!rider) {
+				return "error: usage: rideseat <riderHex> <birdHex> <seat> [engine|fixed] | rideseat <riderHex> [reset|out]";
+			}
+			if (args.size() == 1 || args[1] == "reset") {
+				return Rides::DescribeRider(rider, args.size() > 1);
+			}
+			if (args[1] == "out" && rider == RE::PlayerCharacter::GetSingleton()) {  // set-up: off at once, as before a move
+				return std::format("off={}", Rides::GetOurPlayerOff());
+			}
+			if (!Puppets::IsRegistered(rider)) {
+				return "error: only a puppet";
+			}
+			if (args[1] == "out") {
+				return Rides::Dev(rider, nullptr, "out", "");
+			}
+			const auto bird = LookupRef(args[1]);
+			return Rides::Dev(rider, bird ? bird->As<RE::Actor>() : nullptr, args.size() > 2 ? args[2] : "passenger", args.size() > 3 ? args[3] : "");
 		}
 
 		// lounger: each memory lounger's way in as MemoryLounger sees it (the sit and seated stages, the sit stage's layer, our
@@ -5272,7 +5310,7 @@ namespace DevCommands
 		}
 #endif
 
-		// net [connect <address> | leave | stophost | host | direct [on|off]]: leave and stophost are the in-game menu's Leave and Stop
+		// net [connect <address> | leave | stophost | host | back [carry|go] | direct [on|off]]: leave and stophost are the in-game menu's Leave and Stop
 		// hosting (the session ends here, as a player's would); host starts hosting again.
 		std::string Net(std::string_view a_args)
 		{
@@ -5288,6 +5326,9 @@ namespace DevCommands
 			if (args.size() == 1 && args[0] == "leave") {
 				Session::Leave();
 				return "left";
+			}
+			if (!args.empty() && args.size() <= 2 && args[0] == "back") {
+				return Session::DevBack(args.size() == 2 ? args[1] : std::string_view{});  // back [carry | go]: an earlier save's question
 			}
 			if (args.size() == 1 && args[0] == "stophost") {
 				Session::StopHosting();
@@ -6655,10 +6696,12 @@ namespace DevCommands
 			Entry{ "standin", StandIn },
 			Entry{ "standindraw", StandInDrawTest },
 			Entry{ "standinpass", StandInPassTest },
+			Entry{ "lifts", LiftsTest },
 			Entry{ "presspast", PressPastTest },
 			Entry{ "weapontail", WeaponTailTest },
 			Entry{ "ccflags", CharacterControllerFlags },
 			Entry{ "seat", Seat },
+			Entry{ "rideseat", RideSeat },
 			Entry{ "lounger", Lounger },
 			Entry{ "benchwatch", BenchWatchCommand },
 			Entry{ "pathto", PathTo },

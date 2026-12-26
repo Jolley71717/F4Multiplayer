@@ -5,6 +5,7 @@
 
 #include "game/ActorTemplates.h"
 #include "game/BaseScripts.h"
+#include "game/BenchCompare.h"
 #include "game/BuiltUse.h"
 #include "game/MachineShare.h"
 #include "game/BuiltWalk.h"
@@ -555,6 +556,10 @@ namespace WorkshopSync
 		std::vector<std::uint32_t> reportedInbox;          // under reportedLock
 		std::uint32_t              reportedUnheard = 0;    // ever: past the cap (under reportedLock)
 
+		// The same reports for the comparison with the workbenches' lists (BenchCompare), whole: taken by CompareFrame. One
+		// missed past the cap is a piece it takes for new, reported again as it stands.
+		std::vector<std::pair<Protocol::WorkshopItem, std::uint32_t>> compareInbox;  // under reportedLock
+
 		// Under auditLock: what we reported since goes first, before the audit is asked anything else or given the server's
 		// list, as when Push told it at once.
 		void TakeReported()
@@ -618,6 +623,9 @@ namespace WorkshopSync
 					reportedInbox.push_back(item.refId);
 				} else {
 					first = reportedUnheard++ == 0;
+				}
+				if (!Protocol::IsShareableRef(item.refId) && compareInbox.size() < MAX_REPORTED_WAITING) {
+					compareInbox.emplace_back(item, a_handle);
 				}
 			}
 			if (first) {
@@ -2284,6 +2292,7 @@ namespace WorkshopSync
 		bool WorldPieceEditApplies(const Protocol::WorkshopItem& a_item, RE::TESObjectREFR& a_bench, bool a_move);
 		bool EngineCanStore(RE::TESObjectREFR& a_ref);
 		bool Held(RE::TESObjectREFR& a_ref);
+		bool InHand(std::uint32_t a_handle);  // the piece held, or the ghost of a new one
 		void WireKeyAsk(RE::TESObjectREFR& a_copy, bool a_store);
 		void AskScrap(RE::TESObjectREFR& a_copy);
 		void AskStore(RE::TESObjectREFR& a_copy);
@@ -2635,6 +2644,8 @@ namespace WorkshopSync
 		// ---- Cells as they attach -----------------------------------------------------------------
 
 		constexpr auto CELL_LOOK_INTERVAL = std::chrono::seconds(1);
+		// A cell that left between two looks at a piece is noticed before the second, which is dropped then (Compare::Drop).
+		static_assert(CELL_LOOK_INTERVAL <= BenchCompare::LOOK_AGAIN);
 
 		struct AttachedCell
 		{
@@ -2918,8 +2929,9 @@ namespace WorkshopSync
 		// cell), and in the list of workshop items of each workbench found there (which names pieces in cells
 		// that aren't loaded, while they are in memory).
 
-		BuiltWalk::Walk builtWalk;
-		std::uint32_t   builtWorld = 0;  // the worldspace whose persistent cell was looked over
+		BuiltWalk::Walk       builtWalk;
+		BenchCompare::Compare compare;  // what a script builds (below). The main thread
+		std::uint32_t         builtWorld = 0;  // the worldspace whose persistent cell was looked over
 
 		BuiltWalk::Piece PieceOf(RE::TESObjectREFR& a_ref)
 		{
@@ -3010,8 +3022,13 @@ namespace WorkshopSync
 				}
 				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_piece.ref) };
 				const auto                             bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_piece.bench);
+				if (a_piece.late && compare.Knows(a_piece.ref)) {
+					return true;  // reported since it was put in line (the workshop's own event)
+				}
 				if (ref && bench && !ref->IsDisabled() && !ref->IsDeleted()) {
-					ReportRef(ref.get(), bench, Protocol::WorkshopOp::kPlaced);
+					if (ReportRef(ref.get(), bench, Protocol::WorkshopOp::kPlaced) && a_piece.late) {
+						SettleLater(ref.get(), bench);  // the script that placed it may move it yet
+					}
 				}
 				return true;  // gone since: nothing to report
 			}
@@ -3118,7 +3135,10 @@ namespace WorkshopSync
 			}
 			const auto& gone = round.gone;
 			for (const auto& item : gone) {
-				REX::INFO("WorkshopSync: our world has no {:08X} (base {:08X}) the session keeps as ours (a save from before it was built): reported gone", item.refId, item.base);
+				REX::INFO("WorkshopSync: our world has no {:08X} (base {:08X}) the session keeps as ours (a save from before it was built, or a script took it away): reported gone", item.refId,
+					item.base);
+				compare.Forget(item.refId);
+				builtWalk.Forget(item.refId);
 			}
 			std::scoped_lock l{ outLock };
 			for (std::size_t i = 0; i < gone.size(); i += Protocol::MAX_ACTORS_PER_PACKET) {
@@ -3130,8 +3150,158 @@ namespace WorkshopSync
 			}
 		}
 
+		// ---- What a script builds, or takes away (BenchCompare): the host's game only ---------------------------------
+
+		struct CompareEngine
+		{
+			bool Settled(std::uint32_t a_bench)
+			{
+				const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_bench);
+				const auto cell = bench ? bench->GetParentCell() : nullptr;
+				if (!cell || !AuditSettled()) {
+					return false;
+				}
+				// By where it stands: a workbench out of doors is persistent, and its own cell is the worldspace's.
+				const auto where = cell->IsInterior() ? WorkshopCells::Interior(cell->GetFormID()) :
+				                                        WorkshopCells::Where{ SpaceOf(cell), WorkshopCells::Grid(bench->data.location.x), WorkshopCells::Grid(bench->data.location.y) };
+				std::scoped_lock l{ auditLock };
+				return where.space != 0 && cellAges.Settled(where, auditClock);
+			}
+
+			std::optional<std::vector<std::uint32_t>> List(std::uint32_t a_bench)
+			{
+				const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_bench);
+				const auto children = bench && bench->extraList ? bench->extraList->GetByType<RE::ExtraLinkedRefChildren>() : nullptr;
+				if (!children) {
+					return std::nullopt;
+				}
+				std::vector<std::uint32_t> ids;
+				for (const auto& child : children->linkedChildren) {
+					if (child.keyword && child.keyword->GetFormID() == WORKSHOP_ITEM_KEYWORD) {
+						if (const auto ref = child.REFR.get(); ref && Protocol::IsRuntimeRef(ref->GetFormID())) {
+							ids.push_back(ref->GetFormID());
+						}
+					}
+				}
+				return ids;
+			}
+
+			BenchCompare::Look Look(std::uint32_t a_id)
+			{
+				using BenchCompare::Seen;
+				BenchCompare::Look                     look;
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) };
+				if (!ref) {
+					return look;
+				}
+				look.handle = ref->GetHandle().get_handle();
+				if (InHand(look.handle) || GrabHolds(a_id) || IsPendingPiece(a_id)) {
+					look.seen = Seen::kBusy;
+					return look;
+				}
+				const auto base = ref->GetObjectReference();
+				look.base = BaseIdOf(*ref);
+				look.position[0] = ref->data.location.x;
+				look.position[1] = ref->data.location.y;
+				look.position[2] = ref->data.location.z;
+				look.loose = ref->As<RE::Actor>() || (base && base->Is(RE::ENUM_FORM_ID::kMISC));
+				if (look.base == 0) {
+					look.seen = Seen::kBusy;  // (a templated turret whose templates can't be followed now)
+				} else if (ref->IsDeleted() || IsCopy(ref.get()) || Drops::IsCopyRef(a_id)) {
+					look.seen = Seen::kDeleted;
+				} else if (!ref->GetParentCell()) {
+					look.seen = Seen::kBusy;  // its cell is unloading: found by its ID for a moment yet, with no cell
+				} else {
+					look.seen = BuiltWalk::Built(PieceOf(*ref)) ? Seen::kStands : Seen::kOff;
+				}
+				return look;
+			}
+
+			bool Container(const Protocol::WorkshopItem& a_item)
+			{
+				const auto base = RE::TESForm::GetFormByID(a_item.base);
+				return !base || base->Is(RE::ENUM_FORM_ID::kCONT);  // an object we can't tell may be one
+			}
+
+			void Stays(const Protocol::WorkshopItem& a_item)
+			{
+				REX::INFO("WorkshopSync: container {:08X} (base {:08X}) is switched off, unlinked, changed or not in memory, but not seen deleted: it stays for the others, with what is in it",
+					a_item.refId, a_item.base);
+			}
+
+			void Braked(std::uint32_t a_bench, std::size_t a_off, std::size_t a_of)
+			{
+				REX::WARN("WorkshopSync: {} of the {} pieces reported at workbench {:08X} are switched off or unlinked at once, and none of them deleted: not reported gone, looked at again",
+					a_off, a_of, a_bench);
+			}
+
+			bool Moved(std::uint32_t a_id)
+			{
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) };
+				const auto                             bench = ref ? BenchOf(*ref) : nullptr;
+				if (!bench || !ReportRef(ref.get(), bench, Protocol::WorkshopOp::kPlaced)) {
+					return false;
+				}
+				SettleLater(ref.get(), bench);
+				CheckWiresLater(ref.get(), bench);
+				return true;
+			}
+
+			void New(std::uint32_t a_id)
+			{
+				if (const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) }) {
+					builtWalk.OfferLate(PieceOf(*ref));
+				}
+			}
+
+			bool Scrapped(const Protocol::WorkshopItem& a_item, std::uint32_t a_handle)
+			{
+				if (!Push(a_item, a_handle)) {
+					return false;
+				}
+				ForgetPlayed(a_item.refId);
+				builtWalk.Forget(a_item.refId);
+				std::scoped_lock l{ actorPiecesLock };
+				actorPieces.erase(a_item.refId);
+				return true;
+			}
+
+			void Missing(const Protocol::WorkshopItem& a_item)
+			{
+				std::scoped_lock l{ auditLock };
+				TakeReported();
+				audit.Add({ a_item });
+			}
+		};
+
+		// Every game takes what it reported out of the inbox; only the host's compares.
+		void CompareFrame(Clock::time_point a_now, bool a_host)
+		{
+			std::vector<std::pair<Protocol::WorkshopItem, std::uint32_t>> heard;
+			{
+				std::scoped_lock r{ reportedLock };
+				heard.swap(compareInbox);
+			}
+			if (!a_host) {
+				return;
+			}
+			for (const auto& [item, handle] : heard) {
+				compare.Reported(item, handle);
+				if (item.op == Protocol::WorkshopOp::kScrapped) {
+					builtWalk.Forget(item.refId);
+				}
+			}
+			CompareEngine engine;
+			compare.Frame(engine, powerBenches, a_now);
+		}
+
 		void ClearWalk()
 		{
+			compare.Clear();
+			{
+				std::scoped_lock r{ reportedLock };
+				compareInbox.clear();
+			}
 			attachedCells.clear();
 			walk.Clear();
 			builtWalk.Clear();
@@ -4957,6 +5127,12 @@ namespace WorkshopSync
 			ServingScope(const ServingScope&) = delete;
 			ServingScope& operator=(const ServingScope&) = delete;
 		};
+
+		bool InHand(std::uint32_t a_handle)
+		{
+			const auto p = PlacementNow();
+			return p.Holds() && p.handle == a_handle;
+		}
 
 		bool Serves()
 		{
@@ -14048,7 +14224,11 @@ namespace WorkshopSync
 		if (now >= nextCellLook) {
 			nextCellLook = now + CELL_LOOK_INTERVAL;
 			std::vector<WorkshopCells::Where> attachedNow;
+			const auto                        attachedBefore = attachedCells;
 			const auto                        fresh = NewlyAttachedCells(&attachedNow);
+			if (attachedCells != attachedBefore) {
+				compare.Drop();  // an area comes or goes
+			}
 			{
 				std::scoped_lock a{ auditLock };
 				cellAges.Update(attachedNow, auditClock);  // how long each has been, for the audit (AuditEngine)
@@ -14098,6 +14278,7 @@ namespace WorkshopSync
 		if (a_host) {
 			WalkAndSend(now);
 		}
+		CompareFrame(now, a_host);
 		if (shares) {
 			BuiltEngine engine;
 			builtWalk.ReportSome(engine);
@@ -15090,6 +15271,8 @@ namespace WorkshopSync
 				   walk.SeenCounts().deleted, walk.Benches().size(), walk.Waiting(), walk.ToSend()) +
 		       std::format(" hostsPiecesTaken={} worldAsked={} anchorRefused={} scrapRefused={} scrapDeferred={} unplaceable={} scripts(atCreate={} atFinish={} copiesWithout={}) copiesWaiting={}", hostsPiecesTaken, worldAsked.load(), anchorRefused, scrapRefused, scrapsDeferred.size(), unplaceable, scriptsAtCreate, scriptsAtFinish, copiesWithoutScripts, graveyard.size()) +
 		       std::format(" builtBefore={} (queued={}) wiresDrawn={} movedOwn={} movedOwnAcross={} ownRefused={} ownLinked={} olderForgotten={} settledAgain={} putBack={}", builtWalk.Reported(), builtWalk.Queued(), wiresDrawn, counts.movedOwn, counts.movedOwnAcross, counts.ownRefused, counts.ownLinked, counts.olderForgotten, settledAgain, putBack) +
+		       std::format(" scriptBuilt(found={} gone={} moved={} known={} rounds={} unread={} braked={})", compare.Found(), compare.Gone(), compare.MovedPieces(), compare.KnownPieces(),
+				   compare.Rounds(), compare.Unread(), compare.BrakedBenches()) +
 		       std::format(" framesCleared={} craftingAtCopies={} craftingUnbenched={}", counts.framesCleared, craftingAtCopies.load(), craftingUnbenched.load()) +
 		       std::format(" copyCleanup({})", CopyCleanup::Status()) + [] {
 			       std::scoped_lock a{ auditLock };

@@ -76,6 +76,12 @@ namespace ProtocolSamples
 		s.sentMs = 0xF0E1D2C3u + a_seed;
 		s.direction = static_cast<std::uint8_t>(192 + a_seed);
 		s.pitch = -37;
+		// On a lift's car.
+		s.platform = 0x00110358 + a_seed;
+		s.platformNode = "ElevatorPlatform";
+		s.px = 12.5f;
+		s.py = -3.0f;
+		s.pz = 64.0f + a_seed;
 		return s;
 	}
 
@@ -210,6 +216,8 @@ namespace ProtocolSamples
 		}
 		s.push_back({ "ReportLoading", Encode(Loading{ 0, LoadingKind::kDoor, 1234 }, MT::kReportLoading), D(DecodeLoading), false });
 		s.push_back({ "PlayerLoading", Encode(Loading{ 4, LoadingKind::kFastTravel, 1234 }, MT::kPlayerLoading), D(DecodeLoading), false });
+		s.push_back({ "ReportRide", Encode(Ride{ 0, RideSeat::kGunner, 0xFFB01234, 0x0002BF21, 7 }, MT::kReportRide), D(DecodeRide), false });
+		s.push_back({ "PlayerRide", Encode(Ride{ 4, RideSeat::kPassenger, 0x00019FD4, 0, 0 }, MT::kPlayerRide), D(DecodeRide), false });
 		s.push_back({ "PlayerStates", Encode(PlayerStates{ 99, { { 1, MakeState(1) }, { 2, MakeState(2) } } }), D(DecodePlayerStates) });
 		for (const auto type : { MT::kReportDeath, MT::kActorDied }) {
 			s.push_back({ "ActorDeath", Encode(ActorDeath{ REF_A, 3, true }, type), D(DecodeActorDeath) });
@@ -421,6 +429,7 @@ namespace ProtocolSamples
 		}
 		for (const auto type : { MT::kReportActivation, MT::kActivation }) {
 			s.push_back({ "Activation", Encode(Activation{ 2, 0x000A1B2C }, type), D(DecodeActivation) });
+			s.push_back({ "Activation (a lift's button)", Encode(Activation{ .playerId = 2, .refId = 0x000A1B2C, .floor = LiftFloor::kTop }, type), D(DecodeActivation) });
 			s.push_back({ "Activation (a built piece)", Encode(Activation{ 2, RUNTIME_REF, 3, BuiltWant::kOpen }, type), D(DecodeActivation) });
 			s.push_back({ "Activation (a part of a built piece)", Encode(Activation{ 2, RUNTIME_REF, 3, BuiltWant::kPart, 0x000A1B2C }, type), D(DecodeActivation) });
 		}
@@ -714,6 +723,8 @@ namespace ProtocolSamples
 		case MT::kReportStoryPicks:
 		case MT::kStoryPicks:
 		case MT::kPlayerLoading:
+		case MT::kReportRide:
+		case MT::kPlayerRide:
 		case MT::kPlayerStates:
 		case MT::kActorDied:
 		case MT::kWorldState:

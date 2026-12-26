@@ -261,6 +261,17 @@ namespace FormTranslate
 			return true;
 		}
 
+		// What a player rides (0.35.0). A bird or a quest of a plugin the other side lacks is left unnamed (a spawn id stays): they
+		// ride something no game here has.
+		inline bool MapRide(Context& a_ctx, Protocol::Ride& a_msg)
+		{
+			a_ctx.Detail(a_msg.vehicle);
+			if (a_msg.quest != 0 && !a_ctx.Detail(a_msg.quest)) {
+				a_msg.alias = 0;
+			}
+			return true;
+		}
+
 		// A return's place, or none (both 0): the owner's game then puts its frame back where it was lent from.
 		inline bool MapReturn(Context& a_ctx, Protocol::FrameReturn& a_msg)
 		{
@@ -490,11 +501,15 @@ namespace FormTranslate
 			break;
 
 		case MessageType::kPlayerState:
-			Apply<PlayerState>(a_packet, ctx, DecodePlayerState, [&](PlayerState& m) { return ctx.Place(m.cell, m.worldspace); }, plain);
+			Apply<PlayerState>(a_packet, ctx, DecodePlayerState, [&](PlayerState& m) {
+				ctx.Detail(m.platform);  // what they stand on: none where the other side has no such reference
+				return ctx.Place(m.cell, m.worldspace);
+			}, plain);
 			break;
 		case MessageType::kPlayerStates:
 			Apply<PlayerStates>(a_packet, ctx, DecodePlayerStates, [&](PlayerStates& m) {
 				ctx.Entries(m.players, [&](RemoteState& a_entry) {
+					ctx.Detail(a_entry.state.platform);
 					if (ctx.Place(a_entry.state.cell, a_entry.state.worldspace)) {
 						return true;
 					}
@@ -1087,6 +1102,10 @@ namespace FormTranslate
 		case MessageType::kReportFrameKit:
 		case MessageType::kFrameKit:
 			Apply<FrameKit>(a_packet, ctx, DecodeFrameKit, [&](FrameKit& m) { return detail::MapFrameKit(ctx, m); }, typed);
+			break;
+		case MessageType::kReportRide:
+		case MessageType::kPlayerRide:
+			Apply<Ride>(a_packet, ctx, DecodeRide, [&](Ride& m) { return detail::MapRide(ctx, m); }, typed);
 			break;
 		}
 		return out;

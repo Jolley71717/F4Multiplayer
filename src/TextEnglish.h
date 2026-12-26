@@ -60,6 +60,15 @@ namespace Text
 		{ "host.err_opening_unnamed", "you can host once your new character has a name" },
 		{ "host.err_port", "could not host on port {port}" },
 		{ "host.err_allowed", "none of the allowed addresses (sAllowedAddresses in F4Multiplayer.ini) can be read: correct them, or leave the setting empty to let every address join" },
+		{ "back.ask", "This is an earlier save. Your shared world has moved on since then. Carry on with the shared world as it is now, or go back to how it was at this save? Your friends keep what they have and what they put away." },
+		{ "back.ask_pieces", "{n} of the pieces built at your settlements since then will be gone." },
+		{ "back.carry_on", "Carry on" },
+		{ "back.go_back", "Go back" },
+		{ "back.done", "Multiplayer: the shared world is back at this save" },
+		{ "back.failed", "Multiplayer: the shared world could not go back to this save, so it carries on as it is" },
+		{ "back.no_answer", "Multiplayer: no answer, so the shared world carries on as it is" },
+		{ "back.late", "Multiplayer: too late to go back, the shared world carries on. Load the save again to be asked again." },
+		{ "host.err_back", "the shared world is still being put back, it tries again in a moment" },
 		{ "world.history_full", "Multiplayer: the session's shared history is {percent}% full; loot and kill sharing stop at 100%. The host can start a fresh session by removing the session file (see the docs)" },
 
 		// --- What the server says when it refuses a player (the server sends English; these are shown in the player's language) ---
@@ -304,6 +313,7 @@ namespace Text
 		{ "story.wait_down", "Your friends' mission moves on: you join them once you are back on your feet" },
 		{ "story.wait_memory", "Your friends' mission moves on: you join them once you are out of the memory" },
 		{ "story.wait_talking", "Your friends' mission moves on: you join them once this conversation is over" },
+		{ "story.wait_flying", "Your friends' mission moves on: you join them once you get off the vertibird" },
 		{ "story.wait_seated", "Your friends' mission moves on: get up to join them, or it takes you along in 30 s" },
 		{ "story.wait_menu", "Your friends' mission moves on: close the menu to join them" },
 		{ "story.wait_doer", "Your friends' mission moves on once {player} does: you go along then" },

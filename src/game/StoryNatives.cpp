@@ -4,6 +4,7 @@
 #include "game/ChildWalk.h"
 #include "game/InputLayers.h"
 #include "game/QuestChildren.h"
+#include "game/Rides.h"
 #include "game/SaveGuard.h"
 #include "game/SceneHang.h"
 #include "game/StoryRuns.h"
@@ -452,6 +453,17 @@ namespace StoryNatives
 				if (Judge(CALL, caller)) {
 					GiveBack(CALL, a_self);
 					return Answer(a_this, a_vm, a_stackId, a_ret);
+				}
+				if constexpr (CALL.kind == Kind::kMoves && CALL.travels) {
+					bool plan = false, friends = false;
+					{
+						const std::lock_guard l{ lock };
+						plan = Planned(caller);
+						friends = runs.Friends(caller.quest) || caller.form == sessionScene.load(std::memory_order_relaxed);
+					}
+					if (plan) {
+						Rides::ScriptMoves(caller.quest, friends);
+					}
 				}
 				if constexpr (LAYER) {
 					bool friends = false;

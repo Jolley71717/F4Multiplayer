@@ -513,6 +513,57 @@ TEST("stage queue: two moves held behind the same scene go in the order they cam
 	CHECK(game.went[1].second - game.went[0].second >= StoryRules::Turns::GAP);
 }
 
+TEST("stage queue: two moves held by a flight wait for all of it and go in the order they came once the player is off")
+{
+	// The friend's game, as JudgeStory asks: the same flight holds both missions' moves.
+	struct FlyingGame : FakeGame
+	{
+		StoryRules::Turns                                 turns;
+		Clock::time_point                                 now{}, lands{};
+		std::map<std::uint32_t, Clock::time_point>        warnedAt;
+		std::map<std::uint32_t, std::uint8_t>             warn;
+		std::vector<std::pair<Stage, Clock::time_point>>  went;
+
+		StageLog::Set Set(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			StoryRules::Situation s;
+			s.live = true;
+			s.hold = StoryRules::HoldOf({ .flies = now < lands, .seated = now < lands });
+			if (const auto it = warnedAt.find(a_quest); it != warnedAt.end()) {
+				s.warned = now - it->second;
+			}
+			const auto key = static_cast<std::uint64_t>(a_quest) << 16 | a_stage;
+			const auto turned = turns.Judge(key, { a_stage, Protocol::StoryStage::kMoves, warn.at(a_quest) }, s, now);
+			if (turned.verdict == StoryRules::Verdict::kWarn) {
+				warnedAt[a_quest] = now;
+			}
+			if (turned.verdict != StoryRules::Verdict::kSet || turned.turnWaits) {
+				return StageLog::Set::kStartsWait;
+			}
+			went.push_back({ { a_quest, a_stage }, now });
+			return FakeGame::Set(a_quest, a_stage);
+		}
+	};
+	FlyingGame game;
+	game.quests[MQ206].current = 5;
+	game.quests[SIDE].current = 5;
+	game.warn = { { MQ206, std::uint8_t{ 10 } }, { SIDE, std::uint8_t{ 5 } } };  // the second's warning runs out first
+	StageLog::Queue queue;
+	queue.Add(MQ206, 10);
+	queue.Add(SIDE, 10);
+	const auto start = Start();
+	game.lands = start + 400s;  // far past the seat's 30 s and the 3 minutes
+	for (game.now = start; game.now < start + 450s; game.now += 500ms) {
+		queue.Poll(game.now, game);
+		game.Tick();
+	}
+	REQUIRE(game.went.size() == 2);
+	CHECK((game.went[0].first == Stage{ MQ206, 10 }));
+	CHECK((game.went[1].first == Stage{ SIDE, 10 }));
+	CHECK(game.went[0].second >= game.lands + 10s);  // warned as they get off, not in the air
+	CHECK(game.went[1].second - game.went[0].second >= StoryRules::Turns::GAP);
+}
+
 TEST("stage queue: stages are set in the order they came, a few per poll")
 {
 	FakeGame game;

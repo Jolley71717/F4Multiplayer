@@ -228,6 +228,11 @@ namespace Protocol
 	//
 	// The name a player gave an NPC of theirs, a robot named at the robot workbench (kReportNpcName 232, kNpcName 233,
 	// NpcName): new message ids only, no welcome bytes, no session layout change.
+	//
+	// After 0.39.0 (the release that takes it is a new minor version): a player's state names what they stand on, a lift's car or
+	// another animated static (PlayerState::platform, a U32 last in the state; only when it isn't 0, platformNode and px, py, pz
+	// after it), and a press on a world activator says which floor of a lift it asked for (Activation::floor, a byte last in
+	// the message of a plugin's reference). No new message ids, no welcome bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -393,7 +398,7 @@ namespace Protocol
 	//   221-224   the stories of quest mods (kReportStoryPlan, kStoryPlan, kReportStoryMove, kStoryMove)
 	//   225, 226  the places and people such a quest picked (kReportStoryPicks, kStoryPicks)
 	//   227, 228  who makes the plan where no game hosts (kStoryOffer, kStoryAsk)
-	//   229, 230  the vertibird ride
+	//   229, 230  what a player rides (kReportRide, kPlayerRide)
 	//   231       a quest creature that died unshared (kReportQuestAliasDeath)
 	//   232, 233  the name a player gave an NPC (kReportNpcName, kNpcName)
 	//   234, 235  the radio everyone hears together (kReportRadio, kRadio)
@@ -510,6 +515,7 @@ namespace Protocol
 		kReportStoryMove = 223,   // a planned story's scene or line takes the sender's player somewhere (StoryMove; 0.35.0)
 		kStoryOffer = 227,        // the sender's game would share its quest mods' stories (bShareModQuests); only a dedicated server answers (StoryOffer; 0.35.0)
 		kReportStoryPicks = 225,  // what the sender's game picked for a planned quest as it started, or a question whether it may pick (StoryPicks; 0.35.0)
+		kReportRide = 229,        // the sender's player rides a vertibird, at which seat, or rides nothing now (Ride; 0.35.0)
 		kReportRadio = 234,       // how a radio station is in the sender's game, and what it plays there when it leads (RadioState)
 		kReportQuestAliasDeath = 231,  // a run-once quest's creature died in the sender's game that no spawn of theirs stood for (QuestAliasDeath)
 		kReportNpcName = 232,     // the name a player gave an NPC the sender's game runs, or their companion, as it is now (NpcName)
@@ -616,6 +622,7 @@ namespace Protocol
 		kStoryMove = 224,         // a planned story's scene or line takes another player somewhere (StoryMove, with the server's id): ours goes with them (0.35.0)
 		kStoryAsk = 228,          // a dedicated server, to one who offered: make the plan and send it, as a host's game does; with a number, to everyone: so many of its quests changed since the session was last played (StoryOffer; 0.35.0)
 		kStoryPicks = 226,        // the picks of a planned quest every game starts it with, or who is to make them (StoryPicks, with the server's id; 0.35.0)
+		kPlayerRide = 230,        // what another player rides now (Ride, with the server's id): their stand-in sits there (0.35.0)
 		kNpcName = 233,           // the name the session has for an NPC, cleaned (NpcName, with whose game said it); empty: none
 		kTrade = 250,             // an item given to one player (Trade): offered to its giver first, then waiting for its receiver; told to those two alone
 		kRadio = 235,             // who leads a radio station and what plays on it (RadioState, with the leader's id): each change, and to a joiner
@@ -663,11 +670,33 @@ namespace Protocol
 		// (0 forward, 64 right, 128 back, 192 left), and the pitch they aim at, up (+) or down (-) in degrees.
 		std::uint8_t direction = 0;
 		std::int8_t  pitch = 0;
+		// What they stand on when the game's own animation moves such things (a lift's car; src/game/PlatformRide.h): the
+		// reference, the node of its 3D under their feet by name (empty: the root of its 3D), and where they are from that
+		// node. A friend's game places the stand-in from its own copy of the node, so it rides the car drawn there. 0: the
+		// ground, or anything else, and then nothing more of this is on the wire.
+		std::uint32_t platform = 0;
+		std::string   platformNode;
+		float         px = 0, py = 0, pz = 0;
+
+		static constexpr std::size_t MAX_PLATFORM_NODE = 64;
+		// A car is a room, and its node is in it or near it: a longer way from the node is no place on it.
+		static constexpr float       MAX_PLATFORM_OFFSET = 2048.0f;
+
+		// Nothing named, or a reference every game has, a node name of printable characters, and a place near the node.
+		[[nodiscard]] bool PlatformValid() const
+		{
+			if (platform == 0) {
+				return platformNode.empty() && px == 0.0f && py == 0.0f && pz == 0.0f;
+			}
+			const auto close = [](float a_v) { return std::isfinite(a_v) && a_v >= -MAX_PLATFORM_OFFSET && a_v <= MAX_PLATFORM_OFFSET; };
+			return IsShareableRef(platform) && platformNode.size() <= MAX_PLATFORM_NODE &&
+			       std::ranges::all_of(platformNode, [](char a_c) { return a_c >= 0x20 && a_c < 0x7F; }) && close(px) && close(py) && close(pz);
+		}
 
 		[[nodiscard]] bool IsFinite() const
 		{
 			return InWorld(x) && InWorld(y) && InWorld(z) &&
-			       std::isfinite(heading) && std::isfinite(speed);
+			       std::isfinite(heading) && std::isfinite(speed) && PlatformValid();
 		}
 	};
 
@@ -1363,6 +1392,8 @@ namespace Protocol
 		std::uint32_t   index = 0;
 		std::uint32_t   playerId = 0;
 		ContainerChange change;
+
+		bool operator==(const IndexedContainerChange&) const = default;
 	};
 
 	// Shared storage (SessionRules::sharedStorage): a home's or a settlement's container (LootScope::IsStorage in the
@@ -1887,6 +1918,14 @@ namespace Protocol
 		kPart = 3,  // press the part of the piece whose base is Activation::part (0.34.0)
 	};
 
+	// Which end of a lift's shaft (Activation::floor).
+	enum class LiftFloor : std::uint8_t
+	{
+		kNone = 0,
+		kBottom = 1,
+		kTop = 2,
+	};
+
 	// A button, switch or lever the sender pressed: the others press the same one, so what it drives
 	// (a door, an elevator, a light) happens in their games too. Only activators travel; doors,
 	// containers and pickups have their own messages.
@@ -1907,6 +1946,9 @@ namespace Protocol
 		// script placed and linked to it (an elevator's button). That reference has no name in the session, as each game's
 		// script places its own. refId is the piece it is linked to.
 		std::uint32_t part = 0;
+		// A plugin's reference only: the floor the press sends its lift to in the presser's own game (src/game/LiftRules.h), so
+		// a friend's lift goes to that floor too, never the other way. kNone: no lift we know, press it and see.
+		LiftFloor floor = LiftFloor::kNone;
 
 		bool operator==(const Activation&) const = default;
 	};
@@ -3270,6 +3312,53 @@ namespace Protocol
 		bool operator==(const Loading&) const = default;
 	};
 
+	// Where a player sits in a vertibird (0.35.0), by the seat's own keyword (Fallout4.esm's p-AttachGunner, ...;
+	// src/game/RideRules.h). kNone: they ride nothing.
+	enum class RideSeat : std::uint8_t
+	{
+		kNone = 0,
+		kGunner = 1,  // the door gun: every player's in their own game
+		kPilot = 2,
+		kCopilot = 3,
+		kPassenger = 4,
+		kSlot1 = 5,
+		kSlot2 = 6,
+	};
+	inline constexpr std::uint8_t MAX_RIDE_SEAT = static_cast<std::uint8_t>(RideSeat::kSlot2);
+
+	// What a player rides, said when it changes and kept by the server for who joins later (0.35.0). Two names for the bird,
+	// each when there is one: the reference every game has or the spawn id their game shares it under, and the quest alias
+	// that holds it, which in a friend's game holds that game's own bird of the same flight. No place in it: the seat says that,
+	// and the friend's game puts their stand-in in the seat of its own bird.
+	struct Ride
+	{
+		std::uint32_t playerId = 0;  // ignored client -> server; the server sets it
+		RideSeat      seat = RideSeat::kNone;
+		std::uint32_t vehicle = 0;
+		std::uint32_t quest = 0;
+		std::uint16_t alias = 0;
+
+		bool operator==(const Ride&) const = default;
+
+		// Riding nothing names nothing, and an alias is a plugin quest's.
+		[[nodiscard]] bool Valid() const
+		{
+			if (static_cast<std::uint8_t>(seat) > MAX_RIDE_SEAT || (vehicle != 0 && !IsActorRef(vehicle)) || (quest != 0 && !IsShareableRef(quest)) || (quest == 0 && alias != 0)) {
+				return false;
+			}
+			return seat != RideSeat::kNone || (vehicle == 0 && quest == 0);
+		}
+	};
+
+	// Two players aboard one bird: the very same one, or each their own game's bird of one flight (the same quest alias). Each game
+	// flies its own along the path in its own time, so their places can be thousands of units apart while each sees the other in the
+	// seat beside them. For any rule that asks whether two players are beside each other, they are.
+	constexpr bool RideTogether(const Ride& a_one, const Ride& a_other)
+	{
+		return a_one.seat != RideSeat::kNone && a_other.seat != RideSeat::kNone &&
+		       ((a_one.vehicle != 0 && a_one.vehicle == a_other.vehicle) || (a_one.quest != 0 && a_one.quest == a_other.quest && a_one.alias == a_other.alias));
+	}
+
 	// The radio everyone hears together (kReportRadio, kRadio with the server's id; common/RadioRules.h, RadioBook.h): how a station is
 	// in the sender's game, and from its leader what plays on it. A game reports when it starts or stops listening, at a pause, and
 	// again every few seconds; the leader each item as well, and again when it is given the lead. The server tells everyone who leads
@@ -4049,6 +4138,13 @@ namespace Protocol
 		a_writer.U32(a_state.sentMs);
 		a_writer.U8(a_state.direction);
 		a_writer.U8(static_cast<std::uint8_t>(a_state.pitch));
+		a_writer.U32(a_state.platform);
+		if (a_state.platform != 0) {
+			a_writer.Str(a_state.platformNode, PlayerState::MAX_PLATFORM_NODE);
+			a_writer.F32(a_state.px);
+			a_writer.F32(a_state.py);
+			a_writer.F32(a_state.pz);
+		}
 	}
 
 	inline PlayerState ReadState(Reader& a_reader)
@@ -4067,6 +4163,13 @@ namespace Protocol
 		state.sentMs = a_reader.U32();
 		state.direction = a_reader.U8();
 		state.pitch = static_cast<std::int8_t>(a_reader.U8());
+		state.platform = a_reader.U32();
+		if (state.platform != 0) {
+			state.platformNode = a_reader.Str(PlayerState::MAX_PLATFORM_NODE);
+			state.px = a_reader.F32();
+			state.py = a_reader.F32();
+			state.pz = a_reader.F32();
+		}
 		return state;
 	}
 
@@ -4891,6 +4994,34 @@ namespace Protocol
 		return msg;
 	}
 
+	// kReportRide or kPlayerRide.
+	inline std::vector<std::uint8_t> Encode(const Ride& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U8(static_cast<std::uint8_t>(a_msg.seat));
+		w.U32(a_msg.vehicle);
+		w.U32(a_msg.quest);
+		w.U16(a_msg.alias);
+		return w.Data();
+	}
+
+	inline std::optional<Ride> DecodeRide(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		Ride msg;
+		msg.playerId = r.U32();
+		msg.seat = static_cast<RideSeat>(r.U8());
+		msg.vehicle = r.U32();
+		msg.quest = r.U32();
+		msg.alias = r.U16();
+		if (!r.Ok() || !r.AtEnd() || !msg.Valid()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
 	// kReportRadio or kRadio.
 	inline std::vector<std::uint8_t> Encode(const RadioState& a_msg, MessageType a_type)
 	{
@@ -5103,6 +5234,8 @@ namespace Protocol
 			if (a_msg.want == BuiltWant::kPart) {
 				w.U32(a_msg.part);
 			}
+		} else {
+			w.U8(static_cast<std::uint8_t>(a_msg.floor));
 		}
 		return w.Data();
 	}
@@ -5134,9 +5267,11 @@ namespace Protocol
 			}
 			return msg;
 		}
-		if (!r.Ok() || !r.AtEnd() || !IsShareableRef(msg.refId)) {
+		const auto floor = r.U8();
+		if (!r.Ok() || !r.AtEnd() || !IsShareableRef(msg.refId) || floor > static_cast<std::uint8_t>(LiftFloor::kTop)) {
 			return std::nullopt;
 		}
+		msg.floor = static_cast<LiftFloor>(floor);
 		return msg;
 	}
 

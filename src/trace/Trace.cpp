@@ -94,6 +94,7 @@ namespace Trace
 			REL::ID{ 2233152 },  // +D733A0 PlayerCharacter_GiveCommand
 			REL::ID{ 2201591 },  // +52C310 SendCommandModeGiveCommand
 			REL::ID{ 2204588 },  // +5C8770 Console_ShowMap
+			REL::ID{ 2278217 },  // +1897140 CharController_SetSupportBody
 		};
 
 		consteval bool AddressesMatch()
