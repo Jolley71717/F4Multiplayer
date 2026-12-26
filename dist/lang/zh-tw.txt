@@ -294,6 +294,7 @@ workshop.shared.wire_mixed = 從主機建築引出的電線在這裡只能接到
 workshop.shared.wire_already = 這兩件在主機的電網裡已經接好線了
 workshop.shared.wire_no_end = 這條電線的一端在主機的遊戲裡無法接線
 workshop.shared.no_grab = 這是主機的建築：你可以在這裡幫它接線，但不能移動、存放或拆解它
+workshop.shared.no_settler_trade = 這是主機的居民：只有主機可以與其交易
 workshop.shared.no_answer = 主機的遊戲沒有及時回應：這件建築是你自己的
 workshop.shared.no_form = 主機的遊戲沒有 {file}：這件建築是你自己的
 workshop.shared.no_form_here = 主機的遊戲沒有 {file}：在這裡無法這樣做

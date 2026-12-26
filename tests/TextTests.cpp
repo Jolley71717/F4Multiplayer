@@ -588,6 +588,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "workshop.shared.wire_already", {}, "Those two are wired already on the host's grid" },
 		{ "workshop.shared.wire_no_end", {}, "One end of that wire takes no wire in the host's game" },
 		{ "workshop.shared.no_grab", {}, "That's the host's piece: you can wire it here, not move it" },
+		{ "workshop.shared.no_settler_trade", {}, "That's the host's settler: only the host can trade with them" },
 		{ "workshop.shared.no_answer", {}, "The host's game didn't answer in time: the piece is your own" },
 		{ "workshop.shared.no_form", { { "file", "DLCworkshop03.esm" } }, "The host's game doesn't have DLCworkshop03.esm: the piece is your own" },
 		{ "workshop.shared.no_form_here", { { "file", "DLCworkshop03.esm" } }, "The host's game doesn't have DLCworkshop03.esm: that can't be done here" },

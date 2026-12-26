@@ -316,6 +316,7 @@ workshop.shared.wire_mixed = Дріт від об'єкта хоста тут м�
 workshop.shared.wire_already = Ці два об'єкти вже з'єднані в електромережі хоста
 workshop.shared.wire_no_end = До одного з кінців цього дроту в грі хоста не можна підключити дріт
 workshop.shared.no_grab = Це об'єкт хоста: тут його можна підключити, але не перемістити
+workshop.shared.no_settler_trade = Це поселенець хоста: обмінюватися з ним може лише хост
 workshop.shared.no_answer = Гра хоста не відповіла вчасно: об'єкт залишається вашим
 workshop.shared.no_form = У грі хоста немає {file}: об'єкт залишається вашим
 workshop.shared.no_form_here = У грі хоста немає {file}: тут цього зробити не можна
