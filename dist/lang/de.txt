@@ -47,6 +47,7 @@ back.done = Multiplayer: Die gemeinsame Welt ist wieder auf dem Stand dieses Spi
 back.failed = Multiplayer: Die gemeinsame Welt konnte nicht auf diesen Spielstand zurückgesetzt werden und geht weiter, wie sie ist
 back.no_answer = Multiplayer: Keine Antwort, die gemeinsame Welt geht weiter, wie sie ist
 back.late = Multiplayer: Zu spät zum Zurückgehen, die gemeinsame Welt geht weiter. Lade den Spielstand erneut, um wieder gefragt zu werden.
+back.hosting = Multiplayer: Die gemeinsame Welt bleibt, wie sie jetzt ist, und um sie zurückzusetzen, beende das Hosten, lade diesen Spielstand erneut und hoste dann wieder
 host.err_back = die gemeinsame Welt wird noch zurückgesetzt, gleich folgt ein neuer Versuch
 world.history_full = Multiplayer: Der gemeinsame Verlauf der Sitzung ist zu {percent} % voll; bei 100 % endet das Teilen von Beute und Kills. Der Host kann eine neue Sitzung beginnen, indem er die Sitzungsdatei löscht (siehe Doku)
 reject.not_client = Kein F4Multiplayer-Client

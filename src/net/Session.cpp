@@ -223,6 +223,7 @@ namespace Session
 		std::optional<SessionBack::Offer>                 backOffer;
 		bool                                              backRemember = false;  // the menu's Host started it (StartHosting's a_remember)
 		std::string                                       backSilent;            // why hosting asked nothing, said once for each load
+		SessionBack::LoadNotice                           backNotice;            // a load in the middle of hosting
 		std::set<std::pair<std::uint32_t, std::uint32_t>> backUndone;            // for the next server started
 		std::uint32_t                                     hostInfoAsked = 0;     // our kRequestHostInfo of this connection (Server::KeepCopy)
 
@@ -2268,6 +2269,7 @@ namespace Session
 			return Text::Format("host.err_port", { { "port", settings.port } });
 		}
 		backWorld.Hosting();
+		backNotice.Hosting();
 		backUndone.clear();
 		if (steamMode) {
 			Steam::StartHosting(options.Seats(), settings.forceSteamRelay);
@@ -2604,6 +2606,11 @@ namespace Session
 
 		PERF_NEXT(perf, "Hosting");
 		BackFrame(now);
+		if (hostedServer) {
+			if (const auto answer = hostedServer->TakeBackAnswer(); answer && backNotice.OnAnswer(answer->first, answer->second)) {
+				Notify("back.hosting");
+			}
+		}
 		// Once a second, hosting follows the character that is loaded (CharacterBinding::Tracker::Check). Steam's lobby
 		// and rich presence come with the server, so friends can't even try before our own game is in.
 		if (now >= nextCharacterCheck) {
@@ -3286,7 +3293,11 @@ namespace Session
 		backSilent.clear();
 		backWorld.Started(hostedServer != nullptr);  // (another character's save has stopped hosting by now)
 		if (hostedServer) {
-			REX::INFO("Session: loaded in the middle of hosting: the shared session carries on, and no question comes");
+			REX::INFO("Session: loaded in the middle of hosting: the shared session carries on, and no question comes{}", backWorld.LoadedKey() == 0 ? " (the save has no copy of the session)" : "");
+			if (const auto folder = Identity::DataFolder(); folder && backNotice.OnLoad(backWorld.LoadedKey())) {
+				// The server's thread compares and Frame tells the player: nothing is read here, at the load.
+				hostedServer->CheckBack({ *folder, Config::Get().devChannel, CharacterBinding::Character(CurrentCharacter()), backWorld.LoadedKey() });
+			}
 		}
 	}
 

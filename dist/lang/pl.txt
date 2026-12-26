@@ -49,6 +49,7 @@ back.done = Multiplayer: wspólny świat wrócił do tego zapisu
 back.failed = Multiplayer: wspólny świat nie mógł wrócić do tego zapisu, więc trwa bez zmian
 back.no_answer = Multiplayer: brak odpowiedzi, wspólny świat trwa bez zmian
 back.late = Multiplayer: za późno na powrót, wspólny świat trwa dalej. Wczytaj zapis ponownie, a pytanie wróci.
+back.hosting = Multiplayer: wspólny świat pozostaje taki, jaki jest teraz, a żeby go cofnąć, zakończ hostowanie, wczytaj ponownie ten zapis i znów hostuj
 host.err_back = wspólny świat jest jeszcze przywracany, za chwilę kolejna próba
 world.history_full = Multiplayer: wspólna historia sesji jest zapełniona w {percent}%; przy 100% ustaje dzielenie łupów i zabójstw. Host może zacząć nową sesję, usuwając plik sesji (zobacz dokumentację)
 reject.not_client = To nie jest klient F4Multiplayer

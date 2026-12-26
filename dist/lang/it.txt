@@ -48,6 +48,7 @@ back.done = Multiplayer: il mondo condiviso è tornato a questo salvataggio
 back.failed = Multiplayer: il mondo condiviso non è potuto tornare a questo salvataggio, quindi continua com'è
 back.no_answer = Multiplayer: nessuna risposta, il mondo condiviso continua com'è
 back.late = Multiplayer: è tardi per tornare indietro, il mondo condiviso continua. Ricarica il salvataggio per ricevere di nuovo la domanda.
+back.hosting = Multiplayer: il mondo condiviso resta com'è ora, e per farlo tornare indietro smetti di ospitare, ricarica questo salvataggio e poi ospita di nuovo
 host.err_back = il mondo condiviso viene ancora ripristinato, si riprova tra un momento
 world.history_full = Multiplayer: la cronologia condivisa della sessione è piena al {percent}%; al 100% bottino e uccisioni non si condividono più. L'host riparte da zero rimuovendo il file di sessione (vedi la documentazione)
 reject.not_client = Non è un client F4Multiplayer

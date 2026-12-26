@@ -780,6 +780,34 @@ namespace SessionBack
 
 	// ---- as hosting starts -------------------------------------------------------------------------------------------
 
+	struct Change
+	{
+		Info   info;  // as the copy is written once gone back to
+		Merged merged;
+	};
+
+	// What going back from a_kept to the save's copy (a_key) would make of the session, if that changes something a player sees.
+	// None with a_why, for the log, and never empty then.
+	[[nodiscard]] inline std::optional<Change> Compare(const std::filesystem::path& a_folder, bool a_dev, std::uint64_t a_character, std::uint64_t a_key, const Snapshot& a_kept,
+		std::uint64_t a_hostIdentity, const std::function<std::uint64_t()>& a_nonce, std::string& a_why)
+	{
+		auto copy = Read(a_folder, a_character, a_key, a_dev);
+		if (!copy) {
+			a_why = "the save's copy of the session is gone or can't be read";
+			return std::nullopt;
+		}
+		auto merged = Merge(copy->session, a_kept, a_hostIdentity, a_nonce, a_why, MAX_CHANGES, copy->info.own);
+		if (!merged) {
+			return std::nullopt;
+		}
+		if (!Differs(a_kept, *merged)) {
+			a_why = "nothing a player sees has changed since the save";
+			return std::nullopt;
+		}
+		copy->info.own = (std::min<std::uint64_t>)(copy->info.own, copy->session.containerChanges.size());
+		return Change{ std::move(copy->info), std::move(*merged) };
+	}
+
 	struct Offer
 	{
 		std::filesystem::path folder;
@@ -805,26 +833,16 @@ namespace SessionBack
 			a_why = "no session is kept for this character";
 			return std::nullopt;
 		}
-		auto copy = Read(a_folder, a_character, a_key, a_dev);
-		if (!copy) {
-			a_why = "the save's copy of the session is gone or can't be read";
-			return std::nullopt;
-		}
 		const auto kept = SessionFile::Load(a_session);
 		if (!kept) {
 			a_why = "the kept session can't be read";
 			return std::nullopt;
 		}
-		auto merged = Merge(copy->session, *kept, a_hostIdentity, a_nonce, a_why, MAX_CHANGES, copy->info.own);
-		if (!merged) {
+		auto change = Compare(a_folder, a_dev, a_character, a_key, *kept, a_hostIdentity, a_nonce, a_why);
+		if (!change) {
 			return std::nullopt;
 		}
-		if (!Differs(*kept, *merged)) {
-			a_why = "nothing a player sees has changed since the save";
-			return std::nullopt;
-		}
-		copy->info.own = (std::min<std::uint64_t>)(copy->info.own, copy->session.containerChanges.size());
-		return Offer{ a_folder, a_session, a_dev, std::move(copy->info), std::move(*merged) };
+		return Offer{ a_folder, a_session, a_dev, std::move(change->info), std::move(change->merged) };
 	}
 
 	[[nodiscard]] inline std::filesystem::path Waiting(const std::filesystem::path& a_session) { return a_session.string() + ".back"; }
@@ -936,6 +954,8 @@ namespace SessionBack
 		[[nodiscard]] std::uint64_t ToAsk() const { return hosted ? 0 : key; }
 		// Whether this world was hosted, or loaded in the middle of hosting: its loaded save's copy says nothing of it any more.
 		[[nodiscard]] bool Hosted() const { return hosted; }
+		// The key the last load brought, whether or not it may be asked about; 0: none.
+		[[nodiscard]] std::uint64_t LoadedKey() const { return key; }
 		// The record of the save being written: its own copy's key, or the loaded save's while nothing was hosted since.
 		[[nodiscard]] std::vector<std::uint8_t> Save()
 		{
@@ -952,6 +972,42 @@ namespace SessionBack
 		std::uint64_t key = 0;
 		std::uint64_t next = 0;
 		bool          hosted = false;
+	};
+
+	// ---- a load in the middle of hosting -------------------------------------------------------------------------------
+
+	// Such a load asks nothing. The host is told how to be asked, when going back to the loaded save would change something a
+	// player sees, and once for each hosted session at most, so reloading after a death doesn't nag. The server's thread compares
+	// (Server::CheckBack), so the load waits for nothing.
+	class LoadNotice
+	{
+	public:
+		// Hosting started: a new hosted session.
+		void Hosting()
+		{
+			told = false;
+			asked = 0;
+		}
+		// A save with a_key was loaded in the middle of hosting. True: the server is to compare.
+		[[nodiscard]] bool OnLoad(std::uint64_t a_key)
+		{
+			asked = told ? 0 : a_key;
+			return asked != 0;
+		}
+		// The server's answer for a_key. True: tell the player now. An answer about a load before the last one counts for nothing.
+		[[nodiscard]] bool OnAnswer(std::uint64_t a_key, bool a_differs)
+		{
+			if (asked == 0 || a_key != asked) {
+				return false;
+			}
+			asked = 0;
+			told = a_differs;
+			return a_differs;
+		}
+
+	private:
+		bool          told = false;
+		std::uint64_t asked = 0;  // the loaded save's key the server compares now
 	};
 
 	// ---- the question ------------------------------------------------------------------------------------------------

@@ -47,6 +47,7 @@ back.done = Multijugador: el mundo compartido ha vuelto a esta partida guardada
 back.failed = Multijugador: el mundo compartido no pudo volver a esta partida guardada, así que sigue como está
 back.no_answer = Multijugador: sin respuesta, el mundo compartido sigue como está
 back.late = Multijugador: ya es tarde para volver atrás, el mundo compartido sigue. Carga la partida otra vez para que se te vuelva a preguntar.
+back.hosting = Multijugador: el mundo compartido se queda como está ahora, y para hacerlo volver atrás deja de alojar, carga otra vez esta partida y vuelve a alojar
 host.err_back = el mundo compartido aún se está restaurando, se reintenta en un momento
 world.history_full = Multijugador: el historial compartido de la sesión está al {percent} %; al 100 % dejan de compartirse el botín y las bajas. El anfitrión puede empezar una sesión nueva borrando el archivo de sesión (ver la documentación)
 reject.not_client = No es un cliente de F4Multiplayer

@@ -693,7 +693,7 @@ another character (a solo playthrough, or a new one) hosts that character's own 
 co-op character's is kept for later. If the shared world has moved on since the save the host loaded,
 the game asks as hosting starts whether to carry on or to go back to how it was at that save. To be
 asked, stop hosting, load the save and host again. A load in the middle of hosting carries on without
-a question. A joined friend who loads a save of another character leaves the session. Delete a character's file to start its session over. The save before the last one is
+a question, and a notice tells you so once if the shared world has moved on since that save. A joined friend who loads a save of another character leaves the session. Delete a character's file to start its session over. The save before the last one is
 kept beside it (`.bak`): if the file is ever damaged, the host carries on from that, and the damaged
 file is kept as `.corrupt`.
 

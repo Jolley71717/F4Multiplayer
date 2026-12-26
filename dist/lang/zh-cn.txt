@@ -47,6 +47,7 @@ back.done = 多人联机：共享世界已回到这个存档
 back.failed = 多人联机：共享世界无法回到这个存档，将保持现状继续
 back.no_answer = 多人联机：没有回答，共享世界保持现状继续
 back.late = 多人联机：已来不及返回，共享世界继续。再次读取该存档会重新询问。
+back.hosting = 多人联机：共享世界保持现状，若要让它回到过去，请停止当主机，重新读取这个存档，然后再当主机
 host.err_back = 共享世界仍在恢复中，稍后会重试
 world.history_full = 多人联机：房间的共享记录已用了 {percent}%；到 100% 后将不再共享战利品和击杀。主机删除房间文件即可开新房间（见文档）
 reject.not_client = 不是 F4Multiplayer 客户端

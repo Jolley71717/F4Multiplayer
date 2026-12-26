@@ -4694,6 +4694,11 @@ Then the game's own message box asks, with nothing hosted behind it. Hosting wai
 drops the question. A load in the middle of hosting never asks, and neither does hosting again in that world until the next load.
 Each time no question comes, the log says why in one line.
 
+**A load in the middle of hosting.** The host is told once for each hosted session that the shared world stays as it is, and that to
+take it back they stop hosting, load the save again and then host (`back.hosting`). The notice comes only when that would bring the
+question (`SessionBack::LoadNotice`). The server's thread compares the save's copy with the session (`Server::CheckBack`), so the load
+waits for nothing. It costs that thread about what a save's copy does.
+
 **What goes back.** `SessionBack::Merge` makes the new session of the two:
 
 | From the copy | As it is now |

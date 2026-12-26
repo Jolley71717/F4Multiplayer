@@ -814,6 +814,73 @@ TEST("session back: a save made just before the host's game goes has its copy, a
 	CHECK(SessionBack::List(folder.path, false).size() == 1);
 }
 
+TEST("session back: a save loaded while hosting is compared by the server, with the session as it is then")
+{
+	TempFolder      folder;
+	Server::Options options;
+	options.hostIdentity = HOST;
+	options.sessionFile = (folder.path / "kept.session").string();
+	Fixture f{ options };
+	REQUIRE(JoinHost(f, HOST_PEER));
+	const auto check = [&](std::uint64_t a_key) {
+		f.server.CheckBack({ folder.path, false, CHARACTER, a_key });
+		std::optional<std::pair<std::uint64_t, bool>> answer;
+		for (int i = 0; i < 6000 && !answer; ++i) {
+			answer = f.server.TakeBackAnswer();
+			std::this_thread::sleep_for(5ms);
+		}
+		REQUIRE(answer);
+		CHECK(answer->first == a_key);
+		CHECK(!f.server.TakeBackAnswer());  // given once
+		return answer->second;
+	};
+	AskCopy(f, folder.path, 1, 1);
+	f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::HostInfoRequest{}));
+	REQUIRE(f.LoggedSoon("a copy of the session is kept with the save"));
+	CHECK(!check(1));  // nothing done since
+	CHECK(f.Logged("nothing a player sees has changed"));
+	CHECK(!check(7));  // its copy is gone: hosting again could not ask either
+	f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::ContainerChange{ CHEST, STIMPAK, -2 }, MT::kReportContainer));
+	Sync(f, HOST_PEER);
+	CHECK(check(1));
+}
+
+TEST("session back: a load while hosting tells the host how to go back once for each hosted session, and only when it would change something")
+{
+	SessionBack::LoadNotice notice;
+	notice.Hosting();
+	CHECK(!notice.OnLoad(0));  // a save with no copy: hosting again would not ask either
+	CHECK(notice.OnLoad(0xA));
+	CHECK(!notice.OnAnswer(0xA, false));  // nothing differs: no notice, and the next load is looked at
+	CHECK(notice.OnLoad(0xA));
+	CHECK(notice.OnLoad(0xB));  // loaded again before the answer
+	CHECK(!notice.OnAnswer(0xA, true));
+	CHECK(notice.OnAnswer(0xB, true));
+	CHECK(!notice.OnAnswer(0xB, true));
+	CHECK(!notice.OnLoad(0xB));  // reloading after a death: told already
+	CHECK(!notice.OnAnswer(0xB, true));
+	notice.Hosting();
+	CHECK(notice.OnLoad(0xB));
+	CHECK(notice.OnAnswer(0xB, true));
+}
+
+TEST("session back: what the notice says works: stopped, the same save loaded again and hosted, the question comes")
+{
+	Kept                      kept;
+	SessionBack::World        world;
+	std::vector<std::uint8_t> record;
+	SessionBack::detail::Put(record, std::uint64_t{ 0xA });
+	world.Hosting();
+	world.Loaded(record);
+	world.Started(true);
+	CHECK(world.LoadedKey() == 0xA);
+	CHECK(kept.Look(world.LoadedKey()));  // as the server compares: the notice comes
+	CHECK(world.ToAsk() == 0);            // hosting stopped and started again without a load: no question
+	world.Loaded(record);
+	world.Started(false);  // stopped and loaded again
+	CHECK(kept.Look(world.ToAsk()));
+}
+
 TEST("session back: hosted after going back, a friend is given what their container held, once, and the host's undone take is undone for them")
 {
 	TempFolder folder;

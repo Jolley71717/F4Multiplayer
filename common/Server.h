@@ -221,6 +221,30 @@ public:
 		}
 	}
 
+	// The host's game loaded a save in the middle of hosting: whether going back to that save's copy would change something a
+	// player sees (SessionBack::Compare), looked at on the server thread, which has the session at hand. A later one takes the
+	// place of one not looked at yet. The answer (the save's key, and whether) waits for TakeBackAnswer. Any thread.
+	struct BackCheck
+	{
+		std::filesystem::path folder;
+		bool                  dev = false;
+		std::uint64_t         character = 0;
+		std::uint64_t         key = 0;
+	};
+	void CheckBack(BackCheck a_check)
+	{
+		std::lock_guard lock{ consoleMutex };
+		backCheck = std::move(a_check);
+	}
+	std::optional<std::pair<std::uint64_t, bool>> TakeBackAnswer()
+	{
+		if (!backAnswered.exchange(false)) {
+			return std::nullopt;  // (asked every frame: no lock)
+		}
+		std::lock_guard lock{ consoleMutex };
+		return std::exchange(backAnswer, std::nullopt);
+	}
+
 	// A line typed at the dedicated server's console (help, players, kick <n>, ban <n>, bans, unban <n|alias|all>,
 	// password [<text> | -], lock, unlock, allow <address | range | all>, disallow <n | address | range>, allowed): carried out
 	// on the server thread's next tick, the answer in the log. The console is the server's owner, as the host's own game is
@@ -316,6 +340,17 @@ private:
 		std::lock_guard lock{ consoleMutex };
 		return std::exchange(copyRequests, {});
 	}
+	std::optional<BackCheck> TakeBackCheck()
+	{
+		std::lock_guard lock{ consoleMutex };
+		return std::exchange(backCheck, std::nullopt);
+	}
+	void AnswerBack(std::uint64_t a_key, bool a_differs)
+	{
+		std::lock_guard lock{ consoleMutex };
+		backAnswer = { a_key, a_differs };
+		backAnswered = true;
+	}
 	std::vector<std::pair<std::string, bool>> TakeDevRules()
 	{
 		std::lock_guard lock{ consoleMutex };
@@ -341,5 +376,8 @@ private:
 	std::vector<std::string>                      consoleLines;
 	std::vector<std::pair<std::string, bool>>     devRules;
 	std::vector<CopyRequest>                      copyRequests;
+	std::optional<BackCheck>                      backCheck;
+	std::optional<std::pair<std::uint64_t, bool>> backAnswer;
+	std::atomic<bool>                             backAnswered{ false };
 	std::optional<std::string>                    allowChange;
 };
