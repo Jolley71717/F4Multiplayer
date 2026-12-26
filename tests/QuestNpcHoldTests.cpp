@@ -185,8 +185,72 @@ TEST("quest placements: the table the scan wrote has MS09's Edward, put in Parso
 	CHECK(row->marker == 0x055C7A);
 	CHECK(row->cell == PARSONS);
 	CHECK(row->ends[0] == 1050);
+	// Kent Connolly, taken to Milton General by MS04's 950. Its 1303 frees him, and a stage nothing sets (2) is no end.
+	const auto kent = std::ranges::find_if(QuestPlacements::ROWS, [](const QuestPlacements::Row& a_row) { return a_row.file == 0 && a_row.quest == 0x027556; });
+	REQUIRE(kent != QuestPlacements::ROWS.end());
+	CHECK(kent->stage == 950);
+	CHECK(kent->ends[0] == 1303);
 	for (const auto& each : QuestPlacements::ROWS) {
 		CHECK(each.ends[0] > each.stage);
 		CHECK(each.cell != 0);
+	}
+}
+
+namespace
+{
+	using QuestPutBack::KeepsApart;
+	using QuestPutBack::LetsGo;
+	using QuestPutBack::Side;
+
+	constexpr std::uint32_t COMMONWEALTH = 0x0000003C;
+
+	NpcPlace::Spot In(std::uint32_t a_cell) { return { a_cell, a_cell ? 0 : COMMONWEALTH, 100.0f, 0.0f, 0.0f }; }
+
+	// Whether our copy, unloaded in a_ours, is moved to the runner's in a_theirs (NpcSync::CopyFor), our player in a_player.
+	bool Moves(Side a_side, std::uint32_t a_ours, std::uint32_t a_theirs, std::uint32_t a_player)
+	{
+		return NpcPlace::Decide(In(a_theirs), { .exists = true, .at = In(a_ours) }, In(a_player), true) == NpcPlace::Why::kMove &&
+		       !KeepsApart(a_side, a_theirs, PARSONS);
+	}
+}
+
+TEST("quest put back: the host ahead of a friend who runs the NPC keeps its own at the marker")
+{
+	const auto host = QuestPutBack::SideOf(true, true, false, false);
+	REQUIRE(host == Side::kPlaced);
+	CHECK(Moves(Side::kNone, PARSONS, CABOT_HOUSE, CABOT_HOUSE));  // the bug, with no such rule
+	CHECK(!Moves(host, PARSONS, CABOT_HOUSE, CABOT_HOUSE));
+	// The friend's stage waits, then is set: their copy goes to the marker by their own script, and their game lets it go.
+	const auto late = QuestPutBack::SideOf(true, false, true, false);
+	REQUIRE(late == Side::kWaits);
+	CHECK(!LetsGo(late, CABOT_HOUSE, PARSONS, CABOT_HOUSE, false));  // not before the script has moved it
+	const auto caughtUp = QuestPutBack::SideOf(true, true, false, false);
+	CHECK(!LetsGo(caughtUp, CABOT_HOUSE, PARSONS, CABOT_HOUSE, false));  // set, the script still on its way
+	CHECK(LetsGo(caughtUp, PARSONS, PARSONS, CABOT_HOUSE, false));
+	CHECK(!LetsGo(caughtUp, PARSONS, PARSONS, CABOT_HOUSE, true));  // busy with their player
+	CHECK(!LetsGo(caughtUp, PARSONS, PARSONS, PARSONS, false));     // beside it: theirs to run
+}
+
+TEST("quest put back: a friend ahead of the host, who runs the NPC, keeps theirs at the marker, and the host's is moved by its own script")
+{
+	const auto host = QuestPutBack::SideOf(true, false, true, false);
+	CHECK(!Moves(Side::kPlaced, PARSONS, CABOT_HOUSE, CABOT_HOUSE));  // the friend's game, the host running its late copy
+	CHECK(!Moves(host, CABOT_HOUSE, PARSONS, PARSONS));               // the host's, the friend's game running the one at Parsons
+	CHECK(Moves(Side::kPlaced, CABOT_HOUSE, PARSONS, PARSONS));       // both past it: one left behind follows the one at the marker
+}
+
+TEST("quest put back: a third player far away is not moved for, and keeps theirs at the marker when they come")
+{
+	CHECK(!Moves(Side::kPlaced, PARSONS, CABOT_HOUSE, 0));
+	CHECK(!Moves(Side::kPlaced, PARSONS, CABOT_HOUSE, PARSONS));
+	CHECK(!Moves(Side::kPlaced, PARSONS, CABOT_HOUSE, CABOT_HOUSE));
+}
+
+TEST("quest put back: once the quest has gone on past the stage, or does not run, copies follow their runner as any other")
+{
+	for (const auto side : { QuestPutBack::SideOf(true, true, false, true), QuestPutBack::SideOf(false, true, false, false), QuestPutBack::SideOf(true, false, false, false) }) {
+		CHECK(side == Side::kNone);
+		CHECK(Moves(side, PARSONS, CABOT_HOUSE, CABOT_HOUSE));
+		CHECK(!LetsGo(side, PARSONS, PARSONS, CABOT_HOUSE, false));
 	}
 }

@@ -7344,6 +7344,7 @@ public static class HarmScan
 // fragments, on any branch, move, free, kill, switch off or refill the NPC (through any alias of the quest filled with
 // the same actor). No row when a function of the quest's own scripts does one of those things, since no stage says when,
 // nor when more than MAX_ENDS stages do. Each such stage is listed with why. What the scripts of other quests do to the same actor
+// (and the lower stages of its own that do)
 // is listed under its row, to be read by hand: the plugin moves nobody once the row's quest stops.
 public static class PlaceScan
 {
@@ -7445,7 +7446,7 @@ public static class PlaceScan
         }
     }
 
-    class Row { public int File; public GearScan.Quest Quest; public int Stage; public GearScan.Alias Alias; public uint Marker; public List<int> Ends = new List<int>(); }
+    class Row { public int File; public GearScan.Quest Quest; public int Stage; public GearScan.Alias Alias; public uint Marker; public List<int> Ends = new List<int>(); public List<int> Lower = new List<int>(); }
     public class Result { public string Header; public string Report; public int Count; }
 
     // SafeScan.Load has run, so the quests a friend's stage reaches are known.
@@ -7490,6 +7491,7 @@ public static class PlaceScan
                             if (own != null) { left.Add(where + "the quest's own script handles it too (" + own.Obj + "." + own.Name + ")"); continue; }
                             var row = new Row { File = file, Quest = quest, Stage = stage, Alias = alias, Marker = marker };
                             row.Ends.AddRange(fragments.Where(kv => kv.Key > stage && kv.Value.Any(touches)).Select(kv => kv.Key).OrderBy(k => k));
+                            row.Lower.AddRange(fragments.Where(kv => kv.Key < stage && kv.Value.Any(touches)).Select(kv => kv.Key).OrderBy(k => k));
                             if (row.Ends.Count == 0) { left.Add(where + "no later stage moves or frees it"); continue; }
                             if (row.Ends.Count > MAX_ENDS) { left.Add(where + row.Ends.Count + " later stages move or free it, more than a row holds"); continue; }
                             rows.Add(row);
@@ -7555,6 +7557,7 @@ public static class PlaceScan
         {
             report.AppendLine(string.Format("{0} {1:X6} {2} {3} {4}: to {5:X8} in {6:X8}, until {7}", r.File, r.Quest.Id & 0xFFFFFF, r.Stage, r.Quest.Edid, r.Alias.Name, r.Marker, cells[r.Marker],
                 string.Join(", ", r.Ends.Select(e => e.ToString()).ToArray())));
+            foreach (var kv in r.Lower) report.AppendLine(string.Format("#   read by hand: its own stage {0}, numbered below, handles it too", kv));
             for (int file = 0; file < GearScan.MASTERS.Length; file++)
                 foreach (var q in MoveScan.perFile[file].Values.OrderBy(q => q.Id & 0xFFFFFF))
                 {

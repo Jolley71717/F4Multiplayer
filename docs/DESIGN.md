@@ -5437,15 +5437,20 @@ past 750 who walked in had their own Edward pulled out of Parsons, since the cop
 750 then moved only the friend's copy. The scene with Jack at Parsons waits for Edward and never went on. This was read from the
 code and the game's data. No log of it has been seen.
 
-Two rules answer it.
+Three rules answer it.
 
 - **No offer while a stage waits.** Our game does not offer to run an NPC nobody runs while a stage of a shared quest waits here and
   an alias of that quest holds the NPC. An NPC our player talks to is claimed as before, and so is our companion. An NPC a game
   already runs stays with that game. After 60 s without a runner the offer goes out as before, and the log says which stage still
   waits and whether a conversation holds it. After a join or a load nothing is offered before the session's stages are in, which
   was so already.
-- **Put back once.** `QuestPlacements.h` lists the stages that move an NPC to a marker indoors and restrain it there, with the later
-  stages that move or free it. `tools/questscan.ps1 -Placements` writes it from the game's scripts. In a session, when such a stage
+- **The copy at the marker stays.** `QuestPlacements.h` lists the stages that move an NPC to a marker indoors and restrain it there.
+  Once such a stage is done here, our copy is not moved to another game's unless that one is at the marker. While the stage waits
+  here, ours is not moved to a copy at the marker either, since our own script will do that. Our game lets the NPC go once the script
+  has moved it and our player is not beside the marker, and does not offer for it. A companion, or an NPC our player talks to, stays.
+  The log says each. This holds until a later stage that moves or frees the NPC is done or waits.
+- **Put back once.** `QuestPlacements.h` also has the later stages that move or free each NPC. `tools/questscan.ps1 -Placements`
+  writes it from the game's scripts. In a session, when such a stage
   is done, none of the later ones is done or waiting, and the NPC has been in another cell for 10 s, our game moves it to the marker
   again and logs it. It does so at most once for each NPC and load. It never moves an NPC that is dead, switched off, run by any
   game, in a fight, in a scene, in a conversation with any player, following our player, loaded here or in a cell a player stands in.

@@ -60,6 +60,46 @@ namespace QuestPutBack
 		return a_facts.seen ? Why::kSeen : Why::kMisplaced;
 	}
 
+	// Where our game stands with a stage that puts an NPC somewhere.
+	enum class Side : std::uint8_t
+	{
+		kNone,    // the stage has not come to us, or the quest has gone on past it, or does not run
+		kWaits,   // it came from a friend and waits here
+		kPlaced,  // done here
+	};
+
+	constexpr Side SideOf(bool a_running, bool a_done, bool a_waits, bool a_goneOn)
+	{
+		if (!a_running || a_goneOn) {
+			return Side::kNone;
+		}
+		return a_done ? Side::kPlaced : a_waits ? Side::kWaits : Side::kNone;
+	}
+
+	// Whether our copy is left where it is although the game that runs the NPC has it beside us (NpcPlace::Decide's kMove):
+	// that game and ours disagree about the stage. Done here, only a copy at the marker is followed, so a late game never
+	// pulls ours away. Waiting here, a copy at the marker is one of a game past the stage, and our own script moves ours
+	// there when the stage is set. With both rules the copy at the marker stays in every game, whoever runs the NPC.
+	constexpr bool KeepsApart(Side a_side, std::uint32_t a_ownersCell, std::uint32_t a_markerCell)
+	{
+		switch (a_side) {
+		case Side::kPlaced:
+			return a_ownersCell != a_markerCell;
+		case Side::kWaits:
+			return a_ownersCell == a_markerCell;
+		default:
+			return false;
+		}
+	}
+
+	// Whether an NPC is no longer ours to run: our own script has moved it to the marker, and our player is not there. Let go
+	// at once and not offered for, so the game of whoever stands at the marker can run it. a_busy: our companion, or talking
+	// to our player, or holding them.
+	constexpr bool LetsGo(Side a_side, std::uint32_t a_ourCell, std::uint32_t a_markerCell, std::uint32_t a_playerCell, bool a_busy)
+	{
+		return a_side == Side::kPlaced && a_ourCell == a_markerCell && a_playerCell != a_markerCell && !a_busy;
+	}
+
 	// Since when each NPC has been out of place without a break, and those moved since the last load.
 	class Book
 	{
