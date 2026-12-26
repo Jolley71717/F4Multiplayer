@@ -1,11 +1,13 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/QuestNpcHold.h"
 
 #include <cstdint>
 #include <functional>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <vector>
 
 // Quest progress: each stage a side quest (or, with a shared story, a story or faction quest, or one of
@@ -40,6 +42,10 @@ namespace QuestSync
 
 	// The stages from other players still waiting for this quest, ascending.
 	[[nodiscard]] std::vector<std::uint16_t> Waiting(std::uint32_t a_quest);
+
+	// The NPCs that aliases of shared quests with stages waiting hold here, by reference, each with what it waits for
+	// (QuestNpcHold: our game does not offer to run one meanwhile). Empty with nothing waiting, as nearly always.
+	[[nodiscard]] std::unordered_map<std::uint32_t, QuestNpcHold::Cause> WaitedNpcs();
 
 	// The last word on a stage of ours that the others wait with (StageMoves.h): behind the stage and the word ahead of it, over
 	// the same outbox and with the same marks, so that whatever becomes of the link they arrive in that order or not at all.
