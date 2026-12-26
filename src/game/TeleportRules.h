@@ -4,6 +4,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <optional>
 
@@ -55,6 +56,35 @@ namespace TeleportRules
 		bool onGround = false;  // the character controller is not jumping or in the air
 		bool alive = false;     // not dead, and not down
 		bool loading = false;   // a loading screen is up
+	};
+
+	// Survival has no fast travel, so the teleport key is refused there. Not to the friend a quest's stage just took somewhere:
+	// the follow offer names the key, and for the Institute's teleporter (MQ206 1000) there is no other way in. Open for longer
+	// than the offer itself (StageRules::OFFER_FOR), as the stage run here after it can fail and leave the player behind, and
+	// for one arrival.
+	inline constexpr auto STORY_FOLLOW_FOR = 5min;
+
+	class StoryFollow
+	{
+	public:
+		void Offer(std::uint32_t a_player, Clock::time_point a_now)
+		{
+			player = a_player;
+			at = a_now;
+		}
+		// The player landed beside a friend, or that friend left.
+		void Done(std::uint32_t a_player)
+		{
+			if (player == a_player) {
+				player = 0;
+			}
+		}
+		void Reset() { player = 0; }
+		[[nodiscard]] bool Allows(std::uint32_t a_player, Clock::time_point a_now) const { return a_player != 0 && player == a_player && a_now - at < STORY_FOLLOW_FOR; }
+
+	private:
+		std::uint32_t     player = 0;
+		Clock::time_point at{};
 	};
 
 	enum class Step

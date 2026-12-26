@@ -141,6 +141,7 @@ namespace Party
 		float                catchUpNotice = 0.0f;
 		Clock::time_point    catchUpNoticeAt{};
 
+		TeleportRules::StoryFollow     storyFollow;  // the friend a quest's stage took somewhere: followed in Survival too
 		std::uint32_t                  teleportTarget = 0;
 		std::optional<PendingTeleport> pendingTeleport;
 		std::optional<Arrival>         arrival;
@@ -1167,6 +1168,7 @@ namespace Party
 			Rides::GetOurPlayerOff();  // boarded meanwhile: the seat's controller would put them back on it
 			player->SetPosition(to, true);
 			arrival = Arrival{ pendingTeleport->playerId, a_now };
+			storyFollow.Done(pendingTeleport->playerId);
 			REX::INFO("Party: arrived beside player {} at {}", pendingTeleport->playerId, Where(to));
 			pendingTeleport.reset();
 			landing.Begin(a_now, true);
@@ -1179,8 +1181,8 @@ namespace Party
 
 		// Why the player can't teleport right now (the key of the text saying so; "" = they can). Teleporting out of a
 		// conversation, a scene or furniture (a workbench, a vertibird seat) can leave a quest
-		// stuck, and Survival has no fast travel.
-		std::string TeleportBlocked(RE::PlayerCharacter* a_player)
+		// stuck, and Survival has no fast travel (but the way after a friend a quest took somewhere: TeleportRules::StoryFollow).
+		std::string TeleportBlocked(RE::PlayerCharacter* a_player, std::uint32_t a_target)
 		{
 			if (Story::InOpening()) {
 				return Story::Why() == Story::Opening::kUnnamed ? "party.cant_teleport_unnamed" : "party.cant_teleport_opening";
@@ -1200,7 +1202,7 @@ namespace Party
 			if (static_cast<int>(a_player->DoGetSitSleepState()) != 0) {
 				return "party.cant_teleport_busy";
 			}
-			if (a_player->GetDifficultyLevel() >= RE::DifficultyLevel::kSurvival) {
+			if (a_player->GetDifficultyLevel() >= RE::DifficultyLevel::kSurvival && !storyFollow.Allows(a_target, Clock::now())) {
 				return "party.cant_teleport_survival";
 			}
 			return {};
@@ -1494,6 +1496,7 @@ namespace Party
 		NpcSync::OnPeerGone(a_id);
 		Downed::OnPlayerLeft(a_id);
 		pings.Forget(a_id);
+		storyFollow.Done(a_id);
 		if (teleportTarget == a_id) {
 			teleportTarget = 0;
 		}
@@ -1572,7 +1575,7 @@ namespace Party
 	std::string TeleportProblem()
 	{
 		const auto player = Player();
-		const auto reason = player ? TeleportBlocked(player) : std::string{};
+		const auto reason = player ? TeleportBlocked(player, teleportTarget) : std::string{};
 		return reason.empty() ? std::string{} : Text::Get(reason);
 	}
 
@@ -1598,7 +1601,7 @@ namespace Party
 		if (!player || player->IsDead(false)) {
 			return;
 		}
-		if (const auto reason = TeleportBlocked(player); !reason.empty()) {
+		if (const auto reason = TeleportBlocked(player, target->id); !reason.empty()) {
 			REX::INFO("Party: can't teleport to player {}: {}", target->id, Text::GetEnglish(reason));
 			Hud::Notify(Text::Get(reason));
 			return;
@@ -1669,6 +1672,7 @@ namespace Party
 				landing.Begin(Clock::now(), travel);
 				fallLogged = false;
 				arrival = Arrival{ a_id, Clock::now() };
+				storyFollow.Done(a_id);
 				REX::INFO("Party: teleported to player {}, from {} to {}", a_id, Where(from), Where(position));
 				Hud::Notify(Text::Format("party.teleported", { { "player", a_name } }));
 				return true;
@@ -1714,11 +1718,12 @@ namespace Party
 	{
 		// Holding the teleport key goes to them, as for a friend who is down.
 		teleportTarget = a_id;
+		storyFollow.Offer(a_id, Clock::now());
 		const auto player = Player();
 		if (!player) {
 			return {};
 		}
-		if (const auto reason = TeleportBlocked(player); !reason.empty()) {
+		if (const auto reason = TeleportBlocked(player, a_id); !reason.empty()) {
 			return Text::Get(reason);
 		}
 		if (const auto target = FindPlayer(a_id); target && target->unreachable) {
@@ -1861,6 +1866,7 @@ namespace Party
 		landing.Cancel();  // the teleport was in the game left behind: no autosave of the one just loaded
 		pendingTeleport.reset();  // and no move into the one just loaded
 		arrival.reset();
+		storyFollow.Reset();
 	}
 
 	void Reset()
