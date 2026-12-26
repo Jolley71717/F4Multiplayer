@@ -3860,6 +3860,13 @@ counts every item across the host's chest and the players' inventories in each s
     the sit states seen and the markers' users; dev `benchwatch` gives the counts. The catch-up guard (CatchUpMenus)
     counts our player as acting for the whole way into a bench and while in one (`BenchEnter::AtBench`), so a bench's
     ExamineMenu after a long walk is never taken for one a friend's quest stage opened. Not tested in a game yet.
+  - A message box a friend's quest stage would open here is left out when it asks nothing (src/game/StageBoxes.h, GitHub
+    #1302): the U.S.S. Constitution's cables told every player that they had replaced one, and stopped their games. The
+    hook is on Message.Show (+1114F30, ID 2252172), and the caller is the stage's own script at the bottom of the call's stack,
+    so a box of the player's own stage, of a perk or of an item is untouched. The script gets the answer 0 at once
+    and goes on. A line in the corner stays, and a box with two buttons or more is always the player's to answer. Not
+    covered: a box shown by a stage that the friend's stage sets in turn, unless that one came from the friend too.
+    Not tested in a game yet.
   - The host's game reports its own engine and script changes at a workbench it keeps (its builds, its scraps, the
     day's production) as the keeper's own moves; it flushes its own pending loot before each listing so a move sent
     after it can't count twice.

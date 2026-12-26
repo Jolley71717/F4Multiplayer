@@ -48,6 +48,7 @@
 #include "game/SceneHold.h"
 #include "game/ScriptDoors.h"
 #include "game/Spawns.h"
+#include "game/StageBoxes.h"
 #include "game/StageLog.h"
 #include "game/StageRules.h"
 #include "game/StageTargets.h"
@@ -1747,6 +1748,7 @@ namespace QuestSync
 			StageChanged(id, Clock::now());  // its quest XP is ours, not kill XP
 			sceneHold.StageSet(id, Clock::now());  // its script may start a scene with the player in it: the session's
 			menuGuard.StageSet(Clock::now());  // ... or open a menu in front of them (CatchUpMenus)
+			StageBoxes::StageSet(id, a_stage);  // ... or a message box about what the friend did
 			lastSetStage = Key(id, a_stage);
 			++applied;
 		}
