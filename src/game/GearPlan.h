@@ -60,4 +60,19 @@ namespace GearPlan
 		}
 		return equip;
 	}
+
+	// Takes an item off a copy: a_quietly without the engine's sound, and a_loudly, by the console, only if it is still worn
+	// after that. True when the console was not needed. a_quietly has no answer to give: the engine's unequip says no
+	// whatever it did (+CE62C0, ID 2231395: it clears the byte it answers with, and nothing it calls sets it), and taken at
+	// its word every item came off a second time by the console, with its sound.
+	template <class Quietly, class StillWorn, class Loudly>
+	bool TakeOff(Quietly&& a_quietly, StillWorn&& a_stillWorn, Loudly&& a_loudly)
+	{
+		a_quietly();
+		if (!a_stillWorn()) {
+			return true;
+		}
+		a_loudly();
+		return false;
+	}
 }
