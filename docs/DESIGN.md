@@ -1185,10 +1185,14 @@ so first, and its next state says it is back:
   friend's game, there are two (a rig step checks it).
   The rest of a corpse (its chems, caps and other inventory an NPC's lists or death items add) is not gear and not this
   dressing's: each game rolls it for its own copy, and the loot of a shared corpse is a matter for its loot sharing.
+  A settler's copy (GitHub #1291: a suit the host gave one never showed for the friend) keeps its loan when the friend's game takes
+  over running it, and the trade window moves nothing in or out of it: what a friend put in it never reached the host's settler
+  and was gone with the copy, and what they took out they had twice. A friend dressing the host's settler needs a message of its
+  own, not built. A settler with a place in the game's data (Sturges) is each game's own, as before.
   Never our companion, a friend's or a settler (`RolledGear::Dressable`: their gear is what a player gave them): a
   settler is one linked to a workbench here, a copy of the host's settler spawn (a beacon's recruit, which Spawns places
   with no workbench link), or any NPC in the workshop NPCs' faction (a plugin's settler at a settlement this game hasn't
-  linked). A friend's companion is lent what theirs wears instead (`CompanionGear.h`, `Equipment::LendCompanionGear`): what
+  linked). A friend's companion, and our copy of a settler the host's game made, is lent what theirs wears instead (`CompanionGear.h`, `Equipment::LendCompanionGear`): what
   they handed it is on no list of its own, and our copy had worn its own coat whatever they gave it. Ours is given what
   theirs wears and ours lacks, built with their mods, and puts away (keeps in its pockets) what it wears of its own that
   theirs does not. All of it goes back while it is still a mirror, as we stop mirroring it (before every save and load, at
