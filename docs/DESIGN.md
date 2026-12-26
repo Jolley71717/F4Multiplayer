@@ -7969,18 +7969,24 @@ the book is looked at itself, and is never called gone because the list lacks it
 may be halfway, and a piece built by hand has its own event on the way (one that comes later is the same piece again).
 
 A scrap empties a container for every game and lets the gifts in it fall loose, so one piece too many is nothing and one
-wrongly called gone may be somebody's gear. A deleted reference is scrapped at a second look, a second later. One switched
+wrongly called gone may be somebody's gear, or the house the player just built. So it goes by who placed the piece
+(`Origin`). *Our player, by hand:* its scrap has an event of its own, and nothing but the engine's own deleted flag, at two
+looks, calls it gone here. Off, unlinked, not buildable, its ID in our books of friends' copies or drops, not in memory: it
+stays, with one log line that names each part read. Another object under its ID is told placed in its stead, but for a
+container, which stays. The audit asks the same book first (`Compare::Keeps`), as it judges by the same signs over the same
+10 s. *Built before the session* (the walk): the same, but one not in memory is the audit's to judge. *A script* (this look
+found it): the rules below. The price: a piece placed by hand that a mod takes away without an event, and whose deletion no
+look catches, stays for the friends until the host's next load.
+
+What a script placed: a deleted reference is scrapped at a second look, a second later. One switched
 off or linked to no workbench may be a script's pause in a rebuild: it is scrapped once it was so at both looks 10 s apart
 and still is as the round ends.
-A container (`CONT`) never is: it stays reported until it is deleted, and one log line says so. Nor is a piece never seen
-standing since it was reported: its placed event was taken at its word, so a look that reads it as off or unlinked from the
-first time on has seen no change, and in a new settlement (under 10 pieces) no brake would hold the scrap back. It stays
-until it is deleted, or seen standing first. An object our own check calls nothing workshop mode builds (`Buildable`: the
+A container (`CONT`) never is: it stays reported until it is deleted, and one log line says so. An object our own check calls nothing workshop mode builds (`Buildable`: the
 Contraptions add-on's two armor racks are actors of a race of their own) is refused by friends' games by the same check, so
 it is not reported placed at all (`BuiltWalk::Tells`), nor shown while it is held, and the log names its base once. Any
 other piece that isn't told to the others, or of which a friend's game makes no copy, leaves a line with the reason in the
 log of the game that refuses it, one for each reason and workbench a minute (`PieceRefusals`). If more than half of a
-settlement's pieces (10 or more, containers counted) are switched off or unlinked in one round, none of them is reported, and the next round
+settlement's pieces (10 or more, those that stay counted) are switched off or unlinked in one round, none of them is reported, and the next round
 looks again; deleted ones aren't held up. A piece not in memory is handed to `WorkshopAudit` (above), which tells "gone"
 from "not loaded", but for a container, which stays unless it was seen deleted before. One with no parent cell is on its way
 out of memory with its area, and says nothing. The engine uses a deleted reference's ID again (`UsedIds.h`): another

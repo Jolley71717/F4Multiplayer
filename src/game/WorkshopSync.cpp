@@ -3097,6 +3097,9 @@ namespace WorkshopSync
 					return true;  // reported since it was put in line (the workshop's own event)
 				}
 				if (ref && bench && !ref->IsDisabled() && !ref->IsDeleted()) {
+					if (!a_piece.late) {
+						compare.Walked(a_piece.ref, ref->GetHandle().get_handle());
+					}
 					if (ReportRef(ref.get(), bench, Protocol::WorkshopOp::kPlaced) && a_piece.late) {
 						SettleLater(ref.get(), bench);  // the script that placed it may move it yet
 					}
@@ -3138,11 +3141,18 @@ namespace WorkshopSync
 			WorkshopAudit::Seen Look(const Protocol::WorkshopItem& a_item)
 			{
 				using WorkshopAudit::Seen;
+				using Keep = BenchCompare::Compare::Keep;
 				if (const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_item.refId) }) {
+					if (!ref->IsDeleted() && compare.Keeps(a_item.refId, ref->GetHandle().get_handle()) == Keep::kStands) {
+						return Seen::kStands;  // the one we reported, whatever its base or our books say
+					}
 					if (ref->IsDeleted() || BaseIdOf(*ref) != a_item.base || IsCopy(ref.get()) || Drops::IsCopyRef(ref->GetFormID())) {
 						return Seen::kGone;  // the ID is something else here now
 					}
 					return Seen::kStands;
+				}
+				if (compare.Keeps(a_item.refId, 0) == Keep::kUnseen) {
+					return Seen::kUnseen;  // our player placed it: its scrap has its own event
 				}
 				// A piece that isn't persistent is in memory only while the cell it was built in is loaded, and one moved
 				// since keeps that cell: missing means gone only with every cell around its spot loaded long enough to have
@@ -3299,6 +3309,7 @@ namespace WorkshopSync
 					look.seen = Seen::kBusy;  // (a templated turret whose templates can't be followed now)
 				} else if (ref->IsDeleted() || IsCopy(ref.get()) || Drops::IsCopyRef(a_id)) {
 					look.seen = Seen::kDeleted;
+					look.deleted = ref->IsDeleted();
 				} else if (!ref->GetParentCell()) {
 					look.seen = Seen::kBusy;  // its cell is unloading: found by its ID for a moment yet, with no cell
 				} else {
@@ -3317,7 +3328,7 @@ namespace WorkshopSync
 			{
 				if (staysSaid++ < 64) {
 					REX::INFO("WorkshopSync: {} {:08X} reads as off, unlinked, changed or not in memory, but not deleted: it stays for the others. {}",
-						Container(a_item) ? "container" : "piece never seen standing", a_item.refId, StateOf(a_item, a_handle));
+						Container(a_item) ? "container" : "piece", a_item.refId, StateOf(a_item, a_handle));
 				}
 			}
 
