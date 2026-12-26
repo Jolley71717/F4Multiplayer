@@ -346,7 +346,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "host.err_opening_unnamed", {}, "you can host once your new character has a name" },
 		{ "host.err_port", { { "port", 7779 } }, "could not host on port 7779" },
 		{ "host.err_allowed", {}, "none of the allowed addresses (sAllowedAddresses in F4Multiplayer.ini) can be read: correct them, or leave the setting empty to let every address join" },
-		{ "back.ask", {}, "This is an earlier save. Your shared world has moved on since then. Carry on with the shared world as it is now, or go back to how it was at this save? Your friends keep what they have and what they put away." },
+		{ "back.ask", {}, "Your shared world has moved on since this save was made. Carry on with the shared world as it is now, or go back to how it was at this save? Your friends keep what they have and what they put away." },
 		{ "back.ask_pieces", { { "n", 3 } }, "3 of the pieces built at your settlements since then will be gone." },
 		{ "back.carry_on", {}, "Carry on" },
 		{ "back.go_back", {}, "Go back" },

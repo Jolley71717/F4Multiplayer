@@ -8873,6 +8873,7 @@ void Server::Run()
 						// The host's game going: it may be quitting, so what it did is written now.
 						if (it->second.local && it->second.welcomed) {
 							saveRequested = true;
+							keepCopies(Clock::now());  // the copy of a save made just before, whose moment came: none is written once they are gone
 						}
 						const bool wasAwaiting = it->second.awaiting;
 						leave(it->second);
@@ -9084,6 +9085,9 @@ void Server::Run()
 		}
 	}
 	keepCopies(Clock::now());  // (a save just before the game quit)
+	if (!copiesOwed.empty()) {
+		log(std::format("server: {} saves have no copy of the session: hosting stopped before the host's last moves were in", copiesOwed.size()));
+	}
 	// One last try, whatever the wait: the file may be free again by now.
 	if (!saveSession(true)) {
 		log("server: could not save the session when the server stopped; the last save that worked is what it keeps");

@@ -4681,14 +4681,18 @@ A host who loads an earlier save of the same character used to meet a session th
 key, in `F4Multiplayer.<character>.<key>.sessioncopy` beside the kept file. The save's co-save names the key (record `BACK`,
 version 1, eight bytes; an older build skips it, an older save has none). The server thread writes the copy, so the save doesn't
 wait. It writes it only after the host's last moves have reached it (`Server::KeepCopy` waits for a marker sent behind them, 10 s at
-most, else that save has no copy). A copy has a header, a checksum and the bytes of the kept file's own format, so it needs no
-layout of its own. A save played on without hosting carries the loaded save's key on.
+most, else that save has no copy). When the host's game goes right after a save, the copy whose marker came is written before its
+player is let go. A copy has a header, a checksum and the bytes of the kept file's own format, so it needs no layout of its own. A
+save played on without hosting carries the loaded save's key on. A save made after hosting stopped, in the world that was hosted,
+gets a copy of the kept file as it stands (`KeepStopped`). It gets none while the world is in a friend's session.
 
-**The question.** As hosting starts, `SessionBack::Look` wants all of these, or it carries on without a word. The loaded save names
-a readable copy of this character, that copy isn't the character's newest (which is a normal continue), and going back would change
-something a player sees (`Differs`: not the time of day, nor where a can rolled). Then the game's own message box asks, with nothing
-hosted behind it. Hosting waits 120 s at most and then carries on, and a load drops the question. A load in the middle of hosting
-never asks.
+**The question.** As hosting starts, `SessionBack::Look` wants both of these, or the session carries on. The loaded save names
+a readable copy of this character, and going back would change something a player sees (`Differs`: not the time of day, nor where a
+can rolled, nor what only friends moved). It doesn't matter whether the copy is the newest one. A host who saved, played on without
+saving and loads that save is behind the session too, and so is one whose game crashed. A normal continue finds nothing changed.
+Then the game's own message box asks, with nothing hosted behind it. Hosting waits 120 s at most and then carries on, and a load
+drops the question. A load in the middle of hosting never asks, and neither does hosting again in that world until the next load.
+Each time no question comes, the log says why in one line.
 
 **What goes back.** `SessionBack::Merge` makes the new session of the two:
 
@@ -4711,8 +4715,11 @@ container that was scrapped since goes back to that friend.
 kept ones, the host isn't in it, or the undoing doesn't fit (60,000 changes, 512 stacks given back).
 
 **Changing the files.** The new session is written to `<file>.back` first, then the kept one is set aside (`SetEarlierAside`), then the
-new one takes its place. A stop in between is ended by `SessionBack::Finish` at the next start. The copy gone back to becomes the
-newest, so loading that save again is a normal continue. Copies go when their save is written over or deleted, and past 100 files or
+new one takes its place. A stop in between is ended by `SessionBack::Finish` at the next start. The save's copy is written anew as
+the merged session, and becomes the newest. So loading that save again finds nothing changed, and going back to it later undoes and
+gives back only what came after. With the old copy friends would be given the same things again. The new copy also says how many of
+its container changes the save itself has (`Info::own`, header version 2, which an older build doesn't read and carries on). `Merge`
+needs that to tell the host's game about friends' moves since the save when a container stands again. Copies go when their save is written over or deleted, and past 100 files or
 256 MB the oldest go. A saves folder that holds none of the known saves is taken for the wrong one, and then only the two limits count.
 
 **A friend who is further along.** Their save keeps its finished quests. Joining sends no baseline of them, so the session isn't
