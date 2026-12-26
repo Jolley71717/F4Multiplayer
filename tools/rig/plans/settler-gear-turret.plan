@@ -1,0 +1,161 @@
+# settler-gear-turret.plan: two player reports on 0.40.0 (GitHub #1289 and #1291) and a turret's repair, without other mods.
+# 1. #1291: the host makes a settler (the game's own CreateActor, as a recruitment beacon does) and puts a vault suit on it. The friend's
+#    copy must wear what the host's settler wears: as it came, in the suit, after a save, and after the friend loads that save. The
+#    friend's trade window takes nothing out of it, so nobody has the suit twice.
+# 2. #1289: a turret of the host's own is the control. One the friend places must be built by the host's game, and picked up by the host.
+# 3. That turret goes down in the host's game: it is down for the friend, whose Repair raises it in both. Then the friend scraps it.
+# Set-up by console or the dev channel, said so: Sanctuary SetOwnedByPlayer, the settler, the suit (additem, equipitem), Codsworth out of
+# the way, the turrets (wsreport place), the turret down (wsdamage wreck), the workbench's materials, the look (turnto). The host's
+# grab is the pad's A, since a locked PC takes no keys.
+# Not checked here: the build menu, a friend dressing the host's settler (not built), a turret shot down.
+
+title  A settler's clothes and a friend's turret, as the host and the friend see and change them
+pr     1294
+cell   SanctuaryExt
+restore latest
+timeline both '(Spawns: (sharing|placed)|NpcSync: .*(settler|roll)|Equipment: .*settler|WorkshopSync: .*(grab|copy|turret|request))'
+
+step setup
+run repro/settle-trace.sh setup
+expect exit 0
+run repro/settle-trace.sh free
+dc host console 0001CA7D.setpos x -78000 -- set-up: Codsworth out of the way of the looks below
+dc host console 0001CA7D.setpos y 88000
+run walkto.sh host 000250FE 1 400 90
+run walkto.sh vm 000250FE 1 600 90
+
+step settler
+dc host console cqf WorkshopParent "WorkshopParentScript.CreateActor" 000250FE -- set-up: a settler as the beacon's recruit is made
+waitfor host 'Spawns: sharing FF[0-9A-F]{6} .*our settler of workbench 000250FE' 60
+log S host 'Spawns: sharing (FF[0-9A-F]{6}) .*our settler of workbench 000250FE'
+waitfor vm 'Spawns: placed FF[0-9A-F]{6} .*as our copy of player 1.s $S' 60
+log C vm 'Spawns: placed (FF[0-9A-F]{6}) .*as our copy of player 1.s $S'
+set W host 'gear $S' ' worn=([0-9A-F,]+)'
+until vm 'gear $C' 'local=[0-9A-F]{8} .* worn=$W carried' 15 -- the copy wears what the host's new settler wears
+wait 2
+enduntil
+
+step suit
+dc host console $S.additem 0001EED7 1 -- set-up: the Vault 111 suit, as the trade window gives it
+wait 1
+dc host console $S.equipitem 0001EED7
+until host 'gear $S' 'worn=[0-9A-F,]*0001EED7' 8 -- the host's settler wears the suit
+wait 1
+enduntil
+set W2 host 'gear $S' ' worn=([0-9A-F,]+)'
+until vm 'gear $C' 'local=[0-9A-F]{8} .* worn=$W2 carried' 15 -- and so does the friend's copy
+wait 2
+enduntil
+
+step trade
+dc vm console $C.openactorcontainer 1 -- the friend's trade window on the copy
+until vm 'menus' 'ContainerMenu' 10
+wait 1
+enduntil
+wait 2
+dc vm pad button a 120 -- takes the first thing in the list
+wait 2
+dc vm pad button a 120
+wait 2
+expect vm has 'Equipment: a move (out of|into) the container menu.s $C refused: our copy of the host.s settler'
+dc vm pad button b 120
+wait 3
+dc vm gear $C
+expect reply 'local=[0-9A-F]{8} .* worn=$W2 carried' -- it still wears all of it
+
+step save
+dc vm console save F4MPRigSettlerGear -- a throwaway friend's save
+wait 10
+until vm 'gear $C' 'local=[0-9A-F]{8} .* worn=$W2 carried' 20 -- the suit is on again after the save
+wait 2
+enduntil
+load vm F4MPRigSettlerGear
+need vm 'net status' 'status=joined' rejoin
+waitfor vm 'Spawns: placed FF[0-9A-F]{6} .*as our copy of player 1.s $S' 90
+log C2 vm 'Spawns: placed (FF[0-9A-F]{6}) .*as our copy of player 1.s $S'
+until vm 'gear $C2' 'local=[0-9A-F]{8} .* worn=$W2 carried' 25 -- and after the load
+wait 2
+enduntil
+dc host gear $S
+expect reply ' worn=$W2 ' -- the host's settler wears what it wore
+
+step host-turret
+dc host workshop enter
+until host workshop 'menu=true' 10
+wait 2
+enduntil
+dc host menu MessageBoxMenu hide
+set OWN host 'wsreport place 000B3036 000250FE quiet' '([0-9A-F]{8})'
+until host 'refinfo $OWN' '3d=true' 10
+wait 1
+enduntil
+dc host wsfinish $OWN 000250FE
+run repro/settle-trace.sh watch host $OWN
+expect exit 0 -- the control: workshop mode highlights the host's own turret
+dc host pad button a 120
+wait 2
+dc host workshop
+expect reply 'held=$OWN' -- and picks it up
+dc host pad button b 120
+wait 3
+dc host wsscrap $OWN engine -- out of the way
+wait 2
+
+step friend-turret
+run walkto.sh vm 000250FE 1 400 90
+set FT vm 'wsreport place 000B3036 000250FE' '([0-9A-F]{8})'
+waitfor vm 'WorkshopSync: our $FT .* is the host.s piece now: adopted as our copy' 40
+log HT vm 'our $FT .* adopted as our copy of player [0-9]+.s ([0-9A-F]{8}) at workbench'
+until host 'refinfo $HT' '3d=true' 10
+wait 1
+enduntil
+run repro/settle-trace.sh watch host $HT
+expect exit 0 -- workshop mode highlights the friend's turret for the host
+dc host pad button a 120
+wait 2
+dc host workshop
+expect reply 'held=$HT' -- and picks it up
+dc host pad button b 120
+wait 3
+dc host workshop exit
+wait 3
+
+step repair
+dc host wsdamage $HT
+expect reply 'destroyed=0 .*turret=1'
+dc host console 000250FE.additem 000731A4 20 -- set-up: materials in the workbench
+dc host console 000250FE.additem 0006907E 5
+dc host console 000250FE.additem 0006907B 5
+dc host console 000250FE.additem 001BF732 5
+dc host console 000250FE.additem 00069081 5
+dc host console 000250FE.additem 0006907C 5
+dc host wsdamage cost $HT
+expect reply 'payable=1'
+dc host wsdamage wreck $HT -- set-up: down as the engine's damage leaves one
+expect reply 'destroyed=1 '
+until vm 'wsdamage $FT' ' destroyed=1 .*turret=1' 10 -- the friend's copy is down too
+wait 1
+enduntil
+run repro/settle-trace.sh enter vm
+expect exit 0
+run repro/settle-trace.sh watch vm $FT
+expect exit 0
+dc vm pad button a 120 -- the friend's Repair
+waitfor host 'WorkshopSync: our $HT .* repaired for player [0-9]+.s request' 15
+until host 'wsdamage $HT' ' destroyed=0 .*turret=1' 5 -- up again in the host's game
+wait 1
+enduntil
+until vm 'wsdamage $FT' ' destroyed=0 .*turret=1' 10 -- and in the friend's
+wait 1
+enduntil
+
+step scrap
+run repro/settle-trace.sh scrap vm $FT
+expect exit 0
+expect host count 'WorkshopSync: our $HT .* scrapped for player' == 1 -- once, its materials in the host's workbench
+dc host refinfo $HT
+expect reply '(deleted=true|disabled=true|^no |^error)'
+dc vm refinfo $FT
+expect reply '(deleted=true|disabled=true|^no |^error)'
+
+final
