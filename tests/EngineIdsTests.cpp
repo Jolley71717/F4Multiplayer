@@ -381,7 +381,10 @@ namespace
 			// C7, its ModRM byte and one more before the number: a one-byte offset, or a SIB byte with no offset. With both, the
 			// number starts a byte later, and what is read here is the offset and a line number (2317872 once, from [rsp+30h]).
 			const bool store = three == 0xC7 && ((two >> 6 == 1 && (two & 7) != 4) || (two >> 6 == 0 && (two & 7) == 4));
-			if ((one >= 0xB8 && one <= 0xBF) || two == 0xC7 || store || (i % 8 == 0 && At<std::uint32_t>(bytes, i + 4) == 0)) {
+			// C7 stores a number only with 0 in its ModRM byte's reg field. A call after an instruction that ends in C7 (movaps xmm0, xmm7)
+			// has E8 there, and its distance was an ID's number once (2196504).
+			const bool plain = two == 0xC7 && (one & 0x38) == 0;
+			if ((one >= 0xB8 && one <= 0xBF) || plain || store || (i % 8 == 0 && At<std::uint32_t>(bytes, i + 4) == 0)) {
 				found.insert(value);
 			}
 		}

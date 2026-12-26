@@ -507,10 +507,11 @@ TEST("session back: asked for an earlier save only, and going back sets the kept
 {
 	Kept kept;
 	CHECK(!kept.Look(0));    // a save from before the feature
-	CHECK(!kept.Look(0xB));  // the newest: a normal continue, however far the session went on
-	CHECK(kept.why.empty());
+	CHECK(kept.why.contains("no copy"));
+	CHECK(!kept.Look(0xB));  // the newest, with nothing done since: a normal continue
+	CHECK(kept.why.contains("nothing a player sees"));  // each silent outcome says its reason
 	CHECK(!kept.Look(0xC));
-	CHECK(!kept.why.empty());  // its copy is gone: said in the log, carried on
+	CHECK(kept.why.contains("gone or can't be read"));  // said in the log, carried on
 	const auto offer = kept.Look(0xA);
 	REQUIRE(offer);
 
@@ -522,7 +523,6 @@ TEST("session back: asked for an earlier save only, and going back sets the kept
 	CHECK(!std::filesystem::exists(SessionBack::Waiting(kept.file)));
 	// That save is the one played on now: loading it again is a normal continue, and the later one is an earlier branch.
 	CHECK(!kept.Look(0xA));
-	CHECK(kept.why.empty());
 	CHECK(kept.Look(0xB));
 }
 
@@ -531,7 +531,126 @@ TEST("session back: the same content as the kept session is not asked about")
 	Kept kept;
 	kept.Copy(0xC);  // 0xB and 0xC are the same
 	CHECK(!kept.Look(0xB));
-	CHECK(kept.why.empty());
+}
+
+TEST("session back: played on without saving, the newest save is asked about too, and once only")
+{
+	Kept kept;
+	kept.now.deadActors.push_back(RAIDER2 + 1);
+	kept.now.refStates.push_back({ .refId = CHEST, .open = 1, .locked = 0 });
+	REQUIRE(SessionFile::Save(kept.file, kept.now));  // killed and unlocked after the last save, which is 0xB
+	const auto offer = kept.Look(0xB);
+	REQUIRE(offer);
+	REQUIRE(SessionBack::GoBack(*offer, NO_LOG));
+	CHECK(SessionFile::Load(kept.file)->deadActors.size() == 2);
+	CHECK(SessionFile::Load(kept.file)->refStates.empty());
+	CHECK(!kept.Look(0xB));  // nothing differs now
+}
+
+TEST("session back: what only friends moved, and the time of day, are no reason to ask about the newest save")
+{
+	Kept kept;
+	Move(kept.now, FRIEND_ID, { CHEST, STIMPAK, 5 });
+	kept.now.pickedUp.push_back(CHEST + 1);
+	kept.now.pickers.push_back(FRIEND_ID);
+	kept.now.worldTime = Protocol::WorldTime{ .gameHour = 3.0f, .daysPassed = 9.0f };
+	REQUIRE(SessionFile::Save(kept.file, kept.now));
+	CHECK(!kept.Look(0xB));
+}
+
+TEST("session back: going back to one save again and again gives friends their things once")
+{
+	Kept kept;
+	Build(kept.now, HOST_ID, BOX);
+	Move(kept.now, FRIEND_ID, { BOX, STIMPAK, 5, HOST_ID });
+	REQUIRE(SessionFile::Save(kept.file, kept.now));
+	auto offer = kept.Look(0xB);
+	REQUIRE(offer);
+	REQUIRE(SessionBack::GoBack(*offer, NO_LOG));
+	CHECK(GivenBack(*SessionFile::Load(kept.file), FRIEND_ID, STIMPAK) == 5);
+	CHECK(!kept.Look(0xB));
+
+	// Played on, not saved, and back again: only what is new is undone.
+	kept.now = *SessionFile::Load(kept.file);
+	kept.now.deadActors.push_back(RAIDER2 + 1);
+	REQUIRE(SessionFile::Save(kept.file, kept.now));
+	offer = kept.Look(0xB);
+	REQUIRE(offer);
+	REQUIRE(SessionBack::GoBack(*offer, NO_LOG));
+	CHECK(GivenBack(*SessionFile::Load(kept.file), FRIEND_ID, STIMPAK) == 5);
+	CHECK(!kept.Look(0xB));
+}
+
+TEST("session back: a container scrapped after a going back stands again with what friends had put in since the save, told to the host too")
+{
+	Kept kept;
+	Build(kept.now, HOST_ID, BOX);
+	Move(kept.now, HOST_ID, { BOX, STIMPAK, 4, HOST_ID });
+	kept.Copy(0xC);
+	const auto saved = kept.now.containerChanges.size();
+	Move(kept.now, FRIEND_ID, { BOX, AMMO, 20, HOST_ID });
+	Move(kept.now, FRIEND_ID, { BOX, STIMPAK, -4, HOST_ID });
+	kept.now.deadActors.push_back(RAIDER2 + 1);
+	REQUIRE(SessionFile::Save(kept.file, kept.now));
+	for (int time = 0; time < 3; ++time) {
+		const auto offer = kept.Look(0xC);
+		REQUIRE(offer);
+		REQUIRE(SessionBack::GoBack(*offer, NO_LOG));
+		CHECK(!kept.Look(0xC));
+		kept.now = *SessionFile::Load(kept.file);
+		CHECK(InBox(kept.now, HOST_ID, STIMPAK) == 0);
+		CHECK(InBox(kept.now, HOST_ID, AMMO) == 20);
+		CHECK(kept.now.drops.empty());
+		// The host's game loads the save, which has the four, and hears only what friends moved.
+		std::map<std::uint32_t, std::int64_t> hears;
+		for (const auto& change : kept.now.containerChanges | std::views::drop(saved)) {
+			if (change.change.item == Protocol::CONTAINER_EMPTIED) {
+				hears.clear();
+			} else if (change.playerId != HOST_ID) {
+				hears[change.change.item] += change.change.count;
+			}
+		}
+		CHECK(hears == (std::map<std::uint32_t, std::int64_t>{ { STIMPAK, -4 }, { AMMO, 20 } }));
+		Scrap(kept.now, HOST_ID, BOX);
+		REQUIRE(SessionFile::Save(kept.file, kept.now));
+	}
+}
+
+TEST("session back: a copy gone back to reads back with what the save itself has of it, and cut short it is none")
+{
+	TempFolder folder;
+	auto       session = PlayedSession();
+	const auto plain = SessionBack::Write(folder.path, false, { CHARACTER, 0xA1, 5, "Save3_x" }, session);
+	CHECK(SessionBack::Read(folder.path, CHARACTER, 0xA1, false)->info.own == SessionBack::ALL_CHANGES);
+	const auto back = SessionBack::Write(folder.path, false, { CHARACTER, 0xA1, 5, "Save3_x", 0 }, session);
+	CHECK(back == plain + 8);
+	const auto copy = SessionBack::Read(folder.path, CHARACTER, 0xA1, false);
+	REQUIRE(copy);
+	CHECK(copy->info.own == 0);
+	CHECK(copy->info.save == "Save3_x");
+	CHECK(copy->session.containerChanges == session.containerChanges);
+	CHECK(SessionBack::List(folder.path, false).size() == 1);
+	std::filesystem::resize_file(folder.path / SessionBack::FileName(CHARACTER, 0xA1, false), SessionBack::detail::HEADER + 7 + 4);
+	CHECK(!SessionBack::Read(folder.path, CHARACTER, 0xA1, false));
+	CHECK(SessionBack::List(folder.path, false).empty());
+}
+
+TEST("session back: a save made after hosting stopped has a copy of the kept session, and is asked about once hosting moved it on")
+{
+	Kept       kept;
+	const auto there = [](const std::string&) { return true; };
+	CHECK(!SessionBack::KeepStopped(kept.folder.path, false, { CHARACTER, 0xC, 0, "saveC" }, kept.file, 0x1234, 1, there));  // the world is in a friend's session
+	CHECK(!kept.Look(0xC));
+	REQUIRE(SessionBack::KeepStopped(kept.folder.path, false, { CHARACTER, 0xC, 0, "saveC" }, kept.file, kept.now.sessionId, 1, there));
+	CHECK(SessionBack::List(kept.folder.path, false).back().info.key == 0xC);
+	CHECK(!kept.Look(0xC));
+	kept.now.deadActors.push_back(RAIDER2 + 1);
+	REQUIRE(SessionFile::Save(kept.file, kept.now));
+	CHECK(kept.Look(0xC));
+	std::filesystem::remove(kept.file);
+	CHECK(!kept.Look(0xC));
+	CHECK(kept.why.contains("no session is kept"));
+	CHECK(!SessionBack::KeepStopped(kept.folder.path, false, { CHARACTER, 0xD, 0, "saveD" }, kept.file, kept.now.sessionId, 1, there));
 }
 
 TEST("session back: a full disk changes nothing, and a stop in the middle is ended at the next start")
@@ -572,8 +691,10 @@ TEST("session back: a save's key is its own copy's while hosting, the loaded sav
         return read.ToAsk();
 	};
 	CHECK(world.Save().empty());
+	CHECK(!world.Hosted());
 	world.Saving(0x11);
 	world.Hosting();
+	CHECK(world.Hosted());
 	CHECK(saved() == 0x11);
 	CHECK(saved() == 0);  // a save without a copy, hosting or after it
 
@@ -667,6 +788,97 @@ TEST("session back: a save's copy is written once the host's last moves are in, 
 	f.Advance(11s);
 	CHECK(f.LoggedSoon("the save has no copy of the session"));
 	CHECK(SessionBack::List(folder.path, false).size() == 1);
+}
+
+TEST("session back: a save made just before the host's game goes has its copy, and one hosting stopped too soon for is said")
+{
+	TempFolder      folder;
+	Server::Options options;
+	options.hostIdentity = HOST;
+	options.sessionFile = (folder.path / "kept.session").string();
+	Fixture f{ options };
+	REQUIRE(JoinHost(f, HOST_PEER));
+	f.HoldClock();  // no tick comes between the host's last packet and its going
+	AskCopy(f, folder.path, 1, 1);
+	f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::ContainerChange{ CHEST, STIMPAK, -2 }, MT::kReportContainer));
+	f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::HostInfoRequest{}));
+	f.fake->Drop(HOST_PEER);
+	REQUIRE(f.LoggedSoon("a copy of the session is kept with the save"));
+	const auto copy = SessionBack::Read(folder.path, CHARACTER, 1, false);
+	REQUIRE(copy);
+	CHECK(copy->session.containerChanges.size() == 1);
+
+	AskCopy(f, folder.path, 2, 1);  // never heard
+	f.server.Stop();
+	CHECK(f.Logged("1 saves have no copy of the session"));
+	CHECK(SessionBack::List(folder.path, false).size() == 1);
+}
+
+TEST("session back: a save loaded while hosting is compared by the server, with the session as it is then")
+{
+	TempFolder      folder;
+	Server::Options options;
+	options.hostIdentity = HOST;
+	options.sessionFile = (folder.path / "kept.session").string();
+	Fixture f{ options };
+	REQUIRE(JoinHost(f, HOST_PEER));
+	const auto check = [&](std::uint64_t a_key) {
+		f.server.CheckBack({ folder.path, false, CHARACTER, a_key });
+		std::optional<std::pair<std::uint64_t, bool>> answer;
+		for (int i = 0; i < 6000 && !answer; ++i) {
+			answer = f.server.TakeBackAnswer();
+			std::this_thread::sleep_for(5ms);
+		}
+		REQUIRE(answer);
+		CHECK(answer->first == a_key);
+		CHECK(!f.server.TakeBackAnswer());  // given once
+		return answer->second;
+	};
+	AskCopy(f, folder.path, 1, 1);
+	f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::HostInfoRequest{}));
+	REQUIRE(f.LoggedSoon("a copy of the session is kept with the save"));
+	CHECK(!check(1));  // nothing done since
+	CHECK(f.Logged("nothing a player sees has changed"));
+	CHECK(!check(7));  // its copy is gone: hosting again could not ask either
+	f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::ContainerChange{ CHEST, STIMPAK, -2 }, MT::kReportContainer));
+	Sync(f, HOST_PEER);
+	CHECK(check(1));
+}
+
+TEST("session back: a load while hosting tells the host how to go back once for each hosted session, and only when it would change something")
+{
+	SessionBack::LoadNotice notice;
+	notice.Hosting();
+	CHECK(!notice.OnLoad(0));  // a save with no copy: hosting again would not ask either
+	CHECK(notice.OnLoad(0xA));
+	CHECK(!notice.OnAnswer(0xA, false));  // nothing differs: no notice, and the next load is looked at
+	CHECK(notice.OnLoad(0xA));
+	CHECK(notice.OnLoad(0xB));  // loaded again before the answer
+	CHECK(!notice.OnAnswer(0xA, true));
+	CHECK(notice.OnAnswer(0xB, true));
+	CHECK(!notice.OnAnswer(0xB, true));
+	CHECK(!notice.OnLoad(0xB));  // reloading after a death: told already
+	CHECK(!notice.OnAnswer(0xB, true));
+	notice.Hosting();
+	CHECK(notice.OnLoad(0xB));
+	CHECK(notice.OnAnswer(0xB, true));
+}
+
+TEST("session back: what the notice says works: stopped, the same save loaded again and hosted, the question comes")
+{
+	Kept                      kept;
+	SessionBack::World        world;
+	std::vector<std::uint8_t> record;
+	SessionBack::detail::Put(record, std::uint64_t{ 0xA });
+	world.Hosting();
+	world.Loaded(record);
+	world.Started(true);
+	CHECK(world.LoadedKey() == 0xA);
+	CHECK(kept.Look(world.LoadedKey()));  // as the server compares: the notice comes
+	CHECK(world.ToAsk() == 0);            // hosting stopped and started again without a load: no question
+	world.Loaded(record);
+	world.Started(false);  // stopped and loaded again
+	CHECK(kept.Look(world.ToAsk()));
 }
 
 TEST("session back: hosted after going back, a friend is given what their container held, once, and the host's undone take is undone for them")

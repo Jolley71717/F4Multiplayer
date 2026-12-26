@@ -45,6 +45,7 @@ namespace SessionBack
 
 	inline constexpr std::uint32_t MAGIC = 0x42504D46;  // "FMPB"
 	inline constexpr std::uint16_t VERSION = 1;
+	inline constexpr std::uint16_t VERSION_BACK = 2;  // a copy gone back to: Info::own follows the save's name
 	inline constexpr std::string_view EXTENSION = ".sessioncopy";
 	inline constexpr std::size_t   MAX_SAVE_NAME = 512;
 	inline constexpr std::size_t   MAX_COPIES = 100;
@@ -52,6 +53,7 @@ namespace SessionBack
 	inline constexpr std::size_t   MAX_RETURNS = 512;       // stacks given back to friends at once
 	inline constexpr std::size_t   MAX_CHANGES = 60000;     // Server::Options::maxWorldEntries
 	inline constexpr std::uint64_t NO_CHARACTER = ~0ull;    // the giver's world of what is given back: no world's, so no record takes it back
+	inline constexpr std::uint64_t ALL_CHANGES = ~0ull;     // Info::own of a copy never gone back to
 
 	// ---- the copies' files -------------------------------------------------------------------------------------------
 
@@ -61,6 +63,9 @@ namespace SessionBack
 		std::uint64_t key = 0;
 		std::uint64_t made = 0;  // nanoseconds, and always past every other copy's (NextMade)
 		std::string   save;      // the save's file name without its extension
+		// How many of the copy's container changes the save itself has. All of them, until the session goes back to the copy: from
+		// then on the copy is the session as it was right after (GoBack), whose later changes the save's world hasn't had.
+		std::uint64_t own = ALL_CHANGES;
 	};
 
 	struct Copy
@@ -137,13 +142,20 @@ namespace SessionBack
 			Put(ids, a_info.key);
 			Put(ids, a_info.made);
 			ids.insert(ids.end(), a_info.save.begin(), a_info.save.end());
+			if (a_info.own != ALL_CHANGES) {
+				Put(ids, a_info.own);
+			}
 			return Sum(Sum(0xCBF29CE484222325ull, ids), a_session);
 		}
 
 		inline std::optional<Head> ReadHead(std::span<const std::uint8_t> a_bytes)
 		{
 			std::size_t at = 0;
-			if (a_bytes.size() < HEADER || Get<std::uint32_t>(a_bytes, at) != MAGIC || Get<std::uint16_t>(a_bytes, at) != VERSION) {
+			if (a_bytes.size() < HEADER || Get<std::uint32_t>(a_bytes, at) != MAGIC) {
+				return std::nullopt;
+			}
+			const auto version = Get<std::uint16_t>(a_bytes, at);
+			if (version != VERSION && version != VERSION_BACK) {
 				return std::nullopt;
 			}
 			Head head;
@@ -157,7 +169,14 @@ namespace SessionBack
 				return std::nullopt;
 			}
 			head.info.save.assign(reinterpret_cast<const char*>(a_bytes.data()) + at, name);
-			head.size = at + name;
+			at += name;
+			if (version == VERSION_BACK) {
+				if (a_bytes.size() - at < sizeof(std::uint64_t)) {
+					return std::nullopt;
+				}
+				head.info.own = Get<std::uint64_t>(a_bytes, at);
+			}
+			head.size = at;
 			return head;
 		}
 
@@ -184,9 +203,9 @@ namespace SessionBack
 		}
 		const auto                session = SessionFile::Encode(a_session);
 		std::vector<std::uint8_t> bytes;
-		bytes.reserve(detail::HEADER + a_info.save.size() + session.size());
+		bytes.reserve(detail::HEADER + a_info.save.size() + sizeof(a_info.own) + session.size());
 		detail::Put(bytes, MAGIC);
-		detail::Put(bytes, VERSION);
+		detail::Put(bytes, a_info.own == ALL_CHANGES ? VERSION : VERSION_BACK);
 		detail::Put(bytes, a_info.character);
 		detail::Put(bytes, a_info.key);
 		detail::Put(bytes, a_info.made);
@@ -194,6 +213,9 @@ namespace SessionBack
 		detail::Put(bytes, detail::SumOf(a_info, session));
 		detail::Put(bytes, static_cast<std::uint16_t>(a_info.save.size()));
 		bytes.insert(bytes.end(), a_info.save.begin(), a_info.save.end());
+		if (a_info.own != ALL_CHANGES) {
+			detail::Put(bytes, a_info.own);
+		}
 		bytes.insert(bytes.end(), session.begin(), session.end());
 
 		const auto                  path = a_folder / FileName(a_info.character, a_info.key, a_dev);
@@ -253,7 +275,7 @@ namespace SessionBack
 			if (!IsOurs(name, a_dev)) {
 				continue;
 			}
-			const auto head = detail::ReadHead(detail::ReadBytes(it->path(), detail::HEADER + MAX_SAVE_NAME));
+			const auto head = detail::ReadHead(detail::ReadBytes(it->path(), detail::HEADER + MAX_SAVE_NAME + sizeof(std::uint64_t)));
 			std::error_code sizeError;
 			const auto      size = std::filesystem::file_size(it->path(), sizeError);
 			if (head && !sizeError && name == FileName(head->info.character, head->info.key, a_dev)) {
@@ -347,9 +369,9 @@ namespace SessionBack
 	}
 
 	// The session as it is after going back: a_copy's world with a_current's people, gifts and friends' own things. None with
-	// a_why when it can't be done safely; the session then carries on. a_nonce: a random number that isn't 0.
+	// a_why when it can't be done safely; the session then carries on. a_nonce: a random number that isn't 0. a_own: Info::own.
 	[[nodiscard]] inline std::optional<Merged> Merge(const Snapshot& a_copy, const Snapshot& a_current, std::uint64_t a_hostIdentity, const std::function<std::uint64_t()>& a_nonce,
-		std::string& a_why, std::size_t a_mostChanges = MAX_CHANGES)
+		std::string& a_why, std::size_t a_mostChanges = MAX_CHANGES, std::uint64_t a_own = ALL_CHANGES)
 	{
 		using detail::Key;
 		const auto refuse = [&](std::string_view a_text) {
@@ -588,6 +610,23 @@ namespace SessionBack
 			return items;
 		};
 
+		// What friends moved in a piece after the save, in a copy gone back to before (Info::own): what the host's game hears of it there.
+		const auto friendsSinceSave = [&](const Key& a_key) {
+			Items items;
+			for (auto i = (std::min<std::uint64_t>)(a_own, then); i < then; ++i) {
+				const auto& [index, player, change] = a_copy.containerChanges[static_cast<std::size_t>(i)];
+				if (!Protocol::IsBuiltHolder(change) || Key{ change.builder, change.container } != a_key) {
+					continue;
+				}
+				if (change.item == Protocol::CONTAINER_EMPTIED) {
+					items.clear();
+				} else if (player != host) {
+					items[change.item] += change.count;
+				}
+			}
+			return items;
+		};
+
 		std::vector<std::pair<Key, Items>> contents;  // told once the log is whole
 		// (A piece only machines moved things in since has no numbered change.)
 		for (const auto& key : toldThen) {
@@ -645,10 +684,19 @@ namespace SessionBack
 				if (stood) {
 					// It stands again as in the copy. The host's save has what it held, so that is told as the host's; what friends moved in
 					// it before it went is before its emptying, where the host's game no longer takes it, so it is told anew.
-					for (const auto& [item, count] : held(stockThen, key)) {
-						add(host, { key.second, item, 0, key.first }, count);
+					// In a copy gone back to before, what friends moved between the save and that going back is not in the save either.
+					auto friends = friendsSinceSave(key);
+					auto saves = held(stockThen, key);
+					for (const auto& [item, count] : friends) {
+						saves[item] -= count;
 					}
 					for (const auto& [item, count] : othersOf(stretches[0])) {
+						friends[item] += count;
+					}
+					for (const auto& [item, count] : saves) {
+						add(host, { key.second, item, 0, key.first }, count);
+					}
+					for (const auto& [item, count] : friends) {
 						add(0, { key.second, item, 0, key.first }, count);
 					}
 				}
@@ -732,38 +780,57 @@ namespace SessionBack
 
 	// ---- as hosting starts -------------------------------------------------------------------------------------------
 
+	struct Change
+	{
+		Info   info;  // as the copy is written once gone back to
+		Merged merged;
+	};
+
+	// What going back from a_kept to the save's copy (a_key) would make of the session, if that changes something a player sees.
+	// None with a_why, for the log, and never empty then.
+	[[nodiscard]] inline std::optional<Change> Compare(const std::filesystem::path& a_folder, bool a_dev, std::uint64_t a_character, std::uint64_t a_key, const Snapshot& a_kept,
+		std::uint64_t a_hostIdentity, const std::function<std::uint64_t()>& a_nonce, std::string& a_why)
+	{
+		auto copy = Read(a_folder, a_character, a_key, a_dev);
+		if (!copy) {
+			a_why = "the save's copy of the session is gone or can't be read";
+			return std::nullopt;
+		}
+		auto merged = Merge(copy->session, a_kept, a_hostIdentity, a_nonce, a_why, MAX_CHANGES, copy->info.own);
+		if (!merged) {
+			return std::nullopt;
+		}
+		if (!Differs(a_kept, *merged)) {
+			a_why = "nothing a player sees has changed since the save";
+			return std::nullopt;
+		}
+		copy->info.own = (std::min<std::uint64_t>)(copy->info.own, copy->session.containerChanges.size());
+		return Change{ std::move(copy->info), std::move(*merged) };
+	}
+
 	struct Offer
 	{
 		std::filesystem::path folder;
 		std::filesystem::path session;  // the kept session's file
 		bool                  dev = false;
-		Info                  info;
+		Info                  info;    // as the copy is written once gone back to
 		Merged                merged;
 	};
 
-	// What the host is to be asked about, if anything: the loaded save has a copy (a_key) of this character's session, it isn't
-	// the newest one (a normal continue), and going back to it would change something. a_why: why not, for the log ("" for the
-	// everyday reasons).
+	// What the host is to be asked about, if anything: the loaded save has a copy (a_key) of this character's session, and going
+	// back to it would change something a player sees. Whether it is the newest copy doesn't matter: a host who played on without
+	// saving and loads their last save is behind the session too. a_why: why not, for the log, and never empty then.
 	[[nodiscard]] inline std::optional<Offer> Look(const std::filesystem::path& a_folder, bool a_dev, std::uint64_t a_character, std::uint64_t a_key, const std::filesystem::path& a_session,
 		std::uint64_t a_hostIdentity, const std::function<std::uint64_t()>& a_nonce, std::string& a_why)
 	{
 		a_why.clear();
 		if (a_key == 0) {
+			a_why = "the save has no copy of the session (made before hosting, or by an older version)";
 			return std::nullopt;
 		}
-		const auto copies = List(a_folder, a_dev);
-		std::uint64_t newest = 0;
-		for (const auto& copy : copies) {
-			if (copy.info.character == a_character) {
-				newest = copy.info.key;  // (oldest first)
-			}
-		}
-		if (newest == a_key) {
-			return std::nullopt;
-		}
-		const auto copy = Read(a_folder, a_character, a_key, a_dev);
-		if (!copy) {
-			a_why = "the save's copy of the session is gone or can't be read";
+		std::error_code error;
+		if (!std::filesystem::exists(a_session, error)) {
+			a_why = "no session is kept for this character";
 			return std::nullopt;
 		}
 		const auto kept = SessionFile::Load(a_session);
@@ -771,11 +838,11 @@ namespace SessionBack
 			a_why = "the kept session can't be read";
 			return std::nullopt;
 		}
-		auto merged = Merge(copy->session, *kept, a_hostIdentity, a_nonce, a_why);
-		if (!merged || !Differs(*kept, *merged)) {
+		auto change = Compare(a_folder, a_dev, a_character, a_key, *kept, a_hostIdentity, a_nonce, a_why);
+		if (!change) {
 			return std::nullopt;
 		}
-		return Offer{ a_folder, a_session, a_dev, copy->info, std::move(*merged) };
+		return Offer{ a_folder, a_session, a_dev, std::move(change->info), std::move(change->merged) };
 	}
 
 	[[nodiscard]] inline std::filesystem::path Waiting(const std::filesystem::path& a_session) { return a_session.string() + ".back"; }
@@ -806,7 +873,8 @@ namespace SessionBack
 	}
 
 	// Sets the kept session aside (never deleted) and puts the merged one in its place. False: the kept one stands as it was, or
-	// (the rename alone failed) Finish still has to end it. The copy becomes the newest: loading that save again is a normal continue.
+	// (the rename alone failed) Finish still has to end it. The save's copy becomes the merged session and the newest copy: loading
+	// that save again finds nothing changed, and going back to it later undoes and gives back only what came after this.
 	inline bool GoBack(const Offer& a_offer, const std::function<void(const std::string&)>& a_log)
 	{
 		const auto      waiting = Waiting(a_offer.session);
@@ -822,16 +890,38 @@ namespace SessionBack
 			a_log("the kept session could not be set aside; it carries on");
 			return false;
 		}
+		// Before the last rename, which Finish makes at the next start if it fails now. The copy as it was would give friends their
+		// things a second time, so one that can't be written anew goes, and its save then carries on.
+		auto info = a_offer.info;
+		info.made = NextMade(List(a_offer.folder, a_offer.dev), info.made);
+		if (Write(a_offer.folder, a_offer.dev, info, a_offer.merged.session) == 0) {
+			std::filesystem::remove(a_offer.folder / FileName(info.character, info.key, a_offer.dev), error);
+			a_log("the save's copy of the session could not be written anew; loading that save again carries on");
+		}
 		if (!Finish(a_offer.session)) {
 			a_log("the kept session is set aside, but the one from the save could not take its place yet");
 			return false;
 		}
-		if (auto copy = Read(a_offer.folder, a_offer.info.character, a_offer.info.key, a_offer.dev)) {
-			copy->info.made = NextMade(List(a_offer.folder, a_offer.dev), copy->info.made);
-			(void)Write(a_offer.folder, a_offer.dev, copy->info, copy->session);
-		}
 		a_log(std::format("the session is back at the save's copy {:016X} ({} dead, {} quest stages undone, {} of the host's container moves undone, {} stacks given back to friends, {} settlement pieces gone)",
 			a_offer.info.key, a_offer.merged.session.deadActors.size(), a_offer.merged.undone.size(), a_offer.merged.reversed, a_offer.merged.returned, a_offer.merged.piecesGone));
+		return true;
+	}
+
+	// The copy for a save made after hosting stopped, in the world that was hosted: the kept session as it stands on disk, which
+	// nothing moves on until this character is hosted again. a_saveSession: the session the save's world is in (another one once we
+	// joined a friend). False: that save has no copy.
+	inline bool KeepStopped(const std::filesystem::path& a_folder, bool a_dev, Info a_info, const std::filesystem::path& a_session, std::uint64_t a_saveSession, std::uint64_t a_now,
+		const std::function<bool(const std::string&)>& a_saveExists)
+	{
+		const auto kept = SessionFile::Load(a_session);
+		if (!kept || kept->sessionId == 0 || kept->sessionId != a_saveSession) {
+			return false;
+		}
+		a_info.made = NextMade(List(a_folder, a_dev), a_now);
+		if (Write(a_folder, a_dev, std::move(a_info), *kept) == 0) {
+			return false;
+		}
+		Prune(a_folder, a_dev, a_saveExists);
 		return true;
 	}
 
@@ -862,6 +952,10 @@ namespace SessionBack
 		void Saving(std::uint64_t a_copy) { next = a_copy; }
 		// The key to look for as hosting starts; 0: nothing to ask.
 		[[nodiscard]] std::uint64_t ToAsk() const { return hosted ? 0 : key; }
+		// Whether this world was hosted, or loaded in the middle of hosting: its loaded save's copy says nothing of it any more.
+		[[nodiscard]] bool Hosted() const { return hosted; }
+		// The key the last load brought, whether or not it may be asked about; 0: none.
+		[[nodiscard]] std::uint64_t LoadedKey() const { return key; }
 		// The record of the save being written: its own copy's key, or the loaded save's while nothing was hosted since.
 		[[nodiscard]] std::vector<std::uint8_t> Save()
 		{
@@ -878,6 +972,42 @@ namespace SessionBack
 		std::uint64_t key = 0;
 		std::uint64_t next = 0;
 		bool          hosted = false;
+	};
+
+	// ---- a load in the middle of hosting -------------------------------------------------------------------------------
+
+	// Such a load asks nothing. The host is told how to be asked, when going back to the loaded save would change something a
+	// player sees, and once for each hosted session at most, so reloading after a death doesn't nag. The server's thread compares
+	// (Server::CheckBack), so the load waits for nothing.
+	class LoadNotice
+	{
+	public:
+		// Hosting started: a new hosted session.
+		void Hosting()
+		{
+			told = false;
+			asked = 0;
+		}
+		// A save with a_key was loaded in the middle of hosting. True: the server is to compare.
+		[[nodiscard]] bool OnLoad(std::uint64_t a_key)
+		{
+			asked = told ? 0 : a_key;
+			return asked != 0;
+		}
+		// The server's answer for a_key. True: tell the player now. An answer about a load before the last one counts for nothing.
+		[[nodiscard]] bool OnAnswer(std::uint64_t a_key, bool a_differs)
+		{
+			if (asked == 0 || a_key != asked) {
+				return false;
+			}
+			asked = 0;
+			told = a_differs;
+			return a_differs;
+		}
+
+	private:
+		bool          told = false;
+		std::uint64_t asked = 0;  // the loaded save's key the server compares now
 	};
 
 	// ---- the question ------------------------------------------------------------------------------------------------

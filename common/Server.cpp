@@ -1414,6 +1414,27 @@ void Server::Run()
 		});
 	};
 
+	// The host's game loaded a save in the middle of hosting (CheckBack). It costs this thread about what a save's copy does.
+	const auto checkBack = [&] {
+		const auto check = TakeBackCheck();
+		if (!check) {
+			return;
+		}
+		bool        differs = false;
+		std::string why;
+		try {
+			if (!options.saveSession || sessionContentHash == 0) {
+				why = "the session is not kept";
+			} else {
+				differs = SessionBack::Compare(check->folder, check->dev, check->character, check->key, snapshotNow(), options.hostIdentity, [] { return std::uint64_t{ 1 }; }, why).has_value();
+			}
+		} catch (const std::exception&) {
+			why = "the copy could not be read";  // (what() may have the path)
+		}
+		log(differs ? std::string{ "server: the save loaded while hosting is behind the session" } : std::format("server: the save loaded while hosting needs no notice: {}", why));
+		AnswerBack(check->key, differs);
+	};
+
 	const auto resetWorld = [&] {
 		deadActors.clear();
 		healable.clear();
@@ -8873,6 +8894,7 @@ void Server::Run()
 						// The host's game going: it may be quitting, so what it did is written now.
 						if (it->second.local && it->second.welcomed) {
 							saveRequested = true;
+							keepCopies(Clock::now());  // the copy of a save made just before, whose moment came: none is written once they are gone
 						}
 						const bool wasAwaiting = it->second.awaiting;
 						leave(it->second);
@@ -9067,6 +9089,7 @@ void Server::Run()
 		}
 
 		keepCopies(now);
+		checkBack();  // after them: the loaded save may be one just made
 		// The session goes to disk when it changed (checked every saveInterval), when asked (the host's game
 		// saves, or its connection goes), when a save failed and its wait is over, and when the server stops.
 		if (saveRequested.exchange(false)) {
@@ -9084,6 +9107,9 @@ void Server::Run()
 		}
 	}
 	keepCopies(Clock::now());  // (a save just before the game quit)
+	if (!copiesOwed.empty()) {
+		log(std::format("server: {} saves have no copy of the session: hosting stopped before the host's last moves were in", copiesOwed.size()));
+	}
 	// One last try, whatever the wait: the file may be free again by now.
 	if (!saveSession(true)) {
 		log("server: could not save the session when the server stopped; the last save that worked is what it keeps");
