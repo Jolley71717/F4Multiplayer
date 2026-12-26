@@ -406,6 +406,8 @@ namespace WorkshopSync
 	// that the others hold copies of, or an NPC as any other. One shared as a piece is never shared as a spawn too
 	// (Spawns::Share asks). The main thread.
 	[[nodiscard]] BuiltWalk::ActorPiece PieceActor(RE::Actor& a_actor);
+	// Whether the actor is our copy of a friend's armor rack: nothing goes into it or comes out of it (ArmorRacks.h). Any thread.
+	[[nodiscard]] bool IsFriendsRack(RE::Actor& a_actor);
 	// Whether the spawn our game shares this actor of ours under ends, as it is a piece we reported since (BuiltWalk::EndsSpawn).
 	// The main thread.
 	[[nodiscard]] bool EndsSpawn(RE::Actor& a_actor);

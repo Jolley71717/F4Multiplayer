@@ -7975,8 +7975,7 @@ and still is as the round ends.
 A container (`CONT`) never is: it stays reported until it is deleted, and one log line says so. Nor is a piece never seen
 standing since it was reported: its placed event was taken at its word, so a look that reads it as off or unlinked from the
 first time on has seen no change, and in a new settlement (under 10 pieces) no brake would hold the scrap back. It stays
-until it is deleted, or seen standing first. An object our own check calls nothing workshop mode builds (`Buildable`: the
-Contraptions add-on's two armor racks are actors of a race of their own) is refused by friends' games by the same check, so
+until it is deleted, or seen standing first. An object our own check calls nothing workshop mode builds (`Buildable`) is refused by friends' games by the same check, so
 it is not reported placed at all (`BuiltWalk::Tells`), nor shown while it is held, and the log names its base once. Any
 other piece that isn't told to the others, or of which a friend's game makes no copy, leaves a line with the reason in the
 log of the game that refuses it, one for each reason and workbench a minute (`PieceRefusals`). If more than half of a
@@ -8784,6 +8783,15 @@ and move requests:
   a scripted piece standing (`HasScripts`: a crop's WorkshopObjectScript counts it in that game's workshop scripts, which a
   bare disable would not tell), now said in the log with its reason. Phase 2j (below: pre-placed pieces at host-owned benches, by
   form id, through the host's world) is where the friend's game stops keeping them: the host's report of such a piece is taken out in full.
+- *Armor racks.* The Contraptions add-on's two racks are actors, told from any other by the keyword the engine's own workshop
+  code knows them by: its default object `WorkshopArmorRackKeyword_DO`, found by name (`ArmorRacks.h`), so a mod's mannequin
+  with the keyword counts too, and a settler or a companion never does. Without the add-on's data nothing is a rack. A friend
+  sees an empty copy: what is on a rack is worn gear, is never sent, and must not be there twice. The copy is made without its
+  base's script, which opens the inventory at a press even where activation is blocked, and is held as that script holds the
+  rack each time its area loads (restrained, a ghost, no head tracking, activation blocked: `ArmorRacks::Holds`). A press on it
+  is kept from every script, and an item menu opened on it by any other way moves nothing (`WorkshopSync::IsFriendsRack`). As a
+  robot, a rack stays its builder's own: never asked of the host, and friends don't move, store or scrap it. `wsstatus` counts
+  `armorRacks(copies held pressesKept)`. Not covered: a friend doesn't see the gear on it.
 - *Turrets.* An actor placed from a templated NPC (a Machinegun Turret, 000B3036; a Heavy one, 001167A8) gets a base the
   engine makes at runtime, with `ExtraLeveledCreature` naming the original; a Laser Turret keeps its own. A piece is reported
   and known by `WorkshopApply::ReportedBase`: its own base, or the original when the engine's is a runtime one, so a friend's
