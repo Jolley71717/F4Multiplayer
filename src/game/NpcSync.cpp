@@ -668,7 +668,7 @@ namespace NpcSync
 			if (SaveGuard::LookUp<RE::Actor>(a_mirror.registeredId) == a_mirror.registered) {
 				// What a friend's companion was lent goes back while it is still a mirror, and what it put away of its own goes on
 				// again (CompanionGear.h): no save holds the friend's gear on it.
-				if (loan != loans.end()) {
+				if (loan != loans.end() && CompanionGear::GivesBackAtStop(Spawns::IsSettlerCopy(a_id), a_runnerChanged)) {
 					loanGivenBack += Equipment::GiveBackCompanionGear(a_mirror.registered, loan->second);
 					KeepTakenOnly(loan);
 				}
@@ -1745,7 +1745,7 @@ namespace NpcSync
 			if (!RolledDressable(a_actor, a_id)) {
 				if (rolledOwnSaid.insert(a_id).second) {
 					++rolledOwn;
-					REX::INFO("NpcSync: {:08X} is not dressed to its owner's roll here (a companion's or a settler's: what a player gave it); a friend's companion is lent its gear, any other wears what it carries of its owner's", a_id);
+					REX::INFO("NpcSync: {:08X} is not dressed to its owner's roll here (a companion's or a settler's: what a player gave it); a friend's companion and the host's settler are lent its gear, any other wears what it carries of its owner's", a_id);
 				}
 				return std::nullopt;
 			}
@@ -1779,7 +1779,10 @@ namespace NpcSync
 		// (a corpse here holds no more than theirs).
 		bool LoanEnds(RE::Actor* a_actor, std::uint32_t a_id)
 		{
-			return !Companions::FollowsFriend(a_id) || IsOurCompanion(a_actor) || a_actor->IsDead(false);
+			return !CompanionGear::Lends({ .friendsCompanion = Companions::FollowsFriend(a_id),
+				.hostsSettler = Spawns::IsSettlerCopy(a_id),
+				.ourCompanion = IsOurCompanion(a_actor),
+				.dead = a_actor->IsDead(false) });
 		}
 
 		// The loan given back (its own put on again, the friend's taken out), and the copy dressed again from what it carries
@@ -1863,13 +1866,13 @@ namespace NpcSync
 					continue;
 				}
 				if (LoanEnds(actor, id)) {
-					REX::INFO("NpcSync: {:08X} is a friend's companion no longer, or dead, so what it was lent goes back", id);
+					REX::INFO("NpcSync: {:08X} is a friend's companion or the host's settler no longer, or dead, so what it was lent goes back", id);
 					GiveLoanBack(actor, id, it);
 				} else if (const auto gear = knownGear.find(id); gear != knownGear.end() && loanRedresses[id] < LOAN_REDRESSES) {
 					if (const auto differs = Equipment::CompanionMatch(actor, &it->second, gear->second, knownRolled.contains(id))) {
 						const auto tries = ++loanRedresses[id];
 						++loansRedressed;
-						REX::INFO("NpcSync: {:08X}, a friend's companion, no longer wears what theirs does ({}), so it is dressed again ({} of {})", id, *differs, tries,
+						REX::INFO("NpcSync: {:08X}, a friend's companion or the host's settler, no longer wears what theirs does ({}), so it is dressed again ({} of {})", id, *differs, tries,
 							LOAN_REDRESSES);
 						dressAgainAt[id] = a_now;
 					}
@@ -3638,6 +3641,13 @@ namespace NpcSync
 		return a_actor && faction && a_actor->IsInFaction(faction);
 	}
 
+	bool HostsSettlerHere(RE::Actor* a_actor)
+	{
+		MainThread::Assert("NpcSync::HostsSettlerHere");
+		const auto id = a_actor && !a_actor->IsDead(false) ? SessionId(a_actor->GetFormID()) : 0;
+		return id != 0 && Spawns::IsSettlerCopy(id) && !IsOurCompanion(a_actor);
+	}
+
 	bool RunsLocally(std::uint32_t a_refId)
 	{
 		return owned.contains(a_refId);
@@ -4384,12 +4394,12 @@ namespace NpcSync
 			// tools/rig/gearcmp.sh says so rather than read it as a match). A friend's companion is matched as it is lent its gear
 			// (Equipment::CompanionMatch); any other copy not dressed to its owner's roll keeps its own (a settler, our companion),
 			// and RolledMatch would call it a match it never is, so it says "own".
-			const bool friendsCompanion = Companions::FollowsFriend(sid) && !IsOurCompanion(actor);
+			const bool lent = !LoanEnds(actor, sid);  // a friend's companion, the host's settler
 			const auto loan = loans.find(sid);
-			const auto differs = friendsCompanion ? Equipment::CompanionMatch(actor, loan != loans.end() ? &loan->second : nullptr, report->second.items, true) :
+			const auto differs = lent ? Equipment::CompanionMatch(actor, loan != loans.end() ? &loan->second : nullptr, report->second.items, true) :
 			                                        Equipment::RolledMatch(actor, report->second, given);
 			const auto match = !actor->Get3D()                                       ? std::string("unloaded") :
-			                   !friendsCompanion && !RolledDressable(actor, sid)    ? std::string("own") :
+			                   !lent && !RolledDressable(actor, sid)                ? std::string("own") :
 			                   differs                                               ? std::format("no ({})", *differs) :
 			                                                                           std::string("yes");
 			// unrolled: the owner's items the copy's lists can't give (picked up or given in play there), never given here.

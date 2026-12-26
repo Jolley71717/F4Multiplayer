@@ -295,6 +295,7 @@ workshop.shared.wire_mixed = Un cavo da un pezzo dell'host può andare qui solo 
 workshop.shared.wire_already = Quei due sono già collegati sulla rete elettrica dell'host
 workshop.shared.wire_no_end = Un capo di quel cavo non accetta cavi nel gioco dell'host
 workshop.shared.no_grab = È un pezzo dell'host: qui puoi collegarlo, non spostarlo, riporlo o smontarlo
+workshop.shared.no_settler_trade = È un colono dell'host: solo l'host può scambiare oggetti con lui
 workshop.shared.no_answer = Il gioco dell'host non ha risposto in tempo: il pezzo è tuo
 workshop.shared.no_form = Il gioco dell'host non ha {file}: il pezzo è tuo
 workshop.shared.no_form_here = Il gioco dell'host non ha {file}: qui non si può fare
