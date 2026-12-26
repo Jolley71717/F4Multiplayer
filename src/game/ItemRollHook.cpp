@@ -270,7 +270,7 @@ namespace ItemRollHook
 			std::array<std::uintptr_t, N>   out{};
 			std::array<HookChain::Found, N> found{};
 			for (std::size_t i = 0; i < N; ++i) {
-				out[i] = REL::ID{ a_sites[i].id }.address() + a_sites[i].offset;
+				out[i] = HookChain::Site(a_sites[i].id, a_sites[i].offset, a_target.address());
 				found[i] = HookChain::AtCall(out[i], a_target.address());
 				if (!found[i].Chains() || found[i].function != found[0].function) {
 					REX::WARN("ItemRollHook: {} call {} ({}+{:X}) is not 1.11.240's (another plugin's patch?); every game rolls its own leveled items", a_what, i, a_sites[i].id,

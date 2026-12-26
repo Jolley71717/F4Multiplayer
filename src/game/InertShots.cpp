@@ -826,7 +826,7 @@ namespace InertShots
 			std::array<std::uintptr_t, count>                at{};
 			std::array<std::array<std::uint8_t, 5>, count>   bytes{};
 			for (std::size_t i = 0; i < count; ++i) {
-				at[i] = REL::ID(InertImpact::SITES[i].id).address() + InertImpact::SITES[i].offset;
+				at[i] = HookChain::Site(InertImpact::SITES[i].id, InertImpact::SITES[i].offset, target);
 				std::memcpy(bytes[i].data(), reinterpret_cast<const void*>(at[i]), bytes[i].size());
 			}
 			// Each call may hold another plugin's hook of the function instead. When every one holds that same hook, ours goes in

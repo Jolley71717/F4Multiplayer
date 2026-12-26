@@ -348,8 +348,8 @@ namespace CreatureKills
 			return;
 		}
 		const auto function = RE::SCRIPT_FUNCTION::LocateScriptCommand("ShouldAttackKill");
-		const auto canBeKilled = SHOULD_KILL.address() + CAN_BE_KILLED_CALL;
-		const auto tryBlow = SHOULD_KILL.address() + TRY_BLOW_CALL;
+		const auto canBeKilled = HookChain::Site(SHOULD_KILL.id(), CAN_BE_KILLED_CALL, CAN_BE_KILLED.address());
+		const auto tryBlow = HookChain::Site(SHOULD_KILL.id(), TRY_BLOW_CALL, TRY_BLOW.address());
 		const auto killActor = RE::VTABLE::KillActorHandler[0].address() + sizeof(void*) * HANDLER_CALL;
 		const auto moveEnd = RE::VTABLE::KillMoveEndHandler[0].address() + sizeof(void*) * HANDLER_CALL;
 		// All or none: with one missing, a move could begin that nobody ends as it should.

@@ -281,6 +281,38 @@ TEST("server session: the wrong password is rejected, the right one gets in")
 	CHECK(f.Join(3, right));
 }
 
+TEST("server session: one version of the game a session, the first player's")
+{
+	// Nothing else tells them apart: the load order holds plugin names only, and other mods are let in.
+	const auto hello = [](std::string a_name, std::uint64_t a_identity, std::string a_game) {
+		auto one = Fixture::MakeHello(std::move(a_name), a_identity);
+		one.gameVersion = std::move(a_game);
+		return Protocol::Encode(one);
+	};
+	const auto joins = [&](Fixture& a_f, PeerId a_peer, const std::vector<std::uint8_t>& a_hello) {
+		a_f.fake->Connect(a_peer);
+		a_f.fake->Deliver(a_peer, a_hello);
+		return a_f.fake->WaitFor(a_peer, Type(MT::kWelcome)).has_value();
+	};
+	{
+		Fixture f;
+		REQUIRE(joins(f, 1, hello("Alice", 0xA11CE, "")));
+		const auto reject = JoinRejected(f, 2, hello("Bob", 0xB0B, "1.11.191"));
+		REQUIRE(reject);
+		CHECK(reject->reason == "This session plays Fallout 4 1.11.240 and you have 1.11.191. Everyone needs the same version of the game.");
+		CHECK(reject->reason.size() <= Protocol::MAX_REASON_LENGTH);
+		CHECK(joins(f, 3, hello("Carol", 0xCA201, "1.11.240")));  // named or not, it is the same
+		CHECK(JoinRejected(f, 4, hello("Mallory", 0xBAD, "one")));
+	}
+	{
+		Fixture f;
+		REQUIRE(joins(f, 1, hello("Alice", 0xA11CE, "1.11.191")));
+		CHECK(joins(f, 2, hello("Bob", 0xB0B, "1.11.191")));
+		CHECK(JoinRejected(f, 3, hello("Carol", 0xCA201, "1.11.221")));
+		CHECK(JoinRejected(f, 4, hello("Dave", 0xDA7E, "")));  // a copy from before this, on 1.11.240
+	}
+}
+
 TEST("server session: without a password, any password gets in")
 {
 	Fixture f;

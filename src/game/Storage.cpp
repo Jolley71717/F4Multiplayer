@@ -493,8 +493,8 @@ namespace Storage
 				REX::WARN("Storage: no room for the supply lines' hook ({} bytes free); a friend's builds at the host's settlements use our own world's supply lines", trampoline.free_size());
 				return;
 			}
-			const std::array<std::pair<std::uintptr_t, const char*>, 2> sites{ { { COLLECT_LINKED.address() + COLLECT_LINKED_CALL, "workshop mode" },
-				{ CRAFTING_GATHER.address() + CRAFTING_GATHER_CALL, "the crafting menus" } } };
+			const std::array<std::pair<std::uintptr_t, const char*>, 2> sites{ { { HookChain::Site(COLLECT_LINKED.id(), COLLECT_LINKED_CALL, ADD_OTHER_CONTAINERS.address()), "workshop mode" },
+				{ HookChain::Site(CRAFTING_GATHER.id(), CRAFTING_GATHER_CALL, ADD_OTHER_CONTAINERS.address()), "the crafting menus" } } };
 			// The two calls share the hook and so one original (HookChain::Pick). It is the game's AddOtherContainers while either
 			// still calls it, or another plugin's hook of it when that plugin has both (ours then goes in front of it and calls it).
 			std::array<HookChain::Found, 2> found{};

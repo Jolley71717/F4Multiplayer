@@ -59,7 +59,7 @@ namespace CombatReactions
 			REX::WARN("CombatReactions: no room for the hook ({} bytes free); a hit reaction queued for an actor disabled since can still crash the game", trampoline.free_size());
 			return false;
 		}
-		const auto site = TASK_UNPACK.address() + CombatReaction::TASK_CALL;
+		const auto site = HookChain::Site(TASK_UNPACK.id(), CombatReaction::TASK_CALL, REACT.address());
 		// The game's reaction, or another plugin's hook of this call (ours goes in front of it and calls it).
 		if (!HookChain::Note(HookChain::AtCall(site, REACT.address()), "CombatReactions: the task queue's hit reaction")) {
 			REX::WARN("CombatReactions: the task queue doesn't call the victim's reaction where 1.11.240 does (another plugin's patch?); left as it is");

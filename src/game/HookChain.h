@@ -30,6 +30,12 @@ namespace HookChain
 		kBad,   // not committed, not executable, or unreadable
 	};
 
+	enum class Branch : std::uint8_t
+	{
+		kCall,
+		kJump,
+	};
+
 	// What holds a hook's place, and what the hook does about it.
 	enum class Holder : std::uint8_t
 	{
@@ -161,6 +167,33 @@ namespace HookChain
 		return a_pick && a_site.Chains() && a_site.function == *a_pick;
 	}
 
+	// Where in a function (its code, at a_at) its only branch to a_target is, a call (E8) or a jump (E9), or nothing when it
+	// has none or several. For a game version whose code is a little different, where the call a hook goes on has moved: the
+	// branch is known by where it leads. With several the right one can't be told, and a hook on the wrong one would do its
+	// work at the wrong moment.
+	constexpr std::optional<std::size_t> OnlyBranch(std::span<const std::uint8_t> a_code, std::uintptr_t a_at, std::uint8_t a_opcode, std::uintptr_t a_target)
+	{
+		std::optional<std::size_t> only;
+		for (std::size_t i = 0; i + 5 <= a_code.size(); ++i) {
+			if (a_code[i] == a_opcode && BranchTarget(a_opcode, a_code.subspan(i).first<5>(), a_at + i) == a_target) {
+				if (only) {
+					return std::nullopt;
+				}
+				only = i;
+			}
+		}
+		return only;
+	}
+
+	// Whether what is at a site's 1.11.240 offset in another game version is that site. a_inside: the offset is in the piece of
+	// the function that its address or its unwind entry covers. The library names addresses inside functions and the game lays
+	// some out in pieces with other code between (the workshop menu's, 2224973, whose supply line call is at +2E54 with its
+	// first piece ending at +131E), so a place outside is the site too when the branch there leads to the very function.
+	constexpr bool AtKnownPlace(const Found& a_found, bool a_inside)
+	{
+		return a_found.holder == Holder::kGame || (a_inside && (a_found.Chains() || a_found.holder == Holder::kPluginKept));
+	}
+
 	constexpr std::string_view Name(Holder a_holder)
 	{
 		switch (a_holder) {
@@ -184,6 +217,14 @@ namespace HookChain
 
 	// The game's side (HookChainGame.cpp, in the plugin only).
 	//
+	// The place of the call (or tail jump) of a_expected in the function with Address Library ID a_function, which every hook
+	// on a call asks for here. On 1.11.240 it is a_function + a_offset and nothing is looked at. On an experimental version
+	// it is that place if the call is there, else the function's only branch to a_expected, else a place AtCall and AtJump
+	// refuse, so the hook steps aside with its own warning. One place is never given to two sites. The answer is kept: asked
+	// again after the hook went in, it is the same.
+	std::uintptr_t Site(std::uint64_t a_function, std::size_t a_offset, std::uintptr_t a_expected, Branch a_branch = Branch::kCall);
+	// What Site found so far on an experimental version, for the log ("212 at the known offset, 3 found by search, ...").
+	std::string DescribeSites();
 	// What the `call rel32` at a_site leads to, judged against a_expected (the function 1.11.240 calls there).
 	Found AtCall(std::uintptr_t a_site, std::uintptr_t a_expected);
 	// The same for a tail jump, `jmp rel32`, at a_site. Each refuses the other's instruction.

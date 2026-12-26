@@ -57,6 +57,7 @@ world.history_full = マルチプレイ：セッションの共有履歴が{perc
 
 # --- What the server says when it refuses a player ---
 reject.not_client = F4Multiplayerのクライアントではありません
+reject.game_version = このセッションは Fallout 4 {session} で遊んでいますが、あなたのゲームは {you} です。全員が同じバージョンのゲームを使う必要があります。
 reject.version_older = ホストは F4Multiplayer {host}、こちらは {you} です。両方とも同じバージョンが必要です。ホストが Nexus の Files タブから最新版に更新し、古いコピーを MOD マネージャーまたは Data\F4SE\Plugins から削除するか無効にしてください。
 reject.version_older_unknown = ホストの F4Multiplayer は、こちらの {you} より古いバージョンです。両方とも同じバージョンが必要です。ホストが Nexus の Files タブから最新版に更新し、古いコピーを MOD マネージャーまたは Data\F4SE\Plugins から削除するか無効にしてください。
 reject.version_newer = ホストは F4Multiplayer {host}、こちらは {you} です。両方とも同じバージョンが必要です。Nexus の Files タブから最新版に更新し、古いコピーを MOD マネージャーまたは Data\F4SE\Plugins から削除するか無効にしてください。
@@ -828,4 +829,8 @@ startup.newer_game = F4Multiplayer には Fallout 4 {need} が必要ですが、
 startup.no_library = F4Multiplayer には Address Library for F4SE Plugins の Fallout 4 {need} 用ファイルが必要ですが、{file} が Data\F4SE\Plugins にありません。今回の起動では MOD はオフです。{need} 用の Address Library のファイルをインストールし（MOD マネージャーで有効にしてデプロイ）、ゲームを起動し直してください。
 startup.library_other = F4Multiplayer には Fallout 4 {need} 用の Address Library のファイル（{file}）が必要ですが、Data\F4SE\Plugins には {have} 用しかありません。今回の起動では MOD はオフです。{need} 用の Address Library のファイルをインストールし（MOD マネージャーで有効にしてデプロイ）、ゲームを起動し直してください。
 startup.library_damaged = Data\F4SE\Plugins の Address Library のファイル {file} が途中で切れているか空です。今回の起動では F4Multiplayer はオフです。{need} 用の Address Library のファイルをダウンロードし直し、ゲームを起動し直してください。
+startup.engine_differs = F4Multiplayer はこのバージョンの Fallout 4({have})では安全に動作できません。必要なゲームのコードの一部が異なるか、存在しません。今回の起動では MOD はオフなので、セーブデータに危険はありません。F4Multiplayer は Fallout 4 {need} でテストされています。
+startup.old_f4se = このバージョンの Fallout 4 では、F4Multiplayer に {have} より新しい F4SE が必要です(最低 {need})。今回の起動では MOD はオフです。お使いのゲームのバージョン用の最新の F4SE をインストールしてから、ゲームを起動し直してください。
+startup.experimental = F4Multiplayer は Fallout 4 {have} では試験的な対応です。テスト済みなのは {need} だけです。一部の機能がオフの場合があり、その内容は F4Multiplayer.log に書かれています。
+startup.only_looked_at = F4Multiplayer はまだ Fallout 4 {have} では動作できません。{need} 用に作られています。このゲームのコードを必要なものと比べ、結果を F4Multiplayer.log に書いただけです。これは対応を進める助けになります。今回の起動では MOD はオフです。
 startup.see_log = その後 F4SE が、プラグインを読み込めなかったと表示して続行するか尋ねることがあります。プレイを続ける方の答えを選ぶと、ゲームは MOD なしで起動します。Documents\My Games\Fallout4\F4SE の F4Multiplayer.log にも同じ内容があります。

@@ -3130,7 +3130,7 @@ namespace Equipment
 		// (ours then goes in front of it and calls it).
 		std::optional<std::uintptr_t> CallAt(const REL::ID& a_function, std::size_t a_offset, const REL::ID& a_target, std::string_view a_what)
 		{
-			const auto site = a_function.address() + a_offset;
+			const auto site = HookChain::Site(a_function.id(), a_offset, a_target.address());
 			if (!HookChain::Note(HookChain::AtCall(site, a_target.address()), a_what)) {
 				return std::nullopt;
 			}
@@ -3436,8 +3436,8 @@ namespace Equipment
 			}
 			// The three moves share the hook and so one original (HookChain::Pick). It is the game's item move while any still
 			// calls it (a move another plugin patched is left to it), or else the one plugin hook all three reach (ours then calls it).
-			const std::array<std::uintptr_t, 3> sites{ DO_ITEM_TRANSFER.address() + DO_ITEM_TRANSFER_CALL, TAKE_ALL.address() + TAKE_ALL_CALL,
-				STORE_ALL_JUNK.address() + STORE_ALL_JUNK_CALL };
+			const std::array<std::uintptr_t, 3> sites{ HookChain::Site(DO_ITEM_TRANSFER.id(), DO_ITEM_TRANSFER_CALL, MOVE_ITEM.address()),
+				HookChain::Site(TAKE_ALL.id(), TAKE_ALL_CALL, MOVE_ITEM.address()), HookChain::Site(STORE_ALL_JUNK.id(), STORE_ALL_JUNK_CALL, MOVE_ITEM.address()) };
 			std::array<HookChain::Found, 3> found{};
 			for (std::size_t i = 0; i < sites.size(); ++i) {
 				found[i] = HookChain::AtCall(sites[i], MOVE_ITEM.address());

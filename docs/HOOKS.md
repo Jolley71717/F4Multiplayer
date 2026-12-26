@@ -7,7 +7,10 @@ place. Addresses are Fallout4.exe 1.11.240's, as `+RVA (ID n)` with the Address 
 ## The rule for a new hook
 
 1. Read what the game does at the place first (tools/engine-audit/README.md), and cite `+RVA` and the id.
-2. Ask `HookChain::AtCall(site, expected)` for a call, or `HookChain::AtSlot(value, expected)` for a vtable slot or a
+2. Get the place of a call from `HookChain::Site(function id, offset, expected)`, never as function + offset written
+   out. On 1.11.240 that is all it is. On an experimental version the call may have moved, and Site finds it ("Other game
+   versions" below). A test fails on a site that does not ask.
+   Ask `HookChain::AtCall(site, expected)` for a call, or `HookChain::AtSlot(value, expected)` for a vtable slot or a
    function pointer, what holds the place now. A function that ends by jumping to another (`E9`, a tail call) is asked
    about with `HookChain::AtJump(site, expected)` and patched with `write_jmp<5>`, never `write_call`: a call would come
    back to bytes the jump skips. Decompiled text and call indexes show such a jump as a call: read the byte. Go in only
@@ -20,6 +23,8 @@ place. Addresses are Fallout4.exe 1.11.240's, as `+RVA (ID n)` with the Address 
    `HookChain::Pick` with `HookChain::Joins` when each call is whole on its own.
 5. A hook that has to replace the game's code rather than wrap a call (an entry detour, a patch inside a loop) checks
    the bytes it replaces and logs one WARN line and steps aside when they are not the game's.
+6. A new Address Library ID, in a hook or not, needs a row in `src/EngineIds.inl` ("Other game versions"). A test names
+   the ones that have none.
 
 What `HookChain` lets a hook wrap, and what it leaves alone.
 
@@ -32,6 +37,65 @@ What `HookChain` lets a hook wrap, and what it leaves alone.
 | Another function of the game's | no | Not the code the hook was written against. |
 | Our own hook | no | A second install would call itself. |
 | No call at all, or memory that can't be read | no | Someone rewrote the place. |
+
+## Other game versions
+
+The mod is built for and tested in 1.11.240. `src/GameVersions.h` lists the other versions it may load in, which are
+experimental. **None of them has been run in a game yet.** Every version that is not on the list is refused with a box.
+One DLL serves them all, because the Address Library names a function by the same number from patch to patch.
+
+A number that is in a version's file does not prove that it is the same function, and CommonLibF4's lookup does not
+even notice one that is missing. It answers with the next number's address. So on an experimental version
+`src/EngineCheck.h` looks at the game itself after F4SE loads the plugin and before any hook goes in.
+
+- **A function** is compared by a fingerprint of its code (`src/CodePrint.h`), which leaves out the addresses in it but
+  not a structure's offsets. Another fingerprint at the same length is what a moved field looks like. The log lists them,
+  and when more than 5 in 100 differ that way the mod stays off, as it writes to those structures. One changed function in
+  the core is enough too, unless it starts with another plugin's hook or its new code was read and is in
+  `EngineIds::KNOWN_CODE`.
+- **A global** has no code to compare, so the game's own code is asked. Up to three functions that refer to it are kept
+  with the place of the reference, and where they lead must be where the number leads.
+- **A vtable or a type** is known by the class name the game keeps with it. A vtable of another length counts as wrong
+  unless it is in `EngineIds::LONGER_VTABLES`, where someone has looked at which entry was added.
+- **A call** a hook goes on is looked for at 1.11.240's offset, and then as the function's only call to that target
+  (`HookChain::Site`). With none or several the hook steps aside as it does for another plugin's patch.
+
+`src/EngineIds.h` says which IDs belong to a part of the mod that can be left out on its own (`PARTS`). An ID in any
+other file is the core's. What does not match turns its part off, and in the core it keeps the whole mod off with a box.
+A part is one whose whole use of the game stands behind one `Install`, called through `EngineCheck::Install`.
+
+`src/EngineIds.inl` is written by the unit tests, from the source, the built DLL (for the IDs CommonLibF4 brings) and a
+1.11.240 game. It holds lengths, fingerprints and places, none of the game's code. After adding or removing an ID, build,
+then run this in PowerShell and build again. The Address Library files and the game never go in the repository.
+
+```
+$env:F4MP_ADDRESS_FILES = '<folder with version-1-11-240-0.bin and the other versions'' files>'
+$env:F4MP_GAME_FOLDER = '<the folder of a 1.11.240 Fallout4.exe>'
+$env:F4MP_WRITE_ENGINE_IDS = 'src\EngineIds.inl'
+build\windows\x64\releasedbg\F4MPTests.exe "engine ids: the tested game passes"
+```
+
+With `F4MP_OLD_GAMES` set to a folder that has `<version>\game\Fallout4.exe`, the same check runs on an older game's program
+file, which says what a launch there would (1.11.191 passes; the exe of 1.10.984 is encrypted on disk and can't be read).
+Run it before a version is tried in a game.
+
+Without the last variable the same tests (`F4MPTests.exe "engine ids"`) check every version's file and say which IDs it
+lacks and which functions have another length there. Without the files they are skipped.
+
+**Next-gen, 1.10.980 and 1.10.984, is only looked at.** The mod loads there, compares the code, writes the result to its
+log and stays off with a box. The functions are there under the same numbers and `EngineIds::FAMILY_IDS` has the other
+numbers of the globals and types, so names are not what is missing. Structures are. The frame timer, the message box and the
+script machine are known to be laid out otherwise there, and the plugin and CommonLibF4 read and
+write them as 1.11.240 has them. The log of one launch says which of the mod's functions differ
+(`Engine check: changed at the same length` and `another length`), which is where that work starts. Only when every
+structure behind them is mapped may the version move to `EXPERIMENTAL`.
+
+To try another version, look at its file that way first, then add it to `GameVersions::EXPERIMENTAL`. Then read the log
+of a real run. The lines to look at begin with `Engine check:` and `Hook sites:`, and `Startup: hook sites on this
+experimental game version:` has the counts. An ID with another number in another family of versions gets a row in
+`EngineIds::FAMILY_IDS`. 1.10.163 has other numbers for everything, so it would need that column filled for every row.
+
+Players of one session need the same version of the game (`common/GameCheck.h`), so nobody mixes them by accident.
 
 ## What another mod's hook on the same place meant before, and means now
 

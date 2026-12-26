@@ -464,7 +464,7 @@ namespace Downed
 				REX::WARN("Downed: no room for the kill's ride hook ({} bytes free); a down in a vertibird's seat throws us off it", trampoline.free_size());
 				return;
 			}
-			const auto at = KILL.address() + KILL_RIDE_CALL;
+			const auto at = HookChain::Site(KILL.id(), KILL_RIDE_CALL, RIDE_OF.address());
 			if (!HookChain::Note(HookChain::AtCall(at, RIDE_OF.address()), "Downed: the kill's look for a ride")) {
 				REX::WARN("Downed: the kill's +{:X} doesn't ask for the ride where 1.11.240 does (another plugin's patch?); a down in a vertibird's seat throws us off it", KILL_RIDE_CALL);
 				return;
@@ -1120,8 +1120,10 @@ namespace Downed
 		// call is whole on its own, as the hook changes only what that call pushes.
 		const auto                                    push = CAMERA_PUSH.address();
 		std::array<HookChain::Found, PUSH_SITES.size()> found{};
+		std::array<std::uintptr_t, PUSH_SITES.size()>   at{};
 		for (std::size_t i = 0; i < PUSH_SITES.size(); ++i) {
-			found[i] = HookChain::AtCall(PUSH_SITES[i].function.address() + PUSH_SITES[i].offset, push);
+			at[i] = HookChain::Site(PUSH_SITES[i].function.id(), PUSH_SITES[i].offset, push);
+			found[i] = HookChain::AtCall(at[i], push);
 		}
 		const auto pick = HookChain::Pick(found, push);
 		if (pick) {
@@ -1135,7 +1137,7 @@ namespace Downed
 				continue;
 			}
 			HookChain::Note(found[i], std::format("Downed: the camera's push at +{:X}", site.function.offset() + site.offset));
-			trampoline.write_call<5>(site.function.address() + site.offset, &PushHook);
+			trampoline.write_call<5>(at[i], &PushHook);
 			++hooked;
 		}
 		pushSites = hooked;

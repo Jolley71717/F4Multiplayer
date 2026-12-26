@@ -357,6 +357,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "host.err_back", {}, "the shared world is still being put back, it tries again in a moment" },
 		{ "world.history_full", { { "percent", 85 } }, "Multiplayer: the session's shared history is 85% full; loot and kill sharing stop at 100%. The host can start a fresh session by removing the session file (see the docs)" },
 		{ "reject.not_client", {}, "Not an F4Multiplayer client" },
+		{ "reject.game_version", { { "session", "1.11.240" }, { "you", "1.11.191" } }, "This session plays Fallout 4 1.11.240 and you have 1.11.191. Everyone needs the same version of the game." },
 		{ "reject.version_older", { { "host", "0.22" }, { "you", "0.23.1" } }, "The host has F4Multiplayer 0.22 and you have 0.23.1. Both players need the same version: the host should update to the latest from the Nexus Files tab, and remove or disable the old copy in the mod manager or Data\\F4SE\\Plugins." },
 		{ "reject.version_older_unknown", { { "you", "0.23.1" } }, "The host has an older F4Multiplayer than your 0.23.1. Both players need the same version: the host should update to the latest from the Nexus Files tab, and remove or disable the old copy in the mod manager or Data\\F4SE\\Plugins." },
 		{ "reject.version_newer", { { "host", "0.24.0" }, { "you", "0.23.1" } }, "The host has F4Multiplayer 0.24.0 and you have 0.23.1. Both players need the same version: update to the latest from the Nexus Files tab, and remove or disable the old copy in the mod manager or Data\\F4SE\\Plugins." },
@@ -934,6 +935,14 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 			"F4Multiplayer needs the Address Library's file for Fallout 4 1.11.240 (version-1-11-240-0.bin), but Data\\F4SE\\Plugins has it only for 1.11.191. The mod is off for this launch. Install the Address Library's file for 1.11.240 (enable and deploy it in your mod manager), then start the game again." },
 		{ "startup.library_damaged", { { "need", "1.11.240" }, { "file", "version-1-11-240-0.bin" } },
 			"The Address Library file version-1-11-240-0.bin in Data\\F4SE\\Plugins is cut off or empty. F4Multiplayer is off for this launch. Download the Address Library's file for 1.11.240 again, then start the game again." },
+		{ "startup.engine_differs", { { "need", "1.11.240" }, { "have", "1.11.191" } },
+			"F4Multiplayer can't run safely in this version of Fallout 4 (1.11.191): some of the game's code it needs is different or missing. The mod is off for this launch, so your saves are not at risk. F4Multiplayer is tested with Fallout 4 1.11.240." },
+		{ "startup.old_f4se", { { "need", "0.7.1" }, { "have", "0.7.0" } },
+			"F4Multiplayer needs a newer F4SE than 0.7.0 in this version of Fallout 4: at least 0.7.1. The mod is off for this launch. Install the newest F4SE made for your version of the game, then start the game again." },
+		{ "startup.experimental", { { "need", "1.11.240" }, { "have", "1.11.191" } },
+			"F4Multiplayer is experimental in Fallout 4 1.11.191: it is tested with 1.11.240 only. Some of it may be off, and F4Multiplayer.log says what." },
+		{ "startup.only_looked_at", { { "need", "1.11.240" }, { "have", "1.10.984" } },
+			"F4Multiplayer can't run in Fallout 4 1.10.984 yet: it is built for 1.11.240. It only compared this game's code with what it needs and wrote the result to F4Multiplayer.log, which helps us get there. The mod is off for this launch." },
 		{ "startup.see_log", {}, "F4SE may then say that a plugin failed to load and ask whether to go on: choose the answer that keeps playing, and the game starts without the mod. F4Multiplayer.log in Documents\\My Games\\Fallout4\\F4SE says the same." },
 		{ "menu.session_options_joined", {}, "You are in a friend's session: their rules are the ones in play. These are yours, for a session you host." },
 		{ "menu.group_seeing", {}, "Friends you see" },
@@ -1125,6 +1134,7 @@ TEST("text: a server's refusals read in the player's language, and a changed ser
 		"Some refusal a changed server made up",
 		std::string{ Protocol::REJECT_BANNED },
 		std::string{ Protocol::REJECT_LOCKED },
+		GameCheck::Refusal("1.11.240", "1.11.191"),
 	};
 	// In English nothing changes: the text is the server's, byte for byte (a version mismatch is the next test's).
 	for (const auto& reason : sent) {

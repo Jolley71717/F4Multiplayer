@@ -271,6 +271,37 @@ TEST("protocol: Hello round trips, including identity")
 	CHECK(old->identity == 0);
 }
 
+TEST("protocol: a hello names its game version only when it isn't 1.11.240, and an older server refuses one that does")
+{
+	auto       hello = MakeHello();
+	const auto plain = Encode(hello);
+	CHECK(DecodeHello(plain)->gameVersion.empty());
+	hello.gameVersion = "1.11.191";
+	const auto named = Encode(hello);
+	const auto back = DecodeHello(named);
+	REQUIRE(back);
+	CHECK(back->gameVersion == "1.11.191");
+	CHECK(back->plugins == hello.plugins);
+	CHECK(back->proof == hello.proof);
+	// The same bytes but for the old list's place, where every server before this takes only 0, and the version at the end.
+	REQUIRE(named.size() > plain.size());
+	std::vector<std::size_t> differ;
+	for (std::size_t i = 0; i < plain.size(); ++i) {
+		if (plain[i] != named[i]) {
+			differ.push_back(i);
+		}
+	}
+	REQUIRE(differ.size() == 1);
+	CHECK(plain[differ[0]] == 0);
+	CHECK(named[differ[0]] == 1);
+	auto cut = named;
+	cut.pop_back();
+	CHECK(!DecodeHello(cut));
+	auto other = plain;
+	other[differ[0]] = 2;
+	CHECK(!DecodeHello(other));
+}
+
 TEST("protocol: a hello of another major.minor is read up to its mod version; one of ours whatever the patch")
 {
 	const auto own = *VersionCheck::Parse(VersionCheck::OWN);

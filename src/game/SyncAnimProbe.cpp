@@ -211,7 +211,7 @@ namespace SyncAnimProbe
 		// What the call at the site holds, 1.11.240's call of the paired start or another plugin's hook of it.
 		HookChain::Found Found(const Site& a_site)
 		{
-			return HookChain::AtCall(a_site.function.address() + a_site.call, PAIR_START.address());
+			return HookChain::AtCall(HookChain::Site(a_site.function.id(), a_site.call, PAIR_START.address()), PAIR_START.address());
 		}
 
 		// Whether the call at the site goes in. It must reach what the other site reaches (both share the hook's one original),
@@ -230,7 +230,7 @@ namespace SyncAnimProbe
 
 		void HookSite(const Site& a_site)
 		{
-			const auto original = reinterpret_cast<StartFn>(REL::GetTrampoline().write_call<5>(a_site.function.address() + a_site.call, &StartHook));
+			const auto original = reinterpret_cast<StartFn>(REL::GetTrampoline().write_call<5>(HookChain::Site(a_site.function.id(), a_site.call, PAIR_START.address()), &StartHook));
 			if (!originalStart) {
 				originalStart = original;  // both sites call the same start
 			}
