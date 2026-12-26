@@ -3175,8 +3175,27 @@ namespace WorkshopSync
 
 		// ---- What a script builds, or takes away (BenchCompare): the host's game only ---------------------------------
 
+		std::uint32_t staysSaid = 0, scrapsSaid = 0;  // lines in the log, ever (the first 64 of each)
+		std::unordered_map<std::uint32_t, Clock::time_point> comparedSince;  // when each piece was last reported placed, for those lines
+
 		struct CompareEngine
 		{
+			// What the comparison reads in a piece it reported, each part by itself, for the log.
+			static std::string StateOf(const Protocol::WorkshopItem& a_item, std::uint32_t a_handle)
+			{
+				const auto        at = comparedSince.find(a_item.refId);
+				const std::string age = at != comparedSince.end() ? std::format("{} s", std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - at->second).count()) : "unknown";
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_item.refId) };
+				if (!ref) {
+					return std::format("inMemory=0 sinceReport={}", age);
+				}
+				const auto piece = PieceOf(*ref);
+				const auto own = ref->GetObjectReference();
+				return std::format("inMemory=1 disabled={} deleted={} bench={:08X} (told {:08X}) buildable={} type={} base={:08X} (told {:08X}, its own {:08X}) handle={:08X} (told {:08X}) copy={} dropCopy={} sinceReport={}",
+					ref->IsDisabled() ? 1 : 0, ref->IsDeleted() ? 1 : 0, piece.bench, a_item.workshop, piece.buildable ? 1 : 0, own ? static_cast<int>(own->GetFormType()) : -1, BaseIdOf(*ref), a_item.base,
+					own ? own->GetFormID() : 0, ref->GetHandle().get_handle(), a_handle, piece.copy ? 1 : 0, Drops::IsCopyRef(a_item.refId) ? 1 : 0, age);
+			}
+
 			bool Settled(std::uint32_t a_bench)
 			{
 				const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(a_bench);
@@ -3246,10 +3265,12 @@ namespace WorkshopSync
 				return !base || base->Is(RE::ENUM_FORM_ID::kCONT);  // an object we can't tell may be one
 			}
 
-			void Stays(const Protocol::WorkshopItem& a_item)
+			void Stays(const Protocol::WorkshopItem& a_item, std::uint32_t a_handle)
 			{
-				REX::INFO("WorkshopSync: container {:08X} (base {:08X}) is switched off, unlinked, changed or not in memory, but not seen deleted: it stays for the others, with what is in it",
-					a_item.refId, a_item.base);
+				if (staysSaid++ < 64) {
+					REX::INFO("WorkshopSync: {} {:08X} reads as off, unlinked, changed or not in memory, but not deleted: it stays for the others. {}",
+						Container(a_item) ? "container" : "piece never seen standing", a_item.refId, StateOf(a_item, a_handle));
+				}
 			}
 
 			void Braked(std::uint32_t a_bench, std::size_t a_off, std::size_t a_of)
@@ -3279,8 +3300,12 @@ namespace WorkshopSync
 
 			bool Scrapped(const Protocol::WorkshopItem& a_item, std::uint32_t a_handle)
 			{
+				const auto state = StateOf(a_item, a_handle);
 				if (!Push(a_item, a_handle)) {
 					return false;
+				}
+				if (scrapsSaid++ < 64) {
+					REX::INFO("WorkshopSync: {:08X} reported gone by the comparison with the workbench's list. {}", a_item.refId, state);
 				}
 				ForgetPlayed(a_item.refId);
 				builtWalk.Forget(a_item.refId);
@@ -3309,6 +3334,11 @@ namespace WorkshopSync
 				return;
 			}
 			for (const auto& [item, handle] : heard) {
+				if (item.op != Protocol::WorkshopOp::kPlaced) {
+					comparedSince.erase(item.refId);
+				} else if (comparedSince.size() < BenchCompare::MAX_KNOWN || comparedSince.contains(item.refId)) {
+					comparedSince[item.refId] = a_now;
+				}
 				compare.Reported(item, handle);
 				if (item.op == Protocol::WorkshopOp::kScrapped) {
 					builtWalk.Forget(item.refId);
@@ -3321,6 +3351,7 @@ namespace WorkshopSync
 		void ClearWalk()
 		{
 			compare.Clear();
+			comparedSince.clear();
 			{
 				std::scoped_lock r{ reportedLock };
 				compareInbox.clear();

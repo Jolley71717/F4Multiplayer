@@ -7972,7 +7972,10 @@ A scrap empties a container for every game and lets the gifts in it fall loose, 
 wrongly called gone may be somebody's gear. A deleted reference is scrapped at a second look, a second later. One switched
 off or linked to no workbench may be a script's pause in a rebuild: it is scrapped once it was so at both looks 10 s apart
 and still is as the round ends.
-A container (`CONT`) never is: it stays reported until it is deleted, and one log line says so. If more than half of a
+A container (`CONT`) never is: it stays reported until it is deleted, and one log line says so. Nor is a piece never seen
+standing since it was reported: its placed event was taken at its word, so a look that reads it as off or unlinked from the
+first time on has seen no change, and in a new settlement (under 10 pieces) no brake would hold the scrap back. It stays
+until it is deleted, or seen standing first. If more than half of a
 settlement's pieces (10 or more, containers counted) are switched off or unlinked in one round, none of them is reported, and the next round
 looks again; deleted ones aren't held up. A piece not in memory is handed to `WorkshopAudit` (above), which tells "gone"
 from "not loaded", but for a container, which stays unless it was seen deleted before. One with no parent cell is on its way
