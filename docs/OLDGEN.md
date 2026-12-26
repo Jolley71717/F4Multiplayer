@@ -13,16 +13,19 @@ the mod itself runs in, and its check of the game's code, are in [HOOKS.md](HOOK
 | part | state |
 |---|---|
 | The plugin loads (F4SE 0.6.23's query and load) and writes its log | on, seen in a game |
+| The multiplayer menu and its key (F1): join by address, leave, who is here | on, **never run in a game** |
+| Other players' names on their stand-ins, under the crosshair | on, **never run in a game** |
 | Joining a server by address | on, seen in a game. A password was not tried there |
 | Other players as a settler that moves, turns and walks | on, seen in a game. The gait has changed since, see below |
 | Notices on the HUD (joined, left, refused) | on |
 | Saves: no stand-in is written into one | on, one save and reload seen in a game |
 | Hosting from the game | off, not brought over. Run `F4MPServer.exe` |
 | Steam invites and Join Game | off, never checked with the old game's Steam library |
-| The multiplayer menu, its key, pings | off, addresses not confirmed |
+| The menu's other pages (hosting, friends, mods, settings) | off, they work on parts that are off |
+| The multiplayer entry in the main and pause menus | off, its hooks are not read |
 | Voice chat | off, it goes over Steam |
 | Stand-ins' gear, faces, weapons, sneaking, power armor | off, addresses not confirmed |
-| Name tags, compass, map markers | off, addresses not confirmed |
+| Pings, compass, map markers | off, addresses not confirmed |
 | Combat between players, shared enemies | off, not brought over |
 | Shared loot, quests, settlements, time, weather | off, not brought over |
 | The mod's crash and freeze reports | off, use Buffout 4 |
@@ -37,6 +40,15 @@ is refused with the same box as before, and the log names this file.
 None of the mod's ordinary code runs on the old game. It names over 560 engine addresses, and most have no confirmed
 1.10.163 number. A separate core runs instead (`src/oldgame`). It touches 17 addresses, listed with the fields and
 virtual functions it uses in `src/oldgame/Engine.h`. If the installed Address Library lacks one, the core does not start.
+
+Beside the core, `src/oldgame/Parts.h` lists the parts and the addresses each one needs. A part is on only when all of them
+were read in both games' code, which a unit test holds against `tools/oldgen/read.tsv`. At start each is looked up in the
+installed Address Library, and a part that lacks one stays off. The log says ON or OFF for each, with the reason.
+
+The menu is the mod's ordinary panel (`src/game/UiPanel.cpp`), the same code as on the current game, with 52 addresses. Its
+pages are its own (`src/oldgame/Menu.cpp`), because the ordinary pages, and the ordinary session under them, reach into
+about fifty other parts every frame. So the ordinary start does not run on the old game yet. The core is what runs, and the
+parts are added to it one at a time.
 It patches no game code. It hooks the game's window procedure, as the mod does on 1.11.240, and works only when the
 game's own message loop hands it a message, between frames.
 
@@ -61,7 +73,8 @@ What the install needs:
 1. Fallout 4 **1.10.163** (`Fallout4.exe`, Properties, Details, File version 1.10.163.0).
 2. **F4SE 0.6.23**, the build for 1.10.163, from its authors' site. Start the game with `f4se_loader.exe`.
 3. The Address Library's file for that game, `Data\F4SE\Plugins\version-1-10-163-0.bin`.
-4. This branch's `F4Multiplayer.dll` in `Data\F4SE\Plugins`. The mod's other files are not needed.
+4. This branch's `F4Multiplayer.dll` in `Data\F4SE\Plugins`. For the menu also the mod's `Data\Interface\F4Multiplayer`
+   folder (`MPMenu.swf`), from a release's zip. Without it the menu key only gives a notice.
 5. `Data\F4SE\Plugins\F4Multiplayer.ini` with these lines. The missing settings are added at the first start.
 
    ```
@@ -90,7 +103,13 @@ Steps:
    After step 6 and this one, look at the settler's legs and back: upright, and walking when the bot walks.
 8. Close the server and the bot, load the save again and look for a settler that stayed. There should be none.
 9. Quit to the desktop from the pause menu. The game should close, not hang.
-10. With two players: let the server through the firewall (UDP 7779), put its address in both inis, and meet. Each player
+10. The menu. In the world press F1. The panel should open in the middle of the screen, in the HUD's color, and say which
+    session you are in. The world goes on under it, and your keys and mouse should not move the player. Choose Leave, then Type
+    an address, type or paste `127.0.0.1:7779` and choose Join. Close it with Esc, with F1 and with Tab, once each, and check
+    that the player can move, look, shoot and use E, VATS and the favourites again each time. Open it once more and go through
+    a load with it open.
+11. The name. Look at the settler. The crosshair should give the friend's name, not Settler.
+12. With two players: let the server through the firewall (UDP 7779), put its address in both inis, and meet. Each player
     should see a settler where the other one is, which follows as they walk, run, back up and turn.
 
 If the plugin does not load at all, send `Documents\My Games\Fallout4\F4SE\f4se.log`. If the game crashes, send the
@@ -102,7 +121,8 @@ Buffout log and `F4Multiplayer.log`.
 |---|---|
 | The core's 17 addresses, 7 virtual functions and the fields it uses | read side by side in both games' code |
 | Actor, player and reference virtual tables | the same number of slots in both games, from their RTTI (`tools/oldgen/vtables.pl`) |
-| Settings, session separation, placing, direction, legs | unit tests |
+| The menu's 52 addresses and the name's one, their virtual functions and fields | read side by side in both games' code |
+| Settings, session separation, placing, direction, legs, menu key and Esc | unit tests |
 | 1.11.240: every engine ID resolves where it did | `tools/addrcheck.ps1` before and after |
 | 1.11.240: the new CommonLibF4 | below |
 
@@ -150,7 +170,7 @@ The matcher (`tools/oldgen`), run again on December 26 with everything `main` ha
 | Old-gen number known, from the library or shared by both games | 400 |
 | Matched by the tool, a candidate until someone reads it | 419: 382 high confidence, 37 medium. 135 differ in size or calls |
 | Not matched, to find by hand | 46, of which 8 are found and read |
-| **Read in both games' code and confirmed** (`tools/oldgen/read.tsv`) | **41** of today's IDs: 20 known, 13 matched, 8 by hand |
+| **Read in both games' code and confirmed** (`tools/oldgen/read.tsv`) | **94** of today's IDs: 73 known, 13 matched, 8 by hand |
 | Matched and still unread | 406 |
 | By hand and still unknown | 38 |
 | Hook and patch sites | 193: 145 make the same call, 7 are the same instruction, 12 look different, 29 not placed. None is read, and none is used on the old game |
@@ -177,7 +197,7 @@ candidates it could compare. Only the plugin's old-gen numbers in `src/oldgame/E
 In order:
 
 1. Run the test above and fix what it shows.
-2. Read the menu's and name tags' addresses, which most of the rest is easier to test with.
+2. Try the menu and the names in a game.
 3. Bring over one part at a time: read its addresses and layouts in both games, write its old-gen numbers in, and let it run
    there behind its `Runtime::Feature`.
 4. Hosting from the game, which needs the session's saved file and the host's duties.

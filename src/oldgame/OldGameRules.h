@@ -13,6 +13,7 @@
 #include <numbers>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The EXPERIMENTAL support for old Fallout 4 (1.10.163), its decisions only: no game needed, so they are unit tested.
@@ -161,27 +162,36 @@ namespace OldGameRules
 		}
 	};
 
-	// The parts of the mod, for the log's first lines on an old game. Whoever reads a tester's log sees at once what was
-	// never meant to work.
-	struct Part
+	// A key that counts once, as it goes down. One already down at the first look doesn't count.
+	struct KeyPress
 	{
-		bool             on = false;
-		std::string_view what;
-		std::string_view why;  // when off
+		bool down = true;
+
+		bool Look(bool a_down)
+		{
+			return !std::exchange(down, a_down) && a_down;
+		}
 	};
 
-	inline constexpr std::array PARTS{
-		Part{ true, "Joining a server by address (sServerAddress)", "" },
-		Part{ true, "Other players' stand-ins, moving", "" },
-		Part{ true, "Notices on the HUD", "" },
-		Part{ false, "Hosting from the game", "not brought over, run F4MPServer.exe" },
-		Part{ false, "Steam invites and Join Game", "never checked with the old game's Steam library" },
-		Part{ false, "The multiplayer menu, its key and pings", "their addresses are not confirmed" },
-		Part{ false, "Voice chat", "it goes over Steam's voice, never checked here" },
-		Part{ false, "Stand-ins' gear, faces, weapons, sneaking and power armor", "their addresses are not confirmed" },
-		Part{ false, "Name tags, compass and map markers", "their addresses are not confirmed" },
-		Part{ false, "Combat between players and shared enemies", "not brought over" },
-		Part{ false, "Shared loot, quests, settlements, time and weather", "not brought over" },
-		Part{ false, "Crash and freeze reports", "not brought over, use Buffout 4" },
+	// Esc while the menu is in the middle of the screen, where the game keeps it from the menu. It counts the look after the
+	// key has come up again: closed any sooner, the game's own Esc finds no menu in its way and opens the pause menu
+	// (UiPages::Frame does the same on the current game).
+	struct EscWatch
+	{
+		bool down = false;
+		bool armed = false;  // went down with the menu open
+		bool up = false;     // and has come up
+
+		bool Look(bool a_down, bool a_open)
+		{
+			const bool counts = std::exchange(up, false) && a_open;
+			if (a_down && !down) {
+				armed = a_open;
+			} else if (!a_down && down) {
+				up = std::exchange(armed, false);
+			}
+			down = a_down;
+			return counts;
+		}
 	};
 }

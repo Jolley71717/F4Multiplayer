@@ -5,10 +5,15 @@
 #include "SourceTree.h"
 #include "StartupCheck.h"
 #include "oldgame/OldGameRules.h"
+#include "oldgame/Parts.h"
 
 #include <cmath>
+#include <format>
+#include <fstream>
 #include <limits>
 #include <numbers>
+#include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -215,6 +220,59 @@ TEST("old game: the legs walk or run by the friend's pace, and a new body's grap
 	CHECK(legs.Pace(100.0f, Gait::MOVE_WALKING, start + 2100ms));  // the friend's own game says walking
 	CHECK(legs.gait == Gait::Kind::kWalk);
 	CHECK(OldGameRules::Legs{}.Next(100.0f, start) == OldGameRules::Legs::Tell::kStart);  // a new body is told, whatever the last one was
+}
+
+TEST("old game: every address a part needs was read in both games' code")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);  // run the tests from the repository or its build folder
+	std::ifstream           file(*root / "tools/oldgen/read.tsv");
+	std::set<std::pair<std::uint64_t, std::uint64_t>> read;
+	for (std::string line; std::getline(file, line);) {
+		std::uint64_t      current = 0;
+		std::uint64_t      old = 0;
+		std::istringstream fields(line);
+		if (fields >> current >> old) {
+			read.emplace(old, current);
+		}
+	}
+	REQUIRE(read.size() > 40u);
+	int needs = 0;
+	for (const auto& part : OldGameRules::PARTS) {
+		CHECK(part.on || part.needs.empty());
+		for (const auto& need : part.needs) {
+			++needs;
+			if (!read.contains({ need.id, need.current })) {
+				Test::Fail(__FILE__, __LINE__, std::format("{} ({}) is needed by a part that is on and is not in tools/oldgen/read.tsv", need.name, need.id));
+			}
+		}
+	}
+	CHECK(needs > 50);
+}
+
+TEST("old game: the menu key counts as it goes down, not while it is held or as the game starts")
+{
+	OldGameRules::KeyPress key;
+	CHECK(!key.Look(true));  // held as the first look is taken
+	CHECK(!key.Look(false));
+	CHECK(key.Look(true));
+	CHECK(!key.Look(true));
+	CHECK(!key.Look(false));
+}
+
+TEST("old game: Esc closes the menu a look after it comes up, and only if it went down with the menu open")
+{
+	OldGameRules::EscWatch esc;
+	CHECK(!esc.Look(true, true));
+	CHECK(!esc.Look(false, true));
+	CHECK(esc.Look(false, true));
+	CHECK(!esc.Look(false, true));  // once
+	CHECK(!esc.Look(true, false));  // down in play, and the menu opened under it
+	CHECK(!esc.Look(false, true));
+	CHECK(!esc.Look(false, true));
+	CHECK(!esc.Look(true, true));
+	CHECK(!esc.Look(false, true));
+	CHECK(!esc.Look(false, false));  // closed by something else meanwhile
 }
 
 TEST("old game: every part that is off says why")

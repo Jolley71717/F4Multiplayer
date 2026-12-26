@@ -8,6 +8,22 @@
 // underneath keeps its state. It shows the pages of the F1 menu (Menu), which decides what they are and what they do.
 namespace UiPanel
 {
+	// Who has the pages, and hears what is done to them. UiPages, unless another is set before Register: the core for old
+	// Fallout 4 has pages of its own (oldgame/Menu.h), because UiPages reaches into every part of the mod. The first is
+	// called from any thread, the others on the main thread.
+	struct Host
+	{
+		void (*press)(std::uint32_t a_serial, std::uint32_t a_row);
+		void (*back)();
+		void (*key)(bool a_keyboard, std::uint32_t a_code);
+		void (*typed)(std::uint32_t a_key, std::uint32_t a_character);
+		void (*pasted)();
+		void (*opened)();
+		void (*noMovie)();    // the movie is missing or won't load
+		bool (*powerArmor)();  // our player is in power armor
+	};
+	void SetHost(const Host& a_host);
+
 	// Once the game's data is loaded (the UI exists by then, and the main menu comes after).
 	void Register();
 

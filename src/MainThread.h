@@ -11,6 +11,10 @@ namespace MainThread
 	// Runs a_fn on the main thread before the next frame's game work. Never dropped; a long queue is warned of once.
 	void Post(std::function<void()> a_fn);
 
+	// Runs what waits (Post), on the caller's thread. For the core of old Fallout 4, which has a frame of its own. The mod's frame
+	// runs it itself.
+	void RunPosted();
+
 	// The most pieces of work ever waiting for the main thread at once (Post), for net status.
 	[[nodiscard]] std::size_t PostedMost();
 

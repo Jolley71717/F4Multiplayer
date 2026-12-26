@@ -5,6 +5,7 @@
 #include "IniFile.h"
 #include "JoinProof.h"
 #include "Log.h"
+#include "MainThread.h"
 #include "Name.h"
 #include "NestedPump.h"
 #include "Platform.h"
@@ -16,12 +17,15 @@
 #include "game/Hud.h"
 #include "game/MirrorGait.h"
 #include "game/StateBuffer.h"
+#include "game/UiAddressEntry.h"
 #include "net/Identity.h"
 #include "net/NameChoice.h"
 #include "net/NetClient.h"
 #include "net/Refusals.h"
 #include "oldgame/Engine.h"
+#include "oldgame/Menu.h"
 #include "oldgame/OldGameRules.h"
+#include "oldgame/Parts.h"
 
 #include <Windows.h>
 
@@ -57,6 +61,7 @@ namespace OldGame
 			StateBuffer::Buffer states;
 			RE::ObjectRefHandle actor;
 			std::uint32_t       formId = 0;
+			std::string         shownName;  // what the stand-in is called in the game
 			OldGameRules::Legs  legs;
 			Clock::time_point   nextIdle{};
 			Clock::time_point   nextTry{};
@@ -102,6 +107,10 @@ namespace OldGame
 		Clock::time_point savingSince{};    // a save under way, or zero
 		Clock::time_point nextConnect{};
 		Clock::time_point nextSend{};
+		std::string       target;             // the server to be in: the ini's, or one joined from the menu
+		bool              fromMenu = false;   // that one is kept among the recent addresses once it lets us in
+		bool              menuOn = false;     // the parts beside the core, set at load
+		bool              namesOn = false;
 		RE::NiPoint3      lastPosition;
 		Clock::time_point lastPositionAt{};
 
@@ -234,6 +243,7 @@ namespace OldGame
 			a_friend.formId = actor->GetFormID();
 			a_friend.legs = {};
 			a_friend.nextIdle = {};
+			a_friend.shownName.clear();
 			Settle(*actor, a_friend, a_now);
 			REX::INFO("Old game: player {}'s stand-in is {:08X}", a_id, a_friend.formId);
 		}
@@ -322,6 +332,11 @@ namespace OldGame
 					Place(id, other, at->state, a_now);
 				} else {
 					Settle(*actor, other, a_now);
+					// As RemotePlayers names one on the current game: what the crosshair says over it.
+					if (namesOn && other.shownName != other.name && actor->extraList) {
+						actor->extraList->SetOverrideName(other.name.c_str());
+						other.shownName = other.name;
+					}
 					Move(*actor, other, at->state, a_now);
 				}
 			}
@@ -399,6 +414,9 @@ namespace OldGame
 					refusals.Clear();
 					REX::INFO("Old game: in the session as player {}", localId);
 					Notify("session.connected_own");
+					if (std::exchange(fromMenu, false)) {
+						Config::RememberAddress(target);
+					}
 					if (InWorld()) {
 						// For a test with one player: what F4MPBot is started with to walk beside them (docs/OLDGEN.md).
 						const auto spot = SpotOf(*Player());
@@ -538,11 +556,51 @@ namespace OldGame
 				removed = true;
 				Notify("session.server_unproven");
 			}
-			const auto& address = Config::Get().serverAddress;
-			if (!removed && !address.empty() && client->GetStatus() == ClientConnection::Status::kDisconnected && a_now >= nextConnect && InWorld()) {
+			if (!removed && !target.empty() && client->GetStatus() == ClientConnection::Status::kDisconnected && a_now >= nextConnect && InWorld()) {
 				nextConnect = a_now + RECONNECT_DELAY;
-				client->Connect(address, Config::Get().port);
+				client->Connect(target, Config::Get().port);
 			}
+		}
+
+		// ---- what the menu asks (Menu::Core) ----
+
+		// Out of the session, or of the try to get into one, and not back by itself.
+		void Leave()
+		{
+			client->Disconnect();
+			client->Poll();  // what came of it is no news
+			removed = true;
+			unproven = false;
+			fromMenu = false;
+			if (std::exchange(welcomed, false)) {
+				REX::INFO("Old game: left the session from the menu");
+				Notify("session.disconnected");
+			}
+			OnDisconnected(ClientConnection::Failure::kNone, Clock::now());
+		}
+
+		void Join(std::string a_address)
+		{
+			Leave();
+			REX::INFO("Old game: joining an address from the menu");  // never the address
+			target = std::move(a_address);
+			fromMenu = target != Config::Get().serverAddress;
+			removed = false;
+			failureTold = false;
+			refusals.Clear();
+			nextConnect = {};
+		}
+
+		Menu::Facts Now()
+		{
+			Menu::Facts facts;
+			facts.active = !removed && !target.empty();
+			const std::string_view key = !facts.active ? "menu.not_in_session" : welcomed ? "menu.in_session" : client->GetStatus() == ClientConnection::Status::kConnected ? "menu.connected" : "menu.connecting";
+			facts.status = facts.active ? Text::Format(key, { { "address", UiAddressEntry::Masked(target, Config::Get().port) } }) : Text::Get(key);
+			for (const auto& [id, other] : friends) {
+				facts.players.push_back(other.name);
+			}
+			return facts;
 		}
 
 		void SendOurState(Clock::time_point a_now)
@@ -690,6 +748,10 @@ namespace OldGame
 				SendOurState(now);
 			}
 			Network(now);
+			if (menuOn) {
+				MainThread::RunPosted();  // what the panel hands over from the game's own menu update and input
+				Menu::Frame(InWorld());
+			}
 			if (!InWorld()) {
 				return;
 			}
@@ -836,8 +898,12 @@ namespace OldGame
 			case F4SE::MessagingInterface::kGameDataReady:
 				Locked("the game's data", [] {
 					ReadLoadOrder();
-					if (Config::Get().serverAddress.empty()) {
-						REX::WARN("Old game: sServerAddress is empty in F4Multiplayer.ini, so there is no server to join");
+					target = Config::Get().serverAddress;
+					if (target.empty()) {
+						REX::WARN("Old game: sServerAddress is empty in F4Multiplayer.ini{}", menuOn ? ", so a server is joined from the menu" : ", so there is no server to join");
+					}
+					if (menuOn) {
+						Menu::Install({ .now = Now, .join = Join, .leave = Leave });
 					}
 					if (!FrameDriver::Start(Tick, Done)) {
 						ended = true;
@@ -863,6 +929,24 @@ namespace OldGame
 			default:
 				break;
 			}
+		}
+	}
+
+	namespace
+	{
+		// Whether a part runs: it is meant to, and the installed Address Library has all it needs. Logged either way.
+		bool Starts(const OldGameRules::Part& a_part)
+		{
+			auto why = std::string{ a_part.why };
+			bool on = a_part.on;
+			for (const auto& need : a_part.needs) {
+				if (on && !Runtime::TryAddress(REL::ID{ need.id, need.current, need.current })) {
+					on = false;
+					why = std::format("this Address Library lacks {} ({})", need.name, need.id);
+				}
+			}
+			REX::INFO("Old game: {} {}{}{}{}", on ? "ON " : "OFF", a_part.what, on ? "" : " (", on ? "" : why, on ? "" : ")");
+			return on;
 		}
 	}
 
@@ -901,7 +985,9 @@ namespace OldGame
 			return false;
 		}
 		for (const auto& part : OldGameRules::PARTS) {
-			REX::INFO("Old game: {} {}{}{}{}", part.on ? "ON " : "OFF", part.what, part.on ? "" : " (", part.why, part.on ? "" : ")");
+			const bool on = Starts(part);
+			menuOn = menuOn || (on && part.needs.data() == OldGameRules::MENU.data());
+			namesOn = namesOn || (on && part.needs.data() == OldGameRules::NAME_TAGS.data());
 		}
 		Config::Load();
 		Text::Load();
