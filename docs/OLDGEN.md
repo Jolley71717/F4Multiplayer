@@ -39,7 +39,8 @@ the mod itself runs in, and its check of the game's code, are in [HOOKS.md](HOOK
 | Voice chat | off, it goes over Steam |
 | Stand-ins' faces, grenades, power armor | off, addresses not confirmed |
 | Pings, compass, map markers | off, addresses not confirmed |
-| Combat between players, shared enemies | off, not brought over. What they need and the order are [below](#shared-enemies-and-combat-between-players) |
+| Enemies' deaths and health, shared | on, not tried in a game yet. Only those a plugin placed, hostile to the player, and neither essential, protected nor unique. [How](#shared-enemies-and-combat-between-players) |
+| Where enemies stand and what they do, enemies made as the game runs, combat between players | off, not brought over. What they need and the order are [below](#shared-enemies-and-combat-between-players) |
 | Stand-ins in their players' factions | off, addresses not confirmed |
 | Robots' parts | off, addresses not confirmed |
 | Shared radio stations | off, addresses not confirmed |
@@ -188,6 +189,15 @@ Steps:
 16. By address with two players: let the server through the firewall (UDP 7779), put its address in both inis, and meet. Each player
     should see a settler where the other one is, which follows as they walk, run, back up and turn, and which wears and holds what
     they do.
+17. Enemies, with two players. Save first. Go to the same few raiders, outdoors or in the same building.
+    - Each player kills one. Both should lie dead for both players, though not always in the same spot.
+    - Both players shoot a third a few times without killing it, then one of them finishes it. It should fall for both, and after about
+      as many hits as one player alone needs.
+    - Leave one more alive, quicksave on both PCs and load it on both. The dead should still be dead, and the live one alive.
+
+    The log's lines start with `enemies:`. Look for `told the death of` once for each one killed, in one log or in both, `killed ... here,
+    as the session has it dead` where the other player killed it, and `our hit #` in one log with `taken off` in the other. Lines with
+    `refused` or `left alive` give their reason.
 
 If the plugin does not load at all, send `Documents\My Games\Fallout4\F4SE\f4se.log`. If the game crashes, send the
 Buffout log and `F4Multiplayer.log`.
@@ -199,6 +209,8 @@ Buffout log and `F4Multiplayer.log`.
 | The core's 17 addresses, 7 virtual functions and the fields it uses | read side by side in both games' code |
 | Actor, player and reference virtual tables | the same number of slots in both games, from their RTTI (`tools/oldgen/vtables.pl`) |
 | The menu's 52 addresses and the name's one, their virtual functions and fields | read side by side in both games' code |
+| The enemies' 6 addresses of their own, their virtual functions and fields | read side by side in both games' code |
+| Enemies' deaths and health: damage of both players, hits and deaths told twice or late, older saves, one player leaving | unit tests with two pretend games on the real server |
 | The gear's 23 addresses and the use key's one with the two functions it stands in for, their virtual functions and fields | read side by side in both games' code |
 | The crouch's events and variables | `Fallout4 - Animations.ba2`, which holds the graphs that take them, is the same file byte for byte in both games |
 | The force-sneak bit and the engine's rule for it | read side by side in both games' code, with the console's SetForceSneak (+4FFC10 and +5CE250) |
@@ -275,17 +287,17 @@ It has not been tested in a game with the new library.
 
 ## Shared enemies and combat between players
 
-Nothing of this runs on the old game yet. [`tools/oldgen/combat.tsv`](../tools/oldgen/combat.tsv) lists what the ordinary code
+The first two steps below, deaths and health, run on the old game. [`tools/oldgen/combat.tsv`](../tools/oldgen/combat.tsv) lists what the ordinary code
 uses of the engine for it: every engine ID, hook or patch site, virtual function by slot and field, by source file, each with its
 place in the old game and whether it was read. Quests, loot, settlements, power armor and robots are left out, and so is what every
 part shares (locks, strings, handles, memory), which is read already.
 
 | | in all | read in both games | placed, not read | not placed |
 |---|---|---|---|---|
-| Engine IDs | 165 | 25 | 137 | 3 |
+| Engine IDs | 165 | 30 | 132 | 3 |
 | Hook and patch sites | 41 | 0 | 36 | 5 |
 | Virtual functions | 24 | 10 | 13 | 1 |
-| Fields | 109 | 23 | 86 | 0 |
+| Fields | 109 | 30 | 79 | 0 |
 
 A field counts as placed when the library has one layout for both games. By source file, an ID used by several counted in each:
 
@@ -320,8 +332,8 @@ each step, with only the addresses that step needs, and the current game is not 
 
 The order:
 
-1. **Shared deaths.** An enemy one player kills falls dead for the other.
-2. **Health.** Damage to an enemy counts in both games, from the engine's hit event, still with no hook.
+1. **Shared deaths** (written). An enemy one player kills falls dead for the other.
+2. **Health** (written). Damage to an enemy counts in both games, from the engine's hit event, still with no hook.
 3. **The same enemy** at a leveled spot.
 4. **Who runs an enemy, and where it stands.** One game runs it, the other holds its copy and moves it. This is the first step that
    replaces virtual functions of every NPC, and the largest. Until then each game runs its own, so the two can stand in different
@@ -331,16 +343,51 @@ The order:
 7. **Enemies the game makes as it runs.** Until then only those placed by a plugin are shared.
 8. **Kill moves, grabs and being downed.**
 
-**The first piece, read in both games.** It needs four addresses beyond the core's 17, patches nothing and replaces nothing.
+**Deaths and health, as written.** The rules are in `src/oldgame/EnemyRules.h`, free of the game, and use the current game's own books
+(`SessionDeaths.h`, `CopyHealth.h`, `CopyKill.h`, `DamageHold.h`, `HealthShare.h`, `NpcClaims.h`, `NpcHold.h`). The game side is
+`src/oldgame/Enemies.cpp`. The messages and the server are unchanged.
+
+- Each game moves its own copy. One of them runs the enemy, which here only says whose health for it counts. The first game that has it
+  loaded gets it, and lets go of it after five seconds out of sight.
+- What a player takes off an enemy the other game runs goes there as a numbered hit. That game takes it off once and says where the health
+  stands. A hit told twice changes nothing, and one refused is given back.
+- An enemy that falls is told once, with no place. One that falls because the session has it dead is not told again.
+- After a load the session is asked for its dead, and nothing is claimed until they came. An enemy the session has dead is killed
+  again. One it does not name stays as the save has it. A body that was dead when first seen is never told.
+- Left alone, with the reason in the log, are those that are essential, protected, unique or not hostile, and those no plugin placed.
+
+What is left out:
+
+- Where an enemy stands and whom it fights. The bodies lie where each game had them.
+- Hits of companions, turrets and traps, and fire or blasts that name no attacker, on an enemy the other game runs. That health is given back.
+- Taking an enemy over from the game that runs it, and bodies already in the host's save.
+- Enemies made as the game runs, such as random encounters.
+- Experience for a friend's kill.
+- If another plugin stops the game's hit event before it reaches ours, our player's hits on an enemy the other game runs are given back.
+  A killing shot still counts, because the game names the killer.
+
+**What it needs, read in both games.** It patches nothing and replaces nothing.
 
 | what | current | old |
 |---|---|---|
-| `TESDeathEvent`'s source | +531490 (ID 2201833) | +442550 (ID 1465690) |
+| `TESDeathEvent`'s source, read but not used | +531490 (ID 2201833) | +442550 (ID 1465690) |
+| `TESHitEvent`'s source | +533FA0 (ID 2201886) | +444670 (ID 1411899) |
+| The actor values, with the health's info at +D8 | +263440 (ID 2189587) | +6B1F0 (ID 405390) |
+| The process lists, with the high actors at +40 | +30E71C0 (ID 4796160) | +58CEE98 (ID 1569706) |
+| An actor's health at most, slot 02 | +CC9550 (ID 2230981) | +DF6DD0 (ID 830312) |
+| Damage to it, slot 06 with modifier 2 | +CC9B40 (ID 2230986) | +DF7110 (ID 1494093) |
+| Health given back, slot 08 | +CC9AB0 (ID 2230985) | +DF7080 (ID 710061) |
 | The kill, which the console's kill calls | +C61800 (ID 2229715) | +D78330 (ID 1523716) |
 | `Actor::GetHostileToActor` | +C7BBA0 (ID 2229968) | +D91080 (ID 1148686) |
 | `Actor::CalculateEssentialProtected` | +C5B2B0 (ID 2229621) | +D71E60 (ID 1085880) |
 
-- The event holds the dying one at +00, the killer at +08 and at +10 whether it is dead or begins to die. The kill sends it as the
+- The hit event is sent from two places, both through its ordinary source (+52CF80 and +52D0B0, IDs 2201637 and 2201638, old +436070
+  and +4361A0, IDs 708603 and 1133049), so an ordinary sink hears it and neither place needs a hook. The first gives the target at +E0 and
+  the cause at +E8. The second gives the hit's data, with the attacker at +40 and the target at +44 as handles, and +100 says so. The core
+  takes the two names and falls back on the handles.
+- An actor value's own flags stand at another offset in the old game (+16C for +1AC). The core does not read them.
+- A death is seen by the life state of each enemy, read every frame, and the killer at +384. The death event is not needed for it.
+- The death event holds the dying one at +00, the killer at +08 and at +10 whether it is dead or begins to die. The kill sends it as the
   fall begins (+CA00C0, ID 2230339, and +DB27B0, ID 319011) and another function at its end (+C953C0 and +DA8870).
   The source has the library's layout, so a sink registers as on the current game.
 - The kill takes the actor, the killer or none, the damage, whether to send its events and whether to ragdoll at once. It goes through
@@ -351,10 +398,8 @@ The order:
   limb value, in both games, and the core stays clear of it.
 - Fields, the same in both: Actor +43C bits 18 (essential) and 19 (protected), the killer +384, the life state at +130 bits 17 to 20
   (1 dying, 2 dead, 5 recycled, 7 essential and down), and the base form's flags +70 (bit 1 essential, bit 5 unique, bit 11 protected).
-- The core would report an enemy that was placed by a plugin and is hostile to the player, and kill such a one here on a friend's
-  word once it is loaded. Neither essential, protected nor unique ones are touched.
 
-The test for it is one fight. Both players go to the same raiders, each kills one, and both should see both bodies.
+The test for it is step 17 [above](#first-test-on-a-110163-install).
 
 Open, and used nowhere:
 
@@ -376,8 +421,8 @@ The matcher (`tools/oldgen`), run again on December 26 with everything `main` ha
 | Old-gen number known, from the library or shared by both games | 399 |
 | Matched by the tool, a candidate until someone reads it | 419: 382 high confidence, 37 medium. 135 differ in size or calls |
 | Not matched, to find by hand | 47, of which 9 are found and read |
-| **Read in both games' code and confirmed** (`tools/oldgen/read.tsv`) | **118** of today's IDs: 90 known, 19 matched, 9 by hand |
-| Matched and still unread | 400 |
+| **Read in both games' code and confirmed** (`tools/oldgen/read.tsv`) | **123** of today's IDs: 93 known, 21 matched, 9 by hand |
+| Matched and still unread | 398 |
 | By hand and still unknown | 38 |
 | Hook and patch sites | 193: 145 make the same call, 7 are the same instruction, 12 look different, 29 not placed. None is read, and none is used on the old game |
 
@@ -397,14 +442,14 @@ The 38 unknown ones by what needs them:
 | Crash guards (bone strengths, cell effects, textures at exit, the Creations menu) | 5 |
 | Gear, quest markers, story, autosave, synced animations, the use key, blasts, texture hand-over | 1 each |
 
-All 19 of the tool's candidates that were read turned out right. A second check, by virtual table slot, agreed with the 17
+All 21 of the tool's candidates that were read turned out right. A second check, by virtual table slot, agreed with the 17
 candidates it could compare. Only the plugin's old-gen numbers in `src/oldgame/Engine.h` are used on the old game.
 
 In order:
 
 1. With two real players: the second PC as host, a joining player who walks and fights as the other one sees them, and leaving
    through the menu. After that a session of its own for each character.
-2. Shared deaths, the first step of [shared enemies](#shared-enemies-and-combat-between-players), then the steps after it.
+2. The test of enemies' shared deaths and health, then the steps after them in [shared enemies](#shared-enemies-and-combat-between-players).
 3. Friends' faces.
 4. Bring over one part at a time: read its addresses and layouts in both games, write its old-gen numbers in, and let it run
    there behind its `Runtime::Feature`.
