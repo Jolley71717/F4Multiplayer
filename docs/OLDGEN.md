@@ -26,9 +26,10 @@ the mod itself runs in, and its check of the game's code, are in [HOOKS.md](HOOK
 | Other players as a settler that moves, turns and walks | on, seen in a game |
 | Notices on the HUD (joined, left, refused) | on |
 | Saves: no stand-in is written into one | on, one save and reload seen in a game |
-| Hosting from the game | off, not brought over. Run `F4MPServer.exe` |
-| Steam invites and Join Game | off. The old game's Steam library lacks the messages they go over |
-| The menu's other pages (hosting, friends, mods, settings) | off, they work on parts that are off |
+| Steam invites and Join Game | on, **never run in a game**. A check in a game showed that the Steam client hands out what they need |
+| Hosting from the menu, for friends who come through Steam | on, **never run in a game** |
+| Hosting for friends who join by address | off. Run `F4MPServer.exe` |
+| The menu's other pages (host controls, friends, mods, settings) | off, they work on parts that are off |
 | The multiplayer entry in the main and pause menus | off, its hooks are not read |
 | Voice chat | off, it goes over Steam |
 | Stand-ins' faces, grenades, power armor | off, addresses not confirmed |
@@ -71,6 +72,30 @@ addresses.
 It patches no game code. The use key's part replaces two entries in the virtual table of NPC base forms, as the mod does on
 1.11.240. It hooks the game's window procedure, as the mod does on 1.11.240, and works only when the
 game's own message loop hands it a message, between frames.
+
+## Steam
+
+The old game's `steam_api64.dll` has no `ISteamNetworkingMessages`, which carries the mod's messages between players. The Steam
+client that runs beside the game has it, and the old library can ask that client for it by its version name. A check in a
+real 1.10.163 on December 26 showed that `SteamNetworkingMessages002` and `SteamNetworkingUtils004` both come back, that the
+relay-only setting holds, and that the relay network is ready after about five seconds.
+
+`src/steam/OldLibrary.cpp` fills the mod's ordinary Steam table that way, and the lobby, the invites and the transport are the
+ones the current game uses. What differs there:
+
+- An interface is used only after it came back for the name it was asked for, with a function at every place the mod uses. A
+  missing piece turns Steam off for the run, and the log says which in one line.
+- Every connection goes through Valve's relays, whatever `bForceSteamRelay` says. That is set and read back at the start, before
+  hosting and before each connection. If it does not hold, there is no connection.
+- The host lets in only people who are in its lobby. On the current game its Steam friends come in without the lobby too.
+- The lobby is marked with the game version. A lobby with another mark, or with none, which is the current game's, is left
+  again and the player told why. A current game that enters an old game's lobby is refused by the server.
+- Nothing lists or searches for lobbies or friends.
+
+The host's server runs in the game. Its UDP port is on 127.0.0.1, for the host's own game, so Windows asks no firewall
+question. Its session is kept in `F4Multiplayer.oldgame.session` beside the log, one for all characters, and written beside and
+swapped in. Hosting starts from the menu only, `bHost` does nothing here. A session password is asked for as on the current
+game, by the ini's `sPassword` on both sides.
 
 ## Old and current games never share a session
 
@@ -140,7 +165,14 @@ Steps:
     that the player can move, look, shoot and use E, VATS and the favourites again each time. Open it once more and go through
     a load with it open.
 13. The name. Look at the settler. The crosshair should give the friend's name, not Settler.
-14. With two players: let the server through the firewall (UDP 7779), put its address in both inis, and meet. Each player
+14. Hosting, alone. Start the game through Steam. Leave the session, then choose Host a session. The log should say `hosting for
+    friends in our Steam lobby` and then `hosting lobby`, and the menu should offer Invite friends and Stop hosting. A bot started
+    against `127.0.0.1:7779` should walk beside you as before. Stop hosting, host again, then quit the game while hosting.
+15. Steam with two players, on two PCs with two Steam accounts that are friends. One hosts and invites the other, who accepts.
+    The host's log should say `accepted connection from`. Both should see each other for a few minutes. The one who joined leaves
+    and comes back with Join Game, then has the game killed in the task manager, and the host should lose the stand-in after about 20 seconds.
+    Last, a current game tries to join and should read that the versions differ.
+16. By address with two players: let the server through the firewall (UDP 7779), put its address in both inis, and meet. Each player
     should see a settler where the other one is, which follows as they walk, run, back up and turn, and which wears and holds what
     they do.
 
@@ -157,6 +189,9 @@ Buffout log and `F4Multiplayer.log`.
 | The gear's 23 addresses and the use key's one with the two functions it stands in for, their virtual functions and fields | read side by side in both games' code |
 | The crouch's events and variables | `Fallout4 - Animations.ba2`, which holds the graphs that take them, is the same file byte for byte in both games |
 | The force-sneak bit and the engine's rule for it | read side by side in both games' code, with the console's SetForceSneak (+4FFC10 and +5CE250) |
+| Steam's places in the two tables | read in 1.11.240's own `steam_api64.dll`, which a unit test repeats |
+| The Steam functions the mod calls by name | all are among the exports of 1.10.163's `steam_api64.dll` |
+| Who is let in, other games' lobbies, messages let go of, the host's server and its session file | unit tests |
 | Settings, session separation, placing, direction, legs, crouch, menu key and Esc | unit tests |
 | 1.11.240: every engine ID the mod names itself resolves where it did | `tools/addrcheck.ps1` before and after. It does not see the library's own numbers |
 | 1.11.240: the library's numbers and function bodies | both libraries compiled and compared function by function, below |
@@ -262,8 +297,7 @@ candidates it could compare. Only the plugin's old-gen numbers in `src/oldgame/E
 In order:
 
 1. Run the test's crouching step again, now that the crouch should hold.
-2. Steam invites and hosting from the game, without which few can play on it. The old game's Steam library has no
-   `ISteamNetworkingMessages`, so what carries the messages has to be chosen first.
+2. Run steps 14 and 15 of the test, hosting and joining through Steam. After that a session of its own for each character.
 3. Friends' faces.
 4. Bring over one part at a time: read its addresses and layouts in both games, write its old-gen numbers in, and let it run
    there behind its `Runtime::Feature`.
