@@ -235,9 +235,14 @@ namespace Face
 			return face;
 		}
 		face.female = a_npc->IsFemale();
-		face.race = IdOf(a_npc->GetFormRace());
+		// A mod can put another race on our character for a while (Workshop Plus does to let you fly in workshop mode). Friends
+		// go on seeing our own face: that switch (+6534F0, ID 2207385) leaves the character's own head parts as they are and
+		// lists the other race's apart, by NPC. So the own parts are read, never that list: CommonLibF4 has its address and
+		// its entries wrong (the engine's own look, +65EDE0, ID 2207500), and GetHeadParts(true) crashed the game there.
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		face.race = FaceHeads::OwnRace(IdOf(a_npc->GetFormRace()), player && player->GetNPC() == a_npc ? IdOf(player->charGenRace) : 0);
 		std::size_t partsLeft = 0;
-		for (const auto part : a_npc->GetHeadParts(true)) {
+		for (const auto part : a_npc->GetHeadParts(false)) {
 			if (!part) {
 				continue;
 			}
