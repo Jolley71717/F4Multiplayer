@@ -5620,7 +5620,18 @@ whose own script gets there first has set it itself. The script also kills a pla
 some 15000 units south of the bank. Live, that player's own game shows the ship come in. A player caught up to 950 long after
 may just be standing there, so within 4000 units of it 950 waits until they are clear (`DANGER_ROWS`).
 
-In a game whose player the launch kills, the game's own script never puts the landed ship in, and it still doesn't here. The
+In a game whose player stands where the ship comes down (within 3000 units of the landing place, on deck too), the game's own
+script kills them and does nothing more, for they load a save. It breaks the tower, but the far way alone puts the landed ship in,
+takes away what was fastened to the ship at the bank and the radar mended there, hands the flying ship over to be taken away,
+sets 975 and switches on the marker followers comment at. In a session that player gets up, and the launch is over for good. So
+this game does those steps itself (`LongScripts::LANDING`, `QuestSync::FinishLanding`): when 950 is done, the broken tower
+(002469BC) is in, what was fastened to the ship (00249CF2) is still there and the landed ship (002496C7) is not, for 20 s of play.
+Nothing else leaves it so for longer than the 9 s between the script's two looks at where the player is, so a save left in that state by an
+older version is mended too as it joins a session. The far way takes 00249CF2 away first, so a player who was far off is never
+touched, and once the ship is in, nor is anybody twice. It waits until the player is up and 4000 units clear of the place, or the ship
+would come in around them. A friend's 975 waits for it: that stage puts Ironsides and his navigator on the landed ship. Where every player
+was on deck no script sets 975, and this does. That the flying ship (00107992) is what the handler's script takes away is read from its
+name and links, not seen. Not tested in a game. The
 lift is each game's own, so a friend riding it is drawn in the air where this game's lifeboat isn't with them.
 
 ### The hostile hold (StageRules::HOSTILE, Verdict::kHostileWaits, src/game/HostileHold.h, QuestSync.cpp)
