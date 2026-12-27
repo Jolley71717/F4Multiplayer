@@ -26,6 +26,8 @@ to_row() {   # to_row <list>: the suit's row on that side selected, found by its
 	return 1
 }
 
+_ropen_look host "$RACK" aim; on=$(dc host "crosshair $RACK")   # two racks have one name, so the game's rollover can't tell them apart
+if [[ "$on" = *"aimed at FF"* ]]; then verdict VOID "another one is in the way: $on"; fi
 if ! ropen host "$RACK"; then   # no real key reaches a locked PC, nor an aim whose crosshair is hidden: the pad's own A, at the rack
 	why=$OPEN_WHY
 	_ropen_look host "$RACK" aim; pad "button a 120"

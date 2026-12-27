@@ -1,7 +1,8 @@
 #!/bin/bash
 # rack-menu.sh <menu path,...>: an armor rack built through workshop mode's own menu is told as a placed one is. The plan's racks
 # are put there by the dev channel; this one the host builds with the keys (on a locked PC the pad stands in for them, dcfast.sh).
-# The path is the menu's own names down to the racks, split by commas (DECORATIONS,DISPLAY,ARMOR RACKS); a wrong one ends VOID
+# The path is the menu's own names down to the racks, split by commas, with _ for a space, as the plan runner splits an argument
+# at one (DECORATIONS,DISPLAY,ARMOR_RACKS); a wrong one ends VOID
 # and says where the menu stood. BASE (030008AC) is the rack looked for there.
 # Then the suit is put on it by console, said so, and the friend's copy must wear one like it within 20 s.
 # REPRO: NO the friend's copy wears it (exit 0). YES it does not, with what the host's game says of the rack (exit 1). VOID exit 2.
@@ -9,7 +10,7 @@ cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 REPRO_YES_EXIT=1; run_cap 600; need_session
 B=000250FE; BASE=${BASE:-030008AC}; ITEM=${ITEM:-0001EED7}; MENU=${1:-}; PUT=""
-MENU=${MENU//\"/}  # the plan runner hands an argument over with its quotes
+MENU=${MENU//\"/}; MENU=${MENU//_/ }
 [ -n "$MENU" ] || verdict VOID "usage: rack-menu.sh <menu path,...>"
 back() { ws_leave host; [ -z "$PUT" ] || dc host "wsscrap $PUT engine" >/dev/null; dc host "pad unplug" >/dev/null; }
 on_end back

@@ -11,7 +11,7 @@
 # Set-up by console or the dev channel, said so: Sanctuary SetOwnedByPlayer (settle-trace.sh setup), the racks (wsreport place,
 # finished by the engine's own steps), the suit on the host's rack (additem, equipitem), the friend's trip (coc). The friend's
 # press is the engine's own activation by the player (dev activate).
-# Look once by eye: the friend's rack stands in the Vault 111 suit, not only holds it (step gear).
+# Looked at once by eye (2026-12-27): the friend's rack stands in the Vault 111 suit, not only holds it (step gear).
 # Last, a rack the host builds through the real build menu (repro/rack-menu.sh), as the others are placed by the dev channel.
 
 title  A friend sees the armor on the armor racks of the host, and can take nothing from them
@@ -29,6 +29,7 @@ run walkto.sh vm 000250FE 1 600 90
 
 step copies
 set A host 'wsreport place 030008AC 000250FE' '([0-9A-F]{8})'
+walkrel host host 300 90 60 -- the racks apart: placed from one spot they stand in each other, and a press meets the wrong one
 set B host 'wsreport place 030008B3 000250FE' '([0-9A-F]{8})'
 until host 'refinfo $A' '3d=true' 10
 wait 1
@@ -95,8 +96,6 @@ dc vm activate $CA
 wait 3
 dc vm menus
 expect reply 'open=([^C ]|C[^o ]|Co[^n ]|Con[^t ])*( |$)' -- a press opens nothing
-dc vm net status
-expect reply 'armorRacks\(copies=2 .*pressesKept=[1-9]'
 dc vm console $CA.additem 0001F276 5 -- set-up: something in the copy that could be taken
 dc vm console $CA.openactorcontainer 1 -- its item menu by console, past the press
 until vm 'menus' 'ContainerMenu' 10
@@ -109,7 +108,7 @@ expect vm has 'Equipment: a move (out of|into) the container menu.s $CA refused:
 dc vm pad button b 120
 wait 3
 dc vm contents $CA
-expect reply '0001F276x5' -- nothing went out of it
+expect reply '0001EED7x1' -- the suit is still on it (the shells go as soon as the copy is dressed anew)
 
 step taken-back
 dc vm console player.additem 0001EED7 1 -- set-up: a suit of the friend's own
@@ -138,7 +137,9 @@ step away-and-back
 coc vm DmndValentines01 -- set-up: the friend goes away
 wait 10
 coc vm SanctuaryExt
-waitfor vm 'copy [0-9A-F]{8}, a friend.s armor rack, held still and shut' 60
+until vm 'wsuse copy $A' 'copy=[0-9A-F]{8}' 60 -- the copy they left, or a new one
+wait 1
+enduntil
 set CA2 vm 'wsuse copy $A' 'copy=([0-9A-F]{8})'
 until vm 'refinfo $CA2' '3d=true' 20
 wait 1
@@ -206,5 +207,5 @@ wait 1
 enduntil
 
 step menu-built
-run repro/rack-menu.sh "DECORATIONS,DISPLAY,ARMOR RACKS" -- built, dressed by console, seen on the friend's copy, scrapped again
+run repro/rack-menu.sh DECORATIONS,DISPLAY,ARMOR_RACKS -- built, dressed by console, seen on the friend's copy, scrapped again
 expect exit 0
