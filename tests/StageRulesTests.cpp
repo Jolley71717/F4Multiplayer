@@ -3207,7 +3207,14 @@ TEST("stage rules: the stages that carry globals (Nuka-World's gang choice) are 
 		}
 		// Every row of Power Play is the one that carries a value a script of the stage reads (the ranks, the enemy gang
 		// and the parks' owners): each a stage with a StageRules row too, or of the quest shared by its type.
+		if (row.file == static_cast<std::uint8_t>(File::kFallout4)) {
+			// Institutionalized's end: the main story, set as it always was when it came without.
+			CHECK((row.quest == 0x0229EC && row.stage == 200 && row.bare && row.needsQuest == 0));
+			CHECK((globals.size() == 1 && globals[0] == 0x1E2F27));
+			continue;
+		}
 		CHECK(row.file == static_cast<std::uint8_t>(File::kNukaWorld));
+		CHECK(!row.bare);
 		CHECK((row.needsQuest == 0) == (row.quest == 0x000804));  // MQ05's wait for MQ04 500; MQ04 500 itself needs nothing
 	}
 	constexpr std::uint32_t RANK_PACK = 0x00880C, RANK_DISCIPLES = 0x00880D, RANK_OPERATORS = 0x00880E, ENEMY_GANG = 0x00D370;
@@ -3379,7 +3386,7 @@ TEST("stage rules: Power Play's 8 is held for, and its landing told by, the one 
 
 	// The table: each row is a HOSTILE row of its stage, its global one the stage carries (so the value is there before the
 	// stage is judged), and no faction is picked by two values of a global or a value picks two factions (one gang turns).
-	static_assert(std::size(HOSTILE_WHEN) == 3);
+	static_assert(std::size(HOSTILE_WHEN) == 4);
 	for (const auto& when : HOSTILE_WHEN) {
 		const auto rows = HostileOf(static_cast<File>(when.file), when.quest, when.stage);
 		CHECK(std::ranges::any_of(rows, [&](const Hostile& a_row) { return a_row.factionFile == when.factionFile && a_row.faction == when.faction; }));
@@ -3397,7 +3404,143 @@ TEST("stage rules: Power Play's 8 is held for, and its landing told by, the one 
 	for (const auto& row : HostileOf(File::kNukaWorld, QUEST, 8)) {
 		CHECK(std::ranges::any_of(HOSTILE_WHEN, [&](const HostileWhen& a_when) { return a_when.stage == row.stage && a_when.quest == row.quest && a_when.faction == row.faction; }));
 	}
-	CHECK(HOSTILE_WHEN[0].global == ENEMY_GANG);
+	CHECK(HOSTILE_WHEN[1].global == ENEMY_GANG);
+}
+
+TEST("stage rules: Institutionalized's end is set by the chooser's word on whether they joined the Institute, and as it always was without one")
+{
+	using namespace StageRules;
+
+	constexpr std::uint32_t MQ207 = 0x0229EC, JOINED = 0x1E2F27, INSTITUTE = 0x05E558;
+	const auto end = FindCarried(File::kFallout4, MQ207, 200);
+	REQUIRE(end);
+	for (const auto value : { 0.0f, 1.0f }) {
+		const std::vector<GlobalValue> came{ { JOINED, value } };
+		const auto plan = PlanCarry(end, came, MQ207, false);
+		CHECK(plan.what == Carry::Do::kSet);
+		CHECK(plan.writes == came);
+		CHECK(plan.dropped == 0);
+	}
+	const auto bare = PlanCarry(end, {}, MQ207, false);
+	CHECK(bare.what == Carry::Do::kSet);
+	CHECK(bare.writes.empty());
+	const auto other = PlanCarry(end, std::vector<GlobalValue>{ { 0x01000000 | JOINED, 1.0f } }, MQ207, false);
+	CHECK(other.what == Carry::Do::kSet);
+	CHECK(other.writes.empty());
+	CHECK(other.dropped == 1);
+
+	// A 0 is said only with 180 done (each script that writes it sets that first). Without it, it's what an older session left a
+	// friend who never spoke to Father with: unsaid, so that it can't take the membership of one who did.
+	CHECK(!Says(*end, 0.0f, false));
+	CHECK(Says(*end, 0.0f, true));
+	CHECK(Says(*end, 1.0f, false));
+	CHECK(Says(*end, 1.0f, true));
+	CHECK(end->zeroNeeds == 180);
+	for (const auto& row : CARRIES) {
+		CHECK((&row == end || Says(row, 0.0f, false)));
+	}
+
+	// The Institute is turned on a player who didn't join alone: with a member's word nobody is, so nothing is waited for.
+	const auto turned = [&](std::vector<GlobalValue> a_came) { return HostileWith(HostileRows(File::kFallout4, MQ207, 200, {}), a_came, MQ207); };
+	REQUIRE(turned({}).size() == 1);
+	CHECK(turned({}).front().faction == INSTITUTE);
+	CHECK(turned({ { JOINED, 0.0f } }).size() == 1);
+	CHECK(turned({ { JOINED, 1.0f } }).empty());
+	CHECK(turned({ { 0x01000000 | JOINED, 1.0f } }).size() == 1);
+}
+
+TEST("stage rules: a friend's yes to Father marks this game's player as joined before the stage it leads to")
+{
+	using namespace StageRules;
+
+	constexpr std::uint32_t MQ207 = 0x0229EC;
+	const auto plan = [&](File a_file, std::uint32_t a_quest, std::uint16_t a_stage) { return WithSpoken({}, a_file, a_quest, a_stage, a_quest); };
+	std::vector<std::string> did;
+	DoCarry(
+		plan(File::kFallout4, MQ207, 150), [&](std::uint32_t a_global, float a_value) { did.push_back(std::format("{:08X}={}", a_global, a_value)); },
+		[&]() { did.push_back("setstage"); });
+	CHECK((did == std::vector<std::string>{ "001E2F27=1", "setstage" }));
+	// Refusing him, or an Institute NPC's death (180), marks nobody; nor does the end by itself, or another file's quest.
+	CHECK(plan(File::kFallout4, MQ207, 180).writes.empty());
+	CHECK(plan(File::kFallout4, MQ207, 200).writes.empty());
+	CHECK(plan(File::kNukaWorld, MQ207, 150).writes.empty());
+	CHECK(plan(File::kFallout4, 0x0229EE, 150).writes.empty());
+	// A stage that waits or is skipped writes nothing.
+	for (const auto what : { Carry::Do::kWait, Carry::Do::kSkip }) {
+		Carry held;
+		held.what = what;
+		CHECK(WithSpoken(held, File::kFallout4, MQ207, 150, MQ207).writes.empty());
+	}
+	// No global is both: a stage's carried value would be written over.
+	for (const auto& row : SPOKEN) {
+		CHECK(!FindCarried(static_cast<File>(row.file), row.quest, row.stage));
+	}
+}
+
+TEST("stage rules: a save past Institutionalized's end with a friend's yes gets what a member gets, unless that way is closed since")
+{
+	using namespace StageRules;
+
+	const PastJoining missed{ .accepted = true, .ended = true };
+	CHECK(MissedJoining(missed) == Missed::kStart);
+	const auto with = [&](auto a_change) {
+		auto facts = missed;
+		a_change(facts);
+		return MissedJoining(facts);
+	};
+	// Never of one who refused or killed there, was thrown out, never got the offer, is a member already, or isn't past the end.
+	CHECK(with([](auto& a_f) { a_f.refused = true; }) == Missed::kNothing);
+	CHECK(with([](auto& a_f) { a_f.kickedOut = true; }) == Missed::kNothing);
+	CHECK(with([](auto& a_f) { a_f.accepted = false; }) == Missed::kNothing);
+	CHECK(with([](auto& a_f) { a_f.joined = 1.0f; }) == Missed::kNothing);
+	CHECK(with([](auto& a_f) { a_f.ended = false; }) == Missed::kNothing);
+	// Ended and still running (200 done, its Stop() not run) is ended: the facts hold no running at all. And what is asked
+	// first already turns away all but the thrown out.
+	CHECK(MayHaveMissed(true, false, true, 0.0f));
+	CHECK(!MayHaveMissed(false, false, true, 0.0f));
+	CHECK(!MayHaveMissed(true, true, true, 0.0f));
+	CHECK(!MayHaveMissed(true, false, false, 0.0f));
+	CHECK(!MayHaveMissed(true, false, true, 1.0f));
+	// Behind the story nothing is started.
+	CHECK(with([](auto& a_f) { a_f.followed = true; }) == Missed::kMark);
+	CHECK(with([](auto& a_f) { a_f.against = true; }) == Missed::kMark);
+	CHECK(with([](auto& a_f) { a_f.against = a_f.kickedOut = true; }) == Missed::kNothing);
+
+	// What is started once has not run before; and no quest is both the Institute's and against it.
+	CHECK(std::ranges::find(FOLLOWS, STARTS[0]) != std::end(FOLLOWS));
+	for (const auto quest : AGAINST) {
+		CHECK(std::ranges::find(FOLLOWS, quest) == std::end(FOLLOWS));
+		CHECK(std::ranges::find(STARTS, quest) == std::end(STARTS));
+	}
+}
+
+TEST("stage rules: a player whose friend took Father's offer in an older session is marked as joined; one whose membership a script took back is not")
+{
+	using namespace StageRules;
+
+	const Joining taken{ .running = true, .accepted = true, .ended = false, .introductions = 1, .joined = 0.0f };
+	CHECK(JoinedUnmarked(taken));
+	auto met = taken;
+	met.introductions = 3;  // everybody met, the way out not used yet
+	CHECK(JoinedUnmarked(met));
+	// An Institute NPC died on the first visit: the script hid the introductions (0, or 2 when they were done) before its 0.
+	for (const auto state : { 0, 2, 4, 5 }) {
+		auto killed = taken;
+		killed.introductions = static_cast<std::int8_t>(state);
+		CHECK(!JoinedUnmarked(killed));
+	}
+	auto off = taken;
+	off.running = false;
+	CHECK(!JoinedUnmarked(off));
+	off = taken;
+	off.accepted = false;
+	CHECK(!JoinedUnmarked(off));
+	off = taken;
+	off.ended = true;
+	CHECK(!JoinedUnmarked(off));
+	off = taken;
+	off.joined = 1.0f;
+	CHECK(!JoinedUnmarked(off));
 }
 
 TEST("stage rules: the teleport quests shared with sQuests = safe move nobody without the follow offer, RRAct3Pickup's quickstarts nobody at all (InstituteTeleportEffects, DN136_Attack; MQ302BoS 300, MQ302RR 330; the charge planted: MQ302 600, MQ302BoS 600, MQ302Min 1600, MQ302RR 600)")
@@ -3713,10 +3856,10 @@ TEST("stage rules: a friend left alone at Curie's 200 gets her 300 a game day la
 TEST("stage rules: Automatron's Rogue Robot jobs: the hand-out and the rescue are the run's owner's (kEach), the job's count is a plain stage set once in each game")
 {
 	using namespace StageRules;
-	constexpr std::array<std::uint32_t, 4> SPOKEN{ 0x003E8F, 0x003E90, 0x008508, 0x00D5FC };      // the scenes and travellers: 20 sends the companion's affinity event
+	constexpr std::array<std::uint32_t, 4> SCENES{ 0x003E8F, 0x003E90, 0x008508, 0x00D5FC };      // the scenes and travellers: 20 sends the companion's affinity event
 	constexpr std::array<std::uint32_t, 5> ASSAULTS{ 0x003E8A, 0x00AF4C, 0x00AF4D, 0x00AF50, 0x00AF51 };  // 40 thanks the rescued and watches them join a settlement (the Brotherhood's: sends its vertibird home)
 	for (const auto quest : RadiantRules::TRIGGERED) {
-		const bool spoken = std::ranges::contains(SPOKEN, quest);
+		const bool spoken = std::ranges::contains(SCENES, quest);
 		CHECK(spoken != std::ranges::contains(ASSAULTS, quest));
 		// The 200 that counts the job (CompleteRadiantQuest: DLC01MQ03Count + 1) runs its script in every game: once each,
 		// as each game takes each stage of a run once. Its 500, 1000 and the assault begun (30) likewise.
