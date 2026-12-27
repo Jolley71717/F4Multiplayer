@@ -1,6 +1,8 @@
 # vault81-talk.plan: Vault 81's door opened as players open it. The host talks to the intercom with the pad's answers, agrees to
 # find three fusion cores, and hands them over. The friend stands beside them and does nothing.
 # Set by command: both players in the entrance cave, and the cores in the host's pack.
+# With the cores in the pack from the start the last answer is "I have them" and the door opens on the first visit; played once on
+# 0.40.3 (2026-12-26), it went the same way for the friend.
 # On 0.40.3 this FAILS at the friend: their game opens its own copy of the talk while it catches up on stage 15, and the later
 # stages, the door's with them, wait until that talk ends.
 title  Vault 81: the intercom talk played, the door opens for both players
@@ -15,7 +17,6 @@ dc host god on
 dc vm god on
 need host 'stages 000B8464' 'stage=0 '
 need vm 'stages 000B8464' 'stage=0 '
-dc host console player.additem 75FE4 3 -- set-up: the cores
 coc host Vault81Entry
 coc vm Vault81Entry
 wait 8
@@ -39,6 +40,8 @@ expect reply 'dialogueMenu=false' -- the friend is not pulled into a talk they n
 expect vm none 'from friends wait.*the player is in a conversation' -- and no stage waits behind one
 
 step deliver
+dc host console player.additem 75FE4 3 -- set-up: the cores, as if just found
+wait 5
 aim host 0015076A 9
 press host 0015076A pad button a 120 -- the console again
 talk host pick '^yes$' 40
