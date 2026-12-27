@@ -96,6 +96,109 @@ TEST("foreign scene: another scene taking the place of the watched one starts th
 	CHECK(watch.Update(Theirs(OTHER), T0 + 1s + ForeignScene::GRACE) == Verdict::kStop);
 }
 
+namespace
+{
+	constexpr std::uint32_t V81 = 0x000B8464;
+	constexpr std::uint32_t INTERCOM = 0x000B8583;  // Vault 81's first talk at the intercom
+
+	// A talk with a thing of a shared quest that a friend's stage began here, its menu open.
+	ForeignScene::Facts FriendsTalk(std::uint32_t a_scene = INTERCOM)
+	{
+		return { .scene = a_scene, .menu = true, .shared = true, .anyNpc = false, .playerTalk = true, .friendBegan = true };
+	}
+}
+
+TEST("foreign scene: a talk with a thing that a friend's stage began is stopped after the grace, its menu open yet or not")
+{
+	for (const bool menu : { true, false }) {
+		for (const auto scene : { INTERCOM, 0x000495D6u, 0x0600A5ABu, 0x0600B003u, 0x0600FF7Cu, 0x06021AF1u }) {  // the Cabot House's intercom, Gage's
+			auto facts = FriendsTalk(scene);
+			facts.menu = menu;
+			ForeignScene::Watch watch;
+			CHECK(watch.Update(facts, T0) == Verdict::kWait);
+			CHECK(watch.Update(facts, T0 + ForeignScene::GRACE - 1ms) == Verdict::kWait);
+			CHECK(watch.Update(facts, T0 + ForeignScene::GRACE) == Verdict::kStop);
+		}
+	}
+}
+
+TEST("foreign scene: a talk with a thing stays when our player began it, has no lines to choose, isn't shared, has an NPC in it, or would stop its quest")
+{
+	auto ourPress = FriendsTalk();
+	ourPress.talking = true;  // they used the intercom itself
+	auto ourStage = FriendsTalk();
+	ourStage.friendBegan = false;  // Starts: a press on the console, a stage of our own, or no friend's stage at all
+	auto noLines = FriendsTalk();
+	noLines.playerTalk = false;
+	auto unshared = FriendsTalk();
+	unshared.shared = false;
+	auto npc = FriendsTalk();
+	npc.anyNpc = true;  // one with a part in it who is far away, or whom nobody shares
+	auto ourNpc = FriendsTalk();
+	ourNpc.anyNpc = ourNpc.ourNpcs = true;
+	auto endsQuest = FriendsTalk();
+	endsQuest.endsQuest = true;
+	for (const auto& facts : { ourPress, ourStage, noLines, unshared, npc, ourNpc, endsQuest }) {
+		ForeignScene::Watch watch;
+		CHECK(watch.Update(facts, T0) == Verdict::kKeep);
+		CHECK(watch.Update(facts, T0 + 10s) == Verdict::kKeep);
+		CHECK(watch.Stops() == 0);
+	}
+	auto theirs = Theirs();
+	theirs.endsQuest = true;  // with another game's NPCs in it, as before
+	CHECK(ForeignScene::IsForeign(theirs));
+}
+
+TEST("foreign scene starts: a friend's stage began a scene of its quest that came within the window, and no other")
+{
+	using ForeignScene::BEGAN_WITHIN;
+	const auto byFriend = [](std::uint32_t a_quest, auto a_after) {
+		ForeignScene::Starts starts;
+		starts.FriendStage(V81, T0);
+		return starts.ByFriend(INTERCOM, a_quest, {}, T0 + a_after);
+	};
+	CHECK(byFriend(V81, 2s));
+	CHECK(byFriend(V81, BEGAN_WITHIN - 1ms));
+	CHECK(!byFriend(V81, BEGAN_WITHIN));
+	CHECK(!byFriend(0x000229E6, 2s));  // another quest's
+
+	ForeignScene::Starts starts;
+	CHECK(!starts.ByFriend(INTERCOM, V81, {}, T0));
+	starts.FriendStage(V81, T0 + 1s);
+	CHECK(!starts.ByFriend(INTERCOM, V81, {}, T0 + 2s));  // it was playing already
+	CHECK(!starts.ByFriend(0, 0, {}, T0 + 3s));
+	CHECK(starts.ByFriend(INTERCOM, V81, {}, T0 + 4s));   // a new one
+	CHECK(starts.ByFriend(INTERCOM, V81, {}, T0 + 10min));  // and for as long as it plays
+	starts.Clear();
+	CHECK(!starts.ByFriend(INTERCOM, V81, {}, T0 + 10min));
+}
+
+TEST("foreign scene starts: our player's press or own stage of the quest makes the scene theirs, seen before it or a moment after, also when both players press at about the same time")
+{
+	using ForeignScene::BEGAN_WITHIN;
+	for (const auto at : { -20s, -1s, 0s, 1s }) {  // around the scene's beginning
+		ForeignScene::Starts pressed;
+		pressed.FriendStage(V81, T0 - 2s);
+		(void)pressed.ByFriend(INTERCOM, V81, {}, T0);
+		CHECK(!pressed.ByFriend(INTERCOM, V81, T0 + at, T0 + 1s));
+
+		ForeignScene::Starts stage;
+		stage.FriendStage(V81, T0 - 2s);
+		if (at < 0s) {
+			stage.OwnStage(V81, T0 + at);
+		}
+		(void)stage.ByFriend(INTERCOM, V81, {}, T0);
+		stage.OwnStage(V81, T0 + at);
+		CHECK(!stage.ByFriend(INTERCOM, V81, {}, T0 + 1s));
+	}
+	// Long before, or another quest's: not what began it.
+	ForeignScene::Starts starts;
+	starts.OwnStage(V81, T0 - BEGAN_WITHIN);
+	starts.OwnStage(0x000229E6, T0);
+	starts.FriendStage(V81, T0 - 2s);
+	CHECK(starts.ByFriend(INTERCOM, V81, T0 - BEGAN_WITHIN, T0));
+}
+
 TEST("foreign scene guard: a stage of the quest set here after a stop is held back for the window, then reported")
 {
 	ForeignScene::Guard guard;

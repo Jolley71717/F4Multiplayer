@@ -5,6 +5,10 @@
 #include "game/DoorFollows.h"
 #include "game/StageNeedsRef.h"
 
+#include <algorithm>
+#include <initializer_list>
+#include <vector>
+
 namespace
 {
 	using namespace std::chrono_literals;
@@ -72,8 +76,12 @@ TEST("door follows: a door that stands shut with its stage done long ago is open
 	game.For(10s);
 	CHECK(game.acts.size() == 1);
 	game.look.pose = OPEN;
+	game.For(STEP);
+	const auto openedAfter = game.watch.Took(0);  // since the opening was played again
 	game.For(10min);
 	CHECK((game.acts == std::vector{ Act::kPlay, Act::kOpened }));
+	CHECK(openedAfter >= 10s);
+	CHECK(openedAfter <= 12s);
 }
 
 TEST("door follows: the opening the stage itself plays is left to finish, and only a door it didn't open is opened again")
@@ -89,11 +97,14 @@ TEST("door follows: the opening the stage itself plays is left to finish, and on
 	auto opened = game;
 	opened.look.pose = OPEN;
 	opened.For(10min);
-	CHECK(opened.acts.empty());
+	CHECK((opened.acts == std::vector{ Act::kOpenedItself }));  // said, with the time it took
+	CHECK(opened.watch.Took(0) >= 20s);
 	game.For(30s);  // it never moved
 	REQUIRE(game.acts.size() == 1);
 	CHECK(game.acts[0] == Act::kPlay);
 	CHECK(game.at[0] - done >= Watch::OWN_OPENING);
+	CHECK(game.watch.Shut() >= Watch::OWN_OPENING);
+	CHECK(game.watch.Shut() < Watch::OWN_OPENING + 1s);
 }
 
 TEST("door follows: a door that won't open is said once, and tried again only when it next loads")
@@ -122,6 +133,13 @@ TEST("door follows: a door that is open, moves, stands otherwise, or whose stage
 		game.For(10min);
 		CHECK(game.acts.empty());
 	}
+	// One that stands open as its stage is done here has nothing to say.
+	Played before;
+	before.look = { .done = false, .pose = OPEN };
+	before.For(1s);
+	before.look.done = true;
+	before.For(10min);
+	CHECK(before.acts.empty());
 	// One that comes past its closed pose for a moment starts its time over.
 	Played game;
 	for (int i = 0; i < 20; ++i) {
@@ -147,6 +165,25 @@ TEST("door follows: a pause or a long gap between two looks isn't time the door 
 	CHECK(game.acts.empty());
 	game.For(Watch::SETTLE);
 	CHECK((game.acts == std::vector{ Act::kPlay }));
+}
+
+TEST("door follows: Vault 81's door stands open once 55 is done, or 1000 with 55 passed over, and by nothing else")
+{
+	const auto opens = [](std::initializer_list<std::uint16_t> a_done) {
+		return DoorFollows::StandsOpen(DoorFollows::DOORS[0], [&](std::uint16_t a_stage) { return std::ranges::find(a_done, a_stage) != a_done.end(); });
+	};
+	CHECK(opens({ 10, 15, 55 }));
+	CHECK(opens({ 10, 15, 100, 200, 1000 }));  // a friend's save that lost 55 and finished the quest
+	CHECK(opens({ 55, 300, 400, 500, 1000 }));
+	CHECK(!opens({}));
+	CHECK(!opens({ 10, 15, 20, 30, 40, 50, 51, 100, 200 }));
+
+	for (const bool lost : { true, false }) {
+		Played game;
+		game.look = { .done = lost ? opens({ 100, 200, 1000 }) : opens({ 100, 200 }), .pose = SHUT };
+		game.For(Watch::SETTLE + 1s);
+		CHECK(game.acts == (lost ? std::vector{ Act::kPlay } : std::vector<Act>{}));
+	}
 }
 
 TEST("door follows: a load judges every door anew, and a door that isn't in the list is nothing")

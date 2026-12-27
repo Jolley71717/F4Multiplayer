@@ -1758,6 +1758,7 @@ namespace QuestSync
 			quickSteps.Set(id, a_stage);
 			StageChanged(id, Clock::now());  // its quest XP is ours, not kill XP
 			sceneHold.StageSet(id, Clock::now());  // its script may start a scene with the player in it: the session's
+			Dialogue::OnFriendStage(id);  // ... or a talk with nobody in it, which our player didn't begin
 			menuGuard.StageSet(Clock::now());  // ... or open a menu in front of them (CatchUpMenus)
 			StageBoxes::StageSet(id, a_stage);  // ... or a message box about what the friend did
 			lastSetStage = Key(id, a_stage);
@@ -3626,25 +3627,31 @@ namespace QuestSync
 				const auto        file = StageRules::FileName(row.file);
 				const auto        quest = handler->LookupForm<RE::TESQuest>(row.quest, file);
 				const auto        ref = handler->LookupForm<RE::TESObjectREFR>(row.door, file);
-				DoorFollows::Look look{ .done = quest && QuestStageLayout::IsStageDone(quest, row.stage), .paused = a_paused };
+				DoorFollows::Look look{ .done = quest && DoorFollows::StandsOpen(row, [&](std::uint16_t a_stage) { return QuestStageLayout::IsStageDone(quest, a_stage); }), .paused = a_paused };
 				if (const auto root = ref && !ref->IsDeleted() && !ref->IsDisabled() ? ref->Get3D() : nullptr) {
 					const auto& bound = root->worldBound;
 					look.pose = DoorFollows::Pose{ bound.center.x, bound.center.y, bound.center.z, bound.fRadius };
 				}
+				const auto seconds = [](DoorFollows::Clock::duration a_time) { return std::chrono::duration<float>(a_time).count(); };
 				switch (followedDoors.See(i, look, a_now)) {
+				case DoorFollows::Act::kOpenedItself:
+					REX::INFO("QuestSync: {:08X}, {}, stands open {:.1f} s after its stage was done", ref->GetFormID(), row.what, seconds(followedDoors.Took(i)));
+					break;
 				case DoorFollows::Act::kPlay:
 					{
 						const bool asked = Papyrus::CallMethod(ref, "ObjectReference", "PlayAnimation", true, RE::BSFixedString{ row.opening });
 						++doorsFollowed;
-						REX::INFO("QuestSync: {:08X}, {}, stands shut with {:08X} stage {} done: playing its opening again ({})", ref->GetFormID(), row.what, quest->GetFormID(), row.stage,
+						REX::INFO("QuestSync: {:08X}, {}, stands shut with {:08X} stage {} done, for {:.1f} s now: playing its opening again ({})", ref->GetFormID(), row.what, quest->GetFormID(),
+							QuestStageLayout::IsStageDone(quest, row.stage) ? row.stage : row.beyond, seconds(followedDoors.Shut()),
 							asked ? "asked" : "the script call was refused");
 						break;
 					}
 				case DoorFollows::Act::kOpened:
-					REX::INFO("QuestSync: {:08X}, {}, is open now", ref->GetFormID(), row.what);
+					REX::INFO("QuestSync: {:08X}, {}, is open now, {:.1f} s after its opening was played again", ref->GetFormID(), row.what, seconds(followedDoors.Took(i)));
 					break;
 				case DoorFollows::Act::kStaysShut:
-					REX::WARN("QuestSync: {:08X}, {}, still stands shut after its opening was played again; tried again when it next loads", ref->GetFormID(), row.what);
+					REX::WARN("QuestSync: {:08X}, {}, still stands shut {:.1f} s after its opening was played again; tried again when it next loads", ref->GetFormID(), row.what,
+						seconds(followedDoors.Shut()));
 					break;
 				case DoorFollows::Act::kNone:
 					break;
@@ -4792,6 +4799,7 @@ namespace QuestSync
 			}
 			if (!fresh.empty()) {
 				StageChanged(id, now);
+				Dialogue::OnOwnStage(id);  // a scene it starts is our player's
 				// A companion quest's owner's stage (kEach) done by this game's own play: its script ran here, so this game
 				// drives the quest (drivenHere). One set here from a friend's is never fresh: NoteSetHere knew it first. Any
 				// quest with a driver (StageRules::DRIVERS): the companions' own, and the others' with kEach stages (Cait's).
@@ -5021,6 +5029,7 @@ namespace QuestSync
 		talkFight.Clear();
 		throughTalk = 0;
 		sceneHold.Clear();  // what was set is forgotten; a scene of the session's the player is still in stays the session's (a reconnect)
+		Dialogue::ForgetStages();
 		sessionSceneLogged = 0;
 		lockWaitLogged.clear();
 		openingWaitLogged.clear();
@@ -5112,6 +5121,7 @@ namespace QuestSync
 		talkFight.Clear();
 		throughTalk = 0;
 		sceneHold.Clear();
+		Dialogue::ForgetStages();
 		sessionSceneLogged = 0;
 		lockWaitLogged.clear();
 		openingWaitLogged.clear();

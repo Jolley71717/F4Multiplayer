@@ -26,6 +26,14 @@
 // closed, and its NPCs are not claimed. A conversation of ours is one our player started: the dialogue menu opened with
 // our player's activation of its speaker just before (Talk). A scene with one of our NPCs in it, or one our player's talk
 // is part of, stays.
+//
+// A talk with a thing has no NPC to tell whose it is. Vault 81's intercom (V81_00_Intro's first talk): the host talks at it,
+// and the friend beside them is caught up on 15, whose script starts the talk. The friend's game opened its own copy, menu and
+// camera, and every later stage, the one that opens the vault's door among them, waited for a talk the friend never began (the
+// rig, 2026-12-26, 0.40.3). So a scene with player dialogue and no NPC at all is another game's too when a friend's stage of its
+// quest was set here moments before it began (Starts) and nothing says our player began it: they did not use its speaker or
+// anything else the quest holds (the vault's console, whose stage starts the talk), and no stage of the quest was done by this
+// game's own play. A scene that stops its quest as it ends is left alone: stopped here, it would stop the quest in this game.
 namespace ForeignScene
 {
 	using Clock = std::chrono::steady_clock;
@@ -46,6 +54,10 @@ namespace ForeignScene
 		bool          shared = false;       // its quest is one the session shares
 		bool          foreignNpcs = false;  // an NPC in it is run by another game
 		bool          ourNpcs = false;      // an NPC in it is run by ours (or by none yet, or is a town scene's of ours)
+		bool          anyNpc = true;        // an NPC is in it or has a part in it, near or far, the session's or not
+		bool          playerTalk = false;   // it has our player choose lines: the scene's flag, or the menu is open
+		bool          friendBegan = false;  // a friend's stage of its quest was set here just before it began, and our player began nothing (Starts)
+		bool          endsQuest = false;    // it stops its quest as it ends
 	};
 
 	// How long an activation of an NPC counts as what opened its dialogue menu.
@@ -75,10 +87,59 @@ namespace ForeignScene
 		bool ours = false;
 	};
 
+	// A stage or a press counts as what began a scene this long: the script that starts it can wait first, and a game with many
+	// mods is behind on its scripts (as SceneHold::STARTED_BY_FRIEND).
+	inline constexpr auto BEGAN_WITHIN = std::chrono::seconds(30);
+
+	// What began the scene our player is in: a friend's stage, or our player.
+	class Starts
+	{
+	public:
+		// A friend's stage of a_quest was set here.
+		void FriendStage(std::uint32_t a_quest, Clock::time_point a_now) { friends.insert_or_assign(a_quest, a_now); }
+		// A stage of a_quest was done here, and not because a friend's was set.
+		void OwnStage(std::uint32_t a_quest, Clock::time_point a_now) { own.insert_or_assign(a_quest, a_now); }
+
+		// Each look, a_scene 0 for none. a_pressed: when our player last used something the scene's quest holds, or its speaker
+		// (none: never). Whether a friend's stage began it and our player did not. What our player did can be known a moment
+		// after the scene is seen, so that is asked at every look; the friend's stage goes by when the scene began.
+		bool ByFriend(std::uint32_t a_scene, std::uint32_t a_quest, std::optional<Clock::time_point> a_pressed, Clock::time_point a_now)
+		{
+			if (a_scene != scene) {
+				scene = a_scene;
+				began = a_now;
+				const auto it = friends.find(a_quest);
+				byFriend = a_scene != 0 && it != friends.end() && a_now - it->second < BEGAN_WITHIN;
+			}
+			if (!byFriend) {
+				return false;
+			}
+			const auto it = own.find(a_quest);
+			const auto recent = [&](Clock::time_point a_at) { return began - a_at < BEGAN_WITHIN; };
+			return !(it != own.end() && recent(it->second)) && !(a_pressed && recent(*a_pressed));
+		}
+
+		// A load, or the session's end.
+		void Clear() { *this = {}; }
+
+	private:
+		std::unordered_map<std::uint32_t, Clock::time_point> friends;  // by quest
+		std::unordered_map<std::uint32_t, Clock::time_point> own;
+		std::uint32_t                                        scene = 0;
+		Clock::time_point                                    began{};
+		bool                                                 byFriend = false;
+	};
+
+	// Whether it is a talk with a thing that a friend's stage began here.
+	constexpr bool IsFriendsTalk(const Facts& a_facts)
+	{
+		return a_facts.playerTalk && !a_facts.anyNpc && a_facts.friendBegan && !a_facts.endsQuest;
+	}
+
 	// Whether the scene is another game's to play (the facts alone, no wait).
 	constexpr bool IsForeign(const Facts& a_facts)
 	{
-		return a_facts.scene != 0 && !a_facts.talking && a_facts.shared && a_facts.foreignNpcs && !a_facts.ourNpcs;
+		return a_facts.scene != 0 && !a_facts.talking && a_facts.shared && !a_facts.ourNpcs && (a_facts.foreignNpcs || IsFriendsTalk(a_facts));
 	}
 
 	enum class Verdict

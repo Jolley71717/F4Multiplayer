@@ -47,7 +47,7 @@ wait 2
 enduntil
 dc host openstate 000A9B71
 expect reply 'bound=\(35[78][0-9],-53[78][0-9],3[23][0-9]\)' -- at its open pose
-expect host has 'QuestSync: 000A9B71, .* stands shut with 000B8464 stage 55 done: playing its opening again \(asked\)'
+expect host has 'QuestSync: 000A9B71, .* stands shut with 000B8464 stage 55 done, for [0-9.]+ s now: playing its opening again \(asked\)'
 wait 5
 expect host has 'QuestSync: 000A9B71, .* is open now'
 expect host count 'QuestSync: 000A9B71, .* stands shut' == 1
