@@ -38,10 +38,15 @@ namespace
 		int                                               tries = 0;
 		int                                               told = 0;     // that it waits
 		int                                               refused = 0;  // that it never will
+		int                                               differs = 0;  // that it runs here with other targets
+		std::optional<bool>                               ours;         // our own run of the job, with other targets: whether our player was given it
+		std::optional<bool>                               victimLives;  // of a death's job
+		RadiantWaits::LivingVictims                       victims;
 
 		void Hear(const RadiantStart& a_start, Time a_now)
 		{
 			if (!waits.Heard(a_start, a_now)) {
+				std::erase_if(line, [&](const RadiantStart& a_older) { return RadiantRules::Replaced(a_older, a_start); });
 				line.push_back(a_start);
 			}
 		}
@@ -80,12 +85,34 @@ namespace
 			const auto start = line.front();
 			line.erase(line.begin());
 			const Run run{ start.playerId, start.serial };
-			switch (book.OnStart(start.quest, run, running.contains(start.quest), start.fills, a_now, start.fresh)) {
-			case RadiantRules::Answer::kStart:
-				break;
-			case RadiantRules::Answer::kCompare:  // our player's own, with other places
+			if (victimLives && victims.Waits(start.quest, run, *victimLives, a_now)) {
+				line.push_back(start);
+				return;
+			}
+			const bool runs = running.contains(start.quest) || ours;
+			if (waits.OursEnded(start.quest, run, runs)) {
 				book.Refuse(start.quest, run);
 				waits.Drop(start.quest, run);
+				return;
+			}
+			switch (book.OnStart(start.quest, run, runs, start.fills, a_now, start.fresh)) {
+			case RadiantRules::Answer::kStart:
+				break;
+			case RadiantRules::Answer::kCompare:  // our own, with other places
+				if (ours && !*ours) {  // never given to our player: it gives way once theirs can start
+					if (reserved || refuses > 0) {
+						++tries;
+						refuses -= refuses > 0;
+						Fail(start, Cause::kLater, a_now);
+						waits.BesideOurs(start.quest, run);
+						return;
+					}
+					ours.reset();
+					break;
+				}
+				book.Refuse(start.quest, run);
+				waits.Drop(start.quest, run);
+				++differs;
 				return;
 			default:
 				waits.Drop(start.quest, run);
@@ -95,7 +122,7 @@ namespace
 			book.Starting(start.quest, run, start.fills);
 			if (!hasPlace) {
 				Fail(start, Cause::kNever, a_now);
-			} else if (reserved || refuses > 0) {
+			} else if (reserved || refuses > 0 || victimLives.value_or(false)) {
 				refuses -= refuses > 0;
 				Fail(start, Cause::kLater, a_now);
 			} else {
@@ -635,6 +662,177 @@ TEST("place pick: of a place's markers the game found only the friend's is left,
 	CHECK(others[0].ref == 10 && others[1].ref == 12);
 	CHECK(CutTo(others, 12, false) == 1);
 	CHECK(others.front().ref == 12);
+}
+
+TEST("radiant waits: a friend's job that can't start yet where a run of ours was never given waits, ours running on, and has its place once it can")
+{
+	for (const auto job : { BASE_JOB, MOD_JOB }) {
+		Party party;
+		auto& owner = party.Add(1);
+		auto& other = party.Add(2);
+		other.ours = false;
+		other.refuses = 3;
+		party.Give(owner, job);
+		party.Pass(30s);
+		CHECK(other.ours.has_value());  // still ours
+		CHECK(other.waits.Size() == 1);
+		other.waits.Joined(party.now);
+		other.Hear(Party::StartOf(owner, job), party.now);
+		party.Pass(1800s);
+		CHECK(other.tries == 4);
+		CHECK(other.told == 1);  // once for the run, whatever the tries and joins
+		CHECK(!other.ours.has_value());
+		CHECK(other.running.contains(job));
+	}
+}
+
+TEST("radiant waits: a run of ours our player was given before the next try stays, and the friend's is asked for no more")
+{
+	Party party;
+	auto& owner = party.Add(1);
+	auto& other = party.Add(2);
+	other.ours = false;
+	other.refuses = 1;
+	party.Give(owner, BASE_JOB);
+	party.Pass(5s);
+	other.ours = true;
+	party.Pass(3600s);
+	other.waits.Joined(party.now);
+	other.Hear(Party::StartOf(owner, BASE_JOB), party.now);
+	party.Pass(3600s);
+	CHECK(other.tries == 1);
+	CHECK(other.ours == true);
+	CHECK(other.waits.Size() == 0);
+	CHECK(!other.running.contains(BASE_JOB));
+	CHECK(other.differs == 1);  // told once for the run, a send of it after a join says nothing more
+}
+
+TEST("radiant waits: a run of ours that ended before the next try is not followed by the friend's")
+{
+	Party party;
+	auto& owner = party.Add(1);
+	auto& other = party.Add(2);
+	other.ours = false;
+	other.refuses = 1;
+	party.Give(owner, BASE_JOB);
+	party.Pass(5s);
+	other.ours.reset();
+	party.Pass(3600s);
+	other.waits.Joined(party.now);
+	other.Hear(Party::StartOf(owner, BASE_JOB), party.now);
+	party.Pass(3600s);
+	CHECK(other.tries == 1);
+	CHECK(other.waits.Size() == 0);
+	CHECK(!other.running.contains(BASE_JOB));
+}
+
+TEST("radiant waits: a death's job whose victim lives here waits, and starts once they are dead, a moment after")
+{
+	Party party;
+	auto& owner = party.Add(1);
+	auto& other = party.Add(2);
+	other.victimLives = true;
+	party.Give(owner, BASE_JOB);
+	party.Pass(RadiantRules::VICTIM_WAIT - 1s);
+	CHECK(other.tries == 0);  // the session's word of the death may still come
+	party.Pass(60s);
+	CHECK(other.tries >= 2);
+	CHECK(other.told == 1);
+	CHECK(!other.running.contains(BASE_JOB));
+	other.victimLives = false;
+	const auto before = other.tries;
+	party.Pass(1800s);
+	CHECK(other.tries == before + 1);
+	CHECK(other.told == 1);
+	CHECK(other.running.contains(BASE_JOB));
+
+	// The turn itself: a victim dead only now leaves this game's own run of the death the time to start.
+	RadiantWaits::LivingVictims victims;
+	const Run                   run{ 1, 1 };
+	Time                        now{ 1h };
+	CHECK(!victims.Waits(BASE_JOB, run, false, now));  // dead when it came: started at once
+	CHECK(!victims.Lived(BASE_JOB, run));
+	CHECK(victims.Waits(BASE_JOB, run, true, now));
+	CHECK(!victims.Waits(BASE_JOB, run, true, now + 10min));  // later tries don't wait again
+	CHECK(victims.Waits(BASE_JOB, run, false, now + 20min));
+	CHECK(!victims.Waits(BASE_JOB, run, false, now + 20min + RadiantRules::OWN_DEATH_WAIT));
+	CHECK(victims.Lived(BASE_JOB, run));
+	victims.Forget(BASE_JOB, run);
+	CHECK(!victims.Lived(BASE_JOB, run));
+}
+
+TEST("radiant waits: a death's job that waits in line for its victim is not started once its owner has a newer run, or ended it")
+{
+	for (const bool heard : { false, true }) {
+		Party party;
+		auto& owner = party.Add(1);
+		auto& other = party.Add(2);
+		other.victimLives = true;
+		party.Give(owner, BASE_JOB);
+		party.Pass(5s);
+		REQUIRE(other.line.size() == 1);
+		const auto old = other.line.front().serial;
+		if (heard) {
+			party.End(owner, BASE_JOB);
+			CHECK(other.line.empty());
+			other.victimLives = false;
+			party.Pass(3600s);
+			CHECK(other.tries == 0);
+			continue;
+		}
+		owner.running.erase(BASE_JOB);
+		owner.book.Ended(BASE_JOB, party.now);
+		party.Give(owner, BASE_JOB);
+		REQUIRE(other.line.size() == 1);
+		CHECK(other.line.front().serial != old);
+		other.victimLives = false;
+		party.Pass(3600s);
+		CHECK(other.tries == 1);
+		CHECK(other.book.RunsOf(BASE_JOB).front() == owner.book.RunsOf(BASE_JOB).front());
+	}
+}
+
+TEST("radiant waits: a death our own player dealt starts no friend's job that names another killer")
+{
+	using namespace RadiantRules;
+	const std::vector<Alias> aliases{
+		{ 0, Kind::kRef, Fill::kSource, false, "Victim" },
+		{ 1, Kind::kRef, Fill::kSource, true, "Killer" },
+	};
+	Plan plan;
+	plan.forces = { { 0, Kind::kRef, 0x0002F1F3 }, { 1, Kind::kRef, Protocol::PLAYER_REF_ID } };
+	CHECK(PlayerKilled(aliases, plan));
+	plan.forces[1].form = 0x0002F1F2;
+	CHECK(!PlayerKilled(aliases, plan));
+	plan.forces.pop_back();  // no killer named
+	CHECK(!PlayerKilled(aliases, plan));
+	CHECK(KillerFits(true, true));
+	CHECK(KillerFits(true, false));
+	CHECK(KillerFits(false, false));
+	CHECK(!KillerFits(false, true));
+}
+
+TEST("radiant waits: that a job runs here with other targets is told of the game's own jobs too, not of an attack or a quest without a name")
+{
+	CHECK(RadiantWaits::TellsDiffers("Raider Troubles", false));
+	CHECK(!RadiantWaits::TellsDiffers("Raider Troubles", true));
+	CHECK(!RadiantWaits::TellsDiffers("", false));
+	// Nor is it asked which quests have a plan (a quest mod's): RadiantSync's TellDiffers.
+	const auto code = SourceTree::CodeOnly(SourceTree::Read("src/game/RadiantSync.cpp"));
+	const auto at = code.find("void TellDiffers(");
+	REQUIRE(at != std::string::npos);
+	CHECK(code.substr(at, code.find("Hud::Notify(", at) - at).find("PlannedOf") == std::string::npos);
+}
+
+TEST("radiant waits: RadiantSync asks again for a job our run stands in the way of and for a living victim's, and drops a friend's older run")
+{
+	const auto code = SourceTree::CodeOnly(SourceTree::Read("src/game/RadiantSync.cpp"));
+	CHECK(code.find("Failed(a_start, *cannot->cause, why);") != std::string::npos);
+	CHECK(code.find("waits.BesideOurs(a_start.quest, a_run);") != std::string::npos);
+	CHECK(code.find("waits.OursEnded(a_start.quest, run, running)") != std::string::npos);
+	CHECK(code.find("failed(RadiantWaits::Cause::kLater, lives);") != std::string::npos);
+	CHECK(code.find("RadiantRules::Replaced(a_older, a_start)") != std::string::npos);
+	CHECK(code.find("RadiantRules::Replaced(starting->start, a_start)") != std::string::npos);
 }
 
 // A settlement attack that can't start is declined, never asked again: that rule is RadiantSync's Failed, which every refused start
