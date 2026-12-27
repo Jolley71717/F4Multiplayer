@@ -53,6 +53,7 @@ BOT_OURS_RE='^--(server|name|password|content-hash|identity|seconds|rejoin-loop|
 BOT_FLAGS=" $(grep -oE 'key == "--[a-z-]+"' "$RIG_DIR/../../bot/main.cpp" 2>/dev/null | cut -d'"' -f2 | tr '\n' ' ')"
 . "$RIG_DIR/held.sh"
 . "$RIG_DIR/enginetrace.sh"
+. "$RIG_DIR/talk.sh"
 
 die() { echo "runplan: $*" >&2; exit 2; }
 
@@ -157,6 +158,7 @@ check_words() {
 	walkto) _soft; n=${#TOK[@]}; [ $n -ge 3 ] && [ $n -le 6 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ ^([0-9A-Fa-f]{1,8}|0)$ ]] || { echo "walkto wants <host|vm> <refHex|\$NAME> [speed] [radius] [timeout] [soft]"; return; }; walk_opts 3 ;;
 	aim) [ $n -ge 3 ] && [ $n -le 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $AIM_RE ]] && { [ $n = 3 ] || [[ ${TOK[3]} =~ ^[1-9][0-9]*$ ]]; } || { echo "aim wants <host|vm> <refHex|\$NAME|name:text> [tries]"; return; } ;;
 	press) [ $n -ge 4 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[2]} =~ $AIM_RE ]] || { echo "press wants <host|vm> <refHex|\$NAME|name:text> <command...>"; return; } ;;
+	talk) [[ ${TOK[1]} =~ $WHO_RE ]] && case "${TOK[2]}" in pick) [ $n -ge 4 ] && [ $n -le 5 ] && re_ok "${TOK[3]}" && [[ -z ${TOK[4]} || ${TOK[4]} =~ ^[1-9][0-9]*$ ]] ;; over) [ $n -ge 3 ] && [ $n -le 4 ] && [[ -z ${TOK[3]} || ${TOK[3]} =~ ^[1-9][0-9]*$ ]] ;; *) false ;; esac || { echo "talk wants <host|vm> pick <regex on the answer> [seconds], or <host|vm> over [seconds]"; return; } ;;
 	until) [ $n = 5 ] && [[ ${TOK[1]} =~ $WHO_RE ]] && [[ ${TOK[4]} =~ ^[1-9][0-9]*$ ]] && re_ok "${TOK[3]}" || { echo "until wants <host|vm> <command> <regex> <tries>"; return; } ;;
 	enduntil) [ $n = 1 ] || { echo "enduntil takes nothing"; return; } ;;
 	bot) [ $n -ge 3 ] && [[ ${TOK[2]} =~ $BOT_RE ]] || { echo "bot wants start|stop and a name (letters and digits, 2 to 16)"; return; }
@@ -421,6 +423,8 @@ expect differ REF COUNT -- they aren't the same
 aim vm $REF
 aim host 'name:Nick Valentine' 3 -- the friend's NPC
 press vm $REF pad button a -- the talk press
+talk host pick '^(yes|obviously)$' 40 -- the cores are handed over
+talk host over
 load vm F4MPRigStuck -- the save made while held
 PLAN
 	plan_load "$d/vars.plan" > "$d/plan.err" && ok=$((ok + 1)) || { bad=$((bad + 1)); echo "selftest BAD: vars.plan does not read:"; cat "$d/plan.err"; }
@@ -446,6 +450,16 @@ PLAN
 	nobad "aim at an editor id" 'aim vm NickValentineREF' 'aim wants'
 	nobad "press with no command" 'press vm 00002F25' 'press wants'
 	nobad "aim with no tries" 'aim vm 00002F25 0' 'aim wants'
+	nobad "talk with no answer" 'talk vm pick' 'talk wants'
+	nobad "talk with another word" 'talk vm say yes' 'talk wants'
+	nobad "talk with a bad wait" 'talk vm over soon' 'talk wants'
+	# the wheel as the plugin log gives it (Vault 81s intercom), a hidden place left out, the pad button of each place
+	local wl="" pl; g() { printf "[10:00:00.000] [1] [I] gfx: root.Menu_mc.FadeHolder_mc.%s x=0.0 visible=%s alpha=1.00%s\n" "$1" "$2" "$3"; }
+	wl=$(for pl in "Question|VAULT 81?" "Neutral|NOT TELLING" "Negative|OPEN UP" "Positive|VAULT 111"; do g "${pl%%|*}" true; g "${pl%%|*}.Holder.Button_mc.textField_tf" true " text='${pl#*|}' color=FFFFFF embed=true"; done; g Negative false; g SpeechChallengeAnim_mc false)
+	tt "talk wheel" "$(talk_wheel <<<"$wl" | talk_said)" "VAULT 81? | NOT TELLING | VAULT 111"
+	tt "talk choose" "$(talk_wheel <<<"$wl" | talk_choose '^not tel' | tr "\t" /)" "x/NOT TELLING"
+	talk_wheel <<<"$wl" | talk_choose "open up"; tt "talk not offered" $? 1
+	talk_wheel <<<"$wl" | talk_choose vault; tt "talk two match" $? 2
 	nobad "a bot told where to join" 'bot start Rig --server 192.0.2.1:7779' "is the runner's own"
 	nobad "a bot told a password" 'bot start Rig --password x' "is the runner's own"
 	nobad "a bot told a content hash" 'bot start Rig --quest 00022A02:310 --content-hash 1A2B3C4D' "is the runner's own"
@@ -738,6 +752,35 @@ step_open() {  # step_open <name> [final]
 }
 
 LOAD_BEGINS=12   # seconds a console load gets to begin, before it is sent again
+# talk_step <who> pick <regex> <seconds> <label>: waits till the conversation takes an answer, presses the pad's button of the one
+# answer that matches, and checks the talk went on. <who> over <seconds>: waits till it has ended.
+# A conversation that never takes an answer, or a press it does not take, is a FAIL. An answer that isn't offered is the plan's (RIG)
+_talk_read() { local f n; f=$(win "$1"); n=$(wc -l < "$f"); dc "$1" "gfx DialogueMenu root.Menu_mc.FadeHolder_mc 5" >/dev/null; sleep 1; f=$(win "$1"); tail -n +$((n + 1)) "$f" | talk_wheel; }
+talk_step() {
+	local who=$1 what=$2 re=$3 s=$4 lab=$5 t got wheel one rc b
+	if [ "$what" = over ]; then
+		s=${3:-60}; t=$((SECONDS + s)); echo "  wait up to $s s for $who's conversation to end"
+		while got=$(dc "$who" dialogue); do
+			[[ $got == *dialogueMenu=false* && $got == *playerScene=00000000* ]] && { pass "$who: $(_label "the talk is over" "$lab")"; return; }
+			[ $SECONDS -lt $t ] || break; sleep 1
+		done
+		fail_mod "$who: $(_label "the talk is over" "$lab")" "still in it after $s s: ${got:0:200}"; stop_step "a conversation did not end"; return
+	fi
+	s=${s:-60}; t=$((SECONDS + s)); echo "  $who picks /$re/"
+	until got=$(dc "$who" dialogue); [[ $got == *allowInput=true* ]]; do
+		[ $SECONDS -lt $t ] || { fail_mod "$who: $(_label "talk pick $re" "$lab")" "no answer was asked for in $s s: ${got:0:200}"; stop_step "a conversation never took an answer"; return; }
+		sleep 1
+	done
+	wheel=$(_talk_read "$who"); [ -n "$wheel" ] || { sleep 1; wheel=$(_talk_read "$who"); }
+	one=$(talk_choose "$re" <<<"$wheel"); rc=$?
+	[ $rc = 0 ] || { setup_fault "$who: $(_label "talk pick $re" "$lab")" "$([ $rc = 2 ] && echo "more than one answer matches" || echo "not offered"): $(talk_said <<<"$wheel")"; stop_step "the answer was not to be picked"; return; }
+	b=${one%%$'\t'*}
+	dc "$who" "pad button $b 120" >/dev/null
+	for t in 1 2 3 4 5 6 7 8 9 10; do sleep 0.4; got=$(dc "$who" dialogue); [[ $got == *allowInput=true* ]] || break; done
+	# still asking: the next answers may be up already
+	if [[ $got != *allowInput=true* ]] || [ "$(_talk_read "$who")" != "$wheel" ]; then pass "$who: $(_label "talk pick $re" "$lab")" "'${one#*$'\t'}' with the pad's $b, of: $(talk_said <<<"$wheel")"
+	else fail_mod "$who: $(_label "talk pick $re" "$lab")" "the pad's $b on '${one#*$'\t'}' was not taken: ${got:0:200}"; stop_step "a press was not taken"; fi
+}
 do_line() {  # one plan line, the words in TOK, its label in $1, where it is in $2
 	local lab=$1 at=$2 d=${TOK[0]} who=${TOK[1]} w f i t got from n box
 	case "$d" in
@@ -818,6 +861,7 @@ do_line() {  # one plan line, the words in TOK, its label in $1, where it is in 
 		got=$(dc "$who" "crosshair ${TOK[2]}")
 		if [[ $got == ok* ]]; then LAST_REPLY=$(dc "$who" "${TOK[*]:3}"); echo "  $who> ${TOK[*]:3} (on ${TOK[2]}): ${LAST_REPLY:0:160}"
 		else LAST_REPLY=$got; setup_fault "$who: $(_label "press ${TOK[2]}" "$lab")" "refused: ${got:0:200}"; stop_step "a press was not on its reference"; fi ;;
+	talk) talk_step "$who" "${TOK[2]}" "${TOK[3]}" "${TOK[4]}" "$lab" ;;
 	wait) echo "  wait ${TOK[1]} s"; sleep "${TOK[1]}" ;;
 	waitfor)
 		t=$((SECONDS + ${TOK[3]%.*})); echo "  wait up to ${TOK[3]} s for $who /${TOK[2]}/"

@@ -1,3 +1,5 @@
+| `talk <who> pick <regex> [seconds]` | a real answer in a conversation, with the pad. Waits up to that long (60) until the dialogue menu takes one, reads the answers off the menu, presses the button of the one whose text matches (in any case) and checks that the talk went on. Not offered, or two that match, is RIG and says what was offered. Never asked, or a press not taken, is a FAIL |
+| `talk <who> over [seconds]` | waits until that player is out of the conversation |
 # Rig test plans
 
 A pull request's rig test, written once so it runs again on the rig with nobody at the keyboard:
