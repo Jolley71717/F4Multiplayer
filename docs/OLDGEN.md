@@ -33,7 +33,11 @@ the mod itself runs in, and its check of the game's code, are in [HOOKS.md](HOOK
 | Voice chat | off, it goes over Steam |
 | Stand-ins' faces, grenades, power armor | off, addresses not confirmed |
 | Pings, compass, map markers | off, addresses not confirmed |
+| A stand-in's worn part held until the game is done with it | off, how this game frees one is not read |
 | Combat between players, shared enemies | off, not brought over |
+| Stand-ins in their players' factions | off, addresses not confirmed |
+| Robots' parts | off, addresses not confirmed |
+| Shared radio stations | off, addresses not confirmed |
 | Shared loot, quests, settlements, time, weather | off, not brought over |
 | The mod's crash and freeze reports | off, use Buffout 4 |
 

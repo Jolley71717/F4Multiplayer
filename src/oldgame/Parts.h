@@ -150,7 +150,11 @@ namespace OldGameRules
 		Part{ false, "Pings, compass and map markers", "their addresses are not confirmed" },
 		Part{ false, "Voice chat", "it goes over Steam's voice, never checked here" },
 		Part{ false, "Stand-ins' faces, grenades and power armor", "their addresses are not confirmed" },
+		Part{ false, "A stand-in's worn part held until the game is done with it", "how this game frees one is not read" },
 		Part{ false, "Combat between players and shared enemies", "not brought over" },
+		Part{ false, "Stand-ins in their players' factions", "its addresses are not confirmed" },
+		Part{ false, "Robots' parts", "their addresses are not confirmed" },
+		Part{ false, "Shared radio stations", "their addresses are not confirmed" },
 		Part{ false, "Shared loot, quests, settlements, time and weather", "not brought over" },
 		Part{ false, "Crash and freeze reports", "not brought over, use Buffout 4" },
 	};
