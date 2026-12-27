@@ -1,19 +1,20 @@
 #!/bin/bash
-# solid-model.sh [form | plugin:form] [person's base] (or SOLID_FORM and SOLID_PERSON): a TEST of the engine, never of a release. The dev command `solid` hangs a bare
+# solid-model.sh [form | plugin:form] [person's base] [host | vm] (or SOLID_FORM, SOLID_PERSON and WHO; vm if not said): a TEST of the engine, never of a release. The dev command `solid` hangs a bare
 # model with a collision body of its own and no reference behind it, parks it and moves it on a set path (SolidModel).
 #
 # QUESTION Can such a body stand in the world, be walked into, stood on, shot, struck and blown up, push people, and be taken off by a
 #          save, a load and its cell going, without a crash, without harm to the player and without anybody left under the ground?
-# SCENE    One game (the host's), one player, open and even ground: the player stands at the start and looks along 4000 free units, with 3000
+# SCENE    One game, one player, open and even ground: the player stands at the start and looks along 4000 free units, with 3000
 #          free to the right. A save that isn't kept. No session is needed.
 # INPUT    Walking, jumping, shooting, striking and throwing are the pad's. Set-up by console, said: the player's place on the roof and in the
 #          way, the weapon and grenades, the person in the way.
 # RESULT   Each scene's own numbers in one line, and "REPRO: NO" when none was bad (exit 0), "YES" with what was (exit 1), "VOID" (exit 2) when a
-#          scene could not be made. The host's log has a line for every frame ("SolidModel: t=").
+#          scene could not be made. That game's log has a line for every frame ("SolidModel: t=").
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 REPRO_YES_EXIT=1; run_cap 1500
-BASE=${1:-${SOLID_FORM:-}}; PERSON=${2:-${SOLID_PERSON:-}}; W=host; BAD=""
+BASE=${1:-${SOLID_FORM:-}}; PERSON=${2:-${SOLID_PERSON:-}}; W=${3:-${WHO:-vm}}; BAD=""
+case $W in host|vm) ;; *) verdict VOID "the game is host or vm, not $W" ;; esac
 [ -n "$BASE" ] || verdict VOID "usage: solid-model.sh <form | plugin:form> [person's base]"
 bad() { BAD="$BAD $1;"; say "BAD $1"; }
 so() { dc $W "solid $*"; }
@@ -33,7 +34,7 @@ scene() {
 }
 again() { wait_for 20 steady || verdict VOID "$BAD the model is not in the physics ($(so))"; }
 
-alive || verdict VOID "the host's game is not in the world"
+alive || verdict VOID "the game on $W is not in the world"
 on_end dc $W "solid off"; on_end dc $W "pad unplug"
 P=$(dc $W pos); X=$(field "$P" x); Y=$(field "$P" y); Z=$(field "$P" z); say "start at $X $Y $Z"
 back() { dc $W "pad unplug" >/dev/null; put_player "$X" "$Y" "$(calc "$Z + 10")"; sleep 1; }
@@ -87,11 +88,16 @@ if [ -n "$PERSON" ]; then
 	scene "a person in its way"
 fi
 
-# d. a save and a load with it there, standing on it; then its cell goes
+# d. a save and a load with it there, standing on it (never on the host's PC: its saves are the user's own); then its cell goes
 so off >/dev/null; back; so put "$BASE" 700 >/dev/null; again; put_player "$(sf x)" "$(sf y)" "$(calc "$(sf boundTop) + 20")"; sleep 3
-if rquicksave $W; then sleep 3; steady || bad "not back in the physics after a save ($(so))"; scene "a save, stood on it"; else verdict VOID "$BAD the quick save was not written"; fi
+if [ $W = host ]; then say "left out: the save and the load, which are never made on the host's PC"
+else
+so reset >/dev/null
+if rquicksave $W; then sleep 3; s=$(so); steady && [ "$(field "$s" added)$(field "$s" lost)$(field "$s" hangs)" = 000 ] || bad "it did not stay in the physics through a save ($s)"; scene "a save, stood on it"; else verdict VOID "$BAD the quick save was not written"; fi
 so circle 60 1200 >/dev/null; sleep 5
 if rquickload $W; then so | grep -q 'solid: none' || bad "still there after a load ($(so))"; alive || verdict YES "$BAD the game was gone after the load"; say "a load while it moved: gone, the game goes on"; else bad "the quick load did not run"; fi
+rsince $W quickload | grep 'SolidModel: before a load' | tail -1 | while IFS= read -r l; do say "$l"; done
+fi
 back; so put "$BASE" 700 >/dev/null; again; say "its cell goes: by console into the Memory Den"
 dc $W "console coc GoodneighborTheMemoryDen" >/dev/null; sleep 8; wait_ingame $W 60 || verdict YES "$BAD the game did not come back from the way out of its cell"
 [ "$(sf inWorld)" = false ] && [ "$(sf hung)" = false ] || bad "still in the physics from another place ($(so))"

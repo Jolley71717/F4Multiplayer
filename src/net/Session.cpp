@@ -3212,7 +3212,9 @@ namespace Session
 		step("the throwables", [] { WeaponFire::DropHandThrowables(); });
 		step("the menu badge", [] { MenuBadges::DropAll(); });  // a node in a stand-in's 3D, never saved: off before it goes all the same
 		step("the pieces being placed", [] { PlacingPreview::DropAll(); });  // our own nodes in the cells' 3D, never saved: off all the same
-		step("the solid test model", [] { SolidModel::DropAll(); });
+		if (a_load) {
+			step("the solid test model", [] { SolidModel::DropAll(); });  // a save leaves it: no reference, so no save can hold it
+		}
 		step("going down", [] { Downed::OnBeforeSave(); });
 		step("the moved objects", [] { MovedObjects::BeforeSaveOrLoad(); });
 		step("the destructibles", [] { Destructibles::BeforeSaveOrLoad(); });

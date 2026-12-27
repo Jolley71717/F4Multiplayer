@@ -16,7 +16,7 @@ namespace SolidModel
 	std::string Command(std::string_view a_args);
 
 	void Frame();
-	void DropAll();  // before a save or a load: out of the physics and off the cell's 3D; put back by the next frame
+	void DropAll();  // before a load: out of the physics and off the cell's 3D. A save leaves it where it is, with whoever stands on it
 	void Release();  // after a load, or at a session's end: gone
 	void AtExit();
 }

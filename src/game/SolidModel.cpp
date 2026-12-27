@@ -8,6 +8,7 @@
 #include "game/WorkshopCells.h"
 
 #include <charconv>
+#include <thread>
 
 namespace SolidModel
 {
@@ -50,6 +51,8 @@ namespace SolidModel
 		float              time = 0.0f;
 		Clock::time_point  lastFrame{};
 		SolidPath::Pose    pose;
+
+		std::thread::id mainThread;  // Frame's
 
 		bool        exiting = false;
 		bool        watch = true;
@@ -489,6 +492,7 @@ namespace SolidModel
 		if (exiting || (!model.copy && parked.empty())) {
 			return;
 		}
+		mainThread = std::this_thread::get_id();
 		const auto now = Clock::now();
 		const auto frame = std::min(std::chrono::duration<float>(now - std::exchange(lastFrame, now)).count(), MAX_FRAME);
 		if (Hud::LoadingScreenUp()) {
@@ -552,8 +556,8 @@ namespace SolidModel
 	void DropAll()
 	{
 		if (!exiting && model.copy) {
-			REX::INFO("SolidModel: before a save or a load: taken off");
-			TakeOff(model);  // the copy itself is kept: the next frame hangs it again, a load's Release lets it go
+			REX::INFO("SolidModel: before a load: taken off, on the main thread: {}", std::this_thread::get_id() == mainThread);
+			TakeOff(model);  // the copy itself is kept: a load's Release lets it go
 		}
 	}
 

@@ -1,12 +1,12 @@
 # solid-model.plan: a TEST of the engine on a private build, never of a release: a bare model with a collision body of its own.
 #     SOLID_FORM=<form | plugin:form> SOLID_PERSON=<a raider's base> bash tools/rig/runplan.sh solid-model
-# One game is enough. repro/solid-model.sh says what is done and what counts as bad. Run repro/placing-seen.sh before it.
+# One game is enough: the VM's, or WHO=host, which leaves out the save and the load. repro/solid-model.sh says what is done and what counts as bad. Run repro/placing-seen.sh before it.
 # Set-up by console, said there: the player's places, the weapon and grenades, the person in the way.
 
 title  A bare model that is solid: parked, driven on a set path, saved, loaded and left behind
 cell   SanctuaryExt
 restore latest
-timeline host 'SolidModel: '
+timeline both 'SolidModel: '
 
 step solid
 run repro/solid-model.sh
