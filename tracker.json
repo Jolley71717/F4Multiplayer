@@ -1,7 +1,7 @@
 {
- "release": "0.40.3",
+ "release": "0.41.0",
  "known_issues": [],
- "updated": "2026-12-27T01:56:13+00:00",
+ "updated": "2026-12-27T10:20:14+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -817,7 +817,7 @@
    "title": "Automatron: Ada glitches at the campsite or is missing until disabled and enabled by console (Nexus, after 0.29.8)",
    "kind": "bug",
    "priority": 1,
-   "stage": 1,
+   "stage": 7,
    "note": "The cause isn't known yet. The log can now say what is wrong with her.",
    "pr": 1179
   },
@@ -911,7 +911,7 @@
    "title": "Crash: freed stand-in 3D walked by a worker thread after a faded stand-in is placed again (Fallout4.exe+0x4E5EBA)",
    "kind": "bug",
    "priority": 2,
-   "stage": 4,
+   "stage": 7,
    "note": "Live three-player run 2026-12-13: no crash; walk window and drop checks pass; plan fixes pending",
    "pr": 917
   },
@@ -1275,6 +1275,14 @@
    "pr": 262
   },
   {
+   "id": "4z4gi",
+   "title": "Radio: the hold on the host's own broadcast does not keep, it is stopped again 2-3 times a second",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": "Following a friend's radio, the host's own muted broadcast kept restarting and was stopped again; not known if it can be heard"
+  },
+  {
    "id": "5393",
    "title": "A dedicated server doesn't retry a failed session save",
    "kind": "bug",
@@ -1292,15 +1300,6 @@
    "stage": 7,
    "note": "Shipped in 0.29.5",
    "pr": 853
-  },
-  {
-   "id": "54wt",
-   "title": "Settlement attacks: the pre-save warning says a load stops an undefused mirror, but Sweep only stops Leftover runs",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 447
   },
   {
    "id": "558ts",
@@ -1473,15 +1472,6 @@
    "priority": 2,
    "stage": 7,
    "note": "Fixed and shipped."
-  },
-  {
-   "id": "5wja",
-   "title": "Steam lobby re-host: a late failure answer to a timed-out lobby request cancels the request asked again",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 445
   },
   {
    "id": "5xy6",
@@ -2601,6 +2591,14 @@
    "note": ""
   },
   {
+   "id": "avt2d",
+   "title": "Check: the speed the engine gives a copy we place each frame, and what an NPC's leading aim does with it",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "axw3b",
    "title": "Probe rows read bool and char arguments as 32 bits, so they show junk when the caller sets only the low byte",
    "kind": "bug",
@@ -2623,6 +2621,14 @@
    "kind": "feature",
    "priority": 3,
    "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "b47oa",
+   "title": "Vault 81: the door opens for the host after the intercom talk and stays shut for the friend (third report, 0.34.2)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 7,
    "note": ""
   },
   {
@@ -4201,15 +4207,6 @@
    "desc": "On 0.9.0 often only one player could hurt an enemy; the others' shots did nothing or healed back. 0.9.1 fixed the main cause, and 0.9.2 fixed a late health update that healed hits back. Reports about mirelurks and powerful or legendary enemies are still open: we think a tougher version of the enemy in one game can absorb the shots. Reports with the game's log are welcome."
   },
   {
-   "id": "h8hw",
-   "title": "Shared workshop: the host's change-only roster and settlements reports can be lost to the server's event budget and are never re-sent",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 448
-  },
-  {
    "id": "h8oq",
    "title": "A downed player is stood back up when downed in clutter",
    "kind": "bug",
@@ -5682,6 +5679,14 @@
    "pr": 1111
   },
   {
+   "id": "mqkm3",
+   "title": "Institute: each game makes its own synths when a scientist dies, so both sets show once they fight",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "mr658",
    "title": "NPC health could differ between the two games after a fight",
    "kind": "bug",
@@ -6614,6 +6619,14 @@
    "pr": 728
   },
   {
+   "id": "qym7q",
+   "title": "Sweep: play the real action in every test that sets it by command",
+   "kind": "feature",
+   "priority": 1,
+   "stage": 1,
+   "note": ""
+  },
+  {
    "id": "qzgki",
    "title": "Settlement jobs: a friend whose settlement leader is alive while the host's is dead drops out of the job",
    "kind": "bug",
@@ -6769,15 +6782,6 @@
    "priority": 2,
    "stage": 7,
    "note": "Fixed; ships in the next release"
-  },
-  {
-   "id": "rhgz",
-   "title": "Shared workshop: a host's load drops friends' waiting requests unanswered (friend waits 15 s for kNoAnswer)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 448
   },
   {
    "id": "rhq6",
@@ -7810,14 +7814,6 @@
    "note": "Shipped in 0.16.1."
   },
   {
-   "id": "w1jqe",
-   "title": "Cabot House: after Emogene, Jack goes on for the host only and then stands stuck at Parsons' elevator",
-   "kind": "bug",
-   "priority": 1,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "w310",
    "title": "Gates and objects with several scripts could be judged wrongly",
    "kind": "bug",
@@ -8381,6 +8377,15 @@
    "pr": 1111
   },
   {
+   "id": "ymklt",
+   "title": "Institute: synths attack both players while shown as friendly (a friend's stand-in lacks the player's factions)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 4,
+   "note": "",
+   "pr": 1320
+  },
+  {
    "id": "ymq3",
    "title": "Shared workshop: moves sent but no longer tracked (a repair's take dropped after 250 ms, past the 64-entry limit, never answered) can take another move's answer and misjudge one build",
    "kind": "bug",
@@ -8396,6 +8401,14 @@
    "stage": 2,
    "note": "repro and engine probes built; rig session next",
    "pr": 664
+  },
+  {
+   "id": "yp2kw",
+   "title": "Robot workbench: every part a player only looks at is sent to friends as a build",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "yp3z",
@@ -8422,15 +8435,6 @@
    "stage": 7,
    "note": "",
    "pr": 279
-  },
-  {
-   "id": "ysfe",
-   "title": "Quest rewards: old-world state kept across a load (friendMoved, capture, pending across a character change) can give a line reward twice or to the wrong character",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 447
   },
   {
    "id": "ytj9",
