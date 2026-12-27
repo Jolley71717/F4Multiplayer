@@ -12,7 +12,7 @@
 # finished by the engine's own steps), the suit on the host's rack (additem, equipitem), the friend's trip (coc). The friend's
 # press is the engine's own activation by the player (dev activate).
 # Look once by eye: the friend's rack stands in the Vault 111 suit, not only holds it (step gear).
-# Not checked here: a rack from the build menu (repro/rack-menu.sh, which needs the menu's path to the racks).
+# Last, a rack the host builds through the real build menu (repro/rack-menu.sh), as the others are placed by the dev channel.
 
 title  A friend sees the armor on the armor racks of the host, and can take nothing from them
 pr     1312
@@ -202,3 +202,7 @@ dc host wsscrap $B engine
 until vm 'wsuse copy $A' 'no copy' 20 -- and the friend's copies go with them
 wait 1
 enduntil
+
+step menu-built
+run repro/rack-menu.sh "DECORATIONS,DISPLAY,ARMOR RACKS" -- built, dressed by console, seen on the friend's copy, scrapped again
+expect exit 0

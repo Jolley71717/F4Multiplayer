@@ -1,8 +1,8 @@
 #!/bin/bash
 # rack-menu.sh <menu path,...>: an armor rack built through workshop mode's own menu is told as a placed one is. The plan's racks
 # are put there by the dev channel; this one the host builds with the keys (on a locked PC the pad stands in for them, dcfast.sh).
-# The path is the menu's own names down to the racks, split by commas: not known here, so a wrong one ends VOID and says where
-# the menu stood. BASE (030008AC) is the rack looked for there.
+# The path is the menu's own names down to the racks, split by commas (DECORATIONS,DISPLAY,ARMOR RACKS); a wrong one ends VOID
+# and says where the menu stood. BASE (030008AC) is the rack looked for there.
 # Then the suit is put on it by console, said so, and the friend's copy must wear one like it within 20 s.
 # REPRO: NO the friend's copy wears it (exit 0). YES it does not, with what the host's game says of the rack (exit 1). VOID exit 2.
 cd "$(dirname "$0")" || exit 2
@@ -12,7 +12,8 @@ B=000250FE; BASE=${BASE:-030008AC}; ITEM=${ITEM:-0001EED7}; MENU=${1:-}; PUT=""
 [ -n "$MENU" ] || verdict VOID "usage: rack-menu.sh <menu path,...>"
 back() { ws_leave host; [ -z "$PUT" ] || dc host "wsscrap $PUT engine" >/dev/null; dc host "pad unplug" >/dev/null; }
 on_end back
-_ws_in host || ws_enter_real host $B || verdict VOID "the host's E opened no workshop mode ($ENTER_SAID)"
+# a real E at the bench, else the pad's Back held, which enters workshop mode anywhere in the settlement
+_ws_in host || ws_enter_real host $B || { dc host "pad button back 1800" >/dev/null; wait_for 8 _ws_in host; } || verdict VOID "neither the host's E ($ENTER_SAID) nor the pad's Back opened workshop mode"
 rwalk host ${HOST_SPOT:--79750 89150} 60
 ws_top host || verdict VOID "the menu did not go back to its top ($(ws_path host))"
 IFS=, read -ra names <<<"$MENU"   # a name may hold a space
