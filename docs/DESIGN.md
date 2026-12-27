@@ -4047,7 +4047,7 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, LairDoors.h, 
   not placed yet: right after a welcome or their loading screen) is kept, the latest of each door, and offered again every
   500 ms for up to 60 s (`DoorShare::Refused`; `refusedDoors=` kept / taken later / given up): the server kept it, and
   nothing else would bring it here again before a world state;
-- a door only a quest stage opens (Vault 114's gear door): the stage is shared (ScriptDoors).
+- a door only a quest stage opens (Vault 114's and Vault 118's gear doors): the stage is shared (ScriptDoors).
 - the invisible wall in a doorway that a script takes down with the door (src/game/BlockerShare.h): a plugin's
   CollisionMarker (base 00000021) that a friend's game disabled is disabled here too, one way only (a wall put back up
   is never said or applied, so it can never shut anyone in). It rides the door machinery above as a reference's state
@@ -5547,7 +5547,12 @@ door (a friend who had 55 passed over and took the quest's end from the host), t
 5 s of play, its opening is played again, on the door alone. If the stage was done with the door loaded, its own opening gets
 45 s first. Once per load of the door, in a session or not, and the log says what came of it and how long it took. The engine's open state reads closed
 for an open gear door, so the pose is read from the bound of its 3D, whose two values were measured in the game. A door at neither
-is left alone. Vault 118's poses haven't been read yet, so it has only the wait.
+is left alone.
+
+Vault 118's door follows by the same rule (its 100, or 300, the end of the talk at the front desk inside). Its trouble was another
+one: DLC03_V118_Intro is a quest under no type with no objectives, shared only with sQuests = safe. By default a friend never got
+100, near the door or not (the rig, 2026-12-27). So ScriptDoors shares that one stage with either setting, as Vault 114's: it is
+set once the friend's door is loaded and the quest runs there. The quest's other stages stay as they were.
 
 ### A quest the host starts late reaches friends whole (StageLog::HostStarts)
 

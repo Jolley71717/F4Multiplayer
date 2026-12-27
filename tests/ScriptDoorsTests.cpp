@@ -33,8 +33,14 @@ namespace
 	constexpr std::uint32_t PRYDWEN_REF = 0x00184FD9;
 	constexpr std::size_t   PRYDWEN = 1;
 
-	// The quests as a game with Fallout4.esm loaded has them (its load-order byte is 00).
-	const std::vector<std::uint32_t> QUESTS{ DN142, BOS_ENABLE };
+	// DLCCoast.esm: DLC03_V118_Intro (Vault 118's intercom), its stage 100 that opens the gear door, the door.
+	constexpr std::uint32_t V118_INTRO = 0x0003389A;
+	constexpr std::uint16_t LETS_IN = 100;
+	constexpr std::uint32_t V118_DOOR = 0x000338E0;
+	constexpr std::size_t   VAULT_118 = 2;
+
+	// The quests as a game with Fallout4.esm (its load-order byte is 00) and Far Harbor (03 here) loaded has them.
+	const std::vector<std::uint32_t> QUESTS{ DN142, BOS_ENABLE, 0x03000000 | V118_INTRO };
 
 	// At the door, in the world, the quest running: what a friend's game sees once it walks up to the vault.
 	Look AtTheDoor(bool a_done = false)
@@ -65,7 +71,7 @@ namespace
 
 TEST("script doors: the list holds Vault 114's gear door (DN142's 50) and only stages it was checked for")
 {
-	REQUIRE(ScriptDoors::DOORS.size() == 2);
+	REQUIRE(ScriptDoors::DOORS.size() == 3);
 	const auto& vault = ScriptDoors::DOORS[VAULT_114];
 	CHECK(vault.file == "Fallout4.esm");
 	CHECK(vault.quest == DN142);
@@ -78,6 +84,20 @@ TEST("script doors: the list holds Vault 114's gear door (DN142's 50) and only s
 	CHECK(prydwen.stage == MOORS);
 	CHECK(prydwen.door == PRYDWEN_REF);
 	CHECK(!prydwen.loaded);  // the stage enables it: from anywhere
+	const auto& v118 = ScriptDoors::DOORS[VAULT_118];
+	CHECK(v118.file == "DLCCoast.esm");
+	CHECK(v118.quest == V118_INTRO);
+	CHECK(v118.stage == LETS_IN);
+	CHECK(v118.door == V118_DOOR);
+	CHECK(v118.loaded);
+	CHECK(v118.effect == 0);
+	CHECK(ScriptDoors::Find(QUESTS, 0x03000000 | V118_INTRO, LETS_IN) == VAULT_118);
+	CHECK(!ScriptDoors::Find({ DN142, BOS_ENABLE, 0 }, V118_INTRO, LETS_IN));  // no Far Harbor here
+	CHECK(ScriptDoors::Owns("DLCCoast.esm", V118_INTRO, LETS_IN));
+	CHECK(!ScriptDoors::Owns("Fallout4.esm", V118_INTRO, LETS_IN));
+	for (const std::uint16_t own : { 5, 10, 15, 21, 200, 250, 300 }) {  // the talk, the receptionist's money, the front desk's scenes
+		CHECK(!ScriptDoors::Owns("DLCCoast.esm", V118_INTRO, own));
+	}
 	for (const auto& door : ScriptDoors::DOORS) {
 		// IDs within their file, with no load-order byte: the game adds its own.
 		CHECK(door.quest != 0 && (door.quest >> 24) == 0);
@@ -363,6 +383,23 @@ TEST("script doors: the Prydwen's stage waits while this game's own flyover is i
 	// The vault door has no effect of its own: never held.
 	CHECK(ScriptDoors::DOORS[VAULT_114].effect == 0);
 	CHECK(ScriptDoors::DOORS[PRYDWEN].effect == 0x0019537C);  // MQ201FXPrydFlyoverRef
+}
+
+TEST("script doors: Vault 118's door opens for a friend who comes to it later, and not while its quest doesn't run there")
+{
+	auto now = Clock::now();
+	Book friendGame;
+	friendGame.Take(VAULT_118);
+	const auto away = LookFor(friendGame, Elsewhere(), now, 1min, VAULT_118);
+	CHECK(CountOf(away, Act::kNone) == away.size());
+	auto stopped = AtTheDoor();
+	stopped.running = false;
+	CHECK(CountOf(LookFor(friendGame, stopped, now, 1min, VAULT_118), Act::kSet) == 0);
+	CHECK(friendGame.Pending(VAULT_118));
+	CHECK(CountOf(LookFor(friendGame, AtTheDoor(), now, Book::SETTLE - 500ms, VAULT_118), Act::kSet) == 0);
+	CHECK(CountOf(LookFor(friendGame, AtTheDoor(), now, 2s, VAULT_118), Act::kSet) == 1);
+	CHECK(CountOf(LookFor(friendGame, AtTheDoor(true), now, 1min, VAULT_118), Act::kReport) == 0);  // the session's already
+	CHECK(!friendGame.Pending(VAULT_114));
 }
 
 TEST("script doors: the game whose flyover ends first reports the Prydwen moored; a friend whose own flight ends later reports nothing")

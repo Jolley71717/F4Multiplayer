@@ -22,14 +22,14 @@
 //
 // So the stage itself is shared, through the session's quest stages (kReportQuestStage, kept by the server and
 // replayed to a player who joins later or loads a save). QuestSync shares these quests only with the host's
-// sQuests = safe (QuestFilter::SILENT: dungeon quests, under no type with no objectives), but never these stages:
+// sQuests = safe (QuestFilter::SILENT: dungeon quests and Vault 118's intercom, under no type with no objectives), but never these stages:
 // they are shared here with either setting (Owns). Only stages listed here, each read off the game's
 // files and found to do nothing but open the way: no item, no XP, no scene, no other quest, nothing that moves
-// anyone. A stage of a quest the session shares otherwise is QuestSync's and isn't listed. Left out on purpose:
+// anyone (Vault 118's also ends what its intercom was for: see its row). A stage of a quest the session shares otherwise is QuestSync's and isn't listed. Left out on purpose:
 //   - Vault 81's console (VaultDoorConsoleScript_V81) sets V81_00_Intro's 15, which starts the intercom talk; that
 //     quest is a side quest with objectives, QuestSync's.
 //   - Vault 111's gear door: the opening (MQ101, MQ102), each player's own.
-//   - Vault 75's and Vault 95's gear doors are statics, already open; DLCCoast.esm (Vault 118) has no such console.
+//   - Vault 75's and Vault 95's gear doors are statics, already open.
 //   - The console's own lever animation: cosmetic, and the friend's console still works (once the stage is done,
 //     pulling it only plays the lever).
 //   - Every other stage that opens a way. docs/script-doors-survey.md read the whole game for them (2026-10-19)
@@ -103,6 +103,13 @@ namespace ScriptDoors
 		// airship moored at Boston Airport, and nothing else (see above). Set by the flyover effect's script
 		// (MQ201FXPrydFlyoverRef 0019537C) at the end of its flight: while that effect is in the air here, waited for.
 		Door{ "Fallout4.esm", 0x001851A0, 15, 0x00184FD9, "the Prydwen", "moored at Boston Airport", false, 0x0019537C },
+		// DLC03_V118_Intro 100, the end of the talk at the intercom: its script plays "Stage2" on the alias VaultDoor
+		// (DLC03_V118GearDoorRef 000338E0, in the game only while its cell 000054D9 is loaded) and lights the klaxons. Besides:
+		// a piece of music, the intercom is out of use, Pearl's scene outside the door stops if it plays, and
+		// DLC03_V118_MiscObjectives' 41 ticks off those of its objectives that are shown (how to get in). No item, no XP, no
+		// scene begun, nobody moved; the quest goes on by who walks in, as for the player who talked. The rig, 2026-12-27
+		// (0.41.0, sQuests = story): the friend's door stayed shut beside the host's open one.
+		Door{ "DLCCoast.esm", 0x0003389A, 100, 0x000338E0, "Vault 118's gear door", "open" },
 	};
 
 	// The door a quest's stage opens (by the IDs as this game has them: a_quests[i] is DOORS[i]'s quest), if it is one.
