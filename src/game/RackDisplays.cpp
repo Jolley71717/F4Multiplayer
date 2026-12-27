@@ -50,12 +50,13 @@ namespace RackDisplays
 		constexpr auto RESEND_EVERY = 30s;    // our list said again while it holds anything (a list the server dropped heals)
 		constexpr auto PLACE_EVERY = 500ms;   // friends' copies placed, checked and removed
 		constexpr auto BLOCK_WAIT = 5s;       // a copy whose activation isn't blocked by then goes (and is placed again)
+		constexpr auto HOLD_WAIT = 5s;        // a copy shown and not held by then is said
 		constexpr auto NO_RACK_WAIT = RackShare::NO_RACK_WAIT;  // a friend's weapon with no rack of ours there is looked at again after this
 		constexpr int  PLACE_PER_TICK = 4;
 		constexpr int  RACK_LOOKS_PER_TICK = 8;  // friends' weapons looked at for a rack by them a tick (each a walk of the references there)
 		constexpr auto REHOLD_QUICK = 1s;       // a copy held again at the same 3D twice within this: its mark doesn't stay (HoldShown)
 		constexpr std::size_t MAX_INBOX = 256;
-		constexpr int         LOGGED = 40;
+		constexpr int         LOGGED = 120;
 
 		struct Copy
 		{
@@ -74,6 +75,7 @@ namespace RackDisplays
 			int                      quickReholds = 0;  // held again at the same 3D within REHOLD_QUICK of the last hold, in a row
 			bool                     markOff = false;   // its mark doesn't stay: StillHeld goes by the address alone
 			bool                     lateCounted = false;  // in blockLate
+			Clock::time_point        shownAt{};
 		};
 
 		std::vector<std::vector<std::uint8_t>> outgoing;
@@ -108,6 +110,20 @@ namespace RackDisplays
 		int           logged = 0;
 
 		bool Log() { return logged++ < LOGGED; }
+
+		RackShare::SaidOnce saidOnce;  // why a weapon isn't told or shown, once each
+
+		// Whether to say it now; as the last such line goes out, that no more do.
+		bool SayWhy(RackShare::Why a_why, std::uint64_t a_key)
+		{
+			if (!saidOnce.Say(a_why, a_key)) {
+				return false;
+			}
+			if (saidOnce.Full() && !RackShare::Common(a_why)) {
+				REX::INFO("RackDisplays: no more lines this session on why a rack's weapon isn't told or shown");
+			}
+			return true;
+		}
 
 		RE::PlayerCharacter* Player() { return RE::PlayerCharacter::GetSingleton(); }
 
@@ -154,8 +170,8 @@ namespace RackDisplays
 
 		// ---- ours ----
 
-		// The rack a_weapon is held on: the reference it is linked to as a stacked item, when that has the rack script.
-		RE::TESObjectREFR* RackOf(RE::TESObjectREFR* a_weapon)
+		// What a_weapon is linked to as a stacked item, as a weapon on a rack is to its rack.
+		RE::TESObjectREFR* LinkedRack(RE::TESObjectREFR* a_weapon)
 		{
 			static const auto                              parent = RE::TESForm::GetFormByID<RE::BGSKeyword>(STACKED_PARENT_KEYWORD);
 			static REL::Relocation<RE::BGSKeyword**>       stack{ STACK_KEYWORD };
@@ -163,37 +179,47 @@ namespace RackDisplays
 			if (!rack && *stack && *stack != parent) {
 				rack = LinkedTargets::Linked(*a_weapon, *stack);
 			}
-			return rack && IsRack(rack) ? rack : nullptr;
+			return rack;
 		}
 
 		// A weapon one of our racks shows: dropped by the rack's script (made at runtime), there, and linked to the rack.
 		std::optional<RackWeapon> Shown(RE::TESObjectREFR* a_ref)
 		{
 			const auto base = a_ref ? a_ref->GetObjectReference() : nullptr;
-			if (!base || base->GetFormType() != RE::ENUM_FORM_ID::kWEAP || !a_ref->IsCreated() || a_ref->IsDeleted() || a_ref->IsDisabled() ||
-				SaveGuard::Placed(a_ref) || Spawns::IdOf(a_ref->GetFormID()) != 0) {
+			if (!base || base->GetFormType() != RE::ENUM_FORM_ID::kWEAP || a_ref->IsDeleted() || a_ref->IsDisabled()) {
 				return std::nullopt;
 			}
-			const auto rack = RackOf(a_ref);
+			const auto rack = LinkedRack(a_ref);
 			const auto rackBase = rack ? rack->GetObjectReference() : nullptr;
-			if (!rackBase || !Protocol::IsShareableRef(rackBase->GetFormID())) {
-				return std::nullopt;  // on no rack, or on one whose base was made at runtime here: no other game has it
+			if (!rackBase) {
+				return std::nullopt;  // a weapon lying about
 			}
-			auto item = ItemCopies::ItemOf(base, a_ref->extraList.get());
-			if (!item || !Protocol::IsShareableRef(item->base) ||
-				std::ranges::any_of(item->mods, [](const Protocol::ItemMod& a_mod) { return !Protocol::IsShareableRef(a_mod.mod); })) {
-				return std::nullopt;  // made at runtime here, or a mod that was: no other game has it
-			}
+			auto       item = ItemCopies::ItemOf(base, a_ref->extraList.get());
 			const auto spot = SpotOf(a_ref);
 			const auto rackSpot = SpotOf(rack);
-			if ((spot.cell == 0 && spot.worldspace == 0) || !RackShare::SameSpace(spot, rackSpot)) {
-				return std::nullopt;
-			}
+			RackShare::Found facts;
+			facts.ourCopy = SaveGuard::Placed(a_ref) || Spawns::IdOf(a_ref->GetFormID()) != 0;
+			facts.runtime = a_ref->IsCreated();
+			facts.rackScript = IsRack(rack);
+			facts.rackShareable = Protocol::IsShareableRef(rackBase->GetFormID());
+			facts.item = item && Protocol::IsShareableRef(item->base) &&
+			             std::ranges::all_of(item->mods, [](const Protocol::ItemMod& a_mod) { return Protocol::IsShareableRef(a_mod.mod); });
 			// A place or angle the engine hands us as no finite number: friends' games refuse the whole list for it, and as such
 			// a value never equals itself, the list would be found changed and sent again at every scan.
-			if (!Protocol::InWorld(spot.x) || !Protocol::InWorld(spot.y) || !Protocol::InWorld(spot.z) || !Protocol::Finite(rackSpot.x, rackSpot.y, rackSpot.z) ||
-				!Protocol::Finite(a_ref->data.angle.x, a_ref->data.angle.y, a_ref->data.angle.z)) {
+			facts.place = (spot.cell != 0 || spot.worldspace != 0) && RackShare::SameSpace(spot, rackSpot) && Protocol::InWorld(spot.x) && Protocol::InWorld(spot.y) &&
+			              Protocol::InWorld(spot.z) && Protocol::Finite(rackSpot.x, rackSpot.y, rackSpot.z) &&
+			              Protocol::Finite(a_ref->data.angle.x, a_ref->data.angle.y, a_ref->data.angle.z);
+			facts.fromRack = facts.place ? RackShare::Distance3(spot, rackSpot) : 0.0f;
+			const auto untold = [&](RackShare::Why a_why) -> std::optional<RackWeapon> {
+				// What has no rack script is said once for its base: ten guns on ten tables of a kind are one line.
+				if (SayWhy(a_why, a_why == RackShare::Why::kNoRackScript ? rackBase->GetFormID() : a_ref->GetFormID())) {
+					REX::INFO("RackDisplays: our weapon {:08X} (base {:08X}) on {:08X} (base {:08X}), {:.0f} units from it, is not told to the others: {}", a_ref->GetFormID(),
+						base->GetFormID(), rack->GetFormID(), rackBase->GetFormID(), facts.fromRack, RackShare::Name(a_why));
+				}
 				return std::nullopt;
+			};
+			if (const auto why = RackShare::Untold(facts)) {
+				return untold(*why);
 			}
 			RackWeapon entry;
 			entry.key = a_ref->GetFormID();
@@ -210,6 +236,9 @@ namespace RackDisplays
 			entry.rackX = rackSpot.x;
 			entry.rackY = rackSpot.y;
 			entry.rackZ = rackSpot.z;
+			if (!RackShare::Carried(entry)) {
+				return untold(RackShare::Why::kNotCarried);
+			}
 			return entry;
 		}
 
@@ -503,6 +532,10 @@ namespace RackDisplays
 							copy.refId, copy.entry.item.base);
 					}
 				}
+				if (!copy.held && copy.heldAt == Clock::time_point{} && a_now - copy.shownAt >= HOLD_WAIT && SayWhy(RackShare::Why::kNotHeld, key)) {
+					REX::WARN("RackDisplays: player {}'s rack weapon {:08X}, copy {:08X}: {} (3D {})", static_cast<std::uint32_t>(key >> 32), copy.entry.item.base, copy.refId,
+						RackShare::Name(RackShare::Why::kNotHeld), root ? "loaded" : "not loaded");
+				}
 				if (!copy.held && root && Hold(copy, ref.get(), root)) {
 					copy.held = true;
 					copy.root = root;
@@ -521,6 +554,28 @@ namespace RackDisplays
 			const auto key = static_cast<std::uint32_t>(a_key & 0xFFFFFFFFu);
 			const auto it = std::ranges::find(list->second, key, &RackWeapon::key);
 			return it != list->second.end() ? &*it : nullptr;
+		}
+
+		// For the no-rack line: the nearest reference of the rack's base about its spot, so the log tells a rack that never came
+		// from one that stands a little off or has no rack script here.
+		std::string NearestOf(RE::TES& a_tes, const RackWeapon& a_entry)
+		{
+			RE::TESObjectREFR* nearest = nullptr;
+			float              best = 0.0f;
+			const auto         theirs = RackShare::RackSpotOf(a_entry);
+			a_tes.ForEachReferenceInRange(RE::NiPoint3{ a_entry.rackX, a_entry.rackY, a_entry.rackZ }, RackShare::RACK_NEAR, [&](RE::TESObjectREFR* a_ref) {
+				const auto base = a_ref && !a_ref->IsDeleted() ? a_ref->GetObjectReference() : nullptr;
+				if (base && base->GetFormID() == a_entry.rackBase) {
+					if (const float distance = RackShare::Distance3(theirs, SpotOf(a_ref)); !nearest || distance < best) {
+						nearest = a_ref;
+						best = distance;
+					}
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+			return nearest ? std::format("the nearest one here is {:08X}, {:.1f} units from there, {} the rack script{}", nearest->GetFormID(), best, IsRack(nearest) ? "with" : "without",
+								 nearest->IsDisabled() ? ", switched off" : "") :
+			                 std::format("none within {:.0f} units", RackShare::RACK_NEAR);
 		}
 
 		// Whether our game has the rack a friend's weapon hangs on in theirs: a rack of its base at its spot
@@ -553,9 +608,9 @@ namespace RackDisplays
 				noRackUntil.erase(a_key);
 				return true;
 			}
-			if (!noRackUntil.contains(a_key) && Log()) {
-				REX::INFO("RackDisplays: no rack {:08X} here at ({:.0f} {:.0f} {:.0f}) for player {}'s rack weapon {:08X}: not shown (it would hang in mid air)",
-					a_entry.rackBase, a_entry.rackX, a_entry.rackY, a_entry.rackZ, static_cast<std::uint32_t>(a_key >> 32), a_entry.item.base);
+			if (SayWhy(RackShare::Why::kNoRack, a_key)) {
+				REX::INFO("RackDisplays: no rack {:08X} here at ({:.0f} {:.0f} {:.0f}) for player {}'s rack weapon {:08X}: not shown, {}; {}", a_entry.rackBase, a_entry.rackX,
+					a_entry.rackY, a_entry.rackZ, static_cast<std::uint32_t>(a_key >> 32), a_entry.item.base, RackShare::Name(RackShare::Why::kNoRack), NearestOf(*tes, a_entry));
 			}
 			noRackUntil[a_key] = a_now + NO_RACK_WAIT;
 			++noRack;
@@ -610,6 +665,7 @@ namespace RackDisplays
 				}
 				if (copy.blocked && !copy.shown) {
 					ref->Enable(false);
+					copy.shownAt = a_now;
 					copy.shown = true;  // held from the next frame on, as soon as its bodies are there (HoldShown)
 				}
 				++it;
@@ -622,11 +678,21 @@ namespace RackDisplays
 						return;
 					}
 					const auto key = RackShare::CopyKey(playerId, entry.key);
-					if (copies.contains(key) || unplaceable.contains(key) || !RackShare::Near(RackShare::SpotOf(entry), here, RackShare::PLACE_RANGE)) {
+					if (copies.contains(key) || unplaceable.contains(key)) {
+						continue;
+					}
+					if (!RackShare::Near(RackShare::SpotOf(entry), here, RackShare::PLACE_RANGE)) {
+						if (SayWhy(RackShare::Why::kFarAway, playerId)) {
+							REX::INFO("RackDisplays: player {}'s rack weapon {:08X} is not shown yet: {} (said once per player)", playerId, entry.item.base,
+								RackShare::Name(RackShare::Why::kFarAway));
+						}
 						continue;
 					}
 					if (RackShare::OursThere(entry, ours)) {
 						++hidden;
+						if (SayWhy(RackShare::Why::kOursThere, key)) {
+							REX::INFO("RackDisplays: player {}'s rack weapon {:08X} is not shown: {}", playerId, entry.item.base, RackShare::Name(RackShare::Why::kOursThere));
+						}
 						continue;
 					}
 					if (const auto form = RE::TESForm::GetFormByID(entry.item.base); form && !RackShare::Receivable(ItemCopies::KindOf(form))) {
@@ -640,9 +706,9 @@ namespace RackDisplays
 					if (!ItemCopies::Placeable(entry.item)) {
 						unplaceable.insert(key);
 						++missing;
-						if (Log()) {
-							REX::WARN("RackDisplays: player {}'s rack weapon {:08X} ({} mods) can't be shown here: it or a mod is missing from this game", playerId, entry.item.base,
-								entry.item.mods.size());
+						if (SayWhy(RackShare::Why::kMissing, key)) {
+							REX::WARN("RackDisplays: player {}'s rack weapon {:08X} ({} mods) can't be shown here: {}", playerId, entry.item.base, entry.item.mods.size(),
+								RackShare::Name(RackShare::Why::kMissing));
 						}
 						continue;
 					}
@@ -655,6 +721,9 @@ namespace RackDisplays
 					const auto ref = handle.get();
 					if (!ref) {
 						++placeFailed;
+						if (SayWhy(RackShare::Why::kNotMade, key)) {
+							REX::WARN("RackDisplays: player {}'s rack weapon {:08X} is not shown: {}", playerId, entry.item.base, RackShare::Name(RackShare::Why::kNotMade));
+						}
 						noRackUntil[key] = a_now + RESEND_EVERY;  // tried again later (a list said again no longer clears it)
 						continue;
 					}
@@ -696,6 +765,9 @@ namespace RackDisplays
 		// (they would use up the log's lines in minutes, and the placed and told lines after them would never be written).
 		const auto last = lists.find(a_list.playerId);
 		const auto changed = RackShare::Changed(last != lists.end() ? std::span<const RackWeapon>{ last->second } : std::span<const RackWeapon>{}, a_list.entries);
+		if (!changed.empty() && Log()) {
+			REX::INFO("RackDisplays: player {}'s racks show {} weapon(s)", a_list.playerId, a_list.entries.size());
+		}
 		for (const auto key : changed) {
 			const auto copyKey = RackShare::CopyKey(a_list.playerId, key);
 			unplaceable.erase(copyKey);
@@ -706,6 +778,13 @@ namespace RackDisplays
 			lists.erase(a_list.playerId);
 		} else {
 			lists[a_list.playerId] = a_list.entries;
+		}
+	}
+
+	void OnUnread()
+	{
+		if (SayWhy(RackShare::Why::kUnread, 0)) {
+			REX::WARN("RackDisplays: a friend's rack weapons are not shown: {} (said once)", RackShare::Name(RackShare::Why::kUnread));
 		}
 	}
 
@@ -789,6 +868,7 @@ namespace RackDisplays
 		resend = false;
 		outgoing.clear();
 		logged = 0;  // each session's log says what its racks did
+		saidOnce.Clear();
 		{
 			std::scoped_lock l{ inboxLock };
 			pickups.Clear();

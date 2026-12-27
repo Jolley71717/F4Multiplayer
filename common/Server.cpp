@@ -377,6 +377,7 @@ namespace
 		Clock::time_point lastFace{};
 		Clock::time_point lastLine{};
 		bool              floodLogged = false;
+		bool              racksLogged = false;  // a list of their racks' weapons that couldn't be read was said
 		RateBudget        rates;  // explosions and deaths
 		Clock::time_point explosionsLogged{};  // when the log last said the explosion budget ran out
 		std::size_t       explosionsDropped = 0;  // dropped since then
@@ -5444,6 +5445,9 @@ void Server::Run()
 		}
 		auto racks = Protocol::DecodeRackWeapons(a_data);
 		if (!racks) {
+			if (!std::exchange(budgetOf(a_player).racksLogged, true)) {
+				log(std::format("server: player {}'s list of the weapons on their racks can't be read; not passed on (said once)", a_player.id));
+			}
 			return;
 		}
 		racks->playerId = a_player.id;
