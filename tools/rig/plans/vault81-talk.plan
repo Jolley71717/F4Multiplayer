@@ -3,7 +3,7 @@
 # Set by command: both players in the entrance cave, and the cores in the host's pack.
 # With the cores in the pack from the start the last answer is "I have them" and the door opens on the first visit; played once on
 # 0.40.3 (2026-12-26), it went the same way for the friend.
-# On 0.40.3 this FAILS at the friend: their game opens its own copy of the talk while it catches up on stage 15, and the later
+# On 0.40.3 this FAILS at the friend (fixed by #1317): their game opens its own copy of the talk while it catches up on stage 15, and the later
 # stages, the door's with them, wait until that talk ends.
 title  Vault 81: the intercom talk played, the door opens for both players
 cell   SanctuaryExt
@@ -37,7 +37,7 @@ wait 15
 need host 'stages 000B8464' 'done\([0-9]+\)=.*100' -- the errand taken
 dc vm dialogue
 expect reply 'dialogueMenu=false' -- the friend is not pulled into a talk they never began
-expect vm none 'from friends wait.*the player is in a conversation' -- and no stage waits behind one
+expect vm has 'QuestSync: caught up on 000B8464 .* to stage 100' -- and no stage is left waiting behind one (a second or two is the fix's own wait)
 
 step deliver
 dc host console player.additem 75FE4 3 -- set-up: the cores, as if just found
