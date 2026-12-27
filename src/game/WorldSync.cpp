@@ -345,7 +345,9 @@ namespace WorldSync
 		// Doors only a quest stage opens (ScriptDoors: Vault 114's gear door), and the Prydwen moored at Boston Airport,
 		// which a stage enables: the stage is shared, and set here once its door is loaded (the Prydwen's at once).
 		ScriptDoors::Book          scriptDoors;
-		ScriptDoors::StartLock     startLock;  // the door a quest we started for one shuts
+		std::array<ScriptDoors::StoryDoor, ScriptDoors::STORY_LOCKS.size()> storyDoors;  // the doors a quest's start locks until its scene opens them
+		std::array<std::uint32_t, ScriptDoors::STORY_LOCKS.size()>          storyLockRefs{};    // ... by this game's ID (0: not in this game)
+		std::array<std::uint32_t, ScriptDoors::STORY_LOCKS.size()>          storyLockQuests{};  // ... and their quests
 		std::vector<std::uint32_t> scriptDoorQuests;  // ScriptDoors::DOORS[i]'s quest by this game's ID (0: not in this game)
 		std::vector<std::uint32_t> scriptDoorRefs;    // ... and its door
 		std::vector<std::uint32_t> scriptDoorEffects;  // ... and the effect whose own flight sets the stage here (0: none)
@@ -3406,6 +3408,23 @@ namespace WorldSync
 			}
 		}
 
+		// The STORY_LOCKS row of a door here, if it is one.
+		std::optional<std::size_t> StoryLockOf(std::uint32_t a_id)
+		{
+			for (std::size_t i = 0; i < storyLockRefs.size(); ++i) {
+				if (storyLockRefs[i] != 0 && storyLockRefs[i] == a_id) {
+					return i;
+				}
+			}
+			return std::nullopt;
+		}
+
+		bool SessionHasUnlocked(std::uint32_t a_id)
+		{
+			const auto known = refBook.Known(a_id);
+			return known && known->locked == Protocol::RefState::kNo;
+		}
+
 		// One look at a watched reference (DoorShare::OnLook): a change is reported, or held, or a polled door's first
 		// read taken as where it stands. False when it isn't to be watched any more (gone, or nothing of it is shared).
 		bool LookAt(std::uint32_t a_id, Watched& a_entry, Clock::time_point a_now, RE::PlayerCharacter* a_player)
@@ -3415,8 +3434,10 @@ namespace WorldSync
 			if (!state || !DoorShare::Says(*state)) {
 				return false;
 			}
-			// A door the start of a quest locks, which we started for a friend's stage: not said (LookAtStartLock).
-			if (startLock.Holds(a_id)) {
+			// A door our own quest locks for the story: its lock is nobody's news, a press on it neither (LookAtStoryLocks).
+			if (StoryLockOf(a_id) && !ScriptDoors::StoryDoor::Shares(state->locked == Protocol::RefState::kYes, SessionHasUnlocked(a_id))) {
+				a_entry.used = false;
+				a_entry.held = false;
 				return true;
 			}
 			const bool blocker = IsBlocker(ref);
@@ -4081,23 +4102,16 @@ namespace WorldSync
 				scriptDoorRefs.push_back(quest ? handler->LookupFormID(door.door, door.file) : 0);
 				scriptDoorEffects.push_back(quest && door.effect != 0 ? handler->LookupFormID(door.effect, door.file) : 0);
 			}
-		}
-
-		// The reference one of a quest's aliases holds, by the alias's name (0: none).
-		std::uint32_t AliasRefNamed(RE::TESQuest* a_quest, std::string_view a_name)
-		{
-			for (const auto alias : a_quest->aliases) {
-				const char* name = alias ? alias->aliasName.c_str() : nullptr;
-				if (name && a_name == name) {
-					const auto held = a_quest->GetAliasedRef(alias->aliasID).get();
-					return held ? held->GetFormID() : 0;
-				}
+			for (std::size_t i = 0; i < ScriptDoors::STORY_LOCKS.size(); ++i) {
+				const auto& row = ScriptDoors::STORY_LOCKS[i];
+				const auto  quest = handler->LookupForm<RE::TESQuest>(row.quest, row.file);
+				storyLockQuests[i] = quest ? quest->GetFormID() : 0;
+				storyLockRefs[i] = quest ? handler->LookupFormID(row.door, row.file) : 0;
 			}
-			return 0;
 		}
 
 		// Starts the quest whose stage opens a door, for a friend's stage, where it never ran (ScriptDoors::Door::starts).
-		void StartDoorQuest(std::size_t a_door, RE::TESQuest* a_quest, Clock::time_point a_now)
+		void StartDoorQuest(std::size_t a_door, RE::TESQuest* a_quest)
 		{
 			const auto& door = ScriptDoors::DOORS[a_door];
 			const auto  result = QuestStart::Start(a_quest);
@@ -4109,39 +4123,53 @@ namespace WorldSync
 				REX::WARN("WorldSync: {:08X} isn't started for {}: {}", a_quest->GetFormID(), door.what, result.why);
 				return;
 			}
-			const auto shuts = door.shuts.empty() ? 0 : AliasRefNamed(a_quest, door.shuts);
-			if (shuts != 0) {
-				startLock.Began(shuts, a_now);
-			}
-			REX::INFO("WorldSync: {:08X} never ran here; started for {}, {} in another player's game (the door it locks: {:08X})", a_quest->GetFormID(), door.what, door.state, shuts);
+			REX::INFO("WorldSync: {:08X} never ran here; started for {}, {} in another player's game", a_quest->GetFormID(), door.what, door.state);
 		}
 
-		// The door the start of that quest shut (ScriptDoors::StartLock): where it stands now, or open again if a friend is
-		// through it.
-		void LookAtStartLock(Clock::time_point a_now)
+		// The doors a quest's start locks until its scene opens them (ScriptDoors::STORY_LOCKS): one open here is told, and our
+		// own lock comes off one that is open in another player's game.
+		void LookAtStoryLocks(Clock::time_point a_now)
 		{
-			const auto id = startLock.Ref();
-			const auto ref = id != 0 ? SaveGuard::LookUp<RE::TESObjectREFR>(id) : nullptr;
-			const auto lock = ref && !ref->IsDeleted() ? ref->GetLock() : nullptr;
-			const bool locked = lock && (lock->flags & std::to_underlying(RE::REFR_LOCK::Flags::kLocked)) != 0;
-			const auto known = id != 0 ? refBook.Known(id) : std::nullopt;
-			const auto what = startLock.See(locked, known && known->locked == Protocol::RefState::kNo, a_now);
-			if (what == ScriptDoors::StartLock::Do::kNothing) {
-				return;
-			}
-			if (const auto it = watched.find(id); it != watched.end()) {
-				if (what == ScriptDoors::StartLock::Do::kUnlock) {
-					it->second.lastSent = *known;
-				} else if (const auto ours = ReadRefState(ref, false)) {
-					it->second.lastSent = *ours;
+			for (std::size_t i = 0; i < storyLockRefs.size(); ++i) {
+				const auto  id = storyLockRefs[i];
+				const auto& row = ScriptDoors::STORY_LOCKS[i];
+				const auto  ref = id != 0 ? SaveGuard::LookUp<RE::TESObjectREFR>(id) : nullptr;
+				const auto  quest = id != 0 ? RE::TESForm::GetFormByID<RE::TESQuest>(storyLockQuests[i]) : nullptr;
+				const auto  lock = ref && !ref->IsDeleted() ? ref->GetLock() : nullptr;
+				if (!lock || !quest) {
+					continue;
 				}
-				it->second.held = false;
+				const auto              state = ReadRefState(ref, false);
+				ScriptDoors::StoryDoor::Look look;
+				look.loaded = state.has_value() && ref->GetParentCell() && !pendingRefStates.contains(id);
+				look.locked = (lock->flags & std::to_underlying(RE::REFR_LOCK::Flags::kLocked)) != 0;
+				look.open = state && state->open == Protocol::RefState::kYes;
+				look.passed = std::ranges::any_of(row.opened, [&](std::uint16_t a_stage) { return QuestStageLayout::IsStageDone(quest, a_stage); });
+				look.sessionUnlocked = SessionHasUnlocked(id);
+				switch (storyDoors[i].See(look, a_now)) {
+				case ScriptDoors::StoryDoor::Do::kTell: {
+					Protocol::RefState told = *state;
+					told.locked = Protocol::RefState::kNo;
+					refBook.Sent(told);
+					refusedStates.Settled(id);
+					if (const auto it = watched.find(id); it != watched.end()) {
+						it->second.lastSent = told;
+						it->second.held = false;
+					}
+					Queue(Protocol::Encode(told, Protocol::MessageType::kReportRefState));
+					REX::INFO("WorldSync: {} ({:08X}) is unlocked here; said to the others", row.what, id);
+					break;
+				}
+				case ScriptDoors::StoryDoor::Do::kUnlock:
+					lock->SetLocked(false);
+					ref->AddLockChange();
+					++refStatesApplied;
+					REX::INFO("WorldSync: {} ({:08X}) was locked here by its quest; unlocked, as it is in another player's game", row.what, id);
+					break;
+				case ScriptDoors::StoryDoor::Do::kNothing:
+					break;
+				}
 			}
-			if (what == ScriptDoors::StartLock::Do::kUnlock) {
-				pendingRefStates[id] = *known;  // applied as their word was, within SWEEP_INTERVAL
-			}
-			REX::INFO("WorldSync: door {:08X}, locked by a quest we started for a friend, {}", id,
-				what == ScriptDoors::StartLock::Do::kUnlock ? "is unlocked again: a friend is through it" : "stays locked here, and isn't said to the others");
 		}
 
 		// Looks at the doors only a quest stage opens, and the Prydwen (ScriptDoors), twice a second: one our player
@@ -4162,7 +4190,9 @@ namespace WorldSync
 				scriptDoors.ReportOpen();
 			}
 			const bool canApply = CanApply() && !GameStop::Now();  // a menu pauses scripts
-			LookAtStartLock(a_now);
+			if (canApply) {
+				LookAtStoryLocks(a_now);
+			}
 			for (std::size_t i = 0; i < scriptDoorQuests.size(); ++i) {
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(scriptDoorQuests[i]);
 				if (!quest) {
@@ -4190,7 +4220,7 @@ namespace WorldSync
 					REX::INFO("WorldSync: {} is {} here ({:08X} stage {}); shared", door.what, door.state, quest->GetFormID(), door.stage);
 					break;
 				case ScriptDoors::Act::kStart:
-					StartDoorQuest(i, quest, a_now);
+					StartDoorQuest(i, quest);
 					break;
 				case ScriptDoors::Act::kSet:
 					// Through the console, as QuestSync sets a friend's stage: the stage's script runs as it did for them.
@@ -4467,11 +4497,16 @@ namespace WorldSync
 			if (!IsShareableRef(a_state.refId)) {
 				return;
 			}
+			const bool storyLock = StoryLockOf(a_state.refId).has_value();
+			if (storyLock && !ScriptDoors::TakesStoryLock(a_state)) {
+				return;  // a lock their own quest put there, or an older game's word: ours is our quest's
+			}
 			// A live report (one that names its reporter) counts only when they are near the thing, if the
 			// thing is here to measure against: a lock changed from across the map is a mistake or mischief.
 			// A world state names nobody and is taken as it is. A refused report is kept and offered again for a
 			// while (DoorShare::Refused): the server kept it, so nothing else would bring it here before a world state.
-			if (a_state.playerId != 0) {
+			// (A story's door that is open for one is open for all, wherever they went since.)
+			if (a_state.playerId != 0 && !storyLock) {
 				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_state.refId);
 				if (ref && ref->Get3D()) {
 					// Near the thing means in its own cell (a multi-room interior's doors are in the cell the thing is in, which
@@ -5585,7 +5620,9 @@ namespace WorldSync
 		lairBook.Clear();  // lairControls is kept, as loadedDoors is
 		nextLairLook = {};
 		scriptDoors.Clear();
-		startLock.Clear();
+		for (auto& door : storyDoors) {
+			door.Clear();
+		}
 		scriptDoorsReported = false;
 		nextDoorLook = {};
 		nextDoorPoll = {};  // loadedDoors is kept: the doors still loaded fire no new load event, and the rest are dropped when read

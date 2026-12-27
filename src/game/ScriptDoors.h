@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Protocol.h"
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -89,7 +91,6 @@ namespace ScriptDoors
 		bool             loaded = true;  // the stage animates it: set only once it is loaded (an enable needs no 3D)
 		std::uint32_t    effect = 0;     // a reference that is enabled (its 3D loaded, or not yet: the player indoors) means this game's own script is on its way to the stage (the flyover in the air): the session's stage waits for it
 		bool             starts = false;  // the quest isn't in every game from the start: where it never ran it is started for the session's stage
-		std::string_view shuts = {};      // the quest's alias of a door its own start shuts and locks: not said to the others as ours (StartLock)
 	};
 
 	// Fallout4.esm's DN142 (Vault 114) 50: Fragment_Stage_0050 calls DN142QuestScript::OpenGearDoor, which plays
@@ -113,8 +114,8 @@ namespace ScriptDoors
 		// (0.41.0, sQuests = story): the friend's door stayed shut beside the host's open one.
 		// The quest is not start-game-enabled. Only Pearl's (DLC03_V118_PearlHiring 200 and 600) starts it, by setting its 6,
 		// and that is each player's own: for a friend who never talked to Pearl it is started here, as hers would. Its first
-		// stage (5) shuts the door behind the front desk (alias IntroDoor) and locks it until a scene at the desk opens it.
-		Door{ "DLCCoast.esm", 0x0003389A, 100, 0x000338E0, "Vault 118's gear door", "open", true, 0, true, "IntroDoor" },
+		// stage (5) shuts the door behind the front desk and locks it until a scene at the desk opens it (STORY_LOCKS).
+		Door{ "DLCCoast.esm", 0x0003389A, 100, 0x000338E0, "Vault 118's gear door", "open", true, 0, true },
 	};
 
 	// The door a quest's stage opens (by the IDs as this game has them: a_quests[i] is DOORS[i]'s quest), if it is one.
@@ -285,46 +286,61 @@ namespace ScriptDoors
 		std::array<State, DOORS.size()> doors{};
 	};
 
-	// The door a quest's start shuts and locks (Door::shuts), after we started that quest for a friend's stage. The friend may
-	// be through that door already, so the lock is not told to them; and where the session has the door unlocked, ours is
-	// unlocked again, or our player would stand before a lock no key or pick opens. Held back from the doors' poll from
-	// the start until the lock has been on for SETTLE (its script locks it and then sets the level), WAIT at most.
-	class StartLock
+	// A door a quest's start shuts and locks with no pick or key for it, until a scene of the same quest opens it. The scene
+	// plays in the game of whoever talks, so everybody else stands before the lock: the one word that counts is that it is
+	// open. So the lock is never told to anyone, nor taken from anyone, whoever's quest put it there and whoever tries the
+	// door; once it is open in one game the session has it so, and every game takes its own lock off, also one put on later
+	// (a quest that starts after, a save from before).
+	struct StoryLock
+	{
+		std::string_view             file;
+		std::uint32_t                door;  // the form ID in that file
+		std::uint32_t                quest;
+		std::array<std::uint16_t, 3> opened;  // its stages from which on the door is open, or opening: any of them done
+		std::string_view             what;    // for the log
+	};
+
+	// Vault 118: DLC03_V118_Intro 5 shuts and locks the door behind the front desk (level 255). The talk there sets 200, whose
+	// scene opens and unlocks it; 300 and 1000 end the quest, after it. Two other scenes of it open the door and leave the lock
+	// on it: one that stands open counts as unlocked. The rig, 2026-12-27: one player talked and went in, the other's
+	// door stayed locked, and their press on it locked the first one's too.
+	inline constexpr std::array STORY_LOCKS{
+		StoryLock{ "DLCCoast.esm", 0x0003BC31, 0x0003389A, { 200, 300, 1000 }, "the door behind Vault 118's front desk" },
+	};
+
+	// Whether a state someone tells of such a door is taken: never a locked one, whether from a player or the session's own.
+	[[nodiscard]] constexpr bool TakesStoryLock(const Protocol::RefState& a_told) { return a_told.locked == Protocol::RefState::kNo; }
+
+	class StoryDoor
 	{
 	public:
-		static constexpr auto SETTLE = std::chrono::seconds(2);
-		static constexpr auto WAIT = std::chrono::seconds(60);
+		static constexpr auto SETTLE = std::chrono::seconds(2);  // its script locks it, then sets the level
+
+		struct Look
+		{
+			bool loaded = false;           // it is here (has its 3D)
+			bool locked = false;
+			bool open = false;
+			bool passed = false;           // the quest here is past the lock (StoryLock::opened)
+			bool sessionUnlocked = false;  // the session's last word is that it is not locked
+		};
 
 		enum class Do
 		{
 			kNothing,
-			kKeep,    // it is locked: that is where our door stands, said to nobody
-			kUnlock,  // ... and the session has it unlocked: so is ours to be
+			kTell,    // open here, and the session doesn't have it so
+			kUnlock,  // locked here, and the session has it open: ours comes off
 		};
 
-		void Began(std::uint32_t a_door, Clock::time_point a_now)
-		{
-			door = a_door;
-			until = a_now + WAIT;
-			lockedSince.reset();
-		}
+		// Whether the door's state goes to the others as any door's does (its opening and shutting, once it is unlocked for all).
+		[[nodiscard]] static constexpr bool Shares(bool a_locked, bool a_sessionUnlocked) { return !a_locked && a_sessionUnlocked; }
 
-		// Whether what the poll reads of the door is held back.
-		[[nodiscard]] bool Holds(std::uint32_t a_door) const { return door != 0 && door == a_door; }
-		[[nodiscard]] std::uint32_t Ref() const { return door; }
-
-		// a_locked: the door is locked here now. a_sessionUnlocked: the session's last word is that it is not.
-		Do See(bool a_locked, bool a_sessionUnlocked, Clock::time_point a_now)
+		Do See(const Look& a_look, Clock::time_point a_now)
 		{
-			if (door == 0) {
-				return Do::kNothing;
-			}
-			if (!a_locked) {
+			if (!a_look.loaded || !a_look.locked || !a_look.sessionUnlocked) {
 				lockedSince.reset();
-				if (a_now >= until) {
-					door = 0;
-				}
-				return Do::kNothing;
+				const bool way = !a_look.locked || a_look.open;
+				return a_look.loaded && !a_look.sessionUnlocked && a_look.passed && way ? Do::kTell : Do::kNothing;
 			}
 			if (!lockedSince) {
 				lockedSince = a_now;
@@ -332,15 +348,13 @@ namespace ScriptDoors
 			if (a_now - *lockedSince < SETTLE) {
 				return Do::kNothing;
 			}
-			door = 0;
-			return a_sessionUnlocked ? Do::kUnlock : Do::kKeep;
+			lockedSince.reset();
+			return Do::kUnlock;
 		}
 
-		void Clear() { *this = {}; }
+		void Clear() { lockedSince.reset(); }
 
 	private:
-		std::uint32_t                    door = 0;
-		Clock::time_point                until{};
 		std::optional<Clock::time_point> lockedSince;
 	};
 }

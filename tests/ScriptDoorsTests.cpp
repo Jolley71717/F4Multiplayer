@@ -406,7 +406,6 @@ TEST("script doors: Vault 118's door opens for a friend who comes to it later, a
 TEST("script doors: Vault 118's quest is started once for a friend who never talked to Pearl, then its stage is set")
 {
 	CHECK(ScriptDoors::DOORS[VAULT_118].starts);
-	CHECK(ScriptDoors::DOORS[VAULT_118].shuts == "IntroDoor");
 	CHECK(!ScriptDoors::DOORS[VAULT_114].starts);
 	CHECK(!ScriptDoors::DOORS[PRYDWEN].starts);
 
@@ -447,40 +446,191 @@ TEST("script doors: Vault 118's quest is started once for a friend who never tal
 	CHECK(CountOf(LookFor(other, never, now, 1min), Act::kStart) == 0);
 }
 
-TEST("script doors: the lock a quest's start puts on a door is kept from the others, and taken off where a friend is through it")
+namespace
 {
-	using ScriptDoors::StartLock;
-	using Do = StartLock::Do;
-	constexpr std::uint32_t FRONT_DESK = 0x03012345;
-	const auto              start = Clock::now();
+	using ScriptDoors::StoryDoor;
+	constexpr std::uint32_t DESK_DOOR = 0x0303BC31;  // the door behind Vault 118's front desk, Far Harbor at 03
 
-	StartLock lock;
-	CHECK(!lock.Holds(FRONT_DESK));
-	CHECK(!lock.Holds(0));
-	CHECK(lock.See(true, true, start) == Do::kNothing);  // no start of ours
-	lock.Began(FRONT_DESK, start);
-	CHECK(lock.Holds(FRONT_DESK));
-	CHECK(!lock.Holds(FRONT_DESK + 1));
-	CHECK(lock.See(false, false, start + 1s) == Do::kNothing);  // its script hasn't run yet
-	CHECK(lock.See(true, false, start + 2s) == Do::kNothing);
-	CHECK(lock.Holds(FRONT_DESK));  // locked, its level still to be set
-	CHECK(lock.See(true, false, start + 2s + StartLock::SETTLE) == Do::kKeep);
-	CHECK(!lock.Holds(FRONT_DESK));  // from now on a change of it is news
-	CHECK(lock.See(true, false, start + 10s) == Do::kNothing);
+	// One player's game as WorldSync has it round that door: what the door reads, what the session last said of it, the rule.
+	struct DeskGame
+	{
+		std::uint32_t     id;
+		StoryDoor::Look   door{ .loaded = true };
+		DoorShare::Book   book;
+		StoryDoor         rule;
+		int               told = 0;
 
-	lock.Began(FRONT_DESK, start);
-	CHECK(lock.See(true, true, start) == Do::kNothing);
-	CHECK(lock.See(true, true, start + StartLock::SETTLE) == Do::kUnlock);
+		// Its quest starts: the door is shut and locked.
+		void Locks()
+		{
+			door.locked = true;
+			door.open = false;
+		}
 
-	lock.Began(FRONT_DESK, start);  // never locked: let go
-	CHECK(lock.See(false, true, start + StartLock::WAIT - 1s) == Do::kNothing);
-	CHECK(lock.Holds(FRONT_DESK));
-	CHECK(lock.See(false, true, start + StartLock::WAIT) == Do::kNothing);
-	CHECK(!lock.Holds(FRONT_DESK));
+		// The talk at the desk: its scene opens and unlocks it.
+		void Talks()
+		{
+			door.passed = true;
+			door.locked = false;
+			door.open = true;
+		}
 
-	lock.Began(FRONT_DESK, start);
-	lock.Clear();
-	CHECK(!lock.Holds(FRONT_DESK));
+		Protocol::RefState Reads() const
+		{
+			return { DESK_DOOR, door.open ? Protocol::RefState::kYes : Protocol::RefState::kNo, door.locked ? Protocol::RefState::kYes : Protocol::RefState::kNo };
+		}
+
+		bool Unlocked() const
+		{
+			const auto known = book.Known(DESK_DOOR);
+			return known && known->locked == Protocol::RefState::kNo;
+		}
+
+		void Say(Fixture& a_f, Protocol::RefState a_state)
+		{
+			a_state.locked = Protocol::RefState::kNo;
+			book.Sent(a_state);
+			++told;
+			a_f.fake->Deliver(id, Protocol::Encode(a_state, MT::kReportRefState));
+		}
+
+		// Our player presses it: what a used door says, unless it is held back.
+		void Presses(Fixture& a_f)
+		{
+			if (StoryDoor::Shares(door.locked, Unlocked())) {
+				Say(a_f, Reads());
+			}
+		}
+
+		// A few seconds of looks, and whatever the server sent.
+		void Runs(Fixture& a_f, Clock::time_point& a_now)
+		{
+			for (const auto& state : Decoded(Received(a_f, id), MT::kRefStateChanged, Protocol::DecodeRefState)) {
+				if (state.refId == DESK_DOOR && ScriptDoors::TakesStoryLock(state) && book.Take(state)) {
+					door.locked = false;
+					door.open = state.open == Protocol::RefState::kYes;
+				}
+			}
+			for (const auto end = a_now + 5s; a_now < end; a_now += 500ms) {
+				door.sessionUnlocked = Unlocked();
+				switch (rule.See(door, a_now)) {
+				case StoryDoor::Do::kTell:
+					Say(a_f, Reads());
+					break;
+				case StoryDoor::Do::kUnlock:
+					door.locked = false;
+					break;
+				case StoryDoor::Do::kNothing:
+					break;
+				}
+			}
+		}
+	};
+}
+
+TEST("script doors: the lock a quest puts on a door is told to nobody, and taken from nobody; one open here is told once the quest is past it")
+{
+	using Do = StoryDoor::Do;
+	auto            now = Clock::now();
+	StoryDoor       rule;
+	StoryDoor::Look look{ .loaded = true, .locked = true };
+	for (int i = 0; i < 20; ++i, now += 500ms) {
+		CHECK(rule.See(look, now) == Do::kNothing);
+	}
+	look.passed = true;  // its scene is on the way
+	CHECK(rule.See(look, now) == Do::kNothing);
+	look.locked = false;
+	CHECK(rule.See(look, now) == Do::kTell);
+	look.locked = true;
+	look.open = true;  // two of its scenes open it and leave the lock on
+	CHECK(rule.See(look, now) == Do::kTell);
+	look.loaded = false;
+	CHECK(rule.See(look, now) == Do::kNothing);
+	look = { .loaded = true };  // as the game's files have it, the quest never run here: no news
+	CHECK(rule.See(look, now) == Do::kNothing);
+
+	CHECK(!StoryDoor::Shares(true, false));
+	CHECK(!StoryDoor::Shares(true, true));
+	CHECK(!StoryDoor::Shares(false, false));
+	CHECK(StoryDoor::Shares(false, true));
+	CHECK(!ScriptDoors::TakesStoryLock({ DESK_DOOR, Protocol::RefState::kNo, Protocol::RefState::kYes }));
+	CHECK(!ScriptDoors::TakesStoryLock({ DESK_DOOR, Protocol::RefState::kNo }));
+	CHECK(ScriptDoors::TakesStoryLock({ DESK_DOOR, Protocol::RefState::kNo, Protocol::RefState::kNo }));
+}
+
+TEST("script doors: our own quest's lock comes off a door the session has open, each time it is put on, after a moment for its script")
+{
+	using Do = StoryDoor::Do;
+	auto            now = Clock::now();
+	StoryDoor       rule;
+	StoryDoor::Look look{ .loaded = true, .locked = true, .sessionUnlocked = true };
+	CHECK(rule.See(look, now) == Do::kNothing);
+	CHECK(rule.See(look, now + StoryDoor::SETTLE - 1ms) == Do::kNothing);
+	CHECK(rule.See(look, now + StoryDoor::SETTLE) == Do::kUnlock);
+	now += 10s;
+	look.locked = false;
+	look.passed = true;
+	CHECK(rule.See(look, now) == Do::kNothing);  // the session has it: not told again
+	look.locked = true;
+	CHECK(rule.See(look, now) == Do::kNothing);  // the moment begins anew
+	CHECK(rule.See(look, now + StoryDoor::SETTLE) == Do::kUnlock);
+	CHECK(rule.See(look, now + StoryDoor::SETTLE) == Do::kNothing);
+}
+
+TEST("script doors: whoever talks at Vault 118's front desk first, the door behind it opens for both, and a press on the locked one shuts it for nobody")
+{
+	for (const bool hostTalks : { true, false }) {
+		Fixture f;
+		JoinAs(f, 1, "Alice");
+		JoinAs(f, 2, "Bob");
+		Clear(f, { 1, 2 });
+		auto     now = Clock::now();
+		DeskGame host{ .id = 1 };
+		DeskGame guest{ .id = 2 };
+		auto&    first = hostTalks ? host : guest;
+		auto&    second = hostTalks ? guest : host;
+		first.Locks();
+		second.Locks();
+		second.Presses(f);
+		first.Presses(f);
+		first.Runs(f, now);
+		second.Runs(f, now);
+		CHECK(first.told + second.told == 0);
+		CHECK(first.door.locked && second.door.locked);
+
+		first.Talks();
+		second.Presses(f);  // before the word has come
+		first.Runs(f, now);
+		second.Runs(f, now);
+		CHECK(first.told == 1);
+		CHECK(!second.door.locked);
+		CHECK(second.door.open);
+		second.Presses(f);
+		second.door.open = false;  // it shuts behind them
+		second.Presses(f);
+		first.Runs(f, now);
+		CHECK(!first.door.locked);
+
+		second.Locks();  // their own quest starts only now
+		second.Presses(f);
+		second.Runs(f, now);
+		CHECK(!second.door.locked);
+		first.Runs(f, now);
+		CHECK(!first.door.locked);
+
+		// Someone who comes later, their own quest's lock on the door: the session's word is in what they are sent.
+		DeskGame late{ .id = 3 };
+		late.Locks();
+		JoinAs(f, 3, "Cleo");
+		const auto world = Decoded(Received(f, 3), MT::kWorldState, Protocol::DecodeWorldState);
+		REQUIRE(world.size() == 1);
+		const auto known = std::ranges::find(world[0].refStates, DESK_DOOR, &Protocol::RefState::refId);
+		REQUIRE(known != world[0].refStates.end());
+		REQUIRE(ScriptDoors::TakesStoryLock(*known));
+		CHECK(late.book.Take(*known));
+		late.Runs(f, now);
+		CHECK(!late.door.locked);
+	}
 }
 
 TEST("script doors: the game whose flyover ends first reports the Prydwen moored; a friend whose own flight ends later reports nothing")

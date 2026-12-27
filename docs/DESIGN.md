@@ -5556,8 +5556,13 @@ set once the friend's door is loaded and the quest runs there. The quest's other
 
 That quest isn't in every game from the start: only Pearl's quest starts it, which is each player's own. For a friend who never
 talked to her it is started at the door (`ScriptDoors::Door::starts`, `QuestStart::Start`), once, and never where it ran before.
-Its first stage shuts and locks the door behind the front desk until a scene at the desk opens it. That lock isn't said to the
-others, and where the session has the door unlocked, the friend's is unlocked again (`ScriptDoors::StartLock`).
+
+Its first stage shuts and locks the door behind the front desk, with no pick or key for it, until a scene at the desk opens it.
+That scene plays only for whoever talks (the rig, 2026-12-27: the other player's door stayed locked, and their press on it locked
+the first one's too). So the lock is never told or taken, whoever's quest put it there; a door open in one game is told once its
+quest is past the lock (or when it loads there, a save's too), from any distance; and each game takes its own lock off while the
+session has the door open (`ScriptDoors::STORY_LOCKS`, `StoryDoor`). Vault 81's and Vault 114's rows need none: no script of
+theirs locks a door, and a gear door has no open state a press could tell.
 
 ### A quest the host starts late reaches friends whole (StageLog::HostStarts)
 
