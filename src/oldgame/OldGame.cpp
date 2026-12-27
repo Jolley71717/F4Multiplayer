@@ -28,6 +28,7 @@
 #include "net/NetClient.h"
 #include "net/Refusals.h"
 #include "oldgame/Activate.h"
+#include "oldgame/Enemies.h"
 #include "oldgame/Engine.h"
 #include "oldgame/Gear.h"
 #include "oldgame/HostOptions.h"
@@ -134,6 +135,7 @@ namespace OldGame
 		bool              namesOn = false;
 		bool              useKeyOn = false;
 		bool              gearOn = false;
+		bool              enemiesOn = false;
 		RE::NiPoint3      lastPosition;
 		Clock::time_point lastPositionAt{};
 
@@ -503,6 +505,9 @@ namespace OldGame
 			if (!type || !OldGameRules::Hears(*type) || (!welcomed && !WelcomeGate::ClientReads(*type))) {
 				return;
 			}
+			if (enemiesOn) {
+				Enemies::Hear(a_data, a_now);  // the welcome itself is told below
+			}
 			switch (*type) {
 			case MessageType::kWelcome:
 				if (const auto msg = Protocol::DecodeWelcome(a_data); msg && !welcomed) {
@@ -516,6 +521,9 @@ namespace OldGame
 					nextGear = {};
 					refusals.Clear();
 					REX::INFO("Old game: in the session as player {}", localId);
+					if (enemiesOn) {
+						Enemies::Welcomed(localId, msg->sessionId, a_now);
+					}
 					Notify("session.connected_own");
 					if (std::exchange(fromMenu, false)) {
 						Config::RememberAddress(target);
@@ -634,6 +642,9 @@ namespace OldGame
 				Bury(other, a_now);
 			}
 			friends.clear();
+			if (enemiesOn) {
+				Enemies::Left(a_now);
+			}
 		}
 
 		void Leave();
@@ -1001,6 +1012,9 @@ namespace OldGame
 			graves.clear();
 			Activate::Clear();
 			Gear::BeforeLoad();
+			if (enemiesOn) {
+				Enemies::BeforeLoad(Clock::now());
+			}
 		}
 
 		// ---- the frame ----
@@ -1046,6 +1060,16 @@ namespace OldGame
 			if (menuOn) {
 				MainThread::RunPosted();  // what the panel hands over from the game's own menu update and input
 				Menu::Frame(InWorld());
+			}
+			if (enemiesOn) {
+				if (InWorld()) {
+					Enemies::Frame(now);
+				}
+				for (const auto& packet : Enemies::TakeOut()) {
+					if (welcomed) {
+						client->Send(packet, true);
+					}
+				}
 			}
 			if (!InWorld()) {
 				return;
@@ -1207,6 +1231,9 @@ namespace OldGame
 					if (menuOn) {
 						Menu::Install({ .now = Now, .join = Join, .leave = Leave, .host = Host, .stopHosting = StopHosting, .invite = Invite });
 					}
+					if (enemiesOn) {
+						enemiesOn = Enemies::Install();
+					}
 					if (!FrameDriver::Start(Tick, Done)) {
 						ended = true;
 					}
@@ -1225,6 +1252,9 @@ namespace OldGame
 			case F4SE::MessagingInterface::kNewGame:
 				Locked("after a load", [] {
 					loading = false;
+					if (enemiesOn) {
+						Enemies::Loaded(Clock::now());
+					}
 					Hud::OnGameLoaded();
 				});
 				break;
@@ -1292,6 +1322,7 @@ namespace OldGame
 			namesOn = namesOn || (on && part.needs.data() == OldGameRules::NAME_TAGS.data());
 			useKeyOn = useKeyOn || (on && part.needs.data() == OldGameRules::USE_KEY.data());
 			gearOn = gearOn || (on && part.needs.data() == OldGameRules::GEAR.data());
+			enemiesOn = enemiesOn || (on && part.needs.data() == OldGameRules::ENEMIES.data());
 		}
 		if (gearOn && !useKeyOn) {
 			gearOn = false;  // or a player who sneaks could pick a stand-in's pockets, and keep a friend's gear

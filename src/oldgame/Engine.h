@@ -28,6 +28,12 @@ namespace OldGame::Engine
 	inline constexpr REL::ID FORM_BY_ID{ 796114, 2193092, 2193092 };      // TESForm::GetFormByNumericID (+152C90), which takes the forms' lock itself
 	inline constexpr REL::ID SAVE_LOAD_GAME{ 177947, 2697789, 2697789 };  // BGSSaveLoadGame's singleton (+5A73360)
 	inline constexpr REL::ID CLEAR_CHANGES{ 1364817, 2227903, 2227903 };  // (BGSSaveLoadGame*, form id) (+CDD160): a form's record of changes dropped from both lists (+350, +358)
+	// The kill the console's kill calls (+D78330): (actor, killer or none, damage, with its events, the ragdoll at once). It
+	// queues the engine's own kill, and does nothing for one queued or killed already. The console's own goes on to blow up the
+	// torso, which is not done here. And Actor::CalculateEssentialProtected (+D71E60): bits 18 and 19 of +43C worked out
+	// again. For oldgame/Enemies.cpp only, whose part asks for both.
+	inline constexpr REL::ID KILL{ 1523716, 2229715, 2229715 };
+	inline constexpr REL::ID CALCULATE_PROTECTED{ 1085880, 2229621, 2229621 };
 	inline constexpr REL::ID MESSAGE_LOOP{ 847266, 2228915, 2228915 };    // Main::Run_WindowsMessageLoop (+D38B40), which Main::Run calls between frames
 
 	// Virtual functions, by slot, the same in both games' Actor vtable (ID 1455516, +2D3F3B8 in the old one):

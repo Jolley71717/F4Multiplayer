@@ -1,5 +1,5 @@
 # Addresses read in both games' code, side by side, and found to do the same. Unlike map.tsv's these are checked, by reading only.
-# "core" is used on the old game (src/oldgame/Engine.h). "menu", "names", "use key" and "gear" are its parts (src/oldgame/Parts.h). The others are not used there yet.
+# "core" is used on the old game (src/oldgame/Engine.h). "menu", "names", "use key", "gear" and "enemies" are its parts (src/oldgame/Parts.h). The others are not used there yet.
 ae_id	og_id	name	use
 2698043	756304	Main singleton	core
 4798212	412034	PlayerCharacter singleton	core
@@ -125,9 +125,19 @@ ae_id	og_id	name	use
 2207443	205117	TESNPC::GetActivateText	use key
 4471693	407804	BSStringT::Set	use key
 2201833	1465690	TESDeathEvent::GetEventSource; the event has the dying one +00, the killer +08 and dead +10 in both	
-2229715	1523716	the kill (Actor, killer or none, damage, with its events, the ragdoll at once), which the console's kill calls	
-2229968	1148686	Actor::GetHostileToActor	
-2229621	1085880	Actor::CalculateEssentialProtected: Actor +43C bits 18 and 19	
+2229715	1523716	the kill (Actor, killer or none, damage, with its events, the ragdoll at once), which the console's kill calls	enemies
+2229968	1148686	Actor::GetHostileToActor	enemies
+2229621	1085880	Actor::CalculateEssentialProtected: Actor +43C bits 18 and 19	enemies
 2229623	101434	whether a killer may kill an actor (CAN_BE_KILLED)	
 2230033	513258	ESSENTIAL_DOWN: an essential one put down, or up again	
 2231157	1529829	KILL_WAITS: the count in the middle high data +488	
+2189587	405390	ActorValue::Singleton: the health's info at +D8	enemies
+2201886	1411899	TESHitEvent::GetEventSource	enemies
+4796160	1569706	ProcessLists::Singleton: the high actors +40, their count +50	enemies
+2230981	830312	Actor::GetPermanentActorValue, slot 02 of its ActorValueOwner	enemies
+2230986	1494093	Actor::ModActorValue, slot 06: modifier 2 is damage, at most none	enemies
+2230985	710061	Actor::RestoreActorValue, slot 08	enemies
+2201637	708603	a hit event sent without hit data: target +E0, cause +E8, source +F8, projectile +FC	
+2201638	1133049	a hit event sent with hit data: the attacker +40 and the target +44, as handles	
+2229740	260817	an actor's share of its health: slot 01 over slot 02	
+2234105	1053584	ProcessLists::AreHostileActorsNear, which walks the high actors	

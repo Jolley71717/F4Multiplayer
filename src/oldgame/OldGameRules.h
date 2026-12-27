@@ -57,7 +57,8 @@ namespace OldGameRules
 		return Protocol::LoadOrderHash(a_plugins);
 	}
 
-	// The messages this core acts on. Every other one is dropped unread: the session's world is not shared here.
+	// The messages this core acts on. Every other one is dropped unread. Of the session's world only enemies' deaths and health
+	// are shared here (oldgame/EnemyRules.h).
 	[[nodiscard]] constexpr bool Hears(Protocol::MessageType a_type)
 	{
 		using enum Protocol::MessageType;
@@ -74,6 +75,12 @@ namespace OldGameRules
 		case kPlayerLoading:
 		case kPlayerStates:
 		case kPlayerEquipment:
+		case kWorldState:
+		case kActorOwners:
+		case kActorDied:
+		case kActorHealth:
+		case kActorDamaged:
+		case kDamageAnswer:
 			return true;
 		default:
 			return false;

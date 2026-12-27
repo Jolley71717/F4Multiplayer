@@ -40,6 +40,13 @@
 //   (673734), with no reference taken on a child.
 // Read here, the same in both: Get3D 8C, IsNode 04, a node's children +128 (their count +132), an object's count of
 // references +08 and its freeing 01.
+//
+// The enemies'. Virtual functions: ActorValueOwner (Actor +58) 01 now, 02 at most, 06 with modifier 2 (damage) and 08. Fields:
+// the process lists' high actors +40 (count +50), the actor values' health +D8, Actor flags +43C bits 18 (essential) and 19
+// (protected), the killer +384, the life state +130 bits 17 to 20, the base form's flags +70 (bit 1 essential, 5 unique, 11
+// protected), a form's flags +10 bits 5 (deleted) and 11 (disabled). The hit event: target +E0, cause +E8, whether it holds hit
+// data +100, and in that the attacker +40 and the target +44, as handles. Its source has the library's layout, so our sink is
+// one like any plugin's. No hook, and no virtual function is replaced.
 namespace OldGameRules
 {
 	struct Need
@@ -139,6 +146,19 @@ namespace OldGameRules
 		Need{ 1582181, 2267874, "MemoryManager::Deallocate" },
 	};
 
+	inline constexpr std::array ENEMIES{
+		Need{ 1569706, 4796160, "ProcessLists::Singleton" },
+		Need{ 405390, 2189587, "ActorValue::Singleton" },
+		Need{ 1411899, 2201886, "TESHitEvent::GetEventSource" },
+		Need{ 1148686, 2229968, "Actor::GetHostileToActor" },
+		Need{ 1085880, 2229621, "Actor::CalculateEssentialProtected" },
+		Need{ 1523716, 2229715, "the kill the console's kill calls" },
+		Need{ 1425657, 2192245, "BSSpinLock::lock" },
+		Need{ 343176, 4471522, "MemoryManager::Singleton" },
+		Need{ 652767, 2267872, "MemoryManager::Allocate" },
+		Need{ 1582181, 2267874, "MemoryManager::Deallocate" },
+	};
+
 	struct Part
 	{
 		bool                  on = false;
@@ -163,7 +183,8 @@ namespace OldGameRules
 		Part{ false, "Pings, compass and map markers", "their addresses are not confirmed" },
 		Part{ false, "Voice chat", "it goes over Steam's voice, never checked here" },
 		Part{ false, "Stand-ins' faces, grenades and power armor", "their addresses are not confirmed" },
-		Part{ false, "Combat between players and shared enemies", "not brought over" },
+		Part{ true, "Enemies' deaths and health, of those a plugin placed that are hostile and neither essential, protected nor unique", {}, ENEMIES },
+		Part{ false, "Combat between players, where enemies stand and what they do, and enemies made as the game runs", "not brought over" },
 		Part{ false, "Stand-ins in their players' factions", "its addresses are not confirmed" },
 		Part{ false, "Robots' parts", "their addresses are not confirmed" },
 		Part{ false, "Shared radio stations", "their addresses are not confirmed" },
