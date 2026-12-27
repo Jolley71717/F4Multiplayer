@@ -110,6 +110,7 @@ namespace Spawns
 		{
 			RE::ObjectRefHandle handle;
 			RemoteEdits::Spot   at;
+			bool                atMarker = false;  // at a marker a script places at (QuestActors::IsPlacingMarker)
 		};
 		constexpr std::size_t                         MAX_FIRST_SEEN = 512;
 		std::unordered_map<std::uint32_t, FirstSeen> firstSeen;
@@ -1003,6 +1004,44 @@ namespace Spawns
 			return it != firstSeen.end() && it->second.handle.get().get() == a_actor ? it->second.at : SpotOf(a_actor);
 		}
 
+		// Whether a plugin's marker stands within QuestActors::AT_MARKER of our NPC.
+		bool AtMarker(RE::Actor* a_actor)
+		{
+			const auto tes = RE::TES::GetSingleton();
+			bool       found = false;
+			if (tes && a_actor->GetParentCell()) {
+				tes->ForEachReferenceInRange(a_actor->data.location, QuestActors::AT_MARKER, [&](RE::TESObjectREFR* a_ref) {
+					const auto base = a_ref && !a_ref->IsDeleted() ? a_ref->GetObjectReference() : nullptr;
+					found = found || (base && QuestActors::IsPlacingMarker(a_ref->GetFormID(), base->GetFormID()));  // asked cell by cell: one found stays
+					return found ? RE::BSContainer::ForEachResult::kStop : RE::BSContainer::ForEachResult::kContinue;
+				});
+			}
+			return found;
+		}
+
+		// Whether our NPC was only placed at a marker by a script, and is nobody's since (QuestActors::PlacedOnly).
+		bool PlacedOnly(RE::Actor* a_actor)
+		{
+			const auto           it = firstSeen.find(a_actor->GetFormID());
+			QuestActors::Placing placing{ .atMarker = it != firstSeen.end() && it->second.atMarker && it->second.handle.get().get() == a_actor };
+			if (!placing.atMarker) {
+				return false;
+			}
+			if (const auto extra = a_actor->extraList.get()) {
+				if (const auto aliases = extra->GetByType<RE::ExtraAliasInstanceArray>()) {
+					const RE::BSAutoReadLock l{ aliases->aliasArrayLock };
+					placing.alias = !aliases->aliasArray.empty();
+				}
+				const auto linked = extra->GetByType<RE::ExtraLinkedRef>();
+				placing.linked = linked && !linked->linkedRefs.empty();
+			}
+			const auto middle = a_actor->currentProcess ? a_actor->currentProcess->middleHigh : nullptr;
+			placing.vertibird = a_actor->race && a_actor->race->GetFormID() == QuestActors::VERTIBIRD_RACE;
+			placing.seated = middle && middle->occupiedFurniture.get() != nullptr;
+			placing.ours = NpcSync::IsOurCompanion(a_actor);
+			return QuestActors::PlacedOnly(placing);
+		}
+
 		// Our NPC's first sight noted (FirstSpotOf): once, while it stands loaded (Share asks for each as it scans them).
 		void NoteFirstSeen(RE::Actor* a_actor, const RemoteEdits::Spot& a_at)
 		{
@@ -1022,12 +1061,12 @@ namespace Spawns
 					firstSeen.clear();
 				}
 			}
-			firstSeen.emplace(local, FirstSeen{ a_actor->GetHandle(), a_at });
+			firstSeen.emplace(local, FirstSeen{ a_actor->GetHandle(), a_at, AtMarker(a_actor) });
 		}
 
 		QuestActors::Own OwnFacts(RE::Actor* a_actor, bool a_enemy, bool a_otherSystem)
 		{
-			return { .enemy = a_enemy, .otherSystem = a_otherSystem, .firstAt = FirstSpotOf(a_actor), .at = SpotOf(a_actor), .base = BaseToPlace(a_actor),
+			return { .enemy = a_enemy, .placed = PlacedOnly(a_actor), .otherSystem = a_otherSystem, .firstAt = FirstSpotOf(a_actor), .at = SpotOf(a_actor), .base = BaseToPlace(a_actor),
 				.original = LeveledOriginal(a_actor), .race = RaceForm(a_actor) };
 		}
 
