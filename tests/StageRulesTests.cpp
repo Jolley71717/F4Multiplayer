@@ -3429,6 +3429,17 @@ TEST("stage rules: Institutionalized's end is set by the chooser's word on wheth
 	CHECK(other.writes.empty());
 	CHECK(other.dropped == 1);
 
+	// A 0 is said only with 180 done (each script that writes it sets that first). Without it, it's what an older session left a
+	// friend who never spoke to Father with: unsaid, so that it can't take the membership of one who did.
+	CHECK(!Says(*end, 0.0f, false));
+	CHECK(Says(*end, 0.0f, true));
+	CHECK(Says(*end, 1.0f, false));
+	CHECK(Says(*end, 1.0f, true));
+	CHECK(end->zeroNeeds == 180);
+	for (const auto& row : CARRIES) {
+		CHECK((&row == end || Says(row, 0.0f, false)));
+	}
+
 	// The Institute is turned on a player who didn't join alone: with a member's word nobody is, so nothing is waited for.
 	const auto turned = [&](std::vector<GlobalValue> a_came) { return HostileWith(HostileRows(File::kFallout4, MQ207, 200, {}), a_came, MQ207); };
 	REQUIRE(turned({}).size() == 1);

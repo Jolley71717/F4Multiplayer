@@ -5699,7 +5699,9 @@ threw them out of the Institute and not the friend who chose. So (found by readi
 - a friend's 150 has the global set to 1 just before it (StageRules::SPOKEN). It isn't carried with the stage: 150 can be
   reported before the line's script has run;
 - 200 carries the chooser's value (CARRIES), so its script decides in every game as in theirs. One that came without it
-  (an older session's file, an older game) is set as before: the main story never waits for it;
+  (an older session's file, an older game) is set as before: the main story never waits for it. A 0 is said only with 180
+  done, as every script that writes it sets that first: a 0 without it is what an older version left a friend with, and
+  goes unsaid (StageRules::Says), or it would take the membership of the one who did accept;
 - with a member's 1 the 200 turns nobody on the player, so it isn't held as a hostile stage (HOSTILE_WHEN's `only`);
 - a game where 150 was done that way in an older session is marked as it is played on, up to 200 (JoinedUnmarked,
   `joinedMarked` in `quests`). An Institute NPC killed on the first visit takes the membership back, by a script that hides

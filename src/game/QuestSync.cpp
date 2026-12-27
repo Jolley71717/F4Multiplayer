@@ -1451,6 +1451,11 @@ namespace QuestSync
 					msg.globals.clear();
 					return msg;
 				}
+				if (!StageRules::Says(*row, global->value, row->zeroNeeds != 0 && QuestStageLayout::IsStageDone(a_quest, row->zeroNeeds))) {
+					REX::INFO("QuestSync: {:08X} stage {} reported without {:08X}: its 0 here is no script's, and each game goes by its own", id, a_stage, globalId);
+					msg.globals.clear();
+					return msg;
+				}
 				msg.globals.push_back({ globalId, global->value });
 				listed += std::format("{}{:08X}={}", listed.empty() ? "" : ", ", globalId, global->value);
 			}

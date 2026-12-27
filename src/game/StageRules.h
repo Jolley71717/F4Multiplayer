@@ -10601,15 +10601,17 @@ namespace StageRules
 		std::uint32_t                          needsQuest;  // a stage that must be done here before it is set (0: none)
 		std::uint16_t                          needsStage;
 		bool                                   bare = false;  // one that came without them is set all the same, by this game's own (not kSkip)
+		std::uint16_t                          zeroNeeds = 0;  // of the same quest: a 0 is said only with this stage done (Says; 0: always)
 	};
 	// DLCNukaWorld.esm: DLC04RankPack 00880C, DLC04RankDisciples 00880D, DLC04RankOperators 00880E, DLC04EnemyGang 00D370,
 	// DLC04MQ03ClaimedGZ 03E418, DLC04MQ03ClaimedDRG 03E419, DLC04MQ03ClaimedKK 03E41A, DLC04MQ03ClaimedBP 03E41B,
 	// DLC04MQ03ClaimedSA 03E41C; DLC04MQ04 000804, DLC04MQ05 000805. Sorted by file, quest and stage.
 	// Institutionalized's end (MQ207 200) reads PlayerInstitute_Joined (Fallout4.esm 1E2F27): 0 with 180 done throws the player out
 	// of the Institute, 1 starts what follows for a member. It is the main story, so one that came bare (an older session file's or
-	// an older game's) is set as it always was.
+	// an older game's) is set as it always was. Every script that writes the 0 sets 180 first, so a 0 without it is only that
+	// of a player who never spoke the line, from before SPOKEN: it says nothing, and goes unsaid.
 	inline constexpr Carried CARRIES[] = {
-		{ 0, 0x0229EC, 200, { 0x1E2F27 }, 0, 0, true },  // MQ207: which of its log entries run (the end of the talk with Father)
+		{ 0, 0x0229EC, 200, { 0x1E2F27 }, 0, 0, true, 180 },  // MQ207: which of its log entries run (the end of the talk with Father)
 		{ 3, 0x000804, 500, { 0x00880C, 0x00880D, 0x00880E }, 0, 0 },  // DLC04MQ04: sets DLC04MQ05 5 (DLC04MakeEnemy reads the ranks)
 		{ 3, 0x000805, 5, { 0x00880C, 0x00880D, 0x00880E }, 0x000804, 500 },  // DLC04MQ05: DLC04MakeEnemy picks DLC04EnemyGang from the ranks
 		{ 3, 0x000805, 8, { 0x00D370, 0x03E418, 0x03E419, 0x03E41A, 0x03E41B, 0x03E41C }, 0x000804, 500 },  // GangSwitch (the parks' owners), DLC04GangSetup and DLC04PostQuestFlags 10's ZoneReset read the enemy gang and the five Claimed
@@ -10743,6 +10745,12 @@ namespace StageRules
 			}
 		}
 		return plan;
+	}
+
+	// Whether a global's value here is this game's word for the others. a_zeroDone: the row's zeroNeeds stage is done here.
+	constexpr bool Says(const Carried& a_row, float a_value, bool a_zeroDone)
+	{
+		return a_value != 0.0f || a_row.zeroNeeds == 0 || a_zeroDone;
 	}
 
 	// The plan of a stage whose friend spoke a line on the way to it (SPOKEN): what that line wrote is written too.
