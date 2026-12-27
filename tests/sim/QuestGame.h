@@ -30,9 +30,11 @@
 
 #include "Protocol.h"
 
+#include "game/ForeignScene.h"
 #include "game/LongScripts.h"
 #include "game/SceneHold.h"
 #include "game/StageLog.h"
+#include "game/StageNeedsRef.h"
 #include "game/StageRules.h"
 #include "game/StageTargets.h"
 #include "game/StoryRules.h"
@@ -268,6 +270,9 @@ namespace Sim
 			playerSceneQuest = 0;
 		}
 		[[nodiscard]] std::uint32_t PlayerScene() const { return playerScene; }
+		// Scenes that are a talk with a thing: they open the dialogue menu, and no NPC has a part in them.
+		std::set<std::uint32_t> thingTalks;
+		std::uint32_t           talksStopped = 0;  // Dialogue's StopForeignScene
 		// The scene the player is in, if a friend's stage started it (QuestSync::SessionScene).
 		[[nodiscard]] std::uint32_t SessionScene() const { return sceneHold.SessionScene(); }
 
@@ -276,6 +281,8 @@ namespace Sim
 		bool paused = false;    // a menu is open (UI::menuMode)
 		bool talking = false;   // in a conversation (DialogueMenu)
 		bool fighting = false;  // in combat
+		bool refsLoaded = true;  // the player is where the references of StageNeedsRef's rows are
+		StageNeedsRef::Settling refSettling;
 		bool factionNear = false;  // one of the faction a hostile stage turns on the player is near (HostileHold)
 		bool opening = false;   // a new character still in Vault 111 (Story::InOpening)
 		bool story = false;     // the host shares the story (Story::Shared: the welcome's, false out of a session)
@@ -356,6 +363,16 @@ namespace Sim
 				return outbox.Take(now, { a_inSession, a_wanted, story, safeShared });
 			}
 			if (a_inSession || locked) {
+				// Dialogue::Frame: a talk with a thing that a friend's stage began here is stopped (ForeignScene).
+				const bool thing = thingTalks.contains(playerScene);
+				talking = talking || thing;
+				if (foreign.Update({ .scene = playerScene, .menu = talking, .shared = quests.contains(playerSceneQuest) && Shared(quests.at(playerSceneQuest)), .anyNpc = !thing,
+									   .playerTalk = talking, .friendBegan = starts.ByFriend(playerScene, playerSceneQuest, {}, now) },
+						now) == ForeignScene::Verdict::kStop) {
+					++talksStopped;
+					talking = false;
+					LeaveScene();
+				}
 				// QuestSync::PlayerBusy: a conversation, or the player's own scene (not one a friend's stage started here).
 				busy = sceneHold.Holds({ .talking = talking, .scene = playerScene, .sceneQuest = playerSceneQuest, .sceneQuestWaiting = playerScene != 0 && waiting.Contains(playerSceneQuest) }, now);
 				combatHold = CombatHold();
@@ -445,6 +462,9 @@ namespace Sim
 					continue;
 				}
 				auto       fresh = StageLog::NewlyDone(known->second, std::move(done));
+				if (!fresh.empty()) {
+					starts.OwnStage(id, now);
+				}
 				const auto remote = remoteStageAt.find(id);
 				const bool reaction = remote != remoteStageAt.end() && now - remote->second < SCRIPT_REACTION_WINDOW;
 				if (reaction && playerScene != 0 && playerSceneQuest == id) {
@@ -538,6 +558,7 @@ namespace Sim
 			story = false;
 			safeShared = false;
 			sceneHold.Clear();
+			starts.Clear();
 		}
 
 		// Session::SwitchServer: QuestSync::OnServerChanged.
@@ -579,6 +600,7 @@ namespace Sim
 			baselineQueued = false;
 			hostStarts.Clear();
 			sceneHold.Clear();
+			starts.Clear();
 			LeaveScene();  // the save says what scene the player is in: none, in these tests
 		}
 
@@ -856,6 +878,7 @@ namespace Sim
 			remoteStageAt[a_id] = now;
 			quickSteps.Set(a_id, a_stage);
 			sceneHold.StageSet(a_id, now);  // its script may start a scene with the player in it: the session's
+			starts.FriendStage(a_id, now);
 			++applied;
 		}
 
@@ -913,6 +936,13 @@ namespace Sim
 			if (const auto end = (a_id >> 24) == 0 ? LongScripts::FindEnd(StageRules::File::kFallout4, local, a_stage) : nullptr;
 				end && longWaits.Look(Key(a_id, a_stage), *end, quest.done.contains(end->starts), now)) {
 				return StageLog::Set::kQuestWaits;
+			}
+			// QuestSync's RefWaits: a stage whose script acts on a reference that isn't loaded here, or not for long.
+			if (const auto row = (a_id >> 24) == 0 ? StageNeedsRef::Find(StageRules::File::kFallout4, local, a_stage) : nullptr; row && !quest.done.contains(row->acts)) {
+				if (!refSettling.Ready(Key(a_id, a_stage), refsLoaded, now)) {
+					return StageLog::Set::kQuestWaits;
+				}
+				refSettling.Done(Key(a_id, a_stage));
 			}
 			const bool  starting = !quest.running || (!Started(a_id, quest) && !startedHere.contains(a_id));
 			// The model's start-up stage is its 0 (Do), where the quest has one: QuestStageLayout::StartUps.
@@ -1119,6 +1149,8 @@ namespace Sim
 		StageLog::StoppedShort                              stoppedShort;
 		StageLog::Outbox<Packet>                            outbox;
 		SceneHold::Watch                                    sceneHold;
+		ForeignScene::Watch                                 foreign;
+		ForeignScene::Starts                                starts;
 		std::uint32_t                                       playerScene = 0;       // the scene the player is in (0: none)
 		std::uint32_t                                       playerSceneQuest = 0;  // ... and the quest it belongs to
 		bool                                                busy = false;

@@ -5487,6 +5487,28 @@ Three rules answer it.
   game, in a fight, in a scene, in a conversation with any player, following our player, loaded here or in a cell a player stands in.
   A quest that is not shared, has stopped or is completed moves nobody.
 
+### A gear door a stage opens stands open in every game (StageNeedsRef, DoorFollows)
+
+Vault 81's gear door is opened by V81_00_Intro 55: the quest's script plays the door's opening, once, and a door that isn't
+loaded takes none. So a friend's 55 waits until the door has been loaded for a moment (StageNeedsRef). The wait had a hole: 300,
+the end of the talk with the fusion cores, sets 55 by its own script, so a game that got 300 first set both at once, away from
+the cave. Every stage whose script leads to a row's stage now has a row, and waits until that one is done. The unit test holds the
+stages each of those quests sets itself, so a new row can't leave one out. Vault 118's (DLC03_V118_Intro 100) is a row too. Its
+door is known to the game only while its cell is loaded, so the row names the cell: not found with the cell away is "not yet",
+not found with the cell loaded is "not in this game".
+
+A second way to lose 55 stood in the scripts and the data, not seen in a game: the intercom's speech choice sets it whatever
+stage the quest is at. A friend who had only caught up on the errand for the fusion cores (100, 200) had it passed as behind
+those. It is a StageRules::SETS_AFTER row now.
+
+And nothing looked at a door again once its stage was done. A save left so by an older version has no other way in: the talk
+can't be had again. So the door follows the story (DoorFollows): its stage done here, or 1000, which nobody reaches but through the
+door (a friend who had 55 passed over and took the quest's end from the host), the door loaded and at its closed pose for
+5 s of play, its opening is played again, on the door alone. If the stage was done with the door loaded, its own opening gets
+45 s first. Once per load of the door, in a session or not, and the log says what came of it and how long it took. The engine's open state reads closed
+for an open gear door, so the pose is read from the bound of its 3D, whose two values were measured in the game. A door at neither
+is left alone. Vault 118's poses haven't been read yet, so it has only the wait.
+
 ### A quest the host starts late reaches friends whole (StageLog::HostStarts)
 
 Stages are reported only once the player has started the quest, which the game shows by the first objective. What the
@@ -5864,6 +5886,13 @@ game's and none of ours in a shared quest's scene, is not ours: `Dialogue::Holds
 scene stopped, reset, menu hidden last) and the scene stopped; the scene may open the menu once more as it stops, and the retry
 (every 5 s, 3 times) ends that one too. A conversation our E opened, a scene with an NPC our game runs (Codsworth's greeting
 when our game runs him), an unshared quest's scene and the session's own scene are left alone.
+A talk with a thing has no NPC to go by. At Vault 81's intercom a friend beside the host was caught up on V81_00_Intro 15, whose
+script starts the talk: their game opened its own copy, menu and camera, and every later stage waited for it, the one that opens
+the vault's door among them (the rig, 2026-12-26, on 0.40.3). So a scene with player dialogue (the scene's flag, or its menu) in
+which no NPC has a part is another game's too when a friend's stage of its quest was set here within 30 s before it began and our
+player began nothing (`ForeignScene::Starts`): they used neither its speaker nor a reference one of the quest's aliases holds (the
+vault's console), and no stage of the quest was done by this game's own play in that time. It is stopped the same way. A scene
+flagged to stop its quest as it ends is left alone, or stopping it here would stop the quest in this game.
 The talk partner (`NpcSync::FindPartner`) is the engine's conversation speaker when the dialogue menu is open, the NPC the player
 activated or the nearest one only as a fallback: a forced greeting by an NPC with another standing nearer no longer claims the
 nearer one.

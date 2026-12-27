@@ -1882,6 +1882,126 @@ TEST("sim quests: the host's talk at Vault 81's intercom and the vault door it o
 	CHECK(carol.Quests().WaitingCount() == 0);
 }
 
+TEST("sim quests: a friend beside the host at Vault 81's intercom is caught up on the stage that starts the talk: their copy of it is stopped, and the stages up to the door go through")
+{
+	constexpr std::uint32_t INTERCOM_TALK = 0x000B8583;
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	GiveQuests({ &host, &bob });
+	auto talk = AtVault81Door();
+	talk.startsScene = { { 15, { INTERCOM_TALK, V81 } } };
+	talk.quiet.insert({ 0 });
+	auto before = talk;
+	before.done.clear();
+	before.current = 0;
+	host.GiveQuest(V81, talk);
+	bob.GiveQuest(V81, before);
+	host.Quests().thingTalks = { INTERCOM_TALK };
+	bob.Quests().thingTalks = { INTERCOM_TALK };
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	Settled(s);
+
+	Reach(host, V81, { 20, 30, 40, 100 });  // the host has had the talk, and takes on the errand
+	s.PlayFor(20s);
+	CHECK(bob.Quests().talksStopped == 1);
+	CHECK(bob.Quests().PlayerScene() == 0);
+	CHECK(!bob.Quests().talking);
+	CHECK((Order(bob, V81) == std::vector<std::uint16_t>{ 10, 15, 20, 30, 40, 100 }));
+	Reach(host, V81, { 200, 300, 55 });
+	s.PlayFor(20s);
+	CHECK(bob.Quests().Has(V81, 300));
+	CHECK(bob.Quests().Has(V81, 55));  // the door
+	CHECK(bob.Quests().WaitingCount() == 0);
+	CHECK(host.Quests().talksStopped == 0);
+}
+
+TEST("sim quests: a player who starts the talk at Vault 81's intercom by their own play keeps it, whatever came from the friend just before")
+{
+	constexpr std::uint32_t INTERCOM_TALK = 0x000B8583;
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	GiveQuests({ &host, &bob });
+	auto talk = AtVault81Door();
+	talk.startsScene = { { 15, { INTERCOM_TALK, V81 } } };
+	talk.done.clear();
+	talk.current = 0;
+	talk.started = true;
+	host.GiveQuest(V81, talk);
+	bob.GiveQuest(V81, talk);
+	bob.Quests().thingTalks = { INTERCOM_TALK };
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	Settled(s);
+	host.Stage(V81, 10);
+	s.PlayFor(4s);
+	REQUIRE(bob.Quests().Has(V81, 10));
+	bob.Stage(V81, 15);  // Bob's own hand on the console
+	s.PlayFor(20s);
+	CHECK(bob.Quests().talksStopped == 0);
+	CHECK(bob.Quests().PlayerScene() == INTERCOM_TALK);
+}
+
+TEST("sim quests: a friend away from Vault 81 while the host plays the whole of its first quest has 55 and all after it wait for the door, and set in order once it is loaded")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	GiveQuests({ &host, &bob });
+	auto door = AtVault81Door();
+	door.finishes = { 1000 };
+	host.GiveQuest(V81, door);
+	bob.GiveQuest(V81, door);
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	Settled(s);
+	bob.Quests().refsLoaded = false;  // Bob is in Sanctuary
+
+	for (const auto stage : { 55, 300, 400, 500, 1000 }) {
+		host.Stage(V81, static_cast<std::uint16_t>(stage));
+		s.PlayFor(3s);
+	}
+	s.PlayFor(60s);
+	CHECK(Order(bob, V81).empty());
+	CHECK(!bob.Quests().Of(V81).completed);
+
+	bob.Quests().refsLoaded = true;  // he comes to the vault
+	s.PlayFor(1s);
+	CHECK(Order(bob, V81).empty());  // not at once: the door settles first
+	s.PlayFor(30s);
+	CHECK((Order(bob, V81) == std::vector<std::uint16_t>{ 55, 300, 500, 1000 }));  // not 400: the cores handed over are the host's (kPays);
+	CHECK(bob.Quests().WaitingCount() == 0);
+	CHECK(bob.Quests().Of(V81).completed);
+}
+
+TEST("sim quests: Vault 81's door opens for a friend who caught up on the errand for the fusion cores, when the host then talks their way in: 55 comes after 100 there (StageRules::SETS_AFTER)")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	GiveQuests({ &host, &bob });
+	auto    errand = AtVault81Door();
+	errand.done = { 10, 15, 20, 30, 40, 100, 200 };
+	errand.current = 200;
+	errand.started = true;
+	host.GiveQuest(V81, errand);
+	bob.GiveQuest(V81, AtVault81Door());
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	Settled(s);
+	s.PlayFor(20s);
+	REQUIRE(bob.Quests().Has(V81, 200));  // caught up on: nobody's live report says which came first
+	REQUIRE(!bob.Quests().Has(V81, 55));
+
+	host.Stage(V81, 55);
+	s.PlayFor(8s);
+	CHECK(bob.Quests().Has(V81, 55));
+	CHECK(Order(bob, V81).back() == 55);
+	CHECK(bob.Quests().WaitingCount() == 0);
+}
+
 TEST("sim quests: with a shared story, the host's talk at Diamond City's gate opens the gate in the friends' games too, though the scene has no objective to start it")
 {
 	Session s{ SharedStory() };

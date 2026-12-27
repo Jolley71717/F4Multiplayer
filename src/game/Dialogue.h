@@ -36,6 +36,13 @@ namespace Dialogue
 	// Our player activated a_ref (E, a console activate): a dialogue menu that opens next with it as speaker is theirs.
 	void OnActivated(std::uint32_t a_ref);
 
+	// A stage of a_quest came from a friend and was set here, or was done here by this game's own play: which of the two began a
+	// scene with nobody in it (ForeignScene::Starts).
+	void OnFriendStage(std::uint32_t a_quest);
+	void OnOwnStage(std::uint32_t a_quest);
+	// A load, or the session's end: neither is known any more.
+	void ForgetStages();
+
 	// Whether the open dialogue menu is another game's conversation: a scene of a shared quest, played by NPCs another game
 	// runs, opened it (ForeignScene.h). Its speaker is not our conversation's and is not claimed.
 	[[nodiscard]] bool ForeignTalk();
