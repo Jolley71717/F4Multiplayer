@@ -1604,7 +1604,7 @@ namespace NpcSync
 		}
 
 		// Reports the gear of the NPCs we run whenever it changes (and once when we start running one).
-		void SendOwnedGear(Clock::time_point a_now)
+		void SendOwnedGear()
 		{
 			if (GamePaused()) {
 				return;
@@ -4024,7 +4024,7 @@ namespace NpcSync
 		}
 		if (now >= nextGear) {
 			nextGear = now + GEAR_INTERVAL;
-			SendOwnedGear(now);
+			SendOwnedGear();
 			ApplyActorMods(now);
 			SyncNames(now);
 			SendOwnedRolls();
