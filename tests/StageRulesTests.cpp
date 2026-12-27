@@ -3453,7 +3453,7 @@ TEST("stage rules: a friend's yes to Father marks this game's player as joined b
 {
 	using namespace StageRules;
 
-	constexpr std::uint32_t MQ207 = 0x0229EC, JOINED = 0x1E2F27;
+	constexpr std::uint32_t MQ207 = 0x0229EC;
 	const auto plan = [&](File a_file, std::uint32_t a_quest, std::uint16_t a_stage) { return WithSpoken({}, a_file, a_quest, a_stage, a_quest); };
 	std::vector<std::string> did;
 	DoCarry(
@@ -3819,10 +3819,10 @@ TEST("stage rules: a friend left alone at Curie's 200 gets her 300 a game day la
 TEST("stage rules: Automatron's Rogue Robot jobs: the hand-out and the rescue are the run's owner's (kEach), the job's count is a plain stage set once in each game")
 {
 	using namespace StageRules;
-	constexpr std::array<std::uint32_t, 4> SPOKEN{ 0x003E8F, 0x003E90, 0x008508, 0x00D5FC };      // the scenes and travellers: 20 sends the companion's affinity event
+	constexpr std::array<std::uint32_t, 4> SCENES{ 0x003E8F, 0x003E90, 0x008508, 0x00D5FC };      // the scenes and travellers: 20 sends the companion's affinity event
 	constexpr std::array<std::uint32_t, 5> ASSAULTS{ 0x003E8A, 0x00AF4C, 0x00AF4D, 0x00AF50, 0x00AF51 };  // 40 thanks the rescued and watches them join a settlement (the Brotherhood's: sends its vertibird home)
 	for (const auto quest : RadiantRules::TRIGGERED) {
-		const bool spoken = std::ranges::contains(SPOKEN, quest);
+		const bool spoken = std::ranges::contains(SCENES, quest);
 		CHECK(spoken != std::ranges::contains(ASSAULTS, quest));
 		// The 200 that counts the job (CompleteRadiantQuest: DLC01MQ03Count + 1) runs its script in every game: once each,
 		// as each game takes each stage of a run once. Its 500, 1000 and the assault begun (30) likewise.
