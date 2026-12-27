@@ -93,7 +93,8 @@ namespace OldGame::Menu
 			for (const auto& player : a_facts.players) {
 				text += "\n" + player;
 			}
-			return text;
+			// The rows go by these too.
+			return text + (a_facts.hosting ? "\nh" : "\n") + (a_facts.canHost ? "c" : "") + (a_facts.canInvite ? "i" : "");
 		}
 
 		void ShowMain(bool a_keepRow)
@@ -105,12 +106,26 @@ namespace OldGame::Menu
 			page.players = facts.players;
 			page.keepRow = a_keepRow;
 			std::vector<Row> entries;
-			if (facts.active) {
+			if (facts.hosting) {
+				if (facts.canInvite) {
+					entries.push_back({ Text::Get("menu.invite"), [] { core.invite(); } });
+				}
+				entries.push_back({ Text::Get("menu.stop_hosting"), [] {
+									   core.stopHosting();
+									   ShowMain(false);
+								   } });
+			} else if (facts.active) {
 				entries.push_back({ Text::Get("menu.leave"), [] {
 									   core.leave();
 									   ShowMain(false);
 								   } });
 			} else {
+				if (facts.canHost) {
+					entries.push_back({ Text::Get("menu.host"), [] {
+										   core.host();
+										   ShowMain(false);
+									   } });
+				}
 				if (const auto& address = Config::Get().serverAddress; !address.empty()) {
 					entries.push_back({ Text::Format("menu.join_address", { { "address", Address(address) } }), [address] { Join(address); } });
 				}

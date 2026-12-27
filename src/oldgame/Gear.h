@@ -3,6 +3,7 @@
 #include "Protocol.h"
 #include "game/DrawMatch.h"
 #include "game/StandInGear.h"
+#include "oldgame/OldGameRules.h"
 
 #include <optional>
 #include <vector>
@@ -23,6 +24,7 @@ namespace OldGame::Gear
 		DrawMatch::Track  draw;
 		bool              redraw = false;  // its gun changed: put away and drawn again
 		Clock::time_point drawFrom{};      // no draw before then, while an equip lands
+		OldGameRules::GearHold hold;       // its 3D is held each frame meanwhile (OldGame.cpp)
 	};
 
 	// Our player's gear when it is another than a_told, for the others. Only read, never changed.

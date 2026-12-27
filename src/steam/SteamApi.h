@@ -1,5 +1,9 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
 // The parts of the Steamworks flat API we use, resolved at runtime from the game's own
 // steam_api64.dll (we ship no Steam files). Types are declared here to match the Steamworks ABI
 // (8-byte packing on Windows).
@@ -121,6 +125,7 @@ namespace SteamApi
 		kLobbyEnter = 504,
 		kLobbyChatUpdate = 506,
 		kSessionRequest = 1251,
+		kSessionFailed = 1252,
 	};
 
 	// Send flags.
@@ -199,6 +204,9 @@ namespace SteamApi
 		// Optional: nullptr if this Steam library lacks it. Then no connection that must hide our address is made.
 		bool (*SetConfigValue)(void*, int, int, std::intptr_t, int, const void*) = nullptr;
 
+		// Only on old Fallout 4 (OldLibrary.h), where the relay-only rule is read back each time it is set.
+		int (*GetConfigValue)(void*, int, int, std::intptr_t, int*, void*, std::size_t*) = nullptr;
+
 		void (*RegisterCallback)(CallbackBase*, int) = nullptr;
 		void (*UnregisterCallback)(CallbackBase*) = nullptr;
 
@@ -236,6 +244,13 @@ namespace SteamApi
 
 	constexpr int VOICE_OK = 0;
 	constexpr int VOICE_NO_DATA = 3;
+
+	// The game is old Fallout 4: its library's own names are asked for, and the Steam client for what that library lacks
+	// (OldLibrary.h). Before the first Get.
+	void UseOldLibrary();
+
+	// On old Fallout 4: something is missing, so Get gives nullptr for the rest of the run (Unavailable says what).
+	[[nodiscard]] bool GivenUp();
 
 	// Resolves everything once Steam is running in the game. Returns nullptr until then (or if this
 	// game's Steam library lacks something we need). Call from the main thread; the returned table

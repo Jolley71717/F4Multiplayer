@@ -3,6 +3,7 @@
 #include "GameVersions.h"
 #include "IniFile.h"
 #include "Protocol.h"
+#include "game/DeferredDelete.h"
 #include "game/Gait.h"
 #include "game/UiAddressEntry.h"
 
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -192,6 +194,34 @@ namespace OldGameRules
 			sneaking = a_sneaking;
 			stanceTold = true;
 			return { a_sneaking, tell };
+		}
+	};
+
+	// When a stand-in's 3D is held through the engine's next task drain because of its gear (Drop3D::Hold, game/HeldTree.h): from
+	// the frame something is put on it or taken off, for as long as on the current game (some pieces only go once their new model is in).
+	struct GearHold
+	{
+		std::optional<Clock::time_point> worked;
+
+		void               Worked(Clock::time_point a_now) { worked = a_now; }
+		[[nodiscard]] bool Holds(Clock::time_point a_now) const { return worked && a_now - *worked < DeferredDelete::GEAR_QUIET; }
+	};
+
+	// What the log says of the nodes held: that some are, and that all were let go of again.
+	struct HoldLog
+	{
+		enum class Say
+		{
+			kNothing,
+			kHolds,
+			kLetGo,
+		};
+		bool holding = false;
+
+		Say Look(std::size_t a_held)
+		{
+			const bool now = a_held != 0;
+			return std::exchange(holding, now) == now ? Say::kNothing : now ? Say::kHolds : Say::kLetGo;
 		}
 	};
 
