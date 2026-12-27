@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <span>
 #include <unordered_map>
 #include <utility>
@@ -341,6 +342,133 @@ namespace RackShare
 		}
 		return out;
 	}
+
+	// Why a weapon on a rack doesn't come to a friend, or isn't shown here: each leaves a line in the log of the game that
+	// stops it, so one report from a player says which it was.
+	enum class Why : std::uint8_t
+	{
+		// In the owner's game: not told to the others.
+		kOurCopy,       // it passes for something the session placed here
+		kNotRuntime,    // a reference of a plugin's, not one the rack's script dropped
+		kNoRackScript,  // linked as a rack's weapon is, to something without the rack script
+		kRackBase,      // the rack's object was made at runtime
+		kItem,          // the weapon or a mod on it was made at runtime, or it has more mods than the wire carries
+		kPlace,         // no place, or another space than its rack's
+		kFarFromRack,   // farther than RACK_NEAR from its rack: no friend's game would show it
+		kNotCarried,    // a friend's game would refuse it, and the whole list with it
+		// In a friend's game: not shown.
+		kUnread,     // the list couldn't be read
+		kFarAway,    // our player isn't near it (shown once they are)
+		kOursThere,  // a weapon on a rack of ours is in that slot
+		kMissing,    // the weapon or a mod isn't in this game
+		kNoRack,     // no such rack stands there here
+		kNotMade,    // the engine made no copy, or its block couldn't be asked for
+		kNotHeld,    // shown, but its bodies never came
+	};
+
+	[[nodiscard]] constexpr const char* Name(Why a_why)
+	{
+		switch (a_why) {
+		case Why::kOurCopy:
+			return "it passes for something the session placed here";
+		case Why::kNotRuntime:
+			return "it is a plugin's own reference, not one the rack's script dropped";
+		case Why::kNoRackScript:
+			return "what it is linked to has no weapon rack script";
+		case Why::kRackBase:
+			return "its rack's object was made at runtime, no other game has it";
+		case Why::kItem:
+			return "the weapon or a mod on it was made at runtime, or it has more mods than can be sent";
+		case Why::kPlace:
+			return "it has no place, or not its rack's cell or worldspace";
+		case Why::kFarFromRack:
+			return "it is too far from its rack";
+		case Why::kNotCarried:
+			return "a friend's game would refuse the list with it";
+		case Why::kUnread:
+			return "the list can't be read";
+		case Why::kFarAway:
+			return "our player isn't near it, it is shown once they are";
+		case Why::kOursThere:
+			return "a weapon on a rack of ours is in that slot";
+		case Why::kMissing:
+			return "it or a mod is missing from this game";
+		case Why::kNoRack:
+			return "that rack doesn't stand here, it would hang in mid air";
+		case Why::kNotMade:
+			return "the engine made no copy, tried again later";
+		case Why::kNotHeld:
+			return "its copy has no physics body to hold after 5 s";
+		}
+		return "?";
+	}
+
+	// What the owner's walk found of a weapon linked as a rack's weapon is.
+	struct Found
+	{
+		bool  ourCopy = false;
+		bool  runtime = true;
+		bool  rackScript = true;
+		bool  rackShareable = true;
+		bool  item = true;
+		bool  place = true;
+		float fromRack = 0.0f;
+	};
+
+	// Why the others aren't told of it; none: they are.
+	[[nodiscard]] constexpr std::optional<Why> Untold(const Found& a_found)
+	{
+		if (a_found.ourCopy) {
+			return Why::kOurCopy;
+		}
+		if (!a_found.runtime) {
+			return Why::kNotRuntime;
+		}
+		if (!a_found.rackScript) {
+			return Why::kNoRackScript;
+		}
+		if (!a_found.rackShareable) {
+			return Why::kRackBase;
+		}
+		if (!a_found.item) {
+			return Why::kItem;
+		}
+		if (!a_found.place) {
+			return Why::kPlace;
+		}
+		if (!(a_found.fromRack <= RACK_NEAR)) {
+			return Why::kFarFromRack;
+		}
+		return std::nullopt;
+	}
+
+	// Whether the others can read this entry. A list with one they can't is refused whole (DecodeRackWeapons), so such an
+	// entry is left out rather than hide every other weapon on our racks.
+	[[nodiscard]] inline bool Carried(const RackWeapon& a_entry)
+	{
+		return Protocol::DecodeRackWeapons(Protocol::Encode(Protocol::RackWeapons{ 0, { a_entry } }, Protocol::MessageType::kReportRackWeapons)).has_value();
+	}
+
+	// Which of those lines were said: each once a session for a weapon, and MAX_LINES at most, so racks full of them can't
+	// fill the log.
+	class SaidOnce
+	{
+	public:
+		static constexpr std::size_t MAX_LINES = 128;
+
+		// Whether to say it now.
+		[[nodiscard]] bool Say(Why a_why, std::uint64_t a_key)
+		{
+			return said.size() < MAX_LINES && said.emplace(a_why, a_key).second;
+		}
+
+		[[nodiscard]] bool Full() const { return said.size() >= MAX_LINES; }
+
+		void Clear() { said.clear(); }
+
+	private:
+		std::set<std::pair<Why, std::uint64_t>> said;
+	};
 
 	// The key our copies of a friend's rack weapons go by: the friend, and the entry's key in their game.
 	inline std::uint64_t CopyKey(std::uint32_t a_playerId, std::uint32_t a_key)
