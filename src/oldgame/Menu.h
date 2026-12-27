@@ -14,7 +14,10 @@ namespace OldGame::Menu
 	struct Facts
 	{
 		std::string              status;
-		bool                     active = false;  // in a session, or trying to get into one
+		bool                     active = false;   // in a session, or trying to get into one
+		bool                     canHost = false;  // Steam is there for it
+		bool                     hosting = false;
+		bool                     canInvite = false;  // our lobby is open
 		std::vector<std::string> players;
 	};
 
@@ -24,6 +27,9 @@ namespace OldGame::Menu
 		Facts (*now)() = nullptr;
 		void (*join)(std::string a_address) = nullptr;
 		void (*leave)() = nullptr;
+		void (*host)() = nullptr;  // tells the player itself when it can't
+		void (*stopHosting)() = nullptr;
+		void (*invite)() = nullptr;
 	};
 
 	// Once the game's data is loaded: tells the game's UI of the menu, and watches its loading screens. Only with the part on.

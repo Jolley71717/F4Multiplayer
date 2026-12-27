@@ -20,6 +20,7 @@
 #include "game/MoveSync.h"
 #include "game/StateBuffer.h"
 #include "game/UiAddressEntry.h"
+#include "game/UiKeyNames.h"
 #include "game/WeaponOut.h"
 #include "net/Identity.h"
 #include "net/NameChoice.h"
@@ -28,9 +29,12 @@
 #include "oldgame/Activate.h"
 #include "oldgame/Engine.h"
 #include "oldgame/Gear.h"
+#include "oldgame/HostOptions.h"
 #include "oldgame/Menu.h"
 #include "oldgame/OldGameRules.h"
 #include "oldgame/Parts.h"
+#include "steam/Steam.h"
+#include "steam/SteamTransport.h"
 
 #include <Windows.h>
 
@@ -99,9 +103,14 @@ namespace OldGame
 		std::vector<Grave>              graves;
 		std::vector<Kept>               kept;
 
-		// Never deleted: its destructor waits for a thread, which can't be done while the game unloads our DLL. Done() disconnects.
-		NetClient* client = nullptr;
-		Refusals   refusals;
+		// Never deleted: their destructors wait for a thread, which can't be done while the game unloads our DLL. Done() disconnects.
+		NetClient*        byAddress = nullptr;
+		SteamClient*      overSteam = nullptr;
+		ClientConnection* client = nullptr;  // the one of the two that target needs
+		// The server in this game while we host, or null. Deleted only by StopServer, for the same reason.
+		Server*  hosted = nullptr;
+		bool     steamOn = false;  // sTransport wants it. Whether it is there: Steam::Available
+		Refusals refusals;
 
 		Protocol::Hello   sentHello;
 		JoinProof::Joiner joiner;
@@ -118,7 +127,7 @@ namespace OldGame
 		Clock::time_point nextSend{};
 		Clock::time_point nextGear{};
 		std::optional<Protocol::Equipment> toldGear;  // what the others in this session were told our player wears
-		std::string       target;             // the server to be in: the ini's, or one joined from the menu
+		std::string       target;             // the server to be in: the ini's, one joined from the menu, a friend's game over Steam, or our own
 		bool              fromMenu = false;   // that one is kept among the recent addresses once it lets us in
 		bool              menuOn = false;     // the parts beside the core, set at load
 		bool              namesOn = false;
@@ -443,9 +452,15 @@ namespace OldGame
 		{
 			const auto& ini = Config::Get().playerName;
 			const char* character = NameChoice::WantsCharacter(ini) ? Player()->GetDisplayFullName() : nullptr;
-			auto        chosen = NameChoice::Choose(ini, character ? character : "", "");
+			auto        chosen = NameChoice::Choose(ini, character ? character : "", steamOn ? Steam::PersonaName() : "");
 			auto        shown = Name::Sanitize(chosen);
 			return shown.empty() ? chosen : shown;
+		}
+
+		// As on the current game: one number for each Steam account that plays here, and one without Steam.
+		std::uint64_t OurIdentity()
+		{
+			return Identity::Get(steamOn ? Steam::LocalId() : 0);
 		}
 
 		void Forget(std::uint32_t a_id, Clock::time_point a_now)
@@ -612,6 +627,8 @@ namespace OldGame
 			friends.clear();
 		}
 
+		void Leave();
+
 		void Network(Clock::time_point a_now)
 		{
 			for (auto& event : client->Poll()) {
@@ -625,7 +642,12 @@ namespace OldGame
 					sentHello.gameVersion = OldGameRules::GAME_VERSION;
 					sentHello.contentHash = contentHash;  // and no plugin list (OldGameRules::SessionHash)
 					sentHello.name = OurName();
-					sentHello.identity = Identity::Get(0);
+					sentHello.identity = OurIdentity();
+					if (hosted) {
+						// What makes us the host there, new each time it starts (Server::HostToken).
+						const auto token = hosted->HostToken();
+						sentHello.proof.assign(token.begin(), token.end());
+					}
 					client->Send(Protocol::Encode(sentHello), true);
 					failureTold = false;
 					break;
@@ -645,14 +667,20 @@ namespace OldGame
 			}
 			if (!removed && !target.empty() && client->GetStatus() == ClientConnection::Status::kDisconnected && a_now >= nextConnect && InWorld()) {
 				nextConnect = a_now + RECONNECT_DELAY;
+				// Through the relays only, set and read back before each connection, or it is not made.
+				if (const auto host = SteamTransport::ParseAddress(target); host != 0 && !Steam::Reach(host, true)) {
+					Leave();
+					Notify("session.no_relay");
+					return;
+				}
 				client->Connect(target, Config::Get().port);
 			}
 		}
 
 		// ---- what the menu asks (Menu::Core) ----
 
-		// Out of the session, or of the try to get into one, and not back by itself.
-		void Leave()
+		// Out of the session, or of the try to get into one, and not back by itself. The Steam lobby is kept.
+		void LeaveServer()
 		{
 			client->Disconnect();
 			client->Poll();  // what came of it is no news
@@ -660,30 +688,161 @@ namespace OldGame
 			unproven = false;
 			fromMenu = false;
 			if (std::exchange(welcomed, false)) {
-				REX::INFO("Old game: left the session from the menu");
+				REX::INFO("Old game: left the session");
 				Notify("session.disconnected");
 			}
 			OnDisconnected(ClientConnection::Failure::kNone, Clock::now());
 		}
 
-		void Join(std::string a_address)
+		// The same, and out of a friend's Steam lobby.
+		void Leave()
 		{
-			Leave();
-			REX::INFO("Old game: joining an address from the menu");  // never the address
-			target = std::move(a_address);
-			fromMenu = target != Config::Get().serverAddress;
+			LeaveServer();
+			if (steamOn && !hosted) {
+				Steam::Leave();
+			}
+		}
+
+		// The server to be in from now on. Left the one before already (Leave).
+		void GoTo(std::string a_target)
+		{
+			target = std::move(a_target);
+			client = SteamTransport::ParseAddress(target) != 0 ? static_cast<ClientConnection*>(overSteam) : byAddress;
+			fromMenu = false;
 			removed = false;
 			failureTold = false;
 			refusals.Clear();
 			nextConnect = {};
 		}
 
+		void Join(std::string a_address)
+		{
+			Leave();
+			REX::INFO("Old game: joining an address from the menu");  // never the address
+			GoTo(std::move(a_address));
+			fromMenu = target != Config::Get().serverAddress;
+		}
+
+		// ---- hosting ----
+
+		// The server's thread writes the session file before it ends. True: there was one.
+		bool StopServer()
+		{
+			if (!hosted) {
+				return false;
+			}
+			hosted->Stop();
+			delete std::exchange(hosted, nullptr);
+			return true;
+		}
+
+		void StopHosting()
+		{
+			if (!hosted) {
+				return;
+			}
+			REX::INFO("Old game: hosting stops");
+			Leave();  // our own connection first, so the server's end doesn't count as a drop
+			StopServer();
+			Steam::StopHosting();
+		}
+
+		void Host()
+		{
+			if (hosted) {
+				return;
+			}
+			const auto failed = [](std::string_view a_key, std::initializer_list<Text::Arg> a_args = {}) {
+				Say(Text::Format("menu.host_failed", { { "error", Text::Format(a_key, a_args) } }), std::format("can't host: {}", Text::FormatEnglish(a_key, a_args)));
+			};
+			if (!InWorld()) {
+				failed("host.err_main_menu");
+				return;
+			}
+			if (!steamOn || !Steam::Available() || !Steam::HoldRelayOnly()) {
+				REX::WARN("Old game: can't host: {}", steamOn && Steam::Available() ? "Steam could not be set to use its relays only" : "no Steam");
+				Notify("session.no_steam");
+				return;
+			}
+			Leave();
+			const auto& settings = Config::Get();
+			const auto  options = OldGameRules::HostOptions({ .port = settings.port,
+				 .maxPlayers = settings.maxPlayers,
+				 .password = settings.password,
+				 .identity = OurIdentity(),
+				 .folder = Identity::DataFolder(),
+				 .saveSession = settings.saveSession });
+			std::vector<std::unique_ptr<ServerTransport>> steam;
+			steam.push_back(std::make_unique<SteamServerTransport>(options.Seats() + 2));
+			hosted = new Server([](std::string_view a_line) { REX::INFO("{}", a_line); });
+			if (!hosted->Start(options, std::move(steam))) {
+				StopServer();
+				failed("host.err_port", { { "port", settings.port } });
+				return;
+			}
+			Steam::StartHosting(options.Seats(), true);
+			REX::INFO("Old game: hosting for friends in our Steam lobby");
+			GoTo(std::format("127.0.0.1:{}", settings.port));
+		}
+
+		void Invite()
+		{
+			static_cast<void>(Steam::OpenInviteDialog());
+		}
+
+		// An invite accepted or Join Game (as Session's HandleSteamJoin), and why one came to nothing.
+		void SteamJoins()
+		{
+			const auto hosting = [] { Notify("session.hosting_cant_join", { { "key", UiKeyNames::Display(Config::Get().keyMenu) } }); };
+			if (Steam::TakeRefusedJoin()) {
+				hosting();
+			}
+			if (Steam::TakeFailedJoin()) {
+				Notify("session.cant_enter");
+			}
+			if (const auto game = Steam::TakeOtherGame()) {
+				const auto refusal = GameCheck::Refusal(*game, OldGameRules::GAME_VERSION);
+				Say(Text::Format("session.notice", { { "text", Text::Reject(refusal) } }), refusal);
+			}
+			const auto friendHost = Steam::TakeJoinTarget();
+			if (!friendHost) {
+				return;
+			}
+			if (hosted) {
+				hosting();
+				return;
+			}
+			auto address = SteamTransport::FormatAddress(*friendHost);
+			if (address == target && !removed) {
+				return;  // on the way there, or in
+			}
+			// Not Leave: it would leave the lobby just entered, whose members alone the host lets in.
+			LeaveServer();
+			Notify("session.joining_friend");
+			GoTo(std::move(address));
+		}
+
 		Menu::Facts Now()
 		{
 			Menu::Facts facts;
+			facts.hosting = hosted != nullptr;
+			facts.canHost = steamOn && Steam::Available();
+			facts.canInvite = facts.hosting && Steam::LobbyOpen();
 			facts.active = !removed && !target.empty();
 			const std::string_view key = !facts.active ? "party.not_in_session" : welcomed ? "menu.in_session" : client->GetStatus() == ClientConnection::Status::kConnected ? "menu.connected" : "menu.connecting";
-			facts.status = facts.active ? Text::Format(key, { { "address", UiAddressEntry::Masked(target, Config::Get().port) } }) : Text::Get(key);
+			if (facts.hosting) {
+				facts.status = Text::Get(facts.canInvite ? "menu.hosting_steam" : "menu.hosting_steam_opening");
+				if (!welcomed) {
+					facts.status += "\n" + Text::Get("menu.own_game_connecting");
+				}
+			} else if (facts.active) {
+				// A friend's game over Steam by the friend's name, which is only shown, never logged.
+				const auto friendHost = SteamTransport::ParseAddress(target);
+				const auto name = friendHost != 0 ? Steam::NameOf(friendHost) : std::string{};
+				facts.status = Text::Format(key, { { "address", friendHost == 0 ? UiAddressEntry::Masked(target, Config::Get().port) : name.empty() ? "Steam" : name } });
+			} else {
+				facts.status = Text::Get(key);
+			}
 			for (const auto& [id, other] : friends) {
 				facts.players.push_back(other.name);
 			}
@@ -789,6 +948,9 @@ namespace OldGame
 		{
 			LetGoOfKept();
 			savingSince = Clock::now();
+			if (hosted) {
+				hosted->RequestSave();  // so the session's file is never older than the save
+			}
 			const auto keep = [](const RE::ObjectRefHandle& a_handle, std::uint32_t a_formId) {
 				if (auto ref = a_handle.get(); ref && ref->GetFormID() == a_formId) {
 					Engine::ClearChanges(a_formId);
@@ -849,6 +1011,10 @@ namespace OldGame
 			if (InWorld()) {
 				SendOurState(now);
 				SendOurGear(now);
+			}
+			if (steamOn) {
+				Steam::Frame();
+				SteamJoins();
 			}
 			Network(now);
 			if (menuOn) {
@@ -975,6 +1141,9 @@ namespace OldGame
 					REX::INFO("Old game: leaving the session, as the game closes");
 				}
 				client->Disconnect();
+				if (StopServer()) {
+					REX::INFO("Old game: the server has stopped");  // the lobby goes with the game's own Steam
+				}
 			}
 			REX::INFO("Old game: the game is quitting");
 			return true;
@@ -1006,7 +1175,7 @@ namespace OldGame
 						REX::WARN("Old game: sServerAddress is empty in F4Multiplayer.ini{}", menuOn ? ", so a server is joined from the menu" : ", so there is no server to join");
 					}
 					if (menuOn) {
-						Menu::Install({ .now = Now, .join = Join, .leave = Leave });
+						Menu::Install({ .now = Now, .join = Join, .leave = Leave, .host = Host, .stopHosting = StopHosting, .invite = Invite });
 					}
 					if (!FrameDriver::Start(Tick, Done)) {
 						ended = true;
@@ -1100,7 +1269,16 @@ namespace OldGame
 		}
 		Config::Load();
 		Text::Load();
-		client = new NetClient();
+		byAddress = new NetClient();
+		overSteam = new SteamClient();
+		client = byAddress;
+		const auto& transport = Config::Get().transport;
+		steamOn = transport == "steam" || transport == "auto";
+		if (steamOn) {
+			Steam::UseForOldGame(OldGameRules::GAME_VERSION);
+		} else {
+			REX::INFO("Old game: sTransport = {}: no Steam invites, Join Game or hosting this run", transport);
+		}
 		const auto messaging = F4SE::GetMessagingInterface();
 		if (!messaging || !messaging->RegisterListener(OnMessage)) {
 			REX::ERROR("Old game: F4SE's messages can't be heard, so multiplayer is off this run");
