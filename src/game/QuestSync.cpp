@@ -1822,8 +1822,8 @@ namespace QuestSync
 			}
 			const bool ended = QuestStageLayout::IsStageDone(quest, 200);
 			const bool accepted = QuestStageLayout::IsStageDone(quest, 150);
-			const bool refused = QuestStageLayout::IsStageDone(quest, 180);
-			if (!StageRules::MayHaveMissed(accepted, refused, ended, global->value)) {
+			const bool turnedDown = QuestStageLayout::IsStageDone(quest, 180);
+			if (!StageRules::MayHaveMissed(accepted, turnedDown, ended, global->value)) {
 				return;
 			}
 			// Has it begun, ever? A stage done says so of one the game keeps enabled from the start, too.
@@ -1833,7 +1833,7 @@ namespace QuestSync
 			};
 			const StageRules::PastJoining facts{
 				.accepted = accepted,
-				.refused = refused,
+				.refused = turnedDown,
 				.ended = ended,
 				.joined = global->value,
 				.kickedOut = ran(StageRules::INST_KICK_OUT) || AlreadyEnemy({ 0, 0x0229EC, 200, 0, 0x05E558, StageRules::kSetEnemy }),
