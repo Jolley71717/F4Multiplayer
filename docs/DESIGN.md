@@ -1521,7 +1521,20 @@ so first, and its next state says it is back:
   alone; a friend's copy shows the NPC's movement and fire, not its pose (hands up, a robot lying shut down).
   `net status`: `effectHolds=` holds begun/held now/effects booked/our player's activations of NPCs/actors touched
   through a terminal/robots touched by a Robotics Expert hack/effects begun on NPCs; the log: "holding ... while our player's touch or effect on it lasts".
-- Remote players' stand-ins are in PlayerFaction, so enemies in the owner's world attack them. Hits on a
+- Remote players' stand-ins are in PlayerFaction, so enemies in the owner's world attack them, and in every faction their
+  friend's player is in, so whoever spares the friend spares the stand-in too. In PlayerFaction alone, the Institute's
+  synths fought a friend who had joined the Institute: they are its allies, neutral to PlayerFaction, and a very
+  aggressive NPC attacks whoever is neutral to it (+C7B260, ID 2229965), so the game that ran them spared its own player,
+  fought the stand-in and sent the friend the hits. Each game says its player's factions (`kPlayerFactions` 273, both
+  ways: the player's own NPC's and the changes on its reference, the marks no other game sets left out, read once a second,
+  sent whole as they change and every 60 s), the server keeps the latest for a joiner, and the others put the stand-in in
+  them and take it out of those it was put in, with the engine's own calls, at each report and for each new stand-in
+  (`src/game/StandInFactions.h`, game-free, tested). PlayerFaction and its rank are never touched: SaveGuard knows a stray
+  stand-in by them. A faction this game lacks is skipped, and so is the crime faction of the stand-in's own NPC (a hit of
+  ours would be a crime). One that is somebody's enemy goes too, as the friend has it in their own game; it turns no
+  stand-in on our player, since the engine lets an ally outweigh an enemy (+C8E510, ID 2230091) and PlayerFaction is its
+  own ally. A stand-in placed from a unique NPC (`iPuppetBaseForm`) gets none: the engine would change that NPC itself.
+  The log says each change; dev `standinfactions` lists ours and each friend's. Hits on a
   stand-in by an NPC are forwarded to that player (`PlayerHit` -> damage to their health), naming the
   NPC. An explosion's hit is not, when the explosion goes off in their game too (one reported, a trap's,
   a death blast), nor the fire a shared throw left (`CopyHealth::PassedToStandIn`, `standInBlowsThere=`): it hurts them there, and forwarded as well it
@@ -10437,6 +10450,7 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kDestructions` | any game, of a plugin's destructible object (a car, a barrel) | the reporter's position must be known and the object within 16000 units of it, in the same space (where the session first had it, once it has: a report names where its object stands, a relay doesn't); the event budget; a plugin's reference, a health in [0, 1000000]; only news (lower health, or destroyed) is kept and relayed, and kept for good; each player's share of the table; `explode` with any news, from whoever reports it (no window, and not the explosion budget: a stage comes once), within a budget of its own of 64 at once, then 64 a second per joiner; past it the stage is relayed with nothing going off | a destructible object of ours, not an actor; only a lower health than ours is taken (a wreck is never mended); an explosion only for a stage our copy passes now, through `ApplyExplosion`'s checks; a catch-up sets nothing off | yes (layout 34) |
 | `kReportTrap` | a game that has the trap loaded | its position must be known and the trap (where the session has it, once it has it) within 16000 units of it, in the same space, for a spring, 1024 for a disarm or a take; the event budget; a plugin's reference, a state of 1 to 3 and a place in the world; first kept, then only a take (after a spring or a disarm); past the session's table size or the player's share, dropped | done only to a trap of ours that is armed and settled; set off as it went only within 3 s and 512 units of where theirs was, else spent quietly | yes |
 | `kBossShield` | the player running him | owner only, him alive; a value from 0 to 1; the event budget | our copy of Colter's shield, in his fight alone | no |
+| `kPlayerFactions` | any player, for their own | the event budget; at most 64, each a plugin's form, none twice, no rank below 0; goes on as the sender's, and only when it changed | only the sender's stand-in, put in the ones that are factions here and taken out of those alone; never PlayerFaction or the current companion's | no |
 | `kSneak` | any player for their own numbers; the game that runs the NPC for what it noticed | the event budget; numbers finite and in bounds, the newest kept when they come too often; at most 32 NPCs, each run by the sender and alive | how well other games' enemies notice the sender; the named friend's sneak attack and HIDDEN line on that NPC, for 5 s | no |
 | `kPing`, `kPingWord` | any player | the event budget; a budget of 2 and 1.25 a second, 4 and 2.5 for the words; a place in the world and a target that fits its kind; a word only while a ping of the sender's is up, or one answer for each ping of another's that is; both go on as the sender's | a mark on the compass and in the world, one a player, for 15 s; nothing in the world changes | no |
 | `kPlacing` (252, both ways) | any player, of the piece they hold in workshop mode | a budget of 15 and 12 a second (not the event budget; the end of a shown piece always goes on); a number newer than their last; a plugin's object in one space, a place in the world, finite angles, a scale above 0 and at most 100; goes on as the sender's; when they leave, the server says the end | a see-through copy, one a player, in our own space within 8000 units; nothing in the world or the save changes | no |
