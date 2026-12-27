@@ -302,6 +302,55 @@ TEST("quest actors: a friend's spawn of an alias that keys ours is its twin; a l
 	CHECK(!KeyTwin(human, rolledFar, true, Match::kNear));
 }
 
+TEST("quest actors: a calm NPC a script only placed at a marker is the twin of a friend's that fights, so one stands there, not two")
+{
+	// The Institute's synths as a scientist dies: placed at the same four markers in each game; the friend's fight first.
+	const Own    synth{ .placed = true, .firstAt = At(1000.0f), .at = At(1000.0f), .base = 0x0002898B, .original = 0x0002898B };
+	const Theirs spawn{ .sharedAt = At(1040.0f), .at = At(1600.0f), .base = 0x0002898B };
+	CHECK(SpotTwin(synth, spawn));
+	auto calm = synth;
+	calm.placed = false;  // calm and not known to be a script's placing: a friend's is a copy of its own
+	CHECK(!SpotTwin(calm, spawn));
+	auto system = synth;
+	system.otherSystem = true;
+	CHECK(!SpotTwin(system, spawn));
+	auto elsewhere = spawn;
+	elsewhere.sharedAt = At(1000.0f + SPOT_TWIN + 1.0f);  // another marker's
+	CHECK(!SpotTwin(synth, elsewhere));
+	auto other = spawn;
+	other.base = 0x00012345;
+	CHECK(!SpotTwin(synth, other));
+	auto over = spawn;
+	over.over = true;
+	CHECK(!SpotTwin(synth, over));
+	// Ours fights before it pairs: held back for theirs, not shared beside it.
+	CHECK(ReportAs(Key{}, SpotTwin(synth, spawn), false) == ShareAs::kWait);
+
+	// Two at markers near each other: one to one, the nearest first, and the paired one is not taken twice.
+	std::vector<Candidate> ours{ { .twin = true, .ready = true, .at = At(1000.0f) }, { .twin = true, .ready = true, .at = At(1340.0f) } };
+	CHECK(Pick(ours, At(1300.0f)) == 1);
+	ours[1].paired = true;
+	CHECK(Pick(ours, At(1300.0f)) == 0);
+	ours[0].paired = true;
+	CHECK(Pick(ours, At(1300.0f)) == ours.size());
+}
+
+TEST("quest actors: what a script only placed stood at a plugin's marker first, and is no quest's, no settlement's, no crew's and not our player's")
+{
+	constexpr Placing placed{ .atMarker = true };
+	CHECK(PlacedOnly(placed));
+	CHECK(!PlacedOnly(Placing{}));
+	CHECK(!PlacedOnly({ .atMarker = true, .alias = true }));
+	CHECK(!PlacedOnly({ .atMarker = true, .linked = true }));
+	CHECK(!PlacedOnly({ .atMarker = true, .vertibird = true }));
+	CHECK(!PlacedOnly({ .atMarker = true, .seated = true }));
+	CHECK(!PlacedOnly({ .atMarker = true, .ours = true }));
+	CHECK(IsPlacingMarker(0x000C1234, X_MARKER));
+	CHECK(IsPlacingMarker(0x000C1234, X_MARKER_HEADING));
+	CHECK(!IsPlacingMarker(0xFF001234, X_MARKER));  // one made at run time stands anywhere
+	CHECK(!IsPlacingMarker(0x000C1234, 0x0002898B));
+}
+
 TEST("quest actors: a script's enemy in no alias is the twin of a friend's spawn of the same NPC their game shared where ours first stood")
 {
 	// Far Harbor's gate siege, Kiddie Kingdom's ghouls: placed at the same marker in each game, in no alias that keys them.

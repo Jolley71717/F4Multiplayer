@@ -1887,7 +1887,11 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   elsewhere also by the spot their game shared theirs at, within `SPOT_TWIN` (512) of where our game first saw ours
   (`firstSeen`). A spot twin (`QuestActors::SpotTwin`): their spawn names no alias that keys anything here, ours is an
   enemy no other system runs (no random encounter's, radiant's, PER_GAME quest's or settlement attack's alias holds it),
-  the same NPC, shared within `SPOT_TWIN` of where ours first stood, and standing within `PAIR_RANGE` of theirs. An
+  the same NPC, shared within `SPOT_TWIN` of where ours first stood, and standing within `PAIR_RANGE` of theirs. A calm one
+  of ours is a spot twin too when a script only placed it (`QuestActors::PlacedOnly`): first seen within `AT_MARKER` (128)
+  of a plugin's XMarker or XMarkerHeading, in no quest's alias, linked to nothing, in no seat, no vertibird and not our
+  player's. Without that, the Institute's synths (MQ207: a scientist's death places four in each game) stood double once the
+  friend's fought before ours did, or fought the friend alone. An
   enemy's quest need not be one the session shares (`sQuests = story`, `sStory = own`): pairing shares the fight, never a
   stage; any alias fill keys an enemy (the quest's other guards hold: running, once, official, no radiant, not
   PER_GAME). The key is read afresh at every scan while our NPC is not shared, and is the lowest (quest, alias) that keys
