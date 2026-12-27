@@ -5,6 +5,7 @@
 #include "game/Conversations.h"
 #include "game/FriendRadio.h"
 #include "game/FriendTape.h"
+#include "game/RadioGate.h"
 #include "game/RadioHold.h"
 #include "game/RadioLayout.h"
 #include "game/RadioShare.h"
@@ -433,6 +434,7 @@ namespace RadioTogether
 		if (failed) {
 			return;
 		}
+		const auto lock = RadioGate::Enter();
 		if (!ready) {
 			if (const auto why = RadioHold::Wrap(&Starts); !why.empty()) {
 				failed = true;
@@ -466,6 +468,7 @@ namespace RadioTogether
 		if (failed) {
 			return;
 		}
+		const auto lock = RadioGate::Enter();
 		if (a_word.kind == RadioState::kStation) {
 			share.OnWord(a_word, Clock::now());
 		} else if (a_word.kind == RadioState::kPipBoy) {
@@ -477,6 +480,7 @@ namespace RadioTogether
 
 	void BeforeLoad()
 	{
+		const auto lock = RadioGate::Enter();
 		if (ready) {
 			FriendEngine engine;
 			friends.Clear(engine);  // the stand-ins are on their way out and still there
@@ -492,6 +496,7 @@ namespace RadioTogether
 
 	void Reset()
 	{
+		const auto lock = RadioGate::Enter();
 		FriendEngine radios;
 		friends.Clear(radios);
 		friends.Forget();
@@ -591,6 +596,7 @@ namespace RadioTogether
 
 	std::string Describe()
 	{
-		return std::format("shared={} plays={} lacking={} otherThread={} pipboys={} playing={} lost={} {}", failed ? "failed" : ready ? "on" : "off", plays, lacking, RadioHold::OnOtherThreads(), friends.Tuned(), friends.Playing(), lost, share.Describe(Clock::now()));
+		const auto lock = RadioGate::Enter();
+		return std::format("shared={} plays={} lacking={} otherThread={} late={} pipboys={} playing={} lost={} {}", failed ? "failed" : ready ? "on" : "off", plays, lacking, RadioHold::OnOtherThreads(), RadioHold::Late(), friends.Tuned(), friends.Playing(), lost, share.Describe(Clock::now()));
 	}
 }
