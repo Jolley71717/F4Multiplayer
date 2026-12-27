@@ -1530,8 +1530,8 @@ namespace WorkshopSync
 		}
 
 		// The workbenches to look at: those seen, and those our copies are linked to (noted for good: one let go of may
-		// still name it).
-		std::vector<RE::TESObjectREFR*> PowerBenches()
+		// still name it). With workshop data or without: one where workshop mode was never used has none, and lists its pieces all the same.
+		std::vector<RE::TESObjectREFR*> NotedBenches()
 		{
 			std::vector<std::uint32_t> copyList;
 			{
@@ -1546,10 +1546,18 @@ namespace WorkshopSync
 			}
 			std::vector<RE::TESObjectREFR*> benches;
 			for (const auto id : powerBenches) {
-				if (const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(id); WorkshopDataOf(bench)) {
+				if (const auto bench = SaveGuard::LookUp<RE::TESObjectREFR>(id)) {
 					benches.push_back(bench);
 				}
 			}
+			return benches;
+		}
+
+		// ... those with workshop data, which holds their power grids.
+		std::vector<RE::TESObjectREFR*> PowerBenches()
+		{
+			auto benches = NotedBenches();
+			std::erase_if(benches, [](const auto a_bench) { return !WorkshopDataOf(a_bench); });
 			return benches;
 		}
 
@@ -13602,6 +13610,8 @@ namespace WorkshopSync
 		// ---- The armor on armor racks (RackGearShare.h) ----
 
 		RackGearShare::Reporter rackReporter;  // ours, for our friends
+		std::uint64_t           rackLooks = 0;   // at our racks (TellRacks)
+		std::size_t             racksRead = 0;   // in the last of them
 		RackGearShare::Heard    racksHeard;    // theirs, as they said
 		RackGearShare::Dressed  racksDressed;  // our copies of theirs with armor on
 		std::uint32_t           rackGearSent = 0;
@@ -13854,8 +13864,9 @@ namespace WorkshopSync
 			if (!rackReporter.Due(a_now)) {
 				return;
 			}
+			++rackLooks;
 			std::vector<RackGearShare::Entry> racks;
-			for (const auto bench : PowerBenches()) {
+			for (const auto bench : NotedBenches()) {
 				const auto children = bench->extraList ? bench->extraList->GetByType<RE::ExtraLinkedRefChildren>() : nullptr;
 				if (!children) {
 					continue;
@@ -13871,6 +13882,7 @@ namespace WorkshopSync
 					}
 				}
 			}
+			racksRead = racks.size();
 			const auto gone = [](std::uint32_t a_ref) {
 				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_ref);
 				return ref && (ref->IsDeleted() || !IsRackBase(ref->GetObjectReference()) || IsCopy(ref));
@@ -13902,9 +13914,9 @@ namespace WorkshopSync
 			for (const auto item : read ? read->items : std::vector<std::uint32_t>{}) {
 				worn += std::format("{}{:08X}", worn.empty() ? "" : ",", item);
 			}
-			return std::format("{:08X} rack={} copy={} own={} bench={:08X} benchLooked={} listed={} items={} worn={} told={}", id, IsRackBase(a_rack.GetObjectReference()) ? 1 : 0,
-				IsCopy(&a_rack) ? 1 : 0, OwnPiece(a_rack, false, true) ? 1 : 0, bench ? bench->GetFormID() : 0, bench && powerBenches.contains(bench->GetFormID()) ? 1 : 0, listed ? 1 : 0,
-				a_rack.inventoryList ? 1 : 0, worn.empty() ? "-" : worn, rackReporter.Has(id) ? 1 : 0);
+			return std::format("{:08X} rack={} copy={} own={} bench={:08X} benchLooked={} benchData={} listed={} items={} worn={} told={} looks={} racksRead={} racksTold={}", id, IsRackBase(a_rack.GetObjectReference()) ? 1 : 0,
+				IsCopy(&a_rack) ? 1 : 0, OwnPiece(a_rack, false, true) ? 1 : 0, bench ? bench->GetFormID() : 0, bench && powerBenches.contains(bench->GetFormID()) ? 1 : 0, WorkshopDataOf(bench) ? 1 : 0, listed ? 1 : 0,
+				a_rack.inventoryList ? 1 : 0, worn.empty() ? "-" : worn, rackReporter.Has(id) ? 1 : 0, rackLooks, racksRead, rackReporter.Size());
 		}
 
 		// The session ends, or its building goes: every copy is bare before it goes.

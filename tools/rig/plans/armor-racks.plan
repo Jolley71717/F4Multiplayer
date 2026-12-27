@@ -46,7 +46,7 @@ set CB vm 'wsuse copy $B' 'copy=([0-9A-F]{8})'
 waitfor vm 'copy $CA, a friend.s armor rack, held still and shut' 20
 waitfor vm 'copy $CB, a friend.s armor rack, held still and shut' 20
 wait 40
-dc host status
+dc host net status
 expect reply 'scriptBuilt\(found=[0-9]+ gone=0 ' -- the host's game doesn't report them scrapped
 dc vm refinfo $CA
 expect reply '3d=true' -- and the friend's copies still stand
@@ -72,22 +72,22 @@ wait 5
 dc host contents $A
 expect reply '0001EED7x1'
 dc host wsracks $A
-expect reply 'rack=1 copy=0 own=1 .*benchLooked=1 listed=1 items=1 worn=([0-9A-F]+,)*0001EED7' -- all that is asked before it is told
+expect reply 'rack=1 copy=0 own=1 .*benchLooked=1 benchData=[01] listed=1 items=1 worn=([0-9A-F]+,)*0001EED7' -- all that is asked before it is told
 expect reply 'told=1' -- and told
-dc host status
+dc host net status
 expect reply 'armorRacks\([^)]* sent=[1-9]' -- out of the host's game
 until vm 'contents $CA' '0001EED7x1' 20 -- the friend's copy wears one like it
 wait 1
 enduntil
-dc vm status
+dc vm net status
 expect reply 'armorRacks\(copies=2 .*dressed=1 '
 expect vm has 'copy $CA, player [0-9]+.s armor rack $A, dressed: 1 of 1 things on'
 dc vm contents $CB
 expect reply '(empty|no inventory)' -- the bare one stays bare
-set HELD vm 'status' 'armorRacks\(copies=2 held=([0-9]+) '
-set DRESSINGS vm 'status' 'armorRacks\([^)]* dressings=([0-9]+) '
+set HELD vm 'net status' 'armorRacks\(copies=2 held=([0-9]+) '
+set DRESSINGS vm 'net status' 'armorRacks\([^)]* dressings=([0-9]+) '
 wait 10
-dc vm status
+dc vm net status
 expect reply 'armorRacks\(copies=2 held=$HELD .* dressings=$DRESSINGS ' -- held and dressed once, not again at each look
 
 step press
@@ -95,7 +95,7 @@ dc vm activate $CA
 wait 3
 dc vm menus
 expect reply 'open=([^C ]|C[^o ]|Co[^n ]|Con[^t ])*( |$)' -- a press opens nothing
-dc vm status
+dc vm net status
 expect reply 'armorRacks\(copies=2 .*pressesKept=[1-9]'
 dc vm console $CA.additem 0001F276 5 -- set-up: something in the copy that could be taken
 dc vm console $CA.openactorcontainer 1 -- its item menu by console, past the press
@@ -177,18 +177,20 @@ dc host contents $A
 expect reply '0001EED7x1' -- the suit is on the host's rack still
 
 step bared
+set CA3 vm 'wsuse copy $A' 'copy=([0-9A-F]{8})'
 dc host console $A.removeallitems 14
 until vm 'contents $CA3' '(empty|no inventory)' 20 -- and the copy with it
 wait 1
 enduntil
 
 step real-play
+set CA3 vm 'wsuse copy $A' 'copy=([0-9A-F]{8})' -- asked anew: the steps before may not have run
 run repro/rack-dress.sh $A on -- the host's own hands: a real key, then the pad in the rack's menu
 expect exit 0
 until vm 'contents $CA3' '0001EED7x1' 20 -- the friend sees the suit go on
 wait 1
 enduntil
-dc vm status
+dc vm net status
 expect reply 'armorRacks\(copies=2 .*dressed=1 '
 run repro/rack-dress.sh $A off
 expect exit 0

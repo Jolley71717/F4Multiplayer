@@ -9,6 +9,7 @@ cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 REPRO_YES_EXIT=1; run_cap 600; need_session
 B=000250FE; BASE=${BASE:-030008AC}; ITEM=${ITEM:-0001EED7}; MENU=${1:-}; PUT=""
+MENU=${MENU//\"/}  # the plan runner hands an argument over with its quotes
 [ -n "$MENU" ] || verdict VOID "usage: rack-menu.sh <menu path,...>"
 back() { ws_leave host; [ -z "$PUT" ] || dc host "wsscrap $PUT engine" >/dev/null; dc host "pad unplug" >/dev/null; }
 on_end back
@@ -30,4 +31,4 @@ wait_for 20 _has_copy || verdict YES "the friend never got a copy of $g"
 dc host "console $g.additem $ITEM 1" >/dev/null; sleep 1; dc host "console $g.equipitem $ITEM" >/dev/null
 _worn() { dc vm "contents $COPY" | grep -q "$ITEM"x1; }
 if wait_for 20 _worn; then say "$(dc host "wsracks $g")"; verdict NO "the friend's copy $COPY wears what the host's rack $g does"; fi
-verdict YES "the friend's copy $COPY stayed bare; the host's: $(dc host "wsracks $g"); $(dc host status | grep -oE 'armorRacks\([^)]*\)')"
+verdict YES "the friend's copy $COPY stayed bare; the host's: $(dc host "wsracks $g"); $(dc host net status | grep -oE 'armorRacks\([^)]*\)')"
