@@ -418,14 +418,14 @@ namespace RackShare
 	// Why the others aren't told of it; none: they are.
 	[[nodiscard]] constexpr std::optional<Why> Untold(const Found& a_found)
 	{
+		if (!a_found.rackScript) {
+			return Why::kNoRackScript;  // first: the workshop links whatever stands on another piece so, a gun on a table too
+		}
 		if (a_found.ourCopy) {
 			return Why::kOurCopy;
 		}
 		if (!a_found.runtime) {
 			return Why::kNotRuntime;
-		}
-		if (!a_found.rackScript) {
-			return Why::kNoRackScript;
 		}
 		if (!a_found.rackShareable) {
 			return Why::kRackBase;
@@ -449,25 +449,51 @@ namespace RackShare
 		return Protocol::DecodeRackWeapons(Protocol::Encode(Protocol::RackWeapons{ 0, { a_entry } }, Protocol::MessageType::kReportRackWeapons)).has_value();
 	}
 
+	// Reasons a weapon on no rack at all can have (a gun on a table, a friend's copy of one): a decorated settlement has
+	// hundreds, so they have a few lines of their own and take none of the others'.
+	[[nodiscard]] constexpr bool Common(Why a_why)
+	{
+		return a_why == Why::kNoRackScript || a_why == Why::kOurCopy;
+	}
+
 	// Which of those lines were said: each once a session for a weapon, and MAX_LINES at most, so racks full of them can't
-	// fill the log.
+	// fill the log. Each Common reason has MAX_COMMON of its own beside them.
 	class SaidOnce
 	{
 	public:
 		static constexpr std::size_t MAX_LINES = 128;
+		static constexpr std::size_t MAX_COMMON = 8;
 
 		// Whether to say it now.
 		[[nodiscard]] bool Say(Why a_why, std::uint64_t a_key)
 		{
-			return said.size() < MAX_LINES && said.emplace(a_why, a_key).second;
+			if (said.contains({ a_why, a_key })) {
+				return false;
+			}
+			if (Common(a_why)) {
+				auto& count = a_why == Why::kOurCopy ? copies : scriptless;
+				if (count >= MAX_COMMON) {
+					return false;
+				}
+				++count;
+			} else if (Full()) {
+				return false;
+			} else {
+				++lines;
+			}
+			said.emplace(a_why, a_key);
+			return true;
 		}
 
-		[[nodiscard]] bool Full() const { return said.size() >= MAX_LINES; }
+		[[nodiscard]] bool Full() const { return lines >= MAX_LINES; }
 
-		void Clear() { said.clear(); }
+		void Clear() { *this = {}; }
 
 	private:
 		std::set<std::pair<Why, std::uint64_t>> said;
+		std::size_t                             lines = 0;       // but the Common ones
+		std::size_t                             scriptless = 0;  // kNoRackScript's
+		std::size_t                             copies = 0;      // kOurCopy's
 	};
 
 	// The key our copies of a friend's rack weapons go by: the friend, and the entry's key in their game.

@@ -10,7 +10,7 @@
 # REPRO: NO the friend's copy is placed and held (exit 0). YES it is not (exit 1). VOID exit 2.
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
-REPRO_YES_EXIT=1; run_cap 600; need_session
+REPRO_YES_EXIT=1; run_cap 900; need_session
 B=000250FE; BASE=${1:-}; GUN=${GUN:-00004822}; ROW=${ROW:-.*10mm.*}; WHO=${WHO:-host}; MENU=${2:-}; PUT=""
 [[ "$BASE" =~ ^[0-9A-F]{8}$ ]] && [ -n "$MENU" ] || verdict VOID "usage: weapon-rack.sh <rack base> <menu path,...>"
 TO=$(other_game "$WHO")
@@ -32,10 +32,34 @@ rmark "$WHO" rack; rmark "$TO" rack
 _ws_in "$WHO" || ws_enter_real "$WHO" $B || { dc "$WHO" "pad button back 1800" >/dev/null; wait_for 8 _ws_in "$WHO"; } || verdict VOID "neither the E ($ENTER_SAID) nor the pad's Back opened workshop mode"
 # shellcheck disable=SC2086
 rwalk "$WHO" ${SPOT:--79750 89150} 60
-ws_top "$WHO" || verdict VOID "the menu did not go back to its top ($(ws_path "$WHO"))"
 IFS=, read -ra names <<<"$MENU"   # a name may hold a space
-ws_nav "$WHO" "${names[@]}" || verdict VOID "the menu path: $WS_NAV"
-for _ in $(seq 1 25); do [ "$(field "$(ws_state "$WHO")" heldBase)" = "$BASE" ] && break; rkey "$WHO" "$VK_RIGHT"; sleep 0.7; done
+held_base() { field "$(ws_state "$WHO")" heldBase; }
+# find_base [key]: from the menu's top down the path, then Right from recipe to recipe until BASE is held. With a key, each
+# recipe's variants too (WeaponRack01 and PistolRack01 come from lists of them), by that key until the first one is back or
+# nothing is held (then the key is no variant key: it left the level). SEEN: every base held on the way
+find_base() {
+	local key=${1:-} b first="" own
+	ws_top "$WHO" || verdict VOID "the menu did not go back to its top ($(ws_path "$WHO"))"
+	ws_nav "$WHO" "${names[@]}" || verdict VOID "the menu path: $WS_NAV"
+	for _ in $(seq 1 25); do
+		own=$(held_base); b=$own; SEEN="$SEEN $b"
+		[ "$b" = "$BASE" ] && return 0
+		[ "$own" = "$first" ] && return 1   # round once
+		first=${first:-$own}
+		if [ -n "$key" ]; then
+			for _ in $(seq 1 12); do
+				rkey "$WHO" "$key"; sleep 0.7; b=$(held_base)
+				[ "$b" = "$BASE" ] && { SEEN="$SEEN $b"; return 0; }
+				[ "$b" = 00000000 ] && return 1
+				[ "$b" = "$own" ] && break
+				SEEN="$SEEN $b"
+			done
+		fi
+		rkey "$WHO" "$VK_RIGHT"; sleep 0.7
+	done
+	return 1
+}
+SEEN=""; find_base || find_base "$VK_UP" || find_base "$VK_DOWN" || verdict VOID "no rack $BASE there by Right, nor among the variants by Up or Down (held on the way: $(tr ' ' '\n' <<<"$SEEN" | sort -u | paste -sd' ' -))"
 g=$(field "$(ws_state "$WHO")" held)
 [ "$(field "$(ws_state "$WHO")" heldBase)" = "$BASE" ] || verdict VOID "no rack $BASE there (at '$(ws_path "$WHO")'; $(ws_state "$WHO" | cut -c1-200))"
 ws_green "$WHO" || verdict VOID "the rack never turned green ($(ws_state "$WHO" | grep -oE 'canPlace=[a-z]+ placeStatus=[0-9]+'))"

@@ -119,7 +119,7 @@ namespace RackDisplays
 			if (!saidOnce.Say(a_why, a_key)) {
 				return false;
 			}
-			if (saidOnce.Full()) {
+			if (saidOnce.Full() && !RackShare::Common(a_why)) {
 				REX::INFO("RackDisplays: no more lines this session on why a rack's weapon isn't told or shown");
 			}
 			return true;
@@ -211,7 +211,8 @@ namespace RackDisplays
 			              Protocol::Finite(a_ref->data.angle.x, a_ref->data.angle.y, a_ref->data.angle.z);
 			facts.fromRack = facts.place ? RackShare::Distance3(spot, rackSpot) : 0.0f;
 			const auto untold = [&](RackShare::Why a_why) -> std::optional<RackWeapon> {
-				if (SayWhy(a_why, a_ref->GetFormID())) {
+				// What has no rack script is said once for its base: ten guns on ten tables of a kind are one line.
+				if (SayWhy(a_why, a_why == RackShare::Why::kNoRackScript ? rackBase->GetFormID() : a_ref->GetFormID())) {
 					REX::INFO("RackDisplays: our weapon {:08X} (base {:08X}) on {:08X} (base {:08X}), {:.0f} units from it, is not told to the others: {}", a_ref->GetFormID(),
 						base->GetFormID(), rack->GetFormID(), rackBase->GetFormID(), facts.fromRack, RackShare::Name(a_why));
 				}

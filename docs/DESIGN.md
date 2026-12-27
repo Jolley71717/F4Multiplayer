@@ -4436,7 +4436,9 @@ counted and logged as a duplicate (`takenBack=`, `dup=`). A weapon or mod missin
 (`missing=` in `racks=` of the status). A friend's list said again looks afresh only at the weapons that changed.
 
 Every step that stops a weapon says so in the log of the game that stops it, once a session for each weapon and 128 lines
-at most (`RackShare::Why`, `SaidOnce`), since a player's report can't tell them apart. In the owner's game: what the
+at most (`RackShare::Why`, `SaidOnce`), since a player's report can't tell them apart. The workshop links whatever stands
+on another piece with the rack's keyword, so a gun on a table is linked to something without the rack script too: that
+reason, said once for each base, and a copy of ours have 8 lines each of their own and take none of the 128. In the owner's game: what the
 weapon is linked to has no rack script (a mod's own rack), the rack's or the weapon's object was made at runtime, it has no
 place, it is farther from its rack than a friend's game takes, or a friend's game couldn't read its entry
 (`RackShare::Carried`; such an entry is left out, as the whole list would be refused for it). In a friend's game: no such

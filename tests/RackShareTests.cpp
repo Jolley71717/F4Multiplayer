@@ -342,6 +342,8 @@ TEST("rack share: a weapon that isn't told to the others has its reason")
 	CHECK(Untold(Found{ .ourCopy = true }) == Why::kOurCopy);
 	CHECK(Untold(Found{ .runtime = false }) == Why::kNotRuntime);
 	CHECK(Untold(Found{ .rackScript = false }) == Why::kNoRackScript);
+	// A gun on a table, a friend's copy of one or one of the game's own: it is on no rack, whatever else it is.
+	CHECK(Untold(Found{ .ourCopy = true, .runtime = false, .rackScript = false }) == Why::kNoRackScript);
 	CHECK(Untold(Found{ .rackShareable = false }) == Why::kRackBase);
 	CHECK(Untold(Found{ .item = false }) == Why::kItem);
 	CHECK(Untold(Found{ .place = false }) == Why::kPlace);
@@ -370,4 +372,28 @@ TEST("rack share: each reason is said once for a weapon, and the lines are bound
 	CHECK(!said.Say(Why::kNotMade, 5000));
 	said.Clear();
 	CHECK(said.Say(Why::kNoRack, 1));  // a new session says it again
+}
+
+TEST("rack share: a hundred guns on tables leave the lines of a weapon on a rack")
+{
+	using RackShare::SaidOnce;
+	using RackShare::Why;
+	SaidOnce    said;
+	std::size_t scriptless = 0;
+	std::size_t copies = 0;
+	for (std::uint64_t key = 1; key <= 200; ++key) {
+		scriptless += said.Say(Why::kNoRackScript, key) ? 1 : 0;
+		copies += said.Say(Why::kOurCopy, key) ? 1 : 0;
+	}
+	CHECK(scriptless == SaidOnce::MAX_COMMON);  // each its own few
+	CHECK(copies == SaidOnce::MAX_COMMON);
+	CHECK(!said.Full());
+	std::size_t racks = 0;
+	for (std::uint64_t key = 1; key <= 200; ++key) {
+		racks += said.Say(Why::kNoRack, key) ? 1 : 0;
+	}
+	CHECK(racks == SaidOnce::MAX_LINES);  // none of theirs taken
+	said.Clear();
+	CHECK(said.Say(Why::kNoRackScript, 300));
+	CHECK(said.Say(Why::kOurCopy, 300));
 }
