@@ -13886,6 +13886,27 @@ namespace WorkshopSync
 			}
 		}
 
+		// For the dev channel: what TellRacks asks of one of our racks, answered one by one, so a rack that is never told says why.
+		std::string DescribeOwnRack(RE::Actor& a_rack)
+		{
+			const auto id = a_rack.GetFormID();
+			const auto bench = BenchOf(a_rack);
+			bool       listed = false;
+			if (const auto children = bench && bench->extraList ? bench->extraList->GetByType<RE::ExtraLinkedRefChildren>() : nullptr) {
+				listed = std::ranges::any_of(children->linkedChildren, [&](const auto& a_child) {
+					return a_child.keyword && a_child.keyword->GetFormID() == WORKSHOP_ITEM_KEYWORD && a_child.REFR.get().get() == &a_rack;
+				});
+			}
+			const auto  read = Equipment::ReadRack(&a_rack);
+			std::string worn;
+			for (const auto item : read ? read->items : std::vector<std::uint32_t>{}) {
+				worn += std::format("{}{:08X}", worn.empty() ? "" : ",", item);
+			}
+			return std::format("{:08X} rack={} copy={} own={} bench={:08X} benchLooked={} listed={} items={} worn={} told={}", id, IsRackBase(a_rack.GetObjectReference()) ? 1 : 0,
+				IsCopy(&a_rack) ? 1 : 0, OwnPiece(a_rack, false, true) ? 1 : 0, bench ? bench->GetFormID() : 0, bench && powerBenches.contains(bench->GetFormID()) ? 1 : 0, listed ? 1 : 0,
+				a_rack.inventoryList ? 1 : 0, worn.empty() ? "-" : worn, rackReporter.Has(id) ? 1 : 0);
+		}
+
 		// The session ends, or its building goes: every copy is bare before it goes.
 		void UndressRacks()
 		{
@@ -15969,6 +15990,13 @@ namespace WorkshopSync
 	{
 		MainThread::Assert("WorkshopSync::DescribePutAway");
 		return DescribePutAwayState();
+	}
+
+	std::string DescribeRack(RE::TESObjectREFR* a_ref)
+	{
+		MainThread::Assert("WorkshopSync::DescribeRack");
+		const auto rack = a_ref ? a_ref->As<RE::Actor>() : nullptr;
+		return rack ? DescribeOwnRack(*rack) : "error: usage: wsracks <refHex>, an armor rack";
 	}
 
 	std::string PutAwayByHand(RE::TESObjectREFR* a_ref, std::string_view a_mode)

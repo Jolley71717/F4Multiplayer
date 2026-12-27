@@ -12,7 +12,7 @@
 # finished by the engine's own steps), the suit on the host's rack (additem, equipitem), the friend's trip (coc). The friend's
 # press is the engine's own activation by the player (dev activate).
 # Look once by eye: the friend's rack stands in the Vault 111 suit, not only holds it (step gear).
-# Not checked here: the racks from the build menu.
+# Not checked here: a rack from the build menu (repro/rack-menu.sh, which needs the menu's path to the racks).
 
 title  A friend sees the armor on the armor racks of the host, and can take nothing from them
 pr     1312
@@ -46,7 +46,7 @@ set CB vm 'wsuse copy $B' 'copy=([0-9A-F]{8})'
 waitfor vm 'copy $CA, a friend.s armor rack, held still and shut' 20
 waitfor vm 'copy $CB, a friend.s armor rack, held still and shut' 20
 wait 40
-dc host wsstatus
+dc host status
 expect reply 'scriptBuilt\(found=[0-9]+ gone=0 ' -- the host's game doesn't report them scrapped
 dc vm refinfo $CA
 expect reply '3d=true' -- and the friend's copies still stand
@@ -58,7 +58,7 @@ step put-in-bare
 dc vm console player.additem 0001F276 7 -- set-up: something of the friend's own
 wait 2
 set HAD vm 'contents 14' '0001F276x([0-9]+)'
-dc vm console player.removeitem 0001F276 7 $CB -- into the bare copy, past every lock, as a script could
+dc vm console 'player.cf "ObjectReference.RemoveItem" 0001F276 7 1 $CB' -- into the bare copy, past every lock, as a script could (the console's own removeitem moved nothing)
 wait 3
 dc vm contents 14
 expect reply '0001F276x$HAD( |,|$)' -- given back
@@ -71,18 +71,23 @@ dc host console $A.equipitem 0001EED7
 wait 5
 dc host contents $A
 expect reply '0001EED7x1'
+dc host wsracks $A
+expect reply 'rack=1 copy=0 own=1 .*benchLooked=1 listed=1 items=1 worn=([0-9A-F]+,)*0001EED7' -- all that is asked before it is told
+expect reply 'told=1' -- and told
+dc host status
+expect reply 'armorRacks\([^)]* sent=[1-9]' -- out of the host's game
 until vm 'contents $CA' '0001EED7x1' 20 -- the friend's copy wears one like it
 wait 1
 enduntil
-dc vm wsstatus
+dc vm status
 expect reply 'armorRacks\(copies=2 .*dressed=1 '
 expect vm has 'copy $CA, player [0-9]+.s armor rack $A, dressed: 1 of 1 things on'
 dc vm contents $CB
 expect reply '(empty|no inventory)' -- the bare one stays bare
-set HELD vm 'wsstatus' 'armorRacks\(copies=2 held=([0-9]+) '
-set DRESSINGS vm 'wsstatus' 'armorRacks\([^)]* dressings=([0-9]+) '
+set HELD vm 'status' 'armorRacks\(copies=2 held=([0-9]+) '
+set DRESSINGS vm 'status' 'armorRacks\([^)]* dressings=([0-9]+) '
 wait 10
-dc vm wsstatus
+dc vm status
 expect reply 'armorRacks\(copies=2 held=$HELD .* dressings=$DRESSINGS ' -- held and dressed once, not again at each look
 
 step press
@@ -90,7 +95,7 @@ dc vm activate $CA
 wait 3
 dc vm menus
 expect reply 'open=([^C ]|C[^o ]|Co[^n ]|Con[^t ])*( |$)' -- a press opens nothing
-dc vm wsstatus
+dc vm status
 expect reply 'armorRacks\(copies=2 .*pressesKept=[1-9]'
 dc vm console $CA.additem 0001F276 5 -- set-up: something in the copy that could be taken
 dc vm console $CA.openactorcontainer 1 -- its item menu by console, past the press
@@ -183,7 +188,7 @@ expect exit 0
 until vm 'contents $CA3' '0001EED7x1' 20 -- the friend sees the suit go on
 wait 1
 enduntil
-dc vm wsstatus
+dc vm status
 expect reply 'armorRacks\(copies=2 .*dressed=1 '
 run repro/rack-dress.sh $A off
 expect exit 0

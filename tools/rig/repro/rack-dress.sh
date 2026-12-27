@@ -26,7 +26,12 @@ to_row() {   # to_row <list>: the suit's row on that side selected, found by its
 	return 1
 }
 
-ropen host "$RACK" || verdict VOID "the host did not open the rack: $OPEN_WHY"
+if ! ropen host "$RACK"; then   # no real key reaches a locked PC, nor an aim whose crosshair is hidden: the pad's own A, at the rack
+	why=$OPEN_WHY
+	_ropen_look host "$RACK" aim; pad "button a 120"
+	wait_for 5 menu_open host ContainerMenu || verdict VOID "the host did not open the rack: $why; nor did the pad's A"
+	OPENED_BY="the pad's A"
+fi
 say "opened by $OPENED_BY"
 if [ "$WHAT" = on ]; then
 	pad "trigger l 1 150"; to_row "$MINE" || verdict VOID "no row '$ROW' on the player's side (at '$(row_now "$MINE")')"

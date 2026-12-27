@@ -434,6 +434,8 @@ namespace WorkshopSync
 	// Dev: what is put away of ours at the host's settlements (PutAway.h); and one reference by hand, for the experiment of
 	// putting a piece away: 'cull', 'collision' or 'both' hide it, 'off' shows it. Said back: its 3D, culled, position.
 	[[nodiscard]] std::string DescribePutAway();
+	// Dev: an armor rack as our game sees it when it tells friends what its own racks wear: ours, linked, listed, worn, told.
+	[[nodiscard]] std::string DescribeRack(RE::TESObjectREFR* a_ref);
 	[[nodiscard]] std::string PutAwayByHand(RE::TESObjectREFR* a_ref, std::string_view a_mode);
 	// Dev: each copy here, and whose piece it is: "copy=builder:theirRef".
 	[[nodiscard]] std::string DescribeCopies();
