@@ -57,6 +57,9 @@ namespace ModelCopy
 		StandInBadge::Scan        after;         // the copy, walked after
 	};
 
+	// A copy of the database's node with its collision left on it (SolidModel's test alone). None: the engine made none.
+	[[nodiscard]] RE::NiPointer<RE::NiNode> Whole(RE::NiNode* a_source);
+
 	// A copy of the database's node, its collision taken off.
 	[[nodiscard]] Made Make(RE::NiNode* a_source);
 }

@@ -85,6 +85,7 @@
 #include "game/MovedObjects.h"
 #include "game/WorkshopSync.h"
 #include "game/PlacingPreview.h"
+#include "game/SolidModel.h"
 #include "game/Voice.h"
 #include "game/Overboss.h"
 #include "game/Party.h"
@@ -3101,6 +3102,7 @@ namespace Session
 		FriendMap::Frame();
 		MenuBadges::Frame();
 		PlacingPreview::Frame();
+		SolidModel::Frame();
 		if (InGame()) {
 			FadeWatch::Frame();
 			SyncAnimProbe::Frame();  // dev channel only: the probe's later reads
@@ -3210,6 +3212,7 @@ namespace Session
 		step("the throwables", [] { WeaponFire::DropHandThrowables(); });
 		step("the menu badge", [] { MenuBadges::DropAll(); });  // a node in a stand-in's 3D, never saved: off before it goes all the same
 		step("the pieces being placed", [] { PlacingPreview::DropAll(); });  // our own nodes in the cells' 3D, never saved: off all the same
+		step("the solid test model", [] { SolidModel::DropAll(); });
 		step("going down", [] { Downed::OnBeforeSave(); });
 		step("the moved objects", [] { MovedObjects::BeforeSaveOrLoad(); });
 		step("the destructibles", [] { Destructibles::BeforeSaveOrLoad(); });
@@ -3236,6 +3239,7 @@ namespace Session
 		// Only what must happen before the game is gone: the world is being torn down, so no stand-ins or HUD.
 		MenuBadges::AtExit();  // first: what the badge holds of the engine's is let go of without being freed
 		PlacingPreview::AtExit();  // the same of the pieces friends were placing
+		SolidModel::AtExit();
 		client->Disconnect();
 		const bool hosting = hostedServer != nullptr;
 		if (hostedServer) {
@@ -3288,6 +3292,7 @@ namespace Session
 		blastCasts.Clear();
 		WeaponFire::OnGameLoaded();  // a ghost of ours a save brought comes off, once in a session
 		PlacingPreview::Release();   // the pieces friends were placing hung in the cells before
+		SolidModel::Release();
 		MenuBadges::Release();       // a new game comes with no pre-load message: nothing of the badge's is from the world before
 		if (a_newGame) {
 			unnamedTold = false;  // its own notice if it isn't named (Frame)
