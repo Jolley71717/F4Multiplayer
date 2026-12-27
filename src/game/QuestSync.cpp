@@ -34,6 +34,7 @@
 #include "game/PlacedScenes.h"
 #include "game/SaveGuard.h"
 #include "game/StageNeedsRef.h"
+#include "game/Downed.h"
 #include "game/Papyrus.h"
 #include "game/Party.h"
 #include "game/Puppets.h"
@@ -245,6 +246,8 @@ namespace QuestSync
 		std::unordered_set<std::uint64_t>                trapWaitLogged;     // stages logged as waiting for the player to leave a trap's cells (StageRules::TRAPS)
 		std::unordered_set<std::uint64_t>                memoryWaitLogged;   // stages logged as waiting for the player to leave a memory (StageRules::MEMORY_PLACES, MEMORY_WAITS)
 		std::unordered_set<std::uint64_t>                refWaitLogged;      // stages logged as waiting for the reference their script acts on to load (StageNeedsRef)
+		LongScripts::Landing                             landing;            // the Constitution's launch, cut short for a player it came down on (LongScripts::LANDING)
+		std::uint32_t                                    landingsFinished = 0;
 		LongScripts::Waits                               longWaits;          // friends' stages that would end a quest under its own long script (LongScripts)
 		std::unordered_set<std::uint64_t>                longWaitLogged;     // stages logged as waiting for such a script, or for the player to be clear of it
 		StageNeedsRef::Settling                          refSettling;        // ... and since when each reference has been loaded
@@ -1535,6 +1538,81 @@ namespace QuestSync
 			return true;
 		}
 
+		// How the Constitution's launch stands here (LongScripts::LANDING).
+		LongScripts::LandingFacts LandingNow()
+		{
+			constexpr auto&           row = LongScripts::LANDING;
+			const auto                handler = RE::TESDataHandler::GetSingleton();
+			const auto                file = StageRules::FileName(row.file);
+			const auto                quest = handler ? handler->LookupForm<RE::TESQuest>(row.quest, file) : nullptr;
+			LongScripts::LandingFacts out;
+			if (!quest || !QuestStageLayout::IsStageDone(quest, row.starts)) {
+				return out;
+			}
+			const auto broken = handler->LookupForm<RE::TESObjectREFR>(row.broken, file);
+			const auto fastened = handler->LookupForm<RE::TESObjectREFR>(row.fastened, file);
+			const auto landed = handler->LookupForm<RE::TESObjectREFR>(row.landed, file);
+			const auto there = [](RE::TESObjectREFR* a_ref) { return a_ref && !a_ref->IsDeleted(); };
+			out.started = true;
+			out.known = there(broken) && there(fastened) && there(landed);
+			out.broken = out.known && !broken->IsDisabled();
+			out.fastened = out.known && !fastened->IsDisabled();
+			out.landed = out.known && !landed->IsDisabled();
+			return out;
+		}
+
+		// A launch that was cut short because this player stood where the ship came down: the rest of it, once they are up and away
+		// from there (LongScripts::Landing). In a session alone: without one they load a save.
+		void FinishLanding(Clock::time_point a_now, bool a_paused)
+		{
+			constexpr auto& row = LongScripts::LANDING;
+			const auto      player = RE::PlayerCharacter::GetSingleton();
+			const auto      cell = player ? player->GetParentCell() : nullptr;
+			const auto      danger = LongScripts::FindDanger(row.file, row.quest, row.starts);
+			const auto      space = cell && !cell->IsInterior() && cell->worldSpace ? cell->worldSpace->GetFormID() : 0u;
+			const bool      clear = cell && danger && !player->IsDead(false) && !Downed::IsDown() &&
+			                   LongScripts::ClearOf(*danger, space, player->data.location.x, player->data.location.y, player->data.location.z);
+			switch (landing.Look(LandingNow(), clear, a_paused, a_now)) {
+			case LongScripts::Landing::Act::kNone:
+				return;
+			case LongScripts::Landing::Act::kWaits:
+				REX::INFO("QuestSync: the Constitution came down on this player, and its script ended there: the landed ship comes in once they are clear of the place");
+				return;
+			case LongScripts::Landing::Act::kFinish:
+				break;
+			}
+			const auto handler = RE::TESDataHandler::GetSingleton();
+			const auto file = StageRules::FileName(row.file);
+			const auto quest = handler->LookupForm<RE::TESQuest>(row.quest, file);
+			for (const auto id : row.off) {
+				if (const auto ref = handler->LookupForm<RE::TESObjectREFR>(id, file); ref && !ref->IsDeleted() && !ref->IsDisabled()) {
+					ref->Disable();
+				}
+			}
+			handler->LookupForm<RE::TESObjectREFR>(row.landed, file)->Enable(false);
+			// The quest's script keeps its properties when the quest has stopped.
+			const auto script = Papyrus::BoundObject(quest, row.script, false);
+			const auto also = script ? script->GetProperty(RE::BSFixedString{ row.alsoOn }) : nullptr;
+			const auto object = also && also->is<RE::BSScript::Object>() ? RE::BSScript::get<RE::BSScript::Object>(*also) : nullptr;
+			// GameScript::HandlePolicy::GetHandleForObject (+109A4F0): a form's handle is 0xFFFF << 32 | its form ID.
+			const auto handle = object ? static_cast<std::uint64_t>(object->GetHandle()) : 0;
+			const auto comment = (handle >> 32) == 0xFFFF ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(static_cast<std::uint32_t>(handle)) : nullptr;
+			if (comment && comment->IsDisabled()) {
+				comment->Enable(false);
+			}
+			const auto id = quest->GetFormID();
+			const bool ends = !QuestStageLayout::IsStageDone(quest, row.ends) && (quest->data.flags & QUEST_RUNNING) != 0;
+			if (ends) {
+				// This game's own, as its script's would be: the others hear of it.
+				OurActs::Note(id, OurActs::By::kQuestSync, OurActs::Act::kStageSet, row.ends);
+				ConsoleQueue::Run(std::format("setstage {:08X} {}", id, row.ends));
+				StageChanged(id, a_now);
+			}
+			++landingsFinished;
+			REX::INFO("QuestSync: the Constitution came down on this player, and its script ended there: the landed ship is in now, and what was left at the bank is gone{}{}",
+				ends ? ", and the quest ends" : "", comment ? "" : " (where followers say something of it is not known)");
+		}
+
 		// Before a friend's stage is judged (SetHere): whether it would end its quest under a script that still runs here, or
 		// starts one that would kill this player where they stand (LongScripts: the Constitution's launch). Its quest waits,
 		// judged again at the next poll (logged once), and other quests go on.
@@ -1549,6 +1627,8 @@ namespace QuestSync
 			if (const auto end = LongScripts::FindEnd(*a_file, a_local, a_stage)) {
 				if (longWaits.Look(key, *end, QuestStageLayout::IsStageDone(a_quest, end->starts), a_now)) {
 					why = std::format("the script its {} started needs the quest for up to {} s", end->starts, end->runs.count());
+				} else if (a_file == LongScripts::LANDING.file && a_local == LongScripts::LANDING.quest && LongScripts::CutShort(LandingNow())) {
+					why = "it puts people on the landed ship, which is not in yet (FinishLanding)";
 				}
 			}
 			if (const auto danger = LongScripts::FindDanger(*a_file, a_local, a_stage)) {
@@ -4682,6 +4762,9 @@ namespace QuestSync
 		if (!Paused()) {
 			RepairRides();
 		}
+		if (a_inSession) {
+			FinishLanding(now, Paused());
+		}
 
 		if (!reportFrom) {
 			reportFrom = now + SETTLE_TIME;
@@ -5051,6 +5134,7 @@ namespace QuestSync
 		memoryWaitLogged.clear();
 		refWaitLogged.clear();
 		longWaits.Clear();
+		landing.Clear();
 		longWaitLogged.clear();
 		refSettling.Clear();
 		eachWaitLogged.clear();
@@ -5145,6 +5229,7 @@ namespace QuestSync
 		memoryWaitLogged.clear();
 		refWaitLogged.clear();
 		longWaits.Clear();
+		landing.Clear();
 		longWaitLogged.clear();
 		refSettling.Clear();
 		eachWaitLogged.clear();
@@ -5287,6 +5372,6 @@ namespace QuestSync
 		       std::format(" ownHeld={} ownWaiting={} ownDoneHere={} ownReleased={} rideRepairs={}", ownHeld, ownHolds.Size(), ownDoneHere, ownReleased, rideRepairs) +
 		       std::format(" menusSent={} menusCancelled={} menusHidden={} menusGaveUp={} menusLeft={}", menuGuard.sent, menuGuard.cancelled, menuGuard.hidden,
 			           menuGuard.gaveUp, menuGuard.left) +
-		       (sceneHold.SessionScene() ? std::format(" sessionScene={:08X}", sceneHold.SessionScene()) : std::string()) + std::format(" doorsFollowed={}", doorsFollowed) + " " + RadiantSync::Describe() + " " + EncounterRuns::Describe() + " " + PlacedScenes::Describe();
+		       (sceneHold.SessionScene() ? std::format(" sessionScene={:08X}", sceneHold.SessionScene()) : std::string()) + std::format(" doorsFollowed={} landingsFinished={}", doorsFollowed, landingsFinished) + " " + RadiantSync::Describe() + " " + EncounterRuns::Describe() + " " + PlacedScenes::Describe();
 	}
 }
