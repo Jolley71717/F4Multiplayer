@@ -10752,10 +10752,9 @@ namespace StageRules
 	// script that writes the 0 sets 180 first, so with 150 done and 180 not, the 0 can only be the line that never ran here.
 	struct PastJoining
 	{
-		bool  running = false;     // MQ207 runs still: JoinedUnmarked's
 		bool  accepted = false;    // its 150 is done
 		bool  refused = false;     // its 180 is: a refusal, or an Institute NPC's death
-		bool  ended = false;       // its 200 is
+		bool  ended = false;       // its 200 is. Whether it runs still says nothing: 200 completes it, but its Stop() runs only with 5 done
 		float joined = 0.0f;       // PlayerInstitute_Joined
 		bool  kickedOut = false;   // InstKickOut has run, or the Institute is the player's enemy
 		bool  followed = false;    // one of the Institute's own quests after it has run (FOLLOWS)
@@ -10767,9 +10766,15 @@ namespace StageRules
 		kMark,   // the global alone
 		kStart,  // and what 200 starts for a member (STARTS)
 	};
+	// What the global and MQ207 alone say, asked first: every poll asks, for as long as a player who refused or was thrown out
+	// keeps the 0, and the rest walks the stages of a dozen quests.
+	constexpr bool MayHaveMissed(bool a_accepted, bool a_refused, bool a_ended, float a_joined)
+	{
+		return a_joined == 0.0f && a_ended && a_accepted && !a_refused;
+	}
 	constexpr Missed MissedJoining(const PastJoining& a_facts)
 	{
-		if (a_facts.running || !a_facts.accepted || a_facts.refused || !a_facts.ended || a_facts.joined != 0.0f || a_facts.kickedOut) {
+		if (!MayHaveMissed(a_facts.accepted, a_facts.refused, a_facts.ended, a_facts.joined) || a_facts.kickedOut) {
 			return Missed::kNothing;
 		}
 		return a_facts.followed || a_facts.against ? Missed::kMark : Missed::kStart;

@@ -3494,7 +3494,13 @@ TEST("stage rules: a save past Institutionalized's end with a friend's yes gets 
 	CHECK(with([](auto& a_f) { a_f.accepted = false; }) == Missed::kNothing);
 	CHECK(with([](auto& a_f) { a_f.joined = 1.0f; }) == Missed::kNothing);
 	CHECK(with([](auto& a_f) { a_f.ended = false; }) == Missed::kNothing);
-	CHECK(with([](auto& a_f) { a_f.running = true; }) == Missed::kNothing);
+	// Ended and still running (200 done, its Stop() not run) is ended: the facts hold no running at all. And what is asked
+	// first already turns away all but the thrown out.
+	CHECK(MayHaveMissed(true, false, true, 0.0f));
+	CHECK(!MayHaveMissed(false, false, true, 0.0f));
+	CHECK(!MayHaveMissed(true, true, true, 0.0f));
+	CHECK(!MayHaveMissed(true, false, false, 0.0f));
+	CHECK(!MayHaveMissed(true, false, true, 1.0f));
 	// Behind the story nothing is started.
 	CHECK(with([](auto& a_f) { a_f.followed = true; }) == Missed::kMark);
 	CHECK(with([](auto& a_f) { a_f.against = true; }) == Missed::kMark);
