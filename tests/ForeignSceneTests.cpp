@@ -199,6 +199,68 @@ TEST("foreign scene starts: our player's press or own stage of the quest makes t
 	CHECK(starts.ByFriend(INTERCOM, V81, T0 - BEGAN_WITHIN, T0));
 }
 
+TEST("foreign scene starts: a stage done here that nobody can place yet keeps the scene until it is known to be a friend's")
+{
+	ForeignScene::Starts starts;
+	starts.FriendStage(V81, T0);
+	starts.Doubt(V81, true);
+	CHECK(!starts.ByFriend(INTERCOM, V81, {}, T0 + 1s));
+	starts.Doubt(0x000229E6, true);  // another quest's
+	starts.Doubt(V81, false);  // a friend has it too
+	CHECK(starts.ByFriend(INTERCOM, V81, {}, T0 + 2s));
+	starts.Doubt(V81, true);
+	starts.OwnStage(V81, T0 + 5s);  // no friend has it
+	starts.Doubt(V81, false);
+	CHECK(!starts.ByFriend(INTERCOM, V81, {}, T0 + 6s));
+}
+
+TEST("foreign scene: why a talk that came after a friend's stage stays is told once a scene, after the grace")
+{
+	using Began = ForeignScene::Starts::Began;
+	const auto why = [](const ForeignScene::Facts& a_facts, const Began& a_began) {
+		ForeignScene::Stays stays;
+		CHECK(!stays.Update(a_facts, a_began, T0));
+		CHECK(!stays.Update(a_facts, a_began, T0 + ForeignScene::GRACE - 1ms));
+		const auto told = stays.Update(a_facts, a_began, T0 + ForeignScene::GRACE);
+		CHECK(!stays.Update(a_facts, a_began, T0 + 1min));  // once
+		return told.value_or("untold");
+	};
+	auto ours = FriendsTalk();
+	ours.friendBegan = false;
+	CHECK(why(ours, { .friendStage = true, .ownStage = true }) == "a stage of the quest was done by this game's own play");
+	CHECK(why(ours, { .friendStage = true, .pressed = true }) == "our player used its speaker or something the quest holds");
+	CHECK(why(ours, { .friendStage = true, .ownStage = true, .pressed = true }) ==
+		  "our player used its speaker or something the quest holds; a stage of the quest was done by this game's own play");
+	auto talking = FriendsTalk();
+	talking.talking = true;
+	CHECK(why(talking, { .friendStage = true }) == "our player used its speaker or something the quest holds");
+	auto npc = FriendsTalk();
+	npc.anyNpc = true;
+	CHECK(why(npc, { .friendStage = true }) == "an NPC has a part in it");
+	auto ends = FriendsTalk();
+	ends.endsQuest = true;
+	CHECK(why(ends, { .friendStage = true }) == "it stops its quest as it ends");
+	// Nothing to tell: it is stopped, no friend's stage came, it is in doubt yet, no lines to choose, or not a shared quest's.
+	CHECK(why(FriendsTalk(), { .friendStage = true }) == "untold");
+	CHECK(why(ours, { .ownStage = true }) == "untold");
+	CHECK(why(ours, { .friendStage = true, .doubt = true }) == "untold");
+	auto noLines = ours;
+	noLines.playerTalk = false;
+	CHECK(why(noLines, { .friendStage = true, .ownStage = true }) == "untold");
+	auto unshared = ours;
+	unshared.shared = false;
+	CHECK(why(unshared, { .friendStage = true, .ownStage = true }) == "untold");
+
+	// The next scene, or the same one again after it was left, is told anew.
+	ForeignScene::Stays stays;
+	const Began         own{ .friendStage = true, .ownStage = true };
+	(void)stays.Update(ours, own, T0);
+	CHECK(stays.Update(ours, own, T0 + 2s).has_value());
+	(void)stays.Update({}, {}, T0 + 3s);
+	CHECK(!stays.Update(ours, own, T0 + 4s));
+	CHECK(stays.Update(ours, own, T0 + 6s).has_value());
+}
+
 TEST("foreign scene guard: a stage of the quest set here after a stop is held back for the window, then reported")
 {
 	ForeignScene::Guard guard;

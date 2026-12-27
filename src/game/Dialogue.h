@@ -40,6 +40,8 @@ namespace Dialogue
 	// scene with nobody in it (ForeignScene::Starts).
 	void OnFriendStage(std::uint32_t a_quest);
 	void OnOwnStage(std::uint32_t a_quest);
+	// Whether a stage of a_quest done here is still held, not known to be a friend's or ours.
+	void OnStageInDoubt(std::uint32_t a_quest, bool a_doubt);
 	// A load, or the session's end: neither is known any more.
 	void ForgetStages();
 

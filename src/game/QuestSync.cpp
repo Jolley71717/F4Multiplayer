@@ -197,6 +197,7 @@ namespace QuestSync
 			std::optional<QuestStageLayout::Digest> digest;
 		};
 		std::unordered_map<std::uint32_t, Seen>          doneStages;
+		StageLog::SetHere                                setHere;  // friends' stages set here that no look has seen done yet
 		std::unordered_map<std::uint32_t, std::uint8_t>  safeQuests;  // SafeKindOf, by form ID, once looked up
 		std::unordered_map<std::uint32_t, bool>          knownDone;    // last completed state seen per quest
 		std::unordered_map<std::uint32_t, Clock::time_point> remoteStageAt;  // when another player last moved it
@@ -1754,6 +1755,7 @@ namespace QuestSync
 				StageLog::Insert(known->second.stages, a_stage);
 				known->second.digest.reset();  // read again at the next look, whether it reads done by then or not
 			}
+			setHere.Note(id, a_stage, Clock::now());  // ... which can come before the console has run it
 			remoteStageAt[id] = Clock::now();
 			quickSteps.Set(id, a_stage);
 			StageChanged(id, Clock::now());  // its quest XP is ours, not kill XP
@@ -4796,12 +4798,15 @@ namespace QuestSync
 			if (known->second.digest != digest) {
 				fresh = StageLog::NewlyDone(known->second.stages, QuestStageLayout::Done(quest));
 				known->second.digest = digest;
+				if (!fresh.empty()) {
+					StageChanged(id, now);
+				}
+				setHere.TakeOut(id, fresh, known->second.stages, now);
 			}
 			if (!fresh.empty()) {
-				StageChanged(id, now);
-				Dialogue::OnOwnStage(id);  // a scene it starts is our player's
-				// A companion quest's owner's stage (kEach) done by this game's own play: its script ran here, so this game
-				// drives the quest (drivenHere). One set here from a friend's is never fresh: NoteSetHere knew it first. Any
+				// A companion quest's owner's stage (kEach) done here: its script ran here, so this game drives the quest
+				// (drivenHere). One set here from a friend's is never fresh (setHere), and no shared stage's script sets one
+				// (StageRules::SHARED_SETS_EACH), so it is this game's own play, moments after a friend's stage too. Any
 				// quest with a driver (StageRules::DRIVERS): the companions' own, and the others' with kEach stages (Cait's).
 				const auto questFile = FileOf(quest);
 				const auto companionFile = questFile && (IsCompanion(quest) || StageRules::DriverOf(*questFile, id & 0x00FFFFFF)) ? questFile : std::nullopt;
@@ -4837,6 +4842,9 @@ namespace QuestSync
 			// A radiant's stages go by its run, if it is shared (RadiantSync); a stage of it set here from a friend is
 			// never seen fresh, and one its script sets in reply goes too (each game takes each stage of a run once).
 			if (RadiantSync::IsRadiant(quest)) {
+				if (!fresh.empty() && !reaction) {
+					Dialogue::OnOwnStage(id);  // as below
+				}
 				if (report && !Story::InOpening()) {
 					RadiantSync::OnDone(quest, fresh);
 				}
@@ -4857,6 +4865,12 @@ namespace QuestSync
 				REX::INFO("QuestSync: {:08X} stage {} done here moments after a friend's: no friend has it, so it is this player's own and is reported ({} in all)", id,
 					fresh.front(), fresh.size());
 			}
+			// A scene our player's own stage starts is theirs (ForeignScene::Starts). Only what is left here is their own: what a
+			// friend's stage's script did moments after it is not, and one that may be either is in doubt until the friends answer.
+			if (!fresh.empty()) {
+				Dialogue::OnOwnStage(id);
+			}
+			Dialogue::OnStageInDoubt(id, quickSteps.Has(id));
 			if (reaction || (fresh.empty() && !unstarted.Has(id))) {
 				continue;
 			}
@@ -5054,6 +5068,7 @@ namespace QuestSync
 		stoppedShort.Clear();
 		stoppedLogged.clear();
 		remoteStageAt.clear();
+		setHere.Clear();
 		quickSteps.Clear();
 		firstReports.Clear();
 		playedBack.Clear();
@@ -5103,6 +5118,7 @@ namespace QuestSync
 		miscStages.clear();
 		knownDone.clear();
 		remoteStageAt.clear();
+		setHere.Clear();
 		quickSteps.Clear();
 		firstReports.Clear();
 		playedBack.Clear();

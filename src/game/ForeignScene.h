@@ -3,7 +3,10 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 
 // A scene of a shared quest that our player is in, played by NPCs another game runs, is not ours to play. Kept free of the
 // game so it can be tested (tests/ForeignSceneTests.cpp).
@@ -99,11 +102,32 @@ namespace ForeignScene
 		void FriendStage(std::uint32_t a_quest, Clock::time_point a_now) { friends.insert_or_assign(a_quest, a_now); }
 		// A stage of a_quest was done here, and not because a friend's was set.
 		void OwnStage(std::uint32_t a_quest, Clock::time_point a_now) { own.insert_or_assign(a_quest, a_now); }
+		// Whether a stage of a_quest was done here moments after a friend's and nobody can say yet whose it is
+		// (StageLog::QuickSteps holds it for a few seconds): a scene of the quest is not taken for a friend's meanwhile.
+		void Doubt(std::uint32_t a_quest, bool a_doubt)
+		{
+			if (a_doubt) {
+				doubts.insert(a_quest);
+			} else {
+				doubts.erase(a_quest);
+			}
+		}
+
+		// What is known of how the scene our player is in began.
+		struct Began
+		{
+			bool friendStage = false;  // a friend's stage of its quest was set here moments before
+			bool ownStage = false;     // a stage of the quest was done by this game's own play
+			bool pressed = false;      // our player used something the quest holds
+			bool doubt = false;        // a stage done here is not known to be a friend's or ours yet
+
+			[[nodiscard]] constexpr bool ByFriend() const { return friendStage && !ownStage && !pressed && !doubt; }
+		};
 
 		// Each look, a_scene 0 for none. a_pressed: when our player last used something the scene's quest holds, or its speaker
 		// (none: never). Whether a friend's stage began it and our player did not. What our player did can be known a moment
 		// after the scene is seen, so that is asked at every look; the friend's stage goes by when the scene began.
-		bool ByFriend(std::uint32_t a_scene, std::uint32_t a_quest, std::optional<Clock::time_point> a_pressed, Clock::time_point a_now)
+		Began Look(std::uint32_t a_scene, std::uint32_t a_quest, std::optional<Clock::time_point> a_pressed, Clock::time_point a_now)
 		{
 			if (a_scene != scene) {
 				scene = a_scene;
@@ -112,11 +136,15 @@ namespace ForeignScene
 				byFriend = a_scene != 0 && it != friends.end() && a_now - it->second < BEGAN_WITHIN;
 			}
 			if (!byFriend) {
-				return false;
+				return {};
 			}
 			const auto it = own.find(a_quest);
 			const auto recent = [&](Clock::time_point a_at) { return began - a_at < BEGAN_WITHIN; };
-			return !(it != own.end() && recent(it->second)) && !(a_pressed && recent(*a_pressed));
+			return { .friendStage = true, .ownStage = it != own.end() && recent(it->second), .pressed = a_pressed && recent(*a_pressed), .doubt = doubts.contains(a_quest) };
+		}
+		bool ByFriend(std::uint32_t a_scene, std::uint32_t a_quest, std::optional<Clock::time_point> a_pressed, Clock::time_point a_now)
+		{
+			return Look(a_scene, a_quest, a_pressed, a_now).ByFriend();
 		}
 
 		// A load, or the session's end.
@@ -125,6 +153,7 @@ namespace ForeignScene
 	private:
 		std::unordered_map<std::uint32_t, Clock::time_point> friends;  // by quest
 		std::unordered_map<std::uint32_t, Clock::time_point> own;
+		std::unordered_set<std::uint32_t>                    doubts;
 		std::uint32_t                                        scene = 0;
 		Clock::time_point                                    began{};
 		bool                                                 byFriend = false;
@@ -141,6 +170,42 @@ namespace ForeignScene
 	{
 		return a_facts.scene != 0 && !a_facts.talking && a_facts.shared && !a_facts.ourNpcs && (a_facts.foreignNpcs || IsFriendsTalk(a_facts));
 	}
+
+	// Why a talk of a shared quest that came moments after a friend's stage of it is left alone all the same, for the log: once
+	// a scene, when it has been there for GRACE.
+	class Stays
+	{
+	public:
+		// The reasons, the first time there are any to tell.
+		std::optional<std::string> Update(const Facts& a_facts, const Starts::Began& a_began, Clock::time_point a_now)
+		{
+			if (a_facts.scene != scene) {
+				scene = a_facts.scene;
+				since = a_now;
+				told = false;
+			}
+			if (scene == 0 || told || a_now - since < GRACE || !a_facts.shared || !a_facts.playerTalk || !a_began.friendStage || a_began.doubt || IsForeign(a_facts)) {
+				return std::nullopt;
+			}
+			told = true;
+			std::string why;
+			const auto  add = [&](bool a_holds, std::string_view a_text) {
+				if (a_holds) {
+					why.append(why.empty() ? "" : "; ").append(a_text);
+				}
+			};
+			add(a_facts.talking || a_began.pressed, "our player used its speaker or something the quest holds");
+			add(a_began.ownStage, "a stage of the quest was done by this game's own play");
+			add(a_facts.anyNpc, "an NPC has a part in it");
+			add(a_facts.endsQuest, "it stops its quest as it ends");
+			return why;
+		}
+
+	private:
+		std::uint32_t     scene = 0;
+		Clock::time_point since{};
+		bool              told = false;
+	};
 
 	enum class Verdict
 	{
