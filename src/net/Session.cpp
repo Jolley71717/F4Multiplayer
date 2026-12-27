@@ -57,6 +57,8 @@
 #include "game/RadioTogether.h"
 #include "game/RealHits.h"
 #include "game/RealTime.h"
+#include "game/Rolls.h"
+#include "game/StandInFactions.h"
 #include "game/Conversations.h"
 #include "game/CopyWatch.h"
 #include "game/Downed.h"
@@ -182,6 +184,7 @@ namespace Session
 		bool                                      enteringFrame = false;  // our player was getting into a power armor frame last frame
 		std::optional<Protocol::Equipment>        sentEquipment;  // with its mods
 		std::optional<Protocol::Face>             sentFace;
+		std::optional<StandInFactions::Said>      saidFactions;   // the factions our player is in, as the others were last told
 		Clock::time_point nextConnectAttempt{};
 		Refusals          refusals;  // why the server last turned us away, and when to try again
 		// The connection to a typed address: why none came up (told once on the HUD), and whether the welcome puts it in the recent list.
@@ -874,6 +877,7 @@ namespace Session
 					}
 					sentEquipment.reset();
 					sentFace.reset();
+					saidFactions.reset();
 					localId = msg->playerId;
 					NpcSync::SetLocalPlayer(localId);
 					Sneaking::Started();
@@ -1355,6 +1359,11 @@ namespace Session
 			case MessageType::kSneak:
 				if (const auto msg = Protocol::DecodeSneak(a_data)) {
 					Sneaking::Apply(*msg);
+				}
+				break;
+			case MessageType::kPlayerFactions:
+				if (auto msg = Protocol::DecodePlayerFactions(a_data)) {
+					RemotePlayers::SetFactions(msg->playerId, std::move(msg->factions));
 				}
 				break;
 			case MessageType::kBossShield:
@@ -1870,6 +1879,7 @@ namespace Session
 				RemotePlayers::Add(ECHO_ID, "Echo", DefaultAppearance());
 				sentEquipment.reset();
 				sentFace.reset();
+				saidFactions.reset();
 			}
 		}
 
@@ -2802,6 +2812,21 @@ namespace Session
 				}
 				sentEquipment = std::move(equipment);
 			}
+			// The factions our player is in, for our stand-ins: read each time, so a quest's change and a loaded save's go alike.
+			auto factions = StandInFactions::Listed(Rolls::FactionsOf(player));
+			if (StandInFactions::SayDue(saidFactions, factions.factions, now)) {
+				if (StandInFactions::Changed(saidFactions, factions.factions)) {
+					REX::INFO("Session: our player is in factions {}{}", StandInFactions::Text(factions.factions),
+						factions.cut ? std::format("; {} more are not told, past the most a message holds", factions.cut) : std::string{});
+				}
+				if (welcomed) {
+					SendOut(Protocol::Encode(Protocol::PlayerFactions{ 0, factions.factions }), true);
+				}
+				if (echo) {
+					RemotePlayers::SetFactions(ECHO_ID, factions.factions);
+				}
+				saidFactions = StandInFactions::Said{ std::move(factions.factions), now };
+			}
 		}
 
 		PERF_NEXT(perf, "WorldSync");
@@ -3257,7 +3282,7 @@ namespace Session
 		Trades::OnGameLoaded();
 		Traps::OnGameLoaded();
 		RackDisplays::OnGameLoaded();
-		NpcSync::OnGameLoaded();  // its mod calls of the world before
+		NpcSync::OnGameLoaded();  // what it kept of the world before
 		QuestWatch::OnGameLoaded();  // the loaded world's quest actors are logged afresh
 		blastCasts.Clear();
 		WeaponFire::OnGameLoaded();  // a ghost of ours a save brought comes off, once in a session
@@ -3428,6 +3453,7 @@ namespace Session
 			RemotePlayers::Add(ECHO_ID, "Echo", DefaultAppearance());
 			sentEquipment.reset();
 			sentFace.reset();
+			saidFactions.reset();
 		} else {
 			RemotePlayers::Remove(ECHO_ID);
 		}

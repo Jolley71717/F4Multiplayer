@@ -15,36 +15,61 @@
 
 namespace Rolls
 {
+	// A faction change, made here and now with the engine's own Actor::AddToFaction (+C8F9F0, ID 2230113) and
+	// RemoveFromFaction (+C8FB70, ID 2230115): all the console's addtofaction (+5D3630, ID 2204848) and removefromfaction
+	// (+5D36E0, ID 2204849) do with an actor, in their call. Those commands, queued, ran in the walk of the console queue
+	// after this frame's work and the frame's game update (ConsoleQueue), so the vendor cache forgotten right after them
+	// (ForgetVendorCache) could be worked out again from the factions before. Off the main thread, still the console.
+	void AddToFaction(RE::Actor* a_actor, std::uint32_t a_faction, std::int8_t a_rank)
+	{
+		const auto faction = RE::TESForm::GetFormByID<RE::TESFaction>(a_faction);
+		if (!MainThread::IsMain() || !faction) {
+			ConsoleQueue::Run(std::format("{:08X}.addtofaction {:08X} {}", a_actor->GetFormID(), a_faction, static_cast<int>(a_rank)));
+			return;
+		}
+		static REL::Relocation<void (*)(RE::Actor*, RE::TESFaction*, std::int32_t)> add{ REL::ID(2230113) };
+		add(a_actor, faction, a_rank);
+	}
+
+	void RemoveFromFaction(RE::Actor* a_actor, std::uint32_t a_faction)
+	{
+		const auto faction = RE::TESForm::GetFormByID<RE::TESFaction>(a_faction);
+		if (!MainThread::IsMain() || !faction) {
+			ConsoleQueue::Run(std::format("{:08X}.removefromfaction {:08X}", a_actor->GetFormID(), a_faction));
+			return;
+		}
+		static REL::Relocation<void (*)(RE::Actor*, RE::TESFaction*)> remove{ REL::ID(2230115) };
+		remove(a_actor, faction);
+	}
+
+	std::vector<NpcRoll::FactionRank> FactionsOf(RE::Actor* a_actor)
+	{
+		std::vector<NpcRoll::FactionRank> base, changes;
+		if (const auto npc = a_actor->GetNPC()) {
+			for (const auto& entry : npc->factions) {
+				if (entry.faction) {
+					base.push_back({ entry.faction->GetFormID(), entry.rank });
+				}
+			}
+		}
+		if (a_actor->extraList) {
+			if (const auto list = a_actor->extraList->GetByType<RE::ExtraFactionChanges>()) {
+				for (const auto& entry : list->factionChanges) {
+					if (entry.faction) {
+						changes.push_back({ entry.faction->GetFormID(), entry.rank });
+					}
+				}
+			}
+		}
+		// A runtime faction no other game can name.
+		std::erase_if(base, [](const auto& a_entry) { return !Protocol::IsShareableRef(a_entry.faction); });
+		std::erase_if(changes, [](const auto& a_entry) { return !Protocol::IsShareableRef(a_entry.faction); });
+		return NpcRoll::Effective(base, changes);
+	}
+
 	namespace
 	{
 		using NpcRoll::Templates;
-
-		// A roll's faction changes, made here and now with the engine's own Actor::AddToFaction (+C8F9F0, ID 2230113) and
-		// RemoveFromFaction (+C8FB70, ID 2230115): all the console's addtofaction (+5D3630, ID 2204848) and removefromfaction
-		// (+5D36E0, ID 2204849) do with an actor, in their call. Those commands, queued, ran in the walk of the console queue
-		// after this frame's work and the frame's game update (ConsoleQueue), so the vendor cache forgotten right after them
-		// (ForgetVendorCache) could be worked out again from the factions before. Off the main thread, still the console.
-		void AddToFaction(RE::Actor* a_actor, std::uint32_t a_faction, std::int8_t a_rank)
-		{
-			const auto faction = RE::TESForm::GetFormByID<RE::TESFaction>(a_faction);
-			if (!MainThread::IsMain() || !faction) {
-				ConsoleQueue::Run(std::format("{:08X}.addtofaction {:08X} {}", a_actor->GetFormID(), a_faction, static_cast<int>(a_rank)));
-				return;
-			}
-			static REL::Relocation<void (*)(RE::Actor*, RE::TESFaction*, std::int32_t)> add{ REL::ID(2230113) };
-			add(a_actor, faction, a_rank);
-		}
-
-		void RemoveFromFaction(RE::Actor* a_actor, std::uint32_t a_faction)
-		{
-			const auto faction = RE::TESForm::GetFormByID<RE::TESFaction>(a_faction);
-			if (!MainThread::IsMain() || !faction) {
-				ConsoleQueue::Run(std::format("{:08X}.removefromfaction {:08X}", a_actor->GetFormID(), a_faction));
-				return;
-			}
-			static REL::Relocation<void (*)(RE::Actor*, RE::TESFaction*)> remove{ REL::ID(2230115) };
-			remove(a_actor, faction);
-		}
 
 		constexpr std::size_t MAX_REACH_CACHED = 256;
 		std::unordered_map<std::uint32_t, NpcRoll::Reach> reaches;
@@ -92,31 +117,6 @@ namespace Rolls
 				}
 			}
 			return out;
-		}
-
-		std::vector<NpcRoll::FactionRank> FactionsOf(RE::Actor* a_actor)
-		{
-			std::vector<NpcRoll::FactionRank> base, changes;
-			if (const auto npc = a_actor->GetNPC()) {
-				for (const auto& entry : npc->factions) {
-					if (entry.faction) {
-						base.push_back({ entry.faction->GetFormID(), entry.rank });
-					}
-				}
-			}
-			if (a_actor->extraList) {
-				if (const auto list = a_actor->extraList->GetByType<RE::ExtraFactionChanges>()) {
-					for (const auto& entry : list->factionChanges) {
-						if (entry.faction) {
-							changes.push_back({ entry.faction->GetFormID(), entry.rank });
-						}
-					}
-				}
-			}
-			// A runtime faction no other game can name.
-			std::erase_if(base, [](const auto& a_entry) { return !Protocol::IsShareableRef(a_entry.faction); });
-			std::erase_if(changes, [](const auto& a_entry) { return !Protocol::IsShareableRef(a_entry.faction); });
-			return NpcRoll::Effective(base, changes);
 		}
 
 		// The factions with a merchant container, what a store's vendor is in (the barter menu shows that container's things).

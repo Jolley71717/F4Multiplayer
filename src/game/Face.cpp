@@ -590,7 +590,8 @@ namespace Face
 		// Everything built again, head included (LooksMenu asks the same after editing an NPC's face), now, from our frame: not
 		// queued. Queued, it ran in the engine's task drain (+BD7240 -> +C35690), which removes all its parts (+CA2550 ->
 		// +358900) after letting go of the scene walk's references to its nodes and before waiting for that walk: a part
-		// freed under the walk. Our frame runs after the drain's wait.
+		// freed under the walk. Our frame runs after the drain's wait. The parts' detaching is still queued from here (+358AB0 ->
+		// +C45C00, task 0x2E) and runs in the next drain: whoever asks holds the tree through it (Drop3D::Note, HeldTree.h).
 		// The engine trace's mark (when it records): extra 1 = built at once from our frame, not queued.
 		Trace::Mark(Trace::MarkId::kReset3DQueued, a_actor->GetFormID(), 1);
 		a_actor->Reset3D(true, 0, false, 0);
