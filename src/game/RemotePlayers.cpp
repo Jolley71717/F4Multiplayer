@@ -231,6 +231,7 @@ namespace RemotePlayers
 			const RE::NiAVObject* parkedCollisionOff = nullptr;  // its 3D whose collision we turned off; only compared
 			std::optional<Protocol::ParkedFrame> parkedTaken;    // the parked frame whose copy somebody here got into: none placed for it again
 			std::optional<Protocol::Seat> seat;          // the furniture they use, as their status names it (see UpdateSeat)
+			StandInSeat::Travel  seatTravel;             // whether it travels with them (a mod's vehicle)
 			RE::ObjectRefHandle  seatRef;                // ours of it, once found (StandInSeat::Pick)
 			Clock::time_point    seatLookAt{};           // none found yet: looked for again then
 			int                  seatLooks = 0;          // looks that found none, for this seat
@@ -2177,6 +2178,8 @@ namespace RemotePlayers
 				const auto at = target ? target->data.location : RE::NiPoint3{ a_player.seat->x, a_player.seat->y, a_player.seat->z };
 				facts.near = a_spot.GetDistance(at) <= StandInSeat::NEAR;
 			}
+			facts.travelled = a_player.seatTravel.Travelled();
+			facts.resting = a_player.seatTravel.Resting(a_now);
 			facts.ready = SeatReady(a_player, a_actor, a_played);
 			facts.inArmor = Equipment::InPowerArmor(a_actor);
 			facts.inTarget = in && target && in.get() == target.get();
@@ -4469,6 +4472,12 @@ namespace RemotePlayers
 	void SetSeat(std::uint32_t a_id, const std::optional<Protocol::Seat>& a_seat)
 	{
 		if (const auto it = players.find(a_id); it != players.end() && it->second.seat != a_seat) {
+			auto&      travel = it->second.seatTravel;
+			const bool before = travel.Travelled();
+			travel.Hear(a_seat, Clock::now());
+			if (!before && travel.Travelled()) {
+				REX::INFO("RemotePlayers: player {}'s furniture (theirs {:08X}, base {:08X}) travels with them: their stand-in follows them", a_id, a_seat->ref, a_seat->base);
+			}
 			it->second.seat = a_seat;
 			ForgetSeat(it->second);  // other furniture, or none: looked for and tried afresh (see UpdateSeat)
 		}
@@ -5551,7 +5560,7 @@ namespace RemotePlayers
 			// data.location, +CBFDB0), and Actor::SetPosition (+C60B50, ID 2229706) with no controller sets the reference alone.
 			// Not one marked for deletion, nor while it is held for furniture or switching into its power armor frame (both
 			// place it themselves), nor while it is seated in a bird (held). One that waits for its seat goes with the bird.
-			if (!actor->Get3D() && !actor->IsDeleted() && !(riding && Puppets::IsHeld(actor)) && !remote.seat && !remote.seatHeld && !switching && !climbing) {
+			if (!actor->Get3D() && !actor->IsDeleted() && !(riding && Puppets::IsHeld(actor)) && (!remote.seat || remote.seatTravel.Travelled()) && !remote.seatHeld && !switching && !climbing) {
 				actor->SetPosition(spot, true);
 			}
 
@@ -5641,7 +5650,7 @@ namespace RemotePlayers
 			if (remote.seat) {
 				const auto ourSeat = remote.seatRef.get();
 				const auto seatIn = actor ? Puppets::FurnitureOf(actor) : RE::NiPointer<RE::TESObjectREFR>{};
-				armor += std::format(" seat={:08X}/{:08X} ours={:08X} held={} in={:08X} tries={}", remote.seat->ref, remote.seat->base, ourSeat ? ourSeat->GetFormID() : 0, remote.seatHeld, seatIn ? seatIn->GetFormID() : 0, remote.seatTries);
+				armor += std::format(" seat={:08X}/{:08X} ours={:08X} held={} in={:08X} tries={} travels={}", remote.seat->ref, remote.seat->base, ourSeat ? ourSeat->GetFormID() : 0, remote.seatHeld, seatIn ? seatIn->GetFormID() : 0, remote.seatTries, remote.seatTravel.Travelled());
 			}
 			// The menu they are in, and the Pip-Boy raises (and early lowers) played on their stand-ins.
 			if (remote.menu != Protocol::MenuKind::kNone || remote.pipboy.raises) {
