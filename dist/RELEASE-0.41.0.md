@@ -6,7 +6,7 @@ Everyone in a session needs 0.41.x, so update together. A 0.40 game and a 0.41 g
 
 - **The Institute's synths no longer attack a friend who has joined the Institute.** A synth left one player alone and shot at the other, who saw it as friendly. It could happen inside the Institute and wherever its synths teleport in. Friends now count as members of the factions they have joined, and stop when they leave one.
 - **Vault 81's door opens for everyone.** When one player talked at the intercom, the friend's game opened a second copy of the talk and kept its own door shut. If your friend's save already has the door shut after that talk, it opens by itself a few seconds after they come near.
-- **Ada and other robots no longer blink or disappear for friends after losing a part in a fight.** Changing several parts at a robot workbench now reaches friends as one change.
+- **Ada and other robots no longer blink or disappear for friends after losing a part in a fight.** A part changed at a robot workbench now reaches friends in one go, not piece by piece.
 - **A possible crash when a friend changes clothes, armor or weapons.** The game could still be drawing a piece that had just been taken off.
 
 [Code signing policy](https://github.com/Jolley71717/F4Multiplayer#code-signing-policy)
