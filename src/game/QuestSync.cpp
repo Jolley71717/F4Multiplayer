@@ -30,6 +30,7 @@
 #include "game/OpenMenus.h"
 #include "game/OwnAction.h"
 #include "game/Dialogue.h"
+#include "game/DoorFollows.h"
 #include "game/PlacedScenes.h"
 #include "game/SaveGuard.h"
 #include "game/StageNeedsRef.h"
@@ -246,6 +247,7 @@ namespace QuestSync
 		LongScripts::Waits                               longWaits;          // friends' stages that would end a quest under its own long script (LongScripts)
 		std::unordered_set<std::uint64_t>                longWaitLogged;     // stages logged as waiting for such a script, or for the player to be clear of it
 		StageNeedsRef::Settling                          refSettling;        // ... and since when each reference has been loaded
+		DoorFollows::Watch                               followedDoors;      // doors whose stage is done and that stand shut all the same
 		std::unordered_set<std::uint64_t>                eachWaitLogged;  // companion quests' kEach stages logged as waiting for their quest to start here
 		std::unordered_set<std::uint64_t>                eachSettleLogged;  // ... and as waiting for the game to settle (Companions::AliasesReadable)
 		// Stages logged as never done in time, once each while the game runs; gaveUp counts the rest. A stage that was to
@@ -318,6 +320,7 @@ namespace QuestSync
 		// The rides whose boarding global this game wrote (OwnAction::Repairs), by quest << 16 | stage of the row: once per ride.
 		std::unordered_set<std::uint64_t>                ridesRepaired;
 		std::uint32_t                                    rideRepairs = 0;
+		std::uint32_t                                    doorsFollowed = 0;  // doors that stood shut with their stage done, opened again (DoorFollows)
 		// The companions this player was warned about this session (their ref IDs): a friend's kick-out that dismisses the companion
 		// following them (StageRules::DISMISSES) says so on the HUD once, before it lands; not again per stage, nor after a load.
 		// A stage that dismisses them only on a condition says nothing and spends nothing (StageRules::DismissalWarnings).
@@ -1500,25 +1503,33 @@ namespace QuestSync
 		// long (StageNeedsRef: Vault 81's talk opens the gear door, which takes its animation only while its 3D is loaded). Its quest
 		// waits, judged again at the next poll (logged once); the stage is set once the reference has been loaded for SETTLE. A
 		// reference this game doesn't have, or one deleted or disabled, holds nothing.
-		bool RefWaits(std::uint32_t a_quest, std::uint16_t a_stage, std::optional<StageRules::File> a_file, std::uint32_t a_local, const char* a_name, Clock::time_point a_now)
+		// Nor does one whose own script only sets the stage that acts on it, once that one is done here.
+		bool RefWaits(const RE::TESQuest* a_quest, std::uint16_t a_stage, std::optional<StageRules::File> a_file, std::uint32_t a_local, const char* a_name, Clock::time_point a_now)
 		{
 			const auto row = a_file ? StageNeedsRef::Find(*a_file, a_local, a_stage) : nullptr;
 			const auto handler = row ? RE::TESDataHandler::GetSingleton() : nullptr;
 			const auto ref = handler ? handler->LookupForm<RE::TESObjectREFR>(row->ref, StageRules::FileName(*a_file)) : nullptr;
-			if (!ref || ref->IsDeleted() || ref->IsDisabled()) {
+			const auto cell = handler && row->cell != 0 ? handler->LookupForm<RE::TESObjectCELL>(row->cell, StageRules::FileName(*a_file)) : nullptr;
+			const StageNeedsRef::Seen seen{ .found = ref != nullptr,
+				.usable = ref && !ref->IsDeleted() && !ref->IsDisabled(),
+				.loaded = ref && ref->Get3D() != nullptr,
+				.cellKnown = cell != nullptr,
+				.cellAttached = cell && cell->IsAttached() };
+			if (!row || !StageNeedsRef::Holds(*row, seen) || QuestStageLayout::IsStageDone(a_quest, row->acts)) {
 				return false;
 			}
-			const auto key = Key(a_quest, a_stage);
-			if (refSettling.Ready(key, ref->Get3D() != nullptr, a_now)) {
+			const auto id = a_quest->GetFormID();
+			const auto key = Key(id, a_stage);
+			if (refSettling.Ready(key, seen.loaded, a_now)) {
 				refSettling.Done(key);
 				refWaitLogged.erase(key);
-				REX::INFO("QuestSync: {:08X} '{}' stage {}: {:08X}, {}, has been loaded for {} s; setting it now", a_quest, a_name ? a_name : "", a_stage, ref->GetFormID(), row->what,
+				REX::INFO("QuestSync: {:08X} '{}' stage {}: {:08X}, {}, has been loaded for {} s; setting it now", id, a_name ? a_name : "", a_stage, row->ref, row->what,
 					std::chrono::duration_cast<std::chrono::seconds>(StageNeedsRef::SETTLE).count());
 				return false;
 			}
 			if (refWaitLogged.insert(key).second) {
 				REX::INFO("QuestSync: {:08X} '{}' stage {} waits: its script acts on {:08X}, {}, which isn't loaded here (or not for long); set once it has been for {} s",
-					a_quest, a_name ? a_name : "", a_stage, ref->GetFormID(), row->what, std::chrono::duration_cast<std::chrono::seconds>(StageNeedsRef::SETTLE).count());
+					id, a_name ? a_name : "", a_stage, row->ref, row->what, std::chrono::duration_cast<std::chrono::seconds>(StageNeedsRef::SETTLE).count());
 			}
 			return true;
 		}
@@ -2968,7 +2979,7 @@ namespace QuestSync
 			}
 			// A stage whose script acts on a reference that must be loaded (StageNeedsRef: Vault 81's gear door): its quest waits
 			// until it is, so a catch-up away from the place doesn't use the stage up on a door that takes no animation.
-			if (RefWaits(a_quest, a_stage, file, local, name, a_now)) {
+			if (RefWaits(quest, a_stage, file, local, name, a_now)) {
 				return StageLog::Set::kQuestWaits;
 			}
 			// One that ends its quest while the quest's own long script still needs it, or starts one that kills where this player
@@ -3599,6 +3610,44 @@ namespace QuestSync
 					ConsoleQueue::Run(std::format("setstage {:08X} {}", id, row.sets));
 					StageChanged(id, a_now);
 					wait.played = Clock::duration::zero();  // not again at once if the console's set takes a poll to show
+				}
+			}
+		}
+
+		// Doors a stage opens once, by an animation, that stand shut here with that stage done (DoorFollows: Vault 81's): their
+		// opening is played again, as the stage's script plays it, on the door alone. Its klaxon lights have been switched on by
+		// the stage, and switched a second time they would stop. In every game, in a session or not: a save left so by a session
+		// has no other way in.
+		void FollowDoors(Clock::time_point a_now, bool a_paused)
+		{
+			const auto handler = RE::TESDataHandler::GetSingleton();
+			for (std::size_t i = 0; handler && i < DoorFollows::DOORS.size(); ++i) {
+				const auto&       row = DoorFollows::DOORS[i];
+				const auto        file = StageRules::FileName(row.file);
+				const auto        quest = handler->LookupForm<RE::TESQuest>(row.quest, file);
+				const auto        ref = handler->LookupForm<RE::TESObjectREFR>(row.door, file);
+				DoorFollows::Look look{ .done = quest && QuestStageLayout::IsStageDone(quest, row.stage), .paused = a_paused };
+				if (const auto root = ref && !ref->IsDeleted() && !ref->IsDisabled() ? ref->Get3D() : nullptr) {
+					const auto& bound = root->worldBound;
+					look.pose = DoorFollows::Pose{ bound.center.x, bound.center.y, bound.center.z, bound.fRadius };
+				}
+				switch (followedDoors.See(i, look, a_now)) {
+				case DoorFollows::Act::kPlay:
+					{
+						const bool asked = Papyrus::CallMethod(ref, "ObjectReference", "PlayAnimation", true, RE::BSFixedString{ row.opening });
+						++doorsFollowed;
+						REX::INFO("QuestSync: {:08X}, {}, stands shut with {:08X} stage {} done: playing its opening again ({})", ref->GetFormID(), row.what, quest->GetFormID(), row.stage,
+							asked ? "asked" : "the script call was refused");
+						break;
+					}
+				case DoorFollows::Act::kOpened:
+					REX::INFO("QuestSync: {:08X}, {}, is open now", ref->GetFormID(), row.what);
+					break;
+				case DoorFollows::Act::kStaysShut:
+					REX::WARN("QuestSync: {:08X}, {}, still stands shut after its opening was played again; tried again when it next loads", ref->GetFormID(), row.what);
+					break;
+				case DoorFollows::Act::kNone:
+					break;
 				}
 			}
 		}
@@ -4445,6 +4494,8 @@ namespace QuestSync
 		FinishNewBody(now, Paused());
 		// A scene's timer start that never came (TIMER_STARTS): in every game, in a session or not, quest sharing on or off.
 		KickTimers(now, Paused());
+		// A door whose stage is done and that stands shut all the same (DoorFollows): so too.
+		FollowDoors(now, Paused());
 		// A companion's quest this game's own play took over from a mirror: the owner's alias moves still to be made here.
 		AdoptAliases();
 		// A mirror's count of the game-time timer an owner's stage's script starts (Curie's day from 200 to 300), which no
@@ -5078,6 +5129,7 @@ namespace QuestSync
 		eachStarts.clear();
 		eachStartsGaveUp.clear();
 		skippedStartsAsked.clear();
+		followedDoors.Clear();
 		// A new body under way here is dropped: the loaded save's actor is as that save has it. If that save was made while
 		// one was under way, its co-save says so and the change is carried on from there (ResumeNewBody).
 		DropNewBody();
@@ -5209,6 +5261,6 @@ namespace QuestSync
 		       std::format(" ownHeld={} ownWaiting={} ownDoneHere={} ownReleased={} rideRepairs={}", ownHeld, ownHolds.Size(), ownDoneHere, ownReleased, rideRepairs) +
 		       std::format(" menusSent={} menusCancelled={} menusHidden={} menusGaveUp={} menusLeft={}", menuGuard.sent, menuGuard.cancelled, menuGuard.hidden,
 			           menuGuard.gaveUp, menuGuard.left) +
-		       (sceneHold.SessionScene() ? std::format(" sessionScene={:08X}", sceneHold.SessionScene()) : std::string()) + " " + RadiantSync::Describe() + " " + EncounterRuns::Describe() + " " + PlacedScenes::Describe();
+		       (sceneHold.SessionScene() ? std::format(" sessionScene={:08X}", sceneHold.SessionScene()) : std::string()) + std::format(" doorsFollowed={}", doorsFollowed) + " " + RadiantSync::Describe() + " " + EncounterRuns::Describe() + " " + PlacedScenes::Describe();
 	}
 }

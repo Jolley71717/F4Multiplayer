@@ -1882,6 +1882,32 @@ TEST("sim quests: the host's talk at Vault 81's intercom and the vault door it o
 	CHECK(carol.Quests().WaitingCount() == 0);
 }
 
+TEST("sim quests: Vault 81's door opens for a friend who caught up on the errand for the fusion cores, when the host then talks their way in: 55 comes after 100 there (StageRules::SETS_AFTER)")
+{
+	Session s;
+	auto&   host = s.Host();
+	auto&   bob = s.Player("Bob");
+	GiveQuests({ &host, &bob });
+	auto    errand = AtVault81Door();
+	errand.done = { 10, 15, 20, 30, 40, 100, 200 };
+	errand.current = 200;
+	errand.started = true;
+	host.GiveQuest(V81, errand);
+	bob.GiveQuest(V81, AtVault81Door());
+	REQUIRE(host.Join());
+	REQUIRE(bob.Join());
+	Settled(s);
+	s.PlayFor(20s);
+	REQUIRE(bob.Quests().Has(V81, 200));  // caught up on: nobody's live report says which came first
+	REQUIRE(!bob.Quests().Has(V81, 55));
+
+	host.Stage(V81, 55);
+	s.PlayFor(8s);
+	CHECK(bob.Quests().Has(V81, 55));
+	CHECK(Order(bob, V81).back() == 55);
+	CHECK(bob.Quests().WaitingCount() == 0);
+}
+
 TEST("sim quests: with a shared story, the host's talk at Diamond City's gate opens the gate in the friends' games too, though the scene has no objective to start it")
 {
 	Session s{ SharedStory() };
