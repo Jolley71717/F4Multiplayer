@@ -128,7 +128,7 @@ namespace NpcSync
 	// Forget everything (on disconnect).
 	void Reset();
 
-	// A save was loaded: the mod calls of the world before it are no longer waited on (ActorMods::Calls).
+	// A save was loaded: what was kept of the world before it goes.
 	void OnGameLoaded();
 
 	// The NPCs our game runs that are loaded here, by their session ids. Main thread; the actors are for this frame.
