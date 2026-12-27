@@ -463,7 +463,8 @@ namespace Steam
 
 		bool MayConnect(SteamId a_user)
 		{
-			return hosting && a_user != 0 && LobbyRules::Lets(hosting, a_user, IsLobbyMember(a_user), IsFriend(a_user), !oldGame.empty());
+			return hosting && a_user != 0 &&
+			       (IsLobbyMember(a_user) || IsFriend(a_user));
 		}
 
 		// False: this one must go through the relays, and Steam couldn't be set to it. They aren't let in.

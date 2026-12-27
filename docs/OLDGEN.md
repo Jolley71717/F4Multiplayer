@@ -87,7 +87,9 @@ ones the current game uses. What differs there:
   missing piece turns Steam off for the run, and the log says which in one line.
 - Every connection goes through Valve's relays, whatever `bForceSteamRelay` says. That is set and read back at the start, before
   hosting and before each connection. If it does not hold, there is no connection.
-- The host lets in only people who are in its lobby. On the current game its Steam friends come in without the lobby too.
+- The host lets in the people in its lobby and its Steam friends, as on the current game. So a friend whose connection dropped
+  comes back by itself, also after the host's lobby was made anew. The server checks the game version of everyone, with or
+  without the lobby.
 - The lobby is marked with the game version. A lobby with another mark, or with none, which is the current game's, is left
   again and the player told why. A current game that enters an old game's lobby is refused by the server.
 - Nothing lists or searches for lobbies or friends.
@@ -166,7 +168,7 @@ Steps:
     a load with it open.
 13. The name. Look at the settler. The crosshair should give the friend's name, not Settler.
 14. Hosting, alone. Start the game through Steam. Leave the session, then choose Host a session. The log should say `hosting for
-    friends in our Steam lobby` and then `hosting lobby`, and the menu should offer Invite friends and Stop hosting. A bot started
+    friends who come through Steam` and then `hosting lobby`, and the menu should offer Invite friends and Stop hosting. A bot started
     against `127.0.0.1:7779` should walk beside you as before. Stop hosting, host again, then quit the game while hosting.
 15. Steam with two players, on two PCs with two Steam accounts that are friends. One hosts and invites the other, who accepts.
     The host's log should say `accepted connection from`. Both should see each other for a few minutes. The one who joined leaves
@@ -191,7 +193,7 @@ Buffout log and `F4Multiplayer.log`.
 | The force-sneak bit and the engine's rule for it | read side by side in both games' code, with the console's SetForceSneak (+4FFC10 and +5CE250) |
 | Steam's places in the two tables | read in 1.11.240's own `steam_api64.dll`, which a unit test repeats |
 | The Steam functions the mod calls by name | all are among the exports of 1.10.163's `steam_api64.dll` |
-| Who is let in, other games' lobbies, messages let go of, the host's server and its session file | unit tests |
+| Other games' lobbies, a current game that comes without the lobby, messages let go of, the host's server and its session file | unit tests |
 | Settings, session separation, placing, direction, legs, crouch, menu key and Esc | unit tests |
 | 1.11.240: every engine ID the mod names itself resolves where it did | `tools/addrcheck.ps1` before and after. It does not see the library's own numbers |
 | 1.11.240: the library's numbers and function bodies | both libraries compiled and compared function by function, below |

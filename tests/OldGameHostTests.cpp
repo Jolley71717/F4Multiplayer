@@ -62,7 +62,8 @@ TEST("old game host: over UDP it is there for this machine alone, and its files 
 	CHECK(OldGameRules::HostOptions({}).sessionFile.empty());
 }
 
-TEST("old game host: the host first, then friends on the same game, and no other game")
+// A Steam friend may come without entering the lobby, so without a look at its mark. The server alone refuses the wrong game then.
+TEST("old game host: a current game that comes without the lobby is refused by the server, and friends on the same game are let in")
 {
 	Fixture f{ Options() };
 	f.fake->SetLocal(1);

@@ -26,13 +26,6 @@ namespace LobbyRules
 		return a_owner != 0 && a_owner != a_self;
 	}
 
-	// Whether the host lets a_user's connection in: those in its lobby, and its Steam friends. a_membersOnly (old Fallout 4):
-	// those in its lobby alone.
-	[[nodiscard]] constexpr bool Lets(bool a_hosting, std::uint64_t a_user, bool a_member, bool a_friend, bool a_membersOnly)
-	{
-		return a_hosting && a_user != 0 && (a_member || (a_friend && !a_membersOnly));
-	}
-
 	// The lobby data that names the host's game version. Only old Fallout 4 sets it: a lobby without it is the current game's.
 	inline constexpr auto GAME_KEY = "f4mp_game";
 

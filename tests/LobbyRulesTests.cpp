@@ -16,20 +16,6 @@ TEST("lobby rules: a joined game that became its lobby's owner lets go of it, a 
 	CHECK(!LobbyRules::Inherited(false, LOBBY, 0, 0));  // Steam can't say
 }
 
-TEST("lobby rules: the host lets in its lobby's members and its friends, and on old Fallout 4 the members alone")
-{
-	constexpr std::uint64_t SOMEBODY = 5;
-	for (const bool membersOnly : { false, true }) {
-		CHECK(LobbyRules::Lets(true, SOMEBODY, true, false, membersOnly));
-		CHECK(LobbyRules::Lets(true, SOMEBODY, true, true, membersOnly));
-		CHECK(!LobbyRules::Lets(true, SOMEBODY, false, false, membersOnly));  // a stranger
-		CHECK(!LobbyRules::Lets(false, SOMEBODY, true, true, membersOnly));   // we don't host
-		CHECK(!LobbyRules::Lets(true, 0, true, true, membersOnly));           // no Steam account at all
-	}
-	CHECK(LobbyRules::Lets(true, SOMEBODY, false, true, false));
-	CHECK(!LobbyRules::Lets(true, SOMEBODY, false, true, true));
-}
-
 TEST("lobby rules: a lobby without a game's mark is the current game's, and an old game only enters its own")
 {
 	CHECK(LobbyRules::SameGame("1.10.163", "1.10.163"));

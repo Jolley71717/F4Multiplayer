@@ -7,8 +7,8 @@
 namespace Steam
 {
 	// The game is old Fallout 4, a_version (docs/OLDGEN.md). Its Steam library is asked another way (OldLibrary.h). Every
-	// connection goes through Steam's relays only, which is set and read back each time, or there is no Steam. Connections are
-	// let in from our lobby's members alone. Our lobby is marked with the version, and one marked otherwise isn't joined.
+	// connection goes through Steam's relays only, which is set and read back each time, or there is no Steam. Our lobby is
+	// marked with the version, and one marked otherwise isn't joined.
 	// Before anything else here.
 	void UseForOldGame(std::string_view a_version);
 

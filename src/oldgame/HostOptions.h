@@ -37,7 +37,8 @@ namespace OldGameRules
 		options.maxPlayers = a_hosting.maxPlayers;
 		options.password = std::move(a_hosting.password);
 		// Only our own game comes over UDP, so the port is on 127.0.0.1 and Windows has no firewall question to ask. Nobody is
-		// asked about by hand: there is no page for it here, and Steam lets in the lobby's members alone.
+		// asked about by hand: there is no page for it here, and over Steam only the lobby's members and our Steam friends get
+		// this far. One who comes without the lobby has seen no mark of its game version, so the server's own check of it counts.
 		options.udpLoopbackOnly = true;
 		options.approveJoins = false;
 		options.hostIdentity = a_hosting.identity;

@@ -781,7 +781,7 @@ namespace OldGame
 				return;
 			}
 			Steam::StartHosting(options.Seats(), true);
-			REX::INFO("Old game: hosting for friends in our Steam lobby");
+			REX::INFO("Old game: hosting for friends who come through Steam");
 			GoTo(std::format("127.0.0.1:{}", settings.port));
 		}
 
@@ -816,7 +816,7 @@ namespace OldGame
 			if (address == target && !removed) {
 				return;  // on the way there, or in
 			}
-			// Not Leave: it would leave the lobby just entered, whose members alone the host lets in.
+			// Not Leave: it would leave the lobby just entered.
 			LeaveServer();
 			Notify("session.joining_friend");
 			GoTo(std::move(address));

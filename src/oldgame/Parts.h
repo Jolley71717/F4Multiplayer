@@ -146,7 +146,7 @@ namespace OldGameRules
 		Part{ false, "The menu's other pages (host controls, friends, mods, settings)", "they work on parts that are off" },
 		Part{ false, "The multiplayer entry in the main and pause menus", "its hooks are not read" },
 		Part{ true, "Steam invites and Join Game, through Steam's relays only (while Steam is there, which the log says)" },
-		Part{ true, "Hosting from the game's menu, for friends in its Steam lobby" },
+		Part{ true, "Hosting from the game's menu, for friends who come through Steam" },
 		Part{ false, "Pings, compass and map markers", "their addresses are not confirmed" },
 		Part{ false, "Voice chat", "it goes over Steam's voice, never checked here" },
 		Part{ false, "Stand-ins' faces, grenades and power armor", "their addresses are not confirmed" },
