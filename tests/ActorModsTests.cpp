@@ -490,3 +490,131 @@ TEST("actor mods: a robot taken over that already is the session's build is said
 	CHECK(work.Check(*ReadWith(Mods{ LEGS_WHEEL, ARMS_SAWS }, 1)));
 	CHECK(!work.Open());
 }
+
+namespace
+{
+	constexpr std::uint32_t ROBOT = 0x0100FD5A, OTHER = 0x0100FD5B;
+	const Mods              BEFORE{ ARMS_CLAWS, LEGS_WHEEL };
+	const Mods              LOOKED{ ARMS_SAWS, LEGS_WHEEL };
+	const Mods              BUILT{ ARMS_SAWS, HEAD_EYEBOT, LEGS_WHEEL };
+
+	// One look of the game that runs a robot: what is said, and the build that goes with it.
+	std::pair<ActorMods::Said, Mods> LookAt(ActorMods::BenchHold& a_hold, bool a_browsing, std::optional<Mods>& a_first, Mods a_now, std::uint32_t a_id = ROBOT, bool a_open = false)
+	{
+		const auto said = a_hold.Say(a_browsing, a_id, a_open, a_first, a_now);
+		return { said, a_now };
+	}
+}
+
+TEST("robot bench: parts only looked at are never said, and the build is said once as the menu closes")
+{
+	ActorMods::BenchHold hold;
+	std::optional<Mods>  first;
+	CHECK(LookAt(hold, false, first, BEFORE).first.read);
+	for (int part = 0; part < 8; ++part) {
+		const auto [said, build] = LookAt(hold, true, first, part % 2 == 0 ? LOOKED : BUILT);
+		CHECK(said.read);
+		CHECK(!said.changed);
+		CHECK(build == BEFORE);  // the report is the one before, so it isn't sent
+	}
+	CHECK(hold.Holds(ROBOT));
+	const auto [said, build] = LookAt(hold, false, first, BUILT);
+	CHECK(said.changed);
+	CHECK(build == BUILT);
+	CHECK(!hold.Holds(ROBOT));
+	CHECK(!LookAt(hold, false, first, BUILT).first.changed);
+}
+
+TEST("robot bench: left as it was, nothing is said; a robot first seen with the menu open is said then, and its build after")
+{
+	ActorMods::BenchHold hold;
+	std::optional<Mods>  first;
+	CHECK(LookAt(hold, false, first, BEFORE).first.read);
+	CHECK(!LookAt(hold, true, first, LOOKED).first.changed);
+	CHECK(!LookAt(hold, true, first, BEFORE).first.changed);
+	CHECK(!hold.Holds(ROBOT));
+	CHECK(!LookAt(hold, false, first, BEFORE).first.changed);
+
+	std::optional<Mods> made;
+	CHECK(LookAt(hold, true, made, LOOKED, OTHER).first.read);
+	CHECK(!LookAt(hold, true, made, BUILT, OTHER).first.changed);
+	CHECK(LookAt(hold, false, made, BUILT, OTHER).first.changed);
+}
+
+TEST("robot bench: a read made before its instance is there neither says nor settles anything")
+{
+	ActorMods::BenchHold hold;
+	std::optional<Mods>  first;
+	CHECK(LookAt(hold, false, first, BEFORE).first.read);
+	CHECK(!LookAt(hold, true, first, LOOKED).first.changed);
+	CHECK(!LookAt(hold, false, first, Mods{}).first.read);
+	CHECK(hold.Holds(ROBOT));
+	CHECK(LookAt(hold, false, first, LOOKED).first.changed);
+}
+
+TEST("robot bench: the menu holds while it is open and a second after, never one of the world before a load")
+{
+	using ActorMods::Browsing;
+	const auto s = [](int a_n) { return T0 + seconds{ a_n }; };
+	constexpr Clock::time_point NEVER{};
+	CHECK(!Browsing(false, NEVER, NEVER, NEVER, s(0)));
+	CHECK(Browsing(true, s(0), NEVER, NEVER, s(0)));
+	CHECK(Browsing(true, s(0), NEVER, NEVER, s(3600)));
+	CHECK(Browsing(false, s(0), s(10), NEVER, s(10)));
+	CHECK(!Browsing(false, s(0), s(10), NEVER, s(11)));
+	// loaded at 20 with the menu open: its closing may never have been said
+	CHECK(!Browsing(true, s(0), NEVER, s(20), s(21)));
+	CHECK(!Browsing(false, s(0), s(19), s(20), s(19)));
+	CHECK(Browsing(true, s(30), s(19), s(20), s(31)));
+}
+
+TEST("robot bench: a robot let go with the menu's build unsaid is said first, and only if it is another")
+{
+	ActorMods::BenchHold hold;
+	std::optional<Mods>  first;
+	CHECK(!hold.LastWord(ROBOT, BUILT));  // nothing held: the last report stands
+	CHECK(LookAt(hold, false, first, BEFORE).first.read);
+	CHECK(!LookAt(hold, true, first, LOOKED).first.changed);
+	CHECK(hold.LastWord(ROBOT, BUILT));
+	CHECK(!hold.LastWord(ROBOT, BUILT));  // once
+	CHECK(!LookAt(hold, true, first, LOOKED).first.changed);
+	CHECK(!hold.LastWord(ROBOT, BEFORE));  // looked at and put back
+	CHECK(!hold.Holds(ROBOT));
+}
+
+TEST("robot bench: a build the session dropped before is said in the next run of the robot, in that session and world alone")
+{
+	for (const int then : { 0, 1, 2 }) {
+		ActorMods::BenchHold hold;
+		hold.Welcome(7);
+		std::optional<Mods> first;
+		CHECK(LookAt(hold, false, first, BEFORE).first.read);
+		CHECK(!LookAt(hold, true, first, BUILT).first.changed);
+		CHECK(!hold.LastWord(ROBOT, Mods{}));  // it can't be read: owed still
+		CHECK(hold.Holds(ROBOT));
+		first.reset();  // the run is over
+		if (then == 1) {
+			hold.Welcome(8);
+		} else {
+			hold.Welcome(7);
+		}
+		if (then == 2) {
+			hold.Loaded();
+		}
+		const auto [said, build] = LookAt(hold, false, first, BUILT);
+		CHECK(said.read);
+		CHECK(said.changed == (then == 0));
+		CHECK(build == BUILT);
+		CHECK(!LookAt(hold, false, first, BUILT).first.changed);
+	}
+}
+
+TEST("robot bench: the builds held are bounded; one more is said as it comes")
+{
+	ActorMods::BenchHold hold;
+	for (std::uint32_t i = 1; i <= ActorMods::BenchHold::MAX_HELD + 1; ++i) {
+		std::optional<Mods> first;
+		CHECK(LookAt(hold, false, first, BEFORE, i).first.read);
+		CHECK(LookAt(hold, true, first, LOOKED, i).first.changed == (i > ActorMods::BenchHold::MAX_HELD));
+	}
+}

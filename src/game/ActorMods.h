@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 // The mods on an NPC's own reference, given to its copy in a friend's game (src/game/NpcSync.cpp). A robot's parts from
@@ -286,4 +288,72 @@ namespace ActorMods
 		}
 		return { !a_open, false };
 	}
+
+	// The robot workbench puts the part under the cursor on the robot itself, so every part a player only looks at reads as a
+	// change of the build: 8 were said in 6 minutes of looking through Ada's, most of them a rebuild of her 3D in the friend's
+	// game. While its menu is open our game says what it said before, and what the robot is once it has closed.
+	inline constexpr auto BENCH_SETTLE = std::chrono::seconds{ 1 };  // after it closes: the last part looked at comes off again
+
+	// Whether builds are held back now. a_open, a_openedAt, a_closedAt: the menu (OpenMenus::TimesOf). a_loadedAt: when the world
+	// our player is in was loaded; a menu of the world before holds nothing, whether or not its closing was ever said.
+	inline bool Browsing(bool a_open, Clock::time_point a_openedAt, Clock::time_point a_closedAt, Clock::time_point a_loadedAt, Clock::time_point a_now)
+	{
+		if (a_open) {
+			return a_openedAt >= a_loadedAt;
+		}
+		return a_closedAt != Clock::time_point{} && a_closedAt >= a_loadedAt && a_now - a_closedAt < BENCH_SETTLE;
+	}
+
+	// The builds held back, each with the one said last. One still held as our game stops running the robot (it unloaded, another
+	// game took it, the session dropped) is owed: our next run of it in that session and world begins from the build said last,
+	// so what the player made meanwhile is said as their change and the session's older one never undoes it.
+	class BenchHold
+	{
+	public:
+		static constexpr std::size_t MAX_HELD = 64;
+
+		// What our game says of a robot it runs, with a_now to be sent (a held one is made the build said last).
+		Said Say(bool a_browsing, std::uint32_t a_refId, bool a_open, std::optional<std::vector<Mod>>& a_first, std::vector<Mod>& a_now)
+		{
+			if (const auto it = held.find(a_refId); it != held.end() && !a_first) {
+				a_first = it->second;
+			}
+			if (a_browsing && a_first && !a_now.empty() && !SessionBuilds::Same(*a_first, a_now) && (held.contains(a_refId) || held.size() < MAX_HELD)) {
+				held.insert_or_assign(a_refId, *a_first);
+				a_now = *a_first;
+			} else if (!a_now.empty()) {
+				held.erase(a_refId);
+			}
+			return ActorMods::Say(a_open, a_first, a_now);
+		}
+
+		// Our game lets the robot go: the build to say first (a_now, as it is), or none. a_now empty: it can't be read, and the
+		// build stays owed.
+		[[nodiscard]] bool LastWord(std::uint32_t a_refId, std::span<const Mod> a_now)
+		{
+			const auto it = held.find(a_refId);
+			if (it == held.end() || a_now.empty()) {
+				return false;
+			}
+			const bool other = !SessionBuilds::Same(it->second, a_now);
+			held.erase(it);
+			return other;
+		}
+
+		[[nodiscard]] bool Holds(std::uint32_t a_refId) const { return held.contains(a_refId); }
+
+		// Let into a session: what is owed is another one's unless it is the one from before.
+		void Welcome(std::uint64_t a_session)
+		{
+			if (std::exchange(session, a_session) != a_session) {
+				held.clear();
+			}
+		}
+		// Another world: its robots are as it was saved.
+		void Loaded() { held.clear(); }
+
+	private:
+		std::unordered_map<std::uint32_t, std::vector<Mod>> held;
+		std::uint64_t                                       session = 0;
+	};
 }

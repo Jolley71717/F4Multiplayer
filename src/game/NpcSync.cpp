@@ -350,6 +350,8 @@ namespace NpcSync
 		// Owned NPCs: the build (their own mods) we said first in this run of each (ActorMods::Say): a later one that differs
 		// is our player's change, which replaces the session's.
 		std::unordered_map<std::uint32_t, std::optional<std::vector<Protocol::ItemMod>>> runBuilds;
+		ActorMods::BenchHold benchHold;        // builds held back while our player looks through parts at the robot workbench
+		Clock::time_point    worldLoadedAt{};  // the last load: a menu of the world before it holds nothing
 		auto&                             modNoScript = mirrorGear.noScript;  // NPCs seen with no Actor script object, whose mods are left as they are (ActorMods::Work::noScript)
 		std::unordered_set<std::uint32_t> modNoScriptRaces;   // their races, the first MOD_NO_SCRIPT_SAID of a session said
 		std::unordered_set<std::uint32_t> modScriptLateSaid;  // NPCs whose script object a later look found, said once a session each
@@ -385,6 +387,7 @@ namespace NpcSync
 		constexpr float                                      TALK_RANGE = 400.0f;  // game units
 
 		RE::Actor* LoadedActor(std::uint32_t a_id);
+		void       SayHeldBuild(std::uint32_t a_id);
 		// Power armor frames (defined with the rest of their kind, after OursOf).
 		RE::TESObjectREFR*                   FrameRef(std::uint32_t a_id);
 		void                                 ScanFrames(Clock::time_point a_now, std::unordered_set<std::uint32_t>& a_loaded, std::vector<Protocol::ActorClaim>& a_claims);
@@ -1280,6 +1283,7 @@ namespace NpcSync
 			// Ours that a friend's game takes on while ours is stopped go the same way (PauseHandOff).
 			std::vector<std::uint32_t> released;
 			const auto                 handOver = [&](std::uint32_t a_id, HandOffClaim::Kind a_kind, std::uint32_t a_for) {
+				SayHeldBuild(a_id);
 				owners.erase(a_id);
 				owned.erase(a_id);
 				sentGear.erase(a_id);
@@ -1332,6 +1336,7 @@ namespace NpcSync
 						continue;
 					}
 					saidPlaced(it->first);
+					SayHeldBuild(it->first);
 					hold.Forget(it->first);
 					released.push_back(it->first);
 					letGoAt[it->first] = a_now;
@@ -1384,6 +1389,7 @@ namespace NpcSync
 		{
 			std::vector<std::uint32_t> released;
 			for (const auto& [id, track] : owned) {
+				SayHeldBuild(id);
 				owners.erase(id);
 				released.push_back(id);
 			}
@@ -1603,12 +1609,35 @@ namespace NpcSync
 			}
 		}
 
+		// We let a robot go whose build was held back for the robot workbench: its parts as they are now go ahead of the release,
+		// while the server still has us running it. Read off its reference, which keeps them when it is unloaded.
+		void SayHeldBuild(std::uint32_t a_id)
+		{
+			const auto last = sentGear.find(a_id);
+			if (!benchHold.Holds(a_id) || last == sentGear.end()) {
+				return;
+			}
+			const auto local = LocalId(a_id);
+			auto       mods = Equipment::ReadActorMods(local != 0 ? SaveGuard::LookUp<RE::Actor>(local) : nullptr).value_or(std::vector<Protocol::ItemMod>{});
+			if (!benchHold.LastWord(a_id, mods)) {
+				return;
+			}
+			REX::INFO("NpcSync: {:08X}, which we let go, has another build of {} mods than we said: said to the others first", a_id, mods.size());
+			auto report = last->second;
+			report.modsRead = report.modsChanged = true;
+			report.actorMods = std::move(mods);
+			outgoing.push_back({ Protocol::Encode(report, Protocol::MessageType::kReportNpcEquipment), true });
+			++gearSent;
+		}
+
 		// Reports the gear of the NPCs we run whenever it changes (and once when we start running one).
 		void SendOwnedGear()
 		{
 			if (GamePaused()) {
 				return;
 			}
+			const auto bench = OpenMenus::TimesOf(OpenMenus::Menu::kRobotMod);
+			const bool browsing = ActorMods::Browsing(bench.open, bench.openedAt, bench.closedAt, worldLoadedAt, Clock::now());
 			for (const auto& [id, track] : owned) {
 				const auto actor = LoadedActor(id);
 				// A dead one is reported once (it may have died before its first report), then left alone.
@@ -1637,7 +1666,7 @@ namespace NpcSync
 				if (auto mods = Equipment::ReadActorMods(actor)) {
 					const auto work = modWork.find(id);
 					const bool open = !IsOurCompanion(actor) && work != modWork.end() && !work->second.Check(*mods);
-					const auto said = ActorMods::Say(open, runBuilds[id], *mods);
+					const auto said = benchHold.Say(browsing, id, open, runBuilds[id], *mods);
 					if (said.changed) {
 						REX::INFO("NpcSync: {:08X}, which we run, has another build of {} mods now: said to the others", id, mods->size());
 						if (work != modWork.end()) {
@@ -3561,6 +3590,11 @@ namespace NpcSync
 		localId = a_id;
 	}
 
+	void OnWelcome(std::uint64_t a_sessionId)
+	{
+		benchHold.Welcome(a_sessionId);
+	}
+
 	std::uint32_t LocalPlayer()
 	{
 		return localId;
@@ -4275,6 +4309,8 @@ namespace NpcSync
 
 	void OnGameLoaded()
 	{
+		benchHold.Loaded();
+		worldLoadedAt = Clock::now();
 		keptApart.clear();
 		questHold.Clear();
 		questPutBack.Loaded();

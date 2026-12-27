@@ -19,6 +19,8 @@ namespace NpcSync
 
 	// Our player ID once welcomed, 0 otherwise.
 	void SetLocalPlayer(std::uint32_t a_id);
+	// Let into a session (Welcome::sessionId): the same as before, or another.
+	void OnWelcome(std::uint64_t a_sessionId);
 	[[nodiscard]] std::uint32_t LocalPlayer();
 
 	void ApplyOwners(const std::vector<Protocol::ActorOwner>& a_owners);
