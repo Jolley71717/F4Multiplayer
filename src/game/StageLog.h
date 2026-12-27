@@ -997,6 +997,18 @@ namespace StageLog
 
 		[[nodiscard]] std::size_t Size() const { return count; }
 
+		// The quests with stages waiting, by form id.
+		[[nodiscard]] std::vector<std::uint32_t> Quests() const
+		{
+			std::vector<std::uint32_t> ids;
+			for (const auto& [id, entry] : quests) {
+				if (!entry.stages.empty()) {
+					ids.push_back(id);
+				}
+			}
+			return ids;
+		}
+
 		// The starts given up on at the last poll, the rest of their quests' stages dropped (FailedStart).
 		[[nodiscard]] const std::vector<FailedStart>& FailedStarts() const { return failedStarts; }
 
