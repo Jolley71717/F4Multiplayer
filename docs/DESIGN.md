@@ -1255,8 +1255,9 @@ so first, and its next state says it is back:
   - *Parts only looked at.* The robot workbench puts the part under the cursor on the robot itself, so each part a player
     looks at reads as a new build: 8 were said in 6 minutes of looking through Ada's, and friends saw most of them as a
     rebuild. While its menu (`RobotModMenu`) is open, and for a second after, the game that runs the robot says the build
-    it said last (`ActorMods::BenchHold`), and then what the robot is, once, if it is another. When it stops running the
-    robot before that, its parts as they are go ahead of the release. If they can't be said (the session dropped, or
+    it said last (`ActorMods::BenchHold`), and then what the robot is, once, if it is another. Nor is the rest of its gear
+    said meanwhile, once a part was looked at: an arm brings its weapon, and the two go together. When it stops running the
+    robot before that, its parts and gear as they are go ahead of the release. If they can't be said (the session dropped, or
     another game was given the robot first), that is owed: the next run of it in the same session and world begins from
     the build said last, so the change is still said as the player's. A load ends it, for the robot is as it was saved,
     and a menu opened in the world before holds nothing in the new one.

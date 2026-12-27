@@ -1609,8 +1609,26 @@ namespace NpcSync
 			}
 		}
 
+		// What an NPC of ours wears, and what its game rolled besides (0.25.0, RolledGear.h): the armor and weapons it carries and
+		// the mods on what it wears, so a friend's copy is made to match. Not for a dead one (its corpse is the shared loot's) or
+		// one with nothing at all yet (an inventory the engine hasn't filled would strip every copy of its roll).
+		Protocol::NpcEquipment ReadOwnGear(std::uint32_t a_id, RE::Actor* a_actor)
+		{
+			Protocol::NpcEquipment report{ 0, a_id, Equipment::Read(a_actor) };
+			if (!a_actor->IsDead(false)) {
+				if (auto carried = Equipment::ReadCarried(a_actor); carried && report.items.size() < Protocol::MAX_EQUIPMENT && (!report.items.empty() || !carried->empty())) {
+					report.rolledRead = true;
+					report.carried = std::move(*carried);
+					report.mods = Equipment::ReadMods(a_actor);
+					report.counts = Equipment::ReadCounts(a_actor);  // a friend's copy holds no more of a throwable than ours
+				}
+			}
+			return report;
+		}
+
 		// We let a robot go whose build was held back for the robot workbench: its parts as they are now go ahead of the release,
-		// while the server still has us running it. Read off its reference, which keeps them when it is unloaded.
+		// while the server still has us running it. Read off its reference, which keeps them when it is unloaded, with the
+		// gear it has now: a new arm goes with its weapon. The last report's where its gear can't be read.
 		void SayHeldBuild(std::uint32_t a_id)
 		{
 			const auto last = sentGear.find(a_id);
@@ -1618,12 +1636,17 @@ namespace NpcSync
 				return;
 			}
 			const auto local = LocalId(a_id);
-			auto       mods = Equipment::ReadActorMods(local != 0 ? SaveGuard::LookUp<RE::Actor>(local) : nullptr).value_or(std::vector<Protocol::ItemMod>{});
+			const auto actor = local != 0 ? SaveGuard::LookUp<RE::Actor>(local) : nullptr;
+			auto       mods = Equipment::ReadActorMods(actor).value_or(std::vector<Protocol::ItemMod>{});
 			if (!benchHold.LastWord(a_id, mods)) {
 				return;
 			}
 			REX::INFO("NpcSync: {:08X}, which we let go, has another build of {} mods than we said: said to the others first", a_id, mods.size());
 			auto report = last->second;
+			if (auto now = ReadOwnGear(a_id, actor); now.rolledRead) {
+				now.frame = report.frame;
+				report = std::move(now);
+			}
 			report.modsRead = report.modsChanged = true;
 			report.actorMods = std::move(mods);
 			outgoing.push_back({ Protocol::Encode(report, Protocol::MessageType::kReportNpcEquipment), true });
@@ -1644,18 +1667,8 @@ namespace NpcSync
 				if (!actor || (actor->IsDead(false) && sentGear.contains(id))) {
 					continue;
 				}
-				Protocol::NpcEquipment report{ 0, id, Equipment::Read(actor) };
-				// What its game rolled besides (0.25.0, RolledGear.h): the armor and weapons it carries and the mods on what it
-				// wears, so a friend's copy is made to match. Not for a dead one (its corpse is the shared loot's) or one with
-				// nothing at all yet (an inventory the engine hasn't filled would strip every copy of its roll).
-				if (!actor->IsDead(false)) {
-					if (auto carried = Equipment::ReadCarried(actor); carried && report.items.size() < Protocol::MAX_EQUIPMENT && (!report.items.empty() || !carried->empty())) {
-						report.rolledRead = true;
-						report.carried = std::move(*carried);
-						report.mods = Equipment::ReadMods(actor);
-						report.counts = Equipment::ReadCounts(actor);  // a friend's copy holds no more of a throwable than ours
-					}
-				}
+				auto             report = ReadOwnGear(id, actor);
+				ActorMods::Said said;
 				// The mods on the NPC itself (a robot's parts from the robot workbench), and the frame it is in: a change to
 				// either is reported as a change of its gear is. Not while our own work to give our copy the session's build
 				// is open (taken over before it was given): those parts are nobody's build, and the session's stands
@@ -1666,7 +1679,7 @@ namespace NpcSync
 				if (auto mods = Equipment::ReadActorMods(actor)) {
 					const auto work = modWork.find(id);
 					const bool open = !IsOurCompanion(actor) && work != modWork.end() && !work->second.Check(*mods);
-					const auto said = benchHold.Say(browsing, id, open, runBuilds[id], *mods);
+					said = benchHold.Say(browsing, id, open, runBuilds[id], *mods);
 					if (said.changed) {
 						REX::INFO("NpcSync: {:08X}, which we run, has another build of {} mods now: said to the others", id, mods->size());
 						if (work != modWork.end()) {
@@ -1678,6 +1691,9 @@ namespace NpcSync
 					if (said.read) {
 						report.actorMods = std::move(*mods);
 					}
+				}
+				if (benchHold.Quiet(id, sentGear.contains(id), said)) {
+					continue;  // our player is looking through its parts: its build and the weapons of it go together, afterwards
 				}
 				if (Equipment::InPowerArmor(actor)) {
 					const auto frame = Equipment::PowerArmorFrameOf(actor);

@@ -609,6 +609,47 @@ TEST("robot bench: a build the session dropped before is said in the next run of
 	}
 }
 
+TEST("robot bench: nothing of a robot's gear is reported while its parts are looked at, and all of it once after")
+{
+	// The robot as each look reads it: its build, and the weapon the part under the cursor brought.
+	struct Look
+	{
+		bool browsing;
+		Mods build;
+		int  weapon;
+	};
+	const Look                       LOOKS[] = { { false, BEFORE, 1 }, { true, BEFORE, 1 }, { true, LOOKED, 1 }, { true, LOOKED, 2 }, { true, BUILT, 3 },
+							  { true, BEFORE, 3 }, { true, BEFORE, 1 }, { true, BUILT, 3 }, { false, BUILT, 3 }, { false, BUILT, 3 }, { false, BUILT, 4 } };
+	ActorMods::BenchHold             hold;
+	std::optional<Mods>              first;
+	std::vector<std::pair<Mods, int>> sent;
+	for (const auto& look : LOOKS) {
+		const auto [said, build] = LookAt(hold, look.browsing, first, look.build);
+		if (!hold.Quiet(ROBOT, !sent.empty(), said) && (sent.empty() || sent.back() != std::pair{ build, look.weapon })) {
+			sent.emplace_back(build, look.weapon);
+		}
+	}
+	// as it was, then the build with its weapon, then a change of its gear as ever
+	CHECK((sent == std::vector<std::pair<Mods, int>>{ { BEFORE, 1 }, { BUILT, 3 }, { BUILT, 4 } }));
+}
+
+TEST("robot bench: gear is reported as ever for a robot not reported yet, one not looked at, and in the world after a load")
+{
+	ActorMods::BenchHold hold;
+	std::optional<Mods>  first;
+	CHECK(LookAt(hold, false, first, BEFORE).first.read);
+	CHECK(!hold.Quiet(ROBOT, true, LookAt(hold, true, first, BEFORE).first));
+	const auto held = LookAt(hold, true, first, LOOKED).first;
+	CHECK(hold.Quiet(ROBOT, true, held));
+	CHECK(!hold.Quiet(ROBOT, false, held));
+	CHECK(!hold.Quiet(OTHER, true, held));
+	CHECK(!hold.Quiet(ROBOT, true, { .read = true, .changed = true }));
+	CHECK(!LookAt(hold, true, first, BEFORE).first.changed);
+	CHECK(hold.Quiet(ROBOT, true, held));  // the last part's weapon is still on it
+	hold.Loaded();
+	CHECK(!hold.Quiet(ROBOT, true, held));
+}
+
 TEST("robot bench: the builds held are bounded; one more is said as it comes")
 {
 	ActorMods::BenchHold hold;

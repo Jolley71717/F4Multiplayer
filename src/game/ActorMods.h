@@ -10,6 +10,7 @@
 #include <optional>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -315,11 +316,15 @@ namespace ActorMods
 		// What our game says of a robot it runs, with a_now to be sent (a held one is made the build said last).
 		Said Say(bool a_browsing, std::uint32_t a_refId, bool a_open, std::optional<std::vector<Mod>>& a_first, std::vector<Mod>& a_now)
 		{
+			if (!a_browsing) {
+				looked.clear();
+			}
 			if (const auto it = held.find(a_refId); it != held.end() && !a_first) {
 				a_first = it->second;
 			}
 			if (a_browsing && a_first && !a_now.empty() && !SessionBuilds::Same(*a_first, a_now) && (held.contains(a_refId) || held.size() < MAX_HELD)) {
 				held.insert_or_assign(a_refId, *a_first);
+				looked.insert(a_refId);
 				a_now = *a_first;
 			} else if (!a_now.empty()) {
 				held.erase(a_refId);
@@ -342,18 +347,32 @@ namespace ActorMods
 
 		[[nodiscard]] bool Holds(std::uint32_t a_refId) const { return held.contains(a_refId); }
 
+		// Whether nothing at all is reported of a robot now, its gear neither: an arm brings its weapon, so a report of the gear
+		// with the build said last would give the copy a weapon its parts don't have. For as long as the menu holds once a part
+		// was looked at, for the cursor back on the robot's own part leaves the last one's weapon a moment. Only one reported
+		// before (a_reported), and never what Say said is a change (a_said).
+		[[nodiscard]] bool Quiet(std::uint32_t a_refId, bool a_reported, Said a_said) const
+		{
+			return a_reported && !a_said.changed && (held.contains(a_refId) || looked.contains(a_refId));
+		}
+
 		// Let into a session: what is owed is another one's unless it is the one from before.
 		void Welcome(std::uint64_t a_session)
 		{
 			if (std::exchange(session, a_session) != a_session) {
-				held.clear();
+				Loaded();
 			}
 		}
 		// Another world: its robots are as it was saved.
-		void Loaded() { held.clear(); }
+		void Loaded()
+		{
+			held.clear();
+			looked.clear();
+		}
 
 	private:
 		std::unordered_map<std::uint32_t, std::vector<Mod>> held;
+		std::unordered_set<std::uint32_t>                   looked;  // held at some time since the menu opened
 		std::uint64_t                                       session = 0;
 	};
 }
