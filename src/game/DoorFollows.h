@@ -56,9 +56,12 @@ namespace DoorFollows
 	inline constexpr std::array DOORS{
 		// V81_00_Intro 55 (OpenGearDoor plays "Stage2" on its alias VaultDoor). The poses: the rig, 2026-11-25 (`openstate`).
 		Door{ StageRules::File::kFallout4, 0x000B8464, 55, 1000, 0x000A9B71, "Stage2", { 3535, -5326, 386, 776 }, { 3586, -5379, 330, 810 }, "Vault 81's gear door" },
+		// DLC03_V118_Intro 100 (OpenGearDoor plays "Stage2" on its alias VaultDoor). 300 ends the talk at the front desk, inside. The
+		// poses: the rig, 2026-12-27 (`openstate`).
+		Door{ StageRules::File::kCoast, 0x0003389A, 100, 300, 0x000338E0, "Stage2", { -974, -303, 306, 776 }, { -1027, -354, 250, 810 }, "Vault 118's gear door" },
 	};
 
-	inline constexpr float POSE_NEAR = 12.0f;  // the two poses are 34 to 56 apart in each number
+	inline constexpr float POSE_NEAR = 12.0f;  // the two poses of either door are 34 to 56 apart in each number
 
 	inline bool At(const Pose& a_is, const Pose& a_pose)
 	{

@@ -53,6 +53,7 @@ namespace StageNeedsRef
 		// ... and its 300, the end of the talk with the fusion cores, whose script sets 55.
 		Row{ StageRules::File::kFallout4, 0x000B8464, 300, 55, 0x000A9B71, 0, "Vault 81's gear door" },
 		// DLC03_V118_Intro 100 opens Vault 118's the same way (its alias VaultDoor finds DLC03_V118GearDoorRef). No stage sets it.
+		// ScriptDoors takes it from a friend first, and waits for the door too: this row is for DoorFollows' rule, that each door's stage waits.
 		Row{ StageRules::File::kCoast, 0x0003389A, 100, 100, 0x000338E0, 0x000054D9, "Vault 118's gear door" },
 	};
 

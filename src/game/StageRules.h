@@ -10747,6 +10747,62 @@ namespace StageRules
 		return plan;
 	}
 
+	// The same past the quest's end: 200 was done here with the 0 that a friend's yes left, so neither of its two log entries ran
+	// (0 with 180 done throws the player out, 1 starts what follows for a member) and nothing for a member ever began. Every
+	// script that writes the 0 sets 180 first, so with 150 done and 180 not, the 0 can only be the line that never ran here.
+	struct PastJoining
+	{
+		bool  accepted = false;    // its 150 is done
+		bool  refused = false;     // its 180 is: a refusal, or an Institute NPC's death
+		bool  ended = false;       // its 200 is. Whether it runs still says nothing: 200 completes it, but its Stop() runs only with 5 done
+		float joined = 0.0f;       // PlayerInstitute_Joined
+		bool  kickedOut = false;   // InstKickOut has run, or the Institute is the player's enemy
+		bool  followed = false;    // one of the Institute's own quests after it has run (FOLLOWS)
+		bool  against = false;     // an ending against the Institute has begun or is over (AGAINST)
+	};
+	enum class Missed : std::uint8_t
+	{
+		kNothing,
+		kMark,   // the global alone
+		kStart,  // and what 200 starts for a member (STARTS)
+	};
+	// What the global and MQ207 alone say, asked first: every poll asks, for as long as a player who refused or was thrown out
+	// keeps the 0, and the rest walks the stages of a dozen quests.
+	constexpr bool MayHaveMissed(bool a_accepted, bool a_refused, bool a_ended, float a_joined)
+	{
+		return a_joined == 0.0f && a_ended && a_accepted && !a_refused;
+	}
+	constexpr Missed MissedJoining(const PastJoining& a_facts)
+	{
+		if (!MayHaveMissed(a_facts.accepted, a_facts.refused, a_facts.ended, a_facts.joined) || a_facts.kickedOut) {
+			return Missed::kNothing;
+		}
+		return a_facts.followed || a_facts.against ? Missed::kMark : Missed::kStart;
+	}
+	// Fallout4.esm. In the order 200 starts them.
+	inline constexpr std::uint32_t INST_KICK_OUT = 0x16D036;
+	inline constexpr std::uint32_t STARTS[] = {
+		0x0E2058,  // Inst301, Synth Retention: it puts the player into the Institute's faction itself
+		0x1ED4FA,  // InstituteTeleportEffects
+	};
+	inline constexpr std::uint32_t FOLLOWS[] = {
+		0x0E2058,  // Inst301
+		0x0A8258,  // Inst302
+		0x02B4E9,  // Inst303
+		0x15BD39,  // InstMassFusion
+		0x174029,  // Inst307Fight
+	};
+	inline constexpr std::uint32_t AGAINST[] = {
+		0x0229EE,  // MQ302, The Nuclear Option, and each faction's part of it
+		0x10C64B,  // MQ302BoS
+		0x10C64A,  // MQ302Min
+		0x10C64C,  // MQ302RR
+		0x0DDFDB,  // Min301
+		0x0BDB04,  // MinDefendCastle: the Institute attacks the Castle
+		0x0FDC8C,  // BoS303: it starts InstKickOut
+		0x173ED9,  // BoS304: it starts MQ302
+	};
+
 	// Whether a global's value here is this game's word for the others. a_zeroDone: the row's zeroNeeds stage is done here.
 	constexpr bool Says(const Carried& a_row, float a_value, bool a_zeroDone)
 	{

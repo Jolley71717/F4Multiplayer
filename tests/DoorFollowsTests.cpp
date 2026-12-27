@@ -56,6 +56,8 @@ TEST("door follows: every door here is one its stage waits for, and its two pose
 		CHECK(!DoorFollows::At(door.closed, door.open));
 		CHECK(!DoorFollows::At(door.open, door.closed));
 		CHECK(!door.opening.empty());
+		// A gear door rolls down and away as it opens: both measured so, lower and wider.
+		CHECK((door.open.z < door.closed.z && door.open.radius > door.closed.radius));
 	}
 }
 
@@ -184,6 +186,33 @@ TEST("door follows: Vault 81's door stands open once 55 is done, or 1000 with 55
 		game.For(Watch::SETTLE + 1s);
 		CHECK(game.acts == (lost ? std::vector{ Act::kPlay } : std::vector<Act>{}));
 	}
+}
+
+TEST("door follows: Vault 118's door stands open once 100 or 300 is done, and each door is told by its own poses")
+{
+	REQUIRE(DoorFollows::DOORS.size() == 2);
+	const auto& door = DoorFollows::DOORS[1];
+	const auto  opens = [&](std::initializer_list<std::uint16_t> a_done) {
+        return DoorFollows::StandsOpen(door, [&](std::uint16_t a_stage) { return std::ranges::find(a_done, a_stage) != a_done.end(); });
+	};
+	CHECK(door.file == StageRules::File::kCoast);
+	CHECK(opens({ 5, 10, 15, 100 }));
+	CHECK(opens({ 200, 300 }));
+	CHECK(!opens({ 5, 10, 15, 21 }));
+
+	Watch      watch;
+	auto       now = Clock::time_point{} + 1h;
+	const auto plays = [&](const Pose& a_pose) {
+		int times = 0;
+		for (const auto end = now + 20s; now < end; now += STEP) {
+			times += watch.See(1, { .done = true, .pose = a_pose }, now) == Act::kPlay ? 1 : 0;
+		}
+		return times;
+	};
+	CHECK(plays(OPEN) == 0);  // Vault 81's: at neither of its own
+	CHECK(plays(SHUT) == 0);
+	CHECK(plays(door.open) == 0);
+	CHECK(plays(door.closed) == 1);
 }
 
 TEST("door follows: a load judges every door anew, and a door that isn't in the list is nothing")

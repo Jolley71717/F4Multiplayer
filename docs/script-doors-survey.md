@@ -205,7 +205,7 @@ stage below is one-way, done once.
 | FFGoodneighbor01MemorySequence | 3 | the memory den's set pieces |
 | COMCurieQuest, CZ, MS07Intro | 2, 1, 1 | companions (Curie, Cait) and Nick's intro |
 | DLC03MQ06_NukeHandling, DLC03MQ06_WindFarmHandling | 2, 2 | Far Harbor's ending |
-| DLC03_V118_Intro, DLC03_V118_PearlHiring | 1, 1 | Vault 118's intercom (makes the player talk) and Pearl's elevator, part of the shared DLC03_V118_Quest |
+| DLC03_V118_Intro, DLC03_V118_PearlHiring | 1, 1 | Vault 118's intercom (makes the player talk) and Pearl's elevator. The Intro's 100, the gear door, isn't part of the shared DLC03_V118_Quest, as first written here: ScriptDoors has it since the rig found the friend's door shut (2026-12-27) |
 | REObjectKMK02, UFOCrashQuest | 3, 2 | random encounters, each player's own |
 
 ### ALREADY SHARED
