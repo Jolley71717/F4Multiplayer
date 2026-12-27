@@ -4051,7 +4051,10 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, LairDoors.h, 
   out and no open state where we read none (`DoorShare::Heard`), so nothing goes back. A friend's live report refused as it came (their stand-in more than 1500 from the door, or
   not placed yet: right after a welcome or their loading screen) is kept, the latest of each door, and offered again every
   500 ms for up to 60 s (`DoorShare::Refused`; `refusedDoors=` kept / taken later / given up): the server kept it, and
-  nothing else would bring it here again before a world state;
+  nothing else would bring it here again before a world state. While an unlock of ours waits to be said, a friend's
+  older word that the door is locked isn't taken (`DoorShare::KeepsOurUnlock`, `unlocksKept=`). A press on a lock that
+  stays locked is said to nobody (`DoorShare::StaysLocked`, `pressesUnsaid=`): it locked the door again for a friend it
+  was open for. A lock that is put on while we watch it is a change and is said, near the door as any other;
 - a door only a quest stage opens (Vault 114's gear door): the stage is shared (ScriptDoors).
 - the invisible wall in a doorway that a script takes down with the door (src/game/BlockerShare.h): a plugin's
   CollisionMarker (base 00000021) that a friend's game disabled is disabled here too, one way only (a wall put back up
