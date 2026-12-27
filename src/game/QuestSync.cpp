@@ -1596,7 +1596,7 @@ namespace QuestSync
 			const auto object = also && also->is<RE::BSScript::Object>() ? RE::BSScript::get<RE::BSScript::Object>(*also) : nullptr;
 			// GameScript::HandlePolicy::GetHandleForObject (+109A4F0): a form's handle is 0xFFFF << 32 | its form ID.
 			const auto handle = object ? static_cast<std::uint64_t>(object->GetHandle()) : 0;
-			const auto comment = (handle >> 32) == 0xFFFF ? RE::TESForm::GetFormByID<RE::TESObjectREFR>(static_cast<std::uint32_t>(handle)) : nullptr;
+			const auto comment = (handle >> 32) == 0xFFFF ? SaveGuard::LookUp<RE::TESObjectREFR>(static_cast<std::uint32_t>(handle)) : nullptr;
 			if (comment && comment->IsDisabled()) {
 				comment->Enable(false);
 			}
