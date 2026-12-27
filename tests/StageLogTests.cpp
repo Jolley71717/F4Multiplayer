@@ -223,6 +223,49 @@ TEST("stage log: a stage set from another player is known, in order, once")
 	CHECK(StageLog::NewlyDone(known, { 5, 10, 20, 30, 40 }).empty());
 }
 
+TEST("stage log: a stage set here from a friend's is not newly done here, whether a look reads the quest before the console has run it or not")
+{
+	const auto t = Start();
+	for (const bool between : { false, true }) {
+		StageLog::Stages  known{ 10 };
+		StageLog::SetHere setHere;
+		const auto        look = [&](StageLog::Stages a_done, auto a_after) {
+			auto fresh = StageLog::NewlyDone(known, std::move(a_done));
+			setHere.TakeOut(1, fresh, known, t + a_after);
+			return fresh;
+		};
+		StageLog::Insert(known, 15);
+		setHere.Note(1, 15, t);
+		if (between) {
+			CHECK(look({ 10 }, 100ms).empty());
+			CHECK((look({ 10, 12 }, 200ms) == StageLog::Stages{ 12 }));  // another's own stage meanwhile is as new as ever
+		}
+		CHECK((look({ 10, 12, 15, 20 }, 300ms) == (between ? StageLog::Stages{ 20 } : StageLog::Stages{ 12, 20 })));  // what its script set is new
+		// Seen done, it is no longer waited for: the quest reset and played again here is this game's.
+		CHECK(look({}, 400ms).empty());
+		CHECK((look({ 15 }, 500ms) == StageLog::Stages{ 15 }));
+	}
+}
+
+TEST("stage log: a friend's stage the console never set is forgotten after a while, another quest's stage is no matter, and a load forgets all")
+{
+	const auto        t = Start();
+	StageLog::SetHere setHere;
+	const auto        left = [&](std::uint32_t a_quest, auto a_after) {
+		StageLog::Stages fresh{ 15 };
+		setHere.TakeOut(a_quest, fresh, { 15 }, t + a_after);
+		return fresh.size();
+	};
+	setHere.Note(1, 15, t);
+	CHECK(left(2, 1s) == 1);
+	CHECK(left(1, StageLog::SetHere::KEPT) == 1);
+	setHere.Note(1, 15, t);
+	CHECK(left(1, StageLog::SetHere::KEPT - 1ms) == 0);
+	setHere.Note(1, 15, t);
+	setHere.Clear();
+	CHECK(left(1, 1s) == 1);
+}
+
 TEST("stage log: a quest is finished only once it is completed and stopped")
 {
 	CHECK(!StageLog::Finished(0));

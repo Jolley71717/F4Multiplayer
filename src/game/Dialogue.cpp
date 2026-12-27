@@ -110,7 +110,9 @@ namespace Dialogue
 		std::uint32_t       activatedRef = 0;  // what our player activated last, and when
 		Clock::time_point   activatedAt{};
 
-		ForeignScene::Starts starts;  // what began the scene our player is in
+		ForeignScene::Starts        starts;  // what began the scene our player is in
+		ForeignScene::Starts::Began sceneBegan;  // ... as of the last look
+		ForeignScene::Stays         stays;
 
 		// When our player last used something a_quest holds (one of its aliases' references), if that was the last thing used.
 		std::optional<Clock::time_point> PressedOf(RE::TESQuest* a_quest)
@@ -163,19 +165,23 @@ namespace Dialogue
 			facts.talking = talk.Update(facts.menu, activated);
 			const auto scene = PlayerScene();
 			const auto quest = scene ? scene->parentQuest : nullptr;
-			facts.friendBegan = starts.ByFriend(scene ? scene->GetFormID() : 0, quest ? quest->GetFormID() : 0, PressedOf(quest), Clock::now());
+			sceneBegan = starts.Look(scene ? scene->GetFormID() : 0, quest ? quest->GetFormID() : 0, PressedOf(quest), Clock::now());
+			facts.friendBegan = sceneBegan.ByFriend();
 			if (!scene) {
 				return facts;
 			}
 			facts.scene = scene->GetFormID();
 			facts.shared = scene->parentQuest && QuestSync::SharesHere(scene->parentQuest);
 			const auto lists = RE::ProcessLists::GetSingleton();
-			if (!facts.shared || facts.talking || !lists) {
+			if (!facts.shared || !lists) {
 				return facts;
 			}
 			facts.playerTalk = facts.menu || HasFlag(scene, RE::BGSScene::FLAG::kPlayerDialogue);
 			facts.endsQuest = HasFlag(scene, RE::BGSScene::FLAG::kStopQuestOnEnd);
 			facts.anyNpc = CastsNpc(scene);
+			if (facts.talking) {
+				return facts;
+			}
 			const auto me = NpcSync::LocalPlayer();
 			for (const auto& handle : lists->highActorHandles) {
 				const auto ptr = handle.get();
@@ -216,6 +222,10 @@ namespace Dialogue
 				return;  // out of any scene a moment ago: nothing to look at
 			}
 			const auto verdict = foreign.Update(SceneNow(now), now);
+			if (const auto why = stays.Update(sceneFacts, sceneBegan, now)) {
+				REX::INFO("Dialogue: scene {:08X} is our player's talk and stays, though a friend's stage of its quest was set here moments before it began: {}",
+					sceneFacts.scene, *why);
+			}
 			if (verdict != ForeignScene::Verdict::kStop) {
 				return;
 			}
@@ -538,6 +548,11 @@ namespace Dialogue
 	void OnOwnStage(std::uint32_t a_quest)
 	{
 		starts.OwnStage(a_quest, Clock::now());
+	}
+
+	void OnStageInDoubt(std::uint32_t a_quest, bool a_doubt)
+	{
+		starts.Doubt(a_quest, a_doubt);
 	}
 
 	void ForgetStages()

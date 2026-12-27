@@ -1885,36 +1885,39 @@ TEST("sim quests: the host's talk at Vault 81's intercom and the vault door it o
 TEST("sim quests: a friend beside the host at Vault 81's intercom is caught up on the stage that starts the talk: their copy of it is stopped, and the stages up to the door go through")
 {
 	constexpr std::uint32_t INTERCOM_TALK = 0x000B8583;
-	Session s;
-	auto&   host = s.Host();
-	auto&   bob = s.Player("Bob");
-	GiveQuests({ &host, &bob });
-	auto talk = AtVault81Door();
-	talk.startsScene = { { 15, { INTERCOM_TALK, V81 } } };
-	talk.quiet.insert({ 0 });
-	auto before = talk;
-	before.done.clear();
-	before.current = 0;
-	host.GiveQuest(V81, talk);
-	bob.GiveQuest(V81, before);
-	host.Quests().thingTalks = { INTERCOM_TALK };
-	bob.Quests().thingTalks = { INTERCOM_TALK };
-	REQUIRE(host.Join());
-	REQUIRE(bob.Join());
-	Settled(s);
+	for (const bool late : { false, true }) {  // whether his game looks at the quest before the console has run the stage
+		Session s;
+		auto&   host = s.Host();
+		auto&   bob = s.Player("Bob");
+		GiveQuests({ &host, &bob });
+		auto talk = AtVault81Door();
+		talk.startsScene = { { 15, { INTERCOM_TALK, V81 } } };
+		talk.quiet.insert({ 0 });
+		auto before = talk;
+		before.done.clear();
+		before.current = 0;
+		host.GiveQuest(V81, talk);
+		bob.GiveQuest(V81, before);
+		host.Quests().thingTalks = { INTERCOM_TALK };
+		bob.Quests().thingTalks = { INTERCOM_TALK };
+		bob.Quests().consoleLate = late;
+		REQUIRE(host.Join());
+		REQUIRE(bob.Join());
+		Settled(s);
 
-	Reach(host, V81, { 20, 30, 40, 100 });  // the host has had the talk, and takes on the errand
-	s.PlayFor(20s);
-	CHECK(bob.Quests().talksStopped == 1);
-	CHECK(bob.Quests().PlayerScene() == 0);
-	CHECK(!bob.Quests().talking);
-	CHECK((Order(bob, V81) == std::vector<std::uint16_t>{ 10, 15, 20, 30, 40, 100 }));
-	Reach(host, V81, { 200, 300, 55 });
-	s.PlayFor(20s);
-	CHECK(bob.Quests().Has(V81, 300));
-	CHECK(bob.Quests().Has(V81, 55));  // the door
-	CHECK(bob.Quests().WaitingCount() == 0);
-	CHECK(host.Quests().talksStopped == 0);
+		Reach(host, V81, { 20, 30, 40, 100 });  // the host has had the talk, and takes on the errand
+		s.PlayFor(20s);
+		CHECK(bob.Quests().talksStopped == 1);
+		CHECK(bob.Quests().PlayerScene() == 0);
+		CHECK(!bob.Quests().talking);
+		CHECK((Order(bob, V81) == std::vector<std::uint16_t>{ 10, 15, 20, 30, 40, 100 }));
+		Reach(host, V81, { 200, 300, 55 });
+		s.PlayFor(20s);
+		CHECK(bob.Quests().Has(V81, 300));
+		CHECK(bob.Quests().Has(V81, 55));  // the door
+		CHECK(bob.Quests().WaitingCount() == 0);
+		CHECK(host.Quests().talksStopped == 0);
+	}
 }
 
 TEST("sim quests: a player who starts the talk at Vault 81's intercom by their own play keeps it, whatever came from the friend just before")
@@ -1942,6 +1945,41 @@ TEST("sim quests: a player who starts the talk at Vault 81's intercom by their o
 	s.PlayFor(20s);
 	CHECK(bob.Quests().talksStopped == 0);
 	CHECK(bob.Quests().PlayerScene() == INTERCOM_TALK);
+}
+
+TEST("sim quests: a player whose own stage starts the talk within moments of a friend's stage keeps it, though nobody can say at first whose stage it was")
+{
+	constexpr std::uint32_t INTERCOM_TALK = 0x000B8583;
+	for (const bool late : { false, true }) {
+		Session s;
+		auto&   host = s.Host();
+		auto&   bob = s.Player("Bob");
+		GiveQuests({ &host, &bob });
+		auto talk = AtVault81Door();
+		talk.done.clear();
+		talk.current = 0;
+		talk.started = true;
+		host.GiveQuest(V81, talk);
+		bob.GiveQuest(V81, talk);
+		bob.Quests().thingTalks = { INTERCOM_TALK };
+		bob.Quests().consoleLate = late;
+		REQUIRE(host.Join());
+		REQUIRE(bob.Join());
+		Settled(s);
+		host.Stage(V81, 10);
+		for (int i = 0; i < 40 && !bob.Quests().Has(V81, 10); ++i) {
+			s.PlayFor(100ms);
+		}
+		REQUIRE(bob.Quests().Has(V81, 10));
+		s.PlayFor(500ms);
+		bob.Stage(V81, 15);
+		s.PlayFor(1s);
+		bob.Quests().EnterScene(INTERCOM_TALK, V81);  // the stage's script gets to it a moment later
+		s.PlayFor(20s);
+		CHECK(bob.Quests().talksStopped == 0);
+		CHECK(bob.Quests().PlayerScene() == INTERCOM_TALK);
+		CHECK(host.Quests().Has(V81, 15));  // and it is reported
+	}
 }
 
 TEST("sim quests: a friend away from Vault 81 while the host plays the whole of its first quest has 55 and all after it wait for the door, and set in order once it is loaded")

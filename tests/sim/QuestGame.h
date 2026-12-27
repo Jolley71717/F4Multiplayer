@@ -273,6 +273,7 @@ namespace Sim
 		// Scenes that are a talk with a thing: they open the dialogue menu, and no NPC has a part in them.
 		std::set<std::uint32_t> thingTalks;
 		std::uint32_t           talksStopped = 0;  // Dialogue's StopForeignScene
+		bool                    consoleLate = false;  // a look at the quests falls between a friend's stage being set here and the console running it
 		// The scene the player is in, if a friend's stage started it (QuestSync::SessionScene).
 		[[nodiscard]] std::uint32_t SessionScene() const { return sceneHold.SessionScene(); }
 
@@ -387,8 +388,12 @@ namespace Sim
 					CheckLock(a_inSession);
 				}
 			}
-			// The console runs what was set a moment later.
-			for (const auto& [quest, stage] : std::exchange(console, {})) {
+			// The console runs what was set a moment later: before this look at the quests, or only after it (consoleLate).
+			auto run = std::exchange(console, {});
+			if (consoleLate) {
+				std::swap(run, consoleNext);
+			}
+			for (const auto& [quest, stage] : run) {
 				Do(quest, stage);
 			}
 
@@ -462,9 +467,7 @@ namespace Sim
 					continue;
 				}
 				auto       fresh = StageLog::NewlyDone(known->second, std::move(done));
-				if (!fresh.empty()) {
-					starts.OwnStage(id, now);
-				}
+				setHere.TakeOut(id, fresh, known->second, now);
 				const auto remote = remoteStageAt.find(id);
 				const bool reaction = remote != remoteStageAt.end() && now - remote->second < SCRIPT_REACTION_WINDOW;
 				if (reaction && playerScene != 0 && playerSceneQuest == id) {
@@ -476,6 +479,10 @@ namespace Sim
 					continue;
 				}
 				fresh = quickSteps.Step(id, std::move(fresh), reaction, now);
+				if (!fresh.empty()) {
+					starts.OwnStage(id, now);
+				}
+				starts.Doubt(id, quickSteps.Has(id));
 				if (reaction || (fresh.empty() && !unstarted.Has(id))) {
 					continue;
 				}
@@ -545,6 +552,7 @@ namespace Sim
 			offers.clear();
 			warnedAt.reset();
 			remoteStageAt.clear();
+			setHere.Clear();
 			quickSteps.Clear();
 			firstReports.Clear();
 			playedBack.Clear();
@@ -577,6 +585,7 @@ namespace Sim
 			doneStages.clear();
 			knownDone.clear();
 			remoteStageAt.clear();
+			setHere.Clear();
 			quickSteps.Clear();
 			firstReports.Clear();
 			playedBack.Clear();
@@ -590,6 +599,7 @@ namespace Sim
 			warnedAt.reset();
 			locked.reset();
 			console.clear();
+			consoleNext.clear();
 			showing.clear();
 			unstarted.Clear();
 			outbox.Clear();
@@ -875,6 +885,7 @@ namespace Sim
 			if (const auto known = doneStages.find(a_id); known != doneStages.end()) {
 				StageLog::Insert(known->second, a_stage);
 			}
+			setHere.Note(a_id, a_stage, now);
 			remoteStageAt[a_id] = now;
 			quickSteps.Set(a_id, a_stage);
 			sceneHold.StageSet(a_id, now);  // its script may start a scene with the player in it: the session's
@@ -1127,10 +1138,12 @@ namespace Sim
 		std::optional<LockHeld>                             locked;
 		std::optional<Clock::time_point>                    warnedAt;
 		std::map<std::uint32_t, StageLog::Stages>           doneStages;
+		StageLog::SetHere                                   setHere;
 		std::map<std::uint32_t, bool>                       knownDone;  // last completed state seen per quest
 		std::map<std::uint32_t, Clock::time_point>          remoteStageAt;
 		std::optional<Clock::time_point>                    reportFrom;
 		std::vector<std::pair<std::uint32_t, std::uint16_t>> console;  // set, to run at the end of the poll
+		std::vector<std::pair<std::uint32_t, std::uint16_t>> consoleNext;  // ... at the end of the next (consoleLate)
 		struct Running
 		{
 			std::uint32_t     quest = 0;

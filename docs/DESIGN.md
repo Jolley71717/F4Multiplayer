@@ -5906,6 +5906,13 @@ which no NPC has a part is another game's too when a friend's stage of its quest
 player began nothing (`ForeignScene::Starts`): they used neither its speaker nor a reference one of the quest's aliases holds (the
 vault's console), and no stage of the quest was done by this game's own play in that time. It is stopped the same way. A scene
 flagged to stop its quest as it ends is left alone, or stopping it here would stop the quest in this game.
+Which stages are this game's own play is QuestSync's to say, and only what it reports counts (`Dialogue::OnOwnStage`): not one
+that a friend's stage's script set moments after it, and while the friends haven't answered whose a stage is
+(`StageLog::QuickSteps`, 5 s at most) the scene is left alone. A friend's stage is set through the console, which runs a moment
+later, so a look at the quest in between reads it without the stage: `StageLog::SetHere` keeps it for up to 30 s, until it reads
+done, or the look after that took it for this game's own play (the rig, 2026-12-26: Vault 81's 10 and 15, so the talk stayed and
+the door stayed shut). When a talk that came moments after a friend's stage of its quest stays, the log says why, once a scene
+(`ForeignScene::Stays`).
 The talk partner (`NpcSync::FindPartner`) is the engine's conversation speaker when the dialogue menu is open, the NPC the player
 activated or the nearest one only as a fallback: a forced greeting by an NPC with another standing nearer no longer claims the
 nearer one.
