@@ -537,6 +537,10 @@ namespace Rolls
 			npc->actorData.level = *a_plan.level;
 			REX::INFO("Rolls: {:08X} is level {} now (player {}'s: {}), {}", a_actor->GetFormID(), LevelOf(a_actor), a_theirs.playerId, a_theirs.level, ToughnessOf(a_actor));
 		}
+		const auto storesBefore = VendorFactionsIn(a_actor);
+		const bool storeChanges = NpcRoll::ChangesStore(
+			a_plan, [](std::uint32_t a_faction) { return std::ranges::any_of(VendorFactions(), [&](const RE::TESFaction* a_store) { return a_store->GetFormID() == a_faction; }); },
+			[&](std::uint32_t a_faction) { return std::ranges::find(storesBefore, a_faction, &NpcRoll::FactionRank::faction) != storesBefore.end(); });
 		for (const auto& entry : a_plan.add) {
 			AddToFaction(a_actor, entry.faction, entry.rank);
 			if (a_plan.vendor) {
@@ -553,8 +557,8 @@ namespace Rolls
 			}
 			++commands;
 		}
-		if (a_plan.vendor && (!a_plan.add.empty() || !a_plan.remove.empty())) {
-			ForgetVendorCache(a_actor);  // its barter menu is to see the store at once
+		if (storeChanges || (a_plan.vendor && (!a_plan.add.empty() || !a_plan.remove.empty()))) {
+			ForgetVendorCache(a_actor);  // its barter menu and its talk are to see the store at once, a recruited settler's copy's too
 		}
 		return commands;
 	}
