@@ -174,6 +174,22 @@ namespace RadiantWaits
 			return std::erase_if(waiting, [&](const Entry& a_entry) { return Same(a_entry, a_quest, a_run); }) != 0;
 		}
 
+		// The run waits because a run of ours, which it would replace, stands here (RadiantSync::Replace): only that one stands in
+		// its place. Kept through its tries.
+		void BesideOurs(std::uint32_t a_quest, const Run& a_run)
+		{
+			if (const auto it = Find(a_quest, a_run); it != waiting.end()) {
+				it->besideOurs = true;
+			}
+		}
+
+		// Its turn come: whether ours has ended meanwhile (a_running: the quest runs here), so theirs is left alone. One our player
+		// was given meanwhile still runs, and is told by RadiantRules::Replaces.
+		[[nodiscard]] bool OursEnded(std::uint32_t a_quest, const Run& a_run, bool a_running) const
+		{
+			return !a_running && std::ranges::any_of(waiting, [&](const Entry& a_entry) { return a_entry.besideOurs && Same(a_entry, a_quest, a_run); });
+		}
+
 		// Somebody joined: every run that waits gets a try, those with none left too, once its owner has sent it again for them
 		// (Heard). One it doesn't send is over (SILENT).
 		void Joined(Clock::time_point a_now)
@@ -224,6 +240,7 @@ namespace RadiantWaits
 			std::optional<Clock::time_point> heard;         // sent again by its owner last
 			bool                             out = false;   // handed out by Due, its start under way
 			bool                             away = false;  // its owner isn't here
+			bool                             besideOurs = false;  // BesideOurs
 		};
 
 		static bool Same(const Entry& a_entry, std::uint32_t a_quest, const Run& a_run)
@@ -251,6 +268,55 @@ namespace RadiantWaits
 		std::vector<Entry>                        waiting;
 		std::map<std::pair<std::uint32_t, Run>, Tell> told;  // the last each run's player was told
 	};
+
+	// ---- A death's run whose victim lives here (RadiantRules::Entry::kill) ----------------------------------------------
+
+	// Friends' runs of a death whose victim lived here when they came, until they are started or over.
+	class LivingVictims
+	{
+	public:
+		// The run's turn: whether it waits for another. a_lives: its victim lives here. The first VICTIM_WAIT for the session's
+		// word of the death; once dead, OWN_DEATH_WAIT for this game's own run of it.
+		bool Waits(std::uint32_t a_quest, const Run& a_run, bool a_lives, Clock::time_point a_now)
+		{
+			const auto it = seen.find({ a_quest, a_run });
+			if (it == seen.end()) {
+				if (a_lives) {
+					seen.emplace(std::pair{ a_quest, a_run }, Seen{ a_now, std::nullopt });
+				}
+				return a_lives;
+			}
+			if (a_lives) {
+				it->second.dead.reset();
+				return RadiantRules::VictimWaits(a_now - it->second.since);
+			}
+			if (!it->second.dead) {
+				it->second.dead = a_now;
+			}
+			return a_now - *it->second.dead < RadiantRules::OWN_DEATH_WAIT;
+		}
+
+		[[nodiscard]] bool Lived(std::uint32_t a_quest, const Run& a_run) const { return seen.contains({ a_quest, a_run }); }
+
+		void Forget(std::uint32_t a_quest, const Run& a_run) { seen.erase({ a_quest, a_run }); }
+		void Clear() { seen.clear(); }
+
+	private:
+		struct Seen
+		{
+			Clock::time_point                since;
+			std::optional<Clock::time_point> dead;
+		};
+		std::map<std::pair<std::uint32_t, Run>, Seen> seen;
+	};
+
+	// Whether the player is told that a friend's job isn't shared because it runs here with other targets: the game's own and
+	// a mod's alike, by its name (a quest without one says nothing to a player), and never of a settlement attack, which is
+	// the host's.
+	constexpr bool TellsDiffers(std::string_view a_name, bool a_attack)
+	{
+		return !a_name.empty() && !a_attack;
+	}
 
 	// ---- What the log says of a start the game refused -----------------------------------------------------------------
 
