@@ -3257,7 +3257,7 @@ namespace Session
 		Trades::OnGameLoaded();
 		Traps::OnGameLoaded();
 		RackDisplays::OnGameLoaded();
-		NpcSync::OnGameLoaded();  // its mod calls of the world before
+		NpcSync::OnGameLoaded();  // what it kept of the world before
 		QuestWatch::OnGameLoaded();  // the loaded world's quest actors are logged afresh
 		blastCasts.Clear();
 		WeaponFire::OnGameLoaded();  // a ghost of ours a save brought comes off, once in a session

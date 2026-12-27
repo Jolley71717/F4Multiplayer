@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "Protocol.h"
+#include "game/ActorMods.h"
 #include "game/CompanionGear.h"
 #include "game/FrameUse.h"
 #include "game/OwnGear.h"
@@ -74,9 +75,16 @@ namespace Equipment
 	std::vector<Protocol::ItemMods> ReadMods(RE::Actor* a_actor);
 
 	// The mods on the actor's own reference (its BGSObjectInstanceExtra: a robot's head, arms, legs, torso, armor and paint
-	// from the robot workbench), as an item's are read (disabled ones left out). None when one of them was made at runtime
-	// (no other game has it: the list would be another robot) or there are more than the wire carries.
-	[[nodiscard]] std::optional<std::vector<Protocol::ItemMod>> ReadActorMods(RE::Actor* a_actor);
+	// from the robot workbench): those on it, and those the engine lists as disabled (parts shot off). None when one of them
+	// was made at runtime (no other game has it: the list would be another robot) or there are more than the wire carries.
+	[[nodiscard]] std::optional<ActorMods::Build> ReadActorMods(RE::Actor* a_actor);
+
+	// Attaches a mod to the actor's own reference, or takes it off, as the game's Papyrus AttachMod and RemoveMod do. The
+	// list changes there and then, and the 3D is only flagged: all the changes of one frame are one rebuild (ActorMods.h).
+	// Main thread, and only on a runtime where ActorModsKnown. False when there is no such mod here or it did not take.
+	[[nodiscard]] bool ActorModsKnown();
+	bool AttachActorMod(RE::Actor* a_actor, const Protocol::ItemMod& a_mod);
+	bool RemoveActorMod(RE::Actor* a_actor, const Protocol::ItemMod& a_mod);
 
 	// The enchantments (object effects) on the armor and guns the actor wears, for the equipped dev command: per item, how many
 	// its copy's instance data lists ("-" with no instance data) and its record's own ("+recXXXXXXXX"), then what the engine

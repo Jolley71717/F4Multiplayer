@@ -640,23 +640,70 @@ namespace Equipment
 		return out;
 	}
 
-	std::optional<std::vector<Protocol::ItemMod>> ReadActorMods(RE::Actor* a_actor)
+	std::optional<ActorMods::Build> ReadActorMods(RE::Actor* a_actor)
 	{
 		if (!a_actor || !a_actor->extraList) {
 			return std::nullopt;
 		}
 		const auto instance = a_actor->extraList->GetByType<RE::BGSObjectInstanceExtra>();
 		if (!instance || !instance->values) {
-			return std::vector<Protocol::ItemMod>{};  // nothing on it: a robot with no parts of its own, or anyone else
+			return ActorMods::Build{};  // nothing on it: a robot with no parts of its own, or anyone else
 		}
-		if (!RuntimeModsOn(*instance).empty()) {
+		ActorMods::Build build;
+		for (const auto& data : instance->GetIndexData()) {
+			if (data.objectID == 0) {
+				continue;
+			}
+			if (GearReport::MadeAtRuntime(data.objectID)) {
+				return std::nullopt;
+			}
+			(data.disabled ? build.off : build.on).push_back({ data.objectID, data.index, data.rank });
+		}
+		if (build.on.size() + build.off.size() > Protocol::MAX_ACTOR_MODS) {
 			return std::nullopt;
 		}
-		auto mods = ModsOn(*instance);
-		if (mods.size() > Protocol::MAX_ACTOR_MODS) {
-			return std::nullopt;
+		return build;
+	}
+
+	bool ActorModsKnown()
+	{
+		static const Runtime::Feature feature{ "Equipment: robots' parts", { REMOVE_EXTRA } };
+		return feature.On();
+	}
+
+	bool AttachActorMod(RE::Actor* a_actor, const Protocol::ItemMod& a_mod)
+	{
+		MainThread::Assert("Equipment::AttachActorMod");
+		const auto mod = RE::TESForm::GetFormByID<RE::BGSMod::Attachment::Mod>(a_mod.mod);
+		if (!a_actor || !a_actor->extraList || !mod) {
+			return false;
 		}
-		return mods;
+		// The whole of the native AttachMod (+1153970, ID 2253388), which passes rank 1 too: it makes the instance data anew
+		// and flags the actor's 3D itself.
+		return RE::BGSObjectInstanceExtra::AttachModToReference(*a_actor, *mod, a_mod.index, 1);
+	}
+
+	bool RemoveActorMod(RE::Actor* a_actor, const Protocol::ItemMod& a_mod)
+	{
+		MainThread::Assert("Equipment::RemoveActorMod");
+		const auto mod = RE::TESForm::GetFormByID<RE::BGSMod::Attachment::Mod>(a_mod.mod);
+		if (!a_actor || !a_actor->extraList || !mod || !ActorModsKnown()) {
+			return false;
+		}
+		const auto instance = a_actor->extraList->GetByType<RE::BGSObjectInstanceExtra>();
+		constexpr std::uint32_t NOT_FOUND = 0xFFFFFFFF;
+		if (!instance || instance->RemoveMod(mod, a_mod.index) == NOT_FOUND) {
+			return false;
+		}
+		// The rest of the native RemoveMod (+115C520, ID 2253522): the old instance data goes, it is made anew from what is
+		// left, and the 3D is flagged with the bits +11827B0 (ID 2254284) gives an actor. The native takes the mod off
+		// whatever index it is at. Ours names it, so the same paint on another part stays.
+		static const Runtime::Relocation<void (*)(RE::ExtraDataList*, std::uint8_t)> removeExtra{ REMOVE_EXTRA };
+		removeExtra(a_actor->extraList.get(), static_cast<std::uint8_t>(RE::EXTRA_DATA_TYPE::kInstanceData));
+		a_actor->extraList->CreateInstanceData(a_actor->GetObjectReference(), true);
+		constexpr auto REBUILD = static_cast<RE::RESET_3D_FLAGS>(0x37);
+		a_actor->Set3DUpdateFlag(REBUILD);
+		return true;
 	}
 
 	// Whether the actor carries at least one of the item.
