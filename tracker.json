@@ -1,7 +1,7 @@
 {
  "release": "0.41.0",
  "known_issues": [],
- "updated": "2026-12-27T10:20:14+00:00",
+ "updated": "2026-12-27T19:02:55+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -208,15 +208,6 @@
    "stage": 7,
    "note": "Shipped in 0.32.0",
    "pr": 961
-  },
-  {
-   "id": "0rv7",
-   "title": "A friend on Jet alone: their stand-in's legs run too fast for the ground it covers (mirror of the slowed-game glide)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 489
   },
   {
    "id": "0sg0k",
@@ -634,14 +625,6 @@
    "stage": 7,
    "note": "Last stuck-sound path fixed; ships in the next release",
    "pr": 301
-  },
-  {
-   "id": "2416",
-   "title": "Sim Settlements 2 with shared settlements: untested (Nexus question)",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.21.0"
   },
   {
    "id": "26qwc",
@@ -1248,15 +1231,6 @@
    "pr": 632
   },
   {
-   "id": "4vk9",
-   "title": "Encounter hollow check may miss vertibird checkpoints after a follower's load",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 463
-  },
-  {
    "id": "4w2c",
    "title": "Home Plate purchase may charge the friend: DialogueDiamondCity 64/300 set FFDiamondCity02 10 (caps taken, key and ownership given) and DialogueDiamondCity is shared",
    "kind": "bug",
@@ -1279,8 +1253,9 @@
    "title": "Radio: the hold on the host's own broadcast does not keep, it is stopped again 2-3 times a second",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Following a friend's radio, the host's own muted broadcast kept restarting and was stopped again; not known if it can be heard"
+   "stage": 5,
+   "note": "Following a friend's radio, the host's own muted broadcast kept restarting and was stopped again; not known if it can be heard",
+   "pr": 1326
   },
   {
    "id": "5393",
@@ -1835,6 +1810,23 @@
    "pr": 689
   },
   {
+   "id": "7bims",
+   "title": "Fallout 4 1.10.163: shared enemies and combat between players",
+   "kind": "feature",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "7ez86",
+   "title": "Constitution: a player on board when the friend launches the ship never gets the landed ship",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 5,
+   "note": "",
+   "pr": 1334
+  },
+  {
    "id": "7flkv",
    "title": "Elevator copy scrapped while its script stands still for 15 s can leave one button behind",
    "kind": "bug",
@@ -1916,8 +1908,9 @@
    "title": "A friend's job our game refuses to start is lost for good, without a word to the player",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1324
   },
   {
    "id": "7tag3",
@@ -1952,6 +1945,14 @@
    "stage": 7,
    "note": "shipped in 0.20.3",
    "pr": 512
+  },
+  {
+   "id": "7vdml",
+   "title": "Nuka-World: the gang a player's park goes to stays in their own game (no flag, no owner, no count in the friend's)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "8035",
@@ -4328,6 +4329,14 @@
    "note": ""
   },
   {
+   "id": "houpg",
+   "title": "Institute: a friend who didn't talk to Father is never marked as joined, and can be thrown out when the quest ends",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "hql0",
    "title": "Fallout London: does co-op work in it? (Nexus tag 'Works with Fallout London')",
    "kind": "feature",
@@ -5683,8 +5692,9 @@
    "title": "Institute: each game makes its own synths when a scientist dies, so both sets show once they fight",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1325
   },
   {
    "id": "mr658",
@@ -5752,14 +5762,6 @@
    "stage": 7,
    "note": "Fixed in 0.9.0.",
    "desc": "In workshop mode a friend's copy of a generator or light could be wired to your own, which linked it into your power grid and left a dead link when the copy was later removed. It could also be scrapped for free materials. 0.9.0 stops workshop mode from picking a friend's copies and cleans up any grid link to one. This was tested in both directions."
-  },
-  {
-   "id": "n2bmv",
-   "title": "Institute: the same synth keeps shooting the player, then their companion, with no danger shown (Nexus)",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "n2gk",
@@ -6979,15 +6981,6 @@
    "note": "Being looked into with the pacify and hacking perks"
   },
   {
-   "id": "smoy",
-   "title": "A one-off host crash during combat",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.24.0 (2026-11-28)",
-   "pr": 647
-  },
-  {
    "id": "sn44",
    "title": "Calm encounters: the first line of a scene is lost when it arrives just before the copy is placed",
    "kind": "bug",
@@ -7460,6 +7453,14 @@
    "note": ""
   },
   {
+   "id": "usup1",
+   "title": "Saugus Ironworks: the friend who walks up to Slag is let out of the talk, and the host 400 units away gets it",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "uuigf",
    "title": "Contributor PR 306: Developer HUD, bring up to date after the voice PR, test and merge",
    "kind": "feature",
@@ -7580,6 +7581,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.9",
    "pr": 875
+  },
+  {
+   "id": "v8yza",
+   "title": "Castle siege: 13 attackers stood still far off in one long session, also after the friend's game left it",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "va1q2",
@@ -7916,15 +7925,6 @@
    "priority": 2,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "we8g",
-   "title": "QUICKSTART_SETS is stale: the -Quickstarts scan has 138 rows (one per quickstart) the table lacks",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 464
   },
   {
    "id": "wehe8",
@@ -8407,8 +8407,9 @@
    "title": "Robot workbench: every part a player only looks at is sent to friends as a build",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1333
   },
   {
    "id": "yp3z",
