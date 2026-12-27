@@ -95,7 +95,7 @@ TEST("script doors: the list holds Vault 114's gear door (DN142's 50) and only s
 	CHECK(!ScriptDoors::Find({ DN142, BOS_ENABLE, 0 }, V118_INTRO, LETS_IN));  // no Far Harbor here
 	CHECK(ScriptDoors::Owns("DLCCoast.esm", V118_INTRO, LETS_IN));
 	CHECK(!ScriptDoors::Owns("Fallout4.esm", V118_INTRO, LETS_IN));
-	for (const std::uint16_t own : { 5, 10, 15, 21, 200, 250, 300 }) {  // the talk, the receptionist's money, the front desk's scenes
+	for (const std::uint16_t own : std::initializer_list<std::uint16_t>{ 5, 10, 15, 21, 200, 250, 300 }) {  // the talk, the receptionist's money, the front desk's scenes
 		CHECK(!ScriptDoors::Owns("DLCCoast.esm", V118_INTRO, own));
 	}
 	for (const auto& door : ScriptDoors::DOORS) {
