@@ -34,6 +34,9 @@ namespace RemotePlayers
 	// What the player is wearing and holding (base forms), and the mods on those that carry any; copied onto their puppet.
 	void SetEquipment(std::uint32_t a_id, std::vector<std::uint32_t> a_items, std::vector<Protocol::ItemMods> a_mods);
 
+	// The factions the player is in: their stand-in is put in them too, and taken out of those they left (StandInFactions.h).
+	void SetFactions(std::uint32_t a_id, std::vector<Protocol::FactionRank> a_factions);
+
 	// The player's look; their stand-in is rebuilt with it.
 	void SetFace(std::uint32_t a_id, Protocol::Face a_face);
 
@@ -208,4 +211,7 @@ namespace RemotePlayers
 	// The dev's `standinpass [on|off]`: our player let through friends' stand-ins it is held by or that are put inside its body
 	// (StandInPass.h; on by default), or never, for a test against how it was; the counts and each friend's state.
 	[[nodiscard]] std::string SetPassTest(std::string_view a_mode);
+	// The dev's `standinfactions`: the factions our player is in, as the others are told, and for each friend the ones they said,
+	// the ones we put their stand-in in, and the ones it is in by the game.
+	[[nodiscard]] std::string DescribeFactions();
 }

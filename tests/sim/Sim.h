@@ -1806,6 +1806,9 @@ namespace Sim
 		case MT::kBossShield:
 			unless(Protocol::DecodeBossShield(a_data).has_value());
 			break;
+		case MT::kPlayerFactions:
+			unless(Protocol::DecodePlayerFactions(a_data).has_value());
+			break;
 		case MT::kSneak:
 			unless(Protocol::DecodeSneak(a_data).has_value());
 			break;
