@@ -3477,6 +3477,37 @@ TEST("stage rules: a friend's yes to Father marks this game's player as joined b
 	}
 }
 
+TEST("stage rules: a save past Institutionalized's end with a friend's yes gets what a member gets, unless that way is closed since")
+{
+	using namespace StageRules;
+
+	const PastJoining missed{ .accepted = true, .ended = true };
+	CHECK(MissedJoining(missed) == Missed::kStart);
+	const auto with = [&](auto a_change) {
+		auto facts = missed;
+		a_change(facts);
+		return MissedJoining(facts);
+	};
+	// Never of one who refused or killed there, was thrown out, never got the offer, is a member already, or isn't past the end.
+	CHECK(with([](auto& a_f) { a_f.refused = true; }) == Missed::kNothing);
+	CHECK(with([](auto& a_f) { a_f.kickedOut = true; }) == Missed::kNothing);
+	CHECK(with([](auto& a_f) { a_f.accepted = false; }) == Missed::kNothing);
+	CHECK(with([](auto& a_f) { a_f.joined = 1.0f; }) == Missed::kNothing);
+	CHECK(with([](auto& a_f) { a_f.ended = false; }) == Missed::kNothing);
+	CHECK(with([](auto& a_f) { a_f.running = true; }) == Missed::kNothing);
+	// Behind the story nothing is started.
+	CHECK(with([](auto& a_f) { a_f.followed = true; }) == Missed::kMark);
+	CHECK(with([](auto& a_f) { a_f.against = true; }) == Missed::kMark);
+	CHECK(with([](auto& a_f) { a_f.against = a_f.kickedOut = true; }) == Missed::kNothing);
+
+	// What is started once has not run before; and no quest is both the Institute's and against it.
+	CHECK(std::ranges::find(FOLLOWS, STARTS[0]) != std::end(FOLLOWS));
+	for (const auto quest : AGAINST) {
+		CHECK(std::ranges::find(FOLLOWS, quest) == std::end(FOLLOWS));
+		CHECK(std::ranges::find(STARTS, quest) == std::end(STARTS));
+	}
+}
+
 TEST("stage rules: a player whose friend took Father's offer in an older session is marked as joined; one whose membership a script took back is not")
 {
 	using namespace StageRules;
