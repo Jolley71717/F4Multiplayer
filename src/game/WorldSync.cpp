@@ -330,6 +330,7 @@ namespace WorldSync
 		std::uint32_t                                        ambushOpensSent = 0, ambushClosesSent = 0, ambushOpened = 0, ambushReset = 0, ambushRefused = 0;
 		SharedGates::Applied                                 gatesApplied;  // gates we set from another player's state, until they get there
 		std::unordered_set<std::uint32_t>                    gateBasesOut, gateRefsOut;  // SharedGates::NOT_A_WAY and NEVER, by this game's IDs
+		std::unordered_set<std::uint32_t>                    gateRefsPolled;             // SharedGates::QUEST_OPENED, by this game's IDs
 		Clock::time_point                                    applyingSince{};            // since when remote changes could be applied, without a break
 		bool                                                 wasApplying = false;
 		std::uint32_t                                        gatesSet = 0, gateReportsHeld = 0, gatePressesLeft = 0;
@@ -2925,7 +2926,7 @@ namespace WorldSync
 			return SharesOf(a_ref, a_log).open;
 		}
 
-		// SharedGates::NOT_A_WAY and NEVER by the IDs this game has them under, once its data is loaded.
+		// SharedGates::NOT_A_WAY, NEVER and QUEST_OPENED by the IDs this game has them under, once its data is loaded.
 		void ResolveGateLists()
 		{
 			const auto handler = RE::TESDataHandler::GetSingleton();
@@ -2940,6 +2941,11 @@ namespace WorldSync
 			for (const auto& ref : SharedGates::NEVER) {
 				if (const auto id = handler->LookupFormID(ref.id, ref.file)) {
 					gateRefsOut.insert(id);
+				}
+			}
+			for (const auto& ref : SharedGates::QUEST_OPENED) {
+				if (const auto id = handler->LookupFormID(ref.id, ref.file)) {
+					gateRefsPolled.insert(id);
 				}
 			}
 		}
@@ -3002,6 +3008,12 @@ namespace WorldSync
 			}
 			gates.emplace(a_ref->GetFormID(), shared);
 			return shared;
+		}
+
+		// Whether a loaded reference is a gate a quest opens by itself, read by the doors' poll (SharedGates::QUEST_OPENED).
+		bool IsPolledGate(RE::TESObjectREFR* a_ref)
+		{
+			return a_ref && gateRefsPolled.contains(a_ref->GetFormID()) && IsSharedGate(a_ref);
 		}
 
 		// The script a shared gate runs by (SharedGates::RunningScript): the two-state script itself, or the one that
@@ -3433,6 +3445,12 @@ namespace WorldSync
 				}
 				return true;
 			}
+			// A gate the poll reads: only its opening is news (SharedGates::KeptUnsaid).
+			const bool polledGate = a_entry.quiet && IsPolledGate(ref);
+			if (polledGate && SharedGates::KeptUnsaid(a_entry.quiet, state->open == Protocol::RefState::kYes, a_entry.held, pendingRefStates.contains(a_id))) {
+				a_entry.lastSent = *state;
+				return true;
+			}
 			// The same state is no news whoever said it: one we took from a friend names them, ours doesn't. A change
 			// is reported from near enough for a friend to take it (they refuse a report from a player far from the
 			// thing), else kept for when we are; and no more often than DoorShare::Pace lets it.
@@ -3474,6 +3492,8 @@ namespace WorldSync
 				if (blocker) {
 					++blockersReported;
 					REX::INFO("WorldSync: invisible wall {:08X} is down here; said to the others", a_id);
+				} else if (polledGate) {
+					REX::INFO("WorldSync: gate {:08X} is open here, by this game's quest; said to the others", a_id);
 				}
 				break;
 			case DoorShare::Look::kNothing:
@@ -3551,7 +3571,7 @@ namespace WorldSync
 					forget();
 					return;
 				}
-			} else if (!ref || ref->IsDeleted() || !ref->Get3D() || !ref->GetParentCell() || !SharesOf(ref, false).polled) {
+			} else if (!ref || ref->IsDeleted() || !ref->Get3D() || !ref->GetParentCell() || !(SharesOf(ref, false).polled || IsPolledGate(ref))) {
 				forget();
 				return;
 			}
@@ -3635,6 +3655,8 @@ namespace WorldSync
 						doors.push_back(ref->GetFormID());
 					} else if (base && BlockerShare::Polled(BlockerShare::IsBlockerBase(base->GetFormID()), IsShareableRef(ref->GetFormID()), ref->IsDisabled(), ref->Get3D() != nullptr, ref->IsDeleted())) {
 						doors.push_back(ref->GetFormID());  // an invisible wall that stands (BlockerShare)
+					} else if (base && gateRefsPolled.contains(ref->GetFormID()) && !ref->IsDeleted() && ref->Get3D()) {
+						doors.push_back(ref->GetFormID());  // a gate a quest opens by itself (SharedGates::QUEST_OPENED)
 					} else if (base && IsLairControl(ref) && !ref->IsDeleted() && ref->Get3D()) {
 						controls.push_back(ref->GetFormID());  // read by LookAtLairControls
 					}

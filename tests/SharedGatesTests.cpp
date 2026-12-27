@@ -241,6 +241,87 @@ TEST("shared gates: the lists name Fallout4.esm forms once each, Mass Fusion's g
 	CHECK(!ids.contains(TERMINAL_GATE));
 }
 
+TEST("shared gates: the gates a quest opens by itself are named once each, and none is listed out")
+{
+	std::set<std::pair<std::string_view, std::uint32_t>> seen;
+	for (const auto& gate : SharedGates::QUEST_OPENED) {
+		CHECK(seen.insert({ gate.file, gate.id }).second);
+		CHECK((gate.file == "Fallout4.esm" || gate.file == "DLCCoast.esm"));
+		CHECK((gate.id != 0 && gate.id < 0x01000000));
+		CHECK(!gate.what.empty());
+		for (const auto& never : SharedGates::NEVER) {
+			CHECK((never.id != gate.id || never.file != gate.file));
+		}
+	}
+	CHECK(seen.size() == 7);
+	CHECK(seen.contains({ "DLCCoast.esm", 0x0001385Fu }));  // Vim!'s basement
+	for (const std::uint32_t id : { 0x0009B4A4u, 0x0009B4A5u, 0x0009B4A6u, 0x00089270u, 0x00089272u, 0x00089273u }) {
+		CHECK(seen.contains({ "Fallout4.esm", id }));
+	}
+}
+
+TEST("shared gates: a gate the poll reads says its opening once, and never that a script shut it")
+{
+	// One gate as the poll reads it (WorldSync's LookAt): what it says, look after look.
+	struct Polled
+	{
+		std::optional<bool> last;  // open, as last said or kept
+		bool                held = false;
+		bool                pending = false;
+
+		DoorShare::Look See(bool a_open, bool a_near = true, bool a_quiet = true)
+		{
+			if (SharedGates::KeptUnsaid(a_quiet, a_open, held, pending)) {
+				last = a_open;
+				return DoorShare::Look::kNothing;
+			}
+			const auto look = DoorShare::OnLook({ .quiet = a_quiet, .seen = last.has_value(), .changed = last != a_open, .near = a_near, .pending = pending });
+			if (look == DoorShare::Look::kSend || look == DoorShare::Look::kBaseline) {
+				last = a_open;
+				held = false;
+			} else if (look == DoorShare::Look::kHold) {
+				held = true;
+			} else if (last == a_open) {
+				held = false;
+			}
+			return look;
+		}
+	};
+	using DoorShare::Look;
+
+	Polled gate;
+	CHECK(gate.See(false) == Look::kNothing);  // found shut
+	CHECK(gate.See(true) == Look::kSend);      // the talk opened it
+	CHECK(gate.See(true) == Look::kNothing);
+	CHECK(gate.See(false) == Look::kNothing);  // a script shut it behind our player
+	CHECK(gate.See(false) == Look::kNothing);
+	CHECK(gate.See(true) == Look::kSend);  // and opened it again
+
+	Polled open;
+	CHECK(open.See(true) == Look::kBaseline);  // the save's
+	CHECK(open.See(true) == Look::kNothing);
+
+	Polled far;
+	CHECK(far.See(false, false) == Look::kNothing);
+	CHECK(far.See(true, false) == Look::kHold);
+	CHECK(far.See(true) == Look::kSend);  // said once our player is near
+
+	// Our player shut it themself, too far for a friend to take it: that word is still to be said.
+	Polled used;
+	used.last = true;
+	CHECK(used.See(false, false, false) == Look::kHold);
+	CHECK(used.See(false) == Look::kSend);
+
+	// A friend's opening waits to be set here: the old state isn't taken for ours, so what was heard stands.
+	Polled heard;
+	heard.last = true;
+	heard.pending = true;
+	CHECK(heard.See(false) == Look::kNothing);
+	CHECK(heard.last == true);
+	heard.pending = false;
+	CHECK(heard.See(true) == Look::kNothing);  // not sent back
+}
+
 TEST("shared gates: a gate is read as where it is going, and set only once settled and somewhere else")
 {
 	CHECK(!SharedGates::Target({ .open = false, .busy = false }));

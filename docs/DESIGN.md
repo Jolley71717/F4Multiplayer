@@ -4021,6 +4021,11 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, LairDoors.h, 
 - a two-state gate (an activator run by Default2StateActivator, or by one of `SharedGates::CHILDREN` that extend it:
   Med-Tek's lab doors, Jamaica Plain's treasure gates), with nothing beside the script but `SharedGates::SIBLINGS`
   (scripts that act on activation only): set in a friend's game by calling that script's own `SetOpenNoWait`;
+- a two-state gate a quest opens by itself, after a talk or by a button that only sets the stage
+  (`SharedGates::QUEST_OPENED`: the Vim! Pop Factory's basement, General Atomics Factory's three course doors,
+  HalluciGen's three lab doors): read by the plain doors' poll below. Only its opening is said, never its shutting
+  (`SharedGates::KeptUnsaid`). It is a list on purpose: most gates a quest moves belong to a fight (Battlezone's wave
+  doors, the Gauntlet's traps, the Mechanist's lair, Fort Hagen's Sentry Bot room), and stay each game's own;
 - a plain door a script opens, closes, locks or unlocks (a quest stage that unlocks the way, a trigger the player
   walks into, a script shutting a door behind them): every loaded plain door (and plain load door with a lock, for
   its lock only) is read every 500 ms
