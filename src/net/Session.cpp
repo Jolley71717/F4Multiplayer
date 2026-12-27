@@ -880,6 +880,7 @@ namespace Session
 					saidFactions.reset();
 					localId = msg->playerId;
 					NpcSync::SetLocalPlayer(localId);
+					NpcSync::OnWelcome(msg->sessionId);
 					Sneaking::Started();
 					Party::SetLocalPlayer(localId);
 					RadiantSync::SetLocalPlayer(localId);
