@@ -12,9 +12,10 @@
 #   near-out   the friend out of workshop mode, standing near
 #   far        the friend out of workshop mode, walked about 1500 u off
 # For each piece: the friend's game holds a copy of the host's reference (dev `wspower copies`) within 10 s.
+# After each phase's last piece, 30 and 60 s on: every piece still stands in both games as it was put down (lib.sh ws_look_again).
 # Set-up by console, said so: both games coc SanctuaryExt when not there; the host's Sanctuary made the host's
 # (WorkshopScript.SetOwnedByPlayer, as the bench and workshop-together checks do). Both games joined first (rig.sh join).
-# REPRO: YES when any host piece of any phase never reached the friend's game; NO when every one did.
+# REPRO: YES when any host piece of any phase never reached the friend's game or one was gone at the second look; NO otherwise.
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 BENCH=000250FE
@@ -40,7 +41,7 @@ fi
 # rerun in the same world finds its earlier pieces there)
 dc host "pad unplug" >/dev/null; rwalk host ${HOST_SPOT:--79750 89150} 60
 
-MISSED=0; TOTAL=0; RESULTS=""
+MISSED=0; TOTAL=0; LOOKED=0; LOST=0; RESULTS=""
 # _place <phase> <kind> <menu path,...> [base]: the piece from the menu, green, Enter; the friend's copy within 10 s
 _place() {
 	local ph=$1 kind=$2 path=$3 base=$4 g gb i
@@ -54,7 +55,7 @@ _place() {
 	rkey host $VK_ENTER; sleep 1.5
 	if [ "$(field "$(ws_state host)" held)" = "$g" ] || [ "$(field "$(dc host "refinfo $g")" deleted)" != false ]; then say "$ph $kind: the host's Enter put no piece down ($(ws_state host | cut -c1-160))"; RESULTS="$RESULTS $ph/$kind:void(place)"; return 1; fi
 	PLACED=$g; TOTAL=$((TOTAL + 1))
-	if wait_for 10 _has_copy "$g"; then say "$ph $kind: host $g (base $gb) -> friend's copy $(ws_copy_of vm "$g")"; RESULTS="$RESULTS $ph/$kind:ok"
+	if wait_for 10 _has_copy "$g"; then local c; c=$(ws_copy_of vm "$g"); say "$ph $kind: host $g (base $gb) -> friend's copy $c"; ws_note host "$g" "$ph $kind"; ws_note vm "$c" "$ph $kind (copy)"; RESULTS="$RESULTS $ph/$kind:ok"
 	else MISSED=$((MISSED + 1)); say "$ph $kind: host $g NOT in the friend's game after 10 s; friend: $(dc vm 'net status' | grep -oE 'workshop: [^|]*' | cut -c1-260)"; RESULTS="$RESULTS $ph/$kind:MISSING"; fi
 }
 _has_copy() { [ -n "$(ws_copy_of vm "$1")" ]; }
@@ -78,7 +79,7 @@ _wire() {
 	rkey host $VK_SPACE; sleep 2
 	if [ "$(field "$(ws_state host)" held)" != 00000000 ] || [ "$(field "$(dc host "refinfo $wire")" deleted)" != false ]; then say "$ph wire: not strung ($(ws_state host | cut -c1-200))"; RESULTS="$RESULTS $ph/wire:void(string)"; [ "$(field "$(ws_state host)" held)" != 00000000 ] && rkey host $VK_TAB; return 1; fi
 	TOTAL=$((TOTAL + 1))
-	if wait_for 10 _has_copy "$wire"; then say "$ph wire: host $wire -> friend's copy $(ws_copy_of vm "$wire")"; RESULTS="$RESULTS $ph/wire:ok"
+	if wait_for 10 _has_copy "$wire"; then local c; c=$(ws_copy_of vm "$wire"); say "$ph wire: host $wire -> friend's copy $c"; ws_note host "$wire" "$ph wire"; ws_note vm "$c" "$ph wire (copy)"; RESULTS="$RESULTS $ph/wire:ok"
 	else MISSED=$((MISSED + 1)); say "$ph wire: host $wire NOT in the friend's game after 10 s"; RESULTS="$RESULTS $ph/wire:MISSING"; fi
 }
 
@@ -111,6 +112,7 @@ for ph in $PHASES; do
 		*) PLACED=""; _place "$ph" "$kind" "$path" "$base"; [ "$kind" = generator ] && GEN=$PLACED; [ "$kind" = light ] && LIGHT=$PLACED ;;
 		esac
 	done
+	ws_look_again; LOOKED=$((LOOKED + WS_LOOKED)); LOST=$((LOST + WS_LOST))   # still in workshop mode, as the player who reported it was
 done
 ws_leave host; ws_leave vm
 rkeep host workshop-real-menu; rkeep vm workshop-real-menu
@@ -118,4 +120,5 @@ say "pieces: $RESULTS"
 grep -E 'WorkshopSync: not placing|refused' "$REPRO_OUT/workshop-real-menu-vm.log" | tail -5 | while read -r l; do say "friend's log: ${l:0:240}"; done
 [ "$TOTAL" -gt 0 ] || verdict VOID "no host piece was put down"
 if [ "$MISSED" -gt 0 ]; then verdict YES "$MISSED of $TOTAL host pieces placed through the real menu never reached the friend's game"; fi
-verdict NO "all $TOTAL host pieces placed through the real menu reached the friend's game"
+[ "$LOST" -gt 0 ] && verdict YES "$LOST of $LOOKED pieces (each game's counted) were gone, hidden or moved at the second look"
+verdict NO "all $TOTAL host pieces placed through the real menu reached the friend's game, and all $LOOKED (each game's counted) stood 60 s later"

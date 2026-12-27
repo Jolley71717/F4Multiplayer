@@ -25,6 +25,18 @@ The mod is built for and tested in Fallout 4 1.11.240. It does not run in 1.10.9
 - After a save loads, a notice says that this version is experimental. `F4Multiplayer.log` lists what is off, in the lines that begin with `Engine check:` and `Hook sites:`. Please send that log with any report.
 - Everyone in a session needs the same version of the game. A player with another one can't join, and is told which version the session plays.
 
+## Other mods
+
+To share a mod's content, everyone needs the same version of that mod. What comes from a mod only one of you has is left out in the other game. These are the mods we know about so far:
+
+- **[America Rising 2](https://www.nexusmods.com/fallout4/mods/75767)** works in our tests. We played its first missions and a few later ones together, not the whole story.
+- **Fallout 34** works in two-player co-op, tested by a player on 1.11.240. Its Fallout 3 and New Vegas quests and dialogue may not be shared yet ([#855](https://github.com/Jolley71717/F4Multiplayer/issues/855)).
+- **[Workshop Plus](https://www.nexusmods.com/fallout4/mods/35005)** works from F4Multiplayer 0.40.3 on. On older versions, flying in workshop mode crashes the game in a session.
+- **[Sim Settlements 2](https://www.nexusmods.com/fallout4/mods/47976)** partly works. Friends see the plots, but many buildings are still incomplete on their screen.
+- **[New Equipment Overhaul (NEO)](https://www.nexusmods.com/fallout4/mods/65761)** has a known problem. Friends may see your character without armor.
+- **[Fusion Vehicles](https://www.nexusmods.com/fallout4/mods/112130)** has a known problem. You can drive, but the vehicle is invisible.
+- **Fallout: London** doesn't work yet, because it needs Fallout 4 1.10.163.
+
 ## Linux and Steam Deck
 
 F4SE and this mod run under Proton, and a Linux player can play with Windows players (the same mods, in any order, as above).
@@ -690,8 +702,10 @@ character: `Documents\My Games\Fallout4\F4SE\F4Multiplayer.<character>.session`.
 they host that character, the session carries on where it stopped, whatever mods they have then (a
 session saved by 0.8.11 or older carries on only with the same load order). Hosting
 another character (a solo playthrough, or a new one) hosts that character's own session, and the
-co-op character's is kept for later. A joined friend who loads a save of another character leaves
-the session. Delete a character's file to start its session over. The save before the last one is
+co-op character's is kept for later. If the shared world has moved on since the save the host loaded,
+the game asks as hosting starts whether to carry on or to go back to how it was at that save. To be
+asked, stop hosting, load the save and host again. A load in the middle of hosting carries on without
+a question, and a notice tells you so once if the shared world has moved on since that save. A joined friend who loads a save of another character leaves the session. Delete a character's file to start its session over. The save before the last one is
 kept beside it (`.bak`): if the file is ever damaged, the host carries on from that, and the damaged
 file is kept as `.corrupt`.
 

@@ -783,6 +783,12 @@ namespace FormTranslate
 		case MessageType::kBossShield:
 			Apply<BossShield>(a_packet, ctx, DecodeBossShield, [&](BossShield& m) { return ctx.Key(m.refId); }, plain);
 			break;
+		case MessageType::kPlayerFactions:  // a faction the other game doesn't have is left out
+			Apply<PlayerFactions>(a_packet, ctx, DecodePlayerFactions, [&](PlayerFactions& m) {
+				ctx.Entries(m.factions, [&](FactionRank& a_entry) { return ctx.Key(a_entry.faction); });
+				return true;
+			}, plain);
+			break;
 		case MessageType::kSneak:  // an NPC the other game doesn't have is left out
 			Apply<Sneak>(a_packet, ctx, DecodeSneak, [&](Sneak& m) {
 				ctx.Entries(m.npcs, [&](SneakSight& a_npc) { return ctx.Key(a_npc.refId); });

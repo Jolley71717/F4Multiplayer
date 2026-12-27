@@ -1,0 +1,23 @@
+# 1085.plan: the library switch changed what CommonLibF4's GetWeaponMagicDrawn answers while a weapon is being put away. Every use goes
+# through WeaponOut.h now, so a friend must see the gun go away as soon as its owner puts it away, not once it is in the holster.
+# Set-up by console: a 10mm pistol given and equipped. The gun is drawn and put away by dev draw (the engine's own draw).
+
+title  A friend sees a gun drawn and put away as it happens
+pr     1085
+cell   SanctuaryExt
+restore latest
+
+step draw-and-away
+dc host console player.additem 00004822 1 -- the host's 10mm pistol
+dc host console player.equipitem 00004822
+until host 'equipped 00000014' '00004822' 5 -- in its hand
+wait 1
+enduntil
+set P vm 'net status' 'puppet=(FF[0-9A-F]{6})'
+dc host draw off -- away to start with
+until vm 'equipped $P' 'drawn=false weaponState=0' 10 -- the stand-in's too
+wait 1
+enduntil
+dc vm turnto $P 150 -- the friend looks at the host's stand-in
+run repro/drawaway.sh $P 3
+expect exit 0 -- each time the stand-in put the gun away as its owner did

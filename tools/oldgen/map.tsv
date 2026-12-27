@@ -6,11 +6,14 @@ ae_id	source	name	group	og_id	how	differs	where
 1309967	commonlib	TESForm::GetFormEnumString	a	1309967	same ID in old-gen's Address Library		
 2188686	commonlib	IsPlayerInDialogue	a	60126	CommonLibF4's old-gen number		
 2189025	commonlib	BGSObjectInstanceExtra::AddMod	a	1191757	CommonLibF4's old-gen number		
+2189027	commonlib	BGSObjectInstanceExtra::RemoveMod	a	1136607	CommonLibF4's old-gen number		
+2189033	commonlib	BGSObjectInstanceExtra::AttachModToReference	a	3303	CommonLibF4's old-gen number		
 2189587	commonlib	ActorValue::Singleton	a	405390	CommonLibF4's old-gen number		
 2190088	commonlib	ExtraDataList::Ctor	a	1329859	CommonLibF4's old-gen number		
 2190124	commonlib	ExtraDataList::SetHealthPerc	a	1208294	CommonLibF4's old-gen number		
 2190125	commonlib	ExtraDataList::SetCount	a	1460465	CommonLibF4's old-gen number		
 2190167	commonlib	ExtraDataList::SetOverrideName	a	222303	CommonLibF4's old-gen number		
+2190185	commonlib	ExtraDataList::CreateInstanceData	a	1280130	CommonLibF4's old-gen number		
 2190226	commonlib	ExtraDataList::GetHealthPerc	a	196530	CommonLibF4's old-gen number		
 2190427	commonlib	ExtraDataList::GetPrimitive	a	1271508	CommonLibF4's old-gen number		
 2190623	commonlib	ExtraDataList::SetBendableSplineInfo	a	894306	CommonLibF4's old-gen number		

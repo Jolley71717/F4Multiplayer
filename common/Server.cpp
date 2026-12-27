@@ -427,6 +427,7 @@ namespace
 		std::vector<std::uint32_t> equipment;
 		std::vector<Protocol::ItemMods> equipmentMods;  // the mods on those items, as reported with them
 		bool                       equipmentReported = false;  // equipment is what they last reported (not just none yet)
+		std::optional<Protocol::PlayerFactions> factions;     // the factions they are in, as last reported, for whoever joins later
 		std::optional<Protocol::Face> face;
 		bool                       faceDirty = false;  // the latest face hasn't gone to the others yet (Options::faceInterval)
 		bool                       welcomed = false;
@@ -1412,6 +1413,27 @@ void Server::Run()
 			}
 			return true;
 		});
+	};
+
+	// The host's game loaded a save in the middle of hosting (CheckBack). It costs this thread about what a save's copy does.
+	const auto checkBack = [&] {
+		const auto check = TakeBackCheck();
+		if (!check) {
+			return;
+		}
+		bool        differs = false;
+		std::string why;
+		try {
+			if (!options.saveSession || sessionContentHash == 0) {
+				why = "the session is not kept";
+			} else {
+				differs = SessionBack::Compare(check->folder, check->dev, check->character, check->key, snapshotNow(), options.hostIdentity, [] { return std::uint64_t{ 1 }; }, why).has_value();
+			}
+		} catch (const std::exception&) {
+			why = "the copy could not be read";  // (what() may have the path)
+		}
+		log(differs ? std::string{ "server: the save loaded while hosting is behind the session" } : std::format("server: the save loaded while hosting needs no notice: {}", why));
+		AnswerBack(check->key, differs);
 	};
 
 	const auto resetWorld = [&] {
@@ -2922,6 +2944,10 @@ void Server::Run()
 			// settler's own outfit (StandInGear dresses only from a report) while everyone else's is undressed.
 			if (other.equipmentReported) {
 				send(a_player.key, Protocol::Encode(Protocol::Equipment{ other.id, other.equipment, other.equipmentMods }, Protocol::MessageType::kPlayerEquipment), true);
+			}
+			// Before their status and the rest that has their stand-in placed: it is in these from the start.
+			if (other.factions) {
+				send(a_player.key, Protocol::Encode(*other.factions), true);
 			}
 			if (other.face) {
 				send(a_player.key, Protocol::Encode(*other.face, Protocol::MessageType::kPlayerFace), true);
@@ -7784,6 +7810,24 @@ void Server::Run()
 		broadcast(Protocol::Encode(*equipment, Protocol::MessageType::kPlayerEquipment), true, a_player.key);
 	};
 
+	// The factions the sender's player is in, to everyone else, and kept for a newcomer. The same again goes no further: a game
+	// says them now and then unchanged.
+	const auto handlePlayerFactions = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto factions = Protocol::DecodePlayerFactions(a_data);
+		if (!factions) {
+			return;
+		}
+		factions->playerId = a_player.id;
+		if (a_player.factions == factions) {
+			return;
+		}
+		a_player.factions = std::move(factions);
+		broadcast(Protocol::Encode(*a_player.factions), true, a_player.key);
+	};
+
 	// Tells the others a player loaded a save (kPlayerReloaded), or owes it until Options::reloadToldEvery after the last.
 	const auto tellReloaded = [&](Player& a_player, Clock::time_point a_now) {
 		if (a_player.reloadToldAt != Clock::time_point{} && a_now - a_player.reloadToldAt < options.reloadToldEvery) {
@@ -8624,6 +8668,9 @@ void Server::Run()
 		case MessageType::kSneak:
 			handleSneak(a_player, a_data);
 			break;
+		case MessageType::kPlayerFactions:
+			handlePlayerFactions(a_player, a_data);
+			break;
 		case MessageType::kBossShield:
 			handleBossShield(a_player, a_data);
 			break;
@@ -8873,6 +8920,7 @@ void Server::Run()
 						// The host's game going: it may be quitting, so what it did is written now.
 						if (it->second.local && it->second.welcomed) {
 							saveRequested = true;
+							keepCopies(Clock::now());  // the copy of a save made just before, whose moment came: none is written once they are gone
 						}
 						const bool wasAwaiting = it->second.awaiting;
 						leave(it->second);
@@ -9067,6 +9115,7 @@ void Server::Run()
 		}
 
 		keepCopies(now);
+		checkBack();  // after them: the loaded save may be one just made
 		// The session goes to disk when it changed (checked every saveInterval), when asked (the host's game
 		// saves, or its connection goes), when a save failed and its wait is over, and when the server stops.
 		if (saveRequested.exchange(false)) {
@@ -9084,6 +9133,9 @@ void Server::Run()
 		}
 	}
 	keepCopies(Clock::now());  // (a save just before the game quit)
+	if (!copiesOwed.empty()) {
+		log(std::format("server: {} saves have no copy of the session: hosting stopped before the host's last moves were in", copiesOwed.size()));
+	}
 	// One last try, whatever the wait: the file may be free again by now.
 	if (!saveSession(true)) {
 		log("server: could not save the session when the server stopped; the last save that worked is what it keeps");

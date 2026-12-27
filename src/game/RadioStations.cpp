@@ -1,5 +1,6 @@
 #include "game/RadioStations.h"
 
+#include "game/RadioGate.h"
 #include "game/RadioLayout.h"
 
 #include <algorithm>
@@ -112,6 +113,7 @@ namespace RadioStations
 
 	const std::vector<std::uint32_t>& Scenes()
 	{
+		const auto lock = RadioGate::Enter();
 		// Asked of the running quests, again and again: a list of all scenes made once lacked the stations whose quest started
 		// later (seen in the game: Diamond City Radio, started after the first look).
 		const auto now = Clock::now();
@@ -148,6 +150,7 @@ namespace RadioStations
 
 	void Measure()
 	{
+		const auto lock = RadioGate::Enter();
 		if (begun) {
 			return;
 		}
@@ -161,6 +164,7 @@ namespace RadioStations
 
 	void Frame()
 	{
+		const auto lock = RadioGate::Enter();
 		if (!begun) {
 			return;
 		}
@@ -201,6 +205,7 @@ namespace RadioStations
 		if (!a_quest) {
 			return false;
 		}
+		const auto lock = RadioGate::Enter();
 		// Its own songs only: another station found meanwhile doesn't make this one unknown.
 		const auto station = stations.find({ a_quest->GetFormID(), a_alias });
 		return station != stations.end() && std::ranges::all_of(station->second.sounds, [](std::uint32_t a_sound) { return lengths.contains(a_sound); }) &&

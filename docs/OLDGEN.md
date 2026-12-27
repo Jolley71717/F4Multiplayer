@@ -197,7 +197,7 @@ CommonLibF4 now comes from the Dear-Modding-FO4 fork, which knows both games. Co
   use since the first one. None of them has another layout or another virtual table in the new library. The classes that do
   differ are the ones above, and the plugin reads none of their moved fields by the library's name. `FrameClock` and
   `GameClock` read the frame timer's mark by offset, the same field as before.
-- **The version check** compares more IDs with this library, because it brings more of its own into the DLL (885, 781 before).
+- **The version check** compares more IDs with this library, because it brings more of its own into the DLL (888, 781 before).
   One of the new ones, the console command by its number, is shorter by one command up to 1.11.191, and that difference is
   now a known one. 1.11.169, 1.11.191 and 1.11.221 still pass the check.
 - **Every function was compared** on December 26, after a review found a moved address this list had missed. The plugin and the
@@ -240,7 +240,7 @@ The matcher (`tools/oldgen`), run again on December 26 with everything `main` ha
 | By hand and still unknown | 38 |
 | Hook and patch sites | 193: 145 make the same call, 7 are the same instruction, 12 look different, 29 not placed. None is read, and none is used on the old game |
 
-The version check's table has 885 rows, as it also has the types the plugin casts to and counts the library's numbers its own way.
+The version check's table has 888 rows, as it also has the types the plugin casts to and counts the library's numbers its own way.
 
 The 38 unknown ones by what needs them:
 

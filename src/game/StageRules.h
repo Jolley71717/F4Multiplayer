@@ -7980,6 +7980,10 @@ namespace StageRules
 	// the player carries given to him). In a friend's game that took the 720 both would be passed as behind it (the rig,
 	// 2026-12-01: the host's 600 and 500 never reached the VM). The quest never completes and neither answer is taken back, so
 	// no stage ends the rows (NO_UNTIL).
+	// Vault 81's intercom (V81_00_Intro): 55, which opens the gear door, is set by the end of the scene the speech choice plays,
+	// whatever stage the quest is at, and nothing in the scripts or the data asks that the errand for the fusion cores (100, 200)
+	// hasn't been taken on by then. A friend who caught up on the errand had that 55 passed as behind it, and the door stayed
+	// shut. (300, the errand's own end, sets 55 by its script in every game.) Not seen in a game. Until 1000, which stops the quest.
 	// Read by hand. Sorted by file, quest, the higher stage and the stage.
 	struct SetAfter
 	{
@@ -7992,6 +7996,7 @@ namespace StageRules
 	inline constexpr std::uint16_t NO_UNTIL = 0xFFFF;  // SetAfter::until: no stage ends the row (no quest stage is 0xFFFF)
 	inline constexpr SetAfter SETS_AFTER[] = {
 		{ 0, 0x06B500, 10, 5, 15 },  // MQ204: Amari's wake-up scene (10's) sets 5 as it ends; 15 stops MQ202
+		{ 0, 0x0B8464, 100, 55, 1000 },  // V81_00_Intro: the door opened by the speech choice after the errand was taken on
 		{ 0, 0x0C5093, 720, 500, NO_UNTIL },  // DN019JoinCult: the door paid for or threatened open (720 sets 400, the office scene), then
 		{ 0, 0x0C5093, 720, 600, NO_UNTIL },  // the leader's answer in it: 500 (the cult turned on the player) or 600 (everything given)
 		{ 2, 0x003E8A, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault01: handed out after the assault began near its box

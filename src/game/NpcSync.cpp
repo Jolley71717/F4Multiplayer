@@ -49,6 +49,10 @@
 #include "game/PlacedScenes.h"
 #include "game/Prediction.h"
 #include "game/Puppets.h"
+#include "game/QuestNpcHold.h"
+#include "game/QuestPlacements.h"
+#include "game/QuestPutBack.h"
+#include "game/QuestStageLayout.h"
 #include "game/QuestSync.h"
 #include "game/RealTime.h"
 #include "game/RemoteEdits.h"
@@ -61,6 +65,8 @@
 #include "game/SessionDeaths.h"
 #include "game/SettlerCommand.h"
 #include "game/Spawns.h"
+#include "game/StageLog.h"
+#include "game/StageRules.h"
 #include "game/StandInRange.h"
 #include "game/TakeoverFight.h"
 #include "game/TalkOwner.h"
@@ -85,6 +91,7 @@ namespace NpcSync
 		using Clock = std::chrono::steady_clock;
 
 		constexpr auto SCAN_INTERVAL = 250ms;
+		constexpr auto PUT_BACK_INTERVAL = 2s;  // looks for NPCs a quest placed that stand elsewhere (QuestPutBack)
 		// NPCs fighting or near a player send 20 states a second, the rest 10 (every other tick).
 		constexpr auto  STATE_INTERVAL = 50ms;
 		constexpr float FAST_RANGE = 3000.0f;  // game units from any player
@@ -181,6 +188,11 @@ namespace NpcSync
 		// menu is gone; the NPC stays a mirror here, so our player hears the friend's lines (Conversations::Apply).
 		bool                                                 talkFirm = false;
 		TalkOwner::Book                                      peerTalks;
+		// NPCs left unclaimed while a friend's stage of their quest waits here, and those a quest placed that are put back.
+		QuestNpcHold::Book                                   questHold;
+		QuestPutBack::Book                                   questPutBack;
+		Clock::time_point                                    nextPutBack{};
+		std::unordered_set<std::uint32_t>                    keptApart;  // copies not brought in for a stage the games disagree about, logged once each
 		std::uint32_t                                        refusedTalk = 0;  // the NPC of a conversation we are ending (0: none)
 		std::uint32_t                                        refusedOwner = 0;
 		Clock::time_point                                    refusedAt{};
@@ -333,32 +345,16 @@ namespace NpcSync
 		constexpr std::uint32_t                                       ROLLED_UNDONE_SAID_MAX = 32;
 		std::uint32_t                                                 leftoversSaid = 0;  // copies given up on whose leftovers were taken, logged
 		// The mods on a mirrored NPC's own reference (a robot's parts: ActorMods), as its owner reported them: given to our
-		// copy one Papyrus call at a time (ApplyActorMods), the call in flight told done by the VM (ModCallDone). A call not
-		// answered in MOD_CALL_WAIT lets the other copies' calls go on, but its own NPC stays in flight until it is (modCallBook).
-		constexpr auto                                     MOD_CALL_WAIT = 10s;
-		auto&                                              modWork = mirrorGear.mods;
-		struct ModCall
-		{
-			std::uint32_t     refId = 0;
-			std::uint32_t     serial = 0;
-			Clock::time_point at{};
-			bool              remove = false;
-			std::uint32_t     mod = 0;
-		};
+		// copy in one go (ApplyActorMods).
+		auto& modWork = mirrorGear.mods;
 		// Owned NPCs: the build (their own mods) we said first in this run of each (ActorMods::Say): a later one that differs
 		// is our player's change, which replaces the session's.
 		std::unordered_map<std::uint32_t, std::optional<std::vector<Protocol::ItemMod>>> runBuilds;
-		std::unordered_set<std::uint32_t> modRefusedSaid;  // NPCs a mod call couldn't be made on, said once a session each
-		auto&                             modNoScript = mirrorGear.noScript;  // NPCs seen with no Actor script object to make a mod call on (ActorMods::Work::noScript)
+		auto&                             modNoScript = mirrorGear.noScript;  // NPCs seen with no Actor script object, whose mods are left as they are (ActorMods::Work::noScript)
 		std::unordered_set<std::uint32_t> modNoScriptRaces;   // their races, the first MOD_NO_SCRIPT_SAID of a session said
 		std::unordered_set<std::uint32_t> modScriptLateSaid;  // NPCs whose script object a later look found, said once a session each
 		constexpr std::size_t             MOD_NO_SCRIPT_SAID = 4;
-		std::optional<ModCall>     modCall;  // the last call made, paced by MOD_CALL_WAIT
-		std::uint32_t              modSerial = 0;
-		ActorMods::Calls           modCallBook;  // every call the VM hasn't answered, by NPC (main thread)
-		std::mutex                 modAnswerLock;
-		std::vector<std::uint32_t> modAnswers;  // serials the VM answered, from its threads, for the main thread (TakeModAnswers)
-		std::uint32_t              modCalls = 0, modCallsLate = 0, modCallsRefused = 0, modsMatched = 0, modsGaveUp = 0;
+		std::uint32_t                     modsGiven = 0, modChanges = 0, modsRefused = 0, modsGaveUp = 0;  // copies made the build, attaches and removals made, looks refused, given up on
 		// The name a player gave an NPC (common/NpcNames.h): the session's, and what each one we run was called at the last
 		// look (NpcNameRules::Look), which goes with the run, as runBuilds does.
 		auto&                                                    knownNames = mirrorGear.names;
@@ -1011,6 +1007,86 @@ namespace NpcSync
 			}
 		}
 
+		// An NPC a stage of a shared quest puts somewhere (QuestPlacements), as it stands in our game.
+		struct Placed
+		{
+			const QuestPlacements::Row* row = nullptr;
+			std::uint32_t               quest = 0;
+			std::uint32_t               npc = 0;
+			std::uint32_t               marker = 0;
+			std::uint32_t               markerCell = 0;
+			QuestPutBack::Side          side = QuestPutBack::Side::kNone;
+		};
+
+		// Those whose stage is done here or waits here, with the quest not past it.
+		std::vector<Placed> PlacedNpcs()
+		{
+			std::vector<Placed> placed;
+			const auto          handler = RE::TESDataHandler::GetSingleton();
+			if (!handler) {
+				return placed;
+			}
+			for (const auto& row : QuestPlacements::ROWS) {
+				const auto quest = handler->LookupForm<RE::TESQuest>(row.quest, StageRules::FileName(static_cast<StageRules::File>(row.file)));
+				if (!quest || (quest->data.flags & StageLog::QUEST_RUNNING) == 0 || !QuestSync::SharesHere(quest)) {
+					continue;
+				}
+				const auto waiting = QuestSync::Waiting(quest->GetFormID());
+				const bool goneOn = std::ranges::any_of(row.ends, [&](std::uint16_t a_end) {
+					return a_end != 0 && (QuestStageLayout::IsStageDone(quest, a_end) || std::ranges::contains(waiting, a_end));
+				});
+				const auto side = QuestPutBack::SideOf((quest->data.flags & StageLog::QUEST_COMPLETED) == 0, QuestStageLayout::IsStageDone(quest, row.stage),
+					std::ranges::contains(waiting, row.stage), goneOn);
+				if (side == QuestPutBack::Side::kNone) {
+					continue;
+				}
+				const auto held = quest->GetAliasedRef(row.alias).get();
+				if (!held || !held->As<RE::Actor>() || !Protocol::IsShareableRef(held->GetFormID())) {
+					continue;
+				}
+				const auto markerFile = StageRules::FileName(static_cast<StageRules::File>(row.markerFile));
+				const auto marker = handler->LookupFormID(row.marker, markerFile);
+				const auto markerCell = handler->LookupFormID(row.cell, markerFile);
+				if (marker != 0 && markerCell != 0) {
+					placed.push_back({ &row, quest->GetFormID(), held->GetFormID(), marker, markerCell, side });
+				}
+			}
+			return placed;
+		}
+
+		// The stage that put the NPC where it is now, at its marker and away from our player (QuestPutBack::LetsGo), or none.
+		const Placed* LeftAtMarker(const std::vector<Placed>& a_placed, std::uint32_t a_id)
+		{
+			const auto it = std::ranges::find(a_placed, a_id, &Placed::npc);
+			const auto actor = it != a_placed.end() ? SaveGuard::LookUp<RE::Actor>(a_id) : nullptr;
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!actor || !player) {
+				return nullptr;
+			}
+			const bool busy = IsOurCompanion(actor) || a_id == talkingTo || std::ranges::contains(holding, a_id);
+			return QuestPutBack::LetsGo(it->side, SpaceOf(actor).first, it->markerCell, SpaceOf(player).first, busy) ? &*it : nullptr;
+		}
+
+		// Whether the NPC, which nobody runs, is left unclaimed for a stage of its quest that waits here (QuestNpcHold).
+		bool HeldForQuest(std::uint32_t a_id, const std::unordered_map<std::uint32_t, QuestNpcHold::Cause>& a_waited, Clock::time_point a_now)
+		{
+			const auto it = a_waited.find(a_id);
+			if (it == a_waited.end() || a_id == talkingTo || std::ranges::contains(holding, a_id)) {
+				return false;
+			}
+			const auto& cause = it->second;
+			const auto  answer = questHold.Ask(a_id, cause, a_now);
+			if (answer.say == QuestNpcHold::Say::kHeld) {
+				REX::INFO("NpcSync: not offering to run {:08X} yet: stage {} of its quest {:08X} came from a friend and still waits here{}", a_id, cause.stage, cause.quest,
+					cause.talk ? " for our player's conversation or scene to end" : "");
+			} else if (answer.say == QuestNpcHold::Say::kGaveUp) {
+				REX::INFO("NpcSync: offering to run {:08X} after all: nobody ran it for {} s, and stage {} of its quest {:08X} still waits here{}", a_id,
+					std::chrono::duration_cast<std::chrono::seconds>(QuestNpcHold::LIMIT).count(), cause.stage, cause.quest,
+					cause.talk ? " (our player's conversation or scene goes on)" : " (no conversation or scene of our player's holds it)");
+			}
+			return answer.hold;
+		}
+
 		void Scan(Clock::time_point a_now)
 		{
 			using HandedTo = std::pair<std::uint32_t, std::uint32_t>;  // the NPC, and the player it is let go for
@@ -1071,6 +1147,10 @@ namespace NpcSync
 				}
 			}
 			WeaponFire::SetOurCompanions(std::move(companions));
+			const auto waited = QuestSync::WaitedNpcs();
+			const auto placed = PlacedNpcs();
+			std::vector<std::uint32_t> placedOff;  // ours, moved to their marker by our own script (QuestPutBack::LetsGo)
+			questHold.Keep([&](std::uint32_t a_id) { return waited.contains(a_id); });
 			if (lists) {
 				for (const auto& handle : lists->highActorHandles) {
 					const auto ptr = handle.get();
@@ -1128,7 +1208,9 @@ namespace NpcSync
 					}
 					if (owner == localId) {
 						NoteOwnedAi(actor, id, fightingStandIns);
-						if (const auto nearer = ShouldHandOff(actor, id, a_now)) {
+						if (LeftAtMarker(placed, id)) {
+							placedOff.push_back(id);
+						} else if (const auto nearer = ShouldHandOff(actor, id, a_now)) {
 							friendly.Forget(id);
 							handOff.push_back({ id, nearer });
 						} else if (const auto beside = ShouldHandToFriend(actor, id, friendsNear, a_now)) {
@@ -1172,6 +1254,11 @@ namespace NpcSync
 							continue;
 						}
 					}
+					// Nobody's, and a friend's stage of its quest still waits here: that stage may move it, so it is not ours to
+					// place yet (QuestNpcHold). One our player talks to, or that holds them, is claimed above all the same.
+					if (owner == 0 && !companion && (LeftAtMarker(placed, id) || HeldForQuest(id, waited, a_now))) {
+						continue;
+					}
 					if (const auto reason = claimBook.Offer(id, owner, localId, companion, WorldSync::MayClaim(id, essential), a_now)) {
 						claims.push_back({ id, *reason, essential });
 					}
@@ -1204,6 +1291,16 @@ namespace NpcSync
 				letGoAt[a_id] = a_now;
 				released.push_back(a_id);
 			};
+			const auto saidPlaced = [&](std::uint32_t a_id) {
+				if (const auto left = LeftAtMarker(placed, a_id)) {
+					REX::INFO("NpcSync: letting {:08X} go: stage {} of {:08X} moved it to {:08X} in cell {:08X}, and our player is not there", a_id, left->row->stage, left->quest,
+						left->marker, left->markerCell);
+				}
+			};
+			for (const auto id : placedOff) {
+				saidPlaced(id);
+				handOver(id, HandOffClaim::Kind::kNearer, 0);
+			}
 			for (const auto [id, to] : handOff) {
 				handOver(id, HandOffClaim::Kind::kNearer, to);
 				++handOffs;
@@ -1234,6 +1331,7 @@ namespace NpcSync
 						++it;
 						continue;
 					}
+					saidPlaced(it->first);
 					hold.Forget(it->first);
 					released.push_back(it->first);
 					letGoAt[it->first] = a_now;
@@ -1506,7 +1604,7 @@ namespace NpcSync
 		}
 
 		// Reports the gear of the NPCs we run whenever it changes (and once when we start running one).
-		void SendOwnedGear(Clock::time_point a_now)
+		void SendOwnedGear()
 		{
 			if (GamePaused()) {
 				return;
@@ -1531,19 +1629,20 @@ namespace NpcSync
 				}
 				// The mods on the NPC itself (a robot's parts from the robot workbench), and the frame it is in: a change to
 				// either is reported as a change of its gear is. Not while our own work to give our copy the session's build
-				// is open (taken over before it finished): those parts are nobody's build, and the session's stands
-				// (ActorMods::Say, SessionBuilds). The build read at the take-over is kept all the same (once every call of
-				// ours on it has been answered, however late: ActorMods::Calls), so a later one that differs is our player's
-				// change at the robot workbench: said as one, and made our work's, so a later mirror never undoes it in our
-				// world. Our companion's are ours: its build is the one our player made.
+				// is open (taken over before it was given): those parts are nobody's build, and the session's stands
+				// (ActorMods::Say, SessionBuilds). The build read at the take-over is kept all the same, so a later one that
+				// differs is our player's change at the robot workbench: said as one, and made our work's, so a later mirror
+				// never undoes it in our world. A part shot off is no change: it is read as on. Our companion's are
+				// ours: its build is the one our player made.
 				if (auto mods = Equipment::ReadActorMods(actor)) {
 					const auto work = modWork.find(id);
-					const bool ourCompanion = IsOurCompanion(actor);
-					const bool callInFlight = !ourCompanion && modCallBook.InFlight(id, a_now);
-					const bool open = !ourCompanion && work != modWork.end() && !work->second.Check(*mods);
-					const auto said = ActorMods::Say(callInFlight, open, runBuilds[id], *mods);
-					if (said.changed && work != modWork.end()) {
-						work->second.Mine(*mods);
+					const bool open = !IsOurCompanion(actor) && work != modWork.end() && !work->second.Check(*mods);
+					const auto said = ActorMods::Say(open, runBuilds[id], *mods);
+					if (said.changed) {
+						REX::INFO("NpcSync: {:08X}, which we run, has another build of {} mods now: said to the others", id, mods->size());
+						if (work != modWork.end()) {
+							work->second.Mine(*mods);
+						}
 					}
 					report.modsRead = said.read;
 					report.modsChanged = said.changed;
@@ -1644,80 +1743,6 @@ namespace NpcSync
 					PutName(id, actor, known->second);
 				}
 			}
-		}
-
-		// Told by the VM (on one of its threads) that a mod call has run, or was cancelled: the next may go.
-		class ModCallDone final :
-			public RE::BSScript::IStackCallbackFunctor
-		{
-		public:
-			explicit ModCallDone(std::uint32_t a_serial) :
-				serial(a_serial)
-			{}
-
-			void CallQueued() override {}
-			void CallCanceled() override { Done(); }
-			void StartMultiDispatch() override {}
-			void EndMultiDispatch() override {}
-			void operator()(RE::BSScript::Variable) override { Done(); }
-
-		private:
-			void Done()
-			{
-				std::scoped_lock l{ modAnswerLock };
-				modAnswers.push_back(serial);  // one per call made: bounded by the calls
-			}
-
-			std::uint32_t serial;
-		};
-
-		// The VM's answers so far, given to modCallBook (main thread).
-		void TakeModAnswers(Clock::time_point a_now)
-		{
-			std::vector<std::uint32_t> answers;
-			{
-				std::scoped_lock l{ modAnswerLock };
-				answers.swap(modAnswers);
-			}
-			for (const auto serial : answers) {
-				modCallBook.Answered(serial, a_now);
-			}
-		}
-
-		// One call to change a copy's mods: ObjectReference.RemoveMod(akMod) or AttachMod(akMod, aiAttachIndex) on the actor
-		// (a_self: its Actor script object), the mod passed as its script object (a form among CallMethod's arguments lands in
-		// the wrong slot: Papyrus.h). Judged as any change to a copy we dress (OwnGear). nullptr: made; else why it couldn't be.
-		const char* CallModChange(RE::Actor* a_actor, const RE::BSTSmartPointer<RE::BSScript::Object>& a_self, const ActorMods::Call& a_call, std::uint32_t a_serial)
-		{
-			if (!a_self) {
-				return "no Actor script object bound to it";
-			}
-			if (!Equipment::MayChange(a_actor, OwnGear::Change::kDressCopy)) {
-				return "not a copy we mirror (own gear)";
-			}
-			const auto mod = RE::TESForm::GetFormByID<RE::BGSMod::Attachment::Mod>(a_call.mod.mod);
-			if (!mod) {
-				return "no such mod here";
-			}
-			const auto modObject = Papyrus::BoundObject(mod, "ObjectMod", true);
-			if (!modObject) {
-				return "no ObjectMod script object for the mod";
-			}
-			const RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> done{ new ModCallDone(a_serial) };
-			bool called = false;
-			if (a_call.remove) {
-				called = Papyrus::CallOn(a_self, "RemoveMod", [&](RE::BSScrapArray<RE::BSScript::Variable>& a_out) {
-					a_out = RE::BSScrapArray<RE::BSScript::Variable>{ 1 };
-					a_out[0] = modObject;
-				}, done);
-			} else {
-				called = Papyrus::CallOn(a_self, "AttachMod", [&](RE::BSScrapArray<RE::BSScript::Variable>& a_out) {
-					a_out = RE::BSScrapArray<RE::BSScript::Variable>{ 2 };
-					a_out[0] = modObject;
-					a_out[1] = static_cast<std::int32_t>(a_call.mod.index);
-				}, done);
-			}
-			return called ? nullptr : "the VM refused the call";
 		}
 
 		// Whether our copy of a mirrored NPC may be dressed to its owner's roll (RolledGear): not our companion or a friend's,
@@ -1987,97 +2012,102 @@ namespace NpcSync
 			}
 		}
 
-		// Gives the copies we mirror the session's build (ActorMods): one call in flight at a time, the copy read again before
-		// the next. Each GEAR_INTERVAL. Never our own companion: its build is the one our player made, and the session's once
-		// we run it (SessionBuilds: a companion owner's report replaces it).
+		// The game's side of ActorMods::Work::Give for one copy.
+		struct ModdedCopy
+		{
+			RE::Actor* actor = nullptr;
+
+			// Found, never made: making one inside the VM on a mirrored NPC has crashed the game (Papyrus.h).
+			[[nodiscard]] bool Scripted() const { return Papyrus::BoundObject(actor, "Actor", false, false) != nullptr; }
+			[[nodiscard]] bool MayChange() const { return Equipment::MayChange(actor, OwnGear::Change::kDressCopy); }
+			void               Attach(const Protocol::ItemMod& a_mod) const { Equipment::AttachActorMod(actor, a_mod); }
+			void               Remove(const Protocol::ItemMod& a_mod) const { Equipment::RemoveActorMod(actor, a_mod); }
+			[[nodiscard]] std::optional<std::vector<Protocol::ItemMod>> Read() const { return Equipment::ReadActorMods(actor); }
+		};
+
+		// Gives the copies we mirror the session's build (ActorMods), all of a copy's changes in one go, so its 3D is rebuilt
+		// once. One copy each GEAR_INTERVAL, so a settlement's robots aren't all rebuilt in one frame. Never our own companion:
+		// its build is the one our player made, and the session's once we run it (SessionBuilds: a companion owner's report
+		// replaces it).
 		void ApplyActorMods(Clock::time_point a_now)
 		{
-			if (modCall) {
-				if (modCallBook.Pending(modCall->serial)) {
-					if (a_now - modCall->at < MOD_CALL_WAIT) {
-						return;
-					}
-					++modCallsLate;
-					REX::WARN("NpcSync: {} of mod {:08X} on {:08X} had not run after {} s; the other copies go on, and its mods wait until it has", modCall->remove ? "the removal" : "the attach",
-						modCall->mod, modCall->refId, std::chrono::duration_cast<std::chrono::seconds>(MOD_CALL_WAIT).count());
-				}
-				modCall.reset();
-			}
-			if (GamePaused()) {
+			if (GamePaused() || !Equipment::ActorModsKnown()) {
 				return;
 			}
 			for (auto& [id, work] : modWork) {
-				if (work.done || work.gaveUp || work.Resting(a_now) || modCallBook.Unanswered(id)) {
-					continue;  // a late call of its own can still land: none goes on top of it
+				if ((work.done && !work.gearDue) || work.gaveUp || work.Resting(a_now)) {
+					continue;
 				}
 				const auto actor = LoadedActor(id);
 				const auto mirror = mirrors.find(id);
 				const bool mirrored = actor && mirror != mirrors.end() && mirror->second.registered == actor;
+				if (!mirrored || IsOurCompanion(actor)) {
+					continue;
+				}
+				if (work.done) {
+					// A part brings its own weapon (a robot's arm): the owner's gear is put on again now that our copy has the
+					// parts, a look after they went on, where the Wear that came with the report kept the old arm's weapon.
+					if (actor->Get3D()) {
+						work.gearDue = false;
+						REX::INFO("NpcSync: {:08X} has its owner's {} mods now ({} calls)", id, work.want.size(), work.calls);
+						if (const auto gear = knownGear.find(id); gear != knownGear.end()) {
+							meter.Count(WearOrLater(actor, id, gear->second));
+							++gearApplied;
+						}
+					}
+					continue;
+				}
 				// A copy's fight is its owner's game's: the engine never runs a puppet's combat update (Puppets), so IsInCombat set by a hit
 				// stays set for good (a robot shot at by a friend took no part for two minutes on the rig, 2026-12-17). A hit lately
 				// here or its weapon out (mirrored from its owner's) is the fight.
-				const bool fighting = actor && (hold.FoughtLately(id, a_now) || WeaponOut(*actor));
-				if (!mirrored || IsOurCompanion(actor) || !ActorMods::Ready(work, true, actor->Get3D() != nullptr, actor->IsDead(false), fighting, false)) {
+				const bool fighting = hold.FoughtLately(id, a_now) || WeaponOut(*actor);
+				if (!ActorMods::Ready(true, actor->Get3D() != nullptr, actor->IsDead(false), fighting, false)) {
 					continue;
 				}
 				const auto have = Equipment::ReadActorMods(actor);
 				if (!have) {
 					continue;  // our copy has a mod made at runtime: left as it is
 				}
-				// Papyrus changes its mods through its Actor script object, found, never made (Papyrus::BoundObject), and looked
-				// up only when a call is needed (a copy that matches needs none). An NPC whose base has no script (a brahmin, whose
-				// horns and heads are mods on it) has none, so no call is tried on it; it is looked up again every LOOK_AGAIN
-				// (one lookup, no call, no warning), as the VM may bind a robot's late (just after a load).
-				RE::BSTSmartPointer<RE::BSScript::Object> self;
-				const bool started = work.calls > 0;
 				const bool lookedAgain = work.noScript;
-				const auto call = work.Step(*have, a_now, [&] {
-					self = Papyrus::BoundObject(actor, "Actor", false, false);
-					return self != nullptr;
-				});
-				if (!call) {
-					if (work.done && started) {
-						++modsMatched;
-						REX::INFO("NpcSync: {:08X} has its owner's {} mods now ({} calls)", id, work.want.size(), work.calls);
-						// A part brings its own weapon (a robot's arm): the owner's gear is put on again now that our copy has the
-						// parts, where the Wear that came with the report kept the old arm's weapon.
-						if (const auto gear = knownGear.find(id); gear != knownGear.end()) {
-							meter.Count(WearOrLater(actor, id, gear->second));
-							++gearApplied;
+				const auto gave = work.Give(*have, a_now, ModdedCopy{ actor });
+				if (lookedAgain && !work.noScript && gave != ActorMods::Gave::kMatched && modScriptLateSaid.insert(id).second) {
+					REX::INFO("NpcSync: {:08X} has an Actor script object bound now (none at an earlier look); its owner's mods are given to our copy", id);
+				}
+				switch (gave) {
+				case ActorMods::Gave::kNothing:
+				case ActorMods::Gave::kMatched:
+					break;
+				case ActorMods::Gave::kNoScript:
+					// Nothing is done for it now: counted, and the first of each race (a few a session) said, not warned of.
+					if (modNoScript.insert(id).second) {
+						const auto base = actor->GetNPC();
+						const auto race = actor->race ? actor->race->GetFormID() : 0;
+						if (modNoScriptRaces.insert(race).second && modNoScriptRaces.size() <= MOD_NO_SCRIPT_SAID) {
+							REX::INFO("NpcSync: {:08X} (base {:08X}, race {:08X}) has no Actor script object bound, so its own {} mods aren't given to our copy: it keeps "
+							          "its own, looked at again every {} s (a base with no script, a brahmin's, never has one); others of its race are only counted (modsNoScript=)",
+								id, base ? base->GetFormID() : 0, race, work.want.size(), ActorMods::Work::LOOK_AGAIN.count());
 						}
-					} else if (work.noScript) {
-						// Nothing can be done for it now: counted, and the first of each race (a few a session) said, not warned of.
-						if (modNoScript.insert(id).second) {
-							const auto base = actor->GetNPC();
-							const auto race = actor->race ? actor->race->GetFormID() : 0;
-							if (modNoScriptRaces.insert(race).second && modNoScriptRaces.size() <= MOD_NO_SCRIPT_SAID) {
-								REX::INFO("NpcSync: {:08X} (base {:08X}, race {:08X}) has no Actor script object bound, so its own {} mods can't be given to our copy: it keeps "
-								          "its own, looked at again every {} s (a base with no script, a brahmin's, never has one); others of its race are only counted (modsNoScript=)",
-									id, base ? base->GetFormID() : 0, race, work.want.size(), ActorMods::Work::LOOK_AGAIN.count());
-							}
-						}
-					} else if (work.gaveUp) {
+					}
+					break;
+				case ActorMods::Gave::kRefused:
+					++modsRefused;
+					break;
+				case ActorMods::Gave::kGiven:
+				case ActorMods::Gave::kGaveUp:
+					if (work.calls > 0) {
+						modChanges += static_cast<std::uint32_t>(work.calls);
+						OurActs::Note(LocalId(id), OurActs::By::kNpcSync, OurActs::Act::kParts, OwnerOf(id));
+					}
+					if (gave == ActorMods::Gave::kGiven) {
+						++modsGiven;
+						REX::INFO("NpcSync: our copy of {:08X} is given its owner's parts in one go ({} changes, from {} mods to {})", id, work.calls,
+							have->size(), work.want.size());
+					} else {
 						++modsGaveUp;
 						REX::WARN("NpcSync: {:08X} still differs from its owner's mods after {} calls; left as it is until they change", id, work.calls);
 					}
-					continue;
+					return;
 				}
-				if (lookedAgain && modScriptLateSaid.insert(id).second) {
-					REX::INFO("NpcSync: {:08X} has an Actor script object bound now (none at an earlier look); its owner's mods are given to our copy", id);
-				}
-				const auto serial = ++modSerial;
-				if (const auto why = CallModChange(actor, self, *call, serial)) {
-					++modCallsRefused;
-					if (modRefusedSaid.insert(id).second) {
-						REX::INFO("NpcSync: the {} of mod {:08X} on {:08X} can't be made: {}", call->remove ? "removal" : "attach", call->mod.mod, id, why);
-					}
-					continue;  // counted against the budget all the same: a mod that can't be called on is given up on
-				}
-				++modCalls;
-				OurActs::Note(LocalId(id), OurActs::By::kNpcSync, OurActs::Act::kParts, OwnerOf(id));
-				modCallBook.Sent(id, serial);
-				modCall = ModCall{ id, serial, a_now, call->remove, call->mod.mod };
-				return;
 			}
 		}
 
@@ -2364,6 +2394,49 @@ namespace NpcSync
 				.talkingToUs = a_id == talkingTo,
 				.holdsUs = Dialogue::Holds(a_actor),
 			};
+		}
+
+		// Moves an NPC a quest stage placed and restrained back there, when it is in another cell while the quest still needs it
+		// (QuestPutBack). The marker's cell comes from the table: a marker in a cell not loaded need not name its own.
+		void PutBackQuestNpcs(Clock::time_point a_now)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!player || !WorldSync::InWorld() || GameStop::Now()) {
+				return;
+			}
+			for (const auto& placed : PlacedNpcs()) {
+				const auto id = placed.npc;
+				const auto actor = SaveGuard::LookUp<RE::Actor>(id);
+				if (!actor || !SaveGuard::LookUp<RE::TESObjectREFR>(placed.marker)) {
+					continue;
+				}
+				QuestPutBack::Facts facts;
+				facts.running = true;  // and not gone on (PlacedNpcs)
+				facts.placed = placed.side == QuestPutBack::Side::kPlaced;
+				const auto [cell, worldspace] = SpaceOf(actor);
+				facts.usable = !actor->IsDeleted() && !actor->IsDisabled() && !actor->IsDead(false);
+				facts.companion = IsOurCompanion(actor);
+				facts.run = OwnerOf(id) != 0;
+				facts.talking = id == talkingTo || Dialogue::Holds(actor) || peerTalks.Holder(id, localId, a_now).has_value();
+				facts.inScene = actor->GetCurrentScene() != nullptr || PlacedScenes::Holds(id);
+				facts.fighting = actor->IsInCombat();
+				facts.cell = cell;
+				facts.whereKnown = cell != 0 || worldspace != 0;
+				facts.markerCell = placed.markerCell;
+				facts.seen = actor->Get3D() != nullptr || SpaceOf(player) == std::pair{ cell, worldspace };
+				for (const auto& info : RemotePlayers::List()) {
+					// A friend whose place we don't know, or cannot tell, may be looking at it.
+					facts.seen = facts.seen || !info.state || info.unreachable || std::pair{ info.state->cell, info.state->worldspace } == std::pair{ cell, worldspace };
+				}
+				if (!questPutBack.Look(id, QuestPutBack::Judge(facts), a_now)) {
+					continue;
+				}
+				REX::INFO("NpcSync: putting {:08X} back at {:08X} in cell {:08X}: stage {} of {:08X} left it there and the quest still needs it, but it was in cell {:08X} ws {:08X} (once for each load)",
+					id, placed.marker, placed.markerCell, placed.row->stage, placed.quest, cell, worldspace);
+				OurActs::Note(id, OurActs::By::kNpcSync, OurActs::Act::kMoved, 0);
+				ConsoleQueue::Run(std::format("{:08X}.moveto {:08X}", id, placed.marker));
+				meter.Count(1);
+			}
 		}
 
 		// ---- Power armor frames (FrameShare.h) ------------------------------------------------------------------
@@ -2907,6 +2980,22 @@ namespace NpcSync
 				}
 			} else {
 				keptBusy.erase(a_state.refId);
+			}
+			// A stage that puts it elsewhere is done in one game and still to come in the other: the copy at the stage's marker is
+			// the right one, so ours is neither pulled from there nor put there ahead of our own script (QuestPutBack::KeepsApart).
+			if (copy.movable) {
+				const auto placements = PlacedNpcs();
+				const auto it = std::ranges::find(placements, a_state.refId, &Placed::npc);
+				if (it != placements.end() && QuestPutBack::KeepsApart(it->side, a_state.cell, it->markerCell)) {
+					copy.movable = false;
+					if (keptApart.insert(a_state.refId).second) {
+						REX::INFO("NpcSync: not bringing {:08X} in to where player {}'s game has it (cell {:08X} ws {:08X}): stage {} of {:08X} puts it in cell {:08X}, and that stage {}",
+							a_state.refId, a_owner, a_state.cell, a_state.worldspace, it->row->stage, it->quest, it->markerCell,
+							it->side == QuestPutBack::Side::kPlaced ? "is done here" : "still waits here");
+					}
+				} else {
+					keptApart.erase(a_state.refId);
+				}
 			}
 			if (copy.movable) {
 				notBrought.erase(a_state.refId);
@@ -3916,6 +4005,10 @@ namespace NpcSync
 			nextScan = now + SCAN_INTERVAL;
 			Scan(now);
 		}
+		if (now >= nextPutBack) {
+			nextPutBack = now + PUT_BACK_INTERVAL;
+			PutBackQuestNpcs(now);
+		}
 		HoldEffects(now);
 		if (now >= nextStates) {
 			// On schedule, not an interval after this frame (see Session's SEND_INTERVAL).
@@ -3931,8 +4024,7 @@ namespace NpcSync
 		}
 		if (now >= nextGear) {
 			nextGear = now + GEAR_INTERVAL;
-			TakeModAnswers(now);
-			SendOwnedGear(now);
+			SendOwnedGear();
 			ApplyActorMods(now);
 			SyncNames(now);
 			SendOwnedRolls();
@@ -4183,16 +4275,14 @@ namespace NpcSync
 
 	void OnGameLoaded()
 	{
+		keptApart.clear();
+		questHold.Clear();
+		questPutBack.Loaded();
 		MirrorFrames::Forget();  // every mirror left its copy before the load (Session's LeaveAll step); what is noted names the old game
 		vendors.Clear();  // the world is another: the welcome tells what the others' scripts have in it
 		sentVendors.Clear();
 		Rolls::RemoveSavedVendorFactions();  // a save made in a session may keep a friend's store on a settler
 		nameLooks.clear();  // another world's names: none of them is a change our player made
-		// The VM's calls queued before the load don't run on this world's references: an NPC isn't kept in flight for one.
-		modCallBook.Clear();
-		modCall.reset();
-		std::scoped_lock l{ modAnswerLock };
-		modAnswers.clear();
 	}
 
 	void Reset()
@@ -4228,11 +4318,9 @@ namespace NpcSync
 		knownFrame.clear();
 		MirrorFrames::Forget();  // LeaveAll above left none in a copy
 		modWork.clear();
-		modRefusedSaid.clear();
 		modNoScript.clear();
 		modNoScriptRaces.clear();
 		modScriptLateSaid.clear();
-		modCall.reset();  // a call still in flight is let run, and its NPC kept in flight until it lands (modCallBook)
 		frameSaid.clear();
 		Rolls::UndoVendorFactions();  // the stores a friend's game put NPCs in leave with the session
 		sentRolls.Clear();
@@ -4255,6 +4343,8 @@ namespace NpcSync
 		talkingTo = 0;
 		talkFirm = false;
 		peerTalks.Clear();
+		keptApart.clear();
+		questHold.Clear();  // questPutBack stays: one move for each load, not for each session
 		refusedTalk = 0;
 		holding.clear();
 		yieldedHolds.clear();
@@ -4524,11 +4614,11 @@ namespace NpcSync
 		// fallbackWhy: elsewhere/silent/far (NpcPlace::Lost); hands: changes of hands/within 10 s of the last (NpcHands.h);
 		// snapBacks: jumps of a body's length or more as a copy is mirrored again, and the longest; holds: copies held
 		// still while their owner's game was stopped by a menu/of them let go after all, and the longest hold in seconds.
-		return std::format("npcs: owned={} fast={} mirrored={} puppeted={} known={} talkingTo={:08X} conversations={} talksRefused={}/{} fallbacks={} fallbackWhy={}/{}/{} fallbacksPaused={} snapBacks={} snapMax={:.0f} holds={}/{} holdMax={:.1f} holdsForLoad={} hands={}/{} ownedBlocked={} fightStandIns={} brought={}/{} switchedOn={}/{} handOffs={}/{} friendlyHandOffs={}/{} handOffsBackedOff={}/{} pauseHandOffs={} pausedFor={:.1f} delayMs={}-{} gear={}/{} rolls={}/{}/{}/{}/{} refusals={} gaveUp={}/{} cmds={}/{} busy={} rereg={} released={} keptOffStory={} notBroughtOwnerFar={} notBroughtBusy={} notBroughtOverOwnerFar={} frames={}/{} framesMade={}/{}/{} framesWaiting={} frameStates={} framesMoved={}/{} frameGaveUp={} ghostsCleared={} commandBench={:08X} commanding={} settlerTakeovers={} spawnFights={} effectHolds={}/{}/{}/{}/{}/{}/{} actorMods={}/{}/{}/{}/{}/{}/{} modsNoScript={} framesNotShown={}", owned.size(),
+		return std::format("npcs: owned={} fast={} mirrored={} puppeted={} known={} talkingTo={:08X} conversations={} talksRefused={}/{} fallbacks={} fallbackWhy={}/{}/{} fallbacksPaused={} snapBacks={} snapMax={:.0f} holds={}/{} holdMax={:.1f} holdsForLoad={} hands={}/{} ownedBlocked={} fightStandIns={} brought={}/{} switchedOn={}/{} handOffs={}/{} friendlyHandOffs={}/{} handOffsBackedOff={}/{} pauseHandOffs={} pausedFor={:.1f} delayMs={}-{} gear={}/{} rolls={}/{}/{}/{}/{} refusals={} gaveUp={}/{} cmds={}/{} busy={} rereg={} released={} keptOffStory={} notBroughtOwnerFar={} notBroughtBusy={} notBroughtOverOwnerFar={} frames={}/{} framesMade={}/{}/{} framesWaiting={} frameStates={} framesMoved={}/{} frameGaveUp={} ghostsCleared={} commandBench={:08X} commanding={} settlerTakeovers={} spawnFights={} effectHolds={}/{}/{}/{}/{}/{}/{} actorMods={}/{}/{}/{}/{} modsNoScript={} framesNotShown={}", owned.size(),
 			fastNpcs, mirrors.size(), puppeted, owners.size(), talkingTo, conversations, talksRefused, talksForced, localFallbacks, fallbackWhy[std::to_underlying(NpcPlace::Lost::kElsewhere)], fallbackWhy[std::to_underlying(NpcPlace::Lost::kSilent)],
 			fallbackWhy[std::to_underlying(NpcPlace::Lost::kFar)], fallbacksPaused, snapBacks, snapBackMax, holds, holdsRanOut, holdMax, holdsForLoad, hands.Changes(), hands.Quick(), ownedBlocked.size(), fightingStandIns,
 			broughtOver, broughtIn, switchedOn, switchedOnParents, handOffs, handOffsCameBack, friendlyHandOffs, friendlyCameBack, handOffBook.BackedOffCount(), handOffsExcused, pauseHandOffs, std::chrono::duration<float>(stoppedFor).count(), minDelay, maxDelay, gearSent, gearApplied, rollsSent, rolls.Size(), rollsWritten, rollsKept, factionsSet, claimBook.Refusals(), switchOns.GaveUp(), bringIns.GaveUp(), meter.Last(), meter.Most(), meter.BusyFrames(), meter.Registrations(), meter.Releases(),
-			keptOffStory, notBroughtOwnerFar, notBroughtBusy, notBroughtOverOwnerFar, ownedFrames, standingFrames.size(), sharedMade, standingMade.size(), usedMade.size(), madeWaiting, frameStates, framesNudged, framesBrought, frameBrings.GaveUp(), ghostsCleared, commandBench, commanding.size(), settlerTakeovers, claimBook.SpawnFights(), effectHolds, effectHold.Size(), effectsBooked, EffectWatch::Activations(), EffectWatch::TerminalActors(), EffectWatch::Hacks(), EffectWatch::Effects(), modWork.size(), modCalls, modCallsLate, modCallsRefused, modsMatched, modsGaveUp, modCallBook.Outstanding(), modNoScript.size(), framesNotShown) +
+			keptOffStory, notBroughtOwnerFar, notBroughtBusy, notBroughtOverOwnerFar, ownedFrames, standingFrames.size(), sharedMade, standingMade.size(), usedMade.size(), madeWaiting, frameStates, framesNudged, framesBrought, frameBrings.GaveUp(), ghostsCleared, commandBench, commanding.size(), settlerTakeovers, claimBook.SpawnFights(), effectHolds, effectHold.Size(), effectsBooked, EffectWatch::Activations(), EffectWatch::TerminalActors(), EffectWatch::Hacks(), EffectWatch::Effects(), modWork.size(), modsGiven, modChanges, modsRefused, modsGaveUp, modNoScript.size(), framesNotShown) +
 		       // gearRolled: copies dressed to their owner's roll (RolledGear.h): dressings that changed something/items taken/given/copies left to
 		       // their own gear (a companion's, a settler's)/given up on/looks that found a dressed copy changed since by the engine (CheckRolled).
 		       // dressEquips: the copies' dressings' equips and unequips without the engine's sound/with it (the equip manager refused one).

@@ -717,7 +717,11 @@
   A stand-in disabled after a rebuild was asked has its tree set against the one it had then, node by node: all the same is a
   rebuild that did not run, none the same at the old root address one the allocator gave the old address (`rebuildsNotRun=`,
   `rebuiltSameRoot=`); the rig's verdicts (`partly built again`, 40-47 of 67-69 the same) are what the tree watch above is
-  built on.
+  built on. A worn part taken off is never detached there and then, even from our frame: the engine queues it (+358AB0, ID
+  2194342 -> +C45C00, 2229191, task 0x2E), and the task lets go of the part's last reference in the task drain, while that job
+  may still read it. So every node of a stand-in's tree is held, not its root alone (`src/game/HeldTree.h`, tested), for
+  `HOLD_FRAMES` of our frames: as its 3D is dropped or a rebuild asked, and each frame while a rebuild or gear work of ours can
+  still have a part taken off (`DeferredDelete::HoldTree`; `held=`, `heldMost=` and `heldCapped=` in `net status`).
 - **Puppets:** `src/game/Puppets.cpp` hooks `Actor::Update` (vtable slot 0xCF, taken from a live
   actor's vtable). For puppets it calls `UpdateNoAI` and forces position and heading. It sets
   `kMovementBlocked` and the like every frame (restoring only the bits it set on release), and
@@ -1244,29 +1248,41 @@ so first, and its next state says it is back:
   into the first runner's own world. It is replaced by its keeper's game, by the NPC's companion owner's (their robot, as
   their player built it; a game never changes its own companion's parts), and by a runner whose game saw the build change
   while it ran the NPC (`NpcEquipment::modsChanged`: the robot workbench). A game says no mods for an NPC it took over
-  with its own work on it open (`ActorMods::Say`), but keeps the build it read then (once every call of its own on it has
-  been answered by the VM, however late, and a second after: `ActorMods::Calls`; a call past 10 s only lets the other
-  copies' calls go on): a later one that differs is its player's change at the robot workbench, said as changed once and
-  made its own work's (`Work::Mine`), so no later mirror undoes it in that world. An empty build never replaces a kept
-  one (a read made before the robot's instance was there: the workbench can't make a robot with no parts). A game that
-  mirrors the NPC
-  attaches the parts its copy lacks first and takes off what is left after (`ObjectReference.AttachMod`, then
-  `RemoveMod`; a part attached where another sits takes its place), so a copy stopped half way still has every part; one
-  Papyrus call at a time, each judged as a copy's dressing (`OwnGear` kDressCopy), reading the copy again after each.
-  Parts are a mod at an attach index: the same paint on two parts is two. A mod the build has at another index is not
-  taken off (`RemoveMod` names no index, so it could take off the one just attached). A swap starts only while the copy
-  is mirrored, loaded, alive and out of combat, and once started is finished through a fight, re-mirrors or not. The
-  owner's gear is put on again when the parts land (an arm brings its weapon). It gives up after twice the changes and
-  two more calls until the build changes again: a re-mirror renews the count only of work that had finished, so a copy
-  mirrored again every few seconds still gives up, and stays given up on. The calls go through the copy's Actor script
-  object, found and never made (making one inside the VM on a mirrored NPC has crashed the game), and looked up only
-  when a call is needed: an NPC whose base has no script has none (a brahmin, whose horns and heads are mods on it,
-  rolled by each game on its own). No call is tried or counted on it and nothing is given up on or warned of: the copy
-  keeps its own mods (`Work::noScript`; the first of each race, a few a session, is logged with its base and race, and
-  `modsNoScript=` in the status counts the NPCs seen so this session). The object is looked up again every 5 s (one
-  lookup, no call) and at once at a re-mirror or a new build, and the work goes on when one is found: the VM can bind
-  a robot's late, just after a load. So
-  the mirror evens out robots (their bases have scripts) and any scripted NPC with mods of its own, and leaves a
+  with its own work on it open (`ActorMods::Say`), but keeps the build it read then: a later one that differs is its
+  player's change at the robot workbench, said as changed once and made its own work's (`Work::Mine`), so no later
+  mirror undoes it in that world. An empty build never replaces a kept one (a read made before the robot's instance was
+  there: the workbench can't make a robot with no parts).
+  - *Parts shot off.* A limb of a robot that breaks doesn't lose its mods. The engine marks them disabled in the list and
+    clears the mark as the limb is healed, which for an essential robot is as it gets up (+249BA0, ID 2189037, from the
+    limb's value change +CCB130, ID 2231019). It hides and shows them in the 3D there is. Up to 0.40.3 the list was read
+    without the disabled ones, so each hit on Ada was said as a new build (18 parts, 17, 16, 14, 13 and 18 again, 14
+    reports in 2 minutes). Now a disabled mod is read as any other (`ActorMods::Listed`), by the game that runs the NPC and
+    by one that compares its copy, and the mark is never said. A broken limb is no change of the build however long it
+    lasts: said as one, the session's build would lack the arm, the copies would really lose it, and the robot would lose
+    it in the world that built it too, mirrored there again after its limb had healed. So a friend may see an arm that is
+    off in the game that runs the robot, until it heals. A change at the workbench is said at the next gear read, a second
+    at most.
+  - *Given in one go.* A game that mirrors the NPC makes all the changes in one look (`Work::Give`), with the engine's own
+    calls: AttachModToReference (+249260, ID 2189033), which is all the Papyrus AttachMod does, and for a removal the steps
+    of the Papyrus one (+115C520, ID 2253522). Both only flag the actor's 3D (Actor::Set3DUpdateFlag, +C78860, ID
+    2229941), and its next update takes the flags together (AIProcess::Update3dModel, +D02600, ID 2231882), so a whole
+    build is one rebuild, as at the robot workbench (+99E860, ID 2219635). Up to 0.40.3 it was one Papyrus call a second
+    and a rebuild for each, and the robot blinked and froze. The attaches go first (a part attached where another sits
+    takes its place) and go round again, up to 4 times, for a part listed before the one it sits on. What is left over
+    comes off only when nothing is missing, so a copy never loses an arm for one it couldn't be given. Parts are a mod at
+    an attach index: the same paint on two parts is two. It is done while the copy is mirrored, loaded, up and out of
+    combat, one copy a gear read, judged as a copy's dressing (`OwnGear` kDressCopy). The owner's gear is put on again a
+    look later (an arm brings its weapon). A copy that still differs is given up on until the build changes, re-mirrors
+    or not. `actorMods=` in the status: NPCs known, copies given a build, attaches and removals made, looks refused, given
+    up on.
+  - *No script object, no change.* An NPC whose base has no script has no Actor script object (a brahmin, whose horns and
+    heads are mods on it, rolled by each game on its own). Its copy keeps its own mods (`Work::noScript`; the first of each
+    race, a few a session, is logged with its base and race, and `modsNoScript=` in the status counts the NPCs seen so
+    this session). The object is looked up again every 5 s, found and never made (making one inside the VM on a mirrored
+    NPC has crashed the game), and at once at a re-mirror or a new build, as the VM can bind a robot's late, just after a
+    load.
+
+  So the mirror evens out robots (their bases have scripts) and any scripted NPC with mods of its own, and leaves a
   creature's variant each game's own. The copy keeps that build in its game's saves, as it keeps the session's roll.
 - Power armor (`MirrorFrames.h`, game-free rules tested; `MirrorFrames.cpp`): the report also names the frame (its
   furniture base) an NPC is in in its owner's game. A friend's copy (a mirror) is put into a copy of that frame placed
@@ -1509,7 +1525,20 @@ so first, and its next state says it is back:
   alone; a friend's copy shows the NPC's movement and fire, not its pose (hands up, a robot lying shut down).
   `net status`: `effectHolds=` holds begun/held now/effects booked/our player's activations of NPCs/actors touched
   through a terminal/robots touched by a Robotics Expert hack/effects begun on NPCs; the log: "holding ... while our player's touch or effect on it lasts".
-- Remote players' stand-ins are in PlayerFaction, so enemies in the owner's world attack them. Hits on a
+- Remote players' stand-ins are in PlayerFaction, so enemies in the owner's world attack them, and in every faction their
+  friend's player is in, so whoever spares the friend spares the stand-in too. In PlayerFaction alone, the Institute's
+  synths fought a friend who had joined the Institute: they are its allies, neutral to PlayerFaction, and a very
+  aggressive NPC attacks whoever is neutral to it (+C7B260, ID 2229965), so the game that ran them spared its own player,
+  fought the stand-in and sent the friend the hits. Each game says its player's factions (`kPlayerFactions` 273, both
+  ways: the player's own NPC's and the changes on its reference, the marks no other game sets left out, read once a second,
+  sent whole as they change and every 60 s), the server keeps the latest for a joiner, and the others put the stand-in in
+  them and take it out of those it was put in, with the engine's own calls, at each report and for each new stand-in
+  (`src/game/StandInFactions.h`, game-free, tested). PlayerFaction and its rank are never touched: SaveGuard knows a stray
+  stand-in by them. A faction this game lacks is skipped, and so is the crime faction of the stand-in's own NPC (a hit of
+  ours would be a crime). One that is somebody's enemy goes too, as the friend has it in their own game; it turns no
+  stand-in on our player, since the engine lets an ally outweigh an enemy (+C8E510, ID 2230091) and PlayerFaction is its
+  own ally. A stand-in placed from a unique NPC (`iPuppetBaseForm`) gets none: the engine would change that NPC itself.
+  The log says each change; dev `standinfactions` lists ours and each friend's. Hits on a
   stand-in by an NPC are forwarded to that player (`PlayerHit` -> damage to their health), naming the
   NPC. An explosion's hit is not, when the explosion goes off in their game too (one reported, a trap's,
   a death blast), nor the fire a shared throw left (`CopyHealth::PassedToStandIn`, `standInBlowsThere=`): it hurts them there, and forwarded as well it
@@ -1870,7 +1899,11 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   elsewhere also by the spot their game shared theirs at, within `SPOT_TWIN` (512) of where our game first saw ours
   (`firstSeen`). A spot twin (`QuestActors::SpotTwin`): their spawn names no alias that keys anything here, ours is an
   enemy no other system runs (no random encounter's, radiant's, PER_GAME quest's or settlement attack's alias holds it),
-  the same NPC, shared within `SPOT_TWIN` of where ours first stood, and standing within `PAIR_RANGE` of theirs. An
+  the same NPC, shared within `SPOT_TWIN` of where ours first stood, and standing within `PAIR_RANGE` of theirs. A calm one
+  of ours is a spot twin too when a script only placed it (`QuestActors::PlacedOnly`): first seen within `AT_MARKER` (128)
+  of a plugin's XMarker or XMarkerHeading, in no quest's alias, linked to nothing, in no seat, no vertibird and not our
+  player's. Without that, the Institute's synths (MQ207: a scientist's death places four in each game) stood double once the
+  friend's fought before ours did, or fought the friend alone. An
   enemy's quest need not be one the session shares (`sQuests = story`, `sStory = own`): pairing shares the fight, never a
   stage; any alias fill keys an enemy (the quest's other guards hold: running, once, official, no radiant, not
   PER_GAME). The key is read afresh at every scan while our NPC is not shared, and is the lowest (quest, alias) that keys
@@ -2171,6 +2204,16 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   ran and cancelled. An alias emptied since it held the copy (a Clear: its target dead) is left so. Under the session's radiant sharing (`RadiantSync::Enabled`).
   `net status`: `encounterRuns: ours= waiting= following= shared= heard= started= followed= dropped= startsFailed=
   stagesSent= stagesSet= endedHere= hollowStopped= hollowEnded= refilled= refillsFailed= lateStages=`.
+- *A friend's job that can't start here yet (src/game/RadiantWaits.h).* A start the game refuses for a reason that may pass is
+  asked again after 20 s, 1, 3, 10 and 30 minutes and whenever somebody joins, and the player is told once for the run that
+  it is tried again. So is one that would replace a run of ours with other targets, never given to our player, and can't
+  start now (`BesideOurs`): ours runs on, each try looks at it anew, and the tries end once our player was given it or it
+  ended. So is a death's job (`Entry::kill`) whose victim still lives here after `VICTIM_WAIT` (`LivingVictims`). Once that
+  victim is dead, the job waits `OWN_DEATH_WAIT` more, for this game's own run of the death, which names who killed them
+  here; the two are then one run. When our own player killed them, a friend's job that names another killer isn't started
+  (`KillerFits`): its script would lay the death at that killer's door. A run that is over, or that its owner has a newer
+  run of the same quest for (`RadiantRules::Replaced`), is started no more, waiting, in line or behind a stop of ours. A job
+  that runs here with other targets is told to the player, the game's own as well as a mod's; a settlement attack isn't.
 - *Radiants whose actors are made at runtime (src/game/RadiantRules.h `Entry::spawned`, RadiantSync).* The Railroad's
   Variable Removal, To the Mattresses, Lost Soul and A Clean Equation (RRR07 to RRR10) pick their place by conditions
   and make their courser, boss, captive or patrol there as the quest starts, so no game has another's: they were each
@@ -3860,6 +3903,13 @@ counts every item across the host's chest and the players' inventories in each s
     the sit states seen and the markers' users; dev `benchwatch` gives the counts. The catch-up guard (CatchUpMenus)
     counts our player as acting for the whole way into a bench and while in one (`BenchEnter::AtBench`), so a bench's
     ExamineMenu after a long walk is never taken for one a friend's quest stage opened. Not tested in a game yet.
+  - A message box a friend's quest stage would open here is left out when it asks nothing (src/game/StageBoxes.h, GitHub
+    #1302): the U.S.S. Constitution's cables told every player that they had replaced one, and stopped their games. The
+    hook is on Message.Show (+1114F30, ID 2252172), and the caller is the stage's own script at the bottom of the call's stack,
+    so a box of the player's own stage, of a perk or of an item is untouched. The script gets the answer 0 at once
+    and goes on. A line in the corner stays, and a box with two buttons or more is always the player's to answer. Not
+    covered: a box shown by a stage that the friend's stage sets in turn, unless that one came from the friend too.
+    Not tested in a game yet.
   - The host's game reports its own engine and script changes at a workbench it keeps (its builds, its scraps, the
     day's production) as the keeper's own moves; it flushes its own pending loot before each listing so a move sent
     after it can't count twice.
@@ -4681,14 +4731,23 @@ A host who loads an earlier save of the same character used to meet a session th
 key, in `F4Multiplayer.<character>.<key>.sessioncopy` beside the kept file. The save's co-save names the key (record `BACK`,
 version 1, eight bytes; an older build skips it, an older save has none). The server thread writes the copy, so the save doesn't
 wait. It writes it only after the host's last moves have reached it (`Server::KeepCopy` waits for a marker sent behind them, 10 s at
-most, else that save has no copy). A copy has a header, a checksum and the bytes of the kept file's own format, so it needs no
-layout of its own. A save played on without hosting carries the loaded save's key on.
+most, else that save has no copy). When the host's game goes right after a save, the copy whose marker came is written before its
+player is let go. A copy has a header, a checksum and the bytes of the kept file's own format, so it needs no layout of its own. A
+save played on without hosting carries the loaded save's key on. A save made after hosting stopped, in the world that was hosted,
+gets a copy of the kept file as it stands (`KeepStopped`). It gets none while the world is in a friend's session.
 
-**The question.** As hosting starts, `SessionBack::Look` wants all of these, or it carries on without a word. The loaded save names
-a readable copy of this character, that copy isn't the character's newest (which is a normal continue), and going back would change
-something a player sees (`Differs`: not the time of day, nor where a can rolled). Then the game's own message box asks, with nothing
-hosted behind it. Hosting waits 120 s at most and then carries on, and a load drops the question. A load in the middle of hosting
-never asks.
+**The question.** As hosting starts, `SessionBack::Look` wants both of these, or the session carries on. The loaded save names
+a readable copy of this character, and going back would change something a player sees (`Differs`: not the time of day, nor where a
+can rolled, nor what only friends moved). It doesn't matter whether the copy is the newest one. A host who saved, played on without
+saving and loads that save is behind the session too, and so is one whose game crashed. A normal continue finds nothing changed.
+Then the game's own message box asks, with nothing hosted behind it. Hosting waits 120 s at most and then carries on, and a load
+drops the question. A load in the middle of hosting never asks, and neither does hosting again in that world until the next load.
+Each time no question comes, the log says why in one line.
+
+**A load in the middle of hosting.** The host is told once for each hosted session that the shared world stays as it is, and that to
+take it back they stop hosting, load the save again and then host (`back.hosting`). The notice comes only when that would bring the
+question (`SessionBack::LoadNotice`). The server's thread compares the save's copy with the session (`Server::CheckBack`), so the load
+waits for nothing. It costs that thread about what a save's copy does.
 
 **What goes back.** `SessionBack::Merge` makes the new session of the two:
 
@@ -4711,8 +4770,11 @@ container that was scrapped since goes back to that friend.
 kept ones, the host isn't in it, or the undoing doesn't fit (60,000 changes, 512 stacks given back).
 
 **Changing the files.** The new session is written to `<file>.back` first, then the kept one is set aside (`SetEarlierAside`), then the
-new one takes its place. A stop in between is ended by `SessionBack::Finish` at the next start. The copy gone back to becomes the
-newest, so loading that save again is a normal continue. Copies go when their save is written over or deleted, and past 100 files or
+new one takes its place. A stop in between is ended by `SessionBack::Finish` at the next start. The save's copy is written anew as
+the merged session, and becomes the newest. So loading that save again finds nothing changed, and going back to it later undoes and
+gives back only what came after. With the old copy friends would be given the same things again. The new copy also says how many of
+its container changes the save itself has (`Info::own`, header version 2, which an older build doesn't read and carries on). `Merge`
+needs that to tell the host's game about friends' moves since the save when a container stands again. Copies go when their save is written over or deleted, and past 100 files or
 256 MB the oldest go. A saves folder that holds none of the known saves is taken for the wrong one, and then only the two limits count.
 
 **A friend who is further along.** Their save keeps its finished quests. Joining sends no baseline of them, so the session isn't
@@ -5429,6 +5491,55 @@ does nothing on a quest that isn't running. Which quests get this is read from t
 main quest that can't fail, with one completing stage, which this game went past. In the game and its add-ons that is Out of
 Time alone. Any other may have ended here on purpose, by a faction's kick-out or another ending, and is left as it is, with a line in the log.
 
+### An NPC a waiting stage may move (src/game/QuestNpcHold.h, QuestPutBack.h, QuestPlacements.h, NpcSync.cpp)
+
+A quest's stage can move an NPC to another place. MS09's 750 moves Edward Deegan from Cabot House to Parsons and restrains him
+there. A friend whose 750 still waited, for a conversation to end say, had him in Cabot House and ran him there. A player already
+past 750 who walked in had their own Edward pulled out of Parsons, since the copy follows the game that runs the NPC. The friend's
+750 then moved only the friend's copy. The scene with Jack at Parsons waits for Edward and never went on. This was read from the
+code and the game's data. No log of it has been seen.
+
+Three rules answer it.
+
+- **No offer while a stage waits.** Our game does not offer to run an NPC nobody runs while a stage of a shared quest waits here and
+  an alias of that quest holds the NPC. An NPC our player talks to is claimed as before, and so is our companion. An NPC a game
+  already runs stays with that game. After 60 s without a runner the offer goes out as before, and the log says which stage still
+  waits and whether a conversation holds it. After a join or a load nothing is offered before the session's stages are in, which
+  was so already.
+- **The copy at the marker stays.** `QuestPlacements.h` lists the stages that move an NPC to a marker indoors and restrain it there.
+  Once such a stage is done here, our copy is not moved to another game's unless that one is at the marker. While the stage waits
+  here, ours is not moved to a copy at the marker either, since our own script will do that. Our game lets the NPC go once the script
+  has moved it and our player is not beside the marker, and does not offer for it. A companion, or an NPC our player talks to, stays.
+  The log says each. This holds until a later stage that moves or frees the NPC is done or waits.
+- **Put back once.** `QuestPlacements.h` also has the later stages that move or free each NPC. `tools/questscan.ps1 -Placements`
+  writes it from the game's scripts. In a session, when such a stage
+  is done, none of the later ones is done or waiting, and the NPC has been in another cell for 10 s, our game moves it to the marker
+  again and logs it. It does so at most once for each NPC and load. It never moves an NPC that is dead, switched off, run by any
+  game, in a fight, in a scene, in a conversation with any player, following our player, loaded here or in a cell a player stands in.
+  A quest that is not shared, has stopped or is completed moves nobody.
+
+### A gear door a stage opens stands open in every game (StageNeedsRef, DoorFollows)
+
+Vault 81's gear door is opened by V81_00_Intro 55: the quest's script plays the door's opening, once, and a door that isn't
+loaded takes none. So a friend's 55 waits until the door has been loaded for a moment (StageNeedsRef). The wait had a hole: 300,
+the end of the talk with the fusion cores, sets 55 by its own script, so a game that got 300 first set both at once, away from
+the cave. Every stage whose script leads to a row's stage now has a row, and waits until that one is done. The unit test holds the
+stages each of those quests sets itself, so a new row can't leave one out. Vault 118's (DLC03_V118_Intro 100) is a row too. Its
+door is known to the game only while its cell is loaded, so the row names the cell: not found with the cell away is "not yet",
+not found with the cell loaded is "not in this game".
+
+A second way to lose 55 stood in the scripts and the data, not seen in a game: the intercom's speech choice sets it whatever
+stage the quest is at. A friend who had only caught up on the errand for the fusion cores (100, 200) had it passed as behind
+those. It is a StageRules::SETS_AFTER row now.
+
+And nothing looked at a door again once its stage was done. A save left so by an older version has no other way in: the talk
+can't be had again. So the door follows the story (DoorFollows): its stage done here, or 1000, which nobody reaches but through the
+door (a friend who had 55 passed over and took the quest's end from the host), the door loaded and at its closed pose for
+5 s of play, its opening is played again, on the door alone. If the stage was done with the door loaded, its own opening gets
+45 s first. Once per load of the door, in a session or not, and the log says what came of it and how long it took. The engine's open state reads closed
+for an open gear door, so the pose is read from the bound of its 3D, whose two values were measured in the game. A door at neither
+is left alone. Vault 118's poses haven't been read yet, so it has only the wait.
+
 ### A quest the host starts late reaches friends whole (StageLog::HostStarts)
 
 Stages are reported only once the player has started the quest, which the game shows by the first objective. What the
@@ -5806,6 +5917,20 @@ game's and none of ours in a shared quest's scene, is not ours: `Dialogue::Holds
 scene stopped, reset, menu hidden last) and the scene stopped; the scene may open the menu once more as it stops, and the retry
 (every 5 s, 3 times) ends that one too. A conversation our E opened, a scene with an NPC our game runs (Codsworth's greeting
 when our game runs him), an unshared quest's scene and the session's own scene are left alone.
+A talk with a thing has no NPC to go by. At Vault 81's intercom a friend beside the host was caught up on V81_00_Intro 15, whose
+script starts the talk: their game opened its own copy, menu and camera, and every later stage waited for it, the one that opens
+the vault's door among them (the rig, 2026-12-26, on 0.40.3). So a scene with player dialogue (the scene's flag, or its menu) in
+which no NPC has a part is another game's too when a friend's stage of its quest was set here within 30 s before it began and our
+player began nothing (`ForeignScene::Starts`): they used neither its speaker nor a reference one of the quest's aliases holds (the
+vault's console), and no stage of the quest was done by this game's own play in that time. It is stopped the same way. A scene
+flagged to stop its quest as it ends is left alone, or stopping it here would stop the quest in this game.
+Which stages are this game's own play is QuestSync's to say, and only what it reports counts (`Dialogue::OnOwnStage`): not one
+that a friend's stage's script set moments after it, and while the friends haven't answered whose a stage is
+(`StageLog::QuickSteps`, 5 s at most) the scene is left alone. A friend's stage is set through the console, which runs a moment
+later, so a look at the quest in between reads it without the stage: `StageLog::SetHere` keeps it for up to 30 s, until it reads
+done, or the look after that took it for this game's own play (the rig, 2026-12-26: Vault 81's 10 and 15, so the talk stayed and
+the door stayed shut). When a talk that came moments after a friend's stage of its quest stays, the log says why, once a scene
+(`ForeignScene::Stays`).
 The talk partner (`NpcSync::FindPartner`) is the engine's conversation speaker when the dialogue menu is open, the NPC the player
 activated or the nearest one only as a fallback: a forced greeting by an NPC with another standing nearer no longer claims the
 nearer one.
@@ -7493,8 +7618,11 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
     says. A broadcast is known by its quest's data (RadioRules::IsBroadcast), asked of the running quests again and again. What a
     friend's game plays goes under the transmitter's own form ID with the engine's own calls (PlaySound, PlayVoiceFile), so
     every radio in hearing has it. The game's own StartAction and UpdateAction of a radio action are wrapped (RadioHold.cpp).
-    Scenes are updated on the main thread, but a script may start one from another: such an action goes to the game untouched and
-    is held a moment later. A friend's DJ line has no subtitle yet.
+    The game updates its quests' scenes in a job of its frame, on whichever thread takes it, and on the main thread only while a
+    menu is open; so both are held on any thread, with one lock (RadioGate.h) over all we know of the radio. They were once held on
+    the main thread alone: the game's own update ended each held action at once, and the scene ran through its round, each item
+    begun aloud and cut a moment later. The game's thread waits 50 ms for the lock at most: then a start goes to the game and is
+    held a moment later (`radio shared`: `late=`). A friend's DJ line has no subtitle yet.
   - A held station moves no quest of a follower. Radio Freedom's announcer says other quests' lines, which offer their jobs: the
     leader's game takes the job and quest sync brings it. A game that shares no jobs (`bSyncQuests`, `bSharedRadiants`, the story)
     keeps such a station its own (`RadioRules::GoesAlong`), told by its lines' data: a line by dialogue subtype, or a topic of another quest.
@@ -7969,11 +8097,24 @@ the book is looked at itself, and is never called gone because the list lacks it
 may be halfway, and a piece built by hand has its own event on the way (one that comes later is the same piece again).
 
 A scrap empties a container for every game and lets the gifts in it fall loose, so one piece too many is nothing and one
-wrongly called gone may be somebody's gear. A deleted reference is scrapped at a second look, a second later. One switched
+wrongly called gone may be somebody's gear, or the house the player just built. So it goes by who placed the piece
+(`Origin`). *Our player, by hand:* its scrap has an event of its own, and nothing but the engine's own deleted flag, at two
+looks, calls it gone here. Off, unlinked, not buildable, its ID in our books of friends' copies or drops, not in memory: it
+stays, with one log line that names each part read. Another object under its ID is told placed in its stead, but for a
+container, which stays. The audit asks the same book first (`Compare::Keeps`), as it judges by the same signs over the same
+10 s. *Built before the session* (the walk): the same, but one not in memory is the audit's to judge. *A script* (this look
+found it): the rules below. The price: a piece placed by hand that a mod takes away without an event, and whose deletion no
+look catches, stays for the friends until the host's next load.
+
+What a script placed: a deleted reference is scrapped at a second look, a second later. One switched
 off or linked to no workbench may be a script's pause in a rebuild: it is scrapped once it was so at both looks 10 s apart
 and still is as the round ends.
-A container (`CONT`) never is: it stays reported until it is deleted, and one log line says so. If more than half of a
-settlement's pieces (10 or more, containers counted) are switched off or unlinked in one round, none of them is reported, and the next round
+A container (`CONT`) never is: it stays reported until it is deleted, and one log line says so. An object our own check calls nothing workshop mode builds (`Buildable`: the
+Contraptions add-on's two armor racks are actors of a race of their own) is refused by friends' games by the same check, so
+it is not reported placed at all (`BuiltWalk::Tells`), nor shown while it is held, and the log names its base once. Any
+other piece that isn't told to the others, or of which a friend's game makes no copy, leaves a line with the reason in the
+log of the game that refuses it, one for each reason and workbench a minute (`PieceRefusals`). If more than half of a
+settlement's pieces (10 or more, those that stay counted) are switched off or unlinked in one round, none of them is reported, and the next round
 looks again; deleted ones aren't held up. A piece not in memory is handed to `WorkshopAudit` (above), which tells "gone"
 from "not loaded", but for a container, which stays unless it was seen deleted before. One with no parent cell is on its way
 out of memory with its area, and says nothing. The engine uses a deleted reference's ID again (`UsedIds.h`): another
@@ -8520,7 +8661,10 @@ false)` 2195158; `Workshop::CheckSnappedPowerConnections` 2195213 with a `Placem
 `Workshop::ExtraData::AddItem` 2194996 (the wireless radiators); `TerminalUtils::EstablishTerminalLinks` 2195102;
 `TESObjectREFR::UpdateDynamicNavmesh(true)` 2201206; `Workshop::CalculatePowerRating` 2194985 and `RecalculateResources` 2194984
 on the bench; and `ItemPlacedEvent{bench, piece}` through `Workshop::QSource<ItemPlacedEvent>()` 2195289, so Papyrus registers the
-piece (`OnWorkshopObjectPlaced`) and our own sink reports it as the host's piece, which every friend's game places as a copy.
+piece (`OnWorkshopObjectPlaced`) and our own sink reports it as the host's piece, which every friend's game places as a copy. Right before
+that event a friend's piece is told that a player placed it: when a script bound to it has a Bool property `bPlacedByPlayer`, it is
+set to true (`PlacedByPlayer.h`). Sim Settlements 2's plot sets it itself only while its own game's player is in workshop mode, and
+gives itself a foundation and a power pole by it, so a friend's plot stood without them.
 Workshop mode's current-workbench static (4797241) is set to the bench for the steps and put back after (`BenchScope`),
 whatever happens in between. Skipped on purpose: the cost and XP (the friend paid), `CheckStackItem` and the moving-stack
 commit (moves only). Not called: 2195155 itself, which dereferences the menu tree's first node without a null check (a host that
@@ -10334,6 +10478,7 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kDestructions` | any game, of a plugin's destructible object (a car, a barrel) | the reporter's position must be known and the object within 16000 units of it, in the same space (where the session first had it, once it has: a report names where its object stands, a relay doesn't); the event budget; a plugin's reference, a health in [0, 1000000]; only news (lower health, or destroyed) is kept and relayed, and kept for good; each player's share of the table; `explode` with any news, from whoever reports it (no window, and not the explosion budget: a stage comes once), within a budget of its own of 64 at once, then 64 a second per joiner; past it the stage is relayed with nothing going off | a destructible object of ours, not an actor; only a lower health than ours is taken (a wreck is never mended); an explosion only for a stage our copy passes now, through `ApplyExplosion`'s checks; a catch-up sets nothing off | yes (layout 34) |
 | `kReportTrap` | a game that has the trap loaded | its position must be known and the trap (where the session has it, once it has it) within 16000 units of it, in the same space, for a spring, 1024 for a disarm or a take; the event budget; a plugin's reference, a state of 1 to 3 and a place in the world; first kept, then only a take (after a spring or a disarm); past the session's table size or the player's share, dropped | done only to a trap of ours that is armed and settled; set off as it went only within 3 s and 512 units of where theirs was, else spent quietly | yes |
 | `kBossShield` | the player running him | owner only, him alive; a value from 0 to 1; the event budget | our copy of Colter's shield, in his fight alone | no |
+| `kPlayerFactions` | any player, for their own | the event budget; at most 64, each a plugin's form, none twice, no rank below 0; goes on as the sender's, and only when it changed | only the sender's stand-in, put in the ones that are factions here and taken out of those alone; never PlayerFaction or the current companion's | no |
 | `kSneak` | any player for their own numbers; the game that runs the NPC for what it noticed | the event budget; numbers finite and in bounds, the newest kept when they come too often; at most 32 NPCs, each run by the sender and alive | how well other games' enemies notice the sender; the named friend's sneak attack and HIDDEN line on that NPC, for 5 s | no |
 | `kPing`, `kPingWord` | any player | the event budget; a budget of 2 and 1.25 a second, 4 and 2.5 for the words; a place in the world and a target that fits its kind; a word only while a ping of the sender's is up, or one answer for each ping of another's that is; both go on as the sender's | a mark on the compass and in the world, one a player, for 15 s; nothing in the world changes | no |
 | `kPlacing` (252, both ways) | any player, of the piece they hold in workshop mode | a budget of 15 and 12 a second (not the event budget; the end of a shown piece always goes on); a number newer than their last; a plugin's object in one space, a place in the world, finite angles, a scale above 0 and at most 100; goes on as the sender's; when they leave, the server says the end | a see-through copy, one a player, in our own space within 8000 units; nothing in the world or the save changes | no |

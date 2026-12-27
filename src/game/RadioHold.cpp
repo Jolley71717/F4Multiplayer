@@ -1,7 +1,10 @@
 #include "game/RadioHold.h"
 
+#include "MainThread.h"
 #include "RadioRules.h"
 #include "game/HookChain.h"
+#include "game/RadioGate.h"
+#include "game/RadioHoldBook.h"
 #include "game/RadioLayout.h"
 #include "game/RadioStations.h"
 #include "game/SaveGuard.h"
@@ -10,10 +13,8 @@
 #include <atomic>
 #include <cstddef>
 #include <format>
-#include <optional>
 #include <string>
-#include <thread>
-#include <unordered_map>
+#include <utility>
 
 namespace RadioHold
 {
@@ -22,6 +23,9 @@ namespace RadioHold
 		using Clock = RadioRules::Clock;
 		using Action = RE::BGSSceneActionRadio;
 		using ActionFn = void (*)(Action*, RE::BGSScene*);
+		using RadioHoldBook::At;
+		using RadioHoldBook::Event;
+		using RadioHoldBook::Next;
 
 		constexpr REL::ID     START{ 2196835 };   // +416F80
 		constexpr REL::ID     END{ 2196836 };     // +4173D0
@@ -32,32 +36,15 @@ namespace RadioHold
 		constexpr std::uint8_t  RUNNING = 1;       // of an action's status
 		constexpr std::uint32_t FLAG_14 = 1 << 14;  // of its flags: cleared as StartAction does
 
-		struct Held
-		{
-			std::uint32_t scene = 0;
-			std::uint32_t station = 0;
-			std::uint32_t phase = 0;
-		};
-
-		// A station let go, skipping the rest of the held scene's round.
-		struct Skip
-		{
-			std::uint32_t     scene = 0;
-			std::uint32_t     phase = 0;
-			Clock::time_point since{};
-			int               ended = 0;
-		};
-
 		ActionFn originalStart = nullptr;
 		ActionFn originalUpdate = nullptr;
-		Ask      ask = nullptr;
 
-		std::thread::id  mainThread;  // all below is its own
+		// RadioGate's lock is held for these two.
+		Ask                         ask = nullptr;
+		RadioHoldBook::Book<Action> book;
+
 		std::atomic<int> otherThreads{ 0 };
-
-		std::unordered_map<std::uint32_t, Clock::time_point> holding;  // stations, and when each was last heard here
-		std::unordered_map<const RE::BGSSceneAction*, Held> held;
-		std::unordered_map<std::uint32_t, Skip>  skipping;  // by station
+		std::atomic<int> late{ 0 };
 
 		// The station a broadcast's action plays on; none for a holotape's, a signal's or a job's.
 		RE::NiPointer<RE::TESObjectREFR> StationOf(const Action* a_action, const RE::BGSScene* a_scene)
@@ -66,26 +53,6 @@ namespace RadioHold
 				return nullptr;
 			}
 			return a_scene->parentQuest->GetAliasedRef(a_action->actorID).get();
-		}
-
-		std::string What(const Action* a_action, const Held& a_held)
-		{
-			return std::format("station {:08X} scene {:08X} phase {} action {} ({})", a_held.station, a_held.scene, a_held.phase, a_action->uniqueID, RadioStations::IsLine(*a_action) ? "a line" : "a song");
-		}
-
-		// Somebody listens, or did a moment ago: the signal flickers.
-		bool Heard(std::uint32_t a_station, RE::TESObjectREFR* a_transmitter)
-		{
-			const auto now = Clock::now();
-			const bool listening = RadioLayout::IsAnyoneListening(a_transmitter);
-			const auto station = holding.find(a_station);
-			if (station == holding.end()) {
-				return listening;
-			}
-			if (listening) {
-				station->second = now;
-			}
-			return !RadioRules::Unheard(now - station->second);
 		}
 
 		// Running and doing nothing: what the game's own update ends at once when it runs again (after a load without us).
@@ -119,79 +86,117 @@ namespace RadioHold
 			return first;
 		}
 
+		At AtOf(const Action* a_action, const RE::BGSScene* a_scene)
+		{
+			const auto transmitter = StationOf(a_action, a_scene);
+			if (!transmitter) {
+				return {};
+			}
+			return { .scene = a_scene->GetFormID(), .station = transmitter->GetFormID(), .phase = a_action->startPhase, .firstPhase = FirstPhase(a_scene), .line = RadioStations::IsLine(*a_action) };
+		}
+
+		struct Engine
+		{
+			static bool Listening(std::uint32_t a_station)
+			{
+				const RE::NiPointer<RE::TESObjectREFR> transmitter{ SaveGuard::LookUp<RE::TESObjectREFR>(a_station) };
+				return transmitter && RadioLayout::IsAnyoneListening(transmitter.get());
+			}
+
+			static bool Running(const Action* a_action) { return RadioLayout::IsRunning(*a_action); }
+
+			static void Mark(Action* a_action) { MarkHeld(a_action); }
+
+			template <class Fn>
+			static void ForRunning(std::uint32_t a_station, Fn&& a_fn)
+			{
+				for (const auto id : RadioStations::Scenes()) {
+					const auto scene = RE::TESForm::GetFormByID<RE::BGSScene>(id);
+					if (!scene || (scene->niFlags.flags & 1) == 0) {
+						continue;
+					}
+					for (const auto action : scene->actions) {
+						if (!RadioStations::IsRadioAction(action) || !RadioLayout::IsRunning(*action)) {
+							continue;
+						}
+						const auto radio = static_cast<Action*>(action);
+						if (const auto at = AtOf(radio, scene); at.station == a_station) {
+							a_fn(radio, at);
+						}
+					}
+				}
+			}
+
+			static void Silence(const Action*, const At& a_at)
+			{
+				if (!a_at.line) {
+					RadioLayout::StopSounds(a_at.scene);
+				} else if (const RE::NiPointer<RE::TESObjectREFR> transmitter{ SaveGuard::LookUp<RE::TESObjectREFR>(a_at.station) }) {
+					RadioLayout::StopLine(transmitter.get());
+				}
+			}
+
+			static void Say(Event a_event, const Action* a_action, const At& a_at)
+			{
+				const auto what = [&]() -> const char* {
+					switch (a_event) {
+					case Event::kHeldPlaying:
+						return "held as it plays";
+					case Event::kHeldStarting:
+						return "held as it starts";
+					case Event::kHeldForNext:
+						return "held for the next leader";
+					case Event::kAloudAgain:
+						return "aloud again, the rest of the round skipped";
+					case Event::kUnheard:
+						return "let go, nobody listens";
+					case Event::kOpensRound:
+						return "let go and aloud at once, it opens the round";
+					case Event::kSkipping:
+						return "let go, skipping to the next round";
+					}
+					return "?";
+				}();
+				REX::INFO("RadioHold: {}: station {:08X} scene {:08X} phase {} action {} ({}){}", what, a_at.station, a_at.scene, a_at.phase, a_action->uniqueID, a_at.line ? "a line" : "a song",
+					MainThread::IsMain() ? "" : " on a job thread");
+			}
+		};
+
+		// What the book says, done once the lock is let go of: the game's own functions may take as long as they like.
+		void Do(Next a_next, ActionFn a_game, Action* a_action, RE::BGSScene* a_scene)
+		{
+			switch (a_next) {
+			case Next::kGame:
+				a_game(a_action, a_scene);
+				break;
+			case Next::kNothing:
+				break;
+			case Next::kEnd:
+				EndOriginal(a_action, a_scene);
+				break;
+			case Next::kStart:
+				originalStart(a_action, a_scene);
+				break;
+			}
+		}
+
+		// The game runs both wherever its quests' job runs (RadioGate.h).
 		void OnStart(Action* a_action, RE::BGSScene* a_scene)
 		{
-			if (std::this_thread::get_id() != mainThread) {
+			if (!MainThread::IsMain()) {
 				++otherThreads;
-				originalStart(a_action, a_scene);
-				return;
 			}
-			if (holding.empty() && skipping.empty() && !ask) {
-				originalStart(a_action, a_scene);
-				return;
-			}
-			held.erase(a_action);
-			const auto transmitter = StationOf(a_action, a_scene);
-			const auto station = transmitter ? transmitter->GetFormID() : 0;
-			const Held now{ a_scene ? a_scene->GetFormID() : 0, station, a_action->startPhase };
-			if (station != 0 && holding.contains(station) && Heard(station, transmitter.get())) {
-				MarkHeld(a_action);
-				held.insert_or_assign(a_action, now);
-				REX::INFO("RadioHold: held as it starts: {}", What(a_action, now));
-				return;
-			}
-			if (const auto skip = station != 0 ? skipping.find(station) : skipping.end(); skip != skipping.end()) {
-				const auto took = Clock::now() - skip->second.since;
-				if (!RadioRules::SkipEnds(skip->second.scene, skip->second.phase, now.scene, now.phase, took)) {
-					++skip->second.ended;
-					MarkHeld(a_action);
-					EndOriginal(a_action, a_scene);
-					return;
-				}
-				REX::INFO("RadioHold: aloud again after {:.2f} s and {} actions skipped: {}", std::chrono::duration<double>(took).count(), skip->second.ended, What(a_action, now));
-				skipping.erase(skip);
-			}
-			if (ask && station != 0 && Heard(station, transmitter.get()) && ask(station, now.scene, now.phase)) {
-				holding.insert_or_assign(station, Clock::now());
-				MarkHeld(a_action);
-				held.insert_or_assign(a_action, now);
-				REX::INFO("RadioHold: held for the next leader: {}", What(a_action, now));
-				return;
-			}
-			originalStart(a_action, a_scene);
+			Engine     engine;
+			const auto next = RadioHoldBook::GameStarts(book, engine, a_action, [&] { return AtOf(a_action, a_scene); },
+				[](std::uint32_t a_station, std::uint32_t a_inScene, std::uint32_t a_phase) { return ask && ask(a_station, a_inScene, a_phase); }, late);
+			Do(next, originalStart, a_action, a_scene);
 		}
 
 		void OnUpdate(Action* a_action, RE::BGSScene* a_scene)
 		{
-			if (std::this_thread::get_id() != mainThread) {
-				originalUpdate(a_action, a_scene);
-				return;
-			}
-			const auto at = held.empty() ? held.end() : held.find(a_action);
-			if (at == held.end()) {
-				originalUpdate(a_action, a_scene);
-				return;
-			}
-			const auto one = at->second;
-			const auto transmitter = SaveGuard::LookUp<RE::TESObjectREFR>(one.station);
-			const bool heard = transmitter && Heard(one.station, transmitter);
-			if (holding.contains(one.station) && heard) {
-				return;
-			}
-			held.erase(at);
-			if (!heard) {  // nobody listens: the scene goes on unheard, as it always did
-				EndOriginal(a_action, a_scene);
-				REX::INFO("RadioHold: let go, nobody listens: {}", What(a_action, one));
-				return;
-			}
-			if (RadioRules::OpensRound(RadioStations::IsLine(*a_action), one.phase, FirstPhase(a_scene))) {
-				REX::INFO("RadioHold: let go and aloud at once, it opens the round: {}", What(a_action, one));
-				originalStart(a_action, a_scene);
-				return;
-			}
-			skipping.insert_or_assign(one.station, Skip{ one.scene, one.phase, Clock::now(), 0 });
-			REX::INFO("RadioHold: let go, skipping to the next round: {}", What(a_action, one));
-			EndOriginal(a_action, a_scene);
+			Engine     engine;
+			const auto next = RadioHoldBook::GameUpdates(book, engine, a_action, late);
+			Do(next, originalUpdate, a_action, a_scene);
 		}
 
 		std::string Install()
@@ -208,7 +213,6 @@ namespace RadioHold
 				!HookChain::Note(HookChain::AtSlot(updateNow, UPDATE.address()), "RadioHold: a radio action's UpdateAction")) {
 				return "the radio action's functions are not 1.11.240's";
 			}
-			mainThread = std::this_thread::get_id();
 			originalStart = reinterpret_cast<ActionFn>(startNow);
 			originalUpdate = reinterpret_cast<ActionFn>(updateNow);
 			REL::WriteSafeData(start, reinterpret_cast<std::uintptr_t>(&OnStart));
@@ -218,78 +222,49 @@ namespace RadioHold
 		}
 	}
 
-	namespace
-	{
-		// What its broadcast plays now ends, and its action is held where it is.
-		void HoldRunning(RE::TESObjectREFR* a_transmitter)
-		{
-			const auto station = a_transmitter->GetFormID();
-			for (const auto id : RadioStations::Scenes()) {
-				const auto scene = RE::TESForm::GetFormByID<RE::BGSScene>(id);
-				if (!scene || (scene->niFlags.flags & 1) == 0) {
-					continue;
-				}
-				for (const auto action : scene->actions) {
-					if (!RadioStations::IsRadioAction(action) || held.contains(action) || !RadioLayout::IsRunning(*action)) {
-						continue;
-					}
-					const auto radio = static_cast<Action*>(action);
-					if (StationOf(radio, scene).get() != a_transmitter) {
-						continue;
-					}
-					if (RadioStations::IsLine(*radio)) {
-						RadioLayout::StopLine(a_transmitter);
-					} else {
-						RadioLayout::StopSounds(id);
-					}
-					MarkHeld(radio);
-					const Held now{ id, station, action->startPhase };
-					held.insert_or_assign(action, now);
-					REX::INFO("RadioHold: held as it plays: {}", What(radio, now));
-				}
-			}
-		}
-	}
-
 	std::string Hold(RE::TESObjectREFR* a_transmitter)
 	{
 		if (!RadioLayout::IsAnyoneListening(a_transmitter)) {
 			return "nobody hears it";
 		}
+		const auto lock = RadioGate::Enter();
 		if (auto why = Install(); !why.empty()) {
 			return why;
 		}
-		const auto station = a_transmitter->GetFormID();
-		holding.insert_or_assign(station, Clock::now());
-		skipping.erase(station);
-		HoldRunning(a_transmitter);
+		Engine engine;
+		book.Hold(engine, a_transmitter->GetFormID(), Clock::now());
 		return {};
 	}
 
 	void Release(std::uint32_t a_station)
 	{
-		holding.erase(a_station);  // its scene's next update does the rest (OnUpdate)
+		const auto lock = RadioGate::Enter();
+		book.Release(a_station);
 	}
 
 	bool IsHeld(std::uint32_t a_station)
 	{
-		return holding.contains(a_station);
+		const auto lock = RadioGate::Enter();
+		return book.Holds(a_station);
 	}
 
 	bool IsHeld(const RE::BGSSceneAction* a_action)
 	{
-		return held.contains(a_action);
+		const auto lock = RadioGate::Enter();
+		return book.IsHeld(static_cast<const Action*>(a_action));
 	}
 
 	std::string Wrap(Ask a_ask)
 	{
-		auto why = Install();
+		const auto lock = RadioGate::Enter();
+		auto       why = Install();
 		ask = why.empty() ? a_ask : nullptr;
 		return why;
 	}
 
 	void Unask()
 	{
+		const auto lock = RadioGate::Enter();
 		ask = nullptr;
 	}
 
@@ -298,22 +273,21 @@ namespace RadioHold
 		return otherThreads.load();
 	}
 
+	int Late()
+	{
+		return late.load();
+	}
+
 	void Frame()
 	{
-		if (!held.empty()) {
-			std::erase_if(held, [](const auto& a_entry) { return !RadioLayout::IsRunning(*a_entry.first); });
-		}
-		for (const auto& [station, heardAt] : holding) {
-			if (const auto transmitter = SaveGuard::LookUp<RE::TESObjectREFR>(station); transmitter && RadioLayout::IsAnyoneListening(transmitter)) {
-				HoldRunning(transmitter);
-			}
-		}
+		const auto lock = RadioGate::Enter();
+		Engine     engine;
+		book.Frame(engine);
 	}
 
 	void BeforeLoad()
 	{
-		holding.clear();
-		held.clear();
-		skipping.clear();
+		const auto lock = RadioGate::Enter();
+		book.Clear();
 	}
 }
