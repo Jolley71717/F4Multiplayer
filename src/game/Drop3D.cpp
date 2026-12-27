@@ -1,12 +1,10 @@
 #include "game/Drop3D.h"
 
 #include "MainThread.h"
+#include "game/HeldTree.h"
 
 #include <array>
 #include <format>
-#include <algorithm>
-#include <utility>
-#include <vector>
 
 namespace Drop3D
 {
@@ -23,11 +21,9 @@ namespace Drop3D
 		std::uint32_t rebuiltSameRoot = 0;  // ... with all of it new but the root at the old address
 		constexpr std::uint32_t LOG_MOST = 300;
 
-		// Roots held through the engine's next task drain (Hold), with the frame of ours each was held in.
-		std::vector<std::pair<RE::NiPointer<RE::NiAVObject>, std::uint64_t>> held;
-		std::uint64_t frames = 0;
-		std::uint32_t heldEver = 0;
-		std::uint32_t heldMost = 0;
+		// Trees held through the engine's next task drain (Hold), node by node.
+		HeldTree::Book<RE::NiPointer<RE::NiAVObject>> held;
+		std::uint32_t                                 heldEver = 0;  // trees, each time one was held
 
 		template <std::size_t N>
 		void Walk(RE::NiAVObject* a_root, Drop3DJournal::Entry<N>& a_entry)
@@ -79,20 +75,23 @@ namespace Drop3D
 		if (!root) {
 			return;
 		}
-		// Held already (Note after Hold, or two teardowns in one frame): its hold starts again from this frame.
-		if (const auto it = std::ranges::find_if(held, [&](const auto& a_held) { return a_held.first.get() == root; }); it != held.end()) {
-			it->second = frames;
-			return;
-		}
-		held.emplace_back(RE::NiPointer<RE::NiAVObject>(root), frames);
+		held.Hold(RE::NiPointer<RE::NiAVObject>(root), [](RE::NiAVObject& a_object, auto&& a_visit) {
+			const auto node = a_object.IsNode();
+			if (!node) {
+				return;
+			}
+			for (const auto& child : node->children) {  // the array runs to its capacity: empty slots are null
+				if (child) {
+					a_visit(child);
+				}
+			}
+		});
 		++heldEver;
-		heldMost = (std::max)(heldMost, static_cast<std::uint32_t>(held.size()));
 	}
 
 	void Frame()
 	{
-		++frames;
-		std::erase_if(held, [](const auto& a_held) { return a_held.second + HOLD_FRAMES <= frames; });
+		held.Frame(HOLD_FRAMES);
 	}
 
 	void Note(Drop3DJournal::What a_what, RE::TESObjectREFR* a_ref, std::uint32_t a_player, std::optional<std::chrono::steady_clock::duration> a_sinceRebuild)
@@ -163,7 +162,7 @@ namespace Drop3D
 
 	std::string Describe()
 	{
-		return std::format("drop3d: noted={} offMain={} rebuildsNotRun={} rebuiltSameRoot={} held={} heldEver={} heldMost={}", noted, offMain, rebuildsNotRun, rebuiltSameRoot,
-			held.size(), heldEver, heldMost);
+		return std::format("drop3d: noted={} offMain={} rebuildsNotRun={} rebuiltSameRoot={} held={} heldEver={} heldMost={} heldCapped={}", noted, offMain, rebuildsNotRun, rebuiltSameRoot,
+			held.Size(), heldEver, held.Most(), held.Capped());
 	}
 }
