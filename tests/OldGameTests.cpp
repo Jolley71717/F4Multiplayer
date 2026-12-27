@@ -361,6 +361,61 @@ TEST("old game: Esc closes the menu a look after it comes up, and only if it wen
 	CHECK(!esc.Look(false, false));  // closed by something else meanwhile
 }
 
+TEST("old game: a stand-in's 3D is held from its gear's change on, for five seconds after the last one")
+{
+	const OldGameRules::Clock::time_point start{ 100h };
+	OldGameRules::GearHold                hold;
+	CHECK(!hold.Holds(start));  // nothing was done to it
+	hold.Worked(start);
+	CHECK(hold.Holds(start));  // the same frame
+	CHECK(hold.Holds(start + 4999ms));
+	CHECK(!hold.Holds(start + 5s));
+	hold.Worked(start + 4s);  // the gun's new copy
+	CHECK(hold.Holds(start + 8s));
+	CHECK(!hold.Holds(start + 9s));
+	hold = {};  // a new stand-in
+	CHECK(!hold.Holds(start + 4s));
+}
+
+TEST("old game: the log says once that 3D is held, and once that all of it was let go of")
+{
+	using Say = OldGameRules::HoldLog::Say;
+	OldGameRules::HoldLog log;
+	CHECK(log.Look(0) == Say::kNothing);
+	CHECK(log.Look(67) == Say::kHolds);
+	CHECK(log.Look(69) == Say::kNothing);
+	CHECK(log.Look(0) == Say::kLetGo);
+	CHECK(log.Look(0) == Say::kNothing);
+	CHECK(log.Look(1) == Say::kHolds);
+}
+
+// That code runs only in the old game, so here it is held where it is written.
+TEST("old game: 3D is held before the engine is asked to drop it, let go of in every frame, and the main thread is known by then")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto body = [](const std::string& a_code, std::string_view a_from, std::string_view a_to) {
+		const auto from = a_code.find(a_from);
+		const auto to = from == std::string::npos ? from : a_code.find(a_to, from);
+		return to == std::string::npos ? std::string{} : a_code.substr(from, to - from);
+	};
+	const auto core = SourceTree::Read(*root / "src/oldgame/OldGame.cpp");
+	const auto gear = SourceTree::Read(*root / "src/oldgame/Gear.cpp");
+	const auto plugin = SourceTree::Read(*root / "src/main.cpp");
+	const auto bury = body(core, "void Bury(", "void Graves(");
+	CHECK(bury.find("Drop3D::Hold(ref.get())") < bury.find("ref->Disable()"));
+	CHECK(body(core, "void Graves(", "void Settle(").contains("Drop3D::Hold(ref.get())"));
+	CHECK(body(core, "void StandIns(", "// ---- the session ----").contains("worn.hold.Holds(a_now)"));
+	const auto dress = body(gear, "void Dress(", "void Draw(");
+	CHECK(dress.find("hold.Worked(a_now)") < dress.find("DressByEngine("));
+	CHECK(dress.find("Drop3D::Hold(&a_standIn)") < dress.find("DressByEngine("));
+	const auto frame = body(core, "void Frame()", "NestedPump::Range FunctionAt(");
+	CHECK(frame.find("LetGoOfNodes();") < frame.find("if (loading)"));  // in a load and at the main menu too
+	CHECK(frame.find("LetGoOfNodes();") < frame.find("StandIns(now)"));
+	const auto load = body(plugin, "F4SE_PLUGIN_LOAD(", "CrashWatch::Install()");
+	CHECK(load.find("mainThread = std::this_thread::get_id()") < load.find("OldGame::Load("));  // or Hold does nothing there
+}
+
 TEST("old game: every part that is off says why")
 {
 	for (const auto& part : OldGameRules::PARTS) {

@@ -28,6 +28,18 @@
 // casting type +D8, delivery +E0 and its effects' explosion +E8. A record's own enchantment +08 in its base. A cell's state +44.
 // The middle high data's equipped items +288 and their lock +280. The weapon's slot in a form was not read, so
 // the game picks it itself.
+//
+// Holding a stand-in's 3D (game/Drop3D.h, game/HeldTree.h) calls no address. It is needed here because the old game frees a worn
+// part as the current one does, read in both games' code (current -> old):
+//   a part taken off: +358AB0 (ID 2194342) -> +1BDF50 (ID 575576), queued or at once by its callers' third argument;
+//   its detach queued, task 0x2E, with one reference on the part: +C45C00 (2229191) -> +D58C80 (1076851);
+//   the detach: +3589B0 (2194341) -> +1BDE30 (589483), called by the task's case in +D60440, which then lets go of the part;
+//   the drain: +BD7240 (2227626) -> +CBF9B0 (188180): +3AC480 (316802) lets go of the scene walk's roots, +D3A560 (704220) runs
+//   the tasks, then four waits (+1B50520). That these cover the walk's job is inferred from the same shape, not traced;
+//   the scene walk: +4C1A30 (2200155) -> +3AC5D0 (36819), +3C7BE0 (922090), +3D6DE0 (424512) and, for the children, +3CF4E0
+//   (673734), with no reference taken on a child.
+// Read here, the same in both: Get3D 8C, IsNode 04, a node's children +128 (their count +132), an object's count of
+// references +08 and its freeing 01.
 namespace OldGameRules
 {
 	struct Need
@@ -143,6 +155,7 @@ namespace OldGameRules
 		Part{ true, "Other players' names on their stand-ins", {}, NAME_TAGS },
 		Part{ true, "The use key leaves stand-ins alone", {}, USE_KEY },
 		Part{ true, "Stand-ins' clothes and weapons, drawn and put away", {}, GEAR },
+		Part{ true, "Stand-ins' 3D and worn parts held until the game is done with them" },
 		Part{ false, "The menu's other pages (host controls, friends, mods, settings)", "they work on parts that are off" },
 		Part{ false, "The multiplayer entry in the main and pause menus", "its hooks are not read" },
 		Part{ true, "Steam invites and Join Game, through Steam's relays only (while Steam is there, which the log says)" },
@@ -150,7 +163,6 @@ namespace OldGameRules
 		Part{ false, "Pings, compass and map markers", "their addresses are not confirmed" },
 		Part{ false, "Voice chat", "it goes over Steam's voice, never checked here" },
 		Part{ false, "Stand-ins' faces, grenades and power armor", "their addresses are not confirmed" },
-		Part{ false, "A stand-in's worn part held until the game is done with it", "how this game frees one is not read" },
 		Part{ false, "Combat between players and shared enemies", "not brought over" },
 		Part{ false, "Stand-ins in their players' factions", "its addresses are not confirmed" },
 		Part{ false, "Robots' parts", "their addresses are not confirmed" },

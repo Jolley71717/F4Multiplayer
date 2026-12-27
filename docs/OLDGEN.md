@@ -29,12 +29,12 @@ the mod itself runs in, and its check of the game's code, are in [HOOKS.md](HOOK
 | Steam invites and Join Game | on, **never run in a game**. A check in a game showed that the Steam client hands out what they need |
 | Hosting from the menu, for friends who come through Steam | on, **never run in a game** |
 | Hosting for friends who join by address | off. Run `F4MPServer.exe` |
+| Stand-ins' 3D and worn parts held until the game is done with them, against a crash as they change clothes or go | on, not seen in a game yet |
 | The menu's other pages (host controls, friends, mods, settings) | off, they work on parts that are off |
 | The multiplayer entry in the main and pause menus | off, its hooks are not read |
 | Voice chat | off, it goes over Steam |
 | Stand-ins' faces, grenades, power armor | off, addresses not confirmed |
 | Pings, compass, map markers | off, addresses not confirmed |
-| A stand-in's worn part held until the game is done with it | off, how this game frees one is not read |
 | Combat between players, shared enemies | off, not brought over |
 | Stand-ins in their players' factions | off, addresses not confirmed |
 | Robots' parts | off, addresses not confirmed |
@@ -157,7 +157,8 @@ Steps:
 10. The gear. Close the bot and start it again with `--radius 0 --draw 10 --wear 1EED7,4822 --wear-then 1EED7`, or with
     other armor and guns, as base form numbers. These are a vault suit and a 10mm pistol. Turn to the settler. It should wear
     just that, and about two seconds later hold the gun, out for ten seconds and away for ten. After 30 seconds the second list replaces the first. Look for a
-    gun in pieces, a gun left in the air, and clicking sounds. Then quicksave and load with it in view. Your own inventory
+    gun in pieces, a gun left in the air, and clicking sounds. The log should say `stand-ins' 3D is held` as it changes, and
+    `all held 3D is let go of again` with `held=0` about five seconds later. Then quicksave and load with it in view. Your own inventory
     should be what it was, and the settler should be dressed again after the load.
     Press E at it, and once more while sneaking. Nothing should happen, and only its name should show.
 11. Crouching. Close the bot and start it again with `--sneak 10 --speed 60`, then once more with `--draw 17 --wear 1EED7,4822`

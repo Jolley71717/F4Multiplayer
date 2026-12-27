@@ -1,5 +1,6 @@
 #include "oldgame/Gear.h"
 
+#include "game/Drop3D.h"
 #include "game/Equipment.h"
 
 #include <chrono>
@@ -48,6 +49,8 @@ namespace OldGame::Gear
 			if (dressing.put == Put::kNone) {
 				return;
 			}
+			a_worn.hold.Worked(a_now);
+			Drop3D::Hold(&a_standIn);  // what is taken off is still on it: the engine only queues the detaching (HeldTree.h)
 			if (Equipment::DressByEngine(&a_standIn, Outfit(a_worn.gear.items), a_worn.gear.mods, dressing.put == Put::kApply)) {
 				StandInGear::TookAway(a_worn.gear, a_now);  // the gun's new copy goes on in a moment
 			}
@@ -92,6 +95,7 @@ namespace OldGame::Gear
 		a_worn.draw = {};
 		a_worn.redraw = false;
 		a_worn.drawFrom = {};
+		a_worn.hold = {};
 	}
 
 	void Frame(RE::Actor& a_standIn, Worn& a_worn, bool a_weaponOut, Clock::time_point a_now)

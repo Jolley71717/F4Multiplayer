@@ -15,6 +15,7 @@
 #include "Text.h"
 #include "WelcomeGate.h"
 #include "game/DrawMatch.h"
+#include "game/Drop3D.h"
 #include "game/Hud.h"
 #include "game/MirrorGait.h"
 #include "game/MoveSync.h"
@@ -146,6 +147,8 @@ namespace OldGame
 		bool                           inFrame = false;   // main thread only
 		bool                           loopSeen = false;  // main thread only
 		std::uint32_t                  strangers = 0;     // main thread only: frame messages from outside the game's own loop
+		OldGameRules::HoldLog          holdLog;
+		std::uint32_t                  holds = 0;  // times it began, for the log's limit
 
 		RE::PlayerCharacter* Player()
 		{
@@ -193,6 +196,7 @@ namespace OldGame
 		void Bury(Friend& a_friend, Clock::time_point a_now)
 		{
 			if (const auto ref = a_friend.actor.get(); ref && ref->GetFormID() == a_friend.formId) {
+				Drop3D::Hold(ref.get());  // the engine drops its 3D in a task of its own (Parts.h)
 				ref->Disable();
 				graves.push_back({ a_friend.actor, a_friend.formId, a_now });
 			} else {
@@ -212,6 +216,7 @@ namespace OldGame
 					return true;
 				}
 				if (a_now - a_grave.since < DELETE_AFTER || ref->Get3D()) {
+					Drop3D::Hold(ref.get());  // for as long as it has any
 					return false;
 				}
 				ref->SetDelete(true);
@@ -408,6 +413,9 @@ namespace OldGame
 					other.actor = {};
 					other.formId = 0;
 					actor = nullptr;
+				}
+				if (actor && other.worn.hold.Holds(a_now)) {
+					Drop3D::Hold(actor);
 				}
 				const bool show = at && OldGameRules::ShowsHere(us, { at->state.cell, at->state.worldspace, at->state.x, at->state.y, at->state.z }, actor != nullptr);
 				if (!show) {
@@ -614,6 +622,7 @@ namespace OldGame
 			using Failure = ClientConnection::Failure;
 			if (std::exchange(welcomed, false)) {
 				REX::WARN("Old game: the connection to the server is lost{}", removed ? ", and it is not tried again this run" : "; trying again every few seconds");
+				REX::INFO("Old game: {}", Drop3D::Describe());
 				Notify("session.disconnected");
 			} else if (a_failure == Failure::kResolve && !std::exchange(failureTold, true)) {
 				Notify("session.bad_name");
@@ -689,6 +698,7 @@ namespace OldGame
 			fromMenu = false;
 			if (std::exchange(welcomed, false)) {
 				REX::INFO("Old game: left the session");
+				REX::INFO("Old game: {}", Drop3D::Describe());
 				Notify("session.disconnected");
 			}
 			OnDisconnected(ClientConnection::Failure::kNone, Clock::now());
@@ -995,6 +1005,21 @@ namespace OldGame
 
 		// ---- the frame ----
 
+		// Lets go of what the last frames held of stand-ins' 3D (Drop3D::Hold). In a load and with no world too: nothing is held
+		// anew then, so all of it is let go of within HOLD_FRAMES of our frames.
+		void LetGoOfNodes()
+		{
+			Drop3D::Frame();
+			const auto held = Drop3D::Held();
+			const auto say = holdLog.Look(held);
+			if (say == OldGameRules::HoldLog::Say::kHolds) {
+				++holds;
+			}
+			if (say != OldGameRules::HoldLog::Say::kNothing && OldGameRules::Loggable(holds, 10)) {
+				REX::INFO("Old game: {} ({}; {})", say == OldGameRules::HoldLog::Say::kHolds ? "stand-ins' 3D is held until the game is done with it" : "all held 3D is let go of again", holds, Drop3D::Describe());
+			}
+		}
+
 		void Frame()
 		{
 			const auto now = Clock::now();
@@ -1005,6 +1030,7 @@ namespace OldGame
 				REX::WARN("Old game: a save's end was never told, going on");
 				LetGoOfKept();
 			}
+			LetGoOfNodes();
 			if (loading) {
 				return;
 			}
@@ -1048,6 +1074,9 @@ namespace OldGame
 				if (loop.Has(reinterpret_cast<std::uintptr_t>(frames[i]))) {
 					if (!std::exchange(loopSeen, true)) {
 						REX::INFO("Old game: game work runs on the main thread, between frames");
+						if (!MainThread::IsMain()) {
+							REX::ERROR("Old game: the plugin was loaded on another thread than this one, so stand-ins' 3D can't be held, and the game may crash as they change clothes");
+						}
 					}
 					return true;
 				}
@@ -1139,6 +1168,7 @@ namespace OldGame
 			if (const std::unique_lock l{ lock, LOCK_LIMIT }; l) {
 				if (welcomed) {
 					REX::INFO("Old game: leaving the session, as the game closes");
+					REX::INFO("Old game: {}", Drop3D::Describe());
 				}
 				client->Disconnect();
 				if (StopServer()) {

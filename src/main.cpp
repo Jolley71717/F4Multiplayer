@@ -1415,6 +1415,7 @@ namespace
 
 F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 {
+	mainThread = std::this_thread::get_id();  // first: the old game's core asks for it too (MainThread::IsMain)
 	// Old Fallout 4, 1.10.163, with bExperimentalOldGame on: a small core of its own runs, and nothing below (OldGame.h).
 	if (OldGame::Wanted(a_f4se)) {
 		return OldGame::Load(a_f4se);
@@ -1450,7 +1451,6 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	// The engine trace (src/trace) takes none of it: its stubs are in 64 KB of its own near the game's code.
 	F4SE::Init(a_f4se, { .trampoline = true, .trampolineSize = 2048 });
 	Log::InstallScrubber();
-	mainThread = std::this_thread::get_id();
 	if (notKept) {
 		REX::WARN("Log: could not keep the previous log ({}); it was overwritten", notKept.message());
 	}
