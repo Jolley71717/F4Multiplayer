@@ -10600,11 +10600,16 @@ namespace StageRules
 		std::array<std::uint32_t, MAX_CARRIED> globals;     // the globals its script reads, in its file (0: unused)
 		std::uint32_t                          needsQuest;  // a stage that must be done here before it is set (0: none)
 		std::uint16_t                          needsStage;
+		bool                                   bare = false;  // one that came without them is set all the same, by this game's own (not kSkip)
 	};
 	// DLCNukaWorld.esm: DLC04RankPack 00880C, DLC04RankDisciples 00880D, DLC04RankOperators 00880E, DLC04EnemyGang 00D370,
 	// DLC04MQ03ClaimedGZ 03E418, DLC04MQ03ClaimedDRG 03E419, DLC04MQ03ClaimedKK 03E41A, DLC04MQ03ClaimedBP 03E41B,
 	// DLC04MQ03ClaimedSA 03E41C; DLC04MQ04 000804, DLC04MQ05 000805. Sorted by file, quest and stage.
+	// Institutionalized's end (MQ207 200) reads PlayerInstitute_Joined (Fallout4.esm 1E2F27): 0 with 180 done throws the player out
+	// of the Institute, 1 starts what follows for a member. It is the main story, so one that came bare (an older session file's or
+	// an older game's) is set as it always was.
 	inline constexpr Carried CARRIES[] = {
+		{ 0, 0x0229EC, 200, { 0x1E2F27 }, 0, 0, true },  // MQ207: which of its log entries run (the end of the talk with Father)
 		{ 3, 0x000804, 500, { 0x00880C, 0x00880D, 0x00880E }, 0, 0 },  // DLC04MQ04: sets DLC04MQ05 5 (DLC04MakeEnemy reads the ranks)
 		{ 3, 0x000805, 5, { 0x00880C, 0x00880D, 0x00880E }, 0x000804, 500 },  // DLC04MQ05: DLC04MakeEnemy picks DLC04EnemyGang from the ranks
 		{ 3, 0x000805, 8, { 0x00D370, 0x03E418, 0x03E419, 0x03E41A, 0x03E41B, 0x03E41C }, 0x000804, 500 },  // GangSwitch (the parks' owners), DLC04GangSetup and DLC04PostQuestFlags 10's ZoneReset read the enemy gang and the five Claimed
@@ -10618,6 +10623,41 @@ namespace StageRules
 		const auto key = std::tuple{ static_cast<std::uint8_t>(a_file), a_quest, a_stage };
 		const auto it = std::ranges::lower_bound(CARRIES, key, {}, [](const Carried& a_row) { return std::tuple{ a_row.file, a_row.quest, a_row.stage }; });
 		return it != std::end(CARRIES) && std::tuple{ it->file, it->quest, it->stage } == key ? &*it : nullptr;
+	}
+
+	// A global a dialogue line's script wrote in the game of the player who spoke, on the way to a stage. A line's script runs in
+	// that game alone (a friend's plays its recording and shows its text), so a friend's game has the stage and not the global: it
+	// is written there just before the stage is set. Accepting Father's offer (TopicInfo 14B03A) sets PlayerInstitute_Joined to 1,
+	// the only place that does, and leads to MQ207 150. Not carried with 150: the stage can be reported before that script has run.
+	struct Spoken
+	{
+		std::uint8_t  file;    // File
+		std::uint32_t quest;   // form ID in its file
+		std::uint16_t stage;
+		std::uint32_t global;  // in the same file
+		float         value;
+	};
+	inline constexpr Spoken SPOKEN[] = {
+		{ 0, 0x0229EC, 150, 0x1E2F27, 1.0f },
+	};
+
+	// Whether this game's player counts as having joined the Institute though PlayerInstitute_Joined still says no: a friend took
+	// Father's offer in a session before SPOKEN. Every script that takes the membership back during that quest (an Institute NPC
+	// killed on the first visit) hides objective 150, the introductions, before it writes 0. So with 150 done and that objective
+	// still shown, 0 can only be the line that never ran here. Once 200 is done its script has decided: left alone.
+	struct Joining
+	{
+		bool        running = false;       // MQ207 runs
+		bool        accepted = false;      // its 150 is done
+		bool        ended = false;         // its 200 is done
+		std::int8_t introductions = 0;     // objective 150's state (QUEST_OBJECTIVE_STATE)
+		float       joined = 0.0f;         // PlayerInstitute_Joined
+	};
+	inline constexpr std::int8_t OBJECTIVE_DONE_SHOWN = 3;  // QUEST_OBJECTIVE_STATE kCompletedDisplayed
+	constexpr bool JoinedUnmarked(const Joining& a_facts)
+	{
+		return a_facts.running && a_facts.accepted && !a_facts.ended && a_facts.joined == 0.0f &&
+		       (a_facts.introductions == OBJECTIVE_SHOWN || a_facts.introductions == OBJECTIVE_DONE_SHOWN);
 	}
 
 	// A row's globals, without the unused slots.
@@ -10687,6 +10727,9 @@ namespace StageRules
 			const auto id = (a_file & 0xFF000000u) | global;
 			const auto it = std::ranges::find(a_carried, id, &GlobalValue::global);
 			if (it == a_carried.end()) {
+				if (a_row->bare) {
+					continue;
+				}
 				plan.what = Carry::Do::kSkip;
 				plan.why = "it came without a global its script reads";
 				plan.writes.clear();
@@ -10700,6 +10743,19 @@ namespace StageRules
 			}
 		}
 		return plan;
+	}
+
+	// The plan of a stage whose friend spoke a line on the way to it (SPOKEN): what that line wrote is written too.
+	inline Carry WithSpoken(Carry a_plan, File a_file, std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_loadBits)
+	{
+		if (a_plan.what == Carry::Do::kSet) {
+			for (const auto& row : SPOKEN) {
+				if (row.file == static_cast<std::uint8_t>(a_file) && row.quest == a_quest && row.stage == a_stage) {
+					a_plan.writes.push_back({ (a_loadBits & 0xFF000000u) | row.global, row.value });
+				}
+			}
+		}
+		return a_plan;
 	}
 
 	// Does a plan: each write in order, then the stage. Nothing for a plan that waits or skips.
@@ -10734,8 +10790,10 @@ namespace StageRules
 		std::uint32_t faction;      // form ID in its file
 		std::uint32_t global;       // a global the stage carries, in the quest's file
 		float         value;        // the script turns this faction when the global has this value
+		bool          only = false;  // ... and none at all when it has any other
 	};
 	inline constexpr HostileWhen HOSTILE_WHEN[] = {
+		{ 0, 0x0229EC, 200, 0, 0x05E558, 0x1E2F27, 0.0f, true },  // MQ207 200: a player who didn't join is thrown out of the Institute; a member isn't
 		{ 3, 0x000805, 8, 3, 0x00F438, 0x00D370, 1.0f },  // DLC04MQ05 8: DLC04EnemyGang 1, DLC04GangDisciplesFaction
 		{ 3, 0x000805, 8, 3, 0x00F439, 0x00D370, 2.0f },  // 2, DLC04GangOperatorsFaction
 		{ 3, 0x000805, 8, 3, 0x00F43A, 0x00D370, 3.0f },  // 3, DLC04GangPackFaction
@@ -10746,7 +10804,7 @@ namespace StageRules
 	// (the form ID & 0xFF000000), which the globals share. A row HOSTILE_WHEN names stays only when the value that came for
 	// its global is the row's; a row it doesn't name always stays. When no named row's value came (nothing came with the
 	// stage, an older session file's; or a value no row is for), every row stays: the script could pick any of them, and
-	// the hold waits for each, as it did before.
+	// the hold waits for each, as it did before. A row that is its global's `only` one goes whenever another value came.
 	inline std::vector<Hostile> HostileWith(std::vector<Hostile> a_rows, std::span<const GlobalValue> a_carried, std::uint32_t a_file)
 	{
 		const auto is = [](const HostileWhen& a_when, const Hostile& a_row) {
@@ -10763,6 +10821,15 @@ namespace StageRules
 				return it != a_carried.end() && it->value == a_when.value;
 			});
 		};
+		std::erase_if(a_rows, [&](const Hostile& a_row) {
+			return std::ranges::any_of(HOSTILE_WHEN, [&](const HostileWhen& a_when) {
+				if (!a_when.only || !is(a_when, a_row)) {
+					return false;
+				}
+				const auto it = std::ranges::find(a_carried, (a_file & 0xFF000000u) | a_when.global, &GlobalValue::global);
+				return it != a_carried.end() && it->value != a_when.value;
+			});
+		});
 		if (std::ranges::any_of(a_rows, picked)) {
 			std::erase_if(a_rows, [&](const Hostile& a_row) { return named(a_row) && !picked(a_row); });
 		}

@@ -324,6 +324,7 @@ namespace QuestSync
 		// The rides whose boarding global this game wrote (OwnAction::Repairs), by quest << 16 | stage of the row: once per ride.
 		std::unordered_set<std::uint64_t>                ridesRepaired;
 		std::uint32_t                                    rideRepairs = 0;
+		std::uint32_t                                    joinedMarked = 0;  // MarkJoined
 		std::uint32_t                                    doorsFollowed = 0;  // doors that stood shut with their stage done, opened again (DoorFollows)
 		// The companions this player was warned about this session (their ref IDs): a friend's kick-out that dismisses the companion
 		// following them (StageRules::DISMISSES) says so on the HUD once, before it lands; not again per stage, nor after a load.
@@ -1775,6 +1776,30 @@ namespace QuestSync
 			}
 		}
 
+		// A friend took Father's offer in a session before StageRules::SPOKEN: this game's player is marked as joined now, before the
+		// quest's end reads it, or it is reported to a friend.
+		void MarkJoined()
+		{
+			const auto handler = RE::TESDataHandler::GetSingleton();
+			const auto quest = handler ? handler->LookupForm<RE::TESQuest>(StageRules::SPOKEN[0].quest, "Fallout4.esm") : nullptr;
+			const auto global = handler ? handler->LookupForm<RE::TESGlobal>(StageRules::SPOKEN[0].global, "Fallout4.esm") : nullptr;
+			if (!quest || !global || global->value != 0.0f || (quest->data.flags & QUEST_RUNNING) == 0) {
+				return;
+			}
+			StageRules::Joining facts{ .running = true, .accepted = QuestStageLayout::IsStageDone(quest, 150), .ended = QuestStageLayout::IsStageDone(quest, 200), .joined = global->value };
+			for (const auto objective : quest->objectives) {
+				if (objective && objective->index == 150) {
+					facts.introductions = static_cast<std::int8_t>(objective->state);
+				}
+			}
+			if (StageRules::JoinedUnmarked(facts)) {
+				SetGlobal(global->GetFormID(), 1.0f);
+				++joinedMarked;
+				REX::INFO("QuestSync: {:08X} set to 1: a friend took Father's offer ({:08X} stage 150 is done, its introductions are shown), and the line that marks it ran in their game alone",
+					global->GetFormID(), quest->GetFormID());
+			}
+		}
+
 		// Before a friend's stage is set here: what its row says to write first (StageRules::PlanCarry), with the values that
 		// came with it. kSet: written here and there; kWait: its quest waits (CarryWaits said so before the stage was judged;
 		// logged there); kSkip: not set (logged).
@@ -1784,6 +1809,9 @@ namespace QuestSync
 			const auto came = carriedValues.find(Key(a_quest, a_stage));
 			const std::span<const StageRules::GlobalValue> values = came != carriedValues.end() ? std::span<const StageRules::GlobalValue>{ came->second } : std::span<const StageRules::GlobalValue>{};
 			auto plan = StageRules::PlanCarry(row, values, a_quest, row && NeedDone(*row, a_quest));
+			if (a_file) {
+				plan = StageRules::WithSpoken(std::move(plan), *a_file, a_local, a_stage, a_quest);
+			}
 			// A global to write that this game lacks: the stage can't be set as the chooser's.
 			for (const auto& write : plan.writes) {
 				if (!RE::TESForm::GetFormByID<RE::TESGlobal>(write.global)) {
@@ -4761,6 +4789,7 @@ namespace QuestSync
 		InputLayers::CheckDrift();
 		if (!Paused()) {
 			RepairRides();
+			MarkJoined();
 		}
 		if (a_inSession) {
 			FinishLanding(now, Paused());
@@ -5369,7 +5398,7 @@ namespace QuestSync
 			reported, baselined, applied, caughtUp, startedHere.size(), waiting.Size(), waiting.Setting(), gaveUp, skipped, openingDropped, debugDropped, debugKept, quickstartSet, othersMemory, unknown, refused, completed, repaired, released,
 			waivedPrices, waiver.On() ? " (one waived now)" : "", eachStages, drivenStages, newBodies, bodiesResumed, adopted, mirrorTimers, hostileHeld, hostileWaits.Size(), hostileApplied, outgoing.Size(), unstarted.Size(), locked ? " locked" : "") +
 		       std::format(" carriedSent={} carriedSet={} carriedSkipped={} carriedDropped={} carriedWaiting={}", carriedSent, carriedSet, carriedSkipped, carriedDropped, carriedValues.size()) +
-		       std::format(" ownHeld={} ownWaiting={} ownDoneHere={} ownReleased={} rideRepairs={}", ownHeld, ownHolds.Size(), ownDoneHere, ownReleased, rideRepairs) +
+		       std::format(" ownHeld={} ownWaiting={} ownDoneHere={} ownReleased={} rideRepairs={} joinedMarked={}", ownHeld, ownHolds.Size(), ownDoneHere, ownReleased, rideRepairs, joinedMarked) +
 		       std::format(" menusSent={} menusCancelled={} menusHidden={} menusGaveUp={} menusLeft={}", menuGuard.sent, menuGuard.cancelled, menuGuard.hidden,
 			           menuGuard.gaveUp, menuGuard.left) +
 		       (sceneHold.SessionScene() ? std::format(" sessionScene={:08X}", sceneHold.SessionScene()) : std::string()) + std::format(" doorsFollowed={} landingsFinished={}", doorsFollowed, landingsFinished) + " " + RadiantSync::Describe() + " " + EncounterRuns::Describe() + " " + PlacedScenes::Describe();
