@@ -1,7 +1,7 @@
 {
- "release": "0.40.2",
+ "release": "0.40.3",
  "known_issues": [],
- "updated": "2026-12-26T18:34:56+00:00",
+ "updated": "2026-12-27T01:56:13+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -257,8 +257,9 @@
    "title": "Race-changing player mods (playable Deathclaw) crash the game in a session: changing race in a session, or joining after changing in single player",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "queued, 1.1"
+   "stage": 2,
+   "note": "queued, 1.1",
+   "pr": 1308
   },
   {
    "id": "0wtb",
@@ -501,6 +502,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.11",
    "pr": 838
+  },
+  {
+   "id": "1quem",
+   "title": "A creature or robot one player commands may count as an enemy in friends' games",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "1r884",
@@ -770,6 +779,15 @@
    "note": ""
   },
   {
+   "id": "2ro1k",
+   "title": "A friend's quest step opens its message box for everyone (U.S.S. Constitution cables)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 7,
+   "note": "",
+   "pr": 1310
+  },
+  {
    "id": "2tj12",
    "title": "A friend's strafing and walking backwards look wrong",
    "kind": "bug",
@@ -939,15 +957,6 @@
    "priority": 3,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "3sue",
-   "title": "QuestSync: an event-scoped quest (story manager ENAM) is never started from a friend's stage; the engine refuses setstage/start outside its event",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 458
   },
   {
    "id": "3tnja",
@@ -1613,15 +1622,6 @@
    "note": ""
   },
   {
-   "id": "6i6k",
-   "title": "Radiant: a friend whose game has no settler at the host's settlement can't start the host's Preston defend run (SettlementSpokesman left to its own fill)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 462
-  },
-  {
    "id": "6j9ue",
    "title": "With friendly fire off, a friend's heavy melee swing may still stagger our player",
    "kind": "bug",
@@ -1742,15 +1742,6 @@
    "stage": 7,
    "note": "Shipped in 0.14.0 (2026-11-08, GitHub + Nexus)",
    "pr": 300
-  },
-  {
-   "id": "6w5k",
-   "title": "Checkpoint encounters: a friend whose world has no checkpoint defenders may not follow the host's RECheckpoint run",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 463
   },
   {
    "id": "6wnup",
@@ -2788,7 +2779,7 @@
    "title": "Sim Settlements 2: a friend's plots lack power pole and foundation (GH 1290)",
    "kind": "bug",
    "priority": 2,
-   "stage": 4,
+   "stage": 7,
    "note": "",
    "pr": 1298
   },
@@ -2896,12 +2887,28 @@
    "note": ""
   },
   {
+   "id": "c4u3x",
+   "title": "After the host goes back to an earlier save, a friend's running game keeps the opened locks and kills",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "c6nb",
    "title": "Port-A-Diner and Pulowski Preservation Shelters aren't synced",
    "kind": "bug",
    "priority": 4,
    "stage": 0,
    "note": "Queued again: not being worked on now"
+  },
+  {
+   "id": "c72su",
+   "title": "A friend's quest repair also takes the item out of your pockets (Constitution cables)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "c7ng6",
@@ -3002,6 +3009,15 @@
    "priority": 3,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "ciz0b",
+   "title": "Crash: the player's face is read through a wrong library map while a mod has swapped their race (Workshop Plus flying)",
+   "kind": "bug",
+   "priority": 0,
+   "stage": 7,
+   "note": "",
+   "pr": 1308
   },
   {
    "id": "cjbac",
@@ -3750,6 +3766,15 @@
    "note": ""
   },
   {
+   "id": "f3uxz",
+   "title": "Cabot House: Edward Deegan pulled back from Parsons by a friend's game whose stage waits",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 7,
+   "note": "",
+   "pr": 1305
+  },
+  {
    "id": "f4sih",
    "title": "PlaysScene (QuestSync.cpp, on main) reads a quest's scene list while the loader may free it",
    "kind": "bug",
@@ -3946,6 +3971,14 @@
    "desc": "Players asked to borrow a friend's parked power armor. The plan is that the frame stays its owner's: a friend climbs in, walks off and fights in it, and when they climb out it is parked again as the owner's. Open questions include who takes armor damage and fusion core drain, and what happens if the borrower parks it somewhere else. Until then 0.9.2 shows a 'coming in a later version' message."
   },
   {
+   "id": "g84go",
+   "title": "Misplaced NPC in an interior is put back late while the game keeps that interior in memory",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "g98v2",
    "title": "When every player is downed at once, end it straight away like a death",
    "kind": "feature",
@@ -4078,6 +4111,14 @@
    "priority": 2,
    "stage": 7,
    "note": "Out in 0.34.0"
+  },
+  {
+   "id": "gr8ma",
+   "title": "A console-made or renamed save counts as another character and stops hosting",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "gve2",
@@ -4704,6 +4745,14 @@
    "stage": 5,
    "note": "",
    "pr": 1251
+  },
+  {
+   "id": "j5x53",
+   "title": "Armor racks: a friend sees the rack wearing its armor (full version, on top of PR 1306)",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "j5y4p",
@@ -6066,6 +6115,14 @@
    "note": ""
   },
   {
+   "id": "oqzo0",
+   "title": "Built pieces show for the friend for a moment, then disappear (0.40.2, brand-new games)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "osifu",
    "title": "Mod quests: a friend's copy of a moving stage can carry them off before the doer's own script moves (item shown, message box)",
    "kind": "bug",
@@ -6087,7 +6144,7 @@
    "id": "ou13c",
    "title": "Fusion Vehicles compatibility: the vehicle is invisible to its driver once inside, and to friends (Nexus)",
    "kind": "feature",
-   "priority": 3,
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
@@ -6573,6 +6630,15 @@
    "note": ""
   },
   {
+   "id": "r0229",
+   "title": "Loading the newest save after playing on never offers to take the session back",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 7,
+   "note": "",
+   "pr": 1304
+  },
+  {
    "id": "r0gpu",
    "title": "VATS in a session: real time or group slowdown only, never one game slowing alone",
    "kind": "feature",
@@ -6858,15 +6924,6 @@
    "pr": 231
   },
   {
-   "id": "s8mb",
-   "title": "Ordered quest rule drops a real lower stage that a non-linear quest did after a higher one (MS07 50 after 99)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 487
-  },
-  {
    "id": "saow",
    "title": "More quests shared: Fly Fishing, Skylanes, Join the Cult, Virgil and others",
    "kind": "feature",
@@ -6951,15 +7008,6 @@
    "stage": 7,
    "note": "Shipped in 0.20.2",
    "pr": 509
-  },
-  {
-   "id": "sod3",
-   "title": "Encounters: a run gives way to a friend's encounter at another trigger within COLLIDE_RANGE (a camp 2309 u off stopped a checkpoint)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 463
   },
   {
    "id": "sokb",
@@ -7762,13 +7810,12 @@
    "note": "Shipped in 0.16.1."
   },
   {
-   "id": "w1gp",
-   "title": "questscan lists stage fragments for stages the quest record does not bind (V81_03 stages 1, 200, 300)",
+   "id": "w1jqe",
+   "title": "Cabot House: after Emogene, Jack goes on for the host only and then stands stuck at Parsons' elevator",
    "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 449
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "w310",
