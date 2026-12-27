@@ -717,7 +717,11 @@
   A stand-in disabled after a rebuild was asked has its tree set against the one it had then, node by node: all the same is a
   rebuild that did not run, none the same at the old root address one the allocator gave the old address (`rebuildsNotRun=`,
   `rebuiltSameRoot=`); the rig's verdicts (`partly built again`, 40-47 of 67-69 the same) are what the tree watch above is
-  built on.
+  built on. A worn part taken off is never detached there and then, even from our frame: the engine queues it (+358AB0, ID
+  2194342 -> +C45C00, 2229191, task 0x2E), and the task lets go of the part's last reference in the task drain, while that job
+  may still read it. So every node of a stand-in's tree is held, not its root alone (`src/game/HeldTree.h`, tested), for
+  `HOLD_FRAMES` of our frames: as its 3D is dropped or a rebuild asked, and each frame while a rebuild or gear work of ours can
+  still have a part taken off (`DeferredDelete::HoldTree`; `held=`, `heldMost=` and `heldCapped=` in `net status`).
 - **Puppets:** `src/game/Puppets.cpp` hooks `Actor::Update` (vtable slot 0xCF, taken from a live
   actor's vtable). For puppets it calls `UpdateNoAI` and forces position and heading. It sets
   `kMovementBlocked` and the like every frame (restoring only the bits it set on release), and

@@ -456,7 +456,11 @@ namespace RemotePlayers
 		bool See3D(DeferredDelete::Root& a_root, std::uint32_t a_player, RE::TESObjectREFR* a_ref, Clock::time_point a_now, std::string_view a_where)
 		{
 			const auto root = a_ref->Get3D();
-			if (DeferredDelete::See(a_root, reinterpret_cast<std::uintptr_t>(root), a_now)) {
+			const bool newRoot = DeferredDelete::See(a_root, reinterpret_cast<std::uintptr_t>(root), a_now);
+			if (DeferredDelete::HoldTree(a_root, a_now)) {
+				Drop3D::Hold(a_ref);  // the parts the engine's queued tasks may take off it before our next frame
+			}
+			if (newRoot) {
 				SayRebuildIn(a_player, a_ref, a_root, a_now, a_where, "a new root");
 				return true;
 			}
@@ -4976,7 +4980,7 @@ namespace RemotePlayers
 
 	void Update()
 	{
-		Drop3D::Frame();  // the roots held through the engine's last task drain are let go of (Drop3D::Hold)
+		Drop3D::Frame();  // the nodes held through the engine's last task drain are let go of (Drop3D::Hold)
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto localCell = player ? player->GetParentCell() : nullptr;
 		const bool loading = Hud::LoadingScreenUp();
@@ -5494,6 +5498,7 @@ namespace RemotePlayers
 			// outfit can replace as many nodes as one), so the tree watch takes it in (DeferredDelete::GearChanged).
 			if (dressing.put != StandInGear::Put::kNone || dressing.redraw) {
 				DeferredDelete::GearChanged(remote.root3D, now);
+				Drop3D::Hold(actor);  // what it takes off is still on it: the engine only queued the detaching (HeldTree.h)
 			}
 			// The grenade it carries for their throws shows in its hand only while it plays one.
 			WeaponFire::SweepHand(actor);
