@@ -35,6 +35,7 @@ namespace DevChannel
 		constexpr std::size_t MAX_LINE = 4096;
 
 		std::string token;
+		Commands    replaced;  // set before the listener starts
 
 		std::optional<std::filesystem::path> TokenPath()
 		{
@@ -116,6 +117,13 @@ namespace DevChannel
 
 			if (cmd == "ping") {
 				return "pong";
+			}
+			if (replaced.find) {
+				if (cmd == "help") {
+					return replaced.help();
+				}
+				const auto handler = replaced.find(cmd);
+				return handler ? RunOnMainThread([handler, args = std::string{ args }]() { return handler(args); }) : std::format("error: unknown command '{}' (try help)", cmd);
 			}
 			if (cmd == "help") {
 				return DevCommands::Help();
@@ -237,6 +245,12 @@ namespace DevChannel
 				ServeClient(client);
 			}
 		}
+	}
+
+	void Start(const Commands& a_commands)
+	{
+		replaced = a_commands;
+		Start();
 	}
 
 	void Start()

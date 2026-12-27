@@ -4,6 +4,7 @@
 #include "ServerFixture.h"
 #include "SourceTree.h"
 #include "StartupCheck.h"
+#include "oldgame/DevRules.h"
 #include "oldgame/OldGameRules.h"
 #include "oldgame/Parts.h"
 
@@ -325,6 +326,47 @@ TEST("old game: every address a part needs was read in both games' code")
 		}
 	}
 	CHECK(needs > 50);
+	for (const auto& need : OldGameRules::DEV) {
+		CHECK(read.contains({ need.id, need.current }));
+	}
+}
+
+TEST("old game's dev channel: around takes a radius or none, and tells the way to something as the player faces")
+{
+	using namespace OldGame::DevRules;
+	CHECK(std::get<float>(ParseAround("")) == AROUND_RADIUS);
+	CHECK(std::get<float>(ParseAround("800")) == 800.0f);
+	for (const auto bad : { "0", "-5", "far", "800 2" }) {
+		CHECK(std::get<std::string>(ParseAround(bad)).starts_with("error: "));
+	}
+	const auto east = Look(300.0f, 0.0f, 400.0f, 350.0f);
+	CHECK(std::abs(east.distance - 500.0f) < 0.01f);
+	CHECK(std::abs(east.bearing - 90.0f) < 0.01f);
+	CHECK(std::abs(east.off - 100.0f) < 0.01f);  // to the right, the short way round
+}
+
+TEST("old game's dev channel: aimat's words")
+{
+	using namespace OldGame::DevRules;
+	using Kind = AimCommand::Kind;
+	const auto ok = [](std::string_view a_line) { return std::get<AimCommand>(ParseAim(a_line)); };
+	CHECK(ok("").kind == Kind::kStatus);
+	CHECK(ok("stop").kind == Kind::kStop);
+	const auto nearest = ok("nearest");
+	CHECK(nearest.kind == Kind::kNearest);
+	CHECK(nearest.hold == AIM_FOR);
+	CHECK(nearest.height == CHEST);
+	CHECK(!nearest.fire);
+	const auto one = ok("0001A2B3 5000 20 fire");
+	CHECK(one.kind == Kind::kRef);
+	CHECK(one.ref == 0x1A2B3u);
+	CHECK(one.hold == std::chrono::milliseconds(5000));
+	CHECK(one.height == 20.0f);
+	CHECK(one.fire);
+	CHECK(ok("nearest fire").fire);
+	for (const auto bad : { "someone", "fire", "stop now", "nearest soon", "nearest 5000 high", "nearest 5000 20 30", "nearest -1" }) {
+		CHECK(std::get<std::string>(ParseAim(bad)).starts_with("error: "));
+	}
 }
 
 TEST("old game: the menu offers an address once")

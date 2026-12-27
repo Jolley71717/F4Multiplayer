@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <span>
+#include <string_view>
 #include <vector>
 
 // Shared deaths and health of enemies on old Fallout 4, the game's side. What is decided is in oldgame/EnemyRules.h. This reads
@@ -28,6 +29,10 @@ namespace OldGame::Enemies
 
 	// One frame in the world.
 	void Frame(Clock::time_point a_now);
+
+	// For the test build's dev channel (oldgame/Dev.cpp): the ones known here, bodies too, and whether one is shared.
+	[[nodiscard]] std::vector<RE::ActorHandle> Handles();
+	[[nodiscard]] std::string_view             Describe(std::uint32_t a_id);
 
 	// What is to be sent, reliably and in order.
 	[[nodiscard]] std::vector<std::vector<std::uint8_t>> TakeOut();

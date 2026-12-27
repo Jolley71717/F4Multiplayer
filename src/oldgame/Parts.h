@@ -159,6 +159,26 @@ namespace OldGameRules
 		Need{ 1582181, 2267874, "MemoryManager::Deallocate" },
 	};
 
+	// For the test build's dev channel (oldgame/Dev.cpp), never a part a player has. The game's XInput imports are found by the
+	// exe's own import table, not by an address. The input manager (+5A5F668): its five devices +08 and polling +35, as its poll
+	// (+1B2BE30, ID 1328119) and Main::SetActive (+D3C5A0, ID 836908) use them, a device's Poll 01, IsConnected 03 and
+	// ClearInputState 05.
+	inline constexpr std::array DEV{
+		Need{ 1284221, 4807767, "BSInputDeviceManager::Singleton" },
+		Need{ 767844, 2703234, "INIPrefSettingCollection::Singleton" },
+		Need{ 791183, 2704108, "INISettingCollection::Singleton" },
+		Need{ 1569706, 4796160, "ProcessLists::Singleton" },
+		Need{ 405390, 2189587, "ActorValue::Singleton" },
+		Need{ 1148686, 2229968, "Actor::GetHostileToActor" },
+		Need{ 422985, 4796465, "TESForm::AllForms" },
+		Need{ 691815, 4796476, "TESForm::AllFormsMapLock" },
+		Need{ 1573164, 2267897, "BSReadWriteLock::lock_read" },
+		Need{ 1425657, 2192245, "BSSpinLock::lock" },
+		Need{ 343176, 4471522, "MemoryManager::Singleton" },
+		Need{ 652767, 2267872, "MemoryManager::Allocate" },
+		Need{ 1582181, 2267874, "MemoryManager::Deallocate" },
+	};
+
 	struct Part
 	{
 		bool                  on = false;

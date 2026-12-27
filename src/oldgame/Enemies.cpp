@@ -239,6 +239,22 @@ namespace OldGame::Enemies
 		Log();
 	}
 
+	std::vector<RE::ActorHandle> Handles()
+	{
+		std::vector<RE::ActorHandle> out;
+		out.reserve(known.size());
+		for (const auto& [id, one] : known) {
+			out.push_back(one.actor);
+		}
+		return out;
+	}
+
+	std::string_view Describe(std::uint32_t a_id)
+	{
+		const auto it = known.find(a_id);
+		return it != known.end() ? EnemyRules::Name(it->second.why) : "not looked at";
+	}
+
 	std::vector<std::vector<std::uint8_t>> TakeOut()
 	{
 		return share.TakeOut();

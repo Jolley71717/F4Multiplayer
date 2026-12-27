@@ -141,3 +141,4 @@ ae_id	og_id	name	use
 2201638	1133049	a hit event sent with hit data: the attacker +40 and the target +44, as handles	
 2229740	260817	an actor's share of its health: slot 01 over slot 02	
 2234105	1053584	ProcessLists::AreHostileActorsNear, which walks the high actors	
+4807767	1284221	BSInputDeviceManager singleton	

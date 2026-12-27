@@ -28,6 +28,7 @@
 #include "net/NetClient.h"
 #include "net/Refusals.h"
 #include "oldgame/Activate.h"
+#include "oldgame/Dev.h"
 #include "oldgame/Enemies.h"
 #include "oldgame/Engine.h"
 #include "oldgame/Gear.h"
@@ -136,6 +137,7 @@ namespace OldGame
 		bool              useKeyOn = false;
 		bool              gearOn = false;
 		bool              enemiesOn = false;
+		bool              devOn = false;  // test build only: bDevChannel
 		RE::NiPoint3      lastPosition;
 		Clock::time_point lastPositionAt{};
 
@@ -1057,6 +1059,11 @@ namespace OldGame
 				SteamJoins();
 			}
 			Network(now);
+			if (devOn) {
+				Dev::Background();
+				MainThread::RunPosted();  // the dev channel's commands
+				Dev::Frame();
+			}
 			if (menuOn) {
 				MainThread::RunPosted();  // what the panel hands over from the game's own menu update and input
 				Menu::Frame(InWorld());
@@ -1234,6 +1241,9 @@ namespace OldGame
 					if (enemiesOn) {
 						enemiesOn = Enemies::Install();
 					}
+					if (devOn) {
+						Dev::Background();
+					}
 					if (!FrameDriver::Start(Tick, Done)) {
 						ended = true;
 					}
@@ -1330,6 +1340,12 @@ namespace OldGame
 		}
 		Config::Load();
 		Text::Load();
+		if (Config::Get().devChannel) {
+			devOn = Starts({ true, "TEST BUILD: the dev channel and its virtual pad", {}, OldGameRules::DEV });
+			if (devOn) {
+				Dev::Start();
+			}
+		}
 		byAddress = new NetClient();
 		overSteam = new SteamClient();
 		client = byAddress;
