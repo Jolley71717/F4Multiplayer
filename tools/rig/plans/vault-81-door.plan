@@ -1,0 +1,66 @@
+# vault-81-door.plan: Vault 81's gear door open for one player and shut for the other (the report: open for the host after the
+# intercom talk, shut for the friend, and nothing opens it there). Two causes, one run, both players away from the vault:
+#   friend  the talk's 300 reaches a game whose cave isn't loaded. Its script sets 55 there at once, 55 plays the door's opening on a
+#           door that isn't loaded, and the door stands shut for good. With the fix 300 waits for the door, as 55 already did.
+#   host    55 done by this game's own doing with the door not loaded: nothing waits for that, and nothing looks at the door
+#           again. With the fix the door is opened when it is found shut.
+# On the release both doors must stand shut in step doors (its checks of the open pose fail); on the PR's build both open.
+#     bash tools/rig/runplan.sh vault-81-door --release 0.40.3 --partner <dir with F4MPBot.exe>
+#     bash tools/rig/runplan.sh vault-81-door --partner <dir with F4MPBot.exe>
+# The 300 comes from a third player (F4MPBot): a 300 set in a real game goes out together with the 55 its script sets, and then 55
+# waits and holds 300 back, so the fault shows only if the game's look falls between the two.
+# The poses are the door's bound: shut (3535,-5326,386) r=776, open (3586,-5379,330) r=810.
+
+title  The gear door of Vault 81: open for the friend who was away, and a door found shut opens
+cell   SanctuaryExt
+restore latest
+newsession -- the plan needs a quest no earlier run has touched
+timeline both 'QuestSync: .*(000B8464|000A9B71)'
+
+step stage
+need vm 'net status' 'status=joined' rejoin
+need host 'stages 000B8464' 'done'
+bot start Rig --quest 000B8464:300 -- the end of the talk with the fusion cores, heard by both games in Sanctuary
+expect bot:Rig has 'reporting quest stage 0*[Bb]8464 300'
+wait 10
+expect vm has 'QuestSync: 000B8464 .*stage 300 waits: ' -- the friend's game keeps it for the door
+expect vm none 'QuestSync: set 000B8464 .*stage (55|300) ' -- and sets nothing yet
+dc vm stages 000B8464
+dc host stages 000B8464
+dc host console setstage 000B8464 55 -- set-up: the host's own 55 with the door not loaded
+wait 8
+need host 'stages 000B8464' 'done\([0-9]+\)=([0-9]+,)*55(,| )' -- done there, the door untouched
+dc vm stages 000B8464
+
+step doors
+coc vm Vault81Entry
+until vm 'openstate 000A9B71' 'r=(79[89]|8[01][0-9]|82[0-2])' 75 -- the friend's door stands open
+wait 2
+enduntil
+dc vm openstate 000A9B71
+expect reply 'bound=\(35[78][0-9],-53[78][0-9],3[23][0-9]\)' -- at its open pose
+expect vm has 'QuestSync: 000B8464 .*stage (55|300): 000A9B71, .*setting it now'
+report vm 'QuestSync: 000A9B71, '
+coc host Vault81Entry
+until host 'openstate 000A9B71' 'r=(79[89]|8[01][0-9]|82[0-2])' 75 -- the host's, whose 55 was long done
+wait 2
+enduntil
+dc host openstate 000A9B71
+expect reply 'bound=\(35[78][0-9],-53[78][0-9],3[23][0-9]\)' -- at its open pose
+expect host has 'QuestSync: 000A9B71, .* stands shut with 000B8464 stage 55 done, for [0-9.]+ s now: playing its opening again \(asked\)'
+wait 5
+expect host has 'QuestSync: 000A9B71, .* is open now'
+expect host count 'QuestSync: 000A9B71, .* stands shut' == 1
+
+step again
+# Back to a door that is open: if the game keeps it so, nothing is said. A second 'stands shut' line isn't wrong, it is the game's
+# own door shut again by the load, and then it must open again.
+coc host SanctuaryExt
+wait 15
+coc host Vault81Entry
+wait 75
+dc host openstate 000A9B71
+expect reply 'bound=\(35[78][0-9],-53[78][0-9],3[23][0-9]\)' -- still open, or opened again
+report host 'QuestSync: 000A9B71, .* stands shut'
+expect host none 'QuestSync: 000A9B71, .* still stands shut'
+bot stop Rig
