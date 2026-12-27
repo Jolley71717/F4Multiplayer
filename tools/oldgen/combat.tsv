@@ -37,23 +37,23 @@ order	source	kind	current	old	name	state
 2	EventTap	id	2202308	527425	NOTIFY	candidate
 2	EventTap	site	2195312+469	326169+44B	PICK_HIT_CALL	candidate
 2	EventTap	site	2195314+469	1411424+44B	PICK_HIT_CALL	candidate
-3	RollHook	id	2190331	1578631	LEV_CREA_MODIFIER	candidate
-3	RollHook	id	2190356	1520699	EXTRA_ENCOUNTER_ZONE	candidate
-3	RollHook	id	2192884	382446	the leveled actor's resolve	candidate
-3	RollHook	id	2199472	917456	ZONE_LEVEL	candidate
-3	RollHook	id	2200243	710612	CELL_OWN_ENCOUNTER_ZONE	candidate
-3	RollHook	id	2202627	1413642	REF_ENCOUNTER_ZONE	candidate
-3	RollHook	id	2202656	544297	IS_RESOLVED	candidate
-3	RollHook	id	2207448	250940	COPY_FROM_TEMPLATES	candidate
+3	RollHook	id	2190331	1578631	LEV_CREA_MODIFIER	read
+3	RollHook	id	2190356	1520699	EXTRA_ENCOUNTER_ZONE	read
+3	RollHook	id	2192884	382446	the leveled actor's resolve	read
+3	RollHook	id	2199472	917456	ZONE_LEVEL	read
+3	RollHook	id	2200243	710612	CELL_OWN_ENCOUNTER_ZONE	read
+3	RollHook	id	2202627	1413642	REF_ENCOUNTER_ZONE	read
+3	RollHook	id	2202656	544297	IS_RESOLVED	read
+3	RollHook	id	2207448	250940	COPY_FROM_TEMPLATES	read
 3	RollHook	id	2209078	746800	LEGENDARY_MULTS	read
-3	RollHook	id	2233056	922962	DIFFICULTY	candidate
-3	RollHook	id	4798032	1254572	DEFAULT_ENCOUNTER_ZONE	candidate
-3	RollHook	site	2192884+5BF		RESOLVE_COPY_ARRAY	open
-3	RollHook	site	2192884+CB	382446+CE	RESOLVED_CALL	candidate
-3	RollHook	site	2199472+4A	917456+4A	ZONE_SCALE_LOAD	candidate
-3	RollHook	field	BGSEncounterZone +31		its lowest level	candidate
-3	RollHook	field	BGSEncounterZone +32		its flags	candidate
-3	RollHook	field	BGSEncounterZone +33		its highest level	candidate
+3	RollHook	id	2233056	922962	DIFFICULTY	read
+3	RollHook	id	4798032	1254572	DEFAULT_ENCOUNTER_ZONE	read
+3	RollHook	site	2192884+5BF		RESOLVE_COPY_ARRAY (not needed there: the build is a function of its own, 472572, called at 382446+52B)	read
+3	RollHook	site	2192884+CB	382446+CE	RESOLVED_CALL	read
+3	RollHook	site	2199472+4A	917456+4A	ZONE_SCALE_LOAD	read
+3	RollHook	field	BGSEncounterZone +31	+31	its lowest level	read
+3	RollHook	field	BGSEncounterZone +32	+32	its flags	read
+3	RollHook	field	BGSEncounterZone +33	+33	its highest level	read
 4	NpcSync	id	2189587	405390	ActorValue::Singleton	read
 4	NpcSync	id	2201134	1049748	TESObjectREFR::SetAngleOnReference	read
 4	NpcSync	id	2201138	1101832	TESObjectREFR::SetLocationOnReference	candidate
@@ -61,7 +61,7 @@ order	source	kind	current	old	name	state
 4	NpcSync	id	2207655	1173627	Actor::IsSneaking	read
 4	NpcSync	id	2229968	1148686	Actor::GetHostileToActor	read
 4	NpcSync	id	2230190	943772	how well one actor detects another	candidate
-4	NpcSync	id	2232004	1224786	the pause of an actor value's regeneration	candidate
+4	NpcSync	id	2232004	1224786	the pause of an actor value's regeneration	read
 4	NpcSync	id	2267897	1573164	BSReadWriteLock::lock_read	read
 4	NpcSync	id	2698044	1194835	TES::Singleton	candidate
 4	NpcSync	id	2698609	936770	AITimer::fTimer	candidate

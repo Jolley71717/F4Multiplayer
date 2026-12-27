@@ -35,6 +35,7 @@
 #include "oldgame/Menu.h"
 #include "oldgame/OldGameRules.h"
 #include "oldgame/Parts.h"
+#include "oldgame/Rolls.h"
 #include "steam/Steam.h"
 #include "steam/SteamTransport.h"
 
@@ -136,6 +137,7 @@ namespace OldGame
 		bool              useKeyOn = false;
 		bool              gearOn = false;
 		bool              enemiesOn = false;
+		bool              rollsOn = false;
 		RE::NiPoint3      lastPosition;
 		Clock::time_point lastPositionAt{};
 
@@ -508,6 +510,9 @@ namespace OldGame
 			if (enemiesOn) {
 				Enemies::Hear(a_data, a_now);  // the welcome itself is told below
 			}
+			if (rollsOn) {
+				Rolls::Hear(a_data);
+			}
 			switch (*type) {
 			case MessageType::kWelcome:
 				if (const auto msg = Protocol::DecodeWelcome(a_data); msg && !welcomed) {
@@ -523,6 +528,9 @@ namespace OldGame
 					REX::INFO("Old game: in the session as player {}", localId);
 					if (enemiesOn) {
 						Enemies::Welcomed(localId, msg->sessionId, a_now);
+					}
+					if (rollsOn) {
+						Rolls::Welcomed(msg->sessionId);
 					}
 					Notify("session.connected_own");
 					if (std::exchange(fromMenu, false)) {
@@ -644,6 +652,9 @@ namespace OldGame
 			friends.clear();
 			if (enemiesOn) {
 				Enemies::Left(a_now);
+			}
+			if (rollsOn) {
+				Rolls::Left();
 			}
 		}
 
@@ -1071,6 +1082,16 @@ namespace OldGame
 					}
 				}
 			}
+			if (rollsOn) {
+				if (InWorld()) {
+					Rolls::Frame(enemiesOn);
+				}
+				for (const auto& packet : Rolls::TakeOut()) {
+					if (welcomed) {
+						client->Send(packet, true);
+					}
+				}
+			}
 			if (!InWorld()) {
 				return;
 			}
@@ -1297,7 +1318,8 @@ namespace OldGame
 
 	bool Load(const F4SE::LoadInterface* a_f4se)
 	{
-		// F4SE 0.6 names no save folder (GetSaveFolderName came with 0.7.1). No trampoline: this core patches no code.
+		// F4SE 0.6 names no save folder (GetSaveFolderName came with 0.7.1). No trampoline here: the one part that
+		// patches code makes its own (Rolls.cpp).
 		const auto notKept = Log::RotateBeforeInit("Fallout4");
 		F4SE::Init(a_f4se, { .trampoline = false, .hook = false });
 		Log::InstallScrubber();
@@ -1323,6 +1345,7 @@ namespace OldGame
 			useKeyOn = useKeyOn || (on && part.needs.data() == OldGameRules::USE_KEY.data());
 			gearOn = gearOn || (on && part.needs.data() == OldGameRules::GEAR.data());
 			enemiesOn = enemiesOn || (on && part.needs.data() == OldGameRules::ENEMIES.data());
+			rollsOn = rollsOn || (on && part.needs.data() == OldGameRules::ROLLS.data());
 		}
 		if (gearOn && !useKeyOn) {
 			gearOn = false;  // or a player who sneaks could pick a stand-in's pockets, and keep a friend's gear
@@ -1345,6 +1368,11 @@ namespace OldGame
 			REX::ERROR("Old game: F4SE's messages can't be heard, so multiplayer is off this run");
 			return false;
 		}
+		if (rollsOn && !Config::Get().sharedRolls) {
+			rollsOn = false;
+			REX::INFO("Old game: rolls: OFF after all, because bSharedRolls = false in F4Multiplayer.ini");
+		}
+		rollsOn = rollsOn && Rolls::Install();  // last: F4SE unloads a plugin whose load fails, and the game's code leads here from then on
 		return true;
 	}
 }

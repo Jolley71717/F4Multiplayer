@@ -9,7 +9,8 @@ the clothes it was given and held its pistol, whole, out and away in turns, and 
 after a load, the player's own inventory had not changed, it offered no talk, and other people in the world still talked.
 
 Since then these have passed in a game too: hosting from the menu, the Steam join between two 1.10.163 games, crouching, the
-gear, a stand-in going away, quicksave and load, and E at a stand-in. Still open with two real players are the second PC as
+gear, a stand-in going away, quicksave and load, and E at a stand-in. Enemies' shared deaths and health passed in two real 1.10.163
+games on December 27 with commit `256e96acb5`: kills, partial damage, saves, loads and leaving, with no crash in 50 minutes. Still open with two real players are the second PC as
 host, a joining player who walks or fights as the other one sees them, and leaving through the menu.
 
 On every other game nothing of this runs. The plugin asks F4SE once which game it is in, and goes on as before. The versions
@@ -39,7 +40,8 @@ the mod itself runs in, and its check of the game's code, are in [HOOKS.md](HOOK
 | Voice chat | off, it goes over Steam |
 | Stand-ins' faces, grenades, power armor | off, addresses not confirmed |
 | Pings, compass, map markers | off, addresses not confirmed |
-| Enemies' deaths and health, shared | on, not tried in a game yet. Only those a plugin placed, hostile to the player, and neither essential, protected nor unique. [How](#shared-enemies-and-combat-between-players) |
+| Enemies' deaths and health, shared | on, passed in two games. Only those a plugin placed, hostile to the player, and neither essential, protected nor unique. [How](#shared-enemies-and-combat-between-players) |
+| The same enemy at a leveled spot | on, not tried in a game yet. Only those a plugin placed, and only from the first time either player meets them. [How](#the-same-enemy-at-a-leveled-spot) |
 | Where enemies stand and what they do, enemies made as the game runs, combat between players | off, not brought over. What they need and the order are [below](#shared-enemies-and-combat-between-players) |
 | Stand-ins in their players' factions | off, addresses not confirmed |
 | Robots' parts | off, addresses not confirmed |
@@ -78,7 +80,8 @@ addresses.
 - Left out are grenades, mines and power armor. A friend in power armor is shown in whatever else they have on.
 - A gun's or an armor's effects are left off the stand-in's copy, as on the current game.
 
-It patches no game code. The use key's part replaces two entries in the virtual table of NPC base forms, as the mod does on
+One part patches the game's code, the one for [the same enemy at a leveled spot](#the-same-enemy-at-a-leveled-spot), at two
+calls. The use key's part replaces two entries in the virtual table of NPC base forms, as the mod does on
 1.11.240. It hooks the game's window procedure, as the mod does on 1.11.240, and works only when the
 game's own message loop hands it a message, between frames.
 
@@ -199,6 +202,23 @@ Steps:
     as the session has it dead` where the other player killed it, and `our hit #` in one log with `taken off` in the other. Lines with
     `refused` or `left alive` give their reason.
 
+    Passed on December 27 with two real 1.10.163 games and commit `256e96acb5`, with no crash in 50 minutes. A wounded raider healed in
+    the game that did not run it, and was put back about four times a second, with a line in the log each time. The line
+    now comes once for each enemy.
+18. The same enemy, with two players of different levels. Save first. Both logs should say `rolls: two calls patched` near the start.
+    - Both join while neither is near raiders, and both logs should then say `the session's level for leveled enemies is` with the same number.
+    - Go together to a place with raiders that neither save has been to. Compare a few of them. Name, looks, clothes and weapon
+      should be the same for both, and so should how many hits they take.
+    - In each log look for `is built as all games pick it`. The number after the first word is the enemy's, and for the same enemy
+      the `roll` number should be the same in both logs. The level should be too, unless the enemy's own is a fixed one.
+    - Let one player go ahead to another new place, wait a minute, then bring the second one. The same should hold there, with
+      `is built as the session has it` in the second log where the first game told its own.
+    - Quicksave and load on both. The enemies should be who they were.
+    - Wound one and leave it alive for a minute. Its health should stay the same in both games, with one line `healed here by nothing of our player's`
+      for it in one of the logs, not a stream of them.
+
+    Lines with `left to this game's own dice` give their reason. A few are fine, all of them would not be.
+
 If the plugin does not load at all, send `Documents\My Games\Fallout4\F4SE\f4se.log`. If the game crashes, send the
 Buffout log and `F4Multiplayer.log`.
 
@@ -211,6 +231,8 @@ Buffout log and `F4Multiplayer.log`.
 | The menu's 52 addresses and the name's one, their virtual functions and fields | read side by side in both games' code |
 | The enemies' 6 addresses of their own, their virtual functions and fields | read side by side in both games' code |
 | Enemies' deaths and health: damage of both players, hits and deaths told twice or late, older saves, one player leaving | unit tests with two pretend games on the real server |
+| The leveled enemies' 12 addresses of their own, the resolver's two calls and the fields | read side by side in both games' code, and the old game's bytes at the two calls and at the zone's scale read in its machine code |
+| The same enemy for two players of different levels, a roll told by the game that ran it first, a next life, one who joins late, which call belongs to which enemy, a call that leads elsewhere | unit tests, the first ones with two pretend games on the real server |
 | The gear's 23 addresses and the use key's one with the two functions it stands in for, their virtual functions and fields | read side by side in both games' code |
 | The crouch's events and variables | `Fallout4 - Animations.ba2`, which holds the graphs that take them, is the same file byte for byte in both games |
 | The force-sneak bit and the engine's rule for it | read side by side in both games' code, with the console's SetForceSneak (+4FFC10 and +5CE250) |
@@ -287,17 +309,17 @@ It has not been tested in a game with the new library.
 
 ## Shared enemies and combat between players
 
-The first two steps below, deaths and health, run on the old game. [`tools/oldgen/combat.tsv`](../tools/oldgen/combat.tsv) lists what the ordinary code
+The first three steps below, deaths, health and the same enemy, run on the old game. [`tools/oldgen/combat.tsv`](../tools/oldgen/combat.tsv) lists what the ordinary code
 uses of the engine for it: every engine ID, hook or patch site, virtual function by slot and field, by source file, each with its
 place in the old game and whether it was read. Quests, loot, settlements, power armor and robots are left out, and so is what every
 part shares (locks, strings, handles, memory), which is read already.
 
 | | in all | read in both games | placed, not read | not placed |
 |---|---|---|---|---|
-| Engine IDs | 165 | 30 | 132 | 3 |
-| Hook and patch sites | 41 | 0 | 36 | 5 |
+| Engine IDs | 165 | 41 | 121 | 3 |
+| Hook and patch sites | 41 | 3 | 34 | 4 |
 | Virtual functions | 24 | 10 | 13 | 1 |
-| Fields | 109 | 30 | 79 | 0 |
+| Fields | 109 | 33 | 76 | 0 |
 
 A field counts as placed when the library has one layout for both games. By source file, an ID used by several counted in each:
 
@@ -334,7 +356,7 @@ The order:
 
 1. **Shared deaths** (written). An enemy one player kills falls dead for the other.
 2. **Health** (written). Damage to an enemy counts in both games, from the engine's hit event, still with no hook.
-3. **The same enemy** at a leveled spot.
+3. **The same enemy** at a leveled spot (written). The first step that patches the game's code, at two calls.
 4. **Who runs an enemy, and where it stands.** One game runs it, the other holds its copy and moves it. This is the first step that
    replaces virtual functions of every NPC, and the largest. Until then each game runs its own, so the two can stand in different
    places and the body falls where each game had it.
@@ -366,7 +388,7 @@ What is left out:
 - If another plugin stops the game's hit event before it reaches ours, our player's hits on an enemy the other game runs are given back.
   A killing shot still counts, because the game names the killer.
 
-**What it needs, read in both games.** It patches nothing and replaces nothing.
+**What deaths and health need, read in both games.** They patch nothing and replace nothing.
 
 | what | current | old |
 |---|---|---|
@@ -399,17 +421,105 @@ What is left out:
 - Fields, the same in both: Actor +43C bits 18 (essential) and 19 (protected), the killer +384, the life state at +130 bits 17 to 20
   (1 dying, 2 dead, 5 recycled, 7 essential and down), and the base form's flags +70 (bit 1 essential, bit 5 unique, bit 11 protected).
 
-The test for it is step 17 [above](#first-test-on-a-110163-install).
+The test for it is step 17 [above](#first-test-on-a-110163-install), which passed.
+
+**Healing.** The engine heals a wounded enemy by itself, in every game, on each of its updates (+CC8990, ID 2230971, and +DF6270, ID 90360).
+The rate (+CC8E40, ID 2230977, and +DF66C0, ID 301180) is a hundredth of the enemy's HealRate times its health at most, and another number
+goes in while it fights. So both games heal it. The healing in the game that runs it is the truth and comes over as its reports, and the
+healing in the other one is taken off again. The current game does the same for a copy (`CopyWatch`), and says it once and then
+counts. The core does so too now. Between two such corrections the health is off by at most about a hundredth of the
+enemy's health plus a tenth of a second of healing. The engine can pause the healing of one value (+D0D2B0, ID 2232004, and +E47140, ID 1224786), which the
+current game uses for an enemy just taken over in a fight. It is read, and not used here.
 
 Open, and used nowhere:
 
 - The body of `IsDead` (slot C0) is missing from the old game's text. The kill calls the same slot in both games, but what it answers
   was not read. The core reads the life state itself. The child test (slot 7E) is missing there too, and only the kill asks it.
 - The virtual function 117 is long, and only its beginning, the test above and the event it sends were compared.
-- Not placed: the update of fire and gas on the ground (ID 2236802) with its two calls, one patch in the leveled actor's resolve
-  (ID 2192884, +5BF), and two camera starts of a downed player (IDs 2248365 and 2248423) with their calls.
+- Not placed: the update of fire and gas on the ground (ID 2236802) with its two calls, and two camera starts
+  of a downed player (IDs 2248365 and 2248423) with their calls.
 - `Actor`'s virtual function 9F, the animation update, stands at the same slot in both tables, but the tool could not match the two
   (+C67750, ID 2229769, and +D7DBA0, ID 530251). It has to be read before step 4.
+
+### The same enemy at a leveled spot
+
+A raider placed from a leveled list is rolled by each game as it first loads, at its own player's level. So two players saw two
+raiders at one spot. The session already has an answer for the current game ([SHARED-ROLLS.md](SHARED-ROLLS.md)), and the core uses it as it is.
+Every game picks from the session's number, the session's level, the reference and how often that one died, with the same dice
+(`src/game/SharedRoll.h`), so all pick the same without asking each other. What the core adds is in `src/oldgame/RollRules.h`, free of the game, and
+`src/oldgame/Rolls.cpp`. The server and its messages are unchanged.
+
+- Each game now tells the server its player's level and difficulty, which the session's are made from.
+- The game that runs an enemy tells the session what it is there, once. The other game builds that one, if it has not built its own yet.
+- An NPC whose level is its player's times a number gets the level of its own that the session gives it.
+- After a death the next enemy at that spot is another roll, the same in both games.
+- `bSharedRolls = false` turns it off, as on the current game.
+
+What is left out:
+
+- An enemy that a save already has, or that was loaded before the session was joined, stays as it is. The core joins after a load,
+  so the enemies around a player at that moment are that game's own.
+- Enemies made as the game runs, which wait for step 7, and Curie, whom her quest rolls.
+- Levels across a load. The level given to an enemy is set on the NPC the game built. What the old game makes of it when a save is loaded was not read, so there
+  it may be each player's own again. Health is shared as a share of the whole, so deaths and hits still agree.
+- Leveled items. What a raider carries comes from the same lists in both games, but the dice for each item are each game's own.
+
+**Why it needs a hook.** The 13 NPCs an enemy is put together from are rolled and used inside one function, the resolver, with nothing in between
+that tells anybody. The one virtual function called there (slot 7 of the NPC's base data) is not told for which reference. A reference is not in
+memory before its cell loads, so it can't be written ahead of time, and one changed afterwards shows it only at its next load.
+
+**What is patched.** Two calls in the resolver, and nothing else.
+
+| what | current | old |
+|---|---|---|
+| The leveled actor's resolver | +309B10 (ID 2192884) | +148C40 (ID 382446) |
+| Its call that asks whether the reference has its roll | +CB | +CE, `E8` at +148D0E |
+| Whether it has | +5639E0 (ID 2202656) | +4801C0 (ID 544297) |
+| Its call that builds the NPC from the 13 templates | written out in the resolver | +52B, `E8` at +14916B |
+| That build | the same, with the patch place +5BF in it | +149340 (ID 472572) |
+
+At the first call the core asks the game's own function, and if the enemy has no roll yet it decides one. At the second call it puts
+those 13 NPCs into the resolver's own array and calls the game's own build. The resolver then keeps that array on the reference, as it does
+with its own roll, so a save holds an ordinary leveled enemy and needs nothing of the mod.
+
+**+5BF is not needed.** That was the one place in the resolver the tool could not find in the old game. It is where the current game loads the address
+of the array of templates for the build, and the mod reads it there only to know the resolver's frame. The old game has the build as a function
+of its own, which is handed the array as its second argument, so there is nothing to look for.
+
+**Why it is safe.**
+
+- Before anything is patched, both places have to hold a call (`E8`) that leads to the function read there, and the zone's scale has to be loaded
+  by the instruction read there. If one of them differs, because of another plugin or another exe, nothing is patched, the part is off and the log says why.
+- It is patched as the plugin loads, before the game has loaded any cell.
+- Both hooks call the game's own function every time. Without a session, or without a decision, the game does what it always did.
+- A decision is used only in the run of the resolver it was made in. The two calls push their return address to the same place on the stack, so an
+  enemy built inside another one's run, or on another thread, can't take it. The NPC it was placed as has to be the same too.
+- A roll that names an NPC this game lacks is not used.
+- Should a read of the game's data fail, that is caught, and the part is off for the rest of the run.
+
+**What it reads.**
+
+| what | current | old |
+|---|---|---|
+| The reference's encounter zone | +562950 (ID 2202627) | +47F420 (ID 1413642) |
+| The zone in its extra data | +285A40 (ID 2190356) | +901C0 (ID 1520699) |
+| The cell's own zone | +4C9480 (ID 2200243) | +3B3420 (ID 710612) |
+| The zone that stands for none | +31ED400 (ID 4798032) | +59D6470 (ID 1254572) |
+| A zone's level for the player, with its scale at +4A in both | +494EC0 (ID 2199472) | +372D70 (ID 917456) |
+| An easy or a boss placement | +284C90 (ID 2190331) | +8F5D0 (ID 1578631) |
+| The difficulty | +D6D600 (ID 2233056) | +EB06B0 (ID 922962) |
+| Its legendary multipliers | +6CEEA0 (ID 2209078) | +664D10 (ID 746800) |
+| An actor's level | +C633E0 (ID 2229734) | +D79E90 (ID 661617) |
+
+Read beside them, and only to understand the others: the copy from the templates (+6580A0, ID 2207448, and +5B81B0, ID 250940), the
+write of the roll to the reference (+563A10, ID 2202657, and +4801F0, ID 278061, then +284F90, ID 2190339, and +8F880, ID 1457828), the
+roll of a list (+317DE0, ID 2193260, and +15C590, ID 507405, then +317630, ID 2193259, and +15BDB0, ID 603811) and an NPC's level (+30A7E0, ID 2192891, and
++1497F0, ID 151866). The fields are in `src/oldgame/Parts.h`, the same in both games: a zone's bounds and flags at +31 to +33, a leveled list's entries at +18, their
+count at +29 and its flags at +2B.
+
+Whether the reference is dead is read from its life state, not asked of `IsDead`, whose body is not in the old game's text.
+
+The test for it is step 18 [above](#first-test-on-a-110163-install).
 
 ## What is left
 
@@ -421,10 +531,10 @@ The matcher (`tools/oldgen`), run again on December 26 with everything `main` ha
 | Old-gen number known, from the library or shared by both games | 399 |
 | Matched by the tool, a candidate until someone reads it | 419: 382 high confidence, 37 medium. 135 differ in size or calls |
 | Not matched, to find by hand | 47, of which 9 are found and read |
-| **Read in both games' code and confirmed** (`tools/oldgen/read.tsv`) | **123** of today's IDs: 93 known, 21 matched, 9 by hand |
-| Matched and still unread | 398 |
+| **Read in both games' code and confirmed** (`tools/oldgen/read.tsv`) | **137** of today's IDs: 98 known, 30 matched, 9 by hand |
+| Matched and still unread | 389 |
 | By hand and still unknown | 38 |
-| Hook and patch sites | 193: 145 make the same call, 7 are the same instruction, 12 look different, 29 not placed. None is read, and none is used on the old game |
+| Hook and patch sites | 193: 145 make the same call, 7 are the same instruction, 12 look different, 29 not placed. Three are read, all in the leveled enemies' step. The old game is patched at two calls |
 
 The version check's table has 888 rows, as it also has the types the plugin casts to and counts the library's numbers its own way.
 
@@ -442,14 +552,14 @@ The 38 unknown ones by what needs them:
 | Crash guards (bone strengths, cell effects, textures at exit, the Creations menu) | 5 |
 | Gear, quest markers, story, autosave, synced animations, the use key, blasts, texture hand-over | 1 each |
 
-All 21 of the tool's candidates that were read turned out right. A second check, by virtual table slot, agreed with the 17
+All 30 of the tool's candidates that were read turned out right. A second check, by virtual table slot, agreed with the 17
 candidates it could compare. Only the plugin's old-gen numbers in `src/oldgame/Engine.h` are used on the old game.
 
 In order:
 
 1. With two real players: the second PC as host, a joining player who walks and fights as the other one sees them, and leaving
    through the menu. After that a session of its own for each character.
-2. The test of enemies' shared deaths and health, then the steps after them in [shared enemies](#shared-enemies-and-combat-between-players).
+2. The test of the same enemy at a leveled spot (step 18), then the steps after it in [shared enemies](#shared-enemies-and-combat-between-players).
 3. Friends' faces.
 4. Bring over one part at a time: read its addresses and layouts in both games, write its old-gen numbers in, and let it run
    there behind its `Runtime::Feature`.

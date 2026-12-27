@@ -1,5 +1,5 @@
 # Addresses read in both games' code, side by side, and found to do the same. Unlike map.tsv's these are checked, by reading only.
-# "core" is used on the old game (src/oldgame/Engine.h). "menu", "names", "use key", "gear" and "enemies" are its parts (src/oldgame/Parts.h). The others are not used there yet.
+# "core" is used on the old game (src/oldgame/Engine.h). "menu", "names", "use key", "gear", "enemies" and "rolls" are its parts (src/oldgame/Parts.h). The others are not used there yet.
 ae_id	og_id	name	use
 2698043	756304	Main singleton	core
 4798212	412034	PlayerCharacter singleton	core
@@ -32,7 +32,7 @@ ae_id	og_id	name	use
 2190936	877089	GET_EXTRA_DATA (ExtraDataList::GetExtraData), a leftover before	
 2194757	933667	PowerArmor::GetDefaultFrame	gear
 2194890	550908	Workshop::GetHappinessTarget	
-2209078	746800	LEGENDARY_MULTS	
+2209078	746800	LEGENDARY_MULTS	rolls
 2224723	540497	VATSMenu::AdvanceMovie, a leftover before. The old one calls the work the new one has inlined	
 2227900	1299339	GET_CHANGE_FLAGS	
 2231432	1445652	IDLE_RESTART	
@@ -141,3 +141,23 @@ ae_id	og_id	name	use
 2201638	1133049	a hit event sent with hit data: the attacker +40 and the target +44, as handles	
 2229740	260817	an actor's share of its health: slot 01 over slot 02	
 2234105	1053584	ProcessLists::AreHostileActorsNear, which walks the high actors	
+2192884	382446	the leveled actor's resolver: (the original's base data, the reference, whether to skip its setup)	rolls
+2192884	472572	the build of a leveled actor, written out in the current game's resolver: (the original, 13 templates), the new NPC returned	rolls
+2202656	544297	TESObjectREFR::IsLeveledCreatureResolved	rolls
+2202627	1413642	TESObjectREFR::GetEncounterZone	rolls
+2190356	1520699	ExtraDataList::GetEncounterZone: kind 70, the zone +18	rolls
+2200243	710612	TESObjectCELL's own encounter zone, not its loaded copy	rolls
+4798032	1254572	the encounter zone that stands for none	rolls
+2199472	917456	BGSEncounterZone's level for the player: lowest +31, flags +32, highest +33	rolls
+2190331	1578631	ExtraDataList::GetLevCreaModifier: kind 1E	rolls
+2233056	922962	PlayerCharacter::GetDifficultyLevel	rolls
+2229734	661617	Actor::GetLevel	rolls
+2207448	250940	TESActorBaseData::CopyFromTemplateForms, slot 7 of TESNPC's	
+2192891	151866	TESActorBaseData's level: flags +08 bit 7, level +0E, lowest +10, highest +12	
+2202657	278061	TESObjectREFR::SetLeveledCreature	
+2190339	1457828	ExtraDataList::SetLeveledCreature: kind 2D, original +18, 13 templates +20	
+2193260	507405	TESLeveledList::CalculateCurrentFormListForRef	
+2193259	603811	TESLeveledList::CalculateCurrentFormList: entries +18, count +29, flags +2B	
+2230971	90360	an actor's own healing on each update	
+2230977	301180	the rate of it	
+2232004	1224786	the pause of it for one value, in the middle high data	

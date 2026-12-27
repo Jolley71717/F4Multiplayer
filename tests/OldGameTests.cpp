@@ -155,6 +155,10 @@ TEST("old game: only what the core handles is heard")
 	CHECK(OldGameRules::Hears(MT::kWorldState));
 	CHECK(OldGameRules::Hears(MT::kActorDied));
 	CHECK(OldGameRules::Hears(MT::kActorDamaged));
+	CHECK(OldGameRules::Hears(MT::kSessionWorld));
+	CHECK(OldGameRules::Hears(MT::kRollLives));
+	CHECK(OldGameRules::Hears(MT::kNpcIdentity));
+	CHECK(OldGameRules::Hears(MT::kNpcIdentities));
 	CHECK(!OldGameRules::Hears(MT::kSpawned));
 	CHECK(!OldGameRules::Hears(MT::kQuestStage));
 	CHECK(!OldGameRules::Hears(MT::kPlayerDamaged));
