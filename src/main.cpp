@@ -1354,6 +1354,18 @@ namespace MainThread
 		}
 	}
 
+	void RunPosted()
+	{
+		std::vector<std::function<void()>> work;
+		{
+			std::scoped_lock l{ postedLock };
+			work.swap(posted);
+		}
+		for (auto& fn : work) {
+			fn();
+		}
+	}
+
 	std::size_t PostedMost()
 	{
 		std::scoped_lock l{ postedLock };

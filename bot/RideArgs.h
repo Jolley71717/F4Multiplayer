@@ -106,7 +106,9 @@ namespace RideArgs
 	// Seconds round the circle, the ramps with it: each covers half the way its time would at full speed.
 	inline float CircleTime(const Flight& a_flight)
 	{
-		return 2.0f * std::numbers::pi_v<float> * a_flight.radius * static_cast<float>(a_flight.loops) / a_flight.speed + Flight::RAMP;
+		// Without a speed it hangs over its place for the ramps alone.
+		const float round = a_flight.speed != 0.0f ? 2.0f * std::numbers::pi_v<float> * a_flight.radius * static_cast<float>(a_flight.loops) / a_flight.speed : 0.0f;
+		return round + Flight::RAMP;
 	}
 
 	inline At Where(const Flight& a_flight, float a_seconds)
@@ -134,7 +136,7 @@ namespace RideArgs
 			way = a_flight.speed * (circle - Flight::RAMP) - a_flight.speed * left * left / (2.0f * Flight::RAMP);
 			at.speed = a_flight.speed * left / Flight::RAMP;
 		}
-		const float angle = way / a_flight.radius;
+		const float angle = a_flight.radius != 0.0f ? way / a_flight.radius : 0.0f;
 		at.x = a_flight.radius * std::sin(angle);
 		at.y = a_flight.radius * (std::cos(angle) - 1.0f);
 		at.heading = std::fmod(angle + std::numbers::pi_v<float> / 2.0f, 2.0f * std::numbers::pi_v<float>);
