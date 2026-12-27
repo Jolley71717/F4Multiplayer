@@ -5554,6 +5554,11 @@ one: DLC03_V118_Intro is a quest under no type with no objectives, shared only w
 100, near the door or not (the rig, 2026-12-27). So ScriptDoors shares that one stage with either setting, as Vault 114's: it is
 set once the friend's door is loaded and the quest runs there. The quest's other stages stay as they were.
 
+That quest isn't in every game from the start: only Pearl's quest starts it, which is each player's own. For a friend who never
+talked to her it is started at the door (`ScriptDoors::Door::starts`, `QuestStart::Start`), once, and never where it ran before.
+Its first stage shuts and locks the door behind the front desk until a scene at the desk opens it. That lock isn't said to the
+others, and where the session has the door unlocked, the friend's is unlocked again (`ScriptDoors::StartLock`).
+
 ### A quest the host starts late reaches friends whole (StageLog::HostStarts)
 
 Stages are reported only once the player has started the quest, which the game shows by the first objective. What the

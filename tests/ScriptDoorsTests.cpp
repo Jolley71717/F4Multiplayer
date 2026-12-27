@@ -385,7 +385,7 @@ TEST("script doors: the Prydwen's stage waits while this game's own flyover is i
 	CHECK(ScriptDoors::DOORS[PRYDWEN].effect == 0x0019537C);  // MQ201FXPrydFlyoverRef
 }
 
-TEST("script doors: Vault 118's door opens for a friend who comes to it later, and not while its quest doesn't run there")
+TEST("script doors: Vault 118's door opens for a friend who comes to it later, and not while its quest has run there and stopped")
 {
 	auto now = Clock::now();
 	Book friendGame;
@@ -394,12 +394,93 @@ TEST("script doors: Vault 118's door opens for a friend who comes to it later, a
 	CHECK(CountOf(away, Act::kNone) == away.size());
 	auto stopped = AtTheDoor();
 	stopped.running = false;
-	CHECK(CountOf(LookFor(friendGame, stopped, now, 1min, VAULT_118), Act::kSet) == 0);
+	const auto over = LookFor(friendGame, stopped, now, 1min, VAULT_118);
+	CHECK(CountOf(over, Act::kNone) == over.size());  // never started a second time
 	CHECK(friendGame.Pending(VAULT_118));
 	CHECK(CountOf(LookFor(friendGame, AtTheDoor(), now, Book::SETTLE - 500ms, VAULT_118), Act::kSet) == 0);
 	CHECK(CountOf(LookFor(friendGame, AtTheDoor(), now, 2s, VAULT_118), Act::kSet) == 1);
 	CHECK(CountOf(LookFor(friendGame, AtTheDoor(true), now, 1min, VAULT_118), Act::kReport) == 0);  // the session's already
 	CHECK(!friendGame.Pending(VAULT_114));
+}
+
+TEST("script doors: Vault 118's quest is started once for a friend who never talked to Pearl, then its stage is set")
+{
+	CHECK(ScriptDoors::DOORS[VAULT_118].starts);
+	CHECK(ScriptDoors::DOORS[VAULT_118].shuts == "IntroDoor");
+	CHECK(!ScriptDoors::DOORS[VAULT_114].starts);
+	CHECK(!ScriptDoors::DOORS[PRYDWEN].starts);
+
+	auto now = Clock::now();
+	auto never = AtTheDoor();
+	never.running = false;
+	never.canStart = true;
+	Book book;
+	CHECK(CountOf(LookFor(book, never, now, 1min, VAULT_118), Act::kStart) == 0);  // nobody opened it
+	book.Take(VAULT_118);
+	auto away = never;
+	away.doorLoaded = false;
+	CHECK(CountOf(LookFor(book, away, now, 1min, VAULT_118), Act::kStart) == 0);  // not before our player is there
+	auto menu = never;
+	menu.canApply = false;
+	CHECK(CountOf(LookFor(book, menu, now, 1min, VAULT_118), Act::kStart) == 0);
+	CHECK(CountOf(LookFor(book, never, now, Book::SETTLE - 500ms, VAULT_118), Act::kStart) == 0);
+	const auto acts = LookFor(book, never, now, 1min, VAULT_118);
+	CHECK(CountOf(acts, Act::kStart) == 1);
+	CHECK(CountOf(acts, Act::kSet) == 0);  // not while it doesn't run
+	CHECK(book.Pending(VAULT_118));
+	book.StartAgain(VAULT_118);  // a stop of it was under way
+	CHECK(CountOf(LookFor(book, never, now, 1min, VAULT_118), Act::kStart) == 1);
+	CHECK(CountOf(LookFor(book, AtTheDoor(), now, Book::SETTLE - 500ms, VAULT_118), Act::kSet) == 0);
+	CHECK(CountOf(LookFor(book, AtTheDoor(), now, 2s, VAULT_118), Act::kSet) == 1);
+	CHECK(CountOf(LookFor(book, AtTheDoor(true), now, 1min, VAULT_118), Act::kReport) == 0);
+
+	Book quick;  // it runs by the very next look: its own first stage still gets its moment
+	quick.Take(VAULT_118);
+	while (quick.See(VAULT_118, never, now) != Act::kStart) {
+		now += 500ms;
+	}
+	CHECK(CountOf(LookFor(quick, AtTheDoor(), now, Book::SETTLE - 500ms, VAULT_118), Act::kSet) == 0);
+	CHECK(CountOf(LookFor(quick, AtTheDoor(), now, 2s, VAULT_118), Act::kSet) == 1);
+
+	Book other;  // a quest every game runs from the start is never started by us
+	other.Take(VAULT_114);
+	CHECK(CountOf(LookFor(other, never, now, 1min), Act::kStart) == 0);
+}
+
+TEST("script doors: the lock a quest's start puts on a door is kept from the others, and taken off where a friend is through it")
+{
+	using ScriptDoors::StartLock;
+	using Do = StartLock::Do;
+	constexpr std::uint32_t FRONT_DESK = 0x03012345;
+	const auto              start = Clock::now();
+
+	StartLock lock;
+	CHECK(!lock.Holds(FRONT_DESK));
+	CHECK(!lock.Holds(0));
+	CHECK(lock.See(true, true, start) == Do::kNothing);  // no start of ours
+	lock.Began(FRONT_DESK, start);
+	CHECK(lock.Holds(FRONT_DESK));
+	CHECK(!lock.Holds(FRONT_DESK + 1));
+	CHECK(lock.See(false, false, start + 1s) == Do::kNothing);  // its script hasn't run yet
+	CHECK(lock.See(true, false, start + 2s) == Do::kNothing);
+	CHECK(lock.Holds(FRONT_DESK));  // locked, its level still to be set
+	CHECK(lock.See(true, false, start + 2s + StartLock::SETTLE) == Do::kKeep);
+	CHECK(!lock.Holds(FRONT_DESK));  // from now on a change of it is news
+	CHECK(lock.See(true, false, start + 10s) == Do::kNothing);
+
+	lock.Began(FRONT_DESK, start);
+	CHECK(lock.See(true, true, start) == Do::kNothing);
+	CHECK(lock.See(true, true, start + StartLock::SETTLE) == Do::kUnlock);
+
+	lock.Began(FRONT_DESK, start);  // never locked: let go
+	CHECK(lock.See(false, true, start + StartLock::WAIT - 1s) == Do::kNothing);
+	CHECK(lock.Holds(FRONT_DESK));
+	CHECK(lock.See(false, true, start + StartLock::WAIT) == Do::kNothing);
+	CHECK(!lock.Holds(FRONT_DESK));
+
+	lock.Began(FRONT_DESK, start);
+	lock.Clear();
+	CHECK(!lock.Holds(FRONT_DESK));
 }
 
 TEST("script doors: the game whose flyover ends first reports the Prydwen moored; a friend whose own flight ends later reports nothing")

@@ -58,6 +58,7 @@
 #include "game/OpenMenus.h"
 #include "game/PendingContainers.h"
 #include "game/QuestStageLayout.h"
+#include "game/QuestStart.h"
 #include "game/QuestSync.h"
 #include "game/PlacedScenes.h"
 #include "game/Puppets.h"
@@ -344,6 +345,7 @@ namespace WorldSync
 		// Doors only a quest stage opens (ScriptDoors: Vault 114's gear door), and the Prydwen moored at Boston Airport,
 		// which a stage enables: the stage is shared, and set here once its door is loaded (the Prydwen's at once).
 		ScriptDoors::Book          scriptDoors;
+		ScriptDoors::StartLock     startLock;  // the door a quest we started for one shuts
 		std::vector<std::uint32_t> scriptDoorQuests;  // ScriptDoors::DOORS[i]'s quest by this game's ID (0: not in this game)
 		std::vector<std::uint32_t> scriptDoorRefs;    // ... and its door
 		std::vector<std::uint32_t> scriptDoorEffects;  // ... and the effect whose own flight sets the stage here (0: none)
@@ -3413,6 +3415,10 @@ namespace WorldSync
 			if (!state || !DoorShare::Says(*state)) {
 				return false;
 			}
+			// A door the start of a quest locks, which we started for a friend's stage: not said (LookAtStartLock).
+			if (startLock.Holds(a_id)) {
+				return true;
+			}
 			const bool blocker = IsBlocker(ref);
 			// A wall put back up is nothing to say: only its coming down is (BlockerShare::Opened).
 			if (blocker && state->open != Protocol::RefState::kYes && a_entry.lastSent.refId != 0) {
@@ -4077,6 +4083,67 @@ namespace WorldSync
 			}
 		}
 
+		// The reference one of a quest's aliases holds, by the alias's name (0: none).
+		std::uint32_t AliasRefNamed(RE::TESQuest* a_quest, std::string_view a_name)
+		{
+			for (const auto alias : a_quest->aliases) {
+				const char* name = alias ? alias->aliasName.c_str() : nullptr;
+				if (name && a_name == name) {
+					const auto held = a_quest->GetAliasedRef(alias->aliasID).get();
+					return held ? held->GetFormID() : 0;
+				}
+			}
+			return 0;
+		}
+
+		// Starts the quest whose stage opens a door, for a friend's stage, where it never ran (ScriptDoors::Door::starts).
+		void StartDoorQuest(std::size_t a_door, RE::TESQuest* a_quest, Clock::time_point a_now)
+		{
+			const auto& door = ScriptDoors::DOORS[a_door];
+			const auto  result = QuestStart::Start(a_quest);
+			if (result.wait) {
+				scriptDoors.StartAgain(a_door);
+				return;
+			}
+			if (!result.started) {
+				REX::WARN("WorldSync: {:08X} isn't started for {}: {}", a_quest->GetFormID(), door.what, result.why);
+				return;
+			}
+			const auto shuts = door.shuts.empty() ? 0 : AliasRefNamed(a_quest, door.shuts);
+			if (shuts != 0) {
+				startLock.Began(shuts, a_now);
+			}
+			REX::INFO("WorldSync: {:08X} never ran here; started for {}, {} in another player's game (the door it locks: {:08X})", a_quest->GetFormID(), door.what, door.state, shuts);
+		}
+
+		// The door the start of that quest shut (ScriptDoors::StartLock): where it stands now, or open again if a friend is
+		// through it.
+		void LookAtStartLock(Clock::time_point a_now)
+		{
+			const auto id = startLock.Ref();
+			const auto ref = id != 0 ? SaveGuard::LookUp<RE::TESObjectREFR>(id) : nullptr;
+			const auto lock = ref && !ref->IsDeleted() ? ref->GetLock() : nullptr;
+			const bool locked = lock && (lock->flags & std::to_underlying(RE::REFR_LOCK::Flags::kLocked)) != 0;
+			const auto known = id != 0 ? refBook.Known(id) : std::nullopt;
+			const auto what = startLock.See(locked, known && known->locked == Protocol::RefState::kNo, a_now);
+			if (what == ScriptDoors::StartLock::Do::kNothing) {
+				return;
+			}
+			if (const auto it = watched.find(id); it != watched.end()) {
+				if (what == ScriptDoors::StartLock::Do::kUnlock) {
+					it->second.lastSent = *known;
+				} else if (const auto ours = ReadRefState(ref, false)) {
+					it->second.lastSent = *ours;
+				}
+				it->second.held = false;
+			}
+			if (what == ScriptDoors::StartLock::Do::kUnlock) {
+				pendingRefStates[id] = *known;  // applied as their word was, within SWEEP_INTERVAL
+			}
+			REX::INFO("WorldSync: door {:08X}, locked by a quest we started for a friend, {}", id,
+				what == ScriptDoors::StartLock::Do::kUnlock ? "is unlocked again: a friend is through it" : "stays locked here, and isn't said to the others");
+		}
+
 		// Looks at the doors only a quest stage opens, and the Prydwen (ScriptDoors), twice a second: one our player
 		// opened (or our game's flyover moored) is reported (a stage of a quest QuestSync doesn't share), and the
 		// session's are set here once their door is loaded (the Prydwen's at once). The host's game reports those open
@@ -4095,6 +4162,7 @@ namespace WorldSync
 				scriptDoors.ReportOpen();
 			}
 			const bool canApply = CanApply() && !GameStop::Now();  // a menu pauses scripts
+			LookAtStartLock(a_now);
 			for (std::size_t i = 0; i < scriptDoorQuests.size(); ++i) {
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(scriptDoorQuests[i]);
 				if (!quest) {
@@ -4105,6 +4173,11 @@ namespace WorldSync
 				ScriptDoors::Look look;
 				look.running = (quest->data.flags & StageLog::QUEST_RUNNING) != 0;
 				look.done = QuestStageLayout::IsStageDone(quest, door.stage);
+				if (door.starts && !look.done && scriptDoors.Pending(i)) {
+					// One just started runs once its scripts are ready (QuestStart::InitPending). Never one that ran before.
+					look.running = look.running && !QuestStart::InitPending(quest);
+					look.canStart = QuestStageLayout::DigestOf(quest).count == 0 && QuestStart::Judge(quest) == QuestStartRules::Verdict::kStart;
+				}
 				look.doorLoaded = ref && !ref->IsDeleted() && !ref->IsDisabled() && ref->Get3D() && ref->GetParentCell();
 				look.canApply = canApply;
 				// Our own game on its way to the stage (the flyover effect enabled: its script plays the flight once its 3D loads, indoors too, and sets the stage itself).
@@ -4115,6 +4188,9 @@ namespace WorldSync
 					Queue(Protocol::Encode(Protocol::QuestStage{ quest->GetFormID(), door.stage }, Protocol::MessageType::kReportQuestStage));
 					++scriptDoorsSent;
 					REX::INFO("WorldSync: {} is {} here ({:08X} stage {}); shared", door.what, door.state, quest->GetFormID(), door.stage);
+					break;
+				case ScriptDoors::Act::kStart:
+					StartDoorQuest(i, quest, a_now);
 					break;
 				case ScriptDoors::Act::kSet:
 					// Through the console, as QuestSync sets a friend's stage: the stage's script runs as it did for them.
@@ -5509,6 +5585,7 @@ namespace WorldSync
 		lairBook.Clear();  // lairControls is kept, as loadedDoors is
 		nextLairLook = {};
 		scriptDoors.Clear();
+		startLock.Clear();
 		scriptDoorsReported = false;
 		nextDoorLook = {};
 		nextDoorPoll = {};  // loadedDoors is kept: the doors still loaded fire no new load event, and the rest are dropped when read
