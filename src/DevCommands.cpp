@@ -3533,6 +3533,12 @@ namespace DevCommands
 			return RemotePlayers::SetPassTest(args.empty() ? std::string_view{} : std::string_view{ args[0] });
 		}
 
+		// standinfactions: the factions our player is in, and each friend's and their stand-in's (StandInFactions.h). Read only.
+		std::string StandInFactionsCommand(std::string_view)
+		{
+			return RemotePlayers::DescribeFactions();
+		}
+
 		// lifts [on|off|reset]: a friend's press sends our lift to the floor theirs went to, and a friend on a lift's car is drawn on
 		// our own car (Lifts.h, PlatformRide.h; on by default), or as before (off: for a test). Each starts the counts again, and
 		// no argument only says them. rideGapMost: the furthest a stand-in stood above or below its place on our car, on or off.
@@ -6704,6 +6710,7 @@ namespace DevCommands
 			Entry{ "standin", StandIn },
 			Entry{ "standindraw", StandInDrawTest },
 			Entry{ "standinpass", StandInPassTest },
+			Entry{ "standinfactions", StandInFactionsCommand },
 			Entry{ "lifts", LiftsTest },
 			Entry{ "presspast", PressPastTest },
 			Entry{ "weapontail", WeaponTailTest },

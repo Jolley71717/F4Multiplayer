@@ -427,6 +427,7 @@ namespace
 		std::vector<std::uint32_t> equipment;
 		std::vector<Protocol::ItemMods> equipmentMods;  // the mods on those items, as reported with them
 		bool                       equipmentReported = false;  // equipment is what they last reported (not just none yet)
+		std::optional<Protocol::PlayerFactions> factions;     // the factions they are in, as last reported, for whoever joins later
 		std::optional<Protocol::Face> face;
 		bool                       faceDirty = false;  // the latest face hasn't gone to the others yet (Options::faceInterval)
 		bool                       welcomed = false;
@@ -2943,6 +2944,10 @@ void Server::Run()
 			// settler's own outfit (StandInGear dresses only from a report) while everyone else's is undressed.
 			if (other.equipmentReported) {
 				send(a_player.key, Protocol::Encode(Protocol::Equipment{ other.id, other.equipment, other.equipmentMods }, Protocol::MessageType::kPlayerEquipment), true);
+			}
+			// Before their status and the rest that has their stand-in placed: it is in these from the start.
+			if (other.factions) {
+				send(a_player.key, Protocol::Encode(*other.factions), true);
 			}
 			if (other.face) {
 				send(a_player.key, Protocol::Encode(*other.face, Protocol::MessageType::kPlayerFace), true);
@@ -7805,6 +7810,24 @@ void Server::Run()
 		broadcast(Protocol::Encode(*equipment, Protocol::MessageType::kPlayerEquipment), true, a_player.key);
 	};
 
+	// The factions the sender's player is in, to everyone else, and kept for a newcomer. The same again goes no further: a game
+	// says them now and then unchanged.
+	const auto handlePlayerFactions = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto factions = Protocol::DecodePlayerFactions(a_data);
+		if (!factions) {
+			return;
+		}
+		factions->playerId = a_player.id;
+		if (a_player.factions == factions) {
+			return;
+		}
+		a_player.factions = std::move(factions);
+		broadcast(Protocol::Encode(*a_player.factions), true, a_player.key);
+	};
+
 	// Tells the others a player loaded a save (kPlayerReloaded), or owes it until Options::reloadToldEvery after the last.
 	const auto tellReloaded = [&](Player& a_player, Clock::time_point a_now) {
 		if (a_player.reloadToldAt != Clock::time_point{} && a_now - a_player.reloadToldAt < options.reloadToldEvery) {
@@ -8644,6 +8667,9 @@ void Server::Run()
 			break;
 		case MessageType::kSneak:
 			handleSneak(a_player, a_data);
+			break;
+		case MessageType::kPlayerFactions:
+			handlePlayerFactions(a_player, a_data);
 			break;
 		case MessageType::kBossShield:
 			handleBossShield(a_player, a_data);

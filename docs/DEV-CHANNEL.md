@@ -119,6 +119,9 @@ game's own code can:
   with the map up. `friendmap doors [cellHex]` reads the interiors' doors afresh and says how many the game holds
   and resolves, and that interior's (ours by default) way out by its doors (`byDoors`) and by its location's marker
   (`byLocation`), with its own doors and where each leads.
+- **Look at a friend's factions:** `standinfactions` lists the factions our player is in as the others are told (`ours=`), and
+  for each friend the ones they said (`told=`), those their stand-in was put in (`given=`) and those it is in by the game
+  (`in=`), each `<faction>:<rank>`. PlayerFaction is left out; `infaction <standin> 0001C21C` asks for it.
 - **Make things happen:** `say <npc> <topic>` makes an NPC speak, and `playsound <sound>` plays a
   sound. `sounds` lists the sounds playing and what each follows (PLAYER: heard wherever you go). `weapsound <actor>` shows which gunshot an actor's weapon uses, and `gs <name>` reads game
   settings such as the difficulty damage multipliers.
