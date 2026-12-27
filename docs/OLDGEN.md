@@ -1,12 +1,16 @@
 # Old Fallout 4 (1.10.163): experimental
 
-A first, small part of the mod can load on 1.10.163. It is off by default and unsupported. It has run
-three times on a real 1.10.163 install, all on December 26. With commit `40291c58b9` it loaded under F4SE 0.6.23 and joined a
+A first, small part of the mod can load on 1.10.163. It is off by default and unsupported. Its first
+three runs on a real 1.10.163 install were on December 26. With commit `40291c58b9` it loaded under F4SE 0.6.23 and joined a
 server, the stand-in walked, a save and a reload with it in view worked, and the game quit cleanly. With `c830cbcf31` the
 menu opened, joined an address typed, pasted and chosen by mouse, closed in all three ways and went through a load while
 open. The crosshair gave the friend's name, and the game quit cleanly again. With `bd84d70f03` the stand-in wore
 the clothes it was given and held its pistol, whole, out and away in turns, and both came off again. One stand-in was there
 after a load, the player's own inventory had not changed, it offered no talk, and other people in the world still talked.
+
+Since then these have passed in a game too: hosting from the menu, the Steam join between two 1.10.163 games, crouching, the
+gear, a stand-in going away, quicksave and load, and E at a stand-in. Still open with two real players are the second PC as
+host, a joining player who walks or fights as the other one sees them, and leaving through the menu.
 
 On every other game nothing of this runs. The plugin asks F4SE once which game it is in, and goes on as before. The versions
 the mod itself runs in, and its check of the game's code, are in [HOOKS.md](HOOKS.md) ("Other game versions"). To that check
@@ -19,23 +23,23 @@ the mod itself runs in, and its check of the game's code, are in [HOOKS.md](HOOK
 | The plugin loads (F4SE 0.6.23's query and load) and writes its log | on, seen in a game |
 | The multiplayer menu and its key (F1): join by address, leave, who is here | on, seen in a game |
 | Other players' names on their stand-ins, under the crosshair | on, seen in a game |
-| The use key leaves stand-ins alone: no offer to talk, no picking of pockets | on, seen in a game. Pressing it while sneaking was not tried |
+| The use key leaves stand-ins alone: no offer to talk, no picking of pockets | on, E at a stand-in passed in a game |
 | Stand-ins' clothes and weapons, drawn and put away | on, seen in a game |
-| Stand-ins crouch, and move crouched | on. The first run showed it did not hold, and the fix has **not run in a game** |
+| Stand-ins crouch, and move crouched | on, passed in a game. It did not hold in the first run, and the fix did |
 | Joining a server by address | on, seen in a game. A password was not tried there |
 | Other players as a settler that moves, turns and walks | on, seen in a game |
 | Notices on the HUD (joined, left, refused) | on |
-| Saves: no stand-in is written into one | on, one save and reload seen in a game |
-| Steam invites and Join Game | on, **never run in a game**. A check in a game showed that the Steam client hands out what they need |
-| Hosting from the menu, for friends who come through Steam | on, **never run in a game** |
+| Saves: no stand-in is written into one | on, quicksave and load passed in a game |
+| Steam invites and Join Game | on, the join between two 1.10.163 games passed. The second PC as host is open |
+| Hosting from the menu, for friends who come through Steam | on, passed in a game |
 | Hosting for friends who join by address | off. Run `F4MPServer.exe` |
-| Stand-ins' 3D and worn parts held until the game is done with them, against a crash as they change clothes or go | on, not seen in a game yet |
+| Stand-ins' 3D and worn parts held until the game is done with them, against a crash as they change clothes or go | on, a stand-in going away passed in a game |
 | The menu's other pages (host controls, friends, mods, settings) | off, they work on parts that are off |
 | The multiplayer entry in the main and pause menus | off, its hooks are not read |
 | Voice chat | off, it goes over Steam |
 | Stand-ins' faces, grenades, power armor | off, addresses not confirmed |
 | Pings, compass, map markers | off, addresses not confirmed |
-| Combat between players, shared enemies | off, not brought over |
+| Combat between players, shared enemies | off, not brought over. What they need and the order are [below](#shared-enemies-and-combat-between-players) |
 | Stand-ins in their players' factions | off, addresses not confirmed |
 | Robots' parts | off, addresses not confirmed |
 | Shared radio stations | off, addresses not confirmed |
@@ -121,7 +125,9 @@ Two things follow.
 
 What the install needs:
 
-1. Fallout 4 **1.10.163** (`Fallout4.exe`, Properties, Details, File version 1.10.163.0).
+1. Fallout 4 **1.10.163** (`Fallout4.exe`, Properties, Details, File version 1.10.163.0). Start it with the game's own folder
+   as the working folder ("Start in" of a shortcut, or `cd` there first in a script). With another one it crashes about
+   5 seconds in, before the mod matters.
 2. **F4SE 0.6.23**, the build for 1.10.163, from its authors' site. Start the game with `f4se_loader.exe`.
 3. The Address Library's file for that game, `Data\F4SE\Plugins\version-1-10-163-0.bin`.
 4. This branch's `F4Multiplayer.dll` in `Data\F4SE\Plugins`. For the menu also the mod's `Data\Interface\F4Multiplayer`
@@ -204,8 +210,8 @@ Buffout log and `F4Multiplayer.log`.
 | 1.11.240: the library's numbers and function bodies | both libraries compiled and compared function by function, below |
 | 1.11.240: the new CommonLibF4 | below |
 
-Not checked in a game: two players on two PCs, a password, more than one save and reload, long sessions, and other plugins
-beside it. The crouch as it is now has not run in a game.
+Not checked in a game: the second PC as host, a joining player who walks or fights as the other one sees them, leaving through
+the menu with two players, a password, long sessions, and other plugins beside it.
 
 **The crouch that did not hold.** With `c7b47c55de` the stand-in dipped into a crouch for under half a second and stood up,
 and again every two seconds. The engine stood it up. On every update `Actor::Update` (+D7B020, ID 534717) compares whether an
@@ -267,6 +273,99 @@ CommonLibF4 now comes from the Dear-Modding-FO4 fork, which knows both games. Co
 
 It has not been tested in a game with the new library.
 
+## Shared enemies and combat between players
+
+Nothing of this runs on the old game yet. [`tools/oldgen/combat.tsv`](../tools/oldgen/combat.tsv) lists what the ordinary code
+uses of the engine for it: every engine ID, hook or patch site, virtual function by slot and field, by source file, each with its
+place in the old game and whether it was read. Quests, loot, settlements, power armor and robots are left out, and so is what every
+part shares (locks, strings, handles, memory), which is read already.
+
+| | in all | read in both games | placed, not read | not placed |
+|---|---|---|---|---|
+| Engine IDs | 165 | 25 | 137 | 3 |
+| Hook and patch sites | 41 | 0 | 36 | 5 |
+| Virtual functions | 24 | 10 | 13 | 1 |
+| Fields | 109 | 23 | 86 | 0 |
+
+A field counts as placed when the library has one layout for both games. By source file, an ID used by several counted in each:
+
+| step | source (`src/game`) | what for | IDs | sites | slots | fields |
+|---|---|---|---|---|---|---|
+| 1 | `WorldSync`, deaths only | who died, and the same one killed here | 4 | 0 | 1 | 5 |
+| 2 | `CopyWatch` | health, and hits on a copy | 3 | 0 | 2 | 12 |
+| 2 | `EventTap` | the engine's hit and death events | 5 | 2 | 0 | 0 |
+| 3 | `RollHook` | the same enemy out of a leveled list | 11 | 3 | 0 | 3 |
+| 4 | `NpcSync` | who runs which actor, positions | 12 | 0 | 4 | 12 |
+| 4 | `Puppets` | a copy held, moved and animated | 34 | 2 | 10 | 30 |
+| 4 | `ConsoleQueue` | console commands (moving, killing) | 3 | 1 | 0 | 0 |
+| 4 | `SaveGuard` | copies kept out of saves | 9 | 0 | 3 | 5 |
+| 4 | `NpcNaming` | names | 2 | 0 | 0 | 0 |
+| 5 | `WeaponFire` | shots and swings seen by the other | 17 | 0 | 1 | 10 |
+| 5 | `MuzzleFlash` | their flash | 4 | 0 | 0 | 5 |
+| 5 | `CombatReactions` | whom an enemy turns on | 8 | 1 | 0 | 0 |
+| 5 | `InertShots` | shown shots that hurt nobody | 12 | 7 | 0 | 11 |
+| 6 | `RealHits` | a player's hit on a player | 8 | 0 | 0 | 11 |
+| 6 | `FriendBlasts` | blasts and fire | 7 | 9 | 0 | 7 |
+| 6 | `KillBlasts` | a crash in the console's kill | 4 | 2 | 0 | 2 |
+| 7 | `Spawns` | enemies the game makes as it runs | 5 | 0 | 0 | 0 |
+| 8 | `CreatureKills`, `KillMoveSync`, `GrabSync` | kill moves and grabs | 24 | 3 | 2 | 2 |
+| 8 | `Downed` | a player down instead of dead | 33 | 11 | 1 | 2 |
+
+**The way: the core uses the ordinary rules, as the gear does.** The ordinary files do not run there. `NpcSync.cpp` alone includes
+about 80 of our headers and works inside a session that asks quests, settlements, companions and the story every frame, so it could only
+be switched on with nearly everything else. Most of the 41 sites would have to be read before the first enemy is shared, and a
+wrong one crashes the game. What decides things is already free of the game and tested (`SessionDeaths.h`, `NpcClaims.h`,
+`CopyDown.h`, `MirrorClock.h`, `PlayerHitRules.h`), and the server and its messages stay as they are. The core gets a small file for
+each step, with only the addresses that step needs, and the current game is not touched.
+
+The order:
+
+1. **Shared deaths.** An enemy one player kills falls dead for the other.
+2. **Health.** Damage to an enemy counts in both games, from the engine's hit event, still with no hook.
+3. **The same enemy** at a leveled spot.
+4. **Who runs an enemy, and where it stands.** One game runs it, the other holds its copy and moves it. This is the first step that
+   replaces virtual functions of every NPC, and the largest. Until then each game runs its own, so the two can stand in different
+   places and the body falls where each game had it.
+5. **Its attacks,** and the shots of friends and enemies as the other one sees them.
+6. **Players hurting players,** and blasts.
+7. **Enemies the game makes as it runs.** Until then only those placed by a plugin are shared.
+8. **Kill moves, grabs and being downed.**
+
+**The first piece, read in both games.** It needs four addresses beyond the core's 17, patches nothing and replaces nothing.
+
+| what | current | old |
+|---|---|---|
+| `TESDeathEvent`'s source | +531490 (ID 2201833) | +442550 (ID 1465690) |
+| The kill, which the console's kill calls | +C61800 (ID 2229715) | +D78330 (ID 1523716) |
+| `Actor::GetHostileToActor` | +C7BBA0 (ID 2229968) | +D91080 (ID 1148686) |
+| `Actor::CalculateEssentialProtected` | +C5B2B0 (ID 2229621) | +D71E60 (ID 1085880) |
+
+- The event holds the dying one at +00, the killer at +08 and at +10 whether it is dead or begins to die. The kill sends it as the
+  fall begins (+CA00C0, ID 2230339, and +DB27B0, ID 319011) and another function at its end (+C953C0 and +DA8870).
+  The source has the library's layout, so a sink registers as on the current game.
+- The kill takes the actor, the killer or none, the damage, whether to send its events and whether to ragdoll at once. It goes through
+  the engine's task queue to the actor's virtual function 117. With no killer it kills neither an essential nor a protected one, only
+  puts them down, by the same test in both (+C5B410, ID 2229623, and +D71FD0, ID 101434). So the core asks for the two flags first
+  and leaves such a one alone.
+- It does not blow up the torso, which the console's kill does afterwards. That is where the console's crashes on a body without a
+  limb value, in both games, and the core stays clear of it.
+- Fields, the same in both: Actor +43C bits 18 (essential) and 19 (protected), the killer +384, the life state at +130 bits 17 to 20
+  (1 dying, 2 dead, 5 recycled, 7 essential and down), and the base form's flags +70 (bit 1 essential, bit 5 unique, bit 11 protected).
+- The core would report an enemy that was placed by a plugin and is hostile to the player, and kill such a one here on a friend's
+  word once it is loaded. Neither essential, protected nor unique ones are touched.
+
+The test for it is one fight. Both players go to the same raiders, each kills one, and both should see both bodies.
+
+Open, and used nowhere:
+
+- The body of `IsDead` (slot C0) is missing from the old game's text. The kill calls the same slot in both games, but what it answers
+  was not read. The core reads the life state itself. The child test (slot 7E) is missing there too, and only the kill asks it.
+- The virtual function 117 is long, and only its beginning, the test above and the event it sends were compared.
+- Not placed: the update of fire and gas on the ground (ID 2236802) with its two calls, one patch in the leveled actor's resolve
+  (ID 2192884, +5BF), and two camera starts of a downed player (IDs 2248365 and 2248423) with their calls.
+- `Actor`'s virtual function 9F, the animation update, stands at the same slot in both tables, but the tool could not match the two
+  (+C67750, ID 2229769, and +D7DBA0, ID 530251). It has to be read before step 4.
+
 ## What is left
 
 The matcher (`tools/oldgen`), run again on December 26 with everything `main` has gained since:
@@ -277,8 +376,8 @@ The matcher (`tools/oldgen`), run again on December 26 with everything `main` ha
 | Old-gen number known, from the library or shared by both games | 399 |
 | Matched by the tool, a candidate until someone reads it | 419: 382 high confidence, 37 medium. 135 differ in size or calls |
 | Not matched, to find by hand | 47, of which 9 are found and read |
-| **Read in both games' code and confirmed** (`tools/oldgen/read.tsv`) | **111** of today's IDs: 88 known, 14 matched, 9 by hand |
-| Matched and still unread | 405 |
+| **Read in both games' code and confirmed** (`tools/oldgen/read.tsv`) | **118** of today's IDs: 90 known, 19 matched, 9 by hand |
+| Matched and still unread | 400 |
 | By hand and still unknown | 38 |
 | Hook and patch sites | 193: 145 make the same call, 7 are the same instruction, 12 look different, 29 not placed. None is read, and none is used on the old game |
 
@@ -298,13 +397,14 @@ The 38 unknown ones by what needs them:
 | Crash guards (bone strengths, cell effects, textures at exit, the Creations menu) | 5 |
 | Gear, quest markers, story, autosave, synced animations, the use key, blasts, texture hand-over | 1 each |
 
-All 14 of the tool's candidates that were read turned out right. A second check, by virtual table slot, agreed with the 17
+All 19 of the tool's candidates that were read turned out right. A second check, by virtual table slot, agreed with the 17
 candidates it could compare. Only the plugin's old-gen numbers in `src/oldgame/Engine.h` are used on the old game.
 
 In order:
 
-1. Run the test's crouching step again, now that the crouch should hold.
-2. Run steps 14 and 15 of the test, hosting and joining through Steam. After that a session of its own for each character.
+1. With two real players: the second PC as host, a joining player who walks and fights as the other one sees them, and leaving
+   through the menu. After that a session of its own for each character.
+2. Shared deaths, the first step of [shared enemies](#shared-enemies-and-combat-between-players), then the steps after it.
 3. Friends' faces.
 4. Bring over one part at a time: read its addresses and layouts in both games, write its old-gen numbers in, and let it run
    there behind its `Runtime::Feature`.

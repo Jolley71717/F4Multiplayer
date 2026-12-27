@@ -124,3 +124,10 @@ ae_id	og_id	name	use
 2207441	131472	TESNPC::Activate	use key
 2207443	205117	TESNPC::GetActivateText	use key
 4471693	407804	BSStringT::Set	use key
+2201833	1465690	TESDeathEvent::GetEventSource; the event has the dying one +00, the killer +08 and dead +10 in both	
+2229715	1523716	the kill (Actor, killer or none, damage, with its events, the ragdoll at once), which the console's kill calls	
+2229968	1148686	Actor::GetHostileToActor	
+2229621	1085880	Actor::CalculateEssentialProtected: Actor +43C bits 18 and 19	
+2229623	101434	whether a killer may kill an actor (CAN_BE_KILLED)	
+2230033	513258	ESSENTIAL_DOWN: an essential one put down, or up again	
+2231157	1529829	KILL_WAITS: the count in the middle high data +488	
