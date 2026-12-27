@@ -233,6 +233,9 @@ namespace Protocol
 	// another animated static (PlayerState::platform, a U32 last in the state; only when it isn't 0, platformNode and px, py, pz
 	// after it), and a press on a world activator says which floor of a lift it asked for (Activation::floor, a byte last in
 	// the message of a plugin's reference). No new message ids, no welcome bytes, no session layout change.
+	//
+	// After 0.40.3 (the release that takes it is a new minor version): the factions a player is in, for their stand-ins to be in
+	// too (kPlayerFactions 273, PlayerFactions). A new message id only, no welcome bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -418,6 +421,8 @@ namespace Protocol
 	//   260, 261  a line of text chat (kReportChat, kChat)
 	//   262-269   kept for what other mods' interactions send
 	//   270       Overboss Colter's shield (kBossShield, the same number both ways)
+	//   271, 272  taken by an open pull request
+	//   273       the factions a player is in (kPlayerFactions, the same number both ways)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -636,6 +641,7 @@ namespace Protocol
 		kReportChat = 260,        // (client -> server) a line of text chat the sender wrote (Chat)
 		kChat = 261,              // a line another player wrote, to everyone else in the session (Chat, with the writer's id)
 		kBossShield = 270,        // both ways: how Overboss Colter's shield stands in the game that runs him (BossShield)
+		kPlayerFactions = 273,    // both ways: the factions the sender's player is in, or another player's (PlayerFactions; a joiner gets everyone's)
 		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
 	};
 
@@ -3169,6 +3175,18 @@ namespace Protocol
 		float         value = 0.0f;
 
 		friend bool operator==(const BossShield&, const BossShield&) = default;
+	};
+
+	// kPlayerFactions: every faction a player is in, their base's and the game's changes together, for their stand-in to be in
+	// the same (src/game/StandInFactions.h). The whole list each time: as it changes, and now and then again. PlayerFaction,
+	// which every stand-in is in anyway, is not listed. playerId is the server's to set.
+	inline constexpr std::size_t MAX_PLAYER_FACTIONS = 64;
+	struct PlayerFactions
+	{
+		std::uint32_t            playerId = 0;
+		std::vector<FactionRank> factions;
+
+		friend bool operator==(const PlayerFactions&, const PlayerFactions&) = default;
 	};
 
 	// A form from a plugin file, the same record in every game with the same load order (or translated: FormTranslate);
@@ -8908,6 +8926,42 @@ namespace Protocol
 		msg.refId = r.U32();
 		msg.value = r.F32();
 		return r.Ok() && r.AtEnd() && IsShareableRef(msg.refId) && msg.value >= 0.0f && msg.value <= 1.0f ? std::optional{ msg } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const PlayerFactions& a_msg)
+	{
+		Writer w{ MessageType::kPlayerFactions };
+		w.U32(a_msg.playerId);
+		const auto count = (std::min)(a_msg.factions.size(), MAX_PLAYER_FACTIONS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.factions[i].faction);
+			w.U8(static_cast<std::uint8_t>(a_msg.factions[i].rank));
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_PLAYER_FACTIONS, a form of no plugin file, a faction named twice or a rank below 0 (no member).
+	inline std::optional<PlayerFactions> DecodePlayerFactions(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		PlayerFactions msg;
+		msg.playerId = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_PLAYER_FACTIONS) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			FactionRank entry;
+			entry.faction = r.U32();
+			entry.rank = static_cast<std::int8_t>(r.U8());
+			if (!IsShareableRef(entry.faction) || entry.rank < 0 || std::ranges::contains(msg.factions, entry.faction, &FactionRank::faction)) {
+				return std::nullopt;
+			}
+			msg.factions.push_back(entry);
+		}
+		return r.Ok() && r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
 	}
 
 	inline std::vector<std::uint8_t> Encode(const Sneak& a_msg)

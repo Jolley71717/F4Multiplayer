@@ -20,6 +20,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 |---|---|---|
 | Walking, running, sneaking, jumping | Synced | Friends are drawn a fraction of a second behind, so their movement stays smooth. |
 | Being noticed while sneaking | Synced | Each enemy notices each player by their own perks, gear and light. A sneak attack counts if the enemy hasn't noticed you, even when it runs in a friend's game. |
+| Factions joined | Synced | A friend counts as a member of the factions they joined, so the Institute's synths, for one, leave them alone in your game too. Which ones you join stays your own. |
 | Face, hair, body | Synced | Their own face, sculpting and body shape. With LooksMenu on both sides, its body sliders and overlays too (not tried yet). If another mod has changed how the game builds faces, friends get a settler's face instead. |
 | Armor and weapons worn | Synced | With the mods on each piece. Gear a script mod made while playing shows without that item or mod. Nothing a friend wears is in your game to loot. |
 | Shooting, reloading, aiming | Synced | With the gun's own sound and muzzle flash. Friends' bullets, tracers and laser beams are seen in flight and do no damage. Many rounds of an automatic weapon show no tracer. |
@@ -105,7 +106,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | What | Status | Details |
 |---|---|---|
 | Doors | Synced | Opened, closed, locked and unlocked. A door a script or a quest opens nearby too. |
-| Gates and vault doors | Partly | Security gates opened from a terminal, a card reader or a button, and Vault 114's gear door, open for everyone. Some other doors a quest script opens may still open only for the player who opened them. |
+| Gates and vault doors | Partly | Security gates opened from a terminal, a card reader or a button, and the gear doors of Vaults 81, 114 and 118, open for everyone. Some other doors a quest script opens may still open only for the player who opened them. |
 | Elevators | Partly | A friend's button press sends yours to the same floor, and a friend riding one is drawn on your own car. Trinity Tower's outside elevators have no call button, so yours waits for you if you aren't on it. A few special ones (Mass Fusion's glass elevator, mini cart lifts) still run on their own. Load elevators take each player by themselves. Doors that open by themselves and Pulowski shelters aren't shared. |
 | Locks | Synced | A lock one of you picks, or opens with a key or a terminal, is open for everyone. |
 | Terminals | Partly | What you read on a terminal is your own. What it opens or unlocks is shared. |
@@ -194,7 +195,7 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 | Your save | Your own | What happens in a session goes into your save when you save. Friends' stand-ins are never saved. |
 | The shared world between sessions | Synced | The host's PC keeps it: dead NPCs stay dead, buildings stand, the map stays filled in. |
 | Catching up | Synced | Joining, reconnecting, loading a save or dying catches you up on what happened meanwhile. |
-| The host loading an older save | Partly | Something the host killed alone after that save comes back for everyone. What a friend saw die stays dead. |
+| The host loading an older save | Partly | When the host loads a save from the main menu, or with hosting stopped, and then hosts, they are asked whether the shared world carries on or goes back to how it was at that save. This also holds for the last save, if the shared world moved on after it. No question comes for a save made before the character first hosted, or for a load in the middle of hosting. Then the shared world carries on: something the host killed alone after that save comes back for everyone, and what a friend saw die stays dead. |
 | The host's game crashing | Partly | The session carries on from the last time it was saved to disk; what came after can be lost. |
 | The opening (Vault 111) | Your own | A new character plays it alone and joins the shared world on leaving the vault. |
 

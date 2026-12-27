@@ -26,16 +26,25 @@
 // built by hand has its own event on the way.
 //
 // A scrap empties a container for every game, and gifts in it fall loose. So one piece too many at a friend's is nothing, and
-// one wrongly called gone may be somebody's gear:
+// one wrongly called gone may be somebody's gear, or the house our player just built. Which rule a piece has goes by who
+// placed it (Origin):
+//   - our player, by hand: its scrap has an event of its own, so the look over the list adds nothing but what no event tells.
+//     It is gone only once the engine's own flag says deleted, at two looks. Switched off, unlinked, an object we don't know,
+//     another base, its ID in our books of friends' copies and drops, not in memory: whatever we read, or fail to read, it
+//     stays, and that is said once. Stands another object under its ID, that is told placed in its stead, never a scrap;
+//   - somebody, before the session (the walk told of it: Walked): the same, but not in memory is the audit's to judge;
+//   - a script (a look found it): as below.
+// What a script placed:
 //   - deleted, or another reference under its ID: scrapped after a second look. That it was seen deleted is forgotten as the
 //     cells around us change: a piece made again with its area has a new handle too, and would pass for another. A container
-//     whose object alone changed (its handle did not) is the same reference: it stays;
+//     whose object alone changed (its handle did not) is the same reference: it stays. So does any piece our books call a
+//     copy while it has the handle we reported it with;
 //   - switched off or unlinked (a script may be in the middle of a rebuild): scrapped once seen so for OFF_FOR, and
 //     still so as the round ends. A container never: it stays reported until it is deleted;
 //   - not in memory: handed to WorkshopAudit, which tells "gone" from "not loaded". A container isn't, unless it was seen deleted: it stays reported;
 //   - the same object under its ID in another place: a move, never a scrap, unless the old one was seen deleted before;
-//   - more than half of a settlement's pieces switched off or unlinked at once (BRAKE_FROM or more, containers counted): something else is going
-//     on, and none is scrapped that round.
+//   - more than half of a settlement's pieces switched off or unlinked at once (BRAKE_FROM or more, those that stay counted): something else is
+//     going on, and none is scrapped that round.
 //
 // Free of the game; the engine (WorkshopSync.cpp's, or a test's stand-in) gives:
 //
@@ -45,7 +54,7 @@
 //   void New(id)                              to be reported placed
 //   bool Moved(id)                            reported placed again, where it stands; false if it couldn't be now
 //   bool Container(const WorkshopItem&)       whether players keep things in it
-//   void Stays(const WorkshopItem&)           a container is off, unlinked or not in memory, and stays reported (once each)
+//   void Stays(const WorkshopItem&, handle)   it reads as gone in a way that isn't enough for it, and stays reported (once each)
 //   void Braked(bench, off, of)               ... (once, until a round isn't)
 //   bool Scrapped(const WorkshopItem&, handle)       reported scrapped; false if it couldn't be now
 //   void Missing(const WorkshopItem&)         not in memory: for the audit to judge
@@ -77,10 +86,18 @@ namespace BenchCompare
 		std::uint32_t base = 0;
 		float         position[3]{};
 		bool          loose = false;  // it moves by itself (a turret, a loose item): its place says nothing
+		bool          deleted = false;  // by the engine's own flag; kDeleted without it is our books' word (a copy of a friend's piece or drop)
 	};
 
 	class Compare
 	{
+		enum class Origin : std::uint8_t
+		{
+			kHand,    // our player's: the workshop's own event told of it
+			kWalk,    // built before the session: the walk did
+			kScript,  // a look at the workbench's list did
+		};
+
 	public:
 		// We reported it (placed, moved or scrapped), whoever noticed it: an event, the walk, this. Only what our game built.
 		void Reported(const Protocol::WorkshopItem& a_item, std::uint32_t a_handle)
@@ -91,15 +108,47 @@ namespace BenchCompare
 			if (a_item.op != Protocol::WorkshopOp::kPlaced) {
 				Forget(a_item.refId);
 			} else if (known.size() < MAX_KNOWN || known.contains(a_item.refId)) {
-				known[a_item.refId] = { .item = a_item, .handle = a_handle };
+				// The same reference, moved, is whose it was. One neither a look nor the walk offered had its own event: by hand.
+				const auto before = known.find(a_item.refId);
+				const auto offer = offered.find(a_item.refId);
+				const auto origin = offer != offered.end() && offer->second.first == a_handle         ? offer->second.second :
+				                    before != known.end() && before->second.handle == a_handle ? before->second.origin :
+				                                                                                 Origin::kHand;
+				known[a_item.refId] = { .item = a_item, .handle = a_handle, .origin = origin };
+				offered.erase(a_item.refId);
 				doubts.erase(a_item.refId);
 			}
+		}
+
+		// The walk over what was built before the session reports it next: by hand or by a script, nobody knows.
+		void Walked(std::uint32_t a_ref, std::uint32_t a_handle) { offered[a_ref] = { a_handle, Origin::kWalk }; }
+
+		// What WorkshopAudit is to think of a piece the engine hasn't deleted, whatever else it reads there (a_handle: what stands
+		// under the ID, 0 if nothing is in memory). It judges by the same signs, over the same ten seconds.
+		enum class Keep : std::uint8_t
+		{
+			kNo,      // nothing we reported since the load: the audit's own look counts
+			kStands,  // the piece we reported
+			kUnseen,  // our player placed it, and it isn't in memory: never gone for that
+		};
+		[[nodiscard]] Keep Keeps(std::uint32_t a_ref, std::uint32_t a_handle) const
+		{
+			const auto it = known.find(a_ref);
+			if (it == known.end() || it->second.deleted || it->second.wasDeleted) {
+				return Keep::kNo;
+			}
+			const auto& piece = it->second;
+			if (a_handle != 0) {
+				return piece.origin == Origin::kHand || piece.handle == a_handle ? Keep::kStands : Keep::kNo;
+			}
+			return piece.origin == Origin::kHand ? Keep::kUnseen : Keep::kNo;
 		}
 
 		// Scrapped, or the audit found it gone.
 		void Forget(std::uint32_t a_ref)
 		{
 			known.erase(a_ref);
+			offered.erase(a_ref);
 			doubts.erase(a_ref);
 		}
 
@@ -118,7 +167,7 @@ namespace BenchCompare
 			again.clear();
 			againOff.clear();
 			off.clear();
-			cratesOff = 0;
+			staysOff = 0;
 			doubts.clear();
 			if (bench != 0) {
 				next.erase(bench);
@@ -130,6 +179,7 @@ namespace BenchCompare
 		void Clear()
 		{
 			known.clear();
+			offered.clear();
 			next.clear();
 			braked.clear();
 			idleUntil = {};
@@ -186,7 +236,8 @@ namespace BenchCompare
 			bool                   asked = false;    // handed to the audit, not seen since
 			bool                   deleted = false;  // seen deleted: what stands under the ID next is another
 			bool                   wasDeleted = false;  // ... before the cells around us changed: if it isn't in memory now, the audit may judge it
-			bool                   said = false;     // a container that stays (Engine::Stays)
+			bool                   said = false;     // it stays, and that was said (Engine::Stays)
+			Origin                 origin = Origin::kHand;
 		};
 
 		enum class Doubt : std::uint8_t
@@ -290,7 +341,7 @@ namespace BenchCompare
 		void Stays(Engine& a_engine, Known& a_known)
 		{
 			if (!std::exchange(a_known.said, true)) {
-				a_engine.Stays(a_known.item);
+				a_engine.Stays(a_known.item, a_known.handle);
 			}
 		}
 
@@ -320,7 +371,8 @@ namespace BenchCompare
 			if (look.seen == Seen::kMissing || look.seen == Seen::kBusy) {
 				doubts.erase(a_id);
 				if (piece && look.seen == Seen::kMissing) {
-					if (!piece->wasDeleted && a_engine.Container(piece->item)) {
+					const bool byHand = piece->origin == Origin::kHand && !piece->deleted;
+					if (!piece->wasDeleted && (byHand || a_engine.Container(piece->item))) {
 						Stays(a_engine, *piece);
 					} else if (!std::exchange(piece->asked, true)) {
 						a_engine.Missing(piece->item);
@@ -339,14 +391,34 @@ namespace BenchCompare
 				Stays(a_engine, *piece);
 				return;
 			}
-			const auto doubt = full ? std::nullopt : DoubtOf(piece, look);
+			// Our books' word is no deletion of the very reference we reported, whoever placed it.
+			const bool booksOnly = look.seen == Seen::kDeleted && !look.deleted;
+			const bool same = piece && look.handle != 0 && look.handle == piece->handle;
+			// No script's: it stays, unless the engine deleted it (now, or what was there before this).
+			if (piece && !look.deleted && !piece->deleted && (piece->origin != Origin::kScript || (booksOnly && same))) {
+				if (look.seen == Seen::kOff || booksOnly) {
+					doubts.erase(a_id);
+					staysOff += look.seen == Seen::kOff ? 1 : 0;
+					Stays(a_engine, *piece);
+					return;
+				}
+				if (look.base != piece->item.base && a_engine.Container(piece->item)) {
+					doubts.erase(a_id);
+					Stays(a_engine, *piece);
+					return;
+				}
+			}
+			auto doubt = full ? std::nullopt : DoubtOf(piece, look);
+			if (doubt == Doubt::kOther && piece->origin != Origin::kScript && !piece->deleted) {
+				doubt = Doubt::kMoved;  // another object there now: told placed in the old one's stead
+			}
 			if (!doubt) {
 				doubts.erase(a_id);
 				return;
 			}
 			if (*doubt == Doubt::kOff && a_engine.Container(piece->item)) {
 				doubts.erase(a_id);
-				++cratesOff;
+				++staysOff;
 				Stays(a_engine, *piece);
 				return;
 			}
@@ -366,6 +438,9 @@ namespace BenchCompare
 				off.push_back(a_id);  // the round's end says whether they are too many
 				break;
 			case Doubt::kMoved:
+				if (piece->origin != Origin::kHand) {
+					offered[a_id] = { look.handle, piece->origin };
+				}
 				if (a_engine.Moved(a_id)) {
 					++moved;
 				}
@@ -379,6 +454,7 @@ namespace BenchCompare
 				}
 				[[fallthrough]];
 			case Doubt::kNew:
+				offered[a_id] = { look.handle, Origin::kScript };
 				a_engine.New(a_id);
 				++found;
 				break;
@@ -391,13 +467,13 @@ namespace BenchCompare
 		bool TakeOff(Engine& a_engine)
 		{
 			const auto of = static_cast<std::size_t>(std::ranges::count_if(known, [&](const auto& a_entry) { return a_entry.second.item.workshop == bench; }));
-			const auto away = off.size() + cratesOff;
+			const auto away = off.size() + staysOff;
 			if (away >= BRAKE_FROM && away * 2 > of) {
 				if (braked.insert(bench).second) {
 					a_engine.Braked(bench, away, of);
 				}
 				off.clear();
-				cratesOff = 0;
+				staysOff = 0;
 				return true;
 			}
 			braked.erase(bench);
@@ -413,11 +489,12 @@ namespace BenchCompare
 			if (!off.empty()) {
 				return false;
 			}
-			cratesOff = 0;
+			staysOff = 0;
 			return true;
 		}
 
 		std::unordered_map<std::uint32_t, Known>             known;   // by our reference ID
+		std::unordered_map<std::uint32_t, std::pair<std::uint32_t, Origin>> offered;  // whose each is that a look or the walk is about to report: its handle, by ID
 		std::unordered_map<std::uint32_t, Doubted>           doubts;  // seen once
 		std::unordered_map<std::uint32_t, Clock::time_point> next;    // each workbench's next round
 		Clock::time_point                                    idleUntil{};  // no workbench was due: asked again then
@@ -425,7 +502,7 @@ namespace BenchCompare
 		std::deque<std::uint32_t>                            round;      // what it still looks at
 		std::deque<std::pair<std::uint32_t, Clock::time_point>> again, againOff;  // second looks, the first due first
 		std::vector<std::uint32_t>                           off;     // switched off or unlinked at both looks, this round
-		std::size_t                                          cratesOff = 0;  // containers switched off or unlinked, this round: they stay, but count
+		std::size_t                                          staysOff = 0;  // pieces that stay, switched off or unlinked, this round: they count
 		std::unordered_set<std::uint32_t>                    braked;  // workbenches whose last round was held back
 		std::uint32_t                                        rounds = 0, unread = 0, found = 0, gone = 0, moved = 0;  // ever
 	};

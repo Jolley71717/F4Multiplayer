@@ -179,6 +179,13 @@ namespace DeferredDelete
 		return a_root.rebuildIn ? a_now - a_root.since < WATCH_AFTER : a_now - *a_root.rebuildAt < STALE;
 	}
 
+	// Whether its nodes are to be held this frame through the engine's next task drain (Drop3D::Hold): while a rebuild or gear
+	// work of ours can still have the engine take parts off it. Each part goes by a queued task, some once their new model is in.
+	constexpr bool HoldTree(const Root& a_root, Root::Clock::time_point a_now)
+	{
+		return a_root.root != 0 && (WatchTree(a_root, a_now) || (a_root.gearAt && a_now - *a_root.gearAt < GEAR_QUIET));
+	}
+
 	enum class TreeSaw
 	{
 		kNothing,

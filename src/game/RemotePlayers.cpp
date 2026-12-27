@@ -38,6 +38,7 @@
 #include "game/StandInCalm.h"
 #include "game/StandInClimb.h"
 #include "game/StandInDraw.h"
+#include "game/StandInFactions.h"
 #include "game/StandInFade.h"
 #include "game/StandInGear.h"
 #include "game/StandInHold.h"
@@ -66,6 +67,7 @@
 #include "game/RealTime.h"
 #include "game/RefTag.h"
 #include "game/RemoteEdits.h"
+#include "game/Rolls.h"
 #include "game/Spawns.h"
 #include "game/Together.h"
 #include "game/WeaponFire.h"
@@ -210,6 +212,7 @@ namespace RemotePlayers
 			bool                 passOurs = false;       // we set the flag that lets characters through on it (see Pass)
 			Clock::time_point    holdLoggedAt{};
 			StandInCalm::Track   calm;                   // fights with us or another stand-in ended on it (see KeepCalm)
+			StandInFactions::Standing factions;          // the factions they are in, and those their stand-in was put in (see KeepFactions)
 			RE::ObjectRefHandle  original;               // our copy of their pre-placed frame, hidden while they wear theirs
 			const RE::NiAVObject* originalHidden = nullptr;  // its 3D we stopped drawing; only compared
 			const RE::NiAVObject* originalCollisionOff = nullptr;  // its 3D whose collision we turned off; only compared
@@ -453,7 +456,11 @@ namespace RemotePlayers
 		bool See3D(DeferredDelete::Root& a_root, std::uint32_t a_player, RE::TESObjectREFR* a_ref, Clock::time_point a_now, std::string_view a_where)
 		{
 			const auto root = a_ref->Get3D();
-			if (DeferredDelete::See(a_root, reinterpret_cast<std::uintptr_t>(root), a_now)) {
+			const bool newRoot = DeferredDelete::See(a_root, reinterpret_cast<std::uintptr_t>(root), a_now);
+			if (DeferredDelete::HoldTree(a_root, a_now)) {
+				Drop3D::Hold(a_ref);  // the parts the engine's queued tasks may take off it before our next frame
+			}
+			if (newRoot) {
 				SayRebuildIn(a_player, a_ref, a_root, a_now, a_where, "a new root");
 				return true;
 			}
@@ -3023,6 +3030,38 @@ namespace RemotePlayers
 			}
 		}
 
+		// The stand-in made to be in the factions its friend's player is in (StandInFactions), when they said other ones or it was
+		// just placed. With the engine's own calls (Rolls::AddToFaction), which also have every NPC near ask again what it thinks
+		// of the stand-in (+C8E8E0, ID 2230092). They write a unique NPC's change into the NPC itself, shared by every reference of
+		// it, so a stand-in placed from one (an ini's iPuppetBaseForm) is left as it is.
+		void KeepFactions(RemotePlayer& a_player, RE::Actor* a_actor)
+		{
+			auto&      factions = a_player.factions;
+			const auto npc = factions.due && a_actor->extraList ? a_actor->GetNPC() : nullptr;
+			if (!npc) {
+				return;
+			}
+			if (npc->IsUnique()) {
+				factions.due = false;
+				REX::WARN("RemotePlayers: player {} stand-in {:08X} is placed from a unique NPC ({:08X}): it is put in none of their {} faction(s)", a_player.id, a_actor->GetFormID(),
+					npc->GetFormID(), factions.told.size());
+				return;
+			}
+			const auto plan = StandInFactions::Decide(factions, Rolls::FactionsOf(a_actor), npc->crimeFaction ? npc->crimeFaction->GetFormID() : 0,
+				[](std::uint32_t a_id) { return RE::TESForm::GetFormByID<RE::TESFaction>(a_id) != nullptr; });
+			for (const auto& entry : plan.add) {
+				Rolls::AddToFaction(a_actor, entry.faction, entry.rank);
+			}
+			for (const auto faction : plan.remove) {
+				Rolls::RemoveFromFaction(a_actor, faction);
+			}
+			StandInFactions::Done(factions, plan);
+			if (!plan.Empty() || plan.unknown != 0) {
+				REX::INFO("RemotePlayers: player {} stand-in {:08X} factions: put in {}, taken out of {}; they are in {}, {} of them not in our game", a_player.id, a_actor->GetFormID(),
+					StandInFactions::Text(plan.add), StandInFactions::Text(plan.remove), factions.told.size(), plan.unknown);
+			}
+		}
+
 		// Someone besides a stand-in is in combat with us: a real fight, which is left alone.
 		bool RealFoe(const RE::PlayerCharacter* a_us)
 		{
@@ -3311,6 +3350,25 @@ namespace RemotePlayers
 			std::ranges::copy_if(player.gear.items, std::back_inserter(player.climb.pieces), PowerArmorPiece);
 			std::ranges::copy_if(player.gear.mods, std::back_inserter(player.climb.pieceMods), PowerArmorPiece, &Protocol::ItemMods::item);
 		}
+	}
+
+	void SetFactions(std::uint32_t a_id, std::vector<Protocol::FactionRank> a_factions)
+	{
+		if (const auto it = players.find(a_id); it != players.end()) {
+			StandInFactions::Hear(it->second.factions, std::move(a_factions));  // their stand-in follows on the next Update (KeepFactions)
+		}
+	}
+
+	std::string DescribeFactions()
+	{
+		const auto us = RE::PlayerCharacter::GetSingleton();
+		auto       out = std::format("standinfactions: ours={}", us ? StandInFactions::Text(StandInFactions::Listed(Rolls::FactionsOf(us)).factions) : "none");
+		for (const auto& [id, player] : players) {
+			const auto actor = GetActor(player);
+			out += std::format("\nplayer {}: told={} given={} standin={:08X} in={}", id, StandInFactions::Text(player.factions.told), StandInFactions::Text(player.factions.given),
+				actor ? actor->GetFormID() : 0u, actor ? StandInFactions::Text(Rolls::FactionsOf(actor)) : "none");
+		}
+		return out;
 	}
 
 	std::vector<Info> List()
@@ -4922,7 +4980,7 @@ namespace RemotePlayers
 
 	void Update()
 	{
-		Drop3D::Frame();  // the roots held through the engine's last task drain are let go of (Drop3D::Hold)
+		Drop3D::Frame();  // the nodes held through the engine's last task drain are let go of (Drop3D::Hold)
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto localCell = player ? player->GetParentCell() : nullptr;
 		const bool loading = Hud::LoadingScreenUp();
@@ -5259,6 +5317,7 @@ namespace RemotePlayers
 				remote.shownName.clear();
 				remote.lastTarget.reset();
 				remote.calm = {};
+				StandInFactions::Placed(remote.factions);
 				// Still in their armor (it was replaced through a door, after a load, with a new look, or for a skeleton that
 				// never came): this one goes into a copy as soon as both are loaded, at once. The tries that did not take in
 				// this wear are kept: placed again and again for a rebuild that never comes, it would never give up.
@@ -5283,6 +5342,8 @@ namespace RemotePlayers
 			}
 			// Its 3D as this frame finds it: when it came or changed, and whether a rebuild we asked for came in.
 			See3D(remote.root3D, remote.id, actor, now, "");
+			// Before anyone here is turned on it: in its friend's factions, whoever spares the friend spares it.
+			KeepFactions(remote, actor);
 			// The NPCs that fought their last stand-in as it went, turned on this one once it can be fought.
 			TurnFoes(remote, actor, now);
 
@@ -5437,6 +5498,7 @@ namespace RemotePlayers
 			// outfit can replace as many nodes as one), so the tree watch takes it in (DeferredDelete::GearChanged).
 			if (dressing.put != StandInGear::Put::kNone || dressing.redraw) {
 				DeferredDelete::GearChanged(remote.root3D, now);
+				Drop3D::Hold(actor);  // what it takes off is still on it: the engine only queued the detaching (HeldTree.h)
 			}
 			// The grenade it carries for their throws shows in its hand only while it plays one.
 			WeaponFire::SweepHand(actor);

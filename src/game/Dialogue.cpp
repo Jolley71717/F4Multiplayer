@@ -96,6 +96,8 @@ namespace Dialogue
 		SceneClaim::Watch sceneClaim;
 		std::uint32_t     sceneClaimsCapped = 0;  // stretches of a scene whose claim ran out (said once each)
 
+		bool InDialogue();
+
 		// The scene our player is in when another game's NPCs play it (ForeignScene.h): looked at a few times a second while
 		// there is one, stopped here once it has been for the grace, and its NPCs not claimed (Holds).
 		ForeignScene::Watch foreign;
@@ -107,6 +109,48 @@ namespace Dialogue
 		ForeignScene::Talk  talk;
 		std::uint32_t       activatedRef = 0;  // what our player activated last, and when
 		Clock::time_point   activatedAt{};
+
+		ForeignScene::Starts        starts;  // what began the scene our player is in
+		ForeignScene::Starts::Began sceneBegan;  // ... as of the last look
+		ForeignScene::Stays         stays;
+
+		// When our player last used something a_quest holds (one of its aliases' references), if that was the last thing used.
+		std::optional<Clock::time_point> PressedOf(RE::TESQuest* a_quest)
+		{
+			if (!a_quest || activatedRef == 0) {
+				return std::nullopt;
+			}
+			for (const auto alias : a_quest->aliases) {
+				const auto ref = alias ? a_quest->GetAliasedRef(alias->aliasID).get() : nullptr;
+				if (ref && ref->GetFormID() == activatedRef) {
+					return activatedAt;
+				}
+			}
+			return std::nullopt;
+		}
+
+		// Whether an NPC has a part in the scene, wherever it is: one of its aliases holds an actor that isn't our player.
+		bool CastsNpc(const RE::BGSScene* a_scene)
+		{
+			auto record = a_scene;
+			while (record->templateScene) {
+				record = record->templateScene;
+			}
+			return std::ranges::any_of(record->actors, [&](std::uint32_t a_alias) {
+				const auto ref = a_scene->parentQuest->GetAliasedRef(a_alias).get();
+				const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+				return actor && !actor->IsPlayerRef();
+			});
+		}
+
+		// A flag of the scene, from its template if it has one (as the engine reads them: +BB0720, ID 2227155).
+		bool HasFlag(const RE::BGSScene* a_scene, RE::BGSScene::FLAG a_flag)
+		{
+			while (a_scene->templateScene) {
+				a_scene = a_scene->templateScene;
+			}
+			return (a_scene->flags >> std::to_underlying(a_flag) & 1) != 0;
+		}
 
 		ForeignScene::Facts LookAtScene()
 		{
@@ -120,13 +164,22 @@ namespace Dialogue
 			}
 			facts.talking = talk.Update(facts.menu, activated);
 			const auto scene = PlayerScene();
+			const auto quest = scene ? scene->parentQuest : nullptr;
+			sceneBegan = starts.Look(scene ? scene->GetFormID() : 0, quest ? quest->GetFormID() : 0, PressedOf(quest), Clock::now());
+			facts.friendBegan = sceneBegan.ByFriend();
 			if (!scene) {
 				return facts;
 			}
 			facts.scene = scene->GetFormID();
 			facts.shared = scene->parentQuest && QuestSync::SharesHere(scene->parentQuest);
 			const auto lists = RE::ProcessLists::GetSingleton();
-			if (!facts.shared || facts.talking || !lists) {
+			if (!facts.shared || !lists) {
+				return facts;
+			}
+			facts.playerTalk = facts.menu || HasFlag(scene, RE::BGSScene::FLAG::kPlayerDialogue);
+			facts.endsQuest = HasFlag(scene, RE::BGSScene::FLAG::kStopQuestOnEnd);
+			facts.anyNpc = CastsNpc(scene);
+			if (facts.talking) {
 				return facts;
 			}
 			const auto me = NpcSync::LocalPlayer();
@@ -136,6 +189,7 @@ namespace Dialogue
 				if (!actor || actor->IsPlayerRef() || actor->GetCurrentScene() != scene) {
 					continue;
 				}
+				facts.anyNpc = true;
 				const auto id = actor->GetFormID();
 				const auto session = NpcSync::SessionId(id);
 				if (!session) {
@@ -168,6 +222,10 @@ namespace Dialogue
 				return;  // out of any scene a moment ago: nothing to look at
 			}
 			const auto verdict = foreign.Update(SceneNow(now), now);
+			if (const auto why = stays.Update(sceneFacts, sceneBegan, now)) {
+				REX::INFO("Dialogue: scene {:08X} is our player's talk and stays, though a friend's stage of its quest was set here moments before it began: {}",
+					sceneFacts.scene, *why);
+			}
 			if (verdict != ForeignScene::Verdict::kStop) {
 				return;
 			}
@@ -176,15 +234,19 @@ namespace Dialogue
 				return;
 			}
 			++foreignStopped;
-			REX::INFO("Dialogue: stopping scene {:08X} of quest {:08X} here: it holds our player, and the NPCs in it are run by another game, whose player plays it (stop {} of {})",
-				scene->GetFormID(), scene->parentQuest ? scene->parentQuest->GetFormID() : 0, foreign.Stops(), ForeignScene::MAX_TRIES);
+			const bool friendsTalk = !sceneFacts.foreignNpcs;
+			REX::INFO("Dialogue: stopping scene {:08X} of quest {:08X} here: it holds our player, and {} (stop {} of {})", scene->GetFormID(),
+				scene->parentQuest ? scene->parentQuest->GetFormID() : 0,
+				friendsTalk ? "it is a talk with nobody in it that a friend's stage began, not our player" : "the NPCs in it are run by another game, whose player plays it",
+				foreign.Stops(), ForeignScene::MAX_TRIES);
 			if (scene->parentQuest) {
 				guard.Stopped(scene->parentQuest->GetFormID(), now);
 			}
 			// A menu the scene opened is the other game's conversation: ended as a forced one is (Close). That walks our player out of
 			// the scene, so the scene is stopped below whether it still holds them or not. It can open the menu once more as it
 			// stops: the retry ends that too.
-			if (OpenMenus::Open(OpenMenus::Menu::kDialogue)) {
+			// The talk of a thing can hold the camera before its menu is up (its first phase asks for it): let go the same way.
+			if (OpenMenus::Open(OpenMenus::Menu::kDialogue) || (friendsTalk && InDialogue())) {
 				REX::INFO("Dialogue: closing the dialogue menu scene {:08X} opened: it is the other game's conversation, not one our player started", scene->GetFormID());
 				End(true);
 			}
@@ -476,6 +538,26 @@ namespace Dialogue
 	{
 		activatedRef = a_ref;
 		activatedAt = Clock::now();
+	}
+
+	void OnFriendStage(std::uint32_t a_quest)
+	{
+		starts.FriendStage(a_quest, Clock::now());
+	}
+
+	void OnOwnStage(std::uint32_t a_quest)
+	{
+		starts.OwnStage(a_quest, Clock::now());
+	}
+
+	void OnStageInDoubt(std::uint32_t a_quest, bool a_doubt)
+	{
+		starts.Doubt(a_quest, a_doubt);
+	}
+
+	void ForgetStages()
+	{
+		starts.Clear();
 	}
 
 	bool ForeignTalk()
