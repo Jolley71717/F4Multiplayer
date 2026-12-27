@@ -2200,6 +2200,16 @@ game had. So each one is shared as a spawn, run by the game that made it for goo
   ran and cancelled. An alias emptied since it held the copy (a Clear: its target dead) is left so. Under the session's radiant sharing (`RadiantSync::Enabled`).
   `net status`: `encounterRuns: ours= waiting= following= shared= heard= started= followed= dropped= startsFailed=
   stagesSent= stagesSet= endedHere= hollowStopped= hollowEnded= refilled= refillsFailed= lateStages=`.
+- *A friend's job that can't start here yet (src/game/RadiantWaits.h).* A start the game refuses for a reason that may pass is
+  asked again after 20 s, 1, 3, 10 and 30 minutes and whenever somebody joins, and the player is told once for the run that
+  it is tried again. So is one that would replace a run of ours with other targets, never given to our player, and can't
+  start now (`BesideOurs`): ours runs on, each try looks at it anew, and the tries end once our player was given it or it
+  ended. So is a death's job (`Entry::kill`) whose victim still lives here after `VICTIM_WAIT` (`LivingVictims`). Once that
+  victim is dead, the job waits `OWN_DEATH_WAIT` more, for this game's own run of the death, which names who killed them
+  here; the two are then one run. When our own player killed them, a friend's job that names another killer isn't started
+  (`KillerFits`): its script would lay the death at that killer's door. A run that is over, or that its owner has a newer
+  run of the same quest for (`RadiantRules::Replaced`), is started no more, waiting, in line or behind a stop of ours. A job
+  that runs here with other targets is told to the player, the game's own as well as a mod's; a settlement attack isn't.
 - *Radiants whose actors are made at runtime (src/game/RadiantRules.h `Entry::spawned`, RadiantSync).* The Railroad's
   Variable Removal, To the Mattresses, Lost Soul and A Clean Equation (RRR07 to RRR10) pick their place by conditions
   and make their courser, boss, captive or patrol there as the quest starts, so no game has another's: they were each
