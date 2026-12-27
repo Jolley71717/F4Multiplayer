@@ -4,6 +4,7 @@
 
 #include "MainThread.h"
 #include "Protocol.h"
+#include "game/ActorMods.h"
 #include "game/ClickWatch.h"
 #include "game/ConsoleQueue.h"
 #include "game/GearPlan.h"
@@ -640,29 +641,16 @@ namespace Equipment
 		return out;
 	}
 
-	std::optional<ActorMods::Build> ReadActorMods(RE::Actor* a_actor)
+	std::optional<std::vector<Protocol::ItemMod>> ReadActorMods(RE::Actor* a_actor)
 	{
 		if (!a_actor || !a_actor->extraList) {
 			return std::nullopt;
 		}
 		const auto instance = a_actor->extraList->GetByType<RE::BGSObjectInstanceExtra>();
 		if (!instance || !instance->values) {
-			return ActorMods::Build{};  // nothing on it: a robot with no parts of its own, or anyone else
+			return std::vector<Protocol::ItemMod>{};  // nothing on it: a robot with no parts of its own, or anyone else
 		}
-		ActorMods::Build build;
-		for (const auto& data : instance->GetIndexData()) {
-			if (data.objectID == 0) {
-				continue;
-			}
-			if (GearReport::MadeAtRuntime(data.objectID)) {
-				return std::nullopt;
-			}
-			(data.disabled ? build.off : build.on).push_back({ data.objectID, data.index, data.rank });
-		}
-		if (build.on.size() + build.off.size() > Protocol::MAX_ACTOR_MODS) {
-			return std::nullopt;
-		}
-		return build;
+		return ActorMods::Listed(instance->GetIndexData());
 	}
 
 	bool ActorModsKnown()

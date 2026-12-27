@@ -14,7 +14,6 @@
 
 namespace
 {
-	using ActorMods::Build;
 	using ActorMods::Gave;
 	using ActorMods::Mod;
 	using Clock = ActorMods::Clock;
@@ -28,7 +27,26 @@ namespace
 
 	constexpr Clock::time_point T0{ std::chrono::hours{ 1 } };
 
-	Build On(std::vector<Mod> a_on) { return Build{ std::move(a_on), {} }; }
+	using Mods = std::vector<Mod>;
+
+	// An entry of the engine's list (BGSMod::ObjectIndexData).
+	struct Entry
+	{
+		std::uint32_t objectID = 0;
+		std::uint8_t  index = 0;
+		std::uint8_t  rank = 0;
+		std::uint8_t  disabled = 0;
+	};
+
+	// What our game reads of a list with the last a_off parts shot off.
+	std::optional<Mods> ReadWith(const Mods& a_mods, std::size_t a_off)
+	{
+		std::vector<Entry> list;
+		for (std::size_t n = 0; n < a_mods.size(); ++n) {
+			list.push_back({ a_mods[n].mod, a_mods[n].index, a_mods[n].rank, static_cast<std::uint8_t>(n + a_off >= a_mods.size() ? 1 : 0) });
+		}
+		return ActorMods::Listed(list);
+	}
 
 	// A copy as the engine keeps it: attaching puts a part where another of its place sat, a part whose place is missing
 	// doesn't stay, and each frame's changes are one rebuild however many they are.
@@ -41,7 +59,7 @@ namespace
 			std::uint32_t parent = 0;  // the part that brings the place, 0 for the body itself
 		};
 
-		Build                      build;
+		Mods                       build;
 		std::vector<Place>         places;
 		std::vector<std::uint32_t> refused;  // mods that never take
 		bool                       scripted = true;
@@ -62,8 +80,8 @@ namespace
 		{
 			bool dropped = true;
 			while (dropped) {
-				const auto now = build.on;  // looked in while the list itself is being cut
-				const auto count = std::erase_if(build.on, [&](const Mod& a_mod) {
+				const auto now = build;  // looked in while the list itself is being cut
+				const auto count = std::erase_if(build, [&](const Mod& a_mod) {
 					const auto place = PlaceOf(a_mod.mod);
 					return place && place->parent != 0 && std::ranges::find(now, place->parent, &Mod::mod) == now.end();
 				});
@@ -85,22 +103,22 @@ namespace
 				return;
 			}
 			if (const auto place = PlaceOf(a_mod.mod)) {
-				std::erase_if(build.on, [&](const Mod& a_has) {
+				std::erase_if(build, [&](const Mod& a_has) {
 					const auto other = PlaceOf(a_has.mod);
 					return other && other->place == place->place && a_has.index == a_mod.index;
 				});
 			}
-			build.on.push_back(a_mod);
+			build.push_back(a_mod);
 			DropInvalid();
 		}
 		void Remove(const Mod& a_mod)
 		{
 			++removes;
 			flagged = true;
-			std::erase_if(build.on, [&](const Mod& a_has) { return a_has.mod == a_mod.mod && a_has.index == a_mod.index; });
+			std::erase_if(build, [&](const Mod& a_has) { return a_has.mod == a_mod.mod && a_has.index == a_mod.index; });
 			DropInvalid();
 		}
-		std::optional<Build> Read() { return build; }
+		std::optional<Mods> Read() { return build; }
 
 		// The frame ends: the engine takes the flags together.
 		void Frame()
@@ -121,18 +139,18 @@ namespace
 TEST("actor mods: the copy gains what the session's robot has and loses what it lacks")
 {
 	const std::vector<Mod> want{ ARMS_SAWS, LEGS_WHEEL, PAINT_RED };
-	const auto             plan = ActorMods::Diff(On({ ARMS_CLAWS, LEGS_WHEEL }), want);
+	const auto             plan = ActorMods::Diff(Mods{ ARMS_CLAWS, LEGS_WHEEL }, want);
 	REQUIRE(plan.remove.size() == 1);
 	CHECK(plan.remove[0].mod == ARMS_CLAWS.mod);
 	REQUIRE(plan.attach.size() == 2);
 	CHECK(plan.attach[0].mod == ARMS_SAWS.mod);
 	CHECK(plan.attach[1].mod == PAINT_RED.mod);
 	CHECK(plan.attach[1].index == 1);  // its attach index goes with it
-	CHECK(ActorMods::Diff(On(want), want).Empty());
+	CHECK(ActorMods::Diff(want, want).Empty());
 	// The same mod and index named twice is one change.
 	const std::vector<Mod> twice{ PAINT_RED, PAINT_RED };
 	CHECK(ActorMods::Diff({}, twice).attach.size() == 1);
-	CHECK(ActorMods::Diff(On(twice), {}).remove.size() == 1);
+	CHECK(ActorMods::Diff(twice, {}).remove.size() == 1);
 }
 
 TEST("actor mods: one mod at two attach indexes is two parts, and one at the wrong index is moved")
@@ -141,7 +159,7 @@ TEST("actor mods: one mod at two attach indexes is two parts, and one at the wro
 	constexpr Mod PAINT_HEAD{ 0x0100A402, 2, 0 };
 	const std::vector<Mod> both{ PAINT_TORSO, PAINT_HEAD };
 	// Painted on the torso alone: the head is still to do.
-	const auto plan = ActorMods::Diff(On({ PAINT_TORSO }), both);
+	const auto plan = ActorMods::Diff(Mods{ PAINT_TORSO }, both);
 	REQUIRE(plan.attach.size() == 1);
 	CHECK(plan.attach[0].index == 2);
 	CHECK(plan.remove.empty());
@@ -149,38 +167,44 @@ TEST("actor mods: one mod at two attach indexes is two parts, and one at the wro
 	ActorMods::Work work;
 	work.Want(std::vector<Mod>{ PAINT_TORSO });
 	Copy copy;
-	copy.build = On({ PAINT_HEAD });
+	copy.build = Mods{ PAINT_HEAD };
 	CHECK(Look(work, copy) == Gave::kGiven);
-	REQUIRE(copy.build.on.size() == 1);
-	CHECK(copy.build.on[0].index == 1);
+	REQUIRE(copy.build.size() == 1);
+	CHECK(copy.build[0].index == 1);
 	// The same build listed in another order is the same report.
 	ActorMods::Work order;
 	CHECK(order.Want(both));
 	CHECK(!order.Want(std::vector<Mod>{ PAINT_HEAD, PAINT_TORSO }));
 }
 
-TEST("actor mods: a part shot off our copy is neither attached nor taken off")
+TEST("actor mods: a part shot off is read as one the robot is built with, and its mark is not said")
 {
-	const Build broken{ { LEGS_WHEEL }, { ARMS_SAWS } };
-	CHECK(ActorMods::Diff(broken, std::vector<Mod>{ ARMS_SAWS, LEGS_WHEEL }).Empty());
-	CHECK(ActorMods::Diff(broken, std::vector<Mod>{ LEGS_WHEEL }).Empty());
-	// A new arm is given all the same.
-	const auto plan = ActorMods::Diff(broken, std::vector<Mod>{ ARMS_CLAWS, LEGS_WHEEL });
-	CHECK(plan.attach.size() == 1);
-	CHECK(plan.remove.empty());
-	CHECK(broken.Whole().size() == 2);
+	const Mods built{ LEGS_WHEEL, HEAD_EYEBOT, PAINT_RED, ARMS_SAWS };
+	for (std::size_t off = 0; off <= built.size(); ++off) {
+		const auto read = ReadWith(built, off);
+		REQUIRE(read.has_value());
+		CHECK(*read == built);  // the very same list, order and all: the report repeats, so nothing is sent
+	}
+	// Ours broken, theirs whole: nothing to attach or take off. A part the build doesn't have comes off, broken or not.
+	const auto broken = *ReadWith(built, 2);
+	CHECK(ActorMods::Diff(broken, built).Empty());
+	CHECK(ActorMods::Diff(broken, Mods{ LEGS_WHEEL, HEAD_EYEBOT, PAINT_RED }).remove.size() == 1);
+	// One made at runtime, on or off, or too many: not read at all.
+	CHECK(!ReadWith(Mods{ LEGS_WHEEL, { 0xFF000DA1, 0, 0 } }, 0).has_value());
+	CHECK(!ReadWith(Mods{ LEGS_WHEEL, { 0xFF000DA1, 0, 0 } }, 1).has_value());
+	CHECK(!ReadWith(Mods(Protocol::MAX_ACTOR_MODS + 1, LEGS_WHEEL), 0).has_value());
 }
 
 TEST("actor mods: all of a build's changes are made in one look, one rebuild of the copy")
 {
 	ActorMods::Work work;
 	Copy            copy;
-	std::vector<Mod> want;
+	Mods            want;
 	for (std::uint8_t n = 0; n < 18; ++n) {
 		want.push_back({ 0x0100B000u + n, n, 0 });
 	}
-	copy.build = On({ want.begin(), want.begin() + 13 });
-	copy.build.on.push_back(ARMS_CLAWS);
+	copy.build = Mods(want.begin(), want.begin() + 13);
+	copy.build.push_back(ARMS_CLAWS);
 	CHECK(work.Want(want));
 	CHECK(!work.Want(want));  // the same report again changes nothing
 	CHECK(Look(work, copy) == Gave::kGiven);
@@ -195,7 +219,7 @@ TEST("actor mods: all of a build's changes are made in one look, one rebuild of 
 	CHECK(Look(work, copy, T0 + seconds{ 1 }) == Gave::kNothing);
 	CHECK(copy.rebuilds == 1);
 	// Mirrored again as a save had it: looked at afresh.
-	copy.build = On({ ARMS_CLAWS });
+	copy.build = Mods{ ARMS_CLAWS };
 	work.Again();
 	CHECK(work.Open());
 	CHECK(Look(work, copy, T0 + seconds{ 2 }) == Gave::kGiven);
@@ -212,7 +236,7 @@ TEST("actor mods: a part listed before the one it sits on, and a torso that drop
 	const std::vector<Mod>  want{ { HAND, 0, 0 }, { ARM, 0, 0 }, { NEW_TORSO, 0, 0 } };
 	Copy                    copy;
 	copy.places = { { OLD_TORSO, 1 }, { NEW_TORSO, 1 }, { ARM, 2, NEW_TORSO }, { OLD_ARM, 2, OLD_TORSO }, { HAND, 3, ARM } };
-	copy.build = On({ { OLD_TORSO, 0, 0 }, { OLD_ARM, 0, 0 } });
+	copy.build = Mods{ { OLD_TORSO, 0, 0 }, { OLD_ARM, 0, 0 } };
 	ActorMods::Work work;
 	work.Want(want);
 	CHECK(Look(work, copy) == Gave::kGiven);
@@ -225,7 +249,7 @@ TEST("actor mods: a part the engine won't attach is given up on until the sessio
 {
 	ActorMods::Work work;
 	Copy            copy;
-	copy.build = On({ ARMS_CLAWS });
+	copy.build = Mods{ ARMS_CLAWS };
 	copy.refused = { ARMS_SAWS.mod };
 	work.Want(std::vector<Mod>{ ARMS_SAWS });
 	CHECK(Look(work, copy) == Gave::kGaveUp);
@@ -243,13 +267,13 @@ TEST("actor mods: a part the engine won't attach is given up on until the sessio
 	CHECK(copy.rebuilds == 1);
 	// Found the build after all: done.
 	auto after = work;
-	CHECK(after.Check(On({ ARMS_SAWS })));
+	CHECK(after.Check(Mods{ ARMS_SAWS }));
 	CHECK(!after.gaveUp);
 	// A new build: tried again.
 	CHECK(work.Want(std::vector<Mod>{ HEAD_EYEBOT }));
 	CHECK(Look(work, copy, T0 + seconds{ 20 }) == Gave::kGiven);
-	REQUIRE(copy.build.on.size() == 1);
-	CHECK(copy.build.on[0].mod == HEAD_EYEBOT.mod);
+	REQUIRE(copy.build.size() == 1);
+	CHECK(copy.build[0].mod == HEAD_EYEBOT.mod);
 }
 
 TEST("actor mods: a copy that isn't ours to change is let be, and given up on after a few looks")
@@ -271,7 +295,7 @@ TEST("actor mods: a copy with no Actor script bound (a brahmin) keeps its own, i
 	constexpr Mod HORNS_L03{ 0x000E213D, 0, 0 };
 	ActorMods::Work work;
 	Copy            copy;
-	copy.build = On({ HORNS_L02 });
+	copy.build = Mods{ HORNS_L02 };
 	copy.scripted = false;
 	work.Want(std::vector<Mod>{ HORNS_L03 });
 	for (int tick = 0; tick < 20; ++tick) {
@@ -297,7 +321,7 @@ TEST("actor mods: a copy with no Actor script bound (a brahmin) keeps its own, i
 	// One that already is the build is done, and its script object isn't looked up.
 	ActorMods::Work same;
 	Copy            twin;
-	twin.build = On({ HORNS_L02 });
+	twin.build = Mods{ HORNS_L02 };
 	twin.scripted = false;
 	same.Want(std::vector<Mod>{ HORNS_L02 });
 	CHECK(Look(same, twin) == Gave::kMatched);
@@ -316,124 +340,140 @@ TEST("actor mods: a copy is changed only while mirrored, loaded, up, calm and th
 
 namespace
 {
-	// Ada as the rig had her: 18 parts, of which the last a_off are shot off.
-	Build Ada(std::size_t a_off)
+	// Ada as the rig had her: 18 parts.
+	Mods Ada()
 	{
-		Build build;
+		Mods build;
 		for (std::uint8_t n = 0; n < 18; ++n) {
-			(n < 18 - a_off ? build.on : build.off).push_back({ 0x0100D000u + n, n, 0 });
+			build.push_back({ 0x0100D000u + n, n, 0 });
 		}
 		return build;
 	}
-}
 
-TEST("actor mods: parts shot off a robot that gets up whole again are never said, however often")
-{
-	ActorMods::Run run;
-	auto           at = T0;
-	CHECK(run.Say(Ada(0), false, false, at).read);
-	for (int knock = 0; knock < 14; ++knock) {
-		for (const std::size_t off : { std::size_t{ 1 }, std::size_t{ 2 }, std::size_t{ 4 }, std::size_t{ 5 } }) {  // 17, 16, 14, 13 left
-			const auto said = run.Say(Ada(off), false, true, at += seconds{ 1 });
-			CHECK(said.read);
-			CHECK(!said.changed);
-			CHECK(run.said->size() == 18);  // the list said again: the report is the same, so nothing is sent
+	// What a game that runs the NPC reports of it, as the server is told.
+	Protocol::NpcEquipment Report(std::uint32_t a_ref, const ActorMods::Said& a_said, const Mods& a_mods)
+	{
+		Protocol::NpcEquipment report;
+		report.refId = a_ref;
+		report.modsRead = a_said.read;
+		report.modsChanged = a_said.changed;
+		if (a_said.read) {
+			report.actorMods = a_mods;
 		}
-		run.Unsettle();  // down
-		CHECK(!run.Say(Ada(0), false, true, at += seconds{ 4 }).changed);
-		CHECK(run.said->size() == 18);
+		return report;
 	}
 }
 
-TEST("actor mods: a part that stays off is said once it has for PARTS_SETTLE out of combat and up")
+TEST("actor mods: parts shot off a robot are never said as a change, however often and however long they stay off")
 {
-	ActorMods::Run run;
-	run.Say(Ada(0), false, false, T0);
-	CHECK(!run.Say(Ada(2), false, true, T0 + seconds{ 1 }).changed);
-	CHECK(!run.Say(Ada(2), false, true, T0 + seconds{ 60 }).changed);  // a long fight: not in it
-	const auto calm = T0 + seconds{ 61 };
-	CHECK(!run.Say(Ada(2), false, false, calm).changed);
-	CHECK(!run.Say(Ada(2), false, false, calm + seconds{ 8 }).changed);
-	auto said = run.Say(Ada(2), false, false, calm + ActorMods::PARTS_SETTLE + seconds{ 1 });
-	CHECK(said.read);
-	CHECK(said.changed);
-	CHECK(run.said->size() == 16);
-	CHECK(!run.Say(Ada(2), false, false, calm + seconds{ 20 }).changed);  // once
-	// Repaired later: the same wait, and one report.
-	const auto fixed = calm + seconds{ 30 };
-	CHECK(!run.Say(Ada(0), false, false, fixed).changed);
-	CHECK(run.Say(Ada(0), false, false, fixed + ActorMods::PARTS_SETTLE).changed);
-	CHECK(run.said->size() == 18);
+	std::optional<Mods> first;
+	CHECK(ActorMods::Say(false, first, Ada()).read);
+	for (int knock = 0; knock < 14; ++knock) {
+		for (const auto off : { std::size_t{ 1 }, std::size_t{ 2 }, std::size_t{ 4 }, std::size_t{ 5 }, std::size_t{ 0 } }) {
+			const auto said = ActorMods::Say(false, first, *ReadWith(Ada(), off));
+			CHECK(said.read);
+			CHECK(!said.changed);
+		}
+	}
+	for (int second = 0; second < 600; ++second) {
+		CHECK(!ActorMods::Say(false, first, *ReadWith(Ada(), 2)).changed);
+	}
+	CHECK(*first == Ada());
 }
 
-TEST("actor mods: another loss, a new fight or lying down starts the wait again")
+TEST("actor mods: a robot first read with parts shot off is said whole, in a fight or out of one")
 {
-	ActorMods::Run run;
-	run.Say(Ada(0), false, false, T0);
-	run.Say(Ada(1), false, false, T0 + seconds{ 1 });
-	CHECK(!run.Say(Ada(2), false, false, T0 + seconds{ 9 }).changed);   // one more is off
-	CHECK(!run.Say(Ada(2), false, false, T0 + seconds{ 12 }).changed);
-	CHECK(!run.Say(Ada(2), false, true, T0 + seconds{ 15 }).changed);   // a fight
-	CHECK(!run.Say(Ada(2), false, false, T0 + seconds{ 20 }).changed);
-	run.Unsettle();                                                      // down, not read
-	CHECK(!run.Say(Ada(2), false, false, T0 + seconds{ 40 }).changed);
-	CHECK(run.Say(Ada(2), false, false, T0 + seconds{ 50 }).changed);
+	std::optional<Mods> first;
+	const auto          said = ActorMods::Say(false, first, *ReadWith(Ada(), 5));
+	CHECK(said.read);
+	CHECK(!said.changed);
+	REQUIRE(first.has_value());
+	CHECK(*first == Ada());
+	CHECK(!ActorMods::Say(false, first, Ada()).changed);  // healed
+}
+
+TEST("actor mods: an arm off for a minute, a hand-off, and healed in the first world: nothing said as changed, nothing taken off anywhere")
+{
+	constexpr std::uint32_t ADA = 0x0100FF12;
+	constexpr std::uint32_t FIRST = 1, SECOND = 2;
+	SessionBuilds::Book     server;
+	Copy                    here, there;  // Ada in the first runner's world and in the friend's
+	here.build = there.build = Ada();
+	ActorMods::Work hereWork, thereWork;
+
+	// The first game runs her and loses her an arm for a minute. The friend's mirrors her all the while.
+	std::optional<Mods> hereFirst;
+	for (int second = 0; second < 60; ++second) {
+		const auto mods = *ReadWith(here.build, second < 5 ? 0 : 2);
+		auto       report = Report(ADA, ActorMods::Say(false, hereFirst, mods), mods);
+		CHECK(!report.modsChanged);
+		server.Judge(FIRST, false, report);
+		CHECK(SessionBuilds::Same(report.actorMods, Ada()));
+		thereWork.Want(report.actorMods);
+		Look(thereWork, there, T0 + seconds{ second });
+	}
+	// The friend's game takes her over. Ours mirrors her with the arm still off, and again once it has healed.
+	std::optional<Mods> thereFirst;
+	for (int second = 60; second < 120; ++second) {
+		const bool open = !thereWork.Check(there.build);
+		CHECK(!open);
+		auto report = Report(ADA, ActorMods::Say(open, thereFirst, there.build), there.build);
+		CHECK(!report.modsChanged);
+		server.Judge(SECOND, false, report);
+		CHECK(SessionBuilds::Same(report.actorMods, Ada()));
+		hereWork.Want(report.actorMods);
+		hereWork.Again();  // mirrored anew each time
+		CHECK(hereWork.Give(*ReadWith(here.build, second < 90 ? 2 : 0), T0 + seconds{ second }, here) == Gave::kMatched);
+		here.Frame();
+	}
+	for (const auto* copy : { &here, &there }) {
+		CHECK(copy->attaches == 0);
+		CHECK(copy->removes == 0);
+		CHECK(copy->rebuilds == 0);
+		CHECK(copy->build == Ada());
+	}
 }
 
 TEST("actor mods: a change at the robot workbench is said at the next read, parts shot off or not")
 {
-	ActorMods::Run run;
-	CHECK(!run.Say(On({}), false, false, T0).read);  // its instance not there yet: nothing said, nothing kept
-	CHECK(!run.said.has_value());
-	CHECK(!run.Say(On({ ARMS_SAWS, LEGS_WHEEL }), false, false, T0).changed);
-	CHECK(!run.Say(On({ LEGS_WHEEL, ARMS_SAWS }), false, false, T0 + seconds{ 1 }).changed);  // another order
-	auto said = run.Say(On({ ARMS_CLAWS, LEGS_WHEEL }), false, false, T0 + seconds{ 2 });
+	std::optional<Mods> first;
+	CHECK(!ActorMods::Say(false, first, Mods{}).read);  // its instance not there yet: nothing said, nothing kept
+	CHECK(!first.has_value());
+	CHECK(!ActorMods::Say(false, first, Mods{ ARMS_SAWS, LEGS_WHEEL }).changed);
+	CHECK(!ActorMods::Say(false, first, Mods{ LEGS_WHEEL, ARMS_SAWS }).changed);  // another order
+	auto said = ActorMods::Say(false, first, Mods{ ARMS_CLAWS, LEGS_WHEEL });
 	CHECK(said.read);
 	CHECK(said.changed);
-	// With an arm shot off, a new head: said at once, as it is.
-	run.Say(Build{ { LEGS_WHEEL }, { ARMS_CLAWS } }, false, false, T0 + seconds{ 3 });
-	CHECK(run.Say(Build{ { LEGS_WHEEL, HEAD_EYEBOT }, { ARMS_CLAWS } }, false, false, T0 + seconds{ 4 }).changed);
-	CHECK(run.said->size() == 2);
-	// A build that changes in a fight (a limb the engine really takes the parts of) is said as the fight ends.
-	CHECK(!run.Say(On({ LEGS_WHEEL }), false, true, T0 + seconds{ 5 }).changed);
-	CHECK(run.said->size() == 2);
-	CHECK(run.Say(On({ LEGS_WHEEL }), false, false, T0 + seconds{ 6 }).changed);
-}
-
-TEST("actor mods: a robot taken over in a fight is said with the parts shot off it")
-{
-	ActorMods::Run run;
-	const auto     said = run.Say(Ada(5), false, true, T0);
-	CHECK(said.read);
-	CHECK(!said.changed);
-	CHECK(run.said->size() == 18);
-	CHECK(!run.Say(Ada(0), false, false, T0 + seconds{ 5 }).changed);
+	CHECK(!ActorMods::Say(false, first, Mods{ ARMS_CLAWS, LEGS_WHEEL }).changed);  // once
+	// With an arm shot off, a new head: said at once, with the arm.
+	const Mods headed{ LEGS_WHEEL, HEAD_EYEBOT, ARMS_CLAWS };
+	CHECK(!ActorMods::Say(false, first, *ReadWith(Mods{ LEGS_WHEEL, ARMS_CLAWS }, 1)).changed);
+	CHECK(ActorMods::Say(false, first, *ReadWith(headed, 1)).changed);
+	CHECK(*first == headed);
+	CHECK(!ActorMods::Say(false, first, headed).changed);  // healed
 }
 
 TEST("actor mods: a robot taken over before it was given the session's build isn't said, and a workbench change after is")
 {
 	ActorMods::Work work;
-	work.Want(std::vector<Mod>{ ARMS_SAWS, LEGS_WHEEL });
-	ActorMods::Run run;
-	const auto     stock = On({ ARMS_CLAWS, LEGS_WHEEL });
+	work.Want(Mods{ ARMS_SAWS, LEGS_WHEEL });
+	std::optional<Mods> first;
+	const Mods          stock{ LEGS_WHEEL, ARMS_CLAWS };
 	CHECK(!work.Check(stock));
-	CHECK(!run.Say(stock, work.Open(), false, T0).read);
-	REQUIRE(run.said.has_value());
-	// An arm shot off for good: nobody's build, so still not said.
-	const Build broken{ { LEGS_WHEEL }, { ARMS_CLAWS } };
-	CHECK(!run.Say(broken, work.Open(), false, T0 + seconds{ 1 }).read);
-	CHECK(!run.Say(broken, work.Open(), false, T0 + seconds{ 20 }).read);
+	CHECK(!ActorMods::Say(work.Open(), first, stock).read);
+	REQUIRE(first.has_value());
+	CHECK(!ActorMods::Say(work.Open(), first, *ReadWith(stock, 1)).read);  // an arm shot off: nobody's build either
 	// Our player rebuilds it: said with our work still open, and our work's from then on.
-	const auto rebuilt = On({ HEAD_EYEBOT, ARMS_SAWS, LEGS_WHEEL });
+	const Mods rebuilt{ HEAD_EYEBOT, ARMS_SAWS, LEGS_WHEEL };
 	CHECK(!work.Check(rebuilt));
-	const auto said = run.Say(rebuilt, work.Open(), false, T0 + seconds{ 21 });
+	const auto said = ActorMods::Say(work.Open(), first, rebuilt);
 	CHECK(said.read);
 	CHECK(said.changed);
-	work.Mine(*run.said);
+	work.Mine(rebuilt);
 	CHECK(!work.Open());
-	CHECK(!run.Say(rebuilt, work.Open(), false, T0 + seconds{ 22 }).changed);
+	CHECK(!ActorMods::Say(work.Open(), first, rebuilt).changed);
 	// Mirrored again later, with our build as the session's: nothing to undo.
-	CHECK(!work.Want(std::vector<Mod>{ LEGS_WHEEL, HEAD_EYEBOT, ARMS_SAWS }));
+	CHECK(!work.Want(Mods{ LEGS_WHEEL, HEAD_EYEBOT, ARMS_SAWS }));
 	work.Again();
 	Copy copy;
 	copy.build = rebuilt;
@@ -444,9 +484,9 @@ TEST("actor mods: a robot taken over before it was given the session's build isn
 TEST("actor mods: a robot taken over that already is the session's build is said, one with parts shot off too")
 {
 	ActorMods::Work work;
-	work.Want(std::vector<Mod>{ ARMS_SAWS, LEGS_WHEEL });
-	CHECK(!work.Check(On({ ARMS_CLAWS, LEGS_WHEEL })));
+	work.Want(Mods{ ARMS_SAWS, LEGS_WHEEL });
+	CHECK(!work.Check(Mods{ ARMS_CLAWS, LEGS_WHEEL }));
 	CHECK(work.Open());
-	CHECK(work.Check(Build{ { LEGS_WHEEL }, { ARMS_SAWS } }));
+	CHECK(work.Check(*ReadWith(Mods{ LEGS_WHEEL, ARMS_SAWS }, 1)));
 	CHECK(!work.Open());
 }

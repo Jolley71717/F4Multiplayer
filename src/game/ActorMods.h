@@ -9,7 +9,6 @@
 #include <cstdint>
 #include <optional>
 #include <span>
-#include <utility>
 #include <vector>
 
 // The mods on an NPC's own reference, given to its copy in a friend's game (src/game/NpcSync.cpp). A robot's parts from
@@ -29,26 +28,38 @@
 // A part shot off is not a change of the build. For a race whose limbs break in pieces (bit 12 of its second flags, the
 // robots) the engine keeps the mod in the list and marks it disabled as the limb breaks, and clears the mark as the limb
 // is healed, an essential robot's as it gets up (+249BA0, ID 2189037, from the actor value change +CCB130, ID 2231019). It
-// hides and shows the part in the 3D there is, with no rebuild. Kept free of the game so the rules can be tested.
+// hides and shows the part in the 3D there is, with no rebuild. So a disabled mod counts as any other, in what our game
+// says and in what it compares its copy with, and the mark is never said. Up to 0.40.3 they were left out: Ada, whom a
+// fight knocks down every few seconds, was reported 14 times in 2 minutes, each time stripped or made whole again in the
+// friend's game. Said as a build, an arm that is off would be lost for good: the copies would really lose it, and so would
+// the robot in the world that built it, mirrored there again once its limb had healed. A friend may see an arm that is
+// off in the game that runs the robot, until it heals. Kept free of the game so the rules can be tested.
 namespace ActorMods
 {
 	using Mod = Protocol::ItemMod;
 	using Clock = std::chrono::steady_clock;
 
-	// The mods on an NPC as its game has them.
-	struct Build
+	// The mods on an NPC from the engine's list of them (BGSMod::ObjectIndexData), in its order, those marked disabled as the
+	// others. None when one was made at runtime (no other game has it: the list would be another robot) or there are more
+	// than the wire carries.
+	template <class Entries>
+	std::optional<std::vector<Mod>> Listed(const Entries& a_entries)
 	{
-		std::vector<Mod> on;
-		std::vector<Mod> off;  // still in its list and marked disabled: parts shot off
-
-		// What it was built with, shot off or not.
-		[[nodiscard]] std::vector<Mod> Whole() const
-		{
-			auto all = on;
-			all.insert(all.end(), off.begin(), off.end());
-			return all;
+		std::vector<Mod> mods;
+		for (const auto& entry : a_entries) {
+			if (entry.objectID == 0) {
+				continue;
+			}
+			if ((entry.objectID >> 24) == 0xFF) {
+				return std::nullopt;
+			}
+			mods.push_back({ entry.objectID, entry.index, entry.rank });
 		}
-	};
+		if (mods.size() > Protocol::MAX_ACTOR_MODS) {
+			return std::nullopt;
+		}
+		return mods;
+	}
 
 	// What changes the copy: the mods to attach (the session's build has them, the copy lacks them) and to take off (the
 	// other way), each a mod at its attach index, in the order the lists name them. The same mod at two attach indexes is
@@ -66,18 +77,15 @@ namespace ActorMods
 		return std::ranges::any_of(a_mods, [&](const Mod& a_has) { return a_has.mod == a_mod.mod && a_has.index == a_mod.index; });
 	}
 
-	// A part shot off our copy is neither attached nor taken off. Its limb is broken here, and the engine hides a broken
-	// limb's parts again each time 3D is set (+50D5D0, ID 2201056, through +24A070, ID 2189038), so attaching it anew would
-	// rebuild the copy and show nothing. The engine shows it again as the limb is healed.
-	inline Plan Diff(const Build& a_have, std::span<const Mod> a_want)
+	inline Plan Diff(std::span<const Mod> a_have, std::span<const Mod> a_want)
 	{
 		Plan plan;
 		for (const auto& mod : a_want) {
-			if (!Has(a_have.on, mod) && !Has(a_have.off, mod) && !Has(plan.attach, mod)) {
+			if (!Has(a_have, mod) && !Has(plan.attach, mod)) {
 				plan.attach.push_back(mod);
 			}
 		}
-		for (const auto& mod : a_have.on) {
+		for (const auto& mod : a_have) {
 			if (!Has(a_want, mod) && !Has(plan.remove, mod)) {
 				plan.remove.push_back(mod);
 			}
@@ -152,7 +160,7 @@ namespace ActorMods
 
 		// The copy looked at without changing it (our game runs it now): the work is done if it already is the build, given up
 		// on or not. Whether it is.
-		bool Check(const Build& a_have)
+		bool Check(std::span<const Mod> a_have)
 		{
 			if (!done && Diff(a_have, want).Empty()) {
 				done = true;
@@ -168,13 +176,13 @@ namespace ActorMods
 		//   bool Scripted()              an Actor script object is bound to it. Asked only when something is to change.
 		//   bool MayChange()             ours to change at all (OwnGear). Asked once.
 		//   void Attach(const Mod&), void Remove(const Mod&)
-		//   std::optional<Build> Read()  as it is after those
+		//   std::optional<std::vector<Mod>> Read()  as it is after those
 		// The attaches come first. A part attached where another sits takes its place, so what is left to take off is little,
 		// and nothing is taken off while a part is missing: a copy is never left short of an arm for a part it couldn't be
 		// given. An attach also drops every mod whose place its part no longer has (+248BA0, ID 2189028), and one whose place
 		// a later one brings doesn't take, so the attaches go round again until nothing is missing or nothing more takes.
 		template <class Copy>
-		Gave Give(const Build& a_have, Clock::time_point a_now, Copy&& a_copy)
+		Gave Give(std::span<const Mod> a_have, Clock::time_point a_now, Copy&& a_copy)
 		{
 			if (done || gaveUp || Resting(a_now)) {
 				return Gave::kNothing;
@@ -250,76 +258,32 @@ namespace ActorMods
 		return a_mirrored && a_loaded && !a_dead && !a_fighting && !a_paused;
 	}
 
-	// Parts shot off an NPC our game runs, or back on it, are said once they have stayed so this long with it up and out of
-	// combat. Up to 0.40.3 each was said as it came: Ada, whom a fight knocks down every few seconds, was reported 14 times
-	// in 2 minutes, each time stripped or made whole again in the friend's game.
-	inline constexpr std::chrono::seconds PARTS_SETTLE{ 10 };
-
 	// What our game says of the mods on an NPC it runs (NpcEquipment::modsRead and modsChanged).
 	struct Said
 	{
-		bool read = false;     // the mods are said: Run::said is the list
+		bool read = false;     // the mods are said
 		bool changed = false;  // they changed while we ran it: the session's build is ours now
 	};
 
-	// One run of an NPC by our game.
-	struct Run
+	// a_open: our own work to give the NPC the session's build hadn't finished when we took it over: its parts are our
+	// world's, not a build anyone made, so it isn't said and the session's stands. a_first: the build read first in this run
+	// of it (none yet: this one is kept, open work or not), or the last one said as changed. A later one that differs is a
+	// change our player made (the robot workbench), open work or not: said as changed once, so it replaces the session's,
+	// and the caller makes it the work's (Work::Mine) so no later mirror undoes it in our own world. It becomes a_first in
+	// turn: changed means changed since the last said. A fight makes no difference: it changes no robot's list, and a game
+	// that mirrors the NPC waits out the fight itself (Ready). A read with no mods says none and keeps none: a robot always
+	// has parts, so it is a read made before its instance was there (Equipment::ReadActorMods), not a build.
+	inline Said Say(bool a_open, std::optional<std::vector<Mod>>& a_first, std::span<const Mod> a_now)
 	{
-		std::optional<std::vector<Mod>>  said;     // the build read first in this run (said or not), or the last one said as changed
-		std::vector<Mod>                 whole;    // what it was built with then, shot off or not
-		std::vector<Mod>                 waiting;  // another list read since, that isn't said yet
-		std::optional<Clock::time_point> since;    // ... and from when it has been so
-
-		// It is down, or not here to be read: what waits starts its time again.
-		void Unsettle() { since.reset(); }
-
-		// a_open: our own work to give the NPC the session's build hadn't finished when we took it over: its parts are our
-		// world's, not a build anyone made, so it isn't said and the session's stands. a_fighting: in combat, or down.
-		//
-		// The first read of a run is kept, open work or not. One in a fight counts the parts shot off as on it (they are likely
-		// to be back). A later one that differs is a change. One in what the NPC is built with is our player's at the robot
-		// workbench: said as changed at once, open work or not, so it replaces the session's, and the caller makes it the
-		// work's (Work::Mine) so no later mirror undoes it in our own world. In a fight it waits for the end of it (no
-		// workbench opens then, and no copy is changed before). One in the parts shot off waits PARTS_SETTLE, and isn't a
-		// build of anyone's while our work is open. Until it is said, the list said before is said again.
-		//
-		// A read with no mods says none and keeps none: a robot always has parts, so it is a read made before its instance was
-		// there (Equipment::ReadActorMods), not a build.
-		Said Say(const Build& a_now, bool a_open, bool a_fighting, Clock::time_point a_at)
-		{
-			if (a_now.on.empty()) {
-				return {};
-			}
-			const auto built = a_now.Whole();
-			if (!said) {
-				Keep(a_fighting ? built : a_now.on, built);
-			} else if (SessionBuilds::Same(*said, a_now.on)) {
-				Keep(*said, built);
-			} else if (!SessionBuilds::Same(whole, built)) {
-				if (!a_fighting) {
-					Keep(a_now.on, built);
-					return { true, true };
-				}
-				Unsettle();
-			} else if (a_fighting || !since || !SessionBuilds::Same(waiting, a_now.on)) {
-				waiting = a_now.on;
-				since = a_at;
-			} else if (a_at - *since >= PARTS_SETTLE) {
-				Keep(a_now.on, built);
-				if (!a_open) {
-					return { true, true };
-				}
-			}
-			return { !a_open, false };
+		if (a_now.empty()) {
+			return {};
 		}
-
-	private:
-		void Keep(std::vector<Mod> a_said, std::vector<Mod> a_whole)
-		{
-			said = std::move(a_said);
-			whole = std::move(a_whole);
-			waiting.clear();
-			since.reset();
+		if (!a_first) {
+			a_first.emplace(a_now.begin(), a_now.end());
+		} else if (!SessionBuilds::Same(*a_first, a_now)) {
+			a_first->assign(a_now.begin(), a_now.end());
+			return { true, true };
 		}
-	};
+		return { !a_open, false };
+	}
 }

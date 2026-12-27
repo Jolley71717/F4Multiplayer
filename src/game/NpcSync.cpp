@@ -347,9 +347,9 @@ namespace NpcSync
 		// The mods on a mirrored NPC's own reference (a robot's parts: ActorMods), as its owner reported them: given to our
 		// copy in one go (ApplyActorMods).
 		auto& modWork = mirrorGear.mods;
-		// Owned NPCs: what we said of the build (their own mods) in this run of each (ActorMods::Run): a later one that differs
-		// is our player's change, or parts shot off for good, which replaces the session's.
-		std::unordered_map<std::uint32_t, ActorMods::Run> runBuilds;
+		// Owned NPCs: the build (their own mods) we said first in this run of each (ActorMods::Say): a later one that differs
+		// is our player's change, which replaces the session's.
+		std::unordered_map<std::uint32_t, std::optional<std::vector<Protocol::ItemMod>>> runBuilds;
 		auto&                             modNoScript = mirrorGear.noScript;  // NPCs seen with no Actor script object, whose mods are left as they are (ActorMods::Work::noScript)
 		std::unordered_set<std::uint32_t> modNoScriptRaces;   // their races, the first MOD_NO_SCRIPT_SAID of a session said
 		std::unordered_set<std::uint32_t> modScriptLateSaid;  // NPCs whose script object a later look found, said once a session each
@@ -1613,9 +1613,6 @@ namespace NpcSync
 				const auto actor = LoadedActor(id);
 				// A dead one is reported once (it may have died before its first report), then left alone.
 				if (!actor || (actor->IsDead(false) && sentGear.contains(id))) {
-					if (const auto run = runBuilds.find(id); run != runBuilds.end()) {
-						run->second.Unsettle();  // down: the parts it has lost are likely back as it gets up
-					}
 					continue;
 				}
 				Protocol::NpcEquipment report{ 0, id, Equipment::Read(actor) };
@@ -1633,25 +1630,24 @@ namespace NpcSync
 				// The mods on the NPC itself (a robot's parts from the robot workbench), and the frame it is in: a change to
 				// either is reported as a change of its gear is. Not while our own work to give our copy the session's build
 				// is open (taken over before it was given): those parts are nobody's build, and the session's stands
-				// (ActorMods::Run, SessionBuilds). The build read at the take-over is kept all the same, so a later one that
+				// (ActorMods::Say, SessionBuilds). The build read at the take-over is kept all the same, so a later one that
 				// differs is our player's change at the robot workbench: said as one, and made our work's, so a later mirror
-				// never undoes it in our world. Parts shot off are said once they have stayed off a while. Our companion's are
+				// never undoes it in our world. A part shot off is no change: it is read as on. Our companion's are
 				// ours: its build is the one our player made.
-				if (const auto build = Equipment::ReadActorMods(actor)) {
+				if (auto mods = Equipment::ReadActorMods(actor)) {
 					const auto work = modWork.find(id);
-					const bool open = !IsOurCompanion(actor) && work != modWork.end() && !work->second.Check(*build);
-					auto&      run = runBuilds[id];
-					const auto said = run.Say(*build, open, actor->IsInCombat() || actor->IsDead(false), a_now);
+					const bool open = !IsOurCompanion(actor) && work != modWork.end() && !work->second.Check(*mods);
+					const auto said = ActorMods::Say(open, runBuilds[id], *mods);
 					if (said.changed) {
-						REX::INFO("NpcSync: {:08X}, which we run, has {} mods of its own now and {} shot off: said to the others", id, build->on.size(), build->off.size());
+						REX::INFO("NpcSync: {:08X}, which we run, has another build of {} mods now: said to the others", id, mods->size());
 						if (work != modWork.end()) {
-							work->second.Mine(*run.said);
+							work->second.Mine(*mods);
 						}
 					}
 					report.modsRead = said.read;
 					report.modsChanged = said.changed;
 					if (said.read) {
-						report.actorMods = *run.said;
+						report.actorMods = std::move(*mods);
 					}
 				}
 				if (Equipment::InPowerArmor(actor)) {
@@ -2026,7 +2022,7 @@ namespace NpcSync
 			[[nodiscard]] bool MayChange() const { return Equipment::MayChange(actor, OwnGear::Change::kDressCopy); }
 			void               Attach(const Protocol::ItemMod& a_mod) const { Equipment::AttachActorMod(actor, a_mod); }
 			void               Remove(const Protocol::ItemMod& a_mod) const { Equipment::RemoveActorMod(actor, a_mod); }
-			[[nodiscard]] std::optional<ActorMods::Build> Read() const { return Equipment::ReadActorMods(actor); }
+			[[nodiscard]] std::optional<std::vector<Protocol::ItemMod>> Read() const { return Equipment::ReadActorMods(actor); }
 		};
 
 		// Gives the copies we mirror the session's build (ActorMods), all of a copy's changes in one go, so its 3D is rebuilt
@@ -2104,8 +2100,8 @@ namespace NpcSync
 					}
 					if (gave == ActorMods::Gave::kGiven) {
 						++modsGiven;
-						REX::INFO("NpcSync: our copy of {:08X} is given its owner's parts in one go ({} changes, it had {} of {} mods and {} shot off)", id, work.calls,
-							have->on.size(), work.want.size(), have->off.size());
+						REX::INFO("NpcSync: our copy of {:08X} is given its owner's parts in one go ({} changes, from {} mods to {})", id, work.calls,
+							have->size(), work.want.size());
 					} else {
 						++modsGaveUp;
 						REX::WARN("NpcSync: {:08X} still differs from its owner's mods after {} calls; left as it is until they change", id, work.calls);

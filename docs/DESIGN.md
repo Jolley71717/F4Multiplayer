@@ -1244,7 +1244,7 @@ so first, and its next state says it is back:
   into the first runner's own world. It is replaced by its keeper's game, by the NPC's companion owner's (their robot, as
   their player built it; a game never changes its own companion's parts), and by a runner whose game saw the build change
   while it ran the NPC (`NpcEquipment::modsChanged`: the robot workbench). A game says no mods for an NPC it took over
-  with its own work on it open (`ActorMods::Run`), but keeps the build it read then: a later one that differs is its
+  with its own work on it open (`ActorMods::Say`), but keeps the build it read then: a later one that differs is its
   player's change at the robot workbench, said as changed once and made its own work's (`Work::Mine`), so no later
   mirror undoes it in that world. An empty build never replaces a kept one (a read made before the robot's instance was
   there: the workbench can't make a robot with no parts).
@@ -1252,11 +1252,12 @@ so first, and its next state says it is back:
     clears the mark as the limb is healed, which for an essential robot is as it gets up (+249BA0, ID 2189037, from the
     limb's value change +CCB130, ID 2231019). It hides and shows them in the 3D there is. Up to 0.40.3 the list was read
     without the disabled ones, so each hit on Ada was said as a new build (18 parts, 17, 16, 14, 13 and 18 again, 14
-    reports in 2 minutes). Now the game that runs the NPC reads both lists. A change in what it is built with is the
-    workbench's, said at the next gear read (a second at most), or as the fight ends. A change in the parts shot off is
-    said once it has stayed the same for `PARTS_SETTLE` (10 s) with the NPC up and out of combat, so a part that stays off
-    reaches the friends then, and one that is back as the robot gets up never does. A copy's own shot-off parts are let be
-    (attaching them would show nothing: +24A070, ID 2189038, hides a broken limb's parts whenever 3D is set).
+    reports in 2 minutes). Now a disabled mod is read as any other (`ActorMods::Listed`), by the game that runs the NPC and
+    by one that compares its copy, and the mark is never said. A broken limb is no change of the build however long it
+    lasts: said as one, the session's build would lack the arm, the copies would really lose it, and the robot would lose
+    it in the world that built it too, mirrored there again after its limb had healed. So a friend may see an arm that is
+    off in the game that runs the robot, until it heals. A change at the workbench is said at the next gear read, a second
+    at most.
   - *Given in one go.* A game that mirrors the NPC makes all the changes in one look (`Work::Give`), with the engine's own
     calls: AttachModToReference (+249260, ID 2189033), which is all the Papyrus AttachMod does, and for a removal the steps
     of the Papyrus one (+115C520, ID 2253522). Both only flag the actor's 3D (Actor::Set3DUpdateFlag, +C78860, ID

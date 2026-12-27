@@ -5,7 +5,6 @@
 #include <utility>
 
 #include "Protocol.h"
-#include "game/ActorMods.h"
 #include "game/CompanionGear.h"
 #include "game/FrameUse.h"
 #include "game/OwnGear.h"
@@ -75,9 +74,9 @@ namespace Equipment
 	std::vector<Protocol::ItemMods> ReadMods(RE::Actor* a_actor);
 
 	// The mods on the actor's own reference (its BGSObjectInstanceExtra: a robot's head, arms, legs, torso, armor and paint
-	// from the robot workbench): those on it, and those the engine lists as disabled (parts shot off). None when one of them
-	// was made at runtime (no other game has it: the list would be another robot) or there are more than the wire carries.
-	[[nodiscard]] std::optional<ActorMods::Build> ReadActorMods(RE::Actor* a_actor);
+	// from the robot workbench), with those the engine has marked disabled: a part shot off is still one it is built with
+	// (ActorMods.h). None when one of them was made at runtime or there are more than the wire carries (ActorMods::Listed).
+	[[nodiscard]] std::optional<std::vector<Protocol::ItemMod>> ReadActorMods(RE::Actor* a_actor);
 
 	// Attaches a mod to the actor's own reference, or takes it off, as the game's Papyrus AttachMod and RemoveMod do. The
 	// list changes there and then, and the 3D is only flagged: all the changes of one frame are one rebuild (ActorMods.h).
