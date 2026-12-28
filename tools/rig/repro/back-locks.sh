@@ -12,14 +12,14 @@
 #   first  The friend quick saves (the VM's own save) and unlocks LATER again, the host picks another thing up and goes back to S1
 #          again; the friend's game loads its save before it joins. Then the plan's rejoin.
 #   last   LATER is locked as in the friend's save, and no line came.
-# The host's save is a console save under a name of its own (S1): none of the host player's is written over. It stays in the host's
-# Saves folder and is named at the end, for its owner to remove (backup.sh check says it as new).
+# The host's save is a console save under session-back.sh's first name (S1), one of the two the owner of the host's Saves folder allows
+# there: none of the host player's is written over. Each run of either script writes it afresh. It stays there and is named at the end.
 # REPRO: YES when something isn't as above; NO when all is; VOID when the scene couldn't be made.
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 . ./back-lib.sh
 REPRO_YES_EXIT=1
-S1=f4mpback3; STATE=$CHECKS/back-locks.state; KEEP=back-locks
+S1=f4mpback1; STATE=$CHECKS/back-locks.state; KEEP=back-locks
 CELL=${CELL:-SuperDuperMart01}; AWAY=${AWAY:-RedRocketExt}
 LINE='Session: the session went back with a save of the host'
 run_cap 1200

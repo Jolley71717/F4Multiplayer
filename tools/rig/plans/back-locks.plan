@@ -7,8 +7,8 @@
 #          before. A friend who loads a save before they join again is told nothing.
 # HAPPENED refinfo of the same references in both games, the friend's log line, the NPC alive in both.
 # OTHER WAY A session with nothing opened since is session-back.plan.
-# BACK     The session file comes back from the run's backup. The host has to save for this: one console save of its own name
-#          (f4mpback3), so no save of the player's is written over. It stays in the host's Saves folder; ask its owner first.
+# BACK     The session file comes back from the run's backup. The host has to save for this: one console save, f4mpback1, a
+#          name session-back.plan uses too and the Saves folder's owner allows, so no save of the player's is written over. It stays there.
 #          The friend's quick save is the VM's.
 # Not covered: a story character's body, stages, wrecks and traps as the reason for the line (unit tests).
 title  the host goes back to an earlier save while the friend plays on
