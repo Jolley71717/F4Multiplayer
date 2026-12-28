@@ -50,6 +50,7 @@
 #include "game/PlannedQuests.h"
 #include "game/StoryShare.h"
 #include "game/StageRules.h"
+#include "game/StoreLinks.h"
 #include "game/Story.h"
 #include "game/WorkshopSync.h"
 #include "game/WorldSync.h"
@@ -2066,6 +2067,9 @@ namespace Spawns
 					if (leaving.size() < MAX_LEAVING) {
 						leaving[local] = it->second.handle;
 					}
+				}
+				if (const auto ref = it->second.handle.get()) {
+					StoreLinks::TakeOff(ref->As<RE::Actor>());  // linked, it would be persistent: a deleted one stays in the save
 				}
 				RemotePlayers::Discard(it->second.handle, it->second.placedAt);
 				placed.erase(it);

@@ -9593,7 +9593,7 @@ bed resource's base value, or the keyword WorkshopWorkObject, the scripts' own t
 turn it down (also `not_assignable`): no WorkshopObjectScript bound (the script's assignment takes no other piece), its
 `workshopID` still -1 (AssignActorToObject leaves such a piece alone and says nothing), or its `bAllowPlayerAssignment` off, as
 the game's own command checks (WorkshopObjectScript.ActivatedByWorkshopActor; the data turns it off on a few pieces: Mama
-Murphy's chair, the stores' counters, the Castle's radio transmitter, Wasteland Workshop's feral ghoul cage, some of Vault-Tec
+Murphy's chair, the two store pieces named NoEdit (00020D61 and 000C45EE; an ordinary store has it on), the Castle's radio transmitter, Wasteland Workshop's feral ghoul cage, some of Vault-Tec
 Workshop's). With nothing wrong the host's game runs the workshop's script through the console (`cqf WorkshopParent
 "WorkshopParentScript.AssignActorToObjectPUBLIC" <settler> <piece>`), starts the settler's "just assigned" state as the game's
 own command does (WorkshopNPCScript.StartAssignmentTimer: the WorkshopActorAssigned value, its 120-second timer, the package
@@ -9677,14 +9677,32 @@ out as the session ends (`Rolls::UndoVendorFactions`) and, for a save made insid
 world it threw away: at its world request after the load the server drops what that game said and tells it the union again
 (`forgetVendorWord`), and its game tells the loaded world's afresh. A runner's roll of an NPC takes the place of a vendor list
 kept for it (a leveled plugin vendor): the roll's rules hold for it. Every store type is the same list (one faction each: general, clothing, weapons, armor, drink,
-clinic, bar; the three levels of a store share their type's faction, so a store's level is not in the faction or its rank and is
-the stock its host's scripts put in their own copy of the chest, never told: stock is each game's own). Assignment,
+clinic, bar; the three levels of a store share their type's faction: what a level adds is in chests of its own, below). Assignment,
 reassignment and unassignment are each a change of the owning game's list, and both directions are the same code. Not covered:
 a special vendor's own container (`WorkshopNPCScript.specialVendorContainerRef`), and the host's own barter, which the engine
 may keep showing the previous store's chest for a while after a reassignment, as in a solo game.
 
+**How much it sells (src/game/StoreLevel.h, StoreLinks.cpp).** The faction's chest is only the store's base. `SetVendorData` also
+links the settler to one more chest per level, from the first up to the store's `VendorLevel` (the keywords of
+`VendorContainerKeywords` in turn; the chests from the settlement's `WorkshopScript.GetVendorContainersByType`, which makes a
+type's three the first time), and the barter menu sells from those too. A friend's settler had none, so it sold far fewer things
+than the host's (a 0.41.1 report). Now the game whose scripts gave the job tells how many of those links its settler has, and the
+others link theirs to as many of their own chests of that type at that settlement, asking their own workshop script to make them
+if there are none (they stay in that player's save, as for a store of their own). The stock stays each game's own.
+
+- *The wire.* No new message and no new version. A plugin's settler: the vendor list's `level`, which nothing read without a roll;
+  the server tells the highest any game said with the union. A recruited settler (`kFactions`): the store faction's rank, 100 and
+  the count, put on at rank 0 (`StoreLevel::PlainRank`). 0.42.0 and before ignore the first and put a copy in the store at that rank
+  by the second, the same store to them; their server drops the first. With one of them the friend's store sells as before.
+- *Whose links.* Only on an NPC that is in the store by the others' word (a spawn's copy, or `Rolls::GaveVendor`), and never on one
+  with a level link that isn't ours: a store our own scripts gave, or a plugin's vendor, keeps its own (`StoreLevel::Changes`).
+- *Off again.* When the store changes or goes, the NPC dies, the copy goes or the session ends, and before every save, to be put
+  back a few seconds after it: a link makes both its ends persistent, and no save is to hold one. So a load has nothing to undo.
+- *Not covered.* A special vendor's own chest, as said above, and the keyword a vendor type may add to its settler
+  (`keywordToAdd01`).
+
 **Dev and the rig.** `vendorinfo <actor> [reset]` (the cached vendor faction, the vendor factions the game says the actor is in
-with their chests, what our game put it in from a friend's report; reset empties the cache), `barterinfo <actor>` (the open barter
+with their chests, what our game put it in from a friend's report, `links=` the chest under each level's keyword with its stacks, and `linksOurs=`; reset empties the cache), `barterinfo <actor>` (the open barter
 menu's chest for that vendor, from the vendor faction the engine worked out when it opened; `menu BarterMenu hide` closes it) and `vendorsync [on|off]` (off: each game's own scripts alone, as
 before 86; the rig's "before"). The opt-in rig check `sharedws-vendor` (Sanctuary the host's, Codsworth its settler, console
 placement of the stores and the assignment by the workshop's own script; the barter menu opened by console, `Actor.ShowBarterMenu`):

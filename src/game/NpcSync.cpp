@@ -68,6 +68,7 @@
 #include "game/StageLog.h"
 #include "game/StageRules.h"
 #include "game/StandInRange.h"
+#include "game/StoreLinks.h"
 #include "game/TakeoverFight.h"
 #include "game/TalkOwner.h"
 #include "game/TalkReplay.h"
@@ -2249,12 +2250,13 @@ namespace NpcSync
 					return;  // a spawn's copy takes its factions whole (kFactions)
 				}
 				auto own = Rolls::OwnVendorFactions(actor);
-				if (!sentVendors.Changed(a_id, own)) {
+				const auto chests = own.empty() ? 0 : StoreLinks::OwnCount(actor);  // how many level chests its store sells from
+				if (!sentVendors.Changed(a_id, own, chests)) {
 					return;
 				}
 				Protocol::NpcIdentity identity;
 				identity.refId = a_id;
-				NpcRoll::SetVendorFactions(identity, std::move(own));
+				NpcRoll::SetVendorFactions(identity, std::move(own), chests);
 				outgoing.push_back({ Protocol::Encode(identity, Protocol::MessageType::kReportNpcIdentity), true });
 				++vendorsSent;
 			};
@@ -4081,6 +4083,9 @@ namespace NpcSync
 			CheckRolls(now);
 			SendVendors(now);
 			CheckVendors(now);
+			if (Rolls::VendorSync()) {
+				StoreLinks::Update();
+			}
 			std::vector<std::uint32_t> ids;
 			for (const auto& [id, track] : owned) {
 				if (const auto local = LocalId(id)) {
@@ -4296,7 +4301,13 @@ namespace NpcSync
 					a_identity.refId);
 			}
 			vendors.Learn(vendor, localId);
+			if (vendor.playerId != localId) {
+				StoreLinks::Learn(vendor);
+			}
 			return;
+		}
+		if (a_identity.playerId != localId) {
+			StoreLinks::Learn(a_identity);  // a recruited settler's store
 		}
 		// The session's roll: any game that builds the NPC from here on builds it so (RollHook), whoever runs it.
 		RollHook::Learn(a_identity, true);
@@ -4320,6 +4331,7 @@ namespace NpcSync
 		rolls.Forget(a_refId);
 		sentRolls.Forget(a_refId);
 		vendors.Forget(a_refId);
+		StoreLinks::Forget(a_refId);
 		sentVendors.Forget(a_refId);
 	}
 
@@ -4333,6 +4345,7 @@ namespace NpcSync
 		MirrorFrames::Forget();  // every mirror left its copy before the load (Session's LeaveAll step); what is noted names the old game
 		vendors.Clear();  // the world is another: the welcome tells what the others' scripts have in it
 		sentVendors.Clear();
+		StoreLinks::OnGameLoaded();
 		Rolls::RemoveSavedVendorFactions();  // a save made in a session may keep a friend's store on a settler
 		nameLooks.clear();  // another world's names: none of them is a change our player made
 	}
@@ -4374,6 +4387,7 @@ namespace NpcSync
 		modNoScriptRaces.clear();
 		modScriptLateSaid.clear();
 		frameSaid.clear();
+		StoreLinks::Reset();
 		Rolls::UndoVendorFactions();  // the stores a friend's game put NPCs in leave with the session
 		sentRolls.Clear();
 		vendors.Clear();
