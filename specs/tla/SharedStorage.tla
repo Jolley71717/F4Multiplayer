@@ -57,8 +57,9 @@ CONSTANTS
 \* can't give is undone in the pile. related: a related save's stash is not merged. giveback: a refused merge goes back to
 \* the stash. ack: a share is handed out only once the host's game has taken it out of C. giveonce: ... and only once.
 \* replay: a share handed out is handed out again to a world that lacks it. ownfirst: a take uses the taker's share first.
-\* waits: a merge that comes late, with shared storage off, is refused.
-AllPileRules == {"once", "rest", "related", "giveback", "ack", "giveonce", "replay", "ownfirst", "waits"}
+\* hostwaits: after a load the host's player can't use C until their game has caught up. lastword: a leaving friend is let go
+\* only once the host's game has done all their takes and any shortfall of one is told.
+AllPileRules == {"once", "rest", "related", "giveback", "ack", "giveonce", "replay", "ownfirst", "hostwaits", "lastword"}
 Rule(r) == r \in PileRules
 
 Players == {H} \cup Friends
@@ -194,7 +195,7 @@ SendAll(g, ms) == c2s' = [c2s EXCEPT ![g] = @ \o ms]
 
 \* The host's player takes from or puts in C (its own move: reported, always numbered, StorageBook::Check kKeeper).
 HostMove(d) ==
-    /\ HostMoves /\ nMoves < MaxMoves
+    /\ HostMoves /\ nMoves < MaxMoves /\ (Pile /\ Rule("hostwaits") => ~hAsking)
     /\ IF d < 0 THEN hc >= 1 ELSE hinv >= 1
     /\ hc' = hc + d /\ hinv' = hinv - d
     /\ Send(H, MoveM(d, 0))
@@ -527,7 +528,6 @@ SettleOne(g, S, x) ==
 \* or put goes through, whatever the book holds.
 LateOne(g, S, mv) ==
     IF mv.k = "debt" THEN S
-    ELSE IF mv.k = "merge" /\ Rule("waits") /\ ~pile.on THEN To(S, g, RefK(mv.d, NONUM, "closed", mv.w, "merge"))
     ELSE IF g \in lastViewed THEN NumbK(S, g, mv.d, mv.w, mv.k, g) ELSE To(S, g, RefK(mv.d, NONUM, "notviewing", mv.w, mv.k))
 
 \* (pile) What of a merge the friend's world could not give again is undone in the pile, once: z of it now, whatever it was
@@ -672,6 +672,10 @@ SrvBack(g) ==
 SrvBye(g) ==
     /\ Pile /\ g \in pile.leaving /\ fresh /\ sIn[g] /\ settled[g] /\ pile.share[g] = 0
     /\ \A i \in pile.pending : log[i + 1].p # g
+    \* (The host's game would say so as it says a share is out, AckM: here its state is read instead of one more message.)
+    /\ Rule("lastword") => \A i \in 0..(Len(log) - 1) : log[i + 1].p = g /\ log[i + 1].d < 0 =>
+                              /\ hNext > i
+                              /\ \A k \in 1..Len(c2s[H]) : ~(c2s[H][k].t = "short" /\ c2s[H][k].i = i)
     /\ s2c' = [s2c EXCEPT ![g] = Append(@, ByeM)]
     /\ sIn' = [sIn EXCEPT ![g] = FALSE] /\ viewers' = viewers \ {g}
     /\ pile' = [pile EXCEPT !.leaving = @ \ {g}]
@@ -739,6 +743,11 @@ RefusedUndone == \A g \in Friends : ~fr[g].lost
 \* (pile) The shares add up to what the book holds, always, and to what C holds at rest.
 SharesAddUp == Pile /\ fresh => ShareSum(pile.share) = Max(0, held)
 SharesAtRest == Pile /\ Rest => ShareSum(pile.share) = hc
+\* (pile) Nothing had to be written off: what could not be taken back, as somebody had used it.
+NothingWrittenOff == Rest => logged = 0
+\* (pile) The host's takes from a friend's share go with a load of an older save, and that share is the friend's again.
+\* (For N = 0, with nobody else moving anything.)
+ShareAfterHostLoad == Rest /\ hinv = 0 => \A g \in Friends : fr[g].own + pile.share[g] = Own0
 \* (pile) A friend who left with nothing moved by anybody has their stash as it was.
 StashComesBack == \A g \in Friends : Rest /\ fr[g].conn = "out" /\ nMoves = 0 /\ Ground = 0 /\ nLoads = 0 => fr[g].own = Own0
 \* (pile) A player's take leaves the others' shares alone while the taker still has one.

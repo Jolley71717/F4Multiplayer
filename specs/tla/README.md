@@ -4063,6 +4063,77 @@ count is of the states it drew):
 
 The whole spec takes under 3 minutes this way.
 
+## SharedStorage: one pile with shares (a design, not code)
+
+With `Pile = TRUE`, `SharedStorage.tla` also models a change that isn't built: everyone's own stash is merged into C, all use
+the one pile, the book counts each player's share per item, and what is left of a share goes back to its owner's copy as they
+leave or the host turns shared storage off. The messages, the checks and the loads are those above. With `Pile = FALSE` the
+model is what it was: the older configs that pass have the state counts they had, and the others still show their findings. The pile's configs run with the fixes `recount`
+and `signed`, so findings 2 and 3 have to be fixed with it.
+
+**How it goes.** The first contents a friend's view gets let their game put its whole stash in, as one numbered change of
+kind `merge`. A share goes back in two numbered changes: `back` takes it out of C in the host's game, and once that game has
+done so `give` hands the friend what there was. A friend who is away keeps their share in the pile, for the others to use.
+
+### Rules the design needs
+
+Each is a member of `PileRules`; its planted fault is the config in brackets, which TLC catches.
+
+1. **once** (`PileNoOnce`): a merge is done once. A friend's world loaded from before it still has the stash: the merge is done
+   again *there* (the stash goes), and the pile stays as it is. Undoing it in the pile instead, as a put is, doubles what
+   somebody has used.
+2. **rest** (`PileNoRest`): what that world can't give again (it was found, or put into the stash, after that save) is undone in
+   the pile, once per merge, and done again if a newer save comes back. The friend's save must keep how much.
+3. **related** (`PileNoRelated`): a friend whose save comes from the host's, or the host's from theirs, merges nothing; nor
+   does a container neither game's player has touched (the same case to the model: the game's own loot, in both games). What they
+   put in later is their share as anyone's.
+4. **giveback** (`PileNoGiveBack`): a refused merge goes back to the stash, not to the player.
+5. **ack** (`PileNoAck`): a share is handed out only after the host's game took it out of C, and only as much as was there.
+6. **giveonce** (`PileNoGiveOnce`): once per `back`, though the host's game does it again after a load.
+7. **replay** (`PileNoReplay`): a `give` is a numbered change of its own, done again in a world that lacks it (a load, a link
+   that failed on the way).
+8. **ownfirst** (`PileNoOwnFirst`): a take uses the taker's own share first. A build pays the same way (it is not modelled apart).
+9. **hostwaits** (`PileNoHostWaits`): after a load the host's player can't use C until their game has the session's changes. The
+   loaded C still holds shares handed out since that save.
+10. **lastword** (`PileNoLastWord`): a leaving friend is let go only once the host's game has done all their takes. The game must
+    wait for that; one that can't is a failed link, and the share waits in the pile.
+
+A merge that comes late with the rule off needs no rule: it goes in and is handed back.
+
+### What can't be made safe
+
+- **An item found since the save, shared, and used by somebody** (`PileUsedFound`): the friend loads the save, the item lies
+  where they found it, and the pile has none to take back. The same holds today for anything a friend puts in and loads away.
+- **The host loads a save from before they put something in that a friend has used and left with** (`PileHostOld`): the host has
+  the item again. A friend who is still there loses theirs (the shortfall), so this is only for one who has left.
+- **A friend who is away and loads a save from before they shared** (`PileAway`): their stash is whole in that world, though
+  others have used it. It is put right as they rejoin, and never if they don't.
+- **Which of a related save's stash is new since the two parted** (not modelled): the count alone doesn't say. Merging nothing
+  is safe and leaves their new things in their own copy, out of the pile; merging the difference can double or miss.
+
+In the first two the server knows what it could not take back and logs it (`logged`).
+
+### To be decided
+
+- **Whose share goes next** once the taker's own is used up. The model takes the host's, then the friends' in a set order.
+- **The host's takes undone by a load** (`PileHostShare`): the item is in C again, but as the host's share. Nothing is doubled or
+  lost, but a friend gets less back. Giving it back to them needs the book to keep whose share each of the host's takes used.
+- **What the book finds over or short** when the host's game lists C is the host's share in the model.
+- **A share still in the pile as the host stops the session**: the friend can't get it before they are back in a session of that
+  host. Worth a notice to them, or handing shares out before the host stops.
+- **An item with nobody's share** (C's own loot from before) counts as the host's.
+
+### What is checked, and what isn't
+
+The shares add up to what the book holds always, and to what C holds at rest; nothing is doubled past what the code counts
+(`used`, `logged`) or lost at rest; a stash nobody touched comes back whole. The known races of this section's findings 1, 4 and
+5 (a take put back before its refusal, a shortfall's refusal lost with the link or over a load) are in the pile too, and
+finding 1 reaches further: a friend can also take and put back while their merge is being refused. They need their own fixes.
+
+One container, one item kind, the host's home, a server that never restarts, and at most three games. Weapons and armor,
+their mods and names, quest items, more than one container or character, and the budgets are left out. The three-game runs with
+loads and switches are simulated, not exhaustive.
+
 ## BuiltGift: what is modelled
 
 One weapon, a container one player (the builder, `b`) built, and its copy in every friend's game. The session names the
