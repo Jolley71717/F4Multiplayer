@@ -46,6 +46,7 @@ namespace EngineIds
 		kInertShots,
 		kSyncAnimMark,
 		kEngineTrace,
+		kPatrolSleep,
 		kCount,
 	};
 
@@ -72,6 +73,7 @@ namespace EngineIds
 		Part{ Feature::kHavokGuard, "HavokGuard", "the game's own endless loop in its physics can still happen", { "game/HavokGuard.cpp", "game/HavokNan.h" } },
 		Part{ Feature::kFormTypeGuard, "FormTypeGuard", "the game's rare crash while an area loads can still happen", { "game/FormTypeGuard.cpp", "game/FormTypeLookup.h" } },
 		Part{ Feature::kInertShots, "InertShots", "friends' missiles and shells are not shown in flight", { "game/InertShots.cpp", "game/InertShot.h", "game/InertImpact.h" } },
+		Part{ Feature::kPatrolSleep, "PatrolSleep", "sleeping with a slowed clock can crash as it does without the mod", { "game/PatrolSleep.cpp", "game/PatrolSleep.h" } },
 		Part{ Feature::kSyncAnimMark, "SyncAnimMark", "a new actor can start marked as in a synced animation", { "game/SyncAnimMark.cpp" } },
 		Part{ Feature::kEngineTrace, "EngineTrace", "the engine trace is not available", { "trace/" } },
 	};
