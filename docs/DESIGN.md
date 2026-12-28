@@ -7161,6 +7161,15 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   left them without controls (see the memory lounger below). When they get up it is stood up at once (`Actor::StopInteractingQuick`, as a mirror is) and follows
   their states again. Dev: `seat <puppet> <furniture> [snap|activate] [ai]` (`ai`: the engine's own update, AI and
   all, runs on the puppet for 2 s after the ask), `seat <puppet> stand|hold|free`.
+- An NPC in furniture (`NpcSeatRules.h`, `common/NpcSeats.h`; `kReportNpcSeat` 276, `kNpcSeat` 277). The messages, the server's
+  half and the rules are there; the game's half (reading the NPCs, moving the copies) is not yet, so nothing shows in a game. The
+  game that runs an NPC says which furniture it sits or lies in, on a change only: relaxation furniture alone, by
+  `StandInSeat::Tell`'s rules, never ambush furniture, a frame, a seat on an actor or `NEVER_SEATS`. The server takes it from the
+  NPC's owner alone, passes a change on, tells a joiner, and drops it, without a word more, as another game runs the NPC or none
+  does, and as it dies or is gone: each game forgets the seat on the owner's change itself. It keeps 1024 at most, and one past
+  that is not told on. Not in the session file. A copy takes the seat with a stand-in's pick, ways in and waits
+  (`StandInSeat::Pick`, `Choose`), and gets up at the word, as its owner's copy walks, or as its owner changes. One in a scene
+  or a talk in this game, in ambush furniture or down is left alone, and so is one that sat down with no word of a seat.
 - Heartbeat once a second, answered by the server: round-trip time and "unstable" after 4 s without
   an answer (the transports only give up after 20 s). Main-thread stalls (loading) don't count.
 - Kill feed: deaths now carry who reported them and whether that player killed it
@@ -10706,6 +10715,7 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kRackWeapons` | the player whose racks show the weapons | the event budget; at most 64 entries, each a dropped item's checks | a copy only of a weapon (`RackShare::Receivable`), never anything else a list names, within 6144 units of us | no |
 | `kActivation` of a built piece | anyone, of their copy of someone else's piece | the event budget; to the builder alone, and only for a piece the session keeps under that builder, not the sender's own, the builder there and of that world | a piece of ours built at a workbench, a use that may be shared (`BuiltUse::Decide`: a state piece only set, never toggled blind), the presser within 1500 units of it | no |
 | `kReportTakenPieces` (274) | the host's own game, under `bSharedWorkshop` | outside the event budget; at most 256 workbenches of 1024 pieces, each a plugin's or a runtime reference, ascending; the others are told only a change (`kTakenPieces` 275) | the workshop card's warning alone: no owner is set | no |
+| `kReportNpcSeat` (276) | the game that runs the NPC | the event budget; only from the NPC's owner; `Seat::Valid` (a base, a reference every game has or none, a place in the world); at most 1024 kept; the others are told only a change (`kNpcSeat` 277) | the copy takes a seat only in furniture found here of that base, never a memory lounger | no |
 | `kRackGear` | the player whose armor racks they are | the event budget; 1 to 8 racks, each a reference from the runtime range, once, with no item twice; the sender stamped | shown only on our copy of that player's armor rack, never on a rack this game built; armor only, and nobody can take it | no |
 | `kBuiltStates` | the player whose switches and built doors they are | the event budget; at most 255 entries, runtime references only | set only on our copy of that player's piece, never on anything else | no |
 | `kBuiltAnims` | the player whose machines they are | the event budget; at most 64 entries, runtime references only, names of 1 to 48 printable ASCII characters | given only to our copy of that player's piece, as an animation event | no |

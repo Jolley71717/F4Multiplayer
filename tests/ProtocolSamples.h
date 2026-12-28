@@ -605,6 +605,11 @@ namespace ProtocolSamples
 			s.push_back({ "Together(begun)", Encode(Together{ TogetherWord::kBegun, TogetherKind::kHands, 2, 5, 7 }, type), D(DecodeTogether) });
 			s.push_back({ "Together(stop)", Encode(Together{ TogetherWord::kStop, TogetherKind::kNone, 0, 0, 0 }, type), D(DecodeTogether) });
 		}
+		for (const auto type : { MT::kReportNpcSeat, MT::kNpcSeat }) {
+			s.push_back({ "NpcSeat", Encode(NpcSeat{ 2, REF_A, Seat{ REF_B, 0x000B3F4E, 100.0f, 200.0f, 30.0f } }, type), D(DecodeNpcSeat) });
+			s.push_back({ "NpcSeat(a settlement's chair)", Encode(NpcSeat{ 2, RUNTIME_REF, Seat{ 0, 0x000B3F4E, 100.0f, 200.0f, 30.0f } }, type), D(DecodeNpcSeat) });
+			s.push_back({ "NpcSeat(up again)", Encode(NpcSeat{ 2, REF_A, {} }, type), D(DecodeNpcSeat) });
+		}
 		for (const auto type : { MT::kReportNpcName, MT::kNpcName }) {
 			s.push_back({ "NpcName", Encode(NpcName{ 2, REF_B, type == MT::kReportNpcName, "Rusty" }, type), D(DecodeNpcName) });
 			s.push_back({ "NpcName(a built robot's, none)", Encode(NpcName{ 2, RUNTIME_REF, false, "" }, type), D(DecodeNpcName) });
@@ -707,6 +712,8 @@ namespace ProtocolSamples
 		case MT::kLendFrame:
 		case MT::kReturnFrame:
 		case MT::kReportFrameKit:
+		case MT::kReportNpcSeat:
+		case MT::kNpcSeat:
 		case MT::kReportNpcName:
 		case MT::kNpcName:
 		case MT::kWelcome:

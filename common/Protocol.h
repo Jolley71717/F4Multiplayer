@@ -244,6 +244,9 @@ namespace Protocol
 	// that the session went back to it (RefState::mark: a byte last in kReportRefState and kRefStateChanged, a list last in
 	// kWorldState), and the welcome how often the session went back (Welcome::wentBack, wentBackBeyond: eight bytes, last).
 	// No new message ids; session layout 60.
+	//
+	// With it, the furniture an NPC sits or lies in (kReportNpcSeat 276, kNpcSeat 277, NpcSeat). New message ids only, no welcome
+	// bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -432,6 +435,7 @@ namespace Protocol
 	//   271, 272  the armor on a player's armor racks (kReportRackGear, kRackGear)
 	//   273       the factions a player is in (kPlayerFactions, the same number both ways)
 	//   274, 275  the host's pieces that have a settler (kReportTakenPieces, kTakenPieces)
+	//   276, 277  the furniture an NPC sits in (kReportNpcSeat, kNpcSeat)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -655,6 +659,8 @@ namespace Protocol
 		kPlayerFactions = 273,    // both ways: the factions the sender's player is in, or another player's (PlayerFactions; a joiner gets everyone's)
 		kReportTakenPieces = 274,  // the host's game: the pieces of one of its settlements that have a settler, when they change (TakenPieces; workbench 0: forget them all)
 		kTakenPieces = 275,       // the same, as the host's game said (TakenPieces; a joiner gets them all)
+		kReportNpcSeat = 276,     // the furniture an NPC the sender runs sits or lies in now, or that it is in none any more (NpcSeat)
+		kNpcSeat = 277,           // the same, of an NPC another player's game runs (NpcSeat; a joiner gets each one that sits)
 		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
 	};
 
@@ -3288,6 +3294,18 @@ namespace Protocol
 		{
 			return base != 0 && (ref == 0 || IsShareableRef(ref)) && InWorld(x) && InWorld(y) && InWorld(z);
 		}
+	};
+
+	// The furniture an NPC sits or lies in, in the game that runs it (kReportNpcSeat, kNpcSeat): its copies in the other games
+	// are put in the same one (src/game/NpcSeatRules.h). None: it is in none any more. Sent on a change only. playerId is
+	// ignored client -> server.
+	struct NpcSeat
+	{
+		std::uint32_t       playerId = 0;
+		std::uint32_t       refId = 0;  // a plugin's NPC or a spawn
+		std::optional<Seat> seat;
+
+		bool operator==(const NpcSeat&) const = default;
 	};
 
 	// The kind of menu a player is in (PlayerStatus::menu, protocol 48), for their stand-in in friends' games: the
@@ -7533,6 +7551,56 @@ namespace Protocol
 		return msg;
 	}
 
+	inline void WriteSeat(Writer& a_w, const Seat& a_seat)
+	{
+		a_w.U32(a_seat.ref);
+		a_w.U32(a_seat.base);
+		a_w.F32(a_seat.x);
+		a_w.F32(a_seat.y);
+		a_w.F32(a_seat.z);
+	}
+
+	inline Seat ReadSeat(Reader& a_r)
+	{
+		Seat seat;
+		seat.ref = a_r.U32();
+		seat.base = a_r.U32();
+		seat.x = a_r.F32();
+		seat.y = a_r.F32();
+		seat.z = a_r.F32();
+		return seat;
+	}
+
+	// kReportNpcSeat or kNpcSeat.
+	inline std::vector<std::uint8_t> Encode(const NpcSeat& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.refId);
+		w.U8(a_msg.seat ? 1 : 0);
+		if (a_msg.seat) {
+			WriteSeat(w, *a_msg.seat);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<NpcSeat> DecodeNpcSeat(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		NpcSeat msg;
+		msg.playerId = r.U32();
+		msg.refId = r.U32();
+		const auto seated = r.U8();
+		if (seated == 1) {
+			msg.seat = ReadSeat(r);
+		}
+		if (!r.Ok() || !r.AtEnd() || seated > 1 || !IsActorRef(msg.refId) || (msg.seat && !msg.seat->Valid())) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
 	// kReportNpcName or kNpcName.
 	inline std::vector<std::uint8_t> Encode(const NpcName& a_msg, MessageType a_type)
 	{
@@ -8918,12 +8986,7 @@ namespace Protocol
 			w.F32(parked.heading);
 		}
 		if (a_msg.seat) {
-			const auto& seat = *a_msg.seat;
-			w.U32(seat.ref);
-			w.U32(seat.base);
-			w.F32(seat.x);
-			w.F32(seat.y);
-			w.F32(seat.z);
+			WriteSeat(w, *a_msg.seat);
 		}
 		w.U8(a_msg.menu);
 		w.U8(a_msg.difficulty);  // protocol 57
@@ -8964,13 +9027,7 @@ namespace Protocol
 			msg.parked = parked;
 		}
 		if ((flags & 32) != 0) {
-			Seat seat;
-			seat.ref = r.U32();
-			seat.base = r.U32();
-			seat.x = r.F32();
-			seat.y = r.F32();
-			seat.z = r.F32();
-			msg.seat = seat;
+			msg.seat = ReadSeat(r);
 		}
 		msg.menu = r.U8();
 		msg.difficulty = r.U8();
