@@ -838,6 +838,8 @@ void Server::Run()
 	// again lies in their world as that same reference, and their game would take it away as a friend's pickup.
 	std::unordered_map<std::uint32_t, std::uint32_t>      pickedUp;
 	std::unordered_map<std::uint32_t, Protocol::RefState> refStates;
+	std::uint32_t                                         wentBack = 0;        // Protocol::Welcome's: read with the session, moved on by SessionBack alone
+	std::uint32_t                                         wentBackBeyond = 0;
 	std::unordered_map<std::uint32_t, Protocol::TrapState> traps;  // world traps spent: gone off, disarmed or taken (TrapState)
 	// Destructible objects damaged in the session (a car, a barrel): each one's lowest health, destroyed for good. Saved.
 	std::unordered_map<std::uint32_t, Protocol::Destruction> destructions;
@@ -1125,6 +1127,8 @@ void Server::Run()
 			for (const auto& state : saved->refStates) {
 				refStates[state.refId] = state;
 			}
+			wentBack = saved->wentBack;
+			wentBackBeyond = saved->wentBackBeyond;
 			for (const auto& trap : saved->traps) {
 				auto& kept = traps[trap.refId];
 				if (Protocol::TrapSupersedes(trap.state, kept.refId != 0 ? std::optional{ kept.state } : std::nullopt)) {
@@ -1283,6 +1287,8 @@ void Server::Run()
 		for (const auto& [id, state] : refStates) {
 			snapshot.refStates.push_back(state);
 		}
+		snapshot.wentBack = wentBack;
+		snapshot.wentBackBeyond = wentBackBeyond;
 		for (const auto& [id, trap] : traps) {
 			snapshot.traps.push_back(trap);
 		}
@@ -1456,6 +1462,8 @@ void Server::Run()
 		diedAt.clear();
 		pickedUp.clear();
 		refStates.clear();
+		wentBack = 0;
+		wentBackBeyond = 0;
 		traps.clear();
 		actorOwners.clear();
 		companionBook.Clear();
@@ -1960,7 +1968,14 @@ void Server::Run()
 		}
 		std::vector<Protocol::RefState>  states;
 		for (const auto& [id, state] : refStates) {
+			// A lock the session went back to: the host's own game loaded the save, which has it as it was in that world.
+			if (state.mark == Protocol::RefState::kWentBack && toHost) {
+				continue;
+			}
 			states.push_back(state);
+			if (state.mark != Protocol::RefState::kWentBack) {
+				states.back().mark = Protocol::RefState::kPlain;  // the session's own note
+			}
 		}
 		// A player whose save has more of the session's container changes than we do: the last ones were never
 		// written (the host's game quit between saves). Our next ones take those numbers; the player's game
@@ -2907,7 +2922,7 @@ void Server::Run()
 				hostId = other.id;
 			}
 		}
-		send(a_player.key, Protocol::Encode(Protocol::Welcome{ a_player.id, sessionId, options.friendlyFire, options.sharedStory, options.rules.Clamped(), hostId }), true);
+		send(a_player.key, Protocol::Encode(Protocol::Welcome{ a_player.id, sessionId, options.friendlyFire, options.sharedStory, options.rules.Clamped(), hostId, wentBack, wentBackBeyond }), true);
 		// The level and legendary chance the session's NPCs are rolled at, before any of them (none with the rule "own").
 		{
 			const auto rules = options.rules.Clamped();
@@ -4542,6 +4557,13 @@ void Server::Run()
 		if (!state || !Protocol::IsShareableRef(state->refId)) {
 			return;
 		}
+		// Whether it was locked at the session's first word of it, for a session that goes back to before that (RefState::Mark).
+		auto mark = Protocol::RefState::kPlain;
+		if (const auto known = refStates.find(state->refId); known != refStates.end()) {
+			mark = known->second.mark != Protocol::RefState::kPlain ? Protocol::RefState::kWasLocked : Protocol::RefState::kPlain;
+		} else if (state->mark == Protocol::RefState::kWasLocked && state->locked == Protocol::RefState::kNo) {
+			mark = Protocol::RefState::kWasLocked;
+		}
 		// A door the session doesn't know yet takes a place in the table, and from the player's share.
 		if (!refStates.contains(state->refId)) {
 			if (refStates.size() >= maxWorldEntries || !withinShare(a_player, kRefStates)) {
@@ -4558,6 +4580,7 @@ void Server::Run()
 			if (state->locked == Protocol::RefState::kNo) {
 				Protocol::RefState again = *state;
 				again.playerId = a_player.id;
+				again.mark = Protocol::RefState::kPlain;
 				broadcast(Protocol::Encode(again, Protocol::MessageType::kRefStateChanged), true, a_player.key);
 			}
 			return;
@@ -4565,15 +4588,19 @@ void Server::Run()
 		stored = *state;
 		touched();
 		stored.playerId = 0;  // a world state names nobody: a joiner takes it as it is
+		stored.mark = mark;
 		Protocol::RefState relayed = *state;
 		relayed.playerId = a_player.id;  // the others take it only if this player is near the thing
+		relayed.mark = Protocol::RefState::kPlain;
 		broadcast(Protocol::Encode(relayed, Protocol::MessageType::kRefStateChanged), true, a_player.key);
 		// The reporter hears the session's answer too, as a world state (nobody's, so their game takes it as it is):
 		// two players working the same door at the same moment each hear the other's report after sending their own,
 		// and the one the server heard last would otherwise keep the other's state while the session, and everyone
 		// else, keeps theirs. A report that stands is a repeat of what their game knows (DoorShare::Book), so it costs
 		// them nothing.
-		send(a_player.key, Protocol::Encode(stored, Protocol::MessageType::kRefStateChanged), true);
+		Protocol::RefState answer = stored;
+		answer.mark = Protocol::RefState::kPlain;
+		send(a_player.key, Protocol::Encode(answer, Protocol::MessageType::kRefStateChanged), true);
 	};
 
 	// Who runs an NPC's AI:

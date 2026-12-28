@@ -462,6 +462,12 @@ namespace DoorShare
 		return a_haveKey || a_level <= MAX_PICKABLE_LEVEL;
 	}
 
+	// What a report says beside the state (RefState::Mark): that the lock was on just before, by what we last read or told of it.
+	constexpr std::uint8_t MarkOf(const RefState& a_before, const RefState& a_now)
+	{
+		return a_before.refId == a_now.refId && a_before.locked == RefState::kYes && a_now.locked == RefState::kNo ? RefState::kWasLocked : RefState::kPlain;
+	}
+
 	// What the session last said of each reference, as far as this game knows: what it reported itself
 	// and what it took from the others. A world state repeats every door the session knows each time it
 	// is sent, which is more than once: a game that misses a container change asks again every minute and

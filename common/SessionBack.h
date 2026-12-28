@@ -347,6 +347,8 @@ namespace SessionBack
 		std::size_t                                      reversed = 0;   // container changes undone
 		std::size_t                                      returned = 0;   // stacks given back to friends
 		std::size_t                                      piecesGone = 0; // the host's settlement pieces built since
+		std::size_t                                      relocked = 0;   // locks opened since that friends' games lock again
+		bool                                             beyond = false; // something undone that a friend's running game can't take back
 	};
 
 	namespace detail
@@ -403,6 +405,21 @@ namespace SessionBack
 		out.healable = a_copy.healable;
 		out.hostDeaths = a_copy.hostDeaths;
 		out.refStates = a_copy.refStates;
+		// A lock the copy doesn't know was first touched since. Where the session knows it was locked then (or went back to it
+		// before), friends' games are told to lock it again; the host's own never is, its save has it as it was (Server's
+		// sendWorldState). Of any other nothing is known, and nothing said.
+		{
+			std::set<std::uint32_t> known;
+			for (const auto& state : a_copy.refStates) {
+				known.insert(state.refId);
+			}
+			for (const auto& state : a_current.refStates) {
+				if (state.mark != Protocol::RefState::kPlain && !known.contains(state.refId)) {
+					out.refStates.push_back({ .refId = state.refId, .locked = Protocol::RefState::kYes, .mark = Protocol::RefState::kWentBack });
+					merged.relocked += state.mark == Protocol::RefState::kWasLocked;
+				}
+			}
+		}
 		out.questStages = a_copy.questStages;
 		out.questAliasDeaths = a_copy.questAliasDeaths;
 		out.hostQuestAliasDeaths = a_copy.hostQuestAliasDeaths;
@@ -746,6 +763,29 @@ namespace SessionBack
 				}
 			}
 		}
+
+		// What a friend's running game keeps of what was undone: the server has no way to take a stage, a found place, a wreck, a
+		// spent trap or something the host picked up back in it, so that game tells its player (Protocol::Welcome). Locks go back,
+		// and so do the dead once the host's game runs them (a character of a story, which stays, is that game's to tell).
+		{
+			const auto undone = [](const auto& a_now, const auto& a_back, auto a_key) {
+				using K = std::invoke_result_t<decltype(a_key), decltype(*a_now.begin())>;
+				std::set<K> left;
+				for (const auto& entry : a_back) {
+					left.insert(a_key(entry));
+				}
+				return std::ranges::any_of(a_now, [&](const auto& a_entry) { return !left.contains(a_key(a_entry)); });
+			};
+			merged.beyond = !merged.undone.empty() ||
+			                undone(a_current.markers, out.markers, [](const auto& a_marker) { return std::pair<std::uint32_t, std::uint8_t>{ a_marker }; }) ||
+			                undone(a_current.destructions, out.destructions, [](const Protocol::Destruction& a_wreck) { return std::pair{ a_wreck.refId, a_wreck.destroyed }; }) ||
+			                undone(a_current.traps, out.traps, [](const Protocol::TrapState& a_trap) { return std::pair{ a_trap.refId, a_trap.state }; }) ||
+			                undone(a_current.pickedUp, out.pickedUp, [](std::uint32_t a_id) { return a_id; });
+			++out.wentBack;
+			if (merged.beyond) {
+				out.wentBackBeyond = out.wentBack;
+			}
+		}
 		return merged;
 	}
 
@@ -902,8 +942,8 @@ namespace SessionBack
 			a_log("the kept session is set aside, but the one from the save could not take its place yet");
 			return false;
 		}
-		a_log(std::format("the session is back at the save's copy {:016X} ({} dead, {} quest stages undone, {} of the host's container moves undone, {} stacks given back to friends, {} settlement pieces gone)",
-			a_offer.info.key, a_offer.merged.session.deadActors.size(), a_offer.merged.undone.size(), a_offer.merged.reversed, a_offer.merged.returned, a_offer.merged.piecesGone));
+		a_log(std::format("the session is back at the save's copy {:016X} ({} dead, {} quest stages undone, {} of the host's container moves undone, {} stacks given back to friends, {} settlement pieces gone, {} locks locked again for friends)",
+			a_offer.info.key, a_offer.merged.session.deadActors.size(), a_offer.merged.undone.size(), a_offer.merged.reversed, a_offer.merged.returned, a_offer.merged.piecesGone, a_offer.merged.relocked));
 		return true;
 	}
 

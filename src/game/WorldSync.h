@@ -209,6 +209,10 @@ namespace WorldSync
 	// still lacks among them).
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing();
 
+	// Whether, since the last call, a character of a story the session had dead before our link went was heard alive in the
+	// host's game and left lying dead here: the session went back to before that death (WentBack::Notice).
+	[[nodiscard]] bool TakeStoryBodyLeft();
+
 	// Forget what we know about the world (on disconnect and after loading a save). The record of
 	// which container changes the world contains is kept: that belongs to the world, not the connection.
 	void Reset();

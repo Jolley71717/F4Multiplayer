@@ -1,0 +1,33 @@
+# back-locks.plan: the host goes back to an earlier save while the friend's game stays up. Run on the Intel PC:
+#     bash tools/rig/runplan.sh tools/rig/plans/back-locks.plan --build
+# About 12 minutes, one pass.
+#
+# CLAIM    In the friend's running game a container unlocked after the save is locked again and one unlocked before it stays open; a door
+#          is locked only once they left its cell and came back; a killed NPC stands up; they are told once to load a save from
+#          before. A friend who loads a save before they join again is told nothing.
+# HAPPENED refinfo of the same references in both games, the friend's log line, the NPC alive in both.
+# OTHER WAY A session with nothing opened since is session-back.plan.
+# BACK     The session file comes back from the run's backup. The host has to save for this: one console save of its own name
+#          (f4mpback3), so no save of the player's is written over. It stays in the host's Saves folder; ask its owner first.
+#          The friend's quick save is the VM's.
+# Not covered: a story character's body, stages, wrecks and traps as the reason for the line (unit tests).
+title  the host goes back to an earlier save while the friend plays on
+cell   SanctuaryExt
+restore latest
+newsession
+step goback
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/back-locks.sh play
+expect exit 0 -- locks opened on both sides of the save, gone back, hosting
+need vm 'net status' 'status=joined' rejoin -- the friend joins with their game as it stood
+run repro/back-locks.sh check
+expect exit 0 -- the later lock is on, the earlier one open, the door left, the dead stand, told once
+run repro/back-locks.sh door
+expect exit 0 -- the door is locked as the friend comes in again
+run repro/back-locks.sh first
+expect exit 0 -- the friend loads a save of theirs before joining again
+need vm 'net status' 'status=joined' rejoin -- the friend joins after their load
+run repro/back-locks.sh last
+expect exit 0 -- told nothing
+report vm 'WorldSync: .*went back to before'
+final

@@ -134,7 +134,7 @@ namespace ProtocolSamples
 			{ 1002, 7, { REF_A, 0x00000010, MAX_ITEM_COUNT } },
 		};
 		w.pickedUp = { 0x00055555, REF_B };
-		w.refStates = { { REF_A, RefState::kYes, RefState::kNo }, { REF_B, RefState::kUnknown, RefState::kYes } };
+		w.refStates = { { REF_A, RefState::kYes, RefState::kNo }, { REF_B, RefState::kUnknown, RefState::kYes, 0, RefState::kWentBack } };
 		w.questStages = { { 0x0001ED86, 10 }, { 0x0002A1B2, 65535 }, { 0x01000805, 8, 0, { { 0x0100D370, 2.0f } } } };
 		return w;
 	}
@@ -262,6 +262,7 @@ namespace ProtocolSamples
 		}
 		for (const auto type : { MT::kReportRefState, MT::kRefStateChanged }) {
 			s.push_back({ "RefState", Encode(RefState{ REF_A, RefState::kYes, RefState::kUnknown }, type), D(DecodeRefState) });
+			s.push_back({ "RefStateWasLocked", Encode(RefState{ REF_A, RefState::kUnknown, RefState::kNo, 0, RefState::kWasLocked }, type), D(DecodeRefState) });
 		}
 		for (const auto type : { MT::kEquipment, MT::kPlayerEquipment }) {
 			s.push_back({ "Equipment", Encode(Equipment{ 6, { 0x00011111, 0x00022222, 0x00033333 }, { { 0x00022222, 3, { { 0x00044444, 0, 0 }, { 0x00055555, 1, 2 } } } } }, type), D(DecodeEquipment) });

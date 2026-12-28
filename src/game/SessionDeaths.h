@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -181,6 +182,16 @@ namespace SessionDeaths
 			return it != dead.end() && !it->second.reported;
 		}
 		[[nodiscard]] std::size_t Size() const { return dead.size(); }
+
+		// Every one known dead.
+		[[nodiscard]] std::unordered_set<std::uint32_t> All() const
+		{
+			std::unordered_set<std::uint32_t> all;
+			for (const auto& [id, entry] : dead) {
+				all.insert(id);
+			}
+			return all;
+		}
 
 		// A load or a lost connection: what we knew described another world. Nothing is known until the session's
 		// world state comes again.

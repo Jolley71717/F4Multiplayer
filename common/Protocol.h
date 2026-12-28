@@ -236,6 +236,11 @@ namespace Protocol
 	//
 	// After 0.40.3 (the release that takes it is a new minor version): the factions a player is in, for their stand-ins to be in
 	// too (kPlayerFactions 273, PlayerFactions). A new message id only, no welcome bytes, no session layout change.
+	//
+	// After 0.42.1 (the release that takes it is a new minor version): a lock's state says whether it was locked just before, or
+	// that the session went back to it (RefState::mark: a byte last in kReportRefState and kRefStateChanged, a list last in
+	// kWorldState), and the welcome how often the session went back (Welcome::wentBack, wentBackBeyond: eight bytes, last).
+	// No new message ids; session layout 60.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -1149,6 +1154,10 @@ namespace Protocol
 		// shared workshop wires, and whose game takes its requests. 0: none in the session (a dedicated server), so no game
 		// hands over.
 		std::uint32_t hostId = 0;
+		// How many times the session went back with a save of the host's (common/SessionBack.h), and which of those times was the
+		// last to undo something a running game can't take back (0: none). A friend's game that stood through one tells its player.
+		std::uint32_t wentBack = 0;
+		std::uint32_t wentBackBeyond = 0;
 	};
 
 	// kSessionRules: the session's rules, changed while it runs (by the host's menu, or the dev channel's `rules set` on the
@@ -1613,10 +1622,19 @@ namespace Protocol
 			kUnknown = 2,  // the reference has no such state; leave it alone
 		};
 
+		// What else is known of a lock, for a session that goes back with the host's save (common/SessionBack.h).
+		enum Mark : std::uint8_t
+		{
+			kPlain = 0,
+			kWasLocked = 1,  // in a report: our game had it locked just before; as the session keeps it: it was at the first word of it
+			kWentBack = 2,   // the session went back to before anybody unlocked it: locked again, in friends' games alone
+		};
+
 		std::uint32_t refId = 0;
 		std::uint8_t  open = kUnknown;
 		std::uint8_t  locked = kUnknown;
 		std::uint32_t playerId = 0;  // who reported it (set by the server); 0 in a world state
+		std::uint8_t  mark = kPlain;
 
 		// The same change, whoever reported it.
 		[[nodiscard]] bool SameState(const RefState& a_other) const { return refId == a_other.refId && open == a_other.open && locked == a_other.locked; }
@@ -4764,6 +4782,8 @@ namespace Protocol
 		w.U8(a_msg.sharedStory ? 1 : 0);
 		WriteRules(w, a_msg.rules);
 		w.U32(a_msg.hostId);
+		w.U32(a_msg.wentBack);
+		w.U32(a_msg.wentBackBeyond);
 		return w.Data();
 	}
 
@@ -4780,6 +4800,8 @@ namespace Protocol
 		// left for a later version, as for the rest of the handshake.
 		msg.rules = ReadRules(r);
 		msg.hostId = r.U32();
+		msg.wentBack = r.U32();
+		msg.wentBackBeyond = r.U32();
 		if (!r.Ok()) {
 			return std::nullopt;
 		}
@@ -6159,6 +6181,7 @@ namespace Protocol
 		w.U8(a_msg.open);
 		w.U8(a_msg.locked);
 		w.U32(a_msg.playerId);
+		w.U8(a_msg.mark);
 		return w.Data();
 	}
 
@@ -6171,7 +6194,8 @@ namespace Protocol
 		msg.open = r.U8();
 		msg.locked = r.U8();
 		msg.playerId = r.U32();
-		if (!r.Ok() || !r.AtEnd() || msg.open > RefState::kUnknown || msg.locked > RefState::kUnknown) {
+		msg.mark = r.U8();
+		if (!r.Ok() || !r.AtEnd() || msg.open > RefState::kUnknown || msg.locked > RefState::kUnknown || msg.mark > RefState::kWentBack) {
 			return std::nullopt;
 		}
 		return msg;
@@ -10099,33 +10123,33 @@ namespace Protocol
 		// then each one's index among the stages, ascending, and its globals as a QuestStage's), then, with a_pickers,
 		// who picked up each of pickedUp (a count, 0 or one for each, then the IDs). The wire's has the globals and no
 		// pickers; the session file's has what its layout says (SessionFile: pickers since 43, globals since 45).
-		inline std::vector<std::uint8_t> EncodeWorldState(const WorldState& a_msg, bool a_globals, bool a_pickers);
-		inline std::optional<WorldState> DecodeWorldState(std::span<const std::uint8_t> a_data, bool a_globals, bool a_pickers);
+		inline std::vector<std::uint8_t> EncodeWorldState(const WorldState& a_msg, bool a_globals, bool a_pickers, bool a_marks);
+		inline std::optional<WorldState> DecodeWorldState(std::span<const std::uint8_t> a_data, bool a_globals, bool a_pickers, bool a_marks);
 	}
 
 	inline std::vector<std::uint8_t> Encode(const WorldState& a_msg)
 	{
-		return detail::EncodeWorldState(a_msg, true, false);
+		return detail::EncodeWorldState(a_msg, true, false, true);
 	}
 
 	// The server's session file's: with the pickers' tail since its layout 43 (SessionFile::PICKERS) and the stages' globals
-	// since 45 (SessionFile::STAGE_GLOBALS). A packet without the pickers' tail reads as one naming none.
-	inline std::vector<std::uint8_t> EncodeKeptWorldState(const WorldState& a_msg, bool a_globals, bool a_pickers)
+	// since 45 (SessionFile::STAGE_GLOBALS), and the locks' marks since 60 (SessionFile::LOCK_MARKS). A packet without the pickers' tail reads as one naming none.
+	inline std::vector<std::uint8_t> EncodeKeptWorldState(const WorldState& a_msg, bool a_globals, bool a_pickers, bool a_marks)
 	{
-		return detail::EncodeWorldState(a_msg, a_globals, a_pickers);
+		return detail::EncodeWorldState(a_msg, a_globals, a_pickers, a_marks);
 	}
 
 	inline std::optional<WorldState> DecodeWorldState(std::span<const std::uint8_t> a_data)
 	{
-		return detail::DecodeWorldState(a_data, true, false);
+		return detail::DecodeWorldState(a_data, true, false, true);
 	}
 
-	inline std::optional<WorldState> DecodeKeptWorldState(std::span<const std::uint8_t> a_data, bool a_globals, bool a_pickers)
+	inline std::optional<WorldState> DecodeKeptWorldState(std::span<const std::uint8_t> a_data, bool a_globals, bool a_pickers, bool a_marks)
 	{
-		return detail::DecodeWorldState(a_data, a_globals, a_pickers);
+		return detail::DecodeWorldState(a_data, a_globals, a_pickers, a_marks);
 	}
 
-	inline std::vector<std::uint8_t> detail::EncodeWorldState(const WorldState& a_msg, bool a_globals, bool a_pickers)
+	inline std::vector<std::uint8_t> detail::EncodeWorldState(const WorldState& a_msg, bool a_globals, bool a_pickers, bool a_marks)
 	{
 		Writer w{ MessageType::kWorldState };
 		const auto writeIds = [&](const std::vector<std::uint32_t>& a_ids) {
@@ -10171,6 +10195,16 @@ namespace Protocol
 				}
 			}
 		}
+		if (a_marks) {
+			const auto marked = [](const RefState& a_state) { return a_state.mark != RefState::kPlain; };
+			w.U32(static_cast<std::uint32_t>(std::count_if(a_msg.refStates.begin(), a_msg.refStates.begin() + static_cast<std::ptrdiff_t>(states), marked)));
+			for (std::size_t i = 0; i < states; ++i) {
+				if (marked(a_msg.refStates[i])) {
+					w.U32(static_cast<std::uint32_t>(i));
+					w.U8(a_msg.refStates[i].mark);
+				}
+			}
+		}
 		if (a_pickers) {
 			const auto picked = (std::min)(a_msg.pickedUp.size(), MAX_WORLD_STATE_ACTORS);
 			const auto count = a_msg.pickers.empty() ? 0 : picked;
@@ -10182,7 +10216,7 @@ namespace Protocol
 		return w.Data();
 	}
 
-	inline std::optional<WorldState> detail::DecodeWorldState(std::span<const std::uint8_t> a_data, bool a_globals, bool a_pickers)
+	inline std::optional<WorldState> detail::DecodeWorldState(std::span<const std::uint8_t> a_data, bool a_globals, bool a_pickers, bool a_marks)
 	{
 		Reader r{ a_data };
 		r.Type();
@@ -10252,6 +10286,23 @@ namespace Protocol
 				if (!r.Ok() || index >= quests || (i > 0 && index <= last) || !ReadStageGlobals(r, msg.questStages[index].globals) || msg.questStages[index].globals.empty()) {
 					return std::nullopt;
 				}
+				last = index;
+			}
+		}
+		if (a_marks) {
+			const auto marked = r.U32();
+			if (!r.Ok() || marked > states) {
+				return std::nullopt;
+			}
+			std::uint32_t last = 0;
+			for (std::uint32_t i = 0; i < marked; ++i) {
+				// Each state once, in order, with a mark (a plain one isn't listed).
+				const auto index = r.U32();
+				const auto mark = r.U8();
+				if (!r.Ok() || index >= states || (i > 0 && index <= last) || mark == RefState::kPlain || mark > RefState::kWentBack) {
+					return std::nullopt;
+				}
+				msg.refStates[index].mark = mark;
 				last = index;
 			}
 		}

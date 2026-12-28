@@ -51,6 +51,7 @@
 #include "game/PlannedQuests.h"
 #include "game/StoryShare.h"
 #include "game/SessionDeaths.h"
+#include "game/WentBack.h"
 #include "game/StartHold.h"
 #include "game/StartHolds.h"
 #include "game/NpcHold.h"
@@ -314,6 +315,10 @@ namespace WorldSync
 		constexpr float                                        CORPSE_SLACK = 96.0f;  // a corpse this close to where it fell for the reporter stays put
 		constexpr float                                        ACTIVATION_REACH = 1500.0f;  // a button is pressed from arm's length; this allows for lag and a stand-in that is a step behind
 		std::unordered_map<std::uint32_t, Protocol::RefState> pendingRefStates;
+		// Locks the session went back to, not on again here yet (WentBack::Locks).
+		WentBack::Locks                                       wentBackLocks;
+		Clock::time_point                                     nextWentBackLook{};
+		std::uint32_t                                         wentBackLocked = 0;
 		DoorShare::Book                                        refBook;      // what the session last said of each door: a world state's repeats aren't applied again
 		DoorShare::Refused                                     refusedStates;  // friends' live reports refused as they came, offered again (Frame)
 		std::uint32_t                                          refStatesRetaken = 0;  // ... taken later, their stand-in near by then
@@ -1342,6 +1347,10 @@ namespace WorldSync
 		Clock::time_point nextRaiseLook{};
 		std::uint32_t     raisesLeft = 0;  // copies of story characters left as they lie (CopyRevive::Facts::story), each logged once
 		std::unordered_set<std::uint32_t> raisesLeftLogged;
+		// Who the session had dead before our link last went, and whether one of them, a character of a story, was since heard
+		// alive and left lying here (TakeStoryBodyLeft): the session went back, and our game can't follow it there.
+		std::unordered_set<std::uint32_t> deadBefore;
+		bool                              storyBodyLeft = false;
 		std::unordered_set<std::uint32_t> raisesHeldLogged;  // copies whose raise waited for our player's menu on them, logged once
 		// The reference our player's container menu is open on (Equipment's ContainerMenu hook, OnMenuShown), 0 when it
 		// closes or before the main thread has read the handle: a copy lying dead is not raised while looted (RaiseCopies).
@@ -1471,6 +1480,7 @@ namespace WorldSync
 				}
 				if (story && lies && !dead.Contains(id) && raisesLeftLogged.insert(id).second) {
 					++raisesLeft;
+					storyBodyLeft = storyBodyLeft || deadBefore.contains(id);
 					REX::INFO("WorldSync: our copy of {:08X} lies dead while player {}'s game has it alive; a character of a story, it is left as it lies", id, NpcSync::Owner(id));
 				}
 				if (verdict == CopyRevive::Verdict::kRaise && ashed) {
@@ -3531,13 +3541,16 @@ namespace WorldSync
 					++(look.near ? reportsPaced : reportsHeld);
 				}
 				break;
-			case DoorShare::Look::kSend:
+			case DoorShare::Look::kSend: {
+				Protocol::RefState report = *state;
+				report.mark = DoorShare::MarkOf(a_entry.lastSent, *state);
+				wentBackLocks.Drop(a_id);
 				a_entry.lastSent = *state;
 				a_entry.held = false;
 				a_entry.used = false;
 				a_entry.pace.Spend(a_now);
 				refBook.Sent(*state);
-				Queue(Protocol::Encode(*state, Protocol::MessageType::kReportRefState));
+				Queue(Protocol::Encode(report, Protocol::MessageType::kReportRefState));
 				if (blocker) {
 					++blockersReported;
 					REX::INFO("WorldSync: invisible wall {:08X} is down here; said to the others", a_id);
@@ -3545,6 +3558,7 @@ namespace WorldSync
 					REX::INFO("WorldSync: gate {:08X} is open here, by this game's quest; said to the others", a_id);
 				}
 				break;
+			}
 			case DoorShare::Look::kNothing:
 				if (!look.changed) {
 					a_entry.held = false;  // what was held went back: nothing to say
@@ -4362,6 +4376,38 @@ namespace WorldSync
 			}
 		}
 
+		// The locks the session went back to, twice a second.
+		void LookAtWentBack(Clock::time_point a_now)
+		{
+			if (wentBackLocks.Empty() || a_now < nextWentBackLook) {
+				return;
+			}
+			nextWentBackLook = a_now + DoorShare::POLL_INTERVAL;
+			const auto due = wentBackLocks.Due([&](std::uint32_t a_id) {
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
+				const auto cell = ref ? ref->GetParentCell() : nullptr;
+				const auto base = ref ? ref->GetObjectReference() : nullptr;
+				const auto state = ReadRefState(ref, false);
+				return WentBack::Locks::Look{ .here = state && cell && cell->IsAttached(),
+					.door = base && base->Is(RE::ENUM_FORM_ID::kDOOR),
+					.open = state && state->open == Protocol::RefState::kYes,
+					.settled = a_now - applyingSince >= DoorShare::LOAD_SETTLE };
+			});
+			for (const auto& state : due) {
+				(void)TryApplyRefState(state, true);  // (here: nothing to wait for)
+				const auto now = ReadRefState(SaveGuard::LookUp<RE::TESObjectREFR>(state.refId), false);
+				// What it reads now is where it stands, no change of ours to tell.
+				if (const auto it = watched.find(state.refId); it != watched.end() && now) {
+					it->second.lastSent = *now;
+					it->second.held = false;
+					it->second.used = false;
+				}
+				const bool on = now && now->locked == Protocol::RefState::kYes;
+				wentBackLocked += on;
+				REX::INFO("WorldSync: {:08X} {} (the session went back to before it was opened)", state.refId, on ? "is locked again" : "stays unlocked: our player couldn't open it again, or it has no lock here");
+			}
+		}
+
 		// Every reference something waits for.
 		std::vector<std::uint32_t> WaitingIds()
 		{
@@ -4606,6 +4652,14 @@ namespace WorldSync
 			if (!refBook.Take(a_state)) {
 				return;
 			}
+			// The session went back to before this lock was opened: put on by its own rules (LookAtWentBack), as a door could shut
+			// our player in. Our watcher's book of it stays until then, so its being open is no news of ours.
+			if (a_state.mark == Protocol::RefState::kWentBack) {
+				pendingRefStates.erase(a_state.refId);
+				wentBackLocks.Told(a_state);
+				return;
+			}
+			wentBackLocks.Drop(a_state.refId);
 			// So our own watcher doesn't report this change back, nor what the state leaves out (DoorShare::Heard).
 			if (const auto it = watched.find(a_state.refId); it != watched.end()) {
 				const auto                ours = ReadRefState(SaveGuard::LookUp<RE::TESObjectREFR>(a_state.refId), !it->second.quiet);
@@ -5487,6 +5541,7 @@ namespace WorldSync
 		}
 		if (inWorld) {
 			LookAtStartHolds(now);
+			LookAtWentBack(now);
 		}
 		if (inWorld && anyWaiting) {
 			retryUs = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - started).count();
@@ -5631,6 +5686,11 @@ namespace WorldSync
 		return std::exchange(outgoing, {});
 	}
 
+	bool TakeStoryBodyLeft()
+	{
+		return std::exchange(storyBodyLeft, false);
+	}
+
 	void Reset()
 	{
 		Lifts::Reset();
@@ -5644,6 +5704,10 @@ namespace WorldSync
 			StartHolds::Forget();
 			(void)protectionLifts.TakeAll();
 		}
+		if (dead.Size() != 0) {
+			deadBefore = dead.All();
+		}
+		storyBodyLeft = false;
 		dead.Reset(Clock::now());
 		raises.Clear();
 		standUps.Clear();
@@ -5676,6 +5740,8 @@ namespace WorldSync
 		recentActivations.clear();
 		watched.clear();
 		pendingRefStates.clear();
+		wentBackLocks.Clear();
+		nextWentBackLook = {};
 		refBook.Clear();
 		refusedStates.Clear();
 		opensShared.clear();
@@ -5786,7 +5852,7 @@ namespace WorldSync
 			   dead.Revived(), dead.Corrected(), killsRetried, killsAgain, killsGivenUp, killGhostWaits, protectionsLifted, protectionsKept, dead.Settled(Clock::now()), counts.strays, counts.skips, counts.skipped, downNotDead, essentialHolds, healthShare.Shared(), healthShare.Firsts(), healthDropped, damageReported, damageApplied, damageIgnored,
 			   heldDamage.Size(), damageLate, heldDamage.Expired(), damageDropped, damageAnswered, damageRefusedHere, damageAnsweredInPause, scriptDoorsSent, scriptDoorsSet, scriptDoorsGaveUp,
 			   scriptDoors.PendingCount(), gatesSet, gateReportsHeld, gatePressesLeft, gatesApplied.Size(), npcDoorsWatched) +
-		       std::format(" polledDoors={}/{} doorsFound={}/{} reportsHeld={} reportsPaced={} unlocksKept={} pressesUnsaid={} doorPollUs={}/{} doorBudgetHits={}", doorsPolled, loadedDoors.size(), doorsFound, doorWalk.Passes(), reportsHeld, reportsPaced, unlocksKept, pressesUnsaid, doorPollUs, doorPollUsMax, doorBudgetHits) +
+		       std::format(" polledDoors={}/{} doorsFound={}/{} reportsHeld={} reportsPaced={} unlocksKept={} pressesUnsaid={} wentBackLocks={}/{} doorPollUs={}/{} doorBudgetHits={}", doorsPolled, loadedDoors.size(), doorsFound, doorWalk.Passes(), reportsHeld, reportsPaced, unlocksKept, pressesUnsaid, wentBackLocked, wentBackLocks.Size(), doorPollUs, doorPollUsMax, doorBudgetHits) +
 		       std::format(" deathsNotTaken={} copiesRaised={}/{}/{} raisesHeld={}/{} ashRaised={} healthRestored={}", dead.NotTaken(), raises.Raised(), raises.GaveUp(), raisesLeft, raises.HeldUnheard(), raises.HeldInMenu(), ashRaised, healthRestored) +
 		       std::format(" friendsKills={} refusedDoors={}/{}/{}", friendsKills, refusedStates.Size(), refStatesRetaken, refusedStates.Expired()) +
 		       std::format(" ambush={}/{}/{}/{}/{}", ambushOpensSent, ambushClosesSent, ambushOpened, ambushReset, ambushRefused) +
