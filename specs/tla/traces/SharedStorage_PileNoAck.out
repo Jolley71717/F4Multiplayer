@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 119 and seed -5007963824885108068 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 11016] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 70 and seed -257936912641841258 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 18308] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/git/F4Multiplayer-storage/specs/tla/SharedStorage.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/Sequences.tla
@@ -12,33 +12,36 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module SharedStorage
-Starting... (2026-12-28 14:20:20)
+Starting... (2026-12-28 14:36:13)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 14:20:21.
-Progress(21) at 2026-12-28 14:20:24: 72,227 states generated (72,227 s/min), 25,132 distinct states found (25,132 ds/min), 3,240 states left on queue.
+Finished computing initial states: 1 distinct state generated at 2026-12-28 14:36:13.
+Progress(17) at 2026-12-28 14:36:16: 45,052 states generated (45,052 s/min), 15,596 distinct states found (15,596 ds/min), 2,955 states left on queue.
 Error: Invariant NoUncountedDupeAtRest is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
-/\ nDrops = 0
-/\ logged = 0
-/\ fresh = TRUE
-/\ hinv = 0
-/\ pile = [ leaving |-> {},
+/\ rev = << >>
+/\ nMoves = 0
+/\ nViews = 0
+/\ wAsked = (h :> 1 @@ a :> 1)
+/\ nDisc = 0
+/\ hListed = TRUE
+/\ sIn = (h :> TRUE @@ a :> TRUE)
+/\ c2s = (h :> <<>> @@ a :> <<>>)
+/\ s2c = (h :> <<>> @@ a :> <<>>)
+/\ pile = [ from |-> << >>,
+  leaving |-> {},
   on |-> TRUE,
-  share |-> (h :> 1 @@ a :> 0),
+  share |-> (h :> 1 @@ a :> 0 @@ NoP :> 0),
   pending |-> {},
   debt |-> << >>,
-  nsw |-> 0 ]
-/\ lastViewed = {}
-/\ log = <<>>
-/\ viewers = {}
-/\ nDisc = 0
+  nsw |-> 0,
+  hundo |-> {},
+  st |-> "up",
+  stops |-> 0,
+  here |-> {},
+  cut |-> FALSE ]
 /\ shorts = {}
-/\ hAsking = FALSE
-/\ nViews = 0
-/\ settled = (h :> TRUE @@ a :> TRUE)
-/\ rev = << >>
-/\ hSave = [inv |-> 0, next |-> 0, c |-> 1]
+/\ fresh = TRUE
 /\ fr = ( a :>
       [ asked |-> 1,
         inv |-> 0,
@@ -76,21 +79,23 @@ State 1: <Initial predicate>
         lost |-> FALSE,
         used |-> 0,
         snd |-> <<>> ] )
-/\ nSaves = 0
-/\ wAsked = (h :> 1 @@ a :> 1)
-/\ hc = 1
-/\ sIn = (h :> TRUE @@ a :> TRUE)
-/\ c2s = (h :> <<>> @@ a :> <<>>)
-/\ nLoads = 0
-/\ s2c = (h :> <<>> @@ a :> <<>>)
+/\ lastViewed = {}
 /\ hNext = 0
-/\ nMoves = 0
+/\ hc = 1
+/\ hSave = [inv |-> 0, next |-> 0, c |-> 1]
+/\ hAsking = FALSE
 /\ held = 1
-/\ hListed = TRUE
+/\ settled = (h :> TRUE @@ a :> TRUE)
+/\ logged = 0
+/\ hinv = 0
+/\ nDrops = 0
+/\ nLoads = 0
+/\ nSaves = 0
+/\ log = <<>>
+/\ viewers = {}
 
-State 2: <HostMove line 198, col 5 to line 203, col 108 of module SharedStorage>
-/\ hinv = 1
-/\ hc = 0
+State 2: <HostMove line 210, col 5 to line 215, col 108 of module SharedStorage>
+/\ nMoves = 1
 /\ c2s = ( h :>
       << [ a |-> 0,
            r |-> "",
@@ -103,10 +108,33 @@ State 2: <HostMove line 198, col 5 to line 203, col 108 of module SharedStorage>
            ls |-> {},
            sq |-> <<>> ] >> @@
   a :> <<>> )
-/\ nMoves = 1
+/\ hc = 0
+/\ hinv = 1
 
-State 3: <FOpen line 387, col 5 to line 392, col 82 of module SharedStorage>
+State 3: <FOpen line 403, col 5 to line 408, col 82 of module SharedStorage>
 /\ nViews = 1
+/\ c2s = ( h :>
+      << [ a |-> 0,
+           r |-> "",
+           b |-> 0,
+           d |-> -1,
+           t |-> "move",
+           i |-> 0,
+           p |-> NoP,
+           w |-> 0,
+           ls |-> {},
+           sq |-> <<>> ] >> @@
+  a :>
+      << [ a |-> 1,
+           r |-> "",
+           b |-> 0,
+           d |-> 0,
+           t |-> "view",
+           i |-> 0,
+           p |-> NoP,
+           w |-> 0,
+           ls |-> {},
+           sq |-> <<>> ] >> )
 /\ fr = ( a :>
       [ asked |-> 1,
         inv |-> 0,
@@ -144,37 +172,8 @@ State 3: <FOpen line 387, col 5 to line 392, col 82 of module SharedStorage>
         lost |-> FALSE,
         used |-> 0,
         snd |-> <<>> ] )
-/\ c2s = ( h :>
-      << [ a |-> 0,
-           r |-> "",
-           b |-> 0,
-           d |-> -1,
-           t |-> "move",
-           i |-> 0,
-           p |-> NoP,
-           w |-> 0,
-           ls |-> {},
-           sq |-> <<>> ] >> @@
-  a :>
-      << [ a |-> 1,
-           r |-> "",
-           b |-> 0,
-           d |-> 0,
-           t |-> "view",
-           i |-> 0,
-           p |-> NoP,
-           w |-> 0,
-           ls |-> {},
-           sq |-> <<>> ] >> )
 
-State 4: <SrvRecv line 575, col 5 to line 660, col 72 of module SharedStorage>
-/\ pile = [ leaving |-> {},
-  on |-> TRUE,
-  share |-> (h :> 0 @@ a :> 0),
-  pending |-> {},
-  debt |-> << >>,
-  nsw |-> 0 ]
-/\ log = <<[k |-> "", d |-> -1, p |-> h, w |-> 0]>>
+State 4: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
 /\ c2s = ( h :> <<>> @@
   a :>
       << [ a |-> 1,
@@ -209,9 +208,22 @@ State 4: <SrvRecv line 575, col 5 to line 660, col 72 of module SharedStorage>
            w |-> 0,
            ls |-> {},
            sq |-> <<>> ] >> )
+/\ pile = [ from |-> (0 :> (h :> 1 @@ a :> 0 @@ NoP :> 0)),
+  leaving |-> {},
+  on |-> TRUE,
+  share |-> (h :> 0 @@ a :> 0 @@ NoP :> 0),
+  pending |-> {},
+  debt |-> << >>,
+  nsw |-> 0,
+  hundo |-> {},
+  st |-> "up",
+  stops |-> 0,
+  here |-> {},
+  cut |-> FALSE ]
 /\ held = 0
+/\ log = <<[k |-> "", d |-> -1, p |-> h, w |-> 0]>>
 
-State 5: <HostRecv line 227, col 5 to line 237, col 56 of module SharedStorage>
+State 5: <HostRecv line 239, col 5 to line 249, col 56 of module SharedStorage>
 /\ s2c = ( h :> <<>> @@
   a :>
       << [ a |-> 0,
@@ -226,34 +238,8 @@ State 5: <HostRecv line 227, col 5 to line 237, col 56 of module SharedStorage>
            sq |-> <<>> ] >> )
 /\ hNext = 1
 
-State 6: <SrvRecv line 575, col 5 to line 660, col 72 of module SharedStorage>
-/\ lastViewed = {a}
-/\ viewers = {a}
-/\ c2s = (h :> <<>> @@ a :> <<>>)
-/\ s2c = ( h :> <<>> @@
-  a :>
-      << [ a |-> 0,
-           r |-> "",
-           b |-> 0,
-           d |-> -1,
-           t |-> "chg",
-           i |-> 0,
-           p |-> h,
-           w |-> 0,
-           ls |-> {},
-           sq |-> <<>> ],
-         [ a |-> 1,
-           r |-> "",
-           b |-> 0,
-           d |-> 0,
-           t |-> "contents",
-           i |-> 0,
-           p |-> NoP,
-           w |-> 0,
-           ls |-> {},
-           sq |-> <<>> ] >> )
-
-State 7: <FRecv line 356, col 5 to line 382, col 49 of module SharedStorage>
+State 6: <FRecv line 371, col 5 to line 398, col 49 of module SharedStorage>
+/\ s2c = (h :> <<>> @@ a :> <<>>)
 /\ fr = ( a :>
       [ asked |-> 1,
         inv |-> 0,
@@ -291,6 +277,9 @@ State 7: <FRecv line 356, col 5 to line 382, col 49 of module SharedStorage>
         lost |-> FALSE,
         used |-> 0,
         snd |-> <<>> ] )
+
+State 7: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
+/\ c2s = (h :> <<>> @@ a :> <<>>)
 /\ s2c = ( h :> <<>> @@
   a :>
       << [ a |-> 1,
@@ -303,8 +292,23 @@ State 7: <FRecv line 356, col 5 to line 382, col 49 of module SharedStorage>
            w |-> 0,
            ls |-> {},
            sq |-> <<>> ] >> )
+/\ lastViewed = {a}
+/\ viewers = {a}
 
-State 8: <FRecv line 356, col 5 to line 382, col 49 of module SharedStorage>
+State 8: <FRecv line 371, col 5 to line 398, col 49 of module SharedStorage>
+/\ c2s = ( h :> <<>> @@
+  a :>
+      << [ a |-> 0,
+           r |-> "merge",
+           b |-> 0,
+           d |-> 1,
+           t |-> "move",
+           i |-> 0,
+           p |-> NoP,
+           w |-> 0,
+           ls |-> {},
+           sq |-> <<>> ] >> )
+/\ s2c = (h :> <<>> @@ a :> <<>>)
 /\ fr = ( a :>
       [ asked |-> 1,
         inv |-> 0,
@@ -323,7 +327,7 @@ State 8: <FRecv line 356, col 5 to line 382, col 49 of module SharedStorage>
         vopen |-> TRUE,
         vfrom |-> 1,
         flights |->
-            <<[k |-> "merge", d |-> 1, w |-> 0, rs |-> FALSE, st |-> FALSE]>>,
+            <<[k |-> "merge", d |-> 1, w |-> 0, st |-> FALSE, rs |-> FALSE]>>,
         reports |-> <<[k |-> "merge", d |-> 1, w |-> 0]>>,
         numbered |-> {},
         settling |-> FALSE,
@@ -343,59 +347,8 @@ State 8: <FRecv line 356, col 5 to line 382, col 49 of module SharedStorage>
         lost |-> FALSE,
         used |-> 0,
         snd |-> <<>> ] )
-/\ c2s = ( h :> <<>> @@
-  a :>
-      << [ a |-> 0,
-           r |-> "merge",
-           b |-> 0,
-           d |-> 1,
-           t |-> "move",
-           i |-> 0,
-           p |-> NoP,
-           w |-> 0,
-           ls |-> {},
-           sq |-> <<>> ] >> )
-/\ s2c = (h :> <<>> @@ a :> <<>>)
 
-State 9: <FLeave line 468, col 5 to line 471, col 54 of module SharedStorage>
-/\ fr = ( a :>
-      [ asked |-> 1,
-        inv |-> 0,
-        dup |-> 0,
-        own |-> 0,
-        gnd |-> 0,
-        next |-> 1,
-        lacks |-> {},
-        mz |-> {},
-        lacksFrom |-> 0,
-        leaving |-> TRUE,
-        leaves |-> 1,
-        left |-> FALSE,
-        copy |-> 0,
-        tc |-> 0,
-        vopen |-> FALSE,
-        vfrom |-> -1,
-        flights |->
-            <<[k |-> "merge", d |-> 1, w |-> 0, rs |-> FALSE, st |-> FALSE]>>,
-        reports |-> <<[k |-> "merge", d |-> 1, w |-> 0]>>,
-        numbered |-> {},
-        settling |-> FALSE,
-        rule |-> TRUE,
-        conn |-> "in",
-        wld |-> 0,
-        save |->
-            [ inv |-> 0,
-              dup |-> 0,
-              own |-> 1,
-              gnd |-> 0,
-              next |-> 0,
-              un |-> <<>>,
-              lacks |-> {},
-              mz |-> {},
-              lacksFrom |-> 0 ],
-        lost |-> FALSE,
-        used |-> 0,
-        snd |-> <<>> ] )
+State 9: <FLeave line 481, col 5 to line 484, col 54 of module SharedStorage>
 /\ c2s = ( h :> <<>> @@
   a :>
       << [ a |-> 0,
@@ -428,16 +381,46 @@ State 9: <FLeave line 468, col 5 to line 471, col 54 of module SharedStorage>
            w |-> 0,
            ls |-> {},
            sq |-> <<>> ] >> )
+/\ fr = ( a :>
+      [ asked |-> 1,
+        inv |-> 0,
+        dup |-> 0,
+        own |-> 0,
+        gnd |-> 0,
+        next |-> 1,
+        lacks |-> {},
+        mz |-> {},
+        lacksFrom |-> 0,
+        leaving |-> TRUE,
+        leaves |-> 1,
+        left |-> FALSE,
+        copy |-> 0,
+        tc |-> 0,
+        vopen |-> FALSE,
+        vfrom |-> -1,
+        flights |->
+            <<[k |-> "merge", d |-> 1, w |-> 0, st |-> FALSE, rs |-> FALSE]>>,
+        reports |-> <<[k |-> "merge", d |-> 1, w |-> 0]>>,
+        numbered |-> {},
+        settling |-> FALSE,
+        rule |-> TRUE,
+        conn |-> "in",
+        wld |-> 0,
+        save |->
+            [ inv |-> 0,
+              dup |-> 0,
+              own |-> 1,
+              gnd |-> 0,
+              next |-> 0,
+              un |-> <<>>,
+              lacks |-> {},
+              mz |-> {},
+              lacksFrom |-> 0 ],
+        lost |-> FALSE,
+        used |-> 0,
+        snd |-> <<>> ] )
 
-State 10: <SrvRecv line 575, col 5 to line 660, col 72 of module SharedStorage>
-/\ pile = [ leaving |-> {},
-  on |-> TRUE,
-  share |-> (h :> 0 @@ a :> 1),
-  pending |-> {},
-  debt |-> << >>,
-  nsw |-> 0 ]
-/\ log = << [k |-> "", d |-> -1, p |-> h, w |-> 0],
-   [k |-> "merge", d |-> 1, p |-> a, w |-> 0] >>
+State 10: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
 /\ c2s = ( h :> <<>> @@
   a :>
       << [ a |-> 0,
@@ -482,10 +465,23 @@ State 10: <SrvRecv line 575, col 5 to line 660, col 72 of module SharedStorage>
            w |-> 0,
            ls |-> {},
            sq |-> <<>> ] >> )
+/\ pile = [ from |-> (0 :> (h :> 1 @@ a :> 0 @@ NoP :> 0)),
+  leaving |-> {},
+  on |-> TRUE,
+  share |-> (h :> 0 @@ a :> 1 @@ NoP :> 0),
+  pending |-> {},
+  debt |-> << >>,
+  nsw |-> 0,
+  hundo |-> {},
+  st |-> "up",
+  stops |-> 0,
+  here |-> {},
+  cut |-> FALSE ]
 /\ held = 1
+/\ log = << [k |-> "", d |-> -1, p |-> h, w |-> 0],
+   [k |-> "merge", d |-> 1, p |-> a, w |-> 0] >>
 
-State 11: <HostRecv line 227, col 5 to line 237, col 56 of module SharedStorage>
-/\ hc = 1
+State 11: <HostRecv line 239, col 5 to line 249, col 56 of module SharedStorage>
 /\ s2c = ( h :> <<>> @@
   a :>
       << [ a |-> 0,
@@ -499,8 +495,10 @@ State 11: <HostRecv line 227, col 5 to line 237, col 56 of module SharedStorage>
            ls |-> {},
            sq |-> <<>> ] >> )
 /\ hNext = 2
+/\ hc = 1
 
-State 12: <FRecv line 356, col 5 to line 382, col 49 of module SharedStorage>
+State 12: <FRecv line 371, col 5 to line 398, col 49 of module SharedStorage>
+/\ s2c = (h :> <<>> @@ a :> <<>>)
 /\ fr = ( a :>
       [ asked |-> 1,
         inv |-> 0,
@@ -538,10 +536,8 @@ State 12: <FRecv line 356, col 5 to line 382, col 49 of module SharedStorage>
         lost |-> FALSE,
         used |-> 0,
         snd |-> <<>> ] )
-/\ s2c = (h :> <<>> @@ a :> <<>>)
 
-State 13: <SrvRecv line 575, col 5 to line 660, col 72 of module SharedStorage>
-/\ viewers = {}
+State 13: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
 /\ c2s = ( h :> <<>> @@
   a :>
       << [ a |-> 0,
@@ -554,44 +550,24 @@ State 13: <SrvRecv line 575, col 5 to line 660, col 72 of module SharedStorage>
            w |-> 0,
            ls |-> {},
            sq |-> <<>> ] >> )
+/\ viewers = {}
 
-State 14: <SrvRecv line 575, col 5 to line 660, col 72 of module SharedStorage>
-/\ pile = [ leaving |-> {a},
+State 14: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
+/\ c2s = (h :> <<>> @@ a :> <<>>)
+/\ pile = [ from |-> (0 :> (h :> 1 @@ a :> 0 @@ NoP :> 0)),
+  leaving |-> {a},
   on |-> TRUE,
-  share |-> (h :> 0 @@ a :> 1),
+  share |-> (h :> 0 @@ a :> 1 @@ NoP :> 0),
   pending |-> {},
   debt |-> << >>,
-  nsw |-> 0 ]
-/\ c2s = (h :> <<>> @@ a :> <<>>)
+  nsw |-> 0,
+  hundo |-> {},
+  st |-> "up",
+  stops |-> 0,
+  here |-> {},
+  cut |-> FALSE ]
 
-State 15: <HostMove line 198, col 5 to line 203, col 108 of module SharedStorage>
-/\ hinv = 2
-/\ hc = 0
-/\ c2s = ( h :>
-      << [ a |-> 0,
-           r |-> "",
-           b |-> 0,
-           d |-> -1,
-           t |-> "move",
-           i |-> 0,
-           p |-> NoP,
-           w |-> 0,
-           ls |-> {},
-           sq |-> <<>> ] >> @@
-  a :> <<>> )
-/\ nMoves = 2
-
-State 16: <SrvBack line 665, col 5 to line 670, col 120 of module SharedStorage>
-/\ pile = [ leaving |-> {a},
-  on |-> TRUE,
-  share |-> (h :> 0 @@ a :> 0),
-  pending |-> {2},
-  debt |-> << >>,
-  nsw |-> 0 ]
-/\ log = << [k |-> "", d |-> -1, p |-> h, w |-> 0],
-   [k |-> "merge", d |-> 1, p |-> a, w |-> 0],
-   [k |-> "back", d |-> -1, p |-> a, w |-> 0],
-   [k |-> "give", d |-> 1, p |-> a, w |-> 0] >>
+State 15: <SrvBack line 729, col 5 to line 734, col 120 of module SharedStorage>
 /\ s2c = ( h :>
       << [ a |-> 0,
            r |-> "back",
@@ -634,9 +610,43 @@ State 16: <SrvBack line 665, col 5 to line 670, col 120 of module SharedStorage>
            w |-> 0,
            ls |-> {},
            sq |-> <<>> ] >> )
+/\ pile = [ from |-> (0 :> (h :> 1 @@ a :> 0 @@ NoP :> 0)),
+  leaving |-> {a},
+  on |-> TRUE,
+  share |-> (h :> 0 @@ a :> 0 @@ NoP :> 0),
+  pending |-> {2},
+  debt |-> << >>,
+  nsw |-> 0,
+  hundo |-> {},
+  st |-> "up",
+  stops |-> 0,
+  here |-> {},
+  cut |-> FALSE ]
 /\ held = 0
+/\ log = << [k |-> "", d |-> -1, p |-> h, w |-> 0],
+   [k |-> "merge", d |-> 1, p |-> a, w |-> 0],
+   [k |-> "back", d |-> -1, p |-> a, w |-> 0],
+   [k |-> "give", d |-> 1, p |-> a, w |-> 0] >>
 
-State 17: <HostRecv line 227, col 5 to line 237, col 56 of module SharedStorage>
+State 16: <HostMove line 210, col 5 to line 215, col 108 of module SharedStorage>
+/\ nMoves = 2
+/\ c2s = ( h :>
+      << [ a |-> 0,
+           r |-> "",
+           b |-> 0,
+           d |-> -1,
+           t |-> "move",
+           i |-> 0,
+           p |-> NoP,
+           w |-> 0,
+           ls |-> {},
+           sq |-> <<>> ] >> @@
+  a :> <<>> )
+/\ hc = 0
+/\ hinv = 2
+
+State 17: <HostRecv line 239, col 5 to line 249, col 56 of module SharedStorage>
+/\ hListed = FALSE
 /\ c2s = ( h :>
       << [ a |-> 0,
            r |-> "",
@@ -702,9 +712,9 @@ State 17: <HostRecv line 227, col 5 to line 237, col 56 of module SharedStorage>
            ls |-> {},
            sq |-> <<>> ] >> )
 /\ hNext = 3
-/\ hListed = FALSE
 
-State 18: <HostList line 207, col 5 to line 210, col 81 of module SharedStorage>
+State 18: <HostList line 219, col 5 to line 222, col 81 of module SharedStorage>
+/\ hListed = TRUE
 /\ c2s = ( h :>
       << [ a |-> 0,
            r |-> "",
@@ -747,9 +757,8 @@ State 18: <HostList line 207, col 5 to line 210, col 81 of module SharedStorage>
            ls |-> {},
            sq |-> <<>> ] >> @@
   a :> <<>> )
-/\ hListed = TRUE
 
-State 19: <HostRecv line 227, col 5 to line 237, col 56 of module SharedStorage>
+State 19: <HostRecv line 239, col 5 to line 249, col 56 of module SharedStorage>
 /\ s2c = ( h :> <<>> @@
   a :>
       << [ a |-> 0,
@@ -774,7 +783,19 @@ State 19: <HostRecv line 227, col 5 to line 237, col 56 of module SharedStorage>
            sq |-> <<>> ] >> )
 /\ hNext = 4
 
-State 20: <FRecv line 356, col 5 to line 382, col 49 of module SharedStorage>
+State 20: <FRecv line 371, col 5 to line 398, col 49 of module SharedStorage>
+/\ s2c = ( h :> <<>> @@
+  a :>
+      << [ a |-> 0,
+           r |-> "give",
+           b |-> 0,
+           d |-> 1,
+           t |-> "chg",
+           i |-> 3,
+           p |-> a,
+           w |-> 0,
+           ls |-> {},
+           sq |-> <<>> ] >> )
 /\ fr = ( a :>
       [ asked |-> 1,
         inv |-> 0,
@@ -812,20 +833,9 @@ State 20: <FRecv line 356, col 5 to line 382, col 49 of module SharedStorage>
         lost |-> FALSE,
         used |-> 0,
         snd |-> <<>> ] )
-/\ s2c = ( h :> <<>> @@
-  a :>
-      << [ a |-> 0,
-           r |-> "give",
-           b |-> 0,
-           d |-> 1,
-           t |-> "chg",
-           i |-> 3,
-           p |-> a,
-           w |-> 0,
-           ls |-> {},
-           sq |-> <<>> ] >> )
 
-State 21: <FRecv line 356, col 5 to line 382, col 49 of module SharedStorage>
+State 21: <FRecv line 371, col 5 to line 398, col 49 of module SharedStorage>
+/\ s2c = (h :> <<>> @@ a :> <<>>)
 /\ fr = ( a :>
       [ asked |-> 1,
         inv |-> 0,
@@ -863,14 +873,8 @@ State 21: <FRecv line 356, col 5 to line 382, col 49 of module SharedStorage>
         lost |-> FALSE,
         used |-> 0,
         snd |-> <<>> ] )
-/\ s2c = (h :> <<>> @@ a :> <<>>)
 
-State 22: <SrvRecv line 575, col 5 to line 660, col 72 of module SharedStorage>
-/\ log = << [k |-> "", d |-> -1, p |-> h, w |-> 0],
-   [k |-> "merge", d |-> 1, p |-> a, w |-> 0],
-   [k |-> "back", d |-> -1, p |-> a, w |-> 0],
-   [k |-> "give", d |-> 1, p |-> a, w |-> 0],
-   [k |-> "", d |-> -1, p |-> h, w |-> 0] >>
+State 22: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
 /\ c2s = ( h :>
       << [ a |-> 1,
            r |-> "",
@@ -925,9 +929,28 @@ State 22: <SrvRecv line 575, col 5 to line 660, col 72 of module SharedStorage>
            w |-> 0,
            ls |-> {},
            sq |-> <<>> ] >> )
+/\ pile = [ from |->
+      ( 0 :> (h :> 1 @@ a :> 0 @@ NoP :> 0) @@
+        4 :> (h :> 0 @@ a :> 0 @@ NoP :> 0) ),
+  leaving |-> {a},
+  on |-> TRUE,
+  share |-> (h :> 0 @@ a :> 0 @@ NoP :> 0),
+  pending |-> {2},
+  debt |-> << >>,
+  nsw |-> 0,
+  hundo |-> {},
+  st |-> "up",
+  stops |-> 0,
+  here |-> {},
+  cut |-> FALSE ]
 /\ held = -1
+/\ log = << [k |-> "", d |-> -1, p |-> h, w |-> 0],
+   [k |-> "merge", d |-> 1, p |-> a, w |-> 0],
+   [k |-> "back", d |-> -1, p |-> a, w |-> 0],
+   [k |-> "give", d |-> 1, p |-> a, w |-> 0],
+   [k |-> "", d |-> -1, p |-> h, w |-> 0] >>
 
-State 23: <HostRecv line 227, col 5 to line 237, col 56 of module SharedStorage>
+State 23: <HostRecv line 239, col 5 to line 249, col 56 of module SharedStorage>
 /\ s2c = ( h :> <<>> @@
   a :>
       << [ a |-> 0,
@@ -942,58 +965,8 @@ State 23: <HostRecv line 227, col 5 to line 237, col 56 of module SharedStorage>
            sq |-> <<>> ] >> )
 /\ hNext = 5
 
-State 24: <SrvRecv line 575, col 5 to line 660, col 72 of module SharedStorage>
-/\ log = << [k |-> "", d |-> -1, p |-> h, w |-> 0],
-   [k |-> "merge", d |-> 1, p |-> a, w |-> 0],
-   [k |-> "back", d |-> 0, p |-> a, w |-> 0],
-   [k |-> "give", d |-> 1, p |-> a, w |-> 0],
-   [k |-> "", d |-> -1, p |-> h, w |-> 0] >>
-/\ shorts = {2}
-/\ c2s = ( h :>
-      << [ a |-> 0,
-           r |-> "",
-           b |-> 0,
-           d |-> 0,
-           t |-> "ack",
-           i |-> 2,
-           p |-> NoP,
-           w |-> 0,
-           ls |-> {},
-           sq |-> <<>> ],
-         [ a |-> 3,
-           r |-> "",
-           b |-> 0,
-           d |-> 0,
-           t |-> "list",
-           i |-> 0,
-           p |-> NoP,
-           w |-> 0,
-           ls |-> {},
-           sq |-> <<>> ] >> @@
-  a :> <<>> )
-/\ held = 0
-
-State 25: <SrvRecv line 575, col 5 to line 660, col 72 of module SharedStorage>
-/\ pile = [ leaving |-> {a},
-  on |-> TRUE,
-  share |-> (h :> 0 @@ a :> 0),
-  pending |-> {},
-  debt |-> << >>,
-  nsw |-> 0 ]
-/\ c2s = ( h :>
-      << [ a |-> 3,
-           r |-> "",
-           b |-> 0,
-           d |-> 0,
-           t |-> "list",
-           i |-> 0,
-           p |-> NoP,
-           w |-> 0,
-           ls |-> {},
-           sq |-> <<>> ] >> @@
-  a :> <<>> )
-
-State 26: <FRecv line 356, col 5 to line 382, col 49 of module SharedStorage>
+State 24: <FRecv line 371, col 5 to line 398, col 49 of module SharedStorage>
+/\ s2c = (h :> <<>> @@ a :> <<>>)
 /\ fr = ( a :>
       [ asked |-> 1,
         inv |-> 0,
@@ -1031,15 +1004,81 @@ State 26: <FRecv line 356, col 5 to line 382, col 49 of module SharedStorage>
         lost |-> FALSE,
         used |-> 0,
         snd |-> <<>> ] )
-/\ s2c = (h :> <<>> @@ a :> <<>>)
 
-State 27: <SrvBye line 673, col 5 to line 682, col 117 of module SharedStorage>
-/\ pile = [ leaving |-> {},
+State 25: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
+/\ c2s = ( h :>
+      << [ a |-> 0,
+           r |-> "",
+           b |-> 0,
+           d |-> 0,
+           t |-> "ack",
+           i |-> 2,
+           p |-> NoP,
+           w |-> 0,
+           ls |-> {},
+           sq |-> <<>> ],
+         [ a |-> 3,
+           r |-> "",
+           b |-> 0,
+           d |-> 0,
+           t |-> "list",
+           i |-> 0,
+           p |-> NoP,
+           w |-> 0,
+           ls |-> {},
+           sq |-> <<>> ] >> @@
+  a :> <<>> )
+/\ pile = [ from |->
+      ( 0 :> (h :> 1 @@ a :> 0 @@ NoP :> 0) @@
+        4 :> (h :> 0 @@ a :> 1 @@ NoP :> 0) ),
+  leaving |-> {a},
   on |-> TRUE,
-  share |-> (h :> 0 @@ a :> 0),
+  share |-> (h :> 0 @@ a :> 0 @@ NoP :> 0),
+  pending |-> {2},
+  debt |-> << >>,
+  nsw |-> 0,
+  hundo |-> {},
+  st |-> "up",
+  stops |-> 0,
+  here |-> {},
+  cut |-> FALSE ]
+/\ shorts = {2}
+/\ held = 0
+/\ log = << [k |-> "", d |-> -1, p |-> h, w |-> 0],
+   [k |-> "merge", d |-> 1, p |-> a, w |-> 0],
+   [k |-> "back", d |-> 0, p |-> a, w |-> 0],
+   [k |-> "give", d |-> 1, p |-> a, w |-> 0],
+   [k |-> "", d |-> -1, p |-> h, w |-> 0] >>
+
+State 26: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
+/\ c2s = ( h :>
+      << [ a |-> 3,
+           r |-> "",
+           b |-> 0,
+           d |-> 0,
+           t |-> "list",
+           i |-> 0,
+           p |-> NoP,
+           w |-> 0,
+           ls |-> {},
+           sq |-> <<>> ] >> @@
+  a :> <<>> )
+/\ pile = [ from |->
+      ( 0 :> (h :> 1 @@ a :> 0 @@ NoP :> 0) @@
+        4 :> (h :> 0 @@ a :> 1 @@ NoP :> 0) ),
+  leaving |-> {a},
+  on |-> TRUE,
+  share |-> (h :> 0 @@ a :> 0 @@ NoP :> 0),
   pending |-> {},
   debt |-> << >>,
-  nsw |-> 0 ]
+  nsw |-> 0,
+  hundo |-> {},
+  st |-> "up",
+  stops |-> 0,
+  here |-> {},
+  cut |-> FALSE ]
+
+State 27: <SrvBye line 737, col 5 to line 746, col 117 of module SharedStorage>
 /\ sIn = (h :> TRUE @@ a :> FALSE)
 /\ s2c = ( h :> <<>> @@
   a :>
@@ -1053,8 +1092,50 @@ State 27: <SrvBye line 673, col 5 to line 682, col 117 of module SharedStorage>
            w |-> 0,
            ls |-> {},
            sq |-> <<>> ] >> )
+/\ pile = [ from |->
+      ( 0 :> (h :> 1 @@ a :> 0 @@ NoP :> 0) @@
+        4 :> (h :> 0 @@ a :> 1 @@ NoP :> 0) ),
+  leaving |-> {},
+  on |-> TRUE,
+  share |-> (h :> 0 @@ a :> 0 @@ NoP :> 0),
+  pending |-> {},
+  debt |-> << >>,
+  nsw |-> 0,
+  hundo |-> {},
+  st |-> "up",
+  stops |-> 0,
+  here |-> {},
+  cut |-> FALSE ]
 
-State 28: <FRecv line 356, col 5 to line 382, col 49 of module SharedStorage>
+State 28: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
+/\ c2s = (h :> <<>> @@ a :> <<>>)
+
+State 29: <FRecv line 371, col 5 to line 398, col 49 of module SharedStorage>
+/\ rev = << >>
+/\ nMoves = 2
+/\ nViews = 1
+/\ wAsked = (h :> 1 @@ a :> 1)
+/\ nDisc = 0
+/\ hListed = TRUE
+/\ sIn = (h :> TRUE @@ a :> FALSE)
+/\ c2s = (h :> <<>> @@ a :> <<>>)
+/\ s2c = (h :> <<>> @@ a :> <<>>)
+/\ pile = [ from |->
+      ( 0 :> (h :> 1 @@ a :> 0 @@ NoP :> 0) @@
+        4 :> (h :> 0 @@ a :> 1 @@ NoP :> 0) ),
+  leaving |-> {},
+  on |-> TRUE,
+  share |-> (h :> 0 @@ a :> 0 @@ NoP :> 0),
+  pending |-> {},
+  debt |-> << >>,
+  nsw |-> 0,
+  hundo |-> {},
+  st |-> "up",
+  stops |-> 0,
+  here |-> {},
+  cut |-> FALSE ]
+/\ shorts = {2}
+/\ fresh = TRUE
 /\ fr = ( a :>
       [ asked |-> 1,
         inv |-> 0,
@@ -1072,7 +1153,7 @@ State 28: <FRecv line 356, col 5 to line 382, col 49 of module SharedStorage>
         tc |-> 0,
         vopen |-> FALSE,
         vfrom |-> -1,
-        flights |-> <<>>,
+        flights |-> << >>,
         reports |-> <<>>,
         numbered |-> {},
         settling |-> FALSE,
@@ -1092,83 +1173,26 @@ State 28: <FRecv line 356, col 5 to line 382, col 49 of module SharedStorage>
         lost |-> FALSE,
         used |-> 0,
         snd |-> <<>> ] )
-/\ s2c = (h :> <<>> @@ a :> <<>>)
-
-State 29: <SrvRecv line 575, col 5 to line 660, col 72 of module SharedStorage>
-/\ nDrops = 0
-/\ logged = 0
-/\ fresh = TRUE
-/\ hinv = 2
-/\ pile = [ leaving |-> {},
-  on |-> TRUE,
-  share |-> (h :> 0 @@ a :> 0),
-  pending |-> {},
-  debt |-> << >>,
-  nsw |-> 0 ]
 /\ lastViewed = {a}
+/\ hNext = 5
+/\ hc = 0
+/\ hSave = [inv |-> 0, next |-> 0, c |-> 1]
+/\ hAsking = FALSE
+/\ held = 0
+/\ settled = (h :> TRUE @@ a :> TRUE)
+/\ logged = 0
+/\ hinv = 2
+/\ nDrops = 0
+/\ nLoads = 0
+/\ nSaves = 0
 /\ log = << [k |-> "", d |-> -1, p |-> h, w |-> 0],
    [k |-> "merge", d |-> 1, p |-> a, w |-> 0],
    [k |-> "back", d |-> 0, p |-> a, w |-> 0],
    [k |-> "give", d |-> 1, p |-> a, w |-> 0],
    [k |-> "", d |-> -1, p |-> h, w |-> 0] >>
 /\ viewers = {}
-/\ nDisc = 0
-/\ shorts = {2}
-/\ hAsking = FALSE
-/\ nViews = 1
-/\ settled = (h :> TRUE @@ a :> TRUE)
-/\ rev = << >>
-/\ hSave = [inv |-> 0, next |-> 0, c |-> 1]
-/\ fr = ( a :>
-      [ asked |-> 1,
-        inv |-> 0,
-        dup |-> 0,
-        own |-> 1,
-        gnd |-> 0,
-        next |-> 5,
-        lacks |-> {},
-        mz |-> {},
-        lacksFrom |-> 0,
-        leaving |-> FALSE,
-        leaves |-> 1,
-        left |-> TRUE,
-        copy |-> 0,
-        tc |-> 0,
-        vopen |-> FALSE,
-        vfrom |-> -1,
-        flights |-> <<>>,
-        reports |-> <<>>,
-        numbered |-> {},
-        settling |-> FALSE,
-        rule |-> FALSE,
-        conn |-> "out",
-        wld |-> 0,
-        save |->
-            [ inv |-> 0,
-              dup |-> 0,
-              own |-> 1,
-              gnd |-> 0,
-              next |-> 0,
-              un |-> <<>>,
-              lacks |-> {},
-              mz |-> {},
-              lacksFrom |-> 0 ],
-        lost |-> FALSE,
-        used |-> 0,
-        snd |-> <<>> ] )
-/\ nSaves = 0
-/\ wAsked = (h :> 1 @@ a :> 1)
-/\ hc = 0
-/\ sIn = (h :> TRUE @@ a :> FALSE)
-/\ c2s = (h :> <<>> @@ a :> <<>>)
-/\ nLoads = 0
-/\ s2c = (h :> <<>> @@ a :> <<>>)
-/\ hNext = 5
-/\ nMoves = 2
-/\ held = 0
-/\ hListed = TRUE
 
-145909 states generated, 51723 distinct states found, 2119 states left on queue.
+146314 states generated, 51878 distinct states found, 2104 states left on queue.
 The depth of the complete state graph search is 29.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 6 and the 95th percentile is 3).
-Finished in 05s at (2026-12-28 14:20:25)
+Finished in 06s at (2026-12-28 14:36:18)

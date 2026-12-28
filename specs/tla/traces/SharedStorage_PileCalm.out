@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 21 and seed -5235959077363666682 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 10177] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 14 and seed -4853309629998456920 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 17479] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/git/F4Multiplayer-storage/specs/tla/SharedStorage.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/Sequences.tla
@@ -12,9 +12,9 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module SharedStorage
-Starting... (2026-12-28 14:18:35)
+Starting... (2026-12-28 14:34:19)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 14:18:35.
+Finished computing initial states: 1 distinct state generated at 2026-12-28 14:34:19.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
@@ -22,4 +22,4 @@ Model checking completed. No error has been found.
 3955 states generated, 1891 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 32.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 5 and the 95th percentile is 3).
-Finished in 01s at (2026-12-28 14:18:36)
+Finished in 01s at (2026-12-28 14:34:20)

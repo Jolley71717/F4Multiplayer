@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 72 and seed 3552447001719800841 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 10273] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 116 and seed -3892713846317950426 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 17569] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/git/F4Multiplayer-storage/specs/tla/SharedStorage.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/Sequences.tla
@@ -12,16 +12,16 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module SharedStorage
-Starting... (2026-12-28 14:18:44)
+Starting... (2026-12-28 14:34:28)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 14:18:44.
-Progress(17) at 2026-12-28 14:18:47: 75,080 states generated (75,080 s/min), 27,748 distinct states found (27,748 ds/min), 5,537 states left on queue.
+Finished computing initial states: 1 distinct state generated at 2026-12-28 14:34:28.
+Progress(18) at 2026-12-28 14:34:31: 86,236 states generated (86,236 s/min), 31,837 distinct states found (31,837 ds/min), 5,923 states left on queue.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
   calculated (optimistic):  val = 2.9E-9
-  based on the actual fingerprints:  val = 1.8E-9
+  based on the actual fingerprints:  val = 4.9E-9
 468593 states generated, 186426 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 50.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 6 and the 95th percentile is 3).
-Finished in 13s at (2026-12-28 14:18:57)
+Finished in 13s at (2026-12-28 14:34:41)
