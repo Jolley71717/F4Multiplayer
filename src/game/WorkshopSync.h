@@ -64,6 +64,10 @@ namespace WorkshopSync
 	// see (PlacingPreview). None: nothing held, a wire, or an object no recipe makes. Main thread.
 	[[nodiscard]] std::optional<PlacingRules::Held> HeldPiece();
 
+	// The workbench of the settlement an NPC is a settler of: the one it is linked to here, else the one the host's game named it
+	// at, else that of the settlement it stands in. Main thread.
+	[[nodiscard]] RE::NiPointer<RE::TESObjectREFR> BenchOfSettler(const RE::Actor& a_actor, std::uint32_t a_sessionId);
+
 	// ---- The host's settlement figures (WorkshopNumbers.h) ------------------------------------------------
 	//
 	// The host's game tells the session what its workshop bar shows at each settlement its player owns; a friend's game shows

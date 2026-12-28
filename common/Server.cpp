@@ -922,7 +922,12 @@ void Server::Run()
 	std::unordered_map<std::uint32_t, Protocol::NpcIdentity> npcIdentities;
 	// A plugin NPC's vendor factions (protocol 86), as each game's own scripts put it in them: the games are told the union, kept as its
 	// entry in npcIdentities (a vendor list with no roll in it), which is never saved: the games say it again.
-	std::unordered_map<std::uint32_t, std::map<std::uint32_t, std::vector<Protocol::FactionRank>>> vendorOwn;
+	struct VendorWord
+	{
+		std::vector<Protocol::FactionRank> factions;
+		std::uint16_t                      chests = 0;  // how many level chests its store sells from there (NpcIdentity::level)
+	};
+	std::unordered_map<std::uint32_t, std::map<std::uint32_t, VendorWord>> vendorOwn;
 	bool                                                     rollsFullLogged = false;
 	// How many times each plugin's NPC died this session (kRollLives): every game's roll of it takes this in its seed, so
 	// the one a cell reset brings back is rolled anew, and the same in every game (docs/SHARED-ROLLS.md). Told to every
@@ -2140,9 +2145,11 @@ void Server::Run()
 	// is the NPC's entry among the rolls while it holds something; an NPC with a roll is left to the roll's rules.
 	const auto settleVendor = [&](std::uint32_t a_ref, std::uint32_t a_by) {
 		std::vector<Protocol::FactionRank> merged;
+		std::uint16_t                      chests = 0;
 		if (const auto own = vendorOwn.find(a_ref); own != vendorOwn.end()) {
-			for (const auto& [player, list] : own->second) {
-				for (const auto& entry : list) {
+			for (const auto& [player, word] : own->second) {
+				chests = (std::max)(chests, word.chests);
+				for (const auto& entry : word.factions) {
 					if (const auto it = std::ranges::find(merged, entry.faction, &Protocol::FactionRank::faction); it == merged.end()) {
 						merged.push_back(entry);
 					} else {
@@ -2160,12 +2167,13 @@ void Server::Run()
 		if (known != npcIdentities.end() && !hadVendor) {
 			return;
 		}
-		if (merged.empty() ? !hadVendor : (hadVendor && known->second.factions == merged)) {
+		if (merged.empty() ? !hadVendor : (hadVendor && known->second.factions == merged && known->second.level == chests)) {
 			return;
 		}
 		Protocol::NpcIdentity out;
 		out.playerId = a_by;
 		out.refId = a_ref;
+		out.level = chests;
 		out.flags = Protocol::NpcIdentity::kVendorFactions;
 		out.factions = merged;
 		if (merged.empty()) {
@@ -5815,7 +5823,7 @@ void Server::Run()
 					it->second.erase(a_player.id);
 				}
 			} else {
-				vendorOwn[identity->refId][a_player.id] = identity->factions;
+				vendorOwn[identity->refId][a_player.id] = { identity->factions, identity->level };
 			}
 			settleVendor(identity->refId, a_player.id);
 			if (const auto it = vendorOwn.find(identity->refId); it != vendorOwn.end() && it->second.empty()) {
