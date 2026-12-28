@@ -11,6 +11,7 @@
 #include "game/BodySave.h"
 #include "game/BoneStrengths.h"
 #include "game/Equipment.h"
+#include "game/Dialogue.h"
 #include "game/Downed.h"
 #include "game/Drops.h"
 #include "game/EnableParents.h"
@@ -1518,6 +1519,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	ActivateWatch::Install();    // dev channel only: the player's activate presses can be logged (controls watch; ActivateWatch.h)
 	EngineCheck::Install(EngineIds::Feature::kSyncAnimMark, &SyncAnimMark::InstallConstructorFix);  // no actor built from now on starts marked as in a synced animation
 	SyncAnimProbe::Install();    // paired animations (kill moves) seen as they start, for KillMoveSync (and logged with the dev channel)
+	Dialogue::Install();         // a conversation never puts our player in a scene of other people's, where its menu has no choices (TalkScene.h)
 	GrabSync::Install();         // a paired clip's own stop, which tells a creature's grab played to its end from one cut off (PlayerGrabs.h)
 	CreatureKills::Install();    // a creature's kill move can play on a player its blow would put down, who goes down as it ends (KillPairs.h)
 	KillMoveSync::InstallXpHook();  // a friend's kill move replayed here doesn't also give our player its kill XP (KillMoves.h)

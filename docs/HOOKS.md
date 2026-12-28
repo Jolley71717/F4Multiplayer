@@ -175,6 +175,7 @@ INFO line when the slot already held another plugin's hook.
 | WorkshopSync.cpp:10048 | a reference's GetActorValue +507ED0 (ID 2201003) | checked |
 | WorkshopSync.cpp:10287 | Actor's HasKeyword thunk (vtable ID 48089 slot 1) | checked. The thunk's own bytes are still checked too. |
 | WorkshopSync.cpp:11008 | the console's ScrapAll execute +5FA9A0 (ID 2205648) | checked |
+| Dialogue.cpp (Install) | the player's SetCurrentScene +C5C390 (ID 4484329), PlayerCharacter slot 0x5D | checked |
 | Compass.cpp:371, 392 | PowerArmorHUDMenu and HUDMenu AdvanceMovie | chained |
 | Equipment.cpp:3054, 3058 | ContainerMenu ProcessMessage and AdvanceMovie | chained |
 | Trades.cpp | the container menu's list filter +1041000 (ID 2248640), slot 0 of nsContainerMenu::ValidFunc | chained |
