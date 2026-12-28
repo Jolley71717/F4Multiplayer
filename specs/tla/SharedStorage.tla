@@ -42,7 +42,24 @@ CONSTANTS
     MaxLoads,        \* loads in all (friends' and the keeper's)
     MaxDisconnects,  \* link failures in all
     MaxDrops,        \* refusals past the refusals' budget (takeContainerChange: not answered at all)
-    Fixes            \* suggested fixes (README.md): a subset of {"recount", "signed"}
+    Fixes,           \* suggested fixes (README.md): a subset of {"recount", "signed"}
+    \* ---- the pile (README.md, "SharedStorage: one pile with shares"): the design of a change, not code yet
+    Pile,            \* TRUE: friends' own stashes are merged into C, and the book counts each player's share
+    Own0,            \* how many of the item each friend's own copy of C holds at first
+    Ground,          \* how many lie about in each friend's own world at first, to be found
+    Twins,           \* friends whose save comes from the host's (or the host's from theirs): their stash is C's own loot again
+    Leavers,         \* friends who may leave the session (and come back)
+    MaxLeaves,       \* leavings, a friend
+    MaxSwitches,     \* times the host turns shared storage off or on
+    PileRules        \* the pile's rules in force: AllPileRules but for a planted fault
+
+\* once: a merge the loaded world lacks is done again in that world, not undone in the pile. rest: what of it that world
+\* can't give is undone in the pile. related: a related save's stash is not merged. giveback: a refused merge goes back to
+\* the stash. ack: a share is handed out only once the host's game has taken it out of C. giveonce: ... and only once.
+\* replay: a share handed out is handed out again to a world that lacks it. ownfirst: a take uses the taker's share first.
+\* waits: a merge that comes late, with shared storage off, is refused.
+AllPileRules == {"once", "rest", "related", "giveback", "ack", "giveonce", "replay", "ownfirst", "waits"}
+Rule(r) == r \in PileRules
 
 Players == {H} \cup Friends
 NOTYET  == -1     \* StorageView::NOT_YET: a view's contents haven't come
@@ -77,7 +94,10 @@ Shown(h) == IF "signed" \in Fixes THEN h ELSE Max(0, h)
 \* sequence.
 Msg(t, i, p, d, w, a, b, r, ls, sq) == [t |-> t, i |-> i, p |-> p, d |-> d, w |-> w, a |-> a, b |-> b, r |-> r, ls |-> ls, sq |-> sq]
 \* game -> server
-MoveM(d, w)      == Msg("move", 0, NoP, d, w, 0, 0, "", {}, << >>)        \* kReportContainer
+MoveK(d, w, k)   == Msg("move", 0, NoP, d, w, 0, 0, k, {}, << >>)         \* kReportContainer (k: "merge", a stash)
+MoveM(d, w)      == MoveK(d, w, "")
+LeaveM           == Msg("leave", 0, NoP, 0, 0, 0, 0, "", {}, << >>)       \* (pile) the player leaves
+AckM(i)          == Msg("ack", i, NoP, 0, 0, 0, 0, "", {}, << >>)         \* (pile) the host's game took a share out of C
 ListM(asOf, h)   == Msg("list", 0, NoP, 0, 0, asOf, h, "", {}, << >>)     \* kReportStorage
 ViewM(open)      == Msg("view", 0, NoP, 0, 0, IF open THEN 1 ELSE 0, 0, "", {}, << >>)  \* kStorageView
 ShortM(i, miss)  == Msg("short", i, NoP, 0, 0, miss, 0, "", {}, << >>)    \* kReportStorageShort
@@ -85,15 +105,19 @@ SettleM(asked, nx, lf, lacking, late) == Msg("settle", lf, NoP, 0, 0, asked, nx,
 ReqM(from)       == Msg("req", 0, NoP, 0, 0, from, 0, "", {}, << >>)      \* kRequestWorldState (a load)
 HelloM(from)     == Msg("hello", 0, NoP, 0, 0, from, 0, "", {}, << >>)
 \* server -> game
-Chg(i, p, d, w)  == Msg("chg", i, p, d, w, 0, 0, "", {}, << >>)           \* a numbered container change
+\* A numbered container change. k: "" a move; (pile) "merge" a stash put in, "back" a share taken out for its owner,
+\* "give" that share handed to them (nothing in C changes).
+Chg(i, p, d, w, k) == Msg("chg", i, p, d, w, 0, 0, k, {}, << >>)
+ByeM             == Msg("bye", 0, NoP, 0, 0, 0, 0, "", {}, << >>)         \* (pile) the server lets a leaving player go
 Contents(asOf, h) == Msg("contents", 0, NoP, 0, 0, asOf, h, "", {}, << >>) \* kStorageContents
-Ref(d, i, r, w)  == Msg("ref", i, NoP, d, w, 0, 0, r, {}, << >>)          \* kStorageRefusal of a move (or a shortfall)
+RefK(d, i, r, w, k) == Msg("ref", i, NoP, d, w, IF k = "merge" THEN 1 ELSE 0, 0, r, {}, << >>)
+Ref(d, i, r, w)  == RefK(d, i, r, w, "")          \* kStorageRefusal of a move (or a shortfall)
 CloseM           == Msg("close", 0, NoP, 0, 0, 0, 0, "", {}, << >>)       \* kStorageRefusal, item 0: the view closed
 WelcomeM         == Msg("welcome", 0, NoP, 0, 0, 0, 0, "", {}, << >>)     \* kWelcome, then the owner table
 WorldM(from, cs) == Msg("world", 0, NoP, 0, 0, from, 0, "", {}, cs)       \* a world state's container changes
 CaughtM(asked)   == Msg("caught", 0, NoP, 0, 0, asked, 0, "", {}, << >>)  \* kStorageCaughtUp
 
-NoSave == [inv |-> 0, own |-> 0, next |-> 0, un |-> << >>, lacks |-> {}, lacksFrom |-> 0]
+NoSave == [inv |-> 0, dup |-> 0, own |-> Own0, gnd |-> Ground, next |-> 0, un |-> << >>, lacks |-> {}, mz |-> {}, lacksFrom |-> 0]
 
 VARIABLES
     \* ---- the host's game
@@ -122,11 +146,13 @@ VARIABLES
     logged,     \* (a ghost) items the server logs it could not take back: a shortfall of a taker who is away ("they
                 \* keep it") or of a change by nobody, what a settle found the true copy lacked (handleStorageShort,
                 \* handleStorageSettle's shortfall lines)
+    pile,       \* (pile) on: the rule; share: each player's share; leaving: who asked to leave; pending: shares numbered out
+                \* of C and not handed over yet; debt: merge -> [want, c], what of it was undone in the pile; nsw: a bound
     \* ---- bounds
     nMoves, nViews, nSaves, nLoads, nDisc, nDrops
 
 hostVars  == <<hc, hinv, hNext, hListed, hAsking, hSave>>
-srvVars   == <<log, fresh, held, viewers, lastViewed, rev, shorts, sIn, settled, wAsked, logged>>
+srvVars   == <<log, fresh, held, viewers, lastViewed, rev, shorts, sIn, settled, wAsked, logged, pile>>
 boundVars == <<nMoves, nViews, nSaves, nLoads, nDisc, nDrops>>
 vars      == <<hostVars, fr, c2s, s2c, srvVars, boundVars>>
 
@@ -139,19 +165,24 @@ vars      == <<hostVars, fr, c2s, s2c, srvVars, boundVars>>
 \* Side::rule (the owner table known); conn: "in", "joining" (hello sent), "out"; wld: the world (a load makes another);
 \* save: the save and its co-save record; lost: (a ghost) a refusal of a move made in this world was never undone;
 \* used: (a ghost) what a take back found our player no longer had (Client::Apply's usedUp, kept for the log).
-FInit == [inv |-> 0, own |-> 0, copy |-> 0, tc |-> 0, vopen |-> FALSE, vfrom |-> NOTYET, flights |-> << >>, reports |-> << >>,
+\* (pile) gnd: the item lying about in their world; mz: merges their world could not give again in full, [i, z];
+\* leaving, leaves, left: leaving asked, how often, and gone in order with nothing loaded since;
+\* dup: (a ghost) what of own is C's own loot seen again, in a related save (Twins): it counts once it is in the pile.
+FInit == [gnd |-> Ground, dup |-> 0, mz |-> {}, leaving |-> FALSE, leaves |-> 0, left |-> FALSE, inv |-> 0, own |-> Own0, copy |-> 0, tc |-> 0, vopen |-> FALSE, vfrom |-> NOTYET, flights |-> << >>, reports |-> << >>,
           numbered |-> {}, lacks |-> {}, lacksFrom |-> 0, settling |-> FALSE, asked |-> 1, next |-> 0, rule |-> TRUE,
           conn |-> "in", wld |-> 0, save |-> NoSave, lost |-> FALSE, used |-> 0, snd |-> << >>]
 
 Init ==
     /\ hc = N /\ hinv = 0 /\ hNext = 0 /\ hListed = TRUE /\ hAsking = FALSE
     /\ hSave = [c |-> N, inv |-> 0, next |-> 0]
-    /\ fr = [g \in Friends |-> FInit]
+    /\ fr = [g \in Friends |-> IF g \in Twins THEN [FInit EXCEPT !.dup = Own0, !.save.dup = Own0] ELSE FInit]
     /\ c2s = [g \in Players |-> << >>]
     /\ s2c = [g \in Players |-> << >>]
     \* the session is under way: the host's game listed C (claimed before, kept since change 0), everyone settled
     /\ log = << >> /\ fresh = TRUE /\ held = N /\ viewers = {} /\ lastViewed = {}
     /\ rev = [x \in {} |-> 0] /\ shorts = {} /\ logged = 0
+    /\ pile = [on |-> TRUE, share |-> [g \in Players |-> IF Pile /\ g = H THEN N ELSE 0], leaving |-> {}, pending |-> {},
+               debt |-> [x \in {} |-> 0], nsw |-> 0]
     /\ sIn = [g \in Players |-> TRUE] /\ settled = [g \in Players |-> TRUE] /\ wAsked = [g \in Players |-> 1]
     /\ nMoves = 0 /\ nViews = 0 /\ nSaves = 0 /\ nLoads = 0 /\ nDisc = 0 /\ nDrops = 0
 
@@ -180,19 +211,22 @@ HostList ==
 \* A numbered change, in order (ContainerLedger: our own never go into the world; LootSync::TryApply 975-1060 for the
 \* rest). A take C holds less of is a shortfall (LootSync.h:1055-1059 -> Storage::Short 1453: kReportStorageShort, and C
 \* listed again). A change with count 0 (a take a shortfall emptied) is not valid: nothing applied.
+Num(m) == [i |-> m.i, p |-> m.p, d |-> m.d, w |-> m.w, k |-> m.r]  \* a change on its own, as a world state has it
 HApply(acc, c) ==
     IF c.i # acc.next THEN acc
     ELSE LET a1 == [acc EXCEPT !.next = @ + 1]
-         IN IF c.p = H \/ c.d = 0 THEN a1
+             ack == IF c.k = "back" THEN << AckM(c.i) >> ELSE << >>
+         IN IF c.p = H \/ c.d = 0 \/ c.k = "give" THEN a1
             ELSE IF c.d < 0 /\ a1.hc < -c.d
-                 THEN [a1 EXCEPT !.hc = 0, !.listed = FALSE, !.snd = Append(@, ShortM(c.i, -c.d - a1.hc))]
+                 THEN [a1 EXCEPT !.hc = 0, !.listed = FALSE, !.snd = @ \o << ShortM(c.i, -c.d - a1.hc) >> \o ack]
+                 ELSE IF c.k = "back" THEN [a1 EXCEPT !.hc = @ + c.d, !.snd = @ \o ack]
                  ELSE [a1 EXCEPT !.hc = @ + c.d]
 
 HostRecv ==
     /\ s2c[H] # << >>
     /\ LET m   == Head(s2c[H])
            a0  == [hc |-> hc, next |-> hNext, listed |-> hListed, snd |-> << >>]
-           res == CASE m.t = "chg"   -> HApply(a0, m)
+           res == CASE m.t = "chg"   -> HApply(a0, Num(m))
                     [] m.t = "world" -> FoldSeq(HApply, a0, m.sq)
                     [] OTHER         -> a0
        IN /\ hc' = res.hc /\ hNext' = res.next /\ hListed' = res.listed
@@ -233,16 +267,23 @@ Unflown(f, d) == [PlayerBy(f, d) EXCEPT !.own = Max(0, @ - d)]
 
 \* Side::Own (StorageView.h:517-560), with Receiver::Deliver's lacking (ContainerLedger.h:468-490: MadeIn finds the
 \* first report like it, and forgets it and those before it).
+\* (pile) A merge of ours: a world loaded from before it still has the stash, so the stash goes again there and the pile
+\* keeps what it has. What that world can't give (it was found or put in since that save) is told with the settle.
+MergeAgain(f, c) ==
+    LET t == IF Rule("once") THEN Min(f.own, c.d) ELSE 0
+        z == c.d - t
+    IN [f EXCEPT !.own = @ - t, !.dup = IF t > 0 THEN 0 ELSE @, !.mz = IF z > 0 /\ Rule("rest") THEN @ \cup {[i |-> c.i, z |-> z]} ELSE @]
 OwnF(f, c, catchUp) ==
-    LET k       == FirstIdx(f.reports, LAMBDA r : r.d = c.d)
+    LET k       == FirstIdx(f.reports, LAMBDA r : r.d = c.d /\ r.k = c.k)
         lacking == IF k > 0 THEN f.reports[k].w # f.wld ELSE catchUp
         f1      == [f EXCEPT !.reports = IF k > 0 THEN SubSeq(@, k + 1, Len(@)) ELSE @,
-                             !.numbered = IF c.d < 0 THEN {x \in @ : x.i # c.i} \cup {[i |-> c.i, d |-> c.d]} ELSE @]
-        j       == FirstIdx(f1.flights, LAMBDA x : x.d = c.d)
-        sm      == FirstIdx(f1.flights, LAMBDA x : x.rs /\ x.d < c.d)
+                             !.numbered = IF c.d < 0 /\ c.k = "" THEN {x \in @ : x.i # c.i} \cup {[i |-> c.i, d |-> c.d]} ELSE @]
+        j       == FirstIdx(f1.flights, LAMBDA x : x.d = c.d /\ x.k = c.k)
+        sm      == FirstIdx(f1.flights, LAMBDA x : x.rs /\ x.d < c.d /\ x.k = "")
     IN IF j > 0
          THEN [f1 EXCEPT !.flights = Without(@, j),
                          !.copy = IF f1.vopen /\ f1.vfrom # NOTYET /\ c.i < f1.vfrom THEN Max(0, @ - c.d) ELSE @]
+       ELSE IF c.k = "merge" THEN (IF lacking THEN MergeAgain(f1, c) ELSE f1)
        ELSE IF c.d <= 0 /\ sm > 0
          THEN Refresh(PlayerBy([f1 EXCEPT !.flights = Without(@, sm)], f1.flights[sm].d - c.d))
        ELSE IF c.d = 0 THEN f1
@@ -256,11 +297,14 @@ OwnF(f, c, catchUp) ==
 DeliverF(g, f, c, catchUp) ==
     IF c.i # f.next THEN f
     ELSE LET f0 == [f EXCEPT !.next = @ + 1]
-             f1 == IF f0.vopen /\ f0.vfrom # NOTYET /\ c.i >= f0.vfrom THEN [f0 EXCEPT !.tc = BookMove(@, c.d)] ELSE f0
-         IN IF c.p = g THEN OwnF(f1, c, catchUp)
+             f1 == IF f0.vopen /\ f0.vfrom # NOTYET /\ c.i >= f0.vfrom /\ c.k # "give" THEN [f0 EXCEPT !.tc = BookMove(@, c.d)] ELSE f0
+         IN IF c.k = "give" THEN (IF c.p = g /\ (Rule("replay") \/ ~catchUp) THEN [f1 EXCEPT !.own = @ + c.d] ELSE f1)
+            ELSE IF c.p = g /\ c.k # "back" THEN OwnF(f1, c, catchUp)
             ELSE IF f1.vopen /\ f1.vfrom # NOTYET /\ c.i >= f1.vfrom /\ c.d # 0 THEN [f1 EXCEPT !.copy = Max(0, @ + c.d)]
             ELSE f1
 
+RECURSIVE SetSeq(_)
+SetSeq(S) == IF S = {} THEN << >> ELSE LET x == CHOOSE x \in S : TRUE IN << x >> \o SetSeq(S \ {x})
 FlightSum(f) == FoldSeq(LAMBDA s, x : s + x.d, 0, f.flights)
 \* Fix "recount": the view shows what the server says the true copy holds with our moves on their way, after every
 \* answer and change (Side keeps the count; Client reconciles the copy to it, as OnContents does), so another's change
@@ -273,10 +317,11 @@ CaughtUpF(f, asked) ==
     ELSE LET ls   == {l \in f.lacks : l < f.next}
              lf   == Min(f.lacksFrom, f.next)
              late == SelectSeq(f.flights, LAMBDA x : x.st)
-         IN [f EXCEPT !.settling = FALSE, !.lacks = ls, !.lacksFrom = lf,
+         IN [f EXCEPT !.settling = FALSE, !.lacks = ls, !.lacksFrom = lf, !.mz = {x \in @ : x.i >= lf},
                       !.flights = [k \in 1..Len(@) |-> [@[k] EXCEPT !.st = FALSE]],
                       !.snd = Append(@, SettleM(asked, f.next, lf, {l \in ls : l >= lf},
-                                               [k \in 1..Len(late) |-> [d |-> late[k].d, w |-> late[k].w]]))]
+                                               [k \in 1..Len(late) |-> [d |-> late[k].d, w |-> late[k].w, k |-> late[k].k]]
+                                               \o SetSeq({[d |-> x.z, w |-> x.i, k |-> "debt"] : x \in {y \in f.mz : y.i >= lf}})))]
 
 \* Client::OnRefused (StorageView.h:1114-1156) with Side::Refused (564-601).
 RefusedF(f, m) ==
@@ -285,14 +330,26 @@ RefusedF(f, m) ==
            IN IF e # {} /\ m.d < 0 /\ m.d >= (CHOOSE x \in e : TRUE).d
                 THEN Refresh(PlayerBy([f EXCEPT !.numbered = @ \ e], m.d))
                 ELSE [f EXCEPT !.lost = @ \/ m.w = f.wld]
-    ELSE LET j == FirstIdx(f.flights, LAMBDA x : x.d = m.d)
-         IN IF j > 0 THEN BackF([f EXCEPT !.flights = Without(@, j)], m.d)
+    ELSE LET kd == IF m.a = 1 THEN "merge" ELSE ""
+             j == FirstIdx(f.flights, LAMBDA x : x.d = m.d /\ x.k = kd)
+             kr == FirstIdx(f.reports, LAMBDA r : r.d = m.d /\ r.k = kd)
+             \* (pile) a refused merge: the stash is the friend's own again
+             Stash(a) == IF Rule("giveback") THEN [a EXCEPT !.own = @ + m.d] ELSE a
+         IN IF m.a = 1
+              THEN IF j > 0 THEN Refresh([Stash([f EXCEPT !.flights = Without(@, j)]) EXCEPT !.copy = IF Shows(f) THEN Max(0, @ - m.d) ELSE @,
+                                              !.reports = IF kr > 0 THEN Without(@, kr) ELSE @])
+                   ELSE IF kr > 0 /\ f.reports[kr].w = f.wld THEN Stash([f EXCEPT !.reports = Without(@, kr)])
+                   ELSE [f EXCEPT !.lost = @ \/ m.w = f.wld]
+            ELSE IF j > 0 THEN BackF([f EXCEPT !.flights = Without(@, j)], m.d)
             ELSE IF m.r \in {"notviewing", "closed"}
               \* engine.Reported -> LootSync::Unreport (Storage.cpp:364): a report like it, made in the world we have now
-              THEN LET k  == FirstIdx(f.reports, LAMBDA r : r.d = m.d)
+              THEN LET k  == FirstIdx(f.reports, LAMBDA r : r.d = m.d /\ r.k = "")
                        f1 == [f EXCEPT !.reports = IF k > 0 THEN Without(@, k) ELSE @]
                    IN IF k > 0 /\ f.reports[k].w = f.wld THEN Unflown(f1, m.d) ELSE [f1 EXCEPT !.lost = @ \/ m.w = f.wld]
             ELSE [f EXCEPT !.lost = @ \/ m.w = f.wld]
+
+\* (pile) The first contents of a view let the friend's own stash go into the pile: all of it, in one report.
+Merges(g, f) == Pile /\ f.own > 0 /\ ~f.leaving /\ ~f.settling /\ (Rule("related") => g \notin Twins)
 
 FRecv(g) ==
     /\ s2c[g] # << >>
@@ -303,13 +360,19 @@ FRecv(g) ==
                         \* Client::OnWelcome -> Side::OnWelcome (223-243): the same session, our flights stay; Asked
                         [f EXCEPT !.rule = TRUE, !.conn = "in", !.settling = TRUE, !.asked = 1,
                                   !.flights = [k \in 1..Len(@) |-> [@[k] EXCEPT !.st = TRUE]]]
-                   [] m.t = "chg"      -> DeliverF(g, f, m, FALSE)
+                   [] m.t = "chg"      -> DeliverF(g, f, Num(m), FALSE)
                    [] m.t = "world"    -> FoldSeq(D, f, m.sq)
                    [] m.t = "caught"   -> CaughtUpF(f, m.a)
                    [] m.t = "contents" ->
                         \* Client::OnContents, Side::Contents (475-493): what the server holds, with our moves on their way
                         IF ~f.vopen THEN f
-                        ELSE [f EXCEPT !.copy = Max(0, m.b + FlightSum(f)), !.vfrom = m.a, !.tc = m.b]
+                        ELSE LET f3 == [f EXCEPT !.copy = Max(0, m.b + FlightSum(f)), !.vfrom = m.a, !.tc = m.b]
+                             IN IF Merges(g, f) THEN [f3 EXCEPT !.own = 0, !.dup = 0, !.copy = @ + f.own,
+                                                             !.flights = Append(@, [d |-> f.own, st |-> FALSE, rs |-> FALSE, w |-> f.wld, k |-> "merge"]),
+                                                             !.reports = Append(@, [d |-> f.own, w |-> f.wld, k |-> "merge"]),
+                                                             !.snd = Append(@, MoveK(f.own, f.wld, "merge"))]
+                                ELSE f3
+                   [] m.t = "bye"      -> [f EXCEPT !.conn = "out", !.rule = FALSE, !.leaving = FALSE, !.left = ~f.settling]
                    [] m.t = "close"    -> IF f.vopen THEN [f EXCEPT !.vopen = FALSE, !.vfrom = NOTYET, !.copy = 0] ELSE f
                    [] m.t = "ref"      -> RefusedF(f, m)
        IN /\ fr' = [fr EXCEPT ![g] = [Recount(f2) EXCEPT !.snd = << >>]]
@@ -321,7 +384,7 @@ FRecv(g) ==
 \* While their moves are settling the menu closes at once (nothing changes).
 FOpen(g) ==
     /\ nViews < MaxViews
-    /\ fr[g].conn = "in" /\ fr[g].rule /\ ~fr[g].vopen /\ ~fr[g].settling
+    /\ fr[g].conn = "in" /\ fr[g].rule /\ ~fr[g].vopen /\ ~fr[g].settling /\ ~fr[g].leaving
     /\ fr' = [fr EXCEPT ![g].vopen = TRUE, ![g].vfrom = NOTYET, ![g].copy = 0]
     /\ Send(g, ViewM(TRUE))
     /\ nViews' = nViews + 1
@@ -343,8 +406,8 @@ FMove(g, d) ==
     /\ fr[g].conn = "in" /\ fr[g].vopen
     /\ IF d < 0 THEN fr[g].copy >= 1 ELSE fr[g].inv >= 1
     /\ fr' = [fr EXCEPT ![g].copy = @ + d, ![g].inv = @ - d,
-                        ![g].flights = Append(@, [d |-> d, st |-> FALSE, rs |-> FALSE, w |-> fr[g].wld]),
-                        ![g].reports = Append(@, [d |-> d, w |-> fr[g].wld])]
+                        ![g].flights = Append(@, [d |-> d, st |-> FALSE, rs |-> FALSE, w |-> fr[g].wld, k |-> ""]),
+                        ![g].reports = Append(@, [d |-> d, w |-> fr[g].wld, k |-> ""])]
     /\ Send(g, MoveM(d, fr[g].wld))
     /\ nMoves' = nMoves + 1
     /\ UNCHANGED <<hostVars, s2c, srvVars, nViews, nSaves, nLoads, nDisc, nDrops>>
@@ -353,8 +416,8 @@ FMove(g, d) ==
 FSave(g) ==
     /\ g \in Loaders /\ nSaves < MaxSaves /\ fr[g].conn # "joining"
     /\ LET f == IF fr[g].vopen THEN EndView(fr[g]) ELSE fr[g]
-       IN fr' = [fr EXCEPT ![g] = [f EXCEPT !.save = [inv |-> f.inv, own |-> f.own, next |-> f.next,
-                                                    un |-> [k \in 1..Len(f.flights) |-> [d |-> f.flights[k].d, w |-> f.flights[k].w]],
+       IN fr' = [fr EXCEPT ![g] = [f EXCEPT !.save = [inv |-> f.inv, own |-> f.own, gnd |-> f.gnd, dup |-> f.dup, mz |-> f.mz, next |-> f.next,
+                                                    un |-> [k \in 1..Len(f.flights) |-> [d |-> f.flights[k].d, w |-> f.flights[k].w, k |-> f.flights[k].k]],
                                                     lacks |-> f.lacks, lacksFrom |-> f.lacksFrom]]]
     /\ c2s' = [c2s EXCEPT ![g] = IF fr[g].vopen /\ fr[g].conn = "in" THEN Append(@, ViewM(FALSE)) ELSE @]
     /\ nSaves' = nSaves + 1
@@ -366,9 +429,9 @@ FLoad(g) ==
     /\ g \in Loaders /\ nLoads < MaxLoads /\ fr[g].conn # "joining"
     /\ LET f0 == fr[g]
            s  == f0.save
-           f  == [f0 EXCEPT !.vopen = FALSE, !.vfrom = NOTYET, !.copy = 0, !.inv = s.inv, !.own = s.own, !.next = s.next,
+           f  == [f0 EXCEPT !.vopen = FALSE, !.vfrom = NOTYET, !.copy = 0, !.inv = s.inv, !.own = s.own, !.gnd = s.gnd, !.dup = s.dup, !.mz = {x \in s.mz : x.i >= s.lacksFrom}, !.left = FALSE, !.next = s.next,
                             !.wld = @ + 1,
-                            !.flights = [k \in 1..Len(s.un) |-> [d |-> s.un[k].d, st |-> TRUE, rs |-> TRUE, w |-> s.un[k].w]],
+                            !.flights = [k \in 1..Len(s.un) |-> [d |-> s.un[k].d, st |-> TRUE, rs |-> TRUE, w |-> s.un[k].w, k |-> s.un[k].k]],
                             !.numbered = {}, !.lacks = {l \in s.lacks : l >= s.lacksFrom}, !.lacksFrom = s.lacksFrom,
                             !.settling = TRUE, !.asked = IF f0.conn = "in" THEN @ + 1 ELSE @]
        IN /\ fr' = [fr EXCEPT ![g] = f]
@@ -382,20 +445,41 @@ FLoad(g) ==
 \* game ends its views and keeps its flights on their way (Client::OnDisconnected 903-911, Side::OnDisconnected 247-257).
 FDisconnect(g) ==
     /\ g \in Droppers /\ nDisc < MaxDisconnects /\ fr[g].conn = "in"
-    /\ fr' = [fr EXCEPT ![g] = [EndView(@) EXCEPT !.conn = "out", !.rule = FALSE,
+    /\ fr' = [fr EXCEPT ![g] = [EndView(@) EXCEPT !.conn = "out", !.leaving = FALSE, !.rule = FALSE,
                                                    !.flights = [k \in 1..Len(@) |-> [@[k] EXCEPT !.st = TRUE]]]]
     /\ c2s' = [c2s EXCEPT ![g] = << >>]
     /\ s2c' = [s2c EXCEPT ![g] = << >>]
     /\ sIn' = [sIn EXCEPT ![g] = FALSE]
     /\ viewers' = viewers \ {g}
+    /\ pile' = [pile EXCEPT !.leaving = @ \ {g}]
     /\ nDisc' = nDisc + 1
     /\ UNCHANGED <<hostVars, log, fresh, held, lastViewed, rev, shorts, settled, wAsked, logged, nMoves, nViews, nSaves, nLoads, nDrops>>
 
 FRejoin(g) ==
     /\ fr[g].conn = "out"
-    /\ fr' = [fr EXCEPT ![g].conn = "joining"]
+    /\ fr' = [fr EXCEPT ![g].conn = "joining", ![g].left = FALSE]
     /\ Send(g, HelloM(fr[g].next))
     /\ UNCHANGED <<hostVars, s2c, srvVars, boundVars>>
+
+\* (pile) The player leaves: their view ends, and their game waits for their share and the server's goodbye. (One who can't
+\* wait is a link that fails: the share stays in the pile until they are back.)
+FLeave(g) ==
+    /\ Pile /\ g \in Leavers /\ fr[g].leaves < MaxLeaves /\ fr[g].conn = "in" /\ ~fr[g].leaving /\ ~fr[g].settling
+    /\ fr' = [fr EXCEPT ![g] = [(IF @.vopen THEN EndView(@) ELSE @) EXCEPT !.leaving = TRUE, !.leaves = @ + 1]]
+    /\ SendAll(g, (IF fr[g].vopen THEN << ViewM(FALSE) >> ELSE << >>) \o << LeaveM >>)
+    /\ UNCHANGED <<hostVars, s2c, srvVars, boundVars>>
+
+\* (pile) Out of the session the player uses their own copy of C as their own again; and they find one lying about.
+FStash(g, d) ==
+    /\ Pile /\ g \in Movers \ Twins /\ nMoves < MaxMoves /\ fr[g].conn = "out"
+    /\ IF d < 0 THEN fr[g].own >= 1 ELSE fr[g].inv >= 1
+    /\ fr' = [fr EXCEPT ![g].own = @ + d, ![g].inv = @ - d]
+    /\ nMoves' = nMoves + 1
+    /\ UNCHANGED <<hostVars, c2s, s2c, srvVars, nViews, nSaves, nLoads, nDisc, nDrops>>
+FFind(g) ==
+    /\ Pile /\ fr[g].gnd > 0
+    /\ fr' = [fr EXCEPT ![g].gnd = @ - 1, ![g].inv = @ + 1]
+    /\ UNCHANGED <<hostVars, c2s, s2c, srvVars, boundVars>>
 
 -----------------------------------------------------------------------------
 (* ---- the server (common/Server.cpp, common/StorageBook.h) ---- *)
@@ -403,30 +487,57 @@ FRejoin(g) ==
 \* Its state through one message: the log, the book's count, the reversals, what each game is sent.
 \* A numbered change goes to every game welcomed (takeContainerChange 2962-2984, StorageBook::Numbered 323-330).
 Bc(S, m) == [S EXCEPT !.q = [x \in Players |-> IF sIn[x] THEN Append(S.q[x], m) ELSE S.q[x]]]
-Numb(S, p, d, w) ==
-    Bc([S EXCEPT !.log = Append(@, [p |-> p, d |-> d, w |-> w]), !.held = IF fresh THEN BookMove(@, d) ELSE @],
-       Chg(Len(S.log), p, d, w))
+\* (pile) The shares. Taken from the one first, then the host's, then the others' in a set order.
+RECURSIVE TakeShares(_, _, _)
+TakeShares(sh, n, who) ==
+    IF n <= 0 \/ who = << >> THEN sh
+    ELSE LET c == Min(n, sh[Head(who)]) IN TakeShares([sh EXCEPT ![Head(who)] = @ - c], n - c, Tail(who))
+Order(o) == LET rest == SetSeq(Friends \ {o}) IN IF o = H THEN << H >> \o rest ELSE << o, H >> \o rest
+Owner(o) == IF o \in Players THEN o ELSE H  \* nobody's is the host's: C is theirs
+ShareMove(sh, o, d) ==
+    IF d >= 0 THEN [sh EXCEPT ![Owner(o)] = @ + d] ELSE TakeShares(sh, -d, Order(IF Rule("ownfirst") THEN Owner(o) ELSE H))
+\* They add up to what the book holds: what it has over is the host's, what it lacks goes from the host's share first.
+ShareSum(sh) == SumF(sh, Players)
+Fit(sh, h) == LET n == Max(0, h) - ShareSum(sh) IN IF ~Pile THEN sh ELSE IF n >= 0 THEN [sh EXCEPT ![H] = @ + n] ELSE TakeShares(sh, -n, Order(H))
+\* o: whose share it goes to or comes from; k: Chg's.
+NumbK(S, p, d, w, k, o) ==
+    LET h  == IF fresh /\ k # "give" THEN BookMove(S.held, d) ELSE S.held
+        sh == IF ~Pile \/ k = "give" THEN S.share ELSE ShareMove(S.share, o, d)
+    IN Bc([S EXCEPT !.log = Append(@, [p |-> p, d |-> d, w |-> w, k |-> k]), !.held = h, !.share = IF fresh THEN Fit(sh, h) ELSE sh],
+          Chg(Len(S.log), p, d, w, k))
+Numb(S, p, d, w) == NumbK(S, p, d, w, "", p)
 To(S, g, m) == [S EXCEPT !.q[g] = Append(@, m)]
-S0 == [log |-> log, held |-> held, rev |-> rev, q |-> s2c, logged |-> logged]
+S0 == [log |-> log, held |-> held, rev |-> rev, q |-> s2c, logged |-> logged, share |-> pile.share, debt |-> pile.debt]
 
 \* StorageBook::Settle (352-392), committed.
 SettleOne(g, S, x) ==
     LET i  == x.i
         mv == S.log[i + 1]
         rv == i \in DOMAIN S.rev
-        ok == mv.p = g /\ mv.d # 0 /\ ((~x.has /\ ~rv) \/ (x.has /\ rv))
+        ok == mv.p = g /\ mv.d # 0 /\ (mv.k = "" \/ ~Rule("once")) /\ ((~x.has /\ ~rv) \/ (x.has /\ rv))
         c0 == IF x.has THEN -(S.rev[i].c) ELSE -mv.d
         c  == IF c0 < 0 /\ fresh THEN -Min(-c0, Max(0, S.held)) ELSE c0
         r  == S.rev
         r1 == IF x.has THEN [y \in DOMAIN r \ {i} |-> r[y]]
               ELSE [y \in DOMAIN r \cup {i} |-> IF y = i THEN [p |-> g, c |-> c] ELSE r[y]]
         S1 == [S EXCEPT !.rev = r1, !.logged = @ + (c - c0)]
-    IN IF ~ok THEN S ELSE IF c = 0 THEN S1 ELSE Numb(S1, NoP, c, 0)
+    IN IF ~ok THEN S ELSE IF c = 0 THEN S1 ELSE NumbK(S1, NoP, c, 0, "", g)
 
 \* A late move (takeContainerChange with a_late; StorageBook::Check 287-298): at the container they viewed last, any take
 \* or put goes through, whatever the book holds.
 LateOne(g, S, mv) ==
-    IF g \in lastViewed THEN Numb(S, g, mv.d, mv.w) ELSE To(S, g, Ref(mv.d, NONUM, "notviewing", mv.w))
+    IF mv.k = "debt" THEN S
+    ELSE IF mv.k = "merge" /\ Rule("waits") /\ ~pile.on THEN To(S, g, RefK(mv.d, NONUM, "closed", mv.w, "merge"))
+    ELSE IF g \in lastViewed THEN NumbK(S, g, mv.d, mv.w, mv.k, g) ELSE To(S, g, RefK(mv.d, NONUM, "notviewing", mv.w, mv.k))
+
+\* (pile) What of a merge the friend's world could not give again is undone in the pile, once: z of it now, whatever it was
+\* at their last settle. What the pile no longer has was used by somebody: it can't be taken back (logged).
+DebtOne(g, S, i, z) ==
+    LET old == IF i \in DOMAIN S.debt THEN S.debt[i] ELSE [want |-> 0, c |-> 0]
+        c   == IF z > old.want THEN old.c + (IF fresh THEN Min(z - old.want, Max(0, S.held)) ELSE z - old.want) ELSE Min(old.c, z)
+        S1  == [S EXCEPT !.debt = [y \in DOMAIN @ \cup {i} |-> IF y = i THEN [want |-> z, c |-> c] ELSE @[y]],
+                         !.logged = @ + ((z - c) - (old.want - old.c))]
+    IN IF z = old.want THEN S ELSE IF c = old.c THEN S1 ELSE NumbK(S1, NoP, old.c - c, 0, "", g)
 
 \* handleStorageSettle (Server.cpp:3220-3320).
 SrvSettle(g, m) ==
@@ -441,21 +552,24 @@ SrvSettle(g, m) ==
         Work    == SelectSeq(W, Adds) \o SelectSeq(W, LAMBDA x : ~Adds(x))
         St(S, x) == SettleOne(g, S, x)
         Lt(S, mv) == LateOne(g, S, mv)
-    IN FoldSeq(Lt, FoldSeq(St, S0, Work), m.sq)
+        Merged  == {i \in from..(to - 1) : log[i + 1].p = g /\ log[i + 1].k = "merge"}
+        Z(i)    == LET x == {k \in 1..Len(m.sq) : m.sq[k].k = "debt" /\ m.sq[k].w = i} IN IF x = {} THEN 0 ELSE m.sq[CHOOSE k \in x : TRUE].d
+        Dt(S, i) == DebtOne(g, S, i, Z(i))
+    IN FoldSeq(Lt, FoldSeq(Dt, FoldSeq(St, S0, Work), IF Pile THEN Sorted(Merged) ELSE << >>), m.sq)
 
 \* A friend's move (takeContainerChange 2824-2985 with StorageBook::Check 299-318). Refused: kStorageRefusal, or past
 \* the refusals' budget no answer at all.
 Verdict(g, m) ==
-    IF ~settled[g] \/ ~fresh THEN "closed"
+    IF ~settled[g] \/ ~fresh \/ ~pile.on THEN "closed"
     ELSE IF g \notin viewers THEN "notviewing"
     ELSE IF m.d < 0 /\ held < -m.d THEN "notheld"
     ELSE "accept"
 
 \* handleReportStorage (3015-3080) with StorageBook::List (107-150): the listing, and the friends' changes its world lacked
 \* (from asOf, not the keeper's own) on top. The viewers are sent what it holds now.
-ListHeld(m) == FoldSeq(LAMBDA h, e : IF e.p # H THEN BookMove(h, e.d) ELSE h, m.b, SubSeq(log, m.a + 1, Len(log)))
+ListHeld(m) == FoldSeq(LAMBDA h, e : IF e.p # H /\ e.k # "give" THEN BookMove(h, e.d) ELSE h, m.b, SubSeq(log, m.a + 1, Len(log)))
 
-WorldOf(from) == [k \in 1..(Len(log) - Min(from, Len(log))) |-> LET i == from + k - 1 IN [i |-> i, p |-> log[i + 1].p, d |-> log[i + 1].d, w |-> log[i + 1].w]]
+WorldOf(from) == [k \in 1..(Len(log) - Min(from, Len(log))) |-> LET i == from + k - 1 IN [i |-> i, p |-> log[i + 1].p, d |-> log[i + 1].d, w |-> log[i + 1].w, k |-> log[i + 1].k]]
 
 SrvRecv(g) ==
     /\ c2s[g] # << >>
@@ -465,33 +579,33 @@ SrvRecv(g) ==
                  UNCHANGED <<s2c, srvVars, nDrops>>
             [] m.t = "move" /\ g = H ->
                  LET S == Numb(S0, H, m.d, 0) IN
-                 /\ log' = S.log /\ held' = S.held /\ s2c' = S.q
+                 /\ log' = S.log /\ held' = S.held /\ s2c' = S.q /\ pile' = [pile EXCEPT !.share = S.share]
                  /\ UNCHANGED <<fresh, viewers, lastViewed, rev, shorts, sIn, settled, wAsked, logged, nDrops>>
             [] m.t = "move" ->
                  LET v == Verdict(g, m) IN
                  IF v = "accept"
-                   THEN LET S == Numb(S0, g, m.d, m.w) IN
-                        /\ log' = S.log /\ held' = S.held /\ s2c' = S.q
+                   THEN LET S == NumbK(S0, g, m.d, m.w, m.r, g) IN
+                        /\ log' = S.log /\ held' = S.held /\ s2c' = S.q /\ pile' = [pile EXCEPT !.share = S.share]
                         /\ UNCHANGED <<fresh, viewers, lastViewed, rev, shorts, sIn, settled, wAsked, logged, nDrops>>
-                   ELSE \/ /\ s2c' = [s2c EXCEPT ![g] = Append(@, Ref(m.d, NONUM, v, m.w))]
+                   ELSE \/ /\ s2c' = [s2c EXCEPT ![g] = Append(@, RefK(m.d, NONUM, v, m.w, m.r))]
                            /\ UNCHANGED <<srvVars, nDrops>>
                         \/ /\ nDrops < MaxDrops   \* past the refusals' budget: no answer (2851-2858)
                            /\ nDrops' = nDrops + 1
                            /\ UNCHANGED <<s2c, srvVars>>
             [] m.t = "list" ->
                  LET h == ListHeld(m) IN
-                 /\ fresh' = TRUE /\ held' = h
+                 /\ fresh' = TRUE /\ held' = h /\ pile' = [pile EXCEPT !.share = Fit(@, h)]
                  /\ s2c' = [x \in Players |-> IF x \in viewers THEN Append(s2c[x], Contents(Len(log), Shown(h))) ELSE s2c[x]]
                  /\ UNCHANGED <<log, viewers, lastViewed, rev, shorts, sIn, settled, wAsked, logged, nDrops>>
             [] m.t = "view" /\ m.a = 0 ->
                  /\ viewers' = viewers \ {g}
-                 /\ UNCHANGED <<s2c, log, fresh, held, lastViewed, rev, shorts, sIn, settled, wAsked, logged, nDrops>>
+                 /\ UNCHANGED <<s2c, log, fresh, held, lastViewed, rev, shorts, sIn, settled, wAsked, logged, pile, nDrops>>
             [] m.t = "view" ->
                  \* handleViewStorage (3144-3180) with StorageBook::Open (467-490)
-                 IF settled[g] /\ fresh
+                 IF settled[g] /\ fresh /\ pile.on
                    THEN /\ viewers' = viewers \cup {g} /\ lastViewed' = lastViewed \cup {g}
                         /\ s2c' = [s2c EXCEPT ![g] = Append(@, Contents(Len(log), Shown(held)))]
-                        /\ UNCHANGED <<log, fresh, held, rev, shorts, sIn, settled, wAsked, logged, nDrops>>
+                        /\ UNCHANGED <<log, fresh, held, rev, shorts, sIn, settled, wAsked, logged, pile, nDrops>>
                    ELSE /\ s2c' = [s2c EXCEPT ![g] = Append(@, CloseM)]
                         /\ UNCHANGED <<srvVars, nDrops>>
             [] m.t = "short" ->
@@ -501,14 +615,17 @@ SrvRecv(g) ==
                  IN IF ~ok THEN UNCHANGED <<s2c, srvVars, nDrops>>
                     ELSE /\ shorts' = shorts \cup {m.i}
                          /\ held' = IF "signed" \in Fixes /\ fresh THEN held + m.a ELSE held
+                         /\ pile' = IF fresh THEN [pile EXCEPT !.share = Fit(@, held')] ELSE pile
                          /\ log' = IF e.p = NoP THEN log ELSE [log EXCEPT ![m.i + 1].d = @ + m.a]
-                         /\ s2c' = IF e.p # NoP /\ sIn[e.p] THEN [s2c EXCEPT ![e.p] = Append(@, Ref(-m.a, m.i, "short", e.w))] ELSE s2c
-                         /\ logged' = IF e.p = NoP \/ ~sIn[e.p] THEN logged + m.a ELSE logged
+                         /\ s2c' = IF e.p # NoP /\ e.k # "back" /\ sIn[e.p] THEN [s2c EXCEPT ![e.p] = Append(@, Ref(-m.a, m.i, "short", e.w))] ELSE s2c
+                         /\ logged' = IF \/ (e.k = "back" /\ m.i \notin pile.pending)  \* handed out already
+                                       \/ (e.k # "back" /\ (e.p = NoP \/ ~sIn[e.p])) THEN logged + m.a ELSE logged
                          /\ UNCHANGED <<fresh, viewers, lastViewed, rev, sIn, settled, wAsked, nDrops>>
             [] m.t = "settle" ->
                  IF ~(~settled[g] /\ m.a = wAsked[g]) THEN UNCHANGED <<s2c, srvVars, nDrops>>
                  ELSE LET S == SrvSettle(g, m) IN
                       /\ log' = S.log /\ held' = S.held /\ rev' = S.rev /\ s2c' = S.q /\ logged' = S.logged
+                      /\ pile' = [pile EXCEPT !.share = S.share, !.debt = S.debt]
                       /\ settled' = [settled EXCEPT ![g] = TRUE]
                       /\ UNCHANGED <<fresh, viewers, lastViewed, shorts, sIn, wAsked, nDrops>>
             [] m.t = "req" ->
@@ -522,15 +639,51 @@ SrvRecv(g) ==
                     /\ settled' = [settled EXCEPT ![g] = FALSE]
                     /\ s2c' = [x \in Players |-> (IF x \in closed THEN Append(s2c[x], CloseM) ELSE s2c[x])
                                                  \o (IF x = g THEN << WorldM(m.a, WorldOf(m.a)), CaughtM(wAsked[g] + 1) >> ELSE << >>)]
-                    /\ UNCHANGED <<log, lastViewed, rev, shorts, sIn, logged, nDrops>>
+                    /\ UNCHANGED <<log, lastViewed, rev, shorts, sIn, logged, pile, nDrops>>
             [] m.t = "hello" ->
                  \* handleHello (1837-2101) and the world state it is owed
                  /\ sIn' = [sIn EXCEPT ![g] = TRUE]
                  /\ wAsked' = [wAsked EXCEPT ![g] = 1]
                  /\ settled' = [settled EXCEPT ![g] = FALSE]
                  /\ s2c' = [s2c EXCEPT ![g] = @ \o << WelcomeM, WorldM(m.a, WorldOf(m.a)), CaughtM(1) >>]
-                 /\ UNCHANGED <<log, fresh, held, viewers, lastViewed, rev, shorts, logged, nDrops>>
+                 /\ UNCHANGED <<log, fresh, held, viewers, lastViewed, rev, shorts, logged, pile, nDrops>>
+            [] m.t = "leave" ->
+                 /\ pile' = [pile EXCEPT !.leaving = @ \cup {g}]
+                 /\ UNCHANGED <<s2c, log, fresh, held, viewers, lastViewed, rev, shorts, sIn, settled, wAsked, logged, nDrops>>
+            [] m.t = "ack" ->
+                 \* The host's game took the share out of C: only now is it handed to its owner, as much as there was.
+                 IF Rule("giveonce") /\ m.i \notin pile.pending THEN UNCHANGED <<s2c, srvVars, nDrops>>
+                 ELSE LET e == log[m.i + 1]
+                          S == IF e.d = 0 \/ ~Rule("ack") THEN S0 ELSE NumbK(S0, e.p, -e.d, 0, "give", e.p)
+                      IN /\ log' = S.log /\ s2c' = S.q /\ pile' = [pile EXCEPT !.pending = @ \ {m.i}]
+                         /\ UNCHANGED <<fresh, held, viewers, lastViewed, rev, shorts, sIn, settled, wAsked, logged, nDrops>>
     /\ UNCHANGED <<hostVars, fr, nMoves, nViews, nSaves, nLoads, nDisc>>
+
+\* (pile) A friend who leaves, or is here with shared storage off, has a share left: it is numbered out of the pile. One who is
+\* away keeps theirs in it, for the others to use, until they are back.
+SrvBack(g) ==
+    /\ Pile /\ fresh /\ sIn[g] /\ settled[g] /\ pile.share[g] > 0 /\ (g \in pile.leaving \/ ~pile.on)
+    /\ LET S1 == NumbK(S0, g, -pile.share[g], 0, "back", g)
+           S  == IF Rule("ack") THEN S1 ELSE NumbK(S1, g, pile.share[g], 0, "give", g)
+       IN /\ log' = S.log /\ held' = S.held /\ s2c' = S.q
+          /\ pile' = [pile EXCEPT !.share = S.share, !.pending = @ \cup {Len(log)}]
+    /\ UNCHANGED <<hostVars, fr, c2s, fresh, viewers, lastViewed, rev, shorts, sIn, settled, wAsked, logged, boundVars>>
+
+SrvBye(g) ==
+    /\ Pile /\ g \in pile.leaving /\ fresh /\ sIn[g] /\ settled[g] /\ pile.share[g] = 0
+    /\ \A i \in pile.pending : log[i + 1].p # g
+    /\ s2c' = [s2c EXCEPT ![g] = Append(@, ByeM)]
+    /\ sIn' = [sIn EXCEPT ![g] = FALSE] /\ viewers' = viewers \ {g}
+    /\ pile' = [pile EXCEPT !.leaving = @ \ {g}]
+    /\ UNCHANGED <<hostVars, fr, c2s, log, fresh, held, lastViewed, rev, shorts, settled, wAsked, logged, boundVars>>
+
+\* (pile) The host turns shared storage off (every view closes) or on again as the session runs.
+SrvSwitch ==
+    /\ Pile /\ pile.nsw < MaxSwitches
+    /\ pile' = [pile EXCEPT !.on = ~@, !.nsw = @ + 1]
+    /\ viewers' = {}
+    /\ s2c' = [x \in Players |-> IF x \in viewers THEN Append(s2c[x], CloseM) ELSE s2c[x]]
+    /\ UNCHANGED <<hostVars, fr, c2s, log, fresh, held, lastViewed, rev, shorts, sIn, settled, wAsked, logged, boundVars>>
 
 -----------------------------------------------------------------------------
 Next ==
@@ -538,6 +691,8 @@ Next ==
     \/ \E g \in Friends :
           \/ FRecv(g) \/ FOpen(g) \/ FClose(g) \/ FMove(g, -1) \/ FMove(g, 1) \/ FSave(g) \/ FLoad(g)
           \/ FDisconnect(g) \/ FRejoin(g)
+          \/ FLeave(g) \/ FStash(g, -1) \/ FStash(g, 1) \/ FFind(g) \/ SrvBack(g) \/ SrvBye(g)
+    \/ SrvSwitch
     \/ \E g \in Players : SrvRecv(g)
 
 Spec == Init /\ [][Next]_vars
@@ -546,21 +701,30 @@ Spec == Init /\ [][Next]_vars
 (* ---- what must hold ---- *)
 
 \* Every item of the kind: the true copy, the players' inventories, the friends' own stashes in their copies.
-Total == hc + hinv + SumF([g \in Friends |-> fr[g].inv + fr[g].own], Friends)
+Total == hc + hinv + SumF([g \in Friends |-> fr[g].inv + fr[g].gnd + fr[g].own - fr[g].dup], Friends)
+Items == N + SumF([g \in Friends |-> Ground + (IF g \in Twins THEN 0 ELSE Own0)], Friends)
 
 \* At rest: nothing on its way, every game in the session and caught up, every move answered, every friend settled, the
 \* host's world listed.
 Rest ==
     /\ \A g \in Players : c2s[g] = << >> /\ s2c[g] = << >>
     /\ ~hAsking /\ hListed /\ hNext = Len(log)
-    /\ \A g \in Friends : fr[g].conn = "in" /\ fr[g].flights = << >> /\ ~fr[g].settling /\ settled[g] /\ fr[g].next = Len(log)
+    /\ pile.pending = {} /\ pile.leaving = {}
+    /\ \A g \in Friends : \/ fr[g].conn = "out" /\ fr[g].left  \* (pile) left in order, their world as it was then
+                          \/ /\ fr[g].conn = "in" /\ fr[g].flights = << >> /\ ~fr[g].settling /\ settled[g] /\ fr[g].next = Len(log)
+                             /\ (Pile /\ ~pile.on => pile.share[g] = 0)
 
-NoDupeAtRest == Rest => Total <= N
+NoDupeAtRest == Rest => Total <= Items
 \* Dupes the code doesn't count are bugs of another kind: what a take back found the player no longer had is counted
 \* (usedUp, in the game's log), and so is what the server logs it could not take back (logged).
 Counted == logged + SumF([g \in Friends |-> fr[g].used], Friends)
-NoUncountedDupeAtRest == Rest => Total <= N + Counted
-NoLossAtRest == Rest => Total >= N
+NoUncountedDupeAtRest == Rest => Total <= Items + Counted
+\* (pile) The same with a friend away, whatever their world is: what a save from before they shared holds is doubled until
+\* they are back and their merges are done again there.
+NoDupeAway ==
+    (/\ \A g \in Players : c2s[g] = << >> /\ s2c[g] = << >>
+     /\ ~hAsking /\ hListed /\ pile.pending = {} /\ \A g \in Friends : fr[g].conn = "out") => Total <= Items + Counted
+NoLossAtRest == Rest => Total >= Items
 
 \* The book holds what the host's world does, and every friend's open view is the book's and shows it. (The book may
 \* keep a viewer whose game has no view: an answer to an earlier open closed a later one, or a refresh came after the
@@ -571,6 +735,17 @@ ViewsAgreeAtRest ==
 
 \* A refusal of a move a friend's game made in the world it has now is undone there (a flight, or Unflown).
 RefusedUndone == \A g \in Friends : ~fr[g].lost
+
+\* (pile) The shares add up to what the book holds, always, and to what C holds at rest.
+SharesAddUp == Pile /\ fresh => ShareSum(pile.share) = Max(0, held)
+SharesAtRest == Pile /\ Rest => ShareSum(pile.share) = hc
+\* (pile) A friend who left with nothing moved by anybody has their stash as it was.
+StashComesBack == \A g \in Friends : Rest /\ fr[g].conn = "out" /\ nMoves = 0 /\ Ground = 0 /\ nLoads = 0 => fr[g].own = Own0
+\* (pile) A player's take leaves the others' shares alone while the taker still has one.
+OwnShareFirst ==
+    [][Pile /\ fresh /\ fresh' /\ Len(log') = Len(log) + 1 =>
+         LET e == log'[Len(log')] IN
+         (e.k = "" /\ e.p \in Players /\ e.d < 0 /\ pile'.share[e.p] > 0) => \A q \in Players \ {e.p} : pile'.share[q] >= pile.share[q]]_vars
 
 TypeOK ==
     /\ hc \in Nat /\ hinv \in Nat /\ held \in Int
