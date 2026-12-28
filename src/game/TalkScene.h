@@ -1,7 +1,9 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <mutex>
 
 // Which scene the game may put our player in (Dialogue.cpp's hook on the player's SetCurrentScene). Kept free of the game so
 // it can be tested (tests/TalkSceneTests.cpp).
@@ -15,20 +17,83 @@
 // So in a session a scene that is no player dialogue and has no part for our player is refused: they keep the scene they are
 // in. A scene that has them in its cast is given to them by its own start (+639FE0, ID 2206886) through the same slot, flagged
 // or not, and goes through.
+//
+// The rule is the same on every thread, and nearly always asked on one of the game's job threads: the manager's update is
+// called by ProcessLists' (+DB28C0), and that by an entry of the frame's job table (+BD6850). So what the hook keeps here can be
+// used from any thread.
 namespace TalkScene
 {
 	struct Facts
 	{
 		bool scene = false;           // there is one: none takes the player out of the one they are in
-		bool session = false;         // in a session, and not in the game's opening
+		bool session = false;         // in a session, and not in the game's opening (Session)
 		bool playerDialogue = false;  // the scene's player-dialogue flag, its template's if it has one
-		bool castsPlayer = false;     // one of its actors' aliases holds our player, or that can't be told
+		bool quest = false;           // it has a quest: without one its cast can't be told
+		bool castsPlayer = false;     // one of its actors' aliases holds our player
 	};
 
-	[[nodiscard]] constexpr bool Refuse(const Facts& a_facts)
+	enum class Verdict
 	{
-		return a_facts.scene && a_facts.session && !a_facts.playerDialogue && !a_facts.castsPlayer;
+		kRefuse,
+		// Let through, and why:
+		kNoScene,
+		kNoSession,
+		kPlayerDialogue,
+		kNoQuest,
+		kCast,
+	};
+
+	[[nodiscard]] constexpr Verdict Decide(const Facts& a_facts)
+	{
+		if (!a_facts.scene) {
+			return Verdict::kNoScene;
+		}
+		if (!a_facts.session) {
+			return Verdict::kNoSession;
+		}
+		if (a_facts.playerDialogue) {
+			return Verdict::kPlayerDialogue;
+		}
+		if (!a_facts.quest) {
+			return Verdict::kNoQuest;
+		}
+		return a_facts.castsPlayer ? Verdict::kCast : Verdict::kRefuse;
 	}
+
+	[[nodiscard]] constexpr const char* Name(Verdict a_verdict)
+	{
+		switch (a_verdict) {
+		case Verdict::kRefuse:
+			return "refused";
+		case Verdict::kNoScene:
+			return "no scene";
+		case Verdict::kNoSession:
+			return "no session";
+		case Verdict::kPlayerDialogue:
+			return "a player dialogue";
+		case Verdict::kNoQuest:
+			return "it has no quest";
+		case Verdict::kCast:
+			return "our player is in its cast";
+		}
+		return "?";
+	}
+
+	// Whether our player is in a session and out of the opening, as the main thread last said: all the hook reads of the session.
+	class Session
+	{
+	public:
+		// Every frame, on the main thread. a_localPlayer: our number in the session, 0 out of one.
+		void Frame(std::uint32_t a_localPlayer, bool a_opening) { on.store(a_localPlayer != 0 && !a_opening, std::memory_order_relaxed); }
+
+		// The session is over: not left to the next frame.
+		void End() { on.store(false, std::memory_order_relaxed); }
+
+		[[nodiscard]] bool On() const { return on.load(std::memory_order_relaxed); }
+
+	private:
+		std::atomic<bool> on = false;
+	};
 
 	// A flag of a scene, from the last template down its chain, as the engine reads it.
 	template <class Scene>
@@ -40,8 +105,9 @@ namespace TalkScene
 		return (a_scene->flags >> a_bit & 1) != 0;
 	}
 
-	// The refusals, counted once per stretch: the manager asks again every frame while the crosshair stays there.
-	class Refusals
+	// Calls of one kind (refused, or let through), counted once per stretch: the manager asks again every frame while the
+	// crosshair stays there. Used from any thread.
+	class Calls
 	{
 	public:
 		using Clock = std::chrono::steady_clock;
@@ -49,23 +115,29 @@ namespace TalkScene
 		static constexpr auto          AGAIN = std::chrono::seconds(2);  // not asked for this long: the next one is a new one
 		static constexpr std::uint32_t MAX_LOGGED = 10;                  // this many of a run are named in the log
 
-		// Our player was refused a_scene. True when it is to be logged.
-		bool Add(std::uint32_t a_scene, Clock::time_point a_now)
+		// A call with a_scene. Its number when it is to be logged (by the caller, with no lock held), else 0.
+		[[nodiscard]] std::uint32_t Add(std::uint32_t a_scene, Clock::time_point a_now)
 		{
-			const bool same = total != 0 && a_scene == scene && a_now - last < AGAIN;
+			const std::scoped_lock lock(mutex);
+			const auto             count = total.load(std::memory_order_relaxed);
+			const bool             same = count != 0 && a_scene == scene && a_now - last < AGAIN;
 			scene = a_scene;
 			last = a_now;
 			if (same) {
-				return false;
+				return 0;
 			}
-			return ++total <= MAX_LOGGED;
+			total.store(count + 1, std::memory_order_relaxed);
+			return count < MAX_LOGGED ? count + 1 : 0;
 		}
 
-		[[nodiscard]] std::uint32_t Total() const { return total; }
+		// Both without the lock.
+		[[nodiscard]] std::uint32_t Total() const { return total.load(std::memory_order_relaxed); }
+		[[nodiscard]] bool          AllLogged() const { return Total() >= MAX_LOGGED; }
 
 	private:
-		std::uint32_t     scene = 0;
-		std::uint32_t     total = 0;
-		Clock::time_point last{};
+		std::mutex                 mutex;
+		std::uint32_t              scene = 0;
+		Clock::time_point          last{};
+		std::atomic<std::uint32_t> total = 0;
 	};
 }

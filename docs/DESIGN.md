@@ -6146,9 +6146,14 @@ scene of two residents.
 | a scene with our player in its cast (one of its actors' aliases) | goes through: the scene's own start gives it to them this way (+639FE0, ID 2206886) |
 | any other scene | refused: the player keeps the scene they are in |
 
-A scene with no quest can't be asked for its cast and goes through. A call off the main thread goes through too. The log names the
-first ten refusals (the scene, its quest, the manager's speaker), and `scenesRefused=` in the dialogue status counts them, one per
-stretch, not per frame (`off`: another plugin's patch holds the slot).
+A scene with no quest can't be asked for its cast and goes through. The rule is the same on every thread, and nearly every call
+comes on one of the game's job threads: the manager's update is called by ProcessLists' (+DB28C0), and that by +BD6850, an entry of
+the frame's job table (+2F30FC0). So the hook reads nothing of ours but one atomic, whether we are in a session and out of the
+opening: `Dialogue::Frame` writes it first thing every frame, and the session's end clears it. The scene, its quest and its
+aliases (under the quest's own lock) are read there as the engine's own function reads them. The log names the first ten refusals
+(the scene, its quest, the scene the player stays in) and the first ten scenes let through in a session with why, each with
+whether it came on the main thread. `scenesRefused=` in the dialogue status counts the refusals, one per stretch, not per frame
+(`off`: another plugin's patch holds the slot).
 
 ### Companions' quests (QuestFilter::COMPANION_QUESTS, StageRules kEach and EACH, QuestSync::SetEachHere)
 
