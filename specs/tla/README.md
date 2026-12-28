@@ -3905,7 +3905,14 @@ its last item. Finding 1 needs two games (the host's player and a
 friend) or three; the others two. `SharedStorage_FixClamps.cfg`, `SharedStorage_FixedKeeper.cfg` (the host's load),
 `SharedStorage_Fixed3.cfg` (two friends, one loads), `SharedStorage_FixedDrop3.cfg` (two friends, one's link fails, a
 refusal not sent) and `SharedStorage_Sim4.cfg` (four games, simulated, without the host's loads) pass with fixes `recount`
-and `signed`; findings 1, 4, 5 and 6 have no fix in the model.
+and `signed`.
+
+The code has a fix for findings 1 to 5 and 7 now, each modelled first: the switches `takeout` and `bookback` (1), `refresh`
+(2), `relist` (3), `resend` (4), `loaded` (5), `ownonly` and `unpay` (7). For each a model passes with all of them on, and a
+model with that one off (`SharedStorage_No...`) still finds the fault. The models named in the findings below are the code
+as it was before. `SharedStorage_FaultsKeeper.cfg` (the host's load), `SharedStorage_FaultsDropLoad.cfg` (a link failure and a
+load) and `SharedStorage_FaultsMixed.cfg` (two friends and the host's player, everything at once, simulated) run them all
+together. `recount` and `signed` stay suggestions: 2 and 3 were fixed in a smaller way. Finding 6 has no fix.
 
 ### 1. A take refused after its player put the item back keeps a copy (hypothesis)
 
@@ -3925,6 +3932,11 @@ Suggested fix (not modelled): a take back that finds the player short of an item
 reported takes it out of C instead, as a take of ours (what `LootSync::TryApply` already does for a reordered take,
 `LootSync.h:1043-1050`); or the friend's game holds a put of an item while a take of it at that container is unanswered.
 
+Fixed: a take back that finds the player short takes what they put into C since that take out of C again, as a take of theirs
+(`Client::TakeOutAgain`, `outAgain=`), and a shortfall gives the missing count back to the book at once
+(`StorageBook::Short`), since the take out needs the book to hold it. `SharedStorage_PutBack.cfg` (three games) and
+`SharedStorage_PutBackHost.cfg` (two) pass; `NoTakeout` and `NoBookBack` violate `NoDupeAtRest`.
+
 Rig recipe (two games): C a chest at the host's home with one item of a kind nobody holds; both players at it, the VM's
 menu open on it. In the same moment (a scripted key on each machine), the host's player takes the item and the VM's
 player takes and puts it back at once (within 100 ms). YES when afterwards C holds one, the host's player has one, and the
@@ -3942,6 +3954,9 @@ opened again.
 Cosmetic, two games. Suggested fix (`"recount"`, `SharedStorage_FixClamps.cfg`): the view keeps the true copy's count
 from its contents on (`Side::Contents` already has it) and moves it with every numbered change; after each change and
 answer the copy is set to that count with the moves on their way on top, as `Side::Contents` does.
+
+Fixed, smaller: when another's take finds the copy holding less than taken, the view's contents are asked for again
+(`Client::CopyShort`, `copyShorts=`). `SharedStorage_Clamp2.cfg` passes, `NoRefresh` violates `ViewsAgreeAtRest`.
 
 Rig recipe: as finding 1, the host's player takes the item and puts it back at once while the VM's player takes it.
 YES when the VM's menu shows one in C while the host's world has none (`refinfo`/`getitemcount` on the host's chest).
@@ -3962,6 +3977,10 @@ count may go below 0 (a take counted whole), a shortfall gives the missing count
 and a view's contents carry the count as it is. A smaller fix: unlist C when the keeper's own menu on it closes, as the
 comment says, so the scan lists it again.
 
+Fixed, neither way: the host's game lists C again two seconds after its own player last put something into it
+(`Side::OwnPut`). A count below 0 would stay wrong after a change nothing reports (a script's), and the menu of a build that
+pays from the stash isn't C's. `SharedStorage_Clamp.cfg` passes, `NoRelist` violates `ViewsAgreeAtRest`.
+
 ### 4. A shortfall's refusal lost with the link is never sent again (hypothesis)
 
 `SharedStorage_DropShort.cfg`, `NoUncountedDupeAtRest`, 21 steps (two games, fixes on). C holds the last one; the host's
@@ -3974,6 +3993,10 @@ is asked to give it back".
 
 Low: a shortfall and a link failure within one round trip. Suggested fix (not modelled): the server keeps a kShort
 refusal until the taker's game answers it, and sends it again after their rejoin's welcome.
+
+Fixed: the server remembers the shortfalls it told of and tells them again after each world state that begins past the take
+(`StorageBook::ShortsOf`). It remembers them while it runs: a restart of the server between the two still loses one.
+`SharedStorage_Resent.cfg` passes, `NoResend` violates `NoUncountedDupeAtRest`.
 
 Rig recipe: as finding 1 without the put back, `net drop` on the VM just as both take. YES when after the rejoin both
 players have the item and the server's log has "asked to give it back" for change N with no `shortTakes` on the VM.
@@ -3989,6 +4012,9 @@ when the refusal comes between the save and the load: the load gives back the it
 Low: a save and a load within a round trip of a shortfall (a quicksave and quickload, or a death). Suggested fix (not
 modelled): the co-save record keeps the shortfalls given back, and the settle after a load asks the server for the
 player's shortfalls below the save's number that the loaded world has not given back.
+
+Fixed: a shortfall told again of a take from before the loaded save is given back once in that world, and the co-save record
+notes which were (`Side::GaveBack`). `SharedStorage_Loaded.cfg` passes, `NoLoaded` violates `NoUncountedDupeAtRest`.
 
 Rig recipe: as finding 4, the VM quicksaves (F5) and quickloads (F9) at once instead of the link drop.
 
@@ -4007,6 +4033,22 @@ The host's server is on the host's own machine and answers within milliseconds, 
 hardly reachable. Suggested fix (not modelled): the keeper's ledger takes no world state that answers an earlier request
 than its last (the server already counts them for kStorageCaughtUp), or a shortfall carries the keeper's load count and
 the server drops one sent before the keeper's last load. No rig recipe: the window is the host's server's reply time.
+
+### 7. A shortfall that comes after its taker loaded a save from before the take (hypothesis)
+
+Two games, C holds the last one. A friend saves, takes it, and loads that save; the host's player took it first in the host's
+world. The settle undoes the friend's take in C (one put in by nobody), and then the shortfall of that take comes. The
+friend's loaded world never made the take, but their game knew it by its number from the catch-up, and took the item back all
+the same: one of the same kind they had come by since was gone. Without one, C kept what the undoing put in: one too many.
+
+Fixed: only a take the player's world has is kept for a shortfall (`Side::Own`), and the server takes what C never gave
+out of it again, as a change by nobody, no more than the book holds; doing the take again after another load takes that much
+less (`StorageBook::Unpay`). `SharedStorage_Loaded.cfg` and `SharedStorage_LoadedOwn.cfg` (C holds two) pass; `NoOwnOnly`
+violates `NoLossAtRest`, `NoUnpay` violates `NoUncountedDupeAtRest`. Left: when another friend has taken the item out of C
+meanwhile, it stays with them, and the server logs it.
+
+Rig recipe: C with one item. The VM saves; both take the item at once; the VM loads that save at once. YES when afterwards C
+or the VM's player has one too many or, the VM's player holding one of their own before, one too few.
 
 ### Seen in reading, left as they are
 
@@ -4060,8 +4102,26 @@ count is of the states it drew):
 | `SharedStorage_Fixed3` | 3 games, two friends, 3 moves, one saves and loads once, both fixes | pass | pass | 773,031 | 40 | 29 s |
 | `SharedStorage_FixedDrop3` | 3 games, two friends, 3 moves, one's link fails, a refusal not sent, both fixes | pass | pass | 182,157 | 35 | 10 s |
 | `SharedStorage_Sim4` | 4 games, three friends and the host's player, C holds 2, 4 moves, a friend's 2 saves and 2 loads, a link failure, a refusal not sent, both fixes, no dupe invariant; simulated, 20,000 runs of depth 80 | pass | pass | 2,338,778 drawn | 80 | 25 s |
+| `SharedStorage_PutBack` | the fixes the code has (every row from here on, but as said), 3 games, two friends, C holds 1, 3 moves | pass | pass | 43,147 | 30 | 2 s |
+| `SharedStorage_PutBackHost` | 2 games with the host's player, C holds 1, 3 moves | pass | pass | 14,031 | 28 | 1 s |
+| `SharedStorage_NoTakeout` | as `PutBack`, without `takeout` | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 33,549 | 22 steps | 2 s |
+| `SharedStorage_NoBookBack` | as `PutBackHost`, without `bookback` | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 12,629 | 25 steps | 3 s |
+| `SharedStorage_Clamp` | 2 games with the host's player, C holds 1, 3 moves, two views | pass | pass | 80,548 | 34 | 5 s |
+| `SharedStorage_Clamp2` | 3 games, two friends, C holds 1, 3 moves, two views | pass | pass | 43,147 | 30 | 4 s |
+| `SharedStorage_NoRelist` | as `Clamp`, without `relist` | violates `ViewsAgreeAtRest` | violates `ViewsAgreeAtRest` | 13,788 | 18 steps | 2 s |
+| `SharedStorage_NoRefresh` | as `Clamp2`, without `refresh` | violates `ViewsAgreeAtRest` | violates `ViewsAgreeAtRest` | 33,575 | 22 steps | 4 s |
+| `SharedStorage_Resent` | as `Clamp`, a link failure | pass | pass | 234,995 | 41 | 11 s |
+| `SharedStorage_NoResend` | as `Resent`, without `resend` | violates `NoUncountedDupeAtRest` | violates `NoUncountedDupeAtRest` | 116,550 | 21 steps | 6 s |
+| `SharedStorage_Loaded` | as `Clamp`, the friend saves and loads once | pass | pass | 1,878,094 | 46 | 59 s |
+| `SharedStorage_LoadedOwn` | as `Loaded`, C holds 2 | pass | pass | 1,322,215 | 38 | 37 s |
+| `SharedStorage_NoLoaded` | as `Loaded`, without `loaded` | violates `NoUncountedDupeAtRest` | violates `NoUncountedDupeAtRest` | 710,086 | 23 steps | 21 s |
+| `SharedStorage_NoOwnOnly` | as `LoadedOwn`, without `ownonly` | violates `NoLossAtRest` | violates `NoLossAtRest` | 1,292,815 | 31 steps | 30 s |
+| `SharedStorage_NoUnpay` | as `Loaded`, without `unpay` | violates `NoUncountedDupeAtRest` | violates `NoUncountedDupeAtRest` | 838,509 | 24 steps | 20 s |
+| `SharedStorage_FaultsKeeper` | as `Clamp`, the host's game saves and loads once | pass | pass | 4,746,884 | 41 | 2 min 11 s |
+| `SharedStorage_FaultsDropLoad` | as `Loaded`, a link failure too | pass | pass | 7,906,511 | 53 | 3 min 50 s |
+| `SharedStorage_FaultsMixed` | 3 games, two friends and the host's player, C holds 2, 5 moves, 2 saves and 2 loads, a link failure, a refusal not sent; simulated, 30,000 runs of depth 90 | pass | pass | 3,730,199 drawn | 90 | 28 s |
 
-The whole spec takes under 3 minutes this way.
+The whole spec takes about 12 minutes this way.
 
 ## BuiltGift: what is modelled
 
