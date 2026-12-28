@@ -7163,7 +7163,7 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   all, runs on the puppet for 2 s after the ask), `seat <puppet> stand|hold|free`.
 - An NPC in furniture (`NpcSeatRules.h`, `common/NpcSeats.h`; `kReportNpcSeat` 276, `kNpcSeat` 277). The messages, the server's
   half and the rules are there; the game's half (reading the NPCs, moving the copies) is not yet, so nothing shows in a game. The
-  game that runs an NPC says which furniture it sits or lies in, on a change only: relaxation furniture alone, by
+  game that runs an NPC says which furniture it sits or lies in, on a change only: relaxation furniture and beds alone, by
   `StandInSeat::Tell`'s rules, never ambush furniture, a frame, a seat on an actor or `NEVER_SEATS`. The server takes it from the
   NPC's owner alone, passes a change on, tells a joiner, and drops it, without a word more, as another game runs the NPC or none
   does, and as it dies or is gone: each game forgets the seat on the owner's change itself. It keeps 1024 at most, and one past
