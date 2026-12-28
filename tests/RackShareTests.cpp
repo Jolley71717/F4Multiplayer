@@ -315,3 +315,85 @@ TEST("rack share: only a weapon from a friend's list is shown")
 		CHECK(!RackShare::Receivable(kind));
 	}
 }
+
+TEST("rack share: an entry the others would refuse is left out, so it doesn't hide the rest of the list")
+{
+	const auto good = Entry(0xFF000801, 0.0f, 0.0f);
+	CHECK(RackShare::Carried(good));
+	auto turned = Entry(0xFF000802, 500.0f, 0.0f);
+	turned.angleX = 101.0f;  // finite, and past what a friend's game takes
+	CHECK(!RackShare::Carried(turned));
+	const auto whole = Protocol::Encode(Protocol::RackWeapons{ 0, { good, turned } }, Protocol::MessageType::kReportRackWeapons);
+	CHECK(!Protocol::DecodeRackWeapons(whole));  // why: one such entry, and no weapon of ours is shown
+	auto plugins = good;
+	plugins.key = 0x0004F46A;
+	CHECK(!RackShare::Carried(plugins));
+	auto rackless = good;
+	rackless.rackBase = 0;
+	CHECK(!RackShare::Carried(rackless));
+}
+
+TEST("rack share: a weapon that isn't told to the others has its reason")
+{
+	using RackShare::Found;
+	using RackShare::Untold;
+	using RackShare::Why;
+	CHECK(!Untold(Found{}));
+	CHECK(Untold(Found{ .ourCopy = true }) == Why::kOurCopy);
+	CHECK(Untold(Found{ .runtime = false }) == Why::kNotRuntime);
+	CHECK(Untold(Found{ .rackScript = false }) == Why::kNoRackScript);
+	// A gun on a table, a friend's copy of one or one of the game's own: it is on no rack, whatever else it is.
+	CHECK(Untold(Found{ .ourCopy = true, .runtime = false, .rackScript = false }) == Why::kNoRackScript);
+	CHECK(Untold(Found{ .rackShareable = false }) == Why::kRackBase);
+	CHECK(Untold(Found{ .item = false }) == Why::kItem);
+	CHECK(Untold(Found{ .place = false }) == Why::kPlace);
+	CHECK(!Untold(Found{ .fromRack = RackShare::RACK_NEAR }));  // as far as a friend's game takes it
+	CHECK(Untold(Found{ .fromRack = RackShare::RACK_NEAR + 1.0f }) == Why::kFarFromRack);
+	// What a friend's game would refuse for its distance, ours doesn't tell; the two agree at the edge.
+	auto entry = Entry(0xFF000801, 0.0f, 0.0f);
+	entry.rackX = RackShare::RACK_NEAR;
+	entry.rackY = entry.rackZ = 0.0f;
+	CHECK(RackShare::RackThere(entry, std::vector{ RackShare::Rack{ entry.rackBase, RackShare::RackSpotOf(entry) } }));
+}
+
+TEST("rack share: each reason is said once for a weapon, and the lines are bounded")
+{
+	using RackShare::SaidOnce;
+	using RackShare::Why;
+	SaidOnce said;
+	CHECK(said.Say(Why::kNoRack, 1));
+	CHECK(!said.Say(Why::kNoRack, 1));
+	CHECK(said.Say(Why::kNoRack, 2));    // another weapon
+	CHECK(said.Say(Why::kMissing, 1));   // another reason
+	for (std::uint64_t key = 10; !said.Full() && key < 1000; ++key) {
+		CHECK(said.Say(Why::kNoRack, key));
+	}
+	CHECK(said.Full());
+	CHECK(!said.Say(Why::kNotMade, 5000));
+	said.Clear();
+	CHECK(said.Say(Why::kNoRack, 1));  // a new session says it again
+}
+
+TEST("rack share: a hundred guns on tables leave the lines of a weapon on a rack")
+{
+	using RackShare::SaidOnce;
+	using RackShare::Why;
+	SaidOnce    said;
+	std::size_t scriptless = 0;
+	std::size_t copies = 0;
+	for (std::uint64_t key = 1; key <= 200; ++key) {
+		scriptless += said.Say(Why::kNoRackScript, key) ? 1 : 0;
+		copies += said.Say(Why::kOurCopy, key) ? 1 : 0;
+	}
+	CHECK(scriptless == SaidOnce::MAX_COMMON);  // each its own few
+	CHECK(copies == SaidOnce::MAX_COMMON);
+	CHECK(!said.Full());
+	std::size_t racks = 0;
+	for (std::uint64_t key = 1; key <= 200; ++key) {
+		racks += said.Say(Why::kNoRack, key) ? 1 : 0;
+	}
+	CHECK(racks == SaidOnce::MAX_LINES);  // none of theirs taken
+	said.Clear();
+	CHECK(said.Say(Why::kNoRackScript, 300));
+	CHECK(said.Say(Why::kOurCopy, 300));
+}

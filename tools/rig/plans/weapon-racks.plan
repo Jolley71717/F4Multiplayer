@@ -1,0 +1,32 @@
+# weapon-racks.plan: a weapon put on a Contraptions weapon rack shows for the friend, as a player does it (GitHub issue 1330).
+# The host builds the rack through the real build menu in the running session, opens it and puts a 10mm pistol on it with the
+# controller (repro/weapon-rack.sh). Three racks: the plain one (030008A9), the pistol rack (03000997) and the stand (0300099B).
+# On a failure the step's output holds both games' RackDisplays lines, and one of them names what stopped the weapon.
+# Form ids: DLCworkshop02.esm is at load index 3 on both rig machines. 00004822 the 10mm pistol, 000250FE Sanctuary's workbench.
+# Set-up by console: Sanctuary SetOwnedByPlayer (settle-trace.sh setup), the pistol in the host's pockets.
+# Not here: Workshop Plus, which the report's players had. If this passes, run it once more with Workshop Plus on both machines.
+# Look once by eye: the pistol hangs on the friend's rack, not beside it.
+
+title  A pistol the host puts on a rack they just built is seen by the friend
+pr     1345
+cell   SanctuaryExt
+restore latest
+timeline both 'RackDisplays:|WorkshopSync: .*(0300099[7B]|030008A9)'
+
+step setup
+run repro/settle-trace.sh setup
+expect exit 0
+run repro/settle-trace.sh free
+run walkto.sh vm 000250FE 1 600 90
+
+step rack
+run repro/weapon-rack.sh 030008A9 'DECORATIONS,DISPLAY,WEAPON RACKS'
+expect exit 0 -- 1 is the fault (the output says at which look), 2 a scene that could not be made
+
+step pistol-rack
+run repro/weapon-rack.sh 03000997 'DECORATIONS,DISPLAY,WEAPON RACKS'
+expect exit 0
+
+step stand
+run repro/weapon-rack.sh 0300099B 'DECORATIONS,DISPLAY,WEAPON RACKS'
+expect exit 0

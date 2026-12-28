@@ -1640,6 +1640,8 @@ namespace Session
 			case MessageType::kRackWeapons:
 				if (const auto msg = Protocol::DecodeRackWeapons(a_data)) {
 					RackDisplays::OnList(*msg);
+				} else {
+					RackDisplays::OnUnread();
 				}
 				break;
 			case MessageType::kWorldState:
