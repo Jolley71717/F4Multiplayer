@@ -3,6 +3,8 @@
 
 #include "Config.h"
 #include "game/LogPace.h"
+#include "game/Papyrus.h"
+#include "game/SleepHold.h"
 #include "game/Story.h"
 #include "game/WeatherFollow.h"
 #include "game/WorldSync.h"
@@ -36,6 +38,9 @@ namespace WorldClock
 		bool                                   atMidnight = false;  // waiting for the game to roll over
 		std::uint32_t                          hourSets = 0;
 		std::uint32_t                          midnightSteps = 0;
+		SleepHold::Hold                        sleepHold;     // our player sleeps or waits: our clock is left alone
+		bool                                   held = false;  // as of this frame
+		std::uint32_t                          sleepHolds = 0;
 		// The host's day count as last reported, and when: HostDays.
 		constexpr auto                         HOST_DAYS_FRESH = 30s;
 		std::optional<double>                  hostDays;
@@ -441,26 +446,84 @@ namespace WorldClock
 			// by hand (a console "set gamehour", a wait): then the hours themselves are what counts. A
 			// follower sat three hours behind its host for a whole session before this check (2026-10-09).
 			const bool stale = dayOffset && std::fabs(ClockMath::HourGap(a_time.gameHour, hour + delta)) > MAX_HOUR_DRIFT;
-			if (!dayOffset || a_time.playerId != clockOwner || std::fabs(delta) > MAX_FOLLOW_HOURS || stale) {
+			if (!dayOffset || a_time.playerId != clockOwner || delta > MAX_FOLLOW_HOURS || stale) {
 				// Line up with the host's time of day: forward, or back if that stays on the same day.
 				delta = ClockMath::LineUp(a_time.gameHour, hour);
 				dayOffset = days + delta / 24.0 - a_time.daysPassed;
 				clockOwner = a_time.playerId;
+			} else if (const double left = ClockMath::WholeDaysOff(delta); left != delta) {
+				// Days ahead (sleeps in a row, or the host loaded an older save): our calendar stays those days on.
+				delta = left;
+				dayOffset = days + delta / 24.0 - a_time.daysPassed;
 			}
 			if (delta > MAX_HOUR_DRIFT) {
 				advanceLeft = static_cast<float>(delta);
 				Advance();
-			} else if (delta < -MAX_HOUR_DRIFT && hour + delta >= 0.0) {
+			} else if (delta < -MAX_HOUR_DRIFT && ClockMath::BackToday(hour, delta)) {
 				// Ahead of the host: wait for them within the day (never back across midnight).
 				SetHour(a_calendar, static_cast<float>(hour + delta));
 				++hourSets;
 			}
 		}
 
+		// Whether Survival's script (HC_Manager) is still at work on a sleep: it says so from the sleep's start until it has
+		// counted the hours and set its own times by them. No when there is no such script.
+		bool SurvivalCountsSleep()
+		{
+			constexpr std::uint32_t HC_MANAGER = 0x00080E;
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(HC_MANAGER);
+			const auto game = RE::GameVM::GetSingleton();
+			const auto vm = game ? game->GetVM() : nullptr;
+			if (!quest || !vm) {
+				return false;
+			}
+			const auto& handles = vm->GetObjectHandlePolicy();
+			const auto  handle = handles.GetHandleForObject(RE::BSScript::GetVMTypeID<RE::TESQuest>(), quest);
+			if (handle == handles.EmptyHandle()) {
+				return false;
+			}
+			bool busy = false;
+			const RE::BSTThreadScrapFunction<RE::BSContainer::ForEachResult(RE::BSScript::Object*)> visit{ [&](RE::BSScript::Object* a_object) {
+				const auto  type = a_object ? a_object->type.get() : nullptr;
+				const char* name = type ? type->GetName() : nullptr;
+				if (!name || _stricmp(name, "Hardcore:HC_ManagerScript") != 0) {
+					return Papyrus::BOUND_NEXT;
+				}
+				const auto processing = Papyrus::Variable(*a_object, "ProcessingSleep");
+				busy = processing && processing->is<bool>() && RE::BSScript::get<bool>(*processing);
+				return Papyrus::BOUND_DONE;
+			} };
+			vm->ForEachBoundObject(handle, visit);
+			return busy;
+		}
+
+		// Our clock is left alone while our player sleeps or waits, and until the scripts have read it after (SleepHold.h).
+		void HoldForSleep()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const bool asleep = player && player->sleepSeconds != 0;  // set for a sleep and a wait alike, 0 at the end of either
+			const bool was = std::exchange(held, sleepHold.Update(asleep, Clock::now(), SurvivalCountsSleep));
+			if (held == was) {
+				return;
+			}
+			const auto calendar = Calendar();
+			const float hour = calendar ? calendar->gameHour->value : 0.0f;
+			if (held) {
+				++sleepHolds;
+				// What was left to move is worked out again from the next report.
+				advanceLeft = 0.0f;
+				atMidnight = false;
+				REX::INFO("WorldClock: our player sleeps or waits (hour {:.2f}): our clock is left alone until it is counted", hour);
+			} else {
+				REX::INFO("WorldClock: the sleep or wait is over (hour {:.2f}{}): our clock follows the session's again", hour,
+					asleep ? ", still going after its longest time" : "");
+			}
+		}
+
 		void ApplyTarget()
 		{
 			const auto calendar = Calendar();
-			if (!target || !Ready()) {
+			if (!target || held || !Ready()) {
 				return;
 			}
 			if (advanceLeft <= 0.0f) {
@@ -481,7 +544,8 @@ namespace WorldClock
 	void Frame()
 	{
 		inSession = true;
-		if (Ready()) {
+		HoldForSleep();
+		if (!held && Ready()) {
 			Advance();
 		}
 		ApplyTarget();
@@ -554,6 +618,8 @@ namespace WorldClock
 		dayOffset.reset();
 		advanceLeft = 0.0f;
 		atMidnight = false;
+		sleepHold.Clear();
+		held = false;
 		follower.Fresh();  // the save's sky is the save's: the host's weather comes at once
 		range.Forget();    // and where the save stands, in the host's weather region or not, is taken at once
 		regionMemory.Forget(true);  // the save's region pick is read again (the game picks at the load: +DA6AD0)
@@ -715,11 +781,11 @@ namespace WorldClock
 		const auto forced = sky && sky->overrideWeather ? sky->overrideWeather->GetFormID() : 0u;
 		const auto hostWeather = HostFresh() ? WeatherText(WeatherFollow::Shown{ host->weather, host->outgoing, host->transition }) : "none"s;
 		const auto [gameRegion, pickedRegion] = RegionPicks();
-		return std::format("clock: hour={:.3f} days={:.4f} date={}/{} offset={:.4f} owner={} hourSets={} midnightSteps={} weatherSets={} "
+		return std::format("clock: hour={:.3f} days={:.4f} date={}/{} offset={:.4f} owner={} hourSets={} midnightSteps={} sleepHolds={}{} weatherSets={} "
 						   "weather={} forced={:08X} hostWeather={} region={:08X} hostRegion={:08X} following={:08X} snaps={} changes={} locks={} releases={} saveUnforces={} loadReleases={} "
 						   "gameRegion={:08X} pickedRegion={:08X}",
 			c->gameHour->value, c->gameDaysPassed->value, c->gameMonth ? c->gameMonth->value + 1 : 0.0f, c->gameDay->value,
-			dayOffset.value_or(0.0), clockOwner, hourSets, midnightSteps, snaps + changes + locks, WeatherText(Shown(sky)), forced, hostWeather, OwnRegion(), HostFresh() ? host->region : 0u,
+			dayOffset.value_or(0.0), clockOwner, hourSets, midnightSteps, sleepHolds, held ? " (held)" : "", snaps + changes + locks, WeatherText(Shown(sky)), forced, hostWeather, OwnRegion(), HostFresh() ? host->region : 0u,
 			follower.Asked(), snaps, changes, locks, releases, saveUnforces, loadReleases, gameRegion, pickedRegion);
 	}
 }
