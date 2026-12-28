@@ -3238,6 +3238,7 @@ _sws_no_copy() {  # that game answered, and holds no copy of it (no answer from 
 _sws_wire_answered() { grep -qE "WorkshopSync: request [0-9]+ \(wire\) at workbench [0-9A-F]{8}: applied" "$(win_read sws "$1")"; }
 _sws_built() { grep -qE "WorkshopSync: [0-9A-F]{8} \(base $2\) built for player [0-9]+ at workbench" "$(win_read sws "$1")"; }
 _sws_answered() { grep -qE "WorkshopSync: request [0-9]+ \((build|wire)\) at workbench [0-9A-F]{8}: applied" "$(win_read sws "$1")"; }
+_sws_shown_again() { grep -qE "WorkshopSync: our copy $1 .* switched back on" "$(win_read sws vm)"; }   # the VM's copy, switched off by something else, is back on (HiddenCopies.h)
 _sws_lit() {  # that game's copy shows its builder's power: a light (a LIGH: wsinfo says lit=) has its light made; a piece that shows power by its graph (the construction light) was told Powered
 	local i l; i=$(dc "$1" "wsinfo $2"); l=$(field "$i" lit)
 	[ "$(field "$i" theirPower)" = on ] || return 1
@@ -3277,6 +3278,10 @@ _sws_one_way() {  # _sws_one_way <generator's game> <light's game>: the generato
 		if wait_for 20 _sws_built host "$SWS_WIRED_LIGHT"; then pass "$label: the host built the VM's light for it" "host log: built for player"; else fail "$label: the host built the VM's light for it" "no 'built for player' line for base $SWS_WIRED_LIGHT on the host"; return 1; fi
 		if wait_for 10 _sws_answered vm; then pass "$label: the VM's request was answered applied and its light adopted as the host's copy" "$(grep -oE 'WorkshopSync: our [0-9A-F]{8} .* is the host.s piece now[^;]*' "$A_OUT/windelta-sws-vm.txt" | head -1 | cut -c1-160)"
 		else fail "$label: the VM's request was answered applied and its light adopted as the host's copy" "$(grep -E 'WorkshopSync: request' "$A_OUT/windelta-sws-vm.txt" | tail -2 | tr '\n' '|')"; return 1; fi
+		# switched off right after it was taken over, as Workshop Plus's layers do with a piece told scrapped: back on (HiddenCopies.h)
+		vm "console $l.disable" >/dev/null
+		if wait_for 10 _sws_shown_again "$l"; then pass "$label: the VM's light, switched off by something else after the takeover, is switched back on" "$(vm "wsmode" | grep -oE 'hidden: [^|]*' | head -1)"
+		else fail "$label: the VM's light, switched off by something else after the takeover, is switched back on" "$(vm "wsinfo $l" | cut -c1-200)"; fi
 		lc=$(grep -oE "WorkshopSync: [0-9A-F]{8} \(base $SWS_WIRED_LIGHT\) built" "$A_OUT/windelta-sws-host.txt" | head -1 | cut -d' ' -f2); _sws_placed host "$lc"  # the host's light
 		gc=$g
 	fi
