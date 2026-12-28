@@ -1,7 +1,7 @@
 {
- "release": "0.41.0",
+ "release": "0.41.1",
  "known_issues": [],
- "updated": "2026-12-27T19:02:55+00:00",
+ "updated": "2026-12-28T01:26:04+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -585,6 +585,14 @@
    "note": "Shipped in 0.36.0"
   },
   {
+   "id": "21qpj",
+   "title": "Gates a quest or a talk opens stay shut for the friend (Vim! basement, General Atomics, HalluciGen)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "21wcs",
    "title": "CommonLibF4: comments and compiled offsets that differ (none read by us wrongly), and a check for it",
    "kind": "feature",
@@ -599,15 +607,6 @@
    "priority": 1,
    "stage": 7,
    "note": "Shipped in 0.17.1"
-  },
-  {
-   "id": "22v2",
-   "title": "Settlement attacks: a friend gets no notice at all when the host's attack begins and is defended between two looks",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 476
   },
   {
    "id": "2377b",
@@ -811,6 +810,14 @@
    "priority": 2,
    "stage": 1,
    "note": "Closed: the crash is inside the game's own code; nothing of the mod's is on it"
+  },
+  {
+   "id": "32j19",
+   "title": "Inst305: a friend may hear another speech than the one chosen, or none",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "33bqw",
@@ -1022,6 +1029,22 @@
    "priority": 3,
    "stage": 0,
    "note": "Found in an audit"
+  },
+  {
+   "id": "45f93",
+   "title": "Small quest losses for the player who didn't have the talk (DLC04MQ02's talks first)",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "46007",
+   "title": "Host held in the clinic doctor's scene with no press, seen once",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "4660",
@@ -1813,7 +1836,7 @@
    "id": "7bims",
    "title": "Fallout 4 1.10.163: shared enemies and combat between players",
    "kind": "feature",
-   "priority": 1,
+   "priority": 3,
    "stage": 0,
    "note": ""
   },
@@ -1911,6 +1934,14 @@
    "stage": 5,
    "note": "",
    "pr": 1324
+  },
+  {
+   "id": "7sbck",
+   "title": "Weapon racks: a weapon the host puts on a rack doesn't show for the friend (GitHub 1330)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "7tag3",
@@ -2049,15 +2080,6 @@
    "stage": 7,
    "note": "Shipped in 0.33.0",
    "pr": 1005
-  },
-  {
-   "id": "8i16",
-   "title": "hits.sh: set-up failures that run no step (too few clear spots, no line of fire at the only spot) are FAILs; they should be rig set-up faults, and a shooter's miss needs miss_info too",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 485
   },
   {
    "id": "8l6hh",
@@ -2426,8 +2448,9 @@
    "title": "Settlement clinic doctor heals only one player: the others get no heal option when they talk to them",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Reported on Nexus, not yet looked into"
+   "stage": 4,
+   "note": "Reported on Nexus, not yet looked into",
+   "pr": 1352
   },
   {
    "id": "a7rwi",
@@ -2565,6 +2588,14 @@
    "stage": 7,
    "note": "Shipped in 0.29.5",
    "pr": 853
+  },
+  {
+   "id": "amkhj",
+   "title": "Vim! Pop Factory: KYE's talk with Nick hangs in a session (session or machine not settled)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "arqrt",
@@ -2791,6 +2822,14 @@
    "pr": 1298
   },
   {
+   "id": "bl1qf",
+   "title": "The clinic's doctor scene can start for the host by itself and hold them until the stall guard ends it",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "blbnw",
    "title": "Option to skip a scripted ride to its destination",
    "kind": "feature",
@@ -2808,6 +2847,14 @@
    "pr": 192,
    "partial": "0.9.0",
    "desc": "After a player died and reloaded, they often could not hurt enemies. Enemies are made untouchable for a moment during a friend's explosion, and a save written at that moment kept them that way. 0.9.0 stops that from being saved, and the next release repairs enemies an older save kept in that state. We tested the repair on two real games but not yet with a real old save."
+  },
+  {
+   "id": "bmhvt",
+   "title": "Clinic: the friend misses the doctor's closing scene after being healed",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "bq7za",
@@ -3238,6 +3285,14 @@
    "id": "d6lx",
    "title": "Hostile hold follow-ups: hostilityMade set lasts the session (a faction reset to neutral is never held/called again); startquest InstKickOut not checked for success; faction flag bit 3 (player is enemy) unconfirmed for FO4",
    "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "d85dy",
+   "title": "Vim! Pop Factory: KYE's talk with Nick can hang on KYE's first line",
+   "kind": "bug",
    "priority": 3,
    "stage": 0,
    "note": ""
@@ -4261,6 +4316,14 @@
    "partial": "0.19.0"
   },
   {
+   "id": "hcwrz",
+   "title": "F1 menu: after the controller was used, the keyboard's arrows and Enter do nothing",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "he7t",
    "title": "Crash for both players after ~10 min or at load doors after updating 0.24.0 -> 0.26.0 over the old files (Nexus)",
    "kind": "bug",
@@ -4534,6 +4597,14 @@
    "title": "Survey: Skyrim (and New Vegas) multiplayer mods, and whether there is room for one from us",
    "kind": "feature",
    "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "iiyi1",
+   "title": "Vault 118: the receptionist doesn't greet the host by herself when the friend's game runs her",
+   "kind": "bug",
+   "priority": 3,
    "stage": 0,
    "note": ""
   },
@@ -5856,6 +5927,14 @@
    "note": ""
   },
   {
+   "id": "nlke1",
+   "title": "Bunker Hill (Inst302): the quest can stall when friends split the four synths",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "nmgpo",
    "title": "XP from something other than a kill, gained ~3 s after a gun kill, is shared as kill XP",
    "kind": "bug",
@@ -6151,6 +6230,14 @@
    "id": "ou13c",
    "title": "Fusion Vehicles compatibility: the vehicle is invisible to its driver once inside, and to friends (Nexus)",
    "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "ovtsv",
+   "title": "Doors: an unlock made from far away is held back, and a friend's press on the locked door undoes it",
+   "kind": "bug",
    "priority": 2,
    "stage": 0,
    "note": ""
@@ -7201,6 +7288,14 @@
    "stage": 7,
    "note": "",
    "pr": 220
+  },
+  {
+   "id": "t8y06",
+   "title": "Survival: a friend's sleep counts for only an hour or so, because the shared clock goes back while they sleep",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "t901",
