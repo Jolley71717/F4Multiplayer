@@ -5328,6 +5328,7 @@ _sws_owner_of() { dc "$1" "wsinfo $2" | grep -oE ' owner=[0-9A-F]+' | head -1 | 
 _sws_owned_by() { local o; o=$(_sws_owner_of "$1" "$2"); [ -n "$o" ] && { [ "$o" = "$3" ] || [ "$o" = "$4" ]; }; }
 _sws_takeovers() { dc "$1" 'net status' | grep -oE 'settlerTakeovers=[0-9]+' | head -1 | cut -d= -f2; }
 _sws_offered() { [[ ",$(dc "$1" wsmode | grep -oE 'offeredIds=[^ ]*' | cut -d= -f2)," == *",$2,"* ]]; }   # that game's workshop mode offers the actor Command (the host's word)
+_sws_taken_here() { [ "$(_sws_counter "$1" takenHere)" -ge 1 ] 2>/dev/null; }
 _sws_none_offered() { [ "$(_sws_counter "$1" offered)" = 0 ]; }
 _sws_settler_of() { [ "$(field "$(dc "$1" "scriptvars $2 WorkshopNPCScript workshopID")" workshopID)" = "$(field "$(dc "$1" "scriptvars $SANCT_BENCH WorkshopScript workshopID")" workshopID)" ]; }
 # Codsworth is let go whichever way the body returns (he is held in its set-up: _sws_codsworth_hold)
@@ -5473,6 +5474,10 @@ _sws_assign_body() {
 		# the assignment is the host's: its bed owned by Codsworth (the scripts run a moment after the answer); the VM's copy as it was
 		if wait_for 20 _sws_owned_by host "$hb" $CODSWORTH "$cbase"; then pass "$label: the host's bed is Codsworth's (the workshop's own script assigned him)" "owner ${o0:-none} -> $(_sws_owner_of host "$hb") (Codsworth $CODSWORTH, base $cbase)"
 		else fail "$label: the host's bed is Codsworth's (the workshop's own script assigned him)" "owner ${o0:-none} -> '$(_sws_owner_of host "$hb")' (want Codsworth $CODSWORTH or his base $cbase): $(host "wsinfo $hb" | cut -c1-200)"; fi
+		# the host says which of its pieces have a settler (common/TakenPieces.h): the VM's workshop card is to see its copy of the bed as one
+		expect_eq "$label: the VM's game has the workshop card's question hooked" "$(_sws_counter vm takenHook)" true
+		if wait_for 10 _sws_taken_here vm; then pass "$label: the VM's workshop mode takes the bed's copy as one with a settler" "takenHere=$(_sws_counter vm takenHere)"
+		else fail "$label: the VM's workshop mode takes the bed's copy as one with a settler" "VM: $(vm wsmode | grep -oE 'takenHook=.*'); host: $(host wsmode | grep -oE 'takenHook=.*')"; fi
 	fi
 	o1=$(_sws_owner_of vm "$bc")
 	if [ "$(field "$(vm "wsinfo $bc")" deleted)" = false ] && [ "$o1" = "$vo0" ]; then pass "$label: the VM's copy of the bed has the owner it had (nothing was assigned in the VM's game)" "owner ${vo0:-none} -> ${o1:-none}"

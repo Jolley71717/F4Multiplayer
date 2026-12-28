@@ -105,6 +105,7 @@ namespace CountedProtocol
 	COUNTED(DecodeBenchLinks)
 	COUNTED(DecodeBenchNumbers)
 	COUNTED(DecodeBenchSettlers)
+	COUNTED(DecodeTakenPieces)
 	COUNTED(DecodeBuiltAnims)
 	COUNTED(DecodeBuiltStates)
 	COUNTED(DecodeChat)

@@ -1293,6 +1293,11 @@ namespace Session
 					WorkshopSync::OnSettlers(*msg);  // the host's settlers: workshop mode offers Command on them there
 				}
 				break;
+			case MessageType::kTakenPieces:
+				if (const auto msg = Protocol::DecodeTakenPieces(a_data)) {
+					WorkshopSync::OnTakenPieces(*msg);  // the host's pieces with a settler: the workshop card doesn't warn of those
+				}
+				break;
 			case MessageType::kHostSettlements:
 				if (const auto msg = Protocol::DecodeHostSettlements(a_data)) {
 					WorkshopSync::OnHostSettlements(*msg);  // the host's settlements: a supply line's or a move's list there
