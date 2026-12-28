@@ -22,4 +22,11 @@ namespace ClockMath
 		}
 		return delta;
 	}
+
+	// a_hours to move: back by a day or more. A clock only goes back within its day, so it would never get there and never
+	// follow again (a friend who slept two days through); it is lined up anew instead, and is that many days on.
+	inline bool DaysAhead(double a_hours)
+	{
+		return a_hours <= -24.0;
+	}
 }
