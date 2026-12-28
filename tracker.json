@@ -1,7 +1,7 @@
 {
- "release": "0.42.1",
+ "release": "0.43.0",
  "known_issues": [],
- "updated": "2026-12-28T18:10:03+00:00",
+ "updated": "2026-12-28T23:55:06+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -423,15 +423,6 @@
    "stage": 3,
    "note": "",
    "pr": 755
-  },
-  {
-   "id": "1kqy",
-   "title": "Dev command wsinfo crashed the host's game reading a ref's linked refs (WorkshopSync::DescribeRef)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged after rig run 5",
-   "pr": 497
   },
   {
    "id": "1lns7",
@@ -1446,6 +1437,14 @@
    "pr": 1111
   },
   {
+   "id": "5umgq",
+   "title": "Settlements: two older server faults with reused piece IDs (a new character's early report, a late 'gone' report)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "5v8ir",
    "title": "Host's game finds no voice file for a friend's player lines (PlayerVoiceMale01 0008659B)",
    "kind": "bug",
@@ -1597,6 +1596,14 @@
    "title": "Quest scan: list every mover whose script also starts a quest, to check StageRules::SKIPPED_STARTS is complete",
    "kind": "feature",
    "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "6i3tl",
+   "title": "Berry Mentats: the plugin itself writes a readable report of a recording",
+   "kind": "feature",
+   "priority": 3,
    "stage": 0,
    "note": ""
   },
@@ -1797,6 +1804,14 @@
    "note": ""
   },
   {
+   "id": "77h0u",
+   "title": "Berry Mentats: how long functions take and what filled a slow frame",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "78ri",
    "title": "Frame watch warns 'no game work for 15 s' on ordinary loading screens (false positive)",
    "kind": "bug",
@@ -1818,6 +1833,14 @@
    "title": "Fallout 4 1.10.163: shared enemies and combat between players",
    "kind": "feature",
    "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "7cthn",
+   "title": "Storage access: mark who may use a container (everyone, chosen friends, only me)",
+   "kind": "feature",
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
@@ -2171,6 +2194,14 @@
    "desc": "A player reported that containers looted while the friend was in another area were not emptied for them, though loose items were. Each game rolls its own loot, so a friend's take only removed the stacks their copy held. 0.9.0 sends a marker when a container is left bare, and looting done while you are away waits until you come back to that area."
   },
   {
+   "id": "8w282",
+   "title": "Berry Mentats: the vet-label and review-label workflows don't start since the repository is public",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "8wc7g",
    "title": "Mod quests: a stage our player does just after a kept-off script was about to set it can be kept off them too",
    "kind": "bug",
@@ -2383,6 +2414,14 @@
   {
    "id": "9y5c6",
    "title": "The host is put back after a far console setpos (0.34.2 and 0.35.0-rc1)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "9yz8q",
+   "title": "The friend's sky was bright magenta while the weather changed to mist in Sanctuary",
    "kind": "bug",
    "priority": 3,
    "stage": 0,
@@ -2692,6 +2731,15 @@
    "note": ""
   },
   {
+   "id": "b9p89",
+   "title": "Conversation without choices: looking at an NPC in another scene puts our player into that scene",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 7,
+   "note": "",
+   "pr": 1370
+  },
+  {
    "id": "b9x3y",
    "title": "Contraptions ammo manufacturer: off for friends, output not shown, input still there for friends lets materials be duplicated (Nexus)",
    "kind": "bug",
@@ -2899,8 +2947,9 @@
    "title": "After the host goes back to an earlier save, a friend's running game keeps the opened locks and kills",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "",
+   "pr": 1368
   },
   {
    "id": "c6nb",
@@ -4029,15 +4078,6 @@
    "note": "Filed from play 2026-12-15"
   },
   {
-   "id": "gbfh",
-   "title": "NPC mods mirror (PR 495): an NPC with no Actor script bound (a brahmin's horns) can't take its owner's mods and ends in a give-up warning",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged",
-   "pr": 495
-  },
-  {
    "id": "gf28c",
    "title": "Berry Mentats: probes from the ini by Address Library ID or CommonLibF4 name, stacked on other plugins' hooks",
    "kind": "feature",
@@ -5088,6 +5128,14 @@
    "pr": 962
   },
   {
+   "id": "km5pw",
+   "title": "Shared storage: a late shortfall after a friend's load takes an item they own (lost)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "km9t",
    "title": "Check: a friend's own story manager starting an ambient scene on an NPC the host runs may hold the NPC so the friend can't talk to it",
    "kind": "bug",
@@ -5512,6 +5560,14 @@
    "priority": 2,
    "stage": 1,
    "note": "Comes after the supply cache jobs"
+  },
+  {
+   "id": "m2agj",
+   "title": "Berry Mentats: Fallout took over 24 s to close after qqq in the world with all probes in",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "m5ffn",
@@ -6265,14 +6321,6 @@
    "note": ""
   },
   {
-   "id": "p8zd",
-   "title": "A friend pressing the memory lounger while the host's stand-in sits in it sets MQ202 160 without a seat: no controls, kept in saves",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped (in 0.23.2 or earlier)"
-  },
-  {
    "id": "pcg4",
    "title": "Doors and gates opened by scripts stay shut for friends (Vault 114)",
    "kind": "bug",
@@ -6714,6 +6762,14 @@
    "stage": 7,
    "note": "Shipped in 0.25.0 (2026-11-29)",
    "pr": 657
+  },
+  {
+   "id": "ra0pv",
+   "title": "Build F4Multiplayer from our own commonlibf4 fork and keep it in sync",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "rb3u",
@@ -7461,6 +7517,14 @@
    "note": "Live on the status site"
   },
   {
+   "id": "uhapw",
+   "title": "A friend's dialogue and notice lines appear minutes late, two lines drawn over each other",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "uj91",
    "title": "VM game crashed loading quest data during coc from the main menu",
    "kind": "feature",
@@ -7768,6 +7832,14 @@
    "note": ""
   },
   {
+   "id": "vpx7f",
+   "title": "Berry Mentats: thread flags and who called",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "vqf2h",
    "title": "A raised copy keeps full health while its runner's game has it hurt, and no state report corrects it",
    "kind": "bug",
@@ -8060,6 +8132,14 @@
    "note": ""
   },
   {
+   "id": "x1x65",
+   "title": "Shared workshop, server: a piece ID used again can replace or remove the wrong piece",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "x3gl6",
    "title": "Berry Mentats: Papyrus marks",
    "kind": "feature",
@@ -8285,6 +8365,14 @@
    "pr": 256
   },
   {
+   "id": "y7suh",
+   "title": "Berry Mentats: real names behind form IDs",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "y7tn",
    "title": "Picking plants isn't shared with friends",
    "kind": "bug",
@@ -8338,7 +8426,7 @@
    "title": "Settlement pieces: a friend sees the host's staffed stores, crops, beds and posts as unoccupied",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1357
   },
@@ -8649,15 +8737,6 @@
    "priority": 3,
    "stage": 7,
    "note": "Shipped in 0.36.0"
-  },
-  {
-   "id": "zeyl",
-   "title": "Kellogg's memory catch-up: a friend with MQ204 10 but not 5 joining a host past MQ202 320 gets MQ202 objective 120 shown on a stopped quest",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged after rig run 7",
-   "pr": 494
   },
   {
    "id": "zf7c",
