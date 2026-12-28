@@ -52,6 +52,7 @@ namespace SharedMove
 		bool editAllowed = false;  // the host's bSharedWorkshopEdit
 		bool wire = false;         // a wire (never moved: its ends are)
 		bool actor = false;        // a turret, a robot, a settler
+		bool rack = false;         // an armor rack: what is on it is its builder's, so it stands where they put it
 		bool damaged = false;      // a piece the engine would repair at this key (Workshop::ItemNeedsRepair): never the grab
 		bool power = false;        // a piece that makes, takes, passes or radiates power, or a wire can end on (its base says so)
 		bool tied = false;         // ...or one our own game finds on a grid or with power links (it never should be: refused)
@@ -66,7 +67,7 @@ namespace SharedMove
 		kAdmit,          // the host's copy: the engine picks it up, and its drop is asked of the host
 		kRefuseOff,      // the host's copy, and copies aren't picked up here (the switch off): refused as before the move
 		kRefuseEditOff,  // ...the host's bSharedWorkshopEdit is off
-		kRefuseKind,     // ...a wire, an actor, or a damaged piece (the key is its repair): never moved for a friend
+		kRefuseKind,     // ...a wire, an armor rack, or a damaged piece (the key is its repair): never moved for a friend
 		kRefusePower,    // ...a power piece: the host's game refuses it, so the friend's never picks it up
 		kRefuseStacked,  // ...something stands on it
 		kRefusePending,  // ...something is asked of it already
@@ -84,10 +85,10 @@ namespace SharedMove
 		if (!a_facts.editAllowed) {
 			return GrabKey::kRefuseEditOff;
 		}
-		// Only a wire (its ends are moved) and a damaged piece (the key is its repair) are never picked up. A power piece, a
+		// Only a wire (its ends are moved), a damaged piece (the key is its repair) and an armor rack are never picked up. A power piece, a
 		// piece something stands on and an actor are: the host's game carries them (Refusal, MovePiece). A copy has no grid,
 		// wires or stack links of its own, so the engine's grab has none to undo here; one that does (tied) is refused.
-		if (a_facts.wire || a_facts.damaged) {
+		if (a_facts.wire || a_facts.damaged || a_facts.rack) {
 			return GrabKey::kRefuseKind;
 		}
 		if (a_facts.tied) {
