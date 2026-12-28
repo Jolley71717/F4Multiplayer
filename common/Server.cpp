@@ -4544,6 +4544,14 @@ void Server::Run()
 		}
 		auto& stored = refStates[state->refId];
 		if (stored.SameState(*state)) {
+			// An unlock goes to the others all the same. The thing may have locked again in every game since the session heard it
+			// was open (a cell reset, a script), and a press on a lock that stays locked is said to nobody (DoorShare::StaysLocked):
+			// one player picked it, and it stayed locked for the friend (the Super-Duper Mart's safe, the rig, 2026-12-27).
+			if (state->locked == Protocol::RefState::kNo) {
+				Protocol::RefState again = *state;
+				again.playerId = a_player.id;
+				broadcast(Protocol::Encode(again, Protocol::MessageType::kRefStateChanged), true, a_player.key);
+			}
 			return;
 		}
 		stored = *state;

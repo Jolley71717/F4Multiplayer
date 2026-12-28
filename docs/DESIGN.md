@@ -4054,7 +4054,8 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, LairDoors.h, 
   nothing else would bring it here again before a world state. While an unlock of ours waits to be said, a friend's
   older word that the door is locked isn't taken (`DoorShare::KeepsOurUnlock`, `unlocksKept=`). A press on a lock that
   stays locked is said to nobody (`DoorShare::StaysLocked`, `pressesUnsaid=`): it locked the door again for a friend it
-  was open for. A lock that is put on while we watch it is a change and is said, near the door as any other;
+  was open for. So the session may hold a thing as unlocked that has locked again in every game since: the server passes an
+  unlock on even when it is what it holds (`handleRefState`), as its reporter's word, which is always news to the others. A lock that is put on while we watch it is a change and is said, near the door as any other;
 - a door only a quest stage opens (Vault 114's and Vault 118's gear doors): the stage is shared (ScriptDoors).
 - the invisible wall in a doorway that a script takes down with the door (src/game/BlockerShare.h): a plugin's
   CollisionMarker (base 00000021) that a friend's game disabled is disabled here too, one way only (a wall put back up

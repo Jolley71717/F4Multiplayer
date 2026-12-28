@@ -1118,6 +1118,50 @@ TEST("door share: a door a script locks again is locked for the friend too, and 
 	CHECK(friendGame.unlocksKept == 0);
 }
 
+TEST("door share: a lock that came back in both games unsaid is unlocked for the friend too when one player opens it again")
+{
+	for (const bool hostOpens : { true, false }) {
+		for (const auto ref : { DOOR, LOAD, SCRIPTED }) {
+			Fixture f;
+			JoinAs(f, 1, "Alice");
+			JoinAs(f, 2, "Bob");
+			Clear(f, { 1, 2 });
+			DoorGame   host, friendGame;
+			auto&      opener = hostOpens ? host : friendGame;
+			auto&      other = hostOpens ? friendGame : host;
+			const auto openerPeer = hostOpens ? 1 : 2;
+			const auto otherPeer = hostOpens ? 2 : 1;
+
+			// The session hears that it is unlocked.
+			host.doors[ref].locked = friendGame.doors[ref].locked = RS::kYes;
+			CHECK(!host.Use(ref));
+			host.doors[ref].locked = RS::kNo;
+			auto said = host.Report(ref);
+			REQUIRE(said);
+			f.fake->Deliver(1, *said);
+			friendGame.Take(Received(f, 2));
+			host.Take(Received(f, 1));
+			CHECK(friendGame.doors[ref].locked == RS::kNo);
+
+			// Both games lock it again with neither watching it (a cell reset): nobody says so.
+			for (auto* game : { &host, &friendGame }) {
+				game->lastSent.erase(ref);
+				game->doors[ref].locked = RS::kYes;
+			}
+			CHECK(!opener.Use(ref));
+			opener.doors[ref].locked = RS::kNo;
+			said = opener.Report(ref);
+			REQUIRE(said);
+			f.fake->Deliver(openerPeer, *said);
+			other.Take(Received(f, otherPeer));
+			CHECK(other.doors[ref].locked == RS::kNo);
+			// ...and nothing goes back and forth.
+			CHECK(!other.Report(ref));
+			CHECK(Count(Received(f, openerPeer), MT::kRefStateChanged) == 0);
+		}
+	}
+}
+
 TEST("door share: a press on a lock that stays locked is said to nobody, on any door; an unlocked one still puts a friend's lock right")
 {
 	for (const auto ref : { DOOR, LOAD, SCRIPTED }) {

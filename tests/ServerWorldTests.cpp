@@ -1078,16 +1078,31 @@ TEST("server world: door states are relayed when they change, and the latest is 
 	CHECK(echoed[0].SameState(RS{ DOOR, RS::kYes, RS::kNo }));
 	CHECK(echoed[0].playerId == 0);
 
-	// No change: nothing to pass on, and no answer.
+	// No change: no answer. An unlock is passed on again (it may have locked in the others' games since), as its reporter's.
 	f.fake->Deliver(1, Door(DOOR, RS::kYes, RS::kNo));
 	f.fake->Deliver(1, Door(RUNTIME, RS::kYes, RS::kNo));
-	CHECK(Count(Received(f, 2), MT::kRefStateChanged) == 0);
+	states = Decoded(Received(f, 2), MT::kRefStateChanged, Protocol::DecodeRefState);
+	REQUIRE(states.size() == 1);
+	CHECK(states[0].SameState(RS{ DOOR, RS::kYes, RS::kNo }));
+	CHECK(states[0].playerId == 1);
 	CHECK(Count(Received(f, 1), MT::kRefStateChanged) == 0);
 
 	f.fake->Deliver(2, Door(DOOR, RS::kNo, RS::kYes));
 	states = Decoded(Received(f, 1), MT::kRefStateChanged, Protocol::DecodeRefState);
 	REQUIRE(states.size() == 1);
 	CHECK(states[0].SameState(RS{ DOOR, RS::kNo, RS::kYes }));
+	Clear(f, { 1, 2 });
+
+	// A lock said again, or a thing with no lock, is nothing to pass on.
+	f.fake->Deliver(2, Door(DOOR, RS::kNo, RS::kYes));
+	CHECK(Count(Received(f, 1), MT::kRefStateChanged) == 0);
+	CHECK(Count(Received(f, 2), MT::kRefStateChanged) == 0);
+	f.fake->Deliver(1, Door(DOOR, RS::kYes, RS::kUnknown));
+	Clear(f, { 1, 2 });
+	f.fake->Deliver(1, Door(DOOR, RS::kYes, RS::kUnknown));
+	CHECK(Count(Received(f, 2), MT::kRefStateChanged) == 0);
+	f.fake->Deliver(2, Door(DOOR, RS::kNo, RS::kYes));
+	Clear(f, { 1, 2 });
 
 	JoinAs(f, 3, "Carol");
 	const auto world = WorldStates(Received(f, 3));
