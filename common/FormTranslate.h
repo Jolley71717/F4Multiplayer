@@ -610,6 +610,18 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		case MessageType::kReportTakenPieces:
+		case MessageType::kTakenPieces:
+			// The workbench, or not at all; a piece of the settlement's own the other side can't name is left out.
+			Apply<TakenPieces>(a_packet, ctx, DecodeTakenPieces, [&](TakenPieces& m) {
+				if (!ctx.Key(m.bench)) {
+					return false;
+				}
+				ctx.Ids(m.pieces);
+				std::ranges::sort(m.pieces);
+				return true;
+			}, typed);
+			break;
 		case MessageType::kReportHostSettlements:
 		case MessageType::kHostSettlements:
 			// The workbenches the other side has, in its order (a settlement of a plugin it lacks is none it could go to).
