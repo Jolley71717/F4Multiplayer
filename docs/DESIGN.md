@@ -5631,6 +5631,37 @@ nothing of the order. A goal of OPEN_GOALS whose objectives are closed
 here stays passed even so, since this game settled it its own way. Nothing is added on the wire. The session's list names no player, so
 a late joiner who is already past the stage still doesn't get it. One who isn't gets both, in ascending order.
 
+### A count of people that every game shares (src/game/QuestTally.h, QuestTallies.cpp)
+
+The Battle of Bunker Hill (Inst302) counts what became of its four synths in its script's variables: a State of 1 for each
+one sent back or killed, and how many were returned, freed and killed. Only the game of the player who said the line or
+made the kill counts. Stage 90, which ends the search with all four settled, needs the four in one game, so two players who
+shared them out reached it in neither.
+
+Each game now says what its player did to whom (a fate: sent back, let go, killed by a player), and brings its own
+variables up to the session's fates. They only ever go up to them, so a fate heard twice, a joiner's whole list and a loaded
+save come to the same.
+
+- **How it travels.** As a stage of the quest with a number no quest has (a mark, from 60000), because the session keeps
+  stages, tells joiners, writes them in its file and takes them back with the host's save. A mark is never a stage:
+  `QuestTally::Read` tells them apart. The server asks it before any rule of the stages and takes only a listed quest's
+  twelve; a game asks it first in `QuestSync::Apply`, so no mark reaches the queue, the current stage or a quest's start.
+  An older game drops one as a stage its quest doesn't have. If the quest has a stage among those numbers (a mod's edit), or
+  its script lacks the variables, the row is off, with one line in the log.
+- **Telling.** A State newly 1 is told 3 s after it is seen, once the script is done with that synth: on a dead one it is a
+  player's kill, else they were sent back. One let go has no State; the line says who (`Part::freedLine`), once the count
+  goes up. The counters aren't written while our own script is counting, or its `+= 1` would come on top.
+- **A save in the middle of it.** The host's world is the session's, so the host's game tells the States its save has. Whom a
+  freed count was for isn't in the save: without its mark, that count stays in the host's game. It only picks words later and
+  counts towards the search's objective, never towards stage 90. A joiner's own earlier play isn't told, only what happens
+  from then on.
+- **In the friends' games.** One sent back also becomes a ghost whose activation is blocked, as the line makes them, so
+  they can't be sent back or killed a second time. Then the script's own check is made: all four settled with fewer than two
+  killed sets 90, and four counted complete the search's objectives. `UpdateSynthStatus` isn't called, since it plays the
+  courser's scene whenever one was freed.
+- **One let go** counts towards no State, as in the game, so with one freed the way on is the fight. If they are sent back or
+  killed after, both count, as the script has it.
+
 ### A stage above the steps still to come (StageRules::SIDE_STAGES, src/game/LongScripts.h)
 
 A report (GitHub #1101) had the U.S.S. Constitution (MS11) launch for the host alone, with the quest said to be completed. Read, not seen in a game yet. Either scavenger leader's death,

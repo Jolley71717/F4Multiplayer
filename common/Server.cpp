@@ -7718,7 +7718,10 @@ void Server::Run()
 		}
 		// Theirs to turn in: a stage's reward is taken from a game that said it did the stage (RewardBook::Gate), whoever's
 		// report of it the session kept.
-		rewardGate.Stage(RewardBook::Who(a_player.helloId, a_player.id), stage->quest, stage->stage, now);
+		// Not a mark, which is no stage and gives nothing.
+		if (!QuestTally::IsMarkNumber(stage->stage)) {
+			rewardGate.Stage(RewardBook::Who(a_player.helloId, a_player.id), stage->quest, stage->stage, now);
+		}
 		if (!withinShare(a_player, kQuestStages)) {
 			return;
 		}
