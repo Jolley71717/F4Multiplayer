@@ -19,6 +19,7 @@
 #include "game/CraftingWorkshop.h"
 #include "game/Drops.h"
 #include "game/EngineRefs.h"
+#include "game/HiddenCopies.h"
 #include "game/HostRules.h"
 #include "game/InventoryStacks.h"
 #include "game/LeveledEntries.h"
@@ -5029,6 +5030,8 @@ namespace WorkshopSync
 		std::uint32_t                                    waitedGone = 0;     // ...gone here, and reported so
 		std::uint32_t                                    wiresWaiting = 0;   // wires to a piece that waits: taken off
 		RefSet                   madeHere;  // our pieces adopted as copies, and our wires taken off: no grid of ours may name them
+		HiddenCopies::Watch      hiddenCopies;      // copies the workbench's scripts were told were scrapped: a mod may switch them off
+		std::uint32_t            hiddenShown = 0;   // ...that one did, switched back on
 		// A move: the copy our player holds in workshop mode (followed from the grab key to the frame the engine lets go of
 		// it), whether the engine's placed event for it was seen (its drop and its cancel both place it), the moves waiting
 		// for the host's answer by copy (where the copy stood, and where it was asked to), and the host's reports of the
@@ -6856,6 +6859,7 @@ namespace WorkshopSync
 			// The engine's own placed event already ran Papyrus for the piece as ours, and a save would keep that for a reference
 			// that is the host's now: undone as a scrap undoes it. Our own sink sees a copy by then and reports nothing.
 			NotifyDestroyed(bench, *ref);
+			hiddenCopies.Told(UsedIds::Of(a_piece, HandleOf(a_piece)), Clock::now());  // it stands on: a mod may take it for deleted
 			REX::INFO("WorkshopSync: our {:08X} (base {:08X}) is the host's piece now: adopted as our copy of player {}'s {:08X} at workbench {:08X}", a_piece, copy.base, a_key.first,
 				a_key.second, a_pending.bench);
 			return true;
@@ -7907,6 +7911,7 @@ namespace WorkshopSync
 			madeHere.Add(a_copy.GetFormID(), a_copy.GetHandle().get_handle());  // the stray audit nets a grid that names it after all
 			if (a_placed) {
 				NotifyDestroyed(bench, a_copy);
+				hiddenCopies.Told(UsedIds::Of(a_copy.GetFormID(), a_copy.GetHandle().get_handle()), Clock::now());
 			}
 		}
 
@@ -9821,6 +9826,42 @@ namespace WorkshopSync
 			}
 		}
 
+		// The game, as HiddenCopies sees it.
+		struct HiddenEngine
+		{
+			HiddenCopies::Seen LookAt(const UsedIds::Reference& a_ref) const
+			{
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_ref.id) };
+				if (!ref) {
+					return HiddenCopies::Seen::kStands;  // its cell went: looked at again, should the player come back in time
+				}
+				if (ref->IsDeleted() || UsedIds::Of(a_ref.id, ref->GetHandle().get_handle()) != a_ref || !KeyOfCopy(a_ref.id)) {
+					return HiddenCopies::Seen::kGone;
+				}
+				if (!ref->IsDisabled() || Held(*ref)) {
+					return HiddenCopies::Seen::kStands;
+				}
+				if (retired.Has(a_ref.id, HandleOf(a_ref.id)) || Destructibles::TakenAwayByDamage(ref.get()) != Destructibles::TakenAway::kNo) {
+					return HiddenCopies::Seen::kOurs;
+				}
+				return HiddenCopies::Seen::kHidden;
+			}
+
+			void Show(const UsedIds::Reference& a_ref) const
+			{
+				const RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_ref.id) };
+				if (!ref) {
+					return;
+				}
+				ref->Enable(false);
+				++hiddenShown;
+				if (hiddenShown <= 16) {
+					REX::INFO("WorkshopSync: our copy {:08X} (base {:08X}) was switched off here after the host's game took it over (a mod's script, told it was scrapped): switched back on",
+						a_ref.id, BaseIdOf(*ref));
+				}
+			}
+		};
+
 		// Every frame, in a session: the host's requests made, ours expired.
 		void SharedFrame(Clock::time_point a_now, bool a_host)
 		{
@@ -9862,6 +9903,8 @@ namespace WorkshopSync
 			// Builds answered while the player held the piece: adopted once it is put down (or gone).
 			std::erase_if(adoptLater, [&](const auto& a_later) { return Adopt(a_later.first, a_later.second); });
 			ReleaseHeld(a_now, false, "kept back long enough");
+			HiddenEngine hidden;
+			hiddenCopies.Frame(hidden, a_now);
 			GrabFrame(a_now);  // (SharedMove) the host's copy our player holds: its drop asked, its cancel not
 			SettlersFrame(a_now);
 			PlacedByPlayerFrame(a_now);
@@ -9981,6 +10024,7 @@ namespace WorkshopSync
 				notOwnedBenches.clear();
 			}
 			madeHere.Clear();
+			hiddenCopies.Clear();
 			for (auto& item : making) {
 				if (const auto ref = item.ref.get()) {
 					Bury(*ref);
@@ -10054,6 +10098,7 @@ namespace WorkshopSync
 			}
 			making.clear();
 			madeHere.Clear();
+			hiddenCopies.Clear();
 			ClearGrab();
 			heldBack.clear();
 			movesWaiting.clear();
@@ -13481,7 +13526,8 @@ namespace WorkshopSync
 		       std::format(" | move: grab={} grabsAdmitted={} grabHeld={:08X} movesAsked={} movesWaiting={} movesLeft={} movesPutBack={} movesHeldBack={} movesServed={} | link: resent={} reasked={} lateAdopted={} late={} lateLeft={} withdrawsAsked={} withdrawn={} goneSince={} answeredAgain={} answeredAtSpot={} servedKept={} lose={} wiresReportedAgain={} editsResent={} editsOvertaken={}", grabsCopies.load() ? "on" : "off", grabsAdmitted.load(),
 				   GrabbedCopy(), movesAsked, movesWaiting.size(), movesLeft, movesPutBack, heldBack.size(), movesServed, requestsResent, requestsReasked, answersLateAdopted, requests.Late(), lateLeft, withdrawsAsked, withdrawn, buildsGoneSince, answeredAgain, answeredAtSpot, served.Size(), answersLost, wiresReportedAgain, editsResent, editsOvertaken) +
 		       std::format(" | away: told={} builds={} edits={} words={} adopted={} removed={} gone={} wiresOff={}", waitsTold, waitingOwn.Size(), waitingEdits.size(), waitingWords.size(),
-				   waitedAdopted, waitedRemoved, waitedGone, wiresWaiting);
+				   waitedAdopted, waitedRemoved, waitedGone, wiresWaiting) +
+		       std::format(" | hidden: watched={} shown={}", hiddenCopies.Size(), hiddenShown);
 	}
 
 	void InstallLights()
