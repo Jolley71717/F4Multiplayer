@@ -38,6 +38,7 @@
 #include "NpcNames.h"
 #include "SessionLevel.h"
 #include "SettlerRoster.h"
+#include "TakenPieces.h"
 #include "StageAuthority.h"
 #include "StoryBook.h"
 #include "StorageBook.h"
@@ -849,6 +850,7 @@ void Server::Run()
 	AttackBook::Book                                      attackBook;     // the host's settlements as their game said, and its live attacks (not saved: its game says again)
 	BenchNumbersBook::Book                                benchNumbers;   // what the host's settlements' workshop bars show, as its game said (protocol 74; not saved: its game says again)
 	SettlerRoster::Book                                   settlerRoster;  // the settlers of the host's settlements, as its game said (protocol 76; not saved: its game says again)
+	TakenPieces::Book                                     takenPieces;    // the pieces there that have a settler (0.43.0; the same)
 	SettlerTransfers::Heard                               hostSettlements;  // the host's settlements and Local Leader rank, as its game said (the same)
 	RadioBook::PipBoys                                    pipBoys;        // whose Pip-Boy radio is on, and where (not saved)
 	RadioBook::Tapes                                      tapes;          // who plays a holotape, and what of it (not saved)
@@ -1470,6 +1472,7 @@ void Server::Run()
 		attackBook.Clear();
 		benchNumbers.Clear();
 		settlerRoster.Clear();
+		takenPieces.Clear();
 		rewardLedger.Clear();
 		rewardGate.Clear();
 		workshopPace.Clear();
@@ -2537,6 +2540,10 @@ void Server::Run()
 			if (settlerRoster.Clear()) {
 				broadcast(Protocol::Encode(Protocol::BenchSettlers{}, Protocol::MessageType::kSettlers), true, a_player.key);
 			}
+			// ... and which of its pieces have a settler.
+			if (takenPieces.Clear()) {
+				broadcast(Protocol::Encode(Protocol::TakenPieces{}, Protocol::MessageType::kTakenPieces), true, a_player.key);
+			}
 			// ... and its settlements: the others' caravan menus list their own again.
 			if (hostSettlements.Clear()) {
 				broadcast(Protocol::Encode(Protocol::HostSettlements{}, Protocol::MessageType::kHostSettlements), true, a_player.key);
@@ -3074,6 +3081,10 @@ void Server::Run()
 			// ... and the settlers it has loaded at each of them (a friend's workshop mode offers Command on those).
 			for (const auto& list : settlerRoster.All()) {
 				send(a_player.key, Protocol::Encode(list, Protocol::MessageType::kSettlers), true);
+			}
+			// ... and which of its pieces have a settler (a friend's workshop card warns of the others alone).
+			for (const auto& list : takenPieces.All()) {
+				send(a_player.key, Protocol::Encode(list, Protocol::MessageType::kTakenPieces), true);
 			}
 			// ... and every settlement it owns, with its Local Leader rank (a friend's caravan menu lists those there).
 			if (!hostSettlements.Owned().empty()) {
@@ -6072,6 +6083,18 @@ void Server::Run()
 		broadcast(Protocol::Encode(told, Protocol::MessageType::kSettlers), true, a_player.key);
 	};
 
+	// The host's game says which pieces of one of its settlements have a settler (common/TakenPieces.h). From the host's own
+	// game alone, under the rule and outside the event budget, as its settlers are.
+	const auto handleTakenPieces = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!a_player.welcomed || !a_player.local || !options.rules.sharedWorkshop) {
+			return;
+		}
+		const auto report = Protocol::DecodeTakenPieces(a_data);
+		if (report && takenPieces.Take(*report)) {
+			broadcast(Protocol::Encode(*report, Protocol::MessageType::kTakenPieces), true, a_player.key);
+		}
+	};
+
 	// The host's game names every settlement its player owns, and its Local Leader rank (src/game/SettlerTransfers.h;
 	// protocol 76), when either changes; none: forget them. Kept, and the others told a change. From the host's own game
 	// alone, under the rule and outside the event budget, as its settlers are.
@@ -8600,6 +8623,9 @@ void Server::Run()
 			break;
 		case MessageType::kReportSettlers:
 			handleSettlers(a_player, a_data);
+			break;
+		case MessageType::kReportTakenPieces:
+			handleTakenPieces(a_player, a_data);
 			break;
 		case MessageType::kReportHostSettlements:
 			handleHostSettlements(a_player, a_data);

@@ -39,6 +39,7 @@
 #include "game/Spawns.h"
 #include "game/Companions.h"
 #include "SettlerRoster.h"
+#include "TakenPieces.h"
 #include "game/SettlerSpawns.h"
 #include "game/SettlerTransfers.h"
 #include "game/SharedWorkshop.h"
@@ -11147,6 +11148,134 @@ namespace WorkshopSync
 			return out;
 		}
 
+		// ---- The host's pieces that have a settler (TakenPieces.h) ----
+		//
+		// The workshop card (+B309E0, ID 2225003) warns of a piece that wants a settler and has none. It asks for the piece's
+		// owner, an actor, with +27FE30 (ID 2190215: the reference's extra data) at +0x1040, and only looks whether there is
+		// one. That one call is answered for the host's pieces; nothing else the game asks of an owner is, and no copy is
+		// given one.
+		constexpr REL::ID        CARD{ 2225003 };
+		constexpr std::ptrdiff_t CARD_OWNER_CALL = 0x1040;
+		constexpr REL::ID        ACTOR_OWNER{ 2190215 };
+
+		using ActorOwnerFn = RE::Actor* (*)(const RE::ExtraDataList*);
+		ActorOwnerFn                             originalActorOwner = nullptr;
+		TakenPieces::Book                        hostsTaken;  // a friend's game: as the server told them (main thread)
+		TakenPieces::Reporter                    takenSent;  // the host's game (main thread)
+		Clock::time_point                        nextTakenRound{};
+		Clock::time_point                        nextTakenLook{};
+		std::mutex                               takenLock;
+		std::vector<const RE::ExtraDataList*>    takenHere;  // those of the open settlement, ascending: only ever compared (takenLock)
+		std::atomic<std::uint32_t>               takenYes{ 0 };
+
+		// On the thread that draws the card: no lookup of a form.
+		RE::Actor* CardOwnerHook(const RE::ExtraDataList* a_extra)
+		{
+			const auto owner = originalActorOwner(a_extra);
+			if (owner || !a_extra) {
+				return owner;
+			}
+			{
+				std::scoped_lock l{ takenLock };
+				if (!std::ranges::binary_search(takenHere, a_extra, std::less<>{})) {
+					return nullptr;
+				}
+			}
+			++takenYes;
+			return RE::PlayerCharacter::GetSingleton();  // the card only asks whether there is one
+		}
+
+		void ShowTaken(std::vector<const RE::ExtraDataList*> a_here)
+		{
+			std::ranges::sort(a_here, std::less<>{});
+			std::scoped_lock l{ takenLock };
+			takenHere = std::move(a_here);
+		}
+
+		// The host's game: the pieces with a living settler, of each settlement of our player's that is loaded.
+		std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> OurTakenPieces()
+		{
+			static REL::Relocation<ActorOwnerFn>                          ownerOf{ ACTOR_OWNER };
+			std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> out;
+			for (const auto& bench : AllBenches()) {
+				if (!bench || !bench->Get3D() || !OwnBench(bench.get()) || !Protocol::IsShareableRef(bench->GetFormID())) {
+					continue;
+				}
+				auto&      pieces = out[bench->GetFormID()];
+				const auto children = bench->extraList ? bench->extraList->GetByType<RE::ExtraLinkedRefChildren>() : nullptr;
+				if (!children) {
+					continue;
+				}
+				for (const auto& child : children->linkedChildren) {
+					const auto piece = child.keyword && child.keyword->GetFormID() == WORKSHOP_ITEM_KEYWORD ? child.REFR.get() : nullptr;
+					if (!piece || !piece->extraList || piece->IsDeleted() || piece->IsDisabled() || IsCopy(piece.get())) {
+						continue;
+					}
+					const auto id = piece->GetFormID();
+					const auto owner = Protocol::IsRuntimeRef(id) || Protocol::IsShareableRef(id) ? ownerOf(piece->extraList.get()) : nullptr;
+					if (owner && !owner->IsDead(false) && !owner->IsDeleted() && !owner->IsDisabled()) {
+						pieces.push_back(id);
+					}
+				}
+			}
+			return out;
+		}
+
+		// A friend's game, in workshop mode at a settlement the host's game runs: our copies of the taken pieces it built, and
+		// the settlement's own that are taken.
+		void LookTaken()
+		{
+			const auto                            open = OpenBench();
+			std::vector<const RE::ExtraDataList*> here;
+			if (open != 0 && HostRunsSettlement(open)) {
+				const auto host = hostId.load();
+				for (const auto piece : hostsTaken.Of(open)) {
+					RE::NiPointer<RE::TESObjectREFR> ref;
+					if (Protocol::IsRuntimeRef(piece)) {
+						const auto it = copies.find(WorkshopPower::Key{ host, piece });
+						ref = it != copies.end() ? Live(it->second) : nullptr;
+					} else {
+						ref.reset(SaveGuard::LookUp<RE::TESObjectREFR>(piece));
+					}
+					if (ref && ref->extraList) {
+						here.push_back(ref->extraList.get());
+					}
+				}
+			}
+			ShowTaken(std::move(here));
+		}
+
+		void TakenFrame(Clock::time_point a_now)
+		{
+			if (Serves()) {
+				if (a_now >= nextTakenRound) {
+					nextTakenRound = a_now + ROSTER_EVERY;
+					for (const auto& list : takenSent.Round(OurTakenPieces())) {
+						REX::INFO("WorkshopSync: our pieces with a settler at workbench {:08X} told to friends: {}", list.bench, list.pieces.size());
+						PushShared(Protocol::Encode(list, Protocol::MessageType::kReportTakenPieces));
+					}
+				}
+			} else {
+				takenSent.Forget();  // the rule off, or out of the session: the server forgets ours as the host leaves
+			}
+			if (originalActorOwner && a_now >= nextTakenLook) {
+				nextTakenLook = a_now + OFFER_EVERY;
+				LookTaken();
+			}
+		}
+
+		void TakenForget(bool a_leaving)
+		{
+			ShowTaken({});
+			if (a_leaving) {
+				hostsTaken.Clear();
+			}
+			if (takenSent.Forget() && !a_leaving && Serves()) {
+				PushShared(Protocol::Encode(Protocol::TakenPieces{}, Protocol::MessageType::kReportTakenPieces));  // the old world's
+			}
+			nextTakenRound = {};
+		}
+
 		// The workbench of the settlement at that location, if any.
 		RE::NiPointer<RE::TESObjectREFR> BenchAt(const RE::BGSLocation* a_location)
 		{
@@ -12192,12 +12321,14 @@ namespace WorkshopSync
 				settlementsSent.Forget();
 			}
 			OfferFrame(a_now);
+			TakenFrame(a_now);
 			PublishHookView();
 		}
 
 		void SettlersForget(bool a_leaving)
 		{
 			Offer({});
+			TakenForget(a_leaving);
 			{
 				std::scoped_lock l{ hookViewLock };
 				hookView.Clear();
@@ -12965,6 +13096,36 @@ namespace WorkshopSync
 			HAS_KEYWORD_SLOT, ACTOR_KEYWORD_VTABLE.address());
 	}
 
+	void InstallTaken()
+	{
+		if (originalActorOwner) {
+			return;
+		}
+		const auto where = HookChain::Site(CARD.id(), CARD_OWNER_CALL, ACTOR_OWNER.address());
+		const auto found = HookChain::AtCall(where, ACTOR_OWNER.address());
+		if (!HookChain::Note(found, "WorkshopSync: the workshop card's question of an owner")) {
+			REX::WARN("WorkshopSync: the workshop card doesn't ask for a piece's owner where 1.11.240 does (another plugin's patch?); not patched, so the host's stores, crops and beds look unoccupied to a friend");
+			return;
+		}
+		auto& trampoline = REL::GetTrampoline();
+		if (trampoline.free_size() < CALL_STUB) {
+			REX::WARN("WorkshopSync: no room for the workshop card's hook ({} bytes free); the host's stores, crops and beds look unoccupied to a friend", trampoline.free_size());
+			return;
+		}
+		originalActorOwner = reinterpret_cast<ActorOwnerFn>(found.target);  // first: the card may be drawn as the call is written
+		trampoline.write_call<5>(where, reinterpret_cast<void*>(&CardOwnerHook));
+		REX::INFO("WorkshopSync: the workshop card's question of an owner hooked: the host's pieces that have a settler aren't shown as unoccupied");
+	}
+
+	void OnTakenPieces(const Protocol::TakenPieces& a_list)
+	{
+		MainThread::Assert("WorkshopSync::OnTakenPieces");
+		if (hostsTaken.Take(a_list)) {
+			nextTakenLook = {};
+			REX::INFO("WorkshopSync: the host's pieces with a settler at workbench {:08X}: {}", a_list.bench, a_list.pieces.size());
+		}
+	}
+
 	void OnSettlers(const Protocol::BenchSettlers& a_list)
 	{
 		MainThread::Assert("WorkshopSync::OnSettlers");
@@ -13057,12 +13218,17 @@ namespace WorkshopSync
 		for (std::size_t i = 0; i < offeredHere.size() && i < 8; ++i) {
 			ids += std::format("{}{:08X}", i ? "," : "", offeredHere[i]);
 		}
-		return std::format("settlers: assignHook={} assignOpen={:08X} assignHostRuns={} assignCommanded={:08X} assignsAsked={} assignsNotAsked={} assignsApplied={} assignsRefused={} assignsServed={} assignsTurnedDown={} assignsPaced={} offerHook={} rosterBenches={} rosterHere={} rosterTaken={} offered={} offeredIds={} offeredYes={} rosterSent={} rosterReports={} transferHooks={} transfersAsked={} transfersNotAsked={} transfersApplied={} transfersRefused={} transfersServed={} transfersTurnedDown={} hostSettlements={} hostLeader={} hostRunsOpen={:08X} listedAnswers={} perkAnswers={} settlementsTold={} settlementsReports={} settlerPosted={} settlerDropped={} settlerLate={} theirsKept={}",
+		// takenHere: the host's pieces with a settler at the open settlement, found here; takenYes: the card's questions answered for them.
+		const auto here = [] {
+			std::scoped_lock l{ takenLock };
+			return takenHere.size();
+		}();
+		return std::format("settlers: assignHook={} assignOpen={:08X} assignHostRuns={} assignCommanded={:08X} assignsAsked={} assignsNotAsked={} assignsApplied={} assignsRefused={} assignsServed={} assignsTurnedDown={} assignsPaced={} offerHook={} rosterBenches={} rosterHere={} rosterTaken={} offered={} offeredIds={} offeredYes={} rosterSent={} rosterReports={} transferHooks={} transfersAsked={} transfersNotAsked={} transfersApplied={} transfersRefused={} transfersServed={} transfersTurnedDown={} hostSettlements={} hostLeader={} hostRunsOpen={:08X} listedAnswers={} perkAnswers={} settlementsTold={} settlementsReports={} settlerPosted={} settlerDropped={} settlerLate={} theirsKept={} takenHook={} takenBenches={} takenHere={} takenYes={} takenSent={}",
 			originalGiveCommand != nullptr, OpenBench(), OpenBench() != 0 && HostRunsSettlement(OpenBench()), commanded ? commanded->GetFormID() : 0, assignsAsked, assignsNotAsked, assignsApplied,
 			assignsRefused, assignsServed, assignsTurnedDown, assignsPaced, originalActorHasKeyword != nullptr, roster.Benches(), roster.Of(OpenBench()).size(), rosterTaken, offeredHere.size(),
 			ids.empty() ? std::string{ "none" } : ids, offeredYes.load(), rosterSent.Benches(), rosterSent.Reports(), originalTransferEvent != nullptr, transfersAsked, transfersNotAsked,
 			transfersApplied, transfersRefused, transfersServed, transfersTurnedDown, hostSettlements.Owned().size(), hostRank.load(), hostRunsOpen.load(), listedAnswers.load(),
-			perkAnswers.load(), settlementsSent.Told(), settlementsSent.Reports(), settlerPosted.load(), settlerDropped.load(), settlerLate, theirsKept);
+			perkAnswers.load(), settlementsSent.Told(), settlementsSent.Reports(), settlerPosted.load(), settlerDropped.load(), settlerLate, theirsKept, originalActorOwner != nullptr, hostsTaken.Benches(), here, takenYes.load(), takenSent.Benches());
 	}
 
 	void OnWelcome(std::uint32_t a_hostId, std::uint32_t a_ourId, bool a_sameSession)
@@ -13103,6 +13269,9 @@ namespace WorkshopSync
 		}
 		roster.Clear();       // the server sends the host's settlers again after the welcome
 		rosterSent.Forget();  // ...and the host's game tells them again
+		hostsTaken.Clear();        // ...and which pieces have a settler
+		takenSent.Forget();
+		nextTakenRound = {};
 		nextRosterRound = {};
 		hostSettlements.Clear();     // ...and the host's settlements
 		PublishHostSettlements();

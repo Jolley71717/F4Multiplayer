@@ -237,6 +237,9 @@ namespace Protocol
 	// After 0.40.3 (the release that takes it is a new minor version): the factions a player is in, for their stand-ins to be in
 	// too (kPlayerFactions 273, PlayerFactions). A new message id only, no welcome bytes, no session layout change.
 	//
+	// After 0.42.0 (the release that takes it is a new minor version): which pieces of the host's settlements have a settler
+	// (kReportTakenPieces 274, kTakenPieces 275, TakenPieces). New message ids only, no welcome bytes, no session layout change.
+	//
 	// After 0.42.1 (the release that takes it is a new minor version): a lock's state says whether it was locked just before, or
 	// that the session went back to it (RefState::mark: a byte last in kReportRefState and kRefStateChanged, a list last in
 	// kWorldState), and the welcome how often the session went back (Welcome::wentBack, wentBackBeyond: eight bytes, last).
@@ -428,6 +431,7 @@ namespace Protocol
 	//   270       Overboss Colter's shield (kBossShield, the same number both ways)
 	//   271, 272  the armor on a player's armor racks (kReportRackGear, kRackGear)
 	//   273       the factions a player is in (kPlayerFactions, the same number both ways)
+	//   274, 275  the host's pieces that have a settler (kReportTakenPieces, kTakenPieces)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -649,6 +653,8 @@ namespace Protocol
 		kReportRackGear = 271,    // (client -> server) the armor the sender's own armor racks wear now (RackGears)
 		kRackGear = 272,          // the armor another player's armor racks wear in their game: their copies here show it, nobody takes it (RackGears)
 		kPlayerFactions = 273,    // both ways: the factions the sender's player is in, or another player's (PlayerFactions; a joiner gets everyone's)
+		kReportTakenPieces = 274,  // the host's game: the pieces of one of its settlements that have a settler, when they change (TakenPieces; workbench 0: forget them all)
+		kTakenPieces = 275,       // the same, as the host's game said (TakenPieces; a joiner gets them all)
 		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
 	};
 
@@ -8260,6 +8266,57 @@ namespace Protocol
 				return std::nullopt;
 			}
 			msg.benches.push_back(figures);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// The pieces of one of the host's settlements that have a settler (common/TakenPieces.h): stores, crops, beds, guard posts.
+	// Each is a piece the host's game built (its own id there, as WorkshopRequest::target) or one of the settlement's own.
+	// More than this is cut (4 KB at most).
+	inline constexpr std::size_t MAX_TAKEN_PIECES = 1024;
+
+	struct TakenPieces
+	{
+		std::uint32_t              bench = 0;  // the settlement's workbench (a plugin's reference); 0, with no pieces: forget them all
+		std::vector<std::uint32_t> pieces;     // ascending, each once
+
+		bool operator==(const TakenPieces&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const TakenPieces& a_msg, MessageType a_type = MessageType::kReportTakenPieces)
+	{
+		Writer     w{ a_type };
+		const auto count = (std::min)(a_msg.pieces.size(), MAX_TAKEN_PIECES);
+		w.U32(a_msg.bench);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.pieces[i]);
+		}
+		return w.Data();
+	}
+
+	// None if the workbench is no plugin's reference (or 0 with pieces), a piece is no reference of the world or the
+	// workbench itself, or they don't ascend.
+	inline std::optional<TakenPieces> DecodeTakenPieces(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		TakenPieces msg;
+		msg.bench = r.U32();
+		const auto count = r.U16();
+		if (!r.Ok() || count > MAX_TAKEN_PIECES || (msg.bench != 0 && !IsShareableRef(msg.bench)) || (msg.bench == 0 && count != 0)) {
+			return std::nullopt;
+		}
+		msg.pieces.reserve(count);
+		for (std::uint16_t i = 0; i < count; ++i) {
+			const auto piece = r.U32();
+			if (!r.Ok() || !(IsRuntimeRef(piece) || IsShareableRef(piece)) || piece == msg.bench || (!msg.pieces.empty() && piece <= msg.pieces.back())) {
+				return std::nullopt;
+			}
+			msg.pieces.push_back(piece);
 		}
 		if (!r.AtEnd()) {
 			return std::nullopt;

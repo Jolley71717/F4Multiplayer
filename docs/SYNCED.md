@@ -141,6 +141,7 @@ At a settlement the host owns, with the host's `bSharedWorkshop` (on by default)
 | Snapping to another player's pieces | Not yet | |
 | Wiring and power | Partly | A friend can wire the host's pieces, and scrap a wire of the host's. A wire from a friend's own piece to a host's piece is refused. |
 | Settlers' jobs | Synced | Friends can give the host's settlers a bed, a crop or a guard post. |
+| Pieces with a settler | New, not seen in a game yet | The host's stores, crops, beds and guard posts no longer look unoccupied to a friend when a settler has them. The host's game must have had the settlement loaded. |
 | Settlement goals (beds, food, water, defense) | Synced | Every player reads the same percent. Not yet for the Minutemen's jobs that ask for food, water or power. |
 | Supply lines and sending settlers | Synced | With the host's Local Leader. |
 | Settlers the host recruited | Partly | Friends see them while the host's game has them loaded (up to 128). |

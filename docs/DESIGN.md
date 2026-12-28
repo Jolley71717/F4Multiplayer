@@ -9666,6 +9666,27 @@ was, and Codsworth still no settler of the VM's game), the VM's command mode end
 game not having taken Codsworth over, and the VM's save clean when loaded alone. If the real Command key does not put him in the VM's command
 mode the check fails there and goes on with the scripts' own call by console, so the request is still tried.
 
+### The host's pieces that have a settler (common/TakenPieces.h, WorkshopSync.cpp)
+
+Workshop mode's card warns of a piece that wants a settler and has none: a store, a crop, a bed, a guard post. It asks for the
+piece's owner, an actor (+27FE30, ID 2190215), which the workshop's scripts set in the host's game alone, so to a friend every one
+of the host's pieces looked unoccupied. The copy is given no owner: a save made in a session holds the copies, and the same
+question decides elsewhere whether a piece works (+3868C0). Only the card's own question is answered, at its one call (+B309E0,
+ID 2225003, at +0x1040), whose answer it compares with nothing at all.
+
+- The host's game looks every 2 s, while it serves the rule, at the settlements of its player's that are loaded, and tells the
+  pieces whose owner is alive (`kReportTakenPieces` 274, `Protocol::TakenPieces`: the workbench and at most 1024 pieces) when
+  they change. A settlement that isn't loaded keeps what was told. After a welcome everything is told again, after a load
+  "forget them all" (workbench 0) first.
+- The server keeps the latest per workbench (at most 256), from the host's own game alone and only under `bSharedWorkshop`, tells
+  the others each change (`kTakenPieces` 275) and a joiner all of them, and forgets them, told to everyone, as the host's game leaves.
+- A friend's game, in workshop mode at a settlement the host's game runs, finds its copies of those pieces, and the settlement's
+  own pieces by their id, every 250 ms. The hook runs on the thread that draws the card, so it only compares the address of the
+  extra data it is asked about with that list, under a lock. Its answer is the player's reference, which the card doesn't read.
+
+If the call isn't where 1.11.240 has it, nothing is patched and the card warns as before. With 0.42.0 on either side too.
+`takenHook=`, `takenBenches=`, `takenHere=`, `takenYes=` and `takenSent=` in `wsmode`. **Not seen in a game yet.**
+
 ### A settler's store: its vendor faction is the friend's game's too (src/game/NpcRoll.h, Rolls.cpp, NpcSync.cpp)
 
 **What went wrong.** A settler given a store's job (WorkshopParentScript's assignment from the store's WorkshopObjectScript,
@@ -10684,6 +10705,7 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kPlayerVitals` | each player's own game | the event budget; health finite and not negative; the sender's own id; only while the host's kill moves are on | only whether a creature we run asks for a kill move on that player; their own game judges the blow again | no |
 | `kRackWeapons` | the player whose racks show the weapons | the event budget; at most 64 entries, each a dropped item's checks | a copy only of a weapon (`RackShare::Receivable`), never anything else a list names, within 6144 units of us | no |
 | `kActivation` of a built piece | anyone, of their copy of someone else's piece | the event budget; to the builder alone, and only for a piece the session keeps under that builder, not the sender's own, the builder there and of that world | a piece of ours built at a workbench, a use that may be shared (`BuiltUse::Decide`: a state piece only set, never toggled blind), the presser within 1500 units of it | no |
+| `kReportTakenPieces` (274) | the host's own game, under `bSharedWorkshop` | outside the event budget; at most 256 workbenches of 1024 pieces, each a plugin's or a runtime reference, ascending; the others are told only a change (`kTakenPieces` 275) | the workshop card's warning alone: no owner is set | no |
 | `kRackGear` | the player whose armor racks they are | the event budget; 1 to 8 racks, each a reference from the runtime range, once, with no item twice; the sender stamped | shown only on our copy of that player's armor rack, never on a rack this game built; armor only, and nobody can take it | no |
 | `kBuiltStates` | the player whose switches and built doors they are | the event budget; at most 255 entries, runtime references only | set only on our copy of that player's piece, never on anything else | no |
 | `kBuiltAnims` | the player whose machines they are | the event budget; at most 64 entries, runtime references only, names of 1 to 48 printable ASCII characters | given only to our copy of that player's piece, as an animation event | no |

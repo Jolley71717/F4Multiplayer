@@ -131,6 +131,10 @@ namespace WorkshopSync
 	// A friend's game: the host's game named the settlers it has loaded at one of its settlements (kSettlers; workbench 0:
 	// forget them all). In workshop mode there, Command is offered on them (SettlerRoster.h). The main thread.
 	void OnSettlers(const Protocol::BenchSettlers& a_list);
+	// A friend's game: which of the host's pieces have a settler (kTakenPieces; common/TakenPieces.h). The workshop card's
+	// warning is kept off those (InstallTaken, at plugin load). The main thread.
+	void InstallTaken();
+	void OnTakenPieces(const Protocol::TakenPieces& a_list);
 	// Whether our player may build at the host's settlements, as the server says (kBuildRight). Taken away while workshop mode
 	// is open at one, workshop mode is left at the next frame. The main thread.
 	void OnBuildRight(bool a_mayBuild);
