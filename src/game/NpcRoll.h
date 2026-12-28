@@ -343,6 +343,16 @@ namespace NpcRoll
 		return plan;
 	}
 
+	// Whether a plan puts ours in a store's faction it isn't in, or takes it out of one it is in. The engine keeps which store an
+	// NPC trades for (Rolls::ForgetVendorCache), "none" too, and a kept store is asked only for its hours, never whether the NPC
+	// is still in it: the kept answer is emptied then, and on no other roll. a_isStore, a_isIn: of a faction, as our game has it.
+	template <class IsStore, class IsIn>
+	[[nodiscard]] bool ChangesStore(const Plan& a_plan, IsStore&& a_isStore, IsIn&& a_isIn)
+	{
+		return std::ranges::any_of(a_plan.add, [&](const FactionRank& a_entry) { return a_isStore(a_entry.faction) && !a_isIn(a_entry.faction); }) ||
+		       std::ranges::any_of(a_plan.remove, [&](std::uint32_t a_faction) { return a_isStore(a_faction) && a_isIn(a_faction); });
+	}
+
 	// What Rolls::Apply does to make ours a plan's roll. The roll is written on the reference, and the engine puts the NPC
 	// together from it at the actor's next load; the level goes into its NPC (a number the engine reads when asked). Our
 	// copy of the NPC is never put together from the roll in place: a roll comes only for an actor with its 3D in
