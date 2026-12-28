@@ -152,6 +152,8 @@ namespace Storage
 	[[nodiscard]] bool                          Aliased(std::uint32_t a_container, std::uint32_t a_item);
 	[[nodiscard]] bool                          Reporting(const Protocol::ContainerChange& a_change);
 	void                                        OwnStorage(const Protocol::IndexedContainerChange& a_change, bool a_lacking);
+	// Another player's take found our copy, while it shows a friend's container, holding fewer (Client::CopyShort).
+	void CopyShort(std::uint32_t a_container);
 	// Our own player put something into a container our game keeps, reported now: it is listed again a while after (Side::OwnPut).
 	void OwnPut(std::uint32_t a_container);
 	void                                        Short(std::uint32_t a_index, const Protocol::ContainerChange& a_change, std::int32_t a_missing);

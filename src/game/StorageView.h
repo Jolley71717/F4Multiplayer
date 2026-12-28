@@ -1001,6 +1001,7 @@ namespace StorageView
 			std::uint32_t takenBack = 0;  // refused and short takes: out of our player
 			std::int64_t  usedUp = 0;     // of those, items our player no longer had
 			std::int64_t  outAgain = 0;   // items they no longer had as they had put them back: taken out of the container again
+			std::uint32_t copyShorts = 0; // contents asked for again as another's take found our copy short of it
 			std::uint32_t givenBack = 0;  // refused puts: to our player
 			std::uint32_t notices = 0;    // notices shown (NOTICE_EVERY at most, each)
 			std::int64_t  localKept = 0;  // items our own scripts added to or took from a copy we viewed, kept out of the true copy (Local)
@@ -1341,6 +1342,17 @@ namespace StorageView
 			}
 			if (const auto move = Answered(a_change.change)) {
 				move->state = BuildMove::State::kNumbered;  // the true copy gave it (a take), or holds it (a put)
+			}
+		}
+
+		// Another player's take found our copy holding fewer than taken: a take of ours still on its way had them first here, and
+		// the session numbered theirs first. Our copy can't go below nothing, so a put after it would show one the container
+		// doesn't hold: its contents are asked for again, and come with our moves on their way.
+		void CopyShort(std::uint32_t a_container)
+		{
+			if (side.Refresh(a_container)) {
+				engine.Send(Protocol::Encode(Protocol::StorageView{ a_container, true }));
+				++counts.copyShorts;
 			}
 		}
 

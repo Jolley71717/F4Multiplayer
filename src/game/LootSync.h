@@ -97,6 +97,8 @@ namespace LootSync
 		// a_lacking: our world doesn't have it (the save we loaded is from before it). Our moves there numbered before it
 		// was kept (KeptSince) don't come: they were ordinary loot, and its claim took our puts back out of the host's copy.
 		virtual void                         OwnStorage(const Protocol::IndexedContainerChange&, bool) {}
+		// Another player's take found our copy of a friend's storage, which our menu shows, holding fewer than taken.
+		virtual void                         CopyShort(std::uint32_t) {}
 		// Our own player put something into storage our game keeps, reported now.
 		virtual void                         OwnPut(std::uint32_t) {}
 		// A friend's numbered take (a_index) our storage held a_missing fewer of than taken.
@@ -1258,6 +1260,10 @@ namespace LootSync
 			if (change.count != 0) {
 				a_world.Apply(change);
 				a_world.ItemWorked(a_change.container);
+			}
+			if (keeper == StorageView::Keeper::kFriend && before < -static_cast<std::int64_t>(change.count)) {
+				// Our own take, not answered yet, emptied the copy first: what comes next would go in on top of a count too high.
+				a_world.CopyShort(a_change.container);
 			}
 			if (correction > 0) {
 				// Ours from here: the receiver has it ahead now (a friend's change of the item later in this batch is put before

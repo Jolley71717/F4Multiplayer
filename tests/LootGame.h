@@ -628,6 +628,8 @@ namespace LootTest
 
 		void OwnStorage(const Protocol::IndexedContainerChange& a_change, bool a_lacking) override { storage.OwnStorage(a_change, a_lacking); }
 
+		void CopyShort(std::uint32_t a_holder) override { storage.CopyShort(a_holder); }
+
 		void OwnPut(std::uint32_t a_holder) override { storage.State().OwnPut(a_holder, now); }
 
 		void Short(std::uint32_t a_index, const Protocol::ContainerChange& a_change, std::int32_t a_missing) override

@@ -2113,3 +2113,27 @@ TEST("shared storage: the host takes the last one and puts it back as a friend t
 	CHECK(s.host.storage.State().Stats().listed == listed + 1);  // once
 	CHECK(s.Total(STIMPAK) == 1);
 }
+
+TEST("shared storage: another's take and put of the last one, as ours is on its way: the menu shows what the chest holds")
+{
+	LastOne s;
+	Game    other{ OTHER_PEER, OTHER_ID };
+	Storage(other);
+	other.Join(s.f, "Other");
+	SettleAll(s.f, { &s.host, &s.guest, &other });
+	s.guest.OpenMenu(s.f, CHEST);
+	other.OpenMenu(s.f, CHEST);
+	SettleAll(s.f, { &s.host, &s.guest, &other });
+	REQUIRE((s.guest.In(CHEST, STIMPAK) == 1 && other.In(CHEST, STIMPAK) == 1));
+	other.Take(s.f, CHEST, STIMPAK, 1);
+	other.Put(s.f, CHEST, STIMPAK, 1);
+	s.guest.Take(s.f, CHEST, STIMPAK, 1);  // before they hear of either
+	Receive(s.f, s.guest);
+	CHECK(s.guest.storage.Stats().copyShorts == 1);
+	SettleAll(s.f, { &s.host, &s.guest, &other });
+	CHECK(s.guest.Carried(STIMPAK) == 1);
+	CHECK(s.host.In(CHEST, STIMPAK) == 0);
+	CHECK(s.guest.In(CHEST, STIMPAK) == 0);
+	CHECK(other.In(CHEST, STIMPAK) == 0);
+	CHECK(s.guest.storage.State().InFlight() == 0);
+}
