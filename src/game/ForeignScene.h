@@ -66,6 +66,12 @@ namespace ForeignScene
 	// How long an activation of an NPC counts as what opened its dialogue menu.
 	inline constexpr auto ACTIVATION = std::chrono::seconds(5);
 
+	// The reference to remember as what our player used last (Talk, Starts), 0 for none, by this game's own id: the menu's speaker
+	// is compared by it. So one no other game knows by that id counts as well: a recruited settler is a spawn of the host's, and
+	// a friend's own copy of them has a runtime id (0xFF...). Left out, a friend's talk with a settler of theirs whose scene a
+	// shared quest has (the clinic's, 0005FD39) was taken for the host's and ended before its first choice (2026-12-27).
+	[[nodiscard]] constexpr std::uint32_t Pressed(std::uint32_t a_ref, bool a_byOurPlayer) { return a_byOurPlayer ? a_ref : 0; }
+
 	// Whether the open dialogue menu was started by our player: its speaker was activated by them just before it opened (or
 	// the activation is seen a look later). Kept until it closes.
 	class Talk
