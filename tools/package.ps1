@@ -151,6 +151,7 @@ if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $build '
 if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Path $build 'F4Multiplayer.dll'))).Contains('runmap 1 blocks')) {
 	throw 'F4Multiplayer.dll was built with the run map (xmake f --runmap=y): a test build is never packaged'
 }
+Assert-VersionBlock (Join-Path $build 'F4Multiplayer.dll') $version | Write-Host
 # The C++ runtime is linked in (xmake.lua): a binary that imports the Visual C++ runtime DLLs doesn't load on a PC
 # without a recent Visual C++ Redistributable (F4SE's "couldn't load plugin").
 foreach ($binary in 'F4Multiplayer.dll', 'F4MPServer.exe') {
