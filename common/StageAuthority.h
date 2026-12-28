@@ -4,6 +4,7 @@
 #include "Protocol.h"
 
 #include "game/QuestFilter.h"
+#include "game/QuestTally.h"
 #include "game/RadiantRules.h"
 #include "game/StageRules.h"
 
@@ -26,6 +27,7 @@
 // and what only the game that hosts the session reports:
 // - a timer's stage of its quest's own script (StageRules::HOST_TIMERS: only the host's game reports one, ReportsTimer);
 // - a settlement attack's run (RadiantRules Entry::attack: only the host's game shares its run, RadiantRules::Begins).
+// And a number in the range of the marks that is no known mark of its quest (QuestTally): from no one.
 // Each game still drops all of these when they come (QuestSync::Queue, RadiantSync): the server's refusal keeps them out of
 // the session's state and its file, and out of every game an older or a modified copy would reach. Kept free of the game
 // so it can be tested (tests/StageAuthorityTests.cpp); the server reads it (common/Server.cpp, handleQuestStage).
@@ -81,6 +83,7 @@ namespace StageAuthority
 		kPerGame,      // a quest each game fills its own way (QuestFilter::PER_GAME)
 		kRadiant,      // a radiant's: its stages go by its run, never as the quest's
 		kHostTimer,    // a timer's stage (StageRules::HOST_TIMERS) from a game other than the host's
+		kNoSuchMark,   // a number in the marks' range that is no mark of that quest (QuestTally)
 	};
 
 	inline constexpr std::string_view Why(Refusal a_refusal)
@@ -98,6 +101,8 @@ namespace StageAuthority
 			return "a radiant's, whose stages go by its run";
 		case Refusal::kHostTimer:
 			return "a timer's stage, which only the host's game reports";
+		case Refusal::kNoSuchMark:
+			return "no mark of that quest";
 		default:
 			return "taken";
 		}
@@ -115,6 +120,10 @@ namespace StageAuthority
 			return Refusal::kNotOfficial;
 		}
 		const auto file = FileOf(a_quest);
+		// A mark is no stage: none of the stages' rules is asked about it, and only a known one is taken.
+		if (const auto read = QuestTally::Read(file, a_quest.local, a_stage); read.kind != QuestTally::Kind::kStage) {
+			return read.kind == QuestTally::Kind::kMark ? Refusal::kNone : Refusal::kNoSuchMark;
+		}
 		if (!file) {
 			return Refusal::kNone;  // the workshop add-ons and the texture pack: no quest of theirs has a row
 		}

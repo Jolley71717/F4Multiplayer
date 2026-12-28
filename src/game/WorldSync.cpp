@@ -60,6 +60,7 @@
 #include "game/QuestStageLayout.h"
 #include "game/QuestStart.h"
 #include "game/QuestSync.h"
+#include "game/QuestTally.h"
 #include "game/PlacedScenes.h"
 #include "game/Puppets.h"
 #include "game/RackDisplays.h"
@@ -4783,7 +4784,7 @@ namespace WorldSync
 		}
 		REX::INFO("WorldSync: session state: {} dead, {} container changes from #{}, {} pickups, {} doors, {} quest stages",
 			a_state.deadActors.size(), a_state.containerChanges.size(), a_state.containerFirstIndex, a_state.pickedUp.size(),
-			a_state.refStates.size(), a_state.questStages.size());
+			a_state.refStates.size(), std::ranges::count_if(a_state.questStages, [](const Protocol::QuestStage& a_stage) { return !QuestTally::IsMarkNumber(a_stage.stage); }));
 		NoticeHistory();
 	}
 

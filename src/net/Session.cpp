@@ -94,6 +94,7 @@
 #include "game/OpenMenus.h"
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
+#include "game/QuestTallies.h"
 #include "game/QuestWatch.h"
 #include "game/RackDisplays.h"
 #include "game/RadiantSync.h"
@@ -2880,6 +2881,7 @@ namespace Session
 			}
 		}
 		QuestSync::Frame(welcomed, hostedServer && hostedServer->Running());
+		QuestTallies::Frame(welcomed, hostedServer && hostedServer->Running());
 		SettlementGoals::Frame(welcomed);
 		if (welcomed) {
 			TerminalSync::Frame();

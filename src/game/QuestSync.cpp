@@ -42,6 +42,7 @@
 #include "game/QuestFilter.h"
 #include "game/QuestRewards.h"
 #include "game/QuestStageLayout.h"
+#include "game/QuestTallies.h"
 #include "game/QuestStart.h"
 #include "game/RadiantRules.h"
 #include "game/RadiantSync.h"
@@ -4448,6 +4449,14 @@ namespace QuestSync
 
 	void Apply(const Protocol::QuestStage& a_stage, bool a_live)
 	{
+		// A mark is no stage (QuestTally.h): it goes no further than its own count, before anything looks at it as one.
+		if (const auto quest = QuestTally::IsMarkNumber(a_stage.stage) ? RE::TESForm::GetFormByID<RE::TESQuest>(a_stage.quest) : nullptr; quest && Official::IsOfficialForm(quest)) {
+			const auto read = QuestTally::Read(FileOf(quest), a_stage.quest & 0x00FFFFFF, a_stage.stage);
+			if (read.kind == QuestTally::Kind::kMark && Config::Get().syncQuests) {
+				QuestTallies::OnMark(read, a_live ? a_stage.playerId : 0);
+			}
+			return;
+		}
 		// A town's scene over placed NPCs is the session's, run by one game (PlacedScenes): its stages are followed there.
 		if (PlacedScenes::OnFriendStage(a_stage, a_live)) {
 			return;
@@ -4627,6 +4636,11 @@ namespace QuestSync
 			}
 		}
 		return npcs;
+	}
+
+	void ReportMark(const RE::TESQuest* a_quest, std::uint16_t a_mark)
+	{
+		outgoing.Add(Protocol::Encode(Protocol::QuestStage{ a_quest->GetFormID(), a_mark }, Protocol::MessageType::kReportQuestStage), IsStory(a_quest), SafeOnly(a_quest), true);
 	}
 
 	void SendStageWord(std::uint32_t a_quest, std::vector<std::uint8_t> a_word)
@@ -5178,6 +5192,7 @@ namespace QuestSync
 	void OnServerChanged()
 	{
 		outgoing.NewSession();
+		QuestTallies::Reset();
 		cameLive.clear();  // another session: its stages are its own catch-up
 		lowerLogged.clear();
 		RadiantSync::OnServerChanged();
@@ -5295,6 +5310,7 @@ namespace QuestSync
 
 	void Rebaseline()
 	{
+		QuestTallies::Reset();
 		EndWaived("a world is loaded");  // first: nothing is reset with a price still at 0
 		knownStages.clear();
 		doneStages.clear();
