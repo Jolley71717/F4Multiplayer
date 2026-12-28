@@ -1,5 +1,5 @@
-Works with 0.42.0 in the same session. To get every fix, everyone should update.
-A friend's settlement shop sells everything it should. Both games need this update for it.
+Works with 0.42.0 in the same session. To get every fix, everyone should update, and a dedicated server too.
+A friend's settlement shop sells everything it should. Both games need this update for it, and so does a dedicated server if you use one.
 What a friend builds stays visible to them with Workshop Plus.
 A friend's clock no longer sticks at 11:59 PM when a mod slows or freezes time in their game.
 Sleeping with a slowed clock no longer crashes the game when characters walk a patrol nearby.
