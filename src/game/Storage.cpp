@@ -9,6 +9,7 @@
 #include "game/LootSync.h"
 #include "game/OpenMenus.h"
 #include "game/SaveGuard.h"
+#include "game/StorageRecord.h"
 #include "game/SupplyLines.h"
 #include "game/HookChain.h"
 #include "game/WorkshopSync.h"
@@ -408,13 +409,7 @@ namespace Storage
 		Clock::time_point      lostAt{};   // the last such look
 
 		// A save's record, read before the game says it has loaded (OnGameLoaded).
-		struct Record
-		{
-			std::uint64_t                          session = 0;
-			std::vector<Protocol::ContainerChange> unanswered;
-			std::uint32_t                          lacksFrom = 0;
-			std::vector<std::uint32_t>             lacks;
-		} loaded;
+		StorageRecord::Record loaded;
 
 		// ---- the host's workbench ----
 
@@ -944,25 +939,6 @@ namespace Storage
 				return "not shared storage";
 			}
 		}
-
-		template <class T>
-		void Put(std::vector<std::uint8_t>& a_out, T a_value)
-		{
-			const auto at = a_out.size();
-			a_out.resize(at + sizeof(T));
-			std::memcpy(a_out.data() + at, &a_value, sizeof(T));
-		}
-
-		template <class T>
-		bool Get(std::span<const std::uint8_t>& a_in, T& a_value)
-		{
-			if (a_in.size() < sizeof(T)) {
-				return false;
-			}
-			std::memcpy(&a_value, a_in.data(), sizeof(T));
-			a_in = a_in.subspan(sizeof(T));
-			return true;
-		}
 	}
 
 	void OnWelcome(bool a_rule, bool a_hosting, std::uint64_t a_session)
@@ -1090,13 +1066,12 @@ namespace Storage
 		// Connected, our world is the session's from here (a save from another adopts it): the save's unanswered moves count
 		// only when they were made in it. Alone, they wait for a welcome into the save's session.
 		auto       record = std::exchange(loaded, {});
-		const auto session = live != 0 ? live : record.session;
+		const auto point = WorldSync::Loot().Point();  // the session's changes the save's world has (its own record)
+		const auto session = live != 0 ? live : record.session != 0 ? record.session : point.sessionId;
 		if (record.session != session) {
-			record.unanswered.clear();
-			record.lacks.clear();
-			record.lacksFrom = 0;
+			record = {};
 		}
-		client.OnLoad(session, record.unanswered, record.lacks, record.lacksFrom);
+		client.OnLoad(session, record.unanswered, record.lacks, record.lacksFrom, point.sessionId == session ? point.containerFrom : 0, record.gaveBack);
 		bench = {};  // a load ends workshop mode and the menus
 		SetGather(nullptr, {});
 		reporter.Forget();  // our world's supply lines may differ
@@ -1138,59 +1113,20 @@ namespace Storage
 		BenchFrame();
 	}
 
-	std::vector<std::uint8_t> SaveRecord()
+	SavedRecord SaveRecord()
 	{
-		std::vector<std::uint8_t> out;
-		const auto                unanswered = side.Unanswered();
-		const auto                lacks = side.Lacking();
-		if ((unanswered.empty() && lacks.empty() && side.LacksFrom() == 0) || side.MovesSession() == 0) {
-			return out;
-		}
-		Put(out, side.MovesSession());
-		Put(out, static_cast<std::uint32_t>(unanswered.size()));
-		for (const auto& change : unanswered) {
-			Put(out, change.container);
-			Put(out, change.item);
-			Put(out, change.count);
-		}
-		Put(out, side.LacksFrom());
-		Put(out, static_cast<std::uint32_t>(lacks.size()));
-		for (const auto index : lacks) {
-			Put(out, index);
-		}
-		return out;
+		const auto record = StorageRecord::Of(side);
+		return record.Empty() ? SavedRecord{} : SavedRecord{ StorageRecord::VersionFor(record), StorageRecord::Encode(record) };
 	}
 
-	void LoadRecord(std::span<const std::uint8_t> a_bytes)
+	void LoadRecord(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes)
 	{
 		loaded = {};
-		std::uint64_t session = 0;
-		std::uint32_t count = 0;
-		if (!Get(a_bytes, session) || !Get(a_bytes, count) || count > StorageView::MAX_IN_FLIGHT || a_bytes.size() < count * 12ull + 8) {
+		if (auto record = StorageRecord::Decode(a_version, a_bytes)) {
+			loaded = std::move(*record);
+		} else {
 			REX::WARN("Storage: ignoring an unreadable record of our unanswered moves");
-			return;
 		}
-		Record record{ .session = session };
-		for (std::uint32_t i = 0; i < count; ++i) {
-			Protocol::ContainerChange change{};
-			Get(a_bytes, change.container);
-			Get(a_bytes, change.item);
-			Get(a_bytes, change.count);
-			if (Protocol::IsValid(change)) {
-				record.unanswered.push_back(change);
-			}
-		}
-		std::uint32_t lacks = 0;
-		if (!Get(a_bytes, record.lacksFrom) || !Get(a_bytes, lacks) || lacks > Protocol::MAX_STORAGE_LACKING || a_bytes.size() != lacks * 4ull) {
-			REX::WARN("Storage: ignoring an unreadable record of our unanswered moves");
-			return;
-		}
-		for (std::uint32_t i = 0; i < lacks; ++i) {
-			std::uint32_t index = 0;
-			Get(a_bytes, index);
-			record.lacks.push_back(index);
-		}
-		loaded = std::move(record);
 	}
 
 	void RevertRecord()

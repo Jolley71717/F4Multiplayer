@@ -25,7 +25,8 @@
 //   one change made to our player, only ever through StorageView::Client).
 // - A load or a rejoin: once its catch-up has come, our game settles (OnCaughtUp): the server undoes in the true copy
 //   our moves there that the loaded world lacks, and our moves it never numbered go late. Our player keeps what the
-//   save has. A save keeps our moves still unanswered and those its world lacks in its co-save record (SaveRecord).
+//   save has. A save keeps our moves still unanswered and those its world lacks in its co-save record (SaveRecord),
+//   and which of our takes' shortfalls it gave back.
 //
 // StorageView::Client holds the rules; this is its engine. The engine's own inventory changes made here are kept out of
 // WorldSync's watch (Applying). Main thread only, but for Applying and the menu entry points, which post to it.
@@ -59,9 +60,15 @@ namespace Storage
 
 	// The co-save's record (main.cpp): our moves at a friend's storage still unanswered as the save was made, and those
 	// numbered that its world lacked (the true copy undid them).
-	[[nodiscard]] std::vector<std::uint8_t> SaveRecord();
-	void                                    LoadRecord(std::span<const std::uint8_t> a_bytes);
-	void                                    RevertRecord();
+	// (StorageRecord.h: its version and bytes; no bytes: nothing to keep)
+	struct SavedRecord
+	{
+		std::uint32_t             version = 0;
+		std::vector<std::uint8_t> bytes;
+	};
+	[[nodiscard]] SavedRecord SaveRecord();
+	void                      LoadRecord(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes);
+	void                      RevertRecord();
 
 	// Every frame while welcomed: unanswered moves time out, and the host's game lists what it has loaded.
 	void Frame();

@@ -186,6 +186,7 @@ namespace StorageView
 		static constexpr std::size_t MAX_OWNERS = 4096;    // as the server's book (StorageBook::Book::MAX_CONTAINERS)
 		static constexpr std::size_t MAX_NUMBERED = MAX_IN_FLIGHT;  // our numbered takes there a shortfall may still come for
 		static constexpr std::size_t MAX_LACKS = Protocol::MAX_STORAGE_LACKING;
+		static constexpr std::size_t MAX_GAVE_BACK = 4096;  // as the server's book (StorageBook::Book::MAX_SHORTS_REMEMBERED)
 
 		struct Counts
 		{
@@ -235,6 +236,8 @@ namespace StorageView
 				puts.clear();
 				lacks.clear();
 				lacksFrom = 0;
+				loadedNext = 0;
+				gaveBack.clear();
 				movesSession = a_session;
 				known.clear();
 			}
@@ -260,9 +263,11 @@ namespace StorageView
 
 		// Our world is a save's from here (a load) in a_session: a_unanswered, the moves the save was made with still
 		// unanswered, and a_lacks (from a_lacksFrom on), our numbered moves its world lacked (its co-save record; none when
-		// it is from another session). Nothing else we did before is in it: the catch-up finds what it lacks since.
+		// it is from another session). a_next: the first numbered change that world lacks (0 when it is from another session), and
+		// a_gaveBack: our takes whose shortfall it gave back: one numbered before a_next, not lacking and not given back is in it,
+		// and its shortfall may still come (Refused). Nothing else we did before is in it: the catch-up finds what it lacks since.
 		void OnLoad(std::uint64_t a_session, std::span<const Protocol::ContainerChange> a_unanswered, std::span<const std::uint32_t> a_lacks, std::uint32_t a_lacksFrom,
-			Clock::time_point a_now)
+			Clock::time_point a_now, std::uint32_t a_next = 0, std::span<const std::uint32_t> a_gaveBack = {})
 		{
 			views.clear();
 			listed.clear();
@@ -272,6 +277,11 @@ namespace StorageView
 			moves = 0;
 			lacks.clear();
 			lacksFrom = a_lacksFrom;
+			loadedNext = a_next;
+			gaveBack.clear();
+			for (const auto index : a_gaveBack) {
+				GaveBack(index);
+			}
 			movesSession = a_session;
 			for (const auto& change : a_unanswered) {
 				if (flights.size() < MAX_IN_FLIGHT) {
@@ -312,6 +322,8 @@ namespace StorageView
 			settling = false;
 			lacks.erase(lacks.lower_bound(a_next), lacks.end());
 			lacksFrom = (std::min)(lacksFrom, a_next);
+			gaveBack.erase(gaveBack.lower_bound(a_next), gaveBack.end());
+			loadedNext = (std::min)(loadedNext, a_next);
 			Protocol::StorageSettle settle{ a_asked, a_next, lacksFrom, {}, {} };
 			for (auto it = lacks.lower_bound(lacksFrom); it != lacks.end() && *it < a_next; ++it) {
 				settle.lacking.push_back(*it);
@@ -573,10 +585,12 @@ namespace StorageView
 					const auto made = it->change;
 					flights.erase(it);
 					++counts.corrected;
+					GaveBack(a_change.index);  // its shortfall may be said again: nothing more of it is to go
 					return Undo{ .matched = true, .refresh = Shows(change.container), .container = change.container, .item = change.item,
 						.player = static_cast<std::int64_t>(made.count) - change.count };
 				}
 				if (change.count == 0) {
+					GaveBack(a_change.index);
 					return std::nullopt;  // nothing was taken
 				}
 			}
@@ -606,7 +620,23 @@ namespace StorageView
 				return undo;
 			}
 			if (a_refusal.reason == Protocol::StorageReason::kShort) {
+				// The server says it again after each world state: once in the world we have is enough.
+				if (gaveBack.contains(a_refusal.index)) {
+					++counts.unmatched;
+					return undo;
+				}
 				const auto it = numbered.find(a_refusal.index);
+				if (it == numbered.end() && a_refusal.index < loadedNext && a_refusal.index >= lacksFrom && !lacks.contains(a_refusal.index) && a_refusal.count < 0) {
+					// Numbered before the save we loaded was made: the take is in our world, and what the container never had
+					// was not given back in it (the word came after the save, or after we loaded it).
+					GaveBack(a_refusal.index);
+					undo.matched = true;
+					undo.made = 0;
+					undo.player = a_refusal.count;
+					undo.refresh = Shows(a_refusal.container);
+					++counts.shortTakes;
+					return undo;
+				}
 				if (it == numbered.end() || it->second.change.container != a_refusal.container || it->second.change.item != a_refusal.item || a_refusal.count >= 0 ||
 					a_refusal.count < it->second.change.count) {
 					++counts.unmatched;
@@ -614,6 +644,7 @@ namespace StorageView
 				}
 				undo.made = it->second.made;
 				numbered.erase(it);
+				GaveBack(a_refusal.index);
 				undo.matched = true;
 				undo.player = a_refusal.count;  // what the container never had: taken back from our player
 				undo.refresh = Shows(a_refusal.container);
@@ -692,6 +723,8 @@ namespace StorageView
 
 		[[nodiscard]] std::vector<std::uint32_t> Lacking() const { return { lacks.begin(), lacks.end() }; }
 		[[nodiscard]] std::uint32_t              LacksFrom() const { return lacksFrom; }
+		// Our takes whose shortfall the world we have gave back (also for the co-save: StorageRecord.h).
+		[[nodiscard]] std::vector<std::uint32_t> GaveBack() const { return { gaveBack.begin(), gaveBack.end() }; }
 		[[nodiscard]] std::uint64_t              MovesSession() const { return movesSession; }
 
 		// ---- our own storage (the host's game) -----------------------------------------------------------------
@@ -791,6 +824,14 @@ namespace StorageView
 			}
 		}
 
+		void GaveBack(std::uint32_t a_index)
+		{
+			if (gaveBack.size() >= MAX_GAVE_BACK && !gaveBack.contains(a_index)) {
+				gaveBack.erase(gaveBack.begin());
+			}
+			gaveBack.insert(a_index);
+		}
+
 		View* Find(std::uint32_t a_container)
 		{
 			const auto it = std::ranges::find(views, a_container, &View::container);
@@ -821,6 +862,8 @@ namespace StorageView
 		std::deque<Flight>                               flights;   // ours, oldest first, not yet numbered or refused
 		std::set<std::uint32_t>                          lacks;     // our numbered moves our world lacks (from lacksFrom on)
 		std::uint32_t                                    lacksFrom = 0;
+		std::uint32_t                                    loadedNext = 0;  // the first numbered change the save we loaded lacked
+		std::set<std::uint32_t>                          gaveBack;  // our takes whose shortfall the world we have gave back
 		std::map<std::uint32_t, Taken>                   numbered;  // our numbered takes, by index
 		std::deque<PutIn>                                puts;      // our puts in the world we have, oldest first (PutSince)
 		std::uint64_t                                    moves = 0;  // our moves made in it (Made)
@@ -991,11 +1034,11 @@ namespace StorageView
 
 		// A save loaded, in a_session (see Side::OnLoad).
 		void OnLoad(std::uint64_t a_session, std::span<const Protocol::ContainerChange> a_unanswered, std::span<const std::uint32_t> a_lacks = {},
-			std::uint32_t a_lacksFrom = 0)
+			std::uint32_t a_lacksFrom = 0, std::uint32_t a_next = 0, std::span<const std::uint32_t> a_gaveBack = {})
 		{
 			asides.clear();  // the save's copy holds it
 			ForgetBuilds();
-			side.OnLoad(a_session, a_unanswered, a_lacks, a_lacksFrom, engine.Now());
+			side.OnLoad(a_session, a_unanswered, a_lacks, a_lacksFrom, engine.Now(), a_next, a_gaveBack);
 		}
 
 		// Every frame: moves unanswered too long are counted (they stay on their way: see Side::Expired), and the builds

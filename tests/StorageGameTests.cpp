@@ -1955,3 +1955,79 @@ TEST("shared storage: a shortfall whose word is lost with the friend's connectio
 		CHECK(s.guest.storage.State().Stats().shortTakes == 1);
 	}
 }
+
+TEST("shared storage: a save made between a take and its shortfall, loaded: what the chest never held is given back once")
+{
+	for (const bool before : { false, true }) {
+		LastOne s(Reloads());
+		s.Both();
+		const auto during = s.guest.SaveGame(s.f);  // the take numbered, the shortfall still to come
+		REQUIRE(during.unanswered.empty());
+		if (before) {
+			s.Settle();  // the word of it comes before the load
+			CHECK(s.guest.Carried(STIMPAK) == 0);
+		}
+		s.guest.LoadGame(s.f, during);
+		CHECK(s.guest.Carried(STIMPAK) == 1);
+		s.Settle();
+		CHECK(s.guest.Carried(STIMPAK) == 0);
+		CHECK(s.Total(STIMPAK) == 1);
+
+		// A save made after it was given back, with one they found: loaded, that one is theirs.
+		s.guest.carried[STIMPAK] = 1;
+		const auto after = s.guest.SaveGame(s.f);
+		CHECK(after.gaveBack.size() == 1);
+		s.guest.LoadGame(s.f, after);
+		s.Settle();
+		CHECK(s.guest.Carried(STIMPAK) == 1);
+
+		// And the earlier one again.
+		s.guest.LoadGame(s.f, during);
+		s.Settle();
+		CHECK(s.guest.Carried(STIMPAK) == 0);
+	}
+}
+
+TEST("shared storage: a save made with the take unanswered, loaded after its shortfall: saved and loaded again, no more goes")
+{
+	LastOne s;
+	s.guest.OpenMenu(s.f, CHEST);
+	s.Settle();
+	s.host.Take(s.f, CHEST, STIMPAK, 1, false);
+	s.guest.Take(s.f, CHEST, STIMPAK, 1);
+	const auto during = s.guest.SaveGame(s.f);
+	REQUIRE(during.unanswered.size() == 1);
+	s.Settle();
+	s.guest.LoadGame(s.f, during);
+	s.Settle();
+	s.guest.carried[STIMPAK] += 1;  // found since
+	const auto held = s.guest.Carried(STIMPAK);
+	const auto after = s.guest.SaveGame(s.f);
+	s.guest.LoadGame(s.f, after);
+	s.Settle();
+	CHECK(s.guest.Carried(STIMPAK) == held);
+}
+
+TEST("shared storage: the save record reads back whole, in the older version while nothing needs the newer, and no other way")
+{
+	StorageRecord::Record record{ .session = 7, .unanswered = { { CHEST, STIMPAK, -2 } }, .lacksFrom = 3, .lacks = { 4, 9 }, .gaveBack = {} };
+	const auto            older = StorageRecord::Encode(record);
+	CHECK(StorageRecord::VersionFor(record) == StorageRecord::VERSION_2);
+	CHECK(older.size() == 12u + 12u + 8u + 8u);  // as every build before wrote it
+	const auto old = StorageRecord::Decode(StorageRecord::VERSION_2, older);
+	REQUIRE(old);
+	CHECK((old->session == 7 && old->unanswered == record.unanswered && old->lacksFrom == 3 && old->lacks == record.lacks && old->gaveBack.empty()));
+	record.gaveBack = { 1, 12 };
+	CHECK(StorageRecord::VersionFor(record) == StorageRecord::VERSION_3);
+	const auto bytes = StorageRecord::Encode(record);
+	const auto back = StorageRecord::Decode(StorageRecord::VERSION_3, bytes);
+	REQUIRE(back);
+	CHECK((back->lacks == record.lacks && back->gaveBack == record.gaveBack));
+	CHECK(!StorageRecord::Decode(StorageRecord::VERSION_2, bytes));
+	CHECK(!StorageRecord::Decode(1, older));
+	for (std::size_t size = 0; size < bytes.size(); ++size) {
+		CHECK(!StorageRecord::Decode(StorageRecord::VERSION_3, std::span{ bytes }.first(size)));
+	}
+	CHECK(StorageRecord::Record{}.Empty());
+	CHECK((!StorageRecord::Record{ .session = 7, .unanswered = {}, .lacks = {}, .gaveBack = { 1 } }.Empty()));
+}

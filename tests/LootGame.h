@@ -13,6 +13,7 @@
 
 #include "game/LootSync.h"
 #include "game/ResyncRecord.h"
+#include "game/StorageRecord.h"
 #include "game/StorageView.h"
 #include "game/SupplyLines.h"
 
@@ -99,6 +100,7 @@ namespace LootTest
 			std::vector<Protocol::ContainerChange> unanswered;
 			std::vector<std::uint32_t>             lacks;      // and our numbered moves its world lacks
 			std::uint32_t                          lacksFrom = 0;
+			std::vector<std::uint32_t>             gaveBack;   // and our takes whose shortfall it gave back
 			BuiltHolders::Book                     book;  // WorldSync's session record, version 2
 			std::map<std::uint32_t, BuiltHolders::Key> built;
 			std::uint32_t                          version = 0;  // the session record's (ResyncRecord::VersionFor)
@@ -656,7 +658,10 @@ namespace LootTest
 			auto point = loot.Point();
 			point.sessionId = record->session;
 			point.containerFrom = record->next;
-			return { holders, carried, point, std::move(record->waiting), storage.State().MovesSession(), storage.State().Unanswered(), storage.State().Lacking(), storage.State().LacksFrom(),
+			const auto saved = StorageRecord::Of(storage.State());
+			const auto kept = StorageRecord::Decode(StorageRecord::VersionFor(saved), StorageRecord::Encode(saved));
+			REQUIRE(kept);
+			return { holders, carried, point, std::move(record->waiting), kept->session, kept->unanswered, kept->lacks, kept->lacksFrom, kept->gaveBack,
 				std::move(record->book), built, version };
 		}
 
@@ -944,7 +949,8 @@ namespace LootTest
 			loot.LoadRecord(a_save.point.sessionId, a_save.point.containerFrom, a_save.waiting, a_save.book);
 			const auto session = connected ? sessionId : a_save.movesSession;
 			const bool same = a_save.movesSession == session;
-			storage.OnLoad(session, same ? a_save.unanswered : std::vector<Protocol::ContainerChange>{}, same ? a_save.lacks : std::vector<std::uint32_t>{}, same ? a_save.lacksFrom : 0);
+			storage.OnLoad(session, same ? a_save.unanswered : std::vector<Protocol::ContainerChange>{}, same ? a_save.lacks : std::vector<std::uint32_t>{}, same ? a_save.lacksFrom : 0,
+				loot.Point().sessionId == session ? loot.Point().containerFrom : 0, same ? a_save.gaveBack : std::vector<std::uint32_t>{});
 		}
 	};
 }
