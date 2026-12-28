@@ -11115,7 +11115,7 @@ namespace WorkshopSync
 
 		using ActorOwnerFn = RE::Actor* (*)(const RE::ExtraDataList*);
 		ActorOwnerFn                             originalActorOwner = nullptr;
-		TakenPieces::Book                        taken;      // a friend's game: as the server told them (main thread)
+		TakenPieces::Book                        hostsTaken;      // a friend's game: as the server told them (main thread)
 		TakenPieces::Reporter                    takenSent;  // the host's game (main thread)
 		Clock::time_point                        nextTakenRound{};
 		Clock::time_point                        nextTakenLook{};
