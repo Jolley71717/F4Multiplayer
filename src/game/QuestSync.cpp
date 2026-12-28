@@ -42,6 +42,7 @@
 #include "game/QuestFilter.h"
 #include "game/QuestRewards.h"
 #include "game/QuestStageLayout.h"
+#include "game/QuestStageTap.h"
 #include "game/QuestTallies.h"
 #include "game/QuestStart.h"
 #include "game/RadiantRules.h"
@@ -4672,8 +4673,23 @@ namespace QuestSync
 	{
 		const auto now = Clock::now();
 		WatchMenus(now);
-		if (now < nextPoll) {
+		// The engine's own quest events (TESQuestEvent, QuestStageTap) make this poll run now rather than at the
+		// next 500 ms tick, so a friend's stage is seen within a frame of the game setting it instead of up to
+		// POLL_INTERVAL later. The scan below is digest-cached (QuestStageLayout::DigestOf), so re-reading a quest
+		// whose done stages did not change is cheap, and the 500 ms sweep still runs as the reconciliation fallback
+		// for what the event does not announce (a script's SetStage that bypasses TESQuest::SetStage, a load, a
+		// quest start, a stage set by a mod's own script). Drain the queue so a pending event does not re-trigger
+		// the poll every frame; the full scan reads every quest anyway, so the drained ids need no separate pass.
+		QuestStageTap::Listen();
+		const bool tapped = QuestStageTap::Watch().Pending();
+		if (now < nextPoll && !tapped) {
 			return;
+		}
+		if (tapped) {
+			// Drain the queue (a full sweep clears it too). The scan below reads every watched quest's digest, so the
+			// drained ids need no separate pass; draining just stops a pending event re-triggering the poll each frame.
+			bool sweepAll = false;
+			QuestStageTap::Watch().TakeDue(sweepAll);
 		}
 		nextPoll = now + POLL_INTERVAL;
 		inSession = a_inSession;
@@ -5267,6 +5283,7 @@ namespace QuestSync
 		stoppedLogged.clear();
 		remoteStageAt.clear();
 		setHere.Clear();
+		QuestStageTap::Watch().Settle();  // a new session: drop the tap's pre-session events, reconcile everything once
 		quickSteps.Clear();
 		firstReports.Clear();
 		playedBack.Clear();
@@ -5318,6 +5335,7 @@ namespace QuestSync
 		knownDone.clear();
 		remoteStageAt.clear();
 		setHere.Clear();
+		QuestStageTap::Watch().Settle();  // a load or a new session: drop the tap's pre-load events, reconcile everything once
 		quickSteps.Clear();
 		firstReports.Clear();
 		playedBack.Clear();
