@@ -1,77 +1,43 @@
-# talk-scene.plan: a talk keeps its choices with two residents chatting behind the one our player talks to. On the Intel PC:
+# talk-scene.plan: a talk keeps its choices with two people of a street chat behind the one our player talks to. On the Intel PC:
 #     bash tools/rig/runplan.sh talk-scene --pr <the pull request>
-# About 4 minutes, one pass. Nothing is saved.
+# About 5 to 11 minutes, one pass: nothing starts the chat but the city itself. Nothing is saved.
 #
 # CLAIM     The game gives our player the scene of whoever is under the crosshair, and that scene has no choices for them. Our
 #           player is kept out of it, and the choices of their own talk come.
-# HAPPENED  "Dialogue: our player is kept out of scene 00022ED2", and the talk takes an answer with the crosshair still there.
-# OTHER WAY Without the change the log never says it, playerScene= turns to 00022ED2 and allowInput stays false until the stall
-#           guard ends the talk after 45 s. The step `plain` is the same talk with nobody behind it, before the other one.
-# BACK      The talk is ended at the end, and our player is in no scene.
-# The host talks to Paul Pembroke (00002F16) in Diamond City. The residents are 00004DFB and 00143ADB and their scene is
-# 00022ED2 of quest 00022ECD, as on the rig on 2026-12-28. The friend stays in Sanctuary, so all of them are the host's.
-# Set-up by console: the way there, where the three stand, the residents' quest. The talk is opened by the dev channel's
-# activate, not a press: the crosshair has to be on the resident, not on Paul.
-# Not covered: a real press, the friend's side (the same code), other scenes.
+# HAPPENED  "Dialogue: our player is kept out of scene", and the choices come once the host looks at Arturo again.
+# OTHER WAY Without the change (played 2026-12-28) playerScene= turns to the chat's scene and allowInput stays false until the
+#           chat ends or the stall guard ends the talk after 45 s: repro/talk-scene.sh says YES.
+# BACK      The talk is ended by a pressed answer, and our player is in no scene.
+# The host talks to Arturo Rodriguez (00002CB9) in Diamond City's market. The friend stays in Sanctuary, so all are the host's.
+# Set-up by console: the way there, and where the host and one of the two stand. The talk is opened by the dev channel's
+# activate, not a press: the crosshair has to be on the other one, not on Arturo.
+# Not covered: a real press, the friend's side (the same code).
 
 title  A talk keeps its choices with a street scene under the crosshair
 cell   SanctuaryExt
 restore latest
-timeline host 'Dialogue: |00002F16|00143ADB'
+timeline host 'Dialogue: '
 
 step setup
 need vm 'net status' 'status=joined' rejoin -- the friend is in the host's session
 dc host god on
-dc host console 'player.moveto 00002F16' -- the host goes to Paul (set-up)
-wait 25
-need host 'refinfo 00002F16' ' 3d=true ' -- set-up: Paul stands loaded
+dc host console 'set gamehour to 11' -- the market's people are out (set-up)
+dc host console 'player.moveto 00002CB9 -300 -400 0' -- the host goes to the market (set-up)
+wait 20
+need host 'refinfo 00002CB9' ' 3d=true ' -- set-up: Arturo stands loaded
 need host 'dialogue' 'dialogueMenu=false .*playerScene=00000000' -- set-up: the host is in no talk and no scene
 
-step plain
-dc host activate 00002F16 -- the talk with nobody behind it
-until host 'dialogue' 'dialogueMenu=true .*allowInput=true .*speaker=00002F16' 20
-wait 1
-enduntil
-need host 'dialogue' 'dialogueMenu=true .*allowInput=true .*speaker=00002F16' -- set-up: Paul's talk has choices at all
-dc host dialogue reset scene -- ended by the dev channel
-until host 'dialogue' 'dialogueMenu=false .*inDialogue=false .*playerScene=00000000' 10
-wait 1
-enduntil
-need host 'dialogue' 'dialogueMenu=false .*inDialogue=false .*playerScene=00000000' -- set-up: out of it again
-
 step behind
-dc host console '00004DFB.moveto player' -- the two residents brought beside them (set-up)
-dc host console '00143ADB.moveto player'
-dc host console 'startquest 00022ECD' -- their chat (set-up; it may run already)
-until host 'scenes 1500' '00143ADB .[^;]* scene=00022ED2 ' 30
-wait 1
-enduntil
-need host 'scenes 1500' '00143ADB .[^;]* scene=00022ED2 ' -- set-up: the residents are in their scene
-dc host activate 00002F16
-until host 'dialogue' 'inDialogue=true .*speaker=00002F16' 10
-wait 1
-enduntil
-need host 'dialogue' 'inDialogue=true .*speaker=00002F16' -- set-up: in Paul's talk
-aim host 00143ADB -- the crosshair on the resident behind (set-up; not on them is the rig's)
-waitfor host 'Dialogue: our player is kept out of scene 00022ED2' 15
-until host 'dialogue' 'dialogueMenu=true .*allowInput=true .*speaker=00002F16' 20
-wait 1
-enduntil
-dc host dialogue
-expect reply 'dialogueMenu=true .*allowInput=true .*speaker=00002F16' -- the choices came
-expect reply ' playerScene=0*[1-9A-F][0-9A-F]* ' -- the host is still in a scene
-dc host 'scenes 1500' -- which one, for the record
+run repro/talk-scene.sh 420
+expect exit 0 -- kept out of the chat's scene, choices shown, out by a pressed answer
+expect host has 'Dialogue: our player is kept out of scene'
 expect host none 'Dialogue: ended a conversation that held our player' -- the stall guard had nothing to end
-dc host 'net status'
-expect reply 'scenesRefused=[1-9]'
 
 step back
-dc host dialogue reset scene -- ended by the dev channel
-until host 'dialogue' 'dialogueMenu=false .*inDialogue=false .*playerScene=00000000' 10
-wait 1
-enduntil
 dc host dialogue
 expect reply 'dialogueMenu=false .*inDialogue=false .*playerScene=00000000' -- out of the talk and in no scene
+dc host 'net status'
+expect reply 'scenesRefused=[1-9]'
 
 final
 report host 'Dialogue: '
