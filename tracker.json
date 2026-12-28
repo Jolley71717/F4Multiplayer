@@ -1,7 +1,7 @@
 {
- "release": "0.42.0",
+ "release": "0.42.1",
  "known_issues": [],
- "updated": "2026-12-28T06:10:30+00:00",
+ "updated": "2026-12-28T11:24:12+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -520,6 +520,14 @@
    "note": "Shipped in 0.29.12"
   },
   {
+   "id": "1tnhz",
+   "title": "Holds on a patrolling NPC stay after a slowed sleep (about 8 a sleep): does it keep growing?",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "1xdvc",
    "title": "Play-along: a bot that lost sight of its leader finds the door to the leader's cell by itself",
    "kind": "feature",
@@ -583,14 +591,6 @@
    "priority": 1,
    "stage": 7,
    "note": "Shipped in 0.36.0"
-  },
-  {
-   "id": "21qpj",
-   "title": "Gates a quest or a talk opens stay shut for the friend (Vim! basement, General Atomics, HalluciGen)",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "21wcs",
@@ -2188,16 +2188,6 @@
    "note": ""
   },
   {
-   "id": "8wvx",
-   "title": "Spawn hand-off: reclaim on owner change and a friend's owner-0 grace (the part of the spawn-book plan left out of PR 466)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fix shipped in 0.19.0; a rig proof or a later step is still open",
-   "pr": 481,
-   "partial": "0.19.0"
-  },
-  {
    "id": "8x1y7",
    "title": "0.28.0-rc1 soak: landfill fight's creatures dead in the host's game, alive in the VM's after its restart (quest actors check)",
    "kind": "bug",
@@ -2544,14 +2534,6 @@
    "priority": 1,
    "stage": 7,
    "note": "Shipped."
-  },
-  {
-   "id": "aid8",
-   "title": "Packaging: a clean build takes 23 minutes on a hosted runner, 17 of them the unit tests' 235 files",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1"
   },
   {
    "id": "alavt",
@@ -2984,7 +2966,7 @@
    "title": "Clock: a friend's clock stays at 23:59 while a mod has frozen time",
    "kind": "bug",
    "priority": 2,
-   "stage": 3,
+   "stage": 7,
    "note": "",
    "pr": 1360
   },
@@ -4374,14 +4356,6 @@
    "note": ""
   },
   {
-   "id": "houpg",
-   "title": "Institute: a friend who didn't talk to Father is never marked as joined, and can be thrown out when the quest ends",
-   "kind": "bug",
-   "priority": 1,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "hql0",
    "title": "Fallout London: does co-op work in it? (Nexus tag 'Works with Fallout London')",
    "kind": "feature",
@@ -4642,15 +4616,6 @@
    "note": "Queued"
   },
   {
-   "id": "imp5",
-   "title": "Puppets at Corvega: several copies' weapon draws stall 3 s together and are asked again at once; ClickWatch 'drawAsks 13 times in under 10 s' in every radiant-min run (VM)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; ships in the next release",
-   "pr": 480
-  },
-  {
    "id": "iptxe",
    "title": "Trade with a friend directly, as with a container, without dropping items or going to a settlement (GH #818)",
    "kind": "feature",
@@ -4804,14 +4769,6 @@
    "stage": 5,
    "note": "",
    "pr": 1251
-  },
-  {
-   "id": "j5x53",
-   "title": "Armor racks: a friend sees the rack wearing its armor (full version, on top of PR 1306)",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "j5y4p",
@@ -6226,14 +6183,6 @@
    "note": ""
   },
   {
-   "id": "ovtsv",
-   "title": "Doors: an unlock made from far away is held back, and a friend's press on the locked door undoes it",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "ow981",
    "title": "A companion's gun or armor re-modded by its player keeps the old mods on the friend's copy",
    "kind": "bug",
@@ -6659,8 +6608,9 @@
    "title": "Settlements: what a friend builds shows for the host but not for the friend (GitHub 1329)",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 7,
+   "note": "",
+   "pr": 1361
   },
   {
    "id": "qt225",
@@ -7016,6 +6966,15 @@
    "pr": 231
   },
   {
+   "id": "s6yt3",
+   "title": "Friend's game crashed (stack overflow) while sleeping 3 hours: an actor destroyed again and again inside its own removal",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 7,
+   "note": "",
+   "pr": 1364
+  },
+  {
    "id": "saow",
    "title": "More quests shared: Fly Fishing, Skylanes, Join the Cult, Virgil and others",
    "kind": "feature",
@@ -7063,7 +7022,7 @@
    "title": "Settlement stores: a friend sees fewer goods and an unoccupied store",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
+   "stage": 7,
    "note": ""
   },
   {
@@ -7523,15 +7482,6 @@
   {
    "id": "ukyv",
    "title": "A friend's hit kills an NPC set to infinite health in the game that runs it",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "shipped in 0.21.2",
-   "pr": 562
-  },
-  {
-   "id": "ul9c",
-   "title": "Health share: an infinite health maximum sends share 0 and sets friends' copies to 0 health; a NaN maximum sends a report the receiver refuses every 250 ms",
    "kind": "bug",
    "priority": 3,
    "stage": 7,
@@ -8822,14 +8772,6 @@
    "priority": 2,
    "stage": 7,
    "note": "Merged; ships in the next release"
-  },
-  {
-   "id": "zziq",
-   "title": "Shared settlement: a machinegun or heavy turret built before the session is not shown to friends (the built walk judges its runtime base; from code reading, unverified)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": ""
   }
  ]
 }
