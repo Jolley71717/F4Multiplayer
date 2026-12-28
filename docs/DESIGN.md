@@ -7219,7 +7219,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   else the lowest-numbered player). The game keeps GameDaysPassed at midnights passed + hour / 24, so
   setting the hour across midnight would skip the date: receivers line their hour up once, remember
   how their day count differs from the host's, and from then on move forward like waiting does
-  (stopping at 23:59 and letting the game roll the date over). Ahead of the host, they only go back
+  (stopping at 23:59 and letting the game roll the date over; where their game's time stands still, as with a mod's
+  frozen time, it never would, so the hour is put just past midnight for the game's next tick to roll over). Ahead of the host, they only go back
   within the same day (whole days ahead are taken off first: their calendar stays those days on). While a friend sleeps or waits their clock is left alone
   (src/game/SleepHold.h): the scripts count a sleep as the time at its end less the time at its start, and a clock pulled
   back in between gave them an hour or two of eight. It is held while the player has seconds left to sleep
