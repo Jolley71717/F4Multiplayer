@@ -1,7 +1,7 @@
 {
  "release": "0.42.1",
  "known_issues": [],
- "updated": "2026-12-28T13:27:47+00:00",
+ "updated": "2026-12-28T18:10:03+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -676,15 +676,6 @@
    "note": ""
   },
   {
-   "id": "2i8d",
-   "title": "An NPC (companion) wearing power armor isn't shown in it in the other player's game (Nexus, 0.16.0)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged (PR 532): a friend's companion in power armor is shown in it on the friend's game; ships in the next release.",
-   "pr": 532
-  },
-  {
    "id": "2jhy",
    "title": "A friend's power armor jetpack isn't shown: the stand-in rises with no jets, in the jump pose",
    "kind": "bug",
@@ -810,6 +801,14 @@
    "priority": 2,
    "stage": 1,
    "note": "Closed: the crash is inside the game's own code; nothing of the mod's is on it"
+  },
+  {
+   "id": "324z3",
+   "title": "Friend's power armor station doesn't pull materials from the host's workbench (Nexus)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "32j19",
@@ -1884,14 +1883,6 @@
    "note": ""
   },
   {
-   "id": "7q5o",
-   "title": "A friend's game crashed while saving inside Kellogg's memories",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 1,
-   "note": "Closed: the crash is inside the game's own code; nothing of the mod's is on it"
-  },
-  {
    "id": "7qjon",
    "title": "Crash on quitting the game: a BSFixedString released by an exit handler after the string pool is gone",
    "kind": "bug",
@@ -2738,6 +2729,14 @@
    "title": "A stand-in's flamer stream counts 15-23 0-damage hits on the watcher per burst, even fired away from them",
    "kind": "bug",
    "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "bcj6o",
+   "title": "NPCs that sit in their owner's game stand or glide over the chair in the others",
+   "kind": "feature",
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
@@ -6004,6 +6003,14 @@
    "note": ""
   },
   {
+   "id": "o8ax4",
+   "title": "Arturo's greeting starts again about 10 s after a goodbye while a player stays at his stall",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "o8ci4",
    "title": "Workshop: reloading an older save undoes your own moves and scraps of a settlement's pieces in your world (others see them moved)",
    "kind": "bug",
@@ -6095,14 +6102,6 @@
    "stage": 7,
    "note": "Shipped in 0.28.1",
    "pr": 788
-  },
-  {
-   "id": "on2zz",
-   "title": "Crash: opening workshop mode with Workshop Plus's flying on (GH 1288)",
-   "kind": "bug",
-   "priority": 1,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "onlwz",
@@ -7533,6 +7532,14 @@
    "title": "Quest mods: past 16384 set-aside stages the oldest version goes first, not the one with the least progress",
    "kind": "bug",
    "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "uz5mg",
+   "title": "Shared storage: merge everyone's containers into one pile, count each player's share, on by default, live switch",
+   "kind": "feature",
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
