@@ -51,6 +51,8 @@ CONSTANTS
     Leavers,         \* friends who may leave the session (and come back)
     MaxLeaves,       \* leavings, a friend
     MaxSwitches,     \* times the host turns shared storage off or on
+    Loot,            \* how many of C's N are nobody's share (loot the game put there); the rest is the host's
+    MaxStops,        \* times the host stops the session (and starts it again)
     PileRules        \* the pile's rules in force: AllPileRules but for a planted fault
 
 \* once: a merge the loaded world lacks is done again in that world, not undone in the pile. rest: what of it that world
@@ -59,10 +61,17 @@ CONSTANTS
 \* replay: a share handed out is handed out again to a world that lacks it. ownfirst: a take uses the taker's share first.
 \* hostwaits: after a load the host's player can't use C until their game has caught up. lastword: a leaving friend is let go
 \* only once the host's game has done all their takes and any shortfall of one is told.
-AllPileRules == {"once", "rest", "related", "giveback", "ack", "giveonce", "replay", "ownfirst", "hostwaits", "lastword"}
+\* nobodyfirst: a take uses what is nobody's share before anybody's. largest: with the taker's own share used up, the largest
+\* one left pays, item by item. shareback: a take undone by a load goes back to the shares it used. handout: a host who stops
+\* has the shares handed out first. filekept: shares not handed out by then wait in the session file. pendingkept: ... and
+\* so does which shares are numbered out of C and not handed over yet. shortnoted: a share out of C, or a take, that comes out
+\* short was used by a take numbered before it that found no share left: whose it was is noted there, for a load that undoes it.
+AllPileRules == {"once", "rest", "related", "giveback", "ack", "giveonce", "replay", "ownfirst", "hostwaits", "lastword",
+                 "nobodyfirst", "largest", "shareback", "handout", "filekept", "pendingkept", "shortnoted"}
 Rule(r) == r \in PileRules
 
 Players == {H} \cup Friends
+Holders == Players \cup {NoP}  \* (pile) who a share can be of: NoP, nobody
 NOTYET  == -1     \* StorageView::NOT_YET: a view's contents haven't come
 NONUM   == -1     \* Protocol::STORAGE_NOT_NUMBERED
 
@@ -148,7 +157,10 @@ VARIABLES
                 \* keep it") or of a change by nobody, what a settle found the true copy lacked (handleStorageShort,
                 \* handleStorageSettle's shortfall lines)
     pile,       \* (pile) on: the rule; share: each player's share; leaving: who asked to leave; pending: shares numbered out
-                \* of C and not handed over yet; debt: merge -> [want, c], what of it was undone in the pile; nsw: a bound
+                \* of C and not handed over yet; debt: merge -> [want, c], what of it was undone in the pile; nsw: a bound;
+                \* share has NoP too: what is nobody's; from: a player's take -> whose shares it used; hundo: the host's moves its
+                \* loads undid; st: up, stopping, down; stops: a bound; here: (a ghost) friends in as the host stopped;
+                \* cut: (a ghost) the time limit ended the handing out
     \* ---- bounds
     nMoves, nViews, nSaves, nLoads, nDisc, nDrops
 
@@ -182,8 +194,8 @@ Init ==
     \* the session is under way: the host's game listed C (claimed before, kept since change 0), everyone settled
     /\ log = << >> /\ fresh = TRUE /\ held = N /\ viewers = {} /\ lastViewed = {}
     /\ rev = [x \in {} |-> 0] /\ shorts = {} /\ logged = 0
-    /\ pile = [on |-> TRUE, share |-> [g \in Players |-> IF Pile /\ g = H THEN N ELSE 0], leaving |-> {}, pending |-> {},
-               debt |-> [x \in {} |-> 0], nsw |-> 0]
+    /\ pile = [on |-> TRUE, share |-> [g \in Holders |-> IF ~Pile THEN 0 ELSE IF g = H THEN N - Loot ELSE IF g = NoP THEN Loot ELSE 0], leaving |-> {}, pending |-> {},
+               debt |-> [x \in {} |-> 0], nsw |-> 0, from |-> [x \in {} |-> 0], hundo |-> {}, st |-> "up", stops |-> 0, here |-> {}, cut |-> FALSE]
     /\ sIn = [g \in Players |-> TRUE] /\ settled = [g \in Players |-> TRUE] /\ wAsked = [g \in Players |-> 1]
     /\ nMoves = 0 /\ nViews = 0 /\ nSaves = 0 /\ nLoads = 0 /\ nDisc = 0 /\ nDrops = 0
 
@@ -198,13 +210,13 @@ HostMove(d) ==
     /\ HostMoves /\ nMoves < MaxMoves /\ (Pile /\ Rule("hostwaits") => ~hAsking)
     /\ IF d < 0 THEN hc >= 1 ELSE hinv >= 1
     /\ hc' = hc + d /\ hinv' = hinv - d
-    /\ Send(H, MoveM(d, 0))
+    /\ IF pile.st = "down" THEN UNCHANGED c2s ELSE Send(H, MoveM(d, 0))  \* (with no session nobody is told)
     /\ nMoves' = nMoves + 1
     /\ UNCHANGED <<hNext, hListed, hAsking, hSave, fr, s2c, srvVars, nViews, nSaves, nLoads, nDisc, nDrops>>
 
 \* The scan lists C (Storage.cpp:870-914; LootSync::Listing: nothing while the ledger asks, asOf its next number).
 HostList ==
-    /\ ~hListed /\ ~hAsking
+    /\ ~hListed /\ ~hAsking /\ pile.st # "down"
     /\ hListed' = TRUE
     /\ Send(H, ListM(hNext, hc))
     /\ UNCHANGED <<hc, hinv, hNext, hAsking, hSave, fr, s2c, srvVars, boundVars>>
@@ -237,7 +249,7 @@ HostRecv ==
     /\ UNCHANGED <<hinv, hSave, fr, srvVars, boundVars>>
 
 HostSave ==
-    /\ KeeperLoads /\ nSaves < MaxSaves
+    /\ KeeperLoads /\ pile.st # "down" /\ nSaves < MaxSaves
     /\ hSave' = [c |-> hc, inv |-> hinv, next |-> hNext]
     /\ nSaves' = nSaves + 1
     /\ UNCHANGED <<hc, hinv, hNext, hListed, hAsking, fr, c2s, s2c, srvVars, nMoves, nViews, nLoads, nDisc, nDrops>>
@@ -245,7 +257,7 @@ HostSave ==
 \* The host's game loads its save: C and its player are the save's; it asks for what its world lacks (kLoad), and lists
 \* C again once that has come (Side::UnlistAll).
 HostLoad ==
-    /\ KeeperLoads /\ nLoads < MaxLoads
+    /\ KeeperLoads /\ pile.st # "down" /\ nLoads < MaxLoads
     /\ hc' = hSave.c /\ hinv' = hSave.inv /\ hNext' = hSave.next
     /\ hListed' = FALSE /\ hAsking' = TRUE
     /\ Send(H, ReqM(hSave.next))
@@ -349,6 +361,9 @@ RefusedF(f, m) ==
                    IN IF k > 0 /\ f.reports[k].w = f.wld THEN Unflown(f1, m.d) ELSE [f1 EXCEPT !.lost = @ \/ m.w = f.wld]
             ELSE [f EXCEPT !.lost = @ \/ m.w = f.wld]
 
+\* EndView (1662-1684): the session's things leave the copy, the stash comes back, the server is told.
+EndView(f) == [f EXCEPT !.vopen = FALSE, !.vfrom = NOTYET, !.copy = 0]
+
 \* (pile) The first contents of a view let the friend's own stash go into the pile: all of it, in one report.
 Merges(g, f) == Pile /\ f.own > 0 /\ ~f.leaving /\ ~f.settling /\ (Rule("related") => g \notin Twins)
 
@@ -373,7 +388,8 @@ FRecv(g) ==
                                                              !.reports = Append(@, [d |-> f.own, w |-> f.wld, k |-> "merge"]),
                                                              !.snd = Append(@, MoveK(f.own, f.wld, "merge"))]
                                 ELSE f3
-                   [] m.t = "bye"      -> [f EXCEPT !.conn = "out", !.rule = FALSE, !.leaving = FALSE, !.left = ~f.settling]
+                   [] m.t = "bye"      -> [EndView(f) EXCEPT !.conn = "out", !.rule = FALSE, !.leaving = FALSE, !.left = ~f.settling /\ f.flights = << >>,
+                                                               !.flights = [k \in 1..Len(@) |-> [@[k] EXCEPT !.st = TRUE]]]
                    [] m.t = "close"    -> IF f.vopen THEN [f EXCEPT !.vopen = FALSE, !.vfrom = NOTYET, !.copy = 0] ELSE f
                    [] m.t = "ref"      -> RefusedF(f, m)
        IN /\ fr' = [fr EXCEPT ![g] = [Recount(f2) EXCEPT !.snd = << >>]]
@@ -390,9 +406,6 @@ FOpen(g) ==
     /\ Send(g, ViewM(TRUE))
     /\ nViews' = nViews + 1
     /\ UNCHANGED <<hostVars, s2c, srvVars, nMoves, nSaves, nLoads, nDisc, nDrops>>
-
-\* EndView (1662-1684): the session's things leave the copy, the stash comes back, the server is told.
-EndView(f) == [f EXCEPT !.vopen = FALSE, !.vfrom = NOTYET, !.copy = 0]
 
 FClose(g) ==
     /\ fr[g].vopen
@@ -452,12 +465,12 @@ FDisconnect(g) ==
     /\ s2c' = [s2c EXCEPT ![g] = << >>]
     /\ sIn' = [sIn EXCEPT ![g] = FALSE]
     /\ viewers' = viewers \ {g}
-    /\ pile' = [pile EXCEPT !.leaving = @ \ {g}]
+    /\ pile' = [pile EXCEPT !.leaving = @ \ {g}, !.here = @ \ {g}]
     /\ nDisc' = nDisc + 1
     /\ UNCHANGED <<hostVars, log, fresh, held, lastViewed, rev, shorts, settled, wAsked, logged, nMoves, nViews, nSaves, nLoads, nDrops>>
 
 FRejoin(g) ==
-    /\ fr[g].conn = "out"
+    /\ fr[g].conn = "out" /\ pile.st = "up"
     /\ fr' = [fr EXCEPT ![g].conn = "joining", ![g].left = FALSE]
     /\ Send(g, HelloM(fr[g].next))
     /\ UNCHANGED <<hostVars, s2c, srvVars, boundVars>>
@@ -488,27 +501,71 @@ FFind(g) ==
 \* Its state through one message: the log, the book's count, the reversals, what each game is sent.
 \* A numbered change goes to every game welcomed (takeContainerChange 2962-2984, StorageBook::Numbered 323-330).
 Bc(S, m) == [S EXCEPT !.q = [x \in Players |-> IF sIn[x] THEN Append(S.q[x], m) ELSE S.q[x]]]
-\* (pile) The shares. Taken from the one first, then the host's, then the others' in a set order.
+\* (pile) The shares. n items go one by one: from those named, in turn, then from the largest share left (a tie: a set order).
+AnyOrder == SetSeq(Players)
+Next1(sh, pre) ==
+    LET k == FirstIdx(pre, LAMBDA x : sh[x] > 0)
+        b == FirstIdx(AnyOrder, LAMBDA x : sh[x] > 0 /\ (Rule("largest") => \A y \in Players : sh[y] <= sh[x]))
+    IN IF k > 0 THEN pre[k] ELSE IF b > 0 THEN AnyOrder[b] ELSE NoP
 RECURSIVE TakeShares(_, _, _)
-TakeShares(sh, n, who) ==
-    IF n <= 0 \/ who = << >> THEN sh
-    ELSE LET c == Min(n, sh[Head(who)]) IN TakeShares([sh EXCEPT ![Head(who)] = @ - c], n - c, Tail(who))
-Order(o) == LET rest == SetSeq(Friends \ {o}) IN IF o = H THEN << H >> \o rest ELSE << o, H >> \o rest
-Owner(o) == IF o \in Players THEN o ELSE H  \* nobody's is the host's: C is theirs
-ShareMove(sh, o, d) ==
-    IF d >= 0 THEN [sh EXCEPT ![Owner(o)] = @ + d] ELSE TakeShares(sh, -d, Order(IF Rule("ownfirst") THEN Owner(o) ELSE H))
-\* They add up to what the book holds: what it has over is the host's, what it lacks goes from the host's share first.
-ShareSum(sh) == SumF(sh, Players)
-Fit(sh, h) == LET n == Max(0, h) - ShareSum(sh) IN IF ~Pile THEN sh ELSE IF n >= 0 THEN [sh EXCEPT ![H] = @ + n] ELSE TakeShares(sh, -n, Order(H))
-\* o: whose share it goes to or comes from; k: Chg's.
-NumbK(S, p, d, w, k, o) ==
-    LET h  == IF fresh /\ k # "give" THEN BookMove(S.held, d) ELSE S.held
-        sh == IF ~Pile \/ k = "give" THEN S.share ELSE ShareMove(S.share, o, d)
-    IN Bc([S EXCEPT !.log = Append(@, [p |-> p, d |-> d, w |-> w, k |-> k]), !.held = h, !.share = IF fresh THEN Fit(sh, h) ELSE sh],
+TakeShares(sh, n, pre) ==
+    IF n <= 0 THEN sh ELSE LET x == Next1(sh, pre) IN IF sh[x] = 0 THEN sh ELSE TakeShares([sh EXCEPT ![x] = @ - 1], n - 1, pre)
+Used(old, new) == [x \in Holders |-> old[x] - new[x]]
+\* n items back to whose shares they were (frm: a take's record), what is over to a_else.
+RECURSIVE GiveShares(_, _, _, _)
+GiveShares(sh, n, frm, else) ==
+    IF n <= 0 THEN sh
+    ELSE LET S == {x \in Holders : frm[x] > 0} IN
+         IF S = {} THEN [sh EXCEPT ![else] = @ + n]
+         ELSE LET x == CHOOSE x \in S : TRUE IN GiveShares([sh EXCEPT ![x] = @ + 1], n - 1, [frm EXCEPT ![x] = @ - 1], else)
+NoShares == [x \in Holders |-> 0]
+\* A player's take: nobody's things, then the taker's own share, then the largest.
+TakerOrder(o) == IF ~Rule("ownfirst") THEN << NoP, H >> ELSE IF Rule("nobodyfirst") THEN << NoP, o >> ELSE << o, NoP >>
+\* They add up to what the book holds. What it has over is nobody's; what it lacks was the host's game's doing (its world is
+\* the only one that changes untold): nobody's things, then the host's share, then the largest.
+ShareSum(sh) == SumF(sh, Holders)
+FitTo(sh, h, frm) == LET n == Max(0, h) - ShareSum(sh) IN
+                     IF ~Pile THEN sh ELSE IF n >= 0 THEN GiveShares(sh, n, frm, NoP) ELSE TakeShares(sh, -n, << NoP, H >>)
+Fit(sh, h) == FitTo(sh, h, NoShares)
+\* sh: the shares after it, before they are fitted; rec: the numbered take the record of the used shares is kept under (-1: none).
+NumbS(S, p, d, w, k, sh, rec) ==
+    LET h == IF fresh /\ k # "give" THEN BookMove(S.held, d) ELSE S.held
+    IN Bc([S EXCEPT !.log = Append(@, [p |-> p, d |-> d, w |-> w, k |-> k]), !.held = h,
+                    !.share = IF ~Pile THEN @ ELSE IF fresh THEN Fit(sh, h) ELSE sh,
+                    !.from = IF ~Pile \/ rec < 0 THEN @ ELSE [y \in DOMAIN @ \cup {rec} |-> IF y = rec THEN Used(S.share, sh) ELSE @[y]]],
           Chg(Len(S.log), p, d, w, k))
+\* A move, a merge, or a share out of C (k) of o's.
+NumbK(S, p, d, w, k, o) ==
+    NumbS(S, p, d, w, k,
+          IF k = "give" THEN S.share
+          ELSE IF d >= 0 THEN [S.share EXCEPT ![o] = @ + d]
+          ELSE TakeShares(S.share, -d, IF k = "back" THEN << o >> ELSE TakerOrder(o)),
+          IF k = "" /\ d < 0 THEN Len(S.log) ELSE -1)
 Numb(S, p, d, w) == NumbK(S, p, d, w, "", p)
+\* What o put in, taken out again: their own share first.
+NumbUnput(S, d, o) == NumbS(S, NoP, d, 0, "", TakeShares(S.share, -d, << o, NoP >>), -1)
+FromOf(S, i) == IF i \in DOMAIN S.from /\ Rule("shareback") THEN S.from[i] ELSE NoShares
+\* A share out of C or a take (i, of e) found n short, and no share got them back: other takes used them (shortnoted).
+RECURSIVE NoteShort(_, _, _, _)
+NoteShort(frm, i, o, n) ==
+    LET S == {j \in DOMAIN frm \ {i} : ShareSum(frm[j]) < -log[j + 1].d} IN
+    IF n <= 0 \/ S = {} \/ ~Rule("shortnoted") THEN frm
+    ELSE LET j == CHOOSE j \in S : \A x \in S : x >= j IN NoteShort([frm EXCEPT ![j][o] = @ + 1], i, o, n - 1)
+ShortOf(e, i) == IF e.k = "back" THEN e.p
+                 ELSE IF i \in DOMAIN pile.from /\ (\E x \in Holders : pile.from[i][x] > 0) THEN CHOOSE x \in Holders : pile.from[i][x] > 0
+                 ELSE NoP
+\* The host's load (its world lacks the changes from a_from on): its own takes since then go back to whose shares they used, its
+\* puts leave its share. Once each: a second load of the same save finds them undone.
+RECURSIVE UndoHost(_, _)
+UndoHost(sh, is) ==
+    IF is = {} THEN sh
+    ELSE LET i == CHOOSE i \in is : \A x \in is : x <= i   \* the last first
+             e == log[i + 1]
+         IN UndoHost(IF e.d < 0 THEN GiveShares(sh, -e.d, IF i \in DOMAIN pile.from /\ Rule("shareback") THEN pile.from[i] ELSE NoShares, H)
+                     ELSE [sh EXCEPT ![H] = Max(0, @ - e.d)], is \ {i})
+HostsSince(from) == {i \in from..(Len(log) - 1) : log[i + 1].p = H /\ i \notin pile.hundo}
 To(S, g, m) == [S EXCEPT !.q[g] = Append(@, m)]
-S0 == [log |-> log, held |-> held, rev |-> rev, q |-> s2c, logged |-> logged, share |-> pile.share, debt |-> pile.debt]
+S0 == [log |-> log, held |-> held, rev |-> rev, q |-> s2c, logged |-> logged, share |-> pile.share, debt |-> pile.debt, from |-> pile.from]
 
 \* StorageBook::Settle (352-392), committed.
 SettleOne(g, S, x) ==
@@ -522,7 +579,11 @@ SettleOne(g, S, x) ==
         r1 == IF x.has THEN [y \in DOMAIN r \ {i} |-> r[y]]
               ELSE [y \in DOMAIN r \cup {i} |-> IF y = i THEN [p |-> g, c |-> c] ELSE r[y]]
         S1 == [S EXCEPT !.rev = r1, !.logged = @ + (c - c0)]
-    IN IF ~ok THEN S ELSE IF c = 0 THEN S1 ELSE NumbK(S1, NoP, c, 0, "", g)
+    IN IF ~ok THEN S ELSE IF c = 0 THEN S1
+       ELSE IF ~Pile THEN Numb(S1, NoP, c, 0)
+       ELSE IF c > 0 /\ mv.d < 0 THEN NumbS(S1, NoP, c, 0, "", GiveShares(S1.share, c, FromOf(S1, i), g), -1)  \* a take undone
+       ELSE IF mv.d < 0 THEN NumbS(S1, NoP, c, 0, "", TakeShares(S1.share, -c, TakerOrder(g)), i)              \* ... done again
+       ELSE IF c < 0 THEN NumbUnput(S1, c, g) ELSE NumbK(S1, NoP, c, 0, "", g)
 
 \* A late move (takeContainerChange with a_late; StorageBook::Check 287-298): at the container they viewed last, any take
 \* or put goes through, whatever the book holds.
@@ -537,7 +598,7 @@ DebtOne(g, S, i, z) ==
         c   == IF z > old.want THEN old.c + (IF fresh THEN Min(z - old.want, Max(0, S.held)) ELSE z - old.want) ELSE Min(old.c, z)
         S1  == [S EXCEPT !.debt = [y \in DOMAIN @ \cup {i} |-> IF y = i THEN [want |-> z, c |-> c] ELSE @[y]],
                          !.logged = @ + ((z - c) - (old.want - old.c))]
-    IN IF z = old.want THEN S ELSE IF c = old.c THEN S1 ELSE NumbK(S1, NoP, old.c - c, 0, "", g)
+    IN IF z = old.want THEN S ELSE IF c = old.c THEN S1 ELSE IF old.c - c < 0 THEN NumbUnput(S1, old.c - c, g) ELSE NumbK(S1, NoP, old.c - c, 0, "", g)
 
 \* handleStorageSettle (Server.cpp:3220-3320).
 SrvSettle(g, m) ==
@@ -579,13 +640,13 @@ SrvRecv(g) ==
                  UNCHANGED <<s2c, srvVars, nDrops>>
             [] m.t = "move" /\ g = H ->
                  LET S == Numb(S0, H, m.d, 0) IN
-                 /\ log' = S.log /\ held' = S.held /\ s2c' = S.q /\ pile' = [pile EXCEPT !.share = S.share]
+                 /\ log' = S.log /\ held' = S.held /\ s2c' = S.q /\ pile' = [pile EXCEPT !.share = S.share, !.from = S.from]
                  /\ UNCHANGED <<fresh, viewers, lastViewed, rev, shorts, sIn, settled, wAsked, logged, nDrops>>
             [] m.t = "move" ->
                  LET v == Verdict(g, m) IN
                  IF v = "accept"
                    THEN LET S == NumbK(S0, g, m.d, m.w, m.r, g) IN
-                        /\ log' = S.log /\ held' = S.held /\ s2c' = S.q /\ pile' = [pile EXCEPT !.share = S.share]
+                        /\ log' = S.log /\ held' = S.held /\ s2c' = S.q /\ pile' = [pile EXCEPT !.share = S.share, !.from = S.from]
                         /\ UNCHANGED <<fresh, viewers, lastViewed, rev, shorts, sIn, settled, wAsked, logged, nDrops>>
                    ELSE \/ /\ s2c' = [s2c EXCEPT ![g] = Append(@, RefK(m.d, NONUM, v, m.w, m.r))]
                            /\ UNCHANGED <<srvVars, nDrops>>
@@ -602,7 +663,7 @@ SrvRecv(g) ==
                  /\ UNCHANGED <<s2c, log, fresh, held, lastViewed, rev, shorts, sIn, settled, wAsked, logged, pile, nDrops>>
             [] m.t = "view" ->
                  \* handleViewStorage (3144-3180) with StorageBook::Open (467-490)
-                 IF settled[g] /\ fresh /\ pile.on
+                 IF settled[g] /\ fresh /\ pile.on /\ pile.st = "up"
                    THEN /\ viewers' = viewers \cup {g} /\ lastViewed' = lastViewed \cup {g}
                         /\ s2c' = [s2c EXCEPT ![g] = Append(@, Contents(Len(log), Shown(held)))]
                         /\ UNCHANGED <<log, fresh, held, rev, shorts, sIn, settled, wAsked, logged, pile, nDrops>>
@@ -615,7 +676,9 @@ SrvRecv(g) ==
                  IN IF ~ok THEN UNCHANGED <<s2c, srvVars, nDrops>>
                     ELSE /\ shorts' = shorts \cup {m.i}
                          /\ held' = IF "signed" \in Fixes /\ fresh THEN held + m.a ELSE held
-                         /\ pile' = IF fresh THEN [pile EXCEPT !.share = Fit(@, held')] ELSE pile
+                         /\ pile' = IF ~Pile THEN pile
+                                      ELSE LET sh == IF fresh THEN FitTo(pile.share, held', FromOf(S0, m.i)) ELSE pile.share
+                                           IN [pile EXCEPT !.share = sh, !.from = NoteShort(@, m.i, ShortOf(e, m.i), m.a - (ShareSum(sh) - ShareSum(pile.share)))]
                          /\ log' = IF e.p = NoP THEN log ELSE [log EXCEPT ![m.i + 1].d = @ + m.a]
                          /\ s2c' = IF e.p # NoP /\ e.k # "back" /\ sIn[e.p] THEN [s2c EXCEPT ![e.p] = Append(@, Ref(-m.a, m.i, "short", e.w))] ELSE s2c
                          /\ logged' = IF \/ (e.k = "back" /\ m.i \notin pile.pending)  \* handed out already
@@ -625,7 +688,7 @@ SrvRecv(g) ==
                  IF ~(~settled[g] /\ m.a = wAsked[g]) THEN UNCHANGED <<s2c, srvVars, nDrops>>
                  ELSE LET S == SrvSettle(g, m) IN
                       /\ log' = S.log /\ held' = S.held /\ rev' = S.rev /\ s2c' = S.q /\ logged' = S.logged
-                      /\ pile' = [pile EXCEPT !.share = S.share, !.debt = S.debt]
+                      /\ pile' = [pile EXCEPT !.share = S.share, !.debt = S.debt, !.from = S.from]
                       /\ settled' = [settled EXCEPT ![g] = TRUE]
                       /\ UNCHANGED <<fresh, viewers, lastViewed, shorts, sIn, wAsked, nDrops>>
             [] m.t = "req" ->
@@ -639,7 +702,8 @@ SrvRecv(g) ==
                     /\ settled' = [settled EXCEPT ![g] = FALSE]
                     /\ s2c' = [x \in Players |-> (IF x \in closed THEN Append(s2c[x], CloseM) ELSE s2c[x])
                                                  \o (IF x = g THEN << WorldM(m.a, WorldOf(m.a)), CaughtM(wAsked[g] + 1) >> ELSE << >>)]
-                    /\ UNCHANGED <<log, lastViewed, rev, shorts, sIn, logged, pile, nDrops>>
+                    /\ pile' = IF Pile /\ g = H THEN [pile EXCEPT !.share = UndoHost(@, HostsSince(m.a)), !.hundo = @ \cup HostsSince(m.a)] ELSE pile
+                    /\ UNCHANGED <<log, lastViewed, rev, shorts, sIn, logged, nDrops>>
             [] m.t = "hello" ->
                  \* handleHello (1837-2101) and the world state it is owed
                  /\ sIn' = [sIn EXCEPT ![g] = TRUE]
@@ -683,11 +747,46 @@ SrvBye(g) ==
 
 \* (pile) The host turns shared storage off (every view closes) or on again as the session runs.
 SrvSwitch ==
-    /\ Pile /\ pile.nsw < MaxSwitches
+    /\ Pile /\ pile.st = "up" /\ pile.nsw < MaxSwitches
     /\ pile' = [pile EXCEPT !.on = ~@, !.nsw = @ + 1]
     /\ viewers' = {}
     /\ s2c' = [x \in Players |-> IF x \in viewers THEN Append(s2c[x], CloseM) ELSE s2c[x]]
     /\ UNCHANGED <<hostVars, fr, c2s, log, fresh, held, lastViewed, rev, shorts, sIn, settled, wAsked, logged, boundVars>>
+
+\* (pile) The host stops the session on purpose: views close, and everybody here is handed their share and let go, as if they
+\* left (SrvBack, SrvBye).
+SrvStop ==
+    /\ Pile /\ pile.st = "up" /\ pile.stops < MaxStops
+    /\ LET in == {g \in Friends : sIn[g]} IN
+       pile' = [pile EXCEPT !.st = "stopping", !.stops = @ + 1, !.here = in, !.cut = FALSE, !.leaving = IF Rule("handout") THEN @ \cup in ELSE @]
+    /\ viewers' = {}
+    /\ s2c' = [x \in Players |-> IF x \in viewers THEN Append(s2c[x], CloseM) ELSE s2c[x]]
+    /\ UNCHANGED <<hostVars, fr, c2s, log, fresh, held, lastViewed, rev, shorts, sIn, settled, wAsked, logged, boundVars>>
+
+\* ... and it is over: all are gone, or the time limit is up (at any step). Who is still here finds their link failed. The session
+\* file keeps the numbered changes and the book. What the host's own game reported is taken first (its link is in memory);
+\* what it was not told yet it asks for as the session starts again.
+SrvDown ==
+    /\ pile.st = "stopping" /\ c2s[H] = << >>
+    /\ LET hs == pile.share IN
+       pile' = [pile EXCEPT !.st = "down", !.cut = pile.leaving # {} \/ pile.pending # {}, !.leaving = {},
+                            !.pending = IF Rule("pendingkept") THEN @ ELSE {},
+                            !.share = IF Rule("filekept") THEN @ ELSE [x \in Holders |-> IF x = NoP THEN ShareSum(hs) ELSE 0]]
+    /\ fr' = [g \in Friends |-> IF fr[g].conn = "out" THEN fr[g]
+                                ELSE [EndView(fr[g]) EXCEPT !.conn = "out", !.rule = FALSE, !.leaving = FALSE,
+                                                            !.flights = [k \in 1..Len(@) |-> [@[k] EXCEPT !.st = TRUE]]]]
+    /\ c2s' = [g \in Players |-> << >>] /\ s2c' = [g \in Players |-> << >>]
+    /\ sIn' = [g \in Players |-> g = H] /\ viewers' = {} /\ fresh' = FALSE /\ held' = 0
+    /\ hListed' = FALSE
+    /\ UNCHANGED <<hc, hinv, hNext, hAsking, hSave, log, lastViewed, rev, shorts, settled, wAsked, logged, boundVars>>
+
+\* The host hosts the kept session again, in the world they played on in.
+SrvUp ==
+    /\ pile.st = "down"
+    /\ pile' = [pile EXCEPT !.st = "up"]
+    /\ hAsking' = TRUE
+    /\ s2c' = [s2c EXCEPT ![H] = << WorldM(hNext, WorldOf(hNext)) >>]
+    /\ UNCHANGED <<hc, hinv, hNext, hListed, hSave, fr, c2s, log, fresh, held, viewers, lastViewed, rev, shorts, sIn, settled, wAsked, logged, boundVars>>
 
 -----------------------------------------------------------------------------
 Next ==
@@ -696,7 +795,7 @@ Next ==
           \/ FRecv(g) \/ FOpen(g) \/ FClose(g) \/ FMove(g, -1) \/ FMove(g, 1) \/ FSave(g) \/ FLoad(g)
           \/ FDisconnect(g) \/ FRejoin(g)
           \/ FLeave(g) \/ FStash(g, -1) \/ FStash(g, 1) \/ FFind(g) \/ SrvBack(g) \/ SrvBye(g)
-    \/ SrvSwitch
+    \/ SrvSwitch \/ SrvStop \/ SrvDown \/ SrvUp
     \/ \E g \in Players : SrvRecv(g)
 
 Spec == Init /\ [][Next]_vars
@@ -713,7 +812,7 @@ Items == N + SumF([g \in Friends |-> Ground + (IF g \in Twins THEN 0 ELSE Own0)]
 Rest ==
     /\ \A g \in Players : c2s[g] = << >> /\ s2c[g] = << >>
     /\ ~hAsking /\ hListed /\ hNext = Len(log)
-    /\ pile.pending = {} /\ pile.leaving = {}
+    /\ pile.pending = {} /\ pile.leaving = {} /\ pile.st = "up"
     /\ \A g \in Friends : \/ fr[g].conn = "out" /\ fr[g].left  \* (pile) left in order, their world as it was then
                           \/ /\ fr[g].conn = "in" /\ fr[g].flights = << >> /\ ~fr[g].settling /\ settled[g] /\ fr[g].next = Len(log)
                              /\ (Pile /\ ~pile.on => pile.share[g] = 0)
@@ -745,16 +844,30 @@ SharesAddUp == Pile /\ fresh => ShareSum(pile.share) = Max(0, held)
 SharesAtRest == Pile /\ Rest => ShareSum(pile.share) = hc
 \* (pile) Nothing had to be written off: what could not be taken back, as somebody had used it.
 NothingWrittenOff == Rest => logged = 0
-\* (pile) The host's takes from a friend's share go with a load of an older save, and that share is the friend's again.
-\* (For N = 0, with nobody else moving anything.)
-ShareAfterHostLoad == Rest /\ hinv = 0 => \A g \in Friends : fr[g].own + pile.share[g] = Own0
 \* (pile) A friend who left with nothing moved by anybody has their stash as it was.
 StashComesBack == \A g \in Friends : Rest /\ fr[g].conn = "out" /\ nMoves = 0 /\ Ground = 0 /\ nLoads = 0 => fr[g].own = Own0
-\* (pile) A player's take leaves the others' shares alone while the taker still has one.
-OwnShareFirst ==
-    [][Pile /\ fresh /\ fresh' /\ Len(log') = Len(log) + 1 =>
-         LET e == log'[Len(log')] IN
-         (e.k = "" /\ e.p \in Players /\ e.d < 0 /\ pile'.share[e.p] > 0) => \A q \in Players \ {e.p} : pile'.share[q] >= pile.share[q]]_vars
+\* (pile) ... and one who is back, or never left, has it still: in their copy or as their share.
+ClaimKept == Rest /\ nMoves = 0 /\ Ground = 0 /\ nLoads = 0 => \A g \in Friends \ Twins : fr[g].own + pile.share[g] = Own0
+\* (pile) A host who stops within the time limit has handed out the share of everybody who was there.
+HandedOut == pile.st = "down" /\ ~pile.cut => \A g \in pile.here : pile.share[g] = 0
+\* (pile) A player's take: nobody's things while there are any, then their own share, then a largest one.
+ShareOrder ==
+    [][Pile /\ fresh /\ fresh' /\ held > 0 /\ Len(log') = Len(log) + 1 =>
+         LET e  == log'[Len(log')]
+             dn == {q \in Holders : pile'.share[q] < pile.share[q]}
+         IN (e.k = "" /\ e.p \in Players /\ e.d = -1) =>
+              IF pile.share[NoP] > 0 THEN dn = {NoP}
+              ELSE IF pile.share[e.p] > 0 THEN dn = {e.p}
+              ELSE \A q \in dn : \A y \in Players : pile.share[y] <= pile.share[q]]_vars
+\* (pile) While there is something of nobody's for every take, a friend who moves nothing keeps exactly their share.
+OthersTakesSpare == Rest /\ nMoves <= Loot /\ nLoads = 0 => \A g \in Friends \ (Movers \cup Twins) : fr[g].own + pile.share[g] = Own0
+\* (pile) A take a load undoes is gone from every share. (For N = 0 and one move.)
+ShareAfterLoad == Rest /\ hinv = 0 /\ (\A g \in Friends : fr[g].inv = 0) => \A g \in Friends : fr[g].own + pile.share[g] = Own0
+\* (pile) What a friend's load undoes is not paid with another friend's share.
+LoadsSpareOthers ==
+    [][\A g \in Friends : Pile /\ ~settled[g] /\ settled'[g] => \A y \in Friends \ {g} : pile'.share[y] >= pile.share[y]]_vars
+\* (pile) A friend's share grows only by what they put in: an item taken from another's share and put back is still that one's.
+PutBackSpares == Rest /\ hinv = 0 /\ nLoads = 0 /\ Ground = 0 /\ (\A g \in Friends : fr[g].inv = 0) => \A g \in Friends \ Twins : fr[g].own + pile.share[g] = Own0
 
 TypeOK ==
     /\ hc \in Nat /\ hinv \in Nat /\ held \in Int

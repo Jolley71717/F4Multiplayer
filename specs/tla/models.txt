@@ -258,13 +258,31 @@ SharedStorage_PileNoGiveBack.cfg  SharedStorage  5   violates NoLossAtRest
 SharedStorage_PileNoAck.cfg       SharedStorage  5   violates NoUncountedDupeAtRest
 SharedStorage_PileNoGiveOnce.cfg  SharedStorage  5   violates NoUncountedDupeAtRest
 SharedStorage_PileNoReplay.cfg    SharedStorage  5   violates NoLossAtRest
-SharedStorage_PileNoOwnFirst.cfg  SharedStorage  5   violates OwnShareFirst
+SharedStorage_PileNoOwnFirst.cfg  SharedStorage  5   violates ShareOrder
 SharedStorage_PileNoHostWaits.cfg SharedStorage  5   violates NothingWrittenOff
 SharedStorage_PileNoLastWord.cfg  SharedStorage  5   violates NothingWrittenOff
 SharedStorage_PileUsedFound.cfg   SharedStorage  5   violates NothingWrittenOff
 SharedStorage_PileHostOld.cfg     SharedStorage  5   violates NothingWrittenOff
 SharedStorage_PileAway.cfg        SharedStorage  5   violates NoDupeAway
-SharedStorage_PileHostShare.cfg   SharedStorage  5   violates ShareAfterHostLoad
+SharedStorage_PileUndone.cfg      SharedStorage  5   pass
+SharedStorage_PileUndone3.cfg     SharedStorage  5   pass
+SharedStorage_PileLargest.cfg     SharedStorage  5   pass
+SharedStorage_PileNobody.cfg      SharedStorage  5   pass
+SharedStorage_PileNobody3.cfg     SharedStorage  5   pass
+SharedStorage_PileStop.cfg        SharedStorage  5   pass
+SharedStorage_PileStop3.cfg       SharedStorage  5   pass
+SharedStorage_PileUsedFoundKept.cfg SharedStorage  5   pass
+SharedStorage_PileHostOldKept.cfg SharedStorage  5   pass
+SharedStorage_PileAwayKept.cfg    SharedStorage  5   pass
+SharedStorage_PileNoNobody.cfg    SharedStorage  5   violates ShareOrder
+SharedStorage_PileNoLargest.cfg   SharedStorage  5   violates ShareOrder
+SharedStorage_PileNoShareBack.cfg SharedStorage  5   violates ShareAfterLoad
+SharedStorage_PileNoShortNoted.cfg SharedStorage  5   violates ShareAfterLoad
+SharedStorage_PileNoHandOut.cfg   SharedStorage  5   violates HandedOut
+SharedStorage_PileNoFileKept.cfg  SharedStorage  5   violates ClaimKept
+SharedStorage_PileNoPendingKept.cfg SharedStorage  5   violates NoLossAtRest
+SharedStorage_PilePutBack.cfg     SharedStorage  5   violates PutBackSpares
+SharedStorage_PileOthersPay.cfg   SharedStorage  5   violates LoadsSpareOthers
 # Who runs an NPC while it is down (README.md: NpcDown)
 NpcDown_Calm.cfg                  NpcDown      1   pass
 NpcDown_Haylen.cfg                NpcDown      1   violates AgreeAtRest
