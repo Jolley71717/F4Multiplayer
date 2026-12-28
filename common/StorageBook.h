@@ -466,6 +466,28 @@ namespace StorageBook
 			return std::pair{ numbered.playerId, Protocol::StorageRefusal{ numbered.change.container, numbered.change.item, -a_short.missing, a_short.index, Protocol::StorageReason::kShort } };
 		}
 
+		// A take found a_missing fewer than taken (Short), that the true copy had undone already (Settle: its taker loaded a save
+		// from before it): the undoing put back what the container never gave. What is to go out of it again, to be numbered
+		// as a change by nobody; no more than the book holds while it is listed (the rest went to others meanwhile). a_owed:
+		// how many it calls for. Doing the take again later takes that much less.
+		std::optional<Protocol::ContainerChange> Unpay(std::uint32_t a_index, std::int32_t a_missing, std::span<const Protocol::IndexedContainerChange> a_log, std::int32_t& a_owed)
+		{
+			a_owed = 0;
+			const auto reversal = reversed.find(a_index);
+			if (reversal == reversed.end() || reversal->second.count <= 0 || a_missing <= 0 || a_index >= a_log.size()) {
+				return std::nullopt;
+			}
+			a_owed = (std::min)(a_missing, reversal->second.count);
+			reversal->second.count -= a_owed;
+			const auto&  change = a_log[a_index].change;
+			std::int64_t count = a_owed;
+			if (const auto it = entries.find(change.container); it != entries.end() && it->second.fresh) {
+				const auto held = it->second.held.find(change.item);
+				count = (std::min)(count, held != it->second.held.end() ? held->second : 0);
+			}
+			return count > 0 ? std::optional{ Protocol::ContainerChange{ change.container, change.item, static_cast<std::int32_t>(-count) } } : std::nullopt;
+		}
+
 		// The refusals of a_player's takes found short (Short) that were numbered before a_before, for a game that may have
 		// missed them: said again after a world state from a_before on, whose world has those takes. (A take from there on comes
 		// with that world state as it was in the end.) A game that gave one back already leaves it (StorageView::Side::Refused).

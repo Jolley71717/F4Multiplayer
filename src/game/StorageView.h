@@ -559,16 +559,18 @@ namespace StorageView
 		std::optional<Undo> Own(const Protocol::IndexedContainerChange& a_change, bool a_lacking)
 		{
 			const auto& change = a_change.change;
-			if (change.count < 0) {
-				if (numbered.size() >= MAX_NUMBERED) {
-					numbered.erase(numbered.begin());
-				}
-				numbered[a_change.index] = { change, 0 };
-			}
-			if (const auto it = std::ranges::find(flights, change, &Flight::change); it != flights.end()) {
+			// A take our world has, kept for a shortfall that may still come. Never one it lacks (below): our player hasn't what it
+			// took, and the shortfall would take one they came by since.
+			const auto keep = [&](std::uint64_t a_made) {
 				if (change.count < 0) {
-					numbered[a_change.index].made = it->made;
+					if (numbered.size() >= MAX_NUMBERED) {
+						numbered.erase(numbered.begin());
+					}
+					numbered[a_change.index] = { change, a_made };
 				}
+			};
+			if (const auto it = std::ranges::find(flights, change, &Flight::change); it != flights.end()) {
+				keep(it->made);
 				flights.erase(it);
 				// The contents we show were made after the server numbered this move (a listing sent again while it was on its
 				// way): they hold it already, and Contents counted it a second time on top. Taken out of our copy once more.
@@ -583,6 +585,7 @@ namespace StorageView
 				};
 				if (const auto it = std::ranges::find_if(flights, smaller); it != flights.end()) {
 					const auto made = it->change;
+					keep(it->made);
 					flights.erase(it);
 					++counts.corrected;
 					GaveBack(a_change.index);  // its shortfall may be said again: nothing more of it is to go
@@ -593,6 +596,9 @@ namespace StorageView
 					GaveBack(a_change.index);
 					return std::nullopt;  // nothing was taken
 				}
+			}
+			if (!a_lacking) {
+				keep(0);
 			}
 			if (a_lacking && a_change.index >= KeptSince(change.container) && a_change.index >= lacksFrom && !lacks.contains(a_change.index)) {
 				if (lacks.size() >= MAX_LACKS) {

@@ -2031,3 +2031,60 @@ TEST("shared storage: the save record reads back whole, in the older version whi
 	CHECK(StorageRecord::Record{}.Empty());
 	CHECK((!StorageRecord::Record{ .session = 7, .unanswered = {}, .lacks = {}, .gaveBack = { 1 } }.Empty()));
 }
+
+TEST("shared storage: a shortfall of a take the friend's loaded world never made takes nothing of theirs, and the chest gives up what it put back")
+{
+	for (const bool settled : { false, true }) {
+		LastOne s(Reloads());
+		s.guest.carried[STIMPAK] = 1;  // one of their own
+		const auto before = s.guest.SaveGame(s.f);
+		const auto total = s.Total(STIMPAK);
+		REQUIRE(total == 2);
+		s.Both();
+		const auto during = s.guest.SaveGame(s.f);
+		s.guest.LoadGame(s.f, before);  // before the host's game has said the chest was short
+		if (settled) {
+			Receive(s.f, s.guest);  // the catch-up; the settle has the take undone first
+			Receive(s.f, s.guest);
+		}
+		s.Settle();
+		s.Settle();
+		CHECK(s.guest.Carried(STIMPAK) == 1);
+		CHECK(s.host.Carried(STIMPAK) == 1);
+		CHECK(s.host.In(CHEST, STIMPAK) == 0);
+		CHECK(s.guest.storage.State().Stats().shortTakes == 0);
+		CHECK(s.Total(STIMPAK) == total);
+
+		// The later save, whose world has the take: given back there.
+		s.guest.LoadGame(s.f, during);
+		s.Settle();
+		s.Settle();
+		CHECK(s.guest.Carried(STIMPAK) == 1);
+		CHECK(s.Total(STIMPAK) == total);
+	}
+}
+
+TEST("shared storage: a take found partly short after it was undone: the chest keeps back only what it gave")
+{
+	LastOne s(Reloads(), 3);
+	const auto before = s.guest.SaveGame(s.f);
+	s.guest.OpenMenu(s.f, CHEST);
+	s.Settle();
+	s.host.Take(s.f, CHEST, STIMPAK, 1, false);
+	s.guest.Take(s.f, CHEST, STIMPAK, 3);  // two of them there
+	Receive(s.f, s.guest);
+	const auto during = s.guest.SaveGame(s.f);
+	s.guest.LoadGame(s.f, before);
+	Receive(s.f, s.guest);
+	Receive(s.f, s.guest);  // undone: three put back
+	s.Settle();
+	s.Settle();
+	CHECK(s.host.In(CHEST, STIMPAK) == 2);
+	CHECK(s.Total(STIMPAK) == 3);
+	s.guest.LoadGame(s.f, during);  // done again: two, and the third given back
+	s.Settle();
+	s.Settle();
+	CHECK(s.guest.Carried(STIMPAK) == 2);
+	CHECK(s.host.In(CHEST, STIMPAK) == 0);
+	CHECK(s.Total(STIMPAK) == 3);
+}

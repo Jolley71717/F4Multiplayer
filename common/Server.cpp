@@ -4428,6 +4428,24 @@ void Server::Run()
 		// that. A change by nobody stays as numbered: no game counts it as its own.
 		containerChanges[report->index].change.count += report->missing;
 		touched();
+		// Undone in the true copy already (their game loaded a save from before it): what the container never gave goes out again.
+		std::int32_t owed = 0;
+		if (const auto change = storage.Unpay(report->index, report->missing, containerChanges, owed); owed > 0) {
+			const bool room = change && containerChanges.size() < maxWorldEntries;
+			if (room) {
+				containerChanges.push_back({ static_cast<std::uint32_t>(containerChanges.size()), 0, *change });
+				storage.Numbered(containerChanges.back());
+				noteFill(kContainers, containerChanges.size());
+				const auto packet = Protocol::Encode(containerChanges.back());
+				for (const auto& [key, other] : players) {
+					if (other.welcomed && !other.worldStateOwed && other.waitingHello.empty()) {
+						send(key, packet, true);
+					}
+				}
+			}
+			log(std::format("server: player {}'s take #{} was undone before storage {:08X} was found short of it: {} of the {} put back for it go out again", refusal->first,
+				report->index, refusal->second.container, room ? -change->count : 0, owed));
+		}
 		const auto taker = std::ranges::find_if(players, [&](const auto& a_entry) { return a_entry.second.welcomed && a_entry.second.id == refusal->first; });
 		if (taker == players.end()) {
 			log(std::format("server: player {} took {} of {:08X} from storage {:08X} that held less (change #{}); they are away: their game is asked to give it back as they return", refusal->first,
