@@ -26,6 +26,9 @@
 //   host's. Elsewhere each game's own with friends' pieces: the script reads their food, water, defense and power on our
 //   workbench (ResourceMirror.h) but not their beds, which are put on none. No friend's piece there: the game's own count,
 //   untouched.
+// - A goal whose target is worked out in play (the Minutemen's food, water and power jobs) can't be held against the host's
+//   figures, and its percent can't be worked out from count and target either: its script starts it at 0 with the count
+//   already near the target. There the host's game tells the very percent it shows (JobWord), and friends read that.
 // - A goal whose done stage is done reads 100 in every game, whoever's count met it.
 // - The percent is on loan: the game's own goes back before a save, when the session ends, and when there is nothing to go
 //   by any more. A finished goal keeps its 100, as it keeps its stage and its completed objective.
@@ -100,6 +103,63 @@ namespace GoalCounts
 		const auto span = a_target - a_start;
 		return span > 0.0f ? std::clamp(std::floor((a_count - a_start) * FULL / span), 0.0f, FULL - 1.0f) : 0.0f;
 	}
+
+	// The kinds a job with a target of its own may ask for, as the host's game tells them (Protocol::BenchFigures).
+	[[nodiscard]] constexpr bool IsJobKind(Kind a_kind)
+	{
+		return a_kind == ResourceMirror::kFood || a_kind == ResourceMirror::kWater || a_kind == ResourceMirror::kPower;
+	}
+
+	// Whether a goal's target is the plugin's, the same in every game. a_asInPlugin: it has the plugin's value now, which a job's
+	// target can have by chance. a_radiant: the quest is a radiant (RadiantSync::IsRadiant).
+	[[nodiscard]] constexpr bool FixedTarget(bool a_asInPlugin, bool a_radiant, Kind a_kind)
+	{
+		return a_asInPlugin && !(a_radiant && IsJobKind(a_kind));
+	}
+
+	// A job's percent as the wire has it: whole, 100 only at 100, plus 1 (0 says there is no job).
+	[[nodiscard]] inline std::uint8_t JobWord(float a_percent)
+	{
+		return std::isfinite(a_percent) ? static_cast<std::uint8_t>(std::clamp(std::floor(a_percent), 0.0f, FULL) + 1.0f) : std::uint8_t{ 0 };
+	}
+
+	// The host's jobs open at one settlement, as its game tells them (JobWord).
+	struct Jobs
+	{
+		std::uint8_t food = 0;
+		std::uint8_t water = 0;
+		std::uint8_t power = 0;
+
+		void Set(Kind a_kind, std::uint8_t a_word)
+		{
+			if (a_kind == ResourceMirror::kFood) {
+				food = a_word;
+			} else if (a_kind == ResourceMirror::kWater) {
+				water = a_word;
+			} else if (a_kind == ResourceMirror::kPower) {
+				power = a_word;
+			}
+		}
+
+		void PutOn(Protocol::BenchFigures& a_figures) const
+		{
+			a_figures.foodJob = food;
+			a_figures.waterJob = water;
+			a_figures.powerJob = power;
+		}
+	};
+
+	// The percent the host's game shows of its job of that kind there; none: it told no such job.
+	[[nodiscard]] inline std::optional<float> JobPercent(const std::optional<Protocol::BenchFigures>& a_host, Kind a_kind)
+	{
+		const std::uint8_t word = !a_host ? 0 : a_kind == ResourceMirror::kFood ? a_host->foodJob : a_kind == ResourceMirror::kWater ? a_host->waterJob : a_kind == ResourceMirror::kPower ? a_host->powerJob : 0;
+		return word > 0 ? std::optional{ static_cast<float>(word - 1) } : std::nullopt;
+	}
+
+	// Which of the goals that share one percent global the global shows (the food and the water job are two goals of one
+	// quest, with the same globals; the script starts one): the highest, the first of equals. a_told: the host tells a job of
+	// its kind there.
+	[[nodiscard]] constexpr int Rank(bool a_started, bool a_told) { return !a_started ? 0 : a_told ? 2 : 1; }
 
 	// A goal without a done stage of its own is left alone: a script's struct reads 0 for a stage its author left out (none of
 	// the game's goals has stage 0), and stage 0 being done would read as the goal met.

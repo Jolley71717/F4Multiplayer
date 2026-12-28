@@ -591,7 +591,7 @@ TEST("form translate: the host's settlement figures leave out a settlement the o
 {
 	using Protocol::BenchFigures;
 	using Protocol::BenchNumbers;
-	const auto figures = [](std::uint32_t a_bench) { return BenchFigures{ a_bench, BenchFigures::kHosts, 5, 3, 2, 6, 8, 2, 3, 55, 50 }; };
+	const auto figures = [](std::uint32_t a_bench) { return BenchFigures{ a_bench, BenchFigures::kHosts, 5, 3, 2, 6, 8, 2, 3, 55, 50, 81, 0, 1 }; };
 	for (const auto type : { MT::kReportBenchNumbers, MT::kBenchNumbers }) {
 		const auto packet = After(Encode(BenchNumbers{ { figures(SHARED), figures(MINE), figures(0x0001'2345) } }, type), MISSING, Way::kToSession);
 		REQUIRE(packet);

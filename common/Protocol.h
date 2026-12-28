@@ -8200,6 +8200,13 @@ namespace Protocol
 		std::uint16_t population = 0;       // settlers, robots among them
 		std::uint8_t  happiness = 0;        // 0 to 100
 		std::uint8_t  happinessTarget = 0;  // 0 to 100: where happiness is heading
+		// The percent the host's own game shows of a job open there that asks for more of that (the Minutemen's food, water
+		// and power jobs, whose target each game works out from its own settlement), plus 1; 0: no such job.
+		std::uint8_t foodJob = 0;
+		std::uint8_t waterJob = 0;
+		std::uint8_t powerJob = 0;
+
+		static constexpr std::uint8_t MAX_JOB = 101;
 
 		bool operator==(const BenchFigures&) const = default;
 	};
@@ -8229,12 +8236,15 @@ namespace Protocol
 			w.U16(figures.population);
 			w.U8(figures.happiness);
 			w.U8(figures.happinessTarget);
+			w.U8(figures.foodJob);
+			w.U8(figures.waterJob);
+			w.U8(figures.powerJob);
 		}
 		return w.Data();
 	}
 
-	// None if a workbench isn't a reference every game shares or is named twice, a flag is unknown, happiness is past 100,
-	// or an entry without kHosts carries anything (a settlement that isn't the host's has no figures).
+	// None if a workbench isn't a reference every game shares or is named twice, a flag is unknown, happiness or a job's
+	// percent is past 100, or an entry without kHosts carries anything (a settlement that isn't the host's has no figures).
 	inline std::optional<BenchNumbers> DecodeBenchNumbers(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
@@ -8258,6 +8268,12 @@ namespace Protocol
 			figures.population = r.U16();
 			figures.happiness = r.U8();
 			figures.happinessTarget = r.U8();
+			figures.foodJob = r.U8();
+			figures.waterJob = r.U8();
+			figures.powerJob = r.U8();
+			if (figures.foodJob > BenchFigures::MAX_JOB || figures.waterJob > BenchFigures::MAX_JOB || figures.powerJob > BenchFigures::MAX_JOB) {
+				return std::nullopt;
+			}
 			if (!r.Ok() || !IsShareableRef(figures.bench) || (figures.flags & ~BenchFigures::kAllFlags) != 0 || figures.happiness > 100 || figures.happinessTarget > 100 ||
 				std::ranges::any_of(msg.benches, [&](const BenchFigures& a_other) { return a_other.bench == figures.bench; })) {
 				return std::nullopt;

@@ -67,6 +67,8 @@ namespace SettlementGoals
 		std::unordered_set<std::uint32_t> without;    // quests whose scripts hold none
 		std::unordered_set<std::uint32_t> refreshed;  // percent globals whose text was brought up to date since the load or the session's end
 		std::unordered_set<std::uint32_t> named;      // goals said in the log
+
+		std::unordered_map<std::uint32_t, GoalCounts::Jobs> jobs;  // by workbench: JobsAt's, as of the last look
 		Clock::time_point                 nextLook{};
 		std::uint32_t                     written = 0;
 		std::atomic<std::uint32_t>        putBack = 0;  // on a load's own thread too (BeforeSaveOrLoad), as the book is, which has its own lock
@@ -225,15 +227,52 @@ namespace SettlementGoals
 			return a_goal.useBase ? values.GetBaseActorValue(*av) : values.GetActorValue(*av) - values.GetModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, *av);
 		}
 
+		// Whether the goal's target is the plugin's, not one this game worked out from its own settlement.
+		bool Fixed(const Goal& a_goal, GoalCounts::Kind a_kind)
+		{
+			const auto plugin = pluginValues.find(a_goal.target->GetFormID());
+			return GoalCounts::FixedTarget(plugin != pluginValues.end() && plugin->second == a_goal.target->value, RadiantSync::IsRadiant(a_goal.quest), a_kind);
+		}
+
+		// The percent the host's game tells of this very job; none for a goal every game has the same target of.
+		std::optional<float> HostsPercent(const Goal& a_goal)
+		{
+			const auto kind = GoalCounts::KindOf(a_goal.rating);
+			return kind && a_goal.bench != 0 && !Fixed(a_goal, *kind) ? GoalCounts::JobPercent(WorkshopSync::HostFigures(a_goal.bench), *kind) : std::nullopt;
+		}
+
+		bool StageDone(const Goal& a_goal, std::int32_t a_stage)
+		{
+			return QuestStageLayout::IsStageDone(a_goal.quest, static_cast<std::uint16_t>(a_stage));
+		}
+
+		// One goal for each percent global, the one it shows (GoalCounts::Rank).
+		std::vector<Goal> ShownGoals()
+		{
+			std::vector<Goal>                              out;
+			std::vector<int>                               ranks;
+			std::unordered_map<std::uint32_t, std::size_t> at;
+			for (auto& goal : RunningGoals()) {
+				const auto rank = GoalCounts::Rank(StageDone(goal, goal.startStage), HostsPercent(goal).has_value());
+				const auto [it, added] = at.try_emplace(goal.percent->GetFormID(), out.size());
+				if (added) {
+					out.push_back(std::move(goal));
+					ranks.push_back(rank);
+				} else if (rank > ranks[it->second]) {
+					out[it->second] = std::move(goal);
+					ranks[it->second] = rank;
+				}
+			}
+			return out;
+		}
+
 		std::optional<float> SessionCount(const Goal& a_goal)
 		{
 			const auto kind = GoalCounts::KindOf(a_goal.rating);
 			if (!kind || a_goal.bench == 0) {
 				return std::nullopt;
 			}
-			const auto plugin = pluginValues.find(a_goal.target->GetFormID());
-			const bool fixed = plugin != pluginValues.end() && plugin->second == a_goal.target->value;
-			return GoalCounts::Count(*kind, WorkshopSync::HostFigures(a_goal.bench), fixed, OwnRating(a_goal, *kind), WorkshopSync::FriendsWorth(a_goal.bench));
+			return GoalCounts::Count(*kind, WorkshopSync::HostFigures(a_goal.bench), Fixed(a_goal, *kind), OwnRating(a_goal, *kind), WorkshopSync::FriendsWorth(a_goal.bench));
 		}
 
 		// The goal's objective is shown and neither completed nor failed.
@@ -319,23 +358,21 @@ namespace SettlementGoals
 			return;
 		}
 		nextLook = now + LOOK_EVERY;
-		std::unordered_set<std::uint32_t> seen;  // a percent global two goals share is the first one's
-		for (const auto& goal : RunningGoals()) {
+		std::unordered_map<std::uint32_t, GoalCounts::Jobs> open;
+		for (const auto& goal : ShownGoals()) {
 			if (SaveLoadHold::Global().Held(Clock::now())) {
 				return;  // a save or load began beside this frame
 			}
 			const auto id = goal.percent->GetFormID();
-			if (!seen.insert(id).second) {
-				continue;
-			}
 			bool write = false;
 			bool say = false;
 			if (a_inSession) {
-				const bool done = QuestStageLayout::IsStageDone(goal.quest, static_cast<std::uint16_t>(goal.doneStage));
-				const bool started = QuestStageLayout::IsStageDone(goal.quest, static_cast<std::uint16_t>(goal.startStage));
+				const bool done = StageDone(goal, goal.doneStage);
+				const bool started = StageDone(goal, goal.startStage);
+				const auto hosts = started && !done ? HostsPercent(goal) : std::nullopt;
 				const auto count = started && !done ? SessionCount(goal) : std::nullopt;
 				const auto start = static_cast<float>(goal.startingCount);
-				const auto want = count ? std::optional{ GoalCounts::Percent(*count, start, goal.target->value) } : std::nullopt;
+				const auto want = hosts ? hosts : count ? std::optional{ GoalCounts::Percent(*count, start, goal.target->value) } : std::nullopt;
 				const GoalCounts::Script script{ goal.count->GetFormID(), start, goal.target->value };
 				const auto step = book.Look(id, script, want, done, ReadUnlessHeld, WriteGlobal);
 				if (step.wrote) {
@@ -345,8 +382,11 @@ namespace SettlementGoals
 					if (named.insert(id).second) {
 						const char* name = goal.quest->GetFullName();
 						REX::INFO("SettlementGoals: {:08X} '{}' objective {} reads {}% here now, not this game's own {}% ({})", goal.quest->GetFormID(), name ? name : "", goal.index,
-							*step.wrote, step.had, done ? "its goal is met" : WorkshopSync::HostFigures(goal.bench) ? "the host's count" : "friends' pieces with ours");
+							*step.wrote, step.had, done ? "its goal is met" : hosts ? "the host's percent" : WorkshopSync::HostFigures(goal.bench) ? "the host's count" : "friends' pieces with ours");
 					}
+				}
+				if (const auto kind = GoalCounts::KindOf(goal.rating); kind && goal.bench != 0 && started && !done && GoalCounts::IsJobKind(*kind) && !Fixed(goal, *kind) && Open(goal)) {
+					open[goal.bench].Set(*kind, GoalCounts::JobWord(goal.percent->value));
 				}
 				// A radiant's stages are its run's owner's (RadiantSync): never asked for here.
 				if (reached.Ask(id, count && *count >= goal.target->value && Open(goal) && !RadiantSync::IsRadiant(goal.quest), now)) {
@@ -367,6 +407,13 @@ namespace SettlementGoals
 				ShowAgain(goal);
 			}
 		}
+		jobs = std::move(open);
+	}
+
+	GoalCounts::Jobs JobsAt(std::uint32_t a_bench)
+	{
+		const auto it = jobs.find(a_bench);
+		return it != jobs.end() ? it->second : GoalCounts::Jobs{};
 	}
 
 	void BeforeSaveOrLoad()
@@ -377,6 +424,7 @@ namespace SettlementGoals
 	void OnSessionEnded()
 	{
 		PutAllBack("out of the session");
+		jobs.clear();
 		book.Clear();
 		reached.Clear();
 		refreshed.clear();
@@ -386,6 +434,7 @@ namespace SettlementGoals
 	void OnGameLoaded()
 	{
 		book.Clear();  // the percents are the loaded save's
+		jobs.clear();
 		reached.Clear();
 		refreshed.clear();
 		named.clear();
@@ -400,13 +449,13 @@ namespace SettlementGoals
 			const auto count = SessionCount(goal);
 			const auto kind = GoalCounts::KindOf(goal.rating);
 			const auto own = kind ? OwnRating(goal, *kind) : std::nullopt;
-			const auto plugin = pluginValues.find(goal.target->GetFormID());
-			out += std::format("; {:08X} objective={} bench={:08X} rating={} started={} done={} open={} percent={} ownPercent={} count={} target={} fixed={} own={} session={} friends={}",
+			const auto hosts = HostsPercent(goal);
+			out += std::format("; {:08X} objective={} bench={:08X} rating={} started={} done={} open={} percent={} ownPercent={} count={} target={} fixed={} own={} session={} friends={} hostPercent={}",
 				goal.quest->GetFormID(), goal.index, goal.bench, goal.rating, QuestStageLayout::IsStageDone(goal.quest, static_cast<std::uint16_t>(goal.startStage)),
 				QuestStageLayout::IsStageDone(goal.quest, static_cast<std::uint16_t>(goal.doneStage)), Open(goal), goal.percent->value,
 				book.Own(goal.percent->GetFormID()).value_or(goal.percent->value), goal.count->value, goal.target->value,
-				plugin != pluginValues.end() && plugin->second == goal.target->value, own ? std::format("{}", *own) : "none", count ? std::format("{}", *count) : "none",
-				kind && goal.bench != 0 ? std::format("{}", WorkshopSync::FriendsWorth(goal.bench)[*kind]) : "none");
+				kind && Fixed(goal, *kind), own ? std::format("{}", *own) : "none", count ? std::format("{}", *count) : "none",
+				kind && goal.bench != 0 ? std::format("{}", WorkshopSync::FriendsWorth(goal.bench)[*kind]) : "none", hosts ? std::format("{}", *hosts) : "none");
 		}
 		return out;
 	}

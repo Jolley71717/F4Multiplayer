@@ -35,6 +35,7 @@
 #include "game/SaveStrays.h"
 #include "game/SendPacer.h"
 #include "game/SharedMove.h"
+#include "game/SettlementGoals.h"
 #include "game/SettlerRequests.h"
 #include "game/Spawns.h"
 #include "game/Companions.h"
@@ -10289,7 +10290,9 @@ namespace WorkshopSync
 				const auto bench = handle.get();
 				// A workbench of a plugin only we load, or made in play, names nothing on a friend's game.
 				if (bench && !bench->IsDeleted() && Protocol::IsShareableRef(bench->GetFormID()) && OwnBench(bench.get())) {
-					out.push_back(WorkshopNumbers::Of(bench->GetFormID(), WorkshopResources::ReadFigures(*bench)));
+					auto figures = WorkshopNumbers::Of(bench->GetFormID(), WorkshopResources::ReadFigures(*bench));
+					SettlementGoals::JobsAt(figures.bench).PutOn(figures);
+					out.push_back(figures);
 				}
 			}
 			return out;
