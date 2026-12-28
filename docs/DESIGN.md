@@ -9589,7 +9589,10 @@ and that player is logged once) (`NpcRoll::Decide`,
 `Plan::vendor`, `NpcSync::CheckVendors`: loaded, alive, a few tries each; the console's `addtofaction`, as for a spawn's copy) and
 takes it out of what it put it in once the union no longer has it, never out of one its own scripts gave it. The engine works out
 which faction an NPC trades under and keeps the answer (`Actor::vendorFaction` and a timer), so a barter opened before the change
-kept showing the old chest: the cache is emptied with each change (`Rolls::ForgetVendorCache`). What a game put NPCs in is taken
+kept showing the old chest: the cache is emptied with each change (`Rolls::ForgetVendorCache`), a recruited settler's copy's
+too when its owner's list puts it in a store or takes it out of one (`NpcRoll::ChangesStore`): the talk asks the kept answer
+as well (does this NPC offer services now), a kept "none" stands for up to 20 s, and a kept store is asked only for its hours, so
+after a change of store the copy went on trading for the old one. What a game put NPCs in is taken
 out as the session ends (`Rolls::UndoVendorFactions`) and, for a save made inside the session, which keeps it on the settler
 (the faction is written into the NPC), after that save is loaded: the save holds a record of it (`VNDR`, `Rolls::SaveVendorRecord`,
 `RemoveSavedVendorFactions`). A game that loads a save inside the session forgets the others' word, and its own was of the
