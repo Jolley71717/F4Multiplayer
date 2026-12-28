@@ -1,7 +1,7 @@
 {
- "release": "0.41.1",
+ "release": "0.42.0",
  "known_issues": [],
- "updated": "2026-12-28T01:26:04+00:00",
+ "updated": "2026-12-28T06:10:30+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -1397,14 +1397,6 @@
    "note": "Out in 0.34.0"
   },
   {
-   "id": "5if6",
-   "title": "Shared settlement: a host-built turret that fights may be offered as a plain spawn too, leaving friends a second copy beside the workshop copy (from code reading, unverified)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Being built for 0.19.0"
-  },
-  {
    "id": "5jo8d",
    "title": "Engine trace: each dump overwrites the ring CSV, so an earlier step's per-call rows (caller, thread, extra) are lost when a later step dumps",
    "kind": "bug",
@@ -1633,16 +1625,6 @@
    "priority": 3,
    "stage": 0,
    "note": "Found while sharing the Castle siege; queued"
-  },
-  {
-   "id": "6l4y",
-   "title": "Shared Minutemen radiants: carry PrestonIntroOn (and RadioIntroOn) with the run so a friend's copy chains Preston's next quest and doesn't shut down (protocol change; fast follow to 8muu's startsOwned half)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fix shipped in 0.19.0; a rig proof or a later step is still open",
-   "pr": 490,
-   "partial": "0.19.0"
   },
   {
    "id": "6m5zo",
@@ -2268,15 +2250,6 @@
    "pr": 594
   },
   {
-   "id": "96bz",
-   "title": "Quickstart chain: the shut-down stages a quickstart's Stop runs still reach the friend (MS07 0 -> MQ103 1000, MQ104 1000), and RepairStory then starts MQ105 in both games",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.17.1",
-   "pr": 464
-  },
-  {
    "id": "978o",
    "title": "A limb a kill takes off (or a body blown apart) is whole in the other player's game",
    "kind": "bug",
@@ -2448,7 +2421,7 @@
    "title": "Settlement clinic doctor heals only one player: the others get no heal option when they talk to them",
    "kind": "bug",
    "priority": 2,
-   "stage": 4,
+   "stage": 7,
    "note": "Reported on Nexus, not yet looked into",
    "pr": 1352
   },
@@ -3005,6 +2978,15 @@
    "stage": 7,
    "note": "",
    "pr": 273
+  },
+  {
+   "id": "cdk8f",
+   "title": "Clock: a friend's clock stays at 23:59 while a mod has frozen time",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 3,
+   "note": "",
+   "pr": 1360
   },
   {
    "id": "ce5yi",
@@ -5358,6 +5340,15 @@
    "desc": "Each game rolls its own loot for world containers and corpses. Before, when one player took everything from one, the others lost their whole copy of it too, but if one item was left they kept it all. Now a friend emptying a container takes from your copy only what is left of the items they actually took. Your own roll's other items, items your mods add, and anything you put there yourself stay."
   },
   {
+   "id": "l8733",
+   "title": "A safe or door that locked again after the session heard it was open stays locked for the friend (0.42.0-rc1, from 1348)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 7,
+   "note": "",
+   "pr": 1358
+  },
+  {
    "id": "l9l6o",
    "title": "Protected Haylen dies in the host's game under its shots with no kick-out while fighting the joiner's ferals",
    "kind": "bug",
@@ -5517,6 +5508,14 @@
    "priority": 3,
    "stage": 0,
    "note": "Filed from a review; queued"
+  },
+  {
+   "id": "lwy20",
+   "title": "Friend's screen black after trying to sleep, still running around for the host (Nexus)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "lxbz",
@@ -5924,14 +5923,6 @@
    "kind": "bug",
    "priority": 2,
    "stage": 7,
-   "note": ""
-  },
-  {
-   "id": "nlke1",
-   "title": "Bunker Hill (Inst302): the quest can stall when friends split the four synths",
-   "kind": "bug",
-   "priority": 1,
-   "stage": 0,
    "note": ""
   },
   {
@@ -6664,6 +6655,14 @@
    "pr": 291
   },
   {
+   "id": "qscou",
+   "title": "Settlements: what a friend builds shows for the host but not for the friend (GitHub 1329)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "qt225",
    "title": "Kill moves: the replaying game's player gets the engine's kill XP from a friend's kill move",
    "kind": "bug",
@@ -7060,6 +7059,14 @@
    "pr": 623
   },
   {
+   "id": "sgf93",
+   "title": "Settlement stores: a friend sees fewer goods and an unoccupied store",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "sh2c",
    "title": "A perk's hit effect on an NPC another game runs (a crippled limb, a paralysing palm, a disarm, a knockdown, a stagger) shows only in the hitter's game",
    "kind": "bug",
@@ -7186,15 +7193,6 @@
    "note": ""
   },
   {
-   "id": "szpt",
-   "title": "Shared storage: a workbench pile at a settlement the host loses stays the shared pile until the host's world next loads",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged; its own scene still needs a look in a running game",
-   "pr": 482
-  },
-  {
    "id": "t0pok",
    "title": "Finished quest's goal shown again is never completed: the console refuses a completed quest",
    "kind": "bug",
@@ -7294,8 +7292,9 @@
    "title": "Survival: a friend's sleep counts for only an hour or so, because the shared clock goes back while they sleep",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 4,
+   "note": "",
+   "pr": 1354
   },
   {
    "id": "t901",
@@ -8398,6 +8397,14 @@
   {
    "id": "ye3y0",
    "title": "A friend's own turrets, robots and brahmin still stand at the host's settlements beside the host's",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "yelua",
+   "title": "Settlement pieces: a friend sees the host's staffed stores, crops, beds and posts as unoccupied",
    "kind": "bug",
    "priority": 3,
    "stage": 0,
