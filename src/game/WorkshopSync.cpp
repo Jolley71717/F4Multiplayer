@@ -11115,7 +11115,7 @@ namespace WorkshopSync
 
 		using ActorOwnerFn = RE::Actor* (*)(const RE::ExtraDataList*);
 		ActorOwnerFn                             originalActorOwner = nullptr;
-		TakenPieces::Book                        hostsTaken;      // a friend's game: as the server told them (main thread)
+		TakenPieces::Book                        hostsTaken;  // a friend's game: as the server told them (main thread)
 		TakenPieces::Reporter                    takenSent;  // the host's game (main thread)
 		Clock::time_point                        nextTakenRound{};
 		Clock::time_point                        nextTakenLook{};
@@ -11184,7 +11184,7 @@ namespace WorkshopSync
 			std::vector<const RE::ExtraDataList*> here;
 			if (open != 0 && HostRunsSettlement(open)) {
 				const auto host = hostId.load();
-				for (const auto piece : taken.Of(open)) {
+				for (const auto piece : hostsTaken.Of(open)) {
 					RE::NiPointer<RE::TESObjectREFR> ref;
 					if (Protocol::IsRuntimeRef(piece)) {
 						const auto it = copies.find(WorkshopPower::Key{ host, piece });
@@ -11223,7 +11223,7 @@ namespace WorkshopSync
 		{
 			ShowTaken({});
 			if (a_leaving) {
-				taken.Clear();
+				hostsTaken.Clear();
 			}
 			if (takenSent.Forget() && !a_leaving && Serves()) {
 				PushShared(Protocol::Encode(Protocol::TakenPieces{}, Protocol::MessageType::kReportTakenPieces));  // the old world's
@@ -13065,7 +13065,7 @@ namespace WorkshopSync
 	void OnTakenPieces(const Protocol::TakenPieces& a_list)
 	{
 		MainThread::Assert("WorkshopSync::OnTakenPieces");
-		if (taken.Take(a_list)) {
+		if (hostsTaken.Take(a_list)) {
 			nextTakenLook = {};
 			REX::INFO("WorkshopSync: the host's pieces with a settler at workbench {:08X}: {}", a_list.bench, a_list.pieces.size());
 		}
@@ -13173,7 +13173,7 @@ namespace WorkshopSync
 			assignsRefused, assignsServed, assignsTurnedDown, assignsPaced, originalActorHasKeyword != nullptr, roster.Benches(), roster.Of(OpenBench()).size(), rosterTaken, offeredHere.size(),
 			ids.empty() ? std::string{ "none" } : ids, offeredYes.load(), rosterSent.Benches(), rosterSent.Reports(), originalTransferEvent != nullptr, transfersAsked, transfersNotAsked,
 			transfersApplied, transfersRefused, transfersServed, transfersTurnedDown, hostSettlements.Owned().size(), hostRank.load(), hostRunsOpen.load(), listedAnswers.load(),
-			perkAnswers.load(), settlementsSent.Told(), settlementsSent.Reports(), settlerPosted.load(), settlerDropped.load(), settlerLate, theirsKept, originalActorOwner != nullptr, taken.Benches(), here, takenYes.load(), takenSent.Benches());
+			perkAnswers.load(), settlementsSent.Told(), settlementsSent.Reports(), settlerPosted.load(), settlerDropped.load(), settlerLate, theirsKept, originalActorOwner != nullptr, hostsTaken.Benches(), here, takenYes.load(), takenSent.Benches());
 	}
 
 	void OnWelcome(std::uint32_t a_hostId, std::uint32_t a_ourId, bool a_sameSession)
@@ -13214,7 +13214,7 @@ namespace WorkshopSync
 		}
 		roster.Clear();       // the server sends the host's settlers again after the welcome
 		rosterSent.Forget();  // ...and the host's game tells them again
-		taken.Clear();        // ...and which pieces have a settler
+		hostsTaken.Clear();        // ...and which pieces have a settler
 		takenSent.Forget();
 		nextTakenRound = {};
 		nextRosterRound = {};
