@@ -119,7 +119,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Plants you pick | Synced | They grow back on each game's own schedule. |
 | Buttons, switches, levers | Synced | A friend's press is made in your game by their stand-in. |
 | Time of day | Synced | Everyone follows the host's clock. |
-| Sleeping and waiting | Partly | The host's sleep or wait moves everyone's clock on. A friend who sleeps or waits is brought back to the host's time of day. |
+| Sleeping and waiting | Partly | The host's sleep or wait moves everyone's clock on. A friend's own sleep or wait counts in full for them, Survival included, and then their clock goes back to the host's time of day. |
 | Weather | Synced | The host's, while you're outside in the same weather region as the host (the Glowing Sea, the Commonwealth, the coast's fog; where none can be read, within about 3 cells of the host): it changes when the host's does, as slowly (a radiation storm too), and your own game doesn't start other weather meanwhile. Elsewhere your own region's weather, and walking into the host's region your sky changes to its weather. |
 | Cars, barrels, fuel tanks, gas pumps | Synced | Blow up once and stay wrecked in every game. Wrecks from before the session stay as each save has them. Gas canisters aren't shared yet. |
 | Traps | Synced | Mines, tripwires, gun, grenade, flame, arc and radiation traps, IEDs, Far Harbor's bear traps: set off, disarmed or taken for everyone. The XP for disarming is the disarmer's. |
