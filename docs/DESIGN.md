@@ -7178,8 +7178,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   up by themselves (+C63050 ID 2229728, +C81A00 ID 2230001), and a save holds it as any sitting NPC. The seat's taken place is no
   part of a save (+293090 ID 2190663 writes no such extra data), so no chair stays blocked. A copy of a friend's spawn gets up
   before it is taken out, and any copy we seated does at a loading screen. A bed is told of too: no bed has
-  `FurnitureClassRelaxation`, so `NpcSeatCopy::Kinds` knows one by `IsSleepFurniture` and its lying animations and gives it to
-  `NpcSeatRules::Tell` as relaxation furniture. Dev: `mirror <ref>` says `seat=`, `seatHeld=` and
+  `FurnitureClassRelaxation`, so `NpcSeatCopy::Kinds` knows one by `IsSleepFurniture` and its lying animations, and both count as
+  furniture an NPC rests in (`NpcSeatRules::Run::rests`). Dev: `mirror <ref>` says `seat=`, `seatHeld=` and
   `sitsIn=`, `net status` says `npcSeats=` told/heard/got in/missed/stood up.
 - Heartbeat once a second, answered by the server: round-trip time and "unstable" after 4 s without
   an answer (the transports only give up after 20 s). Main-thread stalls (loading) don't count.

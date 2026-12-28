@@ -1650,7 +1650,7 @@ namespace NpcSync
 				break;
 			}
 			const auto used = Seats::Read(a_actor, Equipment::InPowerArmor(a_actor));
-			const auto seat = NpcSeatRules::Tell({ .own = used.own, .relaxation = used.rests, .ambush = a_ambush, .dead = isDead });
+			const auto seat = NpcSeatRules::Tell({ .own = used.own, .rests = used.rests, .ambush = a_ambush, .dead = isDead });
 			if (const auto say = seatTeller.Look(a_id, seat)) {
 				outgoing.push_back({ Protocol::Encode(*say, Protocol::MessageType::kReportNpcSeat), true });
 				if (MoveSync::Loggable(++seatsTold)) {

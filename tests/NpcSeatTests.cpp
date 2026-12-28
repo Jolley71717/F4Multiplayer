@@ -191,7 +191,7 @@ namespace
 {
 	NpcSeatRules::Run Sitting()
 	{
-		NpcSeatRules::Run run{ .relaxation = true };
+		NpcSeatRules::Run run{ .rests = true };
 		run.own = { .sitState = 3, .found = true, .furniture = true, .ref = PLACED, .base = CHAIR, .x = 100.2f, .y = 199.9f, .z = 30.0f };
 		return run;
 	}
@@ -201,7 +201,7 @@ namespace
 	const NpcSeatRules::Clock::time_point START{ 1h };
 }
 
-TEST("npc seats: told of relaxation furniture alone, never of what no copy is put in")
+TEST("npc seats: told only of furniture an NPC rests in, never of what no copy is put in")
 {
 	using NpcSeatRules::Tell;
 	CHECK(Tell(Sitting()) == IN_CHAIR);
@@ -210,7 +210,7 @@ TEST("npc seats: told of relaxation furniture alone, never of what no copy is pu
 		a_change(run);
 		return !Tell(run);
 	};
-	CHECK(none([](auto& r) { r.relaxation = false; }));
+	CHECK(none([](auto& r) { r.rests = false; }));
 	CHECK(none([](auto& r) { r.ambush = true; }));
 	CHECK(none([](auto& r) { r.dead = true; }));
 	CHECK(none([](auto& r) { r.own.frame = true; }));

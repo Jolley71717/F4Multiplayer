@@ -16,8 +16,8 @@ namespace NpcSeatCopy
 
 	// ---- the game that runs the NPC ----------------------------------------------------------------------------
 
-	// What kind of furniture it is, by its base's keywords (editor ids): one an NPC rests in is told of. NpcSeatRules::Run asks for
-	// StandInSeat::RELAXATION_CLASS, which the chairs, couches and stools copies got into have, and no bed at all: of the 62 bases in
+	// What kind of furniture it is, by its base's keywords (editor ids): one an NPC rests in is told of (NpcSeatRules::Run::rests).
+	// The chairs, couches and stools copies got into have StandInSeat::RELAXATION_CLASS, and no bed at all has: of the 62 bases in
 	// Fallout4.esm an actor sleeps in that are no ambush hole, not one is of that class. A bed is known by the way one lies in
 	// it, so a cryo pod, a raider's kneeling ambush and a mole rat's spot on the ground, sleep furniture all the same, are none.
 	class Kinds
