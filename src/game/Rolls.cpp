@@ -3,6 +3,8 @@
 #include "game/LeveledEntries.h"
 #include "game/NpcNaming.h"
 #include "game/SaveGuard.h"
+#include "game/StoreLevel.h"
+#include "game/StoreLinks.h"
 
 #include "MainThread.h"
 
@@ -262,7 +264,14 @@ namespace Rolls
 			}
 		}
 		if (a_factions) {
-			NpcRoll::SetFactions(out, FactionsOf(a_actor));
+			auto factions = FactionsOf(a_actor);
+			// How many level chests its store sells from goes in the store faction's rank (StoreLevel.h).
+			if (const auto store = std::ranges::find_if(factions, [](const auto& a_entry) { return StoreLinks::IsStore(a_entry.faction); }); store != factions.end()) {
+				if (const auto count = StoreLinks::OwnCount(a_actor)) {
+					store->rank = StoreLevel::RankOf(count);
+				}
+			}
+			NpcRoll::SetFactions(out, std::move(factions));
 		}
 		if (out.mask == 0 && !a_factions) {
 			return std::nullopt;
@@ -298,6 +307,12 @@ namespace Rolls
 			std::erase_if(in, [&](const auto& a_entry) { return it->second.contains(a_entry.faction); });
 		}
 		return in;
+	}
+
+	bool GaveVendor(RE::Actor* a_actor, std::uint32_t a_faction)
+	{
+		const auto it = a_actor ? vendorGiven.find(a_actor->GetFormID()) : vendorGiven.end();
+		return it != vendorGiven.end() && it->second.contains(a_faction);
 	}
 
 	void SetVendorSync(bool a_on)
@@ -457,6 +472,7 @@ namespace Rolls
 		}
 		out += count ? "" : "none";
 		out += std::format(" synced={}", vendorGiven.contains(a_actor->GetFormID()) ? vendorGiven[a_actor->GetFormID()].size() : 0u);
+		out += " " + StoreLinks::Describe(a_actor);
 		return out;
 	}
 

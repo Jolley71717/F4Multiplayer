@@ -12868,6 +12868,16 @@ namespace WorkshopSync
 		}
 	}
 
+	RE::NiPointer<RE::TESObjectREFR> BenchOfSettler(const RE::Actor& a_actor, std::uint32_t a_sessionId)
+	{
+		for (const auto bench : { BenchOf(a_actor), SaveGuard::LookUp<RE::TESObjectREFR>(roster.BenchOf(a_sessionId)) }) {
+			if (bench && IsWorkbenchAnchor(bench)) {
+				return RE::NiPointer<RE::TESObjectREFR>{ bench };
+			}
+		}
+		return BenchAt(SettlementOf(&a_actor));
+	}
+
 	void InstallSettlers()
 	{
 		if (originalGiveCommand) {
