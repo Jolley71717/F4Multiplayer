@@ -66,7 +66,8 @@ g=$(field "$(ws_state "$WHO")" held)
 [ "$(field "$(ws_state "$WHO")" heldBase)" = "$BASE" ] || verdict VOID "no rack $BASE there (at '$(ws_path "$WHO")'; $(ws_state "$WHO" | cut -c1-200))"
 ws_green "$WHO" || verdict VOID "the rack never turned green ($(ws_state "$WHO" | grep -oE 'canPlace=[a-z]+ placeStatus=[0-9]+'))"
 rkey "$WHO" "$VK_ENTER"; sleep 1.5
-[ "$(field "$(ws_state "$WHO")" held)" != "$g" ] && [ "$(field "$(dc "$WHO" "refinfo $g")" deleted)" = false ] || verdict VOID "Enter put nothing down"
+[ "$(field "$(ws_state "$WHO")" held)" != "$g" ] || pad "button a 80"   # turned by the stick, the menu reads the controller
+[ "$(field "$(ws_state "$WHO")" held)" != "$g" ] && [ "$(field "$(dc "$WHO" "refinfo $g")" deleted)" = false ] || verdict VOID "neither Enter nor the pad's A put it down"
 PUT=$g; ws_leave "$WHO"; say "built from the menu: $g, base $BASE (left workshop mode $WS_LEFT)"
 _has_copy() { COPY=$(ws_copy_of "$TO" "$g"); [ -n "$COPY" ]; }
 if wait_for 20 _has_copy; then say "look rack: $TO's copy of it is $COPY: $(_ws_stand "$TO" "$COPY"); $WHO's: $(_ws_stand "$WHO" "$g")"

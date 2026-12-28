@@ -357,12 +357,21 @@ ws_top() {
 	case "$(ws_path "$who")" in *">"*) return 1;; esac
 }
 # pitch_down <who> <degrees>: real mouse moves (up or down, 150 px a time) until the look is about that many degrees down
+# look_by <who> <dx> <dy>: a turn by the mouse; by the controller's stick when that moved nothing (a locked PC sends no mouse)
+look_by() {
+	local who=$1 dx=$2 dy=$3 a b x=0 y=0
+	a=$(dc "$who" "refinfo 00000014" | grep -oE " r[xz]=[^ ]*"); dc "$who" "mouse $dx $dy" >/dev/null; sleep 0.4
+	b=$(dc "$who" "refinfo 00000014" | grep -oE " r[xz]=[^ ]*"); [ "$a" = "$b" ] || return 0
+	[ "$dx" -eq 0 ] || { [ "$dx" -gt 0 ] && x=0.5 || x=-0.5; }
+	[ "$dy" -eq 0 ] || { [ "$dy" -gt 0 ] && y=-0.4 || y=0.4; }   # the stick's down is minus
+	dc "$who" "pad stick r $x $y $([ "$dx" -eq 0 ] && echo 130 || echo 250)" >/dev/null; sleep 0.3
+}
 pitch_down() {
 	local who=$1 want=$2 i rx; dc "$who" focus >/dev/null
-	for i in $(seq 1 20); do
+	for i in $(seq 1 40); do
 		rx=$(field "$(dc "$who" 'refinfo 00000014')" rx); rx=${rx%.*}; is_int "$rx" || return 1
 		[ "$rx" -ge $((want - 6)) ] && [ "$rx" -le $((want + 6)) ] && return 0
-		if [ "$rx" -lt "$want" ]; then dc "$who" "mouse 0 150" >/dev/null; else dc "$who" "mouse 0 -150" >/dev/null; fi; sleep 0.4
+		if [ "$rx" -lt "$want" ]; then look_by "$who" 0 150; else look_by "$who" 0 -150; fi
 	done
 }
 # ws_green <who>: the held ghost brought to a spot where it may be put down: at a look of 25, then 35, then 15 degrees down, the
@@ -372,7 +381,7 @@ ws_green() {
 	local who=$1 p i; dc "$who" focus >/dev/null
 	for p in 25 35 15; do
 		pitch_down "$who" "$p"
-		for i in $(seq 1 9); do [ "$(field "$(ws_state "$who")" canPlace)" = true ] && return 0; dc "$who" "mouse 400 0" >/dev/null; sleep 0.9; done
+		for i in $(seq 1 9); do [ "$(field "$(ws_state "$who")" canPlace)" = true ] && return 0; look_by "$who" 400 0; sleep 0.5; done
 	done
 	[ "$(field "$(ws_state "$who")" canPlace)" = true ]
 }

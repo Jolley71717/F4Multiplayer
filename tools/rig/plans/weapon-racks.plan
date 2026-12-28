@@ -6,7 +6,8 @@
 # Form ids: DLCworkshop02.esm is at load index 3 on both rig machines. 00004822 the 10mm pistol, 0004F46A the hunting rifle, 0001F669 the
 # minigun, 000250FE Sanctuary's workbench.
 # Set-up by console: Sanctuary SetOwnedByPlayer (settle-trace.sh setup), the weapon in the host's pockets.
-# Played by hand, 2026-12-28: all three show for the friend, in their place on the rack. This plan itself wasn't run since.
+# 2026-12-28: by hand all three show for the friend, in their place on the rack. By this plan the short one and the stand pass; the long one
+# still ends VOID, as the script finds no free spot for it from there (by hand it hung on the house, from the same place).
 # Not here: Workshop Plus, which the report's players had.
 
 title  A weapon the host puts on a rack they just built is seen by the friend
