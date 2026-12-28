@@ -7228,6 +7228,9 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   (`ProcessingSleep`), at most 20 s after its end and 3 minutes for a sleep. Then it lines up as above: a friend whose
   sleep went past midnight stays ahead until the host's midnight. Survival's disease risk drains by the time since it was
   last looked at, so a risk taken before the clock has caught up can raise it once instead (accepted). `net status`: `sleepHolds=`. Not seen in a game yet.
+  A sleep with the clock slowed (a mod's TimeScale of 1 or less) can overflow the stack in the game's own patrol code, in a
+  session or not: an NPC on a short route is held once for each leg of a step. src/game/PatrolSleep.h caps the time a
+  patrol walks in one step of a sleep.
   With no host's game here (a dedicated
   server) the clock is the lowest-numbered player's, or the one the console names (`clock <n>`), and it moves the
   session's on at most at a sleep's pace (common/ClockPace.h: a week of game time at once, then a day every ten real minutes;
