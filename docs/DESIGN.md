@@ -8894,7 +8894,7 @@ as scrapped; it does go from the friend's workshop, so that reading is right, an
 the adopted piece itself stands on as the copy, and a mod may switch a scrapped piece off, as the game is about to delete it:
 Workshop Plus does for each piece on a layer (one its script had not put on a layer yet stays, so of several built in quick
 succession some did). So for a minute after that word the piece is looked at four times a second and switched back on, once, if
-something other than us or its damage switched it off (`HiddenCopies.h`; the same for a copy our player moved). `wsmode`'s
+two looks in a row find it off and neither we nor its damage switched it off (`HiddenCopies.h`; the same for a copy our player moved). `wsmode`'s
 `hidden:` part counts them.
 
 **A wire (phase 1).** Workshop mode's picks are hooked (`WorkshopSync::InstallPicks`, nine `write_call<5>` sites, each byte-checked

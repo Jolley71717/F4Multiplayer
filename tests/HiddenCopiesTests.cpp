@@ -47,12 +47,37 @@ TEST("hidden copies: a piece a mod switches off after the handover is switched b
 	watch.Told(WALL, START);
 	CHECK(watch.Frame(world, START) == 0);
 	world.pieces[BED.id] = Seen::kHidden;  // the script's turn came, seconds later
-	CHECK(watch.Frame(world, START + 8s) == 1);
+	CHECK(watch.Frame(world, START + 8s) == 0);  // the script may not be done with it
+	CHECK(watch.Frame(world, START + 8s + 250ms) == 1);
 	CHECK((world.shown == std::vector<std::uint32_t>{ BED.id }));
 	CHECK(watch.Size() == 1);  // the wall is still looked at
 	world.pieces[WALL.id] = Seen::kHidden;
-	CHECK(watch.Frame(world, START + 9s) == 1);
+	CHECK(watch.Frame(world, START + 9s) == 0);
+	CHECK(watch.Frame(world, START + 10s) == 1);
 	CHECK((world.shown == std::vector<std::uint32_t>{ BED.id, WALL.id }));
+}
+
+TEST("hidden copies: only the second look in a row that finds it off switches it back on")
+{
+	World               world{ .pieces = { { BED.id, Seen::kHidden } } };
+	HiddenCopies::Watch watch;
+	watch.Told(BED, START);
+	CHECK(watch.Frame(world, START) == 0);
+	world.pieces[BED.id] = Seen::kStands;  // the script switched it on again to read its layer
+	CHECK(watch.Frame(world, START + 1s) == 0);
+	world.pieces[BED.id] = Seen::kHidden;
+	CHECK(watch.Frame(world, START + 2s) == 0);  // counted from the start again
+	CHECK(world.shown.empty());
+	CHECK(watch.Frame(world, START + 3s) == 1);
+}
+
+TEST("hidden copies: first found off at the minute's end, it still gets its second look")
+{
+	World               world{ .pieces = { { BED.id, Seen::kHidden } } };
+	HiddenCopies::Watch watch;
+	watch.Told(BED, START);
+	CHECK(watch.Frame(world, START + HiddenCopies::WATCHED_FOR) == 0);
+	CHECK(watch.Frame(world, START + HiddenCopies::WATCHED_FOR + 250ms) == 1);
 }
 
 TEST("hidden copies: switched back on once, so a layer the player hides after that stays hidden")
@@ -60,12 +85,15 @@ TEST("hidden copies: switched back on once, so a layer the player hides after th
 	World               world{ .pieces = { { BED.id, Seen::kHidden } } };
 	HiddenCopies::Watch watch;
 	watch.Told(BED, START);
-	CHECK(watch.Frame(world, START) == 1);
+	watch.Frame(world, START);
+	CHECK(watch.Frame(world, START + 1s) == 1);
 	world.pieces[BED.id] = Seen::kHidden;
-	CHECK(watch.Frame(world, START + 1s) == 0);
+	watch.Frame(world, START + 2s);
+	CHECK(watch.Frame(world, START + 3s) == 0);
 	CHECK(watch.Size() == 0);
-	watch.Told(BED, START + 2s);  // moved by our player since: told of again, so watched again
-	CHECK(watch.Frame(world, START + 2s) == 1);
+	watch.Told(BED, START + 4s);  // moved by our player since: told of again, so watched again
+	watch.Frame(world, START + 4s);
+	CHECK(watch.Frame(world, START + 5s) == 1);
 }
 
 TEST("hidden copies: what we switched off ourselves stays off, and a piece gone is watched no more")
@@ -78,7 +106,8 @@ TEST("hidden copies: what we switched off ourselves stays off, and a piece gone 
 	CHECK(world.shown.empty());
 	CHECK(watch.Size() == 1);
 	world.pieces[BED.id] = Seen::kHidden;  // back on by its repair, then switched off by a mod
-	CHECK(watch.Frame(world, START + 1s) == 1);
+	watch.Frame(world, START + 1s);
+	CHECK(watch.Frame(world, START + 2s) == 1);
 }
 
 TEST("hidden copies: looked at four times a second, for a minute, and a piece told of twice waits once")
@@ -110,7 +139,8 @@ TEST("hidden copies: past the cap the oldest goes unwatched, and leaving the ses
 		watch.Told({ 0xFF000000 + i, i + 1 }, START);
 	}
 	CHECK(watch.Size() == HiddenCopies::MAX_WATCHED);
-	CHECK(watch.Frame(world, START) == HiddenCopies::MAX_WATCHED);
+	watch.Frame(world, START);
+	CHECK(watch.Frame(world, START + 1s) == HiddenCopies::MAX_WATCHED);
 	CHECK(world.shown.front() == 0xFF000001);
 	watch.Told(BED, START);
 	watch.Clear();
