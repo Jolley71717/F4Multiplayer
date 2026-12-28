@@ -84,6 +84,9 @@ TEST("protocol: an NPC's seat round trip, and what is refused")
 	auto flag = whole;
 	flag[whole.size() - 21] = 2;  // before the seat's 20 bytes
 	CHECK(!Protocol::DecodeNpcSeat(flag));
+	flag = Protocol::Encode(Protocol::NpcSeat{ 7, MARCY, {} }, MT::kNpcSeat);
+	flag.back() = 2;  // neither a seat nor none
+	CHECK(!Protocol::DecodeNpcSeat(flag));
 }
 
 TEST("npc seats: the book tells news alone, and past its most takes no other NPC")
@@ -319,6 +322,17 @@ TEST("npc seats: a copy gets up at the word, as its owner's copy walks, and as a
 	CHECK(copies.Step(MARCY, in, START) == Act::kHold);
 	copies.On({ 2, MARCY, {} });
 	CHECK(copies.Step(MARCY, up, START) == Act::kStand);
+
+	// Another seat and then none, before a step between: up from the first all the same.
+	copies = seated();
+	copies.On({ 1, MARCY, IN_BED });
+	copies.On({ 1, MARCY, {} });
+	CHECK(copies.Step(MARCY, up, START) == Act::kStand);
+
+	// Sent in and never got there: nothing to stand up from.
+	copies = seated();
+	copies.On({ 1, MARCY, {} });
+	CHECK(copies.Step(MARCY, THERE, START) == Act::kFollow);
 
 	copies = seated();
 	copies.Forget(MARCY);
