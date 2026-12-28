@@ -939,6 +939,7 @@ namespace Conversations
 
 	void Reset()
 	{
+		Dialogue::OnSessionEnded();
 		TakeDownSubtitles();
 		outgoing.clear();
 		shown.clear();

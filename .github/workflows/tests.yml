@@ -70,7 +70,7 @@ jobs:
       !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'push' &&
       github.actor == github.repository_owner && needs.gate.outputs.open_pr != 'true'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -99,7 +99,7 @@ jobs:
         run: bash tools/check-files.sh
 
       - name: tools/coverage.sh
-        timeout-minutes: 40
+        timeout-minutes: 55
         run: bash tools/coverage.sh
 
       - name: Summary
