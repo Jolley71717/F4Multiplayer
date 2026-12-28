@@ -88,6 +88,7 @@
 #include "game/Voice.h"
 #include "game/Overboss.h"
 #include "game/Party.h"
+#include "game/WentBack.h"
 #include "game/WorldClock.h"
 #include "game/NpcSync.h"
 #include "game/Perf.h"
@@ -229,6 +230,7 @@ namespace Session
 		bool                                              backRemember = false;  // the menu's Host started it (StartHosting's a_remember)
 		std::string                                       backSilent;            // why hosting asked nothing, said once for each load
 		SessionBack::LoadNotice                           backNotice;            // a load in the middle of hosting
+		WentBack::Notice                                  wentBackNotice;        // a friend's session that went back while our world stood
 		std::set<std::pair<std::uint32_t, std::uint32_t>> backUndone;            // for the next server started
 		std::uint32_t                                     hostInfoAsked = 0;     // our kRequestHostInfo of this connection (Server::KeepCopy)
 
@@ -906,6 +908,10 @@ namespace Session
 					                          (msg->friendlyFire ? "session.connected_own_fire" : "session.connected_own"));
 					if (tellMods) {
 						NotifyMods();  // the list that came before the welcome, after the line saying we are in
+					}
+					if (wentBackNotice.OnWelcome(hostedServer != nullptr, msg->sessionId, msg->wentBack, msg->wentBackBeyond)) {
+						REX::INFO("Session: the session went back with a save of the host's, further than our world can follow");
+						Notify("back.friend_load");
 					}
 					rulesSayAt.reset();
 					// A joiner is told the host's rules for being down and per-player loot, once a session (not again at each
@@ -2851,6 +2857,10 @@ namespace Session
 		// claim (Server.cpp, handleDeath), so this order is what keeps a one-shot kill.
 		SendWorldEvents();
 		WorldSync::Frame(welcomed && hostedServer && hostedServer->Running());
+		if (WorldSync::TakeStoryBodyLeft() && wentBackNotice.OnStoryBody()) {
+			REX::INFO("Session: the session went back with a save of the host's to before the death of a story's character, who stays dead here");
+			Notify("back.friend_load");
+		}
 		if (welcomed && !Story::InOpening()) {
 			Storage::Frame();
 		}
@@ -3336,6 +3346,7 @@ namespace Session
 				Drops::SendRecord();  // what the loaded world holds of the items given: the server makes the session agree
 				REX::INFO("Session: save loaded; asking for the session's changes since #{}", a_request.containerFrom);
 			});
+		wentBackNotice.OnLoad(welcomed);
 		DropBackQuestion();
 		backUndone.clear();  // (a start that failed after a yes: not another world's)
 		backSilent.clear();

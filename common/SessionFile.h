@@ -117,7 +117,11 @@ namespace SessionFile
 	// last number given to such a request (after the builders). A session where nothing ever waited is written as before.
 	// 59 holds both what 57 adds and what 58 adds. Those two came from two branches, so 58 is not 57 with more: a file of 57 has
 	// nothing waiting and one of 58 no trades, and a session with both is written as 59 (HasTrades, HasWaiting).
-	inline constexpr std::uint16_t FORMAT = 59;
+	// 60 adds to 59 what is known of a lock beside its state (Protocol::RefState::mark, inside the world state packets) and how
+	// often the session went back with a save of the host's (Snapshot::wentBack, wentBackBeyond, after the last request's number).
+	// A session with none is written as before (59 or older); a file before 60 reads as one with nothing marked, never gone back.
+	inline constexpr std::uint16_t FORMAT = 60;
+	inline constexpr std::uint16_t LOCK_MARKS = 60;
 	inline constexpr std::uint16_t TRADES_AND_WAITING = 59;
 	inline constexpr std::uint16_t WAITING_BUILDS = 58;
 	inline constexpr std::uint16_t TRADES = 57;
@@ -129,7 +133,7 @@ namespace SessionFile
 	inline constexpr std::uint16_t BUILT_GIFTS = 48;
 	// Layouts taken on other branches and open pull requests (see Protocol.h's note on message ids): 48 next-1.0's built gifts,
 	// 49 the quest alias deaths' test builds'. 50 is built contents, 51 another branch's, 52 story picks, 53 quest alias deaths, 54 both of those,
-	// 55 the bound accounts, 56 the chosen builders, 57 trades, 58 what waits for the host, 59 both of those. The next free one is 60.
+	// 55 the bound accounts, 56 the chosen builders, 57 trades, 58 what waits for the host, 59 both of those, 60 the locks' marks. The next free one is 61.
 	inline constexpr std::uint16_t BUILT_HOLDERS = 47;
 	inline constexpr std::uint16_t STORAGE_RELEASED = 46;
 	inline constexpr std::uint16_t STAGE_GLOBALS = 45;
@@ -153,7 +157,7 @@ namespace SessionFile
 
 	// The header values of the layout before 29: the protocol versions it was written under before it
 	// had its own, 23 to 28 (test builds of protocol 27 wrote 27, and the shared-quest test builds of
-	// protocol 28 wrote 28), and 26 once it had. The next layout takes 60 (35 was the destructibles' test builds', 37 shared storage's).
+	// protocol 28 wrote 28), and 26 once it had. The next layout takes 61 (35 was the destructibles' test builds', 37 shared storage's).
 	[[nodiscard]] constexpr bool Legacy(std::uint16_t a_format)
 	{
 		return a_format >= 23 && a_format <= 28;
@@ -183,6 +187,7 @@ namespace SessionFile
 	[[nodiscard]] constexpr bool HasBuilders(std::uint16_t a_format) { return a_format >= BUILDERS; }
 	[[nodiscard]] constexpr bool HasTrades(std::uint16_t a_format) { return a_format == TRADES || a_format >= TRADES_AND_WAITING; }  // (not 58)
 	[[nodiscard]] constexpr bool HasWaiting(std::uint16_t a_format) { return a_format >= WAITING_BUILDS; }
+	[[nodiscard]] constexpr bool HasLockMarks(std::uint16_t a_format) { return a_format >= LOCK_MARKS; }
 
 	// The layout a snapshot is written in: the oldest that holds it, so a session without a quest alias's creature dead
 	// (a_questAliasDeaths), a storage container given back
@@ -191,12 +196,14 @@ namespace SessionFile
 	// containers (a_builtGifts), what machines left in built containers (a_builtContents), gifts or drops with
 	// known characters (a_characters) or shared storage is still one an older build reads; nor is one with no identity bound to
 	// a Steam account (a_boundAccounts), one with no friend chosen to build (a_builders), one with nothing given from player to
-	// player (a_trades), or one where nothing ever waited for the host (a_waiting).
+	// player (a_trades), one where nothing ever waited for the host (a_waiting), or one with no lock marked that never went back
+	// (a_lockMarks).
 	[[nodiscard]] inline std::uint16_t LayoutFor(bool a_characters, bool a_storage, bool a_rolls = false, bool a_workshop = false, bool a_pickers = false, bool a_hostDeaths = false,
 		bool a_stageGlobals = false, bool a_storageReleased = false, bool a_builtHolders = false, bool a_builtGifts = false, bool a_builtContents = false,
-		bool a_questAliasDeaths = false, bool a_storyPicks = false, bool a_boundAccounts = false, bool a_builders = false, bool a_trades = false, bool a_waiting = false)
+		bool a_questAliasDeaths = false, bool a_storyPicks = false, bool a_boundAccounts = false, bool a_builders = false, bool a_trades = false, bool a_waiting = false, bool a_lockMarks = false)
 	{
-		return a_trades && a_waiting ? TRADES_AND_WAITING :
+		return a_lockMarks        ? LOCK_MARKS :
+		       a_trades && a_waiting ? TRADES_AND_WAITING :
 		       a_waiting          ? WAITING_BUILDS :
 		       a_trades           ? TRADES :
 		       a_builders         ? BUILDERS :
@@ -257,6 +264,10 @@ namespace SessionFile
 		// Who picked up each of pickedUp (same order; 0: not known). Empty: none known (a file before layout 43).
 		std::vector<std::uint32_t>                          pickers;
 		std::vector<Protocol::RefState>                     refStates;
+		// How often the session went back with a save of the host's, and the last of those times that undid what a running game
+		// can't take back (common/SessionBack.h; Protocol::Welcome). Layout 60, as the marks of refStates.
+		std::uint32_t                                       wentBack = 0;
+		std::uint32_t                                       wentBackBeyond = 0;
 		std::vector<Protocol::QuestStage>                   questStages;
 		std::optional<Protocol::WorldTime>                  worldTime;
 		std::vector<std::pair<std::uint32_t, std::uint8_t>> markers;
@@ -343,7 +354,8 @@ namespace SessionFile
 			!a_snapshot.storyPicks.empty() || !a_snapshot.storyPrints.empty() || !a_snapshot.storyAside.empty(),
 			!a_snapshot.accounts.empty() && a_snapshot.accountSalt != 0, !a_snapshot.builders.empty(),
 			std::ranges::any_of(a_snapshot.drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.receiverId != 0; }),
-			a_snapshot.waitingNumber != 0 || !a_snapshot.waiting.empty() || !a_snapshot.waitingOwed.empty());
+			a_snapshot.waitingNumber != 0 || !a_snapshot.waiting.empty() || !a_snapshot.waitingOwed.empty(),
+			a_snapshot.wentBack != 0 || std::ranges::any_of(a_snapshot.refStates, [](const Protocol::RefState& a_state) { return a_state.mark != Protocol::RefState::kPlain; }));
 		put(layout);
 		put(a_snapshot.contentHash);
 		put(a_snapshot.sessionId);
@@ -388,6 +400,10 @@ namespace SessionFile
 		if (HasWaiting(layout)) {
 			put(a_snapshot.waitingNumber);
 		}
+		if (HasLockMarks(layout)) {
+			put(a_snapshot.wentBack);
+			put(a_snapshot.wentBackBeyond);
+		}
 
 		if (!a_snapshot.plugins.empty()) {
 			packet(Protocol::Encode(Protocol::PluginTable{ a_snapshot.plugins }));
@@ -412,7 +428,7 @@ namespace SessionFile
 				world.pickers = slice(a_snapshot.pickers, offset);
 				world.pickers.resize(world.pickedUp.size(), 0);  // one for each (a list of the wrong length: the rest not known)
 			}
-			packet(Protocol::EncodeKeptWorldState(world, HasStageGlobals(layout), HasPickers(layout)));
+			packet(Protocol::EncodeKeptWorldState(world, HasStageGlobals(layout), HasPickers(layout), HasLockMarks(layout)));
 		}
 		if (a_snapshot.worldTime) {
 			packet(Protocol::EncodeKeptWorldTime(*a_snapshot.worldTime));
@@ -484,7 +500,7 @@ namespace SessionFile
 			for (std::size_t offset = 0; offset < aside.stages.size(); offset += Protocol::WORLD_STATE_CHUNK) {
 				Protocol::WorldState world;
 				world.questStages = slice(aside.stages, offset);
-				packet(Protocol::EncodeKeptWorldState(world, HasStageGlobals(layout), HasPickers(layout)));
+				packet(Protocol::EncodeKeptWorldState(world, HasStageGlobals(layout), HasPickers(layout), HasLockMarks(layout)));
 			}
 		}
 		return out;
@@ -582,6 +598,9 @@ namespace SessionFile
 		if (HasWaiting(version) && !take(snapshot.waitingNumber)) {
 			return std::nullopt;
 		}
+		if (HasLockMarks(version) && (!take(snapshot.wentBack) || !take(snapshot.wentBackBeyond) || snapshot.wentBackBeyond > snapshot.wentBack)) {
+			return std::nullopt;
+		}
 		while (offset < a_data.size()) {
 			std::uint32_t length = 0;
 			if (!take(length) || length == 0 || offset + length > a_data.size()) {
@@ -603,7 +622,7 @@ namespace SessionFile
 				break;
 			}
 			case Protocol::MessageType::kWorldState: {
-				const auto world = Protocol::DecodeKeptWorldState(packet, HasStageGlobals(version), HasPickers(version));
+				const auto world = Protocol::DecodeKeptWorldState(packet, HasStageGlobals(version), HasPickers(version), HasLockMarks(version));
 				if (!world || (!HasBuiltHolders(version) && std::ranges::any_of(world->containerChanges, [](const auto& a_change) { return Protocol::IsBuiltHolder(a_change.change); }))) {
 					return std::nullopt;  // (a built holder in a file before 47 is a damaged file's)
 				}

@@ -1625,6 +1625,7 @@ TEST("protocol: a world state carries each stage's globals after its stages, onc
 		p.U32(0x01000805);
 		p.U16(8);
 		a_tail(p);
+		p.U32(0);  // locks' marks
 		return p.Data();
 	};
 	const auto one = [](Writer& a_p, std::uint32_t a_index) {
@@ -1654,7 +1655,7 @@ TEST("protocol: a world state carries each stage's globals after its stages, onc
 	WorldState bare;
 	bare.questStages = { { 0x0001ED86, 10 } };
 	const auto bareBytes = Encode(bare);
-	CHECK(bareBytes.size() == 1 + 4 * 5 + 4 + 6 + 4);
+	CHECK(bareBytes.size() == 1 + 4 * 5 + 4 + 6 + 4 + 4);  // (the last: no locks' marks)
 	REQUIRE(DecodeWorldState(bareBytes));
 	CHECK(DecodeWorldState(bareBytes)->questStages[0].globals.empty());
 }
@@ -3519,7 +3520,7 @@ TEST("protocol: the welcome carries the host's sQuests (protocol 58); a rule thi
 	// The byte after legendary's, before 64's two bytes, 67's and 68's (the shared workshop's two bytes), 0.25.0's per-player loot
 	// byte and the host's id.
 	auto bytes = Encode(Welcome{ 3, 4, false, true, SessionRules{ .legendary = LegendaryRule::kHost, .quests = QuestRule::kSafe } });
-	auto& questsByte = bytes[bytes.size() - 13];
+	auto& questsByte = bytes[bytes.size() - 21];
 	CHECK(questsByte == static_cast<std::uint8_t>(QuestRule::kSafe));
 	questsByte = QUEST_RULES;
 	const auto odd = DecodeWelcome(bytes);
@@ -3529,7 +3530,7 @@ TEST("protocol: the welcome carries the host's sQuests (protocol 58); a rule thi
 	CHECK(odd->rules.sharedWorkshop);
 	CHECK(SessionRules{ .quests = static_cast<QuestRule>(9) }.Clamped().quests == QuestRule::kStory);
 	// A welcome of 57's, without it (nor 64's, 67's and 0.25.0's bytes), is short.
-	bytes.resize(bytes.size() - 12);
+	bytes.resize(bytes.size() - 20);
 	CHECK(!DecodeWelcome(bytes));
 }
 
@@ -3548,8 +3549,8 @@ TEST("protocol: the welcome carries the host's iCatchUpXp and iGroupDifficulty (
 	// The two bytes after quests', before 67's and 68's (the shared workshop's two bytes), 0.25.0's and the host's four; past their limits they
 	// are their limits (a level behind doubles the XP already; two players thrice as tough is enough).
 	auto bytes = Encode(Welcome{ 3, 4, false, true, SessionRules{ .catchUpXp = 10, .groupDifficulty = 50 } });
-	auto& catchUpByte = bytes[bytes.size() - 12];
-	auto& difficultyByte = bytes[bytes.size() - 11];
+	auto& catchUpByte = bytes[bytes.size() - 20];
+	auto& difficultyByte = bytes[bytes.size() - 19];
 	CHECK(catchUpByte == 10);
 	CHECK(difficultyByte == 50);
 	catchUpByte = 250;
@@ -3561,7 +3562,7 @@ TEST("protocol: the welcome carries the host's iCatchUpXp and iGroupDifficulty (
 	CHECK(SessionRules{ .catchUpXp = 101 }.Clamped().catchUpXp == 100);
 	CHECK(SessionRules{ .groupDifficulty = 201 }.Clamped().groupDifficulty == 200);
 	// A welcome of 63's, without them (nor 67's, 68's and 0.25.0's bytes), is short; so is one cut between them.
-	bytes.resize(bytes.size() - 10);
+	bytes.resize(bytes.size() - 18);
 	bytes.pop_back();
 	CHECK(!DecodeWelcome(bytes));
 	bytes.pop_back();
@@ -3590,17 +3591,17 @@ TEST("protocol: the welcome carries the host's bSharedWorkshop and the host's ow
 	// The shared workshop's byte after 64's groupDifficulty, its edit byte (bSharedWorkshopEdit) after that, the per-player loot
 	// byte (0.25.0), then the host's id, little-endian, the welcome's last four.
 	auto bytes = Encode(Welcome{ 3, 4, false, true, SessionRules{ .groupDifficulty = 50, .sharedWorkshop = true, .sharedWorkshopEdit = false }, 0x01020304u });
-	CHECK(bytes[bytes.size() - 11] == 50);
-	CHECK(bytes[bytes.size() - 10] == 1);
-	CHECK(bytes[bytes.size() - 9] == 0);
-	CHECK(bytes[bytes.size() - 8] == 0);  // per-player loot: off
-	CHECK(bytes[bytes.size() - 7] == 1);  // creatures' kill moves (0.37.0): on
-	CHECK(bytes[bytes.size() - 6] == 0);  // who may build (0.37.0): everyone
-	CHECK(bytes[bytes.size() - 5] == 1);  // everybody down, a new start together: on
-	CHECK(bytes[bytes.size() - 4] == 0x04);
-	CHECK(bytes.back() == 0x01);
-	// A welcome of 65's, without them, is short; so is one cut anywhere in the host's id.
-	for (int i = 0; i < 10; ++i) {
+	CHECK(bytes[bytes.size() - 19] == 50);
+	CHECK(bytes[bytes.size() - 18] == 1);
+	CHECK(bytes[bytes.size() - 17] == 0);
+	CHECK(bytes[bytes.size() - 16] == 0);  // per-player loot: off
+	CHECK(bytes[bytes.size() - 15] == 1);  // creatures' kill moves (0.37.0): on
+	CHECK(bytes[bytes.size() - 14] == 0);  // who may build (0.37.0): everyone
+	CHECK(bytes[bytes.size() - 13] == 1);  // everybody down, a new start together: on
+	CHECK(bytes[bytes.size() - 12] == 0x04);
+	CHECK(bytes[bytes.size() - 9] == 0x01);  // the two counts of going back follow (after 0.42.1)
+	// A welcome of 65's, without them, is short; so is one cut anywhere from the host's id on.
+	for (int i = 0; i < 18; ++i) {
 		bytes.pop_back();
 		CHECK(!DecodeWelcome(bytes));
 	}
@@ -3622,9 +3623,9 @@ TEST("protocol: the welcome carries the host's bPerPlayerLoot (0.25.0), off unle
 	const auto plain = Encode(Welcome{ 3, 4, false, true, SessionRules{}, 7 });
 	REQUIRE(bytes.size() == plain.size());
 	for (std::size_t i = 0; i < bytes.size(); ++i) {
-		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 8));
+		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 16));
 	}
-	bytes[bytes.size() - 8] = 9;
+	bytes[bytes.size() - 16] = 9;
 	const auto odd = DecodeWelcome(bytes);
 	REQUIRE(odd);
 	CHECK(odd->rules.perPlayerLoot);
@@ -3643,7 +3644,7 @@ TEST("protocol: the welcome carries the host's bCreatureKillMoves (0.37.0), on u
 	const auto bytes = Encode(off), plain = Encode(Welcome{ 3, 4, false, true, SessionRules{}, 7 });
 	REQUIRE(bytes.size() == plain.size());
 	for (std::size_t i = 0; i < bytes.size(); ++i) {
-		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 7));
+		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 15));
 	}
 }
 
@@ -3659,8 +3660,8 @@ TEST("protocol: the welcome carries who may build at the host's settlements (0.3
 	}
 	// A rule past the known ones is the default, as any other.
 	auto bytes = Encode(Welcome{ 3, 4, false, true, SessionRules{ .whoBuilds = BuildRule::kHostOnly }, 7 });
-	CHECK(bytes[bytes.size() - 6] == 2);
-	bytes[bytes.size() - 6] = BUILD_RULES;
+	CHECK(bytes[bytes.size() - 14] == 2);
+	bytes[bytes.size() - 14] = BUILD_RULES;
 	const auto odd = DecodeWelcome(bytes);
 	REQUIRE(odd);
 	CHECK(odd->rules.whoBuilds == BuildRule::kEveryone);
@@ -3677,7 +3678,7 @@ TEST("protocol: the welcome carries the host's rule for a new start with everybo
 	const auto bytes = Encode(off), plain = Encode(Welcome{ 3, 4, false, true, SessionRules{}, 7 });
 	REQUIRE(bytes.size() == plain.size());
 	for (std::size_t i = 0; i < bytes.size(); ++i) {
-		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 5));
+		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 13));
 	}
 }
 

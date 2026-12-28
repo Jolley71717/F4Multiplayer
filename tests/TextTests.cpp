@@ -355,6 +355,7 @@ TEST("text: every English key is unique and gives the literal the mod showed bef
 		{ "back.no_answer", {}, "Multiplayer: no answer, so the shared world carries on as it is" },
 		{ "back.late", {}, "Multiplayer: too late to go back, the shared world carries on. Load the save again to be asked again." },
 		{ "back.hosting", {}, "Multiplayer: the shared world stays as it is now, and to take it back you stop hosting, load this save again and then host" },
+		{ "back.friend_load", {}, "Multiplayer: the host went back to an earlier save. To match it, load a save of yours from before that point." },
 		{ "host.err_back", {}, "the shared world is still being put back, it tries again in a moment" },
 		{ "world.history_full", { { "percent", 85 } }, "Multiplayer: the session's shared history is 85% full; loot and kill sharing stop at 100%. The host can start a fresh session by removing the session file (see the docs)" },
 		{ "reject.not_client", {}, "Not an F4Multiplayer client" },

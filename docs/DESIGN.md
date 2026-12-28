@@ -4782,7 +4782,7 @@ waits for nothing. It costs that thread about what a save's copy does.
 
 | From the copy | As it is now |
 | --- | --- |
-| deaths, quest stages, story picks, locks and doors, map markers, wrecks, object places, the host's pickups, traps, NPC rolls, world time | identities, accounts and salt, chosen builders, waiting builds and their number |
+| deaths, quest stages, story picks, locks and doors (with the marks below), map markers, wrecks, object places, the host's pickups, traps, NPC rolls, world time | identities, accounts and salt, chosen builders, waiting builds and their number |
 | the host's own settlement pieces | friends' own settlement pieces (they stand in the friends' worlds) |
 | what the host moved in containers since is undone | drops, gifts and trades, and what friends picked up, moved in containers or carried off as a trap |
 
@@ -4811,12 +4811,33 @@ pushed forward by that. A friend's game that stayed up repeats the stages of its
 session has just undone are not taken for 30 s (`Options::undoneStages`). Once that friend plays on in such a quest, their next new
 stage moves the session forward as any other.
 
+**A friend's game that stays up.** Their link goes as the host stops hosting, but their world stands as it was. `src/game/WentBack.h`
+(game-free, `tests/WentBackTests.cpp`) has the rules for what follows:
+
+- *Locks.* A report of a lock opened says whether that game had it locked just before (`RefState::kWasLocked`), and the session keeps
+  that from its first word of the reference on. `Merge` makes a locked state of each such lock the copy doesn't know, marked
+  `kWentBack`; of a reference never known to be locked nothing is said. Friends' games are told of it in the world state, the host's own is not:
+  its save has the lock as it was in that world. A safe or a box is locked at once. A door is locked as it next loads, after a look
+  that found it gone with the player settled in the world, so a rejoin or a load in its cell never shuts anybody in; one that stands
+  open as it loads is left. Any later word on the reference ends the wait. A lock no pick opens stays as it is for a player without
+  the key, as with any lock told. The host's world counts, so a lock the friend had opened before they ever joined goes on too.
+- *The dead.* No code of its own: the friend's game forgets the session's dead as its link goes, isn't told of those undone, and
+  raises its copy once the host's game runs the NPC (`CopyRevive`). Bodies far from the host stay until the host comes near.
+- *The rest* can't be taken back in a running game: quest stages, found places, wrecks, spent traps, what the host picked up. The welcome
+  carries how often the session went back and which of those times last undid such a thing (`Welcome::wentBack`, `wentBackBeyond`).
+  A game whose world was in the session before that says so once (`back.friend_load`: load a save of yours from before). It also does
+  when a story character the session had dead is heard alive in the host's game and stays dead here, since `CopyRevive` never raises
+  one. A friend who loads a save before joining again, or who starts the game anew, is told nothing.
+
+Nothing in the friend's pockets, quests or settlements is undone. The marks and the two counts take session layout 60, written only
+once there are any. An older session file or copy reads as one with none, so locks opened before the update stay open.
+
 **What it can't mend.** An item the host put in after the save and a friend then took is had twice, as after any load of an earlier
 save. Pieces built at the host's settlements since are gone, with the materials friends paid for theirs (the question gives the
 number). Given-back items and undone moves carry no weapon mods, as container changes have none.
 
 Developer channel: `net back` says whether the question is up, `net back carry` and `net back go` answer it. The rig's run is
-`tools/rig/plans/session-back.plan`.
+`tools/rig/plans/session-back.plan`, and `tools/rig/plans/back-locks.plan` for a friend's game that stays up.
 
 ### Deaths that end (cell resets)
 
