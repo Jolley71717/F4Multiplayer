@@ -1,0 +1,18 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running Random Simulation with seed 7 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 10783] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64).
+Parsing file ~/git/F4Multiplayer-storage/specs/tla/SharedStorage.tla
+Parsing file /tmp/Integers.tla
+Parsing file /tmp/Sequences.tla
+Parsing file /tmp/FiniteSets.tla
+Parsing file /tmp/TLC.tla
+Parsing file /tmp/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module SharedStorage
+Starting... (2026-12-28 14:19:48)
+Computed 1 initial states...
+Progress: 1192341 states checked.
+Finished in 23s at (2026-12-28 14:20:10)
