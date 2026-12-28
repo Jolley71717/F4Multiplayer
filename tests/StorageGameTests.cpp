@@ -2088,3 +2088,28 @@ TEST("shared storage: a take found partly short after it was undone: the chest k
 	CHECK(s.host.In(CHEST, STIMPAK) == 0);
 	CHECK(s.Total(STIMPAK) == 3);
 }
+
+TEST("shared storage: the host takes the last one and puts it back as a friend takes it: the server's count is right again soon after")
+{
+	LastOne s;
+	s.guest.OpenMenu(s.f, CHEST);
+	s.Settle();
+	// The friend's take reaches the server first, the host's take and put after it.
+	s.host.Take(s.f, CHEST, STIMPAK, 1, false);
+	s.host.Put(s.f, CHEST, STIMPAK, 1, false);
+	s.guest.Take(s.f, CHEST, STIMPAK, 1);
+	Receive(s.f, s.guest);
+	s.Settle();
+	CHECK(s.host.In(CHEST, STIMPAK) == 0);
+	CHECK(s.guest.Carried(STIMPAK) == 1);
+	const auto listed = s.host.storage.State().Stats().listed;
+	s.host.Wait(s.f, StorageView::Side::RELIST_AFTER / 2);
+	CHECK(s.host.storage.State().Stats().listed == listed);  // not at each put
+	s.host.Wait(s.f, StorageView::Side::RELIST_AFTER);
+	CHECK(s.host.storage.State().Stats().listed == listed + 1);
+	s.Settle();
+	CHECK(s.guest.In(CHEST, STIMPAK) == 0);  // nothing shown that isn't there
+	s.host.Wait(s.f, StorageView::Side::RELIST_AFTER * 3);
+	CHECK(s.host.storage.State().Stats().listed == listed + 1);  // once
+	CHECK(s.Total(STIMPAK) == 1);
+}

@@ -97,6 +97,8 @@ namespace LootSync
 		// a_lacking: our world doesn't have it (the save we loaded is from before it). Our moves there numbered before it
 		// was kept (KeptSince) don't come: they were ordinary loot, and its claim took our puts back out of the host's copy.
 		virtual void                         OwnStorage(const Protocol::IndexedContainerChange&, bool) {}
+		// Our own player put something into storage our game keeps, reported now.
+		virtual void                         OwnPut(std::uint32_t) {}
 		// A friend's numbered take (a_index) our storage held a_missing fewer of than taken.
 		virtual void                         Short(std::uint32_t, const Protocol::ContainerChange&, std::int32_t) {}
 		// The first change numbered while a friend's storage was kept: our takes before it were ordinary loot, never undone.
@@ -356,6 +358,9 @@ namespace LootSync
 				++counts.sent;
 				if (keeper == StorageView::Keeper::kFriend) {
 					continue;
+				}
+				if (keeper == StorageView::Keeper::kUs && direction == LootScope::Direction::kPut) {
+					a_world.OwnPut(move.holder);
 				}
 				Track(change, CountOf(move.holder, move.item, a_world) - move.count);  // ours is made: what it held before
 				toldBare.erase(move.holder);  // it holds something shared again (a put), or is about to be asked

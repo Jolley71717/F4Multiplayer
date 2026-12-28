@@ -1398,6 +1398,11 @@ namespace Storage
 		client.OwnStorage(a_change, a_lacking);
 	}
 
+	void OwnPut(std::uint32_t a_container)
+	{
+		side.OwnPut(a_container, Clock::now());
+	}
+
 	void Short(std::uint32_t a_index, const Protocol::ContainerChange& a_change, std::int32_t a_missing)
 	{
 		WorldSync::QueueEvent(Protocol::Encode(Protocol::StorageShort{ a_index, a_missing }));

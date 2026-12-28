@@ -2511,6 +2511,8 @@ namespace WorldSync
 
 			void OwnStorage(const Protocol::IndexedContainerChange& a_change, bool a_lacking) override { Storage::OwnStorage(a_change, a_lacking); }
 
+			void OwnPut(std::uint32_t a_holder) override { Storage::OwnPut(a_holder); }
+
 			void Short(std::uint32_t a_index, const Protocol::ContainerChange& a_change, std::int32_t a_missing) override
 			{
 				Storage::Short(a_index, a_change, a_missing);

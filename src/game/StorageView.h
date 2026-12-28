@@ -186,6 +186,7 @@ namespace StorageView
 		static constexpr std::size_t MAX_OWNERS = 4096;    // as the server's book (StorageBook::Book::MAX_CONTAINERS)
 		static constexpr std::size_t MAX_NUMBERED = MAX_IN_FLIGHT;  // our numbered takes there a shortfall may still come for
 		static constexpr std::size_t MAX_LACKS = Protocol::MAX_STORAGE_LACKING;
+		static constexpr auto        RELIST_AFTER = std::chrono::seconds{ 2 };
 		static constexpr std::size_t MAX_GAVE_BACK = 4096;  // as the server's book (StorageBook::Book::MAX_SHORTS_REMEMBERED)
 
 		struct Counts
@@ -767,7 +768,29 @@ namespace StorageView
 		// Ours listed at any time in this session and not given back since.
 		[[nodiscard]] std::vector<std::uint32_t> Known() const { return { known.begin(), known.end() }; }
 
-		// Listed again soon (a shortfall, our own menu closed on it).
+		// Our own player put something into a container we keep: it is listed again once they have put nothing in for
+		// RELIST_AFTER. The server counts moves in the order they reach it, and our own are in our world before that: a take of
+		// ours numbered after a friend's of the same item finds the book empty, and a put back after it leaves the book one the
+		// container doesn't hold.
+		void OwnPut(std::uint32_t a_container, Clock::time_point a_now)
+		{
+			if (listed.contains(a_container)) {
+				relistAt[a_container] = a_now + RELIST_AFTER;
+			}
+		}
+
+		void RelistDue(Clock::time_point a_now)
+		{
+			std::erase_if(relistAt, [&](const auto& a_entry) {
+				if (a_entry.second > a_now) {
+					return false;
+				}
+				listed.erase(a_entry.first);
+				return true;
+			});
+		}
+
+		// Listed again soon (a shortfall).
 		void Unlist(std::uint32_t a_container) { listed.erase(a_container); }
 
 		// Every container is listed again (the server holds our listings stale: a load or a hello; not a gap asked for again).
@@ -874,6 +897,7 @@ namespace StorageView
 		std::deque<PutIn>                                puts;      // our puts in the world we have, oldest first (PutSince)
 		std::uint64_t                                    moves = 0;  // our moves made in it (Made)
 		std::unordered_set<std::uint32_t>                listed;    // ours listed since our world last loaded
+		std::unordered_map<std::uint32_t, Clock::time_point> relistAt;  // ours our player put into, and when it is listed again (OwnPut)
 		std::unordered_set<std::uint32_t>                known;     // ours listed at any time in this session (ToRelist)
 		Counts                                           counts;
 	};
@@ -1053,6 +1077,7 @@ namespace StorageView
 		{
 			const auto now = engine.Now();
 			side.Expired(now);
+			side.RelistDue(now);
 			BuildsFrame(now);
 		}
 
