@@ -446,16 +446,20 @@ namespace WorldClock
 			// by hand (a console "set gamehour", a wait): then the hours themselves are what counts. A
 			// follower sat three hours behind its host for a whole session before this check (2026-10-09).
 			const bool stale = dayOffset && std::fabs(ClockMath::HourGap(a_time.gameHour, hour + delta)) > MAX_HOUR_DRIFT;
-			if (!dayOffset || a_time.playerId != clockOwner || std::fabs(delta) > MAX_FOLLOW_HOURS || stale || ClockMath::DaysAhead(delta)) {
+			if (!dayOffset || a_time.playerId != clockOwner || delta > MAX_FOLLOW_HOURS || stale) {
 				// Line up with the host's time of day: forward, or back if that stays on the same day.
 				delta = ClockMath::LineUp(a_time.gameHour, hour);
 				dayOffset = days + delta / 24.0 - a_time.daysPassed;
 				clockOwner = a_time.playerId;
+			} else if (const double left = ClockMath::WholeDaysOff(delta); left != delta) {
+				// Days ahead (sleeps in a row, or the host loaded an older save): our calendar stays those days on.
+				delta = left;
+				dayOffset = days + delta / 24.0 - a_time.daysPassed;
 			}
 			if (delta > MAX_HOUR_DRIFT) {
 				advanceLeft = static_cast<float>(delta);
 				Advance();
-			} else if (delta < -MAX_HOUR_DRIFT && hour + delta >= 0.0) {
+			} else if (delta < -MAX_HOUR_DRIFT && ClockMath::BackToday(hour, delta)) {
 				// Ahead of the host: wait for them within the day (never back across midnight).
 				SetHour(a_calendar, static_cast<float>(hour + delta));
 				++hourSets;

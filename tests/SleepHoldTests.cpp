@@ -82,11 +82,26 @@ TEST("sleep hold: a load ends it")
 	CHECK(!hold.Update(false, START + 1s, BUSY));
 }
 
-TEST("clock: a day or more ahead is lined up anew, less waits for the host's midnight")
+TEST("clock: days ahead are taken off whole, and the rest goes back or waits, never forward")
 {
-	CHECK(ClockMath::DaysAhead(-24.0));
-	CHECK(ClockMath::DaysAhead(-40.0));
-	CHECK(!ClockMath::DaysAhead(-23.9));
-	CHECK(!ClockMath::DaysAhead(-8.0));
-	CHECK(!ClockMath::DaysAhead(30.0));
+	// The host at 23:00, a friend at 5:00 after three sleeps of ten hours: 30 hours ahead.
+	const double left = ClockMath::WholeDaysOff(-30.0);
+	CHECK(std::abs(left + 6.0) < 1e-9);
+	CHECK(!ClockMath::BackToday(5.0, left));  // over midnight: waits
+	CHECK(ClockMath::BackToday(7.0, left));
+	CHECK(ClockMath::BackToday(6.0, left));
+	CHECK(std::abs(ClockMath::WholeDaysOff(-80.0) + 8.0) < 1e-9);
+}
+
+TEST("clock: exactly a day ahead has nothing to move")
+{
+	CHECK(std::abs(ClockMath::WholeDaysOff(-24.0)) < 1e-9);
+	CHECK(std::abs(ClockMath::WholeDaysOff(-48.0)) < 1e-9);
+}
+
+TEST("clock: less than a day ahead, or behind, is left as it is")
+{
+	CHECK(ClockMath::WholeDaysOff(-23.9) == -23.9);
+	CHECK(ClockMath::WholeDaysOff(-6.0) == -6.0);
+	CHECK(ClockMath::WholeDaysOff(30.0) == 30.0);
 }
