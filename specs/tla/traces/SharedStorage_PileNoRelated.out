@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 7 and seed 168565182313388584 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 18218] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 16 and seed 433722722951577590 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 25093] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/git/F4Multiplayer-storage/specs/tla/SharedStorage.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/Sequences.tla
@@ -12,9 +12,9 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module SharedStorage
-Starting... (2026-12-28 14:36:09)
+Starting... (2026-12-28 14:50:01)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 14:36:09.
+Finished computing initial states: 1 distinct state generated at 2026-12-28 14:50:01.
 Error: Invariant NoUncountedDupeAtRest is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -34,6 +34,10 @@ State 1: <Initial predicate>
   pending |-> {},
   debt |-> << >>,
   nsw |-> 0,
+  owes |->
+      ( h :> (h :> 0 @@ a :> 0 @@ NoP :> 0) @@
+        a :> (h :> 0 @@ a :> 0 @@ NoP :> 0) ),
+  paid |-> << >>,
   hundo |-> {},
   st |-> "up",
   stops |-> 0,
@@ -93,7 +97,7 @@ State 1: <Initial predicate>
 /\ log = <<>>
 /\ viewers = {}
 
-State 2: <FOpen line 403, col 5 to line 408, col 82 of module SharedStorage>
+State 2: <FOpen line 411, col 5 to line 416, col 82 of module SharedStorage>
 /\ nViews = 1
 /\ c2s = ( h :> <<>> @@
   a :>
@@ -145,7 +149,7 @@ State 2: <FOpen line 403, col 5 to line 408, col 82 of module SharedStorage>
         used |-> 0,
         snd |-> <<>> ] )
 
-State 3: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
+State 3: <SrvRecv line 694, col 5 to line 784, col 72 of module SharedStorage>
 /\ c2s = (h :> <<>> @@ a :> <<>>)
 /\ s2c = ( h :> <<>> @@
   a :>
@@ -162,7 +166,7 @@ State 3: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
 /\ lastViewed = {a}
 /\ viewers = {a}
 
-State 4: <FRecv line 371, col 5 to line 398, col 49 of module SharedStorage>
+State 4: <FRecv line 379, col 5 to line 406, col 49 of module SharedStorage>
 /\ c2s = ( h :> <<>> @@
   a :>
       << [ a |-> 0,
@@ -215,7 +219,7 @@ State 4: <FRecv line 371, col 5 to line 398, col 49 of module SharedStorage>
         used |-> 0,
         snd |-> <<>> ] )
 
-State 5: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
+State 5: <SrvRecv line 694, col 5 to line 784, col 72 of module SharedStorage>
 /\ c2s = (h :> <<>> @@ a :> <<>>)
 /\ s2c = ( h :>
       << [ a |-> 0,
@@ -246,6 +250,10 @@ State 5: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
   pending |-> {},
   debt |-> << >>,
   nsw |-> 0,
+  owes |->
+      ( h :> (h :> 0 @@ a :> 0 @@ NoP :> 0) @@
+        a :> (h :> 0 @@ a :> 0 @@ NoP :> 0) ),
+  paid |-> << >>,
   hundo |-> {},
   st |-> "up",
   stops |-> 0,
@@ -254,7 +262,7 @@ State 5: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
 /\ held = 2
 /\ log = <<[k |-> "merge", d |-> 1, p |-> a, w |-> 0]>>
 
-State 6: <HostRecv line 239, col 5 to line 249, col 56 of module SharedStorage>
+State 6: <HostRecv line 245, col 5 to line 255, col 56 of module SharedStorage>
 /\ s2c = ( h :> <<>> @@
   a :>
       << [ a |-> 0,
@@ -270,7 +278,7 @@ State 6: <HostRecv line 239, col 5 to line 249, col 56 of module SharedStorage>
 /\ hNext = 1
 /\ hc = 2
 
-State 7: <FRecv line 371, col 5 to line 398, col 49 of module SharedStorage>
+State 7: <FRecv line 379, col 5 to line 406, col 49 of module SharedStorage>
 /\ rev = << >>
 /\ nMoves = 0
 /\ nViews = 1
@@ -287,6 +295,10 @@ State 7: <FRecv line 371, col 5 to line 398, col 49 of module SharedStorage>
   pending |-> {},
   debt |-> << >>,
   nsw |-> 0,
+  owes |->
+      ( h :> (h :> 0 @@ a :> 0 @@ NoP :> 0) @@
+        a :> (h :> 0 @@ a :> 0 @@ NoP :> 0) ),
+  paid |-> << >>,
   hundo |-> {},
   st |-> "up",
   stops |-> 0,
@@ -346,7 +358,7 @@ State 7: <FRecv line 371, col 5 to line 398, col 49 of module SharedStorage>
 /\ log = <<[k |-> "merge", d |-> 1, p |-> a, w |-> 0]>>
 /\ viewers = {a}
 
-473 states generated, 235 distinct states found, 109 states left on queue.
+671 states generated, 315 distinct states found, 135 states left on queue.
 The depth of the complete state graph search is 8.
 The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 5 and the 95th percentile is 4).
-Finished in 01s at (2026-12-28 14:36:09)
+Finished in 01s at (2026-12-28 14:50:02)

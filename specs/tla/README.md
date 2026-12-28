@@ -4156,6 +4156,13 @@ Each doubles an item; none loses one. The three that are modelled were run to th
 
 In the first two the server knows what it could not take back and logs it (`logged`).
 
+### Left open for: a container only some players may use
+
+Not modelled. A container marked for some players can't be in everyone's pile: it is a pile of its own, with its own shares, among
+those who may use it. Losing access to it is leaving that one pile: the share is handed out first (rules 5 to 7 and 10), and only
+then is the container closed to the player. A share that can't be handed out then waits for them, as with a failed link. Who gets
+access merges nothing into it by that alone. No rule here counts on everybody using the same pile.
+
 ### To be decided
 
 - **What the book finds over** when the host's game lists C is nobody's in the model; what it finds short is taken from nobody's,

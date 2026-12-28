@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 34 and seed 6017301396021761076 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 17846] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 26 and seed -1109605158320486454 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 24636] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/git/F4Multiplayer-storage/specs/tla/SharedStorage.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/Sequences.tla
@@ -12,16 +12,16 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module SharedStorage
-Starting... (2026-12-28 14:34:49)
+Starting... (2026-12-28 14:48:31)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 14:34:49.
-Progress(13) at 2026-12-28 14:34:52: 75,391 states generated (75,391 s/min), 27,446 distinct states found (27,446 ds/min), 10,951 states left on queue.
+Finished computing initial states: 1 distinct state generated at 2026-12-28 14:48:32.
+Progress(13) at 2026-12-28 14:48:35: 82,633 states generated (82,633 s/min), 29,859 distinct states found (29,859 ds/min), 11,807 states left on queue.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
   calculated (optimistic):  val = 7.8E-8
-  based on the actual fingerprints:  val = 2.0E-7
-2546614 states generated, 855235 distinct states found, 0 states left on queue.
+  based on the actual fingerprints:  val = 2.1E-8
+2547038 states generated, 855491 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 44.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 8 and the 95th percentile is 3).
-Finished in 51s at (2026-12-28 14:35:39)
+Finished in 45s at (2026-12-28 14:49:16)

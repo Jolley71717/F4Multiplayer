@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 44 and seed 5181282471233797864 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 19422] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 85 and seed -4057757642867500939 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 26806] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/git/F4Multiplayer-storage/specs/tla/SharedStorage.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/Sequences.tla
@@ -12,9 +12,9 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module SharedStorage
-Starting... (2026-12-28 14:38:23)
+Starting... (2026-12-28 14:53:19)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 14:38:23.
+Finished computing initial states: 1 distinct state generated at 2026-12-28 14:53:19.
 Error: Invariant ClaimKept is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -34,6 +34,10 @@ State 1: <Initial predicate>
   pending |-> {},
   debt |-> << >>,
   nsw |-> 0,
+  owes |->
+      ( h :> (h :> 0 @@ a :> 0 @@ NoP :> 0) @@
+        a :> (h :> 0 @@ a :> 0 @@ NoP :> 0) ),
+  paid |-> << >>,
   hundo |-> {},
   st |-> "up",
   stops |-> 0,
@@ -93,7 +97,7 @@ State 1: <Initial predicate>
 /\ log = <<>>
 /\ viewers = {}
 
-State 2: <FOpen line 403, col 5 to line 408, col 82 of module SharedStorage>
+State 2: <FOpen line 411, col 5 to line 416, col 82 of module SharedStorage>
 /\ nViews = 1
 /\ c2s = ( h :> <<>> @@
   a :>
@@ -145,7 +149,7 @@ State 2: <FOpen line 403, col 5 to line 408, col 82 of module SharedStorage>
         used |-> 0,
         snd |-> <<>> ] )
 
-State 3: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
+State 3: <SrvRecv line 694, col 5 to line 784, col 72 of module SharedStorage>
 /\ c2s = (h :> <<>> @@ a :> <<>>)
 /\ s2c = ( h :> <<>> @@
   a :>
@@ -162,7 +166,7 @@ State 3: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
 /\ lastViewed = {a}
 /\ viewers = {a}
 
-State 4: <FRecv line 371, col 5 to line 398, col 49 of module SharedStorage>
+State 4: <FRecv line 379, col 5 to line 406, col 49 of module SharedStorage>
 /\ c2s = ( h :> <<>> @@
   a :>
       << [ a |-> 0,
@@ -215,7 +219,7 @@ State 4: <FRecv line 371, col 5 to line 398, col 49 of module SharedStorage>
         used |-> 0,
         snd |-> <<>> ] )
 
-State 5: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
+State 5: <SrvRecv line 694, col 5 to line 784, col 72 of module SharedStorage>
 /\ c2s = (h :> <<>> @@ a :> <<>>)
 /\ s2c = ( h :>
       << [ a |-> 0,
@@ -246,6 +250,10 @@ State 5: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
   pending |-> {},
   debt |-> << >>,
   nsw |-> 0,
+  owes |->
+      ( h :> (h :> 0 @@ a :> 0 @@ NoP :> 0) @@
+        a :> (h :> 0 @@ a :> 0 @@ NoP :> 0) ),
+  paid |-> << >>,
   hundo |-> {},
   st |-> "up",
   stops |-> 0,
@@ -254,7 +262,7 @@ State 5: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
 /\ held = 2
 /\ log = <<[k |-> "merge", d |-> 1, p |-> a, w |-> 0]>>
 
-State 6: <SrvStop line 759, col 5 to line 764, col 122 of module SharedStorage>
+State 6: <SrvStop line 819, col 5 to line 824, col 122 of module SharedStorage>
 /\ s2c = ( h :>
       << [ a |-> 0,
            r |-> "merge",
@@ -294,6 +302,10 @@ State 6: <SrvStop line 759, col 5 to line 764, col 122 of module SharedStorage>
   pending |-> {},
   debt |-> << >>,
   nsw |-> 0,
+  owes |->
+      ( h :> (h :> 0 @@ a :> 0 @@ NoP :> 0) @@
+        a :> (h :> 0 @@ a :> 0 @@ NoP :> 0) ),
+  paid |-> << >>,
   hundo |-> {},
   st |-> "stopping",
   stops |-> 1,
@@ -301,7 +313,7 @@ State 6: <SrvStop line 759, col 5 to line 764, col 122 of module SharedStorage>
   cut |-> FALSE ]
 /\ viewers = {}
 
-State 7: <SrvDown line 770, col 5 to line 781, col 118 of module SharedStorage>
+State 7: <SrvDown line 830, col 5 to line 841, col 118 of module SharedStorage>
 /\ hListed = FALSE
 /\ sIn = (h :> TRUE @@ a :> FALSE)
 /\ s2c = (h :> <<>> @@ a :> <<>>)
@@ -312,6 +324,10 @@ State 7: <SrvDown line 770, col 5 to line 781, col 118 of module SharedStorage>
   pending |-> {},
   debt |-> << >>,
   nsw |-> 0,
+  owes |->
+      ( h :> (h :> 0 @@ a :> 0 @@ NoP :> 0) @@
+        a :> (h :> 0 @@ a :> 0 @@ NoP :> 0) ),
+  paid |-> << >>,
   hundo |-> {},
   st |-> "down",
   stops |-> 1,
@@ -358,7 +374,7 @@ State 7: <SrvDown line 770, col 5 to line 781, col 118 of module SharedStorage>
         snd |-> <<>> ] )
 /\ held = 0
 
-State 8: <SrvUp line 785, col 5 to line 789, col 154 of module SharedStorage>
+State 8: <SrvUp line 845, col 5 to line 849, col 154 of module SharedStorage>
 /\ s2c = ( h :>
       << [ a |-> 0,
            r |-> "",
@@ -379,6 +395,10 @@ State 8: <SrvUp line 785, col 5 to line 789, col 154 of module SharedStorage>
   pending |-> {},
   debt |-> << >>,
   nsw |-> 0,
+  owes |->
+      ( h :> (h :> 0 @@ a :> 0 @@ NoP :> 0) @@
+        a :> (h :> 0 @@ a :> 0 @@ NoP :> 0) ),
+  paid |-> << >>,
   hundo |-> {},
   st |-> "up",
   stops |-> 1,
@@ -386,13 +406,13 @@ State 8: <SrvUp line 785, col 5 to line 789, col 154 of module SharedStorage>
   cut |-> TRUE ]
 /\ hAsking = TRUE
 
-State 9: <HostRecv line 239, col 5 to line 249, col 56 of module SharedStorage>
+State 9: <HostRecv line 245, col 5 to line 255, col 56 of module SharedStorage>
 /\ s2c = (h :> <<>> @@ a :> <<>>)
 /\ hNext = 1
 /\ hc = 2
 /\ hAsking = FALSE
 
-State 10: <HostList line 219, col 5 to line 222, col 81 of module SharedStorage>
+State 10: <HostList line 225, col 5 to line 228, col 81 of module SharedStorage>
 /\ hListed = TRUE
 /\ c2s = ( h :>
       << [ a |-> 1,
@@ -407,7 +427,7 @@ State 10: <HostList line 219, col 5 to line 222, col 81 of module SharedStorage>
            sq |-> <<>> ] >> @@
   a :> <<>> )
 
-State 11: <FRejoin line 473, col 5 to line 476, col 54 of module SharedStorage>
+State 11: <FRejoin line 481, col 5 to line 484, col 54 of module SharedStorage>
 /\ c2s = ( h :>
       << [ a |-> 1,
            r |-> "",
@@ -469,20 +489,25 @@ State 11: <FRejoin line 473, col 5 to line 476, col 54 of module SharedStorage>
         used |-> 0,
         snd |-> <<>> ] )
 
-State 12: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
-/\ sIn = (h :> TRUE @@ a :> TRUE)
-/\ c2s = ( h :>
-      << [ a |-> 1,
+State 12: <SrvRecv line 694, col 5 to line 784, col 72 of module SharedStorage>
+/\ c2s = ( h :> <<>> @@
+  a :>
+      << [ a |-> 0,
            r |-> "",
-           b |-> 2,
+           b |-> 0,
            d |-> 0,
-           t |-> "list",
+           t |-> "hello",
            i |-> 0,
            p |-> NoP,
            w |-> 0,
            ls |-> {},
-           sq |-> <<>> ] >> @@
-  a :> <<>> )
+           sq |-> <<>> ] >> )
+/\ fresh = TRUE
+/\ held = 2
+
+State 13: <SrvRecv line 694, col 5 to line 784, col 72 of module SharedStorage>
+/\ sIn = (h :> TRUE @@ a :> TRUE)
+/\ c2s = (h :> <<>> @@ a :> <<>>)
 /\ s2c = ( h :> <<>> @@
   a :>
       << [ a |-> 0,
@@ -517,7 +542,7 @@ State 12: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
            sq |-> <<>> ] >> )
 /\ settled = (h :> TRUE @@ a :> FALSE)
 
-State 13: <FRecv line 371, col 5 to line 398, col 49 of module SharedStorage>
+State 14: <FRecv line 379, col 5 to line 406, col 49 of module SharedStorage>
 /\ s2c = ( h :> <<>> @@
   a :>
       << [ a |-> 0,
@@ -579,7 +604,7 @@ State 13: <FRecv line 371, col 5 to line 398, col 49 of module SharedStorage>
         used |-> 0,
         snd |-> <<>> ] )
 
-State 14: <FRecv line 371, col 5 to line 398, col 49 of module SharedStorage>
+State 15: <FRecv line 379, col 5 to line 406, col 49 of module SharedStorage>
 /\ s2c = ( h :> <<>> @@
   a :>
       << [ a |-> 1,
@@ -630,18 +655,8 @@ State 14: <FRecv line 371, col 5 to line 398, col 49 of module SharedStorage>
         used |-> 0,
         snd |-> <<>> ] )
 
-State 15: <FRecv line 371, col 5 to line 398, col 49 of module SharedStorage>
-/\ c2s = ( h :>
-      << [ a |-> 1,
-           r |-> "",
-           b |-> 2,
-           d |-> 0,
-           t |-> "list",
-           i |-> 0,
-           p |-> NoP,
-           w |-> 0,
-           ls |-> {},
-           sq |-> <<>> ] >> @@
+State 16: <FRecv line 379, col 5 to line 406, col 49 of module SharedStorage>
+/\ c2s = ( h :> <<>> @@
   a :>
       << [ a |-> 1,
            r |-> "",
@@ -692,23 +707,7 @@ State 15: <FRecv line 371, col 5 to line 398, col 49 of module SharedStorage>
         used |-> 0,
         snd |-> <<>> ] )
 
-State 16: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
-/\ c2s = ( h :> <<>> @@
-  a :>
-      << [ a |-> 1,
-           r |-> "",
-           b |-> 1,
-           d |-> 0,
-           t |-> "settle",
-           i |-> 0,
-           p |-> NoP,
-           w |-> 0,
-           ls |-> {},
-           sq |-> <<>> ] >> )
-/\ fresh = TRUE
-/\ held = 2
-
-State 17: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
+State 17: <SrvRecv line 694, col 5 to line 784, col 72 of module SharedStorage>
 /\ rev = << >>
 /\ nMoves = 0
 /\ nViews = 1
@@ -725,6 +724,10 @@ State 17: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
   pending |-> {},
   debt |-> << >>,
   nsw |-> 0,
+  owes |->
+      ( h :> (h :> 0 @@ a :> 0 @@ NoP :> 0) @@
+        a :> (h :> 0 @@ a :> 0 @@ NoP :> 0) ),
+  paid |-> << >>,
   hundo |-> {},
   st |-> "up",
   stops |-> 1,
@@ -784,7 +787,7 @@ State 17: <SrvRecv line 636, col 5 to line 724, col 72 of module SharedStorage>
 /\ log = <<[k |-> "merge", d |-> 1, p |-> a, w |-> 0]>>
 /\ viewers = {}
 
-8279 states generated, 3383 distinct states found, 517 states left on queue.
-The depth of the complete state graph search is 19.
+8154 states generated, 3346 distinct states found, 529 states left on queue.
+The depth of the complete state graph search is 18.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 5 and the 95th percentile is 3).
-Finished in 02s at (2026-12-28 14:38:24)
+Finished in 02s at (2026-12-28 14:53:20)

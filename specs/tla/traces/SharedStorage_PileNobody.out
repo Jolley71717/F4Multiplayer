@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 2 and seed -3915907191023524737 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 18867] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 22 and seed -2737233179426876335 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 26137] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/git/F4Multiplayer-storage/specs/tla/SharedStorage.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/Sequences.tla
@@ -12,16 +12,16 @@ Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module SharedStorage
-Starting... (2026-12-28 14:37:30)
+Starting... (2026-12-28 14:52:14)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 14:37:31.
-Progress(18) at 2026-12-28 14:37:34: 47,786 states generated (47,786 s/min), 16,537 distinct states found (16,537 ds/min), 2,869 states left on queue.
+Finished computing initial states: 1 distinct state generated at 2026-12-28 14:52:15.
+Progress(15) at 2026-12-28 14:52:18: 26,957 states generated (26,957 s/min), 9,431 distinct states found (9,431 ds/min), 2,363 states left on queue.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
-  calculated (optimistic):  val = 3.6E-10
-  based on the actual fingerprints:  val = 2.3E-9
-169372 states generated, 61666 distinct states found, 0 states left on queue.
-The depth of the complete state graph search is 39.
+  calculated (optimistic):  val = 3.8E-10
+  based on the actual fingerprints:  val = 1.3E-10
+172793 states generated, 63234 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 43.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 6 and the 95th percentile is 3).
-Finished in 06s at (2026-12-28 14:37:36)
+Finished in 07s at (2026-12-28 14:52:21)

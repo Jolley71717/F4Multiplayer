@@ -248,7 +248,7 @@ SharedStorage_PileFound.cfg       SharedStorage  5   pass
 SharedStorage_PileHostLoad.cfg    SharedStorage  5   pass
 SharedStorage_PileHostOnly.cfg    SharedStorage  5   pass
 SharedStorage_PileLastWord.cfg    SharedStorage  5   pass
-SharedStorage_Pile3.cfg           SharedStorage  5   pass
+SharedStorage_Pile3.cfg           SharedStorage  15  pass
 SharedStorage_PileSim3.cfg        SharedStorage  5   pass
 SharedStorage_PileSimHost.cfg     SharedStorage  5   pass
 SharedStorage_PileNoOnce.cfg      SharedStorage  5   violates NoDupeAtRest
@@ -270,7 +270,7 @@ SharedStorage_PileLargest.cfg     SharedStorage  5   pass
 SharedStorage_PileNobody.cfg      SharedStorage  5   pass
 SharedStorage_PileNobody3.cfg     SharedStorage  5   pass
 SharedStorage_PileStop.cfg        SharedStorage  5   pass
-SharedStorage_PileStop3.cfg       SharedStorage  5   pass
+SharedStorage_PileStop3.cfg       SharedStorage  15  pass
 SharedStorage_PileUsedFoundKept.cfg SharedStorage  5   pass
 SharedStorage_PileHostOldKept.cfg SharedStorage  5   pass
 SharedStorage_PileAwayKept.cfg    SharedStorage  5   pass
@@ -282,7 +282,7 @@ SharedStorage_PileNoHandOut.cfg   SharedStorage  5   violates HandedOut
 SharedStorage_PileNoFileKept.cfg  SharedStorage  5   violates ClaimKept
 SharedStorage_PileNoPendingKept.cfg SharedStorage  5   violates NoLossAtRest
 SharedStorage_PilePutBack.cfg     SharedStorage  5   pass
-SharedStorage_PileOthersPay.cfg   SharedStorage  5   pass
+SharedStorage_PileOthersPay.cfg   SharedStorage  15  pass
 SharedStorage_PileNoRepay.cfg     SharedStorage  5   violates PutBackSpares
 SharedStorage_PileNoThird.cfg     SharedStorage  5   violates LoadsSpareOthers
 SharedStorage_PileNoUserPays.cfg  SharedStorage  5   violates UsersPay
