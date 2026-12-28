@@ -384,7 +384,9 @@ namespace
 			// C7 stores a number only with 0 in its ModRM byte's reg field. A call after an instruction that ends in C7 (movaps xmm0, xmm7)
 			// has E8 there, and its distance was an ID's number once (2196504).
 			const bool plain = two == 0xC7 && (one & 0x38) == 0;
-			if ((one >= 0xB8 && one <= 0xBF) || plain || store || (i % 8 == 0 && At<std::uint32_t>(bytes, i + 4) == 0)) {
+			// A stored REL::ID starts at a multiple of 8, and so can the end of a text ("...ce)" is 2712931). Eight letters before it say so.
+			const bool text = i >= 8 && std::ranges::all_of(std::string_view{ bytes }.substr(i - 8, 8), [](char a_char) { return a_char >= 0x20 && a_char < 0x7F; });
+			if ((one >= 0xB8 && one <= 0xBF) || plain || store || (i % 8 == 0 && At<std::uint32_t>(bytes, i + 4) == 0 && !text)) {
 				found.insert(value);
 			}
 		}
