@@ -1,0 +1,4 @@
+Everyone in a session needs 0.43.x, so update together. A 0.42 game and a 0.43 game can't join each other, and a dedicated server needs 0.43.x too.
+Choices no longer go missing in a conversation when other people are chatting nearby.
+A friend no longer sees the host's stores, crops, beds and guard posts as unassigned when a settler has them.
+When the host goes back to an earlier save, doors and containers opened since are locked again for a friend too, and the friend is told if they need to load a save of their own.
