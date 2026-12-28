@@ -317,7 +317,7 @@ TEST("quest tally marks: each of a row's marks reads back as its person and fate
 			CHECK(Read(std::nullopt, BUNKER_HILL, number).kind == Kind::kUnknown);
 		}
 	}
-	for (const std::uint16_t stage : { 0, 10, 60, 90, 95, 1500, 59999, 61000, 65535 }) {
+	for (const auto stage : std::array<std::uint16_t, 9>{ 0, 10, 60, 90, 95, 1500, 59999, 61000, 65535 }) {
 		CHECK(Read(FALLOUT4, BUNKER_HILL, stage).kind == Kind::kStage);
 	}
 	CHECK(Read(FALLOUT4, BUNKER_HILL, FIRST_MARK + PARTS * FATES).kind == Kind::kUnknown);
