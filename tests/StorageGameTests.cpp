@@ -1921,3 +1921,37 @@ TEST("shared storage: a take found short after the friend put the item back: it 
 	CHECK(s.Total(STIMPAK) == 1);
 	CHECK(s.host.Carried(STIMPAK) == 1);
 }
+
+TEST("shared storage: a shortfall whose word is lost with the friend's connection is given back as they return")
+{
+	for (const bool away : { false, true }) {
+		LastOne s;
+		s.Both();
+		const auto found = [&] {  // the host's game says the chest was short, and the server has it
+			Receive(s.f, s.host);
+			Receive(s.f, s.host);
+			REQUIRE(s.host.storage.State().Stats().shorts == 1);
+		};
+		if (!away) {
+			found();  // the word of it is on its way to the friend as the link fails: never read
+		}
+		s.guest.Disconnect(s.f);
+		if (away) {
+			found();
+		}
+		CHECK(s.Total(STIMPAK) == 2);
+		s.guest.Join(s.f, "Guest");
+		s.Settle();
+		CHECK(s.guest.storage.State().Stats().shortTakes == 1);
+		CHECK(s.guest.Carried(STIMPAK) == 0);
+		CHECK(s.Total(STIMPAK) == 1);
+
+		// Once: a later rejoin says it again, and their game leaves it.
+		s.guest.carried[STIMPAK] = 1;  // one they found since
+		s.guest.Disconnect(s.f);
+		s.guest.Join(s.f, "Guest");
+		s.Settle();
+		CHECK(s.guest.Carried(STIMPAK) == 1);
+		CHECK(s.guest.storage.State().Stats().shortTakes == 1);
+	}
+}

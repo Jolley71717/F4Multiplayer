@@ -457,13 +457,28 @@ namespace StorageBook
 			if (shorts.size() >= MAX_SHORTS_REMEMBERED) {
 				shorts.erase(shorts.begin());
 			}
-			shorts.insert(a_short.index);
+			shorts[a_short.index] = { numbered.playerId, a_short.missing };
 			// The book has it again at once: the keeper lists the container again, but a take the friend's game answers with
 			// (their item put back before the shortfall reached them) may come first.
 			if (it->second.fresh) {
 				Move(it->second, { numbered.change.container, numbered.change.item, a_short.missing });
 			}
 			return std::pair{ numbered.playerId, Protocol::StorageRefusal{ numbered.change.container, numbered.change.item, -a_short.missing, a_short.index, Protocol::StorageReason::kShort } };
+		}
+
+		// The refusals of a_player's takes found short (Short) that were numbered before a_before, for a game that may have
+		// missed them: said again after a world state from a_before on, whose world has those takes. (A take from there on comes
+		// with that world state as it was in the end.) A game that gave one back already leaves it (StorageView::Side::Refused).
+		[[nodiscard]] std::vector<Protocol::StorageRefusal> ShortsOf(std::uint32_t a_player, std::uint32_t a_before, std::span<const Protocol::IndexedContainerChange> a_log) const
+		{
+			std::vector<Protocol::StorageRefusal> out;
+			for (auto it = shorts.begin(); it != shorts.end() && it->first < a_before && it->first < a_log.size(); ++it) {
+				if (a_player != 0 && it->second.player == a_player) {
+					const auto& change = a_log[it->first].change;
+					out.push_back({ change.container, change.item, -it->second.missing, it->first, Protocol::StorageReason::kShort });
+				}
+			}
+			return out;
 		}
 
 		// ---- viewers --------------------------------------------------------------------------------------------
@@ -649,7 +664,12 @@ namespace StorageBook
 		std::size_t                             maxContainers;
 		std::map<std::uint32_t, Entry>          entries;
 		std::map<std::uint32_t, std::uint32_t>  released;  // given back and not claimed since -> the first change numbered after (Release)
-		std::set<std::uint32_t>                 shorts;  // numbered changes a shortfall was answered for (the oldest forgotten first)
+		struct Shortfall
+		{
+			std::uint32_t player = 0;   // whose take it was (0: a change by nobody)
+			std::int32_t  missing = 0;
+		};
+		std::map<std::uint32_t, Shortfall>      shorts;  // numbered changes a shortfall was answered for (the oldest forgotten first; this run's)
 		struct Reversal
 		{
 			std::uint32_t player = 0;

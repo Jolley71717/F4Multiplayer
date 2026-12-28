@@ -2083,6 +2083,17 @@ void Server::Run()
 		}
 	};
 
+	// After a world state from a_containerFrom on, what the player's takes at storage others keep were found short of, for those
+	// their world has numbered: the word of it may have been lost with their connection (StorageBook::ShortsOf).
+	const auto sendShorts = [&](const Player& a_player, std::uint32_t a_containerFrom) {
+		if (!options.rules.sharedStorage) {
+			return;
+		}
+		for (const auto& refusal : storage.ShortsOf(a_player.id, a_containerFrom, containerChanges)) {
+			send(a_player.key, Protocol::Encode(refusal), true);
+		}
+	};
+
 	const auto giveWorldState = [&](Player& a_player, std::uint32_t a_containerFrom) {
 		if (a_player.worldStateOwed) {
 			a_player.owedFrom = (std::min)(a_player.owedFrom, a_containerFrom);
@@ -2091,6 +2102,7 @@ void Server::Run()
 		if (allowWorldState(a_player)) {
 			sendWorldState(a_player.key, a_containerFrom);
 			sendCaughtUp(a_player);
+			sendShorts(a_player, a_containerFrom);
 			a_player.worldStale = false;
 			return;
 		}
@@ -4418,7 +4430,7 @@ void Server::Run()
 		touched();
 		const auto taker = std::ranges::find_if(players, [&](const auto& a_entry) { return a_entry.second.welcomed && a_entry.second.id == refusal->first; });
 		if (taker == players.end()) {
-			log(std::format("server: player {} took {} of {:08X} from storage {:08X} that held less (change #{}); they are away, so they keep it", refusal->first,
+			log(std::format("server: player {} took {} of {:08X} from storage {:08X} that held less (change #{}); they are away: their game is asked to give it back as they return", refusal->first,
 				-refusal->second.count, refusal->second.item, refusal->second.container, refusal->second.index));
 			return;
 		}
@@ -9165,6 +9177,7 @@ void Server::Run()
 				player.worldStateOwed = false;
 				sendWorldState(key, player.owedFrom);
 				sendCaughtUp(player);
+				sendShorts(player, player.owedFrom);
 				player.worldStale = false;
 				if (std::exchange(player.workshopOwed, false)) {
 					sendWorkshop(player);
