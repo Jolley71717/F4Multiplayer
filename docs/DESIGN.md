@@ -6130,6 +6130,26 @@ A scene keeps a claim on its NPCs for 60 s past the later of our player entering
 (`src/game/SceneClaim.h`, `Dialogue::HoldsForClaim`); the speaker of an open menu always does. A player left standing in a
 vendor's scene kept that vendor from a friend for 18 minutes. `sceneClaimsCapped=` counts them.
 
+### Other people's scene never takes our player out of their talk (src/game/TalkScene.h, Dialogue.cpp)
+
+While a conversation is open, the manager's update (+BAF9C0, ID 2227151) looks at the reference under the crosshair
+(ViewCasterBase::QActivatePickRef, +9942B0). When that one is in a scene without the player-dialogue flag, it calls the player's
+SetCurrentScene with it, every frame until they have it. The menu takes input only while the player's scene has a running
+player-dialogue action (+639680, ID 2206872), and two residents' chat in the street has none: the menu stood there with no
+choices until the stall guard above ended it. The rig had such a menu on 2026-12-28: Paul Pembroke's talk, our player in the
+scene of two residents.
+
+| Our player's SetCurrentScene (vtable slot 0x5D, +C5C390, ID 4484329), in a session and out of the opening | |
+|---|---|
+| none (out of a scene) | goes through |
+| a scene with the player-dialogue flag, its own or its template's | goes through |
+| a scene with our player in its cast (one of its actors' aliases) | goes through: the scene's own start gives it to them this way (+639FE0, ID 2206886) |
+| any other scene | refused: the player keeps the scene they are in |
+
+A scene with no quest can't be asked for its cast and goes through. A call off the main thread goes through too. The log names the
+first ten refusals (the scene, its quest, the manager's speaker), and `scenesRefused=` in the dialogue status counts them, one per
+stretch, not per frame (`off`: another plugin's patch holds the slot).
+
 ### Companions' quests (QuestFilter::COMPANION_QUESTS, StageRules kEach and EACH, QuestSync::SetEachHere)
 
 Curie's Emergent Behavior (COMCurieQuest) and MacCready's Long Road Ahead (COMMacCreadyQuest) are filed under no type, so

@@ -7,6 +7,9 @@
 // can't draw a weapon, open the Pip-Boy or build. Main thread only.
 namespace Dialogue
 {
+	// Keeps our player out of other people's scenes in a session (TalkScene.h): the player's SetCurrentScene hooked. At load.
+	void Install();
+
 	// The engine's MenuTopicManager, or null if it isn't there (not RE::MenuTopicManager::GetSingleton(),
 	// which reads another object: see Dialogue.cpp).
 	[[nodiscard]] RE::MenuTopicManager* TopicManager();

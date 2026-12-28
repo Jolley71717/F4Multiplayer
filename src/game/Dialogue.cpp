@@ -1,4 +1,5 @@
 #include "game/Dialogue.h"
+#include "MainThread.h"
 #include "Runtime.h"
 #include "game/GameStop.h"
 #include "game/Hud.h"
@@ -6,6 +7,7 @@
 #include "game/OpenMenus.h"
 
 #include "game/ForeignScene.h"
+#include "game/HookChain.h"
 #include "game/NpcSync.h"
 #include "game/Papyrus.h"
 #include "game/PlacedScenes.h"
@@ -15,6 +17,7 @@
 #include "game/StalledDialogue.h"
 #include "game/Story.h"
 #include "game/StrandedDialogue.h"
+#include "game/TalkScene.h"
 
 namespace Dialogue
 {
@@ -48,6 +51,11 @@ namespace Dialogue
 		// its end, +638B80 ID 2206862); then the reset (+BAEED0) and, closing, DialogueMenuUtils::CloseMenu (+1083C50,
 		// ID 2249659). Without menuOpen, without a speaker, or passed a scene that is not the player's, it does nothing.
 		constexpr REL::ID SPEAKER_SHUT_MENU{ 2227155 };
+
+		// SetCurrentScene, slot 0x5D of the player's vtable (TESObjectREFR's virtual), and what the slot holds in 1.11.240:
+		// Actor's own (+C5C390), which the player's class doesn't override. Which scenes are kept from the player: TalkScene.h.
+		constexpr std::size_t SET_SCENE_SLOT = 0x5D;
+		constexpr REL::ID     SET_CURRENT_SCENE{ 4484329 };
 
 		// Being in dialogue without the dialogue menu this long is logged, with what holds the player.
 		constexpr auto HELD_REPORT = std::chrono::seconds(10);
@@ -146,10 +154,52 @@ namespace Dialogue
 		// A flag of the scene, from its template if it has one (as the engine reads them: +BB0720, ID 2227155).
 		bool HasFlag(const RE::BGSScene* a_scene, RE::BGSScene::FLAG a_flag)
 		{
-			while (a_scene->templateScene) {
-				a_scene = a_scene->templateScene;
+			return TalkScene::HasFlag(a_scene, std::to_underlying(a_flag));
+		}
+
+		// Whether one of the scene's aliases holds our player. True as well when that can't be told (no quest).
+		bool CastsPlayer(const RE::BGSScene* a_scene)
+		{
+			if (!a_scene->parentQuest) {
+				return true;
 			}
-			return (a_scene->flags >> std::to_underlying(a_flag) & 1) != 0;
+			auto record = a_scene;
+			while (record->templateScene) {
+				record = record->templateScene;
+			}
+			return std::ranges::any_of(record->actors, [&](std::uint32_t a_alias) {
+				const auto ref = a_scene->parentQuest->GetAliasedRef(a_alias).get();
+				return ref && ref->IsPlayerRef();
+			});
+		}
+
+		using SetSceneFn = void (*)(RE::TESObjectREFR*, RE::BGSScene*);
+		SetSceneFn          originalSetScene = nullptr;
+		TalkScene::Refusals scenesRefused;  // scenes our player was kept out of
+
+		// The player's SetCurrentScene: a street scene of other people's is not given to them (TalkScene.h).
+		void SetSceneHook(RE::TESObjectREFR* a_player, RE::BGSScene* a_scene)
+		{
+			// The session's state is the main thread's: a call from any other goes on as it is.
+			if (a_scene && MainThread::IsMain()) {
+				TalkScene::Facts facts{ .scene = true, .session = NpcSync::LocalPlayer() != 0 && !Story::InOpening() };
+				if (facts.session) {
+					facts.playerDialogue = HasFlag(a_scene, RE::BGSScene::FLAG::kPlayerDialogue);
+					facts.castsPlayer = !facts.playerDialogue && CastsPlayer(a_scene);
+				}
+				if (TalkScene::Refuse(facts)) {
+					if (scenesRefused.Add(a_scene->GetFormID(), Clock::now())) {
+						const auto topics = TopicManager();
+						const auto speaker = topics ? topics->speaker.get() : nullptr;
+						const auto kept = PlayerScene();
+						REX::INFO("Dialogue: our player is kept out of scene {:08X} of quest {:08X}, a talk of other people's: they stay in scene {:08X} (speaker {:08X}, menuOpen={}; {} so far)",
+							a_scene->GetFormID(), a_scene->parentQuest ? a_scene->parentQuest->GetFormID() : 0, kept ? kept->GetFormID() : 0, speaker ? speaker->GetFormID() : 0,
+							topics && topics->menuOpen, scenesRefused.Total());
+					}
+					return;
+				}
+			}
+			originalSetScene(a_player, a_scene);
 		}
 
 		ForeignScene::Facts LookAtScene()
@@ -514,6 +564,21 @@ namespace Dialogue
 		}
 	}
 
+	void Install()
+	{
+		if (originalSetScene) {
+			return;
+		}
+		const auto slot = RE::VTABLE::PlayerCharacter[0].address() + sizeof(void*) * SET_SCENE_SLOT;
+		if (!HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), SET_CURRENT_SCENE.address()), "Dialogue: the player's scene")) {
+			REX::WARN("Dialogue: the player's scene isn't set where 1.11.240 does it (another plugin's patch?); left as it is, and a talk opened with other people's scene under the crosshair can come up with no choices");
+			return;
+		}
+		originalSetScene = *reinterpret_cast<SetSceneFn*>(slot);  // set before the patch, so the hook never finds none
+		REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&SetSceneHook));
+		REX::INFO("Dialogue: our player is kept out of other people's scenes in a session");
+	}
+
 	RE::MenuTopicManager* TopicManager()
 	{
 		static Runtime::Relocation<RE::MenuTopicManager**> singleton{ TOPIC_MANAGER };
@@ -731,8 +796,10 @@ namespace Dialogue
 		const auto topics = TopicManager();
 		// stalled: conversations ended for holding our player with input off and nothing moving (StalledDialogue.h)/their scenes
 		// stopped too, and how long the open one has stood still (s). endedEngineWay: forced ends made through the game's own SpeakerShutMenu; sceneClaimsCapped: scenes whose claim on their NPCs ran out (SceneClaim.h).
-		return std::format("dialogue: open={} ended={} foreignScenes={} stalled={}/{} stillFor={:.0f} endedEngineWay={} sceneClaimsCapped={}", topics && topics->menuOpen, ended,
-			foreignStopped, stall.Total(), stallScenesStopped, std::chrono::duration<float>(stall.Stalled()).count(), endedEngineWay, sceneClaimsCapped) +
+		// scenesRefused: other people's scenes our player was kept out of (TalkScene.h), or off without the hook.
+		return std::format("dialogue: open={} ended={} foreignScenes={} stalled={}/{} stillFor={:.0f} endedEngineWay={} sceneClaimsCapped={} scenesRefused={}", topics && topics->menuOpen, ended,
+			foreignStopped, stall.Total(), stallScenesStopped, std::chrono::duration<float>(stall.Stalled()).count(), endedEngineWay, sceneClaimsCapped,
+			originalSetScene ? std::to_string(scenesRefused.Total()) : "off") +
 		       (topics && topics->menuOpen ? " gates: " + Gates(topics, PlayerScene()) : "");
 	}
 }
