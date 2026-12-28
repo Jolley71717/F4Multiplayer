@@ -4158,6 +4158,13 @@ namespace DevCommands
 			return "error: usage: wsnumbers [<benchHex>] | bar on|off";
 		}
 
+		// wsracks <refHex>: one of our armor racks, and why friends are told or not told what it wears (WorkshopSync::DescribeRack).
+		std::string WsRacks(std::string_view a_args)
+		{
+			const auto args = SplitArgs(a_args);
+			return WorkshopSync::DescribeRack(args.size() == 1 ? LookupRef(args[0]) : nullptr);
+		}
+
 		// wsputaway: what is put away of our own pieces at the host's settlements. wsputaway <refHex> cull|collision|both|off: one
 		// reference hidden or shown by hand (the experiment: what a hidden generator, lamp or table does).
 		std::string WsPutAway(std::string_view a_args)
@@ -6799,6 +6806,7 @@ namespace DevCommands
 			Entry{ "wslink", WsLink },
 			Entry{ "wsinfo", WsInfo },
 			Entry{ "wsputaway", WsPutAway },
+			Entry{ "wsracks", WsRacks },
 			Entry{ "wsres", WsRes },
 			Entry{ "wsnumbers", WsNumbers },
 			Entry{ "wswire", WsWire },

@@ -310,6 +310,16 @@ namespace WorkshopSync
 	// Which of another player's pieces their game powers.
 	void ApplyPower(const Protocol::PowerStates& a_power);
 
+	// What another player's armor racks wear in their game: our copies of them show it (RackGearShare.h). a_us: our own number.
+	void ApplyRackGear(const Protocol::RackGears& a_gear, std::uint32_t a_us);
+
+	// The game moved an item between two inventories (or out of one, or into the world as a_ref). True when it is our work on a
+	// friend's armor rack's copy, or something that got out of or into one, which is put right on the main thread. Any thread.
+	[[nodiscard]] bool OnRackMoved(std::uint32_t a_from, std::uint32_t a_to, std::uint32_t a_item, std::int32_t a_count, std::uint32_t a_ref);
+
+	// A save comes: no friend's armor rack's copy goes into it dressed. AfterSave lets them be dressed again.
+	void BeforeSaveRacks();
+
 	// Which of another player's pieces are damaged or destroyed in their game, and how far (WorkshopDamage.h): our copies
 	// of them show that and nothing else, wrecked or mended to it. Our own pieces' damage is sent to the others the same way.
 	void ApplyDamage(const Protocol::PieceDamages& a_damage);
@@ -406,6 +416,8 @@ namespace WorkshopSync
 	// that the others hold copies of, or an NPC as any other. One shared as a piece is never shared as a spawn too
 	// (Spawns::Share asks). The main thread.
 	[[nodiscard]] BuiltWalk::ActorPiece PieceActor(RE::Actor& a_actor);
+	// Whether the actor is our copy of a friend's armor rack: nothing goes into it or comes out of it (ArmorRacks.h). Any thread.
+	[[nodiscard]] bool IsFriendsRack(RE::Actor& a_actor);
 	// Whether the spawn our game shares this actor of ours under ends, as it is a piece we reported since (BuiltWalk::EndsSpawn).
 	// The main thread.
 	[[nodiscard]] bool EndsSpawn(RE::Actor& a_actor);
@@ -422,6 +434,8 @@ namespace WorkshopSync
 	// Dev: what is put away of ours at the host's settlements (PutAway.h); and one reference by hand, for the experiment of
 	// putting a piece away: 'cull', 'collision' or 'both' hide it, 'off' shows it. Said back: its 3D, culled, position.
 	[[nodiscard]] std::string DescribePutAway();
+	// Dev: an armor rack as our game sees it when it tells friends what its own racks wear: ours, linked, listed, worn, told.
+	[[nodiscard]] std::string DescribeRack(RE::TESObjectREFR* a_ref);
 	[[nodiscard]] std::string PutAwayByHand(RE::TESObjectREFR* a_ref, std::string_view a_mode);
 	// Dev: each copy here, and whose piece it is: "copy=builder:theirRef".
 	[[nodiscard]] std::string DescribeCopies();

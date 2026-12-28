@@ -9,6 +9,7 @@
 #include "game/FrameUse.h"
 #include "game/OwnGear.h"
 #include "game/Puppets.h"
+#include "game/RackGearShare.h"
 
 // Equipped armor and weapons: read from the local player, copied onto puppets. Main thread only.
 namespace Equipment
@@ -208,6 +209,21 @@ namespace Equipment
 	// (InventoryStacks), so nothing of the removal can land after the new copy is given: true then, and its new copy is
 	// given by a later call (StandInGear::TookAway).
 	bool WearOnStandIn(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods);
+
+	// What an armor rack of ours wears, as its friends are told: its armor and that armor's mods, nothing the game made at
+	// runtime and no power armor. None when its things aren't read yet (no inventory list).
+	[[nodiscard]] std::optional<Protocol::RackGear> ReadRack(RE::Actor* a_rack);
+
+	// Our copy of a friend's armor rack given copies of what their rack wears and dressed in them, without their effects or a
+	// sound. a_given: each thing as it is on the copy, noted before it is put on. The copy was emptied before. How many went on.
+	std::uint32_t DressRack(RE::Actor* a_copy, const Protocol::RackGear& a_gear, std::vector<RackGearShare::Given>& a_given);
+
+	// What the game says left such a copy for a_holder, taken back out of it (RackGearShare::Judge): that thing of ours
+	// alone, or nothing. How many were taken is in it.
+	RackGearShare::Taking TakeBackRackGear(RE::TESObjectREFR* a_holder, const std::vector<RackGearShare::Given>& a_given, std::uint32_t a_item, std::int32_t a_count);
+
+	// What someone put into such a copy all the same, given back to them. False when there is none of it that isn't ours.
+	bool ReturnFromRack(RE::Actor* a_copy, RE::TESObjectREFR* a_to, const std::vector<RackGearShare::Given>& a_given, std::uint32_t a_item, std::int32_t a_count);
 
 	// Whether the actor's biped holds every piece of armor in a_items with its model (BIPOBJECT::part, the model the
 	// engine picked for the actor's race and sex). That is what a mod reading the biped at the load event sees it

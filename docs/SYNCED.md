@@ -119,7 +119,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Plants you pick | Synced | They grow back on each game's own schedule. |
 | Buttons, switches, levers | Synced | A friend's press is made in your game by their stand-in. |
 | Time of day | Synced | Everyone follows the host's clock. |
-| Sleeping and waiting | Partly | The host's sleep or wait moves everyone's clock on. A friend who sleeps or waits is brought back to the host's time of day. |
+| Sleeping and waiting | Partly | The host's sleep or wait moves everyone's clock on. A friend's own sleep or wait counts in full for them, Survival included, and then their clock goes back to the host's time of day. |
 | Weather | Synced | The host's, while you're outside in the same weather region as the host (the Glowing Sea, the Commonwealth, the coast's fog; where none can be read, within about 3 cells of the host): it changes when the host's does, as slowly (a radiation storm too), and your own game doesn't start other weather meanwhile. Elsewhere your own region's weather, and walking into the host's region your sky changes to its weather. |
 | Cars, barrels, fuel tanks, gas pumps | Synced | Blow up once and stay wrecked in every game. Wrecks from before the session stay as each save has them. Gas canisters aren't shared yet. |
 | Traps | Synced | Mines, tripwires, gun, grenade, flame, arc and radiation traps, IEDs, Far Harbor's bear traps: set off, disarmed or taken for everyone. The XP for disarming is the disarmer's. |
@@ -175,6 +175,7 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 | Handing a friend something | New, not seen in a game yet | Press E on a friend beside you: a container window with their name opens, and what you put in it is theirs when you close it, with its mods, condition and name. Ammo, aid, junk and caps too. What can't be given stays with you. What their game hasn't taken yet can be taken back on the multiplayer menu's first page. |
 | Talking to a friend's stand-in | Not yet | There is nothing to say to them, and you can't look into their inventory. |
 | Weapon racks (Contraptions) | Partly | Friends see the weapons on your racks where their game has the same rack, but can't take them. |
+| Armor racks (Contraptions) | New, not seen in a game yet | Friends see your armor racks and the armor on them, but only you can put it on or take it off. A rack looks bare to them until your game has had the settlement loaded, and after you leave. |
 | Loading an old save after giving | Not yet | Loading a save from before you gave an item a friend has since taken leaves you both with it. |
 
 ## Pip-Boy and map

@@ -1,0 +1,10 @@
+Everyone in a session needs 0.42.x, so update together. A 0.41 game and a 0.42 game can't join each other, and a dedicated server needs 0.42.x too.
+Friends see the armor on your armor racks. Only the player who built the rack can put armor on it or take it off.
+In Survival, a friend's sleep counts for as long as they slept.
+The Battle of Bunker Hill can be finished when you share out the four synths.
+A settlement's clinic heals every player, also when a friend talks to a recruited settler.
+Friends join the Institute with the player who accepts Father's offer. A save already past that point is repaired when you load it.
+Vault 118's door opens for everyone once one player has talked their way in.
+Gates that a quest opens now open for friends too in the Vim! Pop Factory, General Atomics Factory and HalluciGen.
+A door you unlock stays unlocked when a friend tries it before you are back near it.
+A settler given a new shop sells the right goods at once for friends.

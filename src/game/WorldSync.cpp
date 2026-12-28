@@ -29,6 +29,7 @@
 #include "game/LairDoors.h"
 #include "game/Equipment.h"
 #include "game/FloraShare.h"
+#include "game/ForeignScene.h"
 #include "game/FoundDead.h"
 #include "game/GameStop.h"
 #include "game/HandOverWord.h"
@@ -60,6 +61,7 @@
 #include "game/QuestStageLayout.h"
 #include "game/QuestStart.h"
 #include "game/QuestSync.h"
+#include "game/QuestTally.h"
 #include "game/PlacedScenes.h"
 #include "game/Puppets.h"
 #include "game/RackDisplays.h"
@@ -249,6 +251,9 @@ namespace WorldSync
 			std::optional<RemoteEdits::Spot> place{};
 		};
 		std::vector<Activation> activateInbox;
+		// What our player used last since the last frame, by this game's own id (0: nothing): a copy of a friend's spawn too, which
+		// no other game knows by it and activateInbox leaves out (ForeignScene::Pressed).
+		std::uint32_t pressedInbox = 0;
 		// Doors an NPC opened (TESActivateEvent: the door, and the NPC as Activation::base), sorted out in Frame()
 		// (DoorShare::WatchesNpcOpen).
 		std::vector<Activation> npcDoorInbox;
@@ -1874,6 +1879,11 @@ namespace WorldSync
 		public:
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent& a_event, RE::BSTEventSource<RE::TESContainerChangedEvent>*) override
 			{
+				// What gets out of, or into, our copy of a friend's armor rack, and our own work on one: put right there, and never
+				// anybody's loot.
+				if (WorkshopSync::OnRackMoved(a_event.oldContainerFormID, a_event.newContainerFormID, a_event.baseObjectFormID, a_event.itemCount, a_event.referenceFormID)) {
+					return RE::BSEventNotifyControl::kContinue;
+				}
 				// Shared storage's own changes (a friend's copy shown, a refused move undone) and Gifts' (a gift's copy, a take held
 				// back or granted): never a move of the player's.
 				// Trades' (giving a friend an item directly), and the player's moves into and out of its window: no container of the world.
@@ -2066,6 +2076,10 @@ namespace WorldSync
 						REX::INFO("WorldSync: our player activated {:08X} (base {:08X}, form type {})", target->GetFormID(), base ? base->GetFormID() : 0,
 							base ? static_cast<int>(base->GetFormType()) : -1);
 					}
+				}
+				if (const auto pressed = ForeignScene::Pressed(target ? target->GetFormID() : 0, by && by->IsPlayerRef()); pressed != 0) {
+					std::scoped_lock l{ inboxLock };
+					pressedInbox = pressed;
 				}
 				if (target && by && by->IsPlayerRef() && target->IsCreated()) {
 					Drops::OnActivated(target->GetFormID());  // perhaps a copy of an item a friend dropped: Take asks the server
@@ -4783,7 +4797,7 @@ namespace WorldSync
 		}
 		REX::INFO("WorldSync: session state: {} dead, {} container changes from #{}, {} pickups, {} doors, {} quest stages",
 			a_state.deadActors.size(), a_state.containerChanges.size(), a_state.containerFirstIndex, a_state.pickedUp.size(),
-			a_state.refStates.size(), a_state.questStages.size());
+			a_state.refStates.size(), std::ranges::count_if(a_state.questStages, [](const Protocol::QuestStage& a_stage) { return !QuestTally::IsMarkNumber(a_stage.stage); }));
 		NoticeHistory();
 	}
 
@@ -5191,6 +5205,7 @@ namespace WorldSync
 		std::vector<std::uint32_t> newHarvests;
 		std::vector<StandInHit> newStandInHits;
 		std::vector<Activation>    newActivations;
+		std::uint32_t              newPress = 0;
 		std::vector<Activation>    newNpcDoors;
 		std::vector<Move>          newMoves;
 		std::vector<Move>          newScripted;
@@ -5212,6 +5227,7 @@ namespace WorldSync
 			newHarvests.swap(harvestInbox);
 			newStandInHits.swap(standInHits);
 			newActivations.swap(activateInbox);
+			newPress = std::exchange(pressedInbox, 0);
 			newNpcDoors.swap(npcDoorInbox);
 			newMoves.swap(lootInbox);
 			newScripted.swap(scriptedInbox);
@@ -5310,10 +5326,12 @@ namespace WorldSync
 			}
 		}
 		unrunBlows.Expire(Clock::now());
+		if (newPress != 0) {
+			Dialogue::OnActivated(newPress);
+		}
 		for (const auto& activation : newActivations) {
 			NpcSync::OnLocalInteraction(activation.ref);
 			NpcSync::OnActivated(activation.ref);
-			Dialogue::OnActivated(activation.ref);
 			Traps::OnPlayerActivated(activation.ref);  // a mine gone a moment later was picked up
 			// A button, switch or lever: the others press it too, so what it drives happens in their games. Not a trap: its
 			// state is shared (Traps), and a press replayed by our stand-in would disarm theirs and give their player the XP.
@@ -5687,6 +5705,7 @@ namespace WorldSync
 		harvestInbox.clear();
 		standInHits.clear();
 		activateInbox.clear();
+		pressedInbox = 0;
 		npcDoorInbox.clear();
 		deathInbox.clear();
 		killInbox.clear();

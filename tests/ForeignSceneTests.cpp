@@ -376,3 +376,26 @@ TEST("foreign scene: our E seen a look after the menu opened still makes it ours
 	CHECK(watch.Update(facts, T0 + ForeignScene::GRACE) == Verdict::kKeep);
 	CHECK(watch.Stops() == 0);
 }
+
+TEST("foreign scene: a talk our player began with a copy of a friend's spawn is ours (a recruited settler's clinic)")
+{
+	constexpr std::uint32_t CLINIC = 0x0005FD39;  // the doctor's scene, of a quest the session shares
+	constexpr std::uint32_t COPY = 0xFF00108D;    // the settler's copy here: a runtime id no other game knows
+
+	CHECK(ForeignScene::Pressed(COPY, true) == COPY);
+	CHECK(ForeignScene::Pressed(COPY, false) == 0);  // somebody else's press
+	CHECK(ForeignScene::Pressed(0, true) == 0);
+
+	const auto talked = [&](std::uint32_t a_pressed) {
+		ForeignScene::Talk talk;
+		auto               facts = Theirs(CLINIC);
+		facts.menu = true;
+		facts.playerTalk = true;
+		facts.talking = talk.Update(true, a_pressed == COPY);
+		ForeignScene::Watch watch;
+		watch.Update(facts, T0);
+		return watch.Update(facts, T0 + ForeignScene::GRACE);
+	};
+	CHECK(talked(ForeignScene::Pressed(COPY, true)) != Verdict::kStop);
+	CHECK(talked(0) == Verdict::kStop);  // one the scene opened by itself is still the other game's
+}

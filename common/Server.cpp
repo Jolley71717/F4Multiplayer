@@ -377,6 +377,7 @@ namespace
 		Clock::time_point lastFace{};
 		Clock::time_point lastLine{};
 		bool              floodLogged = false;
+		bool              racksLogged = false;  // a list of their racks' weapons that couldn't be read was said
 		RateBudget        rates;  // explosions and deaths
 		Clock::time_point explosionsLogged{};  // when the log last said the explosion budget ran out
 		std::size_t       explosionsDropped = 0;  // dropped since then
@@ -5435,6 +5436,19 @@ void Server::Run()
 		relayOwnPieces(a_player, *damage, Protocol::MessageType::kWorkshopDamage);
 	};
 
+	// The armor on a player's own armor racks: passed on as theirs, and not kept (their game says all of it again when someone
+	// joins). It names racks as that player's pieces, so no game can dress another's.
+	const auto handleRackGear = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto gear = Protocol::DecodeRackGears(a_data);
+		if (!gear) {
+			return;
+		}
+		relayOwnPieces(a_player, *gear, Protocol::MessageType::kRackGear);
+	};
+
 	// The weapons a player's own weapon racks show in their game: passed on as theirs, and not kept (their game sends the whole
 	// list again when someone joins). Each list replaces the last one from that player in every other game, which shows a
 	// copy of each that nobody can take (src/game/RackShare.h).
@@ -5444,6 +5458,9 @@ void Server::Run()
 		}
 		auto racks = Protocol::DecodeRackWeapons(a_data);
 		if (!racks) {
+			if (!std::exchange(budgetOf(a_player).racksLogged, true)) {
+				log(std::format("server: player {}'s list of the weapons on their racks can't be read; not passed on (said once)", a_player.id));
+			}
 			return;
 		}
 		racks->playerId = a_player.id;
@@ -7714,7 +7731,10 @@ void Server::Run()
 		}
 		// Theirs to turn in: a stage's reward is taken from a game that said it did the stage (RewardBook::Gate), whoever's
 		// report of it the session kept.
-		rewardGate.Stage(RewardBook::Who(a_player.helloId, a_player.id), stage->quest, stage->stage, now);
+		// Not a mark, which is no stage and gives nothing.
+		if (!QuestTally::IsMarkNumber(stage->stage)) {
+			rewardGate.Stage(RewardBook::Who(a_player.helloId, a_player.id), stage->quest, stage->stage, now);
+		}
 		if (!withinShare(a_player, kQuestStages)) {
 			return;
 		}
@@ -8586,6 +8606,9 @@ void Server::Run()
 			break;
 		case MessageType::kReportWorkshopDamage:
 			handleWorkshopDamage(a_player, a_data);
+			break;
+		case MessageType::kReportRackGear:
+			handleRackGear(a_player, a_data);
 			break;
 		case MessageType::kReportRackWeapons:
 			handleRackWeapons(a_player, a_data);
