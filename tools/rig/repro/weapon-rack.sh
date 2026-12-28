@@ -1,18 +1,20 @@
 #!/bin/bash
-# weapon-rack.sh <rack base> <menu path,...>: the host builds a Contraptions weapon rack through workshop mode's own menu and puts a 10mm
-# pistol on it with the controller; the friend must see it there (GitHub issue 1330).
+# weapon-rack.sh <rack base> <menu path,...> [gun] [row regex]: the host builds a Contraptions weapon rack through workshop mode's own menu
+# and puts a weapon on it (a 10mm pistol unless told) with the controller; the friend must see it there (GitHub issue 1330).
 # The path is the menu's own names down to the racks, split by commas (DECORATIONS,DISPLAY,WEAPON RACKS); a wrong one ends VOID and
 # says where the menu stood. The base (030008A9, WeaponRack01) is the rack looked for there; WHO (host) builds and gives.
-# Set-up by console, said so: a pistol in the giver's pockets. The rest is the player's: the bench's E, the menu's keys, Enter, the
-# rack opened by a key (the pad's A when none reaches it), the pistol's row and A, and B.
-# Looks, each said: the friend's copy of the rack; the pistol out of the rack's container and linked to it (the giver's
+# Each rack takes its own kind of weapon and gives any other straight back: 03000BC5 pistols, 03000BC6 rifles, 0300099B heavy weapons.
+# 03000997 found no spot in the street (placeStatus=10), nor did 030008A9 on 2026-12-27 (3); the other three did, on the house by SPOT.
+# Set-up by console, said so: the weapon in the giver's pockets. The rest is the player's: the bench's E, the menu's keys, Enter, the
+# rack opened by a key (the pad's X when none reaches it), the weapon's row and A, and B.
+# Looks, each said: the friend's copy of the rack; the weapon out of the rack's container and linked to it (the giver's
 # RackDisplays line); the friend's copy placed, and held. Then both games' RackDisplays lines, which name what stopped it.
 # REPRO: NO the friend's copy is placed and held (exit 0). YES it is not (exit 1). VOID exit 2.
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 REPRO_YES_EXIT=1; run_cap 900; need_session
-B=000250FE; BASE=${1:-}; GUN=${GUN:-00004822}; ROW=${ROW:-.*10mm.*}; WHO=${WHO:-host}; MENU=${2:-}; PUT=""
-[[ "$BASE" =~ ^[0-9A-F]{8}$ ]] && [ -n "$MENU" ] || verdict VOID "usage: weapon-rack.sh <rack base> <menu path,...>"
+B=000250FE; BASE=${1:-}; GUN=${3:-00004822}; ROW=${4:-.*10mm.*}; WHO=${WHO:-host}; MENU=${2:-}; PUT=""
+[[ "$BASE" =~ ^[0-9A-F]{8}$ ]] && [ -n "$MENU" ] || verdict VOID "usage: weapon-rack.sh <rack base> <menu path,...> [gun] [row regex]"
 TO=$(other_game "$WHO")
 MINE=root.FilterHolder_mc.Menu_mc.PlayerInventory_mc.PlayerList_mc   # the player's side of the container menu
 back() { ws_leave "$WHO"; [ -z "$PUT" ] || [ -n "$KEEP" ] || dc "$WHO" "wsscrap $PUT engine" >/dev/null; dc "$WHO" "pad unplug" >/dev/null; }
@@ -71,21 +73,21 @@ if wait_for 20 _has_copy; then say "look rack: $TO's copy of it is $COPY: $(_ws_
 else say "look rack: FAIL: $TO has no copy of $g after 20 s"; fi
 
 if ! ropen "$WHO" "$g"; then   # no real key reaches a locked PC: the pad's own A, at the rack
-	why=$OPEN_WHY; _ropen_look "$WHO" "$g" aim; pad "button a 120"
-	wait_for 5 menu_open "$WHO" ContainerMenu || verdict VOID "the rack did not open: $why; nor did the pad's A"
-	OPENED_BY="the pad's A"
+	why=$OPEN_WHY; _ropen_look "$WHO" "$g" aim; pad "button x 120"   # an empty rack: X is Transfer, A takes
+	wait_for 5 menu_open "$WHO" ContainerMenu || verdict VOID "the rack did not open: $why; nor did the pad's X"
+	OPENED_BY="the pad's X"
 fi
 say "opened by $OPENED_BY"
 pad "trigger l 1 150"; to_row || verdict VOID "no row '$ROW' on the player's side (at '$(row_now)')"
 say "put in: $(row_now)"; pad "button a 120"
-wait_for 5 eval 'dc "$WHO" "contents $g" | grep -q "${GUN}x1"' || verdict VOID "A did not put the pistol in the rack: $(dc "$WHO" "contents $g" | cut -c1-200)"
+wait_for 5 eval 'dc "$WHO" "contents $g" | grep -q "${GUN}x1"' || verdict VOID "A did not put the weapon in the rack (a rack gives back what is not its kind): $(dc "$WHO" "contents $g" | cut -c1-200)"
 pad "button b 120"; wait_for 5 eval '! menu_open "$WHO" ContainerMenu' || verdict VOID "the rack's menu did not close"
 _out() { ! dc "$WHO" "contents $g" | grep -q "${GUN}x1"; }
-wait_for 10 _out || { lines; verdict VOID "the rack's own script never took the pistol out of its container: $(dc "$WHO" "contents $g" | cut -c1-200)"; }
+wait_for 10 _out || { lines; verdict VOID "the rack's own script never took the weapon out of its container: $(dc "$WHO" "contents $g" | cut -c1-200)"; }
 _told() { rsince "$WHO" rack | grep -qE 'RackDisplays: our racks show [1-9]'; }
-wait_for 15 _told || fail "$WHO's game never told the pistol on its rack $g"
+wait_for 15 _told || fail "$WHO's game never told the weapon on its rack $g"
 _placed() { rsince "$TO" rack | grep -qE "RackDisplays: placed copy [0-9A-F]{8} of player [0-9]+'s rack weapon $GUN"; }
-wait_for 30 _placed || fail "$TO's game was told and placed no pistol (its copy of the rack: ${COPY:-none})"
+wait_for 30 _placed || fail "$TO's game was told and placed no weapon (its copy of the rack: ${COPY:-none})"
 _held() { dc "$TO" 'net status' | grep -oE 'racks=.*' | grep -qE ' held=[1-9]'; }
-wait_for 15 _held || fail "$TO's pistol was placed and never held"
-lines; verdict NO "$TO sees the pistol on $WHO's rack $g"
+wait_for 15 _held || fail "$TO's weapon was placed and never held"
+lines; verdict NO "$TO sees the weapon on $WHO's rack $g"
