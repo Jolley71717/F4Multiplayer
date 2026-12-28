@@ -22,4 +22,18 @@ namespace ClockMath
 		}
 		return delta;
 	}
+
+	// The hours to move for a clock ahead of the owner's (a_hours below 0), its whole days taken off: a clock only goes back
+	// within its day, so it would never get back over days (a friend who slept two through). It stays that many days on and
+	// follows the rest, back or waiting: never moved forward for it.
+	inline double WholeDaysOff(double a_hours)
+	{
+		return a_hours <= -24.0 ? std::fmod(a_hours, 24.0) : a_hours;
+	}
+
+	// Whether a clock at a_localHour can go back by a_hours (below 0) and stay on its day; else it waits.
+	inline bool BackToday(double a_localHour, double a_hours)
+	{
+		return a_localHour + a_hours >= 0.0;
+	}
 }

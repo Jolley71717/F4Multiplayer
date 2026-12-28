@@ -7208,7 +7208,14 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   setting the hour across midnight would skip the date: receivers line their hour up once, remember
   how their day count differs from the host's, and from then on move forward like waiting does
   (stopping at 23:59 and letting the game roll the date over). Ahead of the host, they only go back
-  within the same day. With no host's game here (a dedicated
+  within the same day (whole days ahead are taken off first: their calendar stays those days on). While a friend sleeps or waits their clock is left alone
+  (src/game/SleepHold.h): the scripts count a sleep as the time at its end less the time at its start, and a clock pulled
+  back in between gave them an hour or two of eight. It is held while the player has seconds left to sleep
+  (`PlayerCharacter::sleepSeconds`, a wait too), 3 s after, and until Survival's script says it has counted the sleep
+  (`ProcessingSleep`), at most 20 s after its end and 3 minutes for a sleep. Then it lines up as above: a friend whose
+  sleep went past midnight stays ahead until the host's midnight. Survival's disease risk drains by the time since it was
+  last looked at, so a risk taken before the clock has caught up can raise it once instead (accepted). `net status`: `sleepHolds=`. Not seen in a game yet.
+  With no host's game here (a dedicated
   server) the clock is the lowest-numbered player's, or the one the console names (`clock <n>`), and it moves the
   session's on at most at a sleep's pace (common/ClockPace.h: a week of game time at once, then a day every ten real minutes;
   a report past it is passed on moved only as far as that goes).
