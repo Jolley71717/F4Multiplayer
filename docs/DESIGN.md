@@ -8890,7 +8890,12 @@ the engine counts a placed wire's drawn 3D (counting it bare would put 0 in and 
 only when `AddObject` added to the totals (its walk counts the 3D's drawn geometry), tried again each frame until 10 s, then
 let be with a warning that describes the 3D (`wiresUncounted`). Mods
 that listen for `WorkshopObjectDestroyed` (Workshop Framework, Sim Settlements) hear an adopted or dropped piece of a friend's
-as scrapped; it does go from the friend's workshop, so that reading is right, and the host's piece is a placement there.
+as scrapped; it does go from the friend's workshop, so that reading is right, and the host's piece is a placement there. But
+the adopted piece itself stands on as the copy, and a mod may switch a scrapped piece off, as the game is about to delete it:
+Workshop Plus does for each piece on a layer (one its script had not put on a layer yet stays, so of several built in quick
+succession some did). So for a minute after that word the piece is looked at four times a second and switched back on, once, if
+something other than us or its damage switched it off (`HiddenCopies.h`; the same for a copy our player moved). `wsmode`'s
+`hidden:` part counts them.
 
 **A wire (phase 1).** Workshop mode's picks are hooked (`WorkshopSync::InstallPicks`, nine `write_call<5>` sites, each byte-checked
 first, none patched unless all are as 1.11.240 has them): the general pick (2195314) and the wire pick (2195312) ask
