@@ -1823,3 +1823,101 @@ TEST("shared storage: under per-player loot, the host's settlement box is each p
 	CHECK(s.host.In(CHEST, STIMPAK) == 3);
 	CHECK(s.Total(STIMPAK) + s.host.In(BOX, STIMPAK) == 5 + 4 + 4);
 }
+
+// ---- faults the TLA+ model found (specs/tla, SharedStorage) --------------------------------------------------------------
+
+namespace
+{
+	// The host's chest holds one stimpak, and both players take it at once; the friend's take is numbered first, and the host's
+	// world finds the chest short of it. The host's game has not said so yet.
+	struct LastOne : Session
+	{
+		explicit LastOne(Server::Options a_options = Options(), std::int64_t a_held = 1) :
+			Session(std::move(a_options))
+		{
+			host.holders[CHEST][STIMPAK] = a_held;
+			host.storage.State().Unlist(CHEST);
+			Settle();
+		}
+
+		void Both()
+		{
+			if (!guest.menu) {
+				guest.OpenMenu(f, CHEST);
+				Settle();
+			}
+			REQUIRE(guest.In(CHEST, STIMPAK) > 0);
+			const auto count = guest.In(CHEST, STIMPAK);
+			host.Take(f, CHEST, STIMPAK, count, false);  // not sent yet
+			guest.Take(f, CHEST, STIMPAK, count);
+			Receive(f, guest);  // numbered
+			REQUIRE(guest.storage.State().InFlight() == 0);
+		}
+	};
+}
+
+TEST("shared storage: a take refused after the friend put the item back: it goes out of the chest again")
+{
+	for (const bool closed : { false, true }) {
+		Session s;
+		Game    other{ OTHER_PEER, OTHER_ID };
+		Storage(other);
+		other.Join(s.f, "Other");
+		SettleAll(s.f, { &s.host, &s.guest, &other });
+		s.guest.OpenMenu(s.f, CHEST);
+		other.OpenMenu(s.f, CHEST);
+		SettleAll(s.f, { &s.host, &s.guest, &other });
+		other.Take(s.f, CHEST, STIMPAK, 5);
+		s.guest.Take(s.f, CHEST, STIMPAK, 5);  // refused, but not heard yet
+		s.guest.Put(s.f, CHEST, STIMPAK, 5);
+		if (closed) {
+			s.guest.CloseMenu(s.f);
+		}
+		SettleAll(s.f, { &s.host, &s.guest, &other });
+		SettleAll(s.f, { &s.host, &s.guest, &other });
+		CHECK(other.Carried(STIMPAK) == 5);
+		CHECK(s.guest.Carried(STIMPAK) == 0);
+		CHECK(s.host.In(CHEST, STIMPAK) == 0);
+		CHECK(s.guest.storage.Stats().outAgain == 5);
+		CHECK(s.guest.storage.Stats().usedUp == 0);
+		CHECK(s.guest.In(CHEST, WATER) == (closed ? 2 : 0));  // their own things back in their copy
+		CHECK(s.guest.storage.State().InFlight() == 0);
+	}
+}
+
+TEST("shared storage: only what the friend put back since the refused take goes out again; the rest they no longer had is counted")
+{
+	Session s;
+	Game    other{ OTHER_PEER, OTHER_ID };
+	Storage(other);
+	other.Join(s.f, "Other");
+	SettleAll(s.f, { &s.host, &s.guest, &other });
+	s.guest.carried[STIMPAK] = 2;
+	s.guest.OpenMenu(s.f, CHEST);
+	other.OpenMenu(s.f, CHEST);
+	SettleAll(s.f, { &s.host, &s.guest, &other });
+	s.guest.Put(s.f, CHEST, STIMPAK, 2);  // theirs, before the take
+	SettleAll(s.f, { &s.host, &s.guest, &other });
+	other.Take(s.f, CHEST, STIMPAK, 5);
+	s.guest.Take(s.f, CHEST, STIMPAK, 5);
+	s.guest.Put(s.f, CHEST, STIMPAK, 1);
+	s.guest.carried[STIMPAK] = 0;  // four used
+	SettleAll(s.f, { &s.host, &s.guest, &other });
+	SettleAll(s.f, { &s.host, &s.guest, &other });
+	CHECK(s.guest.storage.Stats().outAgain == 1);
+	CHECK(s.guest.storage.Stats().usedUp == 4);
+	CHECK(s.host.In(CHEST, STIMPAK) == 2);  // their own two stay
+}
+
+TEST("shared storage: a take found short after the friend put the item back: it goes out of the chest again")
+{
+	LastOne s;
+	s.Both();
+	s.guest.Put(s.f, CHEST, STIMPAK, 1);
+	s.Settle();
+	s.Settle();
+	CHECK(s.guest.storage.State().Stats().shortTakes == 1);
+	CHECK(s.guest.storage.Stats().outAgain == 1);
+	CHECK(s.Total(STIMPAK) == 1);
+	CHECK(s.host.Carried(STIMPAK) == 1);
+}

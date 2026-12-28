@@ -118,6 +118,7 @@ namespace StorageView
 		std::uint32_t item = 0;
 		std::int64_t  player = 0;  // to our player's inventory: > 0 given, < 0 taken
 		std::int64_t  copy = 0;    // to our copy of the container (only while it shows the true copy)
+		std::optional<std::uint64_t> made;  // a refused move: which of ours it was, in the order made (Side::PutSince; 0: before the world we have)
 	};
 
 	// What the copy of a container should hold (want) against what it holds (have), each item's count: the changes that
@@ -231,6 +232,7 @@ namespace StorageView
 			if (a_session != movesSession) {
 				flights.clear();
 				numbered.clear();
+				puts.clear();
 				lacks.clear();
 				lacksFrom = 0;
 				movesSession = a_session;
@@ -266,12 +268,15 @@ namespace StorageView
 			listed.clear();
 			flights.clear();
 			numbered.clear();
+			puts.clear();
+			moves = 0;
 			lacks.clear();
 			lacksFrom = a_lacksFrom;
 			movesSession = a_session;
 			for (const auto& change : a_unanswered) {
 				if (flights.size() < MAX_IN_FLIGHT) {
 					flights.push_back({ .change = change, .due = a_now + ANSWER_WITHIN, .settle = true, .restored = true });
+					Made(flights.back());
 				}
 			}
 			for (const auto index : a_lacks) {
@@ -502,7 +507,32 @@ namespace StorageView
 				return false;
 			}
 			flights.push_back({ .change = a_change, .due = a_now + ANSWER_WITHIN });
+			Made(flights.back());
 			return true;
+		}
+
+		// How many of an item our player put into a container after their move a_made there, and that no take back went by yet.
+		// What a take back finds them without may be in there again: a take refused after they put the item back.
+		[[nodiscard]] std::int64_t PutSince(std::uint32_t a_container, std::uint32_t a_item, std::uint64_t a_made) const
+		{
+			std::int64_t count = 0;
+			for (const auto& put : puts) {
+				count += put.made > a_made && put.container == a_container && put.item == a_item ? put.count : 0;
+			}
+			return count;
+		}
+
+		// a_count of those are taken out of the container again (Client::TakeOutAgain): the oldest first.
+		void PutTakenOut(std::uint32_t a_container, std::uint32_t a_item, std::uint64_t a_made, std::int64_t a_count)
+		{
+			for (auto& put : puts) {
+				if (put.made > a_made && put.container == a_container && put.item == a_item) {
+					const auto n = (std::min)(put.count, a_count);
+					put.count -= n;
+					a_count -= n;
+				}
+			}
+			std::erase_if(puts, [](const auto& a_put) { return a_put.count == 0; });
 		}
 
 		// One of our moves at a friend's storage came back numbered, in session order (live, or in a catch-up). a_lacking:
@@ -521,9 +551,12 @@ namespace StorageView
 				if (numbered.size() >= MAX_NUMBERED) {
 					numbered.erase(numbered.begin());
 				}
-				numbered[a_change.index] = change;
+				numbered[a_change.index] = { change, 0 };
 			}
 			if (const auto it = std::ranges::find(flights, change, &Flight::change); it != flights.end()) {
+				if (change.count < 0) {
+					numbered[a_change.index].made = it->made;
+				}
 				flights.erase(it);
 				// The contents we show were made after the server numbered this move (a listing sent again while it was on its
 				// way): they hold it already, and Contents counted it a second time on top. Taken out of our copy once more.
@@ -574,11 +607,12 @@ namespace StorageView
 			}
 			if (a_refusal.reason == Protocol::StorageReason::kShort) {
 				const auto it = numbered.find(a_refusal.index);
-				if (it == numbered.end() || it->second.container != a_refusal.container || it->second.item != a_refusal.item || a_refusal.count >= 0 ||
-					a_refusal.count < it->second.count) {
+				if (it == numbered.end() || it->second.change.container != a_refusal.container || it->second.change.item != a_refusal.item || a_refusal.count >= 0 ||
+					a_refusal.count < it->second.change.count) {
 					++counts.unmatched;
 					return undo;
 				}
+				undo.made = it->second.made;
 				numbered.erase(it);
 				undo.matched = true;
 				undo.player = a_refusal.count;  // what the container never had: taken back from our player
@@ -592,9 +626,13 @@ namespace StorageView
 				return undo;
 			}
 			if (const auto it = std::ranges::find(flights, move, &Flight::change); it != flights.end()) {
+				const auto made = it->made;
 				flights.erase(it);
+				std::erase_if(puts, [&](const auto& a_put) { return a_put.made == made; });  // it never went in
 				++(a_refusal.count < 0 ? counts.refusedTakes : counts.refusedPuts);
-				return Back(move);
+				auto back = Back(move);
+				back.made = made;
+				return back;
 			}
 			++counts.unmatched;
 			return undo;
@@ -631,6 +669,7 @@ namespace StorageView
 			if (it == flights.rend()) {
 				return std::nullopt;
 			}
+			std::erase_if(puts, [&](const auto& a_put) { return a_put.made == it->made; });
 			flights.erase(std::next(it).base());
 			++counts.unsent;
 			return Back(a_change);
@@ -721,7 +760,36 @@ namespace StorageView
 			bool                      settle = false;    // made before our last request: late at its settle if still unnumbered
 			bool                      restored = false;  // kept with the save we loaded
 			bool                      counted = false;   // counted unanswered
+			std::uint64_t             made = 0;          // which of our moves in this world (Made)
 		};
+
+		struct Taken
+		{
+			Protocol::ContainerChange change;
+			std::uint64_t             made = 0;  // as its flight's; 0: not made in the world we have
+		};
+
+		// A put of ours, and how much of it no take back went by yet (PutSince).
+		struct PutIn
+		{
+			std::uint32_t container = 0;
+			std::uint32_t item = 0;
+			std::int64_t  count = 0;
+			std::uint64_t made = 0;
+		};
+
+		// A move of ours takes its place in the order made, and a put is remembered (the oldest forgotten first).
+		void Made(Flight& a_flight)
+		{
+			a_flight.made = ++moves;
+			const auto& change = a_flight.change;
+			if (change.count > 0 && change.item != Protocol::CONTAINER_EMPTIED) {
+				if (puts.size() >= MAX_IN_FLIGHT) {
+					puts.pop_front();
+				}
+				puts.push_back({ change.container, change.item, change.count, a_flight.made });
+			}
+		}
 
 		View* Find(std::uint32_t a_container)
 		{
@@ -753,7 +821,9 @@ namespace StorageView
 		std::deque<Flight>                               flights;   // ours, oldest first, not yet numbered or refused
 		std::set<std::uint32_t>                          lacks;     // our numbered moves our world lacks (from lacksFrom on)
 		std::uint32_t                                    lacksFrom = 0;
-		std::map<std::uint32_t, Protocol::ContainerChange> numbered;  // our numbered takes, by index
+		std::map<std::uint32_t, Taken>                   numbered;  // our numbered takes, by index
+		std::deque<PutIn>                                puts;      // our puts in the world we have, oldest first (PutSince)
+		std::uint64_t                                    moves = 0;  // our moves made in it (Made)
 		std::unordered_set<std::uint32_t>                listed;    // ours listed since our world last loaded
 		std::unordered_set<std::uint32_t>                known;     // ours listed at any time in this session (ToRelist)
 		Counts                                           counts;
@@ -857,6 +927,7 @@ namespace StorageView
 			std::uint32_t adjusts = 0;    // stacks our copy was changed by to show them
 			std::uint32_t takenBack = 0;  // refused and short takes: out of our player
 			std::int64_t  usedUp = 0;     // of those, items our player no longer had
+			std::int64_t  outAgain = 0;   // items they no longer had as they had put them back: taken out of the container again
 			std::uint32_t givenBack = 0;  // refused puts: to our player
 			std::uint32_t notices = 0;    // notices shown (NOTICE_EVERY at most, each)
 			std::int64_t  localKept = 0;  // items our own scripts added to or took from a copy we viewed, kept out of the true copy (Local)
@@ -1605,9 +1676,12 @@ namespace StorageView
 					// true copy is put right for those: Side::Own).
 					if (player < 0) {
 						const auto done = engine.ChangePlayer(PlayerChange{ a_undo.item, player });
-						counts.usedUp += done - player;
 						paid.pockets = -done;
 						paid.lacked = done - player;
+						if (paid.lacked > 0 && a_undo.made) {
+							paid.lacked -= TakeOutAgain(a_undo, paid.lacked);
+						}
+						counts.usedUp += paid.lacked;
 					}
 				} else {
 					paid.pockets = engine.ChangePlayer(PlayerChange{ a_undo.item, player });
@@ -1624,6 +1698,40 @@ namespace StorageView
 				Notify(*a_notice);
 			}
 			return paid;
+		}
+
+		// A take was undone whose item our player had put back in the container before the answer came: the put gave the session
+		// an item it never had. That many go out of the container again by a take of ours that nobody gets, checked as any
+		// (refused, its undo finds nothing left to go by, and is counted in usedUp). With the menu closed the view is opened for
+		// it. Not while our moves settle (none would go through), nor at a workbench our workshop mode or crafting menu
+		// reads (what a build lacks decides whether it stands: BuildsFrame). What was taken out.
+		std::int64_t TakeOutAgain(const Undo& a_undo, std::int64_t a_lacked)
+		{
+			if (side.Settling() || engine.PaysFromStash(a_undo.container)) {
+				return 0;
+			}
+			engine.FlushLoot();  // a put made this frame counts too
+			const auto count = (std::min)(a_lacked, side.PutSince(a_undo.container, a_undo.item, *a_undo.made));
+			if (count <= 0) {
+				return 0;
+			}
+			const bool viewed = side.Views(a_undo.container);
+			if (!viewed) {
+				OpenView(a_undo.container);
+			}
+			std::int64_t out = 0;
+			if (side.Shows(a_undo.container) && !side.Aliased(a_undo.container, a_undo.item)) {
+				side.PutTakenOut(a_undo.container, a_undo.item, *a_undo.made, count);
+				// What the take is made of goes in first: our copy may show none (another took it since, or the contents haven't
+				// come). A view still open is shown afresh, less this take (Undo::refresh, Side::Contents).
+				out = engine.TakeOut(a_undo.container, a_undo.item, engine.ChangeCopy(a_undo.container, a_undo.item, count));
+				engine.FlushLoot();
+			}
+			if (!viewed) {
+				EndView(a_undo.container, true);
+			}
+			counts.outAgain += out;
+			return out;
 		}
 
 		// A view opens: our copy is to show the true copy (Open, OpenAlso).

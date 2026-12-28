@@ -458,6 +458,11 @@ namespace StorageBook
 				shorts.erase(shorts.begin());
 			}
 			shorts.insert(a_short.index);
+			// The book has it again at once: the keeper lists the container again, but a take the friend's game answers with
+			// (their item put back before the shortfall reached them) may come first.
+			if (it->second.fresh) {
+				Move(it->second, { numbered.change.container, numbered.change.item, a_short.missing });
+			}
 			return std::pair{ numbered.playerId, Protocol::StorageRefusal{ numbered.change.container, numbered.change.item, -a_short.missing, a_short.index, Protocol::StorageReason::kShort } };
 		}
 
