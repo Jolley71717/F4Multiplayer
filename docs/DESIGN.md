@@ -6018,7 +6018,7 @@ The same scene can open the dialogue menu in our game by itself, with no key pre
 Jack and Edward, GitHub #614: the friend's game opened it as they came through the door, claimed Jack and Edward as the speaker
 of "its" conversation, and the quest split). So "a conversation of ours" is one our player started: the dialogue menu opened with
 our player's activation of its speaker within 5 s before (`ForeignScene::Talk`, fed by `Dialogue::OnActivated` from the activation
-events), judged once at the menu's opening and kept while it stays open. A menu the scene opened, with its NPCs all another
+events; a friend's copy of a recruited settler counts by its own runtime id, `ForeignScene::Pressed`), judged once at the menu's opening and kept while it stays open. A menu the scene opened, with its NPCs all another
 game's and none of ours in a shared quest's scene, is not ours: `Dialogue::Holds` and NpcSync's talk partner
 (`Dialogue::ForeignTalk`) don't take its speaker, and after the grace it is ended with `Dialogue::End(true)` (speaker let go,
 scene stopped, reset, menu hidden last) and the scene stopped; the scene may open the menu once more as it stops, and the retry
