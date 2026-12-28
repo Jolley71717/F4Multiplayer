@@ -281,8 +281,13 @@ SharedStorage_PileNoShortNoted.cfg SharedStorage  5   violates ShareAfterLoad
 SharedStorage_PileNoHandOut.cfg   SharedStorage  5   violates HandedOut
 SharedStorage_PileNoFileKept.cfg  SharedStorage  5   violates ClaimKept
 SharedStorage_PileNoPendingKept.cfg SharedStorage  5   violates NoLossAtRest
-SharedStorage_PilePutBack.cfg     SharedStorage  5   violates PutBackSpares
-SharedStorage_PileOthersPay.cfg   SharedStorage  5   violates LoadsSpareOthers
+SharedStorage_PilePutBack.cfg     SharedStorage  5   pass
+SharedStorage_PileOthersPay.cfg   SharedStorage  5   pass
+SharedStorage_PileNoRepay.cfg     SharedStorage  5   violates PutBackSpares
+SharedStorage_PileNoThird.cfg     SharedStorage  5   violates LoadsSpareOthers
+SharedStorage_PileNoUserPays.cfg  SharedStorage  5   violates UsersPay
+SharedStorage_ShortLoadLoss.cfg   SharedStorage  5   violates NoLossAtRest
+SharedStorage_ShortLoadGuard.cfg  SharedStorage  5   violates NoUncountedDupeAtRest
 # Who runs an NPC while it is down (README.md: NpcDown)
 NpcDown_Calm.cfg                  NpcDown      1   pass
 NpcDown_Haylen.cfg                NpcDown      1   violates AgreeAtRest

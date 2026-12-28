@@ -3905,7 +3905,7 @@ its last item. Finding 1 needs two games (the host's player and a
 friend) or three; the others two. `SharedStorage_FixClamps.cfg`, `SharedStorage_FixedKeeper.cfg` (the host's load),
 `SharedStorage_Fixed3.cfg` (two friends, one loads), `SharedStorage_FixedDrop3.cfg` (two friends, one's link fails, a
 refusal not sent) and `SharedStorage_Sim4.cfg` (four games, simulated, without the host's loads) pass with fixes `recount`
-and `signed`; findings 1, 4, 5 and 6 have no fix in the model.
+and `signed`; findings 1, 4, 5, 6 and 7 have no fix in the model.
 
 ### 1. A take refused after its player put the item back keeps a copy (hypothesis)
 
@@ -4063,6 +4063,20 @@ count is of the states it drew):
 
 The whole spec takes under 3 minutes this way.
 
+### 7. A shortfall's refusal after a load takes an item the loaded world came by itself (hypothesis)
+
+`SharedStorage_ShortLoadLoss.cfg`, `NoLossAtRest`, 23 steps (two games, fixes `recount` and `signed`). C holds the last one,
+and the host's player takes it. A friend takes it in the same moment, and at once loads a save from before. In that world
+they pick up another of the same kind. Their take comes back numbered in the world state: `Side::Own` keeps every numbered
+take for a shortfall (`StorageView.h:521-524`), also one the loaded world never made (`a_lacking`). The shortfall then takes
+one from their player (`Side::Refused`, `kShort`), who has only the one they found: it is gone, and nobody has it. On main
+too, whether or not the pile is built.
+
+Keeping only the takes this world made (fix `madehere`) is not enough: `SharedStorage_ShortLoadGuard.cfg`,
+`NoUncountedDupeAtRest`. If the settle comes to the server before the shortfall, the server has undone the take already and C
+has one more; the item taken from the friend made up for that. So the server has to take back what it undid as a shortfall
+for that take comes in. That half is not modelled.
+
 ## SharedStorage: one pile with shares (a design, not code)
 
 With `Pile = TRUE`, `SharedStorage.tla` also models a change that isn't built: everyone's own stash is merged into C, all use
@@ -4077,8 +4091,8 @@ done so `give` hands the friend what there was. A friend who is away keeps their
 
 ### Rules the design needs
 
-Each is a member of `PileRules`; its planted fault is the config in brackets, which TLC catches. The design has 8, 11, 12, 13, 15
-and 16; the others are what it needs besides.
+Each is a member of `PileRules`; its planted fault is the config in brackets, which TLC catches. The design has 8, 11, 12, 13, 15,
+16, 18, 19 and 20; the others are what it needs besides.
 
 1. **once** (`PileNoOnce`): a merge is done once. A friend's world loaded from before it still has the stash: the merge is done
    again *there* (the stash goes), and the pile stays as it is. Undoing it in the pile instead, as a put is, doubles what
@@ -4113,12 +4127,18 @@ and 16; the others are what it needs besides.
 17. **pendingkept** (`PileNoPendingKept`): the file also keeps which shares are out of C and not handed over yet. Such an item is
     in no share and no copy: a file without it loses the item.
 
+18. **repay** (`PileNoRepay`): a put first gives back what that player's takes used of others' shares or of nobody's, and only
+    the rest becomes their share. The book keeps what each owes (`owes`); a load that undoes the take or the put undoes this too.
+19. **nothird** (`PileNoThird`): what a friend's load undoes of a put is paid from the share it became, else by who used it, else
+    from what is nobody's. No other player pays; what is left is written off, doubled (`logged`).
+20. **userpays** (`PileNoUserPays`): who used it does pay if they have a share. That is rare: a take uses the taker's own share
+    first and a put pays back first, so who owes has a share only when a load or a shortfall gave them one back since.
+
 A merge that comes late with the rule off needs no rule: it goes in and is handed back.
 
 **Can "nobody's first" hand somebody more or less than their share?** Not less: while there is something of nobody's for every
 take, a friend who moves nothing keeps exactly theirs (`PileNobody3`). More, yes: who takes a thing of nobody's and puts it back
-has it as their share, and is handed it as they leave. That is no more than taking it and keeping it. The same holds for
-another's share, see below.
+had it as their share, until **repay** gave it back to nobody. They can still take it and keep it.
 
 ### What can't be made safe
 
@@ -4138,12 +4158,6 @@ In the first two the server knows what it could not take back and logs it (`logg
 
 ### To be decided
 
-- **An item taken from another's share and put back is the taker's share** (`PilePutBack`): no item is doubled or lost, but the
-  share changes hands, by moving a stack out and in. The book knows whose it was (**shareback**), so a put could first give back
-  what that player took from others.
-- **Another friend's share can pay for a load** (`PileOthersPay`): a friend shares an item they found, the host uses it, and the
-  friend loads the save from before. Their share is gone, so the largest one left pays: nothing is doubled, but that friend
-  gets less back. The other way is to leave it doubled and log it, or to charge who used it, if they have a share.
 - **What the book finds over** when the host's game lists C is nobody's in the model; what it finds short is taken from nobody's,
   then from the host's share, as only the host's game changes C untold.
 
