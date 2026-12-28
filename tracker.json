@@ -1,7 +1,7 @@
 {
  "release": "0.42.1",
  "known_issues": [],
- "updated": "2026-12-28T11:24:12+00:00",
+ "updated": "2026-12-28T13:27:47+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -5475,15 +5475,6 @@
    "note": ""
   },
   {
-   "id": "lxbz",
-   "title": "Weapons placed on weapon racks don't show for the other player (Nexus, 0.16.0)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged",
-   "pr": 495
-  },
-  {
    "id": "lxd0j",
    "title": "Weather follow: the arrival snap's forced weather clears the joiner's own region pick until the next cell",
    "kind": "bug",
@@ -5986,15 +5977,6 @@
    "priority": 4,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "o0vv",
-   "title": "Robot workbench changes to Ada (Automatron) don't show for the other player (Nexus, 0.16.0)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged",
-   "pr": 495
   },
   {
    "id": "o15w",
@@ -7032,6 +7014,14 @@
    "priority": 4,
    "stage": 1,
    "note": "Being looked into with the pacify and hacking perks"
+  },
+  {
+   "id": "slxx6",
+   "title": "Settlement bed: a friend's stand-in never gets into bed 00118F4B in the other game",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "sn44",
@@ -8164,14 +8154,6 @@
    "pr": 658
   },
   {
-   "id": "xm2g",
-   "title": "PR 173's menu badge source tests assume LF line ends: 2 fail on an eol=crlf checkout",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": ""
-  },
-  {
    "id": "xmiy",
    "title": "Quest creature dead in the host's game, alive in the joiner's (quest 000BACBC, alias 22), with no injected damage",
    "kind": "bug",
@@ -8258,14 +8240,6 @@
    "title": "A raised turret copy without power could stand active while the host's has none",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "xwd2p",
-   "title": "The First Step: a friend's settlers won't give the talk, spokesman may differ per game",
-   "kind": "bug",
-   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -8357,8 +8331,9 @@
    "title": "Settlement pieces: a friend sees the host's staffed stores, crops, beds and posts as unoccupied",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1357
   },
   {
    "id": "yf7u",
