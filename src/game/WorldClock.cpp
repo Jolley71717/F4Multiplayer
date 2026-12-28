@@ -38,6 +38,7 @@ namespace WorldClock
 		bool                                   atMidnight = false;  // waiting for the game to roll over
 		std::uint32_t                          hourSets = 0;
 		std::uint32_t                          midnightSteps = 0;
+		std::uint32_t                          midnightPushes = 0;  // of those, put past midnight by us: our game's time stood still
 		SleepHold::Hold                        sleepHold;     // our player sleeps or waits: our clock is left alone
 		bool                                   held = false;  // as of this frame
 		std::uint32_t                          sleepHolds = 0;
@@ -418,7 +419,13 @@ namespace WorldClock
 			const float hour = calendar->gameHour->value;
 			if (atMidnight) {
 				if (hour >= BEFORE_MIDNIGHT) {
-					return;  // the game hasn't rolled over yet (paused in a menu)
+					// The game hasn't rolled over yet: paused in a menu, or its own time stands still (a mod's frozen time) and
+					// it never would. Then the hour is put just past midnight, and the game's next tick rolls it over.
+					if (hour <= ClockMath::MIDNIGHT && calendar->timeScale && ClockMath::NeverRollsOver(calendar->timeScale->value)) {
+						SetHour(calendar, ClockMath::PAST_MIDNIGHT);
+						++midnightPushes;
+					}
+					return;
 				}
 				atMidnight = false;
 			}
@@ -781,11 +788,11 @@ namespace WorldClock
 		const auto forced = sky && sky->overrideWeather ? sky->overrideWeather->GetFormID() : 0u;
 		const auto hostWeather = HostFresh() ? WeatherText(WeatherFollow::Shown{ host->weather, host->outgoing, host->transition }) : "none"s;
 		const auto [gameRegion, pickedRegion] = RegionPicks();
-		return std::format("clock: hour={:.3f} days={:.4f} date={}/{} offset={:.4f} owner={} hourSets={} midnightSteps={} sleepHolds={}{} weatherSets={} "
+		return std::format("clock: hour={:.3f} days={:.4f} date={}/{} offset={:.4f} owner={} hourSets={} midnightSteps={} midnightPushes={} sleepHolds={}{} weatherSets={} "
 						   "weather={} forced={:08X} hostWeather={} region={:08X} hostRegion={:08X} following={:08X} snaps={} changes={} locks={} releases={} saveUnforces={} loadReleases={} "
 						   "gameRegion={:08X} pickedRegion={:08X}",
 			c->gameHour->value, c->gameDaysPassed->value, c->gameMonth ? c->gameMonth->value + 1 : 0.0f, c->gameDay->value,
-			dayOffset.value_or(0.0), clockOwner, hourSets, midnightSteps, sleepHolds, held ? " (held)" : "", snaps + changes + locks, WeatherText(Shown(sky)), forced, hostWeather, OwnRegion(), HostFresh() ? host->region : 0u,
+			dayOffset.value_or(0.0), clockOwner, hourSets, midnightSteps, midnightPushes, sleepHolds, held ? " (held)" : "", snaps + changes + locks, WeatherText(Shown(sky)), forced, hostWeather, OwnRegion(), HostFresh() ? host->region : 0u,
 			follower.Asked(), snaps, changes, locks, releases, saveUnforces, loadReleases, gameRegion, pickedRegion);
 	}
 }

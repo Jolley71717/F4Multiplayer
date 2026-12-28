@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 #include "SharedRoll.h"
+#include "game/StoreLevel.h"
 
 #include <algorithm>
 #include <array>
@@ -125,9 +126,11 @@ namespace NpcRoll
 		return static_cast<std::size_t>(std::erase_if(a_identity.factions, [&](const FactionRank& a_entry) { return !Shared(a_entry.faction) || !a_isVendor(a_entry.faction); }));
 	}
 
-	// The vendor factions in a report of a plugin's NPC (an empty list says it has none now).
-	inline void SetVendorFactions(Protocol::NpcIdentity& a_identity, std::vector<FactionRank> a_factions)
+	// The vendor factions in a report of a plugin's NPC (an empty list says it has none now), and how many level chests its store
+	// sells from (StoreLevel.h).
+	inline void SetVendorFactions(Protocol::NpcIdentity& a_identity, std::vector<FactionRank> a_factions, std::size_t a_chests = 0)
 	{
+		a_identity.level = static_cast<std::uint16_t>(a_factions.empty() ? 0 : StoreLevel::Sane(a_chests));
 		a_identity.flags = static_cast<std::uint8_t>(a_identity.flags & ~Protocol::NpcIdentity::kFactions);
 		a_identity.flags |= Protocol::NpcIdentity::kVendorFactions;
 		if (a_factions.size() > Protocol::MAX_IDENTITY_FACTIONS) {
@@ -304,9 +307,10 @@ namespace NpcRoll
 				if (!Shared(entry.faction) || entry.rank < 0) {
 					continue;
 				}
-				const auto it = std::ranges::find(a_ours.factions, entry.faction, &FactionRank::faction);
-				if (it == a_ours.factions.end() || it->rank != entry.rank) {
-					plan.add.push_back(entry);
+				const FactionRank plain{ entry.faction, StoreLevel::PlainRank(entry.rank) };  // how much a store sells is no rank
+				const auto        it = std::ranges::find(a_ours.factions, plain.faction, &FactionRank::faction);
+				if (it == a_ours.factions.end() || it->rank != plain.rank) {
+					plan.add.push_back(plain);
 				}
 			}
 			// A cut list doesn't say what else theirs is in: nothing is taken away then.
@@ -428,24 +432,25 @@ namespace NpcRoll
 	class VendorSent
 	{
 	public:
-		// Whether a_factions (sorted by faction) is news for a_id, and from now on what was told.
-		bool Changed(std::uint32_t a_id, const std::vector<FactionRank>& a_factions)
+		// Whether a_factions (sorted by faction), or how many level chests the store sells from, is news for a_id, and from now on
+		// what was told.
+		bool Changed(std::uint32_t a_id, const std::vector<FactionRank>& a_factions, std::size_t a_chests = 0)
 		{
 			const auto it = told.find(a_id);
 			if (it == told.end()) {
 				if (a_factions.empty()) {
 					return false;
 				}
-				told.emplace(a_id, a_factions);
+				told.emplace(a_id, Told{ a_factions, a_chests });
 				return true;
 			}
-			if (it->second == a_factions) {
+			if (it->second == Told{ a_factions, a_chests }) {
 				return false;
 			}
 			if (a_factions.empty()) {
 				told.erase(it);
 			} else {
-				it->second = a_factions;
+				it->second = { a_factions, a_chests };
 			}
 			return true;
 		}
@@ -455,7 +460,14 @@ namespace NpcRoll
 		[[nodiscard]] std::size_t Size() const { return told.size(); }
 
 	private:
-		std::unordered_map<std::uint32_t, std::vector<FactionRank>> told;
+		struct Told
+		{
+			std::vector<FactionRank> factions;
+			std::size_t              chests = 0;
+
+			bool operator==(const Told&) const = default;
+		};
+		std::unordered_map<std::uint32_t, Told> told;
 	};
 
 	// The others': each friend's report, and which of our copies are still to be checked against it. Making a roll

@@ -4054,7 +4054,8 @@ Which open states are shared (src/game/DoorShare.h, SharedGates.h, LairDoors.h, 
   nothing else would bring it here again before a world state. While an unlock of ours waits to be said, a friend's
   older word that the door is locked isn't taken (`DoorShare::KeepsOurUnlock`, `unlocksKept=`). A press on a lock that
   stays locked is said to nobody (`DoorShare::StaysLocked`, `pressesUnsaid=`): it locked the door again for a friend it
-  was open for. A lock that is put on while we watch it is a change and is said, near the door as any other;
+  was open for. So the session may hold a thing as unlocked that has locked again in every game since: the server passes an
+  unlock on even when it is what it holds (`handleRefState`), as its reporter's word, which is always news to the others. A lock that is put on while we watch it is a change and is said, near the door as any other;
 - a door only a quest stage opens (Vault 114's and Vault 118's gear doors): the stage is shared (ScriptDoors).
 - the invisible wall in a doorway that a script takes down with the door (src/game/BlockerShare.h): a plugin's
   CollisionMarker (base 00000021) that a friend's game disabled is disabled here too, one way only (a wall put back up
@@ -7218,7 +7219,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   else the lowest-numbered player). The game keeps GameDaysPassed at midnights passed + hour / 24, so
   setting the hour across midnight would skip the date: receivers line their hour up once, remember
   how their day count differs from the host's, and from then on move forward like waiting does
-  (stopping at 23:59 and letting the game roll the date over). Ahead of the host, they only go back
+  (stopping at 23:59 and letting the game roll the date over; where their game's time stands still, as with a mod's
+  frozen time, it never would, so the hour is put just past midnight for the game's next tick to roll over). Ahead of the host, they only go back
   within the same day (whole days ahead are taken off first: their calendar stays those days on). While a friend sleeps or waits their clock is left alone
   (src/game/SleepHold.h): the scripts count a sleep as the time at its end less the time at its start, and a clock pulled
   back in between gave them an hour or two of eight. It is held while the player has seconds left to sleep
@@ -7226,6 +7228,9 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   (`ProcessingSleep`), at most 20 s after its end and 3 minutes for a sleep. Then it lines up as above: a friend whose
   sleep went past midnight stays ahead until the host's midnight. Survival's disease risk drains by the time since it was
   last looked at, so a risk taken before the clock has caught up can raise it once instead (accepted). `net status`: `sleepHolds=`. Not seen in a game yet.
+  A sleep with the clock slowed (a mod's TimeScale of 1 or less) can overflow the stack in the game's own patrol code, in a
+  session or not: an NPC on a short route is held once for each leg of a step. src/game/PatrolSleep.h caps the time a
+  patrol walks in one step of a sleep.
   With no host's game here (a dedicated
   server) the clock is the lowest-numbered player's, or the one the console names (`clock <n>`), and it moves the
   session's on at most at a sleep's pace (common/ClockPace.h: a week of game time at once, then a day every ten real minutes;
@@ -8889,7 +8894,12 @@ the engine counts a placed wire's drawn 3D (counting it bare would put 0 in and 
 only when `AddObject` added to the totals (its walk counts the 3D's drawn geometry), tried again each frame until 10 s, then
 let be with a warning that describes the 3D (`wiresUncounted`). Mods
 that listen for `WorkshopObjectDestroyed` (Workshop Framework, Sim Settlements) hear an adopted or dropped piece of a friend's
-as scrapped; it does go from the friend's workshop, so that reading is right, and the host's piece is a placement there.
+as scrapped; it does go from the friend's workshop, so that reading is right, and the host's piece is a placement there. But
+the adopted piece itself stands on as the copy, and a mod may switch a scrapped piece off, as the game is about to delete it:
+Workshop Plus does for each piece on a layer (one its script had not put on a layer yet stays, so of several built in quick
+succession some did). So for a minute after that word the piece is looked at four times a second and switched back on, once, if
+two looks in a row find it off and neither we nor its damage switched it off (`HiddenCopies.h`; the same for a copy our player moved). `wsmode`'s
+`hidden:` part counts them.
 
 **A wire (phase 1).** Workshop mode's picks are hooked (`WorkshopSync::InstallPicks`, nine `write_call<5>` sites, each byte-checked
 first, none patched unless all are as 1.11.240 has them): the general pick (2195314) and the wire pick (2195312) ask
@@ -9592,7 +9602,7 @@ bed resource's base value, or the keyword WorkshopWorkObject, the scripts' own t
 turn it down (also `not_assignable`): no WorkshopObjectScript bound (the script's assignment takes no other piece), its
 `workshopID` still -1 (AssignActorToObject leaves such a piece alone and says nothing), or its `bAllowPlayerAssignment` off, as
 the game's own command checks (WorkshopObjectScript.ActivatedByWorkshopActor; the data turns it off on a few pieces: Mama
-Murphy's chair, the stores' counters, the Castle's radio transmitter, Wasteland Workshop's feral ghoul cage, some of Vault-Tec
+Murphy's chair, the two store pieces named NoEdit (00020D61 and 000C45EE; an ordinary store has it on), the Castle's radio transmitter, Wasteland Workshop's feral ghoul cage, some of Vault-Tec
 Workshop's). With nothing wrong the host's game runs the workshop's script through the console (`cqf WorkshopParent
 "WorkshopParentScript.AssignActorToObjectPUBLIC" <settler> <piece>`), starts the settler's "just assigned" state as the game's
 own command does (WorkshopNPCScript.StartAssignmentTimer: the WorkshopActorAssigned value, its 120-second timer, the package
@@ -9697,14 +9707,32 @@ out as the session ends (`Rolls::UndoVendorFactions`) and, for a save made insid
 world it threw away: at its world request after the load the server drops what that game said and tells it the union again
 (`forgetVendorWord`), and its game tells the loaded world's afresh. A runner's roll of an NPC takes the place of a vendor list
 kept for it (a leveled plugin vendor): the roll's rules hold for it. Every store type is the same list (one faction each: general, clothing, weapons, armor, drink,
-clinic, bar; the three levels of a store share their type's faction, so a store's level is not in the faction or its rank and is
-the stock its host's scripts put in their own copy of the chest, never told: stock is each game's own). Assignment,
+clinic, bar; the three levels of a store share their type's faction: what a level adds is in chests of its own, below). Assignment,
 reassignment and unassignment are each a change of the owning game's list, and both directions are the same code. Not covered:
 a special vendor's own container (`WorkshopNPCScript.specialVendorContainerRef`), and the host's own barter, which the engine
 may keep showing the previous store's chest for a while after a reassignment, as in a solo game.
 
+**How much it sells (src/game/StoreLevel.h, StoreLinks.cpp).** The faction's chest is only the store's base. `SetVendorData` also
+links the settler to one more chest per level, from the first up to the store's `VendorLevel` (the keywords of
+`VendorContainerKeywords` in turn; the chests from the settlement's `WorkshopScript.GetVendorContainersByType`, which makes a
+type's three the first time), and the barter menu sells from those too. A friend's settler had none, so it sold far fewer things
+than the host's (a 0.41.1 report). Now the game whose scripts gave the job tells how many of those links its settler has, and the
+others link theirs to as many of their own chests of that type at that settlement, asking their own workshop script to make them
+if there are none (they stay in that player's save, as for a store of their own). The stock stays each game's own.
+
+- *The wire.* No new message and no new version. A plugin's settler: the vendor list's `level`, which nothing read without a roll;
+  the server tells the highest any game said with the union. A recruited settler (`kFactions`): the store faction's rank, 100 and
+  the count, put on at rank 0 (`StoreLevel::PlainRank`). 0.42.0 and before ignore the first and put a copy in the store at that rank
+  by the second, the same store to them; their server drops the first. With one of them the friend's store sells as before.
+- *Whose links.* Only on an NPC that is in the store by the others' word (a spawn's copy, or `Rolls::GaveVendor`), and never on one
+  with a level link that isn't ours: a store our own scripts gave, or a plugin's vendor, keeps its own (`StoreLevel::Changes`).
+- *Off again.* When the store changes or goes, the NPC dies, the copy goes or the session ends, and before every save, to be put
+  back a few seconds after it: a link makes both its ends persistent, and no save is to hold one. So a load has nothing to undo.
+- *Not covered.* A special vendor's own chest, as said above, and the keyword a vendor type may add to its settler
+  (`keywordToAdd01`).
+
 **Dev and the rig.** `vendorinfo <actor> [reset]` (the cached vendor faction, the vendor factions the game says the actor is in
-with their chests, what our game put it in from a friend's report; reset empties the cache), `barterinfo <actor>` (the open barter
+with their chests, what our game put it in from a friend's report, `links=` the chest under each level's keyword with its stacks, and `linksOurs=`; reset empties the cache), `barterinfo <actor>` (the open barter
 menu's chest for that vendor, from the vendor faction the engine worked out when it opened; `menu BarterMenu hide` closes it) and `vendorsync [on|off]` (off: each game's own scripts alone, as
 before 86; the rig's "before"). The opt-in rig check `sharedws-vendor` (Sanctuary the host's, Codsworth its settler, console
 placement of the stores and the assignment by the workshop's own script; the barter menu opened by console, `Actor.ShowBarterMenu`):

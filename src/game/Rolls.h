@@ -29,6 +29,8 @@ namespace Rolls
 	// friend's vendor list may name (NpcRoll::KeepVendorFactions, NpcRoll::KeptFromFriend).
 	[[nodiscard]] bool IsVendorFaction(std::uint32_t a_faction);
 	void ForgetVendorCache(RE::Actor* a_actor);
+	// Whether we put the actor in that faction from a friend's vendor list.
+	[[nodiscard]] bool GaveVendor(RE::Actor* a_actor, std::uint32_t a_faction);
 	void UndoVendorFactions();
 
 	// A save made in a session keeps what we put NPCs in from a friend's report (a record in the save, read back with it): taken off

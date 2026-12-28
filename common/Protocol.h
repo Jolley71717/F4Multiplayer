@@ -2784,7 +2784,7 @@ namespace Protocol
 		std::uint32_t playerId = 0;
 		std::uint32_t refId = 0;         // a plugin's reference or a spawn id
 		std::uint32_t originalBase = 0;  // the NPC it was placed as (its leveled data's), 0 if it isn't leveled
-		std::uint16_t level = 0;
+		std::uint16_t level = 0;         // in a vendor list: how many level chests its store sells from (src/game/StoreLevel.h)
 		std::uint8_t  flags = 0;
 		// The slots the owner's roll filled: bit i for templates[i].
 		std::uint16_t mask = 0;
