@@ -24,8 +24,8 @@ CELL=${CELL:-SuperDuperMart01}; AWAY=${AWAY:-RedRocketExt}
 LINE='Session: the session went back with a save of the host'
 run_cap 1200
 locked() { field "$(dc "$1" "refinfo $2")" locked; }
-is_locked() { local l; l=$(locked "$1" "$2"); [ -n "$l" ] && [ "$l" != no ]; }
-is_open() { [ "$(locked "$1" "$2")" = no ]; }
+is_locked() { [ "$(locked "$1" "$2")" = yes ]; }
+is_open() { case $(locked "$1" "$2") in no | -) return 0 ;; *) return 1 ;; esac; }   # - : it never had a lock
 plugin_refs() { dc "$1" "refs $2 $3" | tr ';' '\n' | grep -oE '^ *[0-9A-F]{8}' | tr -d ' ' | grep -v '^FF'; }
 god_on() { dc "$1" status | grep -q "god=true" || { on_end dc "$1" "console tgm"; dc "$1" "console tgm" >/dev/null; }; }   # off again at the end
 dead() { dc "$1" "actors 20000" | tr ';' '\n' | grep "$2" | grep -oE 'dead=[a-z]+' | cut -d= -f2; }
@@ -33,6 +33,7 @@ stands() { [ "$(dead vm "$1")" = false ]; }
 lines() { rlog vm | grep -c "$LINE"; }
 # friend_opens <ref>: the friend uses it, and its lock goes: both games have it unlocked
 friend_opens() {
+	dc vm "console player.moveto $1 0 -60 0" >/dev/null; sleep 2   # an unlock is told only from beside it
 	dc vm focus >/dev/null; dc vm "console $1.activate player" >/dev/null; sleep 2.5
 	menu_open vm LockpickingMenu && { rkey vm $VK_TAB; sleep 1.5; }
 	dc vm "console $1.unlock" >/dev/null
