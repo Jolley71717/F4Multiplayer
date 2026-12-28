@@ -7168,7 +7168,7 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   NPC's owner alone, passes a change on, tells a joiner, and drops it, without a word more, as another game runs the NPC or none
   does, and as it dies or is gone: each game forgets the seat on the owner's change itself. It keeps 1024 at most, and one past
   that is not told on. Not in the session file. A copy takes the seat with a stand-in's pick, ways in and waits
-  (`StandInSeat::Pick`, `Choose`), and gets up at the word, as its owner's copy walks, or as its owner changes. One in a scene
+  (`StandInSeat::Pick`, `Choose`), and gets up at the word, as its owner's copy walks, or as another game runs it (one ours runs now is left to its own AI). One in a scene
   or a talk in this game, in ambush furniture or down is left alone, and so is one that sat down with no word of a seat.
 - Heartbeat once a second, answered by the server: round-trip time and "unstable" after 4 s without
   an answer (the transports only give up after 20 s). Main-thread stalls (loading) don't count.

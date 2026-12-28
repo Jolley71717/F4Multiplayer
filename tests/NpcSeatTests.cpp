@@ -311,17 +311,27 @@ TEST("npc seats: a copy gets up at the word, as its owner's copy walks, and as a
 	CHECK(copies.Step(MARCY, walks, START + 1h) == Act::kFollow);  // nor sent in again while it walks
 
 	copies = seated();
-	copies.OwnerChanged(MARCY);
+	copies.AnothersNow(MARCY);
 	CHECK(!copies.SeatOf(MARCY));
 	CHECK(copies.Step(MARCY, up, START) == Act::kStand);
 
 	// The new owner's word comes first: it stays in the same seat.
 	copies = seated();
-	copies.OwnerChanged(MARCY);
+	copies.AnothersNow(MARCY);
 	copies.On({ 2, MARCY, IN_CHAIR });
 	CHECK(copies.Step(MARCY, in, START) == Act::kHold);
 	copies.On({ 2, MARCY, {} });
 	CHECK(copies.Step(MARCY, up, START) == Act::kStand);
+
+	// Ours to run now: it stays seated, its own AI's business, also when another game's word of getting up came just before.
+	copies = seated();
+	copies.OursNow(MARCY);
+	CHECK(!copies.SeatOf(MARCY));
+	CHECK(copies.Step(MARCY, up, START) == Act::kFollow);
+	copies = seated();
+	copies.AnothersNow(MARCY);
+	copies.OursNow(MARCY);
+	CHECK(copies.Step(MARCY, up, START) == Act::kFollow);
 
 	// Another seat and then none, before a step between: up from the first all the same.
 	copies = seated();

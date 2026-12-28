@@ -121,14 +121,18 @@ namespace NpcSeatRules
 			}
 		}
 
-		// Another game runs it now, or none does, or ours does (kActorOwners): its seat was the old owner's word. The server
-		// says nothing more of it. A copy we put in a seat gets up at the next Step, unless the new owner's word comes first.
-		void OwnerChanged(std::uint32_t a_refId)
+		// Another game runs it now, or none does (kActorOwners): its seat was the old owner's word. The server says nothing
+		// more of it. A copy we put in a seat gets up at the next Step, unless the new owner's word comes first.
+		void AnothersNow(std::uint32_t a_refId)
 		{
 			if (const auto it = seats.find(a_refId); it != seats.end()) {
 				Drop(it);
 			}
 		}
+
+		// Our game runs it now (kActorOwners). It isn't stood up: its own AI has it from here on, and gets it up if its package
+		// wants that.
+		void OursNow(std::uint32_t a_refId) { seats.erase(a_refId); }
 
 		// It died, is unloaded or is gone: nothing here is left to stand up.
 		void Forget(std::uint32_t a_refId) { seats.erase(a_refId); }
