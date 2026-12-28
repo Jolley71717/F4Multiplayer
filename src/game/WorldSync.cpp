@@ -294,6 +294,10 @@ namespace WorldSync
 		std::uint32_t                                        blockersOpened = 0;    // invisible walls a friend's game took down, taken down here too (BlockerShare)
 		std::uint32_t                                        friendsLocksRefused = 0;  // locks no pick opens, not locked by another player's word: we lack the key (DoorShare::TakesFriendsLock)
 		std::unordered_set<std::uint32_t>                    locksRefusedLogged;       // ... each said once in the log
+		std::uint32_t                                        unlocksKept = 0;          // friends' locked states not taken over an unlock of ours not said yet (DoorShare::KeepsOurUnlock)
+		std::unordered_set<std::uint32_t>                    unlocksKeptLogged;        // ... each said once in the log
+		std::uint32_t                                        pressesUnsaid = 0;        // presses on a lock that stayed locked, said to nobody (DoorShare::StaysLocked)
+		std::unordered_set<std::uint32_t>                    pressesUnsaidLogged;      // ... each said once in the log
 		std::uint32_t                                        blockersReported = 0;  // ... and ours that came down, said to them
 
 		// Activators (buttons, switches, levers) pressed in another player's game are pressed here too, by
@@ -3480,6 +3484,7 @@ namespace WorldSync
 			look.seen = a_entry.lastSent.refId != 0;
 			look.changed = blocker ? BlockerShare::Opened(*state, a_entry.lastSent) : !state->SameState(a_entry.lastSent);
 			look.used = a_entry.used && !blocker;
+			look.locked = state->locked == Protocol::RefState::kYes;
 			look.near = a_player && a_player->GetParentCell() &&
 			            a_player->data.location.GetDistance(ref->data.location) <= (IsSharedGate(ref) ? SharedGates::REPORT_REACH : DoorShare::REPORT_REACH);
 			look.pending = pendingRefStates.contains(a_id);
@@ -3497,6 +3502,15 @@ namespace WorldSync
 			switch (said) {
 			case DoorShare::Look::kBaseline:
 				a_entry.lastSent = *state;  // where it stands: a save's door, or the session's
+				if (look.locked) {
+					a_entry.held = false;
+					if (std::exchange(a_entry.used, false)) {
+						++pressesUnsaid;
+						if (pressesUnsaidLogged.size() < 64 && pressesUnsaidLogged.insert(a_id).second) {
+							REX::INFO("WorldSync: {:08X} stays locked after our player tried it: not said to the others", a_id);
+						}
+					}
+				}
 				break;
 			case DoorShare::Look::kHold:
 				if (!std::exchange(a_entry.held, true)) {
@@ -4562,6 +4576,18 @@ namespace WorldSync
 				REX::INFO("WorldSync: {:08X} state from player {} refused before, taken now: their stand-in is near", a_state.refId, a_state.playerId);
 			}
 			refusedStates.Settled(a_state.refId);
+			// Unlocked here and not said yet: their older lock doesn't undo it (a state of theirs still to be applied is no unlock of ours).
+			if (const auto it = watched.find(a_state.refId); it != watched.end() && !pendingRefStates.contains(a_state.refId)) {
+				const auto ours = ReadRefState(SaveGuard::LookUp<RE::TESObjectREFR>(a_state.refId), !it->second.quiet);
+				if (ours && DoorShare::KeepsOurUnlock(it->second.lastSent, *ours, a_state)) {
+					++unlocksKept;
+					if (unlocksKeptLogged.size() < 64 && unlocksKeptLogged.insert(a_state.refId).second) {
+						REX::INFO("WorldSync: {:08X} not locked by {}'s word: it was unlocked here since, which is said once our player is near it", a_state.refId,
+							a_state.playerId != 0 ? std::format("player {}", a_state.playerId) : "the session");
+					}
+					return;
+				}
+			}
 			// A world state repeats what we know each time it comes: only news is applied (DoorShare::Book).
 			if (!refBook.Take(a_state)) {
 				return;
@@ -5741,7 +5767,7 @@ namespace WorldSync
 			   dead.Revived(), dead.Corrected(), killsRetried, killsAgain, killsGivenUp, killGhostWaits, protectionsLifted, protectionsKept, dead.Settled(Clock::now()), counts.strays, counts.skips, counts.skipped, downNotDead, essentialHolds, healthShare.Shared(), healthShare.Firsts(), healthDropped, damageReported, damageApplied, damageIgnored,
 			   heldDamage.Size(), damageLate, heldDamage.Expired(), damageDropped, damageAnswered, damageRefusedHere, damageAnsweredInPause, scriptDoorsSent, scriptDoorsSet, scriptDoorsGaveUp,
 			   scriptDoors.PendingCount(), gatesSet, gateReportsHeld, gatePressesLeft, gatesApplied.Size(), npcDoorsWatched) +
-		       std::format(" polledDoors={}/{} doorsFound={}/{} reportsHeld={} reportsPaced={} doorPollUs={}/{} doorBudgetHits={}", doorsPolled, loadedDoors.size(), doorsFound, doorWalk.Passes(), reportsHeld, reportsPaced, doorPollUs, doorPollUsMax, doorBudgetHits) +
+		       std::format(" polledDoors={}/{} doorsFound={}/{} reportsHeld={} reportsPaced={} unlocksKept={} pressesUnsaid={} doorPollUs={}/{} doorBudgetHits={}", doorsPolled, loadedDoors.size(), doorsFound, doorWalk.Passes(), reportsHeld, reportsPaced, unlocksKept, pressesUnsaid, doorPollUs, doorPollUsMax, doorBudgetHits) +
 		       std::format(" deathsNotTaken={} copiesRaised={}/{}/{} raisesHeld={}/{} ashRaised={} healthRestored={}", dead.NotTaken(), raises.Raised(), raises.GaveUp(), raisesLeft, raises.HeldUnheard(), raises.HeldInMenu(), ashRaised, healthRestored) +
 		       std::format(" friendsKills={} refusedDoors={}/{}/{}", friendsKills, refusedStates.Size(), refStatesRetaken, refusedStates.Expired()) +
 		       std::format(" ambush={}/{}/{}/{}/{}", ambushOpensSent, ambushClosesSent, ambushOpened, ambushReset, ambushRefused) +
