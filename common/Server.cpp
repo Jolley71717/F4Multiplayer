@@ -5436,6 +5436,19 @@ void Server::Run()
 		relayOwnPieces(a_player, *damage, Protocol::MessageType::kWorkshopDamage);
 	};
 
+	// The armor on a player's own armor racks: passed on as theirs, and not kept (their game says all of it again when someone
+	// joins). It names racks as that player's pieces, so no game can dress another's.
+	const auto handleRackGear = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto gear = Protocol::DecodeRackGears(a_data);
+		if (!gear) {
+			return;
+		}
+		relayOwnPieces(a_player, *gear, Protocol::MessageType::kRackGear);
+	};
+
 	// The weapons a player's own weapon racks show in their game: passed on as theirs, and not kept (their game sends the whole
 	// list again when someone joins). Each list replaces the last one from that player in every other game, which shows a
 	// copy of each that nobody can take (src/game/RackShare.h).
@@ -8593,6 +8606,9 @@ void Server::Run()
 			break;
 		case MessageType::kReportWorkshopDamage:
 			handleWorkshopDamage(a_player, a_data);
+			break;
+		case MessageType::kReportRackGear:
+			handleRackGear(a_player, a_data);
 			break;
 		case MessageType::kReportRackWeapons:
 			handleRackWeapons(a_player, a_data);

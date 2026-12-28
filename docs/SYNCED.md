@@ -175,6 +175,7 @@ Anywhere else (a friend's own settlement, or with the shared workshop off):
 | Handing a friend something | New, not seen in a game yet | Press E on a friend beside you: a container window with their name opens, and what you put in it is theirs when you close it, with its mods, condition and name. Ammo, aid, junk and caps too. What can't be given stays with you. What their game hasn't taken yet can be taken back on the multiplayer menu's first page. |
 | Talking to a friend's stand-in | Not yet | There is nothing to say to them, and you can't look into their inventory. |
 | Weapon racks (Contraptions) | Partly | Friends see the weapons on your racks where their game has the same rack, but can't take them. |
+| Armor racks (Contraptions) | New, not seen in a game yet | Friends see your armor racks and the armor on them, but only you can put it on or take it off. A rack looks bare to them until your game has had the settlement loaded, and after you leave. |
 | Loading an old save after giving | Not yet | Loading a save from before you gave an item a friend has since taken leaves you both with it. |
 
 ## Pip-Boy and map

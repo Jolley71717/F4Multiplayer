@@ -814,6 +814,42 @@ TEST("protocol: ActorDeath, ActorHealth, RefPickedUp round trip with both messag
 		REQUIRE(capped);
 		CHECK(capped->entries.size() == MAX_DAMAGE_ENTRIES);
 	}
+	// What a player's armor racks wear: each one's reference, its armor and that armor's mods; a bare one names none.
+	for (const auto type : { MT::kReportRackGear, MT::kRackGear }) {
+		const RackGears gears{ 4, { { RUNTIME_REF, { 0x000787D9, 0x000787DA }, { { 0x000787DA, 2, { { 0x0011E000, 1, 2 } } } } }, { RUNTIME_REF + 1, {}, {} } } };
+		const auto      packet = Encode(gears, type);
+		CHECK(PeekType(packet) == type);
+		const auto out = DecodeRackGears(packet);
+		REQUIRE(out);
+		CHECK(*out == gears);
+	}
+	{
+		const RackGears good{ 4, { { RUNTIME_REF, { 0x000787D9 }, {} } } };
+		const auto      reads = [](const RackGears& a_gears) { return DecodeRackGears(Encode(a_gears, MT::kRackGear)).has_value(); };
+		CHECK(reads(good));
+		CHECK(!reads({ 4, {} }));                                                                               // names nothing
+		CHECK(!reads({ 4, { { REF_A, { 0x000787D9 }, {} } } }));                                                // no rack a player built
+		CHECK(!reads({ 4, { { RUNTIME_REF, { 0x000787D9 }, {} }, { RUNTIME_REF, {}, {} } } }));                 // one rack twice
+		CHECK(!reads({ 4, { { RUNTIME_REF, { 0 }, {} } } }));                                                   // no item
+		CHECK(!reads({ 4, { { RUNTIME_REF, { 0x000787D9, 0x000787D9 }, {} } } }));                              // one item twice
+		auto packet = Encode(good, MT::kRackGear);
+		packet.push_back(0);  // a byte past the end
+		CHECK(!DecodeRackGears(packet));
+		packet = Encode(good, MT::kRackGear);
+		packet.pop_back();  // cut short
+		CHECK(!DecodeRackGears(packet));
+		packet = Encode(good, MT::kRackGear);
+		packet[Writer{ MT::kRackGear }.Data().size() + 4] = static_cast<std::uint8_t>(MAX_RACK_GEAR + 1);
+		CHECK(!DecodeRackGears(packet));
+		// More than a packet holds is left off by the sender, never sent as a count the reader refuses.
+		RackGears many{ 4, {} };
+		for (std::uint32_t i = 0; i < MAX_RACK_GEAR + 3; ++i) {
+			many.entries.push_back({ RUNTIME_REF + i, { 0x000787D9 }, {} });
+		}
+		const auto capped = DecodeRackGears(Encode(many, MT::kRackGear));
+		REQUIRE(capped);
+		CHECK(capped->entries.size() == MAX_RACK_GEAR);
+	}
 	// An assignment: a settler the session can name (a plugin's NPC, or a spawn) and the host's piece it is given.
 	for (const auto type : { MT::kReportWorkshopRequest, MT::kWorkshopRequest }) {
 		for (const auto settler : { REF_B, RUNTIME_REF + 7 }) {
