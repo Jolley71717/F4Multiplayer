@@ -213,7 +213,7 @@ host: choose *Stop hosting*, then *Host a session* again.
   server, the first player with it on decides. A mission that takes a player somewhere takes everyone along after a
   warning, wherever they are. The game's own quests are shared as they are without it. Mod authors
   can add a small text file for what can't be read off their scripts (`docs/COOP-RULES.md` in the repository).
-- `sQuests` (story): with `sStory = shared`, `safe` shares more quests with the story: the misc quests and Far Harbor's
+- `sQuests` (safe): with `sStory = shared`, `safe` shares more quests with the story: the misc quests and Far Harbor's
   and Nuka-World's own quests that play out the same in every game (Diamond City's and Goodneighbor's errands, the
   "talk to" pointers, Nuka-World's park quests), and the places' own quests that show no objective (a dungeon's
   events, the Castle's waves, the Prydwen's arrival). Whoever moves one on moves everyone along, and a joiner is caught
@@ -221,8 +221,8 @@ host: choose *Stop hosting*, then *Host a session* again.
   quests that turn a faction hostile or change who owns a settlement, survival mode's and your dog's, and quests that
   teleport you or your companion or deal with your own gear or rank stay each player's own. Your companion may still
   react to what a shared quest does, as to the story's quests, and a quest's reward item is given in each game.
-  `story` (the default) shares the story's quests only.
-  The F1 menu's *More quests* switch sets it. The dedicated server takes it as `--safe-quests`.
+  `story` shares the story's quests only. It was the default before 0.44.0, and a settings file from then keeps it.
+  The F1 menu's *More quests* switch sets it. The dedicated server takes `--story-quests` for `story`.
 - `sQuestModsLeftOut` (empty): with `bShareModQuests`, the quest mods to leave out, comma-separated plugin names. Each
   player keeps their own story of them. The host's, from the next session hosted.
 - `sIgnoredPlugins` (empty): plugins, comma-separated, that guests may have different. A guest is not told about
@@ -738,7 +738,7 @@ Each player's own, always:
 - Keys, notes, holotapes, bobbleheads and magazines: each of you collects your own.
 - A settlement's workbench storage (unless the host's `bSharedStorage` shares it), vendors, survival needs. A radio station
   plays the same for everyone who listens to it (the host's `bSharedRadio`), but who listens to what is each player's own.
-- Misc quests (unless the host sets `sQuests = safe`), and the radiant quests not listed above (the Castle's defense,
+- Misc quests (if the host sets `sQuests = story`), and the radiant quests not listed above (the Castle's defense,
   for example).
 - Attacks on a settlement a friend owns: each game runs its own (attacks on the host's settlements are the host's,
   `bSharedAttacks`).
@@ -793,7 +793,7 @@ welcome.
 
 ## Dedicated server (optional)
 
-`F4Multiplayer\F4MPServer.exe [--port 7779] [--max-players 4] [--password X] [--friendly-fire] [--own-story] [--safe-quests]` runs a server
+`F4Multiplayer\F4MPServer.exe [--port 7779] [--max-players 4] [--password X] [--friendly-fire] [--own-story] [--story-quests]` runs a server
 without playing (over UDP only). Everyone, including you, then joins by address, from the F1 menu or with
 `sServerAddress` in the ini (see [Joining by address](#joining-by-address-without-steam-friends-on-a-lan-or-over-a-vpn)).
 Its connections are encrypted as a host's are, so players and the server all need 0.36.0 or newer.
