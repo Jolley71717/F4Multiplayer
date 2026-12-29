@@ -171,7 +171,8 @@ The owner starts a vet from the `vet-runner` branch, with main's commit put ther
 `git push --force origin origin/main:refs/heads/vet-runner`, then
 `gh workflow run vet.yml --ref vet-runner -f pr=<number> -f sha=<head commit>`. The vet refuses any other branch, and
 refuses when its workflow or scripts differ from main's. A cache written by the pull request's code then lands in
-`vet-runner`'s scope, which no other branch reads.
+`vet-runner`'s scope, which no other branch reads. Only `build.yml`'s build of main's own commit writes to main's scope,
+which every branch reads, and the vet checks that.
 
 Nothing committed in binary form is shipped: whatever a release holds is built from source by the project's own
 workflows. Commit the sources and the script that builds them, not the build. A change that needs a new tool or
