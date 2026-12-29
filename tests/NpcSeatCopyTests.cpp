@@ -132,6 +132,21 @@ TEST("npc seat copies: one getting up already is out of its seat, a seat on an a
 	CHECK(copies.Step(REF, copy, START) == NpcSeatRules::Act::kEnter);
 }
 
+TEST("npc seat copies: furniture with no room is given back by who isn't in it, and by our copy lying there against its owner's word")
+{
+	using NpcSeatCopy::RoomFrom;
+	using enum NpcSeatCopy::Room;
+	CHECK(RoomFrom({ .gone = true, .inIt = true }) == kFree);  // a copy taken out for a save or a load as it lay there
+	CHECK(RoomFrom({ .up = true }) == kFree);                  // up and elsewhere: a marker left behind
+	CHECK(RoomFrom({}) == kLeave);                             // getting in or out of something: not touched
+	CHECK(RoomFrom({ .inIt = true }) == kLeave);               // a friend's stand-in, or an NPC of our own game
+	CHECK(RoomFrom({ .inIt = true, .mirrored = true }) == kStandUp);
+	CHECK(RoomFrom({ .up = true, .mirrored = true }) == kFree);
+	// Our player's place is never taken, whatever else is read of them.
+	CHECK(RoomFrom({ .player = true, .gone = true, .up = true }) == kLeave);
+	CHECK(RoomFrom({ .player = true, .inIt = true, .mirrored = true }) == kLeave);
+}
+
 TEST("npc seat copies: only the seat's own hold is let go of")
 {
 	using enum StandInSeat::Act;

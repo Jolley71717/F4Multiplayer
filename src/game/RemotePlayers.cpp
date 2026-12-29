@@ -2082,10 +2082,10 @@ namespace RemotePlayers
 				a_player.seatTryLogged = facts.tries;
 				const auto sit = static_cast<std::int32_t>(a_actor->DoGetSitSleepState());
 				const auto base = target->GetObjectReference();
-				REX::INFO("RemotePlayers: player {} stand-in {:08X} is not in furniture {:08X} (base {:08X}, {}) {:.1f} s after try {} of {} by {}: sit state {}, {}{}", a_player.id,
+				REX::INFO("RemotePlayers: player {} stand-in {:08X} is not in furniture {:08X} (base {:08X}, {}) {:.1f} s after try {} of {} by {}: sit state {}, {}{}; {}", a_player.id,
 					a_actor->GetFormID(), target->GetFormID(), base ? base->GetFormID() : 0, Seats::Classes(base), std::chrono::duration<float>(facts.sinceTried).count(), facts.tries,
 					StandInSeat::MAX_TRIES, StandInSeat::SnapNext(facts.tries - 1) ? "SnapIntoInteraction" : "activation", sit, StandInSeat::EntryStopped(sit),
-					in ? std::format(" (in {:08X})", in->GetFormID()) : std::string{});
+					in ? std::format(" (in {:08X})", in->GetFormID()) : std::string{}, Seats::UsersOf(target.get()));
 			}
 
 			switch (StandInSeat::Choose(facts)) {
@@ -2103,6 +2103,9 @@ namespace RemotePlayers
 				return false;
 			case StandInSeat::Act::kEnter:
 				{
+					if (const auto room = Seats::MakeRoom(target.get()); !room.empty()) {
+						REX::INFO("RemotePlayers: furniture {:08X} had no room for player {}'s stand-in {:08X}: {}", target->GetFormID(), a_player.id, a_actor->GetFormID(), room);
+					}
 					const auto way = StandInSeat::SnapNext(a_player.seatTries) ? Puppets::Entry::kSnap : Puppets::Entry::kActivate;
 					++a_player.seatTries;
 					a_player.seatTriedAt = a_played;
@@ -2111,7 +2114,7 @@ namespace RemotePlayers
 					a_player.seatHeld = true;
 					const auto base = target->GetObjectReference();
 					REX::INFO("RemotePlayers: player {} uses furniture {:08X} (base {:08X}, theirs {:08X}); stand-in {:08X} sent in by {} (try {} of {}{})", a_player.id, target->GetFormID(), base ? base->GetFormID() : 0,
-						a_player.seat->ref, a_actor->GetFormID(), way == Puppets::Entry::kSnap ? "SnapIntoInteraction" : "activation", a_player.seatTries, StandInSeat::MAX_TRIES, asked ? "" : ", could not be asked");
+						a_player.seat->ref, a_actor->GetFormID(), way == Puppets::Entry::kSnap ? "SnapIntoInteraction" : "activation", a_player.seatTries, StandInSeat::MAX_TRIES, asked ? "" : ", refused at once");
 					return true;
 				}
 			case StandInSeat::Act::kHold:

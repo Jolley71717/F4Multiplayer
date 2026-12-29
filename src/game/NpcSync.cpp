@@ -1677,6 +1677,15 @@ namespace NpcSync
 			RenewSeat(a_id, a_owner);
 		}
 
+		// A copy of an NPC another game runs, in furniture here though its owner told of no seat, and nothing else of this game's
+		// has it: it lay down by its own AI (after a load, before its owner's states came).
+		bool LiesAgainstWord(RE::Actor* a_user)
+		{
+			const auto it = std::ranges::find_if(mirrors, [&](const auto& a_entry) { return a_entry.second.registered == a_user; });
+			return it != mirrors.end() && Puppets::IsRegistered(a_user) && !seatCopies.SeatOf(it->first) && !seatOwnerSince.contains(it->first) &&
+			       it->first != talkingTo && !a_user->GetCurrentScene() && !Puppets::IsHeld(a_user) && !a_user->IsDead(false) && !Puppets::IsNpcDown(a_user);
+		}
+
 		// Puts our copy in the furniture its owner's game told of, holds it there, and stands it up as theirs gets up
 		// (NpcSeatRules::Copies). a_latest: their last state of it.
 		void StepSeat(std::uint32_t a_id, std::uint32_t a_owner, RE::Actor* a_actor, Mirror& a_mirror, const Protocol::ActorState& a_latest, Clock::time_point a_now, ArmorFrames::PlayTime a_played)
@@ -1733,8 +1742,8 @@ namespace NpcSync
 			const StandInSeat::Facts progress{ .found = copy.found, .inTarget = copy.inTarget, .tries = work.tries, .sinceTried = a_played - work.triedAt };
 			if (StandInSeat::ProgressDue(progress, work.triesLogged)) {
 				work.triesLogged = work.tries;
-				REX::INFO("NpcSync: our copy {:08X} is not in furniture {:08X} ({}) after try {} of {}: sit state {}, {}", a_actor->GetFormID(), target->GetFormID(),
-					Seats::Classes(target->GetObjectReference()), work.tries, StandInSeat::MAX_TRIES, sit, StandInSeat::EntryStopped(sit));
+				REX::INFO("NpcSync: our copy {:08X} is not in furniture {:08X} ({}) after try {} of {}: sit state {}, {}; {}", a_actor->GetFormID(), target->GetFormID(),
+					Seats::Classes(target->GetObjectReference()), work.tries, StandInSeat::MAX_TRIES, sit, StandInSeat::EntryStopped(sit), Seats::UsersOf(target.get()));
 			}
 
 			const auto act = seatCopies.Step(a_id, copy, Clock::time_point{ a_played.time_since_epoch() });
@@ -1764,6 +1773,9 @@ namespace NpcSync
 				break;
 			case NpcSeatRules::Act::kEnter:
 				{
+					if (const auto room = Seats::MakeRoom(target.get(), LiesAgainstWord); !room.empty()) {
+						REX::INFO("NpcSync: furniture {:08X} had no room for our copy {:08X}: {}", target->GetFormID(), a_actor->GetFormID(), room);
+					}
 					const auto way = seatCopies.Snap(a_id) ? Puppets::Entry::kSnap : Puppets::Entry::kActivate;
 					++work.tries;
 					work.triedAt = a_played;
@@ -1773,7 +1785,7 @@ namespace NpcSync
 					if (MoveSync::Loggable(seatsEntered + seatsMissed + 1) || work.tries > 1) {
 						REX::INFO("NpcSync: {:08X} sits in player {}'s game; our copy {:08X} sent into furniture {:08X} (theirs {:08X}) by {} (try {} of {}{})", a_id, a_owner, a_actor->GetFormID(),
 							target->GetFormID(), told->ref, way == Puppets::Entry::kSnap ? "SnapIntoInteraction" : "activation", work.tries, StandInSeat::MAX_TRIES,
-							asked ? "" : ", could not be asked");
+							asked ? "" : ", refused at once");
 					}
 					break;
 				}

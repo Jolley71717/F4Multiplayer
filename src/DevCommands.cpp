@@ -3681,7 +3681,7 @@ namespace DevCommands
 				const bool ai = has("ai");
 				const auto way = has("activate") ? Puppets::Entry::kActivate : Puppets::Entry::kSnap;
 				if (!Puppets::Enter(actor, furniture, way)) {
-					return "error: could not ask (no script object, or activation is only for plain furniture)";
+					return "error: refused at once (no 3D, no free place, or activation is only for plain furniture)";
 				}
 				if (ai) {
 					Puppets::AllowAI(actor, std::chrono::duration_cast<std::chrono::milliseconds>(StandInSeat::ENTRY_WAIT));
@@ -3904,15 +3904,18 @@ namespace DevCommands
 				return "error: at most 2 bool arguments";
 			}
 
+			// Names that end: the game's string is made from the pointer alone, so a word of the line would run on to the line's
+			// end ("Actor IsDisabled").
+			const std::string script{ args[1] }, function{ args[2] };
 			// The handle type must match the object's real script type.
 			const auto call = [&](auto* a_object) {
 				switch (bools.size()) {
 				case 0:
-					return Papyrus::CallMethod(a_object, args[1], args[2], true);
+					return Papyrus::CallMethod(a_object, script, function, true);
 				case 1:
-					return Papyrus::CallMethod(a_object, args[1], args[2], true, static_cast<bool>(bools[0]));
+					return Papyrus::CallMethod(a_object, script, function, true, static_cast<bool>(bools[0]));
 				default:
-					return Papyrus::CallMethod(a_object, args[1], args[2], true, static_cast<bool>(bools[0]), static_cast<bool>(bools[1]));
+					return Papyrus::CallMethod(a_object, script, function, true, static_cast<bool>(bools[0]), static_cast<bool>(bools[1]));
 				}
 			};
 
