@@ -543,7 +543,7 @@ namespace ContainerLedger
 				return;
 			}
 			dups.Foreign(change.change);
-			if (Protocol::IsValid(change.change)) {
+			if (Protocol::IsValid(change.change) || (change.playerId == 0 && Protocol::IsHandOver(change.change))) {
 				a_apply(change);
 			}
 		}

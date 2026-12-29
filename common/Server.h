@@ -162,6 +162,15 @@ public:
 		// them in the first moments (UNDONE_FOR) is no news and must not push the quest forward again.
 		std::set<std::pair<std::uint32_t, std::uint32_t>> undoneStages;
 
+		// The one pile of shared storage (rules.sharedStorage; common/StoragePile.h): friends' stashes go into the host's
+		// containers, and each one's share comes back. Off, shared storage is as it was: a friend's stash is set aside while they
+		// view. Off here until the game's half (src/game) does its part: the pile hands shares out, and a game that doesn't
+		// know them would lose its player's things. What a session file has of a pile is handed out either way.
+		bool storagePile = false;
+		// How long a friend who leaves, or a stop the host planned, waits for shares to be handed out; what isn't by then
+		// waits in the session as theirs. Tests shorten it.
+		std::chrono::milliseconds pileLeaveLimit{ 10000 };
+
 		// How often the session file is checked for changes to write. Tests shorten it.
 		std::chrono::milliseconds saveInterval{ 15000 };
 
@@ -197,6 +206,12 @@ public:
 	// host's own game, in this process, puts in its hello's proof to its own server over this machine's loopback. Empty on
 	// a dedicated server or before Start. Set before the server thread starts, read-only while it runs. Never logged.
 	[[nodiscard]] std::span<const std::uint8_t> HostToken() const;
+
+	// The host is about to stop the session: every friend here is handed their share of the one pile and let go, as if they left
+	// (Protocol::Goodbye), within Options::pileLeaveLimit. HandedOut is true once that is over; then Stop. A Stop without it loses
+	// nothing: the shares wait in the session file. Any thread.
+	void HandOut() { handOutAsked = true; }
+	[[nodiscard]] bool HandedOut() const { return handedOut; }
 
 	// Writes the session file on the server thread's next tick, changed or not (the host's game is saving:
 	// the file is then never older than the host's save). Any thread.
@@ -371,6 +386,8 @@ private:
 	std::atomic<bool>                             running{ false };
 	std::atomic<bool>                             stopRequested{ false };
 	std::atomic<bool>                             saveRequested{ false };
+	std::atomic<bool>                             handOutAsked{ false };
+	std::atomic<bool>                             handedOut{ false };
 	ClockControl                                  testClock;
 	std::mutex                                    consoleMutex;
 	std::vector<std::string>                      consoleLines;

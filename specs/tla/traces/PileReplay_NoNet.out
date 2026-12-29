@@ -1,0 +1,54 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 118 and seed -6517064462923098584 with 4 workers on 12 cores with 2731MB heap and 64MB offheap memory [pid: 79112] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~/git/F4Multiplayer-storage-pile/specs/tla/PileReplay.tla
+Parsing file /tmp/Integers.tla
+Parsing file /tmp/Sequences.tla
+Parsing file /tmp/FiniteSets.tla
+Parsing file /tmp/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module PileReplay
+Starting... (2026-12-28 21:07:21)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-28 21:07:21.
+Error: Invariant SameChest is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ share = (a :> 0)
+/\ chest = 1
+/\ net = 0
+/\ used = (a :> 0)
+/\ saves = {[chest |-> 1, net |-> 0, at |-> 0]}
+/\ log = <<>>
+
+State 2: <Next line 46, col 12 to line 46, col 103 of module PileReplay>
+/\ share = (a :> 1)
+/\ chest = 2
+/\ net = 1
+/\ used = (a :> 0)
+/\ saves = {[chest |-> 1, net |-> 0, at |-> 0]}
+/\ log = <<[k |-> "in", w |-> a, d |-> 1, on |-> TRUE]>>
+
+State 3: <Save line 45, col 9 to line 45, col 126 of module PileReplay>
+/\ share = (a :> 1)
+/\ chest = 2
+/\ net = 1
+/\ used = (a :> 0)
+/\ saves = {[chest |-> 1, net |-> 0, at |-> 0], [chest |-> 2, net |-> 1, at |-> 1]}
+/\ log = <<[k |-> "in", w |-> a, d |-> 1, on |-> TRUE]>>
+
+State 4: <Next line 46, col 12 to line 46, col 103 of module PileReplay>
+/\ share = (a :> 0)
+/\ chest = 1
+/\ net = 0
+/\ used = (a :> 0)
+/\ saves = {[chest |-> 1, net |-> 0, at |-> 0], [chest |-> 2, net |-> 1, at |-> 1]}
+/\ log = << [k |-> "in", w |-> a, d |-> 1, on |-> FALSE],
+   [k |-> "back", w |-> a, d |-> -1, on |-> FALSE] >>
+
+412 states generated, 368 distinct states found, 293 states left on queue.
+The depth of the complete state graph search is 6.
+The average outdegree of the complete state graph is 5 (minimum is 3, the maximum 6 and the 95th percentile is 6).
+Finished in 00s at (2026-12-28 21:07:21)

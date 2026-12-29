@@ -1127,9 +1127,43 @@ namespace FormTranslate
 			// name is left out (it never went out in the first place: Storage::Unsent undid it).
 			Apply<StorageSettle>(a_packet, ctx, DecodeStorageSettle, [&](StorageSettle& m) {
 				ctx.Entries(m.late, [&](ContainerChange& a_change) { return ctx.Change(a_change); });
+				ctx.Entries(m.debts, [&](StorageSettle::Debt& a_debt) { return ctx.Key(a_debt.container) && ctx.Key(a_debt.item); });
 				return true;
 			}, plain);
 			break;
+		case MessageType::kPileTotals:
+			// (An item our game can't name was never in a stash of ours, nor went into a container of ours.)
+			Apply<PileTotals>(a_packet, ctx, DecodePileTotals, [&](PileTotals& m) {
+				ctx.Entries(m.entries, [&](PileTotals::Entry& a_entry) { return ctx.Key(a_entry.container) && ctx.Key(a_entry.item); });
+				return true;
+			}, plain);
+			break;
+		case MessageType::kReportStash:
+			// (An item the session can't name stays its player's own: StorageView::Client never sends one.)
+			Apply<StashReport>(a_packet, ctx, DecodeStashReport, [&](StashReport& m) {
+				if (!ctx.Key(m.container)) {
+					return false;
+				}
+				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return ctx.Key(a_stack.item); });
+				return !m.stacks.empty();
+			}, plain);
+			break;
+		case MessageType::kStashRefused:
+			Apply<StashRefusal>(a_packet, ctx, DecodeStashRefusal, [&](StashRefusal& m) {
+				if (!ctx.Key(m.container)) {
+					return false;
+				}
+				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return ctx.Key(a_stack.item); });
+				return true;
+			}, plain);
+			break;
+		case MessageType::kPileMarks:
+		case MessageType::kReportPileDone:
+		case MessageType::kLeaving:
+		case MessageType::kGoodbye:
+		case MessageType::kPileBook:     // (the session file's: in the session's own numbering)
+		case MessageType::kPileRecords:
+			break;  // counts and numbers
 		case MessageType::kStorageCaughtUp:
 		case MessageType::kStorageReversals:
 			break;  // counts and numbers

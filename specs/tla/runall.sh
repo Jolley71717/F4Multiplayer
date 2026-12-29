@@ -27,7 +27,7 @@ while read -r cfg spec minutes expect inv rest <&3; do
 	code=$?
 	seconds=$(( $(date +%s) - start ))
 	out="traces/$name.out"
-	violated="$(sed -nE 's/^Error: Invariant ([A-Za-z0-9_]+) is violated.*/\1/p' "$out" | head -n 1)"
+	violated="$(sed -nE 's/^Error: (Invariant|Action property) ([A-Za-z0-9_]+) is violated.*/\2/p' "$out" | head -n 1)"
 	if [ -n "$violated" ]; then
 		got="violates $violated"
 	elif grep -q 'No error has been found' "$out"; then

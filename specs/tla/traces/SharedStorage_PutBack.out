@@ -1,26 +1,26 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 128 and seed 3756242256600986984 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 37685] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file ~/git/F4Multiplayer-storage-faults/specs/tla/SharedStorage.tla
-Parsing file /tmp/Integers.tla
-Parsing file /tmp/Sequences.tla
-Parsing file /tmp/FiniteSets.tla
-Parsing file /tmp/TLC.tla
-Parsing file /tmp/Naturals.tla
+Running breadth-first search Model-Checking with fp 116 and seed -8904584532317020464 with 4 workers on 12 cores with 3641MB heap and 64MB offheap memory [pid: 89379] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~/git/F4Multiplayer-storage-pile/specs/tla/SharedStorage.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Integers.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Sequences.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/FiniteSets.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/TLC.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module Integers
 Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module SharedStorage
-Starting... (2026-12-28 16:06:38)
+Starting... (2026-12-29 00:08:45)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 16:06:39.
+Finished computing initial states: 1 distinct state generated at 2026-12-29 00:08:45.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
   calculated (optimistic):  val = 2.7E-10
-  based on the actual fingerprints:  val = 5.6E-11
+  based on the actual fingerprints:  val = 4.8E-10
 157187 states generated, 43147 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 30.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 5 and the 95th percentile is 3).
-Finished in 02s at (2026-12-28 16:06:41)
+Finished in 02s at (2026-12-29 00:08:47)
