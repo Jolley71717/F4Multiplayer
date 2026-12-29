@@ -10505,9 +10505,17 @@ once it is met. Before that each game showed its own count, so at the host's San
 
 The goals are read from the running quests' own scripts (a `WorkshopObjectives` array of the game's structs, the workbench by
 the `Alias_Workshop` or `Workshop` property), so another mod's quest is one too. A goal that names no done stage is left alone:
-the script's struct reads 0 for a missing one, and none of the game's own goals has stage 0. Limits: a goal whose target is worked out
-in play from the game's own settlement (the Minutemen's food, water and power jobs, told by a target that isn't the
-plugin's) keeps each game's own percent at the host's settlement, since the host's target isn't told. The happiness of
+the script's struct reads 0 for a missing one, and none of the game's own goals has stage 0.
+
+The Minutemen's food, water and power jobs (MinRadiantOwned06 and 07) have a target each game works out from its own settlement
+when the job starts (`StartupCustom`: the rating then, plus what is missing). The host's count can't be held against a friend's
+target, and count over target isn't what the host reads either: the script starts the percent at 0 with the count already near the
+target. So the host's game tells the percent it shows with the settlement's figures (`BenchFigures::foodJob`, `waterJob`,
+`powerJob`), and a friend's game shows that. The food and the water job are two goals of one quest with the same three globals:
+the one whose start stage is done is looked at, and of two the one the host tells.
+
+Limits: without the host's figures (the shared workshop off, or a settlement that isn't the host's) such a job keeps each game's
+own percent, but for what friends' pieces add. A friend's own game can still meet such a job by its own, lower target. The happiness of
 Nuka-World's outposts isn't a count of pieces and shows no percent. A game whose own save has enough pieces at the host's settlement still
 meets the goal for everyone. Dev command `goals` (`own` is this game's rating, `friends` what friends' pieces add, `session` the count gone by). The rig plan is
 tools/rig/plans/1106.plan. On the rig (2026-12-22) both games read the same percent with the shared workshop on. With it off
@@ -10617,7 +10625,8 @@ Message: `kReportBenchNumbers` 192 (the host's game to the server), `kBenchNumbe
 (u8; 0: forget every workbench's figures; at most 64), then per entry the workbench (u32, a plugin's or the game's own
 reference, never a runtime one), flags (u8: bit 0 the host's settlement; bits 1-5 the figure its bar shows short: food,
 water, defense, beds, power), power made, power in use, food, water, defense, beds and people (u16 each), happiness
-and the happiness it is heading for (u8 each, 0 to 100). An entry without bit 0 says the settlement is not the host's
+and the happiness it is heading for (u8 each, 0 to 100), and the food, water and power job open there (u8 each: 0 none, else
+the percent the host's game shows of it plus 1, at most 101). An entry without bit 0 says the settlement is not the host's
 (any more): its figures are 0 and it is forgotten. Protocol 74.
 
 Dev: `wsnumbers [<bench>]` (this game's role, the hooks, the counters, and for that workbench or the open one: the

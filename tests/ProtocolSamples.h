@@ -531,7 +531,7 @@ namespace ProtocolSamples
 			s.push_back({ "SettlementOwner(forget)", Encode(SettlementOwner{ 0, false }, type), D(DecodeSettlementOwner) });
 		}
 		for (const auto type : { MT::kReportBenchNumbers, MT::kBenchNumbers }) {
-			s.push_back({ "BenchNumbers", Encode(BenchNumbers{ { BenchFigures{ REF_A, BenchFigures::kHosts | BenchFigures::kFoodShort, 5, 3, 2, 6, 8, 2, 3, 55, 50 }, BenchFigures{ .bench = REF_B } } }, type), D(DecodeBenchNumbers) });
+			s.push_back({ "BenchNumbers", Encode(BenchNumbers{ { BenchFigures{ REF_A, BenchFigures::kHosts | BenchFigures::kFoodShort, 5, 3, 2, 6, 8, 2, 3, 55, 50, 81, 0, 1 }, BenchFigures{ .bench = REF_B } } }, type), D(DecodeBenchNumbers) });
 			s.push_back({ "BenchNumbers(forget)", Encode(BenchNumbers{}, type), D(DecodeBenchNumbers) });
 		}
 		for (const auto type : { MT::kReportTakenPieces, MT::kTakenPieces }) {

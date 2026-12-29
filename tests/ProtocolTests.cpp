@@ -6,6 +6,7 @@
 #include "WelcomeGate.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <format>
@@ -2452,13 +2453,13 @@ TEST("protocol: a settlement attack and the host's word on a settlement round tr
 
 TEST("protocol: the host's settlement figures round-trip both ways, and a malformed list is rejected")
 {
-	const BenchFigures built{ REF_A, BenchFigures::kHosts | BenchFigures::kFoodShort | BenchFigures::kPowerShort, 5, 9, 2, 6, 8, 2, 3, 55, 50 };
-	const BenchFigures most{ REF_B, BenchFigures::kAllFlags, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 100, 100 };
+	const BenchFigures built{ REF_A, BenchFigures::kHosts | BenchFigures::kFoodShort | BenchFigures::kPowerShort, 5, 9, 2, 6, 8, 2, 3, 55, 50, 1, 0, 81 };
+	const BenchFigures most{ REF_B, BenchFigures::kAllFlags, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 100, 100, BenchFigures::MAX_JOB, BenchFigures::MAX_JOB, BenchFigures::MAX_JOB };
 	const BenchFigures notOurs{ .bench = 0x0006F5C5 };
 	for (const auto& word : { BenchNumbers{ { built, most, notOurs } }, BenchNumbers{ { notOurs } }, BenchNumbers{} }) {
 		for (const auto type : { MT::kReportBenchNumbers, MT::kBenchNumbers }) {
 			const auto packet = Encode(word, type);
-			CHECK(packet.size() == 2 + word.benches.size() * 21);  // the type, the count, 21 bytes a settlement
+			CHECK(packet.size() == 2 + word.benches.size() * 24);  // the type, the count, 24 bytes a settlement
 			const auto back = DecodeBenchNumbers(packet);
 			REQUIRE(back);
 			CHECK(*back == word);
@@ -2477,8 +2478,9 @@ TEST("protocol: the host's settlement figures round-trip both ways, and a malfor
 		over.U8(static_cast<std::uint8_t>(MAX_BENCH_NUMBERS + 1));
 		CHECK(!DecodeBenchNumbers(over.Data()));
 	}
-	// One entry by hand: the workbench, the flags, seven counts, happiness and where it is heading.
-	const auto entry = [](std::uint32_t a_bench, std::uint8_t a_flags, std::uint16_t a_food, std::uint8_t a_happiness, std::uint8_t a_target, std::uint8_t a_count = 1) {
+	// One entry by hand: the workbench, the flags, seven counts, happiness and where it is heading, and the three jobs.
+	const auto entry = [](std::uint32_t a_bench, std::uint8_t a_flags, std::uint16_t a_food, std::uint8_t a_happiness, std::uint8_t a_target, std::uint8_t a_count = 1,
+						   std::array<std::uint8_t, 3> a_jobs = {}) {
 		Writer w{ MT::kReportBenchNumbers };
 		w.U8(a_count);
 		w.U32(a_bench);
@@ -2492,8 +2494,19 @@ TEST("protocol: the host's settlement figures round-trip both ways, and a malfor
 		w.U16(0);
 		w.U8(a_happiness);
 		w.U8(a_target);
+		for (const auto job : a_jobs) {
+			w.U8(job);
+		}
 		return w;
 	};
+	for (std::size_t job = 0; job < 3; ++job) {
+		std::array<std::uint8_t, 3> jobs{};
+		jobs[job] = BenchFigures::MAX_JOB;
+		CHECK(DecodeBenchNumbers(entry(REF_A, BenchFigures::kHosts, 4, 60, 70, 1, jobs).Data()));
+		CHECK(!DecodeBenchNumbers(entry(REF_A, 0, 0, 0, 0, 1, jobs).Data()));  // not the host's: no job either
+		jobs[job] = BenchFigures::MAX_JOB + 1;
+		CHECK(!DecodeBenchNumbers(entry(REF_A, BenchFigures::kHosts, 4, 60, 70, 1, jobs).Data()));
+	}
 	CHECK(DecodeBenchNumbers(entry(REF_A, BenchFigures::kHosts, 4, 60, 70).Data()));
 	CHECK(!DecodeBenchNumbers(entry(0, BenchFigures::kHosts, 4, 60, 70).Data()));           // no workbench
 	CHECK(!DecodeBenchNumbers(entry(0xFF000123, BenchFigures::kHosts, 4, 60, 70).Data()));  // a runtime reference is no settlement
