@@ -190,14 +190,14 @@ namespace SettlementGoals
 			if (!handler) {
 				return out;
 			}
-			std::size_t fresh = 0;
+			GoalCounts::NewQuests fresh{ NEW_QUESTS_A_LOOK };
 			for (const auto quest : handler->GetFormArray<RE::TESQuest>()) {
 				if (!quest || (quest->data.flags & StageLog::QUEST_RUNNING) == 0) {
 					continue;
 				}
 				const auto id = quest->GetFormID();
 				const bool known = with.contains(id);
-				if (!known && (without.contains(id) || fresh >= NEW_QUESTS_A_LOOK)) {
+				if (!known && (without.contains(id) || !fresh.Room())) {
 					continue;
 				}
 				const auto before = out.size();
@@ -205,7 +205,7 @@ namespace SettlementGoals
 				if (known) {
 					continue;
 				}
-				++fresh;
+				fresh.Read(bound);
 				if (out.size() > before) {
 					with.insert(id);
 				} else if (bound) {

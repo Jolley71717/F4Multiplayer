@@ -18,6 +18,7 @@
 #include <initializer_list>
 #include <map>
 #include <optional>
+#include <vector>
 
 namespace
 {
@@ -617,4 +618,30 @@ TEST("settlement goals: a goal whose script names no done stage is left alone")
 	CHECK(!GoalCounts::HasDoneStage(0));    // what a struct reads for a stage left out
 	CHECK(!GoalCounts::HasDoneStage(-1));
 	CHECK(!GoalCounts::HasDoneStage(0x1'0000));
+}
+
+TEST("settlement goals: running quests without a script never keep a later one from being read")
+{
+	// As in the game: 76 running quests without a script, and some with one, come before the settlement jobs in its list.
+	std::vector<bool> bound(300, true);
+	for (std::size_t i = 0; i < 76; ++i) {
+		bound[i * 3] = false;
+	}
+	std::vector<bool> read(bound.size(), false);
+	int               looks = 0;
+	for (; looks < 10 && !read.back(); ++looks) {
+		GoalCounts::NewQuests fresh{ 64 };
+		int                   readNow = 0;
+		for (std::size_t i = 0; i < bound.size(); ++i) {
+			if (read[i] || !fresh.Room()) {
+				continue;
+			}
+			fresh.Read(bound[i]);
+			read[i] = bound[i];  // one without a script is asked again at the next look
+			readNow += bound[i] ? 1 : 0;
+		}
+		CHECK(readNow <= 64);
+	}
+	CHECK(read.back());
+	CHECK(looks == 4);  // 224 with a script, 64 a look
 }

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -160,6 +161,27 @@ namespace GoalCounts
 	// quest, with the same globals; the script starts one): the highest, the first of equals. a_told: the host tells a job of
 	// its kind there.
 	[[nodiscard]] constexpr int Rank(bool a_started, bool a_told) { return !a_started ? 0 : a_told ? 2 : 1; }
+
+	// How many running quests a look reads for goals for the first time. Only one with its scripts bound counts, as it is read once
+	// and kept: a quest without a script comes up again at every look, and the game runs about a hundred of them, so counting those
+	// left the ones after them (the settlement jobs) unread for good.
+	class NewQuests
+	{
+	public:
+		constexpr explicit NewQuests(std::size_t a_most) : left(a_most) {}
+
+		[[nodiscard]] constexpr bool Room() const { return left > 0; }
+
+		constexpr void Read(bool a_bound)
+		{
+			if (a_bound && left > 0) {
+				--left;
+			}
+		}
+
+	private:
+		std::size_t left;
+	};
 
 	// A goal without a done stage of its own is left alone: a script's struct reads 0 for a stage its author left out (none of
 	// the game's goals has stage 0), and stage 0 being done would read as the goal met.

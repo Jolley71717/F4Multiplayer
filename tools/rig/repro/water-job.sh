@@ -2,7 +2,7 @@
 # water-job.sh: the percent of a settlement's water job is the same in both games while the host builds the water.
 #
 # CLAIM    After each water pump the host builds, the friend reads the host's whole percent, and both read 100 once it is met.
-# SCENE    The Minutemen's water job (00161D1D, start stage 120, done stage 200) runs at the host's Sanctuary in both games, each
+# SCENE    The Minutemen's water job (00161D1D, start stage 120, done stage 200) runs at the Red Rocket in both games, each
 #          with a target of its own (the plan sets it up). The host builds pumps from workshop mode's own menu, with the keys (on a
 #          locked PC the pad stands in for them).
 # HAPPENED The host's own script counts each pump: its percent goes up by the pump, and its own game sets the done stage.
@@ -11,7 +11,7 @@
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 REPRO_YES_EXIT=1; run_cap 1200; need_session
-B=000250FE; Q=00161D1D; PUMP=${PUMP:-000DB83B}; SAVE=${SAVE:-F4MPRigGoals}; MAX=${MAX:-6}
+B=00054BAE; Q=00161D1D; PUMP=${PUMP:-000DB83B}; SAVE=${SAVE:-F4MPRigGoals}; MAX=${MAX:-6}
 goal() { dc "$1" goals | tr ';' '\n' | grep -E "^ ?$Q " | grep 'started=true' | grep -E "$ROW" | head -1; }
 pct() { local p; p=$(field "$(goal "$1")" percent); echo "${p%%.*}"; }
 job_done() { dc "$1" "stages $Q" | grep -qE 'done\([0-9]+\)=([0-9]+,)*200(,| |$)'; }
@@ -25,7 +25,7 @@ BUILT=""
 back() { ws_leave host; dc host "pad unplug" >/dev/null; }
 on_end back
 _ws_in host || ws_enter_real host $B || { dc host "pad button back 1800" >/dev/null; wait_for 8 _ws_in host; } || verdict VOID "neither the host's E ($ENTER_SAID) nor the pad's Back opened workshop mode"
-SPOTS=("-79100 90250" "-78950 89850" "-79600 90300" "-78700 90100" "-79300 90500" "-79750 90000")   # open ground north of the bench
+SPOTS=("-69600 81500" "-69200 81200" "-70000 81400" "-70400 81200" "-69000 80800" "-69900 80900")   # open ground by the station
 LAST=-1; n=0
 for spot in "${SPOTS[@]}"; do
 	[ $n -lt "$MAX" ] || break
