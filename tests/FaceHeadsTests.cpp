@@ -1,8 +1,11 @@
+#include "SourceTree.h"
 #include "Test.h"
 
 #include "game/FaceHeads.h"
 
+#include <filesystem>
 #include <limits>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -302,4 +305,45 @@ TEST("face heads: a friend's tint layer is made only on a template of its own cl
 	}
 	CHECK(!TintFits(3, TintClass::kTextureSet));
 	CHECK(!TintFits(static_cast<std::uint8_t>(TintClass::kOther), TintClass::kOther));
+}
+
+TEST("face heads: a player whose race a mod has swapped for a while keeps their own face at their friends'")
+{
+	constexpr std::uint32_t HUMAN = 0x00013746;
+	constexpr std::uint32_t FLYING = 0x05000F99;
+	CHECK(FaceHeads::OwnRace(HUMAN, HUMAN) == HUMAN);
+	// The flying race of Workshop Plus: the face stays the same, so nothing is sent again, into it or out of it.
+	CHECK(FaceHeads::OwnRace(FLYING, HUMAN) == HUMAN);
+	// A character made in a race of a mod: that one.
+	CHECK(FaceHeads::OwnRace(FLYING, FLYING) == FLYING);
+	// No race known from character creation: the one worn, and none at all stays none (no face is sent then).
+	CHECK(FaceHeads::OwnRace(HUMAN, 0) == HUMAN);
+	CHECK(FaceHeads::OwnRace(0, 0) == 0);
+}
+
+// CommonLibF4 reads the engine's list of a swapped race's head parts at a wrong address and with a wrong entry (Face::Read
+// says more): any call that gets there crashes the game of a player whose race a mod has swapped.
+TEST("face heads: nothing in the plugin reads the library's list of a swapped race's head parts")
+{
+	const auto root = SourceTree::Root();
+	CHECK(root.has_value());
+	if (!root) {
+		return;
+	}
+	std::size_t own = 0;
+	for (const auto& entry : std::filesystem::recursive_directory_iterator{ *root / "src" }) {
+		const auto extension = entry.path().extension();
+		if (!entry.is_regular_file() || (extension != ".cpp" && extension != ".h")) {
+			continue;
+		}
+		const auto code = SourceTree::CodeOnly(SourceTree::Read(entry.path()));
+		CHECK(code.find("UsingAlternateHeadPartList") == std::string::npos);
+		CHECK(code.find("GetAlternateHeadPartListMap") == std::string::npos);
+		// Its argument is true when none is given.
+		for (auto at = code.find("GetHeadParts("); at != std::string::npos; at = code.find("GetHeadParts(", at + 1)) {
+			CHECK(code.compare(at, 19, "GetHeadParts(false)") == 0);
+			++own;
+		}
+	}
+	CHECK(own > 0);
 }

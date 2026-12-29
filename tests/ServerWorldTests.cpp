@@ -1078,16 +1078,31 @@ TEST("server world: door states are relayed when they change, and the latest is 
 	CHECK(echoed[0].SameState(RS{ DOOR, RS::kYes, RS::kNo }));
 	CHECK(echoed[0].playerId == 0);
 
-	// No change: nothing to pass on, and no answer.
+	// No change: no answer. An unlock is passed on again (it may have locked in the others' games since), as its reporter's.
 	f.fake->Deliver(1, Door(DOOR, RS::kYes, RS::kNo));
 	f.fake->Deliver(1, Door(RUNTIME, RS::kYes, RS::kNo));
-	CHECK(Count(Received(f, 2), MT::kRefStateChanged) == 0);
+	states = Decoded(Received(f, 2), MT::kRefStateChanged, Protocol::DecodeRefState);
+	REQUIRE(states.size() == 1);
+	CHECK(states[0].SameState(RS{ DOOR, RS::kYes, RS::kNo }));
+	CHECK(states[0].playerId == 1);
 	CHECK(Count(Received(f, 1), MT::kRefStateChanged) == 0);
 
 	f.fake->Deliver(2, Door(DOOR, RS::kNo, RS::kYes));
 	states = Decoded(Received(f, 1), MT::kRefStateChanged, Protocol::DecodeRefState);
 	REQUIRE(states.size() == 1);
 	CHECK(states[0].SameState(RS{ DOOR, RS::kNo, RS::kYes }));
+	Clear(f, { 1, 2 });
+
+	// A lock said again, or a thing with no lock, is nothing to pass on.
+	f.fake->Deliver(2, Door(DOOR, RS::kNo, RS::kYes));
+	CHECK(Count(Received(f, 1), MT::kRefStateChanged) == 0);
+	CHECK(Count(Received(f, 2), MT::kRefStateChanged) == 0);
+	f.fake->Deliver(1, Door(DOOR, RS::kYes, RS::kUnknown));
+	Clear(f, { 1, 2 });
+	f.fake->Deliver(1, Door(DOOR, RS::kYes, RS::kUnknown));
+	CHECK(Count(Received(f, 2), MT::kRefStateChanged) == 0);
+	f.fake->Deliver(2, Door(DOOR, RS::kNo, RS::kYes));
+	Clear(f, { 1, 2 });
 
 	JoinAs(f, 3, "Carol");
 	const auto world = WorldStates(Received(f, 3));
@@ -1612,6 +1627,78 @@ TEST("server world: two players shooting one raider leave it with whoever hit it
 	f.fake->Deliver(1, Claim(NPC, Reason::kInteract));
 	CHECK(HasOwner(Owners(Received(f, 1)), NPC, bob));
 	CHECK(Owners(Received(f, 2)).empty());
+}
+
+TEST("server world: nobody takes over an NPC its runner's player talks to, with a hit, a talk or a companion claim; once the talk is over they can")
+{
+	Server::Options options;
+	options.takeoverCooldown = 1000s;  // long, crossed with Fixture::Advance
+	Fixture    f{ options };
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, Claim(NPC));  // Alice's game runs Codsworth
+	Clear(f, { 1, 2 });
+
+	// Alice talks to him: her status names him. Past the cooldown, Bob's talk, hit or companion claim takes nothing: moved
+	// mid-conversation, his AI would start over in Bob's game, out of her conversation's scene.
+	const auto status = [&](std::uint32_t a_talkingTo) {
+		Protocol::PlayerStatus talk;
+		talk.talkingTo = a_talkingTo;
+		f.fake->Deliver(1, Protocol::Encode(talk, MT::kReportStatus));
+	};
+	f.Advance(1100s);
+	status(NPC);
+	Clear(f, { 1, 2 });
+	for (const auto reason : { Reason::kInteract, Reason::kCompanion }) {
+		f.fake->Deliver(2, Claim(NPC, reason));
+		CHECK(HasOwner(Owners(Received(f, 2)), NPC, alice));
+		CHECK(Owners(Received(f, 1)).empty());
+	}
+	CHECK(f.Logged(std::format("server: player {}'s takeover of {:08X} refused: player {}, whose game runs it, is talking to it", bob, NPC, alice)));
+
+	// A status not heard for a while (her game hung) holds nothing: Bob's claim takes it.
+	f.Advance(9s);
+	f.fake->Deliver(2, Claim(NPC, Reason::kInteract));
+	CHECK(HasOwner(Owners(Received(f, 1)), NPC, bob));
+	CHECK(HasOwner(Owners(Received(f, 2)), NPC, bob));
+}
+
+TEST("server world: a talk to another NPC holds nothing of this one")
+{
+	Server::Options options;
+	options.takeoverCooldown = 1000s;
+	Fixture    f{ options };
+	JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, Claim(NPC));
+	Clear(f, { 1, 2 });  // her claim handled before the clock moves on
+	f.Advance(1100s);
+	Protocol::PlayerStatus talk;
+	talk.talkingTo = NPC2;
+	f.fake->Deliver(1, Protocol::Encode(talk, MT::kReportStatus));
+	Clear(f, { 1, 2 });
+	f.fake->Deliver(2, Claim(NPC, Reason::kInteract));
+	CHECK(HasOwner(Owners(Received(f, 1)), NPC, bob));
+	CHECK(HasOwner(Owners(Received(f, 2)), NPC, bob));
+}
+
+TEST("server world: a companion claim takes an NPC over once its runner's player stops talking to it")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, Claim(NPC));
+	Clear(f, { 1, 2 });
+	Protocol::PlayerStatus talk;
+	talk.talkingTo = NPC;
+	f.fake->Deliver(1, Protocol::Encode(talk, MT::kReportStatus));
+	f.fake->Deliver(2, Claim(NPC, Reason::kCompanion));
+	CHECK(HasOwner(Owners(Received(f, 2)), NPC, alice));
+	talk.talkingTo = 0;
+	f.fake->Deliver(1, Protocol::Encode(talk, MT::kReportStatus));
+	Clear(f, { 1, 2 });
+	f.fake->Deliver(2, Claim(NPC, Reason::kCompanion));
+	CHECK(HasOwner(Owners(Received(f, 1)), NPC, bob));
 }
 
 TEST("server world: an NPC's health is said by the game that runs it; the last word of the game that ran it before a takeover never sets it back")
@@ -2181,6 +2268,42 @@ TEST("server world: a help-up reaches only a player whose game says they are dow
 	REQUIRE(revived.size() == 1);
 	CHECK(revived[0].playerId == alice);
 	CHECK(f.LoggedSoon(std::format("refused player {}'s help-up from far away", mallory)));
+}
+
+TEST("server world: a friend aboard the same flight helps up a player whose own game flies it thousands of units away")
+{
+	Fixture    f;
+	const auto alice = JoinAs(f, 1, "Alice");
+	const auto bob = JoinAs(f, 2, "Bob");
+	f.fake->Deliver(1, StateAt(1, 401.0f, 0.0f));
+	f.fake->Deliver(2, StateAt(1, -7290.0f, 0.0f));
+	const auto rides = [&](PeerId a_key, std::uint32_t a_vehicle, std::uint16_t a_alias, Protocol::RideSeat a_seat) {
+		Protocol::Ride ride;
+		ride.seat = a_seat;
+		if (a_seat != Protocol::RideSeat::kNone) {
+			ride.vehicle = a_vehicle, ride.quest = 0x05D3DE, ride.alias = a_alias;
+		}
+		f.fake->Deliver(a_key, Protocol::Encode(ride, MT::kReportRide));
+	};
+	Protocol::PlayerStatus status;
+	status.downed = true;
+	f.fake->Deliver(2, Protocol::Encode(status, MT::kReportStatus));
+	const auto helped = [&] {
+		Clear(f, { 1, 2 });
+		f.fake->Deliver(1, Protocol::Encode(Protocol::Revive{ bob }, MT::kRevive));
+		return Count(Received(f, 2), MT::kRevived);
+	};
+
+	CHECK(helped() == 0);  // no ride told: far apart
+	rides(2, 0xFFB07102, 7, Protocol::RideSeat::kPassenger);
+	CHECK(helped() == 0);  // only one of them rides
+	rides(1, 0xFFB07101, 8, Protocol::RideSeat::kGunner);
+	CHECK(helped() == 0);  // another flight
+	rides(1, 0xFFB07101, 7, Protocol::RideSeat::kGunner);
+	CHECK(helped() == 1);  // the same flight, each in their own game's bird
+	rides(1, 0, 0, Protocol::RideSeat::kNone);
+	CHECK(helped() == 0);  // got off
+	CHECK(f.LoggedSoon(std::format("refused player {}'s help-up from far away", alice)));
 }
 
 TEST("server world: a death another player reports is believed only near them, and near where another game ran the NPC")
@@ -3834,7 +3957,7 @@ TEST("server trust: an explosion is relayed near its reporter, reliably, with no
 	f.fake->Deliver(1, Explosion(600.0f, 300.0f));
 	Sync(f, 1);  // handled in order: by the answer to this, the explosion was handled too
 	auto sent = f.fake->TakeSent(2);
-	std::erase_if(sent, [](const auto& a_sent) { return a_sent.data.empty() || a_sent.data[0] != Type(MT::kExplosion); });
+	std::erase_if(sent, [](const auto& a_sent) { return Protocol::PeekType(a_sent.data) != MT::kExplosion; });
 	REQUIRE(sent.size() == 1);
 	CHECK(sent[0].reliable);
 }
@@ -4509,7 +4632,7 @@ namespace
 			a_f, a_watcher,
 			[&](const Packets& a_packets) {
 				for (const auto& packet : a_packets) {
-					if (packet[0] == Type(MT::kPlayerStates)) {
+					if (Protocol::PeekType(packet) == MT::kPlayerStates) {
 						Note(a_heard, packet);
 					}
 				}
@@ -4566,13 +4689,13 @@ namespace
 		void Handle(const Packets& a_packets)
 		{
 			for (const auto& packet : a_packets) {
-				if (packet[0] == Type(MT::kPlayerStates)) {
+				if (Protocol::PeekType(packet) == MT::kPlayerStates) {
 					Note(heard, packet);
-				} else if (packet[0] == Type(MT::kActorDied)) {
+				} else if (Protocol::PeekType(packet) == MT::kActorDied) {
 					const auto death = Protocol::DecodeActorDeath(packet);
 					REQUIRE(death);
 					Take(death->refId, book.Received(*death, now));
-				} else if (packet[0] == Type(MT::kWorldState)) {
+				} else if (Protocol::PeekType(packet) == MT::kWorldState) {
 					const auto world = Protocol::DecodeWorldState(packet);
 					REQUIRE(world);
 					for (const auto ref : world->deadActors) {
@@ -4773,7 +4896,7 @@ namespace
 		void Handle(const Packets& a_packets)
 		{
 			for (const auto& packet : a_packets) {
-				if (packet[0] == Type(MT::kActorOwners)) {
+				if (Protocol::PeekType(packet) == MT::kActorOwners) {
 					const auto batch = Protocol::DecodeOwners(packet);
 					REQUIRE(batch);
 					for (const auto& entry : *batch) {
@@ -4783,13 +4906,13 @@ namespace
 							owners[entry.refId] = entry.playerId;
 						}
 					}
-				} else if (packet[0] == Type(MT::kPlayerStates)) {
+				} else if (Protocol::PeekType(packet) == MT::kPlayerStates) {
 					const auto batch = Protocol::DecodePlayerStates(packet);
 					REQUIRE(batch);
 					for (const auto& entry : batch->players) {
 						lastStates[entry.playerId] = entry.state;
 					}
-				} else if (packet[0] == Type(MT::kActorStatesRelay)) {
+				} else if (Protocol::PeekType(packet) == MT::kActorStatesRelay) {
 					const auto states = Protocol::DecodeActorStates(packet);
 					REQUIRE(states);
 					for (const auto& state : *states) {
@@ -5182,6 +5305,79 @@ TEST("shared workshop: a friend's requests past a hand's pace are refused by the
 	Clear(f, { 1, 2, 3 });
 	f.fake->Deliver(2, Protocol::Encode(Protocol::WorkshopRequest{ 0, 300, Op::kBuild, BENCH, LAMP, { 1.0f, 2.0f, 3.0f }, {}, 1.0f, 0, 0 }, MT::kReportWorkshopRequest));
 	CHECK(requests(Received(f, 1)).size() == 1);
+	CHECK(answers(Received(f, 2)).empty());
+}
+
+TEST("shared workshop: a request that names a form of a DLC or mod the host's game lacks is answered by the server at once, naming it, and never reaches the host's game")
+{
+	using Why = Protocol::WorkshopAnswer::Why;
+	namespace Op = Protocol::WorkshopRequestOp;
+	// The session's plugins: the host's Fallout4.esm and Shared.esp, then the friends' DLCworkshop03.esm and a light mod.
+	constexpr std::uint32_t BENCH = 0x000250FE;
+	constexpr std::uint32_t LAMP = 0x000560DF;
+	constexpr std::uint32_t SHARED_PIECE = 0x01000801;
+	constexpr std::uint32_t DLC_PIECE = 0x02004981;
+	constexpr std::uint32_t DLC_BENCH = 0x02000802;
+	constexpr std::uint32_t LIGHT_PIECE = 0xFE000803;
+	constexpr std::uint32_t PIECE = 0xFF000123;
+	const auto requests = [](const Packets& a_packets) { return Decoded(a_packets, MT::kWorkshopRequest, Protocol::DecodeWorkshopRequest); };
+	const auto answers = [](const Packets& a_packets) { return Decoded(a_packets, MT::kWorkshopAnswer, Protocol::DecodeWorkshopAnswer); };
+	const auto build = [](std::uint32_t a_seq, std::uint32_t a_base, std::uint32_t a_bench) {
+		return Protocol::Encode(Protocol::WorkshopRequest{ 0, a_seq, Op::kBuild, a_bench, a_base, { 1.0f, 2.0f, 3.0f }, {}, 1.0f, 0, 0 }, MT::kReportWorkshopRequest);
+	};
+	Server::Options options;
+	options.hostIdentity = 0x4242;
+	Fixture f{ options };
+	f.HoldClock();
+	f.fake->SetLocal(1);
+	const auto join = [&](PeerId a_peer, const char* a_name, std::uint64_t a_identity, std::vector<std::string> a_full, std::vector<std::string> a_light) {
+		auto hello = Fixture::MakeHello(a_name, a_identity);
+		hello.plugins = Protocol::ComparedLoadOrder(a_full, a_light);
+		REQUIRE(f.Join(a_peer, hello));
+	};
+	join(1, "Host", 0x4242, { "Fallout4.esm", "Shared.esp" }, {});
+	join(2, "Alice", 0x51, { "Fallout4.esm", "DLCworkshop03.esm", "Shared.esp" }, { "Lamps.esl" });
+	join(3, "Carol", 0x52, { "Fallout4.esm", "DLCworkshop03.esm", "Shared.esp" }, {});
+	Clear(f, { 1, 2, 3 });
+	const auto refused = [&](std::uint32_t a_seq, std::uint8_t a_op, std::uint32_t a_bench, std::uint32_t a_lacked) {
+		CHECK(requests(Received(f, 1)).empty());
+		CHECK(answers(Received(f, 3)).empty());
+		const auto got = answers(Received(f, 2));
+		REQUIRE(got.size() == 1);
+		CHECK((got[0] == Protocol::WorkshopAnswer{ a_seq, 0, a_op, Why::kNoSuchForm, a_bench, a_lacked }));
+		Clear(f, { 1, 2, 3 });
+	};
+
+	// A DLC's piece, which Carol's game has too and the host's lacks; a light mod's; and anything at a DLC's workbench.
+	f.fake->Deliver(2, build(1, DLC_PIECE, BENCH));
+	refused(1, Op::kBuild, BENCH, DLC_PIECE);
+	f.fake->Deliver(2, build(2, LIGHT_PIECE, BENCH));
+	refused(2, Op::kBuild, BENCH, LIGHT_PIECE);
+	f.fake->Deliver(2, build(3, LAMP, DLC_BENCH));
+	refused(3, Op::kBuild, DLC_BENCH, DLC_BENCH);
+
+	// Every other kind of request, whatever of it the host's game lacks.
+	const auto other = [&](const Protocol::WorkshopRequest& a_request, std::uint32_t a_lacked) {
+		f.fake->Deliver(2, Protocol::Encode(a_request, MT::kReportWorkshopRequest));
+		refused(a_request.seq, a_request.op, a_request.workshop, a_lacked);
+	};
+	other({ 0, 4, Op::kWire, BENCH, 0, {}, {}, 1.0f, PIECE, DLC_PIECE }, DLC_PIECE);
+	for (const auto op : { Op::kScrap, Op::kStore, Op::kMove, Op::kRepair }) {
+		other({ 0, 10u + op, op, BENCH, 0, {}, {}, 1.0f, 0, 0, DLC_PIECE }, DLC_PIECE);
+	}
+	for (const auto op : { Op::kAssign, Op::kSupplyLine, Op::kTransfer }) {
+		other({ 0, 20u + op, op, BENCH, 0, {}, {}, 1.0f, 0, 0, SHARED_PIECE, DLC_PIECE }, DLC_PIECE);
+	}
+
+	// None of them counts against the pace of what she can ask: a whole burst of the host's own game's pieces still goes.
+	const auto burst = WorkshopPace::PaceOf(WorkshopPace::Kind::kBuild).burst;
+	for (std::uint32_t i = 0; i < burst; ++i) {
+		f.fake->Deliver(2, build(100 + i, i % 2 == 0 ? LAMP : SHARED_PIECE, BENCH));
+	}
+	const auto heard = requests(Received(f, 1));
+	REQUIRE(heard.size() == burst);
+	CHECK(heard[0].base == LAMP);
+	CHECK(heard[1].base == SHARED_PIECE);
 	CHECK(answers(Received(f, 2)).empty());
 }
 

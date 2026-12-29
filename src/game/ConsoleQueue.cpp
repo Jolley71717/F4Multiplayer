@@ -147,7 +147,7 @@ namespace ConsoleQueue
 				trampoline.free_size());
 			return false;
 		}
-		const auto site = ON_IDLE.address() + ConsoleHold::WALK_CALL;
+		const auto site = HookChain::Site(ON_IDLE.id(), ConsoleHold::WALK_CALL, WALK.address());
 		if (!HookChain::Note(HookChain::AtCall(site, WALK.address()), "ConsoleQueue: Main::OnIdle's console queue walk")) {
 			REX::WARN("ConsoleQueue: Main::OnIdle doesn't call the console queue's walk where 1.11.240 does (another plugin's patch?); left as it is");
 			return false;

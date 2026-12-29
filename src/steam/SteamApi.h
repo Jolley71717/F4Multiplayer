@@ -1,5 +1,9 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
 // The parts of the Steamworks flat API we use, resolved at runtime from the game's own
 // steam_api64.dll (we ship no Steam files). Types are declared here to match the Steamworks ABI
 // (8-byte packing on Windows).
@@ -121,6 +125,7 @@ namespace SteamApi
 		kLobbyEnter = 504,
 		kLobbyChatUpdate = 506,
 		kSessionRequest = 1251,
+		kSessionFailed = 1252,
 	};
 
 	// Send flags.
@@ -133,6 +138,33 @@ namespace SteamApi
 	constexpr int FRIEND_RELATIONSHIP_FRIEND = 3;
 	constexpr int FRIEND_FLAG_IMMEDIATE = 4;  // "regular" friends, for GetFriendCount/GetFriendByIndex
 	constexpr int RELAY_AVAILABLE = 100;
+	// Which of our addresses a peer may be told (k_ESteamNetworkingConfig_P2P_Transport_ICE_Enable): none, so that all goes
+	// through Valve's relays, or as the player's own Steam settings say.
+	constexpr int          CONFIG_ICE_ENABLE = 104;
+	constexpr int          CONFIG_SCOPE_GLOBAL = 1;
+	constexpr int          CONFIG_TYPE_INT32 = 1;
+	constexpr std::int32_t ICE_DISABLE = 0;
+	constexpr std::int32_t ICE_DEFAULT = -1;
+
+	// SteamNetConnectionRealTimeStatus_t (steamnetworkingtypes.h; SteamNetworkingQuickConnectionStatus before it, the same to
+	// here), as far as it is read, with room to spare for what a later Steam library may add to it.
+	struct ConnectionStatus
+	{
+		int           state = 0;  // ESteamNetworkingConnectionState: 3 = connected
+		int           ping = 0;
+		float         qualityLocal = 0.0f, qualityRemote = 0.0f;
+		float         outPackets = 0.0f, outBytes = 0.0f, inPackets = 0.0f, inBytes = 0.0f;  // a second
+		int           sendRate = 0;
+		int           pendingUnreliable = 0;
+		int           pendingReliable = 0;      // bytes not on the wire yet, or to be sent again
+		int           sentUnackedReliable = 0;  // bytes on the wire, not acknowledged
+		std::int64_t  queueTime = 0;
+		std::uint32_t rest[64]{};
+	};
+	static_assert(offsetof(ConnectionStatus, pendingReliable) == 40);
+	static_assert(offsetof(ConnectionStatus, sentUnackedReliable) == 44);
+	static_assert(offsetof(ConnectionStatus, queueTime) == 48);
+	constexpr int CONNECTION_CONNECTED = 3;
 
 	struct Api
 	{
@@ -164,9 +196,16 @@ namespace SteamApi
 		bool (*AcceptSessionWithUser)(void*, const NetworkingIdentity*) = nullptr;
 		bool (*CloseSessionWithUser)(void*, const NetworkingIdentity*) = nullptr;
 		void (*ReleaseMessage)(NetworkingMessage*) = nullptr;
+		// Optional: nullptr if this Steam library lacks it. The third, a SteamNetConnectionInfo_t*, may be null.
+		int (*GetSessionConnectionInfo)(void*, const NetworkingIdentity*, void*, ConnectionStatus*) = nullptr;
 
 		void (*InitRelayNetworkAccess)(void*) = nullptr;
 		int (*GetRelayNetworkStatus)(void*, void*) = nullptr;
+		// Optional: nullptr if this Steam library lacks it. Then no connection that must hide our address is made.
+		bool (*SetConfigValue)(void*, int, int, std::intptr_t, int, const void*) = nullptr;
+
+		// Only on old Fallout 4 (OldLibrary.h), where the relay-only rule is read back each time it is set.
+		int (*GetConfigValue)(void*, int, int, std::intptr_t, int*, void*, std::size_t*) = nullptr;
 
 		void (*RegisterCallback)(CallbackBase*, int) = nullptr;
 		void (*UnregisterCallback)(CallbackBase*) = nullptr;
@@ -205,6 +244,13 @@ namespace SteamApi
 
 	constexpr int VOICE_OK = 0;
 	constexpr int VOICE_NO_DATA = 3;
+
+	// The game is old Fallout 4: its library's own names are asked for, and the Steam client for what that library lacks
+	// (OldLibrary.h). Before the first Get.
+	void UseOldLibrary();
+
+	// On old Fallout 4: something is missing, so Get gives nullptr for the rest of the run (Unavailable says what).
+	[[nodiscard]] bool GivenUp();
 
 	// Resolves everything once Steam is running in the game. Returns nullptr until then (or if this
 	// game's Steam library lacks something we need). Call from the main thread; the returned table

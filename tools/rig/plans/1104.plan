@@ -9,10 +9,9 @@
 #    the host's one.
 # Set-up by console, said so: both games are fresh characters at Sanctuary, and the host's stages are set by console, standing
 # for Preston's talks. The First Step is started with dev radiantstart at Tenpines Bluff's workbench (0009B1AC), then set to 40.
-# The quest's picks 24, 23, 25 and 28 come before its Workshop (9) and each pushes what it finds into it, and the game skips an alias
-# that is filled already (+66EE80, ID 2207786). So forcing 9 alone does nothing: the picks are forced too, three of them empty.
-# Steps 1 and 2 and the third step up to the lists passed on 2026-12-22 (467adfea7f). There 9 alone was forced, and the job went to
-# Oberland Station (0009B1D1), with the same settler in both games. The forced picks and the last checks have not run yet.
+# The game picks the settlement: forcing its Workshop (9) alone sent the job to Oberland Station (0009B1D1) on 2026-12-22, and with
+# the picks 24, 23, 25 and 28 forced too the quest doesn't start (2026-12-23). So the step reads which one the host got, and the
+# friend's game must have the same one with the same settler.
 # Not asserted: the scene 50 starts in play, and what the settlers say.
 
 title  Sanctuary's early stages reach a friend, and who gives The First Step's talk in each game
@@ -53,17 +52,17 @@ step spokesman
 dc host console player.moveto 0009B1AC -- Tenpines Bluff
 dc vm console player.moveto 0009B1AC -- Tenpines Bluff
 wait 10
-dc host radiantstart 0011B36E 0009B1AC - 24=0 23=0 25=0 28=0009B1AC 9=0009B1AC -- dev: The First Step at Tenpines Bluff
+dc host radiantstart 0011B36E 0009B1AC - 9=0009B1AC -- dev: The First Step. Its picks may choose another settlement, so the one the host got is read below
 wait 15
 need host 'stages 0011B36E' '^stage=[0-9]+ flags=[0-9A-F]*[13579BDF] ' -- it runs in the host's game
-need host 'aliases 0011B36E' ' 9 Workshop [^|]*here=0009B1AC' -- set-up: at Tenpines Bluff
+set W host 'aliases 0011B36E' ' 9 Workshop [^|]*here=(0*[1-9A-F][0-9A-F]*)'
 dc host console setstage 0011B36E 40 -- as when Preston gives it: 50 shows its first objective, and a job is shared from there on
 until vm 'stages 0011B36E' '^stage=[0-9]+ flags=[0-9A-F]*[13579BDF] ' 60 -- and in the friend's
 wait 2
 enduntil
-set S host 'aliases 0011B36E' ' 6 SettlementSpokesman [^|]*here=([0-9A-F]{8})'
+set S host 'aliases 0011B36E' ' 6 SettlementSpokesman [^|]*here=(0*[1-9A-F][0-9A-F]*)'
 dc vm aliases 0011B36E
-expect reply ' 9 Workshop [^|]*here=0009B1AC' -- the same settlement in the friend's game
+expect reply ' 9 Workshop [^|]*here=$W' -- the same settlement in the friend's game
 expect reply ' 6 SettlementSpokesman [^|]*here=$S' -- and the same settler gives the talk
 report host '0011B36E'
 report vm '0011B36E'

@@ -88,6 +88,19 @@ namespace StateBuffer
 		// Where it is from now on, for the engine's update of the stand-in, which may come before or after our next frame's
 		// work (MotionPath.h): here now, then each newer state a delay after its stamp.
 		MotionPath::Path      path;
+
+		// That path for a stand-in drawn at a_x, a_y, a_z now, not at `state`: pushed off our own spot (StandInSpace), or in
+		// another bird of the same flight, tens of thousands of units from theirs (Rides::SpotInAnother).
+		[[nodiscard]] MotionPath::Path PathFrom(float a_x, float a_y, float a_z) const
+		{
+			auto out = path;
+			for (std::uint8_t i = 0; i < out.count; ++i) {
+				out.points[i].x += a_x - state.x;
+				out.points[i].y += a_y - state.y;
+				out.points[i].z += a_z - state.z;
+			}
+			return out;
+		}
 	};
 
 	inline float LerpAngle(float a_from, float a_to, float a_t)
@@ -397,6 +410,12 @@ namespace StateBuffer
 				out.y = std::lerp(a.state.y, b.state.y, t);
 				out.z = std::lerp(a.state.z, b.state.z, t);
 				out.heading = LerpAngle(a.state.heading, b.state.heading, t);
+				// On the same thing in both (PlatformRide): their place on it blends too; else the newer one's.
+				if (a.state.platform == b.state.platform && a.state.platformNode == b.state.platformNode) {
+					out.px = std::lerp(a.state.px, b.state.px, t);
+					out.py = std::lerp(a.state.py, b.state.py, t);
+					out.pz = std::lerp(a.state.pz, b.state.pz, t);
+				}
 
 				const float dx = b.state.x - a.state.x;
 				const float dy = b.state.y - a.state.y;

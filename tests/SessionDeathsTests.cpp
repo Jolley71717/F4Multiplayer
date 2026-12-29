@@ -49,7 +49,7 @@ namespace
 	{
 		std::vector<Protocol::ActorOwner> out;
 		for (const auto& packet : a_packets) {
-			if (!packet.empty() && packet[0] == Type(MT::kActorOwners)) {
+			if (Protocol::PeekType(packet) == MT::kActorOwners) {
 				const auto batch = Protocol::DecodeOwners(packet);
 				REQUIRE(batch);
 				out.insert(out.end(), batch->begin(), batch->end());
@@ -68,7 +68,7 @@ namespace
 	{
 		std::vector<std::uint32_t> dead;
 		for (const auto& packet : a_packets) {
-			if (!packet.empty() && packet[0] == Type(MT::kWorldState)) {
+			if (Protocol::PeekType(packet) == MT::kWorldState) {
 				const auto world = Protocol::DecodeWorldState(packet);
 				REQUIRE(world);
 				dead.insert(dead.end(), world->deadActors.begin(), world->deadActors.end());
@@ -174,18 +174,18 @@ namespace
 				if (packet.empty()) {
 					continue;
 				}
-				if (packet[0] == Type(MT::kWorldState)) {
+				if (Protocol::PeekType(packet) == MT::kWorldState) {
 					const auto state = Protocol::DecodeWorldState(packet);
 					REQUIRE(state);
 					for (const auto ref : state->deadActors) {
 						Learn(ref);
 					}
 					deaths.Settle();
-				} else if (packet[0] == Type(MT::kActorDied)) {
+				} else if (Protocol::PeekType(packet) == MT::kActorDied) {
 					const auto death = Protocol::DecodeActorDeath(packet);
 					REQUIRE(death);
 					Learn(death->refId);
-				} else if (packet[0] == Type(MT::kActorOwners)) {
+				} else if (Protocol::PeekType(packet) == MT::kActorOwners) {
 					const auto batch = Protocol::DecodeOwners(packet);
 					REQUIRE(batch);
 					for (const auto& entry : *batch) {

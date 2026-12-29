@@ -12,7 +12,11 @@
 // claim it again and keep it, NpcSync::OnLocalInteraction), and one on the edge of a distance hand-off still does,
 // stopping and setting off again at each change. Counted for `net status` (`hands=`) and the log: a change
 // within QUICK of the last is a quick one. A release (nobody runs it) is remembered for QUICK, so the claim that follows
-// a hand-off counts as the change it is. Pure, so it can be tested.
+// a hand-off counts as the change it is: from the game that ran it before the release, timed from when that game got
+// it. Timed from the release, every hand-off was a quick change "0.1 s after the last time (player 0 -> N)", and the
+// quick count of a long session meant nothing (a three-player session logged 100 of them, Codsworth's among them, for
+// hand-offs minutes apart). A claim by the game that let it go is no change of hands: it ran on there. Pure, so it can
+// be tested.
 namespace NpcHands
 {
 	using Clock = std::chrono::steady_clock;
@@ -32,8 +36,8 @@ namespace NpcHands
 	struct Turn
 	{
 		Change          change = Change::kNone;
-		std::uint32_t   from = 0;  // who ran it before (0: nobody)
-		Clock::duration since{};   // since the last change, for kChanged and kQuick
+		std::uint32_t   from = 0;  // who ran it before (a release between is passed over)
+		Clock::duration since{};   // since that runner got it, for kChanged, kQuick and kFreed
 	};
 
 	class Book
@@ -47,28 +51,36 @@ namespace NpcHands
 				if (a_owner == 0 || hands.size() >= MAX_TRACKED) {
 					return {};
 				}
-				hands.emplace(a_id, Hands{ a_owner, a_now });
+				hands.emplace(a_id, Hands{ .owner = a_owner, .runner = a_owner, .at = a_now });
 				return { Change::kFirst };
 			}
 			auto& entry = it->second;
 			if (entry.owner == a_owner) {
 				return {};
 			}
-			Turn turn{ Change::kFreed, entry.owner, a_now - entry.at };
-			if (a_owner != 0) {
-				const bool quick = turn.since < QUICK;
-				turn.change = quick ? Change::kQuick : Change::kChanged;
-				++changes;
-				quickOnes += quick;
+			if (a_owner == 0) {
+				entry.owner = 0;
+				entry.freedAt = a_now;
+				return { Change::kFreed, entry.runner, a_now - entry.at };
 			}
-			entry = { a_owner, a_now };
+			entry.owner = a_owner;
+			if (a_owner == entry.runner) {
+				return {};  // let go and claimed back by the same game: it ran on there
+			}
+			Turn turn{ Change::kChanged, entry.runner, a_now - entry.at };
+			const bool quick = turn.since < QUICK;
+			turn.change = quick ? Change::kQuick : Change::kChanged;
+			++changes;
+			quickOnes += quick;
+			entry.runner = a_owner;
+			entry.at = a_now;
 			return turn;
 		}
 
 		// Drops releases long past: nothing of those is a change any more.
 		void Expire(Clock::time_point a_now)
 		{
-			std::erase_if(hands, [&](const auto& a_entry) { return a_entry.second.owner == 0 && a_now - a_entry.second.at >= QUICK; });
+			std::erase_if(hands, [&](const auto& a_entry) { return a_entry.second.owner == 0 && a_now - a_entry.second.freedAt >= QUICK; });
 		}
 
 		void Clear()
@@ -85,8 +97,10 @@ namespace NpcHands
 	private:
 		struct Hands
 		{
-			std::uint32_t     owner = 0;
-			Clock::time_point at{};
+			std::uint32_t     owner = 0;    // who runs it now (0: nobody: let go)
+			std::uint32_t     runner = 0;   // who ran it last, kept through a release
+			Clock::time_point at{};         // when that runner got it
+			Clock::time_point freedAt{};    // when it was let go, while nobody runs it
 		};
 
 		std::unordered_map<std::uint32_t, Hands> hands;

@@ -123,7 +123,7 @@ namespace CellEffects
 		template <class Fn>
 		bool InstallBlast(const CellEffect::Site& a_site, std::uint64_t a_pass, const char* a_name, Fn a_hook, Fn& a_original)
 		{
-			const auto site = REL::ID(a_site.id).address() + a_site.offset;
+			const auto site = HookChain::Site(a_site.id, a_site.offset, REL::ID(a_pass).address());
 			const auto found = HookChain::AtCall(site, REL::ID(a_pass).address());
 			if (!HookChain::Note(found, a_name)) {
 				REX::WARN("{} isn't called where 1.11.240 calls it (another plugin's patch?); left as it is, so an explosion in a cell that isn't loaded can still crash the game", a_name);
@@ -141,7 +141,7 @@ namespace CellEffects
 			std::array<std::uintptr_t, CellEffect::DEBRIS_SITES.size()>    at{};
 			std::array<HookChain::Found, CellEffect::DEBRIS_SITES.size()> found{};
 			for (std::size_t i = 0; i < at.size(); ++i) {
-				at[i] = REL::ID(CellEffect::DEBRIS_SITES[i].id).address() + CellEffect::DEBRIS_SITES[i].offset;
+				at[i] = HookChain::Site(CellEffect::DEBRIS_SITES[i].id, CellEffect::DEBRIS_SITES[i].offset, target.address());
 				found[i] = HookChain::AtCall(at[i], target.address());
 			}
 			if (!HookChain::Common(found)) {
@@ -161,7 +161,7 @@ namespace CellEffects
 
 		bool InstallParticle()
 		{
-			const auto site = REL::ID(CellEffect::PARTICLE_SITE.id).address() + CellEffect::PARTICLE_SITE.offset;
+			const auto site = HookChain::Site(CellEffect::PARTICLE_SITE.id, CellEffect::PARTICLE_SITE.offset, REL::ID(CellEffect::NODE_ATTACH).address());
 			const auto found = HookChain::AtCall(site, REL::ID(CellEffect::NODE_ATTACH).address());
 			if (!HookChain::Note(found, "CellEffects: an effect's attach to its cell")) {
 				REX::WARN("CellEffects: an effect isn't hung on its cell where 1.11.240 does it (another plugin's patch?); left as it is, so one in a cell that isn't loaded can still crash the game");

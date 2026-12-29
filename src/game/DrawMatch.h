@@ -42,10 +42,10 @@ namespace DrawMatch
 		kSheathing,
 	};
 
-	// The state from the actor's 3-bit weaponState field as read in C++ (ActorState). The field is declared with the enum's
-	// signed type, and MSVC reads such a bit-field signed: "wants to sheathe" (4) comes back as -4 and "sheathing" (5) as
-	// -3, so CommonLib's GetWeaponMagicDrawn (weaponState >= kDrawn) says a weapon on its way to the holster is already
-	// away. A stand-in whose holster stalled there, gun in hand, read as holstered and was never asked again. Its low
+	// The state from the actor's 3-bit weaponState field as read in C++ (ActorState). The libxse CommonLibF4 declared it with a
+	// signed enum, and MSVC reads such a bit-field signed: "wants to sheathe" (4) came back as -4 and "sheathing" (5) as
+	// -3, so its GetWeaponMagicDrawn (weaponState >= kDrawn) said a weapon on its way to the holster is already away. The
+	// Dear-Modding fork's enum is unsigned, and there the same function says it is still out. A stand-in whose holster stalled there, gun in hand, read as holstered and was never asked again. Its low
 	// three bits are the engine's value whichever way it was read; the two values it has no name for count as drawn.
 	constexpr State StateOf(std::int32_t a_field)
 	{
@@ -57,6 +57,13 @@ namespace DrawMatch
 	constexpr bool Drawn(State a_state)
 	{
 		return a_state >= State::kDrawn;
+	}
+
+	// Whether a field as read says the weapon is out and stays out: one on its way to the holster is not. What our own
+	// states and the wire's kWeaponDrawn have meant all along, by the signed read above, now asked for by name (WeaponOut).
+	constexpr bool Out(std::int32_t a_field)
+	{
+		return (a_field & 0x7) == static_cast<std::int32_t>(State::kDrawn);
 	}
 
 	// A draw or a holster asked and not done yet.

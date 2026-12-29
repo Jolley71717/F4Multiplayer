@@ -9,6 +9,8 @@
 
 #include "Protocol.h"
 
+#include <chrono>
+
 // Other players in the session, shown in our world as puppet actors.
 // All functions must be called from the game's main thread.
 namespace RemotePlayers
@@ -33,6 +35,9 @@ namespace RemotePlayers
 
 	// What the player is wearing and holding (base forms), and the mods on those that carry any; copied onto their puppet.
 	void SetEquipment(std::uint32_t a_id, std::vector<std::uint32_t> a_items, std::vector<Protocol::ItemMods> a_mods);
+
+	// The factions the player is in: their stand-in is put in them too, and taken out of those they left (StandInFactions.h).
+	void SetFactions(std::uint32_t a_id, std::vector<Protocol::FactionRank> a_factions);
 
 	// The player's look; their stand-in is rebuilt with it.
 	void SetFace(std::uint32_t a_id, Protocol::Face a_face);
@@ -76,6 +81,7 @@ namespace RemotePlayers
 		RE::Actor*                           actor = nullptr;  // their stand-in, if spawned
 		std::uint8_t                         menu = 0;         // the menu they are in (Protocol::MenuKind), from their status
 		bool                                 unreachable = false;  // their latest state names a place our game does not have (NoteUnplaced)
+		std::chrono::steady_clock::time_point heardAt{};          // their latest state's time on our clock (never: the epoch)
 		std::chrono::steady_clock::time_point statusAt{};  // when their latest status came (SetMenu, called for each); none yet: the epoch
 		bool                                 loading = false;      // their game is loading (their notice, SetLoading), until a later state of theirs
 		std::uint8_t                         loadingKind = 0;      // what it loads (Protocol::LoadingKind), while loading
@@ -88,6 +94,10 @@ namespace RemotePlayers
 	[[nodiscard]] bool Has(std::uint32_t a_id);
 	// Whether they are in the session and on their feet, by their last health report: neither downed nor dead.
 	[[nodiscard]] bool Up(std::uint32_t a_id);
+	// Whether they are in power armor, as their status says.
+	[[nodiscard]] bool InPowerArmor(std::uint32_t a_id);
+	// Whether others are in the session and every one of them is downed or dead, wherever they are (DownRules::NobodyLeft).
+	[[nodiscard]] bool NobodyLeftToHelp();
 
 	// Where a player last said they were, if they are in our cell or worldspace; nothing otherwise.
 	[[nodiscard]] std::optional<RE::NiPoint3> PositionOf(std::uint32_t a_id);
@@ -198,7 +208,13 @@ namespace RemotePlayers
 	// The dev's `standindraw [off|once|hold|fade]`: every stand-in's 3D culled once or every frame, or faded out every frame, so the steps for a friend near us
 	// who is not shown (StandInDraw.h) can be seen on the rig; what the mode and the counts are.
 	[[nodiscard]] std::string SetDrawTest(std::string_view a_mode);
+	// The stand-ins on our own copy of what their players stand on (PlatformRide), for net status and the dev's `lifts`. a_afresh:
+	// the counts start again.
+	[[nodiscard]] std::string DescribeRides(bool a_afresh = false);
 	// The dev's `standinpass [on|off]`: our player let through friends' stand-ins it is held by or that are put inside its body
 	// (StandInPass.h; on by default), or never, for a test against how it was; the counts and each friend's state.
 	[[nodiscard]] std::string SetPassTest(std::string_view a_mode);
+	// The dev's `standinfactions`: the factions our player is in, as the others are told, and for each friend the ones they said,
+	// the ones we put their stand-in in, and the ones it is in by the game.
+	[[nodiscard]] std::string DescribeFactions();
 }

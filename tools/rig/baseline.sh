@@ -144,7 +144,8 @@ bl_side() {
 	rcf="$dir/$side/runplan.rc"; log="$dir/$side/run.txt"; [ "$sub" = run ] || { rcf="$dir/$side/rerun.rc"; log="$dir/$side/rerun.txt"; }
 	mkdir -p "$dir/$side/$sub"
 	echo "baseline: $side: runplan.sh $(basename "$plan") $* (into $side/$sub)"
-	bash "$BL_RIG/runplan.sh" "$plan" "$@" --out "$dir/$side/$sub" --held --owner "$F4MP_RIG_OWNER" 2>&1 | tee "$log" | tail -25
+	# without the engine trace on both sides: a release's own run has none, and frame times are compared
+	bash "$BL_RIG/runplan.sh" "$plan" "$@" --no-trace --out "$dir/$side/$sub" --held --owner "$F4MP_RIG_OWNER" 2>&1 | tee "$log" | tail -25
 	echo "${PIPESTATUS[0]}" > "$rcf"
 }
 

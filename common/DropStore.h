@@ -41,6 +41,12 @@
 // whose container goes for everyone (a built piece scrapped) falls loose where it stood (Loosen): the same drop, lying
 // loose from then on.
 //
+// A trade (receiverId set: Protocol::Trade) is a drop given to one player, who stood beside its giver: it goes from one
+// inventory into the other and lies on no ground. Only its receiver may take it, or its giver to have it back, and only
+// those two are ever told of it. It never makes way for a newer drop, and at a cap it is refused rather than an older drop
+// thrown away for it: the item is still in its giver's inventory then. Its offer waits and is saved as a gift's is, for the
+// same reason. A receiver who left, died or loaded before taking it finds it waiting; every record settles it as any drop.
+//
 // Kept free of the server's loop so it can be tested; saved with the session (SessionFile).
 class DropStore
 {
@@ -75,6 +81,13 @@ public:
 		std::vector<Protocol::DropGone>    withdrawn;  // lying no more: in this player's world (takerId 0: their own, back with them)
 		std::vector<Protocol::DroppedItem> returned;   // not with their taker: lying there again
 		std::vector<Protocol::DroppedItem> confirmed;  // their offers their world swapped out after all: lying there now
+		struct GoneTrade
+		{
+			Protocol::DropGone gone;
+			std::uint32_t      ownerId = 0;
+			std::uint32_t      receiverId = 0;
+		};
+		std::vector<GoneTrade>             tradesWithdrawn;  // the same of trades: for their giver and receiver alone to hear
 		std::vector<Protocol::DropGone>    unoffered;  // their offers their world still has: gone (for them alone to hear)
 		std::size_t                        dupRisk = 0;  // their world holds one someone else holds too
 		bool                               changed = false;  // the book changed (to be saved)
@@ -124,6 +137,9 @@ public:
 		// playthrough, the drops kept with the session; refusing every drop after that would leave each lying in its
 		// dropper's world alone, unseen by the others (GitHub #805). Never an offer (its item is still in its dropper's
 		// world, and a game has fewer waiting than the cap: Drops' MAX_PENDING) nor a gift (in a container, Gifts').
+		if (a_item.receiverId == a_owner) {
+			return {};  // to themselves
+		}
 		std::vector<Protocol::DropGone> evicted;
 		for (;;) {
 			const bool ownerFull = LyingOf(a_owner) >= limits.perOwner;
@@ -131,7 +147,8 @@ public:
 			if (!ownerFull && !full) {
 				break;
 			}
-			const auto oldest = std::ranges::find_if(lying, [&](const auto& a_entry) { return a_entry.second.holder == 0 && (!ownerFull || a_entry.second.ownerId == a_owner); });
+			const auto oldest = a_item.receiverId != 0 ? lying.end() :  // (a trade: refused, nothing thrown away for it)
+			                        std::ranges::find_if(lying, [&](const auto& a_entry) { return Loose(a_entry.second) && (!ownerFull || a_entry.second.ownerId == a_owner); });
 			if (oldest == lying.end()) {
 				return { full ? Outcome::kFull : Outcome::kOwnerFull, std::nullopt, std::move(evicted) };
 			}
@@ -172,18 +189,19 @@ public:
 	}
 
 	// a_owner left: their loose drops' offers go (their game gives those items back to its world as it leaves). Their gifts'
-	// offers stay for their next record to settle (Reconcile): their game may have taken the item out of its world before
+	// and trades' offers stay for their next record to settle (Reconcile): their game may have taken the item out of its world before
 	// the link went, and gives nothing back.
 	std::size_t DropOffers(std::uint32_t a_owner)
 	{
-		return static_cast<std::size_t>(std::erase_if(offers, [&](const auto& a_entry) { return a_entry.second.ownerId == a_owner && a_entry.second.holder == 0; }));
+		return static_cast<std::size_t>(std::erase_if(offers, [&](const auto& a_entry) { return a_entry.second.ownerId == a_owner && Loose(a_entry.second); }));
 	}
 
-	// a_player's game asks to take the item: granted while it lies there, to whoever asks first (never an offer).
+	// a_player's game asks to take the item: granted while it lies there, to whoever asks first (never an offer; a trade only
+	// to the two it is between).
 	std::optional<Protocol::DropGone> Take(std::uint32_t a_player, std::uint32_t a_dropId)
 	{
 		const auto it = lying.find(a_dropId);
-		if (it == lying.end() || a_player == 0) {
+		if (it == lying.end() || a_player == 0 || !MayTake(it->second, a_player)) {
 			return std::nullopt;
 		}
 		auto drop = std::move(it->second);
@@ -204,8 +222,13 @@ public:
 		return Lay(it);
 	}
 
-	// What a_player's world holds (their game's DropRecord) against the book, in session a_session (see the class).
-	Reconciled Reconcile(std::uint32_t a_player, const Protocol::DropRecord& a_record, std::uint64_t a_session)
+	// The ID the next drop gets: every one from it on is reported after now.
+	[[nodiscard]] std::uint32_t NextId() const { return nextId; }
+
+	// What a_player's world holds (their game's DropRecord) against the book, in session a_session (see the class). A record
+	// that waited its turn was said before the drops from a_saidBefore on (NextId as it came): it says nothing of their
+	// offers, which wait on for their game's answer.
+	Reconciled Reconcile(std::uint32_t a_player, const Protocol::DropRecord& a_record, std::uint64_t a_session, std::uint32_t a_saidBefore = UINT32_MAX)
 	{
 		Reconciled out;
 		// A record of another session (or none) is of a save from before this one: it holds none of its transfers.
@@ -224,7 +247,7 @@ public:
 		// Their offers: one their world swapped out (a confirm lost with a load) lies there now; one it still has goes. One
 		// another character's world made waits for that world's record.
 		for (auto it = offers.begin(); it != offers.end();) {
-			if (!ownWorld(it->second)) {
+			if (!ownWorld(it->second) || it->first >= a_saidBefore) {
 				++it;
 				continue;
 			}
@@ -249,7 +272,11 @@ public:
 			const bool own = !took.contains(drop.dropId);
 			drop.takerId = a_player;
 			drop.takerCharacter = character;
-			out.withdrawn.push_back({ drop.dropId, own ? 0 : a_player });
+			if (const Protocol::DropGone gone{ drop.dropId, own ? 0 : a_player }; drop.receiverId != 0) {
+				out.tradesWithdrawn.push_back({ gone, drop.ownerId, drop.receiverId });
+			} else {
+				out.withdrawn.push_back(gone);
+			}
 			Remember(std::move(drop));
 		}
 		for (auto it = taken.begin(); it != taken.end();) {
@@ -265,7 +292,7 @@ public:
 			}
 			++it;
 		}
-		out.changed = !out.withdrawn.empty() || !out.returned.empty() || !out.confirmed.empty();
+		out.changed = !out.withdrawn.empty() || !out.tradesWithdrawn.empty() || !out.returned.empty() || !out.confirmed.empty();
 		return out;
 	}
 
@@ -312,24 +339,51 @@ public:
 		return out;
 	}
 
-	// What lies in the session now, in the order it was dropped.
+	// A drop on the ground, anyone's: in no container and given to nobody.
+	[[nodiscard]] static bool Loose(const Protocol::DroppedItem& a_drop) { return a_drop.holder == 0 && a_drop.receiverId == 0; }
+
+	// Whether a_player may have this item at all: anyone a drop or a gift, a trade only its receiver and its giver.
+	[[nodiscard]] static bool MayTake(const Protocol::DroppedItem& a_drop, std::uint32_t a_player)
+	{
+		return a_drop.receiverId == 0 || a_drop.receiverId == a_player || a_drop.ownerId == a_player;
+	}
+
+	// What waits between a_player and a friend: what was given to them and not taken yet, and what they gave.
+	[[nodiscard]] std::vector<Protocol::DroppedItem> TradesOf(std::uint32_t a_player) const
+	{
+		std::vector<Protocol::DroppedItem> out;
+		for (const auto& [id, drop] : lying) {
+			if (drop.receiverId != 0 && MayTake(drop, a_player)) {
+				out.push_back(drop);
+			}
+		}
+		return out;
+	}
+
+	// What lies in the session now for anyone (no trade), in the order it was dropped.
 	[[nodiscard]] std::vector<Protocol::DroppedItem> Lying() const
 	{
 		std::vector<Protocol::DroppedItem> out;
 		out.reserve(lying.size());
 		for (const auto& [id, drop] : lying) {
-			out.push_back(drop);
+			if (drop.receiverId == 0) {
+				out.push_back(drop);
+			}
 		}
 		return out;
 	}
 
-	// Everything kept, for the session file: what lies there, what was taken (takerId set), and the gifts' offers (takerId
-	// Protocol::DROP_OFFERED).
+	// Everything kept, for the session file: what lies there, what was taken (takerId set), and the gifts' and trades' offers
+	// (takerId Protocol::DROP_OFFERED).
 	[[nodiscard]] std::vector<Protocol::DroppedItem> All() const
 	{
-		auto out = Lying();
+		std::vector<Protocol::DroppedItem> out;
+		out.reserve(lying.size() + taken.size());
+		for (const auto& [id, drop] : lying) {
+			out.push_back(drop);
+		}
 		for (const auto& [id, drop] : offers) {
-			if (drop.holder != 0) {
+			if (!Loose(drop)) {
 				auto offer = drop;
 				offer.takerId = Protocol::DROP_OFFERED;
 				out.push_back(std::move(offer));
@@ -349,8 +403,8 @@ public:
 		}
 		nextId = (std::max)(nextId, a_drop.dropId + 1);
 		if (a_drop.takerId == Protocol::DROP_OFFERED) {
-			// A gift's offer: its giver's next record settles it (a loose drop's is never saved).
-			if (a_drop.holder != 0 && a_drop.ownerId != 0 && lying.size() + offers.size() < limits.lying) {
+			// A gift's or a trade's offer: its giver's next record settles it (a loose drop's is never saved).
+			if (!Loose(a_drop) && a_drop.ownerId != 0 && lying.size() + offers.size() < limits.lying) {
 				auto offer = a_drop;
 				offer.takerId = 0;
 				offers[offer.dropId] = std::move(offer);
@@ -368,6 +422,20 @@ public:
 			return &it->second;
 		}
 		return nullptr;
+	}
+
+	// An item as it was taken, or none.
+	[[nodiscard]] const Protocol::DroppedItem* Taken(std::uint32_t a_dropId) const
+	{
+		const auto it = taken.find(a_dropId);
+		return it == taken.end() ? nullptr : &it->second;
+	}
+
+	// Who took it, as a_player may hear it: 0 when nobody is remembered as taking it, or it is a trade between two others.
+	[[nodiscard]] std::uint32_t TakerFor(std::uint32_t a_dropId, std::uint32_t a_player) const
+	{
+		const auto drop = Taken(a_dropId);
+		return drop && MayTake(*drop, a_player) ? drop->takerId : 0;
 	}
 
 	// Who took it (0: nobody remembered as taking it).

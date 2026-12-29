@@ -7,12 +7,12 @@
 // started by the game that runs the attacker, and nothing else in a session showed it: a friend saw the victim fall where
 // it stood. SyncAnimProbe's hook on the engine's two-actor start sees each one begin (the attacker, the victim, and the
 // paired idle at the start's request +48; the rig, 2026-12-08). The game that runs the attacker (its player, or an NPC it
-// runs) reports it (Protocol::KillMove); the others play the same idle on their copies of the two (AIProcess::PlayIdle on
-// the attacker with the victim as its target) and hold both still meanwhile, and hold the victim's death until the
+// runs) reports it (Protocol::KillMove); the others play the same idle on their copies of the two (AIProcess::SetupSpecialIdle
+// on the attacker with the victim as its target, without asking the idle's conditions again) and hold both still meanwhile, and hold the victim's death until the
 // replay ends, so the kill lands at the end of the animation and doesn't cut it.
 //
 // The replay's end is read from the engine: both actors carry the start's mark (ActorState +0C bit 21) from the start
-// until the pair is over. PlayIdle's own answer isn't trusted (it said "refused" once for a kill move that played and
+// until the pair is over. The call's own answer isn't trusted (it said "refused" once for a kill move that played and
 // killed: SyncAnimProbe.h), so a replay counts as started only once the mark is seen.
 //
 // Not covered: a kill move on a player (an NPC's on our player, or another player's), which needs real hits on players.

@@ -36,7 +36,9 @@ namespace WorldSync
 	// disconnected: its per-player loot rule no longer holds, so a move made before the next session's welcome (while
 	// loading into another host's) isn't judged by it (LootSync::SessionRule).
 	void OnSessionLeft();
-	// The host's friendly fire rule (bFriendlyFire), as the welcome said. Any thread.
+	// The host turned friendly fire on or off as the session runs (kSessionRules): the next hit is judged by it. False: it was so.
+	bool OnFriendlyFire(bool a_on);
+	// The host's friendly fire rule (bFriendlyFire), as the welcome said or the host changed it since. Any thread.
 	[[nodiscard]] bool FriendlyFire();
 
 	// The loot engine: which of the session's container changes our world holds (or waits to), and our IDs in
@@ -52,6 +54,10 @@ namespace WorldSync
 	// Whether the session shares a_item held in a_container (LootScope's kShared for a take of it, its quest alias aside).
 	[[nodiscard]] bool                                    Shares(std::uint32_t a_container, std::uint32_t a_item);
 	[[nodiscard]] std::optional<Protocol::StorageListing> StorageListing(std::uint32_t a_container);
+	// The one pile (Storage): a container of the host's world put right by the session's count, and how far our world has the
+	// session's container changes.
+	void                                                  CorrectStorage(const Protocol::ContainerChange& a_change);
+	[[nodiscard]] Protocol::PileDone                      StorageDone();
 	void                                                  QueueEvent(std::vector<std::uint8_t> a_packet);
 
 	// Another player's game reported a death, or the server replays one it knows (no player named): killed
@@ -74,7 +80,7 @@ namespace WorldSync
 	// actor or forced reference, neither optional nor allowing the dead: Automatron's caravan and its Porter and Hurtz), or null.
 	// Its kill waits, and so does switching on an enable parent that switches it (EnableChain::Verdict::kStartWaits). Main thread.
 	[[nodiscard]] RE::TESQuest* QuestWaitingToStart(RE::Actor* a_actor);
-	void ApplyRemoteActivation(std::uint32_t a_refId, std::uint32_t a_playerId);  // another player pressed a button, switch or lever
+	void ApplyRemoteActivation(std::uint32_t a_refId, std::uint32_t a_playerId, Protocol::LiftFloor a_floor);  // another player pressed a button, switch or lever
 	void ApplyWorldState(const Protocol::WorldState& a_state);
 	// A session's quest stage that opens a door only that stage opens (ScriptDoors: Vault 114's gear door), live or
 	// caught up: set here once the door is loaded. False for any other stage, which is QuestSync's.
@@ -206,6 +212,10 @@ namespace WorldSync
 	// Local events to send to the server since the last call (a request for container changes a gap
 	// still lacks among them).
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing();
+
+	// Whether, since the last call, a character of a story the session had dead before our link went was heard alive in the
+	// host's game and left lying dead here: the session went back to before that death (WentBack::Notice).
+	[[nodiscard]] bool TakeStoryBodyLeft();
 
 	// Forget what we know about the world (on disconnect and after loading a save). The record of
 	// which container changes the world contains is kept: that belongs to the world, not the connection.

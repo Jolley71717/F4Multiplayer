@@ -12,7 +12,7 @@ public static class TestMod
     // Fallout4.esm: a washer, a dryer and a chair. The Dugout Inn (DmndDugoutInn01) has three, three and five of them
     const uint WASHER = 0x000913F6, DRYER = 0x000913F7, CHAIR = 0x00004CD4;
     const uint OURS = 0x01000000;
-    const uint STORY = OURS | 0x800, CHOICE = OURS | 0x801, SCENE = OURS | 0x802, TOPIC = OURS | 0x803, LINE = OURS | 0x804, FOES = OURS | 0x805, GOALS = OURS | 0x806, PICKS = OURS | 0x807, NEXT = 0x810;
+    const uint STORY = OURS | 0x800, CHOICE = OURS | 0x801, SCENE = OURS | 0x802, TOPIC = OURS | 0x803, LINE = OURS | 0x804, FOES = OURS | 0x805, GOALS = OURS | 0x806, PICKS = OURS | 0x807, NEAR = OURS | 0x808, BOARDING = OURS | 0x809, NEXT = 0x810;
 
     class W
     {
@@ -77,10 +77,10 @@ public static class TestMod
         return w.U16(0);
     }
 
-    static W Fragment(string script, uint place)
+    static W Fragment(string script, params object[] props)
     {
         var w = new W().U16(6).U16(2).U16(0).U8(3).U8(1);
-        Script(w, script, "Place", place);
+        Script(w, script, props);
         return w.U8(1).Str(script).Str("Fragment_Begin");
     }
 
@@ -129,24 +129,30 @@ public static class TestMod
         return Near(Near(Near(w, 0, "Washer", WASHER), 1, "Dryer", DRYER), 2, "Seat", CHAIR);
     }
 
+    // A scene of the story with one phase and a script that runs as it begins
+    static byte[] Scene(uint id, string name, W fragment, uint number)
+    {
+        return Record("SCEN", id, new W().Z("EDID", name).Sub("VMAD", fragment.U16(0)).Sub("FNAM", new W().U32(0))
+            .Sub("HNAM", new W()).Sub("NAM0", new W().U8(0)).Sub("NEXT", new W()).Sub("NEXT", new W()).Sub("WNAM", new W().U32(350)).Sub("HNAM", new W())
+            .Sub("PNAM", new W().U32(STORY)).Sub("INAM", new W().U32(number)).Sub("VNAM", new W().U32(3).U32(3).U32(3).U32(3)).Sub("XNAM", new W().U32(0)));
+    }
+
     static byte[] Plugin()
     {
         records = 0;
         int[] story = { 10, 20, 21, 22, 23, 24, 25, 50, 60, 70, 80, 90, 95, 96, 97, 98, 100 }, choice = { 10, 20, 30 }, goals = { 10, 12, 20, 30, 40, 50 }, picks = { 10, 50, 100 };
-        var scene = new W().Z("EDID", "F4MPTestScene").Sub("VMAD", Fragment("F4MPTest:SceneMove", VAULT81).U16(0)).Sub("FNAM", new W().U32(0))
-            .Sub("HNAM", new W()).Sub("NAM0", new W().U8(0)).Sub("NEXT", new W()).Sub("NEXT", new W()).Sub("WNAM", new W().U32(350)).Sub("HNAM", new W())
-            .Sub("PNAM", new W().U32(STORY)).Sub("INAM", new W().U32(1)).Sub("VNAM", new W().U32(3).U32(3).U32(3).U32(3)).Sub("XNAM", new W().U32(0));
         // A scene's topic: the game takes its quest from any other of the player's kind that has no dialogue branch (+674C50, ID 2207835)
         var topic = new W().Z("EDID", "F4MPTestTopic").Sub("PNAM", new W().F32(50)).Sub("QNAM", new W().U32(STORY)).Sub("DATA", new W().U8(0).U8(2).U16(17)).Sub("SNAM", new W().Tag("SCEN")).Sub("TIFC", new W().U32(1));
-        var line = new W().Sub("VMAD", Fragment("F4MPTest:LineMove", THIRD_RAIL)).Sub("ENAM", new W().U32(0)).Sub("PNAM", new W().U32(0))
+        var line = new W().Sub("VMAD", Fragment("F4MPTest:LineMove", "Place", THIRD_RAIL)).Sub("ENAM", new W().U32(0)).Sub("PNAM", new W().U32(0))
             .Sub("TRDA", new W().U32(NEUTRAL).U8(1).U8(0).U16(0).U32(0).U32(0xFFFFFFFF).U32(0xFFFFFFFF)).Z("NAM1", "Off we go.").Z("NAM2", "").Z("NAM3", "").Z("NAM4", "").Z("NAM0", "").Sub("INAM", new W().U32(1));
         var body = new W();
         body.Raw(Top("FACT", Record("FACT", FOES, new W().Z("EDID", "F4MPTestFoes").Sub("DATA", new W().U32(0)))));
         body.Raw(Top("QUST",
             Record("QUST", STORY, Quest("F4MPTestStory", "F4MP test: the story",
-                QuestScripts(w => Script(w, "F4MPTest:StoryQuest", "TestFoes", FOES, "Foe", CAT, "MovingScene", SCENE, "MovingLine", TOPIC, "PlaceA", DUGOUT, "HeldBlack", HELD_BLACK), 1, "F4MPTest:StoryStages", story, "PlaceA", DUGOUT, "PlaceB", VAULT81, "TestFoes", FOES, "PlayerFaction", PLAYER_FACTION),
+                QuestScripts(w => Script(w, "F4MPTest:StoryQuest", "TestFoes", FOES, "Foe", CAT, "MovingScene", SCENE, "MovingLine", TOPIC, "NearScene", NEAR, "BoardingScene", BOARDING, "PlaceA", DUGOUT, "HeldBlack", HELD_BLACK), 1, "F4MPTest:StoryStages", story, "PlaceA", DUGOUT, "PlaceB", VAULT81, "TestFoes", FOES, "PlayerFaction", PLAYER_FACTION),
                 story, 100, "A test quest of F4Multiplayer.", 10, "Test the shared moves")),
-            Group(STORY, 10, Record("SCEN", SCENE, scene), Record("DIAL", TOPIC, topic), Group(TOPIC, 7, Record("INFO", LINE, line))),
+            Group(STORY, 10, Scene(SCENE, "F4MPTestScene", Fragment("F4MPTest:SceneMove", "Place", VAULT81), 1), Scene(NEAR, "F4MPTestNear", Fragment("F4MPTest:SceneNear"), 2),
+                Scene(BOARDING, "F4MPTestBoarding", Fragment("F4MPTest:SceneNear"), 3), Record("DIAL", TOPIC, topic), Group(TOPIC, 7, Record("INFO", LINE, line))),
             Record("QUST", CHOICE, Quest("F4MPTestChoice", "F4MP test: the choice", QuestScripts(w => { }, 0, "F4MPTest:ChoiceStages", choice), choice, -1, "A choice of F4Multiplayer's test.", 10, "Choose")),
             Record("QUST", GOALS, Quest("F4MPTestGoals", "F4MP test: the goals", QuestScripts(w => Script(w, "F4MPTest:GoalsQuest"), 1, "F4MPTest:GoalsStages", goals), goals, -1, "Three goals of F4Multiplayer's test.",
                 12, "Pay a cap", 20, "The first goal", 30, "The second goal", 40, "The third goal")),

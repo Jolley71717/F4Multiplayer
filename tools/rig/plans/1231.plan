@@ -1,0 +1,26 @@
+# 1231.plan: PR #1231, the height arrow at a friend's mark, and the message after a crash that stays readable. Run on the Intel PC:
+#     bash tools/rig/runplan.sh tools/rig/plans/1231.plan --build --pr 1231
+# About 9 minutes, one pass. The VM's game is crashed on purpose and started again: last, so nothing else runs after it.
+#
+# CLAIM    A friend a floor up has a triangle over their mark, a floor down one under it, on the same floor none. The message after a crash comes
+#          in the world, stays 5 s or longer, and the next notice still shows after it.
+# COVERS   The compass and the Pip-Boy's local map; the notice held on the HUD and played on.
+# HAPPENED The heights as both games have them; the restarted game's own log that it wrote the report of a crash.
+# ELSE     The report's message could come from an older crash: the game is crashed right before.
+# OTHER WAY The same code; only the VM's screen can be pictured while the PC is locked.
+# BACK     The host's collision is on again, the VM's Pip-Boy shut. Nothing is saved. The VM keeps one more bug report file.
+# EXPECTED The run's own "no crash" check names one new crash log on the VM: the one made on purpose. Any other is a real one.
+# Not covered: power armor's compass, the world map, stairs and slopes, another HUD mod.
+
+title  a friend above or below has a height arrow, and the message after a crash can be read
+cell   SanctuaryExt
+restore latest
+
+step arrows
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/height-and-notice.sh arrows
+expect exit 0 -- the eight pictures are taken, the heights as said; a person judges the triangles
+
+step crash
+run repro/height-and-notice.sh crash
+expect exit 0 -- the message comes in the world, stays 5 s or longer, and the next notice shows after it

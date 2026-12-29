@@ -208,7 +208,7 @@ TEST("protocol: Loading round trips both ways, keeps a kind it doesn't know, and
 		for (std::uint8_t kind = 0; kind <= Kind::kMax + 1; ++kind) {
 			const Protocol::Loading in{ 3, kind, 0xA1B2C3D4 };
 			const auto              packet = Protocol::Encode(in, type);
-			CHECK(packet[0] == static_cast<std::uint8_t>(type));
+			CHECK(Protocol::PeekType(packet) == type);
 			CHECK(packet.size() == 10u);
 			const auto out = Protocol::DecodeLoading(packet);
 			REQUIRE(out);

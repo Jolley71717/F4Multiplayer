@@ -21,6 +21,7 @@
 #include "game/LedCreatures.h"
 #include "game/LinkedTargets.h"
 #include "game/MadeCompanions.h"
+#include "game/NpcNaming.h"
 #include "game/NpcPlace.h"
 #include "game/NpcSync.h"
 #include "game/Official.h"
@@ -41,13 +42,16 @@
 #include "game/RemotePlayers.h"
 #include "game/RollHook.h"
 #include "game/Rolls.h"
+#include "game/Rides.h"
 #include "game/SaveGuard.h"
+#include "game/Seats.h"
 #include "game/SessionDeaths.h"
 #include "game/SettlerSpawns.h"
 #include "game/SpawnBook.h"
 #include "game/PlannedQuests.h"
 #include "game/StoryShare.h"
 #include "game/StageRules.h"
+#include "game/StoreLinks.h"
 #include "game/Story.h"
 #include "game/WorkshopSync.h"
 #include "game/WorldSync.h"
@@ -108,6 +112,7 @@ namespace Spawns
 		{
 			RE::ObjectRefHandle handle;
 			RemoteEdits::Spot   at;
+			bool                atMarker = false;  // at a marker a script places at (QuestActors::IsPlacingMarker)
 		};
 		constexpr std::size_t                         MAX_FIRST_SEEN = 512;
 		std::unordered_map<std::uint32_t, FirstSeen> firstSeen;
@@ -269,8 +274,7 @@ namespace Spawns
 
 		std::vector<std::vector<std::uint8_t>> outgoing;
 
-		// Power armor frames our game made that it reports or shares (answered or not), by their ids here: no more than
-		// FrameShare::MAX_MADE at once.
+		// Power armor frames our game made that it reports or shares (answered or not), by their ids here.
 		std::unordered_set<std::uint32_t> ownFrames;
 
 		// The pieces on frames (FrameKit.h, 0.33.0). For ours, the last kit sent under each spawn id of ours, and when our
@@ -297,7 +301,7 @@ namespace Spawns
 		std::uint32_t copiesPlaced = 0, placeFailed = 0, copiesDiscarded = 0, copiesLost = 0, copiesKilled = 0, oursKilled = 0;
 		std::uint32_t keptThroughSaves = 0;        // living copies kept in the world through a save (DiscardCopies), all saves together
 		std::uint32_t framesKeptThroughSaves = 0;  // frame copies kept so
-		std::uint32_t framesReported = 0, frameCopiesPlaced = 0, frameCopiesMoved = 0, frameCopiesTaken = 0;
+		std::uint32_t framesReported = 0, framesVetoed = 0, frameCopiesPlaced = 0, frameCopiesMoved = 0, frameCopiesTaken = 0;
 		std::uint32_t copiesUnloaded = 0, copiesBack = 0;      // copies the engine unloaded with their cell: forgotten, or held again (Refresh)
 		std::uint32_t corpsesLeft = 0;                         // dead copies handed to our game as corpses, never deleted (LeaveCorpse)
 		std::uint32_t corpsesHeld = 0;                         // ... and not handed over: a quest's alias that makes its actor held them
@@ -316,6 +320,17 @@ namespace Spawns
 		std::unordered_map<std::uint32_t, OursLook> oursThereLooked;
 		std::uint32_t                               npcCopiesWithheld = 0;
 		constexpr auto                              OURS_THERE_LOOK = std::chrono::seconds(1);
+		// What was last seen around each friend's vehicle (SpawnBook::VehicleFacts, looked at every OURS_THERE_LOOK), and the
+		// copies of vehicles these rules withheld or took away: by our ride (GitHub #692), or beside another vehicle (#693).
+		struct VehicleLook
+		{
+			Clock::time_point       at{};
+			SpawnBook::VehicleFacts facts;
+			SpawnBook::VehicleKeep  said = SpawnBook::VehicleKeep::kFree;  // the last reason logged for it
+			SpawnBook::VehicleKind  kind;                                    // a vehicle once anything showed it (kept while the spawn lasts)
+		};
+		std::unordered_map<std::uint32_t, VehicleLook> vehicleLooked;
+		std::uint32_t                                  vehicleCopiesWithheld = 0, vehicleCopiesGone = 0;
 		// Friends' frames whose copy would stand in our player's way out of the frame a loaded save had them in
 		// (SpawnBook::FrameFacts::keptClear), by spawn id while it would: no copy.
 		std::unordered_set<std::uint32_t> keptClear;
@@ -409,10 +424,10 @@ namespace Spawns
 		}
 
 		// Ours to share: an NPC our game made that is fighting, or hostile to our player (a random encounter's raiders,
-		// an ambush), and alive. Never our companion (nor a stand-in, a copy of ours or the player: Share).
+		// an ambush), or the vertibird our player rides (friends see us in their copy of it: Rides), and alive. Never our companion (nor a stand-in, a copy of ours or the player: Share).
 		bool OursToShare(RE::Actor* a_actor, RE::PlayerCharacter* a_player)
 		{
-			return !a_actor->IsDead(false) && !NpcSync::IsOurCompanion(a_actor) && (a_actor->IsInCombat() || a_actor->GetHostileToActor(a_player));
+			return !a_actor->IsDead(false) && !NpcSync::IsOurCompanion(a_actor) && (a_actor->IsInCombat() || a_actor->GetHostileToActor(a_player) || Rides::OurPlayerRides(a_actor));
 		}
 
 		// Whether an NPC's record lists the companions' faction, at any rank (-1: one that can be recruited).
@@ -537,8 +552,7 @@ namespace Spawns
 				return;
 			}
 			++blockedLogged;
-			const auto name = a_actor->GetDisplayFullName();
-			REX::INFO("Spawns: {:08X} '{}' (race {:08X}) is {}, but not shared (so far): {}; friends' games do not see it ({})", a_local, name ? name : "", a_actor->race ? a_actor->race->GetFormID() : 0, a_why,
+			REX::INFO("Spawns: {:08X} '{}' (race {:08X}) is {}, but not shared (so far): {}; friends' games do not see it ({})", a_local, NpcNaming::LogName(a_actor), a_actor->race ? a_actor->race->GetFormID() : 0, a_why,
 				SpawnBook::BlockName(a_block), DescribeBase(a_actor));
 		}
 
@@ -992,6 +1006,44 @@ namespace Spawns
 			return it != firstSeen.end() && it->second.handle.get().get() == a_actor ? it->second.at : SpotOf(a_actor);
 		}
 
+		// Whether a plugin's marker stands within QuestActors::AT_MARKER of our NPC.
+		bool AtMarker(RE::Actor* a_actor)
+		{
+			const auto tes = RE::TES::GetSingleton();
+			bool       found = false;
+			if (tes && a_actor->GetParentCell()) {
+				tes->ForEachReferenceInRange(a_actor->data.location, QuestActors::AT_MARKER, [&](RE::TESObjectREFR* a_ref) {
+					const auto base = a_ref && !a_ref->IsDeleted() ? a_ref->GetObjectReference() : nullptr;
+					found = found || (base && QuestActors::IsPlacingMarker(a_ref->GetFormID(), base->GetFormID()));  // asked cell by cell: one found stays
+					return found ? RE::BSContainer::ForEachResult::kStop : RE::BSContainer::ForEachResult::kContinue;
+				});
+			}
+			return found;
+		}
+
+		// Whether our NPC was only placed at a marker by a script, and is nobody's since (QuestActors::PlacedOnly).
+		bool PlacedOnly(RE::Actor* a_actor)
+		{
+			const auto           it = firstSeen.find(a_actor->GetFormID());
+			QuestActors::Placing placing{ .atMarker = it != firstSeen.end() && it->second.atMarker && it->second.handle.get().get() == a_actor };
+			if (!placing.atMarker) {
+				return false;
+			}
+			if (const auto extra = a_actor->extraList.get()) {
+				if (const auto aliases = extra->GetByType<RE::ExtraAliasInstanceArray>()) {
+					const RE::BSAutoReadLock l{ aliases->aliasArrayLock };
+					placing.alias = !aliases->aliasArray.empty();
+				}
+				const auto linked = extra->GetByType<RE::ExtraLinkedRef>();
+				placing.linked = linked && !linked->linkedRefs.empty();
+			}
+			const auto middle = a_actor->currentProcess ? a_actor->currentProcess->middleHigh : nullptr;
+			placing.vertibird = a_actor->race && a_actor->race->GetFormID() == QuestActors::VERTIBIRD_RACE;
+			placing.seated = middle && middle->occupiedFurniture.get() != nullptr;
+			placing.ours = NpcSync::IsOurCompanion(a_actor);
+			return QuestActors::PlacedOnly(placing);
+		}
+
 		// Our NPC's first sight noted (FirstSpotOf): once, while it stands loaded (Share asks for each as it scans them).
 		void NoteFirstSeen(RE::Actor* a_actor, const RemoteEdits::Spot& a_at)
 		{
@@ -1011,12 +1063,12 @@ namespace Spawns
 					firstSeen.clear();
 				}
 			}
-			firstSeen.emplace(local, FirstSeen{ a_actor->GetHandle(), a_at });
+			firstSeen.emplace(local, FirstSeen{ a_actor->GetHandle(), a_at, AtMarker(a_actor) });
 		}
 
 		QuestActors::Own OwnFacts(RE::Actor* a_actor, bool a_enemy, bool a_otherSystem)
 		{
-			return { .enemy = a_enemy, .otherSystem = a_otherSystem, .firstAt = FirstSpotOf(a_actor), .at = SpotOf(a_actor), .base = BaseToPlace(a_actor),
+			return { .enemy = a_enemy, .placed = PlacedOnly(a_actor), .otherSystem = a_otherSystem, .firstAt = FirstSpotOf(a_actor), .at = SpotOf(a_actor), .base = BaseToPlace(a_actor),
 				.original = LeveledOriginal(a_actor), .race = RaceForm(a_actor) };
 		}
 
@@ -1463,8 +1515,7 @@ namespace Spawns
 			++actorsRemoved;
 			OurActs::Note(local, OurActs::By::kEncounters, OurActs::Act::kRemoved);
 			if (actorsRemoved <= LOGGED) {
-				const auto name = a_actor->GetDisplayFullName();
-				REX::INFO("Encounters: {:08X} '{}', {}an actor of our stopped {:08X} '{}', is removed{}", local, name ? name : "", a_actor->IsDead(false) ? "the corpse of " : "", a_quest, QuestName(a_quest),
+				REX::INFO("Encounters: {:08X} '{}', {}an actor of our stopped {:08X} '{}', is removed{}", local, NpcNaming::LogName(a_actor), a_actor->IsDead(false) ? "the corpse of " : "", a_quest, QuestName(a_quest),
 					ours.Shares(local) ? "; its spawn is released as it goes" : "");
 			}
 		}
@@ -2006,6 +2057,15 @@ namespace Spawns
 			if (a_corpseStays && LeaveCorpse(a_id)) {
 				return;
 			}
+			// One in a chair or a bed gets up before it goes, as a stand-in does (RemotePlayers' DeleteActor): its seat is freed while
+			// it has its AI process still.
+			if (const auto it = placed.find(a_id); it != placed.end()) {
+				const auto ref = it->second.handle.get();
+				const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+				if (actor && !actor->IsDead(false) && Puppets::FurnitureOf(actor) && Seats::Read(actor, false).rests) {
+					Puppets::StandUp(actor);
+				}
+			}
 			NpcSync::DropMirror(a_id);
 			if (const auto it = placed.find(a_id); it != placed.end()) {
 				it->second.corpse = false;  // it goes for good: an unloaded corpse's record is dropped as any copy's is
@@ -2017,6 +2077,9 @@ namespace Spawns
 					if (leaving.size() < MAX_LEAVING) {
 						leaving[local] = it->second.handle;
 					}
+				}
+				if (const auto ref = it->second.handle.get()) {
+					StoreLinks::TakeOff(ref->As<RE::Actor>());  // linked, it would be persistent: a deleted one stays in the save
 				}
 				RemotePlayers::Discard(it->second.handle, it->second.placedAt);
 				placed.erase(it);
@@ -2065,6 +2128,101 @@ namespace Spawns
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
 			return found;
+		}
+
+		// hasPassengerMounts in Fallout4.esm, on the vertibirds' NPC bases: "keyword to put on actors that have attach points
+		// where passengers/gunners are supposed to go".
+		constexpr std::uint32_t PASSENGER_MOUNTS = 0x000EECC2;
+
+		// Whether actors of this NPC base are vehicles the engine seats riders on: of the vertibirds' race, or with passenger
+		// mounts (a mod's vehicle).
+		bool IsVehicleBase(const RE::TESNPC* a_npc)
+		{
+			if (!a_npc) {
+				return false;
+			}
+			if (const auto race = a_npc->GetFormRace(); race && race->GetFormID() == QuestActors::VERTIBIRD_RACE) {
+				return true;
+			}
+			static const auto keyword = RE::TESForm::GetFormByID<RE::BGSKeyword>(PASSENGER_MOUNTS);
+			return keyword && static_cast<const RE::BGSKeywordForm*>(a_npc)->HasKeyword(keyword);
+		}
+
+		bool IsVehicle(const RE::Actor* a_actor)
+		{
+			if (!a_actor) {
+				return false;
+			}
+			return (a_actor->race && a_actor->race->GetFormID() == QuestActors::VERTIBIRD_RACE) || IsVehicleBase(a_actor->GetNPC());
+		}
+
+		// The vehicle our player rides (the actor the engine seats them on), or null.
+		RE::Actor* OurVehicle()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto middle = player && player->currentProcess ? player->currentProcess->middleHigh : nullptr;
+			const auto seat = middle ? middle->occupiedFurniture.get() : nullptr;
+			const auto actor = seat && !seat->IsDeleted() ? seat->As<RE::Actor>() : nullptr;
+			return IsVehicle(actor) ? actor : nullptr;
+		}
+
+		// What our game has around a friend's vehicle a_id (placed from a_from; our copy a_copyRef, standing at a_copyAt, if
+		// placed), for SpawnBook::VehicleWhy: whether our player rides that copy, how far the vehicle our player rides is from
+		// where their game has it when ours is our own game's and stands for it, and how far the nearest other vehicle here is
+		// that counts against it (SpawnBook::VehicleCounts), within the clearance and its margin. Whether it is a vehicle at
+		// all is a_kind's: the spawn's own base, the base we place from (a leveled list once the owner's roll is in) or our
+		// copy, and once one showed it, it stays one (SpawnBook::VehicleKind).
+		SpawnBook::VehicleFacts LookAroundVehicle(std::uint32_t a_id, const SpawnBook::Theirs::Copy& a_copy, std::uint32_t a_from, RE::TESObjectREFR* a_copyRef,
+			const std::optional<RemoteEdits::Spot>& a_copyAt, SpawnBook::VehicleKind& a_kind)
+		{
+			SpawnBook::VehicleFacts out;
+			const auto              copyActor = a_copyRef ? a_copyRef->As<RE::Actor>() : nullptr;
+			out.vehicle = a_kind.Saw(IsVehicleBase(RE::TESForm::GetFormByID<RE::TESNPC>(a_copy.spawn.base)), IsVehicleBase(RE::TESForm::GetFormByID<RE::TESNPC>(a_from)),
+				IsVehicle(copyActor));
+			if (!out.vehicle) {
+				return out;
+			}
+			// Ridden by a friend's stand-in, seated in it: never taken from under it either.
+			out.ridden = Rides::Holds(copyActor);
+			if (const auto ride = OurVehicle()) {
+				if (copyActor && ride == copyActor) {
+					out.ridden = true;
+				} else if (theirs.IdOf(ride->GetFormID()) == 0 && !Puppets::IsPuppet(ride)) {
+					const auto roll = NpcSync::RollOf(a_id);
+					if (Rides::OurRideStandsFor(a_id)) {
+						out.ourRide = 0.0f;  // the friend aboard named the quest alias ours is in: one flight, however far apart the two birds are
+					} else if (SpawnBook::StandsFor(BaseToPlace(ride), LeveledOriginal(ride), a_copy.spawn.base, roll ? roll->originalBase : 0)) {
+						out.ourRide = RemoteEdits::Distance(SpotOf(ride), a_copy.at);
+					}
+				}
+			}
+			const auto tes = RE::TES::GetSingleton();
+			if (!tes) {
+				return out;
+			}
+			const auto  at = a_copyAt ? *a_copyAt : a_copy.at;
+			const bool  standing = a_copy.local != 0;
+			const float reach = SpawnBook::VEHICLE_CLEARANCE + SpawnBook::VEHICLE_MARGIN;
+			tes->ForEachReferenceInRange(RE::NiPoint3{ at.x, at.y, at.z }, reach, [&](RE::TESObjectREFR* a_ref) {
+				const auto actor = a_ref ? a_ref->As<RE::Actor>() : nullptr;
+				if (!actor || actor == copyActor || actor->IsDeleted() || actor->IsDisabled() || !actor->GetParentCell() || actor->IsPlayerRef() || Puppets::IsPuppet(actor) ||
+					!IsVehicle(actor)) {
+					return RE::BSContainer::ForEachResult::kContinue;
+				}
+				const auto other = theirs.IdOf(actor->GetFormID());
+				// A dead one (a bird shot down) is a wreck, no vehicle to keep clear of.
+				const auto otherCopy = other != 0 ? theirs.Find(other) : nullptr;
+				const bool sameOwner = otherCopy && otherCopy->spawn.playerId == a_copy.spawn.playerId;
+				if (!SpawnBook::VehicleCounts(other == 0, other != 0, other, a_id, standing, actor->IsDead(false), sameOwner)) {
+					return RE::BSContainer::ForEachResult::kContinue;
+				}
+				const float off = RemoteEdits::Distance(SpotOf(actor), at);
+				if (!out.nearest || off < *out.nearest) {
+					out.nearest = off;
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+			return out;
 		}
 
 		// A base we place copies from: an NPC, and not a unique one (a second of a named character) or a stand-in's.
@@ -2468,6 +2626,11 @@ namespace Spawns
 		return out;
 	}
 
+	bool IsCompanionKind(RE::Actor* a_actor)
+	{
+		return a_actor && MadeCompanions::Is(MadeFactsOf(a_actor, nullptr));
+	}
+
 	void OnPlayerHitBy(std::uint32_t a_local)
 	{
 		if (!Protocol::IsSpawnRef(a_local)) {
@@ -2525,6 +2688,8 @@ namespace Spawns
 				}
 				return 0;
 			}
+		} else if (WorkshopSync::EndsSpawn(*a_actor)) {
+			return 0;  // no id, so NpcSync releases the spawn: the others have the piece
 		}
 		const auto now = Clock::now();
 		if (!settleRuns) {
@@ -2649,7 +2814,7 @@ namespace Spawns
 		// rule: shared while it fights, as any NPC our game made, and not while it is calm (said once).
 		auto settlerBench = player && mayFollow && encounter.quest == 0 && ownedRadiant == 0 ? WorkshopSync::SettlerBenchToShare(*a_actor) : 0u;
 		if (settlerBench != 0) {
-			switch (SettlerSpawns::OfferAs(ours.HasRoom(true), OursToShare(a_actor, player))) {
+			switch (SettlerSpawns::OfferAs(ours.HasRoom(SpawnPlaces::Group::kSettler), OursToShare(a_actor, player))) {
 			case SettlerSpawns::As::kSettler:
 				break;
 			case SettlerSpawns::As::kFight:
@@ -2662,7 +2827,7 @@ namespace Spawns
 				if (settlersHeldNoted.insert(local).second) {
 					++settlersHeld;
 					REX::INFO("Spawns: {:08X}, a settler of our workbench {:08X}, waits: {} settlers are shared already, as many as a game shares at once; friends' games do not see it", local,
-						settlerBench, ours.Settlers());
+						settlerBench, ours.Count(SpawnPlaces::Group::kSettler));
 				}
 				return 0;
 			}
@@ -2828,7 +2993,7 @@ namespace Spawns
 				return 0;
 			}
 		}
-		const auto id = ours.Offer(local, handle, now, [](std::uint32_t a_id) { return theirs.Knows(a_id); }, settler);
+		const auto id = ours.Offer(local, handle, now, [](std::uint32_t a_id) { return theirs.Knows(a_id); }, SpawnPlaces::GroupOf(kind));
 		if (!id) {
 			return 0;
 		}
@@ -2892,20 +3057,17 @@ namespace Spawns
 			return id;
 		}
 		std::erase_if(ownFrames, [](std::uint32_t a_local) { return !ours.Shares(a_local); });
-		if (!ownFrames.contains(local) && !FrameShare::RoomForMade(ownFrames.size())) {
-			return 0;
-		}
 		const auto base = a_frame->GetObjectReference();
 		const auto at = SpotOf(a_frame);
 		if (!base || !Protocol::IsShareableRef(base->GetFormID()) || !Placeable(at)) {
 			return 0;
 		}
-		const auto id = ours.Offer(local, handle, Clock::now(), [](std::uint32_t a_id) { return theirs.Knows(a_id); });
+		const auto id = ours.Offer(local, handle, Clock::now(), [](std::uint32_t a_id) { return theirs.Knows(a_id); }, SpawnPlaces::Group::kFrame);
 		if (!id) {
 			return 0;
 		}
 		ownFrames.insert(local);
-		outgoing.push_back(Protocol::Encode(Protocol::Spawn{ 0, *id, base->GetFormID(), at.cell, at.worldspace, at.x, at.y, at.z, Protocol::FiniteOr(a_frame->data.angle.z, 0.0f) }, Protocol::MessageType::kReportSpawn));
+		outgoing.push_back(Protocol::Encode(Protocol::Spawn{ 0, *id, base->GetFormID(), at.cell, at.worldspace, at.x, at.y, at.z, Protocol::FiniteOr(a_frame->data.angle.z, 0.0f), 0, 0, Protocol::SpawnKind::kFrame }, Protocol::MessageType::kReportSpawn));
 		++framesReported;
 		REX::INFO("Spawns: sharing our frame {:08X} (base {:08X}) at ({:.0f},{:.0f},{:.0f}) in {:08X} as {:08X}", local, base->GetFormID(), at.x, at.y, at.z, at.cell ? at.cell : at.worldspace, *id);
 		return 0;  // not until the server grants it
@@ -3036,6 +3198,15 @@ namespace Spawns
 				}
 			}
 			a_spawn = SettlerSpawns::Taken(a_spawn, workbench);
+		}
+		// A power armor frame has places of its own beside a fight's (SpawnPlaces.h), so one that is none in our game's files
+		// is not placed as an NPC in their stead: we know nothing of it.
+		if (a_spawn.kind == Protocol::SpawnKind::kFrame && !Equipment::IsPowerArmorFrame(RE::TESForm::GetFormByID(a_spawn.base))) {
+			++framesVetoed;
+			if (framesVetoed <= LOGGED) {
+				REX::WARN("Spawns: player {}'s {:08X} is shared as a power armor frame, but {:08X} is none here; not placed", a_spawn.playerId, a_spawn.refId, a_spawn.base);
+			}
+			return;
 		}
 		// An encounter's actor its owner shares on plain, under its id, as its encounter ends (Encounters.h): the record
 		// takes the kind, our copy stays as it is, and no encounter runs at its spot any more for our book.
@@ -3476,6 +3647,39 @@ namespace Spawns
 			} else if (copy->local != 0) {
 				oursThereLooked.erase(id);
 			}
+			// A friend's vehicle (SpawnBook::VehicleWhy): no copy beside the one our player rides that stands for it, nor on
+			// or beside another vehicle here, and a placed one that comes to be either goes. Looked at every OURS_THERE_LOOK,
+			// whether our player rides that copy every frame (a copy is never taken from under them).
+			if (!copy->dead && !copy->gone && !SettlerSpawns::IsSettler(copy->spawn.kind)) {
+				auto&      look = vehicleLooked[id];
+				const auto ref = copy->local != 0 && facts.copyThere ? CopyOf(id) : RE::NiPointer<RE::TESObjectREFR>{};
+				if (look.at == Clock::time_point{} || now - look.at >= OURS_THERE_LOOK) {
+					look.at = now;
+					look.facts = LookAroundVehicle(id, *copy, from, ref.get(), facts.copyAt, look.kind);
+				} else if (look.facts.vehicle) {
+					const auto ride = OurVehicle();
+					const auto copyActor = ref ? ref->As<RE::Actor>() : nullptr;
+					look.facts.ridden = (ride && copyActor && ride == copyActor) || Rides::Holds(copyActor);
+				}
+				facts.vehicle = look.facts;
+				const auto keep = SpawnBook::VehicleWhy(facts.vehicle, copy->local != 0);
+				if (keep != SpawnBook::VehicleKeep::kFree && keep != look.said) {
+					const bool  byRide = keep == SpawnBook::VehicleKeep::kOurRide;
+					const float off = byRide ? facts.vehicle.ourRide.value_or(-1.0f) : facts.vehicle.nearest.value_or(-1.0f);
+					if (copy->local != 0) {
+						++vehicleCopiesGone;
+						REX::INFO("Spawns: our copy {:08X} of player {}'s vehicle {:08X} (base {:08X}) goes: {} ({:.0f} units off)", copy->local, copy->spawn.playerId, id, copy->spawn.base,
+							byRide ? "the vehicle our player rides, our own game's, stands for it" : "it stands on or beside another vehicle here", off);
+					} else {
+						++vehicleCopiesWithheld;
+						REX::INFO("Spawns: player {}'s vehicle {:08X} (base {:08X}) gets no copy here: {} ({:.0f} units off)", copy->spawn.playerId, id, copy->spawn.base,
+							byRide ? "the vehicle our player rides, our own game's, stands for it" : "it would stand on or beside another vehicle here", off);
+					}
+				}
+				look.said = keep;
+			} else {
+				vehicleLooked.erase(id);
+			}
 			const auto act = theirs.Decide(id, facts, now);
 			switch (act) {
 			case SpawnBook::Act::kPlace:
@@ -3538,6 +3742,7 @@ namespace Spawns
 		std::erase_if(seenAt, [&](const auto& a_entry) { return !theirs.Find(a_entry.first); });
 		std::erase_if(oursThere, [&](std::uint32_t a_id) { return !theirs.Find(a_id); });
 		std::erase_if(oursThereLooked, [&](const auto& a_entry) { return !theirs.Find(a_entry.first); });
+		std::erase_if(vehicleLooked, [&](const auto& a_entry) { return !theirs.Find(a_entry.first); });
 		std::erase_if(pairLooked, [&](const auto& a_entry) { return !theirs.Find(a_entry.first); });
 		std::erase_if(paired, [&](const auto& a_entry) { return !theirs.Find(a_entry.first); });
 		std::erase_if(pairedOwn, [&](const auto& a_entry) { return !paired.contains(a_entry.first); });
@@ -3903,9 +4108,10 @@ namespace Spawns
 			   encountersReceived, encountersStopped, stopsWaited, actorsRemoved, encountersOver, sharedOn, theirsOver, kindsVetoed, runsHurt, followRemoved, followKept, followWaited, followDisabledCount, radiantActorsShared, shareSettle.Size(),
 			   shareSettle.Begun(), shareSettle.Expired(), rejoinStops) +
 		       // The host's game's settlers (SettlerSpawns.h). Every field's name is this segment's own: the rig reads a field by its name.
-		       std::format(" settlers: settlersAwaiting={} settlersOurs={} settlersShared={} settlersHeld={} settlersTheirs={} settlersReceived={} settlersVetoed={} piecesKept={}", awaitingKept, ours.Settlers(), settlersShared, settlersHeld,
-			   TheirSettlers(), settlersReceived, settlersVetoed, piecesKept) +
+		       std::format(" settlers: settlersAwaiting={} settlersOurs={} settlersShared={} settlersHeld={} settlersTheirs={} settlersReceived={} settlersVetoed={} piecesKept={} framesVetoed={}", awaitingKept, ours.Count(SpawnPlaces::Group::kSettler), settlersShared, settlersHeld,
+			   TheirSettlers(), settlersReceived, settlersVetoed, piecesKept, framesVetoed) +
 		       std::format(" corpsesLeft={} corpsesHeld={}", corpsesLeft, corpsesHeld) +  // dead copies handed to our game as corpses (LeaveCorpse)
+		       std::format(" vehicleCopiesWithheld={} vehicleCopiesGone={}", vehicleCopiesWithheld, vehicleCopiesGone) +  // friends' vehicles kept apart from ours (SpawnBook::VehicleWhy)
 		       // Our creatures that walk with an NPC our game runs (LedCreatures.h): shared now, shared so far, held for want of a place.
 		       std::format(" led: ledOurs={} ledShared={} ledHeld={}", std::ranges::count_if(ledOffered, [](std::uint32_t a_local) { return ours.Shares(a_local); }), ledShared, ledHeld) +
 		       // Our companions made at run time (MadeCompanions.h), as the led ones; friends' ones with a copy here, and how often one was blocked.

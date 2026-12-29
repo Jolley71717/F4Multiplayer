@@ -1,0 +1,65 @@
+# 1193.plan: the rig recipe of the pull requests "a returning player's id is kept for the Steam account that first used it" (912)
+# and "Each Steam account on a PC has a player identity of its own" (1193, which has 912 in it). Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1193
+# About 10 minutes. One question: does a returning player get their player back, with the id file each PC had before the update?
+# The VM comes back three ways: after leaving, after the host hosted anew (the session file read back), and with its game started
+# again. Each time it must be the same player, and a stand-in for it must be in the host's game. repro/player-id-file.sh compares
+# the id files with the run's backup and prints nothing of them.
+# Set-up by console, said so: ten Stimpaks for the friend.
+# Not covered: a second Steam account on one PC (the rig has one for each machine; tests/IdentityBindingTests.cpp has it).
+
+title  a returning player is the same player, with the id file from before the update
+pr     1193
+cell   SanctuaryExt
+restore latest
+
+# ---- 1. the files, after the first start on this build -----------------------------------------------------------------------
+step files
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/player-id-file.sh
+expect exit 0 -- both kept their number and now name an account; no second file
+
+# ---- 2. the friend leaves and comes back -------------------------------------------------------------------------------------
+step back
+set N vm 'net status' 'status=joined id=([0-9]+)'
+dc vm console 'player.additem 00023736 10' -- console set-up
+wait 2
+set HAD vm 'count 14 00023736' '^([0-9]+)'
+dc vm net leave
+wait 5
+need vm 'net status' 'status=joined' rejoin -- joined again through Steam
+dc vm 'net status'
+expect reply 'status=joined id=$N ' -- the same player
+expect host has 'server: player $N came back from' -- and the host's server says so
+dc vm 'count 14 00023736'
+expect reply '^$HAD$' -- with what they carried
+
+# ---- 3. the host hosts anew: the session file is read back ----------------------------------------------------------------------
+step anew
+dc host net stophost
+wait 5
+run repro/player-id-file.sh session
+expect exit 0 -- the saved session keeps which account a player's id is for
+dc host net host
+expect reply 'hosting'
+wait 5
+need vm 'net status' 'status=joined' rejoin -- in the session hosted anew
+dc vm 'net status'
+expect reply 'status=joined id=$N ' -- the same player
+expect host has 'server: loaded the saved session'
+expect host has 'server: player $N came back from'
+
+# ---- 4. the friend's game starts again --------------------------------------------------------------------------------------------
+step restart
+run rigops.sh restartvm SanctuaryExt -- quits to the desktop, starts again and joins
+need vm 'net status' 'status=joined' rejoin
+dc vm 'net status'
+expect reply 'status=joined id=$N ' -- the same player
+expect host has 'server: player $N came back from'
+expect vm none 'Identity: a new player id file is made' -- it goes by the file it had
+run repro/player-id-file.sh
+expect exit 0 -- and the files are as after the first start
+
+final
+expect both none 'Identity: .*(can.t be read|couldn.t write)'
+expect host none 'identity is kept for another Steam account' -- nobody was refused

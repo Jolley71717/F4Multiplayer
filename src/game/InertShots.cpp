@@ -1,4 +1,5 @@
 #include "game/InertShots.h"
+#include "Runtime.h"
 
 #include "game/Equipment.h"
 #include "game/HookChain.h"
@@ -826,7 +827,7 @@ namespace InertShots
 			std::array<std::uintptr_t, count>                at{};
 			std::array<std::array<std::uint8_t, 5>, count>   bytes{};
 			for (std::size_t i = 0; i < count; ++i) {
-				at[i] = REL::ID(InertImpact::SITES[i].id).address() + InertImpact::SITES[i].offset;
+				at[i] = HookChain::Site(InertImpact::SITES[i].id, InertImpact::SITES[i].offset, target);
 				std::memcpy(bytes[i].data(), reinterpret_cast<const void*>(at[i]), bytes[i].size());
 			}
 			// Each call may hold another plugin's hook of the function instead. When every one holds that same hook, ours goes in
@@ -867,7 +868,12 @@ namespace InertShots
 			return true;
 		}
 		static_assert(InertShot::LAUNCH_ID == 2236958);  // the number spelled out for tools/addrcheck.ps1
-		const auto function = REL::ID(2236958).address();
+		constexpr REL::ID LAUNCH{ 0, 0, 2236958 };  // old-gen and next-gen not read yet
+		static const Runtime::Feature feature{ "InertShots", { LAUNCH } };
+		if (!feature.On()) {
+			return false;
+		}
+		const auto function = *Runtime::TryAddress(LAUNCH);
 		std::array<std::uint8_t, InertShot::ENTRY_BYTES.size()> bytes{};
 		std::memcpy(bytes.data(), reinterpret_cast<const void*>(function), bytes.size());
 		// A hook on the function's entry replaces its first bytes and runs them again from a copy (the continuation), so it
@@ -895,7 +901,7 @@ namespace InertShots
 		mainThread = std::this_thread::get_id();
 		trampoline.write_jmp<5>(function, &LaunchHook);
 		installed = true;
-		REX::INFO("InertShots: Projectile::Launch (+{:X}) hooked: a stand-in's or a copy's shot that would go off is launched inert", REL::ID(2236958).offset());
+		REX::INFO("InertShots: Projectile::Launch (+{:X}) hooked: a stand-in's or a copy's shot that would go off is launched inert", function - REX::FModule::GetExecutingModule().GetBaseAddress());
 		InstallImpacts();  // only with the launch hook in: with none, no trail is ever launched from a copy
 		return true;
 	}

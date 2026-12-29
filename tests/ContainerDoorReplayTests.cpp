@@ -132,7 +132,8 @@ namespace
 		std::array<int, PLAYERS + 1>                              said{};
 		std::array<DoorShare::Book, PLAYERS + 1>                  book;
 
-		static RefState Door(int a_open) { return { DOOR, static_cast<std::uint8_t>(a_open), RefState::kNo, 0 }; }
+		// A door with no lock, as the model has it: an unlock said again is passed on (Server.cpp, handleRefState), an open state is not.
+		static RefState Door(int a_open) { return { DOOR, static_cast<std::uint8_t>(a_open), RefState::kUnknown, 0 }; }
 
 		// Both games join with the container holding a_items of the item in their copies (the model's Init).
 		std::string Start(std::int64_t a_items)
@@ -167,7 +168,7 @@ namespace
 					}
 					const std::span<const std::uint8_t> data{ packet };
 					Incoming in;
-					switch (static_cast<MT>(packet[0])) {
+					switch (Protocol::PeekType(packet).value_or(MT{})) {
 					case MT::kContainerChanged:
 						if (const auto change = Protocol::DecodeIndexedContainerChange(data)) {
 							if (change->change.item == Protocol::CONTAINER_EMPTIED && Who(change->playerId) != q) {

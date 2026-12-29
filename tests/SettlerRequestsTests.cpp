@@ -491,6 +491,7 @@ TEST("settler requests: every refusal has its own words and teaches nothing abou
 		REQUIRE(verdict.notice);
 		CHECK(std::string_view{ verdict.notice } == notice);
 	}
+	CHECK(std::string_view{ SettlerRequests::Judge(Why::kNoSuchForm).notice } == "workshop.shared.no_form_here");
 	// Every reason the protocol knows has words.
 	for (std::uint8_t why = 0; why <= std::to_underlying(Protocol::WorkshopAnswer::LAST_WHY); ++why) {
 		CHECK(SettlerRequests::Judge(static_cast<Why>(why)).notice != nullptr);

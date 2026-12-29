@@ -1,0 +1,17 @@
+# 1225.plan: PR #1225, the game's face strength table is changed by one thread at a time. Run on the Intel PC:
+#     bash tools/rig/runplan.sh tools/rig/plans/1225.plan --build --pr 1225
+# About 5 minutes, one pass. The fix hooks the making of every NPC from plugin load on, so it is seen once in the real game: the hooks
+# went in, two games load a place full of NPCs, both players see each other, no crash.
+# Not covered: that the crash it is for (two NPCs made at once) is gone; the unit test with two threads is for that.
+
+title  the lock round the face strength table goes in, and both games load a place full of NPCs
+cell   CambridgePDExt
+restore latest
+
+step start
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/startup-line.sh 'BoneStrengths: the game.s face strength table is changed by one thread at a time' 'BoneStrengths'
+expect exit 0 -- hooked in both games, both players see each other
+wait 20
+need vm 'net status' 'status=joined' -- both still there
+need host 'status' 'ingame=true'

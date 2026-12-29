@@ -9,6 +9,11 @@
 // What our copy of a friend's companion is lent so it wears what the friend's companion wears. Kept free of the game so it
 // can be tested.
 //
+// Lent the same way: our copy of a settler the host's game made (Spawns::IsSettlerCopy: a beacon's recruit). Its clothes are
+// what the host's game rolled for it and what the host gave it since, and ours rolled its own: a suit the host put on one never
+// showed here (GitHub #1291). The host's own settlers are never copies there, so nothing is lent onto them. A settler with a
+// place in the game's data (Sturges) is each game's own, as before.
+//
 // A companion's gear is what its player handed it: armor found in a vault, a gun built at a workbench. A mirrored NPC is
 // dressed only from what it carries (GearPlan), or from what its own leveled lists can roll (RolledGear), and a
 // companion is neither: a friend's companion is left out of RolledGear (its gear is no roll), and what the friend handed
@@ -29,6 +34,29 @@
 namespace CompanionGear
 {
 	using GearPlan::Slots;
+
+	// What an NPC we mirror is to this game, for Lends.
+	struct Who
+	{
+		bool friendsCompanion = false;  // it follows a friend
+		bool hostsSettler = false;      // our copy of a settler the host's game made
+		bool ourCompanion = false;      // it follows our player: its gear is what they gave it
+		bool dead = false;              // a corpse holds no more than its own
+	};
+
+	// Whether our copy is lent what its owner's wears. Once no, a loan is given back.
+	[[nodiscard]] constexpr bool Lends(const Who& a_who)
+	{
+		return (a_who.friendsCompanion || a_who.hostsSettler) && !a_who.ourCompanion && !a_who.dead;
+	}
+
+	// Whether a loan is given back as we stop mirroring. Not that of a settler's copy only because our game runs it from now on
+	// (or nobody's does for a moment): it stands here as before, and would change clothes before our player's eyes, and tell the
+	// others so. Any other stop (a save, a load, its cell gone, the session's end) gives it back.
+	[[nodiscard]] constexpr bool GivesBackAtStop(bool a_hostsSettler, bool a_runnerChanged)
+	{
+		return !(a_hostsSettler && a_runnerChanged);
+	}
 
 	// What we did to one copy, kept till it is given back. taken outlives the give-back, for the session.
 	struct Loan

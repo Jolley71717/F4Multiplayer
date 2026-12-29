@@ -19,7 +19,7 @@ namespace
 {
 	// Compiles every .cs file under tools, and the C# written in the .ps1 files there (a here-string with a class in it;
 	// rewardscan.ps1's goes on after questscan.cs). questfacts.cs uses questscan.cs's classes, so it is compiled together with
-	// it, as the test that runs it does. Nothing is run or kept. A line "BAD <file>: <what>" for each error, a line "OK <file>"
+	// it, as the test that runs it does, and tools/oldgen's Match.cs with its Pe.cs, as run.ps1 does. Nothing is run or kept. A line "BAD <file>: <what>" for each error, a line "OK <file>"
 	// for each that compiles.
 	constexpr const char* COMPILE = R"PS(param([string]$Root)
 $ErrorActionPreference = 'Stop'
@@ -36,6 +36,7 @@ function Test-Source([string]$Name, [string[]]$Text) {
 foreach ($file in Get-ChildItem $tools -Recurse -Filter *.cs) {
 	$sources = @([IO.File]::ReadAllText($file.FullName))
 	if ($file.Name -eq 'questfacts.cs') { $sources += $scan }
+	if ($file.Name -eq 'Match.cs') { $sources += [IO.File]::ReadAllText((Join-Path $file.DirectoryName 'Pe.cs')) }
 	Test-Source $file.Name $sources
 }
 foreach ($file in Get-ChildItem $tools -Recurse -Filter *.ps1) {

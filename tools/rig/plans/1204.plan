@@ -1,0 +1,26 @@
+# 1204.plan: the rig recipe of the pull request "Enemies a friend's game runs hit you for real". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1204
+# About 9 minutes. One question: does an enemy the friend's game runs hit our player as a real enemy does? repro/real-hits.sh has two
+# raiders in the VM's game fight the host's stand-in there: the host's armor must lower the damage, its limbs must feel it, and no
+# hit may take more than ten times what the friend's game said (at least 20, at most 1000).
+# Set-up by console and dev channel is named in repro/npc-hit-on-player.sh.
+# Not covered: an explosion's own poison or radiation, and hits on the VM's player (real-hits.sh vm).
+
+title  an enemy that runs in the game of a friend hits our player for real, armor counts, never past the bound
+pr     1204
+cell   SanctuaryExt
+restore latest
+timeline host 'RealHits: '
+
+step hits
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/real-hits.sh host
+expect exit 0 -- hits made real, armor and limbs count, none over its bound
+expect host none 'RealHits: .*(couldn.t|could not|failed|is no )' -- none that could not be made
+need vm 'net status' 'status=joined' rejoin
+
+step kill
+need vm 'net status' 'status=joined' rejoin
+run repro/real-hit-kill.sh host
+expect exit 0 -- a raider's own hit puts the host down, the friend gets it up, it walks and has its gear; one blast if a raider throws a grenade
+expect host none 'RealHits: .*(couldn.t|could not|failed|is no )' -- none that could not be made

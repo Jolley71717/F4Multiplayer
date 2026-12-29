@@ -4,6 +4,7 @@
 #include <RE/B/BSGraphics.h>
 #include <RE/T/TESForm.h>
 
+#include "Runtime.h"
 #include "trace/Probes.h"
 #include "trace/Record.h"
 #include "trace/Stub.h"
@@ -94,6 +95,7 @@ namespace Trace
 			REL::ID{ 2233152 },  // +D733A0 PlayerCharacter_GiveCommand
 			REL::ID{ 2201591 },  // +52C310 SendCommandModeGiveCommand
 			REL::ID{ 2204588 },  // +5C8770 Console_ShowMap
+			REL::ID{ 2278217 },  // +1897140 CharController_SetSupportBody
 		};
 
 		consteval bool AddressesMatch()
@@ -103,7 +105,7 @@ namespace Trace
 				if (probe.kind == Kind::kMark) {
 					continue;
 				}
-				if (next >= ADDRESSES.size() || ADDRESSES[next].id() != probe.id) {
+				if (next >= ADDRESSES.size() || Runtime::OwnNumber(ADDRESSES[next]) != probe.id) {
 					return false;
 				}
 				++next;

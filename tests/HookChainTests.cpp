@@ -48,6 +48,45 @@ TEST("hook chain: a call is read forwards and backwards")
 	CHECK(!CallTarget(jump, at));  // a jmp, not a call, so someone else's patch
 }
 
+TEST("hook chain: a tail jump is read at a jump's site and a call at a call's, never one for the other")
+{
+	// Written as the other kind, a hook would come back into bytes the game's jump skips, or never come back to a caller that
+	// waits for it. The places are the two that start workshop mode.
+	constexpr std::uintptr_t at = 0x14037E39C;
+	constexpr std::uintptr_t start = 0x1403960A0;
+	const auto               call = CallTo(at, start);
+	auto                     jump = call;
+	jump[0] = 0xE9;
+	CHECK((JumpTarget(jump, at)) == (std::optional<std::uintptr_t>{ start }));
+	CHECK(!JumpTarget(call, at));
+	CHECK((CallTarget(call, at)) == (std::optional<std::uintptr_t>{ start }));
+	CHECK(!CallTarget(jump, at));
+	auto back = CallTo(at, 0x140001000);
+	back[0] = 0xE9;
+	CHECK((JumpTarget(back, at)) == (std::optional<std::uintptr_t>{ 0x140001000 }));  // backwards
+	auto shortJump = jump;
+	shortJump[0] = 0xEB;  // jmp rel8, and what follows it
+	CHECK(!JumpTarget(shortJump, at));
+}
+
+TEST("hook chain: a call and a jump to one function share a hook, and another plugin's own jump there is chained to")
+{
+	// Both start sites reach the game's function: both go in. With the jump another plugin's, the game's is kept where it is
+	// and that way is left to the plugin; with both its, ours goes in front of it at both.
+	const std::vector<Found> game{ { Judge(GAME_FN, GAME_FN, Module::kGame, false), GAME_FN, GAME_FN }, { Judge(GAME_FN, GAME_FN, Module::kGame, false), GAME_FN, GAME_FN } };
+	const auto               both = Pick(game, GAME_FN);
+	CHECK(Joins(game[0], both) && Joins(game[1], both));
+	const Found plugins{ Judge(PLUGIN_FN, GAME_FN, Module::kOther, false), PLUGIN_FN, PLUGIN_FN };
+	CHECK(plugins.Chains());
+	const std::vector<Found> one{ game[0], plugins };
+	const auto               kept = Pick(one, GAME_FN);
+	CHECK(Joins(one[0], kept) && !Joins(one[1], kept));
+	const std::vector<Found> all{ plugins, plugins };
+	const auto               chained = Pick(all, GAME_FN);
+	CHECK((chained) == (std::optional<std::uintptr_t>{ PLUGIN_FN }));
+	CHECK(Joins(all[1], chained));
+}
+
 TEST("hook chain: another plugin's branch stub is followed to its function")
 {
 	// CommonLibF4's and F4SE's write_call put a 14-byte jmp [rip] stub between the call and the hook. Sites are compared by

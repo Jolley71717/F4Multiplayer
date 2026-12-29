@@ -1,0 +1,98 @@
+# automatron-lair.plan: the Mechanist's lair doors (Automatron), opened by one player's robot, are open in both games (src/game/LairDoors.h).
+#     bash tools/rig/runplan.sh automatron-lair --pr <n>
+# DLCRobot.esm must be at load index 01 in both games. It uses up DLC01Lair and DLC01MQ05, so it wants a new session.
+# Real: the friend's press on the door control, the game's own scene in which Ada walks to it and scans it, the doors, Ada's walk
+# through the trigger behind the entrance (on her own AI, asked by pathto).
+# Set-up by console, said so: both players put into the lair, DLC01MQ05 begun in both games, Ada enabled and taken on by the friend
+# through the game's own FollowersScript.SetCompanion, and the keyword the M-SAT part gives put on her (DLC01CanOpenMechanistDoorsKeyword,
+# the script's only condition). Building and fitting the part at a robot workbench is not this plan's.
+# Controls: 01007991 the entrance's (outer side, y 8220), 01004D3E the overlook's. Doors: 01000ACB and 01000AD1, the first two security doors.
+# On a build without the change the host's control stays RedOn in friend-opens, and the late step fails the same way.
+# One who joins late, one sealed in for the boss fight and the end of the lockdown need one game only: tools/fastlane/lairdoors.lane.
+# Not asserted: how the doors look, the boss fight itself, the lift. Doors are read from the script's state and the openstate command.
+title  The Mechanist's lair: a door one player's robot opens is open for both
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both 'WorldSync: .*(lair door control|01000ACB|01000AD1)'
+
+step setup
+need vm 'net status' 'status=joined' rejoin
+dc host god on
+dc vm god on
+dc host console 'startquest DLC01MQ05' -- set-up: the story quest under way, in both games
+dc vm console 'startquest DLC01MQ05'
+wait 3
+dc host console 'setstage DLC01MQ05 500'
+wait 5
+need vm 'stages 010010F5' 'done\([0-9]+\)=[0-9,]*500' -- it is shared, so the friend has it too
+coc host DLC01Lair01
+coc vm DLC01Lair01
+wait 5
+dc host console 'player.moveto 01007991 0 160 0' -- set-up: both players at the entrance's control, outside its doors
+dc vm console 'player.moveto 01007991 0 120 0'
+wait 15
+need host 'scriptvars 01007991 DLC01:DLC01_MechanistDoorControlScript pendingState' 'RedOn' -- shut in both games
+need vm 'scriptvars 01007991 DLC01:DLC01_MechanistDoorControlScript pendingState' 'RedOn'
+need host companions 'aliases empty' -- the host has no robot with them
+dc vm console '0100FF12.enable'
+wait 2
+dc vm console '0100FF12.moveto player'
+wait 3
+dc vm console '0100FF12.addkeyword 010043BD' -- set-up: what the M-SAT part gives, in the friend's game alone
+dc vm console 'cqf Followers "FollowersScript.SetCompanion" 0100FF12 1 1 1' -- set-up: the friend takes her on
+until vm companions '0100FF12 .*ours=true' 10
+wait 2
+enduntil
+dc host scripts 01007991
+expect reply '[Dd][Ll][Cc]01_[Mm]echanist[Dd]oor[Cc]ontrol[Ss]cript'
+
+step friend-opens
+aim vm 01007991 10
+press vm 01007991 pad button a -- a real press: Ada walks over and scans it
+waitfor vm 'WorldSync: lair door control 01007991 is open here; said to the others' 90
+waitfor host 'WorldSync: lair door control 01007991 asked to open' 30
+waitfor host 'WorldSync: lair door control 01007991 is open here too' 40
+need host 'scriptvars 01007991 DLC01:DLC01_MechanistDoorControlScript pendingState' 'GreenOn'
+need host 'stages 010008BB' 'done\([0-9]+\)=[0-9,]*101' -- the host's own lair knows its entrance is open
+expect host count 'lair door control 01007991 asked to open' == 1 -- not opened twice
+expect vm none 'lair door control 01007991 asked to open' -- and not sent back
+expect host none 'said to the others'
+
+step security-doors
+dc vm console 'player.moveto 01008773 0 -350 0' -- set-up: the friend past the trigger, before the first door. Ada follows on her own AI, through the trigger only a robot with the part sets off
+dc vm pathto 0100FF12 01008773 1
+until vm 'stages 010008BB' 'done\([0-9]+\)=([0-9]+,)*200(,| |$)' 60 -- she set it off
+wait 2
+enduntil
+dc host console 'player.moveto 01000ACB 400 0 0'
+wait 20
+dc vm openstate 01000ACB
+expect reply 'open=open'
+dc host openstate 01000ACB
+expect reply 'open=open' -- the host has no robot and gets through
+dc host openstate 01000AD1
+expect reply 'open=open'
+
+step late
+dc host net status
+report both 'lair door control'
+dc vm console 'player.moveto 01004D3E 0 120 0' -- set-up: at the overlook's control
+dc vm console '0100FF12.moveto player'
+coc host SanctuaryExt
+aim vm 01004D3E 10
+press vm 01004D3E pad button a
+waitfor vm 'lair door control 01004D3E is open here; said to the others' 180 -- it blinks until the overlook's scene is over
+coc host DLC01Lair01
+waitfor host 'lair door control 01004D3E is open here too' 90 -- the host came later
+
+step rejoin
+dc vm net drop
+wait 10
+need vm 'net status' 'status=joined' rejoin
+wait 15
+expect vm none 'lair door control [0-9A-F]+ asked to open' -- its own are open already
+
+final
+dc host net status
+expect reply 'lairDoors='

@@ -30,6 +30,12 @@ namespace HookChain
 		kBad,   // not committed, not executable, or unreadable
 	};
 
+	enum class Branch : std::uint8_t
+	{
+		kCall,
+		kJump,
+	};
+
 	// What holds a hook's place, and what the hook does about it.
 	enum class Holder : std::uint8_t
 	{
@@ -39,7 +45,7 @@ namespace HookChain
 		kOtherGame,  // another function of the game's, not 1.11.240's code here, left alone
 		kGenerated,  // code in no module at a call, which may rely on the caller's frame, left alone
 		kOurs,       // our own hook, never chained to itself, left alone
-		kNoCall,     // not a `call rel32`, or unreadable, left alone
+		kNoCall,     // not the `call rel32` (or, asked with AtJump, the `jmp rel32`) looked for, or unreadable, left alone
 	};
 
 	// Where a call or slot leads, once judged.
@@ -51,15 +57,29 @@ namespace HookChain
 		[[nodiscard]] constexpr bool Chains() const { return holder == Holder::kGame || holder == Holder::kPlugin; }
 	};
 
-	// Where the `E8 rel32` at a_at calls, or nothing.
-	constexpr std::optional<std::uintptr_t> CallTarget(std::span<const std::uint8_t, 5> a_bytes, std::uintptr_t a_at)
+	// Where the 5-byte branch at a_at (a_opcode and a rel32) goes, or nothing when it is another instruction.
+	constexpr std::optional<std::uintptr_t> BranchTarget(std::uint8_t a_opcode, std::span<const std::uint8_t, 5> a_bytes, std::uintptr_t a_at)
 	{
-		if (a_bytes[0] != 0xE8) {
+		if (a_bytes[0] != a_opcode) {
 			return std::nullopt;
 		}
 		const std::uint32_t raw = static_cast<std::uint32_t>(a_bytes[1]) | static_cast<std::uint32_t>(a_bytes[2]) << 8 | static_cast<std::uint32_t>(a_bytes[3]) << 16 |
 		                          static_cast<std::uint32_t>(a_bytes[4]) << 24;
 		return a_at + 5 + static_cast<std::uintptr_t>(static_cast<std::intptr_t>(static_cast<std::int32_t>(raw)));
+	}
+
+	// Where the `E8 rel32` at a_at calls, or nothing.
+	constexpr std::optional<std::uintptr_t> CallTarget(std::span<const std::uint8_t, 5> a_bytes, std::uintptr_t a_at)
+	{
+		return BranchTarget(0xE8, a_bytes, a_at);
+	}
+
+	// Where the `E9 rel32` at a_at jumps, or nothing. For a function that ends by jumping to another (a tail call): the hook is
+	// entered as the other function would be, so it is written as a jump too (write_jmp<5>). A call there would come back to
+	// whatever follows the jump, which the game never runs from it.
+	constexpr std::optional<std::uintptr_t> JumpTarget(std::span<const std::uint8_t, 5> a_bytes, std::uintptr_t a_at)
+	{
+		return BranchTarget(0xE9, a_bytes, a_at);
 	}
 
 	// The branch stub CommonLibF4's trampoline (REL::Trampoline's JMP14) and F4SE's write for a 5-byte call or jump is
@@ -147,6 +167,33 @@ namespace HookChain
 		return a_pick && a_site.Chains() && a_site.function == *a_pick;
 	}
 
+	// Where in a function (its code, at a_at) its only branch to a_target is, a call (E8) or a jump (E9), or nothing when it
+	// has none or several. For a game version whose code is a little different, where the call a hook goes on has moved: the
+	// branch is known by where it leads. With several the right one can't be told, and a hook on the wrong one would do its
+	// work at the wrong moment.
+	constexpr std::optional<std::size_t> OnlyBranch(std::span<const std::uint8_t> a_code, std::uintptr_t a_at, std::uint8_t a_opcode, std::uintptr_t a_target)
+	{
+		std::optional<std::size_t> only;
+		for (std::size_t i = 0; i + 5 <= a_code.size(); ++i) {
+			if (a_code[i] == a_opcode && BranchTarget(a_opcode, a_code.subspan(i).first<5>(), a_at + i) == a_target) {
+				if (only) {
+					return std::nullopt;
+				}
+				only = i;
+			}
+		}
+		return only;
+	}
+
+	// Whether what is at a site's 1.11.240 offset in another game version is that site. a_inside: the offset is in the piece of
+	// the function that its address or its unwind entry covers. The library names addresses inside functions and the game lays
+	// some out in pieces with other code between (the workshop menu's, 2224973, whose supply line call is at +2E54 with its
+	// first piece ending at +131E), so a place outside is the site too when the branch there leads to the very function.
+	constexpr bool AtKnownPlace(const Found& a_found, bool a_inside)
+	{
+		return a_found.holder == Holder::kGame || (a_inside && (a_found.Chains() || a_found.holder == Holder::kPluginKept));
+	}
+
 	constexpr std::string_view Name(Holder a_holder)
 	{
 		switch (a_holder) {
@@ -164,14 +211,24 @@ namespace HookChain
 			return "our own hook";
 		case Holder::kNoCall:
 		default:
-			return "not a call";
+			return "not the call or jump looked for";
 		}
 	}
 
 	// The game's side (HookChainGame.cpp, in the plugin only).
 	//
+	// The place of the call (or tail jump) of a_expected in the function with Address Library ID a_function, which every hook
+	// on a call asks for here. On 1.11.240 it is a_function + a_offset and nothing is looked at. On an experimental version
+	// it is that place if the call is there, else the function's only branch to a_expected, else a place AtCall and AtJump
+	// refuse, so the hook steps aside with its own warning. One place is never given to two sites. The answer is kept: asked
+	// again after the hook went in, it is the same.
+	std::uintptr_t Site(std::uint64_t a_function, std::size_t a_offset, std::uintptr_t a_expected, Branch a_branch = Branch::kCall);
+	// What Site found so far on an experimental version, for the log ("212 at the known offset, 3 found by search, ...").
+	std::string DescribeSites();
 	// What the `call rel32` at a_site leads to, judged against a_expected (the function 1.11.240 calls there).
 	Found AtCall(std::uintptr_t a_site, std::uintptr_t a_expected);
+	// The same for a tail jump, `jmp rel32`, at a_site. Each refuses the other's instruction.
+	Found AtJump(std::uintptr_t a_site, std::uintptr_t a_expected);
 	// What a vtable slot (or a function table entry) holding a_value is, judged against a_expected (0 for any of the game's).
 	Found AtSlot(std::uintptr_t a_value, std::uintptr_t a_expected);
 	// One line in the log when a_what's place holds another plugin's hook (ours goes in front of it and calls it). Returns

@@ -1,8 +1,10 @@
 #include "game/Equipment.h"
 #include "game/Drop3D.h"
+#include "Runtime.h"
 
 #include "MainThread.h"
 #include "Protocol.h"
+#include "game/ActorMods.h"
 #include "game/BipedTies.h"
 #include "game/ClickWatch.h"
 #include "game/ConsoleQueue.h"
@@ -14,6 +16,7 @@
 #include "game/ItemWork.h"
 #include "game/LeveledEntries.h"
 #include "game/MirrorFrames.h"
+#include "game/NpcSync.h"
 #include "game/OpenMenus.h"
 #include "game/InputLayers.h"
 #include "game/Puppets.h"
@@ -23,7 +26,10 @@
 #include "game/Gifts.h"
 #include "game/Storage.h"
 #include "game/HookChain.h"
+#include "game/Trades.h"
+#include "game/WorkshopSync.h"
 #include "game/WorldSync.h"
+#include "Text.h"
 
 // kernel32: who set a climbing actor's sit state (Equipment::SetSitHook).
 extern "C" {
@@ -45,8 +51,8 @@ namespace Equipment
 	namespace
 	{
 		constexpr REL::ID POWER_ARMOR_FURNITURE_KEYWORD{ 2194741 };  // PowerArmor::GetFurnitureKeyword
-		constexpr REL::ID POWER_ARMOR_FRAME_KEYWORD{ 2194744 };      // PowerArmor::GetFrameKeyword (+374890)
-		constexpr REL::ID POWER_ARMOR_DEFAULT_FRAME{ 2194757 };      // PowerArmor::GetDefaultFrame (+374AB0)
+		constexpr REL::ID POWER_ARMOR_FRAME_KEYWORD{ 256520, 2194744, 2194744 };  // PowerArmor::GetFrameKeyword (+374890)
+		constexpr REL::ID POWER_ARMOR_DEFAULT_FRAME{ 933667, 2194757, 2194757 };  // PowerArmor::GetDefaultFrame (+374AB0)
 		constexpr REL::ID POWER_ARMOR_RACE{ 2194755 };               // PowerArmor::GetPowerArmorRace (+374A70)
 		// The engine's send of the load event (+52D9A0). It puts (formID, loaded) in a TESObjectLoadedEvent and sends it
 		// through the event's source (+5324D0, ID 2201853). TESObjectREFR::MoveRefToNewSpace (+514F80, ID 2201149) calls
@@ -54,7 +60,7 @@ namespace Equipment
 		constexpr REL::ID SEND_OBJECT_LOADED{ 2201668 };
 		// PowerArmor's frame pick (+987EF0): the frame item the switch-in puts on the actor (see ArmorFrames::ChoosePick).
 		// With true it always picks afresh from what the actor has on, touching nothing.
-		constexpr REL::ID POWER_ARMOR_FRAME_PICK{ 2219424 };
+		constexpr REL::ID POWER_ARMOR_FRAME_PICK{ 0, 0, 2219424 };
 		// PowerArmor's switch-in (+989D90), the one the Papyrus native SwitchToPowerArmor (+10FC2E0) calls with false
 		// once the frame is furniture with the frame keyword and the actor is in no frame. With false it does, in order:
 		// creates the actor's ExtraPowerArmor (state 1), sets the frame as its frame, unequips what the race's body slot
@@ -66,8 +72,8 @@ namespace Equipment
 		// holds a load for the actor), promotes the frame to persist for the power armor race, queues the frame's
 		// disabling, and sets state 2. No package, no AI and no animation are involved. The power armor skeleton is on the
 		// actor only once that task has run, a frame or more later.
-		constexpr REL::ID SWITCH_INTO_POWER_ARMOR{ 2219442 };
-		constexpr REL::ID GET_POWER_ARMOR_HANDLE{ 2190600 };  // ExtraDataList::GetPowerArmorHandle (+2908C0)
+		constexpr REL::ID SWITCH_INTO_POWER_ARMOR{ 0, 0, 2219442 };
+		constexpr REL::ID GET_POWER_ARMOR_HANDLE{ 0, 0, 2190600 };  // ExtraDataList::GetPowerArmorHandle (+2908C0)
 		// The engine's exit from a frame (PowerArmor, 1.11.240; see MirrorFrames.h). The state is ExtraPowerArmor's.
 		constexpr REL::ID GET_POWER_ARMOR_STATE{ 2190605 };    // ExtraDataList::GetPowerArmorState (+2909C0): 7 with no ExtraPowerArmor
 		constexpr REL::ID BEGIN_POWER_ARMOR_EXIT{ 2219450 };   // (Actor*) (+98BE40): from state 2, frame put at the actor, state 3; done at once below middle-high
@@ -111,15 +117,39 @@ namespace Equipment
 		// A leg bone both skeletons have (Fallout 4's own bone names; the power armor one adds its armor bones to them).
 		constexpr const char* LEG_BONE = "LLeg_Thigh";
 
+		// The power armor calls above: off together on a runtime without all of them, said once in the log. Each answers as
+		// if no frame were there.
+		bool PowerArmorKnown()
+		{
+			static const Runtime::Feature feature{ "Equipment: power armor", { POWER_ARMOR_FURNITURE_KEYWORD, POWER_ARMOR_FRAME_KEYWORD, POWER_ARMOR_DEFAULT_FRAME,
+				POWER_ARMOR_RACE, POWER_ARMOR_FRAME_PICK, SWITCH_INTO_POWER_ARMOR, GET_POWER_ARMOR_HANDLE, SET_OWNER } };
+			return feature.On();
+		}
+
+		// What tells the frame's own item from other armor (IsFrameItem). Read in old Fallout 4's code too, unlike the rest.
+		bool FrameItemKnown()
+		{
+			static const Runtime::Feature feature{ "Equipment: the power armor frame's item", { POWER_ARMOR_FRAME_KEYWORD, POWER_ARMOR_DEFAULT_FRAME } };
+			return feature.On();
+		}
+
+		// The furniture marker calls above (FrameUseOf).
+		bool MarkersKnown()
+		{
+			static const Runtime::Feature feature{ "Equipment: furniture markers", { GET_MARKER_ENABLED, GET_MARKER_USER, HAS_FREE_MARKER, HAS_USERS_OTHER_THAN,
+				UPRIGHT_ANGLE_COSINE } };
+			return feature.On();
+		}
+
 		RE::BGSKeyword* FrameKeyword()
 		{
-			static REL::Relocation<RE::BGSKeyword* (*)()> keyword{ POWER_ARMOR_FRAME_KEYWORD };
+			static Runtime::Relocation<RE::BGSKeyword* (*)()> keyword{ POWER_ARMOR_FRAME_KEYWORD };
 			return keyword();
 		}
 
 		RE::TESObjectARMO* DefaultFrame()
 		{
-			static REL::Relocation<RE::TESObjectARMO* (*)()> frame{ POWER_ARMOR_DEFAULT_FRAME };
+			static Runtime::Relocation<RE::TESObjectARMO* (*)()> frame{ POWER_ARMOR_DEFAULT_FRAME };
 			return frame();
 		}
 
@@ -239,6 +269,7 @@ namespace Equipment
 			target.standIn = actor && Puppets::IsPuppet(actor);
 			target.mirrored = actor && !target.standIn && Puppets::IsRegistered(actor);
 			target.madeHere = a_ref->IsCreated();
+			target.friendsRack = actor && target.madeHere && WorkshopSync::IsFriendsRack(*actor);
 			const auto base = a_ref->GetObjectReference();
 			target.container = !actor && base && base->Is(RE::ENUM_FORM_ID::kCONT);
 			const auto ours = player ? PowerArmorFrameOf(player) : RE::NiPointer<RE::TESObjectREFR>{};
@@ -637,14 +668,48 @@ namespace Equipment
 		if (!instance || !instance->values) {
 			return std::vector<Protocol::ItemMod>{};  // nothing on it: a robot with no parts of its own, or anyone else
 		}
-		if (!RuntimeModsOn(*instance).empty()) {
-			return std::nullopt;
+		return ActorMods::Listed(instance->GetIndexData());
+	}
+
+	bool ActorModsKnown()
+	{
+		static const Runtime::Feature feature{ "Equipment: robots' parts", { REMOVE_EXTRA } };
+		return feature.On();
+	}
+
+	bool AttachActorMod(RE::Actor* a_actor, const Protocol::ItemMod& a_mod)
+	{
+		MainThread::Assert("Equipment::AttachActorMod");
+		const auto mod = RE::TESForm::GetFormByID<RE::BGSMod::Attachment::Mod>(a_mod.mod);
+		if (!a_actor || !a_actor->extraList || !mod) {
+			return false;
 		}
-		auto mods = ModsOn(*instance);
-		if (mods.size() > Protocol::MAX_ACTOR_MODS) {
-			return std::nullopt;
+		// The whole of the native AttachMod (+1153970, ID 2253388), which passes rank 1 too: it makes the instance data anew
+		// and flags the actor's 3D itself.
+		return RE::BGSObjectInstanceExtra::AttachModToReference(*a_actor, *mod, a_mod.index, 1);
+	}
+
+	bool RemoveActorMod(RE::Actor* a_actor, const Protocol::ItemMod& a_mod)
+	{
+		MainThread::Assert("Equipment::RemoveActorMod");
+		const auto mod = RE::TESForm::GetFormByID<RE::BGSMod::Attachment::Mod>(a_mod.mod);
+		if (!a_actor || !a_actor->extraList || !mod || !ActorModsKnown()) {
+			return false;
 		}
-		return mods;
+		const auto instance = a_actor->extraList->GetByType<RE::BGSObjectInstanceExtra>();
+		constexpr std::uint32_t NOT_FOUND = 0xFFFFFFFF;
+		if (!instance || instance->RemoveMod(mod, a_mod.index) == NOT_FOUND) {
+			return false;
+		}
+		// The rest of the native RemoveMod (+115C520, ID 2253522): the old instance data goes, it is made anew from what is
+		// left, and the 3D is flagged with the bits +11827B0 (ID 2254284) gives an actor. The native takes the mod off
+		// whatever index it is at. Ours names it, so the same paint on another part stays.
+		static const Runtime::Relocation<void (*)(RE::ExtraDataList*, std::uint8_t)> removeExtra{ REMOVE_EXTRA };
+		removeExtra(a_actor->extraList.get(), static_cast<std::uint8_t>(RE::EXTRA_DATA_TYPE::kInstanceData));
+		a_actor->extraList->CreateInstanceData(a_actor->GetObjectReference(), true);
+		constexpr auto REBUILD = static_cast<RE::RESET_3D_FLAGS>(0x37);
+		a_actor->Set3DUpdateFlag(REBUILD);
+		return true;
 	}
 
 	// Whether the actor carries at least one of the item.
@@ -730,7 +795,8 @@ namespace Equipment
 		// the engine's sound for each piece: 15 copies dressed at once made 41 equips in 10 s in a friend's game (the rig,
 		// 2026-11-29), the clicking that makes players quit. Applied now when the engine takes it, else queued (still without
 		// its sound), landing a moment later (RolledGear::Landing). False when it holds none, or the engine refused both.
-		bool EquipQuietly(RE::Actor* a_actor, std::uint32_t a_item)
+		// a_ownSlot: the slot is the weapon's own. Without it the engine picks it itself, from the same item (By::kEngine).
+		bool EquipQuietly(RE::Actor* a_actor, std::uint32_t a_item, bool a_ownSlot = true)
 		{
 			const auto manager = RE::ActorEquipManager::GetSingleton();
 			const auto stack = manager ? FindStackOf(a_actor, a_item, false) : std::nullopt;
@@ -738,7 +804,7 @@ namespace Equipment
 				return false;
 			}
 			const RE::BGSObjectInstance instance{ stack->object, stack->data.get() };
-			const auto                  slot = EquipSlotOf(stack->object);
+			const auto                  slot = a_ownSlot ? EquipSlotOf(stack->object) : nullptr;
 			// queue, force, sounds, now, locked
 			if (manager->EquipObject(a_actor, instance, stack->index, 1, slot, false, false, false, true, false)) {
 				return true;
@@ -748,7 +814,7 @@ namespace Equipment
 
 		// Takes the item off the copy (its stack flagged equipped) without the engine's sound, there and then. False when it
 		// wears none, or the engine refused.
-		bool UnequipQuietly(RE::Actor* a_actor, std::uint32_t a_item)
+		bool UnequipQuietly(RE::Actor* a_actor, std::uint32_t a_item, bool a_ownSlot = true)
 		{
 			const auto manager = RE::ActorEquipManager::GetSingleton();
 			const auto stack = manager ? FindStackOf(a_actor, a_item, true) : std::nullopt;
@@ -757,7 +823,7 @@ namespace Equipment
 			}
 			const RE::BGSObjectInstance instance{ stack->object, stack->data.get() };
 			// number, slot, stack, queue, force, sounds, now, slot being replaced
-			return manager->UnequipObject(a_actor, &instance, 1, EquipSlotOf(stack->object), stack->index, false, false, false, true, nullptr);
+			return manager->UnequipObject(a_actor, &instance, 1, a_ownSlot ? EquipSlotOf(stack->object) : nullptr, stack->index, false, false, false, true, nullptr);
 		}
 
 		// Put on quietly, else by the console as before (the engine's sound, counted by ClickWatch). Whether it went quietly.
@@ -1039,10 +1105,42 @@ namespace Equipment
 			return Give(a_actor, Puppets::IsPuppet(a_actor), a_item, a_mods, a_outfit, a_direct);
 		}
 
+		// What a stand-in is dressed by. The console everywhere the mod runs in full. On old Fallout 4 (src/oldgame), where the
+		// console and the mod's list of stand-ins are not there, the engine's own functions, each read in both games' code.
+		enum class By
+		{
+			kConsole,
+			kEngine,
+		};
+
+		void GiveCopy(RE::Actor* a_actor, std::uint32_t a_item, const Protocol::ItemMods* a_mods, By a_by)
+		{
+			if (a_by == By::kEngine) {
+				Give(a_actor, true, a_item, a_mods, 0, true);
+			} else {
+				// Armor never by the console, which gives it a moment later: its place in the inventory is the owner's then,
+				// and that decides between pieces that want the same biped slot (BipedTies.h).
+				const auto form = RE::TESForm::GetFormByID(a_item);
+				Give(a_actor, a_item, a_mods, 0, form && form->GetFormType() == RE::ENUM_FORM_ID::kARMO);
+			}
+		}
+
+		void EquipCopy(RE::Actor* a_actor, std::uint32_t a_item, By a_by)
+		{
+			if (a_by == By::kEngine) {
+				if (!EquipQuietly(a_actor, a_item, false)) {
+					REX::WARN("Equipment: {:08X} did not take {:08X} on", a_actor->GetFormID(), a_item);
+				}
+				return;
+			}
+			ClickWatch::Note(ClickRates::Source::kEquip);
+			ConsoleQueue::Run(std::format("{:08X}.equipitem {:08X}", a_actor->GetFormID(), a_item));
+		}
+
 		// Gives the actor its copy of one of their items as StandInGear::ChooseCopy says, and equips it, unless it wears a
 		// copy that will do already. True when a gun in its hand was only taken away, its new copy to be given in a later
 		// dressing (StandInGear::TakeAwayFirst).
-		bool PutOn(RE::Actor* a_actor, std::uint32_t a_item, const std::vector<Protocol::ItemMods>& a_mods, bool a_wearing)
+		bool PutOn(RE::Actor* a_actor, std::uint32_t a_item, const std::vector<Protocol::ItemMods>& a_mods, bool a_wearing, By a_by = By::kConsole)
 		{
 			const auto theirs = StandInGear::ModsOf(a_mods, a_item);
 			// Checked against the mods its copy is built with here: one of theirs this game hasn't never is on it.
@@ -1080,12 +1178,9 @@ namespace Equipment
 			}
 			// Given only when missing (or carrying other mods): every gear report used to add another copy.
 			if (copy != StandInGear::Copy::kKeep) {
-				// Armor never by the console, which gives it a moment later: its place in the inventory is the owner's then,
-				// and that decides between pieces that want the same biped slot (BipedTies.h).
-				Give(a_actor, a_item, theirs, 0, form && form->GetFormType() == RE::ENUM_FORM_ID::kARMO);
+				GiveCopy(a_actor, a_item, theirs, a_by);
 			}
-			ClickWatch::Note(ClickRates::Source::kEquip);
-			ConsoleQueue::Run(std::format("{:08X}.equipitem {:08X}", id, a_item));
+			EquipCopy(a_actor, a_item, a_by);
 			return false;
 		}
 	}
@@ -1583,7 +1678,7 @@ namespace Equipment
 			ItemWorkDone(a_actor);
 		}
 		if (plan.Changes() || !plan.lost.empty()) {
-			REX::INFO("Equipment: {:08X}, a friend's companion, lent {} of their companion's items ({} not taken), {} given back, {} taken from it (never lent again), {} put on, "
+			REX::INFO("Equipment: {:08X}, a friend's companion or the host's settler, lent {} of their companion's items ({} not taken), {} given back, {} taken from it (never lent again), {} put on, "
 					  "{} of its own taken off ({} in the way, the rest kept on till what replaces it is held), and on loan now are {} lent and {} put away",
 				a_actor->GetFormID(), out.lent, plan.lend.size() - lent.size(), out.givenBack, plan.lost.size(), out.equipped, out.putAway, plan.putAway.size(), a_loan.lent.size(),
 				a_loan.putAway.size());
@@ -1605,7 +1700,7 @@ namespace Equipment
 		for (const auto item : back.putOn) {
 			++(EquipOnCopy(a_actor, item) ? quietEquips : loudEquips);
 		}
-		REX::INFO("Equipment: {:08X}, a friend's companion, gave back {} of {} lent items ({} taken from it, never lent again) and put {} of its own on again", a_actor->GetFormID(), out, back.takeOut.size(), back.taken.size(),
+		REX::INFO("Equipment: {:08X}, a friend's companion or the host's settler, gave back {} of {} lent items ({} taken from it, never lent again) and put {} of its own on again", a_actor->GetFormID(), out, back.takeOut.size(), back.taken.size(),
 			back.putOn.size());
 		CompanionGear::Returned(a_loan, back);
 		return out;
@@ -1883,6 +1978,119 @@ namespace Equipment
 		return out + " fromItems=" + active;
 	}
 
+	namespace
+	{
+		// The stacks of an item in a reference's inventory, numbered as RemoveItem takes them, with what tells ours on a rack's
+		// copy from what was there before.
+		std::vector<RackGearShare::Stack> RackStacksOf(RE::TESObjectREFR* a_ref, std::uint32_t a_item)
+		{
+			std::vector<RackGearShare::Stack> out;
+			const auto                        list = a_ref ? a_ref->inventoryList : nullptr;
+			if (!list) {
+				return out;
+			}
+			RE::BSAutoReadLock l{ list->rwLock };
+			for (auto& entry : list->data) {
+				if (!entry.object || entry.object->GetFormID() != a_item) {
+					continue;
+				}
+				for (auto stack = entry.stackData.get(); stack; stack = stack->nextStack.get()) {
+					RackGearShare::Stack info{ .count = stack->count };
+					if (const auto instance = InstanceOf(*stack); instance && instance->values) {
+						for (const auto& data : instance->GetIndexData()) {
+							if (!data.disabled && data.objectID != 0) {
+								info.mods.push_back(data.objectID);
+							}
+						}
+						std::ranges::sort(info.mods);
+					}
+					const auto text = stack->extra ? stack->extra->GetByType<RE::ExtraTextDisplayData>() : nullptr;
+					info.marked = stack->IsEquipped() || InventoryStacks::QuestItem(stack->extra.get()) || (text && !text->displayName.empty()) ||
+					              (stack->extra && stack->extra->HasType(RE::EXTRA_DATA_TYPE::kFavorite));
+					out.push_back(std::move(info));
+				}
+				break;  // one entry per base
+			}
+			return out;
+		}
+	}
+
+	std::optional<Protocol::RackGear> ReadRack(RE::Actor* a_rack)
+	{
+		if (!a_rack || !a_rack->inventoryList) {
+			return std::nullopt;
+		}
+		Protocol::RackGear gear{ .refId = a_rack->GetFormID() };
+		for (const auto item : Read(a_rack)) {
+			const auto form = RE::TESForm::GetFormByID(item);
+			if (form && form->Is(RE::ENUM_FORM_ID::kARMO) && !GearReport::MadeAtRuntime(item) && !IsFrameItem(form) && !IsPowerArmorPiece(form)) {
+				gear.items.push_back(item);
+			}
+		}
+		gear.mods = ReadMods(a_rack);
+		return RackGearShare::Tidy(std::move(gear));
+	}
+
+	std::uint32_t DressRack(RE::Actor* a_copy, const Protocol::RackGear& a_gear, std::vector<RackGearShare::Given>& a_given)
+	{
+		if (!a_copy || !MayChange(a_copy, OwnGear::Change::kDressRack)) {
+			return 0;
+		}
+		MainThread::Assert("Equipment::DressRack");
+		const WorkMark done{ a_copy };
+		std::uint32_t  on = 0;
+		for (const auto item : a_gear.items) {
+			const auto form = RE::TESForm::GetFormByID(item);
+			if (!form || !form->Is(RE::ENUM_FORM_ID::kARMO) || IsFrameItem(form) || IsPowerArmorPiece(form)) {
+				continue;  // not in this game, or nothing a rack wears
+			}
+			a_given.push_back({ item, 1, {} });  // noted first: whatever goes wrong below, it is known to be ours
+			Give(a_copy, true, item, StandInGear::ModsOf(a_gear.mods, item), 0, true);
+			const auto stacks = RackStacksOf(a_copy, item);
+			if (stacks.empty()) {
+				a_given.pop_back();
+				continue;
+			}
+			a_given.back().mods = stacks.front().mods;  // the copy was empty: that stack is this one
+			on += EquipQuietly(a_copy, item) ? 1 : 0;
+		}
+		// Shown as the container menu shows it when a player dresses a rack (the last thing its equip does, +103F560, ID
+		// 2248618): the model brought up to what is worn.
+		if (const auto process = a_copy->currentProcess; on != 0 && process && a_copy->Get3D()) {
+			static REL::Relocation<void (*)(RE::AIProcess*, RE::Actor*, bool)> update3d{ UPDATE_3D_MODEL };
+			update3d(process, a_copy, true);
+		}
+		return on;
+	}
+
+	RackGearShare::Taking TakeBackRackGear(RE::TESObjectREFR* a_holder, const std::vector<RackGearShare::Given>& a_given, std::uint32_t a_item, std::int32_t a_count)
+	{
+		auto       taking = RackGearShare::Judge(a_given, a_item, a_count, RackStacksOf(a_holder, a_item));
+		const auto object = RE::TESForm::GetFormByID<RE::TESBoundObject>(a_item);
+		if (taking.what != RackGearShare::Take::kTake) {
+			return taking;
+		}
+		if (!object || !MayChange(a_holder, OwnGear::Change::kRackCopy)) {
+			return { RackGearShare::Take::kUnsure };
+		}
+		InventoryStacks::RemoveStack(a_holder, { .object = object, .stack = taking.stack, .count = taking.count });
+		return taking;
+	}
+
+	bool ReturnFromRack(RE::Actor* a_copy, RE::TESObjectREFR* a_to, const std::vector<RackGearShare::Given>& a_given, std::uint32_t a_item, std::int32_t a_count)
+	{
+		const auto object = RE::TESForm::GetFormByID<RE::TESBoundObject>(a_item);
+		if (!a_copy || !a_to || !object || a_count <= 0) {
+			return false;
+		}
+		const auto stack = RackGearShare::JudgeReturn(a_given, a_item, a_count, RackStacksOf(a_copy, a_item));
+		if (!stack) {
+			return false;
+		}
+		InventoryStacks::RemoveStack(a_copy, { .object = object, .stack = *stack, .count = a_count }, a_to);
+		return true;
+	}
+
 	bool BipedHolds(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items)
 	{
 		const auto biped = a_actor ? a_actor->biped.get() : nullptr;
@@ -2121,11 +2329,9 @@ namespace Equipment
 		REX::INFO("Equipment: stand-in {:08X} dressed; the game's load event sent for it again (mods that change a character's look see it dressed)", a_actor->GetFormID());
 	}
 
-	bool WearOnStandIn(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods)
+	// WearOnStandIn's work, once it may.
+	static bool DressOver(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods, By a_by)
 	{
-		if (!a_actor || !MayChange(a_actor, OwnGear::Change::kDressStandIn) || !ReadyForItems(a_actor, "dressing")) {
-			return false;
-		}
 		const WorkMark done{ a_actor };
 		const auto id = a_actor->GetFormID();
 		const auto wearing = Read(a_actor);
@@ -2135,16 +2341,33 @@ namespace Equipment
 			if (!form || !form->Is(RE::ENUM_FORM_ID::kARMO, RE::ENUM_FORM_ID::kWEAP)) {
 				continue;
 			}
-			tookAway |= PutOn(a_actor, item, a_mods, std::ranges::binary_search(wearing, item));
+			tookAway |= PutOn(a_actor, item, a_mods, std::ranges::binary_search(wearing, item), a_by);
 		}
 		// What it wears that they don't comes off, so the two look the same.
 		for (const auto worn : Read(a_actor)) {
-			if (!std::ranges::contains(a_items, worn)) {
+			if (std::ranges::contains(a_items, worn)) {
+				continue;
+			}
+			if (a_by == By::kConsole) {
 				ConsoleQueue::Run(std::format("{:08X}.unequipitem {:08X}", id, worn));
+			} else if (UnequipQuietly(a_actor, worn, false); FindStackOf(a_actor, worn, true)) {
+				// Judged by what it still wears. The function's own answer is no whatever it did: it is a byte the function
+				// clears first (+E1C0B0, ID 1292493, on 1.10.163), and nothing it calls sets it.
+				REX::WARN("Equipment: {:08X} did not take {:08X} off", id, worn);
 			}
 		}
-		HoldThrowable(a_actor, a_items);
+		if (a_by == By::kConsole) {
+			HoldThrowable(a_actor, a_items);
+		}
 		return tookAway;
+	}
+
+	bool WearOnStandIn(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods)
+	{
+		if (!a_actor || !MayChange(a_actor, OwnGear::Change::kDressStandIn) || !ReadyForItems(a_actor, "dressing")) {
+			return false;
+		}
+		return DressOver(a_actor, a_items, a_mods, By::kConsole);
 	}
 
 	bool InPowerArmor(const RE::Actor* a_actor)
@@ -2155,10 +2378,10 @@ namespace Equipment
 	bool IsPowerArmorFrame(const RE::TESForm* a_base)
 	{
 		const auto furniture = a_base && a_base->GetFormType() == RE::ENUM_FORM_ID::kFURN ? a_base->As<RE::TESFurniture>() : nullptr;
-		if (!furniture) {
+		if (!furniture || !PowerArmorKnown()) {
 			return false;
 		}
-		static REL::Relocation<RE::BGSKeyword* (*)()> furnitureKeyword{ POWER_ARMOR_FURNITURE_KEYWORD };
+		static Runtime::Relocation<RE::BGSKeyword* (*)()> furnitureKeyword{ POWER_ARMOR_FURNITURE_KEYWORD };
 		const auto keyword = furnitureKeyword();
 		return keyword && static_cast<const RE::BGSKeywordForm*>(furniture)->HasKeyword(keyword);
 	}
@@ -2166,7 +2389,7 @@ namespace Equipment
 	bool IsFrameItem(const RE::TESForm* a_item)
 	{
 		const auto armor = a_item && a_item->GetFormType() == RE::ENUM_FORM_ID::kARMO ? a_item->As<RE::TESObjectARMO>() : nullptr;
-		if (!armor) {
+		if (!armor || !FrameItemKnown()) {
 			return false;
 		}
 		if (armor == DefaultFrame()) {
@@ -2184,10 +2407,10 @@ namespace Equipment
 
 	std::uint32_t FramePick(RE::Actor* a_actor)
 	{
-		if (!a_actor) {
+		if (!a_actor || !PowerArmorKnown()) {
 			return 0;
 		}
-		static REL::Relocation<RE::TESObjectARMO* (*)(RE::Actor*, bool)> pick{ POWER_ARMOR_FRAME_PICK };
+		static Runtime::Relocation<RE::TESObjectARMO* (*)(RE::Actor*, bool)> pick{ POWER_ARMOR_FRAME_PICK };
 		const auto frame = pick(a_actor, true);
 		return frame ? frame->GetFormID() : 0;
 	}
@@ -2292,10 +2515,10 @@ namespace Equipment
 
 	RE::NiPointer<RE::TESObjectREFR> PowerArmorFrameOf(RE::Actor* a_actor)
 	{
-		if (!InPowerArmor(a_actor)) {
+		if (!InPowerArmor(a_actor) || !PowerArmorKnown()) {
 			return {};
 		}
-		static REL::Relocation<bool (*)(RE::ExtraDataList*, RE::ObjectRefHandle&)> powerArmorHandle{ GET_POWER_ARMOR_HANDLE };
+		static Runtime::Relocation<bool (*)(RE::ExtraDataList*, RE::ObjectRefHandle&)> powerArmorHandle{ GET_POWER_ARMOR_HANDLE };
 		RE::ObjectRefHandle handle;
 		if (!powerArmorHandle(a_actor->extraList.get(), handle)) {
 			return {};
@@ -2724,7 +2947,10 @@ namespace Equipment
 
 	void ReleasePowerArmorFrame(RE::TESObjectREFR* a_frame)
 	{
-		static REL::Relocation<RE::TESRace* (*)()> powerArmorRace{ POWER_ARMOR_RACE };
+		if (!PowerArmorKnown()) {
+			return;
+		}
+		static Runtime::Relocation<RE::TESRace* (*)()> powerArmorRace{ POWER_ARMOR_RACE };
 		const auto manager = RE::BGSDynamicPersistenceManager::GetSingleton();
 		const auto race = powerArmorRace();
 		if (a_frame && manager && race) {
@@ -2752,12 +2978,9 @@ namespace Equipment
 		return a_ref && (a_ref->GetFormFlags() & PERSISTENT_FLAG) != 0;
 	}
 
-	bool Apply(RE::Actor* a_puppet, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods)
+	// Apply's work, once it may.
+	static bool DressAfresh(RE::Actor* a_puppet, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods, By a_by)
 	{
-		// It empties the inventory first: a friend's stand-in only.
-		if (!a_puppet || !MayChange(a_puppet, OwnGear::Change::kDressStandIn) || !ReadyForItems(a_puppet, "Apply")) {
-			return false;
-		}
 		MainThread::Assert("Equipment::Apply");
 		const WorkMark done{ a_puppet };
 		const auto id = a_puppet->GetFormID();
@@ -2785,16 +3008,43 @@ namespace Equipment
 				continue;
 			}
 			if (gunOn(form)) {
-				tookAway |= PutOn(a_puppet, item, a_mods, true);
+				tookAway |= PutOn(a_puppet, item, a_mods, true, a_by);
 				continue;
 			}
-			Give(a_puppet, item, StandInGear::ModsOf(a_mods, item), 0, form->GetFormType() == RE::ENUM_FORM_ID::kARMO);  // armor as in PutOn, in their order
-			ClickWatch::Note(ClickRates::Source::kEquip);
-			ConsoleQueue::Run(std::format("{:08X}.equipitem {:08X}", id, item));
+			GiveCopy(a_puppet, item, StandInGear::ModsOf(a_mods, item), a_by);
+			EquipCopy(a_puppet, item, a_by);
 		}
-		HoldThrowable(a_puppet, a_items);
+		if (a_by == By::kConsole) {
+			HoldThrowable(a_puppet, a_items);
+		}
 		REX::INFO("Equipment: stand-in {:08X} emptied ({} stacks taken out{}) and dressed in {} items", id, emptied, hadList ? "" : ", no inventory list", a_items.size());
 		return tookAway;
+	}
+
+	bool Apply(RE::Actor* a_puppet, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods)
+	{
+		// It empties the inventory first: a friend's stand-in only.
+		if (!a_puppet || !MayChange(a_puppet, OwnGear::Change::kDressStandIn) || !ReadyForItems(a_puppet, "Apply")) {
+			return false;
+		}
+		return DressAfresh(a_puppet, a_items, a_mods, By::kConsole);
+	}
+
+	bool DressByEngine(RE::Actor* a_standIn, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods, bool a_afresh)
+	{
+		if (!a_standIn) {
+			return false;
+		}
+		OwnGear::Target target;
+		target.exists = !a_standIn->IsDeleted();
+		target.player = IsOurPlayer(a_standIn);
+		target.madeHere = a_standIn->IsCreated();
+		target.standIn = target.madeHere;  // the caller's word that it is one, taken only for a reference made at runtime
+		constexpr auto CHANGE = OwnGear::Change::kDressStandIn;
+		if (!Count(a_standIn, CHANGE, OwnGear::Judge(CHANGE, target)) || !ReadyForItems(a_standIn, "dressing")) {
+			return false;
+		}
+		return a_afresh ? DressAfresh(a_standIn, a_items, a_mods, By::kEngine) : DressOver(a_standIn, a_items, a_mods, By::kEngine);
 	}
 
 	namespace
@@ -3136,17 +3386,17 @@ namespace Equipment
 			const auto      base = a_frame ? a_frame->GetObjectReference() : nullptr;
 			const auto      furniture = base && base->GetFormType() == RE::ENUM_FORM_ID::kFURN ? base->As<RE::TESFurniture>() : nullptr;
 			const auto      player = RE::PlayerCharacter::GetSingleton();
-			if (!furniture || !player) {
+			if (!furniture || !player || !MarkersKnown()) {
 				return facts;
 			}
-			static REL::Relocation<float*> upMin{ UPRIGHT_ANGLE_COSINE };
+			static Runtime::Relocation<float*> upMin{ UPRIGHT_ANGLE_COSINE };
 			facts.upMin = *upMin;
 			facts.playerBusy = a_seat ? a_seat->busy : PlayerBusy(player);
 			// TESObjectREFR::GetOrientation builds a non-actor's from its angle (NiMatrix3::FromEulerAnglesXYZ), and the
 			// engine compares the z of its up axis: cos x times cos y.
 			facts.up = std::cos(a_frame->data.angle.x) * std::cos(a_frame->data.angle.y);
 			static REL::Relocation<bool (*)(const RE::TESFurniture*, std::uint32_t)>                          markerEnabled{ GET_MARKER_ENABLED };
-			static REL::Relocation<RE::ActorHandle* (*)(RE::TESObjectREFR*, RE::ActorHandle*, std::uint32_t, bool)> markerUser{ GET_MARKER_USER };
+			static Runtime::Relocation<RE::ActorHandle* (*)(RE::TESObjectREFR*, RE::ActorHandle*, std::uint32_t, bool)> markerUser{ GET_MARKER_USER };
 			for (std::uint32_t i = 0; i < FURNITURE_MARKERS; ++i) {
 				if (!markerEnabled(furniture, i)) {
 					continue;
@@ -3168,7 +3418,7 @@ namespace Equipment
 					}
 				}
 			}
-			static REL::Relocation<bool (*)(RE::TESObjectREFR*, RE::Actor*, bool)> usersOtherThan{ HAS_USERS_OTHER_THAN };
+			static Runtime::Relocation<bool (*)(RE::TESObjectREFR*, RE::Actor*, bool)> usersOtherThan{ HAS_USERS_OTHER_THAN };
 			static REL::Relocation<bool (*)(RE::TESObjectREFR*, bool)>             freeMarker{ HAS_FREE_MARKER };
 			facts.othersThanPlayer = usersOtherThan(a_frame, player, false);
 			facts.free = freeMarker(a_frame, true);
@@ -3233,11 +3483,11 @@ namespace Equipment
 
 	namespace
 	{
-		constexpr REL::ID SET_MARKER_USED{ 2202567 };         // TESObjectREFR::SetMarkerUsed(uint, Actor&, bool used, bool force) (+55EB70)
-		constexpr REL::ID FURNITURE_ACTIVATE{ 2198054 };      // TESFurniture::Activate (+44CA40)
-		constexpr REL::ID PLAYER_USE_FURNITURE{ 2232956 };    // the player's furniture use, which asks for a free marker (+D5D6B0)
-		constexpr REL::ID PLAYER_ENTER_FURNITURE{ 2233039 };  // the player's furniture enter, which picks the animation (+D69B80)
-		constexpr REL::ID SHOW_HUD_MESSAGE{ 2222440 };        // the HUD's corner message (+A37270)
+		constexpr REL::ID SET_MARKER_USED{ 0, 0, 2202567 };         // TESObjectREFR::SetMarkerUsed(uint, Actor&, bool used, bool force) (+55EB70)
+		constexpr REL::ID FURNITURE_ACTIVATE{ 37704, 2198054, 2198054 };  // TESFurniture::Activate (+44CA40)
+		constexpr REL::ID PLAYER_USE_FURNITURE{ 0, 0, 2232956 };    // the player's furniture use, which asks for a free marker (+D5D6B0)
+		constexpr REL::ID PLAYER_ENTER_FURNITURE{ 0, 0, 2233039 };  // the player's furniture enter, which picks the animation (+D69B80)
+		constexpr REL::ID SHOW_HUD_MESSAGE{ 1163005, 2222440, 2222440 };  // the HUD's corner message (+A37270)
 		constexpr std::size_t CALL_STUB = 14;                 // what a write_call<5> takes of the trampoline (one per target)
 
 		using UseFn = bool (*)(RE::PlayerCharacter*, RE::TESObjectREFR*);
@@ -3296,7 +3546,7 @@ namespace Equipment
 				}
 				if (mend.freeSeat && facts.userMarker >= 0) {
 					// What the engine's own use does to the frame's markers as it seats our player, on this thread.
-					static REL::Relocation<void (*)(RE::TESObjectREFR*, std::uint32_t, RE::Actor&, bool, bool)> setMarkerUsed{ SET_MARKER_USED };
+					static Runtime::Relocation<void (*)(RE::TESObjectREFR*, std::uint32_t, RE::Actor&, bool, bool)> setMarkerUsed{ SET_MARKER_USED };
 					setMarkerUsed(a_ref, static_cast<std::uint32_t>(facts.userMarker), *a_player, false, true);
 					++seatsFreed;
 				}
@@ -3332,8 +3582,13 @@ namespace Equipment
 		// (ours then goes in front of it and calls it).
 		std::optional<std::uintptr_t> CallAt(const REL::ID& a_function, std::size_t a_offset, const REL::ID& a_target, std::string_view a_what)
 		{
-			const auto site = a_function.address() + a_offset;
-			if (!HookChain::Note(HookChain::AtCall(site, a_target.address()), a_what)) {
+			const auto function = Runtime::TryAddress(a_function);
+			const auto target = Runtime::TryAddress(a_target);
+			if (!function || !target) {
+				return std::nullopt;  // a runtime without either (Runtime.h)
+			}
+			const auto site = HookChain::Site(a_function.id(), a_offset, *target);
+			if (!HookChain::Note(HookChain::AtCall(site, *target), a_what)) {
 				return std::nullopt;
 			}
 			return site;
@@ -3401,6 +3656,10 @@ namespace Equipment
 		std::atomic<std::uint32_t> menuShows{ 0 };
 		std::atomic<std::uint32_t> menusClosedOnGone{ 0 };
 
+		// Whose settler the menu is open on, judged on the main thread each frame of the watch below, read by the move guard on the
+		// UI's: the show it was judged for in the high half, and whether the host's settler's copy (NpcSync::HostsSettlerHere) in bit 0.
+		std::atomic<std::uint64_t> settlerJudged{ 0 };
+
 		void WatchMenuTarget(RE::ObjectRefHandle a_target, std::uint32_t a_show, std::uint32_t a_frames)
 		{
 			if (menuShows.load() != a_show) {
@@ -3415,6 +3674,9 @@ namespace Equipment
 			}
 			const auto ref = a_target.get();
 			if (ref && !ref->IsDeleted() && !ref->IsDisabled()) {
+				const auto actor = ref->As<RE::Actor>();
+				settlerJudged.store((std::uint64_t{ a_show } << 32) | (actor && NpcSync::HostsSettlerHere(actor) ? 1u : 0u) |
+				                    (actor && WorkshopSync::IsFriendsRack(*actor) ? 2u : 0u));
 				MainThread::Post([a_target, a_show] { WatchMenuTarget(a_target, a_show, 60); });
 				return;
 			}
@@ -3579,7 +3841,7 @@ namespace Equipment
 					const auto show = menuShows.fetch_add(1) + 1;
 					MainThread::Post([target, show] { WatchMenuTarget(target, show, 0); });
 				}
-				if (!closed) {
+				if (!closed && !Trades::IsBox(target)) {  // the window our player gives a friend something in is no container of the world
 					WorldSync::OnMenuShown(target);  // what waits for it goes in now, as when it loads (a chest rolls as it opens)
 					Storage::OnMenuShown(target);  // a friend's storage: its true copy shown in ours
 					Gifts::OnMenuShown(target);    // the gifts lying in it shown in our copy
@@ -3611,6 +3873,8 @@ namespace Equipment
 		MoveItemFn                 originalMoveItem = nullptr;
 		std::atomic<std::uint32_t> transfersRefusedOnGone{ 0 };  // moves refused: the menu's container deleted or disabled
 		std::uint32_t              moveSitesHooked = 0;
+		std::atomic<std::uint32_t> settlerMovesRefused{ 0 };  // moves refused: the menu open on our copy of the host's settler
+		std::atomic<std::uint32_t> settlerToldShow{ 0 };      // the show the player was last told so for
 
 		std::uint32_t MoveItemHook(RE::ContainerMenu* a_menu, const void* a_entry, std::uint32_t a_count, bool a_fromContainer)
 		{
@@ -3622,7 +3886,34 @@ namespace Equipment
 				}
 				return 0;
 			}
-			return originalMoveItem(a_menu, a_entry, a_count, a_fromContainer);
+			if (!ref) {
+				return originalMoveItem(a_menu, a_entry, a_count, a_fromContainer);
+			}
+			// The copy of the host's settler: an item put in would go with the copy, and one taken out would be had twice. One made at
+			// runtime is refused too until the main thread has judged it (the menu's first frame or two).
+			if (ref->As<RE::Actor>()) {
+				const auto judged = settlerJudged.load();
+				const auto show = menuShows.load();
+				const bool known = static_cast<std::uint32_t>(judged >> 32) == show;
+				if (!known && (ref->GetFormID() >> 24) == 0xFF) {
+					return 0;
+				}
+				if (known && (judged & 2) != 0) {
+					REX::INFO("Equipment: a move {} the container menu's {:08X} refused: our copy of a friend's armor rack", a_fromContainer ? "out of" : "into", ref->GetFormID());
+					return 0;
+				}
+				if (known && (judged & 1) != 0) {
+					if (settlerMovesRefused.fetch_add(1) < TRANSFERS_REFUSED_LOGGED) {
+						REX::INFO("Equipment: a move {} the container menu's {:08X} refused: our copy of the host's settler", a_fromContainer ? "out of" : "into", ref->GetFormID());
+					}
+					if (settlerToldShow.exchange(show) != show) {
+						Hud::Notify(Text::Get("workshop.shared.no_settler_trade"));  // once a window
+					}
+					return 0;
+				}
+			}
+			// Trades' own container: only while its window is open (a move as it is emptied would be lost with it).
+			return Trades::Move(a_menu->containerRef, [&] { return originalMoveItem(a_menu, a_entry, a_count, a_fromContainer); });
 		}
 
 		void InstallMoveGuard()
@@ -3634,8 +3925,8 @@ namespace Equipment
 			}
 			// The three moves share the hook and so one original (HookChain::Pick). It is the game's item move while any still
 			// calls it (a move another plugin patched is left to it), or else the one plugin hook all three reach (ours then calls it).
-			const std::array<std::uintptr_t, 3> sites{ DO_ITEM_TRANSFER.address() + DO_ITEM_TRANSFER_CALL, TAKE_ALL.address() + TAKE_ALL_CALL,
-				STORE_ALL_JUNK.address() + STORE_ALL_JUNK_CALL };
+			const std::array<std::uintptr_t, 3> sites{ HookChain::Site(DO_ITEM_TRANSFER.id(), DO_ITEM_TRANSFER_CALL, MOVE_ITEM.address()),
+				HookChain::Site(TAKE_ALL.id(), TAKE_ALL_CALL, MOVE_ITEM.address()), HookChain::Site(STORE_ALL_JUNK.id(), STORE_ALL_JUNK_CALL, MOVE_ITEM.address()) };
 			std::array<HookChain::Found, 3> found{};
 			for (std::size_t i = 0; i < sites.size(); ++i) {
 				found[i] = HookChain::AtCall(sites[i], MOVE_ITEM.address());
@@ -3700,6 +3991,11 @@ namespace Equipment
 			containerFrames.load(), updateMessages.load(), transfersRefusedOnGone.load());
 	}
 
+	void CloseContainerMenu()
+	{
+		CloseTransfer(0);
+	}
+
 	void InstallFrameGate()
 	{
 		if (originalContainerMessage) {
@@ -3721,6 +4017,12 @@ namespace Equipment
 	void InstallFrameUse()
 	{
 		if (originalUse) {
+			return;
+		}
+		// FrameUse's offsets are 1.11.240's: a runtime given these IDs needs the two calls read again too.
+		static const Runtime::Feature feature{ "Equipment: power armor entry", { FURNITURE_ACTIVATE, PLAYER_USE_FURNITURE, PLAYER_ENTER_FURNITURE, SHOW_HUD_MESSAGE,
+			SET_MARKER_USED } };
+		if (!feature.On()) {
 			return;
 		}
 		auto& trampoline = REL::GetTrampoline();
@@ -3802,7 +4104,7 @@ namespace Equipment
 		// class; PlayerCharacter's has the same function and is left alone). Each call for the watched actor logs the
 		// state asked for and the return addresses above it, as game RVAs, so the caller is named.
 		constexpr std::size_t    SET_SIT_INDEX = 35;
-		constexpr std::uintptr_t ACTOR_STATE_VTABLE = 0x2568F78;  // Actor's ActorState vtable, by RVA (1.11.240)
+		constexpr REL::ID        ACTOR_STATE_VTABLE{ 519904 };  // Actor's ActorState vtable (+2568F78)
 		using SetSitFn = std::uint64_t (*)(RE::ActorState*, std::int32_t);
 		SetSitFn                      originalSetSit = nullptr;
 		std::atomic<RE::ActorState*>  sitWatched{ nullptr };  // only compared, never read through
@@ -3868,7 +4170,7 @@ namespace Equipment
 			const auto state = static_cast<RE::ActorState*>(a_actor);
 			const auto vtable = *reinterpret_cast<std::uintptr_t*>(state);
 			const auto base = reinterpret_cast<std::uintptr_t>(REX::W32::GetModuleHandleW(nullptr));
-			if (vtable - base != ACTOR_STATE_VTABLE) {
+			if (vtable != ACTOR_STATE_VTABLE.address()) {
 				REX::WARN("Equipment: climb {:08X}: its ActorState vtable is +{:X}, not Actor's: its sit state isn't watched", a_actor->GetFormID(), vtable - base);
 				return;
 			}

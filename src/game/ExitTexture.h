@@ -11,6 +11,6 @@ namespace ExitTexture
 	// At game data ready: resolves the addresses, so nothing is looked up while the game shuts down.
 	void Install();
 
-	// At the shutdown stage (ExitMusic::AtShutdown), on the main thread, before Main::Shutdown goes on.
+	// At the shutdown stage (ShutdownStage.h), on the main thread, before Main::Shutdown goes on.
 	void AtShutdown();
 }

@@ -22,8 +22,8 @@ namespace WelcomeGate
 		return a_type == Protocol::MessageType::kHeartbeat;
 	}
 
-	// A player's game reads only what the server says about its hello before the welcome: the challenge, the wait for the
-	// host, a refusal (with the session's load order ahead of it), a removal, and the plugin table and welcome themselves.
+	// A player's game reads only what the server says about its hello before the welcome: the challenge, the server's
+	// own proof of the password, the wait for the host, a refusal (with the session's load order ahead of it), a removal, and the plugin table and welcome themselves.
 	[[nodiscard]] constexpr bool ClientReads(Protocol::MessageType a_type)
 	{
 		using MT = Protocol::MessageType;
@@ -33,6 +33,7 @@ namespace WelcomeGate
 		case MT::kLoadOrder:
 		case MT::kReject:
 		case MT::kChallenge:
+		case MT::kPasswordProof:
 		case MT::kJoinWait:
 		case MT::kRemoved:
 			return true;

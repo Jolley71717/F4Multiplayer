@@ -340,7 +340,7 @@ namespace TestGame
 
 			Packets    got;
 			const auto answered = [&] {
-				return std::ranges::any_of(got, [](const auto& a_packet) { return a_packet[0] == Type(MT::kWelcome) || a_packet[0] == Type(MT::kReject); });
+				return std::ranges::any_of(got, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kWelcome || Protocol::PeekType(a_packet) == MT::kReject; });
 			};
 			for (const auto until = std::chrono::steady_clock::now() + 30s; !answered() && std::chrono::steady_clock::now() < until;) {
 				auto more = f.fake->Take(peer);
@@ -350,7 +350,7 @@ namespace TestGame
 				}
 			}
 			REQUIRE(answered());
-			if (std::ranges::any_of(got, [](const auto& a_packet) { return a_packet[0] == Type(MT::kWelcome); })) {
+			if (std::ranges::any_of(got, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kWelcome; })) {
 				auto rest = Received(f, peer);
 				got.insert(got.end(), std::make_move_iterator(rest.begin()), std::make_move_iterator(rest.end()));
 			}
@@ -375,7 +375,7 @@ namespace TestGame
 				if (leave) {
 					break;  // nothing more of this connection is taken
 				}
-				switch (static_cast<MT>(packet[0])) {
+				switch (Protocol::PeekType(packet).value_or(MT{})) {
 				case MT::kWelcome:
 					if (!welcome) {
 						const auto msg = Protocol::DecodeWelcome(packet);

@@ -1,0 +1,6 @@
+Works with 0.41.0 in the same session. To get every fix, everyone should update.
+The U.S.S. Constitution lands for everyone who rode it. A save already stuck after the launch is repaired when it joins a session.
+A friend's job that can't start yet is tried again later, and a message tells you so. It used to be lost without a word.
+The Institute's synths come once for everybody when a scientist dies during "Institutionalized". Each game used to place its own.
+Your own radio station stays quiet while you follow a friend's. It could start its next song or line for a moment.
+Looking through parts at a robot workbench no longer rebuilds the robot for friends each time.

@@ -660,6 +660,7 @@ namespace CompanionRules
 		a_last.gait = 0;
 		a_last.gaitRate = 0;
 		a_last.aimPitch = Protocol::NO_AIM;
+		a_last.aimTurn = 0;
 		return a_last;
 	}
 }

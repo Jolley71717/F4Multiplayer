@@ -51,7 +51,7 @@ namespace SyncAnimProbe
 	// The counts and the last few starts, for the syncanims dev command.
 	[[nodiscard]] std::string Describe();
 
-	// Plays an idle on an actor with a target through the AI process (AIProcess::PlayIdle), the way a friend's kill move
-	// would be replayed: for the pairidle dev command. Main thread.
-	std::string PlayPaired(RE::Actor* a_actor, RE::TESIdleForm* a_idle, RE::TESObjectREFR* a_target);
+	// Plays an idle on an actor with a target through the AI process, for the pairidle dev command: with a_test only if the idle's
+	// own conditions hold (AIProcess::PlayIdle), without it as a friend's kill move is replayed. Main thread.
+	std::string PlayPaired(RE::Actor* a_actor, RE::TESIdleForm* a_idle, RE::TESObjectREFR* a_target, bool a_test);
 }

@@ -9,6 +9,7 @@
 #include "game/FrameUse.h"
 #include "game/OwnGear.h"
 #include "game/Puppets.h"
+#include "game/RackGearShare.h"
 
 // Equipped armor and weapons: read from the local player, copied onto puppets. Main thread only.
 namespace Equipment
@@ -78,9 +79,16 @@ namespace Equipment
 	std::vector<Protocol::ItemMods> ReadMods(RE::Actor* a_actor);
 
 	// The mods on the actor's own reference (its BGSObjectInstanceExtra: a robot's head, arms, legs, torso, armor and paint
-	// from the robot workbench), as an item's are read (disabled ones left out). None when one of them was made at runtime
-	// (no other game has it: the list would be another robot) or there are more than the wire carries.
+	// from the robot workbench), with those the engine has marked disabled: a part shot off is still one it is built with
+	// (ActorMods.h). None when one of them was made at runtime or there are more than the wire carries (ActorMods::Listed).
 	[[nodiscard]] std::optional<std::vector<Protocol::ItemMod>> ReadActorMods(RE::Actor* a_actor);
+
+	// Attaches a mod to the actor's own reference, or takes it off, as the game's Papyrus AttachMod and RemoveMod do. The
+	// list changes there and then, and the 3D is only flagged: all the changes of one frame are one rebuild (ActorMods.h).
+	// Main thread, and only on a runtime where ActorModsKnown. False when there is no such mod here or it did not take.
+	[[nodiscard]] bool ActorModsKnown();
+	bool AttachActorMod(RE::Actor* a_actor, const Protocol::ItemMod& a_mod);
+	bool RemoveActorMod(RE::Actor* a_actor, const Protocol::ItemMod& a_mod);
 
 	// The enchantments (object effects) on the armor and guns the actor wears, for the equipped dev command: per item, how many
 	// its copy's instance data lists ("-" with no instance data) and its record's own ("+recXXXXXXXX"), then what the engine
@@ -93,6 +101,13 @@ namespace Equipment
 	// (InventoryStacks), a quest's item kept; a gun of theirs it has on already is kept and put on as WearOnStandIn puts
 	// it on. True when that gun was only taken away, its new copy to be given in a later dressing (as WearOnStandIn).
 	bool Apply(RE::Actor* a_puppet, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods);
+
+	// A stand-in of old Fallout 4's core (src/oldgame/Gear.cpp), dressed afresh as Apply does it or over what it wears as
+	// WearOnStandIn does, and true as there. By the engine's own functions alone: no console, and nothing of the mod's other
+	// parts, which do not run there. Every address, slot and field it comes to was read in both games' code (oldgame/Parts.h).
+	// The caller knows its stand-ins; our player and any reference that was not made at runtime are refused here all the
+	// same. Not for grenades or power armor: the caller leaves those out.
+	bool DressByEngine(RE::Actor* a_standIn, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods, bool a_afresh);
 
 	// Dresses a mirrored NPC like its owner's copy as far as its own inventory allows (GearPlan): equips those of
 	// these items it carries, unless one would take off something it wears that they are not. Nothing is given
@@ -198,6 +213,21 @@ namespace Equipment
 	// (InventoryStacks), so nothing of the removal can land after the new copy is given: true then, and its new copy is
 	// given by a later call (StandInGear::TookAway).
 	bool WearOnStandIn(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods);
+
+	// What an armor rack of ours wears, as its friends are told: its armor and that armor's mods, nothing the game made at
+	// runtime and no power armor. None when its things aren't read yet (no inventory list).
+	[[nodiscard]] std::optional<Protocol::RackGear> ReadRack(RE::Actor* a_rack);
+
+	// Our copy of a friend's armor rack given copies of what their rack wears and dressed in them, without their effects or a
+	// sound. a_given: each thing as it is on the copy, noted before it is put on. The copy was emptied before. How many went on.
+	std::uint32_t DressRack(RE::Actor* a_copy, const Protocol::RackGear& a_gear, std::vector<RackGearShare::Given>& a_given);
+
+	// What the game says left such a copy for a_holder, taken back out of it (RackGearShare::Judge): that thing of ours
+	// alone, or nothing. How many were taken is in it.
+	RackGearShare::Taking TakeBackRackGear(RE::TESObjectREFR* a_holder, const std::vector<RackGearShare::Given>& a_given, std::uint32_t a_item, std::int32_t a_count);
+
+	// What someone put into such a copy all the same, given back to them. False when there is none of it that isn't ours.
+	bool ReturnFromRack(RE::Actor* a_copy, RE::TESObjectREFR* a_to, const std::vector<RackGearShare::Given>& a_given, std::uint32_t a_item, std::int32_t a_count);
 
 	// Whether the actor's biped holds every piece of armor in a_items with its model (BIPOBJECT::part, the model the
 	// engine picked for the actor's race and sex). That is what a mod reading the biped at the load event sees it
@@ -488,6 +518,9 @@ namespace Equipment
 	// Hooks the container menu's messages in its vtable, for a frame's Transfer (kTransfer), and its frame, for
 	// RedrawContainerMenu. Once, at load.
 	void InstallFrameGate();
+
+	// Main thread: the open container menu is closed, as soon as the UI may be told (nothing when none is open).
+	void CloseContainerMenu();
 
 	// Any thread: the open container menu draws both its lists again (on the UI's thread, in its own code: its next frame or
 	// an update message posted to it, whichever is first), after an item was put in or taken out from outside the menu,

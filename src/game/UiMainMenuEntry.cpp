@@ -339,6 +339,11 @@ namespace UiMainMenuEntry
 		return a_menu && (mainMenu.live.load() == a_menu || pauseMenu.live.load() == a_menu);
 	}
 
+	bool MainMenuThere()
+	{
+		return mainMenu.live.load() != nullptr;
+	}
+
 	bool UpdatesSeen()
 	{
 		return updateSeen.load();

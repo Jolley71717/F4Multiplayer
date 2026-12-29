@@ -401,8 +401,10 @@ namespace AutoSave
 		// calls it. The calls that share one of ours share one original (the six saves' SaveGame, the two exit names' assign),
 		// so they go in only when each group's calls all reach one function, as HookChain::Common asks.
 		std::array<HookChain::Found, std::tuple_size_v<decltype(sites)>> found{};
+		std::array<std::uintptr_t, std::tuple_size_v<decltype(sites)>>   at{};
 		for (std::size_t i = 0; i < sites.size(); ++i) {
-			found[i] = HookChain::AtCall(sites[i].function.address() + sites[i].call, sites[i].target);
+			at[i] = HookChain::Site(sites[i].function.id(), sites[i].call, sites[i].target);
+			found[i] = HookChain::AtCall(at[i], sites[i].target);
 			if (!found[i].Chains()) {
 				REX::WARN("Save: {} is not where 1.11.240 has it (+{:X}+{:X}, another plugin's patch?); no save gate: a save made while down is not refused", sites[i].what,
 					sites[i].function.offset(), sites[i].call);
@@ -421,16 +423,16 @@ namespace AutoSave
 		for (std::size_t i = 0; i < sites.size(); ++i) {
 			HookChain::Note(found[i], std::format("Save: {}", sites[i].what));
 		}
-		const auto tasks = SAVE_TASKS.address();
-		originalAllowed = reinterpret_cast<AllowedFn>(trampoline.write_call<5>(saveGame + SAVE_GAME_ASKS, &GateAsk));
-		originalSaveGame = reinterpret_cast<SaveGameFn>(trampoline.write_call<5>(tasks + AUTOSAVE_COMMIT, &SaveAs<SaveKind::kAutosave>));
-		trampoline.write_call<5>(AUTOSAVE_NOW.address() + AUTOSAVE_NOW_SAVES, &SaveAs<SaveKind::kAutosave>);
-		trampoline.write_call<5>(tasks + QUICKSAVE_COMMIT, &SaveAs<SaveKind::kQuicksave>);
-		trampoline.write_call<5>(QUICKSAVE_NOW.address() + QUICKSAVE_NOW_SAVES, &SaveAs<SaveKind::kQuicksave>);
-		trampoline.write_call<5>(tasks + SAVE_AND_QUIT, &SaveAs<SaveKind::kExitSave>);
-		trampoline.write_call<5>(tasks + SAVE_AND_QUIT_DESKTOP, &SaveAs<SaveKind::kExitSave>);
-		originalAssign = reinterpret_cast<AssignFn>(trampoline.write_call<5>(tasks + EXIT_NAME, &KeepExitName));
-		trampoline.write_call<5>(tasks + EXIT_NAME_DESKTOP, &KeepExitName);
+		// In the order of sites above.
+		originalAllowed = reinterpret_cast<AllowedFn>(trampoline.write_call<5>(at[0], &GateAsk));
+		originalSaveGame = reinterpret_cast<SaveGameFn>(trampoline.write_call<5>(at[1], &SaveAs<SaveKind::kAutosave>));
+		trampoline.write_call<5>(at[8], &SaveAs<SaveKind::kAutosave>);
+		trampoline.write_call<5>(at[2], &SaveAs<SaveKind::kQuicksave>);
+		trampoline.write_call<5>(at[7], &SaveAs<SaveKind::kQuicksave>);
+		trampoline.write_call<5>(at[3], &SaveAs<SaveKind::kExitSave>);
+		trampoline.write_call<5>(at[4], &SaveAs<SaveKind::kExitSave>);
+		originalAssign = reinterpret_cast<AssignFn>(trampoline.write_call<5>(at[5], &KeepExitName));
+		trampoline.write_call<5>(at[6], &KeepExitName);
 		gateOn = true;
 		REX::INFO("Save: the save gate is in (SaveGame +{:X}+{:X}; the saves' callers at +{:X}, +{:X} and +{:X}): while the player is down, no save but the host's bSaveOnDown's",
 			SAVE_GAME.offset(), SAVE_GAME_ASKS, SAVE_TASKS.offset(), QUICKSAVE_NOW.offset(), AUTOSAVE_NOW.offset());

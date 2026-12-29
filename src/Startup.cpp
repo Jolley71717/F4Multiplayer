@@ -1,7 +1,11 @@
 #include "Startup.h"
 
+#include "EngineCheck.h"
 #include "Log.h"
+#include "oldgame/OldGame.h"
 #include "Text.h"
+#include "game/HookChain.h"
+#include "game/Hud.h"
 
 #include <REL/IDDB.h>
 #include <Windows.h>
@@ -152,15 +156,20 @@ namespace Startup
 		}
 	}
 
+	StartupCheck::Version GetGameVersion()
+	{
+		return From(REX::FModule::GetExecutingModule().GetFileVersion());
+	}
+
 	bool GameAllowed(const F4SE::QueryInterface* a_f4se)
 	{
 		if (!a_f4se || a_f4se->IsEditor()) {
 			return false;
 		}
-		if (From(a_f4se->RuntimeVersion()) == StartupCheck::GAME) {
-			return true;  // the load checks the rest, with CommonLib's log open (every F4SE for this game names its save folder)
+		if (GameVersions::SupportOf(From(a_f4se->RuntimeVersion())) != GameVersions::Support::kRefused && From(a_f4se->F4SEVersion()) >= StartupCheck::F4SE_SAVE_FOLDER) {
+			return true;  // the load checks the rest, with CommonLib's log open (F4SE names its save folder)
 		}
-		// The wrong game is declined whatever happens on the way to the box: nothing here may throw out of F4SE's call.
+		// The wrong game (or an F4SE older than the load needs) is declined whatever happens on the way to the box: nothing here may throw out of F4SE's call.
 		try {
 			const auto facts = Gather(a_f4se);
 			WriteOwnLog(a_f4se, facts);
@@ -184,6 +193,22 @@ namespace Startup
 		return facts;
 	}
 
+	bool OldGameReady(const F4SE::QueryInterface* a_f4se)
+	{
+		const auto facts = Gather(a_f4se);
+		const auto file = StartupCheck::LibraryFile(facts.game);
+		REX::INFO("Startup: Fallout 4 {} (old-gen), F4SE {}", StartupCheck::Name(facts.game), StartupCheck::Name(facts.f4se));
+		if (const auto problem = StartupCheck::LibraryProblem(facts); problem != StartupCheck::Problem::kNone) {
+			REX::ERROR("Startup: Address Library: {} in Data/F4SE/Plugins is {}. Install the Address Library's file for {}. The mod is off for this launch", file,
+				problem == StartupCheck::Problem::kLibraryDamaged ? "cut off or empty" : "missing", StartupCheck::Name(facts.game));
+			Log::Flush();
+			return false;
+		}
+		(void)REL::IDDB::GetSingleton();
+		REX::INFO("Startup: Address Library: {} read", file);
+		return true;
+	}
+
 	bool Allowed(const StartupCheck::Facts& a_facts)
 	{
 		if (const auto problem = StartupCheck::Check(a_facts); problem != StartupCheck::Problem::kNone) {
@@ -195,7 +220,31 @@ namespace Startup
 		// checks (a known bad download) still close the game with its box, but the log names the file first.
 		(void)REL::IDDB::GetSingleton();
 		REX::INFO("Startup: Address Library read");
+		if (!EngineCheck::Allowed(a_facts.game)) {
+			Log::Flush();
+			Show(a_facts, GameVersions::SupportOf(a_facts.game) == GameVersions::Support::kLookedAt ? StartupCheck::Problem::kOnlyLookedAt : StartupCheck::Problem::kEngineDiffers);
+			return false;
+		}
 		return true;
+	}
+
+	void LogSites()
+	{
+		if (EngineCheck::Experimental()) {
+			REX::INFO("Startup: hook sites on this experimental game version: {}", HookChain::DescribeSites());
+		}
+	}
+
+	void TellExperimental()
+	{
+		static bool told = false;
+		if (told || !EngineCheck::Experimental()) {
+			return;
+		}
+		told = true;
+		LogSites();
+		const auto game = GetGameVersion();
+		Hud::NotifyToRead(Text::Format("startup.experimental", { { "have", StartupCheck::Name(game) }, { "need", StartupCheck::Name(StartupCheck::GAME) } }));
 	}
 }
 
@@ -210,5 +259,5 @@ F4SE_EXPORT bool F4SEPlugin_Query(const F4SE::QueryInterface* a_f4se, F4SE::Plug
 		const auto data = F4SE::PluginVersionData::GetSingleton();
 		a_info->version = data ? data->GetPluginVersion().pack() : 0;
 	}
-	return Startup::GameAllowed(a_f4se);
+	return OldGame::Wanted(a_f4se) || Startup::GameAllowed(a_f4se);
 }

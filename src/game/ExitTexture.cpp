@@ -10,7 +10,7 @@ namespace ExitTexture
 		// reference (+16A7560, ID 2269463) queues it on the database's release list (+2CB690, ID 2191991, at the database
 		// +100). The static's exit handler (+240A980, ID 1151058) does the same at the process's exit, after
 		// Main::Shutdown (+C31700, ID 2228909) has shut the database down and set its pointer to null (+17A3610, ID
-		// 2274873): +2CB690 then reads null+0x22D00. The shutdown stage event (ExitMusic.h) comes before that, with the
+		// 2274873): +2CB690 then reads null+0x22D00. The shutdown stage event (ShutdownStage.h) comes before that, with the
 		// database still up.
 		constexpr REL::ID PLAYER_LIGHT_TEXTURE{ 2698636 };  // void*: a BSResource entry, or null
 		constexpr REL::ID TEXTURE_DB{ 4796306 };            // BSResource::EntryDB<BSTextureDB::DBTraits>*, +30E88F8

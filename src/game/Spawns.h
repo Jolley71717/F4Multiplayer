@@ -27,7 +27,7 @@ namespace Spawns
 
 	// NpcSync's walk found a power armor frame our game made (a_share: FrameShare::SharesMade says it is ours to share
 	// now): the spawn id it goes by once the server granted it, which keeps it ours (0: not shared, or not granted yet).
-	// One not shared yet is reported (TakeOutgoing), while our game shares fewer frames than FrameShare::MAX_MADE. One
+	// One not shared yet is reported (TakeOutgoing), while a frame's place is free (SpawnPlaces.h). One
 	// that is no longer ours to share gets 0, and NpcSync lets it go.
 	std::uint32_t ShareFrame(RE::TESObjectREFR* a_frame, bool a_share);
 
@@ -142,6 +142,10 @@ namespace Spawns
 
 	// Our copies of friends' companions made at run time (MadeCompanions.h: a built robot), by their ids here. Main thread.
 	[[nodiscard]] std::vector<std::uint32_t> CompanionCopies();
+
+	// Whether an NPC is of the companions' kind (MadeCompanions::Is): our companion, one that was, or one that can be by its
+	// record. Only such a one is given a name another player typed (NpcSync). Main thread.
+	[[nodiscard]] bool IsCompanionKind(RE::Actor* a_actor);
 
 	// An NPC hit our player (WorldSync's hit watch; any thread): if it is an actor of an encounter run of ours, the run
 	// stands from now on (Encounters::Book::OursHurt), seen to on the next Frame.

@@ -4,6 +4,7 @@
 #include "game/ChildWalk.h"
 #include "game/InputLayers.h"
 #include "game/QuestChildren.h"
+#include "game/Rides.h"
 #include "game/SaveGuard.h"
 #include "game/SceneHang.h"
 #include "game/StoryRuns.h"
@@ -94,7 +95,7 @@ namespace StoryNatives
 		}
 
 		// The form a script object stands for (its handle's low half; an alias's or an item's handle has a tag above), or 0.
-		std::uint32_t FormOf(const RE::BSScript::Variable& a_var)
+		std::uint32_t FormIdOf(const RE::BSScript::Variable& a_var)
 		{
 			if (!a_var.is<RE::BSScript::Object>()) {
 				return 0;
@@ -139,7 +140,7 @@ namespace StoryNatives
 				}
 			}
 			const auto name = Text(function->GetName());
-			Caller     caller{ StoryRules::RootOf(base, name), FormOf(bottom->self) };
+			Caller     caller{ StoryRules::RootOf(base, name), FormIdOf(bottom->self) };
 			if (caller.root == StoryRules::Root::kStage) {
 				caller.stage = StageOf(name);
 				caller.quest = caller.form;
@@ -157,7 +158,7 @@ namespace StoryNatives
 			}
 			if (caller.root == StoryRules::Root::kOther) {
 				const auto whom = StoryRuns::ByWhom(name);
-				caller.byPlayer = whom && *whom < bottom->size && FormOf(bottom->GetStackFrameVariable(*whom, bottom->GetPageForFrame())) == PLAYER;
+				caller.byPlayer = whom && *whom < bottom->size && FormIdOf(bottom->GetStackFrameVariable(*whom, bottom->GetPageForFrame())) == PLAYER;
 			}
 			return caller;
 		}
@@ -205,15 +206,15 @@ namespace StoryNatives
 		bool Counts(const PlayerCalls::Call& a_call, const RE::BSScript::Variable& a_self, const RE::BSScript::StackFrame& a_frame)
 		{
 			const auto* first = FirstOf(a_frame);
-			if (a_call.on == PlayerCalls::On::kSelf && FormOf(a_self) != PLAYER) {
+			if (a_call.on == PlayerCalls::On::kSelf && FormIdOf(a_self) != PLAYER) {
 				return false;
 			}
 			if (a_call.on == PlayerCalls::On::kFirst) {
-				if (!first || FormOf(*first) != PLAYER) {
+				if (!first || FormIdOf(*first) != PLAYER) {
 					return false;
 				}
 				// an item picked up by a script is the player's to have
-				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(FormOf(a_self));
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(FormIdOf(a_self));
 				const auto base = ref ? ref->GetObjectReference() : nullptr;
 				if (!base) {
 					return false;
@@ -235,7 +236,7 @@ namespace StoryNatives
 				}
 			}
 			if (a_call.kind == Kind::kGives) {
-				return first && FormOf(*first) == CAPS;
+				return first && FormIdOf(*first) == CAPS;
 			}
 			if (a_call.when == PlayerCalls::When::kAlways) {
 				return true;
@@ -254,7 +255,7 @@ namespace StoryNatives
 		void GiveBack(const PlayerCalls::Call& a_call, const RE::BSScript::Variable& a_self)
 		{
 			if (a_call.back == PlayerCalls::GivesBack::kItself) {
-				if (const auto form = RE::TESForm::GetFormByID(FormOf(a_self)); form && form->GetFormType() == RE::ENUM_FORM_ID::kIMAD) {
+				if (const auto form = RE::TESForm::GetFormByID(FormIdOf(a_self)); form && form->GetFormType() == RE::ENUM_FORM_ID::kIMAD) {
 					RE::ImageSpaceModifierInstanceForm::Stop(reinterpret_cast<RE::TESImageSpaceModifier*>(form));  // as PopTo's own first call
 				}
 			} else if (a_call.back == PlayerCalls::GivesBack::kCrossFade) {
@@ -316,7 +317,7 @@ namespace StoryNatives
 		// Whether a script's start of a quest is held. It sleeps from before this call on.
 		bool HoldStart(const RE::BSScript::Variable& a_self, std::uint32_t a_stackId, int a_stage, const RE::BSScript::StackFrame& a_frame)
 		{
-			const auto form = FormOf(a_self);
+			const auto form = FormIdOf(a_self);
 			{
 				const std::lock_guard l{ lock };
 				if (!gate.contains(form)) {
@@ -381,7 +382,7 @@ namespace StoryNatives
 			if (!active.load(std::memory_order_relaxed) && !doing.load(std::memory_order_relaxed)) {
 				return;
 			}
-			const auto form = FormOf(a_self);
+			const auto form = FormIdOf(a_self);
 			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(form);
 			if (!quest) {
 				return;
@@ -431,7 +432,7 @@ namespace StoryNatives
 				if (!active.load(std::memory_order_relaxed)) {
 					return call();
 				}
-				const auto form = FormOf(a_self);
+				const auto form = FormIdOf(a_self);
 				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(form);
 				if (!ref || ref->Get3D()) {
 					return call();
@@ -452,6 +453,17 @@ namespace StoryNatives
 				if (Judge(CALL, caller)) {
 					GiveBack(CALL, a_self);
 					return Answer(a_this, a_vm, a_stackId, a_ret);
+				}
+				if constexpr (CALL.kind == Kind::kMoves && CALL.travels) {
+					bool plan = false, friends = false;
+					{
+						const std::lock_guard l{ lock };
+						plan = Planned(caller);
+						friends = runs.Friends(caller.quest) || caller.form == sessionScene.load(std::memory_order_relaxed);
+					}
+					if (plan) {
+						Rides::ScriptMoves(caller.quest, friends);
+					}
 				}
 				if constexpr (LAYER) {
 					bool friends = false;
@@ -609,6 +621,16 @@ namespace StoryNatives
 			return a_native.global ? look(type->GetGlobalFuncIter(), type->GetNumGlobalFuncs()) : look(type->GetMemberFuncIter(), type->GetNumMemberFuncs());
 		}
 	}
+
+	std::optional<Stage> StageCalling(const RE::BSScript::StackFrame& a_frame)
+	{
+		const auto caller = CallerOf(a_frame);
+		return caller.root == StoryRules::Root::kStage ? std::optional{ Stage{ caller.quest, caller.stage } } : std::nullopt;
+	}
+
+	std::uint32_t FormOf(const RE::BSScript::Variable& a_var) { return FormIdOf(a_var); }
+
+	RE::BSScript::IFunction* FindNative(std::string_view a_type, std::string_view a_name) { return Find(PlayerCalls::Call{ a_type, a_name }); }
 
 	StoryRules::Own::Place PlaceOf(const RE::PlayerCharacter* a_player)
 	{

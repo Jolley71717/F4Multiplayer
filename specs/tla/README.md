@@ -21,6 +21,9 @@ for the rig.
 | `FrameLoan.tla` | Power armor frames lent between games: the ask, the owner's lend with its kit and the server's grant, the time-outs and the late confirm, the borrower getting in and out and giving it back, the frame hidden in every other game while worn, the loan's ends with no return (a leave, a link failure, the owner's game letting the spawn go, a load) and the ownerless wear after them, saves and loads with forfeits, loading screens (`src/game/FrameLoans.cpp`, `src/game/FrameLoan.h`, `src/game/FrameShare.h`, `src/game/RemotePlayers.cpp`, `src/game/Spawns.cpp`, `common/Server.cpp`). |
 | `WorkshopMoves.tla` | Moving, scrapping and storing settlement pieces, 2 to 4 games: a piece the settlement came with and one the host built, each game's line of reports and what waits for a cell, moves across cells, the settle watch, the server's book sent to a joiner and after a load, the shared-workshop rule's move and scrap requests, link failures, loads and loading screens (`src/game/WorkshopSync.cpp`, `src/game/WorkshopApply.h`, `src/game/WorkshopInbox.h`, `src/game/WorkshopCells.h`, `src/game/WorkshopSettle.h`, `src/game/SharedMove.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 | `SharedStorage.tla` | Shared storage, 2 to 4 games: the host's container as the one true copy, its game's listing and shortfalls, the server's book and its checks of each move, friends' views (their copies while the menu is open), their moves on their way, refusals and take-backs, a friend's load settled in the true copy, late moves, link failures and the rejoin's catch-up, the host's load (`src/game/StorageView.h`, `src/game/Storage.cpp`, `src/game/LootSync.h`, `src/game/ContainerLedger.h`, `common/StorageBook.h`, `common/Server.cpp`). |
+| `PileFold.tla` | When the one pile's changes may leave the session's log: a friend's stash in and out of the host's chest, saves of both games made at any time and loaded at any time, folding by threes or with each world's own balance (`common/StoragePile.h`) |
+| `PileBalance.tla` | Each world's own count of what the one pile did in it: two friends, the host, messages on their way, loads on either side, lost links, the pile switched off and on, saves of an older version (`src/game/PileStash.h`, `common/StoragePile.h`) |
+| `PileReplay.tla` | Which of the pile's entries the host's game can do without as it replays the session's log over an old save's chest (`StoragePile::Book::Folded`) |
 | `BuiltGift.tla` | A gift (a weapon or armor put in a container) in a container a player built, and the piece going while the gift is in it: the put, the offer and the swap, the copies shown while a menu is open, takes of the copy and of the loose drop, the builder's scrap relayed to the friends' copies, the server laying the gift loose where the piece stood (`src/game/GiftBook.h`, `src/game/Gifts.cpp`, `src/net/Session.cpp`, `src/game/WorkshopSync.cpp`, `common/DropStore.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 | `NpcGear.tla` | An NPC's gear in every game: the owner's game reports what its NPC holds and the frame it is in, each other game's copy (its own roll) is dressed to the report and put in or out of a frame copy, the dressing that waits for the engine, the 2 s look that dresses a changed copy again, copies loaded and unloaded, an NPC placed in power armor by its own game (`src/game/NpcSync.cpp`, `src/game/Equipment.cpp`, `src/game/RolledGear.h`, `src/game/GearPlan.h`, `src/game/MirrorFrames.cpp`). |
 | `CopyStash.tla` | What a friend keeps in our copy of the host's container under the shared-workshop rule, as the copy's cell attaches again with a report for it waiting: a save that held the copy or a report sent again, the cell look and the saved-copies look on their own clocks, the frame look's one-second throttle, the copy made again and the old one emptied into the player as the graveyard deletes it (`src/game/WorkshopSync.cpp`, `src/game/WorkshopApply.h`, `src/game/WorkshopInbox.h`, `src/game/SavedCopies.h`). |
@@ -3905,7 +3908,14 @@ its last item. Finding 1 needs two games (the host's player and a
 friend) or three; the others two. `SharedStorage_FixClamps.cfg`, `SharedStorage_FixedKeeper.cfg` (the host's load),
 `SharedStorage_Fixed3.cfg` (two friends, one loads), `SharedStorage_FixedDrop3.cfg` (two friends, one's link fails, a
 refusal not sent) and `SharedStorage_Sim4.cfg` (four games, simulated, without the host's loads) pass with fixes `recount`
-and `signed`; findings 1, 4, 5 and 6 have no fix in the model.
+and `signed`.
+
+The code has a fix for findings 1 to 5 and 7 now, each modelled first: the switches `takeout` and `bookback` (1), `refresh`
+(2), `relist` (3), `resend` (4), `loaded` (5), `ownonly` and `unpay` (7). For each a model passes with all of them on, and a
+model with that one off (`SharedStorage_No...`) still finds the fault. The models named in the findings below are the code
+as it was before. `SharedStorage_FaultsKeeper.cfg` (the host's load), `SharedStorage_FaultsDropLoad.cfg` (a link failure and a
+load) and `SharedStorage_FaultsMixed.cfg` (two friends and the host's player, everything at once, simulated) run them all
+together. `recount` and `signed` stay suggestions: 2 and 3 were fixed in a smaller way. Finding 6 has no fix.
 
 ### 1. A take refused after its player put the item back keeps a copy (hypothesis)
 
@@ -3925,6 +3935,11 @@ Suggested fix (not modelled): a take back that finds the player short of an item
 reported takes it out of C instead, as a take of ours (what `LootSync::TryApply` already does for a reordered take,
 `LootSync.h:1043-1050`); or the friend's game holds a put of an item while a take of it at that container is unanswered.
 
+Fixed: a take back that finds the player short takes what they put into C since that take out of C again, as a take of theirs
+(`Client::TakeOutAgain`, `outAgain=`), and a shortfall gives the missing count back to the book at once
+(`StorageBook::Short`), since the take out needs the book to hold it. `SharedStorage_PutBack.cfg` (three games) and
+`SharedStorage_PutBackHost.cfg` (two) pass; `NoTakeout` and `NoBookBack` violate `NoDupeAtRest`.
+
 Rig recipe (two games): C a chest at the host's home with one item of a kind nobody holds; both players at it, the VM's
 menu open on it. In the same moment (a scripted key on each machine), the host's player takes the item and the VM's
 player takes and puts it back at once (within 100 ms). YES when afterwards C holds one, the host's player has one, and the
@@ -3942,6 +3957,9 @@ opened again.
 Cosmetic, two games. Suggested fix (`"recount"`, `SharedStorage_FixClamps.cfg`): the view keeps the true copy's count
 from its contents on (`Side::Contents` already has it) and moves it with every numbered change; after each change and
 answer the copy is set to that count with the moves on their way on top, as `Side::Contents` does.
+
+Fixed, smaller: when another's take finds the copy holding less than taken, the view's contents are asked for again
+(`Client::CopyShort`, `copyShorts=`). `SharedStorage_Clamp2.cfg` passes, `NoRefresh` violates `ViewsAgreeAtRest`.
 
 Rig recipe: as finding 1, the host's player takes the item and puts it back at once while the VM's player takes it.
 YES when the VM's menu shows one in C while the host's world has none (`refinfo`/`getitemcount` on the host's chest).
@@ -3962,6 +3980,10 @@ count may go below 0 (a take counted whole), a shortfall gives the missing count
 and a view's contents carry the count as it is. A smaller fix: unlist C when the keeper's own menu on it closes, as the
 comment says, so the scan lists it again.
 
+Fixed, neither way: the host's game lists C again two seconds after its own player last put something into it
+(`Side::OwnPut`). A count below 0 would stay wrong after a change nothing reports (a script's), and the menu of a build that
+pays from the stash isn't C's. `SharedStorage_Clamp.cfg` passes, `NoRelist` violates `ViewsAgreeAtRest`.
+
 ### 4. A shortfall's refusal lost with the link is never sent again (hypothesis)
 
 `SharedStorage_DropShort.cfg`, `NoUncountedDupeAtRest`, 21 steps (two games, fixes on). C holds the last one; the host's
@@ -3974,6 +3996,10 @@ is asked to give it back".
 
 Low: a shortfall and a link failure within one round trip. Suggested fix (not modelled): the server keeps a kShort
 refusal until the taker's game answers it, and sends it again after their rejoin's welcome.
+
+Fixed: the server remembers the shortfalls it told of and tells them again after each world state that begins past the take
+(`StorageBook::ShortsOf`). It remembers them while it runs: a restart of the server between the two still loses one.
+`SharedStorage_Resent.cfg` passes, `NoResend` violates `NoUncountedDupeAtRest`.
 
 Rig recipe: as finding 1 without the put back, `net drop` on the VM just as both take. YES when after the rejoin both
 players have the item and the server's log has "asked to give it back" for change N with no `shortTakes` on the VM.
@@ -3989,6 +4015,9 @@ when the refusal comes between the save and the load: the load gives back the it
 Low: a save and a load within a round trip of a shortfall (a quicksave and quickload, or a death). Suggested fix (not
 modelled): the co-save record keeps the shortfalls given back, and the settle after a load asks the server for the
 player's shortfalls below the save's number that the loaded world has not given back.
+
+Fixed: a shortfall told again of a take from before the loaded save is given back once in that world, and the co-save record
+notes which were (`Side::GaveBack`). `SharedStorage_Loaded.cfg` passes, `NoLoaded` violates `NoUncountedDupeAtRest`.
 
 Rig recipe: as finding 4, the VM quicksaves (F5) and quickloads (F9) at once instead of the link drop.
 
@@ -4007,6 +4036,22 @@ The host's server is on the host's own machine and answers within milliseconds, 
 hardly reachable. Suggested fix (not modelled): the keeper's ledger takes no world state that answers an earlier request
 than its last (the server already counts them for kStorageCaughtUp), or a shortfall carries the keeper's load count and
 the server drops one sent before the keeper's last load. No rig recipe: the window is the host's server's reply time.
+
+### 7. A shortfall that comes after its taker loaded a save from before the take (hypothesis)
+
+Two games, C holds the last one. A friend saves, takes it, and loads that save; the host's player took it first in the host's
+world. The settle undoes the friend's take in C (one put in by nobody), and then the shortfall of that take comes. The
+friend's loaded world never made the take, but their game knew it by its number from the catch-up, and took the item back all
+the same: one of the same kind they had come by since was gone. Without one, C kept what the undoing put in: one too many.
+
+Fixed: only a take the player's world has is kept for a shortfall (`Side::Own`), and the server takes what C never gave
+out of it again, as a change by nobody, no more than the book holds; doing the take again after another load takes that much
+less (`StorageBook::Unpay`). `SharedStorage_Loaded.cfg` and `SharedStorage_LoadedOwn.cfg` (C holds two) pass; `NoOwnOnly`
+violates `NoLossAtRest`, `NoUnpay` violates `NoUncountedDupeAtRest`. Left: when another friend has taken the item out of C
+meanwhile, it stays with them, and the server logs it.
+
+Rig recipe: C with one item. The VM saves; both take the item at once; the VM loads that save at once. YES when afterwards C
+or the VM's player has one too many or, the VM's player holding one of their own before, one too few.
 
 ### Seen in reading, left as they are
 
@@ -4060,8 +4105,223 @@ count is of the states it drew):
 | `SharedStorage_Fixed3` | 3 games, two friends, 3 moves, one saves and loads once, both fixes | pass | pass | 773,031 | 40 | 29 s |
 | `SharedStorage_FixedDrop3` | 3 games, two friends, 3 moves, one's link fails, a refusal not sent, both fixes | pass | pass | 182,157 | 35 | 10 s |
 | `SharedStorage_Sim4` | 4 games, three friends and the host's player, C holds 2, 4 moves, a friend's 2 saves and 2 loads, a link failure, a refusal not sent, both fixes, no dupe invariant; simulated, 20,000 runs of depth 80 | pass | pass | 2,338,778 drawn | 80 | 25 s |
+| `SharedStorage_PutBack` | the fixes the code has (every row from here on, but as said), 3 games, two friends, C holds 1, 3 moves | pass | pass | 43,147 | 30 | 2 s |
+| `SharedStorage_PutBackHost` | 2 games with the host's player, C holds 1, 3 moves | pass | pass | 14,031 | 28 | 1 s |
+| `SharedStorage_NoTakeout` | as `PutBack`, without `takeout` | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 33,549 | 22 steps | 2 s |
+| `SharedStorage_NoBookBack` | as `PutBackHost`, without `bookback` | violates `NoDupeAtRest` | violates `NoDupeAtRest` | 12,629 | 25 steps | 3 s |
+| `SharedStorage_Clamp` | 2 games with the host's player, C holds 1, 3 moves, two views | pass | pass | 80,548 | 34 | 5 s |
+| `SharedStorage_Clamp2` | 3 games, two friends, C holds 1, 3 moves, two views | pass | pass | 43,147 | 30 | 4 s |
+| `SharedStorage_NoRelist` | as `Clamp`, without `relist` | violates `ViewsAgreeAtRest` | violates `ViewsAgreeAtRest` | 13,788 | 18 steps | 2 s |
+| `SharedStorage_NoRefresh` | as `Clamp2`, without `refresh` | violates `ViewsAgreeAtRest` | violates `ViewsAgreeAtRest` | 33,575 | 22 steps | 4 s |
+| `SharedStorage_Resent` | as `Clamp`, a link failure | pass | pass | 234,995 | 41 | 11 s |
+| `SharedStorage_NoResend` | as `Resent`, without `resend` | violates `NoUncountedDupeAtRest` | violates `NoUncountedDupeAtRest` | 116,550 | 21 steps | 6 s |
+| `SharedStorage_Loaded` | as `Clamp`, the friend saves and loads once | pass | pass | 1,878,094 | 46 | 59 s |
+| `SharedStorage_LoadedOwn` | as `Loaded`, C holds 2 | pass | pass | 1,322,215 | 38 | 37 s |
+| `SharedStorage_NoLoaded` | as `Loaded`, without `loaded` | violates `NoUncountedDupeAtRest` | violates `NoUncountedDupeAtRest` | 710,086 | 23 steps | 21 s |
+| `SharedStorage_NoOwnOnly` | as `LoadedOwn`, without `ownonly` | violates `NoLossAtRest` | violates `NoLossAtRest` | 1,292,815 | 31 steps | 30 s |
+| `SharedStorage_NoUnpay` | as `Loaded`, without `unpay` | violates `NoUncountedDupeAtRest` | violates `NoUncountedDupeAtRest` | 838,509 | 24 steps | 20 s |
+| `SharedStorage_FaultsKeeper` | as `Clamp`, the host's game saves and loads once | pass | pass | 4,746,884 | 41 | 2 min 11 s |
+| `SharedStorage_FaultsDropLoad` | as `Loaded`, a link failure too | pass | pass | 7,906,511 | 53 | 3 min 50 s |
+| `SharedStorage_FaultsMixed` | 3 games, two friends and the host's player, C holds 2, 5 moves, 2 saves and 2 loads, a link failure, a refusal not sent; simulated, 30,000 runs of depth 90 | pass | pass | 3,730,199 drawn | 90 | 28 s |
 
-The whole spec takes under 3 minutes this way.
+The whole spec takes about 12 minutes this way.
+
+## SharedStorage: one pile with shares
+
+With `Pile = TRUE`, `SharedStorage.tla` also models the one pile: everyone's own stash is merged into C, all use the one pile,
+the book counts each player's share per item, and what is left of a share goes back to its owner's copy as they leave or the host
+turns shared storage off. The messages, the checks and the loads are those above. With `Pile = FALSE` the model is what it was: the
+older configs that pass have the state counts they had, and the others still show their findings. The pile's configs run with every
+fix the code has (`refresh`, `relist`, `takeout`, `bookback`, `resend`, `loaded`, `ownonly`, `unpay`).
+
+The code is `common/StoragePile.h` (the book), `common/Server.cpp` ("the one pile"), `src/game/PileStash.h` and
+`StorageView::Client` ("the one pile"). It is off (`Server::Options::storagePile`) until the engine's half (`src/game/Storage.cpp`)
+is written: what `StorageView::Engine` says of a game without it is that it has no part in the pile. Each rule below has a unit test
+named after it (`tests/StoragePileTests.cpp`, `tests/StoragePileGameTests.cpp`).
+
+**How it goes.** The first contents a friend's view gets let their game put its whole stash in, as one numbered change of
+kind `merge`. A share goes back in two numbered changes: `back` takes it out of C in the host's game, and once that game has
+done so `give` hands the friend what there was. A friend who is away keeps their share in the pile, for the others to use.
+
+### Rules the design needs
+
+Each is a member of `PileRules`; its planted fault is the config in brackets, which TLC catches. The design has 8, 11, 12, 13, 15,
+16, 18, 19 and 20; the others are what it needs besides.
+
+1. **once** (`PileNoOnce`): a merge is done once. A friend's world loaded from before it still has the stash: the merge is done
+   again *there* (the stash goes), and the pile stays as it is. Undoing it in the pile instead, as a put is, doubles what
+   somebody has used.
+2. **rest** (`PileNoRest`): what that world can't give again (it was found, or put into the stash, after that save) is undone in
+   the pile, once per merge, and done again if a newer save comes back. The friend's save must keep how much.
+3. **related** (`PileNoRelated`): a friend whose save comes from the host's, or the host's from theirs, merges nothing; nor
+   does a container neither game's player has touched (the same case to the model: the game's own loot, in both games). What they
+   put in later is their share as anyone's.
+4. **giveback** (`PileNoGiveBack`): a refused merge goes back to the stash, not to the player.
+5. **ack** (`PileNoAck`): a share is handed out only after the host's game took it out of C, and only as much as was there.
+6. **giveonce** (`PileNoGiveOnce`): once per `back`, though the host's game does it again after a load.
+7. **replay** (`PileNoReplay`): a `give` is a numbered change of its own, done again in a world that lacks it (a load, a link
+   that failed on the way).
+8. **ownfirst** (`PileNoOwnFirst`): with nothing of nobody's left, a take uses the taker's own share first. A build pays the
+   same way (it is not modelled apart).
+9. **hostwaits** (`PileNoHostWaits`): after a load the host's player can't use C until their game has the session's changes. The
+   loaded C still holds shares handed out since that save.
+10. **lastword** (`PileNoLastWord`): a leaving friend is let go only once the host's game has done all their takes. The game must
+    wait for that; one that can't is a failed link, and the share waits in the pile.
+
+11. **nobodyfirst** (`PileNoNobody`): what no share covers goes first, before the taker's own share.
+12. **largest** (`PileNoLargest`): after the taker's own, the largest share left of that item pays, the host's like any other's, a
+    tie in a set order. It is looked up again for each item of a stack.
+13. **shareback** (`PileNoShareBack`): the book keeps whose shares each take used, for everybody's takes. A take undone by a load
+    goes back to them; one done again uses shares again, by the same order as they are then.
+14. **shortnoted** (`PileNoShortNoted`): a share can come out of C short, as the host took the item in the same moment. By then
+    that take is numbered and found no share left, so its record is empty. Whose it was is noted there. Without it a load that
+    undoes the take gives the item to the host, and the friend who left gets nothing. It is noted also when the count seems to have
+    the item back: a count never goes below nothing, so what C lacks and what a load brings back can look the same (found by
+    `PileUndone` once the model had the code's fixes).
+15. **handout** (`PileNoHandOut`): a host who stops has everybody's share handed out first, as if the rule were switched off.
+16. **filekept** (`PileNoFileKept`): what the time limit or a failed link cuts off waits in the session file as that friend's share.
+17. **pendingkept** (`PileNoPendingKept`): the file also keeps which shares are out of C and not handed over yet. Such an item is
+    in no share and no copy: a file without it loses the item.
+
+18. **repay** (`PileNoRepay`): a put first gives back what that player's takes used of others' shares or of nobody's, and only
+    the rest becomes their share. The book keeps what each owes (`owes`); a load that undoes the take or the put undoes this too.
+19. **nothird** (`PileNoThird`): what a friend's load undoes of a put is paid from the share it became, else by who used it, else
+    from what is nobody's. No other player pays; what is left is written off, doubled (`logged`).
+20. **userpays** (`PileNoUserPays`): who used it does pay if they have a share. That is rare: a take uses the taker's own share
+    first and a put pays back first, so who owes has a share only when a load or a shortfall gave them one back since.
+
+A merge that comes late with the rule off needs no rule: it goes in and is handed back.
+
+**Can "nobody's first" hand somebody more or less than their share?** Not less: while there is something of nobody's for every
+take, a friend who moves nothing keeps exactly theirs (`PileNobody3`). More, yes: who takes a thing of nobody's and puts it back
+had it as their share, until **repay** gave it back to nobody. They can still take it and keep it.
+
+### What can't be made safe
+
+Each doubles an item; none loses one. The three that are modelled were run to the end for that (`PileUsedFoundKept`,
+`PileHostOldKept`, `PileAwayKept`), within their bounds.
+
+- **An item found since the save, shared, and used by somebody** (`PileUsedFound`). *Doubles.* The friend loads the save, the item
+  lies where they found it, and the pile has none to take back. The same holds today for anything a friend puts in and loads away.
+- **The host loads a save from before they put something in that a friend has used and left with** (`PileHostOld`). *Doubles.* The
+  host has the item again. A friend whose own game has the take gives theirs back (the shortfall), now or as they return: the
+  shortfall is told again then (fix `resend`; `PileHostOldBack` passes). It stays doubled only while they are away.
+- **A friend who is away and loads a save from before they shared** (`PileAway`). *Doubles*, until they rejoin: their stash is whole
+  in that world, though others have used it. It stays so if they never rejoin.
+- **Which of a related save's stash is new since the two parted** (not modelled). The count alone doesn't say. Merging nothing
+  neither doubles nor loses, and leaves their new things in their own copy, out of the pile. Merging the difference can double.
+
+In the first two the server knows what it could not take back and logs it (`logged`).
+
+### Left open for: a container only some players may use
+
+Not modelled. A container marked for some players can't be in everyone's pile: it is a pile of its own, with its own shares, among
+those who may use it. Losing access to it is leaving that one pile: the share is handed out first (rules 5 to 7 and 10), and only
+then is the container closed to the player. A share that can't be handed out then waits for them, as with a failed link. Who gets
+access merges nothing into it by that alone. No rule here counts on everybody using the same pile.
+
+### To be decided
+
+- **What the book finds over** when the host's game lists C is nobody's in the model; what it finds short is taken from nobody's,
+  then from the host's share, as only the host's game changes C untold.
+
+### What is checked, and what isn't
+
+The shares add up to what the book holds always, and to what C holds at rest; nothing is doubled past what the code counts
+(`used`, `logged`) or lost at rest; a stash nobody touched comes back whole. This section's findings 1 to 7 are fixed in the
+pile's configs as in the code.
+
+The configs that pass, all but `PileNo...` and those named under "What can't be made safe" (distinct states, time on two cores):
+
+| config | states | time |
+|---|---|---|
+| `Pile3` | 1,700,743 | 2 min 14 s |
+| `PileCalm` | 1,891 | 2 s |
+| `PileDrop` | 24,023 | 3 s |
+| `PileFound` | 1,525,719 | 1 min 27 s |
+| `PileHostLoad` | 1,324,139 | 1 min 11 s |
+| `PileHostOldBack` | 3,876,289 | 3 min 52 s |
+| `PileHostOnly` | 1,099,396 | 59 s |
+| `PileLargest` | 364,110 | 40 s |
+| `PileLastWord` | 177,206 | 16 s |
+| `PileLoad` | 198,943 | 11 s |
+| `PileNobody`, `PileNobody3` | 185,770 and 167,993 | 24 s, 20 s |
+| `PileOnce` | 129,745 | 9 s |
+| `PilePutBack` | 2,567 | 2 s |
+| `PileStop`, `PileStop3` | 928,842 and 3,506,786 | 1 min 7 s, 3 min 16 s |
+| `PileSwitch` | 78,845 | 6 s |
+| `PileTake` | 177,206 | 15 s |
+| `PileTwin` | 41,541 | 5 s |
+| `PileUndone`, `PileUndone3` | 26,133 and 248,183 | 5 s, 28 s |
+
+One container, one item kind, the host's home, a server that restarts only as the host stops, and at most three
+games. The time limit is any step, not a time; a crash that loses what the session file had not written yet is left out. Weapons and armor,
+their mods and names, quest items, more than one container or character, and the budgets are left out. The three-game runs with
+loads and switches are simulated, not exhaustive.
+
+### Folding: may the pile's entries leave the session's log?
+
+Every merge, back and give stays in the log, for the saves that lack one. The pile may use a third of the log (20,000 of 60,000
+changes, ways back included). `PileFold.tla` asks when an entry can go; any save ever made can be loaded at any time in it.
+
+- **Nothing goes** (`PileFold_Kept`): passes.
+- **A merge, its back and its give go together, as they add up to nothing** (`PileFold_Triple`): violates `NoLoss`, 7 steps. A save
+  from before all three needs none of them, nor does one from after. One made *between* them does: a friend's save made while their
+  stash was in the pile has an empty stash, and the give that would fill it is gone.
+- **The same, only while no save the games know of lies between them** (`PileFold_Known`): passes, but it can't be known.
+  `PileFold_KnownCopied` violates `NoLoss`: a save copied out of the folder, or synced to another computer, is seen by no game of
+  ours and comes back all the same. It would also seldom fold: a game that saves by itself does so while the stash is in the pile.
+- **Each world keeps its own balance** (`PileFold_Balance`): passes. A friend's save says, per container and item, how much of
+  their stash is in the pile by that world's account; the host's, how much of the chest came from it; and the server has both as they
+  are now. A loaded world does the difference in one go and needs no entry, whatever its age. So nothing has to be known of older
+  saves, and any entry can go once the games here have it.
+
+The last is what the code does (`PileStash::Balance`, `StoragePile::Book::Tally`, `Protocol::PileTotals`). It also doubles less: a save
+from before a stash went in and came back whole has nothing to do, where doing all three again could double an item found since
+that save (`OnlyUsed`: now only what somebody used is, or what was noted as not paid).
+
+**`PileBalance.tla`** is that way in full: two friends share a container, every message takes its time, either side loads any save or
+loses its link while messages are on their way, and the pile is switched off and on again, with saves from before, during and
+after. What must hold once everything is quiet: nothing lost (`NoLoss`), nothing doubled but what is logged (`NoDupe`, `OnlyUsed`), the
+host's chest what the server says (`ChestTrue`), each world's count the server's (`Agree`), the shares within the chest
+(`SharesFit`), nobody paying for another's save (`OwnPays`), and each friend's things in their world or their share (`Whole`). Its rules,
+each with a config that leaves it out and fails:
+
+- **answer** (`NoAnswer`): the counts of a world that was loaded away since are not this one's. A friend rejoins and loads an older
+  save before the answer is read: without this that save, which has no count, takes the answer's for its own, and then has the changes
+  it lacks on top. The counts say up to which change they go, and a world that isn't there leaves them. (Found by the random test
+  below: the model numbered its answers from the start, the code's message did not.)
+- **return** (`NoReturn`): a stash sent and not answered as a world asks for the session, or is saved, is in its stash again.
+- **ownpays** (`NoOwnPays`): what a world owes comes from its own player's share, then from nobody's. The rest is logged.
+- **later** (`NoLater`): what was only logged is paid by that player's next stash. Found by the case with two friends: an item is
+  owed while the share is on its way back, and without this it stays doubled though nobody used anything.
+- **retell** (`NoRetell`): a share handed over pays what the world owes, and the server's book takes that into account: a world never
+  owes more than is out by its own count. The server knows both, so no message is needed.
+- **past** (`NoPast`): a save without a balance is from before the pile, or an older version wrote it over one that had it. Counting
+  the second from nothing loses the share. So the changes since that save go in as for any, and then the session's count becomes that
+  world's own; nothing is taken or given for the difference.
+
+Two rules of the code this model does not need: leaving live changes out while a world waits for its answer (`NoSkip` passes: a
+change done early is in both counts), and handing a share over only after the host's game took it out (`NoAck` passes: the host's
+count puts the chest right later). The code keeps both: views need the first, and the second is what makes a share what was really
+there (**ack**).
+
+**`PileReplay.tla`** asks what may leave the log as the host's game replays it over an old save's chest. A friend's latest entries, back to
+where stash and share come to nothing, may go (`Kept`), if
+
+- **untaken** (`NoUntaken`): nothing of that item was taken out of the container meanwhile, by whom ever. Else the replay finds the
+  chest short for that take, and the taker loses what they have. A share used and paid back does it.
+- **net** (`NoNet`): the save keeps its count, and the difference is done. A save from the middle of the round has the stash in its
+  chest, and the entry that takes it out is gone.
+
+So what stays in the log of the pile is at most a few entries for each ordinary take or put, which stay as well.
+
+Not covered: everything at once. `PileBalance`'s cases take its features in pairs (two friends with loads by both, by one and the host,
+with a link that fails, with a switch, with an older version's save); models.txt says what each leaves out. An entry is not left out in
+`PileBalance`, nor a view, a take undone by a load, or a shortfall (`SharedStorage.tla` has those, with every entry kept). An older
+version's save made in the middle of a round that has since left the log keeps the count of nothing: its share is not given back.
+A test plays all of it at random against the real server and book ("two friends and the host save, load, take, put and leave at any
+moment", `tests/StoragePileGameTests.cpp`).
 
 ## BuiltGift: what is modelled
 

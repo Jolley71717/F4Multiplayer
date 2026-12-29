@@ -9,6 +9,7 @@ namespace LoadStart
 	bool Install();
 
 	// On the main thread, in Main::OnIdle right before its call to PositionPlayerJob::Run (TextureWait's hook), every
-	// frame: the move the engine makes in that call, if any, is told to the others once (Session::OnLoadStarting).
+	// frame: the move the engine makes in that call, if any, is told to the others once (Session::OnLoadStarting), and
+	// our player gets off a vertibird first where they are to (Rides::BeforeTravel).
 	void BeforeMove();
 }

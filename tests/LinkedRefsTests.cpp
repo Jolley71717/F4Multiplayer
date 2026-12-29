@@ -5,11 +5,16 @@
 
 #include "Test.h"
 
+#include "SourceTree.h"
+
 #include "game/LinkedRefs.h"
 
 #include <cstdint>
+#include <format>
 #include <map>
 #include <optional>
+#include <string>
+#include <string_view>
 
 namespace
 {
@@ -127,4 +132,46 @@ TEST("linked refs: the ID a pointer names is its target's only when the pointer 
 	forms.unreadable = nullptr;
 	forms.byId.erase(bench.id);
 	CHECK(forms.TargetId(Raw(&bench)) == 0u);  // the target went
+}
+
+TEST("linked refs: a part's ID held in a settlement piece's links is looked up, never read at (#1276)")
+{
+	// A joiner's game crashed walking up to Sanctuary: a doubled copy was cleared away, and the search for its parts took the
+	// entry's FF0030A3 for an address.
+	Forms forms;
+	CHECK(LinkedRefs::HoldsId(0xFF0030A3));
+	CHECK(forms.Resolve(0xFF0030A3) == nullptr);
+	Ref part{ 0xFF0030A3 };
+	forms.byId[part.id] = &part;
+	CHECK(forms.Resolve(0xFF0030A3) == &part);
+	CHECK(forms.reads == 0);
+}
+
+// The crash above was in the one reader that still took the field as it is. So the plugin reads it in LinkedTargets.cpp alone, and
+// asks the engine's GetLinkedRef there alone too, as it may hand back the field as it is. WorkshopSync.cpp's three plain calls
+// only ask whether there is a link. The guard is on the source, as the game can't run in a test.
+TEST("linked refs: the plugin reads where a link points only through LinkedTargets")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);  // run the tests from the repository or its build folder
+	const auto count = [](const std::string& a_code, std::string_view a_what) {
+		int n = 0;
+		for (auto at = a_code.find(a_what); at != std::string::npos; at = a_code.find(a_what, at + a_what.size())) {
+			++n;
+		}
+		return n;
+	};
+	for (const auto& [file, code] : SourceTree::PluginCode(*root)) {
+		if (file == "src/game/LinkedTargets.cpp") {
+			continue;
+		}
+		if (count(code, "link.REFR") + count(code, "link->REFR") != 0) {
+			Test::Fail(__FILE__, __LINE__, std::format("{} reads a link's field itself: it may hold a form ID (LinkedTargets::Target)", file));
+		}
+		const int calls = count(code, "GetLinkedRef(");
+		const int expected = file == "src/game/WorkshopSync.cpp" ? 3 : 0;
+		if (calls != expected) {
+			Test::Fail(__FILE__, __LINE__, std::format("{} calls GetLinkedRef {} time(s), not {}: its answer may be a form ID (LinkedTargets::Linked)", file, calls, expected));
+		}
+	}
 }

@@ -35,6 +35,7 @@ namespace OurActs
 		kQuestSync,          // QuestSync: a friend's stage, or a repair of the story
 		kRadiantSync,        // RadiantSync: a radiant run a friend's game owns
 		kSettlementAttacks,  // SettlementAttacks: a siege the host's game decides
+		kOverboss,           // Overboss: the Gauntlet's fight, death or doors as a friend's game has them
 	};
 
 	// What it did.
@@ -78,6 +79,8 @@ namespace OurActs
 			return "RadiantSync";
 		case By::kSettlementAttacks:
 			return "SettlementAttacks";
+		case By::kOverboss:
+			return "Overboss";
 		}
 		return "?";
 	}

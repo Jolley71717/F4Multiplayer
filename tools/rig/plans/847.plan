@@ -1,0 +1,17 @@
+# 847.plan: the rig recipe of the pull request "The address connection is encrypted". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 847  (the VM hosts, this PC joins by address: the VM's firewall lets the game in)
+# About 8 minutes. One question: does a join by address keep to the password in the real game? repro/address-password.sh does it by
+# the menus: the host PC joins the VM by its address, with a wrong password, with the right one, and with one typed for a host that
+# has taken its password off. It needs the hosting game's UDP port open; without that it ends as VOID, exit 2.
+# Not covered: a join over the internet.
+
+title  a join by address lets the right password in, and tells the player about a wrong one
+pr     847
+cell   SanctuaryExt
+restore latest
+
+step password
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session, through Steam
+run repro/address-password.sh vmhosts
+expect exit 0 -- in with the right password; told and not in with a wrong one, and with one the host doesn't have
+need vm 'net status' 'status=joined' rejoin -- back in through Steam afterwards

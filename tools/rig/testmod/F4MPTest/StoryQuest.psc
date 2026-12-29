@@ -6,6 +6,8 @@ Faction Property TestFoes Auto Const
 ActorBase Property Foe Auto Const
 Scene Property MovingScene Auto Const
 Topic Property MovingLine Auto Const
+Scene Property NearScene Auto Const
+Scene Property BoardingScene Auto Const
 ObjectReference Property PlaceA Auto Const
 ImageSpaceModifier Property HeldBlack Auto Const
 
@@ -13,12 +15,45 @@ InputEnableLayer layer
 
 ObjectReference placed
 
+; Where the player stood at Mark, and the vertibird RunBoarding puts beside it
+ObjectReference Property Spot Auto Hidden
+Actor bird
+
 Function RunScene()
 	MovingScene.Start()
 EndFunction
 
 Function RunLine()
 	Game.GetPlayer().Say(MovingLine, None, True)
+EndFunction
+
+; The three below are for a move within the loaded cells (rig plan ride-moves). An XMarker is left where the player stands.
+Function Mark()
+	Spot = Game.GetPlayer().PlaceAtMe(Game.GetFormFromFile(0x0000003B, "Fallout4.esm"), 1, True)
+EndFunction
+
+Function RunNear()
+	bird = None
+	NearScene.Start()
+EndFunction
+
+; The scene's script moves the player and has them board in the same go. The bird is there and loaded before.
+Function RunBoarding()
+	bird = Spot.PlaceActorAtMe(Game.GetFormFromFile(0x00109488, "Fallout4.esm") as ActorBase)
+	bird.SetPosition(Spot.GetPositionX(), Spot.GetPositionY() + 900.0, Spot.GetPositionZ())
+	int tries = 0
+	While !bird.Is3DLoaded() && tries < 40
+		Utility.Wait(0.5)
+		tries += 1
+	EndWhile
+	Utility.Wait(4.0)
+	BoardingScene.Start()
+EndFunction
+
+Function Board()
+	If bird
+		bird.Activate(Game.GetPlayer())
+	EndIf
 EndFunction
 
 ; The shape missions have: a wait nobody can read off the script, the controls, a black screen, the move, a loop until the place

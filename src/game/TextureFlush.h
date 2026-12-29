@@ -61,6 +61,23 @@ namespace TextureFlush
 		return a_at + 5 + static_cast<std::uintptr_t>(static_cast<std::intptr_t>(rel));
 	}
 
+	// Where a request's next link is, from the code of AddToBatch: the one `lea rax, [rbx+disp32]` (48 8D 83) in it. None
+	// when there is none, or several, or one too far to be a request's field.
+	constexpr std::optional<std::uint32_t> LinkOffset(std::span<const std::uint8_t> a_code)
+	{
+		std::optional<std::uint32_t> found;
+		for (std::size_t i = 0; i + 7 <= a_code.size(); ++i) {
+			if (a_code[i] != 0x48 || a_code[i + 1] != 0x8D || a_code[i + 2] != 0x83) {
+				continue;
+			}
+			if (found) {
+				return std::nullopt;
+			}
+			found = static_cast<std::uint32_t>(a_code[i + 3]) | static_cast<std::uint32_t>(a_code[i + 4]) << 8 | static_cast<std::uint32_t>(a_code[i + 5]) << 16 | static_cast<std::uint32_t>(a_code[i + 6]) << 24;
+		}
+		return found && *found < 0x400 ? found : std::nullopt;
+	}
+
 	// Whether any of a_callers (return addresses on a thread's stack) is inside [a_begin, a_end): that function is on it.
 	constexpr bool OnStack(std::span<const std::uintptr_t> a_callers, std::uintptr_t a_begin, std::uintptr_t a_end)
 	{

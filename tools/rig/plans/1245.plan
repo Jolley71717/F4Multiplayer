@@ -1,0 +1,19 @@
+# 1245.plan: PR #1245, trading directly with a friend. Run on the Intel PC:
+#     bash tools/rig/runplan.sh tools/rig/plans/1245.plan --build --pr 1245
+# About 10 minutes, one pass.
+#
+# CLAIM    What one player puts in the window is the other's once it closes, with its mods; nothing is lost or doubled; a quest item stays.
+# HAPPENED The window opened on a real E, and each thing left the giver's pockets as the pad's A put it in.
+# OTHER WAY The host gives, then the friend gives.
+# BACK     The things are taken away by console; the friend's quick save is the VM's own, backup.sh moves it aside.
+# Not covered: the friend in power armor, build mode, taking back from the menu, three players.
+title  trading directly with a friend
+cell   SanctuaryExt
+restore latest
+step trade
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/trade.sh
+expect exit 0 -- both give, the counts add up, a quest item stays, a save and a load lose nothing
+report host 'Trades:'
+report vm 'Trades:'
+need vm 'net status' 'status=joined'

@@ -7964,8 +7964,9 @@ namespace StageRules
 	// scene is Amari talking to a lounger nobody is on there, so 5 would be passed as behind 10 and that game's Virgil
 	// never enabled, in the session and in the friend's save after it. A friend's such stage is taken where the higher one
 	// is done here and the stage isn't (as WentBack's), until the row's last stage is done here: MQ204 15 (the talk with
-	// Amari) sets MQ202 320, which completes all of MQ202's objectives and stops it, and 5 would show its 120 again on a
-	// finished quest (a catch-up still can, as MQ202's 320 comes before MQ204's 15 there: LEFT_SHOWN). Not a GOES_BACK row: those are tools/questscan.ps1 -GoesBack's, each a higher stage whose script sets
+	// Amari) sets MQ202 320, which completes all of MQ202's objectives and stops it, and from there a missing 5 is
+	// RepairVirgil's (FixesVirgil). In a catch-up MQ202's 320 comes before MQ204's 5: the game shows no objective on a stopped
+	// quest, so 5's 120 stays as 320 left it. Not a GOES_BACK row: those are tools/questscan.ps1 -GoesBack's, each a higher stage whose script sets
 	// the lower one, with the stage that follows between the two; here 10 sets nothing of the kind and the stage taken is
 	// the lower one itself.
 	// Automatron's Rogue Robot assaults (RadiantRules::TRIGGERED, the five with a 30): their 20 (the job handed out: objective
@@ -7979,6 +7980,10 @@ namespace StageRules
 	// the player carries given to him). In a friend's game that took the 720 both would be passed as behind it (the rig,
 	// 2026-12-01: the host's 600 and 500 never reached the VM). The quest never completes and neither answer is taken back, so
 	// no stage ends the rows (NO_UNTIL).
+	// Vault 81's intercom (V81_00_Intro): 55, which opens the gear door, is set by the end of the scene the speech choice plays,
+	// whatever stage the quest is at, and nothing in the scripts or the data asks that the errand for the fusion cores (100, 200)
+	// hasn't been taken on by then. A friend who caught up on the errand had that 55 passed as behind it, and the door stayed
+	// shut. (300, the errand's own end, sets 55 by its script in every game.) Not seen in a game. Until 1000, which stops the quest.
 	// Read by hand. Sorted by file, quest, the higher stage and the stage.
 	struct SetAfter
 	{
@@ -7991,6 +7996,7 @@ namespace StageRules
 	inline constexpr std::uint16_t NO_UNTIL = 0xFFFF;  // SetAfter::until: no stage ends the row (no quest stage is 0xFFFF)
 	inline constexpr SetAfter SETS_AFTER[] = {
 		{ 0, 0x06B500, 10, 5, 15 },  // MQ204: Amari's wake-up scene (10's) sets 5 as it ends; 15 stops MQ202
+		{ 0, 0x0B8464, 100, 55, 1000 },  // V81_00_Intro: the door opened by the speech choice after the errand was taken on
 		{ 0, 0x0C5093, 720, 500, NO_UNTIL },  // DN019JoinCult: the door paid for or threatened open (720 sets 400, the office scene), then
 		{ 0, 0x0C5093, 720, 600, NO_UNTIL },  // the leader's answer in it: 500 (the cult turned on the player) or 600 (everything given)
 		{ 2, 0x003E8A, 30, 20, 200 },  // DLC01MQPostQuestRadiantAssault01: handed out after the assault began near its box
@@ -8012,6 +8018,52 @@ namespace StageRules
 		return a_running && std::ranges::any_of(SETS_AFTER, [&](const SetAfter& a_row) {
 			return a_row.file == static_cast<std::uint8_t>(a_file) && a_row.quest == a_quest && a_row.stage == a_stage && a_done(a_row.after) && !a_done(a_row.until);
 		});
+	}
+
+	// A stage that is no step of its quest though it is numbered above them: somebody's death sets it, whenever it comes, and
+	// the quest goes on from where it was. The game keeps a quest's highest stage as its current one (TESQuest::SetStage,
+	// +66B550, ID 2207743), so a game with such a stage done says it is past everything still to come, and a friend's next
+	// steps were all dropped there as passed. The U.S.S. Constitution (MS11): the scavengers' leaders, Mandy and Davies, are
+	// enemies of a player who sides with the ship (its 390, 728 or 800), and either's death sets 1275 (their aliases'
+	// DefaultAliasOnDeath), whose script makes the scavengers hostile and ends nothing. In every game that had it, 900 (the
+	// ship made ready), 930 (the breaker), 950 (the launch) and 960 (the quest done) from another player were dropped. The
+	// ship flies in the game of the player who goes on and nowhere else, and the others only read that this player completed
+	// the quest (GitHub #1101 says just that). StageLog::PlayedBack takes them where the same player told both the death and
+	// the steps. Where one player killed her and another went on, or a joiner's own save had the death, nothing did.
+	// Read by hand: that a death sets it, that it is above the stage that completes the quest, and that its script neither
+	// ends the quest nor takes another way through it. Most such stages do end theirs (a quest giver's death fails the job),
+	// and a game with one of those done is past the rest. Sorted by file, quest and stage.
+	struct SideStage
+	{
+		std::uint8_t  file;  // File
+		std::uint32_t quest;
+		std::uint16_t stage;
+	};
+	inline constexpr SideStage SIDE_STAGES[] = {
+		{ 0, 0x022A02, 1275 },  // MS11: Mandy's or Davies' death
+	};
+
+	[[nodiscard]] inline bool IsSideStage(File a_file, std::uint32_t a_quest, std::uint16_t a_stage)
+	{
+		return std::ranges::any_of(SIDE_STAGES, [&](const SideStage& a_row) { return a_row.file == static_cast<std::uint8_t>(a_file) && a_row.quest == a_quest && a_row.stage == a_stage; });
+	}
+
+	// How far a quest is in this game, for judging whether a friend's stage is passed: its current stage, or the highest stage
+	// done that is a step where the current one is a side stage (0 if none is). A quest that doesn't run here is judged by its
+	// current stage as before: it ended. a_done: the stages done here.
+	template <class Stages>
+	[[nodiscard]] inline std::uint16_t PlaceOf(File a_file, std::uint32_t a_quest, bool a_running, std::uint16_t a_current, const Stages& a_done)
+	{
+		if (!a_running || !IsSideStage(a_file, a_quest, a_current)) {
+			return a_current;
+		}
+		std::uint16_t place = 0;
+		for (const std::uint16_t stage : a_done) {
+			if (stage < a_current && !IsSideStage(a_file, a_quest, stage)) {
+				place = (std::max)(place, stage);
+			}
+		}
+		return place;
 	}
 
 	// Goals that can be done in any order. One stage shows several objectives at once, each is closed by a stage of its
@@ -8113,29 +8165,6 @@ namespace StageRules
 		return any;
 	}
 
-	// An objective that a SETS_AFTER stage's script shows on another quest, which can be finished here by then. A catch-up
-	// from a host past MQ204 15 sets MQ202 320 (CompleteAllObjectives, then Stop; the quest completes at 320) as MQ202's own
-	// stage, ahead of MQ204's (quest by quest, in the data handler's order), and then takes MQ204 5 after this game's 10 by
-	// SETS_AFTER (its 15, queued behind 5, isn't done here yet). 5's script then shows MQ202's 120 on the finished quest,
-	// where it would stay in the Pip-Boy for good. Taking 5 is still right: it is what enables Virgil. So where the quest is
-	// completed and the objective is shown and not completed, it is completed (QuestSync's CompleteLeftShown), as 320 left
-	// the rest. Read by hand.
-	struct LeftShown
-	{
-		std::uint8_t  file;  // File
-		std::uint32_t quest;
-		std::uint16_t objective;
-	};
-	inline constexpr LeftShown LEFT_SHOWN[] = {
-		{ 0, 0x0229E9, 120 },  // MQ202: MQ204 5's script shows its 120 (the next step after the memory)
-	};
-
-	// Whether a LEFT_SHOWN objective is to be completed here: its quest is completed, and it is shown and not completed.
-	[[nodiscard]] constexpr bool CompletesLeftShown(bool a_questCompleted, std::int8_t a_state)
-	{
-		return a_questCompleted && a_state == OBJECTIVE_SHOWN;
-	}
-
 	// Whether QuestSync's RepairStory starts MQ105 "Getting a Clue" here: MQ104 "Unlikely Valentine" (Fallout4.esm) is past
 	// its 210, the only stage that starts MQ105, without 210 done, and MQ105 never started (running, completed or with a
 	// stage done). That is what an older version left, which set only the highest stage of a friend's quest. Not when a
@@ -8158,10 +8187,9 @@ namespace StageRules
 	// neither 10 nor 5. What QuestSync's RepairVirgil does about it, in a session sharing the story:
 	// - kStage5: MQ204 is running, past the talk with Amari (a stage from 15 on done, or its current stage), and 5 not done:
 	//   5 is set, as the scene would have. That is the game's own state: 5's script enables Virgil, sets MQ203 1100 (a
-	//   script's SetStage doesn't start a stopped MQ203), completes MQ202's objective 110 and shows its 120, which
-	//   CompleteLeftShown completes again on a finished MQ202 (LEFT_SHOWN), as after a catch-up. Never before 15: until
-	//   then this game's own scene may still be playing (its player the one in the memory), and a friend's 5 is taken after
-	//   10 by SETS_AFTER.
+	//   script's SetStage doesn't start a stopped MQ203), completes MQ202's objective 110 and shows its 120 (neither on an
+	//   MQ202 its 320 has stopped). Never before 15: until then this game's own scene may still be playing (its player the
+	//   one in the memory), and a friend's 5 is taken after 10 by SETS_AFTER.
 	// - kEnable: MQ204 has ended (completed, or its 200 done, and no longer running: the console's setstage would start it
 	//   again) without 5: Virgil's reference is enabled, no stage set, while he is disabled and not dead and his cure
 	//   hasn't run here (DN053 60, Virgil's serum: it disables him and enables his cured self, another reference). Those
@@ -10572,11 +10600,18 @@ namespace StageRules
 		std::array<std::uint32_t, MAX_CARRIED> globals;     // the globals its script reads, in its file (0: unused)
 		std::uint32_t                          needsQuest;  // a stage that must be done here before it is set (0: none)
 		std::uint16_t                          needsStage;
+		bool                                   bare = false;  // one that came without them is set all the same, by this game's own (not kSkip)
+		std::uint16_t                          zeroNeeds = 0;  // of the same quest: a 0 is said only with this stage done (Says; 0: always)
 	};
 	// DLCNukaWorld.esm: DLC04RankPack 00880C, DLC04RankDisciples 00880D, DLC04RankOperators 00880E, DLC04EnemyGang 00D370,
 	// DLC04MQ03ClaimedGZ 03E418, DLC04MQ03ClaimedDRG 03E419, DLC04MQ03ClaimedKK 03E41A, DLC04MQ03ClaimedBP 03E41B,
 	// DLC04MQ03ClaimedSA 03E41C; DLC04MQ04 000804, DLC04MQ05 000805. Sorted by file, quest and stage.
+	// Institutionalized's end (MQ207 200) reads PlayerInstitute_Joined (Fallout4.esm 1E2F27): 0 with 180 done throws the player out
+	// of the Institute, 1 starts what follows for a member. It is the main story, so one that came bare (an older session file's or
+	// an older game's) is set as it always was. Every script that writes the 0 sets 180 first, so a 0 without it is only that
+	// of a player who never spoke the line, from before SPOKEN: it says nothing, and goes unsaid.
 	inline constexpr Carried CARRIES[] = {
+		{ 0, 0x0229EC, 200, { 0x1E2F27 }, 0, 0, true, 180 },  // MQ207: which of its log entries run (the end of the talk with Father)
 		{ 3, 0x000804, 500, { 0x00880C, 0x00880D, 0x00880E }, 0, 0 },  // DLC04MQ04: sets DLC04MQ05 5 (DLC04MakeEnemy reads the ranks)
 		{ 3, 0x000805, 5, { 0x00880C, 0x00880D, 0x00880E }, 0x000804, 500 },  // DLC04MQ05: DLC04MakeEnemy picks DLC04EnemyGang from the ranks
 		{ 3, 0x000805, 8, { 0x00D370, 0x03E418, 0x03E419, 0x03E41A, 0x03E41B, 0x03E41C }, 0x000804, 500 },  // GangSwitch (the parks' owners), DLC04GangSetup and DLC04PostQuestFlags 10's ZoneReset read the enemy gang and the five Claimed
@@ -10590,6 +10625,41 @@ namespace StageRules
 		const auto key = std::tuple{ static_cast<std::uint8_t>(a_file), a_quest, a_stage };
 		const auto it = std::ranges::lower_bound(CARRIES, key, {}, [](const Carried& a_row) { return std::tuple{ a_row.file, a_row.quest, a_row.stage }; });
 		return it != std::end(CARRIES) && std::tuple{ it->file, it->quest, it->stage } == key ? &*it : nullptr;
+	}
+
+	// A global a dialogue line's script wrote in the game of the player who spoke, on the way to a stage. A line's script runs in
+	// that game alone (a friend's plays its recording and shows its text), so a friend's game has the stage and not the global: it
+	// is written there just before the stage is set. Accepting Father's offer (TopicInfo 14B03A) sets PlayerInstitute_Joined to 1,
+	// the only place that does, and leads to MQ207 150. Not carried with 150: the stage can be reported before that script has run.
+	struct Spoken
+	{
+		std::uint8_t  file;    // File
+		std::uint32_t quest;   // form ID in its file
+		std::uint16_t stage;
+		std::uint32_t global;  // in the same file
+		float         value;
+	};
+	inline constexpr Spoken SPOKEN[] = {
+		{ 0, 0x0229EC, 150, 0x1E2F27, 1.0f },
+	};
+
+	// Whether this game's player counts as having joined the Institute though PlayerInstitute_Joined still says no: a friend took
+	// Father's offer in a session before SPOKEN. Every script that takes the membership back during that quest (an Institute NPC
+	// killed on the first visit) hides objective 150, the introductions, before it writes 0. So with 150 done and that objective
+	// still shown, 0 can only be the line that never ran here. Once 200 is done its script has decided: left alone.
+	struct Joining
+	{
+		bool        running = false;       // MQ207 runs
+		bool        accepted = false;      // its 150 is done
+		bool        ended = false;         // its 200 is done
+		std::int8_t introductions = 0;     // objective 150's state (QUEST_OBJECTIVE_STATE)
+		float       joined = 0.0f;         // PlayerInstitute_Joined
+	};
+	inline constexpr std::int8_t OBJECTIVE_DONE_SHOWN = 3;  // QUEST_OBJECTIVE_STATE kCompletedDisplayed
+	constexpr bool JoinedUnmarked(const Joining& a_facts)
+	{
+		return a_facts.running && a_facts.accepted && !a_facts.ended && a_facts.joined == 0.0f &&
+		       (a_facts.introductions == OBJECTIVE_SHOWN || a_facts.introductions == OBJECTIVE_DONE_SHOWN);
 	}
 
 	// A row's globals, without the unused slots.
@@ -10659,6 +10729,9 @@ namespace StageRules
 			const auto id = (a_file & 0xFF000000u) | global;
 			const auto it = std::ranges::find(a_carried, id, &GlobalValue::global);
 			if (it == a_carried.end()) {
+				if (a_row->bare) {
+					continue;
+				}
 				plan.what = Carry::Do::kSkip;
 				plan.why = "it came without a global its script reads";
 				plan.writes.clear();
@@ -10672,6 +10745,81 @@ namespace StageRules
 			}
 		}
 		return plan;
+	}
+
+	// The same past the quest's end: 200 was done here with the 0 that a friend's yes left, so neither of its two log entries ran
+	// (0 with 180 done throws the player out, 1 starts what follows for a member) and nothing for a member ever began. Every
+	// script that writes the 0 sets 180 first, so with 150 done and 180 not, the 0 can only be the line that never ran here.
+	struct PastJoining
+	{
+		bool  accepted = false;    // its 150 is done
+		bool  refused = false;     // its 180 is: a refusal, or an Institute NPC's death
+		bool  ended = false;       // its 200 is. Whether it runs still says nothing: 200 completes it, but its Stop() runs only with 5 done
+		float joined = 0.0f;       // PlayerInstitute_Joined
+		bool  kickedOut = false;   // InstKickOut has run, or the Institute is the player's enemy
+		bool  followed = false;    // one of the Institute's own quests after it has run (FOLLOWS)
+		bool  against = false;     // an ending against the Institute has begun or is over (AGAINST)
+	};
+	enum class Missed : std::uint8_t
+	{
+		kNothing,
+		kMark,   // the global alone
+		kStart,  // and what 200 starts for a member (STARTS)
+	};
+	// What the global and MQ207 alone say, asked first: every poll asks, for as long as a player who refused or was thrown out
+	// keeps the 0, and the rest walks the stages of a dozen quests.
+	constexpr bool MayHaveMissed(bool a_accepted, bool a_refused, bool a_ended, float a_joined)
+	{
+		return a_joined == 0.0f && a_ended && a_accepted && !a_refused;
+	}
+	constexpr Missed MissedJoining(const PastJoining& a_facts)
+	{
+		if (!MayHaveMissed(a_facts.accepted, a_facts.refused, a_facts.ended, a_facts.joined) || a_facts.kickedOut) {
+			return Missed::kNothing;
+		}
+		return a_facts.followed || a_facts.against ? Missed::kMark : Missed::kStart;
+	}
+	// Fallout4.esm. In the order 200 starts them.
+	inline constexpr std::uint32_t INST_KICK_OUT = 0x16D036;
+	inline constexpr std::uint32_t STARTS[] = {
+		0x0E2058,  // Inst301, Synth Retention: it puts the player into the Institute's faction itself
+		0x1ED4FA,  // InstituteTeleportEffects
+	};
+	inline constexpr std::uint32_t FOLLOWS[] = {
+		0x0E2058,  // Inst301
+		0x0A8258,  // Inst302
+		0x02B4E9,  // Inst303
+		0x15BD39,  // InstMassFusion
+		0x174029,  // Inst307Fight
+	};
+	inline constexpr std::uint32_t AGAINST[] = {
+		0x0229EE,  // MQ302, The Nuclear Option, and each faction's part of it
+		0x10C64B,  // MQ302BoS
+		0x10C64A,  // MQ302Min
+		0x10C64C,  // MQ302RR
+		0x0DDFDB,  // Min301
+		0x0BDB04,  // MinDefendCastle: the Institute attacks the Castle
+		0x0FDC8C,  // BoS303: it starts InstKickOut
+		0x173ED9,  // BoS304: it starts MQ302
+	};
+
+	// Whether a global's value here is this game's word for the others. a_zeroDone: the row's zeroNeeds stage is done here.
+	constexpr bool Says(const Carried& a_row, float a_value, bool a_zeroDone)
+	{
+		return a_value != 0.0f || a_row.zeroNeeds == 0 || a_zeroDone;
+	}
+
+	// The plan of a stage whose friend spoke a line on the way to it (SPOKEN): what that line wrote is written too.
+	inline Carry WithSpoken(Carry a_plan, File a_file, std::uint32_t a_quest, std::uint16_t a_stage, std::uint32_t a_loadBits)
+	{
+		if (a_plan.what == Carry::Do::kSet) {
+			for (const auto& row : SPOKEN) {
+				if (row.file == static_cast<std::uint8_t>(a_file) && row.quest == a_quest && row.stage == a_stage) {
+					a_plan.writes.push_back({ (a_loadBits & 0xFF000000u) | row.global, row.value });
+				}
+			}
+		}
+		return a_plan;
 	}
 
 	// Does a plan: each write in order, then the stage. Nothing for a plan that waits or skips.
@@ -10706,8 +10854,10 @@ namespace StageRules
 		std::uint32_t faction;      // form ID in its file
 		std::uint32_t global;       // a global the stage carries, in the quest's file
 		float         value;        // the script turns this faction when the global has this value
+		bool          only = false;  // ... and none at all when it has any other
 	};
 	inline constexpr HostileWhen HOSTILE_WHEN[] = {
+		{ 0, 0x0229EC, 200, 0, 0x05E558, 0x1E2F27, 0.0f, true },  // MQ207 200: a player who didn't join is thrown out of the Institute; a member isn't
 		{ 3, 0x000805, 8, 3, 0x00F438, 0x00D370, 1.0f },  // DLC04MQ05 8: DLC04EnemyGang 1, DLC04GangDisciplesFaction
 		{ 3, 0x000805, 8, 3, 0x00F439, 0x00D370, 2.0f },  // 2, DLC04GangOperatorsFaction
 		{ 3, 0x000805, 8, 3, 0x00F43A, 0x00D370, 3.0f },  // 3, DLC04GangPackFaction
@@ -10718,7 +10868,7 @@ namespace StageRules
 	// (the form ID & 0xFF000000), which the globals share. A row HOSTILE_WHEN names stays only when the value that came for
 	// its global is the row's; a row it doesn't name always stays. When no named row's value came (nothing came with the
 	// stage, an older session file's; or a value no row is for), every row stays: the script could pick any of them, and
-	// the hold waits for each, as it did before.
+	// the hold waits for each, as it did before. A row that is its global's `only` one goes whenever another value came.
 	inline std::vector<Hostile> HostileWith(std::vector<Hostile> a_rows, std::span<const GlobalValue> a_carried, std::uint32_t a_file)
 	{
 		const auto is = [](const HostileWhen& a_when, const Hostile& a_row) {
@@ -10735,6 +10885,15 @@ namespace StageRules
 				return it != a_carried.end() && it->value == a_when.value;
 			});
 		};
+		std::erase_if(a_rows, [&](const Hostile& a_row) {
+			return std::ranges::any_of(HOSTILE_WHEN, [&](const HostileWhen& a_when) {
+				if (!a_when.only || !is(a_when, a_row)) {
+					return false;
+				}
+				const auto it = std::ranges::find(a_carried, (a_file & 0xFF000000u) | a_when.global, &GlobalValue::global);
+				return it != a_carried.end() && it->value != a_when.value;
+			});
+		});
 		if (std::ranges::any_of(a_rows, picked)) {
 			std::erase_if(a_rows, [&](const Hostile& a_row) { return named(a_row) && !picked(a_row); });
 		}

@@ -48,7 +48,7 @@ namespace GameClock
 		Clock::time_point at{};        // the world's time at the last step
 		Clock::time_point wall{};      // the wall clock at that step
 		float             rate = 1.0f;  // Rate at that step
-		std::uint64_t     mark = 0;    // the timer's mark (BSTimer::lastTime) at that step
+		std::uint64_t     mark = 0;    // the timer's mark (FrameClock::Raw::lastTime) at that step
 		bool              started = false;
 		// The latest time Now handed out: it never returns less (a frame whose delta is shorter than the run-on at the
 		// last rate, as slow motion starts or after a hitch the engine clamps, would else put it back a little). Mutable:

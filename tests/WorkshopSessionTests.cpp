@@ -104,6 +104,8 @@ namespace
 
 		// ---- the World WorkshopApply asks ----
 
+		std::vector<PieceRefusals::Why> refusals;  // why no copy was made, in order (the log's lines)
+		void                 Refused(const Protocol::WorkshopItem&, PieceRefusals::Why a_why) { refusals.push_back(a_why); }
 		bool                 Loaded(const Protocol::WorkshopItem& a_item) const { return benches.contains(a_item.workshop) && loaded.contains(Cell(a_item)); }
 		WorkshopCells::Where WhereOf(const Protocol::WorkshopItem& a_item) const { return benches.contains(a_item.workshop) ? Cell(a_item) : WorkshopCells::Where{}; }
 		WorkshopCells::Where WhereScrapped(const Protocol::WorkshopItem& a_item) const { return WhereOf(a_item); }
@@ -342,11 +344,11 @@ namespace
 				if (packet.empty()) {
 					continue;
 				}
-				if (packet[0] == Type(MT::kWorkshopItem)) {
+				if (Protocol::PeekType(packet) == MT::kWorkshopItem) {
 					const auto item = Protocol::DecodeWorkshopItem(packet);
 					REQUIRE(item);
 					inbox.Arrive({ item->playerId, item->refId }, *item);
-				} else if (packet[0] == Type(MT::kWorkshopItems)) {
+				} else if (Protocol::PeekType(packet) == MT::kWorkshopItems) {
 					const auto items = Protocol::DecodeWorkshopItems(packet);
 					REQUIRE(items);
 					for (const auto& item : *items) {
@@ -493,7 +495,7 @@ TEST("workshop session: a friend who loads a save gets the others' building back
 	CHECK(bob.counts.moved == 0);  // sent again unchanged: nothing is moved (each move marks the copy changed in his save)
 	// His own piece is his game's own, not sent back to him as a copy.
 	for (const auto& packet : answer) {
-		if (!packet.empty() && packet[0] == Type(MT::kWorkshopItems)) {
+		if (Protocol::PeekType(packet) == MT::kWorkshopItems) {
 			const auto items = Protocol::DecodeWorkshopItems(packet);  // named: the loop's range must outlive the loop
 			for (const auto& item : *items) {
 				CHECK(item.playerId == alice);
@@ -501,6 +503,36 @@ TEST("workshop session: a friend who loads a save gets the others' building back
 		}
 	}
 	CHECK(bob.At(400.0f) == 0);
+}
+
+TEST("workshop session: a crate reported twice (found on the workbench's list, then by the workshop's own event) is one crate for a friend, and what they put in it stays")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	auto bob = GameAt(100.0f);
+	bob.Receive(Received(f, 2));
+	auto crate = Wall(0xFF000001, 100.0f);
+	crate.base = CRATE;
+	f.fake->Deliver(1, Report(crate));
+	bob.Receive(Received(f, 2));
+	bob.RunUntilIdle();
+	REQUIRE(bob.copies.size() == 1);
+	const auto copy = bob.copies.begin()->second;
+	bob.world.at(copy).held = 3;
+
+	f.fake->Deliver(1, Report(crate));
+	const auto again = Received(f, 2);
+	for (const auto& packet : again) {
+		CHECK((packet.empty() || packet[0] != Type(MT::kContainerChanged)));  // nothing is emptied
+	}
+	bob.Receive(again);
+	bob.RunUntilIdle();
+	REQUIRE(bob.copies.size() == 1);
+	CHECK(bob.copies.begin()->second == copy);
+	CHECK(bob.world.size() == 1);
+	CHECK(bob.world.at(copy).held == 3);
+	CHECK(bob.inventory == 0);
 }
 
 TEST("workshop session: our own piece where a friend's identical one stands (saves that share a past) stays ours, and no copy is put over it")
@@ -521,6 +553,7 @@ TEST("workshop session: our own piece where a friend's identical one stands (sav
 	bob.Receive(Received(f, 2));
 	bob.RunUntilIdle();
 	CHECK(bob.counts.oursThere == 1);
+	CHECK(std::ranges::count(bob.refusals, PieceRefusals::Why::kOurs) == 1);
 	CHECK(bob.counts.adopted == 0);  // the unlinked piece at 200 carries no copy keyword: it is the player's, never taken over
 	CHECK(bob.At(100.0f) == 1);  // not doubled
 	CHECK(bob.copies.size() == 1);
@@ -628,6 +661,7 @@ TEST("workshop session: two friends whose saves share a past both report the sam
 	carol.RunUntilIdle();
 	CHECK(carol.counts.placed == 1);
 	CHECK(carol.counts.twinned == 1);
+	CHECK(std::ranges::count(carol.refusals, PieceRefusals::Why::kTwin) == 1);
 	CHECK(carol.At(100.0f) == 1);  // not doubled
 }
 
@@ -858,6 +892,80 @@ TEST("workshop session: with the host's bShareGuestBuilds on, a guest's earlier 
 	CHECK(bobSave.walk.Reported() == 1);
 	CHECK(alice.At(300.0f) == 1);
 	CHECK(bob.At(100.0f) == 1);
+}
+
+TEST("workshop session: the host lets friends' earlier building in and keeps it out again as the session runs: it comes at once, once, and what came stays")
+{
+	constexpr std::uint64_t HOST_ID = 0x0000'A11C'E000'0001;
+	Server::Options         options;
+	options.hostIdentity = HOST_ID;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	JoinAs(f, 1, "Alice", HOST_ID);
+	JoinAs(f, 2, "Bob");
+	auto alice = GameAt(100.0f);
+	alice.Receive(Received(f, 1));
+	BuiltBefore bobSave{ f, 2, { { 0xFF00B0B1, 300.0f } } };
+	Received(f, 2);
+	// The host's menu, then what a_peer's game plays by from there.
+	const auto let = [&](bool a_on, PeerId a_peer) {
+		Protocol::HostCommand command{ .action = Protocol::HostAction::kSetRules };
+		command.rules.rules.shareGuestBuilds = a_on;
+		f.fake->Deliver(1, Protocol::Encode(command));
+		Sync(f, 1);
+		const auto told = Decoded(Received(f, a_peer), MT::kSessionRules, [](auto a_data) { return Protocol::DecodeSessionRules(a_data); });
+		return told.empty() ? Protocol::SessionRules{} : told.back().rules;
+	};
+	const auto aliceSees = [&] {
+		alice.Receive(Received(f, 1));
+		alice.RunUntilIdle();
+	};
+
+	bobSave.Frame(false, {});
+	aliceSees();
+	CHECK(alice.At(300.0f) == 0);
+
+	const auto on = let(true, 2);
+	CHECK(on.shareGuestBuilds);
+	bobSave.Frame(false, on);
+	aliceSees();
+	CHECK(alice.At(300.0f) == 1);
+
+	// Off again: his piece stays, and he can still move or scrap it as any built in the session.
+	const auto off = let(false, 2);
+	CHECK(!off.shareGuestBuilds);
+	bobSave.pieces[0xFF00B0B2] = 400.0f;  // another settlement of his, reached now
+	bobSave.Frame(false, off);
+	aliceSees();
+	CHECK(alice.At(300.0f) == 1);
+	CHECK(alice.At(400.0f) == 0);
+
+	// One who joins now gets the piece that came in, and their own earlier building stays out.
+	const auto carolWelcome = f.Join(3, Fixture::MakeHello("Carol"));
+	REQUIRE(carolWelcome);
+	auto carol = GameAt(100.0f);
+	carol.Receive(Received(f, 3));
+	carol.RunUntilIdle();
+	CHECK(carol.At(300.0f) == 1);
+	CHECK(carol.At(400.0f) == 0);
+	BuiltBefore carolSave{ f, 3, { { 0xFF00CA01, 500.0f } } };
+	carolSave.Frame(false, carolWelcome->rules);
+	aliceSees();
+	CHECK(alice.At(500.0f) == 0);
+
+	const auto again = let(true, 2);
+	bobSave.Frame(false, again);
+	carolSave.Frame(false, again);
+	aliceSees();
+	CHECK(bobSave.walk.Reported() == 2);  // the first one isn't reported twice
+	CHECK(alice.At(300.0f) == 1);
+	CHECK(alice.At(400.0f) == 1);
+	CHECK(alice.At(500.0f) == 1);
+
+	let(false, 2);
+	f.fake->Deliver(2, Report(Scrapped(Wall(0xFF00B0B1, 300.0f))));
+	aliceSees();
+	CHECK(alice.At(300.0f) == 0);
 }
 
 TEST("workshop session: after a reload, a friend's piece moved or scrapped later still moves or goes")
@@ -1332,6 +1440,7 @@ TEST("workshop session: a joiner who claims to scrap the host's piece, or to bui
 	CHECK(carol.At(60000.0f) == 0);
 	CHECK(carol.At(200.0f) == 1);  // left where it stood
 	CHECK(carol.counts.refused == 2);
+	CHECK(std::ranges::count(carol.refusals, PieceRefusals::Why::kReach) == 2);
 }
 
 // ---- what a copy held, when it goes ----------------------------------------------------------
@@ -2063,9 +2172,9 @@ TEST("workshop session: a wire's shape goes to the others with it, and to whoeve
 	const auto heard = [](const Packets& a_packets) {
 		std::vector<Protocol::WorkshopItem> items;
 		for (const auto& packet : a_packets) {
-			if (!packet.empty() && packet[0] == Type(MT::kWorkshopItem)) {
+			if (Protocol::PeekType(packet) == MT::kWorkshopItem) {
 				items.push_back(*Protocol::DecodeWorkshopItem(packet));
-			} else if (!packet.empty() && packet[0] == Type(MT::kWorkshopItems)) {
+			} else if (Protocol::PeekType(packet) == MT::kWorkshopItems) {
 				const auto batch = Protocol::DecodeWorkshopItems(packet);
 				items.insert(items.end(), batch->begin(), batch->end());
 			}
@@ -2254,12 +2363,12 @@ namespace
 					continue;
 				}
 				std::vector<Protocol::WorkshopItem> items;
-				if (packet[0] == Type(MT::kWorkshopItem)) {
+				if (Protocol::PeekType(packet) == MT::kWorkshopItem) {
 					items.push_back(*Protocol::DecodeWorkshopItem(packet));
-				} else if (packet[0] == Type(MT::kWorkshopItems)) {
+				} else if (Protocol::PeekType(packet) == MT::kWorkshopItems) {
 					CHECK(!catchUp.Done(Clock::time_point{}));  // never after the list that says it is all here
 					items = *Protocol::DecodeWorkshopItems(packet);
-				} else if (packet[0] == Type(MT::kDropList) && Protocol::DecodeDropList(packet)->last) {
+				} else if (Protocol::PeekType(packet) == MT::kDropList && Protocol::DecodeDropList(packet)->last) {
 					catchUp.Told();
 				}
 				for (const auto& item : items) {
@@ -2326,7 +2435,7 @@ namespace
 		JoinAs(a_f, a_peer, "Carol");
 		std::optional<Protocol::WorkshopItem> kept;
 		for (const auto& packet : Received(a_f, a_peer)) {
-			if (!packet.empty() && packet[0] == Type(MT::kWorkshopItems)) {
+			if (Protocol::PeekType(packet) == MT::kWorkshopItems) {
 				const auto items = Protocol::DecodeWorkshopItems(packet);
 				for (const auto& item : *items) {
 					if (item.refId == a_ref) {

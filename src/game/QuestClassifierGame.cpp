@@ -222,7 +222,7 @@ namespace QuestClassifierGame
 						}
 						RE::BSScript::Variable var;
 						std::vector<Form>      forms;
-						if (Papyrus::detail::GetVariableValue(&a_vm, self, index, var)) {  // by its slot: CommonLibF4 overloads it
+						if (a_vm.GetVariableValue(self, index, var)) {
 							FormsOf(var, forms);
 						}
 						QuestReading::Hold(a_facts.properties, a_facts.split, property, std::move(forms));
@@ -977,7 +977,7 @@ namespace QuestClassifierGame
 				bool any = false;
 				const RE::BSTThreadScrapFunction<RE::BSContainer::ForEachResult(RE::BSScript::Object*)> visit{ [&](RE::BSScript::Object*) {
 					any = true;
-					return RE::BSContainer::ForEachResult::kStop;
+					return Papyrus::BOUND_DONE;
 				} };
 				vm->ForEachBoundObject(*handle, visit);
 				bound += any;
@@ -1837,7 +1837,7 @@ namespace QuestClassifierGame
 		bool StillBinding()
 		{
 			const auto game = RE::GameVM::GetSingleton();
-			return !game || game->saveLoad;
+			return !game || game->GetRuntimeData().saveLoad;
 		}
 
 		// A plan being made on the main thread, a slice a frame, before the worker has it.

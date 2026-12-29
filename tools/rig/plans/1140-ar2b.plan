@@ -1,4 +1,4 @@
-# 1140-ar2b.plan: the last four steps of 1140-ar2.plan alone, for a run in which a console load did nothing. Run on the Intel PC:
+# 1140-ar2b.plan: four more steps with America Rising 2, after 1140-ar2.plan, in a run of their own. Run on the Intel PC:
 #     bash tools/rig/runplan.sh 1140-ar2b
 # What 1140-ar2.plan says of America Rising 2 goes here too: nothing of it is in this repository, and both games have it already.
 # Set-up by console and dev command, said so. Each step begins with the friend in the session again, so one that stops takes none of

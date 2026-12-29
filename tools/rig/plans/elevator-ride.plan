@@ -1,0 +1,183 @@
+# elevator-ride.plan: a friend's stand-in on a lift, and both games' lifts at the same floor. Run on the Intel PC:
+#     bash tools/rig/runplan.sh tools/rig/plans/elevator-ride.plan --partner <dir> --commit <sha> --sha256 <the DLL's sha256>
+# About 9 minutes. The report (0.20.4): "If I press the button, the host will fall either through the floor or ceiling depending on
+# the direction the elevator is traveling". Two lifts, each first with the fix switched off in the same run (dev `lifts off`: the bug), then on:
+#   Monsignor Plaza's (ElevatorMasterScript 000A6607, 512 units, 3 s): the friend's press never moved the host's car at all.
+#   Thicket Excavations' (SimpleElevatorMasterScript 00110358, about 3500 units): both cars go, a trip apart. `netsim 300` makes the
+#   trip that of a slow connection.
+# rideGapMost is the furthest the friend's stand-in stood above or below its place on this game's own car since the last `lifts on|off|reset`.
+# Every press is a real one with the crosshair on the button. Set-up by console or dev channel: coc, both put in the car by setpos, god mode,
+# combat AI off (the plaza has enemies).
+# Not covered: a third player, a load elevator's panel, being pushed off an open platform (the unit tests have the first two's rules).
+
+title  Lifts: a friend rides on our own car, and a press sends the lift to the same floor in both games
+cell   CambridgeMonsignorPlaza01
+restore latest
+
+# ---- set-up: both in the car at the bottom ------------------------------------------------------------------------------------------
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on
+dc vm god on
+dc host console tcai -- set-up: NPCs do not fight
+dc vm console tcai
+dc host setpos 00000014 2866 2821 -95 108 -- set-up: in the car, behind
+dc vm setpos 00000014 2941 2859 -95 108 -- and in front, clear of the panel
+wait 6
+need host 'pos' ' z=-1[01][0-9]\.' -- on the car's floor
+need vm 'pos' ' z=-1[01][0-9]\.'
+need host 'scriptvars 000A6607 ElevatorMasterScript bElevatorIsAtTop bHasAlreadyLoaded' 'bElevatorIsAtTop=false bHasAlreadyLoaded=true'
+need vm 'scriptvars 000A6607 ElevatorMasterScript bElevatorIsAtTop bHasAlreadyLoaded' 'bElevatorIsAtTop=false bHasAlreadyLoaded=true'
+
+# ---- 1. the bug: the friend rides away and the host's car stays ---------------------------------------------------------------------
+step plaza-before
+dc host lifts off
+dc vm lifts off
+aim vm 000A65FC 10
+press vm 000A65FC pad button a -- the friend presses the panel in the car
+wait 12
+need vm 'pos' ' z=(39|4[01])[0-9]\.' -- the friend rode up
+need host 'pos' ' z=-1[01][0-9]\.' -- the host's own body stands where it stood
+dc host lifts
+expect reply 'rideGapMost=[45][0-9][0-9]( |$)' -- the bug: their stand-in went through the ceiling of the host's car
+
+# ---- 2. the lifts stand at different floors: the friend's press down brings them together ---------------------------------------------
+step plaza-apart
+dc host lifts on
+dc vm lifts on
+aim vm 000A65FC 10
+press vm 000A65FC pad button a -- the friend presses to go down, the host's car is there already
+wait 12
+need vm 'pos' ' z=-1[01][0-9]\.' -- the friend is down
+expect host has 'Lifts: player [0-9]+ sent lift 000A6607 to the bottom .*left alone' -- the host's car wasn't sent up
+dc host scriptvars 000A6607 ElevatorMasterScript bElevatorIsAtTop bElevatorIsMoving
+expect reply 'bElevatorIsAtTop=false bElevatorIsMoving=false'
+
+# ---- 3. the friend presses, both go up; the host presses, both come down --------------------------------------------------------------
+step plaza-friend-presses
+dc host lifts reset
+dc vm lifts reset
+# The body our character stands on is set by the engine without a lock (docs/ENGINE-TRACE.md). Recorded over this whole ride.
+dc host enginetrace on CharController_SetSupportBody,f4mp_frame
+expect reply 'patched=[0-9]+ refused=0 '
+dc host enginetrace ring CharController_SetSupportBody,f4mp_frame
+dc host enginetrace clear
+dc vm enginetrace on CharController_SetSupportBody,f4mp_frame
+expect reply 'patched=[0-9]+ refused=0 '
+dc vm enginetrace ring CharController_SetSupportBody,f4mp_frame
+dc vm enginetrace clear
+aim vm 000A65FC 10
+press vm 000A65FC pad button a
+wait 12
+dc host pos
+expect reply ' z=(39|4[01])[0-9]\.' -- the host rode up in their own car
+dc vm pos
+expect reply ' z=(39|4[01])[0-9]\.'
+dc host lifts
+expect reply 'rideGapMost=[0-3]?[0-9]( |$)' -- the friend's stand-in stayed on the host's car
+dc vm lifts
+expect reply 'rideGapMost=[0-3]?[0-9]( |$)' -- and the host's on the friend's
+expect host has 'Lifts: player [0-9]+ sent lift 000A6607 to the top .*pressed here too'
+expect vm none 'Lifts: player [0-9]+ sent' -- the press made in the host's name was not sent back
+dc host enginetrace off
+dc host enginetrace dump
+expect host has 'EngineTrace: CharController_SetSupportBody on calls=[1-9]'
+dc host enginetrace between f4mp_frame CharController_SetSupportBody
+expect reply 'spans=[1-9][0-9]* .*concurrent=0 .*dropped=0 lost=0' -- no other thread sets the body while our frame work may copy it
+dc vm enginetrace off
+dc vm enginetrace dump
+expect vm has 'EngineTrace: CharController_SetSupportBody on calls=[1-9]'
+dc vm enginetrace between f4mp_frame CharController_SetSupportBody
+expect reply 'spans=[1-9][0-9]* .*concurrent=0 .*dropped=0 lost=0' -- no other thread sets the body while our frame work may copy it
+
+step plaza-host-presses
+dc host lifts reset
+dc vm lifts reset
+aim host 000A65FC 10
+press host 000A65FC pad button a
+wait 12
+dc host pos
+expect reply ' z=-1[01][0-9]\.'
+dc vm pos
+expect reply ' z=-1[01][0-9]\.' -- the friend rode down in their own car
+dc host lifts
+expect reply 'rideGapMost=[0-3]?[0-9]( |$)'
+dc vm lifts
+expect reply 'rideGapMost=[0-3]?[0-9]( |$)' -- the host's stand-in stayed on the friend's car
+
+# ---- 4. one in the car, one waiting outside: the host calls the lift the friend rode up ------------------------------------------------
+step plaza-call
+dc host setpos 00000014 3141 2826 -95 288 -- set-up: the host outside the lower door
+wait 3
+aim vm 000A65FC 10
+press vm 000A65FC pad button a -- the friend rides up alone
+wait 12
+dc host scriptvars 000A6607 ElevatorMasterScript bElevatorIsAtTop
+expect reply 'bElevatorIsAtTop=true' -- the host's empty car went too
+aim host 000A6601 10
+press host 000A6601 pad button a -- the host calls it down
+wait 10
+dc vm pos
+expect reply ' z=-1[01][0-9]\.' -- it came down with the friend in it
+
+# ---- 5. an open lift both ride, over a slow connection: off, then on -------------------------------------------------------------------
+step quarry-setup
+coc host ThicketExcavationsExt04 -- set-up by console: the quarry's lift
+coc vm ThicketExcavationsExt04
+dc host console 'setstage 001073CE 1500' -- set-up: the quarry is pumped dry, as its quest leaves it
+dc vm console 'setstage 001073CE 1500'
+wait 5
+dc host setpos 00000014 -43790 82530 960 270 -- set-up: both on the car at the foot
+dc vm setpos 00000014 -43790 82605 960 270
+wait 8
+need host 'scriptvars 00110358 SimpleElevatorMasterScript bElevatorAtTop bHasAlreadyLoaded' 'WaitingForActivate.* bElevatorAtTop=false bHasAlreadyLoaded=true'
+need vm 'scriptvars 00110358 SimpleElevatorMasterScript bElevatorAtTop bHasAlreadyLoaded' 'WaitingForActivate.* bElevatorAtTop=false bHasAlreadyLoaded=true'
+need host 'pos' ' z=(8|9)[0-9][0-9]\.' -- on the car
+need vm 'pos' ' z=(8|9)[0-9][0-9]\.'
+dc host netsim 300 -- the friend's states come 0.3 s later in the host's game
+
+step quarry-before
+dc host lifts off
+dc vm lifts off
+aim vm 00110375 10
+press vm 00110375 pad button a -- the friend presses, both go up
+wait 5
+until host 'scriptvars 00110358 SimpleElevatorMasterScript bElevatorAtTop' 'WaitingForActivate.*bElevatorAtTop=true' 30 -- the host's car is up
+wait 2
+enduntil
+until vm 'scriptvars 00110358 SimpleElevatorMasterScript bElevatorAtTop' 'WaitingForActivate.*bElevatorAtTop=true' 10
+wait 2
+enduntil
+dc host pos
+expect reply ' z=[2-5][0-9][0-9][0-9]\.' -- the host's own body rode its car
+dc host lifts
+expect reply 'rideGapMost=([5-9][0-9]|[1-9][0-9][0-9]+)( |$)' -- the bug: the friend's stand-in went into the floor
+
+step quarry-after
+dc host lifts on
+dc vm lifts on
+wait 3
+dc host lifts reset
+aim host 00110375 10
+press host 00110375 pad button a -- the host presses, both go down
+wait 5
+until host 'scriptvars 00110358 SimpleElevatorMasterScript bElevatorAtTop' 'WaitingForActivate.*bElevatorAtTop=false' 30
+wait 2
+enduntil
+until vm 'scriptvars 00110358 SimpleElevatorMasterScript bElevatorAtTop' 'WaitingForActivate.*bElevatorAtTop=false' 10
+wait 2
+enduntil
+dc host lifts
+expect reply 'rideGapMost=[0-3]?[0-9]( |$)' -- the friend's stand-in stayed on the host's car
+dc host pos
+expect reply ' z=(8|9)[0-9][0-9]\.'
+dc vm pos
+expect reply ' z=(8|9)[0-9][0-9]\.'
+report both 'RemotePlayers: player [0-9]+(.s stand-in no longer goes| stands on)'
+report both 'Session: our player stands on'
+dc host netsim off
+dc host console tcai -- they may fight again
+dc vm console tcai
+dc host god off
+dc vm god off
+need vm 'net status' 'status=joined' -- both still in the session

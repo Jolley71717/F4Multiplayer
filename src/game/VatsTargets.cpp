@@ -206,7 +206,7 @@ namespace VatsTargets
 		std::array<std::uintptr_t, count>                             at{};
 		std::array<std::array<std::uint8_t, 5>, count>                bytes{};
 		for (std::size_t i = 0; i < count; ++i) {
-			at[i] = SITE_FUNCTIONS[i]->address() + VatsTargetRules::SITES[i].offset;
+			at[i] = HookChain::Site(SITE_FUNCTIONS[i]->id(), VatsTargetRules::SITES[i].offset, IS_VALID_TARGET.address());
 			std::memcpy(bytes[i].data(), reinterpret_cast<const void*>(at[i]), bytes[i].size());
 		}
 		// Each call may hold another plugin's hook of the function instead. When every one holds that same hook, ours goes in

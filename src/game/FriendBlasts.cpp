@@ -358,9 +358,9 @@ namespace FriendBlasts
 			originalNpcs(a_lists, a_targets);
 		}
 
-		std::uintptr_t Site(const REL::ID& a_function, std::size_t a_call)
+		std::uintptr_t Site(const REL::ID& a_function, std::size_t a_call, const REL::ID& a_target)
 		{
-			return a_function.address() + a_call;
+			return HookChain::Site(a_function.id(), a_call, a_target.address());
 		}
 
 		// The calls of one function share a hook and so one original. They go in only if they reach the same function, the
@@ -397,9 +397,9 @@ namespace FriendBlasts
 		if (targetsIn && hazardsIn) {
 			return true;
 		}
-		const auto targetsSite = Site(EXPLOSION_UPDATE, TARGETS_CALL);
-		const std::array npcSites{ Site(HAZARD_UPDATE, UPDATE_NPCS_CALL), Site(HAZARD_APPLY, APPLY_NPCS_CALL) };
-		const std::array playerSites{ Site(HAZARD_UPDATE, UPDATE_PLAYER_CALL), Site(HAZARD_APPLY, APPLY_PLAYER_CALL) };
+		const auto targetsSite = Site(EXPLOSION_UPDATE, TARGETS_CALL, PROCESS_TARGETS);
+		const std::array npcSites{ Site(HAZARD_UPDATE, UPDATE_NPCS_CALL, HAZARD_NPCS), Site(HAZARD_APPLY, APPLY_NPCS_CALL, HAZARD_NPCS) };
+		const std::array playerSites{ Site(HAZARD_UPDATE, UPDATE_PLAYER_CALL, HAZARD_PLAYER), Site(HAZARD_APPLY, APPLY_PLAYER_CALL, HAZARD_PLAYER) };
 		const bool targetsOk = targetsIn || (Calls(std::span{ &targetsSite, 1 }, PROCESS_TARGETS, "FriendBlasts: the explosion's ProcessTargets") && Reads(EXPECTED[0]));
 		const bool hazardsOk = hazardsIn || (Calls(npcSites, HAZARD_NPCS, "FriendBlasts: a hazard's spell on actors") &&
 		                                        Calls(playerSites, HAZARD_PLAYER, "FriendBlasts: a hazard's spell on the player") &&

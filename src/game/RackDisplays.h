@@ -22,6 +22,9 @@ namespace RackDisplays
 	// From the server: every weapon a friend's racks show (their whole list, in place of the last).
 	void OnList(const Protocol::RackWeapons& a_list);
 
+	// From the server: such a list our game can't read (said once a session).
+	void OnUnread();
+
 	// Our player took a weapon of this base from the world (WorldSync's container watch; any thread): a copy of a friend's
 	// rack weapon that left the world beside them just now is in their inventory, and is taken back out of it.
 	void OnPlayerPickedUp(std::uint32_t a_base);

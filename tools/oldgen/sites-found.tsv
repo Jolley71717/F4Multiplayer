@@ -1,0 +1,194 @@
+ae_id	offset	name	old_offset	state
+2190664	2B11	ItemRollHook.cpp table		no instruction stands there
+2192002	191	Face.cpp table	122	same call
+2192301	931	ItemRollHook.cpp table	6D0	same call
+2192301	A13	ItemRollHook.cpp table	782	same call
+2192884	5BF	RESOLVE_COPY_ARRAY		no instruction stands there
+2192884	70E	ItemRollHook.cpp table	656	same call
+2192884	CB	RESOLVED_CALL	CE	same call
+2194154	7C	LOAD_SINGLETON		function not found
+2194154	87	CALL		function not found
+2194879	3E	FIND_NEARBY_BLOCKED_CALL	3E	same call
+2194909	46	FOREGROUND_PICK_CALL	46	same call
+2194909	CC	FOREGROUND_WIRE_CALL	86	same call
+2194963	80	CAN_STORE_CALL	31	same call
+2194964	80	CAN_SELECT_CALL	31	same call
+2194966	85	REQUEST_SCRAP_CALL	3F	same call
+2195116	178	COLLECT_LINKED_CALL	F7	same call
+2195192	188	CAN_SCRAP_CALL		function not found
+2195312	3ED	PICK_SORT_CALL	3DD	same call
+2195312	469	PICK_HIT_CALL	44B	same call
+2195312	4FA	PICK_BLOCKED_CALL	4DC	same call
+2195312	511	PICK_FILTER_CALL	4F3	same call
+2195314	3ED	PICK_SORT_CALL	3DD	same call
+2195314	469	PICK_HIT_CALL	44B	same call
+2195314	4FA	PICK_BLOCKED_CALL	4DC	same call
+2195314	511	PICK_FILTER_CALL	4F3	same call
+2195501	DE	STORE_ACCEPT_CALL	EC	same call
+2195603	107	SCRAP_ACCEPT_CALL	108	same call
+2198054	384	FrameUse::USE_CALL	367	same call
+2198256	1A9	GENERATE_LIGHT_IS_POWERED_CALL		no instruction stands there
+2199472	4A	ZONE_SCALE_LOAD	4A	same operation
+2200352	3FA	ItemRollHook.cpp table	3A8	same call
+2200618	4C8	ItemRollHook.cpp table	43F	same call
+2200857	11	REF_HAS_KEYWORD_ADJUST	11	same operation
+2200878	8E	ItemRollHook.cpp table		function not found
+2200959	37B	ItemRollHook.cpp table	32D	same call
+2200959	47	ItemRollHook.cpp table	44	same call
+2200959	53	ItemRollHook.cpp table	50	a call of something else
+2200961	25A	ItemRollHook.cpp table	181	same call
+2200961	304	ItemRollHook.cpp table	20C	same call
+2201013	C8	ItemRollHook.cpp table	C6	same call
+2201147	42B	ACTIVATE_REF_EVENT_CALL	180	a call of something else
+2201152	1B2	ItemRollHook.cpp table	17F	same call
+2201330	9B	ItemRollHook.cpp table	9B	same call
+2204420	160	KillBlast::TEST_CALL	15E	same call
+2204800	190	ItemRollHook.cpp table	190	same call
+2205589	A4	ItemRollHook.cpp table	A4	same call
+2207435	3B	Face.cpp table	38	same call
+2207742	4F	QuestStartRules::FILL_CALL	51	same call
+2207742	62	QuestStartRules::BEGIN_CALL	64	same call
+2209307	A7	Face.cpp table		no instruction stands there
+2209326	63	Face.cpp table	6B	same call
+2209355	62	Face.cpp table	62	same call
+2209355	88	Face.cpp table	88	same call
+2210555	2F8	ItemRollHook.cpp table	320	same call
+2211321	3E3	ItemRollHook.cpp table	3C7	same call
+2219442	46F	ItemRollHook.cpp table	404	same call
+2219486	72	ItemRollHook.cpp table		no instruction stands there
+2219486	E6	ItemRollHook.cpp table	DB	a call of something else
+2219636	66	ItemRollHook.cpp table	69	same call
+2224716	CB	VatsTargetRules.h table		function not found
+2224725	58	VatsTargetRules.h table	50	same call
+2224730	69	VatsTargetRules.h table	72	same call
+2224731	18F	VatsTargetRules.h table		no instruction stands there
+2224943	10D	CraftingWorkshop::GET_WORKSHOP_CALL	109	same call
+2224943	426	CRAFTING_GATHER_CALL	3C0	same call
+2224973	2E54	WORKSHOP_MENU_PERK_CALL		not an instruction's start
+2224981	148D	MENU_SELECT_CALL	1381	same call
+2224981	A5B	MENU_STORE_CALL	A6F	same call
+2225103	2F9	CARAVAN_FILTER_CALL	1E9	same call
+2225103	E7	CARAVAN_TRANSFER_CALL	B6	same call
+2225111	50	CARAVAN_FILTER_OWNER_LEA		no instruction stands there
+2228045	F7	SAVE_ASKS	EC	same call
+2228917	37F	TextureWait PUMP_CALL	FA	same call
+2228998	EF	TextureWait PUMP_LENGTH (function length)		not an instruction's start
+2229323	2DAA	CombatReaction::TASK_CALL	2C44	same call
+2229323	92C	EffectTask::TASK_CALL	97C	same call
+2229488	310	TextureWait WAIT_LENGTH (to its last ret)		not an instruction's start
+2229588	4B	ItemRollHook.cpp table	4B	same call
+2229723	115	ItemRollHook.cpp table	115	same call
+2230072	1265	ItemRollHook.cpp table	1317	same call
+2230720	18	ItemRollHook.cpp table	18	same call
+2230799	81	ItemRollHook.cpp table	81	same call
+2230799	A9	ItemRollHook.cpp table	A9	same call
+2231428	DB	FIRST_CALL		no instruction stands there
+2231432	3D	SECOND_CALL	3D	same call
+2231432	48	IDLE	48	same call
+2233039	25F	FrameUse::ENTER_MESSAGE_CALL	253	same call
+2233152	153	GIVE_COMMAND_EVENT_CALL	153	same call
+2233251	3FD	ItemRollHook.cpp table	3E4	same call
+2235285	1D5	ItemRollHook.cpp table	157	same call
+2236559	1E	InertImpact.h table	1E	same call
+2236664	10B	PROCESS_TARGETS table	11B	same operation
+2236666	15E8	TARGETS_CALL	10A1	same call
+2236802	2EB	UPDATE_NPCS_CALL		function not found
+2236802	2FC	UPDATE_PLAYER_CALL		function not found
+2236821	135	APPLY_NPCS_CALL	A9	same call
+2236821	146	APPLY_PLAYER_CALL	BA	same call
+2236825	1C	HAZARD_NPCS table	1C	same operation
+2236825	247	HAZARD_NPCS table	24D	same operation
+2236825	60	HAZARD_NPCS table	60	same operation
+2236887	115	InertImpact.h table	159	same call
+2237022	CB8	InertImpact.h table	760	same call
+2237063	76C	InertImpact.h table	380	same call
+2248345	44	Downed.cpp table	44	same call
+2248360	AD	Downed.cpp table	AD	same call
+2248365	DD	Downed.cpp table		function not found
+2248370	5E	Downed.cpp table	5E	same call
+2248373	BC	Downed.cpp table	BC	same call
+2248380	53	Downed.cpp table	53	same call
+2248411	4BF	Downed.cpp table	53F	same call
+2248411	51E	Downed.cpp table	5EA	same call
+2248422	4A	Downed.cpp table	4A	same call
+2248423	1F	Downed.cpp table		function not found
+2249426	9C	PIPBOY_ASKS	9C	same call
+2251647	7F	ItemRollHook.cpp table	7F	same call
+2251668	100	ItemRollHook.cpp table	12C	same call
+2251955	E4	KillBlast::SCRIPT_TEST_CALL	E4	same call
+2267948	29	ItemRollHook.cpp table	1C	a call of something else
+2267950	33	ItemRollHook.cpp table	26	a call of something else
+2267952	22	ItemRollHook.cpp table	15	a call of something else
+2267953	2A	ItemRollHook.cpp table	1B	a call of something else
+2267954	18	ItemRollHook.cpp table	B	a call of something else
+2267956	18	ItemRollHook.cpp table	B	a call of something else
+2267957	18	ItemRollHook.cpp table	B	a call of something else
+2267958	18	ItemRollHook.cpp table	B	a call of something else
+4477212	8E	REQUEST_STORE_CALL	40	same call
+2194899	12	Workshop::Repair clears the piece's destruction first (BGSDestructibleObjectForm::ClearDestruction)	12	same call
+2194932	9	Workshop::RegisterForItemMoved asks the moved event's source	9	same call
+2195152	1198	Workshop::UpdateActiveEdit's drop asks the moved event's source	1175	same call
+2225013	100	the workshop bar asks Workshop::GetSafety	AF	same call
+2225013	10B	the workshop bar asks Workshop::GetPopulation	BA	same call
+2225013	116	the workshop bar asks Workshop::GetHappiness	C5	same call
+2225013	122	the workshop bar asks Workshop::GetFoodRating	D1	same call
+2225013	12D	the workshop bar asks Workshop::GetWaterRating	DC	same call
+2225013	13B	the workshop bar asks Workshop::GetSafetyRating	EA	same call
+2225013	147	the workshop bar asks Workshop::GetBedsRating	F6	a call of something else
+2225013	153	the workshop bar asks Workshop::GetHappinessTarget	102	same call
+2225013	6BC	the workshop bar asks Workshop::GetPowerRating	65E	same call
+2225013	CA	the workshop bar asks Workshop::GetGeneratedPower	79	same call
+2225013	D8	the workshop bar asks Workshop::GetFood	87	same call
+2225013	E6	the workshop bar asks Workshop::GetWater	95	same call
+2225013	F4	the workshop bar asks Workshop::GetBeds	A3	same call
+2228036	25	AutoSave SAVE_GAME_ASKS	25	same call
+2228083	154	AutoSave AUTOSAVE_COMMIT		no instruction stands there
+2228083	219	AutoSave QUICKSAVE_COMMIT		no instruction stands there
+2228083	2B3	AutoSave SAVE_AND_QUIT	E9	same call
+2228083	335	AutoSave SAVE_AND_QUIT_DESKTOP	16B	same call
+2228083	2D3	AutoSave EXIT_NAME	109	same call
+2228083	355	AutoSave EXIT_NAME_DESKTOP	18B	same call
+2228041	5E	AutoSave QUICKSAVE_NOW_SAVES	5E	same call
+2228043	E4	AutoSave AUTOSAVE_NOW_SAVES	86	same call
+2228917	DC4	ConsoleQueue WALK_CALL	7D4	same call
+2198765	1C	LoadStart FADE_CALLBACK_CALL	1C	same call
+2198694	110	LoadStart DOOR_PATH_CALL	110	same call
+2230339	102C	KillMoveSync KILL_REWARD_CALL	BDC	same call
+2229753	120	Puppets MOVE_STEP_CALL	120	same call
+2207356	475	BoneStrengths table	42C	same call
+2207415	49	BoneStrengths table		function not found
+2207356	44D	BoneStrengths table		no instruction stands there
+2207415	24	BoneStrengths table		function not found
+2207354	2B7	BoneStrengths table		no instruction stands there
+2207356	419	BoneStrengths table	421	same call
+2207361	3FD	BoneStrengths table	314	same call
+2207414	F7	BoneStrengths table	EC	same call
+2197355	1C7	CellEffect table	1C7	same call
+2198917	447	CellEffect table	490	same call
+2212112	1C9	CellEffect table	192	same call
+2236648	20B	CellEffect table	10C	same call
+2236681	57	CellEffect table	51	same call
+2231076	40	CreatureKills.cpp CAN_BE_KILLED_CALL	3F	same call
+2231076	1F0	CreatureKills.cpp TRY_BLOW_CALL	1D0	same call
+2230339	52F	Downed.cpp KILL_RIDE_CALL	424	same call
+2248612	11E	Equipment.cpp DO_ITEM_TRANSFER_CALL		no instruction stands there
+2248619	22B	Equipment.cpp TAKE_ALL_CALL		no instruction stands there
+2248620	1FC	Equipment.cpp STORE_ALL_JUNK_CALL		no instruction stands there
+2236731	6C	InertImpact table	68	same call
+2236607	1E	InertImpact table	1E	same call
+2236775	28	InertImpact table	28	same call
+2193273	8B	ItemRollHook table	79	same call
+2193259	330	ItemRollHook table	327	same call
+2207851	573	PlacePick.cpp PlacePickRules::FIND_CALL	4F9	same call
+2234008	10F	Puppets.cpp LOOP_MOVE_STEP_RETURN - 5	BE	same call
+2230213	74	Sneaking table	71	same call
+2230214	73	Sneaking table	73	same call
+2230215	A5	Sneaking table	A5	same call
+2230216	71	Sneaking table	71	same call
+2208963	30C	Sneaking table	32B	same call
+2236864	427	Sneaking table	2D3	same call
+2236864	47C	Sneaking table	328	same call
+2233096	10A	Sneaking table	10A	same call
+2234111	1AD	Sneaking table	159	same call
+2194880	3C	WorkshopSync table	3C	same call
+2194903	C	WorkshopSync table	C	same operation

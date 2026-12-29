@@ -90,7 +90,7 @@ working_set() {
 }
 dll_md5() {  # dll_md5 <who>
 	if [ "$1" = host ]; then md5sum "$HOST_GAME/Data/F4SE/Plugins/F4Multiplayer.dll" 2>/dev/null | cut -c1-32
-	else vmssh "(Get-FileHash 'C:/Program Files (x86)/Steam/steamapps/common/Fallout 4/Data/F4SE/Plugins/F4Multiplayer.dll' -Algorithm MD5).Hash" | tr -d '[:space:]' | tr A-F a-f; fi
+	else vmssh "(Get-FileHash '$VM_GAME/Data/F4SE/Plugins/F4Multiplayer.dll' -Algorithm MD5).Hash" | tr -d '[:space:]' | tr A-F a-f; fi
 }
 
 # ---- preflight --------------------------------------------------------------------------------------------------
@@ -982,6 +982,8 @@ pa_get_in() {
 		k0=$(keys_seen "$w"); fr=$(dc "$w" "key 0x45 120" | grep -oE 'front=[a-z]+'); sleep 10; k1=$(keys_seen "$w")
 		if pa_in "$w"; then echo "  $w: in frame $PA_FRAME at E $PA_TRIES ($how; $st)${PA_WHY:+; before it:$PA_WHY}"; return 0; fi
 		PA_WHY="$PA_WHY E $PA_TRIES ($how): ${fr:-front=?} keys ${k0:-?} -> ${k1:-?}, $st, $(dc "$w" "paframes 400" | grep -oE 'framesStoodUp=[0-9]+ refusals=[0-9]+ enterRefusals=[0-9]+ keptOut=[0-9]+' | head -1);"
+		# A window the E opened instead of the frame (a friend's stand-in in the way) holds the later E's back until it closes: Tab.
+		r=$(clear_menus "$w"); [ -n "$r" ] && PA_WHY="$PA_WHY it opened a menu, closed ($r);"
 		[ "$PA_TRIES" -lt 3 ] && { dc "$w" "key 0x57 100" >/dev/null; sleep 0.8; }
 	done
 	if [ -n "$label" ] && [ -n "$PA_FRAME" ]; then
@@ -2947,6 +2949,12 @@ step_downed_repeat() {
 	g=$(_god "$down" on); dc "$down" "console player.restoreav health 10000" >/dev/null
 	# "pa": the down player in a frame first (pa_get_in: a real E), and out of it at the end (pa_leave). A blast at the feet shoves a
 	# downed player in power armor 150-250 u, where one out of it lies still: the helper's follow below is what keeps them in reach.
+	# The helper walks off first: with their stand-in at the frame the E is for them, and opens the window to give them something
+	# (0.38.0-rc1's gate, 2026-12-25). They walk back to the stand-in below.
+	if [ -n "$pa" ]; then
+		walk "$helper" "repeat ($lb): set-up: the helper walks away from the frame" 0.8 100 -79600 88900 || return
+		dc "$helper" "pad unplug" >/dev/null
+	fi
 	if [ -n "$pa" ] && ! pa_get_in "$down" "repeat ($lb)"; then rig_fault input "repeat ($lb): set-up: in a frame" "extraPA is not true after 4 tries of the E${PA_FRAME:+ and the dev channel activate} (frame ${PA_FRAME:-not found}):$PA_WHY"; _pa_frames_off "$down"; return; fi
 	[ -n "$pa" ] && sleep 3   # the helper's game puts the stand-in in the suit
 	puppet=$(dc "$helper" 'net status' | grep -oE 'puppet=FF[0-9A-F]+' | head -1 | cut -d= -f2)
@@ -3230,6 +3238,7 @@ _sws_no_copy() {  # that game answered, and holds no copy of it (no answer from 
 _sws_wire_answered() { grep -qE "WorkshopSync: request [0-9]+ \(wire\) at workbench [0-9A-F]{8}: applied" "$(win_read sws "$1")"; }
 _sws_built() { grep -qE "WorkshopSync: [0-9A-F]{8} \(base $2\) built for player [0-9]+ at workbench" "$(win_read sws "$1")"; }
 _sws_answered() { grep -qE "WorkshopSync: request [0-9]+ \((build|wire)\) at workbench [0-9A-F]{8}: applied" "$(win_read sws "$1")"; }
+_sws_shown_again() { grep -qE "WorkshopSync: our copy $1 .* switched back on" "$(win_read sws vm)"; }   # the VM's copy, switched off by something else, is back on (HiddenCopies.h)
 _sws_lit() {  # that game's copy shows its builder's power: a light (a LIGH: wsinfo says lit=) has its light made; a piece that shows power by its graph (the construction light) was told Powered
 	local i l; i=$(dc "$1" "wsinfo $2"); l=$(field "$i" lit)
 	[ "$(field "$i" theirPower)" = on ] || return 1
@@ -3269,6 +3278,10 @@ _sws_one_way() {  # _sws_one_way <generator's game> <light's game>: the generato
 		if wait_for 20 _sws_built host "$SWS_WIRED_LIGHT"; then pass "$label: the host built the VM's light for it" "host log: built for player"; else fail "$label: the host built the VM's light for it" "no 'built for player' line for base $SWS_WIRED_LIGHT on the host"; return 1; fi
 		if wait_for 10 _sws_answered vm; then pass "$label: the VM's request was answered applied and its light adopted as the host's copy" "$(grep -oE 'WorkshopSync: our [0-9A-F]{8} .* is the host.s piece now[^;]*' "$A_OUT/windelta-sws-vm.txt" | head -1 | cut -c1-160)"
 		else fail "$label: the VM's request was answered applied and its light adopted as the host's copy" "$(grep -E 'WorkshopSync: request' "$A_OUT/windelta-sws-vm.txt" | tail -2 | tr '\n' '|')"; return 1; fi
+		# switched off right after it was taken over, as Workshop Plus's layers do with a piece told scrapped: back on (HiddenCopies.h)
+		vm "console $l.disable" >/dev/null
+		if wait_for 10 _sws_shown_again "$l"; then pass "$label: the VM's light, switched off by something else after the takeover, is switched back on" "$(vm "wsmode" | grep -oE 'hidden: [^|]*' | head -1)"
+		else fail "$label: the VM's light, switched off by something else after the takeover, is switched back on" "$(vm "wsinfo $l" | cut -c1-200)"; fi
 		lc=$(grep -oE "WorkshopSync: [0-9A-F]{8} \(base $SWS_WIRED_LIGHT\) built" "$A_OUT/windelta-sws-host.txt" | head -1 | cut -d' ' -f2); _sws_placed host "$lc"  # the host's light
 		gc=$g
 	fi
@@ -4881,7 +4894,7 @@ _sws_near() {  # _sws_near "<x y ..>" "<x y ..>" [units]: both were read, and th
 	awk -v a="$1" -v b="$2" -v t="${3:-2}" 'BEGIN{ if (split(a, p, " ") < 2 || split(b, q, " ") < 2) exit 1; dx = p[1] - q[1]; dy = p[2] - q[2]; exit !(sqrt(dx * dx + dy * dy) <= t) }'
 }
 _sws_at() { _sws_near "$(_sws_place "$1" "$2")" "$3" "${4:-2}"; }   # _sws_at <who> <ref> "<x y ..>" [units]
-_sws_step() {  # _sws_step "<x y z rz>" <units>: the spot that many units along x, toward the middle of its cell (never across a cell's edge: a move into another cell is refused)
+_sws_step() {  # _sws_step "<x y z rz>" <units>: the spot that many units along x, toward the middle of its cell (never across a cell's edge: that is plans/move-across-cells.plan's)
 	awk -v a="$1" -v d="$2" 'BEGIN{ if (split(a, p, " ") < 4) exit 1; o = p[1] - 4096 * int(p[1] / 4096); if (o < 0) o += 4096; printf "%.1f %s %s %s", p[1] + (o > 2048 ? -d : d), p[2], p[3], p[4] }'
 }
 _sws_move_asked() { grep -qE "WorkshopSync: the move of our copy $2 of player [0-9]+'s [0-9A-F]{8} at workbench [0-9A-F]{8} from .* asked of the host as request [0-9]+" "$(win_read sws "$1")"; }
@@ -4942,10 +4955,15 @@ step_sharedws_move() {
 	if wait_for 15 _sws_at vm "$vb" "$b1"; then pass "$label: the VM's copy followed it there (the host's report of its moved piece, the piece stream alone)" "$(_sws_place vm "$vb")"
 	else fail "$label: the VM's copy followed it there (the host's report of its moved piece, the piece stream alone)" "host at '$b1', the copy at '$(_sws_place vm "$vb")'"; fi
 	out=$(host "wsmove $hb $far")
-	if grep -q "^refused: too far from the workbench" <<<"$out" && grep -q "sameCell=false" <<<"$out" && _sws_at host "$hb" "$b1" 1; then pass "$label: ... and a move into another cell (out of reach: nothing moved)" "$(cut -c1-200 <<<"$out")"
-	else fail "$label: ... and a move into another cell (out of reach: nothing moved)" "$(cut -c1-240 <<<"$out"); stands at '$(_sws_place host "$hb")'"; fi
+	if grep -q "^refused: too far from the workbench" <<<"$out" && grep -qE "in(Area|Reach)=false" <<<"$out" && _sws_at host "$hb" "$b1" 1; then pass "$label: ... and a move two cells off is refused (out of reach: nothing moved)" "$(cut -c1-200 <<<"$out")"
+	else fail "$label: ... and a move two cells off is refused (out of reach: nothing moved)" "$(cut -c1-240 <<<"$out"); stands at '$(_sws_place host "$hb")'"; fi
+	# the VM's game asks when the cell there is loaded (two cells off may be), and says so when it isn't: its copy ends where it stood
 	out=$(vm "wsmove $vb $far")
-	case "$out" in "error: "*"another cell"*) pass "$label: the VM's game asks no move into another cell (its copy not put there)" "$(cut -c1-160 <<<"$out")";; *) fail "$label: the VM's game asks no move into another cell (its copy not put there)" "$(cut -c1-200 <<<"$out")";; esac
+	case "$out" in "error: "*"isn't loaded here"* | "copy $vb put at "*"asked of the host as request "*)
+		if wait_for 20 _sws_at vm "$vb" "$b1"; then pass "$label: the VM's copy moved two cells off is back where the host's bag stands" "$(cut -c1-160 <<<"$out")"
+		else fail "$label: the VM's copy moved two cells off is back where the host's bag stands" "$(cut -c1-160 <<<"$out"); at '$(_sws_place vm "$vb")'"; fi ;;
+	*) fail "$label: the VM's copy moved two cells off is back where the host's bag stands" "$(cut -c1-200 <<<"$out")";; esac
+	a0=$(_sws_counter vm movesAsked); s0=$(_sws_counter host movesServed); p0=$(_sws_counter vm movesPutBack)   # counted again from here
 
 	# 2. the request: the VM's copy put a step on and its move asked (the dev wsmove on a copy: what the drop of a grabbed copy asks)
 	win_mark sws host; win_mark sws vm
@@ -4958,7 +4976,7 @@ step_sharedws_move() {
 	if _sws_move_logged host "WorkshopSync: our $hb at workbench [0-9A-F]{8} moved for player [0-9]+'s request [0-9]+ from .* to .*: $SWS_MOVE_STEPS"; then pass "$label: the host ran the engine's steps of a moved piece's drop for the request, in their order" "$(grep -oE "WorkshopSync: our $hb at workbench [^;]*" "$A_OUT/windelta-sws-host.txt" | head -1 | cut -c1-300)"
 	else fail "$label: the host ran the engine's steps of a moved piece's drop for the request, in their order" "$(grep -E "WorkshopSync: (our $hb|the move of our $hb|player)" "$A_OUT/windelta-sws-host.txt" | tail -2 | tr '\n' '|' | cut -c1-400)"; fi
 	expect_eq "$label: the VM counts one move asked" "$(( $(_sws_counter vm movesAsked) - ${a0:-0} ))" 1
-	expect_eq "$label: the host counts two moves made (its own probe's and the request's: the refused ones made none)" "$(( $(_sws_counter host movesServed) - ${s0:-0} ))" 2
+	expect_eq "$label: the host counts one move made since (the request's; the refused ones made none)" "$(( $(_sws_counter host movesServed) - ${s0:-0} ))" 1
 	if wait_for 5 _sws_at host "$hb" "$b2"; then pass "$label: the host's bag stands where the VM put its copy" "$(_sws_place host "$hb")"; else fail "$label: the host's bag stands where the VM put its copy" "asked '$b2', stands at '$(_sws_place host "$hb")'"; fi
 	sleep 3   # the host's report of its moved piece has reached the VM by now: the copy stays where it is
 	if _sws_at vm "$vb" "$b2"; then pass "$label: the VM's copy stands there too, after the host's report" "$(_sws_place vm "$vb")"; else fail "$label: the VM's copy stands there too, after the host's report" "asked '$b2', stands at '$(_sws_place vm "$vb")'"; fi
@@ -5315,6 +5333,7 @@ _sws_owner_of() { dc "$1" "wsinfo $2" | grep -oE ' owner=[0-9A-F]+' | head -1 | 
 _sws_owned_by() { local o; o=$(_sws_owner_of "$1" "$2"); [ -n "$o" ] && { [ "$o" = "$3" ] || [ "$o" = "$4" ]; }; }
 _sws_takeovers() { dc "$1" 'net status' | grep -oE 'settlerTakeovers=[0-9]+' | head -1 | cut -d= -f2; }
 _sws_offered() { [[ ",$(dc "$1" wsmode | grep -oE 'offeredIds=[^ ]*' | cut -d= -f2)," == *",$2,"* ]]; }   # that game's workshop mode offers the actor Command (the host's word)
+_sws_taken_here() { [ "$(_sws_counter "$1" takenHere)" -ge 1 ] 2>/dev/null; }
 _sws_none_offered() { [ "$(_sws_counter "$1" offered)" = 0 ]; }
 _sws_settler_of() { [ "$(field "$(dc "$1" "scriptvars $2 WorkshopNPCScript workshopID")" workshopID)" = "$(field "$(dc "$1" "scriptvars $SANCT_BENCH WorkshopScript workshopID")" workshopID)" ]; }
 # Codsworth is let go whichever way the body returns (he is held in its set-up: _sws_codsworth_hold)
@@ -5460,6 +5479,10 @@ _sws_assign_body() {
 		# the assignment is the host's: its bed owned by Codsworth (the scripts run a moment after the answer); the VM's copy as it was
 		if wait_for 20 _sws_owned_by host "$hb" $CODSWORTH "$cbase"; then pass "$label: the host's bed is Codsworth's (the workshop's own script assigned him)" "owner ${o0:-none} -> $(_sws_owner_of host "$hb") (Codsworth $CODSWORTH, base $cbase)"
 		else fail "$label: the host's bed is Codsworth's (the workshop's own script assigned him)" "owner ${o0:-none} -> '$(_sws_owner_of host "$hb")' (want Codsworth $CODSWORTH or his base $cbase): $(host "wsinfo $hb" | cut -c1-200)"; fi
+		# the host says which of its pieces have a settler (common/TakenPieces.h): the VM's workshop card is to see its copy of the bed as one
+		expect_eq "$label: the VM's game has the workshop card's question hooked" "$(_sws_counter vm takenHook)" true
+		if wait_for 10 _sws_taken_here vm; then pass "$label: the VM's workshop mode takes the bed's copy as one with a settler" "takenHere=$(_sws_counter vm takenHere)"
+		else fail "$label: the VM's workshop mode takes the bed's copy as one with a settler" "VM: $(vm wsmode | grep -oE 'takenHook=.*'); host: $(host wsmode | grep -oE 'takenHook=.*')"; fi
 	fi
 	o1=$(_sws_owner_of vm "$bc")
 	if [ "$(field "$(vm "wsinfo $bc")" deleted)" = false ] && [ "$o1" = "$vo0" ]; then pass "$label: the VM's copy of the bed has the owner it had (nothing was assigned in the VM's game)" "owner ${vo0:-none} -> ${o1:-none}"
@@ -10299,6 +10322,9 @@ SWS_VENDOR_SAVE=${SWS_VENDOR_SAVE:-f4mp_sharedws_vendor}
 _vend_in() { local o; o=$(dc "$1" "vendorinfo $2" | sed -E 's/.* in=//; s/ synced=.*//' | grep -oE '[0-9A-F]{8}\(chest [0-9A-F]{8}' | sed -E 's/\(chest /\>/' | sort | paste -sd, -); echo "${o:-none}"; }
 _vend_same() { [ "$(_vend_in host "$1")" = "$(_vend_in vm "${2:-$1}")" ] && [ "$(_vend_in host "$1")" != none ]; }
 _vend_both_none() { [ "$(_vend_in host "$1")" = none ] && [ "$(_vend_in vm "${2:-$1}")" = none ]; }
+# _vend_links <who> <ref>: how many level chests that game's settler sells from beside the faction's (vendorinfo's links=)
+_vend_links() { dc "$1" "vendorinfo $2" | grep -oE 'links=[0-9A-F]{8}\(stacks [0-9]+\)(,[0-9A-F]{8}\(stacks [0-9]+\))*' | grep -oE '[0-9A-F]{8}\(' | grep -vc '00000000('; }
+_vend_same_links() { local h; h=$(_vend_links host "$1"); [ "$h" -gt 0 ] && [ "$h" = "$(_vend_links vm "${2:-$1}")" ]; }
 _vend_host_has() { [ "$(_vend_in host "$1")" != none ]; }
 # _vend_chest <who> <ref>: the chest that game's barter menu shows with the actor (its barter opened by console, read, closed), or ""
 _vend_chest() {
@@ -10413,6 +10439,7 @@ _sws_vendor_body() {
 	_vend_assign $hs $ref1
 	if wait_for 15 _vend_host_has $hs; then pass "$label: the host's scripts put the generic settler in the general store's faction" "$(_vend_in host $hs)"; else fail "$label: the host's scripts put the generic settler in the general store's faction" "$(dc host "vendorinfo $hs" | cut -c1-200)"; fi
 	if wait_for 30 _vend_same $hs "$c"; then pass "$label: the VM's copy of the generic settler is in the same vendor faction" "host $(_vend_in host $hs) | vm $(_vend_in vm $c)"; else fail "$label: the VM's copy of the generic settler is in the same vendor faction" "host $(_vend_in host $hs) | vm $(_vend_in vm $c)"; fi
+	if wait_for 20 _vend_same_links $hs "$c"; then pass "$label: the VM's copy of the generic settler sells from as many level chests as the host's settler" "$(_vend_links vm "$c")"; else fail "$label: the VM's copy of the generic settler sells from as many level chests as the host's settler" "host $(dc host "vendorinfo $hs" | grep -oE 'links=.*') | vm $(dc vm "vendorinfo $c" | grep -oE 'links=.*')"; fi
 	vc=$(_vend_chest vm "$c"); hc=$(_vend_in host $hs); hc=${hc##*>}
 	if [ -n "$vc" ] && [ "$vc" = "$hc" ]; then pass "$label: ... and the VM's barter with its copy shows the store's chest" "chest $vc"; else fail "$label: ... and the VM's barter with its copy shows the store's chest" "vm chest '$vc', want $hc"; fi
 	host "wsscrap $ref1" >/dev/null
@@ -10426,6 +10453,8 @@ _sws_vendor_body() {
 		if ! wait_for 8 _vend_host_has $CODSWORTH; then warn "$label ($kind): the host's scripts put Codsworth in no vendor faction at $base (not a store, or the job was refused): not compared" "host $(_vend_in host $CODSWORTH)"; host "wsscrap $ref1" >/dev/null; wait_for 8 _vend_both_none $CODSWORTH; continue; fi
 		if wait_for 25 _vend_same $CODSWORTH; then pass "$label ($kind, $base): the VM's game has Codsworth in the same vendor faction as the host's" "$(_vend_in host $CODSWORTH)"
 		else fail "$label ($kind, $base): the VM's game has Codsworth in the same vendor faction as the host's" "host $(_vend_in host $CODSWORTH) | vm $(_vend_in vm $CODSWORTH)"; fi
+		if wait_for 20 _vend_same_links $CODSWORTH; then pass "$label ($kind, $base): the VM's Codsworth sells from as many level chests as the host's" "$(_vend_links vm $CODSWORTH)"
+		else fail "$label ($kind, $base): the VM's Codsworth sells from as many level chests as the host's" "host $(dc host "vendorinfo $CODSWORTH" | grep -oE 'links=.*') | vm $(dc vm "vendorinfo $CODSWORTH" | grep -oE 'links=.*')"; fi
 		host "wsscrap $ref1" >/dev/null
 		wait_for 20 _vend_both_none $CODSWORTH || fail "$label ($kind): the store scrapped, the vendor faction is out of both games" "host $(_vend_in host $CODSWORTH) | vm $(_vend_in vm $CODSWORTH)"
 	done

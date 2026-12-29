@@ -1,3 +1,4 @@
+#include "game/Trades.h"
 #include "game/WorldSync.h"
 #include "game/ConsoleQueue.h"
 #include "game/OurActs.h"
@@ -25,8 +26,10 @@
 #include "game/Drops.h"
 #include "game/Gifts.h"
 #include "game/KillMoveSync.h"
+#include "game/LairDoors.h"
 #include "game/Equipment.h"
 #include "game/FloraShare.h"
+#include "game/ForeignScene.h"
 #include "game/FoundDead.h"
 #include "game/GameStop.h"
 #include "game/HandOverWord.h"
@@ -35,6 +38,8 @@
 #include "game/InventoryNow.h"
 #include "game/ItemCopies.h"
 #include "game/KillBlasts.h"
+#include "game/LiftRules.h"
+#include "game/Lifts.h"
 #include "game/LinkedTargets.h"
 #include "game/LogPace.h"
 #include "game/LootScope.h"
@@ -46,6 +51,7 @@
 #include "game/PlannedQuests.h"
 #include "game/StoryShare.h"
 #include "game/SessionDeaths.h"
+#include "game/WentBack.h"
 #include "game/StartHold.h"
 #include "game/StartHolds.h"
 #include "game/NpcHold.h"
@@ -54,7 +60,9 @@
 #include "game/OpenMenus.h"
 #include "game/PendingContainers.h"
 #include "game/QuestStageLayout.h"
+#include "game/QuestStart.h"
 #include "game/QuestSync.h"
+#include "game/QuestTally.h"
 #include "game/PlacedScenes.h"
 #include "game/Puppets.h"
 #include "game/RackDisplays.h"
@@ -216,6 +224,14 @@ namespace WorldSync
 			std::uint32_t attacker;  // the NPC that hit them (0 when byPlayer)
 			CopyHealth::Blow blow{};       // what the blow was (judged in Frame: CopyHealth::PassedToStandIn)
 			std::uint32_t    sourceRef = 0;  // the reference the hit names as its source (CopyWatch::SourceOf)
+			// What the hit was before the stand-in's armor took its share, for the victim's game to make it a real hit
+			// (Protocol::PlayerHit, RealHits): an NPC's only.
+			std::uint8_t  kind = Protocol::HitKind::kNone;
+			std::uint32_t weapon = 0;
+			std::uint32_t explosionBase = 0;
+			float         rawDamage = 0.0f;
+			std::string   attack;
+			std::uint32_t flags = 0;
 		};
 		std::vector<StandInHit> standInHits;
 		std::atomic<bool>       friendlyFire{ false };
@@ -236,6 +252,9 @@ namespace WorldSync
 			std::optional<RemoteEdits::Spot> place{};
 		};
 		std::vector<Activation> activateInbox;
+		// What our player used last since the last frame, by this game's own id (0: nothing): a copy of a friend's spawn too, which
+		// no other game knows by it and activateInbox leaves out (ForeignScene::Pressed).
+		std::uint32_t pressedInbox = 0;
 		// Doors an NPC opened (TESActivateEvent: the door, and the NPC as Activation::base), sorted out in Frame()
 		// (DoorShare::WatchesNpcOpen).
 		std::vector<Activation> npcDoorInbox;
@@ -281,6 +300,10 @@ namespace WorldSync
 		std::uint32_t                                        blockersOpened = 0;    // invisible walls a friend's game took down, taken down here too (BlockerShare)
 		std::uint32_t                                        friendsLocksRefused = 0;  // locks no pick opens, not locked by another player's word: we lack the key (DoorShare::TakesFriendsLock)
 		std::unordered_set<std::uint32_t>                    locksRefusedLogged;       // ... each said once in the log
+		std::uint32_t                                        unlocksKept = 0;          // friends' locked states not taken over an unlock of ours not said yet (DoorShare::KeepsOurUnlock)
+		std::unordered_set<std::uint32_t>                    unlocksKeptLogged;        // ... each said once in the log
+		std::uint32_t                                        pressesUnsaid = 0;        // presses on a lock that stayed locked, said to nobody (DoorShare::StaysLocked)
+		std::unordered_set<std::uint32_t>                    pressesUnsaidLogged;      // ... each said once in the log
 		std::uint32_t                                        blockersReported = 0;  // ... and ours that came down, said to them
 
 		// Activators (buttons, switches, levers) pressed in another player's game are pressed here too, by
@@ -292,6 +315,10 @@ namespace WorldSync
 		constexpr float                                        CORPSE_SLACK = 96.0f;  // a corpse this close to where it fell for the reporter stays put
 		constexpr float                                        ACTIVATION_REACH = 1500.0f;  // a button is pressed from arm's length; this allows for lag and a stand-in that is a step behind
 		std::unordered_map<std::uint32_t, Protocol::RefState> pendingRefStates;
+		// Locks the session went back to, not on again here yet (WentBack::Locks).
+		WentBack::Locks                                       wentBackLocks;
+		Clock::time_point                                     nextWentBackLook{};
+		std::uint32_t                                         wentBackLocked = 0;
 		DoorShare::Book                                        refBook;      // what the session last said of each door: a world state's repeats aren't applied again
 		DoorShare::Refused                                     refusedStates;  // friends' live reports refused as they came, offered again (Frame)
 		std::uint32_t                                          refStatesRetaken = 0;  // ... taken later, their stand-in near by then
@@ -299,6 +326,7 @@ namespace WorldSync
 		{
 			bool open = false;    // a player's opening it is shared (DoorShare::SharesOpen)
 			bool polled = false;  // every loaded copy is read, for its open state if shared and its lock (DoorShare::Polled)
+			bool saysOpen = false;  // one found open is said too, not only one that opens (DoorShare::QuietScript::saysOpen)
 		};
 		std::unordered_map<std::uint32_t, DoorShares>          opensShared;  // per reference with an open state: what of it is shared
 		std::unordered_set<std::uint32_t>                      opensUnlogged;  // ... of them, ones worked out by the poll and not logged (logged once the player uses one)
@@ -316,13 +344,25 @@ namespace WorldSync
 		std::uint32_t                                        ambushOpensSent = 0, ambushClosesSent = 0, ambushOpened = 0, ambushReset = 0, ambushRefused = 0;
 		SharedGates::Applied                                 gatesApplied;  // gates we set from another player's state, until they get there
 		std::unordered_set<std::uint32_t>                    gateBasesOut, gateRefsOut;  // SharedGates::NOT_A_WAY and NEVER, by this game's IDs
+		std::unordered_set<std::uint32_t>                    gateRefsPolled;             // SharedGates::QUEST_OPENED, by this game's IDs
 		Clock::time_point                                    applyingSince{};            // since when remote changes could be applied, without a break
 		bool                                                 wasApplying = false;
 		std::uint32_t                                        gatesSet = 0, gateReportsHeld = 0, gatePressesLeft = 0;
 
+		// The Mechanist's lair door controls (LairDoors): the loaded ones, read every DoorShare::POLL_INTERVAL, and this
+		// game's IDs of the control's base and the two quests (0: Automatron isn't in this game).
+		std::unordered_set<std::uint32_t> lairControls;
+		LairDoors::Book                   lairBook;
+		std::uint32_t                     lairControlBase = 0, lairQuest = 0, lairStoryQuest = 0;
+		Clock::time_point                 nextLairLook{};
+		std::uint32_t                     lairSaid = 0, lairAsked = 0, lairOpened = 0;  // ours said to the others, ours asked to open for them, and open since
+
 		// Doors only a quest stage opens (ScriptDoors: Vault 114's gear door), and the Prydwen moored at Boston Airport,
 		// which a stage enables: the stage is shared, and set here once its door is loaded (the Prydwen's at once).
 		ScriptDoors::Book          scriptDoors;
+		std::array<ScriptDoors::StoryDoor, ScriptDoors::STORY_LOCKS.size()> storyDoors;  // the doors a quest's start locks until its scene opens them
+		std::array<std::uint32_t, ScriptDoors::STORY_LOCKS.size()>          storyLockRefs{};    // ... by this game's ID (0: not in this game)
+		std::array<std::uint32_t, ScriptDoors::STORY_LOCKS.size()>          storyLockQuests{};  // ... and their quests
 		std::vector<std::uint32_t> scriptDoorQuests;  // ScriptDoors::DOORS[i]'s quest by this game's ID (0: not in this game)
 		std::vector<std::uint32_t> scriptDoorRefs;    // ... and its door
 		std::vector<std::uint32_t> scriptDoorEffects;  // ... and the effect whose own flight sets the stage here (0: none)
@@ -1307,6 +1347,10 @@ namespace WorldSync
 		Clock::time_point nextRaiseLook{};
 		std::uint32_t     raisesLeft = 0;  // copies of story characters left as they lie (CopyRevive::Facts::story), each logged once
 		std::unordered_set<std::uint32_t> raisesLeftLogged;
+		// Who the session had dead before our link last went, and whether one of them, a character of a story, was since heard
+		// alive and left lying here (TakeStoryBodyLeft): the session went back, and our game can't follow it there.
+		std::unordered_set<std::uint32_t> deadBefore;
+		bool                              storyBodyLeft = false;
 		std::unordered_set<std::uint32_t> raisesHeldLogged;  // copies whose raise waited for our player's menu on them, logged once
 		// The reference our player's container menu is open on (Equipment's ContainerMenu hook, OnMenuShown), 0 when it
 		// closes or before the main thread has read the handle: a copy lying dead is not raised while looted (RaiseCopies).
@@ -1436,6 +1480,7 @@ namespace WorldSync
 				}
 				if (story && lies && !dead.Contains(id) && raisesLeftLogged.insert(id).second) {
 					++raisesLeft;
+					storyBodyLeft = storyBodyLeft || deadBefore.contains(id);
 					REX::INFO("WorldSync: our copy of {:08X} lies dead while player {}'s game has it alive; a character of a story, it is left as it lies", id, NpcSync::Owner(id));
 				}
 				if (verdict == CopyRevive::Verdict::kRaise && ashed) {
@@ -1696,6 +1741,36 @@ namespace WorldSync
 		std::uint32_t              standInHitsNotOurs = 0;  // hits on stand-ins by NPCs our game doesn't run, not passed on (PlayerHits::Forward)
 		std::uint32_t              standInHitsSilent = 0;   // hits on stand-ins kept through their friend's silence, not passed on (RemotePlayers::Silent)
 
+		// What an NPC's hit on a stand-in was, read off its HitData before the stand-in's armor took its share, for the
+		// victim's game (RealHits): melee, a shot or an explosion's blow, the weapon, the explosion's base form (the source
+		// reference's, while it is there) and its damage before any armor, the attack's event, the flags it is made with.
+		void DescribeHit(const RE::HitData& a_data, StandInHit& a_hit)
+		{
+			const auto flags = a_data.flags.underlying();
+			a_hit.kind = PlayerHits::KindOf(flags);
+			a_hit.flags = flags & PlayerHits::HitFlag::kCarried;
+			a_hit.weapon = a_data.weapon.object ? a_data.weapon.object->GetFormID() : 0;
+			if (a_data.attackData && a_data.attackData->event.size() <= Protocol::MAX_ATTACK_EVENT_LENGTH) {
+				a_hit.attack = a_data.attackData->event.c_str();
+			}
+			if (a_hit.kind == Protocol::HitKind::kExplosion) {
+				const auto source = a_data.sourceRef.get();
+				const auto base = source ? source->GetObjectReference() : nullptr;
+				a_hit.explosionBase = base && base->Is(RE::ENUM_FORM_ID::kEXPL) ? base->GetFormID() : 0;
+				a_hit.rawDamage = PlayerHits::RawPhysical(a_data.physicalDamage, a_data.resistedPhysicalDamage);
+				if (a_hit.explosionBase == 0 || a_hit.rawDamage <= 0.0f) {
+					a_hit.kind = Protocol::HitKind::kNone;  // nothing to make it from: taken as the stand-in took it
+				}
+			}
+			if (a_hit.kind == Protocol::HitKind::kNone) {
+				a_hit.weapon = 0;
+				a_hit.explosionBase = 0;
+				a_hit.rawDamage = 0.0f;
+				a_hit.attack.clear();
+				a_hit.flags = 0;
+			}
+		}
+
 		class HitWatcher :
 			public RE::BSTEventSink<RE::TESHitEvent>
 		{
@@ -1777,8 +1852,12 @@ namespace WorldSync
 						const float damage = (std::min)(a_event.hitData.healthDamage > 0.0f ? a_event.hitData.healthDamage : a_event.hitData.totalDamage,
 							std::numeric_limits<float>::max());
 						if (damage > 0.0f) {
+							StandInHit hit{ victim->GetFormID(), damage, byPlayer, attacker, CopyWatch::BlowOf(a_event), CopyWatch::SourceOf(a_event) };
+							if (!byPlayer) {
+								DescribeHit(a_event.hitData, hit);
+							}
 							std::scoped_lock l{ inboxLock };
-							standInHits.push_back({ victim->GetFormID(), damage, byPlayer, attacker, CopyWatch::BlowOf(a_event), CopyWatch::SourceOf(a_event) });
+							standInHits.push_back(std::move(hit));
 						}
 					}
 				}
@@ -1810,9 +1889,15 @@ namespace WorldSync
 		public:
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent& a_event, RE::BSTEventSource<RE::TESContainerChangedEvent>*) override
 			{
+				// What gets out of, or into, our copy of a friend's armor rack, and our own work on one: put right there, and never
+				// anybody's loot.
+				if (WorkshopSync::OnRackMoved(a_event.oldContainerFormID, a_event.newContainerFormID, a_event.baseObjectFormID, a_event.itemCount, a_event.referenceFormID)) {
+					return RE::BSEventNotifyControl::kContinue;
+				}
 				// Shared storage's own changes (a friend's copy shown, a refused move undone) and Gifts' (a gift's copy, a take held
 				// back or granted): never a move of the player's.
-				if (Storage::Applying() || Gifts::Applying()) {
+				// Trades' (giving a friend an item directly), and the player's moves into and out of its window: no container of the world.
+				if (Storage::Applying() || Gifts::Applying() || Trades::Applying() || Trades::IsBox(a_event.oldContainerFormID) || Trades::IsBox(a_event.newContainerFormID)) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
 				// Only moves the local player makes. Changes we apply for other players go between a
@@ -1986,6 +2071,9 @@ namespace WorldSync
 			{
 				const auto& target = a_event.objectActivated;
 				const auto& by = a_event.actionRef;
+				if (Lifts::Pressing()) {
+					return RE::BSEventNotifyControl::kContinue;  // a friend's press, made in our player's name (Lifts.h)
+				}
 				if (by && by->IsPlayerRef()) {
 					FrameLoans::OnPlayerActivated(target.get());  // their own fusion cores, before the game puts one into a friend's frame (FrameLoans.h)
 					QuestSync::OnPlayerActivated();  // a menu it opens (a workbench, a bobblehead's inspection) is our player's (CatchUpMenus)
@@ -1998,6 +2086,10 @@ namespace WorldSync
 						REX::INFO("WorldSync: our player activated {:08X} (base {:08X}, form type {})", target->GetFormID(), base ? base->GetFormID() : 0,
 							base ? static_cast<int>(base->GetFormType()) : -1);
 					}
+				}
+				if (const auto pressed = ForeignScene::Pressed(target ? target->GetFormID() : 0, by && by->IsPlayerRef()); pressed != 0) {
+					std::scoped_lock l{ inboxLock };
+					pressedInbox = pressed;
 				}
 				if (target && by && by->IsPlayerRef() && target->IsCreated()) {
 					Drops::OnActivated(target->GetFormID());  // perhaps a copy of an item a friend dropped: Take asks the server
@@ -2384,6 +2476,7 @@ namespace WorldSync
 				if (!ItemCopies::InventoryObject(a_change.item)) {
 					return;
 				}
+				Storage::SessionChanges(a_change.container);
 				// A workbench shared storage keeps: put in as one of Storage's own changes, there and then (a console command's
 				// change reaches ContainerWatcher too late to be told from the engine's own, which we report there).
 				if (Storage::ApplyAtBench(a_change)) {
@@ -2413,11 +2506,24 @@ namespace WorldSync
 
 			bool Aliased(std::uint32_t a_holder, std::uint32_t a_item) override { return Storage::Aliased(a_holder, a_item); }
 
+			// The one pile (Storage).
+			bool PileChange(const Protocol::IndexedContainerChange& a_change) override { return Storage::PileChange(a_change); }
+
+			bool PileBack(std::uint32_t a_index) override { return Storage::PileBack(a_index); }
+
+			void Rewound(std::uint32_t a_next) override { Storage::Rewound(a_next); }
+
+			bool UsedByUs(std::uint32_t a_holder) override { return Storage::UsedByPlayer(a_holder); }
+
 			bool PerPlayerLoot() override { return lootRule.PerPlayerLoot(); }
 
 			bool Reporting(const Protocol::ContainerChange& a_change) override { return Storage::Reporting(a_change); }
 
 			void OwnStorage(const Protocol::IndexedContainerChange& a_change, bool a_lacking) override { Storage::OwnStorage(a_change, a_lacking); }
+
+			void CopyShort(std::uint32_t a_holder) override { Storage::CopyShort(a_holder); }
+
+			void OwnPut(std::uint32_t a_holder) override { Storage::OwnPut(a_holder); }
 
 			void Short(std::uint32_t a_index, const Protocol::ContainerChange& a_change, std::int32_t a_missing) override
 			{
@@ -2473,6 +2579,7 @@ namespace WorldSync
 		void ReportMoves(const std::vector<Move>& a_moves)
 		{
 			for (const auto& move : a_moves) {
+				Storage::PlayerMoved(move.holder);
 				// A weapon or armor put in a container: a friend's game would get a plain copy, so it isn't shared there.
 				// Our player is told once a session how to give it instead. (With the host's bContainerGifts, one put in a gift's place
 				// is given: Gifts.) Nor said of a container whose own script has what is put in it (a weapon rack shows it: RackDisplays).
@@ -2483,7 +2590,7 @@ namespace WorldSync
 				}
 			}
 			for (auto& packet : loot.Report(a_moves, engine)) {
-				if (const auto change = !packet.empty() && packet[0] == static_cast<std::uint8_t>(Protocol::MessageType::kReportContainer) ? Protocol::DecodeContainerChange(packet) : std::nullopt) {
+				if (const auto change = Protocol::PeekType(packet) == Protocol::MessageType::kReportContainer ? Protocol::DecodeContainerChange(packet) : std::nullopt) {
 					Trace::Mark(Trace::MarkId::kLootSent, change->container, change->item);  // the engine trace's ring, when it records
 				}
 				Queue(std::move(packet));
@@ -2823,6 +2930,7 @@ namespace WorldSync
 			facts.loadDoor = a_ref->extraList && a_ref->extraList->HasType(RE::EXTRA_DATA_TYPE::kTeleport);
 			facts.lock = a_ref->GetLock() != nullptr;
 			std::string others;
+			bool        saysOpen = false;
 			if (door) {
 				ResolveDoorList();
 				facts.listedOut = doorRefsOut.contains(a_ref->GetFormID());
@@ -2830,13 +2938,14 @@ namespace WorldSync
 					++facts.scripts;
 					if (DoorShare::IsQuiet(a_name)) {
 						++facts.quietScripts;
+						saysOpen = saysOpen || DoorShare::SaysOpen(a_name);
 					} else {
 						others += others.empty() ? "" : ", ";
 						others += a_name;
 					}
 				});
 			}
-			const DoorShares shares{ .open = DoorShare::SharesOpen(facts), .polled = DoorShare::Polled(facts) };
+			const DoorShares shares{ .open = DoorShare::SharesOpen(facts), .polled = DoorShare::Polled(facts), .saysOpen = saysOpen && DoorShare::SharesOpen(facts) };
 			if (!shares.open && a_log) {
 				// Not a door: an activator's script, or a container's lid, a chair, a marker (by the base's type). A door
 				// only a quest stage opens is shared by that stage (ScriptDoors), not by its open state. A load door opens
@@ -2862,7 +2971,7 @@ namespace WorldSync
 			return SharesOf(a_ref, a_log).open;
 		}
 
-		// SharedGates::NOT_A_WAY and NEVER by the IDs this game has them under, once its data is loaded.
+		// SharedGates::NOT_A_WAY, NEVER and QUEST_OPENED by the IDs this game has them under, once its data is loaded.
 		void ResolveGateLists()
 		{
 			const auto handler = RE::TESDataHandler::GetSingleton();
@@ -2877,6 +2986,11 @@ namespace WorldSync
 			for (const auto& ref : SharedGates::NEVER) {
 				if (const auto id = handler->LookupFormID(ref.id, ref.file)) {
 					gateRefsOut.insert(id);
+				}
+			}
+			for (const auto& ref : SharedGates::QUEST_OPENED) {
+				if (const auto id = handler->LookupFormID(ref.id, ref.file)) {
+					gateRefsPolled.insert(id);
 				}
 			}
 		}
@@ -2939,6 +3053,12 @@ namespace WorldSync
 			}
 			gates.emplace(a_ref->GetFormID(), shared);
 			return shared;
+		}
+
+		// Whether a loaded reference is a gate a quest opens by itself, read by the doors' poll (SharedGates::QUEST_OPENED).
+		bool IsPolledGate(RE::TESObjectREFR* a_ref)
+		{
+			return a_ref && gateRefsPolled.contains(a_ref->GetFormID()) && IsSharedGate(a_ref);
 		}
 
 		// The script a shared gate runs by (SharedGates::RunningScript): the two-state script itself, or the one that
@@ -3044,6 +3164,113 @@ namespace WorldSync
 			return true;
 		}
 
+		// LairDoors' forms by the IDs this game has them under, once its data is loaded.
+		void ResolveLairDoors()
+		{
+			const auto handler = RE::TESDataHandler::GetSingleton();
+			if (!handler) {
+				return;
+			}
+			lairControlBase = handler->LookupFormID(LairDoors::CONTROL_BASE, LairDoors::PLUGIN);
+			lairQuest = handler->LookupFormID(LairDoors::LAIR_QUEST, LairDoors::PLUGIN);
+			lairStoryQuest = handler->LookupFormID(LairDoors::STORY_QUEST, LairDoors::PLUGIN);
+		}
+
+		// Whether a reference is a control of the Mechanist's lair doors (LairDoors).
+		bool IsLairControl(RE::TESObjectREFR* a_ref)
+		{
+			const auto base = a_ref && lairControlBase != 0 ? a_ref->GetObjectReference() : nullptr;
+			return base && base->GetFormID() == lairControlBase && IsShareableRef(a_ref->GetFormID());
+		}
+
+		struct LairControl
+		{
+			LairDoors::State state = LairDoors::State::kUnread;
+			bool             setsStages = true;  // unless its script says it doesn't
+		};
+
+		// What a loaded control's script says of it.
+		LairControl ReadLairControl(RE::TESObjectREFR* a_ref)
+		{
+			LairControl read;
+			const auto  object = Papyrus::BoundObject(a_ref, LairDoors::SCRIPT, false);
+			if (!object) {
+				return read;
+			}
+			// The link to the second control, held by the one that runs the doors while its cell is loaded.
+			const auto second = Papyrus::Variable(*object, "mySecondary");
+			const bool runsDoors = second && second->is<RE::BSScript::Object>() && static_cast<bool>(RE::BSScript::get<RE::BSScript::Object>(*second));
+			const auto current = object->currentState.c_str();
+			read.state = LairDoors::StateOf(current ? current : "", runsDoors);
+			const auto start = Papyrus::Variable(*object, "myStageToSet_GreenOnStart");
+			const auto done = Papyrus::Variable(*object, "myStageToSet_GreenOnDone");
+			if (start && done && start->is<std::int32_t>() && done->is<std::int32_t>()) {
+				read.setsStages = RE::BSScript::get<std::int32_t>(*start) >= 0 || RE::BSScript::get<std::int32_t>(*done) >= 0;
+			}
+			return read;
+		}
+
+		LairDoors::Quests ReadLairQuests()
+		{
+			LairDoors::Quests quests;
+			if (const auto lair = RE::TESForm::GetFormByID<RE::TESQuest>(lairQuest)) {
+				quests.lairRuns = (lair->data.flags & StageLog::QUEST_RUNNING) != 0;
+				quests.lairEntered = QuestStageLayout::IsStageDone(lair, LairDoors::LAIR_ENTERED);
+				quests.lairSealed = QuestStageLayout::IsStageDone(lair, LairDoors::LAIR_SEALED) || QuestStageLayout::IsStageDone(lair, LairDoors::LAIR_POWER_OUT);
+				quests.lairReleased = QuestStageLayout::IsStageDone(lair, LairDoors::LAIR_RELEASED);
+			}
+			if (const auto story = RE::TESForm::GetFormByID<RE::TESQuest>(lairStoryQuest)) {
+				quests.storyStarted = (story->data.flags & StageLog::QUEST_RUNNING) != 0 || !QuestStageLayout::Done(story).empty();
+				quests.storyReleased = QuestStageLayout::IsStageDone(story, LairDoors::STORY_RELEASED);
+			}
+			return quests;
+		}
+
+		// A friend's word that a lair control is open, made so by our own control's script (LairDoors::Decide). Kept
+		// waiting until ours is green, so a control asked in a fight or sealed by our own boss fight opens later.
+		bool TryApplyLairControl(RE::TESObjectREFR* a_ref, const Protocol::RefState& a_state)
+		{
+			if (a_state.open != Protocol::RefState::kYes || a_ref->IsDeleted()) {
+				return true;  // a control is never shut from another game
+			}
+			if (!a_ref->Get3D() || !a_ref->GetParentCell()) {
+				return false;
+			}
+			const auto now = Clock::now();
+			const auto control = ReadLairControl(a_ref);
+			const auto ruling = LairDoors::Decide(control.state, SharedGates::Settled(GateLoadedAt(a_state.refId), applyingSince, now), control.setsStages, ReadLairQuests(),
+				lairBook.AskedAt(a_state.refId), now);
+			if (ruling.step == LairDoors::Step::kDone) {
+				if (lairBook.AskedAt(a_state.refId)) {
+					++lairOpened;
+					++refStatesApplied;
+					REX::INFO("WorldSync: lair door control {:08X} is open here too", a_state.refId);
+				}
+				lairBook.Told(a_state.refId);
+				return true;
+			}
+			if (ruling.step == LairDoors::Step::kWait) {
+				const bool sealed = ruling.why == LairDoors::Why::kSealed;
+				if ((sealed || ruling.why == LairDoors::Why::kStory) && lairBook.NewWait(a_state.refId, ruling.why)) {
+					REX::INFO("WorldSync: lair door control {:08X} is open in another player's world and waits here ({})", a_state.refId,
+						sealed ? "our own boss fight has the doors shut" : "our game hasn't begun the quest it would move on");
+				}
+				return false;
+			}
+			// The lair holds the overlook's control back with forceBlinking until a scene is over. The way is open already
+			// for the friend. A blinking control then opens by its own timer, the next second nobody fights.
+			if (!Papyrus::CallMethod(a_ref, LairDoors::SCRIPT, "ForceBlinking", false, false)) {
+				return false;
+			}
+			if (control.state == LairDoors::State::kShut && !Papyrus::CallMethod(a_ref, LairDoors::SCRIPT, "ChangeState", false, RE::BSFixedString{ "GreenOn" }, true, false)) {
+				return false;
+			}
+			lairBook.Asked(a_state.refId, now);
+			++lairAsked;
+			REX::INFO("WorldSync: lair door control {:08X} asked to open (a robot opened it in another player's world)", a_state.refId);
+			return false;
+		}
+
 		// The shared open/lock state of a loaded reference (see DoorShare::Shared; either part may be
 		// unknown), or nullopt if it isn't loaded. A shared gate's open state is where its script is taking it. a_log: as OpensShared's.
 		std::optional<Protocol::RefState> ReadRefState(RE::TESObjectREFR* a_ref, bool a_log = true)
@@ -3112,6 +3339,10 @@ namespace WorldSync
 			// Ambush furniture, whose graph plays what the creature's exit played in the game that runs it (AmbushShare).
 			if (ref && IsAmbush(ref)) {
 				return TryApplyAmbush(ref, a_state);
+			}
+			// A control of the Mechanist's lair doors, asked through its script (LairDoors).
+			if (ref && IsLairControl(ref)) {
+				return TryApplyLairControl(ref, a_state);
 			}
 			const auto current = ReadRefState(ref);
 			if (!current) {
@@ -3232,6 +3463,23 @@ namespace WorldSync
 			}
 		}
 
+		// The STORY_LOCKS row of a door here, if it is one.
+		std::optional<std::size_t> StoryLockOf(std::uint32_t a_id)
+		{
+			for (std::size_t i = 0; i < storyLockRefs.size(); ++i) {
+				if (storyLockRefs[i] != 0 && storyLockRefs[i] == a_id) {
+					return i;
+				}
+			}
+			return std::nullopt;
+		}
+
+		bool SessionHasUnlocked(std::uint32_t a_id)
+		{
+			const auto known = refBook.Known(a_id);
+			return known && known->locked == Protocol::RefState::kNo;
+		}
+
 		// One look at a watched reference (DoorShare::OnLook): a change is reported, or held, or a polled door's first
 		// read taken as where it stands. False when it isn't to be watched any more (gone, or nothing of it is shared).
 		bool LookAt(std::uint32_t a_id, Watched& a_entry, Clock::time_point a_now, RE::PlayerCharacter* a_player)
@@ -3240,6 +3488,12 @@ namespace WorldSync
 			const auto state = ReadRefState(ref, !a_entry.quiet);
 			if (!state || !DoorShare::Says(*state)) {
 				return false;
+			}
+			// A door our own quest locks for the story: its lock is nobody's news, a press on it neither (LookAtStoryLocks).
+			if (StoryLockOf(a_id) && !ScriptDoors::StoryDoor::Shares(state->locked == Protocol::RefState::kYes, SessionHasUnlocked(a_id))) {
+				a_entry.used = false;
+				a_entry.held = false;
+				return true;
 			}
 			const bool blocker = IsBlocker(ref);
 			// A wall put back up is nothing to say: only its coming down is (BlockerShare::Opened).
@@ -3255,6 +3509,12 @@ namespace WorldSync
 				}
 				return true;
 			}
+			// A gate the poll reads: only its opening is news (SharedGates::KeptUnsaid).
+			const bool polledGate = a_entry.quiet && IsPolledGate(ref);
+			if (polledGate && SharedGates::KeptUnsaid(a_entry.quiet, state->open == Protocol::RefState::kYes, a_entry.held, pendingRefStates.contains(a_id))) {
+				a_entry.lastSent = *state;
+				return true;
+			}
 			// The same state is no news whoever said it: one we took from a friend names them, ours doesn't. A change
 			// is reported from near enough for a friend to take it (they refuse a report from a player far from the
 			// thing), else kept for when we are; and no more often than DoorShare::Pace lets it.
@@ -3263,9 +3523,16 @@ namespace WorldSync
 			look.seen = a_entry.lastSent.refId != 0;
 			look.changed = blocker ? BlockerShare::Opened(*state, a_entry.lastSent) : !state->SameState(a_entry.lastSent);
 			look.used = a_entry.used && !blocker;
+			look.locked = state->locked == Protocol::RefState::kYes;
 			look.near = a_player && a_player->GetParentCell() &&
 			            a_player->data.location.GetDistance(ref->data.location) <= (IsSharedGate(ref) ? SharedGates::REPORT_REACH : DoorShare::REPORT_REACH);
 			look.pending = pendingRefStates.contains(a_id);
+			// Found open as we first read it, and the session hasn't it so: said all the same, for the friend it is shut
+			// for (DoorShare::QuietScript::saysOpen).
+			if (!look.seen && !blocker && state->open == Protocol::RefState::kYes && SharesOf(ref, false).saysOpen) {
+				const auto known = refBook.Known(a_id);
+				look.seen = look.changed = !known || known->open != Protocol::RefState::kYes;
+			}
 			look.paced = !a_entry.pace.May(a_now);
 			const auto said = DoorShare::OnLook(look);
 			if (DoorShare::OursSupersedes(said)) {
@@ -3274,24 +3541,39 @@ namespace WorldSync
 			switch (said) {
 			case DoorShare::Look::kBaseline:
 				a_entry.lastSent = *state;  // where it stands: a save's door, or the session's
+				if (look.locked) {
+					a_entry.held = false;
+					if (std::exchange(a_entry.used, false)) {
+						++pressesUnsaid;
+						if (pressesUnsaidLogged.size() < 64 && pressesUnsaidLogged.insert(a_id).second) {
+							REX::INFO("WorldSync: {:08X} stays locked after our player tried it: not said to the others", a_id);
+						}
+					}
+				}
 				break;
 			case DoorShare::Look::kHold:
 				if (!std::exchange(a_entry.held, true)) {
 					++(look.near ? reportsPaced : reportsHeld);
 				}
 				break;
-			case DoorShare::Look::kSend:
+			case DoorShare::Look::kSend: {
+				Protocol::RefState report = *state;
+				report.mark = DoorShare::MarkOf(a_entry.lastSent, *state);
+				wentBackLocks.Drop(a_id);
 				a_entry.lastSent = *state;
 				a_entry.held = false;
 				a_entry.used = false;
 				a_entry.pace.Spend(a_now);
 				refBook.Sent(*state);
-				Queue(Protocol::Encode(*state, Protocol::MessageType::kReportRefState));
+				Queue(Protocol::Encode(report, Protocol::MessageType::kReportRefState));
 				if (blocker) {
 					++blockersReported;
 					REX::INFO("WorldSync: invisible wall {:08X} is down here; said to the others", a_id);
+				} else if (polledGate) {
+					REX::INFO("WorldSync: gate {:08X} is open here, by this game's quest; said to the others", a_id);
 				}
 				break;
+			}
 			case DoorShare::Look::kNothing:
 				if (!look.changed) {
 					a_entry.held = false;  // what was held went back: nothing to say
@@ -3299,6 +3581,47 @@ namespace WorldSync
 				break;
 			}
 			return true;
+		}
+
+		// Reads the loaded lair controls twice a second. One that is open here and not said yet goes to the others.
+		void LookAtLairControls(Clock::time_point a_now)
+		{
+			if (lairControls.empty() || a_now < nextLairLook || !CanApply()) {
+				return;
+			}
+			nextLairLook = a_now + DoorShare::POLL_INTERVAL;
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const bool ended = LairDoors::EndedElsewhere(ReadLairQuests());
+			for (auto it = lairControls.begin(); it != lairControls.end();) {
+				const auto id = *it;
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(id);
+				if (!ref || ref->IsDeleted() || !ref->Get3D() || !ref->GetParentCell()) {
+					it = lairControls.erase(it);  // found again as it loads
+					continue;
+				}
+				++it;
+				if (!SharedGates::Settled(GateLoadedAt(id), applyingSince, a_now)) {
+					continue;
+				}
+				const auto control = ReadLairControl(ref).state;
+				if (ended && control == LairDoors::State::kShut && !pendingRefStates.contains(id)) {
+					pendingRefStates[id] = Protocol::RefState{ id, Protocol::RefState::kYes };  // tried within SWEEP_INTERVAL
+				}
+				if (!lairBook.News(id, control, pendingRefStates.contains(id))) {
+					continue;
+				}
+				if (!player || player->GetParentCell() != ref->GetParentCell() || player->data.location.GetDistance(ref->data.location) > LairDoors::REPORT_REACH) {
+					continue;  // too far for a friend to take our word, so said when we are near
+				}
+				Protocol::RefState state{ id };
+				state.open = Protocol::RefState::kYes;
+				refBook.Sent(state);
+				refusedStates.Settled(id);
+				Queue(Protocol::Encode(state, Protocol::MessageType::kReportRefState));
+				lairBook.Told(id);
+				++lairSaid;
+				REX::INFO("WorldSync: lair door control {:08X} is open here; said to the others", id);
+			}
 		}
 
 		// One loaded door in the poll's sweep: a plain one is put on watch quietly (its first read is where it stands)
@@ -3326,7 +3649,7 @@ namespace WorldSync
 					forget();
 					return;
 				}
-			} else if (!ref || ref->IsDeleted() || !ref->Get3D() || !ref->GetParentCell() || !SharesOf(ref, false).polled) {
+			} else if (!ref || ref->IsDeleted() || !ref->Get3D() || !ref->GetParentCell() || !(SharesOf(ref, false).polled || IsPolledGate(ref))) {
 				forget();
 				return;
 			}
@@ -3397,7 +3720,7 @@ namespace WorldSync
 				doorWalk.Skip(a_now);
 				return;
 			}
-			std::vector<std::uint32_t> doors;
+			std::vector<std::uint32_t> doors, controls;
 			std::size_t                total = 0, read = 0;
 			{
 				RE::BSAutoLock l{ cell->spinLock };
@@ -3410,10 +3733,15 @@ namespace WorldSync
 						doors.push_back(ref->GetFormID());
 					} else if (base && BlockerShare::Polled(BlockerShare::IsBlockerBase(base->GetFormID()), IsShareableRef(ref->GetFormID()), ref->IsDisabled(), ref->Get3D() != nullptr, ref->IsDeleted())) {
 						doors.push_back(ref->GetFormID());  // an invisible wall that stands (BlockerShare)
+					} else if (base && gateRefsPolled.contains(ref->GetFormID()) && !ref->IsDeleted() && ref->Get3D()) {
+						doors.push_back(ref->GetFormID());  // a gate a quest opens by itself (SharedGates::QUEST_OPENED)
+					} else if (base && IsLairControl(ref) && !ref->IsDeleted() && ref->Get3D()) {
+						controls.push_back(ref->GetFormID());  // read by LookAtLairControls
 					}
 				}
 			}
 			doorWalk.Read(read, total, a_now);
+			lairControls.insert(controls.begin(), controls.end());
 			for (const auto id : doors) {
 				if (const auto it = opensShared.find(id); it != opensShared.end() && !it->second.polled) {
 					continue;
@@ -3853,6 +4181,74 @@ namespace WorldSync
 				scriptDoorRefs.push_back(quest ? handler->LookupFormID(door.door, door.file) : 0);
 				scriptDoorEffects.push_back(quest && door.effect != 0 ? handler->LookupFormID(door.effect, door.file) : 0);
 			}
+			for (std::size_t i = 0; i < ScriptDoors::STORY_LOCKS.size(); ++i) {
+				const auto& row = ScriptDoors::STORY_LOCKS[i];
+				const auto  quest = handler->LookupForm<RE::TESQuest>(row.quest, row.file);
+				storyLockQuests[i] = quest ? quest->GetFormID() : 0;
+				storyLockRefs[i] = quest ? handler->LookupFormID(row.door, row.file) : 0;
+			}
+		}
+
+		// Starts the quest whose stage opens a door, for a friend's stage, where it never ran (ScriptDoors::Door::starts).
+		void StartDoorQuest(std::size_t a_door, RE::TESQuest* a_quest)
+		{
+			const auto& door = ScriptDoors::DOORS[a_door];
+			const auto  result = QuestStart::Start(a_quest);
+			if (result.wait) {
+				scriptDoors.StartAgain(a_door);
+				return;
+			}
+			if (!result.started) {
+				REX::WARN("WorldSync: {:08X} isn't started for {}: {}", a_quest->GetFormID(), door.what, result.why);
+				return;
+			}
+			REX::INFO("WorldSync: {:08X} never ran here; started for {}, {} in another player's game", a_quest->GetFormID(), door.what, door.state);
+		}
+
+		// The doors a quest's start locks until its scene opens them (ScriptDoors::STORY_LOCKS): one open here is told, and our
+		// own lock comes off one that is open in another player's game.
+		void LookAtStoryLocks(Clock::time_point a_now)
+		{
+			for (std::size_t i = 0; i < storyLockRefs.size(); ++i) {
+				const auto  id = storyLockRefs[i];
+				const auto& row = ScriptDoors::STORY_LOCKS[i];
+				const auto  ref = id != 0 ? SaveGuard::LookUp<RE::TESObjectREFR>(id) : nullptr;
+				const auto  quest = id != 0 ? RE::TESForm::GetFormByID<RE::TESQuest>(storyLockQuests[i]) : nullptr;
+				const auto  lock = ref && !ref->IsDeleted() ? ref->GetLock() : nullptr;
+				if (!lock || !quest) {
+					continue;
+				}
+				const auto              state = ReadRefState(ref, false);
+				ScriptDoors::StoryDoor::Look look;
+				look.loaded = state.has_value() && ref->GetParentCell() && !pendingRefStates.contains(id);
+				look.locked = (lock->flags & std::to_underlying(RE::REFR_LOCK::Flags::kLocked)) != 0;
+				look.open = state && state->open == Protocol::RefState::kYes;
+				look.passed = std::ranges::any_of(row.opened, [&](std::uint16_t a_stage) { return QuestStageLayout::IsStageDone(quest, a_stage); });
+				look.sessionUnlocked = SessionHasUnlocked(id);
+				switch (storyDoors[i].See(look, a_now)) {
+				case ScriptDoors::StoryDoor::Do::kTell: {
+					Protocol::RefState told = *state;
+					told.locked = Protocol::RefState::kNo;
+					refBook.Sent(told);
+					refusedStates.Settled(id);
+					if (const auto it = watched.find(id); it != watched.end()) {
+						it->second.lastSent = told;
+						it->second.held = false;
+					}
+					Queue(Protocol::Encode(told, Protocol::MessageType::kReportRefState));
+					REX::INFO("WorldSync: {} ({:08X}) is unlocked here; said to the others", row.what, id);
+					break;
+				}
+				case ScriptDoors::StoryDoor::Do::kUnlock:
+					lock->SetLocked(false);
+					ref->AddLockChange();
+					++refStatesApplied;
+					REX::INFO("WorldSync: {} ({:08X}) was locked here by its quest; unlocked, as it is in another player's game", row.what, id);
+					break;
+				case ScriptDoors::StoryDoor::Do::kNothing:
+					break;
+				}
+			}
 		}
 
 		// Looks at the doors only a quest stage opens, and the Prydwen (ScriptDoors), twice a second: one our player
@@ -3873,6 +4269,9 @@ namespace WorldSync
 				scriptDoors.ReportOpen();
 			}
 			const bool canApply = CanApply() && !GameStop::Now();  // a menu pauses scripts
+			if (canApply) {
+				LookAtStoryLocks(a_now);
+			}
 			for (std::size_t i = 0; i < scriptDoorQuests.size(); ++i) {
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(scriptDoorQuests[i]);
 				if (!quest) {
@@ -3883,6 +4282,11 @@ namespace WorldSync
 				ScriptDoors::Look look;
 				look.running = (quest->data.flags & StageLog::QUEST_RUNNING) != 0;
 				look.done = QuestStageLayout::IsStageDone(quest, door.stage);
+				if (door.starts && !look.done && scriptDoors.Pending(i)) {
+					// One just started runs once its scripts are ready (QuestStart::InitPending). Never one that ran before.
+					look.running = look.running && !QuestStart::InitPending(quest);
+					look.canStart = QuestStageLayout::DigestOf(quest).count == 0 && QuestStart::Judge(quest) == QuestStartRules::Verdict::kStart;
+				}
 				look.doorLoaded = ref && !ref->IsDeleted() && !ref->IsDisabled() && ref->Get3D() && ref->GetParentCell();
 				look.canApply = canApply;
 				// Our own game on its way to the stage (the flyover effect enabled: its script plays the flight once its 3D loads, indoors too, and sets the stage itself).
@@ -3893,6 +4297,9 @@ namespace WorldSync
 					Queue(Protocol::Encode(Protocol::QuestStage{ quest->GetFormID(), door.stage }, Protocol::MessageType::kReportQuestStage));
 					++scriptDoorsSent;
 					REX::INFO("WorldSync: {} is {} here ({:08X} stage {}); shared", door.what, door.state, quest->GetFormID(), door.stage);
+					break;
+				case ScriptDoors::Act::kStart:
+					StartDoorQuest(i, quest);
 					break;
 				case ScriptDoors::Act::kSet:
 					// Through the console, as QuestSync sets a friend's stage: the stage's script runs as it did for them.
@@ -3984,6 +4391,38 @@ namespace WorldSync
 			}
 		}
 
+		// The locks the session went back to, twice a second.
+		void LookAtWentBack(Clock::time_point a_now)
+		{
+			if (wentBackLocks.Empty() || a_now < nextWentBackLook) {
+				return;
+			}
+			nextWentBackLook = a_now + DoorShare::POLL_INTERVAL;
+			const auto due = wentBackLocks.Due([&](std::uint32_t a_id) {
+				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_id);
+				const auto cell = ref ? ref->GetParentCell() : nullptr;
+				const auto base = ref ? ref->GetObjectReference() : nullptr;
+				const auto state = ReadRefState(ref, false);
+				return WentBack::Locks::Look{ .here = state && cell && cell->IsAttached(),
+					.door = base && base->Is(RE::ENUM_FORM_ID::kDOOR),
+					.open = state && state->open == Protocol::RefState::kYes,
+					.settled = a_now - applyingSince >= DoorShare::LOAD_SETTLE };
+			});
+			for (const auto& state : due) {
+				(void)TryApplyRefState(state, true);  // (here: nothing to wait for)
+				const auto now = ReadRefState(SaveGuard::LookUp<RE::TESObjectREFR>(state.refId), false);
+				// What it reads now is where it stands, no change of ours to tell.
+				if (const auto it = watched.find(state.refId); it != watched.end() && now) {
+					it->second.lastSent = *now;
+					it->second.held = false;
+					it->second.used = false;
+				}
+				const bool on = now && now->locked == Protocol::RefState::kYes;
+				wentBackLocked += on;
+				REX::INFO("WorldSync: {:08X} {} (the session went back to before it was opened)", state.refId, on ? "is locked again" : "stays unlocked: our player couldn't open it again, or it has no lock here");
+			}
+		}
+
 		// Every reference something waits for.
 		std::vector<std::uint32_t> WaitingIds()
 		{
@@ -4072,6 +4511,7 @@ namespace WorldSync
 		FindVendorChests();
 		ResolveScriptDoors();
 		ResolveGateLists();
+		ResolveLairDoors();
 	}
 
 	void OnWelcome(bool a_friendlyFire, bool a_perPlayerLoot, std::uint32_t a_hostId)
@@ -4081,6 +4521,7 @@ namespace WorldSync
 		EventTap::OnWelcome();  // our hit sink is first again if a plugin moved it, and the other sinks on the sources are listed once
 		reports.Host(a_hostId);     // with a shared story, the host's game speaks for the story (DeathReports::Book::Live)
 		dead.Expect(Clock::now());  // the session's world state follows the welcome
+		lairBook.OnWelcome();       // this session's server may lack what we said before it
 		heldDamage.Clear();         // what was held was for the session we were in before (its server answers those hits for us as we leave it)
 	}
 
@@ -4092,6 +4533,11 @@ namespace WorldSync
 	void OnSessionLeft()
 	{
 		lootRule.OnSessionLeft();
+	}
+
+	bool OnFriendlyFire(bool a_on)
+	{
+		return friendlyFire.exchange(a_on) != a_on;
 	}
 
 	bool FriendlyFire()
@@ -4129,6 +4575,16 @@ namespace WorldSync
 		return loot.Listing(a_container, engine);
 	}
 
+	void CorrectStorage(const Protocol::ContainerChange& a_change)
+	{
+		loot.Correct(a_change, engine);
+	}
+
+	Protocol::PileDone StorageDone()
+	{
+		return loot.PileDone(engine);
+	}
+
 	void QueueEvent(std::vector<std::uint8_t> a_packet)
 	{
 		Queue(std::move(a_packet));
@@ -4162,11 +4618,16 @@ namespace WorldSync
 			if (!IsShareableRef(a_state.refId)) {
 				return;
 			}
+			const bool storyLock = StoryLockOf(a_state.refId).has_value();
+			if (storyLock && !ScriptDoors::TakesStoryLock(a_state)) {
+				return;  // a lock their own quest put there, or an older game's word: ours is our quest's
+			}
 			// A live report (one that names its reporter) counts only when they are near the thing, if the
 			// thing is here to measure against: a lock changed from across the map is a mistake or mischief.
 			// A world state names nobody and is taken as it is. A refused report is kept and offered again for a
 			// while (DoorShare::Refused): the server kept it, so nothing else would bring it here before a world state.
-			if (a_state.playerId != 0) {
+			// (A story's door that is open for one is open for all, wherever they went since.)
+			if (a_state.playerId != 0 && !storyLock) {
 				const auto ref = SaveGuard::LookUp<RE::TESObjectREFR>(a_state.refId);
 				if (ref && ref->Get3D()) {
 					// Near the thing means in its own cell (a multi-room interior's doors are in the cell the thing is in, which
@@ -4177,14 +4638,17 @@ namespace WorldSync
 					const auto  senderAt = thingCell ? RemotePlayers::PositionIn(a_state.playerId, thingCell, &why) : RemotePlayers::PositionOf(a_state.playerId);
 					// A gate's terminal can be down the corridor. An ambush's creature runs in their game wherever they stand
 					// in its loaded cells (AmbushShare::REACH).
-					const auto  reach = IsSharedGate(ref) ? SharedGates::REACH : IsAmbush(ref) ? AmbushShare::REACH : ACTIVATION_REACH;
-					if (!senderAt || senderAt->GetDistance(ref->data.location) > reach) {
+					const auto  reach = IsSharedGate(ref) ? SharedGates::REACH : IsAmbush(ref) ? AmbushShare::REACH : IsLairControl(ref) ? LairDoors::REACH : ACTIVATION_REACH;
+					// A door on a lift's car rides with it (LiftRules::Apart).
+					const auto  at = [](const RE::NiPoint3& a_point) { return LiftRules::At{ a_point.x, a_point.y, a_point.z }; };
+					const float apart = senderAt ? LiftRules::Apart(at(*senderAt), at(ref->data.location), at(ref->Get3D()->world.translate)) : 0.0f;
+					if (!senderAt || apart > reach) {
 						refusedStates.Keep(a_state, Clock::now());
 						if (!a_retry) {
 							++refStatesRefused;
 							REX::INFO("WorldSync: {:08X} (cell {:08X}) state from player {} refused: they are {} away; offered again for {} s", a_state.refId,
 								thingCell ? thingCell->GetFormID() : 0, a_state.playerId,
-								senderAt ? std::format("{:.0f}", senderAt->GetDistance(ref->data.location)) : std::format("nowhere known ({})", why.empty() ? "no cell to compare with" : why),
+								senderAt ? std::format("{:.0f}", apart) : std::format("nowhere known ({})", why.empty() ? "no cell to compare with" : why),
 								std::chrono::duration_cast<std::chrono::seconds>(DoorShare::Refused::KEEP).count());
 						}
 						return;
@@ -4197,10 +4661,30 @@ namespace WorldSync
 				REX::INFO("WorldSync: {:08X} state from player {} refused before, taken now: their stand-in is near", a_state.refId, a_state.playerId);
 			}
 			refusedStates.Settled(a_state.refId);
+			// Unlocked here and not said yet: their older lock doesn't undo it (a state of theirs still to be applied is no unlock of ours).
+			if (const auto it = watched.find(a_state.refId); it != watched.end() && !pendingRefStates.contains(a_state.refId)) {
+				const auto ours = ReadRefState(SaveGuard::LookUp<RE::TESObjectREFR>(a_state.refId), !it->second.quiet);
+				if (ours && DoorShare::KeepsOurUnlock(it->second.lastSent, *ours, a_state)) {
+					++unlocksKept;
+					if (unlocksKeptLogged.size() < 64 && unlocksKeptLogged.insert(a_state.refId).second) {
+						REX::INFO("WorldSync: {:08X} not locked by {}'s word: it was unlocked here since, which is said once our player is near it", a_state.refId,
+							a_state.playerId != 0 ? std::format("player {}", a_state.playerId) : "the session");
+					}
+					return;
+				}
+			}
 			// A world state repeats what we know each time it comes: only news is applied (DoorShare::Book).
 			if (!refBook.Take(a_state)) {
 				return;
 			}
+			// The session went back to before this lock was opened: put on by its own rules (LookAtWentBack), as a door could shut
+			// our player in. Our watcher's book of it stays until then, so its being open is no news of ours.
+			if (a_state.mark == Protocol::RefState::kWentBack) {
+				pendingRefStates.erase(a_state.refId);
+				wentBackLocks.Told(a_state);
+				return;
+			}
+			wentBackLocks.Drop(a_state.refId);
 			// So our own watcher doesn't report this change back, nor what the state leaves out (DoorShare::Heard).
 			if (const auto it = watched.find(a_state.refId); it != watched.end()) {
 				const auto                ours = ReadRefState(SaveGuard::LookUp<RE::TESObjectREFR>(a_state.refId), !it->second.quiet);
@@ -4287,7 +4771,7 @@ namespace WorldSync
 		return a_actor ? StartWaitingFor(a_actor) : nullptr;
 	}
 
-	void ApplyRemoteActivation(std::uint32_t a_refId, std::uint32_t a_playerId)
+	void ApplyRemoteActivation(std::uint32_t a_refId, std::uint32_t a_playerId, Protocol::LiftFloor a_floor)
 	{
 		if (!InWorld() || Story::InOpening() || !IsShareableRef(a_refId)) {
 			return;
@@ -4297,8 +4781,8 @@ namespace WorldSync
 			return;  // not where we are: whatever it drives reaches us as a door state, or not at all
 		}
 		const auto base = ref->GetObjectReference();
-		if (!base || !base->Is(RE::ENUM_FORM_ID::kACTI)) {
-			return;
+		if (!base || (!base->Is(RE::ENUM_FORM_ID::kACTI) && (!base->Is(RE::ENUM_FORM_ID::kDOOR) || a_floor == Protocol::LiftFloor::kNone))) {
+			return;  // a door only as what calls a lift
 		}
 		// A shared gate pressed by hand: its state follows (SharedGates), where a replayed press would toggle it, the
 		// wrong way if ours and theirs disagree.
@@ -4315,7 +4799,17 @@ namespace WorldSync
 		// Only a press by someone standing at the thing: a report naming a far-away activator (or
 		// from a player we know nothing about) would run its script here on their say-so.
 		const auto senderAt = RemotePlayers::PositionOf(a_playerId);
-		if (!senderAt || senderAt->GetDistance(ref->data.location) > ACTIVATION_REACH) {
+		const auto at = [](const RE::NiPoint3& a_point) { return LiftRules::At{ a_point.x, a_point.y, a_point.z }; };
+		if (!senderAt || !LiftRules::PressedBeside(at(*senderAt), at(ref->data.location), at(ref->Get3D()->world.translate), a_floor != Protocol::LiftFloor::kNone, ACTIVATION_REACH)) {
+			++activationsRefused;
+			return;
+		}
+		// A lift goes to the floor theirs went to (Lifts), and a load elevator's own panel never takes our player along from afar.
+		if (Lifts::TakePress(*ref, a_playerId, a_floor)) {
+			++activationsApplied;
+			return;
+		}
+		if (base->Is(RE::ENUM_FORM_ID::kDOOR) || Lifts::TakesUsAway(*ref)) {
 			++activationsRefused;
 			return;
 		}
@@ -4382,7 +4876,7 @@ namespace WorldSync
 		}
 		REX::INFO("WorldSync: session state: {} dead, {} container changes from #{}, {} pickups, {} doors, {} quest stages",
 			a_state.deadActors.size(), a_state.containerChanges.size(), a_state.containerFirstIndex, a_state.pickedUp.size(),
-			a_state.refStates.size(), a_state.questStages.size());
+			a_state.refStates.size(), std::ranges::count_if(a_state.questStages, [](const Protocol::QuestStage& a_stage) { return !QuestTally::IsMarkNumber(a_stage.stage); }));
 		NoticeHistory();
 	}
 
@@ -4777,6 +5271,7 @@ namespace WorldSync
 	{
 		MainThread::Assert("WorldSync::Frame");
 		PutBackLandedProtections(Clock::now());  // first: a kill the last frame's task queue landed
+		Lifts::Frame();
 		CopyWatch::Frame();
 		std::vector<std::uint32_t> newDeaths;
 		std::vector<std::pair<std::uint32_t, bool>> newLoads;
@@ -4789,6 +5284,7 @@ namespace WorldSync
 		std::vector<std::uint32_t> newHarvests;
 		std::vector<StandInHit> newStandInHits;
 		std::vector<Activation>    newActivations;
+		std::uint32_t              newPress = 0;
 		std::vector<Activation>    newNpcDoors;
 		std::vector<Move>          newMoves;
 		std::vector<Move>          newScripted;
@@ -4810,6 +5306,7 @@ namespace WorldSync
 			newHarvests.swap(harvestInbox);
 			newStandInHits.swap(standInHits);
 			newActivations.swap(activateInbox);
+			newPress = std::exchange(pressedInbox, 0);
 			newNpcDoors.swap(npcDoorInbox);
 			newMoves.swap(lootInbox);
 			newScripted.swap(scriptedInbox);
@@ -4908,16 +5405,21 @@ namespace WorldSync
 			}
 		}
 		unrunBlows.Expire(Clock::now());
+		if (newPress != 0) {
+			Dialogue::OnActivated(newPress);
+		}
 		for (const auto& activation : newActivations) {
 			NpcSync::OnLocalInteraction(activation.ref);
 			NpcSync::OnActivated(activation.ref);
-			Dialogue::OnActivated(activation.ref);
 			Traps::OnPlayerActivated(activation.ref);  // a mine gone a moment later was picked up
 			// A button, switch or lever: the others press it too, so what it drives happens in their games. Not a trap: its
 			// state is shared (Traps), and a press replayed by our stand-in would disarm theirs and give their player the XP.
 			const auto base = RE::TESForm::GetFormByID(activation.base);
-			if (base && base->Is(RE::ENUM_FORM_ID::kACTI) && !Traps::IsTrap(SaveGuard::LookUp<RE::TESObjectREFR>(activation.ref))) {
-				Queue(Protocol::Encode(Protocol::Activation{ 0, activation.ref }, Protocol::MessageType::kReportActivation));
+			// A lift's button says which floor its lift goes to, and so does a lift's outer door, the only door that goes this way.
+			const auto ref = base && (base->Is(RE::ENUM_FORM_ID::kACTI) || base->Is(RE::ENUM_FORM_ID::kDOOR)) ? SaveGuard::LookUp<RE::TESObjectREFR>(activation.ref) : nullptr;
+			const auto floor = ref ? Lifts::OurPress(*ref) : Protocol::LiftFloor::kNone;
+			if (base && (base->Is(RE::ENUM_FORM_ID::kACTI) ? !Traps::IsTrap(ref) : floor != Protocol::LiftFloor::kNone)) {
+				Queue(Protocol::Encode(Protocol::Activation{ .refId = activation.ref, .floor = floor }, Protocol::MessageType::kReportActivation));
 				++activationsSent;
 			}
 		}
@@ -4937,11 +5439,13 @@ namespace WorldSync
 			}
 			// An explosion that goes off in their game too, and the fire a throw leaves there, hurt them there
 			// (CopyHealth::PassedToStandIn).
-			auto blow = hit.blow;
+			auto          blow = hit.blow;
+			std::uint32_t keptBlast = 0;  // the explosion, known to have gone off here alone (Protocol::PlayerHit::blast)
 			if (blow.explosion) {
 				const auto standIn = SaveGuard::LookUp<RE::TESObjectREFR>(hit.actor);
 				const auto seen = standIn ? WeaponFire::BlastAt(standIn, hit.sourceRef) : std::nullopt;
 				blow.blastThere = seen && RemoteEdits::DealtThere(*seen);
+				keptBlast = RemoteEdits::KeptAlone(seen, hit.sourceRef) ? hit.sourceRef : 0;
 			}
 			if (!CopyHealth::PassedToStandIn(blow)) {
 				++standInBlowsThere;
@@ -4958,7 +5462,15 @@ namespace WorldSync
 				// Our own hit on their stand-in comes to the hit event before the shooter's difficulty multipliers (the
 				// ones group difficulty divides, GroupHits): sent as it is, friendly fire is as the game makes it
 				// whatever the rule (seen on the rig, 2026-11-10: a back-multiplier here made it three times stronger).
-				Queue(Protocol::Encode(Protocol::PlayerHit{ playerId, hit.damage, hit.byPlayer, attacker }, Protocol::MessageType::kPlayerHit));
+				Protocol::PlayerHit out{ playerId, hit.damage, hit.byPlayer, attacker };
+				out.kind = hit.kind;
+				out.weapon = hit.weapon;
+				out.explosion = hit.explosionBase;
+				out.rawDamage = hit.rawDamage;
+				out.attack = hit.attack;
+				out.flags = hit.flags;
+				out.blast = hit.kind == Protocol::HitKind::kExplosion ? keptBlast : 0;
+				Queue(Protocol::Encode(out, Protocol::MessageType::kPlayerHit));
 			}
 		}
 
@@ -4976,6 +5488,7 @@ namespace WorldSync
 			OfferRefState(state, CanApply(), true);  // a friend's door refused as it came: their stand-in may be near now
 		}
 		WatchRefStates(now, newActivations);
+		LookAtLairControls(now);
 		LookAtScriptDoors(now, a_hosting);
 		// Container changes that came before one we still lack, with nothing arriving for a while: the
 		// server is asked again (the answer to the last request may have been refused, or never come), and
@@ -5018,6 +5531,9 @@ namespace WorldSync
 			const auto base = ref ? ref->GetObjectReference() : nullptr;
 			if (base && base->Is(RE::ENUM_FORM_ID::kACTI)) {
 				gateLoads[id] = now;
+				if (IsLairControl(ref)) {
+					lairControls.insert(id);
+				}
 			} else if (base && base->Is(RE::ENUM_FORM_ID::kFURN)) {
 				if (IsAmbush(ref)) {
 					ambushLoads[id] = now;
@@ -5050,6 +5566,7 @@ namespace WorldSync
 		}
 		if (inWorld) {
 			LookAtStartHolds(now);
+			LookAtWentBack(now);
 		}
 		if (inWorld && anyWaiting) {
 			retryUs = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - started).count();
@@ -5112,7 +5629,7 @@ namespace WorldSync
 
 	void Unsent(std::span<const std::uint8_t> a_packet)
 	{
-		if (a_packet.empty() || a_packet[0] != static_cast<std::uint8_t>(Protocol::MessageType::kReportContainer)) {
+		if (Protocol::PeekType(a_packet) != Protocol::MessageType::kReportContainer) {
 			return;
 		}
 		if (const auto change = Protocol::DecodeContainerChange(a_packet); change && Protocol::IsBuiltHolder(*change)) {
@@ -5123,7 +5640,7 @@ namespace WorldSync
 
 	void Sent(std::span<const std::uint8_t> a_packet)
 	{
-		if (a_packet.empty() || a_packet[0] != static_cast<std::uint8_t>(Protocol::MessageType::kReportContainer)) {
+		if (Protocol::PeekType(a_packet) != Protocol::MessageType::kReportContainer) {
 			return;
 		}
 		if (const auto change = Protocol::DecodeContainerChange(a_packet)) {
@@ -5194,8 +5711,14 @@ namespace WorldSync
 		return std::exchange(outgoing, {});
 	}
 
+	bool TakeStoryBodyLeft()
+	{
+		return std::exchange(storyBodyLeft, false);
+	}
+
 	void Reset()
 	{
+		Lifts::Reset();
 		EventTap::OnSessionEnd();  // the sinks on the sources are listed again in the next session
 		// No lift waits past the session (KillNamingNoKiller). After a load (its thread) none is left: Session put them back
 		// before it, in the world they name.
@@ -5206,6 +5729,10 @@ namespace WorldSync
 			StartHolds::Forget();
 			(void)protectionLifts.TakeAll();
 		}
+		if (dead.Size() != 0) {
+			deadBefore = dead.All();
+		}
+		storyBodyLeft = false;
 		dead.Reset(Clock::now());
 		raises.Clear();
 		standUps.Clear();
@@ -5238,6 +5765,8 @@ namespace WorldSync
 		recentActivations.clear();
 		watched.clear();
 		pendingRefStates.clear();
+		wentBackLocks.Clear();
+		nextWentBackLook = {};
 		refBook.Clear();
 		refusedStates.Clear();
 		opensShared.clear();
@@ -5245,7 +5774,12 @@ namespace WorldSync
 		gates.clear();
 		gateScripts.clear();
 		gatesApplied.Clear();
+		lairBook.Clear();  // lairControls is kept, as loadedDoors is
+		nextLairLook = {};
 		scriptDoors.Clear();
+		for (auto& door : storyDoors) {
+			door.Clear();
+		}
 		scriptDoorsReported = false;
 		nextDoorLook = {};
 		nextDoorPoll = {};  // loadedDoors is kept: the doors still loaded fire no new load event, and the rest are dropped when read
@@ -5262,6 +5796,7 @@ namespace WorldSync
 		harvestInbox.clear();
 		standInHits.clear();
 		activateInbox.clear();
+		pressedInbox = 0;
 		npcDoorInbox.clear();
 		deathInbox.clear();
 		killInbox.clear();
@@ -5342,10 +5877,11 @@ namespace WorldSync
 			   dead.Revived(), dead.Corrected(), killsRetried, killsAgain, killsGivenUp, killGhostWaits, protectionsLifted, protectionsKept, dead.Settled(Clock::now()), counts.strays, counts.skips, counts.skipped, downNotDead, essentialHolds, healthShare.Shared(), healthShare.Firsts(), healthDropped, damageReported, damageApplied, damageIgnored,
 			   heldDamage.Size(), damageLate, heldDamage.Expired(), damageDropped, damageAnswered, damageRefusedHere, damageAnsweredInPause, scriptDoorsSent, scriptDoorsSet, scriptDoorsGaveUp,
 			   scriptDoors.PendingCount(), gatesSet, gateReportsHeld, gatePressesLeft, gatesApplied.Size(), npcDoorsWatched) +
-		       std::format(" polledDoors={}/{} doorsFound={}/{} reportsHeld={} reportsPaced={} doorPollUs={}/{} doorBudgetHits={}", doorsPolled, loadedDoors.size(), doorsFound, doorWalk.Passes(), reportsHeld, reportsPaced, doorPollUs, doorPollUsMax, doorBudgetHits) +
+		       std::format(" polledDoors={}/{} doorsFound={}/{} reportsHeld={} reportsPaced={} unlocksKept={} pressesUnsaid={} wentBackLocks={}/{} doorPollUs={}/{} doorBudgetHits={}", doorsPolled, loadedDoors.size(), doorsFound, doorWalk.Passes(), reportsHeld, reportsPaced, unlocksKept, pressesUnsaid, wentBackLocked, wentBackLocks.Size(), doorPollUs, doorPollUsMax, doorBudgetHits) +
 		       std::format(" deathsNotTaken={} copiesRaised={}/{}/{} raisesHeld={}/{} ashRaised={} healthRestored={}", dead.NotTaken(), raises.Raised(), raises.GaveUp(), raisesLeft, raises.HeldUnheard(), raises.HeldInMenu(), ashRaised, healthRestored) +
 		       std::format(" friendsKills={} refusedDoors={}/{}/{}", friendsKills, refusedStates.Size(), refStatesRetaken, refusedStates.Expired()) +
 		       std::format(" ambush={}/{}/{}/{}/{}", ambushOpensSent, ambushClosesSent, ambushOpened, ambushReset, ambushRefused) +
+		       std::format(" lairDoors={}/{}/{}/{}", lairControls.size(), lairSaid, lairAsked, lairOpened) +
 		       std::format(" npcBlowsOnUs={}/{:.1f} puppetHitsOnUs={} puppetHits={} standInBlowsThere={} standInHitsNotOurs={} standInHitsSilent={} unrunBlows={}/{} rests={}/{} openApplied={} fromAfar={}", npcBlowsOnUs.load(), static_cast<float>(npcBlowDamageOnUs.load()) / 10.0f, hitsOnUsByPuppets.load(), hitsByPuppets.load(), standInBlowsThere, standInHitsNotOurs, standInHitsSilent, unrunBlows.Booked(), unrunBlowsSent, restsReported, restsApplied, stats.openApplied,
 			   stats.fromAfar) +
 		       std::format(" spawnHealths={}/{} copyDeathsLeft={} stashKept={}", spawnHealths.Size(), spawnHealthsLate, copyDeathsLeft, stats.stashKept) +

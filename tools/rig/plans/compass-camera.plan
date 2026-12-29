@@ -1,0 +1,15 @@
+# compass-camera.plan: friends' markers on the compass follow the camera in third person.
+# About 5 minutes, one pass.
+#
+# CLAIM    In third person, with the camera turned from the body, a friend's marker is where the camera has the friend.
+# HAPPENED A real step forward turns the body to the camera, and the marker stays where it was.
+# OTHER WAY The same code in every game: one side is enough.
+# BACK     Nothing is placed or saved.
+# Not covered: the power armor HUD's compass, which gets the same places.
+title  the markers of friends follow the camera
+cell   SanctuaryExt
+restore latest
+step camera
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/compass-camera.sh
+expect exit 0 -- the marker is where the camera has the friend, before and after the body turns there

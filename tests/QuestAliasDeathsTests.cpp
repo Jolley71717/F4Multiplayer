@@ -341,8 +341,8 @@ TEST("quest alias deaths: a joiner hears the list before the world state that en
 	const auto lists = Lists(got);
 	REQUIRE(lists.size() == 1);
 	CHECK((lists[0] == std::vector<Key>{ MOLERAT01, MOLERAT02 }));
-	const auto listAt = std::ranges::find_if(got, [](const auto& a_packet) { return !a_packet.empty() && a_packet[0] == Type(MT::kQuestAliasDeaths); });
-	const auto stateAt = std::ranges::find_if(got, [](const auto& a_packet) { return !a_packet.empty() && a_packet[0] == Type(MT::kWorldState); });
+	const auto listAt = std::ranges::find_if(got, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kQuestAliasDeaths; });
+	const auto stateAt = std::ranges::find_if(got, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kWorldState; });
 	REQUIRE(stateAt != got.end());
 	CHECK(listAt < stateAt);
 }

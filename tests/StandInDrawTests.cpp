@@ -5,6 +5,7 @@
 
 #include "Test.h"
 
+#include "game/LoadingNotice.h"
 #include "game/StandInDraw.h"
 
 #include <cmath>
@@ -835,4 +836,102 @@ TEST("StandInDraw: a move on is said to a tenth rounded up, so it never reads as
 			CHECK(Shown(d2) > MOVED_ON);
 		}
 	}
+}
+
+TEST("StandInDraw: a rider is measured from the seat here, not from their own game's flight of the bird (2346 units off on the rig)")
+{
+	// The friend's own bird is 2435 units from us, and their stand-in sits in ours, right on its seat.
+	Places places{ .state = { 2435.0f, 0.0f, 0.0f }, .seat = Spot{ 89.0f, 0.0f, 0.0f }, .body = Spot{ 89.0f, 0.0f, 0.0f }, .sameSpace = true };
+	auto   facts = Seen();
+	Locate(facts, places);
+	CHECK(facts.off == 0.0f);
+	CHECK(facts.away == 89.0f);
+	CHECK(facts.located);
+	CHECK(!facts.apart);
+	Track track;
+	for (auto now = t0; now < t0 + 60s; now += 100ms) {
+		CHECK(Frame(track, facts, now) == Then::kNothing);
+	}
+
+	// Their own flight farther on yet: with us in the bird, neither apart nor out of the watch's sight.
+	places.state.x = 9000.0f;
+	Locate(facts, places);
+	CHECK(facts.away <= NEAR);
+	CHECK(!facts.apart);
+
+	// Drawn far from the seat, it is found.
+	places.body = Spot{ 89.0f, 2500.0f, 0.0f };
+	Locate(facts, places);
+	CHECK(WhyNot(facts) == Why::kElsewhere);
+}
+
+TEST("StandInDraw: a rider who really isn't drawn is still found and rebuilt")
+{
+	const Places places{ .state = { 2435.0f, 0.0f, 0.0f }, .seat = Spot{ 89.0f, 0.0f, 0.0f }, .body = Spot{ 89.0f, 0.0f, 0.0f }, .sameSpace = true };
+	auto         facts = Culled();
+	Locate(facts, places);
+	Track track;
+	bool  rebuilt = false;
+	for (auto now = t0; now < t0 + DRAW_WAIT + 1s; now += 100ms) {
+		rebuilt |= Frame(track, facts, now) == Then::kRebuild;
+	}
+	CHECK(rebuilt);
+}
+
+TEST("StandInDraw: a friend belongs at their seat, else in the bird they ride here, else where their state has them")
+{
+	Places places{ .state = { 1.0f, 0.0f, 0.0f } };
+	CHECK(Belongs(places).x == 1.0f);
+	places.flight = Spot{ 2.0f, 0.0f, 0.0f };
+	CHECK(Belongs(places).x == 2.0f);
+	places.seat = Spot{ 3.0f, 0.0f, 0.0f };
+	CHECK(Belongs(places).x == 3.0f);
+
+	// On foot, a stand-in left far behind is drawn somewhere else, and another space is apart.
+	auto facts = Seen();
+	Locate(facts, { .state = { 100.0f, 0.0f, 0.0f }, .body = Spot{ 2200.0f, 0.0f, 0.0f }, .sameSpace = true });
+	CHECK(WhyNot(facts) == Why::kElsewhere);
+	Locate(facts, { .state = { 100.0f, 0.0f, 0.0f } });
+	CHECK(facts.apart);
+	CHECK(!facts.located);
+}
+
+// Rig, 2026-12-23: a friend moved on by coc, their stand-in went at once as it should, and 5 s later they were said to be near us
+// and not shown, then to be shown again.
+TEST("StandInDraw: a friend known to be loading is not missed, however long it takes; once they are back they get the whole wait")
+{
+	LoadingNotice::Track notice;
+	Track                track;
+	REQUIRE(notice.Start(Protocol::LoadingKind::kOther, 100, 100, t0));
+	auto       facts = NoneStanding();
+	const auto end = t0 + 40s;
+	for (auto now = t0; now < end; now += 100ms) {
+		facts.theirLoad = notice.Now(now).has_value();
+		CHECK(Frame(track, facts, now) == Then::kNothing);
+	}
+	REQUIRE(notice.OnState(101));
+	facts.theirLoad = notice.Now(end).has_value();
+	CHECK(!facts.theirLoad);
+	CHECK(Frame(track, facts, end) == Then::kNothing);
+	CHECK(Frame(track, facts, end + DRAW_WAIT - 1ms) == Then::kNothing);
+	CHECK(Frame(track, Seen(), end + DRAW_WAIT) == Then::kNothing);
+	CHECK(Frame(track, Seen(), end + DRAW_WAIT + SEEN_HOLD) == Then::kNothing);  // nothing was said, so nothing is "shown again"
+}
+
+TEST("StandInDraw: a friend whose loading notice nothing ends is missed once the notice has run out")
+{
+	LoadingNotice::Track notice;
+	Track                track;
+	REQUIRE(notice.Start(Protocol::LoadingKind::kFastTravel, 100, 100, t0));
+	auto facts = NoneStanding();
+	auto said = Clock::time_point{};
+	for (auto now = t0; now < t0 + LoadingNotice::LIMIT + 2 * DRAW_WAIT; now += 100ms) {
+		facts.theirLoad = notice.Now(now).has_value();
+		if (Frame(track, facts, now) == Then::kSay) {
+			CHECK(said == Clock::time_point{});
+			said = now;
+		}
+	}
+	CHECK(said > t0 + LoadingNotice::LIMIT + DRAW_WAIT);
+	CHECK(said <= t0 + LoadingNotice::LIMIT + DRAW_WAIT + 200ms);
 }

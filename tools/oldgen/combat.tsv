@@ -1,0 +1,392 @@
+# What the ordinary code (src/game) uses of the engine for shared enemies and combat between players, by source file. Left out: quests, loot,
+# settlements, power armor, robots, and what every part shares (locks, strings, handles, memory), which is read already.
+# state: "read" in both games' code (read.tsv for ids), "candidate" placed by the tool or the library but not read, "open" not placed.
+# order: the step of docs/OLDGEN.md it is first needed in. A field's old column is empty until it was read.
+order	source	kind	current	old	name	state
+1	WorldSync	id	2190654	408037	the protected one's twin of OVERRIDE_ESSENTIAL	read
+1	WorldSync	id	2201833	1465690	TESDeathEvent::GetEventSource	read
+1	WorldSync	id	2201853	609604	TESObjectLoadedEvent::GetEventSource	candidate
+1	WorldSync	id	2229621	1085880	Actor::CalculateEssentialProtected	read
+1	WorldSync	slot	TESObjectREFR C0		IsDead (the old body is not in the text)	open
+1	WorldSync	field	TESDeathEvent +00	+00	actorDying	read
+1	WorldSync	field	TESDeathEvent +08	+08	actorKiller	read
+1	WorldSync	field	TESDeathEvent +10	+10	dead	read
+1	WorldSync	field	Actor +43C	+43C	boolFlags	read
+1	WorldSync	field	ActorState +08:17	+08:17	lifeState	read
+2	CopyWatch	id	2189587	405390	ActorValue::Singleton	read
+2	CopyWatch	id	2229668	1298473	Actor::GetGhost	candidate
+2	CopyWatch	id	4796160	1569706	ProcessLists::Singleton	read
+2	CopyWatch	slot	ActorValueOwner 01	01	GetActorValue	read
+2	CopyWatch	slot	ActorValueOwner 06	06	ModActorValue	read
+2	CopyWatch	field	TESHitEvent +000	+000	hitData	read
+2	CopyWatch	field	TESHitEvent +0E0	+0E0	target	read
+2	CopyWatch	field	TESHitEvent +0E8	+0E8	cause	read
+2	CopyWatch	field	TESHitEvent +0F8	+0F8	sourceFormID	read
+2	CopyWatch	field	TESHitEvent +0FC	+0FC	projectileFormID	read
+2	CopyWatch	field	TESHitEvent +100	+100	usesHitData	read
+2	CopyWatch	field	HitData +48		sourceRef	candidate
+2	CopyWatch	field	HitData +58		weapon	candidate
+2	CopyWatch	field	HitData +90		healthDamage	candidate
+2	CopyWatch	field	HitData +94		totalDamage	candidate
+2	CopyWatch	field	HitData +C4		flags	candidate
+2	CopyWatch	field	ProcessLists +040	+040	highActorHandles	read
+2	EventTap	id	2201637	708603	SEND_PLAIN	read
+2	EventTap	id	2201638	1133049	SEND_HITDATA	read
+2	EventTap	id	2201833	1465690	TESDeathEvent::GetEventSource	read
+2	EventTap	id	2201886	1411899	TESHitEvent::GetEventSource	read
+2	EventTap	id	2202308	527425	NOTIFY	candidate
+2	EventTap	site	2195312+469	326169+44B	PICK_HIT_CALL	candidate
+2	EventTap	site	2195314+469	1411424+44B	PICK_HIT_CALL	candidate
+3	RollHook	id	2190331	1578631	LEV_CREA_MODIFIER	candidate
+3	RollHook	id	2190356	1520699	EXTRA_ENCOUNTER_ZONE	candidate
+3	RollHook	id	2192884	382446	the leveled actor's resolve	candidate
+3	RollHook	id	2199472	917456	ZONE_LEVEL	candidate
+3	RollHook	id	2200243	710612	CELL_OWN_ENCOUNTER_ZONE	candidate
+3	RollHook	id	2202627	1413642	REF_ENCOUNTER_ZONE	candidate
+3	RollHook	id	2202656	544297	IS_RESOLVED	candidate
+3	RollHook	id	2207448	250940	COPY_FROM_TEMPLATES	candidate
+3	RollHook	id	2209078	746800	LEGENDARY_MULTS	read
+3	RollHook	id	2233056	922962	DIFFICULTY	candidate
+3	RollHook	id	4798032	1254572	DEFAULT_ENCOUNTER_ZONE	candidate
+3	RollHook	site	2192884+5BF		RESOLVE_COPY_ARRAY	open
+3	RollHook	site	2192884+CB	382446+CE	RESOLVED_CALL	candidate
+3	RollHook	site	2199472+4A	917456+4A	ZONE_SCALE_LOAD	candidate
+3	RollHook	field	BGSEncounterZone +31		its lowest level	candidate
+3	RollHook	field	BGSEncounterZone +32		its flags	candidate
+3	RollHook	field	BGSEncounterZone +33		its highest level	candidate
+4	NpcSync	id	2189587	405390	ActorValue::Singleton	read
+4	NpcSync	id	2201134	1049748	TESObjectREFR::SetAngleOnReference	read
+4	NpcSync	id	2201138	1101832	TESObjectREFR::SetLocationOnReference	candidate
+4	NpcSync	id	2201196	1573130	TESObjectREFR::GetHandle	candidate
+4	NpcSync	id	2207655	1173627	Actor::IsSneaking	read
+4	NpcSync	id	2229968	1148686	Actor::GetHostileToActor	read
+4	NpcSync	id	2230190	943772	how well one actor detects another	candidate
+4	NpcSync	id	2232004	1224786	the pause of an actor value's regeneration	candidate
+4	NpcSync	id	2267897	1573164	BSReadWriteLock::lock_read	read
+4	NpcSync	id	2698044	1194835	TES::Singleton	candidate
+4	NpcSync	id	2698609	936770	AITimer::fTimer	candidate
+4	NpcSync	id	4796160	1569706	ProcessLists::Singleton	read
+4	NpcSync	slot	Actor CA	CA	SetPosition	read
+4	NpcSync	slot	Actor FE	FE	IsInCombat	candidate
+4	NpcSync	slot	Actor F2	F2	GetCombatGroup	candidate
+4	NpcSync	slot	TESObjectREFR 8C	8C	Get3D	read
+4	NpcSync	field	Actor +300	+300	currentProcess	read
+4	NpcSync	field	Actor +380		currentCombatTarget	candidate
+4	NpcSync	field	Actor +418	+418	race	read
+4	NpcSync	field	AIProcess +08	+08	middleHigh	read
+4	NpcSync	field	AIProcess +18	+18	currentPackage	read
+4	NpcSync	field	AIProcess +BC		target	candidate
+4	NpcSync	field	AIProcess +DF	+DF	processLevel	read
+4	NpcSync	field	MiddleHighProcessData +3A8		occupiedFurniture	candidate
+4	NpcSync	field	MiddleHighProcessData +42C		animationSpeed	candidate
+4	NpcSync	field	ProcessLists +040	+040	highActorHandles	read
+4	NpcSync	field	CombatGroup +30		memberCount	candidate
+4	NpcSync	field	CombatGroup +120		lock	candidate
+4	Puppets	id	2189587	405390	ActorValue::Singleton	read
+4	Puppets	id	2190653	328650	OVERRIDE_ESSENTIAL	read
+4	Puppets	id	2214543	1437197	IAnimationGraphManagerHolder::SetGraphVariableBool	read
+4	Puppets	id	2214544	732926	IAnimationGraphManagerHolder::SetGraphVariableInt	read
+4	Puppets	id	2214545	27400	IAnimationGraphManagerHolder::SetGraphVariableFloat	read
+4	Puppets	id	2229621	1085880	Actor::CalculateEssentialProtected	read
+4	Puppets	id	2229753	1482782	MOVE_STEP_CALLER	candidate
+4	Puppets	id	2229759	1479787	MOVE_STEP	candidate
+4	Puppets	id	2229765	39187	ANIMATION_DRIVEN	candidate
+4	Puppets	id	2229892	575188	Actor::EndInterruptPackage	candidate
+4	Puppets	id	2229912	1101101	KNOCKED_OR_UP	candidate
+4	Puppets	id	2229968	1148686	Actor::GetHostileToActor	read
+4	Puppets	id	2230283	164535	SET_LOOK_AT	candidate
+4	Puppets	id	2230288	1201082	LOOK_AT_POINT	candidate
+4	Puppets	id	2230291	1345971	CLEAR_LOOK_AT	candidate
+4	Puppets	id	2230399	987127	SET_SWIMMING	candidate
+4	Puppets	id	2230557	200929	FINISH_DEFAULT_SWITCH	candidate
+4	Puppets	id	2230558	612104	FINISH_WEAPON_SWITCH	candidate
+4	Puppets	id	2231227	129904	Actor::StopInteractingQuick	candidate
+4	Puppets	id	2231582	241540	CLEAR_CURRENT_PACKAGE	candidate
+4	Puppets	id	2231748	1280327	SUBGRAPHS_LOADED	candidate
+4	Puppets	id	2231753	1225473	DEFAULT_SUBGRAPH_LOADED	candidate
+4	Puppets	id	2231757	320183	AIProcess::IsWeaponSubgraphFinishedLoading	candidate
+4	Puppets	id	2231760	824807	WEAPON_REQUEST_OPEN	candidate
+4	Puppets	id	2231763	199713	WEAPON_SUBGRAPH_NOT_READY	candidate
+4	Puppets	id	2231778	1128871	the queue of graph actions	candidate
+4	Puppets	id	2232337	355418	QUEUED_INITIAL_POSE	candidate
+4	Puppets	id	2232365	163114	SET_DESIRED_SPEED	candidate
+4	Puppets	id	2232369	1385763	SET_MOVE_ANGLE	candidate
+4	Puppets	id	2232435	577581	CLEAR_PACKAGE_DATA	candidate
+4	Puppets	id	2234008	1075994	LOOP_MOVE_STEP	candidate
+4	Puppets	id	2278186	1336231	the character controller brought to a place	candidate
+4	Puppets	id	2278188	365634	CONTROLLER_RESET	candidate
+4	Puppets	id	2698044	1194835	TES::Singleton	candidate
+4	Puppets	site	2229753+120	1482782+120	Puppets MOVE_STEP_CALL	candidate
+4	Puppets	site	2234008+10F	1075994+BE	Puppets.cpp LOOP_MOVE_STEP_RETURN - 5	candidate
+4	Puppets	slot	Actor CF	CF	Update, replaced	read
+4	Puppets	slot	Actor 9F	9F	UpdateAnimation, replaced (the tool did not match the function)	candidate
+4	Puppets	slot	Actor FF	FF	UpdateCombat, replaced	candidate
+4	Puppets	slot	Actor AD	AD	ApplyMovementDelta, replaced	candidate
+4	Puppets	slot	Actor C9	C9	DrawWeaponMagicHands	read
+4	Puppets	slot	MagicTarget 01	01	AddTarget, replaced for NPCs and for the player	candidate
+4	Puppets	slot	post-channel functor 01	01	its call, replaced	candidate
+4	Puppets	slot	IAnimationGraphManagerHolder 01	01	NotifyAnimationGraphImpl	read
+4	Puppets	slot	IMovementState 15	15	DoGetCharacterState	read
+4	Puppets	slot	ActorState 24	24	DoGetSitSleepState	candidate
+4	Puppets	field	Actor +308		actorMover	candidate
+4	Puppets	field	Actor +318		movementController	candidate
+4	Puppets	field	Actor +38C		voiceTimer	candidate
+4	Puppets	field	Actor +390		voiceLengthTotal	candidate
+4	Puppets	field	ActorState +08:00	+08:00	moveMode	read
+4	Puppets	field	ActorState +08:21		knockState	candidate
+4	Puppets	field	ActorState +0C:00		reanimating	candidate
+4	Puppets	field	ActorState +0C:01	+0C:01	weaponState	read
+4	Puppets	field	AIProcess +10		high	candidate
+4	Puppets	field	MiddleHighProcessData +0B8	+0B8	rotation	read
+4	Puppets	field	MiddleHighProcessData +3E0		charController	candidate
+4	Puppets	field	MiddleHighProcessData +428	+428	desiredSpeed	read
+4	Puppets	field	MiddleHighProcessData +308		the default subgraphs asked for	candidate
+4	Puppets	field	HighProcessData +040		voiceState	candidate
+4	Puppets	field	HighProcessData +050		voiceTimeElapsed	candidate
+4	Puppets	field	HighProcessData +0C8		pathingCurrentMovementSpeed	candidate
+4	Puppets	field	HighProcessData +0F8		pathingDesiredMovementSpeed	candidate
+4	Puppets	field	HighProcessData +3CC		soundHandle	candidate
+4	Puppets	field	HighProcessData +3F0		voiceTimer	candidate
+4	Puppets	field	HighProcessData +58C		freezeGraphLocomotionChannels	candidate
+4	Puppets	field	HighProcessData +58D		freezeGraphLocomotionEvents	candidate
+4	Puppets	field	bhkCharacterController +160		outVelocity	candidate
+4	Puppets	field	bhkCharacterController +2A0		context	candidate
+4	Puppets	field	bhkCharacterController +304		wantState	candidate
+4	Puppets	field	bhkCharacterController +31C		center	candidate
+4	Puppets	field	bhkCharacterController +388		supportCount	candidate
+4	Puppets	field	BSAnimationGraphManager +10		boundChannel	candidate
+4	Puppets	field	BSAnimationGraphManager +28		bumpedChannel	candidate
+4	Puppets	field	BSAnimationGraphManager +40		graph	candidate
+4	Puppets	field	BSAnimationGraphManager +C8		updateLock	candidate
+4	ConsoleQueue	id	2228917	633524	ON_IDLE	candidate
+4	ConsoleQueue	id	2248537	1061864	Console::ExecuteCommand	candidate
+4	ConsoleQueue	id	2248538	675475	WALK	candidate
+4	ConsoleQueue	site	2228917+DC4	633524+7D4	ConsoleQueue WALK_CALL	candidate
+4	SaveGuard	id	2193111	1256105	REMOVE_FROM_DATA_STRUCTURES	candidate
+4	SaveGuard	id	2193205	398474	FORMS_MAP_REMOVE	candidate
+4	SaveGuard	id	2201196	1573130	TESObjectREFR::GetHandle	candidate
+4	SaveGuard	id	2227903	1364817	CLEAR_CHANGES	read
+4	SaveGuard	id	2227909	999620	RELEASE_CREATED_REFERENCE	candidate
+4	SaveGuard	id	2227913	440088	HAS_CHANGES	read
+4	SaveGuard	id	2228018	563500	SAVE_ANCHOR	candidate
+4	SaveGuard	id	2697789	177947	BGSSaveLoadGame singleton	read
+4	SaveGuard	id	4796160	1569706	ProcessLists::Singleton	read
+4	SaveGuard	slot	Actor 59	59	AllowPromoteToPersistent, replaced	candidate
+4	SaveGuard	slot	TESForm 0D	0D	AddChange	read
+4	SaveGuard	slot	TESForm 28	28	SetDelete	read
+4	SaveGuard	field	ProcessLists +058		lowActorHandles	candidate
+4	SaveGuard	field	ProcessLists +070		middleHighActorHandles	candidate
+4	SaveGuard	field	ProcessLists +088		middleLowActorHandles	candidate
+4	SaveGuard	field	TESForm +10	+10	formFlags	read
+4	SaveGuard	field	TESForm +14	+14	formID	read
+4	NpcNaming	id	2190167	222303	ExtraDataList::SetOverrideName	read
+4	NpcNaming	id	2190971	76237	REMOVE_EXTRA	candidate
+5	WeaponFire	id	2189587	405390	ActorValue::Singleton	read
+5	WeaponFire	id	2201196	1573130	TESObjectREFR::GetHandle	candidate
+5	WeaponFire	id	2214543	1437197	IAnimationGraphManagerHolder::SetGraphVariableBool	read
+5	WeaponFire	id	2229668	1298473	Actor::GetGhost	candidate
+5	WeaponFire	id	2229669	1377793	Actor::SetGhost	candidate
+5	WeaponFire	id	2229968	1148686	Actor::GetHostileToActor	read
+5	WeaponFire	id	2236659	551996	Explosion::GetActorOwner	candidate
+5	WeaponFire	id	2267042	384073	BSSoundHandle::Play	candidate
+5	WeaponFire	id	2267046	1514207	BSSoundHandle::IsPlaying	candidate
+5	WeaponFire	id	2267051	529498	BSSoundHandle::IsEnvelopeLoop	candidate
+5	WeaponFire	id	2267064	1538508	BSSoundHandle::SetPosition	candidate
+5	WeaponFire	id	2267066	1179144	BSSoundHandle::SetObjectToFollow	candidate
+5	WeaponFire	id	2267076	260328	BSSoundHandle::FadeOutAndRelease	candidate
+5	WeaponFire	id	2267105	1419045	BSAudioManager::GetSoundHandle	candidate
+5	WeaponFire	id	2698044	1194835	TES::Singleton	candidate
+5	WeaponFire	id	2703058	1321158	BSAudioManager::Singleton	candidate
+5	WeaponFire	id	4796160	1569706	ProcessLists::Singleton	read
+5	WeaponFire	slot	animation event sink of Actor (+38) 01	01	ProcessEvent, replaced for NPCs and for the player	candidate
+5	WeaponFire	field	MiddleHighProcessData +280	+280	equippedItemsLock	read
+5	WeaponFire	field	MiddleHighProcessData +288	+288	equippedItems	read
+5	WeaponFire	field	EquippedWeaponData +98		attackSoundData	candidate
+5	WeaponFire	field	BSAnimationGraphEvent +08		tag	candidate
+5	WeaponFire	field	BSAnimationGraphEvent +10		payload	candidate
+5	WeaponFire	field	BGSAttackData +10		event	candidate
+5	WeaponFire	field	TESObjectWEAP +137	+137	type	read
+5	WeaponFire	field	TESObjectWEAP +198	+198	weaponData	read
+5	WeaponFire	field	Explosion +53C		outerRadius	candidate
+5	WeaponFire	field	Explosion +590		owner	candidate
+5	MuzzleFlash	id	2198934	1379893	TESObjectWEAP::GetProjectile	candidate
+5	MuzzleFlash	id	2198956	752116	a gun's rate of fire	candidate
+5	MuzzleFlash	id	2200939	333415	TESObjectREFR::GetInventoryObjectCount	candidate
+5	MuzzleFlash	id	2205200	357908	TESObjectREFR::ApplyArtObject	candidate
+5	MuzzleFlash	field	EquippedWeaponData +10		ammo	candidate
+5	MuzzleFlash	field	EquippedWeaponData +18		ammoCount	candidate
+5	MuzzleFlash	field	EquippedWeaponData +28		muzzleFlash	candidate
+5	MuzzleFlash	field	EquippedWeaponData +30		fireNode	candidate
+5	MuzzleFlash	field	BGSProjectile +150		muzzleFlashModel	candidate
+5	CombatReactions	id	2229207	179777	QUEUE_START_COMBAT	candidate
+5	CombatReactions	id	2229308	302072	QUEUE_REACTION	candidate
+5	CombatReactions	id	2229323	1546751	TASK_UNPACK	candidate
+5	CombatReactions	id	2229968	1148686	Actor::GetHostileToActor	read
+5	CombatReactions	id	2230165	873284	IN_DIALOGUE	candidate
+5	CombatReactions	id	2231180	577395	REACT	candidate
+5	CombatReactions	id	2232497	1256421	HITS_IGNORED	candidate
+5	CombatReactions	id	2698331	7491	TaskQueueInterface::Singleton	candidate
+5	CombatReactions	site	2229323+2DAA	1546751+2C44	CombatReaction::TASK_CALL	candidate
+5	InertShots	id	2201196	1573130	TESObjectREFR::GetHandle	candidate
+5	InertShots	id	2207655	1173627	Actor::IsSneaking	read
+5	InertShots	id	2236559	123278	BeamProjectile::AddImpact	candidate
+5	InertShots	id	2236607	1182890	ConeProjectile::AddImpact	candidate
+5	InertShots	id	2236731	1372	FlameProjectile::AddImpact	candidate
+5	InertShots	id	2236775	148884	GrenadeProjectile::AddImpact	candidate
+5	InertShots	id	2236887	759618	MissileProjectile::AddImpact	candidate
+5	InertShots	id	2236958	1452334	LAUNCH_ID	candidate
+5	InertShots	id	2237022	1336114	the cast-hit loop	candidate
+5	InertShots	id	2237061	1509644	IS_VALID_IMPACT	candidate
+5	InertShots	id	2237063	801720	Projectile::HandleHits	candidate
+5	InertShots	id	2698072	522947	PlayerCharacter::GetPlayerHandle	candidate
+5	InertShots	site	2236559+1E	123278+1E	InertImpact.h table	candidate
+5	InertShots	site	2236887+115	759618+159	InertImpact.h table	candidate
+5	InertShots	site	2237022+CB8	1336114+760	InertImpact.h table	candidate
+5	InertShots	site	2237063+76C	801720+380	InertImpact.h table	candidate
+5	InertShots	site	2236731+6C	1372+68	InertImpact table	candidate
+5	InertShots	site	2236607+1E	1182890+1E	InertImpact table	candidate
+5	InertShots	site	2236775+28	148884+28	InertImpact table	candidate
+5	InertShots	field	Projectile +110		impacts	candidate
+5	InertShots	field	Projectile +18C		velocity	candidate
+5	InertShots	field	Projectile +1A8		shooter	candidate
+5	InertShots	field	Projectile +1C0		explosion	candidate
+5	InertShots	field	Projectile +1C8		spell	candidate
+5	InertShots	field	Projectile +200		targetLimb	candidate
+5	InertShots	field	Projectile +228		damage	candidate
+5	InertShots	field	Projectile +238		weaponSource	candidate
+5	InertShots	field	Projectile +248		ammoSource	candidate
+5	InertShots	field	Projectile +250		equipIndex	candidate
+5	InertShots	field	Projectile +260		flags	candidate
+6	RealHits	id	2189587	405390	ActorValue::Singleton	read
+6	RealHits	id	2231111	103180	QUEUE_DO_HIT_ME	candidate
+6	RealHits	id	2236839	335592	HIT_DATA_CTOR	candidate
+6	RealHits	id	2236841	1292566	HIT_DATA_DTOR	candidate
+6	RealHits	id	2236845	1330650	TRY_BLOW	candidate
+6	RealHits	id	2236849	568163	INIT_BLAST_HIT	candidate
+6	RealHits	id	4797590	8308	Setting::GameSettingCollection::Singleton	candidate
+6	RealHits	id	4797733	570121	VATS::Singleton	candidate
+6	RealHits	field	HitData +50		attackData	candidate
+6	RealHits	field	HitData +58		weapon	candidate
+6	RealHits	field	HitData +90		healthDamage	candidate
+6	RealHits	field	HitData +94		totalDamage	candidate
+6	RealHits	field	HitData +98		physicalDamage	candidate
+6	RealHits	field	HitData +9C		targetedLimbDamage	candidate
+6	RealHits	field	HitData +A4		resistedPhysicalDamage	candidate
+6	RealHits	field	HitData +A8		resistedTypedDamage	candidate
+6	RealHits	field	HitData +C4		flags	candidate
+6	RealHits	field	HitData +D0		damageLimb	candidate
+6	RealHits	field	HighProcessData +320		attackData	candidate
+6	FriendBlasts	id	2201196	1573130	TESObjectREFR::GetHandle	candidate
+6	FriendBlasts	id	2236664	1146379	PROCESS_TARGETS	candidate
+6	FriendBlasts	id	2236666	1540997	BLAST_STRIKE	candidate
+6	FriendBlasts	id	2236802		HAZARD_UPDATE	open
+6	FriendBlasts	id	2236821	1342747	HAZARD_APPLY	candidate
+6	FriendBlasts	id	2236825	1046395	HAZARD_NPCS	candidate
+6	FriendBlasts	id	2236830	6273	HAZARD_PLAYER	candidate
+6	FriendBlasts	site	2236664+10B	1146379+11B	PROCESS_TARGETS table	candidate
+6	FriendBlasts	site	2236666+15E8	1540997+10A1	TARGETS_CALL	candidate
+6	FriendBlasts	site	2236802+2EB		UPDATE_NPCS_CALL	open
+6	FriendBlasts	site	2236802+2FC		UPDATE_PLAYER_CALL	open
+6	FriendBlasts	site	2236821+135	1342747+A9	APPLY_NPCS_CALL	candidate
+6	FriendBlasts	site	2236821+146	1342747+BA	APPLY_PLAYER_CALL	candidate
+6	FriendBlasts	site	2236825+1C	1046395+1C	HAZARD_NPCS table	candidate
+6	FriendBlasts	site	2236825+247	1046395+24D	HAZARD_NPCS table	candidate
+6	FriendBlasts	site	2236825+60	1046395+60	HAZARD_NPCS table	candidate
+6	FriendBlasts	field	Explosion +53C		outerRadius	candidate
+6	FriendBlasts	field	Explosion +548		targetList	candidate
+6	FriendBlasts	field	Explosion +590		owner	candidate
+6	FriendBlasts	field	Explosion +598		createdRef	candidate
+6	FriendBlasts	field	Hazard +118		ownerActor	candidate
+6	FriendBlasts	field	Hazard +11C		age	candidate
+6	FriendBlasts	field	Hazard +130		hazard	candidate
+6	KillBlasts	id	2204420	1421490	KILL_COMMAND	candidate
+6	KillBlasts	id	2229571	1485196	BODY_PART_DATA	candidate
+6	KillBlasts	id	2231157	1529829	KILL_WAITS	read
+6	KillBlasts	id	2251955	113828	SCRIPT_KILL	candidate
+6	KillBlasts	site	2204420+160	1421490+15E	KillBlast::TEST_CALL	candidate
+6	KillBlasts	site	2251955+E4	113828+E4	KillBlast::SCRIPT_TEST_CALL	candidate
+6	KillBlasts	field	BGSBodyPart +100	+100	its limb value	read
+6	KillBlasts	field	BGSBodyPart +114	+114	its flags	read
+7	Spawns	id	2193103	1376557	TESForm::GetFile	read
+7	Spawns	id	2201196	1573130	TESObjectREFR::GetHandle	candidate
+7	Spawns	id	2229968	1148686	Actor::GetHostileToActor	read
+7	Spawns	id	2698044	1194835	TES::Singleton	candidate
+7	Spawns	id	4796160	1569706	ProcessLists::Singleton	read
+8	CreatureKills	id	2189587	405390	ActorValue::Singleton	read
+8	CreatureKills	id	2201196	1573130	TESObjectREFR::GetHandle	candidate
+8	CreatureKills	id	2204092	1230725	KILL_CONDITION	candidate
+8	CreatureKills	id	2227199	217197	PARTNER	candidate
+8	CreatureKills	id	2229623	101434	whether a killer may kill an actor (CAN_BE_KILLED)	read
+8	CreatureKills	id	2229715	1523716	the kill (Actor, killer or none, damage, with its events, the ragdoll at once), which the console's kill calls	read
+8	CreatureKills	id	2231076	885769	SHOULD_KILL	candidate
+8	CreatureKills	id	2231157	1529829	KILL_WAITS	read
+8	CreatureKills	id	2232523	1318960	CLEAR_WAITING	candidate
+8	CreatureKills	id	2235293	1453318	KILL_ACTOR	candidate
+8	CreatureKills	id	2235327	1260697	KILL_MOVE_END	candidate
+8	CreatureKills	id	2236845	1330650	TRY_BLOW	candidate
+8	CreatureKills	id	4796160	1569706	ProcessLists::Singleton	read
+8	CreatureKills	site	2231076+40	885769+3F	CreatureKills.cpp CAN_BE_KILLED_CALL	candidate
+8	CreatureKills	site	2231076+1F0	885769+1D0	CreatureKills.cpp TRY_BLOW_CALL	candidate
+8	CreatureKills	slot	KillActorHandler 01	01	its call, replaced	candidate
+8	CreatureKills	slot	KillMoveEndHandler 01	01	its call, replaced	candidate
+8	CreatureKills	field	Actor +384	+384	myKiller	read
+8	KillMoveSync	id	2189587	405390	ActorValue::Singleton	read
+8	KillMoveSync	id	2230339	319011	KILL	candidate
+8	KillMoveSync	id	2230428	262786	REWARD	candidate
+8	KillMoveSync	id	2231704	1446774	AIProcess::SetupSpecialIdle	candidate
+8	KillMoveSync	site	2230339+102C	319011+BDC	KillMoveSync KILL_REWARD_CALL	candidate
+8	GrabSync	id	2201196	1573130	TESObjectREFR::GetHandle	candidate
+8	GrabSync	id	2214441	435062	LEAVE_PAIR	candidate
+8	GrabSync	id	2231704	1446774	AIProcess::SetupSpecialIdle	candidate
+8	GrabSync	id	2231705	434460	AIProcess::StopCurrentIdle	candidate
+8	GrabSync	id	2235324	1194942	PAIRED_STOP	candidate
+8	GrabSync	id	4797733	570121	VATS::Singleton	candidate
+8	GrabSync	id	4798289	1346879	BGSSynchronizedAnimationManager::Singleton	candidate
+8	GrabSync	field	ActorState +0C:18		interactingState	candidate
+8	Downed	id	2189587	405390	ActorValue::Singleton	read
+8	Downed	id	2200870	1290196	RIDE_OF	candidate
+8	Downed	id	2200873	478350	the release of an input layer taken from the player	candidate
+8	Downed	id	2203930	968740	ESSENTIAL_CONDITION	candidate
+8	Downed	id	2207655	1173627	Actor::IsSneaking	read
+8	Downed	id	2214742	858847	the camera's state setter	candidate
+8	Downed	id	2229621	1085880	Actor::CalculateEssentialProtected	read
+8	Downed	id	2229623	101434	whether a killer may kill an actor (CAN_BE_KILLED)	read
+8	Downed	id	2230033	513258	ESSENTIAL_DOWN	read
+8	Downed	id	2230339	319011	KILL	candidate
+8	Downed	id	2236622	747470	bhkPickData::SetStartEnd	candidate
+8	Downed	id	2248345	441577	a start of the third-person camera	candidate
+8	Downed	id	2248360	891332	VATS's camera	candidate
+8	Downed	id	2248365		VATS's camera, the other start	open
+8	Downed	id	2248370	290338	the iron sights' camera	candidate
+8	Downed	id	2248373	10202	another start of the third-person camera	candidate
+8	Downed	id	2248380	512200	the bleed-out camera	candidate
+8	Downed	id	2248381	857699	the bleed-out camera's end	candidate
+8	Downed	id	2248411	168565	the camera's save	candidate
+8	Downed	id	2248422	746523	a start of a camera state by its number	candidate
+8	Downed	id	2248423		the same without ending the current one	open
+8	Downed	id	2248443	578298	CAMERA_PUSH	candidate
+8	Downed	id	2268244	537494	BSInputEnableManager::AllocateNewLayer	read
+8	Downed	id	2268263	1432984	BSInputEnableManager::EnableUserEvent	read
+8	Downed	id	2277762	1223055	bhkPickData::GetBody	candidate
+8	Downed	id	2277770	1181584	bhkPickData::HasHit	candidate
+8	Downed	id	2277771	476687	bhkPickData::GetHitFraction	candidate
+8	Downed	id	2277926	1127049	bhkNPCollisionObject::GetBody	candidate
+8	Downed	id	2697802	1247320	BGSSaveLoadManager::Singleton	candidate
+8	Downed	id	4796065	1171980	PlayerCamera::Singleton	candidate
+8	Downed	id	4796297	781703	BSInputEnableManager::Singleton	read
+8	Downed	id	4797590	8308	Setting::GameSettingCollection::Singleton	candidate
+8	Downed	id	4799306	544871	PlayerControls::Singleton	read
+8	Downed	site	2248345+44	441577+44	Downed.cpp table	candidate
+8	Downed	site	2248360+AD	891332+AD	Downed.cpp table	candidate
+8	Downed	site	2248365+DD		Downed.cpp table	open
+8	Downed	site	2248370+5E	290338+5E	Downed.cpp table	candidate
+8	Downed	site	2248373+BC	10202+BC	Downed.cpp table	candidate
+8	Downed	site	2248380+53	512200+53	Downed.cpp table	candidate
+8	Downed	site	2248411+4BF	168565+53F	Downed.cpp table	candidate
+8	Downed	site	2248411+51E	168565+5EA	Downed.cpp table	candidate
+8	Downed	site	2248422+4A	746523+4A	Downed.cpp table	candidate
+8	Downed	site	2248423+1F		Downed.cpp table	open
+8	Downed	site	2230339+52F	319011+424	Downed.cpp KILL_RIDE_CALL	candidate
+8	Downed	slot	Actor 105	105	SetLifeState	candidate
+8	Downed	field	MiddleHighProcessData +3E0		charController	candidate
+8	Downed	field	PlayerCharacter +B78		firstPerson3D	candidate

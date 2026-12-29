@@ -270,7 +270,7 @@ namespace
 					continue;
 				}
 				const std::span<const std::uint8_t> data{ packet };
-				switch (static_cast<MT>(packet[0])) {
+				switch (Protocol::PeekType(packet).value_or(MT{})) {
 				case MT::kWelcome:
 					if (const auto welcome = Protocol::DecodeWelcome(data)) {
 						Welcomed(a_player, *welcome);

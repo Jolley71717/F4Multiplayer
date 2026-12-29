@@ -1,7 +1,7 @@
 #pragma once
 
 // A tiny test framework: TEST("name") { CHECK(...); REQUIRE(...); }. Run F4MPTests.exe, optionally
-// with a word: only tests whose name contains it run. The exit code is the number of failed tests.
+// with a word: only tests whose name contains it run (Selection.h; tools/tests.sh runs them all in parts side by side). The exit code is the number of failed tests.
 
 #include <atomic>
 #include <cstdarg>

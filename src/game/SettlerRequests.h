@@ -236,7 +236,7 @@ namespace SettlerRequests
 		bool registered = false;      // ...that script holding a workbench's number (workshopID): AssignActorToObject
 		                              // leaves a piece still at -1 unassigned, and says nothing
 		bool playerAssignable = false;  // ...and its bAllowPlayerAssignment: the game's own command refuses a piece the data
-		                                // marks off-limits (Mama Murphy's chair, a store's counter, the Castle's transmitter)
+		                                // marks off-limits (Mama Murphy's chair, the two NoEdit store pieces, the Castle's transmitter)
 	};
 
 	// Why the host's game refuses the request, or nothing: it assigns. In this order.
@@ -330,6 +330,8 @@ namespace SettlerRequests
 			return { false, false, "workshop.shared.assign_no_piece" };
 		case Why::kNotAssignable:
 			return { false, false, "workshop.shared.assign_not_assignable" };
+		case Why::kNoSuchForm:
+			return { false, false, "workshop.shared.no_form_here" };
 		default:
 			return { false, false, "workshop.shared.assign_refused" };
 		}

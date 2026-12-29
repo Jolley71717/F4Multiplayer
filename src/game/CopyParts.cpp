@@ -1,6 +1,7 @@
 #include "game/CopyParts.h"
 
 #include "game/BaseScripts.h"
+#include "game/LinkedTargets.h"
 #include "game/Papyrus.h"
 #include "game/ScriptNames.h"
 
@@ -132,7 +133,7 @@ namespace CopyParts
 		}
 		if (const auto links = a_piece.extraList->GetByType<RE::ExtraLinkedRef>()) {
 			for (const auto& link : links->linkedRefs) {
-				add(link.REFR);
+				add(LinkedTargets::Target(link));  // never the field itself: it may hold a form ID (LinkedRefs.h; #1276)
 			}
 		}
 		return parts;
@@ -143,7 +144,7 @@ namespace CopyParts
 		std::vector<RE::BGSKeyword*> keywords;  // taken out first: each unlink changes the list
 		if (const auto links = a_piece.extraList ? a_piece.extraList->GetByType<RE::ExtraLinkedRef>() : nullptr) {
 			for (const auto& link : links->linkedRefs) {
-				if (link.REFR == &a_part) {
+				if (LinkedTargets::TargetId(link) == a_part.GetFormID()) {
 					keywords.push_back(link.keyword);
 				}
 			}
@@ -151,7 +152,7 @@ namespace CopyParts
 		for (const auto keyword : keywords) {
 			a_piece.SetLinkedRef(nullptr, keyword);
 		}
-		if (a_part.GetLinkedRef(nullptr) == &a_piece) {
+		if (LinkedTargets::Linked(a_part, nullptr) == &a_piece) {
 			a_part.SetLinkedRef(nullptr, nullptr);
 		}
 	}

@@ -4,6 +4,7 @@
 #include "DevCommands.h"
 #include "DevReply.h"
 #include "MainThread.h"
+#include "game/FormTypeGuard.h"
 #include "game/HavokGuard.h"
 #include "game/TextureWait.h"
 
@@ -132,6 +133,9 @@ namespace DevChannel
 					return RunOnMainThread([args = std::string{ args }]() { return HavokGuard::Command(args); });
 				}
 				return HavokGuard::Command(args);
+			}
+			if (cmd == "formtype") {
+				return RunOnMainThread([args = std::string{ args }]() { return FormTypeGuard::Command(args); });
 			}
 			if (const auto handler = DevCommands::Find(cmd)) {
 				return RunOnMainThread([handler, args = std::string{ args }]() { return handler(args); });

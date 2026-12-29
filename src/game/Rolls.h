@@ -29,6 +29,8 @@ namespace Rolls
 	// friend's vendor list may name (NpcRoll::KeepVendorFactions, NpcRoll::KeptFromFriend).
 	[[nodiscard]] bool IsVendorFaction(std::uint32_t a_faction);
 	void ForgetVendorCache(RE::Actor* a_actor);
+	// Whether we put the actor in that faction from a friend's vendor list.
+	[[nodiscard]] bool GaveVendor(RE::Actor* a_actor, std::uint32_t a_faction);
 	void UndoVendorFactions();
 
 	// A save made in a session keeps what we put NPCs in from a friend's report (a record in the save, read back with it): taken off
@@ -38,6 +40,14 @@ namespace Rolls
 	void RevertVendorRecord();
 	void RemoveSavedVendorFactions();
 	[[nodiscard]] std::string DescribeVendor(RE::Actor* a_actor);
+
+	// The factions an actor is in: its NPC's, with the changes on its reference over them (NpcRoll::Effective). For a unique NPC,
+	// our player too, the engine writes a change into the NPC's own list, so both are read. Without the ones no other game sets
+	// (NpcRoll::Shared) and those made at runtime.
+	[[nodiscard]] std::vector<NpcRoll::FactionRank> FactionsOf(RE::Actor* a_actor);
+	// The engine's own calls, for an actor whose changes are ours to make. For a unique NPC they change the NPC itself.
+	void AddToFaction(RE::Actor* a_actor, std::uint32_t a_faction, std::int8_t a_rank);
+	void RemoveFromFaction(RE::Actor* a_actor, std::uint32_t a_faction);
 
 	// Our NPC as Decide compares it (a_copy: our copy of a friend's spawn).
 	[[nodiscard]] NpcRoll::Ours ReadOurs(RE::Actor* a_actor, bool a_copy);

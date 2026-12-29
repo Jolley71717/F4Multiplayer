@@ -1,0 +1,231 @@
+# 1209.plan: what a mod's scripts build at the host's settlement, with Sim Settlements 2 (3.8.1a, with Workshop Framework 2.6.1 and
+# HUDFramework 1.0f). Run on the Intel PC, the three switched on in both games before the run and off after it:
+#     bash tools/rig/runplan.sh 1209
+# Nothing of them is in this repository.
+#
+# CLAIM    Pieces a mod's scripts place at the host's settlement come up in the friend's game without a reload, the ones they take
+#          away go, and a filled container that stands there the whole time keeps exactly its things in both games.
+# COVERS   BenchCompare and its part in WorkshopSync: found, gone, and never a container by mistake.
+# SCENE    Both joined at a settlement made the host's by console. A crate with four kinds of things in it, built first.
+# HAPPENED The plot's own script says its level is built; the workbench's own count of pieces has grown and stands still.
+# ELSE     The friend's own mod built them: it owns no plot there, and each piece is asked for by the host's own number.
+# BREAK    tests/BenchCompareTests.cpp: 24 rules broken on purpose, each caught.
+# Set-up by console, said so: the settlement's owner, the mod's settings (no costs, notes or camera ride), the plot and crate
+# placed with the engine's own finish, the building plan and its levels asked of the mod's own functions, both players' travel to
+# the second settlement (by an indoor cell, so that no far jump is made at once), combat AI off there.
+# Known and not judged: parts the mod links to its plot and not to the workbench are not shared, so houses are mostly empty.
+# Nor the mod's two unseen "Resource Modifier Holder"s (08017C30, 08017C31), which each game with the mod makes at every workbench.
+
+title    What a mod's scripts build at the host's settlement shows for the friend, and a filled crate keeps its things
+pr       1209
+cell     SanctuaryExt
+restore  latest
+timeline both 'WorkshopSync: .*(scrap|gone|container|switched off)'
+
+# ---- 1. the mod is there and has started in both games ---------------------------------------------------------------------------------
+step mod
+need vm 'net status' 'status=joined' rejoin
+need host 'edid 0801EF06' 'SS2_CityPlanManager' -- the plugins stand where this plan's form ids say (06, 07, 08 behind the six of the game)
+need vm 'edid 0801EF06' 'SS2_CityPlanManager' -- in the friend's game too
+until host 'scriptvars 06000F99 WorkshopFramework:mainquest bFrameworkReady' 'bFrameworkReady=true' 40 -- the framework has started
+wait 5
+enduntil
+until host 'scriptvars 0800EB49 SimSettlementsV2:quests:SS2Main bQuestStartupsComplete' 'bQuestStartupsComplete=true' 40 -- and the mod
+wait 5
+enduntil
+wait 150
+dc host console 'set SS2_Settings_AutoAssignment to 0'
+dc host console 'set SS2_Settings_ConstructionCosts_Plots to 0'
+dc host console 'set SS2_Settings_ConstructionCosts_BuildingPlans to 0'
+dc host console 'set SS2_Settings_ConstructionCosts_CityPlans to 0'
+dc host console 'set SS2_Settings_StartupCost_CityPlans to 0'
+dc host console 'set SS2_Settings_OperatingCosts_Plot to 0'
+dc host console 'set SS2_Settings_OperatingCosts_BuildingPlans to 0'
+dc host console 'set SS2_Settings_OperatingCosts_Maintenance to 0'
+dc host console 'set SS2_Settings_CityPlanCinematicMode to 0'
+dc host console 'set SS2_Settings_Notifications_CityPlanUpgrades to 0'
+dc host console 'set SS2_Settings_Notifications_PlotConstruction to 0'
+dc host console 'set SS2_Settings_Notifications_PlotUpgrades to 0'
+dc host console 'set SS2_Settings_AcknowledgeBuildLimit_CityPlans to 0'
+dc host menu MessageBoxMenu hide
+dc vm menu MessageBoxMenu hide
+wait 2
+need host 'paused' 'menuMode=0 ' -- set-up: no menu holds the host's game still
+need vm 'paused' 'menuMode=0 ' -- nor the friend's
+need vm 'net status' 'status=joined' rejoin
+
+# ---- 2. the crate that has to stay ------------------------------------------------------------------------------------------------------
+step crate
+dc vm scriptvars 000250FE WorkshopScript OwnedByPlayer -- for a look: whether the friend's own save owns Sanctuary
+dc host console '000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1' -- Sanctuary the host's (set-up)
+wait 3
+dc host workshop enter 000250FE
+until host 'workshop' 'menu=true' 25
+wait 1
+enduntil
+wait 3
+dc host menu MessageBoxMenu hide
+dc host workshop exit
+until host 'workshop' 'menu=false' 15
+wait 1
+enduntil
+wait 3
+until host 'paused' 'menuMode=0 ' 8 -- the game's own first words on the workshop are put away, or the host can neither walk nor travel
+dc host menu MessageBoxMenu hide
+wait 2
+enduntil
+set BOX host 'wsreport place 002381BA 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $BOX 000250FE' '^finished' 10 -- a wooden crate is built
+wait 1
+enduntil
+dc host console '$BOX.cf "ObjectReference.AddItem" 000366C5 1 1'
+dc host console '$BOX.cf "ObjectReference.AddItem" 00023736 3 1'
+dc host console '$BOX.cf "ObjectReference.AddItem" 000731A4 7 1'
+dc host console '$BOX.cf "ObjectReference.AddItem" 0001F276 55 1'
+until host 'contents $BOX' '^[0-9A-F]{8}:.*0001F276x55 .*000366C5x1 .*000731A4x7' 10 -- a Jet, 3 stimpaks, 7 steel and 55 rounds in it (no weapon: one put in a container isn't shared)
+wait 1
+enduntil
+set HELD host 'contents $BOX' '^[0-9A-F]{8}:(.*) [(]'
+walkrel vm host 250 180 250 soft
+until vm 'wsuse copy $BOX' 'copy=[0-9A-F]{8}' 20
+wait 2
+enduntil
+set BOXC vm 'wsuse copy $BOX' 'copy=([0-9A-F]{8})'
+until vm 'contents $BOXC' '^[0-9A-F]{8}:$HELD [(]' 15 -- the friend's copy of the crate holds the same
+wait 2
+enduntil
+
+# ---- 3. a house goes up, stage by stage ------------------------------------------------------------------------------------------------
+step house
+walkrel host host 700 0 250 soft
+set PLOT host 'wsreport place 08014AE9 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $PLOT 000250FE' '^finished' 10 -- a home plot is built
+wait 1
+enduntil
+until host 'scriptvars $PLOT SimSettlementsV2:ObjectReferences:SimPlot bInitialized' 'bInitialized=true' 30 -- the plot's own script is up
+wait 2
+enduntil
+walkrel vm host 500 180 300 soft
+until vm 'wsuse copy $PLOT' 'copy=[0-9A-F]{8}' 20 -- the friend has the plot
+wait 2
+enduntil
+dc host console '$PLOT.cf "SimSettlementsV2:ObjectReferences:SimPlot.AssignBuildingPlanV2" 08019BCB 0'
+wait 2
+dc host console '$PLOT.cf "SimSettlementsV2:ObjectReferences:SimPlot.AssignBuildingLevelPlanV2" 08019BCF 0'
+wait 2
+dc host console '$PLOT.cf "SimSettlementsV2:ObjectReferences:SimPlot.ForcePlotLevel" 1 -1' -- its first level, all at once (by stages it takes minutes)
+until host 'scriptvars $PLOT SimSettlementsV2:ObjectReferences:SimPlot iCurrentLevel iCurrentStage bUnderConstruction' 'iCurrentLevel=1 .*bUnderConstruction=false' 60 -- happened: the mod says the first level is finished
+wait 5
+enduntil
+wait 40
+run repro/built-same.sh 000250FE 1500 2
+expect exit 0 -- each piece of the house at the workbench has its copy, and no copy is left of a stage that is gone
+dc host net status
+expect reply 'scriptBuilt[(]found=[1-9]' -- found by the comparison
+
+# ---- 4. the upgrade: the old shell goes in both, the new one comes -------------------------------------------------------------------
+step upgrade
+dc host console '$PLOT.cf "SimSettlementsV2:ObjectReferences:SimPlot.ForcePlotLevel" 2 -1'
+until host 'scriptvars $PLOT SimSettlementsV2:ObjectReferences:SimPlot iCurrentLevel iCurrentStage bUnderConstruction' 'iCurrentLevel=2 .*bUnderConstruction=false' 60 -- happened: the mod says the second level is finished
+wait 5
+enduntil
+wait 40
+run repro/built-same.sh 000250FE 1500 2
+expect exit 0 -- the new house's pieces have their copies, and none of the old one is left
+dc host net status
+expect reply 'scriptBuilt[(]found=[1-9][0-9]* gone=[1-9]' -- pieces came and went by the comparison
+dc host contents $BOX
+expect reply '^[0-9A-F]{8}:$HELD [(]' -- the crate holds exactly its things
+dc vm contents $BOXC
+expect reply '^[0-9A-F]{8}:$HELD [(]' -- and the friend's copy
+
+# ---- 5. a whole city plan at a small settlement, with a crate of its own there --------------------------------------------------------
+step city
+dc host console tcai -- set-up: no fighting there
+dc vm console tcai
+coc host DmndValentines01 -- set-up by console: both travel by an indoor cell
+coc vm DmndValentines01
+wait 5
+coc host RelayOutpostZimonja
+coc vm RelayOutpostZimonja
+wait 10
+need host 'pos' 'cell=0000DCEC' -- the host stands at the outpost
+need vm 'net status' 'status=joined' rejoin
+dc host console '00024A26.cf "WorkshopScript.SetOwnedByPlayer" 1' -- the outpost the host's (set-up)
+wait 5
+set BOX2 host 'wsreport place 002381BA 00024A26 quiet' '([0-9A-F]{8})'
+until host 'wsfinish $BOX2 00024A26' '^finished' 10 -- a crate there too
+wait 1
+enduntil
+dc host console '$BOX2.cf "ObjectReference.AddItem" 000366C5 1 1'
+dc host console '$BOX2.cf "ObjectReference.AddItem" 00023736 5 1'
+dc host console '$BOX2.cf "ObjectReference.AddItem" 000731A4 9 1'
+until host 'contents $BOX2' '000731A4x9' 10
+wait 1
+enduntil
+set HELD2 host 'contents $BOX2' '^[0-9A-F]{8}:(.*) [(]'
+until vm 'wsuse copy $BOX2' 'copy=[0-9A-F]{8}' 20
+wait 2
+enduntil
+set BOX2C vm 'wsuse copy $BOX2' 'copy=([0-9A-F]{8})'
+until vm 'contents $BOX2C' '^[0-9A-F]{8}:$HELD2 [(]' 15 -- the friend's copy of the second crate holds the same
+wait 2
+enduntil
+dc host console 'cqf SS2_CityPlanManager "SimSettlementsV2:quests:CityPlanManager.TryToStartCityPlan" 00024A26 080471F9 1 1 0 1 1' -- no leader, no costs, what stands stays, no questions
+run repro/bench-still.sh 00024A26 40 40 540
+expect exit 0 -- happened: the mod has built its city, and it has come to rest
+wait 40
+run repro/built-same.sh 00024A26 4000 40 "08017C30|08017C31"
+expect exit 0 -- the city's pieces at the workbench have their copies, and no copy stands for a piece that is gone
+dc host contents $BOX2
+expect reply '^[0-9A-F]{8}:$HELD2 [(]' -- the crate in the middle of it holds exactly its things
+dc vm contents $BOX2C
+expect reply '^[0-9A-F]{8}:$HELD2 [(]' -- and the friend's copy
+expect host none 'WorkshopSync: [0-9]+ of the [0-9]+ pieces reported at workbench .* are switched off or unlinked at once'
+
+# ---- 6. the friend alone: nothing of the host's city is left ---------------------------------------------------------------------------
+step alone
+run repro/built-left.sh 00024A26 4000
+expect exit 1 -- happened: with the host there, the city stands in the friend's game
+dc vm console save F4MPRigScriptBuilt -- a throwaway save, the city around them
+wait 8
+dc vm net leave
+wait 6
+load vm F4MPRigScriptBuilt
+dc vm net leave
+wait 10
+run repro/built-left.sh 00024A26 4000
+expect exit 0 -- none of the things the host's city was made of stands there, nor the crate
+
+# ---- 7. back together: both crates as they were -----------------------------------------------------------------------------------------
+step together
+need vm 'net status' 'status=joined' rejoin
+until vm 'wsuse copy $BOX2' 'copy=[0-9A-F]{8}' 30
+wait 2
+enduntil
+set BOX2D vm 'wsuse copy $BOX2' 'copy=([0-9A-F]{8})'
+until vm 'contents $BOX2D' '^[0-9A-F]{8}:$HELD2 [(]' 15 -- the second crate holds its things for the friend who came back
+wait 2
+enduntil
+coc host DmndValentines01
+coc vm DmndValentines01
+wait 5
+coc host SanctuaryExt
+coc vm SanctuaryExt
+wait 40
+dc host contents $BOX
+expect reply '^[0-9A-F]{8}:$HELD [(]' -- the first crate, after its area was away
+until vm 'wsuse copy $BOX' 'copy=[0-9A-F]{8}' 30
+wait 2
+enduntil
+set BOXD vm 'wsuse copy $BOX' 'copy=([0-9A-F]{8})'
+until vm 'contents $BOXD' '^[0-9A-F]{8}:$HELD [(]' 15 -- and for the friend
+wait 2
+enduntil
+dc host console tcai
+dc vm console tcai
+
+final
+expect both none 'WorkshopSync: .*(could not|dropped past)'
+report host 'WorkshopSync: container'
+report host 'switched off or unlinked at once'

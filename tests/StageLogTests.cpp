@@ -223,6 +223,49 @@ TEST("stage log: a stage set from another player is known, in order, once")
 	CHECK(StageLog::NewlyDone(known, { 5, 10, 20, 30, 40 }).empty());
 }
 
+TEST("stage log: a stage set here from a friend's is not newly done here, whether a look reads the quest before the console has run it or not")
+{
+	const auto t = Start();
+	for (const bool between : { false, true }) {
+		StageLog::Stages  known{ 10 };
+		StageLog::SetHere setHere;
+		const auto        look = [&](StageLog::Stages a_done, auto a_after) {
+			auto fresh = StageLog::NewlyDone(known, std::move(a_done));
+			setHere.TakeOut(1, fresh, known, t + a_after);
+			return fresh;
+		};
+		StageLog::Insert(known, 15);
+		setHere.Note(1, 15, t);
+		if (between) {
+			CHECK(look({ 10 }, 100ms).empty());
+			CHECK((look({ 10, 12 }, 200ms) == StageLog::Stages{ 12 }));  // another's own stage meanwhile is as new as ever
+		}
+		CHECK((look({ 10, 12, 15, 20 }, 300ms) == (between ? StageLog::Stages{ 20 } : StageLog::Stages{ 12, 20 })));  // what its script set is new
+		// Seen done, it is no longer waited for: the quest reset and played again here is this game's.
+		CHECK(look({}, 400ms).empty());
+		CHECK((look({ 15 }, 500ms) == StageLog::Stages{ 15 }));
+	}
+}
+
+TEST("stage log: a friend's stage the console never set is forgotten after a while, another quest's stage is no matter, and a load forgets all")
+{
+	const auto        t = Start();
+	StageLog::SetHere setHere;
+	const auto        left = [&](std::uint32_t a_quest, auto a_after) {
+		StageLog::Stages fresh{ 15 };
+		setHere.TakeOut(a_quest, fresh, { 15 }, t + a_after);
+		return fresh.size();
+	};
+	setHere.Note(1, 15, t);
+	CHECK(left(2, 1s) == 1);
+	CHECK(left(1, StageLog::SetHere::KEPT) == 1);
+	setHere.Note(1, 15, t);
+	CHECK(left(1, StageLog::SetHere::KEPT - 1ms) == 0);
+	setHere.Note(1, 15, t);
+	setHere.Clear();
+	CHECK(left(1, 1s) == 1);
+}
+
 TEST("stage log: a quest is finished only once it is completed and stopped")
 {
 	CHECK(!StageLog::Finished(0));
@@ -510,6 +553,57 @@ TEST("stage queue: two moves held behind the same scene go in the order they cam
 	CHECK(game.turnWaited);  // the second's warning ran out first
 	CHECK(game.went[0].second >= start + SceneHang::HANGS + 10s);  // warned once it hangs, and not before
 	CHECK(game.went[0].second <= start + SceneHang::HANGS + 12s);
+	CHECK(game.went[1].second - game.went[0].second >= StoryRules::Turns::GAP);
+}
+
+TEST("stage queue: two moves held by a flight wait for all of it and go in the order they came once the player is off")
+{
+	// The friend's game, as JudgeStory asks: the same flight holds both missions' moves.
+	struct FlyingGame : FakeGame
+	{
+		StoryRules::Turns                                 turns;
+		Clock::time_point                                 now{}, lands{};
+		std::map<std::uint32_t, Clock::time_point>        warnedAt;
+		std::map<std::uint32_t, std::uint8_t>             warn;
+		std::vector<std::pair<Stage, Clock::time_point>>  went;
+
+		StageLog::Set Set(std::uint32_t a_quest, std::uint16_t a_stage)
+		{
+			StoryRules::Situation s;
+			s.live = true;
+			s.hold = StoryRules::HoldOf({ .flies = now < lands, .seated = now < lands });
+			if (const auto it = warnedAt.find(a_quest); it != warnedAt.end()) {
+				s.warned = now - it->second;
+			}
+			const auto key = static_cast<std::uint64_t>(a_quest) << 16 | a_stage;
+			const auto turned = turns.Judge(key, { a_stage, Protocol::StoryStage::kMoves, warn.at(a_quest) }, s, now);
+			if (turned.verdict == StoryRules::Verdict::kWarn) {
+				warnedAt[a_quest] = now;
+			}
+			if (turned.verdict != StoryRules::Verdict::kSet || turned.turnWaits) {
+				return StageLog::Set::kStartsWait;
+			}
+			went.push_back({ { a_quest, a_stage }, now });
+			return FakeGame::Set(a_quest, a_stage);
+		}
+	};
+	FlyingGame game;
+	game.quests[MQ206].current = 5;
+	game.quests[SIDE].current = 5;
+	game.warn = { { MQ206, std::uint8_t{ 10 } }, { SIDE, std::uint8_t{ 5 } } };  // the second's warning runs out first
+	StageLog::Queue queue;
+	queue.Add(MQ206, 10);
+	queue.Add(SIDE, 10);
+	const auto start = Start();
+	game.lands = start + 400s;  // far past the seat's 30 s and the 3 minutes
+	for (game.now = start; game.now < start + 450s; game.now += 500ms) {
+		queue.Poll(game.now, game);
+		game.Tick();
+	}
+	REQUIRE(game.went.size() == 2);
+	CHECK((game.went[0].first == Stage{ MQ206, 10 }));
+	CHECK((game.went[1].first == Stage{ SIDE, 10 }));
+	CHECK(game.went[0].second >= game.lands + 10s);  // warned as they get off, not in the air
 	CHECK(game.went[1].second - game.went[0].second >= StoryRules::Turns::GAP);
 }
 

@@ -126,7 +126,7 @@ namespace
 		void Pump(Clock::time_point a_now)
 		{
 			for (const auto& packet : Received(f, peer)) {
-				if (packet.empty() || packet[0] != Type(MT::kActorOwners)) {
+				if (Protocol::PeekType(packet) != MT::kActorOwners) {
 					continue;
 				}
 				const auto batch = Protocol::DecodeOwners(packet);

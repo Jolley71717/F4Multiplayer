@@ -74,7 +74,7 @@ namespace
 				if (packet.empty()) {
 					continue;
 				}
-				if (packet[0] == Type(MT::kActorOwners)) {
+				if (Protocol::PeekType(packet) == MT::kActorOwners) {
 					const auto batch = Protocol::DecodeOwners(packet);
 					REQUIRE(batch);
 					for (const auto& entry : *batch) {
@@ -85,7 +85,7 @@ namespace
 							owners[entry.refId] = entry.playerId;
 						}
 					}
-				} else if (packet[0] == Type(MT::kActorStatesRelay)) {
+				} else if (Protocol::PeekType(packet) == MT::kActorStatesRelay) {
 					const auto states = Protocol::DecodeActorStates(packet);
 					REQUIRE(states);
 					relayed.insert(relayed.end(), states->begin(), states->end());
@@ -227,11 +227,16 @@ TEST("frame share: a frame our game made is shared as a spawn wherever it is whi
 	made.found = true;
 	made.frame = false;
 	CHECK(!SharesMade(made, true));
-	// So many at once: the rest of a game's spawns are for a fight's NPCs.
-	CHECK(FrameShare::RoomForMade(0));
-	CHECK(FrameShare::RoomForMade(FrameShare::MAX_MADE - 1));
-	CHECK(!FrameShare::RoomForMade(FrameShare::MAX_MADE));
-	static_assert(FrameShare::MAX_MADE < Protocol::MAX_SPAWNS_PER_PLAYER);
+	// 12 was all until 0.36; now 64 have a place, and how many more wait is known.
+	for (const std::size_t frames : { 0u, 12u, 13u, 64u, 65u, 70u }) {
+		FrameShare::Places places;
+		std::size_t        placed = 0;
+		for (std::size_t i = 0; i < frames; ++i) {
+			placed += places.Take();
+		}
+		CHECK(placed == (std::min)(frames, std::size_t{ 64 }));
+		CHECK(places.Waiting() == frames - placed);
+	}
 }
 
 TEST("frame share: a copy an older version's workshop sync left in the save is told by its keyword, and goes only while it is empty and nobody's")

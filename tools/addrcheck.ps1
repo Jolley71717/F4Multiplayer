@@ -141,19 +141,24 @@ function HexMatches([byte[]]$Bytes, [string]$Pattern) {
 	return $true
 }
 
-# Every ID the plugin names: REL::ID NAME{ n } and REL::ID(n).
+# Every ID the plugin names: REL::ID{ og, ng, ae } (src/Runtime.h), checked here by its last number, 1.11.240's, and
+# REL::ID NAME{ n } / REL::ID(n), one number for every runtime (not given an old-gen number yet; counted below).
 $ids = [ordered]@{}
+$oneNumber = @{}
 Get-ChildItem (Join-Path $root 'src') -Recurse -Include *.cpp, *.h | ForEach-Object {
 	$file = $_
 	$text = [IO.File]::ReadAllText($file.FullName)
-	foreach ($m in [regex]::Matches($text, 'REL::ID\s*(\w*)\s*[\{\(]\s*(\d+)\s*[\}\)]')) {
-		$id = [uint64]$m.Groups[2].Value
+	foreach ($m in [regex]::Matches($text, 'REL::ID\s*(\w*)\s*[\{\(]\s*(?:\d+\s*,\s*\d+\s*,\s*(\d+)|(\d+))\s*[\}\)]')) {
+		$one = $m.Groups[3].Success
+		$id = [uint64]$(if ($one) { $m.Groups[3].Value } else { $m.Groups[2].Value })
+		if ($one) { $oneNumber[$id] = $true }
 		if (-not $ids.Contains($id)) {
 			$name = if ($m.Groups[1].Value) { $m.Groups[1].Value } else { 'REL::ID' }
 			$ids[$id] = '{0} ({1})' -f $name, $file.Name
 		}
 	}
 }
+Report ($ids.Count -gt 0) ('{0} IDs of ours found in src, {1} of them with one number (no old-gen number yet)' -f $ids.Count, $oneNumber.Count)
 
 foreach ($id in $ids.Keys) {
 	$offset = Resolve $id
@@ -257,6 +262,14 @@ if ($null -ne $onIdle -and $null -ne $pump) {
 		(HexMatches (BytesAt ($onIdle + 0x379) 2) '0F 84') -and $call[0] -eq 0xE8 -and ($onIdle + 0x384 + [BitConverter]::ToInt32($call, 1)) -eq $pump) 'Main::OnIdle tests the position flag and calls PositionPlayerJob::Run at +0x37F'
 }
 
+# The record signature to form type lookup FormTypeGuard::Install patches a byte of (src/game/FormTypeLookup.h): cmp
+# ecx,[last signature]; mov edx,ecx; jne +7; mov eax,[last type]; ret; xor eax,eax: the search.
+$formType = Resolve 2193107
+if ($null -ne $formType) {
+	Report ($formType -eq 0x312530) ('the form type lookup ID 2193107 is +{0:X}' -f $formType)
+	Report (HexMatches (BytesAt $formType 19) '3B 0D ?? ?? ?? ?? 8B D1 75 07 8B 05 ?? ?? ?? ?? C3 33 C0') 'the form type lookup begins as read'
+}
+
 # Havok's angle loop HavokGuard::Install puts a detour on (HavokNan.h, docs/HANG-20261011.md): the constraint setup at
 # +156F5C0, and its two copies of the exit test (cmpneqss xmm0,xmm5; movd eax,xmm0; bt eax,0; jb back 0x8B to the top).
 $constraints = Resolve 2263389
@@ -318,7 +331,7 @@ if ($null -ne $strengthSet -and $null -ne $strengthGet) {
 # mend runs. And WorkshopSync::InstallSettlers' one (SettlerRequests.h): the player's give-command sending the scripts'
 # command-mode event.
 foreach ($site in @(@(2198054, 0x384, 2232956, 'TESFurniture::Activate calls the player''s furniture use'), @(2233039, 0x25F, 2222440, 'the player''s furniture enter shows its message'),
-		@(2224943, 0x10D, 2194973, 'the crafting menus'' gather asks Workshop::GetWorkshop'), @(2198256, 0x1A9, 2194916, 'the light maker asks Workshop::IsPowered'),
+		@(2224943, 0x10D, 2194973, 'the crafting menus'' gather asks Workshop::GetWorkshop'), @(2224943, 0x24F, 2194973, 'the gather asks it for a power armor frame''s station'), @(2198256, 0x1A9, 2194916, 'the light maker asks Workshop::IsPowered'),
 		@(2195116, 0x178, 2195029, 'Workshop::CollectLinkedWorkshopContainers calls Workshop::AddOtherContainers'), @(2224943, 0x426, 2195029, 'the crafting menus'' gather calls Workshop::AddOtherContainers'),
 		@(2195314, 0x4FA, 2195179, 'the general pick asks Workshop::IsInteractionBlocked'), @(2195312, 0x4FA, 2195179, 'the wire pick asks Workshop::IsInteractionBlocked'),
 		@(2194963, 0x80, 2195195, 'Workshop::CanStorePlacementItem asks Workshop::CanStoreRef'), @(4477212, 0x8E, 2195195, 'Workshop::RequestStorePlacementItem asks Workshop::CanStoreRef'),
@@ -330,6 +343,10 @@ foreach ($site in @(@(2198054, 0x384, 2232956, 'TESFurniture::Activate calls the
 		@(2224981, 0x124F, 2195152, 'the workshop menu''s Accept drops the held piece (Workshop::UpdateActiveEdit)'),
 		@(2195152, 0x6E4, 2200898, 'Workshop::UpdateActiveEdit''s grab asks TESObjectREFR::CanBeMoved'),
 		@(2195152, 0x716, 2195158, 'Workshop::UpdateActiveEdit''s grab calls Workshop::SetFurnitureUsed'), @(2195152, 0xB4D, 2195055, 'Workshop::UpdateActiveEdit''s drop calls Workshop::MakeReferenceStatic'),
+		@(2195119, 0xCC, 2194804, 'Workshop::SetSelectedEditItem takes the old highlight off first'),
+		@(2195055, 0x68, 2202888, 'Workshop::MakeReferenceStatic looks up the worldspace''s cell at the piece''s spot'),
+		@(2195055, 0x83, 2201149, 'Workshop::MakeReferenceStatic hands a piece dropped in another cell over to it (TESObjectREFR::MoveRefToNewSpace)'),
+		@(2229712, 0x205, 2201149, 'the engine''s move of an actor to a spot hands it over to the cell there (TESObjectREFR::MoveRefToNewSpace)'),
 		@(2195152, 0x1165, 2195158, 'Workshop::UpdateActiveEdit''s drop calls Workshop::SetFurnitureUsed'), @(2195152, 0x1198, 2195288, 'Workshop::UpdateActiveEdit''s drop asks the moved event''s source'),
 		@(2194932, 0x9, 2195288, 'Workshop::RegisterForItemMoved asks the moved event''s source'),
 		@(2194899, 0x12, 2192700, 'Workshop::Repair clears the piece''s destruction first (BGSDestructibleObjectForm::ClearDestruction)'),
@@ -348,7 +365,10 @@ foreach ($site in @(@(2198054, 0x384, 2232956, 'TESFurniture::Activate calls the
 		@(2225013, 0x6BC, 2194892, 'the workshop bar asks Workshop::GetPowerRating'),
 		@(2233152, 0x153, 2201591, 'the player''s give-command sends the command-mode event'),
 		@(2201147, 0x42B, 2201555, 'TESObjectREFR::ActivateRef sends the scripts'' activate event (a friend''s E at the host''s workbench, WorkshopSync::InstallBenchUse)'),
-		@(2194879, 0x3E, 2201146, 'Workshop::FindNearbyWorkshop (the workshop key) asks TESObjectREFR::IsActivationBlocked (WorkshopSync::InstallBenchUse)'))) {
+		@(2194879, 0x3E, 2201146, 'Workshop::FindNearbyWorkshop (the workshop key) asks TESObjectREFR::IsActivationBlocked (WorkshopSync::InstallBenchUse)'),
+		@(2194880, 0x3C, 2195134, 'Workshop::StartNearbyWorkshop (the workshop key) calls Workshop::StartWorkshop (WorkshopSync::InstallBenchDoor)'),
+		@(2194903, 0xC, 2195134, '+37E390 ends with a jump to Workshop::StartWorkshop (WorkshopSync::InstallBenchDoor)', 0xE9),
+		@(2225003, 0x1040, 2190215, 'the workshop card asks for a piece''s owner before it warns that it has none (WorkshopSync::InstallTaken)'))) {
 	$fn = Resolve $site[0]
 	$target = Resolve $site[2]
 	if ($null -eq $fn -or $null -eq $target) {
@@ -357,7 +377,9 @@ foreach ($site in @(@(2198054, 0x384, 2232956, 'TESFurniture::Activate calls the
 	}
 	$at = $fn + $site[1]
 	$call = BytesAt $at 5
-	Report ($call[0] -eq 0xE8 -and ($at + 5 + [BitConverter]::ToInt32($call, 1)) -eq $target) ('{0}+0x{1:X} (+{2:X}): {3}' -f $site[0], $site[1], $at, $site[3])
+	# A call (E8), or the fifth entry's opcode: a tail jump is hooked as one (HookChain::AtJump).
+	$opcode = if ($site.Count -gt 4) { $site[4] } else { 0xE8 }
+	Report ($call[0] -eq $opcode -and ($at + 5 + [BitConverter]::ToInt32($call, 1)) -eq $target) ('{0}+0x{1:X} (+{2:X}): {3}' -f $site[0], $site[1], $at, $site[3])
 }
 
 # The shared workshop's settlers offered Command (WorkshopSync::InstallSettlers, common/SettlerRoster.h): Actor's
@@ -609,6 +631,17 @@ if ($null -ne $cameraPush) {
 		Report ($call[0] -eq 0xE8 -and ($at + 5 + [BitConverter]::ToInt32($call, 1)) -eq $cameraPush) ('{0}+0x{1:X} (+{2:X}) calls the camera''s push' -f $site[0], $site[1], $at)
 	}
 }
+# The kill's look for the actor's ride (Downed.cpp's RideOfHook): it comes before the kill's question whether the actor may die,
+# and the plugin checks the call itself at load.
+$kill = Resolve 2230339
+$rideOf = Resolve 2200870
+$mayDie = Resolve 2229623
+if (($null -ne $kill) -and ($null -ne $rideOf) -and ($null -ne $mayDie)) {
+	foreach ($site in @(@(0x52F, $rideOf, 'looks for the actor''s ride'), @(0x9F9, $mayDie, 'asks whether the actor may die'))) {
+		$call = BytesAt ($kill + $site[0]) 5
+		Report ($call[0] -eq 0xE8 -and ($kill + $site[0] + 5 + [BitConverter]::ToInt32($call, 1)) -eq $site[1]) ('the kill {0} at +0x{1:X}' -f $site[2], $site[0])
+	}
+}
 # The camera's SetState (Downed.cpp EndTransition): the current state (+28) told its End (vtable +50), then the new one
 # stored there, as a transition's own end does it.
 $setState = Resolve 2214742
@@ -633,6 +666,21 @@ if ($null -ne $vatsCheck) {
 		$call = BytesAt $at 5
 		Report ($call[0] -eq 0xE8 -and ($at + 5 + [BitConverter]::ToInt32($call, 1)) -eq $vatsCheck) ('{0}+0x{1:X} (+{2:X}): {3} calls VATS''s target check' -f $site[0], $site[1], $at, $site[2])
 	}
+}
+# The eight calls BoneStrengths::Install patches (src/game/BoneStrengths.h), all or none: each calls the face strength
+# table's insert, removal or reader.
+$strengthCalls = @{ kInsert = Resolve 2207568; kRemove = Resolve 2207675; kRead = Resolve 2207416 }
+$strengthSites = [regex]::Matches((Get-Content -Raw (Join-Path $PSScriptRoot '..\src\game\BoneStrengths.h')), '\{ (\d+), (0x[0-9A-F]+), Calls::(\w+) \}')
+Report ($strengthSites.Count -eq 8) ('{0} calls of the face strength table are listed' -f $strengthSites.Count)
+foreach ($site in $strengthSites) {
+	$fn = Resolve ([int]$site.Groups[1].Value)
+	if ($null -eq $fn) {
+		Report $false ('face strength site {0}: not in the Address Library' -f $site.Groups[1].Value)
+		continue
+	}
+	$at = $fn + [int]$site.Groups[2].Value
+	$call = BytesAt $at 5
+	Report ($call[0] -eq 0xE8 -and ($at + 5 + [BitConverter]::ToInt32($call, 1)) -eq $strengthCalls[$site.Groups[3].Value]) ('{0}+{1} (+{2:X}): calls the face strength table ({3})' -f $site.Groups[1].Value, $site.Groups[2].Value, $at, $site.Groups[3].Value)
 }
 # VATS's potential target list (VatsTargets::DescribeTargets, dev only): a BSTArray whose capacity (+8) and size (+10)
 # have IDs of their own.

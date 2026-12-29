@@ -27,6 +27,12 @@ namespace CraftingWorkshop
 	// The gather's call to Workshop::GetWorkshop(TESObjectREFR&) with the menu's workbench (WorkbenchMenuBase::workbenchRef):
 	// 0x140B28540 + 0x10D in 1.11.240 (E8 to 0x140385A80).
 	inline constexpr std::size_t GET_WORKSHOP_CALL = 0x10D;
+	// The gather's second call, made when the first finds no settlement: with the reference the menu's workbench is linked to
+	// (+B286CB). The power armor menu's workbench is the frame, which stands in no settlement of its own, and the reference
+	// it is linked to is the station: 0x140B28540 + 0x24F (E8 to 0x140385A80). Left alone, a frame at our copy of a
+	// friend's station read only our player's things, while the weapons and armor benches read the settlement's (Nexus,
+	// 2026-12-28).
+	inline constexpr std::size_t GET_LINKED_WORKSHOP_CALL = 0x24F;
 
 	// The settlement the gather reads (its workbench's form ID; 0: none, only the station and the player). a_linked: the one
 	// the engine found (the station's link). a_copyBench: for one of our copies of a friend's piece, the workbench their

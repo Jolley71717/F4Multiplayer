@@ -190,12 +190,16 @@ The release is the rc that held, not a new build. How long the rc is tested depe
 - A **patch release** (`X.Y.Z` with Z above 0: fixes only, the same protocol and session layout as the release before
   it) is promoted on its gate alone. The gate already runs the end steps (the VM's restart and rejoin, fuzz, the
   cleanup and the end checks), so a passing gate on the rc's zip is its verdict, written as below with `run=gate`.
-- A **minor or major release** (new features, a new protocol or session layout) gets everything twice: the gate, then one
-  more full round of its loop with the end steps, about 80 minutes in all. A protocol change never gets less than that.
+- A **minor or major release** (new features, a new protocol or session layout) gets the gate on the rc's zip and, once, every
+  rig plan for what the release changes. A plan may have run on an earlier build when nothing it touches has changed since.
+- **After a change to an rc**, the next rc gets the gate again and the plans for what the change touches, not the rest. A change
+  to what everything shares (the protocol, the server, the session file) counts as touching all of it.
+- **What depends on timing** (threads, loading, joining as something happens) is not proven by one good run. It gets a test
+  that forces the order, or a plan that repeats just that.
 
-This replaced the 90-minute soak on 2026-12-21, by the maintainer's decision, for this mod and SkyrimCoop: doing everything
-twice is enough, and a long run is not the proof that a release works. The long soaks caught real bugs only in 0.8.8,
-0.10.0 and 0.14.0; since they became rounds of the gate they found nothing that the gate had not already found.
+The maintainer decided this on 2026-12-23: what a change didn't touch is confirmed once. Before that a minor release got a
+second full round, and until 2026-12-21 a 90-minute soak. A long run is not the proof that a release works. The
+long soaks caught real bugs only in 0.8.8, 0.10.0 and 0.14.0; since they became rounds of the gate they found nothing that the gate had not already found.
 
 The certainty comes from the unit tests and the TLA+ models (`specs/tla`). A bug that a rig run or a player finds means
 one of them was missing: its fix comes with the unit test or the model that would have caught it, and the pull request
@@ -208,7 +212,7 @@ state it hung in.
   goes out from a short-lived branch off the last tag). The release bumps `set_version` and `F4MP_VERSION` in `xmake.lua` together (a test checks they
   match); there is no protocol number to raise.
 
-The second round runs on the rc's zip after the gate passes:
+A second round of the gate's loop is still there for a look at timing or memory. It runs on the rc's zip:
 `SMOKE_ZIP=dist/out/F4Multiplayer-X.Y.Z-rcN.zip tools/rig/smoke.sh --soak 20`. `--soak` takes minutes and starts rounds
 until they are up, and a round takes 25 to 40 minutes, so 20 gives one whole round. A round is the whole standing set's
 loop (movement through the cell churn, every step with its checks, both directions where a step has two). Then come the
@@ -216,12 +220,14 @@ end steps once: the VM's game is restarted and rejoins, fuzz, the cleanup of tes
 crash logs, the plugin logs' new errors and the privacy scan. A failure names its round. The memory's growth from the first combat to each
 churn's end (the host's working set, the VM game's private bytes: Windows trims the VM's working set) is printed and warned on, not failed. The soak used to be cell churn alone (and before 0.11.0 a 3-hour loop
 that asserted only that both games were alive), then 90 minutes of rounds until 0.33.0. When it
-exits 0 with no crash on either machine and no report against the rc points at a regression, the soak's verdict goes
-in `dist/out/soak-verdict.txt`:
+exits 0 with no crash on either machine, it held.
+
+When the gate and the plans above have passed and no report against the rc points at a regression, the verdict goes in
+`dist/out/soak-verdict.txt` (the name is from the days of the soak):
 
 ```
 commit=<the rc's commit, as in its manifest>
-dll_sha256=<the SHA-256 of the DLL that was soaked>
+dll_sha256=<the SHA-256 of the DLL the gate ran on>
 verdict=PASS
 ```
 
@@ -234,7 +240,7 @@ verdict=PASS
    (`release-notes.md`, the rc's own in the rc), which become `dist/RELEASE-X.Y.Z.md`: write those notes
    first, it refuses without them. Then their manifest and the
    `.pdb` under the release's name. Only `promote.ps1` makes a release zip; skipping the test that the
-   release's kind needs (the gate for a patch, the gate and the soak otherwise) means publishing by hand, as a
+   release's kind needs (the gate for a patch, the gate and its plans otherwise) means publishing by hand, as a
    deliberate and visible choice.
 2. Run the commands it prints: tag the rc's commit `vX.Y.Z`, push the tag, and create the GitHub
    release with `dist/RELEASE-X.Y.Z.md` as the notes (say there that the build is identical to rcN:

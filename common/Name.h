@@ -120,19 +120,31 @@ namespace Name
 		if (a_point >= 0xFFF9 && a_point <= 0xFFFB) {
 			return false;  // interlinear annotation controls: they hide the text between them
 		}
+		if (a_point == 0x061C || a_point == 0x00AD || a_point == 0x034F || a_point == 0x115F || a_point == 0x1160 || (a_point >= 0x180B && a_point <= 0x180E) || a_point == 0x3164 ||
+			a_point == 0xFFA0 || (a_point >= 0xE0000 && a_point <= 0xE0FFF)) {
+			return false;  // the Arabic letter mark (a direction too), the soft hyphen, the joiner and fillers nothing is drawn for, the tags
+		}
 		if (a_point == 0xFEFF || a_point == 0xFFFE || a_point == 0xFFFF) {
 			return false;  // the byte order mark and the two noncharacters
 		}
 		return true;
 	}
 
+	// A space of any width: a name of nothing else shows as none.
+	[[nodiscard]] constexpr bool Space(char32_t a_point)
+	{
+		return a_point == U' ' || a_point == 0x00A0 || a_point == 0x1680 || (a_point >= 0x2000 && a_point <= 0x200A) || a_point == 0x202F || a_point == 0x205F || a_point == 0x2800 ||
+		       a_point == 0x3000;
+	}
+
 	// a_name as it may be shown: its allowed characters (Allowed), at most a_max of them, with the spaces at either
-	// end dropped. What isn't UTF-8 is dropped byte by byte. "" when nothing is left.
+	// end dropped. What isn't UTF-8 is dropped byte by byte. "" when nothing but spaces is left.
 	[[nodiscard]] inline std::string Sanitize(std::string_view a_name, std::size_t a_max = MAX_CHARACTERS)
 	{
 		std::string out;
 		out.reserve(a_name.size());
 		std::size_t kept = 0;
+		bool        shows = false;
 		for (std::size_t at = 0; at < a_name.size() && kept < a_max;) {
 			const auto character = Decode(a_name, at);
 			if (!character) {
@@ -142,11 +154,12 @@ namespace Name
 			if (Allowed(character->point)) {
 				out.append(a_name.substr(at, character->length));
 				++kept;
+				shows = shows || !Space(character->point);
 			}
 			at += character->length;
 		}
 		const auto first = out.find_first_not_of(' ');
-		if (first == std::string::npos) {
+		if (first == std::string::npos || !shows) {
 			return {};
 		}
 		return out.substr(first, out.find_last_not_of(' ') - first + 1);

@@ -154,11 +154,19 @@ if wants swing; then
 	dc vm focus >/dev/null; sleep 1; sw before; shots0=$(n_of vm shots)
 	dc host 'god off' >/dev/null; sleep 1; h0=$(hp_of host 00000014); rmark host step; R0=$(refused host); L0=$(landed host)
 	say "swing: the VM's player beside the host's with a Wounding super sledge (console placeatme, attachmod, setpos), the host's out of god mode; real clicks"
-	_reached() { [ "$(rsince host step | grep -cE "our player was hit by puppet [0-9A-F]+ \(weapon $SLEDGE,")" -gt 0 ]; }
-	for i in $(seq 1 12); do dc vm "turnto $HOST_IN_VM 300 aim" >/dev/null; sleep 0.4; dc vm focus >/dev/null; dc vm 'click 80' >/dev/null; sleep 1.2; [ "$i" != 6 ] || sw "after 6 clicks"; done
-	sw "after 12 clicks"; [ "$(n_of vm shots)" -gt "$shots0" ] || verdict VOID "the VM's player never attacked in 12 clicks: $(dc vm menus | cut -c1-200)"; say "swing: $(( $(n_of vm shots) - shots0 )) attack(s) of the VM's player counted for 12 clicks; the stand-in in the host's game: $(dc host "anim $VM_IN_HOST" | cut -c1-240)"
+	_swings() { rsince host step | grep -cE "our player was hit by puppet [0-9A-F]+ \(weapon $SLEDGE,"; }
+	_reached() { [ "$(_swings)" -gt 0 ]; }
+	# Too few clicks of 80 ms become a swing (why isn't known; between two frames of the VM's game, perhaps): on 2026-12-22 and 23 the 12 clicks made 0, 1 and 2 attacks, and
+	# two of the three runs never reached the host. So clicks of 80 and 250 ms in turn (a held one is a power attack), up to 24, until two
+	# swings have reached the host's player; from the 13th on 25 units closer.
+	clicks=0; for i in $(seq 1 24); do
+		[ "$i" != 13 ] || { sw "after 12 clicks"; place vm -80508 89292 7790 225; sleep 2; }
+		dc vm "turnto $HOST_IN_VM 300 aim" >/dev/null; sleep 0.4; dc vm focus >/dev/null; dc vm "click $((i % 2 ? 80 : 250))" >/dev/null; clicks=$i; sleep 1.6
+		[ "$(_swings)" -lt 2 ] || break
+	done
+	sw "after $clicks clicks"; [ "$(n_of vm shots)" -gt "$shots0" ] || verdict VOID "the VM's player never attacked in $clicks clicks: $(dc vm menus | cut -c1-200)"; say "swing: $(( $(n_of vm shots) - shots0 )) attack(s) of the VM's player counted for $clicks clicks; the stand-in in the host's game: $(dc host "anim $VM_IN_HOST" | cut -c1-240)"
 	sleep 4; h1=$(hp_of host 00000014); dc host 'god on' >/dev/null
-	_reached || verdict VOID "none of 12 swings reached the host's player: $(rsince host step | grep -E 'our player was hit' | tail -2 | cut -c1-160)"
+	_reached || verdict VOID "no swing of $clicks clicks reached the host's player: $(rsince host step | grep -E 'our player was hit' | tail -2 | cut -c1-160)"
 	s=$(rsince host step | grep -cE "our player was hit by puppet [0-9A-F]+ \(weapon $SLEDGE,"); e=$(rsince host step | grep -cE "our player was hit by puppet [0-9A-F]+ \(weapon 00000000,")
 	l=$(($(landed host) - L0))
 	say "swing: $s logged swing(s) reached the host's player, $e effect(s) were logged after them, $l landed, $(($(refused host) - R0)) refused; health $h0 to $h1"
