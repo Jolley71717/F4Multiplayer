@@ -908,6 +908,40 @@ TEST("storage pile: a save from before a put or a take, loaded once the switch i
 	}
 }
 
+TEST("storage pile: rule recall: a save from before a put, loaded after its share came back, gives nothing twice, as they left or not")
+{
+	for (const bool loadAway : { true, false }) {
+		Session s;
+		s.Share();
+		const auto before = s.guest.SaveGame(s.f);
+		s.guest.OpenMenu(s.f, CHEST);
+		s.Settle(2);
+		s.guest.Put(s.f, CHEST, WATER, 3);
+		s.Settle(2);
+		s.guest.CloseMenu(s.f);
+		const auto after = s.guest.SaveGame(s.f);
+		s.Leave();
+		s.Settle();
+		CHECK(s.guest.In(CHEST, WATER) == 5);
+		s.guest.Disconnect(s.f);
+		if (loadAway) {
+			s.guest.LoadGame(s.f, before);
+			s.guest.Join(s.f, "Guest");
+		} else {
+			s.guest.Join(s.f, "Guest");
+			s.Settle(2);
+			s.guest.LoadGame(s.f, before);
+		}
+		s.Settle(5);
+		CHECK(s.guest.Carried(WATER) == 3);
+		CHECK(s.Total(WATER) == 5);
+		s.guest.LoadGame(s.f, after);  // and the put done again
+		s.Settle(5);
+		CHECK(s.guest.Carried(WATER) == 0);
+		CHECK(s.Total(WATER) == 5);
+	}
+}
+
 TEST("storage pile: a move on its way as the host turns the switch off is undone in the friend's game, never lost")
 {
 	for (const bool put : { true, false }) {
@@ -1239,6 +1273,10 @@ TEST("storage pile: two friends and the host save, load, take, put and leave at 
 					game.unloaded.clear();  // to look into it they are there
 					game.OpenMenu(s.f, CHEST);
 					SettleAll(s.f, all, static_cast<int>(next(3)));
+					if (const auto has = game.Carried(WATER); has > 0 && next(2) == 0) {
+						game.Put(s.f, CHEST, WATER, 1 + next(static_cast<std::uint32_t>(has)));  // also with the chest showing nothing yet
+						SettleAll(s.f, all, static_cast<int>(next(2)));
+					}
 					game.CloseMenu(s.f);
 				}
 				break;

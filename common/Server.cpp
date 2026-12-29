@@ -4722,6 +4722,16 @@ void Server::Run()
 			// The one pile: a put undone is paid by the shares it became or was used from, and only what they pay comes out.
 			const auto move = containerChanges[index].change;
 			const bool shares = pile.Knows(move.container);
+			if (shares && wanted && move.count > 0 && !has) {
+				// Handed back to them already (HandedOver): called back from their stash first, or they had it twice.
+				const auto back = (std::min<std::int64_t>)(move.count, pile.HandedOver(a_player.id, move.container, move.item));
+				if (back > 0 && !logFull(2)) {
+					const Protocol::ContainerChange recall{ move.container, move.item, static_cast<std::int32_t>(back) };
+					const auto                      called = numberByNobody(recall);
+					pile.Merged(called, a_player.id, recall, heldNow(recall.container, recall.item));
+					sendNumbered(called);
+				}
+			}
 			const auto paid = shares && wanted && move.count > 0 && !has ? std::optional{ pile.PutUndone(a_player.id, index, move, -static_cast<std::int64_t>(wanted->count)) } : std::nullopt;
 			const auto change = storage.Settle(a_player.id, index, has, containerChanges, true, paid);
 			// A settle may hold thousands of moves (MAX_STORAGE_LACKING): the first few get a line each, the rest are counted.
