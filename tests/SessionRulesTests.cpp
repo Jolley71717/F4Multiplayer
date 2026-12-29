@@ -321,6 +321,19 @@ TEST("session rules: the host's sQuests = safe is the session's quest rule; and 
 	CHECK(!(rules == Protocol::SessionRules{}));
 }
 
+TEST("session rules: a host whose settings file is from when More quests was off is asked about it once, and nobody else is")
+{
+	Config::Settings settings;
+	CHECK(!HostRules::AsksForMoreQuests(settings));  // on already
+	settings.safeQuests = false;  // an older file: the key for having been asked is missing
+	CHECK(HostRules::AsksForMoreQuests(settings));
+	settings.sharedStory = false;  // each their own story: the switch does nothing
+	CHECK(!HostRules::AsksForMoreQuests(settings));
+	settings.sharedStory = true;
+	settings.moreQuestsAsked = true;  // answered, or a new file whose host turned it off
+	CHECK(!HostRules::AsksForMoreQuests(settings));
+}
+
 TEST("session rules: bPerPlayerLoot is the host's rule: the host's ini sets it, the welcome carries it, and a joiner's own value never does")
 {
 	Config::Settings host;

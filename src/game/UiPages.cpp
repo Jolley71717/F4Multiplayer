@@ -470,7 +470,7 @@ namespace UiPages
 			} else {
 				Config::Mutable().host = true;  // as bHost would at startup, for this launch: hosting follows a character change
 				if (Session::AsksToGoBack()) {
-					return;  // the menu closes, so the question about an earlier save can be put up
+					return;  // the menu closes, so the question (an earlier save, or more quests) can be put up
 				}
 			}
 			nextPage.keepRow = inPanel;

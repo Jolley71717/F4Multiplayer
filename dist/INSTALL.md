@@ -180,7 +180,7 @@ you pick another.
 
 Only in the ini: `sTransport`, `iPort` and `sServerAddress` (the menu's *Join by address* needs none of them),
 `sIgnoredPlugins`, `sQuestModsLeftOut`, `iPuppetBaseForm` and `iMyAppearance` (plugin names and form ids, typed rather than chosen),
-`iFastLoadingSeconds`, `bPingHintShown` (kept by the mod itself), and the ones for the mod's developers and bug reports (`bMenuIcons`, `bMenuBadges`,
+`iFastLoadingSeconds`, `bPingHintShown` and `bMoreQuestsAsked` (kept by the mod itself), and the ones for the mod's developers and bug reports (`bMenuIcons`, `bMenuBadges`,
 `bSharedRolls`, `bChainHooks`, `iHangSeconds`, `bHangDump`, `bCrashReport`, `sLogLevel`, `bDevChannel`, `iDevChannelPort`).
 
 ### Host settings
@@ -221,7 +221,8 @@ host: choose *Stop hosting*, then *Host a session* again.
   quests that turn a faction hostile or change who owns a settlement, survival mode's and your dog's, and quests that
   teleport you or your companion or deal with your own gear or rank stay each player's own. Your companion may still
   react to what a shared quest does, as to the story's quests, and a quest's reward item is given in each game.
-  `story` shares the story's quests only. It was the default before 0.44.0, and a settings file from then keeps it.
+  `story` shares the story's quests only. It was the default before 0.44.0. A settings file
+  from then keeps it, and the next time you host you are asked once whether to share more.
   The F1 menu's *More quests* switch sets it. The dedicated server takes `--story-quests` for `story`.
 - `sQuestModsLeftOut` (empty): with `bShareModQuests`, the quest mods to leave out, comma-separated plugin names. Each
   player keeps their own story of them. The host's, from the next session hosted.

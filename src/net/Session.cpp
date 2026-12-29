@@ -234,11 +234,20 @@ namespace Session
 		std::set<std::pair<std::uint32_t, std::uint32_t>> backUndone;            // for the next server started
 		std::uint32_t                                     hostInfoAsked = 0;     // our kRequestHostInfo of this connection (Server::KeepCopy)
 
-		// The box's press, on whichever thread runs the menu; it waits for Frame.
-		class BackCallback final : public RE::IMessageBoxCallback
+		// The question whether to share more quests (HostRules::AsksForMoreQuests), which hosting waits for too. Its first
+		// button is yes.
+		SessionBack::Question          questsQuestion;
+		bool                           questsRemember = false;  // as backRemember
+		bool                           questsLeft = false;      // no answer in time: not asked again until the next launch
+		constexpr std::uint32_t        MORE_QUESTS_YES = SessionBack::Question::CARRY_ON;
+		constexpr std::uint32_t        MORE_QUESTS_NO = SessionBack::Question::GO_BACK;
+
+		// A box's press, on whichever thread runs the menu; it waits for Frame. One kind for each question.
+		template <int Which>
+		class BoxCallback final : public RE::IMessageBoxCallback
 		{
 		public:
-			explicit BackCallback(std::uint32_t a_serial) :
+			explicit BoxCallback(std::uint32_t a_serial) :
 				serial(a_serial)
 			{}
 
@@ -254,6 +263,8 @@ namespace Session
 		private:
 			std::uint32_t serial;
 		};
+		using BackCallback = BoxCallback<0>;
+		using QuestsCallback = BoxCallback<1>;
 
 		std::uint64_t RandomKey()
 		{
@@ -269,6 +280,7 @@ namespace Session
 		{
 			backQuestion.Drop();
 			backOffer.reset();
+			questsQuestion.Drop();
 		}
 		// bHost is written only once hosting works, and a start leaves a marker until then (HostStart.h).
 		HostStart::Tracker hostStart;
@@ -2144,6 +2156,51 @@ namespace Session
 				lastHostError = std::move(error);
 			}
 		}
+
+		// The same for more quests. A yes is written to the settings; either answer is, so it is asked once ever.
+		void QuestsFrame(Clock::time_point a_now)
+		{
+			std::optional<std::pair<std::uint32_t, std::uint32_t>> press;
+			{
+				std::scoped_lock l{ QuestsCallback::lock };
+				press = std::exchange(QuestsCallback::pressed, std::nullopt);
+			}
+			if (press) {
+				static_cast<void>(questsQuestion.Answer(press->first, press->second));  // (too late: the switch is in the menu)
+			}
+			using Step = SessionBack::Question::Step;
+			const auto step = questsQuestion.Next(a_now, InGame() && Hud::IsSettled() && !OpenMenus::Open(OpenMenus::Menu::kMessageBox) && !UiPanel::Showing());
+			if (step == Step::kNone) {
+				return;
+			}
+			if (step == Step::kShow) {
+				if (const auto manager = RE::MessageMenuManager::GetSingleton()) {
+					const auto body = Text::Get("quests.ask");
+					const auto yes = Text::Get("quests.ask_yes");
+					const auto no = Text::Get("quests.ask_no");
+					manager->Create("F4Multiplayer", body.c_str(), new QuestsCallback(questsQuestion.Serial()), RE::WARNING_TYPES::kDefault, yes.c_str(), no.c_str(), nullptr, nullptr);
+					REX::INFO("Session: the question whether to share more quests is shown");
+				}
+				return;
+			}
+			if (step == Step::kTimeUp) {
+				questsLeft = true;
+				REX::INFO("Session: no answer in time about more quests; hosting with sQuests = story, asked again after the next launch");
+			} else {
+				const bool yes = step == Step::kCarryOn;  // the first button's
+				REX::INFO("Session: more quests: the host says {}", yes ? "yes" : "no");
+				if (yes) {
+					Config::Mutable().safeQuests = true;
+					Config::Write("sQuests", "safe");
+				}
+				Config::Mutable().moreQuestsAsked = true;
+				Config::Write("bMoreQuestsAsked", "true");
+			}
+			if (auto error = StartHosting(questsRemember); !error.empty()) {
+				Hud::Notify(Text::Format("session.notice", { { "text", error } }));  // Frame tries again while hosting is wanted
+				lastHostError = std::move(error);
+			}
+		}
 	}
 
 	void Initialize()
@@ -2203,7 +2260,7 @@ namespace Session
 		}
 		// A save of this character with the session moved on since it was made: the player says first which it is to be, and
 		// nothing is shared before that.
-		if (backQuestion.Open()) {
+		if (backQuestion.Open() || questsQuestion.Open()) {
 			return {};
 		}
 		const auto notAsked = [](std::string a_why) {
@@ -2241,6 +2298,13 @@ namespace Session
 				backQuestion.Ask(Clock::now());
 				return {};
 			}
+		}
+		// The session's rules are set as it starts, so this is asked before.
+		if (HostRules::AsksForMoreQuests(settings) && !questsLeft) {
+			REX::INFO("Session: sQuests = story from an older settings file; asking once whether to share more quests");
+			questsRemember = a_remember;
+			questsQuestion.Ask(Clock::now());
+			return {};
 		}
 		// From here a crash is a crash while hosting starts: the marker says so to the next launch until our game is in.
 		DoHostSteps(hostStart.Starting(a_remember));
@@ -2637,6 +2701,7 @@ namespace Session
 
 		PERF_NEXT(perf, "Hosting");
 		BackFrame(now);
+		QuestsFrame(now);
 		if (hostedServer) {
 			if (const auto answer = hostedServer->TakeBackAnswer(); answer && backNotice.OnAnswer(answer->first, answer->second)) {
 				Notify("back.hosting");
@@ -3160,7 +3225,7 @@ namespace Session
 	std::vector<std::uint8_t> SaveBackRecord() { return backWorld.Save(); }
 	void                      LoadBackRecord(std::span<const std::uint8_t> a_bytes) { backWorld.Loaded(a_bytes); }
 	void                      RevertBackRecord() { backWorld.Revert(); }
-	bool                      AsksToGoBack() { return backQuestion.Open(); }
+	bool                      AsksToGoBack() { return backQuestion.Open() || questsQuestion.Open(); }
 
 	std::string DevBack(std::string_view a_answer)
 	{
@@ -3171,7 +3236,15 @@ namespace Session
 			BackCallback{ backQuestion.Serial() }(a_answer == "go" ? SessionBack::Question::GO_BACK : SessionBack::Question::CARRY_ON);
 			return "answered";
 		}
-		return std::format("back: asking={} shown={} key={:016X} pieces={}", backQuestion.Open(), backQuestion.Shown(), backWorld.ToAsk(), backOffer ? backOffer->merged.piecesGone : 0);
+		if (a_answer == "yes" || a_answer == "no") {
+			if (!questsQuestion.Shown()) {
+				return "error: no question is shown";
+			}
+			QuestsCallback{ questsQuestion.Serial() }(static_cast<std::uint8_t>(a_answer == "yes" ? MORE_QUESTS_YES : MORE_QUESTS_NO));
+			return "answered";
+		}
+		return std::format("back: asking={} shown={} key={:016X} pieces={} questsAsking={} questsShown={}", backQuestion.Open(), backQuestion.Shown(), backWorld.ToAsk(), backOffer ? backOffer->merged.piecesGone : 0,
+			questsQuestion.Open(), questsQuestion.Shown());
 	}
 
 	void OnBeforeSaveOrLoad(bool a_load, std::string_view a_save)
