@@ -794,9 +794,9 @@ what goes over the wire includes places in the engine's own lists.
   or their 3D is never shown.
 - NPC AI fights forced positions. You need the Update hook, `kMovementBlocked` and
   `InitiateDoNothingPackage` together for an actor to stand still.
-- `IVirtualMachine` declares overloaded virtuals. MSVC orders overloads in reverse, so calling
-  `CreateObject`/`DispatchMethodCall` through CommonLibF4 hits the wrong slot (crash). Runtime-created
-  actors also have no bound "Actor" script object, so Papyrus calls on them fail.
+- `IVirtualMachine` declares overloaded virtuals. MSVC orders overloads in reverse, so a class that declares them in
+  slot order calls the slot next door (a crash). CommonLibF4 had `CreateObject` that way once and has it right now.
+  Runtime-created actors also have no bound "Actor" script object, so Papyrus calls on them fail.
 - The Settler base (0024A037) randomizes looks per spawn. Magnolia (0002268A) is consistent.
   Curie's 001846CB is her robot form.
 - Loading screens are tied to presentation. Setting `presentInterval = 0` while `LoadingMenu` is open
