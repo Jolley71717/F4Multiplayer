@@ -14,6 +14,9 @@ on:
         type: boolean
         default: false
 
+# GitHub gives these jobs a token that can neither read nor write a cache (build.yml says why).
+cache-mode: none
+
 permissions:
   contents: read
 
