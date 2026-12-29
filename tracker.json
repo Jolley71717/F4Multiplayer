@@ -1,7 +1,7 @@
 {
  "release": "0.44.0",
  "known_issues": [],
- "updated": "2026-12-29T20:01:13+00:00",
+ "updated": "2026-12-29T20:47:33+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -61,7 +61,8 @@
    "kind": "bug",
    "priority": 1,
    "stage": 0,
-   "note": ""
+   "note": "NEO in one player's game only is fixed for the next release. NEO in both games needs both players' logs.",
+   "pr": 1175
   },
   {
    "id": "075e",
