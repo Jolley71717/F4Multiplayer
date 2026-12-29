@@ -1,7 +1,7 @@
 {
  "release": "0.43.0",
  "known_issues": [],
- "updated": "2026-12-29T04:50:04+00:00",
+ "updated": "2026-12-29T09:31:06+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2420,6 +2420,14 @@
    "note": ""
   },
   {
+   "id": "9z76g",
+   "title": "Compass: friends' markers and pings point by the player's body, not the camera, so they are wrong in third person",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "9zpdb",
    "title": "Encounters: in the same fight at one trigger, each run's raider hits its own player first, so neither run gives way and each player fights their own raiders",
    "kind": "bug",
@@ -2786,14 +2794,6 @@
    "title": "A stand-in's flamer stream counts 15-23 0-damage hits on the watcher per burst, even fired away from them",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "bcj6o",
-   "title": "NPCs that sit in their owner's game stand or glide over the chair in the others",
-   "kind": "feature",
-   "priority": 2,
    "stage": 0,
    "note": ""
   },
@@ -3753,7 +3753,7 @@
    "title": "An NPC seated or lying in one game stands in the others (a copy doesn't take the seat, or stays standing after a load)",
    "kind": "bug",
    "priority": 2,
-   "stage": 4,
+   "stage": 5,
    "note": "",
    "pr": 1375
   },
@@ -3815,6 +3815,14 @@
    "stage": 7,
    "note": "Smoother movement shipped in 0.29.10; rim edges still being tuned",
    "pr": 886
+  },
+  {
+   "id": "f0gbj",
+   "title": "A joined player gets no button prompt on settlement switches, power boxes and terminals",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "f1xo3",
@@ -5025,6 +5033,14 @@
    "stage": 7,
    "note": "Merged",
    "pr": 222
+  },
+  {
+   "id": "k591b",
+   "title": "A friend often shows without the weapon they hold, punching the air",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "k7x0l",
@@ -7536,6 +7552,14 @@
    "note": ""
   },
   {
+   "id": "uvhsj",
+   "title": "Layered clothing mod: a friend's vanilla outfit that the mod doesn't make layerable doesn't show right",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "uvvg2",
    "title": "Text chat in the session",
    "kind": "feature",
@@ -7574,8 +7598,9 @@
    "title": "Shared storage: merge everyone's containers into one pile, count each player's share, on by default, live switch",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1386
   },
   {
    "id": "uzzn6",
