@@ -75,6 +75,9 @@ namespace NpcSync
 	// The name the session has for an NPC (common/NpcNames.h): our copy shows it while we mirror it.
 	void ApplyName(const Protocol::NpcName& a_name);
 
+	// The furniture an NPC sits in in its owner's game, or none (NpcSeatRules.h): our copy is put in the same.
+	void ApplySeat(const Protocol::NpcSeat& a_seat);
+
 	// A friend's NPC died (WorldSync's death from its game): what the dressings gave our copy of it is forgotten
 	// (RolledGear::Given), so the copy a cell's reset brings back with a fresh roll on the same reference is dressed afresh.
 	// Its owner's last gear report may come before the death reaches our copy, so the report alone can't tell.
