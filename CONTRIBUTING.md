@@ -29,8 +29,9 @@ maintainer has looked: that is how malware is spread on GitHub.
 ## Building
 
 You need Visual Studio 2022 (the "Desktop development with C++" workload), Git and
-[xmake](https://xmake.io) 3.0 or newer. Clone with submodules: [CommonLibF4](https://github.com/libxse/commonlibf4)
-lives in `lib/commonlibf4` and has a submodule of its own, so `--recurse-submodules` matters.
+[xmake](https://xmake.io) 3.0 or newer. Clone with submodules: [CommonLibF4](https://github.com/Jolley71717/commonlibf4)
+(our fork of [Dear-Modding-FO4's](https://github.com/Dear-Modding-FO4/CommonLibF4), itself from [libxse's](https://github.com/libxse/commonlibf4))
+lives in `lib/commonlibf4` and has submodules of its own, so `--recurse-submodules` matters.
 
 ```bat
 git clone --recurse-submodules https://github.com/Jolley71717/F4Multiplayer
@@ -171,7 +172,8 @@ The owner starts a vet from the `vet-runner` branch, with main's commit put ther
 `git push --force origin origin/main:refs/heads/vet-runner`, then
 `gh workflow run vet.yml --ref vet-runner -f pr=<number> -f sha=<head commit>`. The vet refuses any other branch, and
 refuses when its workflow or scripts differ from main's. A cache written by the pull request's code then lands in
-`vet-runner`'s scope, which no other branch reads.
+`vet-runner`'s scope, which no other branch reads. Only `build.yml`'s build of main's own commit writes to main's scope,
+which every branch reads, and the vet checks that.
 
 Nothing committed in binary form is shipped: whatever a release holds is built from source by the project's own
 workflows. Commit the sources and the script that builds them, not the build. A change that needs a new tool or

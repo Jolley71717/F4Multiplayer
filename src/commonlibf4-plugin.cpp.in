@@ -1,6 +1,6 @@
-// What F4SE reads of the plugin before it loads it, in place of CommonLibF4's own template (xmake.lua). The same but for
-// one thing: it also says it may be loaded in the next-gen games (1.10.980 and 1.10.984), whose F4SE asks for bits of its
-// own. The mod does not run there yet. It looks at the game's code, writes that to its log and says why it is off
+// What F4SE reads of the plugin before it loads it, in place of CommonLibF4's own template (xmake.lua). It also says it
+// may be loaded in the next-gen games (1.10.980 and 1.10.984), whose F4SE asks for bits of its own. CommonLibF4's says so
+// too now, but what this plugin tells F4SE is ours to decide, not a library update's. The mod does not run there yet. It looks at the game's code, writes that to its log and says why it is off
 // (src/GameVersions.h), where F4SE would only have said that the plugin is incompatible.
 #include <F4SE/F4SE.h>
 

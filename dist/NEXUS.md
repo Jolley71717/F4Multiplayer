@@ -92,7 +92,7 @@ If you're enjoying it, please endorse the mod. It really helps other people find
 - Modification permission: yes, under GPL-3.0 (source must be shared).
 - Conversion permission: no.
 - Asset use permission: yes, with credit, under GPL-3.0.
-- Credits: F4SE and CommonLibF4 (libxse), ENet, Address Library.
+- Credits: F4SE and CommonLibF4 (libxse, Dear-Modding-FO4), ENet, Address Library.
 
 The changelog for each upload since 0.8.7 is `dist/NEXUS-<version>.txt` (one line per entry, what the upload
 workflow sends).

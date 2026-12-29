@@ -11,6 +11,7 @@
 #include "game/BodySave.h"
 #include "game/BoneStrengths.h"
 #include "game/Equipment.h"
+#include "game/Dialogue.h"
 #include "game/Downed.h"
 #include "game/Drops.h"
 #include "game/EnableParents.h"
@@ -80,6 +81,7 @@
 #include "game/CellEffects.h"
 #include "game/SaveLoadHold.h"
 #include "game/Storage.h"
+#include "game/StorageRecord.h"
 #include "game/StoreLinks.h"
 #include "game/StoryHandOver.h"
 #include "game/StoryNatives.h"
@@ -335,9 +337,7 @@ namespace
 	constexpr std::uint32_t COPIES_VERSION = 1;
 	constexpr std::uint32_t COPIES_MAX_LENGTH = 6 + 8 * static_cast<std::uint32_t>(SavedCopies::MAX);  // SavedCopies::Encode: a version, a count, id and base each
 	constexpr std::uint32_t STORAGE_RECORD = 'STOR';
-	constexpr std::uint32_t STORAGE_VERSION = 2;  // 1 (unreleased builds): the moves alone
-	// Storage::SaveRecord: a session, a count, the moves, where its lacking moves start, a count, their numbers.
-	constexpr std::uint32_t STORAGE_MAX_LENGTH = 12 + 12 * static_cast<std::uint32_t>(StorageView::MAX_IN_FLIGHT) + 8 + 4 * static_cast<std::uint32_t>(Protocol::MAX_STORAGE_LACKING);
+	constexpr std::uint32_t STORAGE_MAX_LENGTH = static_cast<std::uint32_t>(StorageRecord::MAX_LENGTH);
 	// The friends' rewards judged here, by the server run's id (RewardBook::Receiver::SaveRecord): a reward sent again after a
 	// leave the server wasn't sure of is had by a game that saved it.
 	// What we put NPCs in from a friend's report (Rolls::SaveVendorRecord): taken off after a load of this save.
@@ -377,8 +377,8 @@ namespace
 			a_intfc->WriteRecordData(radiants.data(), static_cast<std::uint32_t>(radiants.size()));
 		}
 		// Our moves at a friend's shared storage still unanswered, and those numbered our world lacks (Storage): settled after a load.
-		if (const auto storage = Storage::SaveRecord(); !storage.empty() && a_intfc->OpenRecord(STORAGE_RECORD, STORAGE_VERSION)) {
-			a_intfc->WriteRecordData(storage.data(), static_cast<std::uint32_t>(storage.size()));
+		if (const auto storage = Storage::SaveRecord(); !storage.bytes.empty() && a_intfc->OpenRecord(STORAGE_RECORD, storage.version)) {
+			a_intfc->WriteRecordData(storage.bytes.data(), static_cast<std::uint32_t>(storage.bytes.size()));
 		}
 		// The frame our player wears on loan from a friend (FrameLoans): sent out of it, and it goes, after this save's load.
 		if (const auto loan = FrameLoans::SaveRecord(); !loan.empty() && a_intfc->OpenRecord(LOAN_RECORD, LOAN_VERSION)) {
@@ -459,10 +459,10 @@ namespace
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
 					RadiantSync::LoadRecord(bytes);
 				}
-			} else if (type == STORAGE_RECORD && version == STORAGE_VERSION && length <= STORAGE_MAX_LENGTH) {
+			} else if (type == STORAGE_RECORD && (version == StorageRecord::VERSION_2 || version == StorageRecord::VERSION_3) && length <= STORAGE_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					Storage::LoadRecord(bytes);
+					Storage::LoadRecord(version, bytes);
 				}
 			} else if (type == LOAN_RECORD && version >= 1 && version <= LOAN_VERSION && length <= LOAN_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
@@ -1518,6 +1518,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	ActivateWatch::Install();    // dev channel only: the player's activate presses can be logged (controls watch; ActivateWatch.h)
 	EngineCheck::Install(EngineIds::Feature::kSyncAnimMark, &SyncAnimMark::InstallConstructorFix);  // no actor built from now on starts marked as in a synced animation
 	SyncAnimProbe::Install();    // paired animations (kill moves) seen as they start, for KillMoveSync (and logged with the dev channel)
+	Dialogue::Install();         // a conversation never puts our player in a scene of other people's, where its menu has no choices (TalkScene.h)
 	GrabSync::Install();         // a paired clip's own stop, which tells a creature's grab played to its end from one cut off (PlayerGrabs.h)
 	CreatureKills::Install();    // a creature's kill move can play on a player its blow would put down, who goes down as it ends (KillPairs.h)
 	KillMoveSync::InstallXpHook();  // a friend's kill move replayed here doesn't also give our player its kill XP (KillMoves.h)

@@ -159,7 +159,7 @@ All of these already checked the call and stepped aside. Now each chains to what
 | WorkshopSync.cpp:10941 | send activate +52B880 (ID 2201555) | activate ref +5144B0 (ID 2201147) | 1 | |
 | WorkshopSync.cpp:10956 | IsActivationBlocked +514430 (ID 2201146) | find nearby workshop +37D5C0 (ID 2194879) | 1 | |
 | WorkshopSync.cpp (InstallBenchDoor) | Workshop::StartWorkshop +3960A0 (ID 2195134) | start nearby workshop +37D640 (ID 2194880), +37E390 (ID 2194903; a tail jump, hooked as one) | 2 | Pick and Joins |
-| WorkshopSync.cpp:11034 | GetWorkshop +385A80 (ID 2194973) | workbench gather +B28540 (ID 2224943) | 1 | |
+| WorkshopSync.cpp:11034 | GetWorkshop +385A80 (ID 2194973) | workbench gather +B28540 (ID 2224943) | 2 | the second for a power armor frame's station |
 
 ## Slot and pointer hooks (`WriteSafeData`)
 
@@ -175,6 +175,7 @@ INFO line when the slot already held another plugin's hook.
 | WorkshopSync.cpp:10048 | a reference's GetActorValue +507ED0 (ID 2201003) | checked |
 | WorkshopSync.cpp:10287 | Actor's HasKeyword thunk (vtable ID 48089 slot 1) | checked. The thunk's own bytes are still checked too. |
 | WorkshopSync.cpp:11008 | the console's ScrapAll execute +5FA9A0 (ID 2205648) | checked |
+| Dialogue.cpp (Install) | the player's SetCurrentScene +C5C390 (ID 4484329), PlayerCharacter slot 0x5D | checked |
 | Compass.cpp:371, 392 | PowerArmorHUDMenu and HUDMenu AdvanceMovie | chained |
 | Equipment.cpp:3054, 3058 | ContainerMenu ProcessMessage and AdvanceMovie | chained |
 | Trades.cpp | the container menu's list filter +1041000 (ID 2248640), slot 0 of nsContainerMenu::ValidFunc | chained |

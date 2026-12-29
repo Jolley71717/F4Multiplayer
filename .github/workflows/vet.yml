@@ -8,9 +8,10 @@
 # Why a branch of its own: code that runs on a runner can reach the runner's own token for this run's caches and
 # artifacts, and a cache entry it writes lands in the scope of the run's ref. Every branch can restore entries from
 # main's scope, and older branches still have a build.yml that restores caches; vet-runner's scope is read by vet-runner
-# runs only, and nothing here restores a cache. The first step refuses any other ref, and refuses when this file or
+# runs only, and nothing here restores a cache. The first step refuses any other ref, and refuses when the workflows or
 # .github/scripts/ differ from origin/main's in any byte, so a stale vet-runner can't vet with old rules: put main there
-# again. The report job fails the vet if main's scope holds any cache entry afterwards.
+# again. The report job fails the vet if main's scope afterwards holds an entry that is not a build of one of main's
+# commits, or if a workflow of main lets another job write a cache.
 #
 # It refuses when the PR's head is not `sha`. Jobs:
 #   inspect  trusted: fetches the PR's commits as git objects and reads them as data, never running anything from them.
@@ -24,7 +25,7 @@
 #            annotations can say anything, and the artifact vet-report-pr<N>-<commit> is a convenience copy that code in
 #            an untrusted job could replace. Every row is cut at 300 characters and each untrusted part at 64 KB, and a
 #            report over 900 KB fails the vet (GitHub drops a summary over 1 MiB without failing the step). The vet
-#            passes only when every job succeeded, every part was read and main's scope holds no cache: then the run
+#            passes only when every job succeeded, every part was read and main's scope holds no stranger's cache: then the run
 #            succeeds, and its title "Vet PR <N> at <sha>" is what vet-label.yml looks for when `vetted` is added.
 # The untrusted jobs get no permissions, no secrets and no credentials, and their artifacts (the built movies and the
 # test log, kept 3 days) are for reading only: releases come from package.yml, which builds from main. The parts of the
@@ -47,6 +48,9 @@ on:
         description: The PR's head commit you mean to vet (all 40 characters)
         required: true
         type: string
+
+# GitHub gives these jobs a token that can neither read nor write a cache (build.yml says why).
+cache-mode: none
 
 permissions: {}
 
@@ -94,13 +98,13 @@ jobs:
           git -C main fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           main=$(git -C main rev-parse origin/main)
           for rev in "$WORKFLOW_SHA" "$GITHUB_SHA"; do
-            if ! git -C main diff --quiet "$rev" "$main" -- .github/workflows/vet.yml .github/scripts; then
-              echo "::error::vet-runner ($rev) is not main ($main) in .github/workflows/vet.yml or .github/scripts: put main there again (git push --force origin origin/main:refs/heads/vet-runner) and dispatch again"
-              git -C main diff --stat "$rev" "$main" -- .github/workflows/vet.yml .github/scripts
+            if ! git -C main diff --quiet "$rev" "$main" -- .github/workflows .github/scripts; then
+              echo "::error::vet-runner ($rev) is not main ($main) in .github/workflows or .github/scripts: put main there again (git push --force origin origin/main:refs/heads/vet-runner) and dispatch again"
+              git -C main diff --stat "$rev" "$main" -- .github/workflows .github/scripts
               exit 1
             fi
           done
-          echo "vet.yml and .github/scripts are main's ($main), byte for byte." >> "$GITHUB_STEP_SUMMARY"
+          echo ".github/workflows and .github/scripts are main's ($main), byte for byte." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check the inputs and the PR's head
         id: pr
@@ -390,7 +394,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           path: trusted
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            .github/scripts
+            .github/workflows
           persist-credentials: false
 
       # Each part is written to a file in a step of its own: a part too large for an environment variable (an
@@ -425,6 +431,11 @@ jobs:
           for scope in main:refs/heads/main runner:refs/heads/vet-runner; do
             gh api --paginate "repos/$REPO/actions/caches?ref=${scope#*:}&per_page=100" \
               --jq '.actions_caches[] | [.id, .key, .ref, .created_at, .size_in_bytes] | @tsv' > "$parts/caches-${scope%%:*}.tsv"
+          done
+          # The commits those keys name that are on main: a key of any other form, or of another commit, fails the vet.
+          : > "$parts/main-commits"
+          cut -f2 "$parts/caches-main.tsv" | { grep -oE '[0-9a-f]{40}$' || true; } | sort -u | while read -r commit; do
+            if [ "$(gh api "repos/$REPO/compare/$commit...main" --jq .behind_by)" = 0 ]; then echo "$commit" >> "$parts/main-commits"; fi
           done
           touch "$parts/caches-checked"
 

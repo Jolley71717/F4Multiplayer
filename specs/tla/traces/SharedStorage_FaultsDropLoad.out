@@ -1,0 +1,30 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 17 and seed 3152615587045364333 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 30579] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~/git/F4Multiplayer-storage-faults/specs/tla/SharedStorage.tla
+Parsing file /tmp/Integers.tla
+Parsing file /tmp/Sequences.tla
+Parsing file /tmp/FiniteSets.tla
+Parsing file /tmp/TLC.tla
+Parsing file /tmp/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module SharedStorage
+Starting... (2026-12-28 15:09:03)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-28 15:09:03.
+Progress(13) at 2026-12-28 15:09:06: 145,357 states generated (145,357 s/min), 49,665 distinct states found (49,665 ds/min), 21,145 states left on queue.
+Progress(24) at 2026-12-28 15:10:06: 7,585,373 states generated (7,440,016 s/min), 2,218,328 distinct states found (2,168,663 ds/min), 402,766 states left on queue.
+Progress(28) at 2026-12-28 15:11:06: 13,575,406 states generated (5,990,033 s/min), 3,904,805 distinct states found (1,686,477 ds/min), 504,316 states left on queue.
+Progress(32) at 2026-12-28 15:12:06: 21,745,271 states generated (8,169,865 s/min), 6,153,290 distinct states found (2,248,485 ds/min), 443,562 states left on queue.
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 8.8E-6
+  based on the actual fingerprints:  val = 9.4E-5
+28542753 states generated, 7906511 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 53.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 8 and the 95th percentile is 3).
+Finished in 03min 50s at (2026-12-28 15:12:53)

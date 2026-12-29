@@ -794,9 +794,9 @@ what goes over the wire includes places in the engine's own lists.
   or their 3D is never shown.
 - NPC AI fights forced positions. You need the Update hook, `kMovementBlocked` and
   `InitiateDoNothingPackage` together for an actor to stand still.
-- `IVirtualMachine` declares overloaded virtuals. MSVC orders overloads in reverse, so calling
-  `CreateObject`/`DispatchMethodCall` through CommonLibF4 hits the wrong slot (crash). Runtime-created
-  actors also have no bound "Actor" script object, so Papyrus calls on them fail.
+- `IVirtualMachine` declares overloaded virtuals. MSVC orders overloads in reverse, so a class that declares them in
+  slot order calls the slot next door (a crash). CommonLibF4 had `CreateObject` that way once and has it right now.
+  Runtime-created actors also have no bound "Actor" script object, so Papyrus calls on them fail.
 - The Settler base (0024A037) randomizes looks per spawn. Magnolia (0002268A) is consistent.
   Curie's 001846CB is her robot form.
 - Loading screens are tied to presentation. Setting `presentInterval = 0` while `LoadingMenu` is open
@@ -3766,13 +3766,17 @@ counts every item across the host's chest and the players' inventories in each s
   (`unanswered=`): nothing is given back or taken for want of an answer, because a number may still come. As the
   connection goes, every one still out stays on its way; the rejoin's catch-up numbers those the server had, and
   the settle sends the others late. A refusal still undoes a move (it was never numbered), and a `kShort` still takes
-  back what the chest lacked: both answer the move itself, before it is anybody's.
+  back what the chest lacked: both answer the move itself, before it is anybody's. A take undone whose item its player has
+  put back into the chest since comes out of the chest again, as a take of theirs (`outAgain=`), and the view is opened for
+  it if the menu is closed by then.
 - *Loads (no dupe by reload).* After a load, the catch-up brings the friend's own numbered moves made after the save's
   ledger point (ContainerLedger's own changes, the ones `ownSkipped` counts). Those at a friend's storage go to
   `StorageView::Side::Own` in order: one the loaded world has (a move still on its way from it, kept with the save) is
   matched and left; one it lacks is added to the settle's list (`lacking=`); nothing is done on the player. The
-  co-save record `STOR` (v2) holds the moves the save was made with still on their way and the moves its world
-  lacks, so a save made in the older world, loaded later, settles the same. A save from another session drops both.
+  co-save record `STOR` (`StorageRecord.h`) holds the moves the save was made with still on their way and the moves its world
+  lacks, so a save made in the older world, loaded later, settles the same. A save from another session drops both. It is
+  v2, or v3 when shortfalls were given back in this world: their change numbers follow (at most 4096), so one told again
+  isn't given back twice. An older game doesn't read a v3.
   So a quickload neither duplicates (put, load: the chest gives the put up, the loaded player has the items) nor
   loses (take, load: the chest has the take back). This is what the original design proposed (the server undoing
   the moves against the book and the host's container), with the friend's game naming them: only it knows what its
@@ -3780,8 +3784,8 @@ counts every item across the host's chest and the players' inventories in each s
 - *What it can't cover.* Another friend takes from the chest in the window before a put is undone, so the true copy
   holds less than the put (the rest stays in the first player's world as well; the server logs "held N fewer");
   a late take the host's chest held less of whose taker moved the items away (the short takes back what they still
-  hold); a save made between a move's echo and its short (the save keeps the whole take; rare, and the short's
-  correction in the log still bounds what a later settle puts back); a friend whose moves never reached the server
+  hold); a shortfall whose word was lost with the connection or a load, when the server restarted before it could be told
+  again (it remembers them only while it runs); a friend whose moves never reached the server
   as the connection went who never rejoins that session (those numbered stand; a take never numbered stays in their
   world and the host's chest alike, a put never numbered is in neither, and a new session drops them); a restart of
   the server between such a move and the settle that sends it late (the last view is forgotten, so the late move is
@@ -3789,9 +3793,10 @@ counts every item across the host's chest and the players' inventories in each s
   theirs as well); and lacking moves past 4096 since the last load (the oldest are forgotten and never undone). Also:
   - The redo side of the first gap: between a take's undo and its redo another player takes the items put back, so
     the redo takes out less ("held N fewer"); the reloading friend keeps the items and the other player has them too.
-  - A short that comes after a settle undid the take (the book showed more than the host's world held, the host was
-    away, and the friend loaded a save from before the take): the undo put back the whole take, the short corrects
-    only the log, so the chest ends with what was missing as well. It needs an unreported change in the host's world.
+  - A short that comes after a settle undid the take (the friend loaded a save from before it): the undo put back the whole
+    take, so what the chest never gave goes out of it again, as a change by nobody (`StorageBook::Unpay`), and nothing is
+    asked of the friend, whose world never had it. What others took of it meanwhile stays theirs ("was undone before" in the
+    server log says how much of it went out).
   - Settle changes and claim take-backs are numbered as changes by nobody, so a restart, which counts each player's
     share from the log by who made each change, doesn't count them: each run gives a player their whole share of
     undoing and doing again. Honest players never come near it; a modified game could fill the session's log over a
@@ -3826,7 +3831,15 @@ counts every item across the host's chest and the players' inventories in each s
   the player (`corrected=`; only a move kept with a save is matched to a smaller number, so an older take never pairs
   with a newer one). A take by nobody (a settle's) the host's chest held less of stays in the log as numbered: there
   is nobody to give the rest back to, and the server logs "held N fewer". A container whose
-  inventory the host's game hasn't made yet (never loaded there) is neither listed nor applied to (it waits).
+  inventory the host's game hasn't made yet (never loaded there) is neither listed nor applied to (it waits). The missing
+  count is back in the server's book at once. The server tells a player's shortfalls again after each world state that begins
+  past the take (`StorageBook::ShortsOf`): the first word may have gone with the connection, or have come to a world that was
+  loaded over since. A game that gave it back in this world leaves it.
+- *Counts that drift apart for a moment.* The host's own moves are in its world before the server numbers them, so a
+  friend's take numbered between the host's take and put back of the last one leaves the server's book one too high. The
+  host's game lists a chest again 2 s after its player last put something into it (`Side::OwnPut`). In the same way our own
+  unanswered take may have emptied our copy before another friend's take and put of that item reach it: the view's contents
+  are asked for again when a take finds the copy holding less (`copyShorts=`).
 - *Storage nobody keeps yet* (the host hasn't been near it since the session began) is ordinary loot while the rule is
   on, as with the rule off: moves there go between the copies. A friend's move at a container in the moment the host
   claims it can still reach the host's copy as ordinary loot (the claim race); the listing is as of a ledger number,
@@ -4836,7 +4849,9 @@ once there are any. An older session file or copy reads as one with none, so loc
 save. Pieces built at the host's settlements since are gone, with the materials friends paid for theirs (the question gives the
 number). Given-back items and undone moves carry no weapon mods, as container changes have none.
 
-Developer channel: `net back` says whether the question is up, `net back carry` and `net back go` answer it. The rig's run is
+Developer channel: `net back` says whether the question is up, `net back carry` and `net back go` answer it. Hosting waits the same way
+for one more question, asked once ever: whether to share more quests, of a host whose settings file is from when `sQuests =
+story` was the default (`HostRules::AsksForMoreQuests`, `bMoreQuestsAsked`; `net back yes` and `net back no`). The rig's run is
 `tools/rig/plans/session-back.plan`, and `tools/rig/plans/back-locks.plan` for a friend's game that stays up.
 
 ### Deaths that end (cell resets)
@@ -6150,6 +6165,31 @@ is open (`StalledDialogue::Paused`); the warning prints the count.
 A scene keeps a claim on its NPCs for 60 s past the later of our player entering it and the dialogue menu last being up
 (`src/game/SceneClaim.h`, `Dialogue::HoldsForClaim`); the speaker of an open menu always does. A player left standing in a
 vendor's scene kept that vendor from a friend for 18 minutes. `sceneClaimsCapped=` counts them.
+
+### Other people's scene never takes our player out of their talk (src/game/TalkScene.h, Dialogue.cpp)
+
+While a conversation is open, the manager's update (+BAF9C0, ID 2227151) looks at the reference under the crosshair
+(ViewCasterBase::QActivatePickRef, +9942B0). When that one is in a scene without the player-dialogue flag, it calls the player's
+SetCurrentScene with it, every frame until they have it. The menu takes input only while the player's scene has a running
+player-dialogue action (+639680, ID 2206872), and two residents' chat in the street has none: the menu stood there with no
+choices until the stall guard above ended it. The rig had such a menu on 2026-12-28: Paul Pembroke's talk, our player in the
+scene of two residents.
+
+| Our player's SetCurrentScene (vtable slot 0x5D, +C5C390, ID 4484329), in a session and out of the opening | |
+|---|---|
+| none (out of a scene) | goes through |
+| a scene with the player-dialogue flag, its own or its template's | goes through |
+| a scene with our player in its cast (one of its actors' aliases) | goes through: the scene's own start gives it to them this way (+639FE0, ID 2206886) |
+| any other scene | refused: the player keeps the scene they are in |
+
+A scene with no quest can't be asked for its cast and goes through. The rule is the same on every thread, and nearly every call
+comes on one of the game's job threads: the manager's update is called by ProcessLists' (+DB28C0), and that by +BD6850, an entry of
+the frame's job table (+2F30FC0). So the hook reads nothing of ours but one atomic, whether we are in a session and out of the
+opening: `Dialogue::Frame` writes it first thing every frame, and the session's end clears it. The scene, its quest and its
+aliases (under the quest's own lock) are read there as the engine's own function reads them. The log names the first ten refusals
+(the scene, its quest, the scene the player stays in) and the first ten scenes let through in a session with why, each with
+whether it came on the main thread. `scenesRefused=` in the dialogue status counts the refusals, one per stretch, not per frame
+(`off`: another plugin's patch holds the slot).
 
 ### Companions' quests (QuestFilter::COMPANION_QUESTS, StageRules kEach and EACH, QuestSync::SetEachHere)
 
@@ -8188,10 +8228,13 @@ cooking, armor, weapons) gathers what its recipes may use from the settlement th
 item (`Workshop::GetWorkshop`: the workbench's own inventory and those its supply lines reach); with no link, only the
 station's and the player's own things count. A copy is never linked (above), so crafting at a station a friend built read
 only our player's inventory (a 0.10.1 report: at the host's stations only the host's own components counted). The
-gather's one call to `Workshop::GetWorkshop` is patched (`WorkshopSync::InstallCrafting`, its bytes checked first): the
+gather's calls to `Workshop::GetWorkshop` are patched (`WorkshopSync::InstallCrafting`, its bytes checked first): the
 engine's answer stands, and a station with none that is our copy of a friend's piece reads the workbench its report
 named, when that is a workbench here (each copy is noted with it as it is kept). Nothing is linked or saved. `wsstatus`
 counts `craftingAtCopies=` and `craftingUnbenched=`, and the first 20 of each are logged.
+The gather asks twice: of the menu's workbench (+0x10D), and, when that gives none, of the reference it is linked to (+0x24F). A
+power armor frame is the menu's workbench and the station the reference, so the second call answers for the station (Nexus,
+2026-12-28: a friend's weapons and armor benches used the settlement's materials, their power armor station didn't).
 
 **A piece its builder's world lost goes for everyone, and comes back if it has it again** (`WorkshopAudit.h`,
 `WorkshopStore::BuiltBy`, `Gone` and `Tag`). The server keeps each built piece under its builder and their reference ID,

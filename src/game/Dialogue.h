@@ -7,6 +7,9 @@
 // can't draw a weapon, open the Pip-Boy or build. Main thread only.
 namespace Dialogue
 {
+	// Keeps our player out of other people's scenes in a session (TalkScene.h): the player's SetCurrentScene hooked. At load.
+	void Install();
+
 	// The engine's MenuTopicManager, or null if it isn't there (not RE::MenuTopicManager::GetSingleton(),
 	// which reads another object: see Dialogue.cpp).
 	[[nodiscard]] RE::MenuTopicManager* TopicManager();
@@ -59,8 +62,11 @@ namespace Dialogue
 	// stand-in. One the game left open, and a quest's scene, are left to the game. In a session, also ends a
 	// conversation that holds our player with input off and nothing moving, sooner when another game runs its speaker
 	// or its scene, the game's way (StalledDialogue.h).
-	// Call every frame; out of dialogue it only checks that.
+	// Call every frame; out of dialogue it only checks that. Says too whether we are in a session, for the scene hook (Install).
 	void Frame();
+
+	// Our session is over: the scene hook lets every scene through from now on.
+	void OnSessionEnded();
 
 	// Ends the conversation the engine has open with a speaker, as a player ends one that lets them go: a_forced false asks
 	// the menu to cancel (Tab, its Goodbye: MenuInput), which the engine ends the conversation itself on; true ends it

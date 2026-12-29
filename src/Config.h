@@ -51,10 +51,14 @@ namespace Config
 		// player plays their own ("own"; side quests are shared either way).
 		bool sharedStory = true;
 
-		// When hosting, with the story shared: the story's quests only ("story", the default), or also every quest a rule
-		// finds the same in every game ("safe": misc quests, Far Harbor's and Nuka-World's quests under no type;
+		// When hosting, with the story shared: the story's quests only ("story"), or also every quest a rule
+		// finds the same in every game ("safe", what a new settings file has since 0.44.0: misc quests, Far Harbor's and Nuka-World's quests under no type;
 		// src/game/QuestFilter.h SAFE). Sent to everyone in the welcome (Protocol::SessionRules::quests).
+		// False here is what a file without the key means: one from before 0.14.0, whose host is asked too.
 		bool safeQuests = false;
+		// Whether the host has been asked about safeQuests (MoreQuestsQuestion below; bMoreQuestsAsked, written by the mod). A
+		// file from before 0.44.0 has "story" written out whether anybody chose it or not, and lacks this key.
+		bool moreQuestsAsked = false;
 		// The stories of quest mods the session's players all have, and of the add-ons' quests filed under no type (Vault-Tec
 		// Workshop's), are shared too, by a plan the host's game makes (StoryShare). The host's, read as hosting starts.
 		bool shareModQuests = true;
