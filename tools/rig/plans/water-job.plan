@@ -1,0 +1,63 @@
+# water-job.plan: a settlement's water job reads the host's percent in both games. About 10 minutes, one pass.
+#
+# CLAIM    A friend reads the percent of the host at the Minutemen's water job, while the host builds and once it is met.
+# COVERS   The percent the host's figures carry for a job, the water row behind the food row, the friend's own percent in a save.
+# SCENE    By console or the dev channel, said so: Sanctuary the host's, a settler there who gives the job, how much water each game
+#          lacks (the host 9, the friend 4, so their targets differ as in the report), the job started and taken (100).
+# HAPPENED The host builds real pumps from the menu and its own script counts them (repro/water-job.sh).
+# ELSE     The targets are read as different first; with the same target both would agree without the change.
+# OTHER WAY Only the host's percent is told: one side is enough.
+# BACK     Nothing is saved on the host. The friend's save F4MPRigGoals is a throwaway one.
+# Not covered: the food and the power job in a game.
+title  Settlement jobs: a friend reads the percent of the host while the host builds the water
+cell   SanctuaryExt
+restore latest
+newsession -- the plan counts on quests no earlier run has touched
+timeline both 'SettlementGoals:'
+
+step set-up
+need vm 'net status' 'status=joined' rejoin
+dc host god on
+dc vm god on
+dc host console '000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1' -- Sanctuary the host's (set-up)
+wait 6
+need host 'scriptvars 000250FE WorkshopScript OwnedByPlayer' 'OwnedByPlayer=true'
+set HS host 'wsreport place 00020593 000250FE quiet' '([0-9A-F]{8})'
+dc host console 'cqf WorkshopParent "WorkshopParentScript.AddActorToWorkshopPUBLIC" $HS 000250FE' -- a settler of the host's (set-up)
+until host 'scriptvars $HS WorkshopNPCScript workshopID' 'workshopID=[0-9]' 30
+wait 3
+enduntil
+wait 10
+
+step the-job
+dc host wsres mod 000250FE 0012723D base 9 -- set-up: the water the host's settlement lacks
+dc vm wsres mod 000250FE 0012723D base 4 -- set-up: the friend's own count lacks less
+dc host radiantstart 00161D1D 000250FE - 1=000250FE 45=$HS -- the job starts for Sanctuary, the settler as the one who gives it
+expect reply '^ok'
+wait 8
+dc host console 'setstage 00161D1D 100' -- the job taken (set-up)
+until host 'stages 00161D1D' 'done\([0-9]+\)=([0-9]+,)*120(,| |$)' 20
+wait 2
+enduntil
+until vm 'stages 00161D1D' 'done\([0-9]+\)=([0-9]+,)*120(,| |$)' 40
+wait 2
+enduntil
+wait 5
+dc host goals
+dc vm goals
+need vm goals '00161D1D [^;]*started=true [^;]*hostPercent=[0-9]' -- the friend has the host's word on this job
+
+step pumps
+run repro/water-job.sh
+expect exit 0 -- the same whole percent after each pump, 100 in both once met
+
+step the-friends-save
+load vm F4MPRigGoals
+need vm 'net status' 'status=joined' rejoin
+wait 10
+run repro/water-job-save.sh
+expect exit 0 -- the save held the friend's own percent, not the host's
+
+final
+expect both none '\[E\].*SettlementGoals'
+report both 'SettlementGoals:'
