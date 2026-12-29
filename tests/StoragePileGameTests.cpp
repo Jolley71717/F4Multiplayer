@@ -747,6 +747,56 @@ TEST("storage pile: rule handout: with nobody here to hand anything to, the host
 	CHECK(f.server.HandedOut());
 }
 
+TEST("storage pile: rule handout: with the rule off an absent friend's share doesn't hold up a host who stops, and stays theirs")
+{
+	TempSessionFile file;
+	auto            options = Options();
+	options.sessionFile = file.path.string();
+	std::optional<Game::Save> hostSave;
+	{
+		Session s{ options };
+		s.Share();
+		hostSave = s.host.SaveGame(s.f);
+		s.guest.Disconnect(s.f);
+	}
+	auto next = Options(false);
+	next.sessionFile = file.path.string();
+	Fixture f{ next };
+	Game    host{ HOST_PEER, HOST_ID };
+	f.fake->SetLocal(HOST_PEER);
+	host.host = true;
+	Ready(host);
+	host.Restart(*hostSave);
+	host.Join(f, "Host");
+	SettleAll(f, { &host }, 3);
+	f.server.HandOut();
+	SettleAll(f, { &host }, 3);
+	CHECK(f.server.HandedOut());
+	CHECK(host.In(CHEST, WATER) == 2);
+}
+
+TEST("storage pile: a container the host gives back hands every share out first, also when the save they loaded has it as nobody's")
+{
+	for (const bool loaded : { false, true }) {
+		Session    s;
+		const auto before = s.host.SaveGame(s.f);
+		s.Share();
+		CHECK(s.host.In(CHEST, WATER) == 2);
+		if (loaded) {
+			s.host.lost.insert(CHEST);  // in that save the settlement isn't theirs yet: it is never listed again
+			s.host.LoadGame(s.f, before);
+			s.Settle();
+		}
+		s.host.GiveBack(s.f, CHEST);
+		s.Settle();
+		CHECK(Own(s.guest, WATER) == 2);
+		CHECK(s.host.In(CHEST, WATER) == 0);
+		CHECK(s.host.In(CHEST, STIMPAK) == 5);
+		CHECK(s.Total(WATER) == 5);
+		CHECK(s.f.Logged("given back by the host's game"));
+	}
+}
+
 TEST("storage pile: rule filekept: a host's game that quits unasked keeps everybody's share in the session file, whatever the rule is next time")
 {
 	for (const bool shared : { true, false }) {

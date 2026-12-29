@@ -4918,23 +4918,27 @@ void Server::Run()
 			}
 		}
 		const bool leaving = std::ranges::any_of(players, [](const auto& a_entry) { return a_entry.second.leavingAt && !a_entry.second.goodbyeSaid; });
-		if (!leaving && pileReleasing.empty() && (pileOn() || pile.Idle())) {
+		if (!leaving && pileReleasing.empty()) {
 			// (A stop closes every link at once and drops what is still on its way: each friend's game says its goodbye back first.)
 			const bool unheard = pileStopping && a_now - *pileStopping < options.pileLeaveLimit + GOODBYE_HEARD_WITHIN &&
 			                     std::ranges::any_of(players, [](const auto& a_entry) { return a_entry.second.goodbyeSaid && !a_entry.second.goodbyeHeard; });
 			if (pileStopping && !handedOut && !unheard) {
 				saveRequested = true;
-				handedOut = true;
+				handedOut = true;  // (what is an absent friend's waits in the session)
 			}
-			return;
+			if (pileOn() || pile.Idle()) {
+				return;
+			}
 		}
 		const auto host = std::ranges::find_if(players, [](const auto& a_entry) { return a_entry.second.welcomed && a_entry.second.local; });
 		const bool hostHere = host != players.end() && !host->second.worldStateOwed && host->second.waitingHello.empty();
 		const auto first = containerChanges.size();
 		const auto out = [&](const std::vector<StoragePile::Book::Share>& a_shares) {
 			for (const auto& share : a_shares) {
-				// (With the rule off nobody lists the container: what the host's world lacks of it, it says.)
-				if (!hostHere || changesUsed() >= maxWorldEntries || (options.rules.sharedStorage && !storage.Fresh(share.container))) {
+				// (With the rule off nobody lists the container, nor one given back since the host loaded a save in which it isn't
+				// theirs: what the host's world lacks of it, it says.)
+				if (!hostHere || changesUsed() >= maxWorldEntries ||
+					(options.rules.sharedStorage && !storage.Fresh(share.container) && !pileReleasing.contains(share.container))) {
 					continue;
 				}
 				const Protocol::ContainerChange change{ share.container, share.item, -static_cast<std::int32_t>((std::min<std::int64_t>)(share.count, Protocol::MAX_ITEM_COUNT)) };
