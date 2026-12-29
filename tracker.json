@@ -1,7 +1,7 @@
 {
  "release": "0.43.0",
  "known_issues": [],
- "updated": "2026-12-29T09:31:06+00:00",
+ "updated": "2026-12-29T12:59:54+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -650,14 +650,6 @@
    "note": ""
   },
   {
-   "id": "2gx2",
-   "title": "A friend's character sometimes slides along with still legs for a couple of seconds",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": ""
-  },
-  {
    "id": "2jhy",
    "title": "A friend's power armor jetpack isn't shown: the stand-in rises with no jets, in the jump pose",
    "kind": "bug",
@@ -1167,15 +1159,6 @@
    "pr": 872
   },
   {
-   "id": "4k0r",
-   "title": "Pip-Boy map: your own arrow is hard to see among friends' player icons; shrink friends' icons and names or enlarge your own arrow (Nexus, 0.23.2)",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.25.0 (2026-11-29)",
-   "pr": 665
-  },
-  {
    "id": "4l1lc",
    "title": "A move the engine makes with no loading screen (the queue's no-load-screen flag) still sends a loading notice, so the stand-in vanishes for a moment",
    "kind": "bug",
@@ -1225,14 +1208,6 @@
    "priority": 3,
    "stage": 0,
    "note": "Queued again: not being worked on now"
-  },
-  {
-   "id": "4re1",
-   "title": "Stimpaks differ between a dead NPC's corpse in the owner's game and the copy (GitHub #694)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": ""
   },
   {
    "id": "4u9x2",
@@ -1564,6 +1539,15 @@
    "priority": 2,
    "stage": 0,
    "note": "Reported on Nexus, not yet looked into"
+  },
+  {
+   "id": "68fll",
+   "title": "Settlement jobs never got the host's percent: running quests without a script used up the look's limit",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 5,
+   "note": "",
+   "pr": 1392
   },
   {
    "id": "69t9l",
@@ -2424,7 +2408,7 @@
    "title": "Compass: friends' markers and pings point by the player's body, not the camera, so they are wrong in third person",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
+   "stage": 5,
    "note": ""
   },
   {
@@ -7548,7 +7532,7 @@
    "title": "Contributor PR 306: Developer HUD, bring up to date after the voice PR, test and merge",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
+   "stage": 5,
    "note": ""
   },
   {
@@ -8023,8 +8007,9 @@
    "title": "Radiant build jobs (MinRadiantOwned06/07): target worked out per game, percent differs between players",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1392
   },
   {
    "id": "wehe8",
@@ -8691,6 +8676,14 @@
    "stage": 7,
    "note": "Fix reviewed at 50c44882; rig before/after film next",
    "pr": 697
+  },
+  {
+   "id": "zd87f",
+   "title": "Shared storage: a friend with a container open as the switch goes off also gets the line that the host is away",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "zdnys",
