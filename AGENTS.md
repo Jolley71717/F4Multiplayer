@@ -25,6 +25,17 @@ and ask.
   `git branch -d <branch>`). Each holds a ~2 GB build; leftovers once filled 112 GB. Never remove one with
   uncommitted changes, untracked source files or unmerged commits: report it instead.
 
+### Testing
+
+- Cheapest proof first: read the game's code, then a unit test or a model, then the fast lane (docs/FASTLANE.md, one real
+  game), and two real games only when it matters what the other player sees (docs/TWO-PLAYER-TESTING.md).
+- Test once, by impact. What a change didn't touch gets no test of its own, a small change gets one test of that part, a
+  new feature is played once in a real game. Changed code that could lose gear, hurt a save, leave a player stuck or crash
+  the game is always proven once.
+- A test that fails through its own fault is mended or dropped, never run again until it passes. A fault of timing gets a
+  test that forces the order, not many repeats.
+- Settlement pieces are placed through the real build menu, and quests that turn on a conversation are proven by playing it.
+
 ### Releases (docs/RELEASING.md)
 
 - A GitHub pre-release `vX.Y.Z-rcN` first, then the test docs/RELEASING.md sets for that rc's zip (the zip's DLL, not
@@ -72,10 +83,10 @@ and ask.
 
 ### Cost and scale
 
-- Routine work (merges, builds, gates, rig batches, soaks, releases, replies) runs on Sonnet. Opus is for engine
-  reverse engineering, crashes, and changes that could crash the game or touch the protocol or saves. Fable only when
-  the maintainer asks.
-- A few agents at a time, not a fleet, unless the maintainer asks for one.
+- Use a top model for the work here: Claude Opus, or the model of that class from another maker (OpenAI's GPT, Google's
+  Gemini and so on). Small, cheap models get the game's engine wrong too often.
+- One piece of work at a time: written, reviewed, tested and merged before the next one starts. One agent, not a fleet,
+  unless the maintainer asks for more.
 
 ### Product constraints
 
