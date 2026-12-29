@@ -25,7 +25,8 @@
 //   one change made to our player, only ever through StorageView::Client).
 // - A load or a rejoin: once its catch-up has come, our game settles (OnCaughtUp): the server undoes in the true copy
 //   our moves there that the loaded world lacks, and our moves it never numbered go late. Our player keeps what the
-//   save has. A save keeps our moves still unanswered and those its world lacks in its co-save record (SaveRecord).
+//   save has. A save keeps our moves still unanswered and those its world lacks in its co-save record (SaveRecord),
+//   and which of our takes' shortfalls it gave back.
 //
 // StorageView::Client holds the rules; this is its engine. The engine's own inventory changes made here are kept out of
 // WorldSync's watch (Applying). Main thread only, but for Applying and the menu entry points, which post to it.
@@ -59,9 +60,15 @@ namespace Storage
 
 	// The co-save's record (main.cpp): our moves at a friend's storage still unanswered as the save was made, and those
 	// numbered that its world lacked (the true copy undid them).
-	[[nodiscard]] std::vector<std::uint8_t> SaveRecord();
-	void                                    LoadRecord(std::span<const std::uint8_t> a_bytes);
-	void                                    RevertRecord();
+	// (StorageRecord.h: its version and bytes; no bytes: nothing to keep)
+	struct SavedRecord
+	{
+		std::uint32_t             version = 0;
+		std::vector<std::uint8_t> bytes;
+	};
+	[[nodiscard]] SavedRecord SaveRecord();
+	void                      LoadRecord(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes);
+	void                      RevertRecord();
 
 	// Every frame while welcomed: unanswered moves time out, and the host's game lists what it has loaded.
 	void Frame();
@@ -145,6 +152,10 @@ namespace Storage
 	[[nodiscard]] bool                          Aliased(std::uint32_t a_container, std::uint32_t a_item);
 	[[nodiscard]] bool                          Reporting(const Protocol::ContainerChange& a_change);
 	void                                        OwnStorage(const Protocol::IndexedContainerChange& a_change, bool a_lacking);
+	// Another player's take found our copy, while it shows a friend's container, holding fewer (Client::CopyShort).
+	void CopyShort(std::uint32_t a_container);
+	// Our own player put something into a container our game keeps, reported now: it is listed again a while after (Side::OwnPut).
+	void OwnPut(std::uint32_t a_container);
 	void                                        Short(std::uint32_t a_index, const Protocol::ContainerChange& a_change, std::int32_t a_missing);
 
 	// Whether this thread is making one of Storage's own inventory changes (WorldSync's ContainerWatcher leaves them out).

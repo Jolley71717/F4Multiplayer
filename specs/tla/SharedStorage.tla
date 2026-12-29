@@ -42,7 +42,9 @@ CONSTANTS
     MaxLoads,        \* loads in all (friends' and the keeper's)
     MaxDisconnects,  \* link failures in all
     MaxDrops,        \* refusals past the refusals' budget (takeContainerChange: not answered at all)
-    Fixes            \* suggested fixes (README.md): a subset of {"recount", "signed"}
+    Fixes            \* suggested fixes (README.md): a subset of {"recount", "signed"}, and those the code has: {"takeout",
+                     \* "bookback"} (finding 1), {"refresh"} (2), {"relist"} (3), {"resend"} (4), {"loaded"} (5) and {"ownonly",
+                     \* "unpay"} (7). With none of them it is the code before the fixes
 
 Players == {H} \cup Friends
 NOTYET  == -1     \* StorageView::NOT_YET: a view's contents haven't come
@@ -93,7 +95,8 @@ WelcomeM         == Msg("welcome", 0, NoP, 0, 0, 0, 0, "", {}, << >>)     \* kWe
 WorldM(from, cs) == Msg("world", 0, NoP, 0, 0, from, 0, "", {}, cs)       \* a world state's container changes
 CaughtM(asked)   == Msg("caught", 0, NoP, 0, 0, asked, 0, "", {}, << >>)  \* kStorageCaughtUp
 
-NoSave == [inv |-> 0, own |-> 0, next |-> 0, un |-> << >>, lacks |-> {}, lacksFrom |-> 0]
+NoSave == [inv |-> 0, own |-> 0, next |-> 0, un |-> << >>, lacks |-> {}, lacksFrom |-> 0, gave |-> {}]
+Fix(x) == x \in Fixes
 
 VARIABLES
     \* ---- the host's game
@@ -115,7 +118,7 @@ VARIABLES
     lastViewed, \* friends whose view of C the book opened this server run (C is the one they viewed last): their late
                 \* moves go through there
     rev,        \* friends' numbered moves the true copy undid: index -> [p, c] (c: what the undoing did)
-    shorts,     \* numbered takes a shortfall was answered for
+    shorts,     \* numbered takes a shortfall was answered for: index -> [p, d] (whose, what was missing)
     sIn,        \* the server has the game welcomed
     settled,    \* the friend's game has settled its storage moves since its world last loaded (storageSettled)
     wAsked,     \* the world states the friend asked for on this connection (worldAsked)
@@ -139,9 +142,13 @@ vars      == <<hostVars, fr, c2s, s2c, srvVars, boundVars>>
 \* Side::rule (the owner table known); conn: "in", "joining" (hello sent), "out"; wld: the world (a load makes another);
 \* save: the save and its co-save record; lost: (a ghost) a refusal of a move made in this world was never undone;
 \* used: (a ghost) what a take back found our player no longer had (Client::Apply's usedUp, kept for the log).
+\* base: the ledger's next number as the world was loaded; gave: our numbered takes whose shortfall this world gave back
+\* (fix "loaded"); puts: our puts since, [o, n] (when, how many are left to go by), ord: how many moves we made (fix
+\* "takeout").
 FInit == [inv |-> 0, own |-> 0, copy |-> 0, tc |-> 0, vopen |-> FALSE, vfrom |-> NOTYET, flights |-> << >>, reports |-> << >>,
           numbered |-> {}, lacks |-> {}, lacksFrom |-> 0, settling |-> FALSE, asked |-> 1, next |-> 0, rule |-> TRUE,
-          conn |-> "in", wld |-> 0, save |-> NoSave, lost |-> FALSE, used |-> 0, snd |-> << >>]
+          conn |-> "in", wld |-> 0, save |-> NoSave, lost |-> FALSE, used |-> 0, snd |-> << >>,
+          base |-> 0, gave |-> {}, puts |-> << >>, ord |-> 0]
 
 Init ==
     /\ hc = N /\ hinv = 0 /\ hNext = 0 /\ hListed = TRUE /\ hAsking = FALSE
@@ -151,7 +158,7 @@ Init ==
     /\ s2c = [g \in Players |-> << >>]
     \* the session is under way: the host's game listed C (claimed before, kept since change 0), everyone settled
     /\ log = << >> /\ fresh = TRUE /\ held = N /\ viewers = {} /\ lastViewed = {}
-    /\ rev = [x \in {} |-> 0] /\ shorts = {} /\ logged = 0
+    /\ rev = [x \in {} |-> 0] /\ shorts = [x \in {} |-> 0] /\ logged = 0
     /\ sIn = [g \in Players |-> TRUE] /\ settled = [g \in Players |-> TRUE] /\ wAsked = [g \in Players |-> 1]
     /\ nMoves = 0 /\ nViews = 0 /\ nSaves = 0 /\ nLoads = 0 /\ nDisc = 0 /\ nDrops = 0
 
@@ -168,7 +175,9 @@ HostMove(d) ==
     /\ hc' = hc + d /\ hinv' = hinv - d
     /\ Send(H, MoveM(d, 0))
     /\ nMoves' = nMoves + 1
-    /\ UNCHANGED <<hNext, hListed, hAsking, hSave, fr, s2c, srvVars, nViews, nSaves, nLoads, nDisc, nDrops>>
+    \* Fix "relist": C is listed again after a put of the host's own (the put may follow a take the book lacked).
+    /\ hListed' = IF Fix("relist") /\ d > 0 THEN FALSE ELSE hListed
+    /\ UNCHANGED <<hNext, hAsking, hSave, fr, s2c, srvVars, nViews, nSaves, nLoads, nDisc, nDrops>>
 
 \* The scan lists C (Storage.cpp:870-914; LootSync::Listing: nothing while the ledger asks, asOf its next number).
 HostList ==
@@ -226,8 +235,26 @@ Refresh(f) == IF f.vopen /\ f.vfrom # NOTYET THEN [f EXCEPT !.vfrom = NOTYET, !.
 \* engine.ChangePlayer: a take out of the player takes no more than they hold (the rest is usedUp, for the log).
 PlayerBy(f, d) == [f EXCEPT !.inv = IF d < 0 THEN @ - Min(@, -d) ELSE @ + d,
                             !.used = IF d < 0 THEN @ + (-d - Min(f.inv, -d)) ELSE @]
+\* Fix "takeout": what a take back finds our player no longer has, and that they put back into C after that take (made as
+\* move o), is taken out of C again by a take of ours that nobody gets (not
+\* while our moves are settling). With the menu closed the view is opened for it and closed again.
+PaidBy(f, was, o) ==
+    LET lack == f.used - was
+        S    == {k \in 1..Len(f.puts) : f.puts[k].o > o}
+        sum  == SumF([k \in S |-> f.puts[k].n], S)
+        n    == Min(lack, sum)
+        \* the oldest such puts pay first
+        Left(k) == LET b == SumF([j \in {x \in S : x < k} |-> f.puts[j].n], {x \in S : x < k})
+                   IN IF k \in S THEN f.puts[k].n - Min(f.puts[k].n, Max(0, n - b)) ELSE f.puts[k].n
+        ps   == SelectSeq([k \in 1..Len(f.puts) |-> [f.puts[k] EXCEPT !.n = Left(k)]], LAMBDA x : x.n > 0)
+    IN IF ~Fix("takeout") \/ n = 0 \/ f.settling THEN f
+       ELSE [f EXCEPT !.used = @ - n, !.puts = ps, !.ord = @ + 1,
+                      !.copy = IF f.vopen THEN Max(0, @ - n) ELSE @,
+                      !.flights = Append(@, [d |-> -n, st |-> FALSE, rs |-> FALSE, w |-> f.wld, o |-> f.ord + 1]),
+                      !.reports = Append(@, [d |-> -n, w |-> f.wld]),
+                      !.snd = @ \o (IF f.vopen THEN << MoveM(-n, f.wld) >> ELSE << ViewM(TRUE), MoveM(-n, f.wld), ViewM(FALSE) >>)]
 \* Side::Back + Client::Apply: a refused move undone (StorageView.h:740-744, 1579-1627).
-BackF(f, d) == Refresh([PlayerBy(f, d) EXCEPT !.copy = IF Shows(f) THEN Max(0, @ - d) ELSE @])
+BackF(f, d, o) == Refresh(PaidBy([PlayerBy(f, d) EXCEPT !.copy = IF Shows(f) THEN Max(0, @ - d) ELSE @], f.used, o))
 \* Side::Unflown + Client::UndoUnflown (606-613, 1253-1273): our copy's own stash gets the move back.
 Unflown(f, d) == [PlayerBy(f, d) EXCEPT !.own = Max(0, @ - d)]
 
@@ -236,10 +263,14 @@ Unflown(f, d) == [PlayerBy(f, d) EXCEPT !.own = Max(0, @ - d)]
 OwnF(f, c, catchUp) ==
     LET k       == FirstIdx(f.reports, LAMBDA r : r.d = c.d)
         lacking == IF k > 0 THEN f.reports[k].w # f.wld ELSE catchUp
+        j       == FirstIdx(f.flights, LAMBDA x : x.d = c.d)
+        sm      == FirstIdx(f.flights, LAMBDA x : x.rs /\ x.d < c.d)
+        ord     == IF j > 0 THEN f.flights[j].o ELSE IF sm > 0 THEN f.flights[sm].o ELSE 0
+        \* Fix "ownonly": a take our world lacks isn't kept for a shortfall: our player never got it.
+        keep    == ~Fix("ownonly") \/ j > 0 \/ sm > 0 \/ ~lacking
         f1      == [f EXCEPT !.reports = IF k > 0 THEN SubSeq(@, k + 1, Len(@)) ELSE @,
-                             !.numbered = IF c.d < 0 THEN {x \in @ : x.i # c.i} \cup {[i |-> c.i, d |-> c.d]} ELSE @]
-        j       == FirstIdx(f1.flights, LAMBDA x : x.d = c.d)
-        sm      == FirstIdx(f1.flights, LAMBDA x : x.rs /\ x.d < c.d)
+                             !.numbered = IF c.d < 0 /\ keep THEN {x \in @ : x.i # c.i} \cup {[i |-> c.i, d |-> c.d, o |-> ord]} ELSE @,
+                             !.gave = IF Fix("loaded") /\ j = 0 /\ (c.d = 0 \/ (c.d < 0 /\ sm > 0)) THEN @ \cup {c.i} ELSE @]
     IN IF j > 0
          THEN [f1 EXCEPT !.flights = Without(@, j),
                          !.copy = IF f1.vopen /\ f1.vfrom # NOTYET /\ c.i < f1.vfrom THEN Max(0, @ - c.d) ELSE @]
@@ -258,7 +289,9 @@ DeliverF(g, f, c, catchUp) ==
     ELSE LET f0 == [f EXCEPT !.next = @ + 1]
              f1 == IF f0.vopen /\ f0.vfrom # NOTYET /\ c.i >= f0.vfrom THEN [f0 EXCEPT !.tc = BookMove(@, c.d)] ELSE f0
          IN IF c.p = g THEN OwnF(f1, c, catchUp)
-            ELSE IF f1.vopen /\ f1.vfrom # NOTYET /\ c.i >= f1.vfrom /\ c.d # 0 THEN [f1 EXCEPT !.copy = Max(0, @ + c.d)]
+            ELSE IF f1.vopen /\ f1.vfrom # NOTYET /\ c.i >= f1.vfrom /\ c.d # 0
+              \* Fix "refresh": a take that finds our copy short of it has the view's contents sent again.
+              THEN IF Fix("refresh") /\ f1.copy + c.d < 0 THEN Refresh([f1 EXCEPT !.copy = 0]) ELSE [f1 EXCEPT !.copy = Max(0, @ + c.d)]
             ELSE f1
 
 FlightSum(f) == FoldSeq(LAMBDA s, x : s + x.d, 0, f.flights)
@@ -282,11 +315,16 @@ CaughtUpF(f, asked) ==
 RefusedF(f, m) ==
     IF m.r = "short"
       THEN LET e == {x \in f.numbered : x.i = m.i}
-           IN IF e # {} /\ m.d < 0 /\ m.d >= (CHOOSE x \in e : TRUE).d
-                THEN Refresh(PlayerBy([f EXCEPT !.numbered = @ \ e], m.d))
-                ELSE [f EXCEPT !.lost = @ \/ m.w = f.wld]
+               \* Fix "loaded": a take numbered before the save we loaded was made is in our world, unless the save says it
+               \* lacks it; the server says what of it was missing. Given back once in a world (gave, kept with a save).
+               has == IF e # {} THEN m.d < 0 /\ m.d >= (CHOOSE x \in e : TRUE).d
+                      ELSE Fix("loaded") /\ m.i < f.base /\ m.i >= f.lacksFrom /\ m.i \notin f.lacks
+               o  == IF e # {} THEN (CHOOSE x \in e : TRUE).o ELSE 0
+               g1 == [f EXCEPT !.numbered = @ \ e, !.gave = IF Fix("loaded") THEN @ \cup {m.i} ELSE @]
+           IN IF has /\ m.i \notin f.gave THEN Refresh(PaidBy(PlayerBy(g1, m.d), f.used, o))
+              ELSE [f EXCEPT !.lost = @ \/ (m.w = f.wld /\ m.i \notin f.gave /\ ~Fix("resend"))]
     ELSE LET j == FirstIdx(f.flights, LAMBDA x : x.d = m.d)
-         IN IF j > 0 THEN BackF([f EXCEPT !.flights = Without(@, j)], m.d)
+         IN IF j > 0 THEN BackF([f EXCEPT !.flights = Without(@, j), !.puts = SelectSeq(@, LAMBDA x : x.o # f.flights[j].o)], m.d, f.flights[j].o)
             ELSE IF m.r \in {"notviewing", "closed"}
               \* engine.Reported -> LootSync::Unreport (Storage.cpp:364): a report like it, made in the world we have now
               THEN LET k  == FirstIdx(f.reports, LAMBDA r : r.d = m.d)
@@ -343,7 +381,10 @@ FMove(g, d) ==
     /\ fr[g].conn = "in" /\ fr[g].vopen
     /\ IF d < 0 THEN fr[g].copy >= 1 ELSE fr[g].inv >= 1
     /\ fr' = [fr EXCEPT ![g].copy = @ + d, ![g].inv = @ - d,
-                        ![g].flights = Append(@, [d |-> d, st |-> FALSE, rs |-> FALSE, w |-> fr[g].wld]),
+                        ![g].ord = IF Fix("takeout") THEN @ + 1 ELSE @,
+                        ![g].puts = IF Fix("takeout") /\ d > 0 THEN Append(@, [o |-> fr[g].ord + 1, n |-> d]) ELSE @,
+                        ![g].flights = Append(@, [d |-> d, st |-> FALSE, rs |-> FALSE, w |-> fr[g].wld,
+                                                  o |-> IF Fix("takeout") THEN fr[g].ord + 1 ELSE 0]),
                         ![g].reports = Append(@, [d |-> d, w |-> fr[g].wld])]
     /\ Send(g, MoveM(d, fr[g].wld))
     /\ nMoves' = nMoves + 1
@@ -355,7 +396,7 @@ FSave(g) ==
     /\ LET f == IF fr[g].vopen THEN EndView(fr[g]) ELSE fr[g]
        IN fr' = [fr EXCEPT ![g] = [f EXCEPT !.save = [inv |-> f.inv, own |-> f.own, next |-> f.next,
                                                     un |-> [k \in 1..Len(f.flights) |-> [d |-> f.flights[k].d, w |-> f.flights[k].w]],
-                                                    lacks |-> f.lacks, lacksFrom |-> f.lacksFrom]]]
+                                                    lacks |-> f.lacks, lacksFrom |-> f.lacksFrom, gave |-> f.gave]]]
     /\ c2s' = [c2s EXCEPT ![g] = IF fr[g].vopen /\ fr[g].conn = "in" THEN Append(@, ViewM(FALSE)) ELSE @]
     /\ nSaves' = nSaves + 1
     /\ UNCHANGED <<hostVars, s2c, srvVars, nMoves, nViews, nLoads, nDisc, nDrops>>
@@ -368,7 +409,11 @@ FLoad(g) ==
            s  == f0.save
            f  == [f0 EXCEPT !.vopen = FALSE, !.vfrom = NOTYET, !.copy = 0, !.inv = s.inv, !.own = s.own, !.next = s.next,
                             !.wld = @ + 1,
-                            !.flights = [k \in 1..Len(s.un) |-> [d |-> s.un[k].d, st |-> TRUE, rs |-> TRUE, w |-> s.un[k].w]],
+                            !.flights = [k \in 1..Len(s.un) |-> [d |-> s.un[k].d, st |-> TRUE, rs |-> TRUE, w |-> s.un[k].w,
+                                                                 o |-> IF Fix("takeout") THEN k ELSE 0]],
+                            !.base = IF Fix("loaded") THEN s.next ELSE 0, !.gave = s.gave,
+                            !.ord = IF Fix("takeout") THEN Len(s.un) ELSE 0,
+                            !.puts = IF Fix("takeout") THEN SelectSeq([k \in 1..Len(s.un) |-> [o |-> k, n |-> s.un[k].d]], LAMBDA x : x.n > 0) ELSE << >>,
                             !.numbered = {}, !.lacks = {l \in s.lacks : l >= s.lacksFrom}, !.lacksFrom = s.lacksFrom,
                             !.settling = TRUE, !.asked = IF f0.conn = "in" THEN @ + 1 ELSE @]
        IN /\ fr' = [fr EXCEPT ![g] = f]
@@ -455,6 +500,13 @@ Verdict(g, m) ==
 \* (from asOf, not the keeper's own) on top. The viewers are sent what it holds now.
 ListHeld(m) == FoldSeq(LAMBDA h, e : IF e.p # H THEN BookMove(h, e.d) ELSE h, m.b, SubSeq(log, m.a + 1, Len(log)))
 
+\* Fixes "resend" (a rejoin) and "loaded" (a load): the shortfalls of a player's takes that the world asking has numbered
+\* are said again; their game knows which of them it gave back.
+Again(g, from, on) ==
+    LET S == {i \in DOMAIN shorts : on /\ shorts[i].p = g /\ i < from}
+        q == Sorted(S)
+    IN [k \in 1..Len(q) |-> Ref(-shorts[q[k]].d, q[k], "short", log[q[k] + 1].w)]
+
 WorldOf(from) == [k \in 1..(Len(log) - Min(from, Len(log))) |-> LET i == from + k - 1 IN [i |-> i, p |-> log[i + 1].p, d |-> log[i + 1].d, w |-> log[i + 1].w]]
 
 SrvRecv(g) ==
@@ -497,14 +549,23 @@ SrvRecv(g) ==
             [] m.t = "short" ->
                  \* handleStorageShort (3183-3210) with StorageBook::Short (445-462)
                  LET e  == log[m.i + 1]
-                     ok == m.i \notin shorts /\ e.p # H /\ e.d < 0 /\ m.a > 0 /\ m.a <= -e.d
+                     ok == m.i \notin DOMAIN shorts /\ e.p # H /\ e.d < 0 /\ m.a > 0 /\ m.a <= -e.d
                  IN IF ~ok THEN UNCHANGED <<s2c, srvVars, nDrops>>
-                    ELSE /\ shorts' = shorts \cup {m.i}
-                         /\ held' = IF "signed" \in Fixes /\ fresh THEN held + m.a ELSE held
-                         /\ log' = IF e.p = NoP THEN log ELSE [log EXCEPT ![m.i + 1].d = @ + m.a]
-                         /\ s2c' = IF e.p # NoP /\ sIn[e.p] THEN [s2c EXCEPT ![e.p] = Append(@, Ref(-m.a, m.i, "short", e.w))] ELSE s2c
-                         /\ logged' = IF e.p = NoP \/ ~sIn[e.p] THEN logged + m.a ELSE logged
-                         /\ UNCHANGED <<fresh, viewers, lastViewed, rev, sIn, settled, wAsked, nDrops>>
+                    ELSE LET \* Fix "bookback": what the take never had is in the book again at once, not only as C is listed again.
+                             \* Fix "unpay": a take the true copy has undone already gave back what it never had: that much
+                             \* goes out again (what the book holds of it; the rest is logged).
+                             rv   == Fix("unpay") /\ m.i \in DOMAIN rev
+                             n    == IF ~rv THEN 0 ELSE IF fresh THEN Min(m.a, Max(0, held + (IF Fix("bookback") THEN m.a ELSE 0))) ELSE m.a
+                             S1   == [S0 EXCEPT !.log = IF e.p = NoP THEN @ ELSE [@ EXCEPT ![m.i + 1].d = @ + m.a],
+                                                !.held = IF ("signed" \in Fixes \/ Fix("bookback")) /\ fresh THEN @ + m.a ELSE @,
+                                                !.rev = IF rv THEN [@ EXCEPT ![m.i].c = @ - m.a] ELSE @,
+                                                !.q = IF e.p # NoP /\ sIn[e.p] THEN [@ EXCEPT ![e.p] = Append(@, Ref(-m.a, m.i, "short", e.w))] ELSE @,
+                                                !.logged = @ + (IF e.p = NoP \/ (~sIn[e.p] /\ ~Fix("resend")) THEN m.a ELSE 0)
+                                                             + (IF rv THEN m.a - n ELSE 0)]
+                             S2   == IF n > 0 THEN Numb(S1, NoP, -n, 0) ELSE S1
+                         IN /\ shorts' = [x \in DOMAIN shorts \cup {m.i} |-> IF x = m.i THEN [p |-> e.p, d |-> m.a] ELSE shorts[x]]
+                            /\ log' = S2.log /\ held' = S2.held /\ rev' = S2.rev /\ s2c' = S2.q /\ logged' = S2.logged
+                            /\ UNCHANGED <<fresh, viewers, lastViewed, sIn, settled, wAsked, nDrops>>
             [] m.t = "settle" ->
                  IF ~(~settled[g] /\ m.a = wAsked[g]) THEN UNCHANGED <<s2c, srvVars, nDrops>>
                  ELSE LET S == SrvSettle(g, m) IN
@@ -521,14 +582,14 @@ SrvRecv(g) ==
                     /\ wAsked' = [wAsked EXCEPT ![g] = @ + 1]
                     /\ settled' = [settled EXCEPT ![g] = FALSE]
                     /\ s2c' = [x \in Players |-> (IF x \in closed THEN Append(s2c[x], CloseM) ELSE s2c[x])
-                                                 \o (IF x = g THEN << WorldM(m.a, WorldOf(m.a)), CaughtM(wAsked[g] + 1) >> ELSE << >>)]
+                                                 \o (IF x = g THEN << WorldM(m.a, WorldOf(m.a)), CaughtM(wAsked[g] + 1) >> \o Again(g, m.a, Fix("loaded")) ELSE << >>)]
                     /\ UNCHANGED <<log, lastViewed, rev, shorts, sIn, logged, nDrops>>
             [] m.t = "hello" ->
                  \* handleHello (1837-2101) and the world state it is owed
                  /\ sIn' = [sIn EXCEPT ![g] = TRUE]
                  /\ wAsked' = [wAsked EXCEPT ![g] = 1]
                  /\ settled' = [settled EXCEPT ![g] = FALSE]
-                 /\ s2c' = [s2c EXCEPT ![g] = @ \o << WelcomeM, WorldM(m.a, WorldOf(m.a)), CaughtM(1) >>]
+                 /\ s2c' = [s2c EXCEPT ![g] = @ \o << WelcomeM, WorldM(m.a, WorldOf(m.a)), CaughtM(1) >> \o Again(g, m.a, Fix("resend"))]
                  /\ UNCHANGED <<log, fresh, held, viewers, lastViewed, rev, shorts, logged, nDrops>>
     /\ UNCHANGED <<hostVars, fr, nMoves, nViews, nSaves, nLoads, nDisc>>
 

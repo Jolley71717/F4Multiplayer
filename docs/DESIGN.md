@@ -3766,13 +3766,17 @@ counts every item across the host's chest and the players' inventories in each s
   (`unanswered=`): nothing is given back or taken for want of an answer, because a number may still come. As the
   connection goes, every one still out stays on its way; the rejoin's catch-up numbers those the server had, and
   the settle sends the others late. A refusal still undoes a move (it was never numbered), and a `kShort` still takes
-  back what the chest lacked: both answer the move itself, before it is anybody's.
+  back what the chest lacked: both answer the move itself, before it is anybody's. A take undone whose item its player has
+  put back into the chest since comes out of the chest again, as a take of theirs (`outAgain=`), and the view is opened for
+  it if the menu is closed by then.
 - *Loads (no dupe by reload).* After a load, the catch-up brings the friend's own numbered moves made after the save's
   ledger point (ContainerLedger's own changes, the ones `ownSkipped` counts). Those at a friend's storage go to
   `StorageView::Side::Own` in order: one the loaded world has (a move still on its way from it, kept with the save) is
   matched and left; one it lacks is added to the settle's list (`lacking=`); nothing is done on the player. The
-  co-save record `STOR` (v2) holds the moves the save was made with still on their way and the moves its world
-  lacks, so a save made in the older world, loaded later, settles the same. A save from another session drops both.
+  co-save record `STOR` (`StorageRecord.h`) holds the moves the save was made with still on their way and the moves its world
+  lacks, so a save made in the older world, loaded later, settles the same. A save from another session drops both. It is
+  v2, or v3 when shortfalls were given back in this world: their change numbers follow (at most 4096), so one told again
+  isn't given back twice. An older game doesn't read a v3.
   So a quickload neither duplicates (put, load: the chest gives the put up, the loaded player has the items) nor
   loses (take, load: the chest has the take back). This is what the original design proposed (the server undoing
   the moves against the book and the host's container), with the friend's game naming them: only it knows what its
@@ -3780,8 +3784,8 @@ counts every item across the host's chest and the players' inventories in each s
 - *What it can't cover.* Another friend takes from the chest in the window before a put is undone, so the true copy
   holds less than the put (the rest stays in the first player's world as well; the server logs "held N fewer");
   a late take the host's chest held less of whose taker moved the items away (the short takes back what they still
-  hold); a save made between a move's echo and its short (the save keeps the whole take; rare, and the short's
-  correction in the log still bounds what a later settle puts back); a friend whose moves never reached the server
+  hold); a shortfall whose word was lost with the connection or a load, when the server restarted before it could be told
+  again (it remembers them only while it runs); a friend whose moves never reached the server
   as the connection went who never rejoins that session (those numbered stand; a take never numbered stays in their
   world and the host's chest alike, a put never numbered is in neither, and a new session drops them); a restart of
   the server between such a move and the settle that sends it late (the last view is forgotten, so the late move is
@@ -3789,9 +3793,10 @@ counts every item across the host's chest and the players' inventories in each s
   theirs as well); and lacking moves past 4096 since the last load (the oldest are forgotten and never undone). Also:
   - The redo side of the first gap: between a take's undo and its redo another player takes the items put back, so
     the redo takes out less ("held N fewer"); the reloading friend keeps the items and the other player has them too.
-  - A short that comes after a settle undid the take (the book showed more than the host's world held, the host was
-    away, and the friend loaded a save from before the take): the undo put back the whole take, the short corrects
-    only the log, so the chest ends with what was missing as well. It needs an unreported change in the host's world.
+  - A short that comes after a settle undid the take (the friend loaded a save from before it): the undo put back the whole
+    take, so what the chest never gave goes out of it again, as a change by nobody (`StorageBook::Unpay`), and nothing is
+    asked of the friend, whose world never had it. What others took of it meanwhile stays theirs ("was undone before" in the
+    server log says how much of it went out).
   - Settle changes and claim take-backs are numbered as changes by nobody, so a restart, which counts each player's
     share from the log by who made each change, doesn't count them: each run gives a player their whole share of
     undoing and doing again. Honest players never come near it; a modified game could fill the session's log over a
@@ -3826,7 +3831,15 @@ counts every item across the host's chest and the players' inventories in each s
   the player (`corrected=`; only a move kept with a save is matched to a smaller number, so an older take never pairs
   with a newer one). A take by nobody (a settle's) the host's chest held less of stays in the log as numbered: there
   is nobody to give the rest back to, and the server logs "held N fewer". A container whose
-  inventory the host's game hasn't made yet (never loaded there) is neither listed nor applied to (it waits).
+  inventory the host's game hasn't made yet (never loaded there) is neither listed nor applied to (it waits). The missing
+  count is back in the server's book at once. The server tells a player's shortfalls again after each world state that begins
+  past the take (`StorageBook::ShortsOf`): the first word may have gone with the connection, or have come to a world that was
+  loaded over since. A game that gave it back in this world leaves it.
+- *Counts that drift apart for a moment.* The host's own moves are in its world before the server numbers them, so a
+  friend's take numbered between the host's take and put back of the last one leaves the server's book one too high. The
+  host's game lists a chest again 2 s after its player last put something into it (`Side::OwnPut`). In the same way our own
+  unanswered take may have emptied our copy before another friend's take and put of that item reach it: the view's contents
+  are asked for again when a take finds the copy holding less (`copyShorts=`).
 - *Storage nobody keeps yet* (the host hasn't been near it since the session began) is ordinary loot while the rule is
   on, as with the rule off: moves there go between the copies. A friend's move at a container in the moment the host
   claims it can still reach the host's copy as ordinary loot (the claim race); the listing is as of a ledger number,

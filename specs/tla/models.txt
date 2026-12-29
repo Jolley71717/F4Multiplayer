@@ -236,6 +236,24 @@ SharedStorage_KeeperTwice.cfg     SharedStorage  5   violates NoLossAtRest
 SharedStorage_Fixed3.cfg          SharedStorage  10  pass
 SharedStorage_FixedDrop3.cfg      SharedStorage  5   pass
 SharedStorage_Sim4.cfg            SharedStorage  10  pass
+SharedStorage_PutBack.cfg         SharedStorage  2   pass
+SharedStorage_PutBackHost.cfg     SharedStorage  2   pass
+SharedStorage_NoTakeout.cfg       SharedStorage  2   violates NoDupeAtRest
+SharedStorage_NoBookBack.cfg      SharedStorage  2   violates NoDupeAtRest
+SharedStorage_Clamp.cfg           SharedStorage  2   pass
+SharedStorage_Clamp2.cfg          SharedStorage  2   pass
+SharedStorage_NoRelist.cfg        SharedStorage  2   violates ViewsAgreeAtRest
+SharedStorage_NoRefresh.cfg       SharedStorage  2   violates ViewsAgreeAtRest
+SharedStorage_Resent.cfg          SharedStorage  2   pass
+SharedStorage_NoResend.cfg        SharedStorage  2   violates NoUncountedDupeAtRest
+SharedStorage_Loaded.cfg          SharedStorage  5   pass
+SharedStorage_LoadedOwn.cfg       SharedStorage  5   pass
+SharedStorage_NoLoaded.cfg        SharedStorage  5   violates NoUncountedDupeAtRest
+SharedStorage_NoOwnOnly.cfg       SharedStorage  5   violates NoLossAtRest
+SharedStorage_NoUnpay.cfg         SharedStorage  5   violates NoUncountedDupeAtRest
+SharedStorage_FaultsKeeper.cfg    SharedStorage  10  pass
+SharedStorage_FaultsDropLoad.cfg  SharedStorage  15  pass
+SharedStorage_FaultsMixed.cfg     SharedStorage  5   pass
 # Who runs an NPC while it is down (README.md: NpcDown)
 NpcDown_Calm.cfg                  NpcDown      1   pass
 NpcDown_Haylen.cfg                NpcDown      1   violates AgreeAtRest
