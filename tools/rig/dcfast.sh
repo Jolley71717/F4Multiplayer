@@ -1,6 +1,9 @@
 #!/bin/bash
 # dcfast.sh <host|vm> <command>: one dev-channel command over a raw socket (no PowerShell start-up).
 # dcfast.sh both <command>: the same command to both games, written back to back (a few ms apart).
+# dcfast.sh race <ms> "<host cmd>;<cmd>..." "<vm cmd>;<cmd>...": both games' commands sent on open connections, each side's in one write, the
+#   host's <ms> after the friend's (before it when negative): two players acting at the same moment. Prints "host: " and "vm: "
+#   with each reply. Nothing is sent twice. RACE_LATE="<ms>:<cmd>": one more for the VM, that long after both.
 # dcfast.sh <host|vm> watch <stop file> <command>...: the commands asked again and again, every 0.2 s, one line a round
 #   (<time> <reply> | <reply>), until the stop file is there or 120 s are over. One connection a round and no new process,
 #   so another call gets in between; a round that finds the game busy is left out. For readings only: nothing is retried.
@@ -21,7 +24,7 @@
 # (nothing listens, the connection is closed) is not this: it may be down or have crashed, and that stays the caller's to say.
 [ "$1" = selftest ] && : "${VM_SSH:=selftest-no-vm}"
 . "$(dirname "${BASH_SOURCE[0]}")/env.sh"
-who=$1; shift; cmd="$*"
+who=$1; shift; cmd="$*"; RACE=("$@")
 if [ "$1" = watch ]; then shift; WATCH_ARGS=("$@"); else unset WATCH_ARGS; fi
 DC_T_AUTH=${DC_T_AUTH:-5}; DC_T_ANS=${DC_T_ANS:-20}   # seconds waited for the auth's reply and for the command's
 # dc_count: this call is counted (DC_SEQ: the run's dev calls so far, this one among them), with the game it reads. The
@@ -78,6 +81,18 @@ both() {  # both: 0 = both answered; 1 = the host's side failed; 2 = the VM's si
 		fi
 		f=1; [ "$a" = "ok" ] && f=2; exec 3>&- 4>&-; sleep 0.4
 	done; return $f
+}
+race() {  # race <ms> <host cmds> <vm cmds>
+	local a b h v i r=(); IFS=";" read -r -a h <<<"$2"; IFS=";" read -r -a v <<<"$3"
+	exec 3<>/dev/tcp/127.0.0.1/7790 2>/dev/null && exec 4<>/dev/tcp/127.0.0.1/7792 2>/dev/null || return 1
+	echo "auth $tok_host" >&3; echo "auth $(tok_vm)" >&4; read -t "$DC_T_AUTH" -r a <&3; read -t "$DC_T_AUTH" -r b <&4
+	[ "$a" = ok ] && [ "$b" = ok ] || { exec 3>&- 4>&-; return 1; }
+	printf -v a "%s\n" "${h[@]}"; printf -v b "%s\n" "${v[@]}"; printf -v i "0.%03d" "${1#-}"
+	if [ "$1" -lt 0 ]; then printf %s "$a" >&3; sleep "$i"; printf %s "$b" >&4; else printf %s "$b" >&4; [ "$1" = 0 ] || sleep "$i"; printf %s "$a" >&3; fi
+	[ -z "${RACE_LATE:-}" ] || { sleep "0.$(printf %03d "${RACE_LATE%%:*}")"; echo "${RACE_LATE#*:}" >&4; v+=("${RACE_LATE#*:}"); }
+	for i in "${h[@]}"; do read -t "$DC_T_ANS" -r a <&3 || a="no answer"; echo "host: $a"; done
+	for i in "${v[@]}"; do read -t "$DC_T_ANS" -r b <&4 || b="no answer"; echo "vm: $b"; done
+	exec 3>&- 4>&-
 }
 # A locked PC: Windows gives real keys to no window behind the lock screen, but the game runs on and reads the plugin's virtual pad
 # there. So for the host only, and only when the lock screen is what is in front, a key the game dropped is pressed on the pad
@@ -171,6 +186,7 @@ host) # a click the lock screen covers is refused and warned of in the game's lo
 	case "$cmd" in click|click\ *) out1=$(try 7790 "$tok_host" focus host) || exit 1; locked_reply "$out1" && { host_locked "$out1"; exit; } ;; esac
 	out1=$(try 7790 "$tok_host" "$cmd" host) || exit 1; host_locked "$out1" ;;
 vm)   try 7792 "$(tok_vm)" "$cmd" vm 2>/dev/null || { vm_reach_once && try 7792 "$(tok_vm)" "$cmd" vm; } || { echo "error: dev channel unreachable on port 7792" >&2; exit 1; } ;;
+race) race "${RACE[@]}" || { echo "error: the race was not sent" >&2; exit 1; } ;;
 both) both; r=$?
 	[ $r = 2 ] && vm_reach_once && { both; r=$?; }
 	[ $r = 0 ] || { echo "error: both failed" >&2; exit 1; } ;;
