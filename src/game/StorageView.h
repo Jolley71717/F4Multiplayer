@@ -1004,9 +1004,9 @@ namespace StorageView
 		// Whether the session's numbering has an ID for an item (one it hasn't stays our own).
 		virtual bool Named(std::uint32_t) { return true; }
 		// How many of an item in our own stash there the session put in while nobody kept the container (StashWorld::Mirrored): the
-		// host's copy has those too. And a_count of what our player had put there is out of the host's again: ours alone.
+		// host's copy has those too. And a_count of what a friend, or our player (a_ours), had put there is out of the host's again.
 		virtual std::int64_t MirroredIn(std::uint32_t, std::uint32_t) { return 0; }
-		virtual void         Unput(std::uint32_t, std::uint32_t, std::int64_t) {}
+		virtual void         Unput(std::uint32_t, std::uint32_t, std::int64_t, bool) {}
 		// Adds to (> 0) or takes from (< 0) our own stash in our copy of a container that shows no view, wherever it is: loaded,
 		// or its cell not in memory, as in a catch-up. What was changed: a put always whole, a take no more than there is. At one not
 		// in memory both count as made, and are once it is (kept with the save: StashWorld::Later); what a take lacks then is told by
@@ -1326,8 +1326,8 @@ namespace StorageView
 			const PileStash::Stack stack{ change.container, change.item, mark->count };
 			const PileStash::Key   key{ change.container, change.item };
 			if (mark->kind == Protocol::PileKind::kUnput) {
-				if (ours) {
-					engine.Unput(change.container, change.item, mark->count);
+				if (!side.Host()) {
+					engine.Unput(change.container, change.item, mark->count, ours);
 				}
 				return false;  // the change itself is as any by nobody: the host's copy gives them up
 			}

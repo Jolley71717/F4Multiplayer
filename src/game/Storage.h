@@ -184,6 +184,7 @@ namespace Storage
 	[[nodiscard]] bool PileBack(std::uint32_t a_index);
 	void               Rewound(std::uint32_t a_next);
 	void               CopyMoved(const Protocol::ContainerChange& a_change, bool a_ours);
+	[[nodiscard]] std::int64_t PutThere(std::uint32_t a_container, std::uint32_t a_item);
 	// Whether anybody but the session ever changed what our own copy of a container holds; the session is about to change it; our
 	// player moved something in or out of it. Main thread.
 	[[nodiscard]] bool UsedByPlayer(std::uint32_t a_container);

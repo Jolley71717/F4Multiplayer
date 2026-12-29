@@ -107,7 +107,7 @@ namespace LootTest
 			BuiltHolders::Book                     book;  // WorldSync's session record, version 2
 			std::map<std::uint32_t, BuiltHolders::Key> built;
 			std::uint32_t                          version = 0;  // the session record's (ResyncRecord::VersionFor)
-			std::map<StashWorld::Key, StashWorld::Mirrored::Count> mirrored = {};  // StashWorld::Record's
+			StashWorld::Mirrored                   mirrored = {};  // what the session put into our copies (StashWorld::Record)
 		};
 
 		Game(PeerId a_peer, std::uint64_t a_identity) :
@@ -128,7 +128,8 @@ namespace LootTest
 
 		void         CopyMoved(const Protocol::ContainerChange& a_change, bool a_ours) override { mirrored.Moved({ a_change.container, a_change.item }, a_change.count, a_ours); }
 		std::int64_t MirroredIn(std::uint32_t a_container, std::uint32_t a_item) override { return mirrored.Of({ a_container, a_item }); }
-		void         Unput(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count) override { mirrored.Unput({ a_container, a_item }, a_count); }
+		void         Unput(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count, bool a_ours) override { mirrored.Unput({ a_container, a_item }, a_count, a_ours); }
+		std::optional<std::int64_t> PutThere(std::uint32_t a_container, std::uint32_t a_item) override { return mirrored.Now({ a_container, a_item }); }
 
 		std::int64_t ChangeStash(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count) override
 		{
@@ -165,6 +166,7 @@ namespace LootTest
 			lootRule.OnWelcome(rules.perPlayerLoot);  // WorldSync::OnWelcome: the host's rule, never our own ini's
 			connected = true;
 			loot.OnWelcome(sessionId, localId);
+			mirrored.Play(sessionId);  // Storage::OnWelcome
 			storage.OnWelcome(welcome->rules.KeepsStorage(), host, sessionId);
 			storage.SetShared(welcome->rules.sharedStorage, std::nullopt, false);
 			heard.Clear();  // Storage::OnWelcome
@@ -748,7 +750,7 @@ namespace LootTest
 			const auto kept = StorageRecord::Decode(StorageRecord::VersionFor(saved), StorageRecord::Encode(saved));
 			REQUIRE(kept);
 			return { holders, carried, point, std::move(record->waiting), kept->session, kept->unanswered, kept->lacks, kept->lacksFrom, kept->gaveBack, kept->pile, stashLater.Waiting(),
-				std::move(record->book), built, version, mirrored.All() };
+				std::move(record->book), built, version, mirrored };
 		}
 
 		// Loads a save while connected: Session::OnBeforeSaveOrLoad, the co-save records (F4SE reverts them
@@ -757,6 +759,7 @@ namespace LootTest
 		{
 			BeforeSaveOrLoad(a_f);
 			Restore(a_save);
+			mirrored.Play(sessionId);  // Storage::OnGameLoaded
 			reporter.Forget();  // Storage::OnGameLoaded: our world's supply lines may differ
 			outbox.push_back(Protocol::Encode(loot.AfterLoad(sessionId, localId, now)));
 			++requests;
@@ -1033,7 +1036,7 @@ namespace LootTest
 			loot.LoadRecord(0, 0, {});
 			built = a_save.built;
 			stashLater.Set(a_save.stashLater);  // Storage::LoadWorldRecord
-			mirrored.Set(a_save.mirrored);
+			mirrored = a_save.mirrored;
 			loot.LoadRecord(a_save.point.sessionId, a_save.point.containerFrom, a_save.waiting, a_save.book);
 			const auto session = connected ? sessionId : a_save.movesSession;
 			const bool same = a_save.movesSession == session;

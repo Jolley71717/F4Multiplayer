@@ -783,6 +783,40 @@ TEST("loot sync: a friend's take at our home's container takes only what the ses
 	CHECK(bob.loot.Stats().stashKept == 1000040);
 }
 
+TEST("loot sync: a player who takes from their home's container uses up what the session put there: a friend's later take leaves the rest of theirs")
+{
+	constexpr std::uint32_t HOME_CHEST = 0x0002C003;
+	Fixture f;
+	Game    alice{ 1, 0xA11CE }, bob{ 2, 0xB0B };
+	for (auto* game : { &alice, &bob }) {
+		Describe(*game);
+		game->holderFacts[HOME_CHEST] = { .kind = Holder::kContainer, .storage = true };
+		game->holders[HOME_CHEST] = { { STEEL, 1 } };  // each their own
+		game->Join(f, "P");
+	}
+	alice.carried[STEEL] = 3;
+	alice.Put(f, HOME_CHEST, STEEL, 1);
+	bob.Receive(f);
+	bob.Take(f, HOME_CHEST, STEEL, 1);
+	alice.Receive(f);
+	alice.Put(f, HOME_CHEST, STEEL, 2);
+	bob.Receive(f);
+	CHECK(bob.In(HOME_CHEST, STEEL) == 3);
+	alice.Take(f, HOME_CHEST, STEEL, 3);  // the two of the session's, and her own
+	bob.Receive(f);
+	CHECK(bob.In(HOME_CHEST, STEEL) == 1);  // his own stays
+
+	// A load in between forgets nothing of it.
+	alice.Put(f, HOME_CHEST, STEEL, 2);
+	bob.Receive(f);
+	bob.LoadGame(f, bob.SaveGame(f));
+	bob.Receive(f);
+	alice.Take(f, HOME_CHEST, STEEL, 2);
+	bob.Receive(f);
+	CHECK(bob.In(HOME_CHEST, STEEL) == 1);
+	CHECK(alice.In(HOME_CHEST, STEEL) == 0);
+}
+
 TEST("loot sync: what a friend puts in a chest just as another player takes it bare stays in both games, whichever the server orders first")
 {
 	constexpr std::uint32_t JET = 0x0004A008;

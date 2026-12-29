@@ -195,9 +195,13 @@ TEST("stash world: what the session put into our copy is counted, and only what 
 	CHECK(m.Of(key) == 7);
 	m.Moved(key, -2, false);
 	CHECK(m.Of(key) == 5);
-	m.Unput(key, 9);  // no more than our player put there
+	m.Unput(key, 1, false);  // another friend's, out of the host's copy: ours has it still
+	CHECK(m.Of(key) == 5);
+	CHECK(m.Now(key) == 4);
+	m.Unput(key, 9, true);  // no more than our player put there
 	CHECK(m.Of(key) == 2);
-	m.Unput(key, 1);
+	CHECK(m.Now(key) == 0);
+	m.Unput(key, 1, true);
 	CHECK(m.Of(key) == 2);
 	m.Moved(key, -5, true);
 	CHECK(m.All().empty());
@@ -206,16 +210,27 @@ TEST("stash world: what the session put into our copy is counted, and only what 
 	m.Moved(key, -4, false);
 	CHECK(m.Of(key) == 0);
 	m.Moved(key, 4, false);
-	m.Unput(key, 4);
+	m.Unput(key, 4, true);
 	CHECK(m.Of(key) == 0);
-	m.Unput({ DESK, WATER }, 1);
+	m.Unput({ DESK, WATER }, 1, true);
 	CHECK(m.All().empty());
+
+	// Another session: what is there from the last one is still in more copies than ours, and no friend's to take.
+	m.Play(1);
+	m.Moved(key, 4, true);
+	m.Play(1);
+	CHECK(m.Now(key) == 4);
+	m.Play(2);
+	CHECK(m.Of(key) == 4);
+	CHECK(m.Now(key) == 0);
+	m.Unput(key, 4, true);
+	CHECK(m.Of(key) == 4);
 }
 
 TEST("stash world: the record reads back, forms follow the load order, and a bad one is none")
 {
 	const auto same = [](std::uint32_t a_id) { return std::optional{ a_id }; };
-	const StashWorld::Record record{ { 10, 11 }, { CHEST, DESK }, { { { CHEST, WATER }, -3 }, { { DESK, TAPE }, 70000 } }, { { { CHEST, TAPE }, { 5, 2 } }, { { DESK, WATER }, { 0, 1 } } } };
+	const StashWorld::Record record{ { 10, 11 }, { CHEST, DESK }, { { { CHEST, WATER }, -3 }, { { DESK, TAPE }, 70000 } }, { { { CHEST, TAPE }, { 5, 2, 3 } }, { { DESK, WATER }, { 0, 1 } } }, 0x1234'5678'9ABC };
 	const auto bytes = StashWorld::Encode(record);
 	CHECK(StashWorld::Decode(bytes, same) == record);
 	CHECK(bytes.size() <= StashWorld::MAX_LENGTH);
@@ -227,13 +242,14 @@ TEST("stash world: the record reads back, forms follow the load order, and a bad
 	CHECK((moved->untouched == std::set<std::uint32_t>{ CHEST + 0x0100'0000 }));
 	CHECK((moved->waiting == std::map<Key, std::int64_t>{ { { CHEST + 0x0100'0000, WATER + 0x0100'0000 }, -3 } }));
 
-	CHECK((moved->mirrored == std::map<Key, StashWorld::Mirrored::Count>{ { { CHEST + 0x0100'0000, TAPE + 0x0100'0000 }, { 5, 2 } } }));
+	CHECK((moved->mirrored == std::map<Key, StashWorld::Mirrored::Count>{ { { CHEST + 0x0100'0000, TAPE + 0x0100'0000 }, { 5, 2, 3 } } }));
 
 	// Version 1 had no counts of the session's puts.
 	auto older = record;
 	older.mirrored.clear();
+	older.mirroredSession = 0;
 	auto first = StashWorld::Encode(older);
-	first.resize(first.size() - 4);
+	first.resize(first.size() - 12);
 	CHECK(StashWorld::Decode(first, same, StashWorld::VERSION_1) == older);
 	CHECK(!StashWorld::Decode(first, same));
 	CHECK(!StashWorld::Decode(bytes, same, StashWorld::VERSION_1));

@@ -115,6 +115,9 @@ namespace LootSync
 		// A move went into our own copy of storage nobody keeps (or our player's own take at one somebody keeps, unseen by the session):
 		// our player's (a_ours) or another's (StashWorld::Mirrored).
 		virtual void                         CopyMoved(const Protocol::ContainerChange&, bool) {}
+		// How many of an item at our own copy of storage the session put there and nobody took since, by those moves
+		// (StashWorld::Mirrored::Now). None: not counted, and Loot goes by its own count, which a load clears.
+		virtual std::optional<std::int64_t>  PutThere(std::uint32_t, std::uint32_t) { return std::nullopt; }
 		// The host's game: whether a change at a container of ours takes a share out of the one pile. Ours is the true copy for it
 		// even with the rule off, as the shares are handed out then too.
 		virtual bool                         PileBack(std::uint32_t) { return false; }
@@ -383,7 +386,8 @@ namespace LootSync
 					a_world.OwnPut(move.holder);
 				}
 				Track(change, CountOf(move.holder, move.item, a_world) - move.count);  // ours is made: what it held before
-				if (keeper == StorageView::Keeper::kNone && holder.storage && (live != 0 || move.count < 0)) {
+				// (At storage our game keeps, only what leaves it: given back later, it is ordinary loot again.)
+				if (holder.storage && (move.count < 0 || (live != 0 && keeper == StorageView::Keeper::kNone))) {
 					a_world.CopyMoved(change, true);
 				}
 				toldBare.erase(move.holder);  // it holds something shared again (a put), or is about to be asked
@@ -1231,13 +1235,12 @@ namespace LootSync
 			auto         change = a_change;
 			std::int64_t correction = 0;
 			// A friend's take from what is our player's storage here (a home's or a settlement's container, LootScope::IsStorage)
-			// that no game keeps for the session takes no more than the session put there and nobody took since (sessionPut): the
+			// that no game keeps for the session takes no more than the session put there and nobody took since (World::PutThere): the
 			// rest is our player's own stash, which no other game's copy holds, so a take of it is their copy's own things (their
-			// stash, if the container is theirs too) or a modified game's. Ours stays. (A load forgets what the session put: a
-			// friend's take of it after that leaves ours as it is, an item had twice, never one lost.)
+			// stash, if the container is theirs too) or a modified game's. Ours stays.
 			const bool stash = !a_built && keeper == StorageView::Keeper::kNone && direction == LootScope::Direction::kTake && holder.storage;
 			if (stash) {
-				const auto put = SessionPutOf(a_change.container, a_change.item);
+				const auto put = a_world.PutThere(a_change.container, a_change.item).value_or(SessionPutOf(a_change.container, a_change.item));
 				if (const auto want = -static_cast<std::int64_t>(a_change.count); want > put) {
 					counts.stashKept += static_cast<std::uint32_t>((std::min)(want - put, std::int64_t{ 1 } << 30));
 					change.count = static_cast<std::int32_t>(-put);
@@ -1292,9 +1295,6 @@ namespace LootSync
 				}
 			}
 			if (keeper == StorageView::Keeper::kNone) {
-				if (!a_built && holder.storage) {
-					a_world.CopyMoved(change, replaysOurs);
-				}
 				if (stash) {
 					TakeFromPut(change);  // all of it from what the session put (above)
 				} else {
@@ -1305,6 +1305,9 @@ namespace LootSync
 				if (direction == LootScope::Direction::kTake && LootScope::Rolled(holder)) {
 					friendTook[a_change.container].insert(a_change.item);
 				}
+			}
+			if (!a_built && holder.storage && (keeper == StorageView::Keeper::kNone || (keeper == StorageView::Keeper::kUs && change.count < 0))) {
+				a_world.CopyMoved(change, replaysOurs);
 			}
 			if (!a_world.Loaded(a_change.container)) {
 				++counts.fromAfar;
