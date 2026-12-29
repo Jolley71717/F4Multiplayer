@@ -1,18 +1,18 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running Random Simulation with seed 7 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 50107] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64).
+Running Random Simulation with seed 7 with 4 workers on 12 cores with 3641MB heap and 64MB offheap memory [pid: 91257] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64).
 Parsing file ~/git/F4Multiplayer-storage-pile/specs/tla/SharedStorage.tla
-Parsing file /tmp/Integers.tla
-Parsing file /tmp/Sequences.tla
-Parsing file /tmp/FiniteSets.tla
-Parsing file /tmp/TLC.tla
-Parsing file /tmp/Naturals.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Integers.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Sequences.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/FiniteSets.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/TLC.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module Integers
 Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module SharedStorage
-Starting... (2026-12-28 17:05:04)
+Starting... (2026-12-29 00:20:09)
 Computed 1 initial states...
-Progress: 1124631 states checked.
-Finished in 18s at (2026-12-28 17:05:22)
+Progress: 2249145 states checked.
+Finished in 15s at (2026-12-29 00:20:23)

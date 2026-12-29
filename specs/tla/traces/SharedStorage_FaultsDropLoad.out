@@ -1,33 +1,29 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 79 and seed -1663364480590805174 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 44041] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 102 and seed 6089782130365542961 with 4 workers on 12 cores with 3641MB heap and 64MB offheap memory [pid: 90664] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/git/F4Multiplayer-storage-pile/specs/tla/SharedStorage.tla
-Parsing file /tmp/Integers.tla
-Parsing file /tmp/Sequences.tla
-Parsing file /tmp/FiniteSets.tla
-Parsing file /tmp/TLC.tla
-Parsing file /tmp/Naturals.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Integers.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Sequences.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/FiniteSets.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/TLC.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module Integers
 Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module SharedStorage
-Starting... (2026-12-28 16:42:43)
+Starting... (2026-12-29 00:13:25)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 16:42:44.
-Progress(13) at 2026-12-28 16:42:47: 96,209 states generated (96,209 s/min), 34,137 distinct states found (34,137 ds/min), 15,299 states left on queue.
-Progress(22) at 2026-12-28 16:43:47: 4,647,153 states generated (4,550,944 s/min), 1,372,234 distinct states found (1,338,097 ds/min), 294,825 states left on queue.
-Progress(25) at 2026-12-28 16:44:47: 8,699,504 states generated (4,052,351 s/min), 2,527,420 distinct states found (1,155,186 ds/min), 419,810 states left on queue.
-Progress(27) at 2026-12-28 16:45:47: 12,726,941 states generated (4,027,437 s/min), 3,674,433 distinct states found (1,147,013 ds/min), 509,937 states left on queue.
-Progress(30) at 2026-12-28 16:46:47: 16,949,282 states generated (4,222,341 s/min), 4,849,196 distinct states found (1,174,763 ds/min), 527,289 states left on queue.
-Progress(32) at 2026-12-28 16:47:47: 21,277,171 states generated (4,327,889 s/min), 6,031,429 distinct states found (1,182,233 ds/min), 455,641 states left on queue.
-Progress(35) at 2026-12-28 16:48:47: 25,432,013 states generated (4,154,842 s/min), 7,118,459 distinct states found (1,087,030 ds/min), 276,738 states left on queue.
+Finished computing initial states: 1 distinct state generated at 2026-12-29 00:13:25.
+Progress(15) at 2026-12-29 00:13:28: 348,097 states generated (348,097 s/min), 113,432 distinct states found (113,432 ds/min), 42,847 states left on queue.
+Progress(27) at 2026-12-29 00:14:28: 10,609,503 states generated (10,261,406 s/min), 3,065,294 distinct states found (2,951,862 ds/min), 445,708 states left on queue.
+Progress(33) at 2026-12-29 00:15:28: 20,857,644 states generated (10,248,141 s/min), 5,913,531 distinct states found (2,848,237 ds/min), 464,840 states left on queue.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
   calculated (optimistic):  val = 8.8E-6
-  based on the actual fingerprints:  val = 2.7E-6
+  based on the actual fingerprints:  val = 2.1E-6
 28542753 states generated, 7906511 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 53.
-The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 7 and the 95th percentile is 3).
-Finished in 06min 47s at (2026-12-28 16:49:30)
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 8 and the 95th percentile is 3).
+Finished in 02min 47s at (2026-12-29 00:16:12)

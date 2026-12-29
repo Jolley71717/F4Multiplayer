@@ -167,7 +167,7 @@ VARIABLES
                 \* share has NoP too: what is nobody's; from: a player's take -> whose shares it used, a put -> whose
                 \* it became; owes: what a player's takes used of another's (or nobody's), less what they gave back; paid: an undone put
                 \* -> whose shares paid for it; hundo: the host's moves its
-                \* loads undid; st: up, stopping, down; stops: a bound; here: (a ghost) friends in as the host stopped;
+                \* loads undid; st: up, stopping, down; stops: a bound; here: (a ghost) friends in as the host stopped and not let go yet;
                 \* cut: (a ghost) the time limit ended the handing out
     \* ---- bounds
     nMoves, nViews, nSaves, nLoads, nDisc, nDrops
@@ -874,7 +874,7 @@ SrvBye(g) ==
                               /\ \A k \in 1..Len(c2s[H]) : ~(c2s[H][k].t = "short" /\ c2s[H][k].i = i)
     /\ s2c' = [s2c EXCEPT ![g] = Append(@, ByeM)]
     /\ sIn' = [sIn EXCEPT ![g] = FALSE] /\ viewers' = viewers \ {g}
-    /\ pile' = [pile EXCEPT !.leaving = @ \ {g}]
+    /\ pile' = [pile EXCEPT !.leaving = @ \ {g}, !.here = @ \ {g}]
     /\ UNCHANGED <<hostVars, fr, c2s, log, fresh, held, lastViewed, rev, shorts, settled, wAsked, logged, boundVars>>
 
 \* (pile) The host turns shared storage off (every view closes) or on again as the session runs.
@@ -983,6 +983,8 @@ StashComesBack == \A g \in Friends : Rest /\ fr[g].conn = "out" /\ nMoves = 0 /\
 \* (pile) ... and one who is back, or never left, has it still: in their copy or as their share.
 ClaimKept == Rest /\ nMoves = 0 /\ Ground = 0 /\ nLoads = 0 => \A g \in Friends \ Twins : fr[g].own + pile.share[g] = Own0
 \* (pile) A host who stops within the time limit has handed out the share of everybody who was there.
+\* (Each has none left as they are let go: SrvBye, which takes them out of pile.here. What the host puts back after that, or an
+\* older save of theirs gives back, waits in the session for its owner, as for anybody away.)
 HandedOut == pile.st = "down" /\ ~pile.cut => \A g \in pile.here : pile.share[g] = 0
 \* (pile) A player's take: nobody's things while there are any, then their own share, then a largest one.
 ShareOrder ==

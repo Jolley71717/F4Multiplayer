@@ -1006,6 +1006,8 @@ if ! grep -qiE '^[[:blank:]]*bDevChannel[[:blank:]]*=[[:blank:]]*true' "$HOST_IN
 	grep -qiE '^[[:blank:]]*bDevChannel[[:blank:]]*=' "$HOST_INI" || { rig_fault setup "dev channel" "the host's F4Multiplayer.ini has no bDevChannel line to turn on"; exit 3; }
 	sed -i -E 's/^([[:blank:]]*bDevChannel[[:blank:]]*=[[:blank:]]*).*/\1true/I' "$HOST_INI"   # backup.sh restore puts the file back byte for byte
 fi
+# A host whose file still has sQuests = story is asked once about More quests, and hosting waits for the answer: answered already here.
+if grep -qiE '^[[:blank:]]*bMoreQuestsAsked[[:blank:]]*=' "$HOST_INI"; then ini_set "$HOST_INI" bMoreQuestsAsked true; else printf "\nbMoreQuestsAsked = true\n" >> "$HOST_INI"; fi
 # the plan's `hostini` lines: a setting only a new session reads, set before the game starts (the same restore puts it back)
 for x in "${PLAN_INI[@]}"; do
 	k=${x%% *}; v=${x#* }

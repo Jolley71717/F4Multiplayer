@@ -339,11 +339,19 @@ jobs:
 
       - name: Unit tests
         id: tests
-        shell: pwsh
+        shell: bash
         timeout-minutes: 15
         run: |
-          & build/windows/x64/releasedbg/F4MPTests.exe | Tee-Object -FilePath tests.log
-          exit $LASTEXITCODE
+          # In four parts side by side, as build.yml does. (A pull request from before tools/tests.sh runs them in one.)
+          code=0
+          if [ -f tools/tests.sh ]; then
+            TESTS_OUT="$RUNNER_TEMP/tests" bash tools/tests.sh 4 || code=$?
+            cat "$RUNNER_TEMP"/tests/part-*.log > tests.log
+          else
+            build/windows/x64/releasedbg/F4MPTests.exe > tests.log 2>&1 || code=$?
+            tail -n 200 tests.log
+          fi
+          exit $code
 
       - name: Report
         id: report

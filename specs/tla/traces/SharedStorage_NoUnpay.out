@@ -1,21 +1,21 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 52 and seed 4322501428966126179 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 43888] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 56 and seed -4087003582800485099 with 4 workers on 12 cores with 3641MB heap and 64MB offheap memory [pid: 90315] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/git/F4Multiplayer-storage-pile/specs/tla/SharedStorage.tla
-Parsing file /tmp/Integers.tla
-Parsing file /tmp/Sequences.tla
-Parsing file /tmp/FiniteSets.tla
-Parsing file /tmp/TLC.tla
-Parsing file /tmp/Naturals.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Integers.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Sequences.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/FiniteSets.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/TLC.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module Integers
 Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module SharedStorage
-Starting... (2026-12-28 16:42:04)
+Starting... (2026-12-29 00:11:19)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 16:42:04.
-Progress(14) at 2026-12-28 16:42:07: 101,813 states generated (101,813 s/min), 33,769 distinct states found (33,769 ds/min), 13,608 states left on queue.
+Finished computing initial states: 1 distinct state generated at 2026-12-29 00:11:19.
+Progress(15) at 2026-12-29 00:11:22: 162,206 states generated (162,206 s/min), 51,745 distinct states found (51,745 ds/min), 18,887 states left on queue.
 Error: Invariant NoUncountedDupeAtRest is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -187,7 +187,7 @@ State 3: <FOpen line 447, col 5 to line 452, col 82 of module SharedStorage>
         puts |-> <<>>,
         ord |-> 0 ] )
 
-State 4: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
+State 4: <SrvRecv line 751, col 5 to line 856, col 72 of module SharedStorage>
 /\ c2s = ( h :>
       << [ a |-> 0,
            r |-> "",
@@ -420,7 +420,7 @@ State 7: <FLoad line 490, col 5 to line 507, col 82 of module SharedStorage>
         ord |-> 0 ] )
 /\ nLoads = 1
 
-State 8: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
+State 8: <SrvRecv line 751, col 5 to line 856, col 72 of module SharedStorage>
 /\ c2s = ( h :>
       << [ a |-> 0,
            r |-> "",
@@ -636,7 +636,7 @@ State 11: <FRecv line 415, col 5 to line 442, col 49 of module SharedStorage>
         puts |-> <<>>,
         ord |-> 0 ] )
 
-State 12: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
+State 12: <SrvRecv line 751, col 5 to line 856, col 72 of module SharedStorage>
 /\ c2s = ( h :>
       << [ a |-> 1,
            r |-> "",
@@ -764,7 +764,7 @@ State 14: <FRecv line 415, col 5 to line 442, col 49 of module SharedStorage>
         puts |-> <<>>,
         ord |-> 0 ] )
 
-State 15: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
+State 15: <SrvRecv line 751, col 5 to line 856, col 72 of module SharedStorage>
 /\ c2s = ( h :>
       << [ a |-> 1,
            r |-> "",
@@ -799,7 +799,7 @@ State 15: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
            sq |-> <<>> ] >> )
 /\ viewers = {}
 
-State 16: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
+State 16: <SrvRecv line 751, col 5 to line 856, col 72 of module SharedStorage>
 /\ wAsked = (h :> 1 @@ a :> 2)
 /\ c2s = ( h :>
       << [ a |-> 1,
@@ -940,7 +940,7 @@ State 18: <FRecv line 415, col 5 to line 442, col 49 of module SharedStorage>
         puts |-> <<>>,
         ord |-> 0 ] )
 
-State 19: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
+State 19: <SrvRecv line 751, col 5 to line 856, col 72 of module SharedStorage>
 /\ rev = (0 :> [p |-> a, c |-> 1])
 /\ c2s = ( h :>
       << [ a |-> 1,
@@ -1008,7 +1008,7 @@ State 20: <HostRecv line 254, col 5 to line 264, col 56 of module SharedStorage>
 /\ hNext = 3
 /\ hc = 1
 
-State 21: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
+State 21: <SrvRecv line 751, col 5 to line 856, col 72 of module SharedStorage>
 /\ c2s = ( h :>
       << [ a |-> 1,
            r |-> "",
@@ -1049,7 +1049,11 @@ State 21: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
    [k |-> "", d |-> -1, p |-> h, w |-> 0],
    [k |-> "", d |-> 1, p |-> NoP, w |-> 0] >>
 
-State 22: <FRecv line 415, col 5 to line 442, col 49 of module SharedStorage>
+State 22: <SrvRecv line 751, col 5 to line 856, col 72 of module SharedStorage>
+/\ c2s = (h :> <<>> @@ a :> <<>>)
+/\ held = 1
+
+State 23: <FRecv line 415, col 5 to line 442, col 49 of module SharedStorage>
 /\ s2c = ( h :> <<>> @@
   a :>
       << [ a |-> 0,
@@ -1105,10 +1109,7 @@ State 22: <FRecv line 415, col 5 to line 442, col 49 of module SharedStorage>
         puts |-> <<>>,
         ord |-> 0 ] )
 
-State 23: <FRecv line 415, col 5 to line 442, col 49 of module SharedStorage>
-/\ s2c = (h :> <<>> @@ a :> <<>>)
-
-State 24: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
+State 24: <FRecv line 415, col 5 to line 442, col 49 of module SharedStorage>
 /\ rev = (0 :> [p |-> a, c |-> 1])
 /\ nMoves = 2
 /\ nViews = 1
@@ -1195,7 +1196,7 @@ State 24: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
    [k |-> "", d |-> 1, p |-> NoP, w |-> 0] >>
 /\ viewers = {}
 
-2846825 states generated, 838067 distinct states found, 126033 states left on queue.
-The depth of the complete state graph search is 24.
-The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 6 and the 95th percentile is 3).
-Finished in 41s at (2026-12-28 16:42:45)
+2865866 states generated, 842228 distinct states found, 121050 states left on queue.
+The depth of the complete state graph search is 25.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 7 and the 95th percentile is 3).
+Finished in 25s at (2026-12-29 00:11:44)
