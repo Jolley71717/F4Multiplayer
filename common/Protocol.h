@@ -861,8 +861,8 @@ namespace Protocol
 	// (sStory = shared), which decides the main story's, the factions' and the dialogue quests'.
 	enum class QuestRule : std::uint8_t
 	{
-		kStory = 0,  // the story's only (the default, what every session shared before)
-		kSafe = 1,   // and QuestFilter::SAFE's: misc quests and quests under no type with objectives that are the same in every game
+		kStory = 0,  // the story's only (what every session shared before protocol 58; the default until 0.44.0)
+		kSafe = 1,   // the default: and QuestFilter::SAFE's: misc quests and quests under no type with objectives that are the same in every game
 	};
 	inline constexpr std::uint8_t QUEST_RULES = 2;
 
@@ -925,7 +925,7 @@ namespace Protocol
 
 		// Quests (src/game/QuestSync.cpp): with kSafe, QuestFilter::SAFE's too (sQuests; protocol 58, the byte after
 		// legendary).
-		QuestRule quests = QuestRule::kStory;
+		QuestRule quests = QuestRule::kSafe;
 
 		// Catch-up XP (common/CatchUpXp.h): the percent of extra kill XP a player gets for each level they are below the
 		// players' average level (at most doubling it), and the percent less of friends' kill XP for each level above
