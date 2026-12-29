@@ -4,6 +4,7 @@
 #
 # Buffout is the friend's, Psycho the host's. The moves are the engine's own transfers between player and container (`storage put`,
 # `storage take`), and a look is what the container menu's show and close do (`storage view`, `storage close`), said so: no menu is opened.
+# Sanctuary is made the host's by console (WorkshopScript.SetOwnedByPlayer); the friend's own game doesn't need it.
 # The rig's friend and host may be made from one save, and have no character ID: `storage related off` says they are not.
 # Not covered: the container menu itself, and what a real character's ID says (tests/StashWorldTests.cpp).
 
@@ -18,6 +19,9 @@ dc host god on
 dc vm god on
 dc vm net leave
 wait 4
+dc host console '000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1' -- set-up: Sanctuary the host's, as a chest in a settlement nobody owns is loot, not storage
+wait 6
+need host 'storage keeper 000670B0' 'storage=true' -- the toolbox is the host's storage
 dc host rules set sharedStorage on
 expect reply '^set: sharedStorage on'
 wait 3
