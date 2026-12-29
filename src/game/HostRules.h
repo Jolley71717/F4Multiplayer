@@ -21,6 +21,13 @@
 // it is tested; the session's copy lives in HostRules.cpp (main thread).
 namespace HostRules
 {
+	// Whether hosting asks first to share more quests: once, of a host whose settings file is from when that was off by
+	// default. Nothing to ask where the quests are shared already, or where every player has their own story.
+	[[nodiscard]] inline bool AsksForMoreQuests(const Config::Settings& a_settings)
+	{
+		return a_settings.sharedStory && !a_settings.safeQuests && !a_settings.moreQuestsAsked;
+	}
+
 	// What a host's ini asks for, within the limits the wire allows.
 	inline Protocol::SessionRules FromSettings(const Config::Settings& a_settings)
 	{
