@@ -164,8 +164,7 @@ public:
 
 		// The one pile of shared storage (rules.sharedStorage; common/StoragePile.h): friends' stashes go into the host's
 		// containers, and each one's share comes back. Off, shared storage is as it was: a friend's stash is set aside while they
-		// view. Off here until the game's half (src/game) does its part: the pile hands shares out, and a game that doesn't
-		// know them would lose its player's things. What a session file has of a pile is handed out either way.
+		// view. Off for a dedicated server; a game that hosts turns it on (Session.cpp). What a session file has of a pile is handed out either way.
 		bool storagePile = false;
 		// How long a friend who leaves, or a stop the host planned, waits for shares to be handed out; what isn't by then
 		// waits in the session as theirs. Tests shorten it.

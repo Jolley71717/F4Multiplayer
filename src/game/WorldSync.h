@@ -54,6 +54,10 @@ namespace WorldSync
 	// Whether the session shares a_item held in a_container (LootScope's kShared for a take of it, its quest alias aside).
 	[[nodiscard]] bool                                    Shares(std::uint32_t a_container, std::uint32_t a_item);
 	[[nodiscard]] std::optional<Protocol::StorageListing> StorageListing(std::uint32_t a_container);
+	// The one pile (Storage): a container of the host's world put right by the session's count, and how far our world has the
+	// session's container changes.
+	void                                                  CorrectStorage(const Protocol::ContainerChange& a_change);
+	[[nodiscard]] Protocol::PileDone                      StorageDone();
 	void                                                  QueueEvent(std::vector<std::uint8_t> a_packet);
 
 	// Another player's game reported a death, or the server replays one it knows (no player named): killed

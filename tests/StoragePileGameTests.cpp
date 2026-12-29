@@ -169,6 +169,30 @@ TEST("storage pile: a friend's stash goes into the host's chest as they first lo
 	CHECK(s.guest.lacked == 0);
 }
 
+TEST("storage pile: a share handed back far from the chest waits until it loads there, saved and loaded in between, and is there once")
+{
+	Session s;
+	s.Share();
+	s.guest.unloaded.insert(CHEST);  // the friend's player is elsewhere
+	s.Leave();
+	s.Settle();
+	CHECK(s.guest.storage.Left() == Leaving::kHandedOut);
+	CHECK(s.host.In(CHEST, WATER) == 0);
+	CHECK(s.guest.In(CHEST, WATER) == 0);
+	CHECK(s.guest.stashLater.Waiting().size() == 1);
+	const auto save = s.guest.SaveGame(s.f);
+	s.guest.LoadGame(s.f, save);
+	s.Settle(2);
+	CHECK(s.guest.In(CHEST, WATER) == 0);
+	s.guest.unloaded.clear();
+	s.Settle(2);
+	CHECK(s.guest.In(CHEST, WATER) == 2);
+	CHECK(s.guest.stashLater.Empty());
+	s.Settle(2);
+	CHECK(s.guest.In(CHEST, WATER) == 2);
+	CHECK(s.host.In(CHEST, STIMPAK) == 5);
+}
+
 TEST("storage pile: with the server's or the game's part of it off, a friend's stash stays their own")
 {
 	for (const bool server : { false, true }) {

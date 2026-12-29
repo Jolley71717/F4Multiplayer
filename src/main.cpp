@@ -81,6 +81,7 @@
 #include "game/CellEffects.h"
 #include "game/SaveLoadHold.h"
 #include "game/Storage.h"
+#include "game/StashWorld.h"
 #include "game/StorageRecord.h"
 #include "game/StoreLinks.h"
 #include "game/StoryHandOver.h"
@@ -344,6 +345,10 @@ namespace
 	constexpr std::uint32_t VENDOR_RECORD = 'VNDR';
 	constexpr std::uint32_t VENDOR_VERSION = 1;
 	constexpr std::uint32_t VENDOR_MAX_LENGTH = 2 + 256 * (4 + 1 + 4 * 32);
+	// What our world knows for the shared pile whatever the session (StashWorld::Record): changes that wait for their container,
+	// containers only the session changed, and the characters it was played as.
+	constexpr std::uint32_t STASH_RECORD = 'STSH';
+	constexpr std::uint32_t STASH_MAX_LENGTH = static_cast<std::uint32_t>(StashWorld::MAX_LENGTH);
 	constexpr std::uint32_t STORY_RECORD = 'STRY';
 	constexpr std::uint32_t STORY_VERSION = StoryRuns::RECORD_VERSION;
 	constexpr std::uint32_t STORY_MAX_LENGTH = static_cast<std::uint32_t>(StoryRuns::RECORD_SIZE * StoryRuns::MAX_RECORDS);
@@ -379,6 +384,9 @@ namespace
 		// Our moves at a friend's shared storage still unanswered, and those numbered our world lacks (Storage): settled after a load.
 		if (const auto storage = Storage::SaveRecord(); !storage.bytes.empty() && a_intfc->OpenRecord(STORAGE_RECORD, storage.version)) {
 			a_intfc->WriteRecordData(storage.bytes.data(), static_cast<std::uint32_t>(storage.bytes.size()));
+		}
+		if (const auto stash = Storage::SaveWorldRecord(); !stash.empty() && a_intfc->OpenRecord(STASH_RECORD, StashWorld::VERSION)) {
+			a_intfc->WriteRecordData(stash.data(), static_cast<std::uint32_t>(stash.size()));
 		}
 		// The frame our player wears on loan from a friend (FrameLoans): sent out of it, and it goes, after this save's load.
 		if (const auto loan = FrameLoans::SaveRecord(); !loan.empty() && a_intfc->OpenRecord(LOAN_RECORD, LOAN_VERSION)) {
@@ -459,10 +467,15 @@ namespace
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
 					RadiantSync::LoadRecord(bytes);
 				}
-			} else if (type == STORAGE_RECORD && (version == StorageRecord::VERSION_2 || version == StorageRecord::VERSION_3) && length <= STORAGE_MAX_LENGTH) {
+			} else if (type == STORAGE_RECORD && version >= StorageRecord::VERSION_2 && version <= StorageRecord::VERSION_4 && length <= STORAGE_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
 					Storage::LoadRecord(version, bytes);
+				}
+			} else if (type == STASH_RECORD && version == StashWorld::VERSION && length <= STASH_MAX_LENGTH) {
+				std::vector<std::uint8_t> bytes(length);
+				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
+					Storage::LoadWorldRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
 				}
 			} else if (type == LOAN_RECORD && version >= 1 && version <= LOAN_VERSION && length <= LOAN_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);

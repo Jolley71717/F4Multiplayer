@@ -1144,6 +1144,7 @@ namespace FormTranslate
 		case MessageType::kReportPileDone:
 		case MessageType::kLeaving:
 		case MessageType::kGoodbye:
+		case MessageType::kWorldOrigin:  // characters' IDs, no forms
 		case MessageType::kPileBook:     // (the session file's: in the session's own numbering)
 		case MessageType::kPileRecords:
 			break;  // counts and numbers

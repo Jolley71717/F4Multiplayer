@@ -1,0 +1,126 @@
+# storage-pile.plan: the one pile of shared storage (docs/DESIGN.md, "The one pile") in two real games: a friend's own things in a
+# toolbox in Sanctuary go into the host's as they first look into it, the host takes some, and the rest comes back to the friend's own
+# toolbox: as they leave far from it (saved and loaded before they walk back), and as the host stops.
+#
+# Buffout is the friend's, Psycho the host's. The moves are the engine's own transfers between player and container (`storage put`,
+# `storage take`), and a look is what the container menu's show and close do (`storage view`, `storage close`), said so: no menu is opened.
+# The rig's friend and host may be made from one save, and have no character ID: `storage related off` says they are not.
+# Not covered: the container menu itself, and what a real character's ID says (tests/StashWorldTests.cpp).
+
+title  shared storage, one pile: a friend's things go into the host's container, and their share comes back as they leave far from it and as the host stops
+cell   SanctuaryExt
+restore latest
+newsession
+
+step own-things
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on
+dc vm god on
+dc vm net leave
+wait 4
+dc host rules set sharedStorage on
+expect reply '^set: sharedStorage on'
+wait 3
+dc vm storage take 000670B0 00033778 999 -- nothing of an earlier run
+dc vm storage take 000670B0 0003377D 999
+dc host storage take 000670B0 00033778 999
+dc host storage take 000670B0 0003377D 999
+dc vm console player.additem 00033778 7 -- set-up: the friend alone puts 7 Buffout in their own toolbox
+wait 1
+dc vm storage put 000670B0 00033778 7
+expect reply 'put 7'
+dc host console player.additem 0003377D 5 -- set-up: and the host 5 Psycho in theirs
+wait 1
+dc host storage put 000670B0 0003377D 5
+expect reply 'put 5'
+need vm 'storage count 000670B0 00033778' 'holds 7 of'
+need vm 'storage count 000670B0 0003377D' 'holds 0 of'
+need host 'storage count 000670B0 0003377D' 'holds 5 of'
+need host 'storage count 000670B0 00033778' 'holds 0 of'
+
+step goes-in
+need vm 'net status' 'status=joined' rejoin -- the friend joins again
+dc vm storage related off
+expect reply 'related=no'
+until vm 'storage keeper 000670B0' 'owner [0-9]' 40 -- the host's game has told the toolbox
+wait 1
+enduntil
+dc vm storage view 000670B0
+expect reply 'viewing'
+until host 'storage count 000670B0 00033778' 'holds 7 of' 20 -- the friend's Buffout is in the host's toolbox
+wait 1
+enduntil
+need host 'storage count 000670B0 00033778' 'holds 7 of'
+until vm 'storage count 000670B0 0003377D' 'holds 5 of' 20 -- and the friend sees both
+wait 1
+enduntil
+need vm 'storage count 000670B0 0003377D' 'holds 5 of'
+need vm 'storage count 000670B0 00033778' 'holds 7 of'
+dc vm storage close
+wait 2
+dc vm storage count 000670B0 00033778
+expect reply 'holds 0 of' -- their own toolbox is empty now: it went, it wasn't copied
+dc vm storage
+expect reply 'stashIn=[1-9]'
+
+step host-takes
+dc host storage take 000670B0 00033778 2
+expect reply 'took 2'
+wait 3
+dc host storage count 000670B0 00033778
+expect reply 'holds 5 of'
+
+step leaves-far-away
+coc vm DmndValentines01
+need vm 'net status' 'status=joined' rejoin
+dc vm net leave
+waitfor vm 'Storage: the session let us go: our share of the shared containers is back in our own' 20
+wait 2
+dc host storage count 000670B0 00033778
+expect reply 'holds 0 of' -- what was left of the friend's share is out of the host's toolbox
+dc host storage count 000670B0 0003377D
+expect reply 'holds 5 of' -- and the host's own stays
+dc vm storage
+expect reply 'stashLater=[1-9]' -- it waits for the friend's toolbox, whose cell isn't loaded
+dc vm console save F4MPRigPile -- the friend's throwaway save
+waitfor vm 'Save: .* written \(' 45
+load vm F4MPRigPile
+dc vm storage
+expect reply 'stashLater=[1-9]' -- and still does after a load
+coc vm SanctuaryExt
+until vm 'storage count 000670B0 00033778' 'holds 5 of' 20
+wait 1
+enduntil
+dc vm storage count 000670B0 00033778
+expect reply 'holds 5 of' -- 7 less the 2 the host took
+dc vm storage count 000670B0 0003377D
+expect reply 'holds 0 of'
+dc vm storage
+expect reply 'stashLater=0'
+
+step host-stops
+need vm 'net status' 'status=joined' rejoin
+until vm 'storage keeper 000670B0' 'owner [0-9]' 40
+wait 1
+enduntil
+dc vm storage view 000670B0
+until host 'storage count 000670B0 00033778' 'holds 5 of' 20 -- in again
+wait 1
+enduntil
+need host 'storage count 000670B0 00033778' 'holds 5 of'
+dc vm storage close
+wait 2
+dc host net stophost
+waitfor vm 'Storage: the session let us go: our share of the shared containers is back in our own' 20
+wait 3
+dc vm storage count 000670B0 00033778
+expect reply 'holds 5 of'
+dc host storage count 000670B0 00033778
+expect reply 'holds 0 of'
+dc host storage count 000670B0 0003377D
+expect reply 'holds 5 of'
+
+final
+expect both none 'Storage: ignoring an unreadable record'
+expect both none 'were not all handed out in time'
+report both 'Storage: .*(put right|come off our share)'

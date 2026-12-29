@@ -459,6 +459,7 @@ namespace
 		// Their player wants to leave, since then (kLeaving), and was told they may (Protocol::Goodbye).
 		std::optional<Clock::time_point> leavingAt;
 		bool                       goodbyeSaid = false;
+		std::optional<Protocol::WorldOrigin> origin;  // what their world was made from (kWorldOrigin)
 		bool                       pileFullTold = false;  // the pile taking no more of theirs is logged once
 		std::uint32_t              containersHeard = 0;  // their kReportContainer messages read since their last hello (Protocol::BuiltContents::heard)
 		// A hello that came when their budget had no world state for it (a game rejoining over and over):
@@ -4865,6 +4866,29 @@ void Server::Run()
 		touched();
 	};
 
+	// What a game's world was made from: the host's goes to every friend who said theirs, now or later, whose own game judges whether
+	// its things may go into the pile (StashWorld::Related). One that never gets there keeps them out.
+	const auto handleWorldOrigin = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!a_player.welcomed || !allowEvent(a_player)) {
+			return;
+		}
+		auto origin = Protocol::DecodeWorldOrigin(a_data);
+		if (!origin) {
+			return;
+		}
+		a_player.origin = std::move(origin);
+		for (const auto& [key, other] : players) {
+			if (!other.welcomed || !other.origin) {
+				continue;
+			}
+			if (a_player.local && !other.local) {
+				send(key, Protocol::Encode(*a_player.origin), true);
+			} else if (!a_player.local && other.local) {
+				send(a_player.key, Protocol::Encode(*other.origin), true);
+			}
+		}
+	};
+
 	const auto handleLeaving = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!a_player.welcomed || a_player.local || a_player.leavingAt || !Protocol::DecodeLeaving(a_data)) {
 			return;
@@ -9042,6 +9066,9 @@ void Server::Run()
 			break;
 		case MessageType::kLeaving:
 			handleLeaving(a_player, a_data);
+			break;
+		case MessageType::kWorldOrigin:
+			handleWorldOrigin(a_player, a_data);
 			break;
 		case MessageType::kReportPickup:
 			handlePickup(a_player, a_data);

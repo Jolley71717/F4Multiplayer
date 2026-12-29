@@ -1443,6 +1443,12 @@ namespace Drops
 		}
 	}
 
+	std::uint64_t WorldKey()
+	{
+		std::scoped_lock l{ recordLock };
+		return world.Key(WorldRandom());
+	}
+
 	void OnLeftInventory(std::uint32_t a_base, std::int32_t a_count, std::uint32_t a_ref)
 	{
 		if (!listening || a_count <= 0) {

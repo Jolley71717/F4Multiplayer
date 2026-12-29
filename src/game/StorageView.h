@@ -998,8 +998,9 @@ namespace StorageView
 		// Whether the session's numbering has an ID for an item (one it hasn't stays our own).
 		virtual bool Named(std::uint32_t) { return true; }
 		// Adds to (> 0) or takes from (< 0) our own stash in our copy of a container that shows no view, wherever it is: loaded,
-		// or its cell not in memory, as in a catch-up. What was changed: a take no more than there is, a put always whole (one the
-		// game can't make now it keeps, with its save, and makes later).
+		// or its cell not in memory, as in a catch-up. What was changed: a put always whole, a take no more than there is. At one not
+		// in memory both count as made, and are once it is (kept with the save: StashWorld::Later); what a take lacks then is told by
+		// Client::StashShort.
 		virtual std::int64_t ChangeStash(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count) { return ChangeCopy(a_container, a_item, a_count); }
 
 		// The container menu closes, if it is open (Client::MenuClosed follows).
@@ -1342,6 +1343,9 @@ namespace StorageView
 			}
 			return differs;
 		}
+
+		// A take from our own stash counted as made (Engine::ChangeStash) found a_count fewer now: our world owes them.
+		void StashShort(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count) { counts.owed += stash.OweLate({ a_container, a_item }, a_count); }
 
 		// The host's game: whether a change takes a share out of the pile (LootSync::World::PileBack).
 		[[nodiscard]] bool PileBack(std::uint32_t a_index) const { return side.Host() && (a_index == Protocol::NO_CHANGE || stash.IsBack(a_index)); }
