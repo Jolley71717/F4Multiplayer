@@ -2,7 +2,7 @@
 #   <config.cfg> <Spec> <timeout in minutes> pass
 #   <config.cfg> <Spec> <timeout in minutes> violates <Invariant>
 # pass: TLC explores every state and finds no error. violates: a known finding (README.md) that TLC must still find,
-# as that invariant's violation. A model that gives anything else fails the run: a finding that stops violating means the
+# as that invariant's violation (or that action property's, one of the model's PROPERTIES). A model that gives anything else fails the run: a finding that stops violating means the
 # code or the spec changed, and README.md's findings and results table need updating with it.
 ItemPickup.cfg                    ItemPickup   10  violates NoDupeAtRest
 ItemPickup_Calm.cfg               ItemPickup   10  pass
@@ -255,56 +255,56 @@ SharedStorage_FaultsKeeper.cfg    SharedStorage  10  pass
 SharedStorage_FaultsDropLoad.cfg  SharedStorage  15  pass
 SharedStorage_FaultsMixed.cfg     SharedStorage  5   pass
 # ... with one pile and shares, a design (README.md: "SharedStorage: one pile with shares")
-SharedStorage_PileCalm.cfg        SharedStorage  5   pass
-SharedStorage_PileTake.cfg        SharedStorage  5   pass
-SharedStorage_PileLoad.cfg        SharedStorage  5   pass
-SharedStorage_PileOnce.cfg        SharedStorage  5   pass
-SharedStorage_PileDrop.cfg        SharedStorage  5   pass
-SharedStorage_PileSwitch.cfg      SharedStorage  5   pass
-SharedStorage_PileTwin.cfg        SharedStorage  5   pass
+SharedStorage_PileCalm.cfg        SharedStorage  2   pass
+SharedStorage_PileTake.cfg        SharedStorage  2   pass
+SharedStorage_PileLoad.cfg        SharedStorage  2   pass
+SharedStorage_PileOnce.cfg        SharedStorage  2   pass
+SharedStorage_PileDrop.cfg        SharedStorage  2   pass
+SharedStorage_PileSwitch.cfg      SharedStorage  2   pass
+SharedStorage_PileTwin.cfg        SharedStorage  2   pass
 SharedStorage_PileFound.cfg       SharedStorage  5   pass
 SharedStorage_PileHostLoad.cfg    SharedStorage  5   pass
 SharedStorage_PileHostOnly.cfg    SharedStorage  5   pass
-SharedStorage_PileLastWord.cfg    SharedStorage  5   pass
-SharedStorage_Pile3.cfg           SharedStorage  15  pass
-SharedStorage_PileSim3.cfg        SharedStorage  5   pass
-SharedStorage_PileSimHost.cfg     SharedStorage  5   pass
-SharedStorage_PileNoOnce.cfg      SharedStorage  5   violates NoDupeAtRest
-SharedStorage_PileNoRest.cfg      SharedStorage  5   violates NoUncountedDupeAtRest
-SharedStorage_PileNoRelated.cfg   SharedStorage  5   violates NoUncountedDupeAtRest
-SharedStorage_PileNoGiveBack.cfg  SharedStorage  5   violates NoLossAtRest
-SharedStorage_PileNoAck.cfg       SharedStorage  5   violates NoUncountedDupeAtRest
+SharedStorage_PileLastWord.cfg    SharedStorage  2   pass
+SharedStorage_Pile3.cfg           SharedStorage  8   pass
+SharedStorage_PileSim3.cfg        SharedStorage  2   pass
+SharedStorage_PileSimHost.cfg     SharedStorage  2   pass
+SharedStorage_PileNoOnce.cfg      SharedStorage  2   violates NoDupeAtRest
+SharedStorage_PileNoRest.cfg      SharedStorage  2   violates NoUncountedDupeAtRest
+SharedStorage_PileNoRelated.cfg   SharedStorage  2   violates NoUncountedDupeAtRest
+SharedStorage_PileNoGiveBack.cfg  SharedStorage  2   violates NoLossAtRest
+SharedStorage_PileNoAck.cfg       SharedStorage  2   violates NoUncountedDupeAtRest
 SharedStorage_PileNoGiveOnce.cfg  SharedStorage  5   violates NoUncountedDupeAtRest
-SharedStorage_PileNoReplay.cfg    SharedStorage  5   violates NoLossAtRest
-SharedStorage_PileNoOwnFirst.cfg  SharedStorage  5   violates ShareOrder
+SharedStorage_PileNoReplay.cfg    SharedStorage  2   violates NoLossAtRest
+SharedStorage_PileNoOwnFirst.cfg  SharedStorage  2   violates ShareOrder
 SharedStorage_PileNoHostWaits.cfg SharedStorage  5   violates NothingWrittenOff
-SharedStorage_PileNoLastWord.cfg  SharedStorage  5   violates NoUncountedDupeAtRest
-SharedStorage_PileUsedFound.cfg   SharedStorage  5   violates NothingWrittenOff
-SharedStorage_PileHostOld.cfg     SharedStorage  5   violates NoUncountedDupeAtRest
-SharedStorage_PileAway.cfg        SharedStorage  5   violates NoDupeAway
-SharedStorage_PileUndone.cfg      SharedStorage  5   pass
-SharedStorage_PileUndone3.cfg     SharedStorage  5   pass
+SharedStorage_PileNoLastWord.cfg  SharedStorage  2   violates NoUncountedDupeAtRest
+SharedStorage_PileUsedFound.cfg   SharedStorage  2   violates NothingWrittenOff
+SharedStorage_PileHostOld.cfg     SharedStorage  8   violates NoUncountedDupeAtRest
+SharedStorage_PileAway.cfg        SharedStorage  2   violates NoDupeAway
+SharedStorage_PileUndone.cfg      SharedStorage  2   pass
+SharedStorage_PileUndone3.cfg     SharedStorage  2   pass
 SharedStorage_PileLargest.cfg     SharedStorage  5   pass
-SharedStorage_PileNobody.cfg      SharedStorage  5   pass
-SharedStorage_PileNobody3.cfg     SharedStorage  5   pass
+SharedStorage_PileNobody.cfg      SharedStorage  2   pass
+SharedStorage_PileNobody3.cfg     SharedStorage  2   pass
 SharedStorage_PileStop.cfg        SharedStorage  5   pass
-SharedStorage_PileStop3.cfg       SharedStorage  15  pass
-SharedStorage_PileUsedFoundKept.cfg SharedStorage  5   pass
+SharedStorage_PileStop3.cfg       SharedStorage  12  pass
+SharedStorage_PileUsedFoundKept.cfg SharedStorage  2   pass
 SharedStorage_PileHostOldKept.cfg SharedStorage  5   pass
-SharedStorage_PileHostOldBack.cfg SharedStorage  5   pass
-SharedStorage_PileAwayKept.cfg    SharedStorage  5   pass
-SharedStorage_PileNoNobody.cfg    SharedStorage  5   violates ShareOrder
-SharedStorage_PileNoLargest.cfg   SharedStorage  5   violates ShareOrder
-SharedStorage_PileNoShareBack.cfg SharedStorage  5   violates ShareAfterLoad
-SharedStorage_PileNoShortNoted.cfg SharedStorage  5   violates ShareAfterLoad
-SharedStorage_PileNoHandOut.cfg   SharedStorage  5   violates HandedOut
-SharedStorage_PileNoFileKept.cfg  SharedStorage  5   violates ClaimKept
-SharedStorage_PileNoPendingKept.cfg SharedStorage  5   violates NoLossAtRest
-SharedStorage_PilePutBack.cfg     SharedStorage  5   pass
-SharedStorage_PileOthersPay.cfg   SharedStorage  15  pass
-SharedStorage_PileNoRepay.cfg     SharedStorage  5   violates PutBackSpares
-SharedStorage_PileNoThird.cfg     SharedStorage  5   violates LoadsSpareOthers
-SharedStorage_PileNoUserPays.cfg  SharedStorage  5   violates UsersPay
+SharedStorage_PileHostOldBack.cfg SharedStorage  12   pass
+SharedStorage_PileAwayKept.cfg    SharedStorage  2   pass
+SharedStorage_PileNoNobody.cfg    SharedStorage  2   violates ShareOrder
+SharedStorage_PileNoLargest.cfg   SharedStorage  2   violates ShareOrder
+SharedStorage_PileNoShareBack.cfg SharedStorage  2   violates ShareAfterLoad
+SharedStorage_PileNoShortNoted.cfg SharedStorage  2   violates ShareAfterLoad
+SharedStorage_PileNoHandOut.cfg   SharedStorage  2   violates HandedOut
+SharedStorage_PileNoFileKept.cfg  SharedStorage  2   violates ClaimKept
+SharedStorage_PileNoPendingKept.cfg SharedStorage  2   violates NoLossAtRest
+SharedStorage_PilePutBack.cfg     SharedStorage  2   pass
+SharedStorage_PileOthersPay.cfg   SharedStorage  12  pass
+SharedStorage_PileNoRepay.cfg     SharedStorage  2   violates PutBackSpares
+SharedStorage_PileNoThird.cfg     SharedStorage  2   violates LoadsSpareOthers
+SharedStorage_PileNoUserPays.cfg  SharedStorage  2   violates UsersPay
 # Who runs an NPC while it is down (README.md: NpcDown)
 NpcDown_Calm.cfg                  NpcDown      1   pass
 NpcDown_Haylen.cfg                NpcDown      1   violates AgreeAtRest

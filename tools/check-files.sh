@@ -374,7 +374,7 @@ grep -qE '^selftest: [0-9]+ cases, 0 failed$' <<<"$out" || fail tools/rig/savesc
 
 # The TLA+ models' manifest (specs/tla/models.txt, run by tla.yml): every model there and only those, each line
 # "<config.cfg> <Spec> <minutes> pass" or "... violates <Invariant>" with the spec and the invariant real (the invariant
-# among the model's INVARIANTS and defined in the spec), each spec's time limits fitting in one job (tla.yml runs one per
+# among the model's INVARIANTS, or an action property among its PROPERTIES, and defined in the spec), each spec's time limits fitting in one job (tla.yml runs one per
 # spec: tools/tla/matrix.py), and the workflow checking tla2tools.jar against the sha256 the README gives before it uses it.
 tla=specs/tla
 if [ -f "$tla/models.txt" ]; then
@@ -393,9 +393,9 @@ if [ -f "$tla/models.txt" ]; then
 				if ! [[ "$inv" =~ ^[A-Za-z][A-Za-z0-9_]*$ ]]; then
 					fail "$where" "$cfg: violates needs an invariant's name"
 				else
-					tr -d '\r' < "$tla/$cfg" | awk '/^INVARIANTS?([[:space:]]|$)/ { on = 1; for (i = 2; i <= NF; i++) print $i; next }
+					tr -d '\r' < "$tla/$cfg" | awk '/^(INVARIANT|PROPERT)(S|Y|IES)?([[:space:]]|$)/ { on = 1; for (i = 2; i <= NF; i++) print $i; next }
 						/^[^[:space:]]/ { on = 0 } on { print $1 }' | grep -qxF "$inv" ||
-						fail "$where" "$cfg: $inv is not among the model's INVARIANTS"
+						fail "$where" "$cfg: $inv is not among the model's INVARIANTS or PROPERTIES"
 					[ ! -f "$tla/$spec.tla" ] || grep -qE "^$inv ==" "$tla/$spec.tla" || fail "$where" "$cfg: $spec.tla defines no $inv"
 				fi
 				;;

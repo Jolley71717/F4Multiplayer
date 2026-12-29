@@ -4643,8 +4643,8 @@ void Server::Run()
 		// What of their stash, put in since the save they loaded, that world could not give again (StoragePile::Book::Debt).
 		std::map<std::uint32_t, std::int32_t> debts;
 		for (const auto index : pile.MergesOf(a_player.id, from, to)) {
-			const auto lacking = std::ranges::find(settle->debts, index, &Protocol::StorageSettle::Debt::index);
-			debts[index] = lacking != settle->debts.end() ? lacking->count : 0;
+			const auto told = std::ranges::find(settle->debts, index, &Protocol::StorageSettle::Debt::index);
+			debts[index] = told != settle->debts.end() ? told->count : 0;
 			planned += pile.DebtDiffers(a_player.id, index, debts[index]) ? 1 : 0;
 		}
 		const bool shared = a_player.local || planned == 0 ||
@@ -4694,14 +4694,14 @@ void Server::Run()
 			++(has ? redone : undone);
 			sendNumbered(numbered);
 		}
-		for (const auto& [index, lacking] : debts) {
+		for (const auto& [index, owed] : debts) {
 			std::int64_t unpaid = 0;
-			const auto   count = pile.Debt(a_player.id, index, lacking, containerChanges, unpaid);
+			const auto   count = pile.Debt(a_player.id, index, owed, containerChanges, unpaid);
 			if (unpaid != 0) {
 				pileUnpaid += unpaid;
 				touched();
 				log(std::format("server: player {}'s loaded world lacks {} of the {:08X} they put into storage {:08X} (change #{}); {} of them were used by others and can't be taken back",
-					a_player.id, lacking, containerChanges[index].change.item, containerChanges[index].change.container, index, unpaid));
+					a_player.id, owed, containerChanges[index].change.item, containerChanges[index].change.container, index, unpaid));
 			}
 			if (count != 0) {
 				const auto& merge = containerChanges[index].change;
