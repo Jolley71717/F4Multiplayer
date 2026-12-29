@@ -155,8 +155,9 @@ namespace StorageBook
 		// own copies still (their stash there, set aside while they view the keeper's), or back in a world they loaded from
 		// before the put: either way the keeper's copy must not hold them too, or a friend who put, loaded and put again
 		// before the claim could take them all out after it. No more than everyone's moves there added (the keeper's own
-		// takes, or others', took some), nor than the listing holds. Each comes with the friend who put the most of it, whose
-		// share of the log it is counted against. For a container that was kept before and given back (Release), only the
+		// takes, or others', took some), nor than the listing holds. Each comes with the friend whose it is, whose share of the
+		// log it is counted against: several friends who put the same item in get one each, those who put the most first, and
+		// none more than they put. Their games are told (PileKind::kUnput). For a container that was kept before and given back (Release), only the
 		// moves since it was given back count: the ones before were counted at its first claim, or were made at the true copy.
 		struct Unput
 		{
@@ -186,24 +187,26 @@ namespace StorageBook
 			}
 			std::vector<Unput> out;
 			for (const auto& [item, players] : friends) {
-				std::int64_t  put = 0;
-				std::uint32_t most = 0;
-				std::int64_t  mostPut = 0;
+				std::int64_t                                        put = 0;
+				std::vector<std::pair<std::int64_t, std::uint32_t>> putters;  // how many, who
 				for (const auto& [player, net] : players) {
 					put += net;
-					if (net > mostPut) {
-						most = player;
-						mostPut = net;
+					if (net > 0) {
+						putters.push_back({ net, player });
 					}
 				}
+				std::ranges::stable_sort(putters, std::ranges::greater{}, &std::pair<std::int64_t, std::uint32_t>::first);
 				auto count = (std::min)(put, everyone[item]);
 				if (entry.fresh) {
 					const auto held = entry.held.find(item);
 					count = (std::min)(count, held != entry.held.end() ? held->second : std::int64_t{ 0 });
 				}
 				count = (std::min<std::int64_t>)(count, std::numeric_limits<std::int32_t>::max());
-				if (count > 0 && most != 0) {
-					out.push_back({ { a_container, item, static_cast<std::int32_t>(-count) }, most });
+				for (const auto& [net, player] : putters) {
+					if (const auto theirs = (std::min)(count, net); theirs > 0) {
+						out.push_back({ { a_container, item, static_cast<std::int32_t>(-theirs) }, player });
+						count -= theirs;
+					}
 				}
 			}
 			return out;

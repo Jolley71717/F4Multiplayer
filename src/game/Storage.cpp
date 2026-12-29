@@ -223,6 +223,7 @@ namespace Storage
 
 		StashWorld::Later                    stashLater;   // main thread, as all of these
 		StashWorld::Untouched                untouched;
+		StashWorld::Mirrored                 mirrored;     // what the session put into our own copies
 		std::vector<std::uint32_t>           playedAs;     // the characters our world was played as
 		std::optional<Protocol::WorldOrigin> hostOrigin;   // what the host's world was made from
 		std::optional<Protocol::WorldOrigin> toldOrigin;   // what we told this session of ours
@@ -409,6 +410,10 @@ namespace Storage
 			bool Related() override { return devRelated.value_or(StashWorld::Related(OwnOrigin(), hostOrigin)); }
 
 			bool Used(std::uint32_t a_container) override { return UsedByPlayer(a_container); }
+
+			std::int64_t MirroredIn(std::uint32_t a_container, std::uint32_t a_item) override { return mirrored.Of({ a_container, a_item }); }
+
+			void Unput(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count) override { mirrored.Unput({ a_container, a_item }, a_count); }
 
 			bool Named(std::uint32_t a_item) override { return Session::NamesForm(a_item); }
 
@@ -1185,6 +1190,11 @@ namespace Storage
 		client.Rewound(a_next);
 	}
 
+	void CopyMoved(const Protocol::ContainerChange& a_change, bool a_ours)
+	{
+		mirrored.Moved({ a_change.container, a_change.item }, a_change.count, a_ours);
+	}
+
 	bool UsedByPlayer(std::uint32_t a_container)
 	{
 		return untouched.Used(a_container, InventoryChanged(Ref(a_container)));
@@ -1211,13 +1221,13 @@ namespace Storage
 
 	std::vector<std::uint8_t> SaveWorldRecord()
 	{
-		const StashWorld::Record record{ playedAs, untouched.All(), stashLater.Waiting() };
+		const StashWorld::Record record{ playedAs, untouched.All(), stashLater.Waiting(), mirrored.All() };
 		return record.Empty() ? std::vector<std::uint8_t>{} : StashWorld::Encode(record);
 	}
 
-	void LoadWorldRecord(std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_resolve)
+	void LoadWorldRecord(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_resolve)
 	{
-		auto record = StashWorld::Decode(a_bytes, a_resolve);
+		auto record = StashWorld::Decode(a_bytes, a_resolve, a_version);
 		if (!record) {
 			REX::WARN("Storage: ignoring an unreadable record of our own things at shared containers");
 			return;
@@ -1225,6 +1235,7 @@ namespace Storage
 		playedAs = std::move(record->characters);
 		untouched.Set(std::move(record->untouched));
 		stashLater.Set(std::move(record->waiting));
+		mirrored.Set(std::move(record->mirrored));
 	}
 
 	void OnContents(const Protocol::StorageListing& a_contents)
@@ -1350,6 +1361,7 @@ namespace Storage
 		playedAs.clear();
 		untouched.Set({});
 		stashLater.Set({});
+		mirrored.Set({});
 	}
 
 	void Unsent(std::span<const std::uint8_t> a_packet)
@@ -1649,7 +1661,7 @@ namespace Storage
 						   "unanswered={} unsent={} overflow={} lacking={} lacksDropped={} settles={} late={} settlingClosed={} corrected={} takenBack={} usedUp={} outAgain={} copyShorts={} "
 						   "givenBack={} closedByHost={} unmatched={} listed={} shorts={} listPutOff={} ownRefused={} bench={}:{:08X} benches={} localKept={} localUnpaid={} stashPaid={} "
 						   "supply={} linkedHeard={} linkedSent={} linkReports={} supplyGathers={} released={} buildsFollowed={} buildsTakenBack={} buildsKept={} "
-						   "buildsUnsettled={} stashIn={} stashBack={} stashAgain={} sharesBack={} owed={} stashLater={} untouched={} related={}",
+						   "buildsUnsettled={} stashIn={} stashBack={} stashAgain={} sharesBack={} owed={} stashLater={} untouched={} mirrored={} related={}",
 			side.Rule() ? "on" : "off", hosting ? "(host)" : "", side.OwnerCount(), side.Viewing() ? std::format("{:08X}", *side.Viewing()) : "-", side.InFlight(),
 			side.Settling() ? 1 : 0, side.Lacks(), c.setAside, s.views, c.shown, s.refusedTakes, s.refusedPuts, s.shortTakes, s.unanswered, s.unsent, s.overflow, s.lacking,
 			s.lacksDropped, s.settles, s.late, s.settlingClosed, s.corrected, c.takenBack, c.usedUp, c.outAgain, c.copyShorts, c.givenBack, s.closedByHost, s.unmatched, s.listed, s.shorts, counts.listFailed,
@@ -1659,7 +1671,7 @@ namespace Storage
 				return benches.size();
 			}(),
 			c.localKept, c.localUnpaid, c.stashPaid, bench.supply.size(), heard.Benches(), reporter.Benches(), reporter.Reports(), gathered.load(), counts.released,
-			c.buildsFollowed, c.buildsTakenBack, c.buildsKept, c.buildsUnsettled, c.stashIn, c.stashBack, c.stashAgain, c.sharesBack, c.owed, stashLater.Waiting().size(), untouched.All().size(),
+			c.buildsFollowed, c.buildsTakenBack, c.buildsKept, c.buildsUnsettled, c.stashIn, c.stashBack, c.stashAgain, c.sharesBack, c.owed, stashLater.Waiting().size(), untouched.All().size(), mirrored.All().size(),
 			hosting ? "-" : engine.Related() ? "yes" : "no");
 	}
 

@@ -23,6 +23,8 @@
 //   when the container is here; one that then finds less than it was to take says so (our world owes it: StorageView::Client::StashShort).
 // - Which containers only the session ever changed in our world (Untouched). The engine marks a container whose inventory was changed
 //   (the change flag 0x20, set by its AddInventoryItem +502C70 and its removes, kept in the save), by us too.
+// - What the session put into our own copy of a container, and nobody took out since (Mirrored). While nobody keeps the container it is
+//   ordinary loot, and a put goes into every game's copy: the host's has it too, and it must not go into the pile as ours as well.
 // - Which characters our world was played as (Origin). A save made from a friend's holds the same things as theirs, and must put
 //   nothing into the pile. The game gives a character its ID as the name is confirmed, so one renamed since has another: every ID
 //   our world was seen under counts.
@@ -137,6 +139,73 @@ namespace StashWorld
 		std::set<std::uint32_t> containers;
 	};
 
+	// What the session put into our copies of storage while nobody kept them, by container and item. Whoever put it, the host's copy got it
+	// too, and still has it, but for what of our own its first claim took back out (Protocol::PileKind::kUnput): only that is ours alone.
+	// The rest stays in our own copy, out of the pile; it is never taken away, so a count that is too high hides something of ours and
+	// loses nothing.
+	class Mirrored
+	{
+	public:
+		struct Count
+		{
+			std::int64_t there = 0;  // in our copy, from the session
+			std::int64_t ours = 0;   // our player's own puts, less their takes: no more of it can be ours alone
+
+			bool operator==(const Count&) const = default;
+		};
+
+		// A move of ours (a_ours) or another player's (> 0 a put, < 0 a take) went into our copy. A take uses what the session put there
+		// first, as it does in every other game's copy.
+		void Moved(const Key& a_key, std::int64_t a_count, bool a_ours)
+		{
+			if (a_count == 0 || (a_count < 0 && !counts.contains(a_key)) || (a_count > 0 && counts.size() >= MAX && !counts.contains(a_key))) {
+				return;
+			}
+			auto& count = counts[a_key];
+			count.there = Added(count.there, a_count);
+			if (a_ours) {
+				count.ours = Added(count.ours, a_count);
+			}
+			Tidy(a_key);
+		}
+
+		// The host's copy gave a_count of what our player had put there back out: it is ours alone, as far as our world has it.
+		void Unput(const Key& a_key, std::int64_t a_count)
+		{
+			const auto it = counts.find(a_key);
+			if (it == counts.end()) {
+				return;
+			}
+			const auto alone = (std::max)(std::int64_t{ 0 }, (std::min)({ a_count, it->second.there, it->second.ours }));
+			it->second.there -= alone;
+			it->second.ours -= alone;
+			Tidy(a_key);
+		}
+
+		[[nodiscard]] std::int64_t Of(const Key& a_key) const
+		{
+			const auto it = counts.find(a_key);
+			return it != counts.end() ? it->second.there : 0;
+		}
+
+		[[nodiscard]] const std::map<Key, Count>& All() const { return counts; }
+		void                                      Set(std::map<Key, Count> a_all) { counts = std::move(a_all); }
+
+		static constexpr std::size_t MAX = 65536;
+
+	private:
+		static std::int64_t Added(std::int64_t a_to, std::int64_t a_count) { return std::clamp<std::int64_t>(a_to + a_count, 0, Protocol::MAX_PILE_COUNT); }
+
+		void Tidy(const Key& a_key)
+		{
+			if (const auto it = counts.find(a_key); it != counts.end() && it->second == Count{}) {
+				counts.erase(it);
+			}
+		}
+
+		std::map<Key, Count> counts;
+	};
+
 	// The world is played as a_character now (CharacterBinding::Character; 0 names nobody: every character made by console has it).
 	inline void PlayedAs(std::vector<std::uint32_t>& a_characters, std::uint32_t a_character)
 	{
@@ -160,20 +229,23 @@ namespace StashWorld
 		return std::ranges::any_of(a_ours.characters, [&](std::uint32_t a_id) { return std::ranges::contains(a_theirs->characters, a_id); });
 	}
 
-	// ---- the co-save's record: the characters, the untouched containers, and what waits (container, item, 8 bytes of count), each
-	// list after its length.
+	// ---- the co-save's record: the characters, the untouched containers, what waits (container, item, 8 bytes of count), and from
+	// version 2 what the session put into our copies (container, item, 8 bytes each of how many, and how many our own), each list after
+	// its length.
 
-	inline constexpr std::uint32_t VERSION = 1;
+	inline constexpr std::uint32_t VERSION_1 = 1;
+	inline constexpr std::uint32_t VERSION = 2;
 	inline constexpr std::size_t   MAX_WAITING = 262144;  // far more than a session's log can make
-	inline constexpr std::size_t   MAX_LENGTH = 12 + 4 * Protocol::MAX_ORIGIN_CHARACTERS + 4 * Untouched::MAX + 16 * MAX_WAITING;
+	inline constexpr std::size_t   MAX_LENGTH = 16 + 4 * Protocol::MAX_ORIGIN_CHARACTERS + 4 * Untouched::MAX + 16 * MAX_WAITING + 24 * Mirrored::MAX;
 
 	struct Record
 	{
-		std::vector<std::uint32_t>  characters;
-		std::set<std::uint32_t>     untouched;
-		std::map<Key, std::int64_t> waiting;
+		std::vector<std::uint32_t>     characters;
+		std::set<std::uint32_t>        untouched;
+		std::map<Key, std::int64_t>    waiting;
+		std::map<Key, Mirrored::Count> mirrored = {};
 
-		[[nodiscard]] bool Empty() const { return characters.empty() && untouched.empty() && waiting.empty(); }
+		[[nodiscard]] bool Empty() const { return characters.empty() && untouched.empty() && waiting.empty() && mirrored.empty(); }
 		bool operator==(const Record&) const = default;
 	};
 
@@ -195,12 +267,22 @@ namespace StashWorld
 			put(key.second);
 			put(count);
 		}
+		put(static_cast<std::uint32_t>(a_record.mirrored.size()));
+		for (const auto& [key, count] : a_record.mirrored) {
+			put(key.first);
+			put(key.second);
+			put(count.there);
+			put(count.ours);
+		}
 		return out;
 	}
 
 	// a_resolve: the ID a form has in this load order, none when its plugin is gone (then so is the container, or the item).
-	[[nodiscard]] inline std::optional<Record> Decode(std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_resolve)
+	[[nodiscard]] inline std::optional<Record> Decode(std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_resolve, std::uint32_t a_version = VERSION)
 	{
+		if (a_version < VERSION_1 || a_version > VERSION) {
+			return std::nullopt;
+		}
 		const auto get = [&](auto& a_value) {
 			if (a_bytes.size() < sizeof(a_value)) {
 				return false;
@@ -246,6 +328,27 @@ namespace StashWorld
 			const auto item = a_resolve(key.second);
 			if (container && *container != 0 && item && *item != 0) {
 				record.waiting[{ *container, *item }] += n;
+			}
+		}
+		if (a_version > VERSION_1) {
+			if (!counted(Mirrored::MAX, 24)) {
+				return std::nullopt;
+			}
+			for (auto i = count; i > 0; --i) {
+				Key             key;
+				Mirrored::Count of;
+				get(key.first);
+				get(key.second);
+				get(of.there);
+				get(of.ours);
+				if (of.there < 0 || of.ours < 0 || of.there > Protocol::MAX_PILE_COUNT || of.ours > Protocol::MAX_PILE_COUNT || of == Mirrored::Count{}) {
+					return std::nullopt;
+				}
+				const auto container = a_resolve(key.first);
+				const auto item = a_resolve(key.second);
+				if (container && *container != 0 && item && *item != 0) {
+					record.mirrored[{ *container, *item }] = of;
+				}
 			}
 		}
 		return a_bytes.empty() ? std::optional{ std::move(record) } : std::nullopt;
