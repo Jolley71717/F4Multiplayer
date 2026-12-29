@@ -126,6 +126,33 @@ namespace NpcSeatCopy
 		return { .target = target, .other = !target };
 	}
 
+	// Who has a marker of the furniture a copy is to go into, when none is free (Seats::MakeRoom). The engine turns the copy away
+	// while anyone has it (SnapIntoInteraction asks HasFreeMarker first, +BB33A0), and says nothing.
+	struct User
+	{
+		bool player = false;    // our own player
+		bool gone = false;      // disabled, deleted, or a copy of ours on its way out
+		bool inIt = false;      // the furniture its AI process has is this one
+		bool up = false;        // its sit state is none at all
+		bool mirrored = false;  // a copy of an NPC another game runs, whose owner told of no seat, with nothing else holding it here
+	};
+	enum class Room
+	{
+		kLeave,    // theirs
+		kFree,     // nobody is in it: the marker is given back
+		kStandUp,  // our copy lay down in it by its own AI (after a load, before its owner's states came), and its owner's is up
+	};
+	constexpr Room RoomFrom(const User& a_user)
+	{
+		if (a_user.player) {
+			return Room::kLeave;
+		}
+		if (a_user.gone || (!a_user.inIt && a_user.up)) {
+			return Room::kFree;
+		}
+		return a_user.inIt && a_user.mirrored ? Room::kStandUp : Room::kLeave;
+	}
+
 	// What a step does to Puppets::Hold. a_ours: the hold is the seat's. A kill move, a grab or a frame copy holds a copy too
 	// (such a one counts as busy), and theirs is never let go of here.
 	enum class Grip

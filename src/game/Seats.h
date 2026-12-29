@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 
@@ -46,6 +47,14 @@ namespace Seats
 	};
 	// Our copy of the furniture another game names (StandInSeat::Pick), kept once found.
 	[[nodiscard]] RE::NiPointer<RE::TESObjectREFR> Find(Search& a_search, const Protocol::Seat& a_seat, const RE::Actor* a_actor, Clock::time_point a_now);
+
+	// Before a copy is sent into furniture with no marker free: a marker whose user isn't in it is given back, and a copy that lies
+	// in it against its owner's word (a_mirrored says which are such) is stood up (NpcSeatCopy::RoomFrom). What was done, for
+	// the log; empty with a marker free, or nothing to do.
+	[[nodiscard]] std::string MakeRoom(RE::TESObjectREFR* a_furniture, const std::function<bool(RE::Actor*)>& a_mirrored = {});
+
+	// Whether a marker of it is free, and who has the others, for the log.
+	[[nodiscard]] std::string UsersOf(RE::TESObjectREFR* a_furniture);
 
 	// The copy can be sent into furniture: its 3D is in and it has the AI process furniture use works on (Puppets::FurnitureOf
 	// reads the seat from it), and has had both StandInSeat::READY_AFTER of play. a_since: since when, kept for that copy.
