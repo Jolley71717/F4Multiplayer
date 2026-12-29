@@ -30,6 +30,7 @@ namespace Config
 	// The tests hold this list to every key of the file: one that reads unlike a missing key and is not here fails.
 	inline constexpr std::pair<std::string_view, std::string_view> WHEN_ABSENT[] = {
 		{ "sPlayerName", "" },
+		{ "sQuests", "story" },           // an older file: nothing changes unasked
 		{ "bMoreQuestsAsked", "false" },  // an older file: its host is asked once
 	};
 
