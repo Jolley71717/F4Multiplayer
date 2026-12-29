@@ -330,13 +330,15 @@ ws_last() { ws_path "$1" | awk -F'>' '{print $NF}' | sed 's/^ *//; s/ *$//'; }
 # ws_nav <who> <name>...: from the level the menu is at, each name in turn: Left to the level's start, Right until it is the
 # highlighted one, Enter. 1 (WS_NAV says where) when a name is not found
 ws_nav() {
-	local who=$1 name i last; shift
+	local who=$1 name i last p; shift
 	for name in "$@"; do
 		last=$(ws_last "$who")
 		if [ "$last" != "$name" ]; then for i in $(seq 1 30); do dc "$who" "key $VK_LEFT 60" >/dev/null; sleep 0.25; done; sleep 0.4; fi
 		for i in $(seq 1 25); do last=$(ws_last "$who"); [ "$last" = "$name" ] && break; dc "$who" "key $VK_RIGHT 80" >/dev/null; sleep 0.6; done
 		if [ "$last" != "$name" ]; then WS_NAV="'$name' not found (at '$(ws_path "$who")')"; return 1; fi
-		dc "$who" "key $VK_ENTER 80" >/dev/null; sleep 1
+		p=$(ws_path "$who"); dc "$who" "key $VK_ENTER 80" >/dev/null; sleep 1
+		# a press can be lost (the first a pad sends is): a row of the menu that did not open is pressed once more, but never the last name, which may be a piece
+		[ "$name" = "${!#}" ] || [ "$(ws_path "$who")" != "$p" ] || { dc "$who" "key $VK_ENTER 80" >/dev/null; sleep 1; }
 	done
 	WS_NAV="at '$(ws_path "$who")'"
 }

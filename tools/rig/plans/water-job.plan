@@ -63,8 +63,7 @@ step the-friends-save
 load vm F4MPRigGoals
 need vm 'net status' 'status=joined' rejoin
 wait 10
-run repro/water-job-save.sh
-expect exit 0 -- the save held the friend's own percent, not the host's
+expect vm has 'SettlementGoals: 00161D1D .* not this game.s own 0% ' -- what the loaded save held is the friend's own 0, not the host's 30 it showed as they saved
 
 final
 expect both none '\[E\].*SettlementGoals'
