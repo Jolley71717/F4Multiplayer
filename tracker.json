@@ -1,7 +1,7 @@
 {
  "release": "0.43.0",
  "known_issues": [],
- "updated": "2026-12-28T23:55:06+00:00",
+ "updated": "2026-12-29T04:50:04+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -398,15 +398,6 @@
    "note": ""
   },
   {
-   "id": "1dmg",
-   "title": "Kellogg's memory: friends' older saves past the memory have neither MQ204 10 nor 5 done, so Virgil stays disabled there",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.20.0.",
-   "pr": 501
-  },
-  {
    "id": "1dnig",
    "title": "Loose pickups: a pickup made while not welcomed is never reported (TLA+ finding)",
    "kind": "bug",
@@ -797,9 +788,10 @@
    "id": "324z3",
    "title": "Friend's power armor station doesn't pull materials from the host's workbench (Nexus)",
    "kind": "bug",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
+   "priority": 2,
+   "stage": 5,
+   "note": "",
+   "pr": 1383
   },
   {
    "id": "32j19",
@@ -988,6 +980,14 @@
    "pr": 347
   },
   {
+   "id": "40670",
+   "title": "Settlement store: the friend's card stays red right after they assign a settler, until they look away and back",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 1,
+   "note": ""
+  },
+  {
    "id": "41sa3",
    "title": "CI: TLC SharedStorage_Race can fail by which invariant breaks first, since TLC runs with -workers auto",
    "kind": "bug",
@@ -1114,6 +1114,15 @@
    "priority": 2,
    "stage": 0,
    "note": "From a Nexus report; needs logs or a rig test"
+  },
+  {
+   "id": "4e1mf",
+   "title": "Settlements: a friend gives a settler a store, is told it's assigned, and the store still reads unoccupied (Nexus, 0.42.1)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 7,
+   "note": "",
+   "pr": 1357
   },
   {
    "id": "4e3iz",
@@ -1600,14 +1609,6 @@
    "note": ""
   },
   {
-   "id": "6i3tl",
-   "title": "Berry Mentats: the plugin itself writes a readable report of a recording",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "6j9ue",
    "title": "With friendly fire off, a friend's heavy melee swing may still stagger our player",
    "kind": "bug",
@@ -1800,14 +1801,6 @@
    "title": "Test co-op with a real alternate-start mod (GitHub 35)",
    "kind": "feature",
    "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "77h0u",
-   "title": "Berry Mentats: how long functions take and what filled a slow frame",
-   "kind": "feature",
-   "priority": 2,
    "stage": 0,
    "note": ""
   },
@@ -2253,15 +2246,6 @@
    "pr": 1249
   },
   {
-   "id": "957u",
-   "title": "Looted Brotherhood of Steel clothing and armor disappears",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped (in 0.23.2 or earlier)",
-   "pr": 594
-  },
-  {
    "id": "978o",
    "title": "A limb a kill takes off (or a body blown apart) is whole in the other player's game",
    "kind": "bug",
@@ -2304,6 +2288,14 @@
    "stage": 7,
    "note": "Shipped in 0.32.0",
    "pr": 902
+  },
+  {
+   "id": "9itok",
+   "title": "Power armor station with the host's suit in it: does a friend's second Craft press get in?",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 1,
+   "note": ""
   },
   {
    "id": "9lw0t",
@@ -2499,6 +2491,15 @@
    "pr": 827
   },
   {
+   "id": "achq6",
+   "title": "More quests (sQuests = safe) on by default",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 2,
+   "note": "",
+   "pr": 1384
+  },
+  {
    "id": "ad883",
    "title": "Shared workshop: a workbench moved by one player (Chemistry Bench at Sanctuary) doesn't move in the other's game, while the other's moves and scraps do show (Nexus)",
    "kind": "bug",
@@ -2564,6 +2565,14 @@
    "priority": 1,
    "stage": 7,
    "note": "Shipped."
+  },
+  {
+   "id": "airn1",
+   "title": "Settlements: a friend can't give a store's job to a settler (waits for the reporter)",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "alavt",
@@ -3028,14 +3037,6 @@
    "pr": 922
   },
   {
-   "id": "cemq",
-   "title": "A player's stand-in speaks generic settler lines (not the player's voice) at random times",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Merged: stand-ins say no settler lines"
-  },
-  {
    "id": "cew4i",
    "title": "Unit tests: build and pass on macOS (missing ranges include in TextTests.cpp, 2 failures)",
    "kind": "feature",
@@ -3117,8 +3118,9 @@
    "title": "Shared storage: the server's book keeps a phantom item after a host take and put-back",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": "Found by the TLA+ model; needs a rig repro"
+   "stage": 5,
+   "note": "Found by the TLA+ model; needs a rig repro",
+   "pr": 1377
   },
   {
    "id": "cmm4",
@@ -3411,15 +3413,6 @@
    "priority": 2,
    "stage": 7,
    "note": ""
-  },
-  {
-   "id": "dm7e",
-   "title": "Start-up: name the needed game version (1.11.240) when the Address Library file is missing, instead of the library's generic error",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.25.0 (2026-11-29)",
-   "pr": 669
   },
   {
    "id": "dmihz",
@@ -3756,6 +3749,15 @@
    "note": ""
   },
   {
+   "id": "ep81k",
+   "title": "An NPC seated or lying in one game stands in the others (a copy doesn't take the seat, or stays standing after a load)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 4,
+   "note": "",
+   "pr": 1375
+  },
+  {
    "id": "eqv37",
    "title": "Crash at quit in d3d11.dll on the main thread, just after the session saved (0.29.4, hosting)",
    "kind": "bug",
@@ -3804,15 +3806,6 @@
    "stage": 3,
    "note": "Off 1.0: never reproduced; PR 746 makes #726 log-only, waits for review",
    "pr": 746
-  },
-  {
-   "id": "eyzs",
-   "title": "Shared workshop: a friend's move of the host's piece across a cell's edge is refused and the piece put back",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 5,
-   "note": "",
-   "pr": 1166
   },
   {
    "id": "f03z",
@@ -4546,15 +4539,6 @@
    "pr": 283
   },
   {
-   "id": "i8uh",
-   "title": "Shared workshop: a friend can't move a power piece or anything wired or on the host's grid (generator, lights, switches), their own build included",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "shipped in 0.23.0 (GitHub + Nexus, 2026-11-26)",
-   "pr": 623
-  },
-  {
    "id": "ia5v",
    "title": "Settings save in place: when the cut to length fails, the old file's last bytes stay behind the new text",
    "kind": "bug",
@@ -5132,8 +5116,9 @@
    "title": "Shared storage: a late shortfall after a friend's load takes an item they own (lost)",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1377
   },
   {
    "id": "km9t",
@@ -5278,8 +5263,9 @@
    "title": "Shared storage: a save/load between a shortfall and its refusal keeps the item (dupe)",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": "Found by the TLA+ model; needs a rig repro"
+   "stage": 5,
+   "note": "Found by the TLA+ model; needs a rig repro",
+   "pr": 1377
   },
   {
    "id": "kyxg",
@@ -5484,17 +5470,9 @@
    "title": "Shared storage: a take refused after the friend put the item back leaves two (dupe)",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
-   "note": "Found by the TLA+ model; needs a rig repro"
-  },
-  {
-   "id": "lv2z",
-   "title": "Codsworth's greeting conversation can't be left with Tab or Esc (no Goodbye)",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 7,
-   "note": "shipped in 0.23.0 (GitHub + Nexus, 2026-11-26)",
-   "pr": 634
+   "stage": 5,
+   "note": "Found by the TLA+ model; needs a rig repro",
+   "pr": 1377
   },
   {
    "id": "lv5jl",
@@ -5979,8 +5957,9 @@
    "title": "Shared storage: a shortfall's take-back lost with the link is never re-sent (dupe)",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": "Found by the TLA+ model; needs a rig repro"
+   "stage": 5,
+   "note": "Found by the TLA+ model; needs a rig repro",
+   "pr": 1377
   },
   {
    "id": "nvzi2",
@@ -6092,6 +6071,14 @@
    "pr": 801
   },
   {
+   "id": "ocduy",
+   "title": "Berry Mentats: the crash line names the module of an address that is neither the game's nor a plugin's",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "odma0",
    "title": "The game's own crash while a location loads its quests' scenes and lines (+693B0E, November's in PathingCell::FixupNumericID)",
    "kind": "bug",
@@ -6138,8 +6125,9 @@
    "title": "Shared storage: a friend's menu shows an item the container doesn't hold",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
-   "note": "Found by the TLA+ model; needs a rig repro"
+   "stage": 5,
+   "note": "Found by the TLA+ model; needs a rig repro",
+   "pr": 1377
   },
   {
    "id": "okmj",
@@ -6768,8 +6756,9 @@
    "title": "Build F4Multiplayer from our own commonlibf4 fork and keep it in sync",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1372
   },
   {
    "id": "rb3u",
@@ -6958,6 +6947,14 @@
    "note": ""
   },
   {
+   "id": "ryxy7",
+   "title": "Berry Mentats: GitHub builds reuse the branch's last build, as Fallout's do",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "rzd3",
    "title": "Share the other factions' radiant quests and settlement attacks",
    "kind": "feature",
@@ -7044,15 +7041,6 @@
    "stage": 7,
    "note": "Shipped in 0.17.1",
    "pr": 464
-  },
-  {
-   "id": "sedz",
-   "title": "Shared workshop: a friend can't move a turret (or another built actor) at the host's settlement, their own build included",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "shipped in 0.23.0 (GitHub + Nexus, 2026-11-26)",
-   "pr": 623
   },
   {
    "id": "sgf93",
@@ -7439,15 +7427,6 @@
    "pr": 275
   },
   {
-   "id": "u0xm",
-   "title": "A quest enemy's key is read once, at its first share, and from the first alias that passes: one fighting before it turns on our player, or held by two quests' aliases, can stay unpaired",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "shipped in 0.21.2",
-   "pr": 563
-  },
-  {
    "id": "u3ib",
    "title": "Settlement store vendor sells only their own pockets to the friend; the host sees the store stock (Nexus, 2026-11-26)",
    "kind": "bug",
@@ -7531,15 +7510,6 @@
    "priority": 3,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "ukyv",
-   "title": "A friend's hit kills an NPC set to infinite health in the game that runs it",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "shipped in 0.21.2",
-   "pr": 562
   },
   {
    "id": "us64l",
@@ -7828,14 +7798,6 @@
    "title": "Menu: a very short Esc press can fall between two frames at low frame rates and the F1 menu or chat box stays open",
    "kind": "bug",
    "priority": 4,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "vpx7f",
-   "title": "Berry Mentats: thread flags and who called",
-   "kind": "feature",
-   "priority": 2,
    "stage": 0,
    "note": ""
   },
@@ -8339,15 +8301,6 @@
    "note": "Nexus report 2026-12-03; repro on the rig first."
   },
   {
-   "id": "y0yk",
-   "title": "Shared workshop: a friend can't scrap or store a wire at the host's settlement, one they strung themselves included",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "shipped in 0.23.0 (GitHub + Nexus, 2026-11-26)",
-   "pr": 623
-  },
-  {
    "id": "y47yi",
    "title": "A companion turns a faction hostile to their owner only (Danse at the Railroad, Nick at Covenant)",
    "kind": "bug",
@@ -8363,14 +8316,6 @@
    "stage": 7,
    "note": "Found: a quest NPC from a cell only one game loaded; fix rig-tested, waiting for review",
    "pr": 256
-  },
-  {
-   "id": "y7suh",
-   "title": "Berry Mentats: real names behind form IDs",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
   },
   {
    "id": "y7tn",
@@ -8771,15 +8716,6 @@
    "priority": 4,
    "stage": 0,
    "note": "Queued again: not being worked on now"
-  },
-  {
-   "id": "zmxz",
-   "title": "Inside DiMA's memory, downed mode delays the game's own stand-up; a Yes near 20 s leaves the player in the memory",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "shipped in 0.20.3",
-   "pr": 516
   },
   {
    "id": "zqpe5",
