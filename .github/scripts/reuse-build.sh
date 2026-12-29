@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Makes a build folder restored from an earlier build of the same branch usable for this checkout (build.yml).
+# Makes a build folder restored from an earlier build of the branch, or of main, usable for this checkout (build.yml).
 #
 # A checkout gives every file the time of now, so xmake would take all of them for changed and compile everything again.
 # Here every file gets one old time, and only those that differ from the commit the folder was built from
@@ -9,7 +9,7 @@ set -euo pipefail
 from=build/.built-from
 drop() { echo "full build: $*"; rm -rf build; exit 0; }
 
-[ -f "$from" ] || drop "no earlier build of this branch"
+[ -f "$from" ] || drop "no earlier build of this branch or of main"
 commit=$(tr -d '\r\n' < "$from")
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || drop "the earlier build does not say its commit"
 git fetch -q --depth 1 origin "$commit" || drop "commit $commit is gone"
