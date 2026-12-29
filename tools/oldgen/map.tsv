@@ -83,7 +83,7 @@ ae_id	source	name	group	og_id	how	differs	where
 2205200	commonlib	TESObjectREFR::ApplyArtObject	a	357908	CommonLibF4's old-gen number		
 2207416	commonlib	TESNPC::GetFacialBoneMorphIntensity	a	272217	CommonLibF4's old-gen number		
 2207655	commonlib	Actor::IsSneaking	a	1173627	CommonLibF4's old-gen number		
-2207810	commonlib	TESQuest::GetAliasedRef	a	847223	CommonLibF4's old-gen number		
+2207810	commonlib	TESQuest::GetAliasedRef	a	688914	CommonLibF4's old-gen number		
 2208288	commonlib	TESResponse::GetResponseText	a	992447	CommonLibF4's old-gen number		
 2208449	commonlib	TESTopicInfo::GetSpeaker	a	1048628	CommonLibF4's old-gen number		
 2214543	commonlib	IAnimationGraphManagerHolder::SetGraphVariableBool	a	1437197	CommonLibF4's old-gen number		
