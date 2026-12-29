@@ -2114,7 +2114,7 @@ namespace RemotePlayers
 					a_player.seatHeld = true;
 					const auto base = target->GetObjectReference();
 					REX::INFO("RemotePlayers: player {} uses furniture {:08X} (base {:08X}, theirs {:08X}); stand-in {:08X} sent in by {} (try {} of {}{})", a_player.id, target->GetFormID(), base ? base->GetFormID() : 0,
-						a_player.seat->ref, a_actor->GetFormID(), way == Puppets::Entry::kSnap ? "SnapIntoInteraction" : "activation", a_player.seatTries, StandInSeat::MAX_TRIES, asked ? "" : ", could not be asked");
+						a_player.seat->ref, a_actor->GetFormID(), way == Puppets::Entry::kSnap ? "SnapIntoInteraction" : "activation", a_player.seatTries, StandInSeat::MAX_TRIES, asked ? "" : ", refused at once");
 					return true;
 				}
 			case StandInSeat::Act::kHold:

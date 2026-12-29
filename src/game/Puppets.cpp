@@ -3402,6 +3402,14 @@ namespace Puppets
 		}
 	}
 
+	namespace
+	{
+		// What Actor.SnapIntoInteraction does once its own checks are past (the native at +10FBB20, which calls nothing else):
+		// a free marker looked for, and the actor put in it at once (Actor's slot 0xCD, PutActorInChairBedQuick). True if it
+		// is in, or was already. The same work StopInteractingQuick undoes, which StandUp calls from here too.
+		constexpr REL::ID SNAP_INTO_INTERACTION{ 2227202 };  // (Actor*, TESObjectREFR*) (+BB33A0)
+	}
+
 	bool Enter(RE::Actor* a_actor, RE::TESObjectREFR* a_furniture, Entry a_way)
 	{
 		if (!a_actor || !a_furniture || !IsRegistered(a_actor)) {
@@ -3409,14 +3417,24 @@ namespace Puppets
 		}
 		bool asked = false;
 		if (a_way == Entry::kSnap) {
-			// Both ends need a script object, and a stand-in or a plain chair is bound to none until one is made for it
-			// (as LooksMenu does for a stand-in). The VM runs the call a frame or more later.
-			const auto self = Papyrus::BoundObject(a_actor, "Actor", true);
-			const auto target = Papyrus::BoundObject(a_furniture, "ObjectReference", true);
-			asked = self && target && Papyrus::CallOn(self, "SnapIntoInteraction", [&](RE::BSScrapArray<RE::BSScript::Variable>& a_out) {
-				a_out = RE::BSScrapArray<RE::BSScript::Variable>{ 1 };
-				a_out[0] = target;
-			});
+			// The engine's own function, not the script call that ends in it: after a load that call was queued and did nothing,
+			// six tries of six and unsaid, while the console's put the same copy in the same bed every time (the rig, 2026-12-28).
+			// This one runs now and answers. The native's checks come first: both have their 3D, and the actor is no ragdoll.
+			static const Runtime::Feature snap{ "Puppets: straight into furniture", { SNAP_INTO_INTERACTION, KNOCKED_OR_UP } };
+			if (snap.On()) {
+				static Runtime::Relocation<bool (*)(RE::Actor*, RE::TESObjectREFR*)> snapInto{ SNAP_INTO_INTERACTION };
+				static Runtime::Relocation<bool (*)(RE::Actor*)>                      knockedOrUp{ KNOCKED_OR_UP };
+				asked = a_actor->currentProcess && a_actor->Get3D() && a_furniture->Get3D() && !knockedOrUp(a_actor) && snapInto(a_actor, a_furniture);
+			} else {
+				// Both ends need a script object, and a stand-in or a plain chair is bound to none until one is made for it
+				// (as LooksMenu does for a stand-in). The VM runs the call a frame or more later.
+				const auto self = Papyrus::BoundObject(a_actor, "Actor", true);
+				const auto target = Papyrus::BoundObject(a_furniture, "ObjectReference", true);
+				asked = self && target && Papyrus::CallOn(self, "SnapIntoInteraction", [&](RE::BSScrapArray<RE::BSScript::Variable>& a_out) {
+					a_out = RE::BSScrapArray<RE::BSScript::Variable>{ 1 };
+					a_out[0] = target;
+				});
+			}
 		} else {
 			// Only plain furniture (a seat, a bed): a workbench or a terminal activated by anyone but the player is left to the
 			// snap, rather than risk the engine opening its menu.

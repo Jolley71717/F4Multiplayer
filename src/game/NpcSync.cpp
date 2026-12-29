@@ -1785,7 +1785,7 @@ namespace NpcSync
 					if (MoveSync::Loggable(seatsEntered + seatsMissed + 1) || work.tries > 1) {
 						REX::INFO("NpcSync: {:08X} sits in player {}'s game; our copy {:08X} sent into furniture {:08X} (theirs {:08X}) by {} (try {} of {}{})", a_id, a_owner, a_actor->GetFormID(),
 							target->GetFormID(), told->ref, way == Puppets::Entry::kSnap ? "SnapIntoInteraction" : "activation", work.tries, StandInSeat::MAX_TRIES,
-							asked ? "" : ", could not be asked");
+							asked ? "" : ", refused at once");
 					}
 					break;
 				}

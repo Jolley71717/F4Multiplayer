@@ -366,11 +366,11 @@ namespace Puppets
 	// The ways a puppet is sent into furniture, tried in this order, in rounds (StandInSeat::SnapNext, MAX_TRIES).
 	enum class Entry
 	{
-		kSnap,      // Papyrus Actor.SnapIntoInteraction: straight into it, as scenes put NPCs in their seats
+		kSnap,      // Actor.SnapIntoInteraction's own work: straight into it, as scenes put NPCs in their seats
 		kActivate,  // the furniture activated by it (the console's activate, no OnActivate script), as an NPC uses one
 	};
-	// Asks the engine to put the puppet in the furniture, and holds it (Hold). It takes a frame or more: see FurnitureOf.
-	// False if it could not be asked.
+	// Asks the engine to put the puppet in the furniture, and holds it (Hold). It can take a frame or more: see FurnitureOf.
+	// False if it could not be asked, or the engine said no at once (kSnap). Main thread.
 	bool Enter(RE::Actor* a_actor, RE::TESObjectREFR* a_furniture, Entry a_way);
 
 	// Takes the puppet out of the furniture it is in at once, standing where it is (as a mirror is stood up when its owner's
