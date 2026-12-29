@@ -1,7 +1,7 @@
 {
  "release": "0.44.0",
  "known_issues": [],
- "updated": "2026-12-29T19:46:43+00:00",
+ "updated": "2026-12-29T20:01:13+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -413,15 +413,6 @@
    "priority": 3,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "1lo5u",
-   "title": "Shared workshop: a piece kept while the link fails unnoticed stands only in the friend's world (TLA+ finding)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.28.1",
-   "pr": 789
   },
   {
    "id": "1mj3s",
@@ -1792,6 +1783,14 @@
    "title": "Fallout 4 1.10.163: shared enemies and combat between players",
    "kind": "feature",
    "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "7cq5w",
+   "title": "Fallout: architecture review of everything made so far",
+   "kind": "feature",
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -7530,8 +7529,8 @@
    "title": "Shared storage: merge everyone's containers into one pile, count each player's share, on by default, live switch",
    "kind": "feature",
    "priority": 2,
-   "stage": 7,
-   "note": "",
+   "stage": 5,
+   "note": "The one pile is out in 0.44.0. On by default is still to do.",
    "pr": 1386
   },
   {
