@@ -31,6 +31,9 @@ on:
   schedule:
     - cron: "23 5 * * 1"  # Mondays: the specs cite the code's lines, so a weekly run says when they drift from what TLC finds
 
+# GitHub gives these jobs a token that can neither read nor write a cache (build.yml says why).
+cache-mode: none
+
 permissions: {}
 
 concurrency:

@@ -8,9 +8,10 @@
 # Release zips are made by package.yml (or tools/package.ps1). The job runs only for the repository owner, even if others get write access.
 # A push builds on the build folder of the branch's own last push (.github/scripts/reuse-build.sh), so only what changed is
 # compiled. That cache is in the branch's scope: written by this workflow on the owner's pushes to it alone, read by no other
-# branch. Never in main's scope, which every branch reads: a run started by hand runs on main, so it neither restores nor
-# saves one, and vet.yml fails a vet if main's scope holds any entry. Every other workflow stays cache-free, package.yml
-# above all: a release is always compiled whole.
+# branch. Never in main's scope, which every branch reads: a run started by hand runs on main whatever it builds, so its job
+# gets no cache at all (`cache-mode: none`: GitHub's server refuses it, whatever the code it builds tries), and vet.yml
+# fails a vet if main's scope holds any entry. Every other workflow has `cache-mode: none` too, package.yml above all: a
+# release is always compiled whole.
 name: Build
 run-name: Build ${{ inputs.ref || github.head_ref || github.ref_name }}
 
@@ -33,13 +34,14 @@ concurrency:
 
 jobs:
   build:
-    if: github.actor == github.repository_owner
+    if: github.event_name == 'push' && github.actor == github.repository_owner
+    cache-mode: write
     runs-on: windows-2022
     timeout-minutes: 60
-    env:
+    env: &env
       REF: ${{ inputs.ref || github.sha }}
       XMAKE_PKG_INSTALLDIR: ${{ github.workspace }}/build/.packages
-    steps:
+    steps: &steps
       - name: Refuse a ref that is not this repository's own
         if: github.event_name == 'workflow_dispatch'
         shell: bash
@@ -158,3 +160,12 @@ jobs:
             build/windows/x64/releasedbg/F4MPBot.exe
             build/windows/x64/releasedbg/F4MPTests.exe
             tests.log
+
+  by-hand:
+    name: build by hand
+    if: github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner
+    cache-mode: none
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env: *env
+    steps: *steps

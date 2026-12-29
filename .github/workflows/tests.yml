@@ -28,6 +28,9 @@ on:
     # ci-tmp: snapshots that tools build by hand; vet-runner: main's commit, for vet.yml (as in build.yml)
     branches-ignore: ["ci-tmp/**", vet-runner]
 
+# GitHub gives these jobs a token that can neither read nor write a cache (build.yml says why).
+cache-mode: none
+
 permissions: {}
 
 concurrency:
