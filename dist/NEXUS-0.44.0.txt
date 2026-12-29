@@ -1,0 +1,11 @@
+Everyone in a session needs 0.44.x, so update together. A 0.43 game and a 0.44 game can't join each other, and a dedicated server needs 0.44.x too.
+Shared storage is now one pile for everyone. A friend's things go in with yours, and what is left of their share goes back to them when they leave. It is off by default.
+The host can turn shared storage on and off while you play.
+NPCs who sit down in one player's game now sit in the others too.
+More quests is on by default. If you host with it off, you are asked once.
+Developer HUD with ping, frame rate and position, off until you press F11 or turn it on in the menu.
+A friend can use the settlement's materials at a power armor station with shared storage on.
+Settlement jobs for food, water and power show the same progress for every player.
+A friend's marker on the compass follows the camera in third person.
+Taking from a container at home no longer costs a friend one of their own items there.
+Two players taking the last item in a shared container no longer end up with two of it, or with one missing.
