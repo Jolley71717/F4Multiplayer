@@ -109,6 +109,17 @@ namespace LootSync
 		// of it in our copy: StorageView::Side::Open).
 		virtual bool                         Aliased(std::uint32_t, std::uint32_t) { return false; }
 
+		// The one pile (PileStash.h): a change by nobody goes into our world now. True when it was our own stash's or share's and is
+		// done with; else it is put in as anybody's.
+		virtual bool                         PileChange(const Protocol::IndexedContainerChange&) { return false; }
+		// The host's game: whether a change at a container of ours takes a share out of the one pile. Ours is the true copy for it
+		// even with the rule off, as the shares are handed out then too.
+		virtual bool                         PileBack(std::uint32_t) { return false; }
+		// The session's log goes on from a_next: what our world has from there on is none of it (Ledger::OnChunk).
+		virtual void                         Rewound(std::uint32_t) {}
+		// The host's game: our player has used this container of ours (Protocol::StorageListing::kHostUsed).
+		virtual bool                         UsedByUs(std::uint32_t) { return false; }
+
 		// Containers players built (BuiltHolders.h). The piece a reference our game made at runtime is: our own built
 		// container (its key's builder 0, its ref the reference), or our copy of someone else's (that piece's key); none for
 		// anything else. None, by default.
@@ -566,6 +577,7 @@ namespace LootSync
 				std::erase_if(pending, [&](const Pending& a_pending) { return a_pending.index >= a_firstIndex; });
 				std::erase_if(ownEmptied, [&](const auto& a_entry) { return a_entry.second >= a_firstIndex; });
 				waitingContents.clear();
+				a_world.Rewound(a_firstIndex);
 			}
 			TakeHeld(receiver.Numbers().Next(), a_world);
 			return lost;
@@ -720,13 +732,30 @@ namespace LootSync
 					held[change.item] += change.count;
 				}
 			}
-			Protocol::StorageListing listing{ a_container, receiver.Numbers().Next(), {} };
+			Protocol::StorageListing listing{ a_container, receiver.Numbers().Next(), {}, a_world.UsedByUs(a_container) ? Protocol::StorageListing::kHostUsed : std::uint8_t{ 0 } };
 			for (const auto& [item, count] : held) {
 				if (count > 0 && listing.stacks.size() < Protocol::MAX_STORAGE_STACKS) {
 					listing.stacks.push_back({ item, static_cast<std::int32_t>((std::min<std::int64_t>)(count, Protocol::MAX_ITEM_COUNT)) });
 				}
 			}
 			return listing;
+		}
+
+		// The host's game: how far the numbered changes are in our world (Protocol::PileDone). A take that waits for its container
+		// to load is told apart: what waits elsewhere holds nothing up.
+		[[nodiscard]] Protocol::PileDone PileDone(World& a_world) const
+		{
+			Protocol::PileDone done{ receiver.Numbers().Next(), {} };
+			for (const auto& entry : pending) {
+				if (entry.change.count < 0 && entry.change.builder == 0 && entry.index < done.before &&
+					(a_world.PileBack(entry.index) || a_world.Keeper(entry.change.container) == StorageView::Keeper::kUs)) {
+					done.waiting.push_back(entry.index);
+				}
+			}
+			std::ranges::sort(done.waiting);
+			const auto same = std::ranges::unique(done.waiting);
+			done.waiting.erase(same.begin(), same.end());
+			return done;
 		}
 
 		// Our own changes as the ledger lets them through, in order: those at a friend's storage go to a_world (OwnStorage).
@@ -1138,11 +1167,12 @@ namespace LootSync
 			// bring back what was left out meanwhile. Judged only once the holder is here and ready, as everything below (the
 			// owner table that says who keeps it may still be on its way while we load), and by what every game knows alike
 			// (PerPlayerHolder). With the rule off nothing is read for it.
-			if (PerPlayerHolder(a_world, a_change.container, a_built)) {
+			const bool back = !a_built && a_change.count < 0 && a_world.PileBack(a_index);
+			if (!back && PerPlayerHolder(a_world, a_change.container, a_built)) {
 				++counts.keptApplied[static_cast<std::size_t>(LootScope::Scope::kPerPlayer)];
 				return Applied::kDone;
 			}
-			const auto keeper = a_world.Keeper(a_change.container);
+			const auto keeper = back ? StorageView::Keeper::kUs : a_world.Keeper(a_change.container);
 			if (a_change.item == Protocol::CONTAINER_EMPTIED) {
 				if (keeper != StorageView::Keeper::kNone) {
 					++counts.storageSkipped;  // one game's storage is never emptied by another's word
@@ -1444,6 +1474,9 @@ namespace LootSync
 		{
 			TakeHeld(a_change.index, a_world);
 			const auto& change = a_change.change;
+			if ((a_change.playerId == 0 && a_world.PileChange(a_change)) || change.count == 0) {
+				return;
+			}
 			if (Protocol::IsBuiltHolder(change) && BuiltHolders::WhoseIs(change, liveId) == BuiltHolders::Whose::kOurs) {
 				Told(change);
 			}

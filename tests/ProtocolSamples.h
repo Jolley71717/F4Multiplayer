@@ -506,7 +506,7 @@ namespace ProtocolSamples
 		s.push_back({ "PluginTable", Encode(PluginTable{ { "Fallout4.esm", "DLCCoast.esm", "MyMod.esp", std::string{ LIGHT_PLUGINS }, "Light.esl" } }), D(DecodePluginTable) });
 		s.push_back({ "WorldState", Encode(MakeWorldState()), D(DecodeWorldState) });
 		for (const auto type : { MT::kReportStorage, MT::kStorageContents }) {
-			s.push_back({ "StorageListing", Encode(StorageListing{ REF_A, 41, { { 0x0001F276, 120 }, { 0x0004835D, 3 } } }, type), D(DecodeStorageListing) });
+			s.push_back({ "StorageListing", Encode(StorageListing{ REF_A, 41, { { 0x0001F276, 120 }, { 0x0004835D, 3 } }, StorageListing::kHostUsed }, type), D(DecodeStorageListing) });
 			s.push_back({ "StorageListing(empty)", Encode(StorageListing{ REF_B, 0, {} }, type), D(DecodeStorageListing) });
 		}
 		s.push_back({ "StorageView", Encode(StorageView{ REF_A, true }), D(DecodeStorageView) });
@@ -571,6 +571,17 @@ namespace ProtocolSamples
 		s.push_back({ "QuestReward(xp only)", Encode(QuestReward{ 0, 0, RewardKind::kStage, REF_A, 1000, 300, {} }), D(DecodeQuestReward) });
 		s.push_back({ "StorageShort", Encode(StorageShort{ 17, 2 }), D(DecodeStorageShort) });
 		s.push_back({ "StorageSettle", Encode(StorageSettle{ 3, 120, 40, { 41, 57 }, { { REF_A, 0x0000000F, -3 }, { REF_B, 0x0004835D, 2 } } }), D(DecodeStorageSettle) });
+		s.push_back({ "StorageSettle(merges lacking)", Encode(StorageSettle{ 3, 120, 40, {}, {}, { { 44, 5 }, { 60, 1 } } }), D(DecodeStorageSettle) });
+		s.push_back({ "StashReport", Encode(StashReport{ REF_A, { { 0x0001F276, 120 }, { 0x0004835D, 3 } } }), D(DecodeStashReport) });
+		s.push_back({ "StashRefusal", Encode(StashRefusal{ REF_A, StashReason::kPileFull, { { 0x0001F276, 120 } } }), D(DecodeStashRefusal) });
+		s.push_back({ "StashRefusal(host told)", Encode(StashRefusal{ REF_A, StashReason::kPileFull, {} }), D(DecodeStashRefusal) });
+		s.push_back({ "PileMarks", Encode(PileMarks{ { { 40, PileKind::kMerge, 2, 120 }, { 41, PileKind::kBack, 3, 7 }, { 45, PileKind::kGive, 3, 0 } } }), D(DecodePileMarks) });
+		s.push_back({ "PileDone", Encode(PileDone{ 46, { 3, 45 } }), D(DecodePileDone) });
+		s.push_back({ "Leaving", EncodeLeaving(), [](std::span<const std::uint8_t> a_data) { return DecodeLeaving(a_data); } });
+		s.push_back({ "Goodbye", Encode(Goodbye{ false }), D(DecodeGoodbye) });
+		s.push_back({ "PileEntry", Encode(PileEntry{ REF_A, 0, 0x0001F276, { { 0, 4 }, { 2, 120 } }, { { 3, 2, 5 }, { 3, 0, 1 } } }), D(DecodePileEntry) });
+		s.push_back({ "PileEntry(empty container)", Encode(PileEntry{ REF_A, 0, 0, {}, {} }), D(DecodePileEntry) });
+		s.push_back({ "PileRecords", Encode(std::vector<PileRecord>{ { 40, PileRecord::kPending, 2, 1, 0, 0, { { 2, 6 } }, {} }, { 44, PileRecord::kUndone, 0, 0, 5, 3, {}, { { 0, 1 }, { 3, 2 } } } }), D(DecodePileRecords) });
 		s.push_back({ "StorageSettle(nothing)", Encode(StorageSettle{ 1, 0, 0, {}, {} }), D(DecodeStorageSettle) });
 		s.push_back({ "StorageCaughtUp", Encode(StorageCaughtUp{ 2 }), D(DecodeStorageCaughtUp) });
 		s.push_back({ "StorageReversals", Encode(StorageReversals{ { { 41, 2, -3 }, { 57, 2, 5 } } }), D(DecodeStorageReversals) });
@@ -810,6 +821,14 @@ namespace ProtocolSamples
 		case MT::kStorageSettle:
 		case MT::kStorageCaughtUp:
 		case MT::kStorageReversals:
+		case MT::kReportStash:
+		case MT::kStashRefused:
+		case MT::kPileMarks:
+		case MT::kReportPileDone:
+		case MT::kLeaving:
+		case MT::kGoodbye:
+		case MT::kPileBook:
+		case MT::kPileRecords:
 		case MT::kStorageContents:
 		case MT::kStorageOwners:
 		case MT::kStorageRefused:

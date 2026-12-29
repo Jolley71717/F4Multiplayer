@@ -1113,6 +1113,32 @@ namespace FormTranslate
 				return true;
 			}, plain);
 			break;
+		case MessageType::kReportStash:
+			// (An item the session can't name stays its player's own: StorageView::Client never sends one.)
+			Apply<StashReport>(a_packet, ctx, DecodeStashReport, [&](StashReport& m) {
+				if (!ctx.Key(m.container)) {
+					return false;
+				}
+				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return ctx.Key(a_stack.item); });
+				return !m.stacks.empty();
+			}, plain);
+			break;
+		case MessageType::kStashRefused:
+			Apply<StashRefusal>(a_packet, ctx, DecodeStashRefusal, [&](StashRefusal& m) {
+				if (!ctx.Key(m.container)) {
+					return false;
+				}
+				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return ctx.Key(a_stack.item); });
+				return true;
+			}, plain);
+			break;
+		case MessageType::kPileMarks:
+		case MessageType::kReportPileDone:
+		case MessageType::kLeaving:
+		case MessageType::kGoodbye:
+		case MessageType::kPileBook:     // (the session file's: in the session's own numbering)
+		case MessageType::kPileRecords:
+			break;  // counts and numbers
 		case MessageType::kStorageCaughtUp:
 		case MessageType::kStorageReversals:
 			break;  // counts and numbers

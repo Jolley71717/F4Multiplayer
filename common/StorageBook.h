@@ -134,6 +134,7 @@ namespace StorageBook
 			auto& entry = it->second;
 			entry.keeper = a_player;
 			entry.fresh = true;
+			entry.flags = a_listing.flags;
 			entry.held.clear();
 			for (const auto& stack : a_listing.stacks) {
 				if (stack.item != 0 && stack.count > 0 && entry.held.size() < Protocol::MAX_STORAGE_STACKS) {
@@ -349,8 +350,9 @@ namespace StorageBook
 		// (the rest went to others meanwhile); while it is stale, all of it (the keeper's world applies what is there).
 		// a_commit false: what it would be, changing nothing, before what the book holds caps it (the server first sees whether
 		// the player's share has room for all of a settle: a cap may be lifted by a change before it in the same settle).
+		// a_most: no more than this may come out (the one pile: what the shares behind an undone put can pay, StoragePile::PutUndone).
 		std::optional<Protocol::ContainerChange> Settle(std::uint32_t a_player, std::uint32_t a_index, bool a_has, std::span<const Protocol::IndexedContainerChange> a_log,
-			bool a_commit = true)
+			bool a_commit = true, std::optional<std::int64_t> a_most = std::nullopt)
 		{
 			if (a_index >= a_log.size() || a_player == 0) {
 				return std::nullopt;
@@ -379,6 +381,9 @@ namespace StorageBook
 			if (count < 0 && it->second.fresh) {
 				const auto held = it->second.held.find(move.change.item);
 				count = -(std::min)(-count, held != it->second.held.end() ? held->second : 0);
+			}
+			if (count < 0 && a_most) {
+				count = -(std::min)(-count, *a_most);
 			}
 			if (a_has) {
 				reversed.erase(reversal);
@@ -503,6 +508,29 @@ namespace StorageBook
 			return out;
 		}
 
+		// The shortfalls answered, for the session file (with the one pile: Protocol::PileRecord), and back from it.
+		struct Told
+		{
+			std::uint32_t index = 0;
+			std::uint32_t player = 0;
+			std::int32_t  missing = 0;
+		};
+		[[nodiscard]] std::vector<Told> Shortfalls() const
+		{
+			std::vector<Told> out;
+			for (const auto& [index, shortfall] : shorts) {
+				out.push_back({ index, shortfall.player, shortfall.missing });
+			}
+			return out;
+		}
+
+		void RestoreShort(const Told& a_told)
+		{
+			if (a_told.missing > 0 && shorts.size() < MAX_SHORTS_REMEMBERED) {
+				shorts[a_told.index] = { a_told.player, a_told.missing };
+			}
+		}
+
 		// ---- viewers --------------------------------------------------------------------------------------------
 
 		// A friend opened their copy: what it holds, as of a_next (the number the server gives next), when it is open.
@@ -554,7 +582,7 @@ namespace StorageBook
 		[[nodiscard]] Protocol::StorageListing ContentsOf(std::uint32_t a_container, std::uint32_t a_next) const
 		{
 			const auto it = entries.find(a_container);
-			return it != entries.end() ? Contents(a_container, it->second, a_next) : Protocol::StorageListing{ a_container, a_next, {} };
+			return it != entries.end() ? Contents(a_container, it->second, a_next) : Protocol::StorageListing{ a_container, a_next, {}, 0 };
 		}
 
 		[[nodiscard]] std::vector<std::uint32_t> Viewers(std::uint32_t a_container) const
@@ -586,6 +614,20 @@ namespace StorageBook
 			}
 			const auto held = it->second.held.find(a_item);
 			return held != it->second.held.end() ? held->second : 0;
+		}
+
+		// ... of every item; none when it is stale or unknown.
+		[[nodiscard]] std::map<std::uint32_t, std::int64_t> HeldAll(std::uint32_t a_container) const
+		{
+			const auto it = entries.find(a_container);
+			return it != entries.end() ? it->second.held : std::map<std::uint32_t, std::int64_t>{};
+		}
+
+		// Whether an item new to a container still finds a place in its listing.
+		[[nodiscard]] bool HasPlace(std::uint32_t a_container, std::uint32_t a_item) const
+		{
+			const auto it = entries.find(a_container);
+			return it != entries.end() && (it->second.held.contains(a_item) || it->second.held.size() < Protocol::MAX_STORAGE_STACKS);
 		}
 
 		[[nodiscard]] std::size_t Size() const { return entries.size(); }
@@ -646,6 +688,7 @@ namespace StorageBook
 			std::uint32_t                           since = 0;  // the first change numbered while kept (StorageOwner::since)
 			std::uint32_t                           from = 0;   // a claim after it was given back: the first change numbered since then (BeforeClaim; not kept past the claim)
 			bool                                    fresh = false;
+			std::uint8_t                            flags = 0;    // the listing's (Protocol::StorageListing::flags)
 			std::map<std::uint32_t, std::int64_t>   held;     // item -> count, while fresh
 			std::vector<std::uint32_t>              viewers;  // friends whose menu is open on it
 		};
@@ -674,7 +717,7 @@ namespace StorageBook
 
 		static Protocol::StorageListing Contents(std::uint32_t a_container, const Entry& a_entry, std::uint32_t a_next)
 		{
-			Protocol::StorageListing out{ a_container, a_next, {} };
+			Protocol::StorageListing out{ a_container, a_next, {}, a_entry.flags };
 			for (const auto& [item, count] : a_entry.held) {
 				if (count > 0 && out.stacks.size() < Protocol::MAX_STORAGE_STACKS) {
 					out.stacks.push_back({ item, static_cast<std::int32_t>((std::min<std::int64_t>)(count, Protocol::MAX_ITEM_COUNT)) });

@@ -101,6 +101,7 @@ namespace LootTest
 			std::vector<std::uint32_t>             lacks;      // and our numbered moves its world lacks
 			std::uint32_t                          lacksFrom = 0;
 			std::vector<std::uint32_t>             gaveBack;   // and our takes whose shortfall it gave back
+			StorageView::PileStash::Kept           pile;       // and our stash in the one pile
 			BuiltHolders::Book                     book;  // WorldSync's session record, version 2
 			std::map<std::uint32_t, BuiltHolders::Key> built;
 			std::uint32_t                          version = 0;  // the session record's (ResyncRecord::VersionFor)
@@ -108,7 +109,23 @@ namespace LootTest
 
 		Game(PeerId a_peer, std::uint64_t a_identity) :
 			peer(a_peer), identity(a_identity)
-		{}
+		{
+			storage.SetOurs([this](std::uint32_t a_id) { return loot.Ours(a_id); });
+		}
+
+		// The one pile (StorageView::Engine, "the one pile"): off, our game has no part in it.
+		bool                    pools = false;
+		bool                    related = false;  // our save comes from the host's, or theirs from ours
+		std::set<std::uint32_t> used;             // containers our player used
+
+		bool Pools() override { return pools; }
+		bool Related() override { return related; }
+		bool Used(std::uint32_t a_container) override { return used.contains(a_container); }
+		bool UsedByUs(std::uint32_t a_container) override { return used.contains(a_container); }
+		bool Named(std::uint32_t a_item) override { return !untranslatable.contains(a_item); }
+		bool PileChange(const Protocol::IndexedContainerChange& a_change) override { return storage.PileChange(a_change); }
+		bool PileBack(std::uint32_t a_index) override { return storage.PileBack(a_index); }
+		void Rewound(std::uint32_t a_next) override { storage.Rewound(a_next); }
 
 		// Connects and says hello with what our world has, as Session does; returns the player ID.
 		std::uint32_t Join(Fixture& a_f, const std::string& a_name)
@@ -265,6 +282,18 @@ namespace LootTest
 							storage.OnRefused(*msg);
 						}
 					}
+				} else if (IsType(packet, MT::kPileMarks)) {
+					if (const auto msg = Protocol::DecodePileMarks(packet)) {
+						storage.OnMarks(*msg);
+					}
+				} else if (IsType(packet, MT::kStashRefused)) {
+					if (const auto msg = Protocol::DecodeStashRefusal(packet)) {
+						storage.OnStashRefused(*msg);
+					}
+				} else if (IsType(packet, MT::kGoodbye)) {
+					if (const auto msg = Protocol::DecodeGoodbye(packet)) {
+						storage.OnGoodbye(*msg);
+					}
 				} else if (IsType(packet, MT::kStorageCaughtUp)) {
 					// Storage::OnCaughtUp: our moves at a friend's storage settle once the world state answers our latest request.
 					if (const auto msg = Protocol::DecodeStorageCaughtUp(packet)) {
@@ -316,6 +345,7 @@ namespace LootTest
 			if (connected) {
 				storage.Frame();
 				storage.RetryCaughtUp(loot.Asked(), loot.Numbers().Numbers().Next(), loot.Numbers().Numbers().Waiting() != 0);
+				storage.TellDone(loot.PileDone(*this));
 				OpenSupply();
 			}
 			ListStorage();
@@ -662,10 +692,10 @@ namespace LootTest
 			auto point = loot.Point();
 			point.sessionId = record->session;
 			point.containerFrom = record->next;
-			const auto saved = StorageRecord::Of(storage.State());
+			const auto saved = StorageRecord::Of(storage.State(), storage.Stash());
 			const auto kept = StorageRecord::Decode(StorageRecord::VersionFor(saved), StorageRecord::Encode(saved));
 			REQUIRE(kept);
-			return { holders, carried, point, std::move(record->waiting), kept->session, kept->unanswered, kept->lacks, kept->lacksFrom, kept->gaveBack,
+			return { holders, carried, point, std::move(record->waiting), kept->session, kept->unanswered, kept->lacks, kept->lacksFrom, kept->gaveBack, kept->pile,
 				std::move(record->book), built, version };
 		}
 
@@ -954,7 +984,8 @@ namespace LootTest
 			const auto session = connected ? sessionId : a_save.movesSession;
 			const bool same = a_save.movesSession == session;
 			storage.OnLoad(session, same ? a_save.unanswered : std::vector<Protocol::ContainerChange>{}, same ? a_save.lacks : std::vector<std::uint32_t>{}, same ? a_save.lacksFrom : 0,
-				loot.Point().sessionId == session ? loot.Point().containerFrom : 0, same ? a_save.gaveBack : std::vector<std::uint32_t>{});
+				loot.Point().sessionId == session ? loot.Point().containerFrom : 0, same ? a_save.gaveBack : std::vector<std::uint32_t>{},
+				a_save.pile, same);
 		}
 	};
 }
