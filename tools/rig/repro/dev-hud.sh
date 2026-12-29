@@ -14,6 +14,7 @@ hud() { field "$(dc $T devhud)" "$1"; }
 is() { [ "$(hud "$1")" = "$2" ]; }
 press() { dc $T focus >/dev/null; sleep 0.3; dc $T "key $1 90" >/dev/null; sleep 1; }
 rising() { local a b; a=$(hud applied); sleep 2; b=$(hud applied); is_int "$a" && is_int "$b" && [ "$b" -gt "$a" ]; }
+ingame() { dc $T status | grep -q 'ingame=true'; }
 cleanup() { dc $T 'devhud off' >/dev/null; }
 
 need_session
@@ -28,7 +29,8 @@ S=$(dc $T devhud); say "shown: $(cut -c1-500 <<<"$S")"
 grep -q 'JOINED' <<<"$S" || bad "it doesn't say JOINED"
 grep -q '(me)' <<<"$S" && grep -q '(host)' <<<"$S" || bad "it doesn't list both players"
 press $F6; sleep 2; press $F6                                   # the player list, whose markers are drawn by the shared file now
-dc $T 'console coc SanctuaryExt' >/dev/null; sleep 20          # a loading screen
+# A loading screen each: into an indoor cell and back (inside Sanctuary there may be none).
+for c in DmndDugoutInn01 SanctuaryExt; do dc $T "console coc $c" >/dev/null; sleep 12; wait_for 60 ingame || verdict VOID "no way to $c"; done
 wait_for 30 is open true && rising || bad "it did not come back after a loading screen: $(dc $T devhud | cut -c1-240)"
 press $F11; wait_for 6 is open false || bad "F11 did not hide it: $(dc $T devhud | cut -c1-240)"
 PLAN_OUT=$REPRO_OUT bash ./vm-burst.sh fetch devhud | while read -r l; do say "$l"; done
