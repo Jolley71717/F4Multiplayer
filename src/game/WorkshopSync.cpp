@@ -14426,6 +14426,15 @@ namespace WorkshopSync
 		originalGetWorkshop = reinterpret_cast<GetWorkshopFn>(trampoline.write_call<5>(site, &CraftingWorkshopHook));
 		REX::INFO("WorkshopSync: crafting menus hooked (gather {:X}+{:X}): a friend's station copied here reads our workbench", WORKBENCH_GATHER.address(),
 			CraftingWorkshop::GET_WORKSHOP_CALL);
+		// The same question for the station a power armor frame is linked to, the menu's workbench there being the frame.
+		const auto linked = HookChain::Site(WORKBENCH_GATHER.id(), CraftingWorkshop::GET_LINKED_WORKSHOP_CALL, GET_WORKSHOP.address());
+		if (trampoline.free_size() < CALL_STUB || !HookChain::Note(HookChain::AtCall(linked, GET_WORKSHOP.address()), "WorkshopSync: the power armor menu's GetWorkshop")) {
+			REX::WARN("WorkshopSync: the power armor menu's question of a settlement isn't hooked; a friend's power armor station reads only our player's things");
+			return;
+		}
+		trampoline.write_call<5>(linked, &CraftingWorkshopHook);
+		REX::INFO("WorkshopSync: the power armor menu hooked (gather {:X}+{:X}): a frame at a friend's station copied here reads our workbench", WORKBENCH_GATHER.address(),
+			CraftingWorkshop::GET_LINKED_WORKSHOP_CALL);
 	}
 
 	// ---- Using what someone built (BuiltUse.h) --------------------------------------------------------------------------

@@ -470,7 +470,7 @@ namespace UiPages
 			} else {
 				Config::Mutable().host = true;  // as bHost would at startup, for this launch: hosting follows a character change
 				if (Session::AsksToGoBack()) {
-					return;  // the menu closes, so the question about an earlier save can be put up
+					return;  // the menu closes, so the question (an earlier save, or more quests) can be put up
 				}
 			}
 			nextPage.keepRow = inPanel;
@@ -1593,6 +1593,9 @@ namespace UiPages
 					settings.engineMovement = false;
 					Config::Write(a_row.key, "false");
 				}
+			} else if (key == "sQuests") {
+				settings.moreQuestsAsked = true;  // chosen here: nothing left to ask as hosting starts
+				Config::Write("bMoreQuestsAsked", "true");
 			} else if (key == "sWhoBuilds") {
 				(void)Session::SendBuilders({});  // while hosting, at once; otherwise the next session hosted starts with it
 			}

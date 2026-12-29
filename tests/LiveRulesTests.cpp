@@ -208,7 +208,7 @@ TEST("live rules: the rules for being down go to every game, and those that need
 	asked.rules.perPlayerLoot = false;
 	asked.rules.sharedStorage = !options.rules.sharedStorage;
 	asked.rules.sharedWorkshop = !options.rules.sharedWorkshop;
-	asked.rules.quests = Protocol::QuestRule::kSafe;
+	asked.rules.quests = Protocol::QuestRule::kStory;
 	Set(f, HOST_PEER, asked);
 	const auto told = Rules(Received(f, FRIEND_PEER));
 	REQUIRE(told.size() == 1);

@@ -9,6 +9,7 @@
 #include "game/LootSync.h"
 #include "game/OpenMenus.h"
 #include "game/SaveGuard.h"
+#include "game/StorageRecord.h"
 #include "game/SupplyLines.h"
 #include "game/HookChain.h"
 #include "game/WorkshopSync.h"
@@ -408,13 +409,7 @@ namespace Storage
 		Clock::time_point      lostAt{};   // the last such look
 
 		// A save's record, read before the game says it has loaded (OnGameLoaded).
-		struct Record
-		{
-			std::uint64_t                          session = 0;
-			std::vector<Protocol::ContainerChange> unanswered;
-			std::uint32_t                          lacksFrom = 0;
-			std::vector<std::uint32_t>             lacks;
-		} loaded;
+		StorageRecord::Record loaded;
 
 		// ---- the host's workbench ----
 
@@ -944,25 +939,6 @@ namespace Storage
 				return "not shared storage";
 			}
 		}
-
-		template <class T>
-		void Put(std::vector<std::uint8_t>& a_out, T a_value)
-		{
-			const auto at = a_out.size();
-			a_out.resize(at + sizeof(T));
-			std::memcpy(a_out.data() + at, &a_value, sizeof(T));
-		}
-
-		template <class T>
-		bool Get(std::span<const std::uint8_t>& a_in, T& a_value)
-		{
-			if (a_in.size() < sizeof(T)) {
-				return false;
-			}
-			std::memcpy(&a_value, a_in.data(), sizeof(T));
-			a_in = a_in.subspan(sizeof(T));
-			return true;
-		}
 	}
 
 	void OnWelcome(bool a_rule, bool a_hosting, std::uint64_t a_session)
@@ -1090,13 +1066,12 @@ namespace Storage
 		// Connected, our world is the session's from here (a save from another adopts it): the save's unanswered moves count
 		// only when they were made in it. Alone, they wait for a welcome into the save's session.
 		auto       record = std::exchange(loaded, {});
-		const auto session = live != 0 ? live : record.session;
+		const auto point = WorldSync::Loot().Point();  // the session's changes the save's world has (its own record)
+		const auto session = live != 0 ? live : record.session != 0 ? record.session : point.sessionId;
 		if (record.session != session) {
-			record.unanswered.clear();
-			record.lacks.clear();
-			record.lacksFrom = 0;
+			record = {};
 		}
-		client.OnLoad(session, record.unanswered, record.lacks, record.lacksFrom);
+		client.OnLoad(session, record.unanswered, record.lacks, record.lacksFrom, point.sessionId == session ? point.containerFrom : 0, record.gaveBack);
 		bench = {};  // a load ends workshop mode and the menus
 		SetGather(nullptr, {});
 		reporter.Forget();  // our world's supply lines may differ
@@ -1138,59 +1113,20 @@ namespace Storage
 		BenchFrame();
 	}
 
-	std::vector<std::uint8_t> SaveRecord()
+	SavedRecord SaveRecord()
 	{
-		std::vector<std::uint8_t> out;
-		const auto                unanswered = side.Unanswered();
-		const auto                lacks = side.Lacking();
-		if ((unanswered.empty() && lacks.empty() && side.LacksFrom() == 0) || side.MovesSession() == 0) {
-			return out;
-		}
-		Put(out, side.MovesSession());
-		Put(out, static_cast<std::uint32_t>(unanswered.size()));
-		for (const auto& change : unanswered) {
-			Put(out, change.container);
-			Put(out, change.item);
-			Put(out, change.count);
-		}
-		Put(out, side.LacksFrom());
-		Put(out, static_cast<std::uint32_t>(lacks.size()));
-		for (const auto index : lacks) {
-			Put(out, index);
-		}
-		return out;
+		const auto record = StorageRecord::Of(side);
+		return record.Empty() ? SavedRecord{} : SavedRecord{ StorageRecord::VersionFor(record), StorageRecord::Encode(record) };
 	}
 
-	void LoadRecord(std::span<const std::uint8_t> a_bytes)
+	void LoadRecord(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes)
 	{
 		loaded = {};
-		std::uint64_t session = 0;
-		std::uint32_t count = 0;
-		if (!Get(a_bytes, session) || !Get(a_bytes, count) || count > StorageView::MAX_IN_FLIGHT || a_bytes.size() < count * 12ull + 8) {
+		if (auto record = StorageRecord::Decode(a_version, a_bytes)) {
+			loaded = std::move(*record);
+		} else {
 			REX::WARN("Storage: ignoring an unreadable record of our unanswered moves");
-			return;
 		}
-		Record record{ .session = session };
-		for (std::uint32_t i = 0; i < count; ++i) {
-			Protocol::ContainerChange change{};
-			Get(a_bytes, change.container);
-			Get(a_bytes, change.item);
-			Get(a_bytes, change.count);
-			if (Protocol::IsValid(change)) {
-				record.unanswered.push_back(change);
-			}
-		}
-		std::uint32_t lacks = 0;
-		if (!Get(a_bytes, record.lacksFrom) || !Get(a_bytes, lacks) || lacks > Protocol::MAX_STORAGE_LACKING || a_bytes.size() != lacks * 4ull) {
-			REX::WARN("Storage: ignoring an unreadable record of our unanswered moves");
-			return;
-		}
-		for (std::uint32_t i = 0; i < lacks; ++i) {
-			std::uint32_t index = 0;
-			Get(a_bytes, index);
-			record.lacks.push_back(index);
-		}
-		loaded = std::move(record);
 	}
 
 	void RevertRecord()
@@ -1462,6 +1398,16 @@ namespace Storage
 		client.OwnStorage(a_change, a_lacking);
 	}
 
+	void CopyShort(std::uint32_t a_container)
+	{
+		client.CopyShort(a_container);
+	}
+
+	void OwnPut(std::uint32_t a_container)
+	{
+		side.OwnPut(a_container, Clock::now());
+	}
+
 	void Short(std::uint32_t a_index, const Protocol::ContainerChange& a_change, std::int32_t a_missing)
 	{
 		WorldSync::QueueEvent(Protocol::Encode(Protocol::StorageShort{ a_index, a_missing }));
@@ -1482,13 +1428,13 @@ namespace Storage
 		const auto& s = side.Stats();
 		const auto& c = client.Stats();
 		return std::format("storage={}{} owners={} viewing={} inFlight={} settling={} lacks={} setAside={} views={} shown={} refusedTakes={} refusedPuts={} shortTakes={} "
-						   "unanswered={} unsent={} overflow={} lacking={} lacksDropped={} settles={} late={} settlingClosed={} corrected={} takenBack={} usedUp={} "
+						   "unanswered={} unsent={} overflow={} lacking={} lacksDropped={} settles={} late={} settlingClosed={} corrected={} takenBack={} usedUp={} outAgain={} copyShorts={} "
 						   "givenBack={} closedByHost={} unmatched={} listed={} shorts={} listPutOff={} ownRefused={} bench={}:{:08X} benches={} localKept={} localUnpaid={} stashPaid={} "
 						   "supply={} linkedHeard={} linkedSent={} linkReports={} supplyGathers={} released={} buildsFollowed={} buildsTakenBack={} buildsKept={} "
 						   "buildsUnsettled={}",
 			side.Rule() ? "on" : "off", hosting ? "(host)" : "", side.OwnerCount(), side.Viewing() ? std::format("{:08X}", *side.Viewing()) : "-", side.InFlight(),
 			side.Settling() ? 1 : 0, side.Lacks(), c.setAside, s.views, c.shown, s.refusedTakes, s.refusedPuts, s.shortTakes, s.unanswered, s.unsent, s.overflow, s.lacking,
-			s.lacksDropped, s.settles, s.late, s.settlingClosed, s.corrected, c.takenBack, c.usedUp, c.givenBack, s.closedByHost, s.unmatched, s.listed, s.shorts, counts.listFailed,
+			s.lacksDropped, s.settles, s.late, s.settlingClosed, s.corrected, c.takenBack, c.usedUp, c.outAgain, c.copyShorts, c.givenBack, s.closedByHost, s.unmatched, s.listed, s.shorts, counts.listFailed,
 			counts.refusedOwn, bench.menu == BenchMenu::kWorkshop ? "workshop" : bench.menu == BenchMenu::kCrafting ? "crafting" : "none", bench.id,
 			[] {
 				std::scoped_lock l{ benchesLock };

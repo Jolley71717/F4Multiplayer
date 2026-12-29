@@ -30,6 +30,8 @@ namespace Config
 	// The tests hold this list to every key of the file: one that reads unlike a missing key and is not here fails.
 	inline constexpr std::pair<std::string_view, std::string_view> WHEN_ABSENT[] = {
 		{ "sPlayerName", "" },
+		{ "sQuests", "story" },           // an older file: nothing changes unasked
+		{ "bMoreQuestsAsked", "false" },  // an older file: its host is asked once
 	};
 
 	// What Read says of a line: a_warn for a value it could not use, otherwise a note.
@@ -287,6 +289,8 @@ namespace Config
 				a_settings.compassMarkers = detail::ParseBool(value);
 			} else if (key == "bTalkHud") {
 				a_settings.talkHud = detail::ParseBool(value);
+			} else if (key == "bMoreQuestsAsked") {
+				a_settings.moreQuestsAsked = detail::ParseBool(value);
 			} else if (key == "bPingHintShown") {
 				a_settings.pingHintShown = detail::ParseBool(value);
 			} else if (key == "bMenuIcons") {
