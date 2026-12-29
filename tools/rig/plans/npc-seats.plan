@@ -104,6 +104,24 @@ wait 2
 enduntil
 set CL vm 'mirror $A' 'ourSeat=(FF[0-9A-F]{6})'
 
+step again
+repeat 3
+dc host console '$A.tai' -- set-up: its AI on again
+dc host console '$A.moveto player' -- set-up: off the chair
+until vm 'mirror $A' 'sitsIn=00000000' 15 -- up in the friend's game
+wait 1
+enduntil
+dc host console '$A.cf "Actor.SnapIntoInteraction" $CH' -- set-up: onto the chair again
+until host 'mirror $A' 'sitState=3 .*sitsIn=$CH|sitsIn=$CH .*sitState=3' 8 -- set-up: it sits in the host's game
+dc host console '$A.cf "Actor.SnapIntoInteraction" $CH'
+wait 3
+enduntil
+dc host console '$A.tai' -- set-up: and stays
+until vm 'mirror $A' 'seatHeld=true .*sitsIn=$CL ' 15 -- and the friend's copy is back on the chair
+wait 1
+enduntil
+endrepeat
+
 step up
 need vm 'mirror $A' 'seatHeld=true' -- seated until now
 dc host console '$A.tai' -- set-up: its AI on again
@@ -127,6 +145,14 @@ dc vm activate $CL
 wait 6
 dc vm paused
 expect reply 'sit=[1-9]' -- the chair is free: the friend's player sits in it
+waitfor host 'RemotePlayers: player [0-9]+ stand-in [0-9A-F]{8} is in furniture $CH ' 15 -- and the friend's stand-in sits on it in the host's game
+dc vm pad stick l 0 0 300 -- the first press of a pad is lost
+until vm 'paused' 'sit=0' 15 -- the friend gets up, by walking off
+dc vm pad stick l 0 1 700
+wait 2
+enduntil
+waitfor host 'RemotePlayers: player [0-9]+ got up; stand-in [0-9A-F]{8} stood up out of furniture $CH' 15 -- and the stand-in gets up with them
+expect host none 'RemotePlayers: .* is left standing where it was as they sat down'
 
 step friend-runs-her
 coc vm DmndValentines01
@@ -160,6 +186,8 @@ wait 1
 enduntil
 
 final
+report both '(NpcSync|RemotePlayers): .*refused at once'
+report both 'RemotePlayers: .*(uses furniture|is in furniture|is not in furniture)'
 report both 'NpcSync: .* sits in furniture'
 report both 'NpcSync: our copy .* is in furniture'
 report both 'NpcSync: our copy .* is not in furniture'
