@@ -56,13 +56,15 @@ step seated
 need host 'mirror $A' 'owned=true' -- the host's game runs the first
 need host 'mirror $B' 'owned=true' -- and the second
 dc host console '$A.cf "Actor.SnapIntoInteraction" $CH' -- set-up: onto the chair
-until host 'mirror $A' 'sitState=3 .*sitsIn=$CH|sitsIn=$CH .*sitState=3' 10 -- set-up: the first settler sits in the host's game
-wait 1
+until host 'mirror $A' 'sitState=3 .*sitsIn=$CH|sitsIn=$CH .*sitState=3' 8 -- set-up: the first settler sits in the host's game
+dc host console '$A.cf "Actor.SnapIntoInteraction" $CH' -- asked again: a settler just made doesn't take the first
+wait 3
 enduntil
 dc host console '$A.tai' -- set-up: and stays
 dc host console '$B.cf "Actor.SnapIntoInteraction" $BH' -- set-up: into the sleeping bag
-until host 'mirror $B' 'sitState=7 .*sitsIn=$BH|sitsIn=$BH .*sitState=7' 10 -- set-up: the second lies in the host's game
-wait 1
+until host 'mirror $B' 'sitState=7 .*sitsIn=$BH|sitsIn=$BH .*sitState=7' 8 -- set-up: the second lies in the host's game
+dc host console '$B.cf "Actor.SnapIntoInteraction" $BH'
+wait 3
 enduntil
 dc host console '$B.tai' -- set-up: and stays
 until vm 'mirror $A' 'seat=00000000/000DF45C .*seatHeld=true .*sitsIn=FF[0-9A-F]{6} ' 15 -- the friend's copy sits, in furniture the friend's game made
