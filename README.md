@@ -1,6 +1,6 @@
 ﻿# F4Multiplayer
 
-Multiplayer mod for Fallout 4, built as an F4SE plugin using [CommonLibF4](https://github.com/libxse/commonlibf4).
+Multiplayer mod for Fallout 4, built as an F4SE plugin using [CommonLibF4](https://github.com/Jolley71717/commonlibf4) (our fork of [Dear-Modding-FO4's](https://github.com/Dear-Modding-FO4/CommonLibF4), itself from [libxse's](https://github.com/libxse/commonlibf4)).
 
 **Status:** alpha. Four players (or more, if the host allows it) share one world, over Steam, or by a typed address on a LAN or VPN. Each player keeps their own save. Friends see each other with their own face, gear and name. NPC AI is shared between games, and enemies can fight any player. Deaths, loot, pickups, doors, locks and side quests are synced, and so is the main story unless the host gives each player their own. See [INSTALL](dist/INSTALL.md) to play and [DESIGN](docs/DESIGN.md) for how it works.
 

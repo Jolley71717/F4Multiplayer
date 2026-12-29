@@ -222,7 +222,7 @@ namespace QuestClassifierGame
 						}
 						RE::BSScript::Variable var;
 						std::vector<Form>      forms;
-						if (Papyrus::detail::GetVariableValue(&a_vm, self, index, var)) {  // by its slot: CommonLibF4 overloads it
+						if (a_vm.GetVariableValue(self, index, var)) {
 							FormsOf(var, forms);
 						}
 						QuestReading::Hold(a_facts.properties, a_facts.split, property, std::move(forms));

@@ -29,8 +29,9 @@ maintainer has looked: that is how malware is spread on GitHub.
 ## Building
 
 You need Visual Studio 2022 (the "Desktop development with C++" workload), Git and
-[xmake](https://xmake.io) 3.0 or newer. Clone with submodules: [CommonLibF4](https://github.com/libxse/commonlibf4)
-lives in `lib/commonlibf4` and has a submodule of its own, so `--recurse-submodules` matters.
+[xmake](https://xmake.io) 3.0 or newer. Clone with submodules: [CommonLibF4](https://github.com/Jolley71717/commonlibf4)
+(our fork of [Dear-Modding-FO4's](https://github.com/Dear-Modding-FO4/CommonLibF4), itself from [libxse's](https://github.com/libxse/commonlibf4))
+lives in `lib/commonlibf4` and has submodules of its own, so `--recurse-submodules` matters.
 
 ```bat
 git clone --recurse-submodules https://github.com/Jolley71717/F4Multiplayer

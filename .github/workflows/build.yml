@@ -129,6 +129,15 @@ jobs:
           cd build/windows/x64/releasedbg
           sha256sum F4Multiplayer.dll F4Multiplayer.pdb | tee F4Multiplayer.sha256 | sed 's/^/BUILD-HASH /'
 
+      - name: Check what F4SE reads of the plugin
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./tools/release-lib.ps1
+          if (-not (Get-Command Assert-VersionBlock -ErrorAction Ignore)) { 'A ref from before this check'; exit 0 }
+          $version = [regex]::Match((Get-Content -Raw xmake.lua), '(?m)^set_version\("([0-9.]+)"\)').Groups[1].Value
+          Assert-VersionBlock build/windows/x64/releasedbg/F4Multiplayer.dll $version
+
       # Every test once, in four parts side by side (tools/tests.sh); tests.log holds the parts one after the other.
       - name: Unit tests
         shell: bash
