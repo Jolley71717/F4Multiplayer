@@ -90,7 +90,7 @@ matching tests. GitHub runs it for every pull request into main and the maintain
 run's summary, and a pull request from this repository's branches gets a comment with it and the change against main.
 
 Anything that touches the game (`src/game`, `src/steam`, the sync classes) can only be tested in a
-game. Say in the pull request whether you ran it with two games (host and joiner) and what you saw;
+game. [docs/TWO-PLAYER-TESTING.md](docs/TWO-PLAYER-TESTING.md) says how to set up two games for it, also with coding agents. Say in the pull request whether you ran it with two games (host and joiner) and what you saw;
 "not tested in a game" is a fine answer, as long as it is said. A fix for something seen in a game
 carries an `Evidence:` trailer in its commit message: what was run, and what a player saw that
 shows the fix holding (`Evidence: two-game test, host in the Concord museum suit seen from the
