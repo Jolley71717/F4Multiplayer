@@ -1115,7 +1115,8 @@ namespace Storage
 
 	void OnTotals(const Protocol::PileTotals& a_totals)
 	{
-		for (const auto& stack : client.OnTotals(a_totals)) {
+		const auto& numbers = WorldSync::Loot().Numbers().Numbers();
+		for (const auto& stack : client.OnTotals(a_totals, numbers.Next(), numbers.Waiting() != 0)) {
 			REX::INFO("Storage: our containers have {} of {:08X} at {:08X} other than the session's count of the shared pile: put right", stack.count, stack.item, stack.container);
 			WorldSync::CorrectStorage({ stack.container, stack.item, stack.count });
 		}

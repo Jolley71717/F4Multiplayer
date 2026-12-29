@@ -1951,6 +1951,9 @@ namespace Sim
 		case MT::kStashRefused:
 			unless(Protocol::DecodeStashRefusal(a_data).has_value());
 			break;
+		case MT::kWorldOrigin:  // what the host's world was made from
+			unless(Protocol::DecodeWorldOrigin(a_data).has_value());
+			break;
 		case MT::kGoodbye:  // the server lets us go
 			unless(Protocol::DecodeGoodbye(a_data).has_value());
 			break;

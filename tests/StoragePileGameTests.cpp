@@ -1031,12 +1031,13 @@ TEST("storage pile: two friends and the host save, load, take, put and leave at 
 		for (auto* game : all) {
 			saves[game].push_back({ game->SaveGame(s.f), 0 });
 		}
-		for (int step = 0; step < 14; ++step) {
+		for (int step = 0; step < 16; ++step) {
 			auto& game = **(all.begin() + next(3));
 			switch (next(8)) {
 			case 0:
 			case 1:
 				if (&game != &s.host) {
+					game.unloaded.clear();  // to look into it they are there
 					game.OpenMenu(s.f, CHEST);
 					SettleAll(s.f, all, static_cast<int>(next(3)));
 					game.CloseMenu(s.f);
@@ -1052,9 +1053,14 @@ TEST("storage pile: two friends and the host save, load, take, put and leave at 
 				break;
 			}
 			case 5:
-				if (&game != &s.host && !game.storage.State().Viewing()) {
+				if (&game != &s.host && !game.storage.State().Viewing() && game.unloaded.empty()) {
 					game.holders[CHEST][WATER] += 1;
 					++found[&game];
+				}
+				break;
+			case 6:  // they walk away from their chest, or back
+				if (&game != &s.host && !game.unloaded.erase(CHEST)) {
+					game.unloaded.insert(CHEST);
 				}
 				break;
 			case 4:
@@ -1079,6 +1085,9 @@ TEST("storage pile: two friends and the host save, load, take, put and leave at 
 			game->Frame(s.f);
 		}
 		SettleAll(s.f, all, 6);
+		s.guest.unloaded.clear();
+		other.unloaded.clear();
+		SettleAll(s.f, all, 2);
 		const auto total = s.Total(WATER) + other.Carried(WATER) + Own(other, WATER);
 		const auto want = 9 + found[&s.guest] + found[&other];
 		if (total != want) {
