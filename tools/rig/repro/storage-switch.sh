@@ -32,6 +32,12 @@ expects() {   # expects <when> <host's Buffout> <friend's own Buffout> <pack>: w
 	say "$1: Buffout host $h, friend's own $v, pack $p; Psycho host $y"
 	[ "$h" = "$2" ] && [ "$v" = "$3" ] && [ "$p" = "$4" ] && [ "$y" = 5 ] || bad "$1: wanted Buffout $2, $3, $4 and Psycho 5, have $h, $v, $p and $y"
 }
+load_save() {   # with mods in, a load from the console asks in a message box: Enter
+	local i; rmark vm load; dc vm focus >/dev/null; dc vm "console load $SAVE" >/dev/null
+	for i in 1 2 3 4 5 6 7 8; do sleep 2; rsince vm load | grep -q "Save: loading " && break; menu_open vm MessageBoxMenu && rkey vm "$VK_ENTER" 60; done
+	rsince vm load | grep -q "Save: loading " || verdict VOID "the friend's load did not begin"
+	sleep 10; wait_for 60 eval "dc vm status | grep -q ingame=true" || verdict VOID "the friend's game did not load its save"
+}
 shut() { rkey vm "$VK_TAB" 100; wait_for 6 eval '! menu_open vm ContainerMenu' || bad "the container menu did not close"; sleep 1; }
 clean() { local w; for w in vm host; do dc $w "storage take $BOX $BUFF 999" >/dev/null; dc $w "storage take $BOX $PSY 999" >/dev/null; dc $w "console player.removeitem $BUFF 999" >/dev/null; dc $w "console player.removeitem $PSY 999" >/dev/null; done; }
 back() { dc host "mpmenu close" >/dev/null; dc host 'rules set sharedStorage off' >/dev/null; sleep 4; clean; }
@@ -54,7 +60,7 @@ wait_for 10 holds vm $PSY 5 || bad "the friend's menu does not show the host's 5
 shut; expects "on" 7 0 3
 
 # ---- a save, then a put, then off with the menu open
-dc vm "console save $SAVE" >/dev/null; sleep 6
+rmark vm save; dc vm "console save $SAVE" >/dev/null; wait_for 25 eval 'rsince vm save | grep -qE "Save: .* written \\("' || verdict VOID "the friend's game wrote no save"; sleep 1
 ropen vm $BOX || verdict VOID "the friend could not open the toolbox again: $OPEN_WHY"
 dc vm "storage put $BOX $BUFF 3" >/dev/null; wait_for 10 holds host $BUFF 10 || bad "the put did not reach the host: $(held host $BUFF)"
 turn Off; told 'shared storage is off' || bad "the friend was not told it is off"
@@ -62,7 +68,7 @@ wait_for 8 eval '! menu_open vm ContainerMenu' || bad "the friend's menu stayed 
 expects "off" 0 10 0
 
 # ---- the save from before the put, with the switch off: the 3 are in the pack again, and nowhere else
-dc vm focus >/dev/null; dc vm "console load $SAVE" >/dev/null; sleep 12; wait_for 60 eval "dc vm status | grep -q ingame=true" || verdict VOID "the friend's game did not load its save"
+load_save
 wait_for 60 eval "dc vm 'net status' | grep -q 'status=joined'" || verdict VOID "the friend did not come back after the load"
 sleep 6; expects "loaded with it off" 0 7 3
 
