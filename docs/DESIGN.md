@@ -3869,7 +3869,7 @@ counts every item across the host's chest and the players' inventories in each s
   - *Which are the pile's.* `kPileMarks` (280), sent before the changes they mark, live and in a world state.
   - *Saves.* Each world keeps its own count of what the pile did in it, by container and item: a friend's, how much of their stash is
     in the pile; the host's, how much of its containers came from it. After every world state the server tells its own count
-    (`kPileTotals`, 286), and the world does what differs, so a save of any age, copied or not, comes right and needs none of the changes
+    (`kPileTotals`, 286, with the change it goes up to: a world loaded since leaves it), and the world does what differs, so a save of any age, copied or not, comes right and needs none of the changes
     it missed. What a friend's world can't give of it (found since that save) it owes: told with the settle (`StorageSettle::debts`, by
     container and item), it comes out of their own share, then out of what is nobody's, never out of another player's; the rest is
     logged, and their next stash pays it. The co-save's storage record, version 4, keeps the stash on its way and the counts

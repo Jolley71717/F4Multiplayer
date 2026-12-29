@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 1 and seed -2425519082086250522 with 4 workers on 12 cores with 2731MB heap and 64MB offheap memory [pid: 76264] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 78 and seed -980230200338127026 with 4 workers on 12 cores with 2731MB heap and 64MB offheap memory [pid: 79102] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/git/F4Multiplayer-storage-pile/specs/tla/PileReplay.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/Sequences.tla
@@ -10,9 +10,9 @@ Semantic processing of module Integers
 Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module PileReplay
-Starting... (2026-12-28 20:48:38)
+Starting... (2026-12-28 21:07:20)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 20:48:38.
+Finished computing initial states: 1 distinct state generated at 2026-12-28 21:07:20.
 Error: Invariant NeverShort is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -73,7 +73,7 @@ State 6: <Next line 46, col 12 to line 46, col 103 of module PileReplay>
    [k |-> "put", w |-> 0, d |-> 1, on |-> TRUE],
    [k |-> "back", w |-> a, d |-> -1, on |-> FALSE] >>
 
-5246 states generated, 4649 distinct states found, 3717 states left on queue.
+4674 states generated, 4130 distinct states found, 3300 states left on queue.
 The depth of the complete state graph search is 8.
 The average outdegree of the complete state graph is 5 (minimum is 3, the maximum 7 and the 95th percentile is 6).
-Finished in 01s at (2026-12-28 20:48:38)
+Finished in 00s at (2026-12-28 21:07:20)

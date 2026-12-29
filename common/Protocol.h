@@ -1646,6 +1646,7 @@ namespace Protocol
 			bool operator==(const Entry&) const = default;
 		};
 		bool               last = true;  // no more of them come
+		std::uint32_t      next = 0;     // the session's changes up to here are in them: a world that isn't there (it loaded since it asked) has another answer coming
 		std::vector<Entry> entries;      // at most MAX_PILE_TOTALS
 
 		bool operator==(const PileTotals&) const = default;
@@ -6476,6 +6477,7 @@ namespace Protocol
 		Writer     w{ MessageType::kPileTotals };
 		const auto count = (std::min)(a_msg.entries.size(), MAX_PILE_TOTALS);
 		w.U8(a_msg.last ? 1 : 0);
+		w.U32(a_msg.next);
 		w.U16(static_cast<std::uint16_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
 			w.U32(a_msg.entries[i].container);
@@ -6490,11 +6492,12 @@ namespace Protocol
 		Reader r{ a_data };
 		r.Type();
 		const auto last = r.U8();
+		const auto next = r.U32();
 		const auto count = r.U16();
 		if (!r.Ok() || last > 1 || count > MAX_PILE_TOTALS) {
 			return std::nullopt;
 		}
-		PileTotals msg{ last == 1, {} };
+		PileTotals msg{ last == 1, next, {} };
 		msg.entries.reserve(count);
 		for (std::uint16_t i = 0; i < count; ++i) {
 			PileTotals::Entry entry;

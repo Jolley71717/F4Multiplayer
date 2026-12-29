@@ -13,6 +13,7 @@
 
    Rules, each with a config that leaves it out:
      "skip"     a world that asked leaves live changes out until its answer: the answer has them.
+     "answer"   what comes for a world loaded away since is not this one's: it waits for its own answer.
      "return"   what was sent and not answered as a world asks, or is saved, is in its stash again.
      "retell"   a share handed over pays what the world owed, in the server's book too.
      "ownpays"  what a world owes comes out of its own player's share, then what is nobody's; the rest is logged, never another's.
@@ -101,7 +102,7 @@ Hears(g) ==
     /\ down[g] # << >>
     /\ LET m == Head(down[g])
            w == f[g]
-           old == m.t = "sync" /\ m.d # w.q  \* the answer to a request before the last one
+           old == Rule("answer") /\ m.t = "sync" /\ m.d # w.q  \* the answer to a request before the last one
            skip == w.asked /\ Rule("skip")
            s == Min(w.sent, m.d)
            v == CASE m.t = "sync" -> IF old THEN w ELSE Synced(w, m)

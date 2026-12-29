@@ -1320,9 +1320,15 @@ namespace StorageView
 		}
 
 		// The session's counts of what the pile's changes did, after a world state: ours does what differs. In the host's game that is
-		// done to the containers: the caller puts it in (LootSync::Loot::Correct), as what is returned says.
-		std::vector<PileStash::Stack> OnTotals(const Protocol::PileTotals& a_totals)
+		// done to the containers: the caller puts it in (LootSync::Loot::Correct), as what is returned says. a_next, a_waiting: how far
+		// the session's changes are in our world, as for OnCaughtUp. An answer to a world we have loaded away since is not ours: a save
+		// with no count would take it for its own, and then have the changes it still lacks on top. The right one is on its way.
+		std::vector<PileStash::Stack> OnTotals(const Protocol::PileTotals& a_totals, std::uint32_t a_next, bool a_waiting)
 		{
+			if (a_totals.next != a_next || a_waiting) {
+				stash.NotOurs();
+				return {};
+			}
 			if (a_totals.last) {
 				BackToStash(stash.NeverNumbered());  // (what was sent before we asked: numbered, it is in the counts)
 			}

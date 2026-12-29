@@ -581,8 +581,8 @@ namespace ProtocolSamples
 		s.push_back({ "Goodbye", Encode(Goodbye{ false }), D(DecodeGoodbye) });
 		s.push_back({ "PileEntry", Encode(PileEntry{ REF_A, 0, 0x0001F276, { { 0, 4 }, { 2, 120 } }, { { 3, 2, 5 }, { 3, 0, 1 } } }), D(DecodePileEntry) });
 		s.push_back({ "PileEntry(what the worlds did)", Encode(PileEntry{ .container = REF_A, .item = 0x0001F276, .storage = false, .out = { { 2, 7 }, { 3, -4 } }, .in = 3, .debts = { { 2, 5, { { 0, 1 }, { 2, 3 } } } } }), D(DecodePileEntry) });
-		s.push_back({ "PileTotals", Encode(PileTotals{ false, { { REF_A, 0x0001F276, 120 }, { REF_A, 0x0000000F, -3 } } }), D(DecodePileTotals) });
-		s.push_back({ "PileTotals(none)", Encode(PileTotals{}), D(DecodePileTotals) });
+		s.push_back({ "PileTotals", Encode(PileTotals{ false, 57, { { REF_A, 0x0001F276, 120 }, { REF_A, 0x0000000F, -3 } } }), D(DecodePileTotals) });
+		s.push_back({ "PileTotals(none)", Encode(PileTotals{ .next = 3 }), D(DecodePileTotals) });
 		s.push_back({ "PileEntry(empty container)", Encode(PileEntry{ REF_A, 0, 0, {}, {} }), D(DecodePileEntry) });
 		s.push_back({ "PileRecords", Encode(std::vector<PileRecord>{ { 40, PileRecord::kPending, 2, 1, { { 2, 6 } }, {} }, { 44, PileRecord::kUndone, 0, 0, {}, { { 0, 1 }, { 3, 2 } } } }), D(DecodePileRecords) });
 		s.push_back({ "StorageSettle(nothing)", Encode(StorageSettle{ 1, 0, 0, {}, {} }), D(DecodeStorageSettle) });

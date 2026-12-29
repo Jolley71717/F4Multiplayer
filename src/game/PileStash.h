@@ -237,6 +237,9 @@ namespace StorageView
 			return out;
 		}
 
+		// The counts that come are for a world we no longer have.
+		void NotOurs() { told.clear(); }
+
 		// The session's log goes on from a_next, without what we have from there on (its host's game quit before saving it). (What
 		// our world did there the session's counts, which come next, undo.)
 		void Rewound(std::uint32_t a_next)

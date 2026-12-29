@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 44 and seed -5509808453058507901 with 4 workers on 12 cores with 2731MB heap and 64MB offheap memory [pid: 75670] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 72 and seed -3875261207179363456 with 4 workers on 12 cores with 2731MB heap and 64MB offheap memory [pid: 78975] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/git/F4Multiplayer-storage-pile/specs/tla/PileBalance.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/Sequences.tla
@@ -10,15 +10,15 @@ Semantic processing of module Integers
 Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module PileBalance
-Starting... (2026-12-28 20:48:01)
+Starting... (2026-12-28 21:06:47)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 20:48:01.
+Finished computing initial states: 1 distinct state generated at 2026-12-28 21:06:47.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
   calculated (optimistic):  val = 2.7E-9
-  based on the actual fingerprints:  val = 7.9E-9
+  based on the actual fingerprints:  val = 5.9E-10
 503605 states generated, 133290 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 25.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 7 and the 95th percentile is 3).
-Finished in 02s at (2026-12-28 20:48:03)
+Finished in 03s at (2026-12-28 21:06:49)

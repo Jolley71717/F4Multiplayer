@@ -4287,6 +4287,10 @@ host's chest what the server says (`ChestTrue`), each world's count the server's
 (`SharesFit`), nobody paying for another's save (`OwnPays`), and each friend's things in their world or their share (`Whole`). Its rules,
 each with a config that leaves it out and fails:
 
+- **answer** (`NoAnswer`): the counts of a world that was loaded away since are not this one's. A friend rejoins and loads an older
+  save before the answer is read: without this that save, which has no count, takes the answer's for its own, and then has the changes
+  it lacks on top. The counts say up to which change they go, and a world that isn't there leaves them. (Found by the random test
+  below: the model numbered its answers from the start, the code's message did not.)
 - **return** (`NoReturn`): a stash sent and not answered as a world asks for the session, or is saved, is in its stash again.
 - **ownpays** (`NoOwnPays`): what a world owes comes from its own player's share, then from nobody's. The rest is logged.
 - **later** (`NoLater`): what was only logged is paid by that player's next stash. Found by the case with two friends: an item is

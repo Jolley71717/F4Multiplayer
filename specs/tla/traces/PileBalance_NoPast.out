@@ -1,5 +1,5 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 0 and seed -1331731138867411821 with 4 workers on 12 cores with 2731MB heap and 64MB offheap memory [pid: 76030] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 3 and seed 1762522514792630274 with 4 workers on 12 cores with 2731MB heap and 64MB offheap memory [pid: 79082] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/git/F4Multiplayer-storage-pile/specs/tla/PileBalance.tla
 Parsing file /tmp/Integers.tla
 Parsing file /tmp/Sequences.tla
@@ -10,9 +10,9 @@ Semantic processing of module Integers
 Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module PileBalance
-Starting... (2026-12-28 20:48:20)
+Starting... (2026-12-28 21:07:07)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 20:48:20.
+Finished computing initial states: 1 distinct state generated at 2026-12-28 21:07:07.
 Error: Invariant NoLoss is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -58,7 +58,7 @@ State 1: <Initial predicate>
           was |-> 0,
           ground |-> 0 ] } )
 
-State 2: <Merge line 94, col 5 to line 98, col 72 of module PileBalance>
+State 2: <Merge line 95, col 5 to line 99, col 72 of module PileBalance>
 /\ srv = [ q |-> (a :> 0),
   out |-> (a :> 0),
   made |-> (a :> 0),
@@ -101,7 +101,7 @@ State 2: <Merge line 94, col 5 to line 98, col 72 of module PileBalance>
           was |-> 0,
           ground |-> 0 ] } )
 
-State 3: <Reads line 150, col 5 to line 169, col 60 of module PileBalance>
+State 3: <Reads line 151, col 5 to line 170, col 60 of module PileBalance>
 /\ srv = [ q |-> (a :> 0),
   out |-> (a :> 1),
   made |-> (a :> 0),
@@ -144,7 +144,7 @@ State 3: <Reads line 150, col 5 to line 169, col 60 of module PileBalance>
           was |-> 0,
           ground |-> 0 ] } )
 
-State 4: <Hears line 101, col 5 to line 115, col 69 of module PileBalance>
+State 4: <Hears line 102, col 5 to line 116, col 69 of module PileBalance>
 /\ srv = [ q |-> (a :> 0),
   out |-> (a :> 1),
   made |-> (a :> 0),
@@ -187,7 +187,7 @@ State 4: <Hears line 101, col 5 to line 115, col 69 of module PileBalance>
           was |-> 0,
           ground |-> 0 ] } )
 
-State 5: <Save line 121, col 5 to line 129, col 72 of module PileBalance>
+State 5: <Save line 122, col 5 to line 130, col 72 of module PileBalance>
 /\ srv = [ q |-> (a :> 0),
   out |-> (a :> 1),
   made |-> (a :> 0),
@@ -236,7 +236,7 @@ State 5: <Save line 121, col 5 to line 129, col 72 of module PileBalance>
           was |-> 0,
           ground |-> 0 ] } )
 
-State 6: <Load line 131, col 5 to line 136, col 67 of module PileBalance>
+State 6: <Load line 132, col 5 to line 137, col 67 of module PileBalance>
 /\ srv = [ q |-> (a :> 0),
   out |-> (a :> 1),
   made |-> (a :> 0),
@@ -285,7 +285,7 @@ State 6: <Load line 131, col 5 to line 136, col 67 of module PileBalance>
           was |-> 0,
           ground |-> 0 ] } )
 
-State 7: <Reads line 150, col 5 to line 169, col 60 of module PileBalance>
+State 7: <Reads line 151, col 5 to line 170, col 60 of module PileBalance>
 /\ srv = [ q |-> (a :> 1),
   out |-> (a :> 1),
   made |-> (a :> 0),
@@ -334,7 +334,7 @@ State 7: <Reads line 150, col 5 to line 169, col 60 of module PileBalance>
           was |-> 0,
           ground |-> 0 ] } )
 
-State 8: <Hears line 101, col 5 to line 115, col 69 of module PileBalance>
+State 8: <Hears line 102, col 5 to line 116, col 69 of module PileBalance>
 /\ srv = [ q |-> (a :> 1),
   out |-> (a :> 1),
   made |-> (a :> 0),
@@ -383,7 +383,7 @@ State 8: <Hears line 101, col 5 to line 115, col 69 of module PileBalance>
           was |-> 0,
           ground |-> 0 ] } )
 
-State 9: <Reads line 150, col 5 to line 169, col 60 of module PileBalance>
+State 9: <Reads line 151, col 5 to line 170, col 60 of module PileBalance>
 /\ srv = [ q |-> (a :> 1),
   out |-> (a :> 1),
   made |-> (a :> 1),
@@ -432,7 +432,7 @@ State 9: <Reads line 150, col 5 to line 169, col 60 of module PileBalance>
           was |-> 0,
           ground |-> 0 ] } )
 
-State 10: <HostHears line 213, col 5 to line 223, col 67 of module PileBalance>
+State 10: <HostHears line 214, col 5 to line 224, col 67 of module PileBalance>
 /\ srv = [ q |-> (a :> 1),
   out |-> (a :> 1),
   made |-> (a :> 1),
@@ -481,7 +481,7 @@ State 10: <HostHears line 213, col 5 to line 223, col 67 of module PileBalance>
           was |-> 0,
           ground |-> 0 ] } )
 
-State 11: <HostHears line 213, col 5 to line 223, col 67 of module PileBalance>
+State 11: <HostHears line 214, col 5 to line 224, col 67 of module PileBalance>
 /\ srv = [ q |-> (a :> 1),
   out |-> (a :> 1),
   made |-> (a :> 1),
@@ -533,4 +533,4 @@ State 11: <HostHears line 213, col 5 to line 223, col 67 of module PileBalance>
 669 states generated, 318 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 15.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 4 and the 95th percentile is 3).
-Finished in 00s at (2026-12-28 20:48:20)
+Finished in 00s at (2026-12-28 21:07:07)

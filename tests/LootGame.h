@@ -289,7 +289,7 @@ namespace LootTest
 					}
 				} else if (IsType(packet, MT::kPileTotals)) {
 					if (const auto msg = Protocol::DecodePileTotals(packet)) {
-						for (const auto& stack : storage.OnTotals(*msg)) {
+						for (const auto& stack : storage.OnTotals(*msg, loot.Numbers().Numbers().Next(), loot.Numbers().Numbers().Waiting() != 0)) {
 							loot.Correct({ stack.container, stack.item, stack.count }, *this);
 						}
 					}
