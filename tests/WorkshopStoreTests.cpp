@@ -187,3 +187,35 @@ TEST("workshop store: a saved session comes back split by kind, past the caps, b
 	store.Clear();
 	CHECK(store.Size() == 0);
 }
+
+// A gift's container (Protocol::DroppedItem's holder and holderBuilder): a built piece stands while it is kept as built,
+// a piece of the world while nobody scrapped it.
+TEST("workshop store: a gift's container stands while its piece is kept, and goes with a scrap or a lost report")
+{
+	WorkshopStore store{ 100, 100 };
+	constexpr std::uint32_t PIECE = 0xFF000800;
+	constexpr std::uint32_t CHEST = 0x0001D9F6;
+	CHECK(!store.HolderStands(PIECE, ALICE));  // never kept
+	store.Report(Item(ALICE, PIECE));
+	CHECK(store.HolderStands(PIECE, ALICE));
+	CHECK(!store.HolderStands(PIECE, BOB));    // the same id, another builder's: no such piece
+	store.Report(Item(ALICE, PIECE, Protocol::WorkshopOp::kPlaced, 50.0f));  // moved
+	CHECK(store.HolderStands(PIECE, ALICE));
+	store.Report(Scrap(ALICE, PIECE));
+	CHECK(!store.HolderStands(PIECE, ALICE));
+
+	// Lost from its builder's world (a save from before it was built): gone for everyone, until found again.
+	auto lost = Item(ALICE, PIECE + 1);
+	lost.character = 7;
+	store.Report(lost);
+	CHECK(store.HolderStands(PIECE + 1, ALICE));
+	CHECK(store.Gone(lost, 7));
+	CHECK(!store.HolderStands(PIECE + 1, ALICE));
+	store.Report(lost);
+	CHECK(store.HolderStands(PIECE + 1, ALICE));
+
+	// A plugin's container stands until a player scraps it as a piece of the world (whoever scrapped it).
+	CHECK(store.HolderStands(CHEST, 0));
+	store.Report(Scrap(BOB, CHEST));
+	CHECK(!store.HolderStands(CHEST, 0));
+}

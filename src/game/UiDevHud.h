@@ -2,7 +2,7 @@
 
 #include <string>
 
-// The developer HUD (bDeveloperHud, a row in the menu's settings): live numbers at the top right of the screen while a
+// The developer HUD (bDeveloperHud, a row of the menu's About page, and F11): live numbers at the top right of the screen while a
 // game is loaded. A menu of the game's UI (F4MPDevHud) with a movie of ours (ui/DevHud), which doesn't pause the game, take
 // input or show a cursor. The numbers are gathered on the main thread and written to the movie in the menu's own update.
 namespace UiDevHud

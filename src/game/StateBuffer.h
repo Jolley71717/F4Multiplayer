@@ -63,6 +63,7 @@ namespace StateBuffer
 	constexpr float EXTRAPOLATE_FROM = 10.0f;     // units/second: the newest state says they stand (MoveSync::STOP): not carried on
 	constexpr float CORRECTION = 0.1f;            // seconds: the time constant a correction is eased out with
 	constexpr float SNAP_DISTANCE = 256.0f;       // units: a correction further than this is a jump (setpos, a fast stride): taken at once
+	static_assert(SNAP_DISTANCE == MotionPath::JUMP, "a jump is one distance for the correction, the drawn state and the path");
 
 	struct Snapshot
 	{
@@ -87,6 +88,19 @@ namespace StateBuffer
 		// Where it is from now on, for the engine's update of the stand-in, which may come before or after our next frame's
 		// work (MotionPath.h): here now, then each newer state a delay after its stamp.
 		MotionPath::Path      path;
+
+		// That path for a stand-in drawn at a_x, a_y, a_z now, not at `state`: pushed off our own spot (StandInSpace), or in
+		// another bird of the same flight, tens of thousands of units from theirs (Rides::SpotInAnother).
+		[[nodiscard]] MotionPath::Path PathFrom(float a_x, float a_y, float a_z) const
+		{
+			auto out = path;
+			for (std::uint8_t i = 0; i < out.count; ++i) {
+				out.points[i].x += a_x - state.x;
+				out.points[i].y += a_y - state.y;
+				out.points[i].z += a_z - state.z;
+			}
+			return out;
+		}
 	};
 
 	inline float LerpAngle(float a_from, float a_to, float a_t)
@@ -181,7 +195,12 @@ namespace StateBuffer
 		{
 			const bool drawing = framed != Clock::time_point{} && a_now - framed <= std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(SLEW_FRAME_LIMIT));
 			const auto after = a_before && drawing ? Sample(a_now) : std::nullopt;
-			if (!after || a_before->state.cell != after->state.cell || a_before->state.worldspace != after->state.worldspace) {
+			// Nor when the state that came is a jump from the one before it (MotionPath::JUMP): the drawn state waits at the
+			// one before and goes there at its time, and nothing of the jump is eased.
+			const auto n = snapshots.size();
+			const bool jumped = n >= 2 && MotionPath::Jumps(snapshots[n - 2].state.x, snapshots[n - 2].state.y, snapshots[n - 2].state.z, snapshots[n - 1].state.x,
+											  snapshots[n - 1].state.y, snapshots[n - 1].state.z);
+			if (!after || jumped || a_before->state.cell != after->state.cell || a_before->state.worldspace != after->state.worldspace) {
 				correction = {};
 				return;
 			}
@@ -348,8 +367,9 @@ namespace StateBuffer
 				const auto ahead = MotionPath::Ahead({ a_now, a_state.x, a_state.y, a_state.z, a_state.heading }, a_state.cell, a_state.worldspace, snaps, a_next, behind, &Snapshot::stamp);
 				// From the state before too, when there is one in this space: the engine places the stand-in at the time of
 				// its frame (FrameClock.h), which can be a little before this moment, and there it is on the way from that
-				// state, not standing where this moment has it.
-				if (a_next > 0 && a_next <= snaps.size() && snaps[a_next - 1].state.cell == a_state.cell && snaps[a_next - 1].state.worldspace == a_state.worldspace) {
+				// state, not standing where this moment has it. Not from across a jump (MotionPath::JUMP).
+				if (a_next > 0 && a_next <= snaps.size() && snaps[a_next - 1].state.cell == a_state.cell && snaps[a_next - 1].state.worldspace == a_state.worldspace &&
+					!MotionPath::Jumps(snaps[a_next - 1].state.x, snaps[a_next - 1].state.y, snaps[a_next - 1].state.z, a_state.x, a_state.y, a_state.z)) {
 					const auto& before = snaps[a_next - 1];
 					out.path.Add({ before.stamp + behind, before.state.x, before.state.y, before.state.z, before.state.heading });
 				}
@@ -375,6 +395,12 @@ namespace StateBuffer
 				if (a.state.cell != b.state.cell || a.state.worldspace != b.state.worldspace) {
 					return sampled(b.state, b.state.heading, i, static_cast<float>(b.state.pitch));
 				}
+				// Nor across a jump in one space (a travel, a teleport: MotionPath::JUMP): drawn where it was until the time of
+				// the state past it, then there (its path, from here, ends at the jump: MotionPath::Ahead). Blended, it was
+				// drawn through the ground at thousands of units a second over the gap between the two stamps.
+				if (MotionPath::Jumps(a.state.x, a.state.y, a.state.z, b.state.x, b.state.y, b.state.z)) {
+					return sampled(a.state, a.state.heading, i, static_cast<float>(a.state.pitch));
+				}
 
 				const float span = std::chrono::duration<float>(b.stamp - a.stamp).count();
 				const float t = span > 0.0f ? std::chrono::duration<float>(renderTime - a.stamp).count() / span : 1.0f;
@@ -384,6 +410,12 @@ namespace StateBuffer
 				out.y = std::lerp(a.state.y, b.state.y, t);
 				out.z = std::lerp(a.state.z, b.state.z, t);
 				out.heading = LerpAngle(a.state.heading, b.state.heading, t);
+				// On the same thing in both (PlatformRide): their place on it blends too; else the newer one's.
+				if (a.state.platform == b.state.platform && a.state.platformNode == b.state.platformNode) {
+					out.px = std::lerp(a.state.px, b.state.px, t);
+					out.py = std::lerp(a.state.py, b.state.py, t);
+					out.pz = std::lerp(a.state.pz, b.state.pz, t);
+				}
 
 				const float dx = b.state.x - a.state.x;
 				const float dy = b.state.y - a.state.y;

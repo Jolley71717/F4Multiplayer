@@ -25,7 +25,7 @@
 // but its builder. So, as power is mirrored:
 //
 // - The builder's game sends what each of its own pieces counts for in its settlement (Reporter): pieces it built (made at
-//   runtime), linked to one of its workbenches, as its game counts them.
+//   runtime), linked to one of its workbenches, as its game counts them (Worth).
 // - A friend's game keeps that per (builder, piece) (Tally), sums it over the copies it has of those pieces for each of
 //   its workbenches (a piece both saves hold, of which it made no copy, already counts there), and puts the sums on the
 //   workbench as a modifier of its actor values (Applier): never by linking a copy.
@@ -69,6 +69,41 @@ namespace ResourceMirror
 			value = std::isfinite(value) && value >= EPSILON ? (std::min)(value, Protocol::MAX_RESOURCE_PIECE[k]) : 0.0f;
 		}
 		return a_values;
+	}
+
+	// The kinds a piece counts for only while it can produce (the engine's CanProduceForWorkshop: powered, whole, and with
+	// a living owner if it needs a worker). Not beds. The recount puts every linked bed in the workbench's base value,
+	// slept in or not, and a settlement's beds are read from that base alone (the Pip-Boy, the daily update, Sanctuary's
+	// "Build beds" goal). So a bed counts by its base value, whoever is or isn't assigned to it.
+	inline constexpr std::array<bool, KINDS> NEEDS_PRODUCE{ true, true, true, false, true, true };
+
+	// One of our pieces as the engine reads it.
+	struct Piece
+	{
+		Values now{};             // its values with their modifiers
+		Values base{};            // their base alone
+		bool   produces = false;  // it can produce now
+	};
+
+	// What the piece counts for in a friend's game, as our own workbench counts it.
+	[[nodiscard]] inline Values Worth(const Piece& a_piece)
+	{
+		Values out{};
+		for (std::size_t k = 0; k < KINDS; ++k) {
+			if (!NEEDS_PRODUCE[k]) {
+				out[k] = a_piece.base[k];
+			} else if (a_piece.produces) {
+				out[k] = a_piece.now[k];
+			}
+		}
+		return Clean(out);
+	}
+
+	// Whether it could count for something, now or once it can produce: one to look at from here on.
+	[[nodiscard]] inline bool MayCount(Piece a_piece)
+	{
+		a_piece.produces = true;
+		return Any(Worth(a_piece));
 	}
 
 	// The most a workbench holds of friends' pieces of each kind, from one friend and from all of them: past what any honest
@@ -332,7 +367,7 @@ namespace ResourceMirror
 
 	// The kinds put on a workbench. Not beds: the Pip-Boy shows a settlement's beds, and its daily update counts them, by
 	// the value's base alone, which the game's recount sets (WorkshopResources.h). A modifier on beds would count as
-	// sheltered beds a settlement doesn't have. The builder's game still sends them.
+	// sheltered beds a settlement doesn't have. The builder's game still sends them, for the settlement goals (GoalCounts.h).
 	inline constexpr std::array<bool, KINDS> APPLIED{ true, true, true, false, true, true };
 
 	inline constexpr auto APPLY_EVERY = 1s;  // how often the totals are put on the workbenches

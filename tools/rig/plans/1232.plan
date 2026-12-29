@@ -1,0 +1,25 @@
+# 1232.plan: PR #1232, creatures' kill moves on players. Run on the Intel PC:
+#     bash tools/rig/runplan.sh tools/rig/plans/1232.plan --build --pr 1232
+# About 9 minutes, one pass. Stop at a kill without a down: send the logs, no repeat.
+#
+# CLAIM    A creature whose blow would put a friend down may do it with a kill move; the friend goes down as it ends and can be helped up. One the
+#          friend's own game refuses is let go at once and the creature fights on.
+# COVERS   The engine's own choice of a move for a player's stand-in, the refusal, the kill kept to the move's end, the down after it.
+# The engine kill runs on the friend at every down and the mod turns it into one, so a trace of it says nothing here.
+# HAPPENED The host's own lines that it began a kill move and that one was refused; the VM's own line that the move is over.
+# ELSE     A plain hit could put the player down: the line of the move's end must come first.
+# OTHER WAY The same code; a move on the host's own player is not run here.
+# BACK     The creatures are removed, the VM's resistances and health put back. Nothing is saved.
+# Not covered: a save or a load during a move, the setting off, a game alone, power armor, a third player watching.
+
+title  a kill move of a creature puts a friend down as it ends, and a refused one lets go
+cell   SanctuaryExt
+restore latest
+
+step kills
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/creature-kills.sh
+expect exit 0 -- one refused and fought on, one played to its end, the down within 2 s of it, helped up once
+report host 'CreatureKills: '
+report vm 'CreatureKills: '
+need vm 'net status' 'status=joined'

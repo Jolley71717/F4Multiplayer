@@ -11,18 +11,20 @@
 // The session's rules, as the game's ini sets them when it hosts (dist/F4Multiplayer.ini): --no-revive (bRevive = false),
 // --bleed-out (iBleedOutSeconds), --revive-seconds (fReviveSeconds), --revive-health (iReviveHealth), --max-revives
 // (iMaxRevives), --revive-window (iReviveWindowMinutes), --revive-cooldown (iReviveCooldownSeconds), --revive-out-of-combat
-// (bReviveOutOfCombat), --downed-crawl (bDownedCrawl), --slow-vats (bRealTimeVats = false), --group-vats SPEED
+// (bReviveOutOfCombat), --downed-crawl (bDownedCrawl), --no-group-restart (bGroupRestart = false), --slow-vats (bRealTimeVats = false), --group-vats SPEED
 // (bGroupVatsSlowdown with fGroupVatsSpeed: while anyone is in VATS, every game runs at SPEED, 0.05 to under 1; off
 // unless given), --share-guest-builds
-// (bShareGuestBuilds; with no host game, every player is a guest), --container-gifts
-// (bContainerGifts: a weapon or armor put in a container is given to whoever takes it first), --save-on-down (bSaveOnDown),
+// (bShareGuestBuilds; with no host game, every player is a guest), --no-container-gifts (bContainerGifts = false: a weapon
+// or armor put in a container stays in its player's own copy of it; on unless given, and --container-gifts still says
+// so), --no-shared-radio (bSharedRadio = false: every game plays its own radio), --save-on-down (bSaveOnDown),
 // --npc-level average|highest|host|own (sNpcLevel: the level every game rolls leveled NPCs at, docs/SHARED-ROLLS.md),
 // --legendary-difficulty average|host|own (sLegendaryDifficulty: whose difficulty's legendary chance they roll with;
-// with no host game, host is the average), --safe-quests (sQuests = safe: with the story shared, more quests are shared,
-// src/game/QuestFilter.h SAFE), --catch-up-xp PERCENT (iCatchUpXp: a player below the players' average level earns
+// with no host game, host is the average), --story-quests (sQuests = story: with the story shared, the story's quests
+// only, not the ones src/game/QuestFilter.h SAFE holds; --safe-quests, the default now, is still taken), --catch-up-xp PERCENT (iCatchUpXp: a player below the players' average level earns
 // that much more kill XP per level behind, common/CatchUpXp.h; 10 unless given), --group-difficulty PERCENT
 // (iGroupDifficulty: enemies that much tougher per player beyond the first, common/GroupDifficulty.h; 0 unless given),
-// --per-player-loot (bPerPlayerLoot: every player loots chests, corpses and loose items on their own).
+// --per-player-loot (bPerPlayerLoot: every player loots chests, corpses and loose items on their own),
+// --no-creature-kill-moves (bCreatureKillMoves off: no creature's kill move plays on a player).
 // --ban-file: where the bans are kept, so they outlive the server; without it they last until it stops.
 // While it runs, the console takes the host controls (Server::Console): help, players, kick <n>, ban <n>, bans,
 // unban <n | ~alias | all>, password <text> (password - removes it), lock, unlock, allowed, allow <address | range | all> and
@@ -125,6 +127,8 @@ int main(int argc, char* argv[])
 			options.rules.reviveOutsideCombat = true;
 		} else if (arg == "--downed-crawl") {
 			options.rules.downedCrawl = true;
+		} else if (arg == "--no-group-restart") {
+			options.rules.groupRestart = false;
 		} else if (arg == "--slow-vats") {
 			options.rules.realTimeVats = false;
 		} else if (float speed = 0.0f; arg == "--group-vats" && hasValue && ParseNumber(argv[i + 1], speed) && speed >= Protocol::MIN_GROUP_VATS_SPEED && speed < 1.0f) {
@@ -133,11 +137,17 @@ int main(int argc, char* argv[])
 		} else if (arg == "--share-guest-builds") {
 			options.rules.shareGuestBuilds = true;
 		} else if (arg == "--container-gifts") {
-			options.rules.containerGifts = true;
+			options.rules.containerGifts = true;  // the default since 0.30.0
+		} else if (arg == "--no-container-gifts") {
+			options.rules.containerGifts = false;
+		} else if (arg == "--no-shared-radio") {
+			options.sharedRadio = false;
 		} else if (arg == "--save-on-down") {
 			options.rules.saveOnDown = true;
 		} else if (arg == "--per-player-loot") {
 			options.rules.perPlayerLoot = true;
+		} else if (arg == "--no-creature-kill-moves") {
+			options.rules.creatureKillMoves = false;
 		} else if (const auto rule = hasValue ? SessionLevel::Parse(argv[i + 1]) : std::nullopt; arg == "--npc-level" && rule) {
 			options.rules.npcLevel = *rule;
 			++i;
@@ -146,11 +156,13 @@ int main(int argc, char* argv[])
 			++i;
 		} else if (arg == "--safe-quests") {
 			options.rules.quests = Protocol::QuestRule::kSafe;
+		} else if (arg == "--story-quests") {
+			options.rules.quests = Protocol::QuestRule::kStory;
 		} else if (unsigned percent = 0; arg == "--catch-up-xp" && hasValue && ParseNumber(argv[i + 1], percent) && percent <= Protocol::SessionRules::MAX_CATCH_UP_XP) {
 			options.rules.catchUpXp = static_cast<std::uint8_t>(percent);
 			++i;
-		} else if (unsigned percent = 0; arg == "--group-difficulty" && hasValue && ParseNumber(argv[i + 1], percent) && percent <= Protocol::SessionRules::MAX_GROUP_DIFFICULTY) {
-			options.rules.groupDifficulty = static_cast<std::uint8_t>(percent);
+		} else if (unsigned groupPercent = 0; arg == "--group-difficulty" && hasValue && ParseNumber(argv[i + 1], groupPercent) && groupPercent <= Protocol::SessionRules::MAX_GROUP_DIFFICULTY) {
+			options.rules.groupDifficulty = static_cast<std::uint8_t>(groupPercent);
 			++i;
 		} else if (arg == "--ban-file" && hasValue) {
 			options.banFile = argv[++i];
@@ -168,9 +180,9 @@ int main(int argc, char* argv[])
 		} else {
 			std::cerr << "usage: F4MPServer [--port N] [--max-players N] [--password X] [--friendly-fire] [--own-story] [--session-file PATH] [--ban-file PATH] [--loopback-only] [--max-world-entries N] [--max-share N]\n"
 						 "                  [--no-revive] [--bleed-out SECONDS] [--revive-seconds SECONDS] [--revive-health PERCENT] [--max-revives N]\n"
-						 "                  [--revive-window MINUTES] [--revive-cooldown SECONDS] [--revive-out-of-combat] [--downed-crawl] [--slow-vats] [--group-vats SPEED]\n"
-						 "                  [--share-guest-builds] [--container-gifts] [--save-on-down] [--npc-level RULE] [--legendary-difficulty RULE] [--safe-quests]\n"
-						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT] [--per-player-loot] [--allowed-addresses LIST]\n";
+						 "                  [--revive-window MINUTES] [--revive-cooldown SECONDS] [--revive-out-of-combat] [--downed-crawl] [--no-group-restart] [--slow-vats] [--group-vats SPEED]\n"
+						 "                  [--share-guest-builds] [--container-gifts] [--no-shared-radio] [--save-on-down] [--npc-level RULE] [--legendary-difficulty RULE] [--story-quests]\n"
+						 "                  [--catch-up-xp PERCENT] [--group-difficulty PERCENT] [--per-player-loot] [--no-creature-kill-moves] [--allowed-addresses LIST]\n";
 			return 2;
 		}
 	}

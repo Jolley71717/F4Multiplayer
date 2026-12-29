@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 
 // A dev-channel watch of the player's activate presses, for a crafting bench's lost taps (GitHub #816). After a first
@@ -24,6 +25,9 @@ namespace ActivateWatch
 
 	// What the crosshair is on, as the activate handler reads it: a form id, "none", or "nodata" before a game is loaded.
 	std::string CrosshairRef();
+
+	// The same as the reference: null when the crosshair is on nothing, nullopt before a game is loaded. Main thread.
+	std::optional<RE::NiPointer<RE::TESObjectREFR>> CrosshairTarget();
 
 	// Dev channel: log for a_seconds (1 to 60), at most 400 lines. Returns what it did.
 	std::string Arm(int a_seconds);

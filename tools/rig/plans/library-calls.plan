@@ -1,0 +1,104 @@
+# library-calls.plan: the calls into the game's script machine that the plugin makes by CommonLibF4's own names since pull request 1372
+# (by slot number before): each lands in the game's own function.
+#
+# CLAIM    A friend's press on the host's radio sets its station, a job a friend gives reaches the host's settler, and the quest
+#          classifier reads the quests' scripts, as before the change of library.
+# COVERS   DispatchMethodCall (the radio, the job, the quests' method calls), GetVariableValue (the classifier's property read) and
+#          DispatchStaticCall (dev scriptping). Not covered: CreateObject (npc-seats.plan runs it, seating a copy) and CreateStruct
+#          (only for LooksMenu's overlays, which the rig does not have on).
+# ENGINE   VM_DispatchMethodCall (+211D030, ID 2315168), the game's own function in slot 0x2D of its script machine's table.
+# SCENE    Both joined at Sanctuary, made the host's by console. A recruitment beacon, which is a built radio, made there by the
+#          engine's own steps (dev wsreport place, wsfinish), on, with the friend's copy of it.
+# HAPPENED The friend's own game says it sent the press; the host's log names the presser and the station set.
+# CHECK    The radio's own script variable follows, and the engine's function was called on the host's main thread each time.
+# ELSE     Another method call in the same moment: so the trace is cleared right before each press, and the script variable, which only
+#          this press sets, is read as well.
+# BREAK    Not shown on a broken build: a call into the wrong slot crashes the game (2026-11-04).
+# OTHER WAY The host's press on its own radio is the game's own script and runs none of our calls.
+# BACK     Nothing is saved on the host. The friend's save is a throwaway one.
+
+title  The script machine calls after the change of library: radio, settler job, quest classifier
+pr     1372
+cell   SanctuaryExt
+restore latest
+hostini bQuestClassifierShadow true
+timeline both 'WorkshopSync: (our player pressed|player [0-9]+.s press on our)'
+
+step classifier
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host questverdicts run
+expect reply 'judging' -- the switch is on and it starts
+waitfor host 'QuestClassifier: the masters against the hand tables: [0-9]+ stages' 150
+expect host has 'QuestClassifier: [1-9][0-9]* of [0-9]+ quests have scripts bound; [1-9][0-9][0-9]+ have stage fragments' -- the game's fragment table is read
+expect host has 'the masters against the hand tables: .*kMoves 1[5-9][0-9] both, ' -- as many of the hand rows found as in the lane's runs
+expect host has 'the masters against the hand tables: .*HOSTILE rows [2-9][0-9][0-9] both, '
+expect host none 'QuestClassifier: .*(stopped at the time budget|it kept growing)'
+
+step build
+dc host console '000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1' -- set-up: Sanctuary the host's
+wait 3
+dc host workshop enter 000250FE -- set-up: opened once, so its workshop data is made
+expect reply 'entering at 000250FE'
+until host 'workshop' 'menu=true' 25
+wait 1
+enduntil
+wait 3
+dc host menu MessageBoxMenu hide -- a first-time workshop message, if one is up
+dc host workshop exit
+until host 'workshop' 'menu=false' 15
+wait 1
+enduntil
+walkrel host host 300 90
+set R host 'wsreport place 0002A193 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $R 000250FE' '^finished' 10 -- the beacon is built
+wait 1
+enduntil
+walkrel vm host 300 180 300 soft -- the friend near it
+until vm 'wsuse copy $R' 'copy=[0-9A-F]{8}' 20 -- the friend has a copy
+wait 2
+enduntil
+set RC vm 'wsuse copy $R' 'copy=([0-9A-F]{8})'
+
+step radio
+dc host enginetrace on VM_DispatchMethodCall,f4mp_frame
+need host 'enginetrace status' ' refused=0 ' -- scene: every probe went in
+walkto vm $RC 0.8 120 60
+dc vm pad stick l 0 0 300 -- the press a pad starts with is lost
+wait 2
+dc host enginetrace clear
+press vm $RC pad button a -- the friend's press on their copy: off
+waitfor host 'WorkshopSync: player [0-9]+.s press on our radio $R, its station set off' 15
+dc host scriptvars $R WorkshopObjectScript bRadioOn
+expect reply 'bRadioOn=false'
+wait 4
+press vm $RC pad button a -- and on again
+waitfor host 'WorkshopSync: player [0-9]+.s press on our radio $R, its station set on' 15
+dc host scriptvars $R WorkshopObjectScript bRadioOn
+expect reply 'bRadioOn=true'
+dc host enginetrace off
+dc host enginetrace dump
+expect vm has 'WorkshopSync: our player pressed $RC, a copy of [0-9A-F]{8}.s $R ' -- happened: the friend's game sent the press
+expect host has 'EngineTrace: VM_DispatchMethodCall on calls=([2-9]|[1-9][0-9]+) main=([2-9]|[1-9][0-9]+)' -- check: the game's own function, on the main thread, for each press
+dc vm pad unplug
+
+step statics
+dc host scriptping 5 250 -- five calls of the static Utility.GetCurrentRealTime, each answered by the script machine
+wait 4
+dc host scriptping status
+expect reply 'sent=5 answered=5 cancelled=0' -- check: DispatchStaticCall lands in its own function
+
+step job
+dc host enginetrace on ExtraDataList_SetOwner,VM_DispatchMethodCall,f4mp_frame
+dc host enginetrace ring VM_DispatchMethodCall,f4mp_frame
+dc host enginetrace only 0001CA7D
+dc host enginetrace clear
+run repro/settler-assign.sh applied
+expect exit 0 -- the friend gives the host's settler a bed with the real Command and Assign keys, and the host's game assigns it
+dc host enginetrace off
+dc host enginetrace dump
+expect host has 'EngineTrace: ExtraDataList_SetOwner on calls=[12] ' -- the settler was made the owner
+expect host has 'EngineTrace: VM_DispatchMethodCall on calls=[1-9][0-9]* main=[1-9]' -- and the settler's timer was called
+
+final
+expect host none 'EngineTrace: [A-Za-z0-9_]+ refused:'
+expect host none 'MainThread: .* ran off the main thread'

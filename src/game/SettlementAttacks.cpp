@@ -494,10 +494,10 @@ namespace SettlementAttacks
 			}
 		}
 
-		// Whether the host's attackers (our copies of friends' NPCs) stand at the settlement here, lately.
+		// Whether the host's attackers stand at the settlement here, lately (AttackBook::IsAttacker).
 		bool AttackersNear(std::uint32_t a_workshop, Clock::time_point& a_seen, Clock::time_point a_now)
 		{
-			if (Spawns::CopiesNear(Workbench(a_workshop), ATTACKERS_RADIUS) > 0) {
+			if (NpcSync::AttackersNear(Workbench(a_workshop), ATTACKERS_RADIUS) > 0) {
 				a_seen = a_now;
 			}
 			return a_seen != Clock::time_point{} && a_now - a_seen < ATTACKERS_LINGER;

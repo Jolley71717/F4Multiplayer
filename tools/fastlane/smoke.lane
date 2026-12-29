@@ -1,0 +1,17 @@
+# The fast lane's own check: the server, a friend bot and (with a game up) the game see each other. About 30 s. A bot left with `stop` is killed, so the server and the game see it go only when they time it out (about 30 s). This one ends by itself.
+#   tools\fastlane.ps1 smoke
+title a friend bot joins the session the game is in, then leaves
+
+step join
+bot friend --radius 200 --seconds 15 -- it leaves by itself after 15 s
+wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+wait until server 'server: player [0-9]+ joined' 10 -- the server took it
+need game
+wait until game 'Session: player [0-9]+ joined' 15 -- the game hears of the friend
+expect engine 14 3d == true -- the game's own player is drawn (engine state)
+
+step leave
+expect exit bot:friend 0 -- the bot ended well, leaving as a player does
+wait until server 'server: player [0-9]+ left' 10 -- the server sees the friend go
+need game
+wait until game 'Session: player [0-9]+ left' 10 -- so does the game

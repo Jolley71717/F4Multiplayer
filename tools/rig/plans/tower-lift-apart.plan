@@ -1,0 +1,60 @@
+# tower-lift-apart.plan: the friend rides Trinity Tower's upper lift down alone, the host stands beside it. About 8 minutes with the start.
+#     bash tools/rig/runplan.sh tools/rig/plans/tower-lift-apart.plan --partner <dir> --commit <sha> --sha256 <the DLL's sha256>
+# The quest's stage 415 comes from the friend's game and switches the button off here for good: before the fix the host was stuck at the
+# top. Now the host's car stays, its button is given back after about 5 s, and the host rides down by their own press.
+# By console: both placed at the lift, and the quest set to stage 410. Every press is a real one with the crosshair on the button.
+title  Trinity Tower: who stayed at the top can still take the outside lift down
+cell   SanctuaryExt
+restore latest
+newsession -- the plan counts on a tower quest no earlier run has touched
+timeline both 'Lifts: |00146C84'
+
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on
+dc vm god on
+dc host console tcai -- set-up: NPCs do not fight
+dc vm console tcai
+coc host DmndValentines01 -- the far jump split by an indoor cell
+coc vm DmndValentines01
+dc host console 'player.moveto EF205' -- set-up by console: to the upper lift
+dc vm console 'player.moveto EF205'
+wait 18
+need host 'pos' ' z=90[78][0-9]\.' -- on the lift
+need vm 'pos' ' z=90[78][0-9]\.'
+dc vm setpos 00000014 2800 -24700 9084 180
+dc host setpos 00000014 2800 -24732 9084 180
+wait 2
+dc host console 'setstage 146C84 410' -- set-up: the fight at the top is over, the lift is the way down
+waitfor vm 'set 00146C84 .* stage 410' 20
+wait 4
+need host 'scriptvars 000EF205 DN161PowerLiftButton IsLiftMoving' 'state=.QuestState. IsLiftMoving=false'
+need vm 'scriptvars 000EF205 DN161PowerLiftButton IsLiftMoving' 'state=.QuestState. IsLiftMoving=false'
+
+step apart
+dc host setpos 00000014 3000 -24800 9090 270 -- set-up: the host on the roof beside the car
+dc vm setpos 00000014 2800 -24880 9084 180
+wait 4
+need host 'pos' ' z=90[67][0-9]\.'
+aim vm 000EF205 10
+press vm 000EF205 pad button a
+wait 70
+dc vm pos
+expect reply ' z=57[45][0-9]\.' -- the friend is down
+dc host pos
+expect reply ' z=90[67][0-9]\.' -- the host is where they stood
+dc host scriptvars 000EF205 DN161PowerLiftButton IsLiftMoving
+expect reply 'state=.QuestState. IsLiftMoving=false' -- and so is their car
+expect host has 'was dead here.*unblocked' -- its button given back
+expect host none 'Lifts: our player used 000EF205'
+
+step follow
+dc host setpos 00000014 2800 -24880 9084 180 -- set-up: the host steps into the car
+wait 3
+aim host 000EF205 10
+press host 000EF205 pad button a
+wait 70
+dc host pos
+expect reply ' z=57[45][0-9]\.' -- the host is down too
+dc vm pos
+expect reply ' z=57[45][0-9]\.' -- and the friend still is

@@ -11,7 +11,7 @@ namespace
 	using StartupCheck::Problem;
 	using StartupCheck::Version;
 
-	// The setup the mod is built for: the game, its Address Library file whole, Steam running.
+	// The setup the mod is built for: the game, its Address Library file whole, Steam's library in it.
 	Facts Good()
 	{
 		Facts facts;
@@ -20,7 +20,6 @@ namespace
 		facts.libraryFound = true;
 		facts.libraryWhole = true;
 		facts.steamLibrary = true;
-		facts.steamRunning = true;
 		return facts;
 	}
 
@@ -78,11 +77,11 @@ TEST("startup check: the right game with its Address Library file runs, and the 
 	CHECK(Has(lines, "Startup: Fallout 4 1.11.240 (the version this mod is built for)", false));
 	CHECK(Has(lines, "Startup: F4SE 0.7.9", false));
 	CHECK(Has(lines, "Startup: Address Library: version-1-11-240-0.bin found", false));
-	CHECK(Has(lines, "the Steam client is running", false));
+	CHECK(Has(lines, "Startup: Steam: the game's steam_api64.dll is loaded", false));
 	CHECK(Warnings(lines) == 0);
 }
 
-TEST("startup check: an old-gen, an older or a newer game turns the mod off whatever Address Library files there are")
+TEST("startup check: an old-gen, an unlisted older or a newer game turns the mod off whatever Address Library files there are")
 {
 	auto facts = Good();
 	facts.game = { 1, 10, 163, 0 };
@@ -93,11 +92,11 @@ TEST("startup check: an old-gen, an older or a newer game turns the mod off what
 	CHECK(oldGen.find("this game is 1.10.163, the old-gen version") != std::string::npos);
 	CHECK(oldGen.find("F4Multiplayer.log") != std::string::npos);  // where the same is written
 
-	facts.game = { 1, 10, 984, 0 };  // the first next-gen patches are next-gen, but still not the one
+	facts.game = { 1, 10, 985, 0 };  // next-gen, but not one of those looked at
 	CHECK(StartupCheck::Check(facts) == Problem::kOlderGame);
-	facts.game = { 1, 11, 191, 0 };
+	facts.game = { 1, 11, 190, 0 };
 	CHECK(StartupCheck::Check(facts) == Problem::kOlderGame);
-	CHECK(StartupCheck::Explain(facts, Problem::kOlderGame, true).find("this game is 1.11.191") != std::string::npos);
+	CHECK(StartupCheck::Explain(facts, Problem::kOlderGame, true).find("this game is 1.11.190") != std::string::npos);
 	facts.game = { 1, 11, 250, 0 };
 	CHECK(StartupCheck::Check(facts) == Problem::kNewerGame);
 	CHECK(StartupCheck::Explain(facts, Problem::kNewerGame, true).find("newer than this F4Multiplayer knows") != std::string::npos);
@@ -105,6 +104,49 @@ TEST("startup check: an old-gen, an older or a newer game turns the mod off what
 	CHECK(StartupCheck::Check(facts) == Problem::kNewerGame);
 	// The log says it is off, and why, in English.
 	CHECK(Has(StartupCheck::Lines(facts), "Startup: F4Multiplayer is off for this launch: F4Multiplayer needs Fallout 4 1.11.240", true));
+}
+
+TEST("startup check: an experimental game version runs with a warning that says so, and needs its own files")
+{
+	for (const auto& version : GameVersions::EXPERIMENTAL) {
+		auto facts = Good();
+		facts.game = version;
+		CHECK(StartupCheck::Check(facts) == Problem::kNone);
+		CHECK(Has(StartupCheck::Lines(facts), "Startup: Fallout 4 " + StartupCheck::Name(version) + ": EXPERIMENTAL", true));
+		CHECK(!Has(StartupCheck::Lines(facts), "off for this launch", true));
+	}
+	auto facts = Good();
+	facts.game = { 1, 11, 191, 0 };
+	// The Address Library's file is that version's, never 1.11.240's.
+	facts.libraryFound = false;
+	facts.libraryWhole.reset();
+	const auto missing = StartupCheck::Explain(facts, StartupCheck::Check(facts), true);
+	CHECK(missing.find("version-1-11-191-0.bin") != std::string::npos);
+	CHECK(missing.find("240") == std::string::npos);
+	// An F4SE from before the save folder's name would crash the load.
+	facts = Good();
+	facts.game = { 1, 11, 191, 0 };
+	facts.f4se = { 0, 7, 0, 0 };
+	CHECK(StartupCheck::Check(facts) == Problem::kOldF4SE);
+	CHECK(StartupCheck::Explain(facts, Problem::kOldF4SE, true).find("than 0.7.0 in this version of Fallout 4: at least 0.7.1") != std::string::npos);
+	// Its code is not what the mod needs (EngineCheck.h).
+	CHECK(StartupCheck::Explain(facts, Problem::kEngineDiffers, true).find("this version of Fallout 4 (1.11.191)") != std::string::npos);
+}
+
+TEST("startup check: a next-gen game is only looked at, with a line and a box that say the mod can't run there yet")
+{
+	for (const auto& version : GameVersions::LOOKED_AT) {
+		auto facts = Good();
+		facts.game = version;
+		CHECK(StartupCheck::Check(facts) == Problem::kNone);  // no reason yet: the box comes after the look
+		CHECK(Has(StartupCheck::Lines(facts), "can't run in this version yet", true));
+		CHECK(StartupCheck::Explain(facts, Problem::kOnlyLookedAt, true).find("can't run in Fallout 4 " + StartupCheck::Name(version) + " yet") != std::string::npos);
+	}
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	// The check answers no there whatever it finds: nothing of the mod's is installed.
+	const auto check = SourceTree::CodeOnly(SourceTree::Read(*root / "src" / "EngineCheck.cpp"));
+	CHECK(check.find("if (support != GameVersions::Support::kExperimental || !report.MayRun())") != std::string::npos);
 }
 
 TEST("startup check: the right game without its Address Library file names the file it needs, and the versions it found instead")
@@ -149,18 +191,28 @@ TEST("startup check: a plugin folder that could not be looked in is a warning, n
 	CHECK(StartupCheck::Check(facts) == Problem::kOldGen);
 }
 
-TEST("startup check: Steam not running or not in the game is a warning in the log, never a reason to turn the mod off")
+TEST("startup check: a game without Steam's library is a warning in the log, never a reason to turn the mod off")
 {
 	auto facts = Good();
-	facts.steamRunning = false;
-	CHECK(StartupCheck::Check(facts) == Problem::kNone);
-	CHECK(Has(StartupCheck::Lines(facts), "Startup: Steam: the Steam client is not running", true));
-	facts.steamRunning.reset();
-	CHECK(Has(StartupCheck::Lines(facts), "Startup: Steam: the game's steam_api64.dll is loaded", false));
-	CHECK(!Has(StartupCheck::Lines(facts), "the Steam client is running", false));  // not asked: not claimed
 	facts.steamLibrary = false;
 	CHECK(StartupCheck::Check(facts) == Problem::kNone);
 	CHECK(Has(StartupCheck::Lines(facts), "no steam_api64.dll", true));
+}
+
+TEST("startup check: whether Steam runs isn't asked at the load, where the answer is no even while it does; the session warns once the game has started it")
+{
+	for (const auto& line : StartupCheck::Lines(Good())) {
+		CHECK(line.text.find("Steam client") == std::string::npos);
+	}
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	CHECK(SourceTree::Read(*root / "src" / "Startup.cpp").find("\"SteamAPI_IsSteamRunning\"") == std::string::npos);
+	// The one warning left: Session::Initialize, run once the game's data is ready
+	const auto session = SourceTree::Read(*root / "src" / "net" / "Session.cpp");
+	const auto at = session.find("void Initialize()");
+	REQUIRE(at != std::string::npos);
+	const auto end = session.find("\n\t}", at);
+	CHECK(session.substr(at, end - at).find("REX::WARN(\"Session: Steam is not available to the mod") != std::string::npos);
 }
 
 TEST("startup check: every problem has a text the English table holds, with the placeholders the check fills")

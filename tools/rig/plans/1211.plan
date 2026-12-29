@@ -1,0 +1,59 @@
+# 1211.plan: is the radio on a friend's Pip-Boy heard from where they stand? Run once, after 1181.plan (the same station for everyone).
+#
+# Before it: as for 1181.plan, both games run the station's quest and both Pip-Boys are tuned to Diamond City Radio. By ear, and nobody
+# but a person can say it: does the sound come from the host's stand-in, does it fade as the VM walks away, is it as loud as a
+# Pip-Boy should be? `radio friends 00082790` in the VM's game tries the other output model, and
+# *Friends' radios* on its Voice page the volume. A stand-in replaced while it plays (the host gets into power armor) must leave no
+# sound behind where it stood. The readings are the "FRIEND:" lines.
+title  The radio on a friend Pip-Boy is heard from their stand-in
+pr     1211
+cell   SanctuaryExt
+restore latest
+
+step station
+dc host console startquest RadioDiamondCity
+dc vm console startquest RadioDiamondCity
+dc host console set timescale to 10000
+wait 25
+dc host console set timescale to 20
+wait 10
+dc vm radio stations
+expect reply 'quest=00067FF9 [^;]*others=true' -- Radio Freedom is known to offer other quests' jobs
+expect reply 'quest=0001FA58 [^;]*others=false' -- Diamond City Radio is not
+
+step tune
+need vm 'net status' 'status=joined' rejoin
+run repro/radio-tune.sh host
+expect exit 0 -- the host is on Diamond City Radio
+run repro/radio-tune.sh vm
+expect exit 0 -- the VM is on Diamond City Radio
+
+step heard
+need vm 'net status' 'status=joined' rejoin
+need vm 'radio shared' 'pipboys=' -- the build has the feature
+dc host god on
+dc vm god on
+walkrel vm host 300 90 150 soft
+run repro/friend-radio.sh heard
+expect exit 0 -- the stand-in plays what the host hears, at the same place in it
+
+step own
+run repro/friend-radio.sh own
+expect exit 0 -- our own radio on the same station isn't doubled
+
+step midsong
+run repro/friend-radio.sh midsong
+expect exit 0 -- our own radio off in the middle of a song: the friend one is heard in that song within 3 s
+
+step off
+run repro/friend-radio.sh off
+expect exit 0 -- the host's radio off, nothing of it is left
+
+step load
+run repro/friend-radio.sh load
+expect exit 0 -- after a load it is heard again, and none was lost
+
+
+step leaderload
+run repro/radio-share.sh leaderload
+expect exit 0 -- the leader loads a save: the other goes to the same place in the song

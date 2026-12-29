@@ -1,0 +1,70 @@
+# 1014-sides.plan: from which side can the host's crosshair name its own switch, bare and wired? Report only: read the PICK lines.
+# Made for #1014, whose host missed its switch five times: a wire is solid to the game's pick (see repro/pick-stand.sh).
+# Result on 2026-12-21: bare, all four sides; both wires on, only the two sides without a wire; the light's wire off, its side back.
+title  Find the step after which the host cannot aim at its own switch
+pr     1014
+cell   SanctuaryExt
+restore latest
+
+step build
+need vm 'net status' 'status=joined' rejoin
+dc host console '000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1' -- Sanctuary the host's (set-up)
+wait 3
+dc host workshop enter 000250FE -- the host opens Sanctuary's workshop once: its workshop data is made then, and a finished piece is linked to the bench only with it (rig 2026-12-19: every finish said addItem(no workshop data)) (set-up)
+expect reply 'entering at 000250FE'
+until host 'workshop' 'menu=true' 25 -- the host is in workshop mode
+wait 1
+enduntil
+wait 3
+dc host menu MessageBoxMenu hide -- a first-time workshop message, if one is up
+dc host workshop exit
+until host 'workshop' 'menu=false' 15 -- and out of it
+wait 1
+enduntil
+set G host 'wsreport place 00030386 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $G 000250FE' '^finished' 10 -- the generator is built (asked again while the piece has no 3D yet: rig 2026-12-19 13:02, two pieces said so on the first ask)
+wait 1
+enduntil
+walkrel host host 300 90
+set S host 'wsreport place 00138BF4 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $S 000250FE' '^finished' 10 -- the switch is built (asked again while the piece has no 3D yet: rig 2026-12-19 13:02, two pieces said so on the first ask)
+wait 1
+enduntil
+run repro/pick-sides.sh bare $S
+walkrel host host 300 90
+set L host 'wsreport place 000560DF 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $L 000250FE' '^finished' 10 -- the light is built (asked again while the piece has no 3D yet: rig 2026-12-19 13:02, two pieces said so on the first ask)
+wait 1
+enduntil
+walkrel host host 300 180
+set D host 'wsreport place 00075314 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $D 000250FE' '^finished' 10 -- the gate is built (asked again while the piece has no 3D yet: rig 2026-12-19 13:02, two pieces said so on the first ask)
+wait 1
+enduntil
+walkrel host host 300 270
+set B host 'wsreport place 000C01D0 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $B 000250FE' '^finished' 10 -- the bell is built (asked again while the piece has no 3D yet: rig 2026-12-19 13:02, two pieces said so on the first ask)
+wait 1
+enduntil
+walkrel host host 300 0
+set N host 'wsreport place 000302DC 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $N 000250FE' '^finished' 10 -- the Nuka-Cola machine is built (asked again while the piece has no 3D yet: rig 2026-12-19 13:02, two pieces said so on the first ask)
+wait 1
+enduntil
+walkrel host host 300 90
+set R host 'wsreport place 0002A193 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $R 000250FE' '^finished' 10 -- the recruitment beacon (a built radio) is built (asked again while the piece has no 3D yet: rig 2026-12-19 13:02, two pieces said so on the first ask)
+wait 1
+enduntil
+run repro/pick-sides.sh all-built-no-wire $S
+set W1 host 'wswire $G $S' '^wire ([0-9A-F]{8})' -- generator to switch
+set W2 host 'wswire $S $L' '^wire ([0-9A-F]{8})' -- switch to light
+dc host wswire $G $R -- generator to the beacon: past the switch, not to it
+wait 3
+run repro/pick-sides.sh wired-both $S
+dc host wsscrap $W2 -- the wire to the light off again
+wait 2
+run repro/pick-sides.sh no-light-wire $S
+dc host wsscrap $W1 -- and the generator's
+wait 2
+run repro/pick-sides.sh no-wire-of-its-own $S

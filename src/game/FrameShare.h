@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Protocol.h"
+
 #include "game/RemoteEdits.h"
 #include "game/StandInHold.h"
 
@@ -186,7 +188,8 @@ namespace FrameShare
 	// good, its state sent as a pre-placed one's is (Due), and every other game places a copy of it where ours stands
 	// (SpawnBook::Theirs::DecideFrame). A friend's suit parked before we joined is told to us so, as the server tells a
 	// joiner every spawn shared so far.
-	// Shared: our player's own (got into or out of in this session, or left last as it began) wherever our world still
+	// Shared: our player's own (got into, from the moment they begin to, or out of in this session, left last as it
+	// began, or had a piece put on by our player: NpcSync::OnPlayerPutInMade) wherever our world still
 	// has it, their suit parked at home while they roam; and, from the host's game, any standing loaded there (its world
 	// is the session's, as for a pre-placed frame: Offers). A joiner's game never shares a stranger's: each game makes
 	// its own frames at runtime (an encounter's, a script's), and a joiner's sent to the host would stand a second suit
@@ -207,14 +210,30 @@ namespace FrameShare
 		return a_lent || a_usedHere || (a_hosting && a_ours.loaded);
 	}
 
-	// Of the spawns one game may share at once (Protocol::MAX_SPAWNS_PER_PLAYER), frames take this many at most: the
-	// rest are for a fight's NPCs, which come and go. Our player's own are offered first.
-	constexpr std::size_t MAX_MADE = 12;
+	// A game shares this many of them at once, in places of their own (SpawnPlaces.h).
+	constexpr std::size_t MAX_MADE = Protocol::MAX_FRAME_SPAWNS_PER_PLAYER;
 
-	constexpr bool RoomForMade(std::size_t a_shared)
+	// Which of ours have a place, asked of each one ours to share (SharesMade) in this order: the ones shared already,
+	// which keep theirs, our player's own, then the ones standing about.
+	class Places
 	{
-		return a_shared < MAX_MADE;
-	}
+	public:
+		[[nodiscard]] bool Take()
+		{
+			if (taken < MAX_MADE) {
+				++taken;
+				return true;
+			}
+			++waiting;
+			return false;
+		}
+
+		[[nodiscard]] std::size_t Waiting() const { return waiting; }
+
+	private:
+		std::size_t taken = 0;
+		std::size_t waiting = 0;
+	};
 
 	// A frame our own game made, of the same base, standing this near to where a friend's game has one it made stands
 	// for it: no copy is placed beside it, and one placed goes (SpawnBook::FrameFacts::oursThere). Two saves with a

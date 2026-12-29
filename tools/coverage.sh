@@ -17,7 +17,8 @@
 #
 # Exit code: F4MPTests's own, the number of failed tests (a known bug still failing is not one), with the reports
 # written either way; a failed build or report exits non-zero with an error first.
-# Needs: g++ 14 or newer (C++23) and its gcov, xmake 3.1, gcovr 7 and python3. $CXX, $CC and $GCOV pick others;
+# Needs: g++ 14 or newer (C++23) and its gcov, xmake 3.1, gcovr 7, python3, and for libsodium autoconf, automake,
+# libtool (the program: Ubuntu's libtool-bin) and pkg-config. $CXX, $CC and $GCOV pick others;
 # by default g++-14, gcc-14 and gcov-14 when they are installed, else g++, gcc and gcov.
 set -euo pipefail
 
@@ -47,10 +48,19 @@ mkdir -p "$build" "$out"
 export XMAKE_CONFIGDIR="$build/.xmake-config"
 
 echo "== configure ($CXX, $GCOV)"
+# xmake fetches the packages here. One it couldn't download left it hanging until the job's own limit (40 minutes); it takes
+# under a minute when nothing is wrong.
+limit=${CONFIGURE_LIMIT:-300}
 # Atomic counters: the server and the tests run threads, and plain counters raced into negative counts that gcov
 # then reports (gcc bug 68080); gcovr is told to warn about any left rather than fail.
-xmake f -y -p linux -m releasedbg -o "$build" --cc="$CC" --cxx="$CXX" --ld="$CXX" \
-	--cxxflags="--coverage -O0 -fprofile-update=atomic" --ldflags="--coverage" || die "xmake configure failed"
+rc=0
+timeout --kill-after=15 "$limit" xmake f -y -p linux -m releasedbg -o "$build" --cc="$CC" --cxx="$CXX" --ld="$CXX" \
+	--cxxflags="--coverage -O0 -fprofile-update=atomic" --ldflags="--coverage" < /dev/null || rc=$?
+case $rc in
+	0) ;;
+	124 | 137) die "xmake configure was not done after $limit s: a package it could not download? (see above)" ;;
+	*) die "xmake configure failed" ;;
+esac
 echo "== build F4MPTests"
 xmake build -y F4MPTests || die "the build failed"
 
@@ -64,6 +74,8 @@ set +e
 failed=$?
 set -e
 tail -n 3 "$out/tests.log"
+# which failed and why (the job's log is all there is to read without its reports)
+grep -B 6 -E "^(FAILED|FIXED\?)" "$out/tests.log" | grep -vE "^(ok|--)" | head -n 100 || true
 
 echo "== gcovr"
 rm -f "$out/summary.txt" "$out/coverage.xml" "$out/summary.json" "$out/coverage.json" "$out/coverage.md" "$out/gcovr.log"

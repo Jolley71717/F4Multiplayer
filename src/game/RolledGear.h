@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 #include "game/StandInGear.h"
+#include "game/UsedIds.h"
 
 #include <algorithm>
 #include <chrono>
@@ -661,18 +662,19 @@ namespace RolledGear
 	};
 
 	// What the dressings gave each copy and found it holding of its owner's (Matched), by the NPC's session ID, for our
-	// reference it was given to: a copy placed again is another reference, with a fresh roll, dressed afresh.
+	// reference it was given to: a copy placed again is another reference, with a fresh roll, dressed afresh,
+	// even one the engine gave the last one's ID (UsedIds.h).
 	class Given
 	{
 	public:
 		// The items of a_id's copy a_ref; none for another reference.
-		[[nodiscard]] std::vector<std::uint32_t> Of(std::uint32_t a_id, std::uint32_t a_ref) const
+		[[nodiscard]] std::vector<std::uint32_t> Of(std::uint32_t a_id, UsedIds::Reference a_ref) const
 		{
 			const auto it = rows.find(a_id);
 			return it != rows.end() && it->second.ref == a_ref ? it->second.items : std::vector<std::uint32_t>{};
 		}
 
-		void Set(std::uint32_t a_id, std::uint32_t a_ref, std::vector<std::uint32_t> a_items)
+		void Set(std::uint32_t a_id, UsedIds::Reference a_ref, std::vector<std::uint32_t> a_items)
 		{
 			if (a_items.empty()) {
 				rows.erase(a_id);
@@ -692,15 +694,17 @@ namespace RolledGear
 			}
 		}
 
-		// Our copy died.
+		// Our copy died, or its spawn is over.
 		void Died(std::uint32_t a_id) { rows.erase(a_id); }
+
+		[[nodiscard]] bool Has(std::uint32_t a_id) const { return rows.contains(a_id); }
 
 		void Clear() { rows.clear(); }
 
 	private:
 		struct Row
 		{
-			std::uint32_t              ref = 0;
+			UsedIds::Reference         ref;
 			std::vector<std::uint32_t> items;
 		};
 		std::unordered_map<std::uint32_t, Row> rows;

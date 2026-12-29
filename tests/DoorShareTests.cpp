@@ -45,6 +45,7 @@ namespace
 		std::set<std::uint32_t>       held;      // changed too far from the thing to report
 		DoorShare::Book               book;
 		int                           applied = 0;
+		int                           unlocksKept = 0;
 
 		DoorGame()
 		{
@@ -77,6 +78,7 @@ namespace
 			look.near = a_near;
 			look.pending = a_pending;
 			look.used = a_used;
+			look.locked = state.locked == RS::kYes;
 			switch (DoorShare::OnLook(look)) {
 			case DoorShare::Look::kBaseline:
 				lastSent[a_ref] = state;
@@ -123,10 +125,17 @@ namespace
 
 		void Offer(const RS& a_state)
 		{
-			if (!doors.contains(a_state.refId) || !book.Take(a_state)) {
+			if (!doors.contains(a_state.refId)) {
 				return;
 			}
 			const auto current = Read(a_state.refId);
+			if (lastSent.contains(a_state.refId) && DoorShare::KeepsOurUnlock(lastSent.at(a_state.refId), current, a_state)) {
+				++unlocksKept;
+				return;
+			}
+			if (!book.Take(a_state)) {
+				return;
+			}
 			const auto had = lastSent.contains(a_state.refId) ? lastSent.at(a_state.refId) : current;
 			lastSent[a_state.refId] = DoorShare::Heard(a_state, had, current.open != RS::kUnknown);
 			if (!DoorShare::Says(current)) {
@@ -469,7 +478,7 @@ TEST("door share: a door whose scripts are all quiet shares its open state; any 
 	for (const auto loud : { "DefaultRefOnOpen", "POI_OnOpenActivateAmbush", "DLC04:DLC04_GauntletMonkeyTrapScript", "PulowskShelterScript", "Vault111LeverScript",
 			 "loadelevatordoorscript", "LoadElevatorDoorScript", "ElevatorDoorForwardActivationScript", "InvisibleDoorBlockActivationScript", "DefaultBlockActivationOnLoad",
 			 "DisableEnableLinkOnActivateOnce", "StimObjectScript", "SentinelSiteDoorBlockAfterActivate", "MS17CovenantDoor", "MS17DoorLockOnLoadScript",
-			 "DN130_CambridgePDDoorStateToggle", "DLC01:DLC01Lair_SecurityDoorScript", "DLC03:DLC03POI04LockedBunkerDoorScript", "REObject02FakeDoorScript",
+			 "DN130_CambridgePDDoorStateToggle", "DLC03:DLC03POI04LockedBunkerDoorScript", "REObject02FakeDoorScript",
 			 "CharGenFridgeDoorScript", "ChainedDoorX", "" }) {
 		CHECK(!DoorShare::IsQuiet(loud));
 	}
@@ -991,51 +1000,205 @@ TEST("door share: a friend's door refused as it came is offered again until it i
 {
 	using Refused = DoorShare::Refused;
 	using namespace std::chrono_literals;
-	constexpr std::uint32_t DOOR = 0x0001A001, OTHER = 0x0001A002;
+	constexpr std::uint32_t THE_DOOR = 0x0001A001, THE_OTHER = 0x0001A002;
 	const Refused::Clock::time_point t0{ 1h };
 	Refused refused;
 	CHECK(refused.Due(t0).empty());
 
 	// The host opens the door as the friend's game still has the host's stand-in unplaced (just through a load door).
-	refused.Keep(RS{ DOOR, RS::kYes, RS::kUnknown, 1 }, t0);
+	refused.Keep(RS{ THE_DOOR, RS::kYes, RS::kUnknown, 1 }, t0);
 	auto due = refused.Due(t0);
 	REQUIRE(due.size() == 1);
 	CHECK(due.front().open == RS::kYes);
 	CHECK(refused.Due(t0 + Refused::RETRY / 2).empty());  // not every frame
 
 	// Refused again (still far): kept with its first refusal's time, the latest state of the door.
-	refused.Keep(RS{ DOOR, RS::kNo, RS::kUnknown, 1 }, t0 + Refused::RETRY);
+	refused.Keep(RS{ THE_DOOR, RS::kNo, RS::kUnknown, 1 }, t0 + Refused::RETRY);
 	due = refused.Due(t0 + Refused::RETRY);
 	REQUIRE(due.size() == 1);
 	CHECK(due.front().open == RS::kNo);
 
 	// Taken once the stand-in is near: nothing more.
-	refused.Settled(DOOR);
+	refused.Settled(THE_DOOR);
 	CHECK(refused.Due(t0 + 2 * Refused::RETRY).empty());
 	CHECK(refused.Size() == 0);
 
 	// One from across the map stays refused: given up after KEEP.
-	refused.Keep(RS{ OTHER, RS::kYes, RS::kUnknown, 2 }, t0);
+	refused.Keep(RS{ THE_OTHER, RS::kYes, RS::kUnknown, 2 }, t0);
 	CHECK(refused.Due(t0 + Refused::KEEP - 1s).size() == 1);
-	refused.Keep(RS{ OTHER, RS::kYes, RS::kUnknown, 2 }, t0 + Refused::KEEP - 1s);
+	refused.Keep(RS{ THE_OTHER, RS::kYes, RS::kUnknown, 2 }, t0 + Refused::KEEP - 1s);
 	CHECK(refused.Due(t0 + Refused::KEEP).empty());
 	CHECK(refused.Expired() == 1);
 
 	// The session ends (or a save loads): nothing kept goes into the next.
-	refused.Keep(RS{ DOOR, RS::kYes, RS::kUnknown, 1 }, t0 + 2min);
+	refused.Keep(RS{ THE_DOOR, RS::kYes, RS::kUnknown, 1 }, t0 + 2min);
 	refused.Clear();
 	CHECK(refused.Due(t0 + 3min).empty());
+}
+
+TEST("door share: a door unlocked far from our player stays unlocked whatever a friend's locked one says, and is unlocked for all once we are near")
+{
+	for (const bool friendFirst : { true, false }) {  // the friend's locked state comes before our poll has read the unlock, or after
+		Fixture f;
+		JoinAs(f, 1, "Alice");
+		JoinAs(f, 2, "Bob");
+		Clear(f, { 1, 2 });
+		DoorGame host, friendGame;
+		host.doors[DOOR].locked = friendGame.doors[DOOR].locked = RS::kYes;
+		CHECK(!host.Poll(DOOR, false));
+		CHECK(!friendGame.Poll(DOOR, true));
+
+		host.doors[DOOR].locked = RS::kNo;  // a scene unlocks and opens it, the host across the hall
+		host.doors[DOOR].open = RS::kYes;
+		if (!friendFirst) {
+			CHECK(!host.Poll(DOOR, false));
+			CHECK(host.held.contains(DOOR));
+		}
+		// An older game's press on its locked door still says so.
+		f.fake->Deliver(2, Protocol::Encode(RS{ DOOR, RS::kNo, RS::kYes }, MT::kReportRefState));
+		host.Take(Received(f, 1));
+		CHECK(host.unlocksKept == 1);
+		CHECK(host.doors[DOOR].locked == RS::kNo);
+		CHECK(host.doors[DOOR].open == RS::kYes);
+
+		// Someone joins meanwhile: locked, as the session has it. The host comes near: unlocked for everyone.
+		JoinAs(f, 3, "Cleo");
+		DoorGame joiner;
+		joiner.doors[DOOR].locked = RS::kYes;
+		joiner.Take(Received(f, 3));
+		CHECK(joiner.doors[DOOR].locked == RS::kYes);
+		CHECK(!host.Poll(DOOR, false));
+		const auto said = host.Poll(DOOR, true);
+		REQUIRE(said);
+		f.fake->Deliver(1, *said);
+		friendGame.Take(Received(f, 2));
+		joiner.Take(Received(f, 3));
+		CHECK(friendGame.doors[DOOR].locked == RS::kNo);
+		CHECK(joiner.doors[DOOR].locked == RS::kNo);
+
+		// One who joins after it is told too.
+		JoinAs(f, 4, "Dora");
+		DoorGame late;
+		late.doors[DOOR].locked = RS::kYes;
+		late.Take(Received(f, 4));
+		CHECK(late.doors[DOOR].locked == RS::kNo);
+	}
+}
+
+TEST("door share: a door a script locks again is locked for the friend too, and one it locks again before we said it was open is no news")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice");
+	JoinAs(f, 2, "Bob");
+	Clear(f, { 1, 2 });
+	DoorGame host, friendGame;
+	host.doors[DOOR].locked = friendGame.doors[DOOR].locked = RS::kYes;
+	CHECK(!host.Poll(DOOR, false));
+	CHECK(!friendGame.Poll(DOOR, true));
+
+	host.doors[DOOR].locked = RS::kNo;
+	CHECK(!host.Poll(DOOR, false));
+	host.doors[DOOR].locked = RS::kYes;
+	CHECK(!host.Poll(DOOR, true));
+	CHECK(!host.Use(DOOR));
+
+	host.doors[DOOR].locked = RS::kNo;
+	auto said = host.Poll(DOOR, true);
+	REQUIRE(said);
+	f.fake->Deliver(1, *said);
+	friendGame.Take(Received(f, 2));
+	CHECK(friendGame.doors[DOOR].locked == RS::kNo);
+
+	host.doors[DOOR].locked = RS::kYes;
+	said = host.Poll(DOOR, true);
+	REQUIRE(said);
+	f.fake->Deliver(1, *said);
+	friendGame.Take(Received(f, 2));
+	CHECK(friendGame.doors[DOOR].locked == RS::kYes);
+	CHECK(friendGame.unlocksKept == 0);
+}
+
+TEST("door share: a lock that came back in both games unsaid is unlocked for the friend too when one player opens it again")
+{
+	for (const bool hostOpens : { true, false }) {
+		for (const auto ref : { DOOR, LOAD, SCRIPTED }) {
+			Fixture f;
+			JoinAs(f, 1, "Alice");
+			JoinAs(f, 2, "Bob");
+			Clear(f, { 1, 2 });
+			DoorGame   host, friendGame;
+			auto&      opener = hostOpens ? host : friendGame;
+			auto&      other = hostOpens ? friendGame : host;
+			const auto openerPeer = hostOpens ? 1 : 2;
+			const auto otherPeer = hostOpens ? 2 : 1;
+
+			// The session hears that it is unlocked.
+			host.doors[ref].locked = friendGame.doors[ref].locked = RS::kYes;
+			CHECK(!host.Use(ref));
+			host.doors[ref].locked = RS::kNo;
+			auto said = host.Report(ref);
+			REQUIRE(said);
+			f.fake->Deliver(1, *said);
+			friendGame.Take(Received(f, 2));
+			host.Take(Received(f, 1));
+			CHECK(friendGame.doors[ref].locked == RS::kNo);
+
+			// Both games lock it again with neither watching it (a cell reset): nobody says so.
+			for (auto* game : { &host, &friendGame }) {
+				game->lastSent.erase(ref);
+				game->doors[ref].locked = RS::kYes;
+			}
+			CHECK(!opener.Use(ref));
+			opener.doors[ref].locked = RS::kNo;
+			said = opener.Report(ref);
+			REQUIRE(said);
+			f.fake->Deliver(openerPeer, *said);
+			other.Take(Received(f, otherPeer));
+			CHECK(other.doors[ref].locked == RS::kNo);
+			// ...and nothing goes back and forth.
+			CHECK(!other.Report(ref));
+			CHECK(Count(Received(f, openerPeer), MT::kRefStateChanged) == 0);
+		}
+	}
+}
+
+TEST("door share: a press on a lock that stays locked is said to nobody, on any door; an unlocked one still puts a friend's lock right")
+{
+	for (const auto ref : { DOOR, LOAD, SCRIPTED }) {
+		for (const bool polled : { true, false }) {
+			DoorGame game;
+			game.doors[ref].locked = RS::kYes;
+			if (polled) {
+				CHECK(!game.Poll(ref, true));
+			}
+			CHECK(!game.Use(ref));
+			CHECK(!game.Use(ref));
+			CHECK(!game.Report(ref));
+			game.doors[ref].locked = RS::kNo;  // picked, or its key used
+			CHECK(game.Report(ref));
+			CHECK(game.Use(ref));
+		}
+	}
+
+	using DoorShare::Look;
+	using DoorShare::OnLook;
+	CHECK(OnLook({ .seen = true, .near = true, .locked = true, .used = true }) == Look::kBaseline);
+	CHECK(OnLook({ .seen = true, .near = false, .locked = true, .used = true }) == Look::kBaseline);
+	CHECK(OnLook({ .changed = true, .near = true, .locked = true, .used = true }) == Look::kBaseline);
+	CHECK(OnLook({ .seen = true, .changed = true, .near = true, .locked = true, .used = true }) == Look::kSend);
+	CHECK(OnLook({ .seen = true, .near = true, .locked = true }) == Look::kNothing);
+	CHECK(OnLook({ .seen = true, .near = true, .pending = true, .locked = true, .used = true }) == Look::kNothing);
 }
 
 TEST("door share: a friend's refused door isn't offered again over our player's later change of it, sent or held")
 {
 	using Refused = DoorShare::Refused;
 	using namespace std::chrono_literals;
-	constexpr std::uint32_t DOOR = 0x0001A001;
+	constexpr std::uint32_t THE_DOOR = 0x0001A001;
 	const Refused::Clock::time_point t0{ 1h };
 
 	// The host opens the door as they come through a load door; our game refuses it (their stand-in isn't placed yet).
-	const RS hostOpen{ DOOR, RS::kYes, RS::kUnknown, 1 };
+	const RS hostOpen{ THE_DOOR, RS::kYes, RS::kUnknown, 1 };
 	// Then our player closes it, near enough to say so: our report goes, the book has ours.
 	DoorShare::Watch look;
 	look.seen = true;
@@ -1049,8 +1212,8 @@ TEST("door share: a friend's refused door isn't offered again over our player's 
 		const auto said = DoorShare::OnLook(look);
 		CHECK(said == (near ? DoorShare::Look::kSend : DoorShare::Look::kHold));
 		REQUIRE(DoorShare::OursSupersedes(said));
-		refused.Settled(DOOR);
-		book.Sent(RS{ DOOR, RS::kNo, RS::kUnknown, 0 });
+		refused.Settled(THE_DOOR);
+		book.Sent(RS{ THE_DOOR, RS::kNo, RS::kUnknown, 0 });
 		// The host's stand-in arrives: nothing older is offered over ours. (Offered, the book would take it: a state
 		// other than the last said, and the door would open here while the session has it shut.)
 		CHECK(refused.Due(t0 + Refused::RETRY).empty());

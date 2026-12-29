@@ -1,0 +1,273 @@
+# 1014.plan: the rig recipe of the pull request "Built pieces: a friend's press on the host's switch reaches the host's
+# game". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1014
+# The host builds a generator, a switch wired between it and a light, a built door (a picket fence gate), a bell, a
+# Nuka-Cola machine and a recruitment beacon at Sanctuary. The friend (the VM) turns the switch off on its copy, opens the
+# door's copy, rings the bell's copy, presses the machine's copy and turns the beacon off and on, each with a real press
+# of the pad's A while facing it (turnto). Asserted: each press reaches the host's game (the switch, the door and the
+# beacon set there, the bell and the machine pressed by the friend's stand-in), the machine's press gives the stand-in
+# nothing and opens no menu in the host's game, the beacon's bookkeeping script (bRadioOn) follows each of its presses in
+# the host's game, the host's light goes dark, and the friend's copies show the host's state. Then the host turns the
+# switch back on with a real press and the friend's copies follow. Last the friend leaves and joins again, and its new
+# copies show the switch on and the door open.
+# The pieces whose press is each player's own (a sink, a fountain, the Nuka-World token machine) are all in add-ons, so
+# the unit tests cover that class here.
+# Set-up by console or the dev channel, said so: Sanctuary made the host's by console (WorkshopScript.SetOwnedByPlayer on
+# its workbench, as 983.plan does), each piece placed with the engine's own finish (wsreport place, wsfinish) and the
+# wires strung by dev wswire, as steps.sh's shared workshop steps do. The host walks between placements (real movement) so
+# the pieces stand apart. Vanilla has no powered door (no built DOOR has WorkshopCanBePowered), so the door here is a
+# plain built door, the state case a powered door is too.
+# No movement is injected. The walks are real (walkto.sh, the pad).
+
+title  Built pieces: a press on a copy of the host switch, door or bell reaches the host game
+pr     1014
+cell   SanctuaryExt
+restore latest
+timeline both 'WorkshopSync: (our player pressed|player [0-9]+.s press on our)'
+
+# ---- 0. set-up: the host builds at Sanctuary -----------------------------------------------------------------------------------
+step build
+need vm 'net status' 'status=joined' rejoin
+dc host console '000250FE.cf "WorkshopScript.SetOwnedByPlayer" 1' -- Sanctuary the host's (set-up)
+wait 3
+dc host workshop enter 000250FE -- the host opens Sanctuary's workshop once: its workshop data is made then, and a finished piece is linked to the bench only with it (rig 2026-12-19: every finish said addItem(no workshop data)) (set-up)
+expect reply 'entering at 000250FE'
+until host 'workshop' 'menu=true' 25 -- the host is in workshop mode
+wait 1
+enduntil
+wait 3
+dc host menu MessageBoxMenu hide -- a first-time workshop message, if one is up
+dc host workshop exit
+until host 'workshop' 'menu=false' 15 -- and out of it
+wait 1
+enduntil
+set G host 'wsreport place 00030386 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $G 000250FE' '^finished' 10 -- the generator is built (asked again while the piece has no 3D yet: rig 2026-12-19 13:02, two pieces said so on the first ask)
+wait 1
+enduntil
+walkrel host host 300 90
+set S host 'wsreport place 00138BF4 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $S 000250FE' '^finished' 10 -- the switch is built (asked again while the piece has no 3D yet: rig 2026-12-19 13:02, two pieces said so on the first ask)
+wait 1
+enduntil
+walkrel host host 300 90
+set L host 'wsreport place 000560DF 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $L 000250FE' '^finished' 10 -- the light is built (asked again while the piece has no 3D yet: rig 2026-12-19 13:02, two pieces said so on the first ask)
+wait 1
+enduntil
+walkrel host host 300 180
+set D host 'wsreport place 00075314 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $D 000250FE' '^finished' 10 -- the gate is built (asked again while the piece has no 3D yet: rig 2026-12-19 13:02, two pieces said so on the first ask)
+wait 1
+enduntil
+walkrel host host 300 270
+set B host 'wsreport place 000C01D0 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $B 000250FE' '^finished' 10 -- the bell is built (asked again while the piece has no 3D yet: rig 2026-12-19 13:02, two pieces said so on the first ask)
+wait 1
+enduntil
+walkrel host host 300 0
+set N host 'wsreport place 000302DC 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $N 000250FE' '^finished' 10 -- the Nuka-Cola machine is built (asked again while the piece has no 3D yet: rig 2026-12-19 13:02, two pieces said so on the first ask)
+wait 1
+enduntil
+walkrel host host 300 90
+set R host 'wsreport place 0002A193 000250FE quiet' '([0-9A-F]{8})'
+until host 'wsfinish $R 000250FE' '^finished' 10 -- the recruitment beacon (a built radio) is built (asked again while the piece has no 3D yet: rig 2026-12-19 13:02, two pieces said so on the first ask)
+wait 1
+enduntil
+dc host wswire $G $S
+expect reply '^wire' -- generator to switch
+dc host wswire $S $L
+expect reply '^wire' -- switch to light
+dc host wswire $G $R
+expect reply '^wire' -- generator to the beacon
+until host 'wsuse $L' 'powered=true' 10
+wait 2
+enduntil
+dc host wsuse $S
+expect reply 'use=state switch=true presser=false blocked=false open=no' -- the switch is a state piece, and on (closed)
+dc host wsuse $D
+expect reply 'use=state switch=false presser=false blocked=false open=no' -- the gate is a state piece, and shut
+dc host wsuse $B
+expect reply 'use=press' -- the bell is pressed again
+dc host wsuse $L
+expect reply 'use=none' -- a light is nothing to use
+dc host wsuse $N
+expect reply 'use=press switch=false presser=false' -- the Nuka-Cola machine script only plays its own animation
+dc host wsuse $R
+expect reply 'use=state switch=true presser=false blocked=false open=no' -- the beacon is a switch, and on
+dc host scriptvars $R WorkshopObjectScript bRadioOn
+expect reply 'bRadioOn=true' -- and its bookkeeping script says its radio is on
+
+# ---- 1. the friend turns the switch off ----------------------------------------------------------------------------------------
+step friend-switch
+until vm 'wsuse copy $S' 'copy=[0-9A-F]{8}' 10
+wait 2
+enduntil
+set SC vm 'wsuse copy $S' 'copy=([0-9A-F]{8})'
+set LC vm 'wsuse copy $L' 'copy=([0-9A-F]{8})'
+until vm 'wsuse $SC' 'open=no.* wantOpen=no' 10
+wait 2
+enduntil
+until vm 'wsuse $LC' 'wantPowered=yes' 10
+wait 2
+enduntil
+walkto vm $SC 0.8 60 60 -- closer than the other pieces: from 117 units out (block A, 2026-12-20) the press never reached the switch copy
+dc vm pad stick l 0 0 300
+wait 1
+until vm 'controls' 'pick=$SC' 10 -- set-up check: the crosshair is on the switch copy before the press (1006's bench check)
+dc vm turnto $SC 300 aim -- aimed at the switch's middle: from 57 units the level look (14:16 run) put the crosshair over it
+wait 1
+enduntil
+dc vm pad button a -- a real press on the friend's copy of the host's switch
+wait 2
+dc vm pad unplug
+until host 'wsuse $S' 'open=yes' 10
+wait 1
+enduntil
+expect vm has 'WorkshopSync: our player pressed $SC, a copy of [0-9A-F]{8}.s $S \(state, want 1\)' -- the friend's game sent the press, with the copy's state
+expect host has 'WorkshopSync: player [0-9]+.s press on our $S \(state\) set by' -- the host's game turned its switch off
+until host 'wsuse $L' 'powered=false' 10
+wait 2
+enduntil
+until vm 'wsuse $LC' 'wantPowered=no' 10
+wait 2
+enduntil
+dc vm wsuse $SC
+expect reply 'open=yes.* wantOpen=yes' -- the friend's copy stays off, as the host's game says
+
+# ---- 2. the friend opens the gate ----------------------------------------------------------------------------------------------
+step friend-door
+set DC vm 'wsuse copy $D' 'copy=([0-9A-F]{8})'
+walkto vm $DC 0.8 120 60
+dc vm pad stick l 0 0 300
+wait 1
+dc vm turnto $DC 300
+wait 1
+dc vm pad button a -- a real press on the friend's copy of the host's gate
+wait 2
+dc vm pad unplug
+until host 'wsuse $D' 'open=yes' 10
+wait 1
+enduntil
+expect host has 'WorkshopSync: player [0-9]+.s press on our $D \(state\) set' -- the host's game opened its gate
+until vm 'wsuse $DC' 'open=yes.* wantOpen=yes' 10
+wait 1
+enduntil
+
+# ---- 3. the friend rings the bell: a press pressed again by the friend's stand-in -------------------------------------------------
+step friend-bell
+set BC vm 'wsuse copy $B' 'copy=([0-9A-F]{8})'
+walkto vm $BC 0.8 120 60
+dc vm pad stick l 0 0 300
+wait 1
+dc vm turnto $BC 300
+wait 1
+dc vm pad button a -- a real press on the friend's copy of the host's bell
+wait 2
+dc vm pad unplug
+waitfor host 'WorkshopSync: player [0-9]+.s press on our $B \(press\) pressed by their stand-in' 15
+expect vm has 'WorkshopSync: our player pressed $BC, a copy of [0-9A-F]{8}.s $B \(press, want 0\)' -- the friend's game sent a plain press
+
+# ---- 3b. the friend presses the Nuka-Cola machine: pressed again, and the stand-in is given nothing and shown nothing --------------
+step friend-machine
+set P host 'net status' 'puppet=(FF[0-9A-F]{6})'
+set PI host 'inventory $P' 'hash=([0-9A-F]{16})'
+set NC vm 'wsuse copy $N' 'copy=([0-9A-F]{8})'
+walkto vm $NC 0.8 120 60
+dc vm pad stick l 0 0 300
+wait 1
+dc vm turnto $NC 300
+wait 1
+dc vm pad button a -- a real press on the friend's copy of the host's Nuka-Cola machine
+wait 2
+dc vm pad unplug
+waitfor host 'WorkshopSync: player [0-9]+.s press on our $N \(press\) pressed by their stand-in' 15
+wait 3
+dc host inventory $P
+expect reply 'hash=$PI' -- the friend's stand-in in the host's game was given nothing and lost nothing
+dc host paused
+expect reply 'menuMode=0 ' -- and no menu or message opened in the host's game
+
+# ---- 3c. the friend turns the beacon off and on: the host's bookkeeping script follows, as for its own player's press ---------
+step friend-radio
+set RC vm 'wsuse copy $R' 'copy=([0-9A-F]{8})'
+walkto vm $RC 0.8 120 60
+dc vm pad stick l 0 0 300
+wait 1
+dc vm turnto $RC 300
+wait 1
+dc vm pad button a -- a real press on the friend's copy of the host's beacon
+wait 2
+dc vm pad unplug
+until host 'wsuse $R' 'open=yes' 10
+wait 1
+enduntil
+waitfor host 'WorkshopSync: player [0-9]+.s press on our radio $R, its station set off' 10
+dc host scriptvars $R WorkshopObjectScript bRadioOn
+expect reply 'bRadioOn=false' -- the host's script knows its radio is off
+until vm 'wsuse $RC' 'open=yes.* wantOpen=yes' 10
+wait 1
+enduntil
+wait 4
+dc vm turnto $RC 300
+wait 1
+dc vm pad button a -- a second real press turns it back on
+wait 2
+dc vm pad unplug
+until host 'wsuse $R' 'open=no' 10
+wait 1
+enduntil
+waitfor host 'WorkshopSync: player [0-9]+.s press on our radio $R, its station set on' 10
+dc host scriptvars $R WorkshopObjectScript bRadioOn
+expect reply 'bRadioOn=true' -- and on again
+until vm 'wsuse $RC' 'open=no.* wantOpen=no' 10
+wait 1
+enduntil
+
+# ---- 4. the host turns the switch back on: the friend's copies follow -----------------------------------------------------------
+step host-switch
+# The switch is wired, and a wire is solid to the game's crosshair: from a side a wire leaves by, the game shows nothing under it (five
+# runs on 2026-12-21; measured in 1014-sides.plan). So the host stands on a side without one, which the script finds.
+walkrel vm host 400 180 60 soft -- the friend out of the way
+run repro/pick-stand.sh $S
+expect exit 0 -- set-up: the host stands where its crosshair names its own switch
+press host $S pad button a -- a real press on the host's own switch, made only when the crosshair is on it
+wait 2
+dc host pad unplug
+until host 'wsuse $S' 'open=no' 10
+wait 1
+enduntil
+until host 'wsuse $L' 'powered=true' 10
+wait 2
+enduntil
+until vm 'wsuse $SC' 'open=no.* wantOpen=no' 10
+wait 1
+enduntil
+until vm 'wsuse $LC' 'wantPowered=yes' 10
+wait 2
+enduntil
+
+# ---- 5. late: the friend leaves and joins again ----------------------------------------------------------------------------------
+step late
+dc vm net leave
+wait 6
+need vm 'net status' 'status=joined' rejoin
+until vm 'wsuse copy $S' 'copy=[0-9A-F]{8}' 15
+wait 2
+enduntil
+set SC2 vm 'wsuse copy $S' 'copy=([0-9A-F]{8})'
+set DC2 vm 'wsuse copy $D' 'copy=([0-9A-F]{8})'
+until vm 'wsuse $SC2' 'open=no.* wantOpen=no' 15
+wait 2
+enduntil
+until vm 'wsuse $DC2' 'open=yes.* wantOpen=yes' 15
+wait 2
+enduntil
+dc vm wsuse
+expect reply 'received=[1-9]' -- the host's game sent its states to the joiner
+
+final
+expect both none 'WorkshopSync: player [0-9]+.s press on our [0-9A-F]{8} refused' -- no press refused
+report host 'WorkshopSync: player [0-9]+.s press on our'
+report vm 'WorkshopSync: our player pressed'

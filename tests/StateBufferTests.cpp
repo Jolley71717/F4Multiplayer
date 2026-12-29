@@ -931,3 +931,80 @@ TEST("state buffer: a state that came and was not taken is counted and timed, an
 	CHECK(buffer.refused == 0);
 	CHECK(buffer.arrived == now);
 }
+
+TEST("state buffer: a friend who travels within one space is drawn where they were, then where they landed, never between")
+{
+	// The bot's travel: it stands, its game loads for a second (no states), and it stands 3400 units off in the same worldspace.
+	StateBuffer::Buffer   buffer;
+	Protocol::PlayerState state;
+	state.worldspace = 0x3C;
+	auto now = start;
+	std::uint32_t sequence = 0;
+	const auto    send = [&](float a_x) {
+		state.sequence = ++sequence;
+		state.x = a_x;
+		state.sentMs = Protocol::SentMs(now);
+		buffer.Push(state, now);
+	};
+	for (int i = 0; i < 30; ++i) {
+		send(0.0f);
+		buffer.Frame(now);
+		now += 33ms;
+	}
+	const auto silent = now + 1s;
+	for (; now < silent; now += 16ms) {
+		buffer.Frame(now);
+	}
+	int  drawnThere = 0;
+	bool between = false;
+	for (int i = 0; i < 60; ++i) {
+		if (i % 2 == 0) {
+			send(3400.0f);
+		}
+		buffer.Frame(now);
+		if (const auto sampled = buffer.Sample(now)) {
+			const float x = sampled->state.x;
+			between = between || (x > 1.0f && x < 3399.0f);
+			drawnThere += x > 3399.0f;
+			// Nor does the path the engine's updates go by run through the ground between the two.
+			for (std::uint8_t p = 0; p < sampled->path.count; ++p) {
+				const float px = sampled->path.points[p].x;
+				between = between || (px > 1.0f && px < 3399.0f);
+			}
+			for (const auto later : { 5ms, 20ms, 50ms, 100ms }) {
+				const float px = sampled->path.At(now + later)->x;
+				between = between || (px > 1.0f && px < 3399.0f);
+			}
+		}
+		now += 16ms;
+	}
+	CHECK(!between);
+	CHECK(drawnThere > 30);  // and it does get there, within the delay
+}
+
+TEST("state buffer: a stand-in waiting for its seat in our bird is driven at our bird, however far off its friend's is")
+{
+	// A friend whose own flight is 39288 units behind ours (the rig's load in mid-flight). The stand-in is drawn at our bird, and the
+	// engine's update goes by the path: at the friend's own place no cell is loaded, and the engine unloads what is put there.
+	const auto            begun = Clock::time_point{} + 1h;
+	StateBuffer::Sampled  sampled;
+	sampled.state.x = -29520.0f;
+	sampled.state.y = 9248.0f;
+	sampled.state.z = 2295.0f;
+	sampled.path.Add({ begun, sampled.state.x, sampled.state.y, sampled.state.z, 1.0f });
+	sampled.path.Add({ begun + 33ms, sampled.state.x + 10.0f, sampled.state.y - 5.0f, sampled.state.z + 2.0f, 1.0f });
+	for (const float away : { 0.0f, 48.0f, 39288.0f }) {
+		const float x = sampled.state.x + away;
+		const float y = sampled.state.y - away;
+		const float z = sampled.state.z + 1000.0f;
+		const auto  path = sampled.PathFrom(x, y, z);
+		REQUIRE(path.count == 2);
+		const auto here = path.At(begun);
+		REQUIRE(here.has_value());
+		CHECK(here->x == x && here->y == y && here->z == z && here->heading == 1.0f);
+		const auto next = path.At(begun + 33ms);
+		REQUIRE(next.has_value());
+		CHECK(std::abs(next->x - x - 10.0f) < 0.01f && std::abs(next->y - y + 5.0f) < 0.01f && std::abs(next->z - z - 2.0f) < 0.01f);
+	}
+	CHECK(sampled.path.points[0].x == sampled.state.x);  // what was sampled stays as it was
+}

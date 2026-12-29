@@ -1,0 +1,15 @@
+Everyone in a session needs 0.38.x, so update together. A 0.37 game and a 0.38 game can't join each other. A dedicated server needs 0.38.x too.
+Text chat: press Y to write to everyone in the session. The game keeps running while you type. You can change the key or turn chat off.
+Hugs, high fives and holding hands: tap H beside a friend to ask for a hug, hold H for the list. They tap H to say yes.
+Trade directly with a friend: press E on them, and what you put in the window goes straight into their inventory.
+When everybody is down, you start again together at the last safe spot you walked through. The host can turn this off.
+Sneaking works for two: each enemy notices each of you by your own sneaking, perks and gear.
+Tap the ping key on a friend's mark to say "On my way".
+You see the piece a friend is about to place in a settlement, as a see-through copy.
+A friend can build at the host's settlement while the host is somewhere else. It gets built once the host is back there.
+A friend can move the host's settlement pieces much farther than before.
+Many of the host's settings now count at once while you play, friendly fire and group difficulty among them.
+Bug reports can include your friends' logs. Each friend is asked first.
+The U.S.S. Constitution now launches in every player's game.
+A name you give a robot now shows in your friends' games.
+An item that changed hands right after two loads in a row is no longer lost or doubled.

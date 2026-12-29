@@ -5,6 +5,7 @@
 
 #include "DropStore.h"
 #include "SessionFile.h"
+#include "game/DropBook.h"
 
 using namespace TestServer;
 using namespace std::chrono_literals;
@@ -389,6 +390,137 @@ TEST("server drops: records sent over and over are settled at most four times a 
 	CHECK(Count(Received(f, 1), MT::kDropList) == 0);
 }
 
+// Two records of one player within DROP_RECORD_INTERVAL: the second waits, and what their game does meanwhile isn't in it.
+namespace
+{
+	struct HeldRecord
+	{
+		Fixture       f;
+		std::uint64_t session = 0;
+
+		// Alice (1) and Bob (2); the clock stands still, and a_peer's second record in a row waits.
+		explicit HeldRecord(PeerId a_peer, bool a_otherSession = false)
+		{
+			f.HoldClock();
+			const auto welcome = f.Join(1, Fixture::MakeHello("Alice", 0xA));
+			REQUIRE(welcome);
+			session = welcome->sessionId;
+			JoinAs(f, 2, "Bob", 0xB);
+			StandBy(f, 1, Gun(1));
+			StandBy(f, 2, Gun(1));
+			f.Advance(1s);
+			before = Drop(f, 1, Gun(1));
+			Clear(f, { 1, 2 });
+			const auto record = a_peer == 1 ? Protocol::DropRecord{ session, { 1 }, {} } : Protocol::DropRecord{ session, {}, {} };
+			SendRecord(f, a_peer, record);
+			SendRecord(f, a_peer, a_otherSession ? Protocol::DropRecord{ session + 1, {}, {} } : record);
+			Clear(f, { 1, 2 });
+		}
+
+		// The record that waited is settled.
+		void Settle()
+		{
+			f.Advance(1s);
+			f.fake->Settle();
+			std::this_thread::sleep_for(100ms);  // its tick
+		}
+
+		// What lies in the session, as a list sent to a player who joins now.
+		std::set<std::uint32_t> Lying()
+		{
+			const auto carol = f.Join(3, Fixture::MakeHello("Carol", 0xC));
+			REQUIRE(carol);
+			SendRecord(f, 3, { carol->sessionId, {}, {} });
+			std::set<std::uint32_t> out;
+			for (const auto& drop : Listed(Received(f, 3)).first) {
+				out.insert(drop.dropId);
+			}
+			return out;
+		}
+
+		Protocol::DroppedItem before;  // Alice's, lying there since before the records
+	};
+}
+
+TEST("server drops: a record that waits its turn keeps what its player took meanwhile")
+{
+	HeldRecord h(2);
+	Claim(h.f, 2, h.before.dropId);
+	const auto gone = Gone(Received(h.f, 2));
+	REQUIRE(gone.size() == 1);
+	CHECK(gone[0].takerId != 0);
+	Clear(h.f, { 1, 2 });
+	h.Settle();
+	CHECK(Placed(Received(h.f, 1)).empty());  // not laid down again: Bob has it
+	CHECK(h.Lying().empty());
+}
+
+TEST("server drops: a record that waits its turn keeps what its player dropped meanwhile, one of another session too")
+{
+	for (const bool other : { false, true }) {
+		HeldRecord h(1, other);
+		const auto drop = Drop(h.f, 1, Gun(2));
+		Clear(h.f, { 1, 2 });
+		h.Settle();
+		const auto gone = Gone(Received(h.f, 2));
+		CHECK(std::ranges::none_of(gone, [&](const auto& a_gone) { return a_gone.dropId == drop.dropId; }));
+		CHECK(h.Lying().contains(drop.dropId));  // else it is in nobody's world
+	}
+}
+
+TEST("server drops: a record that waits its turn leaves an item its player took and gave back lying there")
+{
+	HeldRecord h(2);
+	Claim(h.f, 2, h.before.dropId);
+	Claim(h.f, 2, h.before.dropId, Protocol::DropClaim::kGiveBack);
+	Clear(h.f, { 1, 2 });
+	h.Settle();
+	CHECK(Gone(Received(h.f, 1)).empty());
+	CHECK((h.Lying() == std::set<std::uint32_t>{ h.before.dropId }));
+}
+
+// The offer goes out, the record that waited is settled, and only then does the game's answer come: its item has left its
+// world by then, so an offer dropped meanwhile would leave the item nowhere.
+TEST("server drops: a record settled between an offer and its answer leaves the offer waiting, a drop's and a gift's")
+{
+	for (const bool gift : { false, true }) {
+		HeldRecord h(1);
+		auto       item = Gun(2);
+		if (gift) {
+			item.holder = 0x000DEAD1;
+		}
+		const auto offer = Offer(h.f, 1, item);
+		REQUIRE(offer.dropId != 0);
+		h.Settle();
+		CHECK(Gone(Received(h.f, 1)).empty());
+		Claim(h.f, 1, offer.dropId, Protocol::DropClaim::kPlaced);
+		const auto bob = Placed(Received(h.f, 2));
+		REQUIRE(bob.size() == 1);
+		CHECK(bob[0].dropId == offer.dropId);
+		CHECK(h.Lying().contains(offer.dropId));
+	}
+}
+
+// An offer from before the record is settled by it as ever: the game that said the record had forgotten the item it offered.
+TEST("server drops: a record that waited still settles an offer from before it came")
+{
+	HeldRecord h(1);
+	h.Settle();
+	Clear(h.f, { 1, 2 });
+	const auto offer = Offer(h.f, 1, Gun(2));
+	h.f.Advance(1s);
+	SendRecord(h.f, 1, { h.session, { 1, 2 }, {} });  // answered at once: her world swapped it out
+	CHECK(Placed(Received(h.f, 2)).size() == 1);
+	const auto second = Offer(h.f, 1, Gun(3));
+	SendRecord(h.f, 1, { h.session, { 1, 2 }, {} });  // waits
+	CHECK(Gone(Received(h.f, 1)).empty());
+	h.Settle();
+	const auto gone = Gone(Received(h.f, 1));
+	REQUIRE(gone.size() == 1);
+	CHECK(gone[0].dropId == second.dropId);
+	CHECK(h.Lying().contains(offer.dropId));
+}
+
 // "Take all" from a big chest, or a long fight, can spend a player's event budget: a drop or a claim dropped then would
 // leave an item in no inventory, or in two.
 TEST("server drops: reports and claims get through while the player's event budget is spent")
@@ -525,4 +657,36 @@ TEST("server drops: a drop or gift far from its dropper is refused; one made jus
 	refused = Placed(Received(f, 1));
 	REQUIRE(refused.size() == 1);
 	CHECK(refused[0].dropId == 0);
+}
+
+// Four games: every gun dropped from the Pip-Boy by a player whose old gun lies there too is told to each of them, the late
+// one with the list, though each drop has the ID the one before it had (the engine gives a freed ID out again).
+TEST("server drops: drops that have the last one's ID each reach three games and a late joiner")
+{
+	Fixture f;
+	JoinAs(f, 1, "Alice", 0xA);
+	JoinAs(f, 2, "Bob", 0xB);
+	JoinAs(f, 3, "Carol", 0xC);
+	Clear(f, { 1, 2, 3 });
+
+	using Ref = DropBook::LooseSeen::Ref;
+	const Ref           old{ 0xFF000900, 1, 50.0f };
+	DropBook::LooseSeen seen;
+	seen.Opened(std::vector{ old });
+	std::size_t told = 0;
+	for (std::uint32_t i = 0; i < 3; ++i) {
+		const std::vector<Ref> lying{ old, { 0xFF000801, 2 + i, 80.0f } };
+		const auto             found = seen.Pick(lying);
+		if (found && lying[*found].id == 0xFF000801) {
+			Drop(f, 1, Gun(100 + i));  // reported, offered and swapped: its ID is free again
+			++told;
+		}
+	}
+	CHECK(told == 3);
+	CHECK(Placed(Received(f, 2)).size() == 3);
+	CHECK(Placed(Received(f, 3)).size() == 3);
+	const auto dave = f.Join(4, Fixture::MakeHello("Dave", 0xD));
+	REQUIRE(dave);
+	SendRecord(f, 4, { dave->sessionId, {}, {} });
+	CHECK(Listed(Received(f, 4)).first.size() == 3);
 }

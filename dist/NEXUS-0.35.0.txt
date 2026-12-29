@@ -1,0 +1,13 @@
+0.34 and 0.35 games can't join each other, so everyone in a session updates together.
+New, in beta. Quest mods can be played together. When one of you moves a mod's quest on, everyone moves with it. Everyone needs the same version of the mod.
+We tested that with America Rising 2, on a handful of its missions and not the whole story. Keep a separate save for a quest mod you play together.
+Fixed a rare crash in the game itself while an area loads.
+A fight you've already won stays won when a friend joins later or restarts their game.
+Killing someone a friend still needs for a quest, like Swan, no longer stops that quest from starting for them.
+When a friend's job can't start in your game yet, the message now says it will be tried again.
+Moving or scrapping a settlement piece while the connection drops is no longer lost.
+A friend can scrap or store pieces like Sanctuary's dog house, and they're gone for everyone.
+When a friend joins during an attack on the host's settlement, their own settlers no longer show up there as a second garrison.
+Bleeding and other effects from a friend's weapon no longer land twice, or hurt you when friendly fire is off.
+A player who was helped up stays put until they stand, instead of sliding along the ground.
+An item you drop next to another of the same kind is now always shared.

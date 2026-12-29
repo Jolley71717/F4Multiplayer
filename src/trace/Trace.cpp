@@ -4,6 +4,7 @@
 #include <RE/B/BSGraphics.h>
 #include <RE/T/TESForm.h>
 
+#include "Runtime.h"
 #include "trace/Probes.h"
 #include "trace/Record.h"
 #include "trace/Stub.h"
@@ -39,13 +40,14 @@ namespace Trace
 			REL::ID{ 2231882 },  // +D02600 AIProcess::Update3dModel
 			REL::ID{ 2200153 },  // +4C18D0 ReleaseList_4C18D0
 			REL::ID{ 2229181 },  // +C45150 TaskQueue_Drain
-			REL::ID{ 2227616 },  // +BD6CE0, 0x60 past it the thunk +BD6D40, +BD7240's one way in: JobList_MainStep (wrapped)
+			REL::ID{ 2227616 },  // +BD6CE0, 0x60 past it the thunk +BD6D40, +BD7240's one way in: JobList_MainStep (wrapped; the serving thread's)
 			REL::ID{ 2268879 },  // +16884A0 JobList_Wait
 			REL::ID{ 1455516 },  // +25683B0 Actor's vtable (slot 0xCF: Actor::Update)
 			REL::ID{ 2229759 },  // +C66910 Actor_MoveStep
 			REL::ID{ 2230460 },  // +CAB070 Actor::ApplyMovementDelta
 			REL::ID{ 2229706 },  // +C60B50 Actor::SetPosition
 			REL::ID{ 2230399 },  // +CA5F90 Actor_Swim
+			REL::ID{ 2315168 },  // +211D030 VM_DispatchMethodCall (IVirtualMachine slot 0x2D)
 			REL::ID{ 2230557 },  // +CB3560 Actor_Subgraph_CB3560
 			REL::ID{ 2230558 },  // +CB37A0 Actor_WeaponSubgraph_CB37A0
 			REL::ID{ 2231177 },  // +CD6C60 Actor_PerformAction
@@ -53,7 +55,12 @@ namespace Trace
 			REL::ID{ 2235379 },  // +E00390 ReevaluateGraphStateHandler, slot 1: Anim_ReevaluateGraphState
 			REL::ID{ 2207743 },  // +66B550 TESQuest::SetStage
 			REL::ID{ 2207732 },  // +66ACE0 TESQuest::SetCompleted
+			REL::ID{ 2190115 },  // +27AC00 ExtraDataList_SetOwner
 			REL::ID{ 2207701 },  // +668260 QuestEvent_668260
+			REL::ID{ 2208861 },  // +6BFCE0 Sky::ForceWeather
+			REL::ID{ 2208859 },  // +6BFB60 Sky::SetWeather
+			REL::ID{ 2233969 },  // +DA6DD0 Regions_Pick_DA6DD0
+			REL::ID{ 2200787 },  // +4FAAE0 TESObjectREFR_SetDelete (TESForm slot 0x28)
 			REL::ID{ 2195107 },  // +3903E0 Workshop::Budget::AddObject
 			REL::ID{ 2195108 },  // +3905A0 Workshop::Budget::RemoveObject
 			REL::ID{ 2248538 },  // +1036880 Console_RunQueuedCommands
@@ -74,6 +81,11 @@ namespace Trace
 			REL::ID{ 2229119 },  // +C42470 Pump_C42470
 			REL::ID{ 2200919 },  // +500BA0 TESObjectREFR::RemoveItem
 			REL::ID{ 2189244 },  // +2550F0 BGSMod::Template::Items::CreateInstanceDataForObjectAndExtra
+			REL::ID{ 2227557 },  // +BD5760 TESAnim_Queue
+			REL::ID{ 2200155 },  // +4C1A30 WalkJob_4C1A30
+			REL::ID{ 2229661 },  // +C5D0D0 Actor_Disable
+			REL::ID{ 2201151 },  // +515FC0 REFR_DisableRun
+			REL::ID{ 2229568 },  // +C58D50 Actor::Set3D, its call of +CE06C0 at offset 0x231: Actor_Drop3D
 			REL::ID{ 2195155 },  // +398CB0 Workshop::PlaceCurrentReference
 			REL::ID{ 2195152 },  // +397780 Workshop_PutDown (no name of its own; SharedMove.h: UpdateActiveEdit's second half)
 			REL::ID{ 2195055 },  // +38C3B0 Workshop::MakeReferenceStatic
@@ -83,6 +95,7 @@ namespace Trace
 			REL::ID{ 2233152 },  // +D733A0 PlayerCharacter_GiveCommand
 			REL::ID{ 2201591 },  // +52C310 SendCommandModeGiveCommand
 			REL::ID{ 2204588 },  // +5C8770 Console_ShowMap
+			REL::ID{ 2278217 },  // +1897140 CharController_SetSupportBody
 		};
 
 		consteval bool AddressesMatch()
@@ -92,7 +105,7 @@ namespace Trace
 				if (probe.kind == Kind::kMark) {
 					continue;
 				}
-				if (next >= ADDRESSES.size() || ADDRESSES[next].id() != probe.id) {
+				if (next >= ADDRESSES.size() || Runtime::OwnNumber(ADDRESSES[next]) != probe.id) {
 					return false;
 				}
 				++next;
@@ -678,7 +691,7 @@ namespace Trace
 
 		constexpr std::string_view USAGE =
 			"error: usage: enginetrace [status] | on [probe,...|all] | off | dump | clear | list | only <formid>|players|all | ring <probe,...|all|default|none> | "
-			"order <a> <b> [same] | between <span> <probe,...>";
+			"order <a> <b> [same] | between <span> <probe,...> | window <open> <close> <probe,...> [outside]";
 	}
 
 	void Init(Host& a_host, std::uint32_t a_mainThread)
@@ -821,6 +834,17 @@ namespace Trace
 			}
 			const auto taken = recorder.Take();
 			return Trace::Describe(Inside(taken.rows, span, *inside), words[1], taken.evidence);
+		}
+		if (verb == "window" && (words.size() == 4 || (words.size() == 5 && words[4] == "outside"))) {
+			std::string error;
+			const auto  open = Index(words[1], error);
+			const auto  close = Index(words[2], error);
+			const auto  listed = ProbeList(words[3], error);
+			if (!error.empty() || !listed) {
+				return error;
+			}
+			const auto taken = recorder.Take();
+			return Trace::Describe(Windows(taken.rows, open, close, *listed), words[1], words[2], words.size() == 5, taken.evidence);
 		}
 		return std::string{ USAGE };
 	}

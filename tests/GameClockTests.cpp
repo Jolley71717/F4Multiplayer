@@ -116,7 +116,9 @@ TEST("game clock: a stall steps a quarter second at most, and the time runs on f
 	game.wall += 2s;
 	game.clock.Step(game.wall, ++game.mark, 2.0f, 2.0f);
 	CHECK(Near(Seconds(game.Now() - before), GameClock::MAX_FRAME, 0.001f));
-	CHECK(Near(Seconds(game.clock.Now(game.wall + 5s) - game.Now()), 0.25f, 0.001f));
+	// Read in this order: the clock never goes back, so after the later reading the earlier one would say the same.
+	const auto stepped = game.Now();
+	CHECK(Near(Seconds(game.clock.Now(game.wall + 5s) - stepped), 0.25f, 0.001f));
 	// A time not a number steps nothing.
 	const auto held = game.Now();
 	game.wall += 16ms;

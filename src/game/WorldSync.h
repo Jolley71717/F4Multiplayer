@@ -36,7 +36,9 @@ namespace WorldSync
 	// disconnected: its per-player loot rule no longer holds, so a move made before the next session's welcome (while
 	// loading into another host's) isn't judged by it (LootSync::SessionRule).
 	void OnSessionLeft();
-	// The host's friendly fire rule (bFriendlyFire), as the welcome said. Any thread.
+	// The host turned friendly fire on or off as the session runs (kSessionRules): the next hit is judged by it. False: it was so.
+	bool OnFriendlyFire(bool a_on);
+	// The host's friendly fire rule (bFriendlyFire), as the welcome said or the host changed it since. Any thread.
 	[[nodiscard]] bool FriendlyFire();
 
 	// The loot engine: which of the session's container changes our world holds (or waits to), and our IDs in
@@ -52,6 +54,10 @@ namespace WorldSync
 	// Whether the session shares a_item held in a_container (LootScope's kShared for a take of it, its quest alias aside).
 	[[nodiscard]] bool                                    Shares(std::uint32_t a_container, std::uint32_t a_item);
 	[[nodiscard]] std::optional<Protocol::StorageListing> StorageListing(std::uint32_t a_container);
+	// The one pile (Storage): a container of the host's world put right by the session's count, and how far our world has the
+	// session's container changes.
+	void                                                  CorrectStorage(const Protocol::ContainerChange& a_change);
+	[[nodiscard]] Protocol::PileDone                      StorageDone();
 	void                                                  QueueEvent(std::vector<std::uint8_t> a_packet);
 
 	// Another player's game reported a death, or the server replays one it knows (no player named): killed
@@ -74,13 +80,15 @@ namespace WorldSync
 	// actor or forced reference, neither optional nor allowing the dead: Automatron's caravan and its Porter and Hurtz), or null.
 	// Its kill waits, and so does switching on an enable parent that switches it (EnableChain::Verdict::kStartWaits). Main thread.
 	[[nodiscard]] RE::TESQuest* QuestWaitingToStart(RE::Actor* a_actor);
-	void ApplyRemoteActivation(std::uint32_t a_refId, std::uint32_t a_playerId);  // another player pressed a button, switch or lever
+	void ApplyRemoteActivation(std::uint32_t a_refId, std::uint32_t a_playerId, Protocol::LiftFloor a_floor);  // another player pressed a button, switch or lever
 	void ApplyWorldState(const Protocol::WorldState& a_state);
 	// A session's quest stage that opens a door only that stage opens (ScriptDoors: Vault 114's gear door), live or
 	// caught up: set here once the door is loaded. False for any other stage, which is QuestSync's.
 	[[nodiscard]] bool ApplyScriptDoor(const Protocol::QuestStage& a_stage);
 	// The game that runs the NPC said its health is a_health of its maximum, and that the maximum is a_maximum points
-	// there (0: not said; kept for the log only, CopyWatch::RunnersMaximum).
+	// there (0: not said; kept for the log only, CopyWatch::RunnersMaximum). On one our game runs, it is the word of the
+	// game our hit took it over from (the server sends no other): only what it lost there beyond our reading is taken
+	// off (HandOverWord), never set.
 	void ApplyRemoteHealth(std::uint32_t a_refId, float a_health, float a_maximum = 0.0f);
 	// Player a_from took a_damage (a fraction of the maximum) off their copy of an NPC, their hit numbered a_seq: taken off
 	// here if our game runs it (its health then goes to everyone, HealthShare), held until it can be, or refused; each
@@ -94,6 +102,13 @@ namespace WorldSync
 	// character: FoundDead::Shared). The server gives nobody a dead NPC, so a death we hold for one that now has
 	// an owner was undone (an older build's mistake, undone by the host's game): it is forgotten, our copy alive.
 	void OnActorOwners(const std::vector<Protocol::ActorOwner>& a_owners);
+	// The same owners message, before NpcSync takes it (its table still names who ran each NPC): one our game ran that
+	// another's hit took over gets our last reading reported at once (HealthShare::Book::Final), and one our hit took over
+	// from another game is booked so that game's last word on it is taken (HandOverWord).
+	void BeforeOwners(const std::vector<Protocol::ActorOwner>& a_owners);
+	// The NPCs (session ids) our game lets go of now (NpcSync: unloaded, handed to a nearer player): each one's last
+	// reading, where the friends don't have it, as health reports to go ahead of the release (HealthShare::Book::Final).
+	[[nodiscard]] std::vector<std::vector<std::uint8_t>> LastWords(const std::vector<std::uint32_t>& a_ids);
 	// Whether our game may offer to run this NPC (NpcSync): not one the session has dead, nor any until the session's
 	// world state has come after a load or a welcome (our game may have it alive from a save older than its death).
 	// One whose cell reset since our game killed it is ours to offer again (SessionDeaths). a_essential: our game
@@ -118,10 +133,15 @@ namespace WorldSync
 	// Every protection KillNamingNoKiller lifted and still holds, put back now: before a save or a load (no save holds a
 	// lift), and at the session's end. Main thread.
 	void PutBackProtections();
+	// Every NPC held still for a quest's start (StartHold.h) as it was: before a save or a load. One still held is made still
+	// again in the next frame. Main thread.
+	void PutBackHeldForStart();
 	// Whether we know a_refId dead from another game's word (its report, or the session's dead list), not from our own
 	// game's report: our copy of it was killed here for that word (SessionDeaths::Ledger::ToldDead).
 	[[nodiscard]] bool ToldDead(std::uint32_t a_refId);
 	void ApplyContainerChange(const Protocol::IndexedContainerChange& a_change);
+	// How many of each item the session has in a built piece machines moved things in (LootSync::Loot::Contents). Main thread.
+	void ApplyBuiltContents(const Protocol::BuiltContents& a_contents);
 	// Any thread (the container menu's show, on the UI's): our player opened a_container's menu. The other players' changes
 	// waiting for it go in on the main thread's next frame, as when it loads (LootSync::Loot::Opened), not at the slow
 	// sweep's turn: a chest our game held without its inventory makes its roll as it is opened.
@@ -129,7 +149,8 @@ namespace WorldSync
 	// Whether our player's container menu is open on a_refId, or on one whose handle isn't read yet (a frame after it shows).
 	// Main thread. DeathDrops holds a body's put-back while it is looted: the menu lists its drop as an entry of its own.
 	[[nodiscard]] bool ContainerMenuOn(std::uint32_t a_refId);
-	void ApplyRemotePickup(std::uint32_t a_refId);
+	// A friend's pickup (RemoteEdits::PickupNear judges a live one by the picker's stand-in).
+	void ApplyRemotePickup(const Protocol::RefPickedUp& a_pickup);
 	void ApplyRemoteRefState(const Protocol::RefState& a_state);
 
 	// Applies pending remote changes as references load, and collects local events. Call every frame.
@@ -153,18 +174,48 @@ namespace WorldSync
 	// A packet we were to send that the session's numbering couldn't carry (FormTranslate dropped it): a move of ours at a
 	// container a player built among them is undone the same way, as it never went. Main thread.
 	void Unsent(std::span<const std::uint8_t> a_packet);
+	// A packet goes to the server, as our game numbers it: the loot counts its container changes. Main thread.
+	void Sent(std::span<const std::uint8_t> a_packet);
+	// All our world's events so far have gone to the server. Main thread.
+	void AllSent();
 
 	// A put (a_count > 0) or a take (< 0) of ours at a workbench shared storage watches that the container watcher didn't
 	// see (Storage made it as one of its own changes: a build taken back returns what the workbench gave it, and takes out
 	// the leftover parts it put in). Reported with the frame's other moves. Any thread.
 	void ReportBenchMove(std::uint32_t a_bench, std::uint32_t a_item, std::int32_t a_count);
 
+	// While one lives, what changes in a built container on this thread is our own code's work (a new piece emptied), never
+	// a machine's: nothing of it is reported (MachineShare.h).
+	class OwnContainerWork
+	{
+	public:
+		OwnContainerWork();
+		~OwnContainerWork();
+		OwnContainerWork(const OwnContainerWork&) = delete;
+		OwnContainerWork& operator=(const OwnContainerWork&) = delete;
+	};
+
 	// How many actors the player killed since the last call (any actor, shared or not).
 	[[nodiscard]] std::uint32_t TakePlayerKills();
+
+	// The engine's kill just gave our player a_xp XP (KillMoveSync's hook on the kill's reward): a kill of ours, whatever
+	// the death event names. Any thread.
+	void NoteKillXp(float a_xp);
+
+	// Our player's XP from the engine's kills since the last call (NoteKillXp): Party's kill XP, exactly. Any thread.
+	[[nodiscard]] float TakeKillXp();
+
+	// A friend's kill move (player a_playerId's) began on our copy or NPC a_local: if our game runs it, its death is their
+	// kill (NpcHold::FriendsBlows::KillMove; a_theirKill false for one by an NPC their game runs). Main thread.
+	void NoteKillMove(std::uint32_t a_local, std::uint32_t a_playerId, bool a_theirKill);
 
 	// Local events to send to the server since the last call (a request for container changes a gap
 	// still lacks among them).
 	std::vector<std::vector<std::uint8_t>> TakeOutgoing();
+
+	// Whether, since the last call, a character of a story the session had dead before our link went was heard alive in the
+	// host's game and left lying dead here: the session went back to before that death (WentBack::Notice).
+	[[nodiscard]] bool TakeStoryBodyLeft();
 
 	// Forget what we know about the world (on disconnect and after loading a save). The record of
 	// which container changes the world contains is kept: that belongs to the world, not the connection.

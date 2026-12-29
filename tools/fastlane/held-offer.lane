@@ -1,0 +1,34 @@
+# A friend's quest stage that moves the player comes while our player is in the Pip-Boy for 40 s. Once it is closed they are
+# still offered to go along. Up to 0.34 the stage counted as old after 30 s and was left out without a word. The bot is the
+# friend, far off, and only says it did the stage. About a minute and a half.
+#   tools\fastlane.ps1 held-offer
+# Stand in Sanctuary, out of combat, in a save that hasn't done the quest of the stage: 000E9914 stage 5 (DN070, into the
+# treasure's cave). It is one of the safe quests, so the host shares those here. Don't hold the teleport key, and don't save:
+# the offer isn't taken up, so the stage is not set here.
+title a friend goes somewhere while you are in the Pip-Boy, and you are still asked along after it
+server --shared-story --safe-quests
+
+# The set lines are the set-up's checks: each stops the lane there, so only the last two lines speak of the offer.
+step held
+need game
+set SHARED 'stages 000E9914' 'shared=[a-z]+ \((shared with the story)' -- set-up: this session shares the quest
+set BEFORE 'stages 000E9914' 'done\([0-9]+\)=(none|[0-4](?:,[0-4])*) waiting=none' -- set-up: the save isn't at the stage, and nothing of it waits
+dev menu PipboyMenu -- the Pip-Boy, before the friend does it
+wait 3
+set OPEN paused '(menuMode=[1-9].* pipboy=true)' -- set-up: the Pip-Boy is open
+bot friend --x 0 --y 0 --z 8000 --radius 60 --quest 000E9914:5
+wait until bot:friend 'reporting quest stage' 20 -- set-up: the friend does the stage
+wait 5
+set CAME 'stages 000E9914' 'waiting=(5)(?![0-9,])' -- set-up: the server passed the stage on, and it waits here
+wait 15
+set HALF paused '(menuMode=[1-9].* pipboy=true)' -- set-up: the Pip-Boy is still open half way
+wait 20
+set LONG paused '(menuMode=[1-9].* pipboy=true)' -- set-up: the Pip-Boy was open for the whole 40 s
+set WAITED 'stages 000E9914' 'waiting=(5)(?![0-9,])' -- set-up: the stage waited all that time
+expect game none 'offer to follow player' -- nothing is offered in the Pip-Boy
+dev menu PipboyMenu force -- a plain hide only starts the arm's animation (+AE4090), and the menu opened by command stays open
+wait 1
+set CLOSED paused '(menuMode=0 .* pipboy=false)' -- set-up: the Pip-Boy is closed
+wait until game '(offer to follow player [0-9]+ into|not setting) 000E9914 ' 15 -- set-up: the stage is judged again
+expect game has 'offer to follow player [0-9]+ into 000E9914 ' -- the offer: they are asked along once it is closed
+expect game none 'not setting 000E9914 ' -- the offer: the stage was not left out

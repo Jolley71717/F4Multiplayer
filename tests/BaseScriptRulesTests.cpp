@@ -47,3 +47,36 @@ TEST("base scripts: a base carries a script by its name, whatever the case")
 	CHECK(!Carries(rack, "WeaponRackScript"));
 	CHECK(!Carries(std::vector<std::string_view>{}, "TrapBase"));
 }
+
+TEST("base scripts: a script acts on an event when it or a parent below the native type has a handler of its own")
+{
+	struct Type
+	{
+		std::string_view              name;
+		const Type*                   parent = nullptr;
+		std::vector<std::string_view> events;
+	};
+	const auto handles = [](const Type& a_type) {
+		return BaseScriptRules::Handles(
+			&a_type, "OnItemAdded"sv, [](const Type* a_of) { return a_of->parent; }, [](const Type* a_of) { return a_of->name; },
+			[](const Type* a_of, std::string_view a_event) {
+				for (const auto event : a_of->events) {
+					if (ScriptNames::Same(event, a_event)) {
+						return true;
+					}
+				}
+				return false;
+			});
+	};
+	// The native type declares every event with nothing in it: no script's own.
+	const Type form{ "Form" };
+	const Type reference{ "objectreference", &form, { "OnItemAdded", "OnActivate" } };
+	CHECK(!handles(reference));
+	CHECK(!handles({ "WorkshopObjectScript", &reference, { "OnLoad" } }));
+	const Type rack{ "DLC05:WeaponRackScript", &reference, { "onitemadded", "OnItemRemoved" } };
+	CHECK(handles(rack));
+	// One that extends a script that has it (the sorter, of the hopper's).
+	CHECK(handles({ "SomeMod:BigRack", &rack, {} }));
+	// One with no parent known yet.
+	CHECK(!handles({ "SomeMod:Crate" }));
+}

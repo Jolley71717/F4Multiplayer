@@ -12,6 +12,7 @@
 #include <excpt.h>
 #include <format>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 namespace SyncAnimProbe
@@ -33,6 +34,12 @@ namespace SyncAnimProbe
 		constexpr std::size_t SECOND_ACTOR = 0x10;
 		constexpr std::size_t FIRST_PART = 0x28;
 		constexpr std::size_t SECOND_PART = 0x30;
+		constexpr std::size_t IDLE = 0x48;  // the paired idle (the rig, 2026-12-08)
+
+		// The starts not taken yet (TakeStarts): a frame's worth, a handful at most.
+		constexpr std::size_t STARTS_MAX = 16;
+		std::mutex            startsLock;
+		std::vector<Start>    starts;
 
 		using StartFn = bool (*)(void*, std::byte*, bool*);
 		StartFn originalStart = nullptr;
@@ -165,7 +172,17 @@ namespace SyncAnimProbe
 			const auto count = started.fetch_add(1, std::memory_order_relaxed) + 1;
 			const auto first = Read<RE::TESObjectREFR*>(a_request + FIRST_ACTOR);
 			const auto second = Read<RE::TESObjectREFR*>(a_request + SECOND_ACTOR);
-			auto       text = std::format("{} | {} | parts {:X} {:X} | request idles [{}]", ActorText(first, false), ActorText(second, false),
+			const auto idle = IdleAt(Read<std::uintptr_t>(a_request + IDLE));
+			if (first && second && idle) {
+				const std::scoped_lock s{ startsLock };
+				if (starts.size() < STARTS_MAX) {
+					starts.push_back({ first->GetFormID(), second->GetFormID(), idle->GetFormID() });
+				}
+			}
+			if (!Config::Get().devChannel) {
+				return ok;
+			}
+			auto text = std::format("{} | {} | parts {:X} {:X} | request idles [{}]", ActorText(first, false), ActorText(second, false),
 					  Read<std::uintptr_t>(a_request + FIRST_PART), Read<std::uintptr_t>(a_request + SECOND_PART), IdlesIn(a_request, REQUEST_SCAN));
 			if (count <= LOGGED) {
 				const std::scoped_lock p{ pendingLock };
@@ -194,7 +211,7 @@ namespace SyncAnimProbe
 		// What the call at the site holds, 1.11.240's call of the paired start or another plugin's hook of it.
 		HookChain::Found Found(const Site& a_site)
 		{
-			return HookChain::AtCall(a_site.function.address() + a_site.call, PAIR_START.address());
+			return HookChain::AtCall(HookChain::Site(a_site.function.id(), a_site.call, PAIR_START.address()), PAIR_START.address());
 		}
 
 		// Whether the call at the site goes in. It must reach what the other site reaches (both share the hook's one original),
@@ -213,7 +230,7 @@ namespace SyncAnimProbe
 
 		void HookSite(const Site& a_site)
 		{
-			const auto original = reinterpret_cast<StartFn>(REL::GetTrampoline().write_call<5>(a_site.function.address() + a_site.call, &StartHook));
+			const auto original = reinterpret_cast<StartFn>(REL::GetTrampoline().write_call<5>(HookChain::Site(a_site.function.id(), a_site.call, PAIR_START.address()), &StartHook));
 			if (!originalStart) {
 				originalStart = original;  // both sites call the same start
 			}
@@ -222,11 +239,11 @@ namespace SyncAnimProbe
 
 	bool Install()
 	{
-		if (installed || !Config::Get().devChannel) {
+		if (installed) {
 			return true;
 		}
 		if (REL::GetTrampoline().free_size() < CALL_STUB) {
-			REX::WARN("SyncAnimProbe: no room for the hook ({} bytes free); paired animations aren't logged", REL::GetTrampoline().free_size());
+			REX::WARN("SyncAnimProbe: no room for the hook ({} bytes free); kill moves aren't shared", REL::GetTrampoline().free_size());
 			return false;
 		}
 		// Both checked before either is written, so a half-hooked start never happens.
@@ -239,7 +256,7 @@ namespace SyncAnimProbe
 			HookSite(site);
 		}
 		installed = true;
-		REX::INFO("SyncAnimProbe: paired animations (kill moves, sync kills, paired enters) are logged as they start");
+		REX::INFO("SyncAnimProbe: paired animations (kill moves, sync kills, paired enters) are seen as they start{}", Config::Get().devChannel ? ", and logged" : "");
 		return installed;
 	}
 
@@ -273,6 +290,21 @@ namespace SyncAnimProbe
 		}
 	}
 
+	bool InPair(RE::Actor* a_actor)
+	{
+		if (!a_actor) {
+			return false;
+		}
+		const auto state = reinterpret_cast<const std::byte*>(&static_cast<RE::ActorState&>(*a_actor));
+		return (Read<std::uint32_t>(state + 0x0C) & IN_PAIR_BIT) != 0;
+	}
+
+	std::vector<Start> TakeStarts()
+	{
+		const std::scoped_lock s{ startsLock };
+		return std::exchange(starts, {});
+	}
+
 	std::string Describe()
 	{
 		std::string out = std::format("installed={} started={} nothingNew={} refused={}", installed.load(), started.load(), nothingNew.load(), refused.load());
@@ -283,13 +315,13 @@ namespace SyncAnimProbe
 		return out;
 	}
 
-	std::string PlayPaired(RE::Actor* a_actor, RE::TESIdleForm* a_idle, RE::TESObjectREFR* a_target)
+	std::string PlayPaired(RE::Actor* a_actor, RE::TESIdleForm* a_idle, RE::TESObjectREFR* a_target, bool a_test)
 	{
 		const auto process = a_actor ? a_actor->currentProcess : nullptr;
 		if (!process || !a_idle) {
 			return "error: no actor with a process, or no idle";
 		}
-		const bool ok = process->PlayIdle(*a_actor, a_idle, a_target);
+		const bool ok = process->SetupSpecialIdle(*a_actor, RE::DEFAULT_OBJECT::kActionIdle, a_idle, a_test, a_target);
 		return std::format("{} ({} on {:08X} with {:08X})", ok ? "playing" : "refused", IdleText(a_idle), a_actor->GetFormID(), IdOf(a_target));
 	}
 }

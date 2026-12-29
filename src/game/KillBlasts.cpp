@@ -72,10 +72,10 @@ namespace KillBlasts
 		// either still calls it, or another plugin's hook of it when that plugin has both (ours then calls it).
 		bool HookSite(const REL::ID& a_function, std::size_t a_call, const char* a_what)
 		{
-			const auto                            site = a_function.address() + a_call;
+			const auto                            site = HookChain::Site(a_function.id(), a_call, PROCESS_TEST.address());
 			const auto                            found = HookChain::AtCall(site, PROCESS_TEST.address());
-			const std::array<HookChain::Found, 2> both{ HookChain::AtCall(KILL_COMMAND.address() + KillBlast::TEST_CALL, PROCESS_TEST.address()),
-				HookChain::AtCall(SCRIPT_KILL.address() + KillBlast::SCRIPT_TEST_CALL, PROCESS_TEST.address()) };
+			const std::array<HookChain::Found, 2> both{ HookChain::AtCall(HookChain::Site(KILL_COMMAND.id(), KillBlast::TEST_CALL, PROCESS_TEST.address()), PROCESS_TEST.address()),
+				HookChain::AtCall(HookChain::Site(SCRIPT_KILL.id(), KillBlast::SCRIPT_TEST_CALL, PROCESS_TEST.address()), PROCESS_TEST.address()) };
 			const auto                            pick = originalTest ? std::optional<std::uintptr_t>{ testFunction } : HookChain::Pick(both, PROCESS_TEST.address());
 			if (!HookChain::Joins(found, pick)) {
 				REX::WARN("KillBlasts: {} doesn't call its test before the blast where 1.11.240 does (another plugin's patch?); left as it is", a_what);

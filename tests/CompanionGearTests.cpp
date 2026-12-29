@@ -305,3 +305,34 @@ TEST("companion gear: the friend's items go on in the same pass that lends them,
 	piper.Dress({ COMBAT_SUIT, COMBAT_RIFLE, SUNGLASSES });
 	REQUIRE((std::ranges::is_permutation(piper.worn, List{ COMBAT_SUIT, COMBAT_RIFLE, SUNGLASSES })));
 }
+
+TEST("companion gear: a friend's companion and our copy of the host's settler are lent what their owner's wears; nobody else is")
+{
+	using CompanionGear::Lends;
+	static_assert(Lends({ .friendsCompanion = true }));
+	static_assert(Lends({ .hostsSettler = true }));
+	static_assert(!Lends({}));  // a raider, a settler of the game's own data, and every settler in the host's own game
+	static_assert(!Lends({ .friendsCompanion = true, .ourCompanion = true }));
+	static_assert(!Lends({ .hostsSettler = true, .ourCompanion = true }));
+	static_assert(!Lends({ .hostsSettler = true, .dead = true }));
+}
+
+TEST("companion gear: a settler's copy keeps its loan as our game takes over running it, and gives it back at any other stop")
+{
+	using CompanionGear::GivesBackAtStop;
+	static_assert(!GivesBackAtStop(true, true));
+	static_assert(GivesBackAtStop(true, false));   // a save, a load, its cell gone, the session's end
+	static_assert(GivesBackAtStop(false, true));   // a companion: always
+	static_assert(GivesBackAtStop(false, false));
+}
+
+TEST("companion gear: a suit the host puts on and takes off again goes on and off the copy, and the copy does not keep it")
+{
+	auto piper = OurPiper();
+	piper.Dress({ COMBAT_SUIT });
+	REQUIRE(piper.Wears(COMBAT_SUIT));
+	REQUIRE(!piper.Wears(RED_COAT));
+	piper.Dress({ RED_COAT });  // the host took the suit off again
+	REQUIRE(!piper.Has(COMBAT_SUIT));
+	REQUIRE(piper.Wears(RED_COAT));
+}

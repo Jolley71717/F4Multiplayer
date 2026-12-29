@@ -1,0 +1,46 @@
+title   America Rising 2: the friend's game started anew and into Valentine's office, 20 times
+pr      1140
+cell    SanctuaryExt
+restore latest
+timeline both 'StoryShare|StoryHandOver|QuestSync: .*(set|not setting|moves the players)'
+
+step plan
+need host 'quests edid:AR_MQ101' 'AR_MQ101 .*running=false' -- the host's game has America Rising 2, its story not begun
+need vm 'quests edid:AR_MQ101' 'AR_MQ101 .*running=false' -- and the friend's
+need vm 'net status' 'status=joined' rejoin
+dc host stories on
+expect reply 'set=on'
+dc host net stophost
+wait 3
+dc host net host
+expect reply 'hosting'
+wait 5
+need vm 'net status' 'status=joined' rejoin -- the friend joins the session hosted anew
+waitfor host 'StoryShare: the session shares [1-9][0-9]* quests of other plugins' 90
+waitfor vm 'StoryShare: the host shares [1-9][0-9]* quests of other plugins: ' 90
+wait 10
+need vm 'net status' 'stories: plan=[1-9][0-9]* .*differs=0' -- the same files of the mod in both games
+expect vm none 'StoryShare: [0-9A-F]{8} .* of AmericaRising2.esm isn.t shared'
+set FIRST host 'quests edid:AR_MQ101' '([0-9A-F]{8}) AR_MQ101 '
+set SECOND host 'quests edid:AR_MQ102' '([0-9A-F]{8}) AR_MQ102 '
+set INST host 'quests edid:AR_InstMQ101' '([0-9A-F]{8}) AR_InstMQ101 '
+set BOMB host 'quests edid:AR_SQ02' '([0-9A-F]{8}) AR_SQ02 '
+set JOB host 'quests edid:AR_RQ02' '([0-9A-F]{8}) AR_RQ02 '
+set DEPOT host 'quests edid:AR_MQ203' '([0-9A-F]{8}) AR_MQ203 '
+dc host stages $FIRST
+expect reply 'shared=[^n]' -- these are shared (the lines that say so are written once in a run of the game)
+dc host stages $SECOND
+expect reply 'shared=[^n]'
+dc host stages $INST
+expect reply 'shared=[^n]'
+dc host stages $BOMB
+expect reply 'shared=[^n]'
+dc host stages $JOB
+expect reply 'shared=[^n]'
+dc host stages $DEPOT
+expect reply 'shared=[^n]'
+
+step trips
+run repro/office-trips.sh 20
+expect exit 0 -- every trip ended in the office, no crash
+final

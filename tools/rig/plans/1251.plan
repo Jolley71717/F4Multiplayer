@@ -1,0 +1,18 @@
+# 1251.plan: PR #1251, answering a friend's ping. Run on the Intel PC:
+#     bash tools/rig/runplan.sh tools/rig/plans/1251.plan --build --pr 1251
+# About 3 minutes, one pass.
+#
+# CLAIM    A tap on a friend's mark says "on my way" to both and counts under the mark.
+# HAPPENED The friend's log says "Party: on our way to player".
+# OTHER WAY A double tap there pings an enemy, and a tap on the own mark takes it away.
+# BACK     Pings run out by themselves; nothing is saved.
+# Not covered: three players, the real key.
+title  answering a ping of the other player
+cell   SanctuaryExt
+restore latest
+step answer
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/ping-answer.sh
+expect exit 0 -- the answer is told and counted in both games
+report vm 'Party:'
+need vm 'net status' 'status=joined'

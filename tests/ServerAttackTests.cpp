@@ -255,6 +255,32 @@ TEST("server attacks: on a dedicated server every settlement is the friend's own
 	}
 }
 
+TEST("server attacks: a question about a settlement of a plugin the host's game lacks is answered at once, not the host's; one both have is asked")
+{
+	constexpr std::uint32_t MODS = 0x01000801;  // the friend's Settlement.esp, after the host's plugins in the session's table
+	Fixture                 f{ Hosted() };
+	f.fake->SetLocal(1);
+	auto host = Fixture::MakeHello("Host", HOST);
+	host.plugins = Protocol::ComparedLoadOrder({ "Fallout4.esm" }, {});
+	REQUIRE(f.Join(1, host));
+	auto bob = Fixture::MakeHello("Bob", 0x22);
+	bob.plugins = Protocol::ComparedLoadOrder({ "Fallout4.esm", "Settlement.esp" }, {});
+	REQUIRE(f.Join(2, bob));
+	Clear(f, { 1, 2 });
+
+	f.fake->Deliver(2, Attack(MODS, Phase::kRolled));
+	CHECK(Attacks(f, 1).empty());
+	const auto words = Owners(f, 2);
+	REQUIRE(words.size() == 1);
+	CHECK(words[0].workshop == MODS);
+	CHECK(!words[0].hostOwned);
+
+	Clear(f, { 1, 2 });
+	f.fake->Deliver(2, Attack(SANCTUARY, Phase::kRolled));
+	CHECK(Attacks(f, 1).size() == 1);
+	CHECK(Owners(f, 2).empty());
+}
+
 TEST("server attacks: the host's game leaving makes everyone forget its settlements and attacks; a joiner hears none of them")
 {
 	Fixture f{ Hosted() };

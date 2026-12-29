@@ -31,12 +31,16 @@ namespace DoorShare
 	// A script on a door that doesn't make its open state a script's (docs/script-doors-survey.md, "Doors with a script
 	// on them"). A friend's door is opened through the engine's open state, as a plain door's is: that raises no
 	// OnActivate (nor a lock change), so what these scripts do when someone activates the door happens in the game of
-	// whoever did, and only there. None of them opens or closes the door itself, blocks its activation, or answers
-	// OnOpen or OnClose.
+	// whoever did, and only there. None of them opens or closes the door itself, or answers OnOpen or OnClose. Only the
+	// lair's blocks its activation, and the engine's open state (BGSOpenCloseForm::SetOpenState, +305A90 ID 2192798) is
+	// no activation.
 	struct QuietScript
 	{
 		std::string_view script;
 		std::string_view why;
+		// One already open as a game first reads it is said too, not only one that opens while it is read. A door only a
+		// robot opens stayed shut for the others when it was open in one player's save from before it was shared.
+		bool saysOpen = false;
 	};
 	inline constexpr std::array QUIET_SCRIPTS{
 		QuietScript{ "ChainedDoor", "a door chained shut from one side (53 doors): activating it only says it is chained; the chain, an activator, unlocks it, and the lock is shared" },
@@ -47,6 +51,7 @@ namespace DoorShare
 		QuietScript{ "DefaultMusicActivateScript", "plays music when activated" },
 		QuietScript{ "PlaySoundOnActivate", "plays a sound when activated" },
 		QuietScript{ "DefaultBlockFollowerActivation", "keeps companions from being sent to it (on load)" },
+		QuietScript{ "DLC01:DLC01Lair_SecurityDoorScript", "the three security doors behind the entrance of the Mechanist's lair: blocks its activation and has the player comment on it; the lair's stage 200 opens them, set by a trigger only a robot with the quest's part sets off, and nothing shuts them", true },
 	};
 
 	// Doors with only such scripts that are still not shared: the story's (docs/script-doors-survey.md, NEVER).
@@ -76,6 +81,17 @@ namespace DoorShare
 	constexpr bool IsQuiet(std::string_view a_script)
 	{
 		return ScriptNames::Find(QUIET_SCRIPTS, a_script).has_value();
+	}
+
+	// Whether a door with this script is said when it is found open (QuietScript::saysOpen).
+	constexpr bool SaysOpen(std::string_view a_script)
+	{
+		for (const auto& quiet : QUIET_SCRIPTS) {
+			if (quiet.saysOpen && ScriptNames::Same(quiet.script, a_script)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	// Whether a reference is a plain door: a door, not an automatic one, with no script on it but the quiet ones, and not
@@ -337,16 +353,26 @@ namespace DoorShare
 		bool near = false;     // our player is within reach of it (REPORT_REACH; a gate's is SharedGates')
 		bool pending = false;  // the session's state of it waits to be applied here: what it reads now is the old one
 		bool paced = false;    // reported REPORT_BURST times lately (Pace): a change waits its turn
+		bool locked = false;   // it reads locked
 		bool used = false;     // the player used it since its state was last sent or taken as the poll's baseline: it goes once, unchanged or not, as a used door's first read did before the poll
 	};
 
 	enum class Look
 	{
 		kNothing,   // nothing new, or nothing to say yet
-		kBaseline,  // a polled door's first read: kept as where it stands, not reported
+		kBaseline,  // a polled door's first read, or a press on a lock that stays locked: kept as where it stands, not reported
 		kHold,      // changed, but we are too far for a friend to take it: kept for when we are near
 		kSend,      // report it
 	};
+
+	// The player tried a lock that stays locked (or it is locked as we first read it): no news to anyone. A used thing goes
+	// once unchanged so that a friend's differing lock is put right, and only an unlocked one does that: told as locked, it
+	// locked the door again for a friend it was open for (Vault 118's front desk, the rig, 2026-12-27). A lock put on while
+	// we watch is a change, and goes.
+	constexpr bool StaysLocked(const Watch& a_watch)
+	{
+		return a_watch.locked && (!a_watch.seen || (a_watch.used && !a_watch.changed));
+	}
 
 	constexpr Look OnLook(const Watch& a_watch)
 	{
@@ -354,6 +380,9 @@ namespace DoorShare
 			return Look::kNothing;
 		}
 		if (a_watch.quiet && !a_watch.seen) {
+			return Look::kBaseline;
+		}
+		if (StaysLocked(a_watch)) {
 			return Look::kBaseline;
 		}
 		if (!a_watch.changed && !a_watch.used) {
@@ -397,6 +426,14 @@ namespace DoorShare
 		return a_heard;
 	}
 
+	// A friend's word that a lock is locked, while ours is unlocked and the session hasn't heard so yet (a script unlocked it
+	// with our player far from it, OnLook's kHold; or the poll hasn't come round): theirs is the older, and isn't taken. Ours
+	// goes once we are near. a_said: what the session last heard of it from us, or we took; a_ours: what it reads now.
+	constexpr bool KeepsOurUnlock(const RefState& a_said, const RefState& a_ours, const RefState& a_told)
+	{
+		return a_told.locked == RefState::kYes && a_ours.locked == RefState::kNo && a_said.refId == a_told.refId && a_said.locked == RefState::kYes;
+	}
+
 	// The part of a reference's state that is shared: the lock always, the open state if it is a player's.
 	constexpr RefState Shared(RefState a_state, bool a_sharesOpen)
 	{
@@ -423,6 +460,12 @@ namespace DoorShare
 	constexpr bool TakesFriendsLock(std::uint8_t a_level, bool a_haveKey)
 	{
 		return a_haveKey || a_level <= MAX_PICKABLE_LEVEL;
+	}
+
+	// What a report says beside the state (RefState::Mark): that the lock was on just before, by what we last read or told of it.
+	constexpr std::uint8_t MarkOf(const RefState& a_before, const RefState& a_now)
+	{
+		return a_before.refId == a_now.refId && a_before.locked == RefState::kYes && a_now.locked == RefState::kNo ? RefState::kWasLocked : RefState::kPlain;
 	}
 
 	// What the session last said of each reference, as far as this game knows: what it reported itself

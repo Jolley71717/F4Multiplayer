@@ -1,0 +1,68 @@
+# 1104.plan: the rig recipe of the pull request "Quests: one the host starts long after its first stages now reaches friends
+# whole". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1104
+# 1. Sanctuary (Min01, 0005DEE4): the host's 100 to 230 are done well over a minute before its 250 sets 1000, the first stage
+#    that shows an objective. The friend, in the session all along, must then have 100 and 230 too, and before that nothing.
+# 2. A friend who leaves and joins again has them as well (the late join).
+# 3. Who gives the talk of The First Step (MinRecruit00, 0011B36E) in each game. Its spokesman (alias 6) is taken from alias 14
+#    (SettlementBoss) or 13 (SettlementLeader). If the friend's game had another settler there, the friend couldn't get the talk from
+#    the host's one.
+# Set-up by console, said so: both games are fresh characters at Sanctuary, and the host's stages are set by console, standing
+# for Preston's talks. The First Step is started with dev radiantstart at Tenpines Bluff's workbench (0009B1AC), then set to 40.
+# The game picks the settlement: forcing its Workshop (9) alone sent the job to Oberland Station (0009B1D1) on 2026-12-22, and with
+# the picks 24, 23, 25 and 28 forced too the quest doesn't start (2026-12-23). So the step reads which one the host got, and the
+# friend's game must have the same one with the same settler.
+# Not asserted: the scene 50 starts in play, and what the settlers say.
+
+title  Sanctuary's early stages reach a friend, and who gives The First Step's talk in each game
+pr     1104
+cell   SanctuaryExt
+restore latest
+newsession -- the plan counts on quests no earlier run has touched
+timeline vm '0005DEE4|0011B36E'
+
+step early
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host console setstage 0005DEE4 100 -- console set-up: the settlers join the workshop
+wait 2
+dc host console setstage 0005DEE4 200
+wait 2
+dc host console setstage 0005DEE4 230 -- console set-up: Preston's talk over
+wait 90
+need host 'stages 0005DEE4' 'done\([0-9]+\)=([0-9]+,)*230(,| )' -- the host has 230, for a minute and a half
+dc vm stages 0005DEE4
+expect reply 'done\([0-9]+\)=(none|([0-9]|[1-9][0-9])(,([0-9]|[1-9][0-9]))*) ' -- the friend has heard nothing of it yet
+dc host console setstage 0005DEE4 250 -- console set-up: "help Sanctuary", which sets 1000
+until vm 'stages 0005DEE4' 'done\([0-9]+\)=([0-9]+,)*1000(,| )' 60 -- the friend's Sanctuary starts
+wait 2
+enduntil
+dc vm stages 0005DEE4
+expect reply 'done\([0-9]+\)=([0-9]+,)*100,([0-9]+,)*200,([0-9]+,)*230,([0-9]+,)*1000(,| )' -- the friend has 100, 200 and 230 too
+expect host has 'QuestSync: 0005DEE4 started here since the session began: [0-9]+ stage' -- the host told them as it started
+
+step late
+dc vm net leave
+wait 5
+need vm 'net status' 'status=joined' rejoin -- the friend joins again
+wait 20
+dc vm stages 0005DEE4
+expect reply 'done\([0-9]+\)=([0-9]+,)*100,([0-9]+,)*230,([0-9]+,)*1000(,| )' -- and still has them
+
+step spokesman
+dc host console player.moveto 0009B1AC -- Tenpines Bluff
+dc vm console player.moveto 0009B1AC -- Tenpines Bluff
+wait 10
+dc host radiantstart 0011B36E 0009B1AC - 9=0009B1AC -- dev: The First Step. Its picks may choose another settlement, so the one the host got is read below
+wait 15
+need host 'stages 0011B36E' '^stage=[0-9]+ flags=[0-9A-F]*[13579BDF] ' -- it runs in the host's game
+set W host 'aliases 0011B36E' ' 9 Workshop [^|]*here=(0*[1-9A-F][0-9A-F]*)'
+dc host console setstage 0011B36E 40 -- as when Preston gives it: 50 shows its first objective, and a job is shared from there on
+until vm 'stages 0011B36E' '^stage=[0-9]+ flags=[0-9A-F]*[13579BDF] ' 60 -- and in the friend's
+wait 2
+enduntil
+set S host 'aliases 0011B36E' ' 6 SettlementSpokesman [^|]*here=(0*[1-9A-F][0-9A-F]*)'
+dc vm aliases 0011B36E
+expect reply ' 9 Workshop [^|]*here=$W' -- the same settlement in the friend's game
+expect reply ' 6 SettlementSpokesman [^|]*here=$S' -- and the same settler gives the talk
+report host '0011B36E'
+report vm '0011B36E'

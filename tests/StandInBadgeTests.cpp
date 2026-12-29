@@ -344,14 +344,14 @@ TEST("menu badge: every way a stand-in goes that takes the grenade out of its ha
 
 namespace
 {
-	std::string BadgeCode()
+	std::string BadgeCode(std::string_view a_file = "src/game/MenuBadges.cpp")
 	{
 		const auto root = SourceTree::Root();
 		if (!root) {
 			return {};
 		}
 		for (const auto& [file, code] : SourceTree::PluginCode(*root)) {
-			if (file == "src/game/MenuBadges.cpp") {
+			if (file == a_file) {
 				// Without carriage returns: the tests below look for line ends ("\n\t}\n"), and a checkout under the
 				// repository's eol=crlf has "\r\n".
 				std::string text{ code };
@@ -399,7 +399,7 @@ TEST("menu badge: our node is placed before it goes on the root, so the first fr
 // BSGeometry::ProcessClone (docs/GRENADE-IN-HAND.md).
 TEST("menu badge: our copy is cloned as the engine clones, ProcessClone on the source after CreateClone")
 {
-	const auto code = BadgeCode();
+	const auto code = BadgeCode("src/game/ModelCopy.cpp");
 	REQUIRE(!code.empty());
 	const auto create = code.find("a_source->CreateClone(cloning)");
 	const auto process = code.find("a_source->ProcessClone(cloning)");
@@ -418,24 +418,32 @@ TEST("menu badge: our copy is cloned as the engine clones, ProcessClone on the s
 // it again does not pile up copies. The copy stays a dev switch, off at every start.
 TEST("menu badge: collision is taken off our copy only, one copy per load of the model, and the copy switch starts off")
 {
+	const auto maker = BadgeCode("src/game/ModelCopy.cpp");
+	REQUIRE(!maker.empty());
+	CHECK(Count(maker, "TakeOffCollision(") == 2);  // written, and called once
+	CHECK(Count(maker, "TakeOffCollision(copy.get(), made)") == 1);
+	CHECK(Count(maker, "std::exchange(a_object->collisionObject,") == 1);
 	const auto code = BadgeCode();
 	REQUIRE(!code.empty());
-	CHECK(Count(code, "TakeOffCollision(") == 2);  // written, and called once
-	CHECK(Count(code, "TakeOffCollision(copy.get())") == 1);
-	CHECK(Count(code, "std::exchange(a_object->collisionObject,") == 1);
-	CHECK(Count(code, "collisionObject.reset(") == 0);
-	CHECK(Count(code, "collisionObject =") == 0);
-	CHECK(Count(code, "SetSceneGraphObject(") == 0);
+	const auto preview = BadgeCode("src/game/PlacingPreview.cpp");
+	REQUIRE(!preview.empty());
+	for (const auto& text : { maker, code, preview }) {
+		CHECK(Count(text, "collisionObject.reset(") == 0);
+		CHECK(Count(text, "collisionObject =") == 0);
+		CHECK(Count(text, "SetSceneGraphObject(") == 0);
+	}
+	CHECK(Count(code, "collisionObject") == 0);
+	CHECK(Count(preview, "collisionObject") == 0);
 	// The one write to a collision pointer is inside TakeOffCollision.
-	const auto taker = code.find("std::size_t TakeOffCollision(");
-	const auto write = code.find("std::exchange(a_object->collisionObject,");
-	const auto next = code.find("RE::NiNode* Model()");
+	const auto taker = maker.find("void TakeOffCollision(");
+	const auto write = maker.find("std::exchange(a_object->collisionObject,");
+	const auto next = maker.find("StandInBadge::Scan Walk(");
 	REQUIRE(taker != std::string::npos);
 	REQUIRE(next != std::string::npos);
 	CHECK(taker < write);
 	CHECK(write < next);
-	CHECK(Count(code, "CopyOf(") == 2);  // written, and called once, in Model, which asks once until ForgetModel
-	CHECK(code.find("CopyOf(loaded.get())") > next);
+	CHECK(Count(code, "ModelCopy::Make(loaded.get())") == 1);  // in Model, which asks once until ForgetModel
+	CHECK(code.find("ModelCopy::Make(") > code.find("RE::NiNode* Model()"));
 	CHECK(Count(code, "std::atomic<bool> copyWanted{ false };") == 1);
 	CHECK(Count(code, "copyWanted.store(") == 1);  // SetCopy, from `menubadges copy`
 	// A model let go only with nothing hung (ForgetModel after the badge came off).

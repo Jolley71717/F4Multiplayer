@@ -99,13 +99,34 @@ namespace NpcClaims
 		// NpcSync::Scan's decision for one loaded, living NPC: the claim to send for it now, if any, booked as sent.
 		// a_owner: who the server says runs it (0: nobody). a_companion: it follows our player. a_mayClaim: the
 		// session's deaths allow it (WorldSync::MayClaim: never one the session has dead, nothing until its dead list
-		// is in after a load). Not one we run, nor one another player runs unless it is our companion, nor while a claim
-		// awaits its answer or a refused companion claim backs off.
+		// is in after a load). Not one another player runs unless it is our companion, nor while a claim awaits its answer
+		// or a refused companion claim backs off.
+		// One we run is claimed once more, as a companion, when it becomes ours (recruited while our game already ran it,
+		// after our player talked to it, say): the server keeps the reason of each runner's claim, raises it on the
+		// runner's own claim (Server.cpp's handleClaims, the max of the two), and grants a friend's talk or hit
+		// (kInteract) a takeover only from a runner whose claim is not a companion's. Run for a plain reason, our companion
+		// told to wait was taken over by a friend's talk, and wandered off in their game. Said once while it stays our
+		// companion (a companion claim granted counts), again after it stops being one, or after another took it.
 		[[nodiscard]] std::optional<Reason> Offer(std::uint32_t a_id, std::uint32_t a_owner, std::uint32_t a_localId, bool a_companion, bool a_mayClaim, Clock::time_point a_now)
 		{
 			const auto reason = a_companion ? Reason::kCompanion : Reason::kUnowned;
-			if ((a_owner != 0 && a_owner == a_localId) || (a_owner != 0 && !a_companion) || !a_mayClaim || !Due(a_id, reason, a_now)) {
+			if (!a_companion) {
+				asCompanion.erase(a_id);
+			}
+			if (a_owner != 0 && a_owner == a_localId) {
+				if (!a_companion || asCompanion.contains(a_id) || !a_mayClaim || !Due(a_id, reason, a_now)) {
+					return std::nullopt;
+				}
+				asCompanion.insert(a_id);
+				++companionUpgrades;
+				Claimed(a_id, reason, a_now);
+				return reason;
+			}
+			if ((a_owner != 0 && !a_companion) || !a_mayClaim || !Due(a_id, reason, a_now)) {
 				return std::nullopt;
+			}
+			if (a_companion) {
+				asCompanion.insert(a_id);
 			}
 			Claimed(a_id, reason, a_now);
 			return reason;
@@ -124,6 +145,9 @@ namespace NpcClaims
 			} else if (companionClaim) {
 				refused[a_id] = a_now;
 				++refusals;
+			}
+			if (a_owner != a_localId) {
+				asCompanion.erase(a_id);  // not ours to run (now): claimed as a companion afresh once it is again
 			}
 			if (a_owner == 0) {
 				foughtSpawns.erase(a_id);  // a spawn over (nobody's now): its id may name another later, said again then
@@ -146,11 +170,14 @@ namespace NpcClaims
 			asked.clear();
 			keeps.clear();
 			foughtSpawns.clear();
+			asCompanion.clear();
 		}
 
 		[[nodiscard]] std::uint32_t Refusals() const { return refusals; }
 		// Spawns of friends' our player hit (each once, however many hits): kept theirs, every one.
 		[[nodiscard]] std::uint32_t SpawnFights() const { return spawnFights; }
+		// Companions we ran already, claimed again as companions (Offer).
+		[[nodiscard]] std::uint32_t CompanionUpgrades() const { return companionUpgrades; }
 
 	private:
 		struct Claim
@@ -164,7 +191,9 @@ namespace NpcClaims
 		std::unordered_map<std::uint32_t, Clock::time_point> asked;         // NPCs others run our hits asked for, and when
 		std::unordered_map<std::uint32_t, Clock::time_point> keeps;         // NPCs we run, claimed again with our hit, and when
 		std::unordered_set<std::uint32_t>                    foughtSpawns;  // friends' spawns our hits noted us fighting
+		std::unordered_set<std::uint32_t>                    asCompanion;   // our companions claimed as companions, while they stay ours to run
 		std::uint32_t                                        refusals = 0;
 		std::uint32_t                                        spawnFights = 0;
+		std::uint32_t                                        companionUpgrades = 0;
 	};
 }

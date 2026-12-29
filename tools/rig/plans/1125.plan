@@ -1,0 +1,21 @@
+# 1125.plan: the rig recipe of the pull request "what a friend's hit puts on somebody lands once", with two real games.
+# repro/replayed-effects.sh makes and judges each step, in a session with friendly fire off (the shipped setting). It covers what
+# the fast lane friend-effects can't, our copy of a friend's NPC, and what that lane was corrected for, a swing at the player and
+# the Cryolator.
+# A scene that was not reached is VOID (exit 2), which shows here as a failed exit check: read the script's last line.
+# On a build without the fix the script is VOID at once, as it has no replayedEffects counts.
+title  What a replayed hit puts on somebody lands once: a mirrored NPC, a friend swinging, a friend spraying
+pr     1125
+cell   SanctuaryExt
+restore latest
+timeline both 'Puppets: (stand-in|mirrored NPC) .*(refused|landed)'
+
+step mirrored
+need vm 'net status' 'status=joined' rejoin
+need vm 'net status' 'replayedEffectsRefused=[0-9]'
+run repro/replayed-effects.sh
+expect exit 0 -- the four steps held: NPC on NPC, NPC on our player, a friend's swing, a friend's Cryolator
+report vm 'mirrored NPC [0-9A-F]{8}.s effect .* refused'
+report vm 'mirrored NPC [0-9A-F]{8}.s effect .*\(our player\) landed'
+report host 'our player was hit by puppet'
+report host 'effect 0018C354 .* landed'

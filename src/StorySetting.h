@@ -38,8 +38,8 @@ namespace StorySetting
 		return a_shared ? "shared" : "own";
 	}
 
-	// The host's sQuests (Protocol::QuestRule): with the story shared, the story's quests only ("story", the default, also
-	// when the key is missing) or the quests src/game/QuestFilter.h's SAFE holds too ("safe"). Read as sStory is.
+	// The host's sQuests (Protocol::QuestRule): with the story shared, the story's quests only ("story", also what a
+	// missing key means) or the quests src/game/QuestFilter.h's SAFE holds too ("safe", the default of a new file). Read as sStory is.
 	// true: safe, false: story, nullopt: neither (the setting is left as it was).
 	inline std::optional<bool> ParseQuests(std::string_view a_value)
 	{

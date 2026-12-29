@@ -13,7 +13,7 @@
 // game's language, in a monospace font: the columns line up, and the words are the logs' (player numbers, the protocol's
 // menu kinds).
 //
-//   JOINED 127.0.0.1:7779 (ping 9ms) – F4MP v0.20.0 p84
+//   JOINED 127.0.0.1:7779 (ping 9ms) – F4MP v0.44.0
 //   Sanctuary Hills 0000DD60 (-80352, 89600)
 //   3 (me)               0.0s  @talking
 //   1 (host)      12m    0.1s

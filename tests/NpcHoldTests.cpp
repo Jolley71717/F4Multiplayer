@@ -76,13 +76,13 @@ namespace
 				if (packet.empty()) {
 					continue;
 				}
-				if (packet[0] == Type(MT::kActorDied)) {
+				if (Protocol::PeekType(packet) == MT::kActorDied) {
 					const auto death = Protocol::DecodeActorDeath(packet);
 					REQUIRE(death);
 					deaths.push_back(*death);
 					continue;
 				}
-				if (packet[0] != Type(MT::kActorOwners)) {
+				if (Protocol::PeekType(packet) != MT::kActorOwners) {
 					continue;
 				}
 				const auto batch = Protocol::DecodeOwners(packet);
@@ -907,4 +907,31 @@ TEST("npc hold: a friend's NPC's blow that fells an NPC our game runs is nobody'
 	CHECK(!blows.Felled(GUARD, t0 + NpcHold::FriendsBlows::KEEP + 1ms));
 	CHECK(!blows.FelledByTheirNpc(GUARD, t0 + NpcHold::FriendsBlows::KEEP + 1ms));
 	CHECK(blows.On(RAIDER, t0 + NpcHold::FriendsBlows::KEEP + 1ms) == 0);
+}
+
+TEST("npc hold: a friend's kill move on an NPC our game runs makes its death their kill")
+{
+	NpcHold::FriendsBlows blows;
+	const auto            t0 = Clock::now();
+
+	// No damage of theirs comes: the engine's pair kills it here, naming their stand-in. The move is the blow.
+	blows.KillMove(GUARD, 2, t0);
+	CHECK(blows.On(GUARD, t0 + 3s) == 2);
+	CHECK((NpcHold::CreditOf(false, blows.On(GUARD, t0 + 3s)) == NpcHold::Credit{ false, 2 }));
+
+	// Over an earlier blow of another friend's: the move is what kills it.
+	CHECK(blows.Took(RAIDER, 3, 20.0f, -5.0f, t0));
+	blows.KillMove(RAIDER, 2, t0 + 1s);
+	CHECK(blows.On(RAIDER, t0 + 1s) == 2);
+
+	// One by an NPC their game runs: felled by their NPC, no kill of anyone's.
+	NpcHold::FriendsBlows npc;
+	npc.KillMove(GUARD, 2, t0, false);
+	CHECK(npc.On(GUARD, t0) == 0);
+	CHECK(npc.FelledByTheirNpc(GUARD, t0));
+
+	// Nobody's (no player named): nothing kept.
+	NpcHold::FriendsBlows none;
+	none.KillMove(GUARD, 0, t0);
+	CHECK(!none.Felled(GUARD, t0));
 }

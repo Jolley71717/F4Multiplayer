@@ -4,6 +4,7 @@
 #include "Config.h"
 #include "HangWatch.h"
 #include "Log.h"
+#include "game/Drop3D.h"
 
 #include <Windows.h>
 #include <Psapi.h>
@@ -349,6 +350,16 @@ namespace CrashWatch
 			const std::size_t looked = facts.abort.empty() ? LookAtRegisters(context) : 0;
 			CrashReport::WriteReport(text, std::string_view{ version.data() }, when.View(), facts, where, std::span<const CrashReport::Where>{ callers.data(), found },
 				std::span<const CrashReport::Register>{ registers.data(), looked });
+			// Whether a register points at a node of 3D the mod lately had the engine drop or rebuild (Drop3DJournal.h).
+			if (looked > 0) {
+				const std::array<Drop3DJournal::Value, REGISTERS> values{ {
+					{ "rax", context.Rax }, { "rbx", context.Rbx }, { "rcx", context.Rcx }, { "rdx", context.Rdx },
+					{ "rsi", context.Rsi }, { "rdi", context.Rdi }, { "rbp", context.Rbp }, { "rsp", context.Rsp },
+					{ "r8", context.R8 }, { "r9", context.R9 }, { "r10", context.R10 }, { "r11", context.R11 },
+					{ "r12", context.R12 }, { "r13", context.R13 }, { "r14", context.R14 }, { "r15", context.R15 },
+				} };
+				Drop3DJournal::AppendMatches(text, Drop3D::ForCrash(), std::span<const Drop3DJournal::Value>{ values }, Drop3DJournal::NowMs());
+			}
 
 			if (folder[0] != L'\0') {
 				CrashReport::Text<64> name;

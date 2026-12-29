@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "GameVersions.h"
 #include "Text.h"
 
 // What the plugin checks of the player's setup before it touches the game (Startup.cpp gathers the facts at F4SE's
@@ -21,20 +22,15 @@
 // Pure, so it is unit tested.
 namespace StartupCheck
 {
-	struct Version
-	{
-		std::uint16_t major = 0;
-		std::uint16_t minor = 0;
-		std::uint16_t build = 0;
-		std::uint16_t sub = 0;
+	using GameVersions::Support;
+	using GameVersions::Version;
 
-		auto operator<=>(const Version&) const = default;
-	};
-
-	// The one game the plugin is built for (CommonLibF4's RUNTIME_LATEST: Startup.cpp checks the two agree).
-	inline constexpr Version GAME{ 1, 11, 240, 0 };
+	// The game the plugin is built for and tested in (CommonLibF4's RUNTIME_LATEST: Startup.cpp checks the two agree).
+	inline constexpr Version GAME = GameVersions::TESTED;
 	// The first next-gen build (2024-04-25); everything before it is old-gen (1.10.163 is its last).
-	inline constexpr Version FIRST_NEXT_GEN{ 1, 10, 980, 0 };
+	inline constexpr Version FIRST_NEXT_GEN = GameVersions::FIRST_NEXT_GEN;
+	// Old-gen's last version, the one the experimental core is for (oldgame/OldGame.h).
+	inline constexpr Version OLD_GAME = GameVersions::OLD_GAME;
 	// The first F4SE whose interface has GetSaveFolderName (and so the log's folder CommonLib opens).
 	inline constexpr Version F4SE_SAVE_FOLDER{ 0, 7, 1, 0 };
 
@@ -116,43 +112,45 @@ namespace StartupCheck
 		std::optional<bool>  libraryWhole;           // and is whole (LibraryWhole); nothing: not read
 		std::vector<Version> otherLibraries;         // Address Library files there for other game versions
 		bool                 steamLibrary = false;   // the game has steam_api64.dll loaded
-		std::optional<bool>  steamRunning;           // its SteamAPI_IsSteamRunning; nothing: could not ask
 	};
 
 	enum class Problem
 	{
 		kNone,
 		kOldGen,               // an old-gen game (1.10.163, often a downgrade)
-		kOlderGame,            // a next-gen game before 1.11.240
+		kOlderGame,            // a next-gen game before 1.11.240 that is not one of GameVersions::EXPERIMENTAL
 		kNewerGame,            // a game patch newer than this build of the mod
 		kNoLibrary,            // the right game, no Address Library file at all
 		kLibraryOtherVersion,  // the right game, only Address Library files for other versions
 		kLibraryDamaged,       // the right game and file, but the file is cut off or empty
+		kOldF4SE,              // an experimental version with an F4SE before F4SE_SAVE_FOLDER
+		kOnlyLookedAt,         // one of GameVersions::LOOKED_AT, after its code was compared (Startup::Allowed, not Check)
+		kEngineDiffers,        // an experimental version whose code is not what the mod needs (EngineCheck.h, not Check)
 	};
 
-	// What stops the mod from running in this game, if anything. The game's version comes first: with the wrong
-	// game no Address Library file can help.
-	[[nodiscard]] inline Problem Check(const Facts& a_facts)
+	// What is wrong with the Address Library's file for the running game, if anything.
+	[[nodiscard]] inline Problem LibraryProblem(const Facts& a_facts)
 	{
-		if (a_facts.game < FIRST_NEXT_GEN) {
-			return Problem::kOldGen;
-		}
-		if (a_facts.game < GAME) {
-			return Problem::kOlderGame;
-		}
-		if (a_facts.game > GAME) {
-			return Problem::kNewerGame;
-		}
 		if (!a_facts.libraryLooked) {
 			return Problem::kNone;  // could not tell: CommonLib reads the file next and says what it finds
 		}
 		if (!a_facts.libraryFound) {
 			return a_facts.otherLibraries.empty() ? Problem::kNoLibrary : Problem::kLibraryOtherVersion;
 		}
-		if (a_facts.libraryWhole == false) {
-			return Problem::kLibraryDamaged;
+		return a_facts.libraryWhole == false ? Problem::kLibraryDamaged : Problem::kNone;
+	}
+
+	// What stops the mod from running in this game, if anything. The game's version comes first: with the wrong
+	// game no Address Library file can help.
+	[[nodiscard]] inline Problem Check(const Facts& a_facts)
+	{
+		if (GameVersions::SupportOf(a_facts.game) == Support::kRefused) {
+			return a_facts.game < FIRST_NEXT_GEN ? Problem::kOldGen : a_facts.game < GAME ? Problem::kOlderGame : Problem::kNewerGame;
 		}
-		return Problem::kNone;
+		if (a_facts.f4se < F4SE_SAVE_FOLDER) {
+			return Problem::kOldF4SE;
+		}
+		return LibraryProblem(a_facts);
 	}
 
 	// The text key of the box (and the log line) for a problem; empty for none.
@@ -171,6 +169,12 @@ namespace StartupCheck
 			return "startup.library_other";
 		case Problem::kLibraryDamaged:
 			return "startup.library_damaged";
+		case Problem::kOldF4SE:
+			return "startup.old_f4se";
+		case Problem::kOnlyLookedAt:
+			return "startup.only_looked_at";
+		case Problem::kEngineDiffers:
+			return "startup.engine_differs";
 		default:
 			return {};
 		}
@@ -196,8 +200,12 @@ namespace StartupCheck
 		if (key.empty()) {
 			return {};
 		}
+		// An Address Library file is the running game's own. With the wrong game, what is needed is the tested one.
+		const bool own = a_problem == Problem::kNoLibrary || a_problem == Problem::kLibraryOtherVersion || a_problem == Problem::kLibraryDamaged;
+		const auto need = own && GameVersions::SupportOf(a_facts.game) != Support::kRefused ? a_facts.game : GAME;
 		return Text::Expand(a_english ? Text::GetEnglish(key) : Text::Get(key),
-			{ { "need", Name(GAME) }, { "have", a_problem == Problem::kLibraryOtherVersion ? OtherNames(a_facts) : Name(a_facts.game) }, { "file", LibraryFile(GAME) } });
+			{ { "need", Name(a_problem == Problem::kOldF4SE ? F4SE_SAVE_FOLDER : need) },
+				{ "have", a_problem == Problem::kLibraryOtherVersion ? OtherNames(a_facts) : Name(a_problem == Problem::kOldF4SE ? a_facts.f4se : a_facts.game) }, { "file", LibraryFile(need) } });
 	}
 
 	// The box the player reads: the problem, then where the log is. Empty for none.
@@ -224,6 +232,10 @@ namespace StartupCheck
 		const auto        problem = Check(a_facts);
 		if (a_facts.game == GAME) {
 			lines.push_back({ false, std::format("Startup: Fallout 4 {} (the version this mod is built for)", Name(a_facts.game)) });
+		} else if (GameVersions::SupportOf(a_facts.game) == Support::kExperimental) {
+			lines.push_back({ true, std::format("Startup: Fallout 4 {}: EXPERIMENTAL. This mod is built for and tested in {}; in this version it looks for what it needs and leaves out what it can't find", Name(a_facts.game), Name(GAME)) });
+		} else if (GameVersions::SupportOf(a_facts.game) == Support::kLookedAt) {
+			lines.push_back({ true, std::format("Startup: Fallout 4 {}: this mod is built for {} and can't run in this version yet; it only compares the game's code with what it needs and writes that here", Name(a_facts.game), Name(GAME)) });
 		} else {
 			lines.push_back({ true, std::format("Startup: Fallout 4 {}{}; this mod is built for {} only", Name(a_facts.game), a_facts.game < FIRST_NEXT_GEN ? " (old-gen)" : "", Name(GAME)) });
 		}
@@ -252,14 +264,16 @@ namespace StartupCheck
 
 		if (!a_facts.steamLibrary) {
 			lines.push_back({ true, "Startup: Steam: the game has no steam_api64.dll (not the Steam version of Fallout 4?); multiplayer goes through Steam" });
-		} else if (a_facts.steamRunning == false) {
-			lines.push_back({ true, "Startup: Steam: the Steam client is not running; multiplayer goes through Steam (start Steam, then the game)" });
 		} else {
-			lines.push_back({ false, std::format("Startup: Steam: the game's steam_api64.dll is loaded{}", a_facts.steamRunning == true ? "; the Steam client is running" : "") });
+			// Not whether Steam runs: at the load its library says no even while it does. Session::Initialize warns once the game has started it.
+			lines.push_back({ false, "Startup: Steam: the game's steam_api64.dll is loaded" });
 		}
 
 		if (problem != Problem::kNone) {
 			lines.push_back({ true, "Startup: F4Multiplayer is off for this launch: " + Explain(a_facts, problem, true) });
+		}
+		if (a_facts.game == OLD_GAME) {
+			lines.push_back({ false, "Startup: a small first part of the mod can be tried on this game, experimental and unsupported. docs/OLDGEN.md in the mod's repository says how (bExperimentalOldGame)" });
 		}
 		return lines;
 	}

@@ -72,6 +72,21 @@ function Assert-LeakScanWorks {
 	}
 }
 
+# No game plugin, archive or script goes into a release: we ship none, and the test plugin (tools\rig\testmod) is for the rig
+# alone. Gives the offending files' names.
+function Find-GamePlugins([string]$Folder) {
+	@(Get-ChildItem -LiteralPath $Folder -Recurse -File | Where-Object { $_.Extension -in '.esp', '.esm', '.esl', '.ba2', '.bsa', '.pex', '.psc' -or $_.Name -like 'F4MPTest*' } | ForEach-Object Name)
+}
+
+function Assert-GamePluginScanWorks {
+	$probe = Join-Path ([IO.Path]::GetTempPath()) ('f4mp-plugin-scan-' + [guid]::NewGuid())
+	try {
+		New-Item -ItemType Directory -Force (Join-Path $probe 'Scripts\F4MPTest') | Out-Null
+		foreach ($f in 'F4MPTest.esp', 'F4MPTest - Main.ba2', 'Scripts\F4MPTest\StoryQuest.pex', 'fine.txt') { [IO.File]::WriteAllText((Join-Path $probe $f), 'x') }
+		if (@(Find-GamePlugins $probe).Count -ne 3) { throw 'The scan for game plugins missed one in its own self-test' }
+	} finally { Remove-Item -Recurse -Force $probe -ErrorAction SilentlyContinue }
+}
+
 # A version as xmake.lua, the tags and dist\RELEASE-*.md name it ("0.8.9" or "0.8.9-rc2") as four
 # numbers to compare, or $null for anything else. A release counts as the rc after all of its rcs.
 function ConvertTo-ReleaseVersion([string]$Text) {
@@ -104,6 +119,13 @@ function Get-NewerReleaseNotes([string]$Dir, [string]$Version) {
 			$note.Name
 		}
 	}
+}
+
+# Every release page links the code signing policy (SignPath Foundation's terms name the download page). The notes file
+# is the page, so packaging an rc and promoting a release both refuse notes without this line.
+$CodeSigningPolicyLink = '[Code signing policy](https://github.com/Jolley71717/F4Multiplayer#code-signing-policy)'
+function Test-CodeSigningPolicyLink([string]$Path) {
+	(Test-Path -LiteralPath $Path) -and (Get-Content -LiteralPath $Path -Raw).Contains($CodeSigningPolicyLink)
 }
 
 # Where the Visual Studio in $Versions (vswhere's range: '[17.0,18.0)' is 2022) with the x64 C++ tools
@@ -156,6 +178,61 @@ function Read-KeyValues([string]$Path) {
 		if ($line -match '^\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*$') { $values[$Matches[1]] = $Matches[2] }
 	}
 	$values
+}
+
+# Where in a PE file's bytes an address of the loaded image is.
+function Get-PeOffset([byte[]]$Bytes, [uint32]$Rva) {
+	$pe = [BitConverter]::ToInt32($Bytes, 0x3C)
+	$sectionTable = $pe + 24 + [BitConverter]::ToUInt16($Bytes, $pe + 20)
+	for ($i = 0; $i -lt [BitConverter]::ToUInt16($Bytes, $pe + 6); $i++) {
+		$s = $sectionTable + 40 * $i
+		$va = [BitConverter]::ToUInt32($Bytes, $s + 12)
+		if ($Rva -ge $va -and $Rva -lt $va + [BitConverter]::ToUInt32($Bytes, $s + 16)) { return [int]($Rva - $va + [BitConverter]::ToUInt32($Bytes, $s + 20)) }
+	}
+	throw "address $Rva is not in the file"
+}
+
+# Where in a 64-bit DLL's bytes an export of this name points, or -1. Read from the export table: the name alone is in
+# the plugin's DLL anyway, as it looks its own version block up by it.
+function Find-PeExport([byte[]]$Bytes, [string]$Name) {
+	$table = [BitConverter]::ToUInt32($Bytes, [BitConverter]::ToInt32($Bytes, 0x3C) + 24 + 112)
+	if ($table -eq 0) { return -1 }
+	$t = Get-PeOffset $Bytes $table
+	$functions = Get-PeOffset $Bytes ([BitConverter]::ToUInt32($Bytes, $t + 28))
+	$names = Get-PeOffset $Bytes ([BitConverter]::ToUInt32($Bytes, $t + 32))
+	$ordinals = Get-PeOffset $Bytes ([BitConverter]::ToUInt32($Bytes, $t + 36))
+	for ($i = 0; $i -lt [BitConverter]::ToUInt32($Bytes, $t + 24); $i++) {
+		$at = Get-PeOffset $Bytes ([BitConverter]::ToUInt32($Bytes, $names + 4 * $i))
+		if ([Text.Encoding]::ASCII.GetString($Bytes, $at, [Array]::IndexOf($Bytes, [byte]0, $at) - $at) -ceq $Name) {
+			return Get-PeOffset $Bytes ([BitConverter]::ToUInt32($Bytes, $functions + 4 * [BitConverter]::ToUInt16($Bytes, $ordinals + 2 * $i)))
+		}
+	}
+	-1
+}
+
+# What F4SE reads of the plugin before it loads it (F4SEPlugin_Version, src/commonlibf4-plugin.cpp.in). A DLL without it
+# links all the same, and F4SE then leaves it out. The places are F4SE's PluginVersionData.
+function Assert-VersionBlock([string]$Path, [string]$Version) {
+	$b = [IO.File]::ReadAllBytes($Path)
+	foreach ($name in 'F4SEPlugin_Load', 'F4SEPlugin_Version') {
+		if ((Find-PeExport $b $name) -lt 0) { throw "$Path does not export ${name}: F4SE won't load it" }
+	}
+	$at = Find-PeExport $b 'F4SEPlugin_Version'
+	$number = { param($Offset) [BitConverter]::ToUInt32($b, $at + $Offset) }
+	$pack = { param([string]$Text) $p = [int[]]$Text.Split('.'); [uint32]($p[0] * 0x1000000 + $p[1] * 0x10000 + $p[2] * 0x10) }
+	$name = [Text.Encoding]::ASCII.GetString($b, $at + 8, 256).Split([char]0)[0]
+	$wrong = @(
+		if ((& $number 0) -ne 1) { "data version $(& $number 0), not 1" }
+		if ((& $number 4) -ne (& $pack $Version)) { "plugin version 0x$((& $number 4).ToString('X8')), not $Version" }
+		if ($name -cne 'F4Multiplayer') { "name '$name'" }
+		if ((& $number 0x208) -ne 6) { "address independence $(& $number 0x208), not 6 (the Address Library of 1.10.980 and of 1.11.137 on)" }
+		if ((& $number 0x20C) -ne 6) { "structure independence $(& $number 0x20C), not 6 (the layouts of 1.10.980 and of 1.11.137 on)" }
+		if ((& $number 0x210) -ne (& $pack '1.11.240')) { "game version 0x$((& $number 0x210).ToString('X8')), not 1.11.240" }
+		if ((& $number 0x214) -ne 0) { 'a second game version' }
+		if ((& $number 0x254) -ne 0 -or (& $number 0x258) -ne 0) { 'a reserved field that is not 0' }
+	)
+	if ($wrong) { throw "$Path has a wrong F4SE version block: $($wrong -join '; ')" }
+	"F4SE version block: $name $Version for 1.11.240, as it should be"
 }
 
 # The DLLs a PE file (.exe, .dll) imports, from its import directory and its delay-load one, read from the file itself

@@ -526,10 +526,10 @@ TEST("reward receiver: a friend's turn-in reward before our own: given once, the
 TEST("reward turn-ins: every StageRules kPays row is in RewardLines::TURN_INS, and the scan read their ends")
 {
 	// tools/rewardscan.ps1 writes TURN_INS from StageRules' kPays rows: a row added there without running it again is caught here.
-	// The quests of each player's own sessions (QuestRewards::OWN_SESSIONS) are never a shared turn-in, and their kOwn rows
-	// (kPays's bit under its other name) are not the scan's.
+	// The quests of each player's own sessions (QuestRewards::OWN_SESSIONS) are never a shared turn-in, and the kOwn rows of
+	// any quest (kPays's bit under its other name) are no payments.
 	for (const auto& rule : StageRules::RULES) {
-		if ((rule.flags & StageRules::kPays) == 0 || QuestRewards::IsOwnSessions(rule.file, rule.quest)) {
+		if (!StageRules::IsPayment(rule) || QuestRewards::IsOwnSessions(rule.file, rule.quest)) {
 			continue;
 		}
 		const bool listed = std::ranges::any_of(RewardLines::TURN_INS, [&](const RewardLines::TurnIn& a_turnIn) {
@@ -579,7 +579,7 @@ TEST("reward companions: no companion's quest is shared as a reward, its hire st
 	}
 }
 
-TEST("reward own sessions: the Hubologists' stages are never a shared turn-in, and no other quest has a kOwn row")
+TEST("reward own sessions: the Hubologists' stages are never a shared turn-in, and neither is any quest's kOwn row")
 {
 	// StageRules' kOwn is kPays's bit: without this list the rewards would claim the Hubologists' rads, rank and objective
 	// stages (and their donations) as turn-ins, hand what our player got there to the friends and mark the stage done in
@@ -596,8 +596,13 @@ TEST("reward own sessions: the Hubologists' stages are never a shared turn-in, a
 		own += (rule.flags & StageRules::kPays) != 0 && IsOwnSessions(rule.file, rule.quest) ? 1 : 0;
 	}
 	CHECK(own == 27);
-	// A paying row of any other quest is a turn-in the scan wrote (the test above), so a kOwn row added to another quest
-	// without naming it in OWN_SESSIONS fails there.
+	// The own stages of a quest that has other rewards to share are told one by one: the submarine's warhead set off by a
+	// friend (MS02 7), or their injection (DialogueRailroad 250), is no turn-in, or our player's game would mark it done and
+	// their own choice would do nothing.
+	for (const auto& mine : StageRules::OWN_STAGES) {
+		CHECK(!StageRules::IsPayment(*StageRules::Find(static_cast<StageRules::File>(mine.file), mine.quest, mine.stage)));
+	}
+	CHECK(StageRules::IsPayment(*StageRules::Find(StageRules::File::kFallout4, 0x02125F, 30)));  // FFDiamondCity03: the fern flower
 	const auto& list = QuestRewards::OWN_SESSIONS;
 	CHECK(std::ranges::is_sorted(list, std::less<>{}, [](const QuestRewards::Local& a_local) { return std::pair{ a_local.file, a_local.quest }; }));
 }

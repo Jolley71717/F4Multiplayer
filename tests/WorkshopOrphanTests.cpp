@@ -73,11 +73,11 @@ namespace
 	{
 		std::map<Key, bool> out;
 		for (const auto& packet : a_packets) {
-			if (packet[0] == Type(MT::kWorkshopItem)) {
+			if (Protocol::PeekType(packet) == MT::kWorkshopItem) {
 				const auto item = Protocol::DecodeWorkshopItem(packet);
 				REQUIRE(item);
 				out[{ item->playerId, item->refId }] = item->op == Protocol::WorkshopOp::kPlaced;
-			} else if (packet[0] == Type(MT::kWorkshopItems)) {
+			} else if (Protocol::PeekType(packet) == MT::kWorkshopItems) {
 				const auto items = Protocol::DecodeWorkshopItems(packet);
 				REQUIRE(items);
 				for (const auto& item : *items) {
@@ -520,6 +520,14 @@ TEST("orphan pieces: a second character's piece under an ID the first's piece ha
 		const auto damages = Decoded(Received(f, 1), MT::kWorkshopDamage, [](auto a_data) { return Protocol::DecodePieceDamages(a_data); });
 		REQUIRE(damages.size() == 1);
 		CHECK(damages[0].playerId == builder);
+		Protocol::RackGears gear;
+		gear.entries = { { 0xFF000B01, { 0x0001F276 }, {} }, { 0xFF000B09, {}, {} } };
+		f.fake->Deliver(3, Protocol::Encode(gear, MT::kReportRackGear));
+		const auto gears = Decoded(Received(f, 1), MT::kRackGear, [](auto a_data) { return Protocol::DecodeRackGears(a_data); });
+		REQUIRE(gears.size() == 2);
+		CHECK(gears[0].playerId == builder);
+		CHECK((gears[0].entries == std::vector<Protocol::RackGear>{ { 0xFF000B01, { 0x0001F276 }, {} } }));
+		CHECK(gears[1].playerId == bob);
 		Protocol::ResourceStates resources;
 		resources.entries = { { 0xFF000B09, {} } };
 		f.fake->Deliver(3, Protocol::Encode(resources, MT::kReportWorkshopResources));

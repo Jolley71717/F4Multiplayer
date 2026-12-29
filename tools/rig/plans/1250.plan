@@ -1,0 +1,17 @@
+# 1250.plan: PR #1250, two players sneak and each is noticed by their own sneaking. Run on the Intel PC:
+#     bash tools/rig/runplan.sh tools/rig/plans/1250.plan --build --pr 1250
+# About 5 minutes, one pass.
+#
+# CLAIM    An enemy the host runs notices the friend by the friend's own perks; the friend's hidden shot at it is a sneak attack; companions do not count.
+# HAPPENED The three hooks are in, the friend's numbers are used, and the shot was judged by the enemy's own notice.
+# OTHER WAY The same spot without the perks is noticed much more.
+# BACK     Perks, the raider and the companion's flag; nothing is saved.
+# Not covered: the turned-round pass (the host sneaking near an enemy the friend's game runs), theft and trespass, three players.
+title  two players sneaking
+cell   SanctuaryExt
+restore latest
+step sneak
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/sneak-two.sh
+expect exit 0 -- each is noticed by their own sneaking, and the hidden shot counts
+need vm 'net status' 'status=joined'

@@ -17,10 +17,27 @@ namespace Session
 	void Frame();
 
 	// Before a save is written or another save is loaded (a_load).
-	void OnBeforeSaveOrLoad(bool a_load);
+	// a_save: the save's name, for the copy of the session kept with it.
+	void OnBeforeSaveOrLoad(bool a_load, std::string_view a_save = {});
 
-	// A load begins (before OnBeforeSaveOrLoad): from here on the character's ID is the save's (CharacterBinding).
+	// The co-save's 'BACK' record: the key of the copy of the session kept with the save (common/SessionBack.h). Empty: none.
+	[[nodiscard]] std::vector<std::uint8_t> SaveBackRecord();
+	void                                    LoadBackRecord(std::span<const std::uint8_t> a_bytes);
+	void                                    RevertBackRecord();
+	// Hosting waits for the player's answer whether the session goes back with the loaded save, or whether to share more
+	// quests (StartHosting returned "").
+	[[nodiscard]] bool AsksToGoBack();
+	// Dev (`net back [carry | go | yes | no]`): the questions' state, or an answer as a press of the box (yes and no: more quests).
+	[[nodiscard]] std::string DevBack(std::string_view a_answer);
+
+	// A load begins (before OnBeforeSaveOrLoad): from here on the character's ID is the save's (CharacterBinding). The
+	// others are told first (OnLoadStarting, a save's load).
 	void OnBeforeLoad();
+
+	// Our game starts a load (a_kind: Protocol::LoadingKind) and its main thread is about to stop in it: everyone in the
+	// session is told (kReportLoading, with the number of our last state; our next state says we are back), so their
+	// games hold the NPCs ours runs still and take our stand-in away (game/LoadingNotice.h). Nothing when not in a session.
+	void OnLoadStarting(std::uint8_t a_kind);
 
 	// The game is quitting (its shutdown stage, on the main thread, before the world is deleted): the hosted
 	// server writes the session file and stops, and the connections close while Steam and the network are
@@ -38,10 +55,14 @@ namespace Session
 	// what went wrong, or "" when it's up. Not in the opening. a_remember (the menu's Host a session): bHost = true is
 	// written to the ini once our own game is welcomed by the server, so the next launch hosts again; never before, so a
 	// start that crashes leaves bHost as it was (net/HostStart.h).
+	// The loaded save may be an earlier one of this character with the session moved on since: then the player is asked first,
+	// "" is returned with nothing started, and hosting starts from Frame with the answer (AsksToGoBack).
 	[[nodiscard]] std::string StartHosting(bool a_remember = false);
 	// Stops the hosted server; everyone in it is disconnected. a_byPlayer: the player's Stop hosting (a menu Host whose
 	// start hasn't worked yet is then never remembered); false: the game's own stop (another character), whose next start
 	// still remembers it.
+	// By the player, friends are first handed their share of the shared containers: the session stops a moment later, or at once
+	// when asked again.
 	void StopHosting(bool a_byPlayer = true);
 
 	// Turns "join by address" on or off for a host who uses Steam: while hosting, the UDP port is opened (or closed) on this
@@ -54,7 +75,8 @@ namespace Session
 	// The dev channel's `rules set`: a_rule (perPlayerLoot or sharedStorage) set to a_on for the session we host, as it runs
 	// (Server::DevRule; the ini is left as it is). Returns "" or why not (we don't host).
 	[[nodiscard]] std::string DevSetRule(std::string a_rule, bool a_on);
-	// Leaves the session we joined (and its Steam lobby) and stops reconnecting.
+	// Leaves the session we joined (and its Steam lobby) and stops reconnecting: once our share of the host's shared containers is
+	// back in our own (a moment), or at once when asked again.
 	void Leave();
 	// Dev only (`net drop`): as the link to the server dropping: the session ends here and the connection is tried again
 	// (the server sees us go). Whether we were connected.
@@ -67,6 +89,16 @@ namespace Session
 	// Kick, ban, unban, lock, unlock or a new password, to our own server (it takes them from the host's game only).
 	// False when we aren't hosting and in our own session.
 	bool SendHostCommand(const Protocol::HostCommand& a_command);
+	// The settings of ours that may change as the session runs, to our own server (HostRules::LiveFrom). False: not hosting,
+	// and the next session hosted starts with them.
+	bool SendRules();
+	// Who may build at our settlements, to our own server while we host: the rule as the settings have it now (sWhoBuilds) and
+	// the friends chosen or no longer chosen. False when we aren't hosting and in our own session: the rule then goes with the
+	// next session hosted.
+	bool SendBuilders(std::vector<Protocol::SetBuilders::Change> a_changes);
+	// Whether we chose that player, as our server last said, and a count that grows with each of its words (the menu redraws by it).
+	[[nodiscard]] bool          IsChosenBuilder(std::uint32_t a_player);
+	[[nodiscard]] std::uint32_t BuildersSerial();
 	// Asks our server for the state again (the answer comes as HostControls).
 	void AskHostControls();
 	// Dev: the host controls' state on one line, bans by alias.
@@ -103,6 +135,9 @@ namespace Session
 		std::chrono::steady_clock::time_point heardAt{};  // when the last packet came from the server (never: the epoch)
 	};
 	[[nodiscard]] Status GetStatus();
+	// Whether a form can be named in the session: the plugin it comes from is in the session's table. Main thread.
+	[[nodiscard]] bool NamesForm(std::uint32_t a_id);
+	[[nodiscard]] std::uint32_t LocalId();  // our player number in the session; 0: not in one
 
 	// Our mods compared with the host's, once the host's list came: with a refusal for the load order, with the welcome
 	// when ours differs only in plugins the host lets differ, or after AskHostMods. None otherwise (our load order is

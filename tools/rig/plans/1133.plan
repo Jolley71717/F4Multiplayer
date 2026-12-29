@@ -1,0 +1,92 @@
+# 1133.plan: the rig recipe of the pull requests "Quests: a friend's kill waits for a quest that asks for the boss of a place"
+# (1131) and "Quests: an NPC a friend killed is held until your quest at that place has started" (1133, whose build holds both).
+# Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1133
+# Clint (0008AC7A), the Gunner boss at Quincy, dies in the host's game while the friend is far off. The friend then comes to the
+# edge of Quincy, where Clint's cell is loaded and the town isn't entered: he is held still, not killed. As the friend enters,
+# DN109 (001D5BD8) starts, its start-up stage sets CustomItemQuest (0022576B) 270 (his gun), and only then he dies. A save of the
+# friend's made while he is held puts him back first. Then Swan (00056B7B), off until DN131 (00046BB5) starts, killed by the
+# host: the friend's kill of him waits for DN131.
+# Set-up by console, said so: both players in god mode, the travel between places (coc, and cow for the edge), the host's kills
+# (console kill 14: the player's). The way into Quincy is a real walk (walkto), soft: the town wall may stop it, and then the cow
+# after it brings the friend in.
+# Not asserted: that nothing of a held NPC is hostile on screen (no screenshots). `report` keeps his state.
+
+title  A boss a friend killed waits for the quest that needs it alive, at Quincy and for Swan
+pr     1133
+cell   SanctuaryExt
+restore latest
+timeline both '0008AC7A|00056B7B|001D5BD8|00046BB5'
+
+# ---- 1. Clint dies in the host's game, the friend far off ------------------------------------------------------------------------
+step clint-dies
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on
+dc vm god on
+need vm 'stages 001D5BD8' 'stages= done|done\(0\)|stage=0 ' -- the quest never ran in the friend's game (else this save can't show it)
+coc host QuincyRuinsExt02
+until host 'refinfo 0008AC7A' 'dead=false' 30
+wait 2
+enduntil
+wait 8
+dc host console 0008AC7A.kill 14
+until host 'refinfo 0008AC7A' 'dead=true' 20
+wait 1
+enduntil
+expect vm none '0008AC7A is held still' -- too far off to load him
+
+# ---- 2. the friend at the edge: held, through a save too ---------------------------------------------------------------------------
+step clint-held
+dc vm console 'player.cow Commonwealth 4 -21' -- two cells west of his: his cell loads, Quincy isn't entered (set-up)
+waitfor vm '0008AC7A died in player [0-9]+.s game, and quest 001D5BD8 .*held still, its kill waits' 60
+wait 15
+dc vm refinfo 0008AC7A
+expect reply 'dead=false' -- still standing after fifteen seconds at the edge
+report vm '0008AC7A'
+dc vm console 'save f4mprigheld'
+wait 8
+dc vm refinfo 0008AC7A
+expect reply 'dead=false' -- and after a save
+expect vm none 'WorldSync: killed 0008AC7A'
+expect vm none '0008AC7A is held still no more' -- the hold itself went on through the save
+
+# ---- 3. the friend goes in: the quest, his gun, then his death ----------------------------------------------------------------------
+step clint-quest
+walk vm 26600 -83400 1 300 90 soft
+dc vm console 'player.cow Commonwealth 6 -21' -- in the town for certain (set-up)
+waitfor vm '0008AC7A is held still no more \(quest 001D5BD8 has it: killed now\)' 40
+wait 5
+expect vm order '0008AC7A is held still no more' 'WorldSync: killed 0008AC7A'
+expect vm count 'WorldSync: killed 0008AC7A' == 1
+dc vm refinfo 0008AC7A
+expect reply 'dead=true'
+dc vm stages 0022576B
+expect reply '270' -- his gun was given
+report vm 'held still|0008AC7A'
+dc vm inventory 0008AC7A -- kept in the results: his gun is on him
+
+# ---- 4. Swan -----------------------------------------------------------------------------------------------------------------------
+step swan-dies
+need vm 'refinfo 00056B7B' 'dead=false|no such reference' -- not dead in the friend's game yet
+coc vm SanctuaryExt
+coc host SwansPondExt
+until host 'stages 00046BB5' '10' 60
+wait 2
+enduntil
+wait 5
+dc host console 00056B7B.kill 14
+until host 'refinfo 00056B7B' 'dead=true' 20
+wait 1
+enduntil
+
+step swan-quest
+coc vm SwansPondExt
+until vm 'stages 00046BB5' '10' 60
+wait 2
+enduntil
+wait 15
+dc vm stages 00046BB5
+expect reply '10' -- his quest started in the friend's game
+dc vm refinfo 00056B7B
+expect reply 'dead=true' -- and then he died there too
+report vm '00056B7B'

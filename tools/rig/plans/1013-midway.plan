@@ -1,0 +1,63 @@
+# 1013-midway.plan: a friend's game starts again in the middle of a quest's fight (1013.plan has the fight that was won).
+# Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1013-midway
+# Rotten Landfill's fight (DN119Fight 000BACBC) respawns its molerats until its stage 40. On 2026-12-22 a friend whose game started
+# again before that stage had one alias on the session's list of the dead, and its game killed that alias's molerat, the quest made a
+# new one, and so on: 17 in a minute. Asserted: each alias's molerat is killed there once at most, and no more a minute later.
+# Set-up by console, said so: both games to the landfill by coc, god mode on, and the host's fourth molerat killed by the console's
+# kill in the host's game, which then leaves. Stage 40 is never set.
+# Not asserted: who wins the fight afterwards. The unit test plays the script's respawns (tests/QuestAliasDeathsTests.cpp).
+
+title  Quests: a friend whose game starts again in the middle of a fight kills no molerat twice
+pr     1013
+cell   SanctuaryExt
+restore latest
+timeline both 'quest alias|creature from alias|whose creature died|is one the session saw die'
+
+step set-up
+need vm 'net status' 'status=joined' rejoin
+need host 'stages 000BACBC' 'shared'
+set HOST host 'net status' ' id=([0-9]+) '
+dc host god on
+dc vm god on
+
+step fight
+coc host RottenLandfillExt -- set-up by console: the host to the landfill
+until host 'aliases 000BACBC' 'Ref 24 Molerat04 [^|]*here=0*[1-9A-F]' 10 -- its four molerats are made
+wait 3
+enduntil
+coc vm RottenLandfillExt -- the friend comes too
+wait 10
+set M4 host 'aliases 000BACBC' 'Ref 24 Molerat04 [^|]*here=([0-9A-F]{8})'
+until host 'refinfo $M4' 'owner=$HOST ' 10 -- set-up: the host's game shares it
+wait 3
+set M4 host 'aliases 000BACBC' 'Ref 24 Molerat04 [^|]*here=([0-9A-F]{8})'
+enduntil
+until host 'combat $M4' 'dead=true' 6 -- set-up: the host's game kills it, and no stage 40: the fight goes on (one kill did nothing on 2026-12-22)
+dc host console '$M4.kill'
+wait 1
+enduntil
+coc host SanctuaryExt -- the host leaves
+expect host count 'quest 000BACBC.s creature from alias (3|22|23|24), died: the alias is on the session.s list of the dead' >= 1 -- the fight itself kills others too
+
+step midway
+set M4V vm 'aliases 000BACBC' 'Ref 24 Molerat04 [^|]*here=([0-9A-F]{8})'
+set M1V vm 'aliases 000BACBC' 'Ref 3 [^|]*here=([0-9A-F]{8})'
+set M2V vm 'aliases 000BACBC' 'Ref 22 [^|]*here=([0-9A-F]{8})'
+run stop-on-death.sh $M4V $M1V $M2V -- set-up: the friend's game stops the moment the session has a molerat dead, before the fight makes a new one (0.3 to 10 s later)
+expect exit 0
+run rigops.sh restartvm SanctuaryExt -- the friend's game quits, starts again in a fresh world and joins
+need vm 'net status' 'status=joined' rejoin
+need vm 'net status' 'aliasDead=[1-9][0-9]* aliasListed=true aliasDiedHere=0 ' -- set-up: the session still has an alias dead, else this run says nothing
+dc vm god on
+coc vm RottenLandfillExt -- the friend back to the landfill, its fight still on
+until vm 'net status' 'aliasHeld=[1-9]' 15 -- its new molerat of that alias is killed
+wait 3
+enduntil
+wait 60 -- a respawn comes 5 to 10 seconds after each death
+dc vm 'net status'
+expect reply 'aliasHeld=[1-4] ' -- once for each alias at most
+report vm 'is one the session saw die'
+report vm 'Spawns: sharing '
+dc host god off
+dc vm god off

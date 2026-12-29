@@ -159,7 +159,7 @@ namespace QuestActors
 	struct Quest
 	{
 		bool          shared = false;    // the session shares its stages now (QuestSync::SharesHere)
-		bool          official = false;  // from the game's own files (Official::IsOfficialForm)
+		bool          official = false;  // from the game's own files, or in the host's plan (PlannedQuests::Counts)
 		std::uint16_t flags = 0;         // TESQuest::data.flags
 		std::int8_t   type = 0;          // TESQuest::data.questType
 		bool          radiant = false;   // RadiantSync::IsRadiant (by file and form ID in it)
@@ -232,6 +232,34 @@ namespace QuestActors
 	// it a step or two from its marker, narrow beside the 4096 a quest's own alias pairs within.
 	inline constexpr float SPOT_TWIN = 512.0f;
 
+	// The markers a script places at, whatever quest it is: Fallout4.esm's XMarkerHeading and XMarker (load index 0, so the
+	// full form IDs). An NPC our game first saw within AT_MARKER of a plugin's reference of one stands where it was placed:
+	// it is dropped to the floor below its marker, and a first scan sees it a step from it at most while it is calm.
+	inline constexpr std::uint32_t X_MARKER_HEADING = 0x00000034;
+	inline constexpr std::uint32_t X_MARKER = 0x0000003B;
+	inline constexpr float         AT_MARKER = 128.0f;
+
+	constexpr bool IsPlacingMarker(std::uint32_t a_ref, std::uint32_t a_base)
+	{
+		return (a_ref >> 24) != 0xFF && (a_base == X_MARKER_HEADING || a_base == X_MARKER);
+	}
+
+	// What shows that a calm runtime NPC of ours was only placed at a marker by a script, and is nobody's since.
+	struct Placing
+	{
+		bool atMarker = false;   // first seen at a marker (IsPlacingMarker)
+		bool alias = false;      // a quest's alias holds it: that quest's, whose own rules pair it
+		bool linked = false;     // linked to a reference: a settlement's, one that is led, a guard with a post
+		bool vertibird = false;  // a vertibird
+		bool seated = false;     // in a seat, a vertibird's crew among them
+		bool ours = false;       // our player's: a teammate, a commanded one
+	};
+
+	constexpr bool PlacedOnly(const Placing& a_placing)
+	{
+		return a_placing.atMarker && !a_placing.alias && !a_placing.linked && !a_placing.vertibird && !a_placing.seated && !a_placing.ours;
+	}
+
 	// One of the aliases (a quest's alias that holds our NPC and keys it, Keyed) our NPC is named with, by quest form ID
 	// and alias ID.
 	struct Key
@@ -262,6 +290,7 @@ namespace QuestActors
 	struct Own
 	{
 		bool              enemy = false;         // hostile to our player
+		bool              placed = false;        // PlacedOnly: a script placed it at a marker, calm or not
 		bool              otherSystem = false;   // in an alias of a quest another system runs (a radiant, an encounter, PER_GAME, a settlement attack)
 		RemoteEdits::Spot firstAt;               // where our game first saw it standing
 		RemoteEdits::Spot at;                    // where it stands
@@ -335,13 +364,15 @@ namespace QuestActors
 		return false;
 	}
 
-	// A spot twin: their spawn names no alias our game keys anything with, ours is an enemy no other system runs, of the
+	// A spot twin: their spawn names no alias our game keys anything with, ours is an enemy no other system runs, or a calm
+	// one a script only placed at a marker (the Institute's synths as a scientist dies: each game makes its own, and the
+	// friend's may fight first, or fight the friend alone), of the
 	// same NPC, their game shared theirs within SPOT_TWIN of where ours first stood, and the two stand near each other now
 	// (PAIR_RANGE): one that wandered off before it was shared stays a spawn of its own, shared, rather than one held
 	// back for a twin it could never pair with (Pick pairs only within PAIR_RANGE).
 	inline bool SpotTwin(const Own& a_own, const Theirs& a_theirs)
 	{
-		return !a_theirs.over && !a_theirs.keyResolves && a_own.enemy && !a_own.otherSystem && SameNear(a_own, a_theirs) && SameSpot(a_own, a_theirs);
+		return !a_theirs.over && !a_theirs.keyResolves && (a_own.enemy || a_own.placed) && !a_own.otherSystem && SameNear(a_own, a_theirs) && SameSpot(a_own, a_theirs);
 	}
 
 	// Both games shared their twin already: whether ours lets go of its spawn and pairs with theirs. A keyed spawn

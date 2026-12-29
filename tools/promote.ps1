@@ -40,6 +40,7 @@ $releaseNotes = Join-Path $root "dist\RELEASE-$version.md"
 foreach ($path in $rcZip, $manifestPath, $Verdict, $releaseNotes) {
 	if (-not (Test-Path -LiteralPath $path)) { throw "Missing $path" }
 }
+if (-not (Test-CodeSigningPolicyLink $releaseNotes)) { throw "$releaseNotes has no '$CodeSigningPolicyLink' line (the notes become the release page, docs\RELEASING.md)" }
 
 # The rc is the one that was packaged, from a commit, and that commit is the tag.
 $manifest = Read-KeyValues $manifestPath
@@ -96,6 +97,7 @@ if (Test-Path -LiteralPath $rcPdb) {
 	"dll_sha256=$($manifest['dll_sha256'])"
 	"pdb=$pdb"
 	"enet=$($manifest['enet'])"
+	if ($manifest['libsodium']) { "libsodium=$($manifest['libsodium'])" }
 	if ($manifest['movies_sha256']) { "movies_sha256=$($manifest['movies_sha256'])" }  # the rc's own movies, byte for byte
 	"promoted_from=$Rc"
 ) | Set-Content -LiteralPath (Join-Path $OutDir "$name.manifest.txt") -Encoding ASCII

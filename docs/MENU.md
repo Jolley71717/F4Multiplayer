@@ -133,7 +133,8 @@ been asked for, so pressing *Join a friend* (or *Look again*) first asks for eve
 (`RequestFriendRichPresence`) and shows the page when the answers have arrived
 (`FriendRichPresenceUpdate_t`), or after 1.5 seconds; the screen is empty for that moment.
 Pressing a name joins their lobby, and the join carries on as an accepted invite would (you see
-"joining your friend's game", then "connected"). If `sServerAddress` is set, `Join <address>`
+"joining your friend's game", then "connected"; a lobby that is gone, full or closed, or that Steam gives no
+answer for in 20 seconds, is said as a game that can't be joined). If `sServerAddress` is set, `Join <address>`
 connects to it directly (the UDP/LAN case). With nobody to list, the page says how many friends
 are online and how many are in Fallout 4, so you can tell where the list
 stops.
@@ -176,18 +177,35 @@ toggled (only that line changes; comments and the rest of the file stay):
 | Lend power armor | `bLendPowerArmor` | the next time a friend asks |
 | VATS skips friends | `bVatsSkipsFriends` | the next time VATS looks for targets |
 | VATS skips friends' companions | `bVatsSkipsFriendsCompanions` | the next time VATS looks for targets |
+| [beta] New movement for other players | `bEngineMovement` | at once |
+| [beta] Quest classifier | `bQuestClassifierShadow` | the next game loaded |
+
+The two *[beta]* switches are experimental and off by default. *New movement for other players* (Friends you see)
+has friends' characters and the NPCs mirrored from their games walk with the game's own movement step instead of
+being put on their path every frame (docs/DESIGN.md, "Engine-driven movement"); it is only how your game draws
+others, nothing is sent, so friends need not turn it on. *Quest classifier* (Game) is the classifier's shadow mode:
+once a start of the game, at the next game loaded, it judges your other mods' quests and logs its verdicts; it
+changes nothing yet.
 
 Then, in the panel, *Password* (for hosting or joining), and *Session options*. The developer HUD (`bDeveloperHud`) is a
 row of About, by *Write a bug report*, since it is a tool for testing, not for play.
+
+The *Voice* page, the first of Settings, also has *Voice volume* (`iVoiceVolume`, in steps of percent), *Friends' radios*
+(`iFriendRadioVolume`: the radios and holotapes on friends' Pip-Boys, off to 100 percent), *Talk icon* (`bTalkHud`),
+*Output device* (`sVoiceOutput`, the system's default and then each device by name, a press moving to the next) and, in
+the panel, *Mic test*. The mic test plays you back and shows your level above the rows, sending nothing to friends, and
+stops when the page closes. With voice chat off, the page's other rows but *Friends' radios* and *Spoken lines* are greyed out and do nothing. The microphone
+itself is the one chosen in Steam's voice settings, since Steam's voice calls take no device.
 
 **Session options**, a row of Settings: the rules of a session you host, which everyone in it plays
 by. They are kept apart from your own switches because they do nothing in someone else's session:
 
 | Setting | Ini key | Takes effect |
 |---|---|---|
-| Friendly fire | `bFriendlyFire` | the next session you host (it's sent to joiners in the welcome) |
+| Friendly fire | `bFriendlyFire` | at once, in the session you host too (*Host controls* has it as well); everyone gets a message that it's on or off |
 | Shared story | `sStory` (`shared`/`own`) | the next session you host |
 | More quests | `sQuests` (`safe`/`story`) | the next session you host (with the story shared) |
+| [beta] Quest mods' stories | `bShareModQuests` (on) | the next session you host (with the story shared) |
 
 Spoken lines plays a friend's lines as a plain sound at your copy of the speaker; it never starts a
 conversation, a Say or a scene, so it can't leave you held in dialogue the way the old

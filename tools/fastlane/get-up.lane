@@ -1,0 +1,30 @@
+# A player helped up stays where they are until the get-up has played (GitHub #681). The engine gives the controls back at
+# once, so one who holds a key walked off about half a second later. About a minute.
+#   tools\fastlane.ps1 get-up
+# Stand anywhere in a save with open ground ahead. The stick is the plugin's virtual gamepad, so the game need not be in
+# front. It is pushed before the help comes and held throughout.
+# Two helpers, as the lane does not know whether the game is player 1 or 2; the other one's help-up does nothing.
+title a revived player who holds the stick stays put until the get-up has played
+
+step get-up
+bot pal --radius 60
+wait until server 'server: player [0-9]+ joined' 15 -- joined
+need game
+wait 4
+dev console 'player.damageav health 10000' -- the down (set-up)
+wait until game 'Downed: down; a friend' 15 -- down
+wait 5
+bot medic --radius 60 --revive 1
+bot medicb --radius 60 --revive 2
+dev pad stick l 0 1 60000 -- the stick forward, held
+wait until game 'Downed: up again' 20 -- up
+wait 1
+dev pos
+expect reply 'dead=false .*vel=[(]-?0,-?0,-?[0-9]+[)]' -- still in place a second later
+wait 3
+dev pos
+expect reply 'vel=[(]-?([0-9]+,-?[1-9]|[1-9][0-9]*,)' -- and running once the get-up is over: the stick did reach the game
+dev pad unplug
+stop bot:medic
+stop bot:medicb
+stop bot:pal

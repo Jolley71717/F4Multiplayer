@@ -623,7 +623,7 @@ namespace RollHook
 		// is still the resolver's call, as the game's call reaches ours first.
 		std::optional<std::uintptr_t> CallAt(const REL::ID& a_function, std::size_t a_offset, const REL::ID& a_target, std::string_view a_what)
 		{
-			const auto site = a_function.address() + a_offset;
+			const auto site = HookChain::Site(a_function.id(), a_offset, a_target.address());
 			if (!HookChain::Note(HookChain::AtCall(site, a_target.address()), a_what)) {
 				return std::nullopt;
 			}
@@ -720,6 +720,11 @@ namespace RollHook
 		rule = static_cast<std::uint8_t>(a_rule);
 		logBudget = 0;
 		REX::INFO("RollHook: session {:016X}, NPC level rule {} ({})", a_sessionId, SessionLevel::Name(a_rule), installed ? (enabled ? "hooked" : "off after a fault") : "not hooked");
+	}
+
+	void OnRule(Protocol::NpcLevelRule a_rule)
+	{
+		rule = static_cast<std::uint8_t>(a_rule);
 	}
 
 	void SetSessionWorld(const Protocol::SessionWorld& a_world)

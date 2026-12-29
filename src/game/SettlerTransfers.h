@@ -277,6 +277,8 @@ namespace SettlerTransfers
 			return { false, false, "workshop.shared.transfer_no_leader" };
 		case Why::kAlreadyLinked:
 			return { false, false, "workshop.shared.transfer_already_linked" };
+		case Why::kNoSuchForm:
+			return { false, false, "workshop.shared.no_form_here" };
 		default:
 			return { false, false, "workshop.shared.transfer_refused" };
 		}

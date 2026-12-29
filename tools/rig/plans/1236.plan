@@ -1,0 +1,22 @@
+# 1236.plan: PR #1236, more than 12 suits of power armor at the host's home. Run on the Intel PC:
+#     bash tools/rig/runplan.sh tools/rig/plans/1236.plan --build --pr 1236
+# About 10 minutes, one pass.
+#
+# CLAIM    Twenty suits of the host stand in the friend's game with their pieces, again after a new join; a fight beside them is still shared; one
+#          suit is lent to the friend and comes back whole.
+# HAPPENED The logs name each suit's copy, and the loan: asked, lent, given back.
+# OTHER WAY The same code; the friend's own suits are not run here.
+# BACK     The suits and raiders are removed. Nothing is saved.
+# Not covered: a third player, twenty chests.
+title  twenty suits of power armor, and one lent
+cell   SanctuaryExt
+restore latest
+step suits
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/suits.sh
+expect exit 0 -- twenty suits with their pieces, again after a new join, a fight shared beside them
+report host 'Spawns: .*frame'
+step loan
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/suit-loan.sh
+expect exit 0 -- one suit in each game afterwards, with every piece

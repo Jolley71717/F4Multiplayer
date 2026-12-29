@@ -594,6 +594,200 @@ TEST("identity file: made when there is none, read from then on, and not written
 	CHECK(!std::filesystem::exists(folder.path / "no-such-folder"));
 }
 
+namespace
+{
+	constexpr std::uint64_t ACCOUNT_A = 0x0110000100000AAA;  // made up
+	constexpr std::uint64_t ACCOUNT_B = 0x0110000100000BBB;
+	constexpr std::uint64_t ACCOUNT_C = 0x0110000100000CCC;
+
+	// The accounts' files in one folder, with numbers that never come twice.
+	struct IdentityFolder
+	{
+		TempFolder    folder;
+		std::uint64_t asked = 0x1000;
+		int           waits = 0;
+
+		std::filesystem::path Path(std::size_t a_index) const { return IdentityFile::PathOf(folder.path, a_index); }
+		IdentityFile::Loaded  For(std::uint64_t a_account)
+		{
+			return IdentityFile::LoadOrCreateFor(folder.path, a_account, [&] { return ++asked; }, [&] { ++waits; });
+		}
+	};
+}
+
+TEST("identity file: two Steam accounts taking turns on one PC each keep an identity of their own")
+{
+	IdentityFolder pc;
+	const auto     a = pc.For(ACCOUNT_A);
+	CHECK(a.what == IdentityFile::Kept::Created);
+	const auto b = pc.For(ACCOUNT_B);
+	CHECK(b.what == IdentityFile::Kept::Created);
+	CHECK(a.id != 0u);
+	CHECK(b.id != 0u);
+	CHECK(a.id != b.id);
+	CHECK(pc.Path(0).filename() == "F4Multiplayer_player.id");
+	CHECK(pc.Path(1).filename() == "F4Multiplayer_player2.id");
+	const auto first = Slurp(pc.Path(0));
+	const auto second = Slurp(pc.Path(1));
+	for (int turn = 0; turn < 3; ++turn) {
+		const auto againA = pc.For(ACCOUNT_A);
+		CHECK(againA.what == IdentityFile::Kept::Read);
+		CHECK(againA.id == a.id);
+		const auto againB = pc.For(ACCOUNT_B);
+		CHECK(againB.what == IdentityFile::Kept::Read);
+		CHECK(againB.id == b.id);
+	}
+	// Reading writes nothing, and there is no third file.
+	CHECK(Slurp(pc.Path(0)) == first);
+	CHECK(Slurp(pc.Path(1)) == second);
+	CHECK(!std::filesystem::exists(pc.Path(2)));
+	// The first account's file gone (deleted, as a refusal tells a player to): it has a new identity, the other keeps its own.
+	std::filesystem::remove(pc.Path(0));
+	CHECK(pc.For(ACCOUNT_B).id == b.id);
+	const auto anew = pc.For(ACCOUNT_A);
+	CHECK(anew.what == IdentityFile::Kept::Created);
+	CHECK(anew.id != a.id);
+	CHECK(anew.id != b.id);
+	CHECK(std::filesystem::exists(pc.Path(0)));
+}
+
+TEST("identity file: the first Steam account to play after the update keeps the identity there was")
+{
+	IdentityFolder pc;
+	REQUIRE(IniFile::WriteText(pc.Path(0), "00000000000a11ce"));  // as 0.35 and before wrote it
+	const auto b = pc.For(ACCOUNT_B);
+	CHECK(b.what == IdentityFile::Kept::Claimed);
+	CHECK(b.id == 0xA11CEu);
+	const auto a = pc.For(ACCOUNT_A);
+	CHECK(a.what == IdentityFile::Kept::Created);
+	CHECK(a.id != 0xA11CEu);
+	CHECK(pc.For(ACCOUNT_B).what == IdentityFile::Kept::Read);
+	CHECK(pc.For(ACCOUNT_B).id == 0xA11CEu);
+	CHECK(pc.For(ACCOUNT_A).id == a.id);
+	// Versions up to 0.35 read the file's first number: the same identity after going back to one.
+	CHECK(IdentityFile::Parse(Slurp(pc.Path(0))) == 0xA11CEu);
+}
+
+TEST("identity file: without Steam the first file counts as before, whoever it names, and isn't written to")
+{
+	IdentityFolder pc;
+	const auto     none = pc.For(0);
+	CHECK(none.what == IdentityFile::Kept::Created);
+	CHECK(Slurp(pc.Path(0)) == std::format("{:016x}", none.id));  // nobody's
+	const auto a = pc.For(ACCOUNT_A);
+	CHECK(a.what == IdentityFile::Kept::Claimed);
+	CHECK(a.id == none.id);
+	const auto b = pc.For(ACCOUNT_B);
+	CHECK(b.id != a.id);
+	const auto text = Slurp(pc.Path(0));
+	CHECK(pc.For(0).id == a.id);
+	CHECK(Slurp(pc.Path(0)) == text);
+}
+
+TEST("identity file: a file names its Steam account by a salted hash alone")
+{
+	IdentityFolder pc;
+	(void)pc.For(ACCOUNT_A);
+	(void)pc.For(ACCOUNT_B);
+	std::vector<std::uint64_t> salts;
+	std::vector<std::uint64_t> hashes;
+	for (std::size_t i = 0; i < 2; ++i) {
+		const auto text = Slurp(pc.Path(i));
+		for (const auto account : { ACCOUNT_A, ACCOUNT_B }) {
+			for (const auto& form : { std::format("{}", account), std::format("{:x}", account), std::format("{:X}", account), std::format("{:x}", account & 0xFFFFFFFF),
+					 std::format("{}", account & 0xFFFFFFFF) }) {
+				CHECK(text.find(form) == std::string::npos);
+				CHECK(pc.Path(i).filename().string().find(form) == std::string::npos);
+			}
+		}
+		const auto owner = IdentityFile::OwnerOf(text);
+		CHECK(!owner.Nobody());
+		CHECK(owner.Is(i == 0 ? ACCOUNT_A : ACCOUNT_B));
+		CHECK(!owner.Is(i == 0 ? ACCOUNT_B : ACCOUNT_A));
+		CHECK(!owner.Is(0));
+		salts.push_back(owner.salt);
+		hashes.push_back(IdentityBinding::Hash(owner.salt, ACCOUNT_A));
+	}
+	CHECK(salts[0] != salts[1]);
+	CHECK(hashes[0] != hashes[1]);  // one account's hash differs from file to file
+}
+
+TEST("identity file: a damaged file costs no other Steam account its identity")
+{
+	// The first account's file holds no identity any more: it gets a new one there, the other keeps its own.
+	for (const std::string_view text : { "", "\r\n", "xyz", "0000000000000000" }) {
+		IdentityFolder pc;
+		const auto     a = pc.For(ACCOUNT_A);
+		const auto     b = pc.For(ACCOUNT_B);
+		REQUIRE(IniFile::WriteText(pc.Path(0), text));
+		CHECK(pc.For(ACCOUNT_B).id == b.id);
+		const auto anew = pc.For(ACCOUNT_A);
+		CHECK(anew.what == IdentityFile::Kept::Created);
+		CHECK(anew.id != 0u);
+		CHECK(anew.id != a.id);
+		CHECK(anew.id != b.id);
+		CHECK(pc.For(ACCOUNT_A).id == anew.id);
+		CHECK(pc.For(ACCOUNT_B).id == b.id);
+		CHECK(!std::filesystem::exists(pc.Path(2)));
+	}
+	// Only the line that names the account is damaged: the account finds no file of its own and takes it again.
+	for (const std::string_view owner : { "", "\n", "\n00000000000", "\n0000000000001001 00000000", "\n0000000000001001 1234567", "\n1001 1234567812345678", "\n0000000000001001 zzzzzzzzzzzzzzzz", "\n0000000000000000 0000000000000000\n" }) {
+		IdentityFolder pc;
+		const auto     a = pc.For(ACCOUNT_A);
+		const auto     b = pc.For(ACCOUNT_B);
+		REQUIRE(IniFile::WriteText(pc.Path(1), std::format("{:016x}{}", b.id, owner)));
+		CHECK(pc.For(ACCOUNT_A).id == a.id);  // named by its own, so it leaves the other's alone
+		const auto again = pc.For(ACCOUNT_B);
+		CHECK(again.what == IdentityFile::Kept::Claimed);
+		CHECK(again.id == b.id);
+		CHECK(pc.For(ACCOUNT_B).what == IdentityFile::Kept::Read);
+	}
+}
+
+TEST("identity file: with a file that can't be read, an account none of the others names writes nothing")
+{
+	IdentityFolder pc;
+	const auto     a = pc.For(ACCOUNT_A);
+	std::filesystem::create_directories(pc.Path(1));  // something by the name that can't be read as a file
+	CHECK(pc.waits == 0);
+	// The first account's own file is read as ever.
+	CHECK(pc.For(ACCOUNT_A).id == a.id);
+	// The other's may be the one that can't be read: an identity for this run, and no file that would be theirs from then on.
+	const auto before = pc.waits;
+	const auto b = pc.For(ACCOUNT_B);
+	CHECK(b.what == IdentityFile::Kept::Unreadable);
+	CHECK(b.id != 0u);
+	CHECK(b.id != a.id);
+	CHECK(pc.waits == before + 1);
+	CHECK(!std::filesystem::exists(pc.Path(2)));
+	// Nor does it take a file that names nobody.
+	REQUIRE(IniFile::WriteText(pc.Path(0), "00000000000a11ce"));
+	const auto c = pc.For(ACCOUNT_C);
+	CHECK(c.what == IdentityFile::Kept::Unreadable);
+	CHECK(c.id != 0xA11CEu);
+	CHECK(Slurp(pc.Path(0)) == "00000000000a11ce");
+}
+
+TEST("identity file: with no folder to write in, or no name left, an account's identity holds for the run")
+{
+	const auto random = [] { return std::uint64_t{ 0xB0B }; };
+	{
+		const TempFolder folder;
+		const auto       loaded = IdentityFile::LoadOrCreateFor(folder.path / "no-such-folder", ACCOUNT_A, random, [] {});
+		CHECK(loaded.what == IdentityFile::Kept::NotCreated);
+		CHECK(loaded.id == 0xB0Bu);
+	}
+	IdentityFolder pc;
+	for (std::size_t i = 0; i < IdentityFile::MOST_ACCOUNTS; ++i) {
+		CHECK(pc.For(ACCOUNT_A + 1 + i).what == IdentityFile::Kept::Created);
+	}
+	const auto late = pc.For(ACCOUNT_A);
+	CHECK(late.what == IdentityFile::Kept::NotCreated);
+	CHECK(late.id != 0u);
+	CHECK(!std::filesystem::exists(pc.Path(IdentityFile::MOST_ACCOUNTS)));
+	CHECK(pc.For(ACCOUNT_A + 1).what == IdentityFile::Kept::Read);
+}
+
 // The host's ban list: what is there by the file's name and can't be read is not an empty list to save in its place.
 TEST("ban list: something else by the file's name is not written over, and a list that is not there is saved as before")
 {

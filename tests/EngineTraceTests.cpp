@@ -750,6 +750,126 @@ TEST("EngineTrace: between counts our marks on the main thread inside each JobLi
 	CHECK(Trace::Describe(inProgress, "JobList_MainStep", {}).ends_with("verdict=fail"));
 }
 
+TEST("EngineTrace: window counts the listed rows of every thread written between one probe's row and the next of another")
+{
+	const auto anim = Index("TESAnim_Queue");
+	const auto step = Index("JobList_MainStep");
+	const auto drop = Index("Actor_Drop3D");
+	const auto walk = Index("WalkJob_4C1A30");
+	const auto frame = static_cast<std::uint16_t>(Trace::Probes::FindMark(static_cast<std::uint32_t>(Trace::MarkId::kFrame)));
+	std::vector<Trace::Row> rows;
+	std::uint64_t           seq = 0;
+	const auto              add = [&](std::uint16_t a_probe, std::uint32_t a_frame, bool a_main, std::uint32_t a_extra = 0) {
+        rows.push_back({ .seq = seq++, .frame = a_frame, .extra = a_extra, .probe = a_probe, .main = a_main });
+	};
+	add(drop, 0, true);       // before any open: early, not judged
+	add(step, 0, false, 1);   // a close with no open: nothing
+	add(anim, 1, false);      // window 1 opens (the serving thread)
+	add(walk, 1, false);      // a worker's walk: inside
+	add(step, 1, false, 0);   // the step entered: not a close
+	add(anim, 1, false);      // a second open: the same window
+	add(step, 1, false, 1);   // the step returned: window 1 closes
+	add(frame, 1, true, 0);   // our frame, between windows
+	add(drop, 1, true);       // our drop in it: outside
+	add(frame, 1, true, 1);
+	add(anim, 2, false);      // window 2
+	add(frame, 2, true, 0);   // our frame inside it: counted
+	add(drop, 2, true);       // and our drop: inside, whatever the thread
+	add(frame, 2, true, 1);
+	add(step, 3, false, 1);   // window 2 closes
+	add(anim, 3, false);      // window 3, never closed: its rows pending
+	add(drop, 3, true);
+	const std::array<std::size_t, 1> ours{ drop };
+	const auto                       w = Trace::Windows(rows, anim, step, ours);
+	CHECK(w.windows == 2);
+	CHECK(w.inside == 1);
+	CHECK(w.outside == 1);
+	CHECK(w.early == 1);
+	CHECK(w.pending == 1);
+	CHECK(w.open == 1);
+	CHECK(w.frames == 1);
+	CHECK(w.firstInside == std::optional<std::uint32_t>{ 2 });
+	CHECK(w.firstOutside == std::optional<std::uint32_t>{ 1 });
+	CHECK(Trace::Describe(w, "TESAnim_Queue", "JobList_MainStep", false, {}) ==
+		  "window TESAnim_Queue JobList_MainStep windows=2 inside=1 outside=1 early=1 pending=1 open=1 frames=1 firstInside=2 firstProbe=Actor_Drop3D firstOutside=1 dropped=0 lost=0 verdict=fail");
+
+	// Without the drop in window 2: a pass, with windows to judge and a whole ring only.
+	std::erase_if(rows, [&](const Trace::Row& a_row) { return a_row.frame == 2 && a_row.probe == drop; });
+	const auto clean = Trace::Windows(rows, anim, step, ours);
+	CHECK(Trace::Describe(clean, "TESAnim_Queue", "JobList_MainStep", false, {}).ends_with("verdict=pass"));
+	CHECK(Trace::Describe(clean, "TESAnim_Queue", "JobList_MainStep", false, { .lost = 2 }).ends_with("dropped=0 lost=2 verdict=unproven"));
+	CHECK(Trace::Describe(Trace::Windows({}, anim, step, ours), "TESAnim_Queue", "JobList_MainStep", false, {}).ends_with("windows=0 inside=0 outside=0 early=0 pending=0 open=0 frames=0 firstInside=none firstProbe=none firstOutside=none dropped=0 lost=0 verdict=empty"));
+
+	// outside: the check turns round, every listed row (the walks) inside a window; one walk outside is a fail, and none
+	// inside at all is nothing judged.
+	const std::array<std::size_t, 1> walks{ walk };
+	CHECK(Trace::Describe(Trace::Windows(rows, anim, step, walks), "TESAnim_Queue", "JobList_MainStep", true, {}).ends_with("verdict=pass"));
+	add(walk, 4, false);  // in window 3, still open: pending, not judged
+	rows.insert(rows.begin() + 8, Trace::Row{ .seq = 100, .frame = 1, .probe = walk });  // a walk between windows 1 and 2
+	const auto stray = Trace::Windows(rows, anim, step, walks);
+	CHECK(stray.outside == 1);
+	CHECK(stray.pending == 1);
+	CHECK(Trace::Describe(stray, "TESAnim_Queue", "JobList_MainStep", true, {}).starts_with("window TESAnim_Queue JobList_MainStep outside windows=2 inside=1 outside=1"));
+	CHECK(Trace::Describe(stray, "TESAnim_Queue", "JobList_MainStep", true, {}).ends_with("verdict=fail"));
+	const std::array<std::size_t, 1> none{ frame };
+	CHECK(Trace::Describe(Trace::Windows({}, anim, step, none), "a", "b", true, {}).ends_with("verdict=empty"));
+}
+
+TEST("EngineTrace: window reads our frames against the walk both ways, as 917.plan asks")
+{
+	const auto step = Index("JobList_MainStep");
+	const auto walk = Index("WalkJob_4C1A30");
+	const auto drop = Index("Actor_Drop3D");
+	const auto frame = static_cast<std::uint16_t>(Trace::Probes::FindMark(static_cast<std::uint32_t>(Trace::MarkId::kFrame)));
+	std::vector<Trace::Row> rows;
+	std::uint64_t           seq = 0;
+	const auto              add = [&](std::uint16_t a_probe, std::uint32_t a_frame, bool a_main, std::uint32_t a_extra = 0) {
+        rows.push_back({ .seq = seq++, .frame = a_frame, .extra = a_extra, .probe = a_probe, .main = a_main });
+	};
+	// Two serving cycles' walks, each ended by +BD7240's return, and our frames between them.
+	add(walk, 1, false);
+	add(walk, 1, false);
+	add(step, 1, false, 0);
+	add(step, 1, false, 1);
+	add(frame, 1, true, 0);
+	add(drop, 1, true);
+	add(frame, 1, true, 1);
+	add(walk, 2, false);
+	add(step, 2, false, 0);
+	add(step, 2, false, 1);
+	add(frame, 2, true, 0);
+	add(frame, 2, true, 1);
+	const std::array<std::size_t, 1> walks{ walk };
+	const std::array<std::size_t, 1> frames{ frame };
+	const std::array<std::size_t, 1> drops{ drop };
+	// A frame's begin and end open and close its own window (the same probe both ways).
+	const auto inFrames = Trace::Windows(rows, frame, frame, walks);
+	CHECK(inFrames.windows == 2);
+	CHECK(inFrames.inside == 0);
+	CHECK(inFrames.early == 2);  // the first cycle's walks, before our first frame
+	CHECK(Trace::Describe(inFrames, "f4mp_frame", "f4mp_frame", false, {}).ends_with("verdict=pass"));
+	const auto acrossWalks = Trace::Windows(rows, walk, step, frames);
+	CHECK(acrossWalks.windows == 2);
+	CHECK(acrossWalks.inside == 0);
+	CHECK(acrossWalks.frames == 0);
+	CHECK(Trace::Describe(acrossWalks, "WalkJob_4C1A30", "JobList_MainStep", false, {}).ends_with("verdict=pass"));
+	CHECK(Trace::Describe(Trace::Windows(rows, frame, frame, drops), "f4mp_frame", "f4mp_frame", true, {}).ends_with("outside=0 early=0 pending=0 open=0 frames=0 firstInside=1 firstProbe=Actor_Drop3D firstOutside=none dropped=0 lost=0 verdict=pass"));
+
+	// A frame of ours begun while a walk runs, and a walk begun inside our frame: each read as inside.
+	rows.insert(rows.begin() + 1, Trace::Row{ .seq = 100, .frame = 1, .extra = 0, .probe = frame, .main = true });
+	rows.insert(rows.begin() + 2, Trace::Row{ .seq = 101, .frame = 1, .extra = 1, .probe = frame, .main = true });
+	const auto raced = Trace::Windows(rows, walk, step, frames);
+	CHECK(raced.inside == 2);
+	CHECK(raced.frames == 1);
+	CHECK(Trace::Describe(raced, "WalkJob_4C1A30", "JobList_MainStep", false, {}).ends_with("verdict=fail"));
+	add(frame, 3, true, 0);
+	add(walk, 3, false);
+	add(frame, 3, true, 1);
+	const auto walkedIn = Trace::Windows(rows, frame, frame, walks);
+	CHECK(walkedIn.inside == 1);
+	CHECK(Trace::Describe(walkedIn, "f4mp_frame", "f4mp_frame", false, {}).ends_with("verdict=fail"));
+}
+
 TEST("EngineTrace: the dump's lines and rows read as a rig plan's regexes expect")
 {
 	Trace::Stats s{ .calls = 12, .main = 10, .other = 2, .filtered = 3, .first = 4501, .last = 4620, .threads = 2 };

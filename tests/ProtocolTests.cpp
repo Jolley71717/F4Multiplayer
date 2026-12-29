@@ -2,13 +2,19 @@
 
 #include "Protocol.h"
 #include "ProtocolSamples.h"
+#include "SourceTree.h"
+#include "WelcomeGate.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <functional>
 #include <limits>
+#include <map>
 #include <random>
+#include <regex>
 #include <span>
 #include <string>
 #include <vector>
@@ -50,30 +56,32 @@ TEST("protocol: every message type has a sample packet")
 {
 	const auto samples = Samples();
 	int        types = 0;
-	for (int byte = 0; byte <= 0xFF; ++byte) {
-		if (!IsMessageType(static_cast<std::uint8_t>(byte))) {
+	for (int number = 0; number <= 0xFFFF; ++number) {
+		if (!IsMessageType(static_cast<std::uint16_t>(number))) {
 			continue;
 		}
 		++types;
-		const auto has = std::ranges::any_of(samples, [&](const Sample& a_s) { return a_s.packet[0] == byte; });
+		const auto has = std::ranges::any_of(samples, [&](const Sample& a_s) { return TypeNumber(a_s.packet) == number; });
 		if (!has) {
-			Test::Fail(__FILE__, __LINE__, std::format("message type {} has no entry in Samples()", byte));
+			Test::Fail(__FILE__, __LINE__, std::format("message type {} has no entry in Samples()", number));
 		}
 	}
 	for (const auto& sample : samples) {
-		if (!IsMessageType(sample.packet[0])) {
+		if (!IsMessageType(TypeNumber(sample.packet))) {
 			Test::Fail(__FILE__, __LINE__, sample.name + ": its type is not a message type");
 		}
 	}
 	CHECK(types > 0);
 }
 
-TEST("protocol: PeekType reads the type byte of every message")
+TEST("protocol: PeekType reads the type of every message, one byte up to 254 and three from 256")
 {
 	CHECK(!PeekType({}));
 	for (const auto& sample : Samples()) {
 		const auto type = PeekType(sample.packet);
-		if (!type || std::to_underlying(*type) != sample.packet[0]) {
+		const auto& p = sample.packet;
+		const int   number = p[0] != 255 ? p[0] : p[1] | p[2] << 8;  // the bytes themselves
+		if (!type || std::to_underlying(*type) != number || (p[0] == 255) != (number >= 256)) {
 			Test::Fail(__FILE__, __LINE__, sample.name + ": PeekType mismatch");
 		}
 	}
@@ -88,6 +96,95 @@ TEST("protocol: PeekType reads the type byte of every message")
 	CHECK(PeekType(Encode(Ping{}, MT::kPinged)) == MT::kPinged);
 	const std::uint8_t one[] = { 200 };
 	CHECK(PeekType(one) == static_cast<MT>(200));
+}
+
+TEST("protocol: a type up to 254 is one byte, and one from 256 follows 255 in two")
+{
+	for (int number = 0; number <= 254; ++number) {
+		CHECK((Writer{ static_cast<MT>(number) }.Data() == Bytes{ static_cast<std::uint8_t>(number) }));
+	}
+	CHECK((Writer{ static_cast<MT>(256) }.Data() == Bytes{ 255, 0, 1 }));
+	CHECK((Writer{ static_cast<MT>(0x1234) }.Data() == Bytes{ 255, 0x34, 0x12 }));
+	CHECK((Writer{ static_cast<MT>(0xFFFF) }.Data() == Bytes{ 255, 255, 255 }));
+	for (int number = 0; number <= 0xFFFF; ++number) {
+		const auto type = PeekType(Writer{ static_cast<MT>(number) }.Data());
+		CHECK(number == 255 ? !type : type == static_cast<MT>(number));
+	}
+}
+
+TEST("protocol: a type has one way to be written, and any other is refused")
+{
+	CHECK(PeekType(Bytes{ 254 }) == static_cast<MT>(254));
+	CHECK(!PeekType(Bytes{ 255 }));
+	CHECK(!PeekType(Bytes{ 255, 0 }));
+	for (int number = 0; number <= 255; ++number) {  // each has its own byte, and 255 is none
+		CHECK(!PeekType(Bytes{ 255, static_cast<std::uint8_t>(number), 0 }));
+		CHECK(!PeekType(Bytes{ 255, static_cast<std::uint8_t>(number), 0, 1, 2, 3 }));
+	}
+	CHECK(PeekType(Bytes{ 255, 0, 1 }) == static_cast<MT>(256));
+
+	// A decoder too: every message of today, its type written the long way.
+	for (const auto& sample : Samples()) {
+		Bytes packet{ 255, sample.packet[0], 0 };
+		packet.insert(packet.end(), sample.packet.begin() + 1, sample.packet.end());
+		if (sample.decode(packet)) {
+			Test::Fail(__FILE__, __LINE__, sample.name + " is read with its type written the long way");
+		}
+	}
+	const Bytes none;
+	Reader      r{ none };
+	CHECK(r.Type() == MT{});
+	CHECK(!r.Ok());
+}
+
+TEST("protocol: a message whose type is past one byte goes round, and nobody who doesn't know it takes it")
+{
+	constexpr auto LATER = static_cast<MT>(300);  // no type yet
+	REQUIRE(!IsMessageType(300));
+	const auto packet = Encode(Heartbeat{ 0x01020304 }, LATER);
+	REQUIRE(packet.size() == Encode(Heartbeat{ 0x01020304 }, MT::kHeartbeat).size() + 2);
+	CHECK(PeekType(packet) == LATER);
+	CHECK(TypeNumber(packet) == 300);
+	const auto back = DecodeHeartbeat(packet);
+	CHECK(back && back->token == 0x01020304);
+	for (std::size_t length = 0; length < packet.size(); ++length) {
+		CHECK(!DecodeHeartbeat(std::span{ packet }.first(length)));
+	}
+	CHECK(!WelcomeGate::ServerReads(LATER));
+	CHECK(!WelcomeGate::ClientReads(LATER));
+}
+
+// Only Writer, Reader::Type and PeekType know how a type is written. A peek at the first byte works for the types of
+// today and misses the later ones without a word.
+TEST("protocol: no source reads a message's type byte itself")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const std::regex first{ R"(Reader\s+(\w+)\{ a_data \};[^.]*\b\1\.U8\(\))" };  // a decoder's first read
+	const std::regex peek{ R"(uint8_t>\(\s*(Protocol::)?MessageType|static_cast<(Protocol::)?MessageType>\(\s*\w+\[0\]|uint8_t>\((a_)?type\))" };
+	std::size_t      files = 0;
+	for (const auto folder : { "common", "server", "bot", "src/net", "src/game", "tools/fuzz" }) {
+		for (const auto& entry : std::filesystem::recursive_directory_iterator{ *root / folder }) {
+			const auto extension = entry.path().extension().string();
+			if (extension != ".h" && extension != ".cpp") {
+				continue;
+			}
+			++files;
+			const auto text = SourceTree::Read(entry.path());
+			if (std::regex_search(text, first)) {
+				Test::Fail(__FILE__, __LINE__, entry.path().filename().string() + " has a decoder that begins with U8, not Type");
+			}
+			std::istringstream in{ text };
+			int                number = 0;
+			for (std::string line; std::getline(in, line);) {
+				++number;
+				if (line.find("essageType") != std::string::npos && std::regex_search(line, peek)) {
+					Test::Fail(__FILE__, __LINE__, std::format("{}:{} reads a type itself", entry.path().filename().string(), number));
+				}
+			}
+		}
+	}
+	CHECK(files > 100);
 }
 
 TEST("protocol: values are little-endian after the type byte")
@@ -174,6 +271,37 @@ TEST("protocol: Hello round trips, including identity")
 	CHECK(old->identity == 0);
 }
 
+TEST("protocol: a hello names its game version only when it isn't 1.11.240, and an older server refuses one that does")
+{
+	auto       hello = MakeHello();
+	const auto plain = Encode(hello);
+	CHECK(DecodeHello(plain)->gameVersion.empty());
+	hello.gameVersion = "1.11.191";
+	const auto named = Encode(hello);
+	const auto back = DecodeHello(named);
+	REQUIRE(back);
+	CHECK(back->gameVersion == "1.11.191");
+	CHECK(back->plugins == hello.plugins);
+	CHECK(back->proof == hello.proof);
+	// The same bytes but for the old list's place, where every server before this takes only 0, and the version at the end.
+	REQUIRE(named.size() > plain.size());
+	std::vector<std::size_t> differ;
+	for (std::size_t i = 0; i < plain.size(); ++i) {
+		if (plain[i] != named[i]) {
+			differ.push_back(i);
+		}
+	}
+	REQUIRE(differ.size() == 1);
+	CHECK(plain[differ[0]] == 0);
+	CHECK(named[differ[0]] == 1);
+	auto cut = named;
+	cut.pop_back();
+	CHECK(!DecodeHello(cut));
+	auto other = plain;
+	other[differ[0]] = 2;
+	CHECK(!DecodeHello(other));
+}
+
 TEST("protocol: a hello of another major.minor is read up to its mod version; one of ours whatever the patch")
 {
 	const auto own = *VersionCheck::Parse(VersionCheck::OWN);
@@ -219,14 +347,15 @@ namespace
 	{
 		return a.sequence == b.sequence && a.cell == b.cell && a.worldspace == b.worldspace && a.x == b.x && a.y == b.y &&
 		       a.z == b.z && a.heading == b.heading && a.speed == b.speed && a.moveMode == b.moveMode && a.flags == b.flags && a.sentMs == b.sentMs &&
-		       a.direction == b.direction && a.pitch == b.pitch;
+		       a.direction == b.direction && a.pitch == b.pitch &&
+		       a.platform == b.platform && a.platformNode == b.platformNode && a.px == b.px && a.py == b.py && a.pz == b.pz;
 	}
 
 	bool SameActorState(const ActorState& a, const ActorState& b)
 	{
 		return a.refId == b.refId && a.cell == b.cell && a.worldspace == b.worldspace && a.x == b.x && a.y == b.y &&
 		       a.z == b.z && a.heading == b.heading && a.speed == b.speed && a.moveMode == b.moveMode && a.flags == b.flags && a.direction == b.direction &&
-		       a.gait == b.gait && a.gaitRate == b.gaitRate && a.aimPitch == b.aimPitch && a.sentMs == b.sentMs;
+		       a.gait == b.gait && a.gaitRate == b.gaitRate && a.aimPitch == b.aimPitch && a.aimTurn == b.aimTurn && a.sentMs == b.sentMs;
 	}
 }
 
@@ -510,7 +639,7 @@ TEST("protocol: ActorDeath, ActorHealth, RefPickedUp round trip with both messag
 		wire.wireTo = RUNTIME_REF + 1;
 		wire.base = REF_B;
 		CHECK(!DecodeWorkshopRequest(Encode(wire, MT::kWorkshopRequest)));
-		// A scrap names its target and nothing else; a build or a wire names no target.
+		// A scrap names its target and nothing else; a build only the friend's own piece, made at run time; a wire no target.
 		WorkshopRequest scrap{ 3, 43, WorkshopRequestOp::kScrap, REF_A, 0, {}, {}, 1.0f, 0, 0, RUNTIME_REF };
 		CHECK(DecodeWorkshopRequest(Encode(scrap, MT::kWorkshopRequest)));
 		scrap.target = 0;
@@ -521,8 +650,30 @@ TEST("protocol: ActorDeath, ActorHealth, RefPickedUp round trip with both messag
 		scrap.base = 0;
 		scrap.wireFrom = RUNTIME_REF + 1;
 		CHECK(!DecodeWorkshopRequest(Encode(scrap, MT::kWorkshopRequest)));
+		auto own = good;
+		own.target = RUNTIME_REF;
+		CHECK(DecodeWorkshopRequest(Encode(own, MT::kWorkshopRequest)) == own);
 		bad = good;
-		bad.target = RUNTIME_REF;
+		bad.target = REF_B;
+		CHECK(!DecodeWorkshopRequest(Encode(bad, MT::kWorkshopRequest)));
+		// Whose piece an end is goes with an edit's target or a wire's end, and only with a piece made at run time.
+		bad = own;
+		bad.builder = 3;
+		CHECK(!DecodeWorkshopRequest(Encode(bad, MT::kWorkshopRequest)));
+		WorkshopRequest theirs{ 3, 43, WorkshopRequestOp::kScrap, REF_A, 0, {}, {}, 1.0f, 0, 0, RUNTIME_REF, 0, 2 };
+		CHECK(DecodeWorkshopRequest(Encode(theirs, MT::kWorkshopRequest)) == theirs);
+		theirs.toBuilder = 2;
+		CHECK(!DecodeWorkshopRequest(Encode(theirs, MT::kWorkshopRequest)));
+		theirs.toBuilder = 0;
+		theirs.target = REF_B;
+		CHECK(!DecodeWorkshopRequest(Encode(theirs, MT::kWorkshopRequest)));
+		// Two friends' pieces may have one reference; one friend's piece is no wire's both ends.
+		WorkshopRequest between{ 3, 43, WorkshopRequestOp::kWire, REF_A, 0, {}, {}, 1.0f, RUNTIME_REF, RUNTIME_REF, 0, 0, 2, 3 };
+		CHECK(DecodeWorkshopRequest(Encode(between, MT::kWorkshopRequest)) == between);
+		between.toBuilder = 2;
+		CHECK(!DecodeWorkshopRequest(Encode(between, MT::kWorkshopRequest)));
+		bad = good;
+		bad.askedAt[1] = std::numeric_limits<float>::infinity();
 		CHECK(!DecodeWorkshopRequest(Encode(bad, MT::kWorkshopRequest)));
 		// A store is laid out and checked as a scrap is: its target and nothing else.
 		WorkshopRequest store{ 3, 44, WorkshopRequestOp::kStore, REF_A, 0, {}, {}, 1.0f, 0, 0, RUNTIME_REF };
@@ -588,10 +739,12 @@ TEST("protocol: ActorDeath, ActorHealth, RefPickedUp round trip with both messag
 		move.rotation[2] = 1.0f;
 		CHECK(DecodeWorkshopRequest(Encode(move, MT::kWorkshopRequest)));
 		// The reasons a move alone is refused for are named, and so are a repair's; an assignment's two come right after them,
-		// then a supply line's or a settler's move's three, the last ones the wire carries.
+		// then a supply line's or a settler's move's three, then what the host's game lacks, then that it waits, the last one the wire carries.
 		CHECK(std::to_underlying(WorkshopAnswer::Why::kNoSuchSettler) == std::to_underlying(WorkshopAnswer::Why::kNotDamaged) + 1);
 		CHECK(std::to_underlying(WorkshopAnswer::Why::kBadDestination) == std::to_underlying(WorkshopAnswer::Why::kNotAssignable) + 1);
-		CHECK(WorkshopAnswer::LAST_WHY == WorkshopAnswer::Why::kAlreadyLinked);
+		CHECK(std::to_underlying(WorkshopAnswer::Why::kNoSuchForm) == std::to_underlying(WorkshopAnswer::Why::kAlreadyLinked) + 1);
+		CHECK(std::to_underlying(WorkshopAnswer::Why::kWaits) == std::to_underlying(WorkshopAnswer::Why::kNoSuchForm) + 1);
+		CHECK(WorkshopAnswer::LAST_WHY == WorkshopAnswer::Why::kWaits);
 		CHECK(std::string{ Name(WorkshopAnswer::Why::kPieceWired) } == "the piece is wired or powered");
 		CHECK(std::string{ Name(WorkshopAnswer::Why::kPieceStacked) } == "something stands on the piece");
 		// A repair is laid out and checked as a scrap is: its target and nothing else.
@@ -660,6 +813,42 @@ TEST("protocol: ActorDeath, ActorHealth, RefPickedUp round trip with both messag
 		const auto               capped = DecodePieceDamages(Encode(PieceDamages{ 4, many }, MT::kWorkshopDamage));
 		REQUIRE(capped);
 		CHECK(capped->entries.size() == MAX_DAMAGE_ENTRIES);
+	}
+	// What a player's armor racks wear: each one's reference, its armor and that armor's mods; a bare one names none.
+	for (const auto type : { MT::kReportRackGear, MT::kRackGear }) {
+		const RackGears gears{ 4, { { RUNTIME_REF, { 0x000787D9, 0x000787DA }, { { 0x000787DA, 2, { { 0x0011E000, 1, 2 } } } } }, { RUNTIME_REF + 1, {}, {} } } };
+		const auto      packet = Encode(gears, type);
+		CHECK(PeekType(packet) == type);
+		const auto out = DecodeRackGears(packet);
+		REQUIRE(out);
+		CHECK(*out == gears);
+	}
+	{
+		const RackGears good{ 4, { { RUNTIME_REF, { 0x000787D9 }, {} } } };
+		const auto      reads = [](const RackGears& a_gears) { return DecodeRackGears(Encode(a_gears, MT::kRackGear)).has_value(); };
+		CHECK(reads(good));
+		CHECK(!reads({ 4, {} }));                                                                               // names nothing
+		CHECK(!reads({ 4, { { REF_A, { 0x000787D9 }, {} } } }));                                                // no rack a player built
+		CHECK(!reads({ 4, { { RUNTIME_REF, { 0x000787D9 }, {} }, { RUNTIME_REF, {}, {} } } }));                 // one rack twice
+		CHECK(!reads({ 4, { { RUNTIME_REF, { 0 }, {} } } }));                                                   // no item
+		CHECK(!reads({ 4, { { RUNTIME_REF, { 0x000787D9, 0x000787D9 }, {} } } }));                              // one item twice
+		auto packet = Encode(good, MT::kRackGear);
+		packet.push_back(0);  // a byte past the end
+		CHECK(!DecodeRackGears(packet));
+		packet = Encode(good, MT::kRackGear);
+		packet.pop_back();  // cut short
+		CHECK(!DecodeRackGears(packet));
+		packet = Encode(good, MT::kRackGear);
+		packet[Writer{ MT::kRackGear }.Data().size() + 4] = static_cast<std::uint8_t>(MAX_RACK_GEAR + 1);
+		CHECK(!DecodeRackGears(packet));
+		// More than a packet holds is left off by the sender, never sent as a count the reader refuses.
+		RackGears many{ 4, {} };
+		for (std::uint32_t i = 0; i < MAX_RACK_GEAR + 3; ++i) {
+			many.entries.push_back({ RUNTIME_REF + i, { 0x000787D9 }, {} });
+		}
+		const auto capped = DecodeRackGears(Encode(many, MT::kRackGear));
+		REQUIRE(capped);
+		CHECK(capped->entries.size() == MAX_RACK_GEAR);
 	}
 	// An assignment: a settler the session can name (a plugin's NPC, or a spawn) and the host's piece it is given.
 	for (const auto type : { MT::kReportWorkshopRequest, MT::kWorkshopRequest }) {
@@ -764,7 +953,14 @@ TEST("protocol: ActorDeath, ActorHealth, RefPickedUp round trip with both messag
 		}
 	}
 	{
-		// An unknown reason, no number, an applied answer naming no piece, or a refusal naming one, is refused.
+		// What the host's game lacks is named, or not known.
+		for (const auto lacked : { REF_A, 0u }) {
+			const WorkshopAnswer lacks{ 41, 0, WorkshopRequestOp::kBuild, WorkshopAnswer::Why::kNoSuchForm, REF_A, lacked };
+			const auto           out = DecodeWorkshopAnswer(Encode(lacks, MT::kWorkshopAnswer));
+			REQUIRE(out);
+			CHECK(*out == lacks);
+		}
+		// An unknown reason, no number, an applied answer naming no piece, or any other refusal naming one, is refused.
 		const WorkshopAnswer good{ 41, 2, WorkshopRequestOp::kBuild, WorkshopAnswer::Why::kApplied, REF_A, RUNTIME_REF };
 		auto                 packet = Encode(good, MT::kWorkshopAnswer);
 		CHECK(DecodeWorkshopAnswer(packet));
@@ -796,7 +992,56 @@ TEST("protocol: ActorDeath, ActorHealth, RefPickedUp round trip with both messag
 		const auto out = DecodeRefPickedUp(packet);
 		REQUIRE(out);
 		CHECK(out->refId == REF_B);
+		CHECK(out->playerId == 0);
+		CHECK(!out->placed);
 	}
+}
+
+TEST("protocol: RefPickedUp carries its picker and where the item lay")
+{
+	for (const auto type : { MT::kReportPickup, MT::kRefPickedUp }) {
+		// No place: the ID, the picker and a byte saying so.
+		const RefPickedUp bare{ REF_B, 7 };
+		const auto        barePacket = Encode(bare, type);
+		CHECK(barePacket.size() == 1u + 4 + 4 + 1);
+		const auto bareOut = DecodeRefPickedUp(barePacket);
+		REQUIRE(bareOut);
+		CHECK(*bareOut == bare);
+
+		// Outside (a worldspace) and inside (an interior cell), with the position.
+		for (const RefPickedUp placed : { RefPickedUp{ REF_A, 2, true, 0, 0x0000003C, { 1024.5f, -2048.25f, 64.0f } },
+				 RefPickedUp{ REF_B, 9, true, 0x0001A2B3, 0, { -12.0f, 3.5f, -900.0f } } }) {
+			const auto packet = Encode(placed, type);
+			CHECK(PeekType(packet) == type);
+			CHECK(packet.size() == 1u + 4 + 4 + 1 + 4 + 4 + 12);
+			const auto out = DecodeRefPickedUp(packet);
+			REQUIRE(out);
+			CHECK(*out == placed);
+		}
+	}
+
+	const auto refused = [](const RefPickedUp& a_msg) { return !DecodeRefPickedUp(Encode(a_msg, MT::kReportPickup)); };
+	// A place is an interior cell or a worldspace: never both, never neither.
+	CHECK(refused(RefPickedUp{ REF_A, 0, true, 0x0001A2B3, 0x0000003C, { 1.0f, 2.0f, 3.0f } }));
+	CHECK(refused(RefPickedUp{ REF_A, 0, true, 0, 0, { 1.0f, 2.0f, 3.0f } }));
+	// At a position the world can hold.
+	CHECK(refused(RefPickedUp{ REF_A, 0, true, 0, 0x0000003C, { std::numeric_limits<float>::quiet_NaN(), 2.0f, 3.0f } }));
+	CHECK(refused(RefPickedUp{ REF_A, 0, true, 0, 0x0000003C, { 1.0f, std::numeric_limits<float>::infinity(), 3.0f } }));
+	CHECK(refused(RefPickedUp{ REF_A, 0, true, 0, 0x0000003C, { 1.0f, 2.0f, 2.0e6f } }));
+
+	auto packet = Encode(RefPickedUp{ REF_A, 4, true, 0, 0x0000003C, { 1.0f, 2.0f, 3.0f } }, MT::kRefPickedUp);
+	// A place byte other than 0 or 1, a place cut short, or bytes after it.
+	auto badFlag = packet;
+	badFlag[1 + 4 + 4] = 2;
+	CHECK(!DecodeRefPickedUp(badFlag));
+	auto cut = packet;
+	cut.pop_back();
+	CHECK(!DecodeRefPickedUp(cut));
+	auto longer = packet;
+	longer.push_back(0);
+	CHECK(!DecodeRefPickedUp(longer));
+	// The old pickup, an ID alone, is no longer one.
+	CHECK(!DecodeRefPickedUp(std::vector<std::uint8_t>(packet.begin(), packet.begin() + 5)));
 }
 
 TEST("protocol: ContainerChange and IndexedContainerChange round trip")
@@ -963,11 +1208,11 @@ TEST("protocol: an NPC state carries its owner's graph's gait and clip rate, a p
 		REQUIRE(out->size() == 1);
 		CHECK(SameActorState(out->front(), in));
 	}
-	// The layout is unchanged by what the gait means: one state is 44 bytes after the type and count (39 before the
-	// owner's clock, sentMs, came; 43 before its life, down or up, came in 0.29).
+	// The layout is unchanged by what the gait means: one state is 45 bytes after the type and count (39 before the
+	// owner's clock, sentMs, came; 43 before its life, down or up, came in 0.29; 44 before its aim's turn).
 	const auto one = Encode(std::vector<ActorState>{ MakeActorState(0) }, MT::kActorStates);
 	const auto two = Encode(std::vector<ActorState>{ MakeActorState(0), MakeActorState(1) }, MT::kActorStates);
-	CHECK(two.size() - one.size() == 44);
+	CHECK(two.size() - one.size() == 45);
 }
 
 TEST("protocol: ActorStates round trip with both message types")
@@ -1091,7 +1336,7 @@ TEST("protocol: Shot round trips, for the player and for an NPC")
 		CHECK(!IsDataFileForm(0));
 
 		for (const auto action : { ShotAction::kReload, ShotAction::kAimStart, ShotAction::kAimStop, ShotAction::kLightOn, ShotAction::kLightOff, ShotAction::kPoint, ShotAction::kCheer, ShotAction::kClap, ShotAction::kThrow, ShotAction::kDrinkStart,
-			 ShotAction::kDrinkStop }) {
+			 ShotAction::kDrinkStop, ShotAction::kHugRight, ShotAction::kHugLeft, ShotAction::kHighFive, ShotAction::kHandLeft, ShotAction::kHandRight, ShotAction::kLetGo, ShotAction::kEmoteFirst, ShotAction::kEmoteLast, ShotAction::kEmoteUp, ShotAction::kEmoteOver }) {
 			const auto other = DecodeShot(Encode(Shot{ 4, 0, action }, type));
 			REQUIRE(other);
 			CHECK(other->action == action);
@@ -1175,13 +1420,18 @@ TEST("protocol: PlayerStatus carries the kind of menu the player is in, and refu
 TEST("protocol: WorldTime, Ping, Heartbeat, XpGain round trip")
 {
 	for (const auto type : { MT::kReportTime, MT::kWorldTime }) {
-		const auto t = DecodeWorldTime(Encode(WorldTime{ 3, 23.5f, 1234.5f, 0x3C, 0x0001F2A3 }, type));
+		const auto t = DecodeWorldTime(Encode(WorldTime{ 3, 23.5f, 1234.5f, 0x3C, 0x0001F2A3, 0x001C3D5E, 0.375f, 0x0002A1B2, -81234.5f, 90876.25f }, type));
 		REQUIRE(t);
 		CHECK(t->playerId == 3);
 		CHECK(t->gameHour == 23.5f);
 		CHECK(t->daysPassed == 1234.5f);
 		CHECK(t->worldspace == 0x3C);
 		CHECK(t->weather == 0x0001F2A3);
+		CHECK(t->outgoing == 0x001C3D5E);
+		CHECK(t->transition == 0.375f);
+		CHECK(t->region == 0x0002A1B2);
+		CHECK(t->x == -81234.5f);
+		CHECK(t->y == 90876.25f);
 	}
 	for (const auto type : { MT::kPing, MT::kPinged }) {
 		const auto p = DecodePing(Encode(Ping{ 6, 0x0001A2B3, 0, -1.5f, 2.5f, -3.5f }, type));
@@ -1375,6 +1625,7 @@ TEST("protocol: a world state carries each stage's globals after its stages, onc
 		p.U32(0x01000805);
 		p.U16(8);
 		a_tail(p);
+		p.U32(0);  // locks' marks
 		return p.Data();
 	};
 	const auto one = [](Writer& a_p, std::uint32_t a_index) {
@@ -1404,7 +1655,7 @@ TEST("protocol: a world state carries each stage's globals after its stages, onc
 	WorldState bare;
 	bare.questStages = { { 0x0001ED86, 10 } };
 	const auto bareBytes = Encode(bare);
-	CHECK(bareBytes.size() == 1 + 4 * 5 + 4 + 6 + 4);
+	CHECK(bareBytes.size() == 1 + 4 * 5 + 4 + 6 + 4 + 4);  // (the last: no locks' marks)
 	REQUIRE(DecodeWorldState(bareBytes));
 	CHECK(DecodeWorldState(bareBytes)->questStages[0].globals.empty());
 }
@@ -1601,6 +1852,76 @@ TEST("protocol: PlayerStatus says whether they lend their power armor, beside it
 	CHECK(DecodePlayerStatus(Encode(status, MT::kReportStatus))->lends == false);
 }
 
+TEST("protocol: PlayerStatus says they are climbing out of their power armor, only while in it, in a flag older builds pass over")
+{
+	PlayerStatus status{ 1, 0, 0, 100, 1, false, false, false, true, 0x0017F6E4, REF_A };
+	status.leavingArmor = true;
+	const auto told = Encode(status, MT::kReportStatus);
+	const auto back = DecodePlayerStatus(told);
+	REQUIRE(back);
+	CHECK(*back == status);
+	// The same bytes but for that flag: an older build reads the rest as it always did.
+	status.leavingArmor = false;
+	const auto without = Encode(status, MT::kReportStatus);
+	REQUIRE(told.size() == without.size());
+	std::size_t differ = 0;
+	for (std::size_t i = 0; i < told.size(); ++i) {
+		differ += told[i] != without[i];
+	}
+	CHECK(differ == 1);
+	CHECK(!DecodePlayerStatus(without)->leavingArmor);
+	// Out of it, nobody climbs out of it.
+	status.powerArmor = false;
+	status.leavingArmor = true;
+	CHECK(!DecodePlayerStatus(Encode(status, MT::kReportStatus))->leavingArmor);
+}
+
+TEST("protocol: the pieces on a frame a game made read back as they were sent, and a bad kit is refused")
+{
+	FrameKit kit{ 3, RUNTIME_REF, {} };
+	kit.kit.push_back(LentItem{ .slot = 0, .base = 0x00154ABC, .templateIndex = 2, .mods = { { 0x0018ADA6, 0, 1 } }, .health = 0.5f, .name = "Named Helmet" });
+	kit.kit.push_back(LentItem{ .slot = 1, .base = 0x00154ABD, .health = 1.0f });
+	kit.kit.push_back(LentItem{ .slot = 2, .base = 0x00075FE4, .health = 0.8f, .core = true });
+	for (const auto type : { MT::kReportFrameKit, MT::kFrameKit }) {
+		const auto back = DecodeFrameKit(Encode(kit, type));
+		REQUIRE(back);
+		CHECK(*back == kit);
+	}
+	// Nothing on it is news too: every piece taken off.
+	const FrameKit bare{ 3, RUNTIME_REF, {} };
+	CHECK(DecodeFrameKit(Encode(bare, MT::kFrameKit)) == bare);
+	// Only a spawn's frame has a kit sent: a frame of a plugin is each game's own.
+	auto plugin = kit;
+	plugin.spawnId = 0x0001A2B3;
+	CHECK(!DecodeFrameKit(Encode(plugin, MT::kFrameKit)));
+	// A slot named twice, or an item no game could make, is no kit.
+	auto twice = kit;
+	twice.kit[1].slot = 0;
+	CHECK(!DecodeFrameKit(Encode(twice, MT::kFrameKit)));
+	auto noBase = kit;
+	noBase.kit[1].base = 0;
+	CHECK(!DecodeFrameKit(Encode(noBase, MT::kFrameKit)));
+	auto badHealth = kit;
+	badHealth.kit[1].health = 2.0f;
+	CHECK(!DecodeFrameKit(Encode(badHealth, MT::kFrameKit)));
+	// More than a kit holds is written as the first MAX_LENT_ITEMS. A count past it read is refused.
+	FrameKit big{ 3, RUNTIME_REF, {} };
+	for (std::uint8_t i = 0; i < MAX_LENT_ITEMS; ++i) {
+		big.kit.push_back(LentItem{ .slot = i, .base = 0x00154ABC });
+	}
+	auto bigger = big;
+	bigger.kit.push_back(LentItem{ .slot = 0, .base = 0x00154ABC });
+	CHECK(DecodeFrameKit(Encode(bigger, MT::kFrameKit)) == big);
+	auto packet = Encode(big, MT::kFrameKit);
+	packet[9] = static_cast<std::uint8_t>(MAX_LENT_ITEMS + 1);
+	CHECK(!DecodeFrameKit(packet));
+	// Cut short anywhere, it is refused.
+	const auto whole = Encode(kit, MT::kFrameKit);
+	for (std::size_t size = 0; size < whole.size(); ++size) {
+		CHECK(!DecodeFrameKit(std::span(whole).first(size)));
+	}
+}
+
 TEST("protocol: a lent frame's kit, ask and return read back as they were sent")
 {
 	FrameLending lent{ 3, 2, RUNTIME_REF, LoanRefusal::kNone, {} };
@@ -1702,6 +2023,50 @@ TEST("protocol: WorldTime rejects bad hours and day counts")
 	CHECK(!ok(12.0f, 1.5e6f));
 }
 
+TEST("protocol: WorldTime carries the weather change under way, and rejects one past either end")
+{
+	const auto ok = [](float a_transition) {
+		return DecodeWorldTime(Encode(WorldTime{ 1, 12.0f, 3.0f, 0x3C, 0x0001F2A3, 0x0002B52A, a_transition }, MT::kReportTime)).has_value();
+	};
+	CHECK(ok(0.0f));
+	CHECK(ok(0.5f));
+	CHECK(ok(1.0f));
+	CHECK(!ok(-0.01f));
+	CHECK(!ok(1.01f));
+	CHECK(!ok(NaN));
+	CHECK(!ok(Inf));
+	// None under way unless said.
+	const auto none = DecodeWorldTime(Encode(WorldTime{ 1, 12.0f, 3.0f, 0x3C, 0x0001F2A3 }, MT::kWorldTime));
+	REQUIRE(none);
+	CHECK(none->outgoing == 0);
+	CHECK(none->transition == 1.0f);
+	CHECK(none->region == 0);
+	// The sender's place: a position that is no number is refused.
+	for (const float bad : { NaN, Inf, -Inf }) {
+		CHECK(!DecodeWorldTime(Encode(WorldTime{ 1, 12.0f, 3.0f, 0x3C, 0x0001F2A3, 0, 1.0f, 0x100, bad, 0.0f }, MT::kReportTime)));
+		CHECK(!DecodeWorldTime(Encode(WorldTime{ 1, 12.0f, 3.0f, 0x3C, 0x0001F2A3, 0, 1.0f, 0x100, 0.0f, bad }, MT::kWorldTime)));
+	}
+}
+
+TEST("protocol: the session file's WorldTime keeps its old layout, without the weather change")
+{
+	const WorldTime time{ 1, 12.0f, 3.0f, 0x3C, 0x0001F2A3, 0x0002B52A, 0.25f, 0x0002A1B2, 100.0f, -200.0f };
+	const auto      kept = EncodeKeptWorldTime(time);
+	CHECK(kept.size() == 1 + 4 * 5);  // the type, then the player, hour, days, worldspace and weather, as before
+	CHECK(kept[0] == static_cast<std::uint8_t>(MT::kWorldTime));
+	const auto read = DecodeKeptWorldTime(kept);
+	REQUIRE(read);
+	CHECK(read->gameHour == 12.0f);
+	CHECK(read->daysPassed == 3.0f);
+	CHECK(read->weather == 0x0001F2A3);
+	CHECK(read->outgoing == 0);
+	CHECK(read->transition == 1.0f);
+	CHECK(read->region == 0);
+	// Neither reads the other's.
+	CHECK(!DecodeWorldTime(kept));
+	CHECK(!DecodeKeptWorldTime(Encode(time, MT::kWorldTime)));
+}
+
 TEST("protocol: Ping rejects non-finite positions")
 {
 	CHECK(DecodePing(Encode(Ping{ 1, 0, 0x3C, 0, 0, 0 }, MT::kPing)));
@@ -1755,6 +2120,88 @@ TEST("protocol: non-finite positions, health and damage are rejected")
 		CHECK(health->maximum == 0.0f);
 		CHECK(!DecodePlayerHit(Encode(PlayerHit{ 1, bad, false, REF_A }, MT::kPlayerHit)));
 	}
+}
+
+TEST("protocol: PlayerHit carries what an NPC's hit was, for the victim's game to make it real")
+{
+	// Up to 0.35 only the number the stand-in took went: the victim's perks, armor and limbs never ran on it.
+	for (const auto type : { MT::kPlayerHit, MT::kPlayerDamaged }) {
+		PlayerHit swing{ 2, 20.5f, false, REF_A };
+		swing.kind = HitKind::kMelee;
+		swing.weapon = 0x000C2C2A;  // a deathclaw's claws
+		swing.attack = "attackPowerStart";
+		swing.flags = 1u << 17;  // a power attack
+		const auto melee = DecodePlayerHit(Encode(swing, type));
+		REQUIRE(melee);
+		CHECK(melee->kind == HitKind::kMelee);
+		CHECK(melee->weapon == 0x000C2C2Au);
+		CHECK(melee->attack == "attackPowerStart");
+		CHECK(melee->flags == (1u << 17));
+		CHECK(melee->explosion == 0u);
+		CHECK(melee->damage == 20.5f);
+
+		PlayerHit blast{ 2, 40.0f, false, REF_A };
+		blast.kind = HitKind::kExplosion;
+		blast.weapon = 0x0000FFFF;
+		blast.explosion = 0x000E574F;
+		blast.rawDamage = 110.0f;
+		blast.blast = 0xFF001234;  // went off in the sender's game alone
+		const auto boom = DecodePlayerHit(Encode(blast, type));
+		REQUIRE(boom);
+		CHECK(boom->kind == HitKind::kExplosion);
+		CHECK(boom->explosion == 0x000E574Fu);
+		CHECK(boom->rawDamage == 110.0f);
+		CHECK(boom->blast == 0xFF001234u);
+	}
+}
+
+TEST("protocol: PlayerHit refuses a hit description that makes no sense")
+{
+	const auto ok = [](PlayerHit a_hit) { return DecodePlayerHit(Encode(a_hit, MT::kPlayerHit)).has_value(); };
+	PlayerHit plain{ 1, 10.0f, false, REF_A };
+	CHECK(ok(plain));
+	auto bad = plain;
+	bad.kind = HitKind::kMax + 1;  // no such kind
+	CHECK(!ok(bad));
+	// Friendly fire is taken as the shooter's game made it: it says no kind.
+	bad = PlayerHit{ 1, 10.0f, true, 0 };
+	bad.kind = HitKind::kRanged;
+	CHECK(!ok(bad));
+	// Only an explosion has an explosion and raw damage.
+	bad = plain;
+	bad.kind = HitKind::kRanged;
+	bad.explosion = 0x000E574F;
+	CHECK(!ok(bad));
+	bad = plain;
+	bad.kind = HitKind::kMelee;
+	bad.rawDamage = 5.0f;
+	CHECK(!ok(bad));
+	bad = plain;
+	bad.kind = HitKind::kRanged;
+	bad.blast = 0xFF001234;
+	CHECK(!ok(bad));
+	// A hit of no kind says nothing more.
+	bad = plain;
+	bad.weapon = 0x00004822;
+	CHECK(!ok(bad));
+	bad = plain;
+	bad.attack = "attackStart";
+	CHECK(!ok(bad));
+	// Raw damage is a number, not below 0.
+	for (const float raw : { -1.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+		bad = plain;
+		bad.kind = HitKind::kExplosion;
+		bad.explosion = 0x000E574F;
+		bad.rawDamage = raw;
+		CHECK(!ok(bad));
+	}
+	// An attack event longer than any is cut to the bound on the way out, and still read.
+	auto longer = plain;
+	longer.kind = HitKind::kMelee;
+	longer.attack = std::string(MAX_ATTACK_EVENT_LENGTH + 20, 'a');
+	const auto cut = DecodePlayerHit(Encode(longer, MT::kPlayerHit));
+	REQUIRE(cut);
+	CHECK(cut->attack.size() == MAX_ATTACK_EVENT_LENGTH);
 }
 
 TEST("protocol: PlayerHit checks the attacker against byPlayer")
@@ -2213,8 +2660,9 @@ TEST("protocol: decoders survive random bytes")
 			for (auto& byte : buffer) {
 				byte = static_cast<std::uint8_t>(rng());
 			}
-			if (!buffer.empty()) {
-				buffer[0] = sample.packet[0];
+			const auto type = Writer{ static_cast<MT>(TypeNumber(sample.packet)) }.Data();
+			if (buffer.size() >= type.size()) {
+				std::ranges::copy(type, buffer.begin());
 			}
 			decoded += sample.decode(buffer) ? 1 : 0;
 		}
@@ -2530,6 +2978,106 @@ TEST("protocol: Activation round trips and needs a shareable ref")
 	}
 }
 
+TEST("protocol: an Activation of a built piece carries its builder and what the press asks, and an old peer's reading refuses it")
+{
+	for (const auto type : { MT::kReportActivation, MT::kActivation }) {
+		for (const auto want : { BuiltWant::kPress, BuiltWant::kOpen, BuiltWant::kClosed }) {
+			const Activation in{ 2, 0xFF000123, 0x80000003, want };
+			const auto       out = DecodeActivation(Encode(in, type));
+			REQUIRE(out);
+			CHECK(*out == in);
+		}
+		auto packet = Encode(Activation{ 2, 0xFF000123, 3, BuiltWant::kOpen }, type);
+		CHECK(packet.size() == 1 + 4 + 4 + 4 + 1);
+		// What a game before it sent (no builder): refused, as it always was for a runtime reference.
+		CHECK(!DecodeActivation(std::span{ packet }.first(9)));
+		CHECK(!DecodeActivation(std::span{ packet }.first(13)));
+		// No builder, a want past the last, or a byte too many.
+		CHECK(!DecodeActivation(Encode(Activation{ 2, 0xFF000123, 0, BuiltWant::kPress }, type)));
+		auto badWant = packet;
+		badWant.back() = 4;
+		CHECK(!DecodeActivation(badWant));
+		auto longer = packet;
+		longer.push_back(0);
+		CHECK(!DecodeActivation(longer));
+		// A plugin's reference is sent as before, with no builder: what an old peer reads.
+		CHECK(Encode(Activation{ 2, 0x000A1B2C, 3, BuiltWant::kOpen }, type).size() == 1 + 4 + 4 + 1);
+	}
+}
+
+TEST("protocol: a press says which floor of a lift it goes to, and a floor there is none of, or none said, is refused")
+{
+	for (const auto type : { MT::kReportActivation, MT::kActivation }) {
+		for (const auto floor : { LiftFloor::kNone, LiftFloor::kBottom, LiftFloor::kTop }) {
+			const Activation in{ .playerId = 2, .refId = 0x000A1B2C, .floor = floor };
+			const auto       out = DecodeActivation(Encode(in, type));
+			REQUIRE(out);
+			CHECK(*out == in);
+		}
+		auto packet = Encode(Activation{ .playerId = 2, .refId = 0x000A1B2C }, type);
+		packet.back() = 3;
+		CHECK(!DecodeActivation(packet));
+		packet.pop_back();
+		CHECK(!DecodeActivation(packet));
+	}
+}
+
+TEST("protocol: what a player stands on is a reference every game has, a printable node and a place near it, or nothing at all")
+{
+	const auto reads = [](const PlayerState& a_state) { return DecodePlayerState(Encode(a_state)).has_value(); };
+	auto       none = MakeState(1);
+	none.platform = 0;
+	none.platformNode.clear();
+	none.px = none.py = none.pz = 0.0f;
+	const auto packet = Encode(none);
+	const auto out = DecodePlayerState(packet);
+	REQUIRE(out);
+	CHECK(SameState(*out, none));
+	CHECK(packet.size() < Encode(MakeState(1)).size());  // nothing of it on the wire but the 0
+	CHECK(reads(MakeState(1)));
+
+	const auto with = [](auto a_change) {
+		auto state = MakeState(1);
+		a_change(state);
+		return state;
+	};
+	CHECK(reads(with([](auto& s) { s.platformNode.clear(); })));
+	CHECK(!reads(with([](auto& s) { s.platform = 0xFF000123; })));
+	CHECK(!reads(with([](auto& s) { s.platformNode = "Car\xC3\xA9"; })));
+	// A control character is dropped as any string is read; one that got past it is refused here.
+	CHECK(!with([](auto& s) { s.platformNode = "Car\n"; }).PlatformValid());
+	CHECK(!reads(with([](auto& s) { s.px = std::numeric_limits<float>::quiet_NaN(); })));
+	CHECK(!reads(with([](auto& s) { s.py = std::numeric_limits<float>::infinity(); })));
+	CHECK(!reads(with([](auto& s) { s.pz = PlayerState::MAX_PLATFORM_OFFSET + 1.0f; })));
+	CHECK(!with([](auto& s) { s.platformNode = std::string(PlayerState::MAX_PLATFORM_NODE + 1, 'n'); }).PlatformValid());
+}
+
+TEST("protocol: BuiltStates round trip, and refuse an empty list, a world reference, an open past 1 and a trailing byte")
+{
+	for (const auto type : { MT::kReportBuiltStates, MT::kBuiltStates }) {
+		const BuiltStates in{ 4, { { 0xFF000042, true }, { 0xFF000043, false } } };
+		const auto        out = DecodeBuiltStates(Encode(in, type));
+		REQUIRE(out);
+		CHECK(*out == in);
+		CHECK(!DecodeBuiltStates(Encode(BuiltStates{ 4, {} }, type)));
+		CHECK(!DecodeBuiltStates(Encode(BuiltStates{ 4, { { 0x0001F2A4, true } } }, type)));
+		auto badOpen = Encode(BuiltStates{ 4, { { 0xFF000042, true } } }, type);
+		badOpen.back() = 2;
+		CHECK(!DecodeBuiltStates(badOpen));
+		auto longer = Encode(in, type);
+		longer.push_back(0);
+		CHECK(!DecodeBuiltStates(longer));
+		// More than a packet holds: the first MAX_BUILT_STATE_ENTRIES go.
+		BuiltStates many{ 4, {} };
+		for (std::uint32_t i = 0; i < 300; ++i) {
+			many.entries.push_back({ 0xFF000100 + i, (i % 2) == 0 });
+		}
+		const auto cut = DecodeBuiltStates(Encode(many, type));
+		REQUIRE(cut);
+		CHECK(cut->entries.size() == MAX_BUILT_STATE_ENTRIES);
+	}
+}
+
 TEST("protocol: a RefState carries its reporter and an ActorDeath where the corpse lies")
 {
 	const RefState state{ REF_A, RefState::kYes, RefState::kNo, 7 };
@@ -2784,7 +3332,7 @@ TEST("protocol: a gift round trips with its holder; one whose holder isn't a plu
 	CHECK(Protocol::DecodeDroppedItem(Protocol::Encode(loose, Protocol::MessageType::kReportDrop)) == loose);
 
 	auto runtime = gift;
-	runtime.holder = 0xFF001234;  // a container built in a settlement: no other game has it
+	runtime.holder = 0xFF001234;  // a container made at runtime with no builder: no other game can name it
 	CHECK(!Protocol::DecodeDroppedItem(Protocol::Encode(runtime, Protocol::MessageType::kReportDrop)));
 	auto player = gift;
 	player.holder = Protocol::PLAYER_REF_ID;
@@ -2798,6 +3346,55 @@ TEST("protocol: a gift round trips with its holder; one whose holder isn't a plu
 	const auto               listed = Protocol::DecodeDropList(Protocol::Encode(list));
 	REQUIRE(listed);
 	CHECK(*listed == list);
+}
+
+// A gift in a container a player built (0.30.0) names the piece by its key: its builder follows the holder, only for a
+// holder in the runtime range, so a gift in a plugin's container is the bytes it always was.
+TEST("protocol: a gift in a built container carries its builder after the holder, and only there")
+{
+	Protocol::DroppedItem gift{ .nonce = 7, .base = 0x0004F46A, .count = 1, .templateIndex = 2, .mods = { { 0x0004F46B, 0, 0 } }, .worldspace = 0x3C, .holder = 0x0001D9F6 };
+	auto                  built = gift;
+	built.holder = 0xFF000800;
+	built.holderBuilder = 3;
+	for (const auto type : { Protocol::MessageType::kReportDrop, Protocol::MessageType::kDropPlaced }) {
+		const auto bytes = Protocol::Encode(built, type);
+		CHECK(bytes.size() == Protocol::Encode(gift, type).size() + 4);  // the builder, and nothing else
+		const auto read = Protocol::DecodeDroppedItem(bytes);
+		REQUIRE(read);
+		CHECK(*read == built);
+	}
+	// A builder id (a character's pieces kept apart) and BUILT_ELSEWHERE are builders like any.
+	for (const auto builder : { 0x8001'0003u, Protocol::BUILT_ELSEWHERE }) {
+		auto other = built;
+		other.holderBuilder = builder;
+		CHECK(Protocol::DecodeDroppedItem(Protocol::Encode(other, Protocol::MessageType::kDropPlaced)) == other);
+	}
+	// A plugin's container never carries one: its bytes are the same as before 0.30.0, and a builder given is not sent.
+	auto plugin = gift;
+	plugin.holderBuilder = 3;
+	CHECK(Protocol::Encode(plugin, Protocol::MessageType::kDropPlaced) == Protocol::Encode(gift, Protocol::MessageType::kDropPlaced));
+	// A built holder with no builder, or of more than one item, or 0xFF000000 (no reference), is refused.
+	auto none = built;
+	none.holderBuilder = 0;
+	CHECK(!Protocol::DecodeDroppedItem(Protocol::Encode(none, Protocol::MessageType::kReportDrop)));
+	auto stack = built;
+	stack.count = 2;
+	CHECK(!Protocol::DecodeDroppedItem(Protocol::Encode(stack, Protocol::MessageType::kReportDrop)));
+	auto top = built;
+	top.holder = 0xFF000000;
+	CHECK(!Protocol::DecodeDroppedItem(Protocol::Encode(top, Protocol::MessageType::kReportDrop)));
+	// Cut short after the holder: refused.
+	auto cut = Protocol::Encode(built, Protocol::MessageType::kReportDrop);
+	cut.resize(cut.size() - 2);
+	CHECK(!Protocol::DecodeDroppedItem(cut));
+	// In a list, and in the session file's list with the characters after it.
+	auto kept = built;
+	kept.dropId = 9;
+	kept.ownerCharacter = 0x1111222233334444ull;
+	const Protocol::DropList list{ true, { gift, built } };
+	CHECK(Protocol::DecodeDropList(Protocol::Encode(list)) == list);
+	const Protocol::DropList file{ true, { kept } };
+	CHECK(Protocol::DecodeDropListWithCharacters(Protocol::EncodeWithCharacters(file)) == file);
 }
 
 // The session files from before gifts held their drops without a holder (SessionFile::GIFTS): their codec stays, and
@@ -2853,9 +3450,13 @@ TEST("protocol: a drop record carries its world's character")
 }
 
 // The host's bContainerGifts is welcome flag bit 64, alone: no other rule moves with it, and a welcome without it is off.
+// (The rule itself is on by default since 0.30.0.)
 TEST("protocol: the container gifts rule is the welcome's flag bit 64")
 {
 	Protocol::Welcome welcome{ 9, 0x1122334455667788ull, false, true, {} };
+	CHECK(welcome.rules.containerGifts);  // the default
+	CHECK(Protocol::DecodeWelcome(Protocol::Encode(welcome))->rules.containerGifts);
+	welcome.rules.containerGifts = false;
 	CHECK(!Protocol::DecodeWelcome(Protocol::Encode(welcome))->rules.containerGifts);
 	welcome.rules.containerGifts = true;
 	const auto bytes = Protocol::Encode(welcome);
@@ -2880,6 +3481,7 @@ TEST("protocol: the container gifts rule is the welcome's flag bit 64")
 TEST("protocol: the save on down rule is the welcome's flag bit 128, apart from container gifts")
 {
 	Protocol::Welcome welcome{ 9, 0x1122334455667788ull, false, true, {} };
+	welcome.rules.containerGifts = false;
 	CHECK(!Protocol::DecodeWelcome(Protocol::Encode(welcome))->rules.saveOnDown);
 	auto on = welcome;
 	on.rules.saveOnDown = true;
@@ -2918,7 +3520,7 @@ TEST("protocol: the welcome carries the host's sQuests (protocol 58); a rule thi
 	// The byte after legendary's, before 64's two bytes, 67's and 68's (the shared workshop's two bytes), 0.25.0's per-player loot
 	// byte and the host's id.
 	auto bytes = Encode(Welcome{ 3, 4, false, true, SessionRules{ .legendary = LegendaryRule::kHost, .quests = QuestRule::kSafe } });
-	auto& questsByte = bytes[bytes.size() - 10];
+	auto& questsByte = bytes[bytes.size() - 21];
 	CHECK(questsByte == static_cast<std::uint8_t>(QuestRule::kSafe));
 	questsByte = QUEST_RULES;
 	const auto odd = DecodeWelcome(bytes);
@@ -2928,7 +3530,7 @@ TEST("protocol: the welcome carries the host's sQuests (protocol 58); a rule thi
 	CHECK(odd->rules.sharedWorkshop);
 	CHECK(SessionRules{ .quests = static_cast<QuestRule>(9) }.Clamped().quests == QuestRule::kStory);
 	// A welcome of 57's, without it (nor 64's, 67's and 0.25.0's bytes), is short.
-	bytes.resize(bytes.size() - 9);
+	bytes.resize(bytes.size() - 20);
 	CHECK(!DecodeWelcome(bytes));
 }
 
@@ -2947,8 +3549,8 @@ TEST("protocol: the welcome carries the host's iCatchUpXp and iGroupDifficulty (
 	// The two bytes after quests', before 67's and 68's (the shared workshop's two bytes), 0.25.0's and the host's four; past their limits they
 	// are their limits (a level behind doubles the XP already; two players thrice as tough is enough).
 	auto bytes = Encode(Welcome{ 3, 4, false, true, SessionRules{ .catchUpXp = 10, .groupDifficulty = 50 } });
-	auto& catchUpByte = bytes[bytes.size() - 9];
-	auto& difficultyByte = bytes[bytes.size() - 8];
+	auto& catchUpByte = bytes[bytes.size() - 20];
+	auto& difficultyByte = bytes[bytes.size() - 19];
 	CHECK(catchUpByte == 10);
 	CHECK(difficultyByte == 50);
 	catchUpByte = 250;
@@ -2960,7 +3562,7 @@ TEST("protocol: the welcome carries the host's iCatchUpXp and iGroupDifficulty (
 	CHECK(SessionRules{ .catchUpXp = 101 }.Clamped().catchUpXp == 100);
 	CHECK(SessionRules{ .groupDifficulty = 201 }.Clamped().groupDifficulty == 200);
 	// A welcome of 63's, without them (nor 67's, 68's and 0.25.0's bytes), is short; so is one cut between them.
-	bytes.resize(bytes.size() - 7);
+	bytes.resize(bytes.size() - 18);
 	bytes.pop_back();
 	CHECK(!DecodeWelcome(bytes));
 	bytes.pop_back();
@@ -2989,14 +3591,17 @@ TEST("protocol: the welcome carries the host's bSharedWorkshop and the host's ow
 	// The shared workshop's byte after 64's groupDifficulty, its edit byte (bSharedWorkshopEdit) after that, the per-player loot
 	// byte (0.25.0), then the host's id, little-endian, the welcome's last four.
 	auto bytes = Encode(Welcome{ 3, 4, false, true, SessionRules{ .groupDifficulty = 50, .sharedWorkshop = true, .sharedWorkshopEdit = false }, 0x01020304u });
-	CHECK(bytes[bytes.size() - 8] == 50);
-	CHECK(bytes[bytes.size() - 7] == 1);
-	CHECK(bytes[bytes.size() - 6] == 0);
-	CHECK(bytes[bytes.size() - 5] == 0);  // per-player loot: off
-	CHECK(bytes[bytes.size() - 4] == 0x04);
-	CHECK(bytes.back() == 0x01);
-	// A welcome of 65's, without them, is short; so is one cut anywhere in the host's id.
-	for (int i = 0; i < 7; ++i) {
+	CHECK(bytes[bytes.size() - 19] == 50);
+	CHECK(bytes[bytes.size() - 18] == 1);
+	CHECK(bytes[bytes.size() - 17] == 0);
+	CHECK(bytes[bytes.size() - 16] == 0);  // per-player loot: off
+	CHECK(bytes[bytes.size() - 15] == 1);  // creatures' kill moves (0.37.0): on
+	CHECK(bytes[bytes.size() - 14] == 0);  // who may build (0.37.0): everyone
+	CHECK(bytes[bytes.size() - 13] == 1);  // everybody down, a new start together: on
+	CHECK(bytes[bytes.size() - 12] == 0x04);
+	CHECK(bytes[bytes.size() - 9] == 0x01);  // the two counts of going back follow (after 0.42.1)
+	// A welcome of 65's, without them, is short; so is one cut anywhere from the host's id on.
+	for (int i = 0; i < 18; ++i) {
 		bytes.pop_back();
 		CHECK(!DecodeWelcome(bytes));
 	}
@@ -3018,14 +3623,63 @@ TEST("protocol: the welcome carries the host's bPerPlayerLoot (0.25.0), off unle
 	const auto plain = Encode(Welcome{ 3, 4, false, true, SessionRules{}, 7 });
 	REQUIRE(bytes.size() == plain.size());
 	for (std::size_t i = 0; i < bytes.size(); ++i) {
-		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 5));
+		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 16));
 	}
-	bytes[bytes.size() - 5] = 9;
+	bytes[bytes.size() - 16] = 9;
 	const auto odd = DecodeWelcome(bytes);
 	REQUIRE(odd);
 	CHECK(odd->rules.perPlayerLoot);
 	CHECK(odd->rules.sharedWorkshopEdit);
 	CHECK(odd->hostId == 7);
+}
+
+TEST("protocol: the welcome carries the host's bCreatureKillMoves (0.37.0), on unless the host says, its own byte before the host's id")
+{
+	CHECK(SessionRules{}.creatureKillMoves);
+	const Welcome off{ 3, 4, false, true, SessionRules{ .creatureKillMoves = false }, 7 };
+	const auto    out = DecodeWelcome(Encode(off));
+	REQUIRE(out);
+	CHECK(out->rules == off.rules);  // no other rule moves with it
+	CHECK(out->hostId == 7);
+	const auto bytes = Encode(off), plain = Encode(Welcome{ 3, 4, false, true, SessionRules{}, 7 });
+	REQUIRE(bytes.size() == plain.size());
+	for (std::size_t i = 0; i < bytes.size(); ++i) {
+		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 15));
+	}
+}
+
+TEST("protocol: the welcome carries who may build at the host's settlements (0.37.0), everyone unless the host says, its own byte before the host's id")
+{
+	CHECK(SessionRules{}.whoBuilds == BuildRule::kEveryone);
+	for (const auto rule : { BuildRule::kEveryone, BuildRule::kChosen, BuildRule::kHostOnly }) {
+		const Welcome welcome{ 3, 4, false, true, SessionRules{ .whoBuilds = rule }, 7 };
+		const auto    out = DecodeWelcome(Encode(welcome));
+		REQUIRE(out);
+		CHECK(out->rules == welcome.rules);  // no other rule moves with it
+		CHECK(out->hostId == 7);
+	}
+	// A rule past the known ones is the default, as any other.
+	auto bytes = Encode(Welcome{ 3, 4, false, true, SessionRules{ .whoBuilds = BuildRule::kHostOnly }, 7 });
+	CHECK(bytes[bytes.size() - 14] == 2);
+	bytes[bytes.size() - 14] = BUILD_RULES;
+	const auto odd = DecodeWelcome(bytes);
+	REQUIRE(odd);
+	CHECK(odd->rules.whoBuilds == BuildRule::kEveryone);
+}
+
+TEST("protocol: the welcome carries the host's rule for a new start with everybody down, on unless the host says, its own byte before the host's id")
+{
+	CHECK(SessionRules{}.groupRestart);
+	const Welcome off{ 3, 4, false, true, SessionRules{ .groupRestart = false }, 7 };
+	const auto    out = DecodeWelcome(Encode(off));
+	REQUIRE(out);
+	CHECK(out->rules == off.rules);  // no other rule moves with it
+	CHECK(out->hostId == 7);
+	const auto bytes = Encode(off), plain = Encode(Welcome{ 3, 4, false, true, SessionRules{}, 7 });
+	REQUIRE(bytes.size() == plain.size());
+	for (std::size_t i = 0; i < bytes.size(); ++i) {
+		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 13));
+	}
 }
 
 TEST("protocol: a quest reward round trips, and a bad one is refused")
@@ -3114,4 +3768,139 @@ TEST("protocol: each menu kind has a name the logs and the developer HUD share, 
 			CHECK(MK::Name(a) != MK::Name(b));
 		}
 	}
+}
+
+TEST("protocol: KillMove round trips, and refuses what no game sends")
+{
+	for (const auto type : { MT::kReportKillMove, MT::kKillMove }) {
+		const auto mine = DecodeKillMove(Encode(KillMove{ 4, 0, REF_A, 0x001EF20D }, type));
+		REQUIRE(mine);
+		CHECK(mine->playerId == 4);
+		CHECK(mine->attacker == 0u);
+		CHECK(mine->victim == REF_A);
+		CHECK(mine->idle == 0x001EF20Du);
+		const auto npc = DecodeKillMove(Encode(KillMove{ 4, REF_B, RUNTIME_REF, 0x00047FBE }, type));  // a spawn as the victim
+		REQUIRE(npc);
+		CHECK(npc->attacker == REF_B);
+		CHECK(npc->victim == RUNTIME_REF);
+	}
+	CHECK(!DecodeKillMove(Encode(KillMove{ 4, 0, 0, 0x001EF20D }, MT::kReportKillMove)));              // no victim
+	CHECK(!DecodeKillMove(Encode(KillMove{ 4, REF_A, REF_A, 0x001EF20D }, MT::kReportKillMove)));      // on itself
+	CHECK(!DecodeKillMove(Encode(KillMove{ 4, 0, PLAYER_REF_ID, 0x001EF20D }, MT::kReportKillMove)));  // a player
+	CHECK(!DecodeKillMove(Encode(KillMove{ 4, PLAYER_REF_ID, REF_A, 0x001EF20D }, MT::kReportKillMove)));
+	CHECK(!DecodeKillMove(Encode(KillMove{ 4, 0, REF_A, 0 }, MT::kReportKillMove)));            // no idle
+	CHECK(!DecodeKillMove(Encode(KillMove{ 4, 0, REF_A, 0xFF000123 }, MT::kReportKillMove)));   // a runtime idle
+}
+
+TEST("protocol: a press on a part of a built piece carries the part's base, for that want alone")
+{
+	for (const auto type : { MT::kReportActivation, MT::kActivation }) {
+		const Activation in{ 2, 0xFF000123, 3, BuiltWant::kPart, 0x03000BE1 };
+		auto             packet = Encode(in, type);
+		CHECK(packet.size() == 1 + 4 + 4 + 4 + 1 + 4);
+		const auto out = DecodeActivation(packet);
+		REQUIRE(out);
+		CHECK(*out == in);
+		CHECK(!DecodeActivation(std::span{ packet }.first(14)));  // no part
+		CHECK(!DecodeActivation(Encode(Activation{ 2, 0xFF000123, 3, BuiltWant::kPart, 0 }, type)));
+		CHECK(!DecodeActivation(Encode(Activation{ 2, 0xFF000123, 3, BuiltWant::kPart, 0xFF000777 }, type)));  // a form one game made
+		packet.push_back(0);
+		CHECK(!DecodeActivation(packet));
+		// The other wants are the bytes they were, whatever part says.
+		CHECK(Encode(Activation{ 2, 0xFF000123, 3, BuiltWant::kPress, 0x03000BE1 }, type).size() == 1 + 4 + 4 + 4 + 1);
+	}
+}
+
+TEST("protocol: BuiltAnims round trip, and refuse an empty list, a world reference and a name that may not go")
+{
+	for (const auto type : { MT::kReportBuiltAnims, MT::kBuiltAnims }) {
+		const BuiltAnims in{ 4, { { 0xFF000042, true, "Manufacture" }, { 0xFF000043, false, "Level03" } } };
+		const auto       packet = Encode(in, type);
+		const auto       out = DecodeBuiltAnims(packet);
+		REQUIRE(out);
+		CHECK(*out == in);
+		for (std::size_t n = 0; n < packet.size(); ++n) {
+			CHECK(!DecodeBuiltAnims(std::span{ packet }.first(n)));
+		}
+		CHECK(!DecodeBuiltAnims(Encode(BuiltAnims{ 4, {} }, type)));
+		CHECK(!DecodeBuiltAnims(Encode(BuiltAnims{ 4, { { 0x0001F2A4, true, "Halt" } } }, type)));
+		// A name that may not go is left out by the sender, and refused if a modified one sends it.
+		CHECK(!DecodeBuiltAnims(Encode(BuiltAnims{ 4, { { 0xFF000042, true, "" } } }, type)));
+		CHECK(!DecodeBuiltAnims(Encode(BuiltAnims{ 4, { { 0xFF000042, true, std::string(MAX_BUILT_ANIM_NAME + 1, 'a') } } }, type)));
+		auto bad = Encode(BuiltAnims{ 4, { { 0xFF000042, true, "Halt" } } }, type);
+		bad.back() = '\n';
+		CHECK(!DecodeBuiltAnims(bad));
+		auto longer = packet;
+		longer.push_back(0);
+		CHECK(!DecodeBuiltAnims(longer));
+		// More than a packet's worth: the rest is left off.
+		BuiltAnims many{ 4, std::vector<BuiltAnim>(MAX_BUILT_ANIM_ENTRIES + 5, BuiltAnim{ 0xFF000042, false, "Halt" }) };
+		const auto cut = DecodeBuiltAnims(Encode(many, type));
+		REQUIRE(cut);
+		CHECK(cut->entries.size() == MAX_BUILT_ANIM_ENTRIES);
+	}
+}
+
+TEST("protocol: MachineMoves and BuiltContents round trip, and refuse what no built piece could have")
+{
+	const MachineMoves in{ { { 0xFF000123, 0x0001F276, 12 }, { 0xFF000124, 0x000731A4, -4 } } };
+	const auto         moves = Encode(in);
+	CHECK(DecodeMachineMoves(moves) == in);
+	for (std::size_t n = 0; n < moves.size(); ++n) {
+		CHECK(!DecodeMachineMoves(std::span{ moves }.first(n)));
+	}
+	CHECK(!DecodeMachineMoves(Encode(MachineMoves{})));
+	for (const auto& bad : { MachineMove{ 0x000A1B2C, 0x0001F276, 1 }, MachineMove{ 0xFF000123, 0, 1 }, MachineMove{ 0xFF000123, 0x0001F276, 0 },
+			 MachineMove{ 0xFF000123, 0x0001F276, MAX_ITEM_COUNT + 1 }, MachineMove{ 0xFF000123, CONTAINER_EMPTIED, -1 } }) {
+		CHECK(!DecodeMachineMoves(Encode(MachineMoves{ { bad } })));
+	}
+	CHECK(DecodeMachineMoves(Encode(MachineMoves{ std::vector<MachineMove>(MAX_MACHINE_MOVES + 3, in.moves[0]) }))->moves.size() == MAX_MACHINE_MOVES);
+
+	const BuiltContents held{ 3, 0xFF000123, 17, true, 6, { { 0x0001F276, 12 }, { 0x000731A4, 0 } } };
+	const auto          packet = Encode(held);
+	CHECK(DecodeBuiltContents(packet) == held);
+	for (std::size_t n = 0; n < packet.size(); ++n) {
+		CHECK(!DecodeBuiltContents(std::span{ packet }.first(n)));
+	}
+	CHECK(DecodeBuiltContents(Encode(BuiltContents{ 3, 0xFF000123, 0, true, 0, {} })));  // a piece with nothing in it
+	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 0, 0xFF000123, 0, true, 0, {} })));
+	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 3, 0x000A1B2C, 0, true, 0, {} })));
+	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 3, 0xFF000123, 0, true, 0, { { 0x0001F276, -1 } } })));
+	CHECK(!DecodeBuiltContents(Encode(BuiltContents{ 3, 0xFF000123, 0, true, 0, { { 0, 1 } } })));
+}
+
+// Read from the header itself: two branches that each took the next free number merge without a conflict, and only some of
+// the switches over the type would then refuse to compile.
+TEST("protocol: no two message types have the same number, and each names its own")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	std::ifstream     in{ *root / "common" / "Protocol.h", std::ios::binary };
+	const std::string text{ std::istreambuf_iterator<char>{ in }, {} };
+	const auto        start = text.find("enum class MessageType");
+	REQUIRE(start != std::string::npos);
+	const auto open = text.find('{', start), close = text.find("};", start);
+	REQUIRE(open != std::string::npos && close != std::string::npos && open < close);
+
+	std::istringstream         lines{ text.substr(open + 1, close - open - 1) };
+	std::map<int, std::string> names;
+	const std::regex           entry{ R"(^\s*(k\w+)\s*(?:=\s*(\d+)\s*)?,?\s*$)" };
+	for (std::string line; std::getline(lines, line);) {
+		line = line.substr(0, line.find("//"));
+		if (line.find_first_not_of(" \t\r") == std::string::npos) {
+			continue;
+		}
+		std::smatch match;
+		if (!std::regex_match(line, match, entry) || !match[2].matched) {
+			Test::Fail(__FILE__, __LINE__, "a message type without a plain number: " + line);
+			continue;
+		}
+		const int number = std::stoi(match[2]);
+		CHECK(number > 0 && number != LONG_TYPE && number <= 0xFFFF);
+		if (const auto [it, fresh] = names.emplace(number, match[1]); !fresh) {
+			Test::Fail(__FILE__, __LINE__, std::format("{} and {} are both {}", it->second, match[1].str(), number));
+		}
+	}
+	CHECK(names.size() > 150);
+	CHECK(names[static_cast<int>(Protocol::MessageType::kStoryPlan)] == "kStoryPlan");
 }

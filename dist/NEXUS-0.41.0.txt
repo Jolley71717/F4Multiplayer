@@ -1,0 +1,5 @@
+Everyone in a session needs 0.41.x, so update together. A 0.40 game and a 0.41 game can't join each other, and a dedicated server needs 0.41.x too.
+The Institute's synths no longer attack a friend who has joined the Institute. Friends now count as members of the factions they have joined.
+Vault 81's door opens for everyone after the intercom talk. If your friend's save already has it shut after that talk, it opens a few seconds after they come near.
+Ada and other robots no longer blink or disappear for friends after losing a part in a fight.
+Fixed a possible crash when a friend changes clothes, armor or weapons.

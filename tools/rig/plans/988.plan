@@ -1,0 +1,65 @@
+# 988.plan: the rig recipe of the pull request "Settlements: assign only what the game's own command would; Wasteland
+# Workshop's attacks are the host's". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 988
+# A friend gives the host's settler a piece twice, with the real Command and Assign keys in workshop mode (smoke.sh's
+# sharedws-assign step, run by repro/settler-assign.sh): once a piece the game's own command refuses (a store's NoEdit counter,
+# 00020D61, whose WorkshopObjectScript has bAllowPlayerAssignment off), once a sleeping bag. The engine trace in the host's game
+# shows where the assignment lands: ExtraDataList_SetOwner (+27AC00), which the SetActorRefOwner native calls when the workshop
+# scripts' AssignActor makes the settler the piece's owner, filtered to Codsworth (0001CA7D); and VM_DispatchMethodCall (+211D030),
+# the queued WorkshopNPCScript.StartAssignmentTimer the host's frame work sends after an assignment it serves. The step clears the
+# host's trace right before the Assign key (SWS_ASSIGN_TRACE_CLEAR), so its own set-up's assignments are not counted.
+# Set-up by console, said so in the step: Sanctuary SetOwnedByPlayer and Codsworth made its settler (AddActorToWorkshopPUBLIC) in
+# the host's game, each piece placed by console and finished with the engine's own steps (wsreport place, wsfinish); a throwaway
+# save on the VM. The players walk (real movement); no movement is injected.
+# Not asserted with the trace:
+# - the thread the assignment itself runs on: the workshop scripts run SetActorRefOwner in the VM, on its own threads or on the
+#   main thread's script budget, as it schedules them. Its main= and other= are reported, not checked.
+# - that StartAssignmentTimer is queued only after an applied request: other method calls the plugin queues from its frame work
+#   count too, so the refused case's VM_DispatchMethodCall is reported, not checked to be none. The host's answer and its
+#   counters (assignsServed, assignsTurnedDown) show which way the request went.
+# - a refused request leaves no ownership for Codsworth only as long as the workshop scripts make no assignment of their own in
+#   the minute after it (their daily bed assignment, say): a calls=0 that fails should be read against the CSV's frames.
+
+title  Settler jobs: the host assigns only what the game itself would
+pr     988
+cell   SanctuaryExt
+restore latest
+timeline both 'WorkshopSync: (player [0-9]+.s request [0-9]+ \(assign\)|request [0-9]+ \(assign\)|our player.s job)'
+
+# ---- 1. a piece the game's own command refuses: answered "the piece takes no settler", nothing assigned ---------------------------
+step refused
+dc host enginetrace on ExtraDataList_SetOwner,VM_DispatchMethodCall,f4mp_frame
+dc host enginetrace ring VM_DispatchMethodCall,f4mp_frame
+dc host enginetrace only 0001CA7D
+dc host enginetrace clear
+run repro/settler-assign.sh refused
+expect exit 0 -- every check of the step passed: asked, refused by the host, its piece nobody's, the VM's copy as it was
+dc host enginetrace off
+dc host enginetrace dump
+expect host none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
+expect host has 'WorkshopSync: player [0-9]+.s request [0-9]+ \(assign\) at workbench 000250FE, the settler 0001CA7D to [0-9A-F]{8}: the piece takes no settler' -- the host turned the job down: the piece takes no settler
+expect host none 'WorkshopSync: player [0-9]+.s request [0-9]+ \(assign\) at workbench 000250FE, the settler 0001CA7D to [0-9A-F]{8}: applied' -- and served none
+expect host has 'EngineTrace: ExtraDataList_SetOwner on calls=0 ' -- no ownership set for Codsworth after the Assign key: nothing assigned
+report host 'EngineTrace: VM_DispatchMethodCall on calls'
+
+# ---- 2. a sleeping bag: assigned once, by the workshop's own script, and the settler's timer queued from our frame work -------------
+step applied
+dc host enginetrace on ExtraDataList_SetOwner,VM_DispatchMethodCall,f4mp_frame
+dc host enginetrace ring VM_DispatchMethodCall,f4mp_frame
+dc host enginetrace only 0001CA7D
+dc host enginetrace clear
+run repro/settler-assign.sh applied
+expect exit 0 -- every check of the step passed: asked, applied by the host, the bed Codsworth's, the VM's copy as it was
+dc host enginetrace off
+dc host enginetrace dump
+expect host none 'EngineTrace: [A-Za-z0-9_]+ refused:' -- every probe went in
+expect host has 'WorkshopSync: player [0-9]+.s request [0-9]+ \(assign\) at workbench 000250FE, the settler 0001CA7D to [0-9A-F]{8}: applied' -- the host served the job
+expect host has 'EngineTrace: ExtraDataList_SetOwner on calls=[12] ' -- Codsworth made the owner of the bed, and of the furniture marker the game makes for it: WorkshopObjectScript.AssignActor calls SetActorRefOwner on the object, then SetFurnitureMarkerOwnership on each marker (2 on 2026-12-21). One job served is the step's own check: "the host counts one job served"
+expect host has 'EngineTrace: VM_DispatchMethodCall on calls=[1-9][0-9]* main=[1-9]' -- a method call queued on the main thread (the settler's StartAssignmentTimer among them)
+dc host enginetrace between f4mp_frame VM_DispatchMethodCall
+expect reply 'spans=[1-9][0-9]* inside=[1-9][0-9]* .*stale=0 offMain=0 .*dropped=0 lost=0' -- queued inside our frame work, where the request is served
+report host 'EngineTrace: ExtraDataList_SetOwner on calls'
+
+# ---- the whole run ---------------------------------------------------------------------------------------------------------------------
+final
+expect host none 'MainThread: .* ran off the main thread' -- the host served and judged both requests on its main thread

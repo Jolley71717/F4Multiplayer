@@ -28,6 +28,43 @@ namespace RE
 {
 	// Entries go here, one block each, most recently mapped last.
 
+	// GameScript::FragmentSystem::boundScripts' value, BSScript::BoundScript (CommonLibF4 only declares it; no RTTI): a
+	// form's unbound fragment script and its properties as the VMAD gave them, the properties held inline after it.
+	// Read by src/game/QuestClassifierGame.cpp (BoundScriptView), the quest classifier's shadow mode.
+	// The same struct is an entry of the bind policy's attached-scripts table, whose head +20E4D50 (ID 2314384) reads as it
+	// gathers a reference's scripts (+20E37B0, ID 2314369, counts it up as it is taken): src/game/BaseScripts.cpp.
+	struct BoundScript_F4MP
+	{
+		std::uint32_t refCount;   // 00: +1095D00 (ID 2249926) takes a reference
+		std::byte     pad04[4];   // 04
+		void*         script;     // 08: BSFixedString, compared with a fragment's script name by +10ED9E0 (ID 2251346)
+		std::uint32_t countBits;  // 10: the properties' count << 3, 3 bits of flags: +20F7470 (ID 2314644), +10BA4F0 (ID 2250498)
+		std::byte     pad14[4];   // 14
+		// 18: BoundScriptProperty_F4MP[count]: +20F7470, +10BA4F0
+	};
+	static_assert(offsetof(BoundScript_F4MP, refCount) == 0x00);
+	static_assert(offsetof(BoundScript_F4MP, script) == 0x08);
+	static_assert(offsetof(BoundScript_F4MP, countBits) == 0x10);
+	static_assert(sizeof(BoundScript_F4MP) == 0x18);
+
+	// One property of a BoundScript_F4MP: its name and its value packed (an object as its VM handle, an array as a count
+	// and its elements), which ObjectBindPolicy::ConvertProperties turns into a Variable.
+	struct BoundScriptProperty_F4MP
+	{
+		void*         name;      // 00: BSFixedString: +20F7470 releases it, +10BA4F0 passes it on
+		std::uint16_t type;      // 08: 1 an object (+20F5C70, ID 2314622), 2 a string (+20F5CD0, ID 2314625), 3 an int (+20F5C90, ID 2314623), 0x0B-0x11 the arrays (+20F5D30, ID 2314627)
+		std::uint16_t flags;     // 0A: 3 is a value ConvertProperties leaves out (+10BD240, ID 2250534)
+		std::byte     pad0C[4];  // 0C
+		std::uint64_t value;     // 10: an object's VM handle (+20F5C70, then +10BDC90 ID 2250549 finds its object); an array's count in the low 32 bits (+20F5D30)
+		void*         elements;  // 18: an array's elements, 8 bytes each for objects (+20F5D30)
+	};
+	static_assert(offsetof(BoundScriptProperty_F4MP, name) == 0x00);
+	static_assert(offsetof(BoundScriptProperty_F4MP, type) == 0x08);
+	static_assert(offsetof(BoundScriptProperty_F4MP, flags) == 0x0A);
+	static_assert(offsetof(BoundScriptProperty_F4MP, value) == 0x10);
+	static_assert(offsetof(BoundScriptProperty_F4MP, elements) == 0x18);
+	static_assert(sizeof(BoundScriptProperty_F4MP) == 0x20);
+
 	// The std::function that StartMenuBase's EnterCreationClub hands Bethesda.net's server-status request
 	// (std::_Func_impl_no_alloc<lambda_b4c5b0b43adc9175cc4e5b0308e10dbd, void, BNetResult, unsigned __int64,
 	// BSExternalServerStatusInfo const&>, vtable +253FF98, ID 4824486). Its RTTI name is no C++ name (a template of a
@@ -102,18 +139,6 @@ namespace RE
 	// The size: Actor's vtable has 307 slots (vtables.tsv, +25683B0).
 	static_assert(sizeof(ActorVtbl_F4MP) == 307 * 8);
 
-	// The head of BSScript::BoundScript (an entry of the bind policy's attached-scripts table), as +20E4D50 (ID 2314384)
-	// reads it when it gathers a reference's scripts. Only the head is mapped. Plugin: src/game/BaseScripts.cpp.
-	struct BoundScript_F4MP
-	{
-		std::uint32_t refCount;  // 00 (+20E37B0: counted up as it is taken)
-		std::uint32_t pad04;     // 04
-		void*         name;      // 08 BSFixedString: the script's name (+20E4D50)
-	};
-	static_assert(offsetof(BoundScript_F4MP, refCount) == 0x00);
-	static_assert(offsetof(BoundScript_F4MP, name) == 0x08);
-	static_assert(sizeof(BoundScript_F4MP) == 0x10);
-
 	// One entry of the attached-scripts table: an object handle and its scripts (+20E4D50, ID 2314384; +20E37B0, ID 2314369).
 	struct AttachedScriptsEntry_F4MP
 	{
@@ -154,6 +179,95 @@ namespace RE
 	static_assert(offsetof(ObjectBindPolicy_F4MP, attachedSentinel) == 0x38);
 	static_assert(offsetof(ObjectBindPolicy_F4MP, attachedEntries) == 0x48);
 	static_assert(sizeof(ObjectBindPolicy_F4MP) == 0x50);
+
+	// A region's area: one of its point lists (TESRegion::pointLists). It has no vtable, so no RTTI name; the name is not
+	// ours: CommonLibF4 already declares RE::TESRegionPointList (RE/T/TESRegion.h, for TESRegion::pointLists) without a
+	// layout, and this only fills that declaration in, so the typed decompile reads the region's areas by field.
+	// Allocated with this size, bounds unset, by +3F6B30 (ID 2196420). The game's area test (+3F6E70, ID 2196424) needs
+	// more than two points, checks the bounds, then the polygon.
+	class TESRegionPointList
+	{
+	public:
+		BSSimpleList<TESRegionPoint*> points;      // 00 the polygon's corners, in order (+3F6E70, ID 2196424; +3F6B30, ID 2196420)
+		std::byte                     pad10[0x8];  // 10 zeroed by +3F6B30 (ID 2196420), read nowhere seen
+		bool                          ownsPoints;  // 18 copies its points when set (+3F6B30, ID 2196420)
+		std::byte                     pad19[0x3];  // 19
+		float                         minX;        // 1C FLT_MAX until worked out (+3F6610, ID 2196415; +3F6E70, ID 2196424)
+		float                         minY;        // 20 FLT_MAX until worked out (+3F66B0, ID 2196417; +3F6E70, ID 2196424)
+		float                         maxX;        // 24 -FLT_MAX until worked out (+3F6660, ID 2196416; +3F6E70, ID 2196424)
+		float                         maxY;        // 28 -FLT_MAX until worked out (+3F6700, ID 2196418; +3F6E70, ID 2196424)
+		std::byte                     pad2C[0x4];  // 2C set to 0x400 by +3F6B30 (ID 2196420), read nowhere seen
+		std::uint32_t                 count;       // 30 points; an area needs 3 (+3F6E70, ID 2196424; +3F6DA0, ID 2196423)
+		std::byte                     pad34[0x4];  // 34
+	};
+	static_assert(offsetof(TESRegionPointList, points) == 0x00);
+	static_assert(offsetof(TESRegionPointList, ownsPoints) == 0x18);
+	static_assert(offsetof(TESRegionPointList, minX) == 0x1C);
+	static_assert(offsetof(TESRegionPointList, minY) == 0x20);
+	static_assert(offsetof(TESRegionPointList, maxX) == 0x24);
+	static_assert(offsetof(TESRegionPointList, maxY) == 0x28);
+	static_assert(offsetof(TESRegionPointList, count) == 0x30);
+	static_assert(sizeof(TESRegionPointList) == 0x38);  // allocated with this size (+3F6B30, ID 2196420)
+
+	// The player's region state, made with the player (+DA67D0, ID 2233961; the game's pointer to it +30EB310,
+	// ID 4796421). It listens for the player's cell changes (+DA6930, ID 2233963) and hot loads (+DA6AD0, ID 2233964);
+	// each picks the regions over the player's position (+DA6DD0, ID 2233969) under its lock. The weather region is the
+	// one the sky runs outside (Sky::UpdateWeather +6BC5E0, ID 2208848; +6C1F10, ID 2208876); Sky::ForceWeather
+	// (+6BFCE0, ID 2208861) and Sky::SetWeather when not forced (+6BFB60, ID 2208859) clear it. The plugin reads it
+	// (src/game/WorldClock.cpp, its own copy of this layout).
+	class PlayerRegionState
+	{
+	public:
+		std::byte       pad00[0x48];    // 00 its two event sinks' vtables (+DA67D0, ID 2233961), then the pick's sound and border lists (+DA6DD0, ID 2233969)
+		TESRegion*      weatherRegion;  // 48 set by +DA6DD0 (ID 2233969); read by +6BC5E0 (ID 2208848) and +6C1F10 (ID 2208876); cleared by +6BFCE0 (ID 2208861) and +6BFB60 (ID 2208859); saved by +DA6C80 (ID 2233967), loaded by +DA6CF0 (ID 2233968)
+		std::byte       pad50[0x18];    // 50
+		BSReadWriteLock lock;           // 68 taken to write by +DA6930 (ID 2233963) and +DA6CF0 (ID 2233968), to read by +DA6B60 (ID 2233965) and +DA6C80 (ID 2233967)
+		std::byte       pad70[0x8];     // 70 the player's cell event source it listens to (+DA67D0, ID 2233961; +DA68B0, ID 2233962)
+	};
+	static_assert(offsetof(PlayerRegionState, weatherRegion) == 0x48);
+	static_assert(offsetof(PlayerRegionState, lock) == 0x68);
+	static_assert(sizeof(PlayerRegionState) == 0x78);  // freed with this size (+DA7530, ID 2233976)
+
+	// What PostAllRenderJobList's TESAnim step (+BD5760, ID 2227557) builds on its stack and hands each animated root's
+	// queueing (+4C1960, ID 2200154; +4C4990, ID 2200174 by way of +2D1B40): the frame's time, and the two job lists the
+	// root's jobs go on. No RTTI (a plain struct): a name of ours.
+	struct TESAnimJobs_F4MP
+	{
+		float          delta;          // 00 the frame's time (+32DD124), set by +BD5760
+		std::uint32_t  walkArg;        // 04 handed to +4C1F70 as its first argument by +4C1960 and +4C4990
+		std::uintptr_t actorUpdate;    // 08 ActorUpdateJobList's slot: +4DF1F0, the root's animation job, goes on it (+4C1960, +4C4990)
+		std::uintptr_t dynamic;        // 10 DynamicJobList's slot: +4C1A30 (ID 2200155), the root's scene walk, goes on it; +BD7240 waits on it
+	};
+	static_assert(offsetof(TESAnimJobs_F4MP, walkArg) == 0x04);
+	static_assert(offsetof(TESAnimJobs_F4MP, actorUpdate) == 0x08);
+	static_assert(offsetof(TESAnimJobs_F4MP, dynamic) == 0x10);
+	// The size: the four fields +BD5760 fills, and nothing past them read by +4C1960 or +4C4990.
+	static_assert(sizeof(TESAnimJobs_F4MP) == 0x18);
+
+	// JobListManager::ServingThread (vtable +255E3B8; one, in static storage at +32A1320, its pointer at +32A12F0), a
+	// BSThread (CommonLibF4's, 0x50) that runs the frame's job lists in order. Overlays that class, which CommonLibF4
+	// lacks; laid out flat (the BSThread part as one block) so it stays a plain struct. For reading only.
+	struct JobListServingThread_F4MP
+	{
+		std::uintptr_t vtable;          // 00 set by +BD44A0 (ID 2227533) and its destructor +BD72E0 (ID 2227627)
+		std::byte      bsThread[0x48];  // 08 the rest of BSThread (CommonLibF4's RE::BSThread)
+		std::byte      pad50[0x08];
+		void*          kick;            // 58 auto-reset event, made unsignalled by +BD44A0; set by +BD5190 (ID 2227537), waited on by the run loop +BD7430 (ID 2227631)
+		void*          done;            // 60 manual-reset event, made signalled by +BD44A0; reset by +BD7430 as a cycle begins and set as it ends, waited on by +BD51C0 (ID 2227538)
+		std::int32_t   state;           // 68 1: run the job lists (+BD5190 sets it from 0, +BD51C0 puts it back to 0); 2: +BD7430's other loop
+		std::uint8_t   quit;            // 6C +BD7430 loops while it is 0
+		std::uint8_t   inLists;         // 6D 1 while +BD7430 starts and waits on each list in turn
+		std::uint8_t   running;         // 6E set to 1 as +BD7430 starts, 0 as it ends
+		std::uint8_t   pad6F;
+	};
+	static_assert(offsetof(JobListServingThread_F4MP, kick) == 0x58);
+	static_assert(offsetof(JobListServingThread_F4MP, done) == 0x60);
+	static_assert(offsetof(JobListServingThread_F4MP, state) == 0x68);
+	static_assert(offsetof(JobListServingThread_F4MP, quit) == 0x6C);
+	static_assert(offsetof(JobListServingThread_F4MP, inLists) == 0x6D);
+	static_assert(offsetof(JobListServingThread_F4MP, running) == 0x6E);
+	// The size: its deleting destructor (+BD72E0, ID 2227627) frees 0x70 bytes.
+	static_assert(sizeof(JobListServingThread_F4MP) == 0x70);
 
 	// ActivateHandler's own fields past PlayerInputHandler (CommonLibF4 declares the class with none). Allocated at 0x38 bytes
 	// and zeroed field by field in PlayerControls' constructor (+DDCCB0, ID 2234820). An overlay for reading: the plugin's
@@ -239,4 +353,244 @@ namespace RE
 	static_assert(offsetof(CombatController_F4MP, group) == 0x40);
 	static_assert(offsetof(CombatController_F4MP, attacker) == 0x68);
 	static_assert(sizeof(CombatController_F4MP) == 0x190);
+
+	// Overlays BSScript::ObjectTypeInfo::NamedStateInfo, a script type's named state: CommonLibF4 cuts the offset of its
+	// functions to 9 bits, and the game's lookup (+20EEDE0, ID 2314534; +20EEC90, ID 2314533) takes the whole rest of the
+	// word. Plugin: src/game/BaseScripts.cpp.
+	struct NamedStateInfo_F4MP
+	{
+		void*         name;                  // 00 BSFixedString (+20F45E0, ID 2314582: the states are sorted by it, case ignored)
+		std::uint32_t functionCount: 9;      // 08
+		std::uint32_t functionOffset: 23;    // 08:09 bytes from this state to its functions (an IFunction* each)
+		std::uint32_t pad0C;                 // 0C
+	};
+	static_assert(offsetof(NamedStateInfo_F4MP, pad0C) == 0x0C);
+	static_assert(sizeof(NamedStateInfo_F4MP) == 0x10);
+
+	// ActorCause, the counted structure that names who a projectile or an explosion is for (Projectile::actorCause +1A0,
+	// Explosion::actorCause +5A0; a reference's own through ExtraActorCause, read by TESObjectREFR's GetActorCause, slot
+	// 102, +562C60, ID 2202634). No RTTI, and CommonLibF4 only declares the class, so the entry has a name of ours.
+	// Projectile::Launch (+E421E0, ID 2236958) gives the projectile its shooter's, or makes one of an actor shooter with
+	// none. Plugin: src/game/InertShot.h (ActorCauseLayout).
+	struct ActorCause_F4MP
+	{
+		std::uint32_t actor;     // 00 the actor's handle: its constructor (+6F7DB0, ID 2209667) writes the actor's, or the null handle
+		float         at[3];     // 04 the actor's data.location (actor +D0) when made (+6F7DB0)
+		std::uint32_t serial;    // 10 the next value of a global counter (+6F7DB0)
+		std::uint32_t refCount;  // 14 the count: its release (+6F7F80, ID 2209669) takes one off and frees it at none
+	};
+	static_assert(offsetof(ActorCause_F4MP, actor) == 0x00);
+	static_assert(offsetof(ActorCause_F4MP, at) == 0x04);
+	static_assert(offsetof(ActorCause_F4MP, serial) == 0x10);
+	static_assert(offsetof(ActorCause_F4MP, refCount) == 0x14);
+	// The size: Projectile::Launch allocates 0x18 bytes for the one it makes (+E421E0).
+	static_assert(sizeof(ActorCause_F4MP) == 0x18);
+
+	// MovementPlannerAgentWarp (RTTI, vtables +2570CF8 and its IMovementSetWarp part +2570CB8 at 0x20): an actor's warp after
+	// failed paths. 200 bytes: allocated so by its factory (+DD58B0, ID 2234673). Equipment.cpp's NoPathFailureWarp sets
+	// noFailureWarp through the IMovementSetWarp part (+0xA1 from it). For reading only.
+	struct MovementPlannerAgentWarp_F4MP
+	{
+		std::byte      pad00[0x20];    // 00
+		std::uintptr_t setWarpVtable;  // 20 IMovementSetWarp: the part the controller's interface query hands out (+DD5DC0, ID 2234681 registers it)
+		std::byte      pad28[0x68];    // 28
+		Actor*         actor;          // 90 set from the controller's actor handle as the agent is attached (+DD5E30, ID 2234683)
+		std::byte      pad98[0x29];    // 98
+		bool           noFailureWarp;  // C1 the actor has NoPathFailureWarping_DO's keyword (+DD5E30); read by the failure count (+DD68B0, ID 2234690)
+		std::byte      padC2[0x06];    // C2
+	};
+	static_assert(offsetof(MovementPlannerAgentWarp_F4MP, setWarpVtable) == 0x20);
+	static_assert(offsetof(MovementPlannerAgentWarp_F4MP, actor) == 0x90);
+	static_assert(offsetof(MovementPlannerAgentWarp_F4MP, noFailureWarp) == 0xC1);
+	static_assert(sizeof(MovementPlannerAgentWarp_F4MP) == 0xC8);
+
+	// BGSRefAlias::fillData (CommonLibF4: GenericFillData, three opaque words at BGSRefAlias +28) as a forced alias and a
+	// unique actor's alias hold it; the word means what fillType (BGSBaseAlias +20) says. An overlay of GenericFillData,
+	// read only. Read by src/game/QuestClassifierGame.cpp (SpeakerOf), the quest classifier's scenes; RadiantSync
+	// calibrates the forced word at run time.
+	struct BGSRefAliasFill_F4MP
+	{
+		// 00: fillType 1 (forced, ALFR): the reference's ObjectRefHandle, from TESObjectREFR::GetHandle in
+		//     BGSRefAlias::Load +62C850 (ID 2206688); fillType 6 (unique actor, ALUA): the TESNPC*, a form ID from Load
+		//     until InitItem +62DA60 (ID 2206689) looks it up
+		std::uint32_t refHandle;
+		std::byte     pad04[0x14];  // 04: other fill types' words
+	};
+	static_assert(offsetof(BGSRefAliasFill_F4MP, refHandle) == 0x00);
+	static_assert(sizeof(BGSRefAliasFill_F4MP) == 0x18);
+
+	// Bits of Projectile::flags (0x260, a plain std::uint64_t in CommonLibF4). Only the two the HUD's mine and grenade
+	// warning tests (+9C51C0, ID 2220413). Plugin: src/game/TrapRules.h (MINE_TURNED_OFF, MINE_KILLED).
+	enum ProjectileFlags_F4MP : std::uint64_t
+	{
+		kProjectileTurnedOff = 0x200,      // set by TurnOff (vtable slot 0xD7, +E471F0, ID 2237010); cleared by +E45860 (ID 2236984)
+		kProjectileKilled = 0x2000000,     // set by the kill (+E43740, ID 2236961), which returns at once when it is set already
+	};
+	static_assert(sizeof(ProjectileFlags_F4MP) == 8);
+
+	// PassengerInteraction (RTTI, vtable +252B1B8): an actor riding a mount with hasPassengerMounts (a vertibird). Counted, one
+	// object held by the rider's and the mount's ExtraInteraction (extra type 0xA9). Plugin: src/game/Rides.cpp.
+	struct PassengerInteraction
+	{
+		std::uintptr_t vtable;    // 00
+		std::uint32_t  refCount;  // 08 counted by its reader (+4FE6E0, ID 2200870)
+		std::uint32_t  pad0C;     // 0C
+		std::uint32_t  rider;     // 10 its handle (+984A20)
+		std::uint32_t  mount;     // 14 its handle (+DBF8D0)
+		bool           attached;  // 18 the rider's 3D is on the seat (+985610, ID 2219367)
+		std::byte      pad19[7];  // 19
+		BGSKeyword*    seat;      // 20 the keyword the seat's node is named by (+CDD3C0, ID 2231243)
+	};
+	static_assert(offsetof(PassengerInteraction, rider) == 0x10);
+	static_assert(offsetof(PassengerInteraction, mount) == 0x14);
+	static_assert(offsetof(PassengerInteraction, attached) == 0x18);
+	static_assert(offsetof(PassengerInteraction, seat) == 0x20);
+	// The size: its maker allocates 0x28 bytes for it (+CDD3C0).
+	static_assert(sizeof(PassengerInteraction) == 0x28);
+
+	// One of a model's connect points, in the list a BSConnectPoint::Parents holds (the "CPA" extra data: the list's data at
+	// +18, its count at +28). A vertibird's seats are such points. Counted. No RTTI name, so a name of ours.
+	struct ConnectPoint_F4MP
+	{
+		std::uint32_t refCount;     // 00 (+186EFA0, ID 2277627)
+		std::uint32_t pad04;        // 04
+		std::byte     pad08[0x08];  // 08
+		void*         name;         // 10 BSFixedString (+984630, ID 2219354; +186ECF0, ID 2277623)
+		std::byte     pad18[0x20];  // 18
+	};
+	static_assert(offsetof(ConnectPoint_F4MP, name) == 0x10);
+	// The size: freed as 0x38 bytes (+186EFA0).
+	static_assert(sizeof(ConnectPoint_F4MP) == 0x38);
+
+	// TESObjectREFRSync::REFRSyncController (RTTI, vtable +24A6228), the NiTimeController on a passenger's 3D that carries it:
+	// its Update (+569050, ID 2202735) puts the 3D and the reference on the node. Made by +569600 (ID 2202739), put on by
+	// +568CB0 (ID 2202729), taken off by +568E10 (ID 2202730). A nested class, so the entry has a name of ours.
+	struct REFRSyncController_F4MP
+	{
+		std::byte      pad00[0x48];  // 00 NiTimeController
+		std::uint32_t  rider;        // 48 the handle of the reference it carries (+569050)
+		std::uint32_t  mount;        // 4C the handle of what carries it (+569600)
+		NiAVObject*    node;         // 50 the seat's node, counted (+569050 reads its world transform)
+		std::uintptr_t collision;    // 58 a bhkNPCollisionObject used in the node's place when there is one, counted (+569050, +569730)
+		std::byte      offset[0x40]; // 60 NiTransform from the node (+569600)
+		std::byte      padA0[0x10];  // A0
+	};
+	static_assert(offsetof(REFRSyncController_F4MP, rider) == 0x48);
+	static_assert(offsetof(REFRSyncController_F4MP, mount) == 0x4C);
+	static_assert(offsetof(REFRSyncController_F4MP, node) == 0x50);
+	static_assert(offsetof(REFRSyncController_F4MP, collision) == 0x58);
+	static_assert(offsetof(REFRSyncController_F4MP, offset) == 0x60);
+	// The size: +568CB0 allocates 0xB0 bytes for it.
+	static_assert(sizeof(REFRSyncController_F4MP) == 0xB0);
+
+	// The event of a quest stage's entry run, script or not (its source +532C20, ID 2201862, fired by the item's Run
+	// +683860, ID 2208070; no RTTI name). Read by src/game/StoryNatives.cpp.
+	struct TESQuestStageItemRunEvent_F4MP
+	{
+		void*         callback;  // 00: the StageItemFinishedCallback (made by +682A80, ID 2208043) the entry's script takes along, saved with its stack
+		std::uint32_t quest;     // 08
+		std::uint16_t stage;     // 0C
+		std::uint8_t  item;      // 0E
+		std::byte     pad0F;     // 0F
+	};
+	static_assert(offsetof(TESQuestStageItemRunEvent_F4MP, quest) == 0x08);
+	static_assert(offsetof(TESQuestStageItemRunEvent_F4MP, stage) == 0x0C);
+	static_assert(offsetof(TESQuestStageItemRunEvent_F4MP, item) == 0x0E);
+	static_assert(sizeof(TESQuestStageItemRunEvent_F4MP) == 0x10);
+
+	// TESQuestStageItemDoneEvent (its source +532CF0, ID 2201863): the entry's script ended or was stopped, or it has none
+	// (then before the event above). CommonLibF4 doesn't have it. Read by src/game/StoryNatives.cpp.
+	struct TESQuestStageItemDoneEvent
+	{
+		std::uint32_t quest;  // 00
+		std::uint16_t stage;  // 04
+		std::uint8_t  item;   // 06
+		std::byte     pad07;  // 07
+	};
+	static_assert(offsetof(TESQuestStageItemDoneEvent, stage) == 0x04);
+	static_assert(offsetof(TESQuestStageItemDoneEvent, item) == 0x06);
+	static_assert(sizeof(TESQuestStageItemDoneEvent) == 0x08);
+	// One reference of a location by its kind (BGSLocation::specialRefs, +80, whose element CommonLibF4 only names, and the list
+	// a reference alias's fill collects). Read by +67AD80 (ID 2207884). Plugin: src/game/PlacePickRules.h (PlaceRef).
+	struct SpecialRefData_F4MP
+	{
+		void*         refType;  // 00: BGSLocationRefType
+		std::uint32_t ref;      // 08: form ID, loaded or not
+		std::byte     pad0C[12];
+	};
+	static_assert(offsetof(SpecialRefData_F4MP, ref) == 0x08);
+	static_assert(sizeof(SpecialRefData_F4MP) == 0x18);
+
+	// What a reference alias filled from a location asks it with (made on its stack by +675D60, ID 2207851, fill type 2; read by
+	// +67AD80, ID 2207884, and +67E3D0, ID 2207948). The four flags are the alias's own.
+	struct LocationRefFinder_F4MP
+	{
+		void*     found;           // 00: BSTArray of SpecialRefData_F4MP
+		void*     refType;         // 08: BGSLocationRefType
+		void*     alias;           // 10: BGSRefAlias
+		bool      allowFlags[4];   // 18: 1A allows a reserved reference
+		std::byte pad1C[4];        // 1C
+	};
+	static_assert(offsetof(LocationRefFinder_F4MP, alias) == 0x10);
+	static_assert(offsetof(LocationRefFinder_F4MP, allowFlags) == 0x18);
+	static_assert(sizeof(LocationRefFinder_F4MP) == 0x20);
+
+	// The head of BGSStoryTeller (one, pointer +30E88B8, ID 4796298; its lists under the spin lock +326CB98, ID 4800802).
+	// Only the lists read so far, so not its whole size. For reading only. Plugin: src/game/QuestStart.cpp.
+	struct BGSStoryTellerHead_F4MP
+	{
+		std::byte           pad00[0x40];  // 00
+		BSTArray<TESQuest*> starting;     // 40 quests begun and not done with (+7FF280, ID 2214209 adds; +8011F0, ID 2214231 sends their init event and takes them out)
+		BSTArray<TESQuest*> running;      // 58 quests whose start is done (+8011F0 adds; +7FF4E0, ID 2214211 takes out those no longer enabled)
+		std::byte           pad70[0x18];  // 70
+		BSTArray<TESQuest*> stopping;     // 88 quests looked at by +7FF4E0 until their stop is done
+	};
+	static_assert(offsetof(BGSStoryTellerHead_F4MP, starting) == 0x40);
+	static_assert(offsetof(BGSStoryTellerHead_F4MP, running) == 0x58);
+	static_assert(offsetof(BGSStoryTellerHead_F4MP, stopping) == 0x88);
+	static_assert(sizeof(BGSStoryTellerHead_F4MP) == 0xA0);
+
+	// Overlays BSInputEnableManager, what is on and off for the player's input. CommonLibF4's class names the same fields, but
+	// compiles with everything from +110 to +12F 4 bytes too low (an empty singleton base, then members that need only
+	// 4-byte alignment). Plugin: src/game/InputLayersLayout.h.
+	struct BSInputEnableManager_F4MP
+	{
+		std::byte     pad000[0x110];     // 000
+		std::uint32_t cacheLockOwner;    // 110 the masks' lock: a thread id (+1668C20, ID 2268248, takes it and tests the masks)
+		std::uint32_t cacheLockCount;    // 114
+		std::uint32_t cachedUserEvents;  // 118 the layers in use ANDed together (+166AB60, ID 2268269)
+		std::uint32_t cachedOtherEvents;  // 11C the same (+166AB60)
+		std::uint32_t forcedUserEvents;  // 120 set and cleared by +1668E20 (ID 2268250); wins over the layers (+1668C20)
+		std::uint32_t forcedOtherEvents;  // 124 set and cleared by +1668F20 (ID 2268251)
+		std::uint32_t layerLockOwner;    // 128 the layers' lock (+166A510, ID 2268262), taken before the masks' (+166AFE0, ID 2268274)
+		std::uint32_t layerLockCount;    // 12C
+		std::byte     pad130[0x50];      // 130 the layers' masks, their holders (+148), their names (+160): right in CommonLibF4
+	};
+	static_assert(offsetof(BSInputEnableManager_F4MP, cacheLockOwner) == 0x110);
+	static_assert(offsetof(BSInputEnableManager_F4MP, cacheLockCount) == 0x114);
+	static_assert(offsetof(BSInputEnableManager_F4MP, cachedUserEvents) == 0x118);
+	static_assert(offsetof(BSInputEnableManager_F4MP, cachedOtherEvents) == 0x11C);
+	static_assert(offsetof(BSInputEnableManager_F4MP, forcedUserEvents) == 0x120);
+	static_assert(offsetof(BSInputEnableManager_F4MP, forcedOtherEvents) == 0x124);
+	static_assert(offsetof(BSInputEnableManager_F4MP, layerLockOwner) == 0x128);
+	static_assert(offsetof(BSInputEnableManager_F4MP, layerLockCount) == 0x12C);
+	static_assert(sizeof(BSInputEnableManager_F4MP) == 0x180);
+
+	// NiFormArray (CommonLibF4 only declares it): a TESIdleForm's children (+30), and a camera path's. Read by
+	// src/game/GrabSync.cpp (ForFriends).
+	struct NiFormArray_F4MP
+	{
+		void*         vtable;  // 00: +64AC20 (ID 2207250) makes one
+		void**        forms;   // 08: +649630 (ID 2207226) walks an idle's
+		std::uint32_t room;    // 10: +649630
+		std::uint32_t size;    // 14: one past the last used, those between may be null: +649630, +64A810 (ID 2207241)
+		std::uint32_t used;    // 18: how many aren't null: +649630, +64A810
+		std::uint32_t growBy;  // 1C: 1 as made (+64AC20)
+	};
+	static_assert(offsetof(NiFormArray_F4MP, forms) == 0x08);
+	static_assert(offsetof(NiFormArray_F4MP, room) == 0x10);
+	static_assert(offsetof(NiFormArray_F4MP, size) == 0x14);
+	static_assert(offsetof(NiFormArray_F4MP, used) == 0x18);
+	static_assert(offsetof(NiFormArray_F4MP, growBy) == 0x1C);
+	static_assert(sizeof(NiFormArray_F4MP) == 0x20);
 }

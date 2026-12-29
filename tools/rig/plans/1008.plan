@@ -1,0 +1,128 @@
+# 1008.plan: the rig recipe of the pull request "A game that loads tells the others first: its NPCs are held still and its
+# stand-in goes at once". Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1008
+# Both games in Valentine's office in Diamond City, as 1004.plan has them.
+#   1. The host takes on Nick and tells him to wait, then goes out through the office's door. The host's game tells the
+#      others before its load. The friend's game (the VM) logs the notice, takes the host's stand-in away at once with a
+#      "loading" reason, and holds Nick's copy still through the loading screen: none of the host's NPCs runs its own AI
+#      there for the silence between the notice and the host's first state after it.
+#   2. The host comes back in by console (coc), and the friend goes out through the same door. The host's game logs the
+#      friend's notice and takes the friend's stand-in away at once, with the "loading" reason.
+#   3. The door checks of before keep working: each game's follow check after its door (1004.plan), and no [E] line.
+# Set-up by console or the dev channel, said so: both players in god mode (dev god), Nick (00002F25) enabled and moved to
+# each player by console (moveto) in both games, as 1004.plan does. The recruit, the wait and the dismissal are the console's
+# calls of the game's own FollowersScript functions (SetCompanion, FollowerWait, DismissCompanion), the ones his replies run
+# (1004.plan says why the replies are not scripted). The host's way back in, step 2, is a console coc, said so (itself a
+# load, a move of the "other" kind: its notice is watched, not judged). The walks are real (walkto.sh, the pad), and each
+# door is opened by a real press of the pad's A while the player faces it (turnto), as 1004.plan does.
+# Whether Nick is mirrored again after the host's door is 1005's case (a waiting companion its owner's game keeps,
+# unloaded, and says standing): watched here, judged when this plan runs in a batch with 1005.
+
+title  Loading notice: a game that loads tells the others first
+pr     1008
+cell   DmndValentines01
+restore latest
+timeline both 'RemotePlayers: player [0-9]+.s (game starts|stand-in|notice of)|is back from|Session: our game starts|NpcSync: .*00002F25'
+
+# ---- 0. set-up: the host takes on Nick and tells him to wait --------------------------------------------------------------------
+step setup
+need vm 'net status' 'status=joined' rejoin
+need host companions 'aliases empty' -- the host has no companion
+need vm companions 'aliases empty' -- nor the friend
+dc host god on
+dc vm god on
+dc host console '00002F25.enable' -- Nick, in both games (set-up)
+dc vm console '00002F25.enable'
+wait 2
+dc host console '00002F25.moveto player' -- set-up: his placed ref is not in the office (1004.plan), so to each player
+dc vm console '00002F25.moveto player'
+wait 3
+set HCELL host status 'cell=([0-9A-F]{8}) '
+need host 'refinfo 00002F25' 'cell=$HCELL 3d=true deleted=false disabled=false' -- set-up: Nick stands loaded in the host's cell
+dc host console 'cqf Followers "FollowersScript.SetCompanion" 00002F25 1 1 1' -- the host takes him on (no message box)
+until host companions 'Companion=00002F25 .* ours=true' 5 -- set-up: the host's alias holds Nick
+wait 2
+enduntil
+waitfor host 'Companions: 00002F25 \(.*\) is ours' 20
+waitfor vm 'Companions: 00002F25 \(.*\) is player [0-9]+.s' 20
+dc host console 'cqf Followers "FollowersScript.FollowerWait" 00002F25' -- the host tells him to wait
+wait 5
+dc host mirror 00002F25
+expect reply 'owned=true' -- the host's game runs him
+until vm 'mirror 00002F25' 'owner=[1-9][0-9]* owned=false mirror=true' 5 -- the friend's copy is the host's, mirrored
+wait 2
+enduntil
+
+# ---- 1. the host goes out: its notice comes first, the friend's game holds Nick and takes the host's stand-in away ---------------
+step host-out
+walkto host 000022CB 0.8 120 60
+dc host pad stick l 0 0 300
+wait 2
+until host status 'interior=false' 3
+dc host turnto 000022CB 300
+wait 1
+dc host pad button a -- a real press at the office's door
+wait 10
+enduntil
+dc host pad unplug
+waitfor host 'Session: our game starts a load door \(our last state before it is [0-9]+\): the others are told' 30
+waitfor vm 'RemotePlayers: player [0-9]+.s game starts a load door' 30
+waitfor vm 'RemotePlayers: player [0-9]+ is back from a load door: their state [0-9]+ came' 60
+expect host count 'Session: our game starts a load door' == 1 -- told once for the one door
+expect vm within 2 'RemotePlayers: player [0-9]+.s game starts a load door' 'RemotePlayers: player [0-9]+.s stand-in [0-9A-F]{8} goes at once: they are loading \(a load door\)'
+expect vm has 'NpcSync: 00002F25 is held still: player [0-9]+.s copy is silent and their game loading \(a load door\)' -- held, not let go 3 s into the loading screen
+expect vm quiet 'RemotePlayers: player [0-9]+.s game starts a load door|RemotePlayers: player [0-9]+ is back from a load door' 'NpcSync: [0-9A-F]{8} runs its own AI here for now: player [0-9]+.s copy is silent' -- none of the host's NPCs on its own AI for the load's silence
+expect vm none 'RemotePlayers: player [0-9]+.s game said it starts .* no state of theirs from after it came' -- the notice ended by the host's state, not run out
+waitfor host 'Companions: follow check, our player in worldspace' 30
+wait 5
+report vm 'NpcSync: .*00002F25'
+dc vm mirror 00002F25
+expect reply '.' -- watched: who the friend's game says runs Nick after the host's load (1005: the host's, mirrored)
+dc vm 'net status'
+expect reply 'holdsForLoad=[1-9]' -- the hold counted as a load's
+expect reply 'friendLoads=[1-9][0-9]*/[1-9]' -- heard, and ended by a state
+expect reply 'loadStandInsGone=[1-9]'
+dc host 'net status'
+expect reply 'loadsTold=[1-9]'
+
+# ---- 2. the host back in, the friend goes out: the host's game takes the friend's stand-in away at once -------------------------
+step friend-out
+coc host DmndValentines01 -- set-up: the host back in the office (a console coc, a load of its own)
+wait 5
+report host 'Session: our game starts'
+report vm 'RemotePlayers: player [0-9]+.s game starts|is back from'
+need host 'net status' 'status=joined'
+wait 5
+walkto vm 000022CB 0.8 120 60
+dc vm pad stick l 0 0 300
+wait 2
+until vm status 'interior=false' 3
+dc vm turnto 000022CB 300
+wait 1
+dc vm pad button a -- a real press at the office's door
+wait 10
+enduntil
+dc vm pad unplug
+waitfor vm 'Session: our game starts a load door \(our last state before it is [0-9]+\): the others are told' 30
+waitfor host 'RemotePlayers: player [0-9]+.s game starts a load door' 30
+waitfor host 'RemotePlayers: player [0-9]+ is back from a load door: their state [0-9]+ came' 60
+expect host within 2 'RemotePlayers: player [0-9]+.s game starts a load door' 'RemotePlayers: player [0-9]+.s stand-in [0-9A-F]{8} goes at once: they are loading \(a load door\)' -- the friend's stand-in gone with the press, not frozen at the door
+expect host none 'RemotePlayers: player [0-9]+.s game said it starts .* no state of theirs from after it came'
+waitfor vm 'Companions: follow check, our player in worldspace' 30
+dc host 'net status'
+expect reply 'loadStandInsGone=[1-9]'
+dc vm 'net status'
+expect reply 'loadsTold=[1-9]'
+
+# ---- 3. clear: the host lets Nick go --------------------------------------------------------------------------------------------
+step clear
+dc host console 'cqf Followers "FollowersScript.DismissCompanion" 00002F25 0 1' -- the host lets him go (quiet)
+waitfor host 'Companions: our aliases let go of 00002F25' 20
+dc host god off
+dc vm god off
+
+final
+expect both none 'RemotePlayers: player [0-9]+.s game said it starts .* no state of theirs from after it came' -- no notice ran out
+expect both none 'Companions: .* still in our aliases after' -- no dismissal given up on
+report both 'Session: our game starts|RemotePlayers: player [0-9]+ is back from'
+report both 'NpcSync: .* (is held still|was held still)'

@@ -5,6 +5,7 @@
 #include "game/Dialogue.h"
 #include "game/GameStop.h"
 #include "game/Hud.h"
+#include "game/NpcNaming.h"
 #include "game/NpcSync.h"
 #include "game/Papyrus.h"
 #include "game/QuestSync.h"
@@ -73,19 +74,23 @@ namespace Companions
 			std::uint32_t id = 0;
 			Slot          slot = Slot::kCompanion;
 			bool          ran = false;
+			bool          restore = false;  // the call recruited the previous companion again (Restore), not a dismissal
 		};
 		std::mutex                  answersLock;
 		std::vector<DismissAnswer>  answers;
 		std::uint32_t               dismissCallsRan = 0;
 		std::uint32_t               dismissCallsCancelled = 0;
+		std::uint32_t               restoreCallsRan = 0;        // the VM's answers to the restores (Restore)
+		std::uint32_t               restoreCallsCancelled = 0;
+		std::uint32_t               restoreCallsRefused = 0;    // restores that couldn't be queued
 		constexpr std::size_t       MAX_ANSWERS = 16;
 
 		class DismissDone final :
 			public RE::BSScript::IStackCallbackFunctor
 		{
 		public:
-			DismissDone(std::uint32_t a_id, Slot a_slot) :
-				answer{ a_id, a_slot, false }
+			DismissDone(std::uint32_t a_id, Slot a_slot, bool a_restore = false) :
+				answer{ a_id, a_slot, false, a_restore }
 			{}
 
 			void CallQueued() override {}
@@ -199,6 +204,13 @@ namespace Companions
 			return name && *name ? std::string{ name } : std::string{ "?" };
 		}
 
+		// The same for a log line: a name a player typed stays out of it.
+		std::string LogNameOf(std::uint32_t a_id)
+		{
+			const auto name = NpcNaming::LogName(LoadedActor(a_id));
+			return name.empty() ? std::string{ "?" } : name;
+		}
+
 		std::string PlayerName(std::uint32_t a_playerId)
 		{
 			const auto name = RemotePlayers::NameOf(a_playerId);
@@ -247,7 +259,7 @@ namespace Companions
 			if (waiting.size() < 64 && waiting.insert(a_id).second) {
 				++dismissalsWaiting;
 				REX::INFO("Companions: {:08X} ({}) is player {}'s by the server's word, but their stand-in is not beside it here: it waits for them (at most {} s)", a_id,
-					NameOf(a_id), a_owner, std::chrono::duration_cast<std::chrono::seconds>(CompanionRules::OWNER_WAIT).count());
+					LogNameOf(a_id), a_owner, std::chrono::duration_cast<std::chrono::seconds>(CompanionRules::OWNER_WAIT).count());
 			}
 			return CompanionRules::OwnerAt::kAway;
 		}
@@ -307,6 +319,52 @@ namespace Companions
 			}, done);
 		}
 
+		constexpr std::string_view SET_COMPANION = "SetCompanion";            // Actor.SetCompanion, on the companion's own script object
+		constexpr std::string_view SET_DOGMEAT = "SetDogmeatCompanion";       // FollowersScript.SetDogmeatCompanion, on the quest's
+
+		std::string RestoreCallName(Slot a_slot)
+		{
+			return a_slot == Slot::kDogmeat ? std::format("{}.{}", SCRIPT, SET_DOGMEAT) : std::format("Actor.{}", SET_COMPANION);
+		}
+
+		// The previous companion recruited again after a refused recruit took its place (CompanionRules::Restore), the game's
+		// own way, with nothing of ours passed as an actor (an actor packed by us has failed the script's own comparison,
+		// see Dismiss):
+		//   The Companion slot: Actor.SetCompanion(True, True) called on the companion's own script object, the one bound to
+		//   it (found, never made: making one has crashed the game on a mirrored NPC; the VM's FindBoundObject, +211A650
+		//   ID 2315153, is asked without an exact match, so the CompanionActorScript object answers for "Actor"). Actor.psc
+		//   runs Followers.SetCompanion(Self, True, True), as the game's own TIF_COMPrestonGarvey_000B1BA1 does with
+		//   akSpeaker.SetCompanion(): Self is the very object the alias holds. Each COM quest's stage 80 runs the same
+		//   FollowersScript.SetCompanion.
+		//   The Dogmeat slot: FollowersScript.SetDogmeatCompanion(None), as DogmeatQuest's stage 80 calls it: with no
+		//   argument it takes Game.GetCommonProperties().DogmeatRef.
+		// Only made with both aliases empty (CompanionRules::Book::DueRestore): SetCompanion then dismisses nobody (its
+		// DismissDogmeatCompanion finds no Dogmeat, and there is no Companion to dismiss), so no message or settlement list
+		// is shown. What it does is a plain recruit: the alias, the teammate flag and keywords (CompanionDataToggle), follow
+		// at medium distance, the CompanionChange event (CompanionActorScript restarts its with-player affinity timer, as on
+		// any recruit). No affinity is changed by the switch or by this; the COM quest's stages are as the switch left them
+		// (SetCompanion's own dismissal sets no stage 90, and this sets no stage 80, as the game's own switch doesn't).
+		bool Restore(RE::TESQuest* a_quest, RE::Actor* a_actor, Slot a_slot)
+		{
+			const RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> done{ new DismissDone(a_actor->GetFormID(), a_slot, true) };
+			if (a_slot == Slot::kDogmeat) {
+				const auto self = Papyrus::BoundObject(a_quest, SCRIPT, false);
+				return self && Papyrus::CallOn(self, SET_DOGMEAT, [](RE::BSScrapArray<RE::BSScript::Variable>& a_out) {
+					a_out = RE::BSScrapArray<RE::BSScript::Variable>{ 1 };  // DogmeatRef = None
+				}, done);
+			}
+			const auto self = Papyrus::BoundObject(a_actor, "Actor", false, false);
+			if (!self) {
+				REX::WARN("Companions: {:08X} has no script object bound; can't recruit it again", a_actor->GetFormID());
+				return false;
+			}
+			return Papyrus::CallOn(self, SET_COMPANION, [](RE::BSScrapArray<RE::BSScript::Variable>& a_out) {
+				a_out = RE::BSScrapArray<RE::BSScript::Variable>{ 2 };
+				a_out[0] = true;  // SetCompanion
+				a_out[1] = true;  // FillCompanionAlias
+			}, done);
+		}
+
 		std::vector<DismissAnswer> TakeAnswers()
 		{
 			std::scoped_lock l{ answersLock };
@@ -355,7 +413,7 @@ namespace Companions
 				if (log) {
 					++followLines;
 					REX::INFO("Companions: follow check, our player in {}: our {} {:08X} ({}) is {} ({}), following={}, runs here={}", SpaceText(us), SlotName(held.slot), held.id,
-						NameOf(held.id), CompanionRules::AlongText(along), SpaceText(PlaceOf(actor)), FollowingNow(actor), NpcSync::RunsLocally(held.id));
+						LogNameOf(held.id), CompanionRules::AlongText(along), SpaceText(PlaceOf(actor)), FollowingNow(actor), NpcSync::RunsLocally(held.id));
 				}
 			}
 			for (const auto id : FriendsCompanions()) {
@@ -370,7 +428,7 @@ namespace Companions
 				if (log) {
 					++followLines;
 					REX::INFO("Companions: follow check, our player in {}: player {}'s companion {:08X} ({}) is here, {} us; its owner's stand-in is {} it ({}), following={}, runs here={}",
-						SpaceText(us), owner, id, NameOf(id), CompanionRules::AlongText(CompanionRules::AlongWith(us, place)), CompanionRules::AlongText(withOwner),
+						SpaceText(us), owner, id, LogNameOf(id), CompanionRules::AlongText(CompanionRules::AlongWith(us, place)), CompanionRules::AlongText(withOwner),
 						SpaceText(PlaceOfPlayer(owner)), FollowingNow(actor), NpcSync::RunsLocally(id));
 				}
 			}
@@ -414,22 +472,37 @@ namespace Companions
 		for (const auto& answer : TakeAnswers()) {
 			const auto        held = Aliased(quest, answer.slot == Slot::kDogmeat ? aliasIds.dogmeat : aliasIds.companion);
 			const std::string holds = held ? std::format("{:08X}", held->GetFormID()) : std::string{ "nothing" };
+			const auto        function = answer.restore ? RestoreCallName(answer.slot) : std::format("{}.{}", SCRIPT, DismissFunction(answer.slot));
 			if (!answer.ran) {
-				++dismissCallsCancelled;
-				REX::WARN("Companions: the VM cancelled {}.{} for {:08X} ({}); the {} alias holds {}", SCRIPT, DismissFunction(answer.slot), answer.id, NameOf(answer.id),
-					SlotName(answer.slot), holds);
+				++(answer.restore ? restoreCallsCancelled : dismissCallsCancelled);
+				REX::WARN("Companions: the VM cancelled {} for {:08X} ({}); the {} alias holds {}", function, answer.id, LogNameOf(answer.id), SlotName(answer.slot), holds);
 				continue;
 			}
-			++dismissCallsRan;
-			REX::INFO("Companions: the VM ran {}.{} for {:08X} ({}); the {} alias holds {}", SCRIPT, DismissFunction(answer.slot), answer.id, NameOf(answer.id), SlotName(answer.slot),
-				holds);
+			++(answer.restore ? restoreCallsRan : dismissCallsRan);
+			REX::INFO("Companions: the VM ran {} for {:08X} ({}); the {} alias holds {}", function, answer.id, LogNameOf(answer.id), SlotName(answer.slot), holds);
 		}
 		for (const auto& report : book.Look(HeldOrKept(quest), now, true)) {
-			REX::INFO("Companions: our {} {:08X} ({}); reported", report.recruited ? "aliases hold" : "aliases let go of", report.refId, NameOf(report.refId));
+			REX::INFO("Companions: our {} {:08X} ({}); reported", report.recruited ? "aliases hold" : "aliases let go of", report.refId, LogNameOf(report.refId));
 			outgoing.push_back(Protocol::Encode(report));
 		}
 		for (const auto id : book.GivenUp(now)) {
-			REX::WARN("Companions: {:08X} ({}) is still in our aliases after {} dismissals; left as it is", id, NameOf(id), CompanionRules::DISMISS_TRIES);
+			REX::WARN("Companions: {:08X} ({}) is still in our aliases after {} dismissals; left as it is", id, LogNameOf(id), CompanionRules::DISMISS_TRIES);
+		}
+		const bool aliasesEmpty = !Aliased(quest, aliasIds.companion) && !Aliased(quest, aliasIds.dogmeat);
+		const auto dropsBefore = book.RestoresDropped();
+		if (const auto due = book.DueRestore(now, aliasesEmpty)) {
+			const auto actor = LoadedActor(due->id);
+			if (!GameStop::Now() && actor && !Busy(actor) && Up(actor)) {
+				if (Restore(quest, actor, due->slot)) {
+					REX::INFO("Companions: {:08X} ({}) recruited again by {}: our recruit of {:08X} ({}) took its place and was refused", due->id, LogNameOf(due->id), RestoreCallName(due->slot),
+						due->refused, LogNameOf(due->refused));
+				} else {
+					++restoreCallsRefused;
+				}
+				book.Restoring();  // one try: a recruit that didn't take leaves the player as the refusal did, free to recruit them
+			}
+		} else if (book.RestoresDropped() != dropsBefore) {
+			REX::INFO("Companions: no companion recruited again after the refused recruit: {}", aliasesEmpty ? "the wait ran out, or it is another player's now" : "our aliases hold another");
 		}
 		if (const auto due = book.DueDismissal(now, WhereIsOwner)) {
 			const auto actor = LoadedActor(due->id);
@@ -443,7 +516,7 @@ namespace Companions
 			// An NPC the aliases hold but the game can't find counts as a try: the aliases say otherwise next look, or it is given up on.
 			if (actor && Dismiss(quest, actor, due->slot)) {
 				++dismissCallsQueued;
-				REX::INFO("Companions: dismissing {:08X} ({}) by {}.{} (try {} of {}): player {}'s companion, not ours", due->id, NameOf(due->id), SCRIPT, DismissFunction(due->slot),
+				REX::INFO("Companions: dismissing {:08X} ({}) by {}.{} (try {} of {}): player {}'s companion, not ours", due->id, LogNameOf(due->id), SCRIPT, DismissFunction(due->slot),
 					due->attempt, CompanionRules::DISMISS_TRIES, book.OwnerOf(due->id).value_or(0));
 			} else {
 				++dismissCallsRefused;
@@ -456,7 +529,7 @@ namespace Companions
 	{
 		const auto now = Clock::now();
 		const auto word = book.OnOwner(a_owner, NpcSync::LocalPlayer(), now);
-		const auto name = NameOf(a_owner.refId);
+		const auto name = LogNameOf(a_owner.refId);
 		switch (word.verdict) {
 		case CompanionRules::Verdict::kNone:
 			break;
@@ -545,8 +618,8 @@ namespace Companions
 
 	std::string Describe()
 	{
-		return book.Describe() + std::format(" callsQueued={} callsRan={} callsCancelled={} callsRefused={} unsettledLooks={} dismissalsWaiting={} followChecks={} oursAlong={} oursLeft={} friendsWithOwner={} friendsApart={}",
-			dismissCallsQueued, dismissCallsRan, dismissCallsCancelled, dismissCallsRefused, unsettledLooks, dismissalsWaiting, followChecks, oursAlong, oursLeft, friendsWithOwner, friendsApart);
+		return book.Describe() + std::format(" callsQueued={} callsRan={} callsCancelled={} callsRefused={} unsettledLooks={} dismissalsWaiting={} followChecks={} oursAlong={} oursLeft={} friendsWithOwner={} friendsApart={} restoreCalls={}/{}/{}",
+			dismissCallsQueued, dismissCallsRan, dismissCallsCancelled, dismissCallsRefused, unsettledLooks, dismissalsWaiting, followChecks, oursAlong, oursLeft, friendsWithOwner, friendsApart, restoreCallsRan, restoreCallsCancelled, restoreCallsRefused);
 	}
 
 	std::string List()

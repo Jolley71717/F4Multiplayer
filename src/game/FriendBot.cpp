@@ -309,10 +309,10 @@ namespace FriendBot
 		// either still calls it, or another plugin's hook of it when that plugin has both (ours then calls it).
 		bool HookAsk(const REL::ID& a_function, std::size_t a_call, const char* a_what)
 		{
-			const auto                            site = a_function.address() + a_call;
+			const auto                            site = HookChain::Site(a_function.id(), a_call, UNDER_AI_CONTROL.address());
 			const auto                            found = HookChain::AtCall(site, UNDER_AI_CONTROL.address());
-			const std::array<HookChain::Found, 2> both{ HookChain::AtCall(IS_SAVING_ALLOWED.address() + SAVE_ASKS, UNDER_AI_CONTROL.address()),
-				HookChain::AtCall(PIPBOY_KEY.address() + PIPBOY_ASKS, UNDER_AI_CONTROL.address()) };
+			const std::array<HookChain::Found, 2> both{ HookChain::AtCall(HookChain::Site(IS_SAVING_ALLOWED.id(), SAVE_ASKS, UNDER_AI_CONTROL.address()), UNDER_AI_CONTROL.address()),
+				HookChain::AtCall(HookChain::Site(PIPBOY_KEY.id(), PIPBOY_ASKS, UNDER_AI_CONTROL.address()), UNDER_AI_CONTROL.address()) };
 			const auto                            pick = originalUnderAI ? std::optional<std::uintptr_t>{ underAIFunction } : HookChain::Pick(both, UNDER_AI_CONTROL.address());
 			if (!HookChain::Joins(found, pick)) {
 				REX::WARN("FriendBot: {} does not ask GetUnderAIControl where 1.11.240 does (another plugin's patch?); left as it is", a_what);
@@ -536,7 +536,7 @@ namespace FriendBot
 				REL::GetTrampoline().free_size());
 			return;
 		}
-		saveReturn = IS_SAVING_ALLOWED.address() + SAVE_ASKS + 5;
+		saveReturn = HookChain::Site(IS_SAVING_ALLOWED.id(), SAVE_ASKS, UNDER_AI_CONTROL.address()) + 5;
 		const bool save = HookAsk(IS_SAVING_ALLOWED, SAVE_ASKS, "the save check");
 		const bool pipboy = HookAsk(PIPBOY_KEY, PIPBOY_ASKS, "the Pip-Boy key");
 		installed = save || pipboy;

@@ -12,6 +12,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
 #include <thread>
 
@@ -33,6 +34,7 @@ namespace
 	constexpr std::uint32_t NPC = 0x0001F001;      // a plugin's reference
 	constexpr std::uint32_t FRAME = 0x0019DED9;    // a power armor frame's base (furniture)
 	constexpr std::uint32_t OTHER_FRAME = 0x0019DEDA;
+	constexpr std::uint32_t HANDLE = 0x00100007;  // the handle of whichever reference of ours a test shares
 
 	Protocol::Spawn Raider(std::uint32_t a_id, float a_x = 1000.0f)
 	{
@@ -245,9 +247,9 @@ TEST("spawns: a newcomer places the spawns already shared before it hears who ru
 
 	JoinAs(f, 2, "Bob");
 	const auto packets = Received(f, 2);
-	const auto spawned = std::ranges::find_if(packets, [](const auto& a_packet) { return a_packet[0] == Type(MT::kSpawned); });
+	const auto spawned = std::ranges::find_if(packets, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kSpawned; });
 	const auto owners = std::ranges::find_if(packets, [&](const auto& a_packet) {
-		const auto decoded = a_packet[0] == Type(MT::kActorOwners) ? Protocol::DecodeOwners(a_packet) : std::nullopt;
+		const auto decoded = Protocol::PeekType(a_packet) == MT::kActorOwners ? Protocol::DecodeOwners(a_packet) : std::nullopt;
 		return decoded && HasOwner(*decoded, SPAWN, alice);
 	});
 	REQUIRE(spawned != packets.end());
@@ -281,8 +283,8 @@ TEST("spawns: a late joiner is told the health of a hurt spawn another game runs
 
 	JoinAs(f, 3, "Carol");
 	const auto packets = Received(f, 3);
-	const auto spawned = std::ranges::find_if(packets, [](const auto& a_packet) { return a_packet[0] == Type(MT::kSpawned); });
-	const auto health = std::ranges::find_if(packets, [](const auto& a_packet) { return a_packet[0] == Type(MT::kActorHealth); });
+	const auto spawned = std::ranges::find_if(packets, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kSpawned; });
+	const auto health = std::ranges::find_if(packets, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kActorHealth; });
 	REQUIRE(spawned != packets.end());
 	REQUIRE(health != packets.end());
 	// The world state's healths come just ahead of the spawns: the joiner's game holds the health of a spawn it has not
@@ -560,39 +562,39 @@ TEST("spawns: our book asks once, again when unanswered, and waits after a refus
 	constexpr std::uint32_t LOCAL = 0xFF000ABC;
 	constexpr std::uint32_t US = 1, FRIEND = 2;
 
-	const auto first = ours.Offer(LOCAL, T0, isTaken);
+	const auto first = ours.Offer(LOCAL, HANDLE, T0, isTaken);
 	REQUIRE(first);
 	CHECK(*first == LOCAL);
-	CHECK(!ours.Offer(LOCAL, T0 + 1s, isTaken));
+	CHECK(!ours.Offer(LOCAL, HANDLE, T0 + 1s, isTaken));
 	CHECK(ours.IdOf(LOCAL) == 0);  // not granted yet
-	CHECK(ours.Offer(LOCAL, T0 + SpawnBook::Ours::ANSWER_WAIT, isTaken) == first);  // never answered: asked again
+	CHECK(ours.Offer(LOCAL, HANDLE, T0 + SpawnBook::Ours::ANSWER_WAIT, isTaken) == first);  // never answered: asked again
 
 	// Refused for a friend's spawn under that id: another id, after a wait.
 	CHECK(ours.Answered(LOCAL, FRIEND, US, T0 + 6s));
 	CHECK(!ours.Holds(LOCAL));
-	CHECK(!ours.Offer(LOCAL, T0 + 7s, isTaken));
-	const auto second = ours.Offer(LOCAL, T0 + 6s + SpawnBook::Ours::REFUSED_WAIT, isTaken);
+	CHECK(!ours.Offer(LOCAL, HANDLE, T0 + 7s, isTaken));
+	const auto second = ours.Offer(LOCAL, HANDLE, T0 + 6s + SpawnBook::Ours::REFUSED_WAIT, isTaken);
 	REQUIRE(second);
 	CHECK(*second != LOCAL);
 	CHECK(ours.Answered(*second, US, US, T0 + 20s));
 	CHECK(ours.IdOf(LOCAL) == *second);
 	CHECK(ours.LocalOf(*second) == LOCAL);
-	CHECK(!ours.Offer(LOCAL, T0 + 60s, isTaken));  // granted: nothing more to ask
+	CHECK(!ours.Offer(LOCAL, HANDLE, T0 + 60s, isTaken));  // granted: nothing more to ask
 
 	// An id a friend's game shares is never asked for.
 	constexpr std::uint32_t OTHER = 0xFF000DEF;
 	taken.insert(OTHER);
-	const auto third = ours.Offer(OTHER, T0, isTaken);
+	const auto third = ours.Offer(OTHER, HANDLE, T0, isTaken);
 	REQUIRE(third);
 	CHECK(*third != OTHER);
 	CHECK(!ours.Answered(SPAWN2, US, US, T0));  // never ours
 
 	// No more than our share at once.
 	SpawnBook::Ours full;
-	for (std::uint32_t i = 0; i < SpawnBook::Ours::MAX; ++i) {
-		CHECK(full.Offer(0xFF010000 + i, T0, isTaken));
+	for (std::uint32_t i = 0; i < Protocol::MAX_SPAWNS_PER_PLAYER; ++i) {
+		CHECK(full.Offer(0xFF010000 + i, HANDLE, T0, isTaken));
 	}
-	CHECK(!full.Offer(0xFF020000, T0, isTaken));
+	CHECK(!full.Offer(0xFF020000, HANDLE, T0, isTaken));
 }
 
 TEST("spawns: a copy is placed near us beside its owner, and goes when we leave it or its owner lets it go")
@@ -1149,16 +1151,16 @@ TEST("spawns: two games share an ambush through the server, and the joiner's kil
 	constexpr std::uint32_t BOB_RAIDER = 0xFF0013ED;   // a raider Bob's game made on its own: the number Alice's has there
 	const auto deliver = [&](PeerId a_peer, SpawnBook::Ours& a_ours, SpawnBook::Theirs& a_theirs, std::uint32_t a_us) {
 		for (const auto& packet : Received(f, a_peer)) {
-			if (packet[0] == Type(MT::kSpawned)) {
+			if (Protocol::PeekType(packet) == MT::kSpawned) {
 				a_theirs.Add(*Protocol::DecodeSpawn(packet), a_us);
-			} else if (packet[0] == Type(MT::kActorOwners)) {
+			} else if (Protocol::PeekType(packet) == MT::kActorOwners) {
 				const auto owners = Protocol::DecodeOwners(packet);  // named: the loop's range must outlive the loop
 				for (const auto& owner : *owners) {
 					if (!a_ours.Answered(owner.refId, owner.playerId, a_us, T0) && owner.playerId == 0) {
 						a_theirs.Gone(owner.refId);
 					}
 				}
-			} else if (packet[0] == Type(MT::kActorDied)) {
+			} else if (Protocol::PeekType(packet) == MT::kActorDied) {
 				const auto death = *Protocol::DecodeActorDeath(packet);
 				if (a_theirs.Knows(death.refId)) {
 					a_theirs.Died(death.refId);
@@ -1170,7 +1172,7 @@ TEST("spawns: two games share an ambush through the server, and the joiner's kil
 	};
 
 	// Alice's game made a raider: shared under its own id.
-	const auto id = aliceOurs.Offer(RAIDER_HERE, T0, [&](std::uint32_t a_id) { return aliceTheirs.Knows(a_id); });
+	const auto id = aliceOurs.Offer(RAIDER_HERE, HANDLE, T0, [&](std::uint32_t a_id) { return aliceTheirs.Knows(a_id); });
 	REQUIRE(id);
 	auto raider = Raider(*id);
 	f.fake->Deliver(1, Report(raider));
@@ -1185,7 +1187,7 @@ TEST("spawns: two games share an ambush through the server, and the joiner's kil
 	CHECK(bobTheirs.IdOf(COPY) == *id);
 
 	// Bob's game made one of its own, with the number Alice's spawn has: it asks for another id.
-	const auto bobId = bobOurs.Offer(BOB_RAIDER, T0, [&](std::uint32_t a_id) { return bobTheirs.Knows(a_id); });
+	const auto bobId = bobOurs.Offer(BOB_RAIDER, HANDLE, T0, [&](std::uint32_t a_id) { return bobTheirs.Knows(a_id); });
 	REQUIRE(bobId);
 	CHECK(*bobId != *id);
 	f.fake->Deliver(2, Report(Raider(*bobId)));
@@ -1537,7 +1539,7 @@ TEST("spawns: a frame one game made goes through the server as a spawn: a joiner
 	};
 
 	// Alice's game shares her suit, parked at her station, before Bob joins.
-	const auto id = aliceOurs.Offer(SUIT_HERE, T0, taken);
+	const auto id = aliceOurs.Offer(SUIT_HERE, HANDLE, T0, taken);
 	REQUIRE(id);
 	CHECK(aliceOurs.Shares(SUIT_HERE));
 	f.fake->Deliver(1, Report({ 0, *id, FRAME, 0, WORLD, 1000.0f, 2000.0f, 100.0f, 0.5f }));
@@ -1585,8 +1587,8 @@ TEST("spawns: a frame one game made goes through the server as a spawn: a joiner
 	// Out of it, somewhere else: once her book's wait is over it is shared again, under the same id, where it stands now.
 	answers(T0 + 1s);
 	CHECK(!aliceOurs.Holds(*id));
-	CHECK(!aliceOurs.Offer(SUIT_HERE, T0 + 2s, taken));
-	const auto again = aliceOurs.Offer(SUIT_HERE, T0 + 1s + SpawnBook::Ours::REFUSED_WAIT, taken);
+	CHECK(!aliceOurs.Offer(SUIT_HERE, HANDLE, T0 + 2s, taken));
+	const auto again = aliceOurs.Offer(SUIT_HERE, HANDLE, T0 + 1s + SpawnBook::Ours::REFUSED_WAIT, taken);
 	REQUIRE(again);
 	CHECK(*again == *id);
 	f.fake->Deliver(1, Report({ 0, *again, FRAME, 0, WORLD, 1300.0f, 2000.0f, 100.0f, 1.0f }));
@@ -1654,6 +1656,276 @@ TEST("spawns: one of our own stands for a friend's spawn only as the same encoun
 	CHECK(!SpawnBook::StandsFor(0, LVL_RAIDER, GUNNER, 0));
 }
 
+// A friend's vertibird is shared as a plain spawn once it fights, and each game placed a copy of the other's quest bird
+// beside its own (GitHub #692); at the Prydwen that copy parked 15 units from ours and E got nobody off (#693). The rig's
+// numbers (2026-11-29): the two birds 265 to 2052 units apart in flight, 15 on the pad.
+namespace
+{
+	constexpr std::uint32_t BIRD = 0x00109488;  // the quest bird's base, as both games shared it
+
+	Protocol::Spawn Bird(std::uint32_t a_id, float a_x = 1000.0f)
+	{
+		Protocol::Spawn spawn{ 0, a_id, BIRD, 0, WORLD, a_x, 2000.0f, 100.0f, 0.5f };
+		spawn.playerId = 1;
+		return spawn;
+	}
+
+	Facts WithVehicle(Facts a_facts, SpawnBook::VehicleFacts a_vehicle)
+	{
+		a_facts.vehicle = a_vehicle;
+		return a_facts;
+	}
+}
+
+TEST("spawns: the clearance a vehicle's copy keeps is two vertibirds' half-diagonals and room to get off, written out")
+{
+	CHECK(SpawnBook::VEHICLE_SAME_RIDE == 4096.0f);
+	CHECK(SpawnBook::VEHICLE_CLEARANCE == 1772.0f);  // 822 + 822 + 128
+	CHECK(SpawnBook::VEHICLE_MARGIN == 256.0f);
+}
+
+TEST("spawns: a friend's vertibird gets no copy beside the one our player rides that stands for it, and a placed one goes (#692)")
+{
+	using Why = SpawnBook::Theirs::Why;
+	SpawnBook::Theirs       theirs;
+	constexpr std::uint32_t THEIRS = 0xFF001150;  // the VM's bird, as the host's game heard of it
+	constexpr std::uint32_t COPY = 0xFF001383;    // the host's copy of it on the rig
+	REQUIRE(theirs.Add(Bird(THEIRS), 2));
+
+	// Nothing said of vehicles: placed as any spawn.
+	CHECK(theirs.Decide(THEIRS, Near(), T0) == Act::kPlace);
+
+	// Our player rides our own bird of that quest, 2052 units behind theirs (the farthest the rig saw): no copy.
+	const auto flying = WithVehicle(Near(), { .vehicle = true, .ourRide = 2052.0f });
+	CHECK(theirs.WhyNotPlaced(THEIRS, flying, T0) == Why::kOurRide);
+	CHECK(theirs.Decide(THEIRS, flying, T0) == Act::kNone);
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Near(), { .vehicle = true, .ourRide = 265.0f }), T0) == Act::kNone);
+	// Just past 4096, inside the margin: still none (it would be placed and go again a moment later).
+	CHECK(theirs.WhyNotPlaced(THEIRS, WithVehicle(Near(), { .vehicle = true, .ourRide = 4200.0f }), T0) == Why::kOurRide);
+	// Past 4096 + 256: another flight, placed as ever.
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Near(), { .vehicle = true, .ourRide = 4400.0f }), T0) == Act::kPlace);
+	// Our player rides nothing that stands for it (on foot, or another base: ourRide unknown): placed.
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Near(), { .vehicle = true }), T0) == Act::kPlace);
+	// Not a vehicle (a raider beside us as we fly): these rules never touch it.
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Near(), { .vehicle = false, .ourRide = 265.0f, .nearest = 15.0f }), T0) == Act::kPlace);
+	CHECK(SpawnBook::Theirs::WhyName(Why::kOurRide) != SpawnBook::Theirs::WhyName(Why::kUnknown));
+
+	// Placed before our player got on (or before the bird was shared, as it is once it fights): it goes once we ride ours.
+	theirs.Placed(THEIRS, COPY, T0);
+	CHECK(theirs.Decide(THEIRS, Placed(1100.0f), T0) == Act::kNone);
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .ourRide = 2052.0f }), T0) == Act::kDiscard);
+	// In the margin a placed one stays: only nearer than 4096 takes it.
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .ourRide = 4200.0f }), T0) == Act::kNone);
+	// Never from under our player, who rides that copy.
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .ridden = true, .ourRide = 265.0f, .nearest = 15.0f }), T0) == Act::kNone);
+	// Not a vehicle: a placed raider stays beside us whatever stands there (oursThere's rule).
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = false, .ourRide = 265.0f, .nearest = 15.0f }), T0) == Act::kNone);
+}
+
+TEST("spawns: a vehicle's copy is never placed on or beside another vehicle, and one that comes there goes (#693)")
+{
+	using Why = SpawnBook::Theirs::Why;
+	SpawnBook::Theirs       theirs;
+	constexpr std::uint32_t THEIRS = 0xFF001150;
+	constexpr std::uint32_t COPY = 0xFF002158;  // the copy the rig found parked on our pad
+	REQUIRE(theirs.Add(Bird(THEIRS), 2));
+
+	// Docked at the Prydwen, both players off: ours on the pad, theirs 15 units off. No copy.
+	const auto docked = WithVehicle(Near(), { .vehicle = true, .nearest = 15.0f });
+	CHECK(theirs.WhyNotPlaced(THEIRS, docked, T0) == Why::kInTheWay);
+	CHECK(theirs.Decide(THEIRS, docked, T0) == Act::kNone);
+	CHECK(SpawnBook::Theirs::WhyName(Why::kInTheWay) != SpawnBook::Theirs::WhyName(Why::kUnknown));
+	// Our ride's rule comes first when both hold.
+	CHECK(theirs.WhyNotPlaced(THEIRS, WithVehicle(Near(), { .vehicle = true, .ourRide = 15.0f, .nearest = 15.0f }), T0) == Why::kOurRide);
+	// 1800 units off: clear of the bird, but inside the margin, so not placed yet.
+	CHECK(theirs.WhyNotPlaced(THEIRS, WithVehicle(Near(), { .vehicle = true, .nearest = 1800.0f }), T0) == Why::kInTheWay);
+	// 2100 units off, past 1772 + 256: placed.
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Near(), { .vehicle = true, .nearest = 2100.0f }), T0) == Act::kPlace);
+
+	// Placed in flight, it lands on our pad (the friend's game docks its bird where ours stands): it goes.
+	theirs.Placed(THEIRS, COPY, T0);
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .nearest = 2100.0f }), T0) == Act::kNone);
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .nearest = 1800.0f }), T0) == Act::kNone);  // the margin: it stays
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .nearest = 1700.0f }), T0) == Act::kDiscard);
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .nearest = 15.0f }), T0) == Act::kDiscard);
+	// Once gone, it is not placed again while ours stands there.
+	theirs.Unplaced(THEIRS);
+	CHECK(theirs.Decide(THEIRS, docked, T0) == Act::kNone);
+}
+
+TEST("spawns: which other vehicles a vehicle's copy keeps clear of: ours always, another friend's copy only once placed, and of two placed the later id yields")
+{
+	using SpawnBook::VehicleCounts;
+	constexpr std::uint32_t A = 0xFF001150, B = 0xFF001165;
+	// One of our own game's: for a copy about to be placed and for a placed one.
+	CHECK(VehicleCounts(true, false, 0, A, false));
+	CHECK(VehicleCounts(true, false, 0, A, true));
+	// Another friend's spawn with no copy here stands nowhere in our game.
+	CHECK(!VehicleCounts(false, false, B, A, false));
+	// Another friend's copy placed: none placed beside it.
+	CHECK(VehicleCounts(false, true, B, A, false));
+	CHECK(VehicleCounts(false, true, A, B, false));
+	// Two placed copies that drift together: the one under the higher id goes, in every game, and the other stays.
+	CHECK(VehicleCounts(false, true, A, B, true));
+	CHECK(!VehicleCounts(false, true, B, A, true));
+	// Never itself.
+	CHECK(!VehicleCounts(false, true, A, A, false));
+	CHECK(!VehicleCounts(false, true, A, A, true));
+	// A dead one, ours or a copy (a bird shot down on the pad): a wreck, which holds back no living friend's bird.
+	CHECK(!VehicleCounts(true, false, 0, A, false, true));
+	CHECK(!VehicleCounts(true, false, 0, A, true, true));
+	CHECK(!VehicleCounts(false, true, A, B, false, true));
+	CHECK(!VehicleCounts(false, true, A, B, true, true));
+	// Alive, as above.
+	CHECK(VehicleCounts(true, false, 0, A, false, false));
+	// Another bird of the same friend, beside it in their own game too (1482 units on the rig): neither keeps the other away.
+	for (const bool placed : { false, true }) {
+		CHECK(!VehicleCounts(false, true, B, A, placed, false, true));
+		CHECK(!VehicleCounts(false, true, A, B, placed, false, true));
+		CHECK(VehicleCounts(true, false, 0, A, placed, false, true));  // ours counts whatever is said of its owner
+	}
+}
+
+TEST("spawns: a vehicle's copy a friend's stand-in rides is never taken, even beside one of our own birds")
+{
+	SpawnBook::Theirs       theirs;
+	constexpr std::uint32_t THEIRS = 0xFF001150;
+	constexpr std::uint32_t COPY = 0xFF001383;
+	REQUIRE(theirs.Add(Bird(THEIRS), 2));
+	theirs.Placed(THEIRS, COPY, T0);
+	// A quest flight with an escort bird of ours 900 units off: a copy nobody rides goes.
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .nearest = 900.0f }), T0) == Act::kDiscard);
+	// The friend's stand-in sits in our copy of their bird (ridden: Rides::Holds): it stays, under it.
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .ridden = true, .nearest = 900.0f }), T0) == Act::kNone);
+	// So with our own ride beside it too.
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .ridden = true, .ourRide = 300.0f, .nearest = 15.0f }), T0) == Act::kNone);
+	// Its stand-in out of it: the copy goes.
+	CHECK(theirs.Decide(THEIRS, WithVehicle(Placed(1100.0f), { .vehicle = true, .ridden = false, .ourRide = 300.0f }), T0) == Act::kDiscard);
+}
+
+TEST("spawns: a vehicle's rules never take a copy that would still be placed, and touch nothing but vehicles")
+{
+	using SpawnBook::VehicleKeep;
+	using SpawnBook::VehicleWhy;
+	const std::array<std::optional<float>, 9> offs{ std::nullopt, 0.0f, 15.0f, 1771.0f, 1772.0f, 2027.0f, 2028.0f, 4095.0f, 4096.0f };
+	const std::array<std::optional<float>, 5> rides{ std::nullopt, 265.0f, 4095.0f, 4351.0f, 4352.0f };
+	for (const bool vehicle : { false, true }) {
+		for (const bool ridden : { false, true }) {
+			for (const auto& ride : rides) {
+				for (const auto& off : offs) {
+					const SpawnBook::VehicleFacts facts{ .vehicle = vehicle, .ridden = ridden, .ourRide = ride, .nearest = off };
+					const auto placed = VehicleWhy(facts, true);
+					const auto unplaced = VehicleWhy(facts, false);
+					if (!vehicle) {
+						CHECK(placed == VehicleKeep::kFree);
+						CHECK(unplaced == VehicleKeep::kFree);
+					}
+					// A copy that goes is one that would not be placed again at once (no place-and-delete loop).
+					if (placed != VehicleKeep::kFree) {
+						CHECK(unplaced != VehicleKeep::kFree);
+					}
+					// Our player in it: never taken.
+					if (ridden) {
+						CHECK(placed == VehicleKeep::kFree);
+					}
+				}
+			}
+		}
+	}
+	// The edges, by hand.
+	CHECK(VehicleWhy({ .vehicle = true, .nearest = 1771.0f }, true) == VehicleKeep::kInTheWay);
+	CHECK(VehicleWhy({ .vehicle = true, .nearest = 1772.0f }, true) == VehicleKeep::kFree);
+	CHECK(VehicleWhy({ .vehicle = true, .nearest = 2027.0f }, false) == VehicleKeep::kInTheWay);
+	CHECK(VehicleWhy({ .vehicle = true, .nearest = 2028.0f }, false) == VehicleKeep::kFree);
+	CHECK(VehicleWhy({ .vehicle = true, .ourRide = 4095.0f }, true) == VehicleKeep::kOurRide);
+	CHECK(VehicleWhy({ .vehicle = true, .ourRide = 4096.0f }, true) == VehicleKeep::kFree);
+	CHECK(VehicleWhy({ .vehicle = true, .ourRide = 4351.0f }, false) == VehicleKeep::kOurRide);
+	CHECK(VehicleWhy({ .vehicle = true, .ourRide = 4352.0f }, false) == VehicleKeep::kFree);
+}
+
+namespace
+{
+	// Spawns' look at a friend's bird, a_looks times, as the rig ran it (2026-11-29): once the owner's roll is in, the base
+	// our copy is placed from is a leveled list and shows no vehicle; the spawn's own base shows one (a_spawnBase) or not
+	// (a mod's bird spawned from a list); our placed copy always does. Each look places or takes away as Decide says, our
+	// player riding our own bird a_ourRide(look) units from theirs. a_remember false is the old look: no VehicleKind.
+	struct Churn
+	{
+		int placed = 0, gone = 0;
+		bool there = false;
+	};
+
+	template <class Ride>
+	Churn LookAtBird(int a_looks, bool a_spawnBase, bool a_remember, Ride a_ourRide)
+	{
+		SpawnBook::Theirs       theirs;
+		constexpr std::uint32_t THEIRS = 0xFF001150;
+		REQUIRE(theirs.Add(Bird(THEIRS), 2));
+		SpawnBook::VehicleKind kind;
+		Churn                  out;
+		for (int look = 0; look < a_looks; ++look) {
+			const bool vehicle = a_remember ? kind.Saw(a_spawnBase, false, out.there) : (a_spawnBase || out.there);
+			const auto facts = WithVehicle(out.there ? Placed(1100.0f) : Near(), { .vehicle = vehicle, .ourRide = a_ourRide(look) });
+			switch (theirs.Decide(THEIRS, facts, T0)) {
+			case Act::kPlace:
+				theirs.Placed(THEIRS, 0xFF002000 + static_cast<std::uint32_t>(look), T0);
+				out.there = true;
+				++out.placed;
+				break;
+			case Act::kDiscard:
+				theirs.Unplaced(THEIRS);
+				out.there = false;
+				++out.gone;
+				break;
+			default:
+				break;
+			}
+		}
+		return out;
+	}
+}
+
+TEST("spawns: a vehicle's copy taken away is never placed again while the reason holds, whatever base it is placed from (#692 rig)")
+{
+	const auto flying = [](int) -> std::optional<float> { return 1600.0f; };  // the rig's distances in flight: 1200 to 1900
+	// The old look, as the rig saw it: the bird is a vehicle only while it has a copy, so it is placed and taken in turn.
+	const auto old = LookAtBird(200, false, false, flying);
+	CHECK(old.placed == 100);
+	CHECK(old.gone == 100);
+	// Remembered: the spawn's own base shows a vehicle (the quest bird): never placed at all.
+	const auto quest = LookAtBird(200, true, true, flying);
+	CHECK(quest.placed == 0);
+	CHECK(quest.gone == 0);
+	// Nothing but the copy shows it: placed once, taken once, and never again.
+	const auto listed = LookAtBird(200, false, true, flying);
+	CHECK(listed.placed == 1);
+	CHECK(listed.gone == 1);
+	CHECK(!listed.there);
+	// The reason ends (our player's bird 5000 units off from look 100: another flight): placed once more, and kept.
+	const auto parted = LookAtBird(200, false, true, [](int a_look) -> std::optional<float> { return a_look < 100 ? 1600.0f : 5000.0f; });
+	CHECK(parted.placed == 2);
+	CHECK(parted.gone == 1);
+	CHECK(parted.there);
+	// Our player gets off (no ride that stands for it): placed, and kept.
+	const auto off = LookAtBird(200, true, true, [](int a_look) -> std::optional<float> { return a_look < 100 ? std::optional<float>{ 1600.0f } : std::nullopt; });
+	CHECK(off.placed == 1);
+	CHECK(off.gone == 0);
+}
+
+TEST("spawns: a spawn seen as a vehicle once stays one while it lasts")
+{
+	SpawnBook::VehicleKind kind;
+	CHECK(!kind.Known());
+	CHECK(!kind.Saw(false, false, false));
+	CHECK(kind.Saw(false, false, true));  // its copy showed it
+	CHECK(kind.Saw(false, false, false));  // the copy gone, the leveled base showing nothing: still one
+	CHECK(kind.Known());
+	SpawnBook::VehicleKind byBase;
+	CHECK(byBase.Saw(true, false, false));
+	SpawnBook::VehicleKind byPlaceBase;
+	CHECK(byPlaceBase.Saw(false, true, false));
+}
+
 TEST("spawns: two games that rolled one encounter each share their raiders through the server, and neither places a copy on top of its own")
 {
 	using Why = SpawnBook::Theirs::Why;
@@ -1668,16 +1940,16 @@ TEST("spawns: two games that rolled one encounter each share their raiders throu
 	constexpr std::uint32_t BOB_RAIDER = 0xFF0014A2;    // the same encounter's raider in Bob's game, at the same marker
 	const auto deliver = [&](PeerId a_peer, SpawnBook::Ours& a_ours, SpawnBook::Theirs& a_theirs, std::uint32_t a_us) {
 		for (const auto& packet : Received(f, a_peer)) {
-			if (packet[0] == Type(MT::kSpawned)) {
+			if (Protocol::PeekType(packet) == MT::kSpawned) {
 				a_theirs.Add(*Protocol::DecodeSpawn(packet), a_us);
-			} else if (packet[0] == Type(MT::kActorOwners)) {
+			} else if (Protocol::PeekType(packet) == MT::kActorOwners) {
 				const auto owners = Protocol::DecodeOwners(packet);
 				for (const auto& owner : *owners) {
 					if (!a_ours.Answered(owner.refId, owner.playerId, a_us, T0) && owner.playerId == 0) {
 						a_theirs.Gone(owner.refId);
 					}
 				}
-			} else if (packet[0] == Type(MT::kActorDied)) {
+			} else if (Protocol::PeekType(packet) == MT::kActorDied) {
 				const auto death = *Protocol::DecodeActorDeath(packet);
 				if (a_theirs.Knows(death.refId)) {
 					a_theirs.Died(death.refId);
@@ -1687,8 +1959,8 @@ TEST("spawns: two games that rolled one encounter each share their raiders throu
 	};
 
 	// Both games cross the trigger: each shares its raider, standing at the marker.
-	const auto aliceId = aliceOurs.Offer(ALICE_RAIDER, T0, [&](std::uint32_t a_id) { return aliceTheirs.Knows(a_id); });
-	const auto bobId = bobOurs.Offer(BOB_RAIDER, T0, [&](std::uint32_t a_id) { return bobTheirs.Knows(a_id); });
+	const auto aliceId = aliceOurs.Offer(ALICE_RAIDER, HANDLE, T0, [&](std::uint32_t a_id) { return aliceTheirs.Knows(a_id); });
+	const auto bobId = bobOurs.Offer(BOB_RAIDER, HANDLE, T0, [&](std::uint32_t a_id) { return bobTheirs.Knows(a_id); });
 	REQUIRE(aliceId && bobId);
 	f.fake->Deliver(1, Report(Raider(*aliceId)));
 	f.fake->Deliver(2, Report(Raider(*bobId)));

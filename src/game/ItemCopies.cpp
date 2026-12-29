@@ -14,6 +14,13 @@ namespace ItemCopies
 		return RE::TESForm::GetFormByID<RE::BGSMod::Attachment::Mod>(a_mod) != nullptr;
 	}
 
+	bool Featured(const RE::TESForm* a_form)
+	{
+		constexpr std::uint32_t FEATURED_ITEM_KEYWORD = 0x001B3FAC;  // bobbleheads and magazines
+		const auto              keywords = a_form ? a_form->As<RE::BGSKeywordForm>() : nullptr;
+		return keywords && keywords->HasKeywordID(FEATURED_ITEM_KEYWORD);
+	}
+
 	LootScope::Item KindOf(const RE::TESForm* a_form)
 	{
 		using Item = LootScope::Item;

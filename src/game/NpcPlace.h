@@ -179,15 +179,18 @@ namespace NpcPlace
 	// own AI: let go, every settler near our player set off on a walk of its own after 3 s of the owner's Pip-Boy, and
 	// jumped back to where the owner's game had it when the menu closed. The ones a friend's game can take on are handed
 	// over by the owner's game after 5 s of the menu anyway (PauseHandOff); the ones it keeps (its companion, one it
-	// fought lately, a spawn of its own) are held for the menu, up to HELD_FOR of silence, since a status can go stale
-	// (their game hung, their connection gone: the server's release ends the mirror either way); past that, or with no
-	// such status (a load, a bad connection), it is let go as before (kRelease).
+	// fought lately, a spawn of its own) are held for as long as the menu stays open. A game in a menu still sends its
+	// status every 2 s (Party's STATUS_INTERVAL), so the hold lasts while those keep coming and ends once none has come
+	// for STATUS_STALE, which is how a game that hung in its menu shows. A left connection ends the mirror through the
+	// server's release anyway. With no such status (a load, a bad connection), it is let go as before (kRelease).
+	// The hold once ended after a minute whatever the status said. A companion then set off on its own AI while its
+	// owner sat in the pause menu, and jumped back across the map when they came out (rig, 3161 units after 100 s).
 	//
 	// Not in a fight (a_inFight: our player hit it lately, it fights our player, or it is in combat here): a held copy
 	// can't fight back, and an enemy standing still beside our player for as long as its owner reads the Pip-Boy is worse
 	// than one that fights on its own AI here and jumps a little when the owner comes back. Our hits on it meanwhile are
 	// dealt in the owner's game once it runs again, as any non-runner's are.
-	constexpr std::chrono::steady_clock::duration HELD_FOR = std::chrono::seconds{ 60 };
+	constexpr std::chrono::steady_clock::duration STATUS_STALE = std::chrono::seconds{ 8 };  // 4 statuses missed, as TalkOwner::STALE
 
 	// A held copy stays held this long after its owner's status stops naming the menu. The status ("menu closed") and
 	// the NPC states are separate messages: when the status lands first, the copy is still silent for a moment while its
@@ -202,12 +205,12 @@ namespace NpcPlace
 	};
 
 	// a_sinceStopped: for a copy held now, the time since its owner was last seen stopped by a menu while it was held;
-	// none for a copy not held.
+	// none for a copy not held. a_statusAge: the time since the owner's latest status came, whatever it said.
 	constexpr Silent WhileSilent(bool a_ownerStopped, std::optional<std::chrono::steady_clock::duration> a_sinceStopped, bool a_inFight,
-		std::chrono::steady_clock::duration a_age)
+		std::chrono::steady_clock::duration a_statusAge)
 	{
 		const bool stopped = a_ownerStopped || (a_sinceStopped && *a_sinceStopped <= RESUME_GRACE);
-		return stopped && !a_inFight && a_age <= HELD_FOR ? Silent::kHold : Silent::kRelease;
+		return stopped && !a_inFight && a_statusAge <= STATUS_STALE ? Silent::kHold : Silent::kRelease;
 	}
 
 	constexpr const char* LostName(Lost a_lost)

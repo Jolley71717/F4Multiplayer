@@ -24,6 +24,10 @@ if (-not (Test-Path $ini)) {
 $lang = Join-Path $plugins 'F4Multiplayer\lang'
 New-Item -ItemType Directory -Force $lang | Out-Null
 Copy-Item (Join-Path $root 'dist\lang\*.txt') $lang -Force
+# Our co-op rules for quest mods (docs\COOP-RULES.md): the build's too.
+$rules = Join-Path $plugins 'F4Multiplayer\CoopRules'
+New-Item -ItemType Directory -Force $rules | Out-Null
+Copy-Item (Join-Path $root 'dist\CoopRules\*.txt') $rules -Force
 Copy-Item (Join-Path $root 'dist\about.txt') (Join-Path $plugins 'F4Multiplayer') -Force
 # This version's release notes, for the About page's link, if it has them yet.
 $version = (Select-String -Path (Join-Path $root 'xmake.lua') -Pattern 'set_version\("([^"]+)"\)').Matches[0].Groups[1].Value

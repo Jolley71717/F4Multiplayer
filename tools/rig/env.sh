@@ -97,7 +97,55 @@ vm_reach_once() {
 	touch "$st"; vm_reach >&2; i=$?; rmdir "$lk"; return $i
 }
 # place <who> <x> <y> <z> <angle>: console placement (allowed by the rig rules when said; never used to stand in for movement)
-place() { local w=$1; dc "$w" "console player.setpos x $2" >/dev/null; dc "$w" "console player.setpos y $3" >/dev/null; dc "$w" "console player.setpos z $4" >/dev/null; dc "$w" "console player.setangle z $5" >/dev/null; dc "$w" "console player.setangle x 0" >/dev/null; }
+# A far jump goes one axis at a time, each given its load: a second jump sent while the first one's cells still loaded crashed the
+# game on its own grass thread (AddCellGrass, +33AC17, 2026-12-23). So the next jump goes out only after a position was read again.
+# The game can also put the old position back as it loads (both gates of 2026-12-23: 8 s after the x, before any y): an axis is sent
+# once more, and then the player goes by the console's cow. Each far try is written to $A_OUT/place.txt. Returns 1, with the height and
+# the angle left alone, when the player isn't near the place at the end.
+place() {
+	local w=$1 x=$2 y=$3
+	_place_read "$w" || { _place_note "$w" "no position read, nothing sent"; return 1; }
+	if ! _place_near "$x" "$y"; then
+		_place_axis "$w" x "$x" && _place_axis "$w" y "$y"
+		[ $? = 2 ] && return 1
+		_place_near "$x" "$y" || _place_cow "$w" "$x" "$y" || return 1
+	fi
+	dc "$w" "console player.setpos x $x" >/dev/null; dc "$w" "console player.setpos y $y" >/dev/null
+	dc "$w" "console player.setpos z $4" >/dev/null; dc "$w" "console player.setangle z $5" >/dev/null; dc "$w" "console player.setangle x 0" >/dev/null
+}
+# _place_axis <who> <axis> <to>: that axis set, and after a jump of two cells or more its load waited for. 1: put back twice; 2: the game
+# gave no position after the jump, so nothing more may be sent
+_place_axis() {
+	local w=$1 a=$2 to=$3 from try
+	from=$(_place_at "$a")
+	for try in 1 2; do
+		dc "$w" "console player.setpos $a $to" >/dev/null
+		_place_far "$from" "$to" || return 0
+		sleep 10; _place_read "$w" || { _place_note "$w" "$a: from $from to $to, try $try: no position read, given up"; return 2; }
+		_place_note "$w" "$a: from $from to $to, try $try: at $(_place_at "$a")"
+		_place_far "$(_place_at "$a")" "$to" || return 0
+	done
+	return 1
+}
+# _place_cow <who> <x> <y>: in the Commonwealth, the console's cow (the game's own move to a cell, as coc) and its load. True once the player is near
+_place_cow() {
+	local w=$1 c; dc "$w" status | grep -q "worldspace=0000003C" || { _place_note "$w" "put back, and not in the Commonwealth: no cow"; return 1; }
+	c=$(awk -v x="$2" -v y="$3" 'function f(v) { v /= 4096; return v < 0 && v != int(v) ? int(v) - 1 : int(v) } BEGIN { print f(x), f(y) }')
+	dc "$w" "console cow Commonwealth $c" >/dev/null; sleep 12
+	_place_read "$w" || { _place_note "$w" "cow Commonwealth $c: no position read, given up"; return 1; }
+	_place_note "$w" "cow Commonwealth $c: at $(_place_at x) $(_place_at y)"
+	_place_near "$2" "$3"
+}
+# _place_read <who>: that game's position into PLACE_POS, asked for up to about two minutes while it loads; false when it gives none
+_place_read() {
+	local i; for i in 1 2 3; do
+		wait_ingame "$1" 20 && PLACE_POS=$(dc "$1" pos) && [ -n "$(_place_at x)" ] && [ -n "$(_place_at y)" ] && return 0; sleep 1
+	done; PLACE_POS=""; return 1
+}
+_place_note() { [ -d "${A_OUT:-}" ] && echo "$(date +%T) $1 $2" >> "$A_OUT/place.txt"; return 0; }
+_place_at() { grep -oE "(^| )$1=[-0-9.]+" <<<"$PLACE_POS" | head -1 | sed 's/.*=//'; }
+_place_near() { ! _place_far "$(_place_at x)" "$1" && ! _place_far "$(_place_at y)" "$2"; }
+_place_far() { awk -v a="$1" -v b="$2" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(a == "" || d >= 8192) }'; }
 # alive: both games answer `status`; a loading screen can outlast one call. Prints "host=ingame=true vm=ingame=true".
 alive() { local t h v; for t in 1 2 3 4; do h=$(host status | grep -o 'ingame=[a-z]*'); v=$(vm status | grep -o 'ingame=[a-z]*'); [ -n "$h" ] && [ -n "$v" ] && break; sleep 5; done; echo "host=${h:-DOWN} vm=${v:-DOWN}"; }
 # wait_ingame <who> [tries]: until that game says ingame=true (2 s apart)

@@ -1,3 +1,4 @@
+#include "SourceTree.h"
 #include "Test.h"
 
 #include "game/DrawMatch.h"
@@ -179,6 +180,12 @@ TEST("DrawMatch: the weapon state is read as the engine keeps it, however the co
 	CHECK(DrawMatch::StateOf(-3) == State::kSheathing);
 	CHECK(DrawMatch::Drawn(DrawMatch::StateOf(ReadField(4))));
 	CHECK(DrawMatch::Drawn(DrawMatch::StateOf(ReadField(5))));
+	// Out, as our states and the wire mean it: drawn alone, not on its way in either direction, by either sign.
+	for (std::uint32_t value = 0; value <= 5; ++value) {
+		CHECK(DrawMatch::Out(ReadField(value)) == (value == 3));
+		CHECK(DrawMatch::Out(static_cast<std::int32_t>(value)) == (value == 3));
+	}
+	CHECK(!DrawMatch::Out(-4) && !DrawMatch::Out(-3));
 	// The two values the engine has no name for count as drawn.
 	CHECK(DrawMatch::StateOf(6) == State::kDrawn);
 	CHECK(DrawMatch::StateOf(-1) == State::kDrawn);
@@ -331,4 +338,16 @@ TEST("DrawMatch: nothing is asked while a replayed throw plays, and a holster it
 	Track draw;
 	CHECK(Next(draw, true, State::kSheathed, false, hold, thrown) == Do::kNothing);
 	CHECK(Next(draw, true, State::kSheathed, false, hold, hold) == Do::kDraw);
+}
+
+TEST("DrawMatch: whether a weapon is out is asked of WeaponOut, never of the library's GetWeaponMagicDrawn")
+{
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	for (const auto& [file, code] : SourceTree::PluginCode(*root)) {
+		if (code.contains("GetWeaponMagicDrawn")) {
+			std::printf("  %s asks GetWeaponMagicDrawn, whose answer mid-holster depends on the library (game/WeaponOut.h)\n", file.c_str());
+		}
+		CHECK(!code.contains("GetWeaponMagicDrawn"));
+	}
 }

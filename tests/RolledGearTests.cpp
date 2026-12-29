@@ -22,6 +22,9 @@ namespace
 	using RolledGear::Slots;
 	using List = std::vector<std::uint32_t>;
 
+	// Our copy, by its ID and its handle.
+	constexpr UsedIds::Reference AsRef(std::uint32_t a_ref, std::uint32_t a_handle = 0x00100007) { return UsedIds::Of(a_ref, a_handle); }
+
 	// Forms of a made-up game.
 	constexpr std::uint32_t LVL_RAIDER = 0x00047162;      // the NPC a raider is placed as (its template is the list)
 	constexpr std::uint32_t LCHAR_RAIDER = 0x00100001;    // the raiders' leveled NPC list
@@ -610,24 +613,24 @@ TEST("rolled gear: what a copy was given is forgotten only when it died, not on 
 	RolledGear::Given book;
 	constexpr std::uint32_t NPC = 0xFE000123;
 	constexpr std::uint32_t REF = 0xFF000456;
-	book.Set(NPC, REF, { KNIFE });
+	book.Set(NPC, AsRef(REF), { KNIFE });
 	// The owner's NPC over the wire's bounds for a moment, alive here: kept.
 	book.Report(NPC, false, false);
-	CHECK((book.Of(NPC, REF) == List{ KNIFE }));
+	CHECK((book.Of(NPC, AsRef(REF)) == List{ KNIFE }));
 	// A report with its rolled gear: kept.
 	book.Report(NPC, true, true);
-	CHECK((book.Of(NPC, REF) == List{ KNIFE }));
+	CHECK((book.Of(NPC, AsRef(REF)) == List{ KNIFE }));
 	// Another reference (placed again): none.
-	CHECK(book.Of(NPC, 0xFF000457).empty());
+	CHECK(book.Of(NPC, AsRef(0xFF000457)).empty());
 	// Dead: forgotten.
 	book.Report(NPC, false, true);
-	CHECK(book.Of(NPC, REF).empty());
-	book.Set(NPC, REF, { KNIFE });
+	CHECK(book.Of(NPC, AsRef(REF)).empty());
+	book.Set(NPC, AsRef(REF), { KNIFE });
 	book.Died(NPC);
-	CHECK(book.Of(NPC, REF).empty());
+	CHECK(book.Of(NPC, AsRef(REF)).empty());
 	// Nothing given: no row.
-	book.Set(NPC, REF, {});
-	CHECK(book.Of(NPC, REF).empty());
+	book.Set(NPC, AsRef(REF), {});
+	CHECK(book.Of(NPC, AsRef(REF)).empty());
 }
 
 TEST("rolled gear: a death forgets what a copy was given whichever comes first, its owner's last report or the death")
@@ -637,21 +640,21 @@ TEST("rolled gear: a death forgets what a copy was given whichever comes first, 
 	// The owner's report without its gear comes first, our copy still alive: kept. The death follows (NpcSync::OnRemoteDeath,
 	// or CheckRolled seeing our copy dead): forgotten.
 	RolledGear::Given reportFirst;
-	reportFirst.Set(NPC, REF, { KNIFE, HARNESS });
+	reportFirst.Set(NPC, AsRef(REF), { KNIFE, HARNESS });
 	reportFirst.Report(NPC, false, false);
-	CHECK((reportFirst.Of(NPC, REF) == List{ KNIFE, HARNESS }));
+	CHECK((reportFirst.Of(NPC, AsRef(REF)) == List{ KNIFE, HARNESS }));
 	reportFirst.Died(NPC);
-	CHECK(reportFirst.Of(NPC, REF).empty());
+	CHECK(reportFirst.Of(NPC, AsRef(REF)).empty());
 	// Back with a fresh roll: the owner's knife is given again, as for any copy.
 	const Owner owner{ .worn = { LEATHERS, KNIFE } };
-	const auto  fresh = DressOutfit(owner, { Item(LEATHERS, true, true), Item(POOL_CUE, true, false) }, reportFirst.Of(NPC, REF));
+	const auto  fresh = DressOutfit(owner, { Item(LEATHERS, true, true), Item(POOL_CUE, true, false) }, reportFirst.Of(NPC, AsRef(REF)));
 	CHECK((fresh.give == List{ KNIFE }));
 	// The death first, our copy dead when the report comes: forgotten either way.
 	RolledGear::Given deathFirst;
-	deathFirst.Set(NPC, REF, { KNIFE });
+	deathFirst.Set(NPC, AsRef(REF), { KNIFE });
 	deathFirst.Died(NPC);
 	deathFirst.Report(NPC, false, true);
-	CHECK(deathFirst.Of(NPC, REF).empty());
+	CHECK(deathFirst.Of(NPC, AsRef(REF)).empty());
 }
 
 TEST("rolled gear: a copy given up on loses the engine's last roll on top, never its last marked item")

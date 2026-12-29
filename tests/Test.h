@@ -1,7 +1,7 @@
 #pragma once
 
 // A tiny test framework: TEST("name") { CHECK(...); REQUIRE(...); }. Run F4MPTests.exe, optionally
-// with a word: only tests whose name contains it run. The exit code is the number of failed tests.
+// with a word: only tests whose name contains it run (Selection.h; tools/tests.sh runs them all in parts side by side). The exit code is the number of failed tests.
 
 #include <atomic>
 #include <cstdarg>
@@ -17,6 +17,14 @@
 
 namespace Test
 {
+	// The truth of a check's expression, through a function so that a check of a constant (a constexpr compared
+	// with a number) is not a "constant conditional" (C4127) at every use.
+	template <class T>
+	constexpr bool Holds(T&& a_value)
+	{
+		return static_cast<bool>(a_value);
+	}
+
 	struct Case
 	{
 		const char*           name;
@@ -125,7 +133,7 @@ namespace Test
 // Records a failure and carries on.
 #define CHECK(expr)                                         \
 	do {                                                    \
-		if (!(expr)) {                                      \
+		if (!Test::Holds(expr)) {                                    \
 			Test::Fail(__FILE__, __LINE__, #expr);          \
 		}                                                   \
 	} while (false)
@@ -133,7 +141,7 @@ namespace Test
 // The symptom of a known bug (TEST_KNOWN_BUG): expected to fail until the bug is fixed.
 #define KNOWN_CHECK(expr)                                   \
 	do {                                                    \
-		if (!(expr)) {                                      \
+		if (!Test::Holds(expr)) {                                    \
 			Test::FailKnown(__FILE__, __LINE__, #expr);     \
 		}                                                   \
 	} while (false)
@@ -141,7 +149,7 @@ namespace Test
 // Records a failure and stops this test.
 #define REQUIRE(expr)                                       \
 	do {                                                    \
-		if (!(expr)) {                                      \
+		if (!Test::Holds(expr)) {                                    \
 			Test::Fail(__FILE__, __LINE__, #expr);          \
 			throw Test::Abort{};                            \
 		}                                                   \

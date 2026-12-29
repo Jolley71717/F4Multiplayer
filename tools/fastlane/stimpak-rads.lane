@@ -1,0 +1,38 @@
+# A Stimpak heals and leaves the player's radiation alone while a friend is in the session (GitHub #1073). Its hidden
+# "Remove Radiation" (200 rads a second for 5 s) works on whoever is essential, and downed mode makes the player essential.
+# About a minute.
+#   tools\fastlane.ps1 stimpak-rads
+# Stand anywhere in a save, unhurt. Forms: 00023736 a Stimpak, 00023742 RadAway, 2E1 the Rads actor value, 2D4 Health.
+# The radiation goes in with damageav, as food and hazards add it: medicine can't take off what modav adds. RadAway goes
+# first to show it comes off, and the step stops there if it doesn't: the Stimpak would leave it for the wrong reason.
+title a Stimpak heals and leaves the radiation, with a friend in the session
+
+step stimpak
+bot friend
+wait until server 'server: player [0-9]+ joined' 15 -- a friend is in the session
+need game
+wait 5
+dev rules
+expect reply 'downed: essential=true' -- downed mode has the player essential
+dev console 'player.damageav rads 200' -- radiation (set-up)
+dev console 'player.additem 00023742 1' -- RadAway (set-up)
+dev console 'player.additem 00023736 1' -- a Stimpak (set-up)
+wait 2
+set IRRADIATED 'av 14 2E1' '^(19[5-9]|2[0-9][0-9])([.]|$)' -- the player has the radiation (else a fault of this lane)
+dev console 'player.equipitem 00023742' -- RadAway used
+wait 8
+set CURED 'av 14 2E1' '^([0-9])([.]|$)' -- RadAway takes it off (else a fault of this lane)
+dev console 'player.damageav rads 200' -- radiation again
+dev console 'player.damageav health 40' -- a wound that leaves even a new character up
+wait 2
+set AGAIN 'av 14 2E1' '^(19[5-9]|2[0-9][0-9])([.]|$)' -- the player has the radiation again
+expect game none 'Downed: down' -- and is up: a downed player uses no Stimpak
+set HURT 'av 14 2D4' '^([0-9.]+)' -- the health before the Stimpak
+dev console 'player.equipitem 00023736' -- the Stimpak used
+wait 8
+dev av 14 2E1
+expect reply '^(19[5-9]|2[0-9][0-9])([.]|$)' -- the radiation is still there after the Stimpak
+set HEALED 'av 14 2D4' '^([0-9.]+)' -- the health after the Stimpak, to compare with the one before
+dev rules
+expect reply 'essentialAnswers=[1-9]' -- the Stimpak asked whether the player is essential, and was told no
+expect reply 'essentialTests=[1-9]' -- its condition was marked at load

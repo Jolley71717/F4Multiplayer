@@ -1,0 +1,76 @@
+# storage-last.plan: the last item of a kind in a chest, taken by both players at the same moment (shared storage).
+#
+# CLAIM    However two takes of the same last item end, there is one of it in all: with the host, with the friend or in the chest.
+# COVERS   A take found short after its item was put back; the word of a shortfall lost with the link; a save made before the takes and
+#          one made between the take and that word; the host's own put back, and what the friend's menu shows then.
+# ENGINE   TESObjectREFR_RemoveItem, the game's own function every take out of a container and off a player goes through.
+# SCENE    Both joined and awake at the mailbox by the street in Sanctuary (00086214), the host's own settlement, the rule
+#          sharedStorage on, one of an item that nobody has in the box, both with its menu open.
+# HAPPENED The host's own server says the friend's take found the chest short (in the step drop: while the friend was away). A step
+#          that never gets there says VOID, never PASS.
+# CHECK    The counts of the chest, the host and the friend, each read from its own game, add up to one after every round.
+# ELSE     Somebody has the item from before (taken off both at the start of every round); the friend's own item goes for the
+#          doubled one (the step oldsave gives them one, which must stay).
+# BREAK    0.43.0 on 2026-12-28: the steps back and backshut left two items in all.
+# OTHER WAY The chest is always the host's, so the friend is always the one who is found short. Nothing runs the other way.
+# BACK     The item out of the chest and off both players. The friend's saves are throwaway ones; nothing is saved on the host.
+#
+# By the dev channel, said so: the settlement made the host's, the item given, and the timed takes and puts (the menu's own transfer),
+# since no hand is as quick as these need. The menu is opened with the pad, and the first step takes with the pad in both games.
+
+title  Shared storage: the last item taken by both at once is one item in the end
+pr     1377
+cell   SanctuaryExt
+restore latest
+timeline both '(server: .*storage|Storage: )'
+
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on
+dc vm god on
+run repro/storage-last.sh setup
+expect exit 0 -- scene: one of the item in the chest, seen in both menus
+
+step pads
+dc vm enginetrace on TESObjectREFR_RemoveItem,f4mp_frame
+need vm 'enginetrace status' ' refused=0 ' -- scene: every probe went in
+dc vm enginetrace clear
+run repro/storage-last.sh pads
+expect exit 0 -- check: both press X (Take all) at once, one in all
+
+step back
+run repro/storage-last.sh back
+expect exit 0 -- check: the friend puts it back at once, one in all
+dc vm enginetrace off
+dc vm enginetrace dump
+expect vm has 'EngineTrace: f4mp_frame on calls=[1-9]' -- the trace was recording
+expect vm has 'EngineTrace: TESObjectREFR_RemoveItem on calls=[1-9]' -- the friend's game moved the item with the game's own function
+
+step backshut
+run repro/storage-last.sh backshut
+expect exit 0 -- check: the same with the menu closed right after, one in all
+
+step hostback
+run repro/storage-last.sh hostback
+expect exit 0 -- check: the host puts it back as the friend takes it: one in all, and the friend's menu shows what the chest holds
+
+step drop
+run repro/storage-last.sh drop
+expect exit 0 -- check: the friend's link drops before the word of the shortfall is back: one in all after the rejoin
+
+step oldsave
+run repro/storage-last.sh oldsave
+expect exit 0 -- check: the friend loads a save from before the takes: one in all, and the friend's own one stays
+
+step midsave
+run repro/storage-last.sh midsave
+expect exit 0 -- check: the friend loads a save made right after the take: one in all
+
+step cleanup
+run repro/storage-last.sh clean
+expect exit 0
+dc host rules set sharedStorage off
+
+final
+expect host none 'MainThread: .* ran off the main thread'
+expect vm none 'MainThread: .* ran off the main thread'

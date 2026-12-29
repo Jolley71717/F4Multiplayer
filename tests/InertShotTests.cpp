@@ -1,6 +1,8 @@
 #include "Test.h"
 #include "Protocol.h"
 #include "game/AimPoint.h"
+#include "game/AttackKind.h"
+#include "game/InertImpact.h"
 #include "game/InertShot.h"
 
 #include <array>
@@ -194,18 +196,20 @@ TEST("InertShot: a direct launch is refused, whoever asks, for anything a replay
 	using namespace InertShot;
 	// What a replay flies inert as a stand-in's trail (AttackKind::ShotReplay) may fly so; nothing else.
 	for (const std::uint32_t flags : { 0x1u, 0x40A0Cu, 0x40A08u, 0x10001u, 0x10000u, 0x20000u, 0x40000u, 0x80000u, 0x100000u, 0x200000u }) {
-		const bool replayFlies = AttackKind::ShotReplay(true, true, flags, false, false, false, true, true) == AttackKind::Fire::kInert;
-		CHECK((DirectRefusal(true, flags, false, false) == nullptr) == replayFlies);
+		const bool replayFlies = AttackKind::ShotReplay(true, true, flags, false, false, false, true, true, true) == AttackKind::Fire::kInert;
+		CHECK((DirectRefusal(true, flags, false, false, false) == nullptr) == replayFlies);
 	}
 	constexpr std::uint32_t bullet = 0x40A0C;  // the game's own bullets and lasers
 	CHECK(IsPlainTrail(bullet));
-	CHECK(DirectRefusal(true, bullet, false, false) == nullptr);
-	CHECK(DirectRefusal(false, bullet, false, false) != nullptr);              // the trails off
-	CHECK(DirectRefusal(true, bullet, false, true) != nullptr);                // a Wounding or Poisoner's gun
-	CHECK(DirectRefusal(true, bullet, true, false) != nullptr);                // names an explosion
-	CHECK(DirectRefusal(true, bullet | FLAG_EXPLOSION, false, false) != nullptr);
-	// An enchanted gun is held by the replay too: the two agree.
-	CHECK(AttackKind::ShotReplay(true, true, bullet, false, false, true, true, true) != AttackKind::Fire::kInert);
+	CHECK(DirectRefusal(true, bullet, false, false, false) == nullptr);
+	CHECK(DirectRefusal(false, bullet, false, false, false) != nullptr);              // the trails off
+	CHECK(DirectRefusal(true, bullet, false, true, false) != nullptr);                // a Wounding or Poisoner's gun
+	CHECK(DirectRefusal(true, bullet, true, false, false) != nullptr);                // names an explosion
+	CHECK(DirectRefusal(true, bullet | FLAG_EXPLOSION, false, false, false) != nullptr);
+	// Such a gun is held by the replay too where trails would hit, and flies where they pass through bodies. The two agree.
+	CHECK(AttackKind::ShotReplay(true, true, bullet, false, false, true, true, true, false) != AttackKind::Fire::kInert);
+	CHECK(AttackKind::ShotReplay(true, true, bullet, false, false, true, true, true, true) == AttackKind::Fire::kInert);
+	CHECK(DirectRefusal(true, bullet, false, true, true) == nullptr);
 }
 
 TEST("InertShot: a direct launch starts at the gun's muzzle, or at chest height when the muzzle is missing or nowhere near")
@@ -285,4 +289,64 @@ TEST("InertShot: a launch the engine itself asks for always gets a projectile; o
 {
 	CHECK(!InertShot::MayComeBackEmpty(false));
 	CHECK(InertShot::MayComeBackEmpty(true));
+}
+
+TEST("InertShot: a launch by no actor that goes off for our player (its actor cause) arms the shot watch, nothing else does (GitHub #1065)")
+{
+	using namespace InertShot;
+	constexpr std::uint32_t player = 0x00100014;  // our player's handle, as the handle manager gave it
+	constexpr std::uint32_t other = 0x00200321;   // another actor's
+	// The Minutemen's artillery shell: an activator's launch, its actor cause our player.
+	CHECK(WatchesCausedLaunch(false, true, player, player));
+	// An actor's own launch is watched by its gun already.
+	CHECK(!WatchesCausedLaunch(true, true, player, player));
+	// A launch that goes off nowhere has no blast to report.
+	CHECK(!WatchesCausedLaunch(false, false, player, player));
+	// A cause naming another actor, or none, is not ours.
+	CHECK(!WatchesCausedLaunch(false, true, other, player));
+	CHECK(!WatchesCausedLaunch(false, true, 0, player));
+	// No handle of our player (none read): nothing matches, not even a cause of none.
+	CHECK(!WatchesCausedLaunch(false, true, 0, 0));
+	// The layout read from the engine: the handle first, 0x18 bytes in all.
+	CHECK(offsetof(ActorCauseLayout, actor) == 0);
+	CHECK(sizeof(ActorCauseLayout) == 0x18);
+}
+
+// Three players: one shoots an NPC with a gun whose effect lands on a hit, the two others watch. The engine applies the
+// effect as a projectile's impact on an actor is handled (Projectile::ProcessImpacts, +E44930, ID 2236980), in every game the
+// projectile hits in, and each game asks the plugin first whether the impact counts.
+TEST("InertShot: every friend sees the shot of a gun with an on-hit effect, and the effect lands once, in the shooter's game")
+{
+	constexpr std::uint32_t beam = 0x40A0C;
+	struct Seen
+	{
+		int shown = 0;
+		int effects = 0;
+	};
+	const auto play = [&](bool a_passes) {
+		std::array<Seen, 3> games{};
+		for (std::size_t game = 0; game < games.size(); ++game) {
+			const bool shooter = game == 0;  // their own game fires the engine's own shot
+			const auto fire = shooter ? AttackKind::Fire::kFired : AttackKind::ShotReplay(true, true, beam, false, false, true, true, true, a_passes);
+			if (fire == AttackKind::Fire::kHeld) {
+				continue;
+			}
+			++games[game].shown;
+			const bool trail = fire == AttackKind::Fire::kInert && a_passes;
+			games[game].effects += !InertImpact::Refused(true, trail, true);
+		}
+		return games;
+	};
+	const auto games = play(true);
+	int        effects = 0;
+	for (const auto& game : games) {
+		CHECK(game.shown == 1);
+		effects += game.effects;
+	}
+	CHECK(effects == 1);
+	CHECK(games[0].effects == 1);
+	// With another plugin's patch on the impact calls the friends see none, and the effect still lands once.
+	const auto patched = play(false);
+	CHECK(patched[1].shown + patched[2].shown == 0);
+	CHECK(patched[0].effects + patched[1].effects + patched[2].effects == 1);
 }

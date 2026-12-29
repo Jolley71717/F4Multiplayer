@@ -1,0 +1,82 @@
+# The Mechanist's lair doors (Automatron) for one who joins late and for one sealed in for the boss fight (src/game/LairDoors.h): bots say a
+# control is open, our game answers. DLCRobot.esm at load index 01. It uses up DLC01Lair and DLC01MQ05 in the game it runs in, saved nowhere.
+#   tools\fastlane.ps1 lairdoors
+# Set-up by console: the story quest under way, the stage that seals the boss room (DLC01Lair 1050), the stage that ends the lockdown (DLC01MQ05 1000).
+title the lair's doors a friend opened are open for one who joins later, stay shut in our own boss fight, and open when it is over
+
+step late
+need game
+dev console startquest DLC01MQ05
+wait 3
+dev console 'setstage DLC01MQ05 500'
+wait 5
+dev console coc DLC01Lair01
+wait 20
+dev status
+expect reply 'cell=010008A3'
+dev scriptvars 01004D4C DLC01:DLC01_MechanistDoorControlScript pendingState
+expect reply 'RedOn' -- shut before
+dev net leave -- away until it joins again
+wait 5
+bot kay --cell 010008A3 --worldspace 0 --x -4624 --y 392 --z 736 --radius 20 --speed 20 --door 01004D4C:1:2 --seconds 400
+wait until bot:kay 'reporting door state' 20
+wait 10
+dev net connect 127.0.0.1:$PORT
+wait until game 'lair door control 01004D4C asked to open' 60 -- the server's world state had it
+wait 25
+dev scriptvars 01004D4C DLC01:DLC01_MechanistDoorControlScript pendingState
+dev pos
+dev console player.setpos x -4624
+dev console player.setpos y 372
+dev console player.setpos z 740
+wait 1
+dev turnto 01004D4C -- beside it, nothing pressed: a control asked from far away finishes its animation once somebody is near
+wait until game 'lair door control 01004D4C is open here too' 20
+dev pos
+dev scriptvars 01004D4C DLC01:DLC01_MechanistDoorControlScript pendingState
+expect reply 'GreenOn'
+dev pos
+
+step sealed
+need game
+dev console 'setstage DLC01Lair 1050'
+wait 15
+dev scriptvars 01004D51 DLC01:DLC01_MechanistDoorControlScript pendingState
+expect reply 'RedOn'
+bot lee --cell 010008A3 --worldspace 0 --x -2296 --y 104 --z 736 --radius 20 --speed 20 --door 01004D51:1:2 --seconds 300
+wait until game 'lair door control 01004D51 is open in another player.s world and waits here .our own boss fight has the doors shut.' 40
+wait 20
+dev scriptvars 01004D51 DLC01:DLC01_MechanistDoorControlScript pendingState
+expect reply 'RedOn' -- still sealed
+expect game none 'lair door control 01004D51 asked to open'
+
+# The fight is ended by tdetect: a control goes on blinking while the player or their companion fights.
+step released
+need game
+dev console 'setstage DLC01MQ05 1000'
+wait 3
+dev console tdetect
+dev console player.stopcombat
+wait 25
+dev enemies 6000
+dev combat 14
+expect reply 'inCombat=false' -- the fight is over
+dev scriptvars 01004D51 DLC01:DLC01_MechanistDoorControlScript forceBlinking
+dev scriptvars 01004D51 DLC01:DLC01_MechanistDoorControlScript pendingState
+dev console player.setpos x -2296
+dev console player.setpos y 84
+dev console player.setpos z 740
+wait until game 'lair door control 01004D51 is open here too' 20
+dev combat 14
+dev scriptvars 01004D51 DLC01:DLC01_MechanistDoorControlScript pendingState
+expect reply 'GreenOn'
+dev scriptvars 01004D60 DLC01:DLC01_MechanistDoorControlScript forceBlinking
+dev scriptvars 01004D60 DLC01:DLC01_MechanistDoorControlScript pendingState
+dev console player.setpos x -1777
+dev console player.setpos y 1194
+dev console player.setpos z -28
+wait until game 'lair door control 01004D60 is open here too' 20
+dev pos
+dev scriptvars 01004D60 DLC01:DLC01_MechanistDoorControlScript pendingState
+expect reply 'GreenOn'
+dev scriptvars 01004D60 DLC01:DLC01_MechanistDoorControlScript forceBlinking

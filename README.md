@@ -1,6 +1,6 @@
 ﻿# F4Multiplayer
 
-Multiplayer mod for Fallout 4, built as an F4SE plugin using [CommonLibF4](https://github.com/libxse/commonlibf4).
+Multiplayer mod for Fallout 4, built as an F4SE plugin using [CommonLibF4](https://github.com/Jolley71717/commonlibf4) (our fork of [Dear-Modding-FO4's](https://github.com/Dear-Modding-FO4/CommonLibF4), itself from [libxse's](https://github.com/libxse/commonlibf4)).
 
 **Status:** alpha. Four players (or more, if the host allows it) share one world, over Steam, or by a typed address on a LAN or VPN. Each player keeps their own save. Friends see each other with their own face, gear and name. NPC AI is shared between games, and enemies can fight any player. Deaths, loot, pickups, doors, locks and side quests are synced, and so is the main story unless the host gives each player their own. See [INSTALL](dist/INSTALL.md) to play and [DESIGN](docs/DESIGN.md) for how it works.
 
@@ -15,7 +15,7 @@ That doesn't mean it's thrown together. Every change goes through the same steps
 - About 4,000 automated tests run on every build. They include the real server with simulated players, and the loot rules run against a simulated game.
 - Every pull request gets a separate code review before it merges, and any new commit means a new review.
 - The same in-game test runs again to prove the fix. The test players walk, fight and open doors with real inputs. Nobody gets teleported to make a test pass.
-- Releases go out as a test build first and have to pass a scripted run of the whole mod on both PCs, about 300 checks. Bigger releases also have to survive a 90-minute session.
+- Releases go out as a test build first and have to pass a scripted run of the whole mod on both PCs, about 300 checks. Bigger releases have to pass it twice in a row.
 
 All of it is public here: the code, every change and its review in the pull requests, and a [design document](docs/DESIGN.md) that explains how each part syncs and why. Over 700 changes have gone through this so far. If something breaks, the [bug form](https://github.com/Jolley71717/F4Multiplayer/issues/new/choose) is the quickest way to get it fixed. The Nexus page carries the same section.
 
@@ -49,8 +49,30 @@ How far along each feature and fix for the next release is. Click the picture fo
 ## Requirements
 
 - Fallout 4 **1.11.240** (built and tested on the Steam version; without Steam you host and join by address, see [Playing without Steam](dist/INSTALL.md#playing-without-steam))
+- Older versions are experimental: 1.11.169, 1.11.191 and 1.11.221. Only 1.11.191 has been played with two players, see [Older versions of the game](dist/INSTALL.md#older-versions-of-the-game)
 - [F4SE](https://f4se.silverlock.org/) 0.7.9
 - [Address Library for F4SE Plugins](https://www.nexusmods.com/fallout4/mods/47327) (1.11.240 version)
+
+## Works with
+
+To share a mod's content, everyone needs the same version of that mod.
+
+Fallout 4 versions:
+
+- **1.11.240** is fully supported.
+- **1.11.191** is experimental. Two players have played it together.
+- **1.11.169 and 1.11.221** are experimental. The mod loads, but nobody has tested them in co-op yet.
+- **1.10.163 and 1.10.984** are not supported yet.
+
+Other mods:
+
+- **[America Rising 2](https://www.nexusmods.com/fallout4/mods/75767)** works in our tests. We played its first missions and a few later ones together, not the whole story.
+- **Fallout 34** works in two-player co-op, tested by a player on 1.11.240. Its Fallout 3 and New Vegas quests and dialogue may not be shared yet ([#855](https://github.com/Jolley71717/F4Multiplayer/issues/855)).
+- **[Workshop Plus](https://www.nexusmods.com/fallout4/mods/35005)** works from F4Multiplayer 0.40.3 on. On older versions, flying in workshop mode crashes the game in a session.
+- **[Sim Settlements 2](https://www.nexusmods.com/fallout4/mods/47976)** partly works. Friends see the plots, but many buildings are still incomplete on their screen.
+- **[New Equipment Overhaul (NEO)](https://www.nexusmods.com/fallout4/mods/65761)** has a known problem. Friends may see your character without armor.
+- **[Fusion Vehicles](https://www.nexusmods.com/fallout4/mods/112130)** has a known problem. You can drive, but the vehicle is invisible.
+- **Fallout: London** doesn't work yet, because it needs Fallout 4 1.10.163.
 
 ## Building
 
@@ -92,6 +114,41 @@ build\windows\x64\releasedbg\F4MPTests.exe
 ## Roadmap
 
 See [docs/ROADMAP.md](docs/ROADMAP.md). Not yet: building together at a friend's settlement that isn't the host's (at the host's, friends build, wire, scrap and store the host's pieces), and the radiant quests whose enemies are made on the spot (the Castle's defense, the refugees and High Ground). Misc quests are shared with the host's *More quests* switch, and escort, rescue and kill jobs are shared. Random attacks on the host's settlements are the host's: a friend's game never runs its own there. Preston's defense jobs are shared from the host only: a friend's game that takes the host's job holds back an attack of its own, and a friend's own job stays theirs.
+
+## Privacy
+
+The mod sends nothing to us or to anyone you don't play with. While you play together, your game sends the other
+players in your session what they need to see you. That covers your character (its name, looks and gear, and what it
+does in the world), your Steam display name, and your voice while you talk. It goes to them through Steam's
+networking, or to the host's address or a server you chose when you join by address. Steam's own privacy policy covers
+Steam's part.
+
+The mod keeps its settings, logs and crash reports on your PC (see [INSTALL.md](dist/INSTALL.md), "Problems"). A bug
+report is a file you attach yourself, and the mod takes names, Steam IDs, addresses and your Windows user name out of it
+first. A friend you play with can ask for yours to go with theirs. It is sent only if you pick *Send* when asked, each
+time, with the same things taken out first, through the session to that friend alone.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org)
+
+The Windows files in a release (`F4Multiplayer.dll`, and `F4MPServer.exe` in the GitHub zip) are built by this
+repository's GitHub Actions from the tagged source, and only those builds are signed. Signing starts with the first
+release after SignPath accepts the project.
+
+- Committers and reviewers: [Jolley71717](https://github.com/Jolley71717). Every change, from anyone, goes through a
+  reviewed pull request, and an outside pull request is also vetted before it is built.
+- Approvers: [Jolley71717](https://github.com/Jolley71717). Each signing request is approved by hand.
+
+Privacy: see [Privacy](#privacy). Uninstalling: see [INSTALL.md](dist/INSTALL.md#uninstalling).
+
+## Supporters
+
+This project is free and always will be. If you'd like to help keep it going, you can sponsor it on [GitHub Sponsors](https://github.com/sponsors/Jolley71717) or donate through [PayPal](https://www.paypal.com/donate/?hosted_button_id=BY3XE6ENUHJLG). Thank you.
+
+Sponsors at $3 a month or more can have their name listed here.
+
+No one yet. Yours could be the first name here.
 
 ## License
 

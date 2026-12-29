@@ -13,6 +13,8 @@
 
 #include "game/LootSync.h"
 #include "game/ResyncRecord.h"
+#include "game/StashWorld.h"
+#include "game/StorageRecord.h"
 #include "game/StorageView.h"
 #include "game/SupplyLines.h"
 
@@ -31,7 +33,7 @@ namespace LootTest
 
 	inline bool IsType(const std::vector<std::uint8_t>& a_packet, MT a_type)
 	{
-		return !a_packet.empty() && a_packet[0] == Type(a_type);
+		return Protocol::PeekType(a_packet) == a_type;
 	}
 
 	struct Game final :
@@ -99,6 +101,9 @@ namespace LootTest
 			std::vector<Protocol::ContainerChange> unanswered;
 			std::vector<std::uint32_t>             lacks;      // and our numbered moves its world lacks
 			std::uint32_t                          lacksFrom = 0;
+			std::vector<std::uint32_t>             gaveBack;   // and our takes whose shortfall it gave back
+			StorageView::PileStash::Kept           pile;       // and our stash in the one pile
+			std::map<StashWorld::Key, std::int64_t> stashLater;  // what waits for its container (StashWorld::Record)
 			BuiltHolders::Book                     book;  // WorldSync's session record, version 2
 			std::map<std::uint32_t, BuiltHolders::Key> built;
 			std::uint32_t                          version = 0;  // the session record's (ResyncRecord::VersionFor)
@@ -106,7 +111,40 @@ namespace LootTest
 
 		Game(PeerId a_peer, std::uint64_t a_identity) :
 			peer(a_peer), identity(a_identity)
-		{}
+		{
+			storage.SetOurs([this](std::uint32_t a_id) { return loot.Ours(a_id); });
+		}
+
+		// The one pile (StorageView::Engine, "the one pile"): off, our game has no part in it.
+		bool                    pools = false;
+		bool                    related = false;  // our save comes from the host's, or theirs from ours
+		std::set<std::uint32_t> used;             // containers our player used
+
+		// Storage's stash at a container that isn't in memory (a cell nobody is in): changed once it is.
+		std::set<std::uint32_t> unloaded;
+		StashWorld::Later       stashLater;
+
+		std::int64_t ChangeStash(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count) override
+		{
+			return stashLater.Change(
+				a_container, a_item, a_count, !unloaded.contains(a_container), [this](auto a_c, auto a_i, auto a_n) { return ChangeCopy(a_c, a_i, a_n); },
+				[this](auto a_c, auto a_i, auto a_n) { storage.StashShort(a_c, a_i, a_n); });
+		}
+
+		void SettleStash()
+		{
+			stashLater.Settle([this](std::uint32_t a_c) { return !unloaded.contains(a_c) && !storage.State().Views(a_c); },
+				[this](auto a_c, auto a_i, auto a_n) { return ChangeCopy(a_c, a_i, a_n); }, [this](auto a_c, auto a_i, auto a_n) { storage.StashShort(a_c, a_i, a_n); });
+		}
+
+		bool Pools() override { return pools; }
+		bool Related() override { return related; }
+		bool Used(std::uint32_t a_container) override { return used.contains(a_container); }
+		bool UsedByUs(std::uint32_t a_container) override { return used.contains(a_container); }
+		bool Named(std::uint32_t a_item) override { return !untranslatable.contains(a_item); }
+		bool PileChange(const Protocol::IndexedContainerChange& a_change) override { return storage.PileChange(a_change); }
+		bool PileBack(std::uint32_t a_index) override { return storage.PileBack(a_index); }
+		void Rewound(std::uint32_t a_next) override { storage.Rewound(a_next); }
 
 		// Connects and says hello with what our world has, as Session does; returns the player ID.
 		std::uint32_t Join(Fixture& a_f, const std::string& a_name)
@@ -142,6 +180,7 @@ namespace LootTest
 			connected = false;
 			menu.reset();
 			a_f.fake->Drop(peer);
+			REQUIRE(a_f.fake->Settle());  // else what the server still sends the old link would come over the next one
 			a_f.fake->Take(peer);
 		}
 
@@ -163,6 +202,33 @@ namespace LootTest
 			have -= n;
 			holders[a_holder][a_item] += n;
 			Moved(a_f, { a_holder, a_item, static_cast<std::int32_t>(n) }, a_frame);
+		}
+
+		// A script moves things in a container our player built (a_count < 0: out of it, no more than it holds), told at once as
+		// WorldSync tells a sum that is due (MachineShare::ScriptedMoves). a_told false: it isn't yet (the next one's to tell).
+		void MachineScript(Fixture& a_f, std::uint32_t a_holder, std::uint32_t a_item, std::int64_t a_count, bool a_told = true)
+		{
+			const auto done = Change(holders[a_holder][a_item], a_count);
+			if (a_told) {
+				MachineTold(a_f, a_holder, a_item, static_cast<std::int32_t>(done));
+			}
+		}
+
+		// The same, told late: a_count goes out though the holder has changed since.
+		void MachineTold(Fixture& a_f, std::uint32_t a_holder, std::uint32_t a_item, std::int32_t a_count)
+		{
+			TellMachines({ { a_holder, a_item, a_count } });
+			SendOut(a_f);
+		}
+
+		void TellMachines(const std::vector<LootSync::Move>& a_moves)
+		{
+			if (!loot.TellsMachines()) {
+				return;
+			}
+			for (auto& packet : loot.ReportMachines(a_moves, *this)) {
+				outbox.push_back(std::move(packet));
+			}
 		}
 
 		// The player kills an actor in their game: WorldSync reports the death ahead of the frame's moves.
@@ -223,6 +289,10 @@ namespace LootTest
 					if (const auto msg = Protocol::DecodeBenchLinks(packet)) {
 						heard.Take(*msg);  // Storage::OnBenchLinks
 					}
+				} else if (IsType(packet, MT::kBuiltContents)) {
+					if (const auto msg = Protocol::DecodeBuiltContents(packet)) {
+						loot.Contents(*msg, *this);
+					}
 				} else if (IsType(packet, MT::kStorageRefused)) {
 					if (const auto msg = Protocol::DecodeStorageRefusal(packet)) {
 						if (Protocol::IsBuiltHolderRef(msg->container) && msg->builder != 0) {
@@ -231,6 +301,24 @@ namespace LootTest
 						} else {
 							storage.OnRefused(*msg);
 						}
+					}
+				} else if (IsType(packet, MT::kPileMarks)) {
+					if (const auto msg = Protocol::DecodePileMarks(packet)) {
+						storage.OnMarks(*msg);
+					}
+				} else if (IsType(packet, MT::kPileTotals)) {
+					if (const auto msg = Protocol::DecodePileTotals(packet)) {
+						for (const auto& stack : storage.OnTotals(*msg, loot.Numbers().Numbers().Next(), loot.Numbers().Numbers().Waiting() != 0)) {
+							loot.Correct({ stack.container, stack.item, stack.count }, *this);
+						}
+					}
+				} else if (IsType(packet, MT::kStashRefused)) {
+					if (const auto msg = Protocol::DecodeStashRefusal(packet)) {
+						storage.OnStashRefused(*msg);
+					}
+				} else if (IsType(packet, MT::kGoodbye)) {
+					if (const auto msg = Protocol::DecodeGoodbye(packet)) {
+						storage.OnGoodbye(*msg);
 					}
 				} else if (IsType(packet, MT::kStorageCaughtUp)) {
 					// Storage::OnCaughtUp: our moves at a friend's storage settle once the world state answers our latest request.
@@ -278,10 +366,12 @@ namespace LootTest
 				++requests;
 			}
 			loot.Retry(*this, APPLY_INTERVAL);
+			TellMachines(loot.Overtold(*this, [](std::uint32_t) {}));  // WorldSync::ShareScripted
 			loot.ShowCopies(*this);  // our copies of built containers, made again or back, shown the book (every COPIES_SHOWN)
 			if (connected) {
 				storage.Frame();
 				storage.RetryCaughtUp(loot.Asked(), loot.Numbers().Numbers().Next(), loot.Numbers().Numbers().Waiting() != 0);
+				storage.TellDone(loot.PileDone(*this));
 				OpenSupply();
 			}
 			ListStorage();
@@ -563,6 +653,7 @@ namespace LootTest
 			for (const auto& change : std::exchange(local, {})) {
 				storage.Local(change.holder, change.item, change.count);  // Storage's GameEngine::FlushLoot: DrainLocal
 			}
+			SettleStash();
 		}
 
 		bool Reported(const Protocol::ContainerChange& a_change) override { return loot.Unreport(a_change); }
@@ -594,6 +685,10 @@ namespace LootTest
 
 		void OwnStorage(const Protocol::IndexedContainerChange& a_change, bool a_lacking) override { storage.OwnStorage(a_change, a_lacking); }
 
+		void CopyShort(std::uint32_t a_holder) override { storage.CopyShort(a_holder); }
+
+		void OwnPut(std::uint32_t a_holder) override { storage.State().OwnPut(a_holder, now); }
+
 		void Short(std::uint32_t a_index, const Protocol::ContainerChange& a_change, std::int32_t a_missing) override
 		{
 			outbox.push_back(Protocol::Encode(Protocol::StorageShort{ a_index, a_missing }));
@@ -624,7 +719,10 @@ namespace LootTest
 			auto point = loot.Point();
 			point.sessionId = record->session;
 			point.containerFrom = record->next;
-			return { holders, carried, point, std::move(record->waiting), storage.State().MovesSession(), storage.State().Unanswered(), storage.State().Lacking(), storage.State().LacksFrom(),
+			const auto saved = StorageRecord::Of(storage.State(), storage.Stash());
+			const auto kept = StorageRecord::Decode(StorageRecord::VersionFor(saved), StorageRecord::Encode(saved));
+			REQUIRE(kept);
+			return { holders, carried, point, std::move(record->waiting), kept->session, kept->unanswered, kept->lacks, kept->lacksFrom, kept->gaveBack, kept->pile, stashLater.Waiting(),
 				std::move(record->book), built, version };
 		}
 
@@ -877,7 +975,15 @@ namespace LootTest
 						continue;
 					}
 				}
+				if (IsType(packet, MT::kReportContainer)) {
+					if (const auto change = Protocol::DecodeContainerChange(packet)) {
+						loot.Sent(*change);  // WorldSync::Sent
+					}
+				}
 				a_f.fake->Deliver(peer, std::move(packet));
+			}
+			if (connected) {
+				loot.AllSent();  // WorldSync::AllSent
 			}
 			// What an undo above queued (a view asked afresh) goes in the next frame.
 		}
@@ -901,10 +1007,13 @@ namespace LootTest
 			dead.clear();  // WorldSync::Reset
 			loot.LoadRecord(0, 0, {});
 			built = a_save.built;
+			stashLater.Set(a_save.stashLater);  // Storage::LoadWorldRecord
 			loot.LoadRecord(a_save.point.sessionId, a_save.point.containerFrom, a_save.waiting, a_save.book);
 			const auto session = connected ? sessionId : a_save.movesSession;
 			const bool same = a_save.movesSession == session;
-			storage.OnLoad(session, same ? a_save.unanswered : std::vector<Protocol::ContainerChange>{}, same ? a_save.lacks : std::vector<std::uint32_t>{}, same ? a_save.lacksFrom : 0);
+			storage.OnLoad(session, same ? a_save.unanswered : std::vector<Protocol::ContainerChange>{}, same ? a_save.lacks : std::vector<std::uint32_t>{}, same ? a_save.lacksFrom : 0,
+				loot.Point().sessionId == session ? loot.Point().containerFrom : 0, same ? a_save.gaveBack : std::vector<std::uint32_t>{},
+				a_save.pile, same);
 		}
 	};
 }

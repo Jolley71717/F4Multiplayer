@@ -35,6 +35,16 @@ public:
 		tried.reset();
 	}
 
+	// The server at a_address let us in without asking for a password: the one typed for it is forgotten, so the player's
+	// next join goes without one.
+	void NotAsked(std::string_view a_address)
+	{
+		if (address == a_address) {
+			password.clear();
+			tried.reset();
+		}
+	}
+
 private:
 	std::string                password;
 	std::string                address;

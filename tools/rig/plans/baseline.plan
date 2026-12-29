@@ -1,0 +1,89 @@
+# baseline.plan: the regression gate's plan (tools/rig/baseline.sh, "The regression gate" in tools/rig/plans/README.md). It
+# names no build: baseline.sh runs it twice, on the last release (runplan.sh --release) and on the candidate (--run or --pr),
+# and compares the two result tables check by check. Run on the PC that hosts the rig:
+#     bash tools/rig/baseline.sh run <candidate>
+# Broad and short: about 25 minutes a build (an estimate, not yet timed on the rig), each step far under the 3600 s a repro
+# script may take (REPRO_CAP; baseline.sh exports 1200). The same on both runs: the cell, the console placements, the walks and
+# the fuzz's seed (smoke.sh's step_fuzz 100); runplan.sh backs up the inis, sessions and saves before each run and restores them after.
+# Console placement (coc, setpos) is used only to reach a scene, and said where it happens; the movement is real (the pad, keys).
+# The host never saves: the save step is the VM's own quick save and quick load (real F5, F9), in its Quicksave slot, which
+# backup.sh restore moves aside.
+# Not here yet: the engine glide step (engine_glide), not on next-1.0 when this was written. Add it as its own step when it lands.
+
+title  Regression gate: join, movement, stand-in jitter, combat, workshop, quests, fuzz, saves
+cell   SanctuaryExt
+restore latest
+
+# ---- the session: both in one, before anything is measured -------------------------------------------------------------------
+step join
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host 'net status'
+expect reply 'status=joined' -- the host hosts a joined session
+
+# ---- movement: the two-way trace (smoke.sh's movement: lag, mean error, samples; perf after it) --------------------------------
+step movement
+run smoke.sh --only movement
+expect exit 0 -- every check of smoke's movement step passed
+
+# ---- the stand-in as drawn: one mover (the VM), the six flat legs; jitter.awk's p95 per leg ----------------------------------------
+# Both put where smoke's movement step puts them (console coc and setpos, set-up), so the course starts the same on both runs.
+step jitter
+coc host SanctuaryExt
+coc vm SanctuaryExt
+dc host 'console player.setpos x -80500'
+dc host 'console player.setpos y 89300'
+dc host 'console player.setpos z 7784'
+dc host 'console player.setangle z 45'
+dc vm 'console player.setpos x -80380'
+dc vm 'console player.setpos y 89400'
+dc vm 'console player.setpos z 7784'
+dc vm 'console player.setangle z 45'
+wait 3
+run repro/standin-jitter.sh vm
+expect host none 'ANOTHER THREAD' -- no 3D dropped off the main thread
+report host 'graph was out of step with its owner'
+
+# ---- combat: Corvega's NPC trace and health agreement (smoke.sh's combat) ------------------------------------------------------
+step combat
+run smoke.sh --only combat
+expect exit 0 -- every check of smoke's combat step passed
+
+# ---- workshop: a piece built and synced, and this run's pieces cleaned up (smoke.sh's cleanup and workshop) ----------------------
+step workshop
+run smoke.sh --only cleanup,workshop
+expect exit 0 -- every check of smoke's workshop and cleanup passed
+
+# ---- quests: a silent quest's stages set in the host's game, in the VM's too (smoke.sh's quests) --------------------------------
+step quests
+run smoke.sh --only quests
+expect exit 0 -- every check of smoke's quests step passed
+
+# ---- fuzz: the dev fuzz with smoke's fixed seed (100) in both games --------------------------------------------------------------
+step fuzz
+run smoke.sh --only fuzz
+expect exit 0 -- both games still up after the fuzz
+
+# ---- saves: the VM's quick save and quick load in the session, twice (real F5 and F9; never a save on the host) -----------------
+step saves
+need vm status 'ingame=true'
+repeat 2
+dc vm focus
+dc vm 'key 0x74 80' -- the VM's quick save (F5)
+waitfor vm 'Save: .* written \(' 45
+wait 3
+dc vm focus
+dc vm 'key 0x78 80' -- the VM's quick load (F9)
+waitfor vm 'Save: loading ' 60
+wait 25
+dc vm status
+expect reply 'ingame=true' -- the VM is back in the game after its load
+endrepeat
+dc vm 'net status'
+expect reply 'status=joined' -- still in the session after two loads
+expect vm count 'Save: .* written \(' == 2 -- both quick saves written
+expect vm none 'freed memory' -- no freed entry in the forms' map
+
+# ---- the whole run: the counters the gate compares (snapBacks, graphResyncs) -----------------------------------------------------
+final
+run baseline.sh counters
+report both 'graph was out of step with its owner'

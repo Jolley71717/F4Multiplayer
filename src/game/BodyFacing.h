@@ -17,10 +17,12 @@
 //   - weapon out (aiming, or ready), or an object held (the grab key: a carried box, a dragged body): the body faces the
 //     look exactly, as a third-person body does with its weapon out, and the legs go the way they go against it (a strafe,
 //     a backpedal, a diagonal). Exactly, not turned toward it: see "a frame" below;
-//   - weapon away, moving forward or to a side: the body turns toward the way it goes, eased (BODY_EASE) and at no more
-//     than BODY_TURN, and runs forward; moving back (more than BACK_IN off the look, until less than BACK_OUT: the gap
-//     keeps a stick near the line from turning it round and back), it faces the look and backpedals, so a friend backing
-//     away from something is drawn stepping back, never a forward run sliding backwards;
+//   - weapon away, moving any way, back too: the body turns toward the way it goes, eased (BODY_EASE) and at no more than
+//     BODY_TURN, and runs forward, as the game's own third-person body does with its weapon away. This once faced the look
+//     and sent a backpedal going back, but the weapon-away graph (MTBehavior.hkx) has only forward clips, so the stand-in
+//     played a forward run sliding backwards. The rig measured its clip going ahead (engWay 0.00) while it went back
+//     (0.50), on both PCs, in every first-person take going back with the weapon away (tools/rig/repro/standin-strafe-back.sh,
+//     2026-12-16). With the weapon out the graph has its backward clips (WeaponBehavior.hkx), and those takes were right;
 //   - a sprint runs where it goes, weapon out or away (an object held, it faces the look);
 //   - standing, weapon away, the body keeps its facing while the look wanders, and turns to the look once that is more
 //     than STAND_TURN off, until it is within STAND_DONE of it.
@@ -49,8 +51,6 @@ namespace BodyFacing
 	inline constexpr float AIM_TURN = 720.0f * DEGREES;   // radians a second: leaving first person, turned to our own heading
 	inline constexpr float BODY_TURN = 450.0f * DEGREES;  // radians a second: a third-person body turns round in 0.4 s
 	inline constexpr float BODY_EASE = 0.08f;             // seconds: the last of a turn eases in
-	inline constexpr float BACK_IN = 120.0f * DEGREES;
-	inline constexpr float BACK_OUT = 100.0f * DEGREES;
 	inline constexpr float STAND_TURN = 45.0f * DEGREES;
 	inline constexpr float STAND_DONE = 5.0f * DEGREES;
 	inline constexpr float SETTLED = 2.0f * DEGREES;  // leaving first person: ours again within this
@@ -107,7 +107,6 @@ namespace BodyFacing
 	{
 		std::optional<float> heading;  // the heading last sent
 		float                vx = 0.0f, vy = 0.0f;  // our velocity, smoothed
-		bool                 backward = false;      // moving back, facing the look (weapon away)
 		bool                 turning = false;       // standing, turning to the look (weapon away)
 		bool                 settling = false;      // out of first person, turning to our own heading
 
@@ -129,7 +128,7 @@ namespace BodyFacing
 
 			Output out;
 			if (!a_in.firstPerson) {
-				backward = turning = false;
+				turning = false;
 				if (a_in.weaponDrawn || a_in.holding) {
 					settling = false;  // our heading is the frame: taken at once (FacesLook)
 				}
@@ -155,12 +154,6 @@ namespace BodyFacing
 			if (!heading) {
 				heading = a_in.yaw;
 			}
-			if (moving) {
-				const float off = std::abs(Between(a_in.yaw, travel));
-				backward = backward ? off > BACK_OUT : off > BACK_IN;
-			} else {
-				backward = false;
-			}
 			if (FacesLook(a_in, moving)) {
 				turning = false;
 				heading = a_in.yaw;
@@ -172,12 +165,7 @@ namespace BodyFacing
 			float target = *heading;
 			if (moving) {
 				turning = false;
-				if (a_in.sprinting) {
-					backward = false;
-					target = travel;
-				} else {
-					target = backward ? a_in.yaw : travel;
-				}
+				target = travel;  // any way, back too: forward clips only with the weapon away (see the top)
 			} else {
 				const float off = std::abs(Between(*heading, a_in.yaw));
 				turning = turning ? off > STAND_DONE : off > STAND_TURN;

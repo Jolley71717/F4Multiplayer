@@ -574,6 +574,7 @@ TEST("property: a world state of any size reads back whole on the wire and in th
 		const auto doors = random.Int(0, 20);
 		for (int i = 0; i < doors; ++i) {
 			in.refStates.push_back({ random.U32(1, 0x00FFFFFF), static_cast<std::uint8_t>(random.Int(0, 2)), static_cast<std::uint8_t>(random.Int(0, 2)), 0 });
+			in.refStates.back().mark = static_cast<std::uint8_t>(random.Int(0, 2));
 		}
 		const auto stages = random.Int(0, 20);
 		for (int i = 0; i < stages; ++i) {
@@ -616,8 +617,8 @@ TEST("property: a world state of any size reads back whole on the wire and in th
 		CHECK(onWire->pickers.empty());
 		CHECK(RefusesEveryPrefix(wire, [](auto a_d) { return DecodeWorldState(a_d); }));
 
-		const auto kept = EncodeKeptWorldState(in, true, true);
-		const auto inFile = DecodeKeptWorldState(kept, true, true);
+		const auto kept = EncodeKeptWorldState(in, true, true, true);
+		const auto inFile = DecodeKeptWorldState(kept, true, true, true);
 		REQUIRE(inFile);
 		CHECK(inFile->pickedUp == in.pickedUp);
 		CHECK(inFile->pickers == in.pickers);
@@ -625,13 +626,13 @@ TEST("property: a world state of any size reads back whole on the wire and in th
 		CHECK(inFile->questStages == stagesSaid);
 		// The older layouts: 43 and 44 keep the pickers and no globals (the stages read back bare), before 43 neither (a wire
 		// packet of their day), each read with what its layout says and nothing else.
-		const auto kept44 = EncodeKeptWorldState(in, false, true);
-		const auto inFile44 = DecodeKeptWorldState(kept44, false, true);
+		const auto kept44 = EncodeKeptWorldState(in, false, true, false);
+		const auto inFile44 = DecodeKeptWorldState(kept44, false, true, false);
 		REQUIRE(inFile44);
 		CHECK(inFile44->pickers == in.pickers);
 		CHECK(inFile44->questStages == stagesBare);
-		const auto kept42 = EncodeKeptWorldState(in, false, false);
-		const auto inFile42 = DecodeKeptWorldState(kept42, false, false);
+		const auto kept42 = EncodeKeptWorldState(in, false, false, false);
+		const auto inFile42 = DecodeKeptWorldState(kept42, false, false, false);
 		REQUIRE(inFile42);
 		CHECK(inFile42->pickers.empty());
 		CHECK(inFile42->questStages == stagesBare);
@@ -642,7 +643,7 @@ TEST("property: a world state of any size reads back whole on the wire and in th
 		// shape), never as a different state.
 		CHECK(!DecodeWorldState(kept));
 		for (std::size_t n = 0; n < kept.size(); ++n) {
-			const auto cut = DecodeKeptWorldState(std::span<const std::uint8_t>{ kept.data(), n }, true, true);
+			const auto cut = DecodeKeptWorldState(std::span<const std::uint8_t>{ kept.data(), n }, true, true, true);
 			if (n == wire.size()) {
 				if (!cut || !cut->pickers.empty() || cut->pickedUp != in.pickedUp || cut->questStages != stagesSaid) {
 					Test::Fail(__FILE__, __LINE__, std::format("round {}: the record without its tail didn't read as the wire's state", round));

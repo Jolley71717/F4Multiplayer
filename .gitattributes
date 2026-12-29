@@ -1,10 +1,7 @@
-* text=auto eol=crlf
-.oss-scanner/Dockerfile text eol=lf
-tools/rig/*.sh text eol=lf
-tools/rig/*.awk text eol=lf
-tools/crossovermac.sh text eol=lf
-tools/coverage.sh text eol=lf
-tools/testloop.sh text eol=lf
-tools/flash/*.sh text eol=lf
-tools/check-files.sh text eol=lf
-specs/tla/** text eol=lf
+# One line ending everywhere: LF in the repository and in every working folder, on Windows too, because the tools that write
+# files here write LF. tools/lint-line-endings.sh (run by tools/check-files.sh in the Linux tests) keeps it so, and
+# tools/fix-line-endings.sh converts a folder checked out before. tools/package.ps1 gives players' text files CRLF in the zip.
+* text=auto eol=lf
+# cmd.exe itself needs CRLF.
+*.cmd text eol=crlf
+*.bat text eol=crlf

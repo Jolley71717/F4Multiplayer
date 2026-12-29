@@ -2,6 +2,7 @@
 
 #include "FormIds.h"
 #include "Protocol.h"
+#include "StoryWire.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -153,11 +154,11 @@ namespace FormTranslate
 			}
 		}
 
-		inline bool MapEquipment(Context& a_ctx, Protocol::Equipment& a_msg)
+		inline bool MapWorn(Context& a_ctx, std::vector<std::uint32_t>& a_items, std::vector<Protocol::ItemMods>& a_mods)
 		{
-			a_ctx.Ids(a_msg.items);
+			a_ctx.Ids(a_items);
 			// The mods of an item left out go with it (its ID has none either); the rest follow their item's new ID.
-			a_ctx.Entries(a_msg.mods, [&](Protocol::ItemMods& a_entry) {
+			a_ctx.Entries(a_mods, [&](Protocol::ItemMods& a_entry) {
 				if (!a_ctx.Key(a_entry.item)) {
 					return false;
 				}
@@ -165,6 +166,23 @@ namespace FormTranslate
 				return true;
 			});
 			return true;
+		}
+
+		inline bool MapEquipment(Context& a_ctx, Protocol::Equipment& a_msg) { return MapWorn(a_ctx, a_msg.items, a_msg.mods); }
+
+		// Furniture whose base has no ID on the other side is no seat there; a reference with none is found by base and place.
+		inline void MapSeat(Context& a_ctx, std::optional<Protocol::Seat>& a_seat)
+		{
+			if (!a_seat) {
+				return;
+			}
+			if (!a_ctx.Key(a_seat->base)) {
+				a_seat.reset();
+				++a_ctx.out.fields;
+				a_ctx.changed = true;
+			} else {
+				a_ctx.Detail(a_seat->ref);
+			}
 		}
 
 		inline bool MapStatus(Context& a_ctx, Protocol::PlayerStatus& a_msg)
@@ -184,15 +202,7 @@ namespace FormTranslate
 					a_ctx.Detail(parked.ref);  // none: found by base and place, as one made in their game
 				}
 			}
-			if (a_msg.seat) {
-				if (!a_ctx.Key(a_msg.seat->base)) {
-					a_msg.seat.reset();
-					++a_ctx.out.fields;
-					a_ctx.changed = true;
-				} else {
-					a_ctx.Detail(a_msg.seat->ref);
-				}
-			}
+			MapSeat(a_ctx, a_msg.seat);
 			return true;
 		}
 
@@ -250,6 +260,27 @@ namespace FormTranslate
 			return true;
 		}
 
+		// The pieces on a frame a game made (0.33.0). An item whose base or any mod the other side lacks is left out, as in
+		// a loan's kit, and the copy there shows one piece fewer.
+		inline bool MapFrameKit(Context& a_ctx, Protocol::FrameKit& a_msg)
+		{
+			a_ctx.Entries(a_msg.kit, [&](Protocol::LentItem& a_item) {
+				return a_ctx.Key(a_item.base) && std::ranges::all_of(a_item.mods, [&](Protocol::ItemMod& a_mod) { return a_ctx.Key(a_mod.mod); });
+			});
+			return true;
+		}
+
+		// What a player rides (0.35.0). A bird or a quest of a plugin the other side lacks is left unnamed (a spawn id stays): they
+		// ride something no game here has.
+		inline bool MapRide(Context& a_ctx, Protocol::Ride& a_msg)
+		{
+			a_ctx.Detail(a_msg.vehicle);
+			if (a_msg.quest != 0 && !a_ctx.Detail(a_msg.quest)) {
+				a_msg.alias = 0;
+			}
+			return true;
+		}
+
 		// A return's place, or none (both 0): the owner's game then puts its frame back where it was lent from.
 		inline bool MapReturn(Context& a_ctx, Protocol::FrameReturn& a_msg)
 		{
@@ -261,6 +292,29 @@ namespace FormTranslate
 			} else {
 				a_msg.cell = 0;
 				a_msg.worldspace = 0;
+				++a_ctx.out.fields;
+				a_ctx.changed = true;
+			}
+			return true;
+		}
+
+		// A pickup's place, or none when its cell or worldspace has no ID on the other side: the pickup still goes, judged
+		// by the receiver's own copy of the item (RemoteEdits::PickupNear).
+		inline bool MapPickupPlace(Context& a_ctx, Protocol::RefPickedUp& a_msg)
+		{
+			if (!a_msg.placed) {
+				return true;
+			}
+			auto cell = a_msg.cell;
+			auto worldspace = a_msg.worldspace;
+			if (a_ctx.Place(cell, worldspace)) {
+				a_msg.cell = cell;
+				a_msg.worldspace = worldspace;
+			} else {
+				a_msg.placed = false;
+				a_msg.cell = 0;
+				a_msg.worldspace = 0;
+				a_msg.position = {};
 				++a_ctx.out.fields;
 				a_ctx.changed = true;
 			}
@@ -295,6 +349,22 @@ namespace FormTranslate
 					continue;
 				}
 				if (!a_ctx.Key(fill.form)) {
+					fill.form = Protocol::RADIANT_UNSHARED_REF;
+					++a_ctx.out.fields;
+					a_ctx.changed = true;
+				}
+			}
+			return true;
+		}
+
+		// A planned quest's picks: what the other side can't name is said to be so, never left out.
+		inline bool MapStoryPicks(Context& a_ctx, Protocol::StoryPicks& a_msg)
+		{
+			if (!a_ctx.Key(a_msg.quest)) {
+				return false;
+			}
+			for (auto& fill : a_msg.fills) {
+				if (fill.form != 0 && fill.form != Protocol::RADIANT_UNSHARED_REF && !a_ctx.Key(fill.form)) {
 					fill.form = Protocol::RADIANT_UNSHARED_REF;
 					++a_ctx.out.fields;
 					a_ctx.changed = true;
@@ -382,6 +452,12 @@ namespace FormTranslate
 		case MessageType::kHello:
 		case MessageType::kRequestWorldState:
 		case MessageType::kReportXp:
+		case MessageType::kPingWord:
+		case MessageType::kPingWordOf:
+		case MessageType::kReportTogether:
+		case MessageType::kTogether:
+		case MessageType::kReportChat:
+		case MessageType::kChat:
 		case MessageType::kHeartbeat:
 		case MessageType::kRevive:
 		case MessageType::kVoice:
@@ -390,8 +466,13 @@ namespace FormTranslate
 		case MessageType::kWelcome:
 		case MessageType::kChallenge:
 		case MessageType::kJoinWait:
+		case MessageType::kReportVitals:
+		case MessageType::kPlayerVitals:
+		case MessageType::kPasswordProof:
 		case MessageType::kReject:
 		case MessageType::kPlayerLeft:
+		case MessageType::kStoryOffer:
+		case MessageType::kStoryAsk:
 		case MessageType::kPlayerReloaded:
 		case MessageType::kPartyXp:
 		case MessageType::kHeartbeatAck:
@@ -408,6 +489,8 @@ namespace FormTranslate
 		case MessageType::kDropGone:
 		case MessageType::kHostCommand:
 		case MessageType::kRequestHostInfo:
+		case MessageType::kSetBuilders:
+		case MessageType::kBuildRight:
 		case MessageType::kRemoved:
 		case MessageType::kHostInfo:
 		// A row of TerminalRules' table and its value.
@@ -416,14 +499,26 @@ namespace FormTranslate
 		// Player ids, VATS and time multipliers.
 		case MessageType::kReportTimeScale:
 		case MessageType::kTimeScales:
+		// A player id, a kind of load and a state's number.
+		case MessageType::kReportLoading:
+		case MessageType::kPlayerLoading:
+		// Player ids and a report's own text.
+		case MessageType::kAskReports:
+		case MessageType::kReportAsked:
+		case MessageType::kReportAnswer:
+		case MessageType::kReportPiece:
 			break;
 
 		case MessageType::kPlayerState:
-			Apply<PlayerState>(a_packet, ctx, DecodePlayerState, [&](PlayerState& m) { return ctx.Place(m.cell, m.worldspace); }, plain);
+			Apply<PlayerState>(a_packet, ctx, DecodePlayerState, [&](PlayerState& m) {
+				ctx.Detail(m.platform);  // what they stand on: none where the other side has no such reference
+				return ctx.Place(m.cell, m.worldspace);
+			}, plain);
 			break;
 		case MessageType::kPlayerStates:
 			Apply<PlayerStates>(a_packet, ctx, DecodePlayerStates, [&](PlayerStates& m) {
 				ctx.Entries(m.players, [&](RemoteState& a_entry) {
+					ctx.Detail(a_entry.state.platform);
 					if (ctx.Place(a_entry.state.cell, a_entry.state.worldspace)) {
 						return true;
 					}
@@ -462,7 +557,7 @@ namespace FormTranslate
 			break;
 		case MessageType::kReportPickup:
 		case MessageType::kRefPickedUp:
-			Apply<RefPickedUp>(a_packet, ctx, DecodeRefPickedUp, [&](RefPickedUp& m) { return ctx.Key(m.refId); }, typed);
+			Apply<RefPickedUp>(a_packet, ctx, DecodeRefPickedUp, [&](RefPickedUp& m) { return ctx.Key(m.refId) && detail::MapPickupPlace(ctx, m); }, typed);
 			break;
 		case MessageType::kReportRefState:
 		case MessageType::kRefStateChanged:
@@ -522,6 +617,18 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		case MessageType::kReportTakenPieces:
+		case MessageType::kTakenPieces:
+			// The workbench, or not at all; a piece of the settlement's own the other side can't name is left out.
+			Apply<TakenPieces>(a_packet, ctx, DecodeTakenPieces, [&](TakenPieces& m) {
+				if (!ctx.Key(m.bench)) {
+					return false;
+				}
+				ctx.Ids(m.pieces);
+				std::ranges::sort(m.pieces);
+				return true;
+			}, typed);
+			break;
 		case MessageType::kReportHostSettlements:
 		case MessageType::kHostSettlements:
 			// The workbenches the other side has, in its order (a settlement of a plugin it lacks is none it could go to).
@@ -568,11 +675,43 @@ namespace FormTranslate
 		case MessageType::kPlayerDamaged:
 			// The NPC that hit the stand-in is a detail: a hit by one the other side can't name still hurts the victim
 			// (attacker 0: PlayerHits), where dropping it left that NPC unable to hurt them at all.
-			Apply<PlayerHit>(a_packet, ctx, DecodePlayerHit, [&](PlayerHit& m) { ctx.Detail(m.attacker); return true; }, typed);
+			// So are the weapon and the explosion it came from: one of a plugin the victim lacks is none, and the victim's game
+			// makes the hit with its copy's own weapon, or takes it as the stand-in took it (RealHits).
+			Apply<PlayerHit>(a_packet, ctx, DecodePlayerHit, [&](PlayerHit& m) {
+				ctx.Detail(m.attacker);
+				ctx.Detail(m.weapon);
+				ctx.Detail(m.explosion);
+				return true;
+			}, typed);
 			break;
 		case MessageType::kReportQuestStage:
 		case MessageType::kQuestStage:
 			Apply<QuestStage>(a_packet, ctx, DecodeQuestStage, [&](QuestStage& m) { return detail::MapQuestStage(ctx, m); }, typed);
+			break;
+		// A quest of the host's plan of quest mods' stories: not at all without the quest. A faction, a scene or a line the
+		// other side lacks is left out: its files differ, and the fingerprint says so there.
+		case MessageType::kReportStoryPlan:
+		case MessageType::kStoryPlan:
+			Apply<StoryQuest>(a_packet, ctx, DecodeStoryQuest, [&](StoryQuest& m) {
+				if (!ctx.Key(m.quest)) {
+					return false;
+				}
+				for (auto& stage : m.stages) {
+					ctx.Ids(stage.factions);
+				}
+				ctx.Entries(m.talks, [&](StoryTalk& a_talk) { return ctx.Key(a_talk.form); });
+				ctx.Ids(m.starts);
+				return true;
+			}, typed);
+			break;
+		case MessageType::kReportStoryPicks:
+		case MessageType::kStoryPicks:
+			Apply<StoryPicks>(a_packet, ctx, DecodeStoryPicks, [&](StoryPicks& m) { return detail::MapStoryPicks(ctx, m); }, typed);
+			break;
+		// Where it took them must be nameable, or nobody follows (the begun's warning, with no place, goes all the same).
+		case MessageType::kReportStoryMove:
+		case MessageType::kStoryMove:
+			Apply<StoryMove>(a_packet, ctx, DecodeStoryMove, [&](StoryMove& m) { return ctx.Key(m.quest) && ctx.Key(m.source) && ctx.Place(m.cell, m.worldspace); }, typed);
 			break;
 		case MessageType::kReportShot:
 		case MessageType::kShotFired:
@@ -585,6 +724,21 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		case MessageType::kReportKillMove:
+		case MessageType::kKillMove:
+			// Each a key: an NPC or an idle the other side can't name leaves nothing to play (the attacker 0 is the player).
+			Apply<KillMove>(a_packet, ctx, DecodeKillMove, [&](KillMove& m) { return ctx.Key(m.attacker) && ctx.Key(m.victim) && ctx.Key(m.idle); }, typed);
+			break;
+		case MessageType::kReportPlayerGrab:
+		case MessageType::kPlayerGrab:
+			// As a kill move: nothing to play without the NPC or the idle. The victim is a player's number.
+			Apply<PlayerGrab>(a_packet, ctx, DecodePlayerGrab, [&](PlayerGrab& m) {
+				if (m.blow) {
+					ctx.Detail(m.blow->weapon);
+				}
+				return ctx.Key(m.attacker) && ctx.Key(m.idle);
+			}, typed);
+			break;
 		case MessageType::kReportStatus:
 		case MessageType::kPlayerStatus:
 			Apply<PlayerStatus>(a_packet, ctx, DecodePlayerStatus, [&](PlayerStatus& m) { return detail::MapStatus(ctx, m); }, typed);
@@ -594,12 +748,43 @@ namespace FormTranslate
 			Apply<WorldTime>(a_packet, ctx, DecodeWorldTime, [&](WorldTime& m) {
 				ctx.Detail(m.worldspace);
 				ctx.Detail(m.weather);
+				ctx.Detail(m.outgoing);
+				ctx.Detail(m.region);
+				return true;
+			}, typed);
+			break;
+		// A song or a line one side has no form for: nothing plays, as far as it can tell. Who leads the station it must hear all the same.
+		case MessageType::kReportRadio:
+		case MessageType::kRadio:
+			Apply<RadioState>(a_packet, ctx, DecodeRadioState, [&](RadioState& m) {
+				if (!ctx.Key(m.source)) {
+					return false;
+				}
+				const bool song = m.sound != 0;
+				const bool line = m.info != 0;
+				ctx.Detail(m.sound);
+				ctx.Detail(m.info);
+				ctx.Detail(m.voiceType);
+				if ((song && m.sound == 0) || (line && (m.info == 0 || m.voiceType == 0))) {
+					m.Silent();
+				}
 				return true;
 			}, typed);
 			break;
 		case MessageType::kPing:
 		case MessageType::kPinged:
 			Apply<Ping>(a_packet, ctx, DecodePing, [&](Ping& m) { return detail::MapPing(ctx, m); }, typed);
+			break;
+		// The whole group down: a place the reader lacks reads nowhere (nobody else is there, and one told so gets up where they lie).
+		case MessageType::kGroupDown:
+			Apply<GroupDown>(a_packet, ctx, DecodeGroupDown, [&](GroupDown& m) {
+				if (!ctx.Place(m.cell, m.worldspace)) {
+					m.cell = m.worldspace = 0;
+					++out.fields;
+					ctx.changed = true;
+				}
+				return true;
+			}, plain);
 			break;
 		case MessageType::kReportQuestDone:
 		case MessageType::kQuestDone:
@@ -615,6 +800,21 @@ namespace FormTranslate
 		case MessageType::kReportLine:
 		case MessageType::kLineSpoken:
 			Apply<Line>(a_packet, ctx, DecodeLine, [&](Line& m) { return detail::MapLine(ctx, m); }, typed);
+			break;
+		case MessageType::kBossShield:
+			Apply<BossShield>(a_packet, ctx, DecodeBossShield, [&](BossShield& m) { return ctx.Key(m.refId); }, plain);
+			break;
+		case MessageType::kPlayerFactions:  // a faction the other game doesn't have is left out
+			Apply<PlayerFactions>(a_packet, ctx, DecodePlayerFactions, [&](PlayerFactions& m) {
+				ctx.Entries(m.factions, [&](FactionRank& a_entry) { return ctx.Key(a_entry.faction); });
+				return true;
+			}, plain);
+			break;
+		case MessageType::kSneak:  // an NPC the other game doesn't have is left out
+			Apply<Sneak>(a_packet, ctx, DecodeSneak, [&](Sneak& m) {
+				ctx.Entries(m.npcs, [&](SneakSight& a_npc) { return ctx.Key(a_npc.refId); });
+				return true;
+			}, plain);
 			break;
 		case MessageType::kReportNpcEquipment:
 		case MessageType::kNpcEquipment:
@@ -655,6 +855,20 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		case MessageType::kReportNpcSeat:
+		case MessageType::kNpcSeat:
+			Apply<NpcSeat>(a_packet, ctx, DecodeNpcSeat, [&](NpcSeat& m) {
+				if (!ctx.Key(m.refId)) {
+					return false;
+				}
+				MapSeat(ctx, m.seat);
+				return true;
+			}, typed);
+			break;
+		case MessageType::kReportNpcName:
+		case MessageType::kNpcName:
+			Apply<NpcName>(a_packet, ctx, DecodeNpcName, [&](NpcName& m) { return ctx.Key(m.refId); }, typed);
+			break;
 		case MessageType::kReportRackWeapons:
 		case MessageType::kRackWeapons:
 			// A weapon whose base, a mod or place has no ID on the other side is left out, as a drop of it would be; so is
@@ -662,6 +876,14 @@ namespace FormTranslate
 			Apply<RackWeapons>(a_packet, ctx, DecodeRackWeapons, [&](RackWeapons& m) {
 				ctx.Entries(m.entries, [&](RackWeapon& a_entry) { return detail::MapDrop(ctx, a_entry.item) && ctx.Key(a_entry.rackBase); });
 				return true;
+			}, typed);
+			break;
+		case MessageType::kReportRackGear:
+		case MessageType::kRackGear:
+			// Armor or a mod with no ID on the other side is left out, and the rest of the rack's shown.
+			Apply<RackGears>(a_packet, ctx, DecodeRackGears, [&](RackGears& m) {
+				ctx.Entries(m.entries, [&](RackGear& a_entry) { return ctx.Key(a_entry.refId) && detail::MapWorn(ctx, a_entry.items, a_entry.mods); });
+				return !m.entries.empty();
 			}, typed);
 			break;
 		case MessageType::kReportNpcIdentity:
@@ -705,7 +927,7 @@ namespace FormTranslate
 			break;
 		case MessageType::kReportActivation:
 		case MessageType::kActivation:
-			Apply<Activation>(a_packet, ctx, DecodeActivation, [&](Activation& m) { return ctx.Key(m.refId); }, typed);
+			Apply<Activation>(a_packet, ctx, DecodeActivation, [&](Activation& m) { return ctx.Key(m.refId) && (m.want != BuiltWant::kPart || ctx.Key(m.part)); }, typed);
 			break;
 		case MessageType::kReportTrap:
 			Apply<TrapState>(a_packet, ctx, DecodeTrapState, [&](TrapState& m) { return ctx.Key(m.refId) && ctx.Place(m.cell, m.worldspace); }, plain);
@@ -715,6 +937,17 @@ namespace FormTranslate
 				ctx.Entries(m.traps, [&](TrapState& a_trap) { return ctx.Key(a_trap.refId) && ctx.Place(a_trap.cell, a_trap.worldspace); });
 				return !m.traps.empty();  // a live one whose trap has no ID here is about nothing
 			}, plain);
+			break;
+		case MessageType::kQuestAliasDeaths:
+			// The whole list, even with none left: an alias of a quest the other side lacks is no alias there.
+			Apply<QuestAliasDeaths>(a_packet, ctx, DecodeQuestAliasDeaths, [&](QuestAliasDeaths& m) {
+				ctx.Entries(m.aliases, [&](QuestAliasKey& a_key) { return ctx.Key(a_key.quest); });
+				return true;
+			}, plain);
+			break;
+		case MessageType::kReportQuestAliasDeath:
+			// The spawn id is the session's own (runtime range).
+			Apply<QuestAliasDeath>(a_packet, ctx, DecodeQuestAliasDeath, [&](QuestAliasDeath& m) { return ctx.Key(m.key.quest); }, plain);
 			break;
 		case MessageType::kReportSpawn:
 		case MessageType::kSpawned:
@@ -732,6 +965,10 @@ namespace FormTranslate
 		case MessageType::kDropPlaced:
 			Apply<DroppedItem>(a_packet, ctx, DecodeDroppedItem, [&](DroppedItem& m) { return detail::MapDrop(ctx, m); }, typed);
 			break;
+		case MessageType::kReportTrade:
+		case MessageType::kTrade:
+			Apply<Trade>(a_packet, ctx, DecodeTrade, [&](Trade& m) { return detail::MapDrop(ctx, m.item); }, typed);
+			break;
 		case MessageType::kDropList:
 			// Its `last` stays: the list still ends where the server's does.
 			Apply<DropList>(a_packet, ctx, DecodeDropList, [&](DropList& m) {
@@ -742,6 +979,10 @@ namespace FormTranslate
 		case MessageType::kReportObjectHold:
 		case MessageType::kObjectHeld:
 			Apply<ObjectHold>(a_packet, ctx, DecodeObjectHold, [&](ObjectHold& m) { return ctx.Key(m.refId); }, typed);
+			break;
+		case MessageType::kPlacing:
+			// (an object the reader's game lacks: nothing is shown. The end of the piece before it came on its own.)
+			Apply<Placing>(a_packet, ctx, DecodePlacing, [&](Placing& m) { return ctx.Key(m.base) && ctx.Place(m.cell, m.worldspace); }, plain);
 			break;
 		case MessageType::kReportObjectRest:
 		case MessageType::kObjectRested:
@@ -761,6 +1002,32 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		case MessageType::kReportBuiltStates:
+		case MessageType::kBuiltStates:
+			Apply<BuiltStates>(a_packet, ctx, DecodeBuiltStates, [&](BuiltStates& m) {
+				ctx.Entries(m.entries, [&](BuiltState& a_entry) { return ctx.Key(a_entry.refId); });
+				return true;
+			}, typed);
+			break;
+		case MessageType::kReportBuiltAnims:
+		case MessageType::kBuiltAnims:
+			Apply<BuiltAnims>(a_packet, ctx, DecodeBuiltAnims, [&](BuiltAnims& m) {
+				ctx.Entries(m.entries, [&](BuiltAnim& a_entry) { return ctx.Key(a_entry.refId); });
+				return true;
+			}, typed);
+			break;
+		case MessageType::kReportMachineMoves:
+			Apply<MachineMoves>(a_packet, ctx, DecodeMachineMoves, [&](MachineMoves& m) {
+				ctx.Entries(m.moves, [&](MachineMove& a_move) { return ctx.Key(a_move.refId) && ctx.Key(a_move.item); });
+				return !m.moves.empty();
+			}, plain);
+			break;
+		case MessageType::kBuiltContents:
+			Apply<BuiltContents>(a_packet, ctx, DecodeBuiltContents, [&](BuiltContents& m) {
+				ctx.Entries(m.items, [&](StorageStack& a_stack) { return ctx.Key(a_stack.item); });
+				return ctx.Key(m.refId);
+			}, plain);
+			break;
 		case MessageType::kReportWorkshopDamage:
 		case MessageType::kWorkshopDamage:
 			Apply<PieceDamages>(a_packet, ctx, DecodePieceDamages, [&](PieceDamages& m) {
@@ -771,12 +1038,29 @@ namespace FormTranslate
 		case MessageType::kReportWorkshopRequest:
 		case MessageType::kWorkshopRequest:
 			// A build's object, its workbench, a wire's ends, a scrap's or a store's target and an assignment's settler: what the other side lacks drops the request
-			// (the host's game could make nothing of it, and the friend's piece stays their own, as before the rule).
-			Apply<WorkshopRequest>(a_packet, ctx, DecodeWorkshopRequest, [&](WorkshopRequest& m) { return ctx.Key(m.workshop) && ctx.Key(m.base) && ctx.Key(m.wireFrom) && ctx.Key(m.wireTo) && ctx.Key(m.target) && ctx.Key(m.settler); }, typed);
+			// (the host's game could make nothing of it, and the friend's piece stays their own, as before the rule). The asker is told
+			// so at once: by the server (handleWorkshopRequest) for what the host's game lacks, by their own game
+			// (WorkshopSync::Unsent) for what the session's table lacks.
+			Apply<WorkshopRequest>(a_packet, ctx, DecodeWorkshopRequest, [&](WorkshopRequest& m) { return ctx.Key(m.workshop) && ctx.Key(m.base) && ctx.Key(m.wireFrom) && ctx.Key(m.wireTo) && ctx.Key(m.target) && ctx.Key(m.settler) && (ctx.Detail(m.askedCell), ctx.Detail(m.askedWorldspace), true); }, typed);
+			break;
+		case MessageType::kWaitingPieces:
+			Apply<WaitingPieces>(a_packet, ctx, DecodeWaitingPieces, [&](WaitingPieces& m) {
+				ctx.Entries(m.pieces, [&](WaitingPiece& a_entry) { return ctx.Key(a_entry.refId) && ctx.Key(a_entry.workshop) && ctx.Key(a_entry.base) && ctx.Key(a_entry.made); });
+				return !m.pieces.empty();
+			}, plain);
 			break;
 		case MessageType::kReportWorkshopAnswer:
 		case MessageType::kWorkshopAnswer:
-			Apply<WorkshopAnswer>(a_packet, ctx, DecodeWorkshopAnswer, [&](WorkshopAnswer& m) { return ctx.Key(m.workshop) && ctx.Key(m.refId); }, typed);
+			Apply<WorkshopAnswer>(a_packet, ctx, DecodeWorkshopAnswer, [&](WorkshopAnswer& m) {
+				// Never dropped: the asker waits for it. Its number says which request it is of, so the workbench is a detail; a
+				// piece made that has no ID here can't be adopted, and is a refusal (the asker named all but a piece made at run
+				// time, so neither comes of a sound game).
+				ctx.Detail(m.workshop);
+				if (!ctx.Detail(m.refId) && m.why == WorkshopAnswer::Why::kApplied) {
+					m.why = WorkshopAnswer::Why::kFailed;
+				}
+				return true;
+			}, typed);
 			break;
 		case MessageType::kReportWorkshopResources:
 		case MessageType::kWorkshopResources:
@@ -843,9 +1127,44 @@ namespace FormTranslate
 			// name is left out (it never went out in the first place: Storage::Unsent undid it).
 			Apply<StorageSettle>(a_packet, ctx, DecodeStorageSettle, [&](StorageSettle& m) {
 				ctx.Entries(m.late, [&](ContainerChange& a_change) { return ctx.Change(a_change); });
+				ctx.Entries(m.debts, [&](StorageSettle::Debt& a_debt) { return ctx.Key(a_debt.container) && ctx.Key(a_debt.item); });
 				return true;
 			}, plain);
 			break;
+		case MessageType::kPileTotals:
+			// (An item our game can't name was never in a stash of ours, nor went into a container of ours.)
+			Apply<PileTotals>(a_packet, ctx, DecodePileTotals, [&](PileTotals& m) {
+				ctx.Entries(m.entries, [&](PileTotals::Entry& a_entry) { return ctx.Key(a_entry.container) && ctx.Key(a_entry.item); });
+				return true;
+			}, plain);
+			break;
+		case MessageType::kReportStash:
+			// (An item the session can't name stays its player's own: StorageView::Client never sends one.)
+			Apply<StashReport>(a_packet, ctx, DecodeStashReport, [&](StashReport& m) {
+				if (!ctx.Key(m.container)) {
+					return false;
+				}
+				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return ctx.Key(a_stack.item); });
+				return !m.stacks.empty();
+			}, plain);
+			break;
+		case MessageType::kStashRefused:
+			Apply<StashRefusal>(a_packet, ctx, DecodeStashRefusal, [&](StashRefusal& m) {
+				if (!ctx.Key(m.container)) {
+					return false;
+				}
+				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return ctx.Key(a_stack.item); });
+				return true;
+			}, plain);
+			break;
+		case MessageType::kPileMarks:
+		case MessageType::kReportPileDone:
+		case MessageType::kLeaving:
+		case MessageType::kGoodbye:
+		case MessageType::kWorldOrigin:  // characters' IDs, no forms
+		case MessageType::kPileBook:     // (the session file's: in the session's own numbering)
+		case MessageType::kPileRecords:
+			break;  // counts and numbers
 		case MessageType::kStorageCaughtUp:
 		case MessageType::kStorageReversals:
 			break;  // counts and numbers
@@ -859,6 +1178,14 @@ namespace FormTranslate
 		case MessageType::kReturnFrame:
 		case MessageType::kFrameReturned:
 			Apply<FrameReturn>(a_packet, ctx, DecodeFrameReturn, [&](FrameReturn& m) { return detail::MapReturn(ctx, m); }, typed);
+			break;
+		case MessageType::kReportFrameKit:
+		case MessageType::kFrameKit:
+			Apply<FrameKit>(a_packet, ctx, DecodeFrameKit, [&](FrameKit& m) { return detail::MapFrameKit(ctx, m); }, typed);
+			break;
+		case MessageType::kReportRide:
+		case MessageType::kPlayerRide:
+			Apply<Ride>(a_packet, ctx, DecodeRide, [&](Ride& m) { return detail::MapRide(ctx, m); }, typed);
 			break;
 		}
 		return out;

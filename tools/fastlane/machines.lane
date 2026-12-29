@@ -1,0 +1,86 @@
+# What a machine's scripts take out of it and put in containers reaches the session, so a friend's copy never offers
+# materials that are used up (the pull request "Machines players build run in one game"). The fast lane's form of
+# tools/rig/plans/contraptions.plan, the bot as the friend. About two minutes.
+#   tools\fastlane.ps1 machines
+# Stand in Sanctuary, the settlement yours, with open ground around you. Needs DLCworkshop02.esm (Contraptions Workshop)
+# at load index 4, all seven DLCs in the game's order. 04000D38 the ammunition plant (8 power, built set to 2 steel and 1
+# fertilizer for each batch, one every 10 s), 04000ED8 the storage, 0011E2C5 a large generator (10 power), 000731A4 steel,
+# 001BF730 fertilizer, 0001F276 a 10mm round.
+# A line labelled "set-up:" that fails is the scene's fault, not the mod's: the game stood paused, or the plant's own script
+# never ran. Only after the plant has used materials in the game itself are the friend's lines judged. On main those fail:
+# the friend never hears of the use, and is given back materials that are gone.
+# The elevator is in elevator.lane, where our game holds the copy, and in the rig plan.
+title what a built machine uses and makes reaches the friend
+
+step build
+bot friend --take-back 731a4:4:45
+wait until server 'server: player [0-9]+ joined' 15 -- the server took the bot
+need game
+dev workshop enter 000250FE -- the settlement's workshop opened once, so its data exists (set-up)
+wait 5
+dev menus
+dev menu MessageBoxMenu hide -- a first-time workshop message, which holds the game still while it is up
+wait 1
+dev workshop exit
+wait 5
+set CLOSED 'workshop' '(menu=false)' -- set-up: workshop mode is closed again
+set RUNS 'paused' '(menuMode=0) ' -- set-up: no menu holds the game still (a machine's timers wait while one does)
+set G 'wsreport place 0011E2C5 000250FE quiet' '([0-9A-F]{8})' -- a large generator
+wait 3
+dev wsfinish $G 000250FE
+expect reply '^finished'
+set M 'wsreport place 04000D38 000250FE quiet' '([0-9A-F]{8})' -- the ammunition plant
+wait 3
+dev wsfinish $M 000250FE
+expect reply '^finished'
+set H 'wsreport place 04000ED8 000250FE quiet' '([0-9A-F]{8})' -- the storage
+wait 3
+dev wsfinish $H 000250FE
+expect reply '^finished'
+dev wswire $G $M
+expect reply '^wire'
+wait 5
+set POWER 'wsinfo $M' '(powered=yes)' -- set-up: the plant has power
+dev menus
+dev menu MessageBoxMenu hide -- Contraptions Workshop's own message on the first builder ever built (DLC05Init's stage 30)
+wait 2
+set ALIVE 'paused' '(menuMode=0) ' -- set-up: no message holds the game still, so the plant's timer runs
+
+step used-materials
+need game
+dev scriptvars $M DLC05:WorkshopBuilderScript currentItemIndex bShootWhenPowered bFiring bFiringTimerRunning building fFiringTimer
+dev contents $M
+dev console 'player.additem 000731A4 4' -- (set-up)
+dev console 'player.additem 001BF730 4' -- (set-up)
+wait 1
+dev console 'player.cf "ObjectReference.RemoveItem" 000731A4 4 1 $M' -- the move a player's Transfer makes
+dev console 'player.cf "ObjectReference.RemoveItem" 001BF730 4 1 $M'
+wait until bot:friend 'container changed #[0-9]+ by player [0-9]+: ff[0-9a-f]{6} item 731a4 count 4' 10 -- the friend hears of the steel put in
+dev contents $M
+dev scriptvars $M DLC05:WorkshopBuilderScript currentItemIndex bShootWhenPowered bFiring bFiringTimerRunning building fFiringTimer
+set TIMER 'scriptvars $M DLC05:WorkshopBuilderScript bFiringTimerRunning' '(bFiringTimerRunning=true)' -- set-up: the plant's script saw the materials and runs its timer
+wait 16
+dev contents $M
+dev scriptvars $M DLC05:WorkshopBuilderScript bFiring bFiringTimerRunning building
+dev paused
+dev wsuse
+set USED 'contents $M' '(001BF730x[1-3])' -- set-up: the plant used some of its materials in the game
+wait until bot:friend 'built contents ff[0-9a-f]{6}: item 731a4 now [0-3]' 10 -- the friend hears of the steel the plant used
+wait until bot:friend 'built contents ff[0-9a-f]{6}: item 1bf730 now [0-3]' 10 -- and of the fertilizer
+wait 14
+dev contents $M
+dev net status
+wait until bot:friend 'asking for the 4 of 731a4' 30 -- the friend asks for the four steel back, as one whose copy still showed them would
+wait until bot:friend 'container change refused: ff[0-9a-f]{6} item 731a4 count -4' 10 -- refused: what the plant used can't be taken and used again
+
+step machine-shown
+need game
+set PLAYED 'wsuse' 'machines: anims tracked=[1-9][0-9]* (sent=[1-9])' -- the plant's animations went to the friends
+
+step made-things
+need game
+dev console '$H.cf "ObjectReference.AddItem" 0001F276 10 1' -- ten rounds, as the storage's own script adds what falls in it
+wait until bot:friend 'built contents ff[0-9a-f]{6}: item 1f276 now 10' 10 -- the friend hears of them
+dev wsscrap $H -- tidy up
+dev wsscrap $M
+dev wsscrap $G

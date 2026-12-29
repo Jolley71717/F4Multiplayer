@@ -58,7 +58,9 @@
 // run it meets as we come back is fresh: each is judged against the spawns the welcome lists, none settled for having
 // been rolled just before the failure or while out. (Such a run was settled on the rejoin and never gave way, while the
 // friend's run had lost ours as its rival when the server let our spawn go: both stayed. specs/tla/README.md,
-// EncounterRuns finding 3; the rig, 2026-12-04.)
+// EncounterRuns finding 3; the rig, 2026-12-04.) Such a run is judged by the book's record once a second too (Rejoined),
+// not only as the scan meets one of its living actors: one whose actors had all died offered nothing afresh, and stood
+// beside the friend's run of the same encounter rolled at its spot while we were out (the rig, 2026-12-05).
 // Kept free of the game so it can be tested (tests/EncounterTests.cpp).
 namespace Encounters
 {
@@ -426,12 +428,13 @@ namespace Encounters
 					if (!run.settled && !run.hurt && *left - run.firstSeen < WindowOf(run)) {
 						run.firstSeen = resume - std::max(Clock::duration::zero(), *left - run.firstSeen);
 					}
+					run.rejoined = true;
 				}
 				holdUntil = resume;
 			}
 			for (const auto quest : a_quests) {
 				if (back) {
-					if (!IsStopped(quest, a_now) && ours.try_emplace(quest, Run{ .firstSeen = a_now + REJOIN_HOLD }).second) {
+					if (!IsStopped(quest, a_now) && ours.try_emplace(quest, Run{ .firstSeen = a_now + REJOIN_HOLD, .rejoined = true }).second) {
 						met.fresh.push_back(quest);
 					}
 					continue;
@@ -875,6 +878,25 @@ namespace Encounters
 		// Whether the book knows our run of a_quest.
 		[[nodiscard]] bool Knows(std::uint32_t a_quest) const { return ours.contains(a_quest); }
 
+		// Our runs kept through a link failure, or met running as we came back (Settle on a rejoin), and not stopped since:
+		// the game judges each by the book's own record of it (RivalOf), once a second, besides as the scan looks at one of
+		// its living actors. A run whose actors all died before the failure (its fight over) offers nothing afresh, so
+		// none of it is granted in the new session and no look of the scan judges it: it stood beside the friend's run of
+		// the same encounter rolled at its spot while we were out, which the server had granted first (the rig,
+		// 2026-12-05: neither gave way). Judged so, it gives way to that run as a run with living actors does, its
+		// corpses kept (KeepsCorpse), and the friend's game, which never heard of it again, keeps its run.
+		[[nodiscard]] std::vector<std::uint32_t> Rejoined(Clock::time_point a_now) const
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto& [quest, run] : ours) {
+				if (run.rejoined && !IsStopped(quest, a_now)) {
+					out.push_back(quest);
+				}
+			}
+			std::ranges::sort(out);
+			return out;
+		}
+
 		// Whether our run of a_quest is a fight (an actor of it seen fighting or hostile), and whether an actor of it hurt
 		// our player.
 		[[nodiscard]] bool Fight(std::uint32_t a_quest) const
@@ -956,6 +978,7 @@ namespace Encounters
 			std::vector<Spot>            marks;            // its trigger and markers (OursMarked): its spot
 			bool                         marked = false;   // the game looked for them (OursMarked)
 			Clock::duration              talked{};  // the time our player talked that the window didn't count (Talking), up to TALK_LIMIT
+			bool                         rejoined = false;  // kept through a link failure or met as we came back (Settle): judged by the book too (Rejoined)
 		};
 		static Clock::duration WindowOf(const Run& a_run)
 		{

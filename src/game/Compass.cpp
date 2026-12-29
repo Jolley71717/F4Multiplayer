@@ -3,6 +3,7 @@
 #include "game/RemotePlayers.h"
 #include "Config.h"
 #include "game/GameStop.h"
+#include "game/HeightArrow.h"
 #include "game/HookChain.h"
 #include "game/Hud.h"
 #include "game/UiPanel.h"
@@ -14,6 +15,8 @@
 
 namespace Compass
 {
+	void DrawPlayerMark(Scaleform::GFx::Value& a_graphics, std::uint32_t a_playerId, PingGestures::Level a_arrow);
+
 	namespace
 	{
 		using GValue = Scaleform::GFx::Value;
@@ -55,6 +58,7 @@ namespace Compass
 			bool          ping;
 			float         x;        // on the compass
 			bool          pinned;   // off to the side or behind: shown at the edge, dimmer
+			PingGestures::Level arrow = PingGestures::Level::kSame;  // a friend's only
 		};
 
 		// What each marker was last given (UI thread only): a value that has not changed is not written
@@ -64,6 +68,7 @@ namespace Compass
 			float x = 0.0f;
 			bool  pinned = false;
 			bool  visible = false;
+			PingGestures::Level arrow = PingGestures::Level::kSame;
 		};
 
 		using AdvanceFn = void (*)(RE::IMenu*, float, std::uint64_t);
@@ -165,6 +170,20 @@ namespace Compass
 			}
 		}
 
+		// The arrow over or under a friend's shape, clear of it and of a ping's ring round it (10 px), in the same line and
+		// fill. The compass is 24 px above the bottom of the HUD's safe area, so the one below has room.
+		void DrawArrow(GValue& a_graphics, PingGestures::Level a_arrow)
+		{
+			if (a_arrow == PingGestures::Level::kSame) {
+				return;
+			}
+			const double side = a_arrow == PingGestures::Level::kAbove ? -1.0 : 1.0;  // y grows downwards
+			Draw(a_graphics, "moveTo", { GValue(0.0), GValue(side * 18.0) });
+			Draw(a_graphics, "lineTo", { GValue(5.0), GValue(side * 12.0) });
+			Draw(a_graphics, "lineTo", { GValue(-5.0), GValue(side * 12.0) });
+			Draw(a_graphics, "lineTo", { GValue(0.0), GValue(side * 18.0) });
+		}
+
 		std::string ChildName(std::uint64_t a_key)
 		{
 			return std::format("{}{}", (a_key >> 32) ? "f4mpPing" : "f4mpMarker", static_cast<std::uint32_t>(a_key));
@@ -184,7 +203,7 @@ namespace Compass
 
 		// The marker, outlined in black so it stands out from the HUD, centered on (0, 0): a friend's shape filled in
 		// their color, or a ping, a ring in the pinger's color round a dot (it fits round the pinger's own shape).
-		std::optional<GValue> MakeShape(Scaleform::GFx::Movie* a_movie, GValue& a_compass, std::uint64_t a_key)
+		std::optional<GValue> MakeShape(Scaleform::GFx::Movie* a_movie, GValue& a_compass, std::uint64_t a_key, PingGestures::Level a_arrow)
 		{
 			const auto& marker = MarkerOf(static_cast<std::uint32_t>(a_key));
 			GValue shape;
@@ -205,10 +224,7 @@ namespace Compass
 				Draw(graphics, "drawCircle", { GValue(0.0), GValue(0.0), GValue(3.0) });
 				Draw(graphics, "endFill", {});
 			} else {
-				Draw(graphics, "lineStyle", { GValue(1.5), GValue(0x101010u), GValue(0.9) });
-				Draw(graphics, "beginFill", { GValue(marker.color), GValue(1.0) });
-				DrawShape(graphics, marker.shape);
-				Draw(graphics, "endFill", {});
+				DrawPlayerMark(graphics, static_cast<std::uint32_t>(a_key), a_arrow);
 			}
 			if (!a_compass.Invoke("addChild", nullptr, &shape, 1)) {
 				return std::nullopt;
@@ -239,15 +255,22 @@ namespace Compass
 				const auto key = KeyOf(target.id, target.ping);
 				auto       shape = FindShape(compass, key);
 				if (!shape) {
-					shape = MakeShape(movie, compass, key);
+					shape = MakeShape(movie, compass, key, target.arrow);
 					if (!shape) {
 						continue;
 					}
 					a_surface.markerIds.insert(key);
 					a_surface.placed.erase(key);  // a fresh shape: everything below is written once
+					a_surface.placed[key].arrow = target.arrow;
 					shape->SetMember("y", GValue(0.0));
 				}
 				auto& was = a_surface.placed[key];
+				if (was.arrow != target.arrow) {
+					if (GValue graphics; shape->GetMember("graphics", &graphics)) {
+						DrawPlayerMark(graphics, target.id, target.arrow);
+					}
+					was.arrow = target.arrow;
+				}
 				if (was.x != target.x) {
 					shape->SetMember("x", GValue(static_cast<double>(target.x)));
 					was.x = target.x;
@@ -318,7 +341,7 @@ namespace Compass
 				hudCompass.queued = false;
 				return;
 			}
-			Hud::OnHudAdvance();
+			Hud::OnHudAdvance(a_this, !OtherMenuOpen());
 			UiPanel::OnHudAdvance(a_this);
 			// The icons over friends in a menu (MenuIcons), queued by their own frame.
 			MenuIcons::OnHudAdvance(a_this);
@@ -371,31 +394,46 @@ namespace Compass
 			REX::INFO("Compass: hooked the HUD's update (vtable {:X})", vtable);
 		}
 
+		std::map<std::uint32_t, PingGestures::Level> arrows;  // what each friend's arrow last said (main thread)
+
+		// A place as a player's state names it: the interior, or the worldspace outside.
+		std::pair<std::uint32_t, std::uint32_t> PlaceOf(const RE::TESObjectCELL& a_cell)
+		{
+			return a_cell.IsInterior() ? std::pair{ a_cell.GetFormID(), 0u } :
+			                             std::pair{ 0u, a_cell.worldSpace ? a_cell.worldSpace->GetFormID() : 0u };
+		}
+
 		std::vector<Target> FindTargets()
 		{
 			std::vector<Target> targets;
+			const auto friends = RemotePlayers::List();
+			std::erase_if(arrows, [&](const auto& a_entry) {
+				return std::ranges::none_of(friends, [&](const auto& a_info) { return a_info.id == a_entry.first; });
+			});
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto cell = player ? player->GetParentCell() : nullptr;
 			if (!cell) {
 				return targets;
 			}
-			const auto here = cell->IsInterior() ? std::pair{ cell->GetFormID(), 0u } :
-			                                       std::pair{ 0u, cell->worldSpace ? cell->worldSpace->GetFormID() : 0u };
+			const auto here = PlaceOf(*cell);
 			const auto& position = player->data.location;
 			const float heading = player->data.angle.z * 180.0f / std::numbers::pi_v<float>;
-			const auto  add = [&](std::uint32_t a_id, bool a_ping, float a_x, float a_y) {
+			const auto  add = [&](std::uint32_t a_id, bool a_ping, float a_x, float a_y, PingGestures::Level a_arrow = PingGestures::Level::kSame) {
 				const float dx = a_x - position.x;
 				const float dy = a_y - position.y;
 				if (dx * dx + dy * dy < 1.0f) {
+					if (a_arrow != PingGestures::Level::kSame) {
+						targets.push_back({ a_id, a_ping, 0.0f, false, a_arrow });  // straight above or below: no way to turn to
+					}
 					return;
 				}
 				const float bearing = std::atan2(dx, dy) * 180.0f / std::numbers::pi_v<float>;
 				const float x = WrapDegrees(bearing - heading) * PIXELS_PER_DEGREE;
-				targets.push_back({ a_id, a_ping, std::clamp(x, -HALF_WIDTH, HALF_WIDTH), std::abs(x) > HALF_WIDTH });
+				targets.push_back({ a_id, a_ping, std::clamp(x, -HALF_WIDTH, HALF_WIDTH), std::abs(x) > HALF_WIDTH, a_arrow });
 			};
-			for (const auto& info : RemotePlayers::List()) {
+			for (const auto& info : friends) {
 				if (info.state && std::pair{ info.state->cell, info.state->worldspace } == here) {
-					add(info.id, false, info.state->x, info.state->y);
+					add(info.id, false, info.state->x, info.state->y, FriendArrow(info.id, info.state->cell, info.state->worldspace, info.state->z));
 				}
 			}
 			// Pings (our own too) in our cell or worldspace, in the pinger's color (Party, PingRules::LIFETIME).
@@ -453,10 +491,28 @@ namespace Compass
 		return static_cast<int>(MarkerOf(a_playerId).shape);
 	}
 
-	// FriendMap draws a friend's mark on the Pip-Boy's maps with it (declared there, not in Compass.h: see FriendMap.cpp).
-	void DrawPlayerShape(Scaleform::GFx::Value& a_graphics, std::uint32_t a_playerId)
+	PingGestures::Level FriendArrow(std::uint32_t a_playerId, std::uint32_t a_cell, std::uint32_t a_worldspace, float a_z)
 	{
-		DrawShape(a_graphics, MarkerOf(a_playerId).shape);
+		MainThread::Assert("Compass::FriendArrow");
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto cell = player ? player->GetParentCell() : nullptr;
+		const bool together = cell && PlaceOf(*cell) == std::pair{ a_cell, a_worldspace };
+		auto&      arrow = arrows[a_playerId];
+		arrow = PingGestures::LevelOf(arrow, HeightArrow::Above(together, together ? player->data.location.z : 0.0f, a_z));
+		return arrow;
+	}
+
+	// A friend's mark afresh: their shape filled in their color, outlined in black, with its arrow. FriendMap draws the
+	// ones on the Pip-Boy's maps with it (declared there, not in Compass.h: see FriendMap.cpp).
+	void DrawPlayerMark(Scaleform::GFx::Value& a_graphics, std::uint32_t a_playerId, PingGestures::Level a_arrow)
+	{
+		const auto& marker = MarkerOf(a_playerId);
+		Draw(a_graphics, "clear", {});
+		Draw(a_graphics, "lineStyle", { GValue(1.5), GValue(0x101010u), GValue(0.9) });
+		Draw(a_graphics, "beginFill", { GValue(marker.color), GValue(1.0) });
+		DrawShape(a_graphics, marker.shape);
+		DrawArrow(a_graphics, a_arrow);
+		Draw(a_graphics, "endFill", {});
 	}
 
 	std::string Describe()

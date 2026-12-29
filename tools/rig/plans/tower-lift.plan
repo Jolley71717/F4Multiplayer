@@ -1,0 +1,105 @@
+# tower-lift.plan: Trinity Tower's outside lifts with both players aboard. About 11 minutes with the start.
+#     bash tools/rig/runplan.sh tools/rig/plans/tower-lift.plan --partner <dir> --commit <sha> --sha256 <the DLL's sha256>
+# The report: "at the top of Trinity Tower a friend's button press worked, the other player couldn't use the lift and was stuck up there".
+# Before the fix (c5d256525b): the friend rode from z 9084 to 5756, the host's car stayed and the host's own press did nothing.
+#   down     the upper lift (button 000EF205), the quest's own ride: the friend presses, both go down
+#   up       the friend presses at the bottom (the script then takes its own player alone): both go up
+#   host     the host presses: both go down, so the button works again for the host too
+#   lower    the lower lift (000EF207), the same script: the friend presses, both go down
+# Every press is a real one with the crosshair on the button. By console: both placed on the lift, and the quest set to stage 410.
+# tower-lift-apart.plan has the host beside the car as the friend leaves.
+title  Trinity Tower: a press on the outside lift takes everybody aboard along
+cell   SanctuaryExt
+restore latest
+newsession -- the plan counts on a tower quest no earlier run has touched
+timeline both 'Lifts: |00146C84'
+
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on
+dc vm god on
+dc host console tcai -- set-up: NPCs do not fight
+dc vm console tcai
+coc host DmndValentines01 -- the far jump split by an indoor cell
+coc vm DmndValentines01
+dc host console 'player.moveto EF205' -- set-up by console: to the upper lift
+dc vm console 'player.moveto EF205'
+wait 18
+need host 'pos' ' z=90[78][0-9]\.' -- on the lift
+need vm 'pos' ' z=90[78][0-9]\.'
+dc vm setpos 00000014 2800 -24700 9084 180
+dc host setpos 00000014 2800 -24732 9084 180
+wait 2
+dc host console 'setstage 146C84 410' -- set-up: the fight at the top is over, the lift is the way down
+waitfor vm 'set 00146C84 .* stage 410' 20
+wait 4
+need host 'scriptvars 000EF205 DN161PowerLiftButton IsLiftMoving' 'state=.QuestState. IsLiftMoving=false'
+need vm 'scriptvars 000EF205 DN161PowerLiftButton IsLiftMoving' 'state=.QuestState. IsLiftMoving=false'
+
+# ---- 1. the quest's ride down --------------------------------------------------------------------------------------------------------
+step down
+dc vm setpos 00000014 2800 -24880 9084 180 -- the friend steps to the button, into the trigger that switches it on
+wait 3
+aim vm 000EF205 10
+press vm 000EF205 pad button a
+wait 70
+dc vm pos
+expect reply ' z=57[45][0-9]\.' -- the friend is down
+dc host pos
+expect reply ' z=57[45][0-9]\.' -- and the host with them
+expect host none 'Lifts: our player used 000EF205' -- the friend's press isn't taken for the host's own
+until host 'scriptvars 000EF205 DN161PowerLiftButton IsAtBottom' 'state=.PostQuestState.' 20 -- the button works again
+wait 2
+enduntil
+until vm 'scriptvars 000EF205 DN161PowerLiftButton IsAtBottom' 'state=.PostQuestState.' 20
+wait 2
+enduntil
+
+# ---- 2. up again, the friend presses --------------------------------------------------------------------------------------------------
+step up
+aim vm 000EF205 10
+press vm 000EF205 pad button a
+wait 58
+dc vm pos
+expect reply ' z=908[0-9]\.' -- the friend is up
+dc host pos
+expect reply ' z=908[0-9]\.' -- and the host with them
+expect host none 'Lifts: our player used 000EF205'
+
+# ---- 3. the host presses -------------------------------------------------------------------------------------------------------------
+step host
+until host 'scriptvars 000EF205 DN161PowerLiftButton IsAtBottom' 'state=.PostQuestState. IsAtBottom=false' 10
+wait 2
+enduntil
+until vm 'scriptvars 000EF205 DN161PowerLiftButton IsAtBottom' 'state=.PostQuestState. IsAtBottom=false' 10
+wait 2
+enduntil
+dc vm setpos 00000014 2800 -24700 9084 180 -- set-up: the friend makes room at the button
+dc host setpos 00000014 2800 -24880 9084 180
+wait 3
+aim host 000EF205 10
+press host 000EF205 pad button a
+wait 58
+dc host pos
+expect reply ' z=57[45][0-9]\.' -- the host is down
+dc vm pos
+expect reply ' z=57[45][0-9]\.' -- and the friend with them
+expect vm none 'Lifts: our player used 000EF205'
+
+# ---- 4. the lower lift, the quest's ride ----------------------------------------------------------------------------------------------
+step lower
+dc host setpos 00000014 3918 -25154 5482 90 -- set-up: both on the lower lift
+dc vm setpos 00000014 4066 -25154 5482 90
+wait 5
+need host 'pos' ' z=54[789][0-9]\.' -- on its floor
+need vm 'pos' ' z=54[789][0-9]\.'
+aim vm 000EF207 10
+press vm 000EF207 pad button a
+wait 75
+set VZ vm 'pos' ' z=(-?[0-9]+)\.'
+set HZ host 'pos' ' z=(-?[0-9]+)\.'
+report both 'Lifts: '
+dc vm pos
+expect reply ' z=[12][0-9][0-9][0-9]\.' -- the friend is at the tower's foot
+dc host pos
+expect reply ' z=[12][0-9][0-9][0-9]\.' -- and the host with them

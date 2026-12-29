@@ -102,6 +102,6 @@ namespace Destructibles
 	[[nodiscard]] bool HealthTakesAway(RE::TESObjectREFR* a_ref, float a_health);
 
 	// Whether workshop mode would offer Repair on a piece: the engine's destroyed flag alone (Workshop::ItemNeedsRepair
-	// for anything but an actor). Reads one field: any thread.
+	// for anything but an actor; a turret's is WorkshopSync's). Reads one field: any thread.
 	[[nodiscard]] bool PieceNeedsRepair(const RE::TESObjectREFR& a_ref);
 }

@@ -138,7 +138,7 @@ namespace
 		Sync(f, 2);
 		std::vector<Protocol::ActorState> got;
 		for (const auto& packet : f.fake->Take(2)) {
-			if (!packet.empty() && packet[0] == Type(MT::kActorStatesRelay)) {
+			if (Protocol::PeekType(packet) == MT::kActorStatesRelay) {
 				const auto batch = Protocol::DecodeActorStates(packet);
 				REQUIRE(batch);
 				got.insert(got.end(), batch->begin(), batch->end());
@@ -270,7 +270,7 @@ TEST("mirror gait: a stand-in, and a state without the owner's gait, go by the s
 {
 	for (const float speed : { 0.0f, 92.0f, 180.0f, 373.0f, 700.0f }) {
 		for (const auto current : { Gait::Kind::kWalk, Gait::Kind::kRun }) {
-			for (const std::uint16_t moveMode : { std::uint16_t{ 0 }, WALKING, RUNNING }) {
+			for (const std::uint16_t moveMode : std::initializer_list<std::uint16_t>{ std::uint16_t{ 0 }, WALKING, RUNNING }) {
 				// A stand-in's flags never carry the owner's gait; garbage in gait and gaitRate changes nothing.
 				const auto plan = MirrorGait::Person(false, 1, 200, false, speed, current, moveMode);
 				CHECK(plan.gait == Gait::Pick(speed, current, moveMode));

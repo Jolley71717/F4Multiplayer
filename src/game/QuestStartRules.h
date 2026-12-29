@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <span>
 #include <string_view>
 
@@ -157,6 +158,68 @@ namespace QuestStartRules
 			return "the game said it started, but it isn't running";
 		}
 		return "unknown";
+	}
+
+	// ---- When a started quest's scripts can be written ----------------------------------------------------------------
+	//
+	// A start leaves the quest enabled before its scripts are its new run's (1.11.240). BeginStartUpQuest only queues the
+	// promotion of the quest's references. Once that is over (promoteTask null) the story teller's update (+8011F0, ID
+	// 2214231) sends the quest's init event (+52DDC0) and, in the same step, sets its start-up stages done (+66B230). The
+	// event's handler (GameVM's, +1195180, ID 2254630) asks for every script of the quest and of its aliases to be reset,
+	// unless the quest runs once (flag 0x100), and only then queues OnQuestInit, OnInit and the story event. The reset
+	// (VirtualMachine::ResetAllBoundObjects, +211ADC0, ID 2315155) marks each script object (bit 0 of +18) and queues it,
+	// in that same call. The VM's updates give it its first values and its record's properties again and take the mark off
+	// last (+2125B10, ID 2315236). An update has a time budget and passes over an object a script holds, so this can take
+	// more than one. A quest that runs once is never marked: its scripts are ready once the event is sent.
+	//
+	// The mark shares a word with the object's lock (CommonLibF4's lockStructure at +18, whose readers mask bit 0 off). It is not
+	// `constructed`, bit 0 of +0, which is set as long as the script has values at all (+20EA040, ID 2314444). Read for
+	// the mark, that said "pending" for good, and every job came through by the time limit only (the rig, 2026-12-22).
+	//
+	// So a script variable written right after the start is lost a moment later, on every job that can run again. Written
+	// once the scripts are ready, it stays. That the event was sent shows in the story teller's own list of quests it is
+	// starting (+40): BeginStartUpQuest puts the quest there before the start returns, and it leaves the list only after the
+	// event. Flag 0x80 is set in the same step, for a quest that stays listed a while longer, its scenes not loaded yet.
+	// The start-up stages would not do as the sign: Feeding the Troops (BoSR05, 000D1EB2) has none. Asked in this order
+	// (the list, then the mark), "not marked" can't be a reset that is still to be asked for.
+	struct ScriptFacts
+	{
+		bool running = false;       // enabled
+		bool startPending = false;  // its init event hasn't been sent yet (StartPending)
+		bool resetPending = false;  // the script object still waits for its reset (ResetPending)
+	};
+
+	inline constexpr std::uint16_t QUEST_INIT_SENT = 0x80;  // from the event until the story teller is done with the start
+
+	// a_starting: the story teller's list of the quests it is starting.
+	template <class Quest>
+	[[nodiscard]] constexpr bool StartPending(std::span<Quest* const> a_starting, const Quest* a_quest, std::uint16_t a_flags)
+	{
+		if ((a_flags & QUEST_INIT_SENT) != 0) {
+			return false;
+		}
+		for (const auto quest : a_starting) {
+			if (quest == a_quest) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	inline constexpr std::size_t   SCRIPT_LOCK_WORD = 0x18;  // in a BSScript::Object
+	inline constexpr std::uint64_t SCRIPT_RESET_MARK = 1;    // set by +20E9FE0 (ID 2314442), taken off by +20EA010 (ID 2314443)
+
+	// Whether the script object at a_object is marked for a reset that hasn't been made yet.
+	inline bool ResetPending(const void* a_object)
+	{
+		std::uint64_t word = 0;
+		std::memcpy(&word, static_cast<const std::byte*>(a_object) + SCRIPT_LOCK_WORD, sizeof(word));
+		return (word & SCRIPT_RESET_MARK) != 0;
+	}
+
+	constexpr bool ScriptsReady(const ScriptFacts& a_facts)
+	{
+		return a_facts.running && !a_facts.startPending && !a_facts.resetPending;
 	}
 
 	// ---- A friend's stage of a quest the story manager starts from an event -------------------------------------------

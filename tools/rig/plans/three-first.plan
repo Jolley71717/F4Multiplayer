@@ -1,0 +1,20 @@
+# three-first.plan: a third player is in the host's session first, and the VM joins late. It goes in front of other plans in one
+# start (joinplans.sh), so their steps are made with three players:
+#     bash tools/rig/joinplans.sh "Quests with three players" three-first 1104:early,late 1103 1115 1105 three-bot > three.plan
+#     bash tools/rig/runplan.sh three.plan --partner <dir with F4MPBot.exe> --commit <sha> --sha256 <the DLL's sha256>
+# The third player is F4MPBot. It has no quest log, so what a third game shows is not tested.
+# Set-up by console, said so: the VM leaves and joins again, standing for a friend who joins late.
+
+title  Three players: a third is in the session first, the friend joins late
+cell   SanctuaryExt
+restore latest
+
+step bot-first
+dc vm net leave -- set-up: the friend is not in yet
+wait 6
+bot start Rig -- the third player joins the host
+wait 5
+need vm 'net status' 'status=joined' rejoin -- the friend joins last
+wait 20
+dc host net status
+expect reply 'status=joined'

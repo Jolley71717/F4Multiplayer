@@ -51,10 +51,20 @@ namespace Config
 		// player plays their own ("own"; side quests are shared either way).
 		bool sharedStory = true;
 
-		// When hosting, with the story shared: the story's quests only ("story", the default), or also every quest a rule
-		// finds the same in every game ("safe": misc quests, Far Harbor's and Nuka-World's quests under no type;
+		// When hosting, with the story shared: the story's quests only ("story"), or also every quest a rule
+		// finds the same in every game ("safe", what a new settings file has since 0.44.0: misc quests, Far Harbor's and Nuka-World's quests under no type;
 		// src/game/QuestFilter.h SAFE). Sent to everyone in the welcome (Protocol::SessionRules::quests).
+		// False here is what a file without the key means: one from before 0.14.0, whose host is asked too.
 		bool safeQuests = false;
+		// Whether the host has been asked about safeQuests (MoreQuestsQuestion below; bMoreQuestsAsked, written by the mod). A
+		// file from before 0.44.0 has "story" written out whether anybody chose it or not, and lacks this key.
+		bool moreQuestsAsked = false;
+		// The stories of quest mods the session's players all have, and of the add-ons' quests filed under no type (Vault-Tec
+		// Workshop's), are shared too, by a plan the host's game makes (StoryShare). The host's, read as hosting starts.
+		bool shareModQuests = true;
+
+		// ... but those of these plugins (comma-separated file names), which each player keeps to themselves. The host's.
+		std::vector<std::string> questModsLeftOut;
 
 		// When hosting: plugins that may differ between players (comma-separated file names).
 		std::vector<std::string> ignoredPlugins;
@@ -112,6 +122,9 @@ namespace Config
 		// Live numbers at the top right of the screen (bDeveloperHud; UiDevHud).
 		bool developerHud = false;
 
+		// A microphone and its level near the bottom of the screen while transmitting (bTalkHud; UiTalkHud).
+		bool talkHud = true;
+
 		// An icon over a friend's stand-in while they are in the Pip-Boy or another menu (bMenuIcons; MenuIcons). Off, and
 		// not in the shipped ini: on the rig the HUD showed it only in part, or where it was first drawn (docs/DESIGN.md,
 		// Menus). Their stand-in raises its Pip-Boy and its name tag says so either way.
@@ -152,12 +165,22 @@ namespace Config
 		std::uint32_t keyMenu = 0x70;        // F1: the multiplayer menu (host, join, who's here, settings)
 		std::uint32_t keyPlayerList = 0x75;  // F6: where everyone is
 		std::uint32_t keyTeleport = 0x76;    // F7: tap to choose a friend, hold to teleport to them
-		std::uint32_t keyPing = 0x77;        // F8: ping what the crosshair is on
+		std::uint32_t keyPing = 0x77;        // F8: ping what the crosshair is on (tap, tap twice or hold: PingGestures)
+		bool          pingHintShown = false;  // the hint about it was shown, once ever (bPingHintShown, written by the mod)
 		std::uint32_t keyWhere = 0x79;       // F10: how far and which way each friend is (F5 and F9 are the game's quicksave and quickload)
 		std::uint32_t keyEmotePoint = 0x71;  // F2: point (F9 is the game's quickload)
 		std::uint32_t keyEmoteCheer = 0x72;  // F3: cheer
 		std::uint32_t keyEmoteClap = 0x73;   // F4: clap
 		std::uint32_t keyDevHud = 0x7A;      // F11: the developer HUD on or off (F12 is Steam's screenshot key)
+
+		// Text chat with everybody in the session (Chat.h): off, the key does nothing and no line is shown.
+		bool          textChat = true;
+		std::uint32_t keyChat = 0x59;        // Y: type a line to everybody
+		std::uint32_t keyTogether = 0x48;    // H: tap to ask the friend looked at for a hug (or to say yes), hold for the list (Together.h)
+
+		// Every Steam connection, joining or hosting, goes through Valve's relays, so nobody is told our IP address
+		// (net/RelayRule.h). Off, that holds only with players who are no Steam friends of ours.
+		bool forceSteamRelay = false;
 
 		// Proximity voice chat through Steam: hold keyVoice to talk (or always, with an open mic).
 		// You hear a friend at full volume within 8 m, fading out at voiceRange meters (0 = you hear
@@ -166,6 +189,9 @@ namespace Config
 		bool          voiceOpenMic = false;
 		std::uint32_t keyVoice = 0x05;  // mouse side button (back)
 		float         voiceRange = 60.0f;
+		std::uint32_t voiceVolume = 100;  // percent, friends' voices
+		std::uint32_t friendRadioVolume = 50;  // percent, the radios and holotapes on friends' Pip-Boys (0: none is heard)
+		std::string   voiceOutput;        // the device they play on, by name; "" = the system's default
 
 		// Share story/faction/side quest progress between players.
 		bool syncQuests = true;
@@ -213,8 +239,11 @@ namespace Config
 		// host's to place again free), as any player does in the vanilla game. Not wires. Off: friends build and wire there,
 		// nothing more.
 		bool sharedWorkshopEdit = true;
-		// A weapon or armor put in a container is given: any friend can take it from their copy of it, once (GiftBook.h).
-		bool containerGifts = false;
+		// A weapon or armor put in a container (a plugin's, or one a player built) is given: any friend can take it from their
+		// copy of it, once (GiftBook.h). On by default since 0.32.0.
+		bool containerGifts = true;
+		// A radio station plays the same song and the same DJ's line for everyone who listens to it (RadioTogether.h).
+		bool sharedRadio = true;
 		// A player's game makes an autosave as they go down, so a bleed-out loads that moment, not an older save (AutoSaveRules.h).
 		bool saveOnDown = false;
 		// Which level every game rolls a leveled NPC at (sNpcLevel, Protocol::NpcLevelRule): 3 average (of the players
@@ -270,6 +299,16 @@ namespace Config
 		// one loot model; one player's switch would otherwise split everyone's loot.
 		bool perPlayerLoot = false;
 
+		// The host's rule (bCreatureKillMoves; Protocol::SessionRules::creatureKillMoves): a creature's kill move plays on a
+		// player whom its blow would put down anyway (KillPairs.h). They go down as the move ends, for friends to help up.
+		bool creatureKillMoves = true;
+		// Who may build at the host's settlements (sWhoBuilds, Protocol::BuildRule): 0 everyone, 1 the friends the host chose
+		// (Host controls; the session keeps them), 2 the host alone. The host's rule, and it counts at once as it changes.
+		std::uint8_t whoBuilds = 0;
+		// The host's rule (bGroupRestart; Protocol::SessionRules::groupRestart): with everybody down, the group starts again
+		// together at the last safe spot, with no death and no load.
+		bool groupRestart = true;
+
 		// A freeze this long (seconds without the game reading its window messages; a save, a load or a
 		// loading screen gets four times as long) is logged with a short report of where the game was
 		// stuck (HangWatch.h). 0 = off.
@@ -291,6 +330,17 @@ namespace Config
 		// alias) and the lines characters say. HUD messages name players and are never logged. Applied by
 		// Load.
 		std::string logLevel = "info";
+
+		// [beta] New movement for other players (bEngineMovement, the menu's Friends you see page): a friend's stand-in and
+		// the NPCs mirrored from their game are moved by the engine's own movement step with our step, not put on their path
+		// every frame (game/EngineDrive.h; Puppets::SetEngineDriven, what the dev command puppetdrive move on|off sets). Only
+		// how this game draws others: nothing is sent, so friends need not match. Applied at once; off by default.
+		bool engineMovement = false;
+
+		// The quest classifier in shadow mode (QuestClassifierGame.h, bQuestClassifierShadow): at the first game loaded it judges
+		// the other plugins' shared quests and logs each stage's verdict, applying none. Off by default; the menu's [beta] Quest
+		// classifier row (the Game page) turns it on, from the next game loaded (it runs once a start of the game).
+		bool questClassifierShadow = false;
 
 		// Developer control channel (see DevChannel.h). Off unless explicitly enabled.
 		bool          devChannel = false;

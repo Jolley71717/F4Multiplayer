@@ -82,9 +82,26 @@ namespace MotionPath
 		}
 	};
 
+	// Two states further apart than this are a jump within one space (a travel, a teleport, a setpos), not a stride: a
+	// sprint is about 20 units a state, and the glide's own snap distance is this (MotionDrive::Tuning::snap,
+	// StateBuffer::SNAP_DISTANCE). Never blended across: drawn across the gap between the two states' stamps, the target
+	// went through the ground at thousands of units a second, and the velocity the drive eases toward with it.
+	inline constexpr float JUMP = 256.0f;
+
+	[[nodiscard]] inline bool Jumps(float a_ax, float a_ay, float a_az, float a_bx, float a_by, float a_bz)
+	{
+		const float dx = a_bx - a_ax;
+		const float dy = a_by - a_ay;
+		const float dz = a_bz - a_az;
+		const float squared = dx * dx + dy * dy + dz * dz;
+		return !(squared <= JUMP * JUMP);  // a NaN is a jump too
+	}
+
 	// The path from a_from (where it is drawn at a_from.at, our work's moment) on through a_snapshots from a_first: each
 	// snapshot is drawn a_delay after its stamp (a_stamp, its member). One no later than a_from is left out, and one in
-	// another space than a_cell and a_worldspace ends it (a door or a fast travel is not blended across).
+	// another space than a_cell and a_worldspace ends it (a door or a fast travel is not blended across), as does one
+	// further than JUMP from the point before it (a travel or teleport in the same space): the path stands at its last
+	// point until the state it is drawn from is past the jump.
 	template <class Snapshots, class Stamp>
 	Path Ahead(const Point& a_from, std::uint32_t a_cell, std::uint32_t a_worldspace, const Snapshots& a_snapshots, std::size_t a_first, Clock::duration a_delay, Stamp a_stamp)
 	{
@@ -93,7 +110,9 @@ namespace MotionPath
 		for (std::size_t i = a_first; i < a_snapshots.size(); ++i) {
 			const auto& snapshot = a_snapshots[i];
 			const auto& state = snapshot.state;
-			if (state.cell != a_cell || state.worldspace != a_worldspace || !path.Add({ snapshot.*a_stamp + a_delay, state.x, state.y, state.z, state.heading })) {
+			const auto& last = path.points[path.count - 1];
+			if (state.cell != a_cell || state.worldspace != a_worldspace || Jumps(last.x, last.y, last.z, state.x, state.y, state.z) ||
+				!path.Add({ snapshot.*a_stamp + a_delay, state.x, state.y, state.z, state.heading })) {
 				break;
 			}
 		}

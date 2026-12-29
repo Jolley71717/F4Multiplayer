@@ -59,6 +59,7 @@ namespace LootScope
 		bool   alive = false;        // an actor the engine says is alive
 		bool   knownDead = false;    // an actor the session says is dead (its kill may still be on its way here)
 		bool   storage = false;      // a container that keeps what the player puts in it (IsStorage): a stash, not a roll of loot
+		bool   ownPuts = false;      // its own script acts on what is put in it (a weapon rack, a display stand): asked for gifts only (Gifts)
 	};
 
 	enum class Direction : std::uint8_t

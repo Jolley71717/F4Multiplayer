@@ -1186,3 +1186,17 @@ TEST("stand-in gear: a friend whose game names two guns at once has their stand-
 	CHECK(oldRefits == StandInGear::MAX_FIXES);
 	CHECK(oldRedraws == 1 + StandInGear::MAX_FIXES);
 }
+
+TEST("stand-in gear: one that climbed out of its frame is dressed over what it wears, never emptied first")
+{
+	StandInGear::Gear gear;
+	const auto        now = StandInGear::Clock::now();
+	StandInGear::Report(gear, { VAULT_SUIT }, {});
+	gear.dress = ArmorFrames::Dress::kArmor;
+	gear.dressed = true;
+	StandInGear::Redress(gear);  // their status said they were out while it still climbed
+	StandInGear::ClimbedOut(gear);
+	const auto same = [](const std::vector<std::uint32_t>&) { return true; };
+	CHECK(StandInGear::Dress(gear, ArmorFrames::Dress::kClothes, true, now, InHand, same).put == StandInGear::Put::kWear);
+	CHECK(StandInGear::Dress(gear, ArmorFrames::Dress::kClothes, true, now, InHand, same).put == StandInGear::Put::kNone);
+}

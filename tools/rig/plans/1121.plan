@@ -1,0 +1,80 @@
+# 1121.plan: the rig recipe of the pull request "Quests: a creature killed before the games shared it stays dead for a friend
+# who joins later". It holds #1013's change too (the session's list of dead quest aliases).
+# Run on the Intel PC:
+#     bash tools/rig/runplan.sh 1121
+# Rotten Landfill's fight (DN119Fight 000BACBC) creates four molerats as it starts (aliases 3, 22, 23 and 24). A molerat is
+# shared only once it is hostile to the player or fights. Here the host kills the first while it is calm, so it never was a
+# spawn (sharehold keeps it unshared: on 2026-12-22 the host's game shared all four as they loaded, calm or not). Asserted:
+# the host's game tells the server, the alias goes on the session's list, the friend's game hears it, and the
+# friend, coming to the landfill later, finds its own new first molerat killed and never shared, while the others are not.
+# Set-up by console or the dev channel, said so: the host's combat AI off (tcai) and its player in the molerats' faction
+# (MoleRatFaction 00031B22) before the landfill loads, so the molerats stay calm. The quest's stage 40 (doneStage: no respawns).
+# The one blow is the console's `kill 14`, with the player as the killer. No weapon is fired. Both players come by coc.
+# The set-up holds only if the molerat is still unshared at the kill. That is a `need`, so a run where it was shared is the
+# plan's fault, not the mod's.
+# Not asserted: a creature past the share of 32, and one that dies before the server's answer. The unit tests hold those
+# (tests/QuestAliasDeathsTests.cpp).
+
+title  Quests: a creature killed before the games shared it stays dead for a friend who joins later
+pr     1121
+cell   SanctuaryExt
+restore latest
+timeline both 'quest alias|creature from alias|whose creature died|died without being shared|died unshared|is one the session saw die'
+
+# ---- 0. set-up ----------------------------------------------------------------------------------------------------------------------
+step set-up
+need vm 'net status' 'status=joined' rejoin
+need host 'stages 000BACBC' 'shared' -- the session shares the landfill fight
+dc host god on
+dc vm god on
+dc host sharehold on -- set-up: the host's game shares no new creature until it has left
+dc host console tcai -- set-up: no fighting in the host's game
+dc host console 'player.addtofaction 00031B22 1' -- set-up: the host's player is one of the molerats' own, so they are not hostile
+
+# ---- 1. the host kills one calm molerat that was never shared ----------------------------------------------------------------------
+step one-blow
+coc host RottenLandfillExt -- set-up by console: the host to the landfill, the friend far away
+until host 'aliases 000BACBC' 'Ref 24 Molerat04 [^|]*here=0*[1-9A-F]' 10 -- the quest started and made its four molerats
+wait 3
+enduntil
+dc host console 'setstage 000BACBC 40' -- set-up: no respawns, so each alias keeps its creature
+wait 3
+set M1 host 'aliases 000BACBC' 'Ref 3 Molerat01 [^|]*here=([0-9A-F]{8})'
+need host 'refinfo $M1' 'dead=false owner=0 ' -- set-up: the first molerat lives and is not shared
+dc host console '$M1.kill 14' -- set-up: killed at once, with the player as its killer
+wait 8
+need host 'combat $M1' 'dead=true' -- set-up: it died
+expect host none 'Spawns: sharing $M1 ' -- it never was a spawn
+expect host count 'Spawns: $M1, our quest 000BACBC.s creature from alias 3, died without being shared: told to the server' == 1
+expect host count 'server: quest 000BACBC.s creature from alias 3 died unshared in player' == 1 -- the server put it on the list
+expect host has 'alias 3 died unshared in player.*seen by no friend: not told to the host.s game' -- the friend was far away
+expect vm has 'Spawns: the session has [1-9][0-9]* quest alias' -- the friend's game heard the list
+
+# ---- 2. the friend comes to the landfill later: its own first molerat dies there, unshared --------------------------------------------
+step friend-comes
+coc host SanctuaryExt -- the host leaves
+dc host sharehold off
+coc vm RottenLandfillExt -- set-up by console: the friend to the landfill (its game's run of the quest makes its own four)
+until vm 'aliases 000BACBC' 'Ref 3 Molerat01 [^|]*here=0*[1-9A-F]' 12 -- the friend's game made its molerats
+wait 5
+enduntil
+set V1 vm 'aliases 000BACBC' 'Ref 3 Molerat01 [^|]*here=([0-9A-F]{8})'
+wait 15
+expect vm has 'our quest 000BACBC.s creature from alias 3, is one the session saw die: killed here, not shared'
+expect vm none 'our quest 000BACBC.s creature from alias (22|23|24), is one the session saw die' -- the host left those alive
+expect vm none 'Spawns: sharing $V1 '
+expect vm none 'creature from alias 3, died without being shared' -- one killed for the list is never told back
+dc vm 'combat $V1'
+expect reply 'dead=true'
+waitfor host 'server: spawn [0-9A-F]{8}, quest 000BACBC.s creature from alias (22|23|24), died' 60 -- the landfill's defenders kill one the friend's game shared
+wait 10 -- its death event comes at the end of the fall, 3 s later on 2026-12-22
+expect vm none 'creature from alias (22|23|24), died without being shared' -- a shared one's death is told once
+report vm 'aliasDeaths: '
+dc host console 'player.removefromfaction 00031B22'
+dc host console tcai -- the host's combat AI on again
+dc host god off
+dc vm god off
+
+# ---- the whole run --------------------------------------------------------------------------------------------------------------------
+final
+expect both none 'Spawns: [0-9A-F]{8} still stands after [0-9]+ kills' -- no held kill given up on
