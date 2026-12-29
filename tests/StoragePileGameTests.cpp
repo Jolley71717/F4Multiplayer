@@ -84,6 +84,18 @@ namespace
 		return a_leaver.storage.Left() == Leaving::kHandedOut;
 	}
 
+	// Whether the host may stop: everybody was handed their share. The server says this on a tick of its own too. Asked for a second at most,
+	// under the time it gives a friend who never answers, so that running out doesn't pass for an answer.
+	bool ServerHandedOut(Fixture& a_f, std::initializer_list<Game*> a_games)
+	{
+		const auto by = std::chrono::steady_clock::now() + std::chrono::seconds{ 1 };
+		while (!a_f.server.HandedOut() && std::chrono::steady_clock::now() < by) {
+			std::this_thread::sleep_for(std::chrono::milliseconds{ 2 });
+			SettleAll(a_f, a_games, 1);
+		}
+		return a_f.server.HandedOut();
+	}
+
 	// A game's own stash at the chest: in its copy, or set aside while the copy shows the host's.
 	std::int64_t Own(const Game& a_game, std::uint32_t a_item)
 	{
@@ -732,7 +744,7 @@ TEST("storage pile: rule handout: a host who stops has everybody's share handed 
 	CHECK(!s.f.server.HandedOut());
 	s.f.server.HandOut();
 	SettleAll(s.f, { &s.host, &s.guest, &other }, 5);
-	CHECK(s.f.server.HandedOut());
+	CHECK(ServerHandedOut(s.f, { &s.host, &s.guest, &other }));
 	CHECK(HandedOut(s.f, { &s.host, &s.guest }, s.guest));
 	CHECK(HandedOut(s.f, { &s.host, &s.guest, &other }, other));
 	CHECK(!other.storage.State().Viewing());
@@ -752,7 +764,7 @@ TEST("storage pile: rule handout: the host stops only once the friend's game has
 	s.Settle();
 	CHECK(s.guest.In(CHEST, WATER) == 2);
 	CHECK(HandedOut(s.f, { &s.host, &s.guest }, s.guest));
-	CHECK(s.f.server.HandedOut());
+	CHECK(ServerHandedOut(s.f, { &s.host, &s.guest }));
 	CHECK(s.host.In(CHEST, WATER) == 0);
 }
 
@@ -773,7 +785,7 @@ TEST("storage pile: rule handout: what the host gives back of a friend's after t
 			s.Settle(2);
 			s.f.server.HandOut();
 			s.Settle();
-			CHECK(s.f.server.HandedOut());
+			CHECK(ServerHandedOut(s.f, { &s.host, &s.guest }));
 			CHECK(HandedOut(s.f, { &s.host, &s.guest }, s.guest));
 			CHECK(s.guest.In(CHEST, WATER) == 0);
 			if (load) {
@@ -832,7 +844,7 @@ TEST("storage pile: rule handout: with the rule off an absent friend's share doe
 	SettleAll(f, { &host }, 3);
 	f.server.HandOut();
 	SettleAll(f, { &host }, 3);
-	CHECK(f.server.HandedOut());
+	CHECK(ServerHandedOut(f, { &host }));
 	CHECK(host.In(CHEST, WATER) == 2);
 }
 
