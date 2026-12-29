@@ -3580,12 +3580,11 @@ who took their copy's roll of the same item before the put reached them doesn't 
 respawns (it holds more of something than when it was emptied) it may be told empty again. An older build sees the player's ref as no item and leaves it.
 `net status` counts `emptied=` sent/applied/stacks taken and `emptiedKept=`, the items a marker left for the session's puts.
 Storage skips the marker, and puts there go between the games as anywhere else. A friend's take at what is our player's
-storage here (`IsStorage`) takes from ours only what the session put there and nobody took since (`sessionPut`, ours and
-friends' puts alike): the rest of our copy is our player's own stash, from their save, which the friend's copy never held, so
+storage here (`IsStorage`) takes from ours only what the session put there and nobody took since (`StashWorld::Mirrored`, ours and
+friends' puts alike; every take there uses that first, our own player's too, so all games count it alike): the rest of our copy is our player's own stash, from their save, which the friend's copy never held, so
 the take was of their copy's own things (their stash, where the home is theirs too) or a modified game's take of ours from
 anywhere. (It used to take as many from ours whether ours got them from the session or not.) `net status` counts the
-items left as `stashKept=`. A load forgets what the session put: a friend's take of it after that leaves ours as it is (an
-item had twice, never one lost). That is so with the host's `bSharedStorage` off (the default); on, storage has one true
+items left as `stashKept=`. The count is kept with the save (from 0.44.0; a load used to clear it) and ends with the session. That is so with the host's `bSharedStorage` off (the default); on, storage has one true
 copy (below).
 
 **Containers players built (0.24.0; src/game/BuiltHolders.h, game-free).** A container built in workshop mode is a
@@ -3879,7 +3878,13 @@ counts every item across the host's chest and the players' inventories in each s
   came near could otherwise take them all out after it (the fourth review's loop). A put and a take of the same items
   before the claim cancel out, so nothing of the host's is taken. No move before the claim (the claim's `since`) is
   undone by a settle afterwards; the friend's game doesn't call one lacking. The server logs "claimed: N items
-  friends put in it before go back out".
+  friends put in it before go back out". Of several friends who put the same item in, each is counted their own, and their game
+  is told which (`PileKind::kUnput`): that is theirs alone from there on, and may go into the one pile with their stash. Whatever
+  else the session put into a friend's copy while nobody kept the container is still in the host's as well. A friend's game counts
+  it (`StashWorld::Mirrored`, kept with the save, at any container: the host's settlement may not be the friend's yet, and its chests
+  ordinary loot there) and leaves it out of the pile, set aside and back in their own copy after: the
+  host's 4 stimpaks put in before the switch came on would else be in the chest twice. It is never taken away. A put from before
+  0.44.0 isn't counted, and one our player made while they hosted without sharing stays out of another host's pile.
 - *The switch (0.44.0).* The host turns shared storage on and off as the session runs. A session that has shared any goes on keeping
   storage with the switch off (`SessionRules::storageKept`): the host's game lists its containers, moves are numbered and loads
   settle as before, but the server opens no view and hands every friend here their share, and a friend's copy is their own

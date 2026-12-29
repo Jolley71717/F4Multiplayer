@@ -1,0 +1,15 @@
+# storage-first-on.plan: things are put in a toolbox while sharing was never on, then the host turns it on. About 5 minutes, one pass.
+#
+# CLAIM    What both copies held before the first turn is in the shared toolbox once, and nothing is taken away.
+# HAPPENED Both games' own counts before the turn, with it on and off again. The friend opens the toolbox with a real key.
+# OTHER WAY In the same run: the host's things and the friend's.
+# BACK     The switch off, what was put in taken out again.
+# Not covered: three players, and saves loaded before the turn. The unit tests do both at random.
+title  shared storage turned on for the first time
+cell   SanctuaryExt
+restore latest
+newsession
+step first-on
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/storage-first-on.sh
+expect exit 0 -- every item once with it on, and each copy as before with it off again

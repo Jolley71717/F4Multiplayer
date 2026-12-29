@@ -112,6 +112,13 @@ namespace LootSync
 		// The one pile (PileStash.h): a change by nobody goes into our world now. True when it was our own stash's or share's and is
 		// done with; else it is put in as anybody's.
 		virtual bool                         PileChange(const Protocol::IndexedContainerChange&) { return false; }
+		// A move went into our own copy of a container nobody keeps (or a take did, at one our game keeps): our player's (a_ours) or
+		// another's (StashWorld::Mirrored). Storage or not: a place that is the host's storage may be ordinary loot in our world, as its
+		// settlement isn't our player's, and what the session put there is in the host's copy too.
+		virtual void                         CopyMoved(const Protocol::ContainerChange&, bool) {}
+		// How many of an item at our own copy of storage the session put there and nobody took since, by those moves
+		// (StashWorld::Mirrored::Now). None: not counted, and Loot goes by its own count, which a load clears.
+		virtual std::optional<std::int64_t>  PutThere(std::uint32_t, std::uint32_t) { return std::nullopt; }
 		// The host's game: whether a change at a container of ours takes a share out of the one pile. Ours is the true copy for it
 		// even with the rule off, as the shares are handed out then too.
 		virtual bool                         PileBack(std::uint32_t) { return false; }
@@ -311,6 +318,9 @@ namespace LootSync
 				if (keeper == StorageView::Keeper::kFriend && (!a_world.ViewFrom(move.holder) || a_world.QuestAlias(move.holder, move.item) ||
 						a_world.Aliased(move.holder, move.item))) {
 					++counts.storageKept;
+					if (move.count < 0 && !a_world.ViewFrom(move.holder)) {
+						a_world.CopyMoved({ move.holder, move.item, move.count }, true);  // (a put is their own, and no other game's)
+					}
 					continue;
 				}
 				// Per-player loot: our move at a holder each player has their own of stays in our game, and the holder is never
@@ -377,6 +387,10 @@ namespace LootSync
 					a_world.OwnPut(move.holder);
 				}
 				Track(change, CountOf(move.holder, move.item, a_world) - move.count);  // ours is made: what it held before
+				// (At storage our game keeps, only what leaves it: given back later, it is ordinary loot again.)
+				if (holder.kind == LootScope::Holder::kContainer && (move.count < 0 || (live != 0 && keeper == StorageView::Keeper::kNone))) {
+					a_world.CopyMoved(change, true);
+				}
 				toldBare.erase(move.holder);  // it holds something shared again (a put), or is about to be asked
 				if (direction == LootScope::Direction::kTake && std::ranges::find(takenFrom, move.holder) == takenFrom.end()) {
 					takenFrom.push_back(move.holder);
@@ -1222,13 +1236,12 @@ namespace LootSync
 			auto         change = a_change;
 			std::int64_t correction = 0;
 			// A friend's take from what is our player's storage here (a home's or a settlement's container, LootScope::IsStorage)
-			// that no game keeps for the session takes no more than the session put there and nobody took since (sessionPut): the
+			// that no game keeps for the session takes no more than the session put there and nobody took since (World::PutThere): the
 			// rest is our player's own stash, which no other game's copy holds, so a take of it is their copy's own things (their
-			// stash, if the container is theirs too) or a modified game's. Ours stays. (A load forgets what the session put: a
-			// friend's take of it after that leaves ours as it is, an item had twice, never one lost.)
+			// stash, if the container is theirs too) or a modified game's. Ours stays.
 			const bool stash = !a_built && keeper == StorageView::Keeper::kNone && direction == LootScope::Direction::kTake && holder.storage;
 			if (stash) {
-				const auto put = SessionPutOf(a_change.container, a_change.item);
+				const auto put = a_world.PutThere(a_change.container, a_change.item).value_or(SessionPutOf(a_change.container, a_change.item));
 				if (const auto want = -static_cast<std::int64_t>(a_change.count); want > put) {
 					counts.stashKept += static_cast<std::uint32_t>((std::min)(want - put, std::int64_t{ 1 } << 30));
 					change.count = static_cast<std::int32_t>(-put);
@@ -1294,6 +1307,9 @@ namespace LootSync
 					friendTook[a_change.container].insert(a_change.item);
 				}
 			}
+			if (!a_built && holder.kind == LootScope::Holder::kContainer && (keeper == StorageView::Keeper::kNone || (keeper == StorageView::Keeper::kUs && change.count < 0))) {
+				a_world.CopyMoved(change, replaysOurs);
+			}
 			if (!a_world.Loaded(a_change.container)) {
 				++counts.fromAfar;
 			}
@@ -1313,6 +1329,9 @@ namespace LootSync
 				a_world.Apply(fix);
 				receiver.Reported(fix, false);
 				Track(fix, had);
+				if (!a_built && holder.kind == LootScope::Holder::kContainer) {
+					a_world.CopyMoved(fix, true);
+				}
 				corrections.push_back(fix);
 				counts.tookFromPut += static_cast<std::uint32_t>(correction);
 			}
@@ -1510,7 +1529,12 @@ namespace LootSync
 				Hold({ .index = a_change.index, .change = change, .alive = first->alive });  // waits for the same NPC
 				return;
 			}
-			switch (TryApply(a_change.index, change, a_world)) {
+			// (One of our own our world lacks. That is forgotten of one that has to wait: it counts as another's then, and at most stays
+			// out of the pile.)
+			replaysOurs = numbered && liveId != 0 && a_change.playerId == liveId;
+			const auto applied = TryApply(a_change.index, change, a_world);
+			replaysOurs = false;
+			switch (applied) {
 			case Applied::kDone:
 				return;
 			case Applied::kNotLoaded:
@@ -1628,6 +1652,7 @@ namespace LootSync
 		std::unordered_map<std::uint32_t, std::unordered_map<std::uint32_t, std::int64_t>> toldBare;
 		// What the session put into each holder and nobody took out since (see Track).
 		std::unordered_map<std::uint32_t, std::unordered_map<std::uint32_t, std::int64_t>> sessionPut;
+		bool replaysOurs = false;  // the change TryApply puts in is one of our own the session tells us again (ApplyInOrder)
 		// The items other players took from each holder since it was last emptied here (see TryEmpty): an emptying takes
 		// the rest of these from our copy, and leaves the rest of its roll.
 		std::unordered_map<std::uint32_t, std::unordered_set<std::uint32_t>> friendTook;

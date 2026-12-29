@@ -68,7 +68,7 @@ namespace Storage
 	void PlayedAs(std::uint32_t a_character);
 	// The co-save's record of our world for the pile, apart from the session's (StashWorld::Record).
 	[[nodiscard]] std::vector<std::uint8_t> SaveWorldRecord();
-	void LoadWorldRecord(std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_resolve);
+	void LoadWorldRecord(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_resolve);
 
 	// A packet we were to send that the session's numbering couldn't carry (FormTranslate dropped it): a move of ours at a
 	// friend's storage among them is undone, as it never went.
@@ -183,6 +183,8 @@ namespace Storage
 	[[nodiscard]] bool PileChange(const Protocol::IndexedContainerChange& a_change);
 	[[nodiscard]] bool PileBack(std::uint32_t a_index);
 	void               Rewound(std::uint32_t a_next);
+	void               CopyMoved(const Protocol::ContainerChange& a_change, bool a_ours);
+	[[nodiscard]] std::int64_t PutThere(std::uint32_t a_container, std::uint32_t a_item);
 	// Whether anybody but the session ever changed what our own copy of a container holds; the session is about to change it; our
 	// player moved something in or out of it. Main thread.
 	[[nodiscard]] bool UsedByPlayer(std::uint32_t a_container);

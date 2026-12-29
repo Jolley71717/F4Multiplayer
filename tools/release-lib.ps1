@@ -171,6 +171,44 @@ function Get-MenuMovies([string]$Root, [string]$Movies) {
 	}
 }
 
+# Runs every unit test once, in four parts side by side as build.yml does (tools\tests.sh, by Git for Windows' bash), and throws
+# unless all of them passed. With a time limit: a server test that deadlocks would otherwise hang packaging for good. The parts
+# take about 5 minutes on a hosted runner, so the limit leaves room for a slow one.
+function Invoke-UnitTests([string]$Tests, [string]$Root, [double]$LimitMinutes) {
+	$core = "$(git --exec-path)"  # <Git>/mingw64/libexec/git-core
+	Assert-Native 'git --exec-path'
+	$bash = [IO.Path]::GetFullPath((Join-Path $core '..\..\..\bin\bash.exe'))  # never System32's, which is WSL
+	if (-not (Test-Path -LiteralPath $bash)) { throw "There is no $bash to run tools\tests.sh with" }
+	$out = Join-Path ([IO.Path]::GetTempPath()) ('f4mp-tests-' + [guid]::NewGuid())
+	New-Item -ItemType Directory -Force $out | Out-Null
+	$said = Join-Path $out 'said.log'
+	$before = $env:TESTS, $env:TESTS_OUT
+	try {
+		$env:TESTS = $Tests.Replace('\', '/')
+		$env:TESTS_OUT = $out.Replace('\', '/')
+		$run = Start-Process -FilePath $bash -ArgumentList 'tools/tests.sh', '4' -WorkingDirectory $Root -NoNewWindow -PassThru -RedirectStandardOutput $said
+	} finally {
+		$env:TESTS, $env:TESTS_OUT = $before
+	}
+	$null = $run.Handle  # Windows PowerShell 5.1 loses the exit code of a process whose handle was never read
+	$ended = $run.WaitForExit([int]($LimitMinutes * 60 * 1000))
+	if (-not $ended) {
+		Get-Process | Where-Object { $_.Path -eq $Tests } | Stop-Process -Force  # each part; the script then ends by itself
+		if (-not $run.WaitForExit(30000)) { $run.Kill() }
+	}
+	Get-Content -LiteralPath $said
+	if (-not $ended -or $run.ExitCode) {
+		# The last lines say how far each part got: the test after the last one listed is the one that was running.
+		foreach ($log in Get-ChildItem -LiteralPath $out -Filter 'part-*.log' | Sort-Object Name) {
+			"$($log.Name), its last lines:"
+			Get-Content -LiteralPath $log.FullName -Tail 15
+		}
+		if (-not $ended) { throw "F4MPTests did not finish within $LimitMinutes minutes (a test is stuck or the machine is slow; its output so far is in $out)" }
+		throw "F4MPTests failed (tools\tests.sh gave $($run.ExitCode); its output is in $out)"
+	}
+	Remove-Item -Recurse -Force -LiteralPath $out
+}
+
 # Reads a file of key=value lines (a manifest, a soak verdict) into a hashtable.
 function Read-KeyValues([string]$Path) {
 	$values = @{}
