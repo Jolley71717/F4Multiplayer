@@ -287,6 +287,12 @@ namespace LootTest
 							}
 						}
 					}
+				} else if (IsType(packet, MT::kStorageEarlier)) {
+					if (const auto msg = Protocol::DecodeStorageListing(packet)) {
+						for (const auto& stack : msg->stacks) {
+							mirrored.AtLeast({ msg->container, stack.item }, stack.count);  // Storage::OnEarlier
+						}
+					}
 				} else if (IsType(packet, MT::kStorageContents)) {
 					if (const auto msg = Protocol::DecodeStorageListing(packet)) {
 						if (benchView && msg->container != *benchView && storage.State().Shows(msg->container)) {

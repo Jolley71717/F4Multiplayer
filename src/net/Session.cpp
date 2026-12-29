@@ -1153,6 +1153,11 @@ namespace Session
 					Storage::OnBenchLinks(*msg);  // the host's supply lines: viewed with the workbench at our builds there
 				}
 				break;
+			case MessageType::kStorageEarlier:
+				if (const auto msg = Protocol::DecodeStorageListing(a_data)) {
+					Storage::OnEarlier(*msg);
+				}
+				break;
 			case MessageType::kStorageContents:
 				if (const auto msg = Protocol::DecodeStorageListing(a_data)) {
 					Storage::OnContents(*msg);

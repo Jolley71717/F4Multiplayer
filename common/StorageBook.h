@@ -212,6 +212,35 @@ namespace StorageBook
 			return out;
 		}
 
+		// What the session had put into a_player's own copy of a container before it was kept, by item, and nobody took since: the
+		// moves of the log up to there, a take using it first (as StashWorld::Mirrored counts them live), less a_unput, what the
+		// claim gave back to them of their own. The keeper's copy has those things too. A world from before 0.44.0 doesn't know.
+		[[nodiscard]] std::map<std::uint32_t, std::int64_t> Earlier(std::uint32_t a_container, std::span<const Protocol::IndexedContainerChange> a_log, std::span<const Protocol::PileMark> a_unput) const
+		{
+			std::map<std::uint32_t, std::int64_t> there;
+			const auto                            it = entries.find(a_container);
+			if (it == entries.end()) {
+				return there;
+			}
+			for (const auto& change : a_log.first((std::min<std::size_t>)(it->second.since, a_log.size()))) {
+				if (change.change.container != a_container || change.change.item == Protocol::CONTAINER_EMPTIED || change.playerId == 0) {
+					continue;
+				}
+				auto& count = there[change.change.item];
+				count = (std::max)(std::int64_t{ 0 }, count + change.change.count);
+			}
+			for (const auto& mark : a_unput) {
+				if (mark.index >= a_log.size() || a_log[mark.index].change.container != a_container) {
+					continue;
+				}
+				if (const auto count = there.find(a_log[mark.index].change.item); count != there.end()) {
+					count->second -= mark.count;
+				}
+			}
+			std::erase_if(there, [](const auto& a_entry) { return a_entry.second <= 0; });
+			return there;
+		}
+
 		// The keeper's world is not the one its listings described any more (it loaded a save, said hello again, or left).
 		// Returns the viewers to tell their view closed; they are viewers no more.
 		std::vector<Closed> Stale(std::uint32_t a_keeper)

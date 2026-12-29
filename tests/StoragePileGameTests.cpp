@@ -1073,6 +1073,46 @@ TEST("storage pile: what a friend put in before sharing was first turned on is t
 	CHECK(s.host.In(CHEST, WATER) == 0);
 }
 
+TEST("storage pile: a world from before 0.44.0 counted none of the session's puts, and they are in the chest once all the same")
+{
+	Session s{ Options(false) };
+	s.guest.holders[CHEST][STIMPAK] = 1;  // the friend's own
+	s.host.Take(s.f, CHEST, STIMPAK, 4);
+	s.Settle(2);
+	s.host.Put(s.f, CHEST, STIMPAK, 4);
+	s.guest.Put(s.f, CHEST, WATER, 3);
+	s.Settle(2);
+	CHECK(s.guest.In(CHEST, STIMPAK) == 5);
+	CHECK(s.guest.In(CHEST, WATER) == 5);
+	s.guest.mirrored = {};  // an older version's save
+	auto save = s.guest.SaveGame(s.f);
+	CHECK(save.mirrored.All().empty());
+	for (const bool loaded : { false, true }) {
+		if (loaded) {
+			s.guest.LoadGame(s.f, save);
+			s.Settle();
+		} else {
+			Turn(s.f, true);
+			s.Settle();
+		}
+		s.guest.OpenMenu(s.f, CHEST);
+		s.Settle();
+		CHECK(s.host.In(CHEST, STIMPAK) == 6);  // the host's 5 and the friend's own
+		CHECK(s.host.In(CHEST, WATER) == 5);    // the friend's 2 and the 3 they put in, theirs alone since the claim
+		s.guest.CloseMenu(s.f);
+		s.Settle(2);
+		CHECK(s.guest.In(CHEST, STIMPAK) == 4);  // never taken away
+		CHECK(s.guest.In(CHEST, WATER) == 0);
+	}
+	s.Leave();
+	s.Settle();
+	CHECK(HandedOut(s.f, { &s.host, &s.guest }, s.guest));
+	CHECK(s.host.In(CHEST, STIMPAK) == 5);
+	CHECK(s.guest.In(CHEST, STIMPAK) == 5);
+	CHECK(s.host.In(CHEST, WATER) == 0);
+	CHECK(s.guest.In(CHEST, WATER) == 5);
+}
+
 TEST("storage pile: a friend's put the host's chest kept, as the host had taken as many before, isn't theirs as well")
 {
 	Session s{ Options(false) };

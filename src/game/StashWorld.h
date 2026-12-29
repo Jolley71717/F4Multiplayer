@@ -205,6 +205,17 @@ namespace StashWorld
 			Tidy(a_key);
 		}
 
+		// The session's log has a_count of it in our copy (Protocol::kStorageEarlier): no fewer than that, whatever our world counted
+		// (one from before 0.44.0 counted nothing). Too many only leaves something of ours out of the pile.
+		void AtLeast(const Key& a_key, std::int64_t a_count)
+		{
+			if (a_count <= 0 || (counts.size() >= MAX && !counts.contains(a_key))) {
+				return;
+			}
+			auto& there = counts[a_key].there;
+			there = (std::max)(there, (std::min<std::int64_t>)(a_count, Protocol::MAX_PILE_COUNT));
+		}
+
 		[[nodiscard]] std::int64_t Of(const Key& a_key) const
 		{
 			const auto it = counts.find(a_key);

@@ -1083,6 +1083,7 @@ namespace FormTranslate
 			break;
 		case MessageType::kReportStorage:
 		case MessageType::kStorageContents:
+		case MessageType::kStorageEarlier:
 			// The container, or not at all; an item the other side lacks is left out of the listing (the viewer can't hold it,
 			// so can't take it).
 			Apply<StorageListing>(a_packet, ctx, DecodeStorageListing, [&](StorageListing& m) {
