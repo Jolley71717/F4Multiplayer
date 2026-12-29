@@ -1,22 +1,21 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 92 and seed -1009740496668467267 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 43736] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 69 and seed -8031111267600240931 with 4 workers on 12 cores with 3641MB heap and 64MB offheap memory [pid: 89782] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/git/F4Multiplayer-storage-pile/specs/tla/SharedStorage.tla
-Parsing file /tmp/Integers.tla
-Parsing file /tmp/Sequences.tla
-Parsing file /tmp/FiniteSets.tla
-Parsing file /tmp/TLC.tla
-Parsing file /tmp/Naturals.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Integers.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Sequences.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/FiniteSets.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/TLC.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module Integers
 Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module SharedStorage
-Starting... (2026-12-28 16:41:37)
+Starting... (2026-12-29 00:10:41)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 16:41:37.
-Progress(13) at 2026-12-28 16:41:40: 116,459 states generated (116,459 s/min), 39,032 distinct states found (39,032 ds/min), 16,372 states left on queue.
-Progress(30) at 2026-12-28 16:42:40: 4,328,813 states generated (4,212,354 s/min), 1,251,632 distinct states found (1,212,600 ds/min), 39,643 states left on queue.
+Finished computing initial states: 1 distinct state generated at 2026-12-29 00:10:42.
+Progress(15) at 2026-12-29 00:10:45: 309,193 states generated (309,193 s/min), 98,577 distinct states found (98,577 ds/min), 35,120 states left on queue.
 Error: Invariant NoLossAtRest is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -104,36 +103,9 @@ State 1: <Initial predicate>
 /\ log = <<>>
 /\ viewers = {}
 
-State 2: <HostMove line 223, col 5 to line 230, col 99 of module SharedStorage>
-/\ nMoves = 1
-/\ c2s = ( h :>
-      << [ a |-> 0,
-           r |-> "",
-           b |-> 0,
-           d |-> -1,
-           t |-> "move",
-           i |-> 0,
-           p |-> NoP,
-           w |-> 0,
-           ls |-> {},
-           sq |-> <<>> ] >> @@
-  a :> <<>> )
-/\ hc = 1
-/\ hinv = 1
-
-State 3: <FOpen line 447, col 5 to line 452, col 82 of module SharedStorage>
+State 2: <FOpen line 447, col 5 to line 452, col 82 of module SharedStorage>
 /\ nViews = 1
-/\ c2s = ( h :>
-      << [ a |-> 0,
-           r |-> "",
-           b |-> 0,
-           d |-> -1,
-           t |-> "move",
-           i |-> 0,
-           p |-> NoP,
-           w |-> 0,
-           ls |-> {},
-           sq |-> <<>> ] >> @@
+/\ c2s = ( h :> <<>> @@
   a :>
       << [ a |-> 1,
            r |-> "",
@@ -188,7 +160,34 @@ State 3: <FOpen line 447, col 5 to line 452, col 82 of module SharedStorage>
         puts |-> <<>>,
         ord |-> 0 ] )
 
-State 4: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
+State 3: <HostMove line 223, col 5 to line 230, col 99 of module SharedStorage>
+/\ nMoves = 1
+/\ c2s = ( h :>
+      << [ a |-> 0,
+           r |-> "",
+           b |-> 0,
+           d |-> -1,
+           t |-> "move",
+           i |-> 0,
+           p |-> NoP,
+           w |-> 0,
+           ls |-> {},
+           sq |-> <<>> ] >> @@
+  a :>
+      << [ a |-> 1,
+           r |-> "",
+           b |-> 0,
+           d |-> 0,
+           t |-> "view",
+           i |-> 0,
+           p |-> NoP,
+           w |-> 0,
+           ls |-> {},
+           sq |-> <<>> ] >> )
+/\ hc = 1
+/\ hinv = 1
+
+State 4: <SrvRecv line 751, col 5 to line 856, col 72 of module SharedStorage>
 /\ c2s = ( h :>
       << [ a |-> 0,
            r |-> "",
@@ -510,7 +509,7 @@ State 8: <FOpen line 447, col 5 to line 452, col 82 of module SharedStorage>
         puts |-> <<>>,
         ord |-> 1 ] )
 
-State 9: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
+State 9: <SrvRecv line 751, col 5 to line 856, col 72 of module SharedStorage>
 /\ c2s = ( h :>
       << [ a |-> 0,
            r |-> "",
@@ -629,7 +628,7 @@ State 11: <FRecv line 415, col 5 to line 442, col 49 of module SharedStorage>
         puts |-> <<>>,
         ord |-> 1 ] )
 
-State 12: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
+State 12: <SrvRecv line 751, col 5 to line 856, col 72 of module SharedStorage>
 /\ c2s = ( h :>
       << [ a |-> 0,
            r |-> "",
@@ -654,7 +653,7 @@ State 12: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
            sq |-> <<>> ] >> )
 /\ viewers = {}
 
-State 13: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
+State 13: <SrvRecv line 751, col 5 to line 856, col 72 of module SharedStorage>
 /\ c2s = ( h :>
       << [ a |-> 0,
            r |-> "",
@@ -892,7 +891,7 @@ State 16: <FLoad line 490, col 5 to line 507, col 82 of module SharedStorage>
         ord |-> 1 ] )
 /\ nLoads = 1
 
-State 17: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
+State 17: <SrvRecv line 751, col 5 to line 856, col 72 of module SharedStorage>
 /\ c2s = ( h :>
       << [ a |-> 0,
            r |-> "",
@@ -1067,7 +1066,7 @@ State 19: <HostList line 234, col 5 to line 237, col 81 of module SharedStorage>
 State 20: <FRecv line 415, col 5 to line 442, col 49 of module SharedStorage>
 /\ s2c = (h :> <<>> @@ a :> <<>>)
 
-State 21: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
+State 21: <SrvRecv line 751, col 5 to line 856, col 72 of module SharedStorage>
 /\ c2s = ( h :>
       << [ a |-> 1,
            r |-> "",
@@ -1154,7 +1153,7 @@ State 22: <HostRecv line 254, col 5 to line 264, col 56 of module SharedStorage>
 State 23: <FRecv line 415, col 5 to line 442, col 49 of module SharedStorage>
 /\ s2c = (h :> <<>> @@ a :> <<>>)
 
-State 24: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
+State 24: <SrvRecv line 751, col 5 to line 856, col 72 of module SharedStorage>
 /\ c2s = ( h :>
       << [ a |-> 1,
            r |-> "",
@@ -1189,7 +1188,7 @@ State 24: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
            sq |-> <<>> ] >> )
 /\ viewers = {}
 
-State 25: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
+State 25: <SrvRecv line 751, col 5 to line 856, col 72 of module SharedStorage>
 /\ wAsked = (h :> 1 @@ a :> 2)
 /\ c2s = ( h :>
       << [ a |-> 1,
@@ -1240,7 +1239,7 @@ State 25: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
            sq |-> <<>> ] >> )
 /\ settled = (h :> TRUE @@ a :> FALSE)
 
-State 26: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
+State 26: <SrvRecv line 751, col 5 to line 856, col 72 of module SharedStorage>
 /\ c2s = ( h :>
       << [ a |-> 2,
            r |-> "",
@@ -1485,7 +1484,7 @@ State 29: <FRecv line 415, col 5 to line 442, col 49 of module SharedStorage>
         puts |-> <<>>,
         ord |-> 1 ] )
 
-State 30: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
+State 30: <SrvRecv line 751, col 5 to line 856, col 72 of module SharedStorage>
 /\ c2s = ( h :>
       << [ a |-> 2,
            r |-> "",
@@ -1500,7 +1499,7 @@ State 30: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
   a :> <<>> )
 /\ settled = (h :> TRUE @@ a :> TRUE)
 
-State 31: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
+State 31: <SrvRecv line 751, col 5 to line 856, col 72 of module SharedStorage>
 /\ rev = << >>
 /\ nMoves = 3
 /\ nViews = 2
@@ -1587,7 +1586,7 @@ State 31: <SrvRecv line 744, col 5 to line 847, col 72 of module SharedStorage>
    [k |-> "", d |-> -1, p |-> h, w |-> 0] >>
 /\ viewers = {}
 
-4481441 states generated, 1292874 distinct states found, 28670 states left on queue.
-The depth of the complete state graph search is 31.
+4519118 states generated, 1302081 distinct states found, 23977 states left on queue.
+The depth of the complete state graph search is 32.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 7 and the 95th percentile is 3).
-Finished in 01min 05s at (2026-12-28 16:42:42)
+Finished in 36s at (2026-12-29 00:11:18)

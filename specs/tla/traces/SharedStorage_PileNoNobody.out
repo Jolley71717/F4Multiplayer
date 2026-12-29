@@ -1,20 +1,20 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 123 and seed -6505904461499809603 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 52151] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 10 and seed 6112583480851715017 with 4 workers on 12 cores with 3641MB heap and 64MB offheap memory [pid: 92104] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/git/F4Multiplayer-storage-pile/specs/tla/SharedStorage.tla
-Parsing file /tmp/Integers.tla
-Parsing file /tmp/Sequences.tla
-Parsing file /tmp/FiniteSets.tla
-Parsing file /tmp/TLC.tla
-Parsing file /tmp/Naturals.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Integers.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Sequences.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/FiniteSets.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/TLC.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module Integers
 Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module SharedStorage
-Starting... (2026-12-28 17:09:40)
+Starting... (2026-12-29 00:27:52)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 17:09:40.
+Finished computing initial states: 1 distinct state generated at 2026-12-29 00:27:52.
 Error: Action property ShareOrder is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -765,7 +765,7 @@ State 7: <SrvRecv line 751, col 5 to line 856, col 72 of module SharedStorage>
    [k |-> "", d |-> -1, p |-> b, w |-> 0] >>
 /\ viewers = {b}
 
-748 states generated, 376 distinct states found, 180 states left on queue.
-The depth of the complete state graph search is 8.
+824 states generated, 416 distinct states found, 193 states left on queue.
+The depth of the complete state graph search is 9.
 The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 5 and the 95th percentile is 4).
-Finished in 01s at (2026-12-28 17:09:41)
+Finished in 00s at (2026-12-29 00:27:52)

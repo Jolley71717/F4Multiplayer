@@ -1,21 +1,21 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 25 and seed 3454291216243174704 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 50231] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 25 and seed 967573197240076580 with 4 workers on 12 cores with 3641MB heap and 64MB offheap memory [pid: 91326] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/git/F4Multiplayer-storage-pile/specs/tla/SharedStorage.tla
-Parsing file /tmp/Integers.tla
-Parsing file /tmp/Sequences.tla
-Parsing file /tmp/FiniteSets.tla
-Parsing file /tmp/TLC.tla
-Parsing file /tmp/Naturals.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Integers.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Sequences.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/FiniteSets.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/TLC.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module Integers
 Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module SharedStorage
-Starting... (2026-12-28 17:05:29)
+Starting... (2026-12-29 00:20:27)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 17:05:29.
-Progress(14) at 2026-12-28 17:05:32: 80,324 states generated (80,324 s/min), 32,578 distinct states found (32,578 ds/min), 11,953 states left on queue.
+Finished computing initial states: 1 distinct state generated at 2026-12-29 00:20:28.
+Progress(19) at 2026-12-29 00:20:31: 220,836 states generated (220,836 s/min), 83,537 distinct states found (83,537 ds/min), 24,455 states left on queue.
 Error: Invariant NoUncountedDupeAtRest is violated.
 Error: The behavior up to this point is:
 State 1: <Initial predicate>
@@ -1135,7 +1135,7 @@ State 25: <SrvRecv line 751, col 5 to line 856, col 72 of module SharedStorage>
 /\ log = <<[k |-> "merge", d |-> 2, p |-> a, w |-> 0]>>
 /\ viewers = {}
 
-1440389 states generated, 509808 distinct states found, 63511 states left on queue.
-The depth of the complete state graph search is 26.
-The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 8 and the 95th percentile is 3).
-Finished in 30s at (2026-12-28 17:05:59)
+1518739 states generated, 539234 distinct states found, 65161 states left on queue.
+The depth of the complete state graph search is 28.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 7 and the 95th percentile is 3).
+Finished in 13s at (2026-12-29 00:20:41)

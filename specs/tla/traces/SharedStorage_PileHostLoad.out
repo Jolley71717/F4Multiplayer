@@ -1,28 +1,27 @@
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
-Running breadth-first search Model-Checking with fp 21 and seed -2420306135096817708 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 49657] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Running breadth-first search Model-Checking with fp 83 and seed 1571184164985073567 with 4 workers on 12 cores with 3641MB heap and 64MB offheap memory [pid: 91060] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
 Parsing file ~/git/F4Multiplayer-storage-pile/specs/tla/SharedStorage.tla
-Parsing file /tmp/Integers.tla
-Parsing file /tmp/Sequences.tla
-Parsing file /tmp/FiniteSets.tla
-Parsing file /tmp/TLC.tla
-Parsing file /tmp/Naturals.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Integers.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Sequences.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/FiniteSets.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/TLC.tla
+Parsing file /private/var/folders/ls/kbzlkv316mzbw8qln7zhmzm00000gn/T/Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module Integers
 Semantic processing of module Sequences
 Semantic processing of module FiniteSets
 Semantic processing of module TLC
 Semantic processing of module SharedStorage
-Starting... (2026-12-28 17:02:30)
+Starting... (2026-12-29 00:17:52)
 Computing initial states...
-Finished computing initial states: 1 distinct state generated at 2026-12-28 17:02:30.
-Progress(13) at 2026-12-28 17:02:33: 98,671 states generated (98,671 s/min), 35,062 distinct states found (35,062 ds/min), 14,186 states left on queue.
-Progress(33) at 2026-12-28 17:03:33: 3,691,646 states generated (3,592,975 s/min), 1,196,886 distinct states found (1,161,824 ds/min), 43,163 states left on queue.
+Finished computing initial states: 1 distinct state generated at 2026-12-29 00:17:52.
+Progress(16) at 2026-12-29 00:17:55: 296,087 states generated (296,087 s/min), 98,816 distinct states found (98,816 ds/min), 32,545 states left on queue.
 Model checking completed. No error has been found.
   Estimates of the probability that TLC did not check all reachable states
   because two distinct states had the same fingerprint:
   calculated (optimistic):  val = 2.0E-7
-  based on the actual fingerprints:  val = 6.6E-7
+  based on the actual fingerprints:  val = 8.8E-8
 4085951 states generated, 1324139 distinct states found, 0 states left on queue.
 The depth of the complete state graph search is 44.
 The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 8 and the 95th percentile is 3).
-Finished in 01min 11s at (2026-12-28 17:03:41)
+Finished in 29s at (2026-12-29 00:18:20)

@@ -699,6 +699,48 @@ TEST("storage pile: rule handout: a host who stops has everybody's share handed 
 	CHECK(s.host.In(CHEST, STIMPAK) == 5);
 }
 
+TEST("storage pile: rule handout: what the host gives back of a friend's after that friend was let go waits in the session for them")
+{
+	for (const bool load : { false, true }) {
+		TempSessionFile file;
+		auto            options = Options();
+		options.sessionFile = file.path.string();
+		std::optional<Game::Save> hostSave;
+		std::optional<Game::Save> guestSave;
+		{
+			Session s{ options };
+			s.Share();
+			s.host.now += std::chrono::seconds{ 1 };
+			const auto before = s.host.SaveGame(s.f);
+			s.host.Take(s.f, CHEST, WATER, 2);  // both of the friend's
+			s.Settle(2);
+			s.f.server.HandOut();
+			s.Settle();
+			CHECK(s.f.server.HandedOut());
+			CHECK(s.guest.storage.Left() == Leaving::kHandedOut);
+			CHECK(s.guest.In(CHEST, WATER) == 0);
+			if (load) {
+				s.host.LoadGame(s.f, before);
+			} else {
+				s.host.Put(s.f, CHEST, WATER, 2);
+			}
+			s.Settle();
+			CHECK(s.host.In(CHEST, WATER) == 2);
+			s.host.now += std::chrono::seconds{ 1 };
+			hostSave = s.host.SaveGame(s.f);
+			guestSave = s.guest.SaveGame(s.f);
+		}
+		Session s{ options, hostSave, guestSave };
+		CHECK(s.host.In(CHEST, WATER) == 2);
+		s.Leave();
+		s.Settle();
+		CHECK(s.guest.storage.Left() == Leaving::kHandedOut);
+		CHECK(s.guest.In(CHEST, WATER) == 2);
+		CHECK(s.host.In(CHEST, WATER) == 0);
+		CHECK(s.Total(WATER) == 5);
+	}
+}
+
 TEST("storage pile: rule handout: with nobody here to hand anything to, the host stops at once")
 {
 	Fixture f{ Options() };
