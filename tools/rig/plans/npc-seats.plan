@@ -17,6 +17,11 @@ step furniture
 need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
 dc host god on
 dc vm god on
+run repro/settle-trace.sh setup
+expect exit 0 -- set-up: Sanctuary is the host's, or no settler comes
+run repro/settle-trace.sh free
+run walkto.sh host 000250FE 1 400 90
+run walkto.sh vm 000250FE 1 600 90
 walkrel host host 300 90
 set CH host 'wsreport place 000DF45C 000250FE quiet' '([0-9A-F]{8})'
 until host 'wsfinish $CH 000250FE' '^finished' 10 -- a chair is built
