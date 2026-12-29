@@ -912,7 +912,7 @@ namespace Session
 					HostRules::Set(msg->rules, msg->sessionId);
 					WorkshopSync::OnWelcome(msg->hostId, msg->playerId, !empty.world);  // whose game the shared workshop asks (none on a dedicated server)
 					RollHook::OnWelcome(msg->sessionId, msg->rules.npcLevel);  // its level follows (kSessionWorld)
-					Storage::OnWelcome(msg->rules.sharedStorage, hostedServer != nullptr, msg->sessionId);
+					Storage::OnWelcome(msg->rules.KeepsStorage(), msg->rules.sharedStorage, hostedServer != nullptr, msg->sessionId);
 					SettlementAttacks::OnWelcome(hostedServer != nullptr);
 					refusals.Clear();
 					const bool tellMods = hostMods.OnWelcome();
@@ -942,8 +942,7 @@ namespace Session
 				break;
 			case MessageType::kSessionRules:
 				// The rules changed as the session runs (the host's menu, or the dev channel's `rules set`): played by from here, as a
-				// welcome that carried them would have set them. Shared storage turned is its rejoin's storage part
-				// (Storage::OnRuleChanged): the owner table and the catch-up to settle against follow from the server.
+				// welcome that carried them would have set them. Shared storage opens or closes (Storage::OnRuleChanged).
 				if (const auto msg = Protocol::DecodeSessionRules(a_data); msg && welcomed) {
 					if (!hostedServer) {
 						// The host may press through several values: said once they have settled.
@@ -955,7 +954,9 @@ namespace Session
 					WorldSync::OnRules(msg->rules.perPlayerLoot);
 					HostRules::Set(msg->rules, welcomedTo);
 					RollHook::OnRule(msg->rules.npcLevel);
-					Storage::OnRuleChanged(msg->rules.sharedStorage);
+					if (Storage::OnRuleChanged(msg->rules.KeepsStorage(), msg->rules.sharedStorage)) {
+						Notify(msg->rules.sharedStorage ? "session.storage_on" : "session.storage_off");  // everyone, the host included
+					}
 					if (WorldSync::OnFriendlyFire(msg->friendlyFire)) {
 						Notify(msg->friendlyFire ? "session.friendly_fire_on" : "session.friendly_fire_off");  // everyone, the host included
 					}

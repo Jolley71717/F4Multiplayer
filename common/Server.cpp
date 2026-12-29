@@ -1258,6 +1258,7 @@ void Server::Run()
 				for (const auto& record : saved->pileRecords) {
 					storage.RestoreShort({ record.index, record.shortPlayer, record.shortCount });
 				}
+				options.rules.storageKept = true;  // with the rule off too: shares go home, and loads settle (SessionRules::storageKept)
 			}
 			for (const auto& destruction : saved->destructions) {
 				destructions[destruction.refId] = destruction;
@@ -2157,7 +2158,7 @@ void Server::Run()
 	// After each world state, with shared storage on: which of their requests it answered, so their game settles its
 	// storage moves against the last (Protocol::StorageCaughtUp).
 	const auto sendCaughtUp = [&](const Player& a_player) {
-		if (options.rules.sharedStorage) {
+		if (options.rules.KeepsStorage()) {
 			send(a_player.key, Protocol::Encode(Protocol::StorageCaughtUp{ a_player.worldAsked }), true);
 		}
 	};
@@ -2165,7 +2166,7 @@ void Server::Run()
 	// After a world state from a_containerFrom on, what the player's takes at storage others keep were found short of, for those
 	// their world has numbered: the word of it may have been lost with their connection (StorageBook::ShortsOf).
 	const auto sendShorts = [&](const Player& a_player, std::uint32_t a_containerFrom) {
-		if (!options.rules.sharedStorage) {
+		if (!options.rules.KeepsStorage()) {
 			return;
 		}
 		for (const auto& refusal : storage.ShortsOf(a_player.id, a_containerFrom, containerChanges)) {
@@ -2414,6 +2415,8 @@ void Server::Run()
 
 	// Friends' stashes go into the host's containers now. (What the pile's book holds is handed out whether or not they do.)
 	const auto pileOn = [&] { return options.storagePile && options.rules.sharedStorage; };
+	// The book of shares goes on while the session keeps storage, also with the switch off.
+	const auto pileKept = [&] { return options.storagePile && options.rules.KeepsStorage(); };
 	// The book is told how much of the session's log is used before it judges whether something fits: the pile may use a third
 	// of it, every share's way back included, and ordinary loot always keeps the rest.
 	const auto pileLog = [&] { pile.SetLog(changesUsed(), maxWorldEntries, maxWorldEntries / 3); };
@@ -3072,7 +3075,7 @@ void Server::Run()
 		tellViewsClosed(storage.Stale(a_player.id));
 		closeOwnViews(a_player);
 		a_player.worldAsked = 1;
-		a_player.storageSettled = !options.rules.sharedStorage;
+		a_player.storageSettled = !options.rules.KeepsStorage();
 		a_player.leavingAt.reset();
 		a_player.goodbyeSaid = false;
 		a_player.goodbyeHeard = false;
@@ -3101,7 +3104,7 @@ void Server::Run()
 				true);
 		}
 		// Whose game keeps each storage container, ahead of the world state: their game judges its changes there by it.
-		if (options.rules.sharedStorage) {
+		if (options.rules.KeepsStorage()) {
 			sendStorageOwners(storage.Owners(), a_player.key);
 			for (const auto& [bench, links] : benchLinks) {
 				send(a_player.key, Protocol::Encode(Protocol::BenchLinks{ bench, links }, Protocol::MessageType::kBenchLinks), true);
@@ -4160,7 +4163,7 @@ void Server::Run()
 		}
 		// With the rule off the book is only kept for a later run: no container has a keeper. Nor ever a built one: storage
 		// is kept by a plugin's reference (StorageBook).
-		const auto keeper = options.rules.sharedStorage && change && Protocol::IsValid(*change) && !built ? storage.KeeperOf(change->container) : std::nullopt;
+		const auto keeper = options.rules.KeepsStorage() && change && Protocol::IsValid(*change) && !built ? storage.KeeperOf(change->container) : std::nullopt;
 		const bool atFriends = keeper && *keeper != a_player.id;
 		// The budget first, before the book is asked or anything answered: a friend's moves at storage another game keeps
 		// have their own (STORAGE_MOVE_BURST), everything else the event budget.
@@ -4227,7 +4230,7 @@ void Server::Run()
 		// A move at a container the host's game gave back a moment ago, by a player who was viewing it then: made at the true
 		// copy as their menu showed it, and on its way as the view closed. Numbered now it would be a move at a container
 		// nobody keeps, which no game applies, and the item would be gone: refused, so their game puts it back.
-		if (!keeper && options.rules.sharedStorage && !built) {
+		if (!keeper && options.rules.KeepsStorage() && !built) {
 			if (const auto given = storageGivenBack.find(change->container); given != storageGivenBack.end()) {
 				if (now - given->second.at >= STORAGE_GIVEN_BACK_FOR) {
 					storageGivenBack.erase(given);
@@ -4303,7 +4306,7 @@ void Server::Run()
 			// The keeper's own take of what a friend's take, numbered first, had: its game finds the friend's short.
 			log(std::format("server: storage {:08X} held less of {:08X} than player {} took", change->container, change->item, a_player.id));
 		}
-		if (pileOn() && keeper) {
+		if (pileKept() && keeper) {
 			pileLog();
 			pile.Moved(a_player.id, *change, index, heldNow(change->container, change->item));
 		}
@@ -4404,7 +4407,7 @@ void Server::Run()
 	// it; any other game's listing is nobody's truth and is ignored. The friends viewing it see it as it is now.
 	bool storageFullLogged = false;
 	const auto handleReportStorage = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
-		if (!options.rules.sharedStorage || !allowEvent(a_player)) {
+		if (!options.rules.KeepsStorage() || !allowEvent(a_player)) {
 			return;
 		}
 		const auto listing = Protocol::DecodeStorageListing(a_data);
@@ -4458,7 +4461,7 @@ void Server::Run()
 				log(std::format("server: storage {:08X} claimed: {} items friends put in it before go back out of the host's copy", listing->container, unput));
 			}
 		}
-		if (pileOn()) {
+		if (pileKept()) {
 			pile.Listed(listing->container, storage.HeldAll(listing->container), a_player.id, (listing->flags & Protocol::StorageListing::kHostUsed) != 0);
 			touched();
 		}
@@ -4503,7 +4506,7 @@ void Server::Run()
 	};
 
 	const auto handleReleaseStorage = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
-		if (!options.rules.sharedStorage || !allowEvent(a_player)) {
+		if (!options.rules.KeepsStorage() || !allowEvent(a_player)) {
 			return;
 		}
 		const auto release = Protocol::DecodeStorageRelease(a_data);
@@ -4529,7 +4532,7 @@ void Server::Run()
 	// From the workbench's keeper alone (a game can't speak for a workbench it doesn't keep), at most one entry per container
 	// the book keeps.
 	const auto handleBenchLinks = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
-		if (!options.rules.sharedStorage || !allowEvent(a_player)) {
+		if (!options.rules.KeepsStorage() || !allowEvent(a_player)) {
 			return;
 		}
 		const auto report = Protocol::DecodeBenchLinks(a_data);
@@ -4553,7 +4556,7 @@ void Server::Run()
 
 	// A friend opened (or closed) their copy of storage another game keeps: what it holds, to show, or that it is closed.
 	const auto handleViewStorage = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
-		if (!options.rules.sharedStorage || !allowEvent(a_player)) {
+		if (!options.rules.KeepsStorage() || !allowEvent(a_player)) {
 			return;
 		}
 		const auto view = Protocol::DecodeStorageView(a_data);
@@ -4575,7 +4578,7 @@ void Server::Run()
 		}
 		// Their game hasn't settled its moves since their world last loaded: no view until it has (see takeContainerChange).
 		// (Nor one whose shares are being handed out: the view would show what is on its way to somebody.)
-		const bool open = a_player.storageSettled && !a_player.leavingAt && !pileStopping && !pileReleasing.contains(view->container);
+		const bool open = options.rules.sharedStorage && a_player.storageSettled && !a_player.leavingAt && !pileStopping && !pileReleasing.contains(view->container);
 		const auto shown = open ? storage.Open(a_player.id, view->container, static_cast<std::uint32_t>(containerChanges.size())) :
 		                                             StorageBook::Viewed{ storage.KeeperOf(view->container) ? StorageBook::Viewed::Kind::kClosed : StorageBook::Viewed::Kind::kNotStorage };
 		switch (shown.kind) {
@@ -4594,7 +4597,7 @@ void Server::Run()
 	// The keeper's game applied a friend's numbered take and its container held less: the friend's game gives back what
 	// was missing (its player has an item the session's storage never had).
 	const auto handleStorageShort = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
-		if ((!options.rules.sharedStorage && pile.Idle()) || !allowEvent(a_player)) {
+		if ((!options.rules.KeepsStorage() && pile.Idle()) || !allowEvent(a_player)) {
 			return;
 		}
 		const auto report = Protocol::DecodeStorageShort(a_data);
@@ -4654,7 +4657,7 @@ void Server::Run()
 	// first, so what comes out is held back only by what others took meanwhile. Their moves the session never numbered
 	// (lost with the connection) go through late. Until it comes, their views and moves there are refused.
 	const auto handleStorageSettle = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
-		if (!a_player.welcomed || !options.rules.sharedStorage || a_player.storageSettled || a_player.worldStateOwed) {
+		if (!a_player.welcomed || !options.rules.KeepsStorage() || a_player.storageSettled || a_player.worldStateOwed) {
 			return;
 		}
 		const auto settle = Protocol::DecodeStorageSettle(a_data);
@@ -4952,7 +4955,7 @@ void Server::Run()
 				// (With the rule off nobody lists the container, nor one given back since the host loaded a save in which it isn't
 				// theirs: what the host's world lacks of it, it says.)
 				if (!hostHere || changesUsed() >= maxWorldEntries ||
-					(options.rules.sharedStorage && !storage.Fresh(share.container) && !pileReleasing.contains(share.container))) {
+					(options.rules.KeepsStorage() && !storage.Fresh(share.container) && !pileReleasing.contains(share.container))) {
 					continue;
 				}
 				const Protocol::ContainerChange change{ share.container, share.item, -static_cast<std::int32_t>((std::min<std::int64_t>)(share.count, Protocol::MAX_ITEM_COUNT)) };
@@ -4978,7 +4981,7 @@ void Server::Run()
 				if (!pile.SharesOf(player.id).empty() || pile.Pending(player.id, 0, containerChanges) != 0) {
 					return false;
 				}
-				if (!pileOn()) {
+				if (!pileKept()) {
 					return true;
 				}
 				if (!player.storageSettled || player.worldStateOwed ||
@@ -8462,7 +8465,7 @@ void Server::Run()
 		++a_player.worldAsked;  // the world state that answers it carries the count either way (Protocol::StorageCaughtUp)
 		if (!gap) {  // a load (or a request that doesn't decode)
 			endTogether(a_player, 0);
-			a_player.storageSettled = !options.rules.sharedStorage;
+			a_player.storageSettled = !options.rules.KeepsStorage();
 			// The others' games send their radiant runs going again: the loaded game knows none of them now. At most once in
 			// Options::reloadToldEvery for a player (a game asking over and over has every other game resend its runs); one asked
 			// for sooner goes when that time is up (a second load at once threw away what the first had resent).
@@ -8671,15 +8674,57 @@ void Server::Run()
 		}
 	};
 
+	// Shared storage goes on or off as the session runs (the host's menu, the dev channel), before the games are told: a_rules, still
+	// the old ones, takes it. Off, friends' views close, a move at one still on its way is refused, and each friend here is handed
+	// their share (pileWork); the session goes on keeping storage (SessionRules::storageKept). True when it keeps storage only from
+	// here on, and storageBegins is to follow once the games were told.
+	const auto turnStorage = [&](Protocol::SessionRules& a_rules, bool a_on) {
+		const bool begins = !a_rules.KeepsStorage();
+		if (!a_on) {
+			for (const auto& [key, player] : players) {
+				if (player.welcomed) {
+					closeOwnViews(player);
+				}
+			}
+		}
+		a_rules.sharedStorage = a_on;
+		a_rules.storageKept = true;
+		log(std::format("server: shared storage {} as the session runs", a_on ? "on" : "off"));
+		return begins;
+	};
+	// A welcome's storage part for everyone here: the owner table and the bench links, then the catch-up marker their game settles its
+	// moves against (handleStorageSettle), as after a hello's world state.
+	const auto storageBegins = [&] {
+		for (auto& [key, player] : players) {
+			if (!player.welcomed) {
+				continue;
+			}
+			player.storageSettled = false;
+			sendStorageOwners(storage.Owners(), key);
+			for (const auto& [bench, links] : benchLinks) {
+				send(key, Protocol::Encode(Protocol::BenchLinks{ bench, links }, Protocol::MessageType::kBenchLinks), true);
+			}
+			if (!player.worldStateOwed) {
+				sendCaughtUp(player);  // owed: it goes with the world state they are owed
+			}
+		}
+	};
+
 	// The host changed the rules that may change as the session runs (Protocol::LiveRules): played by from here, and every
 	// game told of what it plays by itself.
 	const auto setRules = [&](const Protocol::LiveRules& a_asked, std::string_view a_by) {
-		const auto rules = options.rules.Clamped().WithLive(a_asked.rules);
+		auto       rules = options.rules.Clamped().WithLive(a_asked.rules);
+		const bool on = rules.sharedStorage;
+		rules.sharedStorage = options.rules.sharedStorage;
+		const bool begins = on != rules.sharedStorage && turnStorage(rules, on);
 		const bool fire = std::exchange(options.friendlyFire, a_asked.friendlyFire) != a_asked.friendlyFire;
 		const auto before = std::exchange(options.rules, rules);
 		if (fire || before != rules) {
 			broadcast(Protocol::Encode(Protocol::SessionRulesChanged{ rules, options.friendlyFire }), true, 0);
 			log(std::format("server: {} changed the rules as the session runs{}", a_by, fire ? options.friendlyFire ? ": friendly fire is on" : ": friendly fire is off" : ""));
+		}
+		if (begins) {
+			storageBegins();
 		}
 		if (before.npcLevel != rules.npcLevel || before.legendary != rules.legendary) {
 			updateSessionLevel(0);  // for the enemies rolled from now on
@@ -8813,48 +8858,21 @@ void Server::Run()
 	};
 
 	// The dedicated server's console (Server::Console). The answers go to the log, so they name nobody.
-	// The dev channel's rule change (Server::DevRule): the rule set for the session as it runs, and every game told. Shared
-	// storage turned on is a welcome's storage part for everyone here: the owner table and the bench links, then the catch-up
-	// marker their game settles its moves against (handleStorageSettle), as it would after a hello's world state. Turned off,
-	// views of others' storage close and nothing waits for a settle; the book is kept (a run with the rule off keeps it).
+	// The dev channel's rule change (Server::DevRule): the rule set for the session as it runs, and every game told.
 	const auto devRule = [&](std::string_view a_rule, bool a_on) {
 		auto& rules = options.rules;
-		bool  storageTurned = false;
+		bool  begins = false;
 		if (a_rule == "perPlayerLoot") {
 			rules.perPlayerLoot = a_on;
 		} else if (a_rule == "sharedStorage") {
-			storageTurned = rules.sharedStorage != a_on;
-			if (storageTurned && !a_on) {
-				for (auto& [key, player] : players) {
-					if (player.welcomed) {
-						closeOwnViews(player);
-					}
-				}
-			}
-			rules.sharedStorage = a_on;
+			begins = rules.sharedStorage != a_on && turnStorage(rules, a_on);
 		} else {
 			log(std::format("server: dev: no rule '{}' to set (perPlayerLoot, sharedStorage)", a_rule));
 			return;
 		}
-		const auto packet = Protocol::Encode(Protocol::SessionRulesChanged{ rules.Clamped(), options.friendlyFire });
-		for (auto& [key, player] : players) {
-			if (!player.welcomed) {
-				continue;
-			}
-			send(key, packet, true);
-			if (!storageTurned) {
-				continue;
-			}
-			player.storageSettled = !a_on;
-			if (a_on) {
-				sendStorageOwners(storage.Owners(), key);
-				for (const auto& [bench, links] : benchLinks) {
-					send(key, Protocol::Encode(Protocol::BenchLinks{ bench, links }, Protocol::MessageType::kBenchLinks), true);
-				}
-				if (!player.worldStateOwed) {
-					sendCaughtUp(player);  // owed: it goes with the world state they are owed
-				}
-			}
+		broadcast(Protocol::Encode(Protocol::SessionRulesChanged{ rules.Clamped(), options.friendlyFire }), true, 0);
+		if (begins) {
+			storageBegins();
 		}
 		log(std::format("server: dev: {} {} for the session as it runs; every game told", a_rule, a_on ? "on" : "off"));
 	};
@@ -9068,7 +9086,7 @@ void Server::Run()
 				if (a_player.welcomed) {
 					a_player.worldStale = true;  // its game restarted and has its own save's world now (see handleClaims)
 					a_player.worldAskedAt = Clock::now();
-					a_player.storageSettled = !options.rules.sharedStorage;  // and settles again once its hello is answered
+					a_player.storageSettled = !options.rules.KeepsStorage();  // and settles again once its hello is answered
 				}
 				if (a_player.waitingHello.empty()) {
 					log(std::format("server: {} says hello too often; answering when their budget refills", describe(a_player.key)));

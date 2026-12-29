@@ -146,7 +146,7 @@ At a settlement the host owns, with the host's `bSharedWorkshop` (on by default)
 | Supply lines and sending settlers | Synced | With the host's Local Leader. |
 | Settlers the host recruited | Partly | Friends see them while the host's game has them loaded (up to 128). |
 | The settlement's figures | Partly | The workshop bar shows the host's food, water, power, defense, beds and happiness. The Pip-Boy's workshop list still shows your own. |
-| Workbench materials | Partly | Each player's own, unless the host turns on `bSharedStorage` (experimental, off by default). |
+| Workbench materials | Partly | Each player's own, unless the host turns on `bSharedStorage` (experimental, off by default), which they can do as you play. |
 | Attacks | Synced | The host's alone (`bSharedAttacks`): one attack, fought together. A friend there while the host is away sees no attackers, and it ends off-screen. |
 | What a friend builds there, in their own save | Not kept | It's the host's: it isn't kept in the friend's save. |
 

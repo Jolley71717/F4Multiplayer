@@ -724,7 +724,7 @@ namespace Storage
 				OpenSupply();
 				return;
 			}
-			if (!ruleOn || bench.id == 0 || side.Viewing() || now < bench.retryAt || KeeperOf(bench.id) != Keeper::kFriend) {
+			if (!side.Shared() || bench.id == 0 || side.Viewing() || now < bench.retryAt || KeeperOf(bench.id) != Keeper::kFriend) {
 				return;
 			}
 			if (side.Settling()) {
@@ -1020,7 +1020,7 @@ namespace Storage
 		}
 	}
 
-	void OnWelcome(bool a_rule, bool a_hosting, std::uint64_t a_session)
+	void OnWelcome(bool a_rule, bool a_shared, bool a_hosting, std::uint64_t a_session)
 	{
 		hosting = a_hosting;
 		live = a_session;
@@ -1028,6 +1028,7 @@ namespace Storage
 		toldOrigin.reset();
 		client.SetOurs([](std::uint32_t a_id) { return WorldSync::Loot().Ours(a_id); });
 		client.OnWelcome(a_rule, a_hosting, a_session);
+		client.SetShared(a_shared, std::nullopt, false);
 		ruleOn = a_rule;
 		hostingOn = a_rule && a_hosting;
 		ForgetBenches();  // the owner table comes again
@@ -1044,22 +1045,32 @@ namespace Storage
 		scannedAt = {};
 		lostLooks.Clear();
 		lostAt = Clock::now();  // the first look a while after the owner table has come
-		REX::INFO("Storage: shared storage {}{} ({} of our moves at a friend's storage still to be answered)", a_rule ? "on" : "off",
+		REX::INFO("Storage: shared storage {}{} ({} of our moves at a friend's storage still to be answered)", a_shared ? "on" : a_rule ? "off, kept for when it is on again" : "off",
 			a_rule && a_hosting ? " (our game keeps the true copies)" : "", side.InFlight());
 	}
 
-	void OnRuleChanged(bool a_rule)
+	bool OnRuleChanged(bool a_kept, bool a_shared)
 	{
-		if (live == 0 || a_rule == ruleOn) {
-			return;
+		if (live == 0) {
+			return false;
 		}
-		const auto session = live;
-		const auto host = hosting;
-		REX::INFO("Storage: the host turned shared storage {} as the session runs: our side as at a rejoin", a_rule ? "on" : "off");
-		auto origins = std::pair{ std::move(hostOrigin), std::move(toldOrigin) };  // the server doesn't say them again
-		OnDisconnected();
-		OnWelcome(a_rule, host, session);
-		std::tie(hostOrigin, toldOrigin) = std::move(origins);
+		const bool was = side.Shared();
+		if (a_kept != ruleOn) {
+			const auto session = live;
+			const auto host = hosting;
+			REX::INFO("Storage: the session {} keeping storage as it runs: our side as at a rejoin", a_kept ? "starts" : "stops");
+			auto origins = std::pair{ std::move(hostOrigin), std::move(toldOrigin) };  // the server doesn't say them again
+			OnDisconnected();
+			OnWelcome(a_kept, a_shared, host, session);
+			std::tie(hostOrigin, toldOrigin) = std::move(origins);
+		} else {
+			client.SetShared(a_shared, menuOn, menuOn && KeeperOf(*menuOn) == Keeper::kFriend);
+		}
+		if (side.Shared() == was) {
+			return false;
+		}
+		REX::INFO("Storage: the host turned shared storage {} as the session runs", a_shared ? "on" : "off");
+		return true;
 	}
 
 	void OnDisconnected()

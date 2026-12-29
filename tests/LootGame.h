@@ -159,7 +159,8 @@ namespace LootTest
 			lootRule.OnWelcome(rules.perPlayerLoot);  // WorldSync::OnWelcome: the host's rule, never our own ini's
 			connected = true;
 			loot.OnWelcome(sessionId, localId);
-			storage.OnWelcome(welcome->rules.sharedStorage, host, sessionId);
+			storage.OnWelcome(welcome->rules.KeepsStorage(), host, sessionId);
+			storage.SetShared(welcome->rules.sharedStorage, std::nullopt, false);
 			heard.Clear();  // Storage::OnWelcome
 			reporter.Forget();
 			supply.clear();
@@ -316,6 +317,10 @@ namespace LootTest
 					if (const auto msg = Protocol::DecodeStashRefusal(packet)) {
 						storage.OnStashRefused(*msg);
 					}
+				} else if (IsType(packet, MT::kSessionRules)) {
+					if (const auto msg = Protocol::DecodeSessionRules(packet)) {
+						OnRules(msg->rules);
+					}
 				} else if (IsType(packet, MT::kGoodbye)) {
 					if (const auto msg = Protocol::DecodeGoodbye(packet)) {
 						storage.OnGoodbye(*msg);
@@ -353,6 +358,20 @@ namespace LootTest
 		}
 
 		void Handle(Fixture& a_f, const Packets& a_packets) { Handle(&a_f, a_packets); }
+
+		// Storage::OnRuleChanged: the host turned shared storage on or off as the session runs.
+		void OnRules(const Protocol::SessionRules& a_rules)
+		{
+			if (a_rules.KeepsStorage() != storage.State().Rule()) {
+				storage.OnDisconnected();
+				heard.Clear();
+				reporter.Forget();
+				supply.clear();
+				supplyViews.Clear();
+				storage.OnWelcome(a_rules.KeepsStorage(), host, sessionId);
+			}
+			storage.SetShared(a_rules.sharedStorage, menu, menu && Keeper(*menu) == StorageView::Keeper::kFriend);
+		}
 
 		void Receive(Fixture& a_f) { Handle(a_f, Fetch(a_f)); }
 

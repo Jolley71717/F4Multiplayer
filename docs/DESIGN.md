@@ -3853,6 +3853,11 @@ counts every item across the host's chest and the players' inventories in each s
   before the claim cancel out, so nothing of the host's is taken. No move before the claim (the claim's `since`) is
   undone by a settle afterwards; the friend's game doesn't call one lacking. The server logs "claimed: N items
   friends put in it before go back out".
+- *The switch (0.44.0).* The host turns shared storage on and off as the session runs. A session that has shared any goes on keeping
+  storage with the switch off (`SessionRules::storageKept`): the host's game lists its containers, moves are numbered and loads
+  settle as before, but the server opens no view and hands every friend here their share, and a friend's copy is their own
+  (`StorageView::Side::Shared`). Without that a save loaded after the switch would have a put back in the player's hands and in
+  their share as well.
 - *The one pile (0.44.0; a dedicated server's `Server::Options::storagePile` is off, a game that hosts turns it on).* A friend's own stash
   goes into the host's container the first time a view shows it, and what is left of their share comes back to their own copy
   as they leave. The model, the rules and what can't be made safe: specs/tla/README.md, "SharedStorage: one pile with shares".

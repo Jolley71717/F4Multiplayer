@@ -268,9 +268,9 @@ host: choose *Stop hosting*, then *Host a session* again.
     is away or has just loaded a save, a guest builds from their own materials until the workbench is shared again
     (a notice says so).
   - A guest's own stash: the ammo, aid and junk a guest had in their own copy of a container before it was shared
-    stay in their copy, but out of reach. While the host keeps that container the guest sees the host's things in it,
-    not their own. Their own things come back when the host turns this setting off, or when the guest plays that save
-    alone.
+    go into the host's the first time the guest looks into it, for everyone to use. The session counts how much each
+    of you put in. What is left of yours comes back to your own copy when you leave, when the host stops the session,
+    or when the host turns this setting off.
   - Turning it on in a session you played with 0.9.x: what a guest put into one of the host's containers back then is
     still in the guest's own copy (their stash, out of reach as above), so it leaves the host's copy the first time the
     host comes near that container. Chests at a shared base can look emptier than before. Nothing is lost: what
@@ -281,8 +281,8 @@ host: choose *Stop hosting*, then *Host a session* again.
   - After the host loads a save, a guest's menu on a shared container closes with a notice until the host comes near
     it again. A take that loses a race to another player's take is undone: the guest gets nothing, and the item stays
     in the container.
-  - Turning it off again: each player has their own copy again. The session remembers which containers were shared,
-    so turning it back on carries on where it left off. A session that has used this setting can't be opened by an
+  - The host can turn it on and off as you play. Off, each player has their own copy of those containers again and gets back
+    what is left of theirs. On again, everyone's things go into the host's as they next look into it. A session that has used this setting can't be opened by an
     older version of the mod.
   A session on the dedicated server (`F4MPServer.exe`) has no host's game to keep the copy, so it never shares storage.
 - `bSharedRadio` (true; the menu's *Everyone hears the same radio*): a station plays the same song and the same DJ line, at the

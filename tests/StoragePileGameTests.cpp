@@ -91,6 +91,14 @@ namespace
 		a_game.used.insert(CHEST);
 	}
 
+	// The host's menu turns shared storage on or off as the session runs.
+	void Turn(Fixture& a_f, bool a_on)
+	{
+		Protocol::LiveRules rules;
+		rules.rules.sharedStorage = a_on;
+		a_f.fake->Deliver(HOST_PEER, Protocol::Encode(Protocol::HostCommand{ .action = Protocol::HostAction::kSetRules, .rules = rules }));
+	}
+
 	// The host's game (its chest holds 5 stimpaks) and a friend's, whose own copy of it holds 2 waters; they carry 3 more.
 	struct Session
 	{
@@ -839,6 +847,104 @@ TEST("storage pile: a container the host gives back hands every share out first,
 	}
 }
 
+TEST("storage pile: the switch turned off as the session runs hands every share back, and on again each stash goes in once")
+{
+	Session s;
+	s.guest.OpenMenu(s.f, CHEST);
+	s.Settle();
+	CHECK(s.host.In(CHEST, WATER) == 2);
+	Turn(s.f, false);
+	s.Settle();
+	CHECK(!s.guest.storage.State().Viewing());  // the menu that showed the host's things closed
+	CHECK(!s.guest.menu);
+	CHECK(s.guest.In(CHEST, WATER) == 2);
+	CHECK(s.guest.In(CHEST, STIMPAK) == 0);
+	CHECK(s.host.In(CHEST, WATER) == 0);
+	CHECK(s.host.In(CHEST, STIMPAK) == 5);
+
+	// Off, the chest is each player's own: what the friend puts in or takes out is no other game's.
+	s.guest.OpenMenu(s.f, CHEST);
+	s.guest.Put(s.f, CHEST, WATER, 3);
+	s.Settle(2);
+	CHECK(s.guest.In(CHEST, WATER) == 5);
+	CHECK(s.host.In(CHEST, WATER) == 0);
+
+	// On again with that menu open: it shows the host's, and the whole stash goes in, once.
+	Turn(s.f, true);
+	s.Settle();
+	CHECK(s.guest.storage.State().Viewing());
+	CHECK(s.host.In(CHEST, WATER) == 5);
+	CHECK(s.guest.In(CHEST, STIMPAK) == 5);
+	s.guest.CloseMenu(s.f);
+	s.Settle(2);
+	CHECK(s.Total(WATER) == 5);
+	CHECK(s.host.In(CHEST, STIMPAK) == 5);
+}
+
+TEST("storage pile: a save from before a put or a take, loaded once the switch is off, gives nothing twice and loses nothing")
+{
+	for (const bool put : { true, false }) {
+		Session s;
+		s.Share();
+		const auto before = s.guest.SaveGame(s.f);
+		s.guest.OpenMenu(s.f, CHEST);
+		s.Settle(2);
+		if (put) {
+			s.guest.Put(s.f, CHEST, WATER, 3);
+		} else {
+			s.guest.Take(s.f, CHEST, STIMPAK, 4);
+		}
+		s.Settle(2);
+		s.guest.CloseMenu(s.f);
+		Turn(s.f, false);
+		s.Settle();
+		s.guest.LoadGame(s.f, before);
+		s.Settle(5);
+		CHECK(s.Total(WATER) == 5);
+		CHECK(s.Total(STIMPAK) == 5);
+		CHECK(s.host.In(CHEST, STIMPAK) == 5);
+		CHECK(s.host.In(CHEST, WATER) == 0);
+		CHECK(s.guest.Carried(WATER) == 3);
+	}
+}
+
+TEST("storage pile: a move on its way as the host turns the switch off is undone in the friend's game, never lost")
+{
+	for (const bool put : { true, false }) {
+		Session s;
+		s.Share();
+		s.guest.OpenMenu(s.f, CHEST);
+		s.Settle(2);
+		Turn(s.f, false);  // the friend's game hasn't heard yet
+		if (put) {
+			s.guest.Put(s.f, CHEST, WATER, 3);
+		} else {
+			s.guest.Take(s.f, CHEST, STIMPAK, 4);
+		}
+		s.Settle(5);
+		CHECK(s.Total(WATER) == 5);
+		CHECK(s.Total(STIMPAK) == 5);
+		CHECK(s.host.In(CHEST, STIMPAK) == 5);
+		CHECK(s.host.In(CHEST, WATER) == 0);
+	}
+}
+
+TEST("storage pile: a session hosted without shared storage takes it up as the switch is turned on")
+{
+	Session s{ Options(false) };
+	CHECK(s.host.In(CHEST, WATER) == 0);
+	Turn(s.f, true);
+	s.Settle();
+	s.Share();
+	CHECK(s.host.In(CHEST, WATER) == 2);
+	Turn(s.f, false);
+	s.Settle();
+	CHECK(s.guest.In(CHEST, WATER) == 2);
+	CHECK(s.host.In(CHEST, WATER) == 0);
+	CHECK(s.host.In(CHEST, STIMPAK) == 5);
+	CHECK(s.Total(WATER) == 5);
+}
+
 TEST("storage pile: rule filekept: a host's game that quits unasked keeps everybody's share in the session file, whatever the rule is next time")
 {
 	for (const bool shared : { true, false }) {
@@ -1123,6 +1229,7 @@ TEST("storage pile: two friends and the host save, load, take, put and leave at 
 		for (auto* game : all) {
 			saves[game].push_back({ game->SaveGame(s.f), 0 });
 		}
+		bool shared = true;
 		for (int step = 0; step < 16; ++step) {
 			auto& game = **(all.begin() + next(3));
 			switch (next(8)) {
@@ -1154,6 +1261,9 @@ TEST("storage pile: two friends and the host save, load, take, put and leave at 
 				if (&game != &s.host && !game.unloaded.erase(CHEST)) {
 					game.unloaded.insert(CHEST);
 				}
+				break;
+			case 7:  // the host turns the switch
+				Turn(s.f, shared = !shared);
 				break;
 			case 4:
 				if (&game != &s.host) {

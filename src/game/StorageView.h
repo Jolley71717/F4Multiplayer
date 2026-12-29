@@ -369,7 +369,12 @@ namespace StorageView
 			known.erase(a_container);
 		}
 
+		// Whether the session keeps storage (Protocol::SessionRules::KeepsStorage).
 		[[nodiscard]] bool Rule() const { return rule; }
+		// Whether friends are shown the host's containers (SessionRules::sharedStorage). Off with Rule on, our copy of one is our own again: no
+		// view opens, and our moves there stay ours, as they do outside a view.
+		[[nodiscard]] bool Shared() const { return rule && shared; }
+		void               SetShared(bool a_shared) { shared = a_shared; }
 		[[nodiscard]] bool Host() const { return host; }
 
 		// Who keeps a container. a_ours: a player ID of ours.
@@ -884,6 +889,7 @@ namespace StorageView
 		}
 
 		bool                                             rule = false;
+		bool                                             shared = true;
 		bool                                             host = false;
 		bool                                             settling = false;  // asked the server, not settled since (CaughtUp)
 		std::optional<std::uint32_t>                     marker;            // the last kStorageCaughtUp's (Marker)
@@ -1077,6 +1083,24 @@ namespace StorageView
 			UnpooledStash();
 		}
 
+		// The host opened the shared containers, or closed them, as the session runs. a_menuOn: the container our menu is open on, if any,
+		// a_friends: another game keeps it. Closed, a menu that shows the host's closes too. Whether it changed.
+		bool SetShared(bool a_shared, std::optional<std::uint32_t> a_menuOn, bool a_friends)
+		{
+			const bool was = side.Shared();
+			if (!a_shared && side.Viewing()) {
+				engine.FlushLoot();  // made while the menu showed the session's things: refused now, and undone
+				EndViews(true);
+				engine.HideMenu();
+				Notify(Notice::kClosed);
+			}
+			side.SetShared(a_shared);
+			if (side.Shared() && !was && a_menuOn) {
+				Open(*a_menuOn, a_friends);
+			}
+			return side.Shared() != was;
+		}
+
 		// The connection went: the moves made in the menu go with the rest, every unanswered one stays on its way (the
 		// rejoin settles it), and our copy is our own again.
 		void OnDisconnected()
@@ -1228,7 +1252,7 @@ namespace StorageView
 		// Our player wants to leave. True when they may at once; else once Left says so.
 		bool Leave()
 		{
-			if (!side.Rule() || side.Host() || !engine.Pools()) {
+			if (!side.Shared() || side.Host() || !engine.Pools()) {
 				return true;
 			}
 			if (leaving == Leaving::kNo) {
@@ -1410,7 +1434,7 @@ namespace StorageView
 				Notify(Notice::kClosed);
 				return;
 			}
-			if (!side.Rule() || !a_friends) {
+			if (!side.Shared() || !a_friends) {
 				return;
 			}
 			// Our moves since our world last loaded aren't settled yet (the server refuses the view meanwhile): the menu closes.
@@ -1435,7 +1459,7 @@ namespace StorageView
 		// while our moves are settling, nor when we view it already).
 		bool OpenAlso(std::uint32_t a_container)
 		{
-			if (!side.Rule() || side.Settling() || leaving != Leaving::kNo || side.Views(a_container)) {
+			if (!side.Shared() || side.Settling() || leaving != Leaving::kNo || side.Views(a_container)) {
 				return false;
 			}
 			engine.FlushLoot();
