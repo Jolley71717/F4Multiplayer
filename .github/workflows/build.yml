@@ -161,6 +161,31 @@ jobs:
             build/windows/x64/releasedbg/F4MPTests.exe
             tests.log
 
+  # The repository's caches share 10 GB and one build is about 0.9 GB: only the branch's newest is of use, so the ones
+  # before it go. A job of its own, as deleting needs `actions: write`: it checks out nothing and runs no code of ours.
+  tidy:
+    name: Drop the branch's older builds
+    needs: build
+    if: "!cancelled() && github.event_name == 'push' && github.actor == github.repository_owner"
+    cache-mode: none
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete all but the newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api --method GET "repos/$REPO/actions/caches" -f ref="$GITHUB_REF" -f key=build- -f sort=created_at -f direction=desc \
+            -F per_page=100 --jq '.actions_caches[1:][].id' > old.txt
+          while read -r id; do
+            gh api --method DELETE "repos/$REPO/actions/caches/$id" --silent || echo "cache $id was gone already"
+          done < old.txt
+          echo "deleted $(wc -l < old.txt) older builds of $GITHUB_REF_NAME"
+
   by-hand:
     name: build by hand
     if: github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner
