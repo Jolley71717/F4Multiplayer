@@ -137,9 +137,12 @@ coc host DmndValentines01
 until host 'mirror 000222A4' 'owned=false mirror=true .*registered=true' 20 -- set-up: a copy of her in the host's
 wait 1
 enduntil
-dc vm console '000222A4.cf "Actor.SnapIntoInteraction" 00138FAB' -- set-up: onto the chair by the desk
-until vm 'mirror 000222A4' 'sitsIn=00138FAB' 10 -- set-up: she sits in the friend's game
+dc vm console '000222A4.moveto player' -- set-up: up from where she may sit by herself (another chair, by the hour)
 wait 1
+dc vm console '000222A4.cf "Actor.SnapIntoInteraction" 00138FAB' -- set-up: onto the chair by the desk
+until vm 'mirror 000222A4' 'sitsIn=00138FAB' 8 -- set-up: she sits in the friend's game
+dc vm console '000222A4.cf "Actor.SnapIntoInteraction" 00138FAB'
+wait 3
 enduntil
 dc vm console 000222A4.tai
 until host 'mirror 000222A4' 'seat=00138FAB/0001F88B ourSeat=00138FAB seatHeld=true .*sitsIn=00138FAB' 15 -- and in the host's, on the same chair
