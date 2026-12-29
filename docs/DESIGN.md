@@ -8193,10 +8193,13 @@ cooking, armor, weapons) gathers what its recipes may use from the settlement th
 item (`Workshop::GetWorkshop`: the workbench's own inventory and those its supply lines reach); with no link, only the
 station's and the player's own things count. A copy is never linked (above), so crafting at a station a friend built read
 only our player's inventory (a 0.10.1 report: at the host's stations only the host's own components counted). The
-gather's one call to `Workshop::GetWorkshop` is patched (`WorkshopSync::InstallCrafting`, its bytes checked first): the
+gather's calls to `Workshop::GetWorkshop` are patched (`WorkshopSync::InstallCrafting`, its bytes checked first): the
 engine's answer stands, and a station with none that is our copy of a friend's piece reads the workbench its report
 named, when that is a workbench here (each copy is noted with it as it is kept). Nothing is linked or saved. `wsstatus`
 counts `craftingAtCopies=` and `craftingUnbenched=`, and the first 20 of each are logged.
+The gather asks twice: of the menu's workbench (+0x10D), and, when that gives none, of the reference it is linked to (+0x24F). A
+power armor frame is the menu's workbench and the station the reference, so the second call answers for the station (Nexus,
+2026-12-28: a friend's weapons and armor benches used the settlement's materials, their power armor station didn't).
 
 **A piece its builder's world lost goes for everyone, and comes back if it has it again** (`WorkshopAudit.h`,
 `WorkshopStore::BuiltBy`, `Gone` and `Tag`). The server keeps each built piece under its builder and their reference ID,
