@@ -87,7 +87,8 @@ _joined() { dc vm 'net status' | grep -q 'status=joined'; }
 r_back() { race "$1" "storage take $BOX $ITEM 1" "storage take $BOX $ITEM 1;storage put $BOX $ITEM 1"; sleep "$SETTLE"; judge "lag $1"; }
 r_backshut() { race "$1" "storage take $BOX $ITEM 1" "storage take $BOX $ITEM 1;storage put $BOX $ITEM 1;pad button b 100"; sleep "$SETTLE"; menu_open vm ContainerMenu && void "the friend's menu stayed open"; judge "lag $1"; }
 # the link goes <ms> after the takes: later than the take is numbered, before the word of the shortfall is back
-r_drop() { RACE_LATE="$1:net drop" race 20 "storage take $BOX $ITEM 1" "storage take $BOX $ITEM 1"; shut vm; friend_back; rsince host last | grep -E "server: .*storage" | cut -c1-220 | tail -4; judge "the link gone after $1 ms"; }
+# the host's game stands still for a second after its take, so it finds the shortfall only once the friend's link is gone
+r_drop() { RACE_LATE="$1:net drop" race 20 "storage take $BOX $ITEM 1;stall 1" "storage take $BOX $ITEM 1"; shut vm; friend_back; rsince host last | grep -E "server: .*storage" | cut -c1-220 | tail -4; judge "the link gone after $1 ms"; }
 r_oldsave() { race "$1" "storage take $BOX $ITEM 1" "storage take $BOX $ITEM 1"; sleep 1; shut vm; loaded; judge "lag $1" 1; }
 # no save is made while a container menu is open: the friend looks into the chest without one here (storage view)
 r_midsave() { shut vm; dc vm "storage view $BOX" >/dev/null; wait_for 10 _view_in || void "the contents never came to the view"; rmark vm save; race "$1" "storage take $BOX $ITEM 1" "storage take $BOX $ITEM 1;console save $SAVE"; saved; shut vm; loaded; judge "lag $1"; }
@@ -105,7 +106,7 @@ pads)
 	BAD=0; one_in 0; plug host; plug vm; rmark host last; race 0 'pad button x 100' 'pad button x 100'; sleep "$SETTLE"; judge "both pressed X"
 	[ "$HB" = 0 ] || void "nobody's X took it"; [ $BAD = 0 ] || exit 1 ;;
 back | backshut | hostback) rounds 0 "r_$STEP" ;;
-drop) SHORT="they are away"; LAGS=${DROPS:-60 30 90 120 45 150 20 75}; rounds 0 r_drop ;;   # met: found short while the friend was away
+drop) SHORT="they are away"; LAGS=${DROPS:-300 200 400 150}; rounds 0 r_drop ;;   # met: found short while the friend was away
 oldsave)
 	one() { one_in 1; shut vm; rmark vm save; dc vm "console save $SAVE" >/dev/null; saved; opened vm; rmark host last; }
 	BAD=0; for lag in $LAGS; do one; r_oldsave "$lag"; [ $BAD = 1 ] && { say "LAST: $STEP out of bounds"; exit 1; }; met && exit 0; done; void "never found short" ;;
