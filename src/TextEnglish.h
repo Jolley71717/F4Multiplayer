@@ -620,6 +620,8 @@ namespace Text
 		{ "menu.spoken_lines_what", "hear what's said near you in a friend's conversations, in the speaker's voice" },
 		{ "menu.compass_markers", "Compass markers" },
 		{ "menu.compass_markers_what", "friends on the compass" },
+		{ "menu.developer_hud", "Developer HUD" },
+		{ "menu.developer_hud_what", "live numbers at the top right of the screen" },
 		{ "menu.talk_hud", "Talk icon" },
 		{ "menu.talk_hud_what", "a microphone on the HUD while you transmit" },
 		{ "menu.voice_volume", "Voice volume" },

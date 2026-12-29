@@ -5,6 +5,7 @@
 #include "game/Trades.h"
 #include "game/UiMainMenuEntry.h"
 #include "game/UiPanel.h"
+#include "game/UiDevHud.h"
 #include "game/UiPingHud.h"
 #include "game/UiTalkHud.h"
 #include "game/AutoSave.h"
@@ -685,6 +686,7 @@ namespace
 				MenuWatch::Install();  // for the stress loop's menu checks (the menus dev command)
 			}
 			UiPanel::Register();  // the multiplayer menu of our own, before the main menu can open it
+			UiDevHud::Register();
 			UiTalkHud::Register();
 			UiPingHud::Register();
 			Hud::Install();  // the loading screen watcher, for the frame and the hang watch too
@@ -989,6 +991,10 @@ namespace
 					MemoryLounger::Frame();  // a press on a memory's lounger that took the controls and never seated the player
 					BenchWatch::Frame();  // an E at a crafting bench, until its menu opens or what ended the way in is said (GitHub #816)
 				}
+			}
+			if (a_onMain) {
+				PERF_SCOPE("UiDevHud");
+				UiDevHud::Frame();
 			}
 			if (a_onMain) {
 				PERF_SCOPE("UiTalkHud");

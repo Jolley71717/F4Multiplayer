@@ -4,6 +4,7 @@
 #include "ConfigRead.h"
 #include "Text.h"
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cmath>
@@ -262,7 +263,8 @@ namespace UiSettingsRows
 
 	// Settings the menu sets on pages of their own rather than as rows: the hotkeys (Keybinds), the password (Settings ›
 	// Password), hosting (Host a session / Stop hosting), and joins by address and the allowed addresses while hosting (Host
-	// controls), and the device friends' voices play on (a row the Voice page adds, from the devices there are).
+	// controls), the device friends' voices play on (a row the Voice page adds, from the devices there are), and the developer HUD (a row
+	// of About, by Write a bug report, as a tool for testing and not for play).
 	struct Keybind
 	{
 		const char*                        name;  // the key of its name
@@ -270,7 +272,7 @@ namespace UiSettingsRows
 		const char*                        key;
 		const char*                        what = nullptr;  // the key of what it says while chosen, if anything
 	};
-	inline constexpr std::array<Keybind, 11> KEYBINDS{ {
+	inline constexpr std::array<Keybind, 12> KEYBINDS{ {
 		{ "menu.kb_menu", &Config::Settings::keyMenu, "iKeyMenu" },
 		{ "menu.kb_list", &Config::Settings::keyPlayerList, "iKeyPlayerList" },
 		{ "menu.kb_teleport", &Config::Settings::keyTeleport, "iKeyTeleport" },
@@ -282,10 +284,16 @@ namespace UiSettingsRows
 		{ "menu.kb_cheer", &Config::Settings::keyEmoteCheer, "iKeyEmoteCheer" },
 		{ "menu.kb_clap", &Config::Settings::keyEmoteClap, "iKeyEmoteClap" },
 		{ "menu.kb_voice", &Config::Settings::keyVoice, "iKeyVoice" },
+		{ "menu.developer_hud", &Config::Settings::keyDevHud, "iKeyDevHud" },  // the About row's name
 	} };
+	// Whether another of our hotkeys has the same key as that one. A key that is off (0) shares nothing.
+	[[nodiscard]] constexpr bool SharedKey(const Config::Settings& a_settings, std::uint32_t Config::Settings::* a_key)
+	{
+		return a_settings.*a_key != 0 && std::ranges::any_of(KEYBINDS, [&](const Keybind& a_bind) { return a_bind.value != a_key && a_settings.*(a_bind.value) == a_settings.*a_key; });
+	}
 	// Whether a hotkey is read while a menu is open too: the voice key alone, so friends can talk there (Voice.cpp).
 	[[nodiscard]] constexpr bool ReadInMenus(const Keybind& a_bind) { return a_bind.value == &Config::Settings::keyVoice; }
-	inline constexpr std::array<std::string_view, 5> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin", "sAllowedAddresses", "sVoiceOutput" };
+	inline constexpr std::array<std::string_view, 6> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin", "sAllowedAddresses", "sVoiceOutput", "bDeveloperHud" };
 
 	// Settings left to the ini, each for its reason:
 	inline constexpr std::array<std::string_view, 22> INI_ONLY{

@@ -376,7 +376,10 @@ These change only your own game. Set them as you like; friends don't need the sa
 - `sPlayerName` (character): the name others see. See above.
 - `sLanguage` (empty, the game's language): the language of the mod's messages and menu.
 - `iKeyMenu`, `iKeyPlayerList`, `iKeyTeleport`, `iKeyPing`, `iKeyWhere`, `iKeyChat`, `iKeyTogether`, `iKeyEmotePoint`, `iKeyEmoteCheer`,
-  `iKeyEmoteClap` and `iKeyVoice`: your hotkeys. See [Hotkeys](#hotkeys).
+  `iKeyEmoteClap`, `iKeyDevHud` and `iKeyVoice`: your hotkeys. See [Hotkeys](#hotkeys).
+- `bDeveloperHud` (false): live numbers at the top right of the screen, for testing and bug reports: the
+  connection, each player's distance and how fresh their position is, frame rate and where you are. Also a row
+  of the menu's About page, and F11.
 - `bVoiceChat` (true), `bVoiceOpenMic` (false) and `fVoiceRange` (60): your voice chat. See [Voice chat](#voice-chat).
   `fVoiceRange` is how far away you can still hear a friend (0: you hear everyone, wherever they are). It changes
   only what you hear, not how far your voice carries to friends.
@@ -499,8 +502,9 @@ At start-up the mod checks the game's version (1.11.240, or one of the [experime
 | Y | Text chat. Opens a box to type a line to everybody in the session, with the last lines above it. Enter sends, Esc closes and keeps what you typed. A friend's line shows at the top left. The game goes on while you type. `bTextChat = false` turns it off. Letters your keyboard makes with an input window (Chinese, Japanese) or with an accent key first can be pasted with Ctrl+V |
 | H | Hugs, high fives and holding hands. **Tap** to ask the friend you are looking at for a hug, **hold** for a list with a hug, a high five, holding hands and the emotes. Under **More emotes** you can salute, nod, shake your head, boo, strike a victory pose, sit on the ground, do push-ups, kneel and pray, put your hands up or cower. A pose lasts until you move or tap H. Your friend sees who asks, and taps H for yes. A hug ends as soon as either of you walks, is hit or taps H. Holding hands, you can both walk around, and a tap lets go. Not in power armor or in a fight. Pick another key in the F1 menu under Controls |
 | F10 | Where are my friends: a line each with their distance and direction ("Sam: 240 m NE"), or the place they are in when it is elsewhere |
+| F11 | Developer HUD on or off (`bDeveloperHud`): live numbers at the top right, for testing and bug reports. A screenshot of it says your version, the connection and how each player's game is doing. It does nothing while another of these keys is F11 too (an ini from before 0.8.5 has the clap there) |
 
-Change them in `F4Multiplayer.ini` (`iKeyPlayerList`, `iKeyTeleport`, `iKeyPing`, `iKeyWhere`, `iKeyChat`, `iKeyTogether`, `iKeyEmotePoint`, `iKeyEmoteCheer`, `iKeyEmoteClap`). They don't
+Change them in `F4Multiplayer.ini` (`iKeyPlayerList`, `iKeyTeleport`, `iKeyPing`, `iKeyWhere`, `iKeyChat`, `iKeyTogether`, `iKeyEmotePoint`, `iKeyEmoteCheer`, `iKeyEmoteClap`, `iKeyDevHud`). They don't
 work while a menu or the console is open.
 
 ### Voice chat

@@ -172,6 +172,8 @@ namespace Session
 		LinkOutbox::Outbox<std::vector<std::uint8_t>> worldOut{ LinkOutbox::Outbox<std::vector<std::uint8_t>>::UNLIMITED };
 		LinkOutbox::Sessions keptFor;  // the session what worldOut and the quests' outbox keep is for
 		std::uint32_t     localId = 0;
+		std::uint32_t     hostId = 0;    // the welcome's: the host's game's player number (0: a dedicated server)
+		Clock::time_point heardAt{};     // the last packet from the server, for the developer HUD
 		std::uint32_t     sequence = 0;
 		std::uint32_t     loadsTold = 0;  // our loads the others were told of (OnLoadStarting)
 		Clock::time_point nextSend{};
@@ -822,6 +824,7 @@ namespace Session
 		// Every packet we get: in our numbering, or not at all when what it is about has none here.
 		void Receive(std::span<const std::uint8_t> a_data)
 		{
+			heardAt = Clock::now();
 			// Before our welcome only what the join needs is read (common/WelcomeGate.h): anything else is not the server's
 			// answer to our hello.
 			if (!welcomed) {
@@ -894,6 +897,7 @@ namespace Session
 					sentFace.reset();
 					saidFactions.reset();
 					localId = msg->playerId;
+					hostId = msg->hostId;
 					NpcSync::SetLocalPlayer(localId);
 					NpcSync::OnWelcome(msg->sessionId);
 					Sneaking::Started();
@@ -1884,6 +1888,7 @@ namespace Session
 			unwelcomedLogged = false;
 			formPluginsLogged.clear();
 			localId = 0;
+			hostId = 0;
 			hostInfoAsked = 0;
 			Drops::Reset();  // our copies of what lies about go (the record stays: it is our world's)
 			Trades::Reset();  // the window closes, what is in it back with our player; what waits is the server's to keep
@@ -2651,6 +2656,9 @@ namespace Session
 		status.retrySoon = refusals.RetrySoon();
 		status.inWorld = InGame();
 		status.hostWaiting = !hostedServer && Config::Get().host;
+		status.localId = welcomed ? localId : 0;
+		status.hostId = welcomed ? hostId : 0;
+		status.heardAt = heardAt;
 		return status;
 	}
 

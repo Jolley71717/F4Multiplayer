@@ -476,3 +476,21 @@ TEST("settings rows: the [beta] switches go to the ini as the menu saves them an
 		CHECK(UiSettingsRows::Shown(*row, read(without)) == "On");
 	}
 }
+
+TEST("settings rows: the developer HUD's key works only while no other hotkey has it, chat and hugs too")
+{
+	constexpr auto   HUD = &Config::Settings::keyDevHud;
+	Config::Settings settings;
+	CHECK(!UiSettingsRows::SharedKey(settings, HUD));  // as the mod comes
+	for (const auto& bind : UiSettingsRows::KEYBINDS) {
+		if (bind.value == HUD) {
+			continue;
+		}
+		auto other = settings;
+		other.*(bind.value) = other.*HUD;
+		CHECK(UiSettingsRows::SharedKey(other, HUD));
+	}
+	settings.keyDevHud = 0;  // off, as another key may be
+	settings.keyChat = 0;
+	CHECK(!UiSettingsRows::SharedKey(settings, HUD));
+}
