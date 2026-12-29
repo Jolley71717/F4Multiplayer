@@ -942,6 +942,21 @@ TEST("storage pile: rule recall: a save from before a put, loaded after its shar
 	}
 }
 
+TEST("storage pile: a friend who leaves right as the host turns the switch off waits for their share")
+{
+	Session s;
+	s.Share();
+	CHECK(s.host.In(CHEST, WATER) == 2);
+	Turn(s.f, false);
+	s.guest.Receive(s.f);
+	CHECK(!s.guest.storage.State().Shared());
+	s.Leave();
+	s.Settle();
+	CHECK(s.guest.storage.Left() == Leaving::kHandedOut);
+	CHECK(s.guest.In(CHEST, WATER) == 2);
+	CHECK(s.host.In(CHEST, WATER) == 0);
+}
+
 TEST("storage pile: a move on its way as the host turns the switch off is undone in the friend's game, never lost")
 {
 	for (const bool put : { true, false }) {
@@ -1013,15 +1028,11 @@ TEST("storage pile: rule filekept: a host's game that quits unasked keeps everyb
 		host.Join(f, "Host");
 		guest.Join(f, "Guest");
 		SettleAll(f, { &host, &guest }, 5);
-		if (shared) {
-			CHECK(host.In(CHEST, WATER) == 2);
-			CHECK(!guest.storage.Leave());
-			guest.Frame(f);
-			SettleAll(f, { &host, &guest });
-			CHECK(guest.storage.Left() == Leaving::kHandedOut);
-		} else {
-			CHECK(guest.storage.Leave());  // the rule is off: their share came as they joined
-		}
+		CHECK(host.In(CHEST, WATER) == (shared ? 2 : 0));  // with the rule off their share came as they joined
+		CHECK(!guest.storage.Leave());
+		guest.Frame(f);
+		SettleAll(f, { &host, &guest });
+		CHECK(guest.storage.Left() == Leaving::kHandedOut);
 		CHECK(guest.In(CHEST, WATER) == 2);
 		CHECK(host.In(CHEST, WATER) == 0);
 		CHECK(host.In(CHEST, STIMPAK) == 5);

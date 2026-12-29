@@ -1065,6 +1065,11 @@ namespace Storage
 			std::tie(hostOrigin, toldOrigin) = std::move(origins);
 		} else {
 			client.SetShared(a_shared, menuOn, menuOn && KeeperOf(*menuOn) == Keeper::kFriend);
+			if (!a_shared && bench.id != 0) {  // workshop mode or a crafting menu reads our own workbench again, and no other
+				bench.supply.clear();
+				SetGather(nullptr, {});
+				bench.refresh = true;
+			}
 		}
 		if (side.Shared() == was) {
 			return false;

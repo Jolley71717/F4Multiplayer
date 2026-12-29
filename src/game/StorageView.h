@@ -1249,10 +1249,11 @@ namespace StorageView
 		static constexpr Clock::duration LEAVE_WITHIN = std::chrono::seconds{ 12 };
 		static constexpr Clock::duration TELL_DONE_EVERY = std::chrono::milliseconds{ 250 };
 
-		// Our player wants to leave. True when they may at once; else once Left says so.
+		// Our player wants to leave. True when they may at once; else once Left says so. (With the switch off too: their
+		// share may still be on its way.)
 		bool Leave()
 		{
-			if (!side.Shared() || side.Host() || !engine.Pools()) {
+			if (!side.Rule() || side.Host() || !engine.Pools()) {
 				return true;
 			}
 			if (leaving == Leaving::kNo) {
