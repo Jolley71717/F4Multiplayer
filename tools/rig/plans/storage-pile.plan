@@ -77,6 +77,11 @@ expect reply 'holds 5 of'
 step leaves-far-away
 coc vm DmndValentines01
 need vm 'net status' 'status=joined' rejoin
+dc vm console save F4MPRigPile -- the friend's throwaway save; loading it clears Sanctuary out of memory, where a coc alone leaves it
+waitfor vm 'Save: .* written \(' 45
+load vm F4MPRigPile
+need vm 'net status' 'status=joined' rejoin
+need vm 'storage count 000670B0 00033778' 'error: no reference' -- scene: the friend's toolbox is not in memory
 dc vm net leave
 waitfor vm 'Storage: the session let us go: our share of the shared containers is back in our own' 20
 wait 2
@@ -86,9 +91,9 @@ dc host storage count 000670B0 0003377D
 expect reply 'holds 5 of' -- and the host's own stays
 dc vm storage
 expect reply 'stashLater=[1-9]' -- it waits for the friend's toolbox, whose cell isn't loaded
-dc vm console save F4MPRigPile -- the friend's throwaway save
-waitfor vm 'Save: .* written \(' 45
-load vm F4MPRigPile
+dc vm console save F4MPRigPile2 -- saved and loaded while the share waits
+waitfor vm 'Save: .*\(12 characters\) written \(' 45
+load vm F4MPRigPile2
 dc vm storage
 expect reply 'stashLater=[1-9]' -- and still does after a load
 coc vm SanctuaryExt
