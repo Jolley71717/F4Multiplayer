@@ -96,6 +96,11 @@ namespace Config
 			}
 		});
 
+		SettleStorage(settings);
+		if (settings.sharedStorageTurnedOn) {
+			REX::INFO("Config: shared storage is on by default now; bSharedStorage = false in an older file is not taken as the host's choice");
+		}
+
 		if (!Log::SetLevel(settings.logLevel)) {
 			REX::WARN("Config: sLogLevel '{}' is not info or debug; keeping {}", settings.logLevel, Log::Level());
 		}

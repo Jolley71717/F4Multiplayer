@@ -906,7 +906,8 @@ namespace Protocol
 		bool shareGuestBuilds = false;
 
 		// Storage (src/game/StorageView.h, common/StorageBook.h): the host's game keeps the one true copy of a home's or a
-		// settlement's containers, and a friend's game shows them and moves through it (bSharedStorage; off by default).
+		// settlement's containers, and a friend's game shows them and moves through it (bSharedStorage; a game that
+		// hosts has it on by default since 0.45.0, a dedicated server never).
 		// Welcome flag bit 32, as shareGuestBuilds: a build that neither sets nor reads it keeps 0.9.2's way.
 		bool sharedStorage = false;
 		// With sharedStorage off: whether the session keeps storage all the same. The server says so once a session has shared any,

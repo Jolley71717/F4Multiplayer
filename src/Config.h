@@ -229,7 +229,13 @@ namespace Config
 		// What a guest built in their own save before joining is shared too, not only the host's (BuiltWalk.h).
 		bool shareGuestBuilds = false;
 		// A home's or a settlement's storage has one true copy, the host's game's, that friends take from and put into (StorageView.h).
-		bool sharedStorage = false;
+		bool sharedStorage = true;
+		// Whether sharedStorage in the file is the host's own choice (bSharedStorageChosen, written by the mod). A file from
+		// before 0.45.0 has "false", the default then, written out whether anybody chose it or not, and lacks this key:
+		// SettleStorage (ConfigRead.h) turns it on, once.
+		bool sharedStorageChosen = false;
+		// Not in the file: SettleStorage turned it on in this run, and the host is told as hosting starts.
+		bool sharedStorageTurnedOn = false;
 		// At a settlement the host owns, what a friend builds or wires is made by the host's game as the host's own piece, on the
 		// host's power grid; the friend sees a copy, as of any of the host's pieces (SharedWorkshop.h). Off: a friend's piece
 		// there stays their own, which can't be wired to the host's.

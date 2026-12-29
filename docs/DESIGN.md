@@ -3584,7 +3584,7 @@ storage here (`IsStorage`) takes from ours only what the session put there and n
 friends' puts alike; every take there uses that first, our own player's too, so all games count it alike): the rest of our copy is our player's own stash, from their save, which the friend's copy never held, so
 the take was of their copy's own things (their stash, where the home is theirs too) or a modified game's take of ours from
 anywhere. (It used to take as many from ours whether ours got them from the session or not.) `net status` counts the
-items left as `stashKept=`. The count is kept with the save (from 0.44.0; a load used to clear it) and ends with the session. That is so with the host's `bSharedStorage` off (the default); on, storage has one true
+items left as `stashKept=`. The count is kept with the save (from 0.44.0; a load used to clear it) and ends with the session. That is so with the host's `bSharedStorage` off; on (the default), storage has one true
 copy (below).
 
 **Containers players built (0.24.0; src/game/BuiltHolders.h, game-free).** A container built in workshop mode is a
@@ -3661,7 +3661,8 @@ else.
   Tested without the game (`tests/BuiltHoldersTests.cpp`, two games through the real server); the rig repro is
   `tools/rig/repro/workshop-host-builds.sh` (phase `containers`). Not yet tested in a game.
 
-**Shared storage (0.10.0, the host's `bSharedStorage`, off by default; welcome flag bit 32).** A home's or a settlement's
+**Shared storage (0.10.0, the host's `bSharedStorage`, on by default since 0.45.0; welcome flag bit 32).** (A settings file from
+before has the old default written out: `Config::SettleStorage` turns it on once, `bSharedStorageChosen` keeps it to that.) A home's or a settlement's
 container has one true copy: the host's game's. The server keeps what each such container holds (`common/StorageBook.h`)
 and checks every friend's move there against it; the games' side is `src/game/StorageView.h` (game-free) and
 `src/game/Storage.cpp` (the engine). All of it is tested without the game: `tests/StorageBookTests.cpp`,

@@ -2471,6 +2471,18 @@ namespace Session
 		if (serverAddress != own) {
 			SwitchServer(own);
 		}
+		// Shared storage from here on is as the file says: an older file's is written on, and its host told, this once.
+		if (!settings.sharedStorageChosen) {
+			auto& mine = Config::Mutable();
+			if (mine.sharedStorageTurnedOn) {
+				Config::Write("bSharedStorage", "true");
+				Notify("session.storage_on");
+				REX::INFO("Session: shared storage was turned on for a settings file from before it was the default");
+			}
+			mine.sharedStorageTurnedOn = false;
+			mine.sharedStorageChosen = true;
+			Config::Write("bSharedStorageChosen", "true");
+		}
 		return {};
 	}
 
