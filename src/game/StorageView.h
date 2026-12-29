@@ -1252,6 +1252,7 @@ namespace StorageView
 			EndViews(false);
 			engine.HideMenu();
 			leaving = a_goodbye.all ? Leaving::kHandedOut : Leaving::kCut;
+			engine.Send(Protocol::Encode(a_goodbye));  // said back: a host who stops waits for it, since a stop drops what is on its way
 		}
 
 		void OnMarks(const Protocol::PileMarks& a_marks) { stash.Marks(a_marks); }
@@ -1354,15 +1355,23 @@ namespace StorageView
 		void Rewound(std::uint32_t a_next) { stash.Rewound(a_next); }
 
 		// The host's game, each frame: how far the session's changes are in our world, when that is more than we said.
+		// Whether it is time to look (LootSync::Loot::PileDone goes through all that waits).
+		[[nodiscard]] bool DoneDue() const
+		{
+			// (With the rule off only what is still handed out matters.)
+			return side.Host() && engine.Pools() && !side.Settling() && (side.Rule() || stash.HasBacks()) && (!toldDone || engine.Now() - toldDoneAt >= TELL_DONE_EVERY);
+		}
+
 		void TellDone(const Protocol::PileDone& a_done)
 		{
-			const auto now = engine.Now();
-			// (With the rule off only what is still handed out matters.)
-			if (!side.Host() || !engine.Pools() || side.Settling() || (!side.Rule() && !stash.HasBacks()) || (toldDone && (*toldDone == a_done || now - toldDoneAt < TELL_DONE_EVERY))) {
+			if (!DoneDue()) {
+				return;
+			}
+			toldDoneAt = engine.Now();
+			if (toldDone == a_done) {
 				return;
 			}
 			toldDone = a_done;
-			toldDoneAt = now;
 			engine.Send(Protocol::Encode(a_done));
 		}
 

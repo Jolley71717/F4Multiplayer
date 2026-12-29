@@ -723,6 +723,20 @@ TEST("storage pile: rule handout: a host who stops has everybody's share handed 
 	CHECK(s.host.In(CHEST, STIMPAK) == 5);
 }
 
+TEST("storage pile: rule handout: the host stops only once the friend's game has said the goodbye back, so no share is dropped on its way")
+{
+	Session s;
+	s.Share();
+	s.f.server.HandOut();
+	SettleAll(s.f, { &s.host }, 4);  // the friend's game reads nothing meanwhile
+	CHECK(!s.f.server.HandedOut());
+	s.Settle();
+	CHECK(s.guest.In(CHEST, WATER) == 2);
+	CHECK(s.guest.storage.Left() == Leaving::kHandedOut);
+	CHECK(s.f.server.HandedOut());
+	CHECK(s.host.In(CHEST, WATER) == 0);
+}
+
 TEST("storage pile: rule handout: with nobody here to hand anything to, the host stops at once")
 {
 	Fixture f{ Options() };

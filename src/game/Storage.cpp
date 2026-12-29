@@ -1291,7 +1291,7 @@ namespace Storage
 		TellOrigin();
 		SettleStash();
 		client.Frame();
-		if (hosting) {
+		if (client.DoneDue()) {
 			client.TellDone(WorldSync::StorageDone());
 		}
 		// The true copy's contents came into our copy (or a friend's change did) while our container menu shows it: the menu drew its

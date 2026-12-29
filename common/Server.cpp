@@ -459,6 +459,7 @@ namespace
 		// Their player wants to leave, since then (kLeaving), and was told they may (Protocol::Goodbye).
 		std::optional<Clock::time_point> leavingAt;
 		bool                       goodbyeSaid = false;
+		bool                       goodbyeHeard = false;  // and their game said it back: it has every share sent before
 		std::optional<Protocol::WorldOrigin> origin;  // what their world was made from (kWorldOrigin)
 		bool                       pileFullTold = false;  // the pile taking no more of theirs is logged once
 		std::uint32_t              containersHeard = 0;  // their kReportContainer messages read since their last hello (Protocol::BuiltContents::heard)
@@ -3067,6 +3068,7 @@ void Server::Run()
 		a_player.storageSettled = !options.rules.sharedStorage;
 		a_player.leavingAt.reset();
 		a_player.goodbyeSaid = false;
+		a_player.goodbyeHeard = false;
 		if (local) {
 			// The host's world may be an older save's: what their player did since is undone in the shares, and what it has of the
 			// pile's changes it says again.
@@ -4901,7 +4903,8 @@ void Server::Run()
 	// session, and to everyone, here or away, from a container the host's game gives back. Each goes in two numbered changes: out of the
 	// true copy here, and over to its owner once the host's game has done that (handlePileDone). Who left is let go once theirs is
 	// out and the host's game has done all their takes: one it finds short is still theirs to give back.
-	const auto pileWork = [&](Clock::time_point a_now) {
+	constexpr auto GOODBYE_HEARD_WITHIN = std::chrono::seconds{ 2 };  // past pileLeaveLimit; under Session's GOING_WITHIN
+	const auto     pileWork = [&, GOODBYE_HEARD_WITHIN](Clock::time_point a_now) {
 		if (handOutAsked.exchange(false) && !pileStopping) {
 			pileStopping = a_now;
 			for (auto& [key, player] : players) {
@@ -4915,7 +4918,10 @@ void Server::Run()
 		}
 		const bool leaving = std::ranges::any_of(players, [](const auto& a_entry) { return a_entry.second.leavingAt && !a_entry.second.goodbyeSaid; });
 		if (!leaving && pileReleasing.empty() && (pileOn() || pile.Idle())) {
-			if (pileStopping && !handedOut) {
+			// (A stop closes every link at once and drops what is still on its way: each friend's game says its goodbye back first.)
+			const bool unheard = pileStopping && a_now - *pileStopping < options.pileLeaveLimit + GOODBYE_HEARD_WITHIN &&
+			                     std::ranges::any_of(players, [](const auto& a_entry) { return a_entry.second.goodbyeSaid && !a_entry.second.goodbyeHeard; });
+			if (pileStopping && !handedOut && !unheard) {
 				saveRequested = true;
 				handedOut = true;
 			}
@@ -9066,6 +9072,11 @@ void Server::Run()
 			break;
 		case MessageType::kLeaving:
 			handleLeaving(a_player, a_data);
+			break;
+		case MessageType::kGoodbye:
+			if (a_player.goodbyeSaid && Protocol::DecodeGoodbye(a_data)) {
+				a_player.goodbyeHeard = true;
+			}
 			break;
 		case MessageType::kWorldOrigin:
 			handleWorldOrigin(a_player, a_data);

@@ -149,7 +149,9 @@ namespace StashWorld
 		a_characters.push_back(a_character);
 	}
 
-	// Whether two worlds may be made from the same save. Not known counts as true: then nothing goes into the pile.
+	// Whether two worlds may be made from the same save. Not known counts as true: then nothing goes into the pile. The key is in every
+	// save since 0.10.0 and goes with a copy whatever its character is called after. Not seen: a copy of a save that never had the mod's
+	// co-save, renamed before its first play with one.
 	[[nodiscard]] inline bool Related(const Protocol::WorldOrigin& a_ours, const std::optional<Protocol::WorldOrigin>& a_theirs)
 	{
 		if (!a_theirs || a_ours.key == 0 || a_theirs->key == 0 || a_ours.key == a_theirs->key || a_ours.characters.empty() || a_theirs->characters.empty()) {

@@ -668,7 +668,7 @@ namespace Protocol
 		kPileMarks = 280,         // which of the numbered changes sent next are the pile's: a stash put in, a share taken out, a share handed over (PileMarks)
 		kReportPileDone = 281,    // the host's game: every numbered change before this one is in its world (PileDone)
 		kLeaving = 282,           // (client -> server) the sender's player wants to leave: their shares are handed out first
-		kGoodbye = 283,           // the answer: they may go (Goodbye)
+		kGoodbye = 283,           // the answer: they may go (Goodbye); said back by their game, which then has every share sent before it
 		kPileBook = 284,          // the session file's alone: whose share of a container's item is how much (PileEntry)
 		kPileRecords = 285,       // the session file's alone: what the pile's book remembers of numbered changes (PileRecords)
 		kPileTotals = 286,        // after a world state: what the receiver's game has done with the pile in all, by container and item (PileTotals)
