@@ -81,12 +81,10 @@ and ask.
 - A fix that maps a game structure CommonLibF4 lacks also adds it to `tools/engine-audit/types/F4MPTypes.h` (rules in
   its header), so the typed decompile grows where the plugin works.
 
-### Cost and scale
+### Models
 
 - Use a top model for the work here: Claude Opus, or the model of that class from another maker (OpenAI's GPT, Google's
   Gemini and so on). Small, cheap models get the game's engine wrong too often.
-- One piece of work at a time: written, reviewed, tested and merged before the next one starts. One agent, not a fleet,
-  unless the maintainer asks for more.
 
 ### Product constraints
 
