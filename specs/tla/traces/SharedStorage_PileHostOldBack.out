@@ -1,0 +1,30 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 99 and seed 9195550491869598702 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 49244] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~/git/F4Multiplayer-storage-pile/specs/tla/SharedStorage.tla
+Parsing file /tmp/Integers.tla
+Parsing file /tmp/Sequences.tla
+Parsing file /tmp/FiniteSets.tla
+Parsing file /tmp/TLC.tla
+Parsing file /tmp/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module SharedStorage
+Starting... (2026-12-28 17:01:58)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-28 17:01:59.
+Progress(12) at 2026-12-28 17:02:02: 61,148 states generated (61,148 s/min), 22,093 distinct states found (22,093 ds/min), 10,286 states left on queue.
+Progress(22) at 2026-12-28 17:03:02: 3,216,986 states generated (3,155,838 s/min), 962,378 distinct states found (940,285 ds/min), 162,074 states left on queue.
+Progress(27) at 2026-12-28 17:04:02: 6,500,550 states generated (3,283,564 s/min), 1,932,948 distinct states found (970,570 ds/min), 184,294 states left on queue.
+Progress(34) at 2026-12-28 17:05:02: 10,062,824 states generated (3,562,274 s/min), 3,024,996 distinct states found (1,092,048 ds/min), 149,061 states left on queue.
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 1.9E-6
+  based on the actual fingerprints:  val = 4.3E-5
+12910616 states generated, 3876289 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 54.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 7 and the 95th percentile is 3).
+Finished in 03min 52s at (2026-12-28 17:05:50)

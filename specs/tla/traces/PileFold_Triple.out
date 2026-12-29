@@ -1,0 +1,154 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 80 and seed 3798249136689881929 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 59420] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~/git/F4Multiplayer-storage-pile/specs/tla/PileFold.tla
+Parsing file /tmp/Integers.tla
+Parsing file /tmp/Sequences.tla
+Parsing file /tmp/FiniteSets.tla
+Parsing file /tmp/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module PileFold
+Starting... (2026-12-28 18:12:00)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-28 18:12:00.
+Error: Invariant NoLoss is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ srv = [ out |-> 0,
+  made |-> 0,
+  logged |-> 0,
+  share |-> 0,
+  held |-> 1,
+  nobodys |-> 0,
+  net |-> 0,
+  pend |-> 0 ]
+/\ hsaves = {}
+/\ log = <<>>
+/\ f = [stash |-> 1, owed |-> 0, out |-> 0, next |-> 1, ground |-> 1]
+/\ h = [next |-> 1, net |-> 0, chest |-> 1]
+/\ n = [saves |-> 0, loads |-> 0, merges |-> 0]
+/\ x = 0
+/\ hidden = {}
+/\ fsaves = {}
+
+State 2: <Merge line 75, col 5 to line 80, col 46 of module PileFold>
+/\ srv = [ out |-> 1,
+  made |-> 0,
+  logged |-> 0,
+  share |-> 1,
+  held |-> 2,
+  nobodys |-> 0,
+  net |-> 1,
+  pend |-> 0 ]
+/\ hsaves = {}
+/\ log = <<[n |-> 1, gone |-> FALSE, k |-> "merge"]>>
+/\ f = [stash |-> 0, owed |-> 0, out |-> 1, next |-> 2, ground |-> 1]
+/\ h = [next |-> 2, net |-> 1, chest |-> 2]
+/\ n = [saves |-> 0, loads |-> 0, merges |-> 1]
+/\ x = 0
+/\ hidden = {}
+/\ fsaves = {}
+
+State 3: <SaveF line 113, col 10 to line 113, col 164 of module PileFold>
+/\ srv = [ out |-> 1,
+  made |-> 0,
+  logged |-> 0,
+  share |-> 1,
+  held |-> 2,
+  nobodys |-> 0,
+  net |-> 1,
+  pend |-> 0 ]
+/\ hsaves = {}
+/\ log = <<[n |-> 1, gone |-> FALSE, k |-> "merge"]>>
+/\ f = [stash |-> 0, owed |-> 0, out |-> 1, next |-> 2, ground |-> 1]
+/\ h = [next |-> 2, net |-> 1, chest |-> 2]
+/\ n = [saves |-> 1, loads |-> 0, merges |-> 1]
+/\ x = 0
+/\ hidden = {}
+/\ fsaves = {[stash |-> 0, owed |-> 0, out |-> 1, next |-> 2, ground |-> 1]}
+
+State 4: <Back line 85, col 5 to line 89, col 49 of module PileFold>
+/\ srv = [ out |-> 1,
+  made |-> 0,
+  logged |-> 0,
+  share |-> 0,
+  held |-> 1,
+  nobodys |-> 0,
+  net |-> 0,
+  pend |-> 1 ]
+/\ hsaves = {}
+/\ log = << [n |-> 1, gone |-> FALSE, k |-> "merge"],
+   [n |-> 1, gone |-> FALSE, k |-> "back"] >>
+/\ f = [stash |-> 0, owed |-> 0, out |-> 1, next |-> 3, ground |-> 1]
+/\ h = [next |-> 3, net |-> 0, chest |-> 1]
+/\ n = [saves |-> 1, loads |-> 0, merges |-> 1]
+/\ x = 0
+/\ hidden = {}
+/\ fsaves = {[stash |-> 0, owed |-> 0, out |-> 1, next |-> 2, ground |-> 1]}
+
+State 5: <Give line 92, col 5 to line 102, col 49 of module PileFold>
+/\ srv = [ out |-> 0,
+  made |-> 0,
+  logged |-> 0,
+  share |-> 0,
+  held |-> 1,
+  nobodys |-> 0,
+  net |-> 0,
+  pend |-> 0 ]
+/\ hsaves = {}
+/\ log = << [n |-> 1, gone |-> FALSE, k |-> "merge"],
+   [n |-> 1, gone |-> FALSE, k |-> "back"],
+   [n |-> 1, gone |-> FALSE, k |-> "give"] >>
+/\ f = [stash |-> 1, owed |-> 0, out |-> 0, next |-> 4, ground |-> 1]
+/\ h = [next |-> 4, net |-> 0, chest |-> 1]
+/\ n = [saves |-> 1, loads |-> 0, merges |-> 1]
+/\ x = 0
+/\ hidden = {}
+/\ fsaves = {[stash |-> 0, owed |-> 0, out |-> 1, next |-> 2, ground |-> 1]}
+
+State 6: <FoldThree line 143, col 5 to line 151, col 60 of module PileFold>
+/\ srv = [ out |-> 0,
+  made |-> 0,
+  logged |-> 0,
+  share |-> 0,
+  held |-> 1,
+  nobodys |-> 0,
+  net |-> 0,
+  pend |-> 0 ]
+/\ hsaves = {}
+/\ log = << [n |-> 1, gone |-> TRUE, k |-> "merge"],
+   [n |-> 1, gone |-> TRUE, k |-> "back"],
+   [n |-> 1, gone |-> TRUE, k |-> "give"] >>
+/\ f = [stash |-> 1, owed |-> 0, out |-> 0, next |-> 4, ground |-> 1]
+/\ h = [next |-> 4, net |-> 0, chest |-> 1]
+/\ n = [saves |-> 1, loads |-> 0, merges |-> 1]
+/\ x = 0
+/\ hidden = {}
+/\ fsaves = {[stash |-> 0, owed |-> 0, out |-> 1, next |-> 2, ground |-> 1]}
+
+State 7: <LoadF line 120, col 5 to line 129, col 46 of module PileFold>
+/\ srv = [ out |-> 0,
+  made |-> 0,
+  logged |-> 0,
+  share |-> 0,
+  held |-> 1,
+  nobodys |-> 0,
+  net |-> 0,
+  pend |-> 0 ]
+/\ hsaves = {}
+/\ log = << [n |-> 1, gone |-> TRUE, k |-> "merge"],
+   [n |-> 1, gone |-> TRUE, k |-> "back"],
+   [n |-> 1, gone |-> TRUE, k |-> "give"] >>
+/\ f = [stash |-> 0, owed |-> 0, out |-> 1, next |-> 4, ground |-> 1]
+/\ h = [next |-> 4, net |-> 0, chest |-> 1]
+/\ n = [saves |-> 1, loads |-> 1, merges |-> 1]
+/\ x = 0
+/\ hidden = {}
+/\ fsaves = {[stash |-> 0, owed |-> 0, out |-> 1, next |-> 2, ground |-> 1]}
+
+366 states generated, 272 distinct states found, 128 states left on queue.
+The depth of the complete state graph search is 7.
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 5 and the 95th percentile is 4).
+Finished in 00s at (2026-12-28 18:12:00)

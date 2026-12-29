@@ -1,0 +1,29 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 115 and seed 8308926877030269887 with 2 workers on 12 cores with 1820MB heap and 64MB offheap memory [pid: 49951] (Mac OS X 26.7 x86_64, Homebrew 24.0.2 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file ~/git/F4Multiplayer-storage-pile/specs/tla/SharedStorage.tla
+Parsing file /tmp/Integers.tla
+Parsing file /tmp/Sequences.tla
+Parsing file /tmp/FiniteSets.tla
+Parsing file /tmp/TLC.tla
+Parsing file /tmp/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module SharedStorage
+Starting... (2026-12-28 17:04:10)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-28 17:04:10.
+Progress(14) at 2026-12-28 17:04:13: 69,764 states generated (69,764 s/min), 22,939 distinct states found (22,939 ds/min), 9,442 states left on queue.
+Progress(28) at 2026-12-28 17:05:13: 2,964,693 states generated (2,894,929 s/min), 786,050 distinct states found (763,111 ds/min), 80,532 states left on queue.
+Progress(38) at 2026-12-28 17:06:13: 5,860,381 states generated (2,895,688 s/min), 1,583,398 distinct states found (797,348 ds/min), 45,769 states left on queue.
+Model checking completed. No error has been found.
+  Estimates of the probability that TLC did not check all reachable states
+  because two distinct states had the same fingerprint:
+  calculated (optimistic):  val = 4.3E-7
+  based on the actual fingerprints:  val = 7.3E-8
+6311814 states generated, 1700743 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 46.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 6 and the 95th percentile is 3).
+Finished in 02min 14s at (2026-12-28 17:06:24)
