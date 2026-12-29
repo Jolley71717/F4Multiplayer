@@ -70,6 +70,9 @@ namespace Text
 		{ "back.late", "Multiplayer: too late to go back, the shared world carries on. Load the save again to be asked again." },
 		{ "back.hosting", "Multiplayer: the shared world stays as it is now, and to take it back you stop hosting, load this save again and then host" },
 		{ "back.friend_load", "Multiplayer: the host went back to an earlier save. To match it, load a save of yours from before that point." },
+		{ "quests.ask", "Share more quests with your friends? The misc quests and the Far Harbor and Nuka-World stories then move on together, and friends who join are caught up to yours. You can change this later in the F1 menu." },
+		{ "quests.ask_yes", "Yes, share them" },
+		{ "quests.ask_no", "No, keep them separate" },
 		{ "host.err_back", "the shared world is still being put back, it tries again in a moment" },
 		{ "world.history_full", "Multiplayer: the session's shared history is {percent}% full; loot and kill sharing stop at 100%. The host can start a fresh session by removing the session file (see the docs)" },
 
