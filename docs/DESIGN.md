@@ -7199,8 +7199,7 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   left them without controls (see the memory lounger below). When they get up it is stood up at once (`Actor::StopInteractingQuick`, as a mirror is) and follows
   their states again. Dev: `seat <puppet> <furniture> [snap|activate] [ai]` (`ai`: the engine's own update, AI and
   all, runs on the puppet for 2 s after the ask), `seat <puppet> stand|hold|free`.
-- An NPC in furniture (`NpcSeatRules.h`, `common/NpcSeats.h`; `kReportNpcSeat` 276, `kNpcSeat` 277). The messages, the server's
-  half and the rules are there; the game's half (reading the NPCs, moving the copies) is not yet, so nothing shows in a game. The
+- An NPC in furniture (`NpcSeatRules.h`, `common/NpcSeats.h`; `kReportNpcSeat` 276, `kNpcSeat` 277). The
   game that runs an NPC says which furniture it sits or lies in, on a change only: relaxation furniture and beds alone, by
   `StandInSeat::Tell`'s rules, never ambush furniture, a frame, a seat on an actor or `NEVER_SEATS`. The server takes it from the
   NPC's owner alone, passes a change on, tells a joiner, and drops it, without a word more, as another game runs the NPC or none
@@ -7208,6 +7207,18 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   that is not told on. Not in the session file. A copy takes the seat with a stand-in's pick, ways in and waits
   (`StandInSeat::Pick`, `Choose`), and gets up at the word, as its owner's copy walks, or as another game runs it (one ours runs now is left to its own AI). One in a scene
   or a talk in this game, in ambush furniture or down is left alone, and so is one that sat down with no word of a seat.
+  The game's half is `NpcSync` (`TellSeat` beside the ambush look, every 250 ms; `StepSeat` for each copy it mirrors), and what
+  it shares with a friend's stand-in is `Seats` (reading, finding and checking furniture). `NpcSeatCopy.h` holds what of it needs
+  no game. Whether the owner's copy walks goes by the places in its states, not by the speed they say, and one that sits is walked
+  off only by an owner's going away from the seat (theirs may still be getting in). After a change of owner a seated copy waits up
+  to 1 s for the new owner's word. A load or an unload here forgets no seat: the server does not tell it again. A copy let go of
+  to its own AI (ours to run now, its owner silent or far, before a save) stays seated, since the engine's packages get a sitting NPC
+  up by themselves (+C63050 ID 2229728, +C81A00 ID 2230001), and a save holds it as any sitting NPC. The seat's taken place is no
+  part of a save (+293090 ID 2190663 writes no such extra data), so no chair stays blocked. A copy of a friend's spawn gets up
+  before it is taken out, and any copy we seated does at a loading screen. A bed is told of too: no bed has
+  `FurnitureClassRelaxation`, so `NpcSeatCopy::Kinds` knows one by `IsSleepFurniture` and its lying animations, and both count as
+  furniture an NPC rests in (`NpcSeatRules::Run::rests`). Dev: `mirror <ref>` says `seat=`, `seatHeld=` and
+  `sitsIn=`, `net status` says `npcSeats=` told/heard/got in/missed/stood up.
 - Heartbeat once a second, answered by the server: round-trip time and "unstable" after 4 s without
   an answer (the transports only give up after 20 s). Main-thread stalls (loading) don't count.
 - Kill feed: deaths now carry who reported them and whether that player killed it

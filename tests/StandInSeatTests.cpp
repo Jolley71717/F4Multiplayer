@@ -52,10 +52,10 @@ namespace
 	struct Hearer
 	{
 		std::optional<Seat> seat;           // as their last status said
-		bool                found = true;   // our copy of the furniture is here (FindSeat)
+		bool                found = true;   // our copy of the furniture is here (Seats::Find)
 		Point               furniture{ 1200.0f, -350.0f, 64.0f };
 		std::optional<int>  takes;          // the try that takes (1 the snap, 2 activation, 3 the next round's snap...), none for none
-		StandInSeat::Duration readyAt{};    // the stand-in has had its 3D and AI process READY_AFTER from then (SeatReady)
+		StandInSeat::Duration readyAt{};    // the stand-in has had its 3D and AI process READY_AFTER from then (Seats::Ready)
 
 		Point                       standIn;  // where it stands
 		bool                        held = false;

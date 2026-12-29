@@ -44,6 +44,7 @@
 #include "game/Rolls.h"
 #include "game/Rides.h"
 #include "game/SaveGuard.h"
+#include "game/Seats.h"
 #include "game/SessionDeaths.h"
 #include "game/SettlerSpawns.h"
 #include "game/SpawnBook.h"
@@ -2055,6 +2056,15 @@ namespace Spawns
 			}
 			if (a_corpseStays && LeaveCorpse(a_id)) {
 				return;
+			}
+			// One in a chair or a bed gets up before it goes, as a stand-in does (RemotePlayers' DeleteActor): its seat is freed while
+			// it has its AI process still.
+			if (const auto it = placed.find(a_id); it != placed.end()) {
+				const auto ref = it->second.handle.get();
+				const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+				if (actor && !actor->IsDead(false) && Puppets::FurnitureOf(actor) && Seats::Read(actor, false).rests) {
+					Puppets::StandUp(actor);
+				}
 			}
 			NpcSync::DropMirror(a_id);
 			if (const auto it = placed.find(a_id); it != placed.end()) {
