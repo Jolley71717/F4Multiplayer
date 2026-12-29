@@ -1,7 +1,7 @@
 {
- "release": "0.43.0",
+ "release": "0.44.0",
  "known_issues": [],
- "updated": "2026-12-29T12:59:54+00:00",
+ "updated": "2026-12-29T19:46:43+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -59,7 +59,7 @@
    "id": "05u56",
    "title": "Stand-in shows naked when its player wears armor from New Equipment Overhaul (NEO); starting a session sometimes turns NEO's armor layering off",
    "kind": "bug",
-   "priority": 2,
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -396,15 +396,6 @@
    "priority": 3,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "1dnig",
-   "title": "Loose pickups: a pickup made while not welcomed is never reported (TLA+ finding)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.28.1",
-   "pr": 788
   },
   {
    "id": "1euhi",
@@ -781,7 +772,7 @@
    "title": "Friend's power armor station doesn't pull materials from the host's workbench (Nexus)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1383
   },
@@ -834,15 +825,6 @@
    "priority": 4,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "37je",
-   "title": "Death drops: a gun put back into a body brings its ammo with it, so the body holds more ammo in the runner's game than the other",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed: a put-back takes back the rounds the pickup added; rig-tested, waiting for review",
-   "pr": 722
   },
   {
    "id": "3a2c",
@@ -1545,7 +1527,7 @@
    "title": "Settlement jobs never got the host's percent: running quests without a script used up the look's limit",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1392
   },
@@ -1995,15 +1977,6 @@
    "pr": 986
   },
   {
-   "id": "85dj5",
-   "title": "Container sync: a container move made while not welcomed is never reported (TLA+ finding)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.28.1",
-   "pr": 788
-  },
-  {
    "id": "86fm",
    "title": "Kellogg's memory: a friend who lies on their own lounger while the other player is in the memory gets a half-done memory",
    "kind": "bug",
@@ -2408,8 +2381,9 @@
    "title": "Compass: friends' markers and pings point by the player's body, not the camera, so they are wrong in third person",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": ""
+   "stage": 7,
+   "note": "",
+   "pr": 1390
   },
   {
    "id": "9zpdb",
@@ -3102,7 +3076,7 @@
    "title": "Shared storage: the server's book keeps a phantom item after a host take and put-back",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
+   "stage": 7,
    "note": "Found by the TLA+ model; needs a rig repro",
    "pr": 1377
   },
@@ -4481,15 +4455,6 @@
    "pr": 246
   },
   {
-   "id": "i32f9",
-   "title": "Quests: a stage reported into a link that has already failed is never reported again (TLA+ finding)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.28.1",
-   "pr": 788
-  },
-  {
    "id": "i3w25",
    "title": "Creatures: a kill of ours that gave up stays noted, so the next one with its ID is taken for killed",
    "kind": "bug",
@@ -5116,7 +5081,7 @@
    "title": "Shared storage: a late shortfall after a friend's load takes an item they own (lost)",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1377
   },
@@ -5263,7 +5228,7 @@
    "title": "Shared storage: a save/load between a shortfall and its refusal keeps the item (dupe)",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
+   "stage": 7,
    "note": "Found by the TLA+ model; needs a rig repro",
    "pr": 1377
   },
@@ -5470,7 +5435,7 @@
    "title": "Shared storage: a take refused after the friend put the item back leaves two (dupe)",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "Found by the TLA+ model; needs a rig repro",
    "pr": 1377
   },
@@ -5957,7 +5922,7 @@
    "title": "Shared storage: a shortfall's take-back lost with the link is never re-sent (dupe)",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
+   "stage": 7,
    "note": "Found by the TLA+ model; needs a rig repro",
    "pr": 1377
   },
@@ -6125,7 +6090,7 @@
    "title": "Shared storage: a friend's menu shows an item the container doesn't hold",
    "kind": "bug",
    "priority": 3,
-   "stage": 5,
+   "stage": 7,
    "note": "Found by the TLA+ model; needs a rig repro",
    "pr": 1377
   },
@@ -6137,15 +6102,6 @@
    "stage": 7,
    "note": "",
    "pr": 303
-  },
-  {
-   "id": "om6vt",
-   "title": "Doors: a friend's door change refused on arrival (stand-in far or unplaced) is never taken later (TLA+ finding)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.28.1",
-   "pr": 788
   },
   {
    "id": "onlwz",
@@ -6393,6 +6349,15 @@
    "priority": 3,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "ptq9r",
+   "title": "Shared storage turned on: what the host put in while it was off counts as the friend's share too, so the host's chest shows it twice",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 7,
+   "note": "",
+   "pr": 1394
   },
   {
    "id": "pujbu",
@@ -6895,15 +6860,6 @@
    "priority": 2,
    "stage": 7,
    "note": "Fixed and shipped."
-  },
-  {
-   "id": "rqvjx",
-   "title": "Container sync: after a server restart, new changes reuse numbers a rejoining game already counted and never reach it (TLA+ finding)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.28.1",
-   "pr": 788
   },
   {
    "id": "rsh8w",
@@ -7532,8 +7488,9 @@
    "title": "Contributor PR 306: Developer HUD, bring up to date after the voice PR, test and merge",
    "kind": "feature",
    "priority": 2,
-   "stage": 5,
-   "note": ""
+   "stage": 7,
+   "note": "",
+   "pr": 1391
   },
   {
    "id": "uvhsj",
@@ -7551,15 +7508,6 @@
    "stage": 7,
    "note": "Nexus request; queued",
    "pr": 1259
-  },
-  {
-   "id": "uvy1m",
-   "title": "Shared workshop: an answer later than 15 s leaves the piece twice in the server's book (TLA+ finding)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.28.1",
-   "pr": 789
   },
   {
    "id": "uvzd9",
@@ -7582,7 +7530,7 @@
    "title": "Shared storage: merge everyone's containers into one pile, count each player's share, on by default, live switch",
    "kind": "feature",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1386
   },
@@ -8007,7 +7955,7 @@
    "title": "Radiant build jobs (MinRadiantOwned06/07): target worked out per game, percent differs between players",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1392
   },
@@ -8649,15 +8597,6 @@
    "stage": 7,
    "note": "Fixed and shipped.",
    "pr": 419
-  },
-  {
-   "id": "zbwil",
-   "title": "Shared workshop: a build asked into a failing link vanishes (TLA+ finding)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.28.1",
-   "pr": 789
   },
   {
    "id": "zc9n",
