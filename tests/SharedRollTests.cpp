@@ -590,8 +590,8 @@ TEST("shared rolls: the welcome carries the host's NPC level rule, and the sessi
 	}
 	// Rules this build doesn't know are the defaults.
 	auto odd = Protocol::Encode(Protocol::Welcome{ 3, SESSION, false, true, Protocol::SessionRules{ .npcLevel = Protocol::NpcLevelRule::kOwn, .legendary = Protocol::LegendaryRule::kOwn } });
-	odd[odd.size() - 23] = 9;  // npcLevel, legendary, then quests (protocol 58), catch-up XP and group difficulty (protocol 64),
-	odd[odd.size() - 22] = 9;  // the shared workshop's two bytes (protocols 67 and 68), per-player loot's (0.25.0), the kill moves' and who may build (both 0.37.0), the group's new start, the host's four-byte id and the two counts of going back (after 0.42.1)
+	odd[odd.size() - 24] = 9;  // npcLevel, legendary, then quests (protocol 58), catch-up XP and group difficulty (protocol 64),
+	odd[odd.size() - 23] = 9;  // the shared workshop's two bytes (protocols 67 and 68), per-player loot's (0.25.0), the kill moves' and who may build (both 0.37.0), the group's new start, storage kept (0.44.0), the host's four-byte id and the two counts of going back (after 0.42.1)
 	const auto read = Protocol::DecodeWelcome(odd);
 	REQUIRE(read);
 	CHECK(read->rules.npcLevel == Protocol::NpcLevelRule::kAverage);

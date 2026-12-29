@@ -248,6 +248,7 @@ namespace Protocol
 	//
 	// 0.44.0: the one pile of shared storage (278 to 287). New message ids only, no welcome bytes; session layout 61, only once there is
 	// a pile.
+	// The rules carry a byte more, last (SessionRules::storageKept).
 	// With it, the furniture an NPC sits or lies in (kReportNpcSeat 276, kNpcSeat 277, NpcSeat). New message ids only, no welcome
 	// bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
@@ -908,6 +909,12 @@ namespace Protocol
 		// settlement's containers, and a friend's game shows them and moves through it (bSharedStorage; off by default).
 		// Welcome flag bit 32, as shareGuestBuilds: a build that neither sets nor reads it keeps 0.9.2's way.
 		bool sharedStorage = false;
+		// With sharedStorage off: whether the session keeps storage all the same. The server says so once a session has shared any,
+		// also of an earlier run. The host's game goes on listing its containers and every game goes on settling its loads, but
+		// friends are shown their own copies and have their shares back. So the switch may be turned as the session runs, and a
+		// save loaded after it still finds its moves undone or done again. No setting: only the server sets it.
+		bool storageKept = false;
+		[[nodiscard]] bool KeepsStorage() const { return sharedStorage || storageKept; }
 
 		// Gifts (src/game/GiftBook.h): a weapon or armor a player puts in a container (not a workbench, a vendor's or a
 		// companion's) is given: it lies there in every friend's copy of the container, and the server grants it to whoever
@@ -1002,15 +1009,15 @@ namespace Protocol
 		}
 
 		// These rules with the ones of a_asked that may change as the session runs. The rest stay as the session began with
-		// them: what they keep apart or bring together (the story's catch-up, loot, storage, the shared workshop) is set up as
-		// a game joins. Who may build has a message of its own (SetBuilders).
+		// them: what they keep apart or bring together (the story's catch-up, loot, the shared workshop) is set up as a game
+		// joins. Shared storage opens and closes (storageKept). Who may build has a message of its own (SetBuilders).
 		[[nodiscard]] SessionRules WithLive(const SessionRules& a_asked) const
 		{
 			auto out = a_asked;
 			out.quests = quests;
 			out.perPlayerLoot = perPlayerLoot;
 			out.containerGifts = containerGifts;
-			out.sharedStorage = sharedStorage;
+			out.storageKept = storageKept;  // the server's alone to say
 			out.sharedWorkshop = sharedWorkshop;
 			out.whoBuilds = whoBuilds;
 			return out.Clamped();
@@ -4973,6 +4980,7 @@ namespace Protocol
 		a_w.U8(rules.creatureKillMoves ? 1 : 0);  // 0.37.0
 		a_w.U8(static_cast<std::uint8_t>(rules.whoBuilds));  // 0.37.0
 		a_w.U8(rules.groupRestart ? 1 : 0);
+		a_w.U8(rules.storageKept ? 1 : 0);  // 0.44.0
 	}
 
 	// WriteRules' bytes, clamped (a rule the wire names past the known ones becomes its default, as any other out-of-range
@@ -5006,6 +5014,7 @@ namespace Protocol
 		rules.creatureKillMoves = a_r.U8() != 0;  // 0.37.0
 		rules.whoBuilds = static_cast<BuildRule>(a_r.U8());  // 0.37.0
 		rules.groupRestart = a_r.U8() != 0;
+		rules.storageKept = a_r.U8() != 0;  // 0.44.0
 		return rules.Clamped();
 	}
 

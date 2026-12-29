@@ -26,6 +26,8 @@
 //   others (Item::owes), so a put pays that back before it becomes the putter's own share (repay).
 // - What a load undoes of a put is paid from the share it became, else by who used it, else from what is nobody's; never by
 //   anybody else (nothird, userpays). What nobody pays for stays out: the caller logs it.
+// - A put a load undoes may be handed back already, as they left or the switch went off. Their world has it in its stash then and in
+//   their player's hands again: the stash gives it back first, as a merge, and that share pays (HandedOver, recall).
 // - What a friend's loaded world owes the pile (it has things again that went in, and could not give them) is paid from their own
 //   share, then from what is nobody's; never by another player (ownpays). The rest is noted, the caller logs it, and that player's
 //   next stash pays it (later). As a share is handed over their world owes less by itself, and the book knows it (retell).
@@ -517,6 +519,13 @@ namespace StoragePile
 		std::int32_t Debt(std::uint32_t a_player, std::uint32_t a_container, std::uint32_t a_item, std::int64_t& a_unpaid)
 		{
 			return Debt(a_player, a_container, a_item, Owes(a_player, a_container, a_item), a_unpaid);
+		}
+
+		// How many of an item a friend was handed over and above the stash that went in: what they had put in themselves.
+		[[nodiscard]] std::int64_t HandedOver(std::uint32_t a_player, std::uint32_t a_container, std::uint32_t a_item) const
+		{
+			const auto tally = tallies.find({ a_container, a_item });
+			return tally != tallies.end() ? (std::max)(-Of(tally->second.out, a_player), std::int64_t{ 0 }) : 0;
 		}
 
 		// What a player's world owes the pile of an item, by the book.

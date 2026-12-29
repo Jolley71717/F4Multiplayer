@@ -35,11 +35,13 @@ namespace Storage
 {
 	// ---- the session (Session.cpp) ------------------------------------------------------------------------
 
-	void OnWelcome(bool a_rule, bool a_hosting, std::uint64_t a_session);
-	// The host turned shared storage on or off as the session runs (kSessionRules): our side goes as at a rejoin, out of
-	// the rule we had (OnDisconnected's storage part) and into the new one (OnWelcome, same session); the server sends the
-	// owner table and the catch-up after it. Nothing when the rule is as it was, or out of a session.
-	void OnRuleChanged(bool a_rule);
+	// a_kept: the session keeps storage (Protocol::SessionRules::KeepsStorage), a_shared: friends are shown it too.
+	void OnWelcome(bool a_kept, bool a_shared, bool a_hosting, std::uint64_t a_session);
+	// The host turned shared storage on or off as the session runs (kSessionRules). The containers open or close to friends. When the
+	// session keeps storage only from here on, our side first goes as at a rejoin (OnDisconnected's storage part, then OnWelcome
+	// in the same session), and the server sends the owner table and the catch-up after it. Whether they opened or closed here:
+	// not when it is as it was, nor out of a session.
+	bool OnRuleChanged(bool a_kept, bool a_shared);
 	void OnDisconnected();
 	void OnOwners(const Protocol::StorageOwners& a_owners);
 	// The workbenches a keeper's supply lines link to one they keep (SupplyLines.h): viewed with it at our builds there.

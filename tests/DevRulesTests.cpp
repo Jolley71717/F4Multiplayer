@@ -116,7 +116,7 @@ TEST("dev rules: shared storage turned on as the session runs: a friend settles 
 	REQUIRE(shown.size() == 1);
 	CHECK((shown[0].stacks == std::vector<Protocol::StorageStack>{ { STIMPAK, 5 } }));
 
-	// Off again: the friend's view closes, and a view after it is shown nothing (the book is kept, not asked).
+	// Off again: the friend's view closes, and a view after it is shown nothing.
 	f.server.DevRule("sharedStorage", false);
 	REQUIRE(f.LoggedSoon("server: dev: sharedStorage off"));
 	const auto off = Received(f, FRIEND_PEER);
@@ -130,7 +130,7 @@ TEST("dev rules: shared storage turned on as the session runs: a friend settles 
 	f.fake->Deliver(FRIEND_PEER, Protocol::Encode(Protocol::StorageView{ CHEST, true }));
 	const auto after = Received(f, FRIEND_PEER);
 	CHECK(Count(after, MT::kStorageContents) == 0);
-	CHECK(Count(after, MT::kStorageRefused) == 0);
+	CHECK(Count(after, MT::kStorageRefused) == 1);  // the session goes on keeping it: closed
 }
 
 TEST("dev rules: shared storage set to what it is already tells the rules but asks no settle")

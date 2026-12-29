@@ -1,0 +1,15 @@
+# storage-switch.plan: the host turns shared storage on and off in its menu as the session runs. About 9 minutes, one pass.
+#
+# CLAIM    Each turn counts at once, everybody's things are where they belong after it, and a save loaded across it gives nothing twice.
+# HAPPENED Both games' own counts after each turn. The friend opens the toolbox with a real key.
+# OTHER WAY Only the host has the switch.
+# BACK     The switch off, what was put in taken out again.
+# Not covered: a workbench in workshop mode as the switch turns. The unit tests turn it at random moments (storage pile, 16 steps a round).
+title  the switch of shared storage, turned while two play
+cell   SanctuaryExt
+restore latest
+newsession
+step switch
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/storage-switch.sh
+expect exit 0 -- on, off, a save loaded, on again and off again, each item there once
