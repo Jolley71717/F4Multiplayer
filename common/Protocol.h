@@ -435,6 +435,7 @@ namespace Protocol
 	//   274, 275  the host's pieces that have a settler (kReportTakenPieces, kTakenPieces)
 	//   278-283   the one pile of shared storage: a stash put in, whose share is what, handing out (kReportStash to kGoodbye)
 	//   284, 285  the pile's book in the session file, never sent (kPileBook, kPileRecords)
+	//   286       what the pile's changes did in all, after a world state (kPileTotals)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -666,6 +667,7 @@ namespace Protocol
 		kGoodbye = 283,           // the answer: they may go (Goodbye)
 		kPileBook = 284,          // the session file's alone: whose share of a container's item is how much (PileEntry)
 		kPileRecords = 285,       // the session file's alone: what the pile's book remembers of numbered changes (PileRecords)
+		kPileTotals = 286,        // after a world state: what the receiver's game has done with the pile in all, by container and item (PileTotals)
 		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
 	};
 
@@ -1552,11 +1554,12 @@ namespace Protocol
 		std::uint32_t                lacksFrom = 0;  // `lacking` holds every lacking move of ours from here on (older ones forgotten)
 		std::vector<std::uint32_t>   lacking;        // at most MAX_STORAGE_LACKING, ascending
 		std::vector<ContainerChange> late;           // at most MAX_STORAGE_MOVES_UNANSWERED
-		// The sender's merges (PileKind::kMerge) from lacksFrom on that their world could not give again in full: how much each
-		// lacked, now. One not named lacks nothing. At most MAX_STORAGE_LACKING, ascending.
+		// What the sender's world owes the one pile: of the stash it has in there by its own account (PileTotals), how much that
+		// world could not give, by container and item. One not named owes nothing. At most MAX_STORAGE_LACKING.
 		struct Debt
 		{
-			std::uint32_t index = 0;
+			std::uint32_t container = 0;
+			std::uint32_t item = 0;
 			std::int32_t  count = 0;  // 1 to MAX_ITEM_COUNT
 
 			bool operator==(const Debt&) const = default;
@@ -1628,6 +1631,27 @@ namespace Protocol
 		bool operator==(const PileMarks&) const = default;
 	};
 
+	// kPileTotals, after each world state: what the pile's numbered changes did, in all of the session, to what the receiver's
+	// world keeps: a friend's own stash (their merges less their gives, > 0: in the pile), or the host's containers (all merges less all
+	// backs). A world keeps the same count of its own in its save; what differs once the world state is in, it does. So a round
+	// that came to nothing can leave the session's log (IsEmpty), and a save from any time, copied or not, still comes right.
+	struct PileTotals
+	{
+		struct Entry
+		{
+			std::uint32_t container = 0;
+			std::uint32_t item = 0;
+			std::int64_t  count = 0;  // never 0
+
+			bool operator==(const Entry&) const = default;
+		};
+		bool               last = true;  // no more of them come
+		std::vector<Entry> entries;      // at most MAX_PILE_TOTALS
+
+		bool operator==(const PileTotals&) const = default;
+	};
+	inline constexpr std::size_t MAX_PILE_TOTALS = 4096;  // in one packet
+
 	// kReportStash: what the sender's own copy of a container held of what the session shares, taken out of it.
 	struct StashReport
 	{
@@ -1698,6 +1722,19 @@ namespace Protocol
 		std::uint32_t          item = 0;    // 0: the container is known to the book and holds nothing
 		std::vector<PileShare> shares;
 		std::vector<Owes>      owes;
+		bool                   storage = true;  // the book has its shares; false: only what follows (the container is no storage any more)
+		// What the pile's changes did in all (PileTotals): to each friend's stash, and to the container.
+		std::vector<PileShare> out;  // (a count may be below 0: handed more than their stash was)
+		std::int64_t           in = 0;
+		struct Debt
+		{
+			std::uint32_t          playerId = 0;
+			std::int32_t           want = 0;  // what their world owes,
+			std::vector<PileShare> paid;      // and whose shares paid it: their own, or nobody's
+
+			bool operator==(const Debt&) const = default;
+		};
+		std::vector<Debt> debts;
 
 		bool operator==(const PileEntry&) const = default;
 	};
@@ -1713,10 +1750,8 @@ namespace Protocol
 		std::uint8_t           flags = 0;
 		std::uint32_t          shortPlayer = 0;  // told of a shortfall (StorageBook::Short): whose, and how many
 		std::int32_t           shortCount = 0;   // 0: none
-		std::int32_t           debtWant = 0;     // of a merge: how many its world could not give again,
-		std::int32_t           debtMade = 0;     // and how many of those came out of the pile for it
 		std::vector<PileShare> from;             // a take: whose shares it used; a put: whose it became
-		std::vector<PileShare> paid;             // an undone put or merge: whose shares paid for it
+		std::vector<PileShare> paid;             // an undone put: whose shares paid for it
 
 		bool operator==(const PileRecord&) const = default;
 	};
@@ -5937,6 +5972,12 @@ namespace Protocol
 		return a_change.count == 0 && a_change.builder == 0 && a_change.item != 0 && a_change.item != CONTAINER_EMPTIED && IsShareableRef(a_change.container);
 	}
 
+	// A number whose change left the session's log (a round of the one pile that came to nothing: StoragePile::Book::Folded): the
+	// count of changes stays everybody's. In a world state a run of them is one entry and how many.
+	inline constexpr std::uint32_t NO_CHANGE = 0xFFFFFFFF;  // no number at all: what a game does by the session's counts (PileTotals)
+	[[nodiscard]] inline IndexedContainerChange Blank(std::uint32_t a_index) { return { a_index, 0, {} }; }
+	[[nodiscard]] inline bool IsBlank(const IndexedContainerChange& a_change) { return a_change.playerId == 0 && IsEmpty(a_change.change); }
+
 	// kContainerChanged
 	inline std::vector<std::uint8_t> Encode(const IndexedContainerChange& a_msg)
 	{
@@ -6178,7 +6219,8 @@ namespace Protocol
 		const auto debts = (std::min)(a_msg.debts.size(), MAX_STORAGE_LACKING);
 		w.U16(static_cast<std::uint16_t>(debts));
 		for (std::size_t i = 0; i < debts; ++i) {
-			w.U32(a_msg.debts[i].index);
+			w.U32(a_msg.debts[i].container);
+			w.U32(a_msg.debts[i].item);
 			w.U32(static_cast<std::uint32_t>(a_msg.debts[i].count));
 		}
 		return w.Data();
@@ -6222,9 +6264,10 @@ namespace Protocol
 		msg.debts.reserve(debts);
 		for (std::uint16_t i = 0; i < debts; ++i) {
 			StorageSettle::Debt debt;
-			debt.index = r.U32();
+			debt.container = r.U32();
+			debt.item = r.U32();
 			debt.count = static_cast<std::int32_t>(r.U32());
-			if (!r.Ok() || debt.count <= 0 || debt.count > MAX_ITEM_COUNT || (!msg.debts.empty() && debt.index <= msg.debts.back().index)) {
+			if (!r.Ok() || debt.count <= 0 || debt.count > MAX_ITEM_COUNT || !IsShareableRef(debt.container) || debt.item == 0) {
 				return std::nullopt;
 			}
 			msg.debts.push_back(debt);
@@ -6425,7 +6468,48 @@ namespace Protocol
 		return r.Ok() && r.AtEnd() && all <= 1 ? std::optional{ Goodbye{ all == 1 } } : std::nullopt;
 	}
 
-	// The lists of the session file's two: every count above 0, each player once.
+	[[nodiscard]] inline bool IsPileCount(std::int64_t a_count) { return a_count > 0 && a_count <= MAX_PILE_COUNT; }
+	[[nodiscard]] inline bool IsPileSum(std::int64_t a_count) { return a_count >= -MAX_PILE_COUNT && a_count <= MAX_PILE_COUNT; }
+
+	inline std::vector<std::uint8_t> Encode(const PileTotals& a_msg)
+	{
+		Writer     w{ MessageType::kPileTotals };
+		const auto count = (std::min)(a_msg.entries.size(), MAX_PILE_TOTALS);
+		w.U8(a_msg.last ? 1 : 0);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.entries[i].container);
+			w.U32(a_msg.entries[i].item);
+			w.U64(static_cast<std::uint64_t>(a_msg.entries[i].count));
+		}
+		return w.Data();
+	}
+
+	inline std::optional<PileTotals> DecodePileTotals(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		const auto last = r.U8();
+		const auto count = r.U16();
+		if (!r.Ok() || last > 1 || count > MAX_PILE_TOTALS) {
+			return std::nullopt;
+		}
+		PileTotals msg{ last == 1, {} };
+		msg.entries.reserve(count);
+		for (std::uint16_t i = 0; i < count; ++i) {
+			PileTotals::Entry entry;
+			entry.container = r.U32();
+			entry.item = r.U32();
+			entry.count = static_cast<std::int64_t>(r.U64());
+			if (!r.Ok() || !IsShareableRef(entry.container) || entry.item == 0 || !IsPileSum(entry.count) || entry.count == 0) {
+				return std::nullopt;
+			}
+			msg.entries.push_back(entry);
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+
+	// The lists of the session file's two: every count above 0 (a_signed: or below), each player once.
 	inline void WriteShares(Writer& a_w, const std::vector<PileShare>& a_shares)
 	{
 		const auto count = (std::min)(a_shares.size(), MAX_PILE_SHARES);
@@ -6436,9 +6520,7 @@ namespace Protocol
 		}
 	}
 
-	[[nodiscard]] inline bool IsPileCount(std::int64_t a_count) { return a_count > 0 && a_count <= MAX_PILE_COUNT; }
-
-	inline std::optional<std::vector<PileShare>> ReadShares(Reader& a_r)
+	inline std::optional<std::vector<PileShare>> ReadShares(Reader& a_r, bool a_signed = false)
 	{
 		const auto count = a_r.U16();
 		if (!a_r.Ok() || count > MAX_PILE_SHARES) {
@@ -6449,7 +6531,7 @@ namespace Protocol
 			PileShare share;
 			share.playerId = a_r.U32();
 			share.count = static_cast<std::int64_t>(a_r.U64());
-			if (!a_r.Ok() || !IsPileCount(share.count) || std::ranges::contains(out, share.playerId, &PileShare::playerId)) {
+			if (!a_r.Ok() || !(IsPileCount(share.count) || (a_signed && IsPileCount(-share.count))) || std::ranges::contains(out, share.playerId, &PileShare::playerId)) {
 				return std::nullopt;
 			}
 			out.push_back(share);
@@ -6470,6 +6552,16 @@ namespace Protocol
 			w.U32(a_msg.owes[i].playerId);
 			w.U32(a_msg.owes[i].whose);
 			w.U64(static_cast<std::uint64_t>(a_msg.owes[i].count));
+		}
+		w.U8(a_msg.storage ? 1 : 0);
+		WriteShares(w, a_msg.out);
+		w.U64(static_cast<std::uint64_t>(a_msg.in));
+		const auto debts = (std::min)(a_msg.debts.size(), MAX_PILE_SHARES);
+		w.U16(static_cast<std::uint16_t>(debts));
+		for (std::size_t i = 0; i < debts; ++i) {
+			w.U32(a_msg.debts[i].playerId);
+			w.U32(static_cast<std::uint32_t>(a_msg.debts[i].want));
+			WriteShares(w, a_msg.debts[i].paid);
 		}
 		return w.Data();
 	}
@@ -6501,7 +6593,34 @@ namespace Protocol
 			}
 			msg.owes.push_back(entry);
 		}
-		if (!r.AtEnd() || (msg.item == 0 && (!msg.shares.empty() || !msg.owes.empty()))) {
+		const auto storage = r.U8();
+		auto       out = ReadShares(r, true);
+		msg.in = static_cast<std::int64_t>(r.U64());
+		const auto debts = r.U16();
+		if (!r.Ok() || storage > 1 || !out || !IsPileSum(msg.in) || debts > MAX_PILE_SHARES) {
+			return std::nullopt;
+		}
+		msg.storage = storage == 1;
+		msg.out = std::move(*out);
+		for (std::uint16_t i = 0; i < debts; ++i) {
+			PileEntry::Debt debt;
+			debt.playerId = r.U32();
+			debt.want = static_cast<std::int32_t>(r.U32());
+			auto paid = ReadShares(r);
+			if (!paid || debt.playerId == 0 || debt.want <= 0 || debt.want > MAX_ITEM_COUNT || std::ranges::contains(msg.debts, debt.playerId, &PileEntry::Debt::playerId)) {
+				return std::nullopt;
+			}
+			std::int64_t sum = 0;
+			for (const auto& share : *paid) {
+				if ((share.playerId != 0 && share.playerId != debt.playerId) || share.count > debt.want || (sum += share.count) > debt.want) {
+					return std::nullopt;  // (nobody pays for another's save)
+				}
+			}
+			debt.paid = std::move(*paid);
+			msg.debts.push_back(std::move(debt));
+		}
+		const bool shared = !msg.shares.empty() || !msg.owes.empty();
+		if (!r.AtEnd() || (msg.item == 0 && (shared || !msg.out.empty() || msg.in != 0 || !msg.debts.empty() || !msg.storage)) || (!msg.storage && shared)) {
 			return std::nullopt;
 		}
 		return msg;
@@ -6518,8 +6637,6 @@ namespace Protocol
 			w.U8(record.flags);
 			w.U32(record.shortPlayer);
 			w.U32(static_cast<std::uint32_t>(record.shortCount));
-			w.U32(static_cast<std::uint32_t>(record.debtWant));
-			w.U32(static_cast<std::uint32_t>(record.debtMade));
 			WriteShares(w, record.from);
 			WriteShares(w, record.paid);
 		}
@@ -6542,12 +6659,10 @@ namespace Protocol
 			record.flags = r.U8();
 			record.shortPlayer = r.U32();
 			record.shortCount = static_cast<std::int32_t>(r.U32());
-			record.debtWant = static_cast<std::int32_t>(r.U32());
-			record.debtMade = static_cast<std::int32_t>(r.U32());
 			auto from = ReadShares(r);
 			auto paid = from ? ReadShares(r) : std::nullopt;
-			if (!paid || (record.flags & ~PileRecord::KNOWN_FLAGS) != 0 || !fits(record.shortCount) || !fits(record.debtWant) || !fits(record.debtMade) ||
-				record.debtMade > record.debtWant || (!out.empty() && record.index <= out.back().index)) {
+			if (!paid || (record.flags & ~PileRecord::KNOWN_FLAGS) != 0 || !fits(record.shortCount) ||
+				(!out.empty() && record.index <= out.back().index)) {
 				return std::nullopt;
 			}
 			record.from = std::move(*from);
@@ -10702,6 +10817,17 @@ namespace Protocol
 		w.U32(static_cast<std::uint32_t>(changes));
 		for (std::size_t i = 0; i < changes; ++i) {
 			const auto& change = a_msg.containerChanges[i];
+			if (IsBlank(change)) {
+				std::uint32_t run = 1;
+				while (i + 1 < changes && IsBlank(a_msg.containerChanges[i + 1])) {
+					++run;
+					++i;
+				}
+				WriteHolder(w, change.change);
+				w.U32(0);
+				w.U32(run);
+				continue;
+			}
 			WriteHolder(w, change.change);  // a built holder's builder too
 			w.U32(change.playerId);
 		}
@@ -10783,6 +10909,16 @@ namespace Protocol
 			ReadHolder(r, change.change);  // a built holder's builder too (WriteHolder)
 			change.playerId = r.U32();
 			msg.containerChanges.push_back(change);
+			if (IsBlank(change)) {
+				const auto run = r.U32();
+				if (!r.Ok() || run == 0 || run > changes - i) {
+					return std::nullopt;
+				}
+				for (std::uint32_t k = 1; k < run; ++k) {
+					msg.containerChanges.push_back(Blank(change.index + k));
+				}
+				i += run - 1;
+			}
 		}
 		if (!r.Ok() || !readIds(msg.pickedUp)) {
 			return std::nullopt;

@@ -98,7 +98,7 @@ namespace
 		Game    host{ HOST_PEER, HOST_ID };
 		Game    guest{ FRIEND_PEER, FRIEND_ID };
 
-		explicit Session(Server::Options a_options = Options()) :
+		explicit Session(Server::Options a_options = Options(), const std::optional<Game::Save>& a_host = {}, const std::optional<Game::Save>& a_guest = {}) :
 			f(std::move(a_options))
 		{
 			f.fake->SetLocal(HOST_PEER);
@@ -108,6 +108,12 @@ namespace
 			host.holders[CHEST][STIMPAK] = 5;
 			guest.holders[CHEST][WATER] = 2;
 			guest.carried[WATER] = 3;
+			if (a_host) {
+				host.Restart(*a_host);
+			}
+			if (a_guest) {
+				guest.Restart(*a_guest);
+			}
 			host.Join(f, "Host");
 			guest.Join(f, "Guest");
 			Settle(3);
@@ -187,6 +193,52 @@ TEST("storage pile: what a friend took of others' isn't theirs, and what is left
 	CHECK(s.host.In(CHEST, WATER) == 0);
 	CHECK(s.host.Carried(WATER) == 1);
 	CHECK(s.Total(WATER) == 5);
+}
+
+TEST("storage pile: what is nobody's lies in the pile for everybody to see and take, and stays there as a friend leaves")
+{
+	Fixture f{ Options() };
+	Game    host{ HOST_PEER, HOST_ID };
+	Game    guest{ FRIEND_PEER, FRIEND_ID };
+	f.fake->SetLocal(HOST_PEER);
+	host.host = true;
+	Ready(host);
+	Ready(guest);
+	host.used.clear();  // the host never opened it: what the game put there is nobody's
+	host.holders[CHEST][STIMPAK] = 5;
+	guest.holders[CHEST][WATER] = 2;
+	host.Join(f, "Host");
+	guest.Join(f, "Guest");
+	const auto all = { &host, &guest };
+	SettleAll(f, all, 3);
+	guest.OpenMenu(f, CHEST);
+	SettleAll(f, all, 2);
+	CHECK(guest.In(CHEST, STIMPAK) == 5);
+	guest.Take(f, CHEST, STIMPAK, 2);
+	SettleAll(f, all, 2);
+	CHECK(guest.In(CHEST, STIMPAK) == 3);
+	CHECK(host.In(CHEST, STIMPAK) == 3);
+	guest.CloseMenu(f);
+	SettleAll(f, all, 1);
+	guest.menu.reset();
+	CHECK(!guest.storage.Leave());
+	guest.Frame(f);
+	SettleAll(f, all);
+	CHECK(guest.storage.Left() == Leaving::kHandedOut);
+	CHECK(guest.Carried(STIMPAK) == 2);
+	CHECK(guest.In(CHEST, STIMPAK) == 0);  // nobody hands them the rest
+	CHECK(guest.In(CHEST, WATER) == 2);
+	CHECK(host.In(CHEST, STIMPAK) == 3);
+	guest.Disconnect(f);
+	guest.Join(f, "Guest");
+	SettleAll(f, all, 2);
+	guest.OpenMenu(f, CHEST);
+	SettleAll(f, all, 2);
+	CHECK(guest.In(CHEST, STIMPAK) == 3);
+	host.Take(f, CHEST, STIMPAK, 3);
+	SettleAll(f, all, 2);
+	CHECK(host.Carried(STIMPAK) == 3);
+	CHECK(guest.In(CHEST, STIMPAK) == 0);
 }
 
 TEST("storage pile: rule once: a friend's save from before their stash went in: it goes again there, and the pile stays as it is")
@@ -304,7 +356,7 @@ TEST("storage pile: rule rest: what the loaded world didn't have yet of what wen
 	CHECK(s.guest.In(CHEST, WATER) == 0);
 	CHECK(s.host.In(CHEST, WATER) == 2);  // the third lies where they found it, in this world
 	const auto again = s.guest.SaveGame(s.f);  // this world remembers what it lacked
-	CHECK(again.pile.debts.size() == 1);
+	CHECK((again.pile.balances.at({ CHEST, WATER }) == StorageView::PileStash::Balance{ 3, 1 }));
 	s.guest.LoadGame(s.f, again);
 	s.Settle();
 	CHECK(s.host.In(CHEST, WATER) == 2);
@@ -400,7 +452,7 @@ TEST("storage pile: rule giveback: past its share of the session's log the pile 
 	s.Settle(2);
 	CHECK(s.host.In(CHEST, STIMPAK) == 4);
 	s.Leave();
-	s.Settle();
+	s.Settle(8);
 	CHECK(s.guest.storage.Left() == Leaving::kHandedOut);  // what is in finds its way back
 	CHECK(s.guest.In(CHEST, WATER) == 2);
 	CHECK(s.guest.In(CHEST, TAPE) == 4);
@@ -423,6 +475,71 @@ TEST("storage pile: rule ack: a share waits until the host's game has taken it o
 	CHECK(s.guest.storage.Left() == Leaving::kHandedOut);
 	CHECK(s.guest.In(CHEST, WATER) == 1);
 	CHECK(s.host.In(CHEST, WATER) == 0);
+}
+
+TEST("storage pile: rule later: what a loaded world owes and nobody can pay is never taken from another's share, and their own next stash pays it")
+{
+	Session s;
+	Game    other{ OTHER_PEER, OTHER_ID };
+	Ready(other);
+	other.Join(s.f, "Other");
+	const auto all = { &s.host, &s.guest, &other };
+	SettleAll(s.f, all, 3);
+	const auto before = s.guest.SaveGame(s.f);
+	s.guest.holders[CHEST][WATER] += 1;  // found since that save
+	s.guest.OpenMenu(s.f, CHEST);
+	SettleAll(s.f, all, 2);
+	s.guest.CloseMenu(s.f);
+	other.OpenMenu(s.f, CHEST);
+	SettleAll(s.f, all, 2);
+	other.Take(s.f, CHEST, WATER, 3);  // the guest's, all of it
+	SettleAll(s.f, all, 2);
+	other.CloseMenu(s.f);
+	SettleAll(s.f, all, 1);
+	other.holders[CHEST][WATER] += 7;
+	other.OpenMenu(s.f, CHEST);
+	SettleAll(s.f, all, 2);
+	other.CloseMenu(s.f);
+	SettleAll(s.f, all, 1);
+	CHECK(s.host.In(CHEST, WATER) == 7);
+	s.guest.LoadGame(s.f, before);
+	SettleAll(s.f, all);
+	CHECK(s.guest.In(CHEST, WATER) == 0);
+	CHECK(s.host.In(CHEST, WATER) == 7);  // the other's, whatever the guest's world owes
+	CHECK(s.guest.storage.Stash().Debts().size() == 1);
+	s.guest.holders[CHEST][WATER] += 4;
+	s.guest.OpenMenu(s.f, CHEST);
+	SettleAll(s.f, all, 2);
+	s.guest.CloseMenu(s.f);
+	SettleAll(s.f, all, 1);
+	CHECK(s.host.In(CHEST, WATER) == 10);
+	s.Leave();
+	SettleAll(s.f, all);
+	CHECK(s.guest.In(CHEST, WATER) == 3);
+	CHECK(s.host.In(CHEST, WATER) == 7);
+}
+
+TEST("storage pile: rule retell: what a world owes is paid once by a share on its way back, not again by the next stash")
+{
+	Session    s;
+	const auto before = s.guest.SaveGame(s.f);
+	s.guest.holders[CHEST][WATER] += 1;  // found since that save
+	s.Share();
+	CHECK(s.host.In(CHEST, WATER) == 3);
+	s.Leave();
+	SettleAll(s.f, { &s.guest }, 4);  // out of the pile, but the host's game hasn't heard yet
+	s.guest.Disconnect(s.f);
+	s.guest.Restart(before);
+	s.guest.Join(s.f, "Guest");
+	SettleAll(s.f, { &s.guest }, 2);
+	CHECK(s.guest.storage.Stash().Debts().size() == 1);
+	s.Settle();
+	CHECK(s.host.In(CHEST, WATER) == 0);
+	CHECK(s.guest.In(CHEST, WATER) == 2);  // that world never found the third
+	CHECK(s.guest.storage.Stash().Debts().empty());
+	s.Share();
+	CHECK(s.host.In(CHEST, WATER) == 2);
+	CHECK(s.Total(WATER) == 5);
 }
 
 TEST("storage pile: rule replay: a share handed out as the link fails, or loaded away, comes with the session's changes")
@@ -689,19 +806,116 @@ TEST("storage pile: the server lost the end of its log: a stash that went in the
 	Session s;
 	s.Share();
 	CHECK(s.guest.In(CHEST, WATER) == 0);
-	s.guest.storage.Rewound(0);
+	s.guest.storage.OnTotals({});
 	CHECK(s.guest.In(CHEST, WATER) == 2);
-	s.guest.storage.Rewound(0);  // once
+	s.guest.storage.OnTotals({});  // once
 	CHECK(s.guest.In(CHEST, WATER) == 2);
 	Session t;
 	t.Share();
 	t.Leave();
 	t.Settle();
 	CHECK(t.guest.In(CHEST, WATER) == 2);
-	const auto kept = t.guest.storage.Stash().Keep();
-	REQUIRE(kept.did.size() == 2);
-	t.guest.storage.Rewound(kept.did[1].index);
+	t.guest.storage.OnTotals({ true, { { CHEST, WATER, 2 } } });
 	CHECK(t.guest.In(CHEST, WATER) == 0);
+}
+
+TEST("storage pile: rule net: a round gone from the log leaves nothing behind in a host's save from the middle of it, nor in a friend's")
+{
+	Session s;
+	s.Share();
+	const auto host = s.host.SaveGame(s.f);
+	const auto guest = s.guest.SaveGame(s.f);
+	CHECK(host.holders.at(CHEST).at(WATER) == 2);
+	s.Leave();
+	s.Settle();
+	CHECK(s.guest.In(CHEST, WATER) == 2);
+	s.guest.Disconnect(s.f);
+	s.guest.Join(s.f, "Guest");
+	s.Settle();
+	s.host.LoadGame(s.f, host);
+	CHECK(s.host.In(CHEST, WATER) == 2);
+	s.Settle();
+	CHECK(s.host.In(CHEST, WATER) == 0);
+	s.guest.LoadGame(s.f, guest);
+	CHECK(s.guest.In(CHEST, WATER) == 0);
+	s.Settle();
+	CHECK(s.guest.In(CHEST, WATER) == 2);
+	CHECK(s.Total(WATER) == 5);
+}
+
+TEST("storage pile: a friend who comes and goes again and again never fills the session's log, nor does a restart forget what left it")
+{
+	TempSessionFile file;
+	auto            options = Options();
+	options.maxWorldEntries = 15;  // the pile may use 5: one item, with its way back
+	options.sessionFile = file.path.string();
+	std::optional<Game::Save> hostSave;
+	std::optional<Game::Save> guestSave;
+	std::optional<Game::Save> middle;  // of the host's, with the stash in their chest
+	for (int run = 0; run < 2; ++run) {
+		Session s{ options, hostSave, guestSave };
+		for (int visit = 0; visit < 6; ++visit) {
+			s.Share();
+			CHECK(s.host.In(CHEST, WATER) == 2);
+			CHECK(s.guest.In(CHEST, WATER) == 0);
+			if (!middle) {
+				middle = s.host.SaveGame(s.f);
+			}
+			s.Leave();
+			s.Settle();
+			CHECK(s.guest.storage.Left() == Leaving::kHandedOut);
+			CHECK(s.guest.In(CHEST, WATER) == 2);
+			CHECK(s.host.In(CHEST, WATER) == 0);
+			s.guest.Disconnect(s.f);
+			s.guest.Join(s.f, "Guest");
+			s.Settle(2);
+		}
+		CHECK(s.guest.Noticed(Notice::kPileFull) == 0);
+		// The host's oldest save from the middle of a round, and the stash still in the pile as the host's game quits.
+		s.host.LoadGame(s.f, *middle);
+		s.Settle();
+		CHECK(s.host.In(CHEST, WATER) == 0);
+		s.Share();
+		CHECK(s.host.In(CHEST, WATER) == 2);
+		hostSave = s.host.SaveGame(s.f);
+		guestSave = s.guest.SaveGame(s.f);
+	}
+	const auto saved = SessionFile::Load(file.path);
+	REQUIRE(saved);
+	CHECK(saved->containerChanges.size() > 15);
+	CHECK(std::ranges::count_if(saved->containerChanges, [](const auto& a_change) { return !Protocol::IsBlank(a_change); }) <= 6);
+}
+
+TEST("storage pile: a save with an older record, or none, has no count of its own: it loses nothing")
+{
+	// From before the stash went in, and one an older version loaded and saved again since, which keeps no count.
+	for (const bool rewritten : { false, true }) {
+		Session s;
+		auto    save = s.guest.SaveGame(s.f);
+		s.Share();
+		if (rewritten) {
+			save = s.guest.SaveGame(s.f);
+		}
+		save.pile = {};
+		s.guest.LoadGame(s.f, save);
+		s.Settle();
+		CHECK(s.guest.In(CHEST, WATER) == 0);
+		CHECK(s.host.In(CHEST, WATER) == 2);
+		CHECK(s.Total(WATER) == 5);
+		s.Leave();
+		s.Settle();
+		CHECK(s.guest.In(CHEST, WATER) == 2);
+		CHECK(s.host.In(CHEST, WATER) == 0);
+	}
+	// The host's too.
+	Session s;
+	s.Share();
+	auto save = s.host.SaveGame(s.f);
+	save.pile = {};
+	s.host.LoadGame(s.f, save);
+	s.Settle();
+	CHECK(s.host.In(CHEST, WATER) == 2);
+	CHECK(s.Total(WATER) == 5);
 }
 
 TEST("storage pile: two friends' stashes in one pile, moved about by everybody: every item is somebody's, once")
@@ -738,4 +952,85 @@ TEST("storage pile: two friends' stashes in one pile, moved about by everybody: 
 	CHECK(other.In(CHEST, WATER) == 3);
 	CHECK(s.host.In(CHEST, WATER) == 0);
 	CHECK(total() == 12);
+}
+
+#ifndef F4MP_PILE_SEEDS
+#define F4MP_PILE_SEEDS 12
+#endif
+
+TEST("storage pile: two friends and the host save, load, take, put and leave at any moment: nothing is lost, and nothing had twice but what is logged")
+{
+	for (std::uint32_t seed = 1; seed <= F4MP_PILE_SEEDS; ++seed) {
+		std::uint32_t state = seed * 2654435761u;
+		const auto    next = [&](std::uint32_t a_below) { state ^= state << 13; state ^= state >> 17; state ^= state << 5; return state % a_below; };
+		Session       s;
+		Game          other{ OTHER_PEER, OTHER_ID };
+		Ready(other);
+		other.holders[CHEST][WATER] = 4;
+		other.Join(s.f, "Other");
+		const auto all = { &s.host, &s.guest, &other };
+		SettleAll(s.f, all, 3);
+		std::map<Game*, std::vector<std::pair<Game::Save, int>>> saves;  // with what that world had found by then
+		std::map<Game*, int>                                     found;
+		for (auto* game : all) {
+			saves[game].push_back({ game->SaveGame(s.f), 0 });
+		}
+		for (int step = 0; step < 14; ++step) {
+			auto& game = **(all.begin() + next(3));
+			switch (next(8)) {
+			case 0:
+			case 1:
+				if (&game != &s.host) {
+					game.OpenMenu(s.f, CHEST);
+					SettleAll(s.f, all, static_cast<int>(next(3)));
+					game.CloseMenu(s.f);
+				}
+				break;
+			case 2:
+				saves[&game].push_back({ game.SaveGame(s.f), found[&game] });
+				break;
+			case 3: {
+				const auto& save = saves[&game][next(static_cast<std::uint32_t>(saves[&game].size()))];
+				game.LoadGame(s.f, save.first);
+				found[&game] = save.second;
+				break;
+			}
+			case 5:
+				if (&game != &s.host && !game.storage.State().Viewing()) {
+					game.holders[CHEST][WATER] += 1;
+					++found[&game];
+				}
+				break;
+			case 4:
+				if (&game != &s.host) {
+					game.menu.reset();
+					game.storage.Leave();
+					game.Frame(s.f);
+					SettleAll(s.f, all, static_cast<int>(next(5)));
+					game.Disconnect(s.f);
+					game.Join(s.f, &game == &s.guest ? "Guest" : "Other");
+				}
+				break;
+			default:
+				break;
+			}
+			SettleAll(s.f, all, static_cast<int>(next(3)));
+		}
+		SettleAll(s.f, all, 6);
+		for (auto* game : { &s.guest, &other }) {
+			game->menu.reset();
+			game->storage.Leave();
+			game->Frame(s.f);
+		}
+		SettleAll(s.f, all, 6);
+		const auto total = s.Total(WATER) + other.Carried(WATER) + Own(other, WATER);
+		const auto want = 9 + found[&s.guest] + found[&other];
+		if (total != want) {
+			std::printf("seed %u: %lld waters, not %d: host %lld, guest %lld + %lld, other %lld\n", seed, static_cast<long long>(total), want, static_cast<long long>(s.host.In(CHEST, WATER)),
+				static_cast<long long>(Own(s.guest, WATER)), static_cast<long long>(s.guest.Carried(WATER)), static_cast<long long>(Own(other, WATER)));
+		}
+		CHECK(total == want);  // nobody used any here, so nothing may be had twice either
+		CHECK(s.host.In(CHEST, WATER) == 0);
+		CHECK(s.host.In(CHEST, STIMPAK) == 5);
+	}
 }

@@ -26,6 +26,12 @@
 //   others (Item::owes), so a put pays that back before it becomes the putter's own share (repay).
 // - What a load undoes of a put is paid from the share it became, else by who used it, else from what is nobody's; never by
 //   anybody else (nothird, userpays). What nobody pays for stays out: the caller logs it.
+// - What a friend's loaded world owes the pile (it has things again that went in, and could not give them) is paid from their own
+//   share, then from what is nobody's; never by another player (ownpays). The rest is noted, the caller logs it, and that player's
+//   next stash pays it (later). As a share is handed over their world owes less by itself, and the book knows it (retell).
+// - Every world keeps count of what the pile's changes did in it, and the book of what they did in all (Totals): the difference is
+//   all a loaded world needs, so a round that came to nothing leaves the session's log (Folded). Modelled in
+//   specs/tla/PileBalance.tla and PileReplay.tla.
 // - The pile may use only so much of the session's log (Room), the ways back of every share included, so a share that went in
 //   can always come back, and ordinary loot always keeps its part.
 //
@@ -151,6 +157,25 @@ namespace StoragePile
 			bool operator==(const Share&) const = default;
 		};
 
+		using Key = std::pair<std::uint32_t, std::uint32_t>;  // container, item
+
+		// What a player's world owes the pile of an item (Protocol::StorageSettle::Debt).
+		struct Owed
+		{
+			std::int32_t want = 0;
+			Shares       paid;  // whose shares paid for it: their own, nobody's. What is over is noted only
+		};
+
+		// What the pile's own changes to an item at a container came to. Kept when the container is no storage any more: the worlds
+		// that did them are still there.
+		struct Tally
+		{
+			Shares                                             out;    // friend -> what is in the pile of their stash, by their world's own count: merges less gives
+			std::int64_t                                       in = 0;  // what of the true copy came from it: merges less backs
+			std::map<std::uint32_t, Owed>                      debts;  // friend -> what their world owes
+			std::map<std::uint32_t, std::vector<std::uint32_t>> marked;  // friend -> their merges, backs and gives still in the log
+		};
+
 		// ---- the containers -----------------------------------------------------------------------------------------
 
 		// The host's game says what a container holds (a_held, every item). The first time, all of it is the host's share if their
@@ -262,7 +287,7 @@ namespace StoragePile
 		// Change a_index put a_player's stash in: all of it is their share.
 		void Merged(std::uint32_t a_index, std::uint32_t a_player, const Protocol::ContainerChange& a_change, std::optional<std::int64_t> a_held)
 		{
-			marks[a_index] = { a_index, Protocol::PileKind::kMerge, a_player, a_change.count };
+			Mark({ a_index, Protocol::PileKind::kMerge, a_player, a_change.count }, a_change);
 			if (const auto entry = At(a_change)) {
 				Change(entry->shares, a_player, a_change.count);
 				if (a_held) {
@@ -274,7 +299,7 @@ namespace StoragePile
 		// Change a_index took a_player's share out of the true copy: it is handed over once the host's game has done it.
 		void Out(std::uint32_t a_index, std::uint32_t a_player, const Protocol::ContainerChange& a_change, std::optional<std::int64_t> a_held)
 		{
-			marks[a_index] = { a_index, Protocol::PileKind::kBack, a_player, -a_change.count };
+			Mark({ a_index, Protocol::PileKind::kBack, a_player, -a_change.count }, a_change);
 			pending.insert(a_index);
 			if (const auto entry = At(a_change)) {
 				const std::uint32_t order[]{ a_player };
@@ -310,7 +335,66 @@ namespace StoragePile
 		// Change a_index hands a_share over.
 		void Given(std::uint32_t a_index, const Share& a_share)
 		{
-			marks[a_index] = { a_index, Protocol::PileKind::kGive, a_share.player, static_cast<std::int32_t>(a_share.count) };
+			Mark({ a_index, Protocol::PileKind::kGive, a_share.player, static_cast<std::int32_t>(a_share.count) }, { a_share.container, a_share.item, 0 });
+		}
+
+		// ---- what the worlds did, and what may leave the log ---------------------------------------------------------------
+
+		// What the pile's changes did in all to what a_player's world keeps (Protocol::PileTotals): their own stash, or (a_host) the
+		// host's containers.
+		[[nodiscard]] std::vector<Protocol::PileTotals::Entry> Totals(std::uint32_t a_player, bool a_host) const
+		{
+			std::vector<Protocol::PileTotals::Entry> out;
+			for (const auto& [key, tally] : tallies) {
+				if (const auto count = a_host ? tally.in : Of(tally.out, a_player); count != 0) {
+					out.push_back({ key.first, key.second, count });
+				}
+			}
+			return out;
+		}
+
+		// A share of a_player's was handed over: their latest merges, backs and gives of the item, back to where all three come to
+		// nothing, are not needed in the log any more, as every world knows its own count of them. Only when nothing was taken out of the
+		// item's container meanwhile, by whom ever: the host's game replays the log on its chest after a load, and would find it short
+		// for that take. The numbers to blank; they are no longer marked. After the games here were sent them.
+		std::vector<std::uint32_t> Folded(const Share& a_share, Log a_log)
+		{
+			const auto tally = tallies.find({ a_share.container, a_share.item });
+			const auto list = tally != tallies.end() ? tally->second.marked.find(a_share.player) : std::map<std::uint32_t, std::vector<std::uint32_t>>::iterator{};
+			if (tally == tallies.end() || list == tally->second.marked.end()) {
+				return {};
+			}
+			auto&        own = list->second;
+			std::int64_t stash = 0;
+			std::int64_t chest = 0;
+			auto         first = own.size();
+			while (first > 0) {
+				const auto& mark = marks.at(own[--first]);
+				if (pending.contains(mark.index)) {
+					return {};
+				}
+				stash += mark.kind == Protocol::PileKind::kMerge ? mark.count : mark.kind == Protocol::PileKind::kGive ? -mark.count : 0;
+				chest += mark.kind == Protocol::PileKind::kMerge ? mark.count : mark.kind == Protocol::PileKind::kBack ? -mark.count : 0;
+				if (stash == 0 && chest == 0) {
+					break;
+				}
+			}
+			if (stash != 0 || chest != 0 || first == own.size()) {
+				return {};
+			}
+			for (std::size_t i = own[first]; i < a_log.size(); ++i) {
+				const auto& change = a_log[i].change;
+				if (change.container == a_share.container && change.item == a_share.item && change.count < 0 && !marks.contains(static_cast<std::uint32_t>(i))) {
+					return {};
+				}
+			}
+			std::vector<std::uint32_t> out(own.begin() + static_cast<std::ptrdiff_t>(first), own.end());
+			for (const auto index : out) {
+				marks.erase(index);
+			}
+			own.resize(first);
+			Drop(tally);
+			return out;
 		}
 
 		// The shares to hand out: a_player's (0: every friend's), at a_container (0: anywhere).
@@ -386,62 +470,81 @@ namespace StoragePile
 		// After any of those three, what the container holds now.
 		void Fitted(const Protocol::ContainerChange& a_change, std::optional<std::int64_t> a_held) { Untold(a_change, a_held); }
 
-		// a_player's merge a_index: their world could not give a_lacking of it again (0: it has it all, or did it whole). That much is
-		// undone in the pile, once, whatever it was at their last settle: the change to be numbered by nobody (< 0: out), or 0.
-		// a_unpaid: how many more or fewer than before nobody could pay for. a_commit false: whether there is anything to do.
-		std::int32_t Debt(std::uint32_t a_player, std::uint32_t a_index, std::int32_t a_lacking, Log a_log, std::int64_t& a_unpaid)
+		// a_player's world owes the pile a_want of an item by now (0: nothing), whatever it did before: the change to be numbered by
+		// nobody (< 0: out of the true copy; > 0: in again), or 0. It never owes more than is out by its own count. a_unpaid: how many
+		// more (or fewer) than before nobody could pay for.
+		std::int32_t Debt(std::uint32_t a_player, std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_want, std::int64_t& a_unpaid)
 		{
 			a_unpaid = 0;
-			const auto entry = a_index < a_log.size() ? At(a_log[a_index].change) : nullptr;
-			if (!entry || !IsMergeOf(a_player, a_index)) {
+			const auto tally = tallies.find({ a_container, a_item });
+			if (tally == tallies.end()) {
 				return 0;
 			}
-			const auto want = (std::min)(a_lacking, marks.at(a_index).count);
-			auto&      record = records[a_index];
-			if (want == record.debtWant) {
-				return 0;
-			}
-			const auto before = record.debtMade;
-			if (want > record.debtWant) {
-				const auto paid = Unput(*entry, a_player, Shares{ { a_player, want } }, want - record.debtWant);
-				for (const auto& [player, count] : paid) {
-					Add(record.paid, player, count);
+			const auto want = Most(tally->second, a_player, a_want);
+			auto&      owed = tally->second.debts[a_player];
+			const auto unpaid = owed.want - Sum(owed.paid);
+			const auto paid = Sum(owed.paid);
+			const auto entry = At({ a_container, a_item, 0 });
+			if (want > paid && entry) {
+				const auto         has = Of(entry->shares, a_player) + Of(entry->shares, NOBODY);
+				const std::uint32_t order[]{ a_player, NOBODY };
+				const auto         used = Counted([&] { return Take(entry->shares, (std::min)(want - paid, has), order); }, entry->shares);
+				for (const auto& [player, count] : used) {
+					Add(owed.paid, player, count);
 				}
-				record.debtMade += static_cast<std::int32_t>(Sum(paid));
-			} else {
-				record.debtMade = (std::min)(record.debtMade, want);
-				const auto back = Counted([&] { return Give(entry->shares, before - record.debtMade, record.paid, a_player); }, entry->shares);
-				for (const auto& [player, count] : back) {
-					Add(record.paid, player, -(std::min)(count, Of(record.paid, player)));
+			} else if (want < paid) {
+				const auto from = owed.paid;
+				const auto back = entry ? Counted([&] { return Give(entry->shares, paid - want, from, a_player); }, entry->shares) : Shares{};
+				auto       left = paid - want;
+				for (const auto& [player, count] : from) {
+					const auto n = entry ? (std::min)(count, Of(back, player)) : (std::min)(count, left);
+					Add(owed.paid, player, -n);
+					left -= n;
 				}
-				Reput(*entry, a_player, Shares{ { a_player, 1 } }, back);
 			}
-			a_unpaid = (want - record.debtMade) - (record.debtWant - before);
-			record.debtWant = want;
-			const auto change = before - record.debtMade;
-			if (record.debtWant == 0 && record.paid.empty()) {
-				records.erase(a_index);
+			const auto change = entry ? paid - Sum(owed.paid) : 0;
+			owed.want = static_cast<std::int32_t>(want);
+			a_unpaid = owed.want - Sum(owed.paid) - unpaid;
+			if (owed.want == 0) {
+				tally->second.debts.erase(a_player);
 			}
-			return change;
+			Drop(tally);
+			return static_cast<std::int32_t>(change);
 		}
 
-		// Whether Debt would change anything for a merge.
-		[[nodiscard]] bool DebtDiffers(std::uint32_t a_player, std::uint32_t a_index, std::int32_t a_lacking) const
+		// The same again as things are now: after a stash of theirs went in (it pays what was only noted), or a share was handed over (their
+		// world owes less).
+		std::int32_t Debt(std::uint32_t a_player, std::uint32_t a_container, std::uint32_t a_item, std::int64_t& a_unpaid)
 		{
-			if (!IsMergeOf(a_player, a_index)) {
+			return Debt(a_player, a_container, a_item, Owes(a_player, a_container, a_item), a_unpaid);
+		}
+
+		// What a player's world owes the pile of an item, by the book.
+		[[nodiscard]] std::int32_t Owes(std::uint32_t a_player, std::uint32_t a_container, std::uint32_t a_item) const
+		{
+			const auto tally = tallies.find({ a_container, a_item });
+			const auto it = tally != tallies.end() ? tally->second.debts.find(a_player) : std::map<std::uint32_t, Owed>::const_iterator{};
+			return tally != tallies.end() && it != tally->second.debts.end() ? it->second.want : 0;
+		}
+
+		// Whether Debt might change anything.
+		[[nodiscard]] bool DebtDiffers(std::uint32_t a_player, std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_want) const
+		{
+			const auto tally = tallies.find({ a_container, a_item });
+			if (tally == tallies.end()) {
 				return false;
 			}
-			const auto it = records.find(a_index);
-			return (std::min)(a_lacking, marks.at(a_index).count) != (it != records.end() ? it->second.debtWant : 0);
+			const auto it = tally->second.debts.find(a_player);
+			return Most(tally->second, a_player, a_want) != (it != tally->second.debts.end() ? Sum(it->second.paid) : 0);
 		}
 
-		// a_player's merges numbered from a_from up to a_to.
-		[[nodiscard]] std::vector<std::uint32_t> MergesOf(std::uint32_t a_player, std::uint32_t a_from, std::uint32_t a_to) const
+		// Where a player's world owes something by the book.
+		[[nodiscard]] std::vector<Key> DebtsOf(std::uint32_t a_player) const
 		{
-			std::vector<std::uint32_t> out;
-			for (auto it = marks.lower_bound(a_from); it != marks.end() && it->first < a_to; ++it) {
-				if (IsMergeOf(a_player, it->first)) {
-					out.push_back(it->first);
+			std::vector<Key> out;
+			for (const auto& [key, tally] : tallies) {
+				if (tally.debts.contains(a_player)) {
+					out.push_back(key);
 				}
 			}
 			return out;
@@ -602,25 +705,44 @@ namespace StoragePile
 			return it != marks.end() ? std::optional{ it->second } : std::nullopt;
 		}
 
-		[[nodiscard]] bool Empty() const { return containers.empty() && marks.empty() && records.empty(); }
+		[[nodiscard]] bool Empty() const { return containers.empty() && marks.empty() && records.empty() && tallies.empty(); }
 
 		// ---- the session file ------------------------------------------------------------------------------------------------
 
 		[[nodiscard]] std::vector<Protocol::PileEntry> Entries() const
 		{
 			std::vector<Protocol::PileEntry> out;
+			const auto                       told = [&](Protocol::PileEntry& a_kept) {
+                const auto it = tallies.find({ a_kept.container, a_kept.item });
+                if (it == tallies.end()) {
+                    return;
+                }
+                a_kept.out = List(it->second.out);
+                a_kept.in = it->second.in;
+                for (const auto& [player, owed] : it->second.debts) {
+                    a_kept.debts.push_back({ player, owed.want, List(owed.paid) });
+                }
+			};
 			for (const auto& [container, items] : containers) {
-				out.push_back({ container, 0, 0, {}, {} });  // (known, whether or not it holds anything)
+				out.push_back({ .container = container });  // (known, whether or not it holds anything)
 				for (const auto& [item, entry] : items) {
-					Protocol::PileEntry kept{ container, 0, item, List(entry.shares), {} };
+					Protocol::PileEntry kept{ .container = container, .item = item, .shares = List(entry.shares) };
 					for (const auto& [player, owed] : entry.owes) {
 						for (const auto& [whose, count] : owed) {
 							kept.owes.push_back({ player, whose, count });
 						}
 					}
-					if (!kept.shares.empty() || !kept.owes.empty()) {
+					told(kept);
+					if (!kept.shares.empty() || !kept.owes.empty() || tallies.contains({ container, item })) {
 						out.push_back(std::move(kept));
 					}
+				}
+			}
+			for (const auto& [key, tally] : tallies) {
+				if (!Find(key.first, key.second)) {
+					Protocol::PileEntry kept{ .container = key.first, .item = key.second, .storage = containers.contains(key.first) };
+					told(kept);
+					out.push_back(std::move(kept));
 				}
 			}
 			return out;
@@ -631,7 +753,7 @@ namespace StoragePile
 		{
 			std::map<std::uint32_t, Protocol::PileRecord> out;
 			for (const auto& [index, record] : records) {
-				out[index] = { .index = index, .flags = record.undone ? Protocol::PileRecord::kUndone : std::uint8_t{ 0 }, .debtWant = record.debtWant, .debtMade = record.debtMade,
+				out[index] = { .index = index, .flags = record.undone ? Protocol::PileRecord::kUndone : std::uint8_t{ 0 },
 					.from = List(record.from), .paid = List(record.paid) };
 			}
 			for (const auto index : pending) {
@@ -642,7 +764,7 @@ namespace StoragePile
 			return out;
 		}
 
-		void Restore(std::uint32_t a_host, std::span<const Protocol::PileMark> a_marks, std::span<const Protocol::PileEntry> a_entries, std::span<const Protocol::PileRecord> a_records)
+		void Restore(std::uint32_t a_host, std::span<const Protocol::PileMark> a_marks, std::span<const Protocol::PileEntry> a_entries, std::span<const Protocol::PileRecord> a_records, Log a_log)
 		{
 			Clear();
 			host = a_host;
@@ -650,6 +772,17 @@ namespace StoragePile
 				marks[mark.index] = mark;
 			}
 			for (const auto& kept : a_entries) {
+				if (kept.item != 0 && (!kept.out.empty() || kept.in != 0 || !kept.debts.empty())) {
+					auto& tally = tallies[{ kept.container, kept.item }];
+					tally.out = Map(kept.out);
+					tally.in = kept.in;
+					for (const auto& debt : kept.debts) {
+						tally.debts[debt.playerId] = { debt.want, Map(debt.paid) };
+					}
+				}
+				if (!kept.storage) {
+					continue;
+				}
 				auto& items = containers[kept.container];
 				if (kept.item == 0) {
 					continue;
@@ -660,13 +793,18 @@ namespace StoragePile
 					Add(entry.owes[owed.playerId], owed.whose, owed.count);
 				}
 			}
+			for (const auto& [index, mark] : marks) {
+				if (index < a_log.size()) {
+					tallies[{ a_log[index].change.container, a_log[index].change.item }].marked[mark.playerId].push_back(index);
+				}
+			}
 			for (const auto& kept : a_records) {
 				if ((kept.flags & Protocol::PileRecord::kPending) != 0) {
 					pending.insert(kept.index);
 				}
 				const bool undone = (kept.flags & Protocol::PileRecord::kUndone) != 0;
-				if (undone || kept.debtWant != 0 || !kept.from.empty() || !kept.paid.empty()) {
-					records[kept.index] = { Map(kept.from), Map(kept.paid), kept.debtWant, kept.debtMade, undone };
+				if (undone || !kept.from.empty() || !kept.paid.empty()) {
+					records[kept.index] = { Map(kept.from), Map(kept.paid), undone };
 				}
 			}
 			Recount();
@@ -678,6 +816,7 @@ namespace StoragePile
 			records.clear();
 			marks.clear();
 			pending.clear();
+			tallies.clear();
 			host = 0;
 			friendShares = 0;
 		}
@@ -685,11 +824,9 @@ namespace StoragePile
 	private:
 		struct Record
 		{
-			Shares       from;  // a take: whose shares it used; a put: whose it became
-			Shares       paid;  // an undone put or merge: whose shares paid for it
-			std::int32_t debtWant = 0;
-			std::int32_t debtMade = 0;
-			bool         undone = false;  // a move of the host's its own load undid
+			Shares from;  // a take: whose shares it used; a put: whose it became
+			Shares paid;  // an undone put: whose shares paid for it
+			bool   undone = false;  // a move of the host's its own load undid
 		};
 
 		[[nodiscard]] const Item* Find(std::uint32_t a_container, std::uint32_t a_item) const
@@ -709,10 +846,33 @@ namespace StoragePile
 			return it != containers.end() && a_change.builder == 0 && a_change.item != 0 && a_change.item != Protocol::CONTAINER_EMPTIED ? &it->second[a_change.item] : nullptr;
 		}
 
-		[[nodiscard]] bool IsMergeOf(std::uint32_t a_player, std::uint32_t a_index) const
+		// A change of the pile's own is numbered: marked, and counted for the worlds that do it.
+		void Mark(const Protocol::PileMark& a_mark, const Protocol::ContainerChange& a_change)
 		{
-			const auto it = marks.find(a_index);
-			return it != marks.end() && it->second.kind == Protocol::PileKind::kMerge && it->second.playerId == a_player;
+			marks[a_mark.index] = a_mark;
+			const auto it = tallies.try_emplace({ a_change.container, a_change.item }).first;
+			auto&      tally = it->second;
+			if (a_mark.kind != Protocol::PileKind::kBack) {
+				Add(tally.out, a_mark.playerId, a_mark.kind == Protocol::PileKind::kMerge ? a_mark.count : -a_mark.count);
+			}
+			if (a_mark.kind != Protocol::PileKind::kGive) {
+				tally.in += a_mark.kind == Protocol::PileKind::kMerge ? a_mark.count : -a_mark.count;
+			}
+			tally.marked[a_mark.playerId].push_back(a_mark.index);
+		}
+
+		// A world owes no more than is out by its own count.
+		static std::int64_t Most(const Tally& a_tally, std::uint32_t a_player, std::int64_t a_want)
+		{
+			return std::clamp<std::int64_t>(a_want, 0, std::clamp<std::int64_t>(Of(a_tally.out, a_player), 0, Protocol::MAX_ITEM_COUNT));
+		}
+
+		void Drop(std::map<Key, Tally>::iterator a_tally)
+		{
+			std::erase_if(a_tally->second.marked, [](const auto& a_entry) { return a_entry.second.empty(); });
+			if (a_tally->second.out.empty() && a_tally->second.in == 0 && a_tally->second.debts.empty() && a_tally->second.marked.empty()) {
+				tallies.erase(a_tally);
+			}
 		}
 
 		[[nodiscard]] Shares FromOf(std::uint32_t a_index) const
@@ -881,6 +1041,7 @@ namespace StoragePile
 		std::map<std::uint32_t, std::map<std::uint32_t, Item>> containers;  // those listed at least once -> item
 		std::map<std::uint32_t, Record>                        records;     // by numbered change
 		std::map<std::uint32_t, Protocol::PileMark>            marks;       // the pile's own numbered changes
+		std::map<Key, Tally>                                   tallies;     // what they did in all
 		std::set<std::uint32_t>                                pending;     // shares out of the true copy, not handed over yet
 		std::uint32_t                                          host = 0;
 		std::size_t                                            friendShares = 0;  // friends' shares above 0, over every item (Reserved)

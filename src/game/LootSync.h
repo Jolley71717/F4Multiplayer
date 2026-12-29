@@ -231,6 +231,7 @@ namespace LootSync
 			std::uint32_t sent = 0;            // the player's moves reported
 			std::uint32_t pendingDropped = 0;  // waiting changes given up (a living NPC that never died, or no room)
 			std::uint32_t pendingFull = 0;     // of those, for want of room
+			std::uint32_t pileShort = 0;       // items our containers lacked of what the session's counts took out (Correct)
 			std::uint32_t emptiedSent = 0;     // holders the player took the last shared stack from (CONTAINER_EMPTIED)
 			std::uint32_t emptiedApplied = 0;  // other players' emptied holders emptied here
 			std::uint32_t emptiedStacks = 0;   // stacks those took out of our world
@@ -574,7 +575,7 @@ namespace LootSync
 				// Changes from the lost part of the server's log that still wait for their container go too:
 				// the server gives their numbers to new changes. (A reply that rewinds has no changes, so
 				// none of these came in it.) So do its emptyings of our pieces.
-				std::erase_if(pending, [&](const Pending& a_pending) { return a_pending.index >= a_firstIndex; });
+				std::erase_if(pending, [&](const Pending& a_pending) { return a_pending.index >= a_firstIndex && a_pending.index != Protocol::NO_CHANGE; });
 				std::erase_if(ownEmptied, [&](const auto& a_entry) { return a_entry.second >= a_firstIndex; });
 				waitingContents.clear();
 				a_world.Rewound(a_firstIndex);
@@ -740,6 +741,10 @@ namespace LootSync
 			}
 			return listing;
 		}
+
+		// The host's game: what the session's counts say our containers lack of the pile's changes, or have too much
+		// (StorageView::Client::OnTotals). It goes in as a change by nobody, after what waits there already.
+		void Correct(const Protocol::ContainerChange& a_change, World& a_world) { ApplyInOrder({ Protocol::NO_CHANGE, 0, a_change }, a_world); }
 
 		// The host's game: how far the numbered changes are in our world (Protocol::PileDone). A take that waits for its container
 		// to load is told apart: what waits elsewhere holds nothing up.
@@ -1167,7 +1172,7 @@ namespace LootSync
 			// bring back what was left out meanwhile. Judged only once the holder is here and ready, as everything below (the
 			// owner table that says who keeps it may still be on its way while we load), and by what every game knows alike
 			// (PerPlayerHolder). With the rule off nothing is read for it.
-			const bool back = !a_built && a_change.count < 0 && a_world.PileBack(a_index);
+			const bool back = !a_built && (a_change.count < 0 || a_index == Protocol::NO_CHANGE) && a_world.PileBack(a_index);
 			if (!back && PerPlayerHolder(a_world, a_change.container, a_built)) {
 				++counts.keptApplied[static_cast<std::size_t>(LootScope::Scope::kPerPlayer)];
 				return Applied::kDone;
@@ -1197,7 +1202,7 @@ namespace LootSync
 				++counts.keptApplied[static_cast<std::size_t>(scope)];
 				// A friend's take from our storage that our game doesn't share (another build's rule, or another mod's form):
 				// the server counted it taken, our container keeps it, so the taker gives it back.
-				if (keeper == StorageView::Keeper::kUs && direction == LootScope::Direction::kTake) {
+				if (keeper == StorageView::Keeper::kUs && direction == LootScope::Direction::kTake && a_index != Protocol::NO_CHANGE) {
 					a_world.Short(a_index, a_change, -a_change.count);
 				}
 				return Applied::kDone;
@@ -1270,7 +1275,12 @@ namespace LootSync
 			if (keeper == StorageView::Keeper::kUs && direction == LootScope::Direction::kTake && before < -static_cast<std::int64_t>(a_change.count)) {
 				// Our storage is the true copy: a friend took more than it holds (our world was reloaded since we listed it).
 				// What it had goes; the rest the taker gives back.
-				a_world.Short(a_index, a_change, static_cast<std::int32_t>(-static_cast<std::int64_t>(a_change.count) - before));
+				const auto missing = static_cast<std::int32_t>(-static_cast<std::int64_t>(a_change.count) - before);
+				if (a_index != Protocol::NO_CHANGE) {
+					a_world.Short(a_index, a_change, missing);
+				} else {
+					counts.pileShort += static_cast<std::uint32_t>(missing);  // (nobody's take: the listing after it says what there is)
+				}
 			}
 			if (keeper == StorageView::Keeper::kNone) {
 				if (stash) {
@@ -1472,9 +1482,12 @@ namespace LootSync
 
 		void ApplyInOrder(const Protocol::IndexedContainerChange& a_change, World& a_world)
 		{
-			TakeHeld(a_change.index, a_world);
+			const bool numbered = a_change.index != Protocol::NO_CHANGE;
+			if (numbered) {
+				TakeHeld(a_change.index, a_world);
+			}
 			const auto& change = a_change.change;
-			if ((a_change.playerId == 0 && a_world.PileChange(a_change)) || change.count == 0) {
+			if ((numbered && a_change.playerId == 0 && a_world.PileChange(a_change)) || change.count == 0) {
 				return;
 			}
 			if (Protocol::IsBuiltHolder(change) && BuiltHolders::WhoseIs(change, liveId) == BuiltHolders::Whose::kOurs) {

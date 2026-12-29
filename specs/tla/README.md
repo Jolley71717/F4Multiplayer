@@ -21,7 +21,9 @@ for the rig.
 | `FrameLoan.tla` | Power armor frames lent between games: the ask, the owner's lend with its kit and the server's grant, the time-outs and the late confirm, the borrower getting in and out and giving it back, the frame hidden in every other game while worn, the loan's ends with no return (a leave, a link failure, the owner's game letting the spawn go, a load) and the ownerless wear after them, saves and loads with forfeits, loading screens (`src/game/FrameLoans.cpp`, `src/game/FrameLoan.h`, `src/game/FrameShare.h`, `src/game/RemotePlayers.cpp`, `src/game/Spawns.cpp`, `common/Server.cpp`). |
 | `WorkshopMoves.tla` | Moving, scrapping and storing settlement pieces, 2 to 4 games: a piece the settlement came with and one the host built, each game's line of reports and what waits for a cell, moves across cells, the settle watch, the server's book sent to a joiner and after a load, the shared-workshop rule's move and scrap requests, link failures, loads and loading screens (`src/game/WorkshopSync.cpp`, `src/game/WorkshopApply.h`, `src/game/WorkshopInbox.h`, `src/game/WorkshopCells.h`, `src/game/WorkshopSettle.h`, `src/game/SharedMove.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 | `SharedStorage.tla` | Shared storage, 2 to 4 games: the host's container as the one true copy, its game's listing and shortfalls, the server's book and its checks of each move, friends' views (their copies while the menu is open), their moves on their way, refusals and take-backs, a friend's load settled in the true copy, late moves, link failures and the rejoin's catch-up, the host's load (`src/game/StorageView.h`, `src/game/Storage.cpp`, `src/game/LootSync.h`, `src/game/ContainerLedger.h`, `common/StorageBook.h`, `common/Server.cpp`). |
-| `PileFold.tla` | When the one pile's changes may leave the session's log: a friend's stash in and out of the host's chest, saves of both games made at any time and loaded at any time, folding by threes or with each world's own balance (`common/StoragePile.h`; the balance isn't code yet) |
+| `PileFold.tla` | When the one pile's changes may leave the session's log: a friend's stash in and out of the host's chest, saves of both games made at any time and loaded at any time, folding by threes or with each world's own balance (`common/StoragePile.h`) |
+| `PileBalance.tla` | Each world's own count of what the one pile did in it: two friends, the host, messages on their way, loads on either side, lost links, the pile switched off and on, saves of an older version (`src/game/PileStash.h`, `common/StoragePile.h`) |
+| `PileReplay.tla` | Which of the pile's entries the host's game can do without as it replays the session's log over an old save's chest (`StoragePile::Book::Folded`) |
 | `BuiltGift.tla` | A gift (a weapon or armor put in a container) in a container a player built, and the piece going while the gift is in it: the put, the offer and the swap, the copies shown while a menu is open, takes of the copy and of the loose drop, the builder's scrap relayed to the friends' copies, the server laying the gift loose where the piece stood (`src/game/GiftBook.h`, `src/game/Gifts.cpp`, `src/net/Session.cpp`, `src/game/WorkshopSync.cpp`, `common/DropStore.h`, `common/WorkshopStore.h`, `common/Server.cpp`). |
 | `NpcGear.tla` | An NPC's gear in every game: the owner's game reports what its NPC holds and the frame it is in, each other game's copy (its own roll) is dressed to the report and put in or out of a frame copy, the dressing that waits for the engine, the 2 s look that dresses a changed copy again, copies loaded and unloaded, an NPC placed in power armor by its own game (`src/game/NpcSync.cpp`, `src/game/Equipment.cpp`, `src/game/RolledGear.h`, `src/game/GearPlan.h`, `src/game/MirrorFrames.cpp`). |
 | `CopyStash.tla` | What a friend keeps in our copy of the host's container under the shared-workshop rule, as the copy's cell attaches again with a report for it waiting: a save that held the copy or a report sent again, the cell look and the saved-copies look on their own clocks, the frame look's one-second throttle, the copy made again and the old one emptied into the player as the graveyard deletes it (`src/game/WorkshopSync.cpp`, `src/game/WorkshopApply.h`, `src/game/WorkshopInbox.h`, `src/game/SavedCopies.h`). |
@@ -4274,10 +4276,48 @@ changes, ways back included). `PileFold.tla` asks when an entry can go; any save
   are now. A loaded world does the difference in one go and needs no entry, whatever its age. So nothing has to be known of older
   saves, and any entry can go once the games here have it.
 
-The last is what the code should do before the pile is on by default. It also doubles less: a save from before a stash went in and
-came back whole has nothing to do, where today it does all three again and an item found since that save can be doubled
-(`OnlyUsed`: with the balance only what somebody used is). What it asks for: the balances in the save's record instead of the list of
-what was done, a debt per item instead of one per merge, the difference in the settle, and a log whose folded changes are empty.
+The last is what the code does (`PileStash::Balance`, `StoragePile::Book::Tally`, `Protocol::PileTotals`). It also doubles less: a save
+from before a stash went in and came back whole has nothing to do, where doing all three again could double an item found since
+that save (`OnlyUsed`: now only what somebody used is, or what was noted as not paid).
+
+**`PileBalance.tla`** is that way in full: two friends share a container, every message takes its time, either side loads any save or
+loses its link while messages are on their way, and the pile is switched off and on again, with saves from before, during and
+after. What must hold once everything is quiet: nothing lost (`NoLoss`), nothing doubled but what is logged (`NoDupe`, `OnlyUsed`), the
+host's chest what the server says (`ChestTrue`), each world's count the server's (`Agree`), the shares within the chest
+(`SharesFit`), nobody paying for another's save (`OwnPays`), and each friend's things in their world or their share (`Whole`). Its rules,
+each with a config that leaves it out and fails:
+
+- **return** (`NoReturn`): a stash sent and not answered as a world asks for the session, or is saved, is in its stash again.
+- **ownpays** (`NoOwnPays`): what a world owes comes from its own player's share, then from nobody's. The rest is logged.
+- **later** (`NoLater`): what was only logged is paid by that player's next stash. Found by the case with two friends: an item is
+  owed while the share is on its way back, and without this it stays doubled though nobody used anything.
+- **retell** (`NoRetell`): a share handed over pays what the world owes, and the server's book takes that into account: a world never
+  owes more than is out by its own count. The server knows both, so no message is needed.
+- **past** (`NoPast`): a save without a balance is from before the pile, or an older version wrote it over one that had it. Counting
+  the second from nothing loses the share. So the changes since that save go in as for any, and then the session's count becomes that
+  world's own; nothing is taken or given for the difference.
+
+Two rules of the code this model does not need: leaving live changes out while a world waits for its answer (`NoSkip` passes: a
+change done early is in both counts), and handing a share over only after the host's game took it out (`NoAck` passes: the host's
+count puts the chest right later). The code keeps both: views need the first, and the second is what makes a share what was really
+there (**ack**).
+
+**`PileReplay.tla`** asks what may leave the log as the host's game replays it over an old save's chest. A friend's latest entries, back to
+where stash and share come to nothing, may go (`Kept`), if
+
+- **untaken** (`NoUntaken`): nothing of that item was taken out of the container meanwhile, by whom ever. Else the replay finds the
+  chest short for that take, and the taker loses what they have. A share used and paid back does it.
+- **net** (`NoNet`): the save keeps its count, and the difference is done. A save from the middle of the round has the stash in its
+  chest, and the entry that takes it out is gone.
+
+So what stays in the log of the pile is at most a few entries for each ordinary take or put, which stay as well.
+
+Not covered: everything at once. `PileBalance`'s cases take its features in pairs (two friends with loads by both, by one and the host,
+with a link that fails, with a switch, with an older version's save); models.txt says what each leaves out. An entry is not left out in
+`PileBalance`, nor a view, a take undone by a load, or a shortfall (`SharedStorage.tla` has those, with every entry kept). An older
+version's save made in the middle of a round that has since left the log keeps the count of nothing: its share is not given back.
+A test plays all of it at random against the real server and book ("two friends and the host save, load, take, put and leave at any
+moment", `tests/StoragePileGameTests.cpp`).
 
 ## BuiltGift: what is modelled
 

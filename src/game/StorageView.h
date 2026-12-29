@@ -1195,9 +1195,8 @@ namespace StorageView
 		void OnCaughtUp(std::uint32_t a_asked, std::uint32_t a_ours, std::uint32_t a_next, bool a_waiting)
 		{
 			if (auto settle = side.CaughtUp(a_asked, a_ours, a_next, a_waiting)) {
-				settle->debts = stash.Debts(settle->lacksFrom, a_next);
+				settle->debts = stash.Debts();
 				engine.Send(Protocol::Encode(*settle));
-				BackToStash(stash.NeverNumbered());
 			}
 		}
 
@@ -1293,19 +1292,22 @@ namespace StorageView
 			const auto& change = a_change.change;
 			const bool  ours = !side.Host() && ourId && ourId(mark->playerId);
 			const PileStash::Stack stack{ change.container, change.item, mark->count };
+			const PileStash::Key   key{ change.container, change.item };
 			if (mark->kind == Protocol::PileKind::kGive) {
-				if (ours && stack.count > 0) {
-					stash.Done({ a_change.index, stack });
-					ChangeStash(stack.container, stack.item, stack.count);
-					++counts.sharesBack;
+				if (ours) {
+					FromPile(key, stack.count);
 				}
 				return true;
+			}
+			if (side.Host()) {
+				stash.In(key, mark->kind == Protocol::PileKind::kMerge ? stack.count : -stack.count);
+				return false;
 			}
 			if (mark->kind != Protocol::PileKind::kMerge || !ours) {
 				return elsewhere;
 			}
 			if (stash.Answered(stack)) {
-				stash.Done({ a_change.index, { stack.container, stack.item, -stack.count } });
+				stash.In(key, stack.count);
 				// The contents we show were made after it was numbered: they had it, and it was on its way on top of them.
 				if (const auto from = side.ViewFrom(stack.container); from && *from != NOT_YET && a_change.index < *from) {
 					engine.ChangeCopy(stack.container, stack.item, -static_cast<std::int64_t>(stack.count));
@@ -1313,25 +1315,39 @@ namespace StorageView
 				return true;
 			}
 			// Put in by a world we no longer have: this one has the stash still, as far as its save goes back. It goes, here too.
-			const auto gone = -ChangeStash(stack.container, stack.item, -static_cast<std::int64_t>(stack.count));
-			stash.Done({ a_change.index, { stack.container, stack.item, -static_cast<std::int32_t>(gone) } });
-			stash.Owe(a_change.index, stack.count - static_cast<std::int32_t>(gone));
-			counts.owed += stack.count - gone;
-			++counts.stashAgain;
+			IntoPile(key, stack.count);
 			return !side.Shows(stack.container);
 		}
 
-		// The host's game: whether a change takes a share out of the pile (LootSync::World::PileBack).
-		[[nodiscard]] bool PileBack(std::uint32_t a_index) const { return side.Host() && stash.IsBack(a_index); }
-
-		// The session's log goes on from a_next without what we have from there on: no pile has our stash of then, and no share
-		// was handed out.
-		void Rewound(std::uint32_t a_next)
+		// The session's counts of what the pile's changes did, after a world state: ours does what differs. In the host's game that is
+		// done to the containers: the caller puts it in (LootSync::Loot::Correct), as what is returned says.
+		std::vector<PileStash::Stack> OnTotals(const Protocol::PileTotals& a_totals)
 		{
-			for (const auto& undo : stash.Rewound(a_next)) {
-				ChangeStash(undo.container, undo.item, undo.count);
+			if (a_totals.last) {
+				BackToStash(stash.NeverNumbered());  // (what was sent before we asked: numbered, it is in the counts)
 			}
+			auto differs = stash.Totals(a_totals);
+			for (const auto& stack : differs) {
+				const PileStash::Key key{ stack.container, stack.item };
+				if (side.Host()) {
+					stash.In(key, stack.count);
+				} else if (stack.count > 0) {
+					IntoPile(key, stack.count);
+				} else {
+					FromPile(key, -stack.count);
+				}
+			}
+			if (!side.Host()) {
+				differs.clear();
+			}
+			return differs;
 		}
+
+		// The host's game: whether a change takes a share out of the pile (LootSync::World::PileBack).
+		[[nodiscard]] bool PileBack(std::uint32_t a_index) const { return side.Host() && (a_index == Protocol::NO_CHANGE || stash.IsBack(a_index)); }
+
+		// The session's log goes on from a_next without what we have from there on.
+		void Rewound(std::uint32_t a_next) { stash.Rewound(a_next); }
 
 		// The host's game, each frame: how far the session's changes are in our world, when that is more than we said.
 		void TellDone(const Protocol::PileDone& a_done)
@@ -1649,6 +1665,31 @@ namespace StorageView
 				aside.erase(a_item);
 			}
 			return done;
+		}
+
+		// a_count of our stash is in the pile, and our world has it still: it goes. What it lacks of it, it owes.
+		void IntoPile(const PileStash::Key& a_key, std::int64_t a_count)
+		{
+			const auto gone = -ChangeStash(a_key.first, a_key.second, -a_count);
+			stash.In(a_key, a_count);
+			stash.Owe(a_key, a_count - gone);
+			counts.owed += a_count - gone;
+			++counts.stashAgain;
+		}
+
+		// a_count came back from the pile: what our world owes of it first, the rest is our stash.
+		void FromPile(const PileStash::Key& a_key, std::int64_t a_count)
+		{
+			if (a_count <= 0) {
+				return;
+			}
+			stash.In(a_key, -a_count);
+			const auto paid = stash.Pay(a_key);
+			counts.owed -= paid;
+			if (a_count > paid) {
+				ChangeStash(a_key.first, a_key.second, a_count - paid);
+			}
+			++counts.sharesBack;
 		}
 
 		// With the rule off nothing settles what was on its way into the pile: it is our own again. What the session numbered after

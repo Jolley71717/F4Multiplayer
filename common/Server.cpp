@@ -1061,6 +1061,11 @@ void Server::Run()
 	// older file have no reporter known and go to everyone too.
 	std::unordered_set<std::uint32_t>                     hostDeaths;
 
+	// Numbers whose changes left the log (Protocol::Blank): they take no room of the session's, up to kMaxBlanks of them.
+	constexpr std::size_t kMaxBlanks = std::size_t{ 1 } << 20;
+	std::size_t           blankChanges = 0;
+	const auto            changesUsed = [&] { return containerChanges.size() - (std::min)(blankChanges, kMaxBlanks); };
+
 	// A full table stops that kind of sharing for everyone (until the session file goes), so the log says
 	// when one gets near, once at 80% and once full.
 	std::array<bool, kTables> nearFullLogged{};
@@ -1118,6 +1123,7 @@ void Server::Run()
 			}
 			containerChanges = saved->containerChanges;
 			changesReadBack = containerChanges.size();
+			blankChanges = static_cast<std::size_t>(std::ranges::count_if(containerChanges, Protocol::IsBlank));
 			containersAuthored.clear();
 			builtHolders.clear();
 			builtStock.Rebuild(containerChanges);
@@ -1243,7 +1249,7 @@ void Server::Run()
 			// The pile's book, whatever the rule, as the owners: with it off what is a friend's goes back to them (pileWork).
 			if (saved->HasPile()) {
 				const auto keeper = std::ranges::find_if(saved->storageOwners, [](const Protocol::StorageOwner& a_owner) { return a_owner.ownerId != 0; });
-				pile.Restore(keeper != saved->storageOwners.end() ? keeper->ownerId : 0, saved->pileMarks, saved->pile, saved->pileRecords);
+				pile.Restore(keeper != saved->storageOwners.end() ? keeper->ownerId : 0, saved->pileMarks, saved->pile, saved->pileRecords, containerChanges);
 				for (const auto& record : saved->pileRecords) {
 					storage.RestoreShort({ record.index, record.shortPlayer, record.shortCount });
 				}
@@ -1271,7 +1277,7 @@ void Server::Run()
 			noteFill(kRefStates, refStates.size());
 			noteFill(kTraps, traps.size());
 			noteFill(kQuestStages, questStages.size());
-			noteFill(kContainers, containerChanges.size());
+			noteFill(kContainers, changesUsed());
 			noteFill(kDestructions, destructions.size());
 		}
 	}
@@ -1494,6 +1500,7 @@ void Server::Run()
 		healable.clear();
 		hostDeaths.clear();
 		containerChanges.clear();
+		blankChanges = 0;
 		changesReadBack.reset();
 		containersAuthored.clear();
 		builtHolders.clear();
@@ -2083,6 +2090,16 @@ void Server::Run()
 			send(a_to, Protocol::Encode(world), true);
 			offset += Protocol::WORLD_STATE_CHUNK;
 		} while (offset < longest);
+		// ... and what the pile's did in all: their world, whatever save it is of, does what differs (Protocol::PileTotals).
+		if (receiver != players.end()) {
+			const auto totals = pile.Totals(receiver->second.id, receiver->second.local);
+			Protocol::ForEachChunk(totals, Protocol::MAX_PILE_TOTALS, [&](auto a_begin, auto a_end, bool a_last) {
+				send(a_to, Protocol::Encode(Protocol::PileTotals{ a_last, { a_begin, a_end } }), true);
+			});
+			if (totals.empty()) {
+				send(a_to, Protocol::Encode(Protocol::PileTotals{}), true);
+			}
+		}
 		// What the pieces machines moved things in hold: the changes above don't add up to it (BuiltStock). To their builder's
 		// game too, which finds out whether its own piece holds less (LootSync's Overtold).
 		if (receiver != players.end()) {
@@ -2390,9 +2407,9 @@ void Server::Run()
 	const auto pileOn = [&] { return options.storagePile && options.rules.sharedStorage; };
 	// The book is told how much of the session's log is used before it judges whether something fits: the pile may use a third
 	// of it, every share's way back included, and ordinary loot always keeps the rest.
-	const auto pileLog = [&] { pile.SetLog(containerChanges.size(), maxWorldEntries, maxWorldEntries / 3); };
+	const auto pileLog = [&] { pile.SetLog(changesUsed(), maxWorldEntries, maxWorldEntries / 3); };
 	// The log has no room for a_more changes, what the shares need to come back aside.
-	const auto logFull = [&](std::size_t a_more = 1) { return containerChanges.size() + pile.Reserved() + a_more > maxWorldEntries; };
+	const auto logFull = [&](std::size_t a_more = 1) { return changesUsed() + pile.Reserved() + a_more > maxWorldEntries; };
 	// What a container holds of an item, while the book of storage knows.
 	const auto heldNow = [&](std::uint32_t a_container, std::uint32_t a_item) {
 		return storage.Fresh(a_container) ? std::optional{ storage.Held(a_container, a_item) } : std::nullopt;
@@ -2423,9 +2440,25 @@ void Server::Run()
 		if (a_change.count != 0) {
 			storage.Numbered(containerChanges.back());
 		}
-		noteFill(kContainers, containerChanges.size());
+		noteFill(kContainers, changesUsed());
 		touched();
 		return index;
+	};
+
+	// The book found that a player's world owes the pile more or less of an item (StoragePile::Book::Debt): the true copy follows,
+	// and what nobody can pay for is logged, never taken from another player's share. sendNumbered tells the games.
+	const auto pileDebt = [&](std::uint32_t a_player, std::uint32_t a_container, std::uint32_t a_item, std::int32_t a_count, std::int64_t a_unpaid) {
+		if (a_unpaid != 0) {
+			pileUnpaid += a_unpaid;
+			touched();
+			log(std::format("server: player {}'s world owes storage {:08X} {} of {:08X}, which their loaded save has again; {} of them {}", a_player, a_container,
+				pile.Owes(a_player, a_container, a_item), a_item, std::abs(a_unpaid), a_unpaid > 0 ? "are not theirs or nobody's there and can't be taken back" : "that nobody could pay for are paid now"));
+		}
+		if (a_count != 0) {
+			const Protocol::ContainerChange change{ a_container, a_item, a_count };
+			numberByNobody(change);
+			pile.Fitted(change, heldNow(a_container, a_item));
+		}
 	};
 
 	// The connection of the welcomed player a_id, or 0.
@@ -4256,7 +4289,7 @@ void Server::Run()
 			pileLog();
 			pile.Moved(a_player.id, *change, index, heldNow(change->container, change->item));
 		}
-		noteFill(kContainers, containerChanges.size());
+		noteFill(kContainers, changesUsed());
 		touched();
 		if (built) {
 			builtHolders.insert({ change->builder, change->container });  // a scrap of the piece empties it (handleWorkshopItem)
@@ -4314,7 +4347,7 @@ void Server::Run()
 		const auto numbered = static_cast<std::uint32_t>(containerChanges.size());
 		containerChanges.push_back({ numbered, 0, { a_key.second, Protocol::CONTAINER_EMPTIED, -1, a_key.first } });
 		builtStock.Numbered(containerChanges.back().change);
-		noteFill(kContainers, containerChanges.size());
+		noteFill(kContainers, changesUsed());
 		touched();
 		for (const auto& [key, other] : players) {
 			if (other.welcomed && !other.worldStateOwed && other.waitingHello.empty()) {
@@ -4393,7 +4426,7 @@ void Server::Run()
 				const auto numbered = static_cast<std::uint32_t>(containerChanges.size());
 				containerChanges.push_back({ numbered, 0, change });
 				storage.Numbered(containerChanges.back());
-				noteFill(kContainers, containerChanges.size());
+				noteFill(kContainers, changesUsed());
 				touched();
 				unput += static_cast<std::size_t>(-static_cast<std::int64_t>(change.count));
 				const auto packet = Protocol::Encode(containerChanges.back());
@@ -4640,12 +4673,16 @@ void Server::Run()
 		for (const auto& [index, has] : work) {
 			planned += storage.Settle(a_player.id, index, has, containerChanges, false) ? 1 : 0;
 		}
-		// What of their stash, put in since the save they loaded, that world could not give again (StoragePile::Book::Debt).
-		std::map<std::uint32_t, std::int32_t> debts;
-		for (const auto index : pile.MergesOf(a_player.id, from, to)) {
-			const auto told = std::ranges::find(settle->debts, index, &Protocol::StorageSettle::Debt::index);
-			debts[index] = told != settle->debts.end() ? told->count : 0;
-			planned += pile.DebtDiffers(a_player.id, index, debts[index]) ? 1 : 0;
+		// What their world owes the one pile of the stash it has in there (StoragePile::Book::Debt).
+		std::map<StoragePile::Book::Key, std::int32_t> debts;
+		for (const auto& key : pile.DebtsOf(a_player.id)) {
+			debts[key] = 0;
+		}
+		for (const auto& told : settle->debts) {
+			debts[{ told.container, told.item }] = told.count;
+		}
+		for (const auto& [key, owed] : debts) {
+			planned += pile.DebtDiffers(a_player.id, key.first, key.second, owed) ? 1 : 0;
 		}
 		const bool shared = a_player.local || planned == 0 ||
 		                    (containersAuthored[a_player.id] + planned <= options.maxContainerChangesPerPlayer &&
@@ -4694,23 +4731,13 @@ void Server::Run()
 			++(has ? redone : undone);
 			sendNumbered(numbered);
 		}
-		for (const auto& [index, owed] : debts) {
+		const auto firstDebt = containerChanges.size();
+		for (const auto& [key, owed] : debts) {
 			std::int64_t unpaid = 0;
-			const auto   count = pile.Debt(a_player.id, index, owed, containerChanges, unpaid);
-			if (unpaid != 0) {
-				pileUnpaid += unpaid;
-				touched();
-				log(std::format("server: player {}'s loaded world lacks {} of the {:08X} they put into storage {:08X} (change #{}); {} of them were used by others and can't be taken back",
-					a_player.id, owed, containerChanges[index].change.item, containerChanges[index].change.container, index, unpaid));
-			}
-			if (count != 0) {
-				const auto& merge = containerChanges[index].change;
-				const auto  change = Protocol::ContainerChange{ merge.container, merge.item, count };
-				const auto  numbered = numberByNobody(change);
-				pile.Fitted(change, heldNow(change.container, change.item));
-				sendNumbered(numbered);
-			}
+			const auto   count = pile.Debt(a_player.id, key.first, key.second, owed, unpaid);
+			pileDebt(a_player.id, key.first, key.second, count, unpaid);
 		}
+		sendNumbered(firstDebt);
 		if (shortfalls > kShortfallLinesPerSettle) {
 			log(std::format("server: and {} more of player {}'s moves found storage holding less than they needed to take out", shortfalls - kShortfallLinesPerSettle,
 				a_player.id));
@@ -4770,6 +4797,12 @@ void Server::Run()
 				const Protocol::ContainerChange change{ report->container, stack.item, stack.count };
 				const auto                      index = numberByNobody(change);
 				pile.Merged(index, a_player.id, change, heldNow(change.container, change.item));
+				// What their world owed and nobody could pay for comes out of it first.
+				if (pile.Owes(a_player.id, change.container, change.item) != 0 && !logFull()) {
+					std::int64_t unpaid = 0;
+					const auto   paid = pile.Debt(a_player.id, change.container, change.item, unpaid);
+					pileDebt(a_player.id, change.container, change.item, paid, unpaid);
+				}
 				++pileMerged;
 			}
 			if (containerChanges.size() != first) {
@@ -4809,14 +4842,25 @@ void Server::Run()
 		pileDone = done->before;
 		pileWaiting = done->waiting;
 		const auto first = containerChanges.size();
-		for (const auto& share : pile.Done(pileDone, containerChanges, pileWaiting)) {
+		const auto shares = pile.Done(pileDone, containerChanges, pileWaiting);
+		for (const auto& share : shares) {
 			// (Its place in the log was kept: StoragePile::Book::Reserved.)
 			pile.Given(numberByNobody({ share.container, share.item, 0 }), share);
 			++pileGiven;
+			std::int64_t unpaid = 0;  // their world pays what it owes with it first
+			const auto   back = pile.Debt(share.player, share.container, share.item, unpaid);
+			pileDebt(share.player, share.container, share.item, back, unpaid);
 		}
 		if (containerChanges.size() != first) {
 			saveRequested = true;
 			sendNumbered(first);
+		}
+		// Once told, a round that came to nothing leaves the log.
+		for (const auto& share : shares) {
+			for (const auto index : pile.Folded(share, containerChanges)) {
+				containerChanges[index] = Protocol::Blank(index);
+				++blankChanges;
+			}
 		}
 		touched();
 	};
@@ -4859,7 +4903,7 @@ void Server::Run()
 		const auto out = [&](const std::vector<StoragePile::Book::Share>& a_shares) {
 			for (const auto& share : a_shares) {
 				// (With the rule off nobody lists the container: what the host's world lacks of it, it says.)
-				if (!hostHere || containerChanges.size() >= maxWorldEntries || (options.rules.sharedStorage && !storage.Fresh(share.container))) {
+				if (!hostHere || changesUsed() >= maxWorldEntries || (options.rules.sharedStorage && !storage.Fresh(share.container))) {
 					continue;
 				}
 				const Protocol::ContainerChange change{ share.container, share.item, -static_cast<std::int32_t>((std::min<std::int64_t>)(share.count, Protocol::MAX_ITEM_COUNT)) };

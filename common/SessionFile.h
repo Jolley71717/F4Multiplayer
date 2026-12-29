@@ -547,14 +547,15 @@ namespace SessionFile
 		const auto                                all = [&](const std::vector<Protocol::PileShare>& a_shares) { return std::ranges::all_of(a_shares, known, &Protocol::PileShare::playerId); };
 		std::map<std::uint32_t, Protocol::PileKind> kinds;
 		for (const auto& mark : a_snapshot.pileMarks) {
-			if (mark.index >= changes || !known(mark.playerId) || (!kinds.empty() && mark.index <= kinds.rbegin()->first)) {
+			if (mark.index >= changes || Protocol::IsBlank(a_snapshot.containerChanges[mark.index]) || !known(mark.playerId) || (!kinds.empty() && mark.index <= kinds.rbegin()->first)) {
 				return false;
 			}
 			kinds.emplace_hint(kinds.end(), mark.index, mark.kind);
 		}
 		std::set<std::pair<std::uint32_t, std::uint32_t>> items;
 		for (const auto& entry : a_snapshot.pile) {
-			if (!items.insert({ entry.container, entry.item }).second || !all(entry.shares) ||
+			if (!items.insert({ entry.container, entry.item }).second || !all(entry.shares) || !all(entry.out) ||
+				!std::ranges::all_of(entry.debts, [&](const Protocol::PileEntry::Debt& a_debt) { return known(a_debt.playerId) && all(a_debt.paid); }) ||
 				!std::ranges::all_of(entry.owes, [&](const Protocol::PileEntry::Owes& a_owes) { return known(a_owes.playerId) && known(a_owes.whose); })) {
 				return false;
 			}
@@ -563,8 +564,7 @@ namespace SessionFile
 		for (const auto& record : a_snapshot.pileRecords) {
 			const auto kind = kinds.find(record.index);
 			if (record.index >= changes || record.index <= last || !known(record.shortPlayer) || !all(record.from) || !all(record.paid) ||
-				((record.flags & Protocol::PileRecord::kPending) != 0 && (kind == kinds.end() || kind->second != Protocol::PileKind::kBack)) ||
-				(record.debtWant != 0 && (kind == kinds.end() || kind->second != Protocol::PileKind::kMerge))) {
+				((record.flags & Protocol::PileRecord::kPending) != 0 && (kind == kinds.end() || kind->second != Protocol::PileKind::kBack))) {
 				return false;
 			}
 			last = record.index;

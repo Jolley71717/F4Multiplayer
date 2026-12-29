@@ -118,15 +118,29 @@ namespace
 			book.TakeUndone(take.playerId, a_index, take.change, -take.change.count);
 			book.Fitted(log.back().change, Held(take.change.item));
 		}
-		std::pair<std::int32_t, std::int64_t> Debt(std::uint32_t a_player, std::uint32_t a_index, std::int32_t a_lacking)
+		std::pair<std::int32_t, std::int64_t> Debt(std::uint32_t a_player, std::int32_t a_owed, std::uint32_t a_item = STIMPAK)
 		{
 			std::int64_t unpaid = 0;
-			const auto   count = book.Debt(a_player, a_index, a_lacking, log, unpaid);
+			const auto   count = book.Debt(a_player, CHEST, a_item, a_owed, unpaid);
 			if (count != 0) {
-				Number(0, log[a_index].change.item, count);
+				Number(0, a_item, count);
 				book.Fitted(log.back().change, Held(log.back().change.item));
 			}
 			return { count, unpaid };
+		}
+
+		// Every share out that the host's game has done is handed over, and what may leave the log does. How many numbers did.
+		std::size_t HandOver(std::uint32_t a_item = STIMPAK)
+		{
+			std::size_t blanked = 0;
+			for (const auto& share : book.Done(static_cast<std::uint32_t>(log.size()), log)) {
+				book.Given(Number(0, a_item, 0), share);
+				for (const auto index : book.Folded(share, log)) {
+					log[index] = Protocol::Blank(index);
+					++blanked;
+				}
+			}
+			return blanked;
 		}
 
 		Shares At(std::uint32_t a_item = STIMPAK) const { return book.SharesAt(CHEST, a_item); }
@@ -149,11 +163,12 @@ TEST("storage pile: what the host's chest held is the host's share if they have 
 TEST("storage pile: rule once: a world that has the merge done again leaves the pile as it is")
 {
 	Pile pile;
-	const auto merge = pile.Merge(FRIEND, 3);
-	CHECK((pile.book.MergesOf(FRIEND, 0, 9) == std::vector<std::uint32_t>{ merge }));
-	CHECK(pile.book.MergesOf(OTHER, 0, 9).empty());
-	CHECK(!pile.book.DebtDiffers(FRIEND, merge, 0));
-	CHECK((pile.Debt(FRIEND, merge, 0) == std::pair<std::int32_t, std::int64_t>{ 0, 0 }));
+	pile.Merge(FRIEND, 3);
+	CHECK((pile.book.Totals(FRIEND, false) == std::vector<Protocol::PileTotals::Entry>{ { CHEST, STIMPAK, 3 } }));
+	CHECK((pile.book.Totals(HOST, true) == std::vector<Protocol::PileTotals::Entry>{ { CHEST, STIMPAK, 3 } }));
+	CHECK(pile.book.Totals(OTHER, false).empty());
+	CHECK(!pile.book.DebtDiffers(FRIEND, CHEST, STIMPAK, 0));
+	CHECK((pile.Debt(FRIEND, 0) == std::pair<std::int32_t, std::int64_t>{ 0, 0 }));
 	CHECK((pile.At() == Shares{ { FRIEND, 3 } }));
 	CHECK(pile.log.size() == 1);
 }
@@ -161,22 +176,140 @@ TEST("storage pile: rule once: a world that has the merge done again leaves the 
 TEST("storage pile: rule rest: what a loaded world can't give again is undone once, and done again when a later save can")
 {
 	Pile pile;
-	const auto merge = pile.Merge(FRIEND, 3);
-	CHECK((pile.Debt(FRIEND, merge, 2) == std::pair<std::int32_t, std::int64_t>{ -2, 0 }));
+	using Paid = std::pair<std::int32_t, std::int64_t>;
+	pile.Merge(FRIEND, 3);
+	CHECK((pile.Debt(FRIEND, 2) == Paid{ -2, 0 }));
 	CHECK((pile.At() == Shares{ { FRIEND, 1 } }));
-	CHECK((pile.Debt(FRIEND, merge, 2) == std::pair<std::int32_t, std::int64_t>{ 0, 0 }));  // the same save again: nothing more
-	CHECK((pile.Debt(FRIEND, merge, 1) == std::pair<std::int32_t, std::int64_t>{ 1, 0 }));
-	CHECK((pile.Debt(FRIEND, merge, 0) == std::pair<std::int32_t, std::int64_t>{ 1, 0 }));
+	CHECK((pile.Debt(FRIEND, 2) == Paid{ 0, 0 }));  // the same save again: nothing more
+	CHECK((pile.Debt(FRIEND, 1) == Paid{ 1, 0 }));
+	CHECK((pile.Debt(FRIEND, 0) == Paid{ 1, 0 }));
 	CHECK((pile.At() == Shares{ { FRIEND, 3 } }));
 	// Somebody used them: what nobody has a share to pay for is written off, and said.
 	pile.Move(OTHER, -3);
-	CHECK((pile.Debt(FRIEND, merge, 2) == std::pair<std::int32_t, std::int64_t>{ 0, 2 }));
-	CHECK((pile.Debt(FRIEND, merge, 0) == std::pair<std::int32_t, std::int64_t>{ 0, -2 }));
-	// Never more than the merge was.
+	CHECK((pile.Debt(FRIEND, 2) == Paid{ 0, 2 }));
+	CHECK((pile.Debt(FRIEND, 0) == Paid{ 0, -2 }));
+	// Never more than is out by that world's count.
 	Pile most;
-	const auto one = most.Merge(FRIEND, 1);
-	CHECK((most.Debt(FRIEND, one, 50) == std::pair<std::int32_t, std::int64_t>{ -1, 0 }));
+	most.Merge(FRIEND, 1);
+	CHECK((most.Debt(FRIEND, 50) == Paid{ -1, 0 }));
 	CHECK(most.At().empty());
+	CHECK((most.Debt(OTHER, 50) == Paid{ 0, 0 }));
+}
+
+TEST("storage pile: rule ownpays: what a loaded world owes comes from its own player's share, then nobody's, never from another's")
+{
+	using Paid = std::pair<std::int32_t, std::int64_t>;
+	Pile pile{ { { STIMPAK, 1 } }, false };
+	pile.Merge(FRIEND, 4);
+	pile.Merge(OTHER, 9);
+	pile.Move(OTHER, -4);  // nobody's one, then three of their own
+	pile.Out(FRIEND, 3);
+	CHECK((pile.At() == Shares{ { FRIEND, 1 }, { OTHER, 6 } }));
+	CHECK((pile.Debt(FRIEND, 4) == Paid{ -1, 3 }));  // and three are noted
+	CHECK((pile.At() == Shares{ { OTHER, 6 } }));
+	CHECK(pile.Held(STIMPAK) == 6);
+	Pile nobodys{ { { STIMPAK, 2 } }, false };
+	nobodys.Merge(FRIEND, 1);
+	nobodys.Merge(OTHER, 1);
+	nobodys.Merge(FRIEND, 1);
+	nobodys.Out(FRIEND, 1);
+	CHECK((nobodys.Debt(FRIEND, 2) == Paid{ -2, 0 }));
+	CHECK((nobodys.At() == Shares{ { StoragePile::NOBODY, 1 }, { OTHER, 1 } }));
+	CHECK((nobodys.Debt(FRIEND, 0) == Paid{ 2, 0 }));
+	CHECK((nobodys.At() == Shares{ { StoragePile::NOBODY, 2 }, { FRIEND, 1 }, { OTHER, 1 } }));
+}
+
+TEST("storage pile: rule later: what nobody could pay for is paid by that player's own next stash")
+{
+	Pile pile;
+	pile.Merge(FRIEND, 3);
+	pile.Move(OTHER, -3);
+	CHECK(pile.Debt(FRIEND, 2).second == 2);
+	pile.Merge(FRIEND, 5);
+	std::int64_t unpaid = 0;
+	CHECK(pile.book.Debt(FRIEND, CHEST, STIMPAK, unpaid) == -2);
+	CHECK(unpaid == -2);
+	CHECK((pile.At() == Shares{ { FRIEND, 3 } }));
+	CHECK(pile.book.Debt(FRIEND, CHEST, STIMPAK, unpaid) == 0);  // once
+	CHECK(unpaid == 0);
+}
+
+TEST("storage pile: rule retell: a world owes less as its share is handed over, and the book knows it")
+{
+	Pile pile;
+	pile.Merge(FRIEND, 3);
+	pile.Out(FRIEND, 3);
+	CHECK(pile.Debt(FRIEND, 2).second == 2);  // on its way back already
+	pile.HandOver();
+	std::int64_t unpaid = 0;
+	CHECK(pile.book.Debt(FRIEND, CHEST, STIMPAK, unpaid) == 0);
+	CHECK(unpaid == -2);
+	CHECK(pile.book.Owes(FRIEND, CHEST, STIMPAK) == 0);
+}
+
+TEST("storage pile: a round that came to nothing leaves the log, and every world's count stays")
+{
+	Pile pile;
+	pile.Merge(FRIEND, 3);
+	pile.Merge(OTHER, 2);
+	pile.Merge(FRIEND, 1);
+	pile.Out(FRIEND, 4);
+	CHECK(pile.HandOver() == 4);  // two stashes, the way out, the give; the other's stays
+	CHECK(pile.book.Marks().size() == 1);
+	CHECK(pile.book.Totals(FRIEND, false).empty());
+	CHECK((pile.book.Totals(OTHER, false) == std::vector<Protocol::PileTotals::Entry>{ { CHEST, STIMPAK, 2 } }));
+	CHECK((pile.book.Totals(HOST, true) == std::vector<Protocol::PileTotals::Entry>{ { CHEST, STIMPAK, 2 } }));
+	// A friend's own put is their share as well: that round never comes to nothing, the one after it does.
+	Pile puts;
+	puts.Merge(FRIEND, 3);
+	puts.Move(FRIEND, 2);
+	puts.Out(FRIEND, 5);
+	CHECK(puts.HandOver() == 0);
+	CHECK((puts.book.Totals(FRIEND, false) == std::vector<Protocol::PileTotals::Entry>{ { CHEST, STIMPAK, -2 } }));
+	puts.Merge(FRIEND, 5);
+	puts.Out(FRIEND, 5);
+	CHECK(puts.HandOver() == 3);
+	CHECK((puts.book.Totals(FRIEND, false) == std::vector<Protocol::PileTotals::Entry>{ { CHEST, STIMPAK, -2 } }));
+}
+
+TEST("storage pile: rule untaken: a round stays in the log if anything of the item was taken out meanwhile")
+{
+	Pile pile;
+	pile.Merge(FRIEND, 1);
+	pile.Move(OTHER, -1);
+	pile.Move(OTHER, 1);  // given back: the friend's again
+	CHECK((pile.At() == Shares{ { FRIEND, 1 } }));
+	pile.Out(FRIEND, 1);
+	CHECK(pile.HandOver() == 0);  // without the stash, a host's replay would find the chest short for that take
+	CHECK(pile.book.Marks().size() == 3);
+	// Taken before the round, or of another item: nothing to it.
+	pile.Merge(FRIEND, 1);
+	pile.Merge(OTHER, 2, WATER);
+	pile.Move(OTHER, -1, WATER);
+	pile.Out(FRIEND, 1);
+	CHECK(pile.HandOver() == 3);
+}
+
+TEST("storage pile: numbers that left the log go as one in a world state, and stay numbers")
+{
+	Protocol::WorldState world;
+	world.containerFirstIndex = 7;
+	for (std::uint32_t i = 0; i < 4000; ++i) {
+		world.containerChanges.push_back(i == 0 || i == 2000 ? Protocol::IndexedContainerChange{ 7 + i, 2, { CHEST, WATER, 1 } } : Protocol::Blank(7 + i));
+	}
+	const auto bytes = Protocol::Encode(world);
+	CHECK(bytes.size() < 200);
+	const auto back = Protocol::DecodeWorldState(bytes);
+	REQUIRE(back);
+	CHECK(back->containerChanges == world.containerChanges);
+	world.containerChanges.assign(3, Protocol::Blank(0));
+	auto       more = Protocol::Encode(world);
+	const auto said = std::ranges::search(more, std::vector<std::uint8_t>{ 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0 });
+	REQUIRE(!said.empty());
+	*(said.end() - 4) = 4;  // a run past the changes there are
+	CHECK(!Protocol::DecodeWorldState(more));
+	*(said.end() - 4) = 0;
+	CHECK(!Protocol::DecodeWorldState(more));
 }
 
 TEST("storage pile: rule ack: a share is handed out only after the host's game took it out, and only as much as was there")
@@ -369,21 +502,25 @@ TEST("storage pile: rule pendingkept: shares, what is owed and what is out and n
 {
 	Pile pile{ { { STIMPAK, 1 } }, true };
 	pile.Merge(FRIEND, 3);
-	const auto merge = pile.Merge(OTHER, 4, WATER);
+	pile.Merge(OTHER, 4, WATER);
 	const auto take = pile.Move(OTHER, -3);
-	pile.Debt(OTHER, merge, 1);
+	pile.Debt(OTHER, 1, WATER);
 	const auto back = pile.Out(FRIEND, 1);
 	std::vector<Protocol::PileRecord> records;
 	for (const auto& [index, record] : pile.book.Records()) {
 		records.push_back(record);
 	}
 	StoragePile::Book book;
-	book.Restore(HOST, pile.book.Marks(), pile.book.Entries(), records);
+	book.Restore(HOST, pile.book.Marks(), pile.book.Entries(), records, pile.log);
 	CHECK(book.Marks() == pile.book.Marks());
 	CHECK(book.Entries() == pile.book.Entries());
 	CHECK(book.Records() == pile.book.Records());
 	CHECK(book.Reserved() == pile.book.Reserved());
 	CHECK(book.Pending(FRIEND, CHEST, pile.log) == 1);
+	CHECK(book.Owes(OTHER, CHEST, WATER) == 1);
+	for (const auto player : { FRIEND, OTHER, HOST }) {
+		CHECK(book.Totals(player, player == HOST) == pile.book.Totals(player, player == HOST));
+	}
 	const auto out = book.Done(back + 1, pile.log);
 	REQUIRE(out.size() == 1);
 	CHECK((out[0] == StoragePile::Book::Share{ CHEST, STIMPAK, FRIEND, 1 }));
@@ -452,12 +589,16 @@ TEST("storage pile: the shares always add up to what the chest holds, whatever i
 				break;
 			case 3:
 				if (player != HOST) {
-					merges.push_back(pile.Merge(player, n));
+					pile.Merge(player, n);
+					merges.push_back(player);
 				}
 				break;
 			case 4:
 				for (const auto& share : pile.book.SharesOf(player)) {
 					pile.Out(share.player, static_cast<std::int32_t>(share.count));
+				}
+				if (next(2) == 0) {
+					pile.HandOver();
 				}
 				break;
 			case 5:
@@ -474,8 +615,7 @@ TEST("storage pile: the shares always add up to what the chest holds, whatever i
 				break;
 			case 7:
 				if (!merges.empty()) {
-					const auto merge = merges[next(static_cast<std::uint32_t>(merges.size()))];
-					pile.Debt(pile.book.MarkOf(merge)->playerId, merge, static_cast<std::int32_t>(next(5)));
+					pile.Debt(merges[next(static_cast<std::uint32_t>(merges.size()))], static_cast<std::int32_t>(next(5)));
 				}
 				break;
 			default:
@@ -528,7 +668,7 @@ namespace
 		snapshot.containerChanges.push_back({ 1, 0, { CHEST, WATER, 3 } });
 		snapshot.containerChanges.push_back({ 2, 0, { CHEST, WATER, -1 } });
 		snapshot.pileMarks = { { 1, Protocol::PileKind::kMerge, FRIEND, 3 }, { 2, Protocol::PileKind::kBack, OTHER, 1 } };
-		snapshot.pile = { { CHEST, 0, WATER, { { FRIEND, 2 } }, { { OTHER, FRIEND, 1 } } } };
+		snapshot.pile = { { .container = CHEST, .item = WATER, .shares = { { FRIEND, 2 } }, .owes = { { OTHER, FRIEND, 1 } }, .out = { { FRIEND, 3 } }, .in = 2, .debts = { { FRIEND, 1, { { FRIEND, 1 } } } } } };
 		snapshot.pileRecords = { { .index = 2, .flags = Protocol::PileRecord::kPending } };
 		return snapshot;
 	}
@@ -585,7 +725,12 @@ TEST("storage pile: a session file whose shares can't be is refused whole")
 	CHECK(refused([](auto& a_s) { a_s.pileRecords[0].index = 3; }));
 	CHECK(refused([](auto& a_s) { a_s.pileRecords[0].index = 1; }));                                  // on its way out, though it went in
 	CHECK(refused([](auto& a_s) { a_s.pileRecords.push_back(a_s.pileRecords[0]); }));
-	CHECK(refused([](auto& a_s) { a_s.pileRecords[0].debtWant = 1; }));                               // owed for a share handed out
+	CHECK(refused([](auto& a_s) { a_s.pile[0].out[0].playerId = 4; }));
+	CHECK(refused([](auto& a_s) { a_s.pile[0].debts[0].playerId = 4; }));
+	CHECK(refused([](auto& a_s) { a_s.pile[0].debts[0].paid[0].playerId = OTHER; }));                 // another player paid
+	CHECK(refused([](auto& a_s) { a_s.pile[0].debts[0].paid[0].count = 2; }));                        // more than is owed
+	CHECK(refused([](auto& a_s) { a_s.pile[0].storage = false; }));                                   // shares where the book has none
+	CHECK(refused([](auto& a_s) { a_s.containerChanges[2] = Protocol::Blank(2); }));                  // marked, and gone from the log
 }
 
 TEST("storage pile: no file an older version would open is left beside one with shares; the session from before them is kept apart")
@@ -639,7 +784,7 @@ TEST("storage pile: the save's record keeps a stash on its way, what is owed and
 {
 	StorageRecord::Record record{ .session = 7, .unanswered = {}, .lacksFrom = 3, .lacks = { 4 }, .gaveBack = { 1 } };
 	CHECK(StorageRecord::VersionFor(record) == StorageRecord::VERSION_3);
-	record.pile = { { { CHEST, WATER, 2 } }, { { 5, 1 }, { 9, 3 } }, { { 5, { CHEST, WATER, -2 } }, { 11, { CHEST, WATER, 4 } } } };
+	record.pile = { { { CHEST, WATER, 2 } }, { { { CHEST, WATER }, { 7, 2 } }, { { CHEST, STIMPAK }, { -4, 0 } } }, true };
 	CHECK(StorageRecord::VersionFor(record) == StorageRecord::VERSION_4);
 	CHECK(!record.Empty());
 	const auto bytes = StorageRecord::Encode(record);
@@ -652,8 +797,17 @@ TEST("storage pile: the save's record keeps a stash on its way, what is owed and
 	for (std::size_t size = 0; size < bytes.size(); ++size) {
 		CHECK(!StorageRecord::Decode(StorageRecord::VERSION_4, std::span{ bytes }.first(size)));
 	}
-	record.pile.debts[0].count = -1;
+	record.pile.balances.begin()->second.owed = -1;
 	CHECK(!StorageRecord::Decode(StorageRecord::VERSION_4, StorageRecord::Encode(record)));
+	// That this world's count is nothing is kept too: a record without it has no count at all.
+	record.pile = { {}, {}, true };
+	const auto none = StorageRecord::Decode(StorageRecord::VERSION_4, StorageRecord::Encode(record));
+	REQUIRE(none);
+	CHECK(none->pile.counted);
+	record.pile = {};
+	const auto older = StorageRecord::Decode(StorageRecord::VERSION_3, StorageRecord::Encode(record));
+	REQUIRE(older);
+	CHECK(!older->pile.counted);
 }
 
 TEST("storage pile: how far the host's game is names the takes that wait there, or stops before the first that doesn't fit")

@@ -161,6 +161,7 @@ namespace LootTest
 			connected = false;
 			menu.reset();
 			a_f.fake->Drop(peer);
+			REQUIRE(a_f.fake->Settle());  // else what the server still sends the old link would come over the next one
 			a_f.fake->Take(peer);
 		}
 
@@ -285,6 +286,12 @@ namespace LootTest
 				} else if (IsType(packet, MT::kPileMarks)) {
 					if (const auto msg = Protocol::DecodePileMarks(packet)) {
 						storage.OnMarks(*msg);
+					}
+				} else if (IsType(packet, MT::kPileTotals)) {
+					if (const auto msg = Protocol::DecodePileTotals(packet)) {
+						for (const auto& stack : storage.OnTotals(*msg)) {
+							loot.Correct({ stack.container, stack.item, stack.count }, *this);
+						}
 					}
 				} else if (IsType(packet, MT::kStashRefused)) {
 					if (const auto msg = Protocol::DecodeStashRefusal(packet)) {

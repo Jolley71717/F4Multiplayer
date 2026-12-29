@@ -18,8 +18,8 @@
 // bytes each), where our lacking moves start, their number and their indices. Version 3: then the number of our takes whose
 // shortfall was given back, and their indices. A record is written in version 2 while nothing in it needs 3: a build from
 // before reads only a 2. Version 4: then the one pile's (PileStash::Kept): our stash on its way into it (their number; container, item
-// and count each), the merges our world could not give whole (their number; index and count each) and the latest merges and gives
-// done in it (their number; index, container, item and count each). Written only when there is any. (Version 1, unreleased builds: the moves alone.)
+// and count each), and what the pile's changes did in this world (their number; container and item, how many in 8 bytes, how many
+// owed). Written only once the pile did anything here: a record without it has no count (PileStash::adopt). (Version 1, unreleased builds: the moves alone.)
 namespace StorageRecord
 {
 	inline constexpr std::uint32_t VERSION_2 = 2;
@@ -40,7 +40,7 @@ namespace StorageRecord
 	};
 
 	inline constexpr std::size_t MAX_LENGTH = 12 + 12 * StorageView::MAX_IN_FLIGHT + 8 + 4 * Protocol::MAX_STORAGE_LACKING + 4 + 4 * StorageView::Side::MAX_GAVE_BACK +
-	                                          12 + 12 * StorageView::PileStash::MAX_ON_WAY + 8 * StorageView::PileStash::MAX_DEBTS + 16 * StorageView::PileStash::MAX_DONE;
+	                                          8 + 12 * StorageView::PileStash::MAX_ON_WAY + 20 * StorageView::PileStash::MAX_BALANCES;
 
 	[[nodiscard]] inline Record Of(const StorageView::Side& a_side, const StorageView::PileStash& a_stash = {})
 	{
@@ -83,15 +83,12 @@ namespace StorageRecord
 			};
 			put(static_cast<std::uint32_t>(a_record.pile.onWay.size()));
 			std::ranges::for_each(a_record.pile.onWay, stack);
-			put(static_cast<std::uint32_t>(a_record.pile.debts.size()));
-			for (const auto& debt : a_record.pile.debts) {
-				put(debt.index);
-				put(debt.count);
-			}
-			put(static_cast<std::uint32_t>(a_record.pile.did.size()));
-			for (const auto& done : a_record.pile.did) {
-				put(done.index);
-				stack(done.stack);
+			put(static_cast<std::uint32_t>(a_record.pile.balances.size()));
+			for (const auto& [key, balance] : a_record.pile.balances) {
+				put(key.first);
+				put(key.second);
+				put(balance.in);
+				put(balance.owed);
 			}
 		}
 		return out;
@@ -138,6 +135,7 @@ namespace StorageRecord
 			return std::nullopt;
 		}
 		if (a_version >= VERSION_4) {
+			record.pile.counted = true;
 			using PileStash = StorageView::PileStash;
 			const auto counted = [&](std::size_t a_most, std::size_t a_size) {
 				return get(count) && count <= a_most && a_bytes.size() >= count * a_size;
@@ -158,28 +156,20 @@ namespace StorageRecord
 				}
 				record.pile.onWay.push_back(sent);
 			}
-			if (!counted(PileStash::MAX_DEBTS, 8)) {
+			if (!counted(PileStash::MAX_BALANCES, 20)) {
 				return std::nullopt;
 			}
 			for (auto i = count; i > 0; --i) {
-				PileStash::Debt debt;
-				get(debt.index);
-				get(debt.count);
-				if (debt.count <= 0 || debt.count > Protocol::MAX_ITEM_COUNT) {
+				PileStash::Key     key;
+				PileStash::Balance balance;
+				get(key.first);
+				get(key.second);
+				get(balance.in);
+				get(balance.owed);
+				if (key.first == 0 || key.second == 0 || !Protocol::IsPileSum(balance.in) || balance.owed < 0 || balance.owed > Protocol::MAX_ITEM_COUNT ||
+					balance == PileStash::Balance{} || !record.pile.balances.emplace(key, balance).second) {
 					return std::nullopt;
 				}
-				record.pile.debts.push_back(debt);
-			}
-			if (!counted(PileStash::MAX_DONE, 16)) {
-				return std::nullopt;
-			}
-			for (auto i = count; i > 0; --i) {
-				PileStash::Did done;
-				get(done.index);
-				if (!stack(done.stack)) {
-					return std::nullopt;
-				}
-				record.pile.did.push_back(done);
 			}
 		}
 		if (!a_bytes.empty()) {

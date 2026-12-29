@@ -378,3 +378,31 @@ PileFold_Triple.cfg               PileFold       5   violates NoLoss
 PileFold_Known.cfg                PileFold       5   pass
 PileFold_KnownCopied.cfg          PileFold       5   violates NoLoss
 PileFold_Balance.cfg              PileFold       15  pass
+
+# PileBalance (README.md, "Folding"): each world's own count, with messages on their way, loads on either side and lost links. The
+# cases take the features in pairs. Not covered together: two friends with the host's loads and a lost link, a switch or an older
+# version's save; more than two loads in one run; two friends who both find things.
+PileBalance_Load.cfg              PileBalance    3   pass
+PileBalance_Host.cfg              PileBalance    2   pass
+PileBalance_Both.cfg              PileBalance    2   pass
+PileBalance_Switch.cfg            PileBalance    3   pass
+PileBalance_Old.cfg               PileBalance    2   pass
+PileBalance_Two.cfg               PileBalance    2   pass
+PileBalance_TwoFound.cfg          PileBalance    2   pass
+PileBalance_TwoBoth.cfg           PileBalance    2   pass
+PileBalance_TwoHost.cfg           PileBalance    2   pass
+PileBalance_TwoDrop.cfg           PileBalance    3   pass
+PileBalance_TwoSwitch.cfg         PileBalance    3   pass
+PileBalance_TwoOld.cfg            PileBalance    2   pass
+PileBalance_NoSkip.cfg            PileBalance    2   pass
+PileBalance_NoAck.cfg             PileBalance    2   pass
+PileBalance_NoReturn.cfg          PileBalance    2   violates NoLoss
+PileBalance_NoRetell.cfg          PileBalance    2   violates NoLoss
+PileBalance_NoOwnPays.cfg         PileBalance    2   violates OwnPays
+PileBalance_NoLater.cfg           PileBalance    2   violates OnlyUsed
+PileBalance_NoPast.cfg            PileBalance    2   violates NoLoss
+
+# PileReplay (README.md, "Folding"): what may leave the log the host's game replays over an old save's chest
+PileReplay_Kept.cfg               PileReplay     3   pass
+PileReplay_NoUntaken.cfg          PileReplay     2   violates NeverShort
+PileReplay_NoNet.cfg              PileReplay     2   violates SameChest

@@ -3867,11 +3867,20 @@ counts every item across the host's chest and the players' inventories in each s
     far it is, and which takes wait there for their container to load) another hands it over (`kGive`, count 0, the count in its mark).
     `kGoodbye` (283) lets the friend go, after 10 s at most; the rest waits for them in the session.
   - *Which are the pile's.* `kPileMarks` (280), sent before the changes they mark, live and in a world state.
-  - *Saves.* A merge is done once: a world loaded from before it has the stash still, and it goes there again, the pile as it is. What
-    that world lacks of it is told with the settle (`StorageSettle::debts`) and comes out of the pile. The co-save's storage record,
-    version 4, keeps the stash on its way, the debts and the latest merges and gives (`PileStash::Kept`).
+  - *Saves.* Each world keeps its own count of what the pile did in it, by container and item: a friend's, how much of their stash is
+    in the pile; the host's, how much of its containers came from it. After every world state the server tells its own count
+    (`kPileTotals`, 286), and the world does what differs, so a save of any age, copied or not, comes right and needs none of the changes
+    it missed. What a friend's world can't give of it (found since that save) it owes: told with the settle (`StorageSettle::debts`, by
+    container and item), it comes out of their own share, then out of what is nobody's, never out of another player's; the rest is
+    logged, and their next stash pays it. The co-save's storage record, version 4, keeps the stash on its way and the counts
+    (`PileStash::Kept`): container and item (4 bytes each), how many (8), how many owed (4). A record without them (an older
+    version's, or from before the pile) takes the session's count as its own once the changes since are in; nothing moves for it.
+  - *The log.* Once a share is handed over, that friend's latest merge, back and give of the item, back to where they come to nothing,
+    leave the log if nothing of the item was taken out meanwhile (`StoragePile::Book::Folded`). Their numbers stay, blank
+    (`Protocol::Blank`), so every save's place in the log does; a run of them is one entry in a world state and in the file, and they
+    take no room, up to a million.
   - *The session file.* Layout 61, written once there is a pile: the marks, the book (`kPileBook`, 284, never sent) and what it
-    remembers of each change (`kPileRecords`, 285, never sent), with an end, without which the file is damaged. An older version refuses
+    remembers of each change (`kPileRecords`, 285, never sent) and what the changes came to for each world (in the book), with an end, without which the file is damaged. An older version refuses
     it. It would have carried on from the `.bak`, still the older layout, without the shares; so the first save with a pile writes the
     `.bak` in the new layout too and keeps the session *from before the stashes went in* as `.before-pile`, and the log says so. Going
     back to that file by hand loses what friends had put in, unless they load saves from before it too.
