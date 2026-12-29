@@ -31,7 +31,7 @@ expect reply 'judging' -- the switch is on and it starts
 waitfor host 'QuestClassifier: the masters against the hand tables: [0-9]+ stages' 150
 expect host has 'QuestClassifier: [1-9][0-9]* of [0-9]+ quests have scripts bound; [1-9][0-9][0-9]+ have stage fragments' -- the game's fragment table is read
 expect host has 'the masters against the hand tables: .*kMoves 1[5-9][0-9] both, ' -- as many of the hand rows found as in the lane's runs
-expect host has 'the masters against the hand tables: .*HOSTILE rows (19|2[0-9])[0-9] both, '
+expect host has 'the masters against the hand tables: .*HOSTILE rows [2-9][0-9][0-9] both, '
 expect host none 'QuestClassifier: .*(stopped at the time budget|it kept growing)'
 
 step build
