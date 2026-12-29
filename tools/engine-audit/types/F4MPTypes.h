@@ -593,4 +593,61 @@ namespace RE
 	static_assert(offsetof(NiFormArray_F4MP, used) == 0x18);
 	static_assert(offsetof(NiFormArray_F4MP, growBy) == 0x1C);
 	static_assert(sizeof(NiFormArray_F4MP) == 0x20);
+
+	// A drawn face: its morphs' weights and its blink (vtable +2506020; made at 0x2E8 bytes by +6ED7E0, ID 2209532).
+	// Plugin: src/game/Eyelids.cpp.
+	class BSFaceGenAnimationData
+	{
+	public:
+		void*         vtable;           // 000
+		std::uint32_t refCount;         // 008: +D319A0 (ID 2232299) takes one
+		std::byte     pad00C[0xC];      // 00C
+		float         weights[54];      // 018: what is drawn; the eyelids are 18 and 41 (+6D0D40, ID 2209126)
+		float         speech[54];       // 0F0: cleared by +6D13E0 (ID 2209133)
+		float         expression[54];   // 1C8: written each step by +980750 (ID 2219261), called from +6D1630 (ID 2209139)
+		std::byte     pad2A0[0x8];      // 2A0
+		std::int32_t  blinkStage;       // 2A8: +6D0D40; named by +6D21C0 (ID 2209142)
+		float         blinkLeft;        // 2AC: seconds of the stage: +6D0D40
+		float         lidsFollowEyes;   // 2B0: how far the lids are down with the eyes: +6D1600 (ID 2209138) sets it
+		std::uint32_t lockOwner;        // 2B4: BSSpinLock: +6D1630, +6D13E0
+		std::uint32_t lockCount;        // 2B8
+		std::byte     pad2BC[0x4];      // 2BC
+		void*         lipFile;          // 2C0: +6D0D40 starts no blink while one plays
+		std::byte     pad2C8[0x10];     // 2C8
+		bool          changed;          // 2D8: by the last step: +6D1630
+		bool          stepWanted;       // 2D9: +6E8F00 (ID 2209487) steps it then even if its node wasn't updated
+		std::byte     pad2DA[0x1];      // 2DA
+		bool          dead;             // 2DB: +6D14A0 (ID 2209135)
+		std::byte     pad2DC[0xC];      // 2DC
+	};
+	static_assert(offsetof(BSFaceGenAnimationData, refCount) == 0x008);
+	static_assert(offsetof(BSFaceGenAnimationData, weights) == 0x018);
+	static_assert(offsetof(BSFaceGenAnimationData, speech) == 0x0F0);
+	static_assert(offsetof(BSFaceGenAnimationData, expression) == 0x1C8);
+	static_assert(offsetof(BSFaceGenAnimationData, blinkStage) == 0x2A8);
+	static_assert(offsetof(BSFaceGenAnimationData, blinkLeft) == 0x2AC);
+	static_assert(offsetof(BSFaceGenAnimationData, lidsFollowEyes) == 0x2B0);
+	static_assert(offsetof(BSFaceGenAnimationData, lockOwner) == 0x2B4);
+	static_assert(offsetof(BSFaceGenAnimationData, lockCount) == 0x2B8);
+	static_assert(offsetof(BSFaceGenAnimationData, lipFile) == 0x2C0);
+	static_assert(offsetof(BSFaceGenAnimationData, changed) == 0x2D8);
+	static_assert(offsetof(BSFaceGenAnimationData, stepWanted) == 0x2D9);
+	static_assert(offsetof(BSFaceGenAnimationData, dead) == 0x2DB);
+	static_assert(sizeof(BSFaceGenAnimationData) == 0x2E8);
+
+	// A head's node, a NiNode (0x140) with the face it draws (vtable +25072F0; made at 0x190 bytes by +6ED7E0, ID 2209532,
+	// with +6E8020, ID 2209474).
+	class BSFaceGenNiNode
+	{
+	public:
+		std::byte               pad000[0x170];  // 000
+		BSFaceGenAnimationData* face;           // 170: +6E8F00 (ID 2209487) steps it
+		float                   lastUpdate;     // 178: +6E8F00
+		std::uint16_t           flags;          // 17C: 4 the face is stepped (+6E8F00), 0x2000 a woman's (+6ED7E0)
+		std::byte               pad17E[0x12];   // 17E
+	};
+	static_assert(offsetof(BSFaceGenNiNode, face) == 0x170);
+	static_assert(offsetof(BSFaceGenNiNode, lastUpdate) == 0x178);
+	static_assert(offsetof(BSFaceGenNiNode, flags) == 0x17C);
+	static_assert(sizeof(BSFaceGenNiNode) == 0x190);
 }

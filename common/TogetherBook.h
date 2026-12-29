@@ -10,8 +10,8 @@
 #include <utility>
 #include <vector>
 
-// The server's side of high fives, hugs and holding hands: one player asks another, whose yes begins it, and either one's
-// stop ends it. Nobody may be left in one: whatever the ways out miss, Tick looks at every pair again and ends one whose
+// The server's side of high fives, hugs, kisses and holding hands: one player asks another, whose yes begins it, and either
+// one's stop ends it. Nobody may be left in one: whatever the ways out miss, Tick looks at every pair again and ends one whose
 // two aren't both here, up, and near each other. Nothing of it is saved. Free of the network, so it is tested. The games'
 // side is src/game/TogetherRules.h.
 namespace TogetherBook
@@ -136,9 +136,15 @@ namespace TogetherBook
 			Clock::time_point until{};
 		};
 
-		[[nodiscard]] bool MayBegin(std::uint32_t a_one, std::uint32_t a_other) const
+		// The pair of those two that a_kind goes on from: a kiss from their hug.
+		[[nodiscard]] std::vector<Pair>::const_iterator Under(std::uint32_t a_one, std::uint32_t a_other, TogetherKind a_kind) const
 		{
-			return a_one != a_other && In(a_one) == 0 && In(a_other) == 0 && Near(placeOf(a_one), placeOf(a_other), Protocol::TOGETHER_REACH);
+			return std::ranges::find_if(pairs, [&](const Pair& a_pair) { return a_pair.Has(a_one) && a_pair.Has(a_other) && Protocol::GoesOver(a_pair.kind, a_kind); });
+		}
+
+		[[nodiscard]] bool MayBegin(std::uint32_t a_one, std::uint32_t a_other, TogetherKind a_kind) const
+		{
+			return a_one != a_other && ((In(a_one) == 0 && In(a_other) == 0) || Under(a_one, a_other, a_kind) != pairs.end()) && Near(placeOf(a_one), placeOf(a_other), Protocol::TOGETHER_REACH);
 		}
 
 		void Ask(std::uint32_t a_player, const Together& a_message, Clock::time_point a_now, std::vector<Word>& a_words)
@@ -156,7 +162,7 @@ namespace TogetherBook
 				return;
 			}
 			const bool tooSoon = std::ranges::any_of(waits, [&](const Wait& a_wait) { return a_wait.from == a_player && a_wait.to == a_message.playerId; });
-			if (a_message.kind == TogetherKind::kNone || tooSoon || !MayBegin(a_player, a_message.playerId)) {
+			if (a_message.kind == TogetherKind::kNone || tooSoon || !MayBegin(a_player, a_message.playerId, a_message.kind)) {
 				a_words.push_back({ a_player, { TogetherWord::kCant, a_message.kind, a_message.playerId, 0, a_message.ask } });
 				return;
 			}
@@ -167,9 +173,13 @@ namespace TogetherBook
 		// An ask taken out of the list was answered with a yes. a_ask: the other's own number, when they asked the same.
 		bool Begin(const Asked& a_ask, std::uint32_t a_theirAsk, Clock::time_point a_now, std::vector<Word>& a_words)
 		{
-			if (!MayBegin(a_ask.from, a_ask.to)) {
+			if (!MayBegin(a_ask.from, a_ask.to, a_ask.kind)) {
 				Close(a_ask, TogetherWord::kCant, a_words);
 				return false;
+			}
+			// Their hug turns into it, with no word that the hug is over: the new number takes its place in both games.
+			if (const auto under = Under(a_ask.from, a_ask.to, a_ask.kind); under != pairs.end()) {
+				pairs.erase(under);
 			}
 			pairs.push_back({ a_ask.number, a_ask.from, a_ask.to, a_ask.kind, a_now });
 			a_words.push_back({ a_ask.from, { TogetherWord::kBegun, a_ask.kind, a_ask.to, a_ask.number, a_ask.ask } });

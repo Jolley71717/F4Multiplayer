@@ -8,7 +8,7 @@
 #include <optional>
 #include <vector>
 
-// Our player's side of high fives, hugs and holding hands: what we asked for, who asks us, and whom we are together with.
+// Our player's side of high fives, hugs, kisses and holding hands: what we asked for, who asks us, and whom we are together with.
 // The menu and the animation only read it. What a call returns goes to the server (common/TogetherBook.h), whose word
 // begins one and ends it; our own stop ends it here at once. Free of the game, so it is tested.
 namespace TogetherRules
@@ -31,22 +31,50 @@ namespace TogetherRules
 		bool              yes = false;  // we were asked and said yes: it hasn't begun yet
 	};
 
+	// The texts for a kind (TextEnglish.h): the line on the HUD that says how to answer, and the one in the menu.
+	[[nodiscard]] constexpr const char* AsksText(TogetherKind a_kind)
+	{
+		switch (a_kind) {
+		case TogetherKind::kHug:
+			return "together.asks_hug";
+		case TogetherKind::kKiss:
+			return "together.asks_kiss";
+		case TogetherKind::kHighFive:
+			return "together.asks_five";
+		default:
+			return "together.asks_hands";
+		}
+	}
+	[[nodiscard]] constexpr const char* WantsText(TogetherKind a_kind)
+	{
+		switch (a_kind) {
+		case TogetherKind::kHug:
+			return "together.wants_hug";
+		case TogetherKind::kKiss:
+			return "together.wants_kiss";
+		case TogetherKind::kHighFive:
+			return "together.wants_five";
+		default:
+			return "together.wants_hands";
+		}
+	}
+
 	class View
 	{
 	public:
 		[[nodiscard]] const std::optional<With>& Now() const { return together; }
 		[[nodiscard]] const std::optional<With>& Asking() const { return asking; }
-		// Who asks us, the first of them, until we answer.
+		// Who asks us, the first of them, until we answer. In a hug only the friend's question about a kiss counts.
 		[[nodiscard]] const With* AskedBy() const
 		{
-			const auto it = std::ranges::find(askedBy, false, &With::yes);
+			const auto it = std::ranges::find_if(askedBy, [&](const With& a_with) { return !a_with.yes && Free(a_with.playerId, a_with.kind); });
 			return it != askedBy.end() ? &*it : nullptr;
 		}
 
-		// We ask a friend. Nothing while we are in one.
+		// We ask a friend. Nothing while we are in one, but for a kiss of the friend we hug.
 		std::optional<Together> Ask(std::uint32_t a_player, TogetherKind a_kind, Clock::time_point a_now)
 		{
-			if (together || a_player == 0 || a_kind == TogetherKind::kNone) {
+			if (!Free(a_player, a_kind) || a_player == 0 || a_kind == TogetherKind::kNone) {
 				return std::nullopt;
 			}
 			++asks;
@@ -57,10 +85,11 @@ namespace TogetherRules
 		// Our answer to AskedBy.
 		std::optional<Together> Answer(bool a_yes, Clock::time_point a_now)
 		{
-			const auto it = std::ranges::find(askedBy, false, &With::yes);
-			if (it == askedBy.end() || (a_yes && together)) {
+			const auto theirs = AskedBy();
+			if (!theirs) {
 				return std::nullopt;
 			}
+			const auto it = askedBy.begin() + (theirs - askedBy.data());
 			const Together answer{ a_yes ? TogetherWord::kYes : TogetherWord::kNo, it->kind, it->playerId, it->number, 0 };
 			if (a_yes) {
 				it->yes = true;
@@ -98,7 +127,9 @@ namespace TogetherRules
 					const bool asked = asking && a_message.ask != 0 && asking->ask == a_message.ask;
 					const bool said = std::ranges::any_of(askedBy, [&](const With& a_with) { return a_with.yes && a_with.number == a_message.number; });
 					if (!asked && !said) {
-						// We took it back, or loaded a save since: the friend isn't left standing there.
+						// We took it back, or loaded a save since: the friend isn't left standing there. Nor are we in the hug it
+						// went on from: the server has none any more, and won't say so.
+						together.reset();
 						return Together{ TogetherWord::kStop, a_message.kind, a_message.playerId, a_message.number, 0 };
 					}
 					together = With{ .playerId = a_message.playerId, .kind = a_message.kind, .number = a_message.number, .at = a_now };
@@ -160,6 +191,12 @@ namespace TogetherRules
 		}
 
 	private:
+		// Whether that one can begin for us now.
+		[[nodiscard]] bool Free(std::uint32_t a_player, TogetherKind a_kind) const
+		{
+			return !together || (together->playerId == a_player && Protocol::GoesOver(together->kind, a_kind));
+		}
+
 		std::optional<With> together;
 		std::optional<With> asking;
 		std::vector<With>   askedBy;

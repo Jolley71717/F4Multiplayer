@@ -22,7 +22,7 @@ TEST("together pose: both games put the two in the same places, whoever asks")
 	for (int i = 0; i < 24; ++i) {
 		const float turn = static_cast<float>(i) * std::numbers::pi_v<float> / 12.0f;
 		const auto  alex = From(sam, turn, 0.0f, 120.0f, 0.0f);
-		for (const auto kind : { TogetherKind::kHug, TogetherKind::kHighFive }) {
+		for (const auto kind : { TogetherKind::kHug, TogetherKind::kKiss, TogetherKind::kHighFive }) {
 			const auto here = Meet(kind, 1, sam, 2, alex);
 			const auto there = Meet(kind, 2, alex, 1, sam);
 			REQUIRE(here && there);
@@ -44,8 +44,14 @@ TEST("together pose: a hug stands as the game's own two files fit")
 	REQUIRE(meeting);
 	CHECK(Close(Wrapped(meeting->ourHeading), 0.0f) && Close(Wrapped(meeting->theirHeading), 0.0f));
 	CHECK(Close(meeting->them - meeting->us, { 39, -5, 0 }));
-	CHECK(HugOf(1, 2) == Pose::kHugLeft);
-	CHECK(HugOf(2, 1) == Pose::kHugRight);
+	CHECK(HugOf(TogetherKind::kHug, 1, 2) == Pose::kHugLeft);
+	CHECK(HugOf(TogetherKind::kHug, 2, 1) == Pose::kHugRight);
+	// A kiss stands just as the hug it is laid over, each on the same side.
+	const auto kiss = Meet(TogetherKind::kKiss, 1, {}, 2, { HUG_RIGHT, HUG_AHEAD, 0 });
+	REQUIRE(kiss);
+	CHECK(Close(kiss->us, meeting->us) && Close(kiss->them, meeting->them) && Close(kiss->ourHeading, meeting->ourHeading));
+	CHECK(HugOf(TogetherKind::kKiss, 1, 2) == Pose::kKissLeft);
+	CHECK(HugOf(TogetherKind::kKiss, 2, 1) == Pose::kKissRight);
 	// On each other's very spot, or somewhere that is no number.
 	CHECK(Meet(TogetherKind::kHug, 1, {}, 2, {}));
 	CHECK(!Meet(TogetherKind::kHug, 1, {}, 2, { NAN, 0, 0 }));
@@ -125,14 +131,14 @@ TEST("together pose: whatever happens to our player ends a hug, and walking does
 	for (const auto any : { &Facts::down, &Facts::fighting, &Facts::powerArmor, &Facts::drawn, &Facts::hurt, &Facts::menu, &Facts::tumbling, &Facts::friendGone }) {
 		Facts facts;
 		facts.*any = true;
-		for (const auto kind : { TogetherKind::kHug, TogetherKind::kHighFive, TogetherKind::kHands }) {
+		for (const auto kind : { TogetherKind::kHug, TogetherKind::kKiss, TogetherKind::kHighFive, TogetherKind::kHands }) {
 			CHECK(Ends(kind, facts));
 		}
 	}
 	for (const auto standing : { &Facts::walks, &Facts::sneaks, &Facts::seated, &Facts::inAir, &Facts::scene }) {
 		Facts facts;
 		facts.*standing = true;
-		CHECK(Ends(TogetherKind::kHug, facts) && Ends(TogetherKind::kHighFive, facts));
+		CHECK(Ends(TogetherKind::kHug, facts) && Ends(TogetherKind::kKiss, facts) && Ends(TogetherKind::kHighFive, facts));
 		CHECK(!Ends(TogetherKind::kHands, facts));
 	}
 	CHECK(Ends(TogetherKind::kHands, { .there = false }));
@@ -140,12 +146,50 @@ TEST("together pose: whatever happens to our player ends a hug, and walking does
 
 TEST("together pose: each pose has an action of its own")
 {
-	for (const auto pose : { Pose::kNone, Pose::kHugRight, Pose::kHugLeft, Pose::kHighFive, Pose::kHandLeft, Pose::kHandRight }) {
+	for (const auto pose : { Pose::kNone, Pose::kHugRight, Pose::kHugLeft, Pose::kHighFive, Pose::kHandLeft, Pose::kHandRight, Pose::kKissRight, Pose::kKissLeft }) {
 		CHECK(PoseOf(ActionOf(pose)) == pose);
 		CHECK(ActionOf(pose) <= Protocol::ShotAction::kMax);
 	}
 	CHECK(!PoseOf(Protocol::ShotAction::kClap));
 	CHECK(!PoseOf(Protocol::ShotAction::kDrinkStop));
+	for (int action = Protocol::ShotAction::kEmoteFirst; action <= Protocol::ShotAction::kEmoteOver; ++action) {
+		CHECK(!PoseOf(static_cast<std::uint8_t>(action)));
+	}
+	CHECK(!PoseOf(Protocol::ShotAction::kMax + 1));
+}
+
+TEST("together pose: a hug becomes a kiss, and a kiss a hug, on the same side with nothing begun anew")
+{
+	CHECK((GoesOn(Pose::kHugRight, Pose::kKissRight) && GoesOn(Pose::kHugLeft, Pose::kKissLeft) && GoesOn(Pose::kKissLeft, Pose::kHugLeft)));
+	CHECK((!GoesOn(Pose::kHugRight, Pose::kKissLeft) && !GoesOn(Pose::kHugRight, Pose::kHugLeft)));
+	CHECK((GoesOn(Pose::kHandLeft, Pose::kHandRight) && !GoesOn(Pose::kHandRight, Pose::kKissRight)));
+	for (const auto pose : { Pose::kHugRight, Pose::kKissLeft, Pose::kHighFive, Pose::kHandLeft }) {
+		CHECK((!GoesOn(Pose::kNone, pose) && !GoesOn(pose, Pose::kNone)));
+	}
+}
+
+TEST("together pose: two couples who kiss side by side stay couples, however they are listed")
+{
+	// Two hugs next to each other, the left one of the second as near to the right one of the first as it can stand.
+	std::vector<Kisser> all{ { 1, false, { 0, 0, 0 } }, { 5, true, { 39, -5, 0 } }, { 2, false, { 85, -5, 0 } }, { 3, true, { 124, -10, 0 } } };
+	std::ranges::sort(all, {}, &Kisser::id);
+	do {
+		auto couples = CouplesOf(all);
+		std::ranges::sort(couples);
+		CHECK((couples == std::vector{ Couple{ 3, 2 }, Couple{ 5, 1 } }));
+	} while (std::ranges::next_permutation(all, {}, &Kisser::id).found);
+	// The friend of one isn't to be seen: they are left alone, and don't take another's.
+	CHECK((CouplesOf(std::array{ all[0], all[1], all[2] }).size() <= 1));
+	const Kisser one{ 1, false, {} };
+	const Kisser near{ 2, true, { 39, 0, 0 } };
+	const Kisser third{ 3, true, { 50, 0, 0 } };
+	CHECK((CouplesOf(std::array{ third, one, near }) == std::vector{ Couple{ 2, 1 } }));
+	// Two on one side, too far, on another floor, nowhere.
+	CHECK(CouplesOf(std::array{ near, third }).empty());
+	CHECK(CouplesOf(std::array{ one, Kisser{ 2, true, { COUPLE_APART + 1, 0, 0 } } }).empty());
+	CHECK(CouplesOf(std::array{ one, Kisser{ 2, true, { 39, 0, 120 } } }).empty());
+	CHECK(CouplesOf(std::array{ one, Kisser{ 2, true, { NAN, 0, 0 } } }).empty());
+	CHECK(CouplesOf({}).empty());
 }
 
 TEST("together pose: a hug's file that comes in late is looked for during two seconds, and not after a new hug began")

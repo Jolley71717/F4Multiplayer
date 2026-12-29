@@ -3,11 +3,13 @@
 #include "Protocol.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
 #include <optional>
 #include <span>
+#include <vector>
 
 // Where two friends stand for a high five or a hug, where their hands go, and what ends it: the arithmetic of Together.cpp.
 // Free of the game, so it is tested. Angles as the game keeps them: radians, 0 along +y, a quarter turn along +x.
@@ -58,12 +60,23 @@ namespace TogetherPose
 		kHighFive,   // once
 		kHandLeft,   // the left hand holds a friend's
 		kHandRight,
+		kKissRight,  // the hug's right side with the head to the friend's (Kiss.h)
+		kKissLeft,
 	};
 	inline constexpr float TELL_AGAIN = 1.0f;  // seconds
 	inline constexpr float LAPSE = 3.5f;
 
-	[[nodiscard]] constexpr bool IsHug(Pose a_pose) { return a_pose == Pose::kHugRight || a_pose == Pose::kHugLeft; }
+	[[nodiscard]] constexpr bool IsKiss(Pose a_pose) { return a_pose == Pose::kKissRight || a_pose == Pose::kKissLeft; }
+	// The game's hug plays: a kiss is laid over it.
+	[[nodiscard]] constexpr bool IsHug(Pose a_pose) { return a_pose == Pose::kHugRight || a_pose == Pose::kHugLeft || IsKiss(a_pose); }
+	[[nodiscard]] constexpr bool IsRightSide(Pose a_pose) { return a_pose == Pose::kHugRight || a_pose == Pose::kKissRight; }
 	[[nodiscard]] constexpr bool IsHand(Pose a_pose) { return a_pose == Pose::kHandLeft || a_pose == Pose::kHandRight; }
+
+	// The one goes over into the other with nothing begun anew: the other hand, or a kiss over the hug that plays, or none any more.
+	[[nodiscard]] constexpr bool GoesOn(Pose a_from, Pose a_to)
+	{
+		return (IsHand(a_from) && IsHand(a_to)) || (IsHug(a_from) && IsHug(a_to) && IsRightSide(a_from) == IsRightSide(a_to));
+	}
 
 	[[nodiscard]] constexpr std::uint8_t ActionOf(Pose a_pose)
 	{
@@ -79,6 +92,10 @@ namespace TogetherPose
 			return kHandLeft;
 		case Pose::kHandRight:
 			return kHandRight;
+		case Pose::kKissRight:
+			return kKissRight;
+		case Pose::kKissLeft:
+			return kKissLeft;
 		default:
 			return kLetGo;
 		}
@@ -86,7 +103,7 @@ namespace TogetherPose
 	// None: not one of these.
 	[[nodiscard]] constexpr std::optional<Pose> PoseOf(std::uint8_t a_action)
 	{
-		for (const auto pose : { Pose::kNone, Pose::kHugRight, Pose::kHugLeft, Pose::kHighFive, Pose::kHandLeft, Pose::kHandRight }) {
+		for (const auto pose : { Pose::kNone, Pose::kHugRight, Pose::kHugLeft, Pose::kHighFive, Pose::kHandLeft, Pose::kHandRight, Pose::kKissRight, Pose::kKissLeft }) {
 			if (ActionOf(pose) == a_action) {
 				return pose;
 			}
@@ -95,6 +112,9 @@ namespace TogetherPose
 	}
 
 	// ---- where the two stand -----------------------------------------------------------------------------------------
+
+	// What two do in the game's hug: a kiss is one with the heads brought together over it, the same in all else.
+	[[nodiscard]] constexpr bool InHug(TogetherKind a_kind) { return a_kind == TogetherKind::kHug || a_kind == TogetherKind::kKiss; }
 
 	// Both games work it out for themselves from where the two stand, each with the lower player id first, and meet in the
 	// middle. Each then puts its friend's figure by its own player, not where the friend's game has them: the two pictures
@@ -130,7 +150,7 @@ namespace TogetherPose
 		Vec       other;
 		float     oneHeading = 0.0f;
 		float     otherHeading = 0.0f;
-		if (a_kind == TogetherKind::kHug) {
+		if (InHug(a_kind)) {
 			// The second is NPC1: turned so that they stay on their side.
 			oneHeading = otherHeading = Wrapped(bearing - std::atan2(HUG_RIGHT, HUG_AHEAD));
 			one = From(middle, oneHeading, -HUG_RIGHT * 0.5f, -HUG_AHEAD * 0.5f, 0.0f);
@@ -145,7 +165,13 @@ namespace TogetherPose
 		}
 		return weAreFirst ? Meeting{ one, other, oneHeading, otherHeading } : Meeting{ other, one, otherHeading, oneHeading };
 	}
-	[[nodiscard]] constexpr Pose HugOf(std::uint32_t a_id, std::uint32_t a_friend) { return a_id < a_friend ? Pose::kHugLeft : Pose::kHugRight; }
+	[[nodiscard]] constexpr Pose HugOf(TogetherKind a_kind, std::uint32_t a_id, std::uint32_t a_friend)
+	{
+		if (a_kind == TogetherKind::kKiss) {
+			return a_id < a_friend ? Pose::kKissLeft : Pose::kKissRight;
+		}
+		return a_id < a_friend ? Pose::kHugLeft : Pose::kHugRight;
+	}
 
 	// The way there, a_seconds after it began.
 	inline constexpr float STEP_LASTS = 0.45f;
@@ -205,6 +231,48 @@ namespace TogetherPose
 			return a_now;
 		}
 		return a_right >= 0.0f ? Pose::kHandRight : Pose::kHandLeft;
+	}
+
+	// ---- who kisses whom -----------------------------------------------------------------------------------------------
+
+	// Friends seen kissing, neither of them our player. Their games say which side of a hug each is on, not with whom.
+	struct Kisser
+	{
+		std::uint32_t id = 0;
+		bool          right = false;
+		Vec           at;
+	};
+	using Couple = std::array<std::uint32_t, 2>;  // the right one first
+	inline constexpr float COUPLE_APART = 80.0f;  // a hug's two stand 39 apart, each where their own game has them
+	// A right one with a left one, the nearest two first, so couples side by side stay couples. Nobody is in two, and one whose
+	// friend isn't to be seen is in none.
+	inline std::vector<Couple> CouplesOf(std::span<const Kisser> a_kissers)
+	{
+		struct Way
+		{
+			float  apart = 0.0f;
+			Couple who{};
+			[[nodiscard]] bool operator<(const Way& a_other) const { return apart != a_other.apart ? apart < a_other.apart : who < a_other.who; }
+		};
+		std::vector<Way> ways;
+		for (const auto& one : a_kissers) {
+			for (const auto& other : a_kissers) {
+				const auto  way = other.at - one.at;
+				const float apart = Flat(way);
+				if (one.right && !other.right && apart <= COUPLE_APART && std::abs(way.z) <= COUPLE_APART) {
+					ways.push_back({ apart, { one.id, other.id } });
+				}
+			}
+		}
+		std::ranges::sort(ways, [](const Way& a_one, const Way& a_other) { return a_one < a_other; });
+		std::vector<Couple> out;
+		for (const auto& way : ways) {
+			const bool taken = std::ranges::any_of(out, [&](const Couple& a_couple) { return a_couple[0] == way.who[0] || a_couple[1] == way.who[1]; });
+			if (!taken) {
+				out.push_back(way.who);
+			}
+		}
+		return out;
 	}
 
 	// ---- whom we mean ------------------------------------------------------------------------------------------------

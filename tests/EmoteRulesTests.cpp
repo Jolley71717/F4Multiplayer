@@ -82,9 +82,10 @@ TEST("emote rules: our own view goes up and back for a pose near the ground, and
 	}
 	// The picture: a camera about 110 units behind a CamTarget about 115 above the feet, turned toward it, sees about 25
 	// degrees to either side of its middle, up and down (both read off the rig's films).
-	const auto below = [](EmoteRules::View a_view, float a_height) {
+	// a_nearer: how much nearer to the camera than the player's own spot the point is.
+	const auto below = [](EmoteRules::View a_view, float a_height, float a_nearer = 0.0f) {
 		const float away = 110.0f + a_view.back;
-		return (std::atan2(115.0f + a_view.up - a_height, away) - std::atan2(a_view.up, away)) * 180.0f / 3.14159265f;
+		return (std::atan2(115.0f + a_view.up - a_height, away - a_nearer) - std::atan2(a_view.up, away)) * 180.0f / 3.14159265f;
 	};
 	CHECK(below({}, 0.0f) > 25.0f);    // as it was: not the feet, nor much of one who sits
 	CHECK(below({}, 60.0f) > 25.0f);
@@ -92,6 +93,14 @@ TEST("emote rules: our own view goes up and back for a pose near the ground, and
 		CHECK(below(ViewOf(emote), 0.0f) < 24.0f);  // down to the ground they are on
 		CHECK(below(ViewOf(emote), 90.0f) > 0.0f);
 	}
+	// One lying down reaches about 60 units to either side of the player: seen from the feet or the head, one end is that much
+	// nearer to the camera and lower in the picture; seen from the side both ends are beside the middle.
+	constexpr float LYING = 60.0f;
+	CHECK(below({ 90.0f, 140.0f }, 0.0f, LYING) > 25.0f);  // what the film showed: cut off
+	const auto lying = ViewOf(Emote::kPushUps);
+	CHECK(below(lying, 0.0f, LYING) < 23.0f);
+	CHECK(below(lying, 0.0f, -LYING) > 0.0f);
+	CHECK(std::atan2(LYING, 110.0f + lying.back) * 180.0f / 3.14159265f < 23.0f);
 }
 
 TEST("emote rules: one left before its first file was asked for has no way out")
