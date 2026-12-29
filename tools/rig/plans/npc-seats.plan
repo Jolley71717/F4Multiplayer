@@ -2,7 +2,7 @@
 #
 # The host's settlers first: one on a chair, one in a sleeping bag. The friend sees both in the same furniture, saves and loads
 # with them seated, sees them seated again, sees them get up as they do, and can sit in the chair itself (no copy holds it).
-# Then the other way: Ellie, run by the friend's game, on the chair by the desk in the detective agency, as the host sees her.
+# Then the other way: the residents of the Dugout Inn who sit there by themselves, run by the friend's game, as the host sees them.
 #
 # Set-up by the dev channel and the console, all of it: the furniture and the settlers are made, and each NPC is put in its
 # seat by the engine's own Actor.SnapIntoInteraction in its owner's game, then its AI is switched off there (tai), or its own
@@ -20,9 +20,8 @@ dc vm god on
 run repro/settle-trace.sh setup
 expect exit 0 -- set-up: Sanctuary is the host's, or no settler comes
 run repro/settle-trace.sh free
-run walkto.sh host 000250FE 1 400 90
-run walkto.sh vm 000250FE 1 600 90
-walkrel host host 300 90
+run walkto.sh host -79600 89600 1 80 90 -- open ground: a player can't sit in a chair that stands against the workbench
+run walkto.sh vm -79650 89700 1 80 90
 set CH host 'wsreport place 000DF45C 000250FE quiet' '([0-9A-F]{8})'
 until host 'wsfinish $CH 000250FE' '^finished' 10 -- a chair is built
 wait 1
@@ -147,7 +146,7 @@ run walkto.sh vm $CL 1 90 30
 dc vm pad stick l 0 0 300 -- the first press of a pad is lost
 wait 2
 aim vm $CL 10
-press vm $CL pad button a -- a real press
+press vm $CL pad button a 250 -- a real press
 until vm 'paused' 'sit=3' 8 -- the chair is free: the friend's player sits in it
 wait 1
 enduntil
@@ -159,34 +158,28 @@ enduntil
 waitfor host 'RemotePlayers: player [0-9]+ got up; stand-in [0-9A-F]{8} stood up out of furniture $CH' 15 -- and the stand-in gets up with them
 expect host none 'RemotePlayers: .* is left standing where it was as they sat down'
 
-step friend-runs-her
-coc vm DmndValentines01
-until vm 'mirror 000222A4' 'owned=true' 20 -- set-up: the friend's game runs Ellie
+step friend-runs-them
+coc vm DmndDugoutInn01
+until vm 'mirror 0013FDF4' 'owned=true .*sitState=3' 40 -- the friend's game runs a resident, who sits down by themselves
 wait 1
 enduntil
-coc host DmndValentines01
-until host 'mirror 000222A4' 'owned=false mirror=true .*registered=true' 20 -- set-up: a copy of her in the host's
+until vm 'mirror 0013C4A4' 'owned=true .*sitState=3' 40 -- and another
 wait 1
 enduntil
-dc vm console 000222A4.tai -- set-up: her AI off first, or her own package takes her to the box she searches in (work furniture, not shared)
-wait 1
-dc vm console '000222A4.moveto player' -- set-up: up from where she sits by herself
-wait 1
-dc vm console '000222A4.cf "Actor.SnapIntoInteraction" 00138FAB' -- set-up: onto the chair by the desk
-until vm 'mirror 000222A4' 'sitsIn=00138FAB' 8 -- set-up: she sits in the friend's game
-dc vm console '000222A4.cf "Actor.SnapIntoInteraction" 00138FAB'
-wait 3
-enduntil
-until host 'mirror 000222A4' 'seat=00138FAB/0001F88B ourSeat=00138FAB seatHeld=true .*sitsIn=00138FAB' 15 -- and in the host's, on the same chair
+coc host DmndDugoutInn01
+until host 'mirror 0013FDF4' 'owned=false .*seat=00060C10/00143AEB ourSeat=00060C10 seatHeld=true .*sitsIn=00060C10' 40 -- in the host's game they are on the same chair
 wait 1
 enduntil
-need vm 'mirror 000222A4' 'owned=true' -- the friend's game runs her still
-dc vm console 000222A4.tai
-dc vm console '000222A4.moveto player'
-until vm 'mirror 000222A4' 'sitsIn=00000000' 10 -- set-up: up in the friend's game
+until host 'mirror 0013C4A4' 'owned=false .*seat=0013963C/00004CD2 ourSeat=0013963C seatHeld=true .*sitsIn=0013963C' 40 -- and the other on theirs
 wait 1
 enduntil
-until host 'mirror 000222A4' 'sitsIn=00000000' 10 -- and up in the host's
+dc vm console 0013FDF4.tai -- set-up: their AI off, or they sit down again at once
+dc vm console '0013FDF4.moveto player' -- set-up: off the chair
+until host 'mirror 0013FDF4' 'sitsIn=00000000' 10 -- and up in the host's
+wait 1
+enduntil
+dc vm console 0013FDF4.tai -- set-up: their AI on: they walk back to a seat
+until host 'mirror 0013FDF4' 'seatHeld=true .*sitState=3' 60 -- and their copy sits down with them
 wait 1
 enduntil
 
