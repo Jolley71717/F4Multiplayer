@@ -448,13 +448,29 @@ def cmd_inspect(args):
 # ------------------------------------------------------------------------------------------------------ toolchain
 
 
+# Apache serves its current releases here too, the same files: for when its archive is down. What comes from either is held to the
+# same pinned checksum and signature.
+APACHE_ARCHIVE = "https://archive.apache.org/dist/"
+APACHE_DOWNLOADS = "https://downloads.apache.org/"
+
+
 def download(url, path):
     """(HTTP status, final URL); status 0 when the server can't be reached."""
+    archived = url.startswith(APACHE_ARCHIVE)
+    status, final = download_from(url, path, 1 if archived else 3)
+    if status == 0 and archived:
+        other = APACHE_DOWNLOADS + url[len(APACHE_ARCHIVE):]
+        log(f"trying {other} instead")
+        status, final = download_from(other, path, 3)
+    return status, final
+
+
+def download_from(url, path, attempts):
     last = None
-    for attempt in range(3):
+    for attempt in range(attempts):
         try:
             request = urllib.request.Request(url, headers={"User-Agent": "F4Multiplayer-vetting"})
-            with urllib.request.urlopen(request, timeout=600) as response, open(path, "wb") as f:
+            with urllib.request.urlopen(request, timeout=30) as response, open(path, "wb") as f:
                 shutil.copyfileobj(response, f, 1 << 20)
                 return response.status, response.geturl()
         except urllib.error.HTTPError as error:
@@ -463,7 +479,8 @@ def download(url, path):
             last = error
         except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
             last = error
-        time.sleep(10 * (attempt + 1))
+        if attempt + 1 < attempts:
+            time.sleep(10 * (attempt + 1))
     log(f"download of {url} failed: {last}")
     return 0, url
 
@@ -546,9 +563,9 @@ def cmd_toolchain(args):
     swc = os.path.join(args.work, "playerglobal.swc")
     problems, lines = [], []
 
-    status, _ = download(pins["FLEX_URL"], flex)
+    status, flex_from = download(pins["FLEX_URL"], flex)
     flex_sha = sha256_file(flex) if status == 200 else ""
-    lines.append(f"Flex SDK      {pins['FLEX_URL']}")
+    lines.append(f"Flex SDK      {pins['FLEX_URL']}" + (f"  (served by {flex_from})" if flex_from != pins["FLEX_URL"] else ""))
     lines.append(f"  HTTP {status}, {os.path.getsize(flex) if status == 200 else 0} bytes, sha256 {flex_sha or '-'}")
     lines.append(f"  pinned       {pins['FLEX_SHA256']}  {'MATCH' if flex_sha == pins['FLEX_SHA256'] else 'MISMATCH'}")
     if flex_sha != pins["FLEX_SHA256"]:
