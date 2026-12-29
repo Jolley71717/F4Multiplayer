@@ -182,6 +182,7 @@ namespace
 	{
 		Server::Options options;
 		options.sharedStory = true;
+		options.rules.quests = Protocol::QuestRule::kStory;  // a test that shares more says so
 		return options;
 	}
 

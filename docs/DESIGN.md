@@ -794,9 +794,9 @@ what goes over the wire includes places in the engine's own lists.
   or their 3D is never shown.
 - NPC AI fights forced positions. You need the Update hook, `kMovementBlocked` and
   `InitiateDoNothingPackage` together for an actor to stand still.
-- `IVirtualMachine` declares overloaded virtuals. MSVC orders overloads in reverse, so calling
-  `CreateObject`/`DispatchMethodCall` through CommonLibF4 hits the wrong slot (crash). Runtime-created
-  actors also have no bound "Actor" script object, so Papyrus calls on them fail.
+- `IVirtualMachine` declares overloaded virtuals. MSVC orders overloads in reverse, so a class that declares them in
+  slot order calls the slot next door (a crash). CommonLibF4 had `CreateObject` that way once and has it right now.
+  Runtime-created actors also have no bound "Actor" script object, so Papyrus calls on them fail.
 - The Settler base (0024A037) randomizes looks per spawn. Magnolia (0002268A) is consistent.
   Curie's 001846CB is her robot form.
 - Loading screens are tied to presentation. Setting `presentInterval = 0` while `LoadingMenu` is open
@@ -3766,13 +3766,17 @@ counts every item across the host's chest and the players' inventories in each s
   (`unanswered=`): nothing is given back or taken for want of an answer, because a number may still come. As the
   connection goes, every one still out stays on its way; the rejoin's catch-up numbers those the server had, and
   the settle sends the others late. A refusal still undoes a move (it was never numbered), and a `kShort` still takes
-  back what the chest lacked: both answer the move itself, before it is anybody's.
+  back what the chest lacked: both answer the move itself, before it is anybody's. A take undone whose item its player has
+  put back into the chest since comes out of the chest again, as a take of theirs (`outAgain=`), and the view is opened for
+  it if the menu is closed by then.
 - *Loads (no dupe by reload).* After a load, the catch-up brings the friend's own numbered moves made after the save's
   ledger point (ContainerLedger's own changes, the ones `ownSkipped` counts). Those at a friend's storage go to
   `StorageView::Side::Own` in order: one the loaded world has (a move still on its way from it, kept with the save) is
   matched and left; one it lacks is added to the settle's list (`lacking=`); nothing is done on the player. The
-  co-save record `STOR` (v2) holds the moves the save was made with still on their way and the moves its world
-  lacks, so a save made in the older world, loaded later, settles the same. A save from another session drops both.
+  co-save record `STOR` (`StorageRecord.h`) holds the moves the save was made with still on their way and the moves its world
+  lacks, so a save made in the older world, loaded later, settles the same. A save from another session drops both. It is
+  v2, or v3 when shortfalls were given back in this world: their change numbers follow (at most 4096), so one told again
+  isn't given back twice. An older game doesn't read a v3.
   So a quickload neither duplicates (put, load: the chest gives the put up, the loaded player has the items) nor
   loses (take, load: the chest has the take back). This is what the original design proposed (the server undoing
   the moves against the book and the host's container), with the friend's game naming them: only it knows what its
@@ -3780,8 +3784,8 @@ counts every item across the host's chest and the players' inventories in each s
 - *What it can't cover.* Another friend takes from the chest in the window before a put is undone, so the true copy
   holds less than the put (the rest stays in the first player's world as well; the server logs "held N fewer");
   a late take the host's chest held less of whose taker moved the items away (the short takes back what they still
-  hold); a save made between a move's echo and its short (the save keeps the whole take; rare, and the short's
-  correction in the log still bounds what a later settle puts back); a friend whose moves never reached the server
+  hold); a shortfall whose word was lost with the connection or a load, when the server restarted before it could be told
+  again (it remembers them only while it runs); a friend whose moves never reached the server
   as the connection went who never rejoins that session (those numbered stand; a take never numbered stays in their
   world and the host's chest alike, a put never numbered is in neither, and a new session drops them); a restart of
   the server between such a move and the settle that sends it late (the last view is forgotten, so the late move is
@@ -3789,9 +3793,10 @@ counts every item across the host's chest and the players' inventories in each s
   theirs as well); and lacking moves past 4096 since the last load (the oldest are forgotten and never undone). Also:
   - The redo side of the first gap: between a take's undo and its redo another player takes the items put back, so
     the redo takes out less ("held N fewer"); the reloading friend keeps the items and the other player has them too.
-  - A short that comes after a settle undid the take (the book showed more than the host's world held, the host was
-    away, and the friend loaded a save from before the take): the undo put back the whole take, the short corrects
-    only the log, so the chest ends with what was missing as well. It needs an unreported change in the host's world.
+  - A short that comes after a settle undid the take (the friend loaded a save from before it): the undo put back the whole
+    take, so what the chest never gave goes out of it again, as a change by nobody (`StorageBook::Unpay`), and nothing is
+    asked of the friend, whose world never had it. What others took of it meanwhile stays theirs ("was undone before" in the
+    server log says how much of it went out).
   - Settle changes and claim take-backs are numbered as changes by nobody, so a restart, which counts each player's
     share from the log by who made each change, doesn't count them: each run gives a player their whole share of
     undoing and doing again. Honest players never come near it; a modified game could fill the session's log over a
@@ -3826,7 +3831,15 @@ counts every item across the host's chest and the players' inventories in each s
   the player (`corrected=`; only a move kept with a save is matched to a smaller number, so an older take never pairs
   with a newer one). A take by nobody (a settle's) the host's chest held less of stays in the log as numbered: there
   is nobody to give the rest back to, and the server logs "held N fewer". A container whose
-  inventory the host's game hasn't made yet (never loaded there) is neither listed nor applied to (it waits).
+  inventory the host's game hasn't made yet (never loaded there) is neither listed nor applied to (it waits). The missing
+  count is back in the server's book at once. The server tells a player's shortfalls again after each world state that begins
+  past the take (`StorageBook::ShortsOf`): the first word may have gone with the connection, or have come to a world that was
+  loaded over since. A game that gave it back in this world leaves it.
+- *Counts that drift apart for a moment.* The host's own moves are in its world before the server numbers them, so a
+  friend's take numbered between the host's take and put back of the last one leaves the server's book one too high. The
+  host's game lists a chest again 2 s after its player last put something into it (`Side::OwnPut`). In the same way our own
+  unanswered take may have emptied our copy before another friend's take and put of that item reach it: the view's contents
+  are asked for again when a take finds the copy holding less (`copyShorts=`).
 - *Storage nobody keeps yet* (the host hasn't been near it since the session began) is ordinary loot while the rule is
   on, as with the rule off: moves there go between the copies. A friend's move at a container in the moment the host
   claims it can still reach the host's copy as ordinary loot (the claim race); the listing is as of a ledger number,
@@ -3840,6 +3853,55 @@ counts every item across the host's chest and the players' inventories in each s
   before the claim cancel out, so nothing of the host's is taken. No move before the claim (the claim's `since`) is
   undone by a settle afterwards; the friend's game doesn't call one lacking. The server logs "claimed: N items
   friends put in it before go back out".
+- *The one pile (0.44.0; a dedicated server's `Server::Options::storagePile` is off, a game that hosts turns it on).* A friend's own stash
+  goes into the host's container the first time a view shows it, and what is left of their share comes back to their own copy
+  as they leave. The model, the rules and what can't be made safe: specs/tla/README.md, "SharedStorage: one pile with shares".
+  - *In.* `kReportStash` (278): every shared item the friend's copy held, taken out of it. The server numbers a change by nobody for
+    each (`PileKind::kMerge`) or refuses it (`kStashRefused`, 279: the container closed, an item the host's game lacks, or the pile
+    full), and then it is their own stash again. Nothing goes in from a save that comes from the host's (or theirs from it), nor from
+    a container neither player ever used (`StorageListing::flags`, `kHostUsed`): both games have those same things.
+  - *Whose.* `StoragePile::Book`, by container and item. A take uses what is nobody's, then the taker's own share, then the
+    largest left; a put first gives back what its player used of others'.
+  - *Out.* As a friend leaves (`kLeaving`, 282), as the rule is off, as the host stops (`Server::HandOut`) or gives a container
+    back: a change takes the share out of the host's copy (`kBack`), and once the host's game has done it (`kReportPileDone`, 281: how
+    far it is, and which takes wait there for their container to load) another hands it over (`kGive`, count 0, the count in its mark).
+    `kGoodbye` (283) lets the friend go, after 10 s at most; the rest waits for them in the session.
+  - *Which are the pile's.* `kPileMarks` (280), sent before the changes they mark, live and in a world state.
+  - *Saves.* Each world keeps its own count of what the pile did in it, by container and item: a friend's, how much of their stash is
+    in the pile; the host's, how much of its containers came from it. After every world state the server tells its own count
+    (`kPileTotals`, 286, with the change it goes up to: a world loaded since leaves it), and the world does what differs, so a save of any age, copied or not, comes right and needs none of the changes
+    it missed. What a friend's world can't give of it (found since that save) it owes: told with the settle (`StorageSettle::debts`, by
+    container and item), it comes out of their own share, then out of what is nobody's, never out of another player's; the rest is
+    logged, and their next stash pays it. The co-save's storage record, version 4, keeps the stash on its way and the counts
+    (`PileStash::Kept`): container and item (4 bytes each), how many (8), how many owed (4). A record without them (an older
+    version's, or from before the pile) takes the session's count as its own once the changes since are in; nothing moves for it.
+  - *The log.* Once a share is handed over, that friend's latest merge, back and give of the item, back to where they come to nothing,
+    leave the log if nothing of the item was taken out meanwhile (`StoragePile::Book::Folded`). Their numbers stay, blank
+    (`Protocol::Blank`), so every save's place in the log does; a run of them is one entry in a world state and in the file, and they
+    take no room, up to a million.
+  - *The session file.* Layout 61, written once there is a pile: the marks, the book (`kPileBook`, 284, never sent) and what it
+    remembers of each change (`kPileRecords`, 285, never sent) and what the changes came to for each world (in the book), with an end, without which the file is damaged. An older version refuses
+    it. It would have carried on from the `.bak`, still the older layout, without the shares; so the first save with a pile writes the
+    `.bak` in the new layout too and keeps the session *from before the stashes went in* as `.before-pile`, and the log says so. Going
+    back to that file by hand loses what friends had put in, unless they load saves from before it too.
+  - *Room.* The pile uses at most a third of the session's log (20000 of 60000 changes), ways back included; ordinary loot always has
+    the rest. Past it a stash stays its player's own, and they and the host are told once.
+  - *The game's part* (`Storage.cpp`, `StashWorld.h`). Used: the engine marks a reference whose inventory anything was put in or taken from
+    (change flag 0x20: `AddInventoryItem` +502C70 and the removes set it, the list made from the container's base doesn't) and keeps the
+    mark in the save. The session's own changes set it too, so a container that only the session changed is kept in a set of its own until
+    our player moves something there.
+  - *A container that isn't in memory.* The game has a container of a plugin only while its cell is loaded. A change of our own stash
+    elsewhere (a share handed back as we leave far from it) counts as made, waits in the save, and is made as the container loads, in a
+    session or not. A take that finds less then is owed (`StorageView::Client::StashShort`). A workbench is always in memory.
+  - *From the same save.* Each game says what its world was made from (`kWorldOrigin`, 287: the world's key, and the ID of every
+    character it was played as; the ID changes as a character gets its name), and the server hands friends the host's. One in common, or
+    anything not known, counts as the same save, and nothing goes in. A character made by console has no ID.
+  - *Leaving and stopping.* The session's Leave and Stop hosting wait until the shares are handed out (14 s at most, a line on the HUD after
+    0.6 s); pressed again, they happen at once. Quitting the game, or loading another character, doesn't wait: the shares are in the
+    session file, and come the next time.
+  - *The co-save's `STSH` record* holds what waits, the containers only the session changed, and the characters, whatever session the save
+    was made in.
+  - *A container for some players only* is a pile of its own, to come: `PileEntry::access` is its room, refused unless 0.
 - *The host's workbench (protocol 60).* One pile of building materials at the host's settlements: a workbench of a
   settlement the host owns is listed like any storage (LootScope's `sharedBench`: a workbench is per player unless
   shared storage keeps it), so whatever either player scraps or stores there is there for both, and a build or a
@@ -4836,7 +4898,9 @@ once there are any. An older session file or copy reads as one with none, so loc
 save. Pieces built at the host's settlements since are gone, with the materials friends paid for theirs (the question gives the
 number). Given-back items and undone moves carry no weapon mods, as container changes have none.
 
-Developer channel: `net back` says whether the question is up, `net back carry` and `net back go` answer it. The rig's run is
+Developer channel: `net back` says whether the question is up, `net back carry` and `net back go` answer it. Hosting waits the same way
+for one more question, asked once ever: whether to share more quests, of a host whose settings file is from when `sQuests =
+story` was the default (`HostRules::AsksForMoreQuests`, `bMoreQuestsAsked`; `net back yes` and `net back no`). The rig's run is
 `tools/rig/plans/session-back.plan`, and `tools/rig/plans/back-locks.plan` for a friend's game that stays up.
 
 ### Deaths that end (cell resets)
@@ -7186,6 +7250,26 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   left them without controls (see the memory lounger below). When they get up it is stood up at once (`Actor::StopInteractingQuick`, as a mirror is) and follows
   their states again. Dev: `seat <puppet> <furniture> [snap|activate] [ai]` (`ai`: the engine's own update, AI and
   all, runs on the puppet for 2 s after the ask), `seat <puppet> stand|hold|free`.
+- An NPC in furniture (`NpcSeatRules.h`, `common/NpcSeats.h`; `kReportNpcSeat` 276, `kNpcSeat` 277). The
+  game that runs an NPC says which furniture it sits or lies in, on a change only: relaxation furniture and beds alone, by
+  `StandInSeat::Tell`'s rules, never ambush furniture, a frame, a seat on an actor or `NEVER_SEATS`. The server takes it from the
+  NPC's owner alone, passes a change on, tells a joiner, and drops it, without a word more, as another game runs the NPC or none
+  does, and as it dies or is gone: each game forgets the seat on the owner's change itself. It keeps 1024 at most, and one past
+  that is not told on. Not in the session file. A copy takes the seat with a stand-in's pick, ways in and waits
+  (`StandInSeat::Pick`, `Choose`), and gets up at the word, as its owner's copy walks, or as another game runs it (one ours runs now is left to its own AI). One in a scene
+  or a talk in this game, in ambush furniture or down is left alone, and so is one that sat down with no word of a seat.
+  The game's half is `NpcSync` (`TellSeat` beside the ambush look, every 250 ms; `StepSeat` for each copy it mirrors), and what
+  it shares with a friend's stand-in is `Seats` (reading, finding and checking furniture). `NpcSeatCopy.h` holds what of it needs
+  no game. Whether the owner's copy walks goes by the places in its states, not by the speed they say, and one that sits is walked
+  off only by an owner's going away from the seat (theirs may still be getting in). After a change of owner a seated copy waits up
+  to 1 s for the new owner's word. A load or an unload here forgets no seat: the server does not tell it again. A copy let go of
+  to its own AI (ours to run now, its owner silent or far, before a save) stays seated, since the engine's packages get a sitting NPC
+  up by themselves (+C63050 ID 2229728, +C81A00 ID 2230001), and a save holds it as any sitting NPC. The seat's taken place is no
+  part of a save (+293090 ID 2190663 writes no such extra data), so no chair stays blocked. A copy of a friend's spawn gets up
+  before it is taken out, and any copy we seated does at a loading screen. A bed is told of too: no bed has
+  `FurnitureClassRelaxation`, so `NpcSeatCopy::Kinds` knows one by `IsSleepFurniture` and its lying animations, and both count as
+  furniture an NPC rests in (`NpcSeatRules::Run::rests`). Dev: `mirror <ref>` says `seat=`, `seatHeld=` and
+  `sitsIn=`, `net status` says `npcSeats=` told/heard/got in/missed/stood up.
 - Heartbeat once a second, answered by the server: round-trip time and "unstable" after 4 s without
   an answer (the transports only give up after 20 s). Main-thread stalls (loading) don't count.
 - Kill feed: deaths now carry who reported them and whether that player killed it
@@ -8193,10 +8277,13 @@ cooking, armor, weapons) gathers what its recipes may use from the settlement th
 item (`Workshop::GetWorkshop`: the workbench's own inventory and those its supply lines reach); with no link, only the
 station's and the player's own things count. A copy is never linked (above), so crafting at a station a friend built read
 only our player's inventory (a 0.10.1 report: at the host's stations only the host's own components counted). The
-gather's one call to `Workshop::GetWorkshop` is patched (`WorkshopSync::InstallCrafting`, its bytes checked first): the
+gather's calls to `Workshop::GetWorkshop` are patched (`WorkshopSync::InstallCrafting`, its bytes checked first): the
 engine's answer stands, and a station with none that is our copy of a friend's piece reads the workbench its report
 named, when that is a workbench here (each copy is noted with it as it is kept). Nothing is linked or saved. `wsstatus`
 counts `craftingAtCopies=` and `craftingUnbenched=`, and the first 20 of each are logged.
+The gather asks twice: of the menu's workbench (+0x10D), and, when that gives none, of the reference it is linked to (+0x24F). A
+power armor frame is the menu's workbench and the station the reference, so the second call answers for the station (Nexus,
+2026-12-28: a friend's weapons and armor benches used the settlement's materials, their power armor station didn't).
 
 **A piece its builder's world lost goes for everyone, and comes back if it has it again** (`WorkshopAudit.h`,
 `WorkshopStore::BuiltBy`, `Gone` and `Tag`). The server keeps each built piece under its builder and their reference ID,
@@ -10740,6 +10827,7 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kRackWeapons` | the player whose racks show the weapons | the event budget; at most 64 entries, each a dropped item's checks | a copy only of a weapon (`RackShare::Receivable`), never anything else a list names, within 6144 units of us | no |
 | `kActivation` of a built piece | anyone, of their copy of someone else's piece | the event budget; to the builder alone, and only for a piece the session keeps under that builder, not the sender's own, the builder there and of that world | a piece of ours built at a workbench, a use that may be shared (`BuiltUse::Decide`: a state piece only set, never toggled blind), the presser within 1500 units of it | no |
 | `kReportTakenPieces` (274) | the host's own game, under `bSharedWorkshop` | outside the event budget; at most 256 workbenches of 1024 pieces, each a plugin's or a runtime reference, ascending; the others are told only a change (`kTakenPieces` 275) | the workshop card's warning alone: no owner is set | no |
+| `kReportNpcSeat` (276) | the game that runs the NPC | the event budget; only from the NPC's owner; `Seat::Valid` (a base, a reference every game has or none, a place in the world); at most 1024 kept; the others are told only a change (`kNpcSeat` 277) | the copy takes a seat only in furniture found here of that base, never a memory lounger | no |
 | `kRackGear` | the player whose armor racks they are | the event budget; 1 to 8 racks, each a reference from the runtime range, once, with no item twice; the sender stamped | shown only on our copy of that player's armor rack, never on a rack this game built; armor only, and nobody can take it | no |
 | `kBuiltStates` | the player whose switches and built doors they are | the event budget; at most 255 entries, runtime references only | set only on our copy of that player's piece, never on anything else | no |
 | `kBuiltAnims` | the player whose machines they are | the event budget; at most 64 entries, runtime references only, names of 1 to 48 printable ASCII characters | given only to our copy of that player's piece, as an animation event | no |
@@ -10749,6 +10837,9 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kContainerChanged` | anyone | at most 30000 changes per player in the session; at a container a player built, a take by anyone but its builder (or the host's own game) no more than the session has there (`BuiltStock`), else refused, and no emptying from a game | a settlement's workbench and our own companion are left alone (LootScope: per player, counted in `perPlayer=`), and so are vendors' chests (`vendor=`); a friend's take at our player's own storage (a home's or a settlement's container, `IsStorage`) that no game keeps takes no more than the session put there (`stashKept=`); only an item an inventory holds is ever added; other containers follow friends, a container a player built by its piece's key (BuiltHolders) | yes |
 | `kReportPickup` | any game, of an item lying in the world (or a plant) its player picked up | outside the event budget (a report dropped there would leave the item lying in every other world too); a plugin's reference, once in the session (the first picker kept), at most 15000 per player; a place, when given, is an interior cell or a worldspace and a position in the world (else the report is dropped); the sender stamped as the picker (`RefPickedUp::playerId`), the place passed on as said. Not judged by distance here: a pickup kept through a lost link (LinkOutbox) comes after its picker has moved on | live only with the picker's last state within 2048 units of our copy of the item, in the same space, or of the place their game said when we have no copy (`RemoteEdits::PickupNear`); otherwise taken as a catch-up's: no weapon or armor (`pickupsFar=`). Personal and quest items stay, and per-player loot leaves every pickup alone | yes (the picker too, never sent their own) |
 | `kReportStorage`, `kViewStorage`, `kReportStorageShort`, `kStorageSettle`, `kReleaseStorage` | the hosting game (a listing, a shortfall, a container given back); any game (a view, a settle) | the rule on and the event budget; a container is given back only by the server's local player and only one it keeps (anything else does nothing), and a viewer's move there in the 10 s after is refused, never numbered; a listing only from the server's local player, at most 1024 stacks, its changes added from its number on (clamped to the log); a view only of a kept container that isn't stale, at most 8 viewers each, and only from a player whose last world state is settled (else answered closed); a shortfall only for a numbered take of that container by a player (never one by nobody), answered once (and the take corrected in the log to what was there); a settle only one per world request, for the last one, once that world state has gone: it undoes in the true copy only the sender's own numbered moves at a container another game keeps, up to the log's length, each once until a later settle says their world has it (none from before the claim), a put undone no more than the book holds while fresh, numbered as a change by nobody and counted against the settler's share of the container log, all of a settle or none of it (past it the player stays unsettled); a first claim takes back out of the true copy what friends put in it before, net (no more than everyone's moves added or the listing holds); its late moves at most 2304, budgeted as moves, only at the container the player viewed last; a friend's container change at a kept container is budgeted first (2304, 500/s; refusals the same; views 16, 8/s), is refused while their settle is pending, then needs their view and must be held (and the item mappable to the host's plugins), else it is refused and never numbered | the owners only from the server; contents only for the container we view; a refusal only undoes a move of ours still on its way, or one this world reported as ordinary loot as the container was claimed (once: the report is forgotten); a `kStorageCaughtUp` only settles when it names our last request and the ledger waits for nothing; nothing is ever done on our player after a load or a rejoin | the owners and the moves undone, whatever the rule (layout 38 when there are any; owners come back stale) |
+| `kReportStash` | a friend's game, of its own copy of a container the host keeps | the one pile on, the event budget, the sender's moves settled, the sender not leaving, the container listed and open; 1 to 1024 stacks, one per item; only while the pile's third of the log has room for each and its way back (else refused) | (the change it makes is one by nobody) | yes (`kStashRefused`, or the change) |
+| `kReportPileDone` | the hosting game | the server's local player only; no further than the log goes; at most 1024 takes that wait, ascending | - | no |
+| `kLeaving` | a friend's game | once; its share goes out within the time limit | - | yes (`kGoodbye`) |
 | `kReportDrop` | any game, of an item its player dropped | the giver's welcome first; a known base and count 1..32767, mods and name within the wire's caps, the place in the world; within 16384 units of where the giver is, in the same space, or was before they last changed place (a door, a load, a fast travel) in the 30 s before (`nearLately`; a giver who never said where they are is near nothing; refused to the giver only, logged once a connection); 1024 lying in the session, 256 a player (past them refused to the giver only), one report per nonce | a copy only of an item whose base and every mod this game has, and only what a drop gives (`DropBook::Receivable`: an inventory item, not a key, a note, a book or a bobblehead, never an NPC, a projectile or an explosion; `ItemCopies::InventoryObject`), within 5000 units of our player, 2 a frame; it can't be picked up without the server's grant | yes |
 | `kClaimDrop` | anyone, of an item lying about | kTake: the first claim wins, the rest are told who has it; kGiveBack: only the taker | our player takes only a copy of ours, only after the grant, as their own Take; a copy scrapped in workshop mode is claimed the same way | yes |
 | `kDropRecord` | each game, of its own world | at most 4 a second (the last one is answered too); another session's counts as empty; a player's own drops and takes only | | no |

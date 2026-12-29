@@ -11,6 +11,8 @@
 #include <format>
 #include <fstream>
 #include <functional>
+#include <map>
+#include <set>
 #include <optional>
 #include <string>
 #include <thread>
@@ -120,7 +122,15 @@ namespace SessionFile
 	// 60 adds to 59 what is known of a lock beside its state (Protocol::RefState::mark, inside the world state packets) and how
 	// often the session went back with a save of the host's (Snapshot::wentBack, wentBackBeyond, after the last request's number).
 	// A session with none is written as before (59 or older); a file before 60 reads as one with nothing marked, never gone back.
-	inline constexpr std::uint16_t FORMAT = 60;
+	// 61 adds to 60 the one pile of shared storage (common/StoragePile.h): which of the numbered changes are the pile's
+	// (Snapshot::pileMarks, as kPileMarks packets), whose share is how much (Snapshot::pile, a kPileBook packet each) and what the
+	// book remembers of numbered changes (Snapshot::pileRecords, as kPileRecords packets), and last an
+	// empty kPileRecords: a file without its end is damaged, never read with half the shares. A session nobody ever put a stash into
+	// is written as before (60 or older); a file before 61 reads as one with none. An older build must not carry on such a
+	// session from before the stashes went in: they are in the host's chest, and it would know nobody's share of it. Save
+	// makes sure that it finds no such file.
+	inline constexpr std::uint16_t FORMAT = 61;
+	inline constexpr std::uint16_t PILE = 61;
 	inline constexpr std::uint16_t LOCK_MARKS = 60;
 	inline constexpr std::uint16_t TRADES_AND_WAITING = 59;
 	inline constexpr std::uint16_t WAITING_BUILDS = 58;
@@ -133,7 +143,7 @@ namespace SessionFile
 	inline constexpr std::uint16_t BUILT_GIFTS = 48;
 	// Layouts taken on other branches and open pull requests (see Protocol.h's note on message ids): 48 next-1.0's built gifts,
 	// 49 the quest alias deaths' test builds'. 50 is built contents, 51 another branch's, 52 story picks, 53 quest alias deaths, 54 both of those,
-	// 55 the bound accounts, 56 the chosen builders, 57 trades, 58 what waits for the host, 59 both of those, 60 the locks' marks. The next free one is 61.
+	// 55 the bound accounts, 56 the chosen builders, 57 trades, 58 what waits for the host, 59 both of those, 60 the locks' marks, 61 the shares of the one pile. The next free one is 62.
 	inline constexpr std::uint16_t BUILT_HOLDERS = 47;
 	inline constexpr std::uint16_t STORAGE_RELEASED = 46;
 	inline constexpr std::uint16_t STAGE_GLOBALS = 45;
@@ -157,7 +167,7 @@ namespace SessionFile
 
 	// The header values of the layout before 29: the protocol versions it was written under before it
 	// had its own, 23 to 28 (test builds of protocol 27 wrote 27, and the shared-quest test builds of
-	// protocol 28 wrote 28), and 26 once it had. The next layout takes 61 (35 was the destructibles' test builds', 37 shared storage's).
+	// protocol 28 wrote 28), and 26 once it had. The next layout takes 62 (35 was the destructibles' test builds', 37 shared storage's).
 	[[nodiscard]] constexpr bool Legacy(std::uint16_t a_format)
 	{
 		return a_format >= 23 && a_format <= 28;
@@ -188,6 +198,7 @@ namespace SessionFile
 	[[nodiscard]] constexpr bool HasTrades(std::uint16_t a_format) { return a_format == TRADES || a_format >= TRADES_AND_WAITING; }  // (not 58)
 	[[nodiscard]] constexpr bool HasWaiting(std::uint16_t a_format) { return a_format >= WAITING_BUILDS; }
 	[[nodiscard]] constexpr bool HasLockMarks(std::uint16_t a_format) { return a_format >= LOCK_MARKS; }
+	[[nodiscard]] constexpr bool HasPile(std::uint16_t a_format) { return a_format >= PILE; }
 
 	// The layout a snapshot is written in: the oldest that holds it, so a session without a quest alias's creature dead
 	// (a_questAliasDeaths), a storage container given back
@@ -196,13 +207,14 @@ namespace SessionFile
 	// containers (a_builtGifts), what machines left in built containers (a_builtContents), gifts or drops with
 	// known characters (a_characters) or shared storage is still one an older build reads; nor is one with no identity bound to
 	// a Steam account (a_boundAccounts), one with no friend chosen to build (a_builders), one with nothing given from player to
-	// player (a_trades), one where nothing ever waited for the host (a_waiting), or one with no lock marked that never went back
-	// (a_lockMarks).
+	// player (a_trades), one where nothing ever waited for the host (a_waiting), one with no lock marked that never went back
+	// (a_lockMarks), or one with no pile (a_pile).
 	[[nodiscard]] inline std::uint16_t LayoutFor(bool a_characters, bool a_storage, bool a_rolls = false, bool a_workshop = false, bool a_pickers = false, bool a_hostDeaths = false,
 		bool a_stageGlobals = false, bool a_storageReleased = false, bool a_builtHolders = false, bool a_builtGifts = false, bool a_builtContents = false,
-		bool a_questAliasDeaths = false, bool a_storyPicks = false, bool a_boundAccounts = false, bool a_builders = false, bool a_trades = false, bool a_waiting = false, bool a_lockMarks = false)
+		bool a_questAliasDeaths = false, bool a_storyPicks = false, bool a_boundAccounts = false, bool a_builders = false, bool a_trades = false, bool a_waiting = false, bool a_lockMarks = false, bool a_pile = false)
 	{
-		return a_lockMarks        ? LOCK_MARKS :
+		return a_pile             ? PILE :
+		       a_lockMarks        ? LOCK_MARKS :
 		       a_trades && a_waiting ? TRADES_AND_WAITING :
 		       a_waiting          ? WAITING_BUILDS :
 		       a_trades           ? TRADES :
@@ -292,6 +304,12 @@ namespace SessionFile
 		std::vector<Protocol::StorageOwner>                 storageOwners;
 		// Friends' numbered moves the true copy undid for their loaded worlds (StorageBook::Settle): none is undone twice.
 		std::vector<Protocol::StorageReversal>              storageReversals;
+		// The one pile of shared storage (common/StoragePile.h). Layout 61.
+		std::vector<Protocol::PileMark>                     pileMarks;    // the numbered changes that are the pile's, by index
+		std::vector<Protocol::PileEntry>                    pile;         // whose share is how much
+		std::vector<Protocol::PileRecord>                   pileRecords;  // what is remembered of numbered changes, by index
+
+		[[nodiscard]] bool HasPile() const { return !pileMarks.empty() || !pile.empty() || !pileRecords.empty(); }
 		// Each leveled NPC's roll the session keeps (the first runner's report, Server's npcIdentities), plugin references
 		// only (a spawn ends with the run), and the session's NPC level (common/SessionLevel.h; 0 none). Layout 41.
 		std::vector<Protocol::NpcIdentity>                  npcIdentities;
@@ -316,7 +334,7 @@ namespace SessionFile
 		[[nodiscard]] bool Empty() const
 		{
 			return deadActors.empty() && containerChanges.empty() && pickedUp.empty() && refStates.empty() && questStages.empty() && !worldTime && markers.empty() && workshopItems.empty() && drops.empty() && traps.empty() &&
-			       destructions.empty() && objectPlaces.empty() && storageOwners.empty() && storageReversals.empty() && npcIdentities.empty() && npcLevel == 0 && legendaryMult == 0 &&
+			       destructions.empty() && objectPlaces.empty() && storageOwners.empty() && storageReversals.empty() && !HasPile() && npcIdentities.empty() && npcLevel == 0 && legendaryMult == 0 &&
 			       rollLives.empty() && builtContents.empty() && questAliasDeaths.empty() && storyPicks.empty() && storyPrints.empty() && storyAside.empty();
 		}
 	};
@@ -355,7 +373,8 @@ namespace SessionFile
 			!a_snapshot.accounts.empty() && a_snapshot.accountSalt != 0, !a_snapshot.builders.empty(),
 			std::ranges::any_of(a_snapshot.drops, [](const Protocol::DroppedItem& a_drop) { return a_drop.receiverId != 0; }),
 			a_snapshot.waitingNumber != 0 || !a_snapshot.waiting.empty() || !a_snapshot.waitingOwed.empty(),
-			a_snapshot.wentBack != 0 || std::ranges::any_of(a_snapshot.refStates, [](const Protocol::RefState& a_state) { return a_state.mark != Protocol::RefState::kPlain; }));
+			a_snapshot.wentBack != 0 || std::ranges::any_of(a_snapshot.refStates, [](const Protocol::RefState& a_state) { return a_state.mark != Protocol::RefState::kPlain; }),
+			a_snapshot.HasPile());
 		put(layout);
 		put(a_snapshot.contentHash);
 		put(a_snapshot.sessionId);
@@ -463,6 +482,15 @@ namespace SessionFile
 		Protocol::ForEachChunk(a_snapshot.storageReversals, Protocol::MAX_STORAGE_REVERSALS_PER_PACKET, [&](auto a_first, auto a_last, bool) {
 			packet(Protocol::Encode(Protocol::StorageReversals{ { a_first, a_last } }));
 		});
+		Protocol::ForEachChunk(a_snapshot.pileMarks, Protocol::MAX_PILE_MARKS, [&](auto a_first, auto a_last, bool) {
+			packet(Protocol::Encode(Protocol::PileMarks{ { a_first, a_last } }));
+		});
+		for (const auto& entry : a_snapshot.pile) {
+			packet(Protocol::Encode(entry));
+		}
+		Protocol::ForEachChunk(a_snapshot.pileRecords, Protocol::MAX_PILE_RECORDS, [&](auto a_first, auto a_last, bool) {
+			packet(Protocol::Encode(std::vector<Protocol::PileRecord>{ a_first, a_last }));
+		});
 		if (HasRolls(layout)) {
 			for (const auto& identity : a_snapshot.npcIdentities) {
 				packet(Protocol::Encode(identity, Protocol::MessageType::kNpcIdentity));
@@ -503,7 +531,45 @@ namespace SessionFile
 				packet(Protocol::EncodeKeptWorldState(world, HasStageGlobals(layout), HasPickers(layout), HasLockMarks(layout)));
 			}
 		}
+		if (HasPile(layout)) {
+			packet(Protocol::Encode(std::vector<Protocol::PileRecord>{}));  // the end: a file cut short between two packets lacks it
+		}
 		return out;
+	}
+
+	// Whether what a file says of the pile can be: each mark and record of a change the file has, ascending; each player one the
+	// session knows; no item told twice; a share on its way back (kPending) marked as one. A file where it can't is refused whole,
+	// as a damaged one is: half a book would hand out what isn't there.
+	[[nodiscard]] inline bool PileHolds(const Snapshot& a_snapshot)
+	{
+		const auto                                changes = a_snapshot.containerChanges.size();
+		const auto                                known = [&](std::uint32_t a_player) { return a_player < a_snapshot.nextId; };  // (0: nobody)
+		const auto                                all = [&](const std::vector<Protocol::PileShare>& a_shares) { return std::ranges::all_of(a_shares, known, &Protocol::PileShare::playerId); };
+		std::map<std::uint32_t, Protocol::PileKind> kinds;
+		for (const auto& mark : a_snapshot.pileMarks) {
+			if (mark.index >= changes || Protocol::IsBlank(a_snapshot.containerChanges[mark.index]) || !known(mark.playerId) || (!kinds.empty() && mark.index <= kinds.rbegin()->first)) {
+				return false;
+			}
+			kinds.emplace_hint(kinds.end(), mark.index, mark.kind);
+		}
+		std::set<std::pair<std::uint32_t, std::uint32_t>> items;
+		for (const auto& entry : a_snapshot.pile) {
+			if (!items.insert({ entry.container, entry.item }).second || !all(entry.shares) || !all(entry.out) ||
+				!std::ranges::all_of(entry.debts, [&](const Protocol::PileEntry::Debt& a_debt) { return known(a_debt.playerId) && all(a_debt.paid); }) ||
+				!std::ranges::all_of(entry.owes, [&](const Protocol::PileEntry::Owes& a_owes) { return known(a_owes.playerId) && known(a_owes.whose); })) {
+				return false;
+			}
+		}
+		std::int64_t last = -1;
+		for (const auto& record : a_snapshot.pileRecords) {
+			const auto kind = kinds.find(record.index);
+			if (record.index >= changes || record.index <= last || !known(record.shortPlayer) || !all(record.from) || !all(record.paid) ||
+				((record.flags & Protocol::PileRecord::kPending) != 0 && (kind == kinds.end() || kind->second != Protocol::PileKind::kBack))) {
+				return false;
+			}
+			last = record.index;
+		}
+		return true;
 	}
 
 	// Nothing for a file of another layout, a truncated file, or a packet that doesn't decode: a
@@ -524,6 +590,7 @@ namespace SessionFile
 		Snapshot      snapshot;
 		std::size_t   asideStages = 0;  // of every version set aside
 		std::uint16_t identityCount = 0;
+		bool          ended = false;  // layout 61 on: the end was read, and nothing may follow
 		if (!take(magic) || !take(version) || !take(snapshot.contentHash) || !take(snapshot.sessionId) || !take(snapshot.nextId) || !take(identityCount) || magic != MAGIC || !Readable(version)) {
 			return std::nullopt;
 		}
@@ -602,6 +669,9 @@ namespace SessionFile
 			return std::nullopt;
 		}
 		while (offset < a_data.size()) {
+			if (ended) {
+				return std::nullopt;
+			}
 			std::uint32_t length = 0;
 			if (!take(length) || length == 0 || offset + length > a_data.size()) {
 				return std::nullopt;
@@ -732,6 +802,31 @@ namespace SessionFile
 				snapshot.storageReversals.insert(snapshot.storageReversals.end(), reversals->entries.begin(), reversals->entries.end());
 				break;
 			}
+			case Protocol::MessageType::kPileMarks: {
+				const auto marks = HasPile(version) ? Protocol::DecodePileMarks(packet) : std::nullopt;
+				if (!marks) {
+					return std::nullopt;
+				}
+				snapshot.pileMarks.insert(snapshot.pileMarks.end(), marks->entries.begin(), marks->entries.end());
+				break;
+			}
+			case Protocol::MessageType::kPileBook: {
+				auto entry = HasPile(version) ? Protocol::DecodePileEntry(packet) : std::nullopt;
+				if (!entry) {
+					return std::nullopt;
+				}
+				snapshot.pile.push_back(std::move(*entry));
+				break;
+			}
+			case Protocol::MessageType::kPileRecords: {
+				const auto records = HasPile(version) ? Protocol::DecodePileRecords(packet) : std::nullopt;
+				if (!records) {
+					return std::nullopt;
+				}
+				ended = records->empty();
+				snapshot.pileRecords.insert(snapshot.pileRecords.end(), records->begin(), records->end());
+				break;
+			}
 			case Protocol::MessageType::kNpcIdentity: {
 				auto identity = HasRolls(version) ? Protocol::DecodeNpcIdentity(packet) : std::nullopt;
 				if (!identity || Protocol::IsSpawnRef(identity->refId) || snapshot.npcIdentities.size() >= Protocol::MAX_SESSION_ROLLS) {
@@ -836,6 +931,9 @@ namespace SessionFile
 				return std::nullopt;
 			}
 		}
+		if ((HasPile(version) && !ended) || !PileHolds(snapshot)) {
+			return std::nullopt;
+		}
 		if (Legacy(version)) {
 			snapshot.healable = snapshot.deadActors;  // saved by a build that took an essential NPC going down for dead
 		}
@@ -848,6 +946,20 @@ namespace SessionFile
 	// Beside the file: the version before the last save, and a file that couldn't be read, set aside.
 	[[nodiscard]] inline std::filesystem::path BackupOf(const std::filesystem::path& a_path) { return a_path.string() + ".bak"; }
 	[[nodiscard]] inline std::filesystem::path SetAsideOf(const std::filesystem::path& a_path) { return a_path.string() + ".corrupt"; }
+	// The session as it was before the first stash went into the pile, kept by Save as the file moves on to layout 61. Read by
+	// nobody: to go back to it by hand is to lose what friends had put in by then, unless they load saves from before it too.
+	[[nodiscard]] inline std::filesystem::path BeforePileOf(const std::filesystem::path& a_path) { return a_path.string() + ".before-pile"; }
+
+	// The layout a file says it has; 0 for one that isn't a session file.
+	[[nodiscard]] inline std::uint16_t LayoutOf(const std::filesystem::path& a_path)
+	{
+		std::ifstream in{ a_path, std::ios::binary };
+		std::uint32_t magic = 0;
+		std::uint16_t layout = 0;
+		in.read(reinterpret_cast<char*>(&magic), sizeof(magic));
+		in.read(reinterpret_cast<char*>(&layout), sizeof(layout));
+		return in && magic == MAGIC ? layout : std::uint16_t{ 0 };
+	}
 
 	// Moves another session's file at a_path out of the way, with its backup and the temporary file of a save cut short, so that
 	// this session's saves replace none of it: to the first name of ".earlier", ".earlier2"... that is free. Renamed back, the
@@ -899,7 +1011,11 @@ namespace SessionFile
 	// A write that fails or comes out short (a full disk) changes nothing, and is false. The file being
 	// replaced becomes the backup only when it reads back whole: a damaged one (Recover couldn't set it
 	// aside, or something cut it short since) must not push the good backup out.
-	inline bool Save(const std::filesystem::path& a_path, const Snapshot& a_snapshot)
+	// The first save with a pile (layout 61) over a session without one is the exception: an older build refuses the new file
+	// and would carry on from the backup, from before the stashes went in, with every friend's things gone from the session. So
+	// the backup is the new file too, and what it replaces is kept as BeforePileOf. a_log is told. The backup comes first: at no
+	// moment does an older build find the session half moved on (it finds all of the old one, or nothing it reads).
+	inline bool Save(const std::filesystem::path& a_path, const Snapshot& a_snapshot, const std::function<void(const std::string&)>& a_log = {})
 	{
 		const auto                  bytes = Encode(a_snapshot);
 		const std::filesystem::path temp = a_path.string() + ".tmp";
@@ -926,7 +1042,29 @@ namespace SessionFile
 		if (const auto size = std::filesystem::file_size(temp, error); error || size != bytes.size()) {
 			return discard();
 		}
-		if (Load(a_path)) {
+		const auto older = [](const std::filesystem::path& a_file) { const auto layout = LayoutOf(a_file); return layout != 0 && layout < PILE; };
+		if (a_snapshot.HasPile() && (older(a_path) || older(BackupOf(a_path)))) {
+			const std::filesystem::path copy = BackupOf(a_path).string() + ".tmp";
+			std::filesystem::copy_file(temp, copy, std::filesystem::copy_options::overwrite_existing, error);
+			// (An older session with no file left but its backup: that is what is kept.)
+			const bool only = !error && !older(a_path);
+			if (only) {
+				std::filesystem::rename(BackupOf(a_path), BeforePileOf(a_path), error);
+			}
+			if (!error) {
+				std::filesystem::rename(copy, BackupOf(a_path), error);
+			}
+			if (!error && !only) {
+				std::filesystem::rename(a_path, BeforePileOf(a_path), error);
+			}
+			if (error) {
+				return false;  // the session stays as it was saved last, whole, and the next save tries again
+			}
+			if (a_log) {
+				a_log(std::format("{} now holds friends' shares of the host's storage, which an older version of the mod can't read; the session from before their stashes went in is kept as {}",
+					a_path.filename().string(), BeforePileOf(a_path).filename().string()));
+			}
+		} else if (Load(a_path)) {
 			std::filesystem::rename(a_path, BackupOf(a_path), error);  // no backup is no reason not to save
 		}
 		std::filesystem::rename(temp, a_path, error);  // (on failure the whole .tmp stays: Recover reads it)

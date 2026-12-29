@@ -219,6 +219,77 @@ TEST("storage book: a numbered take finding the chest short tells the taker once
 	CHECK(!book.Short(HOST, { small.index, 2 }, log.changes));  // more than was taken
 }
 
+TEST("storage book: what a take found the chest short of is in its count again at once")
+{
+	Log  log;
+	auto book = Opened(log);
+	const auto take = log.Add(FRIEND, Take(STIMPAK, 5));
+	CHECK(book.Numbered(take));
+	CHECK(book.Held(CHEST, STIMPAK) == 0);
+	REQUIRE(book.Short(HOST, { take.index, 2 }, log.changes));
+	CHECK(book.Held(CHEST, STIMPAK) == 2);
+	CHECK(!book.Short(HOST, { take.index, 2 }, log.changes));  // once
+	CHECK(book.Held(CHEST, STIMPAK) == 2);
+}
+
+TEST("storage book: a shortfall is told again to its taker alone, and only of a take before where their catch-up begins")
+{
+	Log  log;
+	auto book = Opened(log);
+	const auto first = log.Add(FRIEND, Take(STIMPAK, 2));
+	const auto others = log.Add(OTHER, Take(STIMPAK, 1));
+	const auto second = log.Add(FRIEND, Take(STIMPAK, 1));
+	REQUIRE(book.Short(HOST, { second.index, 1 }, log.changes));  // whichever comes first
+	REQUIRE(book.Short(HOST, { others.index, 1 }, log.changes));
+	REQUIRE(book.Short(HOST, { first.index, 1 }, log.changes));
+
+	const auto of = [&](std::uint32_t a_player, std::uint32_t a_before) {
+		std::vector<std::uint32_t> indices;
+		for (const auto& refusal : book.ShortsOf(a_player, a_before, log.changes)) {
+			CHECK(refusal.reason == Protocol::StorageReason::kShort);
+			CHECK(refusal.count == -1);
+			indices.push_back(refusal.index);
+		}
+		return indices;
+	};
+	CHECK((of(FRIEND, log.Next()) == std::vector<std::uint32_t>{ first.index, second.index }));
+	CHECK(of(FRIEND, second.index) == std::vector<std::uint32_t>{ first.index });  // the catch-up brings the second, corrected
+	CHECK(of(FRIEND, first.index).empty());
+	CHECK(of(OTHER, log.Next()) == std::vector<std::uint32_t>{ others.index });
+	CHECK(of(HOST, log.Next()).empty());
+	CHECK(of(0, log.Next()).empty());
+}
+
+TEST("storage book: a take undone before it was found short: what the chest never gave goes out again, and no more")
+{
+	Log  log;
+	auto book = Opened(log);
+	const auto take = log.Add(FRIEND, Take(STIMPAK, 3));
+	CHECK(book.Numbered(take));
+	const auto undone = book.Settle(FRIEND, take.index, false, log.changes);
+	REQUIRE(undone);
+	CHECK((*undone == Put(STIMPAK, 3)));
+	book.Numbered(log.Add(0, *undone));
+	CHECK(book.Held(CHEST, STIMPAK) == 5);
+
+	std::int32_t owed = 7;
+	CHECK(!book.Unpay(take.index + 1, 1, log.changes, owed));  // undone by nobody
+	CHECK(owed == 0);
+	const auto out = book.Unpay(take.index, 2, log.changes, owed);
+	REQUIRE(out);
+	CHECK(owed == 2);
+	CHECK((*out == Take(STIMPAK, 2)));
+	book.Numbered(log.Add(0, *out));
+
+	// Others had the rest meanwhile: no more than it holds, and the caller is told how many it was.
+	book.Numbered(log.Add(OTHER, Take(STIMPAK, 3)));
+	CHECK(book.Held(CHEST, STIMPAK) == 0);
+	CHECK(!book.Unpay(take.index, 1, log.changes, owed));
+	CHECK(owed == 1);
+	CHECK(!book.Unpay(take.index, 1, log.changes, owed));  // all of it has gone out
+	CHECK(owed == 0);
+}
+
 TEST("storage book: what it holds never goes below nothing, and says so when a take found less")
 {
 	Log  log;

@@ -919,6 +919,63 @@ def read_part(parts, name, limit=UNTRUSTED_PART_LIMIT):
     return text, ""
 
 
+WORKFLOWS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "workflows")
+# build.yml's jobs and the cache access each has. from-main compiles main's own commit and is the only one that may write
+# to main's scope, which every branch reads.
+BUILD_CACHE = {"build": "write", "from-main": "write-only", "by-hand": "none", "tidy": "none"}
+BUILD_CACHE_IF = {
+    "build": "github.event_name == 'push' && github.ref != 'refs/heads/main' && github.actor == github.repository_owner",
+    "from-main": "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner",
+}
+
+
+def cache_rules(folder):
+    """What in main's workflows lets a job write a cache that must not. Read as text, line by line: a form this does not
+    know is a finding, never passed over. Two ways past it are the owner's alone: running again, within GitHub's 30 days, a
+    run made before these lines, which uses its old file, and merging a key written with an escape in quotes."""
+    found = []
+    names = sorted(os.listdir(folder))
+    if "build.yml" not in names:
+        found.append("build.yml is missing")
+    for name in names:
+        with open(os.path.join(folder, name), encoding="utf-8") as file:
+            lines = file.read().splitlines()
+        modes = [line for line in lines if "cache-mode" in line.split("#")[0]]
+        if name != "build.yml":
+            if modes != ["cache-mode: none"]:
+                found.append(f"{name}: needs the one line 'cache-mode: none', at the top level")
+            continue
+        jobs, job = {}, None
+        for line in lines[lines.index("jobs:") + 1:] if "jobs:" in lines else []:
+            start = re.fullmatch(r"  ([\w-]+):", line)
+            if start:
+                job = jobs.setdefault(start[1], {})
+            field = re.fullmatch(r"    (cache-mode|if): (.*)", line)
+            if field and job is not None:
+                job[field[1]] = field[2].strip()
+        if {key: job.get("cache-mode") for key, job in jobs.items()} != BUILD_CACHE or len(modes) != len(BUILD_CACHE):
+            found.append("build.yml: its jobs' cache-mode lines are not the ones in vet.py (BUILD_CACHE)")
+        for key, condition in BUILD_CACHE_IF.items():
+            if jobs.get(key, {}).get("if") != condition:
+                found.append(f"build.yml: the job {key} runs under another condition than vet.py's (BUILD_CACHE_IF)")
+    return found
+
+
+def strange_caches(entries, commits_file):
+    """The entries of main's scope whose key does not name a build of a commit on main."""
+    commits = set()
+    if os.path.isfile(commits_file):
+        with open(commits_file, encoding="utf-8") as file:
+            commits = set(file.read().split())
+    strange = []
+    for entry in entries:
+        fields = entry.split("  ")
+        key = re.fullmatch(r"build-win\d+-[\d.]+-([0-9a-f]{40})", fields[1]) if len(fields) > 1 else None
+        if not key or key[1] not in commits:
+            strange.append(entry)
+    return strange
+
+
 def cmd_assemble(args):
     env = os.environ.get
     problems = []
@@ -949,17 +1006,25 @@ def cmd_assemble(args):
             path = os.path.join(args.parts, f"caches-{scope}.tsv")
             text = open(path, encoding="utf-8", errors="replace").read() if os.path.isfile(path) else ""
             listed[scope] = [line.replace("\t", "  ") for line in text.splitlines() if line.strip()]
-        if listed["main"]:
-            problems.append(f"main's scope holds {len(listed['main'])} cache entr{'y' if len(listed['main']) == 1 else 'ies'}")
-            caches += (f"**Main's scope holds {len(listed['main'])} cache entries.** Every branch's builds can restore "
-                       "them, and no workflow saves one there any more: one may have been written by a PR's code. "
+        strangers = strange_caches(listed["main"], os.path.join(args.parts, "main-commits"))
+        if strangers:
+            problems.append(f"main's scope holds {len(strangers)} cache entr{'y' if len(strangers) == 1 else 'ies'} "
+                            "that main's own build did not name")
+            caches += ("**Not builds of main's commits.** Every branch's builds can restore these, and only build.yml's "
+                       "`from-main` job may save one there. "
                        "Delete them (`gh cache delete --all --ref refs/heads/main`), then vet again.\n\n"
-                       + block(listed["main"]) + "\n")
+                       + block(strangers) + "\n")
         else:
-            caches += "Main's scope holds no cache entries.\n\n"
+            caches += f"Main's scope holds {len(listed['main'])} cache entries, each named as a build of a commit on main.\n\n"
         caches += (f"The vet-runner scope, which only vet-runner runs can read and none restores from, holds "
                    f"{len(listed['runner'])}" + (" (`gh cache delete --all --ref refs/heads/vet-runner` clears them):\n\n"
                                                  + block(listed["runner"]) if listed["runner"] else ".\n") + "\n")
+    broken = cache_rules(WORKFLOWS)
+    if broken:
+        problems.append("a workflow may write a cache it must not")
+        caches += "**Main's workflows break the cache rule:**\n\n" + block(broken) + "\n"
+    else:
+        caches += "Only build.yml's push jobs may write a cache.\n\n"
 
     untrusted = []
     for title, name, needed in (("movies", "movies", has_ui), ("build and tests", "build", True)):

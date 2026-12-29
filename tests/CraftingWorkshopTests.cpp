@@ -82,4 +82,6 @@ TEST("crafting workshop: the patched call is the gather's question to Workshop::
 {
 	// 0x140B28540 + 0x10D is `call 0x140385A80` (WorkshopSync::InstallCrafting checks the bytes before patching).
 	CHECK(CraftingWorkshop::GET_WORKSHOP_CALL == 0x10D);
+	// 0x140B28540 + 0x24F is the same call, for the station a power armor frame is linked to.
+	CHECK(CraftingWorkshop::GET_LINKED_WORKSHOP_CALL == 0x24F);
 }

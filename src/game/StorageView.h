@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/PileStash.h"
 
 #include <algorithm>
 #include <array>
@@ -118,6 +119,7 @@ namespace StorageView
 		std::uint32_t item = 0;
 		std::int64_t  player = 0;  // to our player's inventory: > 0 given, < 0 taken
 		std::int64_t  copy = 0;    // to our copy of the container (only while it shows the true copy)
+		std::optional<std::uint64_t> made;  // a refused move: which of ours it was, in the order made (Side::PutSince; 0: before the world we have)
 	};
 
 	// What the copy of a container should hold (want) against what it holds (have), each item's count: the changes that
@@ -185,6 +187,8 @@ namespace StorageView
 		static constexpr std::size_t MAX_OWNERS = 4096;    // as the server's book (StorageBook::Book::MAX_CONTAINERS)
 		static constexpr std::size_t MAX_NUMBERED = MAX_IN_FLIGHT;  // our numbered takes there a shortfall may still come for
 		static constexpr std::size_t MAX_LACKS = Protocol::MAX_STORAGE_LACKING;
+		static constexpr auto        RELIST_AFTER = std::chrono::seconds{ 2 };
+		static constexpr std::size_t MAX_GAVE_BACK = 4096;  // as the server's book (StorageBook::Book::MAX_SHORTS_REMEMBERED)
 
 		struct Counts
 		{
@@ -231,8 +235,11 @@ namespace StorageView
 			if (a_session != movesSession) {
 				flights.clear();
 				numbered.clear();
+				puts.clear();
 				lacks.clear();
 				lacksFrom = 0;
+				loadedNext = 0;
+				gaveBack.clear();
 				movesSession = a_session;
 				known.clear();
 			}
@@ -258,20 +265,30 @@ namespace StorageView
 
 		// Our world is a save's from here (a load) in a_session: a_unanswered, the moves the save was made with still
 		// unanswered, and a_lacks (from a_lacksFrom on), our numbered moves its world lacked (its co-save record; none when
-		// it is from another session). Nothing else we did before is in it: the catch-up finds what it lacks since.
+		// it is from another session). a_next: the first numbered change that world lacks (0 when it is from another session), and
+		// a_gaveBack: our takes whose shortfall it gave back: one numbered before a_next, not lacking and not given back is in it,
+		// and its shortfall may still come (Refused). Nothing else we did before is in it: the catch-up finds what it lacks since.
 		void OnLoad(std::uint64_t a_session, std::span<const Protocol::ContainerChange> a_unanswered, std::span<const std::uint32_t> a_lacks, std::uint32_t a_lacksFrom,
-			Clock::time_point a_now)
+			Clock::time_point a_now, std::uint32_t a_next = 0, std::span<const std::uint32_t> a_gaveBack = {})
 		{
 			views.clear();
 			listed.clear();
 			flights.clear();
 			numbered.clear();
+			puts.clear();
+			moves = 0;
 			lacks.clear();
 			lacksFrom = a_lacksFrom;
+			loadedNext = a_next;
+			gaveBack.clear();
+			for (const auto index : a_gaveBack) {
+				GaveBack(index);
+			}
 			movesSession = a_session;
 			for (const auto& change : a_unanswered) {
 				if (flights.size() < MAX_IN_FLIGHT) {
 					flights.push_back({ .change = change, .due = a_now + ANSWER_WITHIN, .settle = true, .restored = true });
+					Made(flights.back());
 				}
 			}
 			for (const auto index : a_lacks) {
@@ -307,6 +324,8 @@ namespace StorageView
 			settling = false;
 			lacks.erase(lacks.lower_bound(a_next), lacks.end());
 			lacksFrom = (std::min)(lacksFrom, a_next);
+			gaveBack.erase(gaveBack.lower_bound(a_next), gaveBack.end());
+			loadedNext = (std::min)(loadedNext, a_next);
 			Protocol::StorageSettle settle{ a_asked, a_next, lacksFrom, {}, {} };
 			for (auto it = lacks.lower_bound(lacksFrom); it != lacks.end() && *it < a_next; ++it) {
 				settle.lacking.push_back(*it);
@@ -471,15 +490,16 @@ namespace StorageView
 		}
 
 		// What the server says the container we view holds: what our copy should show of the shared things, with our moves
-		// on their way to it. Nothing for a container we don't show (an answer to a view since closed).
-		std::optional<std::map<std::uint32_t, std::int64_t>> Contents(const Protocol::StorageListing& a_contents)
+		// on their way to it (a_stash: and what of our own stash is: PileStash). Nothing for a container we don't show (an answer to
+		// a view since closed).
+		std::optional<std::map<std::uint32_t, std::int64_t>> Contents(const Protocol::StorageListing& a_contents, const std::map<std::uint32_t, std::int64_t>& a_stash = {})
 		{
 			const auto view = Find(a_contents.container);
 			if (!view || view->closed) {
 				return std::nullopt;
 			}
 			view->from = a_contents.asOf;
-			std::map<std::uint32_t, std::int64_t> want;
+			auto want = a_stash;
 			for (const auto& stack : a_contents.stacks) {
 				want[stack.item] += stack.count;
 			}
@@ -502,7 +522,32 @@ namespace StorageView
 				return false;
 			}
 			flights.push_back({ .change = a_change, .due = a_now + ANSWER_WITHIN });
+			Made(flights.back());
 			return true;
+		}
+
+		// How many of an item our player put into a container after their move a_made there, and that no take back went by yet.
+		// What a take back finds them without may be in there again: a take refused after they put the item back.
+		[[nodiscard]] std::int64_t PutSince(std::uint32_t a_container, std::uint32_t a_item, std::uint64_t a_made) const
+		{
+			std::int64_t count = 0;
+			for (const auto& put : puts) {
+				count += put.made > a_made && put.container == a_container && put.item == a_item ? put.count : 0;
+			}
+			return count;
+		}
+
+		// a_count of those are taken out of the container again (Client::TakeOutAgain): the oldest first.
+		void PutTakenOut(std::uint32_t a_container, std::uint32_t a_item, std::uint64_t a_made, std::int64_t a_count)
+		{
+			for (auto& put : puts) {
+				if (put.made > a_made && put.container == a_container && put.item == a_item) {
+					const auto n = (std::min)(put.count, a_count);
+					put.count -= n;
+					a_count -= n;
+				}
+			}
+			std::erase_if(puts, [](const auto& a_put) { return a_put.count == 0; });
 		}
 
 		// One of our moves at a friend's storage came back numbered, in session order (live, or in a catch-up). a_lacking:
@@ -517,13 +562,18 @@ namespace StorageView
 		std::optional<Undo> Own(const Protocol::IndexedContainerChange& a_change, bool a_lacking)
 		{
 			const auto& change = a_change.change;
-			if (change.count < 0) {
-				if (numbered.size() >= MAX_NUMBERED) {
-					numbered.erase(numbered.begin());
+			// A take our world has, kept for a shortfall that may still come. Never one it lacks (below): our player hasn't what it
+			// took, and the shortfall would take one they came by since.
+			const auto keep = [&](std::uint64_t a_made) {
+				if (change.count < 0) {
+					if (numbered.size() >= MAX_NUMBERED) {
+						numbered.erase(numbered.begin());
+					}
+					numbered[a_change.index] = { change, a_made };
 				}
-				numbered[a_change.index] = change;
-			}
+			};
 			if (const auto it = std::ranges::find(flights, change, &Flight::change); it != flights.end()) {
+				keep(it->made);
 				flights.erase(it);
 				// The contents we show were made after the server numbered this move (a listing sent again while it was on its
 				// way): they hold it already, and Contents counted it a second time on top. Taken out of our copy once more.
@@ -538,14 +588,20 @@ namespace StorageView
 				};
 				if (const auto it = std::ranges::find_if(flights, smaller); it != flights.end()) {
 					const auto made = it->change;
+					keep(it->made);
 					flights.erase(it);
 					++counts.corrected;
+					GaveBack(a_change.index);  // its shortfall may be said again: nothing more of it is to go
 					return Undo{ .matched = true, .refresh = Shows(change.container), .container = change.container, .item = change.item,
 						.player = static_cast<std::int64_t>(made.count) - change.count };
 				}
 				if (change.count == 0) {
+					GaveBack(a_change.index);
 					return std::nullopt;  // nothing was taken
 				}
+			}
+			if (!a_lacking) {
+				keep(0);
 			}
 			if (a_lacking && a_change.index >= KeptSince(change.container) && a_change.index >= lacksFrom && !lacks.contains(a_change.index)) {
 				if (lacks.size() >= MAX_LACKS) {
@@ -573,13 +629,31 @@ namespace StorageView
 				return undo;
 			}
 			if (a_refusal.reason == Protocol::StorageReason::kShort) {
-				const auto it = numbered.find(a_refusal.index);
-				if (it == numbered.end() || it->second.container != a_refusal.container || it->second.item != a_refusal.item || a_refusal.count >= 0 ||
-					a_refusal.count < it->second.count) {
+				// The server says it again after each world state: once in the world we have is enough.
+				if (gaveBack.contains(a_refusal.index)) {
 					++counts.unmatched;
 					return undo;
 				}
+				const auto it = numbered.find(a_refusal.index);
+				if (it == numbered.end() && a_refusal.index < loadedNext && a_refusal.index >= lacksFrom && !lacks.contains(a_refusal.index) && a_refusal.count < 0) {
+					// Numbered before the save we loaded was made: the take is in our world, and what the container never had
+					// was not given back in it (the word came after the save, or after we loaded it).
+					GaveBack(a_refusal.index);
+					undo.matched = true;
+					undo.made = 0;
+					undo.player = a_refusal.count;
+					undo.refresh = Shows(a_refusal.container);
+					++counts.shortTakes;
+					return undo;
+				}
+				if (it == numbered.end() || it->second.change.container != a_refusal.container || it->second.change.item != a_refusal.item || a_refusal.count >= 0 ||
+					a_refusal.count < it->second.change.count) {
+					++counts.unmatched;
+					return undo;
+				}
+				undo.made = it->second.made;
 				numbered.erase(it);
+				GaveBack(a_refusal.index);
 				undo.matched = true;
 				undo.player = a_refusal.count;  // what the container never had: taken back from our player
 				undo.refresh = Shows(a_refusal.container);
@@ -592,9 +666,13 @@ namespace StorageView
 				return undo;
 			}
 			if (const auto it = std::ranges::find(flights, move, &Flight::change); it != flights.end()) {
+				const auto made = it->made;
 				flights.erase(it);
+				std::erase_if(puts, [&](const auto& a_put) { return a_put.made == made; });  // it never went in
 				++(a_refusal.count < 0 ? counts.refusedTakes : counts.refusedPuts);
-				return Back(move);
+				auto back = Back(move);
+				back.made = made;
+				return back;
 			}
 			++counts.unmatched;
 			return undo;
@@ -631,6 +709,7 @@ namespace StorageView
 			if (it == flights.rend()) {
 				return std::nullopt;
 			}
+			std::erase_if(puts, [&](const auto& a_put) { return a_put.made == it->made; });
 			flights.erase(std::next(it).base());
 			++counts.unsent;
 			return Back(a_change);
@@ -653,6 +732,8 @@ namespace StorageView
 
 		[[nodiscard]] std::vector<std::uint32_t> Lacking() const { return { lacks.begin(), lacks.end() }; }
 		[[nodiscard]] std::uint32_t              LacksFrom() const { return lacksFrom; }
+		// Our takes whose shortfall the world we have gave back (also for the co-save: StorageRecord.h).
+		[[nodiscard]] std::vector<std::uint32_t> GaveBack() const { return { gaveBack.begin(), gaveBack.end() }; }
 		[[nodiscard]] std::uint64_t              MovesSession() const { return movesSession; }
 
 		// ---- our own storage (the host's game) -----------------------------------------------------------------
@@ -689,7 +770,29 @@ namespace StorageView
 		// Ours listed at any time in this session and not given back since.
 		[[nodiscard]] std::vector<std::uint32_t> Known() const { return { known.begin(), known.end() }; }
 
-		// Listed again soon (a shortfall, our own menu closed on it).
+		// Our own player put something into a container we keep: it is listed again once they have put nothing in for
+		// RELIST_AFTER. The server counts moves in the order they reach it, and our own are in our world before that: a take of
+		// ours numbered after a friend's of the same item finds the book empty, and a put back after it leaves the book one the
+		// container doesn't hold.
+		void OwnPut(std::uint32_t a_container, Clock::time_point a_now)
+		{
+			if (listed.contains(a_container)) {
+				relistAt[a_container] = a_now + RELIST_AFTER;
+			}
+		}
+
+		void RelistDue(Clock::time_point a_now)
+		{
+			std::erase_if(relistAt, [&](const auto& a_entry) {
+				if (a_entry.second > a_now) {
+					return false;
+				}
+				listed.erase(a_entry.first);
+				return true;
+			});
+		}
+
+		// Listed again soon (a shortfall).
 		void Unlist(std::uint32_t a_container) { listed.erase(a_container); }
 
 		// Every container is listed again (the server holds our listings stale: a load or a hello; not a gap asked for again).
@@ -721,7 +824,44 @@ namespace StorageView
 			bool                      settle = false;    // made before our last request: late at its settle if still unnumbered
 			bool                      restored = false;  // kept with the save we loaded
 			bool                      counted = false;   // counted unanswered
+			std::uint64_t             made = 0;          // which of our moves in this world (Made)
 		};
+
+		struct Taken
+		{
+			Protocol::ContainerChange change;
+			std::uint64_t             made = 0;  // as its flight's; 0: not made in the world we have
+		};
+
+		// A put of ours, and how much of it no take back went by yet (PutSince).
+		struct PutIn
+		{
+			std::uint32_t container = 0;
+			std::uint32_t item = 0;
+			std::int64_t  count = 0;
+			std::uint64_t made = 0;
+		};
+
+		// A move of ours takes its place in the order made, and a put is remembered (the oldest forgotten first).
+		void Made(Flight& a_flight)
+		{
+			a_flight.made = ++moves;
+			const auto& change = a_flight.change;
+			if (change.count > 0 && change.item != Protocol::CONTAINER_EMPTIED) {
+				if (puts.size() >= MAX_IN_FLIGHT) {
+					puts.pop_front();
+				}
+				puts.push_back({ change.container, change.item, change.count, a_flight.made });
+			}
+		}
+
+		void GaveBack(std::uint32_t a_index)
+		{
+			if (gaveBack.size() >= MAX_GAVE_BACK && !gaveBack.contains(a_index)) {
+				gaveBack.erase(gaveBack.begin());
+			}
+			gaveBack.insert(a_index);
+		}
 
 		View* Find(std::uint32_t a_container)
 		{
@@ -753,8 +893,13 @@ namespace StorageView
 		std::deque<Flight>                               flights;   // ours, oldest first, not yet numbered or refused
 		std::set<std::uint32_t>                          lacks;     // our numbered moves our world lacks (from lacksFrom on)
 		std::uint32_t                                    lacksFrom = 0;
-		std::map<std::uint32_t, Protocol::ContainerChange> numbered;  // our numbered takes, by index
+		std::uint32_t                                    loadedNext = 0;  // the first numbered change the save we loaded lacked
+		std::set<std::uint32_t>                          gaveBack;  // our takes whose shortfall the world we have gave back
+		std::map<std::uint32_t, Taken>                   numbered;  // our numbered takes, by index
+		std::deque<PutIn>                                puts;      // our puts in the world we have, oldest first (PutSince)
+		std::uint64_t                                    moves = 0;  // our moves made in it (Made)
 		std::unordered_set<std::uint32_t>                listed;    // ours listed since our world last loaded
+		std::unordered_map<std::uint32_t, Clock::time_point> relistAt;  // ours our player put into, and when it is listed again (OwnPut)
 		std::unordered_set<std::uint32_t>                known;     // ours listed at any time in this session (ToRelist)
 		Counts                                           counts;
 	};
@@ -767,6 +912,7 @@ namespace StorageView
 		kPutRefused,   // a put undone: returned
 		kShort,        // a take the keeper's container held less of: what it lacked is given back
 		kSettleCut,    // the server could not put our moves right after a load: storage others keep stays closed to us until a later load
+		kPileFull,     // the one pile takes no more (the host's game is told too): stashes stay their players' own
 		kBuildShort,   // a build whose components another player used first, and we couldn't pay for: taken back, what it took returned
 		kCount,
 	};
@@ -840,6 +986,23 @@ namespace StorageView
 		virtual bool Reported(const Protocol::ContainerChange&) { return false; }
 		virtual void Send(std::vector<std::uint8_t> a_packet) = 0;
 		virtual void Notify(Notice a_notice) = 0;
+		// ---- the one pile (Client, "the one pile"); a game that says nothing of these has no part in it
+
+		// Whether our game does its part in the one pile. With false nothing of it happens here.
+		virtual bool Pools() { return false; }
+		// Whether our own stash there may be the host's own things: our save comes from theirs, or theirs from ours, so both have
+		// them. Unknown counts as true.
+		virtual bool Related() { return true; }
+		// Whether our player ever used our own copy of a container (else what it holds is the game's own loot).
+		virtual bool Used(std::uint32_t) { return false; }
+		// Whether the session's numbering has an ID for an item (one it hasn't stays our own).
+		virtual bool Named(std::uint32_t) { return true; }
+		// Adds to (> 0) or takes from (< 0) our own stash in our copy of a container that shows no view, wherever it is: loaded,
+		// or its cell not in memory, as in a catch-up. What was changed: a put always whole, a take no more than there is. At one not
+		// in memory both count as made, and are once it is (kept with the save: StashWorld::Later); what a take lacks then is told by
+		// Client::StashShort.
+		virtual std::int64_t ChangeStash(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count) { return ChangeCopy(a_container, a_item, a_count); }
+
 		// The container menu closes, if it is open (Client::MenuClosed follows).
 		virtual void HideMenu() = 0;
 		virtual Clock::time_point Now() = 0;
@@ -857,6 +1020,8 @@ namespace StorageView
 			std::uint32_t adjusts = 0;    // stacks our copy was changed by to show them
 			std::uint32_t takenBack = 0;  // refused and short takes: out of our player
 			std::int64_t  usedUp = 0;     // of those, items our player no longer had
+			std::int64_t  outAgain = 0;   // items they no longer had as they had put them back: taken out of the container again
+			std::uint32_t copyShorts = 0; // contents asked for again as another's take found our copy short of it
 			std::uint32_t givenBack = 0;  // refused puts: to our player
 			std::uint32_t notices = 0;    // notices shown (NOTICE_EVERY at most, each)
 			std::int64_t  localKept = 0;  // items our own scripts added to or took from a copy we viewed, kept out of the true copy (Local)
@@ -865,6 +1030,11 @@ namespace StorageView
 			std::uint32_t buildsFollowed = 0;    // pieces placed in workshop mode at a workbench we view (BuildPlaced)
 			std::uint32_t buildsTakenBack = 0;   // of those, taken back: a refused take neither our stash nor our pockets could pay
 			std::uint32_t buildsKept = 0;        // short all the same, and standing: the game couldn't take the piece back
+			std::uint32_t stashIn = 0;    // stacks of our own stash put into the one pile
+			std::uint32_t stashBack = 0;  // of those, refused or never numbered: our stash again
+			std::uint32_t stashAgain = 0; // merges done again in a loaded world that had the stash still
+			std::uint32_t sharesBack = 0; // stacks of our share handed back to our stash
+			std::int64_t  owed = 0;       // items of our merges a loaded world didn't have
 			std::uint32_t buildsUnsettled = 0;   // let go unjudged: a take still unanswered after BUILD_SETTLE_WITHIN, or two pieces placed in one moment
 		};
 
@@ -895,7 +1065,16 @@ namespace StorageView
 		{
 			EndViews(false);
 			ForgetBuilds();
+			if (a_session != side.MovesSession()) {
+				BackToStash(stash.Forget());
+			}
+			stash.Asked();
+			noPile.clear();
+			pileFull = false;
+			toldDone.reset();
+			leaving = Leaving::kNo;
 			side.OnWelcome(a_rule, a_host, a_session, engine.Now());
+			UnpooledStash();
 		}
 
 		// The connection went: the moves made in the menu go with the rest, every unanswered one stays on its way (the
@@ -907,6 +1086,10 @@ namespace StorageView
 			}
 			EndViews(false);
 			ForgetBuilds();
+			toldDone.reset();
+			if (leaving == Leaving::kWaiting) {
+				leaving = Leaving::kCut;
+			}
 			side.OnDisconnected();
 		}
 
@@ -920,11 +1103,17 @@ namespace StorageView
 
 		// A save loaded, in a_session (see Side::OnLoad).
 		void OnLoad(std::uint64_t a_session, std::span<const Protocol::ContainerChange> a_unanswered, std::span<const std::uint32_t> a_lacks = {},
-			std::uint32_t a_lacksFrom = 0)
+			std::uint32_t a_lacksFrom = 0, std::uint32_t a_next = 0, std::span<const std::uint32_t> a_gaveBack = {}, const PileStash::Kept& a_pile = {}, bool a_pileHere = true)
 		{
 			asides.clear();  // the save's copy holds it
 			ForgetBuilds();
-			side.OnLoad(a_session, a_unanswered, a_lacks, a_lacksFrom, engine.Now());
+			stash.Load(a_pile);
+			toldDone.reset();
+			side.OnLoad(a_session, a_unanswered, a_lacks, a_lacksFrom, engine.Now(), a_next, a_gaveBack);
+			if (!a_pileHere) {
+				BackToStash(stash.Forget());  // of another session than the one we are in: what was on its way there is our own again
+			}
+			UnpooledStash();
 		}
 
 		// Every frame: moves unanswered too long are counted (they stay on their way: see Side::Expired), and the builds
@@ -933,7 +1122,11 @@ namespace StorageView
 		{
 			const auto now = engine.Now();
 			side.Expired(now);
+			side.RelistDue(now);
 			BuildsFrame(now);
+			if (leaving == Leaving::kWaiting && now >= leaveBy) {
+				leaving = Leaving::kCut;
+			}
 		}
 
 		// ---- a build paid from a friend's workbench ---------------------------------------------------------------
@@ -993,15 +1186,205 @@ namespace StorageView
 		[[nodiscard]] std::size_t BuildsFollowed() const { return builds.size(); }
 
 		// Our world asked the server for the session's changes again (a gap): see Side::Asked.
-		void Asked() { side.Asked(); }
+		void Asked()
+		{
+			side.Asked();
+			stash.Asked();
+		}
 
 		// The server's world state answered a_asked of our requests: our moves are settled (Side::CaughtUp).
 		void OnCaughtUp(std::uint32_t a_asked, std::uint32_t a_ours, std::uint32_t a_next, bool a_waiting)
 		{
-			if (const auto settle = side.CaughtUp(a_asked, a_ours, a_next, a_waiting)) {
+			if (auto settle = side.CaughtUp(a_asked, a_ours, a_next, a_waiting)) {
+				settle->debts = stash.Debts();
 				engine.Send(Protocol::Encode(*settle));
 			}
 		}
+
+		// ---- the one pile (PileStash.h) -----------------------------------------------------------------------------
+		//
+		// With the first contents a view shows, what we had set aside there goes into the pile, all of it at once: a stash report,
+		// numbered as changes by nobody and marked as ours (PileChange). From then on it is the pile's to show, and ours by the
+		// server's count of our share. What is refused is our stash again, never our player's. Nothing goes in from a save that
+		// comes from the host's (or theirs from ours), nor from a container neither player ever used: both games have those same
+		// things already.
+		//
+		// Leaving (Leave) asks for our share first: the server has it taken out of the host's container, and hands it to our own
+		// copy once the host's game has done that. Our player goes at its goodbye, or when that takes too long (Left): what isn't
+		// here by then waits in the session, and comes the next time we join.
+
+		enum class Leaving : std::uint8_t
+		{
+			kNo,
+			kWaiting,    // our share is being handed out
+			kHandedOut,  // we may go: we have it all
+			kCut,        // we may go: the time was up, or the link went. The rest waits for us
+		};
+
+		// The server's own limit, and a little for the way.
+		static constexpr Clock::duration LEAVE_WITHIN = std::chrono::seconds{ 12 };
+		static constexpr Clock::duration TELL_DONE_EVERY = std::chrono::milliseconds{ 250 };
+
+		// Our player wants to leave. True when they may at once; else once Left says so.
+		bool Leave()
+		{
+			if (!side.Rule() || side.Host() || !engine.Pools()) {
+				return true;
+			}
+			if (leaving == Leaving::kNo) {
+				if (side.Viewing()) {
+					engine.FlushLoot();
+				}
+				EndViews(true);
+				engine.HideMenu();
+				engine.Send(Protocol::EncodeLeaving());
+				leaving = Leaving::kWaiting;
+				leaveBy = engine.Now() + LEAVE_WITHIN;
+			}
+			return leaving != Leaving::kWaiting;
+		}
+
+		[[nodiscard]] Leaving Left() const { return leaving; }
+
+		// We may go. (Unasked: the host stops the session, and everyone's share is handed out.)
+		void OnGoodbye(const Protocol::Goodbye& a_goodbye)
+		{
+			EndViews(false);
+			engine.HideMenu();
+			leaving = a_goodbye.all ? Leaving::kHandedOut : Leaving::kCut;
+			engine.Send(Protocol::Encode(a_goodbye));  // said back: a host who stops waits for it, since a stop drops what is on its way
+		}
+
+		void OnMarks(const Protocol::PileMarks& a_marks) { stash.Marks(a_marks); }
+
+		// Some of what we put in didn't go in (or, with no stacks, the host's game hears the pile is full).
+		void OnStashRefused(const Protocol::StashRefusal& a_refusal)
+		{
+			for (const auto& entry : a_refusal.stacks) {
+				const PileStash::Stack stack{ a_refusal.container, entry.item, entry.count };
+				if (!stash.Answered(stack)) {
+					continue;  // of a world we no longer have: this one's stash is as its save has it
+				}
+				if (side.Shows(stack.container)) {
+					engine.ChangeCopy(stack.container, stack.item, -static_cast<std::int64_t>(stack.count));
+					if (side.Refresh(stack.container)) {
+						engine.Send(Protocol::Encode(Protocol::StorageView{ stack.container, true }));
+					}
+				}
+				BackToStash({ stack });
+				if (a_refusal.reason == Protocol::StashReason::kCantHold) {
+					noPile.insert({ stack.container, stack.item });
+				}
+			}
+			if (a_refusal.reason == Protocol::StashReason::kPileFull && !std::exchange(pileFull, true)) {
+				Notify(Notice::kPileFull);
+			}
+		}
+
+		// A numbered change by nobody goes into our world: true when it is our own stash's going in, or our share handed to us,
+		// and done with here.
+		bool PileChange(const Protocol::IndexedContainerChange& a_change)
+		{
+			const auto mark = stash.Mark(a_change.index);
+			if (!mark) {
+				return false;
+			}
+			// With the rule off a container is ordinary loot, each player's copy the same; the pile was the host's alone.
+			const bool  elsewhere = !side.Rule() && !side.Host();
+			const auto& change = a_change.change;
+			const bool  ours = !side.Host() && ourId && ourId(mark->playerId);
+			const PileStash::Stack stack{ change.container, change.item, mark->count };
+			const PileStash::Key   key{ change.container, change.item };
+			if (mark->kind == Protocol::PileKind::kGive) {
+				if (ours) {
+					FromPile(key, stack.count);
+				}
+				return true;
+			}
+			if (side.Host()) {
+				stash.In(key, mark->kind == Protocol::PileKind::kMerge ? stack.count : -stack.count);
+				return false;
+			}
+			if (mark->kind != Protocol::PileKind::kMerge || !ours) {
+				return elsewhere;
+			}
+			if (stash.Answered(stack)) {
+				stash.In(key, stack.count);
+				// The contents we show were made after it was numbered: they had it, and it was on its way on top of them.
+				if (const auto from = side.ViewFrom(stack.container); from && *from != NOT_YET && a_change.index < *from) {
+					engine.ChangeCopy(stack.container, stack.item, -static_cast<std::int64_t>(stack.count));
+				}
+				return true;
+			}
+			// Put in by a world we no longer have: this one has the stash still, as far as its save goes back. It goes, here too.
+			IntoPile(key, stack.count);
+			return !side.Shows(stack.container);
+		}
+
+		// The session's counts of what the pile's changes did, after a world state: ours does what differs. In the host's game that is
+		// done to the containers: the caller puts it in (LootSync::Loot::Correct), as what is returned says. a_next, a_waiting: how far
+		// the session's changes are in our world, as for OnCaughtUp. An answer to a world we have loaded away since is not ours: a save
+		// with no count would take it for its own, and then have the changes it still lacks on top. The right one is on its way.
+		std::vector<PileStash::Stack> OnTotals(const Protocol::PileTotals& a_totals, std::uint32_t a_next, bool a_waiting)
+		{
+			if (a_totals.next != a_next || a_waiting) {
+				stash.NotOurs();
+				return {};
+			}
+			if (a_totals.last) {
+				BackToStash(stash.NeverNumbered());  // (what was sent before we asked: numbered, it is in the counts)
+			}
+			auto differs = stash.Totals(a_totals);
+			for (const auto& stack : differs) {
+				const PileStash::Key key{ stack.container, stack.item };
+				if (side.Host()) {
+					stash.In(key, stack.count);
+				} else if (stack.count > 0) {
+					IntoPile(key, stack.count);
+				} else {
+					FromPile(key, -stack.count);
+				}
+			}
+			if (!side.Host()) {
+				differs.clear();
+			}
+			return differs;
+		}
+
+		// A take from our own stash counted as made (Engine::ChangeStash) found a_count fewer now: our world owes them.
+		void StashShort(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count) { counts.owed += stash.OweLate({ a_container, a_item }, a_count); }
+
+		// The host's game: whether a change takes a share out of the pile (LootSync::World::PileBack).
+		[[nodiscard]] bool PileBack(std::uint32_t a_index) const { return side.Host() && (a_index == Protocol::NO_CHANGE || stash.IsBack(a_index)); }
+
+		// The session's log goes on from a_next without what we have from there on.
+		void Rewound(std::uint32_t a_next) { stash.Rewound(a_next); }
+
+		// The host's game, each frame: how far the session's changes are in our world, when that is more than we said.
+		// Whether it is time to look (LootSync::Loot::PileDone goes through all that waits).
+		[[nodiscard]] bool DoneDue() const
+		{
+			// (With the rule off only what is still handed out matters.)
+			return side.Host() && engine.Pools() && !side.Settling() && (side.Rule() || stash.HasBacks()) && (!toldDone || engine.Now() - toldDoneAt >= TELL_DONE_EVERY);
+		}
+
+		void TellDone(const Protocol::PileDone& a_done)
+		{
+			if (!DoneDue()) {
+				return;
+			}
+			toldDoneAt = engine.Now();
+			if (toldDone == a_done) {
+				return;
+			}
+			toldDone = a_done;
+			engine.Send(Protocol::Encode(a_done));
+		}
+
+		// Whether a player ID is ours in this session (LootSync::Loot::Ours).
+		void SetOurs(std::function<bool(std::uint32_t)> a_ours) { ourId = std::move(a_ours); }
+
+		[[nodiscard]] const PileStash& Stash() const { return stash; }
 
 		// Each frame while settling: the last marker again (Side::Marker). True when it settled.
 		bool RetryCaughtUp(std::uint32_t a_ours, std::uint32_t a_next, bool a_waiting)
@@ -1019,11 +1402,19 @@ namespace StorageView
 		// Our menu shows a_container; a_friends: another game keeps it.
 		void Open(std::uint32_t a_container, bool a_friends)
 		{
+			if (side.Rule() && !a_friends && side.Host() && side.OwnerOf(a_container) && side.Settling() && engine.Pools()) {
+				// Our own container, and our world was just loaded: it holds what the session has handed out since that save. It
+				// opens once the session's changes are in.
+				side.NoteSettlingClosed();
+				engine.HideMenu();
+				Notify(Notice::kClosed);
+				return;
+			}
 			if (!side.Rule() || !a_friends) {
 				return;
 			}
 			// Our moves since our world last loaded aren't settled yet (the server refuses the view meanwhile): the menu closes.
-			if (side.Settling()) {
+			if (side.Settling() || leaving != Leaving::kNo) {
 				side.NoteSettlingClosed();
 				engine.HideMenu();
 				Notify(Notice::kClosed);
@@ -1044,7 +1435,7 @@ namespace StorageView
 		// while our moves are settling, nor when we view it already).
 		bool OpenAlso(std::uint32_t a_container)
 		{
-			if (!side.Rule() || side.Settling() || side.Views(a_container)) {
+			if (!side.Rule() || side.Settling() || leaving != Leaving::kNo || side.Views(a_container)) {
 				return false;
 			}
 			engine.FlushLoot();
@@ -1100,7 +1491,7 @@ namespace StorageView
 				return;
 			}
 			engine.FlushLoot();  // our moves since the last frame: on their way, they count in what our copy should show
-			const auto want = side.Contents(a_contents);
+			const auto want = side.Contents(a_contents, stash.OnWayTo(a_contents.container));
 			if (!want) {
 				return;
 			}
@@ -1109,6 +1500,7 @@ namespace StorageView
 				engine.ChangeCopy(a_contents.container, adjust.item, adjust.count);
 				++counts.adjusts;
 			}
+			PutStashIn(a_contents);
 		}
 
 		void OnRefused(const Protocol::StorageRefusal& a_refusal)
@@ -1199,6 +1591,17 @@ namespace StorageView
 			}
 		}
 
+		// Another player's take found our copy holding fewer than taken: a take of ours still on its way had them first here, and
+		// the session numbered theirs first. Our copy can't go below nothing, so a put after it would show one the container
+		// doesn't hold: its contents are asked for again, and come with our moves on their way.
+		void CopyShort(std::uint32_t a_container)
+		{
+			if (side.Refresh(a_container)) {
+				engine.Send(Protocol::Encode(Protocol::StorageView{ a_container, true }));
+				++counts.copyShorts;
+			}
+		}
+
 		// Our move couldn't be sent (Session: the session's numbering has no ID for its item).
 		void Unsent(const Protocol::ContainerChange& a_change)
 		{
@@ -1239,6 +1642,93 @@ namespace StorageView
 		}
 
 	private:
+		// Our own stash at a container we view goes into the one pile, with its contents shown.
+		void PutStashIn(const Protocol::StorageListing& a_contents)
+		{
+			const auto container = a_contents.container;
+			const auto aside = asides.find(container);
+			if (aside == asides.end() || aside->second.empty() || pileFull || leaving != Leaving::kNo || side.Settling() || side.Host() || !engine.Pools() || engine.Related() ||
+				((a_contents.flags & Protocol::StorageListing::kHostUsed) == 0 && !engine.Used(container))) {
+				return;
+			}
+			Protocol::StashReport report{ container, {} };
+			for (const auto& [item, count] : aside->second) {
+				if (count > 0 && count <= Protocol::MAX_ITEM_COUNT && report.stacks.size() < Protocol::MAX_STORAGE_STACKS && !noPile.contains({ container, item }) && engine.Named(item)) {
+					report.stacks.push_back({ item, static_cast<std::int32_t>(count) });
+				}
+			}
+			if (report.stacks.empty() || !stash.HasRoom(report.stacks.size())) {
+				return;
+			}
+			for (const auto& stack : report.stacks) {
+				aside->second.erase(stack.item);
+				stash.Sent({ container, stack.item, stack.count });
+				engine.ChangeCopy(container, stack.item, stack.count);
+				++counts.stashIn;
+			}
+			engine.Send(Protocol::Encode(report));
+		}
+
+		// Adds to or takes from our own stash at a container: what is set aside while we view it, else what our copy holds. What
+		// was changed.
+		std::int64_t ChangeStash(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count)
+		{
+			if (!side.Views(a_container)) {
+				return engine.ChangeStash(a_container, a_item, a_count);
+			}
+			auto&      aside = asides[a_container];
+			auto&      held = aside[a_item];
+			const auto done = (std::max)(a_count, -held);
+			held += done;
+			if (held == 0) {
+				aside.erase(a_item);
+			}
+			return done;
+		}
+
+		// a_count of our stash is in the pile, and our world has it still: it goes. What it lacks of it, it owes.
+		void IntoPile(const PileStash::Key& a_key, std::int64_t a_count)
+		{
+			const auto gone = -ChangeStash(a_key.first, a_key.second, -a_count);
+			stash.In(a_key, a_count);
+			stash.Owe(a_key, a_count - gone);
+			counts.owed += a_count - gone;
+			++counts.stashAgain;
+		}
+
+		// a_count came back from the pile: what our world owes of it first, the rest is our stash.
+		void FromPile(const PileStash::Key& a_key, std::int64_t a_count)
+		{
+			if (a_count <= 0) {
+				return;
+			}
+			stash.In(a_key, -a_count);
+			const auto paid = stash.Pay(a_key);
+			counts.owed -= paid;
+			if (a_count > paid) {
+				ChangeStash(a_key.first, a_key.second, a_count - paid);
+			}
+			++counts.sharesBack;
+		}
+
+		// With the rule off nothing settles what was on its way into the pile: it is our own again. What the session numbered after
+		// all goes in again as the changes come (PileChange).
+		void UnpooledStash()
+		{
+			if (!side.Rule()) {
+				stash.Asked();
+				BackToStash(stash.NeverNumbered());
+			}
+		}
+
+		void BackToStash(const std::vector<PileStash::Stack>& a_stacks)
+		{
+			for (const auto& stack : a_stacks) {
+				ChangeStash(stack.container, stack.item, stack.count);
+				++counts.stashBack;
+			}
+		}
+
 		// What our copy holds of the session's things, less what stays our own for the view (Side::Open).
 		std::map<std::uint32_t, std::int64_t> SharedIn(std::uint32_t a_container)
 		{
@@ -1605,9 +2095,12 @@ namespace StorageView
 					// true copy is put right for those: Side::Own).
 					if (player < 0) {
 						const auto done = engine.ChangePlayer(PlayerChange{ a_undo.item, player });
-						counts.usedUp += done - player;
 						paid.pockets = -done;
 						paid.lacked = done - player;
+						if (paid.lacked > 0 && a_undo.made) {
+							paid.lacked -= TakeOutAgain(a_undo, paid.lacked);
+						}
+						counts.usedUp += paid.lacked;
 					}
 				} else {
 					paid.pockets = engine.ChangePlayer(PlayerChange{ a_undo.item, player });
@@ -1624,6 +2117,40 @@ namespace StorageView
 				Notify(*a_notice);
 			}
 			return paid;
+		}
+
+		// A take was undone whose item our player had put back in the container before the answer came: the put gave the session
+		// an item it never had. That many go out of the container again by a take of ours that nobody gets, checked as any
+		// (refused, its undo finds nothing left to go by, and is counted in usedUp). With the menu closed the view is opened for
+		// it. Not while our moves settle (none would go through), nor at a workbench our workshop mode or crafting menu
+		// reads (what a build lacks decides whether it stands: BuildsFrame). What was taken out.
+		std::int64_t TakeOutAgain(const Undo& a_undo, std::int64_t a_lacked)
+		{
+			if (side.Settling() || engine.PaysFromStash(a_undo.container)) {
+				return 0;
+			}
+			engine.FlushLoot();  // a put made this frame counts too
+			const auto count = (std::min)(a_lacked, side.PutSince(a_undo.container, a_undo.item, *a_undo.made));
+			if (count <= 0) {
+				return 0;
+			}
+			const bool viewed = side.Views(a_undo.container);
+			if (!viewed) {
+				OpenView(a_undo.container);
+			}
+			std::int64_t out = 0;
+			if (side.Shows(a_undo.container) && !side.Aliased(a_undo.container, a_undo.item)) {
+				side.PutTakenOut(a_undo.container, a_undo.item, *a_undo.made, count);
+				// What the take is made of goes in first: our copy may show none (another took it since, or the contents haven't
+				// come). A view still open is shown afresh, less this take (Undo::refresh, Side::Contents).
+				out = engine.TakeOut(a_undo.container, a_undo.item, engine.ChangeCopy(a_undo.container, a_undo.item, count));
+				engine.FlushLoot();
+			}
+			if (!viewed) {
+				EndView(a_undo.container, true);
+			}
+			counts.outAgain += out;
+			return out;
 		}
 
 		// A view opens: our copy is to show the true copy (Open, OpenAlso).
@@ -1705,6 +2232,14 @@ namespace StorageView
 		std::vector<Used>                                                looseUsed;   // our player's own things used, likewise
 		std::vector<RefundMove>                                          refunds;     // moves builds taken back made, not yet answered
 		std::uint64_t                                                    reportedMoves = 0;  // our moves at a workbench builds read, reported so far (BuildMove::seq)
+		PileStash                                                        stash;       // our own stash in the one pile
+		std::function<bool(std::uint32_t)>                               ourId;       // SetOurs
+		std::set<std::pair<std::uint32_t, std::uint32_t>>                noPile;      // (container, item) the host's game can't hold: they stay our own
+		bool                                                             pileFull = false;
+		Leaving                                                          leaving = Leaving::kNo;
+		Clock::time_point                                                leaveBy{};
+		std::optional<Protocol::PileDone>                                toldDone;    // the host's game: what we said last
+		Clock::time_point                                                toldDoneAt{};
 		std::optional<Clock::time_point>                                 ownScrapAt;  // our own engine's last scrap or store in workshop mode (OwnScrap)
 		Counts                                                           counts;
 	};

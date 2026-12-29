@@ -285,6 +285,23 @@ CommonLibF4 now comes from the Dear-Modding-FO4 fork, which knows both games. Co
 
 It has not been tested in a game with the new library.
 
+## CommonLibF4 from our own fork
+
+The library now comes from https://github.com/Jolley71717/commonlibf4, at `231b02bc`, which is level with a commit of
+Dear-Modding-FO4's. It was at their `55a0e7b9` before. What lies between was read whole, 27 commits, and nothing the plugin
+uses on 1.11.240 changes.
+
+- **Class layouts.** Two classes changed, in names and types only, and the plugin uses neither. `ShadowSceneNode` names its
+  wetness texture at +320 and `Precipitation` types its handle at +78. The game's own update of the rain (+6B7A30, ID 2208820)
+  reads the handle at +78 and stores its texture at +320, so both are right.
+- **Virtual tables.** None changed. The new classes (grass, the jetpack effect) are not used here.
+- **Addresses.** 14 of the library's IDs changed, 9 of them on 1.11.240. The plugin uses none of the 9. The one changed ID it
+  does use, `TESQuest::GetAliasedRef`, is new for 1.10.163 only, 688914 (+5DCF60) where it was 847223 (+5F3840), a function next to it
+  in purpose. The old game's core does not call it. It is 2207810 on 1.11.240, as before, so no row of `src/EngineIds.inl` changes.
+- **The script machine.** The plugin called five of its virtual functions by slot number, because the library once had
+  `CreateObject`'s two overloads in the wrong order. It has them right since before `55a0e7b9`, and the other four slots are
+  the game's too (`src/game/Papyrus.h`), so the plugin now calls them by name.
+
 ## Shared enemies and combat between players
 
 The first two steps below, deaths and health, run on the old game. [`tools/oldgen/combat.tsv`](../tools/oldgen/combat.tsv) lists what the ordinary code

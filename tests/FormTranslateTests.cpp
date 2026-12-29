@@ -654,6 +654,35 @@ TEST("form translate: the host's pieces with a settler leave out one the other s
 	CHECK((list->pieces.size() == 2 && list->pieces[0] == SESSION_SHARED));
 }
 
+TEST("form translate: an NPC's seat goes by its own game's IDs, and furniture the other side lacks is none")
+{
+	const Seat chair{ .ref = SHARED, .base = SHARED, .x = 1.0f, .y = 2.0f, .z = 3.0f };
+	auto       packet = After(Encode(NpcSeat{ 2, SHARED, chair }, MT::kReportNpcSeat), MISSING, Way::kToSession);
+	REQUIRE(packet);
+	auto seat = DecodeNpcSeat(*packet);
+	REQUIRE(seat);
+	CHECK(seat->refId == SESSION_SHARED);
+	REQUIRE(seat->seat);
+	CHECK(seat->seat->base == SESSION_SHARED);
+	CHECK(seat->seat->ref == SESSION_SHARED);
+	// The reference alone is unknown there: found by base and place.
+	auto placed = chair;
+	placed.ref = MINE;
+	packet = After(Encode(NpcSeat{ 2, SHARED, placed }, MT::kReportNpcSeat), MISSING, Way::kToSession);
+	REQUIRE(packet);
+	seat = DecodeNpcSeat(*packet);
+	REQUIRE((seat && seat->seat));
+	CHECK(seat->seat->ref == 0u);
+	placed.base = MINE;
+	packet = After(Encode(NpcSeat{ 2, SHARED, placed }, MT::kReportNpcSeat), MISSING, Way::kToSession);
+	REQUIRE(packet);
+	seat = DecodeNpcSeat(*packet);
+	REQUIRE(seat);
+	CHECK(!seat->seat);
+	// An NPC the other side lacks: nothing is sent.
+	CHECK((!After(Encode(NpcSeat{ 2, MINE, chair }, MT::kReportNpcSeat), MISSING, Way::kToSession)));
+}
+
 TEST("form translate: the host's settlements leave out a workbench the other side lacks, in the other side's order")
 {
 	using Protocol::HostSettlements;

@@ -234,11 +234,20 @@ namespace Session
 		std::set<std::pair<std::uint32_t, std::uint32_t>> backUndone;            // for the next server started
 		std::uint32_t                                     hostInfoAsked = 0;     // our kRequestHostInfo of this connection (Server::KeepCopy)
 
-		// The box's press, on whichever thread runs the menu; it waits for Frame.
-		class BackCallback final : public RE::IMessageBoxCallback
+		// The question whether to share more quests (HostRules::AsksForMoreQuests), which hosting waits for too. Its first
+		// button is yes.
+		SessionBack::Question          questsQuestion;
+		bool                           questsRemember = false;  // as backRemember
+		bool                           questsLeft = false;      // no answer in time: not asked again until the next launch
+		constexpr std::uint32_t        MORE_QUESTS_YES = SessionBack::Question::CARRY_ON;
+		constexpr std::uint32_t        MORE_QUESTS_NO = SessionBack::Question::GO_BACK;
+
+		// A box's press, on whichever thread runs the menu; it waits for Frame. One kind for each question.
+		template <int Which>
+		class BoxCallback final : public RE::IMessageBoxCallback
 		{
 		public:
-			explicit BackCallback(std::uint32_t a_serial) :
+			explicit BoxCallback(std::uint32_t a_serial) :
 				serial(a_serial)
 			{}
 
@@ -254,6 +263,8 @@ namespace Session
 		private:
 			std::uint32_t serial;
 		};
+		using BackCallback = BoxCallback<0>;
+		using QuestsCallback = BoxCallback<1>;
 
 		std::uint64_t RandomKey()
 		{
@@ -269,6 +280,7 @@ namespace Session
 		{
 			backQuestion.Drop();
 			backOffer.reset();
+			questsQuestion.Drop();
 		}
 		// bHost is written only once hosting works, and a start leaves a marker until then (HostStart.h).
 		HostStart::Tracker hostStart;
@@ -1150,6 +1162,31 @@ namespace Session
 					}
 				}
 				break;
+			case MessageType::kPileMarks:
+				if (const auto msg = Protocol::DecodePileMarks(a_data)) {
+					Storage::OnMarks(*msg);  // which of the changes that follow are the shared pile's
+				}
+				break;
+			case MessageType::kPileTotals:
+				if (const auto msg = Protocol::DecodePileTotals(a_data)) {
+					Storage::OnTotals(*msg);
+				}
+				break;
+			case MessageType::kStashRefused:
+				if (const auto msg = Protocol::DecodeStashRefusal(a_data)) {
+					Storage::OnStashRefused(*msg);
+				}
+				break;
+			case MessageType::kGoodbye:
+				if (const auto msg = Protocol::DecodeGoodbye(a_data)) {
+					Storage::OnGoodbye(*msg);
+				}
+				break;
+			case MessageType::kWorldOrigin:
+				if (const auto msg = Protocol::DecodeWorldOrigin(a_data)) {
+					Storage::OnWorldOrigin(*msg);
+				}
+				break;
 			case MessageType::kStorageCaughtUp:
 				if (const auto msg = Protocol::DecodeStorageCaughtUp(a_data)) {
 					Storage::OnCaughtUp(*msg);  // after the world state it follows: our moves at a friend's storage settle
@@ -1453,6 +1490,11 @@ namespace Session
 			case MessageType::kNpcName:
 				if (const auto msg = Protocol::DecodeNpcName(a_data)) {
 					NpcSync::ApplyName(*msg);
+				}
+				break;
+			case MessageType::kNpcSeat:
+				if (const auto msg = Protocol::DecodeNpcSeat(a_data)) {
+					NpcSync::ApplySeat(*msg);
 				}
 				break;
 			case MessageType::kNpcIdentity:
@@ -1911,9 +1953,56 @@ namespace Session
 			return udpClient;
 		}
 
+		// Our player asked to leave, or to stop hosting: the shares of the shared containers are handed out first (Storage::Leave,
+		// Server::HandOut). Asked again, or past `by`, it happens at once.
+		struct Going
+		{
+			Clock::time_point tellAt;
+			Clock::time_point by;
+			bool              told = false;
+		};
+		std::optional<Going> going;
+
+		constexpr auto GOING_WITHIN = std::chrono::seconds(14);        // past the server's own limit and the game's (12 s)
+		constexpr auto GOING_TOLD_AFTER = std::chrono::milliseconds(600);  // nothing to hand out: over before a notice would show
+
+		void SwitchServer(std::string a_address);
+
+		void LeaveNow()
+		{
+			Steam::Leave();
+			SwitchServer({});
+		}
+
+		void StopHostingNow()
+		{
+			SwitchServer({});  // our own connection first, so the server's stop doesn't count as a drop
+			hostedServer->Stop();
+			hostedServer.reset();
+			if (steamMode) {
+				Steam::StopHosting();
+			}
+		}
+
+		void GoingFrame(Clock::time_point a_now)
+		{
+			if (!going) {
+				return;
+			}
+			if (hostedServer ? hostedServer->HandedOut() || !hostedServer->Running() || a_now >= going->by : Storage::MayGo() || a_now >= going->by) {
+				if (a_now >= going->by) {
+					REX::WARN("Session: the shares of the shared containers were not all handed out in time; the rest waits in the session");
+				}
+				hostedServer ? StopHostingNow() : LeaveNow();
+			} else if (a_now >= going->tellAt && !std::exchange(going->told, true)) {
+				Notify(hostedServer ? "session.stopping" : "session.leaving");
+			}
+		}
+
 		// Leaves the current session (if any) and joins another.
 		void SwitchServer(std::string a_address)
 		{
+			going.reset();
 			client->Disconnect();
 			client->Poll();
 			OnDisconnected();
@@ -2144,6 +2233,51 @@ namespace Session
 				lastHostError = std::move(error);
 			}
 		}
+
+		// The same for more quests. A yes is written to the settings; either answer is, so it is asked once ever.
+		void QuestsFrame(Clock::time_point a_now)
+		{
+			std::optional<std::pair<std::uint32_t, std::uint32_t>> press;
+			{
+				std::scoped_lock l{ QuestsCallback::lock };
+				press = std::exchange(QuestsCallback::pressed, std::nullopt);
+			}
+			if (press) {
+				static_cast<void>(questsQuestion.Answer(press->first, press->second));  // (too late: the switch is in the menu)
+			}
+			using Step = SessionBack::Question::Step;
+			const auto step = questsQuestion.Next(a_now, InGame() && Hud::IsSettled() && !OpenMenus::Open(OpenMenus::Menu::kMessageBox) && !UiPanel::Showing());
+			if (step == Step::kNone) {
+				return;
+			}
+			if (step == Step::kShow) {
+				if (const auto manager = RE::MessageMenuManager::GetSingleton()) {
+					const auto body = Text::Get("quests.ask");
+					const auto yes = Text::Get("quests.ask_yes");
+					const auto no = Text::Get("quests.ask_no");
+					manager->Create("F4Multiplayer", body.c_str(), new QuestsCallback(questsQuestion.Serial()), RE::WARNING_TYPES::kDefault, yes.c_str(), no.c_str(), nullptr, nullptr);
+					REX::INFO("Session: the question whether to share more quests is shown");
+				}
+				return;
+			}
+			if (step == Step::kTimeUp) {
+				questsLeft = true;
+				REX::INFO("Session: no answer in time about more quests; hosting with sQuests = story, asked again after the next launch");
+			} else {
+				const bool yes = step == Step::kCarryOn;  // the first button's
+				REX::INFO("Session: more quests: the host says {}", yes ? "yes" : "no");
+				if (yes) {
+					Config::Mutable().safeQuests = true;
+					Config::Write("sQuests", "safe");
+				}
+				Config::Mutable().moreQuestsAsked = true;
+				Config::Write("bMoreQuestsAsked", "true");
+			}
+			if (auto error = StartHosting(questsRemember); !error.empty()) {
+				Hud::Notify(Text::Format("session.notice", { { "text", error } }));  // Frame tries again while hosting is wanted
+				lastHostError = std::move(error);
+			}
+		}
 	}
 
 	void Initialize()
@@ -2178,6 +2312,9 @@ namespace Session
 
 	std::string StartHosting(bool a_remember)
 	{
+		if (hostedServer && going) {
+			StopHostingNow();  // stopping still, and to be hosted again: the stop is finished first
+		}
 		if (hostedServer) {
 			return {};
 		}
@@ -2203,7 +2340,7 @@ namespace Session
 		}
 		// A save of this character with the session moved on since it was made: the player says first which it is to be, and
 		// nothing is shared before that.
-		if (backQuestion.Open()) {
+		if (backQuestion.Open() || questsQuestion.Open()) {
 			return {};
 		}
 		const auto notAsked = [](std::string a_why) {
@@ -2242,6 +2379,13 @@ namespace Session
 				return {};
 			}
 		}
+		// The session's rules are set as it starts, so this is asked before.
+		if (HostRules::AsksForMoreQuests(settings) && !questsLeft) {
+			REX::INFO("Session: sQuests = story from an older settings file; asking once whether to share more quests");
+			questsRemember = a_remember;
+			questsQuestion.Ask(Clock::now());
+			return {};
+		}
 		// From here a crash is a crash while hosting starts: the marker says so to the next launch until our game is in.
 		DoHostSteps(hostStart.Starting(a_remember));
 		hostedServer = std::make_unique<Server>([](std::string_view a_line) {
@@ -2260,6 +2404,7 @@ namespace Session
 		options.friendlyFire = settings.friendlyFire;
 		options.sharedStory = settings.sharedStory;
 		options.rules = HostRules::FromSettings(settings);
+		options.storagePile = true;  // our game knows the one pile (Storage); there is one only while shared storage is on
 		options.sharedRadio = settings.sharedRadio;
 		options.groupVatsSpeed = TimeScaleBook::GroupSpeed(settings.groupVatsSlowdown, settings.groupVatsSpeed);
 		options.ignoredPlugins = settings.ignoredPlugins;
@@ -2331,12 +2476,13 @@ namespace Session
 		if (!hostedServer) {
 			return;
 		}
-		SwitchServer({});  // our own connection first, so the server's stop doesn't count as a drop
-		hostedServer->Stop();
-		hostedServer.reset();
-		if (steamMode) {
-			Steam::StopHosting();
+		if (a_byPlayer && !going && hostedServer->Running()) {
+			const auto now = Clock::now();
+			going = Going{ now + GOING_TOLD_AFTER, now + GOING_WITHIN };
+			hostedServer->HandOut();
+			return;
 		}
+		StopHostingNow();
 	}
 
 	std::string SetDirectJoin(bool a_on)
@@ -2383,8 +2529,17 @@ namespace Session
 		if (hostedServer) {
 			return;  // the host leaves by stopping
 		}
-		Steam::Leave();
-		SwitchServer({});
+		if (welcomed && !going && !Storage::Leave()) {
+			const auto now = Clock::now();
+			going = Going{ now + GOING_TOLD_AFTER, now + GOING_WITHIN };
+			return;
+		}
+		LeaveNow();
+	}
+
+	bool NamesForm(std::uint32_t a_id)
+	{
+		return forms.Identity() || forms.ToSession(a_id).has_value();
 	}
 
 	bool DropConnection()
@@ -2618,12 +2773,12 @@ namespace Session
 			}
 		}
 		if (std::exchange(leaveAfterPoll, false)) {
-			Leave();
+			LeaveNow();
 			Notify("session.host_other_session");
 		}
 		if (std::exchange(removedAfterPoll, false)) {
 			REX::INFO("Session: the host removed us or refused us for a ban; not reconnecting");
-			Leave();
+			LeaveNow();
 		}
 		if (std::exchange(unprovenAfterPoll, false)) {
 			// Someone who doesn't have the password answers at that address (or the host changed it): not joined, not retried.
@@ -2631,12 +2786,14 @@ namespace Session
 			if (!joiner.WasAsked()) {
 				joinPassword.NotAsked(serverAddress);  // the host may have taken the password off: joining again is the player's choice
 			}
-			Leave();
+			LeaveNow();
 			Notify("session.server_unproven");
 		}
+		GoingFrame(now);
 
 		PERF_NEXT(perf, "Hosting");
 		BackFrame(now);
+		QuestsFrame(now);
 		if (hostedServer) {
 			if (const auto answer = hostedServer->TakeBackAnswer(); answer && backNotice.OnAnswer(answer->first, answer->second)) {
 				Notify("back.hosting");
@@ -2662,6 +2819,9 @@ namespace Session
 			const auto step = binding.Check(LinkNow(), { CurrentCharacter(), InGame(), Story::InOpening() });
 			if (unnamed && !binding.UnnamedId()) {
 				REX::INFO("Session: the new character is named: {:016X} -> {:016X} (in the opening: {})", *unnamed, CurrentCharacter(), Story::Why() == Story::Opening::kVault);
+			}
+			if (InGame() && !binding.UnnamedId()) {
+				Storage::PlayedAs(static_cast<std::uint32_t>(CharacterBinding::Character(CurrentCharacter())));  // before its name the ID is the last character's
 			}
 			switch (step) {
 			case CharacterBinding::Step::kStopHosting:
@@ -2863,6 +3023,8 @@ namespace Session
 		}
 		if (welcomed && !Story::InOpening()) {
 			Storage::Frame();
+		} else if (!welcomed && InGame()) {
+			Storage::IdleFrame();
 		}
 
 		PERF_NEXT(perf, "NpcSync");
@@ -3160,7 +3322,7 @@ namespace Session
 	std::vector<std::uint8_t> SaveBackRecord() { return backWorld.Save(); }
 	void                      LoadBackRecord(std::span<const std::uint8_t> a_bytes) { backWorld.Loaded(a_bytes); }
 	void                      RevertBackRecord() { backWorld.Revert(); }
-	bool                      AsksToGoBack() { return backQuestion.Open(); }
+	bool                      AsksToGoBack() { return backQuestion.Open() || questsQuestion.Open(); }
 
 	std::string DevBack(std::string_view a_answer)
 	{
@@ -3171,7 +3333,15 @@ namespace Session
 			BackCallback{ backQuestion.Serial() }(a_answer == "go" ? SessionBack::Question::GO_BACK : SessionBack::Question::CARRY_ON);
 			return "answered";
 		}
-		return std::format("back: asking={} shown={} key={:016X} pieces={}", backQuestion.Open(), backQuestion.Shown(), backWorld.ToAsk(), backOffer ? backOffer->merged.piecesGone : 0);
+		if (a_answer == "yes" || a_answer == "no") {
+			if (!questsQuestion.Shown()) {
+				return "error: no question is shown";
+			}
+			QuestsCallback{ questsQuestion.Serial() }(static_cast<std::uint8_t>(a_answer == "yes" ? MORE_QUESTS_YES : MORE_QUESTS_NO));
+			return "answered";
+		}
+		return std::format("back: asking={} shown={} key={:016X} pieces={} questsAsking={} questsShown={}", backQuestion.Open(), backQuestion.Shown(), backWorld.ToAsk(), backOffer ? backOffer->merged.piecesGone : 0,
+			questsQuestion.Open(), questsQuestion.Shown());
 	}
 
 	void OnBeforeSaveOrLoad(bool a_load, std::string_view a_save)
@@ -3331,7 +3501,7 @@ namespace Session
 					StopHosting(false);
 					Notify(a_newGame ? "session.hosting_resumes" : "session.character_changed_host");
 				} else {
-					Leave();
+					LeaveNow();
 					Notify("session.character_changed_left");
 				}
 			},

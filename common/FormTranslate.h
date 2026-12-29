@@ -170,6 +170,21 @@ namespace FormTranslate
 
 		inline bool MapEquipment(Context& a_ctx, Protocol::Equipment& a_msg) { return MapWorn(a_ctx, a_msg.items, a_msg.mods); }
 
+		// Furniture whose base has no ID on the other side is no seat there; a reference with none is found by base and place.
+		inline void MapSeat(Context& a_ctx, std::optional<Protocol::Seat>& a_seat)
+		{
+			if (!a_seat) {
+				return;
+			}
+			if (!a_ctx.Key(a_seat->base)) {
+				a_seat.reset();
+				++a_ctx.out.fields;
+				a_ctx.changed = true;
+			} else {
+				a_ctx.Detail(a_seat->ref);
+			}
+		}
+
 		inline bool MapStatus(Context& a_ctx, Protocol::PlayerStatus& a_msg)
 		{
 			a_ctx.Detail(a_msg.location);
@@ -187,15 +202,7 @@ namespace FormTranslate
 					a_ctx.Detail(parked.ref);  // none: found by base and place, as one made in their game
 				}
 			}
-			if (a_msg.seat) {
-				if (!a_ctx.Key(a_msg.seat->base)) {
-					a_msg.seat.reset();
-					++a_ctx.out.fields;
-					a_ctx.changed = true;
-				} else {
-					a_ctx.Detail(a_msg.seat->ref);
-				}
-			}
+			MapSeat(a_ctx, a_msg.seat);
 			return true;
 		}
 
@@ -848,6 +855,16 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		case MessageType::kReportNpcSeat:
+		case MessageType::kNpcSeat:
+			Apply<NpcSeat>(a_packet, ctx, DecodeNpcSeat, [&](NpcSeat& m) {
+				if (!ctx.Key(m.refId)) {
+					return false;
+				}
+				MapSeat(ctx, m.seat);
+				return true;
+			}, typed);
+			break;
 		case MessageType::kReportNpcName:
 		case MessageType::kNpcName:
 			Apply<NpcName>(a_packet, ctx, DecodeNpcName, [&](NpcName& m) { return ctx.Key(m.refId); }, typed);
@@ -1110,9 +1127,44 @@ namespace FormTranslate
 			// name is left out (it never went out in the first place: Storage::Unsent undid it).
 			Apply<StorageSettle>(a_packet, ctx, DecodeStorageSettle, [&](StorageSettle& m) {
 				ctx.Entries(m.late, [&](ContainerChange& a_change) { return ctx.Change(a_change); });
+				ctx.Entries(m.debts, [&](StorageSettle::Debt& a_debt) { return ctx.Key(a_debt.container) && ctx.Key(a_debt.item); });
 				return true;
 			}, plain);
 			break;
+		case MessageType::kPileTotals:
+			// (An item our game can't name was never in a stash of ours, nor went into a container of ours.)
+			Apply<PileTotals>(a_packet, ctx, DecodePileTotals, [&](PileTotals& m) {
+				ctx.Entries(m.entries, [&](PileTotals::Entry& a_entry) { return ctx.Key(a_entry.container) && ctx.Key(a_entry.item); });
+				return true;
+			}, plain);
+			break;
+		case MessageType::kReportStash:
+			// (An item the session can't name stays its player's own: StorageView::Client never sends one.)
+			Apply<StashReport>(a_packet, ctx, DecodeStashReport, [&](StashReport& m) {
+				if (!ctx.Key(m.container)) {
+					return false;
+				}
+				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return ctx.Key(a_stack.item); });
+				return !m.stacks.empty();
+			}, plain);
+			break;
+		case MessageType::kStashRefused:
+			Apply<StashRefusal>(a_packet, ctx, DecodeStashRefusal, [&](StashRefusal& m) {
+				if (!ctx.Key(m.container)) {
+					return false;
+				}
+				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return ctx.Key(a_stack.item); });
+				return true;
+			}, plain);
+			break;
+		case MessageType::kPileMarks:
+		case MessageType::kReportPileDone:
+		case MessageType::kLeaving:
+		case MessageType::kGoodbye:
+		case MessageType::kWorldOrigin:  // characters' IDs, no forms
+		case MessageType::kPileBook:     // (the session file's: in the session's own numbering)
+		case MessageType::kPileRecords:
+			break;  // counts and numbers
 		case MessageType::kStorageCaughtUp:
 		case MessageType::kStorageReversals:
 			break;  // counts and numbers
