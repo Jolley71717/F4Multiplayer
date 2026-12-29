@@ -931,7 +931,8 @@ BUILD_CACHE_IF = {
 
 def cache_rules(folder):
     """What in main's workflows lets a job write a cache that must not. Read as text, line by line: a form this does not
-    know is a finding, never passed over."""
+    know is a finding, never passed over. Two ways past it are the owner's alone: running again, within GitHub's 30 days, a
+    run made before these lines, which uses its old file, and merging a key written with an escape in quotes."""
     found = []
     names = sorted(os.listdir(folder))
     if "build.yml" not in names:
@@ -1015,15 +1016,15 @@ def cmd_assemble(args):
                        + block(strangers) + "\n")
         else:
             caches += f"Main's scope holds {len(listed['main'])} cache entries, each named as a build of a commit on main.\n\n"
+        caches += (f"The vet-runner scope, which only vet-runner runs can read and none restores from, holds "
+                   f"{len(listed['runner'])}" + (" (`gh cache delete --all --ref refs/heads/vet-runner` clears them):\n\n"
+                                                 + block(listed["runner"]) if listed["runner"] else ".\n") + "\n")
     broken = cache_rules(WORKFLOWS)
     if broken:
         problems.append("a workflow may write a cache it must not")
         caches += "**Main's workflows break the cache rule:**\n\n" + block(broken) + "\n"
     else:
         caches += "Only build.yml's push jobs may write a cache.\n\n"
-        caches += (f"The vet-runner scope, which only vet-runner runs can read and none restores from, holds "
-                   f"{len(listed['runner'])}" + (" (`gh cache delete --all --ref refs/heads/vet-runner` clears them):\n\n"
-                                                 + block(listed["runner"]) if listed["runner"] else ".\n") + "\n")
 
     untrusted = []
     for title, name, needed in (("movies", "movies", has_ui), ("build and tests", "build", True)):
