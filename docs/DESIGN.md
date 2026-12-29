@@ -3853,7 +3853,7 @@ counts every item across the host's chest and the players' inventories in each s
   before the claim cancel out, so nothing of the host's is taken. No move before the claim (the claim's `since`) is
   undone by a settle afterwards; the friend's game doesn't call one lacking. The server logs "claimed: N items
   friends put in it before go back out".
-- *The one pile (0.44.0; off: `Server::Options::storagePile`, until the engine's half is written).* A friend's own stash
+- *The one pile (0.44.0; a dedicated server's `Server::Options::storagePile` is off, a game that hosts turns it on).* A friend's own stash
   goes into the host's container the first time a view shows it, and what is left of their share comes back to their own copy
   as they leave. The model, the rules and what can't be made safe: specs/tla/README.md, "SharedStorage: one pile with shares".
   - *In.* `kReportStash` (278): every shared item the friend's copy held, taken out of it. The server numbers a change by nobody for
@@ -3886,6 +3886,21 @@ counts every item across the host's chest and the players' inventories in each s
     back to that file by hand loses what friends had put in, unless they load saves from before it too.
   - *Room.* The pile uses at most a third of the session's log (20000 of 60000 changes), ways back included; ordinary loot always has
     the rest. Past it a stash stays its player's own, and they and the host are told once.
+  - *The game's part* (`Storage.cpp`, `StashWorld.h`). Used: the engine marks a reference whose inventory anything was put in or taken from
+    (change flag 0x20: `AddInventoryItem` +502C70 and the removes set it, the list made from the container's base doesn't) and keeps the
+    mark in the save. The session's own changes set it too, so a container that only the session changed is kept in a set of its own until
+    our player moves something there.
+  - *A container that isn't in memory.* The game has a container of a plugin only while its cell is loaded. A change of our own stash
+    elsewhere (a share handed back as we leave far from it) counts as made, waits in the save, and is made as the container loads, in a
+    session or not. A take that finds less then is owed (`StorageView::Client::StashShort`). A workbench is always in memory.
+  - *From the same save.* Each game says what its world was made from (`kWorldOrigin`, 287: the world's key, and the ID of every
+    character it was played as; the ID changes as a character gets its name), and the server hands friends the host's. One in common, or
+    anything not known, counts as the same save, and nothing goes in. A character made by console has no ID.
+  - *Leaving and stopping.* The session's Leave and Stop hosting wait until the shares are handed out (14 s at most, a line on the HUD after
+    0.6 s); pressed again, they happen at once. Quitting the game, or loading another character, doesn't wait: the shares are in the
+    session file, and come the next time.
+  - *The co-save's `STSH` record* holds what waits, the containers only the session changed, and the characters, whatever session the save
+    was made in.
   - *A container for some players only* is a pile of its own, to come: `PileEntry::access` is its room, refused unless 0.
 - *The host's workbench (protocol 60).* One pile of building materials at the host's settlements: a workbench of a
   settlement the host owns is listed like any storage (LootScope's `sharedBench`: a workbench is per player unless

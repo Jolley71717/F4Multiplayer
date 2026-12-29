@@ -2,6 +2,8 @@
 
 #include "MainThread.h"
 #include "Text.h"
+#include "game/Drops.h"
+#include "game/EnableParents.h"
 #include "game/Equipment.h"
 #include "game/Hud.h"
 #include "game/ItemCopies.h"
@@ -9,11 +11,13 @@
 #include "game/LootSync.h"
 #include "game/OpenMenus.h"
 #include "game/SaveGuard.h"
+#include "game/StashWorld.h"
 #include "game/StorageRecord.h"
 #include "game/SupplyLines.h"
 #include "game/HookChain.h"
 #include "game/WorkshopSync.h"
 #include "game/WorldSync.h"
+#include "net/Session.h"
 
 #include <algorithm>
 #include <array>
@@ -210,6 +214,27 @@ namespace Storage
 			return ref && !ref->IsDeleted() ? ref : nullptr;
 		}
 
+		// ---- the one pile (StashWorld.h) ----
+
+		// The game's change flag for an inventory that anything was put in or taken from (1.11.240: AddInventoryItem +502C70 and the
+		// removes +500760, +500BA0 set it through AddChange; the list made from the container's base, +512240, doesn't). Kept in the
+		// save.
+		constexpr std::uint32_t INVENTORY_CHANGED = 0x20;
+
+		StashWorld::Later                    stashLater;   // main thread, as all of these
+		StashWorld::Untouched                untouched;
+		std::vector<std::uint32_t>           playedAs;     // the characters our world was played as
+		std::optional<Protocol::WorldOrigin> hostOrigin;   // what the host's world was made from
+		std::optional<Protocol::WorldOrigin> toldOrigin;   // what we told this session of ours
+		std::optional<bool>                  devRelated;   // the dev channel's `storage related`
+
+		bool InventoryChanged(RE::TESObjectREFR* a_ref)
+		{
+			return !a_ref || (EnableParents::ChangeFlags(a_ref) & INVENTORY_CHANGED) != 0;  // (not known: every flag is set)
+		}
+
+		Protocol::WorldOrigin OwnOrigin() { return { Drops::WorldKey(), playedAs }; }
+
 		RE::TESObjectREFR* Player()
 		{
 			return RE::PlayerCharacter::GetSingleton();
@@ -223,6 +248,7 @@ namespace Storage
 			if (!a_ref || !object || a_count == 0) {
 				return 0;
 			}
+			SessionChanges(a_ref->GetFormID());
 			Guard guard;
 			if (a_count > 0) {
 				const auto n = static_cast<std::int32_t>((std::min<std::int64_t>)(a_count, Protocol::MAX_ITEM_COUNT));
@@ -267,6 +293,14 @@ namespace Storage
 			return done;
 		}
 
+		// Whether our own stash at a container can be changed now: it is in memory. (No 3D is needed: the engine's AddInventoryItem makes
+		// the inventory list itself, as at a workbench far away.)
+		bool StashHere(std::uint32_t a_container)
+		{
+			const auto ref = Ref(a_container);
+			return ref && Equipment::MayChange(ref, OwnGear::Change::kContainer);
+		}
+
 		// Our player's inventory: only ever for a PlayerChange, which only StorageView::Client makes (one of our own moves
 		// put right).
 		std::int64_t ChangePlayer(const StorageView::PlayerChange& a_change)
@@ -294,12 +328,16 @@ namespace Storage
 				return "storage.settle_cut";
 			case StorageView::Notice::kBuildShort:
 				return "storage.build_short";
+			case StorageView::Notice::kPileFull:
+				return "storage.pile_full";
 			default:
 				return "storage.closed";
 			}
 		}
 
 		void DrainLocal();
+		void SettleStash();
+		void StashShort(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_missing);
 		void EndClosedBenchView();
 		bool BenchShown();
 
@@ -362,6 +400,21 @@ namespace Storage
 			{
 				WorldSync::FlushLoot();
 				DrainLocal();  // our scripts' changes at a viewed workbench go to what was set aside, before what the view does next
+				SettleStash();  // and what waited for a container is in it before a view sets its things aside
+			}
+
+			// (Every game of this version has its half: the server alone says whether there is a pile.)
+			bool Pools() override { return true; }
+
+			bool Related() override { return devRelated.value_or(StashWorld::Related(OwnOrigin(), hostOrigin)); }
+
+			bool Used(std::uint32_t a_container) override { return UsedByPlayer(a_container); }
+
+			bool Named(std::uint32_t a_item) override { return Session::NamesForm(a_item); }
+
+			std::int64_t ChangeStash(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count) override
+			{
+				return stashLater.Change(a_container, a_item, a_count, StashHere(a_container), Storage::ChangeCopy, StashShort);
 			}
 
 			bool Reported(const Protocol::ContainerChange& a_change) override { return WorldSync::Loot().Unreport(a_change); }
@@ -535,6 +588,32 @@ namespace Storage
 			}
 			for (const auto& use : used) {
 				client.PlayerUsed(use.item, use.count);
+			}
+		}
+
+		// What waited for a container to load goes in or out, now that it is here. Not while its copy shows a friend's.
+		void SettleStash()
+		{
+			if (!stashLater.Empty()) {
+				stashLater.Settle([](std::uint32_t a_container) { return !side.Views(a_container) && StashHere(a_container); }, Storage::ChangeCopy, StashShort);
+			}
+		}
+
+		void StashShort(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_missing)
+		{
+			client.StashShort(a_container, a_item, a_missing);
+			REX::INFO("Storage: our own things at {:08X} were to go into the shared pile, but {} of {:08X} aren't there: they come off our share", a_container, a_missing, a_item);
+		}
+
+		// The host's world and ours, told to each other (StashWorld::Related), again as our character gets its name or another save loads.
+		void TellOrigin()
+		{
+			if (playedAs.empty()) {
+				return;  // no character known yet: it would only say so (Session looks once a second)
+			}
+			if (auto origin = OwnOrigin(); toldOrigin != origin) {
+				WorldSync::QueueEvent(Protocol::Encode(origin));
+				toldOrigin = std::move(origin);
 			}
 		}
 
@@ -945,6 +1024,9 @@ namespace Storage
 	{
 		hosting = a_hosting;
 		live = a_session;
+		hostOrigin.reset();
+		toldOrigin.reset();
+		client.SetOurs([](std::uint32_t a_id) { return WorldSync::Loot().Ours(a_id); });
 		client.OnWelcome(a_rule, a_hosting, a_session);
 		ruleOn = a_rule;
 		hostingOn = a_rule && a_hosting;
@@ -974,8 +1056,10 @@ namespace Storage
 		const auto session = live;
 		const auto host = hosting;
 		REX::INFO("Storage: the host turned shared storage {} as the session runs: our side as at a rejoin", a_rule ? "on" : "off");
+		auto origins = std::pair{ std::move(hostOrigin), std::move(toldOrigin) };  // the server doesn't say them again
 		OnDisconnected();
 		OnWelcome(a_rule, host, session);
+		std::tie(hostOrigin, toldOrigin) = std::move(origins);
 	}
 
 	void OnDisconnected()
@@ -1024,6 +1108,109 @@ namespace Storage
 		heard.Take(a_links);  // views open or end with the next frame (OpenSupply)
 	}
 
+	void OnMarks(const Protocol::PileMarks& a_marks)
+	{
+		client.OnMarks(a_marks);
+	}
+
+	void OnTotals(const Protocol::PileTotals& a_totals)
+	{
+		const auto& numbers = WorldSync::Loot().Numbers().Numbers();
+		for (const auto& stack : client.OnTotals(a_totals, numbers.Next(), numbers.Waiting() != 0)) {
+			REX::INFO("Storage: our containers have {} of {:08X} at {:08X} other than the session's count of the shared pile: put right", stack.count, stack.item, stack.container);
+			WorldSync::CorrectStorage({ stack.container, stack.item, stack.count });
+		}
+	}
+
+	void OnStashRefused(const Protocol::StashRefusal& a_refusal)
+	{
+		client.OnStashRefused(a_refusal);
+	}
+
+	void OnGoodbye(const Protocol::Goodbye& a_goodbye)
+	{
+		client.OnGoodbye(a_goodbye);
+		REX::INFO("Storage: the session let us go: {}", a_goodbye.all ? "our share of the shared containers is back in our own" : "not all of our share could be handed out; the rest waits in the session");
+	}
+
+	void OnWorldOrigin(const Protocol::WorldOrigin& a_origin)
+	{
+		if (hosting) {
+			return;
+		}
+		hostOrigin = a_origin;
+		if (StashWorld::Related(OwnOrigin(), hostOrigin)) {
+			REX::INFO("Storage: our world and the host's may be made from the same save: our own things stay out of the shared pile, both have them already");
+		}
+	}
+
+	bool Leave()
+	{
+		return client.Leave();
+	}
+
+	bool MayGo()
+	{
+		return client.Left() != StorageView::Client::Leaving::kWaiting;
+	}
+
+	bool PileChange(const Protocol::IndexedContainerChange& a_change)
+	{
+		return client.PileChange(a_change);
+	}
+
+	bool PileBack(std::uint32_t a_index)
+	{
+		return client.PileBack(a_index);
+	}
+
+	void Rewound(std::uint32_t a_next)
+	{
+		client.Rewound(a_next);
+	}
+
+	bool UsedByPlayer(std::uint32_t a_container)
+	{
+		return untouched.Used(a_container, InventoryChanged(Ref(a_container)));
+	}
+
+	void SessionChanges(std::uint32_t a_container)
+	{
+		if (const auto ref = Ref(a_container)) {
+			untouched.SessionChanges(a_container, InventoryChanged(ref));
+		}
+	}
+
+	void PlayerMoved(std::uint32_t a_container)
+	{
+		if (!side.Views(a_container)) {  // else it was a move in the host's things, and ours are set aside
+			untouched.PlayerMoved(a_container);
+		}
+	}
+
+	void PlayedAs(std::uint32_t a_character)
+	{
+		StashWorld::PlayedAs(playedAs, a_character);
+	}
+
+	std::vector<std::uint8_t> SaveWorldRecord()
+	{
+		const StashWorld::Record record{ playedAs, untouched.All(), stashLater.Waiting() };
+		return record.Empty() ? std::vector<std::uint8_t>{} : StashWorld::Encode(record);
+	}
+
+	void LoadWorldRecord(std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_resolve)
+	{
+		auto record = StashWorld::Decode(a_bytes, a_resolve);
+		if (!record) {
+			REX::WARN("Storage: ignoring an unreadable record of our own things at shared containers");
+			return;
+		}
+		playedAs = std::move(record->characters);
+		untouched.Set(std::move(record->untouched));
+		stashLater.Set(std::move(record->waiting));
+	}
+
 	void OnContents(const Protocol::StorageListing& a_contents)
 	{
 		if (a_contents.container == bench.id && side.Shows(bench.id)) {
@@ -1068,10 +1255,12 @@ namespace Storage
 		auto       record = std::exchange(loaded, {});
 		const auto point = WorldSync::Loot().Point();  // the session's changes the save's world has (its own record)
 		const auto session = live != 0 ? live : record.session != 0 ? record.session : point.sessionId;
-		if (record.session != session) {
+		const auto pile = std::move(record.pile);  // (of another session: what was on its way into its pile is our own again)
+		const bool same = record.session == session;
+		if (!same) {
 			record = {};
 		}
-		client.OnLoad(session, record.unanswered, record.lacks, record.lacksFrom, point.sessionId == session ? point.containerFrom : 0, record.gaveBack);
+		client.OnLoad(session, record.unanswered, record.lacks, record.lacksFrom, point.sessionId == session ? point.containerFrom : 0, record.gaveBack, pile, same);
 		bench = {};  // a load ends workshop mode and the menus
 		SetGather(nullptr, {});
 		reporter.Forget();  // our world's supply lines may differ
@@ -1091,11 +1280,21 @@ namespace Storage
 		}
 	}
 
+	void IdleFrame()
+	{
+		SettleStash();
+	}
+
 	void Frame()
 	{
 		buildsFromBench.store(!hosting && bench.menu == BenchMenu::kWorkshop && bench.id != 0 && side.Shows(bench.id));
 		DrainUsed();
+		TellOrigin();
+		SettleStash();
 		client.Frame();
+		if (client.DoneDue()) {
+			client.TellDone(WorldSync::StorageDone());
+		}
 		// The true copy's contents came into our copy (or a friend's change did) while our container menu shows it: the menu drew its
 		// lists before, so they are drawn again, or a take names a stack of the copy the menu no longer holds.
 		const auto changed = std::exchange(copiesChanged, {});
@@ -1115,7 +1314,7 @@ namespace Storage
 
 	SavedRecord SaveRecord()
 	{
-		const auto record = StorageRecord::Of(side);
+		const auto record = StorageRecord::Of(side, client.Stash());
 		return record.Empty() ? SavedRecord{} : SavedRecord{ StorageRecord::VersionFor(record), StorageRecord::Encode(record) };
 	}
 
@@ -1132,6 +1331,9 @@ namespace Storage
 	void RevertRecord()
 	{
 		loaded = {};
+		playedAs.clear();
+		untouched.Set({});
+		stashLater.Set({});
 	}
 
 	void Unsent(std::span<const std::uint8_t> a_packet)
@@ -1431,7 +1633,7 @@ namespace Storage
 						   "unanswered={} unsent={} overflow={} lacking={} lacksDropped={} settles={} late={} settlingClosed={} corrected={} takenBack={} usedUp={} outAgain={} copyShorts={} "
 						   "givenBack={} closedByHost={} unmatched={} listed={} shorts={} listPutOff={} ownRefused={} bench={}:{:08X} benches={} localKept={} localUnpaid={} stashPaid={} "
 						   "supply={} linkedHeard={} linkedSent={} linkReports={} supplyGathers={} released={} buildsFollowed={} buildsTakenBack={} buildsKept={} "
-						   "buildsUnsettled={}",
+						   "buildsUnsettled={} stashIn={} stashBack={} stashAgain={} sharesBack={} owed={} stashLater={} untouched={} related={}",
 			side.Rule() ? "on" : "off", hosting ? "(host)" : "", side.OwnerCount(), side.Viewing() ? std::format("{:08X}", *side.Viewing()) : "-", side.InFlight(),
 			side.Settling() ? 1 : 0, side.Lacks(), c.setAside, s.views, c.shown, s.refusedTakes, s.refusedPuts, s.shortTakes, s.unanswered, s.unsent, s.overflow, s.lacking,
 			s.lacksDropped, s.settles, s.late, s.settlingClosed, s.corrected, c.takenBack, c.usedUp, c.outAgain, c.copyShorts, c.givenBack, s.closedByHost, s.unmatched, s.listed, s.shorts, counts.listFailed,
@@ -1441,7 +1643,8 @@ namespace Storage
 				return benches.size();
 			}(),
 			c.localKept, c.localUnpaid, c.stashPaid, bench.supply.size(), heard.Benches(), reporter.Benches(), reporter.Reports(), gathered.load(), counts.released,
-			c.buildsFollowed, c.buildsTakenBack, c.buildsKept, c.buildsUnsettled);
+			c.buildsFollowed, c.buildsTakenBack, c.buildsKept, c.buildsUnsettled, c.stashIn, c.stashBack, c.stashAgain, c.sharesBack, c.owed, stashLater.Waiting().size(), untouched.All().size(),
+			hosting ? "-" : engine.Related() ? "yes" : "no");
 	}
 
 	std::string Command(std::string_view a_args)
@@ -1463,6 +1666,11 @@ namespace Storage
 		}
 		if (args[0] == "owners") {
 			return std::format("{} containers kept in the session", side.OwnerCount());
+		}
+		// Whether our world counts as made from the host's save: as told, or as a test needs it.
+		if (args[0] == "related") {
+			devRelated = args.size() < 2 || args[1] == "auto" ? std::nullopt : std::optional{ args[1] == "on" };
+			return std::format("related={}", engine.Related() ? "yes" : "no");
 		}
 		if (args[0] == "close") {
 			client.MenuClosed();

@@ -460,6 +460,8 @@ namespace
 		// Their player wants to leave, since then (kLeaving), and was told they may (Protocol::Goodbye).
 		std::optional<Clock::time_point> leavingAt;
 		bool                       goodbyeSaid = false;
+		bool                       goodbyeHeard = false;  // and their game said it back: it has every share sent before
+		std::optional<Protocol::WorldOrigin> origin;  // what their world was made from (kWorldOrigin)
 		bool                       pileFullTold = false;  // the pile taking no more of theirs is logged once
 		std::uint32_t              containersHeard = 0;  // their kReportContainer messages read since their last hello (Protocol::BuiltContents::heard)
 		// A hello that came when their budget had no world state for it (a game rejoining over and over):
@@ -3073,6 +3075,7 @@ void Server::Run()
 		a_player.storageSettled = !options.rules.sharedStorage;
 		a_player.leavingAt.reset();
 		a_player.goodbyeSaid = false;
+		a_player.goodbyeHeard = false;
 		if (local) {
 			// The host's world may be an older save's: what their player did since is undone in the shares, and what it has of the
 			// pile's changes it says again.
@@ -4880,6 +4883,29 @@ void Server::Run()
 		touched();
 	};
 
+	// What a game's world was made from: the host's goes to every friend who said theirs, now or later, whose own game judges whether
+	// its things may go into the pile (StashWorld::Related). One that never gets there keeps them out.
+	const auto handleWorldOrigin = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!a_player.welcomed || !allowEvent(a_player)) {
+			return;
+		}
+		auto origin = Protocol::DecodeWorldOrigin(a_data);
+		if (!origin) {
+			return;
+		}
+		a_player.origin = std::move(origin);
+		for (const auto& [key, other] : players) {
+			if (!other.welcomed || !other.origin) {
+				continue;
+			}
+			if (a_player.local && !other.local) {
+				send(key, Protocol::Encode(*a_player.origin), true);
+			} else if (!a_player.local && other.local) {
+				send(a_player.key, Protocol::Encode(*other.origin), true);
+			}
+		}
+	};
+
 	const auto handleLeaving = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!a_player.welcomed || a_player.local || a_player.leavingAt || !Protocol::DecodeLeaving(a_data)) {
 			return;
@@ -4892,7 +4918,8 @@ void Server::Run()
 	// session, and to everyone, here or away, from a container the host's game gives back. Each goes in two numbered changes: out of the
 	// true copy here, and over to its owner once the host's game has done that (handlePileDone). Who left is let go once theirs is
 	// out and the host's game has done all their takes: one it finds short is still theirs to give back.
-	const auto pileWork = [&](Clock::time_point a_now) {
+	constexpr auto GOODBYE_HEARD_WITHIN = std::chrono::seconds{ 2 };  // past pileLeaveLimit; under Session's GOING_WITHIN
+	const auto     pileWork = [&, GOODBYE_HEARD_WITHIN](Clock::time_point a_now) {
 		if (handOutAsked.exchange(false) && !pileStopping) {
 			pileStopping = a_now;
 			for (auto& [key, player] : players) {
@@ -4905,20 +4932,27 @@ void Server::Run()
 			}
 		}
 		const bool leaving = std::ranges::any_of(players, [](const auto& a_entry) { return a_entry.second.leavingAt && !a_entry.second.goodbyeSaid; });
-		if (!leaving && pileReleasing.empty() && (pileOn() || pile.Idle())) {
-			if (pileStopping && !handedOut) {
+		if (!leaving && pileReleasing.empty()) {
+			// (A stop closes every link at once and drops what is still on its way: each friend's game says its goodbye back first.)
+			const bool unheard = pileStopping && a_now - *pileStopping < options.pileLeaveLimit + GOODBYE_HEARD_WITHIN &&
+			                     std::ranges::any_of(players, [](const auto& a_entry) { return a_entry.second.goodbyeSaid && !a_entry.second.goodbyeHeard; });
+			if (pileStopping && !handedOut && !unheard) {
 				saveRequested = true;
-				handedOut = true;
+				handedOut = true;  // (what is an absent friend's waits in the session)
 			}
-			return;
+			if (pileOn() || pile.Idle()) {
+				return;
+			}
 		}
 		const auto host = std::ranges::find_if(players, [](const auto& a_entry) { return a_entry.second.welcomed && a_entry.second.local; });
 		const bool hostHere = host != players.end() && !host->second.worldStateOwed && host->second.waitingHello.empty();
 		const auto first = containerChanges.size();
 		const auto out = [&](const std::vector<StoragePile::Book::Share>& a_shares) {
 			for (const auto& share : a_shares) {
-				// (With the rule off nobody lists the container: what the host's world lacks of it, it says.)
-				if (!hostHere || changesUsed() >= maxWorldEntries || (options.rules.sharedStorage && !storage.Fresh(share.container))) {
+				// (With the rule off nobody lists the container, nor one given back since the host loaded a save in which it isn't
+				// theirs: what the host's world lacks of it, it says.)
+				if (!hostHere || changesUsed() >= maxWorldEntries ||
+					(options.rules.sharedStorage && !storage.Fresh(share.container) && !pileReleasing.contains(share.container))) {
 					continue;
 				}
 				const Protocol::ContainerChange change{ share.container, share.item, -static_cast<std::int32_t>((std::min<std::int64_t>)(share.count, Protocol::MAX_ITEM_COUNT)) };
@@ -9089,6 +9123,14 @@ void Server::Run()
 			break;
 		case MessageType::kLeaving:
 			handleLeaving(a_player, a_data);
+			break;
+		case MessageType::kGoodbye:
+			if (a_player.goodbyeSaid && Protocol::DecodeGoodbye(a_data)) {
+				a_player.goodbyeHeard = true;
+			}
+			break;
+		case MessageType::kWorldOrigin:
+			handleWorldOrigin(a_player, a_data);
 			break;
 		case MessageType::kReportPickup:
 			handlePickup(a_player, a_data);

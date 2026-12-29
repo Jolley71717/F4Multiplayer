@@ -5,6 +5,7 @@
 #include "game/StorageView.h"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -48,6 +49,24 @@ namespace Storage
 	// The world state the server just sent answers our requests up to a_caughtUp.asked: our moves at a friend's storage are
 	// settled once it answers our latest (StorageView::Side::CaughtUp).
 	void OnCaughtUp(const Protocol::StorageCaughtUp& a_caughtUp);
+
+	// ---- the one pile (PileStash.h, StashWorld.h; StorageView::Client, "the one pile") ----
+	void OnMarks(const Protocol::PileMarks& a_marks);
+	void OnTotals(const Protocol::PileTotals& a_totals);  // after the world state it follows
+	void OnStashRefused(const Protocol::StashRefusal& a_refusal);
+	void OnGoodbye(const Protocol::Goodbye& a_goodbye);
+	void OnWorldOrigin(const Protocol::WorldOrigin& a_origin);  // what the host's world was made from
+	// Our player wants to leave: their share of the host's containers is handed back first. True when they may go at once; else
+	// once MayGo says so (its time limit is in it, and a link that fails ends the wait).
+	[[nodiscard]] bool Leave();
+	[[nodiscard]] bool MayGo();
+	// Every frame in the world while we are in no session: what waited for a container goes in as it loads.
+	void IdleFrame();
+	// Our character's ID, each time it is looked at once the character has its name (CharacterBinding::Character).
+	void PlayedAs(std::uint32_t a_character);
+	// The co-save's record of our world for the pile, apart from the session's (StashWorld::Record).
+	[[nodiscard]] std::vector<std::uint8_t> SaveWorldRecord();
+	void LoadWorldRecord(std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_resolve);
 
 	// A packet we were to send that the session's numbering couldn't carry (FormTranslate dropped it): a move of ours at a
 	// friend's storage among them is undone, as it never went.
@@ -158,6 +177,16 @@ namespace Storage
 	void OwnPut(std::uint32_t a_container);
 	void                                        Short(std::uint32_t a_index, const Protocol::ContainerChange& a_change, std::int32_t a_missing);
 
+	// LootSync::World's part of the one pile.
+	[[nodiscard]] bool PileChange(const Protocol::IndexedContainerChange& a_change);
+	[[nodiscard]] bool PileBack(std::uint32_t a_index);
+	void               Rewound(std::uint32_t a_next);
+	// Whether anybody but the session ever changed what our own copy of a container holds; the session is about to change it; our
+	// player moved something in or out of it. Main thread.
+	[[nodiscard]] bool UsedByPlayer(std::uint32_t a_container);
+	void               SessionChanges(std::uint32_t a_container);
+	void               PlayerMoved(std::uint32_t a_container);
+
 	// Whether this thread is making one of Storage's own inventory changes (WorldSync's ContainerWatcher leaves them out).
 	[[nodiscard]] bool Applying();
 
@@ -167,6 +196,6 @@ namespace Storage
 	// The dev channel's `storage` (docs/DEV-CHANNEL.md): status; owners; `view <ref>` / `close` (what the menu's show and
 	// close do, without the menu); `take <ref> <item> <count>` / `put <ref> <item> <count>` (a transfer between our player
 	// and the container, as the menu makes one); `count <ref> <item>`; `bench [item]` (the workbench our workshop mode or
-	// crafting menu reads, and an item's count in each list); `build <item> <count>` (a build's take, in workshop mode).
+	// crafting menu reads, and an item's count in each list); `related on|off|auto` (whether our world counts as the host's save's); `build <item> <count>` (a build's take, in workshop mode).
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

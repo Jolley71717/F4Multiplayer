@@ -2476,6 +2476,7 @@ namespace WorldSync
 				if (!ItemCopies::InventoryObject(a_change.item)) {
 					return;
 				}
+				Storage::SessionChanges(a_change.container);
 				// A workbench shared storage keeps: put in as one of Storage's own changes, there and then (a console command's
 				// change reaches ContainerWatcher too late to be told from the engine's own, which we report there).
 				if (Storage::ApplyAtBench(a_change)) {
@@ -2504,6 +2505,15 @@ namespace WorldSync
 			std::uint32_t KeptSince(std::uint32_t a_holder) override { return Storage::KeptSince(a_holder); }
 
 			bool Aliased(std::uint32_t a_holder, std::uint32_t a_item) override { return Storage::Aliased(a_holder, a_item); }
+
+			// The one pile (Storage).
+			bool PileChange(const Protocol::IndexedContainerChange& a_change) override { return Storage::PileChange(a_change); }
+
+			bool PileBack(std::uint32_t a_index) override { return Storage::PileBack(a_index); }
+
+			void Rewound(std::uint32_t a_next) override { Storage::Rewound(a_next); }
+
+			bool UsedByUs(std::uint32_t a_holder) override { return Storage::UsedByPlayer(a_holder); }
 
 			bool PerPlayerLoot() override { return lootRule.PerPlayerLoot(); }
 
@@ -2569,6 +2579,7 @@ namespace WorldSync
 		void ReportMoves(const std::vector<Move>& a_moves)
 		{
 			for (const auto& move : a_moves) {
+				Storage::PlayerMoved(move.holder);
 				// A weapon or armor put in a container: a friend's game would get a plain copy, so it isn't shared there.
 				// Our player is told once a session how to give it instead. (With the host's bContainerGifts, one put in a gift's place
 				// is given: Gifts.) Nor said of a container whose own script has what is put in it (a weapon rack shows it: RackDisplays).
@@ -4562,6 +4573,16 @@ namespace WorldSync
 	std::optional<Protocol::StorageListing> StorageListing(std::uint32_t a_container)
 	{
 		return loot.Listing(a_container, engine);
+	}
+
+	void CorrectStorage(const Protocol::ContainerChange& a_change)
+	{
+		loot.Correct(a_change, engine);
+	}
+
+	Protocol::PileDone StorageDone()
+	{
+		return loot.PileDone(engine);
 	}
 
 	void QueueEvent(std::vector<std::uint8_t> a_packet)

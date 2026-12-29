@@ -169,6 +169,30 @@ TEST("storage pile: a friend's stash goes into the host's chest as they first lo
 	CHECK(s.guest.lacked == 0);
 }
 
+TEST("storage pile: a share handed back far from the chest waits until it loads there, saved and loaded in between, and is there once")
+{
+	Session s;
+	s.Share();
+	s.guest.unloaded.insert(CHEST);  // the friend's player is elsewhere
+	s.Leave();
+	s.Settle();
+	CHECK(s.guest.storage.Left() == Leaving::kHandedOut);
+	CHECK(s.host.In(CHEST, WATER) == 0);
+	CHECK(s.guest.In(CHEST, WATER) == 0);
+	CHECK(s.guest.stashLater.Waiting().size() == 1);
+	const auto save = s.guest.SaveGame(s.f);
+	s.guest.LoadGame(s.f, save);
+	s.Settle(2);
+	CHECK(s.guest.In(CHEST, WATER) == 0);
+	s.guest.unloaded.clear();
+	s.Settle(2);
+	CHECK(s.guest.In(CHEST, WATER) == 2);
+	CHECK(s.guest.stashLater.Empty());
+	s.Settle(2);
+	CHECK(s.guest.In(CHEST, WATER) == 2);
+	CHECK(s.host.In(CHEST, STIMPAK) == 5);
+}
+
 TEST("storage pile: with the server's or the game's part of it off, a friend's stash stays their own")
 {
 	for (const bool server : { false, true }) {
@@ -699,6 +723,20 @@ TEST("storage pile: rule handout: a host who stops has everybody's share handed 
 	CHECK(s.host.In(CHEST, STIMPAK) == 5);
 }
 
+TEST("storage pile: rule handout: the host stops only once the friend's game has said the goodbye back, so no share is dropped on its way")
+{
+	Session s;
+	s.Share();
+	s.f.server.HandOut();
+	SettleAll(s.f, { &s.host }, 4);  // the friend's game reads nothing meanwhile
+	CHECK(!s.f.server.HandedOut());
+	s.Settle();
+	CHECK(s.guest.In(CHEST, WATER) == 2);
+	CHECK(s.guest.storage.Left() == Leaving::kHandedOut);
+	CHECK(s.f.server.HandedOut());
+	CHECK(s.host.In(CHEST, WATER) == 0);
+}
+
 TEST("storage pile: rule handout: what the host gives back of a friend's after that friend was let go waits in the session for them")
 {
 	for (const bool load : { false, true }) {
@@ -749,6 +787,56 @@ TEST("storage pile: rule handout: with nobody here to hand anything to, the host
 		std::this_thread::sleep_for(std::chrono::milliseconds{ 10 });
 	}
 	CHECK(f.server.HandedOut());
+}
+
+TEST("storage pile: rule handout: with the rule off an absent friend's share doesn't hold up a host who stops, and stays theirs")
+{
+	TempSessionFile file;
+	auto            options = Options();
+	options.sessionFile = file.path.string();
+	std::optional<Game::Save> hostSave;
+	{
+		Session s{ options };
+		s.Share();
+		hostSave = s.host.SaveGame(s.f);
+		s.guest.Disconnect(s.f);
+	}
+	auto next = Options(false);
+	next.sessionFile = file.path.string();
+	Fixture f{ next };
+	Game    host{ HOST_PEER, HOST_ID };
+	f.fake->SetLocal(HOST_PEER);
+	host.host = true;
+	Ready(host);
+	host.Restart(*hostSave);
+	host.Join(f, "Host");
+	SettleAll(f, { &host }, 3);
+	f.server.HandOut();
+	SettleAll(f, { &host }, 3);
+	CHECK(f.server.HandedOut());
+	CHECK(host.In(CHEST, WATER) == 2);
+}
+
+TEST("storage pile: a container the host gives back hands every share out first, also when the save they loaded has it as nobody's")
+{
+	for (const bool loaded : { false, true }) {
+		Session    s;
+		const auto before = s.host.SaveGame(s.f);
+		s.Share();
+		CHECK(s.host.In(CHEST, WATER) == 2);
+		if (loaded) {
+			s.host.lost.insert(CHEST);  // in that save the settlement isn't theirs yet: it is never listed again
+			s.host.LoadGame(s.f, before);
+			s.Settle();
+		}
+		s.host.GiveBack(s.f, CHEST);
+		s.Settle();
+		CHECK(Own(s.guest, WATER) == 2);
+		CHECK(s.host.In(CHEST, WATER) == 0);
+		CHECK(s.host.In(CHEST, STIMPAK) == 5);
+		CHECK(s.Total(WATER) == 5);
+		CHECK(s.f.Logged("given back by the host's game"));
+	}
 }
 
 TEST("storage pile: rule filekept: a host's game that quits unasked keeps everybody's share in the session file, whatever the rule is next time")
@@ -1035,12 +1123,13 @@ TEST("storage pile: two friends and the host save, load, take, put and leave at 
 		for (auto* game : all) {
 			saves[game].push_back({ game->SaveGame(s.f), 0 });
 		}
-		for (int step = 0; step < 14; ++step) {
+		for (int step = 0; step < 16; ++step) {
 			auto& game = **(all.begin() + next(3));
 			switch (next(8)) {
 			case 0:
 			case 1:
 				if (&game != &s.host) {
+					game.unloaded.clear();  // to look into it they are there
 					game.OpenMenu(s.f, CHEST);
 					SettleAll(s.f, all, static_cast<int>(next(3)));
 					game.CloseMenu(s.f);
@@ -1056,9 +1145,14 @@ TEST("storage pile: two friends and the host save, load, take, put and leave at 
 				break;
 			}
 			case 5:
-				if (&game != &s.host && !game.storage.State().Viewing()) {
+				if (&game != &s.host && !game.storage.State().Viewing() && game.unloaded.empty()) {
 					game.holders[CHEST][WATER] += 1;
 					++found[&game];
+				}
+				break;
+			case 6:  // they walk away from their chest, or back
+				if (&game != &s.host && !game.unloaded.erase(CHEST)) {
+					game.unloaded.insert(CHEST);
 				}
 				break;
 			case 4:
@@ -1083,6 +1177,9 @@ TEST("storage pile: two friends and the host save, load, take, put and leave at 
 			game->Frame(s.f);
 		}
 		SettleAll(s.f, all, 6);
+		s.guest.unloaded.clear();
+		other.unloaded.clear();
+		SettleAll(s.f, all, 2);
 		const auto total = s.Total(WATER) + other.Carried(WATER) + Own(other, WATER);
 		const auto want = 9 + found[&s.guest] + found[&other];
 		if (total != want) {

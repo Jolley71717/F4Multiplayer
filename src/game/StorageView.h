@@ -998,8 +998,9 @@ namespace StorageView
 		// Whether the session's numbering has an ID for an item (one it hasn't stays our own).
 		virtual bool Named(std::uint32_t) { return true; }
 		// Adds to (> 0) or takes from (< 0) our own stash in our copy of a container that shows no view, wherever it is: loaded,
-		// or its cell not in memory, as in a catch-up. What was changed: a take no more than there is, a put always whole (one the
-		// game can't make now it keeps, with its save, and makes later).
+		// or its cell not in memory, as in a catch-up. What was changed: a put always whole, a take no more than there is. At one not
+		// in memory both count as made, and are once it is (kept with the save: StashWorld::Later); what a take lacks then is told by
+		// Client::StashShort.
 		virtual std::int64_t ChangeStash(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count) { return ChangeCopy(a_container, a_item, a_count); }
 
 		// The container menu closes, if it is open (Client::MenuClosed follows).
@@ -1251,6 +1252,7 @@ namespace StorageView
 			EndViews(false);
 			engine.HideMenu();
 			leaving = a_goodbye.all ? Leaving::kHandedOut : Leaving::kCut;
+			engine.Send(Protocol::Encode(a_goodbye));  // said back: a host who stops waits for it, since a stop drops what is on its way
 		}
 
 		void OnMarks(const Protocol::PileMarks& a_marks) { stash.Marks(a_marks); }
@@ -1349,6 +1351,9 @@ namespace StorageView
 			return differs;
 		}
 
+		// A take from our own stash counted as made (Engine::ChangeStash) found a_count fewer now: our world owes them.
+		void StashShort(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count) { counts.owed += stash.OweLate({ a_container, a_item }, a_count); }
+
 		// The host's game: whether a change takes a share out of the pile (LootSync::World::PileBack).
 		[[nodiscard]] bool PileBack(std::uint32_t a_index) const { return side.Host() && (a_index == Protocol::NO_CHANGE || stash.IsBack(a_index)); }
 
@@ -1356,15 +1361,23 @@ namespace StorageView
 		void Rewound(std::uint32_t a_next) { stash.Rewound(a_next); }
 
 		// The host's game, each frame: how far the session's changes are in our world, when that is more than we said.
+		// Whether it is time to look (LootSync::Loot::PileDone goes through all that waits).
+		[[nodiscard]] bool DoneDue() const
+		{
+			// (With the rule off only what is still handed out matters.)
+			return side.Host() && engine.Pools() && !side.Settling() && (side.Rule() || stash.HasBacks()) && (!toldDone || engine.Now() - toldDoneAt >= TELL_DONE_EVERY);
+		}
+
 		void TellDone(const Protocol::PileDone& a_done)
 		{
-			const auto now = engine.Now();
-			// (With the rule off only what is still handed out matters.)
-			if (!side.Host() || !engine.Pools() || side.Settling() || (!side.Rule() && !stash.HasBacks()) || (toldDone && (*toldDone == a_done || now - toldDoneAt < TELL_DONE_EVERY))) {
+			if (!DoneDue()) {
+				return;
+			}
+			toldDoneAt = engine.Now();
+			if (toldDone == a_done) {
 				return;
 			}
 			toldDone = a_done;
-			toldDoneAt = now;
 			engine.Send(Protocol::Encode(a_done));
 		}
 

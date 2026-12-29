@@ -171,6 +171,15 @@ namespace StorageView
 			}
 		}
 
+		// A stash that went in turned out later to lack a_count (StashWorld::Later): never more than is still in.
+		std::int64_t OweLate(const Key& a_key, std::int64_t a_count)
+		{
+			const auto it = balances.find(a_key);
+			const auto n = it != balances.end() ? (std::min)(a_count, (std::max)(it->second.in, std::int64_t{ 0 }) - it->second.owed) : 0;
+			Owe(a_key, n);
+			return (std::max<std::int64_t>)(n, 0);
+		}
+
 		// Some of our stash came back (In first): our world owes no more than is still in. How much of what came back pays for that,
 		// and never reaches our stash.
 		std::int64_t Pay(const Key& a_key)

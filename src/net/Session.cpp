@@ -1162,6 +1162,31 @@ namespace Session
 					}
 				}
 				break;
+			case MessageType::kPileMarks:
+				if (const auto msg = Protocol::DecodePileMarks(a_data)) {
+					Storage::OnMarks(*msg);  // which of the changes that follow are the shared pile's
+				}
+				break;
+			case MessageType::kPileTotals:
+				if (const auto msg = Protocol::DecodePileTotals(a_data)) {
+					Storage::OnTotals(*msg);
+				}
+				break;
+			case MessageType::kStashRefused:
+				if (const auto msg = Protocol::DecodeStashRefusal(a_data)) {
+					Storage::OnStashRefused(*msg);
+				}
+				break;
+			case MessageType::kGoodbye:
+				if (const auto msg = Protocol::DecodeGoodbye(a_data)) {
+					Storage::OnGoodbye(*msg);
+				}
+				break;
+			case MessageType::kWorldOrigin:
+				if (const auto msg = Protocol::DecodeWorldOrigin(a_data)) {
+					Storage::OnWorldOrigin(*msg);
+				}
+				break;
 			case MessageType::kStorageCaughtUp:
 				if (const auto msg = Protocol::DecodeStorageCaughtUp(a_data)) {
 					Storage::OnCaughtUp(*msg);  // after the world state it follows: our moves at a friend's storage settle
@@ -1928,9 +1953,56 @@ namespace Session
 			return udpClient;
 		}
 
+		// Our player asked to leave, or to stop hosting: the shares of the shared containers are handed out first (Storage::Leave,
+		// Server::HandOut). Asked again, or past `by`, it happens at once.
+		struct Going
+		{
+			Clock::time_point tellAt;
+			Clock::time_point by;
+			bool              told = false;
+		};
+		std::optional<Going> going;
+
+		constexpr auto GOING_WITHIN = std::chrono::seconds(14);        // past the server's own limit and the game's (12 s)
+		constexpr auto GOING_TOLD_AFTER = std::chrono::milliseconds(600);  // nothing to hand out: over before a notice would show
+
+		void SwitchServer(std::string a_address);
+
+		void LeaveNow()
+		{
+			Steam::Leave();
+			SwitchServer({});
+		}
+
+		void StopHostingNow()
+		{
+			SwitchServer({});  // our own connection first, so the server's stop doesn't count as a drop
+			hostedServer->Stop();
+			hostedServer.reset();
+			if (steamMode) {
+				Steam::StopHosting();
+			}
+		}
+
+		void GoingFrame(Clock::time_point a_now)
+		{
+			if (!going) {
+				return;
+			}
+			if (hostedServer ? hostedServer->HandedOut() || !hostedServer->Running() || a_now >= going->by : Storage::MayGo() || a_now >= going->by) {
+				if (a_now >= going->by) {
+					REX::WARN("Session: the shares of the shared containers were not all handed out in time; the rest waits in the session");
+				}
+				hostedServer ? StopHostingNow() : LeaveNow();
+			} else if (a_now >= going->tellAt && !std::exchange(going->told, true)) {
+				Notify(hostedServer ? "session.stopping" : "session.leaving");
+			}
+		}
+
 		// Leaves the current session (if any) and joins another.
 		void SwitchServer(std::string a_address)
 		{
+			going.reset();
 			client->Disconnect();
 			client->Poll();
 			OnDisconnected();
@@ -2240,6 +2312,9 @@ namespace Session
 
 	std::string StartHosting(bool a_remember)
 	{
+		if (hostedServer && going) {
+			StopHostingNow();  // stopping still, and to be hosted again: the stop is finished first
+		}
 		if (hostedServer) {
 			return {};
 		}
@@ -2329,6 +2404,7 @@ namespace Session
 		options.friendlyFire = settings.friendlyFire;
 		options.sharedStory = settings.sharedStory;
 		options.rules = HostRules::FromSettings(settings);
+		options.storagePile = true;  // our game knows the one pile (Storage); there is one only while shared storage is on
 		options.sharedRadio = settings.sharedRadio;
 		options.groupVatsSpeed = TimeScaleBook::GroupSpeed(settings.groupVatsSlowdown, settings.groupVatsSpeed);
 		options.ignoredPlugins = settings.ignoredPlugins;
@@ -2400,12 +2476,13 @@ namespace Session
 		if (!hostedServer) {
 			return;
 		}
-		SwitchServer({});  // our own connection first, so the server's stop doesn't count as a drop
-		hostedServer->Stop();
-		hostedServer.reset();
-		if (steamMode) {
-			Steam::StopHosting();
+		if (a_byPlayer && !going && hostedServer->Running()) {
+			const auto now = Clock::now();
+			going = Going{ now + GOING_TOLD_AFTER, now + GOING_WITHIN };
+			hostedServer->HandOut();
+			return;
 		}
+		StopHostingNow();
 	}
 
 	std::string SetDirectJoin(bool a_on)
@@ -2452,8 +2529,17 @@ namespace Session
 		if (hostedServer) {
 			return;  // the host leaves by stopping
 		}
-		Steam::Leave();
-		SwitchServer({});
+		if (welcomed && !going && !Storage::Leave()) {
+			const auto now = Clock::now();
+			going = Going{ now + GOING_TOLD_AFTER, now + GOING_WITHIN };
+			return;
+		}
+		LeaveNow();
+	}
+
+	bool NamesForm(std::uint32_t a_id)
+	{
+		return forms.Identity() || forms.ToSession(a_id).has_value();
 	}
 
 	bool DropConnection()
@@ -2687,12 +2773,12 @@ namespace Session
 			}
 		}
 		if (std::exchange(leaveAfterPoll, false)) {
-			Leave();
+			LeaveNow();
 			Notify("session.host_other_session");
 		}
 		if (std::exchange(removedAfterPoll, false)) {
 			REX::INFO("Session: the host removed us or refused us for a ban; not reconnecting");
-			Leave();
+			LeaveNow();
 		}
 		if (std::exchange(unprovenAfterPoll, false)) {
 			// Someone who doesn't have the password answers at that address (or the host changed it): not joined, not retried.
@@ -2700,9 +2786,10 @@ namespace Session
 			if (!joiner.WasAsked()) {
 				joinPassword.NotAsked(serverAddress);  // the host may have taken the password off: joining again is the player's choice
 			}
-			Leave();
+			LeaveNow();
 			Notify("session.server_unproven");
 		}
+		GoingFrame(now);
 
 		PERF_NEXT(perf, "Hosting");
 		BackFrame(now);
@@ -2732,6 +2819,9 @@ namespace Session
 			const auto step = binding.Check(LinkNow(), { CurrentCharacter(), InGame(), Story::InOpening() });
 			if (unnamed && !binding.UnnamedId()) {
 				REX::INFO("Session: the new character is named: {:016X} -> {:016X} (in the opening: {})", *unnamed, CurrentCharacter(), Story::Why() == Story::Opening::kVault);
+			}
+			if (InGame() && !binding.UnnamedId()) {
+				Storage::PlayedAs(static_cast<std::uint32_t>(CharacterBinding::Character(CurrentCharacter())));  // before its name the ID is the last character's
 			}
 			switch (step) {
 			case CharacterBinding::Step::kStopHosting:
@@ -2933,6 +3023,8 @@ namespace Session
 		}
 		if (welcomed && !Story::InOpening()) {
 			Storage::Frame();
+		} else if (!welcomed && InGame()) {
+			Storage::IdleFrame();
 		}
 
 		PERF_NEXT(perf, "NpcSync");
@@ -3409,7 +3501,7 @@ namespace Session
 					StopHosting(false);
 					Notify(a_newGame ? "session.hosting_resumes" : "session.character_changed_host");
 				} else {
-					Leave();
+					LeaveNow();
 					Notify("session.character_changed_left");
 				}
 			},

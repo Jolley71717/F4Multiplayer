@@ -246,6 +246,8 @@ namespace Protocol
 	// kWorldState), and the welcome how often the session went back (Welcome::wentBack, wentBackBeyond: eight bytes, last).
 	// No new message ids; session layout 60.
 	//
+	// 0.44.0: the one pile of shared storage (278 to 287). New message ids only, no welcome bytes; session layout 61, only once there is
+	// a pile.
 	// With it, the furniture an NPC sits or lies in (kReportNpcSeat 276, kNpcSeat 277, NpcSeat). New message ids only, no welcome
 	// bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
@@ -440,6 +442,7 @@ namespace Protocol
 	//   278-283   the one pile of shared storage: a stash put in, whose share is what, handing out (kReportStash to kGoodbye)
 	//   284, 285  the pile's book in the session file, never sent (kPileBook, kPileRecords)
 	//   286       what the pile's changes did in all, after a world state (kPileTotals)
+	//   287       which saves a world was made from (kWorldOrigin, the same number both ways)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -670,10 +673,11 @@ namespace Protocol
 		kPileMarks = 280,         // which of the numbered changes sent next are the pile's: a stash put in, a share taken out, a share handed over (PileMarks)
 		kReportPileDone = 281,    // the host's game: every numbered change before this one is in its world (PileDone)
 		kLeaving = 282,           // (client -> server) the sender's player wants to leave: their shares are handed out first
-		kGoodbye = 283,           // the answer: they may go (Goodbye)
+		kGoodbye = 283,           // the answer: they may go (Goodbye); said back by their game, which then has every share sent before it
 		kPileBook = 284,          // the session file's alone: whose share of a container's item is how much (PileEntry)
 		kPileRecords = 285,       // the session file's alone: what the pile's book remembers of numbered changes (PileRecords)
 		kPileTotals = 286,        // after a world state: what the receiver's game has done with the pile in all, by container and item (PileTotals)
+		kWorldOrigin = 287,       // both ways: whose saves the sender's world was made from; the server hands friends the host's (WorldOrigin)
 		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
 	};
 
@@ -1658,6 +1662,18 @@ namespace Protocol
 		bool operator==(const PileTotals&) const = default;
 	};
 	inline constexpr std::size_t MAX_PILE_TOTALS = 4096;  // in one packet
+
+	// kWorldOrigin: what tells whether two games' worlds were made from the same save, so their containers hold the same things and
+	// a friend's must not go into the pile (src/game/StashWorld.h). key: the world's own (DropRecord::character); characters: the
+	// game's IDs of every character it was played as, the first first.
+	inline constexpr std::size_t MAX_ORIGIN_CHARACTERS = 16;
+	struct WorldOrigin
+	{
+		std::uint64_t              key = 0;
+		std::vector<std::uint32_t> characters;  // never 0, each once
+
+		bool operator==(const WorldOrigin&) const = default;
+	};
 
 	// kReportStash: what the sender's own copy of a container held of what the session shares, taken out of it.
 	struct StashReport
@@ -6526,6 +6542,38 @@ namespace Protocol
 				return std::nullopt;
 			}
 			msg.entries.push_back(entry);
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const WorldOrigin& a_msg)
+	{
+		Writer     w{ MessageType::kWorldOrigin };
+		const auto count = (std::min)(a_msg.characters.size(), MAX_ORIGIN_CHARACTERS);
+		w.U64(a_msg.key);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.characters[i]);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<WorldOrigin> DecodeWorldOrigin(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		WorldOrigin msg;
+		msg.key = r.U64();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_ORIGIN_CHARACTERS) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count; ++i) {
+			const auto id = r.U32();
+			if (!r.Ok() || id == 0 || std::ranges::contains(msg.characters, id)) {
+				return std::nullopt;
+			}
+			msg.characters.push_back(id);
 		}
 		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
 	}

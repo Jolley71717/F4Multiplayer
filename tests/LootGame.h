@@ -13,6 +13,7 @@
 
 #include "game/LootSync.h"
 #include "game/ResyncRecord.h"
+#include "game/StashWorld.h"
 #include "game/StorageRecord.h"
 #include "game/StorageView.h"
 #include "game/SupplyLines.h"
@@ -102,6 +103,7 @@ namespace LootTest
 			std::uint32_t                          lacksFrom = 0;
 			std::vector<std::uint32_t>             gaveBack;   // and our takes whose shortfall it gave back
 			StorageView::PileStash::Kept           pile;       // and our stash in the one pile
+			std::map<StashWorld::Key, std::int64_t> stashLater;  // what waits for its container (StashWorld::Record)
 			BuiltHolders::Book                     book;  // WorldSync's session record, version 2
 			std::map<std::uint32_t, BuiltHolders::Key> built;
 			std::uint32_t                          version = 0;  // the session record's (ResyncRecord::VersionFor)
@@ -117,6 +119,23 @@ namespace LootTest
 		bool                    pools = false;
 		bool                    related = false;  // our save comes from the host's, or theirs from ours
 		std::set<std::uint32_t> used;             // containers our player used
+
+		// Storage's stash at a container that isn't in memory (a cell nobody is in): changed once it is.
+		std::set<std::uint32_t> unloaded;
+		StashWorld::Later       stashLater;
+
+		std::int64_t ChangeStash(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count) override
+		{
+			return stashLater.Change(
+				a_container, a_item, a_count, !unloaded.contains(a_container), [this](auto a_c, auto a_i, auto a_n) { return ChangeCopy(a_c, a_i, a_n); },
+				[this](auto a_c, auto a_i, auto a_n) { storage.StashShort(a_c, a_i, a_n); });
+		}
+
+		void SettleStash()
+		{
+			stashLater.Settle([this](std::uint32_t a_c) { return !unloaded.contains(a_c) && !storage.State().Views(a_c); },
+				[this](auto a_c, auto a_i, auto a_n) { return ChangeCopy(a_c, a_i, a_n); }, [this](auto a_c, auto a_i, auto a_n) { storage.StashShort(a_c, a_i, a_n); });
+		}
 
 		bool Pools() override { return pools; }
 		bool Related() override { return related; }
@@ -634,6 +653,7 @@ namespace LootTest
 			for (const auto& change : std::exchange(local, {})) {
 				storage.Local(change.holder, change.item, change.count);  // Storage's GameEngine::FlushLoot: DrainLocal
 			}
+			SettleStash();
 		}
 
 		bool Reported(const Protocol::ContainerChange& a_change) override { return loot.Unreport(a_change); }
@@ -702,7 +722,7 @@ namespace LootTest
 			const auto saved = StorageRecord::Of(storage.State(), storage.Stash());
 			const auto kept = StorageRecord::Decode(StorageRecord::VersionFor(saved), StorageRecord::Encode(saved));
 			REQUIRE(kept);
-			return { holders, carried, point, std::move(record->waiting), kept->session, kept->unanswered, kept->lacks, kept->lacksFrom, kept->gaveBack, kept->pile,
+			return { holders, carried, point, std::move(record->waiting), kept->session, kept->unanswered, kept->lacks, kept->lacksFrom, kept->gaveBack, kept->pile, stashLater.Waiting(),
 				std::move(record->book), built, version };
 		}
 
@@ -987,6 +1007,7 @@ namespace LootTest
 			dead.clear();  // WorldSync::Reset
 			loot.LoadRecord(0, 0, {});
 			built = a_save.built;
+			stashLater.Set(a_save.stashLater);  // Storage::LoadWorldRecord
 			loot.LoadRecord(a_save.point.sessionId, a_save.point.containerFrom, a_save.waiting, a_save.book);
 			const auto session = connected ? sessionId : a_save.movesSession;
 			const bool same = a_save.movesSession == session;
