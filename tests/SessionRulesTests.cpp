@@ -14,11 +14,23 @@
 #include <algorithm>
 #include <vector>
 
+namespace
+{
+	// What a settings file with none of the keys hosts with: the session's defaults, but for the quests. A file from before
+	// "More quests" was the default goes on as it was until its host is asked (HostRules::AsksForMoreQuests).
+	Protocol::SessionRules KeylessRules()
+	{
+		Protocol::SessionRules rules;
+		rules.quests = Protocol::QuestRule::kStory;
+		return rules;
+	}
+}
+
 TEST("session rules: an ini with none of the keys hosts with the defaults, which are the mod's behaviour before rules")
 {
 	const Config::Settings settings;
 	const auto             rules = HostRules::FromSettings(settings);
-	CHECK(rules == Protocol::SessionRules{});
+	CHECK(rules == KeylessRules());
 	CHECK(rules.revive);
 	CHECK(rules.bleedOutSeconds == 45);
 	CHECK(rules.helpTenths == 20);
@@ -348,7 +360,7 @@ TEST("session rules: bPerPlayerLoot is the host's rule: the host's ini sets it, 
 	// Only it moves: every other rule is still the default.
 	auto others = rules;
 	others.perPlayerLoot = false;
-	CHECK(others == Protocol::SessionRules{});
+	CHECK(others == KeylessRules());
 
 	// What every game in the session plays by is the welcome's (WorldSync::OnWelcome takes it from there), built from the
 	// host's ini alone: a joiner's own ini has no part in it (tests/LootScopeTests.cpp plays both ways through a server).
@@ -370,7 +382,7 @@ TEST("session rules: bCreatureKillMoves is the host's rule, on unless the ini sa
 	CHECK(HostRules::Describe(rules).find("creatureKillMoves=false") != std::string::npos);
 	CHECK(!rules.creatureKillMoves);
 	rules.creatureKillMoves = true;
-	CHECK(rules == Protocol::SessionRules{});
+	CHECK(rules == KeylessRules());
 }
 
 TEST("session rules: per-player loot is told to a joiner after the rules for being down, revive off or not")
