@@ -2094,12 +2094,13 @@ void Server::Run()
 		} while (offset < longest);
 		// ... and what the pile's did in all: their world, whatever save it is of, does what differs (Protocol::PileTotals).
 		if (receiver != players.end()) {
+			const auto next = static_cast<std::uint32_t>(containerChanges.size());
 			const auto totals = pile.Totals(receiver->second.id, receiver->second.local);
 			Protocol::ForEachChunk(totals, Protocol::MAX_PILE_TOTALS, [&](auto a_begin, auto a_end, bool a_last) {
-				send(a_to, Protocol::Encode(Protocol::PileTotals{ a_last, { a_begin, a_end } }), true);
+				send(a_to, Protocol::Encode(Protocol::PileTotals{ a_last, next, { a_begin, a_end } }), true);
 			});
 			if (totals.empty()) {
-				send(a_to, Protocol::Encode(Protocol::PileTotals{}), true);
+				send(a_to, Protocol::Encode(Protocol::PileTotals{ .next = next }), true);
 			}
 		}
 		// What the pieces machines moved things in hold: the changes above don't add up to it (BuiltStock). To their builder's

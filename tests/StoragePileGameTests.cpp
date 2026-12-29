@@ -844,16 +844,16 @@ TEST("storage pile: the server lost the end of its log: a stash that went in the
 	Session s;
 	s.Share();
 	CHECK(s.guest.In(CHEST, WATER) == 0);
-	s.guest.storage.OnTotals({});
+	s.guest.storage.OnTotals({}, 0, false);
 	CHECK(s.guest.In(CHEST, WATER) == 2);
-	s.guest.storage.OnTotals({});  // once
+	s.guest.storage.OnTotals({}, 0, false);  // once
 	CHECK(s.guest.In(CHEST, WATER) == 2);
 	Session t;
 	t.Share();
 	t.Leave();
 	t.Settle();
 	CHECK(t.guest.In(CHEST, WATER) == 2);
-	t.guest.storage.OnTotals({ true, { { CHEST, WATER, 2 } } });
+	t.guest.storage.OnTotals({ true, 0, { { CHEST, WATER, 2 } } }, 0, false);
 	CHECK(t.guest.In(CHEST, WATER) == 0);
 }
 
@@ -922,6 +922,24 @@ TEST("storage pile: a friend who comes and goes again and again never fills the 
 	REQUIRE(saved);
 	CHECK(saved->containerChanges.size() > 15);
 	CHECK(std::ranges::count_if(saved->containerChanges, [](const auto& a_change) { return !Protocol::IsBlank(a_change); }) <= 6);
+}
+
+TEST("storage pile: rule answer: a save loaded before the last world's answer came takes nothing from that answer")
+{
+	Session    s;
+	const auto before = s.guest.SaveGame(s.f);  // no count of its own yet
+	s.Share();
+	s.guest.Disconnect(s.f);
+	s.guest.Join(s.f, "Guest");
+	s.guest.LoadGame(s.f, before);  // what the join asked for is still on its way
+	CHECK(s.guest.In(CHEST, WATER) == 2);
+	s.Settle();
+	CHECK(s.guest.In(CHEST, WATER) == 0);
+	CHECK(s.host.In(CHEST, WATER) == 2);
+	s.Leave();
+	s.Settle();
+	CHECK(s.guest.In(CHEST, WATER) == 2);
+	CHECK(s.Total(WATER) == 5);
 }
 
 TEST("storage pile: a save with an older record, or none, has no count of its own: it loses nothing")

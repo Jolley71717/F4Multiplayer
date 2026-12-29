@@ -396,6 +396,7 @@ PileBalance_TwoSwitch.cfg         PileBalance    3   pass
 PileBalance_TwoOld.cfg            PileBalance    2   pass
 PileBalance_NoSkip.cfg            PileBalance    2   pass
 PileBalance_NoAck.cfg             PileBalance    2   pass
+PileBalance_NoAnswer.cfg          PileBalance    2   violates NoDupe
 PileBalance_NoReturn.cfg          PileBalance    2   violates NoLoss
 PileBalance_NoRetell.cfg          PileBalance    2   violates NoLoss
 PileBalance_NoOwnPays.cfg         PileBalance    2   violates OwnPays
