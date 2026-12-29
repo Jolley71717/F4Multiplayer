@@ -23,6 +23,7 @@
 #include <atomic>
 #include <cstring>
 #include <format>
+#include <mutex>
 #include <string>
 
 namespace Downed
@@ -1113,10 +1114,198 @@ namespace Downed
 		}
 	}
 
+	namespace
+	{
+		// The game's bleed-out camera state (RE::CameraStates::kBleedout), which CommonLibF4 only names: a third-person state
+		// with fields of its own. 1.11.240: its constructor is in the player camera's (+1025480, ID 2248326, from +1025CBF)
+		// and its update (+101FB70, ID 2248253) reads them. tools/engine-audit/types/F4MPTypes.h has the same.
+		struct BleedOutState : RE::ThirdPersonState
+		{
+			RE::NiMatrix3 view;      // 140: the camera's rotation by rows, the second where it looks
+			float         distance;  // 170: from what it looks at, 200
+		};
+		static_assert(offsetof(BleedOutState, view) == 0x140);
+		static_assert(offsetof(BleedOutState, distance) == 0x170);
+
+		using UpdateStateFn = void (*)(RE::ThirdPersonState*, RE::BSTSmartPointer<RE::TESCameraState>&);
+		constexpr REL::ID     BLEEDOUT_UPDATE{ 2248253 };  // +101FB70
+		constexpr std::size_t UPDATE_SLOT = 0x0B;          // TESCameraState::Update
+		UpdateStateFn         originalUpdate = nullptr;
+		std::atomic<bool>     mayLook{ false };  // down and waiting for help (Frame)
+		// The engine runs the camera's update on a thread of its own choosing, not always the main one (seen in the log), and
+		// Frame ends the look on the main thread: everything from here to lookInput is read and written under lookLock.
+		std::mutex            lookLock;
+		DownRules::Look       look;  // turned by the camera's update, ended by Frame
+
+		// What the look came to this down, for the log as it ends (LookFrame) and Describe.
+		std::uint32_t lookInputs = 0;   // input steps with a look event
+		std::uint32_t lookUpdates = 0;  // updates of the bleed-out camera while the player may look
+		RE::NiPoint2  lookInput{};      // this frame's look input (InputHook), as the controls would have it
+
+		using InputFn = void (*)(RE::BSInputEventReceiver*, const RE::InputEvent*);
+		constexpr REL::ID PERFORM_INPUT{ 2234814 };  // PlayerControls::PerformInputProcessing, +DDBE50
+		InputFn           originalInput = nullptr;
+
+		// The player's controls drop all input of a player whose life state is not alive (+DDBE50 at +DDBF61, before any
+		// handler has it), so the look input is always zero while down. The look events alone are read here then, for the
+		// camera's update below: a mouse's or stick's that the look handler takes as its own (its ShouldHandleEvent: +DE2810,
+		// ID 2234918), in the values it would keep of them (+DDFAF0, ID 2234881; +DDFBB0, ID 2234882), scaled by the game for
+		// the device and the player's sensitivity (+DDB1A0, ID 2234801, whose third argument may be null). The controls' own
+		// data stays as the game left it, so nothing else moves or turns the player.
+		void InputHook(RE::BSInputEventReceiver* a_this, const RE::InputEvent* a_head)
+		{
+			originalInput(a_this, a_head);
+			{
+				std::scoped_lock l{ lookLock };
+				lookInput = {};
+			}
+			if (!mayLook.load(std::memory_order_relaxed)) {
+				return;
+			}
+			const auto controls = RE::PlayerControls::GetSingleton();
+			const auto handler = controls ? controls->lookHandler : nullptr;
+			if (!handler || !handler->inputEventHandlingEnabled || controls->blockPlayerInput || GameStop::MenuMode().value_or(0) != 0) {
+				return;
+			}
+			RE::NiPoint2 input{};
+			bool         any = false;
+			for (auto event = a_head; event; event = event->next) {
+				if (event->handled == RE::InputEvent::HANDLED_RESULT::kStop) {
+					continue;
+				}
+				if (const auto mouse = event->As<RE::MouseMoveEvent>(); mouse && handler->ShouldHandleEvent(event)) {
+					input = { static_cast<float>(mouse->mouseInputX), -static_cast<float>(mouse->mouseInputY) };
+					any = true;
+				} else if (const auto stick = event->As<RE::ThumbstickEvent>(); stick && handler->ShouldHandleEvent(event)) {
+					input = { stick->xValue, stick->yValue };
+					any = true;
+				}
+			}
+			if (!any) {
+				return;
+			}
+			using scale_t = void (*)(RE::PlayerControls*, RE::NiPoint2*, RE::NiPoint2*);
+			static REL::Relocation<scale_t> scale{ REL::ID{ 2234801 } };
+			scale(controls, &input, nullptr);
+			std::scoped_lock l{ lookLock };
+			lookInput = input;
+			++lookInputs;
+		}
+
+		// The bleed-out camera's update, which never reads the look input: it keeps the direction it began with, or takes
+		// another a quarter turn on when a wall is in the way. Down and waiting for help, the player's look input turns the
+		// camera round them instead (DownRules::Look; InputHook has the input), as the third-person camera's update (+102CD50, ID 2248456)
+		// hands it to its own look (+102F270, ID 2248475): the input times the look speed (+2F39408, ID 2664613) and the
+		// frame's length (+339F434, ID 2703182). The rest is the original's own way of placing the camera: from what it
+		// looks at (+1020170, ID 2248254) back along its direction, stopped by the world (+1028E20, ID 2248392, which moves
+		// the place it is given in front of what is in the way), then onto the camera's root. A ragdoll's bleed-out camera
+		// (no down of ours) and the way back to the view are the engine's alone.
+		void UpdateHook(RE::ThirdPersonState* a_state, RE::BSTSmartPointer<RE::TESCameraState>& a_next)
+		{
+			originalUpdate(a_state, a_next);
+			const bool may = mayLook.load(std::memory_order_relaxed);
+			const auto camera = a_state->camera;
+			const auto root = camera ? camera->cameraRoot.get() : nullptr;
+			if (!root) {
+				return;
+			}
+			static REL::Relocation<const float*> speed{ REL::ID{ 2664613 } };
+			static REL::Relocation<const float*> frame{ REL::ID{ 2703182 } };
+			const auto  state = static_cast<BleedOutState*>(a_state);
+			const auto& shown = state->view[1];
+			RE::NiPoint2 input{};
+			bool         began = false;
+			std::array<DownRules::Look::Direction, 3> axes{};
+			{
+				std::scoped_lock l{ lookLock };
+				lookUpdates += may ? 1 : 0;
+				input = std::exchange(lookInput, {});  // an update without a new input step turns nothing
+				const bool before = look.Looking();
+				if (!look.Turn(may, input.x, input.y, *speed * *frame, { shown.x, shown.y, shown.z })) {
+					return;
+				}
+				began = !before;
+				axes = look.Axes();
+			}
+			if (began) {
+				REX::INFO("Downed: looking around while down (look input ({:.2f}, {:.2f}))", input.x, input.y);
+			}
+			for (std::size_t i = 0; i < axes.size(); ++i) {
+				state->view[i] = RE::NiPoint4{ axes[i][0], axes[i][1], axes[i][2], 0.0f };
+			}
+			using focus_t = void (*)(RE::ThirdPersonState*, RE::NiPoint3*);
+			using clip_t = bool (*)(RE::TESCamera*, const RE::NiPoint3*, RE::NiPoint3*, void**, const RE::NiPoint3*);
+			static REL::Relocation<focus_t> focusOf{ REL::ID{ 2248254 } };
+			static REL::Relocation<clip_t>  clip{ REL::ID{ 2248392 } };
+			RE::NiPoint3 focus = root->local.translate;  // left as it is when the camera has nobody to look at
+			focusOf(a_state, &focus);
+			// That is the player's torso, on the ground: the camera would circle down there, in the player and the floor, and
+			// the stop at the world would begin inside the ground. It circles a place over them.
+			if (const auto player = RE::PlayerCharacter::GetSingleton(); const auto cell = player ? player->GetParentCell() : nullptr) {
+				const auto ceiling = SolidAlong(cell, focus, { focus.x, focus.y, focus.z + DownRules::LOOK_LIFT + DownRules::LOOK_LIFT_ROOM });
+				std::scoped_lock l{ lookLock };
+				focus.z += look.Rise(*frame, ceiling);
+			}
+			const float  back = state->distance;
+			RE::NiPoint3 place{ focus.x - axes[1][0] * back, focus.y - axes[1][1] * back, focus.z - axes[1][2] * back };
+			void*        hit = nullptr;
+			clip(camera, &focus, &place, &hit, nullptr);
+			a_state->translation = place;
+			root->local.rotate = state->view;
+			root->local.translate = place;
+			RE::NiUpdateData update;
+			root->Update(update);
+		}
+
+		void InstallLook()
+		{
+			if (originalUpdate) {
+				return;
+			}
+			const auto slot = RE::VTABLE::BleedoutCameraState[0].address() + sizeof(void*) * UPDATE_SLOT;
+			const auto found = HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), BLEEDOUT_UPDATE.address());
+			if (!HookChain::Note(found, "Downed: the bleed-out camera's update")) {
+				REX::WARN("Downed: the bleed-out camera's update is not 1.11.240's (another plugin's patch?); no looking around while down");
+				return;
+			}
+			originalUpdate = reinterpret_cast<UpdateStateFn>(found.target);  // set before the patch, so the hook never finds none
+			REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&UpdateHook));
+
+			const auto inputSlot = RE::VTABLE::PlayerControls[0].address();  // slot 0: PerformInputProcessing
+			const auto input = HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(inputSlot), PERFORM_INPUT.address());
+			// Ours already there is ActivateWatch's (dev channel), which calls on the game's: this one is put in once only.
+			if (input.holder != HookChain::Holder::kOurs && !HookChain::Note(input, "Downed: the player's input")) {
+				REX::WARN("Downed: the player's input is not 1.11.240's (another plugin's patch?); no looking around while down");
+				return;
+			}
+			originalInput = reinterpret_cast<InputFn>(*reinterpret_cast<const std::uintptr_t*>(inputSlot));
+			REL::WriteSafeData(inputSlot, reinterpret_cast<std::uintptr_t>(&InputHook));
+		}
+
+		// Whether the player may look around this frame; as that ends, what came of it is a look at the line.
+		void LookFrame(bool a_may)
+		{
+			const bool       could = mayLook.exchange(a_may, std::memory_order_relaxed);
+			std::scoped_lock l{ lookLock };
+			if (a_may && !could) {
+				lookInputs = 0;
+				lookUpdates = 0;
+			} else if (!a_may && could) {
+				REX::INFO("Downed: looking around is over ({} look input(s), {} camera update(s), turned {}, hooks {} {})", lookInputs, lookUpdates, look.Looking(), originalUpdate != nullptr, originalInput != nullptr);
+			}
+			if (!a_may) {
+				// The bleed-out camera's update may not run again before the next down, which begins from the engine's direction.
+				look.Turn(false, 0.0f, 0.0f, 0.0f, {});
+				lookInput = {};
+			}
+		}
+	}
+
 	bool Install()
 	{
 		InstallEssentialCondition();
 		InstallSeatKept();
+		InstallLook();
 		if (pushSites.load() != 0) {
 			return true;
 		}
@@ -1296,6 +1485,7 @@ namespace Downed
 		}
 
 		CrawlFrame(player, facts.paused, now);
+		LookFrame(self.WaitsForHelp() && !facts.dead);
 
 		// Only while up: helping is reset meanwhile, so being down for a moment does not count toward it (the game's own
 		// down of a player a script keeps essential too).
@@ -1530,9 +1720,10 @@ namespace Downed
 	std::string Describe()
 	{
 		const auto now = Clock::now();
-		return std::format("downed: essential={} essentialAnswers={} essentialTests={} notEssentialCleared={} keptEssential={} keptUps={} down={} waits={} downs={} revives={} bleedOuts={} everybodyDown={} killRetries={} standUps={} putDowns={} standUpAsks={} getUps={} unsneaks={} graphSneakStops={} downFinishes={} strayEnds={} cameraFixes={} transitionEnds={} pushesKept={} pushSites={} helped={} friendsDown={} revivesLeft={} cooldown={} rulesWaiting={} cameraTrails={} helpUpCut={} helpUpCuts={} | together={} movesLost={} offersSent={} inARow={} way={} | crawl: may={} steps={} refused={} last={} distance={:.0f} | {} | {}",
+		std::scoped_lock l{ lookLock };
+		return std::format("downed: essential={} essentialAnswers={} essentialTests={} notEssentialCleared={} keptEssential={} keptUps={} down={} waits={} downs={} revives={} bleedOuts={} everybodyDown={} killRetries={} standUps={} putDowns={} standUpAsks={} getUps={} unsneaks={} graphSneakStops={} downFinishes={} strayEnds={} cameraFixes={} transitionEnds={} pushesKept={} pushSites={} helped={} friendsDown={} revivesLeft={} cooldown={} rulesWaiting={} cameraTrails={} helpUpCut={} helpUpCuts={} | together={} movesLost={} offersSent={} inARow={} way={} | crawl: may={} steps={} refused={} last={} distance={:.0f} | look: hooked={} may={} inputs={} updates={} looks={} yaw={:.2f} pitch={:.2f} | {} | {}",
 			essential.load(), essentialAnswers.load(std::memory_order_relaxed), essentialTests, notEssentialLeft.cleared, KeptEssentialNow(), self.keptUps, self.IsDown(), self.WaitsForHelp(), self.downs, self.revives, self.bleedOuts, self.everybodyDowns, self.killRetries, self.standUps, self.putDowns, self.standUpAsks, self.getUps, self.unsneaks, self.graphSneakStops, self.downFinishes, self.strayEnds, self.cameraFixes, self.transitionEnds, pushesKept.load(std::memory_order_relaxed), pushSites.load(std::memory_order_relaxed), helper.helped,
 			helper.FriendsDown(), self.RevivesLeft(now), self.InCooldown(now), self.RulesWaiting(), cameraTrails, helpUpCut, helpUpCuts, self.startsAgain, self.movesLost, offersSent, starts.Row(), SafeSpots::Kept(), self.MayCrawl(), crawl.steps, crawl.refused, DownRules::RefusedName(crawl.Last()),
-			crawl.distance, InputFacts(), CameraFacts(Player()));
+			crawl.distance, originalUpdate != nullptr && originalInput != nullptr, mayLook.load(std::memory_order_relaxed), lookInputs, lookUpdates, look.looks, look.Yaw(), look.Pitch(), InputFacts(), CameraFacts(Player()));
 	}
 }

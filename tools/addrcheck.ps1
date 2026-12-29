@@ -613,6 +613,18 @@ if ($null -ne $cameraStart) {
 if ($null -ne $transitionSetUp) {
 	Report ((HexMatches (BytesAt ($transitionSetUp + 0x45) 4) '48 89 43 38') -and (HexMatches (BytesAt ($transitionSetUp + 0x77) 4) '48 89 43 40')) 'the camera transition''s set-up keeps its states at +0x38 (from) and +0x40 (to)'
 }
+# The bleed-out camera state, as Downed.cpp's look while down reads it: its update in slot 0x0B, which compares the
+# rotation at +0x140 with none and steps back by the distance at +0x170, and its call to the world's stop.
+$bleedUpdate = Resolve 2248253
+$bleedTable = Resolve 1310826
+$bleedStop = Resolve 2248392
+if ($null -ne $bleedUpdate -and $null -ne $bleedTable -and $null -ne $bleedStop) {
+	$slot = [BitConverter]::ToUInt64([byte[]](BytesAt ($bleedTable + 0x58) 8), 0) - $imageBase
+	Report ($slot -eq $bleedUpdate) 'the bleed-out camera''s vtable has its update in slot 0x0B'
+	$call = BytesAt ($bleedUpdate + 0x3C2) 5
+	Report ((HexMatches (BytesAt ($bleedUpdate + 0xB1) 7) '0F 10 83 40 01 00 00') -and (HexMatches (BytesAt ($bleedUpdate + 0x340) 8) 'F3 0F 10 A3 70 01 00 00') -and $call[0] -eq 0xE8 -and
+		($bleedUpdate + 0x3C7 + [BitConverter]::ToInt32([byte[]]$call, 1)) -eq $bleedStop) 'the bleed-out camera''s update reads its rotation (+0x140) and distance (+0x170) and stops at the world'
+}
 # The player camera's push of a state onto its return stack (Downed.cpp's PushHook, DownRules::Camera::Pushed): the
 # return stack's push (+102BCC0) and the ten calls to it Downed::Install hooks, each in the camera's code pushing its
 # current state (+28) on its return stack (+68). The plugin checks each call itself at load and hooks those that match.

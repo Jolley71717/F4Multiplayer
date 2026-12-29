@@ -1407,6 +1407,84 @@ namespace DownRules
 		}
 	}
 
+	// Looking around while down (GitHub #1284). The engine's bleed-out camera picks one direction as it begins and never
+	// reads the look input, so the player lay looking one way until they were up. From their first look on, the camera's
+	// direction is this one's, turned by the same look input and at the same speed as the third person's; Downed.cpp puts
+	// the camera there after the engine's own update. Until then the engine's direction stands, as it finds one with no
+	// wall in the way.
+	inline constexpr float LOOK_DOWN_MOST = 1.3962634f;  // radians (80 degrees): from almost straight above
+	inline constexpr float LOOK_UP_MOST = -0.6108652f;   // (35 degrees up): lower, the ground pushes the camera into the player
+	inline constexpr float LOOK_LIFT = 80.0f;            // units: the camera circles a place this far over the player's torso, which lies on the ground
+	inline constexpr float LOOK_LIFT_SPEED = 250.0f;     // units a second it rises there from the engine's place, once they look
+	inline constexpr float LOOK_LIFT_ROOM = 20.0f;       // kept free under a ceiling
+
+	class Look
+	{
+	public:
+		using Direction = std::array<float, 3>;
+
+		// One update of the camera. a_x (right) and a_y (up) are the look input, a_scale what the engine multiplies it by
+		// (its look speed times the frame's length), a_shown where the camera looks now, a unit direction. True while the
+		// direction is ours.
+		bool Turn(bool a_may, float a_x, float a_y, float a_scale, const Direction& a_shown)
+		{
+			if (!a_may) {
+				looking = false;
+				lift = 0.0f;
+				return false;
+			}
+			const float right = a_x * a_scale;
+			const float up = a_y * a_scale;
+			if (!std::isfinite(right) || !std::isfinite(up) || (right == 0.0f && up == 0.0f)) {
+				return looking;
+			}
+			if (!looking) {
+				if (!std::isfinite(a_shown[0]) || !std::isfinite(a_shown[1]) || !std::isfinite(a_shown[2])) {
+					return false;
+				}
+				looking = true;
+				++looks;
+				yaw = std::atan2(a_shown[0], a_shown[1]);
+				pitch = -std::asin(std::clamp(a_shown[2], -1.0f, 1.0f));
+			}
+			yaw = std::remainder(yaw + right, 6.2831853f);
+			pitch = std::clamp(pitch - up, LOOK_UP_MOST, LOOK_DOWN_MOST);
+			return true;
+		}
+
+		// How far over the torso the camera circles this frame, a_seconds after the last: it rises to LOOK_LIFT, and stays
+		// under a_ceiling (how far up something solid is, if anything is).
+		float Rise(float a_seconds, std::optional<float> a_ceiling)
+		{
+			const float most = a_ceiling ? std::clamp(*a_ceiling - LOOK_LIFT_ROOM, 0.0f, LOOK_LIFT) : LOOK_LIFT;
+			const float step = std::isfinite(a_seconds) ? (std::max)(a_seconds, 0.0f) * LOOK_LIFT_SPEED : 0.0f;
+			lift = (std::min)(lift + step, most);
+			return lift;
+		}
+
+		// The camera's axes in the world, as the rows of its rotation: to its right, where it looks, and up from it.
+		[[nodiscard]] std::array<Direction, 3> Axes() const
+		{
+			const float sy = std::sin(yaw);
+			const float cy = std::cos(yaw);
+			const float sp = std::sin(pitch);
+			const float cp = std::cos(pitch);
+			return { Direction{ cy, -sy, 0.0f }, Direction{ sy * cp, cy * cp, -sp }, Direction{ sy * sp, cy * sp, cp } };
+		}
+
+		[[nodiscard]] bool  Looking() const { return looking; }
+		[[nodiscard]] float Yaw() const { return yaw; }      // radians from north toward east
+		[[nodiscard]] float Pitch() const { return pitch; }  // radians, down is positive
+
+		std::uint32_t looks = 0;  // downs (or parts of one) the player looked around in
+
+	private:
+		bool  looking = false;
+		float yaw = 0.0f;
+		float pitch = 0.0f;
+		float lift = 0.0f;
+	};
+
 	// A friend who is down is shown down: their stand-in lies where they are, in the engine's own downed pose (its life
 	// state put to essential-down, which plays its graph's bleedout, in a power armor frame too), held there until they
 	// are up again, and then it gets up (alive again, which plays the get-up). It stood or walked about before, crouched,
