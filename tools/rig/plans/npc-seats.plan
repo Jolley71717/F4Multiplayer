@@ -139,13 +139,13 @@ wait 1
 enduntil
 dc vm console '000222A4.moveto player' -- set-up: up from where she may sit by herself (another chair, by the hour)
 wait 1
-dc vm console '000222A4.cf "Actor.SnapIntoInteraction" 00138FAB' -- set-up: onto the chair by the desk
-until vm 'mirror 000222A4' 'sitsIn=00138FAB' 8 -- set-up: she sits in the friend's game
-dc vm console '000222A4.cf "Actor.SnapIntoInteraction" 00138FAB'
+dc vm console '000222A4.cf "Actor.SnapIntoInteraction" 00148DF7' -- set-up: onto the chair she takes by herself in the evening
+until vm 'mirror 000222A4' 'sitsIn=00148DF7' 8 -- set-up: she sits in the friend's game
+dc vm console '000222A4.cf "Actor.SnapIntoInteraction" 00148DF7'
 wait 3
 enduntil
 dc vm console 000222A4.tai
-until host 'mirror 000222A4' 'seat=00138FAB/0001F88B ourSeat=00138FAB seatHeld=true .*sitsIn=00138FAB' 15 -- and in the host's, on the same chair
+until host 'mirror 000222A4' 'seat=00148DF7/[0-9A-F]{8} ourSeat=00148DF7 seatHeld=true .*sitsIn=00148DF7' 15 -- and in the host's, on the same chair
 wait 1
 enduntil
 need vm 'mirror 000222A4' 'owned=true' -- the friend's game runs her still
