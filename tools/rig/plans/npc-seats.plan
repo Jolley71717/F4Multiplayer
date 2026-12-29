@@ -77,6 +77,8 @@ wait 1
 enduntil
 set BV vm 'mirror $B' 'ourSeat=(FF[0-9A-F]{6})'
 need vm 'mirror $B' 'sitsIn=$BV .*sitState=[567]' -- in the friend's copy of the sleeping bag
+
+step still-seated
 wait 10
 dc vm mirror $A
 expect reply 'seatHeld=true .*sitsIn=$CV ' -- ten seconds later it still sits
@@ -141,12 +143,15 @@ until vm 'mirror $B' 'sitsIn=00000000' 10
 wait 1
 enduntil
 expect vm has 'NpcSync: our copy [0-9A-F]{8} stood up out of furniture'
-dc vm activate $CL
-wait 6
-dc vm paused
-expect reply 'sit=[1-9]' -- the chair is free: the friend's player sits in it
-waitfor host 'RemotePlayers: player [0-9]+ stand-in [0-9A-F]{8} is in furniture $CH ' 15 -- and the friend's stand-in sits on it in the host's game
+run walkto.sh vm $CL 1 90 30
 dc vm pad stick l 0 0 300 -- the first press of a pad is lost
+wait 2
+aim vm $CL 10
+press vm $CL pad button a -- a real press
+until vm 'paused' 'sit=3' 8 -- the chair is free: the friend's player sits in it
+wait 1
+enduntil
+waitfor host 'RemotePlayers: player [0-9]+ stand-in [0-9A-F]{8} is in furniture $CH ' 15 -- and the friend's stand-in sits on it in the host's game
 until vm 'paused' 'sit=0' 15 -- the friend gets up, by walking off
 dc vm pad stick l 0 1 700
 wait 2
