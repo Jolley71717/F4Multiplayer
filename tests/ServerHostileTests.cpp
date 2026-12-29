@@ -183,6 +183,9 @@ namespace
 		case MT::kNpcEquipment:
 			add(DecodeNpcEquipment(a_packet));
 			break;
+		case MT::kNpcSeat:
+			add(DecodeNpcSeat(a_packet));
+			break;
 		case MT::kNpcName:
 			add(DecodeNpcName(a_packet));
 			break;
