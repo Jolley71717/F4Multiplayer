@@ -6,9 +6,12 @@
 # commit. An outside PR's code is vetted with vet.yml, never built here.
 # The built plugin and the test log are kept for 7 days as the run's artifact "build-<ref>" (`gh run download <run id>`).
 # Release zips are made by package.yml (or tools/package.ps1). The job runs only for the repository owner, even if others get write access.
-# No cache, restored or saved: a build restoring a cache would trust whatever wrote it (an xmake binary, prebuilt
-# packages). vet.yml runs pull requests' code from the vet-runner branch, whose cache scope no other branch reads, and
-# fails a vet if main's scope holds any cache entry; keep every workflow cache-free.
+# A push builds on the build folder of the branch's own last push (.github/scripts/reuse-build.sh), so only what changed is
+# compiled. That cache is in the branch's scope: written by this workflow on the owner's pushes to it alone, read by no other
+# branch. Never in main's scope, which every branch reads: a run started by hand runs on main whatever it builds, so its job
+# gets no cache at all (`cache-mode: none`: GitHub's server refuses it, whatever the code it builds tries), and vet.yml
+# fails a vet if main's scope holds any entry. Every other workflow has `cache-mode: none` too, package.yml above all: a
+# release is always compiled whole.
 name: Build
 run-name: Build ${{ inputs.ref || github.head_ref || github.ref_name }}
 
@@ -31,12 +34,14 @@ concurrency:
 
 jobs:
   build:
-    if: github.actor == github.repository_owner
+    if: github.event_name == 'push' && github.actor == github.repository_owner
+    cache-mode: write
     runs-on: windows-2022
     timeout-minutes: 60
-    env:
+    env: &env
       REF: ${{ inputs.ref || github.sha }}
-    steps:
+      XMAKE_PKG_INSTALLDIR: ${{ github.workspace }}/build/.packages
+    steps: &steps
       - name: Refuse a ref that is not this repository's own
         if: github.event_name == 'workflow_dispatch'
         shell: bash
@@ -71,7 +76,25 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # No caches, restored or saved (its cache inputs all default to off).
+      # The runner's image is in the key: another compiler never builds on this one's files.
+      - name: Say which image this is
+        shell: bash
+        run: echo "IMAGE=${ImageOS:?}-${ImageVersion:?}" >> "$GITHUB_ENV"
+
+      - name: Take the branch's last build
+        if: github.event_name == 'push'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
+        with:
+          path: build
+          key: build-${{ env.IMAGE }}-${{ github.sha }}
+          restore-keys: build-${{ env.IMAGE }}-
+
+      - name: Keep of it what this commit did not change
+        if: github.event_name == 'push'
+        shell: bash
+        run: bash .github/scripts/reuse-build.sh
+
+      # Its own caches all default to off.
       - uses: xmake-io/github-action-setup-xmake@3a1a5dddfc7fa625d9a698738334bf55655a861a  # v1.2.5
         with:
           xmake-version: '3.1.1'
@@ -83,6 +106,18 @@ jobs:
       - name: Build
         shell: pwsh
         run: xmake build -y
+
+      - name: Say which commit the build folder is of
+        if: github.event_name == 'push'
+        shell: bash
+        run: echo "$GITHUB_SHA" > build/.built-from
+
+      - name: Keep the build for the branch's next push
+        if: github.event_name == 'push'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
+        with:
+          path: build
+          key: build-${{ env.IMAGE }}-${{ github.sha }}
 
       # The rig installs a build only when the DLL and PDB it downloaded have the hashes printed here, in the run's own log
       # (tools/rig/runplan.sh): a file changed or swapped after the build never goes on the rig.
@@ -101,11 +136,14 @@ jobs:
           $version = [regex]::Match((Get-Content -Raw xmake.lua), '(?m)^set_version\("([0-9.]+)"\)').Groups[1].Value
           Assert-VersionBlock build/windows/x64/releasedbg/F4Multiplayer.dll $version
 
+      # Every test once, in four parts side by side (tools/tests.sh); tests.log holds the parts one after the other.
       - name: Unit tests
-        shell: pwsh
+        shell: bash
         run: |
-          & build/windows/x64/releasedbg/F4MPTests.exe | Tee-Object -FilePath tests.log
-          exit $LASTEXITCODE
+          code=0
+          TESTS_OUT="$RUNNER_TEMP/tests" bash tools/tests.sh 4 || code=$?
+          cat "$RUNNER_TEMP"/tests/part-*.log > tests.log
+          exit $code
 
       - name: Name the artifact
         if: always()
@@ -131,3 +169,37 @@ jobs:
             build/windows/x64/releasedbg/F4MPBot.exe
             build/windows/x64/releasedbg/F4MPTests.exe
             tests.log
+
+  # The repository's caches share 10 GB and one build is about 0.9 GB: only the branch's newest is of use, so the ones
+  # before it go. A job of its own, as deleting needs `actions: write`: it checks out nothing and runs no code of ours.
+  tidy:
+    name: Drop the branch's older builds
+    needs: build
+    if: "!cancelled() && github.event_name == 'push' && github.actor == github.repository_owner"
+    cache-mode: none
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete all but the newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api --method GET "repos/$REPO/actions/caches" -f ref="$GITHUB_REF" -f key=build- -f sort=created_at -f direction=desc \
+            -F per_page=100 --jq '.actions_caches[1:][].id' > old.txt
+          while read -r id; do
+            gh api --method DELETE "repos/$REPO/actions/caches/$id" --silent || echo "cache $id was gone already"
+          done < old.txt
+          echo "deleted $(wc -l < old.txt) older builds of $GITHUB_REF_NAME"
+
+  by-hand:
+    name: build by hand
+    if: github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner
+    cache-mode: none
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env: *env
+    steps: *steps
