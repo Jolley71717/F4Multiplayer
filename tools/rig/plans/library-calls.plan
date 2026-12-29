@@ -3,8 +3,9 @@
 #
 # CLAIM    A friend's press on the host's radio sets its station, a job a friend gives reaches the host's settler, and the quest
 #          classifier reads the quests' scripts, as before the change of library.
-# COVERS   DispatchMethodCall (the radio, the job, the quests' method calls) and GetVariableValue (the classifier's property read).
-#          Not covered: CreateObject, CreateStruct and DispatchStaticCall on their own.
+# COVERS   DispatchMethodCall (the radio, the job, the quests' method calls), GetVariableValue (the classifier's property read) and
+#          DispatchStaticCall (dev scriptping). Not covered: CreateObject (npc-seats.plan runs it, seating a copy) and CreateStruct
+#          (only for LooksMenu's overlays, which the rig does not have on).
 # ENGINE   VM_DispatchMethodCall (+211D030, ID 2315168), the game's own function in slot 0x2D of its script machine's table.
 # SCENE    Both joined at Sanctuary, made the host's by console. A recruitment beacon, which is a built radio, made there by the
 #          engine's own steps (dev wsreport place, wsfinish), on, with the friend's copy of it.
@@ -79,6 +80,12 @@ dc host enginetrace dump
 expect vm has 'WorkshopSync: our player pressed $RC, a copy of [0-9A-F]{8}.s $R ' -- happened: the friend's game sent the press
 expect host has 'EngineTrace: VM_DispatchMethodCall on calls=([2-9]|[1-9][0-9]+) main=([2-9]|[1-9][0-9]+)' -- check: the game's own function, on the main thread, for each press
 dc vm pad unplug
+
+step statics
+dc host scriptping 5 250 -- five calls of the static Utility.GetCurrentRealTime, each answered by the script machine
+wait 4
+dc host scriptping status
+expect reply 'sent=5 answered=5 cancelled=0' -- check: DispatchStaticCall lands in its own function
 
 step job
 dc host enginetrace on ExtraDataList_SetOwner,VM_DispatchMethodCall,f4mp_frame
