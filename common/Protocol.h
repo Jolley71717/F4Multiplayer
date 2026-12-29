@@ -1623,11 +1623,16 @@ namespace Protocol
 	// there was (kGive). All three are numbered as changes by nobody (player 0), and kPileMarks, sent just before them (live and
 	// in a world state), says which they are and whose. A game that missed the mark so never takes one for its own move. A give's
 	// change has count 0 (nothing moves in the true copy) and its mark the real count: without the mark it does nothing.
+	//
+	// kUnput is no change of the pile's, only marked with them: what a friend put into a container while it was ordinary loot, out of
+	// the host's copy again as its game first keeps it (StorageBook::BeforeClaim). Theirs alone from there on, so it may go into the
+	// pile with their stash, while whatever else the session put into their copy is still in the host's (StashWorld::Mirrored).
 	enum class PileKind : std::uint8_t
 	{
 		kMerge = 1,
 		kBack = 2,
 		kGive = 3,
+		kUnput = 4,
 	};
 
 	struct PileMark
@@ -6455,7 +6460,7 @@ namespace Protocol
 			mark.kind = static_cast<PileKind>(kind);
 			mark.playerId = r.U32();
 			mark.count = static_cast<std::int32_t>(r.U32());
-			if (!r.Ok() || kind < 1 || kind > 3 || mark.playerId == 0 || mark.count < 0 || mark.count > MAX_ITEM_COUNT ||
+			if (!r.Ok() || kind < 1 || kind > static_cast<std::uint8_t>(PileKind::kUnput) || mark.playerId == 0 || mark.count < 0 || mark.count > MAX_ITEM_COUNT ||
 				(!msg.entries.empty() && mark.index <= msg.entries.back().index)) {
 				return std::nullopt;
 			}

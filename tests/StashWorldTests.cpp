@@ -184,10 +184,53 @@ TEST("stash world: the characters are kept once each, the first always")
 	CHECK(ids.back() == Protocol::MAX_ORIGIN_CHARACTERS + 3);
 }
 
+TEST("stash world: what the session put into our copy is counted, and only what the host's copy gave back out is ours alone")
+{
+	StashWorld::Mirrored m;
+	const Key            key{ CHEST, WATER };
+	m.Moved(key, -2, true);  // our own things: nothing of the session's
+	CHECK(m.All().empty());
+	m.Moved(key, 4, false);
+	m.Moved(key, 3, true);
+	CHECK(m.Of(key) == 7);
+	m.Moved(key, -2, false);
+	CHECK(m.Of(key) == 5);
+	m.Unput(key, 1, false);  // another friend's, out of the host's copy: ours has it still
+	CHECK(m.Of(key) == 5);
+	CHECK(m.Now(key) == 4);
+	m.Unput(key, 9, true);  // no more than our player put there
+	CHECK(m.Of(key) == 2);
+	CHECK(m.Now(key) == 0);
+	m.Unput(key, 1, true);
+	CHECK(m.Of(key) == 2);
+	m.Moved(key, -5, true);
+	CHECK(m.All().empty());
+
+	m.Moved(key, 4, true);  // the host takes them out, and puts them back: the log has 4 of ours in, net
+	m.Moved(key, -4, false);
+	CHECK(m.Of(key) == 0);
+	m.Moved(key, 4, false);
+	m.Unput(key, 4, true);
+	CHECK(m.Of(key) == 0);
+	m.Unput({ DESK, WATER }, 1, true);
+	CHECK(m.All().empty());
+
+	// Another session: what is there from the last one is still in more copies than ours, and no friend's to take.
+	m.Play(1);
+	m.Moved(key, 4, true);
+	m.Play(1);
+	CHECK(m.Now(key) == 4);
+	m.Play(2);
+	CHECK(m.Of(key) == 4);
+	CHECK(m.Now(key) == 0);
+	m.Unput(key, 4, true);
+	CHECK(m.Of(key) == 4);
+}
+
 TEST("stash world: the record reads back, forms follow the load order, and a bad one is none")
 {
 	const auto same = [](std::uint32_t a_id) { return std::optional{ a_id }; };
-	const StashWorld::Record record{ { 10, 11 }, { CHEST, DESK }, { { { CHEST, WATER }, -3 }, { { DESK, TAPE }, 70000 } } };
+	const StashWorld::Record record{ { 10, 11 }, { CHEST, DESK }, { { { CHEST, WATER }, -3 }, { { DESK, TAPE }, 70000 } }, { { { CHEST, TAPE }, { 5, 2, 3 } }, { { DESK, WATER }, { 0, 1 } } }, 0x1234'5678'9ABC };
 	const auto bytes = StashWorld::Encode(record);
 	CHECK(StashWorld::Decode(bytes, same) == record);
 	CHECK(bytes.size() <= StashWorld::MAX_LENGTH);
@@ -198,6 +241,19 @@ TEST("stash world: the record reads back, forms follow the load order, and a bad
 	CHECK((moved->characters == record.characters));  // no forms
 	CHECK((moved->untouched == std::set<std::uint32_t>{ CHEST + 0x0100'0000 }));
 	CHECK((moved->waiting == std::map<Key, std::int64_t>{ { { CHEST + 0x0100'0000, WATER + 0x0100'0000 }, -3 } }));
+
+	CHECK((moved->mirrored == std::map<Key, StashWorld::Mirrored::Count>{ { { CHEST + 0x0100'0000, TAPE + 0x0100'0000 }, { 5, 2, 3 } } }));
+
+	// Version 1 had no counts of the session's puts.
+	auto older = record;
+	older.mirrored.clear();
+	older.mirroredSession = 0;
+	auto first = StashWorld::Encode(older);
+	first.resize(first.size() - 12);
+	CHECK(StashWorld::Decode(first, same, StashWorld::VERSION_1) == older);
+	CHECK(!StashWorld::Decode(first, same));
+	CHECK(!StashWorld::Decode(bytes, same, StashWorld::VERSION_1));
+	CHECK(!StashWorld::Decode(bytes, same, StashWorld::VERSION + 1));
 
 	for (std::size_t n = 0; n < bytes.size(); ++n) {
 		CHECK(!StashWorld::Decode(std::span{ bytes }.first(n), same));

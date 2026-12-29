@@ -4437,26 +4437,21 @@ void Server::Run()
 		if (claimed) {
 			// What friends put in it before (ordinary loot then) comes back out of the true copy, after the games know who keeps
 			// it (so theirs skip it) and before anyone views it: those items are in their own copies, or back in a world they
-			// loaded, already (StorageBook::BeforeClaim). Numbered as changes by nobody, counted against the friend who put most.
+			// loaded, already (StorageBook::BeforeClaim). Numbered as changes by nobody, counted against the friend whose they are.
 			std::size_t unput = 0;
+			const auto  first = containerChanges.size();
 			for (const auto& [change, player] : storage.BeforeClaim(listing->container, containerChanges)) {
 				if (logFull()) {
 					break;
 				}
 				++containersAuthored[player];
-				const auto numbered = static_cast<std::uint32_t>(containerChanges.size());
-				containerChanges.push_back({ numbered, 0, change });
-				storage.Numbered(containerChanges.back());
-				noteFill(kContainers, changesUsed());
-				touched();
-				unput += static_cast<std::size_t>(-static_cast<std::int64_t>(change.count));
-				const auto packet = Protocol::Encode(containerChanges.back());
-				for (const auto& [key, other] : players) {
-					if (other.welcomed && !other.worldStateOwed && other.waitingHello.empty()) {
-						send(key, packet, true);
-					}
+				const auto numbered = numberByNobody(change);
+				if (pileKept()) {
+					pile.Unput(numbered, player, -change.count);  // theirs alone now: their game is told, and may put it into the pile
 				}
+				unput += static_cast<std::size_t>(-static_cast<std::int64_t>(change.count));
 			}
+			sendNumbered(first);
 			if (unput != 0) {
 				log(std::format("server: storage {:08X} claimed: {} items friends put in it before go back out of the host's copy", listing->container, unput));
 			}

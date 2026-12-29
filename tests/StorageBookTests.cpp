@@ -471,6 +471,22 @@ TEST("storage book: no move made before the claim is undone by a settle; the cla
 	CHECK(book.List(HOST, true, Listing(CHEST, log.Next(), { { STIMPAK, 4 } }), log.changes) == Listed::kTaken);  // listed again: no claim
 }
 
+TEST("storage book: what a claim takes back of several friends is each one's own, those who put the most first")
+{
+	Log log;
+	log.Add(FRIEND, Put(STIMPAK, 3));
+	log.Add(OTHER, Put(STIMPAK, 5));
+	log.Add(HOST, Take(STIMPAK, 2));
+	Book book;
+	REQUIRE(book.List(HOST, true, Listing(CHEST, log.Next(), { { STIMPAK, 6 } }), log.changes) == Listed::kClaimed);
+	const auto unput = book.BeforeClaim(CHEST, log.changes);
+	REQUIRE(unput.size() == 2);
+	CHECK((unput[0].change == Take(STIMPAK, 5)));
+	CHECK(unput[0].player == OTHER);
+	CHECK((unput[1].change == Take(STIMPAK, 1)));
+	CHECK(unput[1].player == FRIEND);
+}
+
 TEST("storage book: what a claim takes back is no more than friends put in net, everyone's moves added, or the listing holds")
 {
 	constexpr std::uint32_t AMMO = 0x0001'F276;

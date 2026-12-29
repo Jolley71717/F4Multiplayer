@@ -473,10 +473,10 @@ namespace
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
 					Storage::LoadRecord(version, bytes);
 				}
-			} else if (type == STASH_RECORD && version == StashWorld::VERSION && length <= STASH_MAX_LENGTH) {
+			} else if (type == STASH_RECORD && version >= StashWorld::VERSION_1 && version <= StashWorld::VERSION && length <= STASH_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					Storage::LoadWorldRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
+					Storage::LoadWorldRecord(version, bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
 				}
 			} else if (type == LOAN_RECORD && version >= 1 && version <= LOAN_VERSION && length <= LOAN_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);

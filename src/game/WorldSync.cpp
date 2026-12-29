@@ -2511,6 +2511,10 @@ namespace WorldSync
 
 			bool PileBack(std::uint32_t a_index) override { return Storage::PileBack(a_index); }
 
+			void CopyMoved(const Protocol::ContainerChange& a_change, bool a_ours) override { Storage::CopyMoved(a_change, a_ours); }
+
+			std::optional<std::int64_t> PutThere(std::uint32_t a_holder, std::uint32_t a_item) override { return Storage::PutThere(a_holder, a_item); }
+
 			void Rewound(std::uint32_t a_next) override { Storage::Rewound(a_next); }
 
 			bool UsedByUs(std::uint32_t a_holder) override { return Storage::UsedByPlayer(a_holder); }

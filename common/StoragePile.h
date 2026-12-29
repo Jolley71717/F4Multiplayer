@@ -685,13 +685,25 @@ namespace StoragePile
 			return entry && it != entry->owes.end() ? Of(it->second, a_whose) : 0;
 		}
 
-		// The marks of the changes from a_from up to a_to, for the games that are sent those.
+		// Change a_index took a_count of what a_player had put in, before anybody kept the container, back out of the true copy
+		// (Protocol::PileKind::kUnput). Told with the pile's marks and kept with them, and nothing of the pile's: no share, no room.
+		void Unput(std::uint32_t a_index, std::uint32_t a_player, std::int32_t a_count)
+		{
+			unputs[a_index] = { a_index, Protocol::PileKind::kUnput, a_player, a_count };
+		}
+
+		// The marks of the changes from a_from up to a_to, for the games that are sent those: ascending.
 		[[nodiscard]] std::vector<Protocol::PileMark> Marks(std::uint32_t a_from = 0, std::uint32_t a_to = (std::numeric_limits<std::uint32_t>::max)()) const
 		{
 			std::vector<Protocol::PileMark> out;
 			for (auto it = marks.lower_bound(a_from); it != marks.end() && it->first < a_to; ++it) {
 				out.push_back(it->second);
 			}
+			const auto own = static_cast<std::ptrdiff_t>(out.size());
+			for (auto it = unputs.lower_bound(a_from); it != unputs.end() && it->first < a_to; ++it) {
+				out.push_back(it->second);
+			}
+			std::ranges::inplace_merge(out, out.begin() + own, {}, &Protocol::PileMark::index);
 			return out;
 		}
 
@@ -714,7 +726,7 @@ namespace StoragePile
 			return it != marks.end() ? std::optional{ it->second } : std::nullopt;
 		}
 
-		[[nodiscard]] bool Empty() const { return containers.empty() && marks.empty() && records.empty() && tallies.empty(); }
+		[[nodiscard]] bool Empty() const { return containers.empty() && marks.empty() && unputs.empty() && records.empty() && tallies.empty(); }
 
 		// ---- the session file ------------------------------------------------------------------------------------------------
 
@@ -778,7 +790,7 @@ namespace StoragePile
 			Clear();
 			host = a_host;
 			for (const auto& mark : a_marks) {
-				marks[mark.index] = mark;
+				(mark.kind == Protocol::PileKind::kUnput ? unputs : marks)[mark.index] = mark;
 			}
 			for (const auto& kept : a_entries) {
 				if (kept.item != 0 && (!kept.out.empty() || kept.in != 0 || !kept.debts.empty())) {
@@ -824,6 +836,7 @@ namespace StoragePile
 			containers.clear();
 			records.clear();
 			marks.clear();
+			unputs.clear();
 			pending.clear();
 			tallies.clear();
 			host = 0;
@@ -1050,6 +1063,7 @@ namespace StoragePile
 		std::map<std::uint32_t, std::map<std::uint32_t, Item>> containers;  // those listed at least once -> item
 		std::map<std::uint32_t, Record>                        records;     // by numbered change
 		std::map<std::uint32_t, Protocol::PileMark>            marks;       // the pile's own numbered changes
+		std::map<std::uint32_t, Protocol::PileMark>            unputs;      // what first claims took back out (Unput)
 		std::map<Key, Tally>                                   tallies;     // what they did in all
 		std::set<std::uint32_t>                                pending;     // shares out of the true copy, not handed over yet
 		std::uint32_t                                          host = 0;
