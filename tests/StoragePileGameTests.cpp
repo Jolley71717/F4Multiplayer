@@ -925,7 +925,7 @@ TEST("storage pile: rule recall: a save from before a put, loaded after its shar
 		CHECK(s.guest.In(CHEST, WATER) == 5);
 		s.guest.Disconnect(s.f);
 		if (loadAway) {
-			s.guest.LoadGame(s.f, before);
+			s.guest.Restart(before);
 			s.guest.Join(s.f, "Guest");
 		} else {
 			s.guest.Join(s.f, "Guest");
