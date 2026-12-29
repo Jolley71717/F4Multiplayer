@@ -112,8 +112,9 @@ namespace LootSync
 		// The one pile (PileStash.h): a change by nobody goes into our world now. True when it was our own stash's or share's and is
 		// done with; else it is put in as anybody's.
 		virtual bool                         PileChange(const Protocol::IndexedContainerChange&) { return false; }
-		// A move went into our own copy of storage nobody keeps (or our player's own take at one somebody keeps, unseen by the session):
-		// our player's (a_ours) or another's (StashWorld::Mirrored).
+		// A move went into our own copy of a container nobody keeps (or a take did, at one our game keeps): our player's (a_ours) or
+		// another's (StashWorld::Mirrored). Storage or not: a place that is the host's storage may be ordinary loot in our world, as its
+		// settlement isn't our player's, and what the session put there is in the host's copy too.
 		virtual void                         CopyMoved(const Protocol::ContainerChange&, bool) {}
 		// How many of an item at our own copy of storage the session put there and nobody took since, by those moves
 		// (StashWorld::Mirrored::Now). None: not counted, and Loot goes by its own count, which a load clears.
@@ -387,7 +388,7 @@ namespace LootSync
 				}
 				Track(change, CountOf(move.holder, move.item, a_world) - move.count);  // ours is made: what it held before
 				// (At storage our game keeps, only what leaves it: given back later, it is ordinary loot again.)
-				if (holder.storage && (move.count < 0 || (live != 0 && keeper == StorageView::Keeper::kNone))) {
+				if (holder.kind == LootScope::Holder::kContainer && (move.count < 0 || (live != 0 && keeper == StorageView::Keeper::kNone))) {
 					a_world.CopyMoved(change, true);
 				}
 				toldBare.erase(move.holder);  // it holds something shared again (a put), or is about to be asked
@@ -1306,7 +1307,7 @@ namespace LootSync
 					friendTook[a_change.container].insert(a_change.item);
 				}
 			}
-			if (!a_built && holder.storage && (keeper == StorageView::Keeper::kNone || (keeper == StorageView::Keeper::kUs && change.count < 0))) {
+			if (!a_built && holder.kind == LootScope::Holder::kContainer && (keeper == StorageView::Keeper::kNone || (keeper == StorageView::Keeper::kUs && change.count < 0))) {
 				a_world.CopyMoved(change, replaysOurs);
 			}
 			if (!a_world.Loaded(a_change.container)) {
@@ -1328,7 +1329,7 @@ namespace LootSync
 				a_world.Apply(fix);
 				receiver.Reported(fix, false);
 				Track(fix, had);
-				if (!a_built && holder.storage) {
+				if (!a_built && holder.kind == LootScope::Holder::kContainer) {
 					a_world.CopyMoved(fix, true);
 				}
 				corrections.push_back(fix);

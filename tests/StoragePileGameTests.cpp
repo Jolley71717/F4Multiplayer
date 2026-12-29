@@ -1339,17 +1339,55 @@ TEST("storage pile: two friends' stashes in one pile, moved about by everybody: 
 #define F4MP_PILE_SEEDS 12
 #endif
 
+TEST("storage pile: sharing is first turned on where the friend's own game doesn't see storage: what the host put there isn't theirs")
+{
+	for (const bool taken : { false, true }) {  // the settlement is theirs too by then
+		Session s{ Options(false) };
+		s.guest.holderFacts[CHEST].storage = false;
+		s.host.holders[CHEST] = {};
+		s.guest.holders[CHEST] = {};
+		s.host.carried[STIMPAK] = 5;
+		s.guest.carried[WATER] = 7;
+		s.Settle(2);
+		s.host.Put(s.f, CHEST, STIMPAK, 5);
+		s.guest.Put(s.f, CHEST, WATER, 7);
+		s.Settle(2);
+		CHECK(s.guest.In(CHEST, STIMPAK) == 5);
+		s.guest.holderFacts[CHEST].storage = taken;
+		Turn(s.f, true);
+		s.Settle(3);
+		s.guest.OpenMenu(s.f, CHEST);
+		s.Settle(3);
+		CHECK(s.host.In(CHEST, STIMPAK) == 5);
+		CHECK(s.host.In(CHEST, WATER) == 7);
+		CHECK(s.guest.In(CHEST, STIMPAK) == 5);
+		CHECK(s.guest.In(CHEST, WATER) == 7);
+	}
+}
+
+// A friend whose settlement it isn't has it as ordinary loot: a take of another's takes from their copy whatever it holds, so what
+// their world had there of its own may go with it, but nothing may be there twice.
 TEST("storage pile: everybody takes and puts before sharing is first turned on: then the chest holds every item once")
 {
 	for (std::uint32_t seed = 1; seed <= F4MP_PILE_SEEDS; ++seed) {
 		std::uint32_t state = seed * 2654435761u;
 		const auto    next = [&](std::uint32_t a_below) { state ^= state << 13; state ^= state >> 17; state ^= state << 5; return state % a_below; };
+		const auto    loot = seed % 4;  // 1 the guest's world has it as loot, 2 the other's too, 3 the guest's until midway
 		Session       s{ Options(false) };
 		Game          other{ OTHER_PEER, OTHER_ID };
 		Ready(other);
 		s.host.holders[CHEST][WATER] = next(6);
 		s.guest.holders[CHEST][WATER] = next(6);
 		other.holders[CHEST][WATER] = next(6);
+		s.guest.holderFacts[CHEST].storage = loot == 0;
+		other.holderFacts[CHEST].storage = loot != 2;
+		const bool ownLoot = loot != 0 && next(2) == 0;  // with things of its own there
+		if (loot != 0 && !ownLoot) {
+			s.guest.holders[CHEST] = {};
+			if (loot == 2) {
+				other.holders[CHEST] = {};
+			}
+		}
 		s.host.carried[WATER] = 3;
 		other.carried[WATER] = 3;
 		const auto want = s.host.In(CHEST, WATER) + s.guest.In(CHEST, WATER) + other.In(CHEST, WATER) + 9;
@@ -1357,6 +1395,9 @@ TEST("storage pile: everybody takes and puts before sharing is first turned on: 
 		const auto all = { &s.host, &s.guest, &other };
 		SettleAll(s.f, all, 3);
 		for (int step = 0; step < 14; ++step) {
+			if (loot == 3 && step == 7) {
+				s.guest.holderFacts[CHEST].storage = true;
+			}
 			auto&      game = **(all.begin() + next(3));
 			const auto count = 1 + static_cast<std::int64_t>(next(4));
 			if (next(2) == 0) {
@@ -1380,11 +1421,11 @@ TEST("storage pile: everybody takes and puts before sharing is first turned on: 
 		}
 		const auto chest = s.host.In(CHEST, WATER);
 		const auto total = chest + s.host.Carried(WATER) + s.guest.Carried(WATER) + other.Carried(WATER);
-		if (total != want) {
+		if (ownLoot ? total > want : total != want) {
 			std::printf("seed %u: %lld waters, not %lld: chest %lld, guest's copy %lld, other's %lld\n", seed, static_cast<long long>(total), static_cast<long long>(want), static_cast<long long>(chest),
 				static_cast<long long>(Own(s.guest, WATER)), static_cast<long long>(Own(other, WATER)));
 		}
-		CHECK(total == want);
+		CHECK((ownLoot ? total <= want : total == want));
 	}
 }
 

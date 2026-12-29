@@ -3854,7 +3854,8 @@ counts every item across the host's chest and the players' inventories in each s
   friends put in it before go back out". Of several friends who put the same item in, each is counted their own, and their game
   is told which (`PileKind::kUnput`): that is theirs alone from there on, and may go into the one pile with their stash. Whatever
   else the session put into a friend's copy while nobody kept the container is still in the host's as well. A friend's game counts
-  it (`StashWorld::Mirrored`, kept with the save) and leaves it out of the pile, set aside and back in their own copy after: the
+  it (`StashWorld::Mirrored`, kept with the save, at any container: the host's settlement may not be the friend's yet, and its chests
+  ordinary loot there) and leaves it out of the pile, set aside and back in their own copy after: the
   host's 4 stimpaks put in before the switch came on would else be in the chest twice. It is never taken away. A put from before
   0.44.0 isn't counted, and one our player made while they hosted without sharing stays out of another host's pile.
 - *The switch (0.44.0).* The host turns shared storage on and off as the session runs. A session that has shared any goes on keeping
