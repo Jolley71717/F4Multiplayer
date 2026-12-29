@@ -1593,6 +1593,9 @@ namespace UiPages
 					settings.engineMovement = false;
 					Config::Write(a_row.key, "false");
 				}
+			} else if (key == "sQuests") {
+				settings.moreQuestsAsked = true;  // chosen here: nothing left to ask as hosting starts
+				Config::Write("bMoreQuestsAsked", "true");
 			} else if (key == "sWhoBuilds") {
 				(void)Session::SendBuilders({});  // while hosting, at once; otherwise the next session hosted starts with it
 			}

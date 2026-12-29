@@ -308,9 +308,10 @@ TEST("session rules: the tutorial hints are off in a session, and the player's s
 	CHECK(changes == 0);
 }
 
-TEST("session rules: the host's sQuests = safe is the session's quest rule; and the default; story shares the story's only")
+TEST("session rules: the host's sQuests is the session's quest rule, safe shares more and story the story's only")
 {
 	Config::Settings settings;
+	settings.safeQuests = true;
 	CHECK(HostRules::FromSettings(settings).quests == Protocol::QuestRule::kSafe);
 	CHECK(HostRules::Describe(HostRules::FromSettings(settings)).find("quests=safe") != std::string::npos);
 	CHECK(Protocol::SessionRules{}.quests == Protocol::QuestRule::kSafe);  // the dedicated server's too
@@ -323,10 +324,11 @@ TEST("session rules: the host's sQuests = safe is the session's quest rule; and 
 
 TEST("session rules: a host whose settings file is from when More quests was off is asked about it once, and nobody else is")
 {
-	Config::Settings settings;
-	CHECK(!HostRules::AsksForMoreQuests(settings));  // on already
-	settings.safeQuests = false;  // an older file: the key for having been asked is missing
+	Config::Settings settings;  // an older file, with story or without the key, and the key for having been asked missing
 	CHECK(HostRules::AsksForMoreQuests(settings));
+	settings.safeQuests = true;  // on already
+	CHECK(!HostRules::AsksForMoreQuests(settings));
+	settings.safeQuests = false;
 	settings.sharedStory = false;  // each their own story: the switch does nothing
 	CHECK(!HostRules::AsksForMoreQuests(settings));
 	settings.sharedStory = true;
