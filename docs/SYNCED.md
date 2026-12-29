@@ -39,7 +39,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Emotes (F2 to F4) | Synced | Point, cheer, clap. Not in power armor. |
 | Ping (F8) | Synced | An enemy, an item, a friend or a spot, in the world and on everyone's compass for 15 seconds: look here, enemy here or going here. Tap a friend's mark to say you're on your way. |
 | Voice chat | Synced | Steam voice, full volume up close and fading with distance. |
-| Sitting and lying down | Partly | Chairs, couches, benches, stools, beds and sleeping bags show. At a workbench, a terminal, a cooking or chemistry station or a work spot, a friend just stands. In a vertibird a friend sits in a seat of it. |
+| Sitting and lying down | Partly | Chairs, couches, benches, stools, beds and sleeping bags show. At a workbench, a terminal, a cooking or chemistry station or a work spot, a friend just stands. In a vertibird a friend sits in a seat of it. NPCs a friend's game runs sit and lie in the same kinds of furniture. |
 | Lockpicking, hacking, looting, talking, crafting | Not yet | No animation: a friend just stands there, and their tag says "[in a menu]". In the Pip-Boy their tag says "[Pip-Boy]" and they glance at their wrist now and then. |
 | Pip-Boy light | Synced | |
 | Level, SPECIAL, perks, caps, inventory | Your own | Nothing a friend does changes your character: no item, perk or point is taken from you or put on you for them. |
@@ -58,7 +58,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 | Kills | Synced | Dead for everyone. The kill message names who did it. |
 | Leveled enemies and legendaries | Synced | Built the same in every game, at the level the host picks (`sNpcLevel`, the group's average by default). |
 | Random encounters and ambushes | Partly | Shared, fights and calm meetings alike (traders, travellers). Only the player whose game runs it can talk in it; the others see and hear it. Up to 32 such NPCs per player, 128 per session, are shared at once. |
-| Enemy idle and work animations | Not yet | An NPC run by a friend's game walks and fights, but doesn't play its idle, work or sitting animations (hands up, cowering, sitting) in your game, or greet you. Talking to it works. |
+| Enemy idle and work animations | Partly | An NPC run by a friend's game walks, fights, sits on chairs and lies in beds, but doesn't play its idle or work animations (hands up, cowering, hammering) in your game, or greet you. Talking to it works. |
 | An enemy whose player opens a menu | Partly | Its copies stand still for a few seconds, then a friend's game nearby takes it over. |
 | Creatures' kill moves on players | Synced | When a creature's blow would put a player down anyway, its kill move can play on them, and everyone sees it. They go down as it ends, and friends can help them up. The host can turn it off (`bCreatureKillMoves`). |
 | Two hits at the same moment | Not yet | If you and a friend hit the same enemy in the same instant, one of the hits can be lost. |
@@ -87,7 +87,7 @@ says otherwise. [INSTALL.md](../dist/INSTALL.md) explains each one.
 |---|---|---|
 | Side quests | Synced | When one of you moves a quest on, everyone moves along (never backwards). A joiner is caught up on the host's. |
 | Main story and factions | Synced | By default one story for everyone. The host can let each player play the story on their own (`sStory = own`). Make big choices together: if two of you side with rival factions, both games get both results. |
-| Misc quests, and Far Harbor's and Nuka-World's own stories | Partly | Shared with the host's *More quests* switch (about 80% of the game's quests then). Without it, each player's own. *More quests* only works with the shared story (not with `sStory = own`). |
+| Misc quests, and Far Harbor's and Nuka-World's own stories | Partly | Shared with the host's *More quests* switch, on unless the host turns it off (about 80% of the game's quests then). Without it, each player's own. *More quests* only works with the shared story (not with `sStory = own`). |
 | Quests from other mods | Partly | In beta. Shared with the shared story while the host's *Quest mods' stories* is on (the default). Everyone needs the same version of the mod, and a quest whose files differ stays that player's own, which the mod says on screen. Tried in the game with some of America Rising 2's missions. Vault-Tec Workshop's quests are shared the same way but not tried yet. |
 | Quests left out even with *More quests* | Your own | Quests whose targets each game picks, repeatable quests, quests that teleport you or deal with your own gear or rank, survival mode's and your dog's. |
 | Radiant jobs | Partly | Shared with the shared story (and everyone's own `bSharedRadiants` on): the Minutemen's settlement requests and Preston's defense jobs (the host's), the Brotherhood's, the Institute's and the Railroad's repeatable jobs (those with someone to escort, rescue or kill included), Diamond City's wanted posters, Far Harbor's settlement requests. Everyone gets the same job for the same place. |

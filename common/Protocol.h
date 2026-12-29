@@ -245,6 +245,9 @@ namespace Protocol
 	// that the session went back to it (RefState::mark: a byte last in kReportRefState and kRefStateChanged, a list last in
 	// kWorldState), and the welcome how often the session went back (Welcome::wentBack, wentBackBeyond: eight bytes, last).
 	// No new message ids; session layout 60.
+	//
+	// With it, the furniture an NPC sits or lies in (kReportNpcSeat 276, kNpcSeat 277, NpcSeat). New message ids only, no welcome
+	// bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -433,6 +436,7 @@ namespace Protocol
 	//   271, 272  the armor on a player's armor racks (kReportRackGear, kRackGear)
 	//   273       the factions a player is in (kPlayerFactions, the same number both ways)
 	//   274, 275  the host's pieces that have a settler (kReportTakenPieces, kTakenPieces)
+	//   276, 277  the furniture an NPC sits in (kReportNpcSeat, kNpcSeat)
 	//   278-283   the one pile of shared storage: a stash put in, whose share is what, handing out (kReportStash to kGoodbye)
 	//   284, 285  the pile's book in the session file, never sent (kPileBook, kPileRecords)
 	//   286       what the pile's changes did in all, after a world state (kPileTotals)
@@ -659,6 +663,8 @@ namespace Protocol
 		kPlayerFactions = 273,    // both ways: the factions the sender's player is in, or another player's (PlayerFactions; a joiner gets everyone's)
 		kReportTakenPieces = 274,  // the host's game: the pieces of one of its settlements that have a settler, when they change (TakenPieces; workbench 0: forget them all)
 		kTakenPieces = 275,       // the same, as the host's game said (TakenPieces; a joiner gets them all)
+		kReportNpcSeat = 276,     // the furniture an NPC the sender runs sits or lies in now, or that it is in none any more (NpcSeat)
+		kNpcSeat = 277,           // the same, of an NPC another player's game runs (NpcSeat; a joiner gets each one that sits)
 		kReportStash = 278,       // (client -> server) the sender's own stash at a shared container goes into the pile, all of it at once (StashReport)
 		kStashRefused = 279,      // what of it didn't go in, back to the sender's stash; to the host's game with no stacks: the pile takes no more (StashRefusal)
 		kPileMarks = 280,         // which of the numbered changes sent next are the pile's: a stash put in, a share taken out, a share handed over (PileMarks)
@@ -856,8 +862,8 @@ namespace Protocol
 	// (sStory = shared), which decides the main story's, the factions' and the dialogue quests'.
 	enum class QuestRule : std::uint8_t
 	{
-		kStory = 0,  // the story's only (the default, what every session shared before)
-		kSafe = 1,   // and QuestFilter::SAFE's: misc quests and quests under no type with objectives that are the same in every game
+		kStory = 0,  // the story's only (what every session shared before protocol 58; the default until 0.44.0)
+		kSafe = 1,   // the default: and QuestFilter::SAFE's: misc quests and quests under no type with objectives that are the same in every game
 	};
 	inline constexpr std::uint8_t QUEST_RULES = 2;
 
@@ -920,7 +926,7 @@ namespace Protocol
 
 		// Quests (src/game/QuestSync.cpp): with kSafe, QuestFilter::SAFE's too (sQuests; protocol 58, the byte after
 		// legendary).
-		QuestRule quests = QuestRule::kStory;
+		QuestRule quests = QuestRule::kSafe;
 
 		// Catch-up XP (common/CatchUpXp.h): the percent of extra kill XP a player gets for each level they are below the
 		// players' average level (at most doubling it), and the percent less of friends' kill XP for each level above
@@ -3477,6 +3483,18 @@ namespace Protocol
 		{
 			return base != 0 && (ref == 0 || IsShareableRef(ref)) && InWorld(x) && InWorld(y) && InWorld(z);
 		}
+	};
+
+	// The furniture an NPC sits or lies in, in the game that runs it (kReportNpcSeat, kNpcSeat): its copies in the other games
+	// are put in the same one (src/game/NpcSeatRules.h). None: it is in none any more. Sent on a change only. playerId is
+	// ignored client -> server.
+	struct NpcSeat
+	{
+		std::uint32_t       playerId = 0;
+		std::uint32_t       refId = 0;  // a plugin's NPC or a spawn
+		std::optional<Seat> seat;
+
+		bool operator==(const NpcSeat&) const = default;
 	};
 
 	// The kind of menu a player is in (PlayerStatus::menu, protocol 48), for their stand-in in friends' games: the
@@ -8131,6 +8149,56 @@ namespace Protocol
 		return msg;
 	}
 
+	inline void WriteSeat(Writer& a_w, const Seat& a_seat)
+	{
+		a_w.U32(a_seat.ref);
+		a_w.U32(a_seat.base);
+		a_w.F32(a_seat.x);
+		a_w.F32(a_seat.y);
+		a_w.F32(a_seat.z);
+	}
+
+	inline Seat ReadSeat(Reader& a_r)
+	{
+		Seat seat;
+		seat.ref = a_r.U32();
+		seat.base = a_r.U32();
+		seat.x = a_r.F32();
+		seat.y = a_r.F32();
+		seat.z = a_r.F32();
+		return seat;
+	}
+
+	// kReportNpcSeat or kNpcSeat.
+	inline std::vector<std::uint8_t> Encode(const NpcSeat& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.refId);
+		w.U8(a_msg.seat ? 1 : 0);
+		if (a_msg.seat) {
+			WriteSeat(w, *a_msg.seat);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<NpcSeat> DecodeNpcSeat(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		NpcSeat msg;
+		msg.playerId = r.U32();
+		msg.refId = r.U32();
+		const auto seated = r.U8();
+		if (seated == 1) {
+			msg.seat = ReadSeat(r);
+		}
+		if (!r.Ok() || !r.AtEnd() || seated > 1 || !IsActorRef(msg.refId) || (msg.seat && !msg.seat->Valid())) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
 	// kReportNpcName or kNpcName.
 	inline std::vector<std::uint8_t> Encode(const NpcName& a_msg, MessageType a_type)
 	{
@@ -9516,12 +9584,7 @@ namespace Protocol
 			w.F32(parked.heading);
 		}
 		if (a_msg.seat) {
-			const auto& seat = *a_msg.seat;
-			w.U32(seat.ref);
-			w.U32(seat.base);
-			w.F32(seat.x);
-			w.F32(seat.y);
-			w.F32(seat.z);
+			WriteSeat(w, *a_msg.seat);
 		}
 		w.U8(a_msg.menu);
 		w.U8(a_msg.difficulty);  // protocol 57
@@ -9562,13 +9625,7 @@ namespace Protocol
 			msg.parked = parked;
 		}
 		if ((flags & 32) != 0) {
-			Seat seat;
-			seat.ref = r.U32();
-			seat.base = r.U32();
-			seat.x = r.F32();
-			seat.y = r.F32();
-			seat.z = r.F32();
-			msg.seat = seat;
+			msg.seat = ReadSeat(r);
 		}
 		msg.menu = r.U8();
 		msg.difficulty = r.U8();

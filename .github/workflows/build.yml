@@ -8,17 +8,19 @@
 # Release zips are made by package.yml (or tools/package.ps1). The job runs only for the repository owner, even if others get write access.
 # A push builds on the build folder of the branch's own last push (.github/scripts/reuse-build.sh), so only what changed is
 # compiled. That cache is in the branch's scope: written by this workflow on the owner's pushes to it alone, read by no other
-# branch. Never in main's scope, which every branch reads: a run started by hand runs on main whatever it builds, so its job
-# gets no cache at all (`cache-mode: none`: GitHub's server refuses it, whatever the code it builds tries), and vet.yml
-# fails a vet if main's scope holds any entry. Every other workflow has `cache-mode: none` too, package.yml above all: a
-# release is always compiled whole.
+# branch. A branch's first push builds on main's build. Every branch reads main's scope, so one job alone writes there:
+# `from-main`, which compiles reviewed code, main's own commit after a merge, whole and without reading a cache. A run
+# started by hand runs on main whatever it builds, so its job gets no cache at all (`cache-mode: none`: GitHub's server
+# refuses it, whatever the code it builds tries). Every other workflow has `cache-mode: none` too, package.yml above all: a
+# release is always compiled whole. vet.yml fails a vet when a workflow says otherwise, or when main's scope holds an entry
+# that is not a build of one of main's commits (.github/scripts/vet.py, `cache_rules`).
 name: Build
 run-name: Build ${{ inputs.ref || github.head_ref || github.ref_name }}
 
 on:
   push:
     # ci-tmp: snapshots that tools build by hand (F4MP-VM agents/ci-build.sh); vet-runner: main's commit, for vet.yml
-    branches-ignore: [main, "ci-tmp/**", vet-runner]
+    branches-ignore: ["ci-tmp/**", vet-runner]
   workflow_dispatch:
     inputs:
       ref:
@@ -34,7 +36,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name == 'push' && github.actor == github.repository_owner
+    if: github.event_name == 'push' && github.ref != 'refs/heads/main' && github.actor == github.repository_owner
     cache-mode: write
     runs-on: windows-2022
     timeout-minutes: 60
@@ -81,8 +83,8 @@ jobs:
         shell: bash
         run: echo "IMAGE=${ImageOS:?}-${ImageVersion:?}" >> "$GITHUB_ENV"
 
-      - name: Take the branch's last build
-        if: github.event_name == 'push'
+      - name: Take the branch's last build, or main's
+        if: github.event_name == 'push' && github.ref != 'refs/heads/main'
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0
         with:
           path: build
@@ -174,7 +176,7 @@ jobs:
   # before it go. A job of its own, as deleting needs `actions: write`: it checks out nothing and runs no code of ours.
   tidy:
     name: Drop the branch's older builds
-    needs: build
+    needs: [build, from-main]
     if: "!cancelled() && github.event_name == 'push' && github.actor == github.repository_owner"
     cache-mode: none
     runs-on: ubuntu-24.04
@@ -194,6 +196,15 @@ jobs:
             gh api --method DELETE "repos/$REPO/actions/caches/$id" --silent || echo "cache $id was gone already"
           done < old.txt
           echo "deleted $(wc -l < old.txt) older builds of $GITHUB_REF_NAME"
+
+  from-main:
+    name: build main
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    cache-mode: write-only
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env: *env
+    steps: *steps
 
   by-hand:
     name: build by hand

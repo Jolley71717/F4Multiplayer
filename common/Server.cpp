@@ -36,6 +36,7 @@
 #include "SessionFile.h"
 #include "SessionBuilds.h"
 #include "NpcNames.h"
+#include "NpcSeats.h"
 #include "SessionLevel.h"
 #include "SettlerRoster.h"
 #include "TakenPieces.h"
@@ -919,6 +920,8 @@ void Server::Run()
 	SessionBuilds::Book npcBuilds;
 	bool                buildsFullLogged = false;
 	std::unordered_set<std::uint64_t> buildsRefusedSaid;  // (NPC, player) whose different build was said once
+	NpcSeats::Book npcSeats;  // the furniture each run NPC sits in, from its owner; never saved
+	bool           seatsFullLogged = false;
 	NpcNames::Book npcNames;  // the name a player gave each NPC, kept as the builds are
 	NpcHealths::Book npcHealths;  // the health of each run NPC hurt here, from its runner: sent to a joiner and after a load
 	// The game each NPC was just taken over from: its report for a moment after goes to the new runner alone (TakeoverWord).
@@ -1532,6 +1535,8 @@ void Server::Run()
 		loans.clear();
 		frameKits.clear();
 		npcEquipment.clear();
+		npcSeats.Clear();
+		seatsFullLogged = false;
 		npcSpots.clear();
 		npcBuilds.Clear();
 		npcNames.Clear();
@@ -2313,6 +2318,7 @@ void Server::Run()
 			}
 			released.push_back({ a_entry.first, 0 });
 			npcEquipment.erase(a_entry.first);
+			npcSeats.Forget(a_entry.first);
 			npcHealths.Forget(a_entry.first);  // its next runner reports its own reading
 			if (spawns.erase(a_entry.first) != 0) {  // nobody else's game has it to run: the others' copies go
 				npcBuilds.Forget(a_entry.first);  // another creature may have its id next
@@ -3278,6 +3284,12 @@ void Server::Run()
 				send(a_player.key, Protocol::Encode(told, Protocol::MessageType::kNpcEquipment), true);
 			}
 		}
+		// ... and the furniture those NPCs sit in.
+		for (const auto& [ref, seat] : npcSeats.All()) {
+			if (const auto owner = actorOwners.find(ref); owner != actorOwners.end()) {
+				send(a_player.key, Protocol::Encode(Protocol::NpcSeat{ owner->second.playerId, ref, seat }, Protocol::MessageType::kNpcSeat), true);
+			}
+		}
 		// ... and the names players gave NPCs, run now or not.
 		for (const auto& [ref, kept] : npcNames.All()) {
 			send(a_player.key, Protocol::Encode(Protocol::NpcName{ kept.playerId, ref, false, kept.name }, Protocol::MessageType::kNpcName), true);
@@ -3599,6 +3611,7 @@ void Server::Run()
 		spawns.erase(it);
 		actorOwners.erase(a_death.refId);
 		npcEquipment.erase(a_death.refId);
+		npcSeats.Forget(a_death.refId);
 		npcBuilds.Forget(a_death.refId);
 		npcNames.Forget(a_death.refId);
 		npcHealths.Forget(a_death.refId);
@@ -3861,6 +3874,7 @@ void Server::Run()
 			sendOwners({ { death->refId, 0 } }, 0);
 		}
 		npcEquipment.erase(death->refId);
+		npcSeats.Forget(death->refId);
 		npcSpots.erase(death->refId);
 		npcBuilds.Forget(death->refId);
 		npcNames.Forget(death->refId);
@@ -5254,6 +5268,7 @@ void Server::Run()
 					noteRan(it->second.playerId, claim.refId, now);
 					takeoverWords.Granted(claim.refId, it->second.playerId, a_player.id, now);  // its last word goes to the new runner
 				}
+				npcSeats.Forget(claim.refId);  // the old runner's word: the new one says its own
 				actorOwners[claim.refId] = { a_player.id, reason, now };
 				changed.push_back({ claim.refId, a_player.id });
 				if (owned) {
@@ -6225,6 +6240,35 @@ void Server::Run()
 		broadcast(Protocol::Encode(*equipment, Protocol::MessageType::kNpcEquipment), true, a_player.key);
 	};
 
+	// The furniture an NPC sits or lies in (Protocol::NpcSeat), from the player whose game runs it alone: kept, and passed on
+	// when it is news.
+	const auto handleNpcSeat = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		if (!allowEvent(a_player)) {
+			return;
+		}
+		auto report = Protocol::DecodeNpcSeat(a_data);
+		if (!report) {
+			return;
+		}
+		const auto owner = actorOwners.find(report->refId);
+		if (owner == actorOwners.end() || owner->second.playerId != a_player.id) {
+			return;  // a hand-over crossed it, or it is dead or gone
+		}
+		switch (npcSeats.Judge(*report)) {
+		case NpcSeats::Verdict::kSame:
+			return;
+		case NpcSeats::Verdict::kFull:
+			if (!std::exchange(seatsFullLogged, true)) {
+				log(std::format("server: {} NPCs sit in the session, its most; a newer one stands in the other games", NpcSeats::MAX_SEATS));
+			}
+			return;
+		default:
+			break;
+		}
+		report->playerId = a_player.id;
+		broadcast(Protocol::Encode(*report, Protocol::MessageType::kNpcSeat), true, a_player.key);
+	};
+
 	// The name a player gave an NPC (Protocol::NpcName), from the game that runs it or the player whose companion it is:
 	// cleaned, kept and passed on. The text is never logged, only its length. A name refused for the session's is answered
 	// with the session's, so the sender's copy takes it.
@@ -6349,6 +6393,7 @@ void Server::Run()
 		for (const auto ref : *refs) {
 			if (const auto it = actorOwners.find(ref); it != actorOwners.end() && it->second.playerId == a_player.id) {
 				actorOwners.erase(it);
+				npcSeats.Forget(ref);
 				npcEquipment.erase(ref);  // its next runner reports its gear (NpcSync forgets what it sent on a release)
 				npcHealths.Forget(ref);   // ... and its health (a first reading)
 				// A plugin's NPC keeps the session's roll while nobody runs it (protocol 57): the next game to meet it builds it so.
@@ -6645,6 +6690,7 @@ void Server::Run()
 		spawns[spawn->refId] = *spawn;
 		spawnOrder[spawn->refId] = ++spawnsGranted;
 		frameKits.erase(spawn->refId);  // a kit an ended spawn under this id left is not this one's
+		npcSeats.Forget(spawn->refId);  // nor is the seat of an ended spawn under this id
 		actorOwners[spawn->refId] = { a_player.id, Protocol::ClaimReason::kUnowned, now };
 		broadcast(Protocol::Encode(*spawn, Protocol::MessageType::kSpawned), true, a_player.key);
 		sendOwners({ { spawn->refId, a_player.id } }, 0);
@@ -9085,6 +9131,9 @@ void Server::Run()
 			break;
 		case MessageType::kReportNpcEquipment:
 			handleNpcEquipment(a_player, a_data);
+			break;
+		case MessageType::kReportNpcSeat:
+			handleNpcSeat(a_player, a_data);
 			break;
 		case MessageType::kReportNpcName:
 			handleNpcName(a_player, a_data);

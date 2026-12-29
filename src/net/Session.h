@@ -22,9 +22,10 @@ namespace Session
 	[[nodiscard]] std::vector<std::uint8_t> SaveBackRecord();
 	void                                    LoadBackRecord(std::span<const std::uint8_t> a_bytes);
 	void                                    RevertBackRecord();
-	// Hosting waits for the player's answer whether the session goes back with the loaded save (StartHosting returned "").
+	// Hosting waits for the player's answer whether the session goes back with the loaded save, or whether to share more
+	// quests (StartHosting returned "").
 	[[nodiscard]] bool AsksToGoBack();
-	// Dev (`net back [carry | go]`): the question's state, or its answer as a press of the box.
+	// Dev (`net back [carry | go | yes | no]`): the questions' state, or an answer as a press of the box (yes and no: more quests).
 	[[nodiscard]] std::string DevBack(std::string_view a_answer);
 
 	// A load begins (before OnBeforeSaveOrLoad): from here on the character's ID is the save's (CharacterBinding). The

@@ -288,15 +288,15 @@ namespace UiSettingsRows
 	inline constexpr std::array<std::string_view, 5> ELSEWHERE{ "sPassword", "bHost", "bDirectJoin", "sAllowedAddresses", "sVoiceOutput" };
 
 	// Settings left to the ini, each for its reason:
-	inline constexpr std::array<std::string_view, 21> INI_ONLY{
+	inline constexpr std::array<std::string_view, 22> INI_ONLY{
 		// how the connection is made, for players who know their network (the menu's Join by address joins without them)
 		"sTransport", "iPort", "sServerAddress",
 		// a list of plugin file names and form ids in hex: typed, not chosen
 		"sIgnoredPlugins", "sQuestModsLeftOut", "iPuppetBaseForm", "iMyAppearance",
 		// a safety cap, and switches for testing on the rig (off, or on only to rule a hook out)
 		"iFastLoadingSeconds", "bMenuIcons", "bMenuBadges", "bSharedRolls", "bChainHooks",
-		// what the mod keeps for itself: the ping key's hint was shown
-		"bPingHintShown",
+		// what the mod keeps for itself: the ping key's hint was shown, the host was asked about more quests
+		"bPingHintShown", "bMoreQuestsAsked",
 		// reports and the log, set when a developer asks for them
 		"iHangSeconds", "bHangDump", "bCrashReport", "bCallGuard", "sLogLevel",
 		// the developer channel (tools/devctl.ps1)

@@ -170,6 +170,21 @@ namespace FormTranslate
 
 		inline bool MapEquipment(Context& a_ctx, Protocol::Equipment& a_msg) { return MapWorn(a_ctx, a_msg.items, a_msg.mods); }
 
+		// Furniture whose base has no ID on the other side is no seat there; a reference with none is found by base and place.
+		inline void MapSeat(Context& a_ctx, std::optional<Protocol::Seat>& a_seat)
+		{
+			if (!a_seat) {
+				return;
+			}
+			if (!a_ctx.Key(a_seat->base)) {
+				a_seat.reset();
+				++a_ctx.out.fields;
+				a_ctx.changed = true;
+			} else {
+				a_ctx.Detail(a_seat->ref);
+			}
+		}
+
 		inline bool MapStatus(Context& a_ctx, Protocol::PlayerStatus& a_msg)
 		{
 			a_ctx.Detail(a_msg.location);
@@ -187,15 +202,7 @@ namespace FormTranslate
 					a_ctx.Detail(parked.ref);  // none: found by base and place, as one made in their game
 				}
 			}
-			if (a_msg.seat) {
-				if (!a_ctx.Key(a_msg.seat->base)) {
-					a_msg.seat.reset();
-					++a_ctx.out.fields;
-					a_ctx.changed = true;
-				} else {
-					a_ctx.Detail(a_msg.seat->ref);
-				}
-			}
+			MapSeat(a_ctx, a_msg.seat);
 			return true;
 		}
 
@@ -845,6 +852,16 @@ namespace FormTranslate
 					ctx.changed = true;
 				}
 				ctx.Detail(m.frame);
+				return true;
+			}, typed);
+			break;
+		case MessageType::kReportNpcSeat:
+		case MessageType::kNpcSeat:
+			Apply<NpcSeat>(a_packet, ctx, DecodeNpcSeat, [&](NpcSeat& m) {
+				if (!ctx.Key(m.refId)) {
+					return false;
+				}
+				MapSeat(ctx, m.seat);
 				return true;
 			}, typed);
 			break;
