@@ -55,6 +55,8 @@ namespace Text
 		{ "session.joining_friend", "Multiplayer: joining your friend's game" },
 		{ "session.no_steam", "Multiplayer: Steam isn't available" },
 		{ "session.host_other_session", "Multiplayer: the host is in another session now (another character, or a fresh start); join again from the menu to play in it" },
+		{ "session.fault_left", "Multiplayer: something in the mod keeps failing, so you left the session. You can join again from the menu. Please report it with your F4Multiplayer.log" },
+		{ "session.fault_stopped", "Multiplayer: something in the mod keeps failing, so hosting stopped. The session is saved. Please report it with your F4Multiplayer.log" },
 		{ "session.character_changed_host", "Multiplayer: you loaded another character; hosting restarts with that character's session" },
 		{ "session.hosting_resumes", "Multiplayer: hosting starts again once your new character has a name and is out of Vault 111" },
 		{ "session.character_changed_left", "Multiplayer: you loaded another character and left the session; join again from the menu" },

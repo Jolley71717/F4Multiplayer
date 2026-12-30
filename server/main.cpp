@@ -211,11 +211,12 @@ int main(int argc, char* argv[])
 		}
 	} }.detach();
 
-	while (!quit) {
+	while (!quit && server.Running()) {
 		std::this_thread::sleep_for(std::chrono::milliseconds(200));
 	}
 
+	const bool byItself = !quit;  // it failed and stopped (the log says at what): whatever started it may start it again
 	server.Stop();
 	stopped = true;
-	return 0;
+	return byItself ? 1 : 0;
 }

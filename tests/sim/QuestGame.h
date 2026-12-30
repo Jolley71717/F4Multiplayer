@@ -762,10 +762,14 @@ namespace Sim
 
 		// QuestSync's SessionStarted: an objective shown, a dialogue quest running or with stages done, or a quest of
 		// StageRules::CHAIN_STARTS (Fallout4.esm's: Kellogg's memory) running or with stages done once its way in is done here
-		// (QuestSync's ChainStarted).
+		// (QuestSync's ChainStarted), or one of STAGE_STARTS (the Prydwen's arrival) whose first stage is done here.
 		bool Started(std::uint32_t a_id, const Quest& a_quest) const
 		{
 			if (a_quest.started || (a_quest.dialogue && (a_quest.running || !a_quest.done.empty()))) {
+				return true;
+			}
+			const auto first = (a_id >> 24) == 0 ? StageRules::FindStageStart(StageRules::File::kFallout4, a_id & 0x00FFFFFF) : nullptr;
+			if (first && a_quest.done.contains(first->stage)) {
 				return true;
 			}
 			const auto row = (a_id >> 24) == 0 ? StageRules::FindChainStart(StageRules::File::kFallout4, a_id & 0x00FFFFFF) : nullptr;

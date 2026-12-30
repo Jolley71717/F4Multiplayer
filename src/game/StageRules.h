@@ -1404,6 +1404,33 @@ namespace StageRules
 		return a_row && !a_wayInDone && a_stage <= a_row->memoryTo;
 	}
 
+	// Story quests that begin with a stage that shows no objective, and which count as started here once that stage is done
+	// (QuestSync's SessionStarted), whoever did it. Shadow of Steel's 5 (BoS201), the Prydwen's arrival: the terminal on Fort
+	// Hagen's roof sets it, and its first objective comes with 10, seconds later at the end of the announcement, or only once
+	// the player has met the Brotherhood (BoS201QuestScript::FlyoverStuff). Until then its 5 was held as done before the
+	// quest was started, so a friend was told of the arrival late or never (rig, 2026-12-30: ScriptDoors::Flight). What 5's
+	// script does is meant for any progress with the Brotherhood: the terminal is the main story's, and the script asks how
+	// far the player is (BoS200, BoSM01, DN165's 11) before each thing that depends on it. Sorted by file and quest.
+	struct StageStart
+	{
+		std::uint8_t  file;
+		std::uint32_t quest;
+		std::uint16_t stage;
+	};
+	inline constexpr StageStart STAGE_STARTS[] = {
+		{ 0, 0x02BF21, 5 },  // BoS201: the Prydwen arrives
+	};
+
+	[[nodiscard]] constexpr const StageStart* FindStageStart(File a_file, std::uint32_t a_quest)
+	{
+		for (const auto& row : STAGE_STARTS) {
+			if (row.file == static_cast<std::uint8_t>(a_file) && row.quest == a_quest) {
+				return &row;
+			}
+		}
+		return nullptr;
+	}
+
 	inline std::optional<File> FileOf(std::string_view a_name)
 	{
 		const auto is = [&](std::string_view a_file) {

@@ -23,7 +23,7 @@ namespace Perf
 {
 	using Clock = std::chrono::steady_clock;
 
-	constexpr std::size_t MAX_ZONES = 32;
+	constexpr std::size_t MAX_ZONES = 64;
 	constexpr std::size_t FRAMES = 3600;                    // kept per part: a minute at 60 fps
 	constexpr auto        HITCH = std::chrono::milliseconds(100);  // as FrameStats counts one
 
@@ -173,6 +173,16 @@ namespace Perf
 #endif
 	};
 
+	// A part by its name (a string literal), for a list of them (Session::Frame).
+	inline Part Named(const char* a_name)
+	{
+#ifdef F4MP_TRACY
+		return { Global().Zone(a_name), { a_name, a_name, __FILE__, __LINE__, 0 } };
+#else
+		return { Global().Zone(a_name) };
+#endif
+	}
+
 #ifdef F4MP_TRACY
 	// Called once, at load: Tracy's client starts listening on this machine only (port 8086), and sends only while a
 	// capture is connected.
@@ -212,49 +222,6 @@ namespace Perf
 	private:
 		std::size_t       zone;
 		Clock::time_point start;
-#ifdef F4MP_TRACY
-		TracyCZoneCtx tracy{};
-#endif
-	};
-
-	// Consecutive stretches of one function, each a part: Next ends the stretch before (if any) and starts the one
-	// named; the last ends with the function.
-	class Stretches
-	{
-	public:
-		Stretches() = default;
-		~Stretches() { End(); }
-
-		void Next(const Part& a_part)
-		{
-			End();
-			if (inFrame) {
-				zone = a_part.zone;
-				start = Clock::now();
-#ifdef F4MP_TRACY
-				tracy = ___tracy_emit_zone_begin(&a_part.where, 1);
-#endif
-			}
-		}
-
-		Stretches(const Stretches&) = delete;
-		Stretches& operator=(const Stretches&) = delete;
-
-	private:
-		void End()
-		{
-			if (start != Clock::time_point{}) {
-				const auto now = Clock::now();
-				Global().Add(zone, now - start);
-				start = {};
-#ifdef F4MP_TRACY
-				___tracy_emit_zone_end(tracy);
-#endif
-			}
-		}
-
-		std::size_t       zone = 0;
-		Clock::time_point start{};
 #ifdef F4MP_TRACY
 		TracyCZoneCtx tracy{};
 #endif
@@ -318,7 +285,3 @@ namespace Perf
 #define PERF_SCOPE(a_name) \
 	PERF_PART(a_name);     \
 	const ::Perf::Scope PERF_CONCAT(perfScope_, __LINE__) { PERF_CONCAT(perfPart_, __LINE__) }
-// Ends a_stretches' stretch before and starts the part a_name (a string literal).
-#define PERF_NEXT(a_stretches, a_name) \
-	PERF_PART(a_name);                 \
-	a_stretches.Next(PERF_CONCAT(perfPart_, __LINE__))
