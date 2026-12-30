@@ -5,6 +5,7 @@
 #include "game/Downed.h"
 #include "game/Hud.h"
 #include "game/HookChain.h"
+#include "game/OpenMenus.h"
 #include "Text.h"
 
 #include <ShlObj.h>
@@ -351,7 +352,7 @@ namespace AutoSave
 			if (const auto ui = RE::UI::GetSingleton()) {
 				add(ui->savingDisabled != 0, NoSave::kMenu);
 			}
-			if (const auto queue = RE::UIMessageQueue::GetSingleton()) {
+			if (const auto queue = RE::UIMessageQueue::GetSingleton(); queue && Hud::IsSettled()) {
 				static const RE::BSFixedString                                                                         box{ "MessageBoxMenu" };
 				static REL::Relocation<bool (*)(RE::UIMessageQueue*, const RE::BSFixedString&, RE::UI_MESSAGE_TYPE)> has{ HAS_MESSAGE };
 				add(has(queue, box, RE::UI_MESSAGE_TYPE::kShow), NoSave::kMessageBox);
@@ -395,8 +396,8 @@ namespace AutoSave
 			const auto ui = RE::UI::GetSingleton();
 			if (ui && (a_reasons & std::to_underlying(AutoSaveRules::NoSave::kMenu)) != 0) {
 				text += std::format(" ({} of them; open:", ui->savingDisabled);
-				for (const auto& menu : ui->menuStack) {
-					text += menu && menu->menuName.c_str() ? std::format(" {}", menu->menuName.c_str()) : " ?";
+				for (const auto& name : OpenMenus::OpenNames()) {
+					text += std::format(" {}", name);
 				}
 				text += ")";
 			}
