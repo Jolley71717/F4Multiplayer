@@ -1350,7 +1350,10 @@ void Server::Run()
 				{ owed.piece.ref, owed.gone ? Protocol::WaitingPiece::State::kGone : Protocol::WaitingPiece::State::kMade, owed.workshop, owed.base, owed.position, owed.rotation, owed.made } });
 		}
 		snapshot.drops = drops.All();
-		snapshot.storageOwners = storage.Owners();
+		snapshot.storageOwners = storage.ClaimedAgain();
+		for (const auto& owner : storage.Owners()) {
+			snapshot.storageOwners.push_back(owner);
+		}
 		// Those given back and not claimed since go with them (no owner), so a restart still knows where each one's moves
 		// as nobody's begin (StorageBook::Release).
 		for (const auto& given : storage.GivenBack()) {

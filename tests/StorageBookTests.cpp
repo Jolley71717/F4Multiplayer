@@ -643,6 +643,37 @@ TEST("storage book: a container claimed again after it was given back takes back
 	CHECK(unput[0].player == FRIEND);
 }
 
+TEST("storage book: what was in a friend's copy before a claim counts no take from before the container was given back, also after a restart")
+{
+	Log log;
+	log.Add(HOST, Put(STIMPAK, 4));  // ordinary loot: in both copies
+	Book book;
+	CHECK(book.List(HOST, true, Listing(CHEST, log.Next(), { { STIMPAK, 4 } }), log.changes) == Listed::kClaimed);
+	CHECK(book.ClaimedAgain().empty());
+	log.Add(HOST, Take(STIMPAK, 4));  // from the true copy alone
+	CHECK(book.Earlier(CHEST, log.changes, {}).at(STIMPAK) == 4);
+	REQUIRE(book.Release(HOST, CHEST, log.Next()).has_value());
+	log.Add(HOST, Put(WATER, 3));   // ordinary loot again
+	log.Add(HOST, Take(WATER, 1));
+	CHECK(book.List(HOST, true, Listing(CHEST, log.Next(), { { WATER, 2 } }), log.changes) == Listed::kClaimed);
+	CHECK((book.ClaimedAgain() == std::vector<Protocol::StorageOwner>{ { CHEST, 0, 2 } }));
+
+	Book restored;
+	for (const auto& entries : { book.ClaimedAgain(), book.Owners(), book.GivenBack() }) {  // as the session file has them
+		for (const auto& owner : entries) {
+			restored.Restore(owner);
+		}
+	}
+	CHECK(restored.KeeperOf(CHEST) == HOST);
+	CHECK(restored.GivenBack().empty());
+	CHECK(restored.ClaimedAgain() == book.ClaimedAgain());
+	for (const auto* each : { &book, &restored }) {
+		const auto earlier = each->Earlier(CHEST, log.changes, {});
+		CHECK(earlier.at(STIMPAK) == 4);
+		CHECK(earlier.at(WATER) == 2);
+	}
+}
+
 TEST("storage book: a container given back survives the session file, and one kept again there is kept")
 {
 	Log  log;

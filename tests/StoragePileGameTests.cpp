@@ -1113,6 +1113,32 @@ TEST("storage pile: a world from before 0.44.0 counted none of the session's put
 	CHECK(s.guest.In(CHEST, WATER) == 5);
 }
 
+TEST("storage pile: a chest given back and claimed again, its things taken in between, doubles nothing for a friend's older world")
+{
+	Session s{ Options(false) };
+	s.host.Take(s.f, CHEST, STIMPAK, 4);
+	s.Settle(2);
+	s.host.Put(s.f, CHEST, STIMPAK, 4);
+	s.Settle(2);
+	CHECK(s.guest.In(CHEST, STIMPAK) == 4);  // the host's 4, in the friend's copy too
+	s.guest.mirrored = {};                   // an older version's save
+	Turn(s.f, true);
+	s.Settle();
+	s.host.Take(s.f, CHEST, STIMPAK, 4);  // from the shared chest: the friend's own copy keeps its 4
+	s.Settle(2);
+	CHECK(s.host.In(CHEST, STIMPAK) == 1);
+	CHECK(s.guest.In(CHEST, STIMPAK) == 4);
+	s.host.GiveBack(s.f, CHEST);
+	s.Settle();
+	CHECK(s.f.Logged("given back by the host's game"));
+	s.host.OwnAgain(CHEST);
+	s.Settle();
+	s.guest.OpenMenu(s.f, CHEST);
+	s.Settle();
+	CHECK(s.guest.storage.State().Viewing());
+	CHECK(s.host.In(CHEST, STIMPAK) == 1);  // not 5
+}
+
 TEST("storage pile: a friend's put the host's chest kept, as the host had taken as many before, isn't theirs as well")
 {
 	Session s{ Options(false) };
