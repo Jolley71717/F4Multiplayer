@@ -30,7 +30,7 @@ namespace
 	constexpr std::uint32_t MQ203 = 0x000229EA;      // Kellogg's memory: no objectives at all; 10 takes the player in, 1000 brings them out (StageRules::SOLO)
 	constexpr std::uint32_t MQ204 = 0x0006B500;      // Kellogg's memory's aftermath: its first objective shows at 15
 
-	constexpr std::uint32_t BOS201 = 0x0002BF21;     // Shadow of Steel: 5, the Prydwen's arrival, shows no objective; 10 shows the first
+	constexpr std::uint32_t BOS201 = 0x0002BF21;     // Shadow of Steel: 5, the Prydwen's arrival, shows no objective; 10 shows the first; BoS303's quickstarts complete it (150, 255)
 
 	constexpr const char* SIDE_ACHIEVEMENT = "the side quest's achievement";
 	constexpr const char* SANCTUARY_ACHIEVEMENT = "Sanctuary's achievement";
@@ -644,7 +644,6 @@ namespace
 	constexpr std::uint32_t BOSKICKOUT = 0x0016FF04;      // the Brotherhood's kick-out: its 20 and its 30
 	constexpr std::uint32_t BOS303 = 0x000FDC8C;          // the Brotherhood's side of Mass Fusion: its 0 to 3 are quickstarts too; its 30 makes the Institute the player's enemy
 	constexpr std::uint32_t INSTKICKOUT = 0x0016D036;     // the Institute's kick-out: its 10 and 20
-	constexpr std::uint32_t BOS201 = 0x0002BF21;          // Shadow of Steel: BoS303's quickstarts complete it (its 150 and 255)
 
 	// Mass Fusion, the airport battle and the quests their quickstarts reach, shared with the story, with the scripts
 	// that set another quest's stage on the way; a_done: the stages done in this game already.
