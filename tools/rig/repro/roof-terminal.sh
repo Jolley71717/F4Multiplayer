@@ -20,13 +20,9 @@ use)
 		dc "$WHO" 'pad button a 250' >/dev/null; wait_for 8 menu_open "$WHO" TerminalMenu && break
 	done
 	menu_open "$WHO" TerminalMenu || { say "TERMINAL: $WHO: the menu never opened (menus $(dc "$WHO" menus | cut -c1-120))"; exit 2; }
-	after=$before
-	for i in 1 2 3; do   # the first press can only skip the text being typed
-		sleep 4; dc "$WHO" 'pad button a 120' >/dev/null
-		for t in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 1; after=$(door); [ -z "$after" ] || [ "$after" = "$before" ] || break 2; done
-	done
-	sleep 3; after=$(door)
+	sleep 8; dc "$WHO" 'pad button a 120' >/dev/null; sleep 3   # once: the text is typed out by then, and a second press would undo the first
 	for i in 1 2 3 4; do menu_open "$WHO" TerminalMenu || break; dc "$WHO" 'pad button b 120' >/dev/null; sleep 2; done
+	for t in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do sleep 1; after=$(door); [ -z "$after" ] || [ "$after" = "$before" ] || break; done   # the menu holds the game still: only now do the doors move
 	say "TERMINAL: $WHO: the doors open after: ${after:-?}"; [ -n "$before" ] && [ -n "$after" ] && [ "$after" != "$before" ] ;;
 flight)
 	a=$(place); sleep "${3:?seconds}"; b=$(place); say "FLIGHT: $WHO: $a, then $b"; [ -n "$a" ] && [ -n "$b" ] && [ "$a" != "$b" ] ;;
