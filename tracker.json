@@ -1,7 +1,7 @@
 {
  "release": "0.45.0",
  "known_issues": [],
- "updated": "2026-12-30T13:28:58+00:00",
+ "updated": "2026-12-30T14:31:18+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -209,6 +209,14 @@
    "stage": 7,
    "note": "Shipped in 0.32.0",
    "pr": 961
+  },
+  {
+   "id": "0rox5",
+   "title": "Power armor: a guest who joins takes over a placed suit the host used after them",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "0sg0k",
@@ -2024,8 +2032,9 @@
    "title": "Parked power armor: a friend sees only the suit you left last with its real parts, others look different or are missing",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": ""
+   "stage": 4,
+   "note": "",
+   "pr": 1421
   },
   {
    "id": "8l6hh",
@@ -2207,14 +2216,6 @@
    "title": "A limb a kill takes off (or a body blown apart) is whole in the other player's game",
    "kind": "bug",
    "priority": 4,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "98kin",
-   "title": "Leaving, loading and saving: nothing catches a part left off the clean-up lists",
-   "kind": "feature",
-   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -5279,15 +5280,6 @@
    "pr": 1028
   },
   {
-   "id": "kxpzg",
-   "title": "Shared storage: a save/load between a shortfall and its refusal keeps the item (dupe)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Found by the TLA+ model; needs a rig repro",
-   "pr": 1377
-  },
-  {
    "id": "kyxg",
    "title": "A quest NPC repeats the host's finished conversation with the friend, which can block the quest",
    "kind": "bug",
@@ -5971,15 +5963,6 @@
    "stage": 7,
    "note": "",
    "pr": 1259
-  },
-  {
-   "id": "nuyli",
-   "title": "Shared storage: a shortfall's take-back lost with the link is never re-sent (dupe)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Found by the TLA+ model; needs a rig repro",
-   "pr": 1377
   },
   {
    "id": "nvzi2",
