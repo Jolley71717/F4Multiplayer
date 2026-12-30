@@ -16617,6 +16617,9 @@ namespace WorkshopSync
 				break;
 			}
 		}
+		if (IsLightBase(*a_ref) && !IsCopy(a_ref)) {
+			out += std::format(" lit={}", a_ref->extraList && a_ref->extraList->HasType(RE::EXTRA_DATA_TYPE::kLight) ? "yes" : "no");  // a lamp the plugins placed, or our own
+		}
 		if (BenchOf(*a_ref)) {
 			ReporterEngine engine;
 			const auto     powered = engine.Powered(a_ref->GetFormID());
