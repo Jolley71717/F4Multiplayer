@@ -508,6 +508,51 @@ TEST("state buffer: only between two states of a drive are the limits a driver's
 	CHECK(travelled[1] == 1100.0f);
 }
 
+TEST("state buffer: a driver's path runs through states far apart, a late one is eased back from, and a hill is carried on in the air")
+{
+	const auto at = [](int a_ms, float a_x, float a_z = 0.0f, std::uint8_t a_flags = 0) {
+		Protocol::PlayerState state{ .sequence = static_cast<std::uint32_t>(a_ms + 1), .worldspace = 0x3C, .x = a_x, .z = a_z, .flags = a_flags, .sentMs = Protocol::SentMs(start + a_ms * 1ms) };
+		state.vehicle = Protocol::VehiclePose{};
+		return state;
+	};
+	const auto behind = [](const StateBuffer::Buffer& a_buffer) { return std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(a_buffer.delay)); };
+
+	// Halfway between two states 900 units apart: the engine's update finds it anywhere on the way, a moment earlier or later.
+	StateBuffer::Buffer far;
+	far.Push(at(0, 0.0f), start);
+	far.Push(at(100, 900.0f), start + 100ms);
+	const auto now = start + 50ms + behind(far);
+	const auto drawn = far.Sample(now);
+	REQUIRE(drawn);
+	REQUIRE(drawn->path.At(now - 25ms));
+	CHECK(std::abs(drawn->path.At(now - 25ms)->x - 225.0f) < 10.0f);
+	CHECK(std::abs(drawn->path.At(now + 25ms)->x - 675.0f) < 10.0f);
+
+	// At 5000 units a second the next state is late, and they had stopped: back from about 400 units on, eased, not in one frame.
+	StateBuffer::Buffer late;
+	for (int ms = 0; ms <= 300; ms += 20) {
+		late.Frame(start + ms * 1ms);
+		late.Push(at(ms, 5.0f * static_cast<float>(ms)), start + ms * 1ms);
+	}
+	const auto then = start + 380ms + behind(late);
+	late.Frame(then);
+	const auto before = late.Sample(then);
+	REQUIRE(before);
+	REQUIRE(before->state.x > 1500.0f + 300.0f);
+	late.Push(at(320, 1500.0f), then);
+	const auto after = late.Sample(then);
+	REQUIRE(after);
+	CHECK(std::abs(after->state.x - before->state.x) < 1.0f);
+
+	// A car that leaves the ground goes on up: it isn't a jump that falls back.
+	StateBuffer::Buffer up;
+	up.Push(at(0, 0.0f, 0.0f, Protocol::kInAir), start);
+	up.Push(at(100, 200.0f, 100.0f, Protocol::kInAir), start + 100ms);
+	const auto on = up.Sample(start + 150ms + behind(up));
+	REQUIRE(on);
+	CHECK(std::abs(on->state.z - 150.0f) < 5.0f);
+}
+
 TEST("state buffer: a friend raising their gun has their stand-in's pitch swept between their states, not stepped")
 {
 	// Their states come 50 ms apart as they look up from level to 40 degrees in four steps, then hold there; their

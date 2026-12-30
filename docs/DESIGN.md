@@ -7535,6 +7535,9 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   driver's game loads, which says nothing, that doesn't count (60 s at most). One a player: the next replaces
   it. It is solid only once our player isn't inside it; one inside for half a second is let out; a jump of 256 units is
   made with its body off. A ferry one walks about in has no such test, and needs another before it is shown solid.
+  Drivers are faster than anybody runs, so between two states that both say they drive (`MotionPath::Driven`) the limits are
+  others: a jump is 1024 units rather than 256, and a late state is carried on at up to 8000 units a second rather than 1200,
+  whatever their own speed says, as they sit. The fastest vehicle known goes about 5100. Everybody else's are as they were.
 - A notice's time on the HUD: `HUDMenu.swf` decides it, not the engine. Its `HUDMessageItem` clip plays 7 frames of
   fading in, 58 at full strength and 7 of fading out at 30 frames a second, whatever the text's length: about two seconds
   to read it. The notice after a crash (`report.after_problem`) waits until the player is in the world and the UI has
