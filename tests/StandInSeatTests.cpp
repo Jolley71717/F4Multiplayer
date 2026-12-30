@@ -612,3 +612,144 @@ TEST("seats: a stand-in is never put in a memory's lounger, so a friend's own pr
 	// In power armor the frames' own, as ever.
 	CHECK(StandInSeat::Choose({ .wanted = true, .refused = true, .near = true, .inArmor = true }) == Act::kFollow);
 }
+
+// The hearer's side of a seat that travels: what their statuses told so far, and Choose with it.
+namespace
+{
+	struct Told
+	{
+		StandInSeat::Travel travel;
+		StandInSeat::Clock::time_point now{ 1h };
+
+		void Hear(const std::optional<Seat>& a_seat, StandInSeat::Duration a_after = 250ms)
+		{
+			now += a_after;
+			travel.Hear(a_seat, now);
+		}
+
+		Facts With(Facts a_facts) const
+		{
+			a_facts.wanted = true;
+			a_facts.travelled = travel.Travelled();
+			a_facts.resting = travel.Resting(now);
+			return a_facts;
+		}
+	};
+}
+
+TEST("seats: a friend who drives furniture away is followed, not held where they got in")
+{
+	// A vehicle made in their game: named by its base alone, and no game but theirs has it.
+	Told told;
+	Seat car{ .ref = 0, .base = CHAIR_BASE, .x = 1000.0f, .y = 2000.0f, .z = 50.0f };
+	told.Hear(car);
+	CHECK(StandInSeat::Choose(told.With({ .near = true })) == Act::kHold);  // it stands: as beside any furniture not found here
+
+	// It rolls a little as it starts, then drives off. They are always near the place told: both move together.
+	car.x += StandInSeat::TRAVEL - 1.0f;
+	told.Hear(car);
+	CHECK(StandInSeat::Choose(told.With({ .near = true })) == Act::kHold);
+	for (int i = 0; i < 8; ++i) {
+		car.x += 300.0f;
+		car.y -= 120.0f;
+		told.Hear(car);
+		CHECK(StandInSeat::Choose(told.With({ .near = true })) == Act::kFollow);
+	}
+	// Parked with them still in it, and back where it started: followed all the same.
+	told.now += 1h;
+	CHECK(StandInSeat::Choose(told.With({ .near = true })) == Act::kFollow);
+	car.x = 1000.0f;
+	car.y = 2000.0f;
+	told.Hear(car);
+	CHECK(StandInSeat::Choose(told.With({ .near = true })) == Act::kFollow);
+
+	// Past one of the same base that stands here: the stand-in is not sent into it on the way.
+	CHECK(StandInSeat::Choose(told.With({ .found = true, .near = true })) == Act::kFollow);
+
+	// One that only creeps has travelled too, once it is far enough from where it stood.
+	Told creeps;
+	Seat cart{ .ref = 0, .base = CHAIR_BASE, .x = 0.0f, .y = 0.0f, .z = 0.0f };
+	creeps.Hear(cart);
+	for (int i = 0; i < 20; ++i) {
+		cart.y += 5.0f;
+		creeps.Hear(cart);
+	}
+	CHECK(StandInSeat::Choose(creeps.With({ .near = true })) == Act::kFollow);
+
+	// They get out and sit on a chair: a seat like any other.
+	told.Hear(std::nullopt);
+	told.Hear(Seat{ .ref = COUCH, .base = COUCH_BASE, .x = 1200.0f, .y = 2000.0f, .z = 50.0f });
+	CHECK(StandInSeat::Choose(told.With({ .found = true, .near = true })) == Act::kEnter);
+}
+
+TEST("seats: a vehicle every game has, driven away from the friend's copy of it, takes the stand-in out of the copy")
+{
+	Told told;
+	Seat car{ .ref = COUCH, .base = COUCH_BASE, .x = 0.0f, .y = 0.0f, .z = 0.0f };
+	told.Hear(car);
+	CHECK(StandInSeat::Choose(told.With({ .found = true, .near = true })) == Act::kEnter);
+	car.y += 5000.0f;
+	told.Hear(car);
+	CHECK(StandInSeat::Choose(told.With({ .found = true, .near = false, .inTarget = true })) == Act::kStand);
+	CHECK(StandInSeat::Choose(told.With({ .found = true, .near = false })) == Act::kFollow);
+	CHECK(StandInSeat::Choose(told.With({ .found = true, .near = false, .inOther = true })) == Act::kStand);
+	// Other furniture from here on is judged afresh, with no getting up told in between.
+	told.Hear(Seat{ .ref = 0, .base = CHAIR_BASE, .x = 0.0f, .y = 5000.0f, .z = 0.0f });
+	CHECK(!told.travel.Travelled());
+}
+
+TEST("seats: a chair on an elevator is a seat all the way up and down")
+{
+	Told told;
+	Seat chair{ .ref = COUCH, .base = COUCH_BASE, .x = 10.0f, .y = 20.0f, .z = 0.0f };
+	told.Hear(chair);
+	for (int i = 0; i < 40; ++i) {
+		chair.z += 200.0f;
+		chair.x = i % 2 ? 12.0f : 8.0f;  // it sways
+		told.Hear(chair);
+		CHECK(!told.travel.Travelled());
+		CHECK(StandInSeat::Choose(told.With({ .found = true, .near = true, .inTarget = true })) == Act::kHold);
+		// Our car a trip behind theirs: still in the chair.
+		CHECK(StandInSeat::Choose(told.With({ .found = true, .near = false, .inTarget = true })) == Act::kHold);
+		// None here (their settlement's own chair): held beside, as ever.
+		CHECK(StandInSeat::Choose(told.With({ .near = true })) == Act::kHold);
+	}
+}
+
+TEST("seats: a chair on a ship that sails in both games keeps the stand-in, and takes it once the ship lies still")
+{
+	Told told;
+	Seat chair{ .ref = COUCH, .base = COUCH_BASE, .x = 0.0f, .y = 0.0f, .z = 0.0f };
+	told.Hear(chair);
+	for (int i = 0; i < 40; ++i) {
+		chair.x += 150.0f;
+		told.Hear(chair);
+		CHECK(StandInSeat::Choose(told.With({ .found = true, .near = true, .inTarget = true })) == Act::kHold);
+	}
+	CHECK(told.travel.Travelled());
+	// Not in it yet: followed on the way, sent in once it has lain still.
+	CHECK(StandInSeat::Choose(told.With({ .found = true, .near = true })) == Act::kFollow);
+	told.now += StandInSeat::REST;
+	CHECK(StandInSeat::Choose(told.With({ .found = true, .near = true })) == Act::kEnter);
+	CHECK(StandInSeat::Choose(told.With({ .found = true, .near = true, .ready = false })) == Act::kHold);
+}
+
+TEST("seats: a vertibird's seat is told as none however far it flies, and a frame or a lounger that moves stays what it is")
+{
+	// An actor carries it: Rides' own, never told as furniture.
+	auto bird = OnTheCouch();
+	bird.actor = true;
+	bird.furniture = false;
+	Told told;
+	for (int i = 0; i < 10; ++i) {
+		bird.x += 2000.0f;
+		const auto seat = StandInSeat::Tell(bird);
+		CHECK(!seat);
+		told.Hear(seat);
+		CHECK(!told.travel.Travelled());
+	}
+	CHECK(StandInSeat::Choose({ .wanted = false }) == Act::kFollow);
+
+	CHECK(StandInSeat::Choose({ .wanted = true, .travelled = true, .inArmor = true, .inTarget = true }) == Act::kFollow);
+	CHECK(StandInSeat::Choose({ .wanted = true, .refused = true, .near = true, .travelled = true }) == Act::kHold);
+}
