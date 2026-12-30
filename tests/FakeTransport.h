@@ -13,6 +13,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <thread>
 
 class FakeTransport final : public ServerTransport
@@ -148,12 +149,20 @@ public:
 	// What names a_peer's connection, as an encrypted link's channel binding does (none: the default, as over Steam).
 	void SetBinding(PeerId a_peer, std::vector<std::uint8_t> a_binding) { std::lock_guard lock{ mutex }; bindings[a_peer] = std::move(a_binding); }
 
+	// The next a_times packets of a_type throw as the server sends them (to anyone), as a fault in whatever sends one would.
+	void FailSends(Protocol::MessageType a_type, int a_times) { std::lock_guard lock{ mutex }; failingSends[a_type] = a_times; }
+	// Every Poll throws from now on.
+	void FailPolls() { std::lock_guard lock{ mutex }; failingPolls = true; }
+
 	// --- the server's side ---
 
 	void Poll(std::vector<TransportEvent>& a_out, int) override
 	{
 		{
 			std::lock_guard lock{ mutex };
+			if (failingPolls) {
+				throw std::runtime_error("no poll");
+			}
 			for (auto& event : pending) {
 				a_out.push_back(std::move(event));
 			}
@@ -167,6 +176,10 @@ public:
 	{
 		{
 			std::lock_guard lock{ mutex };
+			if (const auto it = failingSends.find(Protocol::PeekType(a_data).value_or(Protocol::MessageType{})); it != failingSends.end() && it->second > 0) {
+				--it->second;
+				throw std::runtime_error("no send");
+			}
 			sent.push_back({ a_peer, { a_data.begin(), a_data.end() }, a_reliable });
 		}
 		changed.notify_all();
@@ -227,6 +240,8 @@ private:
 	}
 
 	mutable std::mutex            mutex;
+	std::map<Protocol::MessageType, int> failingSends;
+	bool                          failingPolls = false;
 	std::condition_variable       changed;
 	std::vector<TransportEvent>   pending;
 	std::vector<Sent>             sent;

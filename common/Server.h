@@ -318,6 +318,7 @@ public:
 		testClock.held = now != 0 ? now : 1;
 	}
 
+	// False too once the server stopped by itself, as something in it kept failing (its log says what); Stop tidies up then.
 	[[nodiscard]] bool Running() const { return running; }
 
 	// Opens the UDP port on each of a_ips (addresses of this machine) beside the running transports, or closes those

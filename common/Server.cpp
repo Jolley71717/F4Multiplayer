@@ -48,6 +48,7 @@
 #include "VersionCheck.h"
 #include "WorkshopStore.h"
 #include "XpBook.h"
+#include "game/PartGuard.h"
 #include "game/QuestAliasDeaths.h"
 #include "game/SettlerSpawns.h"
 #include "game/SpawnPlaces.h"
@@ -58,6 +59,7 @@
 #include <array>
 #include <charconv>
 #include <chrono>
+#include <exception>
 #include <filesystem>
 #include <format>
 #include <map>
@@ -613,6 +615,7 @@ bool Server::Start(const Options& a_options, std::vector<std::unique_ptr<ServerT
 	if (running) {
 		return true;
 	}
+	Stop();  // one that stopped by itself (Running) is tidied up first
 
 	options = a_options;
 
@@ -661,7 +664,22 @@ bool Server::Start(const Options& a_options, std::vector<std::unique_ptr<ServerT
 	handOutAsked = false;
 	handedOut = false;
 	running = true;
-	thread = std::thread([this] { Run(); });
+	thread = std::thread([this] {
+		try {
+			Run();
+		} catch (...) {
+			// (Run guards each message and step itself: this is one before its loop, such as a session file it can't work with.)
+			log(std::format("server: failed and stops: {}", PartGuard::What()));
+			for (const auto& transport : transports) {
+				try {
+					transport->Close();
+				} catch (...) {
+					log(std::format("server: a transport could not be closed: {}", PartGuard::What()));
+				}
+			}
+		}
+		running = false;  // whoever hosts sees it (Running) when the server stopped by itself
+	});
 	// The story's choice too: a joiner whose story progress never reaches the host's game is first asked for this line.
 	log(std::format("server: listening on UDP port {}{} (max {} players, {} transports, {} story{})", options.port,
 		options.udpLoopbackOnly ? " (this machine only)" : "", options.maxPlayers, transports.size(), options.sharedStory ? "shared" : "own",
@@ -683,8 +701,8 @@ std::span<const std::uint8_t> Server::HostToken() const
 
 void Server::Stop()
 {
-	if (!running) {
-		return;
+	if (!running && !thread.joinable()) {
+		return;  // (one that stopped by itself has its thread to end still)
 	}
 	stopRequested = true;
 	if (thread.joinable()) {
@@ -1665,10 +1683,18 @@ void Server::Run()
 
 	// Sends to every welcomed player except a_except (0 = nobody excepted).
 	const auto broadcast = [&](const std::vector<std::uint8_t>& a_packet, bool a_reliable, ConnectionKey a_except) {
+		std::exception_ptr failed;  // one it can't be sent to keeps it from nobody else
 		for (const auto& [key, other] : players) {
 			if (key != a_except && other.welcomed) {
-				send(key, a_packet, a_reliable);
+				try {
+					send(key, a_packet, a_reliable);
+				} catch (...) {
+					failed = std::current_exception();
+				}
 			}
+		}
+		if (failed) {
+			std::rethrow_exception(failed);
 		}
 	};
 
@@ -2621,45 +2647,90 @@ void Server::Run()
 		sayTogether(words, a_except);
 	};
 
+	// Each message and each timed step of the server's thread runs under a guard of its own (game/PartGuard.h):
+	// one that throws is logged by what it is, and the rest goes on for everyone.
+	std::map<std::pair<std::string_view, std::size_t>, PartGuard::Watch> stepWatches;  // those that failed: one that works costs nothing more
+	bool                                                      broken = false;  // a step the session can't do without fails every time
+	enum class Need
+	{
+		kNo,
+		kSession,  // the server stops, saved, when it fails every time for PartGuard::GIVE_UP_AFTER
+	};
+	// Whether a_work got to its end. a_which: of several that fail or work each on their own (the transports).
+	const auto step = [&](std::string_view a_label, auto&& a_work, Need a_need = Need::kNo, std::size_t a_which = 0) {
+		try {
+			a_work();
+		} catch (...) {
+			auto&      watch = stepWatches[{ a_label, a_which }];
+			const auto verdict = watch.Failed(Clock::now());
+			if (verdict.say) {
+				log(std::format("server: {} failed ({} so far): {}", a_label, watch.Failures(), PartGuard::What()));
+			}
+			if (verdict.giveUp && a_need == Need::kSession) {
+				log(std::format("server: {} fails every time; the server stops", a_label));
+				broken = true;
+			}
+			return false;
+		}
+		if (!stepWatches.empty()) {
+			if (const auto it = stepWatches.find({ a_label, a_which }); it != stepWatches.end()) {
+				it->second.Worked();
+			}
+		}
+		return true;
+	};
+
 	// The player is gone: the others are told, the NPCs they ran are free for someone else, and the hits sent to their
-	// game are answered for it.
+	// game are answered for it. Each part has a guard of its own: what they held is free whatever becomes of the parts before it.
 	const auto leave = [&](const Player& a_player) {
-		if (a_player.welcomed) {
-			log(std::format("[tla] s leave player={}", a_player.id));  // the TLA+ check of a run (tlaDrop below)
-			if (const auto member = members.find(a_player.helloId); member != members.end()) {
-				member->second.lastSeen = Clock::now();
+		step("telling of a player who left", [&] {
+			if (a_player.welcomed) {
+				log(std::format("[tla] s leave player={}", a_player.id));  // the TLA+ check of a run (tlaDrop below)
+				if (const auto member = members.find(a_player.helloId); member != members.end()) {
+					member->second.lastSeen = Clock::now();
+				}
+				log(std::format("server: player {} left", a_player.id));
+				stories.Left(a_player.id);
+				if (options.hostIdentity == 0 && std::ranges::none_of(players, [&](const auto& p) { return p.second.welcomed && p.first != a_player.key; })) {
+					stories.Emptied();
+				}
+				if (a_player.placing) {
+					broadcast(Protocol::Encode(Protocol::Placing{ .playerId = a_player.id, .sequence = a_player.placingSequence.value_or(0) + 1 }), true, a_player.key);
+				}
+				broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_player.id }), true, a_player.key);
 			}
-			log(std::format("server: player {} left", a_player.id));
-			stories.Left(a_player.id);
-			if (options.hostIdentity == 0 && std::ranges::none_of(players, [&](const auto& p) { return p.second.welcomed && p.first != a_player.key; })) {
-				stories.Emptied();
+		});
+		step("the rewards of a player who left", [&] {
+			if (a_player.welcomed) {
+				// The rewards sent to them just before may have gone down a dead link: their next welcome sends them again.
+				if (const auto unsure = rewardLedger.Left(RewardBook::Who(a_player.helloId, a_player.id), Clock::now()); unsure != 0) {
+					log(std::format("server: player {} left within {} s of being sent {} reward(s): sent again when they come back", a_player.id,
+						RewardBook::UNSURE_SEND.count(), unsure));
+				}
 			}
-			if (a_player.placing) {
-				broadcast(Protocol::Encode(Protocol::Placing{ .playerId = a_player.id, .sequence = a_player.placingSequence.value_or(0) + 1 }), true, a_player.key);
+		});
+		step("playing together with a player who left", [&] {
+			if (a_player.welcomed) {
+				endTogether(a_player, a_player.key);
 			}
-			broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_player.id }), true, a_player.key);
-			// The rewards sent to them just before may have gone down a dead link: their next welcome sends them again.
-			if (const auto unsure = rewardLedger.Left(RewardBook::Who(a_player.helloId, a_player.id), Clock::now()); unsure != 0) {
-				log(std::format("server: player {} left within {} s of being sent {} reward(s): sent again when they come back", a_player.id,
-					RewardBook::UNSURE_SEND.count(), unsure));
-			}
-		}
-		if (a_player.welcomed) {
-			endTogether(a_player, a_player.key);
-		}
-		releaseAll(a_player.id);
-		{
+		});
+		step("the NPCs of a player who left", [&] {
+			releaseAll(a_player.id);
+		});
+		step("the companions of a player who left", [&] {
 			// Their companions are held for a rejoin under the identity they said hello with (the game's, kept through a
 			// crash), then free (CompanionBook::HOLD; the tick frees them).
 			std::vector<CompanionBook::Change> changes;
 			companionBook.Leave(a_player.id, Clock::now(), changes);
 			tellCompanions(changes, a_player.key);
-		}
-		if (timeScales.Leave(a_player.id)) {
-			// The others' games drop their row (a friend gone in VATS ends the group's slow motion).
-			broadcast(Protocol::Encode(timeScales.Table(groupVatsSpeed)), true, a_player.key);
-		}
-		{
+		});
+		step("the slow motion of a player who left", [&] {
+			if (timeScales.Leave(a_player.id)) {
+				// The others' games drop their row (a friend gone in VATS ends the group's slow motion).
+				broadcast(Protocol::Encode(timeScales.Table(groupVatsSpeed)), true, a_player.key);
+			}
+		});
+		step("the radio of a player who left", [&] {
 			// A radio station they led goes to the next who listens.
 			std::vector<RadioBook::Word> words;
 			radio.Left(a_player.id, words);
@@ -2670,9 +2741,11 @@ void Server::Run()
 			if (const auto off = tapes.Left(a_player.id)) {
 				broadcast(Protocol::Encode(*off, Protocol::MessageType::kRadio), true, a_player.key);
 			}
-		}
-		answerRoutedTo(a_player.id);
-		{
+		});
+		step("the damage sent to a player who left", [&] {
+			answerRoutedTo(a_player.id);
+		});
+		step("the bug reports of a player who left", [&] {
 			// Their part in a bug report others send their logs for is over (their own ask, or their report's turn).
 			std::vector<ReportBook::Word> words;
 			reports.Left(a_player.id, Clock::now(), words);
@@ -2683,45 +2756,59 @@ void Server::Run()
 					}
 				}
 			}
-		}
+		});
 		// The host's game: what it said of settlements, and its attacks, go with it. The others forget them all (their
 		// mirrors of its attacks end, defused); its game says again when it is back.
-		if (a_player.local && a_player.welcomed) {
-			attackBook.Clear();
-			broadcast(Protocol::Encode(Protocol::SettlementOwner{ 0, false }, Protocol::MessageType::kSettlementOwner), true, a_player.key);
-			// ... and what it was asked: what waited waits on, what didn't is asked again by the friend's own game.
-			waitingBuilds.HostGone();
-			askedLive.clear();
-			// ... and its settlements' figures: the others' workshop bars show their own again.
-			if (benchNumbers.Clear()) {
-				broadcast(Protocol::Encode(Protocol::BenchNumbers{}, Protocol::MessageType::kBenchNumbers), true, a_player.key);
+		step("the settlements of a host who left", [&] {
+			if (a_player.local && a_player.welcomed) {
+				attackBook.Clear();
+				broadcast(Protocol::Encode(Protocol::SettlementOwner{ 0, false }, Protocol::MessageType::kSettlementOwner), true, a_player.key);
+				// ... and what it was asked: what waited waits on, what didn't is asked again by the friend's own game.
+				waitingBuilds.HostGone();
+				askedLive.clear();
+				// ... and its settlements' figures: the others' workshop bars show their own again.
+				if (benchNumbers.Clear()) {
+					broadcast(Protocol::Encode(Protocol::BenchNumbers{}, Protocol::MessageType::kBenchNumbers), true, a_player.key);
+				}
+				// ... and its settlements' settlers: the others offer Command on their own save's settlers alone again.
+				if (settlerRoster.Clear()) {
+					broadcast(Protocol::Encode(Protocol::BenchSettlers{}, Protocol::MessageType::kSettlers), true, a_player.key);
+				}
+				// ... and which of its pieces have a settler.
+				if (takenPieces.Clear()) {
+					broadcast(Protocol::Encode(Protocol::TakenPieces{}, Protocol::MessageType::kTakenPieces), true, a_player.key);
+				}
+				// ... and its settlements: the others' caravan menus list their own again.
+				if (hostSettlements.Clear()) {
+					broadcast(Protocol::Encode(Protocol::HostSettlements{}, Protocol::MessageType::kHostSettlements), true, a_player.key);
+				}
 			}
-			// ... and its settlements' settlers: the others offer Command on their own save's settlers alone again.
-			if (settlerRoster.Clear()) {
-				broadcast(Protocol::Encode(Protocol::BenchSettlers{}, Protocol::MessageType::kSettlers), true, a_player.key);
-			}
-			// ... and which of its pieces have a settler.
-			if (takenPieces.Clear()) {
-				broadcast(Protocol::Encode(Protocol::TakenPieces{}, Protocol::MessageType::kTakenPieces), true, a_player.key);
-			}
-			// ... and its settlements: the others' caravan menus list their own again.
-			if (hostSettlements.Clear()) {
-				broadcast(Protocol::Encode(Protocol::HostSettlements{}, Protocol::MessageType::kHostSettlements), true, a_player.key);
-			}
-		}
+		});
 		// Their loans end: a frame lent to them, and one of theirs lent out (its spawn went with releaseAll).
-		endLoans([&](const Protocol::FrameLending& a_loan) { return a_loan.borrowerId == a_player.id || a_loan.ownerId == a_player.id; });
+		step("the frames of a player who left", [&] {
+			endLoans([&](const Protocol::FrameLending& a_loan) { return a_loan.borrowerId == a_player.id || a_loan.ownerId == a_player.id; });
+		});
 		// Offers of loose drops they never confirmed go: their game gives those items back as it leaves. Their gifts' offers
 		// wait for their next record (common/DropStore.h).
-		drops.DropOffers(a_player.id);
+		step("the offers of a player who left", [&] {
+			drops.DropOffers(a_player.id);
+		});
 		// An average of the players here is one without them now.
-		if (a_player.welcomed) {
-			updateSessionLevel(a_player.key);
-		}
-		objectMovers.Leave(a_player.id);
+		step("the session's level", [&] {
+			if (a_player.welcomed) {
+				updateSessionLevel(a_player.key);
+			}
+		});
+		step("the objects a player who left moved", [&] {
+			objectMovers.Leave(a_player.id);
+		});
 		// They view no storage now, and what their game keeps closes to friends until it lists it again.
-		forgetLinks(a_player);
-		tellViewsClosed(storage.Left(a_player.id));
+		step("the supply lines a player who left kept", [&] {
+			forgetLinks(a_player);
+		});
+		step("the storage a player who left viewed or kept", [&] {
+			tellViewsClosed(storage.Left(a_player.id));
+		});
 	};
 
 	// Asks a joiner to answer a nonce (Protocol::Challenge): the answer comes in a hello again.
@@ -9551,19 +9638,60 @@ void Server::Run()
         directDone.notify_all();
     };
 
+	std::map<Protocol::MessageType, PartGuard::Watch>         messageWatches;  // those of a type that failed
+	std::unordered_set<std::uint64_t>                         joinedForLoss;   // who was let go once for a Loss::kJoinAgain
+	// Their game joins again by itself and is given the session's whole world.
+	const auto letGo = [&](Player& a_player) {
+		if (!a_player.kicked) {
+			log(std::format("server: player {}'s connection is closed, so that their game joins again for the session's world", a_player.id));
+			step("closing a player's connection", [&] { disconnect(a_player); });
+		}
+	};
+	const auto takeMessage = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		std::string what;
+		try {
+			handlePacket(a_player, a_data);
+			return;
+		} catch (...) {
+			what = PartGuard::What();
+		}
+		const auto type = Protocol::PeekType(a_data).value_or(Protocol::MessageType{});
+		auto&      watch = messageWatches[type];
+		if (watch.Failed(Clock::now()).say) {
+			log(std::format("server: a message of type {} from player {} could not be taken in ({} so far): {}", static_cast<int>(type), a_player.id, watch.Failures(), what));
+		}
+		if (!a_player.welcomed) {
+			letGo(a_player);
+			return;
+		}
+		switch (PartGuard::ServerLossOf(type)) {
+		case PartGuard::Loss::kMustHave:
+			letGo(a_player);
+			break;
+		case PartGuard::Loss::kJoinAgain:
+			// Once: some of these their game sends again after joining, and would be let go for again and again.
+			if (joinedForLoss.insert(a_player.helloId != 0 ? a_player.helloId : a_player.id).second) {
+				letGo(a_player);
+			}
+			break;
+		case PartGuard::Loss::kNothing:
+			break;
+		}
+	};
+
 	auto                        nextTick = Clock::now();
 	std::vector<TransportEvent> events;
-	while (!stopRequested) {
-		applyDirect();
+	while (!stopRequested && !broken) {
+		step("opening joins by address", applyDirect);
 		for (std::size_t t = 0; t < transports.size(); ++t) {
 			events.clear();
 			// Only the first transport waits; the rest are checked without blocking.
-			transports[t]->Poll(events, t == 0 ? 2 : 0);
+			step("hearing the connections", [&] { transports[t]->Poll(events, t == 0 ? 2 : 0); }, Need::kSession, t);
 			for (auto& event : events) {
 				const auto key = MakeKey(t, event.peer);
 				switch (event.type) {
 				case TransportEvent::Type::kConnect:
-					{
+					if (!step("a new connection", [&] {
 						if (const auto old = players.find(key); old != players.end()) {
 							settle(old->second);
 							unbindBudget(old->second);
@@ -9578,7 +9706,7 @@ void Server::Run()
 								log(std::format("server: turned away {} connections from addresses that connect too often", std::exchange(turnedAway, 0)));
 								turnedAwayLogged = when;
 							}
-							break;
+							return;
 						}
 						player.guardOpen = player.source != 0;
 						player.key = key;
@@ -9588,11 +9716,13 @@ void Server::Run()
 						player.transportId = identity;
 						bindBudget(player, identity ? BudgetKey{ BudgetKind::kTransport, identity } : BudgetKey{ BudgetKind::kConnection, key });
 						players.insert_or_assign(key, std::move(player));
+					})) {
+						step("turning a connection away", [&] { transports[t]->Disconnect(event.peer); });
 					}
 					break;
 				case TransportEvent::Type::kPacket:
 					if (const auto it = players.find(key); it != players.end()) {
-						handlePacket(it->second, event.data);
+						takeMessage(it->second, event.data);
 					}
 					break;
 				case TransportEvent::Type::kDisconnect:
@@ -9600,7 +9730,7 @@ void Server::Run()
 						// The host's game going: it may be quitting, so what it did is written now.
 						if (it->second.local && it->second.welcomed) {
 							saveRequested = true;
-							keepCopies(Clock::now());  // the copy of a save made just before, whose moment came: none is written once they are gone
+							step("the saves' copies", [&] { keepCopies(Clock::now()); });  // the copy of a save made just before, whose moment came: none is written once they are gone
 						}
 						const bool wasAwaiting = it->second.awaiting;
 						leave(it->second);
@@ -9608,7 +9738,7 @@ void Server::Run()
 						unbindBudget(it->second);
 						players.erase(it);
 						if (wasAwaiting) {
-							tellHost(Protocol::HostResult::kNone, Protocol::HostAction::kKick);  // one fewer waits
+							step("the host's list", [&] { tellHost(Protocol::HostResult::kNone, Protocol::HostAction::kKick); });  // one fewer waits
 						}
 						// The clock belonged to someone who's gone; the next player brings their own.
 						if (welcomedCount() == 0) {
@@ -9627,96 +9757,109 @@ void Server::Run()
 		}
 		nextTick = now + TICK_INTERVAL;
 		++tick;
-		if (const auto maker = stories.Ask(now)) {
-			for (const auto& [key, player] : players) {
-				if (player.id == *maker && player.welcomed) {
-					log(std::format("server: player {}'s game is asked for the plan of quest mods' stories", player.id));
-					send(key, Protocol::Encode(Protocol::StoryOffer{}, Protocol::MessageType::kStoryAsk), true);
+		step("the stories", [&] {
+			if (const auto maker = stories.Ask(now)) {
+				for (const auto& [key, player] : players) {
+					if (player.id == *maker && player.welcomed) {
+						log(std::format("server: player {}'s game is asked for the plan of quest mods' stories", player.id));
+						send(key, Protocol::Encode(Protocol::StoryOffer{}, Protocol::MessageType::kStoryAsk), true);
+					}
 				}
 			}
-		}
-		{
+		});
+		step("companions", [&] {
 			// Companions held for players gone CompanionBook::HOLD are free (a second's lateness is nothing to a 5-minute hold).
 			std::vector<CompanionBook::Change> freed;
 			companionBook.Expire(now, freed);
 			tellCompanions(freed, 0);
-		}
-		{
+		});
+		step("the radio", [&] {
 			// A leader paused past the end of its song leads that station no more.
 			std::vector<RadioBook::Word> words;
 			radio.Tick(now, words);
 			tellRadio(words);
-		}
-		{
+		});
+		step("bug reports", [&] {
 			// Questions nobody answered lapse, and a sender gone silent loses their turn.
 			std::vector<ReportBook::Word> words;
 			reports.Tick(now, words);
 			sayReports(words);
-		}
-		{
+		});
+		step("playing together", [&] {
 			// Whoever is down, away or too far from the other is in one no more, whatever else was missed.
 			std::vector<TogetherBook::Word> words;
 			together.Tick(now, words);
 			sayTogether(words, 0);
-		}
-		startGroupAgain(now);
+		});
+		step("starting the group again", [&] { startGroupAgain(now); });
 		if (now >= waitingNext) {
-			// What waits for the host's game, asked of it again: one thing at a time at each settlement.
-			waitingNext = now + WaitingBuilds::PACE;
-			if (const auto host = !waitingBuilds.Entries().empty() && options.rules.sharedWorkshop ? localHost() : nullptr) {
-				WaitingBuilds::Out givenUp;
-				const auto         requests = waitingBuilds.Next(now, givenUp);
-				if (!givenUp.tells.empty() || !givenUp.shown.empty()) {
-					log(std::format("server: {} waiting request(s) the host's game never answered are given up", givenUp.tells.size()));
-					carryOut(givenUp);
-				}
-				for (const auto& request : requests) {
-					const auto packet = Protocol::Encode(request, Protocol::MessageType::kWorkshopRequest);
-					// What its game lacks the plugin of by now it would never see: refused for good, as when it was asked.
-					const auto numbering = numberingOf(*host);
-					if (numbering && FormTranslate::Translate(packet, *numbering, FormTranslate::Way::kToLocal).kind == FormTranslate::Result::Kind::kDropped) {
-						WaitingBuilds::Out out;
-						waitingBuilds.Answered(request.seq, Protocol::WorkshopAnswer::Why::kNoSuchForm, 0, false, now, out);
-						carryOut(out);
-						continue;
+			step("builds waiting for the host", [&] {
+				// What waits for the host's game, asked of it again: one thing at a time at each settlement.
+				waitingNext = now + WaitingBuilds::PACE;
+				if (const auto host = !waitingBuilds.Entries().empty() && options.rules.sharedWorkshop ? localHost() : nullptr) {
+					WaitingBuilds::Out givenUp;
+					const auto         requests = waitingBuilds.Next(now, givenUp);
+					if (!givenUp.tells.empty() || !givenUp.shown.empty()) {
+						log(std::format("server: {} waiting request(s) the host's game never answered are given up", givenUp.tells.size()));
+						carryOut(givenUp);
 					}
-					send(host->key, packet, true);
+					for (const auto& request : requests) {
+						// (Each on its own: one that can't be asked holds up none after it.)
+						step("a build waiting for the host", [&] {
+							const auto packet = Protocol::Encode(request, Protocol::MessageType::kWorkshopRequest);
+							// What its game lacks the plugin of by now it would never see: refused for good, as when it was asked.
+							const auto numbering = numberingOf(*host);
+							if (numbering && FormTranslate::Translate(packet, *numbering, FormTranslate::Way::kToLocal).kind == FormTranslate::Result::Kind::kDropped) {
+								WaitingBuilds::Out out;
+								waitingBuilds.Answered(request.seq, Protocol::WorkshopAnswer::Why::kNoSuchForm, 0, false, now, out);
+								carryOut(out);
+								return;
+							}
+							send(host->key, packet, true);
+						});
+					}
 				}
+			});
+		}
+		step("the settlements' attacks", [&] {
+			if (const auto dropped = attackBook.Expire(now); dropped != 0) {
+				log(std::format("server: {} of the host's attacks never told over in {} h are forgotten", dropped, std::chrono::duration_cast<std::chrono::hours>(AttackBook::Book::LIVE_FOR).count()));
 			}
-		}
-		if (const auto dropped = attackBook.Expire(now); dropped != 0) {
-			log(std::format("server: {} of the host's attacks never told over in {} h are forgotten", dropped, std::chrono::duration_cast<std::chrono::hours>(AttackBook::Book::LIVE_FOR).count()));
-		}
+		});
 		if (tick % 64 == 0) {
-			objectMovers.Prune(now);  // moves over (about once a second)
-			// Packets the encrypted links dropped (changed, replayed or forged on the way): counted, said at most once a minute.
-			for (const auto& transport : transports) {
-				forgedPackets += transport->TakeForged();
-			}
-			if (forgedPackets != 0 && (!forgedLogged || now - *forgedLogged >= std::chrono::minutes(1))) {
-				log(std::format("server: dropped {} packets over UDP that failed the connection's check", std::exchange(forgedPackets, 0)));
-				forgedLogged = now;
-			}
+			step("the upkeep", [&] {
+				objectMovers.Prune(now);  // moves over (about once a second)
+				// Packets the encrypted links dropped (changed, replayed or forged on the way): counted, said at most once a minute.
+				for (const auto& transport : transports) {
+					forgedPackets += transport->TakeForged();
+				}
+				if (forgedPackets != 0 && (!forgedLogged || now - *forgedLogged >= std::chrono::minutes(1))) {
+					log(std::format("server: dropped {} packets over UDP that failed the connection's check", std::exchange(forgedPackets, 0)));
+					forgedLogged = now;
+				}
+			});
 		}
 
 		for (const auto& line : TakeConsole()) {
-			console(line);
+			step("a console line", [&] { console(line); });
 		}
-		for (const auto& [rule, on] : TakeDevRules()) {
-			devRule(rule, on);
+		for (const auto& rule : TakeDevRules()) {
+			step("a rule set", [&] { devRule(rule.first, rule.second); });
 		}
 		if (const auto allowed = TakeAllowChange()) {
-			setAllowed(*allowed, "the host");
+			step("the allowed addresses", [&] { setAllowed(*allowed, "the host"); });
 		}
 
-		for (auto& [key, player] : players) {
-			if (!player.welcomed && !player.kicked && !player.awaiting && player.waitingHello.empty() && now - (player.challenged ? player.challengedAt : player.connectedAt) > HELLO_TIMEOUT) {
-				log(std::format("server: dropping {} (no hello)", describe(key)));
-				disconnect(player);
+		step("connections without a hello", [&] {
+			for (auto& [key, player] : players) {
+				if (!player.welcomed && !player.kicked && !player.awaiting && player.waitingHello.empty() && now - (player.challenged ? player.challengedAt : player.connectedAt) > HELLO_TIMEOUT) {
+					log(std::format("server: dropping {} (no hello)", describe(key)));
+					disconnect(player);
+				}
 			}
-		}
+		});
 		// Joiners the host hasn't answered: turned away, said to them, and the host's list shrinks.
-		{
+		step("joiners waiting", [&] {
 			bool changed = false;
 			for (auto& [key, player] : players) {
 				if (player.awaiting && !player.kicked && now - player.askedAt > APPROVAL_TIMEOUT) {
@@ -9730,7 +9873,7 @@ void Server::Run()
 			if (changed) {
 				tellHost(Protocol::HostResult::kNone, Protocol::HostAction::kKick);
 			}
-		}
+		});
 
 		// What waits for a player's budget to refill: a hello, the world state, their latest face.
 		{
@@ -9744,86 +9887,103 @@ void Server::Run()
 			for (const auto key : waiting) {
 				if (const auto it = players.find(key); it != players.end() && !it->second.kicked && worldStateReady(it->second)) {
 					const auto hello = std::exchange(it->second.waitingHello, {});
-					welcome(it->second, hello);
+					if (!step("a hello that waited", [&] { welcome(it->second, hello); })) {
+						letGo(it->second);
+					}
 				}
 			}
 		}
-		pileWork(Clock::now());
-		for (auto& [key, player] : players) {
-			if (player.welcomed && player.worldStateOwed && allowWorldState(player)) {
-				player.worldStateOwed = false;
-				sendWorldState(key, player.owedFrom);
-				sendCaughtUp(player);
-				sendShorts(player, player.owedFrom);
-				player.worldStale = false;
-				if (std::exchange(player.workshopOwed, false)) {
-					sendWorkshop(player);
+		step("shared storage", [&] { pileWork(Clock::now()); }, Need::kSession);
+		// (Each player on their own: what can't be done for one holds up nobody else.)
+		for (auto& entry : players) {
+			const auto key = entry.first;
+			auto&      player = entry.second;
+			if (!step("the world a player asked for", [&] {
+				if (player.welcomed && player.worldStateOwed && allowWorldState(player)) {
+					player.worldStateOwed = false;
+					sendWorldState(key, player.owedFrom);
+					sendCaughtUp(player);
+					sendShorts(player, player.owedFrom);
+					player.worldStale = false;
+					if (std::exchange(player.workshopOwed, false)) {
+						sendWorkshop(player);
+					}
+					log(std::format("server: sent player {} the world they asked for", player.id));
 				}
-				log(std::format("server: sent player {} the world they asked for", player.id));
+			})) {
+				letGo(player);  // (it is marked sent)
 			}
-			if (player.welcomed && player.faceDirty && player.face && now - budgetOf(player).lastFace >= options.faceInterval) {
-				player.faceDirty = false;
-				budgetOf(player).lastFace = now;
-				broadcast(Protocol::Encode(*player.face, Protocol::MessageType::kPlayerFace), true, key);
-			}
-			flushRename(player, now);
-			flushSneaks(player, now);
-			if (player.welcomed && player.reloadOwed && now - player.reloadToldAt >= options.reloadToldEvery) {
-				tellReloaded(player, now);
-			}
-			if (player.welcomed && player.heldDropRecord && now - player.dropRecordAt >= DROP_RECORD_INTERVAL) {
-				const auto record = std::exchange(player.heldDropRecord, std::nullopt);
-				answerDropRecord(player, *record, player.heldRecordBefore, now);
-			}
+			step("a player's news", [&] {
+				if (player.welcomed && player.faceDirty && player.face && now - budgetOf(player).lastFace >= options.faceInterval) {
+					player.faceDirty = false;
+					budgetOf(player).lastFace = now;
+					broadcast(Protocol::Encode(*player.face, Protocol::MessageType::kPlayerFace), true, key);
+				}
+				flushRename(player, now);
+				flushSneaks(player, now);
+				if (player.welcomed && player.reloadOwed && now - player.reloadToldAt >= options.reloadToldEvery) {
+					tellReloaded(player, now);
+				}
+				if (player.welcomed && player.heldDropRecord && now - player.dropRecordAt >= DROP_RECORD_INTERVAL) {
+					const auto record = std::exchange(player.heldDropRecord, std::nullopt);
+					answerDropRecord(player, *record, player.heldRecordBefore, now);
+				}
+			});
 		}
 
 		// Relay changed player states to everyone else.
-		for (const auto& [key, receiver] : players) {
+		for (const auto& entry : players) {
+			const auto  key = entry.first;
+			const auto& receiver = entry.second;
 			if (!receiver.welcomed) {
 				continue;
 			}
-			Protocol::PlayerStates batch{ tick, {} };
-			for (const auto& [otherKey, other] : players) {
-				if (otherKey != key && other.welcomed && other.hasState && other.stateDirty) {
-					batch.players.push_back({ other.id, other.state });
+			step("the players' states", [&] {
+				Protocol::PlayerStates batch{ tick, {} };
+				for (const auto& [otherKey, other] : players) {
+					if (otherKey != key && other.welcomed && other.hasState && other.stateDirty) {
+						batch.players.push_back({ other.id, other.state });
+					}
 				}
-			}
-			if (!batch.players.empty()) {
-				send(key, Protocol::Encode(batch), false);
-			}
+				if (!batch.players.empty()) {
+					send(key, Protocol::Encode(batch), false);
+				}
+			});
 		}
 		for (auto& [key, player] : players) {
 			player.stateDirty = false;
 		}
 
-		keepCopies(now);
-		checkBack();  // after them: the loaded save may be one just made
+		step("the saves' copies", [&] { keepCopies(now); });
+		step("the look at a loaded save", checkBack);  // after them: the loaded save may be one just made
 		// The session goes to disk when it changed (checked every saveInterval), when asked (the host's game
 		// saves, or its connection goes), when a save failed and its wait is over, and when the server stops.
 		if (saveRequested.exchange(false)) {
 			nextSave = now + options.saveInterval;
-			saveSession();
+			step("saving the session", [&] { saveSession(); });
 		} else if (saveRetry.Due(now)) {
 			nextSave = now + options.saveInterval;
-			saveSession();
+			step("saving the session", [&] { saveSession(); });
 		} else if (now >= nextSave) {
 			nextSave = now + options.saveInterval;
 			// While a save is failing the retry above decides when to try, not each check.
 			if (revision != lastSavedRevision && !saveRetry.Failing()) {
-				saveSession();
+				step("saving the session", [&] { saveSession(); });
 			}
 		}
 	}
-	keepCopies(Clock::now());  // (a save just before the game quit)
+	step("the saves' copies", [&] { keepCopies(Clock::now()); });  // (a save just before the game quit)
 	if (!copiesOwed.empty()) {
 		log(std::format("server: {} saves have no copy of the session: hosting stopped before the host's last moves were in", copiesOwed.size()));
 	}
 	// One last try, whatever the wait: the file may be free again by now.
-	if (!saveSession(true)) {
+	bool saved = false;
+	step("saving the session", [&] { saved = saveSession(true); });
+	if (!saved) {
 		log("server: could not save the session when the server stopped; the last save that worked is what it keeps");
 	}
 
 	for (auto& transport : transports) {
-		transport->Close();
+		step("closing the connections", [&] { transport->Close(); });
 	}
 }

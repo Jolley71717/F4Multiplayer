@@ -3,7 +3,9 @@
 #include <chrono>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -63,23 +65,32 @@ namespace PartGuard
 		std::optional<Clock::time_point> said;
 	};
 
+	// What was thrown, for the log. Called inside a catch.
+	inline std::string What()
+	{
+		try {
+			throw;
+		} catch (const std::filesystem::filesystem_error& e) {
+			return "a file error: " + e.code().message();  // (its own text holds the whole path, with the Windows user in it)
+		} catch (const std::exception& e) {
+			return e.what();
+		} catch (...) {
+			return "an unknown exception";
+		}
+	}
+
 	// Runs a_work. a_say(what, failures) logs one that threw, when it is due. True: give up on it (Verdict::giveUp).
 	template <class Work, class Say>
 	bool Run(Watch& a_watch, Clock::time_point a_now, Work&& a_work, Say&& a_say)
 	{
-		const auto failed = [&](std::string_view a_what) {
-			const auto verdict = a_watch.Failed(a_now);
-			if (verdict.say) {
-				a_say(a_what, a_watch.Failures());
-			}
-			return verdict.giveUp;
-		};
 		try {
 			std::forward<Work>(a_work)();
-		} catch (const std::exception& e) {
-			return failed(e.what());
 		} catch (...) {
-			return failed("an unknown exception");
+			const auto verdict = a_watch.Failed(a_now);
+			if (verdict.say) {
+				a_say(What(), a_watch.Failures());
+			}
+			return verdict.giveUp;
 		}
 		a_watch.Worked();
 		return false;
@@ -129,6 +140,52 @@ namespace PartGuard
 			return Loss::kJoinAgain;
 		// Left out though said once: kQuestDone (a joiner isn't told it; the quest's stages are) and kQuestReward (given in part
 		// before it failed, it would be given again; the server sends one not had at the next join anyway).
+		default:
+			return Loss::kNothing;
+		}
+	}
+
+	// The same for a message a player's game sent the server (Server::Run): the server closes that player's connection, their
+	// game joins again by itself, says afresh what it has, and is given the session's world.
+	constexpr Loss ServerLossOf(Protocol::MessageType a_type)
+	{
+		using enum Protocol::MessageType;
+		switch (a_type) {
+		case kHello:
+		case kRequestWorldState:
+		case kWorldOrigin:
+		case kReportContainer:
+		case kReportMachineMoves:
+		case kReportPickup:
+		case kReportStorage:
+		case kReportStorageShort:
+		case kStorageSettle:
+		case kReleaseStorage:
+		case kReportPileDone:
+		case kReportStash:
+		case kReportDrop:
+		case kReportTrade:
+		case kClaimDrop:
+		case kDropRecord:
+		case kLendFrame:
+		case kBorrowFrame:
+		case kReturnFrame:
+			return Loss::kMustHave;
+		case kReportQuestStage:
+		case kReportRadiantStart:
+		case kReportRadiantStage:
+		case kReportQuestReward:
+		case kReportStoryPlan:
+		case kReportDeath:
+		case kReportSpawn:
+		case kClaimActors:
+		case kReleaseActors:
+		case kReportWorkshopItem:
+		case kReportWorkshopGone:
+		case kReportWorkshopRequest:
+		case kReportWorkshopAnswer:
+		case kReportTakenPieces:
+			return Loss::kJoinAgain;
 		default:
 			return Loss::kNothing;
 		}

@@ -29,6 +29,10 @@ losing a message asks for is in `PartGuard::LossOf`: a friend's game joins again
 quest stage, a death or a settlement piece, and leaves if the rules or who holds which items fail again soon after.
 A guard doesn't stop an access violation: that still ends the game, and the crash report says where.
 
+The server guards each message and each timed step the same way. A message about items or the world that it can't take in
+closes that player's connection, and their game joins again by itself (`PartGuard::ServerLossOf`). Failing every time for 5
+seconds, shared storage or the connections stop the server, with the session saved.
+
 To find a fault: search the log for `failed (` or `could not be taken in`. The part's name is its function in Session.cpp,
 `Do` and the name.
 
