@@ -297,8 +297,10 @@ namespace VehicleModels
 		void GoSoft(Vehicle& a_vehicle)
 		{
 			if (a_vehicle.world) {
+				if (const auto own = a_vehicle.group.Removed()) {
+					SetGroup(a_vehicle, *own);
+				}
 				RE::bhkWorld::RemoveObjects(a_vehicle.copy.get(), true, true);
-				a_vehicle.group.Removed();
 			}
 		}
 

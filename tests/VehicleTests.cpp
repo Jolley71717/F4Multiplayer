@@ -648,7 +648,7 @@ TEST("vehicle: its bodies are of the driver's collision group while they drive, 
 	CHECK(group.Next(true, 6) == Set{ 6 });  // another stand-in
 	CHECK(group.Next(false, 6) == Set{ 40 });
 	CHECK(group.Next(false, 6) == std::nullopt);
-	group.Removed();
+	CHECK(group.Removed() == std::nullopt);  // it has its own
 	CHECK(group.Next(true, 5) == std::nullopt);
 	group.Added(0);  // unknown: it couldn't be put back
 	CHECK(group.Next(true, 5) == std::nullopt);
@@ -710,6 +710,41 @@ TEST("vehicle: the main menu and a player in no cell take the copies off too, an
 	// Nothing of it is ever a reference: the mod can't find it and no save holds it.
 	CHECK(code.find("PlaceObjectAtMe") == std::string::npos);
 	CHECK(code.find("CreateReference") == std::string::npos);
+}
+
+TEST("vehicle: taken out and put back while it is driven, it is of its own group again once parked")
+{
+	using Set = std::optional<std::uint32_t>;
+	// A body keeps the last group it was given while it is out of the world.
+	std::uint32_t body = 40;
+	Group         group;
+	const auto    set = [&](const Set& a_group) { body = a_group.value_or(body); };
+	group.Added(body);
+	set(group.Next(true, 5));
+	REQUIRE(body == 5);
+	for (int i = 0; i < 2; ++i) {  // a jump, a save
+		set(group.Removed());
+		CHECK(body == 40);
+		group.Added(body);
+		set(group.Next(true, 5));
+		CHECK(body == 5);
+	}
+	set(group.Next(false, 5));
+	CHECK(body == 40);
+	CHECK(group.Removed() == std::nullopt);
+	CHECK(group.Removed() == std::nullopt);
+	// And it is set while the bodies are still in the world.
+	const auto code = PluginCodeOf("src/game/VehicleModels.cpp");
+	const auto soft = Function(code, "void GoSoft(", "\n\t\t}\n");
+	REQUIRE(soft.find("SetGroup(") != std::string::npos);
+	CHECK(soft.find("SetGroup(") < soft.find("RemoveObjects("));
+}
+
+TEST("vehicle: their Pip-Boy is not raised over the driver's pose")
+{
+	const auto code = PluginCodeOf("src/game/RemotePlayers.cpp");
+	const auto ready = Function(code, "pipboyFacts.ready =", ";");
+	CHECK(ready.find("!VehicleModels::Sits(remote.id)") != std::string::npos);
 }
 
 TEST("vehicle: the world is locked while a collision group is set, and never while bodies go in or out, which lock it themselves")

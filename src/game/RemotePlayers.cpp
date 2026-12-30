@@ -5474,12 +5474,12 @@ namespace RemotePlayers
 			}
 
 			// In their Pip-Boy: the stand-in checks its own wrist, again and again, and lowers it as they close theirs
-			// (StandInPipboy). Only standing on its own feet and still: not in its frame or furniture, not down.
+			// (StandInPipboy). Only standing on its own feet and still: not in its frame, furniture or vehicle, not down.
 			StandInPipboy::Facts pipboyFacts;
 			pipboyFacts.inPipboy = remote.menu == Protocol::MenuKind::kPipboy;
 			pipboyFacts.standIn = actor->GetFormID();
 			pipboyFacts.ready = actor->Get3D() && !climbing && !riding && !inArmor && !remote.inPowerArmor && !remote.powerArmorOn && !remote.seat && !remote.seatHeld && !remote.downed &&
-			                    remote.health > 0 && state->speed < 1.0f;
+			                    !VehicleModels::Sits(remote.id) && remote.health > 0 && state->speed < 1.0f;
 			const auto pipboyDo = StandInPipboy::Frame(remote.pipboy, pipboyFacts, now);
 			if (pipboyDo != StandInPipboy::Do::kNothing) {
 				ClickWatch::Note(ClickRates::Source::kEmote);

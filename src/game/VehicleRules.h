@@ -347,7 +347,14 @@ namespace VehicleRules
 	public:
 		// The one its bodies were given as they went into the world; 0: unknown, and then it is left alone.
 		void Added(std::uint32_t a_own) { own = has = a_own; }
-		void Removed() { own = has = 0; }
+
+		// They are about to be taken out of the world. The group to set on them first, or none: a body put back into the same world
+		// still has the last one it was given, so the driver's would be read as its own from then on.
+		[[nodiscard]] std::optional<std::uint32_t> Removed()
+		{
+			const auto was = std::exchange(own, 0);
+			return std::exchange(has, 0) != was ? std::optional{ was } : std::nullopt;
+		}
 
 		// The group to set now, or none: a change makes the engine redo the bodies' contacts, so only when it changed. a_driver:
 		// their stand-in's, 0 while that has none (a body of group 0 touches everything, so that is never set).
