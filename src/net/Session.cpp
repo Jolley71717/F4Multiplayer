@@ -1886,6 +1886,23 @@ namespace Session
 		float                   echoOffsetX = 0.0f;
 		float                   echoOffsetY = 0.0f;
 
+		// The clean-up lists: OnDisconnected and SwitchServer (the session is left), OnBeforeSaveOrLoad, OnGameLoaded. Each part has a
+		// step of its own there, so one that throws doesn't keep the rest from running, which would leave a session's state in a
+		// solo game or the old world's in the loaded one. A part that runs each frame is on all three, or tests/CleanUpListsTests.cpp
+		// says why it isn't.
+		constexpr std::string_view LEAVE = "leaving the session";
+		constexpr std::string_view LOADED = "after the load";
+
+		template <class Work>
+		void Guarded(std::string_view a_list, std::string_view a_part, Work&& a_work)
+		{
+			try {
+				std::forward<Work>(a_work)();
+			} catch (...) {
+				REX::ERROR("Session: {}, {}: {}", a_list, a_part, PartGuard::What());
+			}
+		}
+
 		void OnDisconnected()
 		{
 			if (welcomed) {
@@ -1903,58 +1920,58 @@ namespace Session
 			localId = 0;
 			hostId = 0;
 			hostInfoAsked = 0;
-			Drops::Reset();  // our copies of what lies about go (the record stays: it is our world's)
-			Trades::Reset();  // the window closes, what is in it back with our player; what waits is the server's to keep
-			Gifts::Reset();  // our copies of gifts leave the container; nothing is given back (the server waits for our record)
-			Traps::Reset();
-			DeathDrops::Reset();
-			RackDisplays::Reset();
-			RadiantSync::SetLocalPlayer(0);
-			EncounterRuns::SetLocalPlayer(0);
-			Storage::OnDisconnected();  // before WorldSync forgets: the session's things leave a friend's copy we view
-			RemotePlayers::RemoveAll();
-			Rides::Reset();
-			WorldSync::Reset();
-			CopyWatch::DropPlayerHits(false);  // the rig's `hitevents off` ends with the session: the next one hears our hits
-			SessionSteps::OnDisconnected(WorldSync::Loot());
-			FrameLoans::Reset();  // before Spawns: a frame lent to us and not worn yet is emptied while our copy of it is there
-			Spawns::Reset(std::exchange(lastHeard, std::nullopt).value_or(std::chrono::steady_clock::now()));  // our copies of friends' spawns go (before NpcSync forgets their mirrors)
-			NpcSync::Reset();
-			Sneaking::Reset();
-			Overboss::Reset();
-			WeaponFire::EndAllShields();
-			InertShots::ForgetExpected();  // no stand-in of this session fires again
-			WeaponFire::DropHandThrowables();
-			MenuBadges::DropAll();
-			MenuBadges::Release();  // the model and our node it hangs under go with the session
-			Chat::Reset();
-			Together::Reset();  // our player out of a hug, before the friends' figures go
-			PlacingPreview::Release();  // and the pieces friends were placing
-			Party::Reset();
-			WorldClock::Reset();
-			Voice::Reset();
-			FriendReports::Reset();  // no yes outlives the session it was given in
-			MapShare::Reset();
-			WorkshopSync::Reset();
-			Conversations::Reset();
-			RadioTogether::Reset();
-			Companions::Reset();
-			SettlementAttacks::Reset();  // our mirrors of the host's attacks end, defused, while the world is still ours to change
-			RealTime::OnSessionEnded();  // friends in VATS and the group's slow motion are forgotten
-			MovedObjects::Reset();
-			Destructibles::Reset();
-			KillMoveSync::BeforeSaveOrLoad();  // replays let go: no copy stays held in a solo game
-			GrabSync::BeforeSaveOrLoad(false);  // nor our player, nor a stand-in, in a grab
-			TerminalSync::Reset();
+			Guarded(LEAVE, "Drops", [&] { Drops::Reset(); });  // our copies of what lies about go (the record stays: it is our world's)
+			Guarded(LEAVE, "Trades", [&] { Trades::Reset(); });  // the window closes, what is in it back with our player; what waits is the server's to keep
+			Guarded(LEAVE, "Gifts", [&] { Gifts::Reset(); });  // our copies of gifts leave the container; nothing is given back (the server waits for our record)
+			Guarded(LEAVE, "Traps", [&] { Traps::Reset(); });
+			Guarded(LEAVE, "DeathDrops", [&] { DeathDrops::Reset(); });
+			Guarded(LEAVE, "RackDisplays", [&] { RackDisplays::Reset(); });
+			Guarded(LEAVE, "RadiantSync", [&] { RadiantSync::SetLocalPlayer(0); });
+			Guarded(LEAVE, "EncounterRuns", [&] { EncounterRuns::SetLocalPlayer(0); });
+			Guarded(LEAVE, "Storage", [&] { Storage::OnDisconnected(); });  // before WorldSync forgets: the session's things leave a friend's copy we view
+			Guarded(LEAVE, "RemotePlayers", [&] { RemotePlayers::RemoveAll(); });
+			Guarded(LEAVE, "Rides", [&] { Rides::Reset(); });
+			Guarded(LEAVE, "WorldSync", [&] { WorldSync::Reset(); });
+			Guarded(LEAVE, "CopyWatch", [&] { CopyWatch::DropPlayerHits(false); });  // the rig's `hitevents off` ends with the session: the next one hears our hits
+			Guarded(LEAVE, "SessionSteps", [&] { SessionSteps::OnDisconnected(WorldSync::Loot()); });
+			Guarded(LEAVE, "FrameLoans", [&] { FrameLoans::Reset(); });  // before Spawns: a frame lent to us and not worn yet is emptied while our copy of it is there
+			Guarded(LEAVE, "Spawns", [&] { Spawns::Reset(std::exchange(lastHeard, std::nullopt).value_or(std::chrono::steady_clock::now())); });  // our copies of friends' spawns go (before NpcSync forgets their mirrors)
+			Guarded(LEAVE, "NpcSync", [&] { NpcSync::Reset(); });
+			Guarded(LEAVE, "Sneaking", [&] { Sneaking::Reset(); });
+			Guarded(LEAVE, "Overboss", [&] { Overboss::Reset(); });
+			Guarded(LEAVE, "WeaponFire", [&] { WeaponFire::EndAllShields(); });
+			Guarded(LEAVE, "InertShots", [&] { InertShots::ForgetExpected(); });  // no stand-in of this session fires again
+			Guarded(LEAVE, "WeaponFire", [&] { WeaponFire::DropHandThrowables(); });
+			Guarded(LEAVE, "MenuBadges", [&] { MenuBadges::DropAll(); });
+			Guarded(LEAVE, "MenuBadges", [&] { MenuBadges::Release(); });  // the model and our node it hangs under go with the session
+			Guarded(LEAVE, "Chat", [&] { Chat::Reset(); });
+			Guarded(LEAVE, "Together", [&] { Together::Reset(); });  // our player out of a hug, before the friends' figures go
+			Guarded(LEAVE, "PlacingPreview", [&] { PlacingPreview::Release(); });  // and the pieces friends were placing
+			Guarded(LEAVE, "Party", [&] { Party::Reset(); });
+			Guarded(LEAVE, "WorldClock", [&] { WorldClock::Reset(); });
+			Guarded(LEAVE, "Voice", [&] { Voice::Reset(); });
+			Guarded(LEAVE, "FriendReports", [&] { FriendReports::Reset(); });  // no yes outlives the session it was given in
+			Guarded(LEAVE, "MapShare", [&] { MapShare::Reset(); });
+			Guarded(LEAVE, "WorkshopSync", [&] { WorkshopSync::Reset(); });
+			Guarded(LEAVE, "Conversations", [&] { Conversations::Reset(); });
+			Guarded(LEAVE, "RadioTogether", [&] { RadioTogether::Reset(); });
+			Guarded(LEAVE, "Companions", [&] { Companions::Reset(); });
+			Guarded(LEAVE, "SettlementAttacks", [&] { SettlementAttacks::Reset(); });  // our mirrors of the host's attacks end, defused, while the world is still ours to change
+			Guarded(LEAVE, "RealTime", [&] { RealTime::OnSessionEnded(); });  // friends in VATS and the group's slow motion are forgotten
+			Guarded(LEAVE, "MovedObjects", [&] { MovedObjects::Reset(); });
+			Guarded(LEAVE, "Destructibles", [&] { Destructibles::Reset(); });
+			Guarded(LEAVE, "KillMoveSync", [&] { KillMoveSync::BeforeSaveOrLoad(); });  // replays let go: no copy stays held in a solo game
+			Guarded(LEAVE, "GrabSync", [&] { GrabSync::BeforeSaveOrLoad(false); });  // nor our player, nor a stand-in, in a grab
+			Guarded(LEAVE, "TerminalSync", [&] { TerminalSync::Reset(); });
 			// Nothing of the session reaches a solo game: no stage still waiting is set, and the story is our own.
-			QuestSync::OnSessionEnded();
-			StoryShare::OnSessionEnded();
-			SettlementGoals::OnSessionEnded();  // each settlement goal's percent is our own game's again
-			QuestRewards::OnSessionEnded();
-			Story::SetShared(false);
-			HostRules::Clear();  // out of a session, nothing of the host's rules applies
-			RollHook::Clear();   // and every game rolls its own leveled NPCs again
-			ItemRollHook::Clear();  // and its own leveled items
+			Guarded(LEAVE, "QuestSync", [&] { QuestSync::OnSessionEnded(); });
+			Guarded(LEAVE, "StoryShare", [&] { StoryShare::OnSessionEnded(); });
+			Guarded(LEAVE, "SettlementGoals", [&] { SettlementGoals::OnSessionEnded(); });  // each settlement goal's percent is our own game's again
+			Guarded(LEAVE, "QuestRewards", [&] { QuestRewards::OnSessionEnded(); });
+			Guarded(LEAVE, "Story", [&] { Story::SetShared(false); });
+			Guarded(LEAVE, "HostRules", [&] { HostRules::Clear(); });  // out of a session, nothing of the host's rules applies
+			Guarded(LEAVE, "RollHook", [&] { RollHook::Clear(); });   // and every game rolls its own leveled NPCs again
+			Guarded(LEAVE, "ItemRollHook", [&] { ItemRollHook::Clear(); });  // and its own leveled items
 			if (echo) {
 				RemotePlayers::Add(ECHO_ID, "Echo", DefaultAppearance());
 				sentEquipment.reset();
@@ -2028,13 +2045,13 @@ namespace Session
 			client->Poll();
 			OnDisconnected();
 			blastCasts.Clear();
-			WorldSync::OnSessionLeft();    // the last session's loot rule (bPerPlayerLoot) holds no more
-			WorkshopSync::OnSessionLeft();  // nothing asked of the last session's host is asked again (a link failure alone keeps it)
-			QuestSync::OnServerChanged();  // what was kept for the last session isn't the next one's
-			Spawns::OnServerChanged();     // ... nor is the next session a rejoin of our encounter runs
+			Guarded(LEAVE, "WorldSync", [&] { WorldSync::OnSessionLeft(); });    // the last session's loot rule (bPerPlayerLoot) holds no more
+			Guarded(LEAVE, "WorkshopSync", [&] { WorkshopSync::OnSessionLeft(); });  // nothing asked of the last session's host is asked again (a link failure alone keeps it)
+			Guarded(LEAVE, "QuestSync", [&] { QuestSync::OnServerChanged(); });  // what was kept for the last session isn't the next one's
+			Guarded(LEAVE, "Spawns", [&] { Spawns::OnServerChanged(); });     // ... nor is the next session a rejoin of our encounter runs
 			worldOut.NewSession();         // ... nor what our world did while the link was down
 			keptFor.Left();
-			QuestRewards::OnServerChanged();
+			Guarded(LEAVE, "QuestRewards", [&] { QuestRewards::OnServerChanged(); });
 			serverAddress = std::move(a_address);
 			client = &ConnectionFor(serverAddress);
 			nextConnectAttempt = {};
@@ -2042,7 +2059,7 @@ namespace Session
 			lastFailure = ClientConnection::Failure::kNone;
 			failureTold = false;
 			joiningTyped = false;
-			SessionSteps::OnServerChanged(binding, WorldSync::Loot());
+			Guarded(LEAVE, "SessionSteps", [&] { SessionSteps::OnServerChanged(binding, WorldSync::Loot()); });
 			hostMods.Reset();  // what we knew of the last host's mods
 		}
 
@@ -3763,43 +3780,44 @@ namespace Session
 	void OnGameLoaded(bool a_newGame)
 	{
 		// What we knew about the world described the game before the load.
-		WorldSync::Reset();
+		Guarded(LOADED, "WorldSync", [&] { WorldSync::Reset(); });
 		worldOut.Clear();  // what our world did while the link was down (sent before the load if we were in): of the world before it
-		QuestSync::Rebaseline();
-		StoryShare::OnGameLoaded();
-		SettlementGoals::OnGameLoaded();
-		QuestRewards::OnGameLoaded(a_newGame, CurrentCharacter());
-		Storage::OnGameLoaded();
-		Achievements::OnGameLoaded();
-		StageBoxes::OnGameLoaded();
-		MapShare::Rebaseline();
-		Downed::OnGameLoaded();
-		Party::OnGameLoaded();
-		Together::OnGameLoaded();
-		RemotePlayers::OnGameLoaded();
-		Spawns::OnGameLoaded();
-		FrameLoans::OnGameLoaded();  // after Spawns: our frames' spawns are let go
-		TerminalSync::OnGameLoaded();
-		Companions::OnGameLoaded();
-		SettlementAttacks::OnGameLoaded();
-		LooksMenu::OnGameLoaded();
-		WorldClock::Rebaseline();
-		MovedObjects::Reset();
-		Destructibles::Reset();
-		WorkshopSync::OnGameLoaded(a_newGame);
+		Guarded(LOADED, "QuestSync", [&] { QuestSync::Rebaseline(); });
+		Guarded(LOADED, "StoryShare", [&] { StoryShare::OnGameLoaded(); });
+		Guarded(LOADED, "SettlementGoals", [&] { SettlementGoals::OnGameLoaded(); });
+		Guarded(LOADED, "QuestRewards", [&] { QuestRewards::OnGameLoaded(a_newGame, CurrentCharacter()); });
+		Guarded(LOADED, "Storage", [&] { Storage::OnGameLoaded(); });
+		Guarded(LOADED, "Achievements", [&] { Achievements::OnGameLoaded(); });
+		Guarded(LOADED, "StageBoxes", [&] { StageBoxes::OnGameLoaded(); });
+		Guarded(LOADED, "MapShare", [&] { MapShare::Rebaseline(); });
+		Guarded(LOADED, "Downed", [&] { Downed::OnGameLoaded(); });
+		Guarded(LOADED, "Party", [&] { Party::OnGameLoaded(); });
+		Guarded(LOADED, "Together", [&] { Together::OnGameLoaded(); });
+		Guarded(LOADED, "RemotePlayers", [&] { RemotePlayers::OnGameLoaded(); });
+		Guarded(LOADED, "Spawns", [&] { Spawns::OnGameLoaded(); });
+		Guarded(LOADED, "FrameLoans", [&] { FrameLoans::OnGameLoaded(); });  // after Spawns: our frames' spawns are let go
+		Guarded(LOADED, "TerminalSync", [&] { TerminalSync::OnGameLoaded(); });
+		Guarded(LOADED, "Companions", [&] { Companions::OnGameLoaded(); });
+		Guarded(LOADED, "SettlementAttacks", [&] { SettlementAttacks::OnGameLoaded(); });
+		Guarded(LOADED, "LooksMenu", [&] { LooksMenu::OnGameLoaded(); });
+		Guarded(LOADED, "WorldClock", [&] { WorldClock::Rebaseline(); });
+		Guarded(LOADED, "MovedObjects", [&] { MovedObjects::Reset(); });
+		Guarded(LOADED, "Destructibles", [&] { Destructibles::Reset(); });
+		Guarded(LOADED, "WorkshopSync", [&] { WorkshopSync::OnGameLoaded(a_newGame); });
 		REX::INFO("[tla] g load");  // the TLA+ check of a run (Drops.cpp): a load is outside the model
-		Drops::OnGameLoaded();
-		Drops::OnWorldStarted(a_newGame, CurrentCharacter());  // whose world the record speaks for (sent below)
-		Gifts::OnGameLoaded();
-		Trades::OnGameLoaded();
-		Traps::OnGameLoaded();
-		RackDisplays::OnGameLoaded();
-		NpcSync::OnGameLoaded();  // what it kept of the world before
-		QuestWatch::OnGameLoaded();  // the loaded world's quest actors are logged afresh
+		Guarded(LOADED, "Drops", [&] { Drops::OnGameLoaded(); });
+		Guarded(LOADED, "Drops", [&] { Drops::OnWorldStarted(a_newGame, CurrentCharacter()); });  // whose world the record speaks for (sent below)
+		Guarded(LOADED, "Gifts", [&] { Gifts::OnGameLoaded(); });
+		Guarded(LOADED, "Trades", [&] { Trades::OnGameLoaded(); });
+		Guarded(LOADED, "DeathDrops", [&] { DeathDrops::Reset(); });  // a body watched before the load may stand here alive: nothing is taken from it for a drop of then
+		Guarded(LOADED, "Traps", [&] { Traps::OnGameLoaded(); });
+		Guarded(LOADED, "RackDisplays", [&] { RackDisplays::OnGameLoaded(); });
+		Guarded(LOADED, "NpcSync", [&] { NpcSync::OnGameLoaded(); });  // what it kept of the world before
+		Guarded(LOADED, "QuestWatch", [&] { QuestWatch::OnGameLoaded(); });  // the loaded world's quest actors are logged afresh
 		blastCasts.Clear();
-		WeaponFire::OnGameLoaded();  // a ghost of ours a save brought comes off, once in a session
-		PlacingPreview::Release();   // the pieces friends were placing hung in the cells before
-		MenuBadges::Release();       // a new game comes with no pre-load message: nothing of the badge's is from the world before
+		Guarded(LOADED, "WeaponFire", [&] { WeaponFire::OnGameLoaded(); });  // a ghost of ours a save brought comes off, once in a session
+		Guarded(LOADED, "PlacingPreview", [&] { PlacingPreview::Release(); });   // the pieces friends were placing hung in the cells before
+		Guarded(LOADED, "MenuBadges", [&] { MenuBadges::Release(); });       // a new game comes with no pre-load message: nothing of the badge's is from the world before
 		if (a_newGame) {
 			unnamedTold = false;  // its own notice if it isn't named (Frame)
 		}
@@ -3807,29 +3825,31 @@ namespace Session
 		// host stops hosting (Frame starts it again with that character's session, out of the opening), and a friend
 		// leaves. (After the above: leaving removes stand-ins and copies, and their handles from before the load are let
 		// go by then.) Only then is the world bound to the session it is still in, and its changes asked for.
-		SessionSteps::OnGameLoaded(
-			binding, WorldSync::Loot(), LinkNow(), a_newGame, CurrentCharacter(),
-			[a_newGame](CharacterBinding::Step a_step) {
-				WorkshopSync::OnWorldGone();
-				if (a_step == CharacterBinding::Step::kStopHosting) {
-					StopHosting(false);
-					Notify(a_newGame ? "session.hosting_resumes" : "session.character_changed_host");
-				} else {
-					LeaveNow();
-					Notify("session.character_changed_left");
-				}
-			},
-			[](const Protocol::WorldRequest& a_request) {
-				// What we built, moved or scrapped before the load and haven't sent yet goes first: after the request the server
-				// would tag it with the loaded world's character (its next record's), and that world would report it gone. Unless the
-				// loaded world is the one the server knows already (a death reload, a quickload): then it waits its turn.
-				for (auto& packet : WorkshopSync::TakeFromWorldBefore(Drops::SameWorldAsTold())) {
-					SendOut(std::move(packet), true);
-				}
-				SendOut(Protocol::Encode(a_request), true);
-				Drops::SendRecord();  // what the loaded world holds of the items given: the server makes the session agree
-				REX::INFO("Session: save loaded; asking for the session's changes since #{}", a_request.containerFrom);
-			});
+		Guarded(LOADED, "SessionSteps", [&] {
+			SessionSteps::OnGameLoaded(
+				binding, WorldSync::Loot(), LinkNow(), a_newGame, CurrentCharacter(),
+				[a_newGame](CharacterBinding::Step a_step) {
+					WorkshopSync::OnWorldGone();
+					if (a_step == CharacterBinding::Step::kStopHosting) {
+						StopHosting(false);
+						Notify(a_newGame ? "session.hosting_resumes" : "session.character_changed_host");
+					} else {
+						LeaveNow();
+						Notify("session.character_changed_left");
+					}
+				},
+				[](const Protocol::WorldRequest& a_request) {
+					// What we built, moved or scrapped before the load and haven't sent yet goes first: after the request the server
+					// would tag it with the loaded world's character (its next record's), and that world would report it gone. Unless the
+					// loaded world is the one the server knows already (a death reload, a quickload): then it waits its turn.
+					for (auto& packet : WorkshopSync::TakeFromWorldBefore(Drops::SameWorldAsTold())) {
+						SendOut(std::move(packet), true);
+					}
+					SendOut(Protocol::Encode(a_request), true);
+					Drops::SendRecord();  // what the loaded world holds of the items given: the server makes the session agree
+					REX::INFO("Session: save loaded; asking for the session's changes since #{}", a_request.containerFrom);
+				});
+		});
 		wentBackNotice.OnLoad(welcomed);
 		DropBackQuestion();
 		backUndone.clear();  // (a start that failed after a yes: not another world's)
