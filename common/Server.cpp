@@ -59,6 +59,7 @@
 #include <array>
 #include <charconv>
 #include <chrono>
+#include <exception>
 #include <filesystem>
 #include <format>
 #include <map>
@@ -1682,10 +1683,18 @@ void Server::Run()
 
 	// Sends to every welcomed player except a_except (0 = nobody excepted).
 	const auto broadcast = [&](const std::vector<std::uint8_t>& a_packet, bool a_reliable, ConnectionKey a_except) {
+		std::exception_ptr failed;  // one it can't be sent to keeps it from nobody else
 		for (const auto& [key, other] : players) {
 			if (key != a_except && other.welcomed) {
-				send(key, a_packet, a_reliable);
+				try {
+					send(key, a_packet, a_reliable);
+				} catch (...) {
+					failed = std::current_exception();
+				}
 			}
+		}
+		if (failed) {
+			std::rethrow_exception(failed);
 		}
 	};
 
@@ -2638,45 +2647,83 @@ void Server::Run()
 		sayTogether(words, a_except);
 	};
 
+	// Each message and each timed step of the server's thread runs under a guard of its own (game/PartGuard.h):
+	// one that throws is logged by what it is, and the rest goes on for everyone.
+	std::map<std::pair<std::string_view, std::size_t>, PartGuard::Watch> stepWatches;
+	bool                                                      broken = false;  // a step the session can't do without fails every time
+	enum class Need
+	{
+		kNo,
+		kSession,  // the server stops, saved, when it fails every time for PartGuard::GIVE_UP_AFTER
+	};
+	// Whether a_work got to its end. a_which: of several that fail or work each on their own (the transports).
+	const auto step = [&](std::string_view a_label, auto&& a_work, Need a_need = Need::kNo, std::size_t a_which = 0) {
+		bool       done = false;
+		const bool gaveUp = PartGuard::Run(
+			stepWatches[{ a_label, a_which }], Clock::now(),
+			[&] {
+				a_work();
+				done = true;
+			},
+			[&](std::string_view a_what, std::uint32_t a_failures) { log(std::format("server: {} failed ({} so far): {}", a_label, a_failures, a_what)); });
+		if (gaveUp && a_need == Need::kSession) {
+			log(std::format("server: {} fails every time; the server stops", a_label));
+			broken = true;
+		}
+		return done;
+	};
+
 	// The player is gone: the others are told, the NPCs they ran are free for someone else, and the hits sent to their
-	// game are answered for it.
+	// game are answered for it. Each part has a guard of its own: what they held is free whatever becomes of the parts before it.
 	const auto leave = [&](const Player& a_player) {
-		if (a_player.welcomed) {
-			log(std::format("[tla] s leave player={}", a_player.id));  // the TLA+ check of a run (tlaDrop below)
-			if (const auto member = members.find(a_player.helloId); member != members.end()) {
-				member->second.lastSeen = Clock::now();
+		step("telling of a player who left", [&] {
+			if (a_player.welcomed) {
+				log(std::format("[tla] s leave player={}", a_player.id));  // the TLA+ check of a run (tlaDrop below)
+				if (const auto member = members.find(a_player.helloId); member != members.end()) {
+					member->second.lastSeen = Clock::now();
+				}
+				log(std::format("server: player {} left", a_player.id));
+				stories.Left(a_player.id);
+				if (options.hostIdentity == 0 && std::ranges::none_of(players, [&](const auto& p) { return p.second.welcomed && p.first != a_player.key; })) {
+					stories.Emptied();
+				}
+				if (a_player.placing) {
+					broadcast(Protocol::Encode(Protocol::Placing{ .playerId = a_player.id, .sequence = a_player.placingSequence.value_or(0) + 1 }), true, a_player.key);
+				}
+				broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_player.id }), true, a_player.key);
 			}
-			log(std::format("server: player {} left", a_player.id));
-			stories.Left(a_player.id);
-			if (options.hostIdentity == 0 && std::ranges::none_of(players, [&](const auto& p) { return p.second.welcomed && p.first != a_player.key; })) {
-				stories.Emptied();
+		});
+		step("the rewards of a player who left", [&] {
+			if (a_player.welcomed) {
+				// The rewards sent to them just before may have gone down a dead link: their next welcome sends them again.
+				if (const auto unsure = rewardLedger.Left(RewardBook::Who(a_player.helloId, a_player.id), Clock::now()); unsure != 0) {
+					log(std::format("server: player {} left within {} s of being sent {} reward(s): sent again when they come back", a_player.id,
+						RewardBook::UNSURE_SEND.count(), unsure));
+				}
 			}
-			if (a_player.placing) {
-				broadcast(Protocol::Encode(Protocol::Placing{ .playerId = a_player.id, .sequence = a_player.placingSequence.value_or(0) + 1 }), true, a_player.key);
+		});
+		step("playing together with a player who left", [&] {
+			if (a_player.welcomed) {
+				endTogether(a_player, a_player.key);
 			}
-			broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_player.id }), true, a_player.key);
-			// The rewards sent to them just before may have gone down a dead link: their next welcome sends them again.
-			if (const auto unsure = rewardLedger.Left(RewardBook::Who(a_player.helloId, a_player.id), Clock::now()); unsure != 0) {
-				log(std::format("server: player {} left within {} s of being sent {} reward(s): sent again when they come back", a_player.id,
-					RewardBook::UNSURE_SEND.count(), unsure));
-			}
-		}
-		if (a_player.welcomed) {
-			endTogether(a_player, a_player.key);
-		}
-		releaseAll(a_player.id);
-		{
+		});
+		step("the NPCs of a player who left", [&] {
+			releaseAll(a_player.id);
+		});
+		step("the companions of a player who left", [&] {
 			// Their companions are held for a rejoin under the identity they said hello with (the game's, kept through a
 			// crash), then free (CompanionBook::HOLD; the tick frees them).
 			std::vector<CompanionBook::Change> changes;
 			companionBook.Leave(a_player.id, Clock::now(), changes);
 			tellCompanions(changes, a_player.key);
-		}
-		if (timeScales.Leave(a_player.id)) {
-			// The others' games drop their row (a friend gone in VATS ends the group's slow motion).
-			broadcast(Protocol::Encode(timeScales.Table(groupVatsSpeed)), true, a_player.key);
-		}
-		{
+		});
+		step("the slow motion of a player who left", [&] {
+			if (timeScales.Leave(a_player.id)) {
+				// The others' games drop their row (a friend gone in VATS ends the group's slow motion).
+				broadcast(Protocol::Encode(timeScales.Table(groupVatsSpeed)), true, a_player.key);
+			}
+		});
+		step("the radio of a player who left", [&] {
 			// A radio station they led goes to the next who listens.
 			std::vector<RadioBook::Word> words;
 			radio.Left(a_player.id, words);
@@ -2687,9 +2734,11 @@ void Server::Run()
 			if (const auto off = tapes.Left(a_player.id)) {
 				broadcast(Protocol::Encode(*off, Protocol::MessageType::kRadio), true, a_player.key);
 			}
-		}
-		answerRoutedTo(a_player.id);
-		{
+		});
+		step("the damage sent to a player who left", [&] {
+			answerRoutedTo(a_player.id);
+		});
+		step("the bug reports of a player who left", [&] {
 			// Their part in a bug report others send their logs for is over (their own ask, or their report's turn).
 			std::vector<ReportBook::Word> words;
 			reports.Left(a_player.id, Clock::now(), words);
@@ -2700,45 +2749,59 @@ void Server::Run()
 					}
 				}
 			}
-		}
+		});
 		// The host's game: what it said of settlements, and its attacks, go with it. The others forget them all (their
 		// mirrors of its attacks end, defused); its game says again when it is back.
-		if (a_player.local && a_player.welcomed) {
-			attackBook.Clear();
-			broadcast(Protocol::Encode(Protocol::SettlementOwner{ 0, false }, Protocol::MessageType::kSettlementOwner), true, a_player.key);
-			// ... and what it was asked: what waited waits on, what didn't is asked again by the friend's own game.
-			waitingBuilds.HostGone();
-			askedLive.clear();
-			// ... and its settlements' figures: the others' workshop bars show their own again.
-			if (benchNumbers.Clear()) {
-				broadcast(Protocol::Encode(Protocol::BenchNumbers{}, Protocol::MessageType::kBenchNumbers), true, a_player.key);
+		step("the settlements of a host who left", [&] {
+			if (a_player.local && a_player.welcomed) {
+				attackBook.Clear();
+				broadcast(Protocol::Encode(Protocol::SettlementOwner{ 0, false }, Protocol::MessageType::kSettlementOwner), true, a_player.key);
+				// ... and what it was asked: what waited waits on, what didn't is asked again by the friend's own game.
+				waitingBuilds.HostGone();
+				askedLive.clear();
+				// ... and its settlements' figures: the others' workshop bars show their own again.
+				if (benchNumbers.Clear()) {
+					broadcast(Protocol::Encode(Protocol::BenchNumbers{}, Protocol::MessageType::kBenchNumbers), true, a_player.key);
+				}
+				// ... and its settlements' settlers: the others offer Command on their own save's settlers alone again.
+				if (settlerRoster.Clear()) {
+					broadcast(Protocol::Encode(Protocol::BenchSettlers{}, Protocol::MessageType::kSettlers), true, a_player.key);
+				}
+				// ... and which of its pieces have a settler.
+				if (takenPieces.Clear()) {
+					broadcast(Protocol::Encode(Protocol::TakenPieces{}, Protocol::MessageType::kTakenPieces), true, a_player.key);
+				}
+				// ... and its settlements: the others' caravan menus list their own again.
+				if (hostSettlements.Clear()) {
+					broadcast(Protocol::Encode(Protocol::HostSettlements{}, Protocol::MessageType::kHostSettlements), true, a_player.key);
+				}
 			}
-			// ... and its settlements' settlers: the others offer Command on their own save's settlers alone again.
-			if (settlerRoster.Clear()) {
-				broadcast(Protocol::Encode(Protocol::BenchSettlers{}, Protocol::MessageType::kSettlers), true, a_player.key);
-			}
-			// ... and which of its pieces have a settler.
-			if (takenPieces.Clear()) {
-				broadcast(Protocol::Encode(Protocol::TakenPieces{}, Protocol::MessageType::kTakenPieces), true, a_player.key);
-			}
-			// ... and its settlements: the others' caravan menus list their own again.
-			if (hostSettlements.Clear()) {
-				broadcast(Protocol::Encode(Protocol::HostSettlements{}, Protocol::MessageType::kHostSettlements), true, a_player.key);
-			}
-		}
+		});
 		// Their loans end: a frame lent to them, and one of theirs lent out (its spawn went with releaseAll).
-		endLoans([&](const Protocol::FrameLending& a_loan) { return a_loan.borrowerId == a_player.id || a_loan.ownerId == a_player.id; });
+		step("the frames of a player who left", [&] {
+			endLoans([&](const Protocol::FrameLending& a_loan) { return a_loan.borrowerId == a_player.id || a_loan.ownerId == a_player.id; });
+		});
 		// Offers of loose drops they never confirmed go: their game gives those items back as it leaves. Their gifts' offers
 		// wait for their next record (common/DropStore.h).
-		drops.DropOffers(a_player.id);
+		step("the offers of a player who left", [&] {
+			drops.DropOffers(a_player.id);
+		});
 		// An average of the players here is one without them now.
-		if (a_player.welcomed) {
-			updateSessionLevel(a_player.key);
-		}
-		objectMovers.Leave(a_player.id);
+		step("the session's level", [&] {
+			if (a_player.welcomed) {
+				updateSessionLevel(a_player.key);
+			}
+		});
+		step("the objects a player who left moved", [&] {
+			objectMovers.Leave(a_player.id);
+		});
 		// They view no storage now, and what their game keeps closes to friends until it lists it again.
-		forgetLinks(a_player);
-		tellViewsClosed(storage.Left(a_player.id));
+		step("the supply lines a player who left kept", [&] {
+			forgetLinks(a_player);
+		});
+		step("the storage a player who left viewed or kept", [&] {
+			tellViewsClosed(storage.Left(a_player.id));
+		});
 	};
 
 	// Asks a joiner to answer a nonce (Protocol::Challenge): the answer comes in a hello again.
@@ -9568,38 +9631,13 @@ void Server::Run()
         directDone.notify_all();
     };
 
-	// Each message and each timed step below runs under a guard of its own (game/PartGuard.h): one that throws is logged by
-	// what it is, and the rest goes on for everyone.
-	std::map<std::pair<std::string_view, std::size_t>, PartGuard::Watch> stepWatches;
 	std::map<Protocol::MessageType, PartGuard::Watch>         messageWatches;  // those of a type that failed
 	std::unordered_set<std::uint64_t>                         joinedForLoss;   // who was let go once for a Loss::kJoinAgain
-	bool                                                      broken = false;  // a step the session can't do without fails every time
-	enum class Need
-	{
-		kNo,
-		kSession,  // the server stops, saved, when it fails every time for PartGuard::GIVE_UP_AFTER
-	};
-	// Whether a_work got to its end. a_which: of several that fail or work each on their own (the transports).
-	const auto step = [&](std::string_view a_label, auto&& a_work, Need a_need = Need::kNo, std::size_t a_which = 0) {
-		bool       done = false;
-		const bool gaveUp = PartGuard::Run(
-			stepWatches[{ a_label, a_which }], Clock::now(),
-			[&] {
-				a_work();
-				done = true;
-			},
-			[&](std::string_view a_what, std::uint32_t a_failures) { log(std::format("server: {} failed ({} so far): {}", a_label, a_failures, a_what)); });
-		if (gaveUp && a_need == Need::kSession) {
-			log(std::format("server: {} fails every time; the server stops", a_label));
-			broken = true;
-		}
-		return done;
-	};
 	// Their game joins again by itself and is given the session's whole world.
 	const auto letGo = [&](Player& a_player) {
 		if (!a_player.kicked) {
 			log(std::format("server: player {}'s connection is closed, so that their game joins again for the session's world", a_player.id));
-			disconnect(a_player);
+			step("closing a player's connection", [&] { disconnect(a_player); });
 		}
 	};
 	const auto takeMessage = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
@@ -9688,19 +9726,7 @@ void Server::Run()
 							step("the saves' copies", [&] { keepCopies(Clock::now()); });  // the copy of a save made just before, whose moment came: none is written once they are gone
 						}
 						const bool wasAwaiting = it->second.awaiting;
-						if (!step("a player leaving", [&] { leave(it->second); })) {
-							// What they held must be free all the same, each whatever becomes of the others.
-							const auto& gone = it->second;
-							step("the NPCs of a player who left", [&] { releaseAll(gone.id); });
-							step("the frames of a player who left", [&] {
-								endLoans([&](const Protocol::FrameLending& a_loan) { return a_loan.borrowerId == gone.id || a_loan.ownerId == gone.id; });
-							});
-							step("the offers of a player who left", [&] { drops.DropOffers(gone.id); });
-							step("the storage a player who left viewed", [&] {
-								forgetLinks(gone);
-								tellViewsClosed(storage.Left(gone.id));
-							});
-						}
+						leave(it->second);
 						settle(it->second);
 						unbindBudget(it->second);
 						players.erase(it);

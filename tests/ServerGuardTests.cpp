@@ -48,20 +48,31 @@ TEST("server guard: a message about items that fails closes its player's connect
 	CHECK(Answers(f, 3));
 }
 
-TEST("server guard: a player whose leaving fails is gone all the same")
+TEST("server guard: a player whose leaving can't be told to one is gone all the same, and the others hear all of it")
 {
+	constexpr std::uint32_t COMPANION = 0x0001D162;
 	Fixture f;
 	JoinAs(f, GUARD_FIRST, "One", 0x11);
 	JoinAs(f, GUARD_SECOND, "Two", 0x22);
+	JoinAs(f, 3, "Three", 0x33);
+	f.fake->Deliver(GUARD_FIRST, Protocol::Encode(Protocol::CompanionReport{ COMPANION, true }));
+	REQUIRE(f.fake->Settle());
+	Clear(f, { GUARD_SECOND, 3 });
 	f.fake->FailSends(MT::kPlayerLeft, 1);
 	f.fake->Drop(GUARD_FIRST);
 	REQUIRE(f.fake->Settle());
-	CHECK(f.LoggedTimes("a player leaving failed") == 1);
+	CHECK(f.LoggedTimes("telling of a player who left failed") == 1);
+	const auto second = Received(f, GUARD_SECOND);
+	const auto third = Received(f, 3);
+	// One of the two couldn't be told; the other was, and what comes after it reached both.
+	CHECK(Count(second, MT::kPlayerLeft) + Count(third, MT::kPlayerLeft) == 1);
+	CHECK(Count(second, MT::kCompanionOwner) == 1);
+	CHECK(Count(third, MT::kCompanionOwner) == 1);
 	CHECK(Answers(f, GUARD_SECOND));
-	Clear(f, { GUARD_SECOND });
-	// Nobody is there but the second: a third is told of them alone.
-	JoinAs(f, 3, "Three", 0x33);
-	CHECK(Count(Received(f, 3), MT::kPlayerJoined) == 1);
+	Clear(f, { GUARD_SECOND, 3 });
+	// Nobody is there but those two: a fourth is told of them alone.
+	JoinAs(f, 4, "Four", 0x44);
+	CHECK(Count(Received(f, 4), MT::kPlayerJoined) == 2);
 }
 
 TEST("server guard: a step the session can't do without that fails every time stops the server, which can start again")
