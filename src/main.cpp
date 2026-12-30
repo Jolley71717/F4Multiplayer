@@ -722,6 +722,7 @@ namespace
 		case F4SE::MessagingInterface::kPreLoadGame:
 			// Which save is loaded (a death loads the newest one): the line a report of "an old save" is read by.
 			AutoSave::OnPreLoad(MessageText(a_msg));
+			Drops::OnBeforeLoad(MessageText(a_msg));
 			BeginSaveOrLoad(HangWatch::Phase::kLoad);  // the HUD holds from here too: it is torn down before the loading screen's event comes
 			// Guarded like the save's below: an exception must not leave the message handler and crash the game in the middle
 			// of the load; each step is caught on its own, so one that fails does not stop the others.

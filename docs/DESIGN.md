@@ -4485,6 +4485,14 @@ So players give each other items by dropping them, and the server decides who ha
   (layout 40, once it holds a gift or any drop whose characters are known: a loose drop's taker forgotten with a
   restart would have their new character lay it down again); a drop a 39 file brought has none (as before, any
   character).
+- A save made without the mod (0.46.0, `src/game/RecordHistory.h`). F4SE writes a plugin's records only while the plugin is
+  there, so one save made with ours switched off, or a lost `.f4se` file, has no `DROP` and no `CHAR`. For a character whose key is
+  made from its ID the key comes out the same, and an empty record then took what they gave out of the session (lost) and laid down
+  again what they took (doubled). So each game keeps, beside the sessions (`F4Multiplayer.<key>.gifts`), what its world held as each
+  save was written or loaded, whenever that changed (32 states, 1 MB at most). A loaded save with no `CHAR` holds what was kept last
+  before its file was written; with nothing kept from before then it is what it seems, a save from before it all. A character with a
+  fresh key needs none: without its record it is another world to the server, which then changes nothing of the old one's. Limit: an
+  older save loaded, played and saved without the mod is taken for a later one.
 - A weapon or armor put in a container tells the player once a session that friends won't see it there
   and to drop it near them instead (not for a put in a gift's place with the host's `bContainerGifts` on: see Giving
   through a container).

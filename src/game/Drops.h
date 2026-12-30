@@ -112,7 +112,10 @@ namespace Drops
 	// or load's thread), and after the load or new game is done (main thread; a_character: the loaded character's ID).
 	std::vector<std::uint8_t> SaveWorld();
 	void                      LoadWorld(std::span<const std::uint8_t> a_bytes);
-	void                      OnWorldStarted(bool a_newGame, std::uint64_t a_character);
+	void                      OnWorldStarted(bool a_newGame, std::uint64_t a_character, bool a_dev);
+	// A load of the save a_name begins (F4SE's kPreLoadGame): when it was written, for one whose co-save says nothing of ours
+	// (RecordHistory).
+	void OnBeforeLoad(std::string_view a_name);
 	std::uint64_t             WorldKey();  // our world's key (CharacterBinding::World), given now if nothing started it
 	// After OnWorldStarted: whether the started world is the one our last record to the server spoke for (a death reload,
 	// a quickload), so the server tags what we reported before the load the same either side of the load's request.

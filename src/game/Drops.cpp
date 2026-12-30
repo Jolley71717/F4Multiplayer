@@ -9,18 +9,24 @@
 #include "game/ItemCopies.h"
 #include "game/OpenMenus.h"
 #include "game/Papyrus.h"
+#include "game/RecordHistory.h"
 #include "game/RefTag.h"
 #include "game/RemotePlayers.h"
 #include "game/SaveGuard.h"
 #include "game/Spawns.h"
 #include "game/StandInGear.h"
+#include "net/Identity.h"
+#include "IniFile.h"
 #include "Text.h"
 
 #include <algorithm>
 #include <iterator>
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -103,6 +109,19 @@ namespace Drops
 		std::mutex                recordLock;
 		DropBook::Record          record;
 		CharacterBinding::World   world;  // whose world it is: said with the record, kept in the co-save ('CHAR')
+		RecordHistory             history;           // what each of this world's saves held (its file: historyPath; empty: none kept)
+		std::filesystem::path     historyPath;
+		std::optional<std::int64_t> loadedWritten;   // when the save being loaded was written
+
+		std::int64_t UnixNow() { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
+
+		// Under recordLock: our world is saved, or loaded, as it is now.
+		void NoteHistory()
+		{
+			if (!historyPath.empty() && history.Note(UnixNow(), record.Save()) && !IniFile::WriteWhole(historyPath, history.Save())) {
+				REX::WARN("Drops: can't write {}: a save made without the mod won't know of the items given", historyPath.filename().string());
+			}
+		}
 
 		// A random number for a fresh world key (under recordLock).
 		std::uint64_t WorldRandom()
@@ -1934,6 +1953,7 @@ namespace Drops
 	std::vector<std::uint8_t> SaveRecord()
 	{
 		std::scoped_lock l{ recordLock };
+		NoteHistory();
 		return record.Empty() ? std::vector<std::uint8_t>{} : record.Save();
 	}
 
@@ -1966,11 +1986,57 @@ namespace Drops
 		world.Loaded(a_bytes);
 	}
 
-	void OnWorldStarted(bool a_newGame, std::uint64_t a_character)
+	void OnBeforeLoad(std::string_view a_name)
+	{
+		std::optional<std::int64_t> written;
+		if (const auto folder = Identity::DataFolder(); folder && !a_name.empty()) {
+			const auto      saves = folder->parent_path() / "Saves";
+			auto            name = std::string{ a_name.substr(0, a_name.find('\0')) };
+			std::error_code ec;
+			if (!name.ends_with(".fos")) {
+				name += ".fos";
+			}
+			if (const auto time = std::filesystem::last_write_time(saves / name, ec); !ec) {
+				written = UnixNow() - std::chrono::duration_cast<std::chrono::seconds>(std::filesystem::file_time_type::clock::now() - time).count();
+			}
+		}
+		std::scoped_lock l{ recordLock };
+		loadedWritten = written;
+	}
+
+	void OnWorldStarted(bool a_newGame, std::uint64_t a_character, bool a_dev)
 	{
 		placedPickups.Clear();  // what the last world's player picked up: this one's inventory is the save's
 		std::scoped_lock l{ recordLock };
+		const bool unknown = !a_newGame && !world.HasSaved();  // a save the mod wrote nothing in
 		world.Started(a_newGame, a_character, WorldRandom());
+		const auto written = std::exchange(loadedWritten, std::nullopt);
+		const auto key = world.Key(WorldRandom());
+		history = {};
+		historyPath.clear();
+		// Only a world whose key is made from its character's ID: a save without a key can be told to be of that world.
+		const auto folder = key == CharacterBinding::World::FromCharacter(a_character) ? Identity::DataFolder() : std::nullopt;
+		if (!folder) {
+			return;
+		}
+		historyPath = *folder / CharacterBinding::HistoryName(key, a_dev);
+		if (std::ifstream in{ historyPath, std::ios::binary }) {
+			if (auto kept = RecordHistory::Load(std::string{ std::istreambuf_iterator<char>{ in }, {} })) {
+				history = std::move(*kept);
+			} else {
+				REX::WARN("Drops: {} can't be read: begun afresh", historyPath.filename().string());
+			}
+		}
+		if (unknown && record.Bare()) {
+			const auto bytes = written ? history.At(*written) : nullptr;
+			if (auto was = bytes ? DropBook::Record::Load(*bytes) : std::nullopt; was && !was->Bare()) {
+				record.Replace(std::move(*was));
+				REX::INFO("Drops: the loaded save was made without the mod (or its .f4se file is gone): what it holds of the items given is what the save before it held");
+			} else if (!written || history.Size() != 0) {
+				REX::INFO("Drops: the loaded save says nothing of the items given ({}): read as a save from before them", written ? "none are kept for its time" : "its file wasn't found");
+			}
+		}
+		NoteHistory();
 	}
 
 	bool SameWorldAsTold()
