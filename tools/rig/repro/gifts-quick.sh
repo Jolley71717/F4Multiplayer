@@ -106,7 +106,10 @@ npc)
 	[ "$(dc vm "gifts count $NPC $ITEM" | grep -oE 'holds [0-9]+')" = "holds 1" ] || bad "they don't have it"
 	[ "$(n_box vm) $(n_box host)" = "0 0" ] || bad "one is still in the container"
 	dc vm "console $NPC.removeitem $ITEM 99" >/dev/null ;;
-clean) none_of host; none_of vm; say "QUICK: clean: $(dc host gifts | cut -c1-120)" ;;
+clean) none_of host; none_of vm
+	# (the step save made it: left there, the next run would find it changed)
+	vmssh "Remove-Item -LiteralPath '$(_vm_win "$VM_SAVES")\\$SAVE.fos','$(_vm_win "$VM_SAVES")\\$SAVE.f4se' -ErrorAction SilentlyContinue" >/dev/null
+	say "QUICK: clean: $(dc host gifts | cut -c1-120)" ;;
 *) echo "usage: gifts-quick.sh setup|look|save|menu|travel|take|both|npc|clean"; exit 2 ;;
 esac
 exit 0
