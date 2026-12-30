@@ -314,6 +314,32 @@ TEST("storage pile: rule once: a friend's save from before their stash went in: 
 	CHECK(s.host.In(CHEST, WATER) == 0);
 }
 
+// What a changed mod list did to the counts in a save (their form IDs named another item or none): each world's lacks the stash that
+// went in. The host's puts it in once more, and the friend's, which has it no longer, owes it, so as many come out again. With the
+// friend's save alone in that state, what comes out is the stash itself.
+TEST("storage pile: a save whose count lost a stash that went in: the host's chest gets it again, and the friend's world owes it")
+{
+	for (const bool hosts : { true, false }) {
+		Session s;
+		s.Share();
+		REQUIRE(s.host.In(CHEST, WATER) == 2);
+		auto host = s.host.SaveGame(s.f);
+		auto guest = s.guest.SaveGame(s.f);
+		REQUIRE(host.pile.balances.erase({ CHEST, WATER }) == 1);
+		REQUIRE(guest.pile.balances.erase({ CHEST, WATER }) == 1);
+		if (hosts) {
+			s.host.LoadGame(s.f, host);
+			s.Settle();
+			CHECK(s.host.In(CHEST, WATER) == 4);
+		}
+		s.guest.LoadGame(s.f, guest);
+		s.Settle();
+		CHECK(s.guest.In(CHEST, WATER) == 0);
+		CHECK(s.host.In(CHEST, WATER) == (hosts ? 2 : 0));
+		CHECK(s.f.Logged("come out of the shared pile"));
+	}
+}
+
 TEST("storage pile: rule once: loaded with the merge on its way, before anybody answered it")
 {
 	Session    s;
