@@ -894,7 +894,7 @@ inline constexpr std::array<Row, 911> TABLE{ {
 	Row{ 4799307, Kind::kData, 8, 0x0000000000000000, 0x1 },
 	Row{ 4799854, Kind::kData, 24, 0x0000000000000000, 0x1 },
 	Row{ 4800802, Kind::kData, 4, 0x0000000000000000, 0x1 },
-	Row{ 4801690, Kind::kFunction, 8, 0x0000000000000000, 0x1 },
+	Row{ 4801690, Kind::kData, 8, 0x0000000000000000, 0x1 },
 	Row{ 4804507, Kind::kData, 8, 0x0000000000000000, 0x1 },
 	Row{ 4807767, Kind::kData, 8, 0x0000000000000000, 0x1 },
 	Row{ 4818455, Kind::kFunction, 6, 0x1250C62D43B30C01, 0x1 },
