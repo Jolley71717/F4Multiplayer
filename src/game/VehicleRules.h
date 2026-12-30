@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/MotionPath.h"
+#include "game/ObjectShare.h"
 #include "game/PlacingRules.h"
 #include "game/StandInSeat.h"
 
@@ -44,6 +46,13 @@ namespace VehicleRules
 	inline constexpr float TURNED = 0.02f;     // radians, about a degree
 	inline constexpr auto  SILENCE = 5s;       // no word in this long: gone (two of AGAIN may be lost)
 	inline constexpr float JUMP = 256.0f;      // units between two frames: put there, not moved
+	inline constexpr float JUMP_DRIVEN = MotionPath::JUMP_DRIVEN;  // ... and of one driven: the fastest go 256 in a frame below 20 a second
+	// How our player's middle is held against its box (Within). To become solid they are clear of it by this much; to be let out
+	// they are in it by that much, so one who leans on its side isn't: the box is a little larger than the shape.
+	inline constexpr float CLEAR_BY = 20.0f;
+	inline constexpr float INSIDE_BY = -30.0f;
+	inline constexpr float MIDDLE = 60.0f;       // units over their feet
+	inline constexpr auto  STOOD = 500ms;        // who stood on it this lately still does, as far as becoming solid again goes
 	inline constexpr auto  INSIDE_FOR = 500ms;  // our player inside its shape this long: it lets them out
 	inline constexpr std::size_t KINDS_KEPT = 256;
 
@@ -232,6 +241,17 @@ namespace VehicleRules
 		void Left(std::uint32_t a_player) { vehicles.erase(a_player); }
 		void Clear() { vehicles.clear(); }
 
+		// Whose have one that isn't gone, and its base.
+		template <class F>
+		void Each(F&& a_each) const
+		{
+			for (const auto& [player, vehicle] : vehicles) {
+				if (vehicle.word.base != 0) {
+					a_each(player, vehicle.word.base);
+				}
+			}
+		}
+
 	private:
 		struct One
 		{
@@ -251,7 +271,8 @@ namespace VehicleRules
 	public:
 		struct Facts
 		{
-			std::optional<Place> place;           // where it is shown this frame; none: it isn't
+			std::optional<Place> place;            // where it is shown this frame; none: it isn't
+			bool                 driving = false;
 			bool                 inside = false;  // our player is within its box
 			bool                 hollow = false;  // its shape is a mesh one walks about in (a ferry): within its box says nothing of being stuck
 			bool                 standing = false;  // our player stands on it: they are no more inside than on a roof
@@ -264,16 +285,22 @@ namespace VehicleRules
 				*this = {};
 				return false;
 			}
-			const bool jumped = last && (last->cell != a_facts.place->cell || last->worldspace != a_facts.place->worldspace || Apart(last->pose.position, a_facts.place->pose.position) >= JUMP);
+			const bool jumped = last && (last->cell != a_facts.place->cell || last->worldspace != a_facts.place->worldspace || Apart(last->pose.position, a_facts.place->pose.position) >= (driven && a_facts.driving ? JUMP_DRIVEN : JUMP));
 			last = a_facts.place;
+			driven = a_facts.driving;
+			if (a_facts.standing) {
+				stoodAt = a_now;
+			}
 			if (jumped) {
+				stoodAt.reset();  // it left whoever stood on it behind
 				solid = false;  // it is put where it went with its body off, and solid again by the rule below, from the next frame
 				insideSince.reset();
 				return false;
 			}
 			const bool in = a_facts.inside && !a_facts.standing;
 			if (!solid) {
-				solid = !in;
+				// Taken off under whoever stands on it (a save), it is solid again before they fall into it.
+				solid = !in || (stoodAt && a_now - *stoodAt < STOOD);
 				insideSince.reset();
 				return solid;
 			}
@@ -291,13 +318,21 @@ namespace VehicleRules
 			return solid;
 		}
 
-		// Before a save or a load the body goes: solid again by the rule for a new one.
-		void TakenOff() { *this = {}; }
+		// Before a save the body goes: solid again by the rule for a new one, or at once under whoever stood on it.
+		void TakenOff()
+		{
+			solid = false;
+			insideSince.reset();
+		}
+
+		[[nodiscard]] bool IsSolid() const { return solid; }
 
 	private:
 		bool                             solid = false;
+		bool                             driven = false;
 		std::optional<Place>             last;
 		std::optional<Clock::time_point> insideSince;
+		std::optional<Clock::time_point> stoodAt;
 	};
 
 	// Whether a point is within a vehicle's box, given in its own axes (its model's bound) and grown by a_margin.
@@ -309,11 +344,11 @@ namespace VehicleRules
 
 	[[nodiscard]] inline bool Within(const Box& a_box, const Pose& a_pose, const std::array<float, 3>& a_point, float a_margin)
 	{
-		const auto turn = PlacingRules::MatrixOf(a_pose.rotation);  // its columns are the vehicle's own axes
+		const auto turn = ObjectShare::FromAngles({ a_pose.rotation[0], a_pose.rotation[1], a_pose.rotation[2] });  // [axis]: where that axis of its own points
 		for (std::size_t axis = 0; axis < 3; ++axis) {
 			float along = 0.0f;
 			for (std::size_t i = 0; i < 3; ++i) {
-				along += turn[i][axis] * (a_point[i] - a_pose.position[i]);
+				along += turn[axis][i] * (a_point[i] - a_pose.position[i]);
 			}
 			if (!(along >= a_box.low[axis] - a_margin && along <= a_box.high[axis] + a_margin)) {
 				return false;

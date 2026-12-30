@@ -245,6 +245,7 @@ namespace RemotePlayers
 			bool                 seatLogged = false;     // whether it got in, or did not, was logged for this seat
 			std::uint8_t         menu = Protocol::MenuKind::kNone;  // the menu they are in (their status)
 			Clock::time_point    statusAt{};             // when their latest status came (one comes every 2 s while their game runs, a menu open or not)
+			std::optional<VehicleRules::Drawn> vehicleDrawn;  // where their states have them this frame, with the vehicle they drive (DriverOf)
 			LoadingNotice::Track loading;                // their game is loading (their notice), until a state from after it comes
 			StandInPipboy::Track pipboy;                 // the Pip-Boy raised on their stand-in while they are in theirs
 			DownRules::StandInDown standInDown;         // the stand-in lying down while they are down (Puppets::SetDown)
@@ -4308,6 +4309,12 @@ namespace RemotePlayers
 		}
 	}
 
+	Driver DriverOf(std::uint32_t a_id)
+	{
+		const auto it = players.find(a_id);
+		return it != players.end() ? Driver{ .drawn = it->second.vehicleDrawn, .loading = it->second.loading.Now(Clock::now()).has_value(), .placeless = it->second.place.beyond } : Driver{};
+	}
+
 	std::uint32_t ActorIdOf(std::uint32_t a_id)
 	{
 		const auto it = players.find(a_id);
@@ -4996,6 +5003,10 @@ namespace RemotePlayers
 				state->x = at->x;
 				state->y = at->y;
 				state->z = at->z;
+			}
+			remote.vehicleDrawn.reset();
+			if (state && state->vehicle) {
+				remote.vehicleDrawn = VehicleRules::Drawn{ .cell = state->cell, .worldspace = state->worldspace, .at = { state->x, state->y, state->z }, .vehicle = state->vehicle };
 			}
 
 			// A frame copy the engine unloaded with its cell (we walked or travelled off): back under its id with the cell, it

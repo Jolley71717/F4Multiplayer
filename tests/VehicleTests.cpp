@@ -3,6 +3,7 @@
 
 #include "ServerFixture.h"
 #include "game/StateBuffer.h"
+#include "SourceTree.h"
 #include "game/VehicleRules.h"
 
 #include <limits>
@@ -490,4 +491,143 @@ TEST("vehicle: one of a player who left is told to nobody, a flood is cut, and o
 	f.fake->Connect(4);
 	f.fake->Deliver(4, Protocol::Encode(Driving(1)));
 	CHECK(Heard(f, 2).empty());
+}
+
+TEST("vehicle: one driven fast stays solid through a slow frame, and 256 units is still a jump for a parked one")
+{
+	Time now{ 1h };
+	{
+		Solid solid;
+		REQUIRE(solid.Frame({ .place = At(0.0f), .driving = true }, now));
+		CHECK(solid.Frame({ .place = At(340.0f), .driving = true }, now));  // 5100 a second at 15 frames a second
+		CHECK(solid.Frame({ .place = At(340.0f + 1023.0f), .driving = true }, now));
+		CHECK(!solid.Frame({ .place = At(340.0f + 2047.0f), .driving = true }, now));
+	}
+	{
+		Solid solid;
+		REQUIRE(solid.Frame({ .place = At(0.0f) }, now));
+		CHECK(!solid.Frame({ .place = At(256.0f) }, now));
+	}
+	{
+		Solid solid;  // got in or out at the moment it was put elsewhere: not driven through it
+		REQUIRE(solid.Frame({ .place = At(0.0f), .driving = true }, now));
+		CHECK(!solid.Frame({ .place = At(300.0f) }, now));
+		REQUIRE(solid.Frame({ .place = At(300.0f) }, now));
+		CHECK(!solid.Frame({ .place = At(600.0f), .driving = true }, now));
+	}
+}
+
+TEST("vehicle: taken off for a save it is solid again at once under whoever stood on it, and only for a moment")
+{
+	Solid solid;
+	Time  now{ 1h };
+	REQUIRE(solid.Frame({ .place = At(0.0f), .standing = true }, now));
+	solid.TakenOff();
+	CHECK(!solid.IsSolid());
+	CHECK(solid.Frame({ .place = At(0.0f), .inside = true }, now += 499ms));
+	solid.TakenOff();
+	CHECK(!solid.Frame({ .place = At(0.0f), .inside = true }, now += 1ms));
+	// It jumped from under them: where it went, they never stood on it.
+	Solid other;
+	REQUIRE(other.Frame({ .place = At(0.0f), .standing = true }, now));
+	CHECK(!other.Frame({ .place = At(300.0f), .inside = true }, now));
+	CHECK(!other.Frame({ .place = At(300.0f), .inside = true }, now));
+}
+
+TEST("vehicle: whether a point is inside goes by its nose as the engine turns it")
+{
+	// The nose is the furniture's own y axis: pitched up a quarter, a long one's nose is overhead.
+	const Box       box{ { -50.0f, -200.0f, 0.0f }, { 50.0f, 200.0f, 100.0f } };
+	constexpr float QUARTER = std::numbers::pi_v<float> / 2;
+	for (const auto& angles : { std::array{ QUARTER, 0.0f, 0.0f }, std::array{ 0.3f, -0.4f, 1.1f }, std::array{ -0.6f, 0.2f, -2.5f } }) {
+		const auto turn = ObjectShare::FromAngles(angles);
+		const auto at = [&](float a_x, float a_y, float a_z) {
+			std::array<float, 3> out{};
+			for (std::size_t i = 0; i < 3; ++i) {
+				out[i] = turn[0][i] * a_x + turn[1][i] * a_y + turn[2][i] * a_z;  // the matrix as VehicleModels writes it to the node
+			}
+			return out;
+		};
+		CHECK(Within(box, { {}, angles }, at(45.0f, 195.0f, 95.0f), 0.0f));
+		CHECK(!Within(box, { {}, angles }, at(45.0f, 205.0f, 95.0f), 0.0f));
+		CHECK(!Within(box, { {}, angles }, at(-55.0f, -195.0f, 5.0f), 0.0f));
+	}
+}
+
+TEST("vehicle: whose are shown are those told of and not told gone")
+{
+	Shown      shown;
+	const Time now{ 1h };
+	REQUIRE(shown.Hear(Parked(1, 300.0f), now));
+	auto other = Parked(1, 300.0f);
+	other.playerId = 9;
+	REQUIRE(shown.Hear(other, now));
+	std::vector<std::uint32_t> players;
+	const auto                 look = [&] { players.clear(); shown.Each([&](std::uint32_t a_player, std::uint32_t) { players.push_back(a_player); }); };
+	look();
+	CHECK(players.size() == 2);
+	other.sequence = 2;
+	other.base = 0;
+	REQUIRE(shown.Hear(other, now));
+	look();
+	REQUIRE(players.size() == 1);
+	CHECK(players[0] != 9);
+}
+
+namespace
+{
+	std::string PluginCodeOf(std::string_view a_file)
+	{
+		if (const auto root = SourceTree::Root()) {
+			for (auto& [file, code] : SourceTree::PluginCode(*root)) {
+				if (file == a_file) {
+					std::erase(code, '\r');
+					return code;
+				}
+			}
+		}
+		return {};
+	}
+
+	std::string Function(const std::string& a_code, std::string_view a_start, std::string_view a_end = "\n\t}\n")
+	{
+		const auto at = a_code.find(a_start);
+		return at == std::string::npos ? std::string{} : a_code.substr(at, a_code.find(a_end, at) - at);
+	}
+}
+
+// Our copies hang in the cells' 3D with bodies in the physics world: every way out of the world takes them off.
+TEST("vehicle: the copies come off before a save, a load and the session's end, after a load, at the exit, and as a player leaves")
+{
+	const auto session = PluginCodeOf("src/net/Session.cpp");
+	REQUIRE(!session.empty());
+	CHECK(Function(session, "void OnBeforeSaveOrLoad(bool a_load, std::string_view a_save)").find("VehicleModels::DropAll();") != std::string::npos);
+	CHECK(Function(session, "void OnGameLoaded(bool a_newGame)").find("VehicleModels::OnGameLoaded();") != std::string::npos);
+	CHECK(Function(session, "void OnDisconnected()", "\n\t\t}\n").find("VehicleModels::Release();") != std::string::npos);
+	const auto shutdown = Function(session, "void Shutdown()");
+	REQUIRE(shutdown.find("VehicleModels::AtExit();") != std::string::npos);
+	CHECK(shutdown.find("VehicleModels::AtExit();") < shutdown.find("client->Disconnect();"));
+	CHECK(session.find("VehicleModels::OnPlayerLeft(msg->playerId);") != std::string::npos);
+	REQUIRE(session.find("&DoVehicles,") != std::string::npos);
+	CHECK(session.find("&DoRemotePlayers,") < session.find("&DoVehicles,"));  // which has where their drivers are drawn
+}
+
+TEST("vehicle: the main menu and a player in no cell take the copies off too, and bodies leave the world before anything is let go")
+{
+	const auto code = PluginCodeOf("src/game/VehicleModels.cpp");
+	REQUIRE(!code.empty());
+	const auto frame = Function(code, "\n\tvoid Frame()");
+	const auto menu = frame.find("OpenMenus::MainMenuOpen() || UiMainMenuEntry::MainMenuThere()");
+	REQUIRE(menu != std::string::npos);
+	CHECK(menu < frame.find("Hud::LoadingScreenUp()"));  // or a loading screen on the way there would leave them
+	CHECK(frame.find("if (!here) {\n\t\t\tTakeAllOff(") != std::string::npos);
+	const auto off = Function(code, "void TakeOff(", "\n\t\t}\n");
+	CHECK(off.find("GoSoft(") < off.find("Unhang("));
+	const auto drop = Function(code, "\n\tvoid DropAll()");
+	CHECK(drop.find("TakeOff(vehicle);") < drop.find("parkedWorlds.push_back("));
+	CHECK(drop.find("FreeParked") == std::string::npos);  // it may run on the load's thread
+	CHECK(drop.find(".clear()") == std::string::npos);
+	// Nothing of it is ever a reference: the mod can't find it and no save holds it.
+	CHECK(code.find("PlaceObjectAtMe") == std::string::npos);
+	CHECK(code.find("CreateReference") == std::string::npos);
 }

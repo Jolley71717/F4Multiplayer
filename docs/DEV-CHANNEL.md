@@ -115,6 +115,11 @@ game's own code can:
   hung this run, the objects refused (the log's `PlacingPreview:` lines say why), and for each player the object, whether
   it hangs, where, its scale and its fade (0.5; 0.25 where it can't be put down). `fadesChanged` counts the times the engine
   had changed the fade we wrote a frame before. `ours` is the piece our player holds.
+- **A friend's vehicle** (DESIGN.md, a mod's vehicle that a player drives): `vehicles` says how many are shown here, the
+  models held, the copies made, how often bodies were put into the physics world and found gone from it (`adds lost`), and
+  for each player the vehicle they told of, whether its copy hangs, is solid and is hollow, its bodies and how many the world
+  holds, and where it is. The log's `VehicleModels:` lines have each model's load time and why one isn't shown. The cost is
+  `perf`'s `Vehicles`.
 - **Friends on the Pip-Boy's maps** (DESIGN.md, Map): `friendmap` says, for the world and the local map, how many
   markers the page has and how many were read, whether the fit came out (`used`, `worst` in pixels, `fallback` for a
   local map taken at its texture's size), its scale and offset, the page's marker scale, and the friends drawn; and
