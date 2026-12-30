@@ -200,6 +200,7 @@ namespace WorldSync
 		thread_local int applyingRemote = 0;
 		void OnBenchChanged(const RE::TESContainerChangedEvent& a_event);
 		void NoteScripted(const RE::TESContainerChangedEvent& a_event);
+		void NoteTaken(const RE::TESContainerChangedEvent& a_event);
 		bool CanApply();
 
 		// The crafting menus: each reads a settlement's workbench through its gather (Storage.h).
