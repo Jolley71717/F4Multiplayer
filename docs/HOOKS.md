@@ -80,7 +80,8 @@ file, which says what a launch there would (every 1.11 version in `GameVersions:
 Run it before a version is tried in a game.
 
 Without the last variable the same tests (`F4MPTests.exe "engine ids"`) check every version's file and say which IDs it
-lacks and which functions have another length there. Without the files they are skipped.
+lacks and which functions have another length there. Without the files they are skipped, so run them with the files after
+adding an ID: one that 1.10.980 and 1.10.984 have under another number needs a row in `EngineIds::FAMILY_IDS`.
 
 **Next-gen, 1.10.980 and 1.10.984, is only looked at.** The mod loads there, compares the code, writes the result to its
 log and stays off with a box. The functions are there under the same numbers and `EngineIds::FAMILY_IDS` has the other
