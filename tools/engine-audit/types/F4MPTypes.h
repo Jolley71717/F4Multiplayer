@@ -483,33 +483,25 @@ namespace RE
 	// The size: +568CB0 allocates 0xB0 bytes for it.
 	static_assert(sizeof(REFRSyncController_F4MP) == 0xB0);
 
-	// The event of a quest stage's entry run, script or not (its source +532C20, ID 2201862, fired by the item's Run
-	// +683860, ID 2208070; no RTTI name). Read by src/game/StoryNatives.cpp.
-	struct TESQuestStageItemRunEvent_F4MP
-	{
-		void*         callback;  // 00: the StageItemFinishedCallback (made by +682A80, ID 2208043) the entry's script takes along, saved with its stack
-		std::uint32_t quest;     // 08
-		std::uint16_t stage;     // 0C
-		std::uint8_t  item;      // 0E
-		std::byte     pad0F;     // 0F
-	};
-	static_assert(offsetof(TESQuestStageItemRunEvent_F4MP, quest) == 0x08);
-	static_assert(offsetof(TESQuestStageItemRunEvent_F4MP, stage) == 0x0C);
-	static_assert(offsetof(TESQuestStageItemRunEvent_F4MP, item) == 0x0E);
-	static_assert(sizeof(TESQuestStageItemRunEvent_F4MP) == 0x10);
+	// CommonLibF4 has both of these events, with the layouts src/game/StoryNatives.cpp reads them by, so there is no struct
+	// of ours: only what the game's code shows of them, and the offsets, asserted on CommonLibF4's own classes.
+	//
+	// TESQuestStageEvent (its source +532C20, ID 2201862): a quest stage's entry run, script or not, fired by the item's Run
+	// (+683860, ID 2208070). Its callback is the StageItemFinishedCallback (made by +682A80, ID 2208043) the entry's script
+	// takes along, saved with its stack.
+	static_assert(offsetof(TESQuestStageEvent, callback) == 0x00);
+	static_assert(offsetof(TESQuestStageEvent, questFormID) == 0x08);
+	static_assert(offsetof(TESQuestStageEvent, stageID) == 0x0C);
+	static_assert(offsetof(TESQuestStageEvent, itemID) == 0x0E);
+	static_assert(sizeof(TESQuestStageEvent) == 0x10);
 
 	// TESQuestStageItemDoneEvent (its source +532CF0, ID 2201863): the entry's script ended or was stopped, or it has none
-	// (then before the event above). CommonLibF4 doesn't have it. Read by src/game/StoryNatives.cpp.
-	struct TESQuestStageItemDoneEvent
-	{
-		std::uint32_t quest;  // 00
-		std::uint16_t stage;  // 04
-		std::uint8_t  item;   // 06
-		std::byte     pad07;  // 07
-	};
-	static_assert(offsetof(TESQuestStageItemDoneEvent, stage) == 0x04);
-	static_assert(offsetof(TESQuestStageItemDoneEvent, item) == 0x06);
+	// (then before the event above).
+	static_assert(offsetof(TESQuestStageItemDoneEvent, questFormID) == 0x00);
+	static_assert(offsetof(TESQuestStageItemDoneEvent, stageID) == 0x04);
+	static_assert(offsetof(TESQuestStageItemDoneEvent, itemID) == 0x06);
 	static_assert(sizeof(TESQuestStageItemDoneEvent) == 0x08);
+
 	// One reference of a location by its kind (BGSLocation::specialRefs, +80, whose element CommonLibF4 only names, and the list
 	// a reference alias's fill collects). Read by +67AD80 (ID 2207884). Plugin: src/game/PlacePickRules.h (PlaceRef).
 	struct SpecialRefData_F4MP
