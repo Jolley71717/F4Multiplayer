@@ -25,7 +25,7 @@ namespace SaveHistory
 		std::vector<RecordHistory::Record> held;             // by the co-save being written or read
 		bool                               sameOrder = false;  // the co-save read has the form IDs our game has now
 		std::optional<std::int64_t>        written;          // when the save being loaded was
-		std::uint64_t                      character = 0;    // whose history is
+		std::optional<std::uint64_t>       character;        // whose history is
 		RecordHistory                      history;
 
 		std::int64_t UnixNow() { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
@@ -51,12 +51,21 @@ namespace SaveHistory
 			return folder ? *folder / CharacterBinding::HistoryName(a_character, Config::Get().devChannel) : std::filesystem::path{};
 		}
 
-		// Under lock: our character's history is the one at hand. False: it has none.
+		std::string_view PlayerName()
+		{
+			const auto  player = RE::PlayerCharacter::GetSingleton();
+			const char* name = player ? player->GetDisplayFullName() : nullptr;
+			return name ? name : "";
+		}
+
+		// Under lock: our character's history is the one at hand. False: it has none. ID 0 is that of a character whose save was
+		// given a name by hand (the game reads the ID from the file's name), told apart by the player's name; and of every one
+		// from the main menu's console, who has no name.
 		bool Ours()
 		{
 			const auto saves = RE::BGSSaveLoadManager::GetSingleton();
 			const auto now = saves ? CharacterBinding::Character(saves->currentPlayerID) : 0;
-			if (now == 0) {
+			if (!saves || (now == 0 && PlayerName().empty())) {
 				return false;
 			}
 			if (now != character) {
@@ -84,9 +93,7 @@ namespace SaveHistory
 			if (!days) {
 				return std::nullopt;
 			}
-			const auto  player = RE::PlayerCharacter::GetSingleton();
-			const char* name = player ? player->GetDisplayFullName() : nullptr;
-			return RecordHistory::State{ a_time, RecordHistory::Who(name ? name : ""), *days, Plugins(), std::move(a_records) };
+			return RecordHistory::State{ a_time, RecordHistory::Who(PlayerName()), *days, Plugins(), std::move(a_records) };
 		}
 
 		// Under lock, with our character's history at hand.
@@ -95,7 +102,7 @@ namespace SaveHistory
 			if (!history.Note(std::move(a_state))) {
 				return;
 			}
-			if (const auto path = FileOf(character); path.empty() || !IniFile::WriteWhole(path, history.Save())) {
+			if (const auto path = FileOf(character.value_or(0)); path.empty() || !IniFile::WriteWhole(path, history.Save())) {
 				REX::WARN("SaveHistory: can't write the character's file: a save made without the mod won't know what it holds of the session's items");
 			}
 		}

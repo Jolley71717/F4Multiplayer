@@ -9,8 +9,8 @@
 #include <string_view>
 
 // Our co-save records of the items shared between players, kept outside the saves too (RecordHistory: why), one file for each
-// character in the folder of the sessions. main.cpp hands over the records as it writes and reads them. A character with ID 0 (coc
-// from the main menu) has none: every such character has that ID.
+// character in the folder of the sessions. main.cpp hands over the records as it writes and reads them. A character without a name and
+// with ID 0 (coc from the main menu) has none: every such character has that ID.
 namespace SaveHistory
 {
 	using ToOurs = std::function<std::optional<std::uint32_t>(std::uint32_t)>;

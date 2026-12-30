@@ -4493,8 +4493,8 @@ So players give each other items by dropping them, and the server decides who ha
   file per character beside the sessions (`F4Multiplayer.<ID>.saves`), with the save's time, the player's name, the game's days
   passed and the load order. A save loaded with the mod goes in at the time it was written. A loaded save with none of the
   records gets those of the last save before it whose player has the same name and whose world was not further on in days. With none
-  such it is read as before. Not covered: characters with ID 0 (coc from the main menu); an older save played on without the mod past
-  the day of a newer one; what the player moved in shared containers with the mod off, which the session can't know.
+  such it is read as before. Not covered: characters with ID 0 and no name (coc from the main menu); a save file
+  renamed to another ID; an older save played on without the mod past the day of a newer one; what the player moved in shared containers with the mod off, which the session can't know.
 - A weapon or armor put in a container tells the player once a session that friends won't see it there
   and to drop it near them instead (not for a put in a gift's place with the host's `bContainerGifts` on: see Giving
   through a container).
