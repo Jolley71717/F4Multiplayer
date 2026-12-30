@@ -152,19 +152,19 @@ namespace PartGuard
 			if (a_loss == Loss::kNothing) {
 				return Remedy::kNone;
 			}
-			const bool helped = !last || a_now - *last >= HELPED_AFTER;
-			last = a_now;
-			if (a_loss == Loss::kJoinAgain && std::exchange(joinedAgain, true)) {
-				return Remedy::kNone;
+			if (a_loss == Loss::kJoinAgain) {
+				return std::exchange(joinedAgain, true) ? Remedy::kNone : Remedy::kJoinAgain;
 			}
+			const bool helped = !last || a_now - *last >= HELPED_AFTER;
+			last = a_now;  // (these alone: a piece that fails again and again must not make the first of these leave)
 			joinedAgain = true;
-			return helped ? Remedy::kJoinAgain : a_loss == Loss::kMustHave ? Remedy::kLeave : Remedy::kNone;
+			return helped ? Remedy::kJoinAgain : Remedy::kLeave;
 		}
 
 		void NewSession() { *this = {}; }
 
 	private:
-		std::optional<Clock::time_point> last;
+		std::optional<Clock::time_point> last;  // of kMustHave
 		bool                             joinedAgain = false;
 	};
 }

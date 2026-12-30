@@ -108,6 +108,19 @@ TEST("part guard: a piece that can't be placed joins again once a session, and n
 	CHECK(losses.Lost(once, GUARD_START + 1h + 1s) == kJoinAgain);
 }
 
+TEST("part guard: a piece that keeps failing doesn't make the first loss of what must be had leave")
+{
+	using enum PartGuard::Remedy;
+	PartGuard::Losses losses;
+	CHECK(losses.Lost(PartGuard::Loss::kJoinAgain, GUARD_START) == kJoinAgain);
+	for (auto t = 10s; t <= 300s; t += 10s) {
+		CHECK(losses.Lost(PartGuard::Loss::kJoinAgain, GUARD_START + t) == kNone);
+	}
+	CHECK(losses.Lost(PartGuard::Loss::kMustHave, GUARD_START + 301s) == kJoinAgain);
+	CHECK(losses.Lost(PartGuard::Loss::kJoinAgain, GUARD_START + 302s) == kNone);
+	CHECK(losses.Lost(PartGuard::Loss::kMustHave, GUARD_START + 303s) == kLeave);
+}
+
 TEST("part guard: the next session starts afresh")
 {
 	PartGuard::Losses losses;
