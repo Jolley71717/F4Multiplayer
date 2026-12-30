@@ -264,6 +264,9 @@ namespace FormTranslate
 		// a loan's kit, and the copy there shows one piece fewer.
 		inline bool MapFrameKit(Context& a_ctx, Protocol::FrameKit& a_msg)
 		{
+			if (!a_ctx.Key(a_msg.spawnId)) {
+				return false;  // a frame of a plugin the other side lacks (a spawn id stays)
+			}
 			a_ctx.Entries(a_msg.kit, [&](Protocol::LentItem& a_item) {
 				return a_ctx.Key(a_item.base) && std::ranges::all_of(a_item.mods, [&](Protocol::ItemMod& a_mod) { return a_ctx.Key(a_mod.mod); });
 			});

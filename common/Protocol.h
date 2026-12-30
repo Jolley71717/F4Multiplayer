@@ -3829,10 +3829,12 @@ namespace Protocol
 	// kFrameKit names whose frame it is. The server keeps the latest kit with its spawn and tells it to a joiner after the
 	// spawn. Slots are numbered as a loan's (each once, below MAX_LENT_ITEMS) and mean nothing more here. Trailing bytes
 	// are let be, for fields a later version adds.
+	// 0.46.0: also of a frame a plugin placed, by its own id, from the game that runs it (its word alone, and only while it
+	// runs it). Every other game draws the pieces on its own reference and leaves what that holds alone (src/game/SuitBook.h).
 	struct FrameKit
 	{
 		std::uint32_t         playerId = 0;
-		std::uint32_t         spawnId = 0;
+		std::uint32_t         spawnId = 0;  // or the placed frame's reference
 		std::vector<LentItem> kit;
 
 		bool operator==(const FrameKit&) const = default;
@@ -11381,7 +11383,7 @@ namespace Protocol
 		msg.playerId = r.U32();
 		msg.spawnId = r.U32();
 		const auto count = r.U8();
-		if (!r.Ok() || count > MAX_LENT_ITEMS || !IsSpawnRef(msg.spawnId)) {
+		if (!r.Ok() || count > MAX_LENT_ITEMS || !(IsSpawnRef(msg.spawnId) || IsShareableRef(msg.spawnId))) {
 			return std::nullopt;
 		}
 		std::uint32_t slots = 0;

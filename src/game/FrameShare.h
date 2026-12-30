@@ -17,7 +17,8 @@
 // that frame there. A frame is furniture, not an actor (TESFurniture with the engine's power armor keyword), so it is
 // found by a walk of the loaded cells rather than among the actors, has no AI to turn off and nothing of its own to
 // mirror: it stands where it was left until somebody gets into it and walks off in it. Its pieces are its own game's
-// (the loot rules keep a frame's inventory per player: LootScope), so nothing of them is shared here.
+// (the loot rules keep a frame's inventory per player: LootScope), so nothing of them is shared here. What its owner's
+// holds is drawn on ours, and no more (SuitBook.h).
 // Which frames: the ones a plugin placed (the museum's suit in Concord), the same reference in every game. One made at
 // runtime (0xFF......) is another reference, or none, in the other games: it is shared as a runtime NPC is instead,
 // under a spawn id, and the others place a copy of it (SharesMade, below).
@@ -51,8 +52,8 @@ namespace FrameShare
 		                         // copy an older version's workshop sync made of a frame, not a suit of the player's own (Ghost)
 		bool  holdsItems = false;  // anything is in it
 		bool  lastUsed = false;  // the frame our player got out of last (PlayerCharacter::lastUsedPowerArmor)
-		bool  owned = false;     // it has an owner of its own (ExtraOwnership): the engine gives a frame its wearer's
-		                         // ownership as they get in, so one our player ever used has one, not only the last
+		bool  owned = false;     // it has an owner of its own (ExtraOwnership). The engine gives a frame its wearer's only as
+		                         // they get out where the cell is owned and the frame is not (+98B580): most have none (SuitBook.h)
 		Spot  at;                // where it stands here
 		// Outdoors, the grid of the cell the engine keeps it in (its parent cell: CellIndex): moved in place, a reference
 		// stays in that cell wherever it is put, and is drawn, unloaded and saved with it. None indoors, or not known.
@@ -163,8 +164,7 @@ namespace FrameShare
 	// the host's game shared it as a frame of its own, a second suit beside the friend's real one in every joiner's
 	// game, every session. Never one that holds anything (a player fitted it out, or it is their own suit an older
 	// version took over: deleting it would lose the pieces), one anyone is in, our player's own (worn, left last, or
-	// with an owner: the engine gives a frame its wearer's ownership as they get in, so one they ever used has one, and
-	// using it makes it theirs), one a quest holds, one the session placed, or one not loaded (deleting a reference
+	// with an owner), one a quest holds, one the session placed, or one not loaded (deleting a reference
 	// whose 3D is still coming crashes the loader; the walk finds loaded ones). A plain copy an older version left (no
 	// keyword: one of a friend's stand-in's or parked frame that a load kept) cannot be told from a frame the game
 	// made, and stays: the console removes those (disable, then markfordelete). Never one lent to a friend (a_lent:
@@ -188,8 +188,8 @@ namespace FrameShare
 	// good, its state sent as a pre-placed one's is (Due), and every other game places a copy of it where ours stands
 	// (SpawnBook::Theirs::DecideFrame). A friend's suit parked before we joined is told to us so, as the server tells a
 	// joiner every spawn shared so far.
-	// Shared: our player's own (got into, from the moment they begin to, or out of in this session, left last as it
-	// began, or had a piece put on by our player: NpcSync::OnPlayerPutInMade) wherever our world still
+	// Shared: our player's own (got into, from the moment they begin to, left last, or had a piece put on by our player,
+	// in this session or before it: ParkedSuits::Mine, NpcSync::OnPlayerPutInMade) wherever our world still
 	// has it, their suit parked at home while they roam; and, from the host's game, any standing loaded there (its world
 	// is the session's, as for a pre-placed frame: Offers). A joiner's game never shares a stranger's: each game makes
 	// its own frames at runtime (an encounter's, a script's), and a joiner's sent to the host would stand a second suit

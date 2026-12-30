@@ -930,8 +930,9 @@ void Server::Run()
 		bool                   granted = false;
 	};
 	std::unordered_map<std::uint32_t, Loan> loans;
-	// The pieces on each frame a game made and shares as a spawn (Protocol::FrameKit, 0.33.0), by spawn id: its owner's latest
-	// word, told to a joiner after the spawn. One whose spawn is gone is dropped as a joiner is welcomed and as a kit comes.
+	// The pieces on each frame a game made and shares as a spawn (Protocol::FrameKit, 0.33.0), by spawn id, and on each a
+	// plugin placed, by its own (0.46.0): its owner's latest word, told to a joiner after the spawns. One its teller runs no
+	// more is dropped as a joiner is welcomed and as a kit comes (forgetFrameKits).
 	// Not saved, as spawns are not.
 	std::unordered_map<std::uint32_t, Protocol::FrameKit> frameKits;
 	std::unordered_map<std::uint32_t, Protocol::NpcEquipment> npcEquipment;  // each run NPC's gear (and its own mods and frame), from its owner
@@ -2340,6 +2341,20 @@ void Server::Run()
 		}
 	};
 
+	// Whether the frame is that player's to tell of: a spawn of theirs, or a frame a plugin placed that their game runs.
+	const auto runsFrame = [&](std::uint32_t a_ref, std::uint32_t a_playerId) {
+		if (Protocol::IsSpawnRef(a_ref)) {
+			const auto spawn = spawns.find(a_ref);
+			return spawn != spawns.end() && spawn->second.playerId == a_playerId;
+		}
+		const auto owner = actorOwners.find(a_ref);
+		return owner != actorOwners.end() && owner->second.playerId == a_playerId;
+	};
+	// A kit lasts as long as the one who told it runs the frame: the next to run it tells its own.
+	const auto forgetFrameKits = [&] {
+		std::erase_if(frameKits, [&](const auto& a_entry) { return !runsFrame(a_entry.first, a_entry.second.playerId); });
+	};
+
 	// (An NPC nobody runs has no gear kept: its next runner reports its own.)
 	const auto releaseAll = [&](std::uint32_t a_playerId) {
 		forgetVendorWord(a_playerId);
@@ -3295,8 +3310,9 @@ void Server::Run()
 		for (const auto* spawn : held) {
 			send(a_player.key, Protocol::Encode(*spawn, Protocol::MessageType::kSpawned), true);
 		}
-		// ... and the pieces on the frames among them (0.33.0), after their spawns, so the newcomer's copies show the suits.
-		std::erase_if(frameKits, [&](const auto& a_entry) { return !spawns.contains(a_entry.first); });
+		// ... and the pieces on the frames among them (0.33.0), after their spawns, so the newcomer's copies show the suits,
+		// and on the frames a plugin placed (0.46.0).
+		forgetFrameKits();
 		for (const auto& [ref, kit] : frameKits) {
 			if (kit.playerId != a_player.id) {
 				send(a_player.key, Protocol::Encode(kit, Protocol::MessageType::kFrameKit), true);
@@ -6856,8 +6872,9 @@ void Server::Run()
 	};
 
 	// The pieces on a frame the player's game made and shares as a spawn (Protocol::FrameKit, 0.33.0, src/game/FrameKit.h).
-	// Only the spawn's owner's word counts. It is kept with the spawn, for a joiner, and passed on to the others, reliably.
-	// A kit for a spawn that is not theirs (one that ended a moment ago, or anyone else's) is dropped.
+	// Only the spawn's owner's word counts, and for a frame a plugin placed that of the one who runs it (0.46.0). It is kept
+	// while that lasts, for a joiner, and passed on to the others, reliably. A kit for a frame that is not theirs (one that
+	// ended a moment ago, or anyone else's) is dropped.
 	const auto handleFrameKit = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!allowEvent(a_player)) {
 			return;
@@ -6867,11 +6884,15 @@ void Server::Run()
 			return;
 		}
 		kit->playerId = a_player.id;
-		const auto spawn = spawns.find(kit->spawnId);
-		if (spawn == spawns.end() || spawn->second.playerId != a_player.id) {
+		forgetFrameKits();
+		if (!runsFrame(kit->spawnId, a_player.id)) {
 			return;
 		}
-		std::erase_if(frameKits, [&](const auto& a_entry) { return !spawns.contains(a_entry.first); });
+		// A player's game tells of its player's suits only: more than this is no game of ours.
+		if (!frameKits.contains(kit->spawnId) &&
+			std::ranges::count_if(frameKits, [&](const auto& a_entry) { return a_entry.second.playerId == a_player.id; }) >= static_cast<std::ptrdiff_t>(2 * Protocol::MAX_FRAME_SPAWNS_PER_PLAYER)) {
+			return;
+		}
 		frameKits[kit->spawnId] = *kit;
 		broadcast(Protocol::Encode(*kit, Protocol::MessageType::kFrameKit), true, a_player.key);
 	};

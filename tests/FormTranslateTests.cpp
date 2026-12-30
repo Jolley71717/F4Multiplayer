@@ -447,6 +447,17 @@ TEST("form translate: a station whose song or line the other side lacks still sa
 	CHECK((DecodeRadioState(*here) == RadioState{ .playerId = 3, .flags = RadioState::kOn, .source = SHARED }));
 }
 
+TEST("form translate: the pieces on a frame a plugin placed go under the session's id of it, and not at all where it is missing")
+{
+	const auto there = After(Encode(FrameKit{ 0, SHARED, { LentItem{ .slot = 0, .base = SHARED } } }, MT::kReportFrameKit), MISSING, Way::kToSession);
+	REQUIRE(there);
+	const auto sent = DecodeFrameKit(*there);
+	REQUIRE(sent);
+	CHECK(sent->spawnId == SESSION_SHARED);
+	CHECK(!After(Encode(FrameKit{ 0, MINE, {} }, MT::kReportFrameKit), MISSING, Way::kToSession));
+	CHECK(!After(Encode(FrameKit{ 3, THEIRS, {} }, MT::kFrameKit), MISSING, Way::kToLocal));
+}
+
 TEST("form translate: a piece on a shared frame whose base or mod the other side lacks is left out, the rest go")
 {
 	FrameKit kit{ 0, RUNTIME_REF, {} };

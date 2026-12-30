@@ -71,6 +71,7 @@
 #include "game/SaveGuard.h"
 #include "game/ResyncRecord.h"
 #include "game/Papyrus.h"
+#include "game/ParkedSuits.h"
 #include "game/Party.h"
 #include "game/ScriptDoors.h"
 #include "game/SharedGates.h"
@@ -1940,10 +1941,11 @@ namespace WorldSync
 				if (count <= 0 || count > Protocol::MAX_ITEM_COUNT) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
-				// Into a container our game made: maybe a piece on a power armor frame of ours, which then shows in friends'
-				// games with its pieces (NpcSync tells on the main thread).
-				if (a_event.oldContainerFormID == PLAYER_REF_ID && Protocol::IsSpawnRef(a_event.newContainerFormID)) {
+				// Into a container: maybe a piece on a power armor frame, which is our player's from then on and shows in friends'
+				// games with its pieces (both look at what it is on the main thread).
+				if (a_event.oldContainerFormID == PLAYER_REF_ID && a_event.newContainerFormID != 0) {
 					NpcSync::OnPlayerPutInMade(a_event.newContainerFormID);
+					ParkedSuits::OnPutIn(a_event.newContainerFormID);
 				}
 				// A plugin's reference, or one our game made at runtime that may be a container a player built (BuiltHolders:
 				// LootSync::Report keeps only those of the runtime ones, on the main thread).
