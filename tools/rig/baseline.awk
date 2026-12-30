@@ -23,8 +23,7 @@
 #
 # MODE=compare -v A=<base checks> -v B=<candidate checks> -v MA=<base metrics> -v MB=<candidate metrics> -v TOL=<baseline.tol>
 #              [-v A2=<base rerun checks> -v B2=<candidate rerun checks>] [-v MA2=<base rerun metrics> -v MB2=<candidate rerun metrics>]
-#              MA2/MB2 are used when both hold a metric: the gate re-runs only its INCONCLUSIVE steps, so a metric is compared
-#              with whichever run has it on both sides. A metric only one side of one run made is left out.
+#              Compare each run's own pair. A regression in either run blocks the gate, counted once per metric.
 # prints one line a check and a metric, <kind> TAB <plan step or "metric"> TAB <key> TAB <base> TAB <candidate> TAB <note>, then
 # "GATE: PASS|FAIL <n> regressions, <n> fixed, <n> inconclusive". Checks, base -> candidate (a missing side is "-"):
 #   PASS->FAIL, PASS->WARN, WARN->FAIL, missing->FAIL   REGRESSION
@@ -113,6 +112,19 @@ function cls(a, b) {
 	return "FIXED"   # FAIL -> PASS or WARN
 }
 function abs(v) { return v < 0 ? -v : v }
+function metricdiff(k, base, xa, xb, source, hasRerun,    a, d, allow, r, tol) {
+	if (hasRerun && !(base in tw)) return 0
+	a = xa + 0
+	if (!(base in tw)) { print "UNCHECKED", "metric", k, xa, xb, "no tolerance for " base " in the tolerance file"; return 1 }
+	d = (tw[base] == "down") ? a - xb : xb - a
+	allow = ta[base]; r = tr[base] * abs(a) / 100; if (r > allow) allow = r
+	if (hasRerun && d <= allow + 1e-9) return 0
+	tol = sprintf("tolerance %g (%g, or %g%% of %g)", allow, ta[base], tr[base], a) source
+	if (d > allow + 1e-9) { reg++; print "REGRESSION", "metric", k, xa, xb, sprintf("worse by %g, %s", d, tol) }
+	else if (-d > allow + 1e-9) print "IMPROVED", "metric", k, xa, xb, sprintf("better by %g, %s", -d, tol)
+	else print "SAME", "metric", k, xa, xb, sprintf("%s by %g, %s", (d > 0 ? "worse" : "better"), abs(d), tol)
+	return 1
+}
 MODE == "compare" { next }
 END {
 	if (MODE == "collect") {
@@ -152,21 +164,12 @@ END {
 	}
 	for (i = 1; i <= nm; i++) {
 		k = mord[i]; base = k; sub(/\[.*$/, "", base)
-		rr = (reM && (k in MVA2) && (k in MVB2))   # both sides measured this metric again, so its rerun values are the newest pair
-		xa = rr ? MVA2[k] : ((k in MVA) ? MVA[k] : "")
-		xb = rr ? MVB2[k] : ((k in MVB) ? MVB[k] : "")
-		if (xa == "" || xb == "") {   # no run measured it on both sides
-			if (rr || (!reM && !((k in MVA) || (k in MVB)))) continue # a metric only one side of a rerun made, or none at all: nothing to compare
-			print "MISSING", "metric", k, ((xa == "") ? "-" : xa), ((xb == "") ? "-" : xb), "on one side only"; continue
-		}
-		a = xa + 0; b = xb + 0
-		if (!(base in tw)) { print "UNCHECKED", "metric", k, xa, xb, "no tolerance for " base " in the tolerance file"; continue }
-		d = (tw[base] == "down") ? a - b : b - a   # how much worse the candidate is
-		allow = ta[base]; r = tr[base] * abs(a) / 100; if (r > allow) allow = r
-		tol = sprintf("tolerance %g (%g, or %g%% of %g)", allow, ta[base], tr[base], a)
-		if (d > allow + 1e-9) { reg++; print "REGRESSION", "metric", k, xa, xb, sprintf("worse by %g, %s%s", d, tol, rr ? ", from the rerun" : "") }
-		else if (-d > allow + 1e-9) print "IMPROVED", "metric", k, xa, xb, sprintf("better by %g, %s", -d, tol)
-		else print "SAME", "metric", k, xa, xb, sprintf("%s by %g, %s%s", (d > 0 ? "worse" : "better"), abs(d), tol, rr ? ", from the rerun" : "")
+		first = (k in MVA) && (k in MVB)
+		rr = reM && (k in MVA2) && (k in MVB2)
+		# Keep the first failure. Otherwise report the newest complete pair, never a mix of runs.
+		if (first && metricdiff(k, base, MVA[k], MVB[k], rr ? ", from the first run" : "", rr)) continue
+		if (rr) metricdiff(k, base, MVA2[k], MVB2[k], ", from the rerun", 0)
+		else print "MISSING", "metric", k, ((k in MVA) ? MVA[k] : "-"), ((k in MVB) ? MVB[k] : "-"), "on one side only"
 	}
 	why = ""; v = "PASS"
 	if (reg > 0) v = "FAIL"

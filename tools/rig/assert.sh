@@ -1381,6 +1381,23 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "$1" = selftest ]; then
 	t "baseline: a build against itself, 1 inconclusive of 1 allowed" "$(bl_compare "$A" "$A" | tail -1)" "GATE: PASS 0 regressions, 0 fixed, 1 inconclusive"
 	X=$bl/x; Y=$bl/y; bl_side_mk "$X" "$(bl_rows x 'PASS|s|p1|x' 'PASS|s|p2|x' 'PASS|s|p3|x')" "s${T}60"; bl_side_mk "$Y" "$(bl_rows x 'RIG|s|p1|x' 'RIG|s|p2|x' 'PASS|s|p3|x')" "s${T}60"
 	t "baseline: more inconclusive than allowed" "$(bl_compare "$X" "$Y" | tail -1)" "GATE: FAIL 0 regressions, 0 fixed, 2 inconclusive (more than the 1 inconclusive allowed: too little was compared)"
+	# The rerun clears the inconclusive checks. Only the first run's counter should block the gate.
+	for side in "$X" "$Y"; do
+		bl_side_mk "$side/rerun" "$(bl_rows x 'PASS|s|p1|x' 'PASS|s|p2|x')" "s${T}60"
+		printf '%s\n' 'COUNTER host snapBacks 1' > "$side/rerun/run/run-final-121000.txt"
+	done
+	printf '%s\n' 'COUNTER host snapBacks 1' > "$X/run/run-final-120000.txt"
+	printf '%s\n' 'COUNTER host snapBacks 9' > "$Y/run/run-final-120000.txt"
+	bl_compare "$X" "$Y" > "$bl/first-bad.tsv"
+	t "baseline: a good rerun keeps the first run's regression and values" \
+		"$(awk -F'\t' '$3 == "snapBacks[host]" { print $1, $4, $5 }' "$bl/first-bad.tsv")" "REGRESSION 1 9"
+	t "baseline: a good rerun cannot clear a bad first run" "$(tail -1 "$bl/first-bad.tsv")" "GATE: FAIL 1 regressions, 0 fixed, 0 inconclusive"
+	printf '%s\n' 'COUNTER host snapBacks 8' > "$Y/rerun/run/run-final-121000.txt"
+	t "baseline: the same metric failing twice counts once" "$(bl_compare "$X" "$Y" | tail -1)" "GATE: FAIL 1 regressions, 0 fixed, 0 inconclusive"
+	printf '%s\n' 'COUNTER host snapBacks 1' > "$Y/run/run-final-120000.txt"
+	printf '%s\n' 'COUNTER host snapBacks 1' > "$Y/rerun/run/run-final-121000.txt"
+	t "baseline: two good runs pass after the rerun resolves the checks" "$(bl_compare "$X" "$Y" | tail -1)" "GATE: PASS 0 regressions, 0 fixed, 0 inconclusive"
+	X=$bl/empty-base; Y=$bl/empty-cand
 	bl_side_mk "$Y" "$(bl_rows x 'RIG|s|p1|x')" "s${T}60"; bl_side_mk "$X" "$(bl_rows x 'PASS|s|p1|x')" "s${T}60"; BL_TOL0=$BL_TOL; BL_TOL=$bl/none.tol; : > "$BL_TOL"
 	t "baseline: nothing compared" "$(bl_compare "$X" "$Y" | tail -1)" "GATE: FAIL 0 regressions, 0 fixed, 1 inconclusive (no check was made on both sides: nothing was compared)"
 	BL_TOL=$BL_TOL0
