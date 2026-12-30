@@ -169,8 +169,21 @@ TEST("vehicle: another one replaces it, a chair does not, and a new session or a
 	CHECK(said.word->sequence > truck.back().sequence);
 
 	REQUIRE(Drive(sender, now, 100.0f).size() >= 1);
-	sender.Forget();
+	// In a session again, the one they left standing is said afresh; one that went meanwhile is no news there.
+	REQUIRE(Run(sender, std::nullopt, LEFT_AT(100.0f), now, 100ms).size() == 1);
 	CHECK(!sender.Frame(std::nullopt, LEFT_AT(100.0f), now).word);
+	const auto before = sender.Frame(std::nullopt, LEFT_AT(100.0f), now += 2s).word;
+	REQUIRE(before);
+	sender.Forget();
+	said = sender.Frame(std::nullopt, LEFT_AT(100.0f), now);
+	REQUIRE(said.word);
+	CHECK(said.word->base == CAR);
+	CHECK(!said.word->driving);
+	CHECK(said.word->position[0] == 100.0f);
+	CHECK(said.word->sequence > before->sequence);
+	sender.Forget();
+	CHECK(Run(sender, std::nullopt, GONE, now, 5s).empty());
+	CHECK(Run(sender, std::nullopt, LEFT_AT(100.0f), now, 5s).empty());
 
 	// The save has the chair they sit in elsewhere: it didn't travel there.
 	Sender loaded;
@@ -197,30 +210,30 @@ TEST("vehicle: a friend's is shown with them as they are drawn, then where they 
 {
 	Shown shown;
 	Time  now{ 1h };
-	CHECK(!shown.Now(1, DrawnAt(0.0f), now));  // which one it is hasn't come yet
+	CHECK(!shown.Now(1, DrawnAt(0.0f), false, now));  // which one it is hasn't come yet
 	REQUIRE(shown.Hear(Driving(1), now));
-	CHECK(!shown.Now(1, std::nullopt, now));  // ... nor where
-	CHECK(!shown.Now(1, DrawnAt(0.0f, false), now));
-	auto view = shown.Now(1, DrawnAt(100.0f), now);
+	CHECK(!shown.Now(1, std::nullopt, false, now));  // ... nor where
+	CHECK(!shown.Now(1, DrawnAt(0.0f, false), false, now));
+	auto view = shown.Now(1, DrawnAt(100.0f), false, now);
 	REQUIRE(view);
 	CHECK(view->base == CAR);
 	CHECK(view->driving);
 	CHECK((view->place.pose.position == std::array{ 110.0f, 0.0f, -5.0f }));
 	CHECK(view->place.pose.rotation[2] == 1.0f);
-	CHECK(!shown.Now(2, DrawnAt(100.0f), now));  // it is player 1's
+	CHECK(!shown.Now(2, DrawnAt(100.0f), false, now));  // it is player 1's
 
 	// The word that they got out comes before the last of the drive is drawn.
 	REQUIRE(shown.Hear(Parked(2, 300.0f), now));
-	CHECK(shown.Now(1, DrawnAt(200.0f), now)->place.pose.position[0] == 210.0f);
-	view = shown.Now(1, DrawnAt(290.0f, false), now);
+	CHECK(shown.Now(1, DrawnAt(200.0f), false, now)->place.pose.position[0] == 210.0f);
+	view = shown.Now(1, DrawnAt(290.0f, false), false, now);
 	REQUIRE(view);
 	CHECK(!view->driving);
 	CHECK(view->place.pose.position[0] == 300.0f);
-	CHECK(shown.Now(1, std::nullopt, now)->place.pose.position[0] == 300.0f);  // they may be anywhere
+	CHECK(shown.Now(1, std::nullopt, false, now)->place.pose.position[0] == 300.0f);  // they may be anywhere
 
 	CHECK(!shown.Hear(Driving(1), now));  // an old word
 	REQUIRE(shown.Hear({ .playerId = 1, .sequence = 3 }, now));
-	CHECK(!shown.Now(1, DrawnAt(290.0f), now));
+	CHECK(!shown.Now(1, DrawnAt(290.0f), false, now));
 }
 
 TEST("vehicle: a friend's goes after five seconds without a word, stays put without states, and is another's at once")
@@ -228,20 +241,35 @@ TEST("vehicle: a friend's goes after five seconds without a word, stays put with
 	Shown shown;
 	Time  now{ 1h };
 	REQUIRE(shown.Hear(Driving(9), now));
-	REQUIRE(shown.Now(1, DrawnAt(100.0f), now));
-	CHECK(shown.Now(1, DrawnAt(100.0f, false), now)->place.pose.position[0] == 110.0f);
-	CHECK(shown.Now(1, std::nullopt, now + 4999ms));
-	CHECK(!shown.Now(1, DrawnAt(100.0f), now + 5s));
+	REQUIRE(shown.Now(1, DrawnAt(100.0f), false, now));
+	CHECK(shown.Now(1, DrawnAt(100.0f, false), false, now)->place.pose.position[0] == 110.0f);
+	CHECK(shown.Now(1, std::nullopt, false, now + 4999ms));
+	CHECK(!shown.Now(1, DrawnAt(100.0f), false, now + 5s));
 	REQUIRE(shown.Hear(Driving(1), now + 5s));  // their game started again
 
 	REQUIRE(shown.Hear(Driving(2, TRUCK), now + 5s));
-	CHECK(!shown.Now(1, std::nullopt, now + 5s));  // not the truck where the car was
-	CHECK(shown.Now(1, DrawnAt(0.0f), now + 5s)->base == TRUCK);
+	CHECK(!shown.Now(1, std::nullopt, false, now + 5s));  // not the truck where the car was
+	CHECK(shown.Now(1, DrawnAt(0.0f), false, now + 5s)->base == TRUCK);
 	shown.Left(1);
-	CHECK(!shown.Now(1, DrawnAt(0.0f), now + 5s));
+	CHECK(!shown.Now(1, DrawnAt(0.0f), false, now + 5s));
 	REQUIRE(shown.Hear(Driving(1), now + 5s));
 	shown.Clear();
-	CHECK(!shown.Now(1, DrawnAt(0.0f), now + 5s));
+	CHECK(!shown.Now(1, DrawnAt(0.0f), false, now + 5s));
+}
+
+TEST("vehicle: a friend's stands while their game loads, however long, and goes five seconds after if it says nothing")
+{
+	Shown shown;
+	Time  now{ 1h };
+	REQUIRE(shown.Hear(Parked(1, 300.0f), now));
+	CHECK(shown.Now(1, std::nullopt, false, now += 3s));
+	for (int i = 0; i < 50; ++i) {
+		CHECK(shown.Now(1, std::nullopt, true, now += 1s));
+	}
+	CHECK(shown.Now(1, std::nullopt, false, now + 4999ms));
+	CHECK(!shown.Now(1, std::nullopt, false, now + 5s));
+	CHECK(!shown.Now(1, std::nullopt, true, now + 5s));  // gone before a load, it doesn't come back with one
+	CHECK(shown.Hear(Parked(1, 300.0f), now));  // and a game that started again is heard
 }
 
 TEST("vehicle: it is solid only once nobody is inside it, and lets out whoever is")
@@ -420,6 +448,24 @@ TEST("vehicle: the server passes it on as the sender's, keeps the newest for who
 	f.Advance(5s);
 	REQUIRE(f.Join(5, Fixture::MakeHello("Erin")));
 	CHECK(Heard(f, 5).empty());
+	f.fake->Drop(5);
+
+	// ... but one whose driver's game loads is: it says nothing until that is over.
+	const auto load = [&] { f.fake->Deliver(1, Protocol::Encode(Protocol::Loading{ .lastSequence = 100 }, MT::kReportLoading)); };
+	load();  // not one that went quiet before
+	REQUIRE(f.Join(6, Fixture::MakeHello("Frank")));
+	CHECK(Heard(f, 6).empty());
+	f.fake->Drop(6);
+	say(Driving(7));
+	load();
+	REQUIRE(f.fake->Settle());
+	f.Advance(30s);
+	REQUIRE(f.Join(7, Fixture::MakeHello("Grace")));
+	CHECK(Heard(f, 7).size() == 1);
+	f.fake->Drop(7);
+	f.Advance(31s);
+	REQUIRE(f.Join(8, Fixture::MakeHello("Heidi")));
+	CHECK(Heard(f, 8).empty());
 }
 
 TEST("vehicle: one of a player who left is told to nobody, a flood is cut, and one not in yet says nothing")
