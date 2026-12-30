@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/SavedIds.h"
 #include "game/StorageView.h"
 
 #include <algorithm>
@@ -9,6 +10,7 @@
 #include <cstring>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 // Storage's co-save record ('STOR'): how the save's world stands with a friend's storage (StorageView::Side). Kept free of
@@ -176,5 +178,22 @@ namespace StorageRecord
 			return std::nullopt;
 		}
 		return record;
+	}
+
+	// The record's containers and items as this game's IDs, one with a plugin that is gone left out (nothing here is moved
+	// for it, and the server's changes that name it don't reach this game either). How many were left out.
+	inline std::size_t ToOurs(Record& a_record, const SavedIds::ToOurs& a_toOurs)
+	{
+		const auto take = [&](auto& a_stack) { return SavedIds::Take(a_stack.container, a_toOurs) && SavedIds::Take(a_stack.item, a_toOurs); };
+		auto       out = SavedIds::TakeEach(a_record.unanswered, take) + SavedIds::TakeEach(a_record.pile.onWay, take);
+		decltype(a_record.pile.balances) balances;
+		for (const auto& [saved, balance] : a_record.pile.balances) {
+			auto key = saved;
+			if (!SavedIds::Take(key.first, a_toOurs) || !SavedIds::Take(key.second, a_toOurs) || !balances.emplace(key, balance).second) {
+				++out;
+			}
+		}
+		a_record.pile.balances = std::move(balances);
+		return out;
 	}
 }

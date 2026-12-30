@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 
+#include "game/SavedIds.h"
 #include "game/StorageView.h"
 
 #include <cstdint>
@@ -90,7 +91,7 @@ namespace Storage
 		std::vector<std::uint8_t> bytes;
 	};
 	[[nodiscard]] SavedRecord SaveRecord();
-	void                      LoadRecord(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes);
+	void                      LoadRecord(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const SavedIds::ToOurs& a_toOurs);
 	void                      RevertRecord();
 
 	// Every frame while welcomed: unanswered moves time out, and the host's game lists what it has loaded.

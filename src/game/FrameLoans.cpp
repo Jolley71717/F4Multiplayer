@@ -2362,9 +2362,14 @@ namespace FrameLoans
 		return recordAtSave ? FrameLoan::Encode(*recordAtSave) : std::vector<std::uint8_t>{};
 	}
 
-	void LoadRecord(const std::vector<std::uint8_t>& a_bytes, std::uint32_t a_version)
+	void LoadRecord(const std::vector<std::uint8_t>& a_bytes, std::uint32_t a_version, const SavedIds::ToOurs& a_toOurs)
 	{
 		auto record = FrameLoan::Decode(a_bytes, a_version);
+		if (record) {
+			if (const auto gone = FrameLoan::ToOurs(*record, a_toOurs); gone != 0) {
+				REX::INFO("FrameLoans: {} lent items of the save's record are of a mod that is gone; left out", gone);
+			}
+		}
 		std::scoped_lock l{ recordLock };
 		recordLoaded = std::move(record);
 	}

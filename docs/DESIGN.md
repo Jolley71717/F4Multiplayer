@@ -4770,6 +4770,8 @@ safely. Container changes can't (that would duplicate items), so:
 - each session has a random ID, and container changes are numbered in session order;
 - each player tracks which numbers its world contains (`containerNext`, plus the changes still waiting
   for their container to load) and stores that in the save's F4SE co-save (record `CONT`, v1);
+- a co-save record's form IDs are read back through F4SE's `ResolveFormID` (`src/game/SavedIds.h`), so a mod added, removed
+  or moved since the save never makes one name another item; what a removed mod had is left out;
 - Hello and RequestWorldState say what the world has, and the server sends only the rest.
 
 The receiving end is `ContainerLedger` (src/game/ContainerLedger.h, game-free and tested). Changes are

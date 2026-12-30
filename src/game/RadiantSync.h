@@ -3,6 +3,7 @@
 #include "Protocol.h"
 #include "StoryWire.h"
 #include "game/RadiantRules.h"
+#include "game/SavedIds.h"
 
 #include <chrono>
 #include <optional>
@@ -176,7 +177,7 @@ namespace RadiantSync
 	// The co-save's record of the runs (RadiantRules::Saved): written with each save, read back with it (on the save's or
 	// load's thread, frames held out), and taken by the Rebaseline after the load. Empty: none to write.
 	std::vector<std::uint8_t> SaveRecord();
-	void                      LoadRecord(std::span<const std::uint8_t> a_bytes);
+	void                      LoadRecord(std::span<const std::uint8_t> a_bytes, const SavedIds::ToOurs& a_toOurs);
 	void                      RevertRecord();
 
 	// For the developer's commands: a quest's aliases, their fill definitions and fills here.

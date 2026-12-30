@@ -1,5 +1,7 @@
 #pragma once
 
+#include "game/SavedIds.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
@@ -171,6 +173,12 @@ namespace FriendFrame
 			out.push_back({ word(at), word(at + 4), word(at + 8) });
 		}
 		return out;
+	}
+
+	// The copies' bases as this game's IDs, a copy of a frame whose plugin is gone left out: the load took it.
+	inline void ToOurs(std::vector<KeptCopy>& a_copies, const SavedIds::ToOurs& a_toOurs)
+	{
+		SavedIds::TakeEach(a_copies, [&](KeptCopy& a_copy) { return SavedIds::Take(a_copy.base, a_toOurs); });
 	}
 
 	// A copy kept through a save is waited on again once that save is loaded, when the form under its id is still the same

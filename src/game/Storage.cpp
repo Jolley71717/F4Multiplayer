@@ -1361,10 +1361,13 @@ namespace Storage
 		return record.Empty() ? SavedRecord{} : SavedRecord{ StorageRecord::VersionFor(record), StorageRecord::Encode(record) };
 	}
 
-	void LoadRecord(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes)
+	void LoadRecord(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const SavedIds::ToOurs& a_toOurs)
 	{
 		loaded = {};
 		if (auto record = StorageRecord::Decode(a_version, a_bytes)) {
+			if (const auto gone = StorageRecord::ToOurs(*record, a_toOurs); gone != 0) {
+				REX::INFO("Storage: {} entries of the save's record name a mod that is gone; left out", gone);
+			}
 			loaded = std::move(*record);
 		} else {
 			REX::WARN("Storage: ignoring an unreadable record of our unanswered moves");

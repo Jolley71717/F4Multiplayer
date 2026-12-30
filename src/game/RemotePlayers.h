@@ -5,6 +5,7 @@
 #include "game/Equipment.h"
 #include "game/NetSim.h"
 #include "game/RemoteEdits.h"
+#include "game/SavedIds.h"
 #include "game/ShotAim.h"
 
 #include "Protocol.h"
@@ -192,7 +193,7 @@ namespace RemotePlayers
 	void BeforeSave();
 	// The co-save's record of them: written with each save, read back with that save alone (cleared by any load or new game).
 	[[nodiscard]] std::vector<std::uint8_t> SaveRecord();
-	void LoadRecord(const std::vector<std::uint8_t>& a_bytes);
+	void LoadRecord(const std::vector<std::uint8_t>& a_bytes, const SavedIds::ToOurs& a_toOurs);
 	void RevertRecord();
 	// As a load comes (after DespawnAll): who was being sent out of a copy, and the copies just got out of, are forgotten
 	// (their ids name the loaded game's forms), and a send-out call still queued in the VM is not to take effect after it.

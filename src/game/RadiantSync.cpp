@@ -4270,11 +4270,13 @@ namespace RadiantSync
 		return out.shared.empty() && out.finished.empty() && out.intros.empty() ? std::vector<std::uint8_t>{} : RadiantRules::Encode(out);
 	}
 
-	void LoadRecord(std::span<const std::uint8_t> a_bytes)
+	void LoadRecord(std::span<const std::uint8_t> a_bytes, const SavedIds::ToOurs& a_toOurs)
 	{
 		auto saved = RadiantRules::Decode(a_bytes);
 		if (!saved) {
 			REX::WARN("RadiantSync: ignoring an unreadable record of radiant runs");
+		} else if (const auto gone = RadiantRules::ToOurs(*saved, a_toOurs); gone != 0) {
+			REX::INFO("RadiantSync: {} quests of the save's record are of a mod that is gone; left out", gone);
 		}
 		std::scoped_lock l{ loadLock };
 		loaded = std::move(saved);
