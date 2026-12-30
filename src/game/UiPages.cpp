@@ -1295,6 +1295,12 @@ namespace UiPages
 										   ShowMain();
 									   } });
 				}
+				if (const auto own = Gifts::Own(); own != 0) {
+					entries.push_back({ Text::Format("menu.gifts_home", { { "n", own } }), [] {
+										   Gifts::TakeHome();
+										   ShowMain();
+									   } });
+				}
 			}
 			entries.push_back({ Text::Get("menu.settings"), [] { ShowSettings(0); } });
 			if (inPanel) {
