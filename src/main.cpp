@@ -46,6 +46,7 @@
 #include "game/FrameStats.h"
 #include "game/PatrolSleep.h"
 #include "game/PlacePick.h"
+#include "game/PartGuard.h"
 #include "game/Perf.h"
 #include "game/UiPages.h"
 #include "game/MenuWatch.h"
@@ -933,6 +934,24 @@ namespace
 	std::atomic<std::chrono::steady_clock::time_point> workedAt{};      // a frame's game work ran (RunFrame)
 	std::atomic<FrameWatch::Outcome>                   lastOutcome{ FrameWatch::Outcome::kNone };
 
+	// One part of the frame under a guard of its own, timed as a_name (a string literal): one that throws is logged, and the
+	// parts after it still run. Each call has a watch of its own, as each lambda has a type of its own.
+	template <class Work>
+	void RunPart(const char* a_name, Work a_work)
+	{
+		static const Perf::Part part = Perf::Named(a_name);
+		static PartGuard::Watch watch;
+		PartGuard::Run(
+			watch, std::chrono::steady_clock::now(),
+			[&] {
+				const Perf::Scope timed{ part };
+				a_work();
+			},
+			[&](std::string_view a_what, std::uint32_t a_failures) {
+				REX::ERROR("Frame: {} failed ({} so far); the other parts go on: {}", a_name, a_failures, a_what);
+			});
+	}
+
 	// The game's work for one frame. Returns how it ended, for the frame watch.
 	FrameWatch::Outcome RunFrame(bool a_onMain)
 	{
@@ -970,57 +989,33 @@ namespace
 			work.swap(posted);
 		}
 		for (auto& fn : work) {
-			PERF_SCOPE("Posted");
-			fn();
+			RunPart("Posted", [&] { fn(); });  // each on its own: one that throws leaves the others' work to do
 		}
 		const auto now = std::chrono::steady_clock::now();
 		FrameStats::Global().Frame(now);
 		if (gameDataReady) {
-			GameClock::Frame();  // the world's time this frame, for the sync work below (CopyWatch, WeaponFire)
-			{
-				PERF_SCOPE("DevCommands");
-				DevCommands::Frame();
-			}
-			Session::Frame();  // its parts are timed inside it
-			{
-				PERF_SCOPE("Background");
-				RunInBackground();
-				if (a_onMain) {
+			RunPart("GameClock", [] { GameClock::Frame(); });  // the world's time this frame, for the sync work below (CopyWatch, WeaponFire)
+			RunPart("DevCommands", [] { DevCommands::Frame(); });
+			RunPart("Session", [] { Session::Frame(); });  // its parts are guarded and timed inside it
+			RunPart("Background", [] { RunInBackground(); });
+			if (a_onMain) {
+				RunPart("Input", [] {
 					GateInput();
 					SyncAnimMark::Frame();  // a game that starts with the player marked as in a synced animation gets no input
 					MemoryLounger::Frame();  // a press on a memory's lounger that took the controls and never seated the player
 					BenchWatch::Frame();  // an E at a crafting bench, until its menu opens or what ended the way in is said (GitHub #816)
-				}
+				});
+				RunPart("UiDevHud", [] { UiDevHud::Frame(); });
+				RunPart("UiTalkHud", [] { UiTalkHud::Frame(); });
+				RunPart("UiPingHud", [] { UiPingHud::Frame(); });
 			}
-			if (a_onMain) {
-				PERF_SCOPE("UiDevHud");
-				UiDevHud::Frame();
-			}
-			if (a_onMain) {
-				PERF_SCOPE("UiTalkHud");
-				UiTalkHud::Frame();
-			}
-			if (a_onMain) {
-				PERF_SCOPE("UiPingHud");
-				UiPingHud::Frame();
-			}
-			{
-				PERF_SCOPE("RealTime");
-				RealTime::Frame(InSession());
-			}
-			{
-				PERF_SCOPE("HavokGuard");
-				HavokGuard::Frame();
-			}
-			{
-				PERF_SCOPE("QuestWatch");
-				QuestWatch::Frame();  // the actors of a few quests, logged as they go missing or come back (GitHub #865)
-			}
-			EngineTrace::Frame();  // the engine trace's line while it records, and its players filter's list (dev and rig only)
-			InertShots::Frame();  // inert shots that are stale or in a cell no longer attached are ended
-			PERF_SCOPE("Menu");
-			UiPages::Frame();  // after Session: a button's action sees this frame's connection state
-			BugReport::Frame();  // once, after start-up: an earlier launch's crash or hang that has no bug report yet
+			RunPart("RealTime", [] { RealTime::Frame(InSession()); });
+			RunPart("HavokGuard", [] { HavokGuard::Frame(); });
+			RunPart("QuestWatch", [] { QuestWatch::Frame(); });  // the actors of a few quests, logged as they go missing or come back (GitHub #865)
+			RunPart("EngineTrace", [] { EngineTrace::Frame(); });  // the engine trace's line while it records, and its players filter's list (dev and rig only)
+			RunPart("InertShots", [] { InertShots::Frame(); });  // inert shots that are stale or in a cell no longer attached are ended
+			RunPart("Menu", [] { UiPages::Frame(); });  // after Session: a button's action sees this frame's connection state
+			RunPart("BugReport", [] { BugReport::Frame(); });  // once, after start-up: an earlier launch's crash or hang that has no bug report yet
 		}
 		return FrameWatch::Outcome::kWorked;
 	}
