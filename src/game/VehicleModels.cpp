@@ -83,6 +83,7 @@ namespace VehicleModels
 			VehicleRules::Hips    hips;  // the stand-in's own, in the pose it plays
 			VehicleRules::Shift   shift;
 			Clock::time_point     lookedAt{};
+			std::uint32_t         through = 0;  // the stand-in whose collision we took off (NoCollision); 0: none
 		};
 		std::map<std::uint32_t, Driver>  drivers;  // by player
 		// Let go of by DropAll, which may run off the main thread, where nothing of the engine's is freed: the next Frame or
@@ -460,6 +461,18 @@ namespace VehicleModels
 			return out;
 		}
 
+		// The game's own switch for one reference's collision (the console's tcl on it: +4F4300, ID 2200734; asked by +4F4340, ID
+		// 2200735): a bit of what it has while loaded, never saved. The movement step (+CAB070, ID 2230460) then puts the actor
+		// where its step says and leaves out Actor_Move, which ends by putting it where its character controller stands.
+		constexpr std::uint16_t NO_COLLISION = 0x800;
+
+		void NoCollision(RE::Actor& a_figure, bool a_on)
+		{
+			if (const auto loaded = a_figure.loadedData) {
+				loaded->flags = static_cast<std::uint16_t>(a_on ? loaded->flags | NO_COLLISION : loaded->flags & ~NO_COLLISION);
+			}
+		}
+
 		// The driver's stand-in sits in it, or gets up. a_shown: they drive, and their vehicle is drawn here.
 		void Seat(std::uint32_t a_player, const RemotePlayers::Driver& a_driver, bool a_shown, Clock::time_point a_now)
 		{
@@ -504,6 +517,16 @@ namespace VehicleModels
 				break;
 			case VehicleRules::Sitting::Do::kNothing:
 				break;
+			}
+			// Seated, its feet are in the car's floor or under the road, and its character controller was pushed up from there while we
+			// put it back down: it hopped 7 to 13 units on the seat. Set each frame, as a new 3D starts without it; taken off the frame
+			// it gets up.
+			if (figure && sitting.Sits()) {
+				NoCollision(*figure, true);
+				it->second.through = figure->GetFormID();
+			} else if (figure && it->second.through == figure->GetFormID()) {
+				NoCollision(*figure, false);
+				it->second.through = 0;
 			}
 			if (!a_shown && (sitting.Idle() || !figure)) {
 				drivers.erase(it);
