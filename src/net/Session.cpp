@@ -2952,7 +2952,7 @@ namespace Session
 			}
 		}
 
-		void DoWeapons(Clock::time_point now)
+		void DoWeapons(Clock::time_point)
 		{
 			// Shots: ours and those of NPCs we run. Unreliable: a late shot is worse than a lost one. Each
 			// carries the shooter's gun sound, which others' copies of the gun can't pick (no mods), and for the same reason
