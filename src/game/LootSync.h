@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -30,12 +31,14 @@ namespace LootSync
 {
 	using Clock = ContainerLedger::Clock;
 
-	// An item the player moved between their inventory and a container or an NPC.
+	// An item the player moved between their inventory and a container or an NPC, or one somebody else in our game took
+	// from there (taker).
 	struct Move
 	{
 		std::uint32_t holder = 0;
 		std::uint32_t item = 0;   // base form
 		std::int32_t  count = 0;  // < 0: taken from the holder
+		std::uint32_t taker = 0;  // 0: our player's move; else who has it now (only our companion's take is the session's: World::OurCompanion)
 	};
 
 	// One stack a holder has, as the game reads it.
@@ -172,6 +175,8 @@ namespace LootSync
 		// applied, takes, puts and emptyings alike, so what a player puts there can't be had twice. Shared storage and the
 		// containers players built sync as before: players put things there for each other. Off, by default.
 		virtual bool                         PerPlayerLoot() { return false; }
+		// Whether a Move's taker is our player's companion, run by our game (CompanionRules::TakesForUs). None, by default.
+		virtual bool                         OurCompanion(std::uint32_t) { return false; }
 	};
 
 	// With the session's per-player loot on (World::PerPlayerLoot), whether a_holder is each player's own: the one judge both
@@ -259,7 +264,8 @@ namespace LootSync
 		{
 			std::array<std::uint32_t, LootScope::SCOPES> keptSent{};     // the player's moves kept in this game, by scope
 			std::array<std::uint32_t, LootScope::SCOPES> keptApplied{};  // other players' changes left out here, by scope
-			std::uint32_t sent = 0;            // the player's moves reported
+			std::uint32_t sent = 0;            // the player's moves reported (their companion's takes too)
+			std::uint32_t companionSent = 0;   // ...of those, their companion's takes
 			std::uint32_t pendingDropped = 0;  // waiting changes given up (a living NPC that never died, or no room)
 			std::uint32_t pendingFull = 0;     // of those, for want of room
 			std::uint32_t pileShort = 0;       // items our containers lacked of what the session's counts took out (Correct)
@@ -313,9 +319,14 @@ namespace LootSync
 				packets.push_back(Protocol::Encode(change, Protocol::MessageType::kReportContainer));
 				++counts.sent;
 			}
-			for (auto& packet : ReportMoves(a_moves, a_world)) {
-				packets.push_back(std::move(packet));
+			// Somebody else's takes: our companion's are the session's, in their place among the player's. Any other NPC's stay ours.
+			if (std::ranges::any_of(a_moves, [](const Move& a_move) { return a_move.taker != 0; })) {
+				std::vector<Move> ours;
+				std::ranges::copy_if(a_moves, std::back_inserter(ours), [&](const Move& a_move) { return a_move.taker == 0 || (a_move.count < 0 && a_world.OurCompanion(a_move.taker)); });
+				std::ranges::move(ReportMoves(ours, a_world), std::back_inserter(packets));
+				return packets;
 			}
+			std::ranges::move(ReportMoves(a_moves, a_world), std::back_inserter(packets));
 			return packets;
 		}
 
@@ -339,7 +350,8 @@ namespace LootSync
 				// Storage another game keeps, with our menu not open on it (StorageView: our copy's own things then), or an item
 				// whose stack there fills a quest alias (our copy's own: it never leaves it as a view ends): the player's own.
 				const auto keeper = a_world.Keeper(move.holder);
-				if (keeper == StorageView::Keeper::kFriend && (!a_world.ViewFrom(move.holder) || a_world.QuestAlias(move.holder, move.item) ||
+				// (A companion never takes from a view: its take there is our copy's own too.)
+				if (keeper == StorageView::Keeper::kFriend && (move.taker != 0 || !a_world.ViewFrom(move.holder) || a_world.QuestAlias(move.holder, move.item) ||
 						a_world.Aliased(move.holder, move.item))) {
 					++counts.storageKept;
 					if (move.count < 0 && !a_world.ViewFrom(move.holder)) {
@@ -401,9 +413,12 @@ namespace LootSync
 					++counts.storageOverflow;
 					continue;
 				}
-				receiver.Reported(change);
+				// A companion's take is none of our player's: put after a friend's, nothing of it comes out of their inventory
+				// (the companion keeps it: a rare double, never a loss).
+				receiver.Reported(change, move.taker == 0);
 				packets.push_back(Protocol::Encode(change, Protocol::MessageType::kReportContainer));
 				++counts.sent;
+				counts.companionSent += move.taker != 0 ? 1 : 0;
 				if (keeper == StorageView::Keeper::kFriend) {
 					continue;
 				}
@@ -1283,7 +1298,8 @@ namespace LootSync
 							was += ahead[k].back;
 							now += order.backs[k];
 						} else if (order.backs[k] > ahead[k].back) {
-							// A take of ours that put a reordered take right, short now too: a friend took the item it was for.
+							// A take of ours that put a reordered take right, short now too: a friend took the item it was for. Or our
+							// companion's, who keeps what they have.
 							counts.tookFromPutShort += static_cast<std::uint32_t>(order.backs[k] - ahead[k].back);
 						}
 					}

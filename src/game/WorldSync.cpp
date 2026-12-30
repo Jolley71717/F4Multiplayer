@@ -17,6 +17,7 @@
 #include "game/AmbushShare.h"
 #include "game/BlockerShare.h"
 #include "game/CombatReactions.h"
+#include "game/CompanionRules.h"
 #include "game/DoorShare.h"
 #include "game/EffectWatch.h"
 #include "game/EnableParents.h"
@@ -180,6 +181,9 @@ namespace WorldSync
 		// session's is decided in Frame(), on the main thread, where the references can be read.
 		using Move = LootSync::Move;
 		std::vector<Move> lootInbox;
+		// Others' takes are in it too (Move::taker), while it holds fewer than this: our player's own are always kept.
+		constexpr std::size_t MAX_TAKEN_INBOX = 8192;
+		std::uint32_t         takenInboxFull = 0;
 		// What no player moved in or out of references our game made at runtime (under inboxLock): a machine's scripts at a
 		// container our player built, or anything else (a runtime NPC's gear), told apart on the main thread.
 		constexpr std::size_t MAX_SCRIPTED_INBOX = 8192;
@@ -196,6 +200,7 @@ namespace WorldSync
 		thread_local int applyingRemote = 0;
 		void OnBenchChanged(const RE::TESContainerChangedEvent& a_event);
 		void NoteScripted(const RE::TESContainerChangedEvent& a_event);
+		void NoteTaken(const RE::TESContainerChangedEvent& a_event);
 		bool CanApply();
 
 		// The crafting menus: each reads a settlement's workbench through its gather (Storage.h).
@@ -1921,6 +1926,7 @@ namespace WorldSync
 					// A companion told to loot it (+C750B0, ID 2229922), or a script's move to somebody.
 					Gifts::OnMovedAway(a_event.oldContainerFormID, a_event.baseObjectFormID, count);
 				}
+				NoteTaken(a_event);
 				// A settlement's workbench kept as shared storage: the engine's own changes there (a build's components out, a scrap's
 				// in) are moves of ours, as the player's are, never a friend's change we apply (Storage.h).
 				OnBenchChanged(a_event);
@@ -2004,6 +2010,28 @@ namespace WorldSync
 			if (into) {
 				scriptedInbox.push_back({ newId, a_event.baseObjectFormID, count });
 			}
+		}
+
+		// Somebody else took something from a container or a body every game has: a companion told to loot it (+C750B0, ID
+		// 2229922, each stack through the holder's RemoveItem, +500BA0), or any other NPC or script. The event comes inside that
+		// call, with the holder's inventory locked: only noted here, in its place among our player's moves. Who the taker is
+		// is asked on the main thread (LootSync's Report: only our companion's takes are told).
+		void NoteTaken(const RE::TESContainerChangedEvent& a_event)
+		{
+			using Protocol::PLAYER_REF_ID;
+			const auto oldId = a_event.oldContainerFormID;
+			const auto newId = a_event.newContainerFormID;
+			const auto count = a_event.itemCount;
+			if (applyingRemote > 0 || ownContainerWork > 0 || oldId == PLAYER_REF_ID || newId == PLAYER_REF_ID || newId == 0 || count <= 0 || count > Protocol::MAX_ITEM_COUNT ||
+				!IsShareableRef(oldId) || Storage::WatchesBench(oldId)) {  // (a watched workbench's: OnBenchChanged)
+				return;
+			}
+			std::scoped_lock l{ inboxLock };
+			if (lootInbox.size() >= MAX_TAKEN_INBOX) {
+				++takenInboxFull;
+				return;
+			}
+			lootInbox.push_back(Move{ oldId, a_event.baseObjectFormID, -count, newId });
 		}
 
 		// A change at a workbench shared storage keeps that isn't a move between it and our player (those are reported as any
@@ -2529,6 +2557,13 @@ namespace WorldSync
 
 			bool PerPlayerLoot() override { return lootRule.PerPlayerLoot(); }
 
+			bool OurCompanion(std::uint32_t a_taker) override
+			{
+				const auto actor = SaveGuard::LookUp<RE::Actor>(a_taker);
+				const auto session = NpcSync::SessionId(a_taker);
+				return actor && CompanionRules::TakesForUs(NpcSync::IsOurCompanion(actor), session ? NpcSync::Owner(session) : 0, NpcSync::LocalPlayer());
+			}
+
 			bool Reporting(const Protocol::ContainerChange& a_change) override { return Storage::Reporting(a_change); }
 
 			void OwnStorage(const Protocol::IndexedContainerChange& a_change, bool a_lacking) override { Storage::OwnStorage(a_change, a_lacking); }
@@ -2587,10 +2622,13 @@ namespace WorldSync
 			return ref && BaseScripts::Handles(*ref, "OnItemAdded");
 		}
 
-		// The player's own moves: those that are the session's are reported.
+		// The player's own moves, and what others took (Move::taker): those that are the session's are reported.
 		void ReportMoves(const std::vector<Move>& a_moves)
 		{
 			for (const auto& move : a_moves) {
+				if (move.taker != 0) {
+					continue;
+				}
 				Storage::PlayerMoved(move.holder);
 				// A weapon or armor put in a container: a friend's game would get a plain copy, so it isn't shared there.
 				// Our player is told once a session how to give it instead. (With the host's bContainerGifts, one put in a gift's place
@@ -5929,8 +5967,8 @@ namespace WorldSync
 			   stats.fromAfar) +
 		       std::format(" spawnHealths={}/{} copyDeathsLeft={} stashKept={}", spawnHealths.Size(), spawnHealthsLate, copyDeathsLeft, stats.stashKept) +
 		       std::format(" lastWords={} oldRunnerWords={}/{}/{}/{}", lastWordsSent, handOverWords.TookOvers(), handOverWords.LateBlows(), handOverWords.Lowered(), wordsNotTakenLog.Count()) +
-		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{} machines=sent:{},held:{},told:{},short:{},full:{}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,
+		       std::format(" built={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} builtBook={}/{} builtCaughtUp={} reordered={}/{}/{}/{}/{} machines=sent:{},held:{},told:{},short:{},full:{} companionTakes={}/{}", stats.builtSent, stats.builtApplied, stats.builtShown, stats.builtOurs, stats.builtGone, stats.builtElsewhere,
 			   stats.builtRescued, stats.builtUnknown, stats.builtRefused, stats.builtRefusedOld, stats.builtStale, loot.Built().Pieces(), loot.Built().Copies(), stats.builtCaughtUp, stats.reordered, stats.tookFirst, stats.tookFirstItems, stats.tookFromPut, stats.tookFromPutShort, stats.machineSent, scriptedMoves.Size(),
-			   stats.builtContents, stats.machineShort, scriptedInboxFull);
+			   stats.builtContents, stats.machineShort, scriptedInboxFull, stats.companionSent, takenInboxFull);
 	}
 }

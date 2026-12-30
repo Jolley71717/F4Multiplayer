@@ -3464,6 +3464,12 @@ tests play two and three games through it against a real server (tests/LootGame.
   below), power armor frames.
 - Shared: ammo, chems, food, junk and other loot in containers and on corpses.
 
+What our player's companion takes from such a container or corpse (told to loot it: +C750B0, ID 2229922) is reported as our
+player's takes are, in its place among them (`Move::taker`, `companionTakes=`); before, friends' copies kept it and it could be
+had twice. Only our own companion's, and only while no other game runs them (`CompanionRules::TakesForUs`: two players can have
+the same companion); any other NPC's or script's take stays in our game. When a friend took the item first the companion keeps
+theirs and our player's inventory is left alone: a rare double, never a loss.
+
 The host's `bPerPlayerLoot` (off by default; a session rule, `SessionRules::perPlayerLoot`, in the welcome: see Session
 rules) makes loot each player's own: at a holder that no game keeps for the session and no player built, no game in the
 session reports its player's moves, takes and puts alike, or applies anyone else's moves or emptyings

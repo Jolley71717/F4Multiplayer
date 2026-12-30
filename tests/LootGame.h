@@ -11,6 +11,7 @@
 
 #include "ServerFixture.h"
 
+#include "game/CompanionRules.h"
 #include "game/LootSync.h"
 #include "game/ResyncRecord.h"
 #include "game/StashWorld.h"
@@ -52,6 +53,7 @@ namespace LootTest
 		std::set<std::uint32_t>                                   away;         // holders not loaded here
 		Stock                                 holders;
 		std::map<std::uint32_t, std::int64_t> carried;
+		std::map<std::uint32_t, std::uint32_t> companions;  // our player's (CurrentCompanionFaction) -> the player whose game runs them (0: nobody yet)
 		std::set<std::uint32_t>               dead;  // actors dead here (WorldSync's dead set; the kill is applied)
 		LootSync::Loot                        loot;
 		Clock::time_point                     now{};  // the game's clock: tests move it on
@@ -202,6 +204,20 @@ namespace LootTest
 			have -= n;
 			carried[a_item] += n;
 			Moved(a_f, { a_holder, a_item, -static_cast<std::int32_t>(n) }, a_frame);
+		}
+
+		// An NPC of this game takes from a holder (a companion told to loot it, or anyone else): WorldSync's NoteTaken.
+		void NpcTakes(Fixture& a_f, std::uint32_t a_npc, std::uint32_t a_holder, std::uint32_t a_item, std::int64_t a_count, bool a_frame = true)
+		{
+			const auto n = -Change(holders[a_holder][a_item], -a_count);
+			holders[a_npc][a_item] += n;
+			Moved(a_f, { a_holder, a_item, -static_cast<std::int32_t>(n), a_npc }, a_frame);
+		}
+
+		bool OurCompanion(std::uint32_t a_taker) override
+		{
+			const auto it = companions.find(a_taker);
+			return CompanionRules::TakesForUs(it != companions.end(), it != companions.end() ? it->second : 0, localId);
 		}
 
 		void Put(Fixture& a_f, std::uint32_t a_holder, std::uint32_t a_item, std::int64_t a_count, bool a_frame = true)
