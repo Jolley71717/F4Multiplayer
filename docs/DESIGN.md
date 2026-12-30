@@ -7688,6 +7688,19 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   `kEssentialDown` up (rig 2026-10-20: up 20 ms after each lie-down without it). Up again, its life
   state goes back to alive (the engine's get-up); still down 4 s later it is replaced, standing. Found up
   again while they are down, it is laid down again 2 s on. Laid down by us, it is not replaced as broken.
+- Looking around while down (GitHub #1284; `DownRules::Look`, tested; `Downed::UpdateHook`): the engine's bleed-out
+  camera picks one direction as it begins and its update (1.11.240: +101FB70, ID 2248253) never reads the look input,
+  though the state is a third-person one. The player's controls also drop all input of a player whose life state is
+  not alive (+DDBE50 at +DDBF61, ID 2234814), so their `lookInputVec` stays zero through a down. A hook on that input
+  step (vtable slot 0) reads the look events alone while the player waits for help, scaled by the game's own function
+  (+DDB1A0, ID 2234801); movement, attacks and the rest stay dropped. A hook on the camera update's slot runs the
+  engine's first and then turns the camera round the player by that input, at the third person's speed, from the
+  direction the engine picked, between 35 degrees up and 80 down. The place is the engine's own: from what the camera
+  looks at (+1020170, ID 2248254) 200 units back, in front of whatever is in the way (+1028E20, ID 2248392). Until the
+  first look the engine's direction stands. Its start, its end and the way back to the view are left alone, and so is
+  a ragdoll's bleed-out camera. It is the player's own view only: nothing is sent. The engine looks at the player's
+  torso, which lies on the ground, so once they look the camera rises (250 units/s) to circle a place 80 units over
+  it, less under a ceiling (one ray up); down at the torso it sat in the player and the floor.
 - Crawling while down (`bDownedCrawl`, the host's rule, off by default; `DownRules::Crawl`, tested;
   `Downed::CrawlFrame`): down and waiting for help, the player's own movement input
   (`PlayerControls::data.moveInputVec`, which the game fills from keys or stick through its control map)
