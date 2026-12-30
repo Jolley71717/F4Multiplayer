@@ -3557,8 +3557,6 @@ namespace Session
 		}
 	}
 
-	}
-
 	void Frame()
 	{
 		if (shuttingDown) {
@@ -3596,7 +3594,6 @@ namespace Session
 		if (gaveUp) {
 			EndForPart(gaveUp, now);
 		}
-	}
 	}
 
 	void OnLoadStarting(std::uint8_t a_kind)
