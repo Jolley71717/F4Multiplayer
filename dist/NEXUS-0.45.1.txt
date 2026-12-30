@@ -1,0 +1,5 @@
+Works with 0.45.0 in the same session. To get every fix, everyone should update, and a dedicated server too.
+You can look around with the mouse or the right stick while you're down and waiting for help. Thanks to the contributor who made it.
+Everyone sees the Prydwen arrive, not only the player who used the terminal at Fort Hagen.
+A friend who drives a vehicle from a mod no longer stands frozen where they got in. The vehicle itself isn't shown yet.
+An error in one part of the mod no longer stops the parts after it.
