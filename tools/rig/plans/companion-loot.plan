@@ -1,0 +1,44 @@
+# companion-loot.plan: what a companion told to loot a container takes is gone from it in the friend's game too.
+#
+# CLAIM    A companion's take from a shared container is told as their player's own takes are, for the host's companion and the friend's.
+# SCENE    The mailbox by the street in Sanctuary (00086214), emptied and stocked alike in both games: 24 ammo, 3 stimpaks.
+# ORDER    Command mode by the pad: A on the companion, then A on the mailbox from out of the player's own reach. No console take.
+# CHECK    The companion holds it all, companionTakes went up by 2, and the other player opens the mailbox and finds nothing.
+# CONTROL  Step npc: somebody who is nobody's companion takes the same, and nothing is told.
+# BREAK    Before this change the other player's mailbox stayed full: the steps host and friend fail.
+# NOT HERE Both taking at the same moment, and two players with the same companion (tests/ContainerLedgerTests.cpp).
+
+title  What a companion loots is gone for the friend too
+pr     1433
+cell   SanctuaryExt
+restore latest
+newsession
+trace  SendCommandModeGiveCommand
+
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on
+dc vm god on
+run repro/companion-loot.sh setup
+expect exit 0 -- check: the friend opens the stocked mailbox and sees its rows
+
+step host
+run repro/companion-loot.sh host
+expect exit 0 -- check: the host's companion loots it by a real order, and the friend finds it empty
+
+step npc
+run repro/companion-loot.sh npc
+expect exit 0 -- check: nobody's companion takes it, and nothing is told
+
+step friend
+need vm 'net status' 'status=joined' rejoin
+run repro/companion-loot.sh friend
+expect exit 0 -- check: the friend's companion loots it by a real order, and the host finds it empty
+
+step cleanup
+run repro/companion-loot.sh clean
+expect exit 0
+
+final
+expect host none 'MainThread: .* ran off the main thread'
+expect vm none 'MainThread: .* ran off the main thread'
