@@ -38,10 +38,10 @@ coc host FortHagenExt
 coc vm FortHagenExt
 wait 10
 dc host console player.setpos x -89150
-dc host console player.setpos y -5950
+dc host console player.setpos y -5500
 dc host console player.setpos z 6670
 dc vm console player.setpos x -89016
-dc vm console player.setpos y -5785
+dc vm console player.setpos y -5600
 dc vm console player.setpos z 6670
 wait 8
 dc host pos
@@ -64,17 +64,17 @@ dc host describe 0019537C
 dc vm describe 0019537C
 
 step flight
-wait 95
+wait 110
 run repro/roof-terminal.sh flight host 20
 expect exit 0 -- check: the airship flies in the host's game
 run repro/roof-terminal.sh flight vm 20
 expect exit 0 -- check: and in the friend's
 
 step moored
-until host 'stages 001851A0' 'done\([0-9]+\)=([0-9]+,)*15(,| |$)' 420
+until host 'stages 001851A0' 'done\([0-9]+\)=([0-9]+,)*15(,| |$)' 60
 wait 5
 enduntil
-until vm 'stages 001851A0' 'done\([0-9]+\)=([0-9]+,)*15(,| |$)' 120
+until vm 'stages 001851A0' 'done\([0-9]+\)=([0-9]+,)*15(,| |$)' 20
 wait 5
 enduntil
 wait 140
@@ -89,14 +89,17 @@ expect reply 'disabled=true' -- check: and no flight goes on or began again
 
 step hostterminal
 dc host console player.setpos x -89016
-dc host console player.setpos y -5785
+dc host console player.setpos y -5600
 dc host console player.setpos z 6670
 dc vm console player.setpos x -89150
-dc vm console player.setpos y -5950
+dc vm console player.setpos y -5500
 wait 5
 run repro/roof-terminal.sh use host
-expect exit 0 -- check: the other player's terminal still works the doors
-wait 10
+expect exit 0 -- check: the terminal of the other player still works the doors: they close
+wait 8
+run repro/roof-terminal.sh use host
+expect exit 0 -- check: and open again
+wait 8
 
 final
 expect host count 'its flight .* enabled here too' == 1
