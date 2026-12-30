@@ -9,30 +9,22 @@
 #include "game/UiPingHud.h"
 #include "game/UiTalkHud.h"
 #include "game/AutoSave.h"
-#include "game/BodySave.h"
 #include "game/BoneStrengths.h"
 #include "game/Equipment.h"
 #include "game/Dialogue.h"
 #include "game/Downed.h"
-#include "game/Drops.h"
 #include "game/EnableParents.h"
 #include "game/LoadStart.h"
 #include "game/LooksMenu.h"
-#include "RewardBook.h"
 #include "game/QuestClassifierGame.h"
-#include "game/QuestRewards.h"
-#include "game/Rolls.h"
-#include "game/RadiantSync.h"
 #include "game/CreationsReply.h"
 #include "game/ExitMusic.h"
 #include "game/ShutdownStage.h"
 #include "game/ExitTexture.h"
 #include "game/Face.h"
 #include "game/FastLoad.h"
-#include "game/FrameLoan.h"
 #include "game/FrameLoans.h"
 #include "game/FrameWatch.h"
-#include "game/GhostLedger.h"
 #include "game/GpuWatch.h"
 #include "game/CreatureKills.h"
 #include "game/GrabSync.h"
@@ -67,6 +59,7 @@
 #include "MainThread.h"
 #include "Platform.h"
 #include "FrameDriver.h"
+#include "SaveRecords.h"
 #include "oldgame/OldGame.h"
 #include "NestedPump.h"
 #include "Startup.h"
@@ -83,14 +76,9 @@
 #include "game/CellEffects.h"
 #include "game/SaveLoadHold.h"
 #include "game/Storage.h"
-#include "game/StashWorld.h"
-#include "game/ParkedSuits.h"
-#include "game/SuitBook.h"
-#include "game/StorageRecord.h"
 #include "game/StoreLinks.h"
 #include "game/StoryHandOver.h"
 #include "game/StoryNatives.h"
-#include "game/StoryRuns.h"
 #include "game/CombatReactions.h"
 #include "game/ConsoleQueue.h"
 #include "game/EffectTasks.h"
@@ -106,13 +94,10 @@
 #include "game/KillBlasts.h"
 #include "game/KillMoveSync.h"
 #include "game/TextureWait.h"
-#include "game/ResourceMirror.h"
-#include "game/SavedCopies.h"
 #include "game/WorkshopSync.h"
 #include "game/WorldClock.h"
 #include "game/QuestSync.h"
 #include "game/QuestWatch.h"
-#include "SessionBack.h"
 #include "net/Session.h"
 #include "Text.h"
 
@@ -288,295 +273,6 @@ namespace
 		}
 		hold.Post(std::move(a_work));
 		WakeMainThread();
-	}
-
-	// Co-save records: which of the session's changes each save contains. The callbacks run inside the
-	// save or load, on its thread, and touch only the plugin's own records; the hold keeps frames out then.
-	constexpr std::uint32_t SERIALIZATION_ID = 'F4MP';
-
-	constexpr std::uint32_t DROP_RECORD = 'DROP';
-	constexpr std::uint32_t DROP_VERSION = 1;
-	constexpr std::uint32_t DROP_MAX_LENGTH = 1u << 20;
-	// Whose world the drop record speaks for (CharacterBinding::World): its key alone, so a build that knows no key reads
-	// the save's 'DROP' record as it always did.
-	constexpr std::uint32_t WORLD_RECORD = 'CHAR';
-	constexpr std::uint32_t WORLD_VERSION = 1;
-	constexpr std::uint32_t WORLD_LENGTH = 8;
-
-	constexpr std::uint32_t RADIANT_RECORD = 'RADI';
-	constexpr std::uint32_t RADIANT_VERSION = 1;
-	constexpr std::uint32_t RADIANT_MAX_LENGTH = 1u << 18;  // RadiantRules::Encode writes at most about 80 KB
-
-	constexpr std::uint32_t KEPT_RECORD = 'KEPT';
-	constexpr std::uint32_t KEPT_VERSION = 1;
-	constexpr std::uint32_t KEPT_MAX_LENGTH = 1u << 10;  // FriendFrame::Encode writes at most 768 bytes
-	constexpr std::uint32_t LOAN_RECORD = 'LOAN';
-	constexpr std::uint32_t LOAN_VERSION = FrameLoan::RECORD_VERSION;  // 2: the forfeited lent items after the loan; 1 (read too): the loan alone
-	// FrameLoan::Encode: 17 bytes, at most 16 tags of 262, a byte and at most 64 forfeited of 262.
-	constexpr std::uint32_t LOAN_MAX_LENGTH = 1u << 15;
-	static_assert(17 + 16 * 262 + 1 + FrameLoan::MAX_FORFEITS * 262 <= LOAN_MAX_LENGTH);
-	// The power armor frames our player used or fitted out (SuitBook.h).
-	constexpr std::uint32_t SUITS_RECORD = 'SUIT';
-	constexpr std::uint32_t SUITS_VERSION = SuitBook::RECORD_VERSION;
-	constexpr std::uint32_t LOOKS_RECORD = 'LOOK';
-	constexpr std::uint32_t LOOKS_VERSION = 1;
-	constexpr std::uint32_t LOOKS_MAX_LENGTH = 2 + 4 * 512;  // LooksSave::Encode: a count and at most BodyMorphs::MAX_SAVED IDs
-	constexpr std::uint32_t GHOST_RECORD = 'GHST';
-	constexpr std::uint32_t GHOST_VERSION = 1;
-	constexpr std::uint32_t GHOST_MAX_LENGTH = 4 + 4 * static_cast<std::uint32_t>(GhostLedger::MAX);  // GhostLedger::Encode: a version, a count, the ids
-	// A companion's new body under way as the save is made, in a game that mirrors her quest (QuestSync, BodySave): the
-	// game that loads the save carries it on.
-	constexpr std::uint32_t BODY_RECORD = 'BODY';
-	constexpr std::uint32_t BODY_VERSION = 1;
-	constexpr std::uint32_t BODY_MAX_LENGTH = static_cast<std::uint32_t>(BodySave::MAX_LENGTH);
-	// The host's weather a save holds forced (WorldClock::SaveRecord: none, unless unforcing it before the save failed), let
-	// go after its load unless the session wants it.
-	constexpr std::uint32_t WEATHER_RECORD = 'WTHR';
-	constexpr std::uint32_t WEATHER_VERSION = 1;
-	constexpr std::uint32_t WEATHER_LENGTH = 4;
-	// What a save holds of friends' pieces on our workbenches (WorkshopSync::ResourceSaveRecord: nothing, unless the hush
-	// before the save failed), taken off as it loads.
-	constexpr std::uint32_t RESOURCE_RECORD = 'RSRC';
-	constexpr std::uint32_t RESOURCE_VERSION = 1;
-	constexpr std::uint32_t RESOURCE_MAX_LENGTH = 2 + static_cast<std::uint32_t>(ResourceMirror::MAX_RECORD_BENCHES) * (5 + 4 * static_cast<std::uint32_t>(ResourceMirror::KINDS));
-	// The copies of friends' pieces a save may hold (WorkshopSync::CopiesSaveRecord, SavedCopies.h): removed as their cells
-	// load after a load of this save, out of a session.
-	constexpr std::uint32_t COPIES_RECORD = 'WSCP';
-	constexpr std::uint32_t COPIES_VERSION = 1;
-	constexpr std::uint32_t COPIES_MAX_LENGTH = 6 + 8 * static_cast<std::uint32_t>(SavedCopies::MAX);  // SavedCopies::Encode: a version, a count, id and base each
-	constexpr std::uint32_t STORAGE_RECORD = 'STOR';
-	constexpr std::uint32_t STORAGE_MAX_LENGTH = static_cast<std::uint32_t>(StorageRecord::MAX_LENGTH);
-	// The friends' rewards judged here, by the server run's id (RewardBook::Receiver::SaveRecord): a reward sent again after a
-	// leave the server wasn't sure of is had by a game that saved it.
-	// What we put NPCs in from a friend's report (Rolls::SaveVendorRecord): taken off after a load of this save.
-	constexpr std::uint32_t VENDOR_RECORD = 'VNDR';
-	constexpr std::uint32_t VENDOR_VERSION = 1;
-	constexpr std::uint32_t VENDOR_MAX_LENGTH = 2 + 256 * (4 + 1 + 4 * 32);
-	// What our world knows for the shared pile whatever the session (StashWorld::Record): changes that wait for their container,
-	// containers only the session changed, and the characters it was played as.
-	constexpr std::uint32_t STASH_RECORD = 'STSH';
-	constexpr std::uint32_t STASH_MAX_LENGTH = static_cast<std::uint32_t>(StashWorld::MAX_LENGTH);
-	constexpr std::uint32_t STORY_RECORD = 'STRY';
-	constexpr std::uint32_t STORY_VERSION = StoryRuns::RECORD_VERSION;
-	constexpr std::uint32_t STORY_MAX_LENGTH = static_cast<std::uint32_t>(StoryRuns::RECORD_SIZE * StoryRuns::MAX_RECORDS);
-	// The quests a plan held here as a script asked for them, and the stages (HandOver::Wanted).
-	constexpr std::uint32_t STARTS_RECORD = 'STRW';
-	constexpr std::uint32_t STARTS_VERSION = 1;
-	constexpr std::uint32_t STARTS_MAX_LENGTH = static_cast<std::uint32_t>(HandOver::Wanted::MAX * (5 + 2 * HandOver::Wanted::MAX_STAGES));
-	// The key of the copy of the session kept with this save (Session::SaveBackRecord): asked about when an earlier save is hosted.
-	constexpr std::uint32_t BACK_RECORD = 'BACK';
-	constexpr std::uint32_t BACK_VERSION = 1;
-	constexpr std::uint32_t REWARD_RECORD = 'QRWD';
-	constexpr std::uint32_t REWARD_VERSION = 1;
-	constexpr std::uint32_t REWARD_MAX_LENGTH = static_cast<std::uint32_t>(RewardBook::Receiver::MAX_RECORD);
-
-	void OnGameSaved(const F4SE::SerializationInterface* a_intfc)
-	{
-		// The frame copies this save keeps with the companions in them (RemotePlayers::BeforeSave): waited on again after loading it.
-		if (const auto kept = RemotePlayers::SaveRecord(); !kept.empty() && a_intfc->OpenRecord(KEPT_RECORD, KEPT_VERSION)) {
-			a_intfc->WriteRecordData(kept.data(), static_cast<std::uint32_t>(kept.size()));
-		}
-		WorldSync::SaveResyncPoint(a_intfc);
-		// What our world holds of the items given between players (Drops): read back with the save.
-		if (const auto drops = Drops::SaveRecord(); !drops.empty() && a_intfc->OpenRecord(DROP_RECORD, DROP_VERSION)) {
-			a_intfc->WriteRecordData(drops.data(), static_cast<std::uint32_t>(drops.size()));
-		}
-		if (const auto world = Drops::SaveWorld(); a_intfc->OpenRecord(WORLD_RECORD, WORLD_VERSION)) {
-			a_intfc->WriteRecordData(world.data(), static_cast<std::uint32_t>(world.size()));
-		}
-		// The radiant runs our world shared in its session and those finished here (RadiantSync): read back with the save.
-		if (const auto radiants = RadiantSync::SaveRecord(); !radiants.empty() && a_intfc->OpenRecord(RADIANT_RECORD, RADIANT_VERSION)) {
-			a_intfc->WriteRecordData(radiants.data(), static_cast<std::uint32_t>(radiants.size()));
-		}
-		// Our moves at a friend's shared storage still unanswered, and those numbered our world lacks (Storage): settled after a load.
-		if (const auto storage = Storage::SaveRecord(); !storage.bytes.empty() && a_intfc->OpenRecord(STORAGE_RECORD, storage.version)) {
-			a_intfc->WriteRecordData(storage.bytes.data(), static_cast<std::uint32_t>(storage.bytes.size()));
-		}
-		if (const auto stash = Storage::SaveWorldRecord(); !stash.empty() && a_intfc->OpenRecord(STASH_RECORD, StashWorld::VERSION)) {
-			a_intfc->WriteRecordData(stash.data(), static_cast<std::uint32_t>(stash.size()));
-		}
-		// The frame our player wears on loan from a friend (FrameLoans): sent out of it, and it goes, after this save's load.
-		if (const auto loan = FrameLoans::SaveRecord(); !loan.empty() && a_intfc->OpenRecord(LOAN_RECORD, LOAN_VERSION)) {
-			a_intfc->WriteRecordData(loan.data(), static_cast<std::uint32_t>(loan.size()));
-		}
-		// The power armor frames that are our player's own (ParkedSuits).
-		if (const auto suits = ParkedSuits::SaveRecord(); !suits.empty() && a_intfc->OpenRecord(SUITS_RECORD, SUITS_VERSION)) {
-			a_intfc->WriteRecordData(suits.data(), static_cast<std::uint32_t>(suits.size()));
-		}
-		// The form IDs LooksMenu may still keep a friend's looks under in this same save (LooksMenu): cleared after its load.
-		if (const auto looks = LooksMenu::SaveRecord(); !looks.empty() && a_intfc->OpenRecord(LOOKS_RECORD, LOOKS_VERSION)) {
-			a_intfc->WriteRecordData(looks.data(), static_cast<std::uint32_t>(looks.size()));
-		}
-		// What this save holds of friends' pieces on our workbenches (WorkshopSync::BeforeSaveResources): nothing, unless the
-		// hush before it failed or didn't run; taken off after a load of this save.
-		if (const auto held = WorkshopSync::ResourceSaveRecord(); !held.empty() && a_intfc->OpenRecord(RESOURCE_RECORD, RESOURCE_VERSION)) {
-			a_intfc->WriteRecordData(held.data(), static_cast<std::uint32_t>(held.size()));
-		}
-		// The copies of friends' pieces this save may hold (WorkshopSync::BeforeSave named them): removed after its load, out of a session.
-		if (const auto copies = WorkshopSync::CopiesSaveRecord(); !copies.empty() && a_intfc->OpenRecord(COPIES_RECORD, COPIES_VERSION)) {
-			a_intfc->WriteRecordData(copies.data(), static_cast<std::uint32_t>(copies.size()));
-		}
-		// The ghosts we set against friends' explosions and have yet to see off (WeaponFire, GhostLedger): taken off as
-		// each copy loads after a load of this save.
-		if (const auto ghosts = WeaponFire::SaveGhostRecord(); !ghosts.empty() && a_intfc->OpenRecord(GHOST_RECORD, GHOST_VERSION)) {
-			a_intfc->WriteRecordData(ghosts.data(), static_cast<std::uint32_t>(ghosts.size()));
-		}
-		// What we put NPCs in from a friend's report (a settler's store), taken off again after a load of this save (Rolls).
-		if (const auto vendors = Rolls::SaveVendorRecord(); !vendors.empty() && a_intfc->OpenRecord(VENDOR_RECORD, VENDOR_VERSION)) {
-			a_intfc->WriteRecordData(vendors.data(), static_cast<std::uint32_t>(vendors.size()));
-		}
-		// The friends' rewards our game judged (QuestRewards): a game restarted with this save knows them when they are sent again.
-		if (const auto rewards = QuestRewards::SaveRecord(); !rewards.empty() && a_intfc->OpenRecord(REWARD_RECORD, REWARD_VERSION)) {
-			a_intfc->WriteRecordData(rewards.data(), static_cast<std::uint32_t>(rewards.size()));
-		}
-		// The scripts of friends' stages this save keeps running with their calls on our player left out (StoryNatives): so they stay.
-		if (const auto story = StoryNatives::SaveRecord(); !story.empty() && a_intfc->OpenRecord(STORY_RECORD, STORY_VERSION)) {
-			a_intfc->WriteRecordData(story.data(), static_cast<std::uint32_t>(story.size()));
-		}
-		if (const auto starts = StoryHandOver::SaveRecord(); !starts.empty() && a_intfc->OpenRecord(STARTS_RECORD, STARTS_VERSION)) {
-			a_intfc->WriteRecordData(starts.data(), static_cast<std::uint32_t>(starts.size()));
-		}
-		// A companion's new body under way in this game (QuestSync's NewBody: a few seconds, in a game that mirrors her quest):
-		// the game that loads this save carries it on from the step it is in.
-		if (const auto body = QuestSync::SaveBodyRecord(); !body.empty() && a_intfc->OpenRecord(BODY_RECORD, BODY_VERSION)) {
-			a_intfc->WriteRecordData(body.data(), static_cast<std::uint32_t>(body.size()));
-		}
-		if (const auto back = Session::SaveBackRecord(); !back.empty() && a_intfc->OpenRecord(BACK_RECORD, BACK_VERSION)) {
-			a_intfc->WriteRecordData(back.data(), static_cast<std::uint32_t>(back.size()));
-		}
-		// The host's weather, should this save hold it forced after all (WorldClock::BeforeSave unforces it): let go after its load.
-		if (const auto weather = WorldClock::SaveRecord(); !weather.empty() && a_intfc->OpenRecord(WEATHER_RECORD, WEATHER_VERSION)) {
-			a_intfc->WriteRecordData(weather.data(), static_cast<std::uint32_t>(weather.size()));
-		}
-	}
-
-	void OnGameLoaded(const F4SE::SerializationInterface* a_intfc)
-	{
-		std::uint32_t type = 0;
-		std::uint32_t version = 0;
-		std::uint32_t length = 0;
-		while (a_intfc->GetNextRecordInfo(type, version, length)) {
-			if (type == 'CONT') {
-				WorldSync::LoadResyncPoint(a_intfc, version, length);
-			} else if (type == DROP_RECORD && version == DROP_VERSION && length <= DROP_MAX_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					Drops::LoadRecord(bytes);
-				}
-			} else if (type == WORLD_RECORD && version == WORLD_VERSION && length == WORLD_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					Drops::LoadWorld(bytes);
-				}
-			} else if (type == KEPT_RECORD && version == KEPT_VERSION && length <= KEPT_MAX_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					RemotePlayers::LoadRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
-				}
-			} else if (type == RADIANT_RECORD && version == RADIANT_VERSION && length <= RADIANT_MAX_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					RadiantSync::LoadRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
-				}
-			} else if (type == STORAGE_RECORD && version >= StorageRecord::VERSION_2 && version <= StorageRecord::VERSION_4 && length <= STORAGE_MAX_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					Storage::LoadRecord(version, bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
-				}
-			} else if (type == STASH_RECORD && version >= StashWorld::VERSION_1 && version <= StashWorld::VERSION && length <= STASH_MAX_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					Storage::LoadWorldRecord(version, bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
-				}
-			} else if (type == LOAN_RECORD && version >= 1 && version <= LOAN_VERSION && length <= LOAN_MAX_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					FrameLoans::LoadRecord(bytes, version, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
-				}
-			} else if (type == LOOKS_RECORD && version == LOOKS_VERSION && length <= LOOKS_MAX_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					LooksMenu::LoadRecord(bytes);
-				}
-			} else if (type == RESOURCE_RECORD && version == RESOURCE_VERSION && length <= RESOURCE_MAX_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					WorkshopSync::LoadResourceRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
-				}
-			} else if (type == COPIES_RECORD && version == COPIES_VERSION && length <= COPIES_MAX_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					WorkshopSync::LoadCopiesRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
-				}
-			} else if (type == SUITS_RECORD && version == SUITS_VERSION && length <= SuitBook::MAX_RECORD) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					ParkedSuits::LoadRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
-				}
-			} else if (type == GHOST_RECORD && version == GHOST_VERSION && length <= GHOST_MAX_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					WeaponFire::LoadGhostRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
-				}
-			} else if (type == VENDOR_RECORD && version == VENDOR_VERSION && length <= VENDOR_MAX_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					Rolls::LoadVendorRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
-				}
-			} else if (type == REWARD_RECORD && version == REWARD_VERSION && length <= REWARD_MAX_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					QuestRewards::LoadRecord(bytes);
-				}
-			} else if (type == STORY_RECORD && version == STORY_VERSION && length <= STORY_MAX_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					StoryNatives::LoadRecord(version, bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
-				}
-			} else if (type == STARTS_RECORD && version == STARTS_VERSION && length <= STARTS_MAX_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					StoryHandOver::LoadRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
-				}
-			} else if (type == BODY_RECORD && version == BODY_VERSION && length <= BODY_MAX_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					QuestSync::LoadBodyRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
-				}
-			} else if (type == BACK_RECORD && version == BACK_VERSION && length == SessionBack::World::LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					Session::LoadBackRecord(bytes);
-				}
-			} else if (type == WEATHER_RECORD && version == WEATHER_VERSION && length == WEATHER_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					WorldClock::LoadRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
-				}
-			}
-		}
-	}
-
-	void OnRevert(const F4SE::SerializationInterface*)
-	{
-		WorldSync::RevertResyncPoint();
-		Drops::RevertRecord();
-		RadiantSync::RevertRecord();
-		RemotePlayers::RevertRecord();
-		LooksMenu::RevertRecord();
-		Storage::RevertRecord();
-		FrameLoans::RevertRecord();
-		WeaponFire::RevertGhostRecord();
-		ParkedSuits::RevertRecord();
-		WorkshopSync::RevertResourceRecord();
-		WorkshopSync::RevertCopiesRecord();
-		QuestRewards::RevertRecord();
-		Rolls::RevertVendorRecord();
-		QuestSync::RevertBodyRecord();
-		WorldClock::RevertRecord();
-		StoryNatives::RevertRecord();
-		StoryHandOver::RevertRecord();
-		Session::RevertBackRecord();
 	}
 
 	// bRunInBackground: while a session runs or is under way, or with the developer channel on, the game runs on while its
@@ -1584,14 +1280,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	UiMainMenuEntry::Install();  // a Multiplayer entry in the main and pause menus, after Load (UiMainMenuPlace.h)
 	EngineCheck::Install(EngineIds::Feature::kCreationsReply, &CreationsReply::Install);   // Bethesda.net's answer for the Creations menu reaches only a menu that still exists (a vanilla crash)
 
-	if (const auto serialization = F4SE::GetSerializationInterface()) {
-		serialization->SetUniqueID(SERIALIZATION_ID);
-		serialization->SetSaveCallback(OnGameSaved);
-		serialization->SetLoadCallback(OnGameLoaded);
-		serialization->SetRevertCallback(OnRevert);
-	} else {
-		REX::WARN("No serialization interface: loading a save mid-session may duplicate shared loot");
-	}
+	SaveRecords::Install();
 
 	DevChannel::Start();
 	Startup::LogSites();  // on an experimental game version, how many of the hooks' places were found
