@@ -301,6 +301,10 @@ namespace Protocol
 	inline constexpr std::string_view REJECT_JOIN_TIMEOUT = "The host didn't answer in time. Try again later.";
 	inline constexpr std::string_view REJECT_TOO_MANY = "Too many wrong passwords from your address. Try again in a few minutes.";
 
+	// A Reject's reason for a player whose messages about items or the world failed at the server again and again, however often
+	// their game joined again (PartGuard::LetGo). The game leaves the session and says so in its own words (session.fault_left).
+	inline constexpr std::string_view REJECT_FAULT = "Something in the mod keeps failing on what your game sends. Please report it with your F4Multiplayer.log";
+
 	// The local player's reference. Never shared: each game has its own.
 	inline constexpr std::uint32_t PLAYER_REF_ID = 0x14;
 

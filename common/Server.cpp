@@ -9661,9 +9661,25 @@ void Server::Run()
 
 	std::map<Protocol::MessageType, PartGuard::Watch>         messageWatches;  // those of a type that failed
 	std::unordered_set<std::uint64_t>                         joinedForLoss;   // who was let go once for a Loss::kJoinAgain
-	// Their game joins again by itself and is given the session's whole world.
+	std::unordered_map<std::uint64_t, PartGuard::LetGo>       lettingGo;       // by the identity their game says hello with
+	// Their game joins again by itself and is given the session's whole world. One for whom that doesn't help is refused.
 	const auto letGo = [&](Player& a_player) {
 		if (!a_player.kicked) {
+			if (lettingGo.size() >= 1024) {
+				lettingGo.clear();  // (nobody has that many friends)
+			}
+			if (a_player.helloId != 0 && lettingGo[a_player.helloId].TooOften(Clock::now())) {
+				if (a_player.local) {
+					log("server: joining again does not help the host's own game; the server stops");
+					broken = true;
+					return;
+				}
+				log(std::format("server: joining again does not help player {}; they are refused", a_player.id));
+				if (!step("refusing a player", [&] { reject(a_player, Protocol::REJECT_FAULT); })) {
+					step("closing a player's connection", [&] { disconnect(a_player); });
+				}
+				return;
+			}
 			log(std::format("server: player {}'s connection is closed, so that their game joins again for the session's world", a_player.id));
 			step("closing a player's connection", [&] { disconnect(a_player); });
 		}

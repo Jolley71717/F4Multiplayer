@@ -33,6 +33,21 @@ TEST("part guard: a part that throws stops neither the part after it nor its own
 	CHECK(second.Failures() == 0);
 }
 
+TEST("part guard: a player let go three times in two minutes is refused the fourth time, and counted afresh after")
+{
+	PartGuard::LetGo player;
+	CHECK(!player.TooOften(GUARD_START));
+	CHECK(!player.TooOften(GUARD_START + 5s));
+	CHECK(!player.TooOften(GUARD_START + 10s));
+	CHECK(player.TooOften(GUARD_START + 15s));
+	CHECK(!player.TooOften(GUARD_START + 20s));
+
+	PartGuard::LetGo seldom;
+	for (int i = 0; i < 10; ++i) {
+		CHECK(!seldom.TooOften(GUARD_START + i * 2min));
+	}
+}
+
 TEST("part guard: what isn't a std::exception is caught too")
 {
 	PartGuard::Watch watch;
