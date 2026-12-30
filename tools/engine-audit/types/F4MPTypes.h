@@ -136,8 +136,8 @@ namespace RE
 	};
 	static_assert(offsetof(ActorVtbl_F4MP, updateAlpha) == 0x7D8);
 	static_assert(offsetof(ActorVtbl_F4MP, setAlpha) == 0x7E0);
-	// The size: Actor's vtable has 307 slots (vtables.tsv, +25683B0).
-	static_assert(sizeof(ActorVtbl_F4MP) == 307 * 8);
+	// The size: Actor's vtable has 307 slots of 8 bytes (vtables.tsv, +25683B0). One number, not a sum: types.ps1 reads only that.
+	static_assert(sizeof(ActorVtbl_F4MP) == 0x998);
 
 	// One entry of the attached-scripts table: an object handle and its scripts (+20E4D50, ID 2314384; +20E37B0, ID 2314369).
 	struct AttachedScriptsEntry_F4MP
