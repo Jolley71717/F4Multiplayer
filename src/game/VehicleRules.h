@@ -1,0 +1,308 @@
+#pragma once
+
+#include "Protocol.h"
+#include "game/PlacingRules.h"
+#include "game/StandInSeat.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <set>
+
+// A mod's vehicle that a player drives, shown to the others. Such a vehicle is furniture the mod moves with the player sitting
+// in it (StandInSeat::Travel), so it is told by what it does, never by a mod's name or ids. What our game says of ours (Sender),
+// what it shows of theirs (Shown), and when that may be solid (Solid). No game code, so it can be tested
+// (tests/VehicleTests.cpp).
+//
+// Two things are told. Each player state sent while driving carries where the vehicle is from its driver and how it is turned
+// (Protocol::VehiclePose), in the same packet, so the two are never drawn apart. A word of its own (Protocol::Vehicle) says
+// which vehicle, and where it stands once they got out.
+namespace VehicleRules
+{
+	using Clock = std::chrono::steady_clock;
+	using namespace std::chrono_literals;
+	using PlacingRules::Apart;
+	using PlacingRules::Pose;
+	using PlacingRules::Turn;
+
+	inline constexpr auto  AGAIN = 2s;         // one that stays as it is, said again: a copy stands only as long as its driver's game says so
+	inline constexpr auto  GAP = 250ms;        // between two words of a parked one that is pushed about
+	inline constexpr float MOVED = 4.0f;       // units a parked one moved before it is worth a word
+	inline constexpr float TURNED = 0.02f;     // radians, about a degree
+	inline constexpr auto  SILENCE = 5s;       // no word in this long: gone (two of AGAIN may be lost)
+	inline constexpr float JUMP = 256.0f;      // units between two frames: put there, not moved
+	inline constexpr auto  INSIDE_FOR = 500ms;  // our player inside its shape this long: it lets them out
+	inline constexpr std::size_t KINDS_KEPT = 256;
+
+	struct Place
+	{
+		std::uint32_t cell = 0;  // an interior's, or 0 outside
+		std::uint32_t worldspace = 0;
+		Pose          pose;
+	};
+
+	// The furniture our player uses now, as the game has it.
+	struct Seated
+	{
+		std::uint32_t        ref = 0;   // ours of it, never sent: most are made as the game runs
+		std::uint32_t        base = 0;  // a plugin's
+		Place                place;
+		std::array<float, 3> player{};  // where our player's state has them this frame
+	};
+
+	// What our game tells the others of the vehicle our player drives, or drove last. One a player: the next replaces it.
+	class Sender
+	{
+	public:
+		struct Said
+		{
+			std::optional<Protocol::Vehicle>     word;   // to be sent now, reliably
+			std::optional<Protocol::VehiclePose> state;  // goes in this frame's player state
+		};
+
+		// a_seated: the furniture they use, or none. a_parked: asked for where the vehicle they got out of is, by its reference:
+		// none once it is gone or somebody else's (a raider drives it).
+		template <class Parked>
+		[[nodiscard]] Said Frame(const std::optional<Seated>& a_seated, Parked&& a_parked, Clock::time_point a_now)
+		{
+			Said out;
+			Judge(a_seated, a_now);
+			const bool driving = a_seated && (travel.Travelled() || (kinds.contains(a_seated->base) && !Protocol::IsShareableRef(a_seated->ref))) && Protocol::IsShareableRef(a_seated->base);
+			if (driving) {
+				// (Not of one every game has: a plugin's chair on a ship that sails once would make a vehicle of each such chair.)
+				if (kinds.size() < KINDS_KEPT && !Protocol::IsShareableRef(a_seated->ref)) {
+					kinds.insert(a_seated->base);
+				}
+				Protocol::VehiclePose pose;
+				for (std::size_t i = 0; i < 3; ++i) {
+					pose.offset[i] = a_seated->place.pose.position[i] - a_seated->player[i];
+				}
+				pose.rotation = a_seated->place.pose.rotation;
+				if (pose.Valid()) {
+					out.state = pose;
+				}
+				ref = a_seated->ref;
+				out.word = Say(Protocol::Vehicle{ .base = a_seated->base, .driving = true }, a_now);
+				return out;
+			}
+			if (!told || told->base == 0) {
+				return out;
+			}
+			// They got out, or sit in something else: it stands where they left it, while our game has it there.
+			const std::optional<Place> place = ref != 0 ? a_parked(ref) : std::nullopt;
+			auto next = place ? Protocol::Vehicle{ .base = told->base, .cell = place->cell, .worldspace = place->worldspace, .position = place->pose.position, .rotation = place->pose.rotation } :
+			                    Protocol::Vehicle{};
+			if (!Protocol::IsSaneVehicle(next)) {
+				next = {};
+			}
+			out.word = Say(next, a_now);
+			return out;
+		}
+
+		// Another session, or none: nobody there was told of anything. The numbers go on, and the kinds that travelled stay known.
+		void Forget()
+		{
+			told.reset();
+			ref = 0;
+		}
+
+		// A load: the world before it is gone, and what was told of it is taken back by the next Frame. Its reference is asked for
+		// no more: the number may be another object's in the world loaded.
+		void Loaded()
+		{
+			travel = {};
+			ref = 0;
+		}
+
+	private:
+		void Judge(const std::optional<Seated>& a_seated, Clock::time_point a_now)
+		{
+			std::optional<Protocol::Seat> seat;
+			if (a_seated) {
+				const auto& at = a_seated->place.pose.position;
+				seat = Protocol::Seat{ .ref = a_seated->ref, .base = a_seated->base, .x = at[0], .y = at[1], .z = at[2] };
+			}
+			travel.Hear(seat, a_now);
+		}
+
+		[[nodiscard]] std::optional<Protocol::Vehicle> Say(Protocol::Vehicle a_next, Clock::time_point a_now)
+		{
+			const bool changes = !told || told->base != a_next.base || told->driving != a_next.driving || told->cell != a_next.cell || told->worldspace != a_next.worldspace;
+			const auto quiet = a_now - toldAt;
+			const bool moved = !changes && (Apart(told->position, a_next.position) >= MOVED ||
+			                                   std::ranges::any_of(std::array{ 0, 1, 2 }, [&](int a_axis) { return std::abs(Turn(told->rotation[a_axis], a_next.rotation[a_axis])) >= TURNED; }));
+			if (!changes && !(moved && quiet >= GAP) && quiet < AGAIN) {
+				return std::nullopt;
+			}
+			a_next.sequence = ++sequence;
+			told = a_next;
+			toldAt = a_now;
+			return a_next;
+		}
+
+		StandInSeat::Travel              travel;
+		std::set<std::uint32_t>          kinds;    // bases that travelled in this run of the game: a vehicle from the moment one is got into
+		std::uint32_t                    ref = 0;  // ours of the one told
+		std::optional<Protocol::Vehicle> told;     // base 0: they were told it is gone
+		Clock::time_point                toldAt{};
+		std::uint32_t                    sequence = 0;
+	};
+
+	// How a friend is drawn this frame: their state between two they sent, and where the stand-in is put.
+	struct Drawn
+	{
+		std::uint32_t                        cell = 0;
+		std::uint32_t                        worldspace = 0;
+		std::array<float, 3>                 at{};
+		std::optional<Protocol::VehiclePose> vehicle;
+	};
+
+	struct View
+	{
+		std::uint32_t base = 0;
+		bool          driving = false;
+		Place         place;
+	};
+
+	// The others' vehicles: one a player.
+	class Shown
+	{
+	public:
+		// False: an old word, passed by a newer one. After SILENCE any number is taken: their game may have started again.
+		bool Hear(const Protocol::Vehicle& a_word, Clock::time_point a_now)
+		{
+			const auto [it, fresh] = vehicles.try_emplace(a_word.playerId);
+			auto& vehicle = it->second;
+			if (!fresh && a_now - vehicle.heardAt < SILENCE && !Protocol::IsNewerSequence(a_word.sequence, vehicle.word.sequence)) {
+				return false;
+			}
+			if (fresh || vehicle.word.base != a_word.base) {
+				vehicle.last.reset();
+			}
+			vehicle.word = a_word;
+			vehicle.heardAt = a_now;
+			return true;
+		}
+
+		// What to show of a player's this frame. a_drawn: how they are drawn now, or none.
+		[[nodiscard]] std::optional<View> Now(std::uint32_t a_player, const std::optional<Drawn>& a_drawn, Clock::time_point a_now)
+		{
+			const auto it = vehicles.find(a_player);
+			if (it == vehicles.end() || it->second.word.base == 0 || a_now - it->second.heardAt >= SILENCE) {
+				return std::nullopt;
+			}
+			auto&       vehicle = it->second;
+			const auto& word = vehicle.word;
+			// They are drawn a moment after they were there, so the word that they got out may come before the last of the drive is
+			// drawn: it goes on with them until that is over.
+			if (a_drawn && a_drawn->vehicle) {
+				Place place{ a_drawn->cell, a_drawn->worldspace, { a_drawn->at, a_drawn->vehicle->rotation } };
+				for (std::size_t i = 0; i < 3; ++i) {
+					place.pose.position[i] += a_drawn->vehicle->offset[i];
+				}
+				vehicle.last = place;
+				return View{ word.base, true, place };
+			}
+			if (!word.driving) {
+				return View{ word.base, false, { word.cell, word.worldspace, { word.position, word.rotation } } };
+			}
+			// Driving, but no state says where: as they are drawn before the word's state comes, or while none come. It stays put.
+			return vehicle.last ? std::optional{ View{ word.base, true, *vehicle.last } } : std::nullopt;
+		}
+
+		void Left(std::uint32_t a_player) { vehicles.erase(a_player); }
+		void Clear() { vehicles.clear(); }
+
+	private:
+		struct One
+		{
+			Protocol::Vehicle    word;  // base 0: gone, kept for its number
+			Clock::time_point    heardAt{};
+			std::optional<Place> last;  // where the drive last had it
+		};
+
+		std::map<std::uint32_t, One> vehicles;
+	};
+
+	// Whether a shown vehicle is solid: only once nobody is inside its shape, so it never closes around a player. One who ends up
+	// inside all the same (against a wall, pressed into the ground) is let out after INSIDE_FOR.
+	class Solid
+	{
+	public:
+		struct Facts
+		{
+			std::optional<Place> place;           // where it is shown this frame; none: it isn't
+			bool                 inside = false;  // our player is within its box
+			bool                 hollow = false;  // its shape is a mesh one walks about in (a ferry): within its box says nothing of being stuck
+			bool                 standing = false;  // our player stands on it: they are no more inside than on a roof
+		};
+
+		// Whether its body is to be in the world this frame.
+		bool Frame(const Facts& a_facts, Clock::time_point a_now)
+		{
+			if (!a_facts.place) {
+				*this = {};
+				return false;
+			}
+			const bool jumped = last && (last->cell != a_facts.place->cell || last->worldspace != a_facts.place->worldspace || Apart(last->pose.position, a_facts.place->pose.position) >= JUMP);
+			last = a_facts.place;
+			if (jumped) {
+				solid = false;  // it is put where it went with its body off, and solid again by the rule below, from the next frame
+				insideSince.reset();
+				return false;
+			}
+			const bool in = a_facts.inside && !a_facts.standing;
+			if (!solid) {
+				solid = !in;
+				insideSince.reset();
+				return solid;
+			}
+			if (!in || a_facts.hollow) {
+				insideSince.reset();
+				return true;
+			}
+			if (!insideSince) {
+				insideSince = a_now;
+			}
+			if (a_now - *insideSince >= INSIDE_FOR) {
+				solid = false;
+				insideSince.reset();
+			}
+			return solid;
+		}
+
+		// Before a save or a load the body goes: solid again by the rule for a new one.
+		void TakenOff() { *this = {}; }
+
+	private:
+		bool                             solid = false;
+		std::optional<Place>             last;
+		std::optional<Clock::time_point> insideSince;
+	};
+
+	// Whether a point is within a vehicle's box, given in its own axes (its model's bound) and grown by a_margin.
+	struct Box
+	{
+		std::array<float, 3> low{};
+		std::array<float, 3> high{};
+	};
+
+	[[nodiscard]] inline bool Within(const Box& a_box, const Pose& a_pose, const std::array<float, 3>& a_point, float a_margin)
+	{
+		const auto turn = PlacingRules::MatrixOf(a_pose.rotation);  // its columns are the vehicle's own axes
+		for (std::size_t axis = 0; axis < 3; ++axis) {
+			float along = 0.0f;
+			for (std::size_t i = 0; i < 3; ++i) {
+				along += turn[i][axis] * (a_point[i] - a_pose.position[i]);
+			}
+			if (!(along >= a_box.low[axis] - a_margin && along <= a_box.high[axis] + a_margin)) {
+				return false;
+			}
+		}
+		return true;
+	}
+}

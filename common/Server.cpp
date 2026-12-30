@@ -489,6 +489,10 @@ namespace
 		TokenBucket                placings{ Protocol::PLACING_BURST, Protocol::PLACING_PER_SECOND };
 		bool                       placing = false;
 		std::optional<std::uint32_t> placingSequence;
+		// The vehicle they drive or left standing (Protocol::Vehicle), as they last said, and when.
+		TokenBucket                      vehicles{ Protocol::VEHICLE_BURST, Protocol::VEHICLE_PER_SECOND };
+		std::optional<Protocol::Vehicle> vehicle;
+		Clock::time_point                vehicleAt{};
 		std::set<std::uint32_t>    pingAnswered;  // who answered the ping of theirs that is up
 		Clock::time_point          lastRename{};  // a name changes twice a second at most (a game sends one on a change only, once a second)
 		Clock::time_point          loadOrderSent{};  // when the session's load order last went to them (LOAD_ORDER_INTERVAL)
@@ -3299,6 +3303,12 @@ void Server::Run()
 		for (const auto& [ref, seat] : npcSeats.All()) {
 			if (const auto owner = actorOwners.find(ref); owner != actorOwners.end()) {
 				send(a_player.key, Protocol::Encode(Protocol::NpcSeat{ owner->second.playerId, ref, seat }, Protocol::MessageType::kNpcSeat), true);
+			}
+		}
+		// ... and the vehicles players drive or left standing.
+		for (const auto& [key, other] : players) {
+			if (other.welcomed && key != a_player.key && other.vehicle && other.vehicle->base != 0 && Clock::now() - other.vehicleAt < Protocol::VEHICLE_SILENCE) {
+				send(a_player.key, Protocol::Encode(*other.vehicle), true);
 			}
 		}
 		// ... and the names players gave NPCs, run now or not.
@@ -7479,6 +7489,20 @@ void Server::Run()
 		broadcast(Protocol::Encode(*word), turns, a_player.key);
 	};
 
+	const auto handleVehicle = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
+		auto word = a_player.welcomed ? Protocol::DecodeVehicle(a_data) : std::nullopt;
+		if (!word || (a_player.vehicle && !Protocol::IsNewerSequence(word->sequence, a_player.vehicle->sequence))) {
+			return;
+		}
+		if (word->base == 0 ? !a_player.vehicle || a_player.vehicle->base == 0 : !a_player.vehicles.Take(Clock::now())) {
+			return;  // (the end of one always gets through, once)
+		}
+		word->playerId = a_player.id;
+		a_player.vehicle = *word;
+		a_player.vehicleAt = Clock::now();
+		broadcast(Protocol::Encode(*word), true, a_player.key);
+	};
+
 	// The name a player asked for last (pendingName) becomes theirs and is told to the others, two a second at most:
 	// one that comes sooner waits for the tick that may send it, so the last name sent is always the one that stays,
 	// even when the network brings two of a game's once-a-second changes together. A flood costs the others two
@@ -9356,6 +9380,9 @@ void Server::Run()
 			break;
 		case MessageType::kPlacing:
 			handlePlacing(a_player, a_data);
+			break;
+		case MessageType::kVehicle:
+			handleVehicle(a_player, a_data);
 			break;
 		case MessageType::kReportLine:
 			handleLine(a_player, a_data);

@@ -416,6 +416,13 @@ namespace StateBuffer
 					out.py = std::lerp(a.state.py, b.state.py, t);
 					out.pz = std::lerp(a.state.pz, b.state.pz, t);
 				}
+				// In a vehicle in both (VehicleRules): where it is from them, and its turn.
+				if (a.state.vehicle && out.vehicle) {
+					for (std::size_t axis = 0; axis < 3; ++axis) {
+						out.vehicle->offset[axis] = std::lerp(a.state.vehicle->offset[axis], b.state.vehicle->offset[axis], t);
+						out.vehicle->rotation[axis] = LerpAngle(a.state.vehicle->rotation[axis], b.state.vehicle->rotation[axis], t);
+					}
+				}
 
 				const float dx = b.state.x - a.state.x;
 				const float dy = b.state.y - a.state.y;
