@@ -1,0 +1,105 @@
+# prydwen-arrives.plan: one player uses the terminal on Fort Hagen's roof, and both see the Prydwen arrive.
+#
+# CLAIM    When a friend uses the roof's terminal, the host's game flies the airship in too, once, and moors it at the airport after.
+# COVERS   The stage that comes without the flight; the player at the terminal, who gets no second flight; the end of both flights.
+# ENGINE   The terminal's own script (000BF415) and the flyover's (FXPrydwenFlyoverScript), both the game's.
+# SCENE    Both joined on the roof, Shadow of Steel's 5 (0002BF21) and BoSEnable's 15 (001851A0) not done, the effect 0019537C disabled.
+# HAPPENED The friend's own menu opened the doors and their game has the stage; the host's game has it from the session.
+# CHECK    The effect's place moves in both games. Later the moored airship's marker (00184FD9) is enabled in both.
+# ELSE     The host's flight could come from a terminal of their own: the host uses it only after everything else is judged.
+# BREAK    A player's report from Nexus: the one who didn't use the terminal saw nothing. By the scripts, their game then has the
+#          stage with the effect still off, and nothing in it enables it.
+# OTHER WAY The host at the terminal is the same rule in the other game; it isn't played.
+# BACK     Nothing is saved. Both games end with the run.
+#
+# By the console, said so: both players are brought to the roof, and god mode is on. The terminal is used with the pad.
+
+title  The Prydwen arrives for both players when one uses the roof terminal of Fort Hagen
+pr     1409
+cell   SanctuaryExt
+restore latest
+newsession -- the quest must not have been touched
+timeline both '(Prydwen|0002BF21|001851A0|0019537C)'
+
+step scene
+need vm 'net status' 'status=joined' rejoin
+dc host god on
+dc vm god on
+run repro/roof-terminal.sh stage host 0002BF21 5 no
+expect exit 0 -- scene: the airship's arrival hasn't been told in the host's game
+run repro/roof-terminal.sh stage vm 0002BF21 5 no
+expect exit 0 -- scene: nor in the friend's
+run repro/roof-terminal.sh stage host 001851A0 15 no
+expect exit 0 -- scene: the airship isn't moored
+coc host Vault81Entry
+coc vm Vault81Entry
+wait 5
+coc host FortHagenExt
+coc vm FortHagenExt
+wait 10
+dc host console player.setpos x -89150
+dc host console player.setpos y -5950
+dc host console player.setpos z 6670
+dc vm console player.setpos x -89016
+dc vm console player.setpos y -5785
+dc vm console player.setpos z 6670
+wait 8
+dc host pos
+dc vm pos
+need vm 'net status' 'status=joined' rejoin
+dc host describe 0019537C
+dc vm describe 0019537C
+
+step terminal
+run repro/roof-terminal.sh use vm
+expect exit 0 -- happened: the friend's own menu opened the doors
+wait 10
+run repro/roof-terminal.sh stage vm 0002BF21 5 yes
+expect exit 0 -- happened: the friend's game has the stage
+run repro/roof-terminal.sh stage host 0002BF21 5 yes
+expect exit 0 -- happened: the host's game has it too
+expect host has 'WorldSync: the Prydwen is on its way in another player.s game .*its flight .* enabled here too'
+expect vm none 'its flight .* enabled here too' -- the player at the terminal has their own
+dc host describe 0019537C
+dc vm describe 0019537C
+
+step flight
+wait 95
+run repro/roof-terminal.sh flight host 20
+expect exit 0 -- check: the airship flies in the host's game
+run repro/roof-terminal.sh flight vm 20
+expect exit 0 -- check: and in the friend's
+
+step moored
+until host 'stages 001851A0' 'done\([0-9]+\)=([0-9]+,)*15(,| |$)' 420
+wait 5
+enduntil
+until vm 'stages 001851A0' 'done\([0-9]+\)=([0-9]+,)*15(,| |$)' 120
+wait 5
+enduntil
+wait 140
+dc host describe 00184FD9
+expect reply 'disabled=false' -- check: the airship stands at the airport
+dc vm describe 00184FD9
+expect reply 'disabled=false' -- check: the airship stands at the airport
+dc host describe 0019537C
+expect reply 'disabled=true' -- check: and no flight goes on or began again
+dc vm describe 0019537C
+expect reply 'disabled=true' -- check: and no flight goes on or began again
+
+step hostterminal
+dc host console player.setpos x -89016
+dc host console player.setpos y -5785
+dc host console player.setpos z 6670
+dc vm console player.setpos x -89150
+dc vm console player.setpos y -5950
+wait 5
+run repro/roof-terminal.sh use host
+expect exit 0 -- check: the other player's terminal still works the doors
+wait 10
+
+final
+expect host count 'its flight .* enabled here too' == 1
+expect vm count 'its flight .* enabled here too' == 0
+expect host none 'MainThread: .* ran off the main thread'
+expect vm none 'MainThread: .* ran off the main thread'
