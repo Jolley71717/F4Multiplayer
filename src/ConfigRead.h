@@ -32,6 +32,7 @@ namespace Config
 		{ "sPlayerName", "" },
 		{ "sQuests", "story" },           // an older file: nothing changes unasked
 		{ "bMoreQuestsAsked", "false" },  // an older file: its host is asked once
+		{ "bSharedStorageChosen", "false" },  // an older file: shared storage is turned on once (SettleStorage)
 	};
 
 	// What Read says of a line: a_warn for a value it could not use, otherwise a note.
@@ -94,6 +95,17 @@ namespace Config
 			return a_value.empty() ? "(none)" : "(an address)";
 		}
 		return a_value;
+	}
+
+	// Shared storage is on by default since 0.45.0. A file from before has the old default, off, written out, which nobody
+	// need have chosen: it is on until the host turns it off (the menu, or the file with bSharedStorageChosen = true). Run
+	// once the file is read; the file itself is written as hosting starts (Session), where the host is told.
+	inline void SettleStorage(Settings& a_settings)
+	{
+		a_settings.sharedStorageTurnedOn = !a_settings.sharedStorageChosen && !a_settings.sharedStorage;
+		if (a_settings.sharedStorageTurnedOn) {
+			a_settings.sharedStorage = true;
+		}
 	}
 
 	// Reads a_text ("key = value" lines; '#' or ';' start a comment) into a_settings: a key it has sets its setting,
@@ -223,6 +235,8 @@ namespace Config
 				a_settings.shareGuestBuilds = detail::ParseBool(value);
 			} else if (key == "bSharedStorage") {
 				a_settings.sharedStorage = detail::ParseBool(value);
+			} else if (key == "bSharedStorageChosen") {
+				a_settings.sharedStorageChosen = detail::ParseBool(value);
 			} else if (key == "bSharedWorkshop") {
 				a_settings.sharedWorkshop = detail::ParseBool(value);
 			} else if (key == "bSharedWorkshopEdit") {

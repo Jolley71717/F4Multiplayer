@@ -505,7 +505,7 @@ namespace ProtocolSamples
 		s.push_back({ "DropList(empty)", Encode(DropList{}), D(DecodeDropList) });
 		s.push_back({ "PluginTable", Encode(PluginTable{ { "Fallout4.esm", "DLCCoast.esm", "MyMod.esp", std::string{ LIGHT_PLUGINS }, "Light.esl" } }), D(DecodePluginTable) });
 		s.push_back({ "WorldState", Encode(MakeWorldState()), D(DecodeWorldState) });
-		for (const auto type : { MT::kReportStorage, MT::kStorageContents }) {
+		for (const auto type : { MT::kReportStorage, MT::kStorageContents, MT::kStorageEarlier }) {
 			s.push_back({ "StorageListing", Encode(StorageListing{ REF_A, 41, { { 0x0001F276, 120 }, { 0x0004835D, 3 } }, StorageListing::kHostUsed }, type), D(DecodeStorageListing) });
 			s.push_back({ "StorageListing(empty)", Encode(StorageListing{ REF_B, 0, {} }, type), D(DecodeStorageListing) });
 		}
@@ -843,6 +843,7 @@ namespace ProtocolSamples
 		case MT::kPileRecords:
 		case MT::kPileTotals:
 		case MT::kStorageContents:
+		case MT::kStorageEarlier:
 		case MT::kStorageOwners:
 		case MT::kStorageRefused:
 		case MT::kReportBenchLinks:

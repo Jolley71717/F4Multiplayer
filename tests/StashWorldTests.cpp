@@ -215,6 +215,16 @@ TEST("stash world: what the session put into our copy is counted, and only what 
 	m.Unput({ DESK, WATER }, 1, true);
 	CHECK(m.All().empty());
 
+	// The session's log says how many at least: more than we counted counts, fewer changes nothing, and it is nobody's to take.
+	m.AtLeast(key, 3);
+	CHECK(m.Of(key) == 3);
+	CHECK(m.Now(key) == 0);
+	m.AtLeast(key, 2);
+	m.AtLeast({ DESK, WATER }, 0);
+	CHECK(m.Of(key) == 3);
+	m.Moved(key, -3, true);
+	CHECK(m.All().empty());
+
 	// Another session: what is there from the last one is still in more copies than ours, and no friend's to take.
 	m.Play(1);
 	m.Moved(key, 4, true);

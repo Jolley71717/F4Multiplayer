@@ -1153,6 +1153,11 @@ namespace Session
 					Storage::OnBenchLinks(*msg);  // the host's supply lines: viewed with the workbench at our builds there
 				}
 				break;
+			case MessageType::kStorageEarlier:
+				if (const auto msg = Protocol::DecodeStorageListing(a_data)) {
+					Storage::OnEarlier(*msg);
+				}
+				break;
 			case MessageType::kStorageContents:
 				if (const auto msg = Protocol::DecodeStorageListing(a_data)) {
 					Storage::OnContents(*msg);
@@ -2470,6 +2475,18 @@ namespace Session
 		const auto own = std::format("127.0.0.1:{}", settings.port);
 		if (serverAddress != own) {
 			SwitchServer(own);
+		}
+		// Shared storage from here on is as the file says: an older file's is written on, and its host told, this once.
+		if (!settings.sharedStorageChosen) {
+			auto& mine = Config::Mutable();
+			if (mine.sharedStorageTurnedOn) {
+				Config::Write("bSharedStorage", "true");
+				Notify("session.storage_on");
+				REX::INFO("Session: shared storage was turned on for a settings file from before it was the default");
+			}
+			mine.sharedStorageTurnedOn = false;
+			mine.sharedStorageChosen = true;
+			Config::Write("bSharedStorageChosen", "true");
 		}
 		return {};
 	}

@@ -252,7 +252,10 @@ namespace Protocol
 	// With it, the furniture an NPC sits or lies in (kReportNpcSeat 276, kNpcSeat 277, NpcSeat). New message ids only, no welcome
 	// bytes, no session layout change.
 	//
-	// After 0.44.0 (the release that takes it is a new minor version): kReportWorkshopPower and kWorkshopPower may name a piece the
+	// 0.45.0: what the session had put into a friend's own copy of storage before it was kept (kStorageEarlier 288). A new message id
+	// only, no welcome bytes, no session layout change.
+	//
+	// 0.45.0 too: kReportWorkshopPower and kWorkshopPower may name a piece the
 	// plugins placed (IsPoweredRef), and a piece's worth has a seventh value, its artillery (RESOURCE_KINDS). No new message ids, no
 	// welcome bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
@@ -454,6 +457,7 @@ namespace Protocol
 	//   284, 285  the pile's book in the session file, never sent (kPileBook, kPileRecords)
 	//   286       what the pile's changes did in all, after a world state (kPileTotals)
 	//   287       which saves a world was made from (kWorldOrigin, the same number both ways)
+	//   288       what the session had put into a viewer's own copy of storage before anybody kept it (kStorageEarlier)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -689,6 +693,7 @@ namespace Protocol
 		kPileRecords = 285,       // the session file's alone: what the pile's book remembers of numbered changes (PileRecords)
 		kPileTotals = 286,        // after a world state: what the receiver's game has done with the pile in all, by container and item (PileTotals)
 		kWorldOrigin = 287,       // both ways: whose saves the sender's world was made from; the server hands friends the host's (WorldOrigin)
+		kStorageEarlier = 288,    // before the contents a view shows: what the session had put into the viewer's own copy before anybody kept it (StorageListing)
 		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
 	};
 
@@ -916,7 +921,8 @@ namespace Protocol
 		bool shareGuestBuilds = false;
 
 		// Storage (src/game/StorageView.h, common/StorageBook.h): the host's game keeps the one true copy of a home's or a
-		// settlement's containers, and a friend's game shows them and moves through it (bSharedStorage; off by default).
+		// settlement's containers, and a friend's game shows them and moves through it (bSharedStorage; a game that
+		// hosts has it on by default since 0.45.0, a dedicated server never).
 		// Welcome flag bit 32, as shareGuestBuilds: a build that neither sets nor reads it keeps 0.9.2's way.
 		bool sharedStorage = false;
 		// With sharedStorage off: whether the session keeps storage all the same. The server says so once a session has shared any,
@@ -6101,7 +6107,7 @@ namespace Protocol
 		return out;
 	}
 
-	// kReportStorage, kStorageContents
+	// kReportStorage, kStorageContents, kStorageEarlier
 	inline std::vector<std::uint8_t> Encode(const StorageListing& a_msg, MessageType a_type)
 	{
 		Writer w{ a_type };

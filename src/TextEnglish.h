@@ -764,7 +764,7 @@ namespace Text
 		{ "menu.shared_radio", "Everyone hears the same radio" },
 		{ "menu.shared_radio_what", "a radio station plays the same song and the same DJ line, at the same place, for every player who listens to it (host's setting, at once)" },
 		{ "menu.shared_storage", "Shared storage" },
-		{ "menu.shared_storage_what", "experimental: containers in homes and settlements have one copy for everyone, the host's (host's setting, at once)" },
+		{ "menu.shared_storage_what", "containers in homes and settlements have one copy for everyone, the host's (host's setting, at once)" },
 		{ "menu.shared_workshop", "Shared workshop" },
 		{ "menu.shared_workshop_what", "at the host's settlements, what friends build becomes the host's piece, on the host's power grid (host's setting, from the next session hosted)" },
 		{ "menu.shared_workshop_edit", "Friends scrap and store" },

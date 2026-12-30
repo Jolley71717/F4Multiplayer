@@ -1244,6 +1244,13 @@ namespace Storage
 		mirrored.Set(std::move(record->mirrored), record->mirroredSession);
 	}
 
+	void OnEarlier(const Protocol::StorageListing& a_earlier)
+	{
+		for (const auto& stack : a_earlier.stacks) {
+			mirrored.AtLeast({ a_earlier.container, stack.item }, stack.count);
+		}
+	}
+
 	void OnContents(const Protocol::StorageListing& a_contents)
 	{
 		if (a_contents.container == bench.id && side.Shows(bench.id)) {

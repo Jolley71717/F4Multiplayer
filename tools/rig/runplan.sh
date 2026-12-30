@@ -1008,6 +1008,8 @@ if ! grep -qiE '^[[:blank:]]*bDevChannel[[:blank:]]*=[[:blank:]]*true' "$HOST_IN
 fi
 # A host whose file still has sQuests = story is asked once about More quests, and hosting waits for the answer: answered already here.
 if grep -qiE '^[[:blank:]]*bMoreQuestsAsked[[:blank:]]*=' "$HOST_INI"; then ini_set "$HOST_INI" bMoreQuestsAsked true; else printf "\nbMoreQuestsAsked = true\n" >> "$HOST_INI"; fi
+# A file from before shared storage was the default has it turned on once at the first hosting: a run keeps what the ini or the plan says.
+if grep -qiE '^[[:blank:]]*bSharedStorageChosen[[:blank:]]*=' "$HOST_INI"; then ini_set "$HOST_INI" bSharedStorageChosen true; else printf "\nbSharedStorageChosen = true\n" >> "$HOST_INI"; fi
 # the plan's `hostini` lines: a setting only a new session reads, set before the game starts (the same restore puts it back)
 for x in "${PLAN_INI[@]}"; do
 	k=${x%% *}; v=${x#* }
