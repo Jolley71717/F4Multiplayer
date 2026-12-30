@@ -28,21 +28,13 @@
 // Kept free of the game, the server's loop and the wire so it can be tested (tests/GearTableTests.cpp).
 namespace GearTable
 {
-	inline constexpr std::uint32_t FIRST = 0xFF000001;
-	inline constexpr std::size_t   MAX_ENTRIES = 8192;
-	inline constexpr std::uint16_t NO_TEMPLATE = 0xFFFF;
+	// The wire's, as its decoders need them (Protocol::GearNames, GearNumbers).
+	inline constexpr std::uint32_t FIRST = Protocol::FIRST_GEAR_NUMBER;
+	inline constexpr std::size_t   MAX_ENTRIES = Protocol::MAX_GEAR_NUMBERS;
+	inline constexpr std::uint16_t NO_TEMPLATE = Protocol::NO_GEAR_TEMPLATE;
 
 	// One class, as the first item of it was.
-	struct Entry
-	{
-		std::uint32_t                  base = 0;
-		std::vector<Protocol::ItemMod> mods;
-		std::uint16_t                  templateIndex = NO_TEMPLATE;
-		std::string                    name;          // the player's name for it; empty: the game's own
-		std::int16_t                   percent = -1;  // its condition; -1: none
-
-		bool operator==(const Entry&) const = default;
-	};
+	using Entry = Protocol::GearEntry;
 
 	// A condition of 0..1 as a class has it. The same rounding as GiftBook::Percent, or one gun would be two classes.
 	[[nodiscard]] inline std::int16_t Percent(float a_health)
@@ -55,15 +47,12 @@ namespace GearTable
 
 	[[nodiscard]] constexpr bool IsNumber(std::uint32_t a_id)
 	{
-		return a_id >= FIRST && a_id - FIRST < MAX_ENTRIES;
+		return Protocol::IsGearNumber(a_id);
 	}
 
 	[[nodiscard]] inline bool Valid(const Entry& a_entry)
 	{
-		return a_entry.base != 0 && (a_entry.base >> 24) != 0xFF &&
-		       a_entry.mods.size() <= Protocol::MAX_ITEM_MODS && !std::ranges::contains(a_entry.mods, 0u, &Protocol::ItemMod::mod) &&
-		       a_entry.name.size() <= Protocol::MAX_ITEM_NAME_LENGTH &&
-		       a_entry.percent >= -1 && a_entry.percent <= 100;
+		return Protocol::IsGearEntry(a_entry);
 	}
 
 	class Table

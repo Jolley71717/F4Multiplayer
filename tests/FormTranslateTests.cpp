@@ -958,3 +958,61 @@ TEST("form translate: what a player stands on is mapped, and is nothing where th
 	CHECK(own->platform == 0u);
 	CHECK(own->x == state.x);
 }
+
+TEST("form translate: gear named by its place stays there, blank, where the session lacks its base or a mod, and the next keeps its number")
+{
+	const GearEntry known{ .base = SHARED, .mods = { { SHARED, 1, 2 }, { 0x0004F46B, 0, 0 } }, .templateIndex = 3, .name = "Old Reliable", .percent = 75 };
+	auto            noBase = known;
+	noBase.base = MINE;
+	auto noMod = known;
+	noMod.mods[1].mod = MINE;  // its last: the base and the first mod are translated by then
+	Result     out;
+	const auto there = After(Encode(GearNames{ 7, { known, noBase, noMod, known } }), MISSING, Way::kToSession, &out);
+	REQUIRE(there);
+	const auto sent = DecodeGearNames(*there);
+	REQUIRE(sent);
+	auto theirs = known;
+	theirs.base = SESSION_SHARED;
+	theirs.mods[0].mod = SESSION_SHARED;
+	CHECK((*sent == GearNames{ 7, { theirs, GearEntry{}, GearEntry{}, theirs } }));
+	CHECK(out.entries == 2u);
+	CHECK(out.unmapped == std::vector<std::uint32_t>{ MINE });
+
+	// Nothing but blanks still goes: the numbers are used up.
+	const auto blanks = After(Encode(GearNames{ 1, { noBase } }), MISSING, Way::kToSession);
+	REQUIRE(blanks);
+	CHECK((DecodeGearNames(*blanks) == GearNames{ 1, { GearEntry{} } }));
+}
+
+TEST("form translate: the session's gear with a base or a mod we lack is left out whole, and the rest keep their numbers")
+{
+	const GearEntry known{ .base = SESSION_SHARED, .mods = { { SESSION_SHARED, 1, 2 }, { 0x0004F46B, 0, 0 } }, .templateIndex = 3, .name = "Old Reliable", .percent = 75 };
+	auto            noBase = known;
+	noBase.base = THEIRS;
+	auto noMod = known;
+	noMod.mods[1].mod = THEIRS;
+	const GearNumbers told{ { { FIRST_GEAR_NUMBER, noBase }, { FIRST_GEAR_NUMBER + 1, known }, { FIRST_GEAR_NUMBER + 2, noMod }, { FIRST_GEAR_NUMBER + 9, known } } };
+	Result            out;
+	const auto        here = After(Encode(told), MISSING, Way::kToLocal, &out);
+	REQUIRE(here);
+	const auto heard = DecodeGearNumbers(*here);
+	REQUIRE(heard);
+	auto ours = known;
+	ours.base = SHARED;
+	ours.mods[0].mod = SHARED;
+	CHECK((*heard == GearNumbers{ { { FIRST_GEAR_NUMBER + 1, ours }, { FIRST_GEAR_NUMBER + 9, ours } } }));
+	CHECK(out.entries == 2u);
+
+	// Nothing left of it: nothing to read.
+	CHECK(!After(Encode(GearNumbers{ { { FIRST_GEAR_NUMBER, noMod } } }), MISSING, Way::kToLocal));
+}
+
+TEST("form translate: with the same plugins on both sides gear goes as it is, blanks too")
+{
+	const FormIds::Mapper same(Every(false), Every(false));
+	const GearEntry       gun{ .base = REF_B, .mods = { { REF_A, 1, 2 } }, .name = "Old Reliable", .percent = 75 };
+	for (const auto way : { Way::kToSession, Way::kToLocal }) {
+		CHECK(Translate(Encode(GearNames{ 7, { gun, GearEntry{}, gun } }), same, way).kind == Result::Kind::kSame);
+		CHECK(Translate(Encode(GearNumbers{ { { FIRST_GEAR_NUMBER, gun } } }), same, way).kind == Result::Kind::kSame);
+	}
+}

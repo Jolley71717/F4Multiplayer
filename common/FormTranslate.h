@@ -20,7 +20,9 @@
 // - an entry of a list is left out: one NPC of a batch of states, an item someone wears, a head part;
 // - a detail becomes 0, which every message reads as none: a gun's sound, the weather, a hair colour, a location;
 // - a container change the server numbered keeps its number, emptied (Protocol::IsEmpty): the ledger counts it and
-//   applies nothing, so the count of changes stays the server's.
+//   applies nothing, so the count of changes stays the server's;
+// - a weapon or armor a game names by its place in a list keeps that place, blank (Protocol::IsBlankGear): the ones after it
+//   keep their numbers.
 // Result says what was skipped, and which IDs had none, for the log. Free of the game: tests/FormTranslateTests.cpp.
 namespace FormTranslate
 {
@@ -40,7 +42,7 @@ namespace FormTranslate
 		};
 		Kind                       kind = Kind::kSame;
 		std::vector<std::uint8_t>  packet;
-		std::uint32_t              entries = 0;  // list entries left out (and container changes emptied)
+		std::uint32_t              entries = 0;  // list entries left out (and container changes emptied, gear made blank)
 		std::uint32_t              fields = 0;   // details set to none
 		std::vector<std::uint32_t> unmapped;     // the IDs that had none, in the numbering they came in (the first few)
 		// The players whose state was left out of a PlayerStates because the cell or worldspace it names has no ID on this
@@ -247,6 +249,13 @@ namespace FormTranslate
 				return false;
 			}
 			return std::ranges::all_of(a_item.mods, [&](Protocol::ItemMod& a_mod) { return a_ctx.Key(a_mod.mod); });
+		}
+
+		// Gear in shared storage: its base and every mod, or not at all, as a drop. A number (GearNames::first,
+		// GearNumbers::Numbered::number) is no form, though the session's look like runtime ones: never translated.
+		inline bool MapGear(Context& a_ctx, Protocol::GearEntry& a_entry)
+		{
+			return a_ctx.Key(a_entry.base) && std::ranges::all_of(a_entry.mods, [&](Protocol::ItemMod& a_mod) { return a_ctx.Key(a_mod.mod); });
 		}
 
 		// A lent frame's kit: an item whose base or any mod the other side lacks is left out, as a drop of it would be (the
@@ -1156,6 +1165,28 @@ namespace FormTranslate
 				}
 				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return ctx.Key(a_stack.item); });
 				return true;
+			}, plain);
+			break;
+		case MessageType::kNameGear:
+			// An entry's number is its place, so one the other side lacks stays, blank: left out, every later number would be
+			// another gun's.
+			Apply<GearNames>(a_packet, ctx, DecodeGearNames, [&](GearNames& m) {
+				for (auto& entry : m.entries) {
+					if (!detail::MapGear(ctx, entry)) {
+						entry = {};
+						++ctx.out.entries;
+						ctx.changed = true;
+					}
+				}
+				return true;
+			}, plain);
+			break;
+		case MessageType::kGearTable:
+			// Each entry says its number, so one the other side lacks is left out: that number stands for nothing there, and its
+			// game knows it can't hold the item. With none left there is nothing to say.
+			Apply<GearNumbers>(a_packet, ctx, DecodeGearNumbers, [&](GearNumbers& m) {
+				ctx.Entries(m.entries, [&](GearNumbers::Numbered& a_entry) { return detail::MapGear(ctx, a_entry.entry); });
+				return !m.entries.empty();
 			}, plain);
 			break;
 		case MessageType::kPileMarks:

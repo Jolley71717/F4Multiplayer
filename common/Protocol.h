@@ -258,6 +258,9 @@ namespace Protocol
 	// 0.45.0 too: kReportWorkshopPower and kWorkshopPower may name a piece the
 	// plugins placed (IsPoweredRef), and a piece's worth has a seventh value, its artillery (RESOURCE_KINDS). No new message ids, no
 	// welcome bytes, no session layout change.
+	//
+	// After 0.45.0 (the release that takes it is a new minor version): the numbers that stand for weapons and armor in shared storage
+	// (kNameGear 290, kGearTable 291). New message ids only, no welcome bytes, no session layout change. Nothing sends them yet.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -462,6 +465,7 @@ namespace Protocol
 	//   286       what the pile's changes did in all, after a world state (kPileTotals)
 	//   287       which saves a world was made from (kWorldOrigin, the same number both ways)
 	//   288       what the session had put into a viewer's own copy of storage before anybody kept it (kStorageEarlier)
+	//   290, 291  the numbers that stand for weapons and armor in shared storage (kNameGear, kGearTable)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -698,6 +702,8 @@ namespace Protocol
 		kPileTotals = 286,        // after a world state: what the receiver's game has done with the pile in all, by container and item (PileTotals)
 		kWorldOrigin = 287,       // both ways: whose saves the sender's world was made from; the server hands friends the host's (WorldOrigin)
 		kStorageEarlier = 288,    // before the contents a view shows: what the session had put into the viewer's own copy before anybody kept it (StorageListing)
+		kNameGear = 290,          // (client -> server) what the sender's own next numbers for weapons and armor stand for (GearNames)
+		kGearTable = 291,         // the session's numbers for weapons and armor, and what each stands for (GearNumbers)
 		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
 	};
 
@@ -1941,6 +1947,69 @@ namespace Protocol
 	inline constexpr std::size_t  MAX_DROP_RECORD = 4096;
 	// Drops in one kDropList packet.
 	inline constexpr std::size_t  MAX_DROPS_PER_PACKET = 64;
+
+	// What tells one weapon or armor from another of its base, as the shared pile keeps it (common/GearTable.h gives each a number).
+	inline constexpr std::uint16_t NO_GEAR_TEMPLATE = 0xFFFF;
+	struct GearEntry
+	{
+		std::uint32_t        base = 0;
+		std::vector<ItemMod> mods;
+		std::uint16_t        templateIndex = NO_GEAR_TEMPLATE;
+		std::string          name;          // the player's name for it; empty: the game's own
+		std::int16_t         percent = -1;  // its condition; -1: none
+
+		bool operator==(const GearEntry&) const = default;
+	};
+
+	// Something every game could make: a form a game made at runtime, base or mod, means nothing in another.
+	[[nodiscard]] inline bool IsGearEntry(const GearEntry& a_entry)
+	{
+		const auto shared = [](std::uint32_t a_form) { return a_form != 0 && (a_form >> 24) != 0xFF; };
+		return shared(a_entry.base) && a_entry.mods.size() <= MAX_ITEM_MODS && std::ranges::all_of(a_entry.mods, shared, &ItemMod::mod) &&
+		       a_entry.name.size() <= MAX_ITEM_NAME_LENGTH && a_entry.percent >= -1 && a_entry.percent <= 100;
+	}
+
+	// No gear at all: the number it is sent for stands for nothing (GearNames).
+	[[nodiscard]] inline bool IsBlankGear(const GearEntry& a_entry) { return a_entry == GearEntry{}; }
+
+	// The session's numbers for gear: the first, how many there can be, and whether an ID is one.
+	inline constexpr std::uint32_t FIRST_GEAR_NUMBER = 0xFF000001;
+	inline constexpr std::size_t   MAX_GEAR_NUMBERS = 8192;
+	[[nodiscard]] constexpr bool IsGearNumber(std::uint32_t a_id)
+	{
+		return a_id >= FIRST_GEAR_NUMBER && a_id - FIRST_GEAR_NUMBER < MAX_GEAR_NUMBERS;
+	}
+
+	// Entries in one kNameGear or kGearTable packet. An entry is at most 330 bytes: base 4, template 2, the mods' count 1 and
+	// 32 mods of 6, condition 2, the name's length 1 and its 128. So the largest kNameGear is 64 * 330 + 8 (type 3, first 4,
+	// count 1) = 21,128 bytes, and the largest kGearTable, with 4 more for each number, 64 * 334 + 4 = 21,380. The least a
+	// link takes in one packet is Steam's 512 KB (src/steam/SteamTransport.cpp; ENet's is set to 1 MB): 24 times that.
+	inline constexpr std::size_t MAX_GEAR_PER_PACKET = 64;
+
+	// kNameGear: the sender's own numbers from first on, one for each entry in turn. Its own, so it can use one at once; the
+	// server knows which of the session's each is (GearTable::Names). At least one entry, none past MAX_GEAR_NUMBERS.
+	struct GearNames
+	{
+		std::uint32_t          first = 1;
+		std::vector<GearEntry> entries;  // a blank one (IsBlankGear) keeps its number, which stands for nothing
+
+		bool operator==(const GearNames&) const = default;
+	};
+
+	// kGearTable: the session's numbers, and what each stands for. At least one entry.
+	struct GearNumbers
+	{
+		struct Numbered
+		{
+			std::uint32_t number = 0;  // IsGearNumber
+			GearEntry     entry;       // never blank
+
+			bool operator==(const Numbered&) const = default;
+		};
+		std::vector<Numbered> entries;  // ascending by number, each once
+
+		bool operator==(const GearNumbers&) const = default;
+	};
 
 	// One dropped item. In a report (kReportDrop) dropId, ownerId and takerId are 0; the server sets the first two. The
 	// item is carried as the dropper's game had it: its mods (OMODs: barrel, receiver, a legendary effect) with the
@@ -10785,6 +10854,113 @@ namespace Protocol
 	inline std::optional<DropList> DecodeDropListWithCharacters(std::span<const std::uint8_t> a_data)
 	{
 		return detail::DecodeDropList(a_data, true, true);
+	}
+
+	// ---- weapons and armor in shared storage -----------------------------------------------------------
+
+	namespace detail
+	{
+		inline void WriteGear(Writer& w, const GearEntry& a_entry)
+		{
+			w.U32(a_entry.base);
+			w.U16(a_entry.templateIndex);
+			const auto modCount = (std::min)(a_entry.mods.size(), MAX_ITEM_MODS);
+			w.U8(static_cast<std::uint8_t>(modCount));
+			for (std::size_t i = 0; i < modCount; ++i) {
+				w.U32(a_entry.mods[i].mod);
+				w.U8(a_entry.mods[i].index);
+				w.U8(a_entry.mods[i].rank);
+			}
+			w.U16(static_cast<std::uint16_t>(a_entry.percent));
+			w.Str(a_entry.name, MAX_ITEM_NAME_LENGTH);
+		}
+
+		// As it is written; whether it is gear is for the message's decoder to ask (IsGearEntry, IsBlankGear).
+		inline std::optional<GearEntry> ReadGear(Reader& r)
+		{
+			GearEntry entry;
+			entry.base = r.U32();
+			entry.templateIndex = r.U16();
+			const auto modCount = r.U8();
+			if (!r.Ok() || modCount > MAX_ITEM_MODS) {
+				return std::nullopt;
+			}
+			for (std::uint8_t i = 0; i < modCount; ++i) {
+				ItemMod mod;
+				mod.mod = r.U32();
+				mod.index = r.U8();
+				mod.rank = r.U8();
+				entry.mods.push_back(mod);
+			}
+			entry.percent = static_cast<std::int16_t>(r.U16());
+			entry.name = r.Str(MAX_ITEM_NAME_LENGTH);
+			return r.Ok() ? std::optional{ std::move(entry) } : std::nullopt;
+		}
+	}
+
+	inline std::vector<std::uint8_t> Encode(const GearNames& a_msg)
+	{
+		Writer     w{ MessageType::kNameGear };
+		const auto count = (std::min)(a_msg.entries.size(), MAX_GEAR_PER_PACKET);
+		w.U32(a_msg.first);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			detail::WriteGear(w, a_msg.entries[i]);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<GearNames> DecodeGearNames(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		GearNames msg;
+		msg.first = r.U32();
+		const auto count = r.U8();
+		// (first is checked alone before the sum, which could else run over)
+		if (!r.Ok() || count == 0 || count > MAX_GEAR_PER_PACKET || msg.first == 0 || msg.first > MAX_GEAR_NUMBERS || msg.first + count - 1 > MAX_GEAR_NUMBERS) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count; ++i) {
+			auto entry = detail::ReadGear(r);
+			if (!entry || !(IsBlankGear(*entry) || IsGearEntry(*entry))) {
+				return std::nullopt;
+			}
+			msg.entries.push_back(std::move(*entry));
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const GearNumbers& a_msg)
+	{
+		Writer     w{ MessageType::kGearTable };
+		const auto count = (std::min)(a_msg.entries.size(), MAX_GEAR_PER_PACKET);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.entries[i].number);
+			detail::WriteGear(w, a_msg.entries[i].entry);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<GearNumbers> DecodeGearNumbers(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		const auto count = r.U8();
+		if (!r.Ok() || count == 0 || count > MAX_GEAR_PER_PACKET) {
+			return std::nullopt;
+		}
+		GearNumbers msg;
+		for (std::uint8_t i = 0; i < count; ++i) {
+			const auto number = r.U32();
+			auto       entry = detail::ReadGear(r);
+			if (!entry || !IsGearNumber(number) || !IsGearEntry(*entry) || (!msg.entries.empty() && number <= msg.entries.back().number)) {
+				return std::nullopt;
+			}
+			msg.entries.push_back({ number, std::move(*entry) });
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
 	}
 
 	namespace detail

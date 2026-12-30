@@ -191,6 +191,18 @@ TEST("gear table: an entry that is not valid has no number")
 	CHECK(table.Number(gun) == FIRST + 1);
 }
 
+TEST("gear table: a mod a game made at runtime is refused, as no other game has it")
+{
+	Table table;
+	auto  gun = Gun();
+	gun.mods[1].mod = 0xFF00'0801;
+	CHECK(!GearTable::Valid(gun));
+	CHECK(table.Number(gun) == 0);
+	CHECK(!Table::From(std::vector<Entry>{ gun }).has_value());
+	gun.mods[1].mod = 0xFEFF'FFFF;
+	CHECK(table.Number(gun) == FIRST);
+}
+
 TEST("gear table: a full table refuses a new class and still knows the ones it has")
 {
 	auto table = Full();
