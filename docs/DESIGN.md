@@ -7548,7 +7548,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   (`IdleFile`), since the engine seats an actor only in furniture that is in the world. It stays where their states have
   them, turned as the vehicle's nose points, and is moved so that its hips are where theirs are: each seat has a pose of its
   own, so their game measures how far their hips rest from their place and tells it in the vehicle's message (`Hips`,
-  `Shift`; not in first person, and none is moved further than 64 units). It sits down once its weapon is away (6 s at most),
+  `Shift`; not in first person, and none is moved further than 64 units). Its height is ours alone
+  (`Puppets::Motion::ownHeight`): the engine's fall between two of our updates is dropped, as in a jump. It sits down once its weapon is away (6 s at most),
   and is asked again, three times a drive, when its hips are higher than anybody's who sits. The seat their status names is
   looked for as furniture only when it isn't the vehicle shown here (`StandInSeat::Facts::vehicle`). A hug or an emote ends first, and none begins while they
   drive. Not in power armor, down, dead or in furniture, and only while the vehicle is shown here: a friend without the mod

@@ -5533,6 +5533,7 @@ namespace RemotePlayers
 					.heading = heading,
 					.rate = RealTime::PlayerRate(remote.id),
 					.place = true,
+					.ownHeight = true,  // on the seat, not on our ground
 				});
 				continue;
 			}

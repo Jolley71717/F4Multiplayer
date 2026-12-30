@@ -1926,8 +1926,9 @@ namespace Puppets
 					// its own AI's turn, furniture, no target yet) leaves the engine's own speed and direction in its process,
 					// and the movement call (ApplyMovementDeltaHook) writes none of ours over them.
 					it->second.fed.reset();
-					// Its friend in the air by the state it is drawn from, or just landed (StandInMove::Air: engine air).
-					it->second.air.Saw((it->second.target.flags & Protocol::kInAir) != 0, std::chrono::steady_clock::now());
+					// Its friend in the air by the state it is drawn from, or just landed (StandInMove::Air: engine air), or put at a height
+					// of its own (a driver on their seat).
+					it->second.air.Saw(StandInMove::OwnsHeight((it->second.target.flags & Protocol::kInAir) != 0, it->second.target.ownHeight), std::chrono::steady_clock::now());
 					// What the engine's movement step did with it this frame (MoveStepHook), for this update only.
 					it->second.engineStepped = false;
 					it->second.engineSnap = false;

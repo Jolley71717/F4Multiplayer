@@ -68,14 +68,19 @@ namespace StandInMove
 	// Its friend off the ground by their states, or landed less than LANDED ago (Mode::kAir).
 	inline constexpr auto LANDED = std::chrono::milliseconds(150);
 
+	// Whether a puppet's height is ours alone, with no footing on our ground (Mode::kAir): its friend is off the ground by their
+	// states, or what puts it says so (Puppets::Motion::ownHeight: a driver on the seat of the vehicle shown here). Let through
+	// there, the character controller's fall pulled the seated body down between two of our updates and the next lifted it back.
+	[[nodiscard]] constexpr bool OwnsHeight(bool a_inAir, bool a_ownHeight) { return a_inAir || a_ownHeight; }
+
 	struct Air
 	{
 		std::chrono::steady_clock::time_point until{};
 
-		// Each of our updates: whether the state it is drawn from says its friend is in the air.
-		void Saw(bool a_inAir, std::chrono::steady_clock::time_point a_now)
+		// Each of our updates: whether its height is ours alone (OwnsHeight).
+		void Saw(bool a_owns, std::chrono::steady_clock::time_point a_now)
 		{
-			if (a_inAir) {
+			if (a_owns) {
 				until = a_now + LANDED;
 			}
 		}

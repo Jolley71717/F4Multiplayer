@@ -41,6 +41,9 @@ namespace Puppets
 		// Put on its path this update even while gliding, and glided on afresh after: a stand-in whose 3D is being swapped
 		// (into or out of its power armor frame) is not blended across the swap.
 		bool place = false;
+		// Its height is the one given here, with no footing on our ground (StandInMove::OwnsHeight). Not told as kInAir in the
+		// flags, which would have its graph play a jump or a fall.
+		bool ownHeight = false;
 	};
 
 	// How a puppet's update moves it to its target's path. kPlace: put where the path is at FrameClock::PlaceAt every frame
