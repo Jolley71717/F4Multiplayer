@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -233,6 +234,30 @@ namespace Protocol
 	// another animated static (PlayerState::platform, a U32 last in the state; only when it isn't 0, platformNode and px, py, pz
 	// after it), and a press on a world activator says which floor of a lift it asked for (Activation::floor, a byte last in
 	// the message of a plugin's reference). No new message ids, no welcome bytes, no session layout change.
+	//
+	// After 0.40.3 (the release that takes it is a new minor version): the factions a player is in, for their stand-ins to be in
+	// too (kPlayerFactions 273, PlayerFactions). A new message id only, no welcome bytes, no session layout change.
+	//
+	// After 0.42.0 (the release that takes it is a new minor version): which pieces of the host's settlements have a settler
+	// (kReportTakenPieces 274, kTakenPieces 275, TakenPieces). New message ids only, no welcome bytes, no session layout change.
+	//
+	// After 0.42.1 (the release that takes it is a new minor version): a lock's state says whether it was locked just before, or
+	// that the session went back to it (RefState::mark: a byte last in kReportRefState and kRefStateChanged, a list last in
+	// kWorldState), and the welcome how often the session went back (Welcome::wentBack, wentBackBeyond: eight bytes, last).
+	// No new message ids; session layout 60.
+	//
+	// 0.44.0: the one pile of shared storage (278 to 287). New message ids only, no welcome bytes; session layout 61, only once there is
+	// a pile.
+	// The rules carry a byte more, last (SessionRules::storageKept).
+	// With it, the furniture an NPC sits or lies in (kReportNpcSeat 276, kNpcSeat 277, NpcSeat). New message ids only, no welcome
+	// bytes, no session layout change.
+	//
+	// 0.45.0: what the session had put into a friend's own copy of storage before it was kept (kStorageEarlier 288). A new message id
+	// only, no welcome bytes, no session layout change.
+	//
+	// 0.45.0 too: kReportWorkshopPower and kWorkshopPower may name a piece the
+	// plugins placed (IsPoweredRef), and a piece's worth has a seventh value, its artillery (RESOURCE_KINDS). No new message ids, no
+	// welcome bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -355,6 +380,12 @@ namespace Protocol
 		return (a_id >> 24) == 0xFF && a_id != 0xFF000000;
 	}
 
+	// A workshop piece whose power is told: one a game made at runtime, or one the plugins placed, which every game has.
+	[[nodiscard]] constexpr bool IsPoweredRef(std::uint32_t a_id)
+	{
+		return IsRuntimeRef(a_id) || IsShareableRef(a_id);
+	}
+
 	// An NPC the session can name: one from a plugin file, or a spawn.
 	[[nodiscard]] constexpr bool IsActorRef(std::uint32_t a_id)
 	{
@@ -418,6 +449,15 @@ namespace Protocol
 	//   260, 261  a line of text chat (kReportChat, kChat)
 	//   262-269   kept for what other mods' interactions send
 	//   270       Overboss Colter's shield (kBossShield, the same number both ways)
+	//   271, 272  the armor on a player's armor racks (kReportRackGear, kRackGear)
+	//   273       the factions a player is in (kPlayerFactions, the same number both ways)
+	//   274, 275  the host's pieces that have a settler (kReportTakenPieces, kTakenPieces)
+	//   276, 277  the furniture an NPC sits in (kReportNpcSeat, kNpcSeat)
+	//   278-283   the one pile of shared storage: a stash put in, whose share is what, handing out (kReportStash to kGoodbye)
+	//   284, 285  the pile's book in the session file, never sent (kPileBook, kPileRecords)
+	//   286       what the pile's changes did in all, after a world state (kPileTotals)
+	//   287       which saves a world was made from (kWorldOrigin, the same number both ways)
+	//   288       what the session had put into a viewer's own copy of storage before anybody kept it (kStorageEarlier)
 	// A new type also goes in IsMessageType() and Samples() in tests/ProtocolSamples.h (the tests fail to build or fail without them), so the robustness tests reach its decoder.
 	// Up to 254 a type is one byte on the wire. 255 is none: it says that the real one follows in two bytes, and those
 	// begin at 256, so each type has one way to be written (Writer, Reader::Type; PeekType for a packet not read yet).
@@ -636,6 +676,24 @@ namespace Protocol
 		kReportChat = 260,        // (client -> server) a line of text chat the sender wrote (Chat)
 		kChat = 261,              // a line another player wrote, to everyone else in the session (Chat, with the writer's id)
 		kBossShield = 270,        // both ways: how Overboss Colter's shield stands in the game that runs him (BossShield)
+		kReportRackGear = 271,    // (client -> server) the armor the sender's own armor racks wear now (RackGears)
+		kRackGear = 272,          // the armor another player's armor racks wear in their game: their copies here show it, nobody takes it (RackGears)
+		kPlayerFactions = 273,    // both ways: the factions the sender's player is in, or another player's (PlayerFactions; a joiner gets everyone's)
+		kReportTakenPieces = 274,  // the host's game: the pieces of one of its settlements that have a settler, when they change (TakenPieces; workbench 0: forget them all)
+		kTakenPieces = 275,       // the same, as the host's game said (TakenPieces; a joiner gets them all)
+		kReportNpcSeat = 276,     // the furniture an NPC the sender runs sits or lies in now, or that it is in none any more (NpcSeat)
+		kNpcSeat = 277,           // the same, of an NPC another player's game runs (NpcSeat; a joiner gets each one that sits)
+		kReportStash = 278,       // (client -> server) the sender's own stash at a shared container goes into the pile, all of it at once (StashReport)
+		kStashRefused = 279,      // what of it didn't go in, back to the sender's stash; to the host's game with no stacks: the pile takes no more (StashRefusal)
+		kPileMarks = 280,         // which of the numbered changes sent next are the pile's: a stash put in, a share taken out, a share handed over (PileMarks)
+		kReportPileDone = 281,    // the host's game: every numbered change before this one is in its world (PileDone)
+		kLeaving = 282,           // (client -> server) the sender's player wants to leave: their shares are handed out first
+		kGoodbye = 283,           // the answer: they may go (Goodbye); said back by their game, which then has every share sent before it
+		kPileBook = 284,          // the session file's alone: whose share of a container's item is how much (PileEntry)
+		kPileRecords = 285,       // the session file's alone: what the pile's book remembers of numbered changes (PileRecords)
+		kPileTotals = 286,        // after a world state: what the receiver's game has done with the pile in all, by container and item (PileTotals)
+		kWorldOrigin = 287,       // both ways: whose saves the sender's world was made from; the server hands friends the host's (WorldOrigin)
+		kStorageEarlier = 288,    // before the contents a view shows: what the session had put into the viewer's own copy before anybody kept it (StorageListing)
 		kPlacing = 252,           // both ways: the piece the sender (or another player) holds in workshop mode now, or that they hold none (Placing)
 	};
 
@@ -824,8 +882,8 @@ namespace Protocol
 	// (sStory = shared), which decides the main story's, the factions' and the dialogue quests'.
 	enum class QuestRule : std::uint8_t
 	{
-		kStory = 0,  // the story's only (the default, what every session shared before)
-		kSafe = 1,   // and QuestFilter::SAFE's: misc quests and quests under no type with objectives that are the same in every game
+		kStory = 0,  // the story's only (what every session shared before protocol 58; the default until 0.44.0)
+		kSafe = 1,   // the default: and QuestFilter::SAFE's: misc quests and quests under no type with objectives that are the same in every game
 	};
 	inline constexpr std::uint8_t QUEST_RULES = 2;
 
@@ -863,9 +921,16 @@ namespace Protocol
 		bool shareGuestBuilds = false;
 
 		// Storage (src/game/StorageView.h, common/StorageBook.h): the host's game keeps the one true copy of a home's or a
-		// settlement's containers, and a friend's game shows them and moves through it (bSharedStorage; off by default).
+		// settlement's containers, and a friend's game shows them and moves through it (bSharedStorage; a game that
+		// hosts has it on by default since 0.45.0, a dedicated server never).
 		// Welcome flag bit 32, as shareGuestBuilds: a build that neither sets nor reads it keeps 0.9.2's way.
 		bool sharedStorage = false;
+		// With sharedStorage off: whether the session keeps storage all the same. The server says so once a session has shared any,
+		// also of an earlier run. The host's game goes on listing its containers and every game goes on settling its loads, but
+		// friends are shown their own copies and have their shares back. So the switch may be turned as the session runs, and a
+		// save loaded after it still finds its moves undone or done again. No setting: only the server sets it.
+		bool storageKept = false;
+		[[nodiscard]] bool KeepsStorage() const { return sharedStorage || storageKept; }
 
 		// Gifts (src/game/GiftBook.h): a weapon or armor a player puts in a container (not a workbench, a vendor's or a
 		// companion's) is given: it lies there in every friend's copy of the container, and the server grants it to whoever
@@ -888,7 +953,7 @@ namespace Protocol
 
 		// Quests (src/game/QuestSync.cpp): with kSafe, QuestFilter::SAFE's too (sQuests; protocol 58, the byte after
 		// legendary).
-		QuestRule quests = QuestRule::kStory;
+		QuestRule quests = QuestRule::kSafe;
 
 		// Catch-up XP (common/CatchUpXp.h): the percent of extra kill XP a player gets for each level they are below the
 		// players' average level (at most doubling it), and the percent less of friends' kill XP for each level above
@@ -960,15 +1025,15 @@ namespace Protocol
 		}
 
 		// These rules with the ones of a_asked that may change as the session runs. The rest stay as the session began with
-		// them: what they keep apart or bring together (the story's catch-up, loot, storage, the shared workshop) is set up as
-		// a game joins. Who may build has a message of its own (SetBuilders).
+		// them: what they keep apart or bring together (the story's catch-up, loot, the shared workshop) is set up as a game
+		// joins. Shared storage opens and closes (storageKept). Who may build has a message of its own (SetBuilders).
 		[[nodiscard]] SessionRules WithLive(const SessionRules& a_asked) const
 		{
 			auto out = a_asked;
 			out.quests = quests;
 			out.perPlayerLoot = perPlayerLoot;
 			out.containerGifts = containerGifts;
-			out.sharedStorage = sharedStorage;
+			out.storageKept = storageKept;  // the server's alone to say
 			out.sharedWorkshop = sharedWorkshop;
 			out.whoBuilds = whoBuilds;
 			return out.Clamped();
@@ -1141,6 +1206,10 @@ namespace Protocol
 		// shared workshop wires, and whose game takes its requests. 0: none in the session (a dedicated server), so no game
 		// hands over.
 		std::uint32_t hostId = 0;
+		// How many times the session went back with a save of the host's (common/SessionBack.h), and which of those times was the
+		// last to undo something a running game can't take back (0: none). A friend's game that stood through one tells its player.
+		std::uint32_t wentBack = 0;
+		std::uint32_t wentBackBeyond = 0;
 	};
 
 	// kSessionRules: the session's rules, changed while it runs (by the host's menu, or the dev channel's `rules set` on the
@@ -1426,6 +1495,10 @@ namespace Protocol
 		std::uint32_t             container = 0;
 		std::uint32_t             asOf = 0;
 		std::vector<StorageStack> stacks;  // at most MAX_STORAGE_STACKS, one per item
+		std::uint8_t              flags = 0;
+
+		static constexpr std::uint8_t kHostUsed = 1;  // the host's player has used this container (what it holds first is their share)
+		static constexpr std::uint8_t KNOWN_FLAGS = kHostUsed;  // the rest must be 0
 
 		bool operator==(const StorageListing&) const = default;
 	};
@@ -1514,6 +1587,17 @@ namespace Protocol
 		std::uint32_t                lacksFrom = 0;  // `lacking` holds every lacking move of ours from here on (older ones forgotten)
 		std::vector<std::uint32_t>   lacking;        // at most MAX_STORAGE_LACKING, ascending
 		std::vector<ContainerChange> late;           // at most MAX_STORAGE_MOVES_UNANSWERED
+		// What the sender's world owes the one pile: of the stash it has in there by its own account (PileTotals), how much that
+		// world could not give, by container and item. One not named owes nothing. At most MAX_STORAGE_LACKING.
+		struct Debt
+		{
+			std::uint32_t container = 0;
+			std::uint32_t item = 0;
+			std::int32_t  count = 0;  // 1 to MAX_ITEM_COUNT
+
+			bool operator==(const Debt&) const = default;
+		};
+		std::vector<Debt> debts;
 
 		bool operator==(const StorageSettle&) const = default;
 	};
@@ -1545,6 +1629,184 @@ namespace Protocol
 
 		bool operator==(const StorageShort&) const = default;
 	};
+
+	// The one pile of shared storage (common/StoragePile.h): everyone's own stash at a shared container goes into the true copy,
+	// the server counts whose share of it is how much, and what is left of a share goes back to its owner's copy as they leave,
+	// or the host turns shared storage off or stops the session.
+	//
+	// A stash goes in with kReportStash: the server numbers one change per item (kMerge). A share comes back in two: one takes it
+	// out of the true copy (kBack), and once the host's game says that is done (kReportPileDone) the other hands its owner what
+	// there was (kGive). All three are numbered as changes by nobody (player 0), and kPileMarks, sent just before them (live and
+	// in a world state), says which they are and whose. A game that missed the mark so never takes one for its own move. A give's
+	// change has count 0 (nothing moves in the true copy) and its mark the real count: without the mark it does nothing.
+	//
+	// kUnput is no change of the pile's, only marked with them: what a friend put into a container while it was ordinary loot, out of
+	// the host's copy again as its game first keeps it (StorageBook::BeforeClaim). Theirs alone from there on, so it may go into the
+	// pile with their stash, while whatever else the session put into their copy is still in the host's (StashWorld::Mirrored).
+	enum class PileKind : std::uint8_t
+	{
+		kMerge = 1,
+		kBack = 2,
+		kGive = 3,
+		kUnput = 4,
+	};
+
+	struct PileMark
+	{
+		std::uint32_t index = 0;
+		PileKind      kind = PileKind::kMerge;
+		std::uint32_t playerId = 0;  // whose stash or share, never 0
+		std::int32_t  count = 0;     // how many, whatever the kind: 0 (a share that wasn't there any more) to MAX_ITEM_COUNT
+
+		bool operator==(const PileMark&) const = default;
+	};
+	inline constexpr std::size_t MAX_PILE_MARKS = 4096;  // in one packet: a world state's chunk has no more changes
+
+	struct PileMarks
+	{
+		std::vector<PileMark> entries;  // ascending by index
+
+		bool operator==(const PileMarks&) const = default;
+	};
+
+	// kPileTotals, after each world state: what the pile's numbered changes did, in all of the session, to what the receiver's
+	// world keeps: a friend's own stash (their merges less their gives, > 0: in the pile), or the host's containers (all merges less all
+	// backs). A world keeps the same count of its own in its save; what differs once the world state is in, it does. So a round
+	// that came to nothing can leave the session's log (IsEmpty), and a save from any time, copied or not, still comes right.
+	struct PileTotals
+	{
+		struct Entry
+		{
+			std::uint32_t container = 0;
+			std::uint32_t item = 0;
+			std::int64_t  count = 0;  // never 0
+
+			bool operator==(const Entry&) const = default;
+		};
+		bool               last = true;  // no more of them come
+		std::uint32_t      next = 0;     // the session's changes up to here are in them: a world that isn't there (it loaded since it asked) has another answer coming
+		std::vector<Entry> entries;      // at most MAX_PILE_TOTALS
+
+		bool operator==(const PileTotals&) const = default;
+	};
+	inline constexpr std::size_t MAX_PILE_TOTALS = 4096;  // in one packet
+
+	// kWorldOrigin: what tells whether two games' worlds were made from the same save, so their containers hold the same things and
+	// a friend's must not go into the pile (src/game/StashWorld.h). key: the world's own (DropRecord::character); characters: the
+	// game's IDs of every character it was played as, the first first.
+	inline constexpr std::size_t MAX_ORIGIN_CHARACTERS = 16;
+	struct WorldOrigin
+	{
+		std::uint64_t              key = 0;
+		std::vector<std::uint32_t> characters;  // never 0, each once
+
+		bool operator==(const WorldOrigin&) const = default;
+	};
+
+	// kReportStash: what the sender's own copy of a container held of what the session shares, taken out of it.
+	struct StashReport
+	{
+		std::uint32_t             container = 0;
+		std::vector<StorageStack> stacks;  // at most MAX_STORAGE_STACKS, one per item
+
+		bool operator==(const StashReport&) const = default;
+	};
+
+	enum class StashReason : std::uint8_t
+	{
+		kClosed = 1,    // the container can't be used now
+		kCantHold = 2,  // the host's game lacks the item, or the container is full of kinds
+		kPileFull = 3,  // the pile may use no more of the session's log: the stash stays its player's own
+	};
+
+	struct StashRefusal
+	{
+		std::uint32_t             container = 0;
+		StashReason               reason = StashReason::kClosed;
+		std::vector<StorageStack> stacks;
+
+		bool operator==(const StashRefusal&) const = default;
+	};
+
+	// kReportPileDone: the host's game has every numbered change before this one in its world, but for the takes that wait for
+	// their container to load (its cell isn't in memory): whether it holds them isn't known yet.
+	struct PileDone
+	{
+		std::uint32_t              before = 0;
+		std::vector<std::uint32_t> waiting;  // ascending, each below before
+
+		bool operator==(const PileDone&) const = default;
+	};
+	inline constexpr std::size_t MAX_PILE_WAITING = 1024;  // past it, before is the next one that waits
+
+	struct Goodbye
+	{
+		bool all = true;  // every share was handed out; false: the time was up, and the rest waits for them in the session
+
+		bool operator==(const Goodbye&) const = default;
+	};
+
+	// How many of something each of some players has or owes, by player id. Player 0: nobody's.
+	struct PileShare
+	{
+		std::uint32_t playerId = 0;
+		std::int64_t  count = 0;
+
+		bool operator==(const PileShare&) const = default;
+	};
+	inline constexpr std::size_t  MAX_PILE_SHARES = 1024;                  // in one list of a file's entry
+	inline constexpr std::int64_t MAX_PILE_COUNT = std::int64_t{ 1 } << 40;  // of one item
+
+	// kPileBook, one per item of a container.
+	struct PileEntry
+	{
+		struct Owes
+		{
+			std::uint32_t playerId = 0;
+			std::uint32_t whose = 0;
+			std::int64_t  count = 0;  // below 0: they gave back more than they turned out to have used (a shortfall came after)
+
+			bool operator==(const Owes&) const = default;
+		};
+		std::uint32_t          container = 0;
+		std::uint32_t          access = 0;  // who may use it: 0, everybody. The room for a list to come: nothing else is read.
+		std::uint32_t          item = 0;    // 0: the container is known to the book and holds nothing
+		std::vector<PileShare> shares;
+		std::vector<Owes>      owes;
+		bool                   storage = true;  // the book has its shares; false: only what follows (the container is no storage any more)
+		// What the pile's changes did in all (PileTotals): to each friend's stash, and to the container.
+		std::vector<PileShare> out;  // (a count may be below 0: handed more than their stash was)
+		std::int64_t           in = 0;
+		struct Debt
+		{
+			std::uint32_t          playerId = 0;
+			std::int32_t           want = 0;  // what their world owes,
+			std::vector<PileShare> paid;      // and whose shares paid it: their own, or nobody's
+
+			bool operator==(const Debt&) const = default;
+		};
+		std::vector<Debt> debts;
+
+		bool operator==(const PileEntry&) const = default;
+	};
+
+	// kPileRecords: what the book remembers of one numbered change.
+	struct PileRecord
+	{
+		static constexpr std::uint8_t kPending = 1;   // a share out of the true copy and not handed over yet
+		static constexpr std::uint8_t kUndone = 2;    // a move of the host's its own load undid
+		static constexpr std::uint8_t KNOWN_FLAGS = kPending | kUndone;
+
+		std::uint32_t          index = 0;
+		std::uint8_t           flags = 0;
+		std::uint32_t          shortPlayer = 0;  // told of a shortfall (StorageBook::Short): whose, and how many
+		std::int32_t           shortCount = 0;   // 0: none
+		std::vector<PileShare> from;             // a take: whose shares it used; a put: whose it became
+		std::vector<PileShare> paid;             // an undone put: whose shares paid for it
+
+		bool operator==(const PileRecord&) const = default;
+	};
+	inline constexpr std::size_t MAX_PILE_RECORDS = 1024;  // in one packet
 
 	enum class StorageReason : std::uint8_t
 	{
@@ -1605,10 +1867,19 @@ namespace Protocol
 			kUnknown = 2,  // the reference has no such state; leave it alone
 		};
 
+		// What else is known of a lock, for a session that goes back with the host's save (common/SessionBack.h).
+		enum Mark : std::uint8_t
+		{
+			kPlain = 0,
+			kWasLocked = 1,  // in a report: our game had it locked just before; as the session keeps it: it was at the first word of it
+			kWentBack = 2,   // the session went back to before anybody unlocked it: locked again, in friends' games alone
+		};
+
 		std::uint32_t refId = 0;
 		std::uint8_t  open = kUnknown;
 		std::uint8_t  locked = kUnknown;
 		std::uint32_t playerId = 0;  // who reported it (set by the server); 0 in a world state
+		std::uint8_t  mark = kPlain;
 
 		// The same change, whoever reported it.
 		[[nodiscard]] bool SameState(const RefState& a_other) const { return refId == a_other.refId && open == a_other.open && locked == a_other.locked; }
@@ -1754,6 +2025,29 @@ namespace Protocol
 	};
 
 	inline constexpr std::size_t MAX_RACK_WEAPONS = 64;
+
+	// What one of the sender's own armor racks (an actor their game built in workshop mode) wears now: its armor, as Equipment
+	// lists a player's. None: the rack is bare. It replaces what was said of that rack before.
+	struct RackGear
+	{
+		std::uint32_t              refId = 0;
+		std::vector<std::uint32_t> items;
+		std::vector<ItemMods>      mods;
+
+		bool operator==(const RackGear&) const = default;
+	};
+
+	// kReportRackGear / kRackGear: the racks whose armor changed, or all of them (someone joined), MAX_RACK_GEAR at most a
+	// packet. Passed on as the sender's, and not kept. Shown on the friends' copies of those racks (src/game/RackGearShare.h).
+	struct RackGears
+	{
+		std::uint32_t         playerId = 0;  // stamped by the server
+		std::vector<RackGear> entries;
+
+		bool operator==(const RackGears&) const = default;
+	};
+
+	inline constexpr std::size_t MAX_RACK_GEAR = 8;
 
 	// A gift's offer as the server's session file keeps it (its takerId there; never sent): its giver's game may have taken
 	// the item out of its world before the link went, so the offer waits for their next record (DropStore::DropOffers).
@@ -2210,7 +2504,8 @@ namespace Protocol
 	}
 
 	// One of the sender's own workshop pieces (a reference their game made: something they built), and whether their
-	// game powers it now.
+	// game powers it now. From the host's game also a piece the plugins placed at a settlement of the host's (the Castle's
+	// radio transmitter), the same reference in every game.
 	struct PowerState
 	{
 		std::uint32_t refId = 0;
@@ -2261,14 +2556,14 @@ namespace Protocol
 	inline constexpr std::size_t MAX_DAMAGE_ENTRIES = 128;
 
 	// What one of the sender's own workshop pieces (a reference their game made: something they built) counts for in their
-	// settlement now, as their game counts it: its food, water, defense, beds, power made and power needed, in that order (all
+	// settlement now, as their game counts it: its food, water, defense, beds, power made, power needed and artillery, in that order (all
 	// 0: nothing now, or the piece is gone). ResourceMirror.h.
-	inline constexpr std::size_t RESOURCE_KINDS = 6;
+	inline constexpr std::size_t RESOURCE_KINDS = 7;
 	inline constexpr float       MAX_RESOURCE_VALUE = 100000.0f;  // past this a message is no game's: dropped
 	// The most one piece counts for of each kind; more is taken as this. Over the biggest vanilla piece of each (the PRPS of
 	// Fallout4.esm and the DLCs: a greenhouse planter's 2 food, an industrial water purifier's 40 water, a missile turret's
-	// 15 defense, a double bed's 2 beds, an interior fusebox's 100 power, the Institute beam emitter's 20 power taken).
-	inline constexpr std::array<float, RESOURCE_KINDS> MAX_RESOURCE_PIECE{ 10.0f, 100.0f, 50.0f, 10.0f, 200.0f, 50.0f };
+	// 15 defense, a double bed's 2 beds, an interior fusebox's 100 power, the Institute beam emitter's 20 power taken, an artillery piece's 1).
+	inline constexpr std::array<float, RESOURCE_KINDS> MAX_RESOURCE_PIECE{ 10.0f, 100.0f, 50.0f, 10.0f, 200.0f, 50.0f, 5.0f };
 
 	struct ResourceState
 	{
@@ -2747,7 +3042,7 @@ namespace Protocol
 		std::uint32_t playerId = 0;
 		std::uint32_t refId = 0;         // a plugin's reference or a spawn id
 		std::uint32_t originalBase = 0;  // the NPC it was placed as (its leveled data's), 0 if it isn't leveled
-		std::uint16_t level = 0;
+		std::uint16_t level = 0;         // in a vendor list: how many level chests its store sells from (src/game/StoreLevel.h)
 		std::uint8_t  flags = 0;
 		// The slots the owner's roll filled: bit i for templates[i].
 		std::uint16_t mask = 0;
@@ -3171,6 +3466,18 @@ namespace Protocol
 		friend bool operator==(const BossShield&, const BossShield&) = default;
 	};
 
+	// kPlayerFactions: every faction a player is in, their base's and the game's changes together, for their stand-in to be in
+	// the same (src/game/StandInFactions.h). The whole list each time: as it changes, and now and then again. PlayerFaction,
+	// which every stand-in is in anyway, is not listed. playerId is the server's to set.
+	inline constexpr std::size_t MAX_PLAYER_FACTIONS = 64;
+	struct PlayerFactions
+	{
+		std::uint32_t            playerId = 0;
+		std::vector<FactionRank> factions;
+
+		friend bool operator==(const PlayerFactions&, const PlayerFactions&) = default;
+	};
+
 	// A form from a plugin file, the same record in every game with the same load order (or translated: FormTranslate);
 	// not one a game made at runtime (0xFF......), whose id names whatever that game made at that number.
 	[[nodiscard]] constexpr bool IsDataFileForm(std::uint32_t a_id)
@@ -3223,6 +3530,18 @@ namespace Protocol
 		}
 	};
 
+	// The furniture an NPC sits or lies in, in the game that runs it (kReportNpcSeat, kNpcSeat): its copies in the other games
+	// are put in the same one (src/game/NpcSeatRules.h). None: it is in none any more. Sent on a change only. playerId is
+	// ignored client -> server.
+	struct NpcSeat
+	{
+		std::uint32_t       playerId = 0;
+		std::uint32_t       refId = 0;  // a plugin's NPC or a spawn
+		std::optional<Seat> seat;
+
+		bool operator==(const NpcSeat&) const = default;
+	};
+
 	// The kind of menu a player is in (PlayerStatus::menu, protocol 48), for their stand-in in friends' games: the
 	// Pip-Boy, which it raises, or another menu; either shows an icon over it. Only which kind, never what is in it.
 	namespace MenuKind
@@ -3236,6 +3555,13 @@ namespace Protocol
 		inline constexpr std::uint8_t kTalking = 6;    // a conversation
 		inline constexpr std::uint8_t kOther = 7;      // another menu that holds the player (a lock, a message box, the looks menu)
 		inline constexpr std::uint8_t kMax = kOther;
+
+		// The kind's name, as the logs and the developer HUD say it: "" for none, "unknown" past kMax.
+		constexpr std::string_view Name(std::uint8_t a_kind)
+		{
+			constexpr std::array<std::string_view, kMax + 1> NAMES{ "", "pipboy", "paused", "looting", "terminal", "crafting", "talking", "other" };
+			return a_kind <= kMax ? NAMES[a_kind] : std::string_view{ "unknown" };
+		}
 	}
 
 	// playerId is ignored client -> server in all of these.
@@ -4676,6 +5002,7 @@ namespace Protocol
 		a_w.U8(rules.creatureKillMoves ? 1 : 0);  // 0.37.0
 		a_w.U8(static_cast<std::uint8_t>(rules.whoBuilds));  // 0.37.0
 		a_w.U8(rules.groupRestart ? 1 : 0);
+		a_w.U8(rules.storageKept ? 1 : 0);  // 0.44.0
 	}
 
 	// WriteRules' bytes, clamped (a rule the wire names past the known ones becomes its default, as any other out-of-range
@@ -4709,6 +5036,7 @@ namespace Protocol
 		rules.creatureKillMoves = a_r.U8() != 0;  // 0.37.0
 		rules.whoBuilds = static_cast<BuildRule>(a_r.U8());  // 0.37.0
 		rules.groupRestart = a_r.U8() != 0;
+		rules.storageKept = a_r.U8() != 0;  // 0.44.0
 		return rules.Clamped();
 	}
 
@@ -4721,6 +5049,8 @@ namespace Protocol
 		w.U8(a_msg.sharedStory ? 1 : 0);
 		WriteRules(w, a_msg.rules);
 		w.U32(a_msg.hostId);
+		w.U32(a_msg.wentBack);
+		w.U32(a_msg.wentBackBeyond);
 		return w.Data();
 	}
 
@@ -4737,6 +5067,8 @@ namespace Protocol
 		// left for a later version, as for the rest of the handshake.
 		msg.rules = ReadRules(r);
 		msg.hostId = r.U32();
+		msg.wentBack = r.U32();
+		msg.wentBackBeyond = r.U32();
 		if (!r.Ok()) {
 			return std::nullopt;
 		}
@@ -5707,6 +6039,18 @@ namespace Protocol
 		return a_change.container == 0 && a_change.item == 0 && a_change.count == 0 && a_change.builder == 0;
 	}
 
+	// A numbered change that moves nothing in the true copy: a share handed over (PileKind::kGive).
+	[[nodiscard]] inline bool IsHandOver(const ContainerChange& a_change)
+	{
+		return a_change.count == 0 && a_change.builder == 0 && a_change.item != 0 && a_change.item != CONTAINER_EMPTIED && IsShareableRef(a_change.container);
+	}
+
+	// A number whose change left the session's log (a round of the one pile that came to nothing: StoragePile::Book::Folded): the
+	// count of changes stays everybody's. In a world state a run of them is one entry and how many.
+	inline constexpr std::uint32_t NO_CHANGE = 0xFFFFFFFF;  // no number at all: what a game does by the session's counts (PileTotals)
+	[[nodiscard]] inline IndexedContainerChange Blank(std::uint32_t a_index) { return { a_index, 0, {} }; }
+	[[nodiscard]] inline bool IsBlank(const IndexedContainerChange& a_change) { return a_change.playerId == 0 && IsEmpty(a_change.change); }
+
 	// kContainerChanged
 	inline std::vector<std::uint8_t> Encode(const IndexedContainerChange& a_msg)
 	{
@@ -5725,24 +6069,52 @@ namespace Protocol
 		msg.index = r.U32();
 		msg.playerId = r.U32();
 		ReadHolder(r, msg.change);
-		if (!r.Ok() || !r.AtEnd() || (!IsValid(msg.change) && !IsEmpty(msg.change))) {
+		if (!r.Ok() || !r.AtEnd() || (!IsValid(msg.change) && !IsEmpty(msg.change) && !(msg.playerId == 0 && IsHandOver(msg.change)))) {
 			return std::nullopt;
 		}
 		return msg;
 	}
 
-	// kReportStorage, kStorageContents
+	// A list of stacks, as kReportStorage, kStorageContents, kReportStash and kStashRefused carry it. Nothing when it is too
+	// long or a stack is no such thing.
+	inline void WriteStacks(Writer& a_w, const std::vector<StorageStack>& a_stacks)
+	{
+		const auto count = (std::min)(a_stacks.size(), MAX_STORAGE_STACKS);
+		a_w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			a_w.U32(a_stacks[i].item);
+			a_w.U32(static_cast<std::uint32_t>(a_stacks[i].count));
+		}
+	}
+
+	inline std::optional<std::vector<StorageStack>> ReadStacks(Reader& a_r)
+	{
+		const auto count = a_r.U16();
+		if (!a_r.Ok() || count > MAX_STORAGE_STACKS) {
+			return std::nullopt;
+		}
+		std::vector<StorageStack> out;
+		out.reserve(count);
+		for (std::uint16_t i = 0; i < count; ++i) {
+			StorageStack stack;
+			stack.item = a_r.U32();
+			stack.count = static_cast<std::int32_t>(a_r.U32());
+			if (!a_r.Ok() || stack.item == 0 || stack.count <= 0 || stack.count > MAX_ITEM_COUNT) {
+				return std::nullopt;
+			}
+			out.push_back(stack);
+		}
+		return out;
+	}
+
+	// kReportStorage, kStorageContents, kStorageEarlier
 	inline std::vector<std::uint8_t> Encode(const StorageListing& a_msg, MessageType a_type)
 	{
 		Writer w{ a_type };
 		w.U32(a_msg.container);
 		w.U32(a_msg.asOf);
-		const auto count = (std::min)(a_msg.stacks.size(), MAX_STORAGE_STACKS);
-		w.U16(static_cast<std::uint16_t>(count));
-		for (std::size_t i = 0; i < count; ++i) {
-			w.U32(a_msg.stacks[i].item);
-			w.U32(static_cast<std::uint32_t>(a_msg.stacks[i].count));
-		}
+		WriteStacks(w, a_msg.stacks);
+		w.U8(a_msg.flags);
 		return w.Data();
 	}
 
@@ -5753,25 +6125,15 @@ namespace Protocol
 		StorageListing msg;
 		msg.container = r.U32();
 		msg.asOf = r.U32();
-		const auto count = r.U16();
-		if (!r.Ok() || count > MAX_STORAGE_STACKS || !IsShareableRef(msg.container)) {
+		auto stacks = ReadStacks(r);
+		msg.flags = r.U8();
+		if (!stacks || !r.Ok() || !r.AtEnd() || !IsShareableRef(msg.container) || (msg.flags & ~StorageListing::KNOWN_FLAGS) != 0) {
 			return std::nullopt;
 		}
-		msg.stacks.reserve(count);
-		for (std::uint16_t i = 0; i < count; ++i) {
-			StorageStack stack;
-			stack.item = r.U32();
-			stack.count = static_cast<std::int32_t>(r.U32());
-			if (!r.Ok() || stack.item == 0 || stack.count <= 0 || stack.count > MAX_ITEM_COUNT) {
-				return std::nullopt;
-			}
-			msg.stacks.push_back(stack);
-		}
-		if (!r.AtEnd()) {
-			return std::nullopt;
-		}
+		msg.stacks = std::move(*stacks);
 		return msg;
 	}
+
 
 	inline std::vector<std::uint8_t> Encode(const StorageView& a_msg)
 	{
@@ -5927,6 +6289,13 @@ namespace Protocol
 			w.U32(a_msg.late[i].item);
 			w.U32(static_cast<std::uint32_t>(a_msg.late[i].count));
 		}
+		const auto debts = (std::min)(a_msg.debts.size(), MAX_STORAGE_LACKING);
+		w.U16(static_cast<std::uint16_t>(debts));
+		for (std::size_t i = 0; i < debts; ++i) {
+			w.U32(a_msg.debts[i].container);
+			w.U32(a_msg.debts[i].item);
+			w.U32(static_cast<std::uint32_t>(a_msg.debts[i].count));
+		}
 		return w.Data();
 	}
 
@@ -5960,6 +6329,21 @@ namespace Protocol
 				return std::nullopt;
 			}
 			msg.late.push_back(change);
+		}
+		const auto debts = r.U16();
+		if (!r.Ok() || debts > MAX_STORAGE_LACKING) {
+			return std::nullopt;
+		}
+		msg.debts.reserve(debts);
+		for (std::uint16_t i = 0; i < debts; ++i) {
+			StorageSettle::Debt debt;
+			debt.container = r.U32();
+			debt.item = r.U32();
+			debt.count = static_cast<std::int32_t>(r.U32());
+			if (!r.Ok() || debt.count <= 0 || debt.count > MAX_ITEM_COUNT || !IsShareableRef(debt.container) || debt.item == 0) {
+				return std::nullopt;
+			}
+			msg.debts.push_back(debt);
 		}
 		if (!r.Ok() || !r.AtEnd()) {
 			return std::nullopt;
@@ -6004,6 +6388,395 @@ namespace Protocol
 			return std::nullopt;
 		}
 		return msg;
+	}
+
+	// ---- the one pile (PileKind) ---------------------------------------------------------------------------------
+
+	inline std::vector<std::uint8_t> Encode(const StashReport& a_msg)
+	{
+		Writer w{ MessageType::kReportStash };
+		w.U32(a_msg.container);
+		WriteStacks(w, a_msg.stacks);
+		return w.Data();
+	}
+
+	inline std::optional<StashReport> DecodeStashReport(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		StashReport msg;
+		msg.container = r.U32();
+		auto stacks = ReadStacks(r);
+		if (!stacks || stacks->empty() || !r.AtEnd() || !IsShareableRef(msg.container)) {
+			return std::nullopt;
+		}
+		std::set<std::uint32_t> items;
+		for (const auto& stack : *stacks) {
+			if (stack.item == CONTAINER_EMPTIED || !items.insert(stack.item).second) {
+				return std::nullopt;
+			}
+		}
+		msg.stacks = std::move(*stacks);
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const StashRefusal& a_msg)
+	{
+		Writer w{ MessageType::kStashRefused };
+		w.U32(a_msg.container);
+		w.U8(static_cast<std::uint8_t>(a_msg.reason));
+		WriteStacks(w, a_msg.stacks);
+		return w.Data();
+	}
+
+	inline std::optional<StashRefusal> DecodeStashRefusal(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		StashRefusal msg;
+		msg.container = r.U32();
+		const auto reason = r.U8();
+		auto       stacks = ReadStacks(r);
+		if (!stacks || !r.AtEnd() || !IsShareableRef(msg.container) || reason < 1 || reason > 3) {
+			return std::nullopt;
+		}
+		msg.reason = static_cast<StashReason>(reason);
+		msg.stacks = std::move(*stacks);
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const PileMarks& a_msg)
+	{
+		Writer     w{ MessageType::kPileMarks };
+		const auto count = (std::min)(a_msg.entries.size(), MAX_PILE_MARKS);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& mark = a_msg.entries[i];
+			w.U32(mark.index);
+			w.U8(static_cast<std::uint8_t>(mark.kind));
+			w.U32(mark.playerId);
+			w.U32(static_cast<std::uint32_t>(mark.count));
+		}
+		return w.Data();
+	}
+
+	inline std::optional<PileMarks> DecodePileMarks(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		PileMarks  msg;
+		const auto count = r.U16();
+		if (!r.Ok() || count > MAX_PILE_MARKS) {
+			return std::nullopt;
+		}
+		msg.entries.reserve(count);
+		for (std::uint16_t i = 0; i < count; ++i) {
+			PileMark mark;
+			mark.index = r.U32();
+			const auto kind = r.U8();
+			mark.kind = static_cast<PileKind>(kind);
+			mark.playerId = r.U32();
+			mark.count = static_cast<std::int32_t>(r.U32());
+			if (!r.Ok() || kind < 1 || kind > static_cast<std::uint8_t>(PileKind::kUnput) || mark.playerId == 0 || mark.count < 0 || mark.count > MAX_ITEM_COUNT ||
+				(!msg.entries.empty() && mark.index <= msg.entries.back().index)) {
+				return std::nullopt;
+			}
+			msg.entries.push_back(mark);
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const PileDone& a_msg)
+	{
+		const auto waiting = (std::min)(a_msg.waiting.size(), MAX_PILE_WAITING);
+		Writer     w{ MessageType::kReportPileDone };
+		w.U32(waiting < a_msg.waiting.size() ? a_msg.waiting[waiting] : a_msg.before);
+		w.U16(static_cast<std::uint16_t>(waiting));
+		for (std::size_t i = 0; i < waiting; ++i) {
+			w.U32(a_msg.waiting[i]);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<PileDone> DecodePileDone(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		PileDone   msg{ r.U32(), {} };
+		const auto waiting = r.U16();
+		if (!r.Ok() || waiting > MAX_PILE_WAITING) {
+			return std::nullopt;
+		}
+		for (std::uint16_t i = 0; i < waiting; ++i) {
+			const auto index = r.U32();
+			if (!r.Ok() || index >= msg.before || (!msg.waiting.empty() && index <= msg.waiting.back())) {
+				return std::nullopt;
+			}
+			msg.waiting.push_back(index);
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> EncodeLeaving() { return Writer{ MessageType::kLeaving }.Data(); }
+
+	inline bool DecodeLeaving(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		return r.Ok() && r.AtEnd();
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Goodbye& a_msg)
+	{
+		Writer w{ MessageType::kGoodbye };
+		w.U8(a_msg.all ? 1 : 0);
+		return w.Data();
+	}
+
+	inline std::optional<Goodbye> DecodeGoodbye(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		const auto all = r.U8();
+		return r.Ok() && r.AtEnd() && all <= 1 ? std::optional{ Goodbye{ all == 1 } } : std::nullopt;
+	}
+
+	[[nodiscard]] inline bool IsPileCount(std::int64_t a_count) { return a_count > 0 && a_count <= MAX_PILE_COUNT; }
+	[[nodiscard]] inline bool IsPileSum(std::int64_t a_count) { return a_count >= -MAX_PILE_COUNT && a_count <= MAX_PILE_COUNT; }
+
+	inline std::vector<std::uint8_t> Encode(const PileTotals& a_msg)
+	{
+		Writer     w{ MessageType::kPileTotals };
+		const auto count = (std::min)(a_msg.entries.size(), MAX_PILE_TOTALS);
+		w.U8(a_msg.last ? 1 : 0);
+		w.U32(a_msg.next);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.entries[i].container);
+			w.U32(a_msg.entries[i].item);
+			w.U64(static_cast<std::uint64_t>(a_msg.entries[i].count));
+		}
+		return w.Data();
+	}
+
+	inline std::optional<PileTotals> DecodePileTotals(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		const auto last = r.U8();
+		const auto next = r.U32();
+		const auto count = r.U16();
+		if (!r.Ok() || last > 1 || count > MAX_PILE_TOTALS) {
+			return std::nullopt;
+		}
+		PileTotals msg{ last == 1, next, {} };
+		msg.entries.reserve(count);
+		for (std::uint16_t i = 0; i < count; ++i) {
+			PileTotals::Entry entry;
+			entry.container = r.U32();
+			entry.item = r.U32();
+			entry.count = static_cast<std::int64_t>(r.U64());
+			if (!r.Ok() || !IsShareableRef(entry.container) || entry.item == 0 || !IsPileSum(entry.count) || entry.count == 0) {
+				return std::nullopt;
+			}
+			msg.entries.push_back(entry);
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const WorldOrigin& a_msg)
+	{
+		Writer     w{ MessageType::kWorldOrigin };
+		const auto count = (std::min)(a_msg.characters.size(), MAX_ORIGIN_CHARACTERS);
+		w.U64(a_msg.key);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.characters[i]);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<WorldOrigin> DecodeWorldOrigin(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		WorldOrigin msg;
+		msg.key = r.U64();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_ORIGIN_CHARACTERS) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count; ++i) {
+			const auto id = r.U32();
+			if (!r.Ok() || id == 0 || std::ranges::contains(msg.characters, id)) {
+				return std::nullopt;
+			}
+			msg.characters.push_back(id);
+		}
+		return r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
+	}
+
+	// The lists of the session file's two: every count above 0 (a_signed: or below), each player once.
+	inline void WriteShares(Writer& a_w, const std::vector<PileShare>& a_shares)
+	{
+		const auto count = (std::min)(a_shares.size(), MAX_PILE_SHARES);
+		a_w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			a_w.U32(a_shares[i].playerId);
+			a_w.U64(static_cast<std::uint64_t>(a_shares[i].count));
+		}
+	}
+
+	inline std::optional<std::vector<PileShare>> ReadShares(Reader& a_r, bool a_signed = false)
+	{
+		const auto count = a_r.U16();
+		if (!a_r.Ok() || count > MAX_PILE_SHARES) {
+			return std::nullopt;
+		}
+		std::vector<PileShare> out;
+		for (std::uint16_t i = 0; i < count; ++i) {
+			PileShare share;
+			share.playerId = a_r.U32();
+			share.count = static_cast<std::int64_t>(a_r.U64());
+			if (!a_r.Ok() || !(IsPileCount(share.count) || (a_signed && IsPileCount(-share.count))) || std::ranges::contains(out, share.playerId, &PileShare::playerId)) {
+				return std::nullopt;
+			}
+			out.push_back(share);
+		}
+		return out;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const PileEntry& a_msg)
+	{
+		Writer w{ MessageType::kPileBook };
+		w.U32(a_msg.container);
+		w.U32(a_msg.access);
+		w.U32(a_msg.item);
+		WriteShares(w, a_msg.shares);
+		const auto owes = (std::min)(a_msg.owes.size(), MAX_PILE_SHARES);
+		w.U16(static_cast<std::uint16_t>(owes));
+		for (std::size_t i = 0; i < owes; ++i) {
+			w.U32(a_msg.owes[i].playerId);
+			w.U32(a_msg.owes[i].whose);
+			w.U64(static_cast<std::uint64_t>(a_msg.owes[i].count));
+		}
+		w.U8(a_msg.storage ? 1 : 0);
+		WriteShares(w, a_msg.out);
+		w.U64(static_cast<std::uint64_t>(a_msg.in));
+		const auto debts = (std::min)(a_msg.debts.size(), MAX_PILE_SHARES);
+		w.U16(static_cast<std::uint16_t>(debts));
+		for (std::size_t i = 0; i < debts; ++i) {
+			w.U32(a_msg.debts[i].playerId);
+			w.U32(static_cast<std::uint32_t>(a_msg.debts[i].want));
+			WriteShares(w, a_msg.debts[i].paid);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<PileEntry> DecodePileEntry(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		PileEntry msg;
+		msg.container = r.U32();
+		msg.access = r.U32();
+		msg.item = r.U32();
+		auto shares = ReadShares(r);
+		if (!shares || !IsShareableRef(msg.container) || msg.access != 0) {
+			return std::nullopt;  // (a container not everybody may use: a later version's)
+		}
+		msg.shares = std::move(*shares);
+		const auto owes = r.U16();
+		if (!r.Ok() || owes > MAX_PILE_SHARES) {
+			return std::nullopt;
+		}
+		for (std::uint16_t i = 0; i < owes; ++i) {
+			PileEntry::Owes entry;
+			entry.playerId = r.U32();
+			entry.whose = r.U32();
+			entry.count = static_cast<std::int64_t>(r.U64());
+			if (!r.Ok() || entry.playerId == 0 || entry.playerId == entry.whose || (!IsPileCount(entry.count) && !IsPileCount(-entry.count))) {
+				return std::nullopt;
+			}
+			msg.owes.push_back(entry);
+		}
+		const auto storage = r.U8();
+		auto       out = ReadShares(r, true);
+		msg.in = static_cast<std::int64_t>(r.U64());
+		const auto debts = r.U16();
+		if (!r.Ok() || storage > 1 || !out || !IsPileSum(msg.in) || debts > MAX_PILE_SHARES) {
+			return std::nullopt;
+		}
+		msg.storage = storage == 1;
+		msg.out = std::move(*out);
+		for (std::uint16_t i = 0; i < debts; ++i) {
+			PileEntry::Debt debt;
+			debt.playerId = r.U32();
+			debt.want = static_cast<std::int32_t>(r.U32());
+			auto paid = ReadShares(r);
+			if (!paid || debt.playerId == 0 || debt.want <= 0 || debt.want > MAX_ITEM_COUNT || std::ranges::contains(msg.debts, debt.playerId, &PileEntry::Debt::playerId)) {
+				return std::nullopt;
+			}
+			std::int64_t sum = 0;
+			for (const auto& share : *paid) {
+				if ((share.playerId != 0 && share.playerId != debt.playerId) || share.count > debt.want || (sum += share.count) > debt.want) {
+					return std::nullopt;  // (nobody pays for another's save)
+				}
+			}
+			debt.paid = std::move(*paid);
+			msg.debts.push_back(std::move(debt));
+		}
+		const bool shared = !msg.shares.empty() || !msg.owes.empty();
+		if (!r.AtEnd() || (msg.item == 0 && (shared || !msg.out.empty() || msg.in != 0 || !msg.debts.empty() || !msg.storage)) || (!msg.storage && shared)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const std::vector<PileRecord>& a_records)
+	{
+		Writer     w{ MessageType::kPileRecords };
+		const auto count = (std::min)(a_records.size(), MAX_PILE_RECORDS);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& record = a_records[i];
+			w.U32(record.index);
+			w.U8(record.flags);
+			w.U32(record.shortPlayer);
+			w.U32(static_cast<std::uint32_t>(record.shortCount));
+			WriteShares(w, record.from);
+			WriteShares(w, record.paid);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<std::vector<PileRecord>> DecodePileRecords(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		const auto count = r.U16();
+		if (!r.Ok() || count > MAX_PILE_RECORDS) {
+			return std::nullopt;
+		}
+		const auto              fits = [](std::int32_t a_count) { return a_count >= 0 && a_count <= MAX_ITEM_COUNT; };
+		std::vector<PileRecord> out;
+		for (std::uint16_t i = 0; i < count; ++i) {
+			PileRecord record;
+			record.index = r.U32();
+			record.flags = r.U8();
+			record.shortPlayer = r.U32();
+			record.shortCount = static_cast<std::int32_t>(r.U32());
+			auto from = ReadShares(r);
+			auto paid = from ? ReadShares(r) : std::nullopt;
+			if (!paid || (record.flags & ~PileRecord::KNOWN_FLAGS) != 0 || !fits(record.shortCount) ||
+				(!out.empty() && record.index <= out.back().index)) {
+				return std::nullopt;
+			}
+			record.from = std::move(*from);
+			record.paid = std::move(*paid);
+			out.push_back(std::move(record));
+		}
+		return r.AtEnd() ? std::optional{ std::move(out) } : std::nullopt;
 	}
 
 	inline std::vector<std::uint8_t> Encode(const StorageShort& a_msg)
@@ -6116,6 +6889,7 @@ namespace Protocol
 		w.U8(a_msg.open);
 		w.U8(a_msg.locked);
 		w.U32(a_msg.playerId);
+		w.U8(a_msg.mark);
 		return w.Data();
 	}
 
@@ -6128,42 +6902,87 @@ namespace Protocol
 		msg.open = r.U8();
 		msg.locked = r.U8();
 		msg.playerId = r.U32();
-		if (!r.Ok() || !r.AtEnd() || msg.open > RefState::kUnknown || msg.locked > RefState::kUnknown) {
+		msg.mark = r.U8();
+		if (!r.Ok() || !r.AtEnd() || msg.open > RefState::kUnknown || msg.locked > RefState::kUnknown || msg.mark > RefState::kWentBack) {
 			return std::nullopt;
 		}
 		return msg;
+	}
+
+	namespace detail
+	{
+		// Worn gear: the items (MAX_EQUIPMENT at most), then the mods of the items sent, one entry each (one for an item left
+		// off, or a second for the same item, is not).
+		inline void WriteWorn(Writer& w, const std::vector<std::uint32_t>& a_items, const std::vector<ItemMods>& a_mods)
+		{
+			const auto count = (std::min)(a_items.size(), MAX_EQUIPMENT);
+			w.U8(static_cast<std::uint8_t>(count));
+			for (std::size_t i = 0; i < count; ++i) {
+				w.U32(a_items[i]);
+			}
+			const auto sent = std::span(a_items).first(count);
+			std::vector<const ItemMods*> mods;
+			for (const auto& entry : a_mods) {
+				if (mods.size() < MAX_EQUIPMENT && std::ranges::contains(sent, entry.item) &&
+					std::ranges::none_of(mods, [&](const ItemMods* a_other) { return a_other->item == entry.item; })) {
+					mods.push_back(&entry);
+				}
+			}
+			w.U8(static_cast<std::uint8_t>(mods.size()));
+			for (const auto entry : mods) {
+				w.U32(entry->item);
+				w.U16(entry->templateIndex);
+				const auto modCount = (std::min)(entry->mods.size(), MAX_ITEM_MODS);
+				w.U8(static_cast<std::uint8_t>(modCount));
+				for (std::size_t i = 0; i < modCount; ++i) {
+					w.U32(entry->mods[i].mod);
+					w.U8(entry->mods[i].index);
+					w.U8(entry->mods[i].rank);
+				}
+			}
+		}
+
+		// False if it breaks a limit, names mods for an item it doesn't list or names an item's twice, or runs out.
+		inline bool ReadWorn(Reader& r, std::vector<std::uint32_t>& a_items, std::vector<ItemMods>& a_mods)
+		{
+			const auto count = r.U8();
+			if (count > MAX_EQUIPMENT) {
+				return false;
+			}
+			for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+				a_items.push_back(r.U32());
+			}
+			const auto modded = r.U8();
+			if (modded > MAX_EQUIPMENT) {
+				return false;
+			}
+			for (std::uint8_t i = 0; i < modded && r.Ok(); ++i) {
+				ItemMods entry;
+				entry.item = r.U32();
+				entry.templateIndex = r.U16();
+				const auto modCount = r.U8();
+				if (modCount > MAX_ITEM_MODS || !std::ranges::contains(a_items, entry.item) ||
+					std::ranges::any_of(a_mods, [&](const ItemMods& a_other) { return a_other.item == entry.item; })) {
+					return false;
+				}
+				for (std::uint8_t m = 0; m < modCount && r.Ok(); ++m) {
+					ItemMod mod;
+					mod.mod = r.U32();
+					mod.index = r.U8();
+					mod.rank = r.U8();
+					entry.mods.push_back(mod);
+				}
+				a_mods.push_back(std::move(entry));
+			}
+			return r.Ok();
+		}
 	}
 
 	inline std::vector<std::uint8_t> Encode(const Equipment& a_msg, MessageType a_type)
 	{
 		Writer w{ a_type };
 		w.U32(a_msg.playerId);
-		const auto count = (std::min)(a_msg.items.size(), MAX_EQUIPMENT);
-		w.U8(static_cast<std::uint8_t>(count));
-		for (std::size_t i = 0; i < count; ++i) {
-			w.U32(a_msg.items[i]);
-		}
-		// The mods of the items sent, one entry each (one for an item left off, or a second for the same item, is not).
-		const auto sent = std::span(a_msg.items).first(count);
-		std::vector<const ItemMods*> mods;
-		for (const auto& entry : a_msg.mods) {
-			if (mods.size() < MAX_EQUIPMENT && std::ranges::contains(sent, entry.item) &&
-				std::ranges::none_of(mods, [&](const ItemMods* a_other) { return a_other->item == entry.item; })) {
-				mods.push_back(&entry);
-			}
-		}
-		w.U8(static_cast<std::uint8_t>(mods.size()));
-		for (const auto entry : mods) {
-			w.U32(entry->item);
-			w.U16(entry->templateIndex);
-			const auto modCount = (std::min)(entry->mods.size(), MAX_ITEM_MODS);
-			w.U8(static_cast<std::uint8_t>(modCount));
-			for (std::size_t i = 0; i < modCount; ++i) {
-				w.U32(entry->mods[i].mod);
-				w.U8(entry->mods[i].index);
-				w.U8(entry->mods[i].rank);
-			}
-		}
+		detail::WriteWorn(w, a_msg.items, a_msg.mods);
 		return w.Data();
 	}
 
@@ -6173,37 +6992,52 @@ namespace Protocol
 		r.Type();
 		Equipment msg;
 		msg.playerId = r.U32();
+		if (!detail::ReadWorn(r, msg.items, msg.mods) || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kReportRackGear, kRackGear: the player, a count, and each entry: the rack, and what it wears. Up to MAX_RACK_GEAR
+	// entries (any more are left off: the sender splits them, RackGearShare::Chunks).
+	inline std::vector<std::uint8_t> Encode(const RackGears& a_msg, MessageType a_type)
+	{
+		Writer     w{ a_type };
+		const auto count = (std::min)(a_msg.entries.size(), MAX_RACK_GEAR);
+		w.U32(a_msg.playerId);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.entries[i].refId);
+			detail::WriteWorn(w, a_msg.entries[i].items, a_msg.entries[i].mods);
+		}
+		return w.Data();
+	}
+
+	// None if it names no rack, one no game made at runtime, one twice, or an item twice or of no ID.
+	inline std::optional<RackGears> DecodeRackGears(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		RackGears msg;
+		msg.playerId = r.U32();
 		const auto count = r.U8();
-		if (count > MAX_EQUIPMENT) {
+		if (!r.Ok() || count == 0 || count > MAX_RACK_GEAR) {
 			return std::nullopt;
 		}
-		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
-			msg.items.push_back(r.U32());
-		}
-		const auto modded = r.U8();
-		if (modded > MAX_EQUIPMENT) {
-			return std::nullopt;
-		}
-		for (std::uint8_t i = 0; i < modded && r.Ok(); ++i) {
-			ItemMods entry;
-			entry.item = r.U32();
-			entry.templateIndex = r.U16();
-			const auto modCount = r.U8();
-			// Only for an item the list names, once.
-			if (modCount > MAX_ITEM_MODS || !std::ranges::contains(msg.items, entry.item) ||
-				std::ranges::any_of(msg.mods, [&](const ItemMods& a_other) { return a_other.item == entry.item; })) {
+		for (std::uint8_t i = 0; i < count; ++i) {
+			RackGear entry;
+			entry.refId = r.U32();
+			if (!detail::ReadWorn(r, entry.items, entry.mods) || !IsRuntimeRef(entry.refId) || std::ranges::contains(msg.entries, entry.refId, &RackGear::refId)) {
 				return std::nullopt;
 			}
-			for (std::uint8_t m = 0; m < modCount && r.Ok(); ++m) {
-				ItemMod mod;
-				mod.mod = r.U32();
-				mod.index = r.U8();
-				mod.rank = r.U8();
-				entry.mods.push_back(mod);
+			for (auto it = entry.items.begin(); it != entry.items.end(); ++it) {
+				if (*it == 0 || std::find(entry.items.begin(), it, *it) != it) {
+					return std::nullopt;
+				}
 			}
-			msg.mods.push_back(std::move(entry));
+			msg.entries.push_back(std::move(entry));
 		}
-		if (!r.Ok() || !r.AtEnd()) {
+		if (!r.AtEnd()) {
 			return std::nullopt;
 		}
 		return msg;
@@ -6399,7 +7233,7 @@ namespace Protocol
 		for (auto& entry : msg.entries) {
 			entry.refId = r.U32();
 			const auto powered = r.U8();
-			if (!r.Ok() || powered > 1 || !IsRuntimeRef(entry.refId)) {
+			if (!r.Ok() || powered > 1 || !IsPoweredRef(entry.refId)) {
 				return std::nullopt;
 			}
 			entry.powered = powered == 1;
@@ -7401,6 +8235,56 @@ namespace Protocol
 		return msg;
 	}
 
+	inline void WriteSeat(Writer& a_w, const Seat& a_seat)
+	{
+		a_w.U32(a_seat.ref);
+		a_w.U32(a_seat.base);
+		a_w.F32(a_seat.x);
+		a_w.F32(a_seat.y);
+		a_w.F32(a_seat.z);
+	}
+
+	inline Seat ReadSeat(Reader& a_r)
+	{
+		Seat seat;
+		seat.ref = a_r.U32();
+		seat.base = a_r.U32();
+		seat.x = a_r.F32();
+		seat.y = a_r.F32();
+		seat.z = a_r.F32();
+		return seat;
+	}
+
+	// kReportNpcSeat or kNpcSeat.
+	inline std::vector<std::uint8_t> Encode(const NpcSeat& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.refId);
+		w.U8(a_msg.seat ? 1 : 0);
+		if (a_msg.seat) {
+			WriteSeat(w, *a_msg.seat);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<NpcSeat> DecodeNpcSeat(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		NpcSeat msg;
+		msg.playerId = r.U32();
+		msg.refId = r.U32();
+		const auto seated = r.U8();
+		if (seated == 1) {
+			msg.seat = ReadSeat(r);
+		}
+		if (!r.Ok() || !r.AtEnd() || seated > 1 || !IsActorRef(msg.refId) || (msg.seat && !msg.seat->Valid())) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
 	// kReportNpcName or kNpcName.
 	inline std::vector<std::uint8_t> Encode(const NpcName& a_msg, MessageType a_type)
 	{
@@ -8068,6 +8952,13 @@ namespace Protocol
 		std::uint16_t population = 0;       // settlers, robots among them
 		std::uint8_t  happiness = 0;        // 0 to 100
 		std::uint8_t  happinessTarget = 0;  // 0 to 100: where happiness is heading
+		// The percent the host's own game shows of a job open there that asks for more of that (the Minutemen's food, water
+		// and power jobs, whose target each game works out from its own settlement), plus 1; 0: no such job.
+		std::uint8_t foodJob = 0;
+		std::uint8_t waterJob = 0;
+		std::uint8_t powerJob = 0;
+
+		static constexpr std::uint8_t MAX_JOB = 101;
 
 		bool operator==(const BenchFigures&) const = default;
 	};
@@ -8097,12 +8988,15 @@ namespace Protocol
 			w.U16(figures.population);
 			w.U8(figures.happiness);
 			w.U8(figures.happinessTarget);
+			w.U8(figures.foodJob);
+			w.U8(figures.waterJob);
+			w.U8(figures.powerJob);
 		}
 		return w.Data();
 	}
 
-	// None if a workbench isn't a reference every game shares or is named twice, a flag is unknown, happiness is past 100,
-	// or an entry without kHosts carries anything (a settlement that isn't the host's has no figures).
+	// None if a workbench isn't a reference every game shares or is named twice, a flag is unknown, happiness or a job's
+	// percent is past 100, or an entry without kHosts carries anything (a settlement that isn't the host's has no figures).
 	inline std::optional<BenchNumbers> DecodeBenchNumbers(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
@@ -8126,6 +9020,12 @@ namespace Protocol
 			figures.population = r.U16();
 			figures.happiness = r.U8();
 			figures.happinessTarget = r.U8();
+			figures.foodJob = r.U8();
+			figures.waterJob = r.U8();
+			figures.powerJob = r.U8();
+			if (figures.foodJob > BenchFigures::MAX_JOB || figures.waterJob > BenchFigures::MAX_JOB || figures.powerJob > BenchFigures::MAX_JOB) {
+				return std::nullopt;
+			}
 			if (!r.Ok() || !IsShareableRef(figures.bench) || (figures.flags & ~BenchFigures::kAllFlags) != 0 || figures.happiness > 100 || figures.happinessTarget > 100 ||
 				std::ranges::any_of(msg.benches, [&](const BenchFigures& a_other) { return a_other.bench == figures.bench; })) {
 				return std::nullopt;
@@ -8134,6 +9034,57 @@ namespace Protocol
 				return std::nullopt;
 			}
 			msg.benches.push_back(figures);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// The pieces of one of the host's settlements that have a settler (common/TakenPieces.h): stores, crops, beds, guard posts.
+	// Each is a piece the host's game built (its own id there, as WorkshopRequest::target) or one of the settlement's own.
+	// More than this is cut (4 KB at most).
+	inline constexpr std::size_t MAX_TAKEN_PIECES = 1024;
+
+	struct TakenPieces
+	{
+		std::uint32_t              bench = 0;  // the settlement's workbench (a plugin's reference); 0, with no pieces: forget them all
+		std::vector<std::uint32_t> pieces;     // ascending, each once
+
+		bool operator==(const TakenPieces&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const TakenPieces& a_msg, MessageType a_type = MessageType::kReportTakenPieces)
+	{
+		Writer     w{ a_type };
+		const auto count = (std::min)(a_msg.pieces.size(), MAX_TAKEN_PIECES);
+		w.U32(a_msg.bench);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.pieces[i]);
+		}
+		return w.Data();
+	}
+
+	// None if the workbench is no plugin's reference (or 0 with pieces), a piece is no reference of the world or the
+	// workbench itself, or they don't ascend.
+	inline std::optional<TakenPieces> DecodeTakenPieces(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		TakenPieces msg;
+		msg.bench = r.U32();
+		const auto count = r.U16();
+		if (!r.Ok() || count > MAX_TAKEN_PIECES || (msg.bench != 0 && !IsShareableRef(msg.bench)) || (msg.bench == 0 && count != 0)) {
+			return std::nullopt;
+		}
+		msg.pieces.reserve(count);
+		for (std::uint16_t i = 0; i < count; ++i) {
+			const auto piece = r.U32();
+			if (!r.Ok() || !(IsRuntimeRef(piece) || IsShareableRef(piece)) || piece == msg.bench || (!msg.pieces.empty() && piece <= msg.pieces.back())) {
+				return std::nullopt;
+			}
+			msg.pieces.push_back(piece);
 		}
 		if (!r.AtEnd()) {
 			return std::nullopt;
@@ -8735,12 +9686,7 @@ namespace Protocol
 			w.F32(parked.heading);
 		}
 		if (a_msg.seat) {
-			const auto& seat = *a_msg.seat;
-			w.U32(seat.ref);
-			w.U32(seat.base);
-			w.F32(seat.x);
-			w.F32(seat.y);
-			w.F32(seat.z);
+			WriteSeat(w, *a_msg.seat);
 		}
 		w.U8(a_msg.menu);
 		w.U8(a_msg.difficulty);  // protocol 57
@@ -8781,13 +9727,7 @@ namespace Protocol
 			msg.parked = parked;
 		}
 		if ((flags & 32) != 0) {
-			Seat seat;
-			seat.ref = r.U32();
-			seat.base = r.U32();
-			seat.x = r.F32();
-			seat.y = r.F32();
-			seat.z = r.F32();
-			msg.seat = seat;
+			msg.seat = ReadSeat(r);
 		}
 		msg.menu = r.U8();
 		msg.difficulty = r.U8();
@@ -8908,6 +9848,42 @@ namespace Protocol
 		msg.refId = r.U32();
 		msg.value = r.F32();
 		return r.Ok() && r.AtEnd() && IsShareableRef(msg.refId) && msg.value >= 0.0f && msg.value <= 1.0f ? std::optional{ msg } : std::nullopt;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const PlayerFactions& a_msg)
+	{
+		Writer w{ MessageType::kPlayerFactions };
+		w.U32(a_msg.playerId);
+		const auto count = (std::min)(a_msg.factions.size(), MAX_PLAYER_FACTIONS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.factions[i].faction);
+			w.U8(static_cast<std::uint8_t>(a_msg.factions[i].rank));
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_PLAYER_FACTIONS, a form of no plugin file, a faction named twice or a rank below 0 (no member).
+	inline std::optional<PlayerFactions> DecodePlayerFactions(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.Type();
+		PlayerFactions msg;
+		msg.playerId = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_PLAYER_FACTIONS) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			FactionRank entry;
+			entry.faction = r.U32();
+			entry.rank = static_cast<std::int8_t>(r.U8());
+			if (!IsShareableRef(entry.faction) || entry.rank < 0 || std::ranges::contains(msg.factions, entry.faction, &FactionRank::faction)) {
+				return std::nullopt;
+			}
+			msg.factions.push_back(entry);
+		}
+		return r.Ok() && r.AtEnd() ? std::optional{ std::move(msg) } : std::nullopt;
 	}
 
 	inline std::vector<std::uint8_t> Encode(const Sneak& a_msg)
@@ -9961,33 +10937,33 @@ namespace Protocol
 		// then each one's index among the stages, ascending, and its globals as a QuestStage's), then, with a_pickers,
 		// who picked up each of pickedUp (a count, 0 or one for each, then the IDs). The wire's has the globals and no
 		// pickers; the session file's has what its layout says (SessionFile: pickers since 43, globals since 45).
-		inline std::vector<std::uint8_t> EncodeWorldState(const WorldState& a_msg, bool a_globals, bool a_pickers);
-		inline std::optional<WorldState> DecodeWorldState(std::span<const std::uint8_t> a_data, bool a_globals, bool a_pickers);
+		inline std::vector<std::uint8_t> EncodeWorldState(const WorldState& a_msg, bool a_globals, bool a_pickers, bool a_marks);
+		inline std::optional<WorldState> DecodeWorldState(std::span<const std::uint8_t> a_data, bool a_globals, bool a_pickers, bool a_marks);
 	}
 
 	inline std::vector<std::uint8_t> Encode(const WorldState& a_msg)
 	{
-		return detail::EncodeWorldState(a_msg, true, false);
+		return detail::EncodeWorldState(a_msg, true, false, true);
 	}
 
 	// The server's session file's: with the pickers' tail since its layout 43 (SessionFile::PICKERS) and the stages' globals
-	// since 45 (SessionFile::STAGE_GLOBALS). A packet without the pickers' tail reads as one naming none.
-	inline std::vector<std::uint8_t> EncodeKeptWorldState(const WorldState& a_msg, bool a_globals, bool a_pickers)
+	// since 45 (SessionFile::STAGE_GLOBALS), and the locks' marks since 60 (SessionFile::LOCK_MARKS). A packet without the pickers' tail reads as one naming none.
+	inline std::vector<std::uint8_t> EncodeKeptWorldState(const WorldState& a_msg, bool a_globals, bool a_pickers, bool a_marks)
 	{
-		return detail::EncodeWorldState(a_msg, a_globals, a_pickers);
+		return detail::EncodeWorldState(a_msg, a_globals, a_pickers, a_marks);
 	}
 
 	inline std::optional<WorldState> DecodeWorldState(std::span<const std::uint8_t> a_data)
 	{
-		return detail::DecodeWorldState(a_data, true, false);
+		return detail::DecodeWorldState(a_data, true, false, true);
 	}
 
-	inline std::optional<WorldState> DecodeKeptWorldState(std::span<const std::uint8_t> a_data, bool a_globals, bool a_pickers)
+	inline std::optional<WorldState> DecodeKeptWorldState(std::span<const std::uint8_t> a_data, bool a_globals, bool a_pickers, bool a_marks)
 	{
-		return detail::DecodeWorldState(a_data, a_globals, a_pickers);
+		return detail::DecodeWorldState(a_data, a_globals, a_pickers, a_marks);
 	}
 
-	inline std::vector<std::uint8_t> detail::EncodeWorldState(const WorldState& a_msg, bool a_globals, bool a_pickers)
+	inline std::vector<std::uint8_t> detail::EncodeWorldState(const WorldState& a_msg, bool a_globals, bool a_pickers, bool a_marks)
 	{
 		Writer w{ MessageType::kWorldState };
 		const auto writeIds = [&](const std::vector<std::uint32_t>& a_ids) {
@@ -10003,6 +10979,17 @@ namespace Protocol
 		w.U32(static_cast<std::uint32_t>(changes));
 		for (std::size_t i = 0; i < changes; ++i) {
 			const auto& change = a_msg.containerChanges[i];
+			if (IsBlank(change)) {
+				std::uint32_t run = 1;
+				while (i + 1 < changes && IsBlank(a_msg.containerChanges[i + 1])) {
+					++run;
+					++i;
+				}
+				WriteHolder(w, change.change);
+				w.U32(0);
+				w.U32(run);
+				continue;
+			}
 			WriteHolder(w, change.change);  // a built holder's builder too
 			w.U32(change.playerId);
 		}
@@ -10033,6 +11020,16 @@ namespace Protocol
 				}
 			}
 		}
+		if (a_marks) {
+			const auto marked = [](const RefState& a_state) { return a_state.mark != RefState::kPlain; };
+			w.U32(static_cast<std::uint32_t>(std::count_if(a_msg.refStates.begin(), a_msg.refStates.begin() + static_cast<std::ptrdiff_t>(states), marked)));
+			for (std::size_t i = 0; i < states; ++i) {
+				if (marked(a_msg.refStates[i])) {
+					w.U32(static_cast<std::uint32_t>(i));
+					w.U8(a_msg.refStates[i].mark);
+				}
+			}
+		}
 		if (a_pickers) {
 			const auto picked = (std::min)(a_msg.pickedUp.size(), MAX_WORLD_STATE_ACTORS);
 			const auto count = a_msg.pickers.empty() ? 0 : picked;
@@ -10044,7 +11041,7 @@ namespace Protocol
 		return w.Data();
 	}
 
-	inline std::optional<WorldState> detail::DecodeWorldState(std::span<const std::uint8_t> a_data, bool a_globals, bool a_pickers)
+	inline std::optional<WorldState> detail::DecodeWorldState(std::span<const std::uint8_t> a_data, bool a_globals, bool a_pickers, bool a_marks)
 	{
 		Reader r{ a_data };
 		r.Type();
@@ -10074,6 +11071,16 @@ namespace Protocol
 			ReadHolder(r, change.change);  // a built holder's builder too (WriteHolder)
 			change.playerId = r.U32();
 			msg.containerChanges.push_back(change);
+			if (IsBlank(change)) {
+				const auto run = r.U32();
+				if (!r.Ok() || run == 0 || run > changes - i) {
+					return std::nullopt;
+				}
+				for (std::uint32_t k = 1; k < run; ++k) {
+					msg.containerChanges.push_back(Blank(change.index + k));
+				}
+				i += run - 1;
+			}
 		}
 		if (!r.Ok() || !readIds(msg.pickedUp)) {
 			return std::nullopt;
@@ -10114,6 +11121,23 @@ namespace Protocol
 				if (!r.Ok() || index >= quests || (i > 0 && index <= last) || !ReadStageGlobals(r, msg.questStages[index].globals) || msg.questStages[index].globals.empty()) {
 					return std::nullopt;
 				}
+				last = index;
+			}
+		}
+		if (a_marks) {
+			const auto marked = r.U32();
+			if (!r.Ok() || marked > states) {
+				return std::nullopt;
+			}
+			std::uint32_t last = 0;
+			for (std::uint32_t i = 0; i < marked; ++i) {
+				// Each state once, in order, with a mark (a plain one isn't listed).
+				const auto index = r.U32();
+				const auto mark = r.U8();
+				if (!r.Ok() || index >= states || (i > 0 && index <= last) || mark == RefState::kPlain || mark > RefState::kWentBack) {
+					return std::nullopt;
+				}
+				msg.refStates[index].mark = mark;
 				last = index;
 			}
 		}

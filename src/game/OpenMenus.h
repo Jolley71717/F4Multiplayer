@@ -6,7 +6,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <mutex>
+#include <string>
 #include <string_view>
+#include <vector>
 
 // Which of the game's menus are open, kept from the menus' own open and close events. Asking the UI
 // instead (UI::GetMenu, UI::GetMenuOpen) takes a reference to the menu and lets it go again, and the
@@ -104,6 +107,13 @@ namespace OpenMenus
 				mainMenu = a_opening;
 				return;
 			}
+			{
+				std::scoped_lock l{ namesLock };
+				std::erase_if(names, [&](const std::string& a_open) { return SameName(a_open, a_name); });
+				if (a_opening && names.size() < MAX_NAMES) {
+					names.emplace_back(a_name);
+				}
+			}
 			for (std::size_t i = 0; i < NAMES.size(); ++i) {
 				if (SameName(a_name, NAMES[i])) {
 					const auto bit = 1u << i;
@@ -138,6 +148,14 @@ namespace OpenMenus
 			return (bits.load() & mask) != 0;
 		}
 
+		// Every open menu by the name its event gave, in the order they opened, also those not in the list (a mod's): for the
+		// log. The main menu isn't among them.
+		[[nodiscard]] std::vector<std::string> OpenNames() const
+		{
+			std::scoped_lock l{ namesLock };
+			return names;
+		}
+
 		// Whether the main menu is open, and how often it has opened (the game's start is the first).
 		[[nodiscard]] bool          MainMenuOpen() const { return mainMenu.load(); }
 		[[nodiscard]] std::uint32_t MainMenus() const { return mainMenus.load(); }
@@ -145,7 +163,11 @@ namespace OpenMenus
 	private:
 		static constexpr std::uint32_t Bit(Menu a_menu) { return 1u << static_cast<std::uint32_t>(a_menu); }
 
+		static constexpr std::size_t MAX_NAMES = 32;
+
 		std::atomic<std::uint32_t> bits{ 0 };
+		mutable std::mutex         namesLock;
+		std::vector<std::string>   names;  // the open menus' (OpenNames)
 		std::atomic<bool>          mainMenu{ false };
 		std::atomic<std::uint32_t> mainMenus{ 0 };
 		// The events' times, as the clock's ticks (0: never).
@@ -166,6 +188,9 @@ namespace OpenMenus
 
 	// Whether any of a_menus is open. Any thread.
 	[[nodiscard]] bool AnyOpen(std::initializer_list<Menu> a_menus);
+
+	// Book::OpenNames. Any thread.
+	[[nodiscard]] std::vector<std::string> OpenNames();
 
 	// Book::TimesOf. Any thread.
 	[[nodiscard]] Times TimesOf(Menu a_menu);

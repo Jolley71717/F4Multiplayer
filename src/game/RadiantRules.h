@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/SavedIds.h"
 
 #include <algorithm>
 #include <array>
@@ -1903,12 +1904,36 @@ namespace RadiantRules
 	}
 
 	// How long a friend's run of a death whose victim lives here waits its turn before it is turned down: the session's word
-	// of the death (or our copy's kill for it) may come a little after the run's start, and a run turned down stays so.
+	// of the death (or our copy's kill for it) may come a little after the run's start. After that it is asked again later
+	// (RadiantWaits), as any start that may go another way.
 	inline constexpr std::chrono::seconds VICTIM_WAIT{ 20 };
 
 	constexpr bool VictimWaits(std::chrono::steady_clock::duration a_waited)
 	{
 		return a_waited < VICTIM_WAIT;
+	}
+
+	// How long after a victim that lived here when the friend's run came is seen dead before that run is started: the death
+	// has this game's own story manager start the quest itself, with who killed them here. That run is then compared with
+	// the friend's and shared, rather than theirs started first with the killer of their game.
+	inline constexpr std::chrono::seconds OWN_DEATH_WAIT{ 5 };
+
+	// Whether a run of a death may start here for a victim that lived here when it came. Its quest reads from the killer
+	// whether the player did it: one our own player killed isn't started as somebody else's kill (Paul's, an enemy's, no one's).
+	constexpr bool KillerFits(bool a_playerInTheirs, bool a_ourPlayerDidIt)
+	{
+		return a_playerInTheirs || !a_ourPlayerDidIt;
+	}
+
+	// Whether the friend's fills name a player as the killer: in a reference alias filled from the event that may stay
+	// empty (the victim's must fill: Victims).
+	inline bool PlayerKilled(std::span<const Alias> a_aliases, const Plan& a_plan)
+	{
+		return std::ranges::any_of(a_plan.forces, [&](const Force& a_force) {
+			return a_force.kind == Kind::kRef && a_force.form == Protocol::PLAYER_REF_ID && std::ranges::any_of(a_aliases, [&](const Alias& a_alias) {
+				return a_alias.id == a_force.alias && a_alias.kind == a_force.kind && a_alias.fill == Fill::kSource && a_alias.optional;
+			});
+		});
 	}
 
 	// ---- Runs -------------------------------------------------------------------------------------
@@ -2251,6 +2276,19 @@ namespace RadiantRules
 			return std::nullopt;
 		}
 		return saved;
+	}
+
+	// The record's quests and targets as this game's IDs. A quest whose plugin is gone is left out, and so is a target:
+	// the quest's alias is empty here too. In TargetsOf's order again, as the IDs' order may have changed. How many quests
+	// were left out.
+	inline std::size_t ToOurs(Saved& a_saved, const SavedIds::ToOurs& a_toOurs)
+	{
+		const auto out = SavedIds::TakeEach(a_saved.shared, [&](Saved::Quest& a_quest) { return SavedIds::Take(a_quest.quest, a_toOurs); });
+		for (auto& quest : a_saved.shared) {
+			SavedIds::TakeEach(quest.targets, [&](Protocol::RadiantFill& a_fill) { return SavedIds::Take(a_fill.form, a_toOurs); });
+			quest.targets = TargetsOf(quest.targets);
+		}
+		return out + SavedIds::TakeEach(a_saved.intros, [&](IntroKept& a_intro) { return SavedIds::Take(a_intro.quest, a_toOurs); });
 	}
 
 	// A quest running in this world, for Book::Restore: its stages done, and its fills (FillsOf), which name its targets.
@@ -3021,6 +3059,13 @@ namespace RadiantRules
 			}
 		}
 		return true;
+	}
+
+	// Whether a_newer is another run of the same quest from the same friend: a_older is over, whether its end was heard or not.
+	// (A game has one run of a quest at a time.)
+	inline bool Replaced(const Protocol::RadiantStart& a_older, const Protocol::RadiantStart& a_newer)
+	{
+		return a_older.quest == a_newer.quest && a_older.playerId == a_newer.playerId && a_older.serial != a_newer.serial;
 	}
 
 	// A job whose target is gone for good (hollow, below) is run again as this game's own once it has been so this long:

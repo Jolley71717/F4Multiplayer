@@ -9,16 +9,18 @@
 #          the question must come up with nothing hosted behind it, and its second button (Down, Enter: real keys) goes back.
 #   load   Play's second half alone (stop, load S1, host, go back), for a play that stopped after both saves.
 #   check  With the friend in again: every item is in exactly one place in each game, and the Jet is back in the friend's pockets.
-#   again  The host stops, loads S1 once more and hosts: no question now, and the counts are the same.
+#   again  The host stops, loads S1 once more and hosts: no question now, and the counts are the same. (Only what a player sees since
+#          the going back would bring one: an NPC killed or a door opened in between. The scene has none.)
 # The saves are console saves under names of their own (S1, S2), so none of the host player's is written over. They stay in the host's
 # Saves folder and are named at the end, for its owner to remove (backup.sh check says them as new).
 # REPRO: YES when an item is lost or doubled, or hosting did not start; NO when all is right; VOID when the scene couldn't be made.
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
+. ./back-lib.sh
 REPRO_YES_EXIT=1
 BOX=${BOX:-000A8826}; BOX_NAME=${BOX_NAME-Mailbox}; BENCH=000250FE; WSBOX=${WSBOX:-0009F42A}
 STIM=00023736; RADAWAY=00023742; RADX=00024057; WATER=000366C0; JET=000366C5
-S1=f4mpback1; S2=f4mpback2; STATE=$CHECKS/session-back.state
+S1=f4mpback1; S2=f4mpback2; STATE=$CHECKS/session-back.state; KEEP=session-back
 LIST=root.FilterHolder_mc.Menu_mc.ContainerList_mc
 MINE=root.FilterHolder_mc.Menu_mc.PlayerInventory_mc.PlayerList_mc
 run_cap 1200
@@ -51,38 +53,6 @@ quantity_up() {
 	rmark "$1" quantity; dc "$1" "gfx ContainerMenu root.FilterHolder_mc.Menu_mc 1" >/dev/null
 	rsince "$1" quantity | grep -F "Menu_mc.QuantityMenu_mc " | grep -q "visible=true" && ! rsince "$1" quantity | grep -F "Menu_mc.QuantityMenu_mc " | grep -q "alpha=0.00"
 }
-host_saves() {   # host_saves <name>: a console save, and the session's copy with it
-	rmark host "$1"; dc host "console save $1" >/dev/null
-	wait_for 25 eval "rsince host $1 | grep -q 'a copy of the session is kept with the save'" || return 1
-	say "the host saved $1: $(rsince host "$1" | grep -oE 'a copy of the session is kept.*' | tail -1)"; wait_ingame host 30
-}
-asking() { [ "$(field "$(dc host 'net back')" shown)" = true ]; }
-hosts() { dc host "net status" | grep -q 'hosting=true'; }
-# stops_hosting: by the menu's own button. (net stophost alone leaves bHost on: with it the game hosts again at once.)
-labels() { dc "$1" mpmenu | grep -oE "buttons='[^']*'" | cut -d"'" -f2 | tr '|' '\n'; }
-not_hosting() { ! hosts; }
-stops_hosting() {
-	local n; hosts || return 0
-	dc host "mpmenu close" >/dev/null; sleep 1; dc host "mpmenu panel" >/dev/null; sleep 1.5
-	n=$(labels host | grep -nx 'Stop hosting' | cut -d: -f1); [ -n "$n" ] || return 1
-	dc host "mpmenu press $((n - 1))" >/dev/null; wait_for 8 not_hosting; dc host "mpmenu close" >/dev/null; sleep 5; not_hosting
-}
-# host_loads <name>: hosting stopped, the save loaded. The engine's own box ("Creations are currently loaded ... continue loading this
-# save?") comes before the load and is answered with Enter while ours is not up.
-host_loads() {
-	local k; stops_hosting || verdict VOID "the host's Stop hosting did not stop it: $(dc host 'net status' | cut -c1-120)"
-	rmark host load; dc host focus >/dev/null; dc host "console load $1" >/dev/null
-	for k in $(seq 1 60); do
-		sleep 2; asking && return 0
-		if menu_open host MessageBoxMenu; then asking || rkey host $VK_ENTER; continue; fi
-		rsince host load | grep -q 'Save: loading ' && dc host status | grep -q 'ingame=true' && return 0
-	done
-	return 1
-}
-FAILED=""
-is() {   # is <what> <got> <wanted>
-	if [ "$2" = "$3" ]; then say "ok: $1: $2"; else FAILED="$FAILED [$1: $2, not $3]"; say "FAIL: $1: $2, not $3"; fi
-}
 counts() {
 	. "$STATE"; local w
 	for w in host vm; do
@@ -95,25 +65,6 @@ counts() {
 	is "the friend's RadAway" "$(mine vm $RADAWAY)" $((V_RADAWAY + 1)); is "the friend's Water" "$(mine vm $WATER)" $((V_WATER - 1))
 	[ -n "$PUT_JET" ] && is "the friend's Jet, given back" "$(mine vm $JET)" "$V_JET"
 }
-finish() {
-	rkeep host "session-back-$1"; rkeep vm "session-back-$1"
-	[ -z "$FAILED" ] || verdict YES "$FAILED"
-	verdict NO "$2"
-}
-
-goes_back() {   # goes_back <phase>: hosting stopped, S1 loaded, hosted, the question answered with its second button
-	rmark host back; host_loads $S1 || verdict YES "the host's load of $S1 did not come back"
-	asking || dc host "net host" >/dev/null
-	wait_for 40 asking || verdict YES "no question came: $(dc host 'net back')"
-	hosts && verdict YES "the session is shared behind the question"
-	say "the question: $(rmsgbox host | cut -c1-300)"
-	rkey host $VK_DOWN; sleep 0.5; rkey host $VK_ENTER
-	wait_for 30 hosts || verdict YES "the host is stuck: $(dc host 'net back'), $(dc host 'net status' | cut -c1-200)"
-	rsince host back | grep -E "Session: .*(earlier|set aside|is back at|carries on)" | cut -c1-300 | while read -r l; do say "  host: $l"; done
-	rsince host back | grep -q "the session is back at the save's copy" || verdict YES "hosting started without going back"
-	finish "$1" "asked, gone back, hosting"
-}
-
 case "$1" in
 play)
 	need_session; rm -f "$STATE"

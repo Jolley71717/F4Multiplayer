@@ -897,3 +897,13 @@ TEST("shared move: the host's game refuses a move asked from away from the settl
 	facts.benchOpened = false;
 	CHECK(Refusal(facts, Movable()) == Why::kBenchUnopened);
 }
+
+TEST("shared move: a friend never picks up the host's armor rack, nor does the host's game move it for one")
+{
+	auto facts = Admissible();
+	facts.actor = true;
+	CHECK(OnGrabKey(facts) == GrabKey::kAdmit);  // a turret
+	facts.rack = true;
+	CHECK(OnGrabKey(facts) == GrabKey::kRefuseKind);
+	CHECK(SharedMove::JudgeTarget({}) != SharedMove::TargetRule::kMovable);  // what the host's game says of an actor that is no turret
+}

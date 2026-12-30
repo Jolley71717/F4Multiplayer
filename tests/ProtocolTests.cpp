@@ -6,6 +6,7 @@
 #include "WelcomeGate.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <format>
@@ -814,6 +815,42 @@ TEST("protocol: ActorDeath, ActorHealth, RefPickedUp round trip with both messag
 		REQUIRE(capped);
 		CHECK(capped->entries.size() == MAX_DAMAGE_ENTRIES);
 	}
+	// What a player's armor racks wear: each one's reference, its armor and that armor's mods; a bare one names none.
+	for (const auto type : { MT::kReportRackGear, MT::kRackGear }) {
+		const RackGears gears{ 4, { { RUNTIME_REF, { 0x000787D9, 0x000787DA }, { { 0x000787DA, 2, { { 0x0011E000, 1, 2 } } } } }, { RUNTIME_REF + 1, {}, {} } } };
+		const auto      packet = Encode(gears, type);
+		CHECK(PeekType(packet) == type);
+		const auto out = DecodeRackGears(packet);
+		REQUIRE(out);
+		CHECK(*out == gears);
+	}
+	{
+		const RackGears good{ 4, { { RUNTIME_REF, { 0x000787D9 }, {} } } };
+		const auto      reads = [](const RackGears& a_gears) { return DecodeRackGears(Encode(a_gears, MT::kRackGear)).has_value(); };
+		CHECK(reads(good));
+		CHECK(!reads({ 4, {} }));                                                                               // names nothing
+		CHECK(!reads({ 4, { { REF_A, { 0x000787D9 }, {} } } }));                                                // no rack a player built
+		CHECK(!reads({ 4, { { RUNTIME_REF, { 0x000787D9 }, {} }, { RUNTIME_REF, {}, {} } } }));                 // one rack twice
+		CHECK(!reads({ 4, { { RUNTIME_REF, { 0 }, {} } } }));                                                   // no item
+		CHECK(!reads({ 4, { { RUNTIME_REF, { 0x000787D9, 0x000787D9 }, {} } } }));                              // one item twice
+		auto packet = Encode(good, MT::kRackGear);
+		packet.push_back(0);  // a byte past the end
+		CHECK(!DecodeRackGears(packet));
+		packet = Encode(good, MT::kRackGear);
+		packet.pop_back();  // cut short
+		CHECK(!DecodeRackGears(packet));
+		packet = Encode(good, MT::kRackGear);
+		packet[Writer{ MT::kRackGear }.Data().size() + 4] = static_cast<std::uint8_t>(MAX_RACK_GEAR + 1);
+		CHECK(!DecodeRackGears(packet));
+		// More than a packet holds is left off by the sender, never sent as a count the reader refuses.
+		RackGears many{ 4, {} };
+		for (std::uint32_t i = 0; i < MAX_RACK_GEAR + 3; ++i) {
+			many.entries.push_back({ RUNTIME_REF + i, { 0x000787D9 }, {} });
+		}
+		const auto capped = DecodeRackGears(Encode(many, MT::kRackGear));
+		REQUIRE(capped);
+		CHECK(capped->entries.size() == MAX_RACK_GEAR);
+	}
 	// An assignment: a settler the session can name (a plugin's NPC, or a spawn) and the host's piece it is given.
 	for (const auto type : { MT::kReportWorkshopRequest, MT::kWorkshopRequest }) {
 		for (const auto settler : { REF_B, RUNTIME_REF + 7 }) {
@@ -1589,6 +1626,7 @@ TEST("protocol: a world state carries each stage's globals after its stages, onc
 		p.U32(0x01000805);
 		p.U16(8);
 		a_tail(p);
+		p.U32(0);  // locks' marks
 		return p.Data();
 	};
 	const auto one = [](Writer& a_p, std::uint32_t a_index) {
@@ -1618,7 +1656,7 @@ TEST("protocol: a world state carries each stage's globals after its stages, onc
 	WorldState bare;
 	bare.questStages = { { 0x0001ED86, 10 } };
 	const auto bareBytes = Encode(bare);
-	CHECK(bareBytes.size() == 1 + 4 * 5 + 4 + 6 + 4);
+	CHECK(bareBytes.size() == 1 + 4 * 5 + 4 + 6 + 4 + 4);  // (the last: no locks' marks)
 	REQUIRE(DecodeWorldState(bareBytes));
 	CHECK(DecodeWorldState(bareBytes)->questStages[0].globals.empty());
 }
@@ -2415,13 +2453,13 @@ TEST("protocol: a settlement attack and the host's word on a settlement round tr
 
 TEST("protocol: the host's settlement figures round-trip both ways, and a malformed list is rejected")
 {
-	const BenchFigures built{ REF_A, BenchFigures::kHosts | BenchFigures::kFoodShort | BenchFigures::kPowerShort, 5, 9, 2, 6, 8, 2, 3, 55, 50 };
-	const BenchFigures most{ REF_B, BenchFigures::kAllFlags, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 100, 100 };
+	const BenchFigures built{ REF_A, BenchFigures::kHosts | BenchFigures::kFoodShort | BenchFigures::kPowerShort, 5, 9, 2, 6, 8, 2, 3, 55, 50, 1, 0, 81 };
+	const BenchFigures most{ REF_B, BenchFigures::kAllFlags, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 100, 100, BenchFigures::MAX_JOB, BenchFigures::MAX_JOB, BenchFigures::MAX_JOB };
 	const BenchFigures notOurs{ .bench = 0x0006F5C5 };
 	for (const auto& word : { BenchNumbers{ { built, most, notOurs } }, BenchNumbers{ { notOurs } }, BenchNumbers{} }) {
 		for (const auto type : { MT::kReportBenchNumbers, MT::kBenchNumbers }) {
 			const auto packet = Encode(word, type);
-			CHECK(packet.size() == 2 + word.benches.size() * 21);  // the type, the count, 21 bytes a settlement
+			CHECK(packet.size() == 2 + word.benches.size() * 24);  // the type, the count, 24 bytes a settlement
 			const auto back = DecodeBenchNumbers(packet);
 			REQUIRE(back);
 			CHECK(*back == word);
@@ -2440,8 +2478,9 @@ TEST("protocol: the host's settlement figures round-trip both ways, and a malfor
 		over.U8(static_cast<std::uint8_t>(MAX_BENCH_NUMBERS + 1));
 		CHECK(!DecodeBenchNumbers(over.Data()));
 	}
-	// One entry by hand: the workbench, the flags, seven counts, happiness and where it is heading.
-	const auto entry = [](std::uint32_t a_bench, std::uint8_t a_flags, std::uint16_t a_food, std::uint8_t a_happiness, std::uint8_t a_target, std::uint8_t a_count = 1) {
+	// One entry by hand: the workbench, the flags, seven counts, happiness and where it is heading, and the three jobs.
+	const auto entry = [](std::uint32_t a_bench, std::uint8_t a_flags, std::uint16_t a_food, std::uint8_t a_happiness, std::uint8_t a_target, std::uint8_t a_count = 1,
+						   std::array<std::uint8_t, 3> a_jobs = {}) {
 		Writer w{ MT::kReportBenchNumbers };
 		w.U8(a_count);
 		w.U32(a_bench);
@@ -2455,8 +2494,19 @@ TEST("protocol: the host's settlement figures round-trip both ways, and a malfor
 		w.U16(0);
 		w.U8(a_happiness);
 		w.U8(a_target);
+		for (const auto job : a_jobs) {
+			w.U8(job);
+		}
 		return w;
 	};
+	for (std::size_t job = 0; job < 3; ++job) {
+		std::array<std::uint8_t, 3> jobs{};
+		jobs[job] = BenchFigures::MAX_JOB;
+		CHECK(DecodeBenchNumbers(entry(REF_A, BenchFigures::kHosts, 4, 60, 70, 1, jobs).Data()));
+		CHECK(!DecodeBenchNumbers(entry(REF_A, 0, 0, 0, 0, 1, jobs).Data()));  // not the host's: no job either
+		jobs[job] = BenchFigures::MAX_JOB + 1;
+		CHECK(!DecodeBenchNumbers(entry(REF_A, BenchFigures::kHosts, 4, 60, 70, 1, jobs).Data()));
+	}
 	CHECK(DecodeBenchNumbers(entry(REF_A, BenchFigures::kHosts, 4, 60, 70).Data()));
 	CHECK(!DecodeBenchNumbers(entry(0, BenchFigures::kHosts, 4, 60, 70).Data()));           // no workbench
 	CHECK(!DecodeBenchNumbers(entry(0xFF000123, BenchFigures::kHosts, 4, 60, 70).Data()));  // a runtime reference is no settlement
@@ -3483,7 +3533,7 @@ TEST("protocol: the welcome carries the host's sQuests (protocol 58); a rule thi
 	// The byte after legendary's, before 64's two bytes, 67's and 68's (the shared workshop's two bytes), 0.25.0's per-player loot
 	// byte and the host's id.
 	auto bytes = Encode(Welcome{ 3, 4, false, true, SessionRules{ .legendary = LegendaryRule::kHost, .quests = QuestRule::kSafe } });
-	auto& questsByte = bytes[bytes.size() - 13];
+	auto& questsByte = bytes[bytes.size() - 22];
 	CHECK(questsByte == static_cast<std::uint8_t>(QuestRule::kSafe));
 	questsByte = QUEST_RULES;
 	const auto odd = DecodeWelcome(bytes);
@@ -3493,7 +3543,7 @@ TEST("protocol: the welcome carries the host's sQuests (protocol 58); a rule thi
 	CHECK(odd->rules.sharedWorkshop);
 	CHECK(SessionRules{ .quests = static_cast<QuestRule>(9) }.Clamped().quests == QuestRule::kStory);
 	// A welcome of 57's, without it (nor 64's, 67's and 0.25.0's bytes), is short.
-	bytes.resize(bytes.size() - 12);
+	bytes.resize(bytes.size() - 21);
 	CHECK(!DecodeWelcome(bytes));
 }
 
@@ -3512,8 +3562,8 @@ TEST("protocol: the welcome carries the host's iCatchUpXp and iGroupDifficulty (
 	// The two bytes after quests', before 67's and 68's (the shared workshop's two bytes), 0.25.0's and the host's four; past their limits they
 	// are their limits (a level behind doubles the XP already; two players thrice as tough is enough).
 	auto bytes = Encode(Welcome{ 3, 4, false, true, SessionRules{ .catchUpXp = 10, .groupDifficulty = 50 } });
-	auto& catchUpByte = bytes[bytes.size() - 12];
-	auto& difficultyByte = bytes[bytes.size() - 11];
+	auto& catchUpByte = bytes[bytes.size() - 21];
+	auto& difficultyByte = bytes[bytes.size() - 20];
 	CHECK(catchUpByte == 10);
 	CHECK(difficultyByte == 50);
 	catchUpByte = 250;
@@ -3525,7 +3575,7 @@ TEST("protocol: the welcome carries the host's iCatchUpXp and iGroupDifficulty (
 	CHECK(SessionRules{ .catchUpXp = 101 }.Clamped().catchUpXp == 100);
 	CHECK(SessionRules{ .groupDifficulty = 201 }.Clamped().groupDifficulty == 200);
 	// A welcome of 63's, without them (nor 67's, 68's and 0.25.0's bytes), is short; so is one cut between them.
-	bytes.resize(bytes.size() - 10);
+	bytes.resize(bytes.size() - 19);
 	bytes.pop_back();
 	CHECK(!DecodeWelcome(bytes));
 	bytes.pop_back();
@@ -3554,17 +3604,18 @@ TEST("protocol: the welcome carries the host's bSharedWorkshop and the host's ow
 	// The shared workshop's byte after 64's groupDifficulty, its edit byte (bSharedWorkshopEdit) after that, the per-player loot
 	// byte (0.25.0), then the host's id, little-endian, the welcome's last four.
 	auto bytes = Encode(Welcome{ 3, 4, false, true, SessionRules{ .groupDifficulty = 50, .sharedWorkshop = true, .sharedWorkshopEdit = false }, 0x01020304u });
-	CHECK(bytes[bytes.size() - 11] == 50);
-	CHECK(bytes[bytes.size() - 10] == 1);
-	CHECK(bytes[bytes.size() - 9] == 0);
-	CHECK(bytes[bytes.size() - 8] == 0);  // per-player loot: off
-	CHECK(bytes[bytes.size() - 7] == 1);  // creatures' kill moves (0.37.0): on
-	CHECK(bytes[bytes.size() - 6] == 0);  // who may build (0.37.0): everyone
-	CHECK(bytes[bytes.size() - 5] == 1);  // everybody down, a new start together: on
-	CHECK(bytes[bytes.size() - 4] == 0x04);
-	CHECK(bytes.back() == 0x01);
-	// A welcome of 65's, without them, is short; so is one cut anywhere in the host's id.
-	for (int i = 0; i < 10; ++i) {
+	CHECK(bytes[bytes.size() - 20] == 50);
+	CHECK(bytes[bytes.size() - 19] == 1);
+	CHECK(bytes[bytes.size() - 18] == 0);
+	CHECK(bytes[bytes.size() - 17] == 0);  // per-player loot: off
+	CHECK(bytes[bytes.size() - 16] == 1);  // creatures' kill moves (0.37.0): on
+	CHECK(bytes[bytes.size() - 15] == 0);  // who may build (0.37.0): everyone
+	CHECK(bytes[bytes.size() - 14] == 1);  // everybody down, a new start together: on
+	CHECK(bytes[bytes.size() - 13] == 0);  // storage kept with the switch off (0.44.0): not here
+	CHECK(bytes[bytes.size() - 12] == 0x04);
+	CHECK(bytes[bytes.size() - 9] == 0x01);  // the two counts of going back follow (after 0.42.1)
+	// A welcome of 65's, without them, is short; so is one cut anywhere from the host's id on.
+	for (int i = 0; i < 18; ++i) {
 		bytes.pop_back();
 		CHECK(!DecodeWelcome(bytes));
 	}
@@ -3586,9 +3637,9 @@ TEST("protocol: the welcome carries the host's bPerPlayerLoot (0.25.0), off unle
 	const auto plain = Encode(Welcome{ 3, 4, false, true, SessionRules{}, 7 });
 	REQUIRE(bytes.size() == plain.size());
 	for (std::size_t i = 0; i < bytes.size(); ++i) {
-		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 8));
+		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 17));
 	}
-	bytes[bytes.size() - 8] = 9;
+	bytes[bytes.size() - 17] = 9;
 	const auto odd = DecodeWelcome(bytes);
 	REQUIRE(odd);
 	CHECK(odd->rules.perPlayerLoot);
@@ -3607,7 +3658,7 @@ TEST("protocol: the welcome carries the host's bCreatureKillMoves (0.37.0), on u
 	const auto bytes = Encode(off), plain = Encode(Welcome{ 3, 4, false, true, SessionRules{}, 7 });
 	REQUIRE(bytes.size() == plain.size());
 	for (std::size_t i = 0; i < bytes.size(); ++i) {
-		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 7));
+		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 16));
 	}
 }
 
@@ -3623,8 +3674,8 @@ TEST("protocol: the welcome carries who may build at the host's settlements (0.3
 	}
 	// A rule past the known ones is the default, as any other.
 	auto bytes = Encode(Welcome{ 3, 4, false, true, SessionRules{ .whoBuilds = BuildRule::kHostOnly }, 7 });
-	CHECK(bytes[bytes.size() - 6] == 2);
-	bytes[bytes.size() - 6] = BUILD_RULES;
+	CHECK(bytes[bytes.size() - 15] == 2);
+	bytes[bytes.size() - 15] = BUILD_RULES;
 	const auto odd = DecodeWelcome(bytes);
 	REQUIRE(odd);
 	CHECK(odd->rules.whoBuilds == BuildRule::kEveryone);
@@ -3641,7 +3692,7 @@ TEST("protocol: the welcome carries the host's rule for a new start with everybo
 	const auto bytes = Encode(off), plain = Encode(Welcome{ 3, 4, false, true, SessionRules{}, 7 });
 	REQUIRE(bytes.size() == plain.size());
 	for (std::size_t i = 0; i < bytes.size(); ++i) {
-		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 5));
+		CHECK((bytes[i] != plain[i]) == (i == bytes.size() - 14));
 	}
 }
 
@@ -3713,6 +3764,23 @@ TEST("protocol: PlayerStatus carries the NPC the player talks to, and refuses on
 		auto old = Encode(PlayerStatus{ 5 }, type);
 		old.resize(old.size() - 4);
 		CHECK(!DecodePlayerStatus(old));
+	}
+}
+
+TEST("protocol: each menu kind has a name the logs and the developer HUD share, none for no menu")
+{
+	namespace MK = Protocol::MenuKind;
+	CHECK(MK::Name(MK::kNone).empty());
+	CHECK(MK::Name(MK::kPipboy) == "pipboy");
+	CHECK(MK::Name(MK::kTalking) == "talking");
+	CHECK(MK::Name(MK::kOther) == "other");
+	CHECK(MK::Name(MK::kMax + 1) == "unknown");
+	// A name for every kind, none twice.
+	for (std::uint8_t a = MK::kPipboy; a <= MK::kMax; ++a) {
+		CHECK(!MK::Name(a).empty());
+		for (std::uint8_t b = MK::kPipboy; b < a; ++b) {
+			CHECK(MK::Name(a) != MK::Name(b));
+		}
 	}
 }
 

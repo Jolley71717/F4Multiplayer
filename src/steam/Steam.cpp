@@ -4,6 +4,7 @@
 #include "Redact.h"
 #include "Text.h"
 #include "steam/LobbyRules.h"
+#include "steam/OldLibrary.h"
 #include "net/RelayRule.h"
 
 namespace Steam
@@ -53,7 +54,11 @@ namespace Steam
 		struct ServersBack
 		{
 		};
-		using Event = std::variant<LobbyEntered, JoinRequested, ConnectRequested, SessionRequested, PresenceUpdated, ServersLost, ServersBack>;
+		// A connection over Steam failed. Whose is not read: the transport notices its own (STEAM_TIMEOUT).
+		struct SessionFailed
+		{
+		};
+		using Event = std::variant<LobbyEntered, JoinRequested, ConnectRequested, SessionRequested, PresenceUpdated, ServersLost, ServersBack, SessionFailed>;
 
 		constexpr std::uint64_t FALLOUT4_APP_ID = 377160;
 
@@ -118,6 +123,14 @@ namespace Steam
 										 Push(ServersLost{ static_cast<const SteamApi::SteamServersDisconnected*>(a_param)->result });
 									 } };
 		Callback serversBackCallback{ SteamApi::kSteamServersConnected, 1, [](void*) { Push(ServersBack{}); } };
+
+		constexpr int SESSION_FAILED_SIZE = 696;  // SteamNetConnectionInfo_t
+		Callback      sessionFailedCallback{ SteamApi::kSessionFailed, SESSION_FAILED_SIZE, [](void*) { Push(SessionFailed{}); } };
+
+		// UseForOldGame's version, or empty on every other game.
+		std::string                oldGame;
+		std::string                offFor;     // there: why Steam is off for the rest of the run
+		std::optional<std::string> otherGame;  // there: the version of a lobby left for it
 
 		const SteamApi::Api* api = nullptr;
 		bool                 setUp = false;
@@ -207,6 +220,13 @@ namespace Steam
 		bool relayOnly = false;
 		bool SetRelayOnly(bool a_on)
 		{
+			if (!oldGame.empty()) {
+				const bool holds = HoldRelayOnly();
+				if (!holds) {
+					REX::WARN("Steam: new connections could not be set to go through Steam's relays only, or it did not read back");
+				}
+				return holds;
+			}
 			if (relayOnly == a_on) {
 				return true;
 			}
@@ -262,6 +282,16 @@ namespace Steam
 			Note(std::format("joining lobby {}", a_lobby));
 		}
 
+		// What tells a friend's game that this is a co-op game's lobby, and on old Fallout 4 which game's. That goes first, so no
+		// lobby is seen without it.
+		void MarkLobby()
+		{
+			if (!oldGame.empty()) {
+				api->SetLobbyData(api->matchmaking, lobby, LobbyRules::GAME_KEY, oldGame.c_str());
+			}
+			api->SetLobbyData(api->matchmaking, lobby, LOBBY_KEY, "1");
+		}
+
 		void Handle(const LobbyEntered& a_event)
 		{
 			if (a_event.response != 1) {
@@ -296,7 +326,7 @@ namespace Steam
 					return;
 				}
 				lobby = a_event.lobby;
-				api->SetLobbyData(api->matchmaking, lobby, LOBBY_KEY, "1");
+				MarkLobby();
 				AdvertiseLobby();
 				Note(std::format("hosting lobby {}", lobby));
 				LogOverlay("hosting");
@@ -311,7 +341,7 @@ namespace Steam
 				// a third one LOBBY_RETRY later.
 				if (hosting && !lobby && a_event.lobby != 0 && api->GetLobbyOwner(api->matchmaking, a_event.lobby) == LocalId()) {
 					lobby = a_event.lobby;
-					api->SetLobbyData(api->matchmaking, lobby, LOBBY_KEY, "1");
+					MarkLobby();
 					AdvertiseLobby();
 					Note(std::format("hosting lobby {} (its answer came after we had stopped waiting for it)", lobby));
 					LogOverlay("hosting");
@@ -332,6 +362,16 @@ namespace Steam
 				joining.NobodyHosts();
 				api->LeaveLobby(api->matchmaking, a_event.lobby);
 				return;
+			}
+
+			if (!oldGame.empty()) {
+				const char* const mark = api->GetLobbyData(api->matchmaking, a_event.lobby, LobbyRules::GAME_KEY);
+				if (!LobbyRules::SameGame(mark ? mark : "", oldGame)) {
+					otherGame = LobbyRules::GameOf(mark ? mark : "");
+					Note(std::format("left lobby {}: it plays Fallout 4 {}", a_event.lobby, *otherGame));
+					api->LeaveLobby(api->matchmaking, a_event.lobby);
+					return;
+				}
 			}
 
 			if (lobby) {
@@ -442,6 +482,11 @@ namespace Steam
 			return true;
 		}
 
+		void Handle(const SessionFailed&)
+		{
+			Note("Steam says a connection failed");
+		}
+
 		void Handle(const SessionRequested& a_event)
 		{
 			// Only the host accepts connections: from players in its lobby and from Steam friends.
@@ -478,7 +523,22 @@ namespace Steam
 			if (setUp) {
 				return true;
 			}
+			if (!offFor.empty()) {
+				return false;
+			}
 			api = SteamApi::Get();
+			if (!oldGame.empty()) {
+				if (!api && SteamApi::GivenUp()) {
+					offFor = SteamApi::Unavailable();
+				} else if (api && !HoldRelayOnly()) {
+					offFor = "it could not be set to use its relays only, and without them the others could see our IP address";
+				}
+				if (!offFor.empty()) {
+					api = nullptr;
+					REX::WARN("Steam: off this run: {}", offFor);
+					return false;
+				}
+			}
 			if (!api) {
 				// Said each time the reason changes: no library, the game not starting Steam... Looked at every few seconds
 				// at most (finding out asks Steam's library whether Steam runs; this is asked many times a frame).
@@ -499,6 +559,9 @@ namespace Steam
 			api->RegisterCallback(&presenceCallback, SteamApi::kFriendRichPresenceUpdate);
 			api->RegisterCallback(&serversLostCallback, SteamApi::kSteamServersDisconnected);
 			api->RegisterCallback(&serversBackCallback, SteamApi::kSteamServersConnected);
+			if (!oldGame.empty()) {
+				api->RegisterCallback(&sessionFailedCallback, SteamApi::kSessionFailed);
+			}
 			api->InitRelayNetworkAccess(api->utils);
 			setUp = true;
 			BugReport::Note(PersonaName(), BugReport::Name::kOwn);  // taken out of the bug report (old logs named it)
@@ -508,6 +571,12 @@ namespace Steam
 				api->steamUtils && api->IsSteamRunningOnSteamDeck && api->IsSteamRunningOnSteamDeck(api->steamUtils) ? ", on a Steam Deck" : "");
 			return true;
 		}
+	}
+
+	void UseForOldGame(std::string_view a_version)
+	{
+		oldGame = a_version;
+		SteamApi::UseOldLibrary();
 	}
 
 	void Frame()
@@ -556,7 +625,7 @@ namespace Steam
 
 	std::string Unavailable()
 	{
-		return Available() ? std::string{} : SteamApi::Unavailable();
+		return Available() ? std::string{} : !offFor.empty() ? offFor : SteamApi::Unavailable();
 	}
 
 	bool TakeRefusedJoin()
@@ -567,6 +636,28 @@ namespace Steam
 	bool TakeFailedJoin()
 	{
 		return joining.TakeFailed();
+	}
+
+	std::optional<std::string> TakeOtherGame()
+	{
+		return std::exchange(otherGame, std::nullopt);
+	}
+
+	bool HoldRelayOnly()
+	{
+		if (!api || !api->SetConfigValue || !api->GetConfigValue) {
+			return false;
+		}
+		const std::int32_t             off = SteamApi::ICE_DISABLE;
+		const bool                     set = api->SetConfigValue(api->utils, SteamApi::CONFIG_ICE_ENABLE, SteamApi::CONFIG_SCOPE_GLOBAL, 0, SteamApi::CONFIG_TYPE_INT32, &off);
+		SteamApi::OldLibrary::ReadBack back;
+		back.size = sizeof(back.value);
+		back.result = api->GetConfigValue(api->utils, SteamApi::CONFIG_ICE_ENABLE, SteamApi::CONFIG_SCOPE_GLOBAL, 0, &back.type, &back.value, &back.size);
+		const bool holds = SteamApi::OldLibrary::RelayOnlyHolds(set, back);
+		if (holds && !std::exchange(relayOnly, true)) {
+			REX::INFO("Steam: new connections go through Steam's relays only: no IP address is told");
+		}
+		return holds;
 	}
 
 	SteamApi::SteamId LocalId()

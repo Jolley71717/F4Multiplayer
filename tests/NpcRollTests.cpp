@@ -908,3 +908,22 @@ TEST("npc roll: a friend's vendor list never names a store faction that fights a
 	CHECK(NpcRoll::KeepVendorFactions(list, vendor) == 1);
 	CHECK((list.factions == std::vector<FactionRank>{ { SHOP_FACTION, 0 } }));
 }
+
+TEST("npc roll: the kept store of a recruited settler's copy is emptied when it is put in a store or taken out of one, and on no other roll")
+{
+	const auto isStore = [](std::uint32_t a_faction) { return a_faction == GENERAL_STORE || a_faction == ARMOR_STORE; };
+	const auto changes = [&](const std::vector<FactionRank>& a_ours, std::vector<FactionRank> a_theirs) {
+		NpcRoll::Ours copy{ .copy = true, .factions = a_ours };
+		NpcIdentity   theirs{ .playerId = 1, .refId = SPAWN, .level = 4 };
+		NpcRoll::SetFactions(theirs, std::move(a_theirs));
+		return NpcRoll::ChangesStore(NpcRoll::Decide(copy, theirs, Reachable), isStore,
+			[&](std::uint32_t a_faction) { return std::ranges::find(a_ours, a_faction, &FactionRank::faction) != a_ours.end(); });
+	};
+	CHECK(changes({ { WORKSHOP, 0 } }, { { WORKSHOP, 0 }, { GENERAL_STORE, 0 } }));                               // given a store
+	CHECK(changes({ { WORKSHOP, 0 }, { GENERAL_STORE, 0 } }, { { WORKSHOP, 0 } }));                               // its store gone
+	CHECK(changes({ { WORKSHOP, 0 }, { GENERAL_STORE, 0 } }, { { WORKSHOP, 0 }, { ARMOR_STORE, 0 } }));           // another store
+	CHECK(!changes({ { WORKSHOP, 0 }, { GENERAL_STORE, 0 } }, { { WORKSHOP, 0 }, { GENERAL_STORE, 0 } }));        // the same
+	CHECK(!changes({ { SCAVENGERS, 0 }, { GENERAL_STORE, 0 } }, { { SETTLERS, 0 }, { GENERAL_STORE, 0 } }));      // other factions only
+	CHECK(!changes({ { WORKSHOP, 0 }, { GENERAL_STORE, 0 } }, { { WORKSHOP, 0 }, { GENERAL_STORE, 1 } }));        // in it already: another rank
+	CHECK(!NpcRoll::ChangesStore(NpcRoll::Plan{ .remove = { GENERAL_STORE } }, isStore, [](std::uint32_t) { return false; }));  // out of it already
+}

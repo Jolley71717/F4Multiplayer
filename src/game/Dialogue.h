@@ -7,6 +7,9 @@
 // can't draw a weapon, open the Pip-Boy or build. Main thread only.
 namespace Dialogue
 {
+	// Keeps our player out of other people's scenes in a session (TalkScene.h): the player's SetCurrentScene hooked. At load.
+	void Install();
+
 	// The engine's MenuTopicManager, or null if it isn't there (not RE::MenuTopicManager::GetSingleton(),
 	// which reads another object: see Dialogue.cpp).
 	[[nodiscard]] RE::MenuTopicManager* TopicManager();
@@ -36,6 +39,15 @@ namespace Dialogue
 	// Our player activated a_ref (E, a console activate): a dialogue menu that opens next with it as speaker is theirs.
 	void OnActivated(std::uint32_t a_ref);
 
+	// A stage of a_quest came from a friend and was set here, or was done here by this game's own play: which of the two began a
+	// scene with nobody in it (ForeignScene::Starts).
+	void OnFriendStage(std::uint32_t a_quest);
+	void OnOwnStage(std::uint32_t a_quest);
+	// Whether a stage of a_quest done here is still held, not known to be a friend's or ours.
+	void OnStageInDoubt(std::uint32_t a_quest, bool a_doubt);
+	// A load, or the session's end: neither is known any more.
+	void ForgetStages();
+
 	// Whether the open dialogue menu is another game's conversation: a scene of a shared quest, played by NPCs another game
 	// runs, opened it (ForeignScene.h). Its speaker is not our conversation's and is not claimed.
 	[[nodiscard]] bool ForeignTalk();
@@ -50,8 +62,11 @@ namespace Dialogue
 	// stand-in. One the game left open, and a quest's scene, are left to the game. In a session, also ends a
 	// conversation that holds our player with input off and nothing moving, sooner when another game runs its speaker
 	// or its scene, the game's way (StalledDialogue.h).
-	// Call every frame; out of dialogue it only checks that.
+	// Call every frame; out of dialogue it only checks that. Says too whether we are in a session, for the scene hook (Install).
 	void Frame();
+
+	// Our session is over: the scene hook lets every scene through from now on.
+	void OnSessionEnded();
 
 	// Ends the conversation the engine has open with a speaker, as a player ends one that lets them go: a_forced false asks
 	// the menu to cancel (Tab, its Goodbye: MenuInput), which the engine ends the conversation itself on; true ends it

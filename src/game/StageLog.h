@@ -39,6 +39,41 @@ namespace StageLog
 		return fresh;
 	}
 
+	// The stages set here from a friend's that are not seen done yet. One is set through the console, which runs a moment
+	// later, so a look at the quest in between reads it without the stage and NewlyDone forgets it was known; the look after
+	// that finds it newly done, as if this game's own play had done it (Vault 81's 10 and 15, the rig, 2026-12-26). Kept here
+	// until it reads done, whatever the looks before that read.
+	class SetHere
+	{
+	public:
+		// One that never reads done (the console refused it) is forgotten after this: done later, it is this game's own.
+		static constexpr auto KEPT = std::chrono::seconds(30);
+
+		void Note(std::uint32_t a_quest, std::uint16_t a_stage, Clock::time_point a_now) { quests[a_quest].insert_or_assign(a_stage, a_now); }
+
+		// A look at the quest: a_fresh is what NewlyDone found, a_done all that is done. Takes the friends' out of a_fresh.
+		void TakeOut(std::uint32_t a_quest, Stages& a_fresh, const Stages& a_done, Clock::time_point a_now)
+		{
+			const auto it = quests.find(a_quest);
+			if (it == quests.end()) {
+				return;
+			}
+			auto& stages = it->second;
+			std::erase_if(stages, [&](const auto& a_entry) { return a_now - a_entry.second >= KEPT; });
+			std::erase_if(a_fresh, [&](std::uint16_t a_stage) { return stages.contains(a_stage); });
+			std::erase_if(stages, [&](const auto& a_entry) { return std::ranges::binary_search(a_done, a_entry.first); });
+			if (stages.empty()) {
+				quests.erase(it);
+			}
+		}
+
+		// A load, or the session's end.
+		void Clear() { quests.clear(); }
+
+	private:
+		std::map<std::uint32_t, std::map<std::uint16_t, Clock::time_point>> quests;
+	};
+
 	// What a quest's done stages come to, added up as they are read off the quest, in any order, without a list: how many
 	// there are and a sum of each one's index mixed. The same stages done, the same digest; others, all but surely
 	// another. A quest's stages are read out (Done) again only when it changed, not at every poll of every quest watched.
@@ -996,6 +1031,18 @@ namespace StageLog
 		}
 
 		[[nodiscard]] std::size_t Size() const { return count; }
+
+		// The quests with stages waiting, by form id.
+		[[nodiscard]] std::vector<std::uint32_t> Quests() const
+		{
+			std::vector<std::uint32_t> ids;
+			for (const auto& [id, entry] : quests) {
+				if (!entry.stages.empty()) {
+					ids.push_back(id);
+				}
+			}
+			return ids;
+		}
 
 		// The starts given up on at the last poll, the rest of their quests' stages dropped (FailedStart).
 		[[nodiscard]] const std::vector<FailedStart>& FailedStarts() const { return failedStarts; }

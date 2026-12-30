@@ -58,6 +58,15 @@ namespace BuiltWalk
 		       !a_piece.copy && !a_piece.off;
 	}
 
+	// Whether a report of a piece may go out. One our own check calls no piece of workshop mode's (a_buildable) is refused by
+	// every friend's game by the same check: it is never told placed, or the look over the workbench's list, which reads it by
+	// that check too, would take it for gone. A piece the settlement came with stands in every game, whatever it is, and a
+	// scrap always goes: an older version of ours may have told of the piece.
+	[[nodiscard]] constexpr bool Tells(std::uint8_t a_op, std::uint32_t a_ref, bool a_buildable)
+	{
+		return a_op != Protocol::WorkshopOp::kPlaced || a_buildable || Protocol::IsShareableRef(a_ref);
+	}
+
 	// ---- A turret or a robot is a piece, never a spawn too ------------------------------------------------
 	//
 	// A turret (and, with Automatron, a robot) is an actor workshop mode builds: its builder's game reports it as a piece and

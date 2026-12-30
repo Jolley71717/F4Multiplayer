@@ -1,6 +1,6 @@
 ﻿# F4Multiplayer
 
-Multiplayer mod for Fallout 4, built as an F4SE plugin using [CommonLibF4](https://github.com/libxse/commonlibf4).
+Multiplayer mod for Fallout 4, built as an F4SE plugin using [CommonLibF4](https://github.com/Jolley71717/commonlibf4) (our fork of [Dear-Modding-FO4's](https://github.com/Dear-Modding-FO4/CommonLibF4), itself from [libxse's](https://github.com/libxse/commonlibf4)).
 
 **Status:** alpha. Four players (or more, if the host allows it) share one world, over Steam, or by a typed address on a LAN or VPN. Each player keeps their own save. Friends see each other with their own face, gear and name. NPC AI is shared between games, and enemies can fight any player. Deaths, loot, pickups, doors, locks and side quests are synced, and so is the main story unless the host gives each player their own. See [INSTALL](dist/INSTALL.md) to play and [DESIGN](docs/DESIGN.md) for how it works.
 
@@ -52,6 +52,27 @@ How far along each feature and fix for the next release is. Click the picture fo
 - Older versions are experimental: 1.11.169, 1.11.191 and 1.11.221. Only 1.11.191 has been played with two players, see [Older versions of the game](dist/INSTALL.md#older-versions-of-the-game)
 - [F4SE](https://f4se.silverlock.org/) 0.7.9
 - [Address Library for F4SE Plugins](https://www.nexusmods.com/fallout4/mods/47327) (1.11.240 version)
+
+## Works with
+
+To share a mod's content, everyone needs the same version of that mod.
+
+Fallout 4 versions:
+
+- **1.11.240** is fully supported.
+- **1.11.191** is experimental. Two players have played it together.
+- **1.11.169 and 1.11.221** are experimental. The mod loads, but nobody has tested them in co-op yet.
+- **1.10.163 and 1.10.984** are not supported yet.
+
+Other mods:
+
+- **[America Rising 2](https://www.nexusmods.com/fallout4/mods/75767)** works in our tests. We played its first missions and a few later ones together, not the whole story.
+- **Fallout 34** works in two-player co-op, tested by a player on 1.11.240. Its Fallout 3 and New Vegas quests and dialogue may not be shared yet ([#855](https://github.com/Jolley71717/F4Multiplayer/issues/855)).
+- **[Workshop Plus](https://www.nexusmods.com/fallout4/mods/35005)** works from F4Multiplayer 0.40.3 on. On older versions, flying in workshop mode crashes the game in a session.
+- **[Sim Settlements 2](https://www.nexusmods.com/fallout4/mods/47976)** partly works. Friends see the plots, but many buildings are still incomplete on their screen.
+- **[New Equipment Overhaul (NEO)](https://www.nexusmods.com/fallout4/mods/65761)** has a known problem. Friends may see your character without armor.
+- **[Fusion Vehicles](https://www.nexusmods.com/fallout4/mods/112130)** has a known problem. You can drive, but the vehicle is invisible.
+- **Fallout: London** doesn't work yet, because it needs Fallout 4 1.10.163.
 
 ## Building
 

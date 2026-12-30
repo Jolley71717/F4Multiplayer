@@ -187,7 +187,8 @@ others, nothing is sent, so friends need not turn it on. *Quest classifier* (Gam
 once a start of the game, at the next game loaded, it judges your other mods' quests and logs its verdicts; it
 changes nothing yet.
 
-Then, in the panel, *Password* (for hosting or joining), and *Session options*.
+Then, in the panel, *Password* (for hosting or joining), and *Session options*. The developer HUD (`bDeveloperHud`) is a
+row of About, by *Write a bug report*, since it is a tool for testing, not for play.
 
 The *Voice* page, the first of Settings, also has *Voice volume* (`iVoiceVolume`, in steps of percent), *Friends' radios*
 (`iFriendRadioVolume`: the radios and holotapes on friends' Pip-Boys, off to 100 percent), *Talk icon* (`bTalkHud`),

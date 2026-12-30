@@ -28,6 +28,12 @@ namespace OldGame::Engine
 	inline constexpr REL::ID FORM_BY_ID{ 796114, 2193092, 2193092 };      // TESForm::GetFormByNumericID (+152C90), which takes the forms' lock itself
 	inline constexpr REL::ID SAVE_LOAD_GAME{ 177947, 2697789, 2697789 };  // BGSSaveLoadGame's singleton (+5A73360)
 	inline constexpr REL::ID CLEAR_CHANGES{ 1364817, 2227903, 2227903 };  // (BGSSaveLoadGame*, form id) (+CDD160): a form's record of changes dropped from both lists (+350, +358)
+	// The kill the console's kill calls (+D78330): (actor, killer or none, damage, with its events, the ragdoll at once). It
+	// queues the engine's own kill, and does nothing for one queued or killed already. The console's own goes on to blow up the
+	// torso, which is not done here. And Actor::CalculateEssentialProtected (+D71E60): bits 18 and 19 of +43C worked out
+	// again. For oldgame/Enemies.cpp only, whose part asks for both.
+	inline constexpr REL::ID KILL{ 1523716, 2229715, 2229715 };
+	inline constexpr REL::ID CALCULATE_PROTECTED{ 1085880, 2229621, 2229621 };
 	inline constexpr REL::ID MESSAGE_LOOP{ 847266, 2228915, 2228915 };    // Main::Run_WindowsMessageLoop (+D38B40), which Main::Run calls between frames
 
 	// Virtual functions, by slot, the same in both games' Actor vtable (ID 1455516, +2D3F3B8 in the old one):
@@ -35,9 +41,9 @@ namespace OldGame::Engine
 	//   IAnimationGraphManagerHolder (ID 453840) 01 NotifyAnimationGraphImpl (+81DFC0);
 	//   IMovementState (ID 519904) 15 DoGetCharacterState (+DC3850).
 	// Fields, the same in both: TESForm flags +10 and id +14; TESObjectREFR angle +C0, location +D0, parent cell +B8;
-	// TESObjectCELL flags +40 and worldspace +C8; Actor process +300, flags +43C; ActorState move mode +08 (Actor +130),
-	// stance and weapon +0C (Actor +134); AIProcess middle high data +08; its desired speed +428 (+E73970, ID 867517) and
-	// rotation z +C0.
+	// TESObjectCELL flags +40 and worldspace +C8; Actor process +300, flags +43C; ActorState move mode and the
+	// force-sneak bit (30) +08 (Actor +130), stance and weapon +0C (Actor +134); AIProcess middle high data +08; its desired
+	// speed +428 (+E73970, ID 867517) and rotation z +C0.
 
 	// AddChange returns before it records anything for a form with this flag (+CDCE40, ID 1579256, tests bit 14), so a form
 	// that has it while a save is written gets no record (ThroughSave.h has the current game's evidence).

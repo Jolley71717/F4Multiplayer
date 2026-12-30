@@ -1,4 +1,5 @@
 #include "game/Dialogue.h"
+#include "MainThread.h"
 #include "Runtime.h"
 #include "game/GameStop.h"
 #include "game/Hud.h"
@@ -6,6 +7,7 @@
 #include "game/OpenMenus.h"
 
 #include "game/ForeignScene.h"
+#include "game/HookChain.h"
 #include "game/NpcSync.h"
 #include "game/Papyrus.h"
 #include "game/PlacedScenes.h"
@@ -15,6 +17,7 @@
 #include "game/StalledDialogue.h"
 #include "game/Story.h"
 #include "game/StrandedDialogue.h"
+#include "game/TalkScene.h"
 
 namespace Dialogue
 {
@@ -48,6 +51,11 @@ namespace Dialogue
 		// its end, +638B80 ID 2206862); then the reset (+BAEED0) and, closing, DialogueMenuUtils::CloseMenu (+1083C50,
 		// ID 2249659). Without menuOpen, without a speaker, or passed a scene that is not the player's, it does nothing.
 		constexpr REL::ID SPEAKER_SHUT_MENU{ 2227155 };
+
+		// SetCurrentScene, slot 0x5D of the player's vtable (TESObjectREFR's virtual), and what the slot holds in 1.11.240:
+		// Actor's own (+C5C390), which the player's class doesn't override. Which scenes are kept from the player: TalkScene.h.
+		constexpr std::size_t SET_SCENE_SLOT = 0x5D;
+		constexpr REL::ID     SET_CURRENT_SCENE{ 4484329 };
 
 		// Being in dialogue without the dialogue menu this long is logged, with what holds the player.
 		constexpr auto HELD_REPORT = std::chrono::seconds(10);
@@ -96,6 +104,8 @@ namespace Dialogue
 		SceneClaim::Watch sceneClaim;
 		std::uint32_t     sceneClaimsCapped = 0;  // stretches of a scene whose claim ran out (said once each)
 
+		bool InDialogue();
+
 		// The scene our player is in when another game's NPCs play it (ForeignScene.h): looked at a few times a second while
 		// there is one, stopped here once it has been for the grace, and its NPCs not claimed (Holds).
 		ForeignScene::Watch foreign;
@@ -107,6 +117,94 @@ namespace Dialogue
 		ForeignScene::Talk  talk;
 		std::uint32_t       activatedRef = 0;  // what our player activated last, and when
 		Clock::time_point   activatedAt{};
+
+		ForeignScene::Starts        starts;  // what began the scene our player is in
+		ForeignScene::Starts::Began sceneBegan;  // ... as of the last look
+		ForeignScene::Stays         stays;
+
+		// When our player last used something a_quest holds (one of its aliases' references), if that was the last thing used.
+		std::optional<Clock::time_point> PressedOf(RE::TESQuest* a_quest)
+		{
+			if (!a_quest || activatedRef == 0) {
+				return std::nullopt;
+			}
+			for (const auto alias : a_quest->aliases) {
+				const auto ref = alias ? a_quest->GetAliasedRef(alias->aliasID).get() : nullptr;
+				if (ref && ref->GetFormID() == activatedRef) {
+					return activatedAt;
+				}
+			}
+			return std::nullopt;
+		}
+
+		// Whether an NPC has a part in the scene, wherever it is: one of its aliases holds an actor that isn't our player.
+		bool CastsNpc(const RE::BGSScene* a_scene)
+		{
+			auto record = a_scene;
+			while (record->templateScene) {
+				record = record->templateScene;
+			}
+			return std::ranges::any_of(record->actors, [&](std::uint32_t a_alias) {
+				const auto ref = a_scene->parentQuest->GetAliasedRef(a_alias).get();
+				const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+				return actor && !actor->IsPlayerRef();
+			});
+		}
+
+		// A flag of the scene, from its template if it has one (as the engine reads them: +BB0720, ID 2227155).
+		bool HasFlag(const RE::BGSScene* a_scene, RE::BGSScene::FLAG a_flag)
+		{
+			return TalkScene::HasFlag(a_scene, std::to_underlying(a_flag));
+		}
+
+		// Whether one of the scene's aliases holds our player. The scene has a quest. On any thread: the engine reads an alias
+		// under the quest's own lock (+671FA0, ID 2207810).
+		bool CastsPlayer(const RE::BGSScene* a_scene)
+		{
+			auto record = a_scene;
+			while (record->templateScene) {
+				record = record->templateScene;
+			}
+			return std::ranges::any_of(record->actors, [&](std::uint32_t a_alias) {
+				const auto ref = a_scene->parentQuest->GetAliasedRef(a_alias).get();
+				return ref && ref->IsPlayerRef();
+			});
+		}
+
+		using SetSceneFn = void (*)(RE::TESObjectREFR*, RE::BGSScene*);
+		SetSceneFn         originalSetScene = nullptr;
+		TalkScene::Session sceneSession;   // whether scenes are looked at: written by the main thread, read by the hook
+		TalkScene::Calls   scenesRefused;  // scenes our player was kept out of
+		TalkScene::Calls   scenesPassed;   // ... and those let through in a session, for the log
+
+		// The player's SetCurrentScene: a street scene of other people's is not given to them (TalkScene.h). Runs on whatever
+		// thread the game calls it on, nearly always a job thread: of ours it reads only sceneSession, of the game only the
+		// scene, its quest and the player's own scene, as the engine's function does there.
+		void SetSceneHook(RE::TESObjectREFR* a_player, RE::BGSScene* a_scene)
+		{
+			TalkScene::Facts facts{ .scene = a_scene != nullptr, .session = sceneSession.On() };
+			if (facts.scene && facts.session) {
+				facts.playerDialogue = HasFlag(a_scene, RE::BGSScene::FLAG::kPlayerDialogue);
+				facts.quest = a_scene->parentQuest != nullptr;
+				facts.castsPlayer = !facts.playerDialogue && facts.quest && CastsPlayer(a_scene);
+			}
+			const auto verdict = TalkScene::Decide(facts);
+			if (verdict == TalkScene::Verdict::kRefuse) {
+				if (const auto number = scenesRefused.Add(a_scene->GetFormID(), Clock::now())) {
+					const auto kept = a_player->GetCurrentScene();
+					REX::INFO("Dialogue: our player is kept out of scene {:08X} of quest {:08X}, a talk of other people's: they stay in scene {:08X} (main thread={}; {} so far)",
+						a_scene->GetFormID(), a_scene->parentQuest->GetFormID(), kept ? kept->GetFormID() : 0, MainThread::IsMain(), number);
+				}
+				return;
+			}
+			if (facts.scene && facts.session && !scenesPassed.AllLogged()) {
+				if (const auto number = scenesPassed.Add(a_scene->GetFormID(), Clock::now())) {
+					REX::INFO("Dialogue: our player is given scene {:08X} of quest {:08X}: {} (main thread={}; {} of the first {})", a_scene->GetFormID(),
+						facts.quest ? a_scene->parentQuest->GetFormID() : 0, TalkScene::Name(verdict), MainThread::IsMain(), number, TalkScene::Calls::MAX_LOGGED);
+				}
+			}
+			originalSetScene(a_player, a_scene);
+		}
 
 		ForeignScene::Facts LookAtScene()
 		{
@@ -120,13 +218,22 @@ namespace Dialogue
 			}
 			facts.talking = talk.Update(facts.menu, activated);
 			const auto scene = PlayerScene();
+			const auto quest = scene ? scene->parentQuest : nullptr;
+			sceneBegan = starts.Look(scene ? scene->GetFormID() : 0, quest ? quest->GetFormID() : 0, PressedOf(quest), Clock::now());
+			facts.friendBegan = sceneBegan.ByFriend();
 			if (!scene) {
 				return facts;
 			}
 			facts.scene = scene->GetFormID();
 			facts.shared = scene->parentQuest && QuestSync::SharesHere(scene->parentQuest);
 			const auto lists = RE::ProcessLists::GetSingleton();
-			if (!facts.shared || facts.talking || !lists) {
+			if (!facts.shared || !lists) {
+				return facts;
+			}
+			facts.playerTalk = facts.menu || HasFlag(scene, RE::BGSScene::FLAG::kPlayerDialogue);
+			facts.endsQuest = HasFlag(scene, RE::BGSScene::FLAG::kStopQuestOnEnd);
+			facts.anyNpc = CastsNpc(scene);
+			if (facts.talking) {
 				return facts;
 			}
 			const auto me = NpcSync::LocalPlayer();
@@ -136,6 +243,7 @@ namespace Dialogue
 				if (!actor || actor->IsPlayerRef() || actor->GetCurrentScene() != scene) {
 					continue;
 				}
+				facts.anyNpc = true;
 				const auto id = actor->GetFormID();
 				const auto session = NpcSync::SessionId(id);
 				if (!session) {
@@ -168,6 +276,10 @@ namespace Dialogue
 				return;  // out of any scene a moment ago: nothing to look at
 			}
 			const auto verdict = foreign.Update(SceneNow(now), now);
+			if (const auto why = stays.Update(sceneFacts, sceneBegan, now)) {
+				REX::INFO("Dialogue: scene {:08X} is our player's talk and stays, though a friend's stage of its quest was set here moments before it began: {}",
+					sceneFacts.scene, *why);
+			}
 			if (verdict != ForeignScene::Verdict::kStop) {
 				return;
 			}
@@ -176,15 +288,19 @@ namespace Dialogue
 				return;
 			}
 			++foreignStopped;
-			REX::INFO("Dialogue: stopping scene {:08X} of quest {:08X} here: it holds our player, and the NPCs in it are run by another game, whose player plays it (stop {} of {})",
-				scene->GetFormID(), scene->parentQuest ? scene->parentQuest->GetFormID() : 0, foreign.Stops(), ForeignScene::MAX_TRIES);
+			const bool friendsTalk = !sceneFacts.foreignNpcs;
+			REX::INFO("Dialogue: stopping scene {:08X} of quest {:08X} here: it holds our player, and {} (stop {} of {})", scene->GetFormID(),
+				scene->parentQuest ? scene->parentQuest->GetFormID() : 0,
+				friendsTalk ? "it is a talk with nobody in it that a friend's stage began, not our player" : "the NPCs in it are run by another game, whose player plays it",
+				foreign.Stops(), ForeignScene::MAX_TRIES);
 			if (scene->parentQuest) {
 				guard.Stopped(scene->parentQuest->GetFormID(), now);
 			}
 			// A menu the scene opened is the other game's conversation: ended as a forced one is (Close). That walks our player out of
 			// the scene, so the scene is stopped below whether it still holds them or not. It can open the menu once more as it
 			// stops: the retry ends that too.
-			if (OpenMenus::Open(OpenMenus::Menu::kDialogue)) {
+			// The talk of a thing can hold the camera before its menu is up (its first phase asks for it): let go the same way.
+			if (OpenMenus::Open(OpenMenus::Menu::kDialogue) || (friendsTalk && InDialogue())) {
 				REX::INFO("Dialogue: closing the dialogue menu scene {:08X} opened: it is the other game's conversation, not one our player started", scene->GetFormID());
 				End(true);
 			}
@@ -452,6 +568,21 @@ namespace Dialogue
 		}
 	}
 
+	void Install()
+	{
+		if (originalSetScene) {
+			return;
+		}
+		const auto slot = RE::VTABLE::PlayerCharacter[0].address() + sizeof(void*) * SET_SCENE_SLOT;
+		if (!HookChain::Note(HookChain::AtSlot(*reinterpret_cast<const std::uintptr_t*>(slot), SET_CURRENT_SCENE.address()), "Dialogue: the player's scene")) {
+			REX::WARN("Dialogue: the player's scene isn't set where 1.11.240 does it (another plugin's patch?); left as it is, and a talk opened with other people's scene under the crosshair can come up with no choices");
+			return;
+		}
+		originalSetScene = *reinterpret_cast<SetSceneFn*>(slot);  // set before the patch, so the hook never finds none
+		REL::WriteSafeData(slot, reinterpret_cast<std::uintptr_t>(&SetSceneHook));
+		REX::INFO("Dialogue: our player is kept out of other people's scenes in a session");
+	}
+
 	RE::MenuTopicManager* TopicManager()
 	{
 		static Runtime::Relocation<RE::MenuTopicManager**> singleton{ TOPIC_MANAGER };
@@ -476,6 +607,26 @@ namespace Dialogue
 	{
 		activatedRef = a_ref;
 		activatedAt = Clock::now();
+	}
+
+	void OnFriendStage(std::uint32_t a_quest)
+	{
+		starts.FriendStage(a_quest, Clock::now());
+	}
+
+	void OnOwnStage(std::uint32_t a_quest)
+	{
+		starts.OwnStage(a_quest, Clock::now());
+	}
+
+	void OnStageInDoubt(std::uint32_t a_quest, bool a_doubt)
+	{
+		starts.Doubt(a_quest, a_doubt);
+	}
+
+	void ForgetStages()
+	{
+		starts.Clear();
 	}
 
 	bool ForeignTalk()
@@ -544,8 +695,14 @@ namespace Dialogue
 		watch.Removed(a_id, scene ? scene->GetFormID() : 0, Clock::now());
 	}
 
+	void OnSessionEnded()
+	{
+		sceneSession.End();
+	}
+
 	void Frame()
 	{
+		sceneSession.Frame(NpcSync::LocalPlayer(), Story::InOpening());  // first, before any way out of here: the scene hook goes by it
 		StopForeignScene();
 		const auto playerScene = PlayerScene();  // how long it keeps a claim on its NPCs (HoldsForClaim)
 		sceneClaim.Frame(playerScene ? playerScene->GetFormID() : 0, OpenMenus::Open(OpenMenus::Menu::kDialogue), Clock::now());
@@ -649,8 +806,10 @@ namespace Dialogue
 		const auto topics = TopicManager();
 		// stalled: conversations ended for holding our player with input off and nothing moving (StalledDialogue.h)/their scenes
 		// stopped too, and how long the open one has stood still (s). endedEngineWay: forced ends made through the game's own SpeakerShutMenu; sceneClaimsCapped: scenes whose claim on their NPCs ran out (SceneClaim.h).
-		return std::format("dialogue: open={} ended={} foreignScenes={} stalled={}/{} stillFor={:.0f} endedEngineWay={} sceneClaimsCapped={}", topics && topics->menuOpen, ended,
-			foreignStopped, stall.Total(), stallScenesStopped, std::chrono::duration<float>(stall.Stalled()).count(), endedEngineWay, sceneClaimsCapped) +
+		// scenesRefused: other people's scenes our player was kept out of (TalkScene.h), or off without the hook.
+		return std::format("dialogue: open={} ended={} foreignScenes={} stalled={}/{} stillFor={:.0f} endedEngineWay={} sceneClaimsCapped={} scenesRefused={}", topics && topics->menuOpen, ended,
+			foreignStopped, stall.Total(), stallScenesStopped, std::chrono::duration<float>(stall.Stalled()).count(), endedEngineWay, sceneClaimsCapped,
+			originalSetScene ? std::to_string(scenesRefused.Total()) : "off") +
 		       (topics && topics->menuOpen ? " gates: " + Gates(topics, PlayerScene()) : "");
 	}
 }

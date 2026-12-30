@@ -154,11 +154,11 @@ namespace FormTranslate
 			}
 		}
 
-		inline bool MapEquipment(Context& a_ctx, Protocol::Equipment& a_msg)
+		inline bool MapWorn(Context& a_ctx, std::vector<std::uint32_t>& a_items, std::vector<Protocol::ItemMods>& a_mods)
 		{
-			a_ctx.Ids(a_msg.items);
+			a_ctx.Ids(a_items);
 			// The mods of an item left out go with it (its ID has none either); the rest follow their item's new ID.
-			a_ctx.Entries(a_msg.mods, [&](Protocol::ItemMods& a_entry) {
+			a_ctx.Entries(a_mods, [&](Protocol::ItemMods& a_entry) {
 				if (!a_ctx.Key(a_entry.item)) {
 					return false;
 				}
@@ -166,6 +166,23 @@ namespace FormTranslate
 				return true;
 			});
 			return true;
+		}
+
+		inline bool MapEquipment(Context& a_ctx, Protocol::Equipment& a_msg) { return MapWorn(a_ctx, a_msg.items, a_msg.mods); }
+
+		// Furniture whose base has no ID on the other side is no seat there; a reference with none is found by base and place.
+		inline void MapSeat(Context& a_ctx, std::optional<Protocol::Seat>& a_seat)
+		{
+			if (!a_seat) {
+				return;
+			}
+			if (!a_ctx.Key(a_seat->base)) {
+				a_seat.reset();
+				++a_ctx.out.fields;
+				a_ctx.changed = true;
+			} else {
+				a_ctx.Detail(a_seat->ref);
+			}
 		}
 
 		inline bool MapStatus(Context& a_ctx, Protocol::PlayerStatus& a_msg)
@@ -185,15 +202,7 @@ namespace FormTranslate
 					a_ctx.Detail(parked.ref);  // none: found by base and place, as one made in their game
 				}
 			}
-			if (a_msg.seat) {
-				if (!a_ctx.Key(a_msg.seat->base)) {
-					a_msg.seat.reset();
-					++a_ctx.out.fields;
-					a_ctx.changed = true;
-				} else {
-					a_ctx.Detail(a_msg.seat->ref);
-				}
-			}
+			MapSeat(a_ctx, a_msg.seat);
 			return true;
 		}
 
@@ -608,6 +617,18 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		case MessageType::kReportTakenPieces:
+		case MessageType::kTakenPieces:
+			// The workbench, or not at all; a piece of the settlement's own the other side can't name is left out.
+			Apply<TakenPieces>(a_packet, ctx, DecodeTakenPieces, [&](TakenPieces& m) {
+				if (!ctx.Key(m.bench)) {
+					return false;
+				}
+				ctx.Ids(m.pieces);
+				std::ranges::sort(m.pieces);
+				return true;
+			}, typed);
+			break;
 		case MessageType::kReportHostSettlements:
 		case MessageType::kHostSettlements:
 			// The workbenches the other side has, in its order (a settlement of a plugin it lacks is none it could go to).
@@ -783,6 +804,12 @@ namespace FormTranslate
 		case MessageType::kBossShield:
 			Apply<BossShield>(a_packet, ctx, DecodeBossShield, [&](BossShield& m) { return ctx.Key(m.refId); }, plain);
 			break;
+		case MessageType::kPlayerFactions:  // a faction the other game doesn't have is left out
+			Apply<PlayerFactions>(a_packet, ctx, DecodePlayerFactions, [&](PlayerFactions& m) {
+				ctx.Entries(m.factions, [&](FactionRank& a_entry) { return ctx.Key(a_entry.faction); });
+				return true;
+			}, plain);
+			break;
 		case MessageType::kSneak:  // an NPC the other game doesn't have is left out
 			Apply<Sneak>(a_packet, ctx, DecodeSneak, [&](Sneak& m) {
 				ctx.Entries(m.npcs, [&](SneakSight& a_npc) { return ctx.Key(a_npc.refId); });
@@ -828,6 +855,16 @@ namespace FormTranslate
 				return true;
 			}, typed);
 			break;
+		case MessageType::kReportNpcSeat:
+		case MessageType::kNpcSeat:
+			Apply<NpcSeat>(a_packet, ctx, DecodeNpcSeat, [&](NpcSeat& m) {
+				if (!ctx.Key(m.refId)) {
+					return false;
+				}
+				MapSeat(ctx, m.seat);
+				return true;
+			}, typed);
+			break;
 		case MessageType::kReportNpcName:
 		case MessageType::kNpcName:
 			Apply<NpcName>(a_packet, ctx, DecodeNpcName, [&](NpcName& m) { return ctx.Key(m.refId); }, typed);
@@ -839,6 +876,14 @@ namespace FormTranslate
 			Apply<RackWeapons>(a_packet, ctx, DecodeRackWeapons, [&](RackWeapons& m) {
 				ctx.Entries(m.entries, [&](RackWeapon& a_entry) { return detail::MapDrop(ctx, a_entry.item) && ctx.Key(a_entry.rackBase); });
 				return true;
+			}, typed);
+			break;
+		case MessageType::kReportRackGear:
+		case MessageType::kRackGear:
+			// Armor or a mod with no ID on the other side is left out, and the rest of the rack's shown.
+			Apply<RackGears>(a_packet, ctx, DecodeRackGears, [&](RackGears& m) {
+				ctx.Entries(m.entries, [&](RackGear& a_entry) { return ctx.Key(a_entry.refId) && detail::MapWorn(ctx, a_entry.items, a_entry.mods); });
+				return !m.entries.empty();
 			}, typed);
 			break;
 		case MessageType::kReportNpcIdentity:
@@ -1038,6 +1083,7 @@ namespace FormTranslate
 			break;
 		case MessageType::kReportStorage:
 		case MessageType::kStorageContents:
+		case MessageType::kStorageEarlier:
 			// The container, or not at all; an item the other side lacks is left out of the listing (the viewer can't hold it,
 			// so can't take it).
 			Apply<StorageListing>(a_packet, ctx, DecodeStorageListing, [&](StorageListing& m) {
@@ -1082,9 +1128,44 @@ namespace FormTranslate
 			// name is left out (it never went out in the first place: Storage::Unsent undid it).
 			Apply<StorageSettle>(a_packet, ctx, DecodeStorageSettle, [&](StorageSettle& m) {
 				ctx.Entries(m.late, [&](ContainerChange& a_change) { return ctx.Change(a_change); });
+				ctx.Entries(m.debts, [&](StorageSettle::Debt& a_debt) { return ctx.Key(a_debt.container) && ctx.Key(a_debt.item); });
 				return true;
 			}, plain);
 			break;
+		case MessageType::kPileTotals:
+			// (An item our game can't name was never in a stash of ours, nor went into a container of ours.)
+			Apply<PileTotals>(a_packet, ctx, DecodePileTotals, [&](PileTotals& m) {
+				ctx.Entries(m.entries, [&](PileTotals::Entry& a_entry) { return ctx.Key(a_entry.container) && ctx.Key(a_entry.item); });
+				return true;
+			}, plain);
+			break;
+		case MessageType::kReportStash:
+			// (An item the session can't name stays its player's own: StorageView::Client never sends one.)
+			Apply<StashReport>(a_packet, ctx, DecodeStashReport, [&](StashReport& m) {
+				if (!ctx.Key(m.container)) {
+					return false;
+				}
+				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return ctx.Key(a_stack.item); });
+				return !m.stacks.empty();
+			}, plain);
+			break;
+		case MessageType::kStashRefused:
+			Apply<StashRefusal>(a_packet, ctx, DecodeStashRefusal, [&](StashRefusal& m) {
+				if (!ctx.Key(m.container)) {
+					return false;
+				}
+				ctx.Entries(m.stacks, [&](StorageStack& a_stack) { return ctx.Key(a_stack.item); });
+				return true;
+			}, plain);
+			break;
+		case MessageType::kPileMarks:
+		case MessageType::kReportPileDone:
+		case MessageType::kLeaving:
+		case MessageType::kGoodbye:
+		case MessageType::kWorldOrigin:  // characters' IDs, no forms
+		case MessageType::kPileBook:     // (the session file's: in the session's own numbering)
+		case MessageType::kPileRecords:
+			break;  // counts and numbers
 		case MessageType::kStorageCaughtUp:
 		case MessageType::kStorageReversals:
 			break;  // counts and numbers

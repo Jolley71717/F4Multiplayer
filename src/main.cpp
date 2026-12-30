@@ -5,12 +5,14 @@
 #include "game/Trades.h"
 #include "game/UiMainMenuEntry.h"
 #include "game/UiPanel.h"
+#include "game/UiDevHud.h"
 #include "game/UiPingHud.h"
 #include "game/UiTalkHud.h"
 #include "game/AutoSave.h"
 #include "game/BodySave.h"
 #include "game/BoneStrengths.h"
 #include "game/Equipment.h"
+#include "game/Dialogue.h"
 #include "game/Downed.h"
 #include "game/Drops.h"
 #include "game/EnableParents.h"
@@ -42,6 +44,7 @@
 #include "game/WeaponFire.h"
 #include "game/WorldSync.h"
 #include "game/FrameStats.h"
+#include "game/PatrolSleep.h"
 #include "game/PlacePick.h"
 #include "game/Perf.h"
 #include "game/UiPages.h"
@@ -79,6 +82,9 @@
 #include "game/CellEffects.h"
 #include "game/SaveLoadHold.h"
 #include "game/Storage.h"
+#include "game/StashWorld.h"
+#include "game/StorageRecord.h"
+#include "game/StoreLinks.h"
 #include "game/StoryHandOver.h"
 #include "game/StoryNatives.h"
 #include "game/StoryRuns.h"
@@ -333,15 +339,17 @@ namespace
 	constexpr std::uint32_t COPIES_VERSION = 1;
 	constexpr std::uint32_t COPIES_MAX_LENGTH = 6 + 8 * static_cast<std::uint32_t>(SavedCopies::MAX);  // SavedCopies::Encode: a version, a count, id and base each
 	constexpr std::uint32_t STORAGE_RECORD = 'STOR';
-	constexpr std::uint32_t STORAGE_VERSION = 2;  // 1 (unreleased builds): the moves alone
-	// Storage::SaveRecord: a session, a count, the moves, where its lacking moves start, a count, their numbers.
-	constexpr std::uint32_t STORAGE_MAX_LENGTH = 12 + 12 * static_cast<std::uint32_t>(StorageView::MAX_IN_FLIGHT) + 8 + 4 * static_cast<std::uint32_t>(Protocol::MAX_STORAGE_LACKING);
+	constexpr std::uint32_t STORAGE_MAX_LENGTH = static_cast<std::uint32_t>(StorageRecord::MAX_LENGTH);
 	// The friends' rewards judged here, by the server run's id (RewardBook::Receiver::SaveRecord): a reward sent again after a
 	// leave the server wasn't sure of is had by a game that saved it.
 	// What we put NPCs in from a friend's report (Rolls::SaveVendorRecord): taken off after a load of this save.
 	constexpr std::uint32_t VENDOR_RECORD = 'VNDR';
 	constexpr std::uint32_t VENDOR_VERSION = 1;
 	constexpr std::uint32_t VENDOR_MAX_LENGTH = 2 + 256 * (4 + 1 + 4 * 32);
+	// What our world knows for the shared pile whatever the session (StashWorld::Record): changes that wait for their container,
+	// containers only the session changed, and the characters it was played as.
+	constexpr std::uint32_t STASH_RECORD = 'STSH';
+	constexpr std::uint32_t STASH_MAX_LENGTH = static_cast<std::uint32_t>(StashWorld::MAX_LENGTH);
 	constexpr std::uint32_t STORY_RECORD = 'STRY';
 	constexpr std::uint32_t STORY_VERSION = StoryRuns::RECORD_VERSION;
 	constexpr std::uint32_t STORY_MAX_LENGTH = static_cast<std::uint32_t>(StoryRuns::RECORD_SIZE * StoryRuns::MAX_RECORDS);
@@ -375,8 +383,11 @@ namespace
 			a_intfc->WriteRecordData(radiants.data(), static_cast<std::uint32_t>(radiants.size()));
 		}
 		// Our moves at a friend's shared storage still unanswered, and those numbered our world lacks (Storage): settled after a load.
-		if (const auto storage = Storage::SaveRecord(); !storage.empty() && a_intfc->OpenRecord(STORAGE_RECORD, STORAGE_VERSION)) {
-			a_intfc->WriteRecordData(storage.data(), static_cast<std::uint32_t>(storage.size()));
+		if (const auto storage = Storage::SaveRecord(); !storage.bytes.empty() && a_intfc->OpenRecord(STORAGE_RECORD, storage.version)) {
+			a_intfc->WriteRecordData(storage.bytes.data(), static_cast<std::uint32_t>(storage.bytes.size()));
+		}
+		if (const auto stash = Storage::SaveWorldRecord(); !stash.empty() && a_intfc->OpenRecord(STASH_RECORD, StashWorld::VERSION)) {
+			a_intfc->WriteRecordData(stash.data(), static_cast<std::uint32_t>(stash.size()));
 		}
 		// The frame our player wears on loan from a friend (FrameLoans): sent out of it, and it goes, after this save's load.
 		if (const auto loan = FrameLoans::SaveRecord(); !loan.empty() && a_intfc->OpenRecord(LOAN_RECORD, LOAN_VERSION)) {
@@ -450,22 +461,27 @@ namespace
 			} else if (type == KEPT_RECORD && version == KEPT_VERSION && length <= KEPT_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					RemotePlayers::LoadRecord(bytes);
+					RemotePlayers::LoadRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
 				}
 			} else if (type == RADIANT_RECORD && version == RADIANT_VERSION && length <= RADIANT_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					RadiantSync::LoadRecord(bytes);
+					RadiantSync::LoadRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
 				}
-			} else if (type == STORAGE_RECORD && version == STORAGE_VERSION && length <= STORAGE_MAX_LENGTH) {
+			} else if (type == STORAGE_RECORD && version >= StorageRecord::VERSION_2 && version <= StorageRecord::VERSION_4 && length <= STORAGE_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					Storage::LoadRecord(bytes);
+					Storage::LoadRecord(version, bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
+				}
+			} else if (type == STASH_RECORD && version >= StashWorld::VERSION_1 && version <= StashWorld::VERSION && length <= STASH_MAX_LENGTH) {
+				std::vector<std::uint8_t> bytes(length);
+				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
+					Storage::LoadWorldRecord(version, bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
 				}
 			} else if (type == LOAN_RECORD && version >= 1 && version <= LOAN_VERSION && length <= LOAN_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					FrameLoans::LoadRecord(bytes, version);
+					FrameLoans::LoadRecord(bytes, version, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
 				}
 			} else if (type == LOOKS_RECORD && version == LOOKS_VERSION && length <= LOOKS_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
@@ -670,6 +686,7 @@ namespace
 				MenuWatch::Install();  // for the stress loop's menu checks (the menus dev command)
 			}
 			UiPanel::Register();  // the multiplayer menu of our own, before the main menu can open it
+			UiDevHud::Register();
 			UiTalkHud::Register();
 			UiPingHud::Register();
 			Hud::Install();  // the loading screen watcher, for the frame and the hang watch too
@@ -773,6 +790,7 @@ namespace
 						step("the friend bot", [] { FriendBot::BeforeSaveOrLoad(); });  // no save holds an AI-driven player or a package made at run time
 						step("the unworn loans", [] { FrameLoans::EndUnwornBeforeSave(); });  // before the rest: an unworn loan's copy and kit go with it, before Spawns discards copies
 						step("the settlement attacks", [] { SettlementAttacks::BeforeSave(); });  // no save holds a run of the host's attack that rolls damage in ours
+						step("the stores' chests", [] { StoreLinks::BeforeSave(); });  // before Spawns discards copies: no save holds a friend's store's links
 						step("the session", [&name] { Session::OnBeforeSaveOrLoad(false, name); });
 						step("the loans", [] { FrameLoans::BeforeSave(); });  // after Spawns kept the frame our player wears on loan: what this save's LOAN record holds
 						step("the ghosts", [] { WeaponFire::HideGhostsFromSave(); });  // after the shields end there: a ghost against a friend's explosion is never saved
@@ -973,6 +991,10 @@ namespace
 					MemoryLounger::Frame();  // a press on a memory's lounger that took the controls and never seated the player
 					BenchWatch::Frame();  // an E at a crafting bench, until its menu opens or what ended the way in is said (GitHub #816)
 				}
+			}
+			if (a_onMain) {
+				PERF_SCOPE("UiDevHud");
+				UiDevHud::Frame();
 			}
 			if (a_onMain) {
 				PERF_SCOPE("UiTalkHud");
@@ -1354,6 +1376,18 @@ namespace MainThread
 		}
 	}
 
+	void RunPosted()
+	{
+		std::vector<std::function<void()>> work;
+		{
+			std::scoped_lock l{ postedLock };
+			work.swap(posted);
+		}
+		for (auto& fn : work) {
+			fn();
+		}
+	}
+
 	std::size_t PostedMost()
 	{
 		std::scoped_lock l{ postedLock };
@@ -1403,6 +1437,7 @@ namespace
 
 F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 {
+	mainThread = std::this_thread::get_id();  // first: the old game's core asks for it too (MainThread::IsMain)
 	// Old Fallout 4, 1.10.163, with bExperimentalOldGame on: a small core of its own runs, and nothing below (OldGame.h).
 	if (OldGame::Wanted(a_f4se)) {
 		return OldGame::Load(a_f4se);
@@ -1414,19 +1449,20 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	}
 	// Before F4SE::Init opens (and empties) the log: the last launches' logs are kept.
 	const auto notKept = Log::RotateBeforeInit(a_f4se->GetSaveFolderName());
-	// 1354 of 2048 bytes used: eighty-seven 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
+	// 1368 of 2048 bytes used: eighty-eight 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
 	// calls to the same hook) (WorkshopSync::InstallNumbers' thirteen, one for each figure the
 	// workshop bar asks for; WorkshopSync::InstallSettlers' four (the give-command and InstallTransfers' three);
+	// WorkshopSync::InstallTaken's one (the workshop card's question of an owner);
 	// WorkshopSync::InstallBenchUse's two (the activate event and the workshop key's search);
 	// WorkshopSync::InstallBenchDoor's call and jump share one (workshop mode's start);
 	// TextureWait::Install's one call, LoadStart::Install's two door teleport calls share one, ConsoleQueue::Install's one, PlacePick::Install's one, Face::Install's six share one,
 	// Equipment::InstallFrameUse's two, Equipment::InstallFrameGate's three share one (the container menu's item move), RollHook::Install's one, ItemRollHook::Install's forty-three calls share ten (the
 	// random float, an inventory's start, a container's leveled entries, an outfit, death items, a leveled list, the two
-	// levels and the player's level in a list's pick and its use-all branch), WorkshopSync::InstallCrafting's and InstallLights' one each,
+	// levels and the player's level in a list's pick and its use-all branch), WorkshopSync::InstallCrafting's, InstallProduce's and InstallLights' one each,
 	// WorkshopSync::InstallPicks' nineteen calls share fifteen (the pick test, the store test, the scrap button, the scrap key,
 	// the move button, the menu's Accept, the menu's Store key, the scrap confirmation's Yes, the store box's Yes, the general
 	// pick's run and filter, the wire pick's run and filter, and both picks' casts and hits), CombatReactions::Install's
-	// one, EffectTasks::Install's one, ExitInventory::Install's one, KillBlasts::Install's two share one, Puppets::InstallMoveStep's one,
+	// one, EffectTasks::Install's one, PatrolSleep::Install's one, ExitInventory::Install's one, KillBlasts::Install's two share one, Puppets::InstallMoveStep's one,
 	// SyncAnimProbe::Install's two share one, KillMoveSync::InstallXpHook's one, CreatureKills::Install's two,
 	// CellEffects::Install's five calls share four (debris's two share one; an effect's attach, an explosion's strike and its reach one each),
 	// FriendBlasts::Install's five share three (the explosion's targets' one call, and a hazard's NPCs' and its player's two each),
@@ -1438,7 +1474,6 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	// The engine trace (src/trace) takes none of it: its stubs are in 64 KB of its own near the game's code.
 	F4SE::Init(a_f4se, { .trampoline = true, .trampolineSize = 2048 });
 	Log::InstallScrubber();
-	mainThread = std::this_thread::get_id();
 	if (notKept) {
 		REX::WARN("Log: could not keep the previous log ({}); it was overwritten", notKept.message());
 	}
@@ -1502,6 +1537,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	ActivateWatch::Install();    // dev channel only: the player's activate presses can be logged (controls watch; ActivateWatch.h)
 	EngineCheck::Install(EngineIds::Feature::kSyncAnimMark, &SyncAnimMark::InstallConstructorFix);  // no actor built from now on starts marked as in a synced animation
 	SyncAnimProbe::Install();    // paired animations (kill moves) seen as they start, for KillMoveSync (and logged with the dev channel)
+	Dialogue::Install();         // a conversation never puts our player in a scene of other people's, where its menu has no choices (TalkScene.h)
 	GrabSync::Install();         // a paired clip's own stop, which tells a creature's grab played to its end from one cut off (PlayerGrabs.h)
 	CreatureKills::Install();    // a creature's kill move can play on a player its blow would put down, who goes down as it ends (KillPairs.h)
 	KillMoveSync::InstallXpHook();  // a friend's kill move replayed here doesn't also give our player its kill XP (KillMoves.h)
@@ -1510,6 +1546,7 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	WeaponFire::SetHandThrowables(Config::Get().grenadeInHand);  // a friend's grenade in their stand-in's hand (HandThrowable.h)
 	WeaponFire::SetShotTrails(Config::Get().friendShotTrails);  // a friend's plain bullet or beam flies inert (AttackKind::ShotReplay)
 	EngineCheck::Install(EngineIds::Feature::kBoneStrengths, &BoneStrengths::Install);  // the game's table of face strengths is changed by one thread at a time (BoneStrengths.h)
+	EngineCheck::Install(EngineIds::Feature::kPatrolSleep, &PatrolSleep::Install);  // sleeping with a slowed clock never runs a patrol's holds over (PatrolSleep.h)
 	Face::Install();         // friends' stand-ins get their own head, built the way the player's is (FaceHeads.h)
 	VatsTargets::Install();  // VATS never targets a friend's stand-in (bVatsSkipsFriends; VatsTargetRules.h)
 	Downed::Install();       // the camera's way back from a down never loops on its own transition (DownRules::Camera::Pushed)
@@ -1524,10 +1561,12 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	RollHook::Install();  // leveled NPCs built with the session's roll (SharedRoll.h; off with bSharedRolls = false)
 	EngineCheck::Install(EngineIds::Feature::kItemRolls, &ItemRollHook::Install);  // leveled items (chests, NPCs' inventories, outfits, death items) rolled with the session's dice (ItemRoll.h)
 	WorkshopSync::InstallCrafting();  // a friend's crafting station copied here reads our workbench's junk (CraftingWorkshop.h)
+	WorkshopSync::InstallProduce();   // what the host powers at its settlements counts as powered here
 	WorkshopSync::InstallLights();    // a friend's light bulb shown powered here casts its light
 	WorkshopSync::InstallNumbers();   // a friend's workshop bar at the host's settlement shows the host's figures (WorkshopNumbers.h)
 	WorkshopSync::InstallPicks();     // the host's pieces at its settlement can be wired by a friend, never grabbed, stored or scrapped (SharedWorkshop.h)
 	WorkshopSync::InstallSettlers();  // a friend's job for one of the host's settlers is asked of the host's game (SettlerRequests.h)
+	WorkshopSync::InstallTaken();     // the host's pieces that have a settler aren't shown as unoccupied to a friend (TakenPieces.h)
 	WorkshopSync::InstallBenchUse();  // a friend's E at the host's workbench opens workshop mode there, their game claiming nothing
 	WorkshopSync::InstallBenchDoor();  // workshop mode stays shut at the host's settlements for a friend the host doesn't let build
 	WorkshopSync::InstallScrapAll();  // the console's ScrapAll is refused on a friend's game in a session (it scraps the host's pieces there alone)

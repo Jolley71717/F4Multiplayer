@@ -9,6 +9,7 @@
 #include "game/FrameUse.h"
 #include "game/OwnGear.h"
 #include "game/Puppets.h"
+#include "game/RackGearShare.h"
 
 // Equipped armor and weapons: read from the local player, copied onto puppets. Main thread only.
 namespace Equipment
@@ -68,15 +69,26 @@ namespace Equipment
 	// hold is left out when it holds another one (a stale flag; GearReport::HandsAsHeld).
 	std::vector<std::uint32_t> Read(RE::Actor* a_actor);
 
+	// The same items in the order of the actor's inventory, which the engine dresses its body in when it builds it anew
+	// (+51F690, ID 2201253). What our player's friends are told, for pieces that want the same biped slot (BipedTies.h).
+	std::vector<std::uint32_t> ReadInOrder(RE::Actor* a_actor);
+
 	// The mods on the actor's copies of those items (their BGSObjectInstanceExtra), for the items whose copy carries
 	// one: what a friend's stand-in of the actor is given its copies built with. Of two copies flagged equipped, our
 	// player's is the one the engine holds (GearReport::StackToRead).
 	std::vector<Protocol::ItemMods> ReadMods(RE::Actor* a_actor);
 
 	// The mods on the actor's own reference (its BGSObjectInstanceExtra: a robot's head, arms, legs, torso, armor and paint
-	// from the robot workbench), as an item's are read (disabled ones left out). None when one of them was made at runtime
-	// (no other game has it: the list would be another robot) or there are more than the wire carries.
+	// from the robot workbench), with those the engine has marked disabled: a part shot off is still one it is built with
+	// (ActorMods.h). None when one of them was made at runtime or there are more than the wire carries (ActorMods::Listed).
 	[[nodiscard]] std::optional<std::vector<Protocol::ItemMod>> ReadActorMods(RE::Actor* a_actor);
+
+	// Attaches a mod to the actor's own reference, or takes it off, as the game's Papyrus AttachMod and RemoveMod do. The
+	// list changes there and then, and the 3D is only flagged: all the changes of one frame are one rebuild (ActorMods.h).
+	// Main thread, and only on a runtime where ActorModsKnown. False when there is no such mod here or it did not take.
+	[[nodiscard]] bool ActorModsKnown();
+	bool AttachActorMod(RE::Actor* a_actor, const Protocol::ItemMod& a_mod);
+	bool RemoveActorMod(RE::Actor* a_actor, const Protocol::ItemMod& a_mod);
 
 	// The enchantments (object effects) on the armor and guns the actor wears, for the equipped dev command: per item, how many
 	// its copy's instance data lists ("-" with no instance data) and its record's own ("+recXXXXXXXX"), then what the engine
@@ -89,6 +101,13 @@ namespace Equipment
 	// (InventoryStacks), a quest's item kept; a gun of theirs it has on already is kept and put on as WearOnStandIn puts
 	// it on. True when that gun was only taken away, its new copy to be given in a later dressing (as WearOnStandIn).
 	bool Apply(RE::Actor* a_puppet, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods);
+
+	// A stand-in of old Fallout 4's core (src/oldgame/Gear.cpp), dressed afresh as Apply does it or over what it wears as
+	// WearOnStandIn does, and true as there. By the engine's own functions alone: no console, and nothing of the mod's other
+	// parts, which do not run there. Every address, slot and field it comes to was read in both games' code (oldgame/Parts.h).
+	// The caller knows its stand-ins; our player and any reference that was not made at runtime are refused here all the
+	// same. Not for grenades or power armor: the caller leaves those out.
+	bool DressByEngine(RE::Actor* a_standIn, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods, bool a_afresh);
 
 	// Dresses a mirrored NPC like its owner's copy as far as its own inventory allows (GearPlan): equips those of
 	// these items it carries, unless one would take off something it wears that they are not. Nothing is given
@@ -195,10 +214,41 @@ namespace Equipment
 	// given by a later call (StandInGear::TookAway).
 	bool WearOnStandIn(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods);
 
+	// What an armor rack of ours wears, as its friends are told: its armor and that armor's mods, nothing the game made at
+	// runtime and no power armor. None when its things aren't read yet (no inventory list).
+	[[nodiscard]] std::optional<Protocol::RackGear> ReadRack(RE::Actor* a_rack);
+
+	// Our copy of a friend's armor rack given copies of what their rack wears and dressed in them, without their effects or a
+	// sound. a_given: each thing as it is on the copy, noted before it is put on. The copy was emptied before. How many went on.
+	std::uint32_t DressRack(RE::Actor* a_copy, const Protocol::RackGear& a_gear, std::vector<RackGearShare::Given>& a_given);
+
+	// What the game says left such a copy for a_holder, taken back out of it (RackGearShare::Judge): that thing of ours
+	// alone, or nothing. How many were taken is in it.
+	RackGearShare::Taking TakeBackRackGear(RE::TESObjectREFR* a_holder, const std::vector<RackGearShare::Given>& a_given, std::uint32_t a_item, std::int32_t a_count);
+
+	// What someone put into such a copy all the same, given back to them. False when there is none of it that isn't ours.
+	bool ReturnFromRack(RE::Actor* a_copy, RE::TESObjectREFR* a_to, const std::vector<RackGearShare::Given>& a_given, std::uint32_t a_item, std::int32_t a_count);
+
 	// Whether the actor's biped holds every piece of armor in a_items with its model (BIPOBJECT::part, the model the
 	// engine picked for the actor's race and sex). That is what a mod reading the biped at the load event sees it
 	// wearing. Weapons and other items are not looked at. False with no biped.
 	bool BipedHolds(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items);
+
+	// Those of these items of a friend's that can't be worn with the others by this game's records (BipedTies::LeftOff), out of
+	// power armor. Changes nothing.
+	[[nodiscard]] std::vector<std::uint32_t> LeftOff(const std::vector<std::uint32_t>& a_items);
+
+	// Whether WearOnStandIn with these items would leave a biped slot that two of them want equally to another one than the
+	// order of a_items does (BipedTies::OrderLost). The stand-in is then dressed afresh (Apply) instead. Changes nothing.
+	[[nodiscard]] bool OrderLost(RE::Actor* a_actor, const std::vector<std::uint32_t>& a_items, const std::vector<Protocol::ItemMods>& a_mods);
+
+	// The biped slots that two or more worn pieces want equally, each with the item and addon that hold it and those that
+	// want it (item/addon). Empty when there are none.
+	[[nodiscard]] std::string DescribeTies(RE::Actor* a_actor);
+
+	// For the `biped` dev command: the armor worn in the inventory's order, then every filled armor slot (30 to 61) as
+	// slot=item/addon/model, `none` for no model and item 00000000 for the naked skin, then DescribeTies.
+	[[nodiscard]] std::string DescribeBiped(RE::Actor* a_actor);
 
 	// Sends the game's load event (TESObjectLoadedEvent, loaded) for the actor, through the engine's own send
 	// (+52D9A0, ID 2201668), as the engine sends it when a reference comes into an attached cell. See StandInLoaded.h.

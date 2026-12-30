@@ -1,0 +1,15 @@
+# dev-hud.plan: PR #306, the developer HUD. About 5 minutes, one pass.
+# The build needs DevHud.swf in Data/Interface/F4Multiplayer of the VM's game: a partner build brings only the DLL.
+#
+# CLAIM    Live numbers at the top right, on and off with F11, with both players, also after a loading screen.
+# HAPPENED The movie took the text, and pictures of the friend's screen for a person to look at.
+# OTHER WAY The same code in every game: one side is enough.
+# BACK     Off again. Nothing is saved.
+# Not covered: power armor, whose HUD is another menu.
+title  the developer HUD
+cell   SanctuaryExt
+restore latest
+step hud
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+run repro/dev-hud.sh
+expect exit 0 -- shown by F11, both players in it, back after a loading screen, hidden by F11

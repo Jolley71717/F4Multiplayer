@@ -28,6 +28,7 @@ hold IDs, offsets, names and counts, nothing of either game.
 | `slots.tsv` | input: the vtable slots the plugin uses by number |
 | `map.tsv`, `sites-found.tsv`, `slots-found.tsv` | a snapshot of the result |
 | `read.tsv` | the addresses someone read in both games' code and found to do the same |
+| `combat.tsv` | what shared enemies and combat between players use of the engine, by source file, and what of it was read |
 | `vtables.pl` | writes every virtual table of an exe as text, from its RTTI (run on both games, it pairs functions by class and slot) |
 
 ## How it matches

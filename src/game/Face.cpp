@@ -235,9 +235,14 @@ namespace Face
 			return face;
 		}
 		face.female = a_npc->IsFemale();
-		face.race = IdOf(a_npc->GetFormRace());
+		// A mod can put another race on our character for a while (Workshop Plus does to let you fly in workshop mode). Friends
+		// go on seeing our own face: that switch (+6534F0, ID 2207385) leaves the character's own head parts as they are and
+		// lists the other race's apart, by NPC. So the own parts are read, never that list: CommonLibF4 has its address and
+		// its entries wrong (the engine's own look, +65EDE0, ID 2207500), and GetHeadParts(true) crashed the game there.
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		face.race = FaceHeads::OwnRace(IdOf(a_npc->GetFormRace()), player && player->GetNPC() == a_npc ? IdOf(player->charGenRace) : 0);
 		std::size_t partsLeft = 0;
-		for (const auto part : a_npc->GetHeadParts(true)) {
+		for (const auto part : a_npc->GetHeadParts(false)) {
 			if (!part) {
 				continue;
 			}
@@ -585,7 +590,8 @@ namespace Face
 		// Everything built again, head included (LooksMenu asks the same after editing an NPC's face), now, from our frame: not
 		// queued. Queued, it ran in the engine's task drain (+BD7240 -> +C35690), which removes all its parts (+CA2550 ->
 		// +358900) after letting go of the scene walk's references to its nodes and before waiting for that walk: a part
-		// freed under the walk. Our frame runs after the drain's wait.
+		// freed under the walk. Our frame runs after the drain's wait. The parts' detaching is still queued from here (+358AB0 ->
+		// +C45C00, task 0x2E) and runs in the next drain: whoever asks holds the tree through it (Drop3D::Note, HeldTree.h).
 		// The engine trace's mark (when it records): extra 1 = built at once from our frame, not queued.
 		Trace::Mark(Trace::MarkId::kReset3DQueued, a_actor->GetFormID(), 1);
 		a_actor->Reset3D(true, 0, false, 0);

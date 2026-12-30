@@ -330,13 +330,15 @@ ws_last() { ws_path "$1" | awk -F'>' '{print $NF}' | sed 's/^ *//; s/ *$//'; }
 # ws_nav <who> <name>...: from the level the menu is at, each name in turn: Left to the level's start, Right until it is the
 # highlighted one, Enter. 1 (WS_NAV says where) when a name is not found
 ws_nav() {
-	local who=$1 name i last; shift
+	local who=$1 name i last p; shift
 	for name in "$@"; do
 		last=$(ws_last "$who")
 		if [ "$last" != "$name" ]; then for i in $(seq 1 30); do dc "$who" "key $VK_LEFT 60" >/dev/null; sleep 0.25; done; sleep 0.4; fi
 		for i in $(seq 1 25); do last=$(ws_last "$who"); [ "$last" = "$name" ] && break; dc "$who" "key $VK_RIGHT 80" >/dev/null; sleep 0.6; done
 		if [ "$last" != "$name" ]; then WS_NAV="'$name' not found (at '$(ws_path "$who")')"; return 1; fi
-		dc "$who" "key $VK_ENTER 80" >/dev/null; sleep 1
+		p=$(ws_path "$who"); dc "$who" "key $VK_ENTER 80" >/dev/null; sleep 1
+		# a press can be lost (the first a pad sends is): a row of the menu that did not open is pressed once more, but never the last name, which may be a piece
+		[ "$name" = "${!#}" ] || [ "$(ws_path "$who")" != "$p" ] || { dc "$who" "key $VK_ENTER 80" >/dev/null; sleep 1; }
 	done
 	WS_NAV="at '$(ws_path "$who")'"
 }
@@ -357,12 +359,21 @@ ws_top() {
 	case "$(ws_path "$who")" in *">"*) return 1;; esac
 }
 # pitch_down <who> <degrees>: real mouse moves (up or down, 150 px a time) until the look is about that many degrees down
+# look_by <who> <dx> <dy>: a turn by the mouse; by the controller's stick when that moved nothing (a locked PC sends no mouse)
+look_by() {
+	local who=$1 dx=$2 dy=$3 a b x=0 y=0
+	a=$(dc "$who" "refinfo 00000014" | grep -oE " r[xz]=[^ ]*"); dc "$who" "mouse $dx $dy" >/dev/null; sleep 0.4
+	b=$(dc "$who" "refinfo 00000014" | grep -oE " r[xz]=[^ ]*"); [ "$a" = "$b" ] || return 0
+	[ "$dx" -eq 0 ] || { [ "$dx" -gt 0 ] && x=0.5 || x=-0.5; }
+	[ "$dy" -eq 0 ] || { [ "$dy" -gt 0 ] && y=-0.4 || y=0.4; }   # the stick's down is minus
+	dc "$who" "pad stick r $x $y $([ "$dx" -eq 0 ] && echo 130 || echo 250)" >/dev/null; sleep 0.3
+}
 pitch_down() {
 	local who=$1 want=$2 i rx; dc "$who" focus >/dev/null
-	for i in $(seq 1 20); do
+	for i in $(seq 1 40); do
 		rx=$(field "$(dc "$who" 'refinfo 00000014')" rx); rx=${rx%.*}; is_int "$rx" || return 1
 		[ "$rx" -ge $((want - 6)) ] && [ "$rx" -le $((want + 6)) ] && return 0
-		if [ "$rx" -lt "$want" ]; then dc "$who" "mouse 0 150" >/dev/null; else dc "$who" "mouse 0 -150" >/dev/null; fi; sleep 0.4
+		if [ "$rx" -lt "$want" ]; then look_by "$who" 0 150; else look_by "$who" 0 -150; fi
 	done
 }
 # ws_green <who>: the held ghost brought to a spot where it may be put down: at a look of 25, then 35, then 15 degrees down, the
@@ -372,7 +383,7 @@ ws_green() {
 	local who=$1 p i; dc "$who" focus >/dev/null
 	for p in 25 35 15; do
 		pitch_down "$who" "$p"
-		for i in $(seq 1 9); do [ "$(field "$(ws_state "$who")" canPlace)" = true ] && return 0; dc "$who" "mouse 400 0" >/dev/null; sleep 0.9; done
+		for i in $(seq 1 9); do [ "$(field "$(ws_state "$who")" canPlace)" = true ] && return 0; look_by "$who" 400 0; sleep 0.5; done
 	done
 	[ "$(field "$(ws_state "$who")" canPlace)" = true ]
 }
@@ -421,6 +432,36 @@ ws_leave() {
 _ws_in_not() { ! _ws_in "$1"; }
 # ws_copy_of <who> <other game's ref>: that game's copy of the other game's piece (dev `wspower copies`), or empty
 ws_copy_of() { dc "$1" "wspower copies" | grep -oE "[0-9A-F]{8}(\s\(not loaded\))?=[0-9]+:$2" | grep -oE '^[0-9A-F]{8}' | head -1; }
+# The second look: a piece that stood when it was put down can be gone a little later (a player's report on 0.40.2).
+# ws_note <who> <ref> <label>: the piece as it stands now in that game, to be looked at again by ws_look_again
+_ws_stand() { local s; s=$(dc "$1" "refinfo $2"); echo "3d=$(field "$s" 3d) deleted=$(field "$s" deleted) disabled=$(field "$s" disabled) $(field "$s" x) $(field "$s" y) $(field "$s" z)"; }
+WS_NOTED=()
+ws_note() {
+	local s; [ -n "$2" ] || return 0
+	s=$(_ws_stand "$1" "$2"); [[ $s == *deleted=[tf]* ]] || { sleep 1; s=$(_ws_stand "$1" "$2"); }
+	WS_NOTED+=("$1|$2|$3|$s")
+}
+# _ws_same <noted> <now>: the same state, and within 5 u of the same place
+_ws_same() { awk -v a="$1" -v b="$2" 'BEGIN { if (split(a, p, " ") != 6 || split(b, q, " ") != 6) exit 1; for (i = 1; i <= 3; i++) if (p[i] != q[i]) exit 1; for (i = 4; i <= 6; i++) { d = q[i] - p[i]; if (d > 5 || d < -5) exit 1 } exit 0 }'; }
+# ws_look_again [seconds...]: every noted piece looked at so many seconds from now (default 30 and 60). WS_LOOKED: how many
+# pieces, WS_LOST: how many were gone, hidden or moved at any of the looks. The notes are dropped
+ws_look_again() {
+	local t0=$SECONDS at n who ref label was now lost=" "
+	WS_LOOKED=${#WS_NOTED[@]}; WS_LOST=0
+	[ "$WS_LOOKED" -gt 0 ] || return 0
+	for at in ${*:-30 60}; do
+		while [ $((SECONDS - t0)) -lt "$at" ]; do sleep 1; done
+		for n in "${WS_NOTED[@]}"; do
+			IFS='|' read -r who ref label was <<<"$n"
+			[[ $lost == *" $who:$ref "* ]] && continue
+			now=$(_ws_stand "$who" "$ref"); _ws_same "$was" "$now" && continue
+			sleep 1; now=$(_ws_stand "$who" "$ref"); _ws_same "$was" "$now" && continue   # one answer that didn't come is not a lost piece
+			lost="$lost$who:$ref "; WS_LOST=$((WS_LOST + 1)); say "second look, $at s: $label $ref in $who's game: was '$was', is '$now'"
+		done
+		say "second look, $at s: $((WS_LOOKED - WS_LOST)) of $WS_LOOKED stand as they were put down"
+	done
+	WS_NOTED=()
+}
 
 # ---- the verdict -----------------------------------------------------------------------------------------------------------------
 # verdict YES|NO|VOID <why>: the last line of every repro script. The run's end steps (on_end) run first and its watchers stop

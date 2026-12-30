@@ -123,6 +123,13 @@ namespace SettlerRoster
 			return a_settler != 0 && std::ranges::any_of(lists, [&](const auto& a_list) { return std::ranges::binary_search(a_list.second, a_settler); });
 		}
 
+		// The workbench the host's game named the settler at (0: none).
+		[[nodiscard]] std::uint32_t BenchOf(std::uint32_t a_settler) const
+		{
+			const auto it = a_settler != 0 ? std::ranges::find_if(lists, [&](const auto& a_list) { return std::ranges::binary_search(a_list.second, a_settler); }) : lists.end();
+			return it != lists.end() ? it->first : 0;
+		}
+
 		// Every settler the host's game named, each once, ascending.
 		[[nodiscard]] std::vector<std::uint32_t> Named() const
 		{

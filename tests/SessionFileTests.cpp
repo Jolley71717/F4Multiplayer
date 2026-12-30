@@ -759,11 +759,11 @@ TEST("session file: who picked up each item survives the file, and a session wit
 	const auto wire = Protocol::DecodeWorldState(Protocol::Encode(world));
 	REQUIRE(wire);
 	CHECK(wire->pickers.empty());
-	const auto kept = Protocol::DecodeKeptWorldState(Protocol::EncodeKeptWorldState(world, true, true), true, true);
+	const auto kept = Protocol::DecodeKeptWorldState(Protocol::EncodeKeptWorldState(world, true, true, true), true, true, true);
 	REQUIRE(kept);
 	CHECK(kept->pickers == world.pickers);
-	CHECK(!Protocol::DecodeWorldState(Protocol::EncodeKeptWorldState(world, true, true)));  // the tail is no wire packet's
-	const auto untailed = Protocol::DecodeKeptWorldState(Protocol::Encode(world), true, true);
+	CHECK(!Protocol::DecodeWorldState(Protocol::EncodeKeptWorldState(world, true, true, true)));  // the tail is no wire packet's
+	const auto untailed = Protocol::DecodeKeptWorldState(Protocol::Encode(world), true, true, true);
 	REQUIRE(untailed);
 	CHECK(untailed->pickers.empty());
 	// A count that matches nothing is damage.
@@ -771,7 +771,7 @@ TEST("session file: who picked up each item survives the file, and a session wit
 	const std::uint32_t one = 1;
 	bad.insert(bad.end(), reinterpret_cast<const std::uint8_t*>(&one), reinterpret_cast<const std::uint8_t*>(&one) + sizeof(one));
 	bad.insert(bad.end(), 4, 0);
-	CHECK(!Protocol::DecodeKeptWorldState(bad, true, true));
+	CHECK(!Protocol::DecodeKeptWorldState(bad, true, true, true));
 }
 
 TEST("session file: the globals a stage carries survive the file as layout 45, a session with none is still 44, and a 44 file reads with its stages bare")

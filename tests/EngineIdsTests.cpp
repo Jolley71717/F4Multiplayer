@@ -381,7 +381,13 @@ namespace
 			// C7, its ModRM byte and one more before the number: a one-byte offset, or a SIB byte with no offset. With both, the
 			// number starts a byte later, and what is read here is the offset and a line number (2317872 once, from [rsp+30h]).
 			const bool store = three == 0xC7 && ((two >> 6 == 1 && (two & 7) != 4) || (two >> 6 == 0 && (two & 7) == 4));
-			if ((one >= 0xB8 && one <= 0xBF) || two == 0xC7 || store || (i % 8 == 0 && At<std::uint32_t>(bytes, i + 4) == 0)) {
+			// C7 stores a number only with 0 in its ModRM byte's reg field. A call after an instruction that ends in C7 (movaps xmm0, xmm7)
+			// has E8 there, and its distance was an ID's number once (2196504). The number follows the ModRM byte only when that byte names
+			// a register or an address with no offset: after 05 comes the distance to a global (4784456 once).
+			const bool plain = two == 0xC7 && (one & 0x38) == 0 && (one >> 6 == 3 || (one >> 6 == 0 && (one & 7) != 4 && (one & 7) != 5));
+			// A stored REL::ID starts at a multiple of 8, and so can the end of a text ("...ce)" is 2712931). Eight letters before it say so.
+			const bool text = i >= 8 && std::ranges::all_of(std::string_view{ bytes }.substr(i - 8, 8), [](char a_char) { return a_char >= 0x20 && a_char < 0x7F; });
+			if ((one >= 0xB8 && one <= 0xBF) || plain || store || (i % 8 == 0 && At<std::uint32_t>(bytes, i + 4) == 0 && !text)) {
 				found.insert(value);
 			}
 		}

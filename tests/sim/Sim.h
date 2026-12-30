@@ -1806,6 +1806,9 @@ namespace Sim
 		case MT::kBossShield:
 			unless(Protocol::DecodeBossShield(a_data).has_value());
 			break;
+		case MT::kPlayerFactions:
+			unless(Protocol::DecodePlayerFactions(a_data).has_value());
+			break;
 		case MT::kSneak:
 			unless(Protocol::DecodeSneak(a_data).has_value());
 			break;
@@ -1941,6 +1944,25 @@ namespace Sim
 			break;
 		case MT::kQuestAliasDeaths:  // in each world state: the sim's players make no quest creatures of their own
 			unless(Protocol::DecodeQuestAliasDeaths(a_data).has_value());
+			break;
+		case MT::kPileMarks:  // which of the numbered changes are the one pile's
+			unless(Protocol::DecodePileMarks(a_data).has_value());
+			break;
+		case MT::kStashRefused:
+			unless(Protocol::DecodeStashRefusal(a_data).has_value());
+			break;
+		case MT::kWorldOrigin:  // what the host's world was made from
+			unless(Protocol::DecodeWorldOrigin(a_data).has_value());
+			break;
+		case MT::kGoodbye:  // the server lets us go
+			unless(Protocol::DecodeGoodbye(a_data).has_value());
+			break;
+		case MT::kPileTotals:  // in each world state: nothing of the one pile here, its setting is off
+			if (const auto msg = Protocol::DecodePileTotals(a_data)) {
+				unless(msg->last && msg->entries.empty());
+			} else {
+				unless(false);
+			}
 			break;
 		default:
 			unless(false);  // nothing a player's game knows

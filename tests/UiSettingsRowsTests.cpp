@@ -387,7 +387,7 @@ TEST("settings rows: the two [beta] switches are rows of the player's own, off b
 	// The counts the tables hold: the two beta rows came off the ini-only list (bQuestClassifierShadow) or are new
 	// (bEngineMovement), and nothing else moved. The ini-only keys added since: the engine trace's sEngineTrace (#948) and bChainHooks (#1002).
 	CHECK(UiSettingsRows::ROWS.size() == 67u);  // and bTextChat (Voice), bForceSteamRelay (Game), the radio's, bCreatureKillMoves, sWhoBuilds and bGroupRestart, new ones
-	CHECK(UiSettingsRows::INI_ONLY.size() == 21u);  // and sEngineTrace came on it with the engine trace, bChainHooks with hook chaining, bPingHintShown with the ping hint
+	CHECK(UiSettingsRows::INI_ONLY.size() == 23u);  // and bSharedStorageChosen with shared storage's default, and sEngineTrace came on it with the engine trace, bChainHooks with hook chaining, bPingHintShown with the ping hint, bMoreQuestsAsked with its question
 	CHECK(UiSettingsRows::Count(UiSettingsRows::Page::kSeeing) == 8u);
 	CHECK(UiSettingsRows::Count(UiSettingsRows::Page::kGame) == 6u);
 	for (const auto key : { std::string_view{ "bEngineMovement" }, std::string_view{ "bQuestClassifierShadow" } }) {
@@ -475,4 +475,22 @@ TEST("settings rows: the [beta] switches go to the ini as the menu saves them an
 		CHECK(without == std::format("bFriendlyFire = false\r\n{} = true\r\n", key));
 		CHECK(UiSettingsRows::Shown(*row, read(without)) == "On");
 	}
+}
+
+TEST("settings rows: the developer HUD's key works only while no other hotkey has it, chat and hugs too")
+{
+	constexpr auto   HUD = &Config::Settings::keyDevHud;
+	Config::Settings settings;
+	CHECK(!UiSettingsRows::SharedKey(settings, HUD));  // as the mod comes
+	for (const auto& bind : UiSettingsRows::KEYBINDS) {
+		if (bind.value == HUD) {
+			continue;
+		}
+		auto other = settings;
+		other.*(bind.value) = other.*HUD;
+		CHECK(UiSettingsRows::SharedKey(other, HUD));
+	}
+	settings.keyDevHud = 0;  // off, as another key may be
+	settings.keyChat = 0;
+	CHECK(!UiSettingsRows::SharedKey(settings, HUD));
 }

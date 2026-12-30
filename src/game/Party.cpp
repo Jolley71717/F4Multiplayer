@@ -37,6 +37,7 @@
 #include "game/RemotePlayers.h"
 #include "game/Rides.h"
 #include "game/RollHook.h"
+#include "game/Seats.h"
 #include "game/StageRules.h"
 #include "game/StandInSeat.h"
 #include "game/Story.h"
@@ -655,45 +656,6 @@ namespace Party
 			return last;
 		}
 
-		// The furniture our player uses, as StandInSeat::Tell takes it.
-		StandInSeat::Own OwnSeatOf(RE::PlayerCharacter* a_player, bool a_powerArmor)
-		{
-			StandInSeat::Own own{ .sitState = static_cast<std::int32_t>(a_player->DoGetSitSleepState()), .powerArmor = a_powerArmor };
-			const auto       middle = a_player->currentProcess ? a_player->currentProcess->middleHigh : nullptr;
-			const auto       seat = middle ? middle->occupiedFurniture.get() : nullptr;
-			if (!seat || seat->IsDeleted()) {
-				return own;
-			}
-			const auto base = seat->GetObjectReference();
-			const auto type = base ? base->GetFormType() : RE::ENUM_FORM_ID::kNONE;
-			// A terminal (BGSTerminal) is furniture too.
-			const auto furniture = type == RE::ENUM_FORM_ID::kFURN || type == RE::ENUM_FORM_ID::kTERM ? static_cast<const RE::TESFurniture*>(base) : nullptr;
-			own.found = true;
-			own.actor = seat->As<RE::Actor>() != nullptr;
-			own.furniture = furniture != nullptr;
-			own.frame = Equipment::IsPowerArmorFrame(base);
-			own.station = furniture && furniture->wbData.type == RE::WorkbenchData::Type::kPowerArmor;
-			own.workplace = type == RE::ENUM_FORM_ID::kTERM || (furniture && furniture->wbData.type != RE::WorkbenchData::Type::kNone);
-			// Work furniture (a water pump, a vault door's console) takes no stand-in: a friend there is followed, standing.
-			if (const auto keywords = furniture ? base->As<RE::BGSKeywordForm>() : nullptr) {
-				bool work = false;
-				bool relaxation = false;
-				for (std::uint32_t i = 0; i < keywords->GetNumKeywords(); ++i) {
-					const auto             keyword = keywords->GetKeywordAt(i).value_or(nullptr);
-					const std::string_view name = keyword && keyword->formEditorID.c_str() ? keyword->formEditorID.c_str() : "";
-					work = work || name == StandInSeat::WORK_CLASS;
-					relaxation = relaxation || name == StandInSeat::RELAXATION_CLASS;
-				}
-				own.work = StandInSeat::WorkOnly(work, relaxation);
-			}
-			own.ref = seat->GetFormID();
-			own.base = base ? base->GetFormID() : 0;
-			own.x = seat->data.location.x;
-			own.y = seat->data.location.y;
-			own.z = seat->data.location.z;
-			return own;
-		}
-
 		std::optional<Protocol::PlayerStatus> SampleStatus()
 		{
 			const auto player = Player();
@@ -768,7 +730,7 @@ namespace Party
 			// Whether we lend our own frames to friends who ask (bLendPowerArmor).
 			status.lends = Config::Get().lendPowerArmor;
 			// The chair, bed, workbench or terminal we use: friends put our stand-in in the same one (not a frame: above).
-			status.seat = StandInSeat::Tell(OwnSeatOf(player, status.powerArmor));
+			status.seat = StandInSeat::Tell(Seats::Read(player, status.powerArmor).own);
 			if (wear.unknown) {
 				REX::WARN("Party: in power armor for a second and what we sit in ({:08X}) is no frame; friends are told we are in power armor with no frame, and see our pieces with no frame copy", wear.seat);
 			}
@@ -1216,6 +1178,14 @@ namespace Party
 					UiPages::OpenFromKey();
 					continue;
 				}
+				// The developer HUD is for testing a game alone too. Written to the ini as the About row does.
+				if (action == Hotkeys::Action::kDevHud) {
+					auto&      settings = Config::Mutable();
+					const bool on = !settings.developerHud;
+					settings.developerHud = on;
+					Config::Write("bDeveloperHud", on ? "true" : "false");
+					continue;
+				}
 				if (localId == 0) {
 					Hud::Notify(Text::Get("party.not_in_session"));
 					continue;
@@ -1262,6 +1232,7 @@ namespace Party
 					Emote(action == Hotkeys::Action::kEmotePoint ? Protocol::ShotAction::kPoint : action == Hotkeys::Action::kEmoteCheer ? Protocol::ShotAction::kCheer : Protocol::ShotAction::kClap);
 					break;
 				case Hotkeys::Action::kMenu:
+				case Hotkeys::Action::kDevHud:
 					break;  // handled above
 				}
 			}

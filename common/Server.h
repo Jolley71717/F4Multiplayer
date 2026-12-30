@@ -162,6 +162,14 @@ public:
 		// them in the first moments (UNDONE_FOR) is no news and must not push the quest forward again.
 		std::set<std::pair<std::uint32_t, std::uint32_t>> undoneStages;
 
+		// The one pile of shared storage (rules.sharedStorage; common/StoragePile.h): friends' stashes go into the host's
+		// containers, and each one's share comes back. Off, shared storage is as it was: a friend's stash is set aside while they
+		// view. Off for a dedicated server; a game that hosts turns it on (Session.cpp). What a session file has of a pile is handed out either way.
+		bool storagePile = false;
+		// How long a friend who leaves, or a stop the host planned, waits for shares to be handed out; what isn't by then
+		// waits in the session as theirs. Tests shorten it.
+		std::chrono::milliseconds pileLeaveLimit{ 10000 };
+
 		// How often the session file is checked for changes to write. Tests shorten it.
 		std::chrono::milliseconds saveInterval{ 15000 };
 
@@ -198,6 +206,12 @@ public:
 	// a dedicated server or before Start. Set before the server thread starts, read-only while it runs. Never logged.
 	[[nodiscard]] std::span<const std::uint8_t> HostToken() const;
 
+	// The host is about to stop the session: every friend here is handed their share of the one pile and let go, as if they left
+	// (Protocol::Goodbye), within Options::pileLeaveLimit. HandedOut is true once that is over; then Stop. A Stop without it loses
+	// nothing: the shares wait in the session file. Any thread.
+	void HandOut() { handOutAsked = true; }
+	[[nodiscard]] bool HandedOut() const { return handedOut; }
+
 	// Writes the session file on the server thread's next tick, changed or not (the host's game is saving:
 	// the file is then never older than the host's save). Any thread.
 	void RequestSave() { saveRequested = true; }
@@ -219,6 +233,30 @@ public:
 		if (copyRequests.size() < 16) {
 			copyRequests.push_back(std::move(a_request));
 		}
+	}
+
+	// The host's game loaded a save in the middle of hosting: whether going back to that save's copy would change something a
+	// player sees (SessionBack::Compare), looked at on the server thread, which has the session at hand. A later one takes the
+	// place of one not looked at yet. The answer (the save's key, and whether) waits for TakeBackAnswer. Any thread.
+	struct BackCheck
+	{
+		std::filesystem::path folder;
+		bool                  dev = false;
+		std::uint64_t         character = 0;
+		std::uint64_t         key = 0;
+	};
+	void CheckBack(BackCheck a_check)
+	{
+		std::lock_guard lock{ consoleMutex };
+		backCheck = std::move(a_check);
+	}
+	std::optional<std::pair<std::uint64_t, bool>> TakeBackAnswer()
+	{
+		if (!backAnswered.exchange(false)) {
+			return std::nullopt;  // (asked every frame: no lock)
+		}
+		std::lock_guard lock{ consoleMutex };
+		return std::exchange(backAnswer, std::nullopt);
 	}
 
 	// A line typed at the dedicated server's console (help, players, kick <n>, ban <n>, bans, unban <n|alias|all>,
@@ -316,6 +354,17 @@ private:
 		std::lock_guard lock{ consoleMutex };
 		return std::exchange(copyRequests, {});
 	}
+	std::optional<BackCheck> TakeBackCheck()
+	{
+		std::lock_guard lock{ consoleMutex };
+		return std::exchange(backCheck, std::nullopt);
+	}
+	void AnswerBack(std::uint64_t a_key, bool a_differs)
+	{
+		std::lock_guard lock{ consoleMutex };
+		backAnswer = { a_key, a_differs };
+		backAnswered = true;
+	}
 	std::vector<std::pair<std::string, bool>> TakeDevRules()
 	{
 		std::lock_guard lock{ consoleMutex };
@@ -336,10 +385,15 @@ private:
 	std::atomic<bool>                             running{ false };
 	std::atomic<bool>                             stopRequested{ false };
 	std::atomic<bool>                             saveRequested{ false };
+	std::atomic<bool>                             handOutAsked{ false };
+	std::atomic<bool>                             handedOut{ false };
 	ClockControl                                  testClock;
 	std::mutex                                    consoleMutex;
 	std::vector<std::string>                      consoleLines;
 	std::vector<std::pair<std::string, bool>>     devRules;
 	std::vector<CopyRequest>                      copyRequests;
+	std::optional<BackCheck>                      backCheck;
+	std::optional<std::pair<std::uint64_t, bool>> backAnswer;
+	std::atomic<bool>                             backAnswered{ false };
 	std::optional<std::string>                    allowChange;
 };

@@ -19,6 +19,8 @@ namespace NpcSync
 
 	// Our player ID once welcomed, 0 otherwise.
 	void SetLocalPlayer(std::uint32_t a_id);
+	// Let into a session (Welcome::sessionId): the same as before, or another.
+	void OnWelcome(std::uint64_t a_sessionId);
 	[[nodiscard]] std::uint32_t LocalPlayer();
 
 	void ApplyOwners(const std::vector<Protocol::ActorOwner>& a_owners);
@@ -72,6 +74,9 @@ namespace NpcSync
 
 	// The name the session has for an NPC (common/NpcNames.h): our copy shows it while we mirror it.
 	void ApplyName(const Protocol::NpcName& a_name);
+
+	// The furniture an NPC sits in in its owner's game, or none (NpcSeatRules.h): our copy is put in the same.
+	void ApplySeat(const Protocol::NpcSeat& a_seat);
 
 	// A friend's NPC died (WorldSync's death from its game): what the dressings gave our copy of it is forgotten
 	// (RolledGear::Given), so the copy a cell's reset brings back with a fresh roll on the same reference is dressed afresh.
@@ -128,7 +133,7 @@ namespace NpcSync
 	// Forget everything (on disconnect).
 	void Reset();
 
-	// A save was loaded: the mod calls of the world before it are no longer waited on (ActorMods::Calls).
+	// A save was loaded: what was kept of the world before it goes.
 	void OnGameLoaded();
 
 	// The NPCs our game runs that are loaded here, by their session ids. Main thread; the actors are for this frame.
