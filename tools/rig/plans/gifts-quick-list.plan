@@ -1,0 +1,49 @@
+# gifts-quick-list.plan: a gun put in a container shows in the quick list, and is taken from there.
+#
+# CLAIM    A gift shows while the quick list is up on its container, is taken from it once, and no copy is left behind or saved.
+# SCENE    The mailbox by the street in Sanctuary (00086214), emptied. The host puts a 10mm pistol in it; the friend looks and presses.
+# CHECK    The guns with the host, with the friend and lying in the session add up to one at every step, read from the games themselves.
+# BREAK    Before this change the friend's list never showed the gun: the step look fails.
+# NOT HERE Two gifts in one container, and a look at one no gift lies in (tests/GiftTests.cpp).
+
+title  A gun given through a container is seen and taken in the quick list
+cell   SanctuaryExt
+restore latest
+newsession
+timeline both '(server: .*gift|Gifts?: )'
+
+step setup
+need vm 'net status' 'status=joined' rejoin -- the VM is in the host's session
+dc host god on
+dc vm god on
+run repro/gifts-quick.sh setup
+expect exit 0
+
+step look
+run repro/gifts-quick.sh look
+expect exit 0 -- check: seen, gone as the friend looks away, seen again
+
+step save
+run repro/gifts-quick.sh save
+expect exit 0 -- check: a save made while it is seen holds no copy
+
+step menu
+need vm 'net status' 'status=joined' rejoin
+run repro/gifts-quick.sh menu
+expect exit 0 -- check: the full menu has the same one, and the list after it
+
+step take
+run repro/gifts-quick.sh take
+expect exit 0 -- check: A takes it, one in all
+
+step both
+run repro/gifts-quick.sh both
+expect exit 0 -- check: both press A at once, one in all
+
+step cleanup
+run repro/gifts-quick.sh clean
+expect exit 0
+
+final
+expect host none 'MainThread: .* ran off the main thread'
+expect vm none 'MainThread: .* ran off the main thread'
