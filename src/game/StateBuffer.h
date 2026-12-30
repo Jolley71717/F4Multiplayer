@@ -63,6 +63,8 @@ namespace StateBuffer
 	constexpr float EXTRAPOLATE_FROM = 10.0f;     // units/second: the newest state says they stand (MoveSync::STOP): not carried on
 	constexpr float CORRECTION = 0.1f;            // seconds: the time constant a correction is eased out with
 	constexpr float SNAP_DISTANCE = 256.0f;       // units: a correction further than this is a jump (setpos, a fast stride): taken at once
+	// Somebody driving a mod's vehicle (MotionPath::Driven) goes faster than anybody runs: past the fastest known (about 5100).
+	constexpr float EXTRAPOLATE_SPEED_DRIVEN = 8000.0f;
 	static_assert(SNAP_DISTANCE == MotionPath::JUMP, "a jump is one distance for the correction, the drawn state and the path");
 
 	struct Snapshot
@@ -198,8 +200,9 @@ namespace StateBuffer
 			// Nor when the state that came is a jump from the one before it (MotionPath::JUMP): the drawn state waits at the
 			// one before and goes there at its time, and nothing of the jump is eased.
 			const auto n = snapshots.size();
-			const bool jumped = n >= 2 && MotionPath::Jumps(snapshots[n - 2].state.x, snapshots[n - 2].state.y, snapshots[n - 2].state.z, snapshots[n - 1].state.x,
-											  snapshots[n - 1].state.y, snapshots[n - 1].state.z);
+			const bool  driven = n >= 2 && MotionPath::Driven(snapshots[n - 2].state, snapshots[n - 1].state);
+			const bool  jumped = n >= 2 && MotionPath::JumpsBetween(snapshots[n - 2].state, snapshots[n - 1].state);
+			const float snap = driven ? MotionPath::JUMP_DRIVEN : SNAP_DISTANCE;
 			if (!after || jumped || a_before->state.cell != after->state.cell || a_before->state.worldspace != after->state.worldspace) {
 				correction = {};
 				return;
@@ -207,7 +210,7 @@ namespace StateBuffer
 			const Correction next{ a_before->state.x - after->state.x + correction.x * correction.Left(a_now), a_before->state.y - after->state.y + correction.y * correction.Left(a_now),
 				a_before->state.z - after->state.z + correction.z * correction.Left(a_now), a_now };
 			const bool none = std::abs(next.x) < 0.01f && std::abs(next.y) < 0.01f && std::abs(next.z) < 0.01f;
-			correction = none || next.x * next.x + next.y * next.y + next.z * next.z > SNAP_DISTANCE * SNAP_DISTANCE ? Correction{} : next;
+			correction = none || next.x * next.x + next.y * next.y + next.z * next.z > snap * snap ? Correction{} : next;
 		}
 
 		// The way the newest state was going (units a second), from the one before it: none when they stand, the two are in
@@ -220,13 +223,16 @@ namespace StateBuffer
 			const auto& a = snapshots[snapshots.size() - 2];
 			const auto& b = snapshots.back();
 			const float span = std::chrono::duration<float>(b.stamp - a.stamp).count();
-			if (b.state.speed < EXTRAPOLATE_FROM || a.state.cell != b.state.cell || a.state.worldspace != b.state.worldspace || span <= 0.0f || span > std::chrono::duration<float>(MAX_DELAY).count()) {
+			// (A driver sits: their own speed says nothing of how fast they go.)
+			const bool  driven = MotionPath::Driven(a.state, b.state);
+			if ((!driven && b.state.speed < EXTRAPOLATE_FROM) || a.state.cell != b.state.cell || a.state.worldspace != b.state.worldspace || span <= 0.0f || span > std::chrono::duration<float>(MAX_DELAY).count()) {
 				return std::nullopt;
 			}
 			// In the air the fall is not a line: only the way across is carried on.
-			const bool                 inAir = (b.state.flags & Protocol::kInAir) != 0;
+			const bool                 inAir = !driven && (b.state.flags & Protocol::kInAir) != 0;
 			const std::array<float, 3> v{ (b.state.x - a.state.x) / span, (b.state.y - a.state.y) / span, inAir ? 0.0f : (b.state.z - a.state.z) / span };
-			if (v[0] * v[0] + v[1] * v[1] + v[2] * v[2] > EXTRAPOLATE_SPEED * EXTRAPOLATE_SPEED) {
+			const float most = driven ? EXTRAPOLATE_SPEED_DRIVEN : EXTRAPOLATE_SPEED;
+			if (v[0] * v[0] + v[1] * v[1] + v[2] * v[2] > most * most) {
 				return std::nullopt;
 			}
 			return v;
@@ -369,7 +375,7 @@ namespace StateBuffer
 				// its frame (FrameClock.h), which can be a little before this moment, and there it is on the way from that
 				// state, not standing where this moment has it. Not from across a jump (MotionPath::JUMP).
 				if (a_next > 0 && a_next <= snaps.size() && snaps[a_next - 1].state.cell == a_state.cell && snaps[a_next - 1].state.worldspace == a_state.worldspace &&
-					!MotionPath::Jumps(snaps[a_next - 1].state.x, snaps[a_next - 1].state.y, snaps[a_next - 1].state.z, a_state.x, a_state.y, a_state.z)) {
+					!MotionPath::Jumps(snaps[a_next - 1].state.x, snaps[a_next - 1].state.y, snaps[a_next - 1].state.z, a_state.x, a_state.y, a_state.z, MotionPath::Driven(snaps[a_next - 1].state, a_state) ? MotionPath::JUMP_DRIVEN : MotionPath::JUMP)) {
 					const auto& before = snaps[a_next - 1];
 					out.path.Add({ before.stamp + behind, before.state.x, before.state.y, before.state.z, before.state.heading });
 				}
@@ -398,7 +404,7 @@ namespace StateBuffer
 				// Nor across a jump in one space (a travel, a teleport: MotionPath::JUMP): drawn where it was until the time of
 				// the state past it, then there (its path, from here, ends at the jump: MotionPath::Ahead). Blended, it was
 				// drawn through the ground at thousands of units a second over the gap between the two stamps.
-				if (MotionPath::Jumps(a.state.x, a.state.y, a.state.z, b.state.x, b.state.y, b.state.z)) {
+				if (MotionPath::JumpsBetween(a.state, b.state)) {
 					return sampled(a.state, a.state.heading, i, static_cast<float>(a.state.pitch));
 				}
 
