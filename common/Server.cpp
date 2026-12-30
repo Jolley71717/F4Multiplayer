@@ -493,6 +493,11 @@ namespace
 		TokenBucket                      vehicles{ Protocol::VEHICLE_BURST, Protocol::VEHICLE_PER_SECOND };
 		std::optional<Protocol::Vehicle> vehicle;
 		Clock::time_point                vehicleAt{};
+		// Whether the others still show it. A game that loads says nothing, so its silence doesn't count then.
+		[[nodiscard]] bool ShowsVehicle(Clock::time_point a_now) const
+		{
+			return vehicle && vehicle->base != 0 && (Loads(a_now) ? loadAt : a_now) - vehicleAt < Protocol::VEHICLE_SILENCE;
+		}
 		std::set<std::uint32_t>    pingAnswered;  // who answered the ping of theirs that is up
 		Clock::time_point          lastRename{};  // a name changes twice a second at most (a game sends one on a change only, once a second)
 		Clock::time_point          loadOrderSent{};  // when the session's load order last went to them (LOAD_ORDER_INTERVAL)
@@ -3307,7 +3312,7 @@ void Server::Run()
 		}
 		// ... and the vehicles players drive or left standing.
 		for (const auto& [key, other] : players) {
-			if (other.welcomed && key != a_player.key && other.vehicle && other.vehicle->base != 0 && Clock::now() - other.vehicleAt < Protocol::VEHICLE_SILENCE) {
+			if (other.welcomed && key != a_player.key && other.ShowsVehicle(Clock::now())) {
 				send(a_player.key, Protocol::Encode(*other.vehicle), true);
 			}
 		}

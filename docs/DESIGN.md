@@ -7531,7 +7531,8 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   they get in. Not so for furniture every game has: a chair on a ship that sailed makes no vehicle of the same chair
   ashore. Each player state sent while driving carries the vehicle's place from its driver and its angles, so the two are
   drawn in step. Its own message says which one, and once they got out where it stands: on each change and every 2 s,
-  reliably. The server keeps the newest for whoever joins. Without a word for 5 s it goes. One a player: the next replaces
+  reliably. The server keeps the newest for whoever joins. Without a word for 5 s it goes; while its
+  driver's game loads, which says nothing, that doesn't count (60 s at most). One a player: the next replaces
   it. It is solid only once our player isn't inside it; one inside for half a second is let out; a jump of 256 units is
   made with its body off. A ferry one walks about in has no such test, and needs another before it is shown solid.
 - A notice's time on the HUD: `HUDMenu.swf` decides it, not the engine. Its `HUDMessageItem` clip plays 7 frames of

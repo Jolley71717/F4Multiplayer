@@ -21,6 +21,15 @@
 // Two things are told. Each player state sent while driving carries where the vehicle is from its driver and how it is turned
 // (Protocol::VehiclePose), in the same packet, so the two are never drawn apart. A word of its own (Protocol::Vehicle) says
 // which vehicle, and where it stands once they got out.
+//
+// For the game code that uses these:
+// - Check that a told base is furniture in our game before a copy of its model is made. The server only checks that the number
+//   is a plugin's.
+// - Give Shown::Now how the driver's states draw them (Drawn) even while their stand-in isn't shown, or the vehicle stands at its
+//   last place while they are far away. Ask it every frame, and say whether their game loads (LoadingNotice::Track::Now).
+// - Give Sender a Seated for furniture only, never for a seat on an actor (a vertibird's). Ask it only while in a session, and
+//   Forget once it is left.
+// - Solid never turns on while our player is within the box, for a hollow one too: nobody stands on one before it is solid.
 namespace VehicleRules
 {
 	using Clock = std::chrono::steady_clock;
@@ -86,29 +95,30 @@ namespace VehicleRules
 					out.state = pose;
 				}
 				ref = a_seated->ref;
+				base = a_seated->base;
 				out.word = Say(Protocol::Vehicle{ .base = a_seated->base, .driving = true }, a_now);
 				return out;
 			}
-			if (!told || told->base == 0) {
+			if (base == 0) {
 				return out;
 			}
 			// They got out, or sit in something else: it stands where they left it, while our game has it there.
 			const std::optional<Place> place = ref != 0 ? a_parked(ref) : std::nullopt;
-			auto next = place ? Protocol::Vehicle{ .base = told->base, .cell = place->cell, .worldspace = place->worldspace, .position = place->pose.position, .rotation = place->pose.rotation } :
+			auto next = place ? Protocol::Vehicle{ .base = base, .cell = place->cell, .worldspace = place->worldspace, .position = place->pose.position, .rotation = place->pose.rotation } :
 			                    Protocol::Vehicle{};
 			if (!Protocol::IsSaneVehicle(next)) {
 				next = {};
 			}
-			out.word = Say(next, a_now);
+			base = next.base;
+			if (base != 0 || told) {  // (the end of one nobody was told of is no news)
+				out.word = Say(next, a_now);
+			}
 			return out;
 		}
 
-		// Another session, or none: nobody there was told of anything. The numbers go on, and the kinds that travelled stay known.
-		void Forget()
-		{
-			told.reset();
-			ref = 0;
-		}
+		// Another session, or the same one joined again: nobody there was told of anything, so the next Frame says the one they
+		// left standing afresh. The numbers go on, and the kinds that travelled stay known.
+		void Forget() { told.reset(); }
 
 		// A load: the world before it is gone, and what was told of it is taken back by the next Frame. Its reference is asked for
 		// no more: the number may be another object's in the world loaded.
@@ -146,7 +156,8 @@ namespace VehicleRules
 
 		StandInSeat::Travel              travel;
 		std::set<std::uint32_t>          kinds;    // bases that travelled in this run of the game: a vehicle from the moment one is got into
-		std::uint32_t                    ref = 0;  // ours of the one told
+		std::uint32_t                    base = 0;  // the one they drive or left standing
+		std::uint32_t                    ref = 0;   // ... and ours of it
 		std::optional<Protocol::Vehicle> told;     // base 0: they were told it is gone
 		Clock::time_point                toldAt{};
 		std::uint32_t                    sequence = 0;
@@ -184,18 +195,22 @@ namespace VehicleRules
 				vehicle.last.reset();
 			}
 			vehicle.word = a_word;
-			vehicle.heardAt = a_now;
+			vehicle.heardAt = vehicle.quietFrom = a_now;
 			return true;
 		}
 
-		// What to show of a player's this frame. a_drawn: how they are drawn now, or none.
-		[[nodiscard]] std::optional<View> Now(std::uint32_t a_player, const std::optional<Drawn>& a_drawn, Clock::time_point a_now)
+		// What to show of a player's this frame. a_drawn: how they are drawn now, or none. a_loading: their game loads, and says
+		// nothing until that is over: silence counts from its end, so a parked one doesn't vanish under whoever stands on it.
+		[[nodiscard]] std::optional<View> Now(std::uint32_t a_player, const std::optional<Drawn>& a_drawn, bool a_loading, Clock::time_point a_now)
 		{
 			const auto it = vehicles.find(a_player);
-			if (it == vehicles.end() || it->second.word.base == 0 || a_now - it->second.heardAt >= SILENCE) {
+			if (it == vehicles.end() || it->second.word.base == 0 || a_now - it->second.quietFrom >= SILENCE) {
 				return std::nullopt;
 			}
-			auto&       vehicle = it->second;
+			auto& vehicle = it->second;
+			if (a_loading) {
+				vehicle.quietFrom = a_now;
+			}
 			const auto& word = vehicle.word;
 			// They are drawn a moment after they were there, so the word that they got out may come before the last of the drive is
 			// drawn: it goes on with them until that is over.
@@ -222,6 +237,7 @@ namespace VehicleRules
 		{
 			Protocol::Vehicle    word;  // base 0: gone, kept for its number
 			Clock::time_point    heardAt{};
+			Clock::time_point    quietFrom{};  // heardAt, or the last moment their game was loading
 			std::optional<Place> last;  // where the drive last had it
 		};
 
