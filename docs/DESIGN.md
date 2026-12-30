@@ -4288,7 +4288,7 @@ waits or travels) sets BoSEnable's 15, which enables the airship moored at the a
 00184FD9, whose enable-parent children are the airship's parts), then disables itself. Since 2026-12-29 the flight is shared with the story (a Nexus report: only
 the player who used the terminal saw it, and the terminal gave the host nothing afterwards). The terminal's script runs only for its user,
 while QuestSync shares BoS201's 5, and with that done a terminal skips the flight. So a game where 5 comes with the effect still
-disabled enables it itself, once (`ScriptDoors::Flight`), and it plays once that player is outdoors. Not for a stage already in the save,
+disabled enables it itself, once (`ScriptDoors::Flight`; 5 shows no objective, so BoS201 counts as started from it: `StageRules::STAGE_STARTS`), and it plays once that player is outdoors. Not for a stage already in the save,
 nor when the airship is moored here or in the session (a late joiner). Either way a
 game's moored airship appeared only when its own flight ended. So BoSEnable's 15 is shared through the session's quest
 stages like the vault door's (reported by the game whose flight ends first, or by the host's at its welcome if moored

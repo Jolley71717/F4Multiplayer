@@ -30,6 +30,8 @@ namespace
 	constexpr std::uint32_t MQ203 = 0x000229EA;      // Kellogg's memory: no objectives at all; 10 takes the player in, 1000 brings them out (StageRules::SOLO)
 	constexpr std::uint32_t MQ204 = 0x0006B500;      // Kellogg's memory's aftermath: its first objective shows at 15
 
+	constexpr std::uint32_t BOS201 = 0x0002BF21;     // Shadow of Steel: 5, the Prydwen's arrival, shows no objective; 10 shows the first
+
 	constexpr const char* SIDE_ACHIEVEMENT = "the side quest's achievement";
 	constexpr const char* SANCTUARY_ACHIEVEMENT = "Sanctuary's achievement";
 	constexpr const char* INSTITUTE_ACHIEVEMENT = "the Institute's achievement";
@@ -329,6 +331,47 @@ TEST("sim quests: with a shared story, Sanctuary moves on and ends in both games
 	CHECK(host.Quests().Achievements().contains(SANCTUARY_ACHIEVEMENT));
 	CHECK(host.Quests().Skipped().empty());
 	CHECK(bob.Quests().Skipped().empty());
+}
+
+TEST("sim quests: the Prydwen's arrival, a stage that shows no objective, reaches the others at once, whoever used the terminal, and a player who joins later")
+{
+	const auto give = [](Client& a_player) {
+		Quest steel;
+		steel.stages = { 5, 10 };
+		steel.quiet = { 5 };
+		steel.story = true;
+		a_player.GiveQuest(BOS201, std::move(steel));
+	};
+	// By the friend, then by the host.
+	for (const bool byFriend : { true, false }) {
+		Session s{ SharedStory() };
+		auto&   host = s.Host();
+		auto&   bob = s.Player("Bob");
+		auto&   carol = s.Player("Carol");
+		give(host);
+		give(bob);
+		give(carol);
+		REQUIRE(host.Join());
+		REQUIRE(bob.Join());
+		Settled(s);
+
+		auto& user = byFriend ? bob : host;
+		auto& other = byFriend ? host : bob;
+		user.Stage(BOS201, 5);
+		s.PlayFor(5s);
+		CHECK(!user.Quests().Of(BOS201).started);  // no objective shown yet
+		CHECK((Done(other, BOS201) == Stages{ 5 }));
+
+		// The announcement goes on to 10 only for one who has met the Brotherhood: later, or never.
+		s.PlayFor(60s);
+		CHECK((Done(other, BOS201) == Stages{ 5 }));
+		REQUIRE(carol.Join());
+		s.PlayFor(20s);
+		CHECK((Done(carol, BOS201) == Stages{ 5 }));
+		user.Stage(BOS201, 10);
+		s.PlayFor(5s);
+		CHECK((Done(other, BOS201) == Stages{ 5, 10 }));
+	}
 }
 
 TEST("sim quests: with each player's own story, a friend finishing Sanctuary moves the side quest on in your game but doesn't make you a Minuteman or end yours")
