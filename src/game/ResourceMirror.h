@@ -49,9 +49,10 @@ namespace ResourceMirror
 		kBeds,
 		kPower,        // power made
 		kPowerNeeded,  // power the pieces take
+		kArtillery,    // the Minutemen's artillery with a gunner (Min03's objective, and how many guns answer a smoke grenade)
 	};
 
-	inline constexpr std::array<const char*, KINDS> NAMES{ "food", "water", "safety", "beds", "power", "powerNeeded" };
+	inline constexpr std::array<const char*, KINDS> NAMES{ "food", "water", "safety", "beds", "power", "powerNeeded", "artillery" };
 
 	[[nodiscard]] inline bool Any(const Values& a_values)
 	{
@@ -75,7 +76,7 @@ namespace ResourceMirror
 	// a living owner if it needs a worker). Not beds. The recount puts every linked bed in the workbench's base value,
 	// slept in or not, and a settlement's beds are read from that base alone (the Pip-Boy, the daily update, Sanctuary's
 	// "Build beds" goal). So a bed counts by its base value, whoever is or isn't assigned to it.
-	inline constexpr std::array<bool, KINDS> NEEDS_PRODUCE{ true, true, true, false, true, true };
+	inline constexpr std::array<bool, KINDS> NEEDS_PRODUCE{ true, true, true, false, true, true, true };
 
 	// One of our pieces as the engine reads it.
 	struct Piece
@@ -109,7 +110,7 @@ namespace ResourceMirror
 	// The most a workbench holds of friends' pieces of each kind, from one friend and from all of them: past what any honest
 	// settlement reaches within the game's build limit (a water farm of 40 industrial purifiers makes 1600 water). What a
 	// modified game says past it counts as this.
-	inline constexpr Values MAX_BENCH{ 500.0f, 2000.0f, 1000.0f, 200.0f, 2000.0f, 1000.0f };
+	inline constexpr Values MAX_BENCH{ 500.0f, 2000.0f, 1000.0f, 200.0f, 2000.0f, 1000.0f, 50.0f };
 
 	inline void CapBench(Values& a_values)
 	{
@@ -368,7 +369,7 @@ namespace ResourceMirror
 	// The kinds put on a workbench. Not beds: the Pip-Boy shows a settlement's beds, and its daily update counts them, by
 	// the value's base alone, which the game's recount sets (WorkshopResources.h). A modifier on beds would count as
 	// sheltered beds a settlement doesn't have. The builder's game still sends them, for the settlement goals (GoalCounts.h).
-	inline constexpr std::array<bool, KINDS> APPLIED{ true, true, true, false, true, true };
+	inline constexpr std::array<bool, KINDS> APPLIED{ true, true, true, false, true, true, true };
 
 	inline constexpr auto APPLY_EVERY = 1s;  // how often the totals are put on the workbenches
 	inline constexpr auto HUSH_LIMIT = 5s;   // a save's hush is let go this long after the last, if no word says the save is over

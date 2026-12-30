@@ -2,6 +2,7 @@
 
 #include "BenchNumbersBook.h"
 #include "Protocol.h"
+#include "game/ResourceMirror.h"
 
 #include <algorithm>
 #include <chrono>
@@ -334,10 +335,27 @@ namespace WorkshopNumbers
 	// A friend's game: the worth of friends' pieces to put on our workbenches (ResourceMirror::Tally::Totals, by workbench)
 	// without the host's settlements: there the figures are the host's game's alone, and what we had put on such a
 	// workbench comes off (ResourceMirror::Applier::Apply takes off what the totals no longer name). How many were left out.
+	// Artillery stays: the bar has no figure for it, and the Minutemen's quests read it off the workbench.
 	template <class Totals>
 	std::size_t WithoutHosts(Totals& a_totals, const Heard& a_heard)
 	{
-		return std::erase_if(a_totals, [&](const auto& a_entry) { return a_heard.Hosts(a_entry.first); });
+		std::size_t left = 0;
+		for (auto it = a_totals.begin(); it != a_totals.end();) {
+			if (!a_heard.Hosts(it->first)) {
+				++it;
+				continue;
+			}
+			++left;
+			ResourceMirror::Values kept{};
+			kept[ResourceMirror::kArtillery] = it->second[ResourceMirror::kArtillery];
+			if (ResourceMirror::Any(kept)) {
+				it->second = kept;
+				++it;
+			} else {
+				it = a_totals.erase(it);
+			}
+		}
+		return left;
 	}
 
 	// A friend's game: the host's figures said once as workshop mode is entered at the host's settlement (or as they first

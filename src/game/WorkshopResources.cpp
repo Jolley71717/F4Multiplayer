@@ -203,8 +203,10 @@ namespace WorkshopResources
 	{
 		constexpr std::uint32_t WORKSHOP_ITEM_KEYWORD = 0x00054BA6;
 
-		// The ActorValue member of each kind, in ResourceMirror::Kind's order.
-		constexpr std::array<RE::ActorValueInfo* RE::ActorValue::*, ResourceMirror::KINDS> KIND_VALUES{ &RE::ActorValue::resourceFood, &RE::ActorValue::resourceWater,
+		constexpr std::uint32_t ARTILLERY = 0x00000336;  // the actor value "Artillery", WorkshopParent's WorkshopRatings[21]
+
+		// The ActorValue member of each kind, in ResourceMirror::Kind's order. Not artillery's: the engine keeps none.
+		constexpr std::array<RE::ActorValueInfo* RE::ActorValue::*, ResourceMirror::kArtillery> KIND_VALUES{ &RE::ActorValue::resourceFood, &RE::ActorValue::resourceWater,
 			&RE::ActorValue::resourceSafety, &RE::ActorValue::resourceBed, &RE::ActorValue::powerGenerated, &RE::ActorValue::powerRequired };
 
 		// The piece's values. Whether it can produce is left to the caller: the engine's test costs more than the reads.
@@ -224,6 +226,9 @@ namespace WorkshopResources
 
 	RE::ActorValueInfo* ValueOf(ResourceMirror::Kind a_kind)
 	{
+		if (a_kind == ResourceMirror::kArtillery) {
+			return RE::TESForm::GetFormByID<RE::ActorValueInfo>(ARTILLERY);
+		}
 		const auto values = RE::ActorValue::GetSingleton();
 		return values && a_kind < KIND_VALUES.size() ? values->*KIND_VALUES[a_kind] : nullptr;
 	}

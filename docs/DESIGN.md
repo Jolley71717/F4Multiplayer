@@ -8570,6 +8570,31 @@ workshop's reset has run, as it does when the player enters the settlement; unti
 now assigned" yet assigns nobody, so a test that loads straight into a settlement it then owns by console runs
 `cqf WorkshopParent ResetWorkshop <bench>` first).
 
+**A piece the plugins placed takes the host's word** (`WorkshopPower::Placed`). The Castle's radio transmitter (0009FF48) is
+no copy: every game has the same reference, linked to the Castle's workbench, and the Minutemen's quests hang on it. The
+host's generator and wire are copies in a friend's game, on no grid, so there the transmitter was never powered.
+`MinutemenCentralScript.UpdateRadioStationStatus` asks `CanProduceForWorkshop`, which said no, so `RadioStationActive` stayed
+false and "Power up the radio transmitter" stayed open for the friend while the host's was done. Now:
+
+- The host's game reports the power of such pieces too, at settlements it owns, with `bSharedWorkshop` on. The server takes
+  that from the host's game alone.
+- In a friend's game the engine's produce check (+3868C0, ID 2194986) asks `Workshop::IsPowered` through a hook that also says
+  yes to a piece the host powers. The light maker's hook does the same.
+- When the host's word changes, the game's own power handler (+38F0A0, ID 2195089) runs on the piece, once it is loaded:
+  `OnPowerOn` or `OnPowerOff` for its scripts, its graph and its light. It reads no grid. After a load the
+  first word is told whether it is on or off, as the save may have heard "on" before the host cut the power. One our own
+  grid powers is never told "off". Papyrus' `IsPowered` isn't hooked, so a world piece's recruiting radio starts no recruit event of its own there.
+- A wire a friend strings from one of the host's pieces to such a piece is asked of the host, as between two of the host's
+  (`SharedWorkshop::WireEnd::kPlaced`). It was taken off as a mixed wire. Where the host's game tells no figures for the
+  settlement (it isn't the host's), the piece is the friend's own, as before.
+- When the session ends, the scripts are told nothing. The game asks again by itself the next time something changes there.
+
+**The host's artillery counts for a friend's quests.** `Min03Script` ("Old Guns") reads the workbench's artillery (actor value
+00000336), which only the host's workbench had. It goes with what each piece counts for (`ResourceMirror::kArtillery`) and is
+the one value put on a friend's workbench at the host's settlement (`WorkshopNumbers::WithoutHosts`). The number coming on sends
+no workshop event, so the quest's `HandleWorkshopEvent` is called when it has changed. A friend's smoke grenade counts the
+host's guns too, as `MinArtilleryScript` reads the same value.
+
 ## Using what someone built (src/game/BuiltUse.h, WorkshopSync.cpp)
 
 Every built piece is a reference its builder's game made at runtime, with an id that means nothing in another game, and

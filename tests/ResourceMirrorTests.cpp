@@ -212,7 +212,7 @@ TEST("workshop resources: a resource message names only pieces a game made, each
 	CHECK(!DecodeResourceStates(Encode(ResourceStates{ 4, { { 0xFF001234, Food(MAX_RESOURCE_VALUE * 2) } } }, MessageType::kWorkshopResources)));
 	CHECK(!DecodeResourceStates(Encode(ResourceStates{ 4, { { 0xFF001234, Food(std::numeric_limits<float>::infinity()) } } }, MessageType::kWorkshopResources)));
 	auto bytes = Encode(states, MessageType::kWorkshopResources);
-	bytes[1 + 4 + 1 + 4] = 0x40;  // the first entry's mask: a value past the last
+	bytes[1 + 4 + 1 + 4] = 0x80;  // the first entry's mask: a value past the last
 	CHECK(!DecodeResourceStates(bytes));
 	bytes = Encode(states, MessageType::kWorkshopResources);
 	bytes.pop_back();

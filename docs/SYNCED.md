@@ -139,7 +139,7 @@ At a settlement the host owns, with the host's `bSharedWorkshop` (on by default)
 | Scrapping, storing, repairing | Synced | Done by the host's game (`bSharedWorkshopEdit`, on by default). Scrap goes to the host's workbench, which also pays for repairs. Only fully destroyed pieces can be repaired. |
 | Moving pieces | Partly | A friend can move the host's pieces, with what stands on them and their wires, while the host is at the settlement too. A piece snapped on to pass power can't be moved by a friend, nor can one be moved across the edge of a map square. |
 | Snapping to another player's pieces | Not yet | |
-| Wiring and power | Partly | A friend can wire the host's pieces, and scrap a wire of the host's. A wire from a friend's own piece to a host's piece is refused. |
+| Wiring and power | Partly | A friend can wire the host's pieces, and scrap a wire of the host's. What the host powers that was there from the start, such as the Castle's radio transmitter, has power for everyone. A wire from a friend's own piece to a host's piece is refused. |
 | Settlers' jobs | Synced | Friends can give the host's settlers a bed, a crop or a guard post. |
 | Pieces with a settler | New, not seen in a game yet | The host's stores, crops, beds and guard posts no longer look unoccupied to a friend when a settler has them. The host's game must have had the settlement loaded. |
 | Settlement goals (beds, food, water, defense) | Synced | Every player reads the same percent. For the Minutemen's jobs that ask for food, water or power: at the host's settlements, with the shared workshop on. |
