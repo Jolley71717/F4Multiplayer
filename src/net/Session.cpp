@@ -3480,7 +3480,7 @@ namespace Session
 		{
 			void (*work)(Clock::time_point);
 			Perf::Part       perf;  // its name, in the log and in the dev channel's `perf`
-			const char*      name;
+			const char*      label;
 			Without          without;
 			PartGuard::Watch watch{};
 		};
@@ -3595,10 +3595,10 @@ namespace Session
 					part.work(now);
 				},
 				[&](std::string_view a_what, std::uint32_t a_failures) {
-					REX::ERROR("Session: {} failed ({} so far); the other parts go on: {}", part.name, a_failures, a_what);
+					REX::ERROR("Session: {} failed ({} so far); the other parts go on: {}", part.label, a_failures, a_what);
 				});
 			if (over && part.without == Without::kEndsSession && !gaveUp) {
-				gaveUp = part.name;
+				gaveUp = part.label;
 			}
 		}
 		if (gaveUp) {
