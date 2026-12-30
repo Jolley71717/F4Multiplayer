@@ -37,6 +37,11 @@ namespace OpenMenus
 		return book.AnyOpen(a_menus);
 	}
 
+	std::vector<std::string> OpenNames()
+	{
+		return book.OpenNames();
+	}
+
 	Times TimesOf(Menu a_menu)
 	{
 		return book.TimesOf(a_menu);

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <set>
 
 namespace
 {
@@ -314,6 +315,46 @@ TEST("no save while down: each kind of save is named in the log")
 	CHECK(KindName(SaveKind::kQuicksave) == "a quicksave");
 	CHECK(KindName(SaveKind::kExitSave) == "an exit save");
 	CHECK(KindName(SaveKind::kOther).starts_with("a save"));
+}
+
+TEST("a save the game refuses: every reason has a name of its own")
+{
+	std::set<std::string_view> names;
+	for (std::uint32_t i = 0; i < AutoSaveRules::NO_SAVE_COUNT; ++i) {
+		names.insert(AutoSaveRules::NoSaveName(static_cast<AutoSaveRules::NoSave>(1u << i)));
+	}
+	CHECK(names.size() == AutoSaveRules::NO_SAVE_COUNT);
+	CHECK(!names.contains("?"));
+	CHECK(AutoSaveRules::NoSaveNames(0).starts_with("none"));
+	CHECK(AutoSaveRules::NoSaveNames((1u << 13) | (1u << 17)) == "using furniture, a menu that disables saving");
+}
+
+TEST("a save the game refuses: told at once, a repeat only every few seconds, and a lasting refusal once, as it changes and as it ends")
+{
+	using Tell = AutoSaveRules::NoSaveTeller::Tell;
+	using namespace std::chrono_literals;
+	AutoSaveRules::NoSaveTeller teller;
+	const AutoSaveRules::Clock::time_point t{ 1000s };
+	CHECK(teller.Refused(1, t));
+	CHECK(!teller.Refused(1, t + 1s));
+	CHECK(teller.Refused(2, t + 1s));  // another reason
+	CHECK(teller.TakeUntold() == 1);
+	CHECK(teller.TakeUntold() == 0);
+	CHECK(teller.Refused(2, t + 6s));
+
+	CHECK(teller.Look(4, t) == Tell::kNothing);
+	CHECK(teller.Look(0, t + 20s) == Tell::kNothing);  // over before it was worth a line
+	CHECK(teller.Look(4, t + 21s) == Tell::kNothing);
+	CHECK(teller.Look(4, t + 50s) == Tell::kNothing);
+	CHECK(teller.Look(4, t + 51s) == Tell::kLasts);
+	CHECK(teller.Lasted() == 30s);
+	CHECK(teller.Look(4, t + 90s) == Tell::kNothing);
+	CHECK(teller.Look(6, t + 91s) == Tell::kChanged);
+	CHECK(teller.Look(4, t + 92s) == Tell::kNothing);
+	CHECK(teller.Look(4, t + 96s) == Tell::kChanged);
+	CHECK(teller.Look(0, t + 100s) == Tell::kOver);
+	CHECK(teller.Lasted() == 79s);
+	CHECK(teller.Look(0, t + 101s) == Tell::kNothing);
 }
 
 TEST("autosaves: the travel autosave setting is read from Fallout4Prefs.ini's [MAIN] when the game's collections do not hold it")

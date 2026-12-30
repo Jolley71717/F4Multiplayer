@@ -46,6 +46,20 @@ TEST("open menus: each menu is known by the game's own name (in any case), and i
 	CHECK(book.Open(kWorkshop));
 }
 
+TEST("open menus: every open menu is named, a mod's too, each once and in the order they opened")
+{
+	Book book;
+	CHECK(book.OpenNames().empty());
+	book.Seen("HUDMenu", true);
+	book.Seen("SomeModsMenu", true);
+	book.Seen("PipboyMenu", true);
+	book.Seen("PipboyMenu", true);  // told twice
+	CHECK((book.OpenNames() == std::vector<std::string>{ "HUDMenu", "SomeModsMenu", "PipboyMenu" }));
+	book.Seen("somemodsmenu", false);
+	book.Seen("MainMenu", true);
+	CHECK((book.OpenNames() == std::vector<std::string>{ "HUDMenu", "PipboyMenu" }));
+}
+
 TEST("open menus: a scrapping session in the workshop, with its prompts and the HUD around it, leaves the workshop closed when it closes")
 {
 	Book book;
