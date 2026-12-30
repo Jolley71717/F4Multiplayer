@@ -399,10 +399,11 @@ namespace
 		if (const auto loan = FrameLoans::SaveRecord(); !loan.empty() && a_intfc->OpenRecord(LOAN_RECORD, LOAN_VERSION)) {
 			a_intfc->WriteRecordData(loan.data(), static_cast<std::uint32_t>(loan.size()));
 		}
-		// The form IDs LooksMenu may still keep a friend's looks under in this same save (LooksMenu): cleared after its load.
+		// The power armor frames that are our player's own (ParkedSuits).
 		if (const auto suits = ParkedSuits::SaveRecord(); !suits.empty() && a_intfc->OpenRecord(SUITS_RECORD, SUITS_VERSION)) {
 			a_intfc->WriteRecordData(suits.data(), static_cast<std::uint32_t>(suits.size()));
 		}
+		// The form IDs LooksMenu may still keep a friend's looks under in this same save (LooksMenu): cleared after its load.
 		if (const auto looks = LooksMenu::SaveRecord(); !looks.empty() && a_intfc->OpenRecord(LOOKS_RECORD, LOOKS_VERSION)) {
 			a_intfc->WriteRecordData(looks.data(), static_cast<std::uint32_t>(looks.size()));
 		}
