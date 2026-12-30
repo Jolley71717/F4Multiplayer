@@ -281,7 +281,7 @@ TEST("gifts: a copy that left a chest out of memory is never paid for with the c
 	REQUIRE(bob.ScriptMove(CHEST, NPC, gun));  // with no view of ours to see it
 	bob.away.erase(CHEST);
 	bob.gifts.Frame();
-	CHECK(bob.HoldsBase(GUN) == 1);
+	CHECK(bob.In(CHEST, gun) == 1);
 	CHECK(bob.gifts.Counters().straysOut == 0);
 	CHECK(bob.gifts.Counters().copyMissing == 1);
 }
