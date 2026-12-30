@@ -7543,6 +7543,12 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   DynamicNode as the piece a friend is placing is, its bodies added to the cell's physics world, keyframed and moved by the
   engine as the node moves. No reference and no form, so the mod never finds it and no save holds it. It comes off before a
   save or a load, with the session, at the game's exit, as its player leaves, at the main menu, and with its cell.
+  Their stand-in sits in it (`VehicleRules::Sitting`): the game's own file of a vertibird's pilot, played on it by name
+  (`IdleFile`), since the engine seats an actor only in furniture that is in the world. It stays where their states have
+  them, which is the seat, turned as the vehicle's nose points. A hug or an emote ends first, and none begins while they
+  drive. Not in power armor, down, dead or in furniture, and only while the vehicle is shown here: a friend without the mod
+  sees the driver moving along, standing. While they drive, the vehicle's bodies are of their stand-in's collision group, so
+  the two don't push each other about; parked, they have their own again (`VehicleRules::Group`).
   Drivers are faster than anybody runs, so between two states that both say they drive (`MotionPath::Driven`) the limits are
   others: a jump is 1024 units rather than 256, and a late state is carried on at up to 8000 units a second rather than 1200,
   whatever their own speed says, as they sit. The fastest vehicle known goes about 5100. Everybody else's are as they were.

@@ -69,6 +69,8 @@ namespace RemotePlayers
 	struct Driver
 	{
 		std::optional<VehicleRules::Drawn> drawn;
+		RE::NiPointer<RE::Actor>           figure;             // their stand-in, if any
+		bool                               able = false;       // it could sit in it now
 		bool                               loading = false;    // their game loads (SetLoading)
 		bool                               placeless = false;  // somewhere our game lacks (NoteUnplaced)
 	};

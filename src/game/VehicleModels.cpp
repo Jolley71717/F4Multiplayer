@@ -2,14 +2,16 @@
 
 #include "MainThread.h"
 #include "game/Collisions.h"
-#include "game/Equipment.h"
+#include "game/Emotes.h"
 #include "game/Hud.h"
+#include "game/IdleFile.h"
 #include "game/ModelCopy.h"
 #include "game/OpenMenus.h"
 #include "game/RemotePlayers.h"
 #include "game/SaveGuard.h"
 #include "game/Seats.h"
 #include "game/StandInSeat.h"
+#include "game/Together.h"
 #include "game/UiMainMenuEntry.h"
 #include "game/WorkshopCells.h"
 
@@ -33,6 +35,18 @@ namespace VehicleModels
 		// - bhkWorld::RemoveObjects (+18768A0, ID 2277721) takes the world's write lock itself. Forced, as without it a model whose
 		//   root lacks the engine's havok flag is left in.
 		// - A keyframed body with kSyncOnUpdate is moved by the engine as its node moves (+1881DD0, ID 2277967).
+		// - bhkWorld::SetCollisionGroup (+1876930, ID 2277722) puts the group in the high 16 bits of each body's filter (+1877B40, ID
+		//   2277741). It takes no lock, unlike the two above: the engine's debris holds the world's write lock around it (+76C9B0, ID
+		//   2212061: lock +1873020, ID 2277691; unlock +1873040, ID 2277692; both on the pointer at bhkWorld +60), and so do we.
+		//   Two bodies of one group don't touch (+1887D50, ID 2278061), and one of group 0 touches everything.
+		// - Actor::GetCurrentCollisionGroup (+C811E0, ID 2229993) says 0 without a character controller.
+		constexpr REL::ID WORLD_LOCK{ 2277691 };
+		constexpr REL::ID WORLD_UNLOCK{ 2277692 };
+
+		// Sitting at a vertibird's controls, in the game's own archives. Played by its file (IdleFile), as the game's own way into a
+		// seat (SnapIntoInteraction) takes furniture in the world, which a copy isn't.
+		constexpr const char* DRIVES_FILE = R"(Actors\Character\Animations\Furniture\Vertibird\Pilot\PoseA_Idle1.hkx)";
+
 		constexpr std::size_t MAX_NODES = 512;  // the largest known has 464
 		constexpr std::size_t MAX_KINDS = 32;   // models held at a time: the numbers come from other players' games
 		constexpr std::uint32_t MOST_ADDS = 20;  // times one copy's bodies are put in again after something else took them out
@@ -45,6 +59,7 @@ namespace VehicleModels
 			RE::NiPointer<RE::NiNode>   under;  // the node it hangs from, kept alive by us while it does; null: hung nowhere
 			RE::NiPointer<RE::bhkWorld> world;  // the one its bodies are in, kept alive while they are; null: in none
 			VehicleRules::Solid         solid;
+			VehicleRules::Group         group;
 			std::uint32_t               lost = 0;  // times its bodies were found out of the world
 			bool                        hollow = false;  // a body of it is a mesh one walks about in (GoSolid)
 		};
@@ -60,6 +75,7 @@ namespace VehicleModels
 		VehicleRules::Shown              shown;
 		std::map<std::uint32_t, Vehicle> vehicles;  // by player
 		std::map<std::uint32_t, Kind>    kinds;     // by base
+		std::map<std::uint32_t, VehicleRules::Sitting> drivers;  // by player
 		// Let go of by DropAll, which may run off the main thread, where nothing of the engine's is freed: the next Frame or
 		// Release does it.
 		std::vector<RE::NiPointer<RE::NiNode>>   parkedNodes;
@@ -204,6 +220,42 @@ namespace VehicleModels
 			return { all, added };
 		}
 
+		// The world's write lock, held over a SetCollisionGroup. AddObjects and RemoveObjects take it themselves: never within.
+		class WorldLock
+		{
+		public:
+			explicit WorldLock(RE::bhkWorld& a_world) :
+				world(a_world.GetWorld())
+			{
+				static REL::Relocation<void (*)(RE::hknpBSWorld*)> lock{ WORLD_LOCK };
+				if (world) {
+					lock(world);
+				}
+			}
+			~WorldLock()
+			{
+				static REL::Relocation<void (*)(RE::hknpBSWorld*)> unlock{ WORLD_UNLOCK };
+				if (world) {
+					unlock(world);
+				}
+			}
+			WorldLock(const WorldLock&) = delete;
+			WorldLock& operator=(const WorldLock&) = delete;
+
+			explicit operator bool() const { return world != nullptr; }
+
+		private:
+			RE::hknpBSWorld* world;
+		};
+
+		void SetGroup(Vehicle& a_vehicle, std::uint32_t a_group)
+		{
+			const WorldLock lock{ *a_vehicle.world };
+			if (lock) {
+				RE::bhkWorld::SetCollisionGroup(a_vehicle.copy.get(), a_group, true, true);
+			}
+		}
+
 		// Its bodies into the world the cell has: hung and updated first, so they go in where it stands. Then keyframed, and moved
 		// by the engine as the node moves.
 		void GoSolid(Vehicle& a_vehicle, RE::TESObjectCELL& a_here)
@@ -216,21 +268,29 @@ namespace VehicleModels
 			++adds;
 			world->AddObjects(a_vehicle.copy.get(), true, true, 0, true, nullptr);
 			a_vehicle.hollow = false;
+			std::uint32_t group = 0;
+			std::string   shapes;
 			Collisions::ForEach(a_vehicle.copy.get(), [&](RE::bhkNPCollisionObject* a_collision) {
 				a_collision->SetMotionType(RE::hknpMotionPropertiesId::Preset::kKeyframed);
 				a_collision->flags.flags |= static_cast<std::uint16_t>(RE::bhkNPCollisionObjectBase::Flag::kSyncOnUpdate);
-				// A shape that isn't convex: a ferry's, a carrier's. Within its box is no more than aboard. (Its first field after the
-				// engine's reference count, by CommonLibF4's layout; not yet seen in a game, so it is logged.)
+				// A shape that isn't convex: a ferry's, a carrier's. Within its box is no more than aboard. (hknpShape +10, 16 bits: a
+				// convex shape's constructor sets 1, +1337420, ID 2257127, and a composite's 4 without it, +127D9F0, ID 2255992. So a
+				// car made of several convex pieces counts too: logged, to be seen in a player's log.)
 				const auto body = a_collision->GetBody();
+				if (body && group == 0) {
+					group = body->m_collisionFilterInfo >> 16;  // AddObjects gave it one (+18778B0, ID 2277734)
+				}
 				if (body && body->m_shape) {
 					std::uint16_t flags = 0;
 					std::memcpy(&flags, &body->m_shape->m_flags, sizeof(flags));
+					shapes += std::format(" {:X}", flags);
 					if ((flags & static_cast<std::uint16_t>(RE::hknpShape::FlagsEnum::kIsConvexShape)) == 0) {
 						a_vehicle.hollow = true;
 					}
 				}
 			});
-			Log(std::format("vehicle {:08X} is solid{}", a_vehicle.base, a_vehicle.hollow ? ", hollow" : ""));
+			a_vehicle.group.Added(group);
+			Log(std::format("vehicle {:08X} is solid{}: shape flags{}, group {:X}", a_vehicle.base, a_vehicle.hollow ? ", hollow" : "", shapes, group));
 		}
 
 		// Its bodies out of the world, before anything is let go. Frees nothing: the world is still held.
@@ -238,6 +298,7 @@ namespace VehicleModels
 		{
 			if (a_vehicle.world) {
 				RE::bhkWorld::RemoveObjects(a_vehicle.copy.get(), true, true);
+				a_vehicle.group.Removed();
 			}
 		}
 
@@ -303,7 +364,7 @@ namespace VehicleModels
 		}
 
 		// One player's this frame. False: nothing of it is shown.
-		bool Show(std::uint32_t a_player, const VehicleRules::View& a_view, RE::PlayerCharacter& a_us, RE::TESObjectCELL& a_here, Clock::time_point a_now)
+		bool Show(std::uint32_t a_player, const VehicleRules::View& a_view, RE::Actor* a_driver, RE::PlayerCharacter& a_us, RE::TESObjectCELL& a_here, Clock::time_point a_now)
 		{
 			const auto kind = KindOf(a_view.base);
 			const bool sameSpace = a_here.IsInterior() ? a_view.place.cell == a_here.GetFormID() :
@@ -361,7 +422,41 @@ namespace VehicleModels
 			if (solid && !vehicle.world && vehicle.lost < MOST_ADDS) {
 				GoSolid(vehicle, a_here);
 			}
+			if (vehicle.world) {
+				if (const auto group = vehicle.group.Next(a_view.driving, a_view.driving && a_driver ? a_driver->GetCurrentCollisionGroup() : 0)) {
+					SetGroup(vehicle, *group);
+				}
+			}
 			return true;
+		}
+
+		// The driver's stand-in sits in it, or gets up. a_shown: they drive, and their vehicle is drawn here.
+		void Seat(std::uint32_t a_player, const RemotePlayers::Driver& a_driver, bool a_shown, Clock::time_point a_now)
+		{
+			const auto it = a_shown ? drivers.try_emplace(a_player).first : drivers.find(a_player);
+			if (it == drivers.end()) {
+				return;
+			}
+			auto&      sitting = it->second;
+			const auto figure = a_driver.figure.get();
+			switch (sitting.Frame({ .figure = figure ? figure->GetFormID() : 0, .drives = a_shown, .able = a_driver.able, .lingers = figure && !Emotes::On(a_player) && IdleFile::Lingers(figure) }, a_now)) {
+			case VehicleRules::Sitting::Do::kPlay:
+				{
+					Together::OnFriendRides(a_player);  // a hug or an emote of theirs ends first, so no later stop of it ends this
+					const auto said = IdleFile::Play(figure, DRIVES_FILE, true);
+					sitting.Asked(said.starts_with("asked"), a_now);
+					Log(std::format("player {}'s stand-in sits in their vehicle: {}", a_player, said));
+					break;
+				}
+			case VehicleRules::Sitting::Do::kStop:
+				Log(std::format("player {}'s stand-in gets up: {}", a_player, IdleFile::Stop(figure)));
+				break;
+			case VehicleRules::Sitting::Do::kNothing:
+				break;
+			}
+			if (!a_shown && (sitting.Idle() || !figure)) {
+				drivers.erase(it);
+			}
 		}
 
 		void TakeAllOff(std::string_view a_why)
@@ -413,6 +508,12 @@ namespace VehicleModels
 		shown.Left(a_playerId);  // the next Frame takes it off
 	}
 
+	bool Sits(std::uint32_t a_playerId)
+	{
+		const auto it = drivers.find(a_playerId);
+		return it != drivers.end() && it->second.Sits();
+	}
+
 	void Frame()
 	{
 		if (exiting) {
@@ -421,6 +522,11 @@ namespace VehicleModels
 		static std::vector<std::uint32_t> players;  // (kept, so a frame with no vehicle allocates nothing)
 		players.clear();
 		shown.Each([](std::uint32_t a_player, std::uint32_t) { players.push_back(a_player); });
+		for (const auto& [player, sitting] : drivers) {  // who left theirs, until they are up
+			if (std::ranges::find(players, player) == players.end()) {
+				players.push_back(player);
+			}
+		}
 		if (players.empty() && vehicles.empty() && parkedNodes.empty() && parkedWorlds.empty()) {
 			return;
 		}
@@ -445,9 +551,12 @@ namespace VehicleModels
 			const auto driver = RemotePlayers::DriverOf(id);
 			const auto view = shown.Now(id, driver.drawn, driver.loading, now);
 			// Driven somewhere our game lacks it is not here; left standing where our game has it, it is, wherever they went.
-			if (view && !(view->driving && driver.placeless) && Show(id, *view, *player, *here, now)) {
+			const bool shows = view && !(view->driving && driver.placeless) && Show(id, *view, driver.figure.get(), *player, *here, now);
+			if (shows) {
 				seen.insert(id);
 			}
+			const auto it = shows ? vehicles.find(id) : vehicles.end();
+			Seat(id, driver, shows && view->driving && it != vehicles.end() && it->second.under, now);
 		}
 		std::erase_if(vehicles, [&](auto& a_entry) {
 			if (seen.contains(a_entry.first)) {
@@ -484,6 +593,7 @@ namespace VehicleModels
 		}
 		DropAll();
 		vehicles.clear();
+		drivers.clear();  // the stand-ins of the world before are gone
 		FreeParked();
 		sender.Loaded();
 	}
@@ -497,6 +607,7 @@ namespace VehicleModels
 		vehicles.clear();
 		FreeParked();
 		kinds.clear();
+		drivers.clear();  // (their stand-ins go with the session too)
 		shown.Clear();
 		sender.Forget();
 	}
@@ -526,7 +637,7 @@ namespace VehicleModels
 			const auto& vehicle = it->second;
 			const auto [all, added] = Bodies(vehicle);
 			const auto& at = vehicle.copy->world.translate;
-			out += std::format(" hung={} solid={} hollow={} bodies={} inWorld={} at=({:.0f},{:.0f},{:.0f})", vehicle.under != nullptr, vehicle.solid.IsSolid(), vehicle.hollow, all, added, at.x, at.y, at.z);
+			out += std::format(" hung={} solid={} hollow={} group={:X} sits={} bodies={} inWorld={} at=({:.0f},{:.0f},{:.0f})", vehicle.under != nullptr, vehicle.solid.IsSolid(), vehicle.hollow, vehicle.group.Has(), Sits(a_player), all, added, at.x, at.y, at.z);
 		});
 		return out;
 	}

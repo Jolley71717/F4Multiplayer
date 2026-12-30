@@ -71,6 +71,7 @@
 #include "game/Rolls.h"
 #include "game/Spawns.h"
 #include "game/Together.h"
+#include "game/VehicleModels.h"
 #include "game/WeaponFire.h"
 
 #include <atomic>
@@ -246,6 +247,7 @@ namespace RemotePlayers
 			std::uint8_t         menu = Protocol::MenuKind::kNone;  // the menu they are in (their status)
 			Clock::time_point    statusAt{};             // when their latest status came (one comes every 2 s while their game runs, a menu open or not)
 			std::optional<VehicleRules::Drawn> vehicleDrawn;  // where their states have them this frame, with the vehicle they drive (DriverOf)
+			bool                                able = false;  // their stand-in could sit in it now (DriverOf)
 			LoadingNotice::Track loading;                // their game is loading (their notice), until a state from after it comes
 			StandInPipboy::Track pipboy;                 // the Pip-Boy raised on their stand-in while they are in theirs
 			DownRules::StandInDown standInDown;         // the stand-in lying down while they are down (Puppets::SetDown)
@@ -4312,7 +4314,7 @@ namespace RemotePlayers
 	Driver DriverOf(std::uint32_t a_id)
 	{
 		const auto it = players.find(a_id);
-		return it != players.end() ? Driver{ .drawn = it->second.vehicleDrawn, .loading = it->second.loading.Now(Clock::now()).has_value(), .placeless = it->second.place.beyond } : Driver{};
+		return it != players.end() ? Driver{ .drawn = it->second.vehicleDrawn, .figure = RE::NiPointer<RE::Actor>{ GetActor(it->second) }, .able = it->second.able, .loading = it->second.loading.Now(Clock::now()).has_value(), .placeless = it->second.place.beyond } : Driver{};
 	}
 
 	std::uint32_t ActorIdOf(std::uint32_t a_id)
@@ -5005,6 +5007,7 @@ namespace RemotePlayers
 				state->z = at->z;
 			}
 			remote.vehicleDrawn.reset();
+			remote.able = false;
 			if (state && state->vehicle) {
 				remote.vehicleDrawn = VehicleRules::Drawn{ .cell = state->cell, .worldspace = state->worldspace, .at = { state->x, state->y, state->z }, .vehicle = state->vehicle };
 			}
@@ -5513,6 +5516,21 @@ namespace RemotePlayers
 
 			// From its set-up on, the climb has it: at the frame's entry point, then wherever the clips take it.
 			if (climbing && remote.climb.phase != StandInClimb::Phase::kWanted && remote.climb.phase != StandInClimb::Phase::kFrame) {
+				continue;
+			}
+
+			// Driving a mod's vehicle: whether it could sit in the one shown here (VehicleModels), and once it does, it goes with that
+			// one, put each frame where the same state puts the vehicle. (VehicleModels::Sits is of the frame before.)
+			const auto& drives = remote.vehicleDrawn;
+			remote.able = actor->Get3D() && Seats::Ready(remote.seatReadySince, actor, playedNow) && !actor->IsDead(false) && !inArmor && !remote.inPowerArmor && !switching && !climbing && !riding &&
+			              !remote.seatHeld && !remote.downed && !DownRules::IsDownState(LifeState(actor)) && !Puppets::FurnitureOf(actor) && !Together::PlaceOf(remote.id);
+			if (drives && drives->vehicle && remote.able && VehicleModels::Sits(remote.id)) {
+				Puppets::SetTarget(actor, Puppets::Motion{
+					.position = spot,
+					.heading = VehicleRules::HeadingOf(drives->vehicle->rotation),
+					.rate = RealTime::PlayerRate(remote.id),
+					.place = true,
+				});
 				continue;
 			}
 

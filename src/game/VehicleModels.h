@@ -21,6 +21,9 @@ namespace VehicleModels
 
 	void OnPlayerLeft(std::uint32_t a_playerId);
 
+	// A friend's stand-in sits in their vehicle here: it goes where the vehicle goes, turned with it, and plays nothing else.
+	[[nodiscard]] bool Sits(std::uint32_t a_playerId);
+
 	// Each frame, after RemotePlayers::Update (which says where the friends are drawn). No copy is moved while a loading screen is up.
 	void Frame();
 

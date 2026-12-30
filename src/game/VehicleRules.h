@@ -5,6 +5,7 @@
 #include "game/ObjectShare.h"
 #include "game/PlacingRules.h"
 #include "game/StandInSeat.h"
+#include "game/TogetherPose.h"
 
 #include <algorithm>
 #include <array>
@@ -14,6 +15,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <utility>
 
 // A mod's vehicle that a player drives, shown to the others. Such a vehicle is furniture the mod moves with the player sitting
 // in it (StandInSeat::Travel), so it is told by what it does, never by a mod's name or ids. What our game says of ours (Sender),
@@ -262,6 +264,107 @@ namespace VehicleRules
 		};
 
 		std::map<std::uint32_t, One> vehicles;
+	};
+
+	// The heading of whoever sits in a vehicle turned so: where its nose points over the ground (its own y axis).
+	[[nodiscard]] inline float HeadingOf(const std::array<float, 3>& a_rotation)
+	{
+		const auto nose = ObjectShare::FromAngles({ a_rotation[0], a_rotation[1], a_rotation[2] })[1];
+		return std::atan2(nose[0], nose[1]);
+	}
+
+	// The driver's stand-in, sitting in the vehicle shown here: an animation of the game's, played on it for as long as they
+	// drive (IdleFile). When it is asked for, and when it ends.
+	class Sitting
+	{
+	public:
+		struct Facts
+		{
+			std::uint32_t figure = 0;       // their stand-in; 0: none
+			bool          drives = false;   // and their vehicle is shown here: without it they would sit in the air
+			bool          able = false;     // it stands ready: no furniture, no power armor, not down, dead or climbing
+			bool          lingers = false;  // it still has a file of ours after a stop
+		};
+
+		enum class Do
+		{
+			kNothing,
+			kPlay,  // then say how it went (Asked)
+			kStop,
+		};
+
+		[[nodiscard]] Do Frame(const Facts& a_facts, Clock::time_point a_now)
+		{
+			if (a_facts.figure != figure) {  // another stand-in: nothing of ours is on it
+				*this = {};
+				figure = a_facts.figure;
+			}
+			if (figure == 0) {
+				return Do::kNothing;
+			}
+			const float now = std::chrono::duration<float>(a_now.time_since_epoch() % 24h).count();
+			if (a_facts.drives && a_facts.able) {
+				if (sits || (askAgain && a_now < *askAgain)) {
+					return Do::kNothing;
+				}
+				stop.Cancel();
+				return Do::kPlay;
+			}
+			askAgain.reset();
+			if (sits) {
+				sits = false;
+				stop.Begin(now);
+				return Do::kStop;
+			}
+			// A file that came in after the stop. Not on one that is in something else by now: it ended ours itself.
+			return a_facts.able && stop.Due(now) && a_facts.lingers ? Do::kStop : Do::kNothing;
+		}
+
+		// What came of kPlay. Refused (it was still getting out of a seat): asked again after ASK_AGAIN.
+		void Asked(bool a_taken, Clock::time_point a_now)
+		{
+			sits = a_taken;
+			askAgain = a_taken ? std::nullopt : std::optional{ a_now + ASK_AGAIN };
+		}
+
+		[[nodiscard]] bool Sits() const { return sits; }
+		// Nothing left to do for it once they don't drive.
+		[[nodiscard]] bool Idle() const { return !sits && !stop.Waiting(); }
+
+		static constexpr auto ASK_AGAIN = 2s;
+
+	private:
+		std::uint32_t                    figure = 0;
+		bool                             sits = false;
+		std::optional<Clock::time_point> askAgain;
+		TogetherPose::StopAgain          stop;
+	};
+
+	// The collision group of a shown vehicle's bodies: two bodies of one group don't touch. The driver's while they drive, so it
+	// doesn't push them about, and its own again once they are out, or they would walk through their own parked car.
+	class Group
+	{
+	public:
+		// The one its bodies were given as they went into the world; 0: unknown, and then it is left alone.
+		void Added(std::uint32_t a_own) { own = has = a_own; }
+		void Removed() { own = has = 0; }
+
+		// The group to set now, or none: a change makes the engine redo the bodies' contacts, so only when it changed. a_driver:
+		// their stand-in's, 0 while that has none (a body of group 0 touches everything, so that is never set).
+		[[nodiscard]] std::optional<std::uint32_t> Next(bool a_driving, std::uint32_t a_driver)
+		{
+			if (own == 0) {
+				return std::nullopt;
+			}
+			const auto want = !a_driving ? own : a_driver != 0 ? a_driver : has;
+			return std::exchange(has, want) != want ? std::optional{ want } : std::nullopt;
+		}
+
+		[[nodiscard]] std::uint32_t Has() const { return has; }
+
+	private:
+		std::uint32_t own = 0;
+		std::uint32_t has = 0;
 	};
 
 	// Whether a shown vehicle is solid: only once nobody is inside its shape, so it never closes around a player. One who ends up

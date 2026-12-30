@@ -574,6 +574,86 @@ TEST("vehicle: whose are shown are those told of and not told gone")
 	CHECK(players[0] != 9);
 }
 
+TEST("vehicle: a driver's stand-in faces where the nose points, uphill and tilted too")
+{
+	constexpr float QUARTER = std::numbers::pi_v<float> / 2;
+	for (const float heading : { -3.0f, -1.2f, 0.0f, 0.7f, 2.9f }) {
+		CHECK(std::abs(HeadingOf({ 0.0f, 0.0f, heading }) - heading) < 1e-4f);
+	}
+	// East is a quarter turn clockwise from north, as a player's own heading is told.
+	const auto nose = ObjectShare::FromAngles({ 0.4f, -0.3f, QUARTER })[1];
+	CHECK(std::abs(std::sin(HeadingOf({ 0.4f, -0.3f, QUARTER })) - nose[0] / std::hypot(nose[0], nose[1])) < 1e-4f);
+	CHECK(nose[0] > 0.8f);
+}
+
+TEST("vehicle: the driver's stand-in sits while they drive one shown here, and gets up as that ends")
+{
+	using Do = Sitting::Do;
+	Sitting    sitting;
+	Time       now{ 1h };
+	const auto frame = [&](bool a_drives, bool a_able, std::uint32_t a_figure = 7, bool a_lingers = false) {
+		return sitting.Frame({ .figure = a_figure, .drives = a_drives, .able = a_able, .lingers = a_lingers }, now);
+	};
+	CHECK(frame(false, true) == Do::kNothing);
+	CHECK(frame(true, false) == Do::kNothing);  // in furniture yet, in power armor, down
+	CHECK(frame(true, true, 0) == Do::kNothing);
+	REQUIRE(frame(true, true) == Do::kPlay);
+	CHECK(!sitting.Sits());
+	sitting.Asked(false, now);  // refused: at a calm pace
+	CHECK(frame(true, true) == Do::kNothing);
+	now += 1999ms;
+	CHECK(frame(true, true) == Do::kNothing);
+	now += 1ms;
+	REQUIRE(frame(true, true) == Do::kPlay);
+	sitting.Asked(true, now);
+	CHECK(sitting.Sits());
+	CHECK(!sitting.Idle());
+	now += 10s;
+	CHECK(frame(true, true) == Do::kNothing);  // once
+	// Another stand-in of theirs begins anew, with no stop for the one that is gone.
+	REQUIRE(frame(true, true, 8) == Do::kPlay);
+	sitting.Asked(true, now);
+	CHECK(frame(true, false, 8) == Do::kStop);  // they go down
+	CHECK(!sitting.Sits());
+	REQUIRE(frame(true, true, 8) == Do::kPlay);
+	sitting.Asked(true, now);
+	REQUIRE(frame(false, true, 8) == Do::kStop);
+	CHECK(frame(false, true, 8, true) == Do::kNothing);  // looked at again a moment later
+	CHECK(!sitting.Idle());
+	now += 300ms;
+	CHECK(frame(false, true, 8, false) == Do::kNothing);
+	now += 300ms;
+	CHECK(frame(false, true, 8, true) == Do::kStop);  // its file came in late
+	for (int i = 0; i < 10; ++i) {
+		now += 300ms;
+		static_cast<void>(frame(false, true, 8));
+	}
+	CHECK(sitting.Idle());
+	now += 1s;
+	CHECK(frame(false, true, 8, true) == Do::kNothing);
+}
+
+TEST("vehicle: its bodies are of the driver's collision group while they drive, and of their own once parked, set only on a change")
+{
+	using Set = std::optional<std::uint32_t>;
+	Group group;
+	CHECK(group.Next(true, 5) == std::nullopt);  // not in the world
+	group.Added(40);
+	CHECK(group.Next(false, 0) == std::nullopt);
+	CHECK(group.Next(true, 0) == std::nullopt);  // no controller yet: never 0
+	CHECK(group.Next(true, 5) == Set{ 5 });
+	CHECK(group.Next(true, 5) == std::nullopt);
+	CHECK(group.Next(true, 0) == std::nullopt);
+	CHECK(group.Has() == 5);
+	CHECK(group.Next(true, 6) == Set{ 6 });  // another stand-in
+	CHECK(group.Next(false, 6) == Set{ 40 });
+	CHECK(group.Next(false, 6) == std::nullopt);
+	group.Removed();
+	CHECK(group.Next(true, 5) == std::nullopt);
+	group.Added(0);  // unknown: it couldn't be put back
+	CHECK(group.Next(true, 5) == std::nullopt);
+}
+
 namespace
 {
 	std::string PluginCodeOf(std::string_view a_file)
@@ -630,4 +710,17 @@ TEST("vehicle: the main menu and a player in no cell take the copies off too, an
 	// Nothing of it is ever a reference: the mod can't find it and no save holds it.
 	CHECK(code.find("PlaceObjectAtMe") == std::string::npos);
 	CHECK(code.find("CreateReference") == std::string::npos);
+}
+
+TEST("vehicle: the world is locked while a collision group is set, and never while bodies go in or out, which lock it themselves")
+{
+	const auto code = PluginCodeOf("src/game/VehicleModels.cpp");
+	REQUIRE(!code.empty());
+	const auto group = Function(code, "void SetGroup(", "\n\t\t}\n");
+	REQUIRE(group.find("SetCollisionGroup(") != std::string::npos);
+	CHECK(group.find("const WorldLock lock{") < group.find("SetCollisionGroup("));
+	CHECK(code.find("SetCollisionGroup(") == code.rfind("SetCollisionGroup("));
+	CHECK(group.find("Objects(") == std::string::npos);
+	CHECK(code.find("WorldLock lock{") == code.rfind("WorldLock lock{"));
+	CHECK(Function(code, "~WorldLock()", "\n\t\t\t}\n").find("unlock(world)") != std::string::npos);
 }
