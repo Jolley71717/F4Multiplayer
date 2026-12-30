@@ -223,11 +223,11 @@ namespace Session
 		// server says it is wrong (net/JoinPassword.h).
 		JoinPassword joinPassword;
 		bool                              removedAfterPoll = false;
-		// A message the game can't miss could not be taken in (PartGuard::Needed): joined again after the poll, for the whole
-		// world. Failing again soon after, the session is left.
+		// A message that matters could not be taken in (PartGuard::LossOf): joined again after the poll, for the whole world, or
+		// the session is left when that didn't help.
 		bool                              rejoinAfterPoll = false;
 		bool                              faultAfterPoll = false;
-		PartGuard::Rejoins                rejoins;
+		PartGuard::Losses                 losses;
 		std::unordered_map<Protocol::MessageType, PartGuard::Watch> messageFailures;
 		Clock::time_point nextHostAttempt{};  // bHost: when Frame may try to start the server again
 		std::string       lastHostError;      // what went wrong the last time (said once, not at every try)
@@ -2021,6 +2021,9 @@ namespace Session
 		void SwitchServer(std::string a_address)
 		{
 			going.reset();
+			rejoinAfterPoll = false;
+			faultAfterPoll = false;
+			losses.NewSession();  // a first loss in the next session is one to join again for
 			client->Disconnect();
 			client->Poll();
 			OnDisconnected();
@@ -2707,16 +2710,21 @@ namespace Session
 				[&](std::string_view a_what, std::uint32_t a_failures) {
 					REX::ERROR("Session: a message of type {} could not be taken in ({} so far): {}", type ? static_cast<int>(*type) : -1, a_failures, a_what);
 				});
-			if (!failed || !type || !PartGuard::Needed(*type) || hostedServer) {
+			if (!failed || !type || hostedServer) {
 				return;  // (our own server shares this game's world: joining it again would bring nothing new)
 			}
 			if (rejoinAfterPoll) {
 				return;  // several of one poll: one joining again has them all
 			}
-			if (rejoins.Again(Clock::now())) {
+			switch (losses.Lost(PartGuard::LossOf(*type), Clock::now())) {
+			case PartGuard::Remedy::kJoinAgain:
 				rejoinAfterPoll = true;
-			} else {
+				break;
+			case PartGuard::Remedy::kLeave:
 				faultAfterPoll = true;
+				break;
+			case PartGuard::Remedy::kNone:
+				break;
 			}
 		}
 
@@ -3545,6 +3553,8 @@ namespace Session
 			Notify(hostedServer ? "session.fault_stopped" : "session.fault_left");
 			if (hostedServer) {
 				Config::Mutable().host = false;  // for this run only: bHost would start it again at once
+				// (Should handing out the shares throw, `going` is set by then: the next time this part is given up on, past
+				// going->by, stops the hosting above.)
 				StopHosting(true);
 				return;
 			}

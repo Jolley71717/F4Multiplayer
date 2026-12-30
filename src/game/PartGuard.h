@@ -85,10 +85,16 @@ namespace PartGuard
 		return false;
 	}
 
-	// The messages a game can't miss one of and still agree with the session: its rules and numbering, and who holds which
-	// items. One of these not taken in is had again by joining again, which sends the whole world. Any other is of the
-	// moment, or said again, and only logged.
-	constexpr bool Needed(Protocol::MessageType a_type)
+	// What losing one message of a type asks for. Joining again sends the session's whole world, so it helps only where that
+	// holds what was lost.
+	enum class Loss
+	{
+		kNothing,    // of the moment, or said again: only logged
+		kJoinAgain,  // stays wrong until the next join: joined again once a session, and gone on without if that didn't help
+		kMustHave,   // the rules, the numbering, or who holds which items: without it the session is left
+	};
+
+	constexpr Loss LossOf(Protocol::MessageType a_type)
 	{
 		using enum Protocol::MessageType;
 		switch (a_type) {
@@ -104,32 +110,61 @@ namespace PartGuard
 		case kStorageEarlier:
 		case kStorageContents:
 		case kStorageCaughtUp:
+		case kStashRefused:  // (what no answer came for goes back to the stash with the next totals: PileStash::NeverNumbered)
 		case kPileMarks:
 		case kPileTotals:
 		case kDropPlaced:
 		case kDropGone:
 		case kDropList:
-			return true;
+			return Loss::kMustHave;
+		// Said once, and all of it told to a joiner. Not worth the session: one piece of a mod's that can't be placed here would
+		// otherwise shut its player out for good.
+		case kQuestStage:
+		case kActorDied:
+		case kActorOwners:
+		case kSpawned:
+		case kWorkshopItem:
+		case kWorkshopItems:
+		case kTakenPieces:
+			return Loss::kJoinAgain;
+		// Left out though said once: kQuestDone (a joiner isn't told it; the quest's stages are) and kQuestReward (given in part
+		// before it failed, it would be given again; the server sends one not had at the next join anyway).
 		default:
-			return false;
+			return Loss::kNothing;
 		}
 	}
 
-	// What a needed message that failed asks for: joining again, or leaving when that did not help.
-	class Rejoins
+	enum class Remedy
+	{
+		kNone,
+		kJoinAgain,
+		kLeave,
+	};
+
+	// What to do about the messages that failed in one session.
+	class Losses
 	{
 	public:
-		static constexpr auto HELPED_AFTER = std::chrono::minutes(2);  // no failure for this long after joining again: it helped
+		static constexpr auto HELPED_AFTER = std::chrono::minutes(2);  // none lost for this long after joining again: it helped
 
-		// True: join again. False: it failed again so soon that joining again would only go round in circles.
-		bool Again(Clock::time_point a_now)
+		Remedy Lost(Loss a_loss, Clock::time_point a_now)
 		{
-			const bool again = !last || a_now - *last >= HELPED_AFTER;
+			if (a_loss == Loss::kNothing) {
+				return Remedy::kNone;
+			}
+			const bool helped = !last || a_now - *last >= HELPED_AFTER;
 			last = a_now;
-			return again;
+			if (a_loss == Loss::kJoinAgain && std::exchange(joinedAgain, true)) {
+				return Remedy::kNone;
+			}
+			joinedAgain = true;
+			return helped ? Remedy::kJoinAgain : a_loss == Loss::kMustHave ? Remedy::kLeave : Remedy::kNone;
 		}
+
+		void NewSession() { *this = {}; }
 
 	private:
 		std::optional<Clock::time_point> last;
+		bool                             joinedAgain = false;
 	};
 }

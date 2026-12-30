@@ -84,22 +84,48 @@ TEST("part guard: one success starts the five seconds again, and a few failures 
 	}
 }
 
-TEST("part guard: a needed message lost is had by joining again, once; failing again at once leaves")
+TEST("part guard: a message the session can't go on without is had by joining again, and failing again soon leaves")
 {
-	PartGuard::Rejoins rejoins;
-	CHECK(rejoins.Again(GUARD_START));
-	CHECK(!rejoins.Again(GUARD_START + 10s));
-	CHECK(!rejoins.Again(GUARD_START + 100s));  // counted from the last failure, not the first
-	CHECK(rejoins.Again(GUARD_START + 100s + PartGuard::Rejoins::HELPED_AFTER));
+	using enum PartGuard::Remedy;
+	PartGuard::Losses losses;
+	const auto        must = PartGuard::Loss::kMustHave;
+	CHECK(losses.Lost(must, GUARD_START) == kJoinAgain);
+	CHECK(losses.Lost(must, GUARD_START + 10s) == kLeave);
+	CHECK(losses.Lost(must, GUARD_START + 100s) == kLeave);  // counted from the last failure, not the first
+	CHECK(losses.Lost(must, GUARD_START + 100s + PartGuard::Losses::HELPED_AFTER) == kJoinAgain);
 }
 
-TEST("part guard: who holds which items is needed, a shot or a line of chat isn't")
+TEST("part guard: a piece that can't be placed joins again once a session, and never ends it")
+{
+	using enum PartGuard::Remedy;
+	PartGuard::Losses losses;
+	const auto        once = PartGuard::Loss::kJoinAgain;
+	CHECK(losses.Lost(PartGuard::Loss::kNothing, GUARD_START) == kNone);
+	CHECK(losses.Lost(once, GUARD_START) == kJoinAgain);
+	CHECK(losses.Lost(once, GUARD_START + 5s) == kNone);
+	CHECK(losses.Lost(once, GUARD_START + 1h) == kNone);
+	losses.NewSession();
+	CHECK(losses.Lost(once, GUARD_START + 1h + 1s) == kJoinAgain);
+}
+
+TEST("part guard: the next session starts afresh")
+{
+	PartGuard::Losses losses;
+	CHECK(losses.Lost(PartGuard::Loss::kMustHave, GUARD_START) == PartGuard::Remedy::kJoinAgain);
+	losses.NewSession();
+	CHECK(losses.Lost(PartGuard::Loss::kMustHave, GUARD_START + 10s) == PartGuard::Remedy::kJoinAgain);
+}
+
+TEST("part guard: what losing a message asks for")
 {
 	using enum Protocol::MessageType;
-	for (const auto type : { kWelcome, kWorldState, kContainerChanged, kStorageContents, kPileTotals, kDropList }) {
-		CHECK(PartGuard::Needed(type));
+	for (const auto type : { kWelcome, kWorldState, kContainerChanged, kStorageContents, kStashRefused, kPileTotals, kDropList }) {
+		CHECK(PartGuard::LossOf(type) == PartGuard::Loss::kMustHave);
 	}
-	for (const auto type : { kShotFired, kPlayerStates, kVoiceRelay, kChat, kPinged }) {
-		CHECK(!PartGuard::Needed(type));
+	for (const auto type : { kQuestStage, kActorDied, kWorkshopItem, kTakenPieces, kSpawned }) {
+		CHECK(PartGuard::LossOf(type) == PartGuard::Loss::kJoinAgain);
+	}
+	for (const auto type : { kShotFired, kPlayerStates, kVoiceRelay, kChat, kPinged, kQuestReward }) {
+		CHECK(PartGuard::LossOf(type) == PartGuard::Loss::kNothing);
 	}
 }

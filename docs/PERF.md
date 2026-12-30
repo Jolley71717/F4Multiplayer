@@ -24,9 +24,10 @@ them, for a closer look. The recording is pure and unit-tested (tests/PerfTests.
 Each part runs under a guard of its own (`src/game/PartGuard.h`): one that throws a C++ exception is logged by its name,
 once a minute at most, and the parts after it still run. So does each message a game receives. A part the session can't
 do without (`kEndsSession` in the list: storage, quests, NPCs...) that fails every time for 5 seconds ends the session in
-that game, the usual way, and the player is told. The others are tried again each frame. A message with the session's rules
-or with who holds which items (`PartGuard::Needed`) that can't be taken in makes a friend's game join again, once, for the
-whole world. A guard doesn't stop an access violation: that still ends the game, and the crash report says where.
+that game, the usual way, and the player is told. The others are tried again each frame. What
+losing a message asks for is in `PartGuard::LossOf`: a friend's game joins again for the whole world, once a session for a
+quest stage, a death or a settlement piece, and leaves if the rules or who holds which items fail again soon after.
+A guard doesn't stop an access violation: that still ends the game, and the crash report says where.
 
 To find a fault: search the log for `failed (` or `could not be taken in`. The part's name is its function in Session.cpp,
 `Do` and the name.
