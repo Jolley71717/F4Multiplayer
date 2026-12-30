@@ -982,6 +982,10 @@ namespace Session
 				break;
 			case MessageType::kReject:
 				if (const auto msg = Protocol::DecodeReject(a_data)) {
+					if (msg->reason == Protocol::REJECT_FAULT) {
+						faultAfterPoll = true;  // left for good, and said so there
+						break;
+					}
 					const auto answer = refusals.OnReject(msg->reason);
 					// Refused for our load order: the list just before it names every plugin that differs, so the HUD says
 					// that (one message) in place of the refusal's text.

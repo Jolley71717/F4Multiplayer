@@ -48,6 +48,27 @@ TEST("server guard: a message about items that fails closes its player's connect
 	CHECK(Answers(f, 3));
 }
 
+TEST("server guard: a player whose items fail at every join is refused after the third, and the others play on")
+{
+	Server::Options options;
+	options.worldStateRefill = 0s;  // (each join takes a world state)
+	Fixture f{ options };
+	JoinAs(f, GUARD_SECOND, "Two", 0x22);
+	for (PeerId peer = 11; peer <= 14; ++peer) {
+		JoinAs(f, peer, "One", 0x11);
+		REQUIRE(f.fake->Settle());  // all of the welcome is sent
+		f.fake->FailSends(MT::kContainerChanged, 1);
+		f.fake->Deliver(peer, Protocol::Encode(Protocol::ContainerChange{ 0x0001A332, 0x0000000F, -1 }, MT::kReportContainer));
+		REQUIRE(f.fake->WaitDisconnected(peer));
+		REQUIRE(f.fake->Settle());
+		const auto refusals = Decoded(f.fake->Take(peer), MT::kReject, [](auto a_data) { return Protocol::DecodeReject(a_data); });
+		CHECK(refusals.size() == (peer == 14 ? 1u : 0u));
+		CHECK((refusals.empty() || refusals.front().reason == Protocol::REJECT_FAULT));
+	}
+	CHECK(f.server.Running());
+	CHECK(Answers(f, GUARD_SECOND));
+}
+
 TEST("server guard: a player whose leaving can't be told to one is gone all the same, and the others hear all of it")
 {
 	constexpr std::uint32_t COMPANION = 0x0001D162;
