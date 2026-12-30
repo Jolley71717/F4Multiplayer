@@ -2387,6 +2387,111 @@ TEST("downed rules: new rules in the same session keep the revive count")
 	CHECK(game.body.essential);
 }
 
+// ---- looking around while down (GitHub #1284) -------------------------------------------------------------
+
+namespace
+{
+	using Look = DownRules::Look;
+
+	bool Near(float a_a, float a_b) { return std::fabs(a_a - a_b) < 0.0005f; }
+
+	bool Near(const Look::Direction& a_a, const Look::Direction& a_b)
+	{
+		return Near(a_a[0], a_b[0]) && Near(a_a[1], a_b[1]) && Near(a_a[2], a_b[2]);
+	}
+
+	// East, 30 degrees down, as the engine's camera begins.
+	constexpr Look::Direction EAST_DOWN{ 0.8660254f, 0.0f, -0.5f };
+}
+
+TEST("downed look: the engine's direction stands until the first look, and the first look goes on from it")
+{
+	Look look;
+	CHECK(!look.Turn(true, 0.0f, 0.0f, 0.05f, EAST_DOWN));
+	CHECK(!look.Looking());
+	REQUIRE(look.Turn(true, 0.001f, 0.0f, 0.05f, EAST_DOWN));
+	CHECK(Near(look.Axes()[1], EAST_DOWN));
+	// kept with no input, whatever the engine shows meanwhile (it turns away from a wall)
+	CHECK(look.Turn(true, 0.0f, 0.0f, 0.05f, { 0.0f, 1.0f, 0.0f }));
+	CHECK(Near(look.Axes()[1], EAST_DOWN));
+	CHECK(look.looks == 1);
+}
+
+TEST("downed look: right turns right, up looks up, and it stops before straight up or down")
+{
+	Look look;
+	const Look::Direction north{ 0.0f, 1.0f, 0.0f };
+	REQUIRE(look.Turn(true, 1.0f, 0.0f, 1.5707964f, north));
+	CHECK(Near(look.Axes()[1], { 1.0f, 0.0f, 0.0f }));  // east
+	look.Turn(true, 0.0f, 1.0f, 0.5f, north);
+	CHECK(look.Axes()[1][2] > 0.0f);
+	look.Turn(true, 0.0f, 1.0f, 50.0f, north);
+	CHECK(Near(look.Pitch(), DownRules::LOOK_UP_MOST));
+	look.Turn(true, 0.0f, -1.0f, 50.0f, north);
+	CHECK(Near(look.Pitch(), DownRules::LOOK_DOWN_MOST));
+	for (int i = 0; i < 1000; ++i) {
+		look.Turn(true, 1.0f, 0.0f, 1.0f, north);
+	}
+	CHECK(std::fabs(look.Yaw()) <= 3.1416f);
+}
+
+TEST("downed look: the axes are a rotation, right by forward by up")
+{
+	Look look;
+	REQUIRE(look.Turn(true, 0.7f, -0.4f, 1.0f, EAST_DOWN));
+	const auto [r, f, u] = look.Axes();
+	const Look::Direction cross{ r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0] };
+	CHECK(Near(cross, u));
+	CHECK(Near(r[0] * f[0] + r[1] * f[1] + r[2] * f[2], 0.0f));
+	CHECK(Near(f[0] * f[0] + f[1] * f[1] + f[2] * f[2], 1.0f));
+	CHECK(u[2] > 0.0f);
+}
+
+TEST("downed look: over once up, and the next down starts from the engine's direction again")
+{
+	Look look;
+	REQUIRE(look.Turn(true, 1.0f, 0.0f, 1.0f, EAST_DOWN));
+	CHECK(!look.Turn(false, 1.0f, 0.0f, 1.0f, EAST_DOWN));
+	CHECK(!look.Looking());
+	CHECK(!look.Turn(true, 0.0f, 0.0f, 1.0f, EAST_DOWN));
+	const Look::Direction north{ 0.0f, 1.0f, 0.0f };
+	REQUIRE(look.Turn(true, 0.0001f, 0.0f, 0.01f, north));
+	CHECK(Near(look.Axes()[1], north));
+	CHECK(look.looks == 2);
+}
+
+TEST("downed look: the camera rises over the player bit by bit, under a ceiling, and anew each down")
+{
+	Look look;
+	REQUIRE(look.Turn(true, 1.0f, 0.0f, 1.0f, EAST_DOWN));
+	const float first = look.Rise(0.02f, std::nullopt);
+	CHECK(first > 0.0f);
+	CHECK(first < DownRules::LOOK_LIFT / 4.0f);
+	for (int i = 0; i < 100; ++i) {
+		look.Rise(0.02f, std::nullopt);
+	}
+	CHECK(look.Rise(0.02f, std::nullopt) == DownRules::LOOK_LIFT);
+	CHECK(Near(look.Rise(0.02f, 50.0f), 50.0f - DownRules::LOOK_LIFT_ROOM));
+	CHECK(look.Rise(0.02f, 5.0f) == 0.0f);
+	CHECK(look.Rise(std::numeric_limits<float>::quiet_NaN(), std::nullopt) == 0.0f);
+	look.Rise(1.0f, std::nullopt);
+	look.Turn(false, 0.0f, 0.0f, 0.0f, {});
+	REQUIRE(look.Turn(true, 1.0f, 0.0f, 1.0f, EAST_DOWN));
+	CHECK(look.Rise(0.0f, std::nullopt) == 0.0f);
+}
+
+TEST("downed look: input that is no number turns nothing")
+{
+	Look        look;
+	const float nan = std::numeric_limits<float>::quiet_NaN();
+	CHECK(!look.Turn(true, nan, 0.0f, 1.0f, EAST_DOWN));
+	CHECK(!look.Turn(true, 1.0f, 0.0f, 1.0f, { nan, 0.0f, 0.0f }));
+	REQUIRE(look.Turn(true, 1.0f, 0.0f, 1.0f, EAST_DOWN));
+	const float yaw = look.Yaw();
+	CHECK(look.Turn(true, 0.0f, nan, 1.0f, EAST_DOWN));
+	CHECK(look.Yaw() == yaw);
+}
+
 // ---- crawling while down (bDownedCrawl) ------------------------------------------------------------------
 
 namespace
