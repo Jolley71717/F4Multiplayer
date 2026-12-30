@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/SavedIds.h"
 
 #include <algorithm>
 #include <array>
@@ -1003,13 +1004,22 @@ namespace FrameLoan
 		if (!ok || at != a_bytes.size()) {
 			return std::nullopt;
 		}
-		// A loan's (a copy, of a base), or the forfeits alone with nothing of a loan.
-		const bool loan = record.copy != 0 && record.base != 0;
+		// A loan's (a copy, of a base, or with items alone left to take: ToOurs), or the forfeits alone with nothing of a loan.
+		const bool loan = record.copy != 0 && (record.base != 0 || !record.tags.empty());
 		const bool forfeitsAlone = record.copy == 0 && record.base == 0 && record.spawnId == 0 && record.owner == 0 && record.tags.empty() && !record.forfeited.empty();
 		if (!loan && !forfeitsAlone) {
 			return std::nullopt;
 		}
 		return record;
+	}
+
+	// The record's bases as this game's IDs. An item whose plugin is gone is left out: the load took it. A frame whose plugin
+	// is gone leaves base 0, no form's: the named items go all the same (ChooseAfterLoad). How many items were left out.
+	inline std::size_t ToOurs(Record& a_record, const SavedIds::ToOurs& a_toOurs)
+	{
+		(void)SavedIds::Take(a_record.base, a_toOurs);
+		const auto take = [&](Tag& a_tag) { return SavedIds::Take(a_tag.base, a_toOurs); };
+		return SavedIds::TakeEach(a_record.tags, take) + SavedIds::TakeEach(a_record.forfeited, take);
 	}
 
 	// What is done after loading a save with a LOAN record. The loan itself is over by then: the server ends it when our

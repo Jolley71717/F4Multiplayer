@@ -5850,6 +5850,9 @@ namespace WorldSync
 		if (!record->bookRead) {
 			REX::WARN("WorldSync: the session record's book of built containers doesn't read; copies of them show what the session puts in from now on, and give nothing to our player as they go");
 		}
+		if (const auto gone = ResyncRecord::ToOurs(*record, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); }); gone != 0) {
+			REX::INFO("WorldSync: {} entries of the session record name a mod that is gone; left out", gone);
+		}
 		const auto waiting = record->waiting.size();
 		const auto pieces = record->book.Pieces();
 		loot.LoadRecord(record->session, record->next, std::move(record->waiting), std::move(record->book));

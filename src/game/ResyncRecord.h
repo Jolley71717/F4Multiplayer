@@ -3,6 +3,7 @@
 #include "Protocol.h"
 #include "game/BuiltHolders.h"
 #include "game/LootSync.h"
+#include "game/SavedIds.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -120,5 +121,16 @@ namespace ResyncRecord
 			record.bookRead = record.book.Load(book);  // (one that doesn't read leaves the book unsure)
 		}
 		return record;
+	}
+
+	// The record's containers and items as this game's IDs, a change with a plugin that is gone left out: it can't go into
+	// this world. A built container's ID is its builder's game's and stays. How many were left out.
+	inline std::size_t ToOurs(Record& a_record, const SavedIds::ToOurs& a_toOurs)
+	{
+		const auto out = SavedIds::TakeEach(a_record.waiting, [&](LootSync::Pending& a_pending) {
+			auto& change = a_pending.change;
+			return (Protocol::IsBuiltHolder(change) || SavedIds::Take(change.container, a_toOurs)) && SavedIds::Take(change.item, a_toOurs);
+		});
+		return out + a_record.book.ToOurs(a_toOurs);
 	}
 }

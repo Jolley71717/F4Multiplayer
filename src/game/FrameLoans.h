@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 #include "game/RemoteEdits.h"
+#include "game/SavedIds.h"
 
 #include <cstdint>
 #include <optional>
@@ -100,7 +101,7 @@ namespace FrameLoans
 	// The co-save's LOAN record (src/main.cpp), in FrameLoan::RECORD_VERSION's layout. Empty: none to write. Read in
 	// a_version's (an older save's too); one not read whole is none.
 	std::vector<std::uint8_t> SaveRecord();
-	void                      LoadRecord(const std::vector<std::uint8_t>& a_bytes, std::uint32_t a_version);
+	void                      LoadRecord(const std::vector<std::uint8_t>& a_bytes, std::uint32_t a_version, const SavedIds::ToOurs& a_toOurs);
 	void                      RevertRecord();
 
 	// A load is about to begin (kPreLoadGame, after Session::OnBeforeSaveOrLoad): the loans of our frames, the gives back

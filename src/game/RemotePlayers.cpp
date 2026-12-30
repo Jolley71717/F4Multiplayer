@@ -4154,9 +4154,10 @@ namespace RemotePlayers
 		return FriendFrame::Encode(keptAtSave);
 	}
 
-	void LoadRecord(const std::vector<std::uint8_t>& a_bytes)
+	void LoadRecord(const std::vector<std::uint8_t>& a_bytes, const SavedIds::ToOurs& a_toOurs)
 	{
 		keptLoaded = FriendFrame::Decode(a_bytes);
+		FriendFrame::ToOurs(keptLoaded, a_toOurs);
 	}
 
 	void RevertRecord()

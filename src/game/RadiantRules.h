@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/SavedIds.h"
 
 #include <algorithm>
 #include <array>
@@ -2275,6 +2276,19 @@ namespace RadiantRules
 			return std::nullopt;
 		}
 		return saved;
+	}
+
+	// The record's quests and targets as this game's IDs. A quest whose plugin is gone is left out, and so is a target:
+	// the quest's alias is empty here too. In TargetsOf's order again, as the IDs' order may have changed. How many quests
+	// were left out.
+	inline std::size_t ToOurs(Saved& a_saved, const SavedIds::ToOurs& a_toOurs)
+	{
+		const auto out = SavedIds::TakeEach(a_saved.shared, [&](Saved::Quest& a_quest) { return SavedIds::Take(a_quest.quest, a_toOurs); });
+		for (auto& quest : a_saved.shared) {
+			SavedIds::TakeEach(quest.targets, [&](Protocol::RadiantFill& a_fill) { return SavedIds::Take(a_fill.form, a_toOurs); });
+			quest.targets = TargetsOf(quest.targets);
+		}
+		return out + SavedIds::TakeEach(a_saved.intros, [&](IntroKept& a_intro) { return SavedIds::Take(a_intro.quest, a_toOurs); });
 	}
 
 	// A quest running in this world, for Book::Restore: its stages done, and its fills (FillsOf), which name its targets.
