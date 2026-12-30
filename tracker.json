@@ -1,7 +1,7 @@
 {
- "release": "0.44.0",
+ "release": "0.45.0",
  "known_issues": [],
- "updated": "2026-12-29T20:47:33+00:00",
+ "updated": "2026-12-30T10:20:18+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -254,6 +254,14 @@
    "pr": 1308
   },
   {
+   "id": "0wo82",
+   "title": "Saves and loads: after a wait, the load's thread takes stand-ins out beside a frame still working",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "0wtb",
    "title": "Leaving a friend's game puts everything in the player's containers into their inventory",
    "kind": "bug",
@@ -397,15 +405,6 @@
    "priority": 3,
    "stage": 0,
    "note": ""
-  },
-  {
-   "id": "1euhi",
-   "title": "ItemPickup.tla: the server delivers to a connection the game has closed (Reaches lacks HelloPending)",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 3,
-   "note": "",
-   "pr": 755
   },
   {
    "id": "1lns7",
@@ -785,14 +784,6 @@
    "note": ""
   },
   {
-   "id": "34t0z",
-   "title": "Shared workshop: taking items out of a settlement workbench leaves two sets, resources duplicated between players (Nexus)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Not a dupe: each game keeps its own workbench pile by design; one shared pile is a planned feature."
-  },
-  {
    "id": "358u",
    "title": "PR 270: a friend's line in the subtitle area stays ~1.5 min after the session ends",
    "kind": "bug",
@@ -911,6 +902,15 @@
    "priority": 2,
    "stage": 7,
    "note": "Fixed in 0.15.1"
+  },
+  {
+   "id": "3ullj",
+   "title": "Rig baseline: a rerun's numbers count (outside PR 1263)",
+   "kind": "chore",
+   "priority": 2,
+   "stage": 2,
+   "note": "",
+   "pr": 1263
   },
   {
    "id": "3vxl6",
@@ -1788,14 +1788,6 @@
    "note": ""
   },
   {
-   "id": "7cq5w",
-   "title": "Fallout: architecture review of everything made so far",
-   "kind": "feature",
-   "priority": 1,
-   "stage": 0,
-   "note": ""
-  },
-  {
    "id": "7cthn",
    "title": "Storage access: mark who may use a container (everyone, chosen friends, only me)",
    "kind": "feature",
@@ -2028,6 +2020,14 @@
    "pr": 1005
   },
   {
+   "id": "8jxg4",
+   "title": "Parked power armor: a friend sees only the suit you left last with its real parts, others look different or are missing",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "8l6hh",
    "title": "Berry Mentats: 'what does mod X touch' (find every plugin's patches and probe them)",
    "kind": "feature",
@@ -2207,6 +2207,14 @@
    "title": "A limb a kill takes off (or a body blown apart) is whole in the other player's game",
    "kind": "bug",
    "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "98kin",
+   "title": "Leaving, loading and saving: nothing catches a part left off the clean-up lists",
+   "kind": "feature",
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -2624,15 +2632,6 @@
    "note": ""
   },
   {
-   "id": "b4t64",
-   "title": "A hit on an NPC could be undone when another player's game took over running it",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.29.4",
-   "pr": 834
-  },
-  {
    "id": "b5ii",
    "title": "After being helped up from going down while sneaking, the sneak key stops working",
    "kind": "bug",
@@ -2791,6 +2790,14 @@
    "pr": 1298
   },
   {
+   "id": "bh8it",
+   "title": "Two very long functions: Session's HandlePacket (868 lines) and QuestSync's SetHere (658)",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "bl1qf",
    "title": "The clinic's doctor scene can start for the host by itself and hold them until the stall guard ends it",
    "kind": "bug",
@@ -2860,6 +2867,14 @@
    "note": ""
   },
   {
+   "id": "bxdkl",
+   "title": "Robot and turret death explosions, gates and script doors are lists of base-game ids",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "by5xl",
    "title": "Automatron: robot companions built at the workbench are invisible to the other players",
    "kind": "bug",
@@ -2897,6 +2912,14 @@
    "id": "c0r5j",
    "title": "America Rising 2: two NPCs' item mods never match their owner's (060199E2, 060199F4)",
    "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "c2zyb",
+   "title": "Engine audit types: F4MPTypes.h doesn't compile with the current CommonLibF4",
+   "kind": "chore",
    "priority": 3,
    "stage": 0,
    "note": ""
@@ -3233,6 +3256,14 @@
    "id": "d1ugl",
    "title": "Danse's power armor is broken off on one screen and whole on his owner's",
    "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "d2e3x",
+   "title": "WorkshopSync.cpp: split into parts",
+   "kind": "feature",
    "priority": 2,
    "stage": 0,
    "note": ""
@@ -3900,6 +3931,14 @@
    "pr": 643
   },
   {
+   "id": "fp8w3",
+   "title": "Saves: each of our 18 save records is wired by hand in four places",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "ftrh3",
    "title": "Robot companions: a name given at the robot workbench isn't shown to friends",
    "kind": "bug",
@@ -3966,6 +4005,15 @@
    "stage": 7,
    "note": "Shipped in 0.16.0",
    "pr": 337
+  },
+  {
+   "id": "fzk3l",
+   "title": "Look around while downed (outside PR 1401)",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 2,
+   "note": "",
+   "pr": 1401
   },
   {
    "id": "g1gdr",
@@ -4135,6 +4183,14 @@
    "priority": 2,
    "stage": 7,
    "note": "Out in 0.34.0"
+  },
+  {
+   "id": "gpyl4",
+   "title": "Crawling while downed probably does nothing",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "gr8ma",
@@ -5008,6 +5064,14 @@
    "note": ""
   },
   {
+   "id": "k949c",
+   "title": "Small repeats: the same 'loaded long enough' check in three places, and old pull requests of ours",
+   "kind": "feature",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "kaqru",
    "title": "Disabling an NPC the host's game spawned doesn't disable the joiner's copy",
    "kind": "bug",
@@ -5762,15 +5826,6 @@
    "note": "Planned for 1.0"
   },
   {
-   "id": "n0r44",
-   "title": "Stand-in glides ~2 s in its sneak idle after a friend holsters mid sneak-walk; HolsterWatch takes the idle's fidget for a stride",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.28.1",
-   "pr": 786
-  },
-  {
    "id": "n22z",
    "title": "Wiring to a friend's workshop copy damaged the power grid",
    "kind": "bug",
@@ -5797,6 +5852,15 @@
    "priority": 3,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "n3box",
+   "title": "Host can't save: every save refused after about an hour, the friend saves fine (Nexus, 0.42.1)",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 5,
+   "note": "",
+   "pr": 1405
   },
   {
    "id": "n68ds",
@@ -6384,6 +6448,14 @@
    "stage": 7,
    "note": "Shipped in 0.30.1",
    "pr": 1007
+  },
+  {
+   "id": "pz60n",
+   "title": "Thread checks are uneven: QuestSync, RemotePlayers, Party and Drops have no main-thread assert",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "pzcbf",
@@ -7049,6 +7121,14 @@
    "pr": 509
   },
   {
+   "id": "sok45",
+   "title": "Server: Server::Run is one function of 9,090 lines with some 230 lambdas",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "sokb",
    "title": "Ride the same vertibird together (shared seats, flight path, door gun)",
    "kind": "feature",
@@ -7099,6 +7179,14 @@
    "stage": 7,
    "note": "Shipped in 0.32.0",
    "pr": 918
+  },
+  {
+   "id": "styvg",
+   "title": "'A friend can help you up' may never show while downed",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "su1z5",
@@ -7163,6 +7251,15 @@
    "priority": 4,
    "stage": 0,
    "note": ""
+  },
+  {
+   "id": "t37v6",
+   "title": "Saves: shared storage, lent power armor and radiant records keep form ids that a changed mod list makes wrong",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 7,
+   "note": "Out in 0.45.0",
+   "pr": 1404
   },
   {
    "id": "t4kwg",
@@ -7530,9 +7627,9 @@
    "title": "Shared storage: merge everyone's containers into one pile, count each player's share, on by default, live switch",
    "kind": "feature",
    "priority": 2,
-   "stage": 5,
-   "note": "The one pile is out in 0.44.0. On by default is still to do.",
-   "pr": 1386
+   "stage": 7,
+   "note": "Out in 0.45.0",
+   "pr": 1400
   },
   {
    "id": "uzzn6",
@@ -7629,15 +7726,6 @@
    "priority": 2,
    "stage": 1,
    "note": "Crash is in the game's NVIDIA weapon debris, with no co-op session running"
-  },
-  {
-   "id": "vfvud",
-   "title": "LooksMenu Compendium makeup doesn't show on a friend's character (GitHub #751)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.30.1",
-   "pr": 1020
   },
   {
    "id": "vg0bo",
@@ -8036,6 +8124,14 @@
    "pr": 965
   },
   {
+   "id": "wvmdn",
+   "title": "One failing part stops everything after it: the frame has one error guard, and the server thread has none",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "wxfud",
    "title": "A friend's character can play its own falling animation while standing on an edge",
    "kind": "bug",
@@ -8134,6 +8230,14 @@
    "priority": 2,
    "stage": 0,
    "note": "Filed from live play on 0.30.0"
+  },
+  {
+   "id": "xje8x",
+   "title": "Engine IDs: the every-version check fails for 1.10.980 and 1.10.984",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "xl3ab",
@@ -8498,6 +8602,14 @@
    "pr": 690
   },
   {
+   "id": "z05hz",
+   "title": "103 parts of the plugin include each other in one loop",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "z05k5",
    "title": "Settlers sleeping in assigned beds jitter half standing and clip through the bed in the joiner's game (GH #815)",
    "kind": "bug",
@@ -8675,6 +8787,15 @@
    "note": "Queued again: not being worked on now"
   },
   {
+   "id": "zn7rk",
+   "title": "Old Guns: Radio Freedom's transmitter never comes on, quest stuck for both players",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 7,
+   "note": "Out in 0.45.0",
+   "pr": 1403
+  },
+  {
    "id": "zqpe5",
    "title": "28 RULES rows only questscan has: check each one, left out on purpose or missing",
    "kind": "feature",
@@ -8700,6 +8821,15 @@
    "stage": 7,
    "note": "Reproduced on the rig; fix in progress",
    "pr": 760
+  },
+  {
+   "id": "zsp1y",
+   "title": "Prydwen's arrival after Kellogg is seen only by the player who uses the Fort Hagen roof terminal",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 5,
+   "note": "Merged. Goes out with the next release.",
+   "pr": 1409
   },
   {
    "id": "zt8a",
