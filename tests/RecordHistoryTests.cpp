@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -36,19 +37,18 @@ namespace
 		return added.drop->dropId;
 	}
 
-	// The key a load gives the world: a_saved 0, the save has none.
-	std::uint64_t KeyOf(std::uint64_t a_saved)
+	using State = RecordHistory::State;
+	constexpr std::uint64_t ANNA = RecordHistory::Who("Anna");
+
+	State Made(std::int64_t a_time, double a_days, std::uint8_t a_value, std::uint64_t a_who = ANNA)
 	{
-		CharacterBinding::World world;
-		world.Revert();
-		if (a_saved != 0) {
-			std::vector<std::uint8_t> bytes(sizeof(a_saved));
-			std::memcpy(bytes.data(), &a_saved, sizeof(a_saved));
-			world.Loaded(bytes);
-		}
-		CHECK(world.HasSaved() == (a_saved != 0));
-		world.Started(false, CHARACTER, 99);
-		return world.Key(7);
+		return { a_time, a_who, a_days, { "Fallout4.esm" }, { { 'DROP', 1, { a_value, a_value } } } };
+	}
+
+	std::uint8_t Value(const State* a_state)
+	{
+		REQUIRE(a_state);
+		return a_state->records.front().bytes.front();
 	}
 
 	Protocol::DropRecord ForServer(DropBook::Record a_record, std::uint64_t a_key)
@@ -58,90 +58,118 @@ namespace
 		out.character = a_key;
 		return out;
 	}
-
-	std::vector<std::uint8_t> Bytes(std::uint8_t a_value) { return { a_value, a_value }; }
 }
 
 TEST("record history: a save made with the mod switched off loses nothing the player gave and doubles nothing they took")
 {
-	const auto key = KeyOf(0);
-	REQUIRE(KeyOf(key) == key);  // the same world with the mod's record and without
-	for (const bool kept : { false, true }) {
-		DropStore store;
-		store.SetCharacter(ALICE, key);
-		const auto given = Laid(store, ALICE, Gun(11));
-		const auto bobs = Laid(store, BOB, Gun(21));
-		REQUIRE(store.Take(ALICE, bobs));
+	for (const bool fresh : { false, true }) {      // a character begun with the mod, and one from before it
+		for (const bool kept : { false, true }) {
+			CharacterBinding::World world;
+			world.Started(fresh, CHARACTER, 99);
+			const auto key = world.Key(7);
+			DropStore  store;
+			store.SetCharacter(ALICE, key);
+			const auto given = Laid(store, ALICE, Gun(11));
+			const auto bobs = Laid(store, BOB, Gun(21));
+			REQUIRE(store.Take(ALICE, bobs));
 
-		DropBook::Record record;
-		record.Bind(SESSION);
-		record.Made(11);
-		record.Took(bobs);
-		RecordHistory history;
-		REQUIRE(history.Note(1000, record.Save()));
+			DropBook::Record record;
+			record.Bind(SESSION);
+			record.Made(11);
+			record.Took(bobs);
+			RecordHistory history;
+			REQUIRE(history.Note({ 1000, ANNA, 5.5, {}, { { 'DROP', 1, record.Save() }, { 'CHAR', 1, world.Save(7) } } }));
 
-		// Played on without the mod, saved at 5000, and the mod is back.
-		DropBook::Record loaded;
-		CHECK(loaded.Bare());
-		if (kept) {
-			const auto file = RecordHistory::Load(history.Save());
-			REQUIRE(file);
-			const auto bytes = file->At(5000);
-			REQUIRE(bytes);
-			auto was = DropBook::Record::Load(*bytes);
-			REQUIRE(was);
-			CHECK(!was->Bare());
-			loaded.Replace(std::move(*was));
+			// Played on without the mod, saved at 5000, and the mod is back: F4SE reverts, and has nothing to read.
+			DropBook::Record loaded;
+			world.Revert();
+			if (kept) {
+				const auto file = RecordHistory::Load(history.Save());
+				REQUIRE(file);
+				const auto state = file->For(5000, ANNA, 5.9);
+				REQUIRE(state);
+				auto was = DropBook::Record::Load(state->records[0].bytes);
+				REQUIRE(was);
+				loaded.Replace(std::move(*was));
+				world.Loaded(state->records[1].bytes);
+			}
+			world.Started(false, CHARACTER, 1234);
+			CHECK((world.Key(7) == key) == (kept || !fresh));
+			const auto out = store.Reconcile(ALICE, ForServer(loaded, world.Key(7)), SESSION);
+			// Without what was kept, a character from before the mod: the gift leaves the session and what she took lies there again.
+			const bool wrong = !kept && !fresh;
+			CHECK(out.withdrawn.size() == (wrong ? 1u : 0u));
+			CHECK(out.returned.size() == (wrong ? 1u : 0u));
+			CHECK((store.Find(given) != nullptr) == !wrong);
+			CHECK((store.TakerOf(bobs) == ALICE) == !wrong);
 		}
-		const auto out = store.Reconcile(ALICE, ForServer(loaded, KeyOf(0)), SESSION);
-		// Without what was kept: the gift is gone from the session and what she took lies there again.
-		CHECK(out.withdrawn.size() == (kept ? 0u : 1u));
-		CHECK(out.returned.size() == (kept ? 0u : 1u));
-		CHECK((store.Find(given) != nullptr) == kept);
-		CHECK((store.TakerOf(bobs) == ALICE) == kept);
 	}
 }
 
-TEST("record history: a save is what the one before it held, and one from before them all holds nothing")
+TEST("record history: a save has what the last one before it had, and one from before them all nothing")
 {
 	RecordHistory history;
-	CHECK(history.At(5000) == nullptr);
-	CHECK(history.Note(1000, Bytes(1)));
-	CHECK(!history.Note(1500, Bytes(1)));  // nothing new
-	CHECK(history.Note(2000, Bytes(2)));
-	CHECK(history.Note(3000, Bytes(1)));  // an older save loaded and played on
-	CHECK(history.At(1000 - RecordHistory::NEAR - 1) == nullptr);
-	REQUIRE(history.At(1000 - RecordHistory::NEAR));  // its own save's file, written a little before
-	CHECK(*history.At(1500) == Bytes(1));
-	CHECK(*history.At(2500) == Bytes(2));
-	CHECK(*history.At(9000) == Bytes(1));
-	// The clock was set back: what was said last holds from then on.
-	CHECK(history.Note(1500, Bytes(4)));
-	CHECK(history.Size() == 2);
-	CHECK(*history.At(9000) == Bytes(4));
+	CHECK(history.For(5000, ANNA, 9) == nullptr);
+	CHECK(history.Note(Made(1000, 1, 1)));
+	CHECK(!history.Note(Made(1500, 2, 1)));  // nothing new
+	CHECK(history.Note(Made(2000, 3, 2)));
+	CHECK(history.For(1000 - RecordHistory::NEAR_BY - 1, ANNA, 9) == nullptr);
+	CHECK(Value(history.For(1000 - RecordHistory::NEAR_BY, ANNA, 9)) == 1);  // its own save's file, written a little before
+	CHECK(Value(history.For(1900, ANNA, 9)) == 1);
+	CHECK(Value(history.For(9000, ANNA, 9)) == 2);
+	// Another player's save under the same ID (a new game not named yet).
+	CHECK(history.For(9000, RecordHistory::Who("Bert"), 9) == nullptr);
+}
+
+TEST("record history: an older save looked at again is not the last one, and one played on without the mod is no later world's")
+{
+	RecordHistory history;
+	CHECK(history.Note(Made(1000, 1, 1)));
+	CHECK(history.Note(Made(2000, 3, 2)));
+	// The older save is loaded at 3000 and nothing is saved: it goes in at its own time.
+	CHECK(!history.Note(Made(1000, 1, 1)));
+	CHECK(!history.Note(Made(998, 1, 1)));
+	CHECK(Value(history.For(4000, ANNA, 3)) == 2);
+	// The older save played on for a day without the mod: the second one's world was further on by then.
+	CHECK(Value(history.For(4000, ANNA, 2)) == 1);
+	CHECK(history.For(4000, ANNA, 0.5) == nullptr);
+	// A save the history doesn't know yet, loaded late, goes in between.
+	CHECK(history.Note(Made(1500, 2, 3)));
+	CHECK(Value(history.For(1600, ANNA, 9)) == 3);
+	CHECK(Value(history.For(4000, ANNA, 9)) == 2);
+	// The same said again of a world less far on is kept: it is what holds for that one.
+	CHECK(history.Note(Made(5000, 0.7, 2)));
+	CHECK(Value(history.For(6000, ANNA, 0.8)) == 2);
 }
 
 TEST("record history: the file comes back whole, and a damaged one tells nothing")
 {
 	RecordHistory history;
-	for (std::uint8_t i = 0; i < 40; ++i) {
-		CHECK(history.Note(1000 + 100 * i, Bytes(i)));
+	for (std::uint8_t i = 0; i < 80; ++i) {
+		CHECK(history.Note(Made(1000 + 100 * i, i, i)));
 	}
 	CHECK(history.Size() == RecordHistory::MAX_STATES);
 	const auto text = history.Save();
 	const auto back = RecordHistory::Load(text);
 	REQUIRE(back);
 	CHECK(back->Size() == RecordHistory::MAX_STATES);
-	CHECK(*back->At(9000) == Bytes(39));
+	CHECK(Value(back->For(90000, ANNA, 90)) == 79);
+	CHECK(back->For(90000, ANNA, 90)->plugins == std::vector<std::string>{ "Fallout4.esm" });
 	CHECK(back->Save() == text);
 	CHECK(!RecordHistory::Load(""));
 	CHECK(!RecordHistory::Load(text + "x"));
 	for (std::size_t i = 0; i < text.size(); ++i) {
 		CHECK(!RecordHistory::Load(std::string_view{ text }.substr(0, i)));
 	}
+	// Every byte damaged in turn: read or not, never past its end.
+	for (std::size_t i = 0; i < 400; ++i) {
+		auto broken = text;
+		broken[i] = static_cast<char>(0xFF);
+		(void)RecordHistory::Load(broken);
+	}
 	RecordHistory big;
-	CHECK(!big.Note(1, std::vector<std::uint8_t>(RecordHistory::MAX_BYTES + 1)));
-	CHECK(big.Note(1, std::vector<std::uint8_t>(RecordHistory::MAX_BYTES)));
-	CHECK(big.Note(2, Bytes(1)));
-	CHECK(big.Size() == 1);
+	CHECK(big.Note(Made(1, 1, 1)));
+	CHECK(big.Note({ 2, ANNA, 1, {}, { { 'CONT', 1, std::vector<std::uint8_t>(RecordHistory::MAX_BYTES + 1) } } }));
+	CHECK(big.Size() == 1);  // the last one is kept whatever its length
+	CHECK(big.For(3, ANNA, 1)->records.front().type == 'CONT');
 }

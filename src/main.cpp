@@ -72,6 +72,7 @@
 #include "Startup.h"
 #include "Runtime.h"
 #include "game/SaveGuard.h"
+#include "game/SaveHistory.h"
 #include "game/SettlementAttacks.h"
 #include "game/SettlementGoals.h"
 #include "game/Sneaking.h"
@@ -365,31 +366,62 @@ namespace
 	constexpr std::uint32_t REWARD_VERSION = 1;
 	constexpr std::uint32_t REWARD_MAX_LENGTH = static_cast<std::uint32_t>(RewardBook::Receiver::MAX_RECORD);
 
+	constexpr std::uint32_t POINT_RECORD = 'CONT';  // WorldSync::SaveResyncPoint
+	constexpr std::uint32_t SHARED_MAX_LENGTH = 64u << 20;
+
+	// A record of the items shared between players: written into the co-save, and kept for a save made without the mod (SaveHistory).
+	void WriteShared(const F4SE::SerializationInterface* a_intfc, std::uint32_t a_type, std::uint32_t a_version, std::span<const std::uint8_t> a_bytes)
+	{
+		if (a_bytes.empty()) {
+			return;
+		}
+		SaveHistory::Holds(a_type, a_version, a_bytes);
+		if (!a_intfc->OpenRecord(a_type, a_version) || !a_intfc->WriteRecordData(a_bytes.data(), static_cast<std::uint32_t>(a_bytes.size()))) {
+			REX::ERROR("Save: failed to write one of the records of the shared items");
+		}
+	}
+
+	// ... and read back, from the co-save or from what was kept. False: not one of them.
+	bool ReadShared(std::uint32_t a_type, std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const SaveHistory::ToOurs& a_toOurs)
+	{
+		if (a_type == POINT_RECORD) {
+			WorldSync::LoadResyncPoint(a_version, a_bytes, a_toOurs);
+		} else if (a_type == DROP_RECORD && a_version == DROP_VERSION && a_bytes.size() <= DROP_MAX_LENGTH) {
+			Drops::LoadRecord(a_bytes);
+		} else if (a_type == WORLD_RECORD && a_version == WORLD_VERSION && a_bytes.size() == WORLD_LENGTH) {
+			Drops::LoadWorld(a_bytes);
+		} else if (a_type == STORAGE_RECORD && a_version >= StorageRecord::VERSION_2 && a_version <= StorageRecord::VERSION_4 && a_bytes.size() <= STORAGE_MAX_LENGTH) {
+			Storage::LoadRecord(a_version, a_bytes, a_toOurs);
+		} else if (a_type == STASH_RECORD && a_version >= StashWorld::VERSION_1 && a_version <= StashWorld::VERSION && a_bytes.size() <= STASH_MAX_LENGTH) {
+			Storage::LoadWorldRecord(a_version, a_bytes, a_toOurs);
+		} else if (a_type == REWARD_RECORD && a_version == REWARD_VERSION && a_bytes.size() <= REWARD_MAX_LENGTH) {
+			QuestRewards::LoadRecord(a_bytes);
+		} else {
+			return false;
+		}
+		return true;
+	}
+
 	void OnGameSaved(const F4SE::SerializationInterface* a_intfc)
 	{
+		SaveHistory::Begin();
 		// The frame copies this save keeps with the companions in them (RemotePlayers::BeforeSave): waited on again after loading it.
 		if (const auto kept = RemotePlayers::SaveRecord(); !kept.empty() && a_intfc->OpenRecord(KEPT_RECORD, KEPT_VERSION)) {
 			a_intfc->WriteRecordData(kept.data(), static_cast<std::uint32_t>(kept.size()));
 		}
-		WorldSync::SaveResyncPoint(a_intfc);
+		const auto point = WorldSync::SaveResyncPoint();
+		WriteShared(a_intfc, POINT_RECORD, point.version, point.bytes);
 		// What our world holds of the items given between players (Drops): read back with the save.
-		if (const auto drops = Drops::SaveRecord(); !drops.empty() && a_intfc->OpenRecord(DROP_RECORD, DROP_VERSION)) {
-			a_intfc->WriteRecordData(drops.data(), static_cast<std::uint32_t>(drops.size()));
-		}
-		if (const auto world = Drops::SaveWorld(); a_intfc->OpenRecord(WORLD_RECORD, WORLD_VERSION)) {
-			a_intfc->WriteRecordData(world.data(), static_cast<std::uint32_t>(world.size()));
-		}
+		WriteShared(a_intfc, DROP_RECORD, DROP_VERSION, Drops::SaveRecord());
+		WriteShared(a_intfc, WORLD_RECORD, WORLD_VERSION, Drops::SaveWorld());
 		// The radiant runs our world shared in its session and those finished here (RadiantSync): read back with the save.
 		if (const auto radiants = RadiantSync::SaveRecord(); !radiants.empty() && a_intfc->OpenRecord(RADIANT_RECORD, RADIANT_VERSION)) {
 			a_intfc->WriteRecordData(radiants.data(), static_cast<std::uint32_t>(radiants.size()));
 		}
 		// Our moves at a friend's shared storage still unanswered, and those numbered our world lacks (Storage): settled after a load.
-		if (const auto storage = Storage::SaveRecord(); !storage.bytes.empty() && a_intfc->OpenRecord(STORAGE_RECORD, storage.version)) {
-			a_intfc->WriteRecordData(storage.bytes.data(), static_cast<std::uint32_t>(storage.bytes.size()));
-		}
-		if (const auto stash = Storage::SaveWorldRecord(); !stash.empty() && a_intfc->OpenRecord(STASH_RECORD, StashWorld::VERSION)) {
-			a_intfc->WriteRecordData(stash.data(), static_cast<std::uint32_t>(stash.size()));
-		}
+		const auto storage = Storage::SaveRecord();
+		WriteShared(a_intfc, STORAGE_RECORD, storage.version, storage.bytes);
+		WriteShared(a_intfc, STASH_RECORD, StashWorld::VERSION, Storage::SaveWorldRecord());
 		// The frame our player wears on loan from a friend (FrameLoans): sent out of it, and it goes, after this save's load.
 		if (const auto loan = FrameLoans::SaveRecord(); !loan.empty() && a_intfc->OpenRecord(LOAN_RECORD, LOAN_VERSION)) {
 			a_intfc->WriteRecordData(loan.data(), static_cast<std::uint32_t>(loan.size()));
@@ -417,9 +449,7 @@ namespace
 			a_intfc->WriteRecordData(vendors.data(), static_cast<std::uint32_t>(vendors.size()));
 		}
 		// The friends' rewards our game judged (QuestRewards): a game restarted with this save knows them when they are sent again.
-		if (const auto rewards = QuestRewards::SaveRecord(); !rewards.empty() && a_intfc->OpenRecord(REWARD_RECORD, REWARD_VERSION)) {
-			a_intfc->WriteRecordData(rewards.data(), static_cast<std::uint32_t>(rewards.size()));
-		}
+		WriteShared(a_intfc, REWARD_RECORD, REWARD_VERSION, QuestRewards::SaveRecord());
 		// The scripts of friends' stages this save keeps running with their calls on our player left out (StoryNatives): so they stay.
 		if (const auto story = StoryNatives::SaveRecord(); !story.empty() && a_intfc->OpenRecord(STORY_RECORD, STORY_VERSION)) {
 			a_intfc->WriteRecordData(story.data(), static_cast<std::uint32_t>(story.size()));
@@ -439,25 +469,24 @@ namespace
 		if (const auto weather = WorldClock::SaveRecord(); !weather.empty() && a_intfc->OpenRecord(WEATHER_RECORD, WEATHER_VERSION)) {
 			a_intfc->WriteRecordData(weather.data(), static_cast<std::uint32_t>(weather.size()));
 		}
+		SaveHistory::Saved();
 	}
 
 	void OnGameLoaded(const F4SE::SerializationInterface* a_intfc)
 	{
+		const SaveHistory::ToOurs toOurs = [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); };
 		std::uint32_t type = 0;
 		std::uint32_t version = 0;
 		std::uint32_t length = 0;
 		while (a_intfc->GetNextRecordInfo(type, version, length)) {
-			if (type == 'CONT') {
-				WorldSync::LoadResyncPoint(a_intfc, version, length);
-			} else if (type == DROP_RECORD && version == DROP_VERSION && length <= DROP_MAX_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					Drops::LoadRecord(bytes);
+			if (type == POINT_RECORD || type == DROP_RECORD || type == WORLD_RECORD || type == STORAGE_RECORD || type == STASH_RECORD || type == REWARD_RECORD) {
+				std::vector<std::uint8_t> bytes(length <= SHARED_MAX_LENGTH ? length : 0);
+				bytes.resize(bytes.empty() ? 0 : a_intfc->ReadRecordData(bytes.data(), length));
+				if (bytes.size() != length) {
+					bytes.clear();  // read as an unreadable one
 				}
-			} else if (type == WORLD_RECORD && version == WORLD_VERSION && length == WORLD_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					Drops::LoadWorld(bytes);
+				if (ReadShared(type, version, bytes, toOurs)) {
+					SaveHistory::Holds(type, version, bytes);
 				}
 			} else if (type == KEPT_RECORD && version == KEPT_VERSION && length <= KEPT_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
@@ -468,16 +497,6 @@ namespace
 				std::vector<std::uint8_t> bytes(length);
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
 					RadiantSync::LoadRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
-				}
-			} else if (type == STORAGE_RECORD && version >= StorageRecord::VERSION_2 && version <= StorageRecord::VERSION_4 && length <= STORAGE_MAX_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					Storage::LoadRecord(version, bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
-				}
-			} else if (type == STASH_RECORD && version >= StashWorld::VERSION_1 && version <= StashWorld::VERSION && length <= STASH_MAX_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					Storage::LoadWorldRecord(version, bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
 				}
 			} else if (type == LOAN_RECORD && version >= 1 && version <= LOAN_VERSION && length <= LOAN_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
@@ -509,11 +528,6 @@ namespace
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
 					Rolls::LoadVendorRecord(bytes, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); });
 				}
-			} else if (type == REWARD_RECORD && version == REWARD_VERSION && length <= REWARD_MAX_LENGTH) {
-				std::vector<std::uint8_t> bytes(length);
-				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
-					QuestRewards::LoadRecord(bytes);
-				}
 			} else if (type == STORY_RECORD && version == STORY_VERSION && length <= STORY_MAX_LENGTH) {
 				std::vector<std::uint8_t> bytes(length);
 				if (a_intfc->ReadRecordData(bytes.data(), length) == length) {
@@ -541,10 +555,12 @@ namespace
 				}
 			}
 		}
+		SaveHistory::Read(toOurs);
 	}
 
 	void OnRevert(const F4SE::SerializationInterface*)
 	{
+		SaveHistory::Begin();
 		WorldSync::RevertResyncPoint();
 		Drops::RevertRecord();
 		RadiantSync::RevertRecord();
@@ -722,7 +738,7 @@ namespace
 		case F4SE::MessagingInterface::kPreLoadGame:
 			// Which save is loaded (a death loads the newest one): the line a report of "an old save" is read by.
 			AutoSave::OnPreLoad(MessageText(a_msg));
-			Drops::OnBeforeLoad(MessageText(a_msg));
+			SaveHistory::OnBeforeLoad(MessageText(a_msg));
 			BeginSaveOrLoad(HangWatch::Phase::kLoad);  // the HUD holds from here too: it is torn down before the loading screen's event comes
 			// Guarded like the save's below: an exception must not leave the message handler and crash the game in the middle
 			// of the load; each step is caught on its own, so one that fails does not stop the others.
@@ -868,6 +884,7 @@ namespace
 					if (gameDataReady) {
 						if (loaded) {
 							SaveGuard::AfterLoad();
+							SaveHistory::AfterLoad([](const RecordHistory::Record& a_record, const SaveHistory::ToOurs& a_toOurs) { ReadShared(a_record.type, a_record.version, a_record.bytes, a_toOurs); });
 						} else {
 							SaveGuard::NewGame();
 						}

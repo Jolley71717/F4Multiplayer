@@ -5847,41 +5847,32 @@ namespace WorldSync
 		outgoing.clear();
 	}
 
-	void SaveResyncPoint(const F4SE::SerializationInterface* a_intfc)
+	SavedPoint SaveResyncPoint()
 	{
 		const auto point = loot.Point();
 		// With no session, still written while our copies of built containers hold the session's loot (BuiltHolders::Book):
 		// a save made after a session keeps them, and their share must be known when they go.
 		if (point.sessionId == 0 && loot.Built().Empty()) {
-			return;
+			return {};
 		}
 		// Version 1 while nothing in it needs 2 (ResyncRecord.h): a save from this build still loads in one from before.
 		const auto version = ResyncRecord::VersionFor(loot.Waiting(), loot.Built());
-		const auto bytes = ResyncRecord::Encode(point, loot.Waiting(), loot.Built(), version);
-		if (!a_intfc->OpenRecord(RESYNC_RECORD, version) || !a_intfc->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
-			REX::ERROR("WorldSync: failed to save the session record");
-		}
+		return { version, ResyncRecord::Encode(point, loot.Waiting(), loot.Built(), version) };
 	}
 
-	void LoadResyncPoint(const F4SE::SerializationInterface* a_intfc, std::uint32_t a_version, std::uint32_t a_length)
+	void LoadResyncPoint(std::uint32_t a_version, std::span<const std::uint8_t> a_bytes, const std::function<std::optional<std::uint32_t>(std::uint32_t)>& a_toOurs)
 	{
 		RevertResyncPoint();
-		std::optional<ResyncRecord::Record> record;
-		if (a_length <= RESYNC_MAX_LENGTH) {
-			std::vector<std::uint8_t> bytes(a_length);
-			if (a_intfc->ReadRecordData(bytes.data(), a_length) == a_length) {
-				record = ResyncRecord::Decode(a_version, bytes);
-			}
-		}
+		auto record = a_bytes.size() <= RESYNC_MAX_LENGTH ? ResyncRecord::Decode(a_version, a_bytes) : std::nullopt;
 		if (!record) {
-			REX::WARN("WorldSync: ignoring an unreadable session record (version {}, {} bytes)", a_version, a_length);
+			REX::WARN("WorldSync: ignoring an unreadable session record (version {}, {} bytes)", a_version, a_bytes.size());
 			loot.BuiltUnsure();  // our copies of built containers may hold the session's loot: none of it is our player's
 			return;
 		}
 		if (!record->bookRead) {
 			REX::WARN("WorldSync: the session record's book of built containers doesn't read; copies of them show what the session puts in from now on, and give nothing to our player as they go");
 		}
-		if (const auto gone = ResyncRecord::ToOurs(*record, [&](std::uint32_t a_id) { return a_intfc->ResolveFormID(a_id); }); gone != 0) {
+		if (const auto gone = ResyncRecord::ToOurs(*record, a_toOurs); gone != 0) {
 			REX::INFO("WorldSync: {} entries of the session record name a mod that is gone; left out", gone);
 		}
 		const auto waiting = record->waiting.size();

@@ -879,11 +879,6 @@ namespace DropBook
 		}
 
 		[[nodiscard]] bool Empty() const { return sessions.empty(); }
-		// Whether it says nothing of any item (an entry with none in it is made by Bind).
-		[[nodiscard]] bool Bare() const
-		{
-			return std::ranges::all_of(sessions, [](const Session& a_session) { return a_session.made.empty() && a_session.taken.empty(); });
-		}
 
 		// The co-save's bytes: the version, then each session's entry.
 		[[nodiscard]] std::vector<std::uint8_t> Save() const

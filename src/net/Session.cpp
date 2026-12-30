@@ -3810,7 +3810,7 @@ namespace Session
 		Guarded(LOADED, "WorkshopSync", [&] { WorkshopSync::OnGameLoaded(a_newGame); });
 		REX::INFO("[tla] g load");  // the TLA+ check of a run (Drops.cpp): a load is outside the model
 		Guarded(LOADED, "Drops", [&] { Drops::OnGameLoaded(); });
-		Guarded(LOADED, "Drops", [&] { Drops::OnWorldStarted(a_newGame, CurrentCharacter(), settings.devChannel); });  // whose world the record speaks for (sent below)
+		Guarded(LOADED, "Drops", [&] { Drops::OnWorldStarted(a_newGame, CurrentCharacter()); });  // whose world the record speaks for (sent below)
 		Guarded(LOADED, "Gifts", [&] { Gifts::OnGameLoaded(); });
 		Guarded(LOADED, "Trades", [&] { Trades::OnGameLoaded(); });
 		Guarded(LOADED, "DeathDrops", [&] { DeathDrops::Reset(); });  // a body watched before the load may stand here alive: nothing is taken from it for a drop of then

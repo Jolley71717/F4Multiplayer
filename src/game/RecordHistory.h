@@ -5,56 +5,82 @@
 #include <cstring>
 #include <deque>
 #include <optional>
-#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
-// What our world held of the items given between players (DropBook::Record's bytes) as each of a character's saves was
-// written, kept in a file beside the sessions. F4SE writes a plugin's co-save records only while the plugin is there: one save
-// made with the mod switched off, or a co-save lost on the way, says nothing of them, and read as a save from before it all,
-// what the player gave would leave the session (their world doesn't have it: lost) and what they took would lie there again
-// (they carry it: doubled). Such a save goes on from the world as we last knew it when it was written. One from before anything
-// kept here is what it seems, a save from before it all. Free of the game so it can be tested; Drops keeps one.
+// What each of a character's saves says of the items shared between players (some of our co-save records, as they were
+// written), kept in a file beside the sessions. F4SE writes a plugin's records only while the plugin is there: a save made with
+// the mod switched off, or one whose .f4se file is lost, says nothing, though its world is the one the save before it left. Read
+// as a world that never shared anything, what its player gave would leave the session (lost), what they took would lie there
+// again (doubled), and every change to a container would be made in it a second time. Such a save has the records its world had
+// last. Free of the game so it can be tested; SaveHistory keeps one.
 class RecordHistory
 {
 public:
-	static constexpr std::size_t   MAX_STATES = 32;
-	static constexpr std::size_t   MAX_BYTES = 1u << 20;
+	static constexpr std::size_t   MAX_STATES = 64;
+	static constexpr std::size_t   MAX_BYTES = 4u << 20;  // of them all; one alone may be larger
 	static constexpr std::uint32_t MAGIC = 0x52483446;  // "F4HR"
 	static constexpr std::uint16_t VERSION = 1;
-	// A save's file is written about when its co-save is, a little sooner or later.
-	static constexpr std::int64_t NEAR = 60;
+	// Seconds between a save's file and the moment its records were written, either way.
+	static constexpr std::int64_t NEAR_BY = 10;
 
-	// Our world holds a_bytes at a_time (seconds since 1970): saved, or loaded, then. False: as it already was, nothing new to
-	// keep.
-	bool Note(std::int64_t a_time, std::span<const std::uint8_t> a_bytes)
+	struct Record
 	{
-		if (a_bytes.size() > MAX_BYTES) {
+		std::uint32_t             type = 0;
+		std::uint32_t             version = 0;
+		std::vector<std::uint8_t> bytes;
+
+		bool operator==(const Record&) const = default;
+	};
+
+	struct State
+	{
+		std::int64_t             time = 0;  // when the save was written, seconds since 1970
+		std::uint64_t            who = 0;   // the player's name, hashed: a new game has the last character's ID until it is named
+		double                   days = 0;  // the game's days passed in it
+		std::vector<std::string> plugins;   // the load order the records' form IDs are of
+		std::vector<Record>      records;
+
+		[[nodiscard]] bool SaysTheSame(const State& a_other) const { return who == a_other.who && plugins == a_other.plugins && records == a_other.records; }
+	};
+
+	[[nodiscard]] static constexpr std::uint64_t Who(std::string_view a_name)
+	{
+		std::uint64_t hash = 14695981039346656037ull;
+		for (const char c : a_name) {
+			hash = (hash ^ static_cast<std::uint8_t>(c)) * 1099511628211ull;
+		}
+		return hash;
+	}
+
+	// A save, made now or loaded: put in at its time. False: nothing new.
+	bool Note(State a_state)
+	{
+		const auto at = std::ranges::upper_bound(states, a_state.time, {}, &State::time);
+		// Said already by the save before it (whose world is not further on), or by itself as it was made.
+		if (at != states.begin() && std::prev(at)->SaysTheSame(a_state) && std::prev(at)->days <= a_state.days) {
 			return false;
 		}
-		while (!states.empty() && states.back().time > a_time) {
-			states.pop_back();  // the PC's clock was set back: what is said last is what holds
-		}
-		if (!states.empty() && std::ranges::equal(states.back().bytes, a_bytes)) {
+		if (at != states.end() && at->time <= a_state.time + NEAR_BY && at->SaysTheSame(a_state) && at->days == a_state.days) {
 			return false;
 		}
-		states.push_back({ a_time, { a_bytes.begin(), a_bytes.end() } });
+		states.insert(at, std::move(a_state));
 		Trim();
 		return true;
 	}
 
-	// What our world held as a save written at a_time was; nullptr: nothing was kept yet.
-	[[nodiscard]] const std::vector<std::uint8_t>* At(std::int64_t a_time) const
+	// What the world of a save without records, written at a_time, had last: the latest save's before it that is a_who's and
+	// whose world was not further on than this one (a_days). nullptr: none is known.
+	[[nodiscard]] const State* For(std::int64_t a_time, std::uint64_t a_who, double a_days) const
 	{
-		const std::vector<std::uint8_t>* out = nullptr;
-		for (const auto& state : states) {
-			if (state.time > a_time + NEAR) {
-				break;
+		for (auto state = states.rbegin(); state != states.rend(); ++state) {
+			if (state->time <= a_time + NEAR_BY && state->who == a_who && state->days <= a_days) {
+				return &*state;
 			}
-			out = &state.bytes;
 		}
-		return out;
+		return nullptr;
 	}
 
 	[[nodiscard]] std::size_t Size() const { return states.size(); }
@@ -63,29 +89,54 @@ public:
 	{
 		std::string out;
 		const auto  put = [&](const auto& a_value) { out.append(reinterpret_cast<const char*>(&a_value), sizeof(a_value)); };
+		const auto  putBytes = [&](const auto& a_bytes) {
+			put(static_cast<std::uint32_t>(a_bytes.size()));
+			out.append(reinterpret_cast<const char*>(a_bytes.data()), a_bytes.size());
+		};
 		put(MAGIC);
 		put(VERSION);
 		put(static_cast<std::uint16_t>(states.size()));
 		for (const auto& state : states) {
 			put(state.time);
-			put(static_cast<std::uint32_t>(state.bytes.size()));
-			out.append(reinterpret_cast<const char*>(state.bytes.data()), state.bytes.size());
+			put(state.who);
+			put(state.days);
+			put(static_cast<std::uint32_t>(state.plugins.size()));
+			for (const auto& plugin : state.plugins) {
+				putBytes(plugin);
+			}
+			put(static_cast<std::uint32_t>(state.records.size()));
+			for (const auto& record : state.records) {
+				put(record.type);
+				put(record.version);
+				putBytes(record.bytes);
+			}
 		}
 		return out;
 	}
 
-	// A file's bytes; nullopt when it can't be read whole (a damaged one tells nothing).
+	// A file's bytes; nullopt when they can't be read whole (a damaged file tells nothing).
 	[[nodiscard]] static std::optional<RecordHistory> Load(std::string_view a_text)
 	{
-		std::size_t offset = 0;
-		const auto  take = [&](auto& a_value) {
-			if (a_text.size() - offset < sizeof(a_value)) {
+		const auto take = [&](auto& a_value) {
+			if (a_text.size() < sizeof(a_value)) {
 				return false;
 			}
-			std::memcpy(&a_value, a_text.data() + offset, sizeof(a_value));
-			offset += sizeof(a_value);
+			std::memcpy(&a_value, a_text.data(), sizeof(a_value));
+			a_text.remove_prefix(sizeof(a_value));
 			return true;
 		};
+		const auto takeBytes = [&](auto& a_bytes) {
+			std::uint32_t size = 0;
+			if (!take(size) || size > a_text.size()) {
+				return false;
+			}
+			a_bytes.assign(a_text.begin(), a_text.begin() + static_cast<std::ptrdiff_t>(size));
+			a_text.remove_prefix(size);
+			return true;
+		};
+		// A count of entries of at least a_least bytes each: one the rest of the file can hold.
+		const auto takeCount = [&](std::uint32_t& a_count, std::size_t a_least) { return take(a_count) && a_count <= a_text.size() / a_least; };
+
 		std::uint32_t magic = 0;
 		std::uint16_t version = 0;
 		std::uint16_t count = 0;
@@ -95,39 +146,48 @@ public:
 		RecordHistory out;
 		for (std::uint16_t i = 0; i < count; ++i) {
 			State         state;
-			std::uint32_t size = 0;
-			if (!take(state.time) || !take(size) || size > a_text.size() - offset || (!out.states.empty() && state.time < out.states.back().time)) {
+			std::uint32_t entries = 0;
+			if (!take(state.time) || !take(state.who) || !take(state.days) || (!out.states.empty() && state.time < out.states.back().time) || !takeCount(entries, 4)) {
 				return std::nullopt;
 			}
-			state.bytes.assign(a_text.begin() + static_cast<std::ptrdiff_t>(offset), a_text.begin() + static_cast<std::ptrdiff_t>(offset + size));
-			offset += size;
+			state.plugins.resize(entries);
+			if (!std::ranges::all_of(state.plugins, takeBytes) || !takeCount(entries, 12)) {
+				return std::nullopt;
+			}
+			state.records.resize(entries);
+			if (!std::ranges::all_of(state.records, [&](Record& a_record) { return take(a_record.type) && take(a_record.version) && takeBytes(a_record.bytes); })) {
+				return std::nullopt;
+			}
 			out.states.push_back(std::move(state));
 		}
-		if (offset != a_text.size()) {
-			return std::nullopt;
-		}
-		out.Trim();
-		return out;
+		return a_text.empty() ? std::optional{ std::move(out) } : std::nullopt;
 	}
 
 private:
-	struct State
-	{
-		std::int64_t              time = 0;
-		std::vector<std::uint8_t> bytes;
-	};
-
+	// The oldest go first.
 	void Trim()
 	{
 		std::size_t total = 0;
 		for (const auto& state : states) {
-			total += state.bytes.size();
+			total += Length(state);
 		}
 		while (states.size() > MAX_STATES || (total > MAX_BYTES && states.size() > 1)) {
-			total -= states.front().bytes.size();
+			total -= Length(states.front());
 			states.pop_front();
 		}
 	}
 
-	std::deque<State> states;  // the oldest first
+	[[nodiscard]] static std::size_t Length(const State& a_state)
+	{
+		std::size_t out = 0;
+		for (const auto& plugin : a_state.plugins) {
+			out += plugin.size() + 4;
+		}
+		for (const auto& record : a_state.records) {
+			out += record.bytes.size() + 12;
+		}
+		return out;
+	}
+
+	std::deque<State> states;  // by time, the oldest first
 };

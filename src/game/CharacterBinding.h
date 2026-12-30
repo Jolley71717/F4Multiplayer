@@ -63,9 +63,6 @@ namespace CharacterBinding
 			saved = value;
 		}
 
-		// Whether the loaded save's co-save had a key of ours, until Started: every save made with the mod has.
-		[[nodiscard]] bool HasSaved() const { return saved != 0; }
-
 		// The load (or, a_newGame, the new game) is done. a_character: the loaded character's ID (Character); a_random: a
 		// random number, for a fresh key.
 		void Started(bool a_newGame, std::uint64_t a_character, std::uint64_t a_random)
@@ -123,10 +120,10 @@ namespace CharacterBinding
 		std::uint64_t told = 0;   // the last key said to the server (Tell; 0: none): kept through a load, as the server keeps it
 	};
 
-	// The file of what a_world held of the items given as each of its saves was written (RecordHistory), beside the sessions.
-	[[nodiscard]] inline std::string HistoryName(std::uint64_t a_world, bool a_dev)
+	// The file of what a_character's saves say of the items shared (SaveHistory), beside the sessions.
+	[[nodiscard]] inline std::string HistoryName(std::uint64_t a_character, bool a_dev)
 	{
-		return std::format("F4Multiplayer.{}{:016X}.gifts", a_dev ? "dev." : "", a_world);
+		return std::format("F4Multiplayer.{}{:08X}.saves", a_dev ? "dev." : "", a_character);
 	}
 
 	// The file of a_character's session. The dev channel's test rig uses files of its own, so its test

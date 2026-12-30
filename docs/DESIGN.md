@@ -4485,14 +4485,16 @@ So players give each other items by dropping them, and the server decides who ha
   (layout 40, once it holds a gift or any drop whose characters are known: a loose drop's taker forgotten with a
   restart would have their new character lay it down again); a drop a 39 file brought has none (as before, any
   character).
-- A save made without the mod (0.46.0, `src/game/RecordHistory.h`). F4SE writes a plugin's records only while the plugin is
-  there, so one save made with ours switched off, or a lost `.f4se` file, has no `DROP` and no `CHAR`. For a character whose key is
-  made from its ID the key comes out the same, and an empty record then took what they gave out of the session (lost) and laid down
-  again what they took (doubled). So each game keeps, beside the sessions (`F4Multiplayer.<key>.gifts`), what its world held as each
-  save was written or loaded, whenever that changed (32 states, 1 MB at most). A loaded save with no `CHAR` holds what was kept last
-  before its file was written; with nothing kept from before then it is what it seems, a save from before it all. A character with a
-  fresh key needs none: without its record it is another world to the server, which then changes nothing of the old one's. Limit: an
-  older save loaded, played and saved without the mod is taken for a later one.
+- A save made without the mod (0.46.0, `src/game/SaveHistory.cpp`, `RecordHistory.h`). F4SE writes a plugin's records only
+  while the plugin is there, so one save made with ours switched off, or a lost `.f4se` file, says nothing of the items shared. Read
+  as a world that never shared any, what the player gave left the session (lost), what they took lay there again (doubled), and with
+  no session point (`CONT`) every change to a container was made in it a second time, in the host's game too. So each game keeps
+  the records of its last 64 saves whenever they changed (`CHAR`, `DROP`, `CONT`, `STOR`, `STSH`, `QRWD`; 4 MB at most), in a
+  file per character beside the sessions (`F4Multiplayer.<ID>.saves`), with the save's time, the player's name, the game's days
+  passed and the load order. A save loaded with the mod goes in at the time it was written. A loaded save with none of the
+  records gets those of the last save before it whose player has the same name and whose world was not further on in days. With none
+  such it is read as before. Not covered: characters with ID 0 (coc from the main menu); an older save played on without the mod past
+  the day of a newer one; what the player moved in shared containers with the mod off, which the session can't know.
 - A weapon or armor put in a container tells the player once a session that friends won't see it there
   and to drop it near them instead (not for a put in a gift's place with the host's `bContainerGifts` on: see Giving
   through a container).
