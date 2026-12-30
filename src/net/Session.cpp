@@ -2862,6 +2862,12 @@ namespace Session
 			if (std::exchange(rejoinAfterPoll, false) && DropConnection()) {
 				REX::WARN("Session: joining again, for the session's whole world");
 			}
+			if (hostedServer && !hostedServer->Running() && !going) {
+				REX::ERROR("Session: our server stopped by itself; hosting stops");
+				Config::Mutable().host = false;  // for this run only, as in EndForPart
+				StopHostingNow();
+				Notify("session.fault_stopped");
+			}
 			GoingFrame(now);
 		}
 
