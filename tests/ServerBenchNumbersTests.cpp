@@ -210,7 +210,7 @@ TEST("server settlement power: only the host's game says whether a piece the plu
 		const auto bob = powers(f, 2);
 		REQUIRE(bob.size() == 1);
 		CHECK(bob[0].entries.size() == (shared ? 2u : 1u));
-		CHECK(bob[0].entries.back() == Protocol::PowerState{ LAMP, true });
+		CHECK((bob[0].entries.back() == Protocol::PowerState{ LAMP, true }));
 
 		f.fake->Deliver(2, packet);
 		const auto host = powers(f, 1);

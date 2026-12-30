@@ -1453,7 +1453,7 @@ TEST("workshop power: a piece the plugins placed hears once that the host powers
 
 	CHECK(placed.Set({ TRANSMITTER, false }));
 	CHECK(look() == 1);
-	CHECK(world.told.back() == std::pair{ TRANSMITTER, false });
+	CHECK((world.told.back() == std::pair{ TRANSMITTER, false }));
 	CHECK(look() == 0);
 }
 
@@ -1486,7 +1486,7 @@ TEST("workshop power: a loaded world hears the host's word again, off as well as
 	CHECK(placed.Set({ TRANSMITTER, false }));
 	CHECK(look() == 0);
 	CHECK(look() == 1);
-	CHECK(world.told.back() == std::pair{ TRANSMITTER, false });
+	CHECK((world.told.back() == std::pair{ TRANSMITTER, false }));
 	world.told.clear();
 	CHECK(placed.Set({ TRANSMITTER, true }));
 	CHECK(look() == 1);
