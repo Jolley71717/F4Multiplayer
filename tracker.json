@@ -1,7 +1,7 @@
 {
  "release": "0.45.0",
  "known_issues": [],
- "updated": "2026-12-30T10:20:18+00:00",
+ "updated": "2026-12-30T13:28:58+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -2024,7 +2024,7 @@
    "title": "Parked power armor: a friend sees only the suit you left last with its real parts, others look different or are missing",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
+   "stage": 1,
    "note": ""
   },
   {
@@ -3093,15 +3093,6 @@
    "stage": 7,
    "note": "",
    "pr": 1292
-  },
-  {
-   "id": "ckmkn",
-   "title": "Shared storage: the server's book keeps a phantom item after a host take and put-back",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Found by the TLA+ model; needs a rig repro",
-   "pr": 1377
   },
   {
    "id": "cmm4",
@@ -6150,15 +6141,6 @@
    "note": "Crash is in the AMD graphics driver; needs a try on 0.31.1"
   },
   {
-   "id": "ojpgd",
-   "title": "Shared storage: a friend's menu shows an item the container doesn't hold",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Found by the TLA+ model; needs a rig repro",
-   "pr": 1377
-  },
-  {
    "id": "okmj",
    "title": "Misc quest encounters 'Gun Run' (Salem) and the Robot Race (Easy City Downs) aren't shared: their spawned enemies don't sync and stand still or react slowly",
    "kind": "bug",
@@ -8128,8 +8110,9 @@
    "title": "One failing part stops everything after it: the frame has one error guard, and the server thread has none",
    "kind": "bug",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 5,
+   "note": "",
+   "pr": 1416
   },
   {
    "id": "wxfud",
