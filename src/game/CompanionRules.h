@@ -640,6 +640,15 @@ namespace CompanionRules
 {
 	constexpr auto STANDING_EVERY = std::chrono::seconds(1);
 
+	// Whether what an NPC takes from a shared container or corpse here is a take of ours, told to the session: our player's
+	// companion (CurrentCompanionFaction, which no other game's word ever sets: NpcRoll::Shared), and one no other game
+	// runs (a_owner 0: nobody yet, or not shared). Two players can have the same companion: in the game that doesn't run
+	// them they are a copy, and only the other game's take counts.
+	constexpr bool TakesForUs(bool a_ourCompanion, std::uint32_t a_owner, std::uint32_t a_localPlayer)
+	{
+		return a_ourCompanion && (a_owner == 0 || a_owner == a_localPlayer);
+	}
+
 	// Whether our game keeps running one of ours whose 3D unloaded here: our companion (CurrentCompanionFaction), told
 	// to wait (a_followerState, its FollowerState actor value, at a_waitValue, iFollower_Com_Wait's), usable (in our game,
 	// alive, enabled), and sent a state while loaded (somewhere to say it stands).
