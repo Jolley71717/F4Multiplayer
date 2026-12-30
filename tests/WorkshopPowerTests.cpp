@@ -1457,7 +1457,7 @@ TEST("workshop power: a piece the plugins placed hears once that the host powers
 	CHECK(look() == 0);
 }
 
-TEST("workshop power: a placed piece the host never powered is left alone, one our own grid powers is never told off, and a loaded world is told again")
+TEST("workshop power: a loaded world hears the host's word again, off as well as on, and a placed piece our own grid powers is never told off")
 {
 	Placed      placed;
 	PlacedWorld world;
@@ -1469,8 +1469,10 @@ TEST("workshop power: a placed piece the host never powered is left alone, one o
 	world.drawn[TRANSMITTER] = 1;
 	CHECK(placed.Set({ TRANSMITTER, false }));
 	look();
-	look();
-	CHECK(world.told.empty());
+	CHECK(look() == 1);  // our save may have heard "on" before the host cut it
+	CHECK(look() == 0);
+	CHECK((world.told == std::vector<std::pair<std::uint32_t, bool>>{ { TRANSMITTER, false } }));
+	world.told.clear();
 
 	CHECK(placed.Set({ TRANSMITTER, true }));
 	CHECK(look() == 1);
@@ -1479,10 +1481,20 @@ TEST("workshop power: a placed piece the host never powered is left alone, one o
 	CHECK(look() == 1);
 	CHECK(world.told.size() == 2);
 
+	// The host cut the power while we were away: the save we load had heard "on".
+	placed.Invalidate();
+	CHECK(placed.Set({ TRANSMITTER, false }));
+	CHECK(look() == 0);
+	CHECK(look() == 1);
+	CHECK(world.told.back() == std::pair{ TRANSMITTER, false });
+	world.told.clear();
+	CHECK(placed.Set({ TRANSMITTER, true }));
+	CHECK(look() == 1);
+
 	world.ownPower.insert(TRANSMITTER);
 	CHECK(placed.Set({ TRANSMITTER, false }));
 	CHECK(look() == 0);
-	CHECK(world.told.size() == 2);
+	CHECK(world.told.size() == 1);
 
 	placed.Clear();
 	CHECK(placed.Size() == 0);

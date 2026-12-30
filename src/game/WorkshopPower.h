@@ -851,9 +851,10 @@ namespace WorkshopPower
 			return true;
 		}
 
-		// Every POLL: tells each piece here what the host's word is, once it has been drawn the same for two looks. Never
-		// "off" for one that was never told "on" (it is unpowered as it is), nor for one our own grid powers. A piece drawn
-		// anew is only shown powered: its scripts have heard it. How many were told. The Engine gives:
+		// Every POLL: tells each piece here what the host's word is, once it has been drawn the same for two looks. The
+		// first word is told either way: the save loaded may hold scripts that heard "on" before the host cut the power, and
+		// an "off" to a piece that is off changes nothing. Never "off" for one our own grid powers. A piece drawn anew is only
+		// shown powered: its scripts have heard it. How many were told. The Engine gives:
 		//
 		//   std::uintptr_t Drawn(std::uint32_t ref)              0 while it isn't here to be shown
 		//   bool           OwnPowered(std::uint32_t ref)         our own grid powers it
@@ -874,7 +875,7 @@ namespace WorkshopPower
 					piece.shown = false;
 					continue;
 				}
-				if (piece.want != piece.told) {
+				if (!piece.told || *piece.told != piece.want) {
 					if (piece.want || !a_engine.OwnPowered(id)) {
 						a_engine.Tell(id, piece.want);
 						++count;
@@ -893,7 +894,7 @@ namespace WorkshopPower
 		void Invalidate()
 		{
 			for (auto& [id, piece] : pieces) {
-				piece.told = false;
+				piece.told.reset();
 				piece.shown = false;
 				piece.drawn = 0;
 			}
@@ -911,10 +912,10 @@ namespace WorkshopPower
 	private:
 		struct Piece
 		{
-			std::uintptr_t drawn = 0;
-			bool           want = false;
-			bool           told = false;
-			bool           shown = false;
+			std::uintptr_t      drawn = 0;
+			bool                want = false;
+			std::optional<bool> told;  // the word this world's scripts have heard, none yet after a load
+			bool                shown = false;
 		};
 
 		std::map<std::uint32_t, Piece> pieces;

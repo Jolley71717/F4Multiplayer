@@ -8579,8 +8579,9 @@ false and "Power up the radio transmitter" stayed open for the friend while the 
 - In a friend's game the engine's produce check (+3868C0, ID 2194986) asks `Workshop::IsPowered` through a hook that also says
   yes to a piece the host powers. The light maker's hook does the same.
 - When the host's word changes, the game's own power handler (+38F0A0, ID 2195089) runs on the piece, once it is loaded:
-  `OnPowerOn` or `OnPowerOff` for its scripts, its graph and its light. It reads no grid. One our own grid powers is never told
-  "off". Papyrus' `IsPowered` isn't hooked, so a world piece's recruiting radio starts no recruit event of its own there.
+  `OnPowerOn` or `OnPowerOff` for its scripts, its graph and its light. It reads no grid. After a load the
+  first word is told whether it is on or off, as the save may have heard "on" before the host cut the power. One our own
+  grid powers is never told "off". Papyrus' `IsPowered` isn't hooked, so a world piece's recruiting radio starts no recruit event of its own there.
 - A wire a friend strings from one of the host's pieces to such a piece is asked of the host, as between two of the host's
   (`SharedWorkshop::WireEnd::kPlaced`). It was taken off as a mixed wire. Where the host's game tells no figures for the
   settlement (it isn't the host's), the piece is the friend's own, as before.
