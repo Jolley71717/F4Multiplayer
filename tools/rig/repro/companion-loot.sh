@@ -9,7 +9,8 @@
 # ID 2234894). A with the crosshair on a container out of the player's own reach is then the command to loot it (ActivateRef +5144B0,
 # ID 2201147, gives it by +D733A0, ID 2233152); within reach (+D744D0, ID 2233157: fActivatePickLength, 180) the same press is the
 # player's own take. So the player stands STAND units off; command mode picks up to 2000 (fCommandRequestPickDistance).
-# Console, said so: recruiting, the stock, the third case, and the end of command mode after the order was carried out.
+# Console, said so: recruiting, the companion brought beside the player before each order, the stock, the third case, and the end of
+# command mode after the order was carried out.
 # Each line begins "LOOT: <step>". Exit 0: as it should be, 1: not, 2: VOID (the scene was never reached).
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
@@ -63,15 +64,17 @@ opened() {
 	sleep 1.5; ROWS=$(rrows "$1" ContainerMenu root.FilterHolder_mc.Menu_mc.ContainerList_mc | grep -cE '^[0-9A-Fa-f]{6} .*[^ ]')
 	rkey "$1" "$VK_TAB" 100; wait_for 5 eval "! menu_open $1 ContainerMenu" || void "the $1's container menu did not close"
 }
-command_mode() {   # <who> <companion>: a real A on the companion
-	local i
+command_mode() {   # <who> <companion>: a real A on the companion, brought beside the player first (console), where the order is given from
+	local i a
 	commanded "$1" "$2" && return 0
-	for i in 1 2 3 4 5; do
-		rwalk "$1" "$2" 110; plug "$1"; awake "$1"
-		dc "$1" "turnto $2 300 aim" >/dev/null; sleep 0.8
-		aimed "$1" "$2" || continue
-		dc "$1" 'pad button a 100' >/dev/null; wait_for 4 commanded "$1" "$2" && return 0
-		menu_open "$1" DialogueMenu && void "A on the companion opened a conversation, not command mode"
+	for i in 1 2 3; do
+		dc "$1" "console $2.moveto player" >/dev/null; sleep 3; plug "$1"; awake "$1"
+		for a in "aim 30" "aim 45" "aim 15" "aim" "aim 30 20" "aim 30 -20"; do   # above the middle of their 3D: a look down at that meets nothing
+			dc "$1" "turnto $2 300 $a" >/dev/null; sleep 0.7
+			aimed "$1" "$2" || continue
+			dc "$1" "pad button a 100" >/dev/null; wait_for 4 commanded "$1" "$2" && return 0
+			menu_open "$1" DialogueMenu && void "A on the companion opened a conversation, not command mode"
+		done
 	done
 	void "the $1's A on $2 gave no command mode ($(dc "$1" "crosshair $2" | cut -c1-160))"
 }
@@ -96,6 +99,7 @@ loots() {   # <who> <companion>: that player's companion is ordered to loot the 
 	step_aside "$other" "$BOX" 500
 	had0=$(both_in "$who" "$comp"); own0=$(both_in "$who" 00000014); t0=$(takes "$who")
 	[[ $t0 =~ ^[0-9]+/[0-9]+$ ]] || void "net status has no companionTakes: is this the build with the fix?"
+	local d; d=$(far_off "$who"); is_int "$d" && [ "$d" -ge "$BEYOND" ] && [ "$d" -le 700 ] || rwalk "$who" "$BOX" "$STAND"   # near enough to order from, before the companion comes
 	command_mode "$who" "$comp"; say "LOOT: $STEP: the $who's A put $comp in command mode"
 	in_sight "$who" "$comp" || void "the $who never had the crosshair on the container from out of reach: $(dc "$who" "crosshair $BOX" | cut -c1-160)"
 	box_is "$who" "$FULL" && box_is "$other" "$FULL" || void "the container changed before the order: $(both_in "$who" $BOX), the other's $(both_in "$other" $BOX)"
