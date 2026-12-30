@@ -134,12 +134,14 @@ namespace QuestSync
 		}
 
 		bool ChainStarted(const RE::TESQuest* a_quest);
+		bool StageStarted(const RE::TESQuest* a_quest);
 
 		// Whether the player has started the quest here, as reporting, setting friends' stages and the
 		// host's baseline read it: an objective shown (PlayerStarted), or for a dialogue or silent quest, which
 		// has none (Unordered), running or with stages done; or for a story quest that shows none while its player
 		// is in it (StageRules::CHAIN_STARTS: Kellogg's memory), running or with stages done once this player went in by
-		// their own lounger (ChainStarted).
+		// their own lounger (ChainStarted); or for one that begins with a stage that shows none, once that stage is done
+		// (StageRules::STAGE_STARTS: the Prydwen's arrival).
 		bool SessionStarted(const RE::TESQuest* a_quest)
 		{
 			if (PlayerStarted(a_quest)) {
@@ -148,7 +150,7 @@ namespace QuestSync
 			if (Unordered(a_quest) && ((a_quest->data.flags & QUEST_RUNNING) || !QuestStageLayout::Done(a_quest).empty())) {
 				return true;
 			}
-			return ChainStarted(a_quest);
+			return ChainStarted(a_quest) || StageStarted(a_quest);
 		}
 
 		// A quest that completes this soon after a stage from another player was completed by them.
@@ -542,6 +544,19 @@ namespace QuestSync
 		{
 			const auto chain = ChainOf(a_quest);
 			return chain.row && StageRules::ChainStarted(chain.row, chain.wayInDone, (a_quest->data.flags & QUEST_RUNNING) != 0, !QuestStageLayout::Done(a_quest).empty());
+		}
+
+		// A quest of StageRules::STAGE_STARTS whose first stage is done here. Its id is looked at before its file, as ChainOf does.
+		bool StageStarted(const RE::TESQuest* a_quest)
+		{
+			const auto local = a_quest ? a_quest->GetFormID() & 0x00FFFFFF : 0u;
+			if (!a_quest || std::ranges::none_of(StageRules::STAGE_STARTS, [&](const StageRules::StageStart& a_row) { return a_row.quest == local; }) ||
+				!Official::IsOfficialForm(a_quest)) {
+				return false;
+			}
+			const auto file = FileOf(a_quest);
+			const auto row = file ? StageRules::FindStageStart(*file, local) : nullptr;
+			return row && QuestStageLayout::IsStageDone(a_quest, row->stage);
 		}
 
 		// A stage of Kellogg's memory done here by this game's own copy of the memory's scenes, whose player isn't in it

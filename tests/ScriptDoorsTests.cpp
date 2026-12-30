@@ -108,7 +108,7 @@ TEST("script doors: the list holds Vault 114's gear door (DN142's 50) and only s
 	CHECK(ScriptDoors::Find(QUESTS, BOS_ENABLE, MOORS) == PRYDWEN);
 	CHECK(!ScriptDoors::Find(QUESTS, BOS_ENABLE, 10));   // BoSEnable's 10, the Brotherhood's airport base, is Shadow of Steel's (BoS201, QuestSync's)
 	CHECK(!ScriptDoors::Find(QUESTS, BOS_ENABLE, 200));  // its 200, the airship destroyed, is a faction ending's
-	CHECK(!ScriptDoors::Find(QUESTS, 0x0001CC2A, 130));  // Out of Time's 130, the flyover itself: the story's, and the effect plays once a game
+	CHECK(!ScriptDoors::Find(QUESTS, 0x0001CC2A, 130));  // Out of Time's 130 enables the flyover only in a demo (DemoVSAirship)
 	CHECK(!ScriptDoors::Find({ DN142, 0 }, BOS_ENABLE, MOORS));  // Fallout4.esm not loaded (never, but the rule holds)
 
 	// What the host used to open it (2026-10-19's report named 00145DA1 and 00145DA2): the console VaultDoorConsole01,
@@ -383,6 +383,70 @@ TEST("script doors: the Prydwen's stage waits while this game's own flyover is i
 	// The vault door has no effect of its own: never held.
 	CHECK(ScriptDoors::DOORS[VAULT_114].effect == 0);
 	CHECK(ScriptDoors::DOORS[PRYDWEN].effect == 0x0019537C);  // MQ201FXPrydFlyoverRef
+}
+
+TEST("script doors: a friend who used the terminal: the Prydwen's flight is enabled here too, once")
+{
+	using ScriptDoors::Flight;
+	CHECK(ScriptDoors::ARRIVAL.quest == 0x0002BF21);  // BoS201, Shadow of Steel
+	CHECK(ScriptDoors::ARRIVAL.stage == 5);           // what the terminal 000BF415 sets
+	CHECK(ScriptDoors::PRYDWEN == PRYDWEN);
+	CHECK(!ScriptDoors::Owns("Fallout4.esm", ScriptDoors::ARRIVAL.quest, ScriptDoors::ARRIVAL.stage));  // QuestSync's: only read here
+
+	constexpr Flight::Look before{ .effectOff = true, .canApply = true };
+	constexpr Flight::Look told{ .told = true, .effectOff = true, .canApply = true };
+	Flight flight;
+	CHECK(!flight.See(before));
+	CHECK(flight.See(told));
+	CHECK(!flight.See(told));  // the console's enable runs a moment later: not asked again
+	auto flying = told;
+	flying.effectOff = false;
+	CHECK(!flight.See(flying));
+	auto moored = told;  // the flight is over and the effect disabled itself: never a second one
+	moored.over = true;
+	CHECK(!flight.See(moored));
+	CHECK(!flight.See(told));
+
+	Flight menu;  // the stage came while a menu pauses scripts: enabled after it
+	CHECK(!menu.See(before));
+	auto paused = told;
+	paused.canApply = false;
+	CHECK(!menu.See(paused));
+	CHECK(!menu.See(paused));
+	CHECK(menu.See(told));
+}
+
+TEST("script doors: no flight for the player who used the terminal, for a save past it, or once the airship is moored")
+{
+	using ScriptDoors::Flight;
+	constexpr Flight::Look before{ .effectOff = true, .canApply = true };
+	constexpr Flight::Look told{ .told = true, .effectOff = true, .canApply = true };
+
+	Flight own;  // the terminal's script enables the effect, then sets the stage
+	CHECK(!own.See(before));
+	CHECK(!own.See({ .effectOff = false, .canApply = true }));
+	CHECK(!own.See({ .told = true, .effectOff = false, .canApply = true }));
+	CHECK(!own.See(told));
+
+	Flight loaded;  // the stage done in the save
+	CHECK(!loaded.See(told));
+	CHECK(!loaded.See(told));
+
+	Flight late;  // joined after the flight: the session's stages bring the arrival and the moored airship together
+	CHECK(!late.See(before));
+	auto over = told;
+	over.over = true;
+	CHECK(!late.See(over));
+	CHECK(!late.See(told));
+
+	Flight without;  // the effect isn't in this game
+	CHECK(!without.See({ .canApply = true }));
+	CHECK(!without.See({ .told = true, .canApply = true }));
+
+	Flight cleared;  // a load in between: the save's stage is no news
+	CHECK(!cleared.See(before));
+	cleared.Clear();
+	CHECK(!cleared.See(told));
 }
 
 TEST("script doors: Vault 118's door opens for a friend who comes to it later, and not while its quest has run there and stopped")
