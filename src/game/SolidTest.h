@@ -14,6 +14,7 @@ namespace SolidTest
 	// solidtest show <baseHex | Plugin.esp:hex> [ahead] [up]: that object's model, `ahead` units before our player (600), standing.
 	// solidtest line <km/h> <metres> [rise]: there and back; `rise` units higher at the far end.
 	// solidtest circle <km/h> <radius in metres>: to the right.
+	// solidtest turn <degrees>: the model turned clockwise from the way it goes, for one whose nose isn't along +Y.
 	// solidtest park: it stops where it is. solidtest solid on|off: its body in or out of the physics world.
 	// solidtest trace <seconds>: a line a frame in the log. solidtest off: it goes.
 	std::string Command(std::span<const std::string_view> a_args);

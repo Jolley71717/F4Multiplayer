@@ -5,12 +5,15 @@
 #include "game/GameStop.h"
 #include "game/Hud.h"
 #include "game/ModelCopy.h"
+#include "game/OpenMenus.h"
 #include "game/PlacingRules.h"
 #include "game/SolidPath.h"
+#include "game/UiMainMenuEntry.h"
 #include "game/WorkshopCells.h"
 
 #include <charconv>
 #include <chrono>
+#include <numbers>
 
 namespace SolidTest
 {
@@ -29,6 +32,7 @@ namespace SolidTest
 		constexpr float MOST_KMH = 400.0f;
 		constexpr float MOST_METRES = 2000.0f;
 		constexpr float MOST_TRACE = 600.0f;
+		constexpr float DEGREE = std::numbers::pi_v<float> / 180.0f;
 
 		struct Model
 		{
@@ -44,6 +48,7 @@ namespace SolidTest
 			SolidPath::Drive            drive;
 			float                       ran = 0.0f;  // seconds since it set off
 			SolidPath::Pose             now;
+			float                       turn = 0.0f;  // radians, clockwise: how far the model is turned from the way it goes
 			std::uint32_t               adds = 0;
 			std::uint32_t               lost = 0;  // times something else had taken its bodies out of the world
 		};
@@ -236,7 +241,7 @@ namespace SolidTest
 
 		void Place(Model& a_model)
 		{
-			const auto turn = PlacingRules::MatrixOf({ 0.0f, 0.0f, a_model.now.heading });
+			const auto turn = PlacingRules::MatrixOf({ 0.0f, 0.0f, a_model.now.heading + a_model.turn });
 			auto&      local = a_model.copy->local;
 			for (std::size_t row = 0; row < 3; ++row) {
 				for (std::size_t column = 0; column < 3; ++column) {
@@ -303,8 +308,8 @@ namespace SolidTest
 			const auto [all, added] = Bodies(*model);
 			const auto& at = model->now.position;
 			const auto  player = RE::PlayerCharacter::GetSingleton();
-			return std::format("solidtest: base={:08X} hung={} solid={} bodies={} inWorld={} adds={} lost={} at=({:.0f},{:.0f},{:.0f}) heading={:.2f} kind={} ran={:.1f};{}; {}", model->base,
-				model->under != nullptr, model->solid, all, added, model->adds, model->lost, at[0], at[1], at[2], model->now.heading, static_cast<int>(model->drive.kind), model->ran, DescribeBodies(*model),
+			return std::format("solidtest: base={:08X} hung={} solid={} bodies={} inWorld={} adds={} lost={} at=({:.0f},{:.0f},{:.0f}) heading={:.2f} turn={:.0f} kind={} ran={:.1f};{}; {}", model->base,
+				model->under != nullptr, model->solid, all, added, model->adds, model->lost, at[0], at[1], at[2], model->now.heading, model->turn / DEGREE, static_cast<int>(model->drive.kind), model->ran, DescribeBodies(*model),
 				player ? DescribePlayer(*player, *model) : "no player");
 		}
 
@@ -402,6 +407,13 @@ namespace SolidTest
 			model->solid = rest[0] == "on";  // from the next frame
 			return Describe();
 		}
+		if (what == "turn" && rest.size() == 1) {
+			if (const auto degrees = Number(rest[0]); degrees && std::abs(*degrees) <= 360.0f) {
+				model->turn = *degrees * DEGREE;  // from the next frame
+				REX::INFO("SolidTest: turned {:.0f} degrees from the way it goes", *degrees);
+				return Describe();
+			}
+		}
 		if (what == "trace" && rest.size() == 1) {
 			const auto seconds = Number(rest[0]);
 			if (seconds && *seconds >= 0.0f && *seconds <= MOST_TRACE) {
@@ -414,7 +426,7 @@ namespace SolidTest
 			Remove("asked for");
 			return Describe();
 		}
-		return "error: usage: solidtest [show ... | line ... | circle ... | park | solid on|off | trace <seconds> | off]";
+		return "error: usage: solidtest [show ... | line ... | circle ... | park | turn <degrees> | solid on|off | trace <seconds> | off]";
 	}
 
 	void Frame()
@@ -426,9 +438,15 @@ namespace SolidTest
 		if (!model) {
 			return;
 		}
+		// Quitting to the main menu, or a death that ends there, is no load, so nothing else takes it off.
+		if (OpenMenus::MainMenuOpen() || UiMainMenuEntry::MainMenuThere()) {
+			Remove("the main menu is open");
+			return;
+		}
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto here = player ? player->GetParentCell() : nullptr;
 		if (!here) {
+			Remove("our player is in no cell");
 			return;
 		}
 		const bool sameSpace = here->IsInterior() ? model->cell == here->GetFormID() : model->cell == 0 && here->worldSpace && here->worldSpace->GetFormID() == model->worldspace;
