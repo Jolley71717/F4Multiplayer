@@ -325,11 +325,121 @@ namespace AutoSave
 			}
 		}
 
+		// What IsSavingAllowed (+BFB3A0) says no for right now, read as it reads it (AutoSaveRules::NoSave). It isn't asked
+		// itself: the friend bot lets go of the player when it is (FriendBotPlan.h).
+		constexpr REL::ID INSIDE_BORDER{ 2233055 };          // (PlayerCharacter*, bool*) (+D6D3B0): true with border regions off
+		constexpr REL::ID USING_LOAD_DOOR{ 2233085 };        // (PlayerCharacter*) (+D6F140): usingTeleportDoorTimeStamp is still ahead
+		constexpr REL::ID UNDER_AI_CONTROL{ 2233042 };       // (PlayerCharacter*) (+D6A3D0)
+		constexpr REL::ID GET_POWER_ARMOR_STATE{ 2190605 };  // (ExtraDataList*) (+2909C0): 7 with no ExtraPowerArmor
+		constexpr REL::ID HAS_MESSAGE{ 2284930 };            // (UIMessageQueue*, const BSFixedString& menu, type) (+1A897D0)
+
+		std::uint32_t NoSaveReasons(const RE::BGSSaveLoadManager* a_manager)
+		{
+			using AutoSaveRules::NoSave;
+			std::uint32_t reasons = 0;
+			const auto    add = [&](bool a_holds, NoSave a_why) { reasons |= a_holds ? std::to_underlying(a_why) : 0u; };
+			add(!a_manager->savingAllowed, NoSave::kSwitchedOff);
+			add(a_manager->saveLoadTasksThread.busy, NoSave::kSaving);
+			if (const auto vats = RE::VATS::GetSingleton()) {
+				add(vats->mode.underlying() != 0, NoSave::kVats);
+			}
+			if (const auto pipboy = RE::PipboyManager::GetSingleton()) {
+				add(pipboy->pipboyOpening, NoSave::kPipboyOpening);
+				add(pipboy->pipboyClosing, NoSave::kPipboyClosing);
+				add(pipboy->loweringReason.underlying() != 0, NoSave::kPipboyLowering);
+			}
+			if (const auto ui = RE::UI::GetSingleton()) {
+				add(ui->savingDisabled != 0, NoSave::kMenu);
+			}
+			if (const auto queue = RE::UIMessageQueue::GetSingleton()) {
+				static const RE::BSFixedString                                                                         box{ "MessageBoxMenu" };
+				static REL::Relocation<bool (*)(RE::UIMessageQueue*, const RE::BSFixedString&, RE::UI_MESSAGE_TYPE)> has{ HAS_MESSAGE };
+				add(has(queue, box, RE::UI_MESSAGE_TYPE::kShow), NoSave::kMessageBox);
+			}
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!player) {
+				return reasons | std::to_underlying(NoSave::kNoPlayer);
+			}
+			static REL::Relocation<bool (*)(RE::PlayerCharacter*, bool*)> inside{ INSIDE_BORDER };
+			static REL::Relocation<bool (*)(RE::PlayerCharacter*)>        door{ USING_LOAD_DOOR };
+			static REL::Relocation<bool (*)(RE::PlayerCharacter*)>        driven{ UNDER_AI_CONTROL };
+			static REL::Relocation<std::uint8_t (*)(RE::ExtraDataList*)>  armor{ GET_POWER_ARMOR_STATE };
+			const auto&                                                   state = static_cast<RE::ActorState&>(*player);
+			add(state.lifeState == 1 || state.lifeState == 2, NoSave::kDying);
+			const auto interacting = std::to_underlying(state.interactingState);
+			add(interacting == 1 || interacting == 2, NoSave::kFurniture);
+			add((player->byCharGenFlag & 1) != 0, NoSave::kCharGen);
+			add(player->boolFlags.any(RE::Actor::BOOL_FLAGS::kIsGettingOnOffMount), NoSave::kMounting);
+			if (const auto paired = RE::BGSSynchronizedAnimationManager::GetSingleton()) {
+				add(paired->IsReferenceInSynchronizedScene(RE::PlayerCharacter::GetPlayerHandle()), NoSave::kPairedAnimation);
+			}
+			add(door(player), NoSave::kLoadDoor);
+			add(driven(player), NoSave::kAIDriven);
+			if (player->extraList) {
+				const auto worn = armor(player->extraList.get());
+				add(worn != 7 && worn != 2, NoSave::kPowerArmor);
+			}
+			if (const auto cell = player->parentCell) {
+				add((cell->formFlags & 0x10) != 0, NoSave::kCellFlag);
+				add(!inside(player, nullptr), NoSave::kBorder);
+			} else {
+				add(true, NoSave::kNoCell);
+			}
+			return reasons;
+		}
+
+		// The reasons by name, and with a menu among them the menus that are open.
+		std::string NoSaveText(std::uint32_t a_reasons)
+		{
+			auto       text = AutoSaveRules::NoSaveNames(a_reasons);
+			const auto ui = RE::UI::GetSingleton();
+			if (ui && (a_reasons & std::to_underlying(AutoSaveRules::NoSave::kMenu)) != 0) {
+				text += std::format(" ({} of them; open:", ui->savingDisabled);
+				for (const auto& menu : ui->menuStack) {
+					text += menu && menu->menuName.c_str() ? std::format(" {}", menu->menuName.c_str()) : " ?";
+				}
+				text += ")";
+			}
+			return text;
+		}
+
+		AutoSaveRules::NoSaveTeller teller;  // main thread
+		Clock::time_point           lookedAt{};
+		constexpr auto              LOOK_EVERY = std::chrono::seconds(1);
+
+		// Most ways to save ask the game first and never get to SaveGame, so a refusal that lasts is told here.
+		void LookAtSaving(Clock::time_point a_now)
+		{
+			const auto manager = RE::BGSSaveLoadManager::GetSingleton();
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (a_now - lookedAt < LOOK_EVERY || !manager || !player || !player->parentCell) {
+				return;  // no world yet: the main menu, a loading screen
+			}
+			lookedAt = a_now;
+			const auto reasons = NoSaveReasons(manager);
+			switch (teller.Look(reasons, a_now)) {
+			case AutoSaveRules::NoSaveTeller::Tell::kLasts:
+			case AutoSaveRules::NoSaveTeller::Tell::kChanged:
+				REX::INFO("Save: the game allows no save for {} s now: {}", teller.Lasted().count(), NoSaveText(reasons));
+				break;
+			case AutoSaveRules::NoSaveTeller::Tell::kOver:
+				REX::INFO("Save: the game allows saves again, after {} s", teller.Lasted().count());
+				break;
+			case AutoSaveRules::NoSaveTeller::Tell::kNothing:
+				break;
+			}
+		}
+
 		// In place of SaveGame's ask of IsSavingAllowed: the engine's answer first (a save it refuses is not ours to count or
 		// tell), then the gate's. A no, and SaveGame makes nothing.
 		bool GateAsk(RE::BGSSaveLoadManager* a_manager)
 		{
 			if (!originalAllowed(a_manager)) {
+				if (const auto reasons = NoSaveReasons(a_manager); teller.Refused(reasons, Clock::now())) {
+					const auto untold = teller.TakeUntold();
+					REX::INFO("Save: the game refused {}: {}{}", AutoSaveRules::KindName(saving), NoSaveText(reasons),
+						untold != 0 ? std::format("; {} more refused since the last line", untold) : std::string{});
+				}
 				ForgetReplaced(a_manager);
 				return false;
 			}
@@ -462,6 +572,7 @@ namespace AutoSave
 
 	void Frame()
 	{
+		LookAtSaving(Clock::now());
 		// Killed outright as well (revives off, or a lethal hit in the cooldown): no autosave the game holds is made of the
 		// dead player: every frame while they are dead, each told (at most one line a DEAD_TELL_EVERY), with what Dead read.
 		if (Dead()) {
