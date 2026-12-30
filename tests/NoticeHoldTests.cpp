@@ -89,3 +89,33 @@ TEST("notice hold: a notice never seen on the HUD isn't looked for for ever")
 	}
 	CHECK(hud.hold.Text().empty());
 }
+
+TEST("notice withdrawn: hidden for a while, the others not, and shown again when it is asked for again (#1424)")
+{
+	NoticeHold::Withdrawn               withdrawn;
+	const NoticeHold::Clock::time_point now{ 1000s };
+	CHECK(!withdrawn.Any(now));
+	withdrawn.Add("You're down!", now);
+	withdrawn.Add("30 s left", now + 1s);
+	CHECK(withdrawn.Any(now + 1s));
+	CHECK(withdrawn.Hides("You're down!"));
+	CHECK(withdrawn.Hides("30 s left"));
+	CHECK(!withdrawn.Hides("Helped up"));
+	withdrawn.Asked("You're down!");  // down again
+	CHECK(!withdrawn.Hides("You're down!"));
+	CHECK(withdrawn.Hides("30 s left"));
+	CHECK(withdrawn.Any(now + NoticeHold::WITHDRAWN_FOR));
+	CHECK(!withdrawn.Any(now + 1s + NoticeHold::WITHDRAWN_FOR));
+	CHECK(!withdrawn.Hides("30 s left"));
+}
+
+TEST("notice withdrawn: withdrawn twice, it is one, from the later time")
+{
+	NoticeHold::Withdrawn               withdrawn;
+	const NoticeHold::Clock::time_point now{ 1000s };
+	withdrawn.Add("a", now);
+	withdrawn.Add("a", now + 10s);
+	CHECK(withdrawn.Any(now + NoticeHold::WITHDRAWN_FOR));
+	withdrawn.Asked("a");
+	CHECK(!withdrawn.Any(now + 10s));
+}

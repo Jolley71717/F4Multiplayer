@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 // Keeps one HUD notice up long enough to read (GitHub #817, Hud::NotifyToRead). How long a notice stays is not the
 // engine's doing: the HUD's update (HUDMessages, +9D2310, ID 2220629) hands each one to HUDMenu.swf, whose
@@ -89,5 +90,42 @@ namespace NoticeHold
 		bool              ticking = false;  // `last` is set
 		Clock::time_point last{};
 		Clock::duration   counted{};        // since it was expected, then since it was stopped
+	};
+
+	// Notices that are not true any more (Hud::Withdraw: "You're down!" once the player is up). One the engine already has
+	// can't be taken out of its queue, so its clip is hidden when it comes, or where it is. It is only hidden: the clip still
+	// plays to its end, where the HUD takes it off. (HUDMenu.swf's Messages takes no new notice while it believes one is
+	// moving, and a clip pulled out from under it can leave it believing so for good.)
+	constexpr auto WITHDRAWN_FOR = 30s;  // well past the few notices that can be waiting ahead of it
+
+	class Withdrawn
+	{
+	public:
+		void Add(std::string_view a_text, Clock::time_point a_now)
+		{
+			Asked(a_text);
+			texts.emplace_back(a_text, a_now + WITHDRAWN_FOR);
+		}
+
+		// The same text is asked for again (down once more): it is true again.
+		void Asked(std::string_view a_text)
+		{
+			std::erase_if(texts, [&](const auto& a_one) { return a_one.first == a_text; });
+		}
+
+		// Whether there is any to look for; those whose time is over are let go.
+		[[nodiscard]] bool Any(Clock::time_point a_now)
+		{
+			std::erase_if(texts, [&](const auto& a_one) { return a_now >= a_one.second; });
+			return !texts.empty();
+		}
+
+		[[nodiscard]] bool Hides(std::string_view a_text) const
+		{
+			return std::ranges::any_of(texts, [&](const auto& a_one) { return a_one.first == a_text; });
+		}
+
+	private:
+		std::vector<std::pair<std::string, Clock::time_point>> texts;  // each with when it is let go
 	};
 }

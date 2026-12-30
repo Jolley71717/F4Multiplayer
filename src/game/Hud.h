@@ -43,5 +43,8 @@ namespace Hud
 	// and must be read. Any thread.
 	void NotifyToRead(const std::string& a_message);
 
+	// A notice asked for before is not true any more: not shown if it still waits, and hidden if it is on the HUD. Any thread.
+	void Withdraw(const std::string& a_message);
+
 	[[nodiscard]] std::string Describe();
 }

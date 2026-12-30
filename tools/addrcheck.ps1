@@ -625,6 +625,15 @@ if ($null -ne $bleedUpdate -and $null -ne $bleedTable -and $null -ne $bleedStop)
 	Report ((HexMatches (BytesAt ($bleedUpdate + 0xB1) 7) '0F 10 83 40 01 00 00') -and (HexMatches (BytesAt ($bleedUpdate + 0x340) 8) 'F3 0F 10 A3 70 01 00 00') -and $call[0] -eq 0xE8 -and
 		($bleedUpdate + 0x3C7 + [BitConverter]::ToInt32([byte[]]$call, 1)) -eq $bleedStop) 'the bleed-out camera''s update reads its rotation (+0x140) and distance (+0x170) and stops at the world'
 }
+# The HUD's notices while down (Downed.cpp's ShownHook): HUDMessages asks whether it is shown in slot 7, which reads
+# whether there is something to show (+F1) and the player's IsDead (slot 0xC0); slot 8 is the mode's answer (+E4).
+$shown = Resolve 2220249
+$notices = Resolve 724321
+$inMode = Resolve 2220250
+if ($null -ne $shown -and $null -ne $notices -and $null -ne $inMode) {
+	Report ((([BitConverter]::ToUInt64([byte[]](BytesAt ($notices + 0x38) 8), 0) - $imageBase) -eq $shown) -and (([BitConverter]::ToUInt64([byte[]](BytesAt ($notices + 0x40) 8), 0) - $imageBase) -eq $inMode)) 'the HUD''s notices have "shown" in slot 7 and the mode''s answer in slot 8'
+	Report ((HexMatches (BytesAt ($shown + 0x04) 7) '80 B9 F1 00 00 00 00') -and (HexMatches (BytesAt ($shown + 0x3C) 6) 'FF 90 00 06 00 00') -and (HexMatches (BytesAt $inMode 7) '0F B6 81 E4 00 00 00')) 'the HUD''s "shown" reads +F1, the mode (+E4) and IsDead'
+}
 # The player camera's push of a state onto its return stack (Downed.cpp's PushHook, DownRules::Camera::Pushed): the
 # return stack's push (+102BCC0) and the ten calls to it Downed::Install hooks, each in the camera's code pushing its
 # current state (+28) on its return stack (+68). The plugin checks each call itself at load and hooks those that match.
