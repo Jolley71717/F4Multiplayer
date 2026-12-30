@@ -618,4 +618,12 @@ namespace RE
 	static_assert(offsetof(BleedoutCameraState, target) == 0x180);
 	static_assert(offsetof(BleedoutCameraState, fromActor) == 0x190);
 	static_assert(sizeof(BleedoutCameraState) == 0x1A0);
+
+	// The player's movement keys and stick (CommonLibF4 only declares it): the input handler base with nothing added. The
+	// player controls' constructor makes it with 0x20 bytes (+DDCD1F) and keeps it at their +1E0 (+DDCD4F). Read by
+	// src/game/Downed.cpp (ReadCrawl), crawling while down.
+	class MovementHandler : public PlayerInputHandler
+	{
+	};
+	static_assert(sizeof(MovementHandler) == 0x20);
 }

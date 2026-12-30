@@ -7673,7 +7673,6 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   it, less under a ceiling (one ray up); down at the torso it sat in the player and the floor.
 - Crawling while down (`bDownedCrawl`, the host's rule, off by default; `DownRules::Crawl`, tested;
   `Downed::CrawlFrame`): down and waiting for help, the player's own movement input
-  (`PlayerControls::data.moveInputVec`, which the game fills from keys or stick through its control map)
   moves their own character in their own game: forward 40 units/s along the heading, back at half, and
   sideways turns the body 90°/s (the bleed-out camera gives no direction to go by). A frame counts for
   at most 0.1 s. Nothing moves while the game has the player up and they are being put down again (the
@@ -7687,9 +7686,18 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   characters, loose clutter and triggers are passed through. A step is `SetPosition` and `SetHeading`, as teleport does. The position
   goes to friends in `PlayerState` as always, and their stand-in, lying, is placed at it every update,
   so it drags itself along in the downed pose. Nothing new is saved, and a load while down stands the
-  player up as before. A game from before the rule ignores the welcome's bit and does not crawl. Whether
-  the game still fills `moveInputVec` during bleed-out is logged once a down ("movement input while
-  down") and shown in `Describe`.
+  player up as before. A game from before the rule ignores the welcome's bit and does not crawl.
+  The input can't come from `PlayerControls::data.moveInputVec`: the game clears it at the start of each input
+  step (+DDBE50, ID 2234814, from +DDBE59) and then drops the step's events for a player whose life state is not
+  alive (+DDBF61), so it is zero for a whole down (GitHub #1425). The same hook the look has reads the step's
+  movement events itself, only while the player may crawl (`Downed::ReadCrawl`; `DownRules::CrawlInput`, tested):
+  those the game's movement handler takes as its own (+DE2930, ID 2234920), by the control map's user events
+  (`Forward`, `Back`, `StrafeLeft`, `StrafeRight`, and `Move` for the stick), so remapped keys count, in the values
+  it would have kept (+DE00B0, ID 2234884; +DE01B0, ID 2234885). `moveInputVec` stays zero. The down's input layer
+  turns off activate, jump and the view switch (0x424, +C83D3D), not movement. Nothing is read with a menu open or
+  our input blocked. Each step starts from none and each frame takes what the step left, so a key let go, a menu or
+  the game in the background ends the crawl by the next frame. The first input of a down is logged ("crawl input
+  while down").
 - A death loads the newest save (`src/game/AutoSaveRules.h`, tested; `AutoSave.cpp`). The teleport key's
   `coc`/`cow` is not travel to the engine, so it made none of the autosaves a load door or fast travel makes,
   and a bleed-out could take a player back ten minutes or more while the world, caught up from the session,
