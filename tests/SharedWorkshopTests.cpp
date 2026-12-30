@@ -524,7 +524,15 @@ TEST("shared workshop: a wire is ours with both ends ours, a request with both e
 		CHECK(KindOfWire(WireEnd::kCopy, WireEnd::kWaits, same) == WireKind::kWaits);
 		CHECK(KindOfWire(WireEnd::kWaits, WireEnd::kOurs, same) == WireKind::kMixed);
 		CHECK(KindOfWire(WireEnd::kOurs, WireEnd::kWaits, same) == WireKind::kMixed);
+		CHECK(KindOfWire(WireEnd::kPlaced, WireEnd::kWaits, same) == WireKind::kWaits);
+		CHECK(KindOfWire(WireEnd::kPlaced, WireEnd::kOurs, same) == WireKind::kOwn);  // a piece of our own for good: ours, as before
+		CHECK(KindOfWire(WireEnd::kOurs, WireEnd::kPlaced, same) == WireKind::kOwn);
 	}
+	// What the plugins placed at the host's settlement (the Castle's transmitter) is the host's: asked of the host.
+	CHECK(KindOfWire(WireEnd::kCopy, WireEnd::kPlaced, true) == WireKind::kRequest);
+	CHECK(KindOfWire(WireEnd::kPlaced, WireEnd::kCopy, true) == WireKind::kRequest);
+	CHECK(KindOfWire(WireEnd::kPlaced, WireEnd::kPlaced, true) == WireKind::kRequest);
+	CHECK(KindOfWire(WireEnd::kCopy, WireEnd::kPlaced, false) == WireKind::kMixed);  // another friend's copy
 }
 
 TEST("shared workshop: the host's game refuses in the order it looks: the settlement, the host being there, then the object or the wire's ends")

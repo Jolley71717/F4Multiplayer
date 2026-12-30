@@ -254,6 +254,10 @@ namespace Protocol
 	//
 	// 0.45.0: what the session had put into a friend's own copy of storage before it was kept (kStorageEarlier 288). A new message id
 	// only, no welcome bytes, no session layout change.
+	//
+	// 0.45.0 too: kReportWorkshopPower and kWorkshopPower may name a piece the
+	// plugins placed (IsPoweredRef), and a piece's worth has a seventh value, its artillery (RESOURCE_KINDS). No new message ids, no
+	// welcome bytes, no session layout change.
 	inline constexpr std::uint16_t LAST_NUMBER = 86;
 	// What every hello from 0.24.0 on holds in the old number's slot: above every number a release used, so no server
 	// of an older release takes a new hello for its own, and it never changes again.
@@ -374,6 +378,12 @@ namespace Protocol
 	[[nodiscard]] constexpr bool IsRuntimeRef(std::uint32_t a_id)
 	{
 		return (a_id >> 24) == 0xFF && a_id != 0xFF000000;
+	}
+
+	// A workshop piece whose power is told: one a game made at runtime, or one the plugins placed, which every game has.
+	[[nodiscard]] constexpr bool IsPoweredRef(std::uint32_t a_id)
+	{
+		return IsRuntimeRef(a_id) || IsShareableRef(a_id);
 	}
 
 	// An NPC the session can name: one from a plugin file, or a spawn.
@@ -2494,7 +2504,8 @@ namespace Protocol
 	}
 
 	// One of the sender's own workshop pieces (a reference their game made: something they built), and whether their
-	// game powers it now.
+	// game powers it now. From the host's game also a piece the plugins placed at a settlement of the host's (the Castle's
+	// radio transmitter), the same reference in every game.
 	struct PowerState
 	{
 		std::uint32_t refId = 0;
@@ -2545,14 +2556,14 @@ namespace Protocol
 	inline constexpr std::size_t MAX_DAMAGE_ENTRIES = 128;
 
 	// What one of the sender's own workshop pieces (a reference their game made: something they built) counts for in their
-	// settlement now, as their game counts it: its food, water, defense, beds, power made and power needed, in that order (all
+	// settlement now, as their game counts it: its food, water, defense, beds, power made, power needed and artillery, in that order (all
 	// 0: nothing now, or the piece is gone). ResourceMirror.h.
-	inline constexpr std::size_t RESOURCE_KINDS = 6;
+	inline constexpr std::size_t RESOURCE_KINDS = 7;
 	inline constexpr float       MAX_RESOURCE_VALUE = 100000.0f;  // past this a message is no game's: dropped
 	// The most one piece counts for of each kind; more is taken as this. Over the biggest vanilla piece of each (the PRPS of
 	// Fallout4.esm and the DLCs: a greenhouse planter's 2 food, an industrial water purifier's 40 water, a missile turret's
-	// 15 defense, a double bed's 2 beds, an interior fusebox's 100 power, the Institute beam emitter's 20 power taken).
-	inline constexpr std::array<float, RESOURCE_KINDS> MAX_RESOURCE_PIECE{ 10.0f, 100.0f, 50.0f, 10.0f, 200.0f, 50.0f };
+	// 15 defense, a double bed's 2 beds, an interior fusebox's 100 power, the Institute beam emitter's 20 power taken, an artillery piece's 1).
+	inline constexpr std::array<float, RESOURCE_KINDS> MAX_RESOURCE_PIECE{ 10.0f, 100.0f, 50.0f, 10.0f, 200.0f, 50.0f, 5.0f };
 
 	struct ResourceState
 	{
@@ -7222,7 +7233,7 @@ namespace Protocol
 		for (auto& entry : msg.entries) {
 			entry.refId = r.U32();
 			const auto powered = r.U8();
-			if (!r.Ok() || powered > 1 || !IsRuntimeRef(entry.refId)) {
+			if (!r.Ok() || powered > 1 || !IsPoweredRef(entry.refId)) {
 				return std::nullopt;
 			}
 			entry.powered = powered == 1;

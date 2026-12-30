@@ -531,4 +531,157 @@ namespace AutoSaveRules
 		}
 		return {};
 	}
+
+	// ---- why the game refuses a save ----
+	//
+	// Everything BGSSaveLoadManager::IsSavingAllowed (+BFB3A0, id 2228045) reads, in its order, each a reason to say no.
+	// It answers only yes or no, and whoever asked (the pause menu greys its row out, F5 does nothing) says nothing of why.
+	enum class NoSave : std::uint32_t
+	{
+		kNoPlayer = 1u << 0,        // no player yet
+		kBorder = 1u << 1,          // outside the border of the map (PlayerCharacter +D6D3B0)
+		kSwitchedOff = 1u << 2,     // the manager's own savingAllowed is false
+		kDying = 1u << 3,           // lifeState 1 or 2
+		kCharGen = 1u << 4,         // byCharGenFlag bit 0 (Game.SetInChargen's first)
+		kVats = 1u << 5,            // V.A.T.S. plays back
+		kMounting = 1u << 6,        // getting on or off a mount
+		kPairedAnimation = 1u << 7, // in a synchronized animation
+		kPipboyOpening = 1u << 8,
+		kPipboyClosing = 1u << 9,
+		kPipboyLowering = 1u << 10,
+		kLoadDoor = 1u << 11,       // just used a load door (usingTeleportDoorTimeStamp, +D6F140)
+		kAIDriven = 1u << 12,       // GetUnderAIControl
+		kFurniture = 1u << 13,      // interactingState 1 or 2: about to use a piece of furniture, or using it
+		kPowerArmor = 1u << 14,     // getting into or out of power armor (ExtraPowerArmor's state is not 2)
+		kNoCell = 1u << 15,         // in no cell
+		kCellFlag = 1u << 16,       // the cell has form flag 0x10
+		kMenu = 1u << 17,           // a menu that disables saving (UI::savingDisabled)
+		kSaving = 1u << 18,         // the manager's thread is busy with a save or load
+		kMessageBox = 1u << 19,     // a message box is about to open
+	};
+	inline constexpr std::uint32_t NO_SAVE_COUNT = 20;
+
+	constexpr std::string_view NoSaveName(NoSave a_why)
+	{
+		switch (a_why) {
+		case NoSave::kNoPlayer:
+			return "no player";
+		case NoSave::kBorder:
+			return "outside the border of the map";
+		case NoSave::kSwitchedOff:
+			return "saving is switched off in the save manager";
+		case NoSave::kDying:
+			return "dying or dead";
+		case NoSave::kCharGen:
+			return "character creation (SetInChargen)";
+		case NoSave::kVats:
+			return "V.A.T.S. plays back";
+		case NoSave::kMounting:
+			return "getting on or off a mount";
+		case NoSave::kPairedAnimation:
+			return "in a synchronized animation";
+		case NoSave::kPipboyOpening:
+			return "the Pip-Boy opens";
+		case NoSave::kPipboyClosing:
+			return "the Pip-Boy closes";
+		case NoSave::kPipboyLowering:
+			return "the Pip-Boy is lowered";
+		case NoSave::kLoadDoor:
+			return "just used a load door";
+		case NoSave::kAIDriven:
+			return "the player is AI-driven";
+		case NoSave::kFurniture:
+			return "using furniture";
+		case NoSave::kPowerArmor:
+			return "getting into or out of power armor";
+		case NoSave::kNoCell:
+			return "in no cell";
+		case NoSave::kCellFlag:
+			return "the cell has form flag 0x10";
+		case NoSave::kMenu:
+			return "a menu that disables saving";
+		case NoSave::kSaving:
+			return "a save or load still runs";
+		case NoSave::kMessageBox:
+			return "a message box is about to open";
+		}
+		return "?";
+	}
+
+	inline std::string NoSaveNames(std::uint32_t a_reasons)
+	{
+		std::string names;
+		for (std::uint32_t i = 0; i < NO_SAVE_COUNT; ++i) {
+			if (a_reasons & (1u << i)) {
+				names += names.empty() ? "" : ", ";
+				names += NoSaveName(static_cast<NoSave>(1u << i));
+			}
+		}
+		return names.empty() ? "none of the reasons it has holds now" : names;
+	}
+
+	inline constexpr auto NO_SAVE_LASTS = 30s;      // refused this long without a break: worth a line though nobody tried to save
+	inline constexpr auto NO_SAVE_TELL_EVERY = 5s;  // lines of refused saves, and of a lasting refusal whose reasons change
+
+	// When a refusal gets a line. A save that was tried and refused is told at once, a repeat for the same reasons at most
+	// one a NO_SAVE_TELL_EVERY. Most ways to save ask the game first and never try (the pause menu, F5), so a refusal that
+	// lasts is told as well: once it has stood for NO_SAVE_LASTS, as its reasons change, and as it ends.
+	class NoSaveTeller
+	{
+	public:
+		enum class Tell
+		{
+			kNothing,
+			kLasts,
+			kChanged,
+			kOver,
+		};
+
+		bool Refused(std::uint32_t a_reasons, Clock::time_point a_now)
+		{
+			if (refusedAt && refusedFor == a_reasons && a_now - *refusedAt < NO_SAVE_TELL_EVERY) {
+				++untold;
+				return false;
+			}
+			refusedAt = a_now;
+			refusedFor = a_reasons;
+			return true;
+		}
+
+		// How many refusals had no line since the last that did.
+		std::uint32_t TakeUntold() { return std::exchange(untold, 0u); }
+
+		Tell Look(std::uint32_t a_reasons, Clock::time_point a_now)
+		{
+			if (a_reasons == 0) {
+				const bool was = toldAt.has_value();
+				lasted = since ? a_now - *since : Clock::duration{};
+				since.reset();
+				toldAt.reset();
+				return was ? Tell::kOver : Tell::kNothing;
+			}
+			if (!since) {
+				since = a_now;
+			}
+			lasted = a_now - *since;
+			if (toldAt ? a_reasons == toldFor || a_now - *toldAt < NO_SAVE_TELL_EVERY : lasted < NO_SAVE_LASTS) {
+				return Tell::kNothing;
+			}
+			const auto tell = toldAt ? Tell::kChanged : Tell::kLasts;
+			toldAt = a_now;
+			toldFor = a_reasons;
+			return tell;
+		}
+
+		[[nodiscard]] std::chrono::seconds Lasted() const { return std::chrono::duration_cast<std::chrono::seconds>(lasted); }
+
+	private:
+		std::optional<Clock::time_point> refusedAt;
+		std::uint32_t                    refusedFor = 0;
+		std::uint32_t                    untold = 0;
+		std::optional<Clock::time_point> since;
+		std::optional<Clock::time_point> toldAt;
+		std::uint32_t                    toldFor = 0;
+		Clock::duration                  lasted{};
+	};
 }
