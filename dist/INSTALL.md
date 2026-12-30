@@ -254,7 +254,8 @@ host: choose *Stop hosting*, then *Host a session* again.
 - `bSharedAttacks` (true): an attack on one of the host's settlements is the host's alone. Guests see it on their HUD
   as it begins and ends and fight the host's attackers when they are there, and their own game never starts an attack
   of its own there or rolls its damage. Off: each game keeps its own settlement attacks.
-- `bSharedStorage` (false, experimental): on, a container in a home or a settlement (one a player owns, or one in a
+- `bSharedStorage` (true since 0.45.0; a settings file from before is turned on once, as you next host, and stays off if you
+  turn it off in the F1 menu after that): a container in a home or a settlement (one a player owns, or one in a
   settlement they own) has one copy for everyone, the host's. A guest who opens theirs sees what is in the host's, and
   what one player takes is gone for everyone. Only ammo, aid and junk are shared this way; weapons, armor, keys and
   notes stay in each player's own copy. Off, each player keeps their own copy, and loot taken from one is taken from
@@ -741,7 +742,7 @@ Each player's own, always:
 - Your character: level, SPECIAL, perks, caps, inventory, weapons and armor.
 - Companions and romance: each game keeps its own affinity.
 - Keys, notes, holotapes, bobbleheads and magazines: each of you collects your own.
-- A settlement's workbench storage (unless the host's `bSharedStorage` shares it), vendors, survival needs. A radio station
+- A settlement's workbench storage (unless the host's `bSharedStorage` shares it, as it does by default), vendors, survival needs. A radio station
   plays the same for everyone who listens to it (the host's `bSharedRadio`), but who listens to what is each player's own.
 - Misc quests (if the host sets `sQuests = story`), and the radiant quests not listed above (the Castle's defense,
   for example).

@@ -212,6 +212,38 @@ namespace StorageBook
 			return out;
 		}
 
+		// What the session had put into a_player's own copy of a container before it was kept, by item, and nobody took since: the
+		// moves of the log up to there, a take using it first (as StashWorld::Mirrored counts them live), less a_unput, what the
+		// claim gave back to them of their own. The keeper's copy has those things too. A world from before 0.44.0 doesn't know.
+		// One kept before and given back: the takes from before that may have been made at the true copy, which left theirs alone,
+		// so none of those count. Too many leaves something of theirs out of the pile, too few would double it.
+		[[nodiscard]] std::map<std::uint32_t, std::int64_t> Earlier(std::uint32_t a_container, std::span<const Protocol::IndexedContainerChange> a_log, std::span<const Protocol::PileMark> a_unput) const
+		{
+			std::map<std::uint32_t, std::int64_t> there;
+			const auto                            it = entries.find(a_container);
+			if (it == entries.end()) {
+				return there;
+			}
+			for (std::size_t i = 0; i < (std::min<std::size_t>)(it->second.since, a_log.size()); ++i) {
+				const auto& change = a_log[i];
+				if (change.change.container != a_container || change.change.item == Protocol::CONTAINER_EMPTIED || change.playerId == 0 || (i < it->second.from && change.change.count < 0)) {
+					continue;
+				}
+				auto& count = there[change.change.item];
+				count = (std::max)(std::int64_t{ 0 }, count + change.change.count);
+			}
+			for (const auto& mark : a_unput) {
+				if (mark.index >= a_log.size() || a_log[mark.index].change.container != a_container) {
+					continue;
+				}
+				if (const auto count = there.find(a_log[mark.index].change.item); count != there.end()) {
+					count->second -= mark.count;
+				}
+			}
+			std::erase_if(there, [](const auto& a_entry) { return a_entry.second <= 0; });
+			return there;
+		}
+
 		// The keeper's world is not the one its listings described any more (it loaded a save, said hello again, or left).
 		// Returns the viewers to tell their view closed; they are viewers no more.
 		std::vector<Closed> Stale(std::uint32_t a_keeper)
@@ -658,6 +690,19 @@ namespace StorageBook
 			return out;
 		}
 
+		// The containers kept now that were kept before and given back, for the session file: as GivenBack has them. They go before
+		// the owners there, so that what reads the entries in order (Restore, SessionBack) ends with who keeps each.
+		[[nodiscard]] std::vector<Protocol::StorageOwner> ClaimedAgain() const
+		{
+			std::vector<Protocol::StorageOwner> out;
+			for (const auto& [container, entry] : entries) {
+				if (entry.from != 0) {
+					out.push_back({ container, 0, entry.from });
+				}
+			}
+			return out;
+		}
+
 		// An owner from the session file: stale until its keeper's world lists it again. One with no owner is a container
 		// given back (GivenBack).
 		void Restore(const Protocol::StorageOwner& a_owner)
@@ -671,7 +716,8 @@ namespace StorageBook
 			if (!Protocol::IsShareableRef(a_owner.container) || a_owner.ownerId == 0 || (entries.size() >= maxContainers && !entries.contains(a_owner.container))) {
 				return;
 			}
-			entries[a_owner.container] = Entry{ .keeper = a_owner.ownerId, .since = a_owner.since };
+			const auto back = ReleasedAt(a_owner.container);  // (ClaimedAgain)
+			entries[a_owner.container] = Entry{ .keeper = a_owner.ownerId, .since = a_owner.since, .from = back.value_or(0) };
 			released.erase(a_owner.container);
 		}
 
@@ -689,7 +735,7 @@ namespace StorageBook
 		{
 			std::uint32_t                           keeper = 0;
 			std::uint32_t                           since = 0;  // the first change numbered while kept (StorageOwner::since)
-			std::uint32_t                           from = 0;   // a claim after it was given back: the first change numbered since then (BeforeClaim; not kept past the claim)
+			std::uint32_t                           from = 0;   // a claim after it was given back: the first change numbered since then (BeforeClaim, Earlier)
 			bool                                    fresh = false;
 			std::uint8_t                            flags = 0;    // the listing's (Protocol::StorageListing::flags)
 			std::map<std::uint32_t, std::int64_t>   held;     // item -> count, while fresh

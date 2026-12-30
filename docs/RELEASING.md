@@ -126,7 +126,7 @@ places them at Sanctuary (Concord for the loot), stocks the items, makes Sanctua
 the supply line, and injects the damage that downs a player. Each asserts the two games agree: the workbench counts
 after each build (nothing taken twice), the container's copy after a take, the door's state, the drop listed and placed
 for the other player and gone from both once taken, and the downed player helped up with the rules' health, a normal
-camera and a working Pip-Boy. The bench step needs `bSharedStorage = true` in the host's `F4Multiplayer.ini` (back the
+camera and a working Pip-Boy. The bench step needs `bSharedStorage = true` (the default) in the host's `F4Multiplayer.ini` (back the
 ini and the session files up with `backup.sh` first: the containers of a settlement the host owns stay its storage in
 the session file); without it, it fails saying so. The questactors step (a shared quest's created creatures paired
 across games: Gun Run's mirelurks at Salem, then a silent quest's, both scenes reached by console placement and walked

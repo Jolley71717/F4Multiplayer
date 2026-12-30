@@ -47,6 +47,8 @@ namespace Storage
 	// The workbenches a keeper's supply lines link to one they keep (SupplyLines.h): viewed with it at our builds there.
 	void OnBenchLinks(const Protocol::BenchLinks& a_links);
 	void OnContents(const Protocol::StorageListing& a_contents);
+	// What the session had put into our own copy before it was kept: never ours for the pile (StashWorld::Mirrored::AtLeast).
+	void OnEarlier(const Protocol::StorageListing& a_earlier);
 	void OnRefused(const Protocol::StorageRefusal& a_refusal);
 	// The world state the server just sent answers our requests up to a_caughtUp.asked: our moves at a friend's storage are
 	// settled once it answers our latest (StorageView::Side::CaughtUp).

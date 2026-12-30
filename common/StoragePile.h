@@ -692,6 +692,18 @@ namespace StoragePile
 			unputs[a_index] = { a_index, Protocol::PileKind::kUnput, a_player, a_count };
 		}
 
+		// The changes that took what a_player had put in back out (Unput).
+		[[nodiscard]] std::vector<Protocol::PileMark> UnputOf(std::uint32_t a_player) const
+		{
+			std::vector<Protocol::PileMark> out;
+			for (const auto& [index, mark] : unputs) {
+				if (mark.playerId == a_player) {
+					out.push_back(mark);
+				}
+			}
+			return out;
+		}
+
 		// The marks of the changes from a_from up to a_to, for the games that are sent those: ascending.
 		[[nodiscard]] std::vector<Protocol::PileMark> Marks(std::uint32_t a_from = 0, std::uint32_t a_to = (std::numeric_limits<std::uint32_t>::max)()) const
 		{

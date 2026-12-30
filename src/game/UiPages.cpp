@@ -1606,6 +1606,10 @@ namespace UiPages
 			} else if (key == "sQuests") {
 				settings.moreQuestsAsked = true;  // chosen here: nothing left to ask as hosting starts
 				Config::Write("bMoreQuestsAsked", "true");
+			} else if (key == "bSharedStorage") {
+				settings.sharedStorageChosen = true;  // chosen here: never turned on again by itself
+				settings.sharedStorageTurnedOn = false;
+				Config::Write("bSharedStorageChosen", "true");
 			} else if (key == "sWhoBuilds") {
 				(void)Session::SendBuilders({});  // while hosting, at once; otherwise the next session hosted starts with it
 			}

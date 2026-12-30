@@ -22,6 +22,7 @@ namespace
 	{
 		Protocol::SessionRules rules;
 		rules.quests = Protocol::QuestRule::kStory;
+		rules.sharedStorage = true;  // a game that hosts; a dedicated server has none (Protocol's own default)
 		return rules;
 	}
 }
@@ -42,7 +43,7 @@ TEST("session rules: an ini with none of the keys hosts with the defaults, which
 	CHECK(!rules.downedCrawl);
 	CHECK(rules.realTimeVats);
 	CHECK(!rules.shareGuestBuilds);  // a guest's earlier building stays in their own game
-	CHECK(!rules.sharedStorage);     // each game keeps its own copy of storage, as in 0.9.2
+	CHECK(rules.sharedStorage);      // one copy of storage for everyone (0.45.0), unless the host turns it off
 	CHECK(rules.containerGifts);     // a weapon put in a chest (one built too) is given to whoever takes it first (0.30.0)
 	CHECK(!rules.saveOnDown);        // no autosave on going down, as in 0.9.2
 	CHECK(rules.sharedWorkshop);     // a friend's build at the host's settlement is the host's piece (0.17.0), unless the host turns it off
@@ -346,6 +347,35 @@ TEST("session rules: a host whose settings file is from when More quests was off
 	settings.sharedStory = true;
 	settings.moreQuestsAsked = true;  // answered, or a new file whose host turned it off
 	CHECK(!HostRules::AsksForMoreQuests(settings));
+}
+
+TEST("session rules: shared storage is on for a new file and turned on once in an older one, and a host who turned it off keeps it off")
+{
+	const auto load = [](std::string_view a_text) {
+		Config::Settings settings;
+		Config::Read(a_text, settings, [](bool, const std::string&) {});
+		Config::SettleStorage(settings);
+		return settings;
+	};
+	const auto fresh = load("bSharedStorage = true\nbSharedStorageChosen = true\n");
+	CHECK(fresh.sharedStorage);
+	CHECK(!fresh.sharedStorageTurnedOn);
+	// The old default written out, and the key an update appends: on, and the host told as they host.
+	const auto older = load("bSharedStorage = false\nbSharedStorageChosen = false\n");
+	CHECK(older.sharedStorage);
+	CHECK(older.sharedStorageTurnedOn);
+	CHECK(HostRules::FromSettings(older).sharedStorage);
+	// Read-only, so nothing could be appended: the same.
+	CHECK(load("bSharedStorage = false\n").sharedStorageTurnedOn);
+	// Turned on by hand before the update: nothing to tell.
+	const auto had = load("bSharedStorage = true\nbSharedStorageChosen = false\n");
+	CHECK(had.sharedStorage);
+	CHECK(!had.sharedStorageTurnedOn);
+	// Turned off since: it stays off, at every start.
+	const auto off = load("bSharedStorage = false\nbSharedStorageChosen = true\n");
+	CHECK(!off.sharedStorage);
+	CHECK(!off.sharedStorageTurnedOn);
+	CHECK(!HostRules::FromSettings(off).sharedStorage);
 }
 
 TEST("session rules: bPerPlayerLoot is the host's rule: the host's ini sets it, the welcome carries it, and a joiner's own value never does")

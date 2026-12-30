@@ -1022,6 +1022,7 @@ namespace
 	{
 		Config::Settings host;
 		host.perPlayerLoot = a_on;
+		host.sharedStorage = false;  // the loot rule alone
 		Server::Options options;
 		options.rules = HostRules::FromSettings(host);
 		options.sessionFile = std::move(a_sessionFile);
