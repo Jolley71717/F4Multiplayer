@@ -6,7 +6,9 @@
 #include "game/LootScope.h"
 #include "game/LootSync.h"
 
+#include <algorithm>
 #include <array>
+#include <vector>
 
 using namespace LootScope;
 
@@ -1209,6 +1211,97 @@ namespace
 		StorageView::Keeper  Keeper(std::uint32_t) override { return keeper; }
 		bool                 PerPlayerLoot() override { return rule; }
 	};
+}
+
+namespace
+{
+	// The host's game with one chest of its own, and what it was told of the corrections made there (LootSync::Loot::Correct).
+	struct HostsChest final : LootSync::World
+	{
+		std::int64_t                     held = 9;
+		bool                             here = true;
+		bool                             takesIn = true;  // false: the engine puts nothing in
+		LootScope::Item                  kind = LootScope::Item::kAid;
+		std::vector<LootSync::Corrected> told;
+
+		bool                         Loaded(std::uint32_t) override { return here; }
+		LootScope::HolderFacts       Holder(std::uint32_t) override { return { .kind = Holder::kContainer, .storage = true }; }
+		LootScope::ItemFacts         Item(std::uint32_t) override { return { .kind = kind }; }
+		bool                         QuestAlias(std::uint32_t, std::uint32_t) override { return false; }
+		std::vector<LootSync::Stack> Stacks(std::uint32_t) override { return { { AMMO_38, static_cast<std::int32_t>(held), false } }; }
+		StorageView::Keeper          Keeper(std::uint32_t) override { return StorageView::Keeper::kUs; }
+		bool                         PileBack(std::uint32_t) override { return true; }
+		void                         Corrected(const LootSync::Corrected& a_told) override { told.push_back(a_told); }
+		void                         Apply(const Protocol::ContainerChange& a_change) override
+		{
+			if (takesIn) {
+				held = (std::max)(held + a_change.count, std::int64_t{ 0 });
+			}
+		}
+	};
+}
+
+// The stash's count has a correction as done from the moment it is asked for, so what becomes of it has to be known.
+TEST("loot sync: what became of a correction of the shared pile is told: in, waiting and in later, not in, short, or left out")
+{
+	using What = LootSync::Corrected::What;
+	const Protocol::ContainerChange five{ CHEST_REF, AMMO_38, 5 };
+	{
+		HostsChest     world;
+		LootSync::Loot loot;
+		loot.Correct(five, world);
+		CHECK(world.told.size() == 1);
+		CHECK(world.told.back().what == What::kIn);
+		CHECK(world.told.back().before == 9);
+		CHECK(world.told.back().after == 14);
+		CHECK(world.told.back().Whole());
+	}
+	{
+		// Not in our loaded world: told once as it is held, not at every try, and again as it goes in.
+		HostsChest world;
+		world.here = false;
+		LootSync::Loot loot;
+		loot.Correct(five, world);
+		loot.Retry(CHEST_REF, world);
+		loot.Retry(CHEST_REF, world);
+		CHECK(world.told.size() == 1);
+		CHECK(world.told.back().what == What::kWaits);
+		CHECK(!world.told.back().reachable);
+		CHECK(world.held == 9);
+		world.here = true;
+		loot.Retry(CHEST_REF, world);
+		CHECK(world.told.size() == 2);
+		CHECK(world.told.back().Whole());
+		CHECK(world.held == 14);
+		CHECK(loot.Waiting().empty());
+	}
+	{
+		HostsChest world;
+		world.takesIn = false;
+		LootSync::Loot loot;
+		loot.Correct(five, world);
+		CHECK(world.told.size() == 1);
+		CHECK(world.told.back().what == What::kIn);
+		CHECK(!world.told.back().Whole());
+	}
+	{
+		HostsChest     world;
+		LootSync::Loot loot;
+		loot.Correct({ CHEST_REF, AMMO_38, -12 }, world);
+		CHECK(world.told.size() == 1);
+		CHECK(world.told.back().after == 0);
+		CHECK(!world.told.back().Whole());  // nine of the twelve
+	}
+	{
+		HostsChest world;
+		world.kind = Item::kWeapon;
+		LootSync::Loot loot;
+		loot.Correct(five, world);
+		CHECK(world.told.size() == 1);
+		CHECK(world.told.back().what == What::kLeftOut);
+		CHECK(world.told.back().scope == Scope::kWeaponArmor);
+		CHECK(world.held == 9);
+	}
 }
 
 // The one judge both ends use (LootSync::PerPlayerHolder): a container whose own facts differ between two games of a session

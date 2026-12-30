@@ -2471,6 +2471,8 @@ void Server::Run()
 		}
 		if (a_count != 0) {
 			const Protocol::ContainerChange change{ a_container, a_item, a_count };
+			log(std::format("server: player {}'s world owes storage {:08X} {} of {:08X}: {} {} the shared pile for it", a_player, a_container, pile.Owes(a_player, a_container, a_item), a_item,
+				std::abs(a_count), a_count < 0 ? "come out of" : "go back into"));
 			numberByNobody(change);
 			pile.Fitted(change, heldNow(a_container, a_item));
 		}
