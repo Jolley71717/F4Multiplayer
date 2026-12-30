@@ -305,6 +305,39 @@ SharedStorage_PileOthersPay.cfg   SharedStorage  12  pass
 SharedStorage_PileNoRepay.cfg     SharedStorage  2   violates PutBackSpares
 SharedStorage_PileNoThird.cfg     SharedStorage  2   violates LoadsSpareOthers
 SharedStorage_PileNoUserPays.cfg  SharedStorage  2   violates UsersPay
+# ... with a container only some players may use, a design (README.md: "SharedStorage: who may use a container")
+SharedStorage_AccessCalm.cfg      SharedStorage  2   pass
+SharedStorage_AccessDrop.cfg      SharedStorage  1   pass
+SharedStorage_AccessLoad.cfg      SharedStorage  2   pass
+SharedStorage_AccessHostLoad.cfg  SharedStorage  4   pass
+SharedStorage_AccessHost.cfg      SharedStorage  3   pass
+SharedStorage_AccessHostOld.cfg   SharedStorage  5  pass
+SharedStorage_AccessHostStop.cfg  SharedStorage  2   pass
+SharedStorage_AccessTwo.cfg       SharedStorage  1   pass
+SharedStorage_AccessNoBlank.cfg   SharedStorage  1   violates NothingShown
+SharedStorage_AccessNoOwn.cfg     SharedStorage  1   violates NoLossAtRest
+SharedStorage_AccessNoLate.cfg    SharedStorage  1   violates NothingMoved
+SharedStorage_AccessNoShut.cfg    SharedStorage  1   violates NothingShown
+SharedStorage_AccessNoHandout.cfg SharedStorage  1   violates NoShareWithout
+SharedStorage_AccessNoListed.cfg  SharedStorage  1   violates ViewsAgreeAtRest
+# Weapons and armor in the one pile, a design: a class's number, and a gift taken in (README.md: GearNumbers and GiftIntake)
+GearNumbers_Links.cfg             GearNumbers    2   pass
+GearNumbers_Stops.cfg             GearNumbers    2   pass
+GearNumbers_Access.cfg            GearNumbers    2   pass
+GearNumbers_All.cfg               GearNumbers    5   pass
+GearNumbers_Full.cfg              GearNumbers    2   pass
+GearNumbers_NoPerLink.cfg         GearNumbers    2   violates Answered
+GearNumbers_NoRename.cfg          GearNumbers    2   violates Answered
+GearNumbers_NoTold.cfg            GearNumbers    2   violates ViewAtRest
+GearNumbers_NoRetold.cfg          GearNumbers    2   violates ViewAtRest
+GearNumbers_NoRegained.cfg        GearNumbers    2   violates ViewAtRest
+GearNumbers_NoFileKept.cfg        GearNumbers    2   violates EachClassKept
+GearNumbers_NoFull.cfg            GearNumbers    2   violates Answered
+GiftIntake_Host.cfg               GiftIntake     2   pass
+GiftIntake_Friends.cfg            GiftIntake     2   pass
+GiftIntake_All.cfg                GiftIntake     4   pass
+GiftIntake_Claim.cfg              GiftIntake     2   violates NoDupeAtRest
+GiftIntake_NoWithdraw.cfg         GiftIntake     2   violates NoUncountedDupeAtRest
 # Who runs an NPC while it is down (README.md: NpcDown)
 NpcDown_Calm.cfg                  NpcDown      1   pass
 NpcDown_Haylen.cfg                NpcDown      1   violates AgreeAtRest
