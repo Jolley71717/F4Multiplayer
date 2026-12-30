@@ -236,6 +236,12 @@ scp_vm() {  # scp with its complaints shown (only the ssh banner noise is droppe
 	printf '%s\n' "$out" | grep -v "quantum\|openssh\|store now" | grep .
 	return $rc
 }
+scp_vm_any() {  # scp_vm for one pattern that may match nothing yet (a VM that never joined a session has no player id); any other failure counts
+	local out rc; out=$(scp_vm "$@"); rc=$?
+	[ $rc = 0 ] && return 0
+	[ -n "$out" ] && ! printf '%s\n' "$out" | grep -qv "No such file or directory" && return 0
+	printf '%s\n' "$out"; return $rc
+}
 hashes() { (cd "$1" && sha256sum * 2>/dev/null | sort -k2); }
 case "$cmd" in
 save)
@@ -244,7 +250,7 @@ save)
 	bad=0; files=()
 	for f in "$HOST_F4SE"/F4Multiplayer*.session* "$HOST_F4SE"/F4Multiplayer_player*.id "$HOST_INI"; do [ -e "$f" ] && files+=("$f"); done   # the ones that exist: a pattern with no match is not an error
 	cp -p "${files[@]}" "$B/host/" || { echo "backup $name: copying the host's files failed (above)"; bad=1; }
-	scp_vm "$VM_SSH:$VM_F4SE/F4Multiplayer*.session*" "$VM_SSH:$VM_F4SE/F4Multiplayer_player*.id" "$VM_SSH:$VM_INI" "$B/vm/" || { echo "backup $name: copying the VM's files failed (above)"; bad=1; }
+	{ scp_vm "$VM_SSH:$VM_INI" "$B/vm/" && scp_vm_any "$VM_SSH:$VM_F4SE/F4Multiplayer*.session*" "$B/vm/" && scp_vm_any "$VM_SSH:$VM_F4SE/F4Multiplayer_player*.id" "$B/vm/"; } || { echo "backup $name: copying the VM's files failed (above)"; bad=1; }
 	hashes "$B/host" > "$B/host.sha256"; hashes "$B/vm" > "$B/vm.sha256"
 	nh=$(ls "$B/host" | wc -l); nv=$(ls "$B/vm" | wc -l)
 	[ "$nh" -gt 0 ] || { echo "backup $name: no host files were saved"; bad=1; }

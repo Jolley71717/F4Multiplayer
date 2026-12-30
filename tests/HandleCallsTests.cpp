@@ -12,12 +12,16 @@
 // function through a relocation of our own that takes a pointer.
 namespace
 {
-	constexpr std::array<std::string_view, 5> BY_VALUE{
+	constexpr std::array<std::string_view, 9> BY_VALUE{
 		"IsReferenceInSynchronizedScene",
 		"IsLockedOutOfTerminal",
 		"LockOutOfTerminal",
 		"OnEnterFurniture",
 		"SetSelectedEditItem",
+		"SetLastRiddenMount",
+		"PopulateInventoryItemObj",
+		"PopulateMenuObj",
+		"GetTravelLocationRefr",  // declares its result twice, so every argument sits one place too far right
 	};
 
 	// Whether a_code calls a_name (its ID, with no bracket after it, is no call).

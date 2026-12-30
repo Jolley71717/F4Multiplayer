@@ -1917,6 +1917,10 @@ namespace WorldSync
 					return RE::BSEventNotifyControl::kContinue;
 				}
 				NoteScripted(a_event);
+				if (a_event.oldContainerFormID != 0 && a_event.newContainerFormID != 0 && a_event.newContainerFormID != PLAYER_REF_ID && count > 0) {
+					// A companion told to loot it (+C750B0, ID 2229922), or a script's move to somebody.
+					Gifts::OnMovedAway(a_event.oldContainerFormID, a_event.baseObjectFormID, count);
+				}
 				// A settlement's workbench kept as shared storage: the engine's own changes there (a build's components out, a scrap's
 				// in) are moves of ours, as the player's are, never a friend's change we apply (Storage.h).
 				OnBenchChanged(a_event);
@@ -4541,6 +4545,7 @@ namespace WorldSync
 		if (const auto ui = RE::UI::GetSingleton()) {
 			ui->RegisterSink<RE::MenuOpenCloseEvent>(&menuWatcher);
 		}
+		Gifts::Install();    // a gift's copy leaves its container before the cell goes
 		Storage::Install();  // workshop mode and the scripts' item changes, for the host's workbench
 		FindVendorChests();
 		ResolveScriptDoors();
