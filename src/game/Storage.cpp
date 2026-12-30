@@ -1139,8 +1139,26 @@ namespace Storage
 	{
 		const auto& numbers = WorldSync::Loot().Numbers().Numbers();
 		for (const auto& stack : client.OnTotals(a_totals, numbers.Next(), numbers.Waiting() != 0)) {
-			REX::INFO("Storage: our containers have {} of {:08X} at {:08X} other than the session's count of the shared pile: put right", stack.count, stack.item, stack.container);
+			REX::INFO("Storage: our containers have {} of {:08X} at {:08X} other than the session's count of the shared pile: to be put right", stack.count, stack.item, stack.container);
 			WorldSync::CorrectStorage({ stack.container, stack.item, stack.count });
+		}
+	}
+
+	void Corrected(const LootSync::Corrected& a_told)
+	{
+		using What = LootSync::Corrected::What;
+		const auto& [container, item, count, builder] = a_told.change;
+		if (a_told.what == What::kWaits) {
+			REX::INFO("Storage: the correction of {} of {:08X} at {:08X} waits: the container {} ({} held now)", count, item, container,
+				!a_told.reachable ? "isn't in our loaded world" : !a_told.stocked ? "has no inventory yet" : "isn't ready, or other changes wait for it first", a_told.before);
+		} else if (a_told.what == What::kLeftOut) {
+			REX::WARN("Storage: the correction of {} of {:08X} at {:08X} was left out: {} in our game ({} held)", count, item, container, LootScope::Name(a_told.scope), a_told.after);
+		} else if (a_told.Whole()) {
+			REX::INFO("Storage: the correction of {} of {:08X} at {:08X} went in: {} held before, {} now{}", count, item, container, a_told.before, a_told.after,
+				a_told.stocked ? "" : " (it had no inventory before)");
+		} else {
+			REX::WARN("Storage: the correction of {} of {:08X} at {:08X} didn't go in whole: {} held before, {} now{}", count, item, container, a_told.before, a_told.after,
+				a_told.stocked ? "" : " (it had no inventory before)");
 		}
 	}
 

@@ -46,6 +46,28 @@ namespace LootSync
 		bool          questAlias = false;  // it fills a quest alias
 	};
 
+	// What became of a correction of the shared pile's count in the host's game (Loot::Correct).
+	struct Corrected
+	{
+		enum class What
+		{
+			kIn,       // tried in our world: before and after say what it did
+			kLeftOut,  // the holder or the item isn't shared here (scope): never tried again
+			kWaits     // the holder can't be changed yet: tried again as the other waiting changes are
+		};
+
+		What                      what = What::kIn;
+		Protocol::ContainerChange change;
+		std::int64_t              before = 0;        // how many the holder held, and holds now
+		std::int64_t              after = 0;
+		bool                      reachable = true;  // World::Loaded or FromAfar
+		bool                      stocked = true;    // World::Stocked, before it was tried
+		LootScope::Scope          scope = LootScope::Scope::kShared;
+
+		// All of it is in our world (a take of more than there was is not).
+		[[nodiscard]] bool Whole() const { return what == What::kIn && after - before == change.count; }
+	};
+
 	// What the game says about the references and forms involved, and how a change goes into it.
 	class World
 	{
@@ -124,6 +146,8 @@ namespace LootSync
 		virtual bool                         PileBack(std::uint32_t) { return false; }
 		// The session's log goes on from a_next: what our world has from there on is none of it (Ledger::OnChunk).
 		virtual void                         Rewound(std::uint32_t) {}
+		// The host's game: what became of a correction (Loot::Correct), as it is tried or first has to wait. For the log.
+		virtual void                         Corrected(const LootSync::Corrected&) {}
 		// The host's game: our player has used this container of ours (Protocol::StorageListing::kHostUsed).
 		virtual bool                         UsedByUs(std::uint32_t) { return false; }
 
@@ -615,7 +639,7 @@ namespace LootSync
 					}
 					return false;
 				}
-				switch (TryApply(a_pending.index, a_pending.change, a_world)) {
+				switch (TryTold(a_pending.index, a_pending.change, a_world)) {
 				case Applied::kDone:
 					return true;
 				case Applied::kNotYetDead:
@@ -655,7 +679,7 @@ namespace LootSync
 					a_pending.alive = a_pending.alive || alive;
 					return false;
 				}
-				switch (TryApply(a_pending.index, a_pending.change, a_world, a_menuOpen)) {
+				switch (TryTold(a_pending.index, a_pending.change, a_world, a_menuOpen)) {
 				case Applied::kDone:
 					++applied;
 					return true;
@@ -1527,22 +1551,63 @@ namespace LootSync
 			const auto  first = std::ranges::find(pending, change.container, [](const Pending& a_pending) { return a_pending.change.container; });
 			if (first != pending.end()) {
 				Hold({ .index = a_change.index, .change = change, .alive = first->alive });  // waits for the same NPC
+				TellWaits(a_change.index, change, a_world);
 				return;
 			}
 			// (One of our own our world lacks. That is forgotten of one that has to wait: it counts as another's then, and at most stays
 			// out of the pile.)
 			replaysOurs = numbered && liveId != 0 && a_change.playerId == liveId;
-			const auto applied = TryApply(a_change.index, change, a_world);
+			const auto applied = TryTold(a_change.index, change, a_world);
 			replaysOurs = false;
 			switch (applied) {
 			case Applied::kDone:
 				return;
 			case Applied::kNotLoaded:
 				Hold({ a_change.index, change });
+				TellWaits(a_change.index, change, a_world);
 				return;
 			case Applied::kNotYetDead:
 				Hold({ .index = a_change.index, .change = change, .alive = true });
+				TellWaits(a_change.index, change, a_world);
 				return;
+			}
+		}
+
+		// TryApply, and for a correction (Correct: the only change without a number) our world is told what became of it. The
+		// stash's count has it as done from the moment it is asked for (PileStash::In), so one that doesn't go in is never asked
+		// for again: the log has to say so.
+		Applied TryTold(std::uint32_t a_index, const Protocol::ContainerChange& a_change, World& a_world, bool a_menuOpen = false)
+		{
+			if (a_index != Protocol::NO_CHANGE) {
+				return TryApply(a_index, a_change, a_world, a_menuOpen);
+			}
+			LootSync::Corrected told{ .change = a_change, .before = CountOf(a_change.container, a_change.item, a_world), .stocked = a_world.Stocked(a_change.container) };
+			const auto          kept = counts.keptApplied;
+			const auto          applied = TryApply(a_index, a_change, a_world, a_menuOpen);
+			if (applied != Applied::kDone) {
+				return applied;  // (it waits: told once, as it is held)
+			}
+			told.after = CountOf(a_change.container, a_change.item, a_world);
+			for (std::size_t scope = 0; scope < kept.size(); ++scope) {
+				if (counts.keptApplied[scope] != kept[scope]) {
+					told.what = LootSync::Corrected::What::kLeftOut;
+					told.scope = static_cast<LootScope::Scope>(scope);
+				}
+			}
+			a_world.Corrected(told);
+			return applied;
+		}
+
+		void TellWaits(std::uint32_t a_index, const Protocol::ContainerChange& a_change, World& a_world)
+		{
+			if (a_index == Protocol::NO_CHANGE) {
+				const auto held = CountOf(a_change.container, a_change.item, a_world);
+				a_world.Corrected({ .what = LootSync::Corrected::What::kWaits,
+					.change = a_change,
+					.before = held,
+					.after = held,
+					.reachable = Reachable(a_change.container, a_world),
+					.stocked = a_world.Stocked(a_change.container) });
 			}
 		}
 

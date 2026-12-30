@@ -2517,6 +2517,8 @@ namespace WorldSync
 
 			void Rewound(std::uint32_t a_next) override { Storage::Rewound(a_next); }
 
+			void Corrected(const LootSync::Corrected& a_told) override { Storage::Corrected(a_told); }
+
 			bool UsedByUs(std::uint32_t a_holder) override { return Storage::UsedByPlayer(a_holder); }
 
 			bool PerPlayerLoot() override { return lootRule.PerPlayerLoot(); }

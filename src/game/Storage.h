@@ -32,6 +32,11 @@
 //
 // StorageView::Client holds the rules; this is its engine. The engine's own inventory changes made here are kept out of
 // WorldSync's watch (Applying). Main thread only, but for Applying and the menu entry points, which post to it.
+namespace LootSync
+{
+	struct Corrected;
+}
+
 namespace Storage
 {
 	// ---- the session (Session.cpp) ------------------------------------------------------------------------
@@ -58,6 +63,7 @@ namespace Storage
 	// ---- the one pile (PileStash.h, StashWorld.h; StorageView::Client, "the one pile") ----
 	void OnMarks(const Protocol::PileMarks& a_marks);
 	void OnTotals(const Protocol::PileTotals& a_totals);  // after the world state it follows
+	void Corrected(const LootSync::Corrected& a_told);     // what became of a correction OnTotals asked for: the log's
 	void OnStashRefused(const Protocol::StashRefusal& a_refusal);
 	void OnGoodbye(const Protocol::Goodbye& a_goodbye);
 	void OnWorldOrigin(const Protocol::WorldOrigin& a_origin);  // what the host's world was made from
