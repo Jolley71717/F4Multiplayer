@@ -2649,7 +2649,7 @@ void Server::Run()
 
 	// Each message and each timed step of the server's thread runs under a guard of its own (game/PartGuard.h):
 	// one that throws is logged by what it is, and the rest goes on for everyone.
-	std::map<std::pair<std::string_view, std::size_t>, PartGuard::Watch> stepWatches;
+	std::map<std::pair<std::string_view, std::size_t>, PartGuard::Watch> stepWatches;  // those that failed: one that works costs nothing more
 	bool                                                      broken = false;  // a step the session can't do without fails every time
 	enum class Need
 	{
@@ -2658,19 +2658,26 @@ void Server::Run()
 	};
 	// Whether a_work got to its end. a_which: of several that fail or work each on their own (the transports).
 	const auto step = [&](std::string_view a_label, auto&& a_work, Need a_need = Need::kNo, std::size_t a_which = 0) {
-		bool       done = false;
-		const bool gaveUp = PartGuard::Run(
-			stepWatches[{ a_label, a_which }], Clock::now(),
-			[&] {
-				a_work();
-				done = true;
-			},
-			[&](std::string_view a_what, std::uint32_t a_failures) { log(std::format("server: {} failed ({} so far): {}", a_label, a_failures, a_what)); });
-		if (gaveUp && a_need == Need::kSession) {
-			log(std::format("server: {} fails every time; the server stops", a_label));
-			broken = true;
+		try {
+			a_work();
+		} catch (...) {
+			auto&      watch = stepWatches[{ a_label, a_which }];
+			const auto verdict = watch.Failed(Clock::now());
+			if (verdict.say) {
+				log(std::format("server: {} failed ({} so far): {}", a_label, watch.Failures(), PartGuard::What()));
+			}
+			if (verdict.giveUp && a_need == Need::kSession) {
+				log(std::format("server: {} fails every time; the server stops", a_label));
+				broken = true;
+			}
+			return false;
 		}
-		return done;
+		if (!stepWatches.empty()) {
+			if (const auto it = stepWatches.find({ a_label, a_which }); it != stepWatches.end()) {
+				it->second.Worked();
+			}
+		}
+		return true;
 	};
 
 	// The player is gone: the others are told, the NPCs they ran are free for someone else, and the hits sent to their
