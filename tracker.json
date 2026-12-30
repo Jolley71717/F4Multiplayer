@@ -1,7 +1,7 @@
 {
- "release": "0.45.0",
+ "release": "0.45.1",
  "known_issues": [],
- "updated": "2026-12-30T17:04:29+00:00",
+ "updated": "2026-12-30T22:33:49+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -52,6 +52,14 @@
    "title": "Quest mods: a story without Run Once that picks places by chance is shared run by run, so a late joiner misses its past stages",
    "kind": "bug",
    "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "04ec7",
+   "title": "Weapons and armor in shared containers work like other items: anyone takes any of them",
+   "kind": "feature",
+   "priority": 2,
    "stage": 0,
    "note": ""
   },
@@ -814,6 +822,22 @@
    "title": "Stand-in step-aside (PR 489) edge cases: no ledge/ground check on the side lane, a teleporting friend's stand-in appears offset and slides back, a power armor frame copy lands at the drawn-aside spot; log line not rate-limited; push direction from facing in third person",
    "kind": "bug",
    "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "36j0p",
+   "title": "A player's chest lost all its weapons and clothes while playing with friends; potions stayed",
+   "kind": "bug",
+   "priority": 1,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "37wuz",
+   "title": "One save made with the mod switched off: shared chests' changes are made twice, gifts are lost or doubled",
+   "kind": "bug",
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -2281,15 +2305,6 @@
    "note": ""
   },
   {
-   "id": "9nmud",
-   "title": "A mine's red HUD marker stays on the joiner's HUD after the host or Dogmeat sets it off (GH #814)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "",
-   "pr": 1070
-  },
-  {
    "id": "9ogb3",
    "title": "Container gifts on by default + plain menu name (weapons/armor in a container not shared for friends)",
    "kind": "feature",
@@ -3677,6 +3692,14 @@
    "pr": 917
   },
   {
+   "id": "ehzh5",
+   "title": "A gift's copy left in an unloaded container is kept by a save, and doubles the item once that save is loaded",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "eiir",
    "title": "Host options to make being downed and revived harder",
    "kind": "feature",
@@ -3935,8 +3958,9 @@
    "title": "Saves: each of our 18 save records is wired by hand in four places",
    "kind": "feature",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 4,
+   "note": "",
+   "pr": 1423
   },
   {
    "id": "ftrh3",
@@ -4011,7 +4035,7 @@
    "title": "Look around while downed (outside PR 1401)",
    "kind": "feature",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1401
   },
@@ -4597,6 +4621,14 @@
    "title": "Survey: Skyrim (and New Vegas) multiplayer mods, and whether there is room for one from us",
    "kind": "feature",
    "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "iht6v",
+   "title": "A friend can't scrap pieces they place (host has no such piece), and the settlement's power runs nothing, with Place Anywhere",
+   "kind": "bug",
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -5597,6 +5629,14 @@
    "title": "Dev channel returns only the first line of a multi-line answer (e.g. destruct near)",
    "kind": "bug",
    "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "mb4o7",
+   "title": "Fuzz the split server (PR 1428, 2d659df60f) before it merges",
+   "kind": "feature",
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -6605,14 +6645,6 @@
    "pr": 994
   },
   {
-   "id": "qm3xu",
-   "title": "Two copies of one base at one spot after a load: the report adopts the empty one and the stash copy is discarded as a leftover (pockets)",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.29.13"
-  },
-  {
    "id": "qmst",
    "title": "Catch-up menus: follow-ups from the PR 274 review",
    "kind": "feature",
@@ -7546,6 +7578,14 @@
    "note": ""
   },
   {
+   "id": "um94n",
+   "title": "A companion who loots an ordinary shared chest or corpse: friends still find it all there (ammo, aid, junk doubled)",
+   "kind": "bug",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "us64l",
    "title": "Giving items: quest items, keys, notes, holotapes, bobbleheads and magazines can't be given; players drop them instead (GH #925)",
    "kind": "feature",
@@ -7707,6 +7747,15 @@
    "priority": 2,
    "stage": 1,
    "note": "Crash is in the game's NVIDIA weapon debris, with no co-op session running"
+  },
+  {
+   "id": "vfo2b",
+   "title": "0.45.0 crashes during kill moves: the save check hands the game a handle where it takes a pointer (GitHub 1430)",
+   "kind": "bug",
+   "priority": 0,
+   "stage": 7,
+   "note": "",
+   "pr": 1431
   },
   {
    "id": "vg0bo",
@@ -7906,6 +7955,14 @@
    "stage": 7,
    "note": "Shipped in 0.16.0",
    "pr": 337
+  },
+  {
+   "id": "w059a",
+   "title": "Crash in 0.45.0 while a kill move or other paired animation runs (GitHub 1430)",
+   "kind": "bug",
+   "priority": 0,
+   "stage": 1,
+   "note": ""
   },
   {
    "id": "w0n0",
@@ -8109,7 +8166,7 @@
    "title": "One failing part stops everything after it: the frame has one error guard, and the server thread has none",
    "kind": "bug",
    "priority": 1,
-   "stage": 5,
+   "stage": 7,
    "note": "",
    "pr": 1416
   },
@@ -8178,15 +8235,6 @@
    "priority": 3,
    "stage": 0,
    "note": "Found in a game test; queued"
-  },
-  {
-   "id": "xevyg",
-   "title": "Crash report says no crash logger is loaded while AddictolCrashLogger.dll is",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 7,
-   "note": "Fixed in 0.29.4",
-   "pr": 839
   },
   {
    "id": "xex8j",
@@ -8809,7 +8857,7 @@
    "title": "Prydwen's arrival after Kellogg is seen only by the player who uses the Fort Hagen roof terminal",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
+   "stage": 7,
    "note": "Merged. Goes out with the next release.",
    "pr": 1409
   },
