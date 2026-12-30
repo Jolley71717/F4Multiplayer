@@ -328,6 +328,7 @@ namespace QuestSync
 		std::unordered_set<std::uint64_t>                ridesRepaired;
 		std::uint32_t                                    rideRepairs = 0;
 		std::uint32_t                                    joinedMarked = 0;  // MarkJoined
+		std::uint32_t                                    introduced = 0;    // CountIntroductions
 		std::uint32_t                                    joinedStarted = 0;  // ... past the quest's end: quests started that a member's end starts
 		std::uint32_t                                    doorsFollowed = 0;  // doors that stood shut with their stage done, opened again (DoorFollows)
 		// The companions this player was warned about this session (their ref IDs): a friend's kick-out that dismisses the companion
@@ -1819,6 +1820,38 @@ namespace QuestSync
 				++joinedMarked;
 				REX::INFO("QuestSync: {:08X} set to 1: a friend took Father's offer ({:08X} stage 150 is done, its introductions are shown), and the line that marks it ran in their game alone",
 					global->GetFormID(), quest->GetFormID());
+			}
+		}
+
+		// A friend's talk with a head of the Institute counts here too (StageRules::INTRODUCTIONS), also in a save stuck without it.
+		void CountIntroductions()
+		{
+			const auto handler = RE::TESDataHandler::GetSingleton();
+			const auto quest = handler ? handler->LookupForm<RE::TESQuest>(StageRules::INTRODUCED_TO, "Fallout4.esm") : nullptr;
+			const auto talks = handler ? handler->LookupForm<RE::TESQuest>(StageRules::INTRODUCED_BY, "Fallout4.esm") : nullptr;
+			if (!quest || !talks) {
+				return;
+			}
+			const bool running = (quest->data.flags & QUEST_RUNNING) != 0;
+			const bool accepted = QuestStageLayout::IsStageDone(quest, 150);
+			const bool ended = QuestStageLayout::IsStageDone(quest, 200);
+			const bool talking = OpenMenus::Open(OpenMenus::Menu::kDialogue);
+			for (const auto& row : StageRules::INTRODUCTIONS) {
+				if (!StageRules::IntroducedByFriend(running, accepted, ended, talking, QuestStageLayout::IsStageDone(talks, row.stage), 0)) {
+					continue;  // the scripts are looked at only for a talk that is over
+				}
+				const auto marks = Papyrus::BoundObject(talks, "DialogueInstituteQuestScript", false);
+				const auto counts = Papyrus::BoundObject(quest, "MQ206QuestScript", false);
+				const auto greeted = marks ? Papyrus::Variable(*marks, row.greeted) : nullptr;
+				if (!counts || !greeted || !greeted->is<std::int32_t>() || RE::BSScript::get<std::int32_t>(*greeted) != 0) {
+					continue;
+				}
+				if (!Papyrus::CallOn(counts, "UpdateIntroductions", [](RE::BSScrapArray<RE::BSScript::Variable>&) {})) {
+					continue;
+				}
+				*greeted = std::int32_t{ 1 };
+				++introduced;
+				REX::INFO("QuestSync: a friend's talk ({:08X} stage {}) counts as our player's introduction for {:08X}: {} set to 1", talks->GetFormID(), row.stage, quest->GetFormID(), row.greeted);
 			}
 		}
 
@@ -4888,6 +4921,7 @@ namespace QuestSync
 		if (!Paused()) {
 			RepairRides();
 			MarkJoined();
+			CountIntroductions();
 			RepairPastJoining();
 		}
 		if (a_inSession) {
@@ -5499,7 +5533,7 @@ namespace QuestSync
 			reported, baselined, applied, caughtUp, startedHere.size(), waiting.Size(), waiting.Setting(), gaveUp, skipped, openingDropped, debugDropped, debugKept, quickstartSet, othersMemory, unknown, refused, completed, repaired, released,
 			waivedPrices, waiver.On() ? " (one waived now)" : "", eachStages, drivenStages, newBodies, bodiesResumed, adopted, mirrorTimers, hostileHeld, hostileWaits.Size(), hostileApplied, outgoing.Size(), unstarted.Size(), locked ? " locked" : "") +
 		       std::format(" carriedSent={} carriedSet={} carriedSkipped={} carriedDropped={} carriedWaiting={}", carriedSent, carriedSet, carriedSkipped, carriedDropped, carriedValues.size()) +
-		       std::format(" ownHeld={} ownWaiting={} ownDoneHere={} ownReleased={} rideRepairs={} joinedMarked={} joinedStarted={}", ownHeld, ownHolds.Size(), ownDoneHere, ownReleased, rideRepairs, joinedMarked, joinedStarted) +
+		       std::format(" ownHeld={} ownWaiting={} ownDoneHere={} ownReleased={} rideRepairs={} joinedMarked={} joinedStarted={} introduced={}", ownHeld, ownHolds.Size(), ownDoneHere, ownReleased, rideRepairs, joinedMarked, joinedStarted, introduced) +
 		       std::format(" menusSent={} menusCancelled={} menusHidden={} menusGaveUp={} menusLeft={}", menuGuard.sent, menuGuard.cancelled, menuGuard.hidden,
 			           menuGuard.gaveUp, menuGuard.left) +
 		       (sceneHold.SessionScene() ? std::format(" sessionScene={:08X}", sceneHold.SessionScene()) : std::string()) + std::format(" doorsFollowed={} landingsFinished={}", doorsFollowed, landingsFinished) + " " + RadiantSync::Describe() + " " + EncounterRuns::Describe() + " " + PlacedScenes::Describe();
