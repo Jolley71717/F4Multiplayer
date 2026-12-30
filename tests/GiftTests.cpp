@@ -181,6 +181,84 @@ TEST("gifts: a gun put in a chest lies there for a friend, who takes it once, an
 	NoFailures({ &alice, &bob });
 }
 
+TEST("gifts: the quick list shows a gift and it is taken from there once, and a look at any other chest reads nothing")
+{
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, ALICE_ID };
+	Game       bob{ 2, BOB_ID };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	const auto gun = ClassOf(Gun());
+
+	// Nothing given yet: no inventory is read, and nothing is viewed.
+	auto read = bob.stacksRead;
+	CHECK(!bob.Look(f, CHEST));
+	CHECK(bob.stacksRead == read);
+
+	GiveGun(f, alice, { &alice, &bob });
+
+	// A chest no gift lies in, and a workbench: the same.
+	read = bob.stacksRead;
+	CHECK(!bob.Look(f, CHEST + 1));
+	CHECK(!bob.Look(f, BENCH));
+	CHECK(bob.stacksRead == read);
+
+	// The chest shows it, and it is gone again as Bob looks away: no copy is left.
+	REQUIRE(bob.Look(f, CHEST));
+	CHECK(bob.gifts.Copies() == 1);
+	CHECK(bob.HoldsBase(GUN) == 1);
+	bob.Close(f);
+	CHECK(bob.HoldsBase(GUN) == 0);
+	CHECK(Total(gun, { &alice, &bob }, alice) == 1);
+
+	// Both take it from the list: the first gets it, the other gets none.
+	REQUIRE(bob.Look(f, CHEST));
+	REQUIRE(alice.Look(f, CHEST));
+	REQUIRE(bob.Take(f, CHEST, gun));
+	REQUIRE(alice.Take(f, CHEST, gun));
+	SettleAll(f, { &alice, &bob });
+	bob.Close(f);
+	alice.Close(f);
+	CHECK(bob.Carried(gun) == 1);
+	CHECK(alice.Carried(gun) == 0);
+	CHECK(Total(gun, { &alice, &bob }, alice) == 1);
+	NoFailures({ &alice, &bob });
+}
+
+TEST("gifts: the chest a player looks at and then opens gives what they put in, and looking away before the answer keeps their take")
+{
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, ALICE_ID };
+	Game       bob{ 2, BOB_ID };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	const auto gun = ClassOf(Gun());
+	GiveGun(f, alice, { &alice, &bob });
+
+	// The menu opens on the chest the list showed: the same view, and a second gun put in is given.
+	const auto second = Gun("Second");
+	bob.Give(PLAYER, second);
+	REQUIRE(bob.Look(f, CHEST));
+	bob.Open(f, CHEST);
+	CHECK(bob.gifts.Copies() == 1);
+	REQUIRE(bob.Put(f, CHEST, ClassOf(second)));
+	SettleAll(f, { &alice, &bob });
+	bob.Close(f);
+	CHECK(alice.Lying(ClassOf(second)) == 1);
+	CHECK(Total(ClassOf(second), { &alice, &bob }, alice) == 1);
+
+	// Taken from the list, and the list gone before the server answered.
+	REQUIRE(bob.Look(f, CHEST));
+	REQUIRE(bob.Take(f, CHEST, gun));
+	bob.Close(f);
+	CHECK(bob.Carried(gun) == 0);  // held back until it is granted
+	SettleAll(f, { &alice, &bob });
+	CHECK(bob.Carried(gun) == 1);
+	CHECK(Total(gun, { &alice, &bob }, alice) == 1);
+	CHECK(bob.HoldsBase(GUN) == 1);
+	NoFailures({ &alice, &bob });
+}
+
 TEST("gifts: the giver sees their own gift in the chest and can take it back, through the server like anyone")
 {
 	Fixture    f{ Gifts() };

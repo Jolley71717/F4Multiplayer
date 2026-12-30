@@ -31,7 +31,7 @@
 //   took it back first), or a container not loaded now, is kept (kKept): it never lay anywhere. Nothing is ever given
 //   back on a timeout or a link that went: the server keeps a gift's offer until our next record says whether the item
 //   left our world (DropStore::DropOffers).
-// - Showing. While our player has a container's menu open, each gift lying in it shows there as our copy (one item of
+// - Showing. While our player has a container's menu open, or its quick list (Glance), each gift lying in it shows there as our copy (one item of
 //   it, with its mods, condition and name), the giver's own included. A copy goes as the menu closes, as the gift goes,
 //   and before every save and load: no save holds one.
 // - Taking. Fewer in the container than we knew of, of a class a copy is, that went to our player (their take's event
@@ -457,6 +457,24 @@ namespace GiftBook
 			++stats.views;
 			ShowCopies();
 			NoteCarried();
+		}
+
+		// The quick list shows a_holder (our player only looks at it): viewed as the menu's is, but only where a gift lies, so
+		// a look at any other container reads no inventory. True: it is viewed.
+		bool Glance(std::uint32_t a_holder)
+		{
+			if (view && view->holder == a_holder) {
+				return true;
+			}
+			if (lying.empty()) {
+				return false;
+			}
+			const auto at = localId != 0 ? SessionHolder(a_holder) : std::nullopt;
+			if (!at || std::ranges::none_of(lying, [&](const auto& a_entry) { return In(a_entry.second, *at); })) {
+				return false;
+			}
+			Open(a_holder);
+			return view && view->holder == a_holder;
 		}
 
 		// The menu closed (or a save or a load is about to be made, or the session ends): our copies leave the container.
