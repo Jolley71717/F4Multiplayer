@@ -108,7 +108,7 @@ npc)
 	dc vm "console $NPC.removeitem $ITEM 99" >/dev/null ;;
 clean) none_of host; none_of vm
 	# (the step save made it: left there, the next run would find it changed)
-	vmssh "Remove-Item -LiteralPath '$(_vm_win "$VM_SAVES")\\$SAVE.fos','$(_vm_win "$VM_SAVES")\\$SAVE.f4se' -ErrorAction SilentlyContinue" >/dev/null
+	vmssh "Remove-Item -LiteralPath '${VM_SAVES//\//\\}\\$SAVE.fos','${VM_SAVES//\//\\}\\$SAVE.f4se' -ErrorAction SilentlyContinue" >/dev/null
 	say "QUICK: clean: $(dc host gifts | cut -c1-120)" ;;
 *) echo "usage: gifts-quick.sh setup|look|save|menu|travel|take|both|npc|clean"; exit 2 ;;
 esac
