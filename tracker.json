@@ -1,7 +1,7 @@
 {
  "release": "0.45.0",
  "known_issues": [],
- "updated": "2026-12-30T14:31:18+00:00",
+ "updated": "2026-12-30T17:04:29+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -3388,6 +3388,14 @@
    "note": ""
   },
   {
+   "id": "dgcin",
+   "title": "In power armor the view can come back tilted after a help-up",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "djlo6",
    "title": "Console commands queued just before a load run after it, maybe on a reused temporary reference",
    "kind": "bug",
@@ -4003,7 +4011,7 @@
    "title": "Look around while downed (outside PR 1401)",
    "kind": "feature",
    "priority": 2,
-   "stage": 2,
+   "stage": 5,
    "note": "",
    "pr": 1401
   },
@@ -4187,6 +4195,14 @@
   {
    "id": "gr8ma",
    "title": "A console-made or renamed save counts as another character and stops hosting",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "gt5t3",
+   "title": "Engine ids test fails for 1.10.980 and 1.10.984 when every version's address file is there",
    "kind": "bug",
    "priority": 3,
    "stage": 0,
