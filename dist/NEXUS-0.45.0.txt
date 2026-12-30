@@ -1,0 +1,7 @@
+Everyone in a session needs 0.45.x, so update together. A 0.44 game and a 0.45 game can't join each other, and a dedicated server needs 0.45.x too.
+Shared storage is on by default. You can turn it off in the F1 menu while you play, and then it stays off.
+The Castle's radio and artillery work for a friend too, so a friend no longer gets stuck in "Old Guns".
+A friend's clothes and armor keep their mods in your game after a save is loaded.
+Adding or removing mods between sessions no longer changes what is in a shared chest.
+Containers you had already shared before 0.44 no longer double when shared storage is turned on.
+The log now says why the game won't save, to help us find the cause of one host's report.
