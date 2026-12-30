@@ -44,6 +44,10 @@ step both
 run repro/gifts-quick.sh both
 expect exit 0 -- check: both press A at once, one in all
 
+step npc
+run repro/gifts-quick.sh npc
+expect exit 0 -- check: somebody else in the friend's game takes it, one in all
+
 step cleanup
 run repro/gifts-quick.sh clean
 expect exit 0

@@ -271,7 +271,7 @@ TEST("gifts: a copy that left a chest out of memory is never paid for with the c
 	alice.Join(f, "Alice");
 	bob.Join(f, "Bob");
 	const auto gun = ClassOf(Gun());
-	bob.AddStack(CHEST, StackOf(Gun()));
+	bob.AddStack(CHEST, Gun());
 	GiveGun(f, alice, { &alice, &bob });
 	REQUIRE(bob.Look(f, CHEST));
 	REQUIRE(bob.HoldsBase(GUN) == 2);
@@ -326,7 +326,7 @@ TEST("gifts: a companion who loots the chest our player looks at has the gift, o
 	alice.Join(f, "Alice");
 	bob.Join(f, "Bob");
 	const auto gun = ClassOf(Gun());
-	bob.AddStack(CHEST, StackOf(Gun()));  // and one of the chest's own, of the same kind
+	bob.AddStack(CHEST, Gun());  // and one of the chest's own, of the same kind
 	const auto id = GiveGun(f, alice, { &alice, &bob });
 	REQUIRE(bob.Look(f, CHEST));
 	REQUIRE(bob.HoldsBase(GUN) == 2);

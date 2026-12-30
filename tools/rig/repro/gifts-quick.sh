@@ -7,12 +7,14 @@
 #   travel the friend is sent far away while the list shows it, and comes back: no copy stayed
 #   take   A on the list takes it: one in all, with the friend
 #   both   another gun, and both press A at the same moment: one in all
+#   npc    another gun, and somebody else in the friend's game takes it while the list shows it: theirs, and it lies there no more
 #   clean  none left
 # The gun is given with the dev channel's own moves (gifts view, put, close: the menu's transfer). The looks and the presses are real.
 # Each line begins "QUICK: <step>". Exit 0: as it should be, 1: not, 2: VOID (the scene was never reached).
 cd "$(dirname "$0")" || exit 2
 . ./lib.sh
 STEP=${1:-}; BOX=${BOX:-00086214}; ITEM=${ITEM:-00004822}; SAVE=${SAVE:-F4MPRigQuick}
+NPC=${NPC:-0001CA7D}   # Codsworth, in Sanctuary
 void() { say "QUICK: $STEP VOID: $*"; exit 2; }
 bad() { say "QUICK: $STEP WRONG: $*"; dc host gifts; dc vm gifts; exit 1; }
 n_box() { dc "$1" "gifts count $BOX $ITEM" | grep -oE 'holds [0-9]+' | cut -d' ' -f2; }
@@ -94,7 +96,17 @@ both)
 	bash "$RIG/dcfast.sh" race 0 'pad button a 100' 'pad button a 100' >/dev/null; sleep 7
 	h=$(n_has host); v=$(n_has vm); [ $((h + v)) = 1 ] || bad "host $h, friend $v"
 	judge "both pressed A" "$h $v 0" ;;
+npc)
+	none_of vm; none_of host; dc vm "console $NPC.removeitem $ITEM 99" >/dev/null; sleep 1
+	dc vm "gifts count $NPC $ITEM" | grep -q 'holds 0' || void "the friend's game has no $NPC: $(dc vm "gifts count $NPC $ITEM")"
+	give; look vm; wait_for 4 _listed vm || bad "the list doesn't show it"
+	dc vm "console $BOX.removeallitems $NPC" >/dev/null; sleep 5
+	say "QUICK: npc: $(dc vm gifts | grep -oE '(taken|takenByNpc|received|copyMissing|dupRisk)=[0-9]+' | paste -sd' ' -)"
+	judge "somebody else took it" "0 0 0"
+	[ "$(dc vm "gifts count $NPC $ITEM" | grep -oE 'holds [0-9]+')" = "holds 1" ] || bad "they don't have it"
+	[ "$(n_box vm) $(n_box host)" = "0 0" ] || bad "one is still in the container"
+	dc vm "console $NPC.removeitem $ITEM 99" >/dev/null ;;
 clean) none_of host; none_of vm; say "QUICK: clean: $(dc host gifts | cut -c1-120)" ;;
-*) echo "usage: gifts-quick.sh setup|look|save|menu|travel|take|both|clean"; exit 2 ;;
+*) echo "usage: gifts-quick.sh setup|look|save|menu|travel|take|both|npc|clean"; exit 2 ;;
 esac
 exit 0
