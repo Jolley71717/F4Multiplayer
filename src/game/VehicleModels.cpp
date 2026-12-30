@@ -473,6 +473,17 @@ namespace VehicleModels
 			}
 		}
 
+		// The character controller keeps the speed its last step gave it, and that step (in Actor_Move) is left out with the collision
+		// off: one that fell then, its feet over the road on a motorcycle's seat, falls on at that speed between our frames. As the
+		// engine stops one it doesn't step (+1896E30, ID 2278208): its linear velocity set to nothing (virtual 3A).
+		void Still(RE::Actor& a_figure)
+		{
+			const auto process = a_figure.currentProcess;
+			if (const auto controller = process && process->middleHigh ? process->middleHigh->charController.get() : nullptr) {
+				controller->SetLinearVelocityImpl(RE::hkVector4f{});
+			}
+		}
+
 		// The driver's stand-in sits in it, or gets up. a_shown: they drive, and their vehicle is drawn here.
 		void Seat(std::uint32_t a_player, const RemotePlayers::Driver& a_driver, bool a_shown, Clock::time_point a_now)
 		{
@@ -523,6 +534,7 @@ namespace VehicleModels
 			// it gets up.
 			if (figure && sitting.Sits()) {
 				NoCollision(*figure, true);
+				Still(*figure);
 				it->second.through = figure->GetFormID();
 			} else if (figure && it->second.through == figure->GetFormID()) {
 				NoCollision(*figure, false);
