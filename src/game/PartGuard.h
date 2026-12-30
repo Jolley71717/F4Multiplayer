@@ -191,6 +191,33 @@ namespace PartGuard
 		}
 	}
 
+	// How often the server let one player go for a loss, so their game joined again. What fails at every join would go on for ever.
+	class LetGo
+	{
+	public:
+		static constexpr int  MOST = 3;
+		static constexpr auto WITHIN = std::chrono::minutes(2);
+
+		// They are to be let go once more. True: it didn't help MOST times WITHIN, and they are refused (and counted afresh).
+		bool TooOften(Clock::time_point a_now)
+		{
+			if (times == 0 || a_now - since >= WITHIN) {
+				since = a_now;
+				times = 0;
+			}
+			if (times >= MOST) {
+				times = 0;
+				return true;
+			}
+			++times;
+			return false;
+		}
+
+	private:
+		Clock::time_point since{};
+		int               times = 0;
+	};
+
 	enum class Remedy
 	{
 		kNone,

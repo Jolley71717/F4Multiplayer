@@ -493,7 +493,7 @@ namespace OldGame
 				}
 			}
 			nextConnect = a_now + answer.retryIn;
-			for (const auto final : { Protocol::REJECT_BANNED, Protocol::REJECT_JOIN_REFUSED, Protocol::REJECT_JOIN_TIMEOUT, std::string_view{ "Wrong password" } }) {
+			for (const auto final : { Protocol::REJECT_BANNED, Protocol::REJECT_JOIN_REFUSED, Protocol::REJECT_JOIN_TIMEOUT, Protocol::REJECT_FAULT, std::string_view{ "Wrong password" } }) {
 				removed = removed || a_message.reason == final;
 			}
 		}
