@@ -360,6 +360,8 @@ namespace WorldSync
 		// Doors only a quest stage opens (ScriptDoors: Vault 114's gear door), and the Prydwen moored at Boston Airport,
 		// which a stage enables: the stage is shared, and set here once its door is loaded (the Prydwen's at once).
 		ScriptDoors::Book          scriptDoors;
+		ScriptDoors::Flight        flight;              // the Prydwen's arrival, when a friend used the terminal
+		std::uint32_t              arrivalQuest = 0;    // ScriptDoors::ARRIVAL's quest by this game's ID (0: not in this game)
 		std::array<ScriptDoors::StoryDoor, ScriptDoors::STORY_LOCKS.size()> storyDoors;  // the doors a quest's start locks until its scene opens them
 		std::array<std::uint32_t, ScriptDoors::STORY_LOCKS.size()>          storyLockRefs{};    // ... by this game's ID (0: not in this game)
 		std::array<std::uint32_t, ScriptDoors::STORY_LOCKS.size()>          storyLockQuests{};  // ... and their quests
@@ -4187,6 +4189,8 @@ namespace WorldSync
 				scriptDoorRefs.push_back(quest ? handler->LookupFormID(door.door, door.file) : 0);
 				scriptDoorEffects.push_back(quest && door.effect != 0 ? handler->LookupFormID(door.effect, door.file) : 0);
 			}
+			const auto arrival = handler->LookupForm<RE::TESQuest>(ScriptDoors::ARRIVAL.quest, ScriptDoors::ARRIVAL.file);
+			arrivalQuest = arrival ? arrival->GetFormID() : 0;
 			for (std::size_t i = 0; i < ScriptDoors::STORY_LOCKS.size(); ++i) {
 				const auto& row = ScriptDoors::STORY_LOCKS[i];
 				const auto  quest = handler->LookupForm<RE::TESQuest>(row.quest, row.file);
@@ -4257,6 +4261,29 @@ namespace WorldSync
 			}
 		}
 
+		// The Prydwen's arrival, in a game whose player didn't use the terminal: the friend's stage came without the flight
+		// (ScriptDoors::Flight), so the effect is enabled here, as the terminal's script does. It plays once its 3D loads.
+		void LookAtFlight(bool a_canApply)
+		{
+			constexpr auto PRYDWEN = ScriptDoors::PRYDWEN;
+			const auto     told = RE::TESForm::GetFormByID<RE::TESQuest>(arrivalQuest);
+			const auto     moors = RE::TESForm::GetFormByID<RE::TESQuest>(scriptDoorQuests[PRYDWEN]);
+			const auto     effect = scriptDoorEffects[PRYDWEN] != 0 ? SaveGuard::LookUp<RE::TESObjectREFR>(scriptDoorEffects[PRYDWEN]) : nullptr;
+			if (!told || !moors) {
+				return;
+			}
+			ScriptDoors::Flight::Look look;
+			look.told = QuestStageLayout::IsStageDone(told, ScriptDoors::ARRIVAL.stage);
+			look.effectOff = effect && !effect->IsDeleted() && effect->IsDisabled();
+			look.over = scriptDoors.Pending(PRYDWEN) || QuestStageLayout::IsStageDone(moors, ScriptDoors::DOORS[PRYDWEN].stage);
+			look.canApply = a_canApply;
+			if (flight.See(look)) {
+				ConsoleQueue::Run(std::format("{:08X}.enable", scriptDoorEffects[PRYDWEN]));
+				REX::INFO("WorldSync: the Prydwen is on its way in another player's game ({:08X} stage {}); its flight ({:08X}) enabled here too",
+					arrivalQuest, ScriptDoors::ARRIVAL.stage, scriptDoorEffects[PRYDWEN]);
+			}
+		}
+
 		// Looks at the doors only a quest stage opens, and the Prydwen (ScriptDoors), twice a second: one our player
 		// opened (or our game's flyover moored) is reported (a stage of a quest QuestSync doesn't share), and the
 		// session's are set here once their door is loaded (the Prydwen's at once). The host's game reports those open
@@ -4278,6 +4305,7 @@ namespace WorldSync
 			if (canApply) {
 				LookAtStoryLocks(a_now);
 			}
+			LookAtFlight(canApply);
 			for (std::size_t i = 0; i < scriptDoorQuests.size(); ++i) {
 				const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(scriptDoorQuests[i]);
 				if (!quest) {
@@ -5783,6 +5811,7 @@ namespace WorldSync
 		lairBook.Clear();  // lairControls is kept, as loadedDoors is
 		nextLairLook = {};
 		scriptDoors.Clear();
+		flight.Clear();
 		for (auto& door : storyDoors) {
 			door.Clear();
 		}

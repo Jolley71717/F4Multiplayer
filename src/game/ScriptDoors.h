@@ -50,20 +50,20 @@
 // quest doesn't run here (setting it would start the quest over). Kept free of the game so it can be tested.
 //
 // The same list shares the Prydwen (2026-10-27, a Nexus report on 0.9.2: a friend didn't see it arrive though both
-// left the place together). Read off Fallout4.esm and its scripts: the airship's arrival is the story's. Out of
-// Time's 130 (set when "Sanctuary" starts, Min01's 0, Preston's talk after the museum fight) enables a flyover
-// effect (MQ201FXPrydFlyoverRef 0019537C, persistent, full LOD, parked in the sky far west), whose script
+// left the place together). Read off Fallout4.esm and its scripts: the terminal on Fort Hagen's roof, after Kellogg
+// (000BF415), enables a flyover effect (MQ201FXPrydFlyoverRef 0019537C, persistent, full LOD, parked in the sky far
+// west) unless Shadow of Steel's 5 (BoS201) is done, then sets that stage. (Out of Time's 130 enables it too, but only
+// while the global DemoVSAirship is 1: a demo's.) The effect's script
 // (FXPrydwenFlyoverScript) plays once its 3D loads, flies the airship across the Commonwealth to Boston Airport
 // over some minutes, and at the end of the flight (or when the effect unloads, the player waits or travels) sets
 // BoSEnable's 15, which enables the airship moored at the airport (BoSPrydwen 00184FD9, a persistent, initially
 // disabled marker whose enable-parent children are the moored airship's parts, perches and markers), then disables
-// itself. With a shared story a friend's game sets Out of Time's 130 too (QuestSync) and plays its own flyover once
-// its player is outdoors; with each player's own story it doesn't; and either way the moored airship appears in a
-// game only when that game's own flight ends. So BoSEnable's 15 is shared here: BoSEnable is start-game-enabled and
+// itself. The moored airship appears in a game only when that game's own flight ends. So BoSEnable's 15 is shared here:
+// BoSEnable is start-game-enabled and
 // internal (type 0, no objectives: QuestSync's only as above), 15 does nothing but enable the marker, and a persistent
 // marker is enabled from anywhere (Door::loaded false: no wait for it to load, no settle). A friend whose story is
-// behind sees the airship moored before their own Brotherhood quests, as the game itself orders it: the flyover
-// follows Concord, long before Shadow of Steel (BoS201), whose scene and vertibird ride take the airship as there
+// behind sees the airship moored before their own Brotherhood quests, as the game itself orders it: the flyover opens
+// Shadow of Steel (BoS201), whose scene and vertibird ride take the airship as there
 // already; no script reads BoSEnable's stages (every script naming it sets them: the Brotherhood's, the Institute's
 // and the Railroad's quests, the destruction script's 200; DN165Exterior's fragment asks only whether it runs), the
 // marker is held only by its own 15 (enabled), RR304's fragment (enabled) and PrydwenDestructionScript (disabled),
@@ -72,10 +72,14 @@
 // which BoSEnable (no repeated stages) ignores. A game whose own flyover is on its way (the effect enabled: in the air, or
 // not loaded yet because the player is indoors; Door::effect, Look::busy) waits for it instead: its script sets 15 itself at the end of the flight, or
 // when the player waits, travels or goes indoors, and set sooner the moored airship would stand at the airport
-// while the flying one is still crossing (both players leaving Concord together, the report's case). The flyover
-// itself isn't shared: it is Out of Time's (its 130 also sends Preston's group off to Sanctuary), and the effect
-// plays only once in a game (its script never resets): enabled again after its flight it would hang, in full LOD,
-// where it stopped over the airport.
+// while the flying one is still crossing.
+//
+// The flight itself is shared too (Flight below; 2026-12-29, a Nexus report: the friend used the terminal and saw the
+// airship, the host didn't, and got nothing from the terminal afterwards). The terminal's script runs only in the game
+// of whoever uses it, while Shadow of Steel's 5 reaches the others through QuestSync, and with it done their own
+// terminal skips the flight. So a game that gets the stage without the effect enables the effect itself, once.
+// Never after the flight is over, here or in the session (BoSEnable's 15): the effect plays only once in a game (its
+// script never resets), and enabled again after its flight it would hang, in full LOD, where it stopped over the airport.
 namespace ScriptDoors
 {
 	using Clock = std::chrono::steady_clock;
@@ -116,6 +120,52 @@ namespace ScriptDoors
 		// and that is each player's own: for a friend who never talked to Pearl it is started here, as hers would. Its first
 		// stage (5) shuts the door behind the front desk and locks it until a scene at the desk opens it (STORY_LOCKS).
 		Door{ "DLCCoast.esm", 0x0003389A, 100, 0x000338E0, "Vault 118's gear door", "open", true, 0, true },
+	};
+
+	// The stage that says the airship is on its way: the terminal enables the effect (DOORS' Prydwen: Door::effect) first,
+	// then sets this.
+	struct Arrival
+	{
+		std::string_view file;
+		std::uint32_t    quest;
+		std::uint16_t    stage;
+	};
+	inline constexpr Arrival     ARRIVAL{ "Fallout4.esm", 0x0002BF21, 5 };  // BoS201, Shadow of Steel
+	inline constexpr std::size_t PRYDWEN = 1;                               // its place in DOORS
+	static_assert(DOORS[PRYDWEN].quest == 0x001851A0 && DOORS[PRYDWEN].effect != 0);
+
+	// Whether this game's flyover has to be enabled for a friend who used the terminal.
+	class Flight
+	{
+	public:
+		struct Look
+		{
+			bool told = false;       // the arrival's stage is done here
+			bool effectOff = false;  // the effect is here and disabled: not in the air, nor on its way
+			bool over = false;       // the airship is moored, here or in the session (its stage waits to be set here)
+			bool canApply = false;   // in the world, no menu pausing scripts
+		};
+
+		// One look; true once, when the effect is to be enabled now.
+		bool See(const Look& a_look)
+		{
+			// The first look (after a load) is where the world stands: a stage done in the save is no news.
+			if (seenTold.has_value() && !*seenTold && a_look.told) {
+				wanted = true;
+			}
+			seenTold = a_look.told;
+			// Our own terminal enabled it before the stage, or there is nothing left to see.
+			if (!a_look.told || !a_look.effectOff || a_look.over) {
+				wanted = false;
+			}
+			return a_look.canApply && std::exchange(wanted, false);
+		}
+
+		void Clear() { *this = {}; }
+
+	private:
+		std::optional<bool> seenTold;  // at the last look; none before the first
+		bool                wanted = false;
 	};
 
 	// The door a quest's stage opens (by the IDs as this game has them: a_quests[i] is DOORS[i]'s quest), if it is one.

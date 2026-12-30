@@ -4281,12 +4281,15 @@ walker's countdown); the dev channel's `traps` lists the watched ones, `traps <r
 `traps probe on|off` logs each watched mine's countdown, countdown sound and the actors near it each frame while it counts.
 
 The Prydwen (src/game/ScriptDoors.h, with Vault 114's gear door; 2026-10-27, a Nexus report on 0.9.2 of a friend who
-didn't see it arrive): its arrival is the story's. Out of Time's 130 (set when "Sanctuary" starts, Preston's talk after
-the museum fight) enables a flyover effect (MQ201FXPrydFlyoverRef 0019537C, persistent, full LOD) whose script flies
+didn't see it arrive): the terminal on Fort Hagen's roof (000BF415, after Kellogg) enables a flyover effect
+(MQ201FXPrydFlyoverRef 0019537C, persistent, full LOD), then sets Shadow of Steel's 5 (BoS201); the effect's script flies
 the airship across the Commonwealth to Boston Airport over some minutes and at the end (or when it unloads, the player
 waits or travels) sets BoSEnable's 15, which enables the airship moored at the airport (the marker BoSPrydwen
-00184FD9, whose enable-parent children are the airship's parts), then disables itself. With `sStory = shared` a friend's game sets Out of Time's 130 too and plays its own flyover once its
-player is outdoors; with `own` it doesn't (the stage is the story's: it also sends Preston's group off); either way a
+00184FD9, whose enable-parent children are the airship's parts), then disables itself. Since 2026-12-29 the flight is shared with the story (a Nexus report: only
+the player who used the terminal saw it, and the terminal gave the host nothing afterwards). The terminal's script runs only for its user,
+while QuestSync shares BoS201's 5, and with that done a terminal skips the flight. So a game where 5 comes with the effect still
+disabled enables it itself, once (`ScriptDoors::Flight`), and it plays once that player is outdoors. Not for a stage already in the save,
+nor when the airship is moored here or in the session (a late joiner). Either way a
 game's moored airship appeared only when its own flight ended. So BoSEnable's 15 is shared through the session's quest
 stages like the vault door's (reported by the game whose flight ends first, or by the host's at its welcome if moored
 already; kept by the server for late joiners): BoSEnable is an internal start-game-enabled quest QuestSync never
@@ -4294,11 +4297,11 @@ shares, 15 only enables the marker, and a persistent marker is enabled from anyw
 once, with no wait for loading (`Door::loaded` false), unless that game's own flyover is in the air (the effect 0019537C
 enabled, with its 3D: `Door::effect`, `Look::busy`): then it waits, logged once, as the effect's script sets 15 itself at
 the end of the flight or when the player waits, travels or goes indoors, and set sooner the moored airship would stand at
-the airport while the flying one is still crossing (both players leaving Concord together). A friend whose story is behind sees the airship moored before
-their own Brotherhood quests, as the game orders it anyway (the flyover follows Concord, long before Shadow of Steel,
+the airport while the flying one is still crossing. A friend whose story is behind sees the airship moored before
+their own Brotherhood quests, as the game orders it anyway (the flyover opens Shadow of Steel,
 which takes the airship as there; nothing in the game reads BoSEnable's 15 or the marker: the only conditions on
 BoSEnable are Liberty Prime's scribes' packages, for its 20 to 40); their own flight later sets 15 again, which
-BoSEnable (no repeated stages) ignores. The flyover effect itself isn't shared: its script plays once a game and never resets,
+BoSEnable (no repeated stages) ignores. The effect's script plays once a game and never resets,
 so enabled again after its flight it would hang in full LOD over the airport.
 
 Remote changes are applied only while the player is in the world (no loading screen, not at the main
