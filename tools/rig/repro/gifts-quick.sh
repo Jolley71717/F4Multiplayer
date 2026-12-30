@@ -4,6 +4,7 @@
 #   look   the friend looks at it: the gun is in the list; looks away: it is gone; looks again: it is back
 #   save   the friend saves while the list shows it and loads that save: no copy is in the save
 #   menu   X on the list opens the menu with the gun in it, B goes back to the list, which has it too
+#   travel the friend is sent far away while the list shows it, and comes back: no copy stayed
 #   take   A on the list takes it: one in all, with the friend
 #   both   another gun, and both press A at the same moment: one in all
 #   clean  none left
@@ -75,6 +76,14 @@ menu)
 	[ "$(n_box vm)" = 1 ] || bad "the menu holds $(n_box vm)"
 	dc vm 'pad button b 100' >/dev/null; sleep 1.5; menu_open vm ContainerMenu && void "B did not close the menu"
 	look vm; wait_for 4 _listed vm || bad "the list doesn't show it after the menu"; [ "$(n_box vm)" = 1 ] || bad "the list holds $(n_box vm)"; judge "menu and back" "0 0 1" ;;
+travel)
+	look vm; wait_for 4 _listed vm || bad "the list does not show it"
+	dc vm "console coc DmndValentines01" >/dev/null; sleep 8; wait_ingame vm 60; sleep 2
+	dc vm gifts | grep -q "viewing=- copies=0 " || bad "the view is still open far away"
+	dc vm "console coc SanctuaryExt" >/dev/null; sleep 8; wait_ingame vm 60; sleep 3
+	[ "$(n_box vm) $(n_has vm)" = "0 0" ] || bad "a copy stayed: container $(n_box vm), friend $(n_has vm)"
+	say "QUICK: travel: $(dc vm gifts | grep -oE "(copyMissing|strays|offThread)=[0-9/]+" | paste -sd" " -)"
+	judge "sent away and back" "0 0 1" ;;
 take)
 	look vm; wait_for 4 _listed vm || bad "the list doesn't show it"
 	dc vm 'pad button a 100' >/dev/null; sleep 5; judge "the friend pressed A" "0 1 0"
@@ -86,6 +95,6 @@ both)
 	h=$(n_has host); v=$(n_has vm); [ $((h + v)) = 1 ] || bad "host $h, friend $v"
 	judge "both pressed A" "$h $v 0" ;;
 clean) none_of host; none_of vm; say "QUICK: clean: $(dc host gifts | cut -c1-120)" ;;
-*) echo "usage: gifts-quick.sh setup|look|save|menu|take|both|clean"; exit 2 ;;
+*) echo "usage: gifts-quick.sh setup|look|save|menu|travel|take|both|clean"; exit 2 ;;
 esac
 exit 0

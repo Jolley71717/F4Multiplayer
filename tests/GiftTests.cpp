@@ -225,6 +225,44 @@ TEST("gifts: the quick list shows a gift and it is taken from there once, and a 
 	NoFailures({ &alice, &bob });
 }
 
+TEST("gifts: a player who travels with the quick list up leaves no copy behind, and what they took is theirs once")
+{
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, ALICE_ID };
+	Game       bob{ 2, BOB_ID };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	const auto gun = ClassOf(Gun());
+	GiveGun(f, alice, { &alice, &bob });
+
+	// The chest is out of memory before the view closes: the copy in it goes as soon as it is back, before any look counts it.
+	REQUIRE(bob.Look(f, CHEST));
+	CHECK(bob.HoldsBase(GUN) == 1);
+	bob.away.insert(CHEST);
+	bob.Close(f);
+	CHECK(bob.gifts.Counters().strays == 1);
+	bob.gifts.Frame();
+	CHECK(bob.gifts.Counters().straysOut == 0);
+	bob.away.erase(CHEST);
+	bob.gifts.Frame();
+	CHECK(bob.gifts.Counters().straysOut == 1);
+	CHECK(bob.HoldsBase(GUN) == 0);
+	REQUIRE(bob.Look(f, CHEST));
+	CHECK(bob.HoldsBase(GUN) == 1);
+
+	// Taken, and gone from there at once: the take is asked for all the same.
+	REQUIRE(bob.Take(f, CHEST, gun, false));
+	bob.away.insert(CHEST);
+	bob.Close(f);
+	SettleAll(f, { &alice, &bob });
+	bob.away.erase(CHEST);
+	bob.gifts.Frame();
+	CHECK(bob.Carried(gun) == 1);
+	CHECK(bob.HoldsBase(GUN) == 1);
+	CHECK(Total(gun, { &alice, &bob }, alice) == 1);
+	NoFailures({ &alice, &bob });
+}
+
 TEST("gifts: the chest a player looks at and then opens gives what they put in, and looking away before the answer keeps their take")
 {
 	Fixture    f{ Gifts() };

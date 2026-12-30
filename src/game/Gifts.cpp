@@ -398,6 +398,38 @@ namespace Gifts
 			glanceRead = a_now;
 		}
 
+		// The cell of the container we view is about to detach (kPreDetach), before it can unload: under a quick list our player can
+		// travel, and the frame that would close the view comes after the loading screen.
+		class CellSink :
+			public RE::BSTEventSink<RE::CellAttachDetachEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::CellAttachDetachEvent& a_event, RE::BSTEventSource<RE::CellAttachDetachEvent>*) override
+			{
+				if (viewed.load() != 0 && a_event.cell && a_event.type == RE::CellAttachDetachEvent::EVENT_TYPE::kPreDetach) {
+					if (MainThread::IsMain()) {
+						Leaving(a_event.cell);
+					} else {
+						++offThread;
+					}
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+
+			std::atomic<std::uint32_t> offThread{ 0 };
+
+		private:
+			static void Leaving(const RE::TESObjectCELL* a_cell)
+			{
+				const auto viewing = client.Viewing();
+				const auto ref = viewing ? Ref(*viewing) : nullptr;
+				if (ref && ref->parentCell == a_cell) {
+					Close();
+				}
+			}
+		};
+		CellSink cellSink;
+
 		std::uint32_t ParseHex(std::string_view a_text)
 		{
 			std::uint32_t value = 0;
@@ -448,12 +480,27 @@ namespace Gifts
 		Publish();
 	}
 
+	void Install()
+	{
+		RE::CellAttachDetachEventSource::CellAttachDetachEventSourceSingleton::GetSingleton().source.RegisterSink(&cellSink);
+	}
+
+	void Travelling()
+	{
+		if (glancing) {
+			Close();
+		}
+	}
+
 	void Frame()
 	{
 		const bool moved = Drain();
 		const auto now = Clock::now();
 		if (!devView && !OpenMenus::Open(OpenMenus::Menu::kContainer)) {
 			Glance(now);
+		}
+		if (glancing && OpenMenus::Open(OpenMenus::Menu::kContainer)) {
+			Close();  // another container's menu, or a trade: not the list's any more (this container's own took the view over, OnMenuShown)
 		}
 		if (glancing) {
 			// Play goes on under a quick list, as it doesn't under the menu: what the container holds isn't read every frame.
@@ -569,11 +616,11 @@ namespace Gifts
 		const auto  viewing = client.Viewing();
 		return std::format("gifts={} viewing={} copies={} claims={} puts={} lying={} views={} ownPuts={} put={} notGiven={} overflow={} reported={} refused={} given={} kept={} "
 						   "lateOffers={} shown={} unplaceable={} notGear={} addUndone={} copyMissing={} taken={} unsignaled={} unheld={} received={} giveFailed={} takenFirst={} givenBack={} takenBack={} "
-						   "dupRisk={} loosened={} inboxDropped={} ownRefused={} {}",
+						   "dupRisk={} loosened={} strays={}/{} offThread={} inboxDropped={} ownRefused={} {}",
 			client.Rule() ? "on" : "off", viewing ? std::format("{:08X}{}", *viewing, glancing ? "(quick list)" : "") : "-", client.Copies(), client.Claims(), client.Puts(), client.Lying().size(), s.views, s.ownPuts,
 			s.puts, s.notGiven, s.overflow, s.reported, s.refused, s.given, s.kept, s.lateOffers, s.shown, s.unplaceable, s.notGear, s.addUndone, s.copyMissing, s.taken,
 			s.unsignaled, s.unheld, s.received,
-			s.giveFailed, s.takenFirst, s.givenBack, s.takenBack, s.dupRisk, s.loosened, counts.inboxDropped, counts.refusedOwn, Equipment::DescribeContainerRedraw());
+			s.giveFailed, s.takenFirst, s.givenBack, s.takenBack, s.dupRisk, s.loosened, s.straysOut, s.strays, cellSink.offThread.load(), counts.inboxDropped, counts.refusedOwn, Equipment::DescribeContainerRedraw());
 	}
 
 	std::string Command(std::string_view a_args)

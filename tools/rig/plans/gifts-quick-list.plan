@@ -32,6 +32,10 @@ need vm 'net status' 'status=joined' rejoin
 run repro/gifts-quick.sh menu
 expect exit 0 -- check: the full menu has the same one, and the list after it
 
+step travel
+run repro/gifts-quick.sh travel
+expect exit 0 -- check: sent far away while looking, and back: no copy stayed in it
+
 step take
 run repro/gifts-quick.sh take
 expect exit 0 -- check: A takes it, one in all

@@ -4635,7 +4635,10 @@ container's menu open or looks at it with its quick list up, and only then.
   it shows is read each frame from the copy of its state the game keeps for the favorites' keys
   (`FavoritesManager::quickContainerMode`, set and cleared with the list), with no hook. `GiftBook::Client::Glance` opens
   the view only where a gift lies, so a look at any other container reads no inventory, and one that shows none is asked
-  about again every 500 ms. The copies go the frame the list does. The menu opened on the same container keeps the view.
+  about again every 500 ms. The copies go the frame the list does, and before its cell detaches (kPreDetach) or
+  we teleport our player: play goes on under the list. A copy whose container is out of memory all the same is kept in mind and
+  taken out when it is back (`strays=`). A container whose own script has what is put in it shows gifts in the menu only.
+  The menu opened on the same container keeps the view.
   Play goes on under the list, so the container is read on a move of the player's or every 100 ms, not every frame. A list
   of a companion, a power armor frame, a workbench or a locked container is left alone. `gifts` says `(quick list)` after
   the container's ID while the view is the list's.

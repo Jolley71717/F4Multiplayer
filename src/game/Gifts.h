@@ -32,6 +32,12 @@ namespace Gifts
 	// Our take of the gift waits for its answer: the drop is ours to settle, even lying loose (Session keeps it from Drops).
 	[[nodiscard]] bool Claiming(std::uint32_t a_dropId);
 
+	// Once, with the game's data ready: the view closes as its container's cell detaches.
+	void Install();
+
+	// Main thread: we are about to move our player far away: our copies leave the container the quick list shows.
+	void Travelling();
+
 	// Every frame while welcomed and in the game.
 	void Frame();
 
