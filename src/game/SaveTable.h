@@ -104,9 +104,9 @@ namespace SaveTable
 		std::uint32_t length = 0;
 		while (a_file.GetNextRecordInfo(tag, version, length)) {
 			const Row* row = nullptr;
-			for (const auto& one : a_rows) {
-				if (one.tag == tag) {
-					row = &one;
+			for (const auto& entry : a_rows) {
+				if (entry.tag == tag) {
+					row = &entry;
 				}
 			}
 			if (!row) {
