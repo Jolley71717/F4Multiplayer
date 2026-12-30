@@ -46,6 +46,7 @@ namespace Gifts
 
 		std::mutex                 inboxLock;
 		GiftBook::Inbox            inbox;                  // under inboxLock
+		GiftBook::Inbox            awayInbox;              // what someone else than our player took out of it
 		std::atomic<bool>          listening{ false };     // welcomed: the menu's entry points post
 		std::atomic<std::uint32_t> viewed{ 0 };            // the container our view watches (0: none): only its moves are kept
 
@@ -354,15 +355,21 @@ namespace Gifts
 		bool Drain()
 		{
 			GiftBook::Inbox moves;
+			GiftBook::Inbox away;
 			bool            any = false;
 			{
 				std::scoped_lock l{ inboxLock };
 				std::swap(moves, inbox);
-				counts.inboxDropped += moves.TakeDropped();
+				std::swap(away, awayInbox);
+				counts.inboxDropped += moves.TakeDropped() + away.TakeDropped();
 			}
 			moves.Drain([&any](std::uint32_t a_holder, std::uint32_t a_base, std::int32_t a_count) {
 				any = true;
 				client.Moved(a_holder, a_base, a_count);
+			});
+			away.Drain([&any](std::uint32_t a_holder, std::uint32_t a_base, std::int32_t a_count) {
+				any = true;
+				client.MovedAway(a_holder, a_base, a_count);
 			});
 			return any;
 		}
@@ -538,6 +545,7 @@ namespace Gifts
 		{
 			std::scoped_lock l{ inboxLock };
 			inbox.Clear();
+		awayInbox.Clear();
 		}
 		client.GameLoaded();
 		devView = false;
@@ -600,6 +608,15 @@ namespace Gifts
 		inbox.Add(a_holder, a_base, a_count);
 	}
 
+	void OnMovedAway(std::uint32_t a_holder, std::uint32_t a_base, std::int32_t a_count)
+	{
+		if (!listening || a_holder == 0 || a_holder != viewed.load()) {
+			return;
+		}
+		std::scoped_lock l{ inboxLock };
+		awayInbox.Add(a_holder, a_base, a_count);
+	}
+
 	bool Applying()
 	{
 		return applying;
@@ -615,10 +632,10 @@ namespace Gifts
 		const auto& s = client.Counters();
 		const auto  viewing = client.Viewing();
 		return std::format("gifts={} viewing={} copies={} claims={} puts={} lying={} views={} ownPuts={} put={} notGiven={} overflow={} reported={} refused={} given={} kept={} "
-						   "lateOffers={} shown={} unplaceable={} notGear={} addUndone={} copyMissing={} taken={} unsignaled={} unheld={} received={} giveFailed={} takenFirst={} givenBack={} takenBack={} "
+						   "lateOffers={} shown={} unplaceable={} notGear={} addUndone={} copyMissing={} taken={} takenByNpc={} unsignaled={} unheld={} received={} giveFailed={} takenFirst={} givenBack={} takenBack={} "
 						   "dupRisk={} loosened={} strays={}/{} offThread={} inboxDropped={} ownRefused={} {}",
 			client.Rule() ? "on" : "off", viewing ? std::format("{:08X}{}", *viewing, glancing ? "(quick list)" : "") : "-", client.Copies(), client.Claims(), client.Puts(), client.Lying().size(), s.views, s.ownPuts,
-			s.puts, s.notGiven, s.overflow, s.reported, s.refused, s.given, s.kept, s.lateOffers, s.shown, s.unplaceable, s.notGear, s.addUndone, s.copyMissing, s.taken,
+			s.puts, s.notGiven, s.overflow, s.reported, s.refused, s.given, s.kept, s.lateOffers, s.shown, s.unplaceable, s.notGear, s.addUndone, s.copyMissing, s.taken, s.takenByNpc,
 			s.unsignaled, s.unheld, s.received,
 			s.giveFailed, s.takenFirst, s.givenBack, s.takenBack, s.dupRisk, s.loosened, s.straysOut, s.strays, cellSink.offThread.load(), counts.inboxDropped, counts.refusedOwn, Equipment::DescribeContainerRedraw());
 	}

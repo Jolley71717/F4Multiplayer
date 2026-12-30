@@ -309,6 +309,7 @@ namespace GiftBook
 		std::uint32_t addUndone = 0;    // items an add that failed left in an inventory anyway, taken out again
 		std::uint32_t copyMissing = 0;  // copies gone from their container but not to our player (not shown again until a load or a rejoin)
 		std::uint32_t taken = 0;        // copies our player took (claimed)
+		std::uint32_t takenByNpc = 0;   // copies someone else in our game took (a companion told to loot it): claimed, theirs to keep
 		std::uint32_t unsignaled = 0;   // of those, seen by their count alone (the move's event never came)
 		std::uint32_t unheld = 0;       // of those, not found in their inventory to hold back until the answer
 		std::uint32_t received = 0;     // takes granted to us
@@ -427,6 +428,18 @@ namespace GiftBook
 			signal.at = engine.Now();
 		}
 
+		// Someone or something else in our game, not our player, took a_count of a_base out of a_holder: a companion told to loot
+		// it, say, as play goes on under a quick list. The item is real, and in their hands.
+		void MovedAway(std::uint32_t a_holder, std::uint32_t a_base, std::int32_t a_count)
+		{
+			if (!view || view->holder != a_holder || a_count <= 0) {
+				return;
+			}
+			auto& signal = view->signals[a_base];
+			signal.away += a_count;
+			signal.at = engine.Now();
+		}
+
 		// The container menu shows a_holder.
 		void Open(std::uint32_t a_holder)
 		{
@@ -493,9 +506,16 @@ namespace GiftBook
 				// It went out of memory under the view (our player travelled as they looked): what they took is told by the moves alone.
 				const auto now = engine.Now();
 				for (const auto& [id, cls] : std::map{ view->copies }) {
-					if (const auto signal = view->signals.find(cls.base); signal != view->signals.end() && signal->second.takes > 0) {
+					const auto signal = view->signals.find(cls.base);
+					if (signal == view->signals.end()) {
+						continue;
+					}
+					if (signal->second.takes > 0) {
 						--signal->second.takes;
 						Taken(id, cls, now);
+					} else if (signal->second.away > 0) {
+						--signal->second.away;
+						Taken(id, cls, now, true);
 					}
 				}
 			}
@@ -693,6 +713,7 @@ namespace GiftBook
 		{
 			std::int64_t      puts = 0;
 			std::int64_t      takes = 0;
+			std::int64_t      away = 0;  // to someone else than our player (MovedAway)
 			Clock::time_point at{};
 		};
 
@@ -715,6 +736,7 @@ namespace GiftBook
 			Protocol::DroppedItem item;
 			Class                 cls;
 			bool                  held = false;  // the item came out of our player's inventory until the answer
+			bool                  npc = false;   // someone else in our game has it: nothing to give our player, or to take from them
 			Clock::time_point     sent{};
 		};
 
@@ -743,14 +765,16 @@ namespace GiftBook
 			if (claim != claims.end()) {
 				const auto lost = std::move(claim->second);
 				claims.erase(claim);
-				if (!lost.held) {
+				if (lost.npc) {
+					++stats.dupRisk;  // another player was first, and our companion has theirs already
+				} else if (!lost.held) {
 					if (TakeOut(PLAYER, lost.cls)) {
 						++stats.takenBack;
 					} else {
 						++stats.dupRisk;
 					}
 				}
-				if (a_taker != 0) {
+				if (a_taker != 0 && !lost.npc) {
 					++stats.takenFirst;
 					engine.Notify(Notice::kTakenFirst);
 				}
@@ -856,19 +880,29 @@ namespace GiftBook
 					CancelPuts(cls, own);
 					signal.takes -= (std::min)(signal.takes, claimed + own);
 					missing -= claimed + own;
+					// Copies someone else took: gifts taken all the same, or the one they carry would lie here still.
+					auto       next = claimed;
+					const auto away = (std::min)({ missing, signal.away, copies - claimed });
+					for (std::int64_t i = 0; i < away; ++i, ++next) {
+						Taken(ids[static_cast<std::size_t>(next)], cls, now, true);
+					}
+					signal.away -= away;
+					missing -= away;
 					// Copies gone elsewhere (another mod's script; or the event lost and the item changed on the way): they no
 					// longer show, and aren't shown again.
-					for (auto i = claimed; missing > 0 && i < copies; ++i, --missing) {
+					for (auto i = next; missing > 0 && i < copies; ++i, --missing) {
 						const auto id = ids[static_cast<std::size_t>(i)];
 						view->copies.erase(id);
 						vanished.insert(id);
 						++stats.copyMissing;
 					}
-					real -= (std::min)(missing, real);  // our player's own, gone elsewhere
+					const auto gone = (std::min)(missing, real);  // our player's own, gone elsewhere
+					real -= gone;
+					signal.away -= (std::min)(signal.away, gone);
 				}
 			}
 			std::erase_if(view->real, [](const auto& a_entry) { return a_entry.second <= 0; });
-			std::erase_if(view->signals, [&](const auto& a_entry) { return now - a_entry.second.at > SIGNAL_KEEP || (a_entry.second.puts <= 0 && a_entry.second.takes <= 0); });
+			std::erase_if(view->signals, [&](const auto& a_entry) { return now - a_entry.second.at > SIGNAL_KEEP || (a_entry.second.puts <= 0 && a_entry.second.takes <= 0 && a_entry.second.away <= 0); });
 			NoteCarried();
 		}
 
@@ -992,20 +1026,21 @@ namespace GiftBook
 		}
 
 		// Our player took our copy of a gift: held back from their inventory until the server's answer, and claimed.
-		void Taken(std::uint32_t a_dropId, const Class& a_class, Clock::time_point a_now)
+		// a_npc: someone else in our game did, and keeps it.
+		void Taken(std::uint32_t a_dropId, const Class& a_class, Clock::time_point a_now, bool a_npc = false)
 		{
 			view->copies.erase(a_dropId);
-			const bool held = TakeOut(PLAYER, a_class);
+			const bool held = !a_npc && TakeOut(PLAYER, a_class);
 			const auto drop = lying.find(a_dropId);
 			if (drop == lying.end()) {
 				// Never (a copy goes before its gift does): a copy of nothing that lies there is in nobody's inventory.
 				++stats.copyMissing;
 				return;
 			}
-			claims[a_dropId] = { drop->second, a_class, held, a_now };
+			claims[a_dropId] = { drop->second, a_class, held, a_npc, a_now };
 			Claim(a_dropId, Protocol::DropClaim::kTake);
-			++stats.taken;
-			if (!held) {
+			++(a_npc ? stats.takenByNpc : stats.taken);
+			if (!held && !a_npc) {
 				++stats.unheld;
 			}
 		}

@@ -263,6 +263,34 @@ TEST("gifts: a player who travels with the quick list up leaves no copy behind, 
 	NoFailures({ &alice, &bob });
 }
 
+TEST("gifts: a companion who loots the chest our player looks at has the gift, once, and it lies there no more")
+{
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, ALICE_ID };
+	Game       bob{ 2, BOB_ID };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	const auto gun = ClassOf(Gun());
+	bob.AddStack(CHEST, StackOf(Gun()));  // and one of the chest's own, of the same kind
+	const auto id = GiveGun(f, alice, { &alice, &bob });
+	REQUIRE(bob.Look(f, CHEST));
+	REQUIRE(bob.HoldsBase(GUN) == 2);
+	for (int i = 0; i < 2; ++i) {
+		REQUIRE(bob.ScriptMove(CHEST, NPC, gun));
+		bob.gifts.MovedAway(CHEST, GUN, 1);
+	}
+	SettleAll(f, { &alice, &bob });
+	bob.Close(f);
+	CHECK(bob.In(NPC, gun) == 2);
+	CHECK(bob.HoldsBase(GUN) == 2);
+	CHECK(bob.Carried(gun) == 0);
+	CHECK(bob.gifts.Counters().takenByNpc == 1);
+	CHECK(!alice.gifts.Lying().contains(id));
+	CHECK(!bob.gifts.Lying().contains(id));
+	CHECK(!bob.Look(f, CHEST));
+	NoFailures({ &alice, &bob });
+}
+
 TEST("gifts: the chest a player looks at and then opens gives what they put in, and looking away before the answer keeps their take")
 {
 	Fixture    f{ Gifts() };

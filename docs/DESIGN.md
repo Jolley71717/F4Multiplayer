@@ -4638,6 +4638,7 @@ container's menu open or looks at it with its quick list up, and only then.
   about again every 500 ms. The copies go the frame the list does, and before its cell detaches (kPreDetach) or
   we teleport our player: play goes on under the list. A copy whose container is out of memory all the same is kept in mind and
   taken out when it is back (`strays=`). A container whose own script has what is put in it shows gifts in the menu only.
+  A copy a companion loots meanwhile (+C750B0; the container's change event names them) is claimed as taken, and stays theirs.
   The menu opened on the same container keeps the view.
   Play goes on under the list, so the container is read on a move of the player's or every 100 ms, not every frame. A list
   of a companion, a power armor frame, a workbench or a locked container is left alone. `gifts` says `(quick list)` after
