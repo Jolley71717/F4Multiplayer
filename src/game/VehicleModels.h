@@ -24,6 +24,12 @@ namespace VehicleModels
 	// A friend's stand-in sits in their vehicle here: it goes where the vehicle goes, turned with it, and plays nothing else.
 	[[nodiscard]] bool Sits(std::uint32_t a_playerId);
 
+	// Whether the vehicle of theirs shown here is of that base: the seat their status names is that one then, no furniture of ours.
+	[[nodiscard]] bool Shows(std::uint32_t a_playerId, std::uint32_t a_base);
+
+	// How far their stand-in is put from their place while it Sits, as it faces (right, ahead, up), so its hips are on the seat.
+	[[nodiscard]] std::array<float, 3> ShiftOf(std::uint32_t a_playerId);
+
 	// Each frame, after RemotePlayers::Update (which says where the friends are drawn). No copy is moved while a loading screen is up.
 	void Frame();
 
@@ -43,4 +49,7 @@ namespace VehicleModels
 
 	// Dev (vehicles): what is shown, its bodies, and the counts.
 	[[nodiscard]] std::string Describe();
+
+	// Dev (vehiclebody): the physics bodies of the vehicle our own player drives or left standing, the mod's own: read only.
+	[[nodiscard]] std::string DescribeOurs();
 }

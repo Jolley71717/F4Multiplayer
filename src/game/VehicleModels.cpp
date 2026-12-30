@@ -2,6 +2,7 @@
 
 #include "MainThread.h"
 #include "game/Collisions.h"
+#include "game/DrawMatch.h"
 #include "game/Emotes.h"
 #include "game/Hud.h"
 #include "game/IdleFile.h"
@@ -61,7 +62,7 @@ namespace VehicleModels
 			VehicleRules::Solid         solid;
 			VehicleRules::Group         group;
 			std::uint32_t               lost = 0;  // times its bodies were found out of the world
-			bool                        hollow = false;  // a body of it is a mesh one walks about in (GoSolid)
+			bool                        hollow = false;  // one may walk about in it (VehicleRules::WalkedIn)
 		};
 
 		// A kind of vehicle's model, the database's, held so a second copy costs no load. None: it can't be shown.
@@ -75,7 +76,15 @@ namespace VehicleModels
 		VehicleRules::Shown              shown;
 		std::map<std::uint32_t, Vehicle> vehicles;  // by player
 		std::map<std::uint32_t, Kind>    kinds;     // by base
-		std::map<std::uint32_t, VehicleRules::Sitting> drivers;  // by player
+		// A friend's stand-in in theirs.
+		struct Driver
+		{
+			VehicleRules::Sitting sitting;
+			VehicleRules::Hips    hips;  // the stand-in's own, in the pose it plays
+			VehicleRules::Shift   shift;
+			Clock::time_point     lookedAt{};
+		};
+		std::map<std::uint32_t, Driver>  drivers;  // by player
 		// Let go of by DropAll, which may run off the main thread, where nothing of the engine's is freed: the next Frame or
 		// Release does it.
 		std::vector<RE::NiPointer<RE::NiNode>>   parkedNodes;
@@ -267,15 +276,14 @@ namespace VehicleModels
 			a_vehicle.world = RE::NiPointer<RE::bhkWorld>{ world };
 			++adds;
 			world->AddObjects(a_vehicle.copy.get(), true, true, 0, true, nullptr);
-			a_vehicle.hollow = false;
+			bool          convex = true;
 			std::uint32_t group = 0;
 			std::string   shapes;
 			Collisions::ForEach(a_vehicle.copy.get(), [&](RE::bhkNPCollisionObject* a_collision) {
 				a_collision->SetMotionType(RE::hknpMotionPropertiesId::Preset::kKeyframed);
 				a_collision->flags.flags |= static_cast<std::uint16_t>(RE::bhkNPCollisionObjectBase::Flag::kSyncOnUpdate);
-				// A shape that isn't convex: a ferry's, a carrier's. Within its box is no more than aboard. (hknpShape +10, 16 bits: a
-				// convex shape's constructor sets 1, +1337420, ID 2257127, and a composite's 4 without it, +127D9F0, ID 2255992. So a
-				// car made of several convex pieces counts too: logged, to be seen in a player's log.)
+				// hknpShape +10, 16 bits: a convex shape's constructor sets 1, +1337420, ID 2257127, and a composite's 4 without it,
+				// +127D9F0, ID 2255992. A car of several convex pieces has 4 as a ferry does, so its size decides too (WalkedIn).
 				const auto body = a_collision->GetBody();
 				if (body && group == 0) {
 					group = body->m_collisionFilterInfo >> 16;  // AddObjects gave it one (+18778B0, ID 2277734)
@@ -285,10 +293,12 @@ namespace VehicleModels
 					std::memcpy(&flags, &body->m_shape->m_flags, sizeof(flags));
 					shapes += std::format(" {:X}", flags);
 					if ((flags & static_cast<std::uint16_t>(RE::hknpShape::FlagsEnum::kIsConvexShape)) == 0) {
-						a_vehicle.hollow = true;
+						convex = false;
 					}
 				}
 			});
+			const auto kind = kinds.find(a_vehicle.base);
+			a_vehicle.hollow = kind == kinds.end() || VehicleRules::WalkedIn(kind->second.box, convex);
 			a_vehicle.group.Added(group);
 			Log(std::format("vehicle {:08X} is solid{}: shape flags{}, group {:X}", a_vehicle.base, a_vehicle.hollow ? ", hollow" : "", shapes, group));
 		}
@@ -432,6 +442,24 @@ namespace VehicleModels
 			return true;
 		}
 
+		// Where the hips of whoever's 3D that is are from its root, in the root's own axes (right, ahead, up). From the root, not
+		// from the reference's place: the two are a frame apart, which is 30 units at speed.
+		std::optional<std::array<float, 3>> HipsFrom(RE::NiAVObject* a_root)
+		{
+			static const RE::BSFixedString PELVIS{ "Pelvis" };
+			const auto                     hips = a_root ? a_root->GetObjectByName(PELVIS) : nullptr;
+			if (!hips) {
+				return std::nullopt;
+			}
+			const auto  away = hips->world.translate - a_root->world.translate;
+			const auto& axes = a_root->world.rotate.entry;  // [axis]: where that axis of its own points (Place)
+			std::array<float, 3> out{};
+			for (std::size_t i = 0; i < 3; ++i) {
+				out[i] = axes[i].x * away.x + axes[i].y * away.y + axes[i].z * away.z;
+			}
+			return out;
+		}
+
 		// The driver's stand-in sits in it, or gets up. a_shown: they drive, and their vehicle is drawn here.
 		void Seat(std::uint32_t a_player, const RemotePlayers::Driver& a_driver, bool a_shown, Clock::time_point a_now)
 		{
@@ -439,9 +467,29 @@ namespace VehicleModels
 			if (it == drivers.end()) {
 				return;
 			}
-			auto&      sitting = it->second;
+			auto&      sitting = it->second.sitting;
+			auto&      hips = it->second.hips;
 			const auto figure = a_driver.figure.get();
-			switch (sitting.Frame({ .figure = figure ? figure->GetFormID() : 0, .drives = a_shown, .able = a_driver.able, .lingers = figure && !Emotes::On(a_player) && IdleFile::Lingers(figure) }, a_now)) {
+			const auto root = figure ? figure->Get3D() : nullptr;
+			if (!sitting.Sits() || !root) {
+				hips.Forget();
+			} else if (a_now - it->second.lookedAt >= std::chrono::milliseconds(100)) {
+				it->second.lookedAt = a_now;
+				hips.Look(HipsFrom(root), a_now);
+			}
+			const auto& rest = hips.Rest();
+			const auto  high = rest && root && root->world.scale > 0.0f ? std::optional{ (*rest)[2] / root->world.scale } : std::nullopt;
+			const bool  armed = figure && DrawMatch::StateOf(std::to_underlying(static_cast<const RE::ActorState&>(*figure).weaponState)) != DrawMatch::State::kSheathed;
+			// (Not from hips that show another pose: it would sink or float while that is put right.)
+			it->second.shift.Frame(shown.HipsOf(a_player), high && *high <= VehicleRules::Sitting::SITS_BELOW ? rest : std::nullopt, a_now);
+			const int retakes = sitting.Retakes();
+			switch (sitting.Frame({ .figure = figure ? figure->GetFormID() : 0,
+									  .drives = a_shown,
+									  .able = a_driver.able,
+									  .lingers = figure && !Emotes::On(a_player) && IdleFile::Lingers(figure),
+									  .armed = armed,
+									  .hips = high },
+				a_now)) {
 			case VehicleRules::Sitting::Do::kPlay:
 				{
 					Together::OnFriendRides(a_player);  // a hug or an emote of theirs ends first, so no later stop of it ends this
@@ -451,7 +499,8 @@ namespace VehicleModels
 					break;
 				}
 			case VehicleRules::Sitting::Do::kStop:
-				Log(std::format("player {}'s stand-in gets up: {}", a_player, IdleFile::Stop(figure)));
+				Log(std::format("player {}'s stand-in {}: {}", a_player,
+					sitting.Retakes() > retakes ? std::format("is in another pose (hips {:.0f} over its feet), which is asked for once more", high.value_or(0.0f)) : std::string{ "gets up" }, IdleFile::Stop(figure)));
 				break;
 			case VehicleRules::Sitting::Do::kNothing:
 				break;
@@ -490,6 +539,11 @@ namespace VehicleModels
 			if (seat && !seat->IsDeleted() && Seats::IsSeatBase(seat->GetObjectReference())) {
 				if (const auto place = PlaceOf(*seat)) {
 					seated = VehicleRules::Seated{ .ref = seat->GetFormID(), .base = seat->GetObjectReference()->GetFormID(), .place = *place, .player = a_at };
+					// In first person nobody sees our body, and its bones needn't be in the pose others would see.
+					const auto camera = RE::PlayerCamera::GetSingleton();
+					if (camera && !camera->QCameraEquals(RE::CameraStates::kFirstPerson) && !camera->QCameraEquals(RE::CameraStates::kIronSights)) {
+						seated->hips = HipsFrom(a_player.Get3D(false));
+					}
 				}
 			}
 		}
@@ -513,7 +567,19 @@ namespace VehicleModels
 	bool Sits(std::uint32_t a_playerId)
 	{
 		const auto it = drivers.find(a_playerId);
-		return it != drivers.end() && it->second.Sits();
+		return it != drivers.end() && it->second.sitting.Sits();
+	}
+
+	bool Shows(std::uint32_t a_playerId, std::uint32_t a_base)
+	{
+		const auto it = vehicles.find(a_playerId);
+		return it != vehicles.end() && it->second.under && it->second.base == a_base;
+	}
+
+	std::array<float, 3> ShiftOf(std::uint32_t a_playerId)
+	{
+		const auto it = drivers.find(a_playerId);
+		return it != drivers.end() ? it->second.shift.Now() : std::array<float, 3>{};
 	}
 
 	void Frame()
@@ -524,7 +590,7 @@ namespace VehicleModels
 		static std::vector<std::uint32_t> players;  // (kept, so a frame with no vehicle allocates nothing)
 		players.clear();
 		shown.Each([](std::uint32_t a_player, std::uint32_t) { players.push_back(a_player); });
-		for (const auto& [player, sitting] : drivers) {  // who left theirs, until they are up
+		for (const auto& [player, driver] : drivers) {  // who left theirs, until they are up
 			if (std::ranges::find(players, player) == players.end()) {
 				players.push_back(player);
 			}
@@ -639,8 +705,57 @@ namespace VehicleModels
 			const auto& vehicle = it->second;
 			const auto [all, added] = Bodies(vehicle);
 			const auto& at = vehicle.copy->world.translate;
-			out += std::format(" hung={} solid={} hollow={} group={:X} sits={} bodies={} inWorld={} at=({:.0f},{:.0f},{:.0f})", vehicle.under != nullptr, vehicle.solid.IsSolid(), vehicle.hollow, vehicle.group.Has(), Sits(a_player), all, added, at.x, at.y, at.z);
+			const auto shift = ShiftOf(a_player);
+			out += std::format(" hung={} solid={} hollow={} group={:X} sits={} shift=({:.0f},{:.0f},{:.0f}) bodies={} inWorld={} at=({:.0f},{:.0f},{:.0f})", vehicle.under != nullptr, vehicle.solid.IsSolid(), vehicle.hollow, vehicle.group.Has(), Sits(a_player), shift[0], shift[1], shift[2], all, added, at.x, at.y, at.z);
 		});
 		return out;
+	}
+
+	std::string DescribeOurs()
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto middle = player && player->currentProcess ? player->currentProcess->middleHigh : nullptr;
+		const bool sits = player && StandInSeat::InFurniture(static_cast<std::int32_t>(player->DoGetSitSleepState()));
+		auto       ref = sits && middle ? middle->occupiedFurniture.get() : nullptr;
+		if (!ref && sender.Ref() != 0) {
+			ref = RE::NiPointer<RE::TESObjectREFR>{ SaveGuard::LookUp<RE::TESObjectREFR>(sender.Ref()) };
+		}
+		const auto root = ref && !ref->IsDeleted() ? ref->Get3D() : nullptr;
+		const auto cell = root ? ref->GetParentCell() : nullptr;
+		const auto world = cell ? cell->GetbhkWorld() : nullptr;
+		if (!world) {
+			return "error: our player drives no vehicle and left none standing (with its 3D in)";
+		}
+		std::string out = std::format("vehiclebody: {:08X} base {:08X}, our player {}", ref->GetFormID(), ref->GetObjectReference() ? ref->GetObjectReference()->GetFormID() : 0, sits ? "in it" : "out of it");
+		const auto physics = world->GetWorld();
+		if (!physics) {
+			return "error: the cell has no physics world";
+		}
+		const auto& motions = physics->m_motionManager.m_motions;
+		int         bodies = 0;
+		Collisions::ForEach(root, [&](RE::bhkNPCollisionObject* a_collision) {
+			const auto body = a_collision->GetBody();
+			if (!body) {
+				out += std::format("; body {}: not in the world", bodies++);
+				return;
+			}
+			const auto filter = body->m_collisionFilterInfo;
+			out += std::format("; body {}: layer={} group={:X}", bodies++, filter & 0x7F, filter >> 16);
+			std::uint32_t id = 0;
+			std::memcpy(&id, &body->m_motionId, sizeof(id));
+			if (id == 0) {
+				out += " motion=static";  // the world's own, which nothing moves
+				return;
+			}
+			if (!motions.data() || id >= static_cast<std::uint32_t>(motions.capacity())) {
+				out += std::format(" motion={} (unknown)", id);
+				return;
+			}
+			const auto& motion = motions.data()[id];
+			const float inverse = motion.GetInverseMass();
+			// The preset (1 dynamic, 2 keyframed); a keyframed one has no mass of its own while it is so.
+			out += std::format(" type={} mass={}", motion.m_motionPropertiesId, inverse > 0.0f ? std::format("{:.1f}", 1.0f / inverse) : std::string{ "none (inverse 0)" });
+		});
+		return bodies != 0 ? out : out + "; no bodies";
 	}
 }

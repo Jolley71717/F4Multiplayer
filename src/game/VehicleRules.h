@@ -55,8 +55,17 @@ namespace VehicleRules
 	inline constexpr float INSIDE_BY = -30.0f;
 	inline constexpr float MIDDLE = 60.0f;       // units over their feet
 	inline constexpr auto  STOOD = 500ms;        // who stood on it this lately still does, as far as becoming solid again goes
+	inline constexpr auto  JUMPED = 2s;         // ... and is on their way back down to it, as far as being stuck in it goes
 	inline constexpr auto  INSIDE_FOR = 500ms;  // our player inside its shape this long: it lets them out
 	inline constexpr std::size_t KINDS_KEPT = 256;
+	// Lower than this, nobody walks about in it: one whose middle is well within its box is stuck in it. The shape's own flags
+	// don't tell: a car made of several pieces has a ferry's (the first run in a game).
+	inline constexpr float WALKED_IN = 180.0f;
+	inline constexpr float HIPS_REST = 3.0f;       // units hips at rest may sway
+	inline constexpr auto  HIPS_REST_FOR = 1s;     // ... for this long: seated, no longer getting in
+	inline constexpr float SHIFT_MOST = 64.0f;     // units a stand-in is put from its driver's place: further is no seat's pose
+	inline constexpr float SHIFT_UP_MOST = 20.0f;  // ... and up or down: one who stands at the wheel is no reason to sit in the air
+	inline constexpr float SHIFT_SPEED = 60.0f;    // ... units a second on the way there
 
 	struct Place
 	{
@@ -72,7 +81,78 @@ namespace VehicleRules
 		std::uint32_t        base = 0;  // a plugin's
 		Place                place;
 		std::array<float, 3> player{};  // where our player's state has them this frame
+		std::optional<std::array<float, 3>> hips;  // ... and their hips from there (HipsFrom), when they are drawn so
 	};
+
+	// Where somebody's hips are as they sit: known once they rest, as they climb in and settle first.
+	class Hips
+	{
+	public:
+		// One look, or none (not seen this time).
+		void Look(const std::optional<std::array<float, 3>>& a_at, Clock::time_point a_now)
+		{
+			if (!a_at || !std::ranges::all_of(*a_at, [](float a_v) { return std::isfinite(a_v) && std::abs(a_v) <= Protocol::Vehicle::MAX_HIPS; })) {
+				since.reset();
+				return;
+			}
+			if (!since || Apart(from, *a_at) > HIPS_REST) {
+				from = *a_at;
+				since = a_now;
+				return;
+			}
+			if (a_now - *since >= HIPS_REST_FOR && (!rest || Apart(*rest, from) > HIPS_REST)) {
+				rest = from;
+			}
+		}
+
+		void Forget() { *this = {}; }
+
+		[[nodiscard]] const std::optional<std::array<float, 3>>& Rest() const { return rest; }
+
+	private:
+		std::array<float, 3>                from{};
+		std::optional<Clock::time_point>    since;
+		std::optional<std::array<float, 3>> rest;
+	};
+
+	// How far a driver's stand-in is put from their place, as it faces, so that its hips are where theirs are.
+	class Shift
+	{
+	public:
+		// a_told: theirs; a_own: our stand-in's, in the pose it plays. Without both, or with the two too far apart, it goes back to none.
+		const std::array<float, 3>& Frame(const std::optional<std::array<float, 3>>& a_told, const std::optional<std::array<float, 3>>& a_own, Clock::time_point a_now)
+		{
+			std::array<float, 3> want{};
+			if (a_told && a_own && Apart(*a_told, *a_own) <= SHIFT_MOST) {
+				for (std::size_t i = 0; i < 3; ++i) {
+					want[i] = (*a_told)[i] - (*a_own)[i];
+				}
+				if (std::abs(want[2]) > SHIFT_UP_MOST) {
+					want[2] = 0.0f;
+				}
+			}
+			const float step = last ? SHIFT_SPEED * std::chrono::duration<float>(a_now - *last).count() : 0.0f;
+			last = a_now;
+			const float left = Apart(want, now);
+			for (std::size_t i = 0; i < 3; ++i) {
+				now[i] = left <= step ? want[i] : now[i] + (want[i] - now[i]) * (step / left);
+			}
+			return now;
+		}
+
+		[[nodiscard]] const std::array<float, 3>& Now() const { return now; }
+
+	private:
+		std::array<float, 3>             now{};
+		std::optional<Clock::time_point> last;
+	};
+
+	// A step told as one faces (right, ahead, up), over the ground at a_heading.
+	[[nodiscard]] inline std::array<float, 3> Turned(const std::array<float, 3>& a_step, float a_heading)
+	{
+		const float s = std::sin(a_heading), c = std::cos(a_heading);
+		return { a_step[0] * c + a_step[1] * s, a_step[1] * c - a_step[0] * s, a_step[2] };
+	}
 
 	// What our game tells the others of the vehicle our player drives, or drove last. One a player: the next replaces it.
 	class Sender
@@ -107,7 +187,7 @@ namespace VehicleRules
 				}
 				ref = a_seated->ref;
 				base = a_seated->base;
-				out.word = Say(Protocol::Vehicle{ .base = a_seated->base, .driving = true }, a_now);
+				out.word = Say(Protocol::Vehicle{ .base = a_seated->base, .driving = true, .hips = hips.Rest() }, a_now);
 				return out;
 			}
 			if (base == 0) {
@@ -126,6 +206,9 @@ namespace VehicleRules
 			}
 			return out;
 		}
+
+		// Ours of the one they drive or left standing; 0: none.
+		[[nodiscard]] std::uint32_t Ref() const { return ref; }
 
 		// Another session, or the same one joined again: nobody there was told of anything, so the next Frame says the one they
 		// left standing afresh. The numbers go on, and the kinds that travelled stay known.
@@ -148,11 +231,16 @@ namespace VehicleRules
 				seat = Protocol::Seat{ .ref = a_seated->ref, .base = a_seated->base, .x = at[0], .y = at[1], .z = at[2] };
 			}
 			travel.Hear(seat, a_now);
+			if (!a_seated || a_seated->ref != hipsIn) {
+				hips.Forget();
+				hipsIn = a_seated ? a_seated->ref : 0;
+			}
+			hips.Look(a_seated ? a_seated->hips : std::nullopt, a_now);
 		}
 
 		[[nodiscard]] std::optional<Protocol::Vehicle> Say(Protocol::Vehicle a_next, Clock::time_point a_now)
 		{
-			const bool changes = !told || told->base != a_next.base || told->driving != a_next.driving || told->cell != a_next.cell || told->worldspace != a_next.worldspace;
+			const bool changes = !told || told->base != a_next.base || told->driving != a_next.driving || told->cell != a_next.cell || told->worldspace != a_next.worldspace || told->hips != a_next.hips;
 			const auto quiet = a_now - toldAt;
 			const bool moved = !changes && (Apart(told->position, a_next.position) >= MOVED ||
 			                                   std::ranges::any_of(std::array{ 0, 1, 2 }, [&](int a_axis) { return std::abs(Turn(told->rotation[a_axis], a_next.rotation[a_axis])) >= TURNED; }));
@@ -166,6 +254,8 @@ namespace VehicleRules
 		}
 
 		StandInSeat::Travel              travel;
+		Hips                             hips;        // our player's, in the furniture hipsIn
+		std::uint32_t                    hipsIn = 0;
 		std::set<std::uint32_t>          kinds;    // bases that travelled in this run of the game: a vehicle from the moment one is got into
 		std::uint32_t                    base = 0;  // the one they drive or left standing
 		std::uint32_t                    ref = 0;   // ... and ours of it
@@ -243,6 +333,13 @@ namespace VehicleRules
 		void Left(std::uint32_t a_player) { vehicles.erase(a_player); }
 		void Clear() { vehicles.clear(); }
 
+		// Where the hips of whoever drives theirs are, once told.
+		[[nodiscard]] std::optional<std::array<float, 3>> HipsOf(std::uint32_t a_player) const
+		{
+			const auto it = vehicles.find(a_player);
+			return it != vehicles.end() ? it->second.word.hips : std::nullopt;
+		}
+
 		// Whose have one that isn't gone, and its base.
 		template <class F>
 		void Each(F&& a_each) const
@@ -284,6 +381,8 @@ namespace VehicleRules
 			bool          drives = false;   // and their vehicle is shown here: without it they would sit in the air
 			bool          able = false;     // it stands ready: no furniture, no power armor, not down, dead or climbing
 			bool          lingers = false;  // it still has a file of ours after a stop
+			bool          armed = false;    // its weapon is out, or on its way to the holster
+			std::optional<float> hips;      // how high its hips rest over its feet since the pose was asked for, at its own size
 		};
 
 		enum class Do
@@ -303,8 +402,28 @@ namespace VehicleRules
 				return Do::kNothing;
 			}
 			const float now = std::chrono::duration<float>(a_now.time_since_epoch() % 24h).count();
+			if (!a_facts.drives) {
+				armedSince.reset();
+				retakes = 0;
+			} else if (a_facts.armed) {
+				armedAt = a_now;
+				armedSince = armedSince ? armedSince : std::optional{ a_now };
+			}
 			if (a_facts.drives && a_facts.able) {
+				if (sits && a_facts.hips && *a_facts.hips > SITS_BELOW && retakes < RETAKES && a_now - askedAt >= PLAYS_BY) {
+					// The graph took the file and is in another pose all the same: once more from the start.
+					++retakes;
+					sits = false;
+					askAgain = a_now + CALM;
+					stop.Begin(now);
+					return Do::kStop;
+				}
 				if (sits || (askAgain && a_now < *askAgain)) {
+					return Do::kNothing;
+				}
+				// Asked for over a holster that still plays, the pose came out bent over, standing (the first run in a game). One whose
+				// weapon never goes away sits down all the same.
+				if (armedSince && a_now - armedAt < CALM && a_now - *armedSince < ARMED_MOST) {
 					return Do::kNothing;
 				}
 				stop.Cancel();
@@ -324,19 +443,31 @@ namespace VehicleRules
 		void Asked(bool a_taken, Clock::time_point a_now)
 		{
 			sits = a_taken;
+			askedAt = a_now;
 			askAgain = a_taken ? std::nullopt : std::optional{ a_now + ASK_AGAIN };
 		}
 
 		[[nodiscard]] bool Sits() const { return sits; }
+		// The pose was asked for again because its hips showed another one, this often in this drive.
+		[[nodiscard]] int Retakes() const { return retakes; }
 		// Nothing left to do for it once they don't drive.
 		[[nodiscard]] bool Idle() const { return !sits && !stop.Waiting(); }
 
-		static constexpr auto ASK_AGAIN = 2s;
+		static constexpr auto  ASK_AGAIN = 2s;
+		static constexpr auto  CALM = 500ms;       // the holster's own animation goes on for a moment after the weapon is away
+		static constexpr auto  ARMED_MOST = 6s;    // DrawMatch has asked a stalled one afresh by then
+		static constexpr auto  PLAYS_BY = 3s;      // the file is loaded and the figure sits by then
+		static constexpr int   RETAKES = 3;
+		static constexpr float SITS_BELOW = 42.0f;  // the pilot's pose has the hips 34 over the feet, the bent one had them at 50
 
 	private:
 		std::uint32_t                    figure = 0;
 		bool                             sits = false;
 		std::optional<Clock::time_point> askAgain;
+		std::optional<Clock::time_point> armedSince;
+		Clock::time_point                armedAt{};
+		Clock::time_point                askedAt{};
+		int                              retakes = 0;
 		TogetherPose::StopAgain          stop;
 	};
 
@@ -384,7 +515,7 @@ namespace VehicleRules
 			std::optional<Place> place;            // where it is shown this frame; none: it isn't
 			bool                 driving = false;
 			bool                 inside = false;  // our player is within its box
-			bool                 hollow = false;  // its shape is a mesh one walks about in (a ferry): within its box says nothing of being stuck
+			bool                 hollow = false;  // one may walk about in it (WalkedIn; a ferry): within its box says nothing of being stuck
 			bool                 standing = false;  // our player stands on it: they are no more inside than on a roof
 		};
 
@@ -407,7 +538,8 @@ namespace VehicleRules
 				insideSince.reset();
 				return false;
 			}
-			const bool in = a_facts.inside && !a_facts.standing;
+			// (Whoever jumps in a pickup's bed is over it for a moment, and lands on it.)
+			const bool in = a_facts.inside && !a_facts.standing && !(solid && stoodAt && a_now - *stoodAt < JUMPED);
 			if (!solid) {
 				// Taken off under whoever stands on it (a save), it is solid again before they fall into it.
 				solid = !in || (stoodAt && a_now - *stoodAt < STOOD);
@@ -451,6 +583,12 @@ namespace VehicleRules
 		std::array<float, 3> low{};
 		std::array<float, 3> high{};
 	};
+
+	// Whether one may walk about in it. a_convex: every body of it is one convex shape, which has no inside to be in.
+	[[nodiscard]] inline bool WalkedIn(const Box& a_box, bool a_convex)
+	{
+		return !a_convex && !(a_box.high[2] - a_box.low[2] < WALKED_IN);
+	}
 
 	[[nodiscard]] inline bool Within(const Box& a_box, const Pose& a_pose, const std::array<float, 3>& a_point, float a_margin)
 	{

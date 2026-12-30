@@ -4088,6 +4088,11 @@ namespace Protocol
 		std::uint32_t        worldspace = 0;
 		std::array<float, 3> position{};
 		std::array<float, 3> rotation{};
+		// Driving, once they sit still in it: where their hips are from their own place (right, ahead, up as they face). Each
+		// seat has a pose of its own, and the others' games play another one, so they put it where this says.
+		std::optional<std::array<float, 3>> hips;
+
+		static constexpr float MAX_HIPS = 256.0f;
 
 		friend bool operator==(const Vehicle&, const Vehicle&) = default;
 	};
@@ -4104,6 +4109,9 @@ namespace Protocol
 			return true;
 		}
 		if (!IsShareableRef(a_msg.base)) {
+			return false;
+		}
+		if (a_msg.hips && !(a_msg.driving && std::ranges::all_of(*a_msg.hips, [](float a_v) { return std::isfinite(a_v) && std::abs(a_v) <= Vehicle::MAX_HIPS; }))) {
 			return false;
 		}
 		return a_msg.driving || ((a_msg.cell == 0) != (a_msg.worldspace == 0) && std::ranges::all_of(a_msg.position, [](float a_v) { return InWorld(a_v); }) &&
@@ -10192,6 +10200,12 @@ namespace Protocol
 		}
 		w.U8(a_msg.driving ? 1 : 0);
 		if (a_msg.driving) {
+			w.U8(a_msg.hips ? 1 : 0);
+			if (a_msg.hips) {
+				for (const auto v : *a_msg.hips) {
+					w.F32(v);
+				}
+			}
 			return w.Data();
 		}
 		w.U32(a_msg.cell);
@@ -10214,6 +10228,12 @@ namespace Protocol
 		msg.base = r.U32();
 		const auto driving = msg.base != 0 ? r.U8() : std::uint8_t{ 0 };
 		msg.driving = driving == 1;
+		const auto hips = msg.driving ? r.U8() : std::uint8_t{ 0 };
+		if (hips == 1) {
+			for (auto& v : msg.hips.emplace()) {
+				v = r.F32();
+			}
+		}
 		if (msg.base != 0 && !msg.driving) {
 			msg.cell = r.U32();
 			msg.worldspace = r.U32();
@@ -10223,7 +10243,7 @@ namespace Protocol
 				}
 			}
 		}
-		return r.Ok() && r.AtEnd() && driving <= 1 && IsSaneVehicle(msg) ? std::optional{ msg } : std::nullopt;
+		return r.Ok() && r.AtEnd() && driving <= 1 && hips <= 1 && IsSaneVehicle(msg) ? std::optional{ msg } : std::nullopt;
 	}
 
 	// Whether a ping's target fits its kind: a spot names nothing; an NPC or an item names, if anything, a base form and

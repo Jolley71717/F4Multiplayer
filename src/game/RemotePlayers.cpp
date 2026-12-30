@@ -2091,6 +2091,7 @@ namespace RemotePlayers
 			facts.resting = a_player.seatTravel.Resting(a_now);
 			facts.ready = Seats::Ready(a_player.seatReadySince, a_actor, a_played);
 			facts.inArmor = Equipment::InPowerArmor(a_actor);
+			facts.vehicle = a_player.seat && VehicleModels::Shows(a_player.id, a_player.seat->base);
 			facts.inTarget = in && target && in.get() == target.get();
 			facts.inOther = in && !facts.inTarget && !in->As<RE::Actor>();
 			facts.tries = a_player.seatTries;
@@ -5525,9 +5526,11 @@ namespace RemotePlayers
 			remote.able = actor->Get3D() && Seats::Ready(remote.seatReadySince, actor, playedNow) && !actor->IsDead(false) && !inArmor && !remote.inPowerArmor && !switching && !climbing && !riding &&
 			              !remote.seatHeld && !remote.downed && !DownRules::IsDownState(LifeState(actor)) && !Puppets::FurnitureOf(actor) && !Together::PlaceOf(remote.id);
 			if (drives && drives->vehicle && remote.able && VehicleModels::Sits(remote.id)) {
+				const float heading = VehicleRules::HeadingOf(drives->vehicle->rotation);
+				const auto  shift = VehicleRules::Turned(VehicleModels::ShiftOf(remote.id), heading);
 				Puppets::SetTarget(actor, Puppets::Motion{
-					.position = spot,
-					.heading = VehicleRules::HeadingOf(drives->vehicle->rotation),
+					.position = { spot.x + shift[0], spot.y + shift[1], spot.z + shift[2] },
+					.heading = heading,
 					.rate = RealTime::PlayerRate(remote.id),
 					.place = true,
 				});

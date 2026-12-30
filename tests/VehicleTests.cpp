@@ -759,3 +759,218 @@ TEST("vehicle: the world is locked while a collision group is set, and never whi
 	CHECK(code.find("WorldLock lock{") == code.rfind("WorldLock lock{"));
 	CHECK(Function(code, "~WorldLock()", "\n\t\t\t}\n").find("unlock(world)") != std::string::npos);
 }
+
+TEST("vehicle: where the driver's hips rest is told once they sit still, again when they sit otherwise, and not of the seat before")
+{
+	using At = std::array<float, 3>;
+	Sender     sender;
+	Time       now{ 1h };
+	Drive(sender, now, 100.0f);
+	const auto sit = [&](std::optional<At> a_hips, VehicleRules::Clock::duration a_for, std::uint32_t a_ref = MADE) {
+		auto seated = In(100.0f, CAR, a_ref);
+		seated.hips = a_hips;
+		return Run(sender, seated, GONE, now, a_for);
+	};
+	for (const auto& word : sit(At{ 0.0f, -30.0f, 60.0f }, 900ms)) {  // climbing in
+		CHECK(!word.hips);
+	}
+	auto words = sit(At{ 1.0f, -3.0f, 34.0f }, 1500ms);
+	REQUIRE(!words.empty());
+	REQUIRE(words.back().hips);
+	CHECK((*words.back().hips == At{ 1.0f, -3.0f, 34.0f }));
+	CHECK(std::ranges::count_if(words, [](const Vehicle& w) { return w.hips.has_value(); }) == 1);
+	// A sway is no news, and neither is a look that shows none (first person): it stays as told.
+	for (const auto& word : sit(At{ 1.5f, -2.0f, 34.5f }, 5s)) {
+		CHECK(word.hips == words.back().hips);
+	}
+	for (const auto& word : sit(std::nullopt, 5s)) {
+		CHECK(word.hips == words.back().hips);
+	}
+	for (const auto& word : sit(At{ NAN_F, 0.0f, 0.0f }, 5s)) {
+		CHECK(word.hips == words.back().hips);
+	}
+	const auto leant = sit(At{ 1.0f, 8.0f, 34.0f }, 2s);
+	REQUIRE(!leant.empty());
+	CHECK((leant.back().hips == At{ 1.0f, 8.0f, 34.0f }));
+	// Another of the kind: known by itself first.
+	const auto other = sit(std::nullopt, 3s, MADE + 1);
+	REQUIRE(!other.empty());
+	CHECK(!other.back().hips);
+}
+
+TEST("vehicle: the hips come back as they went, through the server too, and are refused out of reach or for a parked one")
+{
+	auto word = Driving(5);
+	word.hips = { 1.0f, -3.0f, 34.0f };
+	CHECK(Protocol::DecodeVehicle(Protocol::Encode(word)) == word);
+	for (const float bad : { NAN_F, 257.0f, -257.0f }) {
+		auto spoilt = word;
+		(*spoilt.hips)[1] = bad;
+		CHECK(!Protocol::DecodeVehicle(Protocol::Encode(spoilt)));
+	}
+	auto bytes = Protocol::Encode(Driving(5));
+	bytes[bytes.size() - 2] = 2;  // driving
+	CHECK(!Protocol::DecodeVehicle(bytes));
+	auto parked = Parked(6, 100.0f);
+	parked.hips = word.hips;
+	CHECK(!Protocol::IsSaneVehicle(parked));
+	Shown shown;
+	Time  now{ 1h };
+	CHECK(!shown.HipsOf(1));
+	shown.Hear(word, now);
+	CHECK(shown.HipsOf(1) == word.hips);
+	shown.Hear(Parked(6, 100.0f), now);
+	CHECK(!shown.HipsOf(1));
+}
+
+TEST("vehicle: the stand-in is put so that its hips are where its driver's are, whichever way it faces, gently, and never far")
+{
+	using At = std::array<float, 3>;
+	const At   theirs{ 0.0f, -3.0f, 34.0f }, ours{ 1.0f, -27.0f, 33.0f };
+	for (const float heading : { 0.0f, 0.9f, 2.8f, -2.0f }) {
+		Shift shift;
+		Time  now{ 1h };
+		float before = 0.0f;
+		for (int i = 0; i < 60; ++i, now += FRAME) {
+			const float gone = Apart(shift.Frame(theirs, ours, now), At{});
+			CHECK(gone - before <= SHIFT_SPEED * 0.016f + 0.001f);
+			before = gone;
+		}
+		const auto put = Turned(shift.Now(), heading);
+		const auto sat = Turned(ours, heading), wanted = Turned(theirs, heading);
+		CHECK(Apart(At{ put[0] + sat[0], put[1] + sat[1], put[2] + sat[2] }, wanted) < 0.01f);
+	}
+	// As a heading is told: ahead is north at none, east at a quarter turn, and right is a quarter turn on from it.
+	constexpr float QUARTER = std::numbers::pi_v<float> / 2;
+	CHECK(Apart(Turned({ 0.0f, 10.0f, 2.0f }, QUARTER), At{ 10.0f, 0.0f, 2.0f }) < 0.001f);
+	CHECK(Apart(Turned({ 10.0f, 0.0f, 0.0f }, 0.0f), At{ 10.0f, 0.0f, 0.0f }) < 0.001f);
+	CHECK(Apart(Turned({ 10.0f, 0.0f, 0.0f }, QUARTER), At{ 0.0f, -10.0f, 0.0f }) < 0.001f);
+	const auto settled = [](std::optional<At> a_told, std::optional<At> a_own) {
+		Shift shift;
+		Time  now{ 1h };
+		for (int i = 0; i < 200; ++i, now += FRAME) {
+			shift.Frame(a_told, a_own, now);
+		}
+		return shift.Now();
+	};
+	CHECK(settled(std::nullopt, ours) == At{});
+	CHECK(settled(theirs, std::nullopt) == At{});
+	CHECK(settled(At{ 0.0f, 60.0f, 34.0f }, ours) == At{});            // further than any seat's pose
+	CHECK((settled(At{ 0.0f, -3.0f, 68.0f }, ours) == At{ -1.0f, 24.0f, 0.0f }));  // they stand at the wheel: not up in the air
+}
+
+TEST("vehicle: the driver's stand-in sits down once its weapon is away for a moment, or after six seconds of waiting")
+{
+	using Do = Sitting::Do;
+	const auto playedAfter = [](VehicleRules::Clock::duration a_away) {
+		Sitting    sitting;
+		const Time start{ 1h };
+		for (Time now = start; now < start + 20s; now += FRAME) {
+			if (sitting.Frame({ .figure = 7, .drives = true, .able = true, .armed = now - start < a_away }, now) == Do::kPlay) {
+				return std::chrono::duration_cast<std::chrono::milliseconds>(now - start);
+			}
+		}
+		return std::chrono::milliseconds{ -1 };
+	};
+	CHECK(playedAfter(0ms) == 0ms);
+	const auto away = playedAfter(800ms);
+	CHECK(away >= 1200ms);
+	CHECK(away <= 1400ms);
+	const auto never = playedAfter(1h);
+	CHECK(never >= 6s);
+	CHECK(never <= 6100ms);
+	// One that sits is not got up by it.
+	Sitting sitting;
+	Time    now{ 1h };
+	REQUIRE(sitting.Frame({ .figure = 7, .drives = true, .able = true }, now) == Do::kPlay);
+	sitting.Asked(true, now);
+	CHECK(sitting.Frame({ .figure = 7, .drives = true, .able = true, .armed = true }, now += 1s) == Do::kNothing);
+}
+
+TEST("vehicle: a stand-in whose hips show another pose is asked again, three times a drive, once the file had time to load")
+{
+	using Do = Sitting::Do;
+	const auto asks = [](float a_hips) {
+		Sitting sitting;
+		int     plays = 0;
+		Time    at{ 1h };
+		for (Time now = at; now < at + 60s; now += FRAME) {
+			const auto what = sitting.Frame({ .figure = 7, .drives = true, .able = true, .hips = sitting.Sits() ? std::optional{ a_hips } : std::nullopt }, now);
+			if (what == Do::kPlay) {
+				++plays;
+				sitting.Asked(true, now);
+				CHECK(sitting.Frame({ .figure = 7, .drives = true, .able = true, .hips = a_hips }, now + 2s) == Do::kNothing);
+			}
+		}
+		CHECK(sitting.Sits());
+		CHECK(sitting.Retakes() == plays - 1);
+		return plays;
+	};
+	CHECK(asks(34.0f) == 1);
+	CHECK(asks(50.0f) == 4);
+}
+
+TEST("vehicle: a kind known from before, its Seat heard after it is shown or before, never gets its driver's stand-in up")
+{
+	using Do = Sitting::Do;
+	for (const int seatAt : { 0, 3, 10 }) {
+		for (const int shownAt : { 0, 3, 10 }) {
+			Sitting sitting;
+			Time    now{ 1h };
+			bool    held = false;
+			int     plays = 0, stops = 0;
+			for (int i = 0; i < 100; ++i, now += FRAME) {
+				const bool drives = i >= shownAt;
+				if (i >= seatAt) {
+					held = StandInSeat::Choose({ .wanted = true, .near = true, .vehicle = drives }) == StandInSeat::Act::kHold;
+				}
+				const auto what = sitting.Frame({ .figure = 7, .drives = drives, .able = !held }, now);
+				plays += what == Do::kPlay;
+				stops += what == Do::kStop;
+				if (what == Do::kPlay) {
+					sitting.Asked(true, now);
+				}
+			}
+			CHECK(plays == 1);
+			CHECK(stops == 0);
+			CHECK(sitting.Sits());
+		}
+	}
+}
+
+TEST("vehicle: a car of several pieces lets out whoever is stuck in it, a ferry doesn't, and a jump on either is no being stuck")
+{
+	const Box car{ { -104.0f, -281.0f, 0.0f }, { 104.0f, 226.0f, 122.0f } }, ferry{ { -634.0f, -1010.0f, 0.0f }, { 634.0f, 1010.0f, 1022.0f } };
+	CHECK(!WalkedIn(car, false));
+	CHECK(!WalkedIn(car, true));
+	CHECK(WalkedIn(ferry, false));
+	CHECK(!WalkedIn(ferry, true));
+	CHECK(WalkedIn({ {}, { NAN_F, NAN_F, NAN_F } }, false));
+	Solid solid;
+	Time  now{ 1h };
+	REQUIRE(solid.Frame({ .place = At(0.0f) }, now));
+	REQUIRE(solid.Frame({ .place = At(0.0f), .inside = true, .standing = true }, now += FRAME));
+	for (int i = 0; i < 100; ++i) {
+		CHECK(solid.Frame({ .place = At(0.0f), .inside = true }, now += FRAME));  // 1.6 s off its bed
+	}
+	now += 500ms;
+	static_cast<void>(solid.Frame({ .place = At(0.0f), .inside = true }, now));
+	CHECK(!solid.Frame({ .place = At(0.0f), .inside = true }, now += 510ms));  // not coming down: stuck
+}
+
+TEST("vehicle: the game's side asks for the hips, the shift and the seat's vehicle where the rules expect them")
+{
+	const auto friends = PluginCodeOf("src/game/RemotePlayers.cpp");
+	CHECK(friends.find("facts.vehicle = a_player.seat && VehicleModels::Shows(a_player.id, a_player.seat->base);") != std::string::npos);
+	CHECK(friends.find("VehicleRules::Turned(VehicleModels::ShiftOf(remote.id), heading)") != std::string::npos);
+	const auto models = PluginCodeOf("src/game/VehicleModels.cpp");
+	const auto seat = Function(models, "void Seat(", "\n\t\t}\n");
+	CHECK(seat.find(".armed = armed") != std::string::npos);
+	CHECK(seat.find(".hips = high") != std::string::npos);
+	CHECK(seat.find("hips.Forget()") < seat.find("hips.Look("));
+	const auto ours = Function(models, "std::string DescribeOurs()", "\n\t}\n");
+	REQUIRE(!ours.empty());
+	for (const auto* changes : { "Set", "AddObjects", "RemoveObjects", "ActivateBody" }) {
+		CHECK(ours.find(changes) == std::string::npos);  // the mod's own: only read
+	}
+}

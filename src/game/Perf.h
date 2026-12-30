@@ -105,9 +105,10 @@ namespace Perf
 		}
 
 		// "frames=N ours p50=0.21 p99=0.80 max=3.10ms worst_ever=12.0ms hitches=H ours_in_hitches=K | Story 0.01/0.02/0.10 | ..."
-		// (each part as p50/p99/max in ms; parts that never took a microsecond are left out).
+		// (each part as p50/p99/max in ms; parts that never took a microsecond are named at the end: " | under 0.001: Steam Racks").
 		std::string Describe() const
 		{
+			std::string idle;
 			const auto frame = Of(0);
 			auto       out = std::format("frames={} ours p50={:.2f} p99={:.2f} max={:.2f}ms worst_ever={:.1f}ms hitches={} ours_in_hitches={}", frame.frames, frame.p50,
 					  frame.p99, frame.worst, std::chrono::duration<float, std::milli>(worstEver).count(), hitches, oursInHitches);
@@ -115,9 +116,23 @@ namespace Perf
 				const auto part = Of(i);
 				if (part.worst > 0.0f) {
 					out += std::format(" | {} {:.2f}/{:.2f}/{:.2f}", names[i], part.p50, part.p99, part.worst);
+				} else {
+					idle += std::format(" {}", names[i]);
 				}
 			}
-			return out;
+			return idle.empty() ? out : out + " | under 0.001:" + idle;
+		}
+
+		// One part by its name, in microseconds, as a small one shows as 0.00 above. Empty: no such part has run.
+		std::string DescribePart(std::string_view a_name) const
+		{
+			for (std::size_t i = 1; i < count; ++i) {
+				if (std::string_view{ names[i] } == a_name) {
+					const auto part = Of(i);
+					return std::format("{} frames={} p50={:.0f} p99={:.0f} max={:.0f}us", names[i], part.frames, part.p50 * 1000.0f, part.p99 * 1000.0f, part.worst * 1000.0f);
+				}
+			}
+			return {};
 		}
 
 		// Starts the counts over; the parts stay known.
