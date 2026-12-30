@@ -545,7 +545,7 @@ namespace Gifts
 		{
 			std::scoped_lock l{ inboxLock };
 			inbox.Clear();
-		awayInbox.Clear();
+			awayInbox.Clear();
 		}
 		client.GameLoaded();
 		devView = false;

@@ -263,6 +263,61 @@ TEST("gifts: a player who travels with the quick list up leaves no copy behind, 
 	NoFailures({ &alice, &bob });
 }
 
+TEST("gifts: a copy that left a chest out of memory is never paid for with the chest's own gun")
+{
+	Fixture    f{ Gifts() };
+	Game       alice{ 1, ALICE_ID };
+	Game       bob{ 2, BOB_ID };
+	alice.Join(f, "Alice");
+	bob.Join(f, "Bob");
+	const auto gun = ClassOf(Gun());
+	bob.AddStack(CHEST, StackOf(Gun()));
+	GiveGun(f, alice, { &alice, &bob });
+	REQUIRE(bob.Look(f, CHEST));
+	REQUIRE(bob.HoldsBase(GUN) == 2);
+	bob.away.insert(CHEST);
+	bob.Close(f);
+	REQUIRE(bob.gifts.Counters().strays == 1);
+	REQUIRE(bob.ScriptMove(CHEST, NPC, gun));  // with no view of ours to see it
+	bob.away.erase(CHEST);
+	bob.gifts.Frame();
+	CHECK(bob.HoldsBase(GUN) == 1);
+	CHECK(bob.gifts.Counters().straysOut == 0);
+	CHECK(bob.gifts.Counters().copyMissing == 1);
+}
+
+TEST("gifts: our player and a companion take two kinds of one gun in the same frame, and each has their own")
+{
+	auto other = Gun();
+	other.mods.clear();
+	REQUIRE(ClassOf(other) != ClassOf(Gun()));
+	for (const bool swap : { false, true }) {  // whichever of the two is looked at first
+		Fixture    f{ Gifts() };
+		Game       alice{ 1, ALICE_ID };
+		Game       bob{ 2, BOB_ID };
+		alice.Join(f, "Alice");
+		bob.Join(f, "Bob");
+		const auto mine = ClassOf(swap ? other : Gun());
+		const auto theirs = ClassOf(swap ? Gun() : other);
+		GiveGun(f, alice, { &alice, &bob });
+		GiveGun(f, alice, { &alice, &bob }, other);
+		REQUIRE(bob.Look(f, CHEST));
+		REQUIRE(bob.HoldsBase(GUN) == 2);
+		REQUIRE(bob.Take(f, CHEST, mine, false));
+		REQUIRE(bob.ScriptMove(CHEST, NPC, theirs));
+		bob.gifts.MovedAway(CHEST, GUN, 1);
+		SettleAll(f, { &alice, &bob });
+		bob.Close(f);
+		CHECK(bob.Carried(mine) == 1);
+		CHECK(bob.Carried(theirs) == 0);
+		CHECK(bob.In(NPC, theirs) == 1);
+		CHECK(bob.gifts.Counters().taken == 1);
+		CHECK(bob.gifts.Counters().takenByNpc == 1);
+		CHECK(alice.gifts.Lying().empty());
+		NoFailures({ &alice, &bob });
+	}
+}
+
 TEST("gifts: a companion who loots the chest our player looks at has the gift, once, and it lies there no more")
 {
 	Fixture    f{ Gifts() };

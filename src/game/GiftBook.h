@@ -521,7 +521,7 @@ namespace GiftBook
 			}
 			for (const auto& [id, cls] : view->copies) {
 				if (!here) {
-					strays.emplace_back(view->holder, cls);
+					strays.push_back({ view->holder, cls, CountOf(view->real, cls) });
 					++stats.strays;
 				} else if (!TakeOut(view->holder, cls)) {
 					++stats.copyMissing;
@@ -731,6 +731,13 @@ namespace GiftBook
 			std::set<std::uint32_t>         carriedBases;
 		};
 
+		struct Stray
+		{
+			std::uint32_t holder = 0;
+			Class         cls;
+			std::int64_t  own = 0;  // of its class, the container's own as it went out of memory
+		};
+
 		struct TakeClaim
 		{
 			Protocol::DroppedItem item;
@@ -802,10 +809,13 @@ namespace GiftBook
 		void TakeOutStrays()
 		{
 			std::erase_if(strays, [&](const auto& a_stray) {
-				if (!engine.Stacks(a_stray.first, a_stray.second.base)) {
+				const auto stacks = engine.Stacks(a_stray.holder, a_stray.cls.base);
+				if (!stacks) {
 					return false;
 				}
-				if (TakeOut(a_stray.first, a_stray.second)) {
+				// No more there than the container's own: the copy has gone some other way (its cell reset, a script), and what is
+				// left is never ours to take.
+				if (CountOf(Count(*stacks), a_stray.cls) > a_stray.own && TakeOut(a_stray.holder, a_stray.cls)) {
 					++stats.straysOut;
 				} else {
 					++stats.copyMissing;
@@ -866,7 +876,10 @@ namespace GiftBook
 					auto        missing = -change;
 					const auto  ids = copiesOf[cls];
 					const auto  copies = static_cast<std::int64_t>(ids.size());
-					const auto  toPlayer = (std::min)(missing, (std::max)(signal.takes, rise(cls)));
+					// Moves are told by base. Our player and somebody else both taking of one: what our player now carries tells whose
+					// this class was, else a companion's could be claimed as our player's.
+					const bool  both = signal.takes > 0 && signal.away > 0 && view->carriedBases.contains(cls.base);
+					const auto  toPlayer = (std::min)(missing, both ? rise(cls) : (std::max)(signal.takes, rise(cls)));
 					const auto  claimed = (std::min)(toPlayer, copies);
 					for (std::int64_t i = 0; i < claimed; ++i) {
 						if (i >= signal.takes) {
@@ -1101,7 +1114,7 @@ namespace GiftBook
 		bool                                           rule = false;
 		std::optional<View>                            view;
 		std::vector<Put>                               puts;
-		std::vector<std::pair<std::uint32_t, Class>>   strays;  // our copies in containers not in memory (TakeOutStrays), by container
+		std::vector<Stray>                             strays;  // our copies in containers not in memory (TakeOutStrays), by container
 		std::map<std::uint32_t, TakeClaim>             claims;
 		std::map<std::uint32_t, Protocol::DroppedItem> lying;
 		std::vector<Protocol::DroppedItem>             listing;
