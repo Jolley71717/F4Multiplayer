@@ -500,12 +500,34 @@ namespace Gifts
 			return "closed";
 		}
 		if (args.size() < 2) {
-			return "error: gifts [status | list | view <ref> | close | count <ref> <item> | take <ref> <item> [count] | put <ref> <item> [count]]";
+			return "error: gifts [status | list | view <ref> | classes <ref> | close | count <ref> <item> | take <ref> <item> [count] | put <ref> <item> [count]]";
 		}
 		const auto id = ParseHex(args[1]);
 		const auto ref = Ref(id);
 		if (!ref) {
 			return std::format("error: no reference {:08X}", id);
+		}
+		// Every weapon and armor stack in it (a container, or 14: our player), each as another game would be told of it.
+		if (args[0] == "classes") {
+			const auto stacks = engine.Stacks(id, 0);
+			if (!stacks) {
+				return std::format("error: {:08X} has no inventory loaded", id);
+			}
+			std::vector<std::string> lines;
+			for (const auto& stack : *stacks) {
+				const auto  kind = GiftBook::ClassOf(stack);
+				std::string mods;
+				for (const auto mod : kind.mods) {
+					mods += std::format("{}{:08X}", mods.empty() ? "" : ",", mod);
+				}
+				lines.push_back(std::format("base={:08X} mods={} pct={} name='{}' x{} template={} health={:.6f} quest={}", kind.base, mods.empty() ? "-" : mods, kind.health, kind.name,
+					stack.count, stack.templateIndex, stack.health, stack.quest ? 1 : 0));
+			}
+			std::ranges::sort(lines);
+			for (const auto& line : lines) {
+				REX::INFO("GearClass {:08X} {}", id, line);
+			}
+			return std::format("{} stacks of weapons and armor in {:08X}, in the log as GearClass", lines.size(), id);
 		}
 		if (args[0] == "view") {
 			Drain();
