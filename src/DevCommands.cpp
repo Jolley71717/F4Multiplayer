@@ -51,6 +51,7 @@
 #include "game/MenuMessages.h"
 #include "game/MenuBadges.h"
 #include "game/PlacingPreview.h"
+#include "game/SolidTest.h"
 #include "game/FriendMap.h"
 #include "game/MenuIcons.h"
 #include "game/MenuInput.h"
@@ -6852,6 +6853,7 @@ namespace DevCommands
 			Entry{ "menuicons", MenuIconsCommand },
 			Entry{ "menubadges", MenuBadgesCommand },
 			Entry{ "placing", PlacingCommand },
+			Entry{ "solidtest", [](std::string_view a_args) { return SolidTest::Command(SplitArgs(a_args)); } },
 			Entry{ "friendmap", FriendMapCommand },
 			Entry{ "input", Input },
 			Entry{ "controls", Controls },

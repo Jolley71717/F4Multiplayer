@@ -115,6 +115,11 @@ game's own code can:
   hung this run, the objects refused (the log's `PlacingPreview:` lines say why), and for each player the object, whether
   it hangs, where, its scale and its fade (0.5; 0.25 where it can't be put down). `fadesChanged` counts the times the engine
   had changed the fade we wrote a frame before. `ours` is the piece our player holds.
+- **One solid model on a path** (a test build's alone, never released): `solidtest show <baseHex | Plugin.esp:hex> [ahead] [up]`
+  hangs that object's model before the player with its collision in the physics world; `line <km/h> <metres> [rise]`,
+  `circle <km/h> <radius>` and `park` move it; `solid on|off` puts its bodies in the world or takes them out; `trace <seconds>`
+  logs a `SolidTest:` line a frame (its node, its body, the player's place, speed, health, and whether they stand on it);
+  `off` takes it away. A save or a load takes it off, and it does not come back by itself.
 - **Friends on the Pip-Boy's maps** (DESIGN.md, Map): `friendmap` says, for the world and the local map, how many
   markers the page has and how many were read, whether the fit came out (`used`, `worst` in pixels, `fallback` for a
   local map taken at its texture's size), its scale and offset, the page's marker scale, and the friends drawn; and
