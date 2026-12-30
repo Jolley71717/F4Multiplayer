@@ -75,6 +75,8 @@ namespace GoalCounts
 			return a_figures.power;
 		case ResourceMirror::kPowerNeeded:
 			return a_figures.powerUsed;
+		case ResourceMirror::kArtillery:
+			break;  // no figure of the workshop bar's
 		}
 		return 0.0f;
 	}

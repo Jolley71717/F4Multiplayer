@@ -79,6 +79,8 @@
 #include "Text.h"
 #include "trace/Mark.h"
 
+#include <set>
+
 // A grid's links are kept in sets (BSTSet<PowerUtils::GridConnection>), which CommonLibF4 gives no equality: the same
 // connection to the same piece, through the same connector.
 template <>
@@ -414,6 +416,15 @@ namespace WorkshopSync
 		// workshop light's (LightPoweredHook). Under its own lock: the game makes lights on its loading threads too.
 		std::mutex                        litLock;
 		std::unordered_set<std::uint32_t> litCopies;
+		// The pieces the plugins placed at the host's settlements that the host's game powers (WorkshopPower::Placed). Under
+		// litLock too: the engine asks whether a piece is powered on its own threads.
+		std::unordered_set<std::uint32_t> placedOn;
+
+		bool HostPowers(std::uint32_t a_id)
+		{
+			std::scoped_lock l{ litLock };
+			return placedOn.contains(a_id);
+		}
 
 		CopyParts::Pressable pressable;      // copies whose parts our player may press for their builder's game
 		CopyParts::Book copyParts;           // copies whose script is to place its parts (an elevator's buttons)
@@ -1415,6 +1426,10 @@ namespace WorkshopSync
 		// Workshop::IsPowered(TESObjectREFR&): whether a workshop item of a workbench is powered (a generator: whether
 		// it makes power).
 		constexpr REL::ID IS_POWERED{ 0, 0, 2194916 };
+		// The power handler (TESObjectREFR&, bool off), +38F0A0: what a grid runs on each piece it powers or no longer powers
+		// (+3A8EB0, +3A8D20). For a piece with WorkshopCanBePowered: the scripts' OnPowerOn or OnPowerOff, "Powered" or
+		// "Unpowered" to its graph, and its light switched. It reads no grid.
+		constexpr REL::ID POWER_HANDLER{ 2195089 };
 		// PowerUtils::ItemGeneratesPower(TESObjectREFR&): its power generated (an actor value) is above 0.
 		constexpr REL::ID ITEM_GENERATES_POWER{ 0, 0, 2195079 };
 		// TESObjectLIGH::SwitchLight(TESObjectREFR&, bool off): the lights of a reference's 3D on or off (a LIGH's own, or one in a
@@ -3518,6 +3533,7 @@ namespace WorkshopSync
 
 		WorkshopPower::Reporter reporter;  // our pieces with power
 		WorkshopPower::Mirror   mirror;    // what friends' games say of theirs
+		WorkshopPower::Placed   placedPieces;  // what the host's game says of the pieces the plugins placed at its settlements
 		WorkshopPower::Strays   strays;    // friends' copies our save holds that no session keeps, shown unpowered
 		Clock::time_point       nextPowerAudit{};
 		std::uint32_t           powerSent = 0;     // entries sent
@@ -3569,12 +3585,18 @@ namespace WorkshopSync
 			return RE::PowerUtils::ItemIsPowerReceiver(&a_ref) || RE::PowerUtils::ItemIsPowerConnection(&a_ref) || generates(a_ref);
 		}
 
-		// A piece of ours a friend's game has a copy of: one we built (made at runtime), standing, one of a workbench's
-		// workshop items, with power, and no wire, actor (a turret: its copy isn't shown powered) or copy.
+		bool Serves();
+		bool OwnBench(RE::TESObjectREFR* a_bench);
+		bool HostsReport(std::uint32_t a_player);
+
+		// A piece whose power friends are told: one we built (made at runtime), of which their games have a copy, or, in the
+		// host's game, one the plugins placed at a settlement of the host's (WorkshopPower::Placed). Standing, one of a
+		// workbench's workshop items, with power, and no wire, actor (a turret: its copy isn't shown powered) or copy.
 		bool OwnPowerPiece(RE::TESObjectREFR& a_ref)
 		{
 			const auto base = a_ref.GetObjectReference();
-			return Protocol::IsRuntimeRef(a_ref.GetFormID()) && base && !IsWire(base) && !a_ref.As<RE::Actor>() && !a_ref.IsDisabled() && !a_ref.IsDeleted() &&
+			const auto id = a_ref.GetFormID();
+			return (Protocol::IsRuntimeRef(id) || (Protocol::IsShareableRef(id) && Serves() && OwnBench(BenchOf(a_ref)))) && base && !IsWire(base) && !a_ref.As<RE::Actor>() && !a_ref.IsDisabled() && !a_ref.IsDeleted() &&
 			       !IsCopy(&a_ref) && BenchOf(a_ref) && IsPowerPiece(a_ref);
 		}
 
@@ -3586,10 +3608,12 @@ namespace WorkshopSync
 				if (!children) {
 					continue;
 				}
+				const bool                 placedToo = Serves() && OwnBench(bench);
 				std::vector<std::uint32_t> ids;
 				for (const auto& child : children->linkedChildren) {
 					const auto ref = child.REFR.get();
-					if (ref && child.keyword && child.keyword->GetFormID() == WORKSHOP_ITEM_KEYWORD && Protocol::IsRuntimeRef(ref->GetFormID()) && !reporter.Tracks(ref->GetFormID())) {
+					if (ref && child.keyword && child.keyword->GetFormID() == WORKSHOP_ITEM_KEYWORD && !reporter.Tracks(ref->GetFormID()) &&
+						(Protocol::IsRuntimeRef(ref->GetFormID()) || (placedToo && Protocol::IsShareableRef(ref->GetFormID())))) {
 						ids.push_back(ref->GetFormID());
 					}
 				}
@@ -3953,8 +3977,54 @@ namespace WorkshopSync
 			strays.Sweep(engine, a_now);
 		}
 
+		struct PlacedEngine
+		{
+			// One of our workbench's pieces with power, here and no copy.
+			static RE::NiPointer<RE::TESObjectREFR> Find(std::uint32_t a_id)
+			{
+				RE::NiPointer<RE::TESObjectREFR> ref{ SaveGuard::LookUp<RE::TESObjectREFR>(a_id) };
+				if (!ref || ref->IsDisabled() || ref->IsDeleted() || ref->As<RE::Actor>() || IsCopy(ref.get()) || !BenchOf(*ref) || !IsPowerPiece(*ref)) {
+					return {};
+				}
+				return ref;
+			}
+
+			std::uintptr_t Drawn(std::uint32_t a_id)
+			{
+				const auto ref = Find(a_id);
+				return ref ? DrawingOf(*ref) : 0;
+			}
+
+			bool OwnPowered(std::uint32_t a_id)
+			{
+				using powered_t = bool (*)(RE::TESObjectREFR&);
+				static Runtime::Relocation<powered_t> isPowered{ IS_POWERED };
+				const auto                        ref = Find(a_id);
+				return ref && isPowered(*ref);
+			}
+
+			void Tell(std::uint32_t a_id, bool a_on)
+			{
+				using handler_t = void (*)(RE::TESObjectREFR&, bool);
+				static Runtime::Relocation<handler_t> handler{ POWER_HANDLER };
+				if (const auto ref = Find(a_id)) {
+					REX::INFO("WorkshopSync: {:08X}, a piece of the host's settlement every game has: the host's game {} it, and so does ours", a_id, a_on ? "powers" : "no longer powers");
+					handler(*ref, !a_on);
+				}
+			}
+
+			void Show(std::uint32_t a_id)
+			{
+				if (const auto ref = Find(a_id)) {
+					ShowPowered(*ref, true);
+				}
+			}
+		};
+
 		void PowerFrame(Clock::time_point a_now)
 		{
+			PlacedEngine placedEngine;
+			placedPieces.Refresh(placedEngine, a_now);
 			if (a_now >= nextPowerAudit) {
 				nextPowerAudit = a_now + WorkshopPower::AUDIT_EVERY;
 				AuditPower("session");
@@ -4416,6 +4486,46 @@ namespace WorkshopSync
 
 		std::map<std::uint32_t, ResourceMirror::Values> friendsWorth;  // what friends' pieces count for at each workbench, as last applied (FriendsWorth)
 
+		// The artillery of friends' pieces on each workbench, as the Minutemen's "Old Guns" last looked at it.
+		std::map<std::uint32_t, float> artillerySeen;
+
+		// Min03Script reads the Castle's artillery only when a workshop event tells it to look (HandleWorkshopEvent), and a
+		// number we put on a workbench sends none. So it is told to look when that number has changed and is on.
+		void NoteArtillery(const std::map<std::uint32_t, ResourceMirror::Values>& a_totals)
+		{
+			constexpr std::uint32_t MIN03 = 0x000AA778;  // "Old Guns"
+			constexpr std::uint16_t QUEST_RUNNING = 0x0001;
+			const auto              guns = [](const std::map<std::uint32_t, ResourceMirror::Values>& a_values, std::uint32_t a_bench) {
+				const auto it = a_values.find(a_bench);
+				return it != a_values.end() ? it->second[ResourceMirror::kArtillery] : 0.0f;
+			};
+			std::set<std::uint32_t> benches;
+			for (const auto& [bench, values] : a_totals) {
+				benches.insert(bench);
+			}
+			for (const auto& [bench, seen] : artillerySeen) {
+				benches.insert(bench);
+			}
+			bool changed = false;
+			for (const auto bench : benches) {
+				const auto now = guns(a_totals, bench);
+				const auto it = artillerySeen.find(bench);
+				if ((it != artillerySeen.end() ? it->second : 0.0f) == now || guns(onBenches.On(), bench) != now) {
+					continue;  // as it was, or not on (a save under way)
+				}
+				artillerySeen[bench] = now;
+				changed = true;
+			}
+			if (!changed) {
+				return;
+			}
+			const auto quest = RE::TESForm::GetFormByID<RE::TESQuest>(MIN03);
+			if (quest && (quest->data.flags & QUEST_RUNNING) != 0) {
+				const bool asked = Papyrus::CallMethod(quest, "Min03Script", "HandleWorkshopEvent", false);
+				REX::INFO("WorkshopSync: friends' artillery on our workbenches changed: Old Guns {}", asked ? "looks at it again" : "could not be asked to look again");
+			}
+		}
+
 		void PutResourcesOn(Clock::time_point a_now)
 		{
 			nextResourceApply = a_now + ResourceMirror::APPLY_EVERY;
@@ -4434,6 +4544,7 @@ namespace WorkshopSync
 				resourceChanges += static_cast<std::uint32_t>(changed);
 				NoteResourcesOn();
 			}
+			NoteArtillery(totals);
 		}
 
 		// Our world is gone: what our tracked pieces counted for at friends' is sent as nothing, and those of the next world
@@ -4469,6 +4580,7 @@ namespace WorkshopSync
 		// record says it held taken off (OnGameLoaded says which, and why).
 		void ClearResourcesForNewWorld(bool a_newGame)
 		{
+			artillerySeen.clear();
 			BenchEngine benches;
 			const auto  unreached = onBenches.On().size();
 			if (const auto off = onBenches.ForgetWorld(benches, a_newGame); off > 0) {
@@ -4630,7 +4742,7 @@ namespace WorkshopSync
 		// thread that makes the light (the main thread or a loader's): the copies are read under their lock.
 		bool LightPoweredHook(RE::TESObjectREFR& a_ref)
 		{
-			if (originalLightPowered(a_ref)) {
+			if (originalLightPowered(a_ref) || HostPowers(a_ref.GetFormID())) {
 				return true;
 			}
 			{
@@ -4644,6 +4756,24 @@ namespace WorkshopSync
 			}
 			copyLightsMade.fetch_add(1);
 			return true;
+		}
+	}
+
+	namespace
+	{
+		// The engine's test of whether a workshop piece can produce now (+3868C0 in 1.11.240), which Papyrus'
+		// CanProduceForWorkshop and the workbench's recount go by, asks Workshop::IsPowered of a piece that needs power. The
+		// Castle's radio (MinutemenCentralScript.UpdateRadioStationStatus) goes by it alone.
+		constexpr REL::ID     CAN_PRODUCE{ 2194986 };
+		constexpr std::size_t CAN_PRODUCE_IS_POWERED_CALL = 0xBC;  // E8 to Workshop::IsPowered (+382530)
+
+		IsPoweredFn originalProducePowered = nullptr;
+
+		// The game's answer, or yes for a piece the plugins placed at the host's settlement that the host's game powers
+		// (WorkshopPower::Placed). Any thread.
+		bool ProducePoweredHook(RE::TESObjectREFR& a_ref)
+		{
+			return originalProducePowered(a_ref) || HostPowers(a_ref.GetFormID());
 		}
 	}
 
@@ -7047,7 +7177,9 @@ namespace WorkshopSync
 			std::string                                     endsText;
 			for (std::size_t i = 0; i < asked.size(); ++i) {
 				const auto it = copies.find(Key{ host, asked[i] });
-				ends[i] = it != copies.end() ? Live(it->second) : RE::NiPointer<RE::TESObjectREFR>{};
+				ends[i] = it != copies.end()                      ? Live(it->second) :
+				          Protocol::IsShareableRef(asked[i]) ? RE::NiPointer<RE::TESObjectREFR>{ SaveGuard::LookUp<RE::TESObjectREFR>(asked[i]) } :
+				                                               RE::NiPointer<RE::TESObjectREFR>{};
 				endsText += std::format("{}the host's {:08X}: {}", i == 0 ? "" : ", ", asked[i],
 					ends[i] ? std::format("our copy {:08X} (3D {}{})", ends[i]->GetFormID(), ends[i]->Get3D() ? "yes" : "no", ends[i]->IsDisabled() ? ", switched off" : "") :
 							  std::string{ it != copies.end() ? "a copy not loaded here" : "no copy here" });
@@ -7152,12 +7284,30 @@ namespace WorkshopSync
 			}
 		}
 
-		SharedWorkshop::WireEnd WireEndOf(std::uint32_t a_id)
+		// a_bench: the workbench the wire is strung at. A piece the plugins placed is the host's only where the host's game says
+		// the settlement is its own (its figures are told): anywhere else it is ours, as ever.
+		SharedWorkshop::WireEnd WireEndOf(std::uint32_t a_id, std::uint32_t a_bench)
 		{
 			if (KeyOfCopy(a_id)) {
 				return SharedWorkshop::WireEnd::kCopy;
 			}
+			if (Protocol::IsShareableRef(a_id)) {
+				std::scoped_lock n{ numbersLock };
+				if (numbersHeard.Hosts(a_bench)) {
+					return SharedWorkshop::WireEnd::kPlaced;
+				}
+			}
 			return waitingOwn.Find(a_id) ? SharedWorkshop::WireEnd::kWaits : SharedWorkshop::WireEnd::kOurs;
+		}
+
+		// Whose piece a wire's end is, and what its builder's game calls it: a copy's key, or the host's for a placed piece of its
+		// settlement (the same reference there). None for ours.
+		std::optional<Key> EndKeyOf(std::uint32_t a_id, std::uint32_t a_bench)
+		{
+			if (WireEndOf(a_id, a_bench) == SharedWorkshop::WireEnd::kPlaced) {
+				return Key{ hostId.load(), a_id };
+			}
+			return KeyOfCopy(a_id);
 		}
 
 		// A piece (or a wire) our workshop mode just placed, under the rule: true if it was taken as a request (or taken off),
@@ -7176,8 +7326,8 @@ namespace WorkshopSync
 			const auto benchId = a_bench->GetFormID();
 			if (IsWire(base)) {
 				const auto ends = EndsOf(*a_item);
-				const auto from = ends.size() == 2 ? KeyOfCopy(ends[0]->GetFormID()) : std::nullopt;
-				const auto to = ends.size() == 2 ? KeyOfCopy(ends[1]->GetFormID()) : std::nullopt;
+				const auto from = ends.size() == 2 ? EndKeyOf(ends[0]->GetFormID(), benchId) : std::nullopt;
+				const auto to = ends.size() == 2 ? EndKeyOf(ends[1]->GetFormID(), benchId) : std::nullopt;
 				if (ends.size() != 2) {
 					// Its ends can't be read (one of them gone already?): not a wire of ours to report, nor one to ask for.
 					DetachWire(*a_item, ends, a_bench);
@@ -7185,9 +7335,10 @@ namespace WorkshopSync
 					REX::INFO("WorkshopSync: wire {:08X} taken off: {} ends found", a_item->GetFormID(), ends.size());
 					return true;
 				}
-				// Both ends the host's pieces (the copies a friend may wire: AdmitsCopy): another friend's copies are never asked,
+				// Both ends the host's pieces (the copies a friend may wire: AdmitsCopy, and what the plugins placed there): another
+				// friend's copies are never asked,
 				// nor two builders' pieces whose runtime ids happen to agree.
-				switch (SharedWorkshop::KindOfWire(WireEndOf(ends[0]->GetFormID()), WireEndOf(ends[1]->GetFormID()), from && to && from->first == to->first && from->first == hostId.load())) {
+				switch (SharedWorkshop::KindOfWire(WireEndOf(ends[0]->GetFormID(), benchId), WireEndOf(ends[1]->GetFormID(), benchId), from && to && from->first == to->first && from->first == hostId.load())) {
 				case SharedWorkshop::WireKind::kOwn:
 					return false;
 				case SharedWorkshop::WireKind::kWaits:
@@ -13702,6 +13853,25 @@ namespace WorkshopSync
 		       std::format(" | hidden: watched={} shown={}", hiddenCopies.Size(), hiddenShown);
 	}
 
+	void InstallProduce()
+	{
+		if (originalProducePowered) {
+			return;
+		}
+		auto& trampoline = REL::GetTrampoline();
+		if (trampoline.free_size() < CALL_STUB) {
+			REX::WARN("WorkshopSync: no room for the produce check's hook ({} bytes free); the Castle's radio stays off here when the host powers it", trampoline.free_size());
+			return;
+		}
+		const auto site = HookChain::Site(CAN_PRODUCE.id(), CAN_PRODUCE_IS_POWERED_CALL, IS_POWERED.address());
+		if (!HookChain::Note(HookChain::AtCall(site, IS_POWERED.address()), "WorkshopSync: the produce check's IsPowered")) {
+			REX::WARN("WorkshopSync: the produce check doesn't ask Workshop::IsPowered where 1.11.240 does (another plugin's patch?); the Castle's radio stays off here when the host powers it");
+			return;
+		}
+		originalProducePowered = reinterpret_cast<IsPoweredFn>(trampoline.write_call<5>(site, &ProducePoweredHook));
+		REX::INFO("WorkshopSync: produce check hooked ({:X}+{:X}): what the host powers at its settlements counts as powered here", CAN_PRODUCE.address(), CAN_PRODUCE_IS_POWERED_CALL);
+	}
+
 	void InstallLights()
 	{
 		if (originalLightPowered) {
@@ -15445,15 +15615,19 @@ namespace WorkshopSync
 		if (!HandsOver() || !a_from || !a_to) {
 			return std::nullopt;
 		}
-		const auto from = KeyOfCopy(a_from->GetFormID());
-		const auto to = KeyOfCopy(a_to->GetFormID());
-		if (SharedWorkshop::KindOfWire(WireEndOf(a_from->GetFormID()), WireEndOf(a_to->GetFormID()), from && to && from->first == to->first && from->first == hostId.load()) != SharedWorkshop::WireKind::kRequest) {
-			return std::nullopt;
-		}
 		std::uint32_t benchId = 0;
 		{
 			std::scoped_lock l{ copyIdsLock };
 			benchId = copyBenches.Of(a_from->GetFormID());
+			if (benchId == 0) {
+				benchId = copyBenches.Of(a_to->GetFormID());  // from a piece the plugins placed to a copy
+			}
+		}
+		const auto from = EndKeyOf(a_from->GetFormID(), benchId);
+		const auto to = EndKeyOf(a_to->GetFormID(), benchId);
+		if (SharedWorkshop::KindOfWire(WireEndOf(a_from->GetFormID(), benchId), WireEndOf(a_to->GetFormID(), benchId), from && to && from->first == to->first && from->first == hostId.load()) !=
+			SharedWorkshop::WireKind::kRequest) {
+			return std::nullopt;
 		}
 		if (benchId == 0 || taught.IsNotOwned(benchId)) {
 			return std::format("error: the copies' workbench {:08X} is none the host owns", benchId);
@@ -15536,6 +15710,11 @@ namespace WorkshopSync
 		refusedLive.clear();
 		reporter.Clear();
 		mirror.Clear();
+		placedPieces.Clear();
+		{
+			std::scoped_lock l{ litLock };
+			placedOn.clear();
+		}
 		usedReporter.Clear();
 		animReporter.Clear();
 		usedMirror.Clear();
@@ -15561,6 +15740,7 @@ namespace WorkshopSync
 		resources.Clear();
 		theirResources.Clear();
 		friendsWorth.clear();
+		artillerySeen.clear();
 		keptTied.Clear();
 		powerBenches.clear();
 		benchWorld = 0;
@@ -15688,6 +15868,7 @@ namespace WorkshopSync
 		// found or made after the load. The workbenches are looked for again.
 		reporter.SendAll();
 		mirror.Invalidate();
+		placedPieces.Invalidate();
 		usedReporter.SendAll();
 		animReporter.SendAll();
 		usedMirror.Invalidate();
@@ -15740,6 +15921,7 @@ namespace WorkshopSync
 		unbuiltWires.clear();
 		reporter.Clear();
 		mirror.Invalidate();
+		placedPieces.Invalidate();
 		damageReporter.Clear();
 		usedReporter.Clear();
 		animReporter.Clear();
@@ -15759,8 +15941,18 @@ namespace WorkshopSync
 		if (!Available()) {
 			return;
 		}
+		const bool hosts = HostsReport(a_power.playerId);
 		for (const auto& entry : a_power.entries) {
-			mirror.Set(a_power.playerId, entry);
+			if (Protocol::IsRuntimeRef(entry.refId)) {
+				mirror.Set(a_power.playerId, entry);
+			} else if (hosts && placedPieces.Set(entry)) {
+				std::scoped_lock l{ litLock };
+				if (entry.powered) {
+					placedOn.insert(entry.refId);
+				} else {
+					placedOn.erase(entry.refId);
+				}
+			}
 		}
 		powerReceived += static_cast<std::uint32_t>(a_power.entries.size());
 	}
@@ -16272,8 +16464,8 @@ namespace WorkshopSync
 
 	std::string DescribePower()
 	{
-		return std::format("power: block={} blocked={} audits={} found={} detached={} retired={} wiresRemoved={} benches={} tracked={} sent={} received={} mirrored={} shown={} showCalls={} givenUp={} redrawsCapped={} hushed={} lightLapses={} beltsSwitched={} graphRefused={} graphAlready={} graphWaits={} mirrorDropped={} keptTied={} auditSkips={} strays={} strayHushed={} strayGivenUp={} hushLast={}/{} hushMsLast={:.2f} hushMsMax={:.2f} hushLog={} pollMsMax={:.2f} buried={} buriedNoRecord={} recordsKept={} buriedPersistent={} basesDropped={} buriedWatched={} reburied={} reburyGivenUp={} savedCopies={} savedLoaded={} savedRemoved={} savedKept={} savedNotOurs={} savedGone={}",
-			blockCopies, copiesBlocked, audits, untied.found, untied.detached, untied.retired, wiresUntied, powerBenches.size(), reporter.Size(), powerSent, powerReceived, mirror.Size(),
+		return std::format("power: placed={} placedTold={} block={} blocked={} audits={} found={} detached={} retired={} wiresRemoved={} benches={} tracked={} sent={} received={} mirrored={} shown={} showCalls={} givenUp={} redrawsCapped={} hushed={} lightLapses={} beltsSwitched={} graphRefused={} graphAlready={} graphWaits={} mirrorDropped={} keptTied={} auditSkips={} strays={} strayHushed={} strayGivenUp={} hushLast={}/{} hushMsLast={:.2f} hushMsMax={:.2f} hushLog={} pollMsMax={:.2f} buried={} buriedNoRecord={} recordsKept={} buriedPersistent={} basesDropped={} buriedWatched={} reburied={} reburyGivenUp={} savedCopies={} savedLoaded={} savedRemoved={} savedKept={} savedNotOurs={} savedGone={}",
+			placedPieces.Size(), placedPieces.Told(), blockCopies, copiesBlocked, audits, untied.found, untied.detached, untied.retired, wiresUntied, powerBenches.size(), reporter.Size(), powerSent, powerReceived, mirror.Size(),
 			mirror.Shown(), powerShown, mirror.GivenUp(), mirror.RedrawsCapped(), mirror.Hushed(), mirror.Lapses(), beltsSwitched, graphRefused, graphAlready, graphWaits, mirror.Dropped(), keptTied.Size(), auditSkips,
 			strays.Size(), strays.Hushed(), strays.GivenUp(), mirror.LastHush().hushed, mirror.LastHush().powered, static_cast<double>(hushUsLast) / 1000.0,
 			static_cast<double>(hushUsMax) / 1000.0, hushLogEach ? "on" : "off", static_cast<double>(pollUsMax) / 1000.0, recordsDropped, recordsNone, recordsKept, recordsPersistent, basesDropped, buriedBook.Size(), reburied, reburyGivenUp,

@@ -200,10 +200,11 @@ namespace WorkshopPower
 	class Reporter
 	{
 	public:
-		// False if it isn't one a friend's game could have a copy of (not made at runtime), or too many are tracked.
+		// False if it is no piece a friend's game could have (a copy of one made at runtime, or one the plugins placed), or too
+		// many are tracked.
 		bool Track(std::uint32_t a_ref)
 		{
-			if (!Protocol::IsRuntimeRef(a_ref) || (tracked.size() >= MAX_TRACKED && !tracked.contains(a_ref))) {
+			if (!Protocol::IsPoweredRef(a_ref) || (tracked.size() >= MAX_TRACKED && !tracked.contains(a_ref))) {
 				return false;
 			}
 			tracked.try_emplace(a_ref);
@@ -825,5 +826,99 @@ namespace WorkshopPower
 		std::size_t                    hushedTotal = 0;
 		std::size_t                    givenUp = 0;
 		Clock::time_point              nextSweep{};
+	};
+
+	// ---- Pieces the plugins placed at the host's settlements ------------------------------------------
+	//
+	// The Castle's radio transmitter is no copy: every game has the same reference, and its own scripts and quests hang on it.
+	// The host's generator and wire are copies in a friend's game, on no grid, so its engine called the transmitter
+	// unpowered for good: the radio never came on there, and "Power up the radio transmitter" stayed open. So for these the
+	// host's word counts as power here (the produce check's and the light maker's hooks ask On), and the game's own power
+	// handler runs on the piece whenever that word changes: its scripts hear OnPowerOn and OnPowerOff as they do at the host.
+
+	inline constexpr std::size_t MAX_PLACED = 4096;
+
+	class Placed
+	{
+	public:
+		// The host's word on one piece. False if there is no room for another.
+		bool Set(const Entry& a_entry)
+		{
+			if (!Protocol::IsShareableRef(a_entry.refId) || (pieces.size() >= MAX_PLACED && !pieces.contains(a_entry.refId))) {
+				return false;
+			}
+			pieces[a_entry.refId].want = a_entry.powered;
+			return true;
+		}
+
+		// Every POLL: tells each piece here what the host's word is, once it has been drawn the same for two looks. Never
+		// "off" for one that was never told "on" (it is unpowered as it is), nor for one our own grid powers. A piece drawn
+		// anew is only shown powered: its scripts have heard it. How many were told. The Engine gives:
+		//
+		//   std::uintptr_t Drawn(std::uint32_t ref)              0 while it isn't here to be shown
+		//   bool           OwnPowered(std::uint32_t ref)         our own grid powers it
+		//   void           Tell(std::uint32_t ref, bool on)      the game's own power handler, with its events
+		//   void           Show(std::uint32_t ref)               shown powered, no events
+		template <class Engine>
+		std::size_t Refresh(Engine& a_engine, Clock::time_point a_now)
+		{
+			if (a_now < nextLook) {
+				return 0;
+			}
+			nextLook = a_now + POLL;
+			std::size_t count = 0;
+			for (auto& [id, piece] : pieces) {
+				const auto drawn = a_engine.Drawn(id);
+				if (drawn == 0 || drawn != piece.drawn) {
+					piece.drawn = drawn;
+					piece.shown = false;
+					continue;
+				}
+				if (piece.want != piece.told) {
+					if (piece.want || !a_engine.OwnPowered(id)) {
+						a_engine.Tell(id, piece.want);
+						++count;
+					}
+					piece.told = piece.want;
+				} else if (piece.want && !piece.shown) {
+					a_engine.Show(id);
+				}
+				piece.shown = true;
+			}
+			told += static_cast<std::uint32_t>(count);
+			return count;
+		}
+
+		// A world loaded: its scripts have heard nothing yet. The host's word stands.
+		void Invalidate()
+		{
+			for (auto& [id, piece] : pieces) {
+				piece.told = false;
+				piece.shown = false;
+				piece.drawn = 0;
+			}
+		}
+
+		void Clear()
+		{
+			pieces.clear();
+			nextLook = {};
+		}
+
+		[[nodiscard]] std::size_t   Size() const { return pieces.size(); }
+		[[nodiscard]] std::uint32_t Told() const { return told; }
+
+	private:
+		struct Piece
+		{
+			std::uintptr_t drawn = 0;
+			bool           want = false;
+			bool           told = false;
+			bool           shown = false;
+		};
+
+		std::map<std::uint32_t, Piece> pieces;
+		std::uint32_t                  told = 0;
+		Clock::time_point              nextLook{};
 	};
 }

@@ -979,6 +979,8 @@ namespace SharedWorkshop
 	// end ours: nothing can string it in one game; taken off and refused). An end of ours that waits for the host's game
 	// (WaitingOwn.h) becomes the host's piece: a wire of ours on it would be cut as it is taken over, so none is left on it, and
 	// the player is told it can be strung once the host has been there (kWaits). To a piece that is ours for good it is mixed.
+	// A piece the plugins placed at the host's settlement (kPlaced: the Castle's radio transmitter) is the same reference in
+	// every game and the host's there, so a wire to it from one of the host's pieces is asked of the host too.
 	enum class WireKind : std::uint8_t
 	{
 		kOwn,
@@ -992,18 +994,20 @@ namespace SharedWorkshop
 		kOurs,
 		kWaits,
 		kCopy,
+		kPlaced,
 	};
 
+	// a_sameBuilder: both ends one builder's (the host's: a placed piece at the host's settlement counts as the host's).
 	[[nodiscard]] constexpr WireKind KindOfWire(WireEnd a_from, WireEnd a_to, bool a_sameBuilder)
 	{
 		if (a_from == WireEnd::kWaits || a_to == WireEnd::kWaits) {
 			return a_from == WireEnd::kOurs || a_to == WireEnd::kOurs ? WireKind::kMixed : WireKind::kWaits;
 		}
 		const bool fromCopy = a_from == WireEnd::kCopy, toCopy = a_to == WireEnd::kCopy;
-		if (!fromCopy && !toCopy) {
+		if (!fromCopy && !toCopy && (a_from == WireEnd::kOurs || a_to == WireEnd::kOurs || !a_sameBuilder)) {
 			return WireKind::kOwn;
 		}
-		return fromCopy && toCopy && a_sameBuilder ? WireKind::kRequest : WireKind::kMixed;
+		return a_from != WireEnd::kOurs && a_to != WireEnd::kOurs && a_sameBuilder ? WireKind::kRequest : WireKind::kMixed;
 	}
 
 	// ---- The host's side -------------------------------------------------------------------------------------

@@ -5957,7 +5957,8 @@ void Server::Run()
 	};
 
 	// Which of a player's own workshop pieces their game powers: passed on as theirs, and not kept (the player sends all
-	// of them again when someone joins, and now and then).
+	// of them again when someone joins, and now and then). Of a piece the plugins placed, which every game has, only the host's
+	// game may speak, and only while the host shares its settlements.
 	const auto handleWorkshopPower = [&](Player& a_player, std::span<const std::uint8_t> a_data) {
 		if (!allowEvent(a_player)) {
 			return;
@@ -5965,6 +5966,12 @@ void Server::Run()
 		auto power = Protocol::DecodePowerStates(a_data);
 		if (!power) {
 			return;
+		}
+		if (!a_player.local || !options.rules.sharedWorkshop) {
+			std::erase_if(power->entries, [](const Protocol::PowerState& a_entry) { return !Protocol::IsRuntimeRef(a_entry.refId); });
+			if (power->entries.empty()) {
+				return;
+			}
 		}
 		relayOwnPieces(a_player, *power, Protocol::MessageType::kWorkshopPower);
 	};

@@ -33,6 +33,11 @@ namespace WorkshopSync
 	// no-op after.
 	void InstallLights();
 
+	// Patches the engine's produce check's power check, so a piece the plugins placed at the host's settlement (the Castle's
+	// radio transmitter) can produce here while the host's game powers it. At plugin load (it takes a trampoline call stub);
+	// no-op after.
+	void InstallProduce();
+
 	// Patches the activate event the engine sends the scripts (TESObjectREFR::ActivateRef), so a friend's E at a workbench of a
 	// settlement the host owns, which their own game doesn't, opens workshop mode there (SharedWorkshop::OpensHostBench) instead
 	// of the vanilla refusal, without their game claiming anything. At plugin load (it takes a trampoline call stub); no-op

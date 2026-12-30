@@ -430,6 +430,14 @@ TEST("settlement figures: no worth of friends' pieces is put on the host's workb
 	CHECK(!Any(bench[SANCTUARY]));
 	CHECK(bench[RED_ROCKET][kWater] == 4.0f);
 
+	// Artillery is on no bar, and the quests read it off the workbench: it stays, alone.
+	auto armed = totals;
+	armed[SANCTUARY][kArtillery] = 2.0f;
+	CHECK(WorkshopNumbers::WithoutHosts(armed, heard) == 1);
+	Values guns{};
+	guns[kArtillery] = 2.0f;
+	CHECK(armed.at(SANCTUARY) == guns);
+
 	// The host leaves: the worth goes back on.
 	REQUIRE(heard.Take({}));
 	auto later = totals;
