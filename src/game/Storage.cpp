@@ -2010,6 +2010,11 @@ namespace Storage
 		return client.Reporting(a_change);
 	}
 
+	std::int32_t OwnTaken(const Protocol::ContainerChange& a_change)
+	{
+		return client.OwnTaken(a_change);
+	}
+
 	void OwnStorage(const Protocol::IndexedContainerChange& a_change, bool a_lacking)
 	{
 		client.OwnStorage(a_change, a_lacking);

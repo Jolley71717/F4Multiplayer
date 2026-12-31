@@ -2638,6 +2638,7 @@ namespace WorldSync
 			}
 
 			bool Reporting(const Protocol::ContainerChange& a_change) override { return Storage::Reporting(a_change); }
+			std::int32_t OwnTaken(const Protocol::ContainerChange& a_change) override { return Storage::OwnTaken(a_change); }
 
 			void OwnStorage(const Protocol::IndexedContainerChange& a_change, bool a_lacking) override { Storage::OwnStorage(a_change, a_lacking); }
 

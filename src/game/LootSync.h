@@ -148,6 +148,8 @@ namespace LootSync
 		// Our move at a friend's storage is to go to the server (it may come back refused). False: it can't be followed
 		// now (too many unanswered), so it isn't sent, and the world has undone it.
 		virtual bool                         Reporting(const Protocol::ContainerChange&) { return true; }
+		// How many of a take of ours there are our player's own, which lay in our copy among the session's.
+		virtual std::int32_t                 OwnTaken(const Protocol::ContainerChange&) { return 0; }
 		// One of our own moves at a friend's storage came back numbered, in session order (live, or in a catch-up).
 		// a_lacking: our world doesn't have it (the save we loaded is from before it). Our moves there numbered before it
 		// was kept (KeptSince) don't come: they were ordinary loot, and its claim took our puts back out of the host's copy.
@@ -475,7 +477,18 @@ namespace LootSync
 					}
 					continue;
 				}
-				const Protocol::ContainerChange change{ move.holder, move.item, move.count };
+				Protocol::ContainerChange change{ move.holder, move.item, move.count };
+				if (keeper == StorageView::Keeper::kFriend) {
+					// Told, the true copy would refuse what it never had, and our player would lose their own.
+					if (const auto own = a_world.OwnTaken(change); own > 0) {
+						++counts.storageKept;
+						a_world.CopyMoved({ change.container, change.item, -own }, true);
+						change.count += own;
+						if (change.count == 0) {
+							continue;
+						}
+					}
+				}
 				// At a friend's storage it is checked by the server against the true copy, and may come back refused; one our
 				// game can't follow now is undone there instead of sent.
 				if (keeper == StorageView::Keeper::kFriend && !a_world.Reporting(change)) {

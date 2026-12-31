@@ -534,6 +534,71 @@ TEST("gear in play: a friend's put nobody could tell stays theirs, in their own 
 	CHECK(s.All(Legendary()) == 1);
 }
 
+TEST("gear in play: a friend takes back out what nobody could tell they put in, and keeps it")
+{
+	Both s;
+	s.guest.carried[s.guest.Number(Legendary())] = 1;
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 1 } };
+	s.guest.related = true;
+	s.Start();
+	s.Open();
+	s.guest.unreadable.insert(CHEST);
+	s.guest.Put(s.f, CHEST, s.guest.Number(Legendary()), 1);
+	s.Settle();
+	s.guest.unreadable.clear();
+	s.guest.Take(s.f, CHEST, s.guest.Number(Legendary()), 1);
+	s.Settle();
+	CHECK(s.guest.Carried(s.guest.Number(Legendary())) == 1);
+	CHECK(s.guest.storage.State().InFlight() == 0u);
+	s.Close();
+	CHECK(s.guest.Carried(s.guest.Number(Legendary())) == 1);
+	CHECK(s.All(Legendary()) == 1);
+	CHECK(s.guest.storage.Stats().takenBack == 0u);
+}
+
+TEST("gear in play: a friend takes out their own gun that their game couldn't make again, and keeps it")
+{
+	Both s;
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 1 } };
+	const auto odd = s.guest.Number(Legendary());
+	s.guest.unmade.insert(odd);
+	s.guest.holders[CHEST] = { { odd, 1 } };
+	s.guest.related = true;
+	s.Start();
+	s.Open();
+	CHECK(s.guest.In(CHEST, odd) == 1);
+	s.guest.Take(s.f, CHEST, odd, 1);
+	s.Settle();
+	CHECK(s.guest.Carried(odd) == 1);
+	s.Close();
+	CHECK(s.guest.Carried(odd) == 1);
+	CHECK(s.All(Legendary()) == 1);
+}
+
+TEST("gear in play: of the session's gun and one just like it of the friend's own, taken at once, one is told and both stay with them")
+{
+	Both s;
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 1 } };
+	s.Start();
+	s.Open();
+	const auto gun = s.guest.Number(Gun(GUN));
+	s.guest.holders[CHEST][gun] += 1;
+	s.guest.Take(s.f, CHEST, gun, 2);
+	s.Settle();
+	CHECK(Both::In(s.host, Gun(GUN)) == 0);
+	CHECK(s.guest.Carried(gun) == 2);
+	// One of them back in: that is a put as any, and the session's from then on.
+	s.guest.Put(s.f, CHEST, gun, 1);
+	s.Settle();
+	CHECK(Both::In(s.host, Gun(GUN)) == 1);
+	s.guest.Take(s.f, CHEST, gun, 1);
+	s.Settle();
+	CHECK(Both::In(s.host, Gun(GUN)) == 0);
+	s.Close();
+	CHECK(s.guest.Carried(gun) == 2);
+	CHECK(s.All(Gun(GUN)) == 2);
+}
+
 TEST("gear in play: a move of the host's nobody could tell is made good by the listing")
 {
 	Both s;

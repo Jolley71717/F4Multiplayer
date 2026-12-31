@@ -964,6 +964,7 @@ namespace LootTest
 		bool Aliased(std::uint32_t a_holder, std::uint32_t a_item) override { return storage.State().Aliased(a_holder, a_item); }
 
 		bool Reporting(const Protocol::ContainerChange& a_change) override { return storage.Reporting(a_change); }
+		std::int32_t OwnTaken(const Protocol::ContainerChange& a_change) override { return storage.OwnTaken(a_change); }
 
 		void OwnStorage(const Protocol::IndexedContainerChange& a_change, bool a_lacking) override { storage.OwnStorage(a_change, a_lacking); }
 

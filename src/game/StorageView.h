@@ -1657,6 +1657,15 @@ namespace StorageView
 
 		// ---- WorldSync's loot ----------------------------------------------------------------------------------
 
+		// How many of a take of our player's at a view are their own: what is beyond the session's in our copy (showing).
+		[[nodiscard]] std::int32_t OwnTaken(const Protocol::ContainerChange& a_change) const
+		{
+			if (a_change.count >= 0 || !Protocol::IsGearNumber(a_change.item) || !side.Shows(a_change.container)) {
+				return 0;
+			}
+			return static_cast<std::int32_t>((std::max)(-static_cast<std::int64_t>(a_change.count) - Showing(a_change.container, a_change.item), std::int64_t{ 0 }));
+		}
+
 		// Our move at a friend's storage, about to be reported: false when it isn't (too many unanswered), and it is undone.
 		bool Reporting(const Protocol::ContainerChange& a_change)
 		{
