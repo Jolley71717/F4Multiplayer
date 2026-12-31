@@ -37,6 +37,10 @@ namespace Downed
 		constexpr std::uint32_t DEFAULT_GIVE_UP_KEY = 0x76;  // F7, when the teleport key is off
 
 		std::atomic<bool> essential{ false };  // we made the player's character essential (atomic: the condition hook reads it on any thread)
+		DownRules::MarksHeld marksHeld;              // another's marks, off the player's form while ours stands in for them (TakeMarks)
+		bool                 stayDownOurs = false;   // the stay-down flag is on by us (SetStayDown)
+		std::uint32_t        recoveriesBack = 0;     // it was on by somebody else, and was turned off
+		bool                 enabledLast = false;    // the last frame's: friends here and revive on
 		DownRules::Self   self;
 		// self.HoldsSaves() as of its last change, for the save gate (AutoSave), which the engine's SaveGame asks on its own
 		// thread: set after every change of self's phase (Frame, ApplyRevive, OnGameLoaded).
@@ -190,7 +194,7 @@ namespace Downed
 			if (!npc || a_on == essential) {
 				return;
 			}
-			// A character that is already essential (another mod) is left alone.
+			// Already essential by something else: with friends here that was taken off first (TakeMarks); alone it is left.
 			if (a_on && npc->IsEssential()) {
 				return;
 			}
@@ -245,6 +249,59 @@ namespace Downed
 			return player && EssentialOverrideOf(player) == DownRules::EssentialOverride::kEssential;
 		}
 
+		DownRules::BaseMarks MarksOf(const RE::TESNPC* a_npc)
+		{
+			return { .essential = a_npc->IsEssential(), .protectedFlag = a_npc->IsProtected(), .essentialOurs = essential };
+		}
+
+		// What keeps a down from being ours, or from ever ending, off while friends are here (DownRules::TakesMark). On the form
+		// directly, as our own flag, so the change isn't recorded for the save.
+		void TakeMarks(RE::PlayerCharacter* a_player, bool a_enabled)
+		{
+			using BaseFlag = RE::ACTOR_BASE_DATA::Flag;
+			const bool kept = EssentialOverrideOf(a_player) == DownRules::EssentialOverride::kEssential;
+			if (const auto npc = a_player->GetNPC()) {
+				const bool held = marksHeld.Any();
+				const auto marks = MarksOf(npc);
+				const auto off = marksHeld.Take(a_enabled, kept, marks);
+				if (DownRules::Cured(marks)) {
+					essential = false;  // turned off under us (`setessential 7 0`): set again by the next step that wants it
+				}
+				if (off.essential) {
+					npc->actorData.actorBaseFlags.reset(BaseFlag::kEssential);
+				}
+				if (off.protectedFlag) {
+					npc->actorData.actorBaseFlags.reset(BaseFlag::kProtected);
+				}
+				if (!held && marksHeld.Any()) {
+					REX::INFO("Downed: our character was unkillable by something that is not ours (essential {}, protected {}): ours stands in for it while friends are here", off.essential, off.protectedFlag);
+				}
+			}
+			if (DownRules::TakesNoRecovery(a_enabled, kept, a_player->boolFlags.all(BoolFlag::kNoBleedoutRecovery), stayDownOurs)) {
+				a_player->boolFlags.reset(BoolFlag::kNoBleedoutRecovery);
+				if (recoveriesBack++ == 0) {
+					REX::INFO("Downed: something had turned off our character's getting up from a down: on again");
+				}
+			}
+		}
+
+		// Another's marks as they were. Ours is off by now (SetEssential).
+		void GiveMarksBack(RE::PlayerCharacter* a_player)
+		{
+			using BaseFlag = RE::ACTOR_BASE_DATA::Flag;
+			const auto npc = marksHeld.Any() ? a_player->GetNPC() : nullptr;
+			if (!npc) {
+				return;
+			}
+			const auto on = marksHeld.GiveBack();
+			if (on.essential) {
+				npc->actorData.actorBaseFlags.set(BaseFlag::kEssential);
+			}
+			if (on.protectedFlag) {
+				npc->actorData.actorBaseFlags.set(BaseFlag::kProtected);
+			}
+		}
+
 		// Holding the teleport key gives up (Party sees that hold); F7 when that key is off.
 		std::uint32_t GiveUpVk()
 		{
@@ -264,6 +321,7 @@ namespace Downed
 			} else {
 				a_player->boolFlags.reset(BoolFlag::kNoBleedoutRecovery);
 			}
+			stayDownOurs = a_on;
 		}
 
 		// The engine's own start (true) or end (false) of an essential down. 1.11.240: +C83F80.
@@ -1401,6 +1459,8 @@ namespace Downed
 
 		// The reference's own essential setting: a script's "essential" (DiMA's memories) keeps downed mode out of the way
 		// (DownRules::Self), a "not essential" left behind is taken away (NotEssentialLeft, below).
+		enabledLast = enabled;
+		TakeMarks(player, enabled);
 		const auto             essentialOverride = EssentialOverrideOf(player);
 		const DownRules::Facts facts{ .enabled = enabled,
 			.essential = essential,
@@ -1434,6 +1494,9 @@ namespace Downed
 			}
 		}
 		Apply(player, step);
+		if (!enabled && !essential && self.Now() == DownRules::Self::Phase::kUp) {
+			GiveMarksBack(player);
+		}
 		HoldStill(self.HoldsStill(facts.dead));
 		if (self.Now() != DownRules::Self::Phase::kMoving) {
 			SafeSpots::StopMove();
@@ -1652,10 +1715,14 @@ namespace Downed
 		// Neither flag may end up in the save; while down, OnAfterSave sets both again (and Frame, should it not come).
 		lastSaveAt = Clock::now();
 		if (const auto player = RE::PlayerCharacter::GetSingleton()) {
+			if (const auto npc = player->GetNPC()) {
+				marksHeld.Drop(MarksOf(npc));  // a console's word and its save may come in one frame
+			}
 			SetEssential(player, false);
 			if (self.IsDown()) {
 				SetStayDown(player, false);
 			}
+			GiveMarksBack(player);  // the save holds them as it did before we came
 		}
 	}
 
@@ -1667,6 +1734,7 @@ namespace Downed
 		if (!player || !self.IsDown()) {
 			return;
 		}
+		TakeMarks(player, enabledLast);  // given back for the save
 		SetEssential(player, true);
 		if (self.WaitsForHelp()) {
 			SetStayDown(player, true);
@@ -1681,6 +1749,7 @@ namespace Downed
 		offered.reset();
 		spotLooked.reset();
 		tellStart = false;
+		stayDownOurs = false;  // the character's flags are the save's now
 		// A save made while down (the flags were cleared for it): without the essential flag the
 		// game would finish the player off. Stand them up instead, as if helped (the next Frame).
 		const auto player = Player();
@@ -1721,8 +1790,8 @@ namespace Downed
 	{
 		const auto now = Clock::now();
 		std::scoped_lock l{ lookLock };
-		return std::format("downed: essential={} essentialAnswers={} essentialTests={} notEssentialCleared={} keptEssential={} keptUps={} down={} waits={} downs={} revives={} bleedOuts={} everybodyDown={} killRetries={} standUps={} putDowns={} standUpAsks={} getUps={} unsneaks={} graphSneakStops={} downFinishes={} strayEnds={} cameraFixes={} transitionEnds={} pushesKept={} pushSites={} helped={} friendsDown={} revivesLeft={} cooldown={} rulesWaiting={} cameraTrails={} helpUpCut={} helpUpCuts={} | together={} movesLost={} offersSent={} inARow={} way={} | crawl: may={} steps={} refused={} last={} distance={:.0f} | look: hooked={} may={} inputs={} updates={} looks={} yaw={:.2f} pitch={:.2f} | {} | {}",
-			essential.load(), essentialAnswers.load(std::memory_order_relaxed), essentialTests, notEssentialLeft.cleared, KeptEssentialNow(), self.keptUps, self.IsDown(), self.WaitsForHelp(), self.downs, self.revives, self.bleedOuts, self.everybodyDowns, self.killRetries, self.standUps, self.putDowns, self.standUpAsks, self.getUps, self.unsneaks, self.graphSneakStops, self.downFinishes, self.strayEnds, self.cameraFixes, self.transitionEnds, pushesKept.load(std::memory_order_relaxed), pushSites.load(std::memory_order_relaxed), helper.helped,
+		return std::format("downed: essential={} marksTaken={} marksHeld={} recoveriesBack={} essentialAnswers={} essentialTests={} notEssentialCleared={} keptEssential={} keptUps={} down={} waits={} downs={} revives={} bleedOuts={} everybodyDown={} killRetries={} standUps={} putDowns={} standUpAsks={} getUps={} unsneaks={} graphSneakStops={} downFinishes={} strayEnds={} cameraFixes={} transitionEnds={} pushesKept={} pushSites={} helped={} friendsDown={} revivesLeft={} cooldown={} rulesWaiting={} cameraTrails={} helpUpCut={} helpUpCuts={} | together={} movesLost={} offersSent={} inARow={} way={} | crawl: may={} steps={} refused={} last={} distance={:.0f} | look: hooked={} may={} inputs={} updates={} looks={} yaw={:.2f} pitch={:.2f} | {} | {}",
+			essential.load(), marksHeld.taken, marksHeld.Any(), recoveriesBack, essentialAnswers.load(std::memory_order_relaxed), essentialTests, notEssentialLeft.cleared, KeptEssentialNow(), self.keptUps, self.IsDown(), self.WaitsForHelp(), self.downs, self.revives, self.bleedOuts, self.everybodyDowns, self.killRetries, self.standUps, self.putDowns, self.standUpAsks, self.getUps, self.unsneaks, self.graphSneakStops, self.downFinishes, self.strayEnds, self.cameraFixes, self.transitionEnds, pushesKept.load(std::memory_order_relaxed), pushSites.load(std::memory_order_relaxed), helper.helped,
 			helper.FriendsDown(), self.RevivesLeft(now), self.InCooldown(now), self.RulesWaiting(), cameraTrails, helpUpCut, helpUpCuts, self.startsAgain, self.movesLost, offersSent, starts.Row(), SafeSpots::Kept(), self.MayCrawl(), crawl.steps, crawl.refused, DownRules::RefusedName(crawl.Last()),
 			crawl.distance, originalUpdate != nullptr && originalInput != nullptr, mayLook.load(std::memory_order_relaxed), lookInputs, lookUpdates, look.looks, look.Yaw(), look.Pitch(), InputFacts(), CameraFacts(Player()));
 	}

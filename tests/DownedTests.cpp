@@ -3926,6 +3926,103 @@ TEST("downed: a 'not essential' is left alone while downed mode doesn't want the
 	CHECK(left.cleared == 1);
 }
 
+// ---- a mark somebody else left on the player's form (another co-op mod's in the save, the console's) -------------------------------
+
+TEST("downed: another's essential or protected mark is taken off while friends are here, and ours stands in for it")
+{
+	using DownRules::BaseMarks;
+	const BaseMarks foreign{ .essential = true };
+	CHECK(!BaseMarks{}.Others());
+	CHECK(foreign.Others());
+	CHECK(BaseMarks{ .protectedFlag = true }.Others());
+	CHECK(!BaseMarks{ .essential = true, .essentialOurs = true }.Others());  // our own
+	CHECK(DownRules::TakesMark(true, false, foreign));
+	CHECK(!DownRules::TakesMark(false, false, foreign));  // alone, or with revive off: left as it is
+	CHECK(!DownRules::TakesMark(true, true, foreign));    // a script keeps them essential on their reference (DiMA's memories)
+
+	DownRules::MarksHeld held;
+	CHECK(!held.Take(false, false, foreign).essential);
+	CHECK(!held.Any());
+	const auto off = held.Take(true, false, BaseMarks{ .essential = true, .protectedFlag = true });
+	CHECK(off.essential);
+	CHECK(off.protectedFlag);
+	CHECK(held.taken == 1);
+	// Ours is on the same bit now: nothing more to take, and what is held stays held.
+	const auto again = held.Take(true, false, BaseMarks{ .essential = true, .essentialOurs = true });
+	CHECK(!again.essential);
+	CHECK(!again.protectedFlag);
+	CHECK(held.Any());
+	CHECK(held.taken == 1);
+	// A down is ours from here on: said, and helped or ended like any other.
+	DownRules::Self self;
+	const auto      now = Start();
+	CHECK(self.Frame({ .enabled = true }, now).essential == std::optional<bool>{ true });
+	CHECK(self.Frame({ .enabled = true, .essential = true, .down = true }, now + FRAME).wentDown);
+	CHECK(self.WaitsForHelp());
+}
+
+TEST("downed: another's mark is in the save as it was, and taken off again after it")
+{
+	using DownRules::BaseMarks;
+	DownRules::MarksHeld held;
+	(void)held.Take(true, false, BaseMarks{ .essential = true, .protectedFlag = true });
+	held.Drop(BaseMarks{ .essential = true, .essentialOurs = true });  // the save's look first: ours still on the bit
+	const auto on = held.GiveBack();
+	CHECK(on.essential);
+	CHECK(on.protectedFlag);
+	CHECK(!held.Any());
+	CHECK(!held.GiveBack().essential);  // once
+	// The frame after the save: the mark is there again, ours is not.
+	const auto off = held.Take(true, false, BaseMarks{ .essential = true, .protectedFlag = true });
+	CHECK(off.essential);
+	CHECK(off.protectedFlag);
+	CHECK(held.taken == 2);
+}
+
+TEST("downed: before a load another's mark goes back, and nothing of it is held into the loaded game")
+{
+	using DownRules::BaseMarks;
+	DownRules::MarksHeld held;
+	(void)held.Take(true, false, BaseMarks{ .protectedFlag = true });
+	const auto on = held.GiveBack();
+	CHECK(!on.essential);  // only what was taken
+	CHECK(on.protectedFlag);
+	// The loaded character has none: none is made up, alone or with friends.
+	CHECK(!held.Take(true, false, BaseMarks{}).protectedFlag);
+	const auto none = held.GiveBack();
+	CHECK(!none.essential);
+	CHECK(!none.protectedFlag);
+	CHECK(held.taken == 1);
+}
+
+TEST("downed: a mark turned off by the console while ours stood on its bit is not given back")
+{
+	using DownRules::BaseMarks;
+	const BaseMarks cured{ .essentialOurs = true };
+	CHECK(DownRules::Cured(cured));
+	CHECK(!DownRules::Cured(BaseMarks{ .essential = true, .essentialOurs = true }));
+	CHECK(!DownRules::Cured(BaseMarks{}));
+	DownRules::MarksHeld held;
+	(void)held.Take(true, false, BaseMarks{ .essential = true, .protectedFlag = true });
+	(void)held.Take(true, false, cured);
+	const auto on = held.GiveBack();
+	CHECK(!on.essential);
+	CHECK(on.protectedFlag);
+	// The console's word and the save in one frame: the save's own look finds it.
+	(void)held.Take(true, false, BaseMarks{ .essential = true });
+	held.Drop(cured);
+	CHECK(!held.Any());
+}
+
+TEST("downed: the engine's recovery turned off by somebody else is on again while friends are here")
+{
+	CHECK(DownRules::TakesNoRecovery(true, false, true, false));
+	CHECK(!DownRules::TakesNoRecovery(true, false, true, true));    // our own stay-down
+	CHECK(!DownRules::TakesNoRecovery(false, false, true, false));  // alone
+	CHECK(!DownRules::TakesNoRecovery(true, true, true, false));    // a script's own down
+	CHECK(!DownRules::TakesNoRecovery(true, false, false, false));
+}
+
 TEST("downed: a help-up is taken only from a friend beside us, never from across the map or another space")
 {
 	CHECK(DownRules::HelpFromBeside(250.0f));                        // beside us, as their game helped
