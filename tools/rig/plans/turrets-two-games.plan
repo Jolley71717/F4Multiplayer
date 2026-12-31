@@ -1,0 +1,113 @@
+# turrets-two-games.plan: do a settlement's turrets, settlers and robots hurt enemies in each other's games? A turret built in workshop
+# mode is live in every game, and its hits count only on the enemies that game runs (CopyHealth::Judge, OurSpawn).
+# Each fight is one Glowing One (400 health), run for good by the game that made it, read in both games about every second. The table
+# at the end says who ran it, whose turret fired and the health in each game.
+# Real: the walks, the E at the workbench, the build menu for the machinegun turrets and the generator.
+# Set-up by console or the dev channel, said so: Sanctuary SetOwnedByPlayer in both games, god mode, Codsworth switched off while the
+# others fight, the enemies (spawnenemies), the laser turret and its wire (it wants the Science perk), the settler and the pistol, the
+# robot, and a player's trip away (coc for the walk).
+
+title  Whose enemies do turrets, settlers and robots of a settlement hurt
+pr     1464
+cell   SanctuaryExt
+restore latest
+timeline both '(CopyWatch: (hit on our copy|our copy)|WorkshopSync: .*(turret|copy))'
+
+step setup
+run repro/settle-trace.sh setup
+expect exit 0
+run repro/settle-trace.sh free
+run repro/turret-fight.sh setup
+expect exit 0
+
+step host-turret
+run repro/settle-trace.sh enter host
+expect exit 0
+run repro/settle-trace.sh build host mgh DEFENSE,TURRETS
+expect exit 0
+run repro/settle-trace.sh landed mgh
+expect exit 0
+run repro/settle-trace.sh leave host
+run repro/turret-fight.sh fight 1-hostTurret-hostEnemy host 75 mgh
+expect exit 0
+run repro/turret-fight.sh fight 2-hostTurret-friendEnemy vm 75 mgh
+expect exit 0
+run repro/turret-fight.sh gone mgh
+
+step friend-turret
+run repro/settle-trace.sh enter vm
+expect exit 0
+run repro/settle-trace.sh build vm mgv DEFENSE,TURRETS
+expect exit 0
+run repro/settle-trace.sh landed mgv
+expect exit 0
+run repro/settle-trace.sh leave vm
+run repro/turret-fight.sh fight 3-friendTurret-hostEnemy host 75 mgv
+expect exit 0
+run repro/turret-fight.sh fight 4-friendTurret-friendEnemy vm 75 mgv
+expect exit 0
+
+step runner-leaves
+run repro/turret-fight.sh fight 5-friendLeaves vm 60 away mgv
+expect exit 0
+run repro/turret-fight.sh fight 6-hostLeaves host 60 away mgv
+expect exit 0
+run repro/turret-fight.sh gone mgv
+
+step laser
+run repro/settle-trace.sh enter host
+expect exit 0
+run repro/settle-trace.sh build host gen POWER,GENERATORS
+expect exit 0
+run repro/settle-trace.sh make laser 0019A7F2 gen 150 120 wire
+expect exit 0
+run repro/settle-trace.sh wired gen laser
+expect exit 0
+run repro/settle-trace.sh leave host
+wait 5
+run repro/turret-fight.sh fight 7-laser-hostEnemy host 75 laser
+expect exit 0
+run repro/turret-fight.sh fight 8-laser-friendEnemy vm 75 laser
+expect exit 0
+run repro/turret-fight.sh gone laser
+
+step settler
+run repro/turret-fight.sh settler sam
+expect exit 0
+run repro/turret-fight.sh fight 9-settler-hostEnemy host 60 sam
+expect exit 0
+run repro/turret-fight.sh fight 10-settler-friendEnemy vm 60 sam
+expect exit 0
+run repro/turret-fight.sh away sam
+
+step codsworth
+run repro/turret-fight.sh codsworth cod
+expect exit 0
+run repro/turret-fight.sh fight 11-codsworth-friendEnemy vm 60 cod
+expect exit 0
+run repro/turret-fight.sh away cod
+
+step robot
+run repro/turret-fight.sh robot bot
+run repro/turret-fight.sh fight 12-friendRobot-hostEnemy host 60 bot
+
+step island-weather
+run repro/island-weather.sh setup
+run repro/island-weather.sh go wild
+run repro/island-weather.sh weather side-fog fog
+run repro/island-weather.sh rads side-fog
+run repro/island-weather.sh weather side-mist mist
+run repro/island-weather.sh weather side-storm storm
+run repro/island-weather.sh go wild apart
+run repro/island-weather.sh weather apart-fog fog
+run repro/island-weather.sh rads apart-fog
+run repro/island-weather.sh go town
+run repro/island-weather.sh weather town-fog fog
+run repro/island-weather.sh rads town-fog
+run repro/island-weather.sh home
+
+final
+run repro/island-weather.sh table
+expect exit 0
+run repro/turret-fight.sh table
+expect exit 0
