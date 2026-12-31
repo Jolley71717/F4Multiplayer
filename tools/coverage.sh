@@ -6,7 +6,8 @@
 # Builds F4MPTests with --coverage -O0 into build/coverage (with its own xmake configuration there, so the checkout's
 # own `xmake f` is left alone), runs it from scratch (old .gcda files are deleted first) and writes, in
 # build/coverage/report (or $COVERAGE_OUT):
-#   tests.log      the tests' output
+#   tests.log      the tests' output, the parts' one after the other
+#   tests/         each part's own log
 #   summary.txt    gcovr's text report, one line per file
 #   coverage.xml   Cobertura XML
 #   summary.json   gcovr's JSON summary, per file
@@ -15,7 +16,8 @@
 # Measured: common/ and src/ (the code the plugin, the server and the bot share; the tests themselves are not counted).
 # On Linux only the game-free targets build (the plugin needs MSVC), so of src/ only the headers the tests use count.
 #
-# Exit code: F4MPTests's own, the number of failed tests (a known bug still failing is not one), with the reports
+# All the tests run in parts side by side (tools/tests.sh), one part for each processor and at least two; with a filter, in one.
+# Exit code: not 0 when a test failed (a known bug still failing is not one) or a part ended early, with the reports
 # written either way; a failed build or report exits non-zero with an error first.
 # Needs: g++ 14 or newer (C++23) and its gcov, xmake 3.1, gcovr 7, python3, and for libsodium autoconf, automake,
 # libtool (the program: Ubuntu's libtool-bin) and pkg-config. $CXX, $CC and $GCOV pick others;
@@ -70,10 +72,25 @@ find "$build" -name '*.gcda' -delete
 
 echo "== run $tests ${filter:+(only tests matching \"$filter\")}"
 set +e
-"$tests" ${filter:+"$filter"} > "$out/tests.log" 2>&1
-failed=$?
+if [ -n "$filter" ]; then
+	"$tests" "$filter" > "$out/tests.log" 2>&1
+	failed=$?
+else
+	# the parts add up in the same .gcda files: gcov locks each one as it merges a program's counts into it
+	rm -f "$out"/tests/part-*.log
+	parts=$(nproc); [ "$parts" -ge 2 ] || parts=2
+	TESTS="$tests" TESTS_OUT="$out/tests" bash "$root/tools/tests.sh" "$parts" > "$out/tests-total.txt" 2>&1
+	failed=$?
+	# the summary below reads the first totals line of the log: all parts together, with their known bugs
+	known=$(cat "$out"/tests/part-*.log | sed -nE 's/^[0-9]+ tests, [0-9]+ failed, ([0-9]+) known bugs? still failing.*/\1/p' | awk '{ n += $1 } END { print n + 0 }')
+	total=$(grep -E '^[0-9]+ tests, [0-9]+ failed' "$out/tests-total.txt" | tail -n 1)
+	[ "$known" = 0 ] || total=$(sed -E "s/^([0-9]+ tests, [0-9]+ failed)/\1, $known known bugs still failing/" <<< "$total")
+	{ echo "$total"; cat "$out"/tests/part-*.log; } > "$out/tests.log"
+	grep "ended early" "$out/tests-total.txt"
+	echo "$total"
+fi
 set -e
-tail -n 3 "$out/tests.log"
+[ -z "$filter" ] || tail -n 3 "$out/tests.log"
 # which failed and why (the job's log is all there is to read without its reports)
 grep -B 6 -E "^(FAILED|FIXED\?)" "$out/tests.log" | grep -vE "^(ok|--)" | head -n 100 || true
 
