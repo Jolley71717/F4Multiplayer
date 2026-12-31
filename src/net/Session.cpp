@@ -85,6 +85,7 @@
 #include "game/MovedObjects.h"
 #include "game/WorkshopSync.h"
 #include "game/PlacingPreview.h"
+#include "game/VehicleModels.h"
 #include "game/Voice.h"
 #include "game/Overboss.h"
 #include "game/Party.h"
@@ -1126,6 +1127,7 @@ namespace Session
 					Rides::Left(msg->playerId);
 					WorkshopSync::OnPlayerLeft(msg->playerId);  // their copies' power, shown no more
 					PlacingPreview::OnPlayerLeft(msg->playerId);  // the piece they held
+					VehicleModels::OnPlayerLeft(msg->playerId);   // and the vehicle they drove
 					MovedObjects::OnPlayerLeft(msg->playerId);
 					EncounterRuns::OnPlayerLeft(msg->playerId);  // their encounters' runs we follow end here
 					StoryShare::OnPlayerLeft(msg->playerId);
@@ -1451,6 +1453,11 @@ namespace Session
 			case MessageType::kPlacing:
 				if (const auto msg = Protocol::DecodePlacing(a_data)) {
 					PlacingPreview::Hear(*msg);
+				}
+				break;
+			case MessageType::kVehicle:
+				if (const auto msg = Protocol::DecodeVehicle(a_data)) {
+					VehicleModels::Hear(*msg);
 				}
 				break;
 			case MessageType::kPingWordOf:
@@ -1957,6 +1964,7 @@ namespace Session
 			Guarded(LEAVE, "Chat", [&] { Chat::Reset(); });
 			Guarded(LEAVE, "Together", [&] { Together::Reset(); });  // our player out of a hug, before the friends' figures go
 			Guarded(LEAVE, "PlacingPreview", [&] { PlacingPreview::Release(); });  // and the pieces friends were placing
+			Guarded(LEAVE, "VehicleModels", [&] { VehicleModels::Release(); });  // and the vehicles they drove
 			Guarded(LEAVE, "Party", [&] { Party::Reset(); });
 			Guarded(LEAVE, "WorldClock", [&] { WorldClock::Reset(); });
 			Guarded(LEAVE, "Voice", [&] { Voice::Reset(); });
@@ -3008,6 +3016,17 @@ namespace Session
 				}
 				if (auto state = SampleLocalState(now)) {
 					if (welcomed) {
+						// The vehicle our player drives goes in the same state, so friends never draw the two apart; which one, in a word of its own.
+						if (const auto player = RE::PlayerCharacter::GetSingleton()) {
+							const auto said = VehicleModels::Say(*player, { state->x, state->y, state->z });
+							state->vehicle = said.state;
+							if (!state->IsFinite()) {
+								state->vehicle.reset();
+							}
+							if (said.word) {
+								SendOut(Protocol::Encode(*said.word), true);
+							}
+						}
 						SendOut(Protocol::Encode(*state), false);
 					}
 					if (echo) {
@@ -3520,6 +3539,11 @@ namespace Session
 			PlacingPreview::Frame();
 		}
 
+		void DoVehicles(Clock::time_point)
+		{
+			VehicleModels::Frame();
+		}
+
 		void DoAnimations(Clock::time_point)
 		{
 			if (InGame()) {
@@ -3596,6 +3620,7 @@ namespace Session
 				Part("FriendReports", &DoFriendReports, kLogged),
 				Part("LooksMenu", &DoLooksMenu, kLogged),
 				Part("RemotePlayers", &DoRemotePlayers, kEndsSession),
+				Part("Vehicles", &DoVehicles, kLogged),  // after RemotePlayers, which has where their drivers are drawn
 				Part("Compass", &DoCompass, kLogged),
 				Part("Animations", &DoAnimations, kLogged),
 				Part("Puppets", &DoPuppets, kLogged),
@@ -3785,6 +3810,7 @@ namespace Session
 		step("the shields", [] { WeaponFire::EndAllShields(); });  // a ghost made against a friend's explosion is never saved
 		step("the throwables", [] { WeaponFire::DropHandThrowables(); });
 		step("the menu badge", [] { MenuBadges::DropAll(); });  // a node in a stand-in's 3D, never saved: off before it goes all the same
+		step("the friends' vehicles", [] { VehicleModels::DropAll(); });  // the same, and their bodies out of the physics world
 		step("the pieces being placed", [] { PlacingPreview::DropAll(); });  // our own nodes in the cells' 3D, never saved: off all the same
 		step("going down", [] { Downed::OnBeforeSave(); });
 		step("the moved objects", [] { MovedObjects::BeforeSaveOrLoad(); });
@@ -3812,6 +3838,7 @@ namespace Session
 		// Only what must happen before the game is gone: the world is being torn down, so no stand-ins or HUD.
 		MenuBadges::AtExit();  // first: what the badge holds of the engine's is let go of without being freed
 		PlacingPreview::AtExit();  // the same of the pieces friends were placing
+		VehicleModels::AtExit();   // and of their vehicles
 		client->Disconnect();
 		const bool hosting = hostedServer != nullptr;
 		if (hostedServer) {
@@ -3865,6 +3892,7 @@ namespace Session
 		blastCasts.Clear();
 		Guarded(LOADED, "WeaponFire", [&] { WeaponFire::OnGameLoaded(); });  // a ghost of ours a save brought comes off, once in a session
 		Guarded(LOADED, "PlacingPreview", [&] { PlacingPreview::Release(); });   // the pieces friends were placing hung in the cells before
+		Guarded(LOADED, "VehicleModels", [&] { VehicleModels::OnGameLoaded(); });  // friends' vehicles stood in the cells before; they are shown again
 		Guarded(LOADED, "MenuBadges", [&] { MenuBadges::Release(); });       // a new game comes with no pre-load message: nothing of the badge's is from the world before
 		if (a_newGame) {
 			unnamedTold = false;  // its own notice if it isn't named (Frame)

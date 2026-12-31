@@ -495,6 +495,15 @@ namespace ServerParts
 		TokenBucket                placings{ Protocol::PLACING_BURST, Protocol::PLACING_PER_SECOND };
 		bool                       placing = false;
 		std::optional<std::uint32_t> placingSequence;
+		// The vehicle they drive or left standing (Protocol::Vehicle), as they last said, and when.
+		TokenBucket                      vehicles{ Protocol::VEHICLE_BURST, Protocol::VEHICLE_PER_SECOND };
+		std::optional<Protocol::Vehicle> vehicle;
+		Clock::time_point                vehicleAt{};
+		// Whether the others still show it. A game that loads says nothing, so its silence doesn't count then.
+		[[nodiscard]] bool ShowsVehicle(Clock::time_point a_now) const
+		{
+			return vehicle && vehicle->base != 0 && (Loads(a_now) ? loadAt : a_now) - vehicleAt < Protocol::VEHICLE_SILENCE;
+		}
 		std::set<std::uint32_t>    pingAnswered;  // who answered the ping of theirs that is up
 		Clock::time_point          lastRename{};  // a name changes twice a second at most (a game sends one on a change only, once a second)
 		Clock::time_point          loadOrderSent{};  // when the session's load order last went to them (LOAD_ORDER_INTERVAL)

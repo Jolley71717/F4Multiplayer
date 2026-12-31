@@ -7579,6 +7579,37 @@ game, and a friend who arrives later sees the hulk too (`destruct near` reads de
   a copy of the object's model with its collision taken off (`ModelCopy`, shared with the badge over a friend's head), hung
   under the loaded cell's DynamicNode as the engine's own debris is, half see-through and fainter where it can't be put
   down. There is no reference and no form, so nothing of it can be saved; it comes off before a save or a load all the same.
+- A mod's vehicle that a player drives (`Protocol::Vehicle`, `VehiclePose`, `VehicleRules.h`, tested). **Not in a
+  release yet.** It is furniture the mod moves with the player in it, so it is told by
+  what it does (`StandInSeat::Travel`: 64 units across the ground), and one of a kind that travelled once from the moment
+  they get in. Not so for furniture every game has: a chair on a ship that sailed makes no vehicle of the same chair
+  ashore. Each player state sent while driving carries the vehicle's place from its driver and its angles, so the two are
+  drawn in step. Its own message says which one, and once they got out where it stands: on each change and every 2 s,
+  reliably. The server keeps the newest for whoever joins. Without a word for 5 s it goes; while its
+  driver's game loads, which says nothing, that doesn't count (60 s at most). One a player: the next replaces
+  it. It is solid only once our player isn't inside it; one inside for half a second is let out; a jump of 256 units is
+  made with its body off (1024 while it is driven, as the fastest go 256 in one frame below 20 a second). A ferry one walks
+  about in (180 units high or more, and not all of convex shapes) has no such test: it only never becomes solid while our
+  player is within its box. Who jumps on it has 2 s to land before they count as inside.
+  What friends see is `VehicleModels`: a copy of the furniture's model with its own collision, hung under the loaded cell's
+  DynamicNode as the piece a friend is placing is, its bodies added to the cell's physics world, keyframed and moved by the
+  engine as the node moves. No reference and no form, so the mod never finds it and no save holds it. It comes off before a
+  save or a load, with the session, at the game's exit, as its player leaves, at the main menu, and with its cell.
+  Their stand-in sits in it (`VehicleRules::Sitting`): the game's own file of a vertibird's pilot, played on it by name
+  (`IdleFile`), since the engine seats an actor only in furniture that is in the world. It stays where their states have
+  them, turned as the vehicle's nose points, and is moved so that its hips are where theirs are: each seat has a pose of its
+  own, so their game measures how far their hips rest from their place and tells it in the vehicle's message (`Hips`,
+  `Shift`; not in first person, and none is moved further than 64 units). Its height is ours alone
+  (`Puppets::Motion::ownHeight`): the engine's fall between two of our updates is dropped, as in a jump, and so is the place the engine reads off its
+  character controller at the end of each frame (+E1BE80, ID 2236494; `StandInMove::KeepsPlace`), as the bike it sits in pushes it about. It sits down once its weapon is away (6 s at most),
+  and is asked again, three times a drive, when its hips are higher than anybody's who sits. The seat their status names is
+  looked for as furniture only when it isn't the vehicle shown here (`StandInSeat::Facts::vehicle`). A hug or an emote ends first, and none begins while they
+  drive. Not in power armor, down, dead or in furniture, and only while the vehicle is shown here: a friend without the mod
+  sees the driver moving along, standing. While they drive, the vehicle's bodies are of their stand-in's collision group, so
+  the two don't push each other about; parked, they have their own again (`VehicleRules::Group`).
+  Drivers are faster than anybody runs, so between two states that both say they drive (`MotionPath::Driven`) the limits are
+  others: a jump is 1024 units rather than 256, and a late state is carried on at up to 8000 units a second rather than 1200,
+  whatever their own speed says, as they sit. The fastest vehicle known goes about 5100. Everybody else's are as they were.
 - A notice's time on the HUD: `HUDMenu.swf` decides it, not the engine. Its `HUDMessageItem` clip plays 7 frames of
   fading in, 58 at full strength and 7 of fading out at 30 frames a second, whatever the text's length: about two seconds
   to read it. The notice after a crash (`report.after_problem`) waits until the player is in the world and the UI has
@@ -10965,6 +10996,7 @@ game trusts that connection, and `Welcome::hostId` names it.
 | `kSneak` | any player for their own numbers; the game that runs the NPC for what it noticed | the event budget; numbers finite and in bounds, the newest kept when they come too often; at most 32 NPCs, each run by the sender and alive | how well other games' enemies notice the sender; the named friend's sneak attack and HIDDEN line on that NPC, for 5 s | no |
 | `kPing`, `kPingWord` | any player | the event budget; a budget of 2 and 1.25 a second, 4 and 2.5 for the words; a place in the world and a target that fits its kind; a word only while a ping of the sender's is up, or one answer for each ping of another's that is; both go on as the sender's | a mark on the compass and in the world, one a player, for 15 s; nothing in the world changes | no |
 | `kPlacing` (252, both ways) | any player, of the piece they hold in workshop mode | a budget of 15 and 12 a second (not the event budget; the end of a shown piece always goes on); a number newer than their last; a plugin's object in one space, a place in the world, finite angles, a scale above 0 and at most 100; goes on as the sender's; when they leave, the server says the end | a see-through copy, one a player, in our own space within 8000 units; nothing in the world or the save changes | no |
+| `kVehicle` (289, both ways) | any player, of the vehicle they drive or left standing | a budget of 10 and 5 a second (not the event budget; the end of one always goes on, once); a number newer than their last; a plugin's object; driving: hips within 256 units, or none; parked: one space, a place in the world, angles within ten turns; goes on as the sender's; kept for joiners while it is said again within 5 s, and gone with its player | shown only if the base is furniture one sits in, with a model of at most 512 nodes, in our player's space; at most 32 kinds a session; a copy of the model, never a reference | no |
 | `kActorStates` (NPCs) | the player running the actor | owner only | an NPC a friend's game runs is moved to where their game has it (from a cell we have not loaded, or after it went far) only while our copy of the friend is within 1500 units of that spot: a companion walks with them. This goes for every NPC their game runs, so a settler their game moved far from them runs its own AI here until they come; in the own story, our story's characters are not switched on by a friend's game | no |
 | `kPlayerDamaged` | the game whose NPC (or player, with friendly fire) hit the victim's stand-in | a known victim, not the sender; no hit by a dead NPC, a spawn only from its owner; within 32768 units of the victim, in the same space, either of them as they are or were before they last changed place in the 30 s before (`HIT_REACH`, `nearPlayerLately`; refusals logged once a connection); at most 500 a hit and 1500 a second per reporter | taken when our copy of the NPC is here to see, or the reporter is within 20000 units; never from a reporter we can see is farther than 32768 units in our cell or worldspace, whatever the hit names (`PlayerHits::Judge`, `kFarOff`) | no |
 | `kRevived` | a friend helping a downed player up | a known player, not the sender, whose last status says they are down (`PlayerStatus::downed`), and the helper within 2048 units of them in the same space (`HELP_UP_REACH`, as for hits); refusals logged once a connection | taken only from a friend whose stand-in is within 2048 units of our player in our cell or worldspace (`DownRules::HelpFromBeside`), and only while we are down: each help-up uses one of our revives | no |
