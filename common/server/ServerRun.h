@@ -271,8 +271,9 @@ namespace ServerParts
 		static constexpr auto TERMINAL_CHOICE_LIFE = std::chrono::minutes{ 10 };
 		std::array<std::optional<TerminalRow>, Protocol::TERMINAL_ROWS> terminalChoices;
 		std::unordered_map<std::uint32_t, Loan> loans;
-		// The pieces on each frame a game made and shares as a spawn (Protocol::FrameKit, 0.33.0), by spawn id: its owner's latest
-		// word, told to a joiner after the spawn. One whose spawn is gone is dropped as a joiner is welcomed and as a kit comes.
+		// The pieces on each frame a game made and shares as a spawn (Protocol::FrameKit, 0.33.0), by spawn id, and on each a
+		// plugin placed, by its own (0.46.0): its owner's latest word, told to a joiner after the spawns. One its teller runs no
+		// more is dropped as a joiner is welcomed and as a kit comes (forgetFrameKits).
 		// Not saved, as spawns are not.
 		std::unordered_map<std::uint32_t, Protocol::FrameKit> frameKits;
 		std::unordered_map<std::uint32_t, Protocol::NpcEquipment> npcEquipment;  // each run NPC's gear (and its own mods and frame), from its owner
@@ -628,6 +629,10 @@ namespace ServerParts
 		void sendOwners(const std::vector<Protocol::ActorOwner>& a_owners, ConnectionKey a_to);
 		void settleVendor(std::uint32_t a_ref, std::uint32_t a_by);
 		void forgetVendorWord(std::uint32_t a_playerId);
+		// Whether the frame is that player's to tell of: a spawn of theirs, or a frame a plugin placed that their game runs.
+		bool runsFrame(std::uint32_t a_ref, std::uint32_t a_playerId) const;
+		// A kit lasts as long as the one who told it runs the frame: the next to run it tells its own.
+		void forgetFrameKits();
 		void releaseAll(std::uint32_t a_playerId);
 		void tellCompanions(const std::vector<CompanionBook::Change>& a_changes, ConnectionKey a_except);
 		void tellAskOver(const Protocol::FrameLending& a_loan);

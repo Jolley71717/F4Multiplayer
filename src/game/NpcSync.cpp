@@ -34,6 +34,7 @@
 #include "game/LoadingNotice.h"
 #include "game/MirrorClock.h"
 #include "game/MirrorFrames.h"
+#include "game/ParkedSuits.h"
 #include "game/MirrorGait.h"
 #include "game/MirrorGear.h"
 #include "game/MotionDrive.h"
@@ -343,7 +344,7 @@ namespace NpcSync
 		// A loan once given back: kept only to remember what was taken from the copy (CompanionGear::Loan::taken), for the session.
 		void KeepTakenOnly(std::unordered_map<std::uint32_t, CompanionGear::Loan>::iterator a_loan)
 		{
-			if (a_loan->second.taken.empty()) {
+			if (!CompanionGear::KeepsTaken(a_loan->second)) {
 				loans.erase(a_loan);
 			}
 		}
@@ -752,9 +753,7 @@ namespace NpcSync
 						REX::WARN("NpcSync: our copy {:08X} of {:08X}, a friend's companion, was gone before its loan was given back ({} lent, {} put away): {}",
 							a_mirror.registeredId, a_id, loan->second.lent.size(), loan->second.putAway.size(), a_why);
 					}
-					loan->second.lent.clear();  // gone with the actor
-					loan->second.putAway.clear();
-					KeepTakenOnly(loan);
+					KeepTakenOnly(loan);  // what was lent is gone with the actor
 				}
 			}
 			a_mirror.registered = nullptr;
@@ -2127,6 +2126,9 @@ namespace NpcSync
 				GiveLoanBack(a_actor, a_id, loan);
 				return 0;
 			}
+			if (loan != loans.end()) {
+				KeepTakenOnly(loan);
+			}
 			return Equipment::Wear(a_actor, a_items);
 		}
 
@@ -2941,6 +2943,19 @@ namespace NpcSync
 				const auto made = MadeFrameRef(local);
 				if (made && !FrameShare::Copy(CopyFactsOf(made)) && usedMade.size() < MAX_MADE_SEEN && usedMade.insert(local).second) {
 					REX::INFO("NpcSync: our player put a piece on frame {:08X}, made in our game; it is shared as a spawn while it stands", local);
+				}
+				// One a plugin placed: the last to use it has it, and fitting it out is a use.
+				if (FrameRef(local)) {
+					usedFrames.insert(local);
+					OnLocalInteraction(local);
+				}
+			}
+			// The suits our player used before this session, or parked at home before those were written down.
+			for (const auto local : standingMade) {
+				const auto made = usedMade.contains(local) || usedMade.size() >= MAX_MADE_SEEN ? nullptr : MadeFrameRef(local);
+				if (made && !FrameShare::Copy(CopyFactsOf(made)) && ParkedSuits::Mine(made)) {
+					usedMade.insert(local);
+					REX::INFO("NpcSync: frame {:08X}, made in our game, is a suit of our player's; it is shared as a spawn while it stands", local);
 				}
 			}
 			ShareMade(a_loaded);
@@ -4761,13 +4776,21 @@ namespace NpcSync
 
 	void OnPlayerPutInMade(std::uint32_t a_container)
 	{
-		if (!Protocol::IsSpawnRef(a_container)) {
-			return;
-		}
 		std::scoped_lock l{ putInMadeLock };
 		if (putInMade.size() < MAX_MADE_SEEN && std::ranges::find(putInMade, a_container) == putInMade.end()) {
 			putInMade.push_back(a_container);
 		}
+	}
+
+	std::vector<std::uint32_t> OwnParkedFrames()
+	{
+		std::vector<std::uint32_t> out;
+		for (const auto& [id, track] : owned) {
+			if (const auto frame = FrameRef(id); frame && (usedFrames.contains(id) || ParkedSuits::Mine(frame))) {
+				out.push_back(id);
+			}
+		}
+		return out;
 	}
 
 	bool InFrame(const RE::TESObjectREFR* a_frame)

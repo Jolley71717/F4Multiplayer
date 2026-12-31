@@ -88,6 +88,7 @@
 #include "game/VehicleModels.h"
 #include "game/Voice.h"
 #include "game/Overboss.h"
+#include "game/ParkedSuits.h"
 #include "game/Party.h"
 #include "game/WentBack.h"
 #include "game/WorldClock.h"
@@ -922,7 +923,7 @@ namespace Session
 					Spawns::OnWelcome();  // a quest alias's creature waits for the session's list of the dead (the world state brings it)
 					WorldSync::OnWelcome(msg->friendlyFire, msg->rules.perPlayerLoot, msg->hostId);  // the host's loot rule, not our ini's
 					Drops::OnWelcome(msg->sessionId, msg->playerId);
-					Gifts::OnWelcome(msg->playerId, msg->rules.containerGifts);
+					Gifts::OnWelcome(msg->playerId, msg->sessionId, msg->rules.containerGifts);
 					Trades::OnWelcome(msg->playerId);
 					Equipment::OnSessionStart();
 					Story::SetShared(msg->sharedStory);
@@ -1412,7 +1413,11 @@ namespace Session
 				break;
 			case MessageType::kFrameKit:
 				if (const auto msg = Protocol::DecodeFrameKit(a_data); msg && msg->playerId != localId) {
-					Spawns::OnFrameKit(*msg);
+					if (Protocol::IsSpawnRef(msg->spawnId)) {
+						Spawns::OnFrameKit(*msg);
+					} else {
+						ParkedSuits::OnFrameKit(*msg);
+					}
 				}
 				break;
 			case MessageType::kActorStatesRelay:
@@ -1971,6 +1976,7 @@ namespace Session
 			Guarded(LEAVE, "FrameLoans", [&] { FrameLoans::Reset(); });  // before Spawns: a frame lent to us and not worn yet is emptied while our copy of it is there
 			Guarded(LEAVE, "Spawns", [&] { Spawns::Reset(std::exchange(lastHeard, std::nullopt).value_or(std::chrono::steady_clock::now())); });  // our copies of friends' spawns go (before NpcSync forgets their mirrors)
 			Guarded(LEAVE, "NpcSync", [&] { NpcSync::Reset(); });
+			Guarded(LEAVE, "ParkedSuits", [&] { ParkedSuits::Reset(); });  // our own pieces show again on the frames a friend used
 			Guarded(LEAVE, "Sneaking", [&] { Sneaking::Reset(); });
 			Guarded(LEAVE, "Overboss", [&] { Overboss::Reset(); });
 			Guarded(LEAVE, "WeaponFire", [&] { WeaponFire::EndAllShields(); });
@@ -3301,6 +3307,16 @@ namespace Session
 			}
 		}
 
+		void DoParkedSuits(Clock::time_point)
+		{
+			ParkedSuits::Frame(welcomed);  // out of a session too: a suit our player uses alone is theirs in the next one
+			for (auto& packet : ParkedSuits::TakeOutgoing()) {
+				if (welcomed) {
+					SendOut(std::move(packet), true);
+				}
+			}
+		}
+
 		void DoNpcReports(Clock::time_point)
 		{
 			// After NpcSync::Frame and WorldSync::Frame: this frame's takeover claims leave ahead of the deaths
@@ -3402,6 +3418,8 @@ namespace Session
 		{
 			if (welcomed && InGame()) {
 				Gifts::Frame();
+			} else if (!welcomed && InGame()) {
+				Gifts::AloneFrame();
 			}
 			for (auto& packet : Gifts::TakeOutgoing()) {
 				if (welcomed) {
@@ -3623,6 +3641,7 @@ namespace Session
 				Part("QuestReports", &DoQuestReports, kEndsSession),
 				Part("QuestRewards", &DoQuestRewards, kEndsSession),
 				Part("NpcReports", &DoNpcReports, kEndsSession),  // after WorldSync: a claim leaves ahead of the death it goes with
+				Part("ParkedSuits", &DoParkedSuits, kLogged),  // after NpcSync: which frames are ours to tell of
 				Part("PartyClock", &DoPartyClock, kLogged),
 				Part("MapWorkshop", &DoMapWorkshop, kEndsSession),
 				Part("Drops", &DoDrops, kEndsSession),
@@ -3824,6 +3843,7 @@ namespace Session
 		// Into the stand-ins' graveyard, which DespawnAll empties: no living copy is saved. One that lies dead is handed to our
 		// game before a save, and saved as its own corpses are.
 		step("the spawns", [a_load] { Spawns::DiscardCopies(a_load); });
+		step("the parked suits", [] { ParkedSuits::BeforeSaveOrLoad(); });  // no save holds a friend's pieces drawn on a frame of ours
 		step("the hug", [] { Together::BeforeSaveOrLoad(); });  // no save holds our player in one
 		step("the stand-ins", [save] { RemotePlayers::DespawnAll(save); });
 		step("the mirrors", [save] { NpcSync::ReleaseMirrors(save); });
@@ -3890,6 +3910,7 @@ namespace Session
 		Guarded(LOADED, "Together", [&] { Together::OnGameLoaded(); });
 		Guarded(LOADED, "RemotePlayers", [&] { RemotePlayers::OnGameLoaded(); });
 		Guarded(LOADED, "Spawns", [&] { Spawns::OnGameLoaded(); });
+		Guarded(LOADED, "ParkedSuits", [&] { ParkedSuits::OnGameLoaded(); });
 		Guarded(LOADED, "FrameLoans", [&] { FrameLoans::OnGameLoaded(); });  // after Spawns: our frames' spawns are let go
 		Guarded(LOADED, "TerminalSync", [&] { TerminalSync::OnGameLoaded(); });
 		Guarded(LOADED, "Companions", [&] { Companions::OnGameLoaded(); });
@@ -3989,7 +4010,7 @@ namespace Session
 		}
 		return std::format("status={} id={} hosting={} direct={} server='{}' hash={:08X} reject='{}' world: {} players: {}",
 			       status, localId, hostedServer && hostedServer->Running(), hostedServer && hostedServer->DirectOpen(), serverAddress.empty() ? "" : hostedServer ? "own" : SteamTransport::ParseAddress(serverAddress) ? "steam" : "udp", contentHash,
-			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + QuestSync::Describe() + " " + StoryShare::Describe() + " " + QuestRewards::Describe() + " " + Overboss::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + KillMoveSync::Describe() + " " + GrabSync::Describe() + " " + CreatureKills::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + ConsoleQueue::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + CellEffects::Describe() + " " + DeathDrops::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + Together::Describe() + " " + Chat::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Trades::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Drop3D::Describe() + " " + Equipment::DescribeOwnGear() + " " + Rides::Describe(), RemotePlayers::Describe()) +
+			       refusals.Last(), WorldSync::Describe() + " " + NpcSync::Describe() + " " + RollHook::Describe() + " " + Spawns::Describe() + " " + ParkedSuits::Describe() + " " + QuestSync::Describe() + " " + StoryShare::Describe() + " " + QuestRewards::Describe() + " " + Overboss::Describe() + " " + TerminalSync::Describe() + " " + Companions::Describe() + " " + SettlementAttacks::Describe() + " " + Achievements::Describe() + " " + Story::Describe() + " " + WeaponFire::Describe() + " " + KillMoveSync::Describe() + " " + GrabSync::Describe() + " " + CreatureKills::Describe() + " " + CombatReactions::Describe() + " " + EffectTasks::Describe() + " " + ConsoleQueue::Describe() + " " + EventTap::Describe() + " " + ExitInventory::Describe() + " " + KillBlasts::Describe() + " " + CellEffects::Describe() + " " + DeathDrops::Describe() + " " + FriendBlasts::Describe() + " " + VatsTargets::Describe() + " " + RealTime::Status() + " " + CopyWatch::Describe() + " " + Party::Describe() + " " + Together::Describe() + " " + Chat::Describe() + " " + WorldClock::Describe() + " " + Voice::Describe() + " " + Drops::Describe() + " " + Gifts::Describe() + " " + Trades::Describe() + " " + Traps::Describe() + " " + RackDisplays::Describe() + " " + MapShare::Describe() + " " + WorkshopSync::Describe() + " " + MovedObjects::Status() + " " + Destructibles::Describe() + " " + Storage::Describe() + " " + Conversations::Describe() + " " + Compass::Describe() + " " + MenuIcons::Describe() + " " + FriendMap::Describe() + " " + FadeWatch::Describe() + " " + Hud::Describe() + " " + ClickWatch::Describe() + " " + LooksMenu::Describe() + " " + Face::Describe() + " " + Drop3D::Describe() + " " + Equipment::DescribeOwnGear() + " " + Rides::Describe(), RemotePlayers::Describe()) +
 		       std::format(" hits: taken={} unseen={} ignored={} dealt={:.1f} mult={} forms={} skippedOut={} skippedIn={}", hitsTaken, hitsUnseen, hitsIgnored, hitsDealt, lastHitMult, forms.Identity() ? "same" : "translated", skippedOut.packets + skippedOut.entries + skippedOut.fields, skippedIn.packets + skippedIn.entries + skippedIn.fields) + std::format(" {} {} ridesNamed={} rideHeldMost={} rideDriftMost={:.0f}", Lifts::Describe(), RemotePlayers::DescribeRides(), platformStates, platformRide.heldMost.count(), platformRide.driftMost) + RealHits::Describe() + " " + SaveGuard::Describe() + " " + AutoSave::Describe() + " frameHook=" + MainThread::HookState() + std::format(" postedMost={} loadsTold={} ", MainThread::PostedMost(), loadsTold) + (steamMode ? Steam::Describe() : "steam=off");
 	}
 

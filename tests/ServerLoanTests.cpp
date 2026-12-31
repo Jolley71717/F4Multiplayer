@@ -492,3 +492,29 @@ TEST("frame kits: a frame shared afresh under its old id starts with no kit unti
 	JoinAs(s.f, 4, "Dave");
 	CHECK(Kits(Received(s.f, 4)).empty());
 }
+
+TEST("frame kits: a frame a plugin placed is told of by the game that runs it alone, and forgotten once another runs it")
+{
+	constexpr std::uint32_t PLACED = 0x0001A2B3;
+	const auto              claim = [&] { return Protocol::Encode(std::vector<Protocol::ActorClaim>{ { PLACED, Protocol::ClaimReason::kInteract } }); };
+	Session                 s;
+	s.f.fake->Deliver(1, KitOn(PLACED, Kit()));  // nobody runs it yet
+	CHECK(Kits(Received(s.f, 2)).empty());
+
+	s.f.fake->Deliver(1, claim());
+	s.f.fake->Deliver(2, KitOn(PLACED, Kit()));  // Bob's game doesn't run it
+	Clear(s.f, { 1, 3 });
+	s.f.fake->Deliver(1, KitOn(PLACED, Kit()));
+	CHECK(Kits(Received(s.f, 1)).empty());
+	for (const PeerId peer : { 2, 3 }) {
+		const auto kits = Kits(Received(s.f, peer));
+		REQUIRE(kits.size() == 1);
+		CHECK(kits[0] == (Protocol::FrameKit{ s.alice, PLACED, Kit() }));
+	}
+	JoinAs(s.f, 4, "Dave");
+	CHECK(Kits(Received(s.f, 4)).size() == 1);
+
+	s.f.fake->Deliver(1, Protocol::EncodeRelease({ PLACED }));
+	JoinAs(s.f, 5, "Erin");
+	CHECK(Kits(Received(s.f, 5)).empty());
+}
