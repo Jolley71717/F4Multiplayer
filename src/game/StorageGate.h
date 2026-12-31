@@ -37,7 +37,7 @@ namespace StorageGate
 		bool on = false;
 		bool open = false;
 
-		[[nodiscard]] static constexpr GearHalf Of(const Protocol::SessionRules& a_rules, bool a_hosting)
+		[[nodiscard]] static GearHalf Of(const Protocol::SessionRules& a_rules, bool a_hosting)
 		{
 			const bool open = a_rules.KeepsStorage() && a_rules.storageGear;
 			return { open || (a_rules.KeepsStorage() && a_hosting && a_rules.gearKept), open };
