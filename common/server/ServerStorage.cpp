@@ -174,6 +174,9 @@ namespace ServerParts
 			if (number == 0 && !mayAdd && !Protocol::IsBlankGear(entry) && !std::exchange(gearAdded[a_player.id].fullLogged, true)) {
 				log(std::format("server: player {} has added {} kinds of weapons and armor to shared storage's table, their share; no more new ones of theirs can go in", a_player.id, MAX_GEAR_ADDED));
 			}
+			if (number == 0 && mayAdd && !Protocol::IsBlankGear(entry) && gear.Size() >= GearTable::MAX_ENTRIES && !std::exchange(gearFullLogged, true)) {
+				log(std::format("server: shared storage's table of weapons and armor is full ({} kinds); no new kind can go in, from anybody", gear.Size()));
+			}
 			if (!a_player.gearNames.Add(number)) {
 				return;  // (never: the decoder takes no number past the last)
 			}

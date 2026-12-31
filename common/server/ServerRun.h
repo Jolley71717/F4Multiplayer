@@ -332,6 +332,7 @@ namespace ServerParts
 		};
 		GearTable::Table                                      gear;
 		bool                                                  gearKept = false;  // the session file had numbers
+		bool                                                  gearFullLogged = false;  // the whole table is full
 		bool                                                  giftStaysLogged = false;  // the first gift the pile couldn't take in is logged
 		// Who may use its containers, and when the shares of those who may not are looked for next (handOutShut).
 		StorageAccess::Book                                   storageAccess;
