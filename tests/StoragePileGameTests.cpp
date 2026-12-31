@@ -2094,11 +2094,9 @@ TEST("storage pile: what of the host's share doesn't get into their hands stays 
 	Session      s{ c.With(), c.host, c.guest };
 	s.host.refuseHands = 1;  // refused in between: PlayerHere said yes
 	FriendsChest::Shut(s);
-	Sync(s.f, FRIEND_PEER);
-	s.host.Receive(s.f);
+	s.Settle(8);
 	CHECK(s.host.refuseHands == 0);
 	CHECK(s.Total(TAPE) == 3);
-	s.Settle(8);
 	(void)s.host.loot.Retry(CHEST, s.host);
 	CHECK(s.host.In(CHEST, TAPE) == 0);
 	CHECK(s.host.Carried(TAPE) == 3);
