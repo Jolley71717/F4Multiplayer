@@ -9,7 +9,7 @@
 # BACK     The box emptied. Nothing is saved on the host.
 # NOT HERE A friend who is away, a host's older save (tests/StorageGearPlayTests.cpp, "gear switch").
 
-title  The host's switch for weapons and armor in shared storage
+title  The switch for weapons and armor in shared storage
 cell   SanctuaryExt
 restore latest
 newsession
