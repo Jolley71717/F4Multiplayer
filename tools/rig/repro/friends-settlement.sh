@@ -10,6 +10,8 @@
 #   cleared   JUNK of the settlement's own things (trees, wrecks) gone in the friend's world before the session, standing in the host's. The
 #           friend joins: the host's game hides each, and none is switched off or deleted there. The friend leaves: they stay hidden. The
 #           host's switch for it is not touched. How many things stand in the cell's one mesh, and can't be hidden, is a look.
+#   combined  A look, no check: how much of what stands at Sanctuary and at the Red Rocket is in the cell's one mesh (combined=), in the
+#           host's game (console coc there and back).
 #   owner   The host becomes the owner with both standing there: nothing changes while anybody is there. Both go away: the host runs it, the
 #           copies are gone from the host's game, and every piece still stands in the friend's own world.
 #   saved   The host's quick save (a real F5) in the session, with the copies in it; then the host out of the session loads it (a real F9):
@@ -213,5 +215,21 @@ cleared() {
 	join; end "the host's game hides all $n, also after the friend leaves, and none is switched off or deleted in its world"
 }
 
+# count_at <place>: what stands around the host at the settlement it is in
+count_at() {
+	local b; b=$(dc host wsbenches | tr ';' '\n' | grep 'you are in its build area' | grep -oE '[0-9A-F]{8}' | head -1)
+	[ -n "$b" ] || { say "look: $1: not counted, the host stands in no build area ($(dc host wsbenches | cut -c1-160))"; return 1; }
+	say "look: $1, workbench $b: $(dc host "wsputaway near $b 6000" | sed 's/ |.*//')"
+}
+combined() {
+	local n=0
+	dc host 'god on' >/dev/null
+	rwalk host ${HOST_SPOT:--79750 89150} 100; count_at Sanctuary && n=$((n + 1))
+	dc host 'console coc RedRocketExt' >/dev/null; sleep 8; wait_ingame host 60; sleep 10; count_at "the Red Rocket" && n=$((n + 1))
+	dc host 'console coc SanctuaryExt' >/dev/null; sleep 8; wait_ingame host 60
+	[ "$n" -gt 0 ] || verdict VOID "neither settlement was counted"
+	end "counted at $n of 2 settlements (the look lines)"
+}
+
 need_session
-case "$PART" in show | recruits | cleared | owner | saved) "$PART";; *) verdict VOID "no part '$PART'";; esac
+case "$PART" in show | recruits | cleared | combined | owner | saved) "$PART";; *) verdict VOID "no part '$PART'";; esac

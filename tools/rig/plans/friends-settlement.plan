@@ -38,6 +38,10 @@ expect exit 0 -- what the friend had scrapped there before the session is hidden
 expect vm has 'WorkshopCleared: told of [0-9]+ things scrapped before the session'
 expect host has 'WorkshopCleared: [0-9]+ things a friend had scrapped .* are hidden for the session'
 
+step combined
+run repro/friends-settlement.sh combined
+expect exit 0 -- counted: how much at two settlements is in the cell's one mesh, for the look lines
+
 step owner
 need vm 'net status' 'status=joined' rejoin
 run repro/friends-settlement.sh owner
