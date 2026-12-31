@@ -298,7 +298,7 @@ namespace StoryShare
 				}
 			}
 			StoryHandOver::SetQuests(all);
-			StoryNatives::SetHostsStages(all, otherHosts);
+			StoryNatives::SetHostsStages(all, otherHosts, std::ranges::any_of(entries, [](const auto& e) { return e.second.state == State::kPending; }));
 			std::erase_if(all, [](const Protocol::StoryQuest& q) { return (q.flags & Protocol::StoryQuest::kRepeats) == 0; });
 			RadiantSync::SetPlanned(all);
 			const auto plans = std::make_shared<const std::map<std::uint32_t, Protocol::StoryQuest>>(std::move(shared));
@@ -747,6 +747,7 @@ namespace StoryShare
 		count = a_quest.count;
 		if (a_quest.count == 0) {
 			ForgetPlan();
+			StoryNatives::SetHostsStages({}, false);
 			return;
 		}
 		if (!a_quest.IsEnd()) {
@@ -813,6 +814,9 @@ namespace StoryShare
 	void OnWelcome(std::uint32_t a_ourId, std::uint32_t a_hostId)
 	{
 		otherHosts = a_hostId != 0 && a_hostId != a_ourId;
+		if (!otherHosts) {
+			StoryNatives::SetHostsStages({}, false);
+		}
 		StoryHandOver::SetUs(a_ourId);
 	}
 
@@ -1022,6 +1026,11 @@ namespace StoryShare
 		outgoing.clear();
 		unknownSaid = false;
 		making = making.UnderWay() ? making : ShareWork::Asking{};
+	}
+
+	void OnServerChanged()
+	{
+		StoryNatives::SetHostsStages({}, false);
 	}
 
 	void SetForThisRun(std::optional<bool> a_on)

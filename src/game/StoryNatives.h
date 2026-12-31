@@ -60,7 +60,8 @@ namespace StoryNatives
 
 	// The stages of these quests that only the host's game sets and runs (StoryRuns::HostsStages): a script's own call for one is
 	// left out here. Asked at every such call, so only while Watching.
-	void SetHostsStages(std::span<const Protocol::StoryQuest> a_quests, bool a_otherHosts);
+	// They stay while the link is down and the plan told again is checked (a_checking), until the session is left or told otherwise.
+	void SetHostsStages(std::span<const Protocol::StoryQuest> a_quests, bool a_otherHosts, bool a_checking = false);
 
 	// A friend's stage is being set here: what its fragment starts, and soon after what no fragment can be named for.
 	void FriendStage(std::uint32_t a_quest, std::uint16_t a_stage);

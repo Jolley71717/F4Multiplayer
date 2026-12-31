@@ -423,19 +423,19 @@ namespace StoryPlanner
 				}
 				if (verdict.breaks) {
 					s.hostsBench = true;
-					std::string left;
+					std::string unsent;
 					for (const auto& [objective, done] : verdict.objectives) {
 						if (objective <= 0xFFFF && s.objectives.size() < Protocol::MAX_STORY_OBJECTIVES) {
 							s.objectives.push_back({ static_cast<std::uint16_t>(objective), done });
 						} else {
-							left += std::format(" {}", objective);
+							unsent += std::format(" {}", objective);
 						}
 					}
 					for (const auto objective : verdict.untold) {
-						left += objective < 0 ? std::string{ " ?" } : std::format(" {}", objective);
+						unsent += objective < 0 ? std::string{ " ?" } : std::format(" {}", objective);
 					}
 					note(std::format("{} stage {} damages a workbench's own pieces ({}): only the host's game runs it{}", name, stage, *verdict.breaks,
-						left.empty() ? "" : ", and the others aren't told of the objectives" + left));
+						unsent.empty() ? "" : ", and the others aren't told of the objectives" + unsent));
 				}
 				if (over || s.flags != 0 || s.waits != 0 || s.hostsBench) {
 					if (out.stages.size() < Protocol::MAX_STORY_STAGES) {

@@ -86,7 +86,8 @@ namespace StoryShare
 	void SayWaits(std::uint32_t a_quest, std::uint16_t a_stage, StoryRules::Hold a_hold);
 
 	void OnGameLoaded();
-	void OnSessionEnded();
+	void OnSessionEnded();   // or the link is down: what only the host's game may run is still left out, as we join again
+	void OnServerChanged();  // the session is left: this player's own game runs all of it again
 
 	// For net status and the lanes: "stories: plan=3 shared=8 pending=0 differs=0 lacks=0 kept=0 ..."
 	[[nodiscard]] std::string Describe();

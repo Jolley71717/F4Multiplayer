@@ -625,7 +625,14 @@ TEST("story runs: a stage that damages the workbench's own pieces is left to the
 	ours.Set(quests, false);  // we host, or nobody does: no other game would set it
 	CHECK(!ours.Has({ QUEST, 600 }));
 
-	theirs.Clear();  // the session is over: this player's own game sets it as it always did
+	// The link fails and is back: the plan is told again, and until it is checked the stage is still the host's.
+	theirs.Set({}, true, true);
+	CHECK(theirs.Has({ QUEST, 600 }));
+	theirs.Set({}, true);  // checked, and the quest isn't shared any more
+	CHECK(!theirs.Has({ QUEST, 600 }));
+	theirs.Set(quests, true);
+
+	theirs.Set({}, false);  // the session is left: this player's own game sets it as it always did
 	CHECK(!theirs.Has({ QUEST, 600 }));
 }
 

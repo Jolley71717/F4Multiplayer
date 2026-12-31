@@ -75,9 +75,13 @@ namespace StoryRuns
 	{
 	public:
 		// a_quests: those shared here. a_otherHosts: another player's game hosts. On a dedicated server nobody's does, so
-		// nobody else would set the stage.
-		void Set(std::span<const Protocol::StoryQuest> a_quests, bool a_otherHosts)
+		// nobody else would set the stage. a_checking: some quests of the plan are not checked yet. The ones known before stay
+		// until they are: a link that failed is back, with the same plan told again, and a timer may end meanwhile.
+		void Set(std::span<const Protocol::StoryQuest> a_quests, bool a_otherHosts, bool a_checking = false)
 		{
+			if (a_otherHosts && a_checking) {
+				return;
+			}
 			_stages.clear();
 			if (a_otherHosts) {
 				for (const auto& quest : a_quests) {
@@ -93,7 +97,6 @@ namespace StoryRuns
 		[[nodiscard]] bool Has(const Stage& a_stage) const { return _stages.contains(a_stage); }
 		// The first call of this stage that was left out: the log says it once, though a timer may ask each hour.
 		[[nodiscard]] bool SayIt(const Stage& a_stage) { return _said.insert(a_stage).second; }
-		void               Clear() { *this = {}; }
 
 	private:
 		std::set<Stage> _stages, _said;

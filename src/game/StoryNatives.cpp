@@ -976,10 +976,10 @@ namespace StoryNatives
 		gate = std::move(a_gate);
 	}
 
-	void SetHostsStages(std::span<const Protocol::StoryQuest> a_quests, bool a_otherHosts)
+	void SetHostsStages(std::span<const Protocol::StoryQuest> a_quests, bool a_otherHosts, bool a_checking)
 	{
 		const std::lock_guard l{ lock };
-		hostsStages.Set(a_quests, a_otherHosts);
+		hostsStages.Set(a_quests, a_otherHosts, a_checking);
 	}
 
 	void FriendStage(std::uint32_t a_quest, std::uint16_t a_stage)
@@ -1035,9 +1035,8 @@ namespace StoryNatives
 		quests.clear();
 		planned = false;
 		stays = nullptr;
-		moves = nullptr;  // but not what our own stages are at (doer): a link that fails comes back, and the others still wait
+		moves = nullptr;  // but not what our own stages are at (doer): a link that fails comes back, and the others still wait; nor the host's (hostsStages)
 		seen.clear();
 		takes.Clear();
-		hostsStages.Clear();
 	}
 }

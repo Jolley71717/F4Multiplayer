@@ -2095,6 +2095,7 @@ namespace Session
 			blastCasts.Clear();
 			Guarded(LEAVE, "WorldSync", [&] { WorldSync::OnSessionLeft(); });    // the last session's loot rule (bPerPlayerLoot) holds no more
 			Guarded(LEAVE, "WorkshopSync", [&] { WorkshopSync::OnSessionLeft(); });  // nothing asked of the last session's host is asked again (a link failure alone keeps it)
+			Guarded(LEAVE, "StoryShare", [&] { StoryShare::OnServerChanged(); });  // ... nor are the stages only that host's game runs
 			Guarded(LEAVE, "QuestSync", [&] { QuestSync::OnServerChanged(); });  // what was kept for the last session isn't the next one's
 			Guarded(LEAVE, "Spawns", [&] { Spawns::OnServerChanged(); });     // ... nor is the next session a rejoin of our encounter runs
 			worldOut.NewSession();         // ... nor what our world did while the link was down
