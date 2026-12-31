@@ -4967,6 +4967,7 @@ namespace WorkshopSync
 		constexpr REL::ID BUDGET_DRAWS{ 4797163 };
 		constexpr REL::ID BUDGET_MAX_TRIANGLES{ 4797248 };
 		constexpr REL::ID BUDGET_MAX_DRAWS{ 4797252 };
+		constexpr REL::ID BUDGET_SPENT{ 2194881 };  // float() (+37D6C0): the fuller of the two totals, 1 at most; workshop mode's menu builds nothing at 1
 		constexpr REL::ID MAKE_REFERENCE_STATIC{ 2195055 };    // Workshop::MakeReferenceStatic(TESObjectREFR&)
 		constexpr REL::ID SET_FURNITURE_USED{ 2195158 };       // Workshop::SetFurnitureUsed(TESObjectREFR&, bool)
 		constexpr REL::ID CHECK_SNAPPED_POWER{ 2195213 };      // Workshop::CheckSnappedPowerConnections(ContextData&, TESObjectREFR&, PlacementItemData&)
@@ -6733,7 +6734,7 @@ namespace WorkshopSync
 			if (logged++ < 16) {
 				REX::INFO("WorkshopSync: {:08X}, {}, linked to workbench {:08X} here too{}", a_ref.GetFormID(),
 					Protocol::IsRuntimeRef(a_ref.GetFormID()) ? "a piece built there that had lost its link" : "a piece the settlement came with", a_bench.GetFormID(),
-					BenchOf(a_ref) == &a_bench ? "" : " (the engine didn't take it)");
+					BenchOf(a_ref) == &a_bench ? "" : " (not written: the engine didn't take it, or a quest's alias answers for it)");
 			}
 		}
 
@@ -8467,6 +8468,9 @@ namespace WorkshopSync
 				switch (a_step) {
 				case SharedWorkshop::Step::kLink:
 					link(ref, true, &bench);
+					if (BenchOf(ref) != &bench) {
+						log += "(not taken)";  // issue 1458: tells a link that never took from one cut later
+					}
 					break;
 				case SharedWorkshop::Step::kBudget: {
 					BudgetScope totals{ bench };  // the bench's own totals (not another settlement's, nor 0 after a load), plus this piece
@@ -8822,8 +8826,16 @@ namespace WorkshopSync
 			static REL::Relocation<std::uint32_t*> draws{ BUDGET_DRAWS };
 			static REL::Relocation<std::uint32_t*> maxTriangles{ BUDGET_MAX_TRIANGLES };
 			static REL::Relocation<std::uint32_t*> maxDraws{ BUDGET_MAX_DRAWS };
+			static REL::Relocation<float (*)()>    spent{ BUDGET_SPENT };
 			BudgetScope scope{ a_bench };
-			return SharedWorkshop::BudgetFull(*triangles, *draws, *maxTriangles, *maxDraws);
+			if (!SharedWorkshop::BudgetFull(*triangles, *draws, *maxTriangles, *maxDraws)) {
+				return false;
+			}
+			// Full by the numbers: the game's own answer decides, so a host whose mod lifts the limit there lifts it for friends too.
+			const auto share = spent();
+			REX::INFO("WorkshopSync: the build budget at workbench {:08X} is full: triangles {} of {}, draws {} of {}; the game's own bar reads {:.2f}{}", a_bench.GetFormID(), *triangles,
+				*maxTriangles, *draws, *maxDraws, share, share < 1.0f ? ", so more may be built" : "");
+			return share >= 1.0f;
 		}
 
 		// A friend's scrap or store of a piece the settlement came with that is loose here: linked in the friend's game when they
