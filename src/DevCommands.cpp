@@ -2922,7 +2922,7 @@ namespace DevCommands
 				health = std::format(" hp={:.1f} permHp={:.1f} baseHp={:.1f} modPerm={:.1f} modTemp={:.1f} modDamage={:.1f} owner={} dead={}", owner.GetActorValue(info),
 					owner.GetPermanentActorValue(info), owner.GetBaseActorValue(info), owner.GetModifier(RE::ACTOR_VALUE_MODIFIER::kPermanent, info),
 					owner.GetModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, info), owner.GetModifier(RE::ACTOR_VALUE_MODIFIER::kDamage, info),
-					NpcSync::Owner(actor->GetFormID()), actor->IsDead(false));
+					NpcSync::Owner(NpcSync::SessionId(actor->GetFormID())), actor->IsDead(false));
 			}
 			return DescribeRef(ref) + std::format(" formFlags={:08X} extraFlags={:X}", ref->formFlags, Equipment::ExtraFlagsOf(ref)) + (actor ? " ghost=" + CopyWatch::GhostState(actor) : std::string{}) + health;
 		}
