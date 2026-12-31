@@ -940,6 +940,7 @@ namespace StorageView
 		kShort,        // a take the keeper's container held less of: what it lacked is given back
 		kSettleCut,    // the server could not put our moves right after a load: storage others keep stays closed to us until a later load
 		kPileFull,     // the one pile takes no more (the host's game is told too): stashes stay their players' own
+		kNoAccess,     // the container isn't theirs to use: its owner shut it to them, and the menu closes
 		kBuildShort,   // a build whose components another player used first, and we couldn't pay for: taken back, what it took returned
 		kCount,
 	};
@@ -1629,7 +1630,7 @@ namespace StorageView
 					}
 					HideGear(a_refusal.container);
 					engine.HideMenu();
-					Notify(Notice::kClosed);
+					Notify(a_refusal.reason == Protocol::StorageReason::kNoAccess ? Notice::kNoAccess : Notice::kClosed);
 				}
 				return;
 			}
