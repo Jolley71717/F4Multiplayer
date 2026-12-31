@@ -124,6 +124,11 @@ namespace LootSync
 		// game's Apply is there and then too; its TakeOutNow skips the workbench step, a copy is never one).
 		virtual void                   TakeOutNow(const Protocol::ContainerChange& a_change) { Apply(a_change); }
 
+		// ... of weapons or armor into our copy of a friend's storage, which our menu shows (StorageView::Client::ShowGear).
+		virtual void                   ShowGear(const Protocol::ContainerChange& a_change) { Apply(a_change); }
+		// How many of a kind of them there are the session's (StorageView::Client::Showing): the copy may hold some of our own.
+		virtual std::int64_t           GearShown(std::uint32_t, std::uint32_t) { return 0; }
+
 		// Shared storage (StorageView.h): who keeps the holder's true copy. Nobody, by default (no rule).
 		virtual StorageView::Keeper           Keeper(std::uint32_t) { return StorageView::Keeper::kNone; }
 		// While our menu is open on our copy of a friend's storage: the first numbered change its contents lack.
@@ -1252,6 +1257,11 @@ namespace LootSync
 
 		static std::int64_t CountOf(std::uint32_t a_holder, std::uint32_t a_item, World& a_world)
 		{
+			if (Protocol::IsGearNumber(a_item)) {
+				const auto gear = a_world.Gear(a_holder);
+				const auto it = gear ? gear->find(a_item) : decltype(gear->end()){};
+				return gear && it != gear->end() ? it->second : 0;
+			}
 			std::int64_t count = 0;
 			for (const auto& stack : a_world.Stacks(a_holder)) {
 				if (stack.item == a_item) {
@@ -1382,7 +1392,8 @@ namespace LootSync
 				// the inventory ahead of the roll, and the takes and the emptying behind it would then go into that, not the roll.
 				return Applied::kNotLoaded;
 			}
-			const auto before = CountOf(a_change.container, a_change.item, a_world);
+			const bool viewedGear = keeper == StorageView::Keeper::kFriend && Protocol::IsGearNumber(a_change.item);
+			const auto before = viewedGear ? a_world.GearShown(a_change.container, a_change.item) : CountOf(a_change.container, a_change.item, a_world);
 			// Our player moved the same item there in the same moment (our moves not yet back numbered: the session numbers them
 			// after this change): it goes in as the session orders it (ContainerLedger::FriendBeforeOurs), so the copies agree
 			// and nobody keeps what the other has too. Two players who take the last one at once: the first numbered has it.
@@ -1468,7 +1479,11 @@ namespace LootSync
 				++counts.fromAfar;
 			}
 			if (change.count != 0) {
-				a_world.Apply(change);
+				if (viewedGear) {
+					a_world.ShowGear(change);
+				} else {
+					a_world.Apply(change);
+				}
 				a_world.ItemWorked(a_change.container);
 				if (const auto held = (std::min)(before, -static_cast<std::int64_t>(change.count)); ownShare && held > 0) {
 					a_world.ChangePlayer(StorageView::PlayerChange{ change.item, held });

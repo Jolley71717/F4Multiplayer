@@ -709,6 +709,17 @@ namespace LootTest
 		// What our copy of a container holds of what the session shares (WorldSync::SharedIn).
 		std::map<std::uint32_t, std::int64_t> SharedIn(std::uint32_t a_holder) override { return LootSync::SharedIn(*this, a_holder); }
 
+		std::set<std::uint32_t> unmade;  // kinds of guns this game can't make
+
+		std::optional<std::map<std::uint32_t, std::int64_t>> GearIn(std::uint32_t a_holder) override { return Gear(a_holder); }
+		bool CanMake(std::uint32_t a_item) override { return !unmade.contains(a_item); }
+		void ShowGear(const Protocol::ContainerChange& a_change) override
+		{
+			storage.ShowGear(a_change);
+			++applied;
+		}
+		std::int64_t GearShown(std::uint32_t a_holder, std::uint32_t a_item) override { return storage.Showing(a_holder, a_item); }
+
 		std::set<std::uint32_t> Aliased(std::uint32_t a_holder) override { return LootSync::Aliased(*this, a_holder); }
 
 		bool PaysFromStash(std::uint32_t a_holder) override
@@ -725,7 +736,7 @@ namespace LootTest
 
 		std::int64_t ChangeCopy(std::uint32_t a_container, std::uint32_t a_item, std::int64_t a_count) override
 		{
-			return Change(holders[a_container][a_item], a_count);
+			return a_count > 0 && unmade.contains(a_item) ? 0 : Change(holders[a_container][a_item], a_count);
 		}
 
 		std::int64_t ChangePlayer(const StorageView::PlayerChange& a_change) override

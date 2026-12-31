@@ -228,3 +228,188 @@ TEST("gear in play: a quest's gun isn't counted, and one there is no number for 
 	CHECK(wire.Count({ stack(1), stack(9999, true) }));
 	CHECK(!wire.Count({ stack(1), stack(9999) }));
 }
+
+// ---- a friend's view ---------------------------------------------------------------------------------------------------
+
+namespace
+{
+	constexpr std::uint32_t GUN = 1;  // (a mod number for Gun)
+
+	// The host's game and a friend's, both the plugin's own code.
+	struct Both
+	{
+		Fixture f;
+		Game    host{ HOST_PEER, HOST_ID };
+		Game    guest{ FRIEND_PEER, FRIEND_ID };
+
+		Both() :
+			f(GearTest::Options(true))
+		{
+			f.fake->SetLocal(HOST_PEER);
+			host.host = true;
+			Ready(host, true);
+			Ready(guest, true);
+			(void)guest.Number(Gun(77));  // the two games' numbers aren't the same
+		}
+
+		void Start()
+		{
+			host.Join(f, "Host");
+			host.Receive(f);
+			guest.Join(f, "Friend");
+			Settle();
+		}
+
+		void Settle()
+		{
+			for (int i = 0; i < 4; ++i) {
+				guest.Receive(f);
+				host.Receive(f);
+			}
+			guest.Receive(f);
+		}
+
+		void Open()
+		{
+			f.Advance(std::chrono::seconds{ 2 });
+			guest.OpenMenu(f, CHEST);
+			Settle();
+		}
+
+		void Close()
+		{
+			guest.CloseMenu(f);
+			Settle();
+		}
+
+		static std::int64_t In(Game& a_game, const GearEntry& a_gun) { return a_game.In(CHEST, a_game.Number(a_gun)); }
+
+		// Of a class in every world: the host's chest and pockets, the friend's pockets, and with no view open the friend's own chest.
+		std::int64_t All(const GearEntry& a_gun)
+		{
+			return In(host, a_gun) + host.Carried(host.Number(a_gun)) + guest.Carried(guest.Number(a_gun)) + (guest.storage.State().Viewing() ? 0 : In(guest, a_gun));
+		}
+	};
+}
+
+TEST("gear in play: a friend sees the host's guns while the menu is open, and none of them stays")
+{
+	Both s;
+	s.host.holders[CHEST] = { { AMMO, 40 }, { s.host.Number(Gun(GUN)), 2 }, { s.host.Number(Legendary()), 1 } };
+	s.Start();
+	s.Open();
+	CHECK(Both::In(s.guest, Gun(GUN)) == 2);
+	CHECK(Both::In(s.guest, Legendary()) == 1);
+	CHECK(s.guest.In(CHEST, AMMO) == 40);
+	s.Close();
+	CHECK(Both::In(s.guest, Gun(GUN)) == 0);
+	CHECK(Both::In(s.guest, Legendary()) == 0);
+	CHECK(s.All(Gun(GUN)) == 2);
+	CHECK(s.All(Legendary()) == 1);
+}
+
+TEST("gear in play: a gun nobody could tell stays in the friend's copy when the menu closes and when the contents come again")
+{
+	Both s;
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 2 } };
+	s.Start();
+	s.Open();
+	// Of a kind the session has there too, and of one it hasn't.
+	s.guest.holders[CHEST][s.guest.Number(Gun(GUN))] += 1;
+	s.guest.holders[CHEST][s.guest.Number(Legendary())] += 1;
+	s.guest.storage.CopyShort(CHEST);  // (asks for the contents)
+	s.f.Advance(std::chrono::seconds{ 2 });
+	s.guest.Frame(s.f);
+	s.Settle();
+	CHECK(Both::In(s.guest, Gun(GUN)) == 3);
+	CHECK(Both::In(s.guest, Legendary()) == 1);
+	s.Close();
+	CHECK(Both::In(s.guest, Gun(GUN)) == 1);
+	CHECK(Both::In(s.guest, Legendary()) == 1);
+}
+
+TEST("gear in play: a view the server closes leaves a gun nobody could tell where it is")
+{
+	Both s;
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 2 } };
+	s.Start();
+	s.Open();
+	s.guest.holders[CHEST][s.guest.Number(Gun(GUN))] += 1;
+	s.guest.storage.OnRefused({ .container = CHEST, .reason = Protocol::StorageReason::kClosed });
+	CHECK(Both::In(s.guest, Gun(GUN)) == 1);
+	s.Close();
+	CHECK(Both::In(s.guest, Gun(GUN)) == 1);
+}
+
+TEST("gear in play: what a friend's game can't make isn't shown, and their own of that kind is left alone")
+{
+	Both s;
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 1 }, { s.host.Number(Legendary()), 1 } };
+	const auto odd = s.guest.Number(Legendary());
+	s.guest.unmade.insert(odd);
+	s.guest.holders[CHEST] = { { odd, 1 } };
+	s.guest.related = true;  // (their own things stay their own)
+	s.Start();
+	s.Open();
+	CHECK(Both::In(s.guest, Gun(GUN)) == 1);
+	CHECK(s.guest.In(CHEST, odd) == 1);  // theirs
+	// Another player takes the session's one.
+	s.guest.storage.ShowGear({ CHEST, odd, -1 });
+	CHECK(s.guest.In(CHEST, odd) == 1);
+	s.Close();
+	CHECK(s.guest.In(CHEST, odd) == 1);
+	CHECK(s.All(Legendary()) == 2);
+}
+
+TEST("gear in play: a friend's own guns are out of the way while the true copy shows, and back after it")
+{
+	Both s;
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 2 } };
+	s.guest.holders[CHEST] = { { s.guest.Number(Gun(GUN)), 1 }, { s.guest.Number(Legendary()), 1 } };
+	s.guest.related = true;
+	s.Start();
+	s.Open();
+	CHECK(Both::In(s.guest, Gun(GUN)) == 2);
+	CHECK(Both::In(s.guest, Legendary()) == 0);
+	s.Close();
+	CHECK(Both::In(s.guest, Gun(GUN)) == 1);
+	CHECK(Both::In(s.guest, Legendary()) == 1);
+}
+
+TEST("gear in play: their own guns wait when the container can't take them back at once")
+{
+	Both s;
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 1 } };
+	const auto own = s.guest.Number(Legendary());
+	s.guest.holders[CHEST] = { { own, 1 } };
+	s.guest.related = true;
+	s.Start();
+	s.Open();
+	s.guest.unloaded.insert(CHEST);
+	s.Close();
+	CHECK(s.guest.In(CHEST, own) == 0);
+	s.guest.unloaded.clear();
+	s.guest.Frame(s.f);
+	CHECK(s.guest.In(CHEST, own) == 1);
+}
+
+TEST("gear in play: a friend's own guns go into the pile once, with their mods, name and condition")
+{
+	Both s;
+	s.host.holders[CHEST] = { { s.host.Number(Gun(GUN)), 2 } };
+	s.guest.holders[CHEST] = { { s.guest.Number(Gun(GUN)), 1 }, { s.guest.Number(Legendary()), 1 } };
+	s.Start();
+	s.Open();
+	CHECK(Both::In(s.guest, Gun(GUN)) == 3);
+	CHECK(Both::In(s.guest, Legendary()) == 1);
+	CHECK(Both::In(s.host, Gun(GUN)) == 3);
+	CHECK(Both::In(s.host, Legendary()) == 1);
+	s.Close();
+	CHECK(s.All(Gun(GUN)) == 3);
+	CHECK(s.All(Legendary()) == 1);
+	s.Open();
+	CHECK(Both::In(s.guest, Gun(GUN)) == 3);
+	s.Close();
+	CHECK(s.All(Gun(GUN)) == 3);
+	CHECK(s.All(Legendary()) == 1);
+}

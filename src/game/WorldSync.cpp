@@ -2583,6 +2583,8 @@ namespace WorldSync
 			bool PlayerHere() override { return Storage::PlayerHere(); }
 
 			void CopyMoved(const Protocol::ContainerChange& a_change, bool a_ours) override { Storage::CopyMoved(a_change, a_ours); }
+			void ShowGear(const Protocol::ContainerChange& a_change) override { Storage::ShowGear(a_change); }
+			std::int64_t GearShown(std::uint32_t a_holder, std::uint32_t a_item) override { return Storage::GearShown(a_holder, a_item); }
 
 			std::optional<std::int64_t> PutThere(std::uint32_t a_holder, std::uint32_t a_item) override { return Storage::PutThere(a_holder, a_item); }
 
@@ -4676,6 +4678,11 @@ namespace WorldSync
 	std::map<std::uint32_t, std::int64_t> SharedIn(std::uint32_t a_container)
 	{
 		return LootSync::SharedIn(engine, a_container);
+	}
+
+	std::optional<std::map<std::uint32_t, std::int64_t>> GearIn(std::uint32_t a_container)
+	{
+		return engine.Gear(a_container);
 	}
 
 	std::set<std::uint32_t> AliasedIn(std::uint32_t a_container)

@@ -56,6 +56,30 @@ namespace GearStacks
 		return a_stacks;
 	}
 
+	// How many of a_entry's class a_stacks hold that the session may have.
+	[[nodiscard]] inline std::int64_t CountOf(const std::vector<Stack>& a_stacks, const Entry& a_entry)
+	{
+		std::int64_t count = 0;
+		const auto   wanted = GearTable::KeyOf(a_entry);
+		for (const auto& stack : a_stacks) {
+			count += stack.count > 0 && Shareable(stack) && GearTable::KeyOf(EntryOf(stack)) == wanted ? stack.count : 0;
+		}
+		return count;
+	}
+
+	// What our game makes one of a_entry from.
+	[[nodiscard]] inline Protocol::DroppedItem ItemOf(const Entry& a_entry)
+	{
+		Protocol::DroppedItem item;
+		item.base = a_entry.base;
+		item.count = 1;
+		item.templateIndex = a_entry.templateIndex;
+		item.mods = a_entry.mods;
+		item.health = a_entry.percent < 0 ? -1.0f : static_cast<float>(a_entry.percent) / 100.0f;
+		item.name = a_entry.name;
+		return item;
+	}
+
 	// ---- which gun moved -----------------------------------------------------------------------------------
 
 	// How many more (> 0) or fewer (< 0) a holder has of one class.

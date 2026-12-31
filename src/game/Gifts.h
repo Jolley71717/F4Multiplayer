@@ -28,6 +28,9 @@ namespace Gifts
 	// inventory to read, or which are copies can't be told yet.
 	[[nodiscard]] std::optional<std::vector<GiftBook::Stack>> OwnStacks(std::uint32_t a_holder);
 
+	// Main thread: all of a_holder's stacks of a base (0: every base) in the engine's order, copies of gifts too.
+	[[nodiscard]] std::optional<std::vector<GiftBook::Stack>> AllStacks(std::uint32_t a_holder, std::uint32_t a_base);
+
 	// ---- the session (Session.cpp) ------------------------------------------------------------------------
 
 	// We were welcomed as a_playerId in a_sessionId; a_rule: the host's bContainerGifts.

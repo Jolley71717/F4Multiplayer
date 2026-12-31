@@ -52,8 +52,8 @@
 // builder's chest and in every friend's copy of it, wherever the piece is moved; when the piece goes for everyone (scrapped,
 // or lost from its builder's world) the server lays its gifts loose where it stood, and the same drop is Drops' from then on.
 //
-// Only weapons and armor: shared storage and the container loot never share them (LootScope's kWeaponArmor), so a gift
-// never meets their copies. Items of one class (base, mods, name, condition to the percent) are the same thing: a copy
+// Only weapons and armor: the container loot never shares them (LootScope's kWeaponArmor), and where shared storage does, a put is no
+// gift (HolderFacts::pileGear), and a listing leaves out our copies of gifts (CopiesAmong). Items of one class (base, mods, name, condition to the percent) are the same thing: a copy
 // and our player's own of that class are told apart by count alone. Kept free of the game so it can be tested; Gifts.cpp
 // is its engine.
 namespace GiftBook

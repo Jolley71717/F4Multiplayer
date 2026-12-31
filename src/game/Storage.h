@@ -93,6 +93,10 @@ namespace Storage
 
 	// The numbers weapons and armor have in our game, for its messages (Session) and for what counts them. The main thread.
 	[[nodiscard]] GearWire::Wire& Gear();
+	// Main thread: another player's change of weapons or armor in our copy of a friend's storage, which our menu shows, and how many of
+	// a kind there are the session's (StorageView::Client).
+	void                       ShowGear(const Protocol::ContainerChange& a_change);
+	[[nodiscard]] std::int64_t GearShown(std::uint32_t a_container, std::uint32_t a_item);
 	// One of our messages has a weapon or armor there is no number for, and doesn't go: said once for each container.
 	void GearUnsent(std::span<const std::uint8_t> a_packet);
 

@@ -728,6 +728,11 @@ namespace Gifts
 		return applying;
 	}
 
+	std::optional<std::vector<GiftBook::Stack>> AllStacks(std::uint32_t a_holder, std::uint32_t a_base)
+	{
+		return engine.Stacks(a_holder, a_base);
+	}
+
 	std::optional<std::vector<GiftBook::Stack>> OwnStacks(std::uint32_t a_holder)
 	{
 		auto       stacks = engine.Stacks(a_holder, 0);
