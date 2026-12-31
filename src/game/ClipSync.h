@@ -56,13 +56,14 @@ namespace ClipSync
 	}
 
 	// The time to give a_clip instead of the engine's matching it to a_leader, when that would never end; none: the engine may.
-	// The conditions are the engine's own, in its order (+14B9D00).
+	// The conditions are the engine's own, in its order (+14B9D00). A time that isn't a number counts as below 0 there (an
+	// unordered comiss sets the carry), so it goes round the second loop for ever and never into the first.
 	[[nodiscard]] inline std::optional<float> Stuck(const Info& a_clip, const Info& a_leader)
 	{
 		if ((a_clip.startPoint == OPEN && a_clip.endPoint == OPEN) || !a_clip.loops) {
 			return std::nullopt;
 		}
-		if (a_leader.end < a_leader.time || a_leader.time < a_leader.start) {
+		if (a_leader.end < a_leader.time || !(a_leader.time >= a_leader.start)) {
 			return std::nullopt;  // the leader's time is found between its points instead: no loop there
 		}
 		if (a_leader.endPoint == OPEN) {
@@ -72,7 +73,7 @@ namespace ClipSync
 			}
 		} else if (a_leader.startPoint == OPEN) {
 			const auto time = a_clip.end - (a_leader.end - a_leader.time);
-			if (time < 0.0f && !Ends(-time, a_clip.length)) {
+			if (!(time >= 0.0f) && !Ends(-time, a_clip.length)) {
 				return 0.0f;
 			}
 		}
