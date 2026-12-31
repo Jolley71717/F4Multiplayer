@@ -239,6 +239,7 @@ namespace ServerParts
 		SettlerRoster::Book                                   settlerRoster;  // the settlers of the host's settlements, as its game said (protocol 76; not saved: its game says again)
 		TakenPieces::Book                                     takenPieces;    // the pieces there that have a settler (0.43.0; the same)
 		SettlerJobs::Book                                     settlerJobs;    // the settlers there, loaded or not, and their jobs (the same)
+		SettlementRunners::Book                               settlementRunners;  // whose game runs each settlement (not saved: each game says again what its player owns)
 		SettlerTransfers::Heard                               hostSettlements;  // the host's settlements and Local Leader rank, as its game said (the same)
 		RadioBook::PipBoys                                    pipBoys;        // whose Pip-Boy radio is on, and where (not saved)
 		RadioBook::Tapes                                      tapes;          // who plays a holotape, and what of it (not saved)
@@ -830,6 +831,9 @@ namespace ServerParts
 		void handleSettlerJobs(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleTakenPieces(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleHostSettlements(Player& a_player, std::span<const std::uint8_t> a_data);
+		void handleOwnSettlements(Player& a_player, std::span<const std::uint8_t> a_data);
+		void decideRunners();
+		void takeOutPieces(std::uint32_t a_player, std::uint32_t a_bench);
 		void handleBuiltStates(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleBuiltAnims(Player& a_player, std::span<const std::uint8_t> a_data);
 		void handleSetBuilders(Player& a_player, std::span<const std::uint8_t> a_data);

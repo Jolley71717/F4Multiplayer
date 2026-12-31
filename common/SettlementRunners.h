@@ -1,0 +1,268 @@
+#pragma once
+
+#include "Protocol.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <set>
+#include <utility>
+#include <vector>
+
+// Whose game runs each settlement: the one whose pieces everybody sees there (docs/DESIGN.md, "A friend's settlement").
+//
+// The host's settlements are the host's, as ever. One the host doesn't own and a friend does is run by that friend: their
+// game shares what they built there before the session, and any other player who owns it too has their own put away. Every
+// game tells which workbenches its player owns (Protocol::OwnSettlements), the server alone decides (Book), and tells
+// everyone the settlements a friend runs (Protocol::SettlementRunners; Table). No game guesses.
+//
+// - The host runs what it owns. Among friends, the one who runs it goes on; else the one who told of settlements first.
+// - A settlement nobody runs yet gets its runner at once. One somebody runs changes only while no player stands there: the
+//   pieces would go from under them. So a host who becomes the owner with a friend's settlement around them stays a guest there
+//   until everyone has left it.
+// - A runner who left the session, or lost the settlement, stays named until somebody else is to run it: their pieces stand.
+// - With a host's game expected (not a dedicated server), nothing is decided before it has said what its player owns, or
+//   while it is away: a friend would be given what is the host's.
+//
+// Kept free of the game and the network so it can be tested: tests/SettlementRunnersTests.cpp.
+namespace SettlementRunners
+{
+	inline constexpr std::size_t MAX_BENCHES = Protocol::MAX_SETTLEMENT_RUNNERS;
+
+	// How far from its workbench a player still stands at the settlement (units), in the same interior cell or worldspace: as
+	// far as a build there is taken from (RemoteEdits::EDITOR_REACH).
+	inline constexpr float REACH = 16384.0f;
+
+	// A settlement's runner changed: from another player (0: nobody ran it).
+	struct Change
+	{
+		std::uint32_t bench = 0;
+		std::uint32_t from = 0;
+		std::uint32_t to = 0;
+
+		bool operator==(const Change&) const = default;
+	};
+
+	// The server's.
+	class Book
+	{
+	public:
+		// Every settlement the player owns now, in place of what they told before.
+		void Report(std::uint32_t a_player, const std::vector<Protocol::OwnSettlement>& a_owned)
+		{
+			auto [it, fresh] = owners.try_emplace(a_player);
+			if (fresh) {
+				it->second.order = ++orders;
+			}
+			it->second.benches.clear();
+			for (const auto& one : a_owned) {
+				it->second.benches.insert(one.bench);
+				if (const auto run = runners.find(one.bench); run != runners.end()) {
+					run->second.at = one;
+				}
+				places[one.bench] = one;
+			}
+			Trim();
+		}
+
+		void Left(std::uint32_t a_player)
+		{
+			owners.erase(a_player);
+			Trim();
+		}
+
+		[[nodiscard]] bool Heard(std::uint32_t a_player) const { return owners.contains(a_player); }
+
+		// Who runs what from now on. a_hosted: this session has a host's game (a dedicated server has none); a_host: its player
+		// while it is in the session (0: not now). a_stands: whether any player is at the place (or may be). What changed.
+		template <class Stands>
+		std::vector<Change> Decide(bool a_hosted, std::uint32_t a_host, Stands&& a_stands)
+		{
+			std::vector<Change> out;
+			if (a_hosted && (a_host == 0 || !Heard(a_host))) {
+				return out;
+			}
+			host = a_host;
+			for (const auto& [bench, at] : places) {
+				const auto run = runners.find(bench);
+				const auto now = run != runners.end() ? run->second.player : 0;
+				const auto next = Next(bench, now);
+				if (next == now || next == 0) {
+					continue;
+				}
+				if (now == 0 ? runners.size() >= MAX_BENCHES : a_stands(at)) {
+					continue;
+				}
+				runners[bench] = { next, at };
+				out.push_back({ bench, now, next });
+			}
+			return out;
+		}
+
+		[[nodiscard]] std::uint32_t Of(std::uint32_t a_bench) const
+		{
+			const auto it = runners.find(a_bench);
+			return it != runners.end() ? it->second.player : 0;
+		}
+
+		// What everyone is told: the settlements run by anyone but the host.
+		[[nodiscard]] Protocol::SettlementRunners Message() const
+		{
+			Protocol::SettlementRunners out;
+			for (const auto& [bench, run] : runners) {
+				if (run.player != host) {
+					out.runners.push_back({ bench, run.player });
+				}
+			}
+			return out;
+		}
+
+	private:
+		struct Owner
+		{
+			std::uint64_t           order = 0;  // who told first
+			std::set<std::uint32_t> benches;
+		};
+		struct Run
+		{
+			std::uint32_t           player = 0;
+			Protocol::OwnSettlement at;
+		};
+
+		// Who is to run it: 0 for "as it is".
+		[[nodiscard]] std::uint32_t Next(std::uint32_t a_bench, std::uint32_t a_now) const
+		{
+			const auto owns = [&](std::uint32_t a_player) {
+				const auto it = owners.find(a_player);
+				return it != owners.end() && it->second.benches.contains(a_bench);
+			};
+			if (host != 0 && owns(host)) {
+				return host;
+			}
+			if (a_now != 0 && owns(a_now)) {
+				return a_now;
+			}
+			std::uint32_t first = 0;
+			std::uint64_t order = 0;
+			for (const auto& [player, owner] : owners) {
+				if (owner.benches.contains(a_bench) && (first == 0 || owner.order < order)) {
+					first = player;
+					order = owner.order;
+				}
+			}
+			return first;
+		}
+
+		// A place nobody owns any more needs no looking at.
+		void Trim()
+		{
+			std::erase_if(places, [&](const auto& a_entry) {
+				return std::ranges::none_of(owners, [&](const auto& a_owner) { return a_owner.second.benches.contains(a_entry.first); });
+			});
+		}
+
+		std::map<std::uint32_t, Owner>                   owners;  // by player
+		std::map<std::uint32_t, Protocol::OwnSettlement> places;  // where each owned settlement's workbench stands
+		std::map<std::uint32_t, Run>                     runners;
+		std::uint64_t                                    orders = 0;
+		std::uint32_t                                    host = 0;  // the host's player, once it was in the session
+	};
+
+	// Every game's: the settlements friends run, as the server said.
+	class Table
+	{
+	public:
+		// The workbenches whose runner is another now.
+		std::vector<std::uint32_t> Take(const Protocol::SettlementRunners& a_msg)
+		{
+			std::map<std::uint32_t, std::uint32_t> now;
+			for (const auto& one : a_msg.runners) {
+				now[one.bench] = one.player;
+			}
+			std::vector<std::uint32_t> changed;
+			for (const auto& [bench, player] : now) {
+				if (Of(bench) != player) {
+					changed.push_back(bench);
+				}
+			}
+			for (const auto& [bench, player] : runners) {
+				if (!now.contains(bench)) {
+					changed.push_back(bench);
+				}
+			}
+			runners = std::move(now);
+			std::ranges::sort(changed);
+			return changed;
+		}
+
+		// Whose game runs it: 0 for none but the host's, if anybody's.
+		[[nodiscard]] std::uint32_t Of(std::uint32_t a_bench) const
+		{
+			const auto it = runners.find(a_bench);
+			return it != runners.end() ? it->second : 0;
+		}
+
+		[[nodiscard]] bool RunsAny(std::uint32_t a_player) const
+		{
+			return a_player != 0 && std::ranges::any_of(runners, [&](const auto& a_entry) { return a_entry.second == a_player; });
+		}
+
+		// The settlements that a friend other than the player runs, ascending.
+		[[nodiscard]] std::vector<std::uint32_t> OfOthers(std::uint32_t a_player) const
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto& [bench, player] : runners) {
+				if (player != a_player) {
+					out.push_back(bench);
+				}
+			}
+			return out;
+		}
+
+		void                      Clear() { runners.clear(); }
+		[[nodiscard]] std::size_t Size() const { return runners.size(); }
+
+	private:
+		std::map<std::uint32_t, std::uint32_t> runners;
+	};
+
+	// Whether our game tells the others of what our player built at a workbench before the session. a_runner: who runs it by the
+	// server's table (0: no friend does); a_generally: whether our game tells of such pieces at all (BuiltWalk::Shares).
+	[[nodiscard]] constexpr bool SharesOlder(std::uint32_t a_runner, std::uint32_t a_us, bool a_generally)
+	{
+		return a_runner != 0 ? a_runner == a_us : a_generally;
+	}
+
+	// A game's: what it told, so only a change is told, and once after each welcome and load even if its player owns none (the
+	// server waits for the host's word).
+	class Reporter
+	{
+	public:
+		[[nodiscard]] std::optional<Protocol::OwnSettlements> Round(std::vector<Protocol::OwnSettlement> a_owned)
+		{
+			std::erase_if(a_owned, [](const auto& a_one) { return !a_one.Valid(); });
+			std::ranges::sort(a_owned, {}, &Protocol::OwnSettlement::bench);
+			const auto twice = std::ranges::unique(a_owned, {}, &Protocol::OwnSettlement::bench);
+			a_owned.erase(twice.begin(), twice.end());
+			if (a_owned.size() > Protocol::MAX_HOST_SETTLEMENTS) {
+				a_owned.resize(Protocol::MAX_HOST_SETTLEMENTS);
+			}
+			// (Where a workbench stands is the plugins': only which are owned makes it news.)
+			if (sent && std::ranges::equal(*sent, a_owned, {}, {}, &Protocol::OwnSettlement::bench)) {
+				return std::nullopt;
+			}
+			sent.emplace();
+			for (const auto& one : a_owned) {
+				sent->push_back(one.bench);
+			}
+			return Protocol::OwnSettlements{ std::move(a_owned) };
+		}
+
+		void Forget() { sent.reset(); }
+
+	private:
+		std::optional<std::vector<std::uint32_t>> sent;
+	};
+}

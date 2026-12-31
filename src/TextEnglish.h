@@ -347,7 +347,7 @@ namespace Text
 		{ "quest.hostile_companion_unnamed", "{player}'s choice turns a faction on you: {companion} leaves you, as the game's kick-out has it" },
 		{ "quest.a_companion", "your companion" },
 		{ "workshop.rescued", "What you kept in a friend's container is in your inventory" },
-		{ "workshop.putaway", "Your own pieces that the host's settlement already shows are hidden for this session. They come back when it ends." },
+		{ "workshop.putaway", "Your own pieces that this settlement already shows for everyone are hidden for this session. They come back when it ends." },
 		{ "workshop.shared.built", "Built as the host's piece: on their grid, in their settlement" },
 		// Said once at a settlement: a friend builds there while the host is somewhere else.
 		{ "workshop.shared.waits", "The host isn't here: it becomes the host's piece once they come near. Until then it stays yours" },

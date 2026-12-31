@@ -209,6 +209,29 @@ public:
 		return scrap;
 	}
 
+	// Every piece the player built at a workbench is out of the session (another player's settlement stands there from now on:
+	// SettlementRunners): the scraps to pass on to the others. The player's world still has them, so none is kept as lost either:
+	// nothing of theirs there is asked for or comes back until their game tells of it anew.
+	std::vector<Protocol::WorkshopItem> TakeOut(std::uint32_t a_player, std::uint32_t a_bench)
+	{
+		const auto theirs = [&](const Key& a_key, const Protocol::WorkshopItem& a_item) {
+			return PlayerOf(a_key.first) == a_player && a_item.workshop == a_bench && !Protocol::IsShareableRef(a_key.second);
+		};
+		std::vector<Protocol::WorkshopItem> out;
+		for (auto it = built.begin(); it != built.end();) {
+			if (!theirs(it->first, it->second)) {
+				++it;
+				continue;
+			}
+			out.push_back(it->second);
+			out.back().op = Protocol::WorkshopOp::kScrapped;
+			out.back().character = 0;
+			it = built.erase(it);
+		}
+		std::erase_if(lost, [&](const auto& a_entry) { return theirs(a_entry.first, a_entry.second.item); });
+		return out;
+	}
+
 	// The player's game says whose world it plays now (a_character), for the pieces it reported before saying so
 	// (a_refs: since its welcome or its load): theirs, unless a report since said otherwise.
 	void Tag(std::uint32_t a_player, const std::vector<std::uint32_t>& a_refs, std::uint64_t a_character)
