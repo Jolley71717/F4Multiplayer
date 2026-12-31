@@ -10412,6 +10412,22 @@ the follow.
   that is to go gives its spot up (`PutAway::Yields`). One with power (wires, a grid, or a need of it) stays: the engine's
   Disable leaves its links and its grid as they are, and nobody has seen what becomes of the wire.
 
+**They still count in the friend's own world.** The workbench's recount (`RecalculateResources`, +386240) sets every figure to 0, then
+counts the workbench's linked references through one call (+3A71D0, ID 2195260), which skips a disabled one. So the friend's own
+world had a population of 0 there. With the friend's own beacon on, `WorkshopScript.DailyUpdateAttractNewSettlers` found room for
+another settler every game day (under 5, with a bonus to its chance); each was put away as it came, the figure never rose, and the
+cap of 10 and the charisma never held. Alone again, all of them stood, for good. Read in the code and the scripts, not reproduced.
+`CountLinkedHook` lets the game count first, then adds each of ours put away there as the game adds one (`PutAwayCount.h`):
+- only one whose disable is ours, still linked there, and disabled both before and after the game's own count, so that none counts
+  twice when our disable lands, or a save clears the flag, on another thread meanwhile. A turret counts too: it is that world's defense;
+- no flag is touched, and the pieces, which are only hidden, are counted by the game as ever;
+- it may run on a script's thread: it takes the references out of the book under the book's lock and lets go of it before it calls
+  the game;
+- 2 s after any is put away or let go the workbench is recounted, if its cell is attached (the game's recount of a settlement that
+  isn't loaded comes to 0). A figure that was wrong already is right from then on. Settlers gained before stay: they are the friend's.
+Without the hook none is put away (`InstallCountAway`; a warning in the log): two sets of settlers in the session do no lasting harm.
+`wsputaway` has `settlersCounted` (times one was added) and `settlersRecounted`.
+
 **What a disable takes with it.** `TESObjectREFR::Disable` (+515FC0, ID 2201151; read in 1.11.240, not run) deletes every
 item on the reference's dropped-item list (extra 0x39), so a settler of the friend's that had dropped its weapon lost it from
 the friend's own world for good. It switches the reference's enable-state children (extra 0x37) too. One with either is never put
@@ -10430,7 +10446,7 @@ Not watched: the debug console's `DisableAllActors` (a disable of ours it repeat
 A plugin that binds Disable anew between two of the 10 s checks has its calls unwatched until the check sees it. A temporary settler of the friend's own stands (above), and so does one its quest has let go of (the Castle's Defenders after the
 siege, should its aliases clear). Coming back to a settlement, one let go as its cell detached is put away again at the next
 look (up to half a second standing). The friend's own world's count of that settlement (its Pip-Boy list, its own daily update)
-still counts its own settlers; the workshop bar shows the host's figures. A copy of the host's runtime settler stands only
+counts its own settlers through a hook (next); the workshop bar shows the host's figures. A copy of the host's runtime settler stands only
 while the host's game has it loaded (the spawn rule). The Disable slot, its queue, the pre-detach event coming before every
 unload, the disabled flag cleared and set around a save, and the Defenders made at the friend's own 10 being persistent, linked
 and commandable as the host's are, are read from the disassembly, the scripts and the engine's data, not seen; the friend's own
@@ -10467,6 +10483,8 @@ the VM's `settlersReady=true`):
    host's copy. The VM saves, leaves and loads that save alone: the robot stands and can be talked to and sent to a job, the turret
    stands and shoots. The settlement's defense in the VM's own world is the same before the session and after that load.
 7. A recruit of the VM's that dropped its weapon before the session: `settlersDropped=1`, it stands, and the weapon still lies there.
+8. The VM's figures at Sanctuary's workbench (`wsres av 000250FE`, and the population by the console's `getav`), alone before the join, in the
+   session after a recount, and alone again after leaving: the same three times, with `settlersCounted` above 0 in the session.
 
 ### Supply lines and moves for the host's settlers: requests too (src/game/SettlerTransfers.h, WorkshopSync.cpp)
 

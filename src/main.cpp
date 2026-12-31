@@ -1161,9 +1161,9 @@ F4SE_PLUGIN_LOAD(const F4SE::LoadInterface* a_f4se)
 	}
 	// Before F4SE::Init opens (and empties) the log: the last launches' logs are kept.
 	const auto notKept = Log::RotateBeforeInit(a_f4se->GetSaveFolderName());
-	// 1452 of 2048 bytes used: ninety-four 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
+	// 1466 of 2048 bytes used: ninety-five 14-byte call stubs, one per distinct hook (REL::Trampoline shares a stub between
 	// calls to the same hook) (WorkshopSync::InstallNumbers' thirteen, one for each figure the
-	// workshop bar asks for; WorkshopSync::InstallSettlers' four (the give-command and InstallTransfers' three);
+	// workshop bar asks for; WorkshopSync::InstallSettlers' five (the give-command, InstallCountAway's one and InstallTransfers' three);
 	// WorkshopSync::InstallTaken's one (the workshop card's question of an owner) and InstallJobs' one (of a settler's job);
 	// WorkshopSync::InstallBenchUse's two (the activate event and the workshop key's search);
 	// WorkshopSync::InstallBenchDoor's call and jump share one (workshop mode's start);
