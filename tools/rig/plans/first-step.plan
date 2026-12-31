@@ -5,9 +5,10 @@
 # HAPPENED Each stage is asked for in the host's game before the step goes on, and the friend's game must agree with it.
 # ELSE     The run's places are picked by the game. The plan is written for Tenpines Bluff and the Corvega plant, and stops if it gets others.
 # SET-UP   By command: Sanctuary's quest at the point where the settlers have arrived (0005DEE4 stages 1 and 100, as Concord's end sets
-#          them), Preston beside the host, a rifle for each player, god mode. The rest is walked, travelled, shot and answered with the pad.
+#          them), Preston beside the host, a rifle for each player, god mode, and Tenpines Bluff and the Corvega plant as places both
+#          players have been to before (the quest marks them, but the game travels only to a place its player has found). The rest is walked, travelled, shot and answered with the pad.
 # SKIPPED  Four stretches, all by the Pip-Boy's map: Sanctuary to Tenpines Bluff, on to the plant, back to Tenpines Bluff, back to
-#          Sanctuary. All were put on the map by the quest or by having been there. Nothing of the story happens on the way.
+#          Sanctuary. The first two rest on the set-up. Nothing of the story happens on the way.
 # The friend stands off while the host talks to the settlers: they speak to whoever comes first.
 title  The First Step, from the offer to the thanks, in two games
 cell   SanctuaryExt
@@ -33,6 +34,10 @@ dc host console setstage 0005DEE4 100
 wait 2
 dc host console 0001A4D7.moveto player
 wait 8
+dc host console 0009B1B1.addtomap 1 -- set-up: Tenpines Bluff and the plant were found before
+dc host console 00024F92.addtomap 1
+dc vm console 0009B1B1.addtomap 1
+dc vm console 00024F92.addtomap 1
 
 step offer
 walkto host 0001A4D7 0.8 110 30
@@ -52,6 +57,7 @@ dc vm console player.equipitem DF42E
 wait 5
 
 step plea
+need host 'stages 0011B36E' 'stage=50 ' -- the quest is given
 run maptravel.sh host 0009B1B1 Tenpines
 expect exit 0 -- the host is at Tenpines Bluff
 run maptravel.sh vm 0009B1B1 Tenpines
@@ -66,12 +72,13 @@ need host 'stages 0011B36E' 'done\([0-9]+\)=.*100' -- taken on
 agree 0011B36E 40 -- in both games
 
 step raiders
+need host 'stages 0011B36E' 'done\([0-9]+\)=.*100' -- the settlers have asked
 run maptravel.sh host 00024F92 Corvega
 expect exit 0 -- the host is at the plant
 run maptravel.sh vm 00024F92 Corvega
 expect exit 0 -- and so is the friend
-travelto host 00057280 150 900 -- the plant's front door, past the raiders outside
-travelto vm 00057280 250 900
+travelto host 00057280 150 480 -- the plant's front door, past the raiders outside
+travelto vm 00057280 250 480
 walkto host 00057280 0.8 100 30
 aim host 00057280 9
 press host 00057280 pad button a 250
@@ -95,6 +102,7 @@ need host 'stages 0011B36E' 'stage=200 ' -- both leaders are dead
 agree 0011B36E 40 -- and the friend's quest says so
 
 step answer
+need host 'stages 0011B36E' 'stage=200 ' -- the plant's leaders are dead
 travelto host 00057B0E 150 600 -- out again by the front door: nobody fast travels from indoors
 walkto host 00057B0E 0.8 100 30
 aim host 00057B0E 9
@@ -123,6 +131,7 @@ dc vm count 14 F
 expect reply '^[1-9]' -- the friend has caps too
 
 step thanks
+need host 'stages 0011B36E' 'stage=4(50|75) ' -- the settlers have answered
 run maptravel.sh host 00072A48 Sanctuary
 expect exit 0 -- the host is back in Sanctuary
 run maptravel.sh vm 00072A48 Sanctuary
