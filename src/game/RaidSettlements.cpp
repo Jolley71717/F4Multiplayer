@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <mutex>
 #include <unordered_set>
 #include <vector>
 
@@ -16,7 +17,9 @@ namespace RaidSettlements
 {
 	namespace
 	{
-		std::unordered_set<std::uint32_t> held;    // the workbenches last found held, for the log
+		RaidHold::Reading                 reading;
+		std::mutex                        heldLock;
+		std::unordered_set<std::uint32_t> held;    // the workbenches last found held, for the log (under heldLock)
 		std::unordered_set<std::uint32_t> unread;  // raids whose script or workbench couldn't be read, said once
 
 		bool HasStage(const RE::TESQuest& a_quest, std::uint16_t a_stage)
@@ -40,19 +43,18 @@ namespace RaidSettlements
 			return quests;
 		}
 
-		// The raids underway. The scripts are asked only of a quest at a raid's stages, so whatever else runs costs a look at its
-		// flags.
-		std::vector<RaidHold::Raid> Underway()
+		// The raids whose quest runs and isn't over, those not begun yet too. The scripts are asked of a raid's quest alone, and only
+		// while it runs, so whatever else runs costs a look at its flags.
+		std::vector<RaidHold::Raid> Read()
 		{
 			std::vector<RaidHold::Raid> out;
 			for (const auto quest : Candidates()) {
 				RaidHold::Raid raid;
 				raid.running = (quest->data.flags & StageLog::QUEST_RUNNING) != 0;
-				raid.begun = raid.running && QuestStageLayout::IsStageDone(quest, RaidHold::BEGUN);
-				raid.over = raid.begun && QuestStageLayout::IsStageDone(quest, RaidHold::OVER);
-				if (!RaidHold::Underway(raid)) {
+				if (!raid.running || QuestStageLayout::IsStageDone(quest, RaidHold::OVER)) {
 					continue;
 				}
+				raid.begun = QuestStageLayout::IsStageDone(quest, RaidHold::BEGUN);
 				const auto script = QuestScripts::ScriptOf(quest, RaidHold::SCRIPT);
 				if (!script) {
 					continue;  // no raid
@@ -60,7 +62,7 @@ namespace RaidSettlements
 				const auto bench = QuestScripts::AliasRefOf(quest, *script, RaidHold::WORKSHOP);
 				const auto owned = Papyrus::Variable(*script, RaidHold::WAS_OWNED);
 				if (!bench || !owned || !owned->is<bool>()) {
-					if (unread.insert(quest->GetFormID()).second) {
+					if (raid.begun && unread.insert(quest->GetFormID()).second) {
 						REX::WARN("RaidSettlements: raid {:08X} is underway, but its {} can't be read: the settlement counts as lost", quest->GetFormID(),
 							!bench ? "workbench" : "word on who owned it");
 					}
@@ -68,6 +70,7 @@ namespace RaidSettlements
 				}
 				raid.bench = bench->GetFormID();
 				raid.wasOwned = RE::BSScript::get<bool>(*owned);
+				raid.ownedNow = OwnerIsPlayer(bench.get());
 				out.push_back(raid);
 			}
 			return out;
@@ -83,11 +86,17 @@ namespace RaidSettlements
 	bool Owns(RE::TESObjectREFR* a_bench)
 	{
 		const bool owner = OwnerIsPlayer(a_bench);
-		if (!a_bench || !MainThread::IsMain()) {
+		if (!a_bench) {
 			return owner;
 		}
 		const auto id = a_bench->GetFormID();
-		const bool owns = owner || RaidHold::Owns(false, id, Underway());
+		auto       answer = reading.Owns(owner, id);
+		if (!answer && MainThread::IsMain()) {
+			Frame();
+			answer = reading.Owns(owner, id);
+		}
+		const bool             owns = answer.value_or(owner);
+		const std::scoped_lock l{ heldLock };
 		if (owns && !owner) {
 			if (held.insert(id).second) {
 				REX::INFO("RaidSettlements: our player raids the settlement of workbench {:08X}: it goes on as theirs in the session until the raid is over", id);
@@ -96,5 +105,18 @@ namespace RaidSettlements
 			REX::INFO("RaidSettlements: the raid on the settlement of workbench {:08X} is over, or the world is another: it is {}our player's", id, owner ? "" : "no longer ");
 		}
 		return owns;
+	}
+
+	void Frame()
+	{
+		const auto now = RaidHold::Reading::Clock::now();
+		if (reading.Due(now)) {
+			reading.Take(Read(), now);
+		}
+	}
+
+	void OnGameLoaded()
+	{
+		reading.Clear();
 	}
 }

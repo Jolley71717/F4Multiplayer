@@ -8,8 +8,11 @@
 #include "game/RaidHold.h"
 #include "game/StorageView.h"
 
+#include <chrono>
 #include <cstdint>
 #include <map>
+#include <optional>
+#include <thread>
 #include <vector>
 
 namespace
@@ -255,4 +258,43 @@ TEST("raid hold: the shared storage is given back only once the raid is over, an
 		CHECK(look().empty());
 		CHECK((look() == (outpost ? std::vector<std::uint32_t>{} : std::vector{ SANCTUARY })));
 	}
+}
+
+TEST("raid hold: one reading answers every thread the same, and none is an answer of its own")
+{
+	RaidHold::Reading reading;
+	const auto        now = RaidHold::Reading::Clock::now();
+	CHECK(!reading.Owns(false, SANCTUARY));  // nothing read: no "not owned" that would close the shared storage
+	CHECK(reading.Owns(true, SANCTUARY) == true);
+	reading.Take({ UNDERWAY }, now);
+	std::optional<bool> elsewhere;
+	std::thread{ [&] { elsewhere = reading.Owns(false, SANCTUARY); } }.join();
+	CHECK(elsewhere == true);
+	CHECK(reading.Owns(false, SANCTUARY) == true);
+	CHECK(reading.Owns(false, RED_ROCKET) == false);
+}
+
+TEST("raid hold: the raids are read once in a while, not for every workbench, and a raid begun since is held from the old reading")
+{
+	using namespace std::chrono_literals;
+	RaidHold::Reading reading;
+	const auto        now = RaidHold::Reading::Clock::now();
+	CHECK(reading.Due(now));
+	const Raid agreed{ .bench = SANCTUARY, .running = true, .wasOwned = true, .ownedNow = true };
+	reading.Take({ agreed }, now);
+	CHECK(!reading.Due(now + RaidHold::Reading::EVERY - 1ms));
+	CHECK(reading.Due(now + RaidHold::Reading::EVERY));
+	CHECK(reading.Owns(false, SANCTUARY) == true);  // its stage 20 came after the reading, and took the owner
+
+	// Lost another way before the raid began: the next reading finds no owner, and it is lost.
+	auto lost = agreed;
+	lost.ownedNow = false;
+	reading.Take({ lost }, now);
+	CHECK(reading.Owns(false, SANCTUARY) == false);
+
+	// A load: the world before says nothing of this one.
+	reading.Take({ UNDERWAY }, now);
+	reading.Clear();
+	CHECK(!reading.Owns(false, SANCTUARY));
+	CHECK(reading.Due(now));
 }

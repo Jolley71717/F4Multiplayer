@@ -55,6 +55,7 @@
 #include "game/SettlementAttacks.h"
 #include "game/SettlementGoals.h"
 #include "game/RadioTogether.h"
+#include "game/RaidSettlements.h"
 #include "game/RealHits.h"
 #include "game/RealTime.h"
 #include "game/Rolls.h"
@@ -3216,6 +3217,13 @@ namespace Session
 			}
 		}
 
+		void DoRaids(Clock::time_point)
+		{
+			if (InGame()) {
+				RaidSettlements::Frame();
+			}
+		}
+
 		void DoWorldSync(Clock::time_point)
 		{
 			// Events from our world go to the server only while we're in a session, and not from the
@@ -3646,6 +3654,7 @@ namespace Session
 				Part("OurState", &DoOurState, kEndsSession),
 				Part("Weapons", &DoWeapons, kLogged),
 				Part("OurLook", &DoOurLook, kLogged),
+				Part("Raids", &DoRaids, kEndsSession),  // before all that asks whose a settlement is
 				Part("WorldSync", &DoWorldSync, kEndsSession),
 				Part("Storage", &DoStorage, kEndsSession),
 				Part("NpcSync", &DoNpcSync, kEndsSession),
@@ -3907,6 +3916,7 @@ namespace Session
 	void OnGameLoaded(bool a_newGame)
 	{
 		// What we knew about the world described the game before the load.
+		Guarded(LOADED, "RaidSettlements", [&] { RaidSettlements::OnGameLoaded(); });  // first: the others ask it whose a settlement is
 		Guarded(LOADED, "WorldSync", [&] { WorldSync::Reset(); });
 		worldOut.Clear();  // what our world did while the link was down (sent before the load if we were in): of the world before it
 		Guarded(LOADED, "QuestSync", [&] { QuestSync::Rebaseline(); });

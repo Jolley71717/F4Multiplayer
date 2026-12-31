@@ -9968,11 +9968,12 @@ storage closed. So the raider's game goes on naming the settlement as theirs fro
 its quest stopped), in all it tells the session: settlements, figures, jobs, settlers, pieces, shared storage, attacks. The game itself is left alone:
 its player still can't open workshop mode there meanwhile.
 
-A raid is known by the script all raids extend, not by a list of quests, and read from its quest at every question: whether it runs,
-its two stages, the workbench in its alias, and the script's own word on whether the settlement was the player's when the raid was
+A raid is known by the script all raids extend, not by a list of quests, and read from its quest four times a second, for every thread
+that asks: whether it runs, its two stages, the workbench in its alias, and the script's own word on whether the settlement was the player's when the raid was
 agreed. One that wasn't theirs isn't held, or a raid would take it from a friend who owns it. Nothing is kept, so a save loaded in the
 middle says the same, and one from before or after the raid says what holds there. The stage is marked done before its script clears
-the owner, so there is no moment between.
+the owner, and a settlement that was the player's at the last reading, with the raid agreed, and has no owner now is held too: the
+raid began since. A load forgets the reading. So there is no moment between.
 
 - *An outpost:* the player owns it again before the raid is over, so the session hears of no change at all.
 - *A vassal, or a raid that failed or was called off:* the settlement is nobody's in the raider's world, and from then on it is one the player lost, as any
